@@ -1331,6 +1331,7 @@ SMALL void sq_info(SqInfo *si)
     si->chain_at = chain_at;
 }
 
+SMALL int sq_chain_get(int i) { return i >= 0 && i < chain_n && i < 16 ? chain[i] : -1; }
 SMALL const SqPattern *sq_pattern(void) { return PAT; }
 SMALL const SqStep *sq_step(int trk, int step) { return &PAT->step[trk & (SQ_TRACKS - 1)][step & (SQ_STEPS - 1)]; }
 SMALL int sq_lock_get(int trk, int step, int param)

@@ -921,21 +921,67 @@ static SMALL void draw_notes(void)
     }
 }
 
+/* the grid's header. Left: what the knobs are on: a held trig ("S05 TRIG"), the track's settings
+ * ("T01 TRACK") or the grid ("T01 GRID"); the screen adds the sound where it fits. Right: a pattern queued ("P1>2"), a chain
+ * ("CH 1-2-3"), else the pattern and LIVE, STEP or PLAY. */
+static SMALL void pt_header(char *left, char *right)
+{
+    char *d;
+    int s = pt_first(), i;
+    if (s >= 0) {
+        d = put_s(left, s < 9 ? "S0" : "S");
+        d = put_i(d, s + 1);
+        d = put_s(d, " TRIG");
+    } else {
+        d = put_s(left, sqi.sel < 9 ? "T0" : "T");
+        d = put_i(d, sqi.sel + 1);
+        put_s(d, pt_trig && pt_grid && !sqi.live ? " TRACK" : " GRID");
+    }
+    if (sqi.queued >= 0 && sqi.queued != sqi.pat) {
+        d = put_s(right, "P");
+        d = put_i(d, sqi.pat + 1);
+        d = put_s(d, ">");
+        put_i(d, sqi.queued + 1);
+    } else if (sqi.chain_n > 1) {
+        d = put_s(right, "CH ");
+        for (i = 0; i < sqi.chain_n && i < 4; i++) {
+            if (i)
+                d = put_s(d, "-");
+            d = put_i(d, sq_chain_get(i) + 1);
+        }
+        if (sqi.chain_n > 4)
+            put_s(d, "+");
+    } else {
+        d = put_s(right, "P");
+        d = put_i(d, sqi.pat + 1);
+        put_s(d, sqi.live ? " LIVE" : sqi.steprec ? " STEP" : sqi.playing ? " PLAY" : "");
+    }
+}
+
+/* for the tests: side 0 the header's left, 1 its right */
+SMALL const char *h1_grid_header(int side)
+{
+    static char left[32], right[24];
+    sq_info(&sqi);
+    pt_header(left, right);
+    return side ? right : left;
+}
+
 static SMALL APART void draw_grid(void)
 {
     const SqPattern *p = sq_pattern();
-    char buf[24], *d;
+    char buf[32];
     int i;
     g_mode(G_MAX);
     g_dim(1.0f);
-    d = put_s(buf, "P");
-    d = put_i(d, sqi.pat + 1);
-    d = put_s(d, "  T");
-    d = put_i(d, sqi.sel + 1);
-    d = put_s(d, " ");
-    put_s(d, insts[st.inst]->name);
-    g_text(8.0f, 6.0f, buf, 11.0f, 1.6f, 1.0f, 0);
-    g_text(200.0f, 6.0f, sqi.steprec ? "STEP" : sqi.playing ? "PLAY" : "GRID", 11.0f, 1.6f, 0.7f, 0);
+    {
+        char right[24];
+        pt_header(buf, right);
+        if (g_text_w(buf, 11.0f) + g_text_w(insts[st.inst]->name, 11.0f) + g_text_w(right, 11.0f) < 206.0f)
+            put_s(put_s(pt_tail(buf), " "), insts[st.inst]->name);
+        g_text(8.0f, 6.0f, buf, 11.0f, 1.6f, 1.0f, 0);
+        g_text(232.0f, 6.0f, right, 11.0f, 1.6f, sqi.live ? 1.0f : 0.7f, 2);
+    }
     if (pt_nmask)
         draw_notes();
     else

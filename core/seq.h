@@ -135,6 +135,7 @@ int sq_is_drum(int trk);                  /* the track plays BONK: its steps are
 int sq_drum_bits(const SqStep *s);        /* the drums on a step, bit d */
 int sq_drum_mutes(int trk);
 const SqPattern *sq_pattern(void);        /* the one playing */
+int sq_chain_get(int i);                  /* the chain's i-th pattern, -1 past its end */
 const SqStep *sq_step(int trk, int step);
 int sq_lock_get(int trk, int step, int param);   /* the value, -1 none */
 uint32_t sq_locked_mask(int trk, int step);
