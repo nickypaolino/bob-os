@@ -12,7 +12,11 @@
  *   EDIT + trig       a lock trig (no note)
  *   SEQ held + keys   play, without leaving the grid
  * The black keys: PAGE 1-4, FILL, MUTE, TRK, PTN, COPY, PASTE, CLEAR.
- * PLAY + REC held: live recording; knobs turned then are recorded as locks. SEQ + REC: step recording. */
+ * REC held + PLAY, or PLAY held + REC: live recording (the keys play; knobs turned are recorded as locks).
+ *   CLEAR (top black key) held then: live erase. A key held wipes its note, a knob touched wipes its
+ *   locks, from every step the playhead passes until CLEAR goes up.
+ * While running, PLAY stops on the way up (so PLAY then REC goes into live recording without a stop).
+ * SEQ + REC: step recording. */
 
 static const uint8_t BLACK_KEY[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 enum { BK_PAGE1, BK_PAGE2, BK_PAGE3, BK_PAGE4, BK_FILL, BK_MUTE, BK_TRK, BK_PTN, BK_COPY, BK_PASTE, BK_CLEAR };
@@ -25,6 +29,8 @@ static uint16_t pt_mods;                                  /* black keys down, by
 static int pt_chain;                                      /* patterns tapped since PTN went down */
 static SqInfo sqi;
 static int pt_inst = -1, pt_pat, pt_sel, pt_live_was;
+static int pt_erase;                                      /* CLEAR held while recording live: live erase */
+static uint32_t pt_ekeys;                                 /* keys down in live erase, by key */
 
 /* A drum track: the black keys choose the drum, the white keys are its lane. The drums, in the keys' order
  * (the last key: cowbell, and pressed again crash). */
@@ -52,9 +58,11 @@ static SMALL void pat_init(void)
     pt_live_was = 0;
     pt_drum = 0;
     pt_dkeys = pt_nmask = pt_wipe = pt_has = 0;
+    pt_erase = 0;
+    pt_ekeys = 0;
 }
 
-static SMALL int pat_grid_shown(void) { return pt_grid || sqi.steprec; }
+static SMALL int pat_grid_shown(void) { return pt_grid || sqi.steprec || sqi.live; }
 static SMALL int pt_abs(int k) { return pt_page * 16 + k; }
 
 static SMALL void pt_drop_holds(void)
@@ -325,6 +333,13 @@ static SMALL int pat_encoder(int enc, int d)
             sq_post(SQ_TRACK_SET, sqi.sel, SQT_PAN, iclamp(tk->pan + accel(enc, d), 0, 100));
         return 1;
     }
+    if (sqi.live && pt_erase && pt_param(page, i) >= 0) {   /* live erase: its locks go as the playhead passes */
+        sq_post(SQ_ERASE, SQE_PARAM, pt_param(page, i), 0);
+        toast("ERASE ", 0, 0, 0, -1);
+        put_s(toast_s + 6, page_param(page, i)->name);
+        knob_touch[i] = 0.0f;
+        return 1;
+    }
     if (sqi.live && pt_param(page, i) >= 0) {        /* live recording: the turn is written, the sound's own left */
         int p = pt_param(page, i), v = sq_auto_value(p);
         if (v < 0)
@@ -386,13 +401,24 @@ static SMALL int pat_button(int btn, int down)
                     sq_post(SQ_AUDITION, pt_abs(k), 0, 0);
             return 1;
         }
-        if (btn == H1_BTN_PLAY && (btn_held & (1u << H1_BTN_REC))) {      /* REC + PLAY: live recording */
+        /* Live recording: REC held and PLAY, or PLAY held and REC. Stopped, PLAY starts at once; running,
+         * it stops on the way up, unless REC went down meanwhile. The grid stays as it was. */
+        if ((btn == H1_BTN_PLAY && (btn_held & (1u << H1_BTN_REC))) ||
+            (btn == H1_BTN_REC && (btn_held & (1u << H1_BTN_PLAY)))) {
             btn_held |= 1u << btn;
-            btn_fired[btn] = 3;
-            btn_fired[H1_BTN_REC] = 3;
-            if (pt_grid)
-                pt_grid_set(0);
+            btn_ms[btn] = now;
+            btn_fired[H1_BTN_PLAY] = btn_fired[H1_BTN_REC] = 3;
             sq_post(SQ_LIVE, 1, 0, 0);
+            return 1;
+        }
+        if (btn == H1_BTN_PLAY) {
+            btn_held |= 1u << btn;
+            btn_ms[btn] = now;
+            btn_fired[btn] = 0;
+            if (!sqi.playing) {
+                eng_post(EV_PLAY, 0);
+                btn_fired[btn] = 1;
+            }
             return 1;
         }
         if ((btn == H1_BTN_SEQ && (btn_held & (1u << H1_BTN_REC))) || (btn == H1_BTN_REC && (btn_held & (1u << H1_BTN_SEQ)))) {
@@ -425,6 +451,12 @@ static SMALL int pat_button(int btn, int down)
     }
     if (btn_fired[btn])
         return 0;
+    if (btn == H1_BTN_PLAY) {                     /* running, and PLAY only: it stops */
+        btn_held &= ~(1u << btn);
+        if (sqi.playing)
+            eng_post(EV_PLAY, 0);
+        return 1;
+    }
     if (btn == H1_BTN_REC) {
         btn_held &= ~(1u << btn);
         if (sqi.live)
@@ -562,6 +594,17 @@ static SMALL int pat_key(int key, int down)
         ;
     sq_info(&sqi);
     if (!down) {                                  /* what was taken on the way down ends here */
+        if (pt_ekeys >> key & 1u) {
+            pt_ekeys &= ~(1u << key);
+            sq_post(SQ_ERASE, SQE_NOTE_OFF, key_note_of(key), 0);
+            return 1;
+        }
+        if (b == BK_CLEAR && pt_erase) {
+            pt_erase = 0;
+            pt_ekeys = 0;
+            sq_post(SQ_ERASE, SQE_END, 0, 0);
+            return 1;
+        }
         if (b < 11 && (pt_dkeys >> b & 1u)) {
             pt_dkeys &= (uint16_t)~(1u << b);
             if (pt_daud[b])
@@ -599,9 +642,22 @@ static SMALL int pat_key(int key, int down)
         put_s(pt_tail(toast_s), sq_drum_mutes(sqi.sel) >> d & 1 ? " ON" : " MUTED");
         return 1;
     }
+    if (sqi.live && !edit) {                      /* live recording: the keys play, but CLEAR (the top black key) */
+        if (b == BK_CLEAR) {
+            pt_erase = 1;
+            toast("ERASE: KEYS, KNOBS", 0, 0, 0, -1);
+            return 1;
+        }
+        if (pt_erase) {                           /* CLEAR held: that note goes from the trigs the playhead passes */
+            pt_ekeys |= 1u << key;
+            sq_post(SQ_ERASE, SQE_NOTE_ON, key_note_of(key), 0);
+            return 1;
+        }
+        return 0;
+    }
     if (pt_nmask)                                 /* note entry: the keys play */
         return 0;
-    if (!pt_grid) {                               /* EDIT held: tracks, mutes and patterns, from anywhere */
+    if (!pt_grid || sqi.live) {                   /* EDIT held: tracks, mutes and patterns, from anywhere */
         if (!edit || sqi.steprec)
             return 0;
         btn_fired[H1_BTN_EDIT] = 1;

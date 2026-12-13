@@ -58,6 +58,11 @@ static f32 rec_clock;            /* ticks since the recording began */
 /* knobs turned while recording: written as locks while they move */
 static struct { uint8_t val, have; f32 left; } autom[SQP_N];
 static int auto_step = -1;
+/* live erase (CLEAR held while recording): notes and knobs whose trigs and locks the playhead wipes */
+static uint32_t erase_notes[4];
+static uint16_t erase_drums;
+static uint32_t erase_mask;
+static int erasing;
 
 /* ---- small things ------------------------------------------------------------------------ */
 static SMALL int track_len(int t) { int n = PAT->trk[t].len; return n >= 1 && n <= SQ_STEPS ? n : 16; }
@@ -439,6 +444,7 @@ SMALL void sq_stop(void)
     runs_reset();
     playing = live = 0;
     fill = 0;
+    erasing = 0;
     for (i = 0; i < 128; i++)
         rec_at[i].on = 0;
     for (i = 0; i < SQP_N; i++)
@@ -493,6 +499,48 @@ static SMALL void sound(int t, const SqStep *s, int vel)         /* a trig's not
         eng_sq_on(note[j] - 1, part, vel, &r->sv);
 }
 
+static void clear_range(SqPattern *p, int t, int s0, int s1);
+/* live erase: what CLEAR asks to go, off the step the playhead has come to */
+static SMALL void erase_step(int t, int k)
+{
+    SqPattern *p = PAT;
+    SqStep *s = &p->step[t][k];
+    int j, n, gone = 0;
+    if (erase_mask) {
+        uint32_t m = locks_of(p, t, k, 0) & erase_mask;
+        for (j = 0; m; j++, m >>= 1)
+            if (m & 1u)
+                lock_del_where(p, t, k, k + 1, j);
+    }
+    if (s->flags & SQF_TRIG) {
+        if (sq_is_drum(t) || s->note[0] >= DRUM_MARK) {
+            int d = sq_drum_bits(s);
+            if (d & erase_drums) {
+                if (d & ~erase_drums)
+                    drum_write(s, d & ~erase_drums);
+                else
+                    clear_range(p, t, k, k + 1);   /* (no drum left: the trig goes, its locks with it) */
+                changed();
+            }
+        } else {
+            for (j = n = 0; j < SQ_NOTES; j++) {
+                int v = s->note[j];
+                if (v && !(erase_notes[(v - 1) >> 5] >> ((v - 1) & 31) & 1u))
+                    s->note[n++] = (uint8_t)v;
+                else if (v)
+                    gone = 1;
+            }
+            for (j = n; j < SQ_NOTES; j++)
+                s->note[j] = 0;
+            if (gone && !n)
+                clear_range(p, t, k, k + 1);     /* (no note left: the trig goes, its locks with it) */
+            if (gone)
+                changed();
+        }
+    } else if ((s->flags & SQF_LOCK) && !locks_of(p, t, k, 0))
+        clear_step(s);                           /* (a lock trig left with no lock) */
+}
+
 /* aud: an audition (a trig held, PLAY, while stopped): it sounds as it would, whatever mutes, skips or
  * conditions say, and the playhead stays where it is */
 static APART void fire_ex(int t, int k, int aud)
@@ -507,6 +555,8 @@ static APART void fire_ex(int t, int k, int aud)
     uint8_t *b = (uint8_t *)&sv;
     if (!aud)
         r->at = k;
+    if (!aud && erasing && live && t == bank.sel)
+        erase_step(t, k);
     if (!(s->flags & (SQF_TRIG | SQF_LOCK)) || (aud && !(s->flags & SQF_TRIG)))
         return;
     if (!aud && r->skip[k >> 5] >> (k & 31) & 1u) {                 /* (recorded just ahead: it is sounding already) */
@@ -1060,6 +1110,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
                 autom[i].have = 0;
         } else if (!a) {
             live = 0;
+            erasing = 0;
         }
         break;
     case SQ_STEPREC:
@@ -1154,6 +1205,31 @@ SMALL void sq_handle(int op, int a, int b, int c)
         changed();
         break;
     }
+    case SQ_ERASE:
+        if (a == SQE_END) {
+            erasing = 0;
+            erase_mask = 0;
+            erase_drums = 0;
+            erase_notes[0] = erase_notes[1] = erase_notes[2] = erase_notes[3] = 0;
+            break;
+        }
+        if (!live)
+            break;
+        if (!erasing) {
+            mark();                              /* (one undo takes back the whole erase) */
+            erasing = 1;
+        }
+        if (a == SQE_NOTE_ON) {
+            erase_notes[(b & 127) >> 5] |= 1u << (b & 31);
+            erase_drums |= (uint16_t)(1u << ((b & 127) % SQ_DRUMS));
+        } else if (a == SQE_NOTE_OFF) {
+            erase_notes[(b & 127) >> 5] &= ~(1u << (b & 31));
+            erase_drums &= (uint16_t)~(1u << ((b & 127) % SQ_DRUMS));
+        } else if (a == SQE_PARAM && b >= 0 && b < SQP_N) {
+            erase_mask |= 1u << b;
+            autom[b].have = 0;                   /* (what it was recording stops) */
+        }
+        break;
     case SQ_AUDITION:
         if (!playing && a >= 0 && a < track_len(t))
             fire_ex(t, a, 1);                    /* (its length ends it: held_tick runs while stopped) */
@@ -1244,6 +1320,7 @@ SMALL void sq_info(SqInfo *si)
     si->live = live;
     si->steprec = steprec;
     si->fill = fill;
+    si->erasing = erasing;
     si->pat = bank.cur;
     si->queued = queued;
     si->sel = bank.sel;

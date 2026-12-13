@@ -293,6 +293,11 @@ static const uint8_t WHITE_KEY[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 
 
 static void pt_entry(int key, int note);      /* (ui_pattern.inc) */
 
+static SMALL int key_note_of(int key)          /* the note a key plays now */
+{
+    return iclamp(scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID, 0, 127);
+}
+
 static SMALL void ui_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
@@ -300,10 +305,9 @@ static SMALL void ui_key(int key, int down)
     if (!key_down[key] && pat_key(key, down))   /* (a note already sounding ends as a note) */
         return;
     if (down) {
-        int note = scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID;
+        int note = key_note_of(key);
         if (key_down[key])
             return;
-        note = iclamp(note, 0, 127);
         key_down[key] = 1;
         key_note[key] = (uint8_t)note;
         eng_post_note(1, note, KEYVEL[opt[OPT_KEYVEL]], 0);   /* (PLAY's KEY VEL: 127 unless set) */

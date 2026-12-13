@@ -114,7 +114,9 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_STEP_NOTE,             /* a: step, b: note, c: 1 the first of a chord (the old notes go) */
        SQ_SOLO,                  /* a: track: soloed or not (not saved) */
        SQ_AUDITION,              /* a: step: heard as it is, while stopped (a trig held + PLAY) */
+       SQ_ERASE,                 /* a: SQE_*, b: note or param: live erase (CLEAR held while recording) */
        SQ_END };
+enum { SQE_END, SQE_NOTE_ON, SQE_NOTE_OFF, SQE_PARAM };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
 enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE };
 enum { SQC_STEP, SQC_PAGE, SQC_TRACK, SQC_PATTERN };
@@ -122,7 +124,7 @@ void sq_post(int op, int a, int b, int c);
 
 /* what the screen needs to know */
 typedef struct SqInfo {
-    int playing, live, steprec, fill;
+    int playing, live, steprec, fill, erasing;
     int pat, queued, sel;
     int at, cursor, len;         /* the track in hand: the step sounding, step record's cursor, its length */
     int chain_n, chain_at;
