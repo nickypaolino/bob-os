@@ -628,7 +628,7 @@ static SMALL void auto_write(void)                     /* the knobs being turned
         }
 }
 
-void sq_tick(f32 dticks)
+SMALL void sq_tick(f32 dticks)
 {
     int t, i;
     if (!playing)
@@ -1165,7 +1165,7 @@ SMALL void sq_fx(uint8_t fx[4])
                 fx[i] = run[t].fx[i];
 }
 
-void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4], f32 *level, f32 *pan)
+SMALL void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4], f32 *level, f32 *pan)
 {
     const SqVoice *v = &sq_voice[vi];
     int t = (v->trk - 1) & (SQ_TRACKS - 1), i;

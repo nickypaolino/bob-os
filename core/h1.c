@@ -2,7 +2,7 @@
 #include "internal.h"
 #include "seq.h"
 
-void knobs_default(int inst, int algo)
+SMALL void knobs_default(int inst, int algo)
 {
     int a, k;
     for (a = 0; a < NALGO; a++)
@@ -11,7 +11,7 @@ void knobs_default(int inst, int algo)
                 KNOBS(inst, a)[k] = insts[inst]->def.knob0[k];
 }
 
-static void inst_default(int i)
+static SMALL void inst_default(int i)
 {
     st.ip[i] = insts[i]->def;
     knobs_default(i, -1);
@@ -20,7 +20,7 @@ static void inst_default(int i)
     st.ink[i][2] = insts[i]->ink[2];
 }
 
-static void defaults(void)
+static SMALL void defaults(void)
 {
     int i;
     uint8_t *p = (uint8_t *)&st;
@@ -93,11 +93,11 @@ SMALL void h1_init(uint32_t sample_rate)
     song_saved = song_hash();
 }
 
-void h1_frame(uint32_t now_ms) { ui_frame(now_ms); }
-void h1_render(int32_t *lr, uint32_t n) { eng_render(lr, n); }
-void h1_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride) { eng_stems(get, stride); }
+SMALL void h1_frame(uint32_t now_ms) { ui_frame(now_ms); }
+SMALL void h1_render(int32_t *lr, uint32_t n) { eng_render(lr, n); }
+SMALL void h1_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride) { eng_stems(get, stride); }
 
-const void *h1_state(uint32_t *size)
+SMALL const void *h1_state(uint32_t *size)
 {
     if (size)
         *size = (uint32_t)sizeof st;
@@ -120,7 +120,7 @@ typedef char old_head_is_the_same[offsetof(H1Old, ip) == offsetof(H1State, ip) ?
 typedef char the_slots_hold_the_instruments[NINST <= NSLOT && NSLOT * NALGO < 255 ? 1 : -1];
 typedef char meta_holds_the_layers[H1_META_N == 6 + 3 * NLAYER ? 1 : -1];
 typedef char v9_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
-static void bytes(void *to, const uint8_t *from, uint32_t n)
+static SMALL void bytes(void *to, const uint8_t *from, uint32_t n)
 {
     uint8_t *d = (uint8_t *)to;
     while (n--)
@@ -280,31 +280,31 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     return 0;
 }
 
-int h1_instrument(void) { return st.inst; }
-const char *h1_instrument_name(int i) { return i >= 0 && i < NINST ? insts[i]->name : ""; }
-int h1_algorithm(void) { return st.ip[st.inst].algo; }
-int h1_page(void) { return ui_page(); }
-int h1_layers(void) { return st.seq[6] == 1; }
-int h1_instrument_volume(int inst) { return inst >= 0 && inst < NINST ? INST_VOL(inst) : 0; }
-void h1_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void)) { eng_two_cores(run, wait); }
-int h1_instrument_count(void) { return NINST; }
-const char *h1_knob_name(int inst, int k) { return inst >= 0 && inst < NINST && k >= 0 && k < 4 ? insts[inst]->knob[k] : ""; }
-const char *h1_algo_name(int inst, int a) { return inst >= 0 && inst < NINST && a >= 0 && a < NALGOS(inst) ? insts[inst]->algo[a] : ""; }
-uint32_t h1_voices_active(void) { return eng_voices(); }
-int h1_silent(void) { return eng_silent(); }
-void h1_load(int pct) { eng_load(pct); }
-int h1_screen(void) { return opt[OPT_SCREEN]; }
-int h1_midi_channel(void) { return opt[OPT_CHAN]; }
-int h1_volume_cap(void) { return 1000 - 100 * opt[OPT_MAXVOL]; }
+SMALL int h1_instrument(void) { return st.inst; }
+SMALL const char *h1_instrument_name(int i) { return i >= 0 && i < NINST ? insts[i]->name : ""; }
+SMALL int h1_algorithm(void) { return st.ip[st.inst].algo; }
+SMALL int h1_page(void) { return ui_page(); }
+SMALL int h1_layers(void) { return st.seq[6] == 1; }
+SMALL int h1_instrument_volume(int inst) { return inst >= 0 && inst < NINST ? INST_VOL(inst) : 0; }
+SMALL void h1_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void)) { eng_two_cores(run, wait); }
+SMALL int h1_instrument_count(void) { return NINST; }
+SMALL const char *h1_knob_name(int inst, int k) { return inst >= 0 && inst < NINST && k >= 0 && k < 4 ? insts[inst]->knob[k] : ""; }
+SMALL const char *h1_algo_name(int inst, int a) { return inst >= 0 && inst < NINST && a >= 0 && a < NALGOS(inst) ? insts[inst]->algo[a] : ""; }
+SMALL uint32_t h1_voices_active(void) { return eng_voices(); }
+SMALL int h1_silent(void) { return eng_silent(); }
+SMALL void h1_load(int pct) { eng_load(pct); }
+SMALL int h1_screen(void) { return opt[OPT_SCREEN]; }
+SMALL int h1_midi_channel(void) { return opt[OPT_CHAN]; }
+SMALL int h1_volume_cap(void) { return 1000 - 100 * opt[OPT_MAXVOL]; }
 
-void h1_ink(int inst, uint8_t rgb[3])
+SMALL void h1_ink(int inst, uint8_t rgb[3])
 {
     int i;
     for (i = 0; i < 3; i++)
         rgb[i] = inst >= 0 && inst < NINST ? st.ink[inst][i] : 255;
 }
 
-void h1_set_ink(int inst, uint8_t r, uint8_t g, uint8_t b)
+SMALL void h1_set_ink(int inst, uint8_t r, uint8_t g, uint8_t b)
 {
     if (inst < 0 || inst >= NINST)
         return;
@@ -330,7 +330,7 @@ static const struct { uint8_t *p; uint16_t n; } song_parts[] = {
 #define SONG_N (SONG_N0 + sizeof songp)
 typedef char song_is_h1s[SONG_N == H1_SONG_MAX && sizeof songp == 36u ? 1 : -1];
 
-static uint32_t song_hash(void)                  /* FNV-1a: it moves when any of it does */
+static SMALL uint32_t song_hash(void)                  /* FNV-1a: it moves when any of it does */
 {
     uint32_t h = 2166136261u, i, k;
     for (i = 0; i < sizeof song_parts / sizeof song_parts[0]; i++)
@@ -339,7 +339,7 @@ static uint32_t song_hash(void)                  /* FNV-1a: it moves when any of
     return h;
 }
 
-const void *h1_song(uint32_t *size)
+SMALL const void *h1_song(uint32_t *size)
 {
     static uint8_t b[SONG_N];
     uint32_t i, at = 4;
@@ -350,7 +350,7 @@ const void *h1_song(uint32_t *size)
     return b;
 }
 
-const void *h1_loop(uint32_t *size)
+SMALL const void *h1_loop(uint32_t *size)
 {
     uint32_t n;
     const void *p;
@@ -383,7 +383,7 @@ SMALL const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N])
     return p;
 }
 
-int h1_loop_load(const void *blob, uint32_t size)
+SMALL int h1_loop_load(const void *blob, uint32_t size)
 {
     const uint8_t *b = (const uint8_t *)blob;
     uint32_t at = size >= 12u ? 12u + 8u * ((uint32_t)b[6] | (uint32_t)b[7] << 8) : size, i;
@@ -407,9 +407,9 @@ int h1_loop_load(const void *blob, uint32_t size)
     return r;
 }
 
-uint32_t h1_loop_gen(void) { return eng_loop_gen(); }
-int h1_loop_room(void) { return (NLEV - eng_loop_used()) / 2; }
-int h1_loop_quiet(void) { return eng_loop_quiet(); }
-int h1_loop_dirty(void) { return (eng_loop_gen() != loop_saved_gen || song_hash() != song_saved) && !eng_loop_taking(); }
-void h1_loop_saved(void) { loop_saved_gen = loop_given_gen; song_saved = song_given; }
-void h1_midi_out(void (*fn)(uint8_t status, uint8_t d1, uint8_t d2)) { eng_midi_fn = fn; }
+SMALL uint32_t h1_loop_gen(void) { return eng_loop_gen(); }
+SMALL int h1_loop_room(void) { return (NLEV - eng_loop_used()) / 2; }
+SMALL int h1_loop_quiet(void) { return eng_loop_quiet(); }
+SMALL int h1_loop_dirty(void) { return (eng_loop_gen() != loop_saved_gen || song_hash() != song_saved) && !eng_loop_taking(); }
+SMALL void h1_loop_saved(void) { loop_saved_gen = loop_given_gen; song_saved = song_given; }
+SMALL void h1_midi_out(void (*fn)(uint8_t status, uint8_t d1, uint8_t d2)) { eng_midi_fn = fn; }

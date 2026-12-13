@@ -81,14 +81,14 @@ static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
 /* where each page's button sits on the panel: column 0..5, row 0..1 */
 static const uint8_t PAGE_AT[PG_BUTTONS][2] = {{0, 1}, {0, 0}, {1, 0}, {2, 0}, {3, 0}, {5, 0}, {2, 1}, {3, 1}};
 
-const ParamDef *page_param(int pg, int i)
+SMALL const ParamDef *page_param(int pg, int i)
 {
     if (pg == PG_SEQ && i == 3 && st.seq[0] == SEQ_STEP)
         return &P_GRID;
     return &pages[pg].p[i];
 }
 
-uint8_t *page_value(int pg, int i)
+SMALL uint8_t *page_value(int pg, int i)
 {
     InstParams *ip = &st.ip[st.inst];
     if (pg == PG_FX && st.seq[0] == SEQ_STEP)    /* the pattern has FX of its own */
@@ -166,23 +166,23 @@ static uint32_t rq_bytes;
 static int dirty, save_asked;                    /* save_asked: SAVE pressed, saved even while a tail rings */
 static uint32_t dirty_ms;
 
-int ui_page(void) { return page; }
+SMALL int ui_page(void) { return page; }
 
-static void mark_dirty(void)
+static SMALL void mark_dirty(void)
 {
     dirty = 1;
     dirty_ms = now;
 }
 
 /* ---- little text helpers ---------------------------------------------------------------- */
-static char *put_s(char *d, const char *s)
+static SMALL char *put_s(char *d, const char *s)
 {
     while (*s)
         *d++ = *s++;
     *d = 0;
     return d;
 }
-static char *put_i(char *d, int v)
+static SMALL char *put_i(char *d, int v)
 {
     char b[8];
     int n = 0;
@@ -200,7 +200,7 @@ static char *put_i(char *d, int v)
     return d;
 }
 
-static void toast(const char *a, int num, int has_num, const char *b, int pips)
+static SMALL void toast(const char *a, int num, int has_num, const char *b, int pips)
 {
     char *d = toast_s;
     if (a) d = put_s(d, a);
@@ -211,7 +211,7 @@ static void toast(const char *a, int num, int has_num, const char *b, int pips)
 }
 
 /* text no wider than max_w, no taller than size */
-static void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f32 a)
+static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f32 a)
 {
     f32 w = g_text_w(s, size);
     if (w > max_w) {
@@ -258,7 +258,7 @@ static int pat_key(int key, int down);
 static uint32_t btn_held;
 
 /* ---- input ------------------------------------------------------------------------------ */
-static int accel(int enc, int d)
+static SMALL int accel(int enc, int d)
 {
     uint32_t gap = now - enc_ms[enc];
     int m = 1, ad = d < 0 ? -d : d;
@@ -328,16 +328,16 @@ static const uint8_t WHITE_KEY[NLAYER] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 
 static int lv_play, lv_used, lv_defer, lv_key = -1, lv_key_fired;
 static uint32_t lv_key_ms;
 
-static int layview_on(void) { return lv_play && (lv_used || now - btn_ms[H1_BTN_PLAY] > 250u); }
+static SMALL int layview_on(void) { return lv_play && (lv_used || now - btn_ms[H1_BTN_PLAY] > 250u); }
 
-static int seq_running(void)
+static SMALL int seq_running(void)
 {
     if (seq.mode == SEQ_STEP)
         return seq.playing;
     return seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_DUB || seq.loop_state == LOOP_REC;
 }
 
-static uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there and heard */
+static SMALL uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there and heard */
 {
     uint32_t solo = 0, mute = 0, have = 0;
     int i;
@@ -352,7 +352,7 @@ static uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there 
     return solo ? solo : have & ~mute;
 }
 
-static uint32_t layview_leds(void)
+static SMALL uint32_t layview_leds(void)
 {
     uint32_t m = 0, heard = lay_heard();
     int i;
@@ -505,7 +505,7 @@ static APART void layview_volume(int d)
     mark_dirty();
 }
 
-static int pat_mode(void) { return st.seq[0] == SEQ_STEP; }
+static SMALL int pat_mode(void) { return st.seq[0] == SEQ_STEP; }
 
 /* the view: a card for each layer, four by four, the white keys' order */
 static APART void draw_layview(void)
@@ -610,13 +610,13 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     ui_midi(status, d1, d2);
 }
 
-static f32 ring_value(int kind)
+static SMALL f32 ring_value(int kind)
 {
     int g = glob_held >= 0 ? glob_held : vol_seen;
     return kind == RING_INST ? (f32)INST_VOL(st.inst) * 0.01f : (f32)(g < 0 ? 0 : g) * 0.001f;
 }
 
-static void ring_show(int kind)
+static SMALL void ring_show(int kind)
 {
     if (kind != ring_kind || ring_t >= RING_STAYS + 0.4f) {   /* coming up, or the other volume: at its value, not swept there */
         if (ring_t >= RING_STAYS + 0.4f)
@@ -629,11 +629,11 @@ static void ring_show(int kind)
     name_t = maxf(name_t, 1.05f);                /* (the instrument's name, if it is still up, makes way) */
 }
 
-int h1_volume_ring(void) { return ring_t < RING_STAYS + 0.4f ? ring_kind : 0; }
+SMALL int h1_volume_ring(void) { return ring_t < RING_STAYS + 0.4f ? ring_kind : 0; }
 
 static void set_inst_vol(int v);
 
-int h1_global_volume(void)
+SMALL int h1_global_volume(void)
 {
     int g = glob_held, e = edit_at;
     if (g < 0 && e >= 0 && (btn_held & (1u << H1_BTN_EDIT)))
@@ -645,7 +645,7 @@ int h1_global_volume(void)
  * for a real move (over 1.2 % of the travel) and then follows the small ones for a moment after.
  * With EDIT held a real move is the instrument's volume: the knob's travel, less a little at each end
  * so that both ends are reached, is its 0 to 100. */
-void h1_master(int level)
+SMALL void h1_master(int level)
 {
     int d, was = master_raw, from;
     level = iclamp(level, 0, 1000);
@@ -677,7 +677,7 @@ void h1_master(int level)
 }
 
 /* the volume of the instrument in hand: saved with it, and back at full when the instrument is reset */
-static void set_inst_vol(int v)
+static SMALL void set_inst_vol(int v)
 {
     v = iclamp(v, 0, 100);
     if (v != INST_VOL(st.inst)) {
@@ -700,7 +700,7 @@ static APART void octave(int d)
 }
 
 /* LFO RATE: the divisions above 100 go by one a click, and a fast turn of the free rates stops at 100 */
-static int lfo_rate_step(int v, int step, int d)
+static SMALL int lfo_rate_step(int v, int step, int d)
 {
     if (v > 100 || (v == 100 && d > 0))
         return d > 0 ? 1 : -1;
@@ -712,7 +712,7 @@ static int lfo_rate_step(int v, int step, int d)
 /* ---- FX held and a knob turned: the FX moved for as long as FX is held ------------------------ */
 static struct { uint8_t *at, was; } fx_held[4];
 
-static int fx_turn(int enc, int d)
+static SMALL int fx_turn(int enc, int d)
 {
     int i = enc - H1_ENC_K1, v;
     const ParamDef *p;
@@ -735,7 +735,7 @@ static int fx_turn(int enc, int d)
     return 1;
 }
 
-static void fx_let_go(void)                      /* back as it was (the same place: whatever is in hand now) */
+static SMALL void fx_let_go(void)                      /* back as it was (the same place: whatever is in hand now) */
 {
     int i;
     for (i = 0; i < 4; i++)
@@ -892,13 +892,13 @@ SMALL void h1_button(int btn, int down)
 
 static void (*usb_fn)(int on);
 static int usb_host;
-void h1_usb_host_fn(void (*fn)(int on)) { usb_fn = fn; }
-int h1_usb_host(void) { return usb_host; }
+SMALL void h1_usb_host_fn(void (*fn)(int on)) { usb_fn = fn; }
+SMALL int h1_usb_host(void) { return usb_host; }
 
 /* a word from the port, shown as a toast: upper case, what the font has, at most 16 characters */
-const char *h1_toast_now(void) { return toast_t < 1.25f ? toast_s : ""; }
+SMALL const char *h1_toast_now(void) { return toast_t < 1.25f ? toast_s : ""; }
 
-void h1_toast(const char *text)
+SMALL void h1_toast(const char *text)
 {
     int i = 0;
     for (; text && *text && i < 16; text++) {
@@ -1032,7 +1032,7 @@ static APART void holds(void)
     }
 }
 
-static void set_algo(int a)
+static SMALL void set_algo(int a)
 {
     InstParams *ip = &st.ip[st.inst];
     a = (a % NALGOS(st.inst) + NALGOS(st.inst)) % NALGOS(st.inst);
@@ -1046,14 +1046,14 @@ static void set_algo(int a)
     mark_dirty();
 }
 
-static void set_tempo(int bpm)
+static SMALL void set_tempo(int bpm)
 {
     st.glo[0] = (uint8_t)iclamp(bpm, 40, 240);
     toast(0, st.glo[0], 1, " BPM", -1);
     mark_dirty();
 }
 
-static void goto_page(int pg)
+static SMALL void goto_page(int pg)
 {
     pg = ((pg - 1) % (NPAGE - 1) + (NPAGE - 1)) % (NPAGE - 1) + 1;
     if (pg == page)
@@ -1062,7 +1062,7 @@ static void goto_page(int pg)
     open_page(pg);
 }
 
-static void set_knob(int i, int v)
+static SMALL void set_knob(int i, int v)
 {
     uint8_t *k = &KNOBS_NOW(st.inst)[i], was = *k;
     *k = (uint8_t)iclamp(v, 0, 100);
@@ -1115,7 +1115,7 @@ static APART void set_param(int i, int v)
     mark_dirty();
 }
 
-static int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
+static SMALL int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
 
 static SMALL void ui_encoder(int enc, int d)
 {
@@ -1279,7 +1279,7 @@ static APART void build_palette(void)
 }
 
 /* ---- drawing ---------------------------------------------------------------------------- */
-static void draw_name(void)
+static SMALL void draw_name(void)
 {
     const char *name = insts[st.inst]->name;
     f32 t = name_t, size, w, a, y, scale;
@@ -1314,7 +1314,7 @@ static APART void draw_still(void)
     fit_text(120.0f, 146.0f, insts[st.inst]->algo[st.ip[st.inst].algo], 14.0f, 200.0f, 0.5f);
 }
 
-static void draw_hud(void)
+static SMALL void draw_hud(void)
 {
     const InstDef *in = insts[st.inst];
     int i;
@@ -1334,7 +1334,7 @@ static void draw_hud(void)
     }
 }
 
-static void draw_toast(void)
+static SMALL void draw_toast(void)
 {
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
     int i;
@@ -1356,7 +1356,7 @@ static void draw_toast(void)
 }
 
 /* Everything drawn so far inside a disc, taken down to k (0..1): what is in front of it stands clear. */
-static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
+static SMALL void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
 {
     int k256 = (int)(sat(k) * 256.0f), y, x, y0 = imax(0, ifloor(cy - r)), y1 = imin(FB_H - 1, ifloor(cy + r) + 1);
     if (k256 >= 256)
@@ -1381,7 +1381,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
  * from seven o'clock round to five, with the number inside it and whose volume it is under that:
  * GLOBAL (MASTER) or INSTRUMENT (the one in hand: EDIT held, and SELECT or MASTER). It stays up while EDIT is
  * held. The picture behind it sits back while it is up. */
-static void draw_volume(f32 dt)
+static SMALL void draw_volume(f32 dt)
 {
     const char *label = ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL";
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
@@ -1426,7 +1426,7 @@ static void draw_volume(f32 dt)
 }
 
 /* a tiny rounded square: the settings pages' map of the panel's buttons */
-static void rsquare(f32 x, f32 y, f32 sz, f32 a)
+static SMALL void rsquare(f32 x, f32 y, f32 sz, f32 a)
 {
     g_rect(x + 1.0f, y, sz - 2.0f, sz, a);
     g_rect(x, y + 1.0f, sz, sz - 2.0f, a);
@@ -1435,7 +1435,7 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
-static void draw_seq_mark(void)
+static SMALL void draw_seq_mark(void)
 {
     int s = seq.loop_state, i, n, pb, show;
     f32 gap, pitch, w, x;
@@ -1493,7 +1493,7 @@ static void draw_seq_mark(void)
     }
 }
 
-static void draw_page(void)
+static SMALL void draw_page(void)
 {
     const PageDef *pd = &pages[page];
     char buf[28];
@@ -1583,7 +1583,7 @@ static void draw_page(void)
     }
 }
 
-void ui_frame(uint32_t now_ms)
+SMALL void ui_frame(uint32_t now_ms)
 {
     f32 dt;
     int i;
@@ -1705,7 +1705,7 @@ SMALL void ui_init(void)
 #define TILES (FB_W / 8)
 #define PRESENT_RECT 200                 /* what a rectangle costs besides its pixels, in bytes' worth of time */
 #define PRESENT_GAP 256                  /* clean pixels' bytes it is cheaper to send than to start another rectangle */
-static uint32_t row_tiles(int y)
+static SMALL uint32_t row_tiles(int y)
 {
     const uint32_t *wa = &g_fb_w[y * (FB_W / 4)], *wb = &prev_w[y * (FB_W / 4)];
     uint32_t m = 0;
@@ -1731,7 +1731,7 @@ static uint32_t row_tiles(int y)
  * the panel's copy as they are found. From then on a rectangle is read from that copy, not from the
  * framebuffer: the queue can go out to the panel while the next frame is being drawn. */
 
-void h1_present_begin(void)
+SMALL void h1_present_begin(void)
 {
     int y = 0;
     rq_n = rq_i = 0;
@@ -1793,7 +1793,7 @@ void h1_present_begin(void)
     force_full = 0;
 }
 
-int h1_present_next(int *x, int *y, int *w, int *h)
+SMALL int h1_present_next(int *x, int *y, int *w, int *h)
 {
     if (rq_i >= rq_n)
         return 0;
@@ -1805,14 +1805,14 @@ int h1_present_next(int *x, int *y, int *w, int *h)
     return 1;
 }
 
-int h1_present_left(void) { return rq_n - rq_i; }
-uint32_t h1_present_bytes(void) { return rq_bytes; }
-int h1_present_rects(void) { return rq_n; }
-const uint8_t *h1_panel(void) { return prev_fb; }
-void h1_while_drawing(void (*fn)(void)) { g_poll_fn = fn; }
+SMALL int h1_present_left(void) { return rq_n - rq_i; }
+SMALL uint32_t h1_present_bytes(void) { return rq_bytes; }
+SMALL int h1_present_rects(void) { return rq_n; }
+SMALL const uint8_t *h1_panel(void) { return prev_fb; }
+SMALL void h1_while_drawing(void (*fn)(void)) { g_poll_fn = fn; }
 
 /* all of it at once, for a port that has nothing better to do while it waits */
-uint32_t h1_present(h1_blit_fn blit)
+SMALL uint32_t h1_present(h1_blit_fn blit)
 {
     int x, y, w, h;
     h1_present_begin();
@@ -1822,11 +1822,11 @@ uint32_t h1_present(h1_blit_fn blit)
     return rq_bytes;
 }
 
-const uint8_t *h1_framebuffer(void) { return g_fb; }
-const uint16_t *h1_palette(void) { return pal; }
+SMALL const uint8_t *h1_framebuffer(void) { return g_fb; }
+SMALL const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
-uint32_t h1_key_leds(void)
+SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
@@ -1852,7 +1852,7 @@ uint32_t h1_key_leds(void)
 }
 
 /* the keys' two dimmer levels (SETUP's LEDS): all of them, or the whites of steps 1, 5, 9 and 13 */
-void h1_key_glow(uint32_t *mid, uint32_t *low)
+SMALL void h1_key_glow(uint32_t *mid, uint32_t *low)
 {
     uint32_t beats = 1u << WHITE_KEY[0] | 1u << WHITE_KEY[4] | 1u << WHITE_KEY[8] | 1u << WHITE_KEY[12];
     uint32_t all = (1u << H1_NKEYS) - 1u, lit = h1_key_leds();
@@ -1861,7 +1861,7 @@ void h1_key_glow(uint32_t *mid, uint32_t *low)
     *low = (m == 5 ? all : m == 7 ? beats : 0u) & ~lit;
 }
 
-uint32_t h1_button_leds(void)
+SMALL uint32_t h1_button_leds(void)
 {
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;
@@ -1885,6 +1885,6 @@ uint32_t h1_button_leds(void)
 }
 
 /* ---- saved state ------------------------------------------------------------------------ */
-int h1_state_dirty(void) { return dirty && now - dirty_ms > 1500u; }
-int h1_state_asked(void) { return save_asked; }
-void h1_state_saved(void) { dirty = save_asked = 0; }
+SMALL int h1_state_dirty(void) { return dirty && now - dirty_ms > 1500u; }
+SMALL int h1_state_asked(void) { return save_asked; }
+SMALL void h1_state_saved(void) { dirty = save_asked = 0; }
