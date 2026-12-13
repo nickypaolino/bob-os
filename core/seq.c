@@ -1189,7 +1189,8 @@ SMALL void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t
         if (!(v->mask >> i & 1u) || i == SQP_SOUND)
             continue;
         x = v->val[i];
-        if (v->slide && i != SQP_SHAPE && i != SQP_TO)
+        if (v->slide && i != SQP_SHAPE && i != SQP_TO
+            && !(i == SQP_RATE && (v->val[i] > 100 || v->to[i] > 100)))   /* (a synced rate is a step, not a glide) */
             x = (int)((f32)v->val[i] + ((f32)v->to[i] - (f32)v->val[i]) * f + 0.5f);
         if (i < 4) knob[i] = (uint8_t)iclamp(x, 0, 100);
         else if (i < 8) env[i - 4] = (uint8_t)iclamp(x, 0, 100);

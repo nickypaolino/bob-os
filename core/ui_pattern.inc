@@ -137,6 +137,7 @@ static SMALL int pt_param(int pg, int i)           /* the lockable param a page'
 static SMALL int pt_max(int param)
 {
     if (param == SQP_SHAPE) return page_param(PG_LFO, 0)->max;
+    if (param == SQP_RATE) return page_param(PG_LFO, 1)->max;   /* (past 100: the synced rates) */
     if (param == SQP_TO) return page_param(PG_LFO, 3)->max;
     if (param == SQP_TIME) return 7;
     return 100;
