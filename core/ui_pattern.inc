@@ -349,7 +349,10 @@ static SMALL int pat_encoder(int enc, int d)
     if (sqi.live && pt_erase && pt_param(page, i) >= 0) {   /* live erase: its locks go as the playhead passes */
         sq_post(SQ_ERASE, SQE_PARAM, pt_param(page, i), 0);
         toast("ERASE ", 0, 0, 0, -1);
-        put_s(toast_s + 6, page_param(page, i)->name);
+        {
+            const char *nm = page == PG_HOME ? insts[st.inst]->knob[i] : page_param(page, i)->name;
+            put_s(toast_s + 6, nm ? nm : "LOCKS");
+        }
         knob_touch[i] = 0.0f;
         return 1;
     }

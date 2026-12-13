@@ -52,6 +52,12 @@ static void hold(int w) { key(W[w], 1); }
 static void let(int w) { key(W[w], 0); }
 static void enc(int e, int d) { h1_encoder(e, d); go(120); }   /* (slow: one click is one unit) */
 static void combo(int bk, int w) { key(BK[bk], 1); press(W[w]); key(BK[bk], 0); }
+static void lane(int row)                         /* a drum track: SELECT to that lane, from the top */
+{
+    int i;
+    for (i = 0; i < 12; i++) enc(H1_ENC_SELECT, -1);
+    for (i = 0; i < row; i++) enc(H1_ENC_SELECT, 1);
+}
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
 static void clear_track(void) { key(BK[CLEAR], 1); press(BK[TRK]); key(BK[CLEAR], 0); go(30); }
 /* play for a while, the note-ons from the start of it */
@@ -118,8 +124,8 @@ int main(void)
     CHECK(st.hud == 0, "(and EDIT did not do its tap)");
 
     /* ---- micro timing and pitch ---- */
-    hold(4); enc(H1_ENC_SELECT, 8); enc(H1_ENC_ALGO, 7); let(4); go(30);
-    CHECK(sq_step(0, 4)->micro == 8 && sq_step(0, 4)->note[0] == 68, "SELECT: micro timing, ALGORITHM: pitch");
+    hold(4); enc(H1_ENC_SELECT, 8); tap(H1_BTN_SEQ); enc(H1_ENC_K1, 7); let(4); tap(H1_BTN_HOME); go(30);
+    CHECK(sq_step(0, 4)->micro == 8 && sq_step(0, 4)->note[0] == 68, "SELECT: micro timing, the TRIG page's first knob: pitch");
     play(1000);
     CHECK(nons >= 2 && near((double)(ons[1].at - ons[0].at), (4 * 24 + 8) * TICK) && ons[1].note == 67, "it sounds late and higher");
     stop();
@@ -283,7 +289,7 @@ int main(void)
     /* ---- capacity, as designed: every step of every pattern, 384 locks each, undo and paste ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     {
         static SqPattern kept;
@@ -337,7 +343,7 @@ int main(void)
     /* ---- the panel is the main loop's: the interrupt only asks ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     {
         static int32_t out[64];
@@ -357,7 +363,7 @@ int main(void)
     for (int n = 0; n < NINST && insts[h1_instrument()] != &inst_bonk; n++)
         h1_encoder(H1_ENC_PRESET, 1);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     {
         const int a = 1 << 0, b = 1 << 2;           /* kick and snare */
@@ -377,41 +383,50 @@ int main(void)
         CHECK(sq_step_used(0, 4), "undo");
     }
 
-    /* ---- drum lanes: black keys choose, white keys are the steps ---- */
+    /* ---- drum lanes: SELECT chooses, white keys are the steps, black keys are the functions ---- */
     h1_init(44100);
     for (int n = 0; n < NINST && insts[h1_instrument()] != &inst_bonk; n++)
         h1_encoder(H1_ENC_PRESET, 1);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     tap(H1_BTN_REC);
     {
-        static const int drum[11] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9};
+        static const int drum[12] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9, 11};   /* the lanes, top down */
         int k, m;
         CHECK(sq_is_drum(0) && !sq_is_drum(1), "track 1 is the drum track");
-        for (k = 0; k < 6; k++) {                    /* kick snare hat open-hat clap rim on step 1 */
-            press(BK[k]);
+        for (k = 0; k < 6; k++) {                    /* kick rim snare clap low-tom mid-tom on step 1 */
+            lane(k);
             trig(0);
             go(400);
         }
         m = 0;
         for (k = 0; k < 6; k++) m |= 1 << drum[k];
         CHECK(sq_drum_bits(sq_step(0, 0)) == m, "six drums on one step");
-        press(BK[10]); press(BK[10]); trig(2);
-        CHECK(sq_drum_bits(sq_step(0, 2)) == 1 << 11, "the last black key twice: crash");
-        press(BK[0]); trig(0);
+        lane(11); trig(2);
+        CHECK(sq_drum_bits(sq_step(0, 2)) == 1 << 11, "SELECT to the last lane: crash");
+        lane(0); trig(0);
         CHECK(sq_drum_bits(sq_step(0, 0)) == (m & ~1), "a tap on a step that has the drum takes it off");
         trig(0);
         CHECK(sq_drum_bits(sq_step(0, 0)) == m, "and puts it back");
+        press(BK[PAGE2]);
+        CHECK(sq_drum_bits(sq_step(0, 0)) == m && strstr(h1_toast_now(), "PAST END"), "a black key is a function on a drum track too");
         nons = 0; play(300); stop();
         CHECK(nons >= 6, "all six sound");
-        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[0]); h1_button(H1_BTN_SEQ, 0); go(60);
-        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "SEQ + a drum mutes its lane only");
+        lane(0);
+        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
+        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "SEQ + MUTE mutes the chosen lane only");
         CHECK(info().playing == 0 && st.seq[0] == SEQ_STEP, "still STEP");
-        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[3]); press(BK[8]); h1_button(H1_BTN_SEQ, 0); go(60);
-        CHECK(sq_drum_mutes(0) == (1 | 1 << 10 | 1 << 7), "high lanes mute too");
+        lane(3);
+        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
+        lane(8);
+        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
+        CHECK(sq_drum_mutes(0) == (1 | 1 << 10 | 1 << 7), "other lanes mute too");
+        lane(0);
+        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
+        CHECK(sq_drum_mutes(0) == (1 << 10 | 1 << 7), "and again: on");
         h1_button(H1_BTN_SEQ, 1); go(900); h1_button(H1_BTN_SEQ, 0); go(60);
-        CHECK(st.seq[0] == SEQ_LOOP, "SEQ held alone still swaps, on letting go");
+        CHECK(st.seq[0] == SEQ_STEP && sq_drum_mutes(0) == (1 << 10 | 1 << 7), "SEQ held alone changes nothing");
     }
 
     /* ---- chords: a step held, SEL, and the notes played ---- */
@@ -419,7 +434,7 @@ int main(void)
     for (int n = 0; n < NINST && insts[h1_instrument()] == &inst_bonk; n++)
         h1_encoder(H1_ENC_PRESET, 1);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     h1_button(H1_BTN_EDIT, 1); go(20); press(W[2]); h1_button(H1_BTN_EDIT, 0); go(100);
     tap(H1_BTN_REC);
@@ -455,28 +470,19 @@ int main(void)
         h1_button(H1_BTN_FX, 0);
         go(30);
         CHECK(sq_pattern()->fx[0] == was, "and back on letting go");
-        h1_init(44100);
-        go(100);
-        was = st.ip[st.inst].fx[0];
-        h1_button(H1_BTN_FX, 1);
-        go(30);
         enc(H1_ENC_K1, 1);
-        CHECK(st.ip[st.inst].fx[0] == was + 1, "LOOP: the echo moved");
-        h1_button(H1_BTN_FX, 0);
-        go(30);
-        CHECK(st.ip[st.inst].fx[0] == was, "and back");
-        enc(H1_ENC_K1, 1);
-        CHECK(st.ip[st.inst].fx[0] == was, "no page was opened: K1 is the instrument's knob again");
+        CHECK(sq_pattern()->fx[0] == was, "no page was opened: K1 is the instrument's knob again");
         tap(H1_BTN_FX);
         enc(H1_ENC_K1, 1);
-        CHECK(st.ip[st.inst].fx[0] == was + 1, "a tap still opens the FX page");
+        CHECK(sq_pattern()->fx[0] == was + 1, "a tap still opens the FX page");
+        tap(H1_BTN_HOME);
     }
 
     /* ---- LFO in time: a 1/4 RAMP on LEVEL ducks on every beat of the transport ---- */
     h1_init(44100);
     st.glo[0] = 120;
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     {
         static int32_t out[64];
@@ -505,7 +511,7 @@ int main(void)
     /* ---- solo, HOLD off, the lights ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     tap(H1_BTN_REC); trig(0);
     h1_button(H1_BTN_EDIT, 1); key(BK[MUTE], 1); press(W[9]); key(BK[MUTE], 0); h1_button(H1_BTN_EDIT, 0); go(60);
@@ -530,7 +536,7 @@ int main(void)
     /* ---- a chain of patterns ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     tap(H1_BTN_REC); trig(0);
     h1_button(H1_BTN_EDIT, 1);                    /* (the drum track: the menu keys are EDIT + black) */
@@ -580,7 +586,7 @@ int main(void)
     /* ---- any panel input in the sequencer ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;
-    eng_post(EV_SEQ_MODE, 0);
+    sq_enter();
     go(200);
     srand(11);
     for (n = 0; n < 40000; n++) {
