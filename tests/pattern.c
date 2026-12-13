@@ -360,23 +360,89 @@ int main(void)
     eng_post(EV_SEQ_MODE, 0);
     go(200);
     {
-        int a, b;
-        key(W[0], 1); key(W[2], 1); key(W[0], 0); key(W[2], 0); go(100);
-        sq_handle(SQ_TOGGLE, 0, 0, 0);
-        sq_handle(SQ_TOGGLE, 4, 0, 0);
-        a = sq_step(0, 0)->note[0];
-        b = sq_step(0, 0)->note[1];
-        CHECK(a && b && a != b, "two drums on each trig");
-        key(W[0], 1);
-        tap(H1_BTN_EDIT);
-        key(W[0], 0);
-        CHECK(sq_step(0, 0)->note[0] == b && !sq_step(0, 0)->note[1] && sq_step(0, 4)->note[0] == b, "one drum cleared");
-        key(W[2], 1);
-        tap(H1_BTN_EDIT);
-        key(W[2], 0);
-        CHECK(!sq_step_used(0, 0) && !sq_step_used(0, 4), "with no drum left the trigs go");
+        const int a = 1 << 0, b = 1 << 2;           /* kick and snare */
+        press(BK[0]); sq_handle(SQ_DRUM, 0, 0, 1); sq_handle(SQ_DRUM, 0, 2, 1);
+        sq_handle(SQ_DRUM, 4, 0, 1); sq_handle(SQ_DRUM, 4, 2, 1);
+        CHECK(sq_drum_bits(sq_step(0, 0)) == (a | b), "two drums on a step");
+        st.octave = 0;
+        key(W[4], 1);                               /* (a key of the keyboard that plays some drum) */
+        {
+            int d = 1 << ((53 + W[4]) % 12);
+            sq_handle(SQ_DRUM, 0, (53 + W[4]) % 12, 1);
+            tap(H1_BTN_EDIT);
+            key(W[4], 0);
+            CHECK(!(sq_drum_bits(sq_step(0, 0)) & d), "drum key held, EDIT: that lane cleared");
+        }
         sq_handle(SQ_UNDO, 0, 0, 0);
-        CHECK(sq_step(0, 0)->note[0] == b && sq_step_used(0, 4), "and undo brings the last one back");
+        CHECK(sq_step_used(0, 4), "undo");
+    }
+
+    /* ---- drum lanes: black keys choose, white keys are the steps ---- */
+    h1_init(44100);
+    for (int n = 0; n < NINST && insts[h1_instrument()] != &inst_bonk; n++)
+        h1_encoder(H1_ENC_PRESET, 1);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    tap(H1_BTN_REC);
+    {
+        static const int drum[11] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9};
+        int k, m;
+        CHECK(sq_is_drum(0) && !sq_is_drum(1), "track 1 is the drum track");
+        for (k = 0; k < 6; k++) {                    /* kick snare hat open-hat clap rim on step 1 */
+            press(BK[k]);
+            trig(0);
+            go(400);
+        }
+        m = 0;
+        for (k = 0; k < 6; k++) m |= 1 << drum[k];
+        CHECK(sq_drum_bits(sq_step(0, 0)) == m, "six drums on one step");
+        press(BK[10]); press(BK[10]); trig(2);
+        CHECK(sq_drum_bits(sq_step(0, 2)) == 1 << 11, "the last black key twice: crash");
+        press(BK[0]); trig(0);
+        CHECK(sq_drum_bits(sq_step(0, 0)) == (m & ~1), "a tap on a step that has the drum takes it off");
+        trig(0);
+        CHECK(sq_drum_bits(sq_step(0, 0)) == m, "and puts it back");
+        nons = 0; play(300); stop();
+        CHECK(nons >= 6, "all six sound");
+        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[0]); h1_button(H1_BTN_SEQ, 0); go(60);
+        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "SEQ + a drum mutes its lane only");
+        CHECK(info().playing == 0 && st.seq[0] == SEQ_STEP, "still STEP");
+        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[3]); press(BK[8]); h1_button(H1_BTN_SEQ, 0); go(60);
+        CHECK(sq_drum_mutes(0) == (1 | 1 << 10 | 1 << 7), "high lanes mute too");
+        h1_button(H1_BTN_SEQ, 1); go(900); h1_button(H1_BTN_SEQ, 0); go(60);
+        CHECK(st.seq[0] == SEQ_LOOP, "SEQ held alone still swaps, on letting go");
+    }
+
+    /* ---- chords: a step held, SEL, and the notes played ---- */
+    h1_init(44100);
+    for (int n = 0; n < NINST && insts[h1_instrument()] == &inst_bonk; n++)
+        h1_encoder(H1_ENC_PRESET, 1);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    h1_button(H1_BTN_EDIT, 1); go(20); press(W[2]); h1_button(H1_BTN_EDIT, 0); go(100);
+    tap(H1_BTN_REC);
+    {
+        const SqStep *q;
+        CHECK(info().sel == 2, "track 3");
+        hold(0);
+        tap(H1_BTN_SEL);
+        let(0);
+        go(400);
+        key(W[2], 1); key(W[4], 1); key(W[6], 1);
+        key(W[2], 0); key(W[4], 0); key(W[6], 0);
+        go(60);
+        q = sq_step(2, 0);
+        CHECK((q->flags & SQF_TRIG) && q->note[0] && q->note[1] && q->note[2] && !q->note[3], "three notes on the step");
+        press(W[9]);
+        go(60);
+        CHECK(q->note[0] && !q->note[1], "the next notes played replace them");
+        key(W[2], 1); key(W[4], 1); key(W[2], 0); key(W[4], 0);
+        tap(H1_BTN_SEL);
+        trig(5);
+        CHECK(sq_step(2, 5)->note[0] == q->note[0] && sq_step(2, 5)->note[1] == q->note[1], "and a new trig gets the chord");
+        CHECK(sq_step_used(2, 0), "note entry left the trig in place");
     }
 
     /* ---- FX held and a knob turned: for as long as it is held ---- */
@@ -442,9 +508,11 @@ int main(void)
     eng_post(EV_SEQ_MODE, 0);
     go(200);
     tap(H1_BTN_REC); trig(0);
-    combo(PTN, 1); go(30); trig(4);
-    combo(PTN, 0); go(30);
-    key(BK[PTN], 1); press(W[0]); press(W[1]); key(BK[PTN], 0); go(30);
+    h1_button(H1_BTN_EDIT, 1);                    /* (the drum track: the menu keys are EDIT + black) */
+    combo(PTN, 1); go(30);
+    h1_button(H1_BTN_EDIT, 0); trig(4);
+    h1_button(H1_BTN_EDIT, 1); combo(PTN, 0); go(30);
+    key(BK[PTN], 1); press(W[0]); press(W[1]); key(BK[PTN], 0); h1_button(H1_BTN_EDIT, 0); go(30);
     play(300);
     {
         int seen1 = 0, back = 0;

@@ -14,6 +14,8 @@
 #define SQ_STEPS 64
 #define SQ_PATTERNS 4
 #define SQ_NOTES 4
+#define SQ_DRUMS 12              /* BONK's drums: a lane each */
+#define SQ_HELD 8                /* notes a track has sounding (there are no more voices) */
 #define SQ_LOCKS 384             /* parameter locks a pattern holds */
 #define SQ_STEP_TICKS 24         /* a step at speed 1x: a sixteenth, 96 ticks to the quarter */
 
@@ -107,6 +109,9 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_FILL,                  /* a: fill held */
        SQ_TOUCH,                 /* the panel wrote a pattern byte itself (its FX): it is to be saved */
        SQ_CLEAR_NOTE,            /* a: note: off every trig of the track in hand (a drum's lane) */
+       SQ_DRUM,                  /* a: step, b: drum, c: 1 on, 0 off (a drum track's lanes) */
+       SQ_DRUM_MUTE,             /* a: drum: its lane muted or not */
+       SQ_STEP_NOTE,             /* a: step, b: note, c: 1 the first of a chord (the old notes go) */
        SQ_END };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
 enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE };
@@ -121,6 +126,9 @@ typedef struct SqInfo {
     int chain_n, chain_at;
 } SqInfo;
 void sq_info(SqInfo *si);
+int sq_is_drum(int trk);                  /* the track plays BONK: its steps are lanes of drums */
+int sq_drum_bits(const SqStep *s);        /* the drums on a step, bit d */
+int sq_drum_mutes(int trk);
 const SqPattern *sq_pattern(void);        /* the one playing */
 const SqStep *sq_step(int trk, int step);
 int sq_lock_get(int trk, int step, int param);   /* the value, -1 none */

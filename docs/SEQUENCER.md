@@ -69,10 +69,28 @@ black 1–4 selects a pattern.
 | To | Do this |
 |---|---|
 | Move the FX for a moment | hold **FX**, turn **K1–K4** (ECHO, TIME, SPACE, TONE). They go back when you let go. A tap still opens the FX page. In STEP these are the pattern's FX; the move is not recorded |
-| Clear one drum (STEP, BONK) | hold its key, then press **EDIT**. That note comes off every trig of the track; **EDIT + SAVE** brings it back. Outside the grid, or in it with SEQ held |
+| Clear one drum (STEP, BONK) | hold its key, then tap **EDIT**. It comes off every step of the track; **EDIT + SAVE** brings it back |
 | LFO in time | turn LFO **RATE** past 100: 4 BAR, 2 BAR, 1 BAR, 1/2, 1/4, 1/8, 1/16. It starts with the transport; stopped, it runs at the tempo. A 1/4 RAMP on LEVEL pumps like a sidechain |
 
 The limiter now lets go in about 50 ms (it was 100).
+
+## Drum tracks (BONK)
+
+A track whose sound is BONK shows a lane for each of its twelve drums. The black keys choose the drum, the white keys are its sixteen steps.
+
+| To | Do this |
+|---|---|
+| Choose a drum | tap a black key, left to right: kick, snare, hat, open hat, clap, rim, low tom, mid tom, high tom, shaker, cowbell. The last key again: crash |
+| Put it on a step, or take it off | tap a white key. Other drums on that step stay |
+| Lock a step | hold the white key and turn a knob (the step's locks, velocity and conditions are shared by all its drums) |
+| Mute a drum | **SEQ** held + its black key, in the grid or out. Muting the track (all drums) is as before |
+| Page, FILL, MUTE, TRK, PTN, COPY, PASTE, CLEAR | **EDIT** + the black key |
+
+## Chords
+
+In the grid, on any track but a drum track: hold a step (or several), press **SEL**, let go, and play up to four notes together. They replace the step's notes; play again to change them. **SELECT** moves to the next or previous step, **SEL** (or SEQ, HOME, REC) finishes. New steps you tap afterwards get the last chord played.
+
+In the grid, **SEQ** held for half a second changes to LOOP only when you let go, and only if you did nothing else with it.
 
 ## What changed for someone used to 0.4
 

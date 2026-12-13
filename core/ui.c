@@ -543,6 +543,8 @@ static APART void draw_layview(void)
     }
 }
 
+static void pt_entry(int key, int note);      /* (ui_pattern.inc) */
+
 static SMALL void ui_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
@@ -559,6 +561,7 @@ static SMALL void ui_key(int key, int down)
         key_down[key] = 1;
         key_note[key] = (uint8_t)note;
         eng_post_note(1, note, KEYVEL[opt[OPT_KEYVEL]], 0);   /* (PLAY's KEY VEL: 127 unless set) */
+        pt_entry(key, note);
     } else if (key_down[key]) {
         key_down[key] = 0;
         eng_post(EV_NOTE_OFF, key_note[key]);
@@ -742,30 +745,38 @@ static void fx_let_go(void)                      /* back as it was (the same pla
         }
 }
 
-static SMALL int clear_drums(void)               /* BONK: its keys held as EDIT goes down, those drums cleared */
+static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes down */
 {
-    int k, n = 0;
-    if (insts[st.inst] != &inst_bonk || pt_held || sqi.steprec)
-        return 0;
+    int k;
+    pt_wipe = 0;
+    sq_info(&sqi);
+    if (!sq_is_drum(sqi.sel) || pt_held || sqi.steprec)
+        return;
     for (k = 0; k < H1_NKEYS; k++)
-        if (key_down[k]) {
-            sq_post(SQ_CLEAR_NOTE, key_note[k], 0, 0);
-            n++;
-        }
-    if (!n)
-        return 0;
-    btn_held |= 1u << H1_BTN_EDIT;
-    btn_fired[H1_BTN_EDIT] = 3;                  /* (not a tap, not the volume ring) */
-    toast(n > 1 ? "CLEAR DRUMS" : "CLEAR DRUM", 0, 0, 0, -1);
-    return 1;
+        if (key_down[k])
+            pt_wipe |= (uint16_t)(1u << (key_note[k] % SQ_DRUMS));
+    if (pt_dkeys)
+        pt_wipe |= (uint16_t)(1u << pt_drum);
 }
 
 static SMALL void ui_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
         return;
-    if (down && btn == H1_BTN_EDIT && pat_mode() && clear_drums())
-        return;
+    if (btn == H1_BTN_EDIT && pat_mode()) {
+        if (down)
+            arm_drum_clear();
+        else if (pt_wipe && !btn_fired[btn]) {
+            int d;
+            for (d = 0; d < SQ_DRUMS; d++)
+                if (pt_wipe >> d & 1u)
+                    sq_post(SQ_CLEAR_NOTE, d, 0, 0);
+            pt_wipe = 0;
+            btn_held &= ~(1u << btn);
+            toast("CLEARED", 0, 0, 0, -1);
+            return;
+        }
+    }
     if (pat_mode() && pat_button(btn, down))
         return;
     if (!down) {
@@ -940,7 +951,8 @@ static APART void holds(void)
     }
     if (clear_all && now - clear_all_ms > 3000u)
         clear_all = 0;
-    if ((btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 550u) {
+    if ((btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 550u
+        && !(pat_mode() && (pt_grid || sq_is_drum(sqi.sel)))) {     /* (there it waits for SEQ to go up) */
         btn_fired[H1_BTN_SEQ] = 1;
         set_seq_mode(st.seq[0] == SEQ_STEP ? SEQ_LOOP : SEQ_STEP);
         toast(O_SEQMODE[st.seq[0]], 0, 0, 0, -1);
