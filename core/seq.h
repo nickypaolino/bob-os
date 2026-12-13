@@ -113,6 +113,7 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_DRUM_MUTE,             /* a: drum: its lane muted or not */
        SQ_STEP_NOTE,             /* a: step, b: note, c: 1 the first of a chord (the old notes go) */
        SQ_SOLO,                  /* a: track: soloed or not (not saved) */
+       SQ_AUDITION,              /* a: step: heard as it is, while stopped (a trig held + PLAY) */
        SQ_END };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
 enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE };

@@ -493,7 +493,9 @@ static SMALL void sound(int t, const SqStep *s, int vel)         /* a trig's not
         eng_sq_on(note[j] - 1, part, vel, &r->sv);
 }
 
-static APART void fire(int t, int k)
+/* aud: an audition (a trig held, PLAY, while stopped): it sounds as it would, whatever mutes, skips or
+ * conditions say, and the playhead stays where it is */
+static APART void fire_ex(int t, int k, int aud)
 {
     SqPattern *p = PAT;
     Run *r = &run[t];
@@ -503,14 +505,15 @@ static APART void fire(int t, int k)
     SqVoice sv;
     int i, j, len = track_len(t);
     uint8_t *b = (uint8_t *)&sv;
-    r->at = k;
-    if (!(s->flags & (SQF_TRIG | SQF_LOCK)))
+    if (!aud)
+        r->at = k;
+    if (!(s->flags & (SQF_TRIG | SQF_LOCK)) || (aud && !(s->flags & SQF_TRIG)))
         return;
-    if (r->skip[k >> 5] >> (k & 31) & 1u) {                 /* (recorded just ahead: it is sounding already) */
+    if (!aud && r->skip[k >> 5] >> (k & 31) & 1u) {                 /* (recorded just ahead: it is sounding already) */
         r->skip[k >> 5] &= ~(1u << (k & 31));
         return;
     }
-    if ((p->trk[t].mute & 1) || (solo && !(solo >> t & 1)) || !condition(t, s->cond))
+    if (!aud && ((p->trk[t].mute & 1) || (solo && !(solo >> t & 1)) || !condition(t, s->cond)))
         return;
     mask = locks_of(p, t, k, val);
     for (i = 0; i < (int)sizeof sv; i++)
@@ -573,6 +576,8 @@ static APART void fire(int t, int k)
     }
     sound(t, s, s->vel ? s->vel : 100);
 }
+
+static SMALL void fire(int t, int k) { fire_ex(t, k, 0); }
 
 static SMALL void held_tick(int t, f32 dt)
 {
@@ -1149,6 +1154,10 @@ SMALL void sq_handle(int op, int a, int b, int c)
         changed();
         break;
     }
+    case SQ_AUDITION:
+        if (!playing && a >= 0 && a < track_len(t))
+            fire_ex(t, a, 1);                    /* (its length ends it: held_tick runs while stopped) */
+        break;
     case SQ_STEP_NOTE:
         if (sq_is_drum(t))
             break;

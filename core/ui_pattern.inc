@@ -4,7 +4,8 @@
  * REC is grid recording: the sixteen white keys are the trigs of a page of the track in hand.
  *   tap a trig        put one there (the track's last chord), or take it away
  *   hold a trig       the knobs lock that step (the home knobs, or the ENV, LFO or FX page's);
- *                     ALGORITHM: its pitch, OCT: an octave, SELECT: micro timing, PRESETS: a sound lock;
+ *                     ALGORITHM: an algorithm lock, OCT: an octave, SELECT: micro timing, PRESETS: a sound
+ *                     lock; PLAY (stopped): hear it; pitch is on the TRIG page's first knob;
  *                     EDIT held as well: a knob takes its lock away. Several trigs may be held.
  *   SEQ               TRIG pages: NOTE VEL LEN COND, then RETRIG SLIDE LEVEL PAN. With no trig held:
  *                     the track's LEN SPEED LEVEL MASTER, then PAN
@@ -237,6 +238,33 @@ static SMALL void pt_sound(int d)                  /* a sound lock: another inst
     }
 }
 
+/* an algorithm lock: the trig's sound, on another algorithm of the instrument it plays (its PRESETS sound
+ * lock's, if it has one, else the track's). The track's own part again: no lock. */
+static SMALL void pt_algo_lock(int d)
+{
+    int k, base = sq_pattern()->trk[sqi.sel].part, shown = -1;
+    if (!part_ok((uint32_t)base))
+        base = PART(0, 0);
+    for (k = 0; k < 16; k++) {
+        int s = pt_abs(k), v, i, a;
+        if (!(pt_held >> k & 1u))
+            continue;
+        v = sq_lock_get(sqi.sel, s, SQP_SOUND);
+        if (v < 0 || !part_ok((uint32_t)v))
+            v = base;
+        i = PART_INST(v);
+        a = iclamp(PART_ALGO(v) + d, 0, NALGOS(i) - 1);
+        if (PART(i, a) == base)
+            sq_post(SQ_DEL_LOCK, s, SQP_SOUND, 0);
+        else
+            sq_post(SQ_SET_LOCK, s, SQP_SOUND, PART(i, a));
+        if (shown < 0)
+            shown = PART(i, a);
+    }
+    if (shown >= 0)
+        toast("ALGO ", PART_ALGO(shown) + 1, 1, 0, -1);
+}
+
 /* 1: the sequencer took the turn */
 static SMALL int pat_encoder(int enc, int d)
 {
@@ -258,7 +286,7 @@ static SMALL int pat_encoder(int enc, int d)
         if (enc == H1_ENC_SELECT)
             pt_field(SQS_MICRO, d);
         else if (enc == H1_ENC_ALGO)
-            pt_move(d);
+            pt_algo_lock(turn);
         else if (enc == H1_ENC_PRESET)
             pt_sound(turn);
         else if (pt_trig == 1) {
@@ -346,6 +374,16 @@ static SMALL int pat_button(int btn, int down)
                 page = PG_HOME;
                 pt_trig = 0;
             }
+            return 1;
+        }
+        if (btn == H1_BTN_PLAY && pt_held && pt_grid && !sqi.playing) {  /* a trig held, stopped: hear it */
+            int k;
+            btn_held |= 1u << btn;
+            btn_fired[btn] = 3;
+            pt_edited = pt_held;                  /* (its key going up does not take it away) */
+            for (k = 0; k < 16; k++)
+                if (pt_held >> k & 1u)
+                    sq_post(SQ_AUDITION, pt_abs(k), 0, 0);
             return 1;
         }
         if (btn == H1_BTN_PLAY && (btn_held & (1u << H1_BTN_REC))) {      /* REC + PLAY: live recording */
