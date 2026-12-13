@@ -10,8 +10,7 @@
 #define NSNOTE 8                 /* notes a step holds, at most */
 #define NINST 16
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
-#define NLAYER 16                /* recorded layers, each with its own settings */
-#define NLEV 2048                /* the loop's events, a note-on and a note-off a note, across every layer */
+#define NLAYER 16                /* (the loop recorder's layers: only their room in the saved state is left) */
 #define CTRL 32                  /* frames per control block: envelopes, LFO, coefficients */
 #define KS_LEN 1024              /* a string's delay line: down to 43 Hz at 44.1 kHz */
 #define SCOPE_N 512
@@ -54,8 +53,7 @@ typedef struct Voice {
     uint8_t note;
     uint8_t idx;
     uint8_t part;                /* the instrument and algorithm it sounds with (PART), 0 = never used */
-    uint8_t seq;                 /* 1: the sequencer started it (LAYERS), and the sequencer lets it go */
-    uint8_t lay;                 /* the recorded layer it sounds as (1..NLAYER, with its own settings), 0 = none */
+    uint8_t seq;                 /* 1: the sequencer started it, and the sequencer lets it go */
     uint8_t vel;                 /* the note's velocity, 1..127 (the panel's keys: 127) */
     uint8_t declick;             /* 1: it was taken over while it still sounded (voice_on_part) */
     uint32_t serial;             /* counts note-ons: the picture sees a new note when it changes */
@@ -111,10 +109,8 @@ typedef struct InstParams {
 #define H1_VERSION_6_SIZE ((offsetof(H1Old, step_vel) + 3u) & ~3u)
 #define H1_VERSION_8_SIZE sizeof(H1Old)
 
-/* A recorded layer: what was played in one take on one part (an instrument and its algorithm), and that
- * part's settings as they stood when the take ended: its four knobs, ENV and LFO. While the take is
- * open it follows the instrument as it is played; once it is closed it sounds as it was left, whatever
- * is done to the instrument after. part 0: the slot is free. */
+/* A recorded layer of the loop recorder (gone): the state keeps its room, so the layout of a saved state does
+ * not move, and h1_state_load empties it. */
 typedef struct Layer {
     uint8_t part;
     uint8_t open;                /* 1 while its take goes on (never 1 in a saved state that is loaded) */
@@ -125,20 +121,6 @@ typedef struct Layer {
 } Layer;
 /* An FM index by the note's velocity: the full index at 127 (every key of the panel), 0.3 of it at the softest */
 #define VEL_FM(v) (0.3f + 0.7f * (f32)(v)->vel * (1.0f / 127.0f))
-#define LAY_MUTE 1u
-#define LAY_SOLO 2u
-
-/* SONG (0.4.0): parts made of the layers. Each part is the layers it lets be heard; with the song on, the
- * loop plays one part a pass and goes on to the next as it comes round, the last back to the first. A layer
- * that was not there when any part was made (known) plays through all of them. Saved with the loop. */
-#define NSONG 16
-typedef struct SongParts {
-    uint8_t on, n;
-    uint16_t known;              /* the layers there were when parts were made */
-    uint16_t mask[NSONG];        /* bit l - 1: layer l is heard in that part */
-} SongParts;
-extern SongParts songp;
-
 typedef struct H1Old {           /* what versions 4 to 8 saved: only its offsets are used, nothing is read through it */
     uint32_t magic;
     uint8_t version, inst;
@@ -163,17 +145,17 @@ typedef struct H1State {
     uint8_t hud;                 /* the knob strip pinned on the home screen */
     uint8_t keys[4];             /* root, scale, glide, hold */
     uint8_t glo[4];              /* tempo, swing, tune, bright */
-    uint8_t seq[8];              /* mode (loop, step), bars, meter, loop snap, step grid, click, layers */
+    uint8_t seq[8];              /* mode (always step), the old steps' bars, meter, snap, step grid, click, (layers: unused) */
     InstParams ip[NSLOT];        /* (NSLOT: room for instruments to come, see H1_VERSION) */
     uint8_t ink[NSLOT][3];
     uint8_t ninst;               /* the instruments it was saved with */
     uint8_t rsv[4];
-    uint8_t steps[NSTEP][NSNOTE];       /* the step pattern: up to eight notes a step, note + 1, 0 = none */
+    uint8_t steps[NSTEP][NSNOTE];       /* the old step pattern (before seq.c, sq_import_old): note + 1, 0 = none */
     uint8_t step_part[NSTEP][NSNOTE];   /* the part each of those notes was played on (PART), 0 = none kept */
     uint8_t knob[NSLOT][NALGO][4];      /* 0..100: the four live modulations of the home screen, each algorithm its own */
     uint8_t step_vel[NSTEP][NSNOTE];    /* each step note's velocity, 0 = 127 (version 8) */
-    uint8_t step_lay[NSTEP][NSNOTE];    /* each step note's layer, 0 = none (it follows its part as it is now) */
-    Layer layer[NLAYER];
+    uint8_t step_lay[NSTEP][NSNOTE];    /* (unused: the loop recorder's layers) */
+    Layer layer[NLAYER];                /* (unused) */
 } H1State;
 
 /* the four home knobs of an instrument's algorithm, and of the algorithm it is on */
@@ -184,10 +166,8 @@ void knobs_default(int inst, int algo);          /* h1.c: one algorithm's knobs 
 /* an instrument's own volume, 0..100 (EDIT held, and SELECT): what the mix takes of it, beside MASTER */
 #define INST_VOL(inst) (100 - (st.ip[inst].mix[IP_CUT] <= 100 ? st.ip[inst].mix[IP_CUT] : 0))
 
-/* A part: an instrument and one of its algorithms, in a byte. What a recorded note remembers, so that
- * with LAYERS on it goes on sounding as it was played when another instrument is in hand. Counted from
- * 1 (0 is none): 1 + inst * NALGO + algo, so sixteen instruments of nine fit. Until version 9 (and in a
- * loop saved as version 1) it was 0x80 | inst << 3 | algo: PART_V8 reads that. */
+/* A part: an instrument and one of its algorithms, in a byte. What a track sounds with. Counted from
+ * 1 (0 is none): 1 + inst * NALGO + algo, so sixteen instruments of nine fit. Until version 9 it was 0x80 | inst << 3 | algo: PART_V8 reads that. */
 #define PART(inst, algo) ((uint8_t)(1u + (uint32_t)(inst) * NALGO + ((uint32_t)(algo) < NALGO ? (uint32_t)(algo) : 0u)))
 #define PART_SOME(p) ((uint32_t)(p) - 1u < (uint32_t)(NINST * NALGO))
 #define PART_INST(p) (PART_SOME(p) ? (int)(((uint32_t)(p) - 1u) / NALGO) : 0)
@@ -303,24 +283,16 @@ const ParamDef *page_param(int page, int i);     /* (the SEQ page's last column 
 uint8_t *page_value(int page, int i);
 
 /* ---- engine (synth.c): everything below runs in the audio interrupt, except where noted - */
-enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH, EV_REC, EV_PLAY,
-       EV_CLEAR,                 /* a = 0: everything recorded; a = 1 + an instrument: only what was played on it */
-       EV_STEP_MOVE,             /* the step cursor: a = detents + 128 */
-       EV_STEP_REST,             /* empty the step under the cursor and move on */
-       EV_SEQ_MODE,              /* loop <-> step: stop whichever was running */
+enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH, EV_PLAY,
+       EV_CLEAR,                 /* the pattern playing, all of it */
        EV_CUE,                   /* a: one of the cues below */
-       EV_SUSTAIN,               /* MIDI's sustain pedal: a = 1 down, 0 up */
-       EV_CLEAR_LAY };           /* a = 1..NLAYER: what that layer holds, and the layer */
-enum { LOOP_EMPTY, LOOP_IDLE, LOOP_ARMED, LOOP_REC, LOOP_PLAY, LOOP_DUB };
-enum { SEQ_LOOP, SEQ_STEP };
+       EV_SUSTAIN };             /* MIDI's sustain pedal: a = 1 down, 0 up */
+enum { SEQ_LOOP, SEQ_STEP };     /* st.seq[0]: always SEQ_STEP now (SEQ_LOOP only in an older saved state) */
 enum { CLICK_REC, CLICK_ON, CLICK_OFF };       /* the metronome: while recording, always, never */
 
 /* what the screen needs to know about the sequencer */
 typedef struct SeqInfo {
-    int mode;                    /* SEQ_LOOP or SEQ_STEP */
-    int loop_state;
-    f32 loop_pos;                /* 0..1 */
-    int playing, write;          /* step mode */
+    int playing, write;
     int nsteps, per_bar, bars;
     int cursor, at;              /* the step being edited, the step sounding */
 } SeqInfo;
@@ -341,7 +313,7 @@ int seq_accent(int tick_in_bar);                 /* 2 the bar's first beat, 1 an
  *   COZY   the same note over and over walks the pot off the sill
  *   KOI    five notes down at once: a stone in the pond          the frog
  *   HAUNT  hold a tritone                                        thunder, and what was behind the dark
- * Only what is played counts (the keys, MIDI in, the arpeggiator): a loop or a pattern going round sets
+ * Only what is played counts (the keys, MIDI in, the arpeggiator): a pattern going round sets
  * nothing off. And each goes off once, and is ready again when the playing has stopped for a moment or
  * the keys are let go, so the arpeggiator does not set it off every time round either. */
 enum { CUE_TILT, CUE_PIP, CUE_TURBO, CUE_ORBIT, CUE_COZY, CUE_KOI, CUE_HAUNT, NCUE };
@@ -354,17 +326,6 @@ void eng_post_note(int on, int note, int vel, int from_midi);   /* a note, with 
                                                   * came in over MIDI (then it is not sent out again) */
 /* MIDI out (h1_midi_out): the engine calls it from inside the render, the UI from the main loop */
 extern void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
-/* the loop, saved apart from the state (h1_loop): main loop */
-const uint8_t *eng_loop_blob(uint32_t *size);    /* the loop as saved, in place (h1_loop) */
-int eng_loop_load(const uint8_t *b, uint32_t n);
-int eng_song_part(void);                          /* the part playing now, 0.. (SONG) */
-uint32_t eng_loop_gen(void);                     /* changes whenever what is recorded in the loop changes */
-int eng_loop_taking(void);                       /* 1: a take is going into the loop (it is changing) */
-int eng_loop_quiet(void);                        /* 1: nothing is recording or playing (the loop may be written) */
-int eng_layer_count(void);                       /* main loop: layers the recorded notes are on (LAYERS) */
-int eng_layer_rec(void);                         /* main loop: the layer a take is going into, 0: none */
-int eng_loop_used(void);                         /* main loop: the loop's events (a note is two), of NLEV */
-uint32_t eng_loop_full(void);                    /* main loop: moves each time a full loop turns a note away */
 void eng_render(int32_t *lr, uint32_t n);
 void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride);
 void eng_snapshot(Vis *vis);                     /* main loop: copy what the picture needs */
@@ -377,7 +338,7 @@ void eng_load(int pct);
 int eng_vcap(void);
 extern volatile f32 eng_bend, eng_wheel;         /* MIDI in: the pitch bend in semitones, the mod wheel 0..1 */
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
-int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
+int eng_seq_has(int inst);                       /* main loop: a track of the pattern playing is on this instrument */
 extern Voice voices[NVOICE];
 extern f32 ks_line[NVOICE][2][KS_LEN];
 extern uint32_t eng_rng;

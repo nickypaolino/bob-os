@@ -6,10 +6,9 @@
  *   KNOB 1-4   home: the instrument's four live modulations. A page: its four columns.
  *   SELECT     home: tempo (the step cursor while writing steps). A page: the next or previous page.
  *   FX SEL ENV LFO GLO ARP SEQ   open that page; again, or HOME, goes back
- *   SEQ held   swaps the sequencer between LOOP and STEP
  *   GLO held   the metronome: while recording, always, or off
  *              (a hold never does the tap as well: GLO, SEQ, HOME, SAVE, REC and EDIT tap on release)
- *   EDIT       pins the knob strip on the home screen (writing steps: a rest)
+ *   EDIT       pins the knob strip on the home screen (step record: a rest)
  *   EDIT held  with SELECT or MASTER: the volume of the instrument in hand, beside MASTER alone, which
  *              is everything's. Either one shows as a ring in the middle of the screen, GLOBAL or
  *              INSTRUMENT. After MASTER has been the instrument's, everything's volume stays where it
@@ -18,8 +17,7 @@
  *              instrument (every algorithm's knobs and its pages); held four seconds, every
  *              instrument and the KEYS and GLOBAL pages (the sequencer and what it holds are left
  *              alone)
- *   PLAY REC   the sequencer. Loop: REC arms a take, or overdubs while it plays. Step: REC is
- *              step-write. REC held clears.
+ *   PLAY REC   the pattern sequencer: ui_pattern.inc
  *   OCT- OCT+  octave; both, back to the middle
  */
 #include "internal.h"
@@ -34,11 +32,9 @@ static const char *const O_TIME[] = {"1/32", "1/16", "1/8T", "1/8", "3/16", "1/4
 static const char *const O_ROOT[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 static const char *const O_SCALE[] = {"CHROM", "MAJOR", "MINOR", "PENTA", "MPENT", "BLUES", "DORIAN", "WHOLE"};
 static const char *const O_ONOFF[] = {"OFF", "ON"};
-static const char *const O_BARS[] = {"1", "2", "4", "8", "16", "32", "64", "128"};
 static const char *const O_QUANT[] = {"FREE", "1/16", "1/8"};
-static const char *const O_SEQMODE[] = {"LOOP", "STEP"};
+static const char *const O_SEQMODE[] = {"STEP"};
 static const char *const O_METER[] = {"4/4", "3/4", "5/4", "6/8", "7/8"};
-static const char *const O_GRID[] = {"1/8", "1/16", "1/32"};
 static const char *const O_CLICK[] = {"CLICK REC", "CLICK ON", "CLICK OFF"};
 static const char *const O_HOLD[] = {"OFF", "ON", "ARP"};
 static const char *const O_CHAN[] = {"ALL", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"};
@@ -65,7 +61,9 @@ const PageDef pages[NPAGE] = {
                 {"TUNE", PK_PCT, 100, 0, -50, 0}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
     {"ARP", {{"MODE", PK_ENUM, 6, 0, 0, O_ARPMODE}, {"RATE", PK_ENUM, 5, 0, 0, O_RATE},
              {"RANGE", PK_INT, 4, 1, 0, 0}, {"GATE", PK_PCT, 100, 5, 0, 0}}},
-    {"SEQ", {{"MODE", PK_ENUM, 1, 0, 0, O_SEQMODE}, {"BARS", PK_ENUM, 7, 0, 0, O_BARS},
+    /* MODE: only STEP now (the loop recorder is gone). MASTER: the pattern's length (SQ_MLEN). SNAP: live
+     * recording on the grid or as played */
+    {"SEQ", {{"MODE", PK_ENUM, 0, 0, 0, O_SEQMODE}, {"MASTER", PK_INT, SQ_STEPS, 1, 0, 0},
              {"METER", PK_ENUM, 4, 0, 0, O_METER}, {"SNAP", PK_ENUM, 2, 0, 0, O_QUANT}}},
     /* no buttons: SELECT turns on to them from SEQ (0.3.1). Every one is off, or as before, until set. */
     {"MIDI", {{"CHAN", PK_ENUM, 16, 0, 0, O_CHAN}, {"BEND", PK_ENUM, 2, 0, 0, O_BEND},
@@ -76,23 +74,22 @@ const PageDef pages[NPAGE] = {
     {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
               {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
 };
-static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
 
 /* where each page's button sits on the panel: column 0..5, row 0..1 */
 static const uint8_t PAGE_AT[PG_BUTTONS][2] = {{0, 1}, {0, 0}, {1, 0}, {2, 0}, {3, 0}, {5, 0}, {2, 1}, {3, 1}};
 
-SMALL const ParamDef *page_param(int pg, int i)
-{
-    if (pg == PG_SEQ && i == 3 && st.seq[0] == SEQ_STEP)
-        return &P_GRID;
-    return &pages[pg].p[i];
-}
+SMALL const ParamDef *page_param(int pg, int i) { return &pages[pg].p[i]; }
 
 SMALL uint8_t *page_value(int pg, int i)
 {
+    static uint8_t mode_shown;                   /* (MODE: STEP, the only one) */
     InstParams *ip = &st.ip[st.inst];
-    if (pg == PG_FX && st.seq[0] == SEQ_STEP)    /* the pattern has FX of its own */
+    if (pg == PG_FX)                             /* the pattern has FX of its own */
         return (uint8_t *)&sq_pattern()->fx[i];
+    if (pg == PG_SEQ && i == 0)
+        return &mode_shown;
+    if (pg == PG_SEQ && i == 1)                  /* (read here; set_param sets it through the sequencer) */
+        return (uint8_t *)&sq_pattern()->mlen;
     switch (pg) {
     case PG_ARP: return &ip->arp[i];
     case PG_LFO: return &ip->lfo[i];
@@ -100,7 +97,7 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_FX: return &ip->fx[i];
     case PG_KEYS: return &st.keys[i];
     case PG_GLO: return &st.glo[i];
-    case PG_SEQ: return &st.seq[i == 3 && st.seq[0] == SEQ_STEP ? 4 : i];
+    case PG_SEQ: return &st.seq[i];
     case PG_MIDI: return &opt[i];
     case PG_SETUP: return &opt[4 + i];
     case PG_PLAY: return &opt[8 + i];
@@ -122,7 +119,6 @@ static f32 knob_touch[4] = {9.0f, 9.0f, 9.0f, 9.0f};
 static int active_col = 0;
 static f32 col_v[4], col_vv[4];                  /* the gauges, eased */
 static char toast_s[24];
-static uint32_t loop_full_was;
 static f32 toast_t = 9.0f;
 static f32 vol_t = 9.0f;                         /* seconds since MASTER last moved */
 static int vol_seen = -1;
@@ -141,12 +137,9 @@ static f32 ring_t = 9.0f, ring_x, ring_v;        /* seconds since it was last to
 static f32 ring_up = 9.0f;                       /* seconds since it came up */
 #define RING_STAYS 0.9f                          /* seconds it stays after the last touch, then 0.4 s to go */
 static int toast_pips = -1;
-static uint32_t clear_all_ms;                    /* REC held three seconds: when it asked to be pressed again */
-static int clear_all;
 
 static SeqInfo seq;                              /* the sequencer, as of this frame */
 static int seq_write_was;
-static int layer_rec_was, layers_n;              /* a take going into a layer, and how many layers there are */
 static uint32_t enc_ms[H1_NENC];
 static uint8_t key_note[H1_NKEYS];
 static uint8_t key_down[H1_NKEYS];
@@ -226,12 +219,6 @@ static APART void value_text_of(int pg, int i, int val, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = val;
-    if (pg == PG_SEQ && i == 1 && st.seq[0] == SEQ_STEP) {
-        SeqInfo si;                              /* a pattern holds 64 steps: long bars of small steps get fewer bars */
-        eng_seq_info(&si);
-        put_i(out, si.bars);
-        return;
-    }
     if (pg == PG_LFO && i == 1 && v > 100) {
         static const char *const SYNC[LFO_NSYNC] = {"4 BAR", "2 BAR", "1 BAR", "1/2", "1/4", "1/8", "1/16"};
         put_s(out, SYNC[imin(v, 100 + LFO_NSYNC) - 101]);
@@ -272,7 +259,6 @@ static SMALL int accel(int enc, int d)
 
 static APART void set_instrument(int i)
 {
-    int hint = seq.mode == SEQ_LOOP && (seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_IDLE);
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
     name_t = 0.0f;
@@ -284,9 +270,6 @@ static APART void set_instrument(int i)
     toast_t = 9.0f;
     if (ring_kind == RING_INST)
         ring_t = 9.0f;                           /* (that was the last instrument's volume: the name first) */
-    /* a loop is there: say how to play this instrument over it (under the name, where the toasts go) */
-    if (hint && st.seq[0] != SEQ_STEP)
-        toast(st.seq[6] ? "REC: NEW LAYER" : "SEQ + REC: LAYERS", 0, 0, 0, -1);
     mark_dirty();
 }
 
@@ -305,243 +288,8 @@ static APART void open_page(int pg)
         }
 }
 
-static APART void set_seq_mode(int m)
-{
-    if (m == st.seq[0])
-        return;
-    st.seq[0] = (uint8_t)m;
-    eng_post(EV_SEQ_MODE, 0);
-    if (page == PG_SEQ) {                        /* the last column is a different setting now */
-        const ParamDef *p = page_param(PG_SEQ, 3);
-        col_v[0] = (f32)m;
-        col_v[3] = (f32)(*page_value(PG_SEQ, 3) - p->min) / (f32)(p->max - p->min);
-    }
-    mark_dirty();
-}
-
-/* ---- the layer view (0.3.1, #55 #63): PLAY held with LAYERS on ---------------------------------
- * The sixteen white keys are the sixteen layers. A tap mutes or unmutes one; held a moment, it is the
- * only one heard (solo), and again, all are. Held with SELECT turned, its volume; held with REC, it is
- * cleared. While the sequencer runs, PLAY stops it only on a quick tap with nothing else touched. */
-static const uint8_t WHITE_KEY[NLAYER] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
-#define LV_SOLO_MS 800u
-static int lv_play, lv_used, lv_defer, lv_key = -1, lv_key_fired;
-static uint32_t lv_key_ms;
-
-static SMALL int layview_on(void) { return lv_play && (lv_used || now - btn_ms[H1_BTN_PLAY] > 250u); }
-
-static SMALL int seq_running(void)
-{
-    if (seq.mode == SEQ_STEP)
-        return seq.playing;
-    return seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_DUB || seq.loop_state == LOOP_REC;
-}
-
-static SMALL uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there and heard */
-{
-    uint32_t solo = 0, mute = 0, have = 0;
-    int i;
-    for (i = 0; i < NLAYER; i++)
-        if (st.layer[i].part) {
-            have |= 1u << i;
-            if (st.layer[i].rsv[1] & LAY_SOLO) solo |= 1u << i;
-            if (st.layer[i].rsv[1] & LAY_MUTE) mute |= 1u << i;
-        }
-    if (songp.on && songp.n && !solo)            /* SONG: the part playing says (as the engine has it) */
-        mute = songp.known & ~songp.mask[eng_song_part()];
-    return solo ? solo : have & ~mute;
-}
-
-static SMALL uint32_t layview_leds(void)
-{
-    uint32_t m = 0, heard = lay_heard();
-    int i;
-    for (i = 0; i < NLAYER; i++)
-        if ((heard >> i & 1u) && (!(st.layer[i].rsv[1] & LAY_SOLO) || fractf(tsec * 2.5f) < 0.6f))
-            m |= 1u << WHITE_KEY[i];
-    return m;
-}
-
-static APART void lv_toast(int k, const char *what)
-{
-    toast("LAYER ", k + 1, 1, what, -1);
-}
-
-static APART void lv_key_up(int k)
-{
-    Layer *l = &st.layer[k];
-    if (!l->part) {
-        lv_toast(k, " EMPTY");
-        return;
-    }
-    l->rsv[1] ^= LAY_MUTE;
-    lv_toast(k, l->rsv[1] & LAY_MUTE ? " MUTED" : " ON");
-    mark_dirty();
-}
-
-/* SONG (0.4.0), with PLAY held and no layer key: OCT+ makes a part of the layers heard now, OCT- takes the
- * last part off, EDIT turns the song on and off */
-static APART int song_button(int btn)
-{
-    uint32_t have = 0;
-    int i;
-    if (btn != H1_BTN_OCTUP && btn != H1_BTN_OCTDN && btn != H1_BTN_EDIT)
-        return 0;
-    lv_used = 1;
-    btn_fired[btn] = 3;
-    for (i = 0; i < NLAYER; i++)
-        if (st.layer[i].part)
-            have |= 1u << i;
-    if (btn == H1_BTN_OCTUP) {
-        if (!have)
-            toast("NO LAYERS", 0, 0, 0, -1);
-        else if (songp.n >= NSONG)
-            toast("SONG FULL", 0, 0, 0, -1);
-        else {
-            songp.mask[songp.n] = (uint16_t)lay_heard();
-            songp.known |= (uint16_t)have;
-            songp.n++;
-            toast("PART ", songp.n, 1, " ADDED", -1);
-        }
-    } else if (btn == H1_BTN_OCTDN) {
-        if (!songp.n)
-            toast("NO PARTS", 0, 0, 0, -1);
-        else {
-            songp.n--;
-            toast("PART ", songp.n + 1, 1, " REMOVED", -1);
-            if (!songp.n)
-                songp.on = 0;
-        }
-    } else if (!songp.n)
-        toast("NO PARTS: OCT+ ADDS", 0, 0, 0, -1);
-    else {
-        songp.on ^= 1;
-        if (songp.on)
-            toast("SONG ON: ", songp.n, 1, " PARTS", -1);
-        else
-            toast("SONG OFF", 0, 0, 0, -1);
-    }
-    return 1;
-}
-
-/* a button pressed while PLAY is held: REC on a layer key clears that layer */
-static APART int layview_button(int btn)
-{
-    if (lv_play && lv_key < 0)
-        return song_button(btn);
-    if (!lv_play || btn != H1_BTN_REC || lv_key < 0)
-        return 0;
-    lv_used = lv_key_fired = 1;
-    btn_fired[btn] = 3;
-    if (st.layer[lv_key].part) {
-        eng_post(EV_CLEAR_LAY, lv_key + 1);
-        lv_toast(lv_key, " CLEARED");
-        mark_dirty();
-    } else
-        lv_toast(lv_key, " EMPTY");
-    return 1;
-}
-
-/* a key while PLAY is held: 1 when the layer view took it */
-static APART int layview_key(int key, int down)
-{
-    int k;
-    if (!lv_play)
-        return 0;
-    for (k = 0; k < NLAYER && WHITE_KEY[k] != key; k++)
-        ;
-    lv_used = 1;
-    if (down) {
-        if (k < NLAYER) {
-            lv_key = k;
-            lv_key_ms = now;
-            lv_key_fired = 0;
-        }
-    } else if (k < NLAYER && k == lv_key) {
-        if (!lv_key_fired)
-            lv_key_up(k);
-        lv_key = -1;
-    }
-    return 1;
-}
-
-static APART void layview_hold(void)
-{
-    Layer *l;
-    if (lv_key < 0 || lv_key_fired || now - lv_key_ms <= LV_SOLO_MS)
-        return;
-    lv_key_fired = 1;
-    l = &st.layer[lv_key];
-    if (!l->part) {
-        lv_toast(lv_key, " EMPTY");
-        return;
-    }
-    if (l->rsv[1] & LAY_SOLO) {
-        l->rsv[1] &= ~LAY_SOLO;
-        lv_toast(lv_key, " SOLO OFF");
-    } else {
-        int i;
-        for (i = 0; i < NLAYER; i++)             /* one at a time: the one held is the one heard */
-            st.layer[i].rsv[1] &= ~LAY_SOLO;
-        l->rsv[1] = (uint8_t)((l->rsv[1] | LAY_SOLO) & ~LAY_MUTE);
-        lv_toast(lv_key, " SOLO");
-    }
-    mark_dirty();
-}
-
-static APART void layview_volume(int d)
-{
-    Layer *l = &st.layer[lv_key];
-    int v;
-    lv_key_fired = 1;
-    if (!l->part) {
-        lv_toast(lv_key, " EMPTY");
-        return;
-    }
-    v = iclamp(100 - l->rsv[0] + d, 0, 100);
-    l->rsv[0] = (uint8_t)(100 - v);
-    toast("LAYER ", lv_key + 1, 1, 0, -1);
-    put_i(put_s(toast_s + 7 + (lv_key >= 9), " VOL "), v);
-    mark_dirty();
-}
-
-static SMALL int pat_mode(void) { return st.seq[0] == SEQ_STEP; }
-
-/* the view: a card for each layer, four by four, the white keys' order */
-static APART void draw_layview(void)
-{
-    uint32_t heard = lay_heard();
-    int i;
-    char b[4], b2[16];
-    g_mode(G_PAINT);
-    g_rect(4.0f, 30.0f, 232.0f, 178.0f, 0.0f);
-    g_mode(G_MAX);
-    if (songp.n) {                               /* SONG: "SONG 2/4" playing, "SONG 4 PARTS" off */
-        char *d = put_s(b2, "SONG ");
-        if (songp.on)
-            d = put_s(put_i(d, eng_song_part() + 1), "/");
-        put_s(put_i(d, songp.n), songp.on ? "" : " PARTS");
-        g_text(120.0f, 34.0f, b2, 12.0f, 1.6f, 1.0f, 1);
-    } else
-        g_text(120.0f, 34.0f, "LAYERS", 12.0f, 1.6f, 1.0f, 1);
-    for (i = 0; i < NLAYER; i++) {
-        const Layer *l = &st.layer[i];
-        f32 x = 10.0f + (f32)(i & 3) * 56.0f, y = 54.0f + (f32)(i >> 2) * 37.0f, a;
-        int on = (int)(heard >> i & 1u);
-        a = !l->part ? 0.2f : (on ? 1.0f : 0.4f);
-        g_line(x, y, x + 50.0f, y, i == lv_key ? 3.0f : 1.4f, a);
-        put_i(b, i + 1);
-        g_text(x, y + 4.0f, b, 9.0f, 1.2f, a, 0);
-        if (!l->part)
-            continue;
-        if (l->rsv[1] & LAY_SOLO)
-            g_disc(x + 46.0f, y + 8.0f, 3.0f, 1.0f);
-        else if (l->rsv[1] & LAY_MUTE)
-            g_text(x + 50.0f, y + 4.0f, "M", 9.0f, 1.2f, 0.7f, 2);
-        fit_text(x + 25.0f, y + 16.0f, insts[PART_INST(l->part)]->name, 8.0f, 50.0f, a);
-        g_line(x, y + 30.0f, x + 50.0f * (f32)(100 - l->rsv[0]) * 0.01f, y + 30.0f, 2.0f, a * 0.8f);
-    }
-}
+/* the white keys, left to right */
+static const uint8_t WHITE_KEY[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 
 static void pt_entry(int key, int note);      /* (ui_pattern.inc) */
 
@@ -549,9 +297,7 @@ static SMALL void ui_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
-    if (pat_mode() && !key_down[key] && pat_key(key, down))   /* (a note already sounding ends as a note) */
-        return;
-    if ((down || !key_down[key]) && layview_key(key, down))
+    if (!key_down[key] && pat_key(key, down))   /* (a note already sounding ends as a note) */
         return;
     if (down) {
         int note = scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID;
@@ -763,7 +509,7 @@ static SMALL void ui_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
         return;
-    if (btn == H1_BTN_EDIT && pat_mode()) {
+    if (btn == H1_BTN_EDIT) {
         if (down)
             arm_drum_clear();
         else if (pt_wipe && !btn_fired[btn]) {
@@ -777,7 +523,7 @@ static SMALL void ui_button(int btn, int down)
             return;
         }
     }
-    if (pat_mode() && pat_button(btn, down))
+    if (pat_button(btn, down))
         return;
     if (!down) {
         btn_held &= ~(1u << btn);
@@ -786,17 +532,9 @@ static SMALL void ui_button(int btn, int down)
             if (!btn_fired[btn])
                 open_page(PG_FX);
         }
-        if (btn == H1_BTN_PLAY) {
-            if (lv_defer && !lv_used && now - btn_ms[btn] < 600u)
-                eng_post(EV_PLAY, 0);
-            lv_play = lv_defer = 0;
-            lv_key = -1;
-        }
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
         if (btn_fired[btn])
             return;
-        if (btn == H1_BTN_REC)
-            eng_post(EV_REC, 0);
         if (btn == H1_BTN_GLO)
             open_page(PG_GLO);
         if (btn == H1_BTN_SEQ)
@@ -812,9 +550,7 @@ static SMALL void ui_button(int btn, int down)
             toast("SAVED", 0, 0, 0, -1);
         }
         if (btn == H1_BTN_EDIT) {
-            if (seq.mode == SEQ_STEP && seq.write && page == PG_HOME)
-                eng_post(EV_STEP_REST, 0);       /* writing steps: a rest */
-            else if (page != PG_HOME) {          /* on a page: home, with the knob strip up (#49) */
+            if (page != PG_HOME) {          /* on a page: home, with the knob strip up (#49) */
                 page = PG_HOME;
                 st.hud = 1;
                 mark_dirty();
@@ -830,43 +566,13 @@ static SMALL void ui_button(int btn, int down)
     btn_held |= 1u << btn;
     btn_ms[btn] = now;
     btn_fired[btn] = 0;
-    if (clear_all) {                             /* asked "TAP REC: CLEAR ALL": REC clears, anything else is a no */
-        clear_all = 0;
-        if (btn == H1_BTN_REC) {
-            btn_fired[btn] = 3;
-            eng_post(EV_CLEAR, 0);
-            toast("ALL CLEARED", 0, 0, 0, -1);
-            return;
-        }
-    }
-    if (layview_button(btn))
-        return;
-    /* SEQ and REC together: LAYERS. Whichever lands second makes the pair, and neither then does what
-     * it does alone (a pair made after one of them has already done its hold does nothing). */
-    if (btn == H1_BTN_SEQ || btn == H1_BTN_REC) {
-        int other = btn == H1_BTN_SEQ ? H1_BTN_REC : H1_BTN_SEQ;
-        if (btn_held & (1u << other)) {
-            if (!btn_fired[other]) {
-                st.seq[6] ^= 1;
-                toast(st.seq[6] ? "LAYERS ON" : "LAYERS OFF", 0, 0, 0, -1);
-                mark_dirty();
-            }
-            btn_fired[btn] = btn_fired[other] = 3;
-            return;
-        }
-    }
     switch (btn) {
     case H1_BTN_SEL: open_page(PG_KEYS); break;
     case H1_BTN_ENV: open_page(PG_ENV); break;
     case H1_BTN_LFO: open_page(PG_LFO); break;
     case H1_BTN_ARP: open_page(PG_ARP); break;
     case H1_BTN_PLAY:
-        lv_used = 0;
-        lv_key = -1;
-        lv_play = st.seq[6] && !pat_mode();      /* LAYERS: held, the layer view */
-        lv_defer = lv_play && seq_running();     /* (running: it stops on the way up, if PLAY was only tapped) */
-        if (!lv_defer)
-            eng_post(EV_PLAY, 0);
+        eng_post(EV_PLAY, 0);
         break;
     case H1_BTN_OCTDN:
         octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1);
@@ -919,43 +625,11 @@ SMALL void h1_toast(const char *text)
 
 static APART void holds(void)
 {
-    layview_hold();
     /* hold EDIT: the ring comes up with the volume of the instrument in hand, for SELECT to turn. (A
      * turn of SELECT before that does the same at once: h1_encoder.) */
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pt_held && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 1;
         ring_show(RING_INST);
-    }
-    /* hold REC: clear. With LAYERS on, first what was recorded on the instrument in hand, and held on to
-     * three seconds, the lot (as SAVE resets a step further the longer it is held). */
-    if (!pat_mode() && (btn_held & (1u << H1_BTN_REC)) && !btn_fired[H1_BTN_REC] && now - btn_ms[H1_BTN_REC] > 700u) {
-        btn_fired[H1_BTN_REC] = 1;
-        if (st.seq[6] && eng_seq_has(st.inst)) {
-            eng_post(EV_CLEAR, 1 + st.inst);
-            toast(insts[st.inst]->name, 0, 0, " CLEARED", -1);
-            btn_fired[H1_BTN_REC] = 2;           /* (and the lot, if it stays down) */
-        } else if (st.seq[6]) {
-            toast(insts[st.inst]->name, 0, 0, " EMPTY", -1);   /* nothing of this instrument's to clear */
-            btn_fired[H1_BTN_REC] = 2;
-        } else {
-            eng_post(EV_CLEAR, 0);
-            toast(st.seq[0] == SEQ_STEP ? "STEPS CLEARED" : "LOOP CLEARED", 0, 0, 0, -1);
-        }
-    }
-    if ((btn_held & (1u << H1_BTN_REC)) && btn_fired[H1_BTN_REC] == 2 && now - btn_ms[H1_BTN_REC] > 3000u) {
-        btn_fired[H1_BTN_REC] = 1;               /* the lot only once REC is pressed again: no clearing it all by
-                                                  * holding a moment too long (#49) */
-        clear_all_ms = now;
-        clear_all = 1;
-        toast("TAP REC: CLEAR ALL", 0, 0, 0, -1);
-    }
-    if (clear_all && now - clear_all_ms > 3000u)
-        clear_all = 0;
-    if ((btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 550u
-        && !(pat_mode() && (pt_grid || sq_is_drum(sqi.sel)))) {     /* (there it waits for SEQ to go up) */
-        btn_fired[H1_BTN_SEQ] = 1;
-        set_seq_mode(st.seq[0] == SEQ_STEP ? SEQ_LOOP : SEQ_STEP);
-        toast(O_SEQMODE[st.seq[0]], 0, 0, 0, -1);
     }
     if ((btn_held & (1u << H1_BTN_SEL)) && !btn_fired[H1_BTN_SEL] && now - btn_ms[H1_BTN_SEL] > 550u && st.keys[3]) {
         btn_fired[H1_BTN_SEL] = 1;               /* (its light means HOLD: hold it to let everything go) */
@@ -1088,19 +762,17 @@ static APART void set_param(int i, int v)
     active_col = i;
     if (v == *q)
         return;
-    if (page == PG_SEQ && i == 0) {
-        set_seq_mode(v);
+    if (page == PG_SEQ && i == 1) {              /* MASTER: the pattern's, written by the sequencer */
+        sq_post(SQ_MLEN, v, 0, 0);
         return;
     }
     if (page == PG_MIDI && i == OPT_CHAN)
         eng_mout3(0xB0u, 123u, 0u);              /* (what was sent on the old channel is let go there) */
     *q = (uint8_t)v;
-    if (page == PG_FX && pat_mode())
+    if (page == PG_FX)
         sq_post(SQ_TOUCH, 0, 0, 0);
     if (page == PG_KEYS && i == 3 && v != 1)
         eng_post(EV_UNLATCH, 0);
-    if (page == PG_FX && opt[OPT_FX] && !pat_mode())            /* FX ALL: every instrument's FX the same, so a change of */
-        fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
     if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
         opt_pack();
         if (page == PG_PLAY && i == 0 && v)
@@ -1115,7 +787,7 @@ static APART void set_param(int i, int v)
     mark_dirty();
 }
 
-static SMALL int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
+static SMALL int step_cursor_live(void) { return page == PG_HOME && seq.write; }
 
 static SMALL void ui_encoder(int enc, int d)
 {
@@ -1123,7 +795,7 @@ static SMALL void ui_encoder(int enc, int d)
         return;
     if (fx_turn(enc, d))
         return;
-    if (pat_mode() && pat_encoder(enc, d))
+    if (pat_encoder(enc, d))
         return;
     switch (enc) {
     case H1_ENC_PRESET:
@@ -1133,9 +805,7 @@ static SMALL void ui_encoder(int enc, int d)
         set_algo(st.ip[st.inst].algo + d);
         break;
     case H1_ENC_SELECT:
-        if (lv_play && lv_key >= 0)              /* the layer view, a layer's key held: its volume */
-            layview_volume(accel(enc, d));
-        else if (btn_held & (1u << H1_BTN_EDIT)) {    /* EDIT held: the instrument's volume, on any page */
+        if (btn_held & (1u << H1_BTN_EDIT)) {    /* EDIT held: the instrument's volume, on any page */
             btn_fired[H1_BTN_EDIT] = 1;
             set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
         } else if (step_cursor_live())
@@ -1432,44 +1102,28 @@ static SMALL void rsquare(f32 x, f32 y, f32 sz, f32 a)
     g_rect(x, y + 1.0f, sz, sz - 2.0f, a);
 }
 
-/* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
- * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
- * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
+/* The sequencer's mark, along the very bottom: one notch a step of the track in hand, in groups of sixteen
+ * (its pages), a little taller on the beats; a step that holds a trig stands up, the one sounding is
+ * brightest, and step record's cursor blinks under a dot. */
 static SMALL void draw_seq_mark(void)
 {
-    int s = seq.loop_state, i, n, pb, show;
+    SqInfo q;
+    int i, n, pb = 16, groups, show;
     f32 gap, pitch, w, x;
-    if (seq.mode == SEQ_LOOP) {
-        if (s == LOOP_EMPTY || s == LOOP_IDLE)
-            return;
-        if (s == LOOP_ARMED) {
-            if (fractf(tsec * 2.0f) < 0.5f)
-                g_disc(228.0f, 228.0f, 4.0f, 1.0f);
-            return;
-        }
-        g_line(0.0f, 238.5f, 240.0f * seq.loop_pos, 238.5f, 2.0f, s == LOOP_PLAY ? 0.6f : 1.0f);
-        if (s != LOOP_PLAY)
-            g_disc(228.0f, 228.0f, 4.0f, 1.0f);
-        if (st.seq[6] && !pat_mode())            /* LAYERS: a dot a layer, the one being recorded blinking */
-            for (i = 0; i < layers_n && i < NLAYER; i++) {
-                int rec = layer_rec_was && i == layers_n - 1;
-                g_disc(8.0f + (f32)i * 7.0f, 230.0f, 2.2f, rec ? (fractf(tsec * 2.0f) < 0.5f ? 1.0f : 0.3f) : 0.75f);
-            }
-        return;
-    }
-    n = seq.nsteps;
-    pb = seq.per_bar;
-    show = seq.playing || seq.write || page == PG_SEQ;
+    sq_info(&q);
+    n = q.len;
+    show = q.playing || q.steprec || page == PG_SEQ;
     for (i = 0; i < n && !show; i++)
-        show = st.steps[i][0] != 0;
+        show = sq_step_used(q.sel, i);
     if (!show || n < 1)
         return;
-    gap = seq.bars > 1 ? 5.0f : 0.0f;
-    pitch = (232.0f - gap * (f32)(seq.bars - 1)) / (f32)n;
+    groups = (n + pb - 1) / pb;
+    gap = groups > 1 ? 5.0f : 0.0f;
+    pitch = (232.0f - gap * (f32)(groups - 1)) / (f32)n;
     w = clampf((f32)ifloor(pitch - 1.0f), 1.0f, 3.0f);
     for (i = 0; i < n; i++) {
-        int acc = seq_accent((i % pb) * seq_grid_ticks()), full = st.steps[i][0] != 0;
-        int at = seq.playing && i == seq.at, cur = seq.write && !seq.playing && i == seq.cursor;
+        int acc = seq_accent((i * SQ_STEP_TICKS) % seq_bar_ticks()), full = sq_step_used(q.sel, i);
+        int at = q.playing && i == q.at, cur = q.steprec && !q.playing && i == q.cursor;
         f32 h = full ? 7.0f : (acc == 2 ? 4.0f : (acc ? 3.0f : 2.0f)), a = full ? 0.85f : (acc ? 0.5f : 0.3f);
         x = 4.0f + (f32)i * pitch + gap * (f32)(i / pb) + (pitch - w) * 0.5f;
         x = (f32)ifloor(x + 0.5f);
@@ -1505,22 +1159,11 @@ static SMALL void draw_page(void)
         g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
     }
     if (page == PG_SEQ) {
-        /* The sequencer's buttons do three things held or paired, more than the line holds: they go by
-         * as a marquee, still for a moment when the page opens, then round and round. */
-        const char *hint[4];
-        f32 wd[4], total = 0.0f, off, x;
-        int nh = st.seq[6] ? 4 : 3;
-        hint[0] = "HOLD SEQ: LOOP / STEP";
-        hint[1] = st.seq[6] ? "SEQ + REC: LAYERS ON" : "SEQ + REC: LAYERS OFF";
-        hint[2] = st.seq[6] ? "HOLD REC: CLEAR PART, THEN ALL" : "HOLD REC: CLEAR";
-        hint[3] = "NEW INSTRUMENT, REC: A NEW LAYER";
-        if (pat_mode()) {
-            hint[0] = "HOLD SEQ: LOOP / STEP";
-            hint[1] = "REC: GRID  REC + PLAY: LIVE";
-            hint[2] = "SEQ + REC: STEP REC";
-            hint[3] = "EDIT + SAVE: UNDO";
-            nh = 4;
-        }
+        /* The sequencer's buttons do more held or paired than the line holds: they go by as a marquee,
+         * still for a moment when the page opens, then round and round. */
+        static const char *const hint[3] = {"REC: GRID  REC + PLAY: LIVE", "SEQ + REC: STEP REC", "EDIT + SAVE: UNDO"};
+        f32 wd[3], total = 0.0f, off, x;
+        int nh = 3;
         for (i = 0; i < nh; i++) {
             wd[i] = g_text_w(hint[i], 8.0f) + 22.0f;
             total += wd[i];
@@ -1604,18 +1247,6 @@ SMALL void ui_frame(uint32_t now_ms)
         seq_write_was = seq.write;
         toast(seq.write ? "STEP REC" : "STEP REC OFF", 0, 0, 0, -1);
     }
-    if (st.seq[6] && ((frame_n & 7u) == 0 || layer_rec_was != eng_layer_rec()))
-        layers_n = eng_layer_count();
-    {
-        int lr = st.seq[6] && !pat_mode() ? eng_layer_rec() : 0;   /* LAYERS: a take has begun on a new layer */
-        if (lr && !layer_rec_was)
-            toast("LAYER ", layers_n, 1, 0, -1);
-        layer_rec_was = lr;
-    }
-    if (eng_loop_full() != loop_full_was) {          /* the loop has no room for another note: say so, every */
-        loop_full_was = eng_loop_full();             /* time one is turned away, rather than lose it quietly */
-        toast("LOOP FULL", 0, 0, 0, -1);
-    }
     for (i = 0; i < 4; i++) {
         if (vis.fresh) {
             vk[i] = vis.k[i];
@@ -1668,8 +1299,6 @@ SMALL void ui_frame(uint32_t now_ms)
         draw_seq_mark();
         draw_toast();
     }
-    if (layview_on())
-        draw_layview();
     draw_volume(dt);
     vis.fresh = 0;
     vis.enter += dt;
@@ -1687,10 +1316,7 @@ SMALL void ui_init(void)
     dirty = 0;                                   /* what is in RAM is what was loaded: nothing to save */
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
-    lv_play = lv_defer = 0;
-    lv_key = -1;
     pat_init();
-    clear_all = 0;
     glob_held = -1;
     master_raw = -1;
     ring_t = 9.0f;
@@ -1831,9 +1457,7 @@ SMALL uint32_t h1_key_leds(void)
     uint32_t m;
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
-    if (layview_on())
-        return layview_leds();
-    if (pat_mode() && pat_key_leds(&m))
+    if (pat_key_leds(&m))
         return m;
     if ((page == PG_SEQ || seq.write || opt[OPT_LEDS] == 1) && eng_seq_leds(&m, page == PG_SEQ, fractf(tsec * 2.2f) < 0.6f))
         return m;
@@ -1865,20 +1489,16 @@ SMALL uint32_t h1_button_leds(void)
 {
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;
-    int s = seq.mode == SEQ_LOOP ? seq.loop_state : LOOP_EMPTY, blink = fractf(tsec * 2.5f) < 0.5f;
+    int blink = fractf(tsec * 2.5f) < 0.5f;
     if (page != PG_HOME && page < PG_BUTTONS)
         m |= 1u << PAGE_BTN[page];
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f))
         m |= 1u << H1_BTN_ARP;
     if (st.hud) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
-    if (s == LOOP_PLAY || s == LOOP_DUB || s == LOOP_REC) m |= 1u << H1_BTN_PLAY;
-    if (s == LOOP_REC || s == LOOP_DUB || (s == LOOP_ARMED && blink)) m |= 1u << H1_BTN_REC;
-    if (seq.mode == SEQ_STEP) {
-        if (seq.playing) m |= 1u << H1_BTN_PLAY;
-        if (seq.write || pt_grid) m |= 1u << H1_BTN_REC;
-        if (sq_recording() && blink) m |= 1u << H1_BTN_REC;
-    }
+    if (seq.playing) m |= 1u << H1_BTN_PLAY;
+    if (seq.write || pt_grid) m |= 1u << H1_BTN_REC;
+    if (sq_recording() && blink) m |= 1u << H1_BTN_REC;
     if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
     if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
     return m;

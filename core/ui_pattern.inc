@@ -53,7 +53,7 @@ static SMALL void pat_init(void)
     pt_dkeys = pt_nmask = pt_wipe = pt_has = 0;
 }
 
-static SMALL int pat_grid_shown(void) { return pat_mode() && (pt_grid || sqi.steprec); }
+static SMALL int pat_grid_shown(void) { return pt_grid || sqi.steprec; }
 static SMALL int pt_abs(int k) { return pt_page * 16 + k; }
 
 static SMALL void pt_drop_holds(void)
@@ -71,11 +71,6 @@ static SMALL void pt_toast_track(void)
 
 static SMALL void pat_frame(void)
 {
-    if (!pat_mode()) {
-        if (pt_grid || pt_held)
-            pat_init();
-        return;
-    }
     sq_info(&sqi);
     if (pt_inst < 0) {
         pt_inst = st.inst;
@@ -153,7 +148,7 @@ static SMALL int pt_value(int step, int param)     /* what that step sounds with
 static SMALL int pat_shown(int pg, int i, int v, int *locked)
 {
     int p = pt_param(pg, i), s;
-    if (!pat_mode() || p < 0)
+    if (p < 0)
         return v;
     s = pt_first();
     if (s >= 0) {
@@ -402,10 +397,8 @@ static SMALL int pat_button(int btn, int down)
             pt_grid_set(!pt_grid);
         return 1;
     }
-    if (btn == H1_BTN_SEQ && (pt_grid || pt_drums()) && now - btn_ms[btn] > 550u) {
-        btn_held &= ~(1u << btn);                 /* held and nothing done with it: LOOP */
-        set_seq_mode(SEQ_LOOP);
-        toast(O_SEQMODE[st.seq[0]], 0, 0, 0, -1);
+    if (btn == H1_BTN_SEQ && now - btn_ms[btn] > 550u) {
+        btn_held &= ~(1u << btn);                 /* held (to play keys on the grid): nothing on the way up */
         return 1;
     }
     if (btn == H1_BTN_SEQ && pt_grid) {
@@ -646,7 +639,7 @@ static SMALL int pat_key(int key, int down)
 static SMALL void pt_entry(int key, int note)
 {
     int k, first = 1;
-    if (!pt_nmask || !pat_mode())
+    if (!pt_nmask)
         return;
     for (k = 0; k < H1_NKEYS; k++)
         if (k != key && key_down[k])
