@@ -2,9 +2,8 @@
  *
  *   ARP          a key held while the ARP is switched on still lets its note go (#56); HOLD ARP latches only
  *                while the ARP runs
- *   layer view   PLAY held with LAYERS: a white key mutes its layer, held it solos it, with SELECT its
- *                volume, with REC it is cleared (#55 #63); a quick tap of PLAY still stops
- *   layers       a layer's note starts on the layer's own knobs (TILT's BOUNCE, #52)
+ *   (the layer view and a layer's own knobs went with the loop recorder; the sequencer's tracks:
+ *    tests/pattern.c and tests/step3.c)
  *   MIDI page    CHAN, BEND, WHEEL, PEDAL: off as before until set
  *   SETUP page   saved in the state's spare bytes: a 0.3.0 state reads as every setting off, a damaged one too
  *   CPU guard    reported over its limit, fewer voices; back under, all of them
@@ -53,24 +52,7 @@ static int sounding(void)
         n += voices[v].stage != 0;
     return n;
 }
-/* the layers the sequencer sounds over a while: bit l - 1 */
-static uint32_t heard(int msec)
-{
-    static int32_t out[512];
-    int blocks = msec * 441 / 2560 + 1, i, v;
-    uint32_t m = 0;
-    for (i = 0; i < blocks; i++) {
-        h1_render(out, 256);
-        if (i % 3 == 0)
-            h1_frame(ms += 17);
-        for (v = 0; v < NVOICE; v++)
-            if (voices[v].stage && voices[v].gate && voices[v].seq && voices[v].lay)
-                m |= 1u << (voices[v].lay - 1);
-    }
-    return m;
-}
 enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, TWANG, LAVA, KNOT, INK, BARD, TURBO, TILT, PLUNK };
-static const int WHITE[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 
 int main(void)
 {
@@ -225,84 +207,20 @@ int main(void)
     tap(H1_BTN_HOME);
     go(300);
 
-    /* ---- the layer view ---- */
-    CHECK(h1_layers(), "LAYERS is on");
+    /* (something for the sequencer to play: two notes recorded live, and it plays on) */
     inst(COZY);
-    tap(H1_BTN_REC);
+    h1_button(H1_BTN_REC, 1); go(30); h1_button(H1_BTN_PLAY, 1); go(30);
+    h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(30);
     note(0, 200);
     note(4, 200);
-    go(2200);
-    tap(H1_BTN_REC);                             /* layer 1: COZY */
-    inst(ORBIT);
     tap(H1_BTN_REC);
-    note(7, 300);
-    go(1500);
-    tap(H1_BTN_REC);                             /* layer 2: ORBIT, over it */
-    go(5000);
-    CHECK(st.layer[0].part && st.layer[1].part, "two layers");
-    CHECK(heard(5000) == 3u, "both are heard");
-    h1_button(H1_BTN_PLAY, 1);
-    go(400);
-    CHECK(h1_key_leds() == (1u << WHITE[0] | 1u << WHITE[1]), "PLAY held: the white keys show the layers there");
-    h1_key(WHITE[0], 1); go(100); h1_key(WHITE[0], 0); go(40);
-    h1_button(H1_BTN_PLAY, 0);
-    go(100);
-    CHECK(st.layer[0].rsv[1] & LAY_MUTE, "a white key's tap mutes its layer");
-    CHECK(heard(5000) == 2u, "and it is not heard; the loop plays on");
-    h1_button(H1_BTN_PLAY, 1);
-    go(100);
-    h1_key(WHITE[0], 1); go(100); h1_key(WHITE[0], 0); go(40);
-    h1_key(WHITE[1], 1); go(1000); h1_key(WHITE[1], 0); go(40);   /* layer 2 held: solo */
-    h1_button(H1_BTN_PLAY, 0);
-    go(100);
-    CHECK(!(st.layer[0].rsv[1] & LAY_MUTE) && (st.layer[1].rsv[1] & LAY_SOLO), "a tap unmutes, a hold solos");
-    CHECK(heard(5000) == 2u, "solo: only that one heard");
-    h1_button(H1_BTN_PLAY, 1);
-    go(100);
-    h1_key(WHITE[1], 1); go(1000); h1_key(WHITE[1], 0); go(40);
-    h1_key(WHITE[0], 1);
-    go(100);
-    for (i = 0; i < 10; i++) {
-        h1_encoder(H1_ENC_SELECT, -1);           /* (a click at a time: no acceleration) */
-        go(120);
-    }
-    h1_key(WHITE[0], 0);
-    go(40);
-    h1_button(H1_BTN_PLAY, 0);
-    go(100);
-    CHECK(!(st.layer[1].rsv[1] & LAY_SOLO), "held again: solo off");
-    CHECK(st.layer[0].rsv[0] == 10 && !(st.layer[0].rsv[1] & LAY_MUTE), "a key held with SELECT: its volume, and no mute");
-    CHECK(heard(5000) == 3u, "both heard again");
     {
         SeqInfo si;
         eng_seq_info(&si);
-        CHECK(si.loop_state == LOOP_PLAY, "none of that stopped the loop");
+        CHECK(si.playing, "live recording ended, the pattern plays on");
     }
-    h1_button(H1_BTN_PLAY, 1);
-    go(100);
-    h1_key(WHITE[0], 1);
-    go(100);
-    tap(H1_BTN_REC);
-    h1_key(WHITE[0], 0);
-    go(40);
-    h1_button(H1_BTN_PLAY, 0);
-    go(300);
-    CHECK(!st.layer[0].part && st.layer[1].part, "a key held with REC: that layer cleared, the other kept");
-    CHECK(heard(5000) == 2u, "and only the other heard");
-    tap(H1_BTN_PLAY);
-    go(200);
-    {
-        SeqInfo si;
-        eng_seq_info(&si);
-        CHECK(si.loop_state == LOOP_IDLE, "a quick tap of PLAY still stops it");
-    }
-    tap(H1_BTN_PLAY);
-    go(200);
-    {
-        SeqInfo si;
-        eng_seq_info(&si);
-        CHECK(si.loop_state == LOOP_PLAY, "and starts it at once");
-    }
+    tap(H1_BTN_HOME);                            /* (out of the grid) */
+    if (h1_page() != 0) tap(H1_BTN_HOME);
 
     /* ---- the keys show what sounds, the steps only on SEQ (#49) ---- */
     go(3000);
@@ -318,54 +236,11 @@ int main(void)
             again |= h1_key_leds();
         }
         tap(H1_BTN_HOME);
-        CHECK(again != lit, "the SEQ page shows the loop on the keys, home shows what sounds");
+        CHECK(again != lit, "the SEQ page shows the steps on the keys, home shows what sounds");
     }
-
-    /* ---- a layer's note starts on the layer's knobs: TILT's BOUNCE (#52) ---- */
-    hold(H1_BTN_REC, 3200);
-    tap(H1_BTN_REC);
-    go(300);
-    inst(TILT);
-    KNOBS_NOW(TILT)[2] = 0;                      /* BOUNCE all the way down */
-    go(200);
-    tap(H1_BTN_REC);
-    note(0, 100);
-    note(2, 100);
-    go(2600);
-    tap(H1_BTN_REC);
-    go(200);
-    KNOBS_NOW(TILT)[2] = 100;                    /* and up, after the take */
-    {
-        static int32_t out[512];
-        f32 most = 0.0f;
-        int k, v, seqd = 0;
-        for (k = 0; k < 2000; k++) {
-            h1_render(out, 256);
-            if (k % 3 == 0)
-                h1_frame(ms += 17);
-            for (v = 0; v < NVOICE; v++)
-                if (voices[v].stage && voices[v].seq && voices[v].lay) {
-                    seqd = 1;
-                    if (voices[v].s[6] > most) most = voices[v].s[6];
-                }
-        }
-        CHECK(seqd, "the layer plays");
-        CHECK(most < 0.01f, "BOUNCE turned up after the take leaves the layer's drums as they were (#52)");
-    }
-    h1_key(0, 1);
-    go(10);
-    {
-        int v;
-        f32 most = 0.0f;
-        for (v = 0; v < NVOICE; v++)
-            if (voices[v].stage && !voices[v].seq && voices[v].s[6] > most) most = voices[v].s[6];
-        CHECK(most > 0.5f, "and a drum played now bounces");
-    }
-    h1_key(0, 0);
 
     /* ---- the CPU guard ---- */
-    hold(H1_BTN_REC, 3200);
-    tap(H1_BTN_REC);                             /* (everything cleared) */
+    tap(H1_BTN_PLAY);                            /* (the sequencer stopped) */
     go(300);
     inst(HAUNT);
     for (i = 0; i < 400; i++)
