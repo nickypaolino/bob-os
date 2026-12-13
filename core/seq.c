@@ -631,8 +631,11 @@ static SMALL void auto_write(void)                     /* the knobs being turned
 SMALL void sq_tick(f32 dticks)
 {
     int t, i;
-    if (!playing)
+    if (!playing) {                              /* stopped: a note heard while editing still ends */
+        for (t = 0; t < SQ_TRACKS; t++)
+            held_tick(t, dticks);
         return;
+    }
     rec_clock += dticks;
     mpos += dticks;
     if (mpos >= (f32)(PAT->mlen * SQ_STEP_TICKS)) {
