@@ -70,20 +70,20 @@ static struct { uint8_t val, have; f32 left; } autom[SQP_N];
 static int auto_step = -1;
 
 /* ---- small things ------------------------------------------------------------------------ */
-static int track_len(int t) { int n = PAT->trk[t].len; return n >= 1 && n <= SQ_STEPS ? n : 16; }
+static SMALL int track_len(int t) { int n = PAT->trk[t].len; return n >= 1 && n <= SQ_STEPS ? n : 16; }
 
-static void changed(void) { gen++; }
+static SMALL void changed(void) { gen++; }
 
 /* ---- the pools ----------------------------------------------------------------------------- */
 static uint32_t locked[SQ_TRACKS][2];        /* the pattern playing: the steps that may have locks, so that */
                                              /* a step without any costs no search of the pool */
-static void may_lock(int t, int s) { locked[t & (SQ_TRACKS - 1)][(s >> 5) & 1] |= 1u << (s & 31); }
-static int no_lock(int slot, int t, int s)
+static SMALL void may_lock(int t, int s) { locked[t & (SQ_TRACKS - 1)][(s >> 5) & 1] |= 1u << (s & 31); }
+static SMALL int no_lock(int slot, int t, int s)
 {
     return slot == bank.cur && !(locked[t & (SQ_TRACKS - 1)][(s >> 5) & 1] >> (s & 31) & 1u);
 }
 
-static void reindex(void)                    /* another pattern is the one playing, or its trigs moved */
+static SMALL void reindex(void)                    /* another pattern is the one playing, or its trigs moved */
 {
     int t, k;
     uint32_t i;
@@ -102,7 +102,7 @@ static void reindex(void)                    /* another pattern is the one playi
     }
 }
 
-static void slot_free(int slot)              /* every trig and lock of a slot */
+static SMALL void slot_free(int slot)              /* every trig and lock of a slot */
 {
     uint32_t i;
     for (i = 0; i < SQ_TRIGS; i++)
@@ -115,13 +115,13 @@ static void slot_free(int slot)              /* every trig and lock of a slot */
         reindex();
 }
 
-static void undo_drop(void)
+static SMALL void undo_drop(void)
 {
     undo_of = -1;
     slot_free(UNDO_SLOT);
 }
 
-static SqTrig *trig_alloc(void)              /* (undo's copy is given up before a new trig is refused) */
+static SMALL SqTrig *trig_alloc(void)              /* (undo's copy is given up before a new trig is refused) */
 {
     uint32_t i, j;
     for (;;) {
@@ -138,7 +138,7 @@ static SqTrig *trig_alloc(void)              /* (undo's copy is given up before 
     }
 }
 
-static SqLockE *lock_alloc(void)
+static SMALL SqLockE *lock_alloc(void)
 {
     uint32_t i, j;
     for (;;) {
@@ -155,7 +155,7 @@ static SqLockE *lock_alloc(void)
     }
 }
 
-static SqTrig *trig_find(int slot, int t, int k)
+static SMALL SqTrig *trig_find(int slot, int t, int k)
 {
     uint32_t i;
     uint8_t own = OWN(slot, t);
@@ -170,7 +170,7 @@ static SqTrig *trig_find(int slot, int t, int k)
 }
 
 /* the step to write on: what is there, or a new blank one. 0: the pool is full */
-static SqStep *step_new(int slot, int t, int k)
+static SMALL SqStep *step_new(int slot, int t, int k)
 {
     SqTrig *e = trig_find(slot, t, k);
     if (!e) {
@@ -186,7 +186,7 @@ static SqStep *step_new(int slot, int t, int k)
     return &e->s;
 }
 
-static void step_free(int slot, int t, int k)
+static SMALL void step_free(int slot, int t, int k)
 {
     SqTrig *e = trig_find(slot, t, k);
     if (!e)
@@ -197,14 +197,14 @@ static void step_free(int slot, int t, int k)
 }
 
 /* a step of the pattern playing, to read */
-static const SqStep *step_at(int t, int k)
+static SMALL const SqStep *step_at(int t, int k)
 {
     uint32_t i = bank.idx[t][k];
     return i ? &bank.trig[(i - 1u) % SQ_TRIGS].s : &BLANK;
 }
-static SqStep *step_has(int t, int k) { uint32_t i = bank.idx[t][k]; return i ? &bank.trig[(i - 1u) % SQ_TRIGS].s : 0; }
+static SMALL SqStep *step_has(int t, int k) { uint32_t i = bank.idx[t][k]; return i ? &bank.trig[(i - 1u) % SQ_TRIGS].s : 0; }
 
-static f32 step_time(int t, int k)           /* where in the cycle step k sounds: swing and micro timing */
+static SMALL f32 step_time(int t, int k)           /* where in the cycle step k sounds: swing and micro timing */
 {
     const SqStep *s = step_at(t, k % track_len(t));
     f32 sw = (k & 1) ? (f32)st.glo[1] * 0.01f * 0.34f * (f32)SQ_STEP_TICKS : 0.0f;
@@ -212,7 +212,7 @@ static f32 step_time(int t, int k)           /* where in the cycle step k sounds
 }
 
 /* ---- the locks ----------------------------------------------------------------------------- */
-static SqLockE *lock_find(int slot, int t, int s, int param)
+static SMALL SqLockE *lock_find(int slot, int t, int s, int param)
 {
     uint8_t own = OWN(slot, t);
     uint32_t i;
@@ -224,7 +224,7 @@ static SqLockE *lock_find(int slot, int t, int s, int param)
     return 0;
 }
 
-static void lock_add(int t, int s, int param, int val)   /* one the step is known not to have yet */
+static SMALL void lock_add(int t, int s, int param, int val)   /* one the step is known not to have yet */
 {
     SqLockE *l = lock_alloc();
     if (!l)
@@ -237,7 +237,7 @@ static void lock_add(int t, int s, int param, int val)   /* one the step is know
     changed();
 }
 
-static void lock_set(int t, int s, int param, int val)
+static SMALL void lock_set(int t, int s, int param, int val)
 {
     SqLockE *l = lock_find(bank.cur, t, s, param);
     if (!l) {
@@ -248,7 +248,7 @@ static void lock_set(int t, int s, int param, int val)
     changed();
 }
 
-static void lock_del_where(int t, int s0, int s1, int param)
+static SMALL void lock_del_where(int t, int s0, int s1, int param)
 {
     uint8_t own = OWN(bank.cur, t);
     uint32_t i;
@@ -261,7 +261,7 @@ static void lock_del_where(int t, int s0, int s1, int param)
     }
 }
 
-static uint32_t locks_of(int slot, int t, int s, uint8_t val[SQP_N])
+static SMALL uint32_t locks_of(int slot, int t, int s, uint8_t val[SQP_N])
 {
     uint8_t own = OWN(slot, t);
     uint32_t m = 0, i;
@@ -279,7 +279,7 @@ static uint32_t locks_of(int slot, int t, int s, uint8_t val[SQP_N])
 }
 
 /* ---- a track's sound ---------------------------------------------------------------------- */
-static void track_sound(const SqTrack *tk, int inst, int algo, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4])
+static SMALL void track_sound(const SqTrack *tk, int inst, int algo, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4])
 {
     int k;
     /* the track's own, unless it follows the instrument (it is new), or the sound asked for is another
@@ -292,7 +292,7 @@ static void track_sound(const SqTrack *tk, int inst, int algo, uint8_t knob[4], 
     }
 }
 
-static int track_part(int t)
+static SMALL int track_part(int t)
 {
     int p = PAT->trk[t].part;
     return part_ok((uint32_t)p) ? p : PART(0, 0);
@@ -303,10 +303,10 @@ static int track_part(int t)
  * hand's sound; sq_panel_sync puts it there before the next frame or input. Until then the panel still shows
  * another sound, which is not to be taken for this track's. */
 static volatile uint32_t panel_asked, panel_loaded;
-static int panel_waits(void) { return panel_asked != panel_loaded; }
+static SMALL int panel_waits(void) { return panel_asked != panel_loaded; }
 
 /* The panel holds the sound of the track in hand: what is on it goes into the track, every block. */
-void sq_capture(void)
+SMALL void sq_capture(void)
 {
     SqTrack *tk;
     uint8_t now[14];
@@ -334,13 +334,13 @@ void sq_capture(void)
 }
 
 /* a track's sound onto the panel: the engine takes the instrument at once, the panel follows */
-static void panel_load(int t)
+static SMALL void panel_load(int t)
 {
     panel_asked++;
     eng_sq_select(PART_INST(track_part(t)));
 }
 
-void sq_panel_sync(void)                     /* the main loop's */
+SMALL void sq_panel_sync(void)                     /* the main loop's */
 {
     uint32_t want = panel_asked;
     const SqTrack *tk;
@@ -363,7 +363,7 @@ void sq_panel_sync(void)                     /* the main loop's */
     panel_loaded = want;                     /* (asked again meanwhile: once more next time) */
 }
 
-void sq_enter(void)
+SMALL void sq_enter(void)
 {
     int t, any = 0;
     bank.sel &= SQ_TRACKS - 1;
@@ -377,7 +377,7 @@ void sq_enter(void)
 }
 
 /* ---- an empty bank ------------------------------------------------------------------------ */
-static void clear_pattern(int slot)
+static SMALL void clear_pattern(int slot)
 {
     /* the machines the tracks come with: drums, bass, keys, pad, lead, bells, FM, strings */
     static const InstDef *const DEF[SQ_TRACKS] = {&inst_bonk, &inst_lava, &inst_cozy, &inst_tide,
@@ -405,7 +405,7 @@ static void clear_pattern(int slot)
     p->mlen = 16;
 }
 
-static void pools_clear(void)
+static SMALL void pools_clear(void)
 {
     uint32_t i;
     for (i = 0; i < SQ_TRIGS; i++)
@@ -417,7 +417,7 @@ static void pools_clear(void)
     reindex();
 }
 
-static void runs_reset(void)
+static SMALL void runs_reset(void)
 {
     uint8_t *b = (uint8_t *)run;
     uint32_t n;
@@ -426,7 +426,7 @@ static void runs_reset(void)
     mpos = 0.0f;
 }
 
-void sq_reset(void)
+SMALL void sq_reset(void)
 {
     int i;
     uint8_t *b = (uint8_t *)sq_voice;
@@ -458,7 +458,7 @@ void sq_reset(void)
     }
 }
 
-void sq_import_old(void)
+SMALL void sq_import_old(void)
 {
     static const uint8_t SPD[3] = {2, SQ_SPEED_1X, 6};           /* 1/8 1/16 1/32 */
     uint8_t parts[SQ_TRACKS];
@@ -511,7 +511,7 @@ void sq_import_old(void)
 }
 
 /* ---- the transport ------------------------------------------------------------------------ */
-static void release_track(int t)
+static SMALL void release_track(int t)
 {
     int j;
     for (j = 0; j < SQ_NOTES; j++)
@@ -520,7 +520,7 @@ static void release_track(int t)
     eng_sq_off(t, -1);
 }
 
-void sq_play(void)
+SMALL void sq_play(void)
 {
     int t;
     for (t = 0; t < SQ_TRACKS; t++)
@@ -537,7 +537,7 @@ void sq_play(void)
     eng_click_restart();
 }
 
-void sq_stop(void)
+SMALL void sq_stop(void)
 {
     int t, i;
     for (t = 0; t < SQ_TRACKS; t++)
@@ -551,12 +551,12 @@ void sq_stop(void)
         autom[i].have = 0;
 }
 
-int sq_playing(void) { return playing; }
-int sq_recording(void) { return live; }
-int sq_click_tick(void) { return (int)mpos % seq_bar_ticks(); }
+SMALL int sq_playing(void) { return playing; }
+SMALL int sq_recording(void) { return live; }
+SMALL int sq_click_tick(void) { return (int)mpos % seq_bar_ticks(); }
 
 /* ---- trigs -------------------------------------------------------------------------------- */
-static int condition(int t, int c)
+static SMALL int condition(int t, int c)
 {
     Run *r = &run[t];
     int out, b, a, i;
@@ -587,7 +587,7 @@ static int condition(int t, int c)
     return out;
 }
 
-static void sound(int t, const SqStep *s, int vel)         /* a trig's notes, on the track's voice settings */
+static SMALL void sound(int t, const SqStep *s, int vel)         /* a trig's notes, on the track's voice settings */
 {
     Run *r = &run[t];
     int part = track_part(t), j;
@@ -598,7 +598,7 @@ static void sound(int t, const SqStep *s, int vel)         /* a trig's notes, on
             eng_sq_on(s->note[j] - 1, part, vel, &r->sv);
 }
 
-static void fire(int t, int k)
+static APART void fire(int t, int k)
 {
     SqPattern *p = PAT;
     Run *r = &run[t];
@@ -678,7 +678,7 @@ static void fire(int t, int k)
     sound(t, s, s->vel ? s->vel : 100);
 }
 
-static void held_tick(int t, f32 dt)
+static SMALL void held_tick(int t, f32 dt)
 {
     Run *r = &run[t];
     int j;
@@ -706,7 +706,7 @@ static void held_tick(int t, f32 dt)
     }
 }
 
-static void pattern_go(int n)
+static SMALL void pattern_go(int n)
 {
     int t;
     sq_capture();
@@ -719,7 +719,7 @@ static void pattern_go(int n)
     changed();
 }
 
-static void auto_write(void)                     /* the knobs being turned, onto the step the playhead is on */
+static SMALL void auto_write(void)                     /* the knobs being turned, onto the step the playhead is on */
 {
     int t = bank.sel, k = run[t].at, i;
     for (i = 0; i < SQP_N; i++)
@@ -735,7 +735,7 @@ static void auto_write(void)                     /* the knobs being turned, onto
         }
 }
 
-void sq_tick(f32 dticks)
+SMALL void sq_tick(f32 dticks)
 {
     int t, i;
     if (!playing)
@@ -799,7 +799,7 @@ void sq_tick(f32 dticks)
 }
 
 /* ---- notes played by hand ----------------------------------------------------------------- */
-static SqStep *step_add(int t, int k, int note, int vel)      /* 0: no room */
+static SMALL SqStep *step_add(int t, int k, int note, int vel)      /* 0: no room */
 {
     SqStep *s = step_new(bank.cur, t, k);
     int j;
@@ -818,7 +818,7 @@ static SqStep *step_add(int t, int k, int note, int vel)      /* 0: no room */
     return s;
 }
 
-static void record_on(int note, int vel)
+static SMALL void record_on(int note, int vel)
 {
     int t = bank.sel, len = track_len(t), k, raw, i, free = 0;
     Run *r = &run[t];
@@ -850,7 +850,7 @@ static void record_on(int note, int vel)
     rec_at[free].t = rec_clock;
 }
 
-static void record_off(int note)
+static SMALL void record_off(int note)
 {
     int i, t, len;
     SqStep *s;
@@ -869,7 +869,7 @@ static void record_off(int note)
     changed();
 }
 
-void sq_note(int note, int on, int vel)
+SMALL void sq_note(int note, int on, int vel)
 {
     uint32_t bit;
     note &= 127;
@@ -921,7 +921,7 @@ void sq_note(int note, int on, int vel)
 /* ---- what the panel asks ------------------------------------------------------------------ */
 static struct { uint8_t what, pat, trk; uint8_t at; } clip = {255, 0, 0, 0};
 
-static void header_copy(int from, int to)
+static SMALL void header_copy(int from, int to)
 {
     const uint8_t *s = (const uint8_t *)&bank.pat[from];
     uint8_t *d = (uint8_t *)&bank.pat[to];
@@ -931,7 +931,7 @@ static void header_copy(int from, int to)
 }
 
 /* does slot "to", emptied, have room for a copy of slot "from"? (undo's copy counts as room) */
-static int room_for(int from, int to)
+static SMALL int room_for(int from, int to)
 {
     uint32_t i, need = 0, have = 0, lneed = 0, lhave = 0;
     for (i = 0; i < SQ_TRIGS; i++) {
@@ -947,7 +947,7 @@ static int room_for(int from, int to)
     return need <= have && lneed <= lhave;
 }
 
-static void pattern_copy(int from, int to)           /* (room_for has said yes) */
+static SMALL void pattern_copy(int from, int to)           /* (room_for has said yes) */
 {
     uint32_t i;
     slot_free(to);
@@ -979,7 +979,7 @@ static void pattern_copy(int from, int to)           /* (room_for has said yes) 
         reindex();
 }
 
-static void mark(int slot)                           /* what undo will bring back; none if it does not fit */
+static SMALL void mark(int slot)                           /* what undo will bring back; none if it does not fit */
 {
     undo_drop();
     if (!room_for(slot, UNDO_SLOT))
@@ -988,7 +988,7 @@ static void mark(int slot)                           /* what undo will bring bac
     undo_of = slot;
 }
 
-static void undo_swap(void)                          /* (a swap, so a second undo brings it back) */
+static SMALL void undo_swap(void)                          /* (a swap, so a second undo brings it back) */
 {
     uint8_t *x, *y;
     uint32_t n;
@@ -1019,7 +1019,7 @@ static void undo_swap(void)                          /* (a swap, so a second und
     changed();
 }
 
-static void clear_range(int t, int s0, int s1)
+static SMALL void clear_range(int t, int s0, int s1)
 {
     int k;
     lock_del_where(t, s0, s1, -1);
@@ -1028,7 +1028,7 @@ static void clear_range(int t, int s0, int s1)
     changed();
 }
 
-static void copy_step(int sp, int st0, int ss, int dt, int ds)     /* pattern, track, step to this pattern's */
+static SMALL void copy_step(int sp, int st0, int ss, int dt, int ds)     /* pattern, track, step to this pattern's */
 {
     const SqTrig *e = trig_find(sp, st0, ss);
     SqStep s = e ? e->s : BLANK, *to;
@@ -1050,7 +1050,7 @@ static void copy_step(int sp, int st0, int ss, int dt, int ds)     /* pattern, t
     changed();
 }
 
-static void paste(int what, int b)
+static SMALL void paste(int what, int b)
 {
     int k, t = bank.sel, to = b & (SQ_PATTERNS - 1);
     if (clip.what != what)
@@ -1084,7 +1084,7 @@ static void paste(int what, int b)
     }
 }
 
-void sq_handle(int op, int a, int b, int c)
+SMALL void sq_handle(int op, int a, int b, int c)
 {
     int t = bank.sel, k = a & (SQ_STEPS - 1);
     SqStep *s = step_has(t, k);              /* (0: nothing on it) */
@@ -1297,7 +1297,7 @@ void sq_handle(int op, int a, int b, int c)
 }
 
 /* ---- what the engine reads to make the sound ---------------------------------------------- */
-void sq_fx(uint8_t fx[4])
+SMALL void sq_fx(uint8_t fx[4])
 {
     int t, i;
     for (i = 0; i < 4; i++)
@@ -1308,7 +1308,7 @@ void sq_fx(uint8_t fx[4])
                 fx[i] = run[t].fx[i];
 }
 
-void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4], f32 *level, f32 *pan)
+SMALL void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4], f32 *level, f32 *pan)
 {
     const SqVoice *v = &sq_voice[vi];
     int t = (v->trk - 1) & (SQ_TRACKS - 1), i;
@@ -1356,7 +1356,7 @@ void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4
 }
 
 /* ---- what the screen reads ---------------------------------------------------------------- */
-void sq_info(SqInfo *si)
+SMALL void sq_info(SqInfo *si)
 {
     si->playing = playing;
     si->live = live;
@@ -1372,16 +1372,16 @@ void sq_info(SqInfo *si)
     si->chain_at = chain_at;
 }
 
-const SqPattern *sq_pattern(void) { return PAT; }
-const SqStep *sq_step(int trk, int step) { return step_at(trk & (SQ_TRACKS - 1), step & (SQ_STEPS - 1)); }
-int sq_lock_get(int trk, int step, int param)
+SMALL const SqPattern *sq_pattern(void) { return PAT; }
+SMALL const SqStep *sq_step(int trk, int step) { return step_at(trk & (SQ_TRACKS - 1), step & (SQ_STEPS - 1)); }
+SMALL int sq_lock_get(int trk, int step, int param)
 {
     const SqLockE *l = lock_find(bank.cur, trk & (SQ_TRACKS - 1), step, param);
     return l ? l->val : -1;
 }
-uint32_t sq_locked_mask(int trk, int step) { return locks_of(bank.cur, trk & (SQ_TRACKS - 1), step, 0); }
-int sq_step_used(int trk, int step) { return sq_step(trk, step)->flags & (SQF_TRIG | SQF_LOCK); }
-int sq_track_used(int trk)
+SMALL uint32_t sq_locked_mask(int trk, int step) { return locks_of(bank.cur, trk & (SQ_TRACKS - 1), step, 0); }
+SMALL int sq_step_used(int trk, int step) { return sq_step(trk, step)->flags & (SQF_TRIG | SQF_LOCK); }
+SMALL int sq_track_used(int trk)
 {
     int k;
     for (k = 0; k < SQ_STEPS; k++)
@@ -1389,7 +1389,7 @@ int sq_track_used(int trk)
             return 1;
     return 0;
 }
-int sq_pattern_used(int p)
+SMALL int sq_pattern_used(int p)
 {
     uint32_t i;
     for (i = 0; i < SQ_TRIGS; i++)
@@ -1397,12 +1397,12 @@ int sq_pattern_used(int p)
             return 1;
     return 0;
 }
-int sq_can_undo(void) { return undo_of >= 0; }
-int sq_paste_fits(int to)                        /* the pattern on the clipboard, over pattern "to" */
+SMALL int sq_can_undo(void) { return undo_of >= 0; }
+SMALL int sq_paste_fits(int to)                        /* the pattern on the clipboard, over pattern "to" */
 {
     return clip.what != SQC_PATTERN || to == clip.pat || room_for(clip.pat, to & (SQ_PATTERNS - 1));
 }
-int sq_trigs_full(void)
+SMALL int sq_trigs_full(void)
 {
     uint32_t i;
     for (i = 0; i < SQ_TRIGS; i++)
@@ -1410,7 +1410,7 @@ int sq_trigs_full(void)
             return 0;
     return 1;
 }
-int sq_locks_full(void)
+SMALL int sq_locks_full(void)
 {
     uint32_t i;
     for (i = 0; i < SQ_LOCKS; i++)
@@ -1418,7 +1418,7 @@ int sq_locks_full(void)
             return 0;
     return 1;
 }
-int sq_lock_count(void)
+SMALL int sq_lock_count(void)
 {
     uint32_t i;
     int n = 0;
@@ -1426,9 +1426,9 @@ int sq_lock_count(void)
         n += bank.lock[i].own != 0;
     return n;
 }
-int sq_auto_value(int param) { return live && param >= 0 && param < SQP_N && autom[param].have ? autom[param].val : -1; }
+SMALL int sq_auto_value(int param) { return live && param >= 0 && param < SQP_N && autom[param].have ? autom[param].val : -1; }
 
-int sq_base_value(int trk, int param)
+SMALL int sq_base_value(int trk, int param)
 {
     const SqTrack *tk = &PAT->trk[trk & (SQ_TRACKS - 1)];
     uint8_t knob[4], env[4], lfo[4];
@@ -1443,8 +1443,8 @@ int sq_base_value(int trk, int param)
     return param < SQP_N ? PAT->fx[param - SQP_ECHO] : 0;
 }
 
-static char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
-static char *num(char *d, int v)
+static SMALL char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
+static SMALL char *num(char *d, int v)
 {
     if (v >= 10) *d++ = (char)('0' + v / 10);
     *d++ = (char)('0' + v % 10);
@@ -1452,7 +1452,7 @@ static char *num(char *d, int v)
     return d;
 }
 
-void sq_cond_name(int c, char *out)
+SMALL void sq_cond_name(int c, char *out)
 {
     static const char *const N[9] = {"-", "FILL", "NO FILL", "PRE", "NOT PRE", "NEI", "NOT NEI", "1ST", "NOT 1ST"};
     if (c < 0 || c >= SQ_NCOND)
@@ -1469,13 +1469,13 @@ void sq_cond_name(int c, char *out)
     }
 }
 
-const char *sq_speed_name(int s)
+SMALL const char *sq_speed_name(int s)
 {
     static const char *const N[SQ_NSPEED] = {"1/8X", "1/4X", "1/2X", "3/4X", "1X", "3/2X", "2X"};
     return N[s >= 0 && s < SQ_NSPEED ? s : SQ_SPEED_1X];
 }
 
-const char *sq_retrig_name(int r)
+SMALL const char *sq_retrig_name(int r)
 {
     static const char *const N[SQ_NRETRIG] = {"OFF", "1/16", "1/24", "1/32", "1/48", "1/64", "1/96"};
     return N[r >= 0 && r < SQ_NRETRIG ? r : 0];
@@ -1489,14 +1489,14 @@ const char *sq_retrig_name(int r)
 #define BANK_HEAD 16u
 #define BANK_PATS (BANK_HEAD + SQ_PATTERNS * (uint32_t)sizeof(SqPattern))
 
-static int saved_own(uint8_t own) { return own >= OWN(0, 0) && OWN_SLOT(own) < SQ_PATTERNS; }
+static SMALL int saved_own(uint8_t own) { return own >= OWN(0, 0) && OWN_SLOT(own) < SQ_PATTERNS; }
 
-uint32_t sq_gen(void) { return gen; }
+SMALL uint32_t sq_gen(void) { return gen; }
 
 static uint8_t head[BANK_HEAD];
 static struct { uint32_t k, i; } rd_t, rd_l;     /* the read so far: the k-th in use is at pool index i or later */
 
-uint32_t sq_bank_size(void)                      /* (and the header is settled for the reads that follow) */
+SMALL uint32_t sq_bank_size(void)                      /* (and the header is settled for the reads that follow) */
 {
     uint32_t i, nt = 0, nl = 0;
     for (i = 0; i < SQ_TRIGS; i++)
@@ -1519,7 +1519,7 @@ uint32_t sq_bank_size(void)                      /* (and the header is settled f
     return BANK_PATS + nt * (uint32_t)sizeof(SqTrig) + nl * (uint32_t)sizeof(SqLockE);
 }
 
-static const uint8_t *nth_trig(uint32_t k)
+static SMALL const uint8_t *nth_trig(uint32_t k)
 {
     if (k < rd_t.k)
         rd_t.k = rd_t.i = 0;
@@ -1532,7 +1532,7 @@ static const uint8_t *nth_trig(uint32_t k)
     return 0;
 }
 
-static const uint8_t *nth_lock(uint32_t k)
+static SMALL const uint8_t *nth_lock(uint32_t k)
 {
     if (k < rd_l.k)
         rd_l.k = rd_l.i = 0;
@@ -1545,7 +1545,7 @@ static const uint8_t *nth_lock(uint32_t k)
     return 0;
 }
 
-void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n)
+SMALL void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n)
 {
     uint32_t nt = head[10] | (uint32_t)head[11] << 8, trigs = nt * (uint32_t)sizeof(SqTrig);
     for (; n--; off++) {
@@ -1570,7 +1570,7 @@ void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n)
     }
 }
 
-static void tidy(SqPattern *p)
+static SMALL void tidy(SqPattern *p)
 {
     int t, i;
     if (p->mlen < 1 || p->mlen > SQ_STEPS) p->mlen = 16;
@@ -1593,7 +1593,7 @@ static void tidy(SqPattern *p)
     }
 }
 
-static void load_trig(const uint8_t *b, uint32_t *at, uint32_t seen[SQ_PATTERNS][SQ_TRACKS][2])
+static SMALL void load_trig(const uint8_t *b, uint32_t *at, uint32_t seen[SQ_PATTERNS][SQ_TRACKS][2])
 {
     SqTrig *e = &bank.trig[*at];
     uint8_t *d = (uint8_t *)e;
@@ -1619,7 +1619,7 @@ static void load_trig(const uint8_t *b, uint32_t *at, uint32_t seen[SQ_PATTERNS]
     (*at)++;
 }
 
-static int lock_ok(const SqLockE *l)
+static SMALL int lock_ok(const SqLockE *l)
 {
     if (!saved_own(l->own) || l->step >= SQ_STEPS || l->param >= SQP_N)
         return 0;
@@ -1630,7 +1630,7 @@ static int lock_ok(const SqLockE *l)
     return l->val <= (l->param == SQP_TIME ? 7 : 100);
 }
 
-int sq_bank_load(const uint8_t *b, uint32_t n)
+SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
 {
     uint32_t seen[SQ_PATTERNS][SQ_TRACKS][2];
     uint32_t i, k, nt, nl, at = 0, atl = 0;
@@ -1678,7 +1678,7 @@ int sq_bank_load(const uint8_t *b, uint32_t n)
     return 0;
 }
 
-uint32_t h1_bank_size(void) { return sq_bank_size(); }
-void h1_bank_read(uint32_t off, uint8_t *dst, uint32_t n) { sq_bank_read(off, dst, n); }
-int h1_bank_load(const void *blob, uint32_t size) { return sq_bank_load((const uint8_t *)blob, size); }
-uint32_t h1_bank_gen(void) { return sq_gen(); }
+SMALL uint32_t h1_bank_size(void) { return sq_bank_size(); }
+SMALL void h1_bank_read(uint32_t off, uint8_t *dst, uint32_t n) { sq_bank_read(off, dst, n); }
+SMALL int h1_bank_load(const void *blob, uint32_t size) { return sq_bank_load((const uint8_t *)blob, size); }
+SMALL uint32_t h1_bank_gen(void) { return sq_gen(); }

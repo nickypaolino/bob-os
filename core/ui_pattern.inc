@@ -25,7 +25,7 @@ static int pt_chain;                                      /* patterns tapped sin
 static SqInfo sqi;
 static int pt_inst = -1, pt_pat, pt_sel, pt_live_was;
 
-static void pat_init(void)
+static SMALL void pat_init(void)
 {
     pt_grid = pt_trig = pt_page = 0;
     pt_follow = 1;
@@ -35,22 +35,22 @@ static void pat_init(void)
     pt_live_was = 0;
 }
 
-static int pat_grid_shown(void) { return pat_mode() && (pt_grid || sqi.steprec); }
-static int pt_abs(int k) { return pt_page * 16 + k; }
+static SMALL int pat_grid_shown(void) { return pat_mode() && (pt_grid || sqi.steprec); }
+static SMALL int pt_abs(int k) { return pt_page * 16 + k; }
 
-static void pt_drop_holds(void)
+static SMALL void pt_drop_holds(void)
 {
     pt_held = pt_fresh = pt_edited = 0;
 }
 
-static void pt_toast_track(void)
+static SMALL void pt_toast_track(void)
 {
     int t = sqi.sel;
     toast("TRACK ", t + 1, 1, 0, -1);
     put_s(put_s(toast_s + 7, " "), insts[PART_INST(sq_pattern()->trk[t].part)]->name);
 }
 
-static void pat_frame(void)
+static SMALL void pat_frame(void)
 {
     if (!pat_mode()) {
         if (pt_grid || pt_held)
@@ -100,7 +100,7 @@ static void pat_frame(void)
 }
 
 /* ---- the trig held, and what a knob means then --------------------------------------------- */
-static int pt_first(void)
+static SMALL int pt_first(void)
 {
     int k;
     for (k = 0; k < 16; k++)
@@ -109,7 +109,7 @@ static int pt_first(void)
     return -1;
 }
 
-static int pt_param(int pg, int i)           /* the lockable param a page's knob is, -1 none */
+static SMALL int pt_param(int pg, int i)           /* the lockable param a page's knob is, -1 none */
 {
     if (pg == PG_HOME) return SQP_K1 + i;
     if (pg == PG_ENV) return SQP_ATK + i;
@@ -118,7 +118,7 @@ static int pt_param(int pg, int i)           /* the lockable param a page's knob
     return -1;
 }
 
-static int pt_max(int param)
+static SMALL int pt_max(int param)
 {
     if (param == SQP_SHAPE) return page_param(PG_LFO, 0)->max;
     if (param == SQP_TO) return page_param(PG_LFO, 3)->max;
@@ -126,14 +126,14 @@ static int pt_max(int param)
     return 100;
 }
 
-static int pt_value(int step, int param)     /* what that step sounds with: its lock, else the track's */
+static SMALL int pt_value(int step, int param)     /* what that step sounds with: its lock, else the track's */
 {
     int v = sq_lock_get(sqi.sel, step, param);
     return v >= 0 ? v : sq_base_value(sqi.sel, param);
 }
 
 /* what a page shows: a held trig's value, or while recording the knob as it is being turned */
-static int pat_shown(int pg, int i, int v, int *locked)
+static SMALL int pat_shown(int pg, int i, int v, int *locked)
 {
     int p = pt_param(pg, i), s;
     if (!pat_mode() || p < 0)
@@ -150,7 +150,7 @@ static int pat_shown(int pg, int i, int v, int *locked)
     return v;
 }
 
-static void pt_lock(int param, int d, int clear)
+static SMALL void pt_lock(int param, int d, int clear)
 {
     int k, full = sq_locks_full();
     for (k = 0; k < 16; k++) {
@@ -172,7 +172,7 @@ static void pt_lock(int param, int d, int clear)
         toast("LOCK OFF", 0, 0, 0, -1);
 }
 
-static void pt_field(int field, int d)
+static SMALL void pt_field(int field, int d)
 {
     int k;
     for (k = 0; k < 16; k++) {
@@ -194,7 +194,7 @@ static void pt_field(int field, int d)
     }
 }
 
-static void pt_move(int semis)
+static SMALL void pt_move(int semis)
 {
     int k;
     for (k = 0; k < 16; k++)
@@ -202,7 +202,7 @@ static void pt_move(int semis)
             sq_post(SQ_NOTES_MOVE, pt_abs(k), iclamp(semis, -100, 100) + 128, 0);
 }
 
-static void pt_sound(int d)                  /* a sound lock: another instrument for this trig */
+static SMALL void pt_sound(int d)                  /* a sound lock: another instrument for this trig */
 {
     int k, base = PART_INST(sq_pattern()->trk[sqi.sel].part);
     for (k = 0; k < 16; k++) {
@@ -226,7 +226,7 @@ static void pt_sound(int d)                  /* a sound lock: another instrument
 }
 
 /* 1: the sequencer took the turn */
-static int pat_encoder(int enc, int d)
+static SMALL int pat_encoder(int enc, int d)
 {
     int i = enc - H1_ENC_K1, clear = (btn_held >> H1_BTN_EDIT) & 1u, turn = d < 0 ? -1 : 1;
     sq_info(&sqi);
@@ -281,7 +281,7 @@ static int pat_encoder(int enc, int d)
 }
 
 /* ---- buttons ------------------------------------------------------------------------------- */
-static void pt_grid_set(int on)
+static SMALL void pt_grid_set(int on)
 {
     pt_grid = on;
     pt_trig = 0;
@@ -293,7 +293,7 @@ static void pt_grid_set(int on)
 }
 
 /* 1: the sequencer took the button (and the usual handling is not to see it) */
-static int pat_button(int btn, int down)
+static SMALL int pat_button(int btn, int down)
 {
     sq_info(&sqi);
     if (down) {
@@ -363,12 +363,12 @@ static int pat_button(int btn, int down)
 }
 
 /* ---- keys ---------------------------------------------------------------------------------- */
-static int pt_what(void)                     /* the step, page, track or pattern op the keys held ask for */
+static SMALL int pt_what(void)                     /* the step, page, track or pattern op the keys held ask for */
 {
     return (pt_mods >> BK_COPY & 1u) ? SQ_COPY : (pt_mods >> BK_PASTE & 1u) ? SQ_PASTE : (pt_mods >> BK_CLEAR & 1u) ? SQ_CLEAR : 0;
 }
 
-static void pt_op(int op, int kind, int b)
+static SMALL void pt_op(int op, int kind, int b)
 {
     static const char *const KIND[4] = {"STEP", "PAGE", "TRACK", "PATTERN"};
     if (op == SQ_PASTE && kind == SQC_PATTERN && !sq_paste_fits(b)) {
@@ -380,7 +380,7 @@ static void pt_op(int op, int kind, int b)
     put_s(toast_s + (op == SQ_COPY ? 5 : 6), KIND[kind]);
 }
 
-static void pt_black(int b, int down)
+static SMALL void pt_black(int b, int down)
 {
     int op = pt_what();
     if (!down) {
@@ -417,19 +417,19 @@ static void pt_black(int b, int down)
     }
 }
 
-static void pt_track_key(int w)
+static SMALL void pt_track_key(int w)
 {
     sq_post(SQ_SELECT, w, 0, 0);
 }
 
-static void pt_mute_key(int w)
+static SMALL void pt_mute_key(int w)
 {
     int m = !sq_pattern()->trk[w].mute;
     sq_post(SQ_TRACK_SET, w, SQT_MUTE, m);
     toast("TRACK ", w + 1, 1, m ? " MUTED" : " ON", -1);
 }
 
-static void pt_pattern_key(int w)
+static SMALL void pt_pattern_key(int w)
 {
     int op = pt_what();
     if (op) {
@@ -442,7 +442,7 @@ static void pt_pattern_key(int w)
 }
 
 /* 1: the key was the sequencer's (it plays no note) */
-static int pat_key(int key, int down)
+static SMALL int pat_key(int key, int down)
 {
     int w, b, edit = (btn_held >> H1_BTN_EDIT) & 1u;
     for (w = 0; w < 16 && WHITE_KEY[w] != key; w++)
@@ -521,7 +521,7 @@ static int pat_key(int key, int down)
 }
 
 /* ---- lights --------------------------------------------------------------------------------- */
-static int pat_key_leds(uint32_t *out)
+static SMALL int pat_key_leds(uint32_t *out)
 {
     uint32_t m = 0;
     int i, slow = fractf(tsec * 2.2f) < 0.6f, fast = fractf(tsec * 6.0f) < 0.5f;
@@ -571,13 +571,13 @@ static int pat_key_leds(uint32_t *out)
 }
 
 /* ---- the screen ----------------------------------------------------------------------------- */
-static void pt_note_name(int n, char *out)
+static SMALL void pt_note_name(int n, char *out)
 {
     out = put_s(out, O_ROOT[n % 12]);
     put_i(out, n / 12 - 1);
 }
 
-static void pt_column(int i, const char *name, const char *value, int lit)
+static SMALL void pt_column(int i, const char *name, const char *value, int lit)
 {
     f32 x = 30.0f + (f32)i * 60.0f;
     fit_text(x, 29.0f, name, 8.0f, 54.0f, 0.55f);
@@ -586,7 +586,7 @@ static void pt_column(int i, const char *name, const char *value, int lit)
         g_line(x - 14.0f, 61.0f, x + 14.0f, 61.0f, 3.0f, 1.0f);
 }
 
-static void draw_columns(void)
+static SMALL void draw_columns(void)
 {
     const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
     int s = pt_first(), i;
@@ -645,7 +645,7 @@ static void draw_columns(void)
     }
 }
 
-static APART void draw_grid(void)
+static SMALL APART void draw_grid(void)
 {
     const SqPattern *p = sq_pattern();
     char buf[24], *d;
