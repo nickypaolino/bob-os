@@ -55,7 +55,7 @@ static int h1_silent(void) { return silent; }
 #include "banksave.inc"
 
 static void frames(int n) { while (n-- && !dead) bank_step(); }
-static void restart(void) { dead = 0; budget = -1; loaded = 0; memset(&bk, 0, sizeof bk); bk.fill[0] = bk.fill[1] = BANK_SLOT_BYTES; bank_start(); core_gen = bk.saved; }
+static void restart(void) { dead = 0; budget = -1; loaded = 0; memset(&bk, 0, sizeof bk); bk.fill[0] = bk.fill[1] = BANK_SLOT_BYTES; bank_start(1); core_gen = bk.saved; }
 static void edit(uint8_t v) { bank_val = v; core_gen++; }
 
 int main(void)
