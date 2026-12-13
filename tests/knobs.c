@@ -330,45 +330,7 @@ int main(void)
     }
     CHECK(longest + 6 < 24, "the longest name and RESET fit the toast");
 
-    /* ---- a step holds eight notes ---- */
-    {
-        int j, n = 0, most = 0;
-        h1_init(44100);
-        go(100);
-        h1_control_set(H1_ENC_PRESET, 8);        /* TWANG: plucked, every note its own voice */
-        hold(H1_BTN_SEQ, 700);                   /* the sequencer to STEP */
-        tap(H1_BTN_REC);                         /* step-write */
-        for (j = 0; j < 9; j++) {                /* nine keys down together on the first step */
-            h1_key(j * 2, 1);
-            go(20);
-        }
-        for (j = 0; j < 9; j++)
-            h1_key(j * 2, 0);
-        go(100);
-        for (j = 0; j < NSNOTE; j++)
-            n += st.steps[0][j] != 0;
-        CHECK(NSNOTE == 8 && n == 8, "nine keys on a step: it holds eight");
-        for (i = 0; i < NSNOTE; i++)
-            for (j = i + 1; j < NSNOTE; j++)
-                CHECK(st.steps[0][i] != st.steps[0][j], "eight different notes");
-        tap(H1_BTN_REC);
-        tap(H1_BTN_PLAY);
-        for (i = 0; i < 400; i++) {              /* the pattern comes round: all eight sound at once */
-            int v, on = 0;
-            go(10);
-            for (v = 0; v < NVOICE; v++)
-                on += voices[v].stage && voices[v].gate;
-            if (on > most) most = on;
-        }
-        CHECK(most == 8, "the step plays all eight");
-        memcpy(blob, h1_state(&size), sizeof blob);
-        h1_init(44100);
-        n = 0;
-        if (h1_state_load(blob, size) == 0)
-            for (j = 0; j < NSNOTE; j++)
-                n += st.steps[0][j] != 0;
-        CHECK(n == 8, "and they are saved");
-    }
+    /* (a step's notes: tests/pattern.c. The old step grid is only read now, to bring a pattern across) */
 
     /* ---- a recorded part keeps its own algorithm's knobs ---- */
     /* What the instrument keeps for all its voices goes with the algorithm in hand, as its effects do:

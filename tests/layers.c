@@ -188,40 +188,13 @@ int main(void)
     n = listen(5000);
     CHECK(n == 0 && only(played, -1, -1), "hold REC three seconds, then REC again, clears everything");
 
-    /* ---- the steps ---- */
-    hold(H1_BTN_SEQ, 700);                       /* to STEP */
-    CHECK(h1_layers(), "LAYERS is still on in STEP");
-    tap(H1_BTN_REC);                             /* writing */
-    note(3, 120);
-    note(5, 120);
-    h1_encoder(H1_ENC_PRESET, 1);
-    h1_encoder(H1_ENC_ALGO, 2);
-    go(600);
-    B = part_now();
-    CHECK(B != C, "another part is in hand");
-    note(8, 120);
-    h1_encoder(H1_ENC_SELECT, -3);               /* back to the first step: a second instrument on the same step */
-    go(100);
-    note(15, 120);
-    tap(H1_BTN_REC);
-    tap(H1_BTN_PLAY);
-    h1_encoder(H1_ENC_PRESET, 4);
-    go(600);
-    n = listen(6000);
-    CHECK(n > 0, "the steps play with a third instrument in hand");
-    CHECK(seen[C] && seen[B] && only(seen, C, B), "each step note is the part it was written on");
-
-    /* ---- saved and loaded ---- */
+    /* ---- the state, saved and loaded (STEP's patterns are tests/pattern.c's) ---- */
     p = h1_state(&size);
     CHECK(size == sizeof(H1State), "the state is one H1State");
     memcpy(blob, p, sizeof blob);
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "the saved state loads");
     CHECK(h1_layers(), "LAYERS is saved");
-    go(200);
-    tap(H1_BTN_PLAY);
-    listen(6000);
-    CHECK(seen[C] && seen[B] && only(seen, C, B), "the steps keep their parts over a restart");
 
     /* the state before LAYERS (version 4: the same, without the parts): it loads, LAYERS off, steps kept */
     memset(blob4, 0xFF, sizeof blob4);           /* (its padding, and what is past its end, may hold anything) */
@@ -238,15 +211,6 @@ int main(void)
     CHECK(h1_state_load(blob4 + 0, (uint32_t)H1_VERSION_4_SIZE) == 0, "a version 4 state loads");
     CHECK(h1_layers(), "a version 4 state comes up with LAYERS on (0.2.2 turns it on)");
     CHECK(h1_state_load(blob4, (uint32_t)H1_VERSION_4_SIZE - 1u) != 0, "a state of the wrong size is refused");
-    go(200);
-    tap(H1_BTN_PLAY);
-    listen(6000);
-    CHECK(only(seen, part_now(), -1) && only(played, -1, -1), "with LAYERS on, steps that kept no part follow the hand");
-    pair();                                      /* off: everything through the hand's instrument */
-    go(300);
-    n = listen(6000);
-    CHECK(n == 0 && played[part_now()] && only(played, part_now(), -1), "with LAYERS off its steps play on the instrument in hand");
-
     printf("layers: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

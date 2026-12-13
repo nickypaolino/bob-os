@@ -1,5 +1,6 @@
 /* h1 - the public calls that are not the UI's or the engine's own: start-up and saved state. */
 #include "internal.h"
+#include "seq.h"
 
 void knobs_default(int inst, int algo)
 {
@@ -269,6 +270,9 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     }
     song_tidy();
     eng_init(0);
+    sq_import_old();                             /* a step pattern from before the pattern sequencer */
+    if (st.seq[0] == SEQ_STEP)
+        sq_enter();
     ui_init();
     song_saved = song_hash();                    /* (the state has it: no record needed until it moves) */
     return 0;
@@ -392,6 +396,8 @@ int h1_loop_load(const void *blob, uint32_t size)
         for (at += 4u, i = 0; i < np; at += song_parts[i].n, i++)
             bytes(song_parts[i].p, b + at, song_parts[i].n);
         song_tidy();                             /* (the record's song before its notes: they name its layers) */
+        if (!sq_pattern_used(0) && !sq_pattern_used(1) && !sq_pattern_used(2) && !sq_pattern_used(3))
+            sq_import_old();                     /* (old steps only this record still has) */
     }
     r = eng_loop_load(b, size);
     loop_saved_gen = eng_loop_gen();

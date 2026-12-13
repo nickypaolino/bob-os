@@ -1,7 +1,7 @@
 # h1 (or handy-1)
 
 Custom firmware for the M-VAVE FM-1. Sixteen instruments with dynamic visuals. Eight algorithms 
-and four live knobs, plus a loop recorder, a step sequencer, an arpeggiator and a metronome. 
+and four live knobs, plus a loop recorder, a [pattern sequencer](docs/SEQUENCER.md), an arpeggiator and a metronome. 
 Works on both the original flash chip and the newer UC25HQ80. Uses fm1-base.
 
 **USB audio and MIDI.** Over one USB cable the FM-1 is an audio input and a MIDI device, so you can
@@ -196,17 +196,17 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | PRESETS | Instrument |
 | ALGORITHM | One of the instrument's eight algorithms. Each keeps its own four knob settings |
 | KNOB 1–4 | Home screen: the instrument's four live modulations. Settings page: its four columns |
-| SELECT | Home screen: tempo. Settings page: next page. Writing steps: moves the cursor |
+| SELECT | Home screen: tempo. Settings page: next page. Step recording: moves the cursor. STEP: see [the sequencer](docs/SEQUENCER.md) |
 | FX SEL ENV LFO GLO ARP SEQ | Open that settings page. Press it again, or HOME, to go back. SELECT goes on past SEQ to the MIDI, SETUP and PLAY pages |
-| REC / PLAY | Loop: REC arms a take, again closes it, again overdubs. PLAY stops and starts it, and the loop is kept through a power-off. Step: REC turns step-write on and off, PLAY runs the pattern |
-| EDIT | Pins the knob strip on the home screen. On a settings page: back home with the strip up. Writing steps: leaves a rest |
+| REC / PLAY | Loop: REC arms a take, again closes it, again overdubs. PLAY stops and starts it, and the loop is kept through a power-off. STEP: see [the pattern sequencer](docs/SEQUENCER.md) |
+| EDIT | Pins the knob strip on the home screen. On a settings page: back home with the strip up. Step recording: leaves a rest |
 | OCT − / + | Octave, two each way. Press both for the middle octave |
 | MASTER | Volume of everything. A ring in the middle of the screen shows it while it turns, marked GLOBAL |
 | hold EDIT, turn MASTER or SELECT | Volume of the instrument in hand. The same ring, marked INSTRUMENT. MASTER sets it to where the knob stands, SELECT moves it a step a click. Holding EDIT alone shows where it stands |
 | hold SEQ | Swap LOOP and STEP |
 | hold GLO | Metronome: CLICK REC, CLICK ON, CLICK OFF |
-| SEQ + REC | LAYERS on and off (on by default): with it on, each take keeps its own instrument, algorithm and settings |
-| hold REC | Clear the loop or the pattern. With LAYERS on: clear what was recorded on the instrument in hand. Keep holding to three seconds and the screen asks `TAP REC: CLEAR ALL`: tap REC within three seconds to clear everything, or any other button to keep it |
+| SEQ + REC | LOOP: LAYERS on and off (on by default): with it on, each take keeps its own instrument, algorithm and settings |
+| hold REC | LOOP: clear the loop. With LAYERS on: clear what was recorded on the instrument in hand. Keep holding to three seconds and the screen asks `TAP REC: CLEAR ALL`: tap REC within three seconds to clear everything, or any other button to keep it |
 | hold PLAY | With LAYERS on: the layer view. The white keys are the layers: tap one to mute it, hold one to solo it, hold one and turn SELECT for its volume, hold one and press REC to clear it. A quick tap of PLAY still stops and starts |
 | hold PLAY, press OCT+ / OCT- / EDIT | SONG: OCT+ makes a part of the layers heard now (up to 16), OCT- takes the last part off, EDIT turns the song on and off. On, the loop plays one part a pass, in order, round and round |
 | hold HOME | Silence everything |
@@ -223,9 +223,7 @@ with EDIT held it is no longer where the volume of everything was left, so that 
 until you turn MASTER, without EDIT, back through it. Until then the ring shows the volume that is
 held, and a small dot outside the ring shows where the knob is.
 
-On the SEQ page or while writing steps (or always, with LEDS on the SETUP page set to SEQ), the sixteen white keys light as the pattern, left to right: lit where
-there are notes, with the playing step flipped. Up to sixteen steps each key is a step, up to
-thirty-two each key is two. A step holds up to eight notes. With LEDS set to SCALE, the keys in the
+On the SEQ page (or always, with LEDS on the SETUP page set to SEQ), the sixteen white keys light as the sequence, left to right, with the playing step flipped. With LEDS set to SCALE, the keys in the
 KEYS page's scale are lit instead (the roots, on CHROM), a played one goes dark, and the steps stay off the keys.
 
 **The PLAY page** (SELECT on past SETUP) is for playing out. Each setting starts as before.
@@ -246,15 +244,13 @@ back to full.
 SEQ + REC. Record a loop, change the instrument (or just its knobs), press REC and play over it:
 that take is a new layer. Changing the instrument over a loop says `REC: NEW LAYER`, each take
 says `LAYER 2`, `LAYER 3` and so on, and a dot for each layer sits by the loop's progress line. A
-take started over a stopped loop joins it, and nothing is erased until you hold REC. Steps work
-the same way: each run of step-write is a layer.
+take started over a stopped loop joins it, and nothing is erased until you hold REC.
 
 Each layer keeps its own instrument, algorithm, four knobs, ENV and LFO, as they stood when its
 take ended. Record a bass on COZY, turn COZY into a pad and record over it: the bass stays a bass.
 Up to sixteen layers. The effects are one chain that follows the instrument in hand, and the
 instrument's volume is shared by its layers (hold EDIT and turn MASTER or SELECT to sit one
-instrument under another). The eight voices are shared by all the layers, and a step holds eight
-notes in all. With the ARP on, the loop records the notes the arpeggiator played.
+instrument under another). The eight voices are shared by all the layers. With the ARP on, the loop records the notes the arpeggiator played.
 A loop is 1 to 128 bars (BARS on the SEQ page) and holds 1,024 notes across all its layers; a note
 that doesn't fit says `LOOP FULL` on the screen instead of going missing. With LAYERS on and a loop
 recorded, BARS is the next take's length. Longer than the loop: the loop repeats itself out to it
@@ -268,15 +264,15 @@ The loop is saved as soon as a take is closed, while it goes on playing, and com
 restart (power off a second or two after closing a take; a long loop takes a little longer). A loop
 left playing has room for dozens of takes this way (three, once it passes about 600 notes); stopping it
 with PLAY clears the space again. The
-instrument in hand and its knobs save once nothing is sounding. The step pattern and every instrument's settings save by themselves.
+instrument in hand and its knobs save once nothing is sounding. The patterns and every instrument's settings save by themselves.
 
 **SONG** makes parts of the layers and plays them one after another. In the layer view (PLAY held),
 mute the layers a part should leave out and press OCT+: that is a part. Make up to sixteen, then press
 EDIT to turn the song on. The loop plays one part a pass, the next as it comes round, and the last goes
 back to the first. OCT- takes the last part off. The view's title says `SONG 2/4` while it plays. With
 the song on, the part says what is heard (a solo still wins); a layer recorded after the parts were
-made plays in all of them. The parts are saved with the loop, and CLEAR ALL clears them. In STEP the
-same, a part a time round the pattern.
+made plays in all of them. The parts are saved with the loop, and CLEAR ALL clears them. STEP has
+pattern chains instead.
 
 In the simulator: <kbd>A</kbd>–<kbd>'</kbd> are the white keys from F and <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>Y</kbd> <kbd>U</kbd> <kbd>O</kbd> <kbd>P</kbd> <kbd>[</kbd>
 the black keys. <kbd>Z</kbd> <kbd>X</kbd> change the octave, <kbd>←</kbd> <kbd>→</kbd> change the

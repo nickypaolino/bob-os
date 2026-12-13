@@ -70,6 +70,15 @@ fi
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/eggs.c -o build/h1eggs -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1eggs
+# the pattern sequencer: trigs, locks, conditions, micro timing, live recording, patterns, the bank saved
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/pattern.c -o build/h1pattern -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1pattern
+# the pattern bank's flash saver (app/app.c) on a pretend flash, the power cut in the middle of saves
+python3 tests/banksave.py
+"${CC:-cc}" -std=c99 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    -Ibuild tests/banksave.c -o build/h1banksave
+ASAN_OPTIONS=detect_leaks=0 build/h1banksave
 # 0.3.1: the stuck ARP note, HOLD ARP, the MIDI and SETUP pages saved, EDIT from any page, the layer view, the CPU guard, silence
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/v031.c -o build/h1v031 -lm

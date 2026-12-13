@@ -348,7 +348,10 @@ int main(void)
 
     /* ---- writing steps: EDIT tapped is a rest, EDIT + SELECT is still the volume ---- */
     hold(H1_BTN_SEQ, 700);
+    h1_button(H1_BTN_SEQ, 1);                    /* SEQ + REC: step recording */
+    go(30);
     tap(H1_BTN_REC);
+    h1_button(H1_BTN_SEQ, 0);
     go(100);
     eng_seq_info(&si);
     CHECK(si.mode == SEQ_STEP && si.write && si.cursor == 0, "step-write, at the first step");

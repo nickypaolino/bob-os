@@ -113,6 +113,15 @@ const void *h1_song(uint32_t *size);
 uint32_t h1_loop_gen(void);                     /* moves whenever what is recorded changes */
 int h1_loop_room(void);                          /* notes that still fit in the loop (0: full) */
 
+/* The pattern sequencer's bank (seq.c): its patterns, saved apart from the state and the loop. gen() moves
+ * whenever a pattern changes. size() gives the blob's length and settles it for read(), which copies any
+ * part of it out, so a port saves it a page at a time without a copy of its own. Load it after
+ * h1_state_load: 0 = taken; anything else leaves the bank as it was. */
+uint32_t h1_bank_gen(void);
+uint32_t h1_bank_size(void);
+void h1_bank_read(uint32_t off, uint8_t *dst, uint32_t n);
+int h1_bank_load(const void *blob, uint32_t size);
+
 /* USB host: OCT- and OCT+ held together for a second turn the USB port into a host for a USB-MIDI keyboard,
  * and again back to the computer. The core keeps the choice (not saved: every start is a device) and calls
  * fn(on) from h1_frame; the port switches the port and tells the core what it found with h1_toast. With no

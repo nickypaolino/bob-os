@@ -241,6 +241,11 @@ longer or shorter with DECAY; a ringing hit (gong, bells, cymbal) keeps a short 
 while the player lets it fade. Five kits are picks and tunings from that pool, and three more are
 treatments of it (slowed, small, shuffled): eight separate sampled kits would not have fitted the flash.
 
+## The pattern sequencer
+
+STEP mode is `core/seq.c`; see [SEQUENCER.md](SEQUENCER.md). It adds about 37 KB of RAM (measured on a
+computer) to the figures below, which predate it.
+
 ## RAM and flash on the device
 
 As the build prints them (CI's one-core build of what became v0.2.0; v0.1.0's image was 304,848 bytes,
