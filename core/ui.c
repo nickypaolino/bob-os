@@ -538,7 +538,7 @@ static APART void draw_layview(void)
     }
 }
 
-SMALL void h1_key(int key, int down)
+static SMALL void ui_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
@@ -559,8 +559,13 @@ SMALL void h1_key(int key, int down)
         eng_post(EV_NOTE_OFF, key_note[key]);
     }
 }
+SMALL void h1_key(int key, int down)
+{
+    sq_panel_sync();                             /* (the panel first shows the track in hand) */
+    ui_key(key, down);
+}
 
-SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
+static SMALL void ui_midi(uint8_t status, uint8_t d1, uint8_t d2)
 {
     uint8_t type = status & 0xF0u;
     if (opt[OPT_CHAN] && type >= 0x80u && type < 0xF0u && (status & 15u) != opt[OPT_CHAN] - 1u)
@@ -590,6 +595,11 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
         KNOBS_NOW(st.inst)[d1 - 20] = (uint8_t)(((d2 & 127) * 100 + 63) / 127);
         knob_touch[d1 - 20] = 0.0f;
     }
+}
+SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
+{
+    sq_panel_sync();                             /* (the panel first shows the track in hand) */
+    ui_midi(status, d1, d2);
 }
 
 static f32 ring_value(int kind)
@@ -683,7 +693,7 @@ static APART void octave(int d)
 
 #include "ui_pattern.inc"
 
-SMALL void h1_button(int btn, int down)
+static SMALL void ui_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
         return;
@@ -782,6 +792,11 @@ SMALL void h1_button(int btn, int down)
         break;
     default: break;
     }
+}
+SMALL void h1_button(int btn, int down)
+{
+    sq_panel_sync();                             /* (the panel first shows the track in hand) */
+    ui_button(btn, down);
 }
 
 /* how long SAVE is held for each reset, in milliseconds */
@@ -1010,7 +1025,7 @@ static APART void set_param(int i, int v)
 
 static int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
 
-SMALL void h1_encoder(int enc, int d)
+static SMALL void ui_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC)
         return;
@@ -1048,6 +1063,11 @@ SMALL void h1_encoder(int enc, int d)
         break;
     }
     }
+}
+SMALL void h1_encoder(int enc, int d)
+{
+    sq_panel_sync();                             /* (the panel first shows the track in hand) */
+    ui_encoder(enc, d);
 }
 
 /* ---- every knob as a number: what it is tied to right now, and setting it outright. The
@@ -1478,6 +1498,7 @@ void ui_frame(uint32_t now_ms)
     last_ms = now;
     frame_n++;
     tsec += dt;
+    sq_panel_sync();                             /* (once a frame, so the picture sees one instrument) */
     holds();
     pat_frame();
 

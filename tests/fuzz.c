@@ -382,6 +382,72 @@ static void part_state(int rounds)
         die("no saved loop was ever taken: the loop part tested nothing", rounds, 0, 0, 0);
 }
 
+/* ---- the pattern bank: any saved one, from an odd address, then played and poked at -------- */
+static int banks_taken;
+static void part_bank(int rounds)
+{
+    static uint8_t blob[32768 + 8];
+    int n, k;
+    part = "bank";
+    for (n = 0; n < rounds; n++) {
+        uint8_t head[16], *b = blob + 1;
+        uint32_t i, size, ts, pats, nt, nl;
+        fresh(0);
+        (void)h1_bank_size();
+        h1_bank_read(0, head, sizeof head);                  /* (the sizes this build writes) */
+        ts = head[7];
+        pats = 4u * head[8];
+        nt = below(3) ? (uint32_t)below(1281) : 1280u;
+        nl = below(3) ? (uint32_t)below(1025) : 1024u;
+        size = 16u + pats + nt * ts + nl * 4u;
+        if (size + 1 > sizeof blob)
+            die("the bank outgrew this test", (int)size, 0, 0, 0);
+        for (i = 0; i < size; i++)
+            b[i] = (uint8_t)rnd();
+        memcpy(b, head, 10);
+        b[5] = (uint8_t)rnd(); b[6] = (uint8_t)rnd();
+        b[10] = (uint8_t)nt; b[11] = (uint8_t)(nt >> 8);
+        b[12] = (uint8_t)nl; b[13] = (uint8_t)(nl >> 8);
+        for (i = 0; i < nt; i++)                             /* mostly trigs that are somewhere */
+            if (below(8)) {
+                uint8_t *e = b + 16 + pats + i * ts;
+                e[0] = (uint8_t)((1 + below(4)) << 3 | below(8));
+                e[1] = (uint8_t)below(64);
+            }
+        for (i = 0; i < nl; i++)
+            if (below(8)) {
+                uint8_t *e = b + 16 + pats + nt * ts + i * 4u;
+                e[0] = (uint8_t)((1 + below(4)) << 3 | below(8));
+                e[1] = (uint8_t)below(64);
+                e[2] = (uint8_t)below(20);
+                if (below(4))
+                    e[3] = (uint8_t)below(101);
+            }
+        if (below(10) == 0)
+            b[below(14)] ^= (uint8_t)(1u << below(8));
+        if (h1_bank_load(b, below(8) ? size : size - (uint32_t)below(9)) == 0)
+            banks_taken++;
+        h1_button(H1_BTN_SEQ, 1);                            /* held: over to STEP */
+        for (k = 0; k < 70; k++)
+            frame(16, 1);
+        h1_button(H1_BTN_SEQ, 0);
+        h1_button(H1_BTN_PLAY, 1);
+        h1_button(H1_BTN_PLAY, 0);
+        for (k = 0; k < 100; k++)
+            frame(16 + (uint32_t)(k % 3 == 0), 1);
+        for (k = 0; k < 400; k++)
+            poke(1);
+        size = h1_bank_size();                               /* and what it saves, it takes back */
+        if (size > 32768u - 256u)
+            die("a bank too big for its slot", (int)size, 0, 0, 0);
+        h1_bank_read(0, b, size);
+        if (h1_bank_load(b, size) != 0)
+            die("a bank just saved was refused", n, (int)size, 0, 0);
+    }
+    if (rounds >= 20 && !banks_taken)
+        die("no saved bank was ever taken: the bank part tested nothing", rounds, 0, 0, 0);
+}
+
 /* ---- 2. the panel, any way at all ------------------------------------------------------------ */
 static void part_panel(int steps)
 {
@@ -505,6 +571,7 @@ int main(int argc, char **argv)
         seed_now = s;
         rng_s = s * 2654435761u + 1u;
         part_state(40);
+        part_bank(30);
         part_panel(1500);
         part_long();
         part_threads(6000);

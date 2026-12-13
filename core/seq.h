@@ -1,8 +1,12 @@
 /* h1 - the pattern sequencer (seq.c): tracks, trigs, parameter locks, live recording.
  *
  * It takes the place of the old step mode (SEQ_STEP). A bank holds four patterns; a pattern holds eight
- * tracks of up to 64 steps, one pool of parameter locks and its own FX. Each track has its own sound
- * (an instrument, algorithm, knobs, ENV and LFO), length and speed.
+ * tracks of up to 64 steps and its own FX. Each track has its own sound (an instrument, algorithm,
+ * knobs, ENV and LFO), length and speed.
+ *
+ * RAM is short on the FM-1, so an empty step takes none: the trigs in use come from one pool the whole
+ * bank shares, and so do the parameter locks. The copy kept for undo comes from the same pools, and is
+ * given up when they are wanted.
  *
  * Who writes what: every change to a pattern is made in the audio interrupt (the UI posts it, sq_post),
  * so the sequencer never reads a lock list half moved. The UI only reads. Everything is bytes (and one
@@ -14,7 +18,8 @@
 #define SQ_STEPS 64
 #define SQ_PATTERNS 4
 #define SQ_NOTES 4
-#define SQ_LOCKS 384             /* parameter locks a pattern holds */
+#define SQ_TRIGS 1280            /* trigs the bank holds, all its patterns together */
+#define SQ_LOCKS 1024            /* parameter locks, likewise */
 #define SQ_STEP_TICKS 24         /* a step at speed 1x: a sixteenth, 96 ticks to the quarter */
 
 /* what a step can lock */
@@ -31,18 +36,16 @@ enum { SQP_K1, SQP_K2, SQP_K3, SQP_K4,
 #define SQF_SLIDE 4u             /* its locks glide to the next trig's */
 
 typedef struct SqStep {
-    uint8_t flags;
+    uint8_t flags : 4,           /* SQF_*; 0: nothing on the step */
+            retrig : 4;          /* 0 off, else SQ_RETRIG_TICKS */
     uint8_t note[SQ_NOTES];      /* note + 1, 0 none */
     uint8_t vel;                 /* 1..127 */
     uint8_t len;                 /* quarter steps, 1..255 */
     int8_t micro;                /* ticks off the grid, -23..23 */
     uint8_t cond;                /* sq_cond_name */
-    uint8_t retrig;              /* 0 off, else SQ_RETRIG_TICKS */
 } SqStep;
 #define SQ_NCOND (9 + 21 + 35)
 #define SQ_NRETRIG 7
-
-typedef struct SqLock { uint8_t trk, step, param, val; } SqLock;
 
 typedef struct SqTrack {
     uint8_t part;                /* instrument and algorithm (PART) */
@@ -58,14 +61,11 @@ typedef struct SqTrack {
 #define SQ_NSPEED 7
 #define SQ_SPEED_1X 4
 
-typedef struct SqPattern {
+typedef struct SqPattern {       /* (its trigs and locks are in the bank's pools: sq_step, sq_lock_get) */
     SqTrack trk[SQ_TRACKS];
     uint8_t fx[4];               /* echo, time, space, tone */
     uint8_t mlen;                /* 1..64: how long before a queued pattern takes over */
-    uint8_t rsv;
-    uint16_t nlock;
-    SqStep step[SQ_TRACKS][SQ_STEPS];
-    SqLock lock[SQ_LOCKS];
+    uint8_t rsv[3];
 } SqPattern;
 
 /* what a voice the sequencer started carries */
@@ -121,6 +121,11 @@ int sq_lock_get(int trk, int step, int param);   /* the value, -1 none */
 uint32_t sq_locked_mask(int trk, int step);
 int sq_step_used(int trk, int step);      /* anything on it */
 int sq_track_used(int trk);
+int sq_trigs_full(void);                  /* no room for another trig */
+int sq_locks_full(void);
+int sq_can_undo(void);                    /* there is something for undo to bring back */
+int sq_paste_fits(int to);                /* the pattern copied would fit over pattern "to" */
+int sq_lock_count(void);                  /* locks in the pool (undo's too) */
 int sq_auto_value(int param);             /* what live recording last took for a knob, -1 none */
 int sq_base_value(int trk, int param);    /* what an unlocked step of the track sounds with */
 int sq_pattern_used(int p);
@@ -137,6 +142,7 @@ void sq_stop(void);
 int sq_playing(void);
 void sq_tick(f32 dticks);                 /* a control block */
 void sq_capture(void);                    /* the panel's settings are the track in hand's */
+void sq_panel_sync(void);                 /* (main loop) the track in hand's sound onto the panel, when asked for */
 void sq_handle(int op, int a, int b, int c);
 void sq_note(int note, int on, int vel);  /* a note played by hand (or by the arpeggiator while it records) */
 int sq_recording(void);

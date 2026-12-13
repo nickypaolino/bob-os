@@ -5,7 +5,12 @@
 
 /* ---- the screen: 8-bit ink through the palette into RGB565, band by band -------------------- */
 #define BAND_ROWS 20                     /* the core never asks for a taller rectangle */
-static uint16_t band[2][240 * BAND_ROWS] PLAT_POOL;   /* two, so one can go out while the next is filled */
+/* Two, so one can go out while the next is filled. RAM is short, so they lie in the platform's canvas (cv_px,
+ * APP_CANVAS_PX in app.h), which only its update, restore, crash and safe-mode screens draw on, never while a
+ * frame of h1's is being made: every band is sent before app_frame ends (send_rest), and the platform's drawing
+ * waits for the panel first (cv_begin, lcd_fill). */
+typedef char bands_fit_the_canvas[2u * 240u * BAND_ROWS <= APP_CANVAS_PX ? 1 : -1];
+#define BAND(i) (cv_px + (i) * 240u * BAND_ROWS)
 static uint16_t pal_be[256];             /* the palette as the panel wants it: big-endian */
 static uint16_t pal_seen[2];
 static uint32_t band_i;
@@ -46,7 +51,7 @@ static int panel_idle(void)
 static void band_fill(void)
 {
     const uint8_t *src;
-    uint16_t *dst = band[band_i];
+    uint16_t *dst = BAND(band_i);
     int i, j;
     if (!h1_present_next(&sq[0], &sq[1], &sq[2], &sq[3]))
         return;
@@ -59,7 +64,7 @@ static void band_fill(void)
 
 static void band_send(void)              /* (waits for the panel if it is still busy) */
 {
-    lcd_blit((uint32_t)sq[0], (uint32_t)sq[1], (uint32_t)sq[2], (uint32_t)sq[3], band[band_i]);
+    lcd_blit((uint32_t)sq[0], (uint32_t)sq[1], (uint32_t)sq[2], (uint32_t)sq[3], BAND(band_i));
     band_i ^= 1u;                        /* the other band is free: the transfer before this one is over */
     sq_full = 0;
 }

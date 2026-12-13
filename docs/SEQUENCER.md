@@ -17,9 +17,22 @@ every note shared one length rule. The loop recorder is good at free-form playin
 - Trigs with up to 4 notes, velocity, length, micro timing (up to 23/24 of a step either way), retrig,
   slide and a condition (FILL, PRE, NEI, 1ST and their opposites, chances, A OF B).
 - Parameter locks on the knobs, ENV, LFO, FX, level, pan and the instrument itself (a sound lock),
-  384 to a pattern. Lock trigs change a sounding note without playing one.
+  from one pool (see Limits). Lock trigs change a sounding note without playing one.
 - Live recording with or without quantize (SNAP on the SEQ page), knob moves recorded as locks.
 - Step recording, copy, paste, clear and undo. Swing is SWING on the GLOBAL page.
+
+## Limits
+
+RAM is what the FM-1 has least of, so an empty step takes none and the four patterns share two pools:
+
+| | Room for | When it runs out |
+|---|---|---|
+| Trigs (note trigs and lock trigs) | 1280 in all; one pattern full to the brim is 512 | **TRIGS FULL** |
+| Parameter locks | 1024 in all | **LOCKS FULL** |
+
+The copy kept for undo comes from the same pools. It is given up when the room is wanted, and none is
+kept when the pattern does not fit in what is free: undo then says **NO UNDO**. A pattern paste that
+would not fit says **NO ROOM** and changes nothing.
 
 ## Controls
 
@@ -76,18 +89,25 @@ black 1–4 selects a pattern.
 ## Inside
 
 `core/seq.c` is the engine: all pattern changes happen on the audio interrupt, and the panel
-(`core/ui_pattern.inc`) asks for them through the event queue. Patterns live in RAM (about 6.8 KB each,
-plus one for undo). On the device they are saved to their own two flash slots at 0xB8000 and 0xC0000,
-under the loop's ring (`app/app.c`): records are appended with the header written last, and a slot is
-erased only while nothing sounds. The simulator (rfm1) and host ports do not keep them.
+(`core/ui_pattern.inc`) asks for them through the event queue. When the track in hand changes, the
+interrupt asks for its sound and the main loop puts it on the panel before the next frame, so a picture
+is never drawn across two instruments.
+
+The patterns' settings, the trigs and the locks are in RAM. On the device they are saved to their own two
+flash slots at 0xB8000 and 0xC0000, under the loop's ring (`app/app.c`): records are appended with the
+header written last, and a slot is erased only while nothing sounds. The simulator (rfm1) and host ports
+do not keep them.
+
+To make room, `app/app.c` draws its screen bands in the platform's canvas, which is otherwise used only
+by the update, restore, crash and safe-mode screens.
 
 The workflow ideas follow Elektron's sequencers and
 [LOOM-8](https://github.com/charlesvestal/fm1-loom); no code was taken from either.
 
 ## Not yet verified
 
-This has been built and tested on a computer only. It has not been built with the device toolchain or
-run on an FM-1. Whether it fits the app slot and RAM, what it costs in audio time with eight tracks, and
-whether the flash saver survives power cuts on hardware are all open. `tests/pattern.c` covers the
-sequencer, and `tests/banksave.c` runs the flash saver from `app/app.c` against a pretend flash with the
-power cut mid-save. `app/app.c` passes a compile check on a computer, but not the device's build.
+This has been built and tested on a computer only, and never run on an FM-1. What it costs in audio time
+with eight tracks, and whether the flash saver survives power cuts on hardware, are open. Whether it fits
+the app slot and RAM is for the device build (CI's `firmware` job) to say. `tests/pattern.c` covers the
+sequencer, `tests/banksave.c` runs the flash saver from `app/app.c` against a pretend flash with the power
+cut mid-save, and `tests/fuzz.c` feeds the pattern loader junk.

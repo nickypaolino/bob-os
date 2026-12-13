@@ -47,6 +47,7 @@ static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 enum { PAGE1, PAGE2, PAGE3, PAGE4, FILL, MUTE, TRK, PTN, COPY, PASTE, CLEAR };
 
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
+static int sq_info_sel(void) { return info().sel; }
 static void trig(int w) { press(W[w]); }
 static void hold(int w) { key(W[w], 1); }
 static void let(int w) { key(W[w], 0); }
@@ -280,6 +281,112 @@ int main(void)
         }
     }
 
+    /* ---- the pools: full, and undo giving way ---- */
+    h1_init(44100);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    {
+        int t, k, made = 0;
+        for (t = 0; t < SQ_TRACKS; t++) {        /* pattern 1: every step of every track, 512 */
+            sq_handle(SQ_SELECT, t, 0, 0);
+            for (k = 0; k < SQ_STEPS; k++)
+                sq_handle(SQ_TOGGLE, k, 0, 0);
+        }
+        CHECK(sq_step_used(0, 0) && sq_step_used(7, 63), "a whole pattern of trigs");
+        sq_handle(SQ_COPY, SQC_PATTERN, 0, 0);
+        sq_handle(SQ_PASTE, SQC_PATTERN, 1, 0);      /* 1024 */
+        sq_handle(SQ_PATTERN, 2, 0, 0);
+        for (t = 0; t < SQ_TRACKS; t++) {            /* and 256 more in pattern 3 */
+            sq_handle(SQ_SELECT, t, 0, 0);
+            for (k = 0; k < SQ_STEPS; k++) {
+                sq_handle(SQ_TOGGLE, k, 0, 0);
+                made += sq_step_used(t, k) != 0;
+            }
+        }
+        CHECK(made == SQ_TRIGS - 1024 && sq_trigs_full(), "the pool holds SQ_TRIGS, all patterns together");
+        CHECK(!sq_paste_fits(3), "the panel can tell it will not fit");
+        sq_handle(SQ_PASTE, SQC_PATTERN, 3, 0);
+        CHECK(!sq_pattern_used(3), "a pattern that does not fit is not pasted in part");
+        sq_handle(SQ_SELECT, 0, 0, 0);
+        sq_handle(SQ_CLEAR, SQC_TRACK, 0, 0);       /* (no room for an undo copy of it either) */
+        CHECK(!sq_can_undo(), "a pattern too big to keep a copy of says so");
+        CHECK(!sq_trigs_full() && !sq_step_used(sq_info_sel(), 0), "clearing makes room");
+        /* undo's copy gives way: mark a small pattern, fill the pool, and the trigs still go in */
+        sq_handle(SQ_CLEAR, SQC_PATTERN, 0, 0);
+        sq_handle(SQ_CLEAR, SQC_PATTERN, 1, 0);
+        sq_handle(SQ_CLEAR, SQC_PATTERN, 2, 0);
+        sq_handle(SQ_PATTERN, 0, 0, 0);
+        sq_handle(SQ_SELECT, 0, 0, 0);
+        sq_handle(SQ_TOGGLE, 0, 0, 0);
+        sq_handle(SQ_CLEAR, SQC_TRACK, 0, 0);
+        sq_handle(SQ_UNDO, 0, 0, 0);
+        CHECK(sq_step_used(0, 0), "undo brings a cleared track back");
+        sq_handle(SQ_UNDO, 0, 0, 0);
+        CHECK(!sq_step_used(0, 0), "and a second undo clears it again");
+        /* locks: fill the pool */
+        for (k = 0; k < SQ_STEPS; k++)
+            for (t = 0; t < SQP_N; t++)
+                sq_handle(SQ_SET_LOCK, k, t, 1);
+        CHECK(sq_locks_full() && sq_lock_count() == SQ_LOCKS, "and SQ_LOCKS locks");
+        {
+            static uint8_t blob[32 * 1024];
+            uint32_t size = h1_bank_size();
+            CHECK(size <= 32768 - 256, "a full pool still fits a slot");
+            h1_bank_read(0, blob, size);
+            sq_reset();
+            CHECK(h1_bank_load(blob, size) == 0 && sq_lock_count() == SQ_LOCKS && sq_lock_get(0, 5, SQP_K2) == 1,
+                  "and comes back");
+        }
+    }
+
+    /* ---- undo of another pattern ---- */
+    h1_init(44100);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    sq_handle(SQ_PATTERN, 1, 0, 0);
+    sq_handle(SQ_TOGGLE, 3, 0, 0);
+    sq_handle(SQ_PATTERN, 0, 0, 0);
+    sq_handle(SQ_TOGGLE, 1, 0, 0);
+    sq_handle(SQ_CLEAR, SQC_PATTERN, 1, 0);
+    CHECK(!sq_pattern_used(1) && sq_step_used(0, 1), "another pattern cleared");
+    sq_handle(SQ_UNDO, 0, 0, 0);
+    CHECK(sq_pattern_used(1) && sq_step_used(0, 1), "undo brings back that one, and leaves the one in hand");
+
+    /* ---- locks follow their pattern ---- */
+    h1_init(44100);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    sq_handle(SQ_SET_LOCK, 40, SQP_K1, 7);
+    sq_handle(SQ_PATTERN, 1, 0, 0);
+    CHECK(sq_lock_get(0, 40, SQP_K1) == -1 && !sq_locked_mask(0, 40), "another pattern has none of them");
+    sq_handle(SQ_PATTERN, 0, 0, 0);
+    CHECK(sq_lock_get(0, 40, SQP_K1) == 7, "and they are there on the way back");
+    sq_handle(SQ_CLEAR, SQC_STEP, 40, 0);
+    CHECK(sq_lock_get(0, 40, SQP_K1) == -1, "cleared");
+    sq_handle(SQ_UNDO, 0, 0, 0);
+    CHECK(sq_can_undo() && sq_lock_get(0, 40, SQP_K1) == 7, "and undone");
+
+    /* ---- the panel is the main loop's: the interrupt only asks ---- */
+    h1_init(44100);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    {
+        static int32_t out[64];
+        int was = st.inst, part = sq_pattern()->trk[1].part, n;
+        sq_handle(SQ_SELECT, 1, 0, 0);
+        for (n = 0; n < 50; n++)
+            h1_render(out, 32);                       /* audio goes on, no frame yet */
+        CHECK(st.inst == was, "another track in hand: the panel waits for the main loop");
+        CHECK(sq_pattern()->trk[1].part == part, "and the old panel's sound is not taken for the new track's");
+        h1_frame(100000);
+        h1_render(out, 32);
+        CHECK(st.inst == PART_INST(part) && sq_pattern()->trk[1].part == part, "a frame on, the panel has it");
+    }
+
     /* ---- a chain of patterns ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;
@@ -346,7 +453,7 @@ int main(void)
         if (n % 4096 == 0)
             (void)h1_key_leds(), (void)h1_button_leds();
     }
-    CHECK(sq_pattern()->nlock <= SQ_LOCKS, "the lock count stays in range");
+    CHECK(sq_lock_count() <= SQ_LOCKS, "the lock count stays in range");
 
     printf("pattern: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

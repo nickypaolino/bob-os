@@ -243,8 +243,9 @@ treatments of it (slowed, small, shuffled): eight separate sampled kits would no
 
 ## The pattern sequencer
 
-STEP mode is `core/seq.c`; see [SEQUENCER.md](SEQUENCER.md). It adds about 37 KB of RAM (measured on a
-computer) to the figures below, which predate it.
+STEP mode is `core/seq.c`; see [SEQUENCER.md](SEQUENCER.md). Its data is about 23 KB of RAM, 19 KB of
+which came back from `app/app.c`'s screen bands (now in the platform's canvas): about 4 KB net, measured
+on a computer. The figures below predate it.
 
 ## RAM and flash on the device
 
