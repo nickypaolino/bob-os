@@ -23,6 +23,22 @@
 #define H1_POOL
 #endif
 
+/* ---- the pictures' big buffers, in one place ---------------------------------------------
+ * Only the instrument on the screen draws (ui.c: insts[st.inst]->draw), on the main loop, so KNOT's
+ * cord bed, LAVA's field and INK's scroll can share their RAM: pic_take(st.inst) before each draw
+ * clears it when the instrument drawn is another than last time (all three read as empty then). */
+typedef struct InkCol { int16_t y[NVOICE]; uint8_t w[NVOICE]; uint8_t id[NVOICE]; } InkCol;
+#define PIC_BED_WORDS ((FB_W + 31) / 32)
+#define PIC_LAVA_GN (240 / 6 + 1)
+#define PIC_INK_N 124
+typedef union PicMem {
+    uint32_t knot_bed[FB_H * PIC_BED_WORDS];      /* gfx.c g_bed_*: KNOT; all zero between frames */
+    f32 lava[PIC_LAVA_GN * PIC_LAVA_GN];     /* inst_lava.c: made anew every frame */
+    InkCol ink[PIC_INK_N];                   /* inst_ink.c: its scroll, cleared when it comes up */
+} PicMem;
+extern PicMem pic_mem;
+void pic_take(int inst);
+
 /* ---- voices --------------------------------------------------------------------------- */
 typedef struct SmpR {            /* where a voice is in a recording (smp.h) */
     uint32_t frac;               /* how far between two stored samples, in 1/65536 */

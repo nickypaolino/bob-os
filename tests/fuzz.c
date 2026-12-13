@@ -391,40 +391,23 @@ static void part_bank(int rounds)
     part = "bank";
     for (n = 0; n < rounds; n++) {
         uint8_t head[16], *b = blob + 1;
-        uint32_t i, size, ts, pats, nt, nl;
+        uint32_t i, size, ts, nt;
         fresh(0);
         (void)h1_bank_size();
-        h1_bank_read(0, head, sizeof head);                  /* (the sizes this build writes) */
-        ts = head[7];
-        pats = 4u * head[8];
-        nt = below(3) ? (uint32_t)below(1281) : 1280u;
-        nl = below(3) ? (uint32_t)below(1025) : 1024u;
-        size = 16u + pats + nt * ts + nl * 4u;
+        h1_bank_read(0, head, sizeof head);                  /* (the header this build writes) */
+        ts = head[8] | (uint32_t)head[9] << 8;               /* a pattern's size */
+        head[7] = (uint8_t)(1 + below(15));                  /* which patterns follow */
+        for (nt = 0, i = 0; i < 4; i++)
+            nt += head[7] >> i & 1u;
+        size = 16u + nt * ts;
         if (size + 1 > sizeof blob)
             die("the bank outgrew this test", (int)size, 0, 0, 0);
         for (i = 0; i < size; i++)
             b[i] = (uint8_t)rnd();
         memcpy(b, head, 10);
         b[5] = (uint8_t)rnd(); b[6] = (uint8_t)rnd();
-        b[10] = (uint8_t)nt; b[11] = (uint8_t)(nt >> 8);
-        b[12] = (uint8_t)nl; b[13] = (uint8_t)(nl >> 8);
-        for (i = 0; i < nt; i++)                             /* mostly trigs that are somewhere */
-            if (below(8)) {
-                uint8_t *e = b + 16 + pats + i * ts;
-                e[0] = (uint8_t)((1 + below(4)) << 3 | below(8));
-                e[1] = (uint8_t)below(64);
-            }
-        for (i = 0; i < nl; i++)
-            if (below(8)) {
-                uint8_t *e = b + 16 + pats + nt * ts + i * 4u;
-                e[0] = (uint8_t)((1 + below(4)) << 3 | below(8));
-                e[1] = (uint8_t)below(64);
-                e[2] = (uint8_t)below(20);
-                if (below(4))
-                    e[3] = (uint8_t)below(101);
-            }
         if (below(10) == 0)
-            b[below(14)] ^= (uint8_t)(1u << below(8));
+            b[below(10)] ^= (uint8_t)(1u << below(8));
         if (h1_bank_load(b, below(8) ? size : size - (uint32_t)below(9)) == 0)
             banks_taken++;
         h1_button(H1_BTN_SEQ, 1);                            /* held: over to STEP */

@@ -110,8 +110,9 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
 /* ---- picture ---------------------------------------------------------------------------- */
 #define HN 124                                   /* columns of the scroll, 2 pixels apart */
 #define PEN 196.0f
-typedef struct Col { int16_t y[NVOICE]; uint8_t w[NVOICE]; uint8_t id[NVOICE]; } Col;
-static Col hist[HN] H1_POOL;
+typedef InkCol Col;
+#define hist pic_mem.ink
+typedef char hist_fits[HN == PIC_INK_N ? 1 : -1];
 static int head;                                 /* the newest column */
 static uint32_t col_n;                           /* columns laid down so far */
 static f32 scroll, pen_y = 120.0f, pen_v, beat_x, splay;

@@ -1,5 +1,5 @@
 /* h1 - graphics primitives. See gfx.h. */
-#include "gfx.h"
+#include "internal.h"                            /* (gfx.h, and the pictures' shared RAM: pic_mem) */
 
 #ifdef H1_DEVICE
 uint32_t g_fb_w[FB_W * FB_H / 4] __attribute__((section(".pool")));
@@ -460,15 +460,25 @@ void g_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a) { line_seg(x0, y0, x1,
  * A path is stamped into a mask of one bit a pixel, and the mask is taken out of the picture in one
  * go. However often the path crosses itself, each pixel is cleared once: a 9-wide g_line with no ink
  * went over every pixel of a tangled cord five and six times, and that was most of its frame. */
-#define BED_WORDS ((FB_W + 31) / 32)
-#ifdef H1_DEVICE
-static uint32_t bed[FB_H * BED_WORDS] __attribute__((section(".pool")));
-#else
-static uint32_t bed[FB_H * BED_WORDS];
-#endif
+#define BED_WORDS PIC_BED_WORDS
+PicMem pic_mem H1_POOL;
+#define bed pic_mem.knot_bed
 static int bed_y0 = FB_H, bed_y1 = -1;           /* the rows that hold anything */
 static int32_t bed_x, bed_y;                     /* where the path is, 16.16 */
 static int bed_px, bed_py;
+
+static int pic_owner = -1;
+void pic_take(int inst)
+{
+    uint32_t *w = pic_mem.knot_bed, i;
+    if (inst == pic_owner)
+        return;
+    pic_owner = inst;
+    for (i = 0; i < sizeof pic_mem / 4u; i++)
+        w[i] = 0;
+    bed_y0 = FB_H;
+    bed_y1 = -1;
+}
 
 static void bed_dot(int x, int y)
 {

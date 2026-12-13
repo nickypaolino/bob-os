@@ -84,13 +84,6 @@ static SMALL void pat_frame(void)
         pt_live_was = sqi.live;
         toast(sqi.live ? "LIVE REC" : "LIVE REC OFF", 0, 0, 0, -1);
     }
-    {
-        static uint8_t said;                         /* recording into a full pool: say so, once */
-        int full = (sqi.live || sqi.steprec) && sq_trigs_full();
-        if (full && !said)
-            toast("TRIGS FULL", 0, 0, 0, -1);
-        said = (uint8_t)full;
-    }
     if (!pt_held && pt_follow && sqi.playing)
         pt_page = sqi.at / 16;
     else if (!pt_held && sqi.steprec)
@@ -152,7 +145,7 @@ static SMALL int pat_shown(int pg, int i, int v, int *locked)
 
 static SMALL void pt_lock(int param, int d, int clear)
 {
-    int k, full = sq_locks_full();
+    int k, full = sq_pattern()->nlock >= SQ_LOCKS;
     for (k = 0; k < 16; k++) {
         int s = pt_abs(k), v;
         if (!(pt_held >> k & 1u))
@@ -322,7 +315,7 @@ static SMALL int pat_button(int btn, int down)
             btn_fired[btn] = 3;
             btn_fired[H1_BTN_EDIT] = 1;
             sq_post(SQ_UNDO, 0, 0, 0);
-            toast(sq_can_undo() ? "UNDO" : "NO UNDO", 0, 0, 0, -1);
+            toast("UNDO", 0, 0, 0, -1);
             return 1;
         }
         if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && pt_held) {
@@ -371,10 +364,6 @@ static SMALL int pt_what(void)                     /* the step, page, track or p
 static SMALL void pt_op(int op, int kind, int b)
 {
     static const char *const KIND[4] = {"STEP", "PAGE", "TRACK", "PATTERN"};
-    if (op == SQ_PASTE && kind == SQC_PATTERN && !sq_paste_fits(b)) {
-        toast("NO ROOM", 0, 0, 0, -1);
-        return;
-    }
     sq_post(op, kind, b, 0);
     toast(op == SQ_COPY ? "COPY " : op == SQ_PASTE ? "PASTE " : "CLEAR ", 0, 0, 0, -1);
     put_s(toast_s + (op == SQ_COPY ? 5 : 6), KIND[kind]);
@@ -507,9 +496,7 @@ static SMALL int pat_key(int key, int down)
     else if (edit) {
         btn_fired[H1_BTN_EDIT] = 1;
         sq_post(SQ_LOCKTRIG, pt_abs(w), 0, 0);
-    } else if (!sq_step_used(sqi.sel, pt_abs(w)) && sq_trigs_full())
-        toast("TRIGS FULL", 0, 0, 0, -1);
-    else {
+    } else {
         pt_held |= (uint16_t)(1u << w);
         pt_ms[w] = now;
         if (!sq_step_used(sqi.sel, pt_abs(w))) {

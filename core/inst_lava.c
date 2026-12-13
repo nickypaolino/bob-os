@@ -117,7 +117,8 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
 #define GN (240 / CELL + 1)
 #define NRES 4
 #define NBLOB (NVOICE + NRES + 1)
-static f32 field[GN * GN] H1_POOL;
+#define field pic_mem.lava
+typedef char field_fits[GN == PIC_LAVA_GN ? 1 : -1];
 static struct { f32 x, y, vy, r, s, pop, popv; } bl[NBLOB];
 static uint32_t seen_s[NVOICE];
 static f32 boil, lev_s, lean_s, hoov_turn;         /* (HOOVER: the vortex's turn, in turns) */

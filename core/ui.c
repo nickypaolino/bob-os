@@ -1555,8 +1555,10 @@ void ui_frame(uint32_t now_ms)
         } else {
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */
             draw_still();
-        else
+        else {
+            pic_take(st.inst);                   /* (the pictures share their big buffer) */
             insts[st.inst]->draw(&vis);
+        }
         g_dim(1.0f);
         g_mode(G_MAX);
         g_origin(0.0f, 0.0f);
