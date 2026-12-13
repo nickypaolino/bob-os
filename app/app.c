@@ -542,7 +542,7 @@ static uint32_t bank_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
     return o;
 }
 
-static void bank_start(void)             /* before the sound: the newest whole bank loaded */
+static void bank_start(int load)         /* before the sound: the newest whole bank found, and loaded */
 {
     uint32_t at, n, s, best = 0;
     int i;
@@ -558,7 +558,7 @@ static void bank_start(void)             /* before the sound: the newest whole b
             best = n;
         }
     }
-    if (bk.cur >= 0)
+    if (bk.cur >= 0 && load)
         h1_bank_load(plat_data(bank_off(bk.cur) + bk.cur_at) + RING_BODY, best);
     bk.saved = bk.seen = h1_bank_gen();
 }
@@ -657,8 +657,15 @@ void app_init(void)
 #if PLAT_USB_CH >= 8
     h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE);              /* USB audio's channels 3..10: four stereo stems */
 #endif
-    if (last_start_failed())
+    if (last_start_failed()) {
+        /* Started clean, nothing loaded. The ring and the bank are still looked through: not knowing
+         * where their newest records are, ring_step and bank_step took every slot for an old one and
+         * erased it the moment it was quiet, saved loop and patterns with it. */
+        uint32_t len;
+        (void)ring_start(&len);
+        bank_start(0);
         return;
+    }
     h1_state(&size);
     n = size <= sizeof blob ? plat_store_load(OBJ_STATE, blob, sizeof blob) : -1;
     if (n > 0)
@@ -675,7 +682,7 @@ void app_init(void)
             ring_force = 1;
         }
     }
-    bank_start();                                           /* and the patterns (the state's load empties them) */
+    bank_start(1);                                          /* and the patterns (the state's load empties them) */
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
