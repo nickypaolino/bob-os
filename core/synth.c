@@ -205,6 +205,20 @@ int eng_vcap(void) { return vcap; }
 static int voice_key(const Voice *v);
 static const Blk *sq_set(int part, int vi);
 static SqVoice sq_next;                         /* what the voice about to start carries: eng_sq_on */
+/* the oldest sounding voice that is held (gated 1) or let go (0); same: only those of sq_next's track */
+static Voice *voice_oldest(int gated, int same)
+{
+    Voice *v = 0;
+    uint32_t best = 0xFFFFFFFFu;
+    int i;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && (voices[i].gate != 0) == gated && (!same || sq_voice[i].trk == sq_next.trk) &&
+            voices[i].stamp < best) {
+            best = voices[i].stamp;
+            v = &voices[i];
+        }
+    return v;
+}
 static void voice_on_part(int note, int part, int seq, int vel)
 {
     Voice *v = 0;
@@ -224,22 +238,18 @@ static void voice_on_part(int note, int part, int seq, int vel)
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
-    if (!v && g < vcap) {                        /* (and with as many held as the cap, the oldest held one) */
-        uint32_t best = 0xFFFFFFFFu;
-        for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage && !voices[i].gate && voices[i].stamp < best) {
-                best = voices[i].stamp;
-                v = &voices[i];
-            }
-    }
-    if (!v) {
-        uint32_t best = 0xFFFFFFFFu;
-        for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage && voices[i].stamp < best) {
-                best = voices[i].stamp;
-                v = &voices[i];
-            }
-    }
+    /* Taken over when none is free: the oldest let-go voice of the same track, then the oldest
+     * let-go voice anywhere, then the oldest held one of the same track, then the oldest held one overall.
+     * A busy track eats its own tails before it cuts into another track's (with as many held as the cap,
+     * the let-go ones are skipped, as before). */
+    if (!v && g < vcap)
+        v = voice_oldest(0, 1);
+    if (!v && g < vcap)
+        v = voice_oldest(0, 0);
+    if (!v)
+        v = voice_oldest(1, 1);
+    if (!v)
+        v = voice_oldest(1, 0);
     /* Taken over while it still sounds: what it was last putting out is kept, and the new note starts from
      * there and lets go of the difference over a millisecond or two (the mix, in block()). Without that a
      * stolen voice jumps, and a fast run on eight voices crackles. */
