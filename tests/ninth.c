@@ -1,19 +1,20 @@
 /* LAVA's ninth algorithm, HOOVER, and what it took: an instrument may have nine algorithms, so a part
  * (an instrument and its algorithm, what a recorded note remembers) is counted, not packed in bits, the
- * state is version 9 and a loop saved is version 2. Run by tests/run_tests.sh: the core alone.
+ * state is version 9. Run by tests/run_tests.sh: the core alone.
  *
  *   ALGORITHM     LAVA turns through nine, every other instrument through eight
  *   HOOVER        sounds, about as loud as LAVA's other algorithms
- *   version 8     a 0.2.2 state loads: its knobs, its steps' and layers' parts read the old way
+ *   version 8     a 0.2.2 state loads: its knobs and its steps' parts read the old way (its layers emptied:
+ *                 the loop recorder is gone)
  *   slots         a version 9 state saved with fewer instruments: the ones after come up as new
- *   loop v1       a 0.2.2 loop loads, its notes' parts read the old way
- *   round trip    HOOVER, its knobs and a loop played on it come back from a save */
+ *   round trip    HOOVER and its knobs come back from a save, and it plays */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+#include "../core/seq.h"
 
 #define OLD_PART(inst, algo) ((uint8_t)(0x80u | ((uint32_t)(inst) << 3) | ((uint32_t)(algo) & 7u)))
 #define LAVA 9
@@ -59,12 +60,12 @@ static double phrase(int algo)                   /* the same notes on one of LAV
     return energy;
 }
 
-static uint8_t blob[4096], lblob[H1_LOOP_MAX];
+static uint8_t blob[4096];
 
 int main(void)
 {
     const uint8_t *p;
-    uint32_t size, lsize;
+    uint32_t size;
     int i, a;
     double e[NALGO], lo = 1e300, hi = 0.0;
 
@@ -127,72 +128,33 @@ int main(void)
     h1_init(44100);
     st.knob[14][1][0] = 7;                       /* (a slot past the fourteen: what is there now must not show through) */
     CHECK(h1_state_load(blob, (uint32_t)H1_VERSION_8_SIZE) == 0, "a version 8 state loads");
-    CHECK(h1_instrument() == LAVA && h1_algorithm() == 3, "with what it held");
+    CHECK(st.ip[LAVA].algo == 3, "with what it held");
+    CHECK(sq_pattern()->trk[0].part == PART(4, 6) && h1_instrument() == 4 && h1_algorithm() == 6,
+          "its old steps brought into pattern 1, whose track 1 sound the panel then shows");
     CHECK(KNOBS(LAVA, 3)[0] == 100, "its knobs kept");
     CHECK(st.step_part[5][0] == PART(4, 6), "a step's part read the old way");
-    CHECK(st.layer[2].part == PART(LAVA, 3), "a layer's part read the old way");
+    CHECK(st.layer[2].part == 0, "its layers emptied (no loop to play them)");
     CHECK(!memcmp(st.knob[LAVA][8], insts[LAVA]->def.knob0, 4), "HOOVER's knobs as new");
     CHECK(st.knob[13][7][2] == 42, "the knob table read across, instrument by instrument");
     CHECK(st.knob[14][1][0] == (NINST > 14 ? insts[NINST > 14 ? 14 : 0]->def.knob0[0] : 0) && st.ninst == NINST,
           "the slot past the fourteen as new (or empty), and the count saved");
     for (i = 0; i < NLAYER; i++)
-        if (i != 2)
-            CHECK(st.layer[i].part == 0 || part_ok(st.layer[i].part), "every other layer empty or a real part");
-
-    /* ---- a loop saved by 0.2.2 (version 1): its parts read the old way ---- */
-    h1_init(44100);
-    to(LAVA, 3);
-    tap(H1_BTN_REC);
-    h1_key(7, 1); go(150); h1_key(7, 0); go(150);
-    tap(H1_BTN_REC);
-    go(300);
-    tap(H1_BTN_PLAY);
-    go(100);
-    p = (const uint8_t *)h1_loop(&lsize);
-    CHECK(lsize > 12u && p[4] == 2, "a loop is saved as version 2");
-    memcpy(lblob, p, lsize);
-    for (i = 12; i + 8 <= (int)lsize; i += 8)
-        if (lblob[i + 4] == PART(LAVA, 3))
-            lblob[i + 4] = OLD_PART(LAVA, 3);
-    lblob[4] = 1;
-    h1_init(44100);
-    CHECK(h1_loop_load(lblob, lsize) == 0, "a version 1 loop loads");
-    p = (const uint8_t *)h1_loop(&lsize);
-    {
-        int n = 0, ok = 1;
-        for (i = 12; i + 8 <= (int)lsize; i += 8, n++)
-            ok &= p[i + 4] == PART(LAVA, 3) || p[i + 4] == 0;
-        CHECK(n > 0 && ok, "its notes' parts read the old way");
-    }
+        CHECK(st.layer[i].part == 0, "every layer empty");
 
     /* ---- HOOVER saved and back ---- */
     h1_init(44100);
     to(LAVA, 8);
     h1_midi(0xB0, 21, 127);                      /* HEAT */
-    tap(H1_BTN_REC);
-    h1_key(9, 1); go(150); h1_key(9, 0); go(150);
-    tap(H1_BTN_REC);
-    go(300);
-    tap(H1_BTN_PLAY);
     go(100);
     p = (const uint8_t *)h1_state(&size);
     CHECK(size == sizeof(H1State), "the state is version 9's size");
     memcpy(blob, p, size);
-    p = (const uint8_t *)h1_loop(&lsize);
-    memcpy(lblob, p, lsize);
     h1_init(44100);
-    CHECK(h1_state_load(blob + 0, size) == 0 && h1_loop_load(lblob, lsize) == 0, "both load again");
+    CHECK(h1_state_load(blob + 0, size) == 0, "it loads again");
     CHECK(h1_instrument() == LAVA && h1_algorithm() == 8 && st.knob[LAVA][8][1] == 100, "on HOOVER, its knobs where they were");
-    p = (const uint8_t *)h1_loop(&lsize);
-    {
-        int n = 0, ok = 1;
-        for (i = 12; i + 8 <= (int)lsize; i += 8, n++)
-            ok &= p[i + 4] == PART(LAVA, 8) || p[i + 4] == 0;
-        CHECK(n > 0 && ok, "and the loop's notes still on HOOVER");
-    }
     energy = 0.0;
-    tap(H1_BTN_PLAY);
-    go(1500);
+    h1_key(9, 1); go(300); h1_key(9, 0);
+    go(500);
     CHECK(energy > 0.0, "and it plays");
 
     /* ---- a version 9 state saved with fewer instruments than there are now (as a 0.3.0 state will be once
