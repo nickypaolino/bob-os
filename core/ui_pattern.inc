@@ -39,6 +39,8 @@ static const char *const DRUM_NAME[SQ_DRUMS] = {"KICK", "RIM", "SNARE", "CLAP", 
                                                 "SHAKER", "COWBELL", "OPEN HAT", "CRASH"};
 static const char *const DRUM_SHORT[SQ_DRUMS] = {"KIK", "RIM", "SNR", "CLP", "LT", "MT", "HAT", "HT", "SHK", "COW", "OHT", "CRS"};
 static int pt_drum;                                       /* the drum chosen */
+static int pt_daud;                                       /* the drum SELECT struck (note + 1), 0 none */
+static uint32_t pt_daud_ms;
 static uint16_t pt_has;                                   /* trigs of the page that had the drum as they went down */
 static uint16_t pt_nmask;                                 /* note entry: the steps of the page being given notes */
 static uint16_t pt_wipe;                                  /* drums to clear when EDIT goes up, bit d */
@@ -56,6 +58,7 @@ static SMALL void pat_init(void)
     pt_live_was = 0;
     pt_drum = 0;
     pt_nmask = pt_wipe = pt_has = 0;
+    pt_daud = 0;
     pt_erase = 0;
     pt_ekeys = 0;
 }
@@ -100,6 +103,10 @@ static SMALL void pat_frame(void)
         vis.enter = 0.0f;
         vis.algo = vis.algo_prev = st.ip[st.inst].algo;
         vis.algo_t = 1.0f;
+    }
+    if (pt_daud && now - pt_daud_ms > 300u) {    /* SELECT's drum lets go */
+        eng_post(EV_NOTE_OFF, pt_daud - 1);
+        pt_daud = 0;
     }
     if (sqi.live != pt_live_was) {
         pt_live_was = sqi.live;
@@ -291,9 +298,13 @@ static SMALL int pat_encoder(int enc, int d)
             ;
         row = iclamp(row + turn, 0, SQ_DRUMS - 1);
         d = pt_drum = DRUM_OF[row];
-        if (!sqi.playing) {                      /* (a drum is struck: it lets go by itself) */
+        if (pt_daud)                             /* (the last one struck lets go first) */
+            eng_post(EV_NOTE_OFF, pt_daud - 1);
+        pt_daud = 0;
+        if (!sqi.playing) {                      /* stopped: the drum is struck, as a key held a moment */
             eng_post_note(1, 60 + d, KEYVEL[opt[OPT_KEYVEL]], 0);
-            eng_post(EV_NOTE_OFF, 60 + d);
+            pt_daud = 60 + d + 1;
+            pt_daud_ms = now;
         }
         toast(DRUM_NAME[d], 0, 0, 0, -1);
         if (sq_drum_mutes(sqi.sel) >> d & 1)

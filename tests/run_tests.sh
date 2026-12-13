@@ -11,7 +11,7 @@ out=app/build/host
 "$out/h1_host" tests/basic.txt "$out"
 # USB host: OCT- and OCT+ held, a keyboard plugged in and played, unplugged, and back to the computer
 "$out/h1_host" tests/usbhost.txt "$out"
-# stems (USB audio's channels 3..10): three layers and the instrument in hand, each on its own pair, adding up to the master
+# stems (USB audio's channels 3..10): each on its own pair, adding up to the master
 "$out/h1_host" tests/stems.txt "$out"
 python3 tools/h1_stems.py "$out/stems.wav" --check
 # (that build has the second core, as the firmware does: the simulator runs its jobs at once, in order)
@@ -26,11 +26,11 @@ ASAN_OPTIONS=detect_leaks=0 build/h1knobs
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/volume.c -o build/h1volume -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1volume
-# 0.2.2: the limiter, velocity, each layer's own settings, the loop saved, MIDI out, a 0.2.1 state
+# 0.2.2: the limiter, velocity, MIDI out (the sequencer's too), a 0.2.1 state
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/v022.c -o build/h1v022 -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1v022
-# LAVA's ninth algorithm (HOOVER): parts counted, state version 9, a loop saved as version 2, and 0.2.2's of both read
+# LAVA's ninth algorithm (HOOVER): parts counted, state version 9, and a 0.2.2 state read
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/ninth.c -o build/h1ninth -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1ninth
@@ -59,16 +59,21 @@ ASAN_OPTIONS=detect_leaks=0 build/h1eggs
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/pattern.c -o build/h1pattern -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1pattern
+# step 3 of the Digitakt-style workflow: same-track voice stealing, algorithm locks, trig audition, live
+# recording from either button order, live erase, drum lanes on SELECT, the grid's header
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+    core/*.c tests/step3.c -o build/h1step3 -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1step3
 # the pattern bank's flash saver (app/app.c) on a pretend flash, the power cut in the middle of saves
 python3 tests/banksave.py
 "${CC:-cc}" -std=c99 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     -Ibuild tests/banksave.c -o build/h1banksave
 ASAN_OPTIONS=detect_leaks=0 build/h1banksave
-# 0.3.1: the stuck ARP note, HOLD ARP, the MIDI and SETUP pages saved, EDIT from any page, the layer view, the CPU guard, silence
+# 0.3.1: the stuck ARP note, HOLD ARP, the MIDI and SETUP pages saved, EDIT from any page, the CPU guard, silence
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/v031.c -o build/h1v031 -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1v031
-# 0.4.0: a take's own length; the PLAY page; LEDS SCALE
+# 0.4.0: the PLAY page; LEDS SCALE
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/*.c tests/v040.c -o build/h1v040 -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1v040
