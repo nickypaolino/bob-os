@@ -1051,10 +1051,21 @@ static void seq_release_all(void)
 int eng_live_part(void) { return live_part(); }
 void eng_click_restart(void) { click_at = -1; arp_acc = 1e9f; }
 
+/* the notes each track has sent out over MIDI and not yet let go of: kept apart from the voices, since a voice
+ * taken over by another note (eight voices, eight tracks) would otherwise never send its note-off */
+static uint32_t sq_mout[SQ_TRACKS][4];
+
 void eng_sq_on(int note, int part, int vel, const SqVoice *sv)
 {
-    if (!part_ok((uint32_t)part))
+    int t = sv->trk - 1;
+    if (!part_ok((uint32_t)part) || note < 0 || note > 127)
         return;
+    if (t >= 0 && t < SQ_TRACKS) {
+        uint32_t bit = 1u << (note & 31);
+        if (sq_mout[t][note >> 5] & bit)
+            mout(0, note, 0);                    /* (sounded again: the last one let go first) */
+        sq_mout[t][note >> 5] |= bit;
+    }
     sq_next = *sv;
     voice_on_part(note, part, 1, 0, vel);
     sq_next.trk = 0;
@@ -1066,14 +1077,22 @@ void eng_sq_on(int note, int part, int vel, const SqVoice *sv)
 
 void eng_sq_off(int trk, int note)
 {
-    int i;
+    int i, t, n;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage && voices[i].gate && sq_voice[i].trk && (trk < 0 || sq_voice[i].trk == trk + 1) &&
             (note < 0 || voices[i].note == note)) {
             voices[i].gate = 0;
             voices[i].stage = 4;
-            mout(0, voices[i].note, 0);
         }
+    for (t = 0; t < SQ_TRACKS; t++) {            /* MIDI: every note the track sent, whatever its voice became */
+        if (trk >= 0 && t != trk)
+            continue;
+        for (n = note < 0 ? 0 : note & 127; n < (note < 0 ? 128 : (note & 127) + 1); n++)
+            if (sq_mout[t][n >> 5] >> (n & 31) & 1u) {
+                sq_mout[t][n >> 5] &= ~(1u << (n & 31));
+                mout(0, n, 0);
+            }
+    }
 }
 
 static void unlatch(void);
