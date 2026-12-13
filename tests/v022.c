@@ -4,12 +4,10 @@
  *                   and a note at an ordinary level goes through untouched
  *   velocity        a soft note over MIDI is quieter and darker than a hard one; 127 over MIDI is the
  *                   panel's key to the bit
- *   layers          each take is a layer with its own knobs, ENV and LFO: changed after the take, the
- *                   instrument sounds different and the layer does not
- *   the loop saved  h1_loop / h1_loop_load bring a loop back, layers and velocities with it, and the loop
- *                   asks to be saved only when it is stopped
- *   MIDI out        keys, the arpeggiator and the loop go out, CC 20-23 with the knobs, nothing that came in
- *   version 6       a 0.2.1 state loads, with LAYERS on
+ *   MIDI out        keys, the arpeggiator and the sequencer go out, CC 20-23 with the knobs, nothing that
+ *                   came in
+ *   version 6       a 0.2.1 state loads
+ * (The loop recorder's layers and its saving went with it; the pattern bank's saving: tests/banksave.c.)
  *
  * Each sound to compare is made in a process of its own: h1_init does not wind the engine's clocks and
  * random numbers back, so two takes in one process never sound the same. */
@@ -52,16 +50,6 @@ static void go(int msec)
 }
 static void listen(void) { memset(&heard, 0, sizeof heard); }
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
-static void pair(void)
-{
-    h1_button(H1_BTN_SEQ, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 0);
-    h1_button(H1_BTN_SEQ, 0);
-    go(40);
-}
 static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
 
 /* a take in a process of its own */
@@ -159,10 +147,10 @@ static int seq_voices(void)
 
 int main(void)
 {
-    static uint8_t blob[sizeof(H1State)], lblob[H1_LOOP_MAX], v6[sizeof(H1State)];
+    static uint8_t v6[sizeof(H1State)];
     const uint8_t *p;
-    uint32_t size, lsize;
-    int i, a, la, lb = 0, n, most;
+    uint32_t size;
+    int i, a, n, most;
 
     /* ---- the limiter ---- */
     {
@@ -191,107 +179,31 @@ int main(void)
                bright_soft / bright_hard);
     }
 
-    /* ---- layers: their own settings ---- */
+    /* ---- the sequencer: what it plays goes out over MIDI, and a knob as CC 20 ---- */
     h1_init(44100);
     nmo = 0;
     h1_midi_out(mo_fn);
     go(100);
-    CHECK(h1_layers(), "LAYERS is on on a new h1");
     h1_control_set(H1_ENC_PRESET, 0);            /* COZY */
     h1_control_set(H1_ENC_K1, 10);
-    tap(H1_BTN_ENV);
-    h1_control_set(H1_ENC_K4, 5);                /* a short release: the bass */
-    tap(H1_BTN_HOME);
-    tap(H1_BTN_REC);
+    h1_button(H1_BTN_REC, 1); go(30); h1_button(H1_BTN_PLAY, 1); go(30);   /* live recording */
+    h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(30);
     note(0, 200);
     go(300);
     note(5, 200);
-    go(5000);                                    /* two bars: the take ends and it plays */
-    {
-        SeqInfo si;
-        eng_seq_info(&si);
-        CHECK(si.loop_state == LOOP_PLAY, "the first take plays");
-    }
-    la = 0;
-    for (i = 0; i < NLAYER; i++)
-        if (st.layer[i].part) {
-            la++;
-            lb = i;
-        }
-    CHECK(la == 1 && !st.layer[lb].open, "one layer, closed when the take ended");
-    CHECK(st.layer[lb].env[3] == 5 && st.layer[lb].knob[0] == 10, "it kept the release and the knob it was played with");
-    /* the same instrument and algorithm, set up as a pad, and a second take over the first */
-    tap(H1_BTN_ENV);
-    h1_control_set(H1_ENC_K1, 90);
-    h1_control_set(H1_ENC_K4, 95);
-    tap(H1_BTN_HOME);
-    h1_control_set(H1_ENC_K1, 80);
-    CHECK(st.layer[lb].env[3] == 5 && st.layer[lb].knob[0] == 10, "turning the instrument does not turn the layer");
-    tap(H1_BTN_REC);                             /* over the loop as it plays */
-    note(12, 300);
-    go(200);
-    CHECK(eng_layer_rec() != 0 && eng_layer_rec() != lb + 1, "a take over the loop goes into a new layer");
-    tap(H1_BTN_REC);                             /* the take ends */
-    go(100);
-    CHECK(eng_layer_rec() == 0, "and is closed when REC ends it");
-    CHECK(eng_layer_count() == 2, "two layers");
-    n = 0;
-    for (i = 0; i < NLAYER; i++)
-        if (st.layer[i].part && i != lb)
-            n += st.layer[i].env[3] == 95 && st.layer[i].env[0] == 90;
-    CHECK(n == 1, "the second layer has the pad's envelope");
-    /* playing: the first layer's notes sound in its own group (part and layer), the second's too */
-    most = 0;
-    for (i = 0; i < 400; i++) {
-        int v, seen_a = 0, seen_b = 0;
-        go(12);
-        for (v = 0; v < NVOICE; v++)
-            if (voices[v].stage && voices[v].seq && voices[v].lay) {
-                if (voices[v].lay == lb + 1) seen_a = 1;
-                else seen_b = 1;
-            }
-        most |= seen_a | seen_b << 1;
-    }
-    CHECK(most == 3, "both layers sound, each as itself");
-    CHECK(mo_count(0x90, -1) > 0 && mo_count(0x80, -1) > 0, "the loop's notes go out over MIDI");
-    CHECK(mo_count(0xB0, 20) > 0, "the knob went out as CC 20");
-
-    /* ---- the loop, saved: as soon as no take is going into it, playing or not (#39) ---- */
-    CHECK(h1_loop_dirty(), "a playing loop that changed asks to be saved");
-    tap(H1_BTN_PLAY);                            /* stop */
-    go(200);
-    CHECK(h1_loop_dirty(), "and so does a stopped one");
-    p = (const uint8_t *)h1_loop(&lsize);
-    CHECK(lsize > 12u && lsize <= H1_LOOP_MAX, "the loop as a blob");
-    memcpy(lblob, p, lsize);
-    h1_loop_saved();
-    CHECK(!h1_loop_dirty(), "and is clean once saved");
-    p = (const uint8_t *)h1_state(&size);
-    memcpy(blob, p, size);
-    h1_init(44100);                              /* a power cycle */
-    go(100);
-    CHECK(h1_state_load(blob, size) == 0, "the state loads");
-    CHECK(h1_loop_load(lblob + 1, lsize - 1) != 0, "a broken loop is refused");
-    CHECK(h1_loop_load(lblob, lsize) == 0, "the loop loads");
-    CHECK(!h1_loop_dirty(), "a loaded loop is not saved again");
-    CHECK(eng_layer_count() == 2, "with its two layers");
-    {
-        SeqInfo si;
-        eng_seq_info(&si);
-        CHECK(si.loop_state == LOOP_IDLE, "stopped, ready to play");
-    }
-    tap(H1_BTN_PLAY);
+    tap(H1_BTN_REC);                             /* recording off: the pattern plays on */
+    nmo = 0;
     most = 0;
     for (i = 0; i < 400; i++) {
         go(12);
         if (seq_voices() > most) most = seq_voices();
     }
-    CHECK(most > 0, "and it plays after the restart");
-    {
-        static uint8_t odd[H1_LOOP_MAX + 3];
-        memcpy(odd + 1, lblob, lsize);
-        CHECK(h1_loop_load(odd + 1, lsize) == 0, "from any address");
-    }
+    CHECK(most > 0, "what was recorded plays");
+    CHECK(mo_count(0x90, -1) > 0 && mo_count(0x80, -1) > 0, "the sequencer's notes go out over MIDI");
+    h1_control_set(H1_ENC_K1, 40);
+    go(100);
+    CHECK(mo_count(0xB0, 20) > 0, "the knob went out as CC 20");
+    tap(H1_BTN_PLAY);
 
     /* ---- MIDI out: keys, MIDI in, the arpeggiator ---- */
     h1_init(44100);
@@ -333,9 +245,8 @@ int main(void)
     CHECK(mo_count(0xB0, 123) == 1, "HUSH sends CC 123");
     h1_midi_out(0);
 
-    /* ---- a 0.2.1 state (version 6): it loads, LAYERS on, its steps at full and on no layer ---- */
+    /* ---- a 0.2.1 state (version 6): it loads, its steps at full and on no layer ---- */
     h1_init(44100);
-    pair();                                      /* LAYERS off, as a 0.2.1 FM-1 has it */
     h1_control_set(H1_ENC_PRESET, 3);
     p = (const uint8_t *)h1_state(&size);
     memset(v6, 0xAA, sizeof v6);
@@ -344,7 +255,6 @@ int main(void)
     h1_init(44100);
     CHECK(h1_state_load(v6, (uint32_t)H1_VERSION_6_SIZE) == 0, "a version 6 state loads");
     CHECK(h1_instrument() == 3, "with what it held");
-    CHECK(h1_layers(), "and LAYERS on");
     n = 0;
     for (i = 0; i < NLAYER; i++)
         n += st.layer[i].part != 0;
