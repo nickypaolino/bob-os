@@ -352,6 +352,90 @@ int main(void)
         CHECK(st.inst == PART_INST(part) && sq_pattern()->trk[1].part == part, "a frame on, the panel has it");
     }
 
+    /* ---- a drum key held, then EDIT: that drum off the track ---- */
+    h1_init(44100);
+    for (int n = 0; n < NINST && insts[h1_instrument()] != &inst_bonk; n++)
+        h1_encoder(H1_ENC_PRESET, 1);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    {
+        int a, b;
+        key(W[0], 1); key(W[2], 1); key(W[0], 0); key(W[2], 0); go(100);
+        sq_handle(SQ_TOGGLE, 0, 0, 0);
+        sq_handle(SQ_TOGGLE, 4, 0, 0);
+        a = sq_step(0, 0)->note[0];
+        b = sq_step(0, 0)->note[1];
+        CHECK(a && b && a != b, "two drums on each trig");
+        key(W[0], 1);
+        tap(H1_BTN_EDIT);
+        key(W[0], 0);
+        CHECK(sq_step(0, 0)->note[0] == b && !sq_step(0, 0)->note[1] && sq_step(0, 4)->note[0] == b, "one drum cleared");
+        key(W[2], 1);
+        tap(H1_BTN_EDIT);
+        key(W[2], 0);
+        CHECK(!sq_step_used(0, 0) && !sq_step_used(0, 4), "with no drum left the trigs go");
+        sq_handle(SQ_UNDO, 0, 0, 0);
+        CHECK(sq_step(0, 0)->note[0] == b && sq_step_used(0, 4), "and undo brings the last one back");
+    }
+
+    /* ---- FX held and a knob turned: for as long as it is held ---- */
+    {
+        int was = sq_pattern()->fx[0];
+        h1_button(H1_BTN_FX, 1);
+        go(30);
+        enc(H1_ENC_K1, 1);
+        CHECK(sq_pattern()->fx[0] == was + 1, "STEP: the pattern's echo moved");
+        h1_button(H1_BTN_FX, 0);
+        go(30);
+        CHECK(sq_pattern()->fx[0] == was, "and back on letting go");
+        h1_init(44100);
+        go(100);
+        was = st.ip[st.inst].fx[0];
+        h1_button(H1_BTN_FX, 1);
+        go(30);
+        enc(H1_ENC_K1, 1);
+        CHECK(st.ip[st.inst].fx[0] == was + 1, "LOOP: the echo moved");
+        h1_button(H1_BTN_FX, 0);
+        go(30);
+        CHECK(st.ip[st.inst].fx[0] == was, "and back");
+        enc(H1_ENC_K1, 1);
+        CHECK(st.ip[st.inst].fx[0] == was, "no page was opened: K1 is the instrument's knob again");
+        tap(H1_BTN_FX);
+        enc(H1_ENC_K1, 1);
+        CHECK(st.ip[st.inst].fx[0] == was + 1, "a tap still opens the FX page");
+    }
+
+    /* ---- LFO in time: a 1/4 RAMP on LEVEL ducks on every beat of the transport ---- */
+    h1_init(44100);
+    st.glo[0] = 120;
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    {
+        static int32_t out[64];
+        InstParams *ip = &st.ip[st.inst];
+        double e[16] = {0};
+        int i, n, k;
+        ip->lfo[0] = 2; ip->lfo[1] = 105; ip->lfo[2] = 100; ip->lfo[3] = 5;
+        ip->env[0] = 0; ip->env[2] = 100;
+        go(100);
+        h1_key(W[0], 1);
+        go(337);                                     /* (the LFO is anywhere before the transport starts) */
+        h1_button(H1_BTN_PLAY, 1);
+        h1_button(H1_BTN_PLAY, 0);
+        for (i = 0, n = 0; n < 16 * 5512; i++) {     /* four beats, in sixteenths */
+            h1_render(out, 32);
+            for (k = 0; k < 64; k++)
+                if (n / 5512 < 16)
+                    e[n / 5512] += (double)out[k] * out[k];
+            n += 32;
+        }
+        h1_key(W[0], 0);
+        for (i = 4; i < 16; i += 4)
+            CHECK(e[i] < 0.5 * e[i + 3], "quiet at the start of the beat, full at its end");
+    }
+
     /* ---- a chain of patterns ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;

@@ -1016,6 +1016,32 @@ SMALL void sq_handle(int op, int a, int b, int c)
     case SQ_FILL:
         fill = a != 0;
         break;
+    case SQ_CLEAR_NOTE: {
+        int i, j, n, had = 0;
+        for (i = 0; i < SQ_STEPS; i++)
+            for (j = 0; j < SQ_NOTES; j++)
+                had |= (PAT->step[t][i].flags & SQF_TRIG) && PAT->step[t][i].note[j] == a + 1;
+        if (!had)
+            break;                               /* (undo keeps what it has) */
+        mark();
+        for (i = 0; i < SQ_STEPS; i++) {
+            SqStep *q = &PAT->step[t][i];
+            if (!(q->flags & SQF_TRIG))
+                continue;
+            for (j = n = 0; j < SQ_NOTES; j++)
+                if (q->note[j] && q->note[j] != a + 1)
+                    q->note[n++] = q->note[j];
+            for (j = n; j < SQ_NOTES; j++)
+                q->note[j] = 0;
+            if (!n)
+                clear_range(PAT, t, i, i + 1);   /* (a trig with no drum left goes, its locks with it) */
+        }
+        for (j = 0; j < SQ_NOTES; j++)
+            if (chord[t][j] == a + 1)
+                chord[t][j] = j ? 0 : 61;
+        changed();
+        break;
+    }
     default:
         break;
     }

@@ -64,6 +64,16 @@ The sixteen white keys are one page of the track in hand.
 Outside the grid, **EDIT** + white 1–8 selects a track, **EDIT** + white 9–16 mutes, and **EDIT** +
 black 1–4 selects a pattern.
 
+### Also new, in both modes
+
+| To | Do this |
+|---|---|
+| Move the FX for a moment | hold **FX**, turn **K1–K4** (ECHO, TIME, SPACE, TONE). They go back when you let go. A tap still opens the FX page. In STEP these are the pattern's FX; the move is not recorded |
+| Clear one drum (STEP, BONK) | hold its key, then press **EDIT**. That note comes off every trig of the track; **EDIT + SAVE** brings it back. Outside the grid, or in it with SEQ held |
+| LFO in time | turn LFO **RATE** past 100: 4 BAR, 2 BAR, 1 BAR, 1/2, 1/4, 1/8, 1/16. It starts with the transport; stopped, it runs at the tempo. A 1/4 RAMP on LEVEL pumps like a sidechain |
+
+The limiter now lets go in about 50 ms (it was 100).
+
 ## What changed for someone used to 0.4
 
 - A step holds **4 notes** (it held 8). An old step pattern comes across into pattern 1, a track to each

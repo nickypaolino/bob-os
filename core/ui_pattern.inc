@@ -244,7 +244,15 @@ static SMALL int pat_encoder(int enc, int d)
             else pt_lock(i == 2 ? SQP_LEVEL : SQP_PAN, accel(enc, d), clear);
         } else if (pt_param(page, i) >= 0) {
             int p = pt_param(page, i);
-            pt_lock(p, p == SQP_SHAPE || p == SQP_TO || p == SQP_TIME ? d : accel(enc, d), clear);
+            int step = p == SQP_SHAPE || p == SQP_TO || p == SQP_TIME ? d : accel(enc, d);
+            int k;
+            if (p == SQP_RATE)                       /* (from the first trig held) */
+                for (k = 0; k < 16; k++)
+                    if (pt_held >> k & 1u) {
+                        step = lfo_rate_step(pt_value(pt_abs(k), p), step, d);
+                        break;
+                    }
+            pt_lock(p, step, clear);
         }
         return 1;
     }
@@ -265,7 +273,8 @@ static SMALL int pat_encoder(int enc, int d)
         int p = pt_param(page, i), v = sq_auto_value(p);
         if (v < 0)
             v = sq_base_value(sqi.sel, p);
-        v = iclamp(v + (p == SQP_SHAPE || p == SQP_TO || p == SQP_TIME ? d : accel(enc, d)), 0, pt_max(p));
+        v = iclamp(v + (p == SQP_SHAPE || p == SQP_TO || p == SQP_TIME ? d
+                        : p == SQP_RATE ? lfo_rate_step(v, accel(enc, d), d) : accel(enc, d)), 0, pt_max(p));
         sq_post(SQ_AUTO, p, v, 0);
         knob_touch[i] = 0.0f;
         return 1;

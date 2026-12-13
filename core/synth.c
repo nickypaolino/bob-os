@@ -1513,17 +1513,53 @@ static void switch_instrument(int i)
  * another algorithm takes its knobs as they stand: part_knobs.) */
 static f32 blk_time;
 
+/* ---- the LFO in time with the music (RATE above 100) --------------------------------------
+ * Ticks since the transport started, round in four bars (every division goes into four bars a whole
+ * number of times). Written once a block, before any voice reads it. */
+static f32 sync_pos, sync_loop;
+static int sync_run;
+static const uint8_t SYNC_DIV[LFO_NSYNC] = {0, 0, 0, 192, 96, 48, 24};   /* 0: 4, 2 and 1 bars */
+static f32 sync_ticks(int i) { return i < 3 ? (f32)((4 >> i) * seq_bar_ticks()) : (f32)SYNC_DIV[i]; }
+
+static void sync_tick(f32 dticks)
+{
+    int step = st.seq[0] == SEQ_STEP;
+    int run = step ? sq_playing() : loop_state == LOOP_PLAY || loop_state == LOOP_REC || loop_state == LOOP_DUB;
+    f32 four = sync_ticks(0);
+    sync_pos = run && !sync_run ? (step ? 0.0f : loop_pos) : sync_pos + dticks;
+    /* a take that is not a whole number of bars long comes round with the LFO starting over */
+    if (run && !step && loop_pos < sync_loop && (int)loop_len % seq_bar_ticks() != 0)
+        sync_pos = loop_pos;
+    while (sync_pos >= four)
+        sync_pos -= four;
+    sync_loop = loop_pos;
+    sync_run = run;
+}
+
 /* An LFO moved on a control block and put on its target, and the envelope's rates: from an LFO page and an
  * ENV page (an instrument's, or a layer's as it was left) */
 static void mod_run(Mod *m, const uint8_t *lfo_p, const uint8_t *env_p, Lfo *lf, uint32_t *rng, int live)
 {
     f32 dt = (f32)CTRL * ISR, brate = SR / (f32)CTRL, lfo, depth, f;
     int target;
-    f = 0.05f * exp2fx((f32)lfo_p[1] * 0.09f);
-    lf->ph += f * dt;
-    if (lf->ph >= 1.0f) {
-        lf->ph -= (f32)ifloor(lf->ph);
-        lf->sh = rng_s(rng);
+    if (lfo_p[1] > 100) {                        /* a division of the beat, its phase the transport's */
+        f32 len = sync_ticks(imin(lfo_p[1], 100 + LFO_NSYNC) - 101), ph = sync_pos / len;
+        f = (f32)iclamp(st.glo[0], 40, 240) * (96.0f / 60.0f) / len;
+        ph -= (f32)ifloor(ph);
+        if (sync_run ? ph < lf->ph : lf->ph + f * dt >= 1.0f)
+            lf->sh = rng_s(rng);
+        if (!sync_run) {                         /* stopped: at the tempo, from where it is */
+            ph = lf->ph + f * dt;
+            ph -= (f32)ifloor(ph);
+        }
+        lf->ph = ph;
+    } else {
+        f = 0.05f * exp2fx((f32)lfo_p[1] * 0.09f);
+        lf->ph += f * dt;
+        if (lf->ph >= 1.0f) {
+            lf->ph -= (f32)ifloor(lf->ph);
+            lf->sh = rng_s(rng);
+        }
     }
     lf->drift += (lf->sh - lf->drift) * minf(1.0f, f * dt * 3.0f);
     switch (lfo_p[0]) {
@@ -1864,6 +1900,7 @@ static void block(f32 *L, f32 *R)
             live = live_part();
         } else
             loop_tick(dticks);
+        sync_tick(dticks);
         free_tick(dticks);
         arp_tick(ip, dticks);
     }
@@ -2157,7 +2194,7 @@ static inline f32 limit(f32 x)
  * in a straight line across the block before it, so no sample passes LIM_T and the gain never jumps. It
  * comes back up in about 100 ms. Under LIM_T (a note or two at an ordinary level) it does nothing at all. */
 #define LIM_T 0.7f
-#define LIM_REL 0.0072f                          /* a control block's step back towards 1 (about 100 ms) */
+#define LIM_REL 0.0145f                          /* a control block's step back towards 1 (about 50 ms) */
 static f32 lim_g = 1.0f, lim_need = 1.0f;
 
 static f32 lim_peak(const f32 *l, const f32 *r)
@@ -2325,6 +2362,8 @@ SMALL void eng_init(uint32_t sample_rate)
     phys_down = nheld = arp_ncur = 0;
     arp_acc = 1e9f;
     sq_next.trk = 0;
+    sync_pos = sync_loop = 0.0f;
+    sync_run = 0;
     sq_reset();
     free_on = 0;
     click_at = -1;

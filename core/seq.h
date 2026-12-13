@@ -106,6 +106,7 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_AUTO,                  /* a: param, b: value: a knob turned while recording */
        SQ_FILL,                  /* a: fill held */
        SQ_TOUCH,                 /* the panel wrote a pattern byte itself (its FX): it is to be saved */
+       SQ_CLEAR_NOTE,            /* a: note: off every trig of the track in hand (a drum's lane) */
        SQ_END };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
 enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE };

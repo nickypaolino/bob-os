@@ -59,7 +59,7 @@ const PageDef pages[NPAGE] = {
               {"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD}}},
     {"ENV", {{"ATTACK", PK_PCT, 100, 0, 0, 0}, {"DECAY", PK_PCT, 100, 0, 0, 0},
              {"SUSTAIN", PK_PCT, 100, 0, 0, 0}, {"RELEASE", PK_PCT, 100, 0, 0, 0}}},
-    {"LFO", {{"SHAPE", PK_ENUM, 5, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100, 0, 0, 0},
+    {"LFO", {{"SHAPE", PK_ENUM, 5, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100 + LFO_NSYNC, 0, 0, 0},
              {"DEPTH", PK_PCT, 100, 0, 0, 0}, {"TO", PK_ENUM, 6, 0, 0, O_TARGET}}},
     {"GLOBAL", {{"TEMPO", PK_INT, 240, 40, 0, 0}, {"SWING", PK_PCT, 100, 0, 0, 0},
                 {"TUNE", PK_PCT, 100, 0, -50, 0}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
@@ -230,6 +230,11 @@ static APART void value_text_of(int pg, int i, int val, char *out)
         SeqInfo si;                              /* a pattern holds 64 steps: long bars of small steps get fewer bars */
         eng_seq_info(&si);
         put_i(out, si.bars);
+        return;
+    }
+    if (pg == PG_LFO && i == 1 && v > 100) {
+        static const char *const SYNC[LFO_NSYNC] = {"4 BAR", "2 BAR", "1 BAR", "1/2", "1/4", "1/8", "1/16"};
+        put_s(out, SYNC[imin(v, 100 + LFO_NSYNC) - 101]);
         return;
     }
     if (p->kind == PK_ENUM) {
@@ -691,16 +696,85 @@ static APART void octave(int d)
     mark_dirty();
 }
 
+/* LFO RATE: the divisions above 100 go by one a click, and a fast turn of the free rates stops at 100 */
+static int lfo_rate_step(int v, int step, int d)
+{
+    if (v > 100 || (v == 100 && d > 0))
+        return d > 0 ? 1 : -1;
+    return imin(step, 100 - v);
+}
+
 #include "ui_pattern.inc"
+
+/* ---- FX held and a knob turned: the FX moved for as long as FX is held ------------------------ */
+static struct { uint8_t *at, was; } fx_held[4];
+
+static int fx_turn(int enc, int d)
+{
+    int i = enc - H1_ENC_K1, v;
+    const ParamDef *p;
+    uint8_t *q;
+    char t[24], val[12];
+    if (i < 0 || !(btn_held >> H1_BTN_FX & 1u) || pt_held)
+        return 0;
+    p = page_param(PG_FX, i);
+    q = page_value(PG_FX, i);
+    if (!fx_held[i].at) {
+        fx_held[i].at = q;
+        fx_held[i].was = *q;
+    }
+    v = iclamp(*fx_held[i].at + (p->kind == PK_ENUM ? d : accel(enc, d)), p->min, p->max);
+    *fx_held[i].at = (uint8_t)v;
+    btn_fired[H1_BTN_FX] = 1;                    /* (it was held for this: letting go opens no page) */
+    value_text_of(PG_FX, i, v, val);
+    put_s(put_s(put_s(t, p->name), " "), val);
+    toast(t, 0, 0, 0, -1);
+    return 1;
+}
+
+static void fx_let_go(void)                      /* back as it was (the same place: whatever is in hand now) */
+{
+    int i;
+    for (i = 0; i < 4; i++)
+        if (fx_held[i].at) {
+            *fx_held[i].at = fx_held[i].was;
+            fx_held[i].at = 0;
+        }
+}
+
+static SMALL int clear_drums(void)               /* BONK: its keys held as EDIT goes down, those drums cleared */
+{
+    int k, n = 0;
+    if (insts[st.inst] != &inst_bonk || pt_held || sqi.steprec)
+        return 0;
+    for (k = 0; k < H1_NKEYS; k++)
+        if (key_down[k]) {
+            sq_post(SQ_CLEAR_NOTE, key_note[k], 0, 0);
+            n++;
+        }
+    if (!n)
+        return 0;
+    btn_held |= 1u << H1_BTN_EDIT;
+    btn_fired[H1_BTN_EDIT] = 3;                  /* (not a tap, not the volume ring) */
+    toast(n > 1 ? "CLEAR DRUMS" : "CLEAR DRUM", 0, 0, 0, -1);
+    return 1;
+}
 
 static SMALL void ui_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
         return;
+    if (down && btn == H1_BTN_EDIT && pat_mode() && clear_drums())
+        return;
     if (pat_mode() && pat_button(btn, down))
         return;
     if (!down) {
         btn_held &= ~(1u << btn);
+        if (btn == H1_BTN_FX) {
+            fx_let_go();
+            if (!btn_fired[btn])
+                open_page(PG_FX);
+        }
         if (btn == H1_BTN_PLAY) {
             if (lv_defer && !lv_used && now - btn_ms[btn] < 600u)
                 eng_post(EV_PLAY, 0);
@@ -771,7 +845,6 @@ static SMALL void ui_button(int btn, int down)
         }
     }
     switch (btn) {
-    case H1_BTN_FX: open_page(PG_FX); break;
     case H1_BTN_SEL: open_page(PG_KEYS); break;
     case H1_BTN_ENV: open_page(PG_ENV); break;
     case H1_BTN_LFO: open_page(PG_LFO); break;
@@ -1029,6 +1102,8 @@ static SMALL void ui_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC)
         return;
+    if (fx_turn(enc, d))
+        return;
     if (pat_mode() && pat_encoder(enc, d))
         return;
     switch (enc) {
@@ -1058,6 +1133,8 @@ static SMALL void ui_encoder(int enc, int d)
         else {
             const ParamDef *p = page_param(page, i);
             int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16) ? d : accel(enc, d);
+            if (page == PG_LFO && i == 1)
+                step = lfo_rate_step(*page_value(page, i), step, d);
             set_param(i, *page_value(page, i) + step);
         }
         break;

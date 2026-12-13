@@ -39,6 +39,8 @@ typedef union PicMem {
 extern PicMem pic_mem;
 void pic_take(int inst);
 
+#define LFO_NSYNC 7                              /* LFO RATE 101..107: 4, 2, 1 bars, 1/2 1/4 1/8 1/16 */
+
 /* ---- voices --------------------------------------------------------------------------- */
 typedef struct SmpR {            /* where a voice is in a recording (smp.h) */
     uint32_t frac;               /* how far between two stored samples, in 1/65536 */

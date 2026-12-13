@@ -202,6 +202,7 @@ to a DAW. Hold both again to go back. It's never kept, so the FM-1 always starts
 | EDIT | Pins the knob strip on the home screen. On a settings page: back home with the strip up. Step recording: leaves a rest |
 | OCT − / + | Octave, two each way. Press both for the middle octave |
 | MASTER | Volume of everything. A ring in the middle of the screen shows it while it turns, marked GLOBAL |
+| hold FX, turn K1–K4 | Move ECHO, TIME, SPACE or TONE for as long as FX is held; they go back when you let go |
 | hold EDIT, turn MASTER or SELECT | Volume of the instrument in hand. The same ring, marked INSTRUMENT. MASTER sets it to where the knob stands, SELECT moves it a step a click. Holding EDIT alone shows where it stands |
 | hold SEQ | Swap LOOP and STEP |
 | hold GLO | Metronome: CLICK REC, CLICK ON, CLICK OFF |
