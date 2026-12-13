@@ -641,6 +641,8 @@ SMALL void sq_tick(f32 dticks)
     if (mpos >= (f32)(PAT->mlen * SQ_STEP_TICKS)) {
         int next = -1;
         mpos -= (f32)(PAT->mlen * SQ_STEP_TICKS);
+        while (mpos >= (f32)(PAT->mlen * SQ_STEP_TICKS))   /* (MASTER made shorter: one change, not one a block) */
+            mpos -= (f32)(PAT->mlen * SQ_STEP_TICKS);
         if (queued >= 0) {
             next = queued;
             queued = -1;
@@ -664,8 +666,17 @@ SMALL void sq_tick(f32 dticks)
         for (i = 0; i < NVOICE; i++)
             if (sq_voice[i].trk == t + 1 && sq_voice[i].slide)
                 sq_voice[i].t += dt;
-        if (r->next > len)
-            r->next = len;                       /* (the track was made shorter) */
+        if (r->next > len) {                     /* the track was made shorter than where it is: on from the same
+                                                  * place in the shorter cycle, not every step it skipped at once */
+            f32 wrap = (f32)(len * SQ_STEP_TICKS);
+            while (r->pos >= wrap) {
+                r->pos -= wrap;
+                r->cycle++;
+            }
+            r->next = (int)(r->pos / (f32)SQ_STEP_TICKS) + 1;
+            if (r->next > len)
+                r->next = len;
+        }
         while (guard++ < 4) {
             f32 wrap = (f32)(len * SQ_STEP_TICKS);
             f32 due = r->next >= len ? wrap + step_time(t, 0) : step_time(t, r->next);
