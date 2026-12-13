@@ -2272,6 +2272,9 @@ static void lim_block(f32 *L, f32 *R)
 static volatile uint32_t quiet_n, novoice_n;     /* control blocks in a row: the output silent, no voice sounding */
 int eng_silent(void)
 {
+    if (sq_playing())                            /* (a sparse pattern is quiet between its hits: a stall there
+                                                  * would cut the next one) */
+        return 0;
     return !eng_voices() && (quiet_n > (uint32_t)(SR * 0.5f) / CTRL || novoice_n > (uint32_t)(SR * 6.0f) / CTRL);
 }
 
