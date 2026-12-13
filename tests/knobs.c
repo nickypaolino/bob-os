@@ -2,10 +2,7 @@
  * hold SAVE puts them back, a step further the longer it is held (the algorithm, the instrument,
  * everything). Run by tests/run_tests.sh: the core alone, its panel worked as a hand would.
  * Also here, since it came with the same saved state: a step holds eight notes.
- *
- * The second half listens: with LAYERS on, a loop recorded on one algorithm goes on sounding with
- * that algorithm's knobs while another algorithm of the same instrument is in hand. It plays the
- * same thing with different knobs on each side and compares what comes out. */
+ * (What a trig on another algorithm hears, now the loop recorder is gone: tests/step3.c.) */
 #define _POSIX_C_SOURCE 200809L
 #include <stddef.h>
 #include <stdio.h>
@@ -37,16 +34,6 @@ static void go(int msec)                         /* the sound and the frames, as
 }
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void hold(int b, int msec) { h1_button(b, 1); go(msec); h1_button(b, 0); go(40); }
-static void pair(void)                           /* SEQ and REC together: LAYERS */
-{
-    h1_button(H1_BTN_SEQ, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 0);
-    h1_button(H1_BTN_SEQ, 0);
-    go(40);
-}
 static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
 
 static int knob(int k) { return h1_control(H1_ENC_K1 + k, 0, 0, 0, 0); }
@@ -78,60 +65,10 @@ static int all_as_new(int inst)                  /* every algorithm of the instr
     return ok;
 }
 
-/* An instrument with LAYERS on: a loop recorded on algorithm 1 with the knobs at ka, then algorithm 5 in
- * hand with the knobs at kb, and nothing played on it. What the loop sounds like over four seconds.
- * (In a process of its own: h1_init does not wind the engine's clocks and random numbers back, so two
- * takes in one process would not sound the same whatever the knobs.) */
-static uint32_t loop_take(int inst, const int *ka, const int *kb)
-{
-    h1_init(44100);
-    ms = 0;
-    go(100);
-    to(inst, 1);
-    set4(ka[0], ka[1], ka[2], ka[3]);
-    if (!h1_layers())                        /* (on from the start since 0.2.2) */
-        pair();
-    tap(H1_BTN_REC);
-    note(5, 200);
-    go(300);
-    note(12, 200);
-    go(5000);                                    /* the take runs out its two bars and plays */
-    h1_control_set(H1_ENC_ALGO, 5);
-    set4(kb[0], kb[1], kb[2], kb[3]);
-    go(700);                                     /* (what rang on from before the change is gone) */
-    heard = 0;
-    go(4000);
-    return heard;
-}
-static uint32_t loop_heard(int inst, const int *ka, const int *kb)
-{
-    int fd[2];
-    uint32_t h = 0;
-    pid_t pid;
-    fflush(stdout);
-    if (pipe(fd) != 0 || (pid = fork()) < 0) {
-        printf("FAIL: no process for a take\n");
-        exit(1);
-    }
-    if (pid == 0) {
-        h = loop_take(inst, ka, kb);
-        _exit(write(fd[1], &h, sizeof h) == (ssize_t)sizeof h ? 0 : 1);
-    }
-    close(fd[1]);
-    if (read(fd[0], &h, sizeof h) != (ssize_t)sizeof h) {
-        printf("FAIL: a take did not come back\n");
-        exit(1);
-    }
-    close(fd[0]);
-    waitpid(pid, 0, 0);
-    return h;
-}
-
 int main(void)
 {
     static uint8_t blob[sizeof(H1State)];
-    static const int K1[4] = {20, 70, 30, 60}, K2[4] = {90, 10, 80, 5}, K3[4] = {55, 45, 65, 35};
-    uint32_t size = 0, h1, h2, h3;
+    uint32_t size = 0;
     H1State *s = (H1State *)(void *)blob;
     int i, a, longest = 0;
 
@@ -273,8 +210,8 @@ int main(void)
         h1_init(44100);
         CHECK(H1_VERSION_8_SIZE == 3160u, "a version 8 state is 3160 bytes");
         CHECK(h1_state_load(blob6 + 1, 3160u) == 0, "a version 8 state loads");
-        CHECK(st.step_vel[9][7] == 40 && st.step_lay[9][7] == 3 && st.layer[2].part == PART(13, 5) && st.layer[2].knob[0] == 61,
-              "a step note's velocity and layer and a layer's settings are where they were");
+        CHECK(st.step_vel[9][7] == 40, "a step note's velocity is where it was");
+        CHECK(st.step_lay[9][7] == 0 && st.layer[2].part == 0, "and the layers it had are emptied (the loop is gone)");
         CHECK(st.knob[13][7][3] == (uint8_t)((13 * 7 + 7 * 3 + 3) % 101) && st.ip[13].algo == 5 && st.steps[9][7] == 64,
               "with the fourteen's knobs and steps");
         ok = st.version == H1_VERSION;
@@ -312,7 +249,7 @@ int main(void)
     hold(H1_BTN_SAVE, 2800);
     CHECK(h1_instrument() == 4 && all_as_new(4), "held on: every algorithm of the instrument is as new");
     tap(H1_BTN_FX);
-    CHECK(knob(0) == insts[4]->def.fx[0], "and its pages");
+    CHECK(knob(0) == 77, "the FX page is the pattern's (step mode is the only mode): an instrument's reset leaves it");
     tap(H1_BTN_HOME);
     to(7, 3);
     CHECK(are(9, 9, 9, 9), "and another instrument is left alone");
@@ -331,21 +268,6 @@ int main(void)
     CHECK(longest + 6 < 24, "the longest name and RESET fit the toast");
 
     /* (a step's notes: tests/pattern.c. The old step grid is only read now, to bring a pattern across) */
-
-    /* ---- a recorded part keeps its own algorithm's knobs ---- */
-    /* What the instrument keeps for all its voices goes with the algorithm in hand, as its effects do:
-     * the post stage of COZY, KOI, PIP and BARD, and ORBIT's spin. There a loop hears both. */
-    for (i = 0; i < NINST; i++) {
-        const char *nm = insts[i]->name;
-        int shared = !strcmp(nm, "COZY") || !strcmp(nm, "KOI") || !strcmp(nm, "PIP") || !strcmp(nm, "BARD") || !strcmp(nm, "ORBIT");
-        h1 = loop_heard(i, K1, K2);
-        h2 = loop_heard(i, K1, K3);
-        h3 = loop_heard(i, K3, K2);
-        if ((h1 != h2 && !shared) || h1 == h3)
-            printf("  %s: %08x %08x %08x\n", nm, (unsigned)h1, (unsigned)h2, (unsigned)h3);
-        CHECK(h1 == h2 || shared, "a loop on one algorithm does not hear the knobs of the algorithm in hand");
-        CHECK(h1 != h3, "it hears its own");
-    }
 
     printf("knobs: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

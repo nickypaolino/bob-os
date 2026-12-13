@@ -4,8 +4,7 @@
  * alone, its panel worked as a hand would.
  *
  * The second half listens: an instrument turned down is the same sound, quieter; at nothing it is
- * silent; a turn of the knob does not click; and with LAYERS on, what was recorded on an instrument
- * follows that instrument's volume while another is in hand, which is what the volume is for. */
+ * silent; and a turn of the knob does not click. (The loop recorder's LAYERS checks went with it.) */
 #define _POSIX_C_SOURCE 200809L
 #include <stddef.h>
 #include <stdio.h>
@@ -51,16 +50,6 @@ static void listen(void)
 }
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void hold(int b, int msec) { h1_button(b, 1); go(msec); h1_button(b, 0); go(40); }
-static void pair(void)                           /* SEQ and REC together: LAYERS */
-{
-    h1_button(H1_BTN_SEQ, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 0);
-    h1_button(H1_BTN_SEQ, 0);
-    go(40);
-}
 static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
 static void inst(int i) { h1_control_set(H1_ENC_PRESET, i); go(60); }
 static int vol(void) { return h1_instrument_volume(h1_instrument()); }
@@ -94,7 +83,7 @@ static void set_vol(int v)                       /* the way the simulator's slid
  * would not be the same notes, and the second would have the first's tail in it). The instrument and
  * its volume are set before anything is rendered: COZY and ORBIT sound with no key down, and what one
  * of them puts in the echo is not the next instrument's to turn down. ---- */
-enum { T_CHORD, T_TURNED, T_LAYER, T_LAYER_LIVE };
+enum { T_CHORD, T_TURNED };
 static void set_vol_now(int v)                   /* (no sound in between) */
 {
     h1_button(H1_BTN_EDIT, 1);
@@ -124,25 +113,6 @@ static Heard take(int kind, int i, int v)
             set_vol_now(v);
         go(600);
         h1_key(5, 0); h1_key(9, 0); h1_key(12, 0);
-    } else {                                     /* LAYERS: a loop on instrument i at volume v, then another in hand */
-        int other = (i + 5) % NINST < 2 ? 4 : (i + 5) % NINST;   /* (one that is silent with no key down) */
-        if (!h1_layers())                    /* (on from the start since 0.2.2) */
-            pair();
-        tap(H1_BTN_REC);
-        note(5, 200);
-        go(300);
-        note(12, 200);
-        go(5000);                                /* the take runs out its two bars and plays */
-        inst(other);
-        go(1500);
-        listen();
-        if (kind == T_LAYER_LIVE) {
-            h1_key(7, 1);
-            go(1500);
-            h1_key(7, 0);
-            go(2500);
-        } else
-            go(4000);
     }
     return heard;
 }
@@ -202,17 +172,6 @@ int main(void)
         quiet += cut.energy < steady.energy;
     }
     CHECK(quiet == NINST, "and turned down under the hand, every instrument is quieter");
-    for (i = 0; i < NINST; i += 3) {
-        /* LAYERS: the loop was played on one instrument and another is in hand. The loop follows its own
-         * instrument's volume, and what the hand plays on the other is as loud as ever. */
-        Heard full = taken(T_LAYER, i, 100), half = taken(T_LAYER, i, 50), none = taken(T_LAYER, i, 0);
-        Heard live = taken(T_LAYER_LIVE, i, 0);
-        CHECK(full.peak > 20000, "LAYERS: the loop sounds under another instrument");
-        CHECK(half.energy < full.energy * 0.2 && half.energy > 0.0, "LAYERS: its instrument at 50, the loop is quieter");
-        CHECK(none.peak == 0, "LAYERS: its instrument at nothing, the loop is silent");
-        CHECK(live.peak > 20000, "LAYERS: and the instrument in hand is heard over it");
-    }
-
     h1_init(44100);
     go(100);
 
@@ -354,7 +313,7 @@ int main(void)
     h1_button(H1_BTN_SEQ, 0);
     go(100);
     eng_seq_info(&si);
-    CHECK(si.mode == SEQ_STEP && si.write && si.cursor == 0, "step-write, at the first step");
+    CHECK(si.write && si.cursor == 0, "step-write, at the first step");
     hud0 = st.hud;
     tap(H1_BTN_EDIT);
     go(100);
