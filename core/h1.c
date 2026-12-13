@@ -41,7 +41,7 @@ static void defaults(void)
 }
 
 uint8_t opt[NOPT];
-static const uint8_t OPT_MAX[NOPT] = {16, 2, 1, 1, 1, 1, 2, 2, 1, 8, 6, 24};
+static const uint8_t OPT_MAX[NOPT] = {16, 2, 1, 1, 1, 1, 2, 7, 1, 8, 6, 24};
 const uint8_t KEYVEL[7] = {127, 112, 96, 80, 64, 48, 32};
 
 /* rsv[0]: the channel (0 all, 1..16), PEDAL << 5, WHEEL << 6, LEDS << 7. rsv[1]: BEND, ANIM << 2, EGGS << 3,
@@ -64,6 +64,8 @@ SMALL void opt_unpack(void)
     opt[OPT_FX] = st.rsv[1] >> 6 & 1u;
     if (st.rsv[1] >> 7)
         opt[OPT_LEDS] = 2;
+    if (st.rsv[3] >> 5)                          /* (LEDS 3..7: in TRANSP's spare bits) */
+        opt[OPT_LEDS] = (uint8_t)((st.rsv[3] >> 5) + 2);
     opt[OPT_MAXVOL] = st.rsv[2] & 15u;
     opt[OPT_KEYVEL] = st.rsv[2] >> 4 & 15u;
     opt[OPT_TRANS] = st.rsv[3] ? (uint8_t)((st.rsv[3] & 31u) - 4u) : TRANS_MID;
@@ -79,7 +81,7 @@ SMALL void opt_pack(void)
     st.rsv[1] = (uint8_t)(opt[OPT_BEND] | opt[OPT_ANIM] << 2 | opt[OPT_EGGS] << 3 | opt[OPT_SCREEN] << 4
                           | opt[OPT_FX] << 6 | (opt[OPT_LEDS] == 2) << 7);
     st.rsv[2] = (uint8_t)(opt[OPT_MAXVOL] | opt[OPT_KEYVEL] << 4);
-    st.rsv[3] = (uint8_t)(opt[OPT_TRANS] + 4u);  /* (4..28: never 0, so 0 is an older state's "none") */
+    st.rsv[3] = (uint8_t)((opt[OPT_TRANS] + 4u) | (opt[OPT_LEDS] > 2 ? (opt[OPT_LEDS] - 2u) << 5 : 0u));  /* (4..28: never 0, so 0 is an older state's "none") */
 }
 
 SMALL void h1_init(uint32_t sample_rate)

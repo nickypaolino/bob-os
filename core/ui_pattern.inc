@@ -462,7 +462,7 @@ static SMALL void pt_black(int b, int down)
         sq_post(SQ_FILL, 1, 0, 0);
         toast("FILL", 0, 0, 0, -1);
     } else if (b == BK_MUTE)
-        toast("MUTE: 1-8", 0, 0, 0, -1);
+        toast("MUTE 1-8 SOLO 9+", 0, 0, 0, -1);
     else if (b == BK_TRK) {
         if (op)
             pt_op(op, SQC_TRACK, 0);
@@ -484,6 +484,12 @@ static SMALL void pt_mute_key(int w)
     int m = !(sq_pattern()->trk[w].mute & 1);
     sq_post(SQ_TRACK_SET, w, SQT_MUTE, m);
     toast("TRACK ", w + 1, 1, m ? " MUTED" : " ON", -1);
+}
+
+static SMALL void pt_solo_key(int w)
+{
+    sq_post(SQ_SOLO, w, 0, 0);
+    toast("TRACK ", w + 1, 1, sqi.solo >> w & 1 ? " UNSOLO" : " SOLO", -1);
 }
 
 static SMALL void pt_pattern_key(int w)
@@ -569,9 +575,14 @@ static SMALL int pat_key(int key, int down)
         btn_fired[H1_BTN_EDIT] = 1;
         if (w < 16) {
             pt_down |= (uint16_t)(1u << w);
-            if (w < 8) pt_track_key(w);
+            if (pt_mods >> BK_MUTE & 1u) {
+                if (w < 8) pt_mute_key(w);
+                else pt_solo_key(w - 8);
+            } else if (w < 8) pt_track_key(w);
             else pt_mute_key(w - 8);
-        } else if (b < SQ_PATTERNS) {
+        } else if (b == BK_MUTE)
+            pt_black(b, 1);
+        else if (b < SQ_PATTERNS) {
             pt_chain = 0;
             pt_pattern_key(b);
         }
@@ -601,6 +612,8 @@ static SMALL int pat_key(int key, int down)
     } else if (pt_mods >> BK_MUTE & 1u) {
         if (w < SQ_TRACKS)
             pt_mute_key(w);
+        else
+            pt_solo_key(w - SQ_TRACKS);
     } else if (pt_abs(w) >= sqi.len)
         toast("PAST END", 0, 0, 0, -1);
     else if (pt_what())
@@ -662,6 +675,9 @@ static SMALL int pat_key_leds(uint32_t *out)
         for (i = 0; i < SQ_TRACKS; i++)
             if (!(sq_pattern()->trk[i].mute & 1))
                 m |= 1u << WHITE_KEY[i];
+        for (i = 0; i < SQ_TRACKS; i++)
+            if (sqi.solo >> i & 1)
+                m |= 1u << WHITE_KEY[SQ_TRACKS + i];
     } else if (pt_mods >> BK_PTN & 1u) {
         for (i = 0; i < SQ_PATTERNS; i++)
             if (i == sqi.pat ? slow : i == sqi.queued ? fast : sq_pattern_used(i))
@@ -915,7 +931,9 @@ static SMALL APART void draw_grid(void)
         g_text(x + 9.0f, 186.0f, buf, 10.0f, 1.4f, i == sqi.sel ? 1.0f : sq_track_used(i) ? 0.65f : 0.3f, 1);
         if (i == sqi.sel)
             g_line(x + 3.0f, 201.0f, x + 15.0f, 201.0f, 2.5f, 1.0f);
-        if (p->trk[i].mute & 1)
+        if (sqi.solo >> i & 1)
+            g_disc(x + 9.0f, 210.0f, 2.5f, 1.0f);
+        if ((p->trk[i].mute & 1) || (sqi.solo && !(sqi.solo >> i & 1)))
             g_line(x + 2.0f, 191.0f, x + 16.0f, 191.0f, 1.5f, 1.0f);
     }
     if (toast_t > 1.25f || !toast_s[0])           /* (a toast has the foot while it shows) */

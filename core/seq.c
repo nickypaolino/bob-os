@@ -46,6 +46,7 @@ static uint32_t rnd = 0x5E9C0001u;
 
 /* the last chord played by hand on each track: what a new trig there gets */
 static uint8_t chord[SQ_TRACKS][SQ_NOTES];
+static uint8_t solo;              /* bit t: only the soloed tracks play */
 static uint8_t chord_vel[SQ_TRACKS];
 static uint32_t hands[4];        /* notes down now */
 static int nhands;
@@ -323,6 +324,7 @@ static SMALL void runs_reset(void)
 
 SMALL void sq_reset(void)
 {
+    solo = 0;
     int i;
     uint8_t *b = (uint8_t *)sq_voice;
     uint32_t n;
@@ -508,7 +510,7 @@ static APART void fire(int t, int k)
         r->skip[k >> 5] &= ~(1u << (k & 31));
         return;
     }
-    if ((p->trk[t].mute & 1) || !condition(t, s->cond))
+    if ((p->trk[t].mute & 1) || (solo && !(solo >> t & 1)) || !condition(t, s->cond))
         return;
     mask = locks_of(p, t, k, val);
     for (i = 0; i < (int)sizeof sv; i++)
@@ -1117,6 +1119,14 @@ SMALL void sq_handle(int op, int a, int b, int c)
         }
         break;
     }
+    case SQ_SOLO: {
+        int i;
+        solo ^= (uint8_t)(1u << (a & (SQ_TRACKS - 1)));
+        for (i = 0; i < SQ_TRACKS; i++)
+            if (solo && !(solo >> i & 1))
+                release_track(i);
+        break;
+    }
     case SQ_DRUM_MUTE: {
         SqTrack *tk = &PAT->trk[t];
         int m = sq_drum_mutes(t) ^ 1 << (a % SQ_DRUMS);
@@ -1205,6 +1215,7 @@ void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4
 /* ---- what the screen reads ---------------------------------------------------------------- */
 SMALL void sq_info(SqInfo *si)
 {
+    si->solo = solo;
     si->playing = playing;
     si->live = live;
     si->steprec = steprec;

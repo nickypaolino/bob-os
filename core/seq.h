@@ -112,6 +112,7 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_DRUM,                  /* a: step, b: drum, c: 1 on, 0 off (a drum track's lanes) */
        SQ_DRUM_MUTE,             /* a: drum: its lane muted or not */
        SQ_STEP_NOTE,             /* a: step, b: note, c: 1 the first of a chord (the old notes go) */
+       SQ_SOLO,                  /* a: track: soloed or not (not saved) */
        SQ_END };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
 enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE };
@@ -124,6 +125,7 @@ typedef struct SqInfo {
     int pat, queued, sel;
     int at, cursor, len;         /* the track in hand: the step sounding, step record's cursor, its length */
     int chain_n, chain_at;
+    int solo;                    /* bit t: track t soloed */
 } SqInfo;
 void sq_info(SqInfo *si);
 int sq_is_drum(int trk);                  /* the track plays BONK: its steps are lanes of drums */

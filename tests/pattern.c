@@ -502,6 +502,31 @@ int main(void)
             CHECK(e[i] < 0.5 * e[i + 3], "quiet at the start of the beat, full at its end");
     }
 
+    /* ---- solo, HOLD off, the lights ---- */
+    h1_init(44100);
+    st.seq[0] = SEQ_STEP;
+    eng_post(EV_SEQ_MODE, 0);
+    go(200);
+    tap(H1_BTN_REC); trig(0);
+    h1_button(H1_BTN_EDIT, 1); key(BK[MUTE], 1); press(W[9]); key(BK[MUTE], 0); h1_button(H1_BTN_EDIT, 0); go(60);
+    CHECK(info().solo == 2, "MUTE + key 10 solos track 2");
+    nons = 0; play(400); stop();
+    CHECK(nons == 0, "the others are silent");
+    st.keys[3] = 1;
+    h1_button(H1_BTN_SEL, 1); go(900); h1_button(H1_BTN_SEL, 0); go(60);
+    CHECK(st.keys[3] == 0, "SEL held: HOLD off");
+    {
+        uint32_t mid, low, beats = 1u << W[0] | 1u << W[4] | 1u << W[8] | 1u << W[12];
+        h1_init(44100); go(900);
+        opt[OPT_LEDS] = 7; h1_key_glow(&mid, &low);
+        CHECK(low == beats && !mid, "1-5 LOW");
+        opt[OPT_LEDS] = 4; h1_key_glow(&mid, &low);
+        CHECK(mid == (1u << H1_NKEYS) - 1u && !low, "MEDIUM");
+        opt_pack(); opt[OPT_LEDS] = 0; opt_unpack();
+        CHECK(opt[OPT_LEDS] == 4, "the mode is kept");
+        opt[OPT_LEDS] = 0; opt_pack();
+    }
+
     /* ---- a chain of patterns ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;

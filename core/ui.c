@@ -45,7 +45,7 @@ static const char *const O_CHAN[] = {"ALL", "1", "2", "3", "4", "5", "6", "7", "
 static const char *const O_BEND[] = {"OFF", "2", "12"};
 static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[] = {"AUTO", "FAST", "SAFE"};
-static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE"};
+static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE", "FULL", "MEDIUM", "LOW", "1-5 MED", "1-5 LOW"};
 static const char *const O_FXALL[] = {"EACH", "ALL"};
 static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%"};
 static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32"};
@@ -71,7 +71,7 @@ const PageDef pages[NPAGE] = {
     {"MIDI", {{"CHAN", PK_ENUM, 16, 0, 0, O_CHAN}, {"BEND", PK_ENUM, 2, 0, 0, O_BEND},
               {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"SETUP", {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"EGGS", PK_ENUM, 1, 0, 0, O_ONOFF_R},
-               {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN}, {"LEDS", PK_ENUM, 2, 0, 0, O_LEDS}}},
+               {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN}, {"LEDS", PK_ENUM, 7, 0, 0, O_LEDS}}},
     /* 0.4.0: FX for every instrument at once, a cap on the volume, the panel keys' velocity, a transpose */
     {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
               {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
@@ -285,7 +285,7 @@ static APART void set_instrument(int i)
     if (ring_kind == RING_INST)
         ring_t = 9.0f;                           /* (that was the last instrument's volume: the name first) */
     /* a loop is there: say how to play this instrument over it (under the name, where the toasts go) */
-    if (hint)
+    if (hint && st.seq[0] != SEQ_STEP)
         toast(st.seq[6] ? "REC: NEW LAYER" : "SEQ + REC: LAYERS", 0, 0, 0, -1);
     mark_dirty();
 }
@@ -957,6 +957,13 @@ static APART void holds(void)
         set_seq_mode(st.seq[0] == SEQ_STEP ? SEQ_LOOP : SEQ_STEP);
         toast(O_SEQMODE[st.seq[0]], 0, 0, 0, -1);
     }
+    if ((btn_held & (1u << H1_BTN_SEL)) && !btn_fired[H1_BTN_SEL] && now - btn_ms[H1_BTN_SEL] > 550u && st.keys[3]) {
+        btn_fired[H1_BTN_SEL] = 1;               /* (its light means HOLD: hold it to let everything go) */
+        st.keys[3] = 0;
+        eng_post(EV_UNLATCH, 0);
+        toast("HOLD OFF", 0, 0, 0, -1);
+        mark_dirty();
+    }
     if ((btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 550u) {
         btn_fired[H1_BTN_GLO] = 1;
         st.seq[5] = (uint8_t)((st.seq[5] + 1u) % 3u);
@@ -1443,7 +1450,7 @@ static void draw_seq_mark(void)
         g_line(0.0f, 238.5f, 240.0f * seq.loop_pos, 238.5f, 2.0f, s == LOOP_PLAY ? 0.6f : 1.0f);
         if (s != LOOP_PLAY)
             g_disc(228.0f, 228.0f, 4.0f, 1.0f);
-        if (st.seq[6])                           /* LAYERS: a dot a layer, the one being recorded blinking */
+        if (st.seq[6] && !pat_mode())            /* LAYERS: a dot a layer, the one being recorded blinking */
             for (i = 0; i < layers_n && i < NLAYER; i++) {
                 int rec = layer_rec_was && i == layers_n - 1;
                 g_disc(8.0f + (f32)i * 7.0f, 230.0f, 2.2f, rec ? (fractf(tsec * 2.0f) < 0.5f ? 1.0f : 0.3f) : 0.75f);
@@ -1600,7 +1607,7 @@ void ui_frame(uint32_t now_ms)
     if (st.seq[6] && ((frame_n & 7u) == 0 || layer_rec_was != eng_layer_rec()))
         layers_n = eng_layer_count();
     {
-        int lr = st.seq[6] ? eng_layer_rec() : 0;   /* LAYERS: a take has begun on a new layer */
+        int lr = st.seq[6] && !pat_mode() ? eng_layer_rec() : 0;   /* LAYERS: a take has begun on a new layer */
         if (lr && !layer_rec_was)
             toast("LAYER ", layers_n, 1, 0, -1);
         layer_rec_was = lr;
@@ -1839,7 +1846,19 @@ uint32_t h1_key_leds(void)
         }
         return m ^ eng_sounding_lo();
     }
+    if (opt[OPT_LEDS] == 3)                      /* FULL: every key lit, a played one dark */
+        return ((1u << H1_NKEYS) - 1u) ^ eng_sounding_lo();
     return eng_sounding_lo();
+}
+
+/* the keys' two dimmer levels (SETUP's LEDS): all of them, or the whites of steps 1, 5, 9 and 13 */
+void h1_key_glow(uint32_t *mid, uint32_t *low)
+{
+    uint32_t beats = 1u << WHITE_KEY[0] | 1u << WHITE_KEY[4] | 1u << WHITE_KEY[8] | 1u << WHITE_KEY[12];
+    uint32_t all = (1u << H1_NKEYS) - 1u, lit = h1_key_leds();
+    int m = opt[OPT_LEDS];
+    *mid = (m == 4 ? all : m == 6 ? beats : 0u) & ~lit;
+    *low = (m == 5 ? all : m == 7 ? beats : 0u) & ~lit;
 }
 
 uint32_t h1_button_leds(void)

@@ -92,6 +92,12 @@ In the grid, on any track but a drum track: hold a step (or several), press **SE
 
 In the grid, **SEQ** held for half a second changes to LOOP only when you let go, and only if you did nothing else with it.
 
+## Solo, HOLD and key lights
+
+- **Solo:** hold MUTE (in the grid) and press white keys 9-16 for tracks 1-8. Outside the grid: **EDIT + MUTE** black key. Solo is not saved.
+- **HOLD** (KEYS page) lights SEL. Hold **SEL** to turn it off and let every note go.
+- **SETUP > LEDS:** PLAYED, SEQ, SCALE, FULL, MEDIUM, LOW, 1-5 MED, 1-5 LOW (the last two light white keys 1, 5, 9, 13).
+
 ## What changed for someone used to 0.4
 
 - A step holds **4 notes** (it held 8). An old step pattern comes across into pattern 1, a track to each

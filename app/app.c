@@ -811,7 +811,8 @@ void app_frame(void)
     input();
     usb_news();
     ex_step();
-    h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
+    if (plat_ms() > 700u)                                   /* (at power-on the converter is still settling) */
+        h1_master((int)(plat_master() * 1000u / 4096u));    /* shown while it turns; the gain is app_render's */
     t0 = plat_ticks24();
     h1_frame(plat_ms());                                    /* (and most of the last frame goes out meanwhile) */
     t1 = plat_ticks24();
@@ -827,7 +828,18 @@ void app_frame(void)
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
     plat_glow(1);
-    plat_leds(h1_button_leds(), h1_key_leds());
+    {
+        uint32_t bl = h1_button_leds(), kl = h1_key_leds(), mid, low, play = 1u << B_PLAY;
+        h1_key_glow(&mid, &low);
+        plat_leds(bl, kl);
+        if (low) {                              /* (plat_leds has no dim keys: the same lights, with them) */
+            uint32_t dim = ((1u << NB) - 1u) & ~bl;
+            bl = (bl & ~play) | (bl & play ? LED_PLAY_GREEN : 0u);
+            dim = (dim & ~play) | (dim & play ? LED_PLAY_GREEN : 0u);
+            plat_lights(bl, kl, dim, low, 2);
+        }
+        plat_lights_mid(0, mid);
+    }
     speak();
     /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The
      * loop goes into its ring a page a frame, playing or not (ring_step). */
