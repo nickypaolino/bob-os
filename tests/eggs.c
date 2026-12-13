@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+#include "../core/seq.h"
 
 static uint32_t ms;
 static int fails, checks;
@@ -104,27 +105,27 @@ int main(void)
     go(200);
     CHECK(eng_cues() == n + 2, "a run down is not a run up");
 
-    /* a loop that plays the run back does not set it off */
+    /* the sequencer playing the run back does not set it off */
     go(3200);
     n = eng_cues();
-    tap(H1_BTN_REC);
+    h1_button(H1_BTN_REC, 1); go(30); h1_button(H1_BTN_PLAY, 1); go(30);   /* live recording */
+    h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(30);
     run_up();
     go(400);
-    tap(H1_BTN_REC);                             /* the take closes and goes round */
-    CHECK(eng_cues() == n + 1, "played into a take, it comes out");
+    tap(H1_BTN_REC);                             /* recording off; the pattern goes round */
+    CHECK(eng_cues() == n, "played while recording live, the grid is shown, not the picture: no egg");
     {
-        SeqInfo si;
+        SqInfo si;
         go(3000);
-        eng_seq_info(&si);
-        CHECK(si.loop_state == LOOP_PLAY, "(the loop is going round)");
+        sq_info(&si);
+        CHECK(si.playing && !si.live, "(the pattern is going round)");
         peak = 0;
         go(6000);
         CHECK(peak > 100000, "(and is heard)");
     }
-    CHECK(eng_cues() == n + 1, "the loop playing it back does not set it off");
+    CHECK(eng_cues() == n, "the sequencer playing it back does not set it off");
     tap(H1_BTN_PLAY);
-    h1_button(H1_BTN_REC, 1); go(3300); h1_button(H1_BTN_REC, 0); go(200);       /* (and the loop is cleared) */
-    tap(H1_BTN_REC);                             /* (REC again: all of it) */
+    sq_handle(SQ_CLEAR, SQC_PATTERN, 0, 0);
     go(200);
 
     /* TURBO: fast, for long enough */
