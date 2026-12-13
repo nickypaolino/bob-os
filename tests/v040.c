@@ -8,6 +8,9 @@
 #include <string.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
 #include "../core/seq.h"
 
 static uint32_t ms;

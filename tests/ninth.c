@@ -14,6 +14,9 @@
 #include <string.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
 #include "../core/seq.h"
 
 #define OLD_PART(inst, algo) ((uint8_t)(0x80u | ((uint32_t)(inst) << 3) | ((uint32_t)(algo) & 7u)))
@@ -151,7 +154,8 @@ int main(void)
     memcpy(blob, p, size);
     h1_init(44100);
     CHECK(h1_state_load(blob + 0, size) == 0, "it loads again");
-    CHECK(h1_instrument() == LAVA && h1_algorithm() == 8 && st.knob[LAVA][8][1] == 100, "on HOOVER, its knobs where they were");
+    CHECK(st.ip[LAVA].algo == 8 && st.knob[LAVA][8][1] == 100, "on HOOVER, its knobs where they were");
+    to(LAVA, 8);                                 /* (in hand again: the panel shows track 1's sound after a load) */
     energy = 0.0;
     h1_key(9, 1); go(300); h1_key(9, 0);
     go(500);
@@ -169,7 +173,7 @@ int main(void)
     ((H1State *)(void *)blob)->ninst = 12;
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "it loads");
-    CHECK(st.knob[11][4][2] == 0 && h1_instrument() == 11 && h1_algorithm() == 4, "the twelve as saved");
+    CHECK(st.knob[11][4][2] == 0 && st.ip[11].algo == 4, "the twelve as saved");
     CHECK(st.ip[12].algo == 0 && !memcmp(st.knob[12][2], insts[12]->def.knob0, 4) && st.ink[12][0] == insts[12]->ink[0],
           "the thirteenth as new");
     CHECK(st.ninst == NINST, "and the count is now's");

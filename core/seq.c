@@ -217,14 +217,7 @@ SMALL SMALL void sq_panel_sync(void)                   /* the main loop's */
 
 SMALL void sq_enter(void)
 {
-    int t, any = 0;
-    bank.sel &= SQ_TRACKS - 1;
-    for (t = 0; t < SQ_TRACKS; t++)
-        any |= sq_track_used(t);
-    if (!any) {                                  /* an empty pattern takes the sound being played, not its own */
-        PAT->trk[bank.sel].part = (uint8_t)PART(st.inst, st.ip[st.inst].algo);
-        PAT->trk[bank.sel].own = 0;
-    }
+    bank.sel &= SQ_TRACKS - 1;                   /* (an empty pattern keeps its kit: track 1 the drums) */
     panel_load(bank.sel);
     sq_panel_sync();                             /* (at start or a load: the panel is the track's before any input) */
 }

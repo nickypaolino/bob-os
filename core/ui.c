@@ -457,6 +457,7 @@ static SMALL int lfo_rate_step(int v, int step, int d)
     return imin(step, 100 - v);
 }
 
+static void set_tempo(int bpm);
 #include "ui_pattern.inc"
 
 /* ---- FX held and a knob turned: the FX moved for as long as FX is held ------------------------ */

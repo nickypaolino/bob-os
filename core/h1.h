@@ -109,7 +109,8 @@ int h1_instrument(void);
 int h1_algorithm(void);                          /* of the current instrument, 0..7 (LAVA 0..8) */
 int h1_page(void);                               /* 0 = home, else a settings page */
 const char *h1_toast_now(void);                  /* the toast showing, "" when none */
-const char *h1_grid_header(int side);            /* the sequencer grid's header: 0 left, 1 right */
+const char *h1_grid_header(int side);
+void h1_keys_mode(int on);                       /* the sequencer's KEYS mode (the keys a keyboard), as the KEYS key does */            /* the sequencer grid's header: 0 left, 1 right */
 int h1_instrument_volume(int inst);              /* 0..100: the instrument's own volume (EDIT held, and SELECT) */
 int h1_volume_ring(void);                        /* the volume ring: 0 not up, 1 GLOBAL (MASTER), 2 INSTRUMENT */
 int h1_instrument_count(void);

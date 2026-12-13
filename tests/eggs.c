@@ -8,6 +8,9 @@
 #include <stdint.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
 #include "../core/seq.h"
 
 static uint32_t ms;
@@ -113,7 +116,7 @@ int main(void)
     run_up();
     go(400);
     tap(H1_BTN_REC);                             /* recording off; the pattern goes round */
-    CHECK(eng_cues() == n, "played while recording live, the grid is shown, not the picture: no egg");
+    CHECK(eng_cues() == n + 1, "played while recording live in KEYS mode (the picture up), it comes out");
     {
         SqInfo si;
         go(3000);
@@ -123,7 +126,7 @@ int main(void)
         go(6000);
         CHECK(peak > 100000, "(and is heard)");
     }
-    CHECK(eng_cues() == n, "the sequencer playing it back does not set it off");
+    CHECK(eng_cues() == n + 1, "the sequencer playing it back does not set it off");
     tap(H1_BTN_PLAY);
     sq_handle(SQ_CLEAR, SQC_PATTERN, 0, 0);
     go(200);

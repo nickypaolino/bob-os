@@ -14,6 +14,9 @@
 /* a part as states before version 9 kept it (internal.h, PART_V8) */
 #define OLD_PART(inst, algo) ((uint8_t)(0x80u | ((uint32_t)(inst) << 3) | ((uint32_t)(algo) & 7u)))
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
 
 static uint32_t ms;
 static int fails, checks;
@@ -105,7 +108,9 @@ int main(void)
     CHECK(size == sizeof(H1State), "the state is one H1State");
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "the saved state loads");
-    CHECK(h1_instrument() == 2 && h1_algorithm() == 1 && are(91, 100, 73, 64), "an algorithm's knobs are saved");
+    /* (the panel then shows track 1's sound: the pattern bank, saved apart, says which; here it is empty) */
+    CHECK(st.ip[2].algo == 1 && KNOBS(2, 1)[0] == 91 && KNOBS(2, 1)[1] == 100 && KNOBS(2, 1)[2] == 73 && KNOBS(2, 1)[3] == 64,
+          "an algorithm's knobs are saved");
     to(2, 0);
     CHECK(are(11, 22, 33, 44), "each algorithm's");
 
