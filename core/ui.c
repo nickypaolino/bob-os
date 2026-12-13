@@ -505,8 +505,6 @@ static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes d
     for (k = 0; k < H1_NKEYS; k++)
         if (key_down[k])
             pt_wipe |= (uint16_t)(1u << (key_note[k] % SQ_DRUMS));
-    if (pt_dkeys)
-        pt_wipe |= (uint16_t)(1u << pt_drum);
 }
 
 static SMALL void ui_button(int btn, int down)

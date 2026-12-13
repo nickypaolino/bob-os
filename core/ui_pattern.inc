@@ -32,15 +32,13 @@ static int pt_inst = -1, pt_pat, pt_sel, pt_live_was;
 static int pt_erase;                                      /* CLEAR held while recording live: live erase */
 static uint32_t pt_ekeys;                                 /* keys down in live erase, by key */
 
-/* A drum track: the black keys choose the drum, the white keys are its lane. The drums, in the keys' order
- * (the last key: cowbell, and pressed again crash). */
+/* A drum track: SELECT chooses the drum (its lane, heard when nothing runs), the white keys are its
+ * steps. The drums, in the lanes' order. */
 static const uint8_t DRUM_OF[SQ_DRUMS] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9, 11};
 static const char *const DRUM_NAME[SQ_DRUMS] = {"KICK", "RIM", "SNARE", "CLAP", "LOW TOM", "MID TOM", "HAT", "HIGH TOM",
                                                 "SHAKER", "COWBELL", "OPEN HAT", "CRASH"};
 static const char *const DRUM_SHORT[SQ_DRUMS] = {"KIK", "RIM", "SNR", "CLP", "LT", "MT", "HAT", "HT", "SHK", "COW", "OHT", "CRS"};
 static int pt_drum;                                       /* the drum chosen */
-static uint16_t pt_dkeys;                                 /* black keys down as drums */
-static uint8_t pt_daud[11];                               /* the note each is sounding, 0 none */
 static uint16_t pt_has;                                   /* trigs of the page that had the drum as they went down */
 static uint16_t pt_nmask;                                 /* note entry: the steps of the page being given notes */
 static uint16_t pt_wipe;                                  /* drums to clear when EDIT goes up, bit d */
@@ -57,7 +55,7 @@ static SMALL void pat_init(void)
     pt_inst = -1;
     pt_live_was = 0;
     pt_drum = 0;
-    pt_dkeys = pt_nmask = pt_wipe = pt_has = 0;
+    pt_nmask = pt_wipe = pt_has = 0;
     pt_erase = 0;
     pt_ekeys = 0;
 }
@@ -287,6 +285,21 @@ static SMALL int pat_encoder(int enc, int d)
         pt_nmask = (uint16_t)(1u << (k % 16));
         return 1;
     }
+    if (enc == H1_ENC_SELECT && !pt_held && pt_drums() && pat_grid_shown() && !sqi.steprec) {
+        int row, d;
+        for (row = 0; row < SQ_DRUMS && DRUM_OF[row] != pt_drum; row++)
+            ;
+        row = iclamp(row + turn, 0, SQ_DRUMS - 1);
+        d = pt_drum = DRUM_OF[row];
+        if (!sqi.playing) {                      /* (a drum is struck: it lets go by itself) */
+            eng_post_note(1, 60 + d, KEYVEL[opt[OPT_KEYVEL]], 0);
+            eng_post(EV_NOTE_OFF, 60 + d);
+        }
+        toast(DRUM_NAME[d], 0, 0, 0, -1);
+        if (sq_drum_mutes(sqi.sel) >> d & 1)
+            put_s(pt_tail(toast_s), " MUTED");
+        return 1;
+    }
     if (pt_held) {
         pt_edited = pt_held;
         if (clear)
@@ -381,7 +394,7 @@ static SMALL int pat_button(int btn, int down)
             btn_held |= 1u << btn;
             btn_fired[btn] = 3;
             if (pt_drums())
-                toast("DRUMS: BLK KEYS", 0, 0, 0, -1);
+                toast("DRUMS: SELECT", 0, 0, 0, -1);
             else {
                 uint16_t m = pt_held;
                 pt_drop_holds();
@@ -568,22 +581,6 @@ static SMALL void pt_pattern_key(int w)
     pt_chain++;
 }
 
-/* a black key on a drum track: the drum chosen (heard, when nothing runs) */
-static SMALL void pt_drum_key(int b)
-{
-    int d = b < 10 ? DRUM_OF[b] : pt_drum == DRUM_OF[10] ? DRUM_OF[11] : DRUM_OF[10];
-    pt_drum = d;
-    pt_dkeys |= (uint16_t)(1u << b);
-    pt_daud[b] = 0;
-    if (!sqi.playing && !sqi.live && !sqi.steprec) {
-        pt_daud[b] = (uint8_t)(60 + d);
-        eng_post_note(1, 60 + d, KEYVEL[opt[OPT_KEYVEL]], 0);
-    }
-    toast(DRUM_NAME[d], 0, 0, 0, -1);
-    if (sq_drum_mutes(sqi.sel) >> d & 1)
-        put_s(pt_tail(toast_s), " MUTED");
-}
-
 /* 1: the key was the sequencer's (it plays no note) */
 static SMALL int pat_key(int key, int down)
 {
@@ -603,13 +600,6 @@ static SMALL int pat_key(int key, int down)
             pt_erase = 0;
             pt_ekeys = 0;
             sq_post(SQ_ERASE, SQE_END, 0, 0);
-            return 1;
-        }
-        if (b < 11 && (pt_dkeys >> b & 1u)) {
-            pt_dkeys &= (uint16_t)~(1u << b);
-            if (pt_daud[b])
-                eng_post(EV_NOTE_OFF, pt_daud[b]);
-            pt_daud[b] = 0;
             return 1;
         }
         if (b < 11 && (pt_mods >> b & 1u)) {
@@ -633,13 +623,11 @@ static SMALL int pat_key(int key, int down)
         }
         return 0;
     }
-    if (b < 11 && pt_drums() && (btn_held & (1u << H1_BTN_SEQ))) {      /* SEQ + a drum: its mute */
-        int d = b < 10 ? DRUM_OF[b] : pt_drum == DRUM_OF[10] ? DRUM_OF[11] : DRUM_OF[10];
-        btn_fired[H1_BTN_SEQ] = 1;
-        pt_drum = d;
-        sq_post(SQ_DRUM_MUTE, d, 0, 0);
-        toast(DRUM_NAME[d], 0, 0, 0, -1);
-        put_s(pt_tail(toast_s), sq_drum_mutes(sqi.sel) >> d & 1 ? " ON" : " MUTED");
+    if (b == BK_MUTE && pt_drums() && pat_grid_shown() && (btn_held & (1u << H1_BTN_SEQ))) {
+        btn_fired[H1_BTN_SEQ] = 1;               /* SEQ + MUTE on a drum track: the lane chosen muted, or on */
+        sq_post(SQ_DRUM_MUTE, pt_drum, 0, 0);
+        toast(DRUM_NAME[pt_drum], 0, 0, 0, -1);
+        put_s(pt_tail(toast_s), sq_drum_mutes(sqi.sel) >> pt_drum & 1 ? " ON" : " MUTED");
         return 1;
     }
     if (sqi.live && !edit) {                      /* live recording: the keys play, but CLEAR (the top black key) */
@@ -680,14 +668,10 @@ static SMALL int pat_key(int key, int down)
         btn_fired[H1_BTN_SEQ] = 1;
         return 0;
     }
-    if (b < 11) {
-        if (pt_drums() && !edit)
-            pt_drum_key(b);
-        else {                                    /* (a drum track: the functions are EDIT + black) */
-            if (edit)
-                btn_fired[H1_BTN_EDIT] = 1;
-            pt_black(b, 1);
-        }
+    if (b < 11) {                                 /* the black keys: always the functions */
+        if (edit)
+            btn_fired[H1_BTN_EDIT] = 1;
+        pt_black(b, 1);
         return 1;
     }
     pt_down |= (uint16_t)(1u << w);
@@ -1026,6 +1010,6 @@ static SMALL APART void draw_grid(void)
     }
     if (toast_t > 1.25f || !toast_s[0])           /* (a toast has the foot while it shows) */
         g_text(120.0f, 226.0f, pt_nmask ? "PLAY NOTES  SELECT STEP  SEL DONE"
-                               : pt_drums() ? "SEQ+DRUM MUTE  EDIT+BLACK MENU"
+                               : pt_drums() ? "SELECT DRUM  SEQ+MUT LANE MUTE"
                                : "PG1 2 3 4  FIL MUT TRK PTN  CPY PST CLR", 7.0f, 1.0f, 0.45f, 1);
 }
