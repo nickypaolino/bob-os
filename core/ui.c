@@ -896,6 +896,7 @@ SMALL void h1_control_set(int enc, int v)
 {
     if (enc < 0 || enc >= H1_NENC)
         return;
+    sq_panel_sync();                             /* (the panel first shows the track in hand) */
     switch (enc) {
     case H1_ENC_PRESET:
         v = iclamp(v, 0, NINST - 1);

@@ -226,6 +226,7 @@ SMALL void sq_enter(void)
         PAT->trk[bank.sel].own = 0;
     }
     panel_load(bank.sel);
+    sq_panel_sync();                             /* (at start or a load: the panel is the track's before any input) */
 }
 
 /* ---- an empty bank ------------------------------------------------------------------------ */
