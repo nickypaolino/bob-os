@@ -1064,23 +1064,57 @@ static SMALL int pat_key_leds(uint32_t *out)
     return 1;
 }
 
-/* ---- 240x240 Digitakt grid screen ---------------------------------------------------------- */
+/* ---- 240x240 Elektron-style screen (the 16 white keys + LEDs are the step grid) ---------------- */
 static SMALL void pt_note_name(int n, char *out)
 {
     out = put_s(out, O_ROOT[n % 12]);
     put_i(out, n / 12 - 1);
 }
 
-static SMALL void pt_column(int i, const char *name, const char *value, int lit)
+static SMALL int pt_held_count(void)
 {
-    f32 x = 30.0f + (f32)i * 60.0f;
-    fit_text(x, 28.0f, name, 8.0f, 54.0f, 0.55f);
-    fit_text(x, 42.0f, value, 14.0f, 54.0f, 1.0f);
-    if (lit)
-        g_line(x - 14.0f, 60.0f, x + 14.0f, 60.0f, 3.0f, 1.0f);
+    int k, n = 0;
+    for (k = 0; k < 16; k++)
+        n += (pt_held >> k & 1u);
+    return n;
 }
 
-static SMALL void draw_columns(void)
+static SMALL void pt_gauge_col(int i, const char *name, const char *value, f32 frac, int locked)
+{
+    f32 cx = 30.0f + (f32)i * 60.0f, top = 66.0f, bot = 148.0f, h = bot - top;
+    if (locked)
+        g_disc(cx, 58.0f, 2.5f, 1.0f);
+    if (frac >= 0.0f) {
+        f32 y = bot - sat(frac) * h;
+        g_line(cx, top, cx, bot, 2.0f, 0.3f);
+        g_line(cx, bot, cx, y, 9.0f, locked ? 1.0f : 0.85f);
+        g_line(cx - 13.0f, y, cx + 13.0f, y, 3.0f, 1.0f);
+    } else
+        g_line(cx - 15.0f, (top + bot) * 0.5f, cx + 15.0f, (top + bot) * 0.5f, 3.0f, locked ? 1.0f : 0.4f);
+    fit_text(cx, 164.0f, value, 17.0f, 52.0f, 1.0f);
+    fit_text(cx, 192.0f, name, 10.0f, 50.0f, 0.75f);
+    if (locked)
+        g_line(cx - 16.0f, 211.0f, cx + 16.0f, 211.0f, 3.0f, 1.0f);
+}
+
+static SMALL void draw_big_notes(int step)
+{
+    static const char *const NL[4] = {"N1", "N2", "N3", "N4"};
+    const SqStep *q = sq_step(sqi.sel, step);
+    int j;
+    char buf[12];
+    for (j = 0; j < SQ_NOTES; j++) {
+        f32 cx = 30.0f + (f32)j * 60.0f;
+        if ((q->flags & SQF_TRIG) && q->note[j] && q->note[j] <= 128)
+            pt_note_name(q->note[j] - 1, buf);
+        else
+            put_s(buf, "-");
+        fit_text(cx, 102.0f, buf, 22.0f, 54.0f, 1.0f);
+        fit_text(cx, 192.0f, NL[j], 10.0f, 50.0f, 0.75f);
+    }
+}
+
+static SMALL void draw_big_columns(void)
 {
     const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
     int s = pt_first(), i;
@@ -1088,20 +1122,20 @@ static SMALL void draw_columns(void)
     if (pt_strip && s < 0) {
         if (pt_strip == 1) {
             put_i(buf, tk->len);
-            pt_column(0, "LENGTH", buf, 0);
-            pt_column(1, "SPEED", sq_speed_name(tk->speed), 0);
+            pt_gauge_col(0, "LENGTH", buf, (f32)(tk->len - 1) / 63.0f, 0);
+            pt_gauge_col(1, "SPEED", sq_speed_name(tk->speed), (f32)tk->speed / (f32)(SQ_NSPEED - 1), 0);
             put_i(buf, tk->level);
-            pt_column(2, "LEVEL", buf, 0);
+            pt_gauge_col(2, "LEVEL", buf, (f32)tk->level * 0.01f, 0);
             put_i(buf, sq_pattern()->mlen);
-            pt_column(3, "MASTER", buf, 0);
+            pt_gauge_col(3, "MASTER", buf, (f32)(sq_pattern()->mlen - 1) / 63.0f, 0);
         } else {
             put_i(buf, tk->pan);
-            pt_column(0, "PAN", buf, 0);
+            pt_gauge_col(0, "PAN", buf, (f32)tk->pan * 0.01f, 0);
             put_i(buf, st.glo[1]);
-            pt_column(1, "SWING", buf, 0);
-            pt_column(2, "QUANT", O_QUANT[st.seq[3] < 3 ? st.seq[3] : 0], 0);
+            pt_gauge_col(1, "SWING", buf, (f32)st.glo[1] * 0.01f, 0);
+            pt_gauge_col(2, "QUANT", O_QUANT[st.seq[3] < 3 ? st.seq[3] : 0], (f32)(st.seq[3] < 3 ? st.seq[3] : 0) * 0.5f, 0);
             put_i(buf, st.glo[0]);
-            pt_column(3, "BPM", buf, 0);
+            pt_gauge_col(3, "BPM", buf, (f32)(st.glo[0] - 40) / 200.0f, 0);
         }
         return;
     }
@@ -1114,24 +1148,26 @@ static SMALL void draw_columns(void)
                 pt_note_name(q->note[0] - 1, buf);
             else
                 put_s(buf, "-");
-            pt_column(0, pt_drums() ? "DRUM" : "NOTE", buf, 0);
+            pt_gauge_col(0, pt_drums() ? "DRUM" : "NOTE", buf, -1.0f, 0);
             put_i(buf, q->vel);
-            pt_column(1, "VEL", buf, 0);
+            pt_gauge_col(1, "VEL", buf, (f32)q->vel / 127.0f, 0);
             put_i(buf, q->len / 4);
             if (q->len % 4) {
                 static const char *const F[4] = {"", ".25", ".5", ".75"};
                 put_s(pt_tail(buf), F[q->len % 4]);
             }
-            pt_column(2, "LENGTH", buf, 0);
+            pt_gauge_col(2, "LENGTH", buf, minf((f32)q->len / 64.0f, 1.0f), 0);
             sq_cond_name(q->cond, buf);
-            pt_column(3, "COND", buf, q->cond != 0);
+            pt_gauge_col(3, "COND", buf, -1.0f, q->cond != 0);
         } else {
-            pt_column(0, "RETRIG", sq_retrig_name(q->retrig), q->retrig != 0);
-            pt_column(1, "SLIDE", q->flags & SQF_SLIDE ? "ON" : "OFF", (q->flags & SQF_SLIDE) != 0);
-            put_i(buf, pt_value(s, SQP_LEVEL));
-            pt_column(2, "LEVEL", buf, sq_lock_get(sqi.sel, s, SQP_LEVEL) >= 0);
-            put_i(buf, pt_value(s, SQP_PAN));
-            pt_column(3, "PAN", buf, sq_lock_get(sqi.sel, s, SQP_PAN) >= 0);
+            pt_gauge_col(0, "RETRIG", sq_retrig_name(q->retrig), -1.0f, q->retrig != 0);
+            pt_gauge_col(1, "SLIDE", q->flags & SQF_SLIDE ? "ON" : "OFF", -1.0f, (q->flags & SQF_SLIDE) != 0);
+            i = pt_value(s, SQP_LEVEL);
+            put_i(buf, i);
+            pt_gauge_col(2, "LEVEL", buf, (f32)i * 0.01f, sq_lock_get(sqi.sel, s, SQP_LEVEL) >= 0);
+            i = pt_value(s, SQP_PAN);
+            put_i(buf, i);
+            pt_gauge_col(3, "PAN", buf, (f32)i * 0.01f, sq_lock_get(sqi.sel, s, SQP_PAN) >= 0);
         }
         return;
     }
@@ -1139,71 +1175,57 @@ static SMALL void draw_columns(void)
         int v = s >= 0 ? pt_value(s, i) : sq_auto_value(i) >= 0 ? sq_auto_value(i) : KNOBS_NOW(st.inst)[i];
         int snd = s >= 0 ? sq_lock_get(sqi.sel, s, SQP_SOUND) : -1;
         put_i(buf, v);
-        pt_column(i, insts[snd >= 0 ? PART_INST(snd) : st.inst]->knob[i], buf,
-                  s >= 0 && sq_lock_get(sqi.sel, s, i) >= 0);
+        pt_gauge_col(i, insts[snd >= 0 ? PART_INST(snd) : st.inst]->knob[i], buf,
+                     (f32)v * 0.01f, s >= 0 && sq_lock_get(sqi.sel, s, i) >= 0);
     }
 }
 
-static SMALL APART void draw_lanes(void)
+static SMALL void draw_track_cards(const SqPattern *p)
 {
-    int row, i, mutes = sq_drum_mutes(sqi.sel);
-    for (row = 0; row < SQ_DRUMS; row++) {
-        int d = DRUM_OF[row], muted = mutes >> d & 1;
-        f32 y = 70.0f + (f32)row * 8.6f, a = d == pt_drum ? 1.0f : muted ? 0.25f : 0.6f;
-        g_text(4.0f, y - 3.5f, DRUM_SHORT[d], 7.0f, d == pt_drum ? 1.4f : 1.0f, a, 0);
+    int i;
+    char buf[8];
+    for (i = 0; i < SQ_TRACKS; i++) {
+        f32 x = 11.0f + (f32)(i & 3) * 56.0f, y = i < 4 ? 70.0f : 138.0f;
+        int muted = (p->trk[i].mute & 1) || (sqi.solo && !(sqi.solo >> i & 1));
+        int used = sq_track_used(i);
+        f32 a = i == sqi.sel ? 1.0f : used ? 0.65f : 0.25f;
+        f32 w = i == sqi.sel ? 2.5f : 1.2f;
+        g_line(x, y, x + 50.0f, y, w, a);
+        g_line(x, y + 58.0f, x + 50.0f, y + 58.0f, w, a);
+        g_line(x, y, x, y + 58.0f, w, a);
+        g_line(x + 50.0f, y, x + 50.0f, y + 58.0f, w, a);
+        buf[0] = 'T'; buf[1] = (char)('1' + i); buf[2] = 0;
+        g_text(x + 25.0f, y + 10.0f, buf, 12.0f, 1.8f, muted ? 0.35f : a, 1);
+        fit_text(x + 25.0f, y + 32.0f, insts[PART_INST(p->trk[i].part)]->name, 8.0f, 44.0f, muted ? 0.35f : a);
         if (muted)
-            g_line(3.0f, y, 25.0f, y, 1.2f, 0.9f);
-        for (i = 0; i < 16; i++) {
-            int s = pt_abs(i);
-            f32 x = 36.0f + (f32)i * 12.6f;
-            const SqStep *q;
-            if (s >= sqi.len)
-                continue;
-            q = sq_step(sqi.sel, s);
-            if ((q->flags & SQF_TRIG) && (sq_drum_bits(q) >> d & 1))
-                g_disc(x, y, 3.2f, muted ? 0.3f : a < 0.9f ? 0.75f : 1.0f);
-            else
-                g_disc(x, y, (i & 3) == 0 ? 1.2f : 0.8f, d == pt_drum ? 0.6f : 0.25f);
-        }
-    }
-    for (i = 0; i < 16; i++) {
-        int s = pt_abs(i);
-        f32 x = 36.0f + (f32)i * 12.6f;
-        if (s >= sqi.len)
-            continue;
-        if (pt_held >> i & 1u)
-            g_line(x, 66.0f, x, 167.0f, 1.0f, 0.5f);
-        if (sq_locked_mask(sqi.sel, s))
-            g_disc(x, 64.0f, 1.6f, 1.0f);
-        if ((sqi.playing && s == sqi.at) || (sqi.steprec && s == sqi.cursor))
-            g_line(x - 4.0f, 170.0f, x + 4.0f, 170.0f, 3.0f, 1.0f);
+            g_line(x + 4.0f, y + 29.0f, x + 46.0f, y + 29.0f, 2.0f, 0.9f);
+        if (sqi.solo >> i & 1)
+            g_text(x + 25.0f, y + 46.0f, "SOLO", 6.5f, 1.0f, 1.0f, 1);
     }
 }
 
-static SMALL void draw_notes(void)
+static SMALL void draw_pattern_cards(void)
 {
-    const SqStep *q;
-    int k, j;
-    char buf[12];
-    for (k = 0; k < 15 && !(pt_nmask >> k & 1u); k++)
-        ;
-    q = sq_step(sqi.sel, pt_abs(k));
-    for (j = 0; j < SQ_NOTES; j++) {
-        static const char *const NL[4] = {"N1", "N2", "N3", "N4"};
-        if ((q->flags & SQF_TRIG) && q->note[j] && q->note[j] <= 128)
-            pt_note_name(q->note[j] - 1, buf);
-        else
-            put_s(buf, "-");
-        pt_column(j, NL[j], buf, 0);
+    int i;
+    char buf[8];
+    for (i = 0; i < SQ_PATTERNS; i++) {
+        f32 x = 11.0f + (f32)i * 56.0f, y = 84.0f;
+        int used = sq_pattern_used(i);
+        f32 a = i == sqi.pat ? 1.0f : i == sqi.queued ? 0.9f : used ? 0.65f : 0.25f;
+        f32 w = i == sqi.pat ? 2.5f : 1.2f;
+        g_line(x, y, x + 50.0f, y, w, a);
+        g_line(x, y + 90.0f, x + 50.0f, y + 90.0f, w, a);
+        g_line(x, y, x, y + 90.0f, w, a);
+        g_line(x + 50.0f, y, x + 50.0f, y + 90.0f, w, a);
+        buf[0] = 'P'; buf[1] = (char)('1' + i); buf[2] = 0;
+        g_text(x + 25.0f, y + 24.0f, buf, 18.0f, 2.4f, a, 1);
+        if (i == sqi.pat)
+            g_text(x + 25.0f, y + 58.0f, "PLAY", 8.0f, 1.2f, 1.0f, 1);
+        else if (i == sqi.queued)
+            g_text(x + 25.0f, y + 58.0f, "NEXT", 8.0f, 1.2f, 1.0f, 1);
+        else if (used)
+            g_disc(x + 25.0f, y + 62.0f, 3.0f, 0.7f);
     }
-}
-
-static SMALL int pt_held_count(void)
-{
-    int k, n = 0;
-    for (k = 0; k < 16; k++)
-        n += (pt_held >> k & 1u);
-    return n;
 }
 
 static SMALL void pt_header(char *left, char *right)
@@ -1254,31 +1276,6 @@ static SMALL void pt_header(char *left, char *right)
         d = put_i(d, sqi.pat + 1);
         put_s(d, sqi.live ? " LIVE" : sqi.steprec ? " STEP" : sqi.playing ? " PLAY" : "");
     }
-}
-
-static SMALL const char *pt_footer(void)
-{
-    if (sqi.steprec)
-        return "KEYS:WRITE  SEL:STEP  EDT:RST";
-    if (pt_mode == PM_NOTES)
-        return "KEYS:CHORD  EDT:CLR  SEL:OK";
-    if (pt_mods >> BK_TRK & 1u)
-        return "TRK: 1-8  OR CPY/PST/CLR";
-    if (pt_mods >> BK_PTN & 1u)
-        return "PTN: 1-4  SAVE:TEMP SAVE";
-    if (pt_mods >> BK_MUTE & 1u)
-        return "MUTE: 1-8  SOLO: 9-16";
-    if (pt_mods >> BK_COPY & 1u)
-        return "COPY: STEP / PG / TRK / PTN";
-    if (pt_mods >> BK_PASTE & 1u)
-        return "PASTE: STEP / PG / TRK / PTN";
-    if (pt_mods >> BK_CLEAR & 1u)
-        return "CLEAR: STEP / PG / TRK / PTN";
-    if (pt_held)
-        return "KNOBS:LOCK  SEL:NT  PLY:HEAR";
-    if (pt_drums())
-        return "SEL:DRUM  MUT+EDT:LANE";
-    return "REC:PLAY  OCT:PG  TRG:STRIP";
 }
 
 static SMALL void pat_draw_play_status(void)
@@ -1351,96 +1348,133 @@ SMALL const char *h1_grid_header(int side)
     return side ? right : left;
 }
 
+static SMALL void pt_title_fit(const char *s)
+{
+    f32 sz = 22.0f, w = g_text_w(s, sz);
+    if (w > 148.0f)
+        sz *= 148.0f / w;
+    g_text(12.0f, 12.0f + (22.0f - sz) * 0.5f, s, sz, maxf(1.8f, sz * 0.135f), 1.0f, 0);
+}
+
 static SMALL APART void draw_grid(void)
 {
     const SqPattern *p = sq_pattern();
-    char buf[32];
-    int i;
+    char title[28], sub[40], right[24];
+    char *d;
+    int s = pt_first(), nh = pt_held_count(), k;
     g_mode(G_MAX);
     g_dim(1.0f);
-    {
-        char right[24];
-        pt_header(buf, right);
-        if (g_text_w(buf, 11.0f) + g_text_w(insts[st.inst]->name, 11.0f) + g_text_w(right, 11.0f) < 206.0f)
-            put_s(put_s(pt_tail(buf), " "), insts[st.inst]->name);
-        g_text(8.0f, 6.0f, buf, 11.0f, 1.6f, 1.0f, 0);
-        g_text(232.0f, 6.0f, right, 11.0f, 1.6f, sqi.live ? 1.0f : 0.7f, 2);
-    }
-    if (pt_mode == PM_NOTES)
-        draw_notes();
-    else
-        draw_columns();
-    if (pt_drums() && pt_mode != PM_NOTES)
-        draw_lanes();
-    else for (i = 0; i < 16; i++) {
-        int s = pt_abs(i), col = i & 7, f, locked;
-        f32 x = 6.0f + (f32)col * 29.0f, y = i < 8 ? 68.0f : 118.0f;
-        const SqStep *q;
-        if (s >= sqi.len) {
-            g_disc(x + 13.0f, y + 22.0f, 1.0f, 0.3f);
-            continue;
+    pt_header(title, right);
+
+    /* Big 22px title (Elektron style) */
+    if (pt_mods >> BK_TRK & 1u) put_s(title, "TRACK");
+    else if (pt_mods >> BK_MUTE & 1u) put_s(title, "MUTE");
+    else if (pt_mods >> BK_PTN & 1u) put_s(title, "PATTERN");
+    else if (pt_mods >> BK_COPY & 1u) put_s(title, "COPY");
+    else if (pt_mods >> BK_PASTE & 1u) put_s(title, "PASTE");
+    else if (pt_mods >> BK_CLEAR & 1u) put_s(title, "CLEAR");
+    else if (sqi.steprec) {
+        d = put_s(title, sqi.cursor < 9 ? "S0" : "S");
+        d = put_i(d, sqi.cursor + 1);
+        put_s(d, " STEP");
+    } else if (pt_mode == PM_NOTES) {
+        for (k = 0; k < 15 && !(pt_nmask >> k & 1u); k++)
+            ;
+        d = put_s(title, pt_abs(k) < 9 ? "S0" : "S");
+        d = put_i(d, pt_abs(k) + 1);
+        put_s(d, " NOTE");
+    } else if (s >= 0) {
+        d = put_s(title, s < 9 ? "S0" : "S");
+        d = put_i(d, s + 1);
+        if (nh > 1) {
+            d = put_s(d, "+");
+            put_i(d, nh - 1);
         }
-        q = sq_step(sqi.sel, s);
-        f = q->flags;
-        locked = sq_locked_mask(sqi.sel, s) != 0;
-        if (f & SQF_TRIG) {
-            g_rect(x + 2.0f, y + 2.0f, 23.0f, 40.0f, 0.3f);
-            if (q->note[0] && q->note[0] <= 128) {
-                pt_note_name(q->note[0] - 1, buf);
-                fit_text(x + 13.5f, y + 13.0f, buf, 9.0f, 22.0f, 1.0f);
-                if (q->note[1])
-                    for (f = 1; f < SQ_NOTES && q->note[f]; f++)
-                        g_disc(x + 6.0f + (f32)f * 5.0f, y + 26.0f, 1.3f, 1.0f);
-                f = q->flags;
+    } else if (pt_drums()) {
+        put_s(title, DRUM_NAME[pt_drum]);
+    } else {
+        d = put_s(title, "T");
+        d = put_i(d, sqi.sel + 1);
+        put_s(put_s(d, " "), insts[st.inst]->name);
+    }
+    pt_title_fit(title);
+    g_text(228.0f, 16.0f, right, 11.0f, 1.6f, sqi.live ? 1.0f : 0.7f, 2);
+
+    /* Readable 9px subtitle: step notes/locks, modifier prompt, or track/page status */
+    sub[0] = 0;
+    if (pt_mods >> BK_TRK & 1u) put_s(sub, "WHITE 1-8: SELECT TRACK");
+    else if (pt_mods >> BK_MUTE & 1u) put_s(sub, pt_drums() ? "1-8 MUTE  9-16 SOLO  EDT:LANE" : "1-8 MUTE  9-16 SOLO");
+    else if (pt_mods >> BK_PTN & 1u) put_s(sub, "1-4 PTN (MULTI=CHAIN)  SAVE:TMP");
+    else if (pt_mods >> BK_COPY & 1u) put_s(sub, "TAP STEP / PG / TRK / PTN");
+    else if (pt_mods >> BK_PASTE & 1u) put_s(sub, "TAP STEP / PG / TRK / PTN");
+    else if (pt_mods >> BK_CLEAR & 1u) put_s(sub, "TAP STEP / PG / TRK / PTN");
+    else if (sqi.steprec) put_s(sub, "KEYS:WRITE  SEL:MOVE  EDT:REST");
+    else if (pt_mode == PM_NOTES) put_s(sub, "KEYS:CHORD  EDT:CLR  SEL:DONE");
+    else if (s >= 0) {
+        if (pt_clrlock)
+            put_s(sub, "CLEAR LOCK: TURN KNOB");
+        else {
+            const SqStep *q = sq_step(sqi.sel, s);
+            d = sub;
+            if (pt_drums() && (q->flags & SQF_TRIG)) {
+                int bits = sq_drum_bits(q), cnt = 0;
+                for (k = 0; k < SQ_DRUMS && cnt < 4; k++)
+                    if (bits >> DRUM_OF[k] & 1) {
+                        if (cnt++) d = put_s(d, " ");
+                        d = put_s(d, DRUM_SHORT[DRUM_OF[k]]);
+                    }
+            } else if ((q->flags & SQF_TRIG) && q->note[0]) {
+                for (k = 0; k < SQ_NOTES && q->note[k]; k++) {
+                    if (k) d = put_s(d, " ");
+                    pt_note_name(q->note[k] - 1, d);
+                    d = pt_tail(d);
+                }
+            } else if (q->flags & SQF_LOCK)
+                d = put_s(d, "LOCK TRIG");
+            else
+                d = put_s(d, "EMPTY");
+            if (q->micro) {
+                d = put_s(d, q->micro > 0 ? " +" : " ");
+                d = put_i(d, q->micro);
             }
-        } else if (f & SQF_LOCK) {
-            g_line(x + 6.0f, y + 22.0f, x + 21.0f, y + 22.0f, 2.0f, 0.8f);
+            k = sq_lock_get(sqi.sel, s, SQP_SOUND);
+            if (k >= 0)
+                d = put_s(put_s(d, " "), insts[PART_INST(k)]->name);
+            if (q->flags & SQF_SLIDE)
+                put_s(d, " SLD");
         }
-        {
-            f32 a = (pt_held | pt_nmask) >> i & 1u ? 1.0f : (s & 3) == 0 ? 0.6f : 0.25f;
-            f32 w = (pt_held | pt_nmask) >> i & 1u ? 3.0f : 1.2f;
-            g_line(x + 1.0f, y, x + 26.0f, y, w, a);
-            g_line(x + 1.0f, y + 44.0f, x + 26.0f, y + 44.0f, w, a);
-            g_line(x + 1.0f, y, x + 1.0f, y + 44.0f, w, a);
-            g_line(x + 26.0f, y, x + 26.0f, y + 44.0f, w, a);
-        }
-        if (locked)
-            g_disc(x + 7.5f, y + 6.0f, 2.0f, 1.0f);
-        if (f & SQF_SLIDE)
-            g_line(x + 17.0f, y + 8.5f, x + 22.0f, y + 3.5f, 1.6f, 1.0f);
-        if (q->cond && (f & (SQF_TRIG | SQF_LOCK)))
-            g_text(x + 8.0f, y + 31.0f, "?", 7.0f, 1.1f, 1.0f, 1);
-        if (q->retrig && (f & SQF_TRIG)) {
-            g_disc(x + 15.5f, y + 36.0f, 1.1f, 1.0f);
-            g_disc(x + 18.5f, y + 36.0f, 1.1f, 1.0f);
-            g_disc(x + 21.5f, y + 36.0f, 1.1f, 1.0f);
-        }
-        if (q->micro && (f & SQF_TRIG)) {
-            f32 mx = x + 13.5f + (f32)q->micro * 0.45f;
-            g_line(mx, y + 40.0f, mx, y + 43.0f, 2.0f, 1.0f);
-        }
-        if ((sqi.playing && s == sqi.at) || (sqi.steprec && s == sqi.cursor))
-            g_line(x + 3.0f, y + 47.0f, x + 24.0f, y + 47.0f, 3.0f, 1.0f);
+    } else {
+        int npg = (sqi.len + 15) / 16;
+        d = sub;
+        if (pt_drums()) {
+            d = put_s(d, "T");
+            d = put_i(d, sqi.sel + 1);
+            d = put_s(d, " ");
+            d = put_s(d, insts[st.inst]->name);
+            if (sq_drum_mutes(sqi.sel) >> pt_drum & 1)
+                d = put_s(d, " MUTED");
+            d = put_s(d, "  ");
+        } else if ((p->trk[sqi.sel].mute & 1) || (sqi.solo && !(sqi.solo >> sqi.sel & 1)))
+            d = put_s(d, "MUTED  ");
+        d = put_s(d, "PG ");
+        d = put_i(d, pt_page + 1);
+        d = put_s(d, "/");
+        d = put_i(d, npg);
+        put_s(d, pt_strip == 1 ? "  TRIG/TRK 1" : pt_strip == 2 ? "  TRIG/TRK 2" : "  SYNTH");
     }
-    for (i = 0; i < 4; i++) {
-        f32 x = 96.0f + (f32)i * 16.0f;
-        if (i * 16 >= sqi.len)
-            g_disc(x, 175.0f, 1.0f, 0.3f);
-        else
-            g_disc(x, 175.0f, i == pt_page ? 4.0f : 2.0f, sqi.playing && i == sqi.at / 16 ? 1.0f : 0.55f);
-    }
-    for (i = 0; i < SQ_TRACKS; i++) {
-        f32 x = 14.0f + (f32)i * 27.0f;
-        buf[0] = (char)('1' + i);
-        buf[1] = 0;
-        g_text(x + 9.0f, 181.0f, buf, 10.0f, 1.4f, i == sqi.sel ? 1.0f : sq_track_used(i) ? 0.65f : 0.3f, 1);
-        if (i == sqi.sel)
-            g_line(x + 3.0f, 195.0f, x + 15.0f, 195.0f, 2.5f, 1.0f);
-        if (sqi.solo >> i & 1)
-            g_disc(x + 9.0f, 201.0f, 2.5f, 1.0f);
-        if ((p->trk[i].mute & 1) || (sqi.solo && !(sqi.solo >> i & 1)))
-            g_line(x + 2.0f, 186.0f, x + 16.0f, 186.0f, 1.5f, 1.0f);
-    }
-    if (toast_t > 1.25f || !toast_s[0])
-        fit_text(120.0f, 226.0f, pt_footer(), 7.0f, 232.0f, pt_mods ? 0.85f : 0.5f);
+    fit_text(12.0f + minf(g_text_w(sub, 9.0f), 216.0f) * 0.5f, 41.0f, sub, 9.0f, 216.0f, 0.72f);
+
+    /* Main content: big modifier cards, big note slots, or 4 big Elektron parameter columns */
+    if ((pt_mods >> BK_TRK & 1u) || (pt_mods >> BK_MUTE & 1u))
+        draw_track_cards(p);
+    else if (pt_mods >> BK_PTN & 1u)
+        draw_pattern_cards();
+    else if (pt_mode == PM_NOTES) {
+        for (k = 0; k < 15 && !(pt_nmask >> k & 1u); k++)
+            ;
+        draw_big_notes(pt_abs(k));
+    } else if (sqi.steprec && !pt_held && !pt_strip)
+        draw_big_notes(sqi.cursor);
+    else
+        draw_big_columns();
 }

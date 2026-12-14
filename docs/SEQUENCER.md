@@ -36,7 +36,7 @@ trig conditions, micro-timing, retrigs, parameter slides, live recording, step r
 
 ### In Grid Recording (`REC` LED solid)
 
-The **16 white keys** represent steps 1–16 of the current page. **`PRESETS`** and **`ALGORITHM`** always change the track's instrument and algorithm (unless a trig is held, in which case they set Sound/Algo locks).
+The **16 white keys + LEDs** are the 16-step grid for the current page, while the **240×240 screen** displays big Elektron-style parameter gauges, held-step P-locks, drum/note details, and track/pattern cards (never a duplicate 16-box pad grid). **`PRESETS`** and **`ALGORITHM`** always change the track's instrument and algorithm (unless a trig is held, in which case they set Sound/Algo locks).
 
 | Action | Control |
 |---|---|

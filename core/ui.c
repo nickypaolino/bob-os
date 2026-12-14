@@ -1021,20 +1021,17 @@ static SMALL void draw_hud(void)
 
 static SMALL void draw_toast(void)
 {
-    int grid = pat_grid_shown() && page == PG_HOME;
-    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f);
-    f32 y = grid ? 216.0f : 206.0f, sz = grid ? 13.0f : 15.0f, w;
+    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
     int i;
     if (a <= 0.01f || !toast_s[0])
         return;
-    w = minf(g_text_w(toast_s, sz), 220.0f);
+    w = minf(g_text_w(toast_s, 15.0f), 220.0f);
     g_mode(G_PAINT);
-    g_rect(120.0f - w * 0.5f - 10.0f, y - (grid ? 5.0f : 8.0f), w + 20.0f,
-           !grid && toast_pips >= 0 ? 42.0f : grid ? 24.0f : 31.0f, 0.0f);
+    g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, toast_pips >= 0 ? 42.0f : 31.0f, 0.0f);
     g_mode(G_MAX);
     g_dim(a);
-    fit_text(120.0f, y, toast_s, sz, 220.0f, 1.0f);
-    if (!grid && toast_pips >= 0)
+    fit_text(120.0f, y, toast_s, 15.0f, 220.0f, 1.0f);
+    if (toast_pips >= 0)
         for (i = 0; i < NALGOS(st.inst); i++) {
             f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 11.0f;
             if (i == toast_pips) g_disc(x, y + 26.0f, 3.2f, 1.0f);
@@ -1297,6 +1294,7 @@ SMALL void ui_frame(uint32_t now_ms)
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (pat_grid_shown()) {
             draw_grid();
+            draw_seq_mark();
             draw_toast();
         } else {
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */
