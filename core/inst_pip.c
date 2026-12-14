@@ -179,9 +179,10 @@ static void pip_post(const Blk *b, f32 *l, f32 *r, int n)
     }
 }
 
-/* ---- picture ---------------------------------------------------------------------------- */
-/* PIP: detailed 24x24 Cyber-Pixel Evil Dog Daemon with full lively hop, squash-and-stretch,
- * perking ears, pitch-tracking glowing slit eyes, snapping fanged jaw, and dancing chest paws.
+/* ---- picture: Full-Screen 240x240 Evil Dog Daemon + Dark-Rave Generative Field -------- */
+/* PIP: detailed 24x24 Cyber-Pixel Evil Dog Daemon scaled up edge-to-edge across 240x240,
+ * with headbanging tilt, perking ears, pitch-tracking laser slit eyes, snapping fanged jaw,
+ * dancing chest paws, and a full-screen reactive chiptune/rave oscilloscope + shockwave field.
  * 'D' = dark fur, 'M' = mid grey scruff/inner ear, 'X' = bright white blaze/muzzle/fangs/ruff. */
 static const char *const DOG24[24] = {
     "..DD................DD..",
@@ -210,17 +211,42 @@ static const char *const DOG24[24] = {
     "....XXXX........XXXX....",
 };
 
-#define NBIT 28
+#define NBIT 36
+#define NRING 4
 static struct { f32 x, y, vx, vy, life; } bits[NBIT];
-static f32 hop, hopv, str, strv, mouth_o, blink, look_x, look_v, wob_ph, zflash;
-static uint32_t seen;
-static int dance;
+static struct { f32 t, str, dir; int active; } rings[NRING];
+static f32 hop, hopv, str, strv, tilt, tiltv, mouth_o, blink, look_x, look_v, wob_ph, zflash, lev_s;
+static uint32_t seen, spark_seed = 1;
+static int dance, ring_cur;
 /* (hidden) a run of eight notes, each higher than the last and none of them late: one up */
 static f32 run_p, run_t, up_t;
 static int run_n;
 static uint32_t run_seen;
 
-static uint32_t hash2(int x, int y) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
+static uint32_t hash2(int x, int y)
+{
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return h ^ (h >> 16);
+}
+
+static APART void pip_bolt(f32 x0, f32 y0, f32 x1, f32 y1, f32 amp, int segs, f32 w, f32 a, uint32_t seed)
+{
+    f32 dx = x1 - x0, dy = y1 - y0, len = sqrtfx(dx * dx + dy * dy);
+    f32 nx = len > 0.1f ? -dy / len : 0.0f, ny = len > 0.1f ? dx / len : 0.0f;
+    f32 px = x0, py = y0;
+    int i;
+    if (len < 2.0f || a < 0.02f)
+        return;
+    for (i = 1; i <= segs; i++) {
+        f32 u = (f32)i / (f32)segs;
+        f32 off = (i < segs) ? ((f32)((hash2((int)seed + i * 31, i) >> 8) & 65535u) * (1.0f / 32768.0f) - 1.0f) * amp : 0.0f;
+        f32 qx = x0 + dx * u + nx * off;
+        f32 qy = y0 + dy * u + ny * off;
+        g_line(px, py, qx, qy, w, a);
+        px = qx; py = qy;
+    }
+}
 
 static void dog_grid(int algo, uint8_t m[24][24], const Vis *vis, int mouth_w, int open)
 {
@@ -230,7 +256,6 @@ static void dog_grid(int algo, uint8_t m[24][24], const Vis *vis, int mouth_w, i
             char ch = DOG24[y][x];
             m[y][x] = ch == 'X' ? 3 : ch == 'M' ? 2 : ch == 'D' ? 1 : 0;
         }
-    /* Dynamic jaw/fangs: closed snarl vs wide snapping maw driven by note env + SHAPE knob */
     if (!open) {
         for (x = 7; x < 17; x++) {
             m[17][x] = m[18][x];
@@ -238,15 +263,15 @@ static void dog_grid(int algo, uint8_t m[24][24], const Vis *vis, int mouth_w, i
             m[19][x] = 1;
         }
     } else if (mouth_w >= 4) {
-        /* extra-wide snarl on high SHAPE / loud note */
         for (x = 6; x < 18; x++)
-            if (x == 7 || x == 8 || x == 15 || x == 16)
-                m[17][x] = 3;
-            else
-                m[17][x] = 0;
+            m[17][x] = (x == 7 || x == 8 || x == 15 || x == 16) ? 3 : 0;
+        if (mouth_w >= 6) {
+            m[18][7] = 3; m[18][16] = 3;
+            for (x = 9; x < 15; x++) m[18][x] = 0;
+        }
     }
     if (algo == 6)                               /* NOISE: static crackle across ears & brow */
-        for (y = 0; y < 6; y++)
+        for (y = 0; y < 7; y++)
             for (x = 1; x < 23; x++)
                 if (m[y][x] && (hash2(x + (int)(vis->t * 24.0f) * 13, y) & 3u) == 0)
                     m[y][x] = 3;
@@ -285,54 +310,183 @@ static APART void one_up(const Vis *vis)
         g_text(206.0f, 44.0f - 34.0f * ease_out(u), "1UP", 15.0f, 2.6f, sat(up_t * 4.0f), 1);
         for (i = 0; i < NBIT && u < 0.3f; i++)
             if (bits[i].life <= 0.0f) {
-                bits[i].x = 120.0f + 60.0f * rng_s(vis->rng);
+                bits[i].x = 120.0f + 75.0f * rng_s(vis->rng);
                 bits[i].y = 130.0f;
-                bits[i].vx = 190.0f * rng_s(vis->rng);
-                bits[i].vy = -(160.0f + 220.0f * rng_f(vis->rng));
+                bits[i].vx = 220.0f * rng_s(vis->rng);
+                bits[i].vy = -(180.0f + 240.0f * rng_f(vis->rng));
                 bits[i].life = 1.0f;
             }
+    }
+}
+
+/* Full-screen dark-rave background waves, algo visuals & expanding shock-frames (0..240) */
+static APART void pip_backdrop(const Vis *vis, int bs, f32 lvl, f32 wob, f32 zap, f32 beat_p)
+{
+    int i, b, algo = vis->algo;
+    f32 step = 7.0f + (f32)(bs - 1) * 4.0f, shape_k = vis->k[0], t = vis->t;
+    f32 base_a = (0.14f + 0.24f * sat(lvl * 1.4f + zflash * 0.4f));
+
+    /* Radial cyber-aura behind the Evil Dog */
+    g_mode(G_ADD);
+    g_glow(120.0f, 120.0f, 108.0f + 26.0f * sat(lvl + beat_p * 0.3f), 0.14f + 0.20f * sat(lvl + zflash * 0.4f));
+    g_mode(G_MAX);
+
+    /* Expanding full-screen octagonal pixel shock-rings spawned on notes & strong beats */
+    for (i = 0; i < NRING; i++) {
+        if (!rings[i].active)
+            continue;
+        f32 u = ease_out(rings[i].t);
+        f32 r = 48.0f + u * 145.0f;
+        f32 ra = (1.0f - rings[i].t) * (0.28f + 0.42f * rings[i].str);
+        if (algo == 1 || algo == 5) {
+            f32 d = r * 0.85f;
+            g_line(120.0f - d, 120.0f - d, 120.0f + d, 120.0f - d, 1.5f, ra);
+            g_line(120.0f + d, 120.0f - d, 120.0f + d, 120.0f + d, 1.5f, ra);
+            g_line(120.0f + d, 120.0f + d, 120.0f - d, 120.0f + d, 1.5f, ra);
+            g_line(120.0f - d, 120.0f + d, 120.0f - d, 120.0f - d, 1.5f, ra);
+        } else {
+            f32 xy[16];
+            int k;
+            for (k = 0; k < 8; k++) {
+                f32 an = (f32)k * 0.125f + rings[i].dir * u * 0.08f;
+                f32 spike = (absf(zap) > 0.15f && (k & 1) == 0) ? (1.0f + 0.14f * absf(zap)) : 1.0f;
+                xy[k * 2 + 0] = 120.0f + r * spike * cos_turns(an);
+                xy[k * 2 + 1] = 120.0f + r * spike * sin_turns(an);
+            }
+            g_poly(xy, 8, 1, 1.4f + 1.1f * (1.0f - rings[i].t), ra);
+        }
+    }
+
+    /* Full-width 3-band stepped chiptune wavefield spanning 0..240 */
+    {
+        static const f32 BANDY[3] = {54.0f, 124.0f, 186.0f};
+        int start = 0, span = 320, nstep = (int)(248.0f / step) + 1;
+        for (i = 1; i < 160; i++) {
+            f32 a = vis->scope[(vis->scope_pos + i - 1) & (SCOPE_N - 1)];
+            f32 c = vis->scope[(vis->scope_pos + i) & (SCOPE_N - 1)];
+            if (a < 0.0f && c >= 0.0f) { start = i; break; }
+        }
+        for (b = 0; b < 3; b++) {
+            f32 py = BANDY[b], yshift = wob * 12.0f * sin_turns(wob_ph + (f32)b * 0.31f);
+            f32 gain = (b == 1 ? 75.0f : 48.0f) * (1.0f + 0.4f * zflash);
+            int have = 0;
+            for (i = 0; i < nstep; i++) {
+                int idx = (vis->scope_pos + start + (i * span / nstep) + b * 43) & (SCOPE_N - 1);
+                f32 idle_w = 5.5f * sin_turns((f32)i * 0.07f + t * (0.28f + 0.15f * (f32)b) + (f32)b * 0.33f);
+                f32 v = clampf(vis->scope[idx] * gain + idle_w, -26.0f, 26.0f);
+                f32 q = 4.0f + (f32)(bs - 1) * 2.0f;
+                f32 yy = BANDY[b] + yshift - (f32)ifloor(v / q + 0.5f) * q;
+                f32 xx = -4.0f + (f32)i * step;
+                if (have)
+                    g_line(xx, py, xx, yy, 1.4f, base_a * (b == 1 ? 1.1f : 0.85f));
+                g_line(xx, yy, xx + step, yy, 1.4f, base_a * (b == 1 ? 1.1f : 0.85f));
+                py = yy;
+                have = 1;
+            }
+        }
+    }
+
+    /* Algo-specific full-screen dark-rave atmosphere */
+    switch (algo) {
+    case 0:                                      /* PULSE: duty-width horizontal laser bars */
+        for (i = 0; i < 4; i++) {
+            f32 py = fractf(t * 0.22f + (f32)i * 0.25f) * 240.0f;
+            f32 pw = lerpf(210.0f, 44.0f, shape_k);
+            g_line(120.0f - pw * 0.5f, py, 120.0f + pw * 0.5f, py, 1.8f, 0.16f + 0.18f * beat_p);
+        }
+        break;
+    case 1:                                      /* STAIRS: ascending terrace bars on both flanks */
+        for (i = 0; i < 6; i++) {
+            f32 w = 22.0f + (f32)i * 12.0f;
+            f32 yy = 28.0f + (f32)i * 34.0f + 4.0f * sin_turns(t * 0.6f + (f32)i * 0.15f);
+            g_rect(0.0f, yy, w, 3.0f, 0.18f + 0.14f * sat(lvl));
+            g_rect(240.0f - w, 236.0f - yy, w, 3.0f, 0.18f + 0.14f * sat(lvl));
+        }
+        break;
+    case 3:                                      /* TRIAD: arpeggiated corner beacons */
+        for (i = 0; i < 4; i++) {
+            int on = ((int)(t * 14.0f) & 3) == i;
+            f32 cx = (i & 1) ? 222.0f : 18.0f, cy = (i & 2) ? 202.0f : 38.0f;
+            g_rect(cx - 8.0f, cy - 8.0f, 16.0f, 16.0f, on ? 0.45f + 0.4f * sat(lvl) : 0.12f);
+        }
+        break;
+    case 4:                                      /* LEAP: upward octave speed-streaks */
+        for (i = 0; i < 6; i++) {
+            f32 lx = (i < 3) ? 10.0f + (f32)i * 11.0f : 208.0f + (f32)(i - 3) * 11.0f;
+            f32 ly = fractf(0.15f * (f32)i - t * (0.6f + 0.5f * sat(lvl))) * 240.0f;
+            g_beam(lx, ly + 36.0f, lx, ly - 18.0f, 3.2f, 0.8f, 0.0f, 0.35f + 0.45f * zflash, 0.4f);
+        }
+        break;
+    case 7:                                      /* DUO: counter-phase cross-beams */
+        for (i = -1; i <= 1; i += 2) {
+            f32 dy = 48.0f * sin_turns(t * 0.45f * (f32)i);
+            g_line(0.0f, 120.0f + dy, 240.0f, 120.0f - dy, 1.4f, 0.18f + 0.22f * sat(lvl));
+        }
+        break;
+    default:
+        break;
     }
 }
 
 static SMALL void pip_draw(const Vis *vis)
 {
     uint8_t ma[24][24], mb[24][24];
-    f32 dt = vis->dt, cs = 7.4f, sx, sy, x0, y0, lvl = 0.0f, zap = (vis->k[2] - 0.5f) * 2.0f, wob = vis->k[1];
+    f32 dt = vis->dt, cs, sx, sy, x0, y0, lvl = 0.0f, zap = (vis->k[2] - 0.5f) * 2.0f, wob = vis->k[1];
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat), sway_x;
     int x, y, i, res, bs, mouth_w, open, blinking, up;
 
     if (vis->fresh) {
-        hop = hopv = str = strv = mouth_o = zflash = up_t = 0.0f;
+        hop = hopv = str = strv = tilt = tiltv = mouth_o = zflash = up_t = lev_s = 0.0f;
         run_n = 0;
         run_seen = vis->hand;
         seen = vis->notes;
         for (i = 0; i < NBIT; i++)
             bits[i].life = 0.0f;
+        for (i = 0; i < NRING; i++)
+            rings[i].active = 0;
     }
     for (i = 0; i < NVOICE; i++)
         if (vis->v[i].on && vis->v[i].env > lvl)
             lvl = vis->v[i].env;
+    lev_s += (minf(1.0f, vis->level * 2.8f) - lev_s) * minf(1.0f, dt * 8.0f);
 
-    /* Full lively original PIP physics: big hop (or duck), rubbery squash-and-stretch, pixel sparks */
+    /* Note-on: huge leap/duck, headbang tilt, shockwave ring, and full-screen pixel sparks */
     if (vis->notes != seen) {
-        f32 kick = 150.0f + absf(zap) * 250.0f;
+        f32 kick = 180.0f + absf(zap) * 290.0f;
         seen = vis->notes;
         zflash = 1.0f;
-        hopv = zap < -0.06f ? kick * 0.8f : -kick;
-        strv += 3.5f;
+        hopv = zap < -0.06f ? kick * 0.78f : -kick;
+        strv += 4.2f;
         dance ^= 1;
-        for (i = 0, x = 0; i < NBIT && x < 4; i++)
+        tiltv += (dance ? 1.0f : -1.0f) * (1.6f + 1.8f * wob + 1.2f * absf(zap));
+        rings[ring_cur].active = 1;
+        rings[ring_cur].t = 0.0f;
+        rings[ring_cur].str = 0.45f + 0.55f * sat(absf(zap) + vis->k[0] * 0.4f);
+        rings[ring_cur].dir = dance ? 1.0f : -1.0f;
+        ring_cur = (ring_cur + 1) % NRING;
+        spark_seed = rng_next(vis->rng) | 1u;
+        for (i = 0, x = 0; i < NBIT && x < 6; i++)
             if (bits[i].life <= 0.0f) {
                 f32 dir = (x & 1) ? 1.0f : -1.0f;
-                bits[i].x = 120.0f + dir * 42.0f;
-                bits[i].y = 144.0f;
-                bits[i].vx = dir * (55.0f + 120.0f * rng_f(vis->rng));
-                bits[i].vy = -(95.0f + 160.0f * rng_f(vis->rng));
+                bits[i].x = 120.0f + dir * (48.0f + 30.0f * rng_f(vis->rng));
+                bits[i].y = 126.0f + 24.0f * rng_s(vis->rng);
+                bits[i].vx = dir * (85.0f + 165.0f * rng_f(vis->rng));
+                bits[i].vy = -(120.0f + 200.0f * rng_f(vis->rng));
                 bits[i].life = 1.0f;
                 x++;
             }
     }
-    spring_z(&hop, &hopv, 0.0f, 16.0f, 0.42f, dt);
-    spring_z(&str, &strv, 0.0f, 22.0f, 0.35f, dt);
+
+    for (i = 0; i < NRING; i++) {
+        if (!rings[i].active) continue;
+        rings[i].t += dt * (1.15f + 0.65f * absf(zap));
+        if (rings[i].t >= 1.0f)
+            rings[i].active = 0;
+    }
+
+    spring_z(&hop, &hopv, 0.0f, 15.0f, 0.40f, dt);
+    spring_z(&str, &strv, 0.0f, 21.0f, 0.34f, dt);
+    spring_z(&tilt, &tiltv, (vis->last_pitch - 60.0f) * 0.0028f, 18.0f, 0.36f, dt);
     mouth_o += (lvl - mouth_o) * minf(1.0f, dt * 30.0f);
     spring(&look_x, &look_v, vis->last_pitch > 67.0f ? 1.0f : (vis->last_pitch < 57.0f ? -1.0f : 0.0f), 14.0f, dt);
 
@@ -342,8 +496,8 @@ static SMALL void pip_draw(const Vis *vis)
     blinking = blink < 0.0f && mouth_o < 0.2f;
     mouth_w = vis->algo == 0 || vis->algo == 2 ? 2 * iclamp((int)((1.0f - vis->k[0]) * 2.99f) + 1, 1, 3)
                                                : 2 * iclamp((int)(vis->k[0] * 2.99f) + 1, 1, 3);
-    open = mouth_o > 0.25f;
-    up = mouth_o > 0.45f;
+    open = mouth_o > 0.22f || (vis->k[0] > 0.72f && vis->level > 0.01f);
+    up = mouth_o > 0.42f;
 
     /* CRUNCH: 24, 12, 8, or 6 pixels across */
     res = vis->k[3] < 0.22f ? 24 : (vis->k[3] < 0.50f ? 12 : (vis->k[3] < 0.80f ? 8 : 6));
@@ -357,23 +511,46 @@ static SMALL void pip_draw(const Vis *vis)
                     ma[y][x] = mb[y][x];
     }
 
-    wob_ph = fractf(wob_ph + dt * (0.8f + wob));
-    zflash = maxf(0.0f, zflash - dt * 3.0f);
-    /* Full lively squash-and-stretch + bounce (anchored cleanly at bottom so feet bounce on the scope) */
-    sy = clampf(1.0f + str * 0.45f + zap * 0.13f, 0.72f, 1.32f);
-    sx = clampf(1.0f - str * 0.28f - zap * 0.07f, 0.78f, 1.24f);
-    x0 = 120.0f - 12.0f * cs * sx;
-    y0 = 26.0f + hop + (24.0f * cs) * (1.0f - sy) + 3.0f * sin_turns(vis->t * 0.65f);
+    wob_ph = fractf(wob_ph + dt * (0.85f + 1.15f * wob));
+    zflash = maxf(0.0f, zflash - dt * 2.8f);
 
-    /* Main detailed 24x24 Evil Dog tiles with WOBBLE CRT shear & lively ear bounce */
+    /* Full-screen dark-rave wavefield + expanding shock-rings behind the hound */
+    pip_backdrop(vis, bs, lvl, wob, zap, beat_p);
+
+    /* Scale 24x24 Evil Dog UP to command the full 240x240 frame (cs = 9.4..9.9) */
+    cs = 9.4f + 0.35f * beat_p + 0.25f * sat(lvl);
+    sy = clampf(1.0f + str * 0.42f + zap * 0.12f, 0.76f, 1.28f);
+    sx = clampf(1.0f - str * 0.26f - zap * 0.06f, 0.80f, 1.22f);
+    sway_x = wob * 14.0f * sin_turns(vis->t * 0.52f) + look_x * 6.0f;
+    x0 = 120.0f - 12.0f * cs * sx + sway_x;
+    y0 = 7.0f + hop * 1.35f + (24.0f * cs) * (1.0f - sy) * 0.55f + 4.5f * sin_turns(vis->t * 0.65f);
+
+    /* PWM / DUO / TRIAD ghostly phase-shifted cyber-echo behind the main Evil Dog */
+    if (vis->algo == 2 || vis->algo == 7 || vis->algo == 3) {
+        f32 gx_off = vis->algo == 2 ? 18.0f * sin_turns(vis->t * 0.7f) : (vis->algo == 7 ? 14.0f : 10.0f * cos_turns(vis->t * 3.5f));
+        f32 gy_off = vis->algo == 3 ? 8.0f * sin_turns(vis->t * 3.5f) : 0.0f;
+        f32 ga = 0.18f + 0.14f * sat(lvl + zflash * 0.4f);
+        for (y = 0; y < 24; y += bs * 2) {
+            for (x = 0; x < 24; x += bs * 2) {
+                if (!ma[y][x]) continue;
+                g_rect(x0 + (f32)x * cs * sx + gx_off, y0 + (f32)y * cs * sy + gy_off,
+                       (f32)bs * cs * sx * 1.8f, (f32)bs * cs * sy * 1.8f, ga);
+                if (vis->algo == 7)
+                    g_rect(x0 + (f32)x * cs * sx - gx_off, y0 + (f32)y * cs * sy - gy_off,
+                           (f32)bs * cs * sx * 1.8f, (f32)bs * cs * sy * 1.8f, ga * 0.8f);
+            }
+        }
+    }
+
+    /* Main detailed 24x24 Evil Dog tiles with head-tilt, WOBBLE CRT shear & ear whip */
     for (y = 0; y < 24; y += bs) {
-        f32 shear = wob * 10.0f * sin_turns(wob_ph + (f32)y * 0.06f);
-        f32 ear_dy = y < 6 ? clampf(-hopv * 0.015f, -5.0f, 5.0f) : 0.0f;
-        if (zflash > 0.35f && (y == 9 || y == 17))
-            shear += (y == 9 ? -3.5f : 3.5f) * zflash;
+        f32 shear = wob * 13.0f * sin_turns(wob_ph + (f32)y * 0.055f) + ((f32)y - 12.0f) * cs * tilt;
+        f32 ear_dy = y < 6 ? clampf(-hopv * 0.020f, -8.0f, 8.0f) : 0.0f;
+        if (zflash > 0.30f && (y == 9 || y == 17))
+            shear += (y == 9 ? -5.0f : 5.0f) * zflash;
         for (x = 0; x < 24; x += bs) {
             int c3 = 0, c2 = 0, c1 = 0, u, w, tot;
-            f32 a;
+            f32 a, tilt_y = ((f32)x - 12.0f) * cs * tilt * 0.42f;
             for (u = 0; u < bs; u++)
                 for (w = 0; w < bs; w++) {
                     uint8_t v = ma[y + u][x + w];
@@ -385,83 +562,117 @@ static SMALL void pip_draw(const Vis *vis)
             if (tot * 2 < bs * bs || !tot)
                 continue;
             a = c3 * 2 >= tot ? 0.98f : c2 >= c1 ? 0.62f : 0.36f;
-            g_rect(x0 + (f32)x * cs * sx + shear + 0.6f, y0 + (f32)y * cs * sy + ear_dy + 0.6f,
+            g_rect(x0 + (f32)x * cs * sx + shear + 0.6f, y0 + (f32)y * cs * sy + ear_dy + tilt_y + 0.6f,
                    (f32)bs * cs * sx - 1.2f, (f32)bs * cs * sy - 1.2f, a);
         }
     }
 
     /* Crisp dark nose cutout (rows 14..15, cols 10..13) */
     {
-        f32 nsh = wob * 10.0f * sin_turns(wob_ph + 14.5f * 0.06f);
+        f32 nsh = wob * 13.0f * sin_turns(wob_ph + 14.5f * 0.055f) + 2.5f * cs * tilt;
         f32 nx = x0 + 10.0f * cs * sx + nsh, ny = y0 + 14.0f * cs * sy;
         g_mode(G_PAINT);
         g_rect(nx, ny, 4.0f * cs * sx, 2.0f * cs * sy, 0.0f);
         g_mode(G_MAX);
-        g_rect(nx + 2.5f, ny + 2.0f, 4.0f * cs * sx - 5.0f, 2.2f, 0.32f);
+        g_rect(nx + 3.0f, ny + 2.5f, 4.0f * cs * sx - 6.0f, 2.8f, 0.34f);
     }
 
-    /* Glowing menacing slit/laser eyes that track pitch, jump up on loud notes, and blink */
+    /* Cut clean dark eye sockets + snarling mouth cavity when CRUNCH blurs pixels (res < 24) */
+    if (res < 24) {
+        f32 ey_row = up ? 10.0f : 11.0f;
+        f32 esh = wob * 13.0f * sin_turns(wob_ph + ey_row * 0.055f) + (ey_row - 12.0f) * cs * tilt;
+        f32 msh = wob * 13.0f * sin_turns(wob_ph + 18.0f * 0.055f) + 6.0f * cs * tilt;
+        g_mode(G_PAINT);
+        g_rect(x0 + 6.0f * cs * sx + esh, y0 + 9.0f * cs * sy, 4.0f * cs * sx, 3.0f * cs * sy, 0.0f);
+        g_rect(x0 + 14.0f * cs * sx + esh, y0 + 9.0f * cs * sy, 4.0f * cs * sx, 3.0f * cs * sy, 0.0f);
+        g_rect(x0 + (12.0f - (f32)mouth_w * 0.6f) * cs * sx + msh, y0 + 17.0f * cs * sy,
+               (f32)mouth_w * 1.2f * cs * sx, (open ? 2.4f : 1.1f) * cs * sy, 0.0f);
+        g_mode(G_MAX);
+    }
+
+    /* Glowing menacing laser slit eyes that track pitch, lift on loud notes, and blink */
     {
         f32 ey_row = up ? 10.0f : 11.0f;
-        f32 esh = wob * 10.0f * sin_turns(wob_ph + ey_row * 0.06f);
-        f32 elx = x0 + (8.0f + look_x * 0.7f) * cs * sx + esh;
-        f32 erx = x0 + (16.0f + look_x * 0.7f) * cs * sx + esh;
-        f32 ey = y0 + ey_row * cs * sy;
+        f32 esh = wob * 13.0f * sin_turns(wob_ph + ey_row * 0.055f) + (ey_row - 12.0f) * cs * tilt;
+        f32 elx = x0 + (8.0f + look_x * 0.8f) * cs * sx + esh;
+        f32 erx = x0 + (16.0f + look_x * 0.8f) * cs * sx + esh;
+        f32 ely = y0 + ey_row * cs * sy - 4.0f * cs * tilt * 0.42f;
+        f32 ery = y0 + ey_row * cs * sy + 4.0f * cs * tilt * 0.42f;
         if (!blinking) {
-            f32 eg = 0.58f + 0.42f * sat(lvl + zflash * 0.5f);
+            f32 eg = 0.62f + 0.38f * sat(lvl + zflash * 0.5f);
             g_mode(G_ADD);
-            g_glow(elx, ey, 13.0f, eg * 0.7f);
-            g_glow(erx, ey, 13.0f, eg * 0.7f);
+            g_glow(elx, ely, 17.0f + 5.0f * zflash, eg * 0.72f);
+            g_glow(erx, ery, 17.0f + 5.0f * zflash, eg * 0.72f);
             g_mode(G_MAX);
-            g_line(elx - 5.5f, ey - 2.8f, elx + 5.5f, ey + 2.2f, 2.6f, 1.0f);
-            g_line(erx - 5.5f, ey + 2.2f, erx + 5.5f, ey - 2.8f, 2.6f, 1.0f);
+            g_line(elx - 7.5f, ely - 3.6f, elx + 7.5f, ely + 2.8f, 3.2f, 1.0f);
+            g_line(erx - 7.5f, ery + 2.8f, erx + 7.5f, ery - 3.6f, 3.2f, 1.0f);
         } else {
-            g_line(elx - 5.0f, ey, elx + 5.0f, ey, 1.8f, 0.55f);
-            g_line(erx - 5.0f, ey, erx + 5.0f, ey, 1.8f, 0.55f);
+            g_line(elx - 6.5f, ely, elx + 6.5f, ely, 2.0f, 0.55f);
+            g_line(erx - 6.5f, ery, erx + 6.5f, ery, 2.0f, 0.55f);
         }
     }
 
-    /* Occult pixel crosses flanking the lower corners */
-    g_rect(14.0f, 180.0f, 9.0f, 3.0f, 0.50f);
-    g_rect(17.0f, 177.0f, 3.0f, 11.0f, 0.50f);
-    g_rect(217.0f, 180.0f, 9.0f, 3.0f, 0.50f);
-    g_rect(220.0f, 177.0f, 3.0f, 11.0f, 0.50f);
-
-    /* ZAP: lightning chevrons either side of the hound that fire off with each note */
+    /* ZAP: full-height high-voltage lightning bolts & shooting chevrons across the wings (0..240) */
     if (absf(zap) >= 0.06f) {
         f32 dir = zap > 0.0f ? -1.0f : 1.0f, fly = (1.0f - zflash) * (1.0f - zflash), a0 = 0.45f + 0.55f * zflash;
         int nz = iclamp((int)(absf(zap) * 4.0f) + 1, 1, 4), side;
-        for (side = 0; side < 2; side++)
+        for (side = 0; side < 2; side++) {
+            f32 earx = x0 + (side ? 21.0f : 3.0f) * cs * sx;
+            f32 eary = y0 + 2.0f * cs * sy;
+            f32 edgex = side ? 238.0f : 2.0f;
+            if (zflash > 0.15f || absf(zap) > 0.4f)
+                pip_bolt(earx, eary, edgex, 22.0f + 90.0f * (1.0f - fly), 6.0f + 8.0f * absf(zap), 6, 1.5f + zflash, a0 * 0.85f, spark_seed + (uint32_t)side * 41u);
             for (i = 0; i < nz; i++) {
-                f32 cx = side ? 224.0f : 16.0f, cy = 112.0f - dir * ((f32)i - 0.5f * (f32)(nz - 1)) * 16.0f;
-                cy += dir * (zflash > 0.0f ? (fly - 1.0f) * 22.0f : 0.0f) + dir * 2.0f * sin_turns(vis->t * 1.2f + (f32)i * 0.17f);
+                f32 cx = side ? 226.0f : 14.0f;
+                f32 cy = 112.0f - dir * ((f32)i - 0.5f * (f32)(nz - 1)) * 22.0f;
+                cy += dir * (zflash > 0.0f ? (fly - 1.0f) * 32.0f : 0.0f) + dir * 3.0f * sin_turns(vis->t * 1.2f + (f32)i * 0.17f);
                 g_rect(cx - 2.0f, cy + dir * 4.0f - 2.0f, 4.0f, 4.0f, a0);
                 g_rect(cx - 6.0f, cy - 2.0f, 4.0f, 4.0f, a0);
                 g_rect(cx + 2.0f, cy - 2.0f, 4.0f, 4.0f, a0);
                 g_rect(cx - 10.0f, cy - dir * 4.0f - 2.0f, 4.0f, 4.0f, a0 * 0.8f);
                 g_rect(cx + 6.0f, cy - dir * 4.0f - 2.0f, 4.0f, 4.0f, a0 * 0.8f);
             }
+        }
     }
 
     one_up(vis);
 
-    /* Pixel sparks */
+    /* NOISE algo: full-screen CRT dropout tears + static flecks */
+    if (vis->algo == 6) {
+        uint32_t ns = (uint32_t)(vis->t * 24.0f) * 2654435761u + 17u;
+        int k;
+        g_mode(G_PAINT);
+        for (k = 0; k < 4; k++) {
+            f32 ty = rng_f(&ns) * 218.0f;
+            f32 tw = 50.0f + rng_f(&ns) * 150.0f;
+            g_rect(rng_f(&ns) * (240.0f - tw), ty, tw, 2.0f, 0.0f);
+        }
+        g_mode(G_MAX);
+        for (k = 0; k < 22; k++) {
+            f32 sx_ = rng_f(&ns) * 240.0f, sy_ = rng_f(&ns) * 224.0f;
+            g_rect(sx_, sy_, 2.5f, 2.5f, 0.35f + 0.5f * rng_f(&ns));
+        }
+    }
+
+    /* Full-screen bouncing pixel sparks */
     for (i = 0; i < NBIT; i++) {
         if (bits[i].life <= 0.0f)
             continue;
         bits[i].vy += 520.0f * dt;
         bits[i].x += bits[i].vx * dt;
         bits[i].y += bits[i].vy * dt;
-        bits[i].life -= dt * 0.9f;
-        if (bits[i].y > 198.0f || bits[i].x < -8.0f || bits[i].x > 248.0f)
+        if (bits[i].x < 3.0f) { bits[i].x = 3.0f; bits[i].vx = absf(bits[i].vx) * 0.8f; }
+        if (bits[i].x > 237.0f) { bits[i].x = 237.0f; bits[i].vx = -absf(bits[i].vx) * 0.8f; }
+        bits[i].life -= dt * 0.82f;
+        if (bits[i].y > 205.0f)
             bits[i].life = 0.0f;
         else
-            g_rect(bits[i].x - 3.0f, bits[i].y - 3.0f, 6.0f, 6.0f, sat(bits[i].life * 1.6f));
+            g_rect(bits[i].x - 3.5f, bits[i].y - 3.5f, 7.0f, 7.0f, sat(bits[i].life * 1.6f));
     }
 
-    /* Stepped bitcrushed scope wave cleanly above draw_seq_mark() (y=201..223) */
+    /* Crisp full-width stepped chiptune scope wave cleanly above draw_seq_mark() (y=203..223) */
     {
-        f32 step = 6.0f + (f32)(bs - 1) * 3.0f, py = 0.0f, gain = 62.0f;
+        f32 step = 6.0f + (f32)(bs - 1) * 3.0f, py = 213.0f, gain = 70.0f;
         int start = 0, span = 300, nstep = (int)(252.0f / step) + 1, have = 0;
         for (i = 1; i < 160; i++) {
             f32 a = vis->scope[(vis->scope_pos + i - 1) & (SCOPE_N - 1)], c = vis->scope[(vis->scope_pos + i) & (SCOPE_N - 1)];
@@ -472,7 +683,7 @@ static SMALL void pip_draw(const Vis *vis)
         }
         for (i = 0; i < nstep; i++) {
             int idx = (vis->scope_pos + start + i * span / nstep) & (SCOPE_N - 1);
-            f32 v = clampf(vis->scope[idx] * gain, -11.0f, 11.0f);
+            f32 v = clampf(vis->scope[idx] * gain, -12.0f, 12.0f);
             f32 yy = 213.0f - (f32)ifloor(v / 3.0f + 0.5f) * 3.0f, xx = -6.0f + (f32)i * step;
             f32 a = vis->level > 0.004f ? 1.0f : 0.42f;
             if (have)
