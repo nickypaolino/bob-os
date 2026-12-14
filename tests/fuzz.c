@@ -59,15 +59,16 @@ static void blit(int x, int y, int w, int h)
 
 extern uint32_t h1_fuzz_nan;                 /* core/synth.c, in this build: samples that were not numbers */
 
-/* MIDI out (h1_midi_out): every message a well-formed one on MIDI's CHAN (per-track 1..8 when ALL), notes and CC 20-23 and 123 only */
+/* MIDI out (h1_midi_out): notes/CCs (per-track 1..8 in MULTI/ALL or MIDI's CHAN) and real-time clock/transport */
 static volatile uint32_t midi_outs;
 static void midi_out_check(uint8_t status, uint8_t d1, uint8_t d2)
 {
     int ch = h1_midi_channel(), t = status & 0xF0;
-    int ch_ok = ch ? (status & 15) == ch - 1 : (status & 15) < 8;
-    int ok = d1 < 128 && d2 < 128 && ch_ok &&
+    int rt_ok = (status == 0xF8 || status == 0xFA || status == 0xFB || status == 0xFC) && d1 == 0 && d2 == 0;
+    int ch_ok = (status & 15) < 8 || (ch && (status & 15) == ch - 1);
+    int ok = rt_ok || (d1 < 128 && d2 < 128 && ch_ok &&
              ((t == 0x90 && d2 >= 1) || (t == 0x80 && d2 == 0) ||
-              (t == 0xB0 && ((d1 >= 20 && d1 <= 23) || (d1 == 123 && d2 == 0))));
+              (t == 0xB0 && ((d1 >= 20 && d1 <= 23) || (d1 == 123 && d2 == 0)))));
     if (!ok)
         die("a MIDI message out that is not one", status, d1, d2, 0);
     midi_outs++;
@@ -368,23 +369,24 @@ static void part_bank(int rounds)
     part = "bank";
     for (n = 0; n < rounds; n++) {
         uint8_t head[16], *b = blob + 1;
-        uint32_t i, size, ts, nt;
+        uint32_t i, size, ts, ss, nt;
         fresh(0);
         (void)h1_bank_size();
         h1_bank_read(0, head, sizeof head);                  /* (the header this build writes) */
         ts = head[8] | (uint32_t)head[9] << 8;               /* a pattern's size */
+        ss = head[4] >= 5 ? (head[10] | (uint32_t)head[11] << 8) : 0u; /* song trailer size (H1SQ v5+) */
         head[7] = (uint8_t)(1 + below(15));                  /* which patterns follow */
         for (nt = 0, i = 0; i < 4; i++)
             nt += head[7] >> i & 1u;
-        size = 16u + nt * ts;
+        size = 16u + nt * ts + ss;
         if (size + 1 > sizeof blob)
             die("the bank outgrew this test", (int)size, 0, 0, 0);
         for (i = 0; i < size; i++)
             b[i] = (uint8_t)rnd();
-        memcpy(b, head, 10);
+        memcpy(b, head, 12);
         b[5] = (uint8_t)rnd(); b[6] = (uint8_t)rnd();
         if (below(10) == 0)
-            b[below(10)] ^= (uint8_t)(1u << below(8));
+            b[below(12)] ^= (uint8_t)(1u << below(8));
         if (h1_bank_load(b, below(8) ? size : size - (uint32_t)below(9)) == 0)
             banks_taken++;
         h1_button(H1_BTN_SEQ, 1);                            /* held: over to STEP */

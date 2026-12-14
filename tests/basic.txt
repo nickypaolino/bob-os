@@ -2,6 +2,11 @@
 #   ./build.sh --host, then app/build/host/h1_host tests/basic.txt app/build/host
 wait 600
 shot boot.png
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 # boots in PLAY mode (track 1 on the drums): keys sound right away, and let go
 key 7 down
 wait 50
@@ -51,6 +56,11 @@ tap SAVE
 wait 200
 reboot
 wait 600
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 turn ALGO 1
 wait 200
 said URCHIN. KICK FM
@@ -91,6 +101,11 @@ wait 100
 said h1. BONK. BOOM
 reboot
 wait 600
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 where
 wait 100
 said h1. URCHIN
@@ -112,6 +127,11 @@ tap PLAY
 wait 5000
 reboot
 wait 600
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 tap PLAY
 wait 200
 peakreset
