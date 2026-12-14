@@ -52,6 +52,14 @@ static SMALL int pat_grid_shown(void) { return pt_mode != PM_PLAY; }
 static SMALL int pat_edit_busy(void) { return pt_mode != PM_PLAY || mix_open || sqi.live || pt_held || pt_wipe; }
 static SMALL int pt_abs(int k) { return pt_page * 16 + k; }
 
+static SMALL void pat_exit_notes(void)
+{
+    if (pt_mode == PM_NOTES) {
+        pt_nmask = 0;
+        pt_mode = PM_GRID;
+    }
+}
+
 static SMALL void pt_drop_holds(void)
 {
     pt_held = pt_fresh = pt_edited = 0;
@@ -121,6 +129,9 @@ static SMALL void pt_set_mode(int m, int announce)
         pt_strip = 0;
     }
     if (m == PM_GRID) {
+        sq_info(&sqi);
+        if (sqi.live == 2)
+            sq_post(SQ_LIVE, 0, 0, 0);            /* disarm REC ARMED so grid keys toggle steps */
         pt_follow = 1;
         page = PG_HOME;
     } else if (m == PM_PLAY) {
@@ -176,7 +187,7 @@ static SMALL void pat_frame(void)
         else if (sqi.live == 2 && !prev)
             toast("REC ARMED", 0, 0, 0, -1);
         else if (!sqi.live)
-            toast("LIVE REC OFF", 0, 0, 0, -1);
+            toast(prev == 2 ? "REC OFF" : "LIVE REC OFF", 0, 0, 0, -1);
     }
     if (pt_mode == PM_NOTES) {
         /* hold page while entering notes */
@@ -626,7 +637,6 @@ static SMALL int pat_button(int btn, int down)
         seq_tap_ms = 0;
         if (sqi.live) {
             sq_post(SQ_LIVE, 0, 0, 0);
-            toast("REC OFF", 0, 0, 0, -1);
         } else {
             pt_set_mode(PM_PLAY, 0);
             sq_post(SQ_LIVE, 2, 0, 0);
@@ -880,14 +890,41 @@ static SMALL int pat_key(int key, int down)
 static SMALL void pt_entry(int key, int note)
 {
     int k, first = 1;
-    if (pt_mode != PM_NOTES || !pt_nmask)
+    if (pt_mode != PM_NOTES || !pt_nmask || page != PG_HOME)
         return;
-    for (k = 0; k < H1_NKEYS; k++)
-        if (k != key && key_down[k])
-            first = 0;
+    if (key >= 0) {
+        for (k = 0; k < H1_NKEYS; k++)
+            if (k != key && key_down[k])
+                first = 0;
+    }
     for (k = 0; k < 16; k++)
         if (pt_nmask >> k & 1u)
             sq_post(SQ_STEP_NOTE, pt_abs(k), note, first);
+}
+
+/* External MIDI CC 20-23: honors held trig P-locks, Live Erase, and Live Rec automation */
+static SMALL int pat_midi_cc(int i, int v)
+{
+    sq_info(&sqi);
+    if (pt_held && pt_mode == PM_GRID && page == PG_HOME && !pt_strip) {
+        int s = pt_first(), edit = (btn_held >> H1_BTN_EDIT) & 1u;
+        if (s >= 0) {
+            pt_edited = pt_held;
+            pt_lock(SQP_K1 + i, iclamp(v, 0, 100) - pt_value(s, SQP_K1 + i), edit || pt_clrlock);
+            return 1;
+        }
+    }
+    if (sqi.live == 1 && pt_erase) {
+        sq_post(SQ_ERASE, SQE_PARAM, SQP_K1 + i, 0);
+        knob_touch[i] = 0.0f;
+        return 1;
+    }
+    if (sqi.live == 1) {
+        sq_post(SQ_AUTO, SQP_K1 + i, iclamp(v, 0, 100), 0);
+        knob_touch[i] = 0.0f;
+        return 1;
+    }
+    return 0;
 }
 
 /* ---- key LEDs ------------------------------------------------------------------------------ */
@@ -1237,10 +1274,20 @@ static SMALL APART void draw_grid(void)
                         d = put_s(d, DRUM_SHORT[DRUM_OF[k]]);
                     }
             } else if ((q->flags & SQF_TRIG) && q->note[0]) {
-                for (k = 0; k < SQ_NOTES && q->note[k] && q->note[k] <= 128; k++) {
-                    if (k) d = put_s(d, " ");
-                    pt_note_name(q->note[k] - 1, d);
-                    d = pt_tail(d);
+                if (q->note[0] >= 0xC0u) {
+                    int bits = sq_drum_bits(q);
+                    for (k = 0; k < SQ_DRUMS; k++)
+                        if (bits >> k & 1) {
+                            pt_note_name(60 + k, d);
+                            d = pt_tail(d);
+                            break;
+                        }
+                } else {
+                    for (k = 0; k < SQ_NOTES && q->note[k] && q->note[k] <= 128; k++) {
+                        if (k) d = put_s(d, " ");
+                        pt_note_name(q->note[k] - 1, d);
+                        d = pt_tail(d);
+                    }
                 }
             } else if (q->flags & SQF_LOCK)
                 d = put_s(d, "LOCK TRIG");
@@ -1394,6 +1441,8 @@ static SMALL int mix_button(int btn, int down)
         if (btn == H1_BTN_EDIT) {
             const SqPattern *p = sq_pattern();
             int t, muted = 0;
+            if (now - btn_ms[H1_BTN_EDIT] >= 350u)
+                return 1;                         /* hold EDIT to inspect COMP ALT without wiping solos/mutes */
             if (sqi.solo) {
                 sq_post(SQ_SOLO, 255, 0, 0);
                 toast("SOLOS OFF", 0, 0, 0, -1);
@@ -1585,7 +1634,7 @@ static SMALL int pat_control(int enc, int *v, int *a, int *b, const char **nm, c
             if (i == 0) { *v = q->retrig; *a = 0; *b = SQ_NRETRIG - 1; *nm = "RETRIG"; *tx = sq_retrig_name(*v); }
             else if (i == 1) { *v = (q->flags & SQF_SLIDE) != 0; *a = 0; *b = 1; *nm = "SLIDE"; *tx = *v ? "ON" : "OFF"; }
             else if (i == 2) { *v = pt_value(s, SQP_LEVEL); *a = 0; *b = 100; *nm = "LEVEL"; put_i(d, *v); }
-            else { *v = pt_value(s, SQP_PAN); *a = 0; *b = 100; *nm = "PAN"; put_i(d, *v); }
+            else { *v = pt_value(s, SQP_PAN); *a = 0; *b = 100; *nm = "PAN"; mix_pan_text(*v, d); }
             return 1;
         }
         if (i >= 0 && pt_param(page, i) >= 0) {
@@ -1845,16 +1894,16 @@ static SMALL APART void draw_mixer(void)
             put_i(buf, db);
             pt_gauge_col(0, "THRESH", buf, (f32)cp[0] * 0.01f, 0);
         }
-        pt_gauge_col(1, "RATIO", COMP_RAT[cp[1] < 6 ? cp[1] : 0], (f32)cp[1] * 0.2f, cp[1] != 0);
+        pt_gauge_col(1, "RATIO", COMP_RAT[cp[1] < 6 ? cp[1] : 0], (f32)cp[1] * 0.2f, 0);
         if (cp[5] == 0)
             put_s(buf, "MAIN");
         else {
             buf[0] = 'T'; buf[1] = (char)('0' + cp[5]); buf[2] = 0;
         }
-        pt_gauge_col(2, "SC SRC", buf, (f32)cp[5] / (f32)SQ_TRACKS, cp[5] != 0);
+        pt_gauge_col(2, "SC SRC", buf, (f32)cp[5] / (f32)SQ_TRACKS, 0);
         if (edit) {
             put_i(buf, cp[3]);
-            pt_gauge_col(3, "MAKEUP", buf, (f32)cp[3] * 0.01f, cp[3] != 0);
+            pt_gauge_col(3, "MAKEUP", buf, (f32)cp[3] * 0.01f, 0);
         } else {
             put_i(buf, cp[4]);
             pt_gauge_col(3, "MIX", buf, (f32)cp[4] * 0.01f, 0);

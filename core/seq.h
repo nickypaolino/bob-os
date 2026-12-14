@@ -135,6 +135,10 @@ typedef struct SqInfo {
 } SqInfo;
 void sq_info(SqInfo *si);
 int sq_is_drum(int trk);                  /* the track plays BONK: its steps are lanes of drums */
+int sq_part_is_drum(int part);            /* the resolved part (incl. sound locks) is a drum kit */
+int sq_sel(void);                         /* active track index 0..SQ_TRACKS-1 */
+f32 sq_mpos(void);                        /* master tick position while playing */
+void sq_fx_hold_mask(uint8_t mask);       /* bits 0..3: momentary FX knobs held by hand override locks */
 int sq_drum_bits(const SqStep *s);        /* the drums on a step, bit d */
 int sq_drum_mutes(int trk);
 const SqPattern *sq_pattern(void);        /* the one playing */

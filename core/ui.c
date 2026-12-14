@@ -251,6 +251,8 @@ static int pat_control(int enc, int *v, int *a, int *b, const char **nm, char *d
 static int pat_control_set(int enc, int v);
 static void pt_do_undo(int redo);
 static void fx_let_go(void);
+static int pat_midi_cc(int i, int v);
+static void pat_exit_notes(void);
 static uint32_t btn_held;
 
 /* ---- input ------------------------------------------------------------------------------ */
@@ -288,6 +290,8 @@ static APART void open_page(int pg)
     seq_tap_ms = 0;
     if (page == pg)
         pg = PG_HOME;
+    if (pg != PG_HOME)
+        pat_exit_notes();
     page = pg;
     page_t = 0.0f;
     if (pg != PG_HOME)
@@ -353,15 +357,20 @@ static SMALL void ui_midi(uint8_t status, uint8_t d1, uint8_t d2)
             eng_post(EV_SUSTAIN, d2 >= 64u);
         return;
     }
-    if (type == 0x90u && d2)
+    if (type == 0x90u && d2) {
         eng_post_note(1, d1 & 127, d2 & 127, 1);             /* with its velocity */
-    else if (type == 0x80u || type == 0x90u)
+        pt_entry(-1, d1 & 127);
+    } else if (type == 0x80u || type == 0x90u)
         eng_post_note(0, d1 & 127, 0, 1);
     else if (type == 0xB0u && d1 == 123)
         eng_post(EV_PANIC, 1);                               /* (1: it came in over MIDI, and is not sent back) */
-    else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {      /* CC 20-23: the four knobs */
-        KNOBS_NOW(st.inst)[d1 - 20] = (uint8_t)(((d2 & 127) * 100 + 63) / 127);
-        knob_touch[d1 - 20] = 0.0f;
+    else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {      /* CC 20-23: the four knobs (P-locks / Live Rec / Live Erase) */
+        int ki = d1 - 20, kv = ((d2 & 127) * 100 + 63) / 127;
+        if (!pat_midi_cc(ki, kv)) {
+            KNOBS_NOW(st.inst)[ki] = (uint8_t)kv;
+            knob_touch[ki] = 0.0f;
+            mark_dirty();
+        }
     }
 }
 SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
@@ -472,24 +481,31 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a);
 #include "ui_pattern.inc"
 
 /* ---- FX held and a knob turned: the FX moved for as long as FX is held ------------------------ */
-static struct { uint8_t *at, was; } fx_held[4];
+static struct { uint8_t on, was; } fx_held[4];
+static int fx_pat = -1;
 
 static SMALL int fx_turn(int enc, int d)
 {
     int i = enc - H1_ENC_K1, v;
     const ParamDef *p;
-    uint8_t *q;
+    uint8_t *q, mask = 0;
     char t[24], val[12];
     if (i < 0 || !(btn_held >> H1_BTN_FX & 1u) || pt_held || mix_open)
         return 0;
+    sq_info(&sqi);
     p = page_param(PG_FX, i);
     q = page_value(PG_FX, i);
-    if (!fx_held[i].at) {
-        fx_held[i].at = q;
+    if (!fx_held[i].on || fx_pat != sqi.pat) {
+        fx_pat = sqi.pat;
+        fx_held[i].on = 1;
         fx_held[i].was = *q;
     }
-    v = iclamp(*fx_held[i].at + (p->kind == PK_ENUM ? d : accel(enc, d)), p->min, p->max);
-    *fx_held[i].at = (uint8_t)v;
+    v = iclamp((int)*q + (p->kind == PK_ENUM ? d : accel(enc, d)), p->min, p->max);
+    *q = (uint8_t)v;
+    for (int j = 0; j < 4; j++)
+        if (fx_held[j].on)
+            mask |= (uint8_t)(1u << j);
+    sq_fx_hold_mask(mask);
     btn_fired[H1_BTN_FX] = 1;                    /* (it was held for this: letting go opens no page) */
     value_text_of(PG_FX, i, v, val);
     put_s(put_s(put_s(t, p->name), " "), val);
@@ -497,14 +513,18 @@ static SMALL int fx_turn(int enc, int d)
     return 1;
 }
 
-static SMALL void fx_let_go(void)                      /* back as it was (the same place: whatever is in hand now) */
+static SMALL void fx_let_go(void)                      /* back as it was, if still on the same pattern */
 {
     int i;
+    sq_info(&sqi);
     for (i = 0; i < 4; i++)
-        if (fx_held[i].at) {
-            *fx_held[i].at = fx_held[i].was;
-            fx_held[i].at = 0;
+        if (fx_held[i].on) {
+            if (fx_pat == sqi.pat)
+                *page_value(PG_FX, i) = fx_held[i].was;
+            fx_held[i].on = 0;
         }
+    fx_pat = -1;
+    sq_fx_hold_mask(0);
 }
 
 static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes down */
@@ -1308,7 +1328,7 @@ static SMALL void draw_page(void)
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 26.0f;
         f32 a = (i == active_col ? 1.0f : 0.62f) * intro;
-        f32 top = 62.0f + lift, bot = 150.0f + lift, h = bot - top;
+        f32 top = 60.0f + lift, bot = 142.0f + lift, h = bot - top;
         int locked = 0, v = pat_shown(page, i, *page_value(page, i), &locked);
         f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
@@ -1335,10 +1355,10 @@ static SMALL void draw_page(void)
         }
         value_text_of(page, i, v, buf);
         if (locked)                              /* a trig is held and this is its own value */
-            g_disc(cx, 213.0f + lift, 2.5f, 1.0f);
-        fit_text(cx, 166.0f + lift, buf, 17.0f, 50.0f, 1.0f);
-        fit_text(cx, 196.0f + lift, p->name, 10.0f, 48.0f, 0.75f);
-        g_line(cx - 3.0f, 222.0f, cx + 3.0f, 222.0f, 2.0f, i == active_col ? 1.0f : 0.35f);
+            g_disc(cx, 54.0f + lift, 2.5f, 1.0f);
+        fit_text(cx, 152.0f + lift, buf, 16.0f, 50.0f, 1.0f);
+        fit_text(cx, 177.0f + lift, p->name, 10.0f, 48.0f, 0.75f);
+        g_line(cx - 5.0f, 192.0f, cx + 5.0f, 192.0f, 2.0f, i == active_col ? 1.0f : 0.35f);
         g_dim(1.0f);
     }
 }
@@ -1436,6 +1456,7 @@ SMALL void ui_init(void)
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
     seq_tap_ms = 0;
+    fx_let_go();
     pat_init();
     glob_held = -1;
     master_raw = -1;
@@ -1630,17 +1651,17 @@ SMALL uint32_t h1_button_leds(void)
         if (mix_tab < 4) m |= 1u << H1_BTN_OCTUP;
         if (st.keys[3]) m |= 1u << H1_BTN_SEL;
         if (seq.playing) m |= 1u << H1_BTN_PLAY;
-        if (sq_recording()) m |= blink ? (1u << H1_BTN_REC) : 0u;
-        else if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
+        if (sqi.live == 1) m |= 1u << H1_BTN_REC;
+        else if (sqi.live == 2 && blink) m |= 1u << H1_BTN_REC;
         return m;
     }
     if (st.hud || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
-    if (pt_erase && blink) m |= 1u << H1_BTN_EDIT;
+    if (pt_erase) m = (m & ~(1u << H1_BTN_EDIT)) | (blink ? (1u << H1_BTN_EDIT) : 0u);
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
     if (seq.playing) m |= 1u << H1_BTN_PLAY;
     if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_SEQ;
-    if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
-    if (sq_recording()) m = (m & ~(1u << H1_BTN_REC)) | (blink ? (1u << H1_BTN_REC) : 0u);
+    if (sqi.live == 1) m |= 1u << H1_BTN_REC;
+    else if (sqi.live == 2 && blink) m |= 1u << H1_BTN_REC;
     if (pt_mode == PM_GRID) {
         if (pt_page > 0) m |= 1u << H1_BTN_OCTDN;
         if ((pt_page + 1) * 16 < sqi.len) m |= 1u << H1_BTN_OCTUP;

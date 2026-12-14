@@ -117,11 +117,16 @@ void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2)
     if (fn)
         fn((uint8_t)(status | (opt[OPT_CHAN] ? (opt[OPT_CHAN] - 1u) & 15u : 0u)), d1, d2);
 }
-static void mout(int on, int note, int vel)
+static void mout_ch(int on, int note, int vel, int trk)
 {
-    if (note >= 0 && note < 128)
-        eng_mout3(on ? 0x90u : 0x80u, (uint8_t)note, (uint8_t)(on ? iclamp(vel, 1, 127) : 0));
+    void (*fn)(uint8_t, uint8_t, uint8_t) = eng_midi_fn;
+    if (fn && note >= 0 && note < 128) {
+        uint8_t ch = opt[OPT_CHAN] ? (uint8_t)((opt[OPT_CHAN] - 1u) & 15u)
+                                   : (uint8_t)((trk >= 0 && trk < SQ_TRACKS ? trk : 0) & 15u);
+        fn((uint8_t)((on ? 0x90u : 0x80u) | ch), (uint8_t)note, (uint8_t)(on ? iclamp(vel, 1, 127) : 0));
+    }
 }
+static void mout(int on, int note, int vel) { mout_ch(on, note, vel, sq_sel()); }
 
 void dsp_init(void)
 {
@@ -238,12 +243,38 @@ static void voice_on_part(int note, int part, int seq, int vel)
     /* One voice per track (a melodic sequencer track, as on the Digitakt): a new trig takes over the track's
      * own let-go voice before a free one, so its tail is choked (declicked, below) and the track never
      * spreads over the other tracks' voices. A chord's notes are all held, so they still take free ones.
-     * The drums are left polyphonic: a kick under a hat. */
-    if (!v && seq && sq_next.trk && insts[inst] != &inst_bonk && insts[inst] != &inst_tilt && insts[inst] != &inst_plunk)
-        v = voice_oldest(0, 1);
+     * On drum tracks: closed hat (6) chokes open hat (10), and a repeated drum reuses its own let-go voice. */
+    if (!v && seq && sq_next.trk) {
+        if (!sq_part_is_drum(part))
+            v = voice_oldest(0, 1);
+        else {
+            int dr = note % 12;
+            for (i = 0; i < NVOICE; i++) {
+                if (!voices[i].stage || sq_voice[i].trk != sq_next.trk || !voices[i].seq)
+                    continue;
+                if (dr == 6 && (voices[i].note % 12) == 10) {
+                    voices[i].gate = 0;
+                    voices[i].stage = 4;
+                    if (!v)
+                        v = &voices[i];
+                } else if (!voices[i].gate && (voices[i].note % 12) == dr && !v)
+                    v = &voices[i];
+            }
+        }
+    }
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
+    /* Soft drum voice-steal guard: when a melodic track needs a voice and all vcap slots are full,
+     * prefer reclaiming an oldest let-go drum voice before cutting into held melodic chords. */
+    if (!v && !sq_part_is_drum(part)) {
+        uint32_t old = ~0u;
+        for (i = 0; i < NVOICE; i++)
+            if (voices[i].stage && !voices[i].gate && sq_part_is_drum(voices[i].part) && voices[i].stamp < old) {
+                old = voices[i].stamp;
+                v = &voices[i];
+            }
+    }
     /* Taken over when none is free: the oldest let-go voice of the same track, then the oldest
      * let-go voice anywhere, then the oldest held one of the same track, then the oldest held one overall.
      * A busy track eats its own tails before it cuts into another track's (with as many held as the cap,
@@ -293,7 +324,7 @@ static void voice_on_part(int note, int part, int seq, int vel)
     v->r2 = rng_f(&eng_rng);
     /* (a trig's note starts on its track's settings, as it then sounds: an instrument that reads its knobs
      * at the note, as TILT's BOUNCE does, would take the hand's otherwise, #52) */
-    b = sq_next.trk ? sq_set(part, (int)(v - voices)) : part_set(part);
+    b = (seq && sq_next.trk) ? sq_set(part, (int)(v - voices)) : part_set(part);
     insts[inst]->note(v, b);
     v->serial++;
     if (inst == cur_i) {
@@ -305,7 +336,15 @@ static void voice_on_part(int note, int part, int seq, int vel)
     }
 }
 
-static void voice_on(int note, int vel) { voice_on_part(note, live_part(), 0, vel); }
+static void voice_on(int note, int vel)
+{
+    sq_next.trk = (uint8_t)(sq_sel() + 1);
+    sq_next.grp = 0;
+    sq_next.mask = 0;
+    sq_next.slide = 0;
+    voice_on_part(note, live_part(), 0, vel);
+    sq_next.trk = 0;
+}
 
 /* a note played by hand, or by the arpeggiator, ends: whatever algorithm it began on */
 static void voice_off(int note)
@@ -326,7 +365,7 @@ static int arp_i, arp_stepn;
 static f32 arp_acc = 1e9f, arp_off;
 static uint8_t arp_cur[16];
 static int arp_ncur;
-static int arp_was;
+static int arp_was, arp_firing;
 static const f32 RATE_TICKS[6] = {96.0f, 48.0f, 32.0f, 24.0f, 16.0f, 12.0f};
 
 static void arp_take(int note, int on, int vel);  /* (the sequencer's live recording, below) */
@@ -432,11 +471,20 @@ static void arp_tick(const InstParams *ip, f32 dticks)
     arp_acc += dticks;
     if (arp_acc >= len) {
         if (arp_acc > 1e8f) {
-            arp_acc = 0.0f;
+            f32 phase = 0.0f;
+            if (sq_playing() && step > 0.0f) {
+                f32 mp = sq_mpos();
+                phase = mp - step * (f32)ifloor(mp / step);
+                if (phase > step * 0.5f)
+                    phase = step * 0.5f;
+            }
+            arp_acc = phase;
             arp_stepn = 0;
         } else
             arp_acc -= len;
+        arp_firing = 1;
         arp_fire(ip, (arp_stepn & 1) ? step * (1.0f - sw) : step * (1.0f + sw));
+        arp_firing = 0;
         arp_stepn++;
     }
 }
@@ -616,7 +664,12 @@ static void arp_take(int note, int on, int vel)
 
 /* ---- the pattern sequencer (seq.c): what it asks of the engine ---------------------------- */
 int eng_live_part(void) { return live_part(); }
-void eng_click_restart(void) { click_at = -1; arp_acc = 1e9f; }
+void eng_click_restart(void)
+{
+    click_at = -1;
+    if (!arp_firing && !nheld)
+        arp_acc = 1e9f;
+}
 
 /* the notes each track has sent out over MIDI and not yet let go of: kept apart from the voices, since a voice
  * taken over by another note (eight voices, eight tracks) would otherwise never send its note-off */
@@ -630,7 +683,7 @@ void eng_sq_on(int note, int part, int vel, const SqVoice *sv)
     if (t >= 0 && t < SQ_TRACKS) {
         uint32_t bit = 1u << (note & 31);
         if (sq_mout[t][note >> 5] & bit)
-            mout(0, note, 0);                    /* (sounded again: the last one let go first) */
+            mout_ch(0, note, 0, t);              /* (sounded again: the last one let go first) */
         sq_mout[t][note >> 5] |= bit;
     }
     sq_next = *sv;
@@ -639,14 +692,14 @@ void eng_sq_on(int note, int part, int vel, const SqVoice *sv)
     sq_next.grp = 0;
     sq_next.mask = 0;
     sq_next.slide = 0;
-    mout(1, note, vel);
+    mout_ch(1, note, vel, t);
 }
 
 void eng_sq_off(int trk, int note)
 {
     int i, t, n;
     for (i = 0; i < NVOICE; i++)
-        if (voices[i].stage && voices[i].gate && sq_voice[i].trk && (trk < 0 || sq_voice[i].trk == trk + 1) &&
+        if (voices[i].stage && voices[i].gate && voices[i].seq && sq_voice[i].trk && (trk < 0 || sq_voice[i].trk == trk + 1) &&
             (note < 0 || voices[i].note == note)) {
             voices[i].gate = 0;
             voices[i].stage = 4;
@@ -657,7 +710,7 @@ void eng_sq_off(int trk, int note)
         for (n = note < 0 ? 0 : note & 127; n < (note < 0 ? 128 : (note & 127) + 1); n++)
             if (sq_mout[t][n >> 5] >> (n & 31) & 1u) {
                 sq_mout[t][n >> 5] &= ~(1u << (n & 31));
-                mout(0, n, 0);
+                mout_ch(0, n, 0, t);
             }
     }
 }
@@ -974,7 +1027,7 @@ static void mod_run(Mod *m, const uint8_t *lfo_p, const uint8_t *env_p, Lfo *lf,
     if (live)                                    /* MIDI's mod wheel: more of the LFO (on PITCH, a vibrato) */
         depth = minf(1.0f, depth + eng_wheel * 0.35f);
     target = lfo_p[3];
-    if (live)
+    if (live == 1)
         lfo_out = lfo * depth;
     m->vol = 1.0f;
     m->panmod = 0.0f;
@@ -1066,7 +1119,7 @@ static const Blk *sq_set(int part, int vi)
         sql[t].at = blkno;
     }
     lf = sql[t].was;
-    mod_run(&sqg.m, lfo, env, &lf, &lfo_rng, 0);
+    mod_run(&sqg.m, lfo, env, &lf, &lfo_rng, t == sq_sel() ? 2 : 0);
     sql[t].now = lf;
     sqg.b.algo = PART_ALGO(part);
     for (k = 0; k < 4; k++)
@@ -1155,7 +1208,7 @@ static void voices_job(uint32_t mask)            /* (this is what the second cor
 /* the group a voice sounds in: its part, and above it the sequencer's group (a trig's locks, or its track) */
 static int voice_key(const Voice *v)
 {
-    if (sq_voice[v - voices].trk)
+    if (v->seq && sq_voice[v - voices].trk)
         return v->part | (int)sq_voice[v - voices].grp << 8;
     return v->part;
 }
@@ -1216,7 +1269,7 @@ static void block(f32 *L, f32 *R)
     ip = &st.ip[cur_i];
     live = live_part();
     for (i = 0; i < NVOICE; i++)                 /* a note played by hand follows the algorithm in hand */
-        if (voices[i].stage && PART_INST(voices[i].part) == cur_i && !sq_voice[i].trk)
+        if (voices[i].stage && PART_INST(voices[i].part) == cur_i && !voices[i].seq)
             voices[i].part = (uint8_t)live;
     bpm = (f32)iclamp(st.glo[0], 40, 240);
     dticks = bpm * (96.0f / 60.0f) * dt;
@@ -1366,8 +1419,17 @@ static void block(f32 *L, f32 *R)
                     continue;
                 e0 = v->env_prev;
                 e1 = v->env;
-                g = def->gain * m->vol * algo_gain[inst][PART_ALGO(parts[p])] * v->vamp * lg;
-                pan = clampf((grp && sqg.pan != 0.0f ? sqg.pan : v->pan) + m->panmod, -1.0f, 1.0f);
+                {
+                    f32 vlg = lg, vpan = grp && sqg.pan != 0.0f ? sqg.pan : v->pan;
+                    if (!grp && sq_voice[i].trk) {
+                        const SqTrack *tk = &sq_pattern()->trk[(sq_voice[i].trk - 1) & (SQ_TRACKS - 1)];
+                        vlg = (f32)tk->level * 0.01f;
+                        if (tk->pan != 50)
+                            vpan = ((f32)tk->pan - 50.0f) * 0.02f;
+                    }
+                    g = def->gain * m->vol * algo_gain[inst][PART_ALGO(parts[p])] * v->vamp * vlg;
+                    pan = clampf(vpan + m->panmod, -1.0f, 1.0f);
+                }
                 pl = 1.0f - maxf(0.0f, pan) * 0.8f;
                 pr = 1.0f + minf(0.0f, pan) * 0.8f;
                 gl = g * pl;

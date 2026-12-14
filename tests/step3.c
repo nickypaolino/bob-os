@@ -583,6 +583,84 @@ int main(void)
             CHECK(sq_comp()[1] == 0 && sq_comp()[4] == 100, "v3 migration defaults comp cleanly");
             free(v3);
         }
+
+        /* ---- Phase 1 integration checks: live->mixer, REC LED, disarm 2x SEQ, COMP EDIT hold, QUANT 1/8, FX lock release ---- */
+        {
+            f32 tm[SQ_TRACKS], cgr = 0.0f;
+            int32_t out_hi[64], out_lo[64];
+            double e_hi = 0.0, e_lo = 0.0;
+            int j;
+
+            /* 1. Live keyboard obeys active track Mixer LEVEL, drives VU meter, and survives sq_stop() */
+            fresh();
+            sq_post(SQ_TRACK_SET, 0, SQT_LEVEL, 100); go(30);
+            h1_key(W[0], 1);
+            for (j = 0; j < 20; j++) {
+                int k;
+                h1_render(out_hi, 32);
+                for (k = 0; k < 64; k++) e_hi += (double)out_hi[k] * out_hi[k];
+            }
+            eng_mix_meters(tm, &cgr);
+            CHECK(tm[0] > 0.01f, "live keyboard playing drives Track 1 Mixer VU meter");
+            sq_stop();
+            CHECK(h1_voices_active() > 0, "sq_stop() does not cut held live keyboard voice");
+            h1_key(W[0], 0); go(120);
+
+            sq_post(SQ_TRACK_SET, 0, SQT_LEVEL, 20); go(30);
+            h1_key(W[0], 1);
+            for (j = 0; j < 20; j++) {
+                int k;
+                h1_render(out_lo, 32);
+                for (k = 0; k < 64; k++) e_lo += (double)out_lo[k] * out_lo[k];
+            }
+            h1_key(W[0], 0); go(60);
+            CHECK(e_lo < e_hi * 0.25, "live keyboard playing obeys Track 1 Mixer LEVEL");
+
+            /* 2. REC LED off in idle PM_GRID; 2x SEQ while REC ARMED disarms so keys toggle steps */
+            fresh();
+            tap(H1_BTN_REC);
+            CHECK(info().live == 2, "REC ARMED before 2x SEQ");
+            grid();
+            CHECK(info().live == 0 && !(h1_button_leds() >> H1_BTN_REC & 1u), "2x SEQ disarms REC ARMED and REC LED is off in idle Grid");
+            press(W[2]);
+            CHECK(sq_step_used(0, 2) && !info().playing, "white key toggles step in Grid after disarm");
+
+            /* 3. Holding EDIT > 350ms on Mixer COMP does NOT wipe solos/mutes on release */
+            h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+            press(W[0]); go(30);
+            CHECK((sq_pattern()->trk[0].mute & 1) != 0, "T1 muted in Mixer");
+            press(BK[3]); go(30);
+            h1_button(H1_BTN_EDIT, 1); go(420); h1_button(H1_BTN_EDIT, 0); go(30);
+            CHECK((sq_pattern()->trk[0].mute & 1) != 0, "holding EDIT > 350ms on COMP preserves mutes");
+            tap(H1_BTN_GLO); go(30);
+
+            /* 4. QUANT = 1/8 snaps live-recorded hit to even step */
+            fresh();
+            st.seq[3] = 2; /* QUANT 1/8 */
+            h1_button(H1_BTN_REC, 1); go(20); h1_button(H1_BTN_PLAY, 1); go(20);
+            h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0);
+            go(140); /* ~step 1.05 at 112 BPM -> should quantize to step 2 (even), not step 1 */
+            key(W[0], 1); go(40); key(W[0], 0); go(40);
+            tap(H1_BTN_REC); stop();
+            CHECK(!sq_step_used(0, 1) && (sq_step_used(0, 0) || sq_step_used(0, 2)), "QUANT 1/8 snaps to even steps");
+
+            /* 5. FX P-lock releases after step gate ends */
+            fresh();
+            grid();
+            press(W[0]);
+            sq_post(SQ_SET_LOCK, 0, SQP_ECHO, 88); go(30);
+            tap(H1_BTN_PLAY);
+            go(40);
+            {
+                uint8_t fx_now[4];
+                sq_fx(fx_now);
+                CHECK(fx_now[0] == 88, "FX P-lock applies during step 1");
+                go(300); /* past step 1 gate */
+                sq_fx(fx_now);
+                CHECK(fx_now[0] == sq_pattern()->fx[0], "FX P-lock releases after step gate ends");
+            }
+            stop();
+        }
     }
 
     printf("step3: %d checks, %d failed\n", checks, fails);

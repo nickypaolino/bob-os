@@ -35,8 +35,10 @@ typedef struct Run {
     Held held[SQ_HELD];
     SqVoice sv;                  /* the sound of the trig that is sounding (its retrigs too) */
     uint8_t fx_mask, fx[4];      /* FX this track's trig has locked */
+    f32 fx_left;                 /* ticks remaining before FX lock releases */
 } Run;
 static Run run[SQ_TRACKS];
+static uint8_t fx_hold;          /* bits 0..3: momentary FX knobs held by hand override locks */
 static int playing, live, steprec, fill;
 static int queued = -1;
 static uint8_t chain[16];
@@ -54,7 +56,7 @@ static int nhands;
 static int cursor, gesture;      /* step record */
 
 /* live recording: where each held note went, and since when */
-static struct { uint8_t on, trk, step; f32 t; } rec_at[128];
+static struct { uint8_t on, pat, trk, step; f32 t; } rec_at[128];
 static f32 rec_clock;            /* ticks since the recording began */
 /* knobs turned while recording: written as locks while they move */
 static struct { uint8_t val, have; f32 left; } autom[SQP_N];
@@ -162,28 +164,32 @@ static SMALL int panel_waits(void) { return panel_asked != panel_loaded; }
 SMALL void sq_capture(void)
 {
     SqTrack *tk;
-    uint8_t now[14];
-    const uint8_t *was;
-    int part = eng_live_part(), inst = PART_INST(part), k, diff;
+    uint8_t bk[4], be[4], bl[4];
+    int part = eng_live_part(), inst = PART_INST(part), algo = PART_ALGO(part), k, pchg, schg = 0;
     if (st.seq[0] != SEQ_STEP || panel_waits() || inst != (int)st.inst || inst >= NINST)
         return;
     tk = &PAT->trk[bank.sel];
-    now[0] = (uint8_t)part;
-    now[1] = 1;
+    pchg = tk->part != (uint8_t)part;
+    if (pchg) {
+        if (PART_INST(tk->part) != inst)
+            tk->own = 0;
+        tk->part = (uint8_t)part;
+    }
+    track_sound(tk, inst, algo, bk, be, bl);
     for (k = 0; k < 4; k++) {
-        now[2 + k] = KNOBS_NOW(inst)[k];
-        now[6 + k] = st.ip[inst].env[k];
-        now[10 + k] = st.ip[inst].lfo[k];
+        if (KNOBS_NOW(inst)[k] != bk[k] || st.ip[inst].env[k] != be[k] || st.ip[inst].lfo[k] != bl[k])
+            schg = 1;
     }
-    was = (const uint8_t *)tk;
-    for (k = diff = 0; k < 14; k++)
-        diff |= was[k] != now[k];
-    if (diff) {
-        uint8_t *d = (uint8_t *)tk;
-        for (k = 0; k < 14; k++)
-            d[k] = now[k];
+    if (schg) {
+        tk->own = 1;
+        for (k = 0; k < 4; k++) {
+            tk->knob[k] = KNOBS_NOW(inst)[k];
+            tk->env[k] = st.ip[inst].env[k];
+            tk->lfo[k] = st.ip[inst].lfo[k];
+        }
+    }
+    if (pchg || schg)
         changed();
-    }
 }
 
 /* a track's sound onto the panel: the engine takes the instrument at once, the panel follows */
@@ -246,11 +252,20 @@ static SMALL void drum_write(SqStep *s, int m)
     s->note[2] = s->note[3] = 0;
 }
 
-SMALL int sq_is_drum(int trk)
+SMALL int sq_part_is_drum(int part)
 {
-    const InstDef *d = insts[PART_INST(PAT->trk[trk & (SQ_TRACKS - 1)].part)];
+    const InstDef *d = insts[PART_INST(part)];
     return d == &inst_bonk || d == &inst_tilt || d == &inst_plunk;
 }
+
+SMALL int sq_is_drum(int trk)
+{
+    return sq_part_is_drum(PAT->trk[trk & (SQ_TRACKS - 1)].part);
+}
+
+SMALL int sq_sel(void) { return bank.sel & (SQ_TRACKS - 1); }
+SMALL f32 sq_mpos(void) { return mpos; }
+SMALL void sq_fx_hold_mask(uint8_t mask) { fx_hold = mask & 15u; }
 
 SMALL int sq_drum_mutes(int trk)
 {
@@ -260,14 +275,21 @@ SMALL int sq_drum_mutes(int trk)
 
 /* What a step plays, as note + 1. Drums come the last first, so that the kick is struck last and is the
  * last whose voice is taken. */
-static SMALL int step_notes(int t, const SqStep *s, uint8_t out[SQ_HELD])
+static SMALL int step_notes(int t, int part, const SqStep *s, uint8_t out[SQ_HELD])
 {
     int j, n = 0, m;
-    if (sq_is_drum(t) || s->note[0] >= DRUM_MARK) {
-        m = sq_drum_bits(s) & ~(sq_is_drum(t) ? sq_drum_mutes(t) : 0);
+    if (sq_part_is_drum(part)) {
+        m = sq_drum_bits(s) & ~sq_drum_mutes(t);
         for (j = SQ_DRUMS - 1; j >= 0; j--)
             if (m >> j & 1 && n < SQ_HELD)
                 out[n++] = (uint8_t)(61 + j);
+    } else if (s->note[0] >= DRUM_MARK) {
+        m = sq_drum_bits(s);
+        for (j = 0; j < SQ_DRUMS; j++)
+            if (m >> j & 1) {
+                out[n++] = (uint8_t)(61 + j);
+                break;
+            }
     } else
         for (j = 0; j < SQ_NOTES; j++)
             if (s->note[j])
@@ -519,7 +541,7 @@ static SMALL void sound(int t, const SqStep *s, int vel)         /* a trig's not
     uint8_t note[SQ_HELD];
     if (r->sv.mask >> SQP_SOUND & 1u && part_ok(r->sv.val[SQP_SOUND]))
         part = r->sv.val[SQP_SOUND];
-    n = step_notes(t, s, note);
+    n = step_notes(t, part, s, note);
     for (j = 0; j < n; j++)
         eng_sq_on(note[j] - 1, part, vel, &r->sv);
 }
@@ -605,7 +627,7 @@ static APART void fire_ex(int t, int k, int aud)
             ;
         nm = locks_of(p, t, (k + gap) % len, nv);
         {
-            int part = track_part(t);
+            int part = (sv.mask >> SQP_SOUND & 1u && part_ok(sv.val[SQP_SOUND])) ? sv.val[SQP_SOUND] : track_part(t);
             track_sound(&p->trk[t], PART_INST(part), PART_ALGO(part), knob, env, lfo);
         }
         for (i = 0; i <= SQP_PAN; i++) {
@@ -630,17 +652,36 @@ static APART void fire_ex(int t, int k, int aud)
     r->fx_mask = (uint8_t)(mask >> SQP_ECHO & 15u);
     for (i = 0; i < 4; i++)
         r->fx[i] = r->fx_mask >> i & 1u ? val[SQP_ECHO + i] : 0;
+    r->fx_left = r->fx_mask ? (f32)((s->flags & SQF_TRIG) ? (s->len ? s->len : 4) * (SQ_STEP_TICKS / 4) : SQ_STEP_TICKS) : 0.0f;
 
     if (!(s->flags & SQF_TRIG)) {                           /* a lock trig: onto what the track is sounding */
         for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage && sq_voice[i].trk == t + 1)
-                sq_voice[i] = sv;
+            if (voices[i].stage && voices[i].seq && sq_voice[i].trk == t + 1) {
+                uint32_t keep = sq_voice[i].mask & ~sv.mask;
+                int p2;
+                for (p2 = 0; p2 < SQP_VOICE; p2++)
+                    if (sv.mask >> p2 & 1u) {
+                        sq_voice[i].val[p2] = sv.val[p2];
+                        sq_voice[i].to[p2] = sv.to[p2];
+                    }
+                sq_voice[i].mask = keep | sv.mask;
+                if (sv.slide) {
+                    sq_voice[i].slide = 1;
+                    sq_voice[i].t = 0.0f;
+                    sq_voice[i].dur = sv.dur;
+                }
+                if (sv.grp)
+                    sq_voice[i].grp = sv.grp;
+            }
         return;
     }
     for (j = 0; j < SQ_HELD; j++)
         if (r->held[j].note)
             eng_sq_off(t, r->held[j].note - 1);
-    step_notes(t, s, note);
+    {
+        int rpart = (r->sv.mask >> SQP_SOUND & 1u && part_ok(r->sv.val[SQP_SOUND])) ? r->sv.val[SQP_SOUND] : track_part(t);
+        step_notes(t, rpart, s, note);
+    }
     for (j = 0; j < SQ_HELD; j++) {
         Held *h = &r->held[j];
         h->note = note[j];
@@ -742,6 +783,13 @@ SMALL void sq_tick(f32 dticks)
         f32 dt = dticks * SPEED[PAT->trk[t].speed < SQ_NSPEED ? PAT->trk[t].speed : SQ_SPEED_1X];
         r->pos += dt;
         r->sv.t += dt;
+        if (r->fx_mask) {
+            r->fx_left -= dt;
+            if (r->fx_left <= 0.0f) {
+                r->fx_mask = 0;
+                r->fx_left = 0.0f;
+            }
+        }
         held_tick(t, dt);
         for (i = 0; i < NVOICE; i++)
             if (sq_voice[i].trk == t + 1 && sq_voice[i].slide)
@@ -816,10 +864,13 @@ static SMALL void record_on(int note, int vel)
     Run *r = &run[t];
     SqStep *s;
     f32 where = r->pos;
-    k = (int)((where + (f32)(SQ_STEP_TICKS / 2)) / (f32)SQ_STEP_TICKS);
+    if (st.seq[3] == 2)                                   /* QUANT 1/8: snap to nearest even step */
+        k = ((int)((where + (f32)SQ_STEP_TICKS) / (f32)(2 * SQ_STEP_TICKS))) * 2;
+    else
+        k = (int)((where + (f32)(SQ_STEP_TICKS / 2)) / (f32)SQ_STEP_TICKS);
     if (k < 0)
         k = 0;
-    if (k % len >= r->next % len && k >= r->next)        /* ahead of the playhead: not to sound a second time */
+    if (k >= r->next && k < r->next + len)                /* ahead of the playhead (incl. wraparound): don't double-trigger */
         r->skip[(k % len) >> 5] |= 1u << ((k % len) & 31);
     {
         int raw = (int)(where - (f32)(k * SQ_STEP_TICKS));
@@ -831,6 +882,7 @@ static SMALL void record_on(int note, int vel)
         s->micro = (int8_t)(st.seq[3] ? 0 : iclamp(raw, -23, 23));
     }
     rec_at[note].on = 1;
+    rec_at[note].pat = (uint8_t)(bank.cur & (SQ_PATTERNS - 1));
     rec_at[note].trk = (uint8_t)t;
     rec_at[note].step = (uint8_t)k;
     rec_at[note].t = rec_clock;
@@ -839,12 +891,16 @@ static SMALL void record_on(int note, int vel)
 static SMALL void record_off(int note)
 {
     int t = rec_at[note].trk, len;
+    SqPattern *p;
     if (!rec_at[note].on)
         return;
     rec_at[note].on = 0;
-    len = (int)((rec_clock - rec_at[note].t) * SPEED[PAT->trk[t].speed < SQ_NSPEED ? PAT->trk[t].speed : SQ_SPEED_1X]
+    p = &bank.pat[rec_at[note].pat & (SQ_PATTERNS - 1)];
+    len = (int)((rec_clock - rec_at[note].t) * SPEED[p->trk[t].speed < SQ_NSPEED ? p->trk[t].speed : SQ_SPEED_1X]
                 / (f32)(SQ_STEP_TICKS / 4) + 0.5f);
-    PAT->step[t][rec_at[note].step].len = (uint8_t)iclamp(len, 1, 255);
+    if (sq_part_is_drum(p->trk[t].part) && len > 4)
+        len = 4;                                          /* keep live drum gates short so voices stay reclaimable */
+    p->step[t][rec_at[note].step].len = (uint8_t)iclamp(len, 1, 255);
     changed();
 }
 
@@ -1088,7 +1144,10 @@ SMALL void sq_handle(int op, int a, int b, int c)
         mark();
         if (a == SQC_STEP) clear_range(PAT, t, b & 63, (b & 63) + 1);
         else if (a == SQC_PAGE) clear_range(PAT, t, (b & 3) * 16, (b & 3) * 16 + 16);
-        else if (a == SQC_TRACK) clear_range(PAT, t, 0, SQ_STEPS);
+        else if (a == SQC_TRACK) {
+            release_track(t);
+            clear_range(PAT, t, 0, SQ_STEPS);
+        }
         else if (a == SQC_PATTERN) {
             int i;
             for (i = 0; i < SQ_TRACKS; i++)
@@ -1115,6 +1174,9 @@ SMALL void sq_handle(int op, int a, int b, int c)
         if (undo_of == bank.cur && (a == 0 || (a == 1 && !undo_redo) || (a == 2 && undo_redo))) {
             uint8_t *x = (uint8_t *)&bank.pat[undo_of], *y = (uint8_t *)&undo_pat;
             uint32_t n;
+            int ti;
+            for (ti = 0; ti < SQ_TRACKS; ti++)
+                release_track(ti);
             for (n = 0; n < sizeof undo_pat; n++) {
                 uint8_t v = x[n];
                 x[n] = y[n];
@@ -1297,7 +1359,7 @@ SMALL void sq_fx(uint8_t fx[4])
         fx[i] = PAT->fx[i];
     for (t = 0; t < SQ_TRACKS; t++)
         for (i = 0; i < 4; i++)
-            if (run[t].fx_mask >> i & 1u)
+            if ((run[t].fx_mask & ~fx_hold) >> i & 1u)
                 fx[i] = run[t].fx[i];
 }
 
