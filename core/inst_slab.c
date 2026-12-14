@@ -219,11 +219,11 @@ static void slab_post(const Blk *b, f32 *l, f32 *r, int n)
         dl += ddl;
         dr += ddr;
 
-        cl = softclip((xl * dry + cr * wet) * drv) * inv;
-        cr = softclip((xr * dry + cl * wet * 0.85f) * drv) * inv;
+        f32 ol = softclip((xl * dry + cr * wet) * drv) * inv;
+        f32 or_ = softclip((xr * dry + cl * wet) * drv) * inv;
 
-        ch_lp_l += (cl - ch_lp_l) * lp_k;
-        ch_lp_r += (cr - ch_lp_r) * lp_k;
+        ch_lp_l += (ol - ch_lp_l) * lp_k;
+        ch_lp_r += (or_ - ch_lp_r) * lp_k;
         l[i] = ch_lp_l;
         r[i] = ch_lp_r;
     }
@@ -248,6 +248,24 @@ typedef struct SlabState {
 } SlabState;
 
 static SlabState sA;
+static uint32_t slab_egg_seen;
+static f32 slab_egg_t, slab_egg_cd, slab_egg_clk, slab_last_stab, slab_st[5];
+static int slab_si, slab_sn;
+
+static APART f32 slab_egg_env(f32 f, f32 f_in0, f32 f_in1, f32 f_out0, f32 f_out1)
+{
+    if (f < f_in0 || f > f_out1) return 0.0f;
+    if (f < f_in1) return smooth01((f - f_in0) / (f_in1 - f_in0));
+    if (f > f_out0) return 1.0f - smooth01((f - f_out0) / (f_out1 - f_out0));
+    return 1.0f;
+}
+
+static APART void slab_quad_fillv(f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, f32 x3, f32 y3,
+                                  f32 ya, f32 a, f32 yb, f32 b)
+{
+    f32 p[8] = {x0, y0, x1, y1, x2, y2, x3, y3};
+    g_fillv(p, 4, ya, a, yb, b);
+}
 
 static APART void draw_fracture(f32 cx, f32 top_y, f32 bot_y, f32 half_w, int idx, f32 intensity, f32 tape_jit)
 {
@@ -295,6 +313,7 @@ static SMALL void slab_draw(const Vis *vis)
     int algo = (uint32_t)vis->algo < NALGO ? vis->algo : 0;
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
     f32 loop_ph = t * (1.0f / 2.4f);
+    f32 dim_t = 0.0f, egg_f = 0.0f;
     int act[NVOICE], n_act = 0, newest = -1, i, g, e, s, r;
     uint32_t best_ser = 0;
     int note_hit;
@@ -308,6 +327,42 @@ static SMALL void slab_draw(const Vis *vis)
             sA.seen_ser[i] = vis->v[i].serial;
         for (i = 0; i < 4; i++)
             sA.h[i] = 74.0f + VOICE_H_BIAS[i] * 0.5f;
+        slab_egg_seen = vis->hand;
+        slab_egg_t = slab_egg_cd = 0.0f;
+        slab_egg_clk = 1.0f;
+        slab_last_stab = -1.0f;
+        slab_si = slab_sn = 0;
+    }
+
+    slab_egg_clk += dt;
+    if (slab_egg_cd > 0.0f)
+        slab_egg_cd = maxf(0.0f, slab_egg_cd - dt);
+    if (slab_egg_t > 0.0f) {
+        slab_egg_t = maxf(0.0f, slab_egg_t - dt);
+        slab_egg_seen = vis->hand;
+        slab_sn = 0;
+        egg_f = 11.0f + (1.50f - slab_egg_t) * 20.0f;
+        dim_t = slab_egg_env(egg_f, 11.0f, 16.0f, 32.0f, 39.0f);
+    } else if (vis->hand != slab_egg_seen) {
+        slab_egg_seen = vis->hand;
+        if (slab_egg_cd <= 0.0f) {
+            if ((slab_egg_clk - slab_last_stab) >= 0.04f) {
+                slab_last_stab = slab_egg_clk;
+                slab_st[slab_si] = slab_egg_clk;
+                slab_si = (slab_si + 1) % 5;
+                if (slab_sn < 5)
+                    slab_sn++;
+                if (slab_sn >= 5 && (slab_egg_clk - slab_st[slab_si]) <= 1.5f && EGGS_ON) {
+                    slab_egg_t = 1.50f;
+                    slab_egg_cd = 4.0f;
+                    slab_sn = 0;
+                    egg_f = 11.0f;
+                    dim_t = 0.0f;
+                }
+            }
+        } else {
+            slab_sn = 0;
+        }
     }
 
     sA.lev_s += (sat(vis->level * 1.4f) - sA.lev_s) * minf(1.0f, dt * 8.0f);
@@ -378,6 +433,82 @@ static SMALL void slab_draw(const Vis *vis)
     for (i = 0; i < NVOICE; i++)
         sA.seen_ser[i] = vis->v[i].serial;
 
+    /* Hidden Easter Egg: Infinite Receding Brutalist Perspective Hall */
+    if (dim_t > 0.05f) {
+        f32 vx = 120.0f + 5.0f * sin_turns(loop_ph * 2.0f) * tape;
+        f32 vy = 104.0f;
+        f32 zoom = fractf((egg_f - 11.0f) * 0.14f);
+        int n_portals = 10;
+
+        g_mode(G_ADD);
+        g_glow(vx, vy, 96.0f, 0.38f * dim_t);
+        g_mode(G_MAX);
+        for (i = -3; i <= 3; i++) {
+            f32 bx = 120.0f + (f32)i * 42.0f;
+            g_line(vx, vy, bx, 240.0f, 1.0f, 0.25f * dim_t);
+            g_line(vx, vy, bx, 0.0f, 1.0f, 0.18f * dim_t);
+        }
+
+        for (i = 0; i < n_portals; i++) {
+            f32 u = ((f32)i + zoom) / (f32)n_portals;
+            f32 sc = u * u * 1.18f + 0.04f;
+            f32 hw = sc * 126.0f;
+            f32 pw = hw * 0.46f;
+            f32 yt = vy - sc * 98.0f;
+            f32 yb = vy + sc * 96.0f;
+            f32 lh = sc * 32.0f;
+            f32 lum = (0.08f + 0.34f * u) * dim_t;
+            f32 rim = (0.28f + 0.72f * u) * dim_t;
+            f32 lx0 = vx - hw - pw, lx1 = vx - hw;
+            f32 rx0 = vx + hw, rx1 = vx + hw + pw;
+
+            g_mode(G_PAINT);
+            slab_quad_fillv(lx0, yt - lh, lx1, yt - lh, lx1, yb, lx0, yb, yt - lh, lum, yb, lum * 0.3f);
+            slab_quad_fillv(rx0, yt - lh, rx1, yt - lh, rx1, yb, rx0, yb, yt - lh, lum, yb, lum * 0.3f);
+            slab_quad_fillv(lx0, yt - lh, rx1, yt - lh, rx1, yt, lx0, yt, yt - lh, lum * 0.6f, yt, lum * 1.25f);
+
+            g_mode(G_MAX);
+            g_line(lx1, yt, lx1, yb, 1.2f + 1.1f * u, rim);
+            g_line(rx0, yt, rx0, yb, 1.2f + 1.1f * u, rim);
+            g_line(lx1, yt, rx0, yt, 1.2f + 1.1f * u, rim);
+            g_line(lx0, yb, lx1, yb, 1.0f, rim * 0.6f);
+            g_line(rx0, yb, rx1, yb, 1.0f, rim * 0.6f);
+            for (s = 1; s <= 2; s++) {
+                f32 su = (f32)s / 3.0f;
+                f32 sy = lerpf(yt, yb, su);
+                g_line(lx0, sy, lx1, sy, 0.9f, rim * 0.45f);
+                g_line(rx0, sy, rx1, sy, 0.9f, rim * 0.45f);
+            }
+        }
+
+        for (e = 0; e < 2; e++) {
+            f32 sw_u = fractf((egg_f - 12.0f) * 0.085f + (f32)e * 0.5f);
+            f32 sc = sw_u * sw_u * 1.18f + 0.04f;
+            f32 hw = sc * 124.0f, yt = vy - sc * 96.0f, yb = vy + sc * 94.0f;
+            f32 sa = (1.0f - sw_u * 0.55f) * dim_t;
+            g_mode(G_ADD);
+            g_beam(vx - hw, yt, vx + hw, yt, 5.0f, 5.0f, sa * 0.75f, sa * 0.75f, 1.0f);
+            g_beam(vx - hw, yb, vx + hw, yb, 5.0f, 5.0f, sa * 0.65f, sa * 0.65f, 1.0f);
+            g_beam(vx - hw, yt, vx - hw, yb, 4.0f, 4.0f, sa * 0.75f, sa * 0.65f, 1.0f);
+            g_beam(vx + hw, yt, vx + hw, yb, 4.0f, 4.0f, sa * 0.75f, sa * 0.65f, 1.0f);
+            g_mode(G_MAX);
+            g_line(vx - hw, yt, vx + hw, yt, 2.0f, sa);
+            g_line(vx - hw, yb, vx + hw, yb, 2.0f, sa);
+            g_line(vx - hw, yt, vx - hw, yb, 2.0f, sa);
+            g_line(vx + hw, yt, vx + hw, yb, 2.0f, sa);
+        }
+
+        g_mode(G_ADD);
+        g_glow(vx, vy, 26.0f, 0.85f * dim_t);
+        g_mode(G_MAX);
+        g_rect(vx - 3.0f, vy - 12.0f, 6.0f, 24.0f, 0.95f * dim_t);
+        if (dim_t > 0.94f) {
+            g_origin(0.0f, 0.0f);
+            g_mode(G_MAX);
+            return;
+        }
+    }
+
     /* 1. Dark atmospheric sky & CUTOFF light shafts in the narrow gaps */
     g_mode(G_ADD);
     {
@@ -392,24 +523,26 @@ static SMALL void slab_draw(const Vis *vis)
 
     /* 2. Dub-echo ghost monolith silhouettes trailing behind on stabs */
     g_mode(G_MAX);
-    for (i = 0; i < 4; i++) {
-        f32 x0 = (f32)i * 60.0f + (i == 0 ? 0.0f : 2.0f);
-        f32 x1 = (f32)(i + 1) * 60.0f - (i == 3 ? 0.0f : 2.0f);
-        for (e = 1; e >= 0; e--) {
-            f32 ea = sA.echo_a[i][e];
-            f32 eh, ey, shift, sx0, sx1;
-            f32 poly[8];
-            if (ea < 0.03f)
-                continue;
-            eh = sA.echo_h[i][e];
-            ey = OPTA_FLOOR_Y - eh;
-            shift = ((i & 1) ? 1.0f : -1.0f) * (3.5f + 5.5f * (f32)(e + 1)) * (0.35f + 0.65f * tape);
-            sx0 = x0 + shift;
-            sx1 = x1 + shift;
-            poly[0] = sx0; poly[1] = ey; poly[2] = sx1; poly[3] = ey;
-            poly[4] = sx1; poly[5] = OPTA_FLOOR_Y; poly[6] = sx0; poly[7] = OPTA_FLOOR_Y;
-            g_fillv(poly, 4, ey, ea * 0.40f, OPTA_FLOOR_Y, ea * 0.05f);
-            g_line(sx0, ey, sx1, ey, 1.0f, ea * 0.75f);
+    if (dim_t < 0.2f) {
+        for (i = 0; i < 4; i++) {
+            f32 x0 = (f32)i * 60.0f + (i == 0 ? 0.0f : 2.0f);
+            f32 x1 = (f32)(i + 1) * 60.0f - (i == 3 ? 0.0f : 2.0f);
+            for (e = 1; e >= 0; e--) {
+                f32 ea = sA.echo_a[i][e];
+                f32 eh, ey, shift, sx0, sx1;
+                f32 poly[8];
+                if (ea < 0.03f)
+                    continue;
+                eh = sA.echo_h[i][e];
+                ey = OPTA_FLOOR_Y - eh;
+                shift = ((i & 1) ? 1.0f : -1.0f) * (3.5f + 5.5f * (f32)(e + 1)) * (0.35f + 0.65f * tape);
+                sx0 = x0 + shift;
+                sx1 = x1 + shift;
+                poly[0] = sx0; poly[1] = ey; poly[2] = sx1; poly[3] = ey;
+                poly[4] = sx1; poly[5] = OPTA_FLOOR_Y; poly[6] = sx0; poly[7] = OPTA_FLOOR_Y;
+                g_fillv(poly, 4, ey, ea * 0.40f, OPTA_FLOOR_Y, ea * 0.05f);
+                g_line(sx0, ey, sx1, ey, 1.0f, ea * 0.75f);
+            }
         }
     }
 
@@ -417,8 +550,9 @@ static SMALL void slab_draw(const Vis *vis)
     for (i = 0; i < 4; i++) {
         f32 tape_sway = tape * (1.0f + 2.8f * sA.lev_s + 1.5f * sA.flash[i]) *
                         sin_turns(loop_ph * 4.0f + (f32)i * 0.21f);
-        f32 base_x0 = (f32)i * 60.0f + (i == 0 ? -2.0f : 2.5f) + tape_sway * 0.65f;
-        f32 base_x1 = (f32)(i + 1) * 60.0f - (i == 3 ? -2.0f : 2.5f) + tape_sway * 0.65f;
+        f32 part_x = (i < 2 ? -1.0f : 1.0f) * 115.0f * dim_t;
+        f32 base_x0 = (f32)i * 60.0f + (i == 0 ? -2.0f : 2.5f) + tape_sway * 0.65f + part_x;
+        f32 base_x1 = (f32)(i + 1) * 60.0f - (i == 3 ? -2.0f : 2.5f) + tape_sway * 0.65f + part_x;
         f32 w = base_x1 - base_x0;
         f32 cx = 0.5f * (base_x0 + base_x1);
         f32 h = sA.h[i];
@@ -502,10 +636,12 @@ static SMALL void slab_draw(const Vis *vis)
     }
 
     /* 4. Carve clean pitch-black 3px architectural gutters between slabs */
-    g_mode(G_PAINT);
-    for (g = 0; g < 3; g++) {
-        f32 gx = 58.5f + (f32)g * 60.0f;
-        g_rect(gx, 0.0f, 3.0f, OPTA_FLOOR_Y, 0.0f);
+    if (dim_t < 0.05f) {
+        g_mode(G_PAINT);
+        for (g = 0; g < 3; g++) {
+            f32 gx = 58.5f + (f32)g * 60.0f;
+            g_rect(gx, 0.0f, 3.0f, OPTA_FLOOR_Y, 0.0f);
+        }
     }
 
     /* 5. Hazy Dub Echo Floor (y = 190..240) */

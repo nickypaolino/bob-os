@@ -487,6 +487,7 @@ static SMALL int lfo_rate_step(int v, int step, int d)
 
 static void set_tempo(int bpm);
 static void rsquare(f32 x, f32 y, f32 sz, f32 a);
+static SMALL void set_algo(int a);
 #include "ui_pattern.inc"
 
 /* ---- FX held and a knob turned: the FX moved for as long as FX is held ------------------------ */
@@ -746,6 +747,7 @@ static APART void holds(void)
     /* hold EDIT: opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT), replacing the old volume popup */
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 2;
+        mix_from_hold_edit = 1;
         mix_enter(1, 0);
     }
     if ((btn_held & (1u << H1_BTN_SEL)) && !btn_fired[H1_BTN_SEL] && now - btn_ms[H1_BTN_SEL] > 550u && st.keys[3]) {
@@ -981,7 +983,10 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         sq_info(&sqi);
         switch (enc) {
         case H1_ENC_PRESET:
-            if (mix_open == 1 || mix_tab == 1 || mix_tab == 2 || mix_tab == 4) {
+            if (mix_open == 1) {
+                v = st.inst; b = NINST - 1; nm = "PRESETS";
+                tx = insts[st.inst]->name;
+            } else if (mix_tab == 1 || mix_tab == 2 || mix_tab == 4) {
                 v = sqi.sel; b = SQ_TRACKS - 1; nm = "TRACK";
                 tx = insts[PART_INST(p->trk[v].part)]->name;
             } else {
@@ -989,7 +994,12 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
             }
             break;
         case H1_ENC_ALGO:
-            nm = "-"; tx = "";
+            if (mix_open == 1) {
+                v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM";
+                tx = insts[st.inst]->algo[v];
+            } else {
+                nm = "-"; tx = "";
+            }
             break;
         case H1_ENC_SELECT:
             if (mix_open == 1) {

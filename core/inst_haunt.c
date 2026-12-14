@@ -164,61 +164,182 @@ static inline f32 key_x(f32 pitch)
     return 20.0f + clampf((pitch - 36.0f) / 48.0f, 0.0f, 1.0f) * 200.0f;
 }
 
-/* (hidden) hold a tritone, bare, the interval they would not have in a church: lightning, thunder, and for a
- * moment you can see what has been standing behind the dark the whole time, looking at you */
+/* (hidden) hold a tritone, bare, the interval they would not have in a church: parts the wraith's shroud into
+ * 666 Static with inverted pentagrams, CRT snow, and jagged VHS scanline fractures. */
 static f32 tri_t, eyes;
 static int eyes_done;
 
-static APART void eyes_run(const Vis *vis)
+static APART void haunt_scanline_tear(int y0, int hgt, f32 max_shift, uint32_t seed)
 {
-    f32 t = vis->t, u, open, look;
-    int i;
-    {
-        int held = 0, n0 = 0, n1 = 0;
-        for (i = 0; i < NVOICE; i++)
-            if (vis->v[i].on && vis->v[i].gate && !vis->v[i].seq) {
-                n1 = n0;
-                n0 = vis->v[i].note;
-                held++;
-            }
-        if (held == 2 && (n0 - n1 + 120) % 12 == 6)
-            tri_t += vis->dt;
-        else
-            tri_t = 0.0f, eyes_done = 0;
-        if (tri_t > 1.0f && !eyes_done && eyes <= 0.0f && EGGS_ON) {
-            eyes_done = 1;
-            eyes = 1.0f;
-            eng_cue(CUE_HAUNT);
+    int y;
+    for (y = y0; y < y0 + hgt; y++) {
+        uint8_t *row;
+        f32 u;
+        int sh, x;
+        if ((unsigned)y >= FB_H)
+            continue;
+        if (((y - y0) & 3) == 0)
+            G_POLL();
+        row = &g_fb[y * FB_W];
+        u = (f32)(y - y0) / (f32)imax(1, hgt);
+        sh = (int)(max_shift * sin_turns(u * 0.5f))
+           + (int)(max_shift * 0.45f * (hsh((uint32_t)y * 17u + seed) - 0.5f));
+        if (sh > 0 && sh < FB_W) {
+            for (x = FB_W - 1; x >= sh; x--)
+                row[x] = row[x - sh];
+            for (x = 0; x < sh; x++)
+                row[x] = 0;
+        } else if (sh < 0 && -sh < FB_W) {
+            for (x = 0; x < FB_W + sh; x++)
+                row[x] = row[x - sh];
+            for (x = FB_W + sh; x < FB_W; x++)
+                row[x] = 0;
         }
-    }
-    if (eyes <= 0.0f)
-        return;
-    eyes -= vis->dt * 0.24f;
-    u = 1.0f - eyes;
-    open = sat(u * 9.0f) * sat((1.0f - u) * 4.0f) * (fractf(t * 0.4f) > 0.94f ? 0.15f : 1.0f);
-    look = 5.0f * sin_turns(t * 0.23f);
-    if (u < 0.05f || (u > 0.09f && u < 0.11f))   /* the flash, and its second stroke */
-        g_rect(0.0f, 0.0f, 240.0f, 240.0f, 0.55f);
-    for (i = -1; i <= 1; i += 2) {
-        f32 cx = 120.0f + 36.0f * (f32)i, cy = 34.0f;
-        g_mode(G_PAINT);
-        g_ellipse(cx, cy, 19.0f, 10.0f * open, 0.0f, 0.0f);
-        g_mode(G_MAX);
-        g_ellipse(cx, cy, 19.0f, 10.0f * open, 1.5f, 0.9f);
-        g_line(cx + look, cy - 8.0f * open, cx + look, cy + 8.0f * open, 4.0f, 1.0f);
-        g_line(cx + 22.0f * (f32)i, cy - 18.0f * open, cx - 12.0f * (f32)i, cy - 9.0f * open, 2.0f, 0.8f * open);
     }
 }
 
-static APART void haunt_algo_bg(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, int algo)
+static APART void draw_inverted_pentagram(f32 cx, f32 cy, f32 r, f32 w, f32 a, f32 rot)
+{
+    f32 px[5], py[5];
+    int i;
+    for (i = 0; i < 5; i++) {
+        f32 th = 0.25f + rot + (f32)i * 0.2f;
+        px[i] = cx + r * cos_turns(th);
+        py[i] = cy + r * sin_turns(th);
+    }
+    g_ring(cx, cy, r * 1.04f, w * 0.9f, a * 0.9f);
+    g_ring(cx, cy, r * 1.15f, maxf(1.0f, w * 0.55f), a * 0.55f);
+    for (i = 0; i < 5; i++) {
+        int j = (i + 2) % 5;
+        g_line(px[i], py[i], px[j], py[j], w, a);
+    }
+}
+
+static APART void eyes_step(const Vis *vis, f32 *tear_out, f32 *static_out, uint32_t *f20_out)
+{
+    int i, held = 0, n0 = 0, n1 = 0;
+    f32 tear = 0.0f, static_e = 0.0f;
+    uint32_t f20 = 0u;
+
+    for (i = 0; i < NVOICE; i++) {
+        if (vis->v[i].on && vis->v[i].gate && !vis->v[i].seq) {
+            n1 = n0;
+            n0 = vis->v[i].note;
+            held++;
+        }
+    }
+    if (held == 2 && (n0 - n1 + 120) % 12 == 6)
+        tri_t += vis->dt;
+    else
+        tri_t = 0.0f, eyes_done = 0;
+    if (tri_t > 1.0f && !eyes_done && eyes <= 0.0f && EGGS_ON) {
+        eyes_done = 1;
+        eyes = 1.0f;
+        eng_cue(CUE_HAUNT);
+    }
+
+    if (eyes > 0.0f) {
+        eyes -= vis->dt * 0.24f;
+        if (eyes <= 0.0f) {
+            eyes = 0.0f;
+        } else {
+            f32 u = 1.0f - eyes;
+            if (u < 0.14f)
+                tear = smooth01(u / 0.14f);
+            else if (u < 0.84f)
+                tear = 1.0f;
+            else
+                tear = 1.0f - smooth01((u - 0.84f) / 0.16f);
+            f20 = (uint32_t)(u * 83.333f);
+            static_e = tear * (0.72f + 0.28f * sin_turns((f32)f20 * 0.35f));
+        }
+    }
+    *tear_out = tear;
+    *static_out = static_e;
+    *f20_out = f20;
+}
+
+static APART void haunt_static_666(f32 tear, f32 static_e, uint32_t f20)
+{
+    uint32_t sd = f20 * 997u + 41u;
+    int strobe_inv = (tear > 0.75f) && (f20 == 14u || f20 == 24u || f20 == 34u || f20 == 44u || f20 == 54u || f20 == 64u);
+    int show_sigil = ((f20 % 4u) >= 2u);
+    f32 rift_w = 18.0f + 92.0f * tear;
+    int i, k, n_snow = (int)(70.0f * static_e);
+
+    if (static_e <= 0.05f)
+        return;
+
+    /* Violent CRT static snow bursts across the torn central void */
+    g_mode(G_PAINT);
+    g_rect(120.0f - rift_w * 0.52f, 14.0f, rift_w * 1.04f, 178.0f, 0.0f);
+    g_mode(G_MAX);
+    for (i = 0; i < n_snow; i++) {
+        f32 rx = 120.0f + (hsh(sd + (uint32_t)i * 7u) - 0.5f) * (rift_w * 1.35f + 55.0f);
+        f32 ry = 8.0f + hsh(sd + (uint32_t)i * 13u) * 206.0f;
+        f32 rw = 4.0f + hsh(sd + (uint32_t)i * 23u) * 44.0f;
+        f32 rh = (i % 7 == 0) ? (2.5f + 4.5f * hsh(sd + (uint32_t)i)) : 1.1f;
+        g_rect(rx - rw * 0.5f, ry, rw, rh, (0.35f + 0.65f * hsh(sd + (uint32_t)i * 31u)) * static_e);
+    }
+
+    if (strobe_inv) {
+        /* Brutalist inverted strobe slab with black 666 + inverted sigil carved out */
+        g_mode(G_MAX);
+        g_rect(26.0f, 38.0f, 188.0f, 146.0f, 0.94f);
+        g_mode(G_PAINT);
+        draw_inverted_pentagram(120.0f, 111.0f, 62.0f, 2.8f, 0.0f, 0.0f);
+        g_text(120.0f, 76.0f, "666", 62.0f, 6.0f, 0.0f, 1);
+        g_mode(G_MAX);
+    } else {
+        if (show_sigil || f20 > 18u) {
+            f32 sa = sat(static_e * 1.15f) * (show_sigil ? 0.96f : 0.45f);
+            f32 rot = 0.015f * (hsh(sd + 5u) - 0.5f);
+            int s;
+            g_mode(G_ADD);
+            g_glow(120.0f, 108.0f, 76.0f, 0.34f * sa);
+            g_mode(G_MAX);
+            draw_inverted_pentagram(120.0f, 108.0f, 54.0f, 2.2f, sa, rot);
+            for (s = -1; s <= 1; s += 2) {
+                f32 cx = 120.0f + (f32)s * 74.0f, cy = 104.0f;
+                g_line(cx, cy - 20.0f, cx, cy + 20.0f, 2.0f, sa * 0.85f);
+                g_line(cx - 11.0f, cy + 8.0f, cx + 11.0f, cy + 8.0f, 2.0f, sa * 0.85f);
+            }
+        }
+        if (!show_sigil || (f20 & 1u)) {
+            f32 bx = 120.0f + (hsh(sd + 11u) - 0.5f) * 6.0f;
+            f32 by = 78.0f + (hsh(sd + 19u) - 0.5f) * 4.0f;
+            g_mode(G_PAINT);
+            g_rect(bx - 64.0f, by - 8.0f, 128.0f, 70.0f, 0.0f);
+            g_mode(G_ADD);
+            g_glow(bx, by + 26.0f, 58.0f, 0.35f * static_e);
+            g_mode(G_MAX);
+            g_rect(bx - 62.0f, by - 6.0f, 124.0f, 66.0f, 0.16f);
+            g_text(bx + 4.0f, by + 2.0f, "666", 54.0f, 2.2f, 0.42f * static_e, 1);
+            g_text(bx, by, "666", 54.0f, 5.2f, 1.0f, 1);
+        }
+    }
+
+    /* Jagged VHS scanline fractures across the framebuffer */
+    g_origin(0.0f, 0.0f);
+    for (k = 0; k < 5; k++) {
+        int y0 = (int)(hsh(sd + (uint32_t)k * 59u) * 224.0f);
+        int h = 4 + (int)(hsh(sd + (uint32_t)k * 67u) * 14.0f);
+        f32 sh = (hsh(sd + (uint32_t)k * 73u) - 0.5f) * 48.0f * static_e;
+        haunt_scanline_tear(y0, h, sh, sd + (uint32_t)k * 101u);
+        g_mode(G_MAX);
+        g_line(0.0f, (f32)y0, 240.0f, (f32)y0, 1.1f, 0.52f * static_e);
+    }
+}
+
+static APART void haunt_algo_bg(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, int algo, f32 shroud_part)
 {
     f32 t = vis->t, dread = vis->k[1];
     int i;
     switch (algo) {
     default:                                     /* WRAITH: thin moon & wandering wisp */
-        g_disc(198.0f, 34.0f, 12.0f, 0.45f * algo_a);
+        g_disc(198.0f + shroud_part * 18.0f, 34.0f, 12.0f, 0.45f * algo_a);
         g_mode(G_PAINT);
-        g_disc(193.0f, 31.0f, 11.2f, 0.0f);
+        g_disc(193.0f + shroud_part * 18.0f, 31.0f, 11.2f, 0.0f);
         g_mode(G_MAX);
         break;
     case 0: {                                    /* SEANCE: flickering spectral altar flame */
@@ -235,11 +356,12 @@ static APART void haunt_algo_bg(const Vis *vis, f32 ph, f32 water_y, f32 algo_a,
     case 1:                                      /* CRYPT: looming gothic lancet arches */
         for (i = 0; i < 3; i++) {
             f32 cx = 44.0f + (f32)i * 76.0f, w = 30.0f;
-            f32 a = (0.16f + 0.08f * sin_turns(ph + (f32)i * 0.3f)) * algo_a;
-            g_line(cx - w, water_y, cx - w, 92.0f, 1.2f, a);
-            g_line(cx + w, water_y, cx + w, 92.0f, 1.2f, a);
-            g_arc(cx + w * 0.62f, 92.0f, w * 1.62f, 0.5f, 0.672f, 1.2f, a);
-            g_arc(cx - w * 0.62f, 92.0f, w * 1.62f, -0.172f, 0.0f, 1.2f, a);
+            f32 shift = (i == 0 ? -1.0f : (i == 2 ? 1.0f : 0.0f)) * shroud_part * 22.0f;
+            f32 a = (0.16f + 0.08f * sin_turns(ph + (f32)i * 0.3f)) * algo_a * (1.0f - 0.45f * shroud_part);
+            g_line(cx + shift - w, water_y, cx + shift - w, 92.0f, 1.2f, a);
+            g_line(cx + shift + w, water_y, cx + shift + w, 92.0f, 1.2f, a);
+            g_arc(cx + shift + w * 0.62f, 92.0f, w * 1.62f, 0.5f, 0.672f, 1.2f, a);
+            g_arc(cx + shift - w * 0.62f, 92.0f, w * 1.62f, -0.172f, 0.0f, 1.2f, a);
         }
         break;
     case 3:                                      /* STATIC: CRT static snow flickers */
@@ -303,9 +425,11 @@ static APART void haunt_algo_bg(const Vis *vis, f32 ph, f32 water_y, f32 algo_a,
     }
 }
 
-static APART void haunt_veils(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, int algo)
+static APART void haunt_veils(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, int algo,
+                              f32 shroud_part, f32 extra_tear, f32 tear_amt)
 {
-    f32 dread = vis->k[1], shiver = vis->k[2];
+    f32 dread = lerpf(vis->k[1], maxf(vis->k[1], 0.88f), tear_amt);
+    f32 shiver = lerpf(vis->k[2], maxf(vis->k[2], 0.96f), tear_amt);
     f32 void_pull = algo == 7 ? algo_a * (0.45f + 0.25f * haunt_lev) : 0.0f;
     f32 tear_p = algo == 3 ? (0.4f + 0.6f * shiver) * algo_a : 0.0f;
     int i, j, s, k;
@@ -313,7 +437,8 @@ static APART void haunt_veils(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, i
     /* 1. Gossamer Edge-to-Edge Flowing Phase-Shifted Veil Ribbons (4 strands per veil!) */
     for (j = 0; j < 6; j++) {
         f32 u = (f32)j / 5.0f;
-        f32 base_x = 16.0f + u * 208.0f;
+        f32 side_sign = u < 0.5f ? -1.0f : 1.0f;
+        f32 base_x = 16.0f + u * 208.0f + side_sign * shroud_part * 56.0f;
         f32 side_dread = (u - 0.5f) * (1.0f + 0.6f * dread);
         f32 half_w = 14.0f + 12.0f * dread;
         f32 rib_a = 0.24f + 0.16f * sin_turns(ph + u * 0.7f) + 0.24f * haunt_lev;
@@ -334,7 +459,7 @@ static APART void haunt_veils(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, i
                 f32 y = -4.0f + v * (water_y + 10.0f);
                 f32 wave = (18.0f + 20.0f * dread) * sin_turns(v * 0.80f - ph * 0.5f + u * 0.37f + su * 0.04f)
                          + 8.0f * sin_turns(v * 1.6f + ph + u * 0.21f);
-                f32 jit = shiver * 6.5f * (hsh(haunt_shiver_seed * 13u + (uint32_t)(j * 31 + i)) - 0.5f)
+                f32 jit = (shiver + extra_tear * 0.8f) * 6.5f * (hsh(haunt_shiver_seed * 13u + (uint32_t)(j * 31 + i)) - 0.5f)
                         * (hsh(haunt_shiver_seed * 7u + (uint32_t)i) > 0.64f ? 1.0f : 0.12f);
                 f32 cx = base_x + wave + side_dread * v * 28.0f + jit;
                 f32 x = cx + su * half_w * (0.40f + 0.85f * v);
@@ -347,8 +472,8 @@ static APART void haunt_veils(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, i
                         }
                     }
                 }
-                if (tear_p > 0.05f && hsh(haunt_shiver_seed + (uint32_t)(i * 19 + j)) > 0.85f)
-                    x += (hsh(haunt_shiver_seed + (uint32_t)i * 41u) - 0.5f) * 26.0f * tear_p;
+                if ((tear_p > 0.05f || extra_tear > 0.04f) && hsh(haunt_shiver_seed + (uint32_t)(i * 19 + j)) > 0.78f)
+                    x += (hsh(haunt_shiver_seed + (uint32_t)i * 41u) - 0.5f) * maxf(26.0f * tear_p, 34.0f * extra_tear);
                 if (void_pull > 0.01f) {
                     f32 w = void_pull * v * v;
                     f32 rx = x + (120.0f - x) * w - 120.0f;
@@ -365,48 +490,80 @@ static APART void haunt_veils(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, i
     }
 }
 
-static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, int algo)
+static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, int algo,
+                               f32 shroud_part, f32 extra_tear, f32 eye_suppress)
 {
-    f32 dread = vis->k[1];
+    f32 dread = lerpf(vis->k[1], maxf(vis->k[1], 0.88f), eye_suppress);
     f32 cx = 120.0f + 8.0f * sin_turns(ph * 0.5f);
     f32 top_y = 24.0f - 8.0f * dread + 4.0f * sin_turns(ph);
     f32 cowl_w = 48.0f + 16.0f * dread + 8.0f * haunt_lev;
+    f32 split = shroud_part * 62.0f;
     int i, s;
 
-    /* Silky curved hooded silhouette (continuous at u=0) */
-    for (i = 0; i <= 40; i++) {
-        f32 u = (f32)i / 40.0f * 2.0f - 1.0f;
-        f32 au = absf(u);
-        f32 arch = au * au * 0.65f + au * 0.35f * au;
-        f32 y = top_y + (water_y + 12.0f - top_y) * arch;
-        f32 spread = u * cowl_w * (0.72f + 0.62f * au);
-        f32 sw = 10.0f * au * au * sin_turns(ph - au * 0.4f);
-        haunt_pts[2 * i] = cx + spread + sw;
-        haunt_pts[2 * i + 1] = y + 2.5f * sin_turns(u * 2.0f + ph);
+    /* Silky curved hooded silhouette (continuous at u=0, or torn apart when 666 rift opens) */
+    if (split < 2.0f) {
+        for (i = 0; i <= 40; i++) {
+            f32 u = (f32)i / 40.0f * 2.0f - 1.0f;
+            f32 au = absf(u);
+            f32 arch = au * au * 0.65f + au * 0.35f * au;
+            f32 y = top_y + (water_y + 12.0f - top_y) * arch;
+            f32 spread = u * cowl_w * (0.72f + 0.62f * au);
+            f32 sw = 10.0f * au * au * sin_turns(ph - au * 0.4f);
+            haunt_pts[2 * i] = cx + spread + sw;
+            haunt_pts[2 * i + 1] = y + 2.5f * sin_turns(u * 2.0f + ph);
+        }
+
+        g_mode(G_PAINT);
+        g_ellipse(cx, top_y + 40.0f, cowl_w * 0.44f, 38.0f, 0.0f, 0.0f);
+        g_mode(G_ADD);
+        g_glow(cx, top_y + 38.0f, 54.0f + 20.0f * haunt_lev, 0.14f + 0.18f * haunt_lev);
+        g_mode(G_MAX);
+
+        g_poly(haunt_pts, 41, 0, 2.3f, 0.88f + 0.12f * haunt_lev);
+        g_arc(cx, top_y + 30.0f, cowl_w * 0.64f, 0.56f, 0.94f, 1.8f, 0.78f);
+    } else {
+        int side;
+        for (side = -1; side <= 1; side += 2) {
+            f32 lpts[2 * 21];
+            for (i = 0; i <= 20; i++) {
+                f32 v = (f32)i / 20.0f;
+                f32 u = (f32)side * v;
+                f32 arch = v * v * 0.65f + v * 0.35f * v;
+                f32 y = top_y + (water_y + 12.0f - top_y) * arch;
+                f32 spread = u * cowl_w * (0.72f + 0.62f * v) + (f32)side * split;
+                f32 sw = 10.0f * v * v * sin_turns(ph - v * 0.4f);
+                f32 jag = extra_tear * 12.0f * (hsh(haunt_shiver_seed + (uint32_t)(i * 13 + (side > 0 ? 7 : 0))) - 0.5f) * (1.0f - v * 0.5f);
+                lpts[2 * i] = cx + spread + sw + jag;
+                lpts[2 * i + 1] = y + 2.5f * sin_turns(u * 2.0f + ph);
+            }
+            g_mode(G_MAX);
+            g_poly(lpts, 21, 0, 2.3f, 0.86f);
+            if (extra_tear > 0.08f) {
+                int f;
+                for (f = 0; f < 5; f++) {
+                    int idx = 2 + f * 3;
+                    f32 fx0 = lpts[2 * idx], fy0 = lpts[2 * idx + 1];
+                    f32 flen = (10.0f + 22.0f * hsh(haunt_shiver_seed + (uint32_t)(f * 17 + side))) * extra_tear;
+                    g_line(fx0, fy0, fx0 - (f32)side * flen, fy0 + (hsh((uint32_t)f + haunt_shiver_seed) - 0.5f) * 8.0f,
+                           1.2f, 0.62f * extra_tear);
+                }
+            }
+        }
     }
-
-    g_mode(G_PAINT);
-    g_ellipse(cx, top_y + 40.0f, cowl_w * 0.44f, 38.0f, 0.0f, 0.0f);
-    g_mode(G_ADD);
-    g_glow(cx, top_y + 38.0f, 54.0f + 20.0f * haunt_lev, 0.14f + 0.18f * haunt_lev);
-    g_mode(G_MAX);
-
-    g_poly(haunt_pts, 41, 0, 2.3f, 0.88f + 0.12f * haunt_lev);
-    g_arc(cx, top_y + 30.0f, cowl_w * 0.64f, 0.56f, 0.94f, 1.8f, 0.78f);
 
     /* Inner spectral drapes descending inside the hood */
     for (s = -1; s <= 1; s += 2) {
         f32 dr[2 * 13];
         for (i = 0; i <= 12; i++) {
             f32 v = (f32)i / 12.0f;
-            dr[2 * i] = cx + (f32)s * (18.0f + v * 36.0f) + 7.0f * v * sin_turns(ph + v * 0.7f + (f32)s * 0.2f);
+            dr[2 * i] = cx + (f32)s * (18.0f + v * 36.0f + split * 0.92f) + 7.0f * v * sin_turns(ph + v * 0.7f + (f32)s * 0.2f);
             dr[2 * i + 1] = top_y + 64.0f + v * maxf(8.0f, water_y - top_y - 54.0f);
         }
-        g_poly(dr, 13, 0, 1.4f, 0.35f + 0.35f * haunt_lev);
+        g_poly(dr, 13, 0, 1.4f, (0.35f + 0.35f * haunt_lev) * (1.0f - 0.35f * shroud_part));
     }
 
-    /* Hollow Glowing Spectral Eyes Emerging on Chord Swell */
-    if (haunt_eye_open > 0.10f) {
+    /* Hollow Glowing Spectral Eyes Emerging on Chord Swell (suppress as 666 rift takes over) */
+    if (haunt_eye_open > 0.10f && eye_suppress < 0.98f) {
         f32 eo = haunt_eye_open;
         f32 ey = top_y + 40.0f;
         f32 look = 5.0f * sin_turns(ph * 0.5f);
@@ -416,10 +573,10 @@ static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, 
         for (p = 0; p < pairs; p++) {
             f32 pcx = p == 0 ? cx : (p == 1 ? 40.0f : 200.0f);
             f32 pcy = p == 0 ? ey : 108.0f + (f32)(p - 1) * 14.0f;
-            f32 sep = p == 0 ? 15.5f : 10.0f;
+            f32 sep = p == 0 ? (15.5f + split * 0.5f) : 10.0f;
             f32 ew = p == 0 ? 11.5f : 7.0f;
             f32 eh = (p == 0 ? 7.5f : 4.5f) * eo;
-            f32 pa = p == 0 ? eo : eo * sat((haunt_lev - 0.25f) * 1.8f + (algo == 4 ? 0.35f : 0.0f)) * 0.68f;
+            f32 pa = (p == 0 ? eo : eo * sat((haunt_lev - 0.25f) * 1.8f + (algo == 4 ? 0.35f : 0.0f)) * 0.68f) * (1.0f - eye_suppress);
             if (pa < 0.04f) continue;
 
             for (i = -1; i <= 1; i += 2) {
@@ -445,6 +602,8 @@ static SMALL void haunt_draw(const Vis *vis)
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
     f32 ph = t * 0.4166667f;
     f32 water_y = 224.0f - 44.0f * depth;
+    f32 tear = 0.0f, static_e = 0.0f, sx = 0.0f, sy = 0.0f;
+    uint32_t f20 = 0u;
     int algo = mt < 0.5f ? vis->algo_prev : vis->algo;
     int i, j;
 
@@ -485,9 +644,18 @@ static SMALL void haunt_draw(const Vis *vis)
         haunt_vtoll[i] = maxf(0.0f, haunt_vtoll[i] - dt * 0.9f);
     }
 
-    haunt_algo_bg(vis, ph, water_y, algo_a, algo);
-    haunt_veils(vis, ph, water_y, algo_a, algo);
-    haunt_wraith(vis, ph, water_y, beat_p, algo);
+    /* Hidden tritone trigger & 666 Static envelope (CUE_HAUNT) */
+    eyes_step(vis, &tear, &static_e, &f20);
+    if (static_e > 0.1f) {
+        uint32_t sd = f20 * 131u + 17u;
+        sx = (hsh(sd) - 0.5f) * 9.0f * static_e;
+        sy = (hsh(sd + 3u) - 0.5f) * 5.0f * static_e;
+    }
+    g_origin(sx, sy);
+
+    haunt_algo_bg(vis, ph, water_y, algo_a, algo, tear * 0.82f);
+    haunt_veils(vis, ph, water_y, algo_a, algo, tear * 0.82f, static_e, tear);
+    haunt_wraith(vis, ph, water_y, beat_p, algo, tear * 0.82f, static_e, tear);
 
     /* 4. DEPTH Rising Black Water & Reflections */
     g_mode(G_PAINT);
@@ -523,8 +691,10 @@ static SMALL void haunt_draw(const Vis *vis)
         g_mode(G_MAX);
     }
 
-    /* Hidden tritone monster eyes (CUE_HAUNT) */
-    eyes_run(vis);
+    /* 666 Static + Inverted Sigils + VHS scanline fractures */
+    haunt_static_666(tear, static_e, f20);
+    g_origin(0.0f, 0.0f);
+    g_mode(G_MAX);
 }
 
 const InstDef inst_haunt = {

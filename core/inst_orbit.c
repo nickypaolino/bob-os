@@ -19,12 +19,12 @@ static struct {
 static f32 spin_ph, rise_ph;
 
 /* the order on the knob (NEBULA first); the code below keeps the order they were written in */
-static const uint8_t ORDER[NALGO] = {2, 0, 1, 3, 4, 5, 6, 7};
+static const uint8_t ORDER[NALGO] = {2, 0, 1, 3, 4, 5, 6, 7, 8};
 
 static void orbit_block(const Blk *b)
 {
     f32 dt = b->step;
-    O.algo = ORDER[b->algo];
+    O.algo = ORDER[iclamp(b->algo, 0, NALGO - 1)];
     O.sweep = b->k[0];
     O.spin = b->k[1];
     O.shimmer = b->k[2];
@@ -58,7 +58,7 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 dt = (f32)n * b->isr, pitch = v->pitch + b->bend, f, d0, d1, d2, cut, q = 2.2f, amp = 1.0f, sh = O.shimmer, lo, bp;
     f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], p4 = v->ph[4], pw = 0.5f, idx = 0.0f, tw, gate = 1.0f;
     f32 w0 = 0.0f, w1 = 0.0f, w2 = 0.0f, wa0 = 0.0f, wa1 = 0.0f, wa2 = 0.0f;
-    static const f32 TRIM[NALGO] = {0.5f, 1.0f, 1.6f, 0.55f, 0.65f, 0.75f, 0.55f, 1.0f};
+    static const f32 TRIM[NALGO] = {0.5f, 1.0f, 1.6f, 0.55f, 0.65f, 0.75f, 0.55f, 1.0f, 0.85f};
     f32 trim;
     int algo = O.algo, i;
 
@@ -100,6 +100,15 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
     }
     case 6: cut *= 1.0f + 1.5f * O.rise; break;
     case 7: amp = 0.25f + 0.75f * sat(v->age * 0.9f); cut *= 0.5f; break;
+    case 8: {                                    /* SHUTTER: smoothed BPM-gated industrial steam/noise riser */
+        f32 sh_ph = fractf(v->age * (b->bpm * (1.0f / 15.0f)) * (0.5f + 1.5f * O.spin));
+        f32 sg = (sh_ph < (0.35f + 0.45f * O.sweep) ? 1.0f : 0.12f) * (0.45f + 0.55f * O.rise);
+        v->s[10] += (sg - v->s[10]) * 0.25f;
+        amp = v->s[10];
+        cut *= 0.6f + 3.2f * O.rise;
+        q = 3.8f;
+        break;
+    }
     }
     f = mtof(pitch);
     if (algo == 2)                               /* NEBULA: a band of noise an octave down is half as wide: as loud all the same */
@@ -164,6 +173,11 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
             SVF_TICK(fl, &v->s[0], nz, lo, bp);
             y = tsin(p0 + 0.3f * tsin(p1 * 0.5f)) * 0.9f + lo * 0.5f;
             break;
+        case 8:
+            nz = noise_s(&v->u[0]);
+            SVF_TICK(fl, &v->s[0], nz * 0.85f + saw_bl(p0, d0) * 0.35f, lo, bp);
+            y = softclip((bp * 1.4f + lo * 0.4f) * 1.8f) * 0.85f;
+            break;
         }
         if (tw > 0.001f)
             y += tw * (0.22f * tsin(p4) + 0.12f * tsin(p4 * 1.5f));
@@ -200,11 +214,20 @@ static f32 hsh(uint32_t n)
     return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f);
 }
 
-static void lensed(f32 *x, f32 *y)
+static void lensed(f32 *x, f32 *y, f32 bh_collapse)
 {
     f32 dx = *x - 120.0f, dy = *y - 120.0f, r2 = dx * dx + dy * dy, k;
-    if (lens < 1.0f || r2 < 4.0f)
+    if ((lens < 1.0f && bh_collapse < 0.02f) || r2 < 4.0f)
         return;
+    if (bh_collapse > 0.01f) {
+        f32 r = sqrtfx(r2);
+        f32 pull = clampf(1.0f - bh_collapse * (42.0f / maxf(r, 22.0f)), 0.22f, 1.0f);
+        f32 twist = bh_collapse * (26.0f / maxf(r, 20.0f)) * 0.25f;
+        f32 cs = cos_turns(twist), sn = sin_turns(twist);
+        *x = 120.0f + (dx * cs - dy * sn) * pull;
+        *y = 120.0f + (dx * sn + dy * cs) * pull;
+        return;
+    }
     k = 1.0f + lens * lens / maxf(r2, 220.0f);
     *x = 120.0f + dx * k;
     *y = 120.0f + dy * k;
@@ -333,44 +356,24 @@ static APART void centre_algo(int algo, f32 a, f32 t, f32 spin_fwd, f32 core_r, 
 static f32 ufo, ufo_last = -UFO_AGAIN;
 static int ufo_done;
 
-static APART void saucer(const Vis *vis)
+static APART void event_horizon_trigger(const Vis *vis)
 {
-    f32 t = vis->t, c, x, y, near;
-    int i;
-    {
-        int held = 0;
-        f32 age = 0.0f;
-        for (i = 0; i < NVOICE; i++)
-            if (vis->v[i].on && vis->v[i].gate && !vis->v[i].seq) {
-                held++;
-                age = vis->v[i].age;
-            }
-        if (!held)
-            ufo_done = 0;
-        if (held == 1 && age > UFO_HOLD && !ufo_done && EGGS_ON && t - ufo_last > UFO_AGAIN) {
-            ufo_done = 1;
-            ufo_last = t;
-            ufo = 1.0f;
-            eng_cue(CUE_ORBIT);
+    f32 t = vis->t;
+    int i, held = 0;
+    f32 age = 0.0f;
+    for (i = 0; i < NVOICE; i++)
+        if (vis->v[i].on && vis->v[i].gate && !vis->v[i].seq) {
+            held++;
+            age = vis->v[i].age;
         }
+    if (!held)
+        ufo_done = 0;
+    if (held == 1 && age > UFO_HOLD && !ufo_done && EGGS_ON && t - ufo_last > UFO_AGAIN) {
+        ufo_done = 1;
+        ufo_last = t;
+        ufo = 1.0f;
+        eng_cue(CUE_ORBIT);
     }
-    if (ufo <= 0.0f)
-        return;
-    ufo -= vis->dt * 0.19f;
-    c = 1.0f - 2.0f * ufo;
-    x = 120.0f + 170.0f * c * c * c;
-    y = 58.0f + 30.0f * c * c + 2.5f * sin_turns(t * 1.1f);
-    near = sat(1.0f - absf(c) * 2.5f);
-    if (near > 0.0f)
-        g_beam(x, y + 5.0f, x, y + 62.0f, 10.0f, 44.0f, 0.4f * near, 0.0f, 1.0f);
-    g_mode(G_PAINT);
-    g_ellipse(x, y, 21.0f, 6.5f, 0.0f, 0.0f);
-    g_disc(x, y - 4.0f, 9.0f, 0.0f);
-    g_mode(G_MAX);
-    g_arc(x, y - 4.0f, 9.0f, 0.5f, 1.0f, 1.4f, 1.0f);
-    g_ellipse(x, y, 21.0f, 6.5f, 1.5f, 1.0f);
-    for (i = 0; i < 5; i++)
-        g_disc(x - 14.0f + 7.0f * (f32)i, y + 1.0f - (i == 0 || i == 4 ? 1.5f : 0.0f), 1.5f, ((int)(t * 9.0f) + i) % 5 ? 0.3f : 1.0f);
 }
 
 static SMALL void orbit_draw(const Vis *vis)
@@ -379,7 +382,8 @@ static SMALL void orbit_draw(const Vis *vis)
     f32 mt = smooth01(vis->algo_t);
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
     f32 rate = 0.045f + 0.36f * spin * spin;
-    f32 spin_fwd, spin_rev, ry_warp, flare_max = 0.0f, core_r;
+    f32 spin_fwd, spin_rev, ry_warp, flare_max = 0.0f, core_r, pinch;
+    f32 bh_env = 0.0f, bh_jet = 0.0f, bh_collapse = 0.0f, u_egg = 0.0f;
     int i, k, ns = 16 + (int)(shimmer * 24.0f), algo = ORDER[vis->algo];
 
     if (!ready || vis->fresh) {
@@ -396,6 +400,26 @@ static SMALL void orbit_draw(const Vis *vis)
         seen = vis->notes;
         pop = popv = ufo = lev_s = 0.0f;
         ready = 1;
+    }
+
+    event_horizon_trigger(vis);
+    if (ufo > 0.0f) {
+        u_egg = 1.0f - ufo;
+        ufo = maxf(0.0f, ufo - dt * 0.19f);
+        if (u_egg < 0.22f) {
+            bh_collapse = smooth01(u_egg / 0.22f);
+            bh_env = bh_collapse * 0.70f;
+        } else if (u_egg <= 0.82f) {
+            bh_env = 1.0f;
+            bh_collapse = 1.0f;
+            if (u_egg >= 0.28f)
+                bh_jet = smooth01((u_egg - 0.28f) / 0.14f);
+        } else {
+            f32 d = 1.0f - smooth01((u_egg - 0.82f) / 0.18f);
+            bh_env = d;
+            bh_jet = d * 0.7f;
+            bh_collapse = d;
+        }
     }
 
     lev_s += (sat(vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
@@ -422,14 +446,15 @@ static SMALL void orbit_draw(const Vis *vis)
         flare[i].age += dt;
     spring_z(&pop, &popv, 0.0f, 16.0f, 0.35f, dt);
 
-    spin_ph += dt * rate;
+    spin_ph += dt * rate * (1.0f + 2.4f * bh_env);
     if (spin_ph > 4096.0f) spin_ph -= 4096.0f;
-    rev_ph -= dt * rate;
+    rev_ph -= dt * rate * (1.0f + 2.4f * bh_env);
     if (rev_ph < -4096.0f) rev_ph += 4096.0f;
     lens += ((grav * 32.0f + (algo == 7 ? 16.0f : 0.0f)) - lens) * minf(1.0f, dt * 5.0f);
 
     spin_fwd = spin_ph + 0.04f * sin_turns(spin_ph);
     spin_rev = rev_ph - 0.04f * sin_turns(spin_ph);
+    pinch = 1.0f - 0.14f * bh_collapse;
 
     /* Full-screen occult coordinate crosshairs (0..240) */
     g_line(0.0f, 0.0f, 239.0f, 239.0f, 1.0f, 0.10f + 0.08f * sweep);
@@ -437,19 +462,27 @@ static SMALL void orbit_draw(const Vis *vis)
     g_line(120.0f, 0.0f, 120.0f, 239.0f, 1.0f, 0.12f);
     g_line(0.0f, 120.0f, 239.0f, 120.0f, 1.0f, 0.12f);
 
-    /* Swirling starfield with GRAVITY lensing & SHIMMER cross-flares */
+    /* Swirling starfield with GRAVITY lensing, Event Horizon streaks & SHIMMER cross-flares */
     for (i = 0; i < ns; i++) {
         f32 sa = star[i].ang + spin_fwd * star[i].spd;
         f32 sx = 120.0f + cos_turns(sa) * star[i].rad;
         f32 sy = 120.0f + sin_turns(sa) * star[i].rad;
         f32 tw = 0.45f + 0.55f * sin_turns(t * 0.85f + star[i].phase);
         f32 star_a = (0.20f + 0.52f * shimmer + 0.20f * sweep) * tw;
-        lensed(&sx, &sy);
-        g_disc(sx, sy, 0.8f + 0.9f * tw, star_a);
-        if ((i % 4) == 0 && shimmer > 0.14f) {
-            f32 fl = (2.4f + 4.8f * shimmer) * tw;
-            g_line(sx - fl, sy, sx + fl, sy, 1.0f, star_a);
-            g_line(sx, sy - fl, sx, sy + fl, 1.0f, star_a);
+        lensed(&sx, &sy, bh_collapse);
+        if (bh_collapse > 0.15f) {
+            f32 dx = sx - 120.0f, dy = sy - 120.0f;
+            f32 r = sqrtfx(dx * dx + dy * dy + 1.0f);
+            f32 tx = -dy / r, ty = dx / r;
+            f32 arc_l = bh_collapse * clampf(220.0f / maxf(r, 18.0f), 1.5f, 11.0f);
+            g_line(sx - tx * arc_l, sy - ty * arc_l, sx + tx * arc_l, sy + ty * arc_l, 1.3f, sat(star_a * 1.25f));
+        } else {
+            g_disc(sx, sy, 0.8f + 0.9f * tw, star_a);
+            if ((i % 4) == 0 && shimmer > 0.14f) {
+                f32 fl = (2.4f + 4.8f * shimmer) * tw;
+                g_line(sx - fl, sy, sx + fl, sy, 1.0f, star_a);
+                g_line(sx, sy - fl, sx, sy + fl, 1.0f, star_a);
+            }
         }
     }
 
@@ -457,28 +490,28 @@ static SMALL void orbit_draw(const Vis *vis)
         g_ring(120.0f, 120.0f, 24.0f + lens * 1.4f, 1.0f, 0.20f * sat((lens - 4.0f) * 0.08f));
 
     /* Precision astrolabe rings & 24 rotating degree ticks */
-    g_ring(120.0f, 120.0f, 115.0f, 1.3f, 0.38f + 0.28f * sweep + 0.16f * beat_p);
-    g_ring(120.0f, 120.0f, 84.0f, 1.1f, 0.28f + 0.24f * sweep);
-    g_ring(120.0f, 120.0f, 54.0f, 1.2f, 0.36f + 0.20f * beat_p);
+    g_ring(120.0f, 120.0f, 115.0f * pinch, 1.3f, 0.38f + 0.28f * sweep + 0.16f * beat_p);
+    g_ring(120.0f, 120.0f, 84.0f * pinch, 1.1f, 0.28f + 0.24f * sweep);
+    g_ring(120.0f, 120.0f, 54.0f * pinch, 1.2f, 0.36f + 0.20f * beat_p);
     g_arc(120.0f, 120.0f, 34.0f, spin_rev, spin_rev + 0.62f, 1.3f, 0.42f + 0.30f * sweep);
 
     for (i = 0; i < 24; i++) {
         f32 a = spin_rev + (f32)i / 24.0f;
         f32 c = cos_turns(a), s = sin_turns(a);
         f32 len = (i % 3 == 0) ? 9.0f : 4.5f;
-        g_line(120.0f + c * (115.0f - len), 120.0f + s * (115.0f - len),
-               120.0f + c * 115.0f, 120.0f + s * 115.0f,
+        g_line(120.0f + c * (115.0f * pinch - len), 120.0f + s * (115.0f * pinch - len),
+               120.0f + c * (115.0f * pinch), 120.0f + s * (115.0f * pinch),
                (i % 3 == 0) ? 1.5f : 1.0f, 0.42f + 0.35f * sweep);
     }
 
     /* Counter-rotating tilted occult ellipses & octagram squares */
-    ry_warp = 40.0f + 24.0f * sweep + 8.0f * grav;
-    draw_rot_ellipse(120.0f, 120.0f, 113.0f, ry_warp, 0.09f + spin_fwd * 0.5f, 1.2f, 0.44f + 0.30f * sweep);
-    draw_rot_ellipse(120.0f, 120.0f, 113.0f, ry_warp, -0.09f + spin_rev * 0.5f, 1.2f, 0.44f + 0.30f * sweep);
+    ry_warp = (40.0f + 24.0f * sweep + 8.0f * grav) * (1.0f - 0.25f * bh_collapse);
+    draw_rot_ellipse(120.0f, 120.0f, 113.0f * pinch, ry_warp, 0.09f + spin_fwd * 0.5f, 1.2f, 0.44f + 0.30f * sweep);
+    draw_rot_ellipse(120.0f, 120.0f, 113.0f * pinch, ry_warp, -0.09f + spin_rev * 0.5f, 1.2f, 0.44f + 0.30f * sweep);
 
     for (i = 0; i < 2; i++) {
         f32 base_rot = (i == 0 ? spin_fwd : spin_rev) + (f32)i * 0.125f;
-        f32 r_oct = 54.0f - (f32)i * 6.0f;
+        f32 r_oct = (54.0f - (f32)i * 6.0f) * (1.0f - 0.15f * bh_collapse);
         f32 q[8];
         for (k = 0; k < 4; k++) {
             f32 ang = base_rot + (f32)k * 0.25f;
@@ -518,27 +551,80 @@ static SMALL void orbit_draw(const Vis *vis)
     }
 
     core_r = (18.0f + 9.0f * sweep + 3.0f * flare_max + (algo == 7 ? 5.0f : 0.0f)) * (1.0f + 0.10f * pop);
+    if (bh_collapse > 0.02f) {
+        if (u_egg <= 0.16f)
+            core_r *= lerpf(1.0f, 0.36f, smooth01(u_egg / 0.16f));
+        else if (u_egg <= 0.28f)
+            core_r = lerpf(core_r * 0.36f, 17.5f, smooth01((u_egg - 0.16f) / 0.12f));
+        else
+            core_r = lerpf(core_r, 17.5f, bh_env);
+    }
 
     /* Algo-specific centerpiece layer (crossfaded via algo_t) */
     if (mt < 1.0f)
         centre_algo(ORDER[vis->algo_prev], 1.0f - mt, t, spin_fwd, core_r, sweep, lev_s, beat_p);
     centre_algo(algo, mt, t, spin_fwd, core_r, sweep, lev_s, beat_p);
 
+    /* Event Horizon Easter Egg: Gravitational Lensing Einstein Rings + Twin Relativistic Polar Jets */
+    if (bh_env > 0.02f) {
+        g_mode(G_ADD);
+        for (i = 0; i < 24; i++) {
+            f32 u = fractf(hsh((uint32_t)i + 301u) + t * (0.95f + 0.45f * bh_env));
+            f32 r = lerpf(84.0f, core_r + 1.5f, u * u);
+            f32 an = hsh((uint32_t)i + 340u) + u * 0.45f + spin_fwd * 0.6f;
+            f32 an0 = an - 0.06f;
+            g_beam(120.0f + cos_turns(an0) * (r + 10.0f), 120.0f + sin_turns(an0) * (r + 10.0f),
+                   120.0f + cos_turns(an) * r, 120.0f + sin_turns(an) * r,
+                   1.4f, 0.6f, 0.0f, 0.72f * bh_env * u, 0.4f);
+        }
+        g_mode(G_MAX);
+
+        for (k = 0; k < 3; k++) {
+            f32 er = core_r * (1.28f + (f32)k * 0.42f) + 2.5f * sin_turns(t * 2.5f + (f32)k * 0.25f);
+            g_ring(120.0f, 120.0f, er, 2.0f - (f32)k * 0.4f, (0.92f - (f32)k * 0.22f) * bh_env);
+            g_arc(120.0f, 120.0f, er + 4.0f, spin_fwd + (f32)k * 0.3f, spin_fwd + (f32)k * 0.3f + 0.28f,
+                  1.4f, 0.78f * bh_env);
+        }
+
+        if (bh_jet > 0.02f) {
+            for (k = -1; k <= 1; k += 2) {
+                f32 L = 122.0f * ease_out(bh_jet);
+                f32 w_tip = 11.0f * bh_jet;
+                f32 y_end = 120.0f + (f32)k * L;
+                f32 wob = 2.5f * sin_turns(t * 3.0f) * (f32)k;
+                int j;
+                g_mode(G_ADD);
+                g_beam(120.0f, 120.0f, 120.0f + wob, y_end, 4.5f, w_tip * 1.9f, 0.96f * bh_jet, 0.35f * bh_jet, 0.85f);
+                g_beam(120.0f, 120.0f, 120.0f + wob, y_end, 2.2f, 4.0f, 1.0f * bh_jet, 0.65f * bh_jet, 0.25f);
+                for (j = 0; j < 4; j++) {
+                    f32 ku = fractf(t * 2.8f + (f32)j * 0.25f);
+                    f32 ky = 120.0f + (f32)k * (core_r + ku * (L - core_r));
+                    f32 kx = 120.0f + sin_turns(ku * 2.0f + (f32)j * 0.25f) * (3.5f * ku + 1.0f);
+                    g_disc(kx, ky, 2.6f * (1.0f - ku * 0.4f) * bh_jet, (1.0f - ku * 0.5f) * bh_jet);
+                }
+                g_mode(G_MAX);
+                g_line(120.0f, 120.0f, 120.0f + wob, y_end, 2.2f, bh_jet);
+            }
+        }
+    }
+
     /* Central black singularity eclipse core */
     g_mode(G_ADD);
-    g_glow(120.0f, 120.0f, core_r * 2.5f, 0.34f + 0.42f * sweep + 0.52f * flare_max + 0.14f * lev_s);
+    g_glow(120.0f, 120.0f, core_r * (2.5f + 1.2f * bh_env),
+           sat(0.34f + 0.42f * sweep + 0.52f * flare_max + 0.14f * lev_s + 0.55f * bh_env));
     g_mode(G_PAINT);
     g_disc(120.0f, 120.0f, core_r, 0.0f);
     g_mode(G_MAX);
-    g_ring(120.0f, 120.0f, core_r, 1.8f + 1.2f * flare_max, 0.92f + 0.08f * flare_max);
-    g_ring(120.0f, 120.0f, core_r * 0.55f, 1.0f, 0.22f + 0.35f * flare_max);
+    g_ring(120.0f, 120.0f, core_r, 1.8f + 1.2f * flare_max + 1.2f * bh_env, sat(0.92f + 0.08f * flare_max + 0.08f * bh_env));
+    if (bh_env < 0.2f)
+        g_ring(120.0f, 120.0f, core_r * 0.55f, 1.0f, (0.22f + 0.35f * flare_max) * (1.0f - bh_env * 5.0f));
 
     /* 4 Distinct Orbiting Occult Planetary Sigils with motion trails */
     for (i = 0; i < 4; i++) {
         f32 px, py, tx, ty, t_cur, pr;
         int seg;
         if (i < 2) {
-            f32 r_orb = (i == 0) ? 84.0f : 115.0f;
+            f32 r_orb = ((i == 0) ? 84.0f : 115.0f) * pinch;
             f32 dir = (i == 0) ? 1.0f : -1.0f;
             t_cur = dir * spin_fwd + (f32)i * 0.42f;
             px = 120.0f + cos_turns(t_cur) * r_orb;
@@ -556,11 +642,11 @@ static SMALL void orbit_draw(const Vis *vis)
             f32 dir = (i == 2) ? 1.0f : -1.0f;
             f32 lx, ly;
             t_cur = dir * (spin_ph * 2.0f) + (f32)i * 0.27f;
-            ellipse_pt(120.0f, 120.0f, 113.0f, ry_warp, rot_e, t_cur, &px, &py);
+            ellipse_pt(120.0f, 120.0f, 113.0f * pinch, ry_warp, rot_e, t_cur, &px, &py);
             lx = px; ly = py;
             for (seg = 1; seg <= 8; seg++) {
                 f32 a = (1.0f - (f32)seg / 8.0f) * (0.68f + 0.32f * sweep);
-                ellipse_pt(120.0f, 120.0f, 113.0f, ry_warp, rot_e, t_cur - dir * (f32)seg * 0.020f, &tx, &ty);
+                ellipse_pt(120.0f, 120.0f, 113.0f * pinch, ry_warp, rot_e, t_cur - dir * (f32)seg * 0.020f, &tx, &ty);
                 g_line(lx, ly, tx, ty, 2.4f - (f32)seg * 0.22f, a);
                 lx = tx;
                 ly = ty;
@@ -595,7 +681,6 @@ static SMALL void orbit_draw(const Vis *vis)
         }
     }
 
-    saucer(vis);
     g_mode(G_MAX);
 }
 
@@ -603,7 +688,7 @@ const InstDef inst_orbit = {
     "ORBIT",
     {206, 224, 255},
     {"SWEEP", "SPIN", "SHIMMER", "GRAVITY"},
-    {"NEBULA", "DRIFT", "PULSAR", "COMET", "QUASAR", "RADIO", "WARP", "HOLE"},
+    {"NEBULA", "DRIFT", "PULSAR", "COMET", "QUASAR", "RADIO", "WARP", "HOLE", "SHUTTER"},
     {{55, 30, 35, 15}, 0, {34, 60, 85, 72}, {0, 55, 0, 0}, {30, 5, 66, 52}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     orbit_block, orbit_note, orbit_render, 0, orbit_draw,

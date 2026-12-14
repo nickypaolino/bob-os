@@ -164,7 +164,7 @@ static void acid_render(Voice *v, const Blk *b, f32 *out, int n)
                 k = kmax * r * (0.45f + 0.55f * r);
                 k = minf(24.8f, k * (1.0f + 0.14f * acc));
                 in_gain = (algo == 2 ? 1.50f : (algo == 5 ? 1.45f : 1.25f)) * (1.0f + 0.45f * acc);
-                post_gain = (1.0f + 0.45f * acc) * (1.0f + 0.085f * k);
+                post_gain = (1.0f + 0.45f * acc) * (1.0f + 0.025f * k);
             }
 
             for (i = 0; i < sub; i++) {
@@ -256,15 +256,15 @@ static void acid_render(Voice *v, const Blk *b, f32 *out, int n)
                 } else if (algo == 2) {          /* DEVIL: hot post-filter saturation */
                     out_s = softclip(y4 * (1.45f + 0.9f * acc)) * 0.95f;
                 } else if (algo == 7) {          /* BP-SQUELCH */
-                    out_s = softclip((y2 - y4) * 2.2f) + sub_s;
+                    out_s = softclip((y2 - y4) * 2.2f);
                 } else if (algo == 8) {          /* SUB-ACID */
-                    out_s = y4 * 0.86f + sub_s;
+                    out_s = y4 * 0.86f;
                 } else {
                     out_s = y4;
                 }
 
                 dc += (out_s - dc) * 0.0012f;
-                out[done + i] = (out_s - dc) * post_gain;
+                out[done + i] = (out_s - dc) * post_gain + sub_s * (1.0f + 0.35f * acc);
 
                 pa += da; if (pa >= 1.0f) pa -= 1.0f;
                 pb += db; if (pb >= 1.0f) pb -= 1.0f;
@@ -313,7 +313,7 @@ typedef struct AcidFrame {
     f32 petal_scale, sub_mix, frac_mix, razor;
     f32 slide, reso, env_lift, beat_p, lev_s;
     f32 acc_flash, acc_wave_r, acc_wave_a;
-    f32 twin_det, bp_r, center_r, dim_g;
+    f32 twin_det, bp_r, center_r, dim_g, unfold;
 } AcidFrame;
 
 static struct {
@@ -323,7 +323,11 @@ static struct {
     f32 slide_amt, slide_v;
     f32 lev_s, env_s;
     f32 acc_flash, acc_wave_r, acc_wave_a;
-    uint32_t seen_notes;
+    f32 egg_t, egg_cool, egg_clk;
+    f32 hist_t[6];
+    uint8_t hist_p[6];
+    uint8_t hist_i, hist_n;
+    uint32_t seen_notes, egg_seen;
     uint32_t seen_s[NVOICE];
 } av;
 
@@ -364,7 +368,7 @@ static void acid_raster_mandala(const AcidFrame *f)
     f32 slide = f->slide, reso = f->reso, env_lift = f->env_lift;
     f32 petal_scale = f->petal_scale, sub_mix = f->sub_mix, frac_mix = f->frac_mix, razor = f->razor;
     f32 acc_wave_r = f->acc_wave_r, acc_wave_a = f->acc_wave_a;
-    f32 twin_det = f->twin_det, bp_r = f->bp_r, center_r = f->center_r;
+    f32 twin_det = f->twin_det, bp_r = f->bp_r, center_r = f->center_r, unfold = f->unfold;
     f32 gain_m = 0.86f + 0.14f * f->beat_p + 0.18f * f->acc_flash;
     f32 scale255 = 255.0f * f->dim_g;
     f32 spine_k = 19.0f + 8.0f * reso;
@@ -382,14 +386,14 @@ static void acid_raster_mandala(const AcidFrame *f)
             f32 fdx = (f32)dx;
             f32 r = sqrtfx(fdx * fdx + fdy * fdy);
             f32 theta = acid_atan2_turns(fdy, fdx);
-            f32 lr = log2fx(r + 16.0f);
+            f32 lr = unfold > 0.0f ? log2fx(maxf(4.0f, r - unfold * 18.0f) + 16.0f) : log2fx(r + 16.0f);
             f32 shear = slide * 0.028f * sin_turns(lr * 0.5f - zoom_p);
             f32 ang1 = (theta + rot_outer + shear) * folds;
             f32 ang2 = (theta + rot_inner - shear * 0.65f) * folds + 0.5f;
             f32 w1 = absf(fractf(ang1) - 0.5f) * 2.0f;
             f32 w2 = absf(fractf(ang2) - 0.5f) * 2.0f;
             f32 b1 = lr * petal_scale - zoom_p;
-            f32 outer_fade = sat((r - 22.0f) * (1.0f / 28.0f));
+            f32 outer_fade = sat((r - (22.0f + unfold * 36.0f)) * (1.0f / 28.0f));
             f32 arch1, d1, ridge1, d2, ridge2, d3, ridge3, spine, jewel, center_fade, val;
 
             if (shape == 1)
@@ -457,8 +461,9 @@ static void acid_raster_mandala(const AcidFrame *f)
 static APART void acid_draw_frames(const AcidFrame *f, f32 cut, f32 lfo)
 {
     const f32 cx = 120.0f, cy = 120.0f;
-    f32 r_star = 34.0f + 26.0f * cut + 14.0f * f->env_lift + 5.0f * f->beat_p + 2.5f * lfo;
-    f32 r_outer = (86.0f + 32.0f * f->reso + 14.0f * f->env_lift) * ACID_ALGO_VIS[f->shape].outer_mul;
+    f32 unfold = f->unfold;
+    f32 r_star = (34.0f + 26.0f * cut + 14.0f * f->env_lift + 5.0f * f->beat_p + 2.5f * lfo) * (1.0f + 0.72f * unfold);
+    f32 r_outer = (86.0f + 32.0f * f->reso + 14.0f * f->env_lift) * ACID_ALGO_VIS[f->shape].outer_mul * (1.0f + 0.24f * unfold);
     f32 sq[8], poly[24];
     int i, k, nv;
 
@@ -505,7 +510,7 @@ static APART void acid_draw_frames(const AcidFrame *f, f32 cut, f32 lfo)
         g_ring(cx, cy, f->bp_r, 1.6f + 0.8f * f->reso, 0.55f + 0.35f * f->env_lift);
 }
 
-static APART void acid_draw_bloom(const AcidFrame *f)
+static APART void acid_draw_bloom(const AcidFrame *f, int draw_center_eye)
 {
     const f32 cx = 120.0f, cy = 120.0f;
     f32 shock[24];
@@ -534,12 +539,103 @@ static APART void acid_draw_bloom(const AcidFrame *f)
         }
     }
 
-    g_mode(G_MAX);
-    g_ring(cx, cy, (f->center_r - 2.5f) + 3.5f * f->beat_p + 4.5f * f->acc_flash, 1.8f, 0.98f);
+    if (!draw_center_eye) {
+        g_mode(G_MAX);
+        g_ring(cx, cy, (f->center_r - 2.5f) + 3.5f * f->beat_p + 4.5f * f->acc_flash, 1.8f, 0.98f);
+        g_mode(G_PAINT);
+        g_disc(cx, cy, (f->center_r - 7.0f) + 2.0f * f->acc_flash, 0.0f);
+        g_mode(G_MAX);
+        g_disc(cx, cy, 2.5f + 1.5f * f->beat_p + 0.8f * f->lev_s, 0.98f);
+    }
+}
+
+/* (hidden) rapid hand-played acid runs or high-resonance squelches open the Third Eye + Metatron Iris */
+static APART void acid_draw_third_eye(f32 t, f32 unfold, f32 eye_open)
+{
+    const f32 cx = 120.0f, cy = 120.0f;
+    const f32 ew = 62.0f * sat(unfold * 1.15f);
+    const f32 eh = 34.0f * eye_open;
+    f32 pulse = 0.5f + 0.5f * sin_turns(t * 3.0f);
+    f32 r_iris, mrot, hx[6], hy[6], top[2 * 25], bot[2 * 25];
+    int i, s;
+
+    /* 1. 24 Radiating Laser Rays piercing outward from behind the eye */
+    g_mode(G_ADD);
+    for (i = 0; i < 24; i++) {
+        f32 th = (f32)i * (1.0f / 24.0f) + t * ((i & 1) ? 0.08f : -0.08f);
+        f32 cs = cos_turns(th), sn = sin_turns(th);
+        f32 r0 = 24.0f * unfold;
+        f32 r1 = (i & 1) ? (115.0f + 45.0f * pulse) : 165.0f;
+        f32 la = ((i & 1) ? 0.42f : 0.78f) * eye_open;
+        g_beam(cx + cs * r0, cy + sn * r0, cx + cs * r1, cy + sn * r1,
+               (i & 1) ? 1.4f : 2.8f, 0.6f, la, 0.0f, 0.45f);
+    }
+    g_glow(cx, cy, 56.0f + 22.0f * pulse, 0.52f * eye_open);
+
+    /* 2. Clean black vesica-piscis eye interior cutout */
     g_mode(G_PAINT);
-    g_disc(cx, cy, (f->center_r - 7.0f) + 2.0f * f->acc_flash, 0.0f);
+    for (i = 0; i < 16; i++) {
+        f32 u0 = (f32)i / 16.0f * 2.0f - 1.0f;
+        f32 u1 = (f32)(i + 1) / 16.0f * 2.0f - 1.0f;
+        f32 x0 = cx + u0 * ew, x1 = cx + u1 * ew;
+        f32 y0_off = eh * (1.0f - u0 * u0);
+        f32 y1_off = eh * (1.0f - u1 * u1);
+        f32 q[8] = {x0, cy - y0_off, x1, cy - y1_off, x1, cy + y1_off, x0, cy + y0_off};
+        g_fill(q, 4, 0.0f);
+    }
+
+    /* 3. Metatron Iris inside the Third Eye */
     g_mode(G_MAX);
-    g_disc(cx, cy, 2.5f + 1.5f * f->beat_p + 0.8f * f->lev_s, 0.98f);
+    r_iris = minf(27.0f, eh * 0.90f + 7.0f);
+    mrot = t * 0.36f;
+    for (i = 0; i < 6; i++) {
+        f32 th = mrot + (f32)i * (1.0f / 6.0f);
+        f32 u, lim;
+        hx[i] = cx + r_iris * cos_turns(th);
+        hy[i] = cy + r_iris * sin_turns(th);
+        u = clampf((hx[i] - cx) / maxf(1.0f, ew), -1.0f, 1.0f);
+        lim = eh * (1.0f - u * u) - 1.2f;
+        hy[i] = clampf(hy[i], cy - lim, cy + lim);
+    }
+    for (i = 0; i < 6; i++) {
+        int i1 = (i + 1) % 6, i2 = (i + 2) % 6, i3 = (i + 3) % 6;
+        g_line(hx[i], hy[i], hx[i1], hy[i1], 1.3f, 0.90f * eye_open);
+        g_line(hx[i], hy[i], hx[i2], hy[i2], 1.2f, 0.80f * eye_open);
+        g_line(hx[i], hy[i], hx[i3], hy[i3], 1.0f, 0.50f * eye_open);
+        g_disc(hx[i], hy[i], 2.1f * eye_open, 0.95f * eye_open);
+    }
+    g_ring(cx, cy, r_iris, 1.8f, 0.96f * eye_open);
+    g_ring(cx, cy, r_iris * 0.56f, 1.2f, 0.82f * eye_open);
+
+    /* Sacred vertical diamond pupil */
+    {
+        f32 pw = 5.2f * eye_open, ph = minf(12.5f, eh * 0.65f);
+        f32 dm[8] = {cx, cy - ph, cx + pw, cy, cx, cy + ph, cx - pw, cy};
+        g_mode(G_PAINT);
+        g_fill(dm, 4, 0.0f);
+        g_mode(G_MAX);
+        g_poly(dm, 4, 1, 1.5f, eye_open);
+        g_disc(cx, cy, 2.5f * eye_open, 1.0f);
+    }
+
+    /* 4. Crisp Vesica Piscis outline & mystic crown/nadir triangles */
+    for (i = 0; i <= 24; i++) {
+        f32 u = (f32)i / 24.0f * 2.0f - 1.0f;
+        f32 x = cx + u * ew;
+        f32 arc = 1.0f - u * u;
+        top[2 * i] = x;
+        top[2 * i + 1] = cy - eh * arc;
+        bot[2 * i] = x;
+        bot[2 * i + 1] = cy + eh * arc;
+    }
+    g_poly(top, 25, 0, 2.4f, 1.0f);
+    g_poly(bot, 25, 0, 2.4f, 1.0f);
+    for (s = -1; s <= 1; s += 2) {
+        f32 y_base = cy + (f32)s * (eh + 8.0f);
+        f32 y_tip = cy + (f32)s * (eh + 24.0f);
+        f32 tr[6] = {cx - 14.0f * eye_open, y_base, cx + 14.0f * eye_open, y_base, cx, y_tip};
+        g_poly(tr, 3, 1, 1.4f, 0.85f * eye_open);
+    }
 }
 
 static SMALL void acid_draw(const Vis *vis)
@@ -552,6 +648,7 @@ static SMALL void acid_draw(const Vis *vis)
     const AcidAlgoVis *av_cfg;
     AcidFrame fr;
     f32 ui_dim, dim_g, max_env = 0.0f, min_age = 1e9f, new_pitch = av.target_pitch, trig_vel = 0.78f;
+    f32 unfold = 0.0f, eye_open = 0.0f;
     int i, trig_note = 0, trig_slide = 0, gated_n = 0, dim256;
 
     if (algo < 0 || algo >= NALGO)
@@ -579,9 +676,69 @@ static SMALL void acid_draw(const Vis *vis)
         av.lev_s = av.env_s = 0.0f;
         av.acc_flash = av.acc_wave_a = 0.0f;
         av.acc_wave_r = 999.0f;
+        av.egg_t = av.egg_cool = av.egg_clk = 0.0f;
+        av.hist_i = av.hist_n = 0;
         av.seen_notes = vis->notes;
+        av.egg_seen = vis->hand;
         for (i = 0; i < NVOICE; i++)
             av.seen_s[i] = vis->v[i].serial;
+    }
+
+    /* Hidden Third Eye trigger: 6 rapid hand-played notes within 1.5s (high RESO/CUTOFF or acid pitch run) */
+    av.egg_clk += dt;
+    if (av.egg_t > 0.0f)
+        av.egg_t = maxf(0.0f, av.egg_t - dt);
+    if (av.egg_cool > 0.0f)
+        av.egg_cool = maxf(0.0f, av.egg_cool - dt);
+    if (av.egg_clk > 1000.0f && av.egg_t <= 0.0f) {
+        av.egg_clk = 0.0f;
+        av.hist_i = av.hist_n = 0;
+    }
+    if (vis->hand != av.egg_seen) {
+        uint32_t d = vis->hand - av.egg_seen;
+        int add = d > 4u ? 4 : (int)d;
+        int k;
+        av.egg_seen = vis->hand;
+        if (av.egg_t <= 0.0f && av.egg_cool <= 0.0f && EGGS_ON) {
+            uint8_t hp = (uint8_t)clampf(vis->hand_pitch + 0.5f, 0.0f, 127.0f);
+            for (k = 0; k < add; k++) {
+                av.hist_t[av.hist_i] = av.egg_clk;
+                av.hist_p[av.hist_i] = hp;
+                av.hist_i = (uint8_t)((av.hist_i + 1u) % 6u);
+                if (av.hist_n < 6u)
+                    av.hist_n++;
+            }
+            if (av.hist_n == 6u) {
+                int oldest = (int)av.hist_i, changes = 0;
+                f32 span = av.egg_clk - av.hist_t[oldest];
+                for (k = 0; k < 5; k++) {
+                    int a = (oldest + k) % 6, b = (oldest + k + 1) % 6;
+                    if (av.hist_p[a] != av.hist_p[b])
+                        changes++;
+                }
+                if (span <= 1.5f && (reso > 0.65f || cut > 0.65f || changes >= 4)) {
+                    av.egg_t = 3.2f;
+                    av.egg_cool = 6.0f;
+                    av.hist_n = 0;
+                }
+            }
+        }
+    }
+    if (av.egg_t > 0.0f) {
+        f32 u = sat(1.0f - av.egg_t * (1.0f / 3.2f));
+        if (u < 0.26f)
+            unfold = smooth01(u * (1.0f / 0.26f));
+        else if (u < 0.76f)
+            unfold = 1.0f;
+        else
+            unfold = 1.0f - smooth01((u - 0.76f) * (1.0f / 0.24f));
+
+        if (u >= 0.08f && u < 0.32f)
+            eye_open = smooth01((u - 0.08f) * (1.0f / 0.24f));
+        else if (u >= 0.32f && u < 0.74f)
+            eye_open = 1.0f;
+        else if (u >= 0.74f && u < 0.92f)
+            eye_open = 1.0f - smooth01((u - 0.74f) * (1.0f / 0.18f));
     }
 
     for (i = 0; i < NVOICE; i++) {
@@ -677,14 +834,17 @@ static SMALL void acid_draw(const Vis *vis)
         fr.acc_wave_a = av.acc_wave_a;
         fr.twin_det = fr.shape == 6 ? (0.16f + 0.34f * envmod + 0.12f * sin_turns(vis->t * 0.4f)) : 0.0f;
         fr.bp_r = 46.0f + 56.0f * cut + 24.0f * env_lift;
-        fr.center_r = fr.shape == 7 ? (16.0f + 8.0f * cut + 6.0f * env_lift) : 13.0f;
+        fr.center_r = (fr.shape == 7 ? (16.0f + 8.0f * cut + 6.0f * env_lift) : 13.0f) + unfold * 56.0f;
         fr.dim_g = dim_g;
+        fr.unfold = unfold;
     }
 
     acid_raster_mandala(&fr);
     g_dim(dim_g);
     acid_draw_frames(&fr, cut, vis->lfo);
-    acid_draw_bloom(&fr);
+    acid_draw_bloom(&fr, eye_open > 0.02f);
+    if (eye_open > 0.02f)
+        acid_draw_third_eye(vis->t, unfold, eye_open);
     g_dim(ui_dim);
     g_mode(G_MAX);
 }

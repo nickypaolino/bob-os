@@ -54,9 +54,10 @@ static const Kit KITS[NALGO] = {
     {0.92f, 0.9f, 0.9f, 1.2f, 0.6f, 0.2f, 0.75f, 0, 1},       /* DUST */
     {1.9f, 0.25f, 0.5f, 0.2f, 0.7f, 0.0f, 0.0f, 1, 1},        /* WOOD */
     {1.45f, 0.4f, 1.0f, 0.5f, 1.35f, 2.0f, 0.0f, 0, 1},       /* TIN */
-    {1.3f, 0.5f, 1.3f, 0.3f, 0.8f, 0.5f, 0.0f, 0, -1},        /* TABLA */
-    {2.2f, 3.0f, 1.0f, 0.3f, 1.2f, 0.0f, 0.15f, 2, 1},        /* ZAP */
+    {1.08f, 1.35f, 0.85f, 1.15f, 1.40f, 0.08f, 0.0f, 0, 1},   /* 909 */
+    {0.94f, 1.65f, 1.35f, 1.05f, 0.72f, 0.25f, 0.10f, 0, 1},  /* RUMBLE */
     {1.0f, 0.6f, 0.8f, 1.6f, 1.0f, 1.1f, 0.4f, 1, 1},         /* JUNK */
+    {0.98f, 1.80f, 0.72f, 1.45f, 1.25f, 0.65f, 0.30f, 2, 1},  /* SCHRANZ */
 };
 
 static struct {
@@ -68,7 +69,7 @@ static const f32 METAL[6] = {1.0f, 1.4471f, 1.6170f, 1.9265f, 2.5028f, 2.6637f};
 
 static void bonk_block(const Blk *b)
 {
-    K.algo = b->algo;
+    K.algo = iclamp(b->algo, 0, NALGO - 1);
     K.tune = (b->k[0] - 0.5f) * 24.0f;
     K.dec = exp2fx((b->k[1] - 0.5f) * 5.4f);
     K.punch = b->k[2];
@@ -84,6 +85,7 @@ static void bonk_note(Voice *v, const Blk *b)
     v->s[4] = v->s[5] = v->s[6] = v->s[7] = 1.0f;
     v->s[0] = v->s[1] = v->s[2] = v->s[3] = 0.0f;
     v->s[9] = 0.0f;
+    v->s[10] = 0.0f;
     v->s[11] = 0.0f;
     v->s[13] = 1.0f;
     for (i = 0; i < 6; i++)
@@ -108,12 +110,16 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 f0 = d->f0 * ratio, sweep = d->sweep * k->sweep * (0.35f + 1.3f * K.punch) * (f32)k->updown;
     f32 kt = 1.0f - onepole_k(d->tdec * dec, b->sr), kn = 1.0f - onepole_k(d->ndec * dec, b->sr);
     f32 km = 1.0f - onepole_k(d->mdec * dec, b->sr), ks = 1.0f - onepole_k(d->tsw * (k->updown < 0 ? 4.0f : 1.0f), b->sr);
-    f32 at = v->s[4], an = v->s[5], am = v->s[6], sw = v->s[7], ph = v->s[9], fb = v->s[11];
+    f32 at = v->s[4], an = v->s[5], am = v->s[6], sw = v->s[7], ph = v->s[9], rlp = v->s[10], fb = v->s[11];
     f32 nlev = d->nlev * k->noise * (1.0f + 0.9f * K.dirt), tone = d->tone, mlev = d->mlev;
     f32 mf = (type == COW ? d->f0 : 320.0f) * ratio * (type == CRASH ? 1.31f : 1.0f);
     f32 drive = 1.0f + 2.5f * K.punch + 3.0f * K.dirt, click = (type == KICK || type <= TOMH) ? 0.5f * K.punch : 0.0f;
     f32 crush = clampf(k->crush + 0.8f * K.dirt * K.dirt, 0.0f, 0.95f), hold = v->s[12], hc = v->s[13], hstep = 1.0f - crush * 0.93f;
+    f32 rk = onepole_k(1.0f / (H1_TAU * 110.0f), b->sr);
     int nmet = type == COW ? 2 : 6, clap = type == CLAP;
+    int is_909 = K.algo == 5, is_rumble = (K.algo == 6 && type == KICK), is_schranz = K.algo == 8;
+    if (is_909 && type == KICK)
+        click += 0.35f * (0.4f + 0.6f * K.punch);
 
     if (type == OHAT && v->u[2] != hat_gen)      /* a closed hat chokes the open one */
         km = 0.995f;
@@ -152,8 +158,20 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
             default: x = fb; break;
             }
             x *= tone * at;
-            if (click > 0.0f && v->u[1] < 96u)
-                x += click * (1.0f - (f32)v->u[1] * (1.0f / 96.0f));
+            if (click > 0.0f && v->u[1] < 96u) {
+                /* Zero-mean damped bipolar click transient (no raw DC step pop) */
+                f32 cu = 1.0f - (f32)v->u[1] * (1.0f / 96.0f);
+                x += click * cu * cu * tsin((f32)v->u[1] * (1.0f / 26.0f));
+            }
+            if (is_rumble) {
+                /* Ducked 110 Hz LP techno rumble tail with true sub-octave phase (zero DC offset) */
+                v->ph[0] += f * 0.5f;
+                if (v->ph[0] >= 1.0f) v->ph[0] -= 1.0f;
+                f32 rsrc = noise_s(&v->u[0]) * 0.75f + tsin(v->ph[0]) * 0.45f;
+                rlp += (rsrc - rlp) * rk;
+                f32 duck = 1.0f - at * at;
+                x += rlp * duck * sqrtfx(at) * (1.15f + 0.65f * K.dirt);
+            }
             at *= kt;
         }
         if (nlev > 0.0f) {
@@ -178,7 +196,12 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
             am *= km;
         }
         v->u[1]++;
-        x = softclip(x * drive) * (1.0f / (0.55f + 0.45f * drive));
+        if (is_schranz) {
+            f32 sdrv = 1.8f + 2.6f * K.punch + 2.8f * K.dirt;
+            x = (softclip(x * sdrv + 0.28f) - softclip(0.28f)) * (0.95f / (0.65f + 0.35f * sdrv));
+        } else {
+            x = softclip(x * drive) * (1.0f / (0.55f + 0.45f * drive));
+        }
         if (crush > 0.01f) {                     /* fewer samples, the cheap way */
             hc += hstep;
             if (hc >= 1.0f) {
@@ -189,7 +212,7 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
         }
         out[i] = x;
     }
-    v->s[4] = at; v->s[5] = an; v->s[6] = am; v->s[7] = sw; v->s[9] = ph; v->s[11] = fb; v->s[12] = hold; v->s[13] = hc;
+    v->s[4] = at; v->s[5] = an; v->s[6] = am; v->s[7] = sw; v->s[9] = ph; v->s[10] = rlp; v->s[11] = fb; v->s[12] = hold; v->s[13] = hc;
 }
 
 /* ---- picture: Full-Screen 240x240 Brutalist Dark-Techno Drum Reactor ------------------ */
@@ -207,6 +230,10 @@ static f32 grain_t, jit[NDRUM][2];
 static f32 hex_rot_a, hex_rot_b, hex_slam, hex_slam_v;
 static f32 tri_flash_a, tri_flash_b, core_pop, core_pop_v;
 static f32 kick_wave, kick_wv_a, shake_mag, cross_a, cross_x, cross_y, lev_s;
+static f32 bnk_egg_t, bnk_egg_cool, bnk_egg_clk;
+static f32 bnk_hist_t[8];
+static uint8_t bnk_hist_i, bnk_hist_n;
+static uint32_t bnk_egg_seen;
 
 static f32 hashf(uint32_t i)
 {
@@ -370,6 +397,56 @@ static APART void draw_tectonic_tri(f32 cx, f32 cy, f32 rx, f32 ry, f32 rot, f32
     }
 }
 
+/* (hidden) 8 rapid hand-played drum hits within 1.4s trigger Warehouse Strobe rave lighting */
+static APART void bonk_warehouse_strobe(f32 t, f32 rave, uint32_t f20)
+{
+    int b, side, r;
+    f32 beat_drop, bar_h;
+
+    if (rave <= 0.04f)
+        return;
+
+    /* 1. Overhead Warehouse Strobe Cone Beams */
+    g_mode(G_ADD);
+    for (b = 0; b < 4; b++) {
+        f32 ox = 32.0f + (f32)b * 58.6f;
+        f32 sw = 68.0f * sin_turns(t * 1.1f + (f32)b * 0.25f) * ((b & 1) ? -1.0f : 1.0f);
+        f32 ba = (0.34f + 0.36f * ((f20 % 4u == 0u) ? 1.0f : 0.25f)) * rave;
+        g_beam(ox, -4.0f, ox + sw, 246.0f, 4.0f, 44.0f, ba, 0.04f, 0.85f);
+    }
+
+    /* 2. Twin Scanning Galvo Laser Fans */
+    for (side = -1; side <= 1; side += 2) {
+        f32 lx = side < 0 ? 6.0f : 234.0f;
+        f32 ly = 18.0f;
+        f32 sweep = 0.14f * sin_turns(t * 1.5f + (side < 0 ? 0.0f : 0.35f));
+        for (r = 0; r < 6; r++) {
+            f32 ang = (side < 0 ? 0.125f : 0.375f) + ((f32)r - 2.5f) * 0.036f + sweep;
+            f32 ex = lx + cos_turns(ang) * 320.0f;
+            f32 ey = ly + sin_turns(ang) * 320.0f;
+            g_beam(lx, ly, ex, ey, 1.6f, 1.0f, 0.72f * rave, 0.18f * rave, 0.25f);
+        }
+    }
+
+    /* 3. Heavy Sub-Bass Shutter Bars pulsing at top/bottom + mid sweep */
+    beat_drop = (f20 % 4u == 0u) ? 1.0f : ((f20 % 4u == 1u) ? 0.55f : 0.18f);
+    bar_h = (10.0f + 24.0f * beat_drop) * rave;
+    g_mode(G_PAINT);
+    g_rect(0.0f, 0.0f, 240.0f, bar_h, 0.0f);
+    g_rect(0.0f, 240.0f - bar_h, 240.0f, bar_h, 0.0f);
+    g_mode(G_MAX);
+    g_line(0.0f, bar_h, 240.0f, bar_h, 2.2f, 0.96f * rave);
+    g_line(0.0f, 240.0f - bar_h, 240.0f, 240.0f - bar_h, 2.2f, 0.96f * rave);
+    if ((f20 % 4u) <= 1u) {
+        f32 sy = 44.0f + 152.0f * fractf(t * 3.4f);
+        g_mode(G_PAINT);
+        g_rect(0.0f, sy - 6.0f, 240.0f, 12.0f, 0.0f);
+        g_mode(G_MAX);
+        g_line(0.0f, sy - 6.0f, 240.0f, sy - 6.0f, 1.4f, 0.85f * rave);
+        g_line(0.0f, sy + 6.0f, 240.0f, sy + 6.0f, 1.4f, 0.85f * rave);
+    }
+}
+
 static SMALL APART void bonk_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, tune = vis->k[0], decay = vis->k[1], punch = vis->k[2], dirt = vis->k[3];
@@ -378,8 +455,9 @@ static SMALL APART void bonk_draw(const Vis *vis)
     f32 lw = 1.75f + 2.0f * punch;
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
     f32 px[NDRUM], py_s[NDRUM], shake_x = 0.0f, shake_y = 0.0f;
-    f32 r_hex, rx_hex, ry_hex, fall_tri = 0.0f, frac_amt;
-    int i, j, k, algo = vis->algo, act[NDRUM], nact = 0;
+    f32 r_hex, rx_hex, ry_hex, fall_tri = 0.0f, frac_amt, rave = 0.0f, extra_shake = 0.0f;
+    uint32_t f20 = 0u;
+    int i, j, k, algo = vis->algo, act[NDRUM], nact = 0, strobe_inv = 0;
 
     if (vis->fresh) {
         for (i = 0; i < NDRUM; i++) {
@@ -399,6 +477,53 @@ static SMALL APART void bonk_draw(const Vis *vis)
         kick_wave = 1.0f;
         kick_wv_a = shake_mag = cross_a = lev_s = 0.0f;
         cross_x = cross_y = 120.0f;
+        bnk_egg_t = bnk_egg_cool = bnk_egg_clk = 0.0f;
+        bnk_hist_i = bnk_hist_n = 0;
+        bnk_egg_seen = vis->hand;
+    }
+
+    /* Hidden Warehouse Strobe trigger: 8 rapid hand-played hits within 1.4s */
+    bnk_egg_clk += dt;
+    if (bnk_egg_t > 0.0f)
+        bnk_egg_t = maxf(0.0f, bnk_egg_t - dt);
+    if (bnk_egg_cool > 0.0f)
+        bnk_egg_cool = maxf(0.0f, bnk_egg_cool - dt);
+    if (bnk_egg_clk > 1000.0f && bnk_egg_t <= 0.0f) {
+        bnk_egg_clk = 0.0f;
+        bnk_hist_i = bnk_hist_n = 0;
+    }
+    if (vis->hand != bnk_egg_seen) {
+        uint32_t d = vis->hand - bnk_egg_seen;
+        int add = d > 4u ? 4 : (int)d;
+        bnk_egg_seen = vis->hand;
+        if (bnk_egg_t <= 0.0f && bnk_egg_cool <= 0.0f && EGGS_ON) {
+            for (k = 0; k < add; k++) {
+                bnk_hist_t[bnk_hist_i] = bnk_egg_clk;
+                bnk_hist_i = (uint8_t)((bnk_hist_i + 1u) & 7u);
+                if (bnk_hist_n < 8u)
+                    bnk_hist_n++;
+            }
+            if (bnk_hist_n == 8u) {
+                f32 span = bnk_egg_clk - bnk_hist_t[bnk_hist_i];
+                if (span <= 1.4f) {
+                    bnk_egg_t = 3.2f;
+                    bnk_egg_cool = 6.0f;
+                    bnk_hist_n = 0;
+                }
+            }
+        }
+    }
+    if (bnk_egg_t > 0.0f) {
+        f32 u = sat(1.0f - bnk_egg_t * (1.0f / 3.2f));
+        if (u < 0.14f)
+            rave = smooth01(u * (1.0f / 0.14f));
+        else if (u < 0.84f)
+            rave = 1.0f;
+        else
+            rave = 1.0f - smooth01((u - 0.84f) * (1.0f / 0.16f));
+        f20 = (uint32_t)((3.2f - bnk_egg_t) * 20.0f);
+        strobe_inv = (rave > 0.6f) && (f20 == 12u || f20 == 22u || f20 == 32u || f20 == 42u || f20 == 50u);
+        extra_shake = strobe_inv ? 3.0f : rave * 1.6f;
     }
 
     lev_s += (minf(1.0f, vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
@@ -492,61 +617,69 @@ static SMALL APART void bonk_draw(const Vis *vis)
     kick_wv_a = maxf(0.0f, kick_wv_a - dt * (1.0f + 1.1f * (1.0f - decay)));
     shake_mag = maxf(0.0f, shake_mag - dt * 16.0f);
 
-    if (shake_mag > 0.05f || dirt > 0.15f) {
-        f32 sk = shake_mag + dirt * 1.4f * (0.3f + lev_s);
+    if (shake_mag > 0.05f || dirt > 0.15f || extra_shake > 0.02f) {
+        f32 sk = shake_mag + dirt * 1.4f * (0.3f + lev_s) + extra_shake;
         shake_x = (hashf(grain_seed + 5u) - 0.5f) * 2.0f * sk;
         shake_y = (hashf(grain_seed + 9u) - 0.5f) * 2.0f * sk;
     }
+    if (strobe_inv) {
+        g_origin(0.0f, 0.0f);
+        g_mode(G_MAX);
+        g_rect(0.0f, 0.0f, 240.0f, 240.0f, 0.88f);
+    }
     g_origin(shake_x, shake_y);
+    g_mode(strobe_inv ? G_PAINT : G_MAX);
 
     /* ---- Layer 1: Full-Screen Algo Architecture (0..240 edge-to-edge) ---- */
     switch (algo) {
     default: {                                   /* BOOM: perimeter structural truss ring + radial ribs */
         f32 tr = 104.0f + 8.0f * (1.0f - tune) + 4.0f * beat_p;
-        g_ring(120.0f, 120.0f, tr, 1.1f, 0.22f + 0.16f * beat_p);
+        g_ring(120.0f, 120.0f, tr, 1.1f, strobe_inv ? 0.0f : (0.22f + 0.16f * beat_p));
         for (i = 0; i < 6; i++) {
             f32 an = (f32)i * (1.0f / 6.0f) + hex_rot_a;
             g_line(120.0f + 36.0f * cos_turns(an), 120.0f + 36.0f * sin_turns(an),
-                   120.0f + 132.0f * cos_turns(an), 120.0f + 132.0f * sin_turns(an), 1.0f, 0.16f + 0.18f * lev_s);
+                   120.0f + 132.0f * cos_turns(an), 120.0f + 132.0f * sin_turns(an), 1.0f,
+                   strobe_inv ? 0.0f : (0.16f + 0.18f * lev_s));
         }
         break;
     }
     case 1:                                      /* SNAP: full-screen laser cross-matrix spanning 0..240 */
         for (i = 0; i < 4; i++) {
             f32 gx = 20.0f + (f32)i * 66.7f;
-            g_line(gx, 0.0f, gx, 240.0f, 1.3f, 0.36f + 0.22f * beat_p);
+            g_line(gx, 0.0f, gx, 240.0f, 1.3f, strobe_inv ? 0.0f : (0.36f + 0.22f * beat_p));
         }
         for (i = 0; i < 3; i++) {
             f32 gy = 24.0f + (f32)i * 96.0f;
-            g_line(0.0f, gy, 240.0f, gy, 1.3f, 0.36f + 0.22f * beat_p);
+            g_line(0.0f, gy, 240.0f, gy, 1.3f, strobe_inv ? 0.0f : (0.36f + 0.22f * beat_p));
         }
         for (i = 0; i < NDRUM; i++) {
             if (py[i].e > 0.25f) {
                 f32 lx = py[i].x + py[i].kx, ly = py[i].y + py[i].ky;
-                g_line(0.0f, ly, 240.0f, ly, 1.6f, py[i].e * 0.58f);
-                g_line(lx, 0.0f, lx, 240.0f, 1.6f, py[i].e * 0.58f);
+                g_line(0.0f, ly, 240.0f, ly, 1.6f, strobe_inv ? 0.0f : py[i].e * 0.58f);
+                g_line(lx, 0.0f, lx, 240.0f, 1.6f, strobe_inv ? 0.0f : py[i].e * 0.58f);
             }
         }
         break;
     case 2:                                      /* DUST: fractured sweeping orbital rings */
         g_ring(120.0f + 12.0f * cos_turns(t * 0.09f), 120.0f + 12.0f * sin_turns(t * 0.07f),
-               108.0f + 10.0f * beat_p, 1.2f, 0.28f + 0.24f * lev_s);
+               108.0f + 10.0f * beat_p, 1.2f, strobe_inv ? 0.0f : (0.28f + 0.24f * lev_s));
         g_ring(120.0f - 10.0f * sin_turns(t * 0.06f), 120.0f + 10.0f * cos_turns(t * 0.08f),
-               74.0f, 1.0f, 0.22f);
+               74.0f, 1.0f, strobe_inv ? 0.0f : 0.22f);
         break;
     case 3: {                                    /* WOOD: full-height vertical hydraulic rams (0..240) */
         f32 ram_h = 20.0f + 26.0f * beat_p + 24.0f * sat(core_pop);
         for (i = 0; i < 4; i++) {
             static const f32 RX[4] = {28.0f, 76.0f, 164.0f, 212.0f};
-            g_line(RX[i], 0.0f, RX[i], 240.0f, 1.8f, 0.42f + 0.26f * beat_p);
+            g_line(RX[i], 0.0f, RX[i], 240.0f, 1.8f, strobe_inv ? 0.0f : (0.42f + 0.26f * beat_p));
         }
-        g_line(76.0f, 0.0f, 76.0f, ram_h, 5.5f, 0.72f);
-        g_line(164.0f, 0.0f, 164.0f, ram_h, 5.5f, 0.72f);
-        g_line(76.0f, 240.0f, 76.0f, 240.0f - ram_h, 5.5f, 0.72f);
-        g_line(164.0f, 240.0f, 164.0f, 240.0f - ram_h, 5.5f, 0.72f);
-        g_line(0.0f, ram_h, 240.0f, ram_h, 4.0f, 0.72f + 0.28f * beat_p);
-        g_line(0.0f, 240.0f - ram_h, 240.0f, 240.0f - ram_h, 4.0f, 0.72f + 0.28f * beat_p);
-        g_line(0.0f, 120.0f, 240.0f, 120.0f, 1.4f + 2.6f * sat(core_pop), 0.30f + 0.55f * sat(core_pop));
+        g_line(76.0f, 0.0f, 76.0f, ram_h, 5.5f, strobe_inv ? 0.0f : 0.72f);
+        g_line(164.0f, 0.0f, 164.0f, ram_h, 5.5f, strobe_inv ? 0.0f : 0.72f);
+        g_line(76.0f, 240.0f, 76.0f, 240.0f - ram_h, 5.5f, strobe_inv ? 0.0f : 0.72f);
+        g_line(164.0f, 240.0f, 164.0f, 240.0f - ram_h, 5.5f, strobe_inv ? 0.0f : 0.72f);
+        g_line(0.0f, ram_h, 240.0f, ram_h, 4.0f, strobe_inv ? 0.0f : (0.72f + 0.28f * beat_p));
+        g_line(0.0f, 240.0f - ram_h, 240.0f, 240.0f - ram_h, 4.0f, strobe_inv ? 0.0f : (0.72f + 0.28f * beat_p));
+        g_line(0.0f, 120.0f, 240.0f, 120.0f, 1.4f + 2.6f * sat(core_pop),
+               strobe_inv ? 0.0f : (0.30f + 0.55f * sat(core_pop)));
         break;
     }
     case 4: {                                    /* TIN: colossal spinning 12-tooth industrial saw-turbine */
@@ -555,11 +688,13 @@ static SMALL APART void bonk_draw(const Vis *vis)
             f32 a0 = spin + (f32)i / 12.0f, a1 = a0 + 0.045f, a2 = a0 + 1.0f / 12.0f;
             f32 r0 = 92.0f - 8.0f * tune, r1 = 117.0f + 6.0f * sat(hex_slam);
             g_line(120.0f + r0 * cos_turns(a0), 120.0f + r0 * sin_turns(a0),
-                   120.0f + r1 * cos_turns(a1), 120.0f + r1 * sin_turns(a1), lw * 0.85f, 0.65f + 0.30f * beat_p);
+                   120.0f + r1 * cos_turns(a1), 120.0f + r1 * sin_turns(a1), lw * 0.85f,
+                   strobe_inv ? 0.0f : (0.65f + 0.30f * beat_p));
             g_line(120.0f + r1 * cos_turns(a1), 120.0f + r1 * sin_turns(a1),
-                   120.0f + r0 * cos_turns(a2), 120.0f + r0 * sin_turns(a2), lw * 0.65f, 0.48f);
+                   120.0f + r0 * cos_turns(a2), 120.0f + r0 * sin_turns(a2), lw * 0.65f,
+                   strobe_inv ? 0.0f : 0.48f);
         }
-        g_ring(120.0f, 120.0f, 64.0f + 6.0f * beat_p, 1.6f, 0.45f + 0.35f * lev_s);
+        g_ring(120.0f, 120.0f, 64.0f + 6.0f * beat_p, 1.6f, strobe_inv ? 0.0f : (0.45f + 0.35f * lev_s));
         break;
     }
     case 5: {                                    /* TABLA: colossal nested full-screen interference rings */
@@ -568,24 +703,30 @@ static SMALL APART void bonk_draw(const Vis *vis)
         for (i = 0; i < 7; i++) {
             f32 rr = 22.0f + (f32)i * 21.0f + 4.5f * sin_turns(t * 0.22f - (f32)i * 0.14f) + 6.0f * beat_p;
             f32 ra = (0.28f + 0.36f * (1.0f - (f32)i / 7.0f)) * (0.75f + 0.25f * lev_s);
-            g_ring(120.0f + dx * (i & 1 ? 1.0f : -1.0f), 120.0f + dy * (i & 1 ? -1.0f : 1.0f), rr, 1.35f, ra);
+            g_ring(120.0f + dx * (i & 1 ? 1.0f : -1.0f), 120.0f + dy * (i & 1 ? -1.0f : 1.0f),
+                   rr, 1.35f, strobe_inv ? 0.0f : ra);
         }
         break;
     }
     case 6: {                                    /* ZAP: corner-to-corner diagonal railgun beams */
         f32 ba = 0.32f + 0.55f * maxf(sat(core_pop), maxf(tri_flash_a, tri_flash_b));
         f32 bw = 1.8f + 4.5f * punch * maxf(sat(core_pop), beat_p * 0.5f);
-        g_mode(G_ADD);
-        g_beam(0.0f, 0.0f, 240.0f, 240.0f, bw, bw, ba, ba, 0.7f);
-        g_beam(0.0f, 240.0f, 240.0f, 0.0f, bw, bw, ba, ba, 0.7f);
-        g_mode(G_MAX);
-        g_line(0.0f, 0.0f, 240.0f, 240.0f, 1.3f, 0.50f + 0.40f * ba);
-        g_line(0.0f, 240.0f, 240.0f, 0.0f, 1.3f, 0.50f + 0.40f * ba);
+        if (strobe_inv) {
+            g_line(0.0f, 0.0f, 240.0f, 240.0f, bw, 0.0f);
+            g_line(0.0f, 240.0f, 240.0f, 0.0f, bw, 0.0f);
+        } else {
+            g_mode(G_ADD);
+            g_beam(0.0f, 0.0f, 240.0f, 240.0f, bw, bw, ba, ba, 0.7f);
+            g_beam(0.0f, 240.0f, 240.0f, 0.0f, bw, bw, ba, ba, 0.7f);
+            g_mode(G_MAX);
+            g_line(0.0f, 0.0f, 240.0f, 240.0f, 1.3f, 0.50f + 0.40f * ba);
+            g_line(0.0f, 240.0f, 240.0f, 0.0f, 1.3f, 0.50f + 0.40f * ba);
+        }
         break;
     }
     case 7:                                      /* JUNK: full-width steel floor anvil */
-        g_line(0.0f, 226.0f, 240.0f, 226.0f, 2.4f, 0.72f + 0.28f * beat_p);
-        g_line(0.0f, 232.0f, 240.0f, 232.0f, 1.2f, 0.38f);
+        g_line(0.0f, 226.0f, 240.0f, 226.0f, 2.4f, strobe_inv ? 0.0f : (0.72f + 0.28f * beat_p));
+        g_line(0.0f, 232.0f, 240.0f, 232.0f, 1.2f, strobe_inv ? 0.0f : 0.38f);
         fall_tri = 20.0f + py[KICK].fall * 0.72f;
         break;
     }
@@ -593,10 +734,10 @@ static SMALL APART void bonk_draw(const Vis *vis)
     /* ---- Layer 2: Massive Concentric Seismic Shockwave Rings (out to r=155+) ---- */
     if (kick_wave < 1.0f && kick_wv_a > 0.02f) {
         f32 rw = 18.0f + ease_out(kick_wave) * (137.0f + 22.0f * decay);
-        f32 ra = (1.0f - kick_wave) * kick_wv_a * 0.88f;
+        f32 ra = strobe_inv ? 0.0f : ((1.0f - kick_wave) * kick_wv_a * 0.88f);
         g_ring(120.0f, 120.0f, rw, 2.2f + 2.2f * (1.0f - kick_wave), ra);
-        g_ring(120.0f, 120.0f, rw * 0.68f, 1.35f, ra * 0.62f);
-        if (decay > 0.3f)
+        g_ring(120.0f, 120.0f, rw * 0.68f, 1.35f, strobe_inv ? 0.0f : ra * 0.62f);
+        if (!strobe_inv && decay > 0.3f)
             g_ring(120.0f, 120.0f, rw * 0.42f, 1.0f, ra * 0.40f * decay);
     }
 
@@ -607,32 +748,38 @@ static SMALL APART void bonk_draw(const Vis *vis)
     frac_amt = sat((algo == 2 ? 0.55f : (algo == 7 ? 0.45f : 0.0f)) + 0.65f * maxf(tri_flash_a, tri_flash_b) + 0.45f * dirt);
 
     /* DECAY ghost silhouettes of the tectonic hexagram */
-    for (k = 1; k <= 2; k++) {
-        f32 ga = sat(decay * 2.0f - (f32)(k - 1)) * (0.28f - 0.08f * (f32)k) * (0.6f + 0.4f * maxf(tri_flash_a, tri_flash_b));
-        if (ga > 0.02f) {
-            f32 sc = 1.0f + (0.065f + 0.03f * sat(hex_slam)) * (f32)k;
-            draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex * sc, ry_hex * sc, hex_rot_a, 0.0f, 0.0f, 1.0f, ga, 0);
-            draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex * sc, ry_hex * sc, hex_rot_b, 0.0f, 0.0f, 1.0f, ga, 0);
+    if (!strobe_inv) {
+        for (k = 1; k <= 2; k++) {
+            f32 ga = sat(decay * 2.0f - (f32)(k - 1)) * (0.28f - 0.08f * (f32)k) * (0.6f + 0.4f * maxf(tri_flash_a, tri_flash_b));
+            if (ga > 0.02f) {
+                f32 sc = 1.0f + (0.065f + 0.03f * sat(hex_slam)) * (f32)k;
+                draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex * sc, ry_hex * sc, hex_rot_a, 0.0f, 0.0f, 1.0f, ga, 0);
+                draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex * sc, ry_hex * sc, hex_rot_b, 0.0f, 0.0f, 1.0f, ga, 0);
+            }
         }
     }
-    draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex, ry_hex, hex_rot_a, frac_amt, tri_flash_a,
-                      lw * (0.95f + 0.35f * tri_flash_a), 0.66f + 0.34f * tri_flash_a, 1);
-    draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex, ry_hex, hex_rot_b, frac_amt, tri_flash_b,
-                      lw * (0.95f + 0.35f * tri_flash_b), 0.66f + 0.34f * tri_flash_b, 1);
+    draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex, ry_hex, hex_rot_a, frac_amt,
+                      strobe_inv ? 0.0f : tri_flash_a,
+                      lw * (0.95f + 0.35f * tri_flash_a),
+                      strobe_inv ? 0.0f : (0.66f + 0.34f * tri_flash_a), 1);
+    draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex, ry_hex, hex_rot_b, frac_amt,
+                      strobe_inv ? 0.0f : tri_flash_b,
+                      lw * (0.95f + 0.35f * tri_flash_b),
+                      strobe_inv ? 0.0f : (0.66f + 0.34f * tri_flash_b), 1);
 
     /* ---- Layer 4: Central Hydraulic Piston Core ---- */
     {
         f32 cr = (24.0f + 12.0f * (1.0f - tune)) * (1.0f + 0.22f * sat(core_pop) + 0.08f * beat_p);
-        f32 ca = 0.72f + 0.28f * sat(core_pop + beat_p * 0.4f);
-        if (core_pop > 0.04f || beat_p > 0.2f) {
+        f32 ca = strobe_inv ? 0.0f : (0.72f + 0.28f * sat(core_pop + beat_p * 0.4f));
+        if (!strobe_inv && (core_pop > 0.04f || beat_p > 0.2f)) {
             g_mode(G_ADD);
             g_glow(120.0f, 120.0f + fall_tri, cr * 2.1f, (0.28f * sat(core_pop) + 0.14f * beat_p));
             g_mode(G_MAX);
         }
-        if (core_pop > 0.05f)
+        if (!strobe_inv && core_pop > 0.05f)
             g_disc(120.0f, 120.0f + fall_tri, cr * 0.62f * sat(core_pop * 1.4f), sat(core_pop) * 0.85f);
         g_ring(120.0f, 120.0f + fall_tri, cr, lw * 1.15f, ca);
-        g_ring(120.0f, 120.0f + fall_tri, cr * 0.52f, maxf(1.2f, lw * 0.75f), ca * 0.85f);
+        g_ring(120.0f, 120.0f + fall_tri, cr * 0.52f, maxf(1.2f, lw * 0.75f), strobe_inv ? 0.0f : ca * 0.85f);
         for (i = 0; i < 4; i++) {
             f32 an = (f32)i * 0.25f + hex_rot_a * 0.5f;
             g_line(120.0f + cr * 0.68f * cos_turns(an), 120.0f + fall_tri + cr * 0.68f * sin_turns(an),
@@ -641,7 +788,7 @@ static SMALL APART void bonk_draw(const Vis *vis)
     }
 
     /* ---- Layer 5: Edge-to-Edge Razor Crosshairs on SNARE / RIM / CLAP ---- */
-    if (cross_a > 0.04f) {
+    if (!strobe_inv && cross_a > 0.04f) {
         f32 ca = cross_a * 0.86f;
         g_line(0.0f, cross_y, 240.0f, cross_y, 1.2f + 1.4f * punch * cross_a, ca);
         g_line(cross_x, 0.0f, cross_x, 240.0f, 1.2f + 1.4f * punch * cross_a, ca);
@@ -685,24 +832,24 @@ static SMALL APART void bonk_draw(const Vis *vis)
             act[nact++] = j;
 
         psz = (9.5f + 2.5f * (1.0f - tune)) * (1.0f + p->pop * 0.55f);
-        a = 0.62f + 0.38f * sat(p->e * 2.5f);
-        if (p->e > 0.12f) {
+        a = strobe_inv ? 0.0f : (0.62f + 0.38f * sat(p->e * 2.5f));
+        if (!strobe_inv && p->e > 0.12f) {
             g_mode(G_ADD);
             g_glow(x, y, psz * 2.2f + 10.0f, 0.36f * p->e);
             g_mode(G_MAX);
         }
-        if (p->ring < 1.0f) {
+        if (!strobe_inv && p->ring < 1.0f) {
             f32 rr = ease_out(p->ring), ra = (1.0f - p->ring) * 0.78f;
             g_ring(x, y, psz * (1.1f + rr * (1.8f + 1.8f * decay)), 1.3f, ra);
         }
-        draw_pylon(x, y, psz, p->rot, p->e, a, lw * 0.82f);
+        draw_pylon(x, y, psz, p->rot, strobe_inv ? 0.0f : p->e, a, lw * 0.82f);
     }
 
     /* SNAP matrix cross-ties on active nodes */
     if (algo == 1) {
         for (i = 0; i < nact; i++) {
             int d = act[i], partner = (d + 4) % NDRUM;
-            g_line(px[d], py_s[d], px[partner], py_s[partner], 1.2f, py[d].e * 0.48f);
+            g_line(px[d], py_s[d], px[partner], py_s[partner], 1.2f, strobe_inv ? 0.0f : py[d].e * 0.48f);
         }
     }
 
@@ -712,18 +859,21 @@ static SMALL APART void bonk_draw(const Vis *vis)
         f32 ea = sat(py[a0].e * 1.4f);
         f32 amp = 6.0f + 7.5f * punch;
         f32 bw = 1.45f + 0.95f * punch;
-        bonk_bolt(px[a0], py_s[a0], 120.0f, 120.0f + fall_tri, amp, 7, bw, ea * 0.92f, grain_seed + (uint32_t)a0 * 17u);
+        bonk_bolt(px[a0], py_s[a0], 120.0f, 120.0f + fall_tri, amp, 7, bw,
+                  strobe_inv ? 0.0f : ea * 0.92f, grain_seed + (uint32_t)a0 * 17u);
         if (i + 1 < nact) {
             int a1 = act[i + 1];
-            bonk_bolt(px[a0], py_s[a0], px[a1], py_s[a1], amp * 1.15f, 8, bw * 0.95f, ea * 0.88f, grain_seed + (uint32_t)a0 * 31u);
+            bonk_bolt(px[a0], py_s[a0], px[a1], py_s[a1], amp * 1.15f, 8, bw * 0.95f,
+                      strobe_inv ? 0.0f : ea * 0.88f, grain_seed + (uint32_t)a0 * 31u);
         } else if (py[a0].e > 0.25f && punch > 0.12f) {
             int opp = (a0 + 6) % NDRUM;
-            bonk_bolt(px[a0], py_s[a0], px[opp], py_s[opp], amp * 1.1f, 8, bw * 0.85f, ea * 0.72f, grain_seed + (uint32_t)a0 * 43u);
+            bonk_bolt(px[a0], py_s[a0], px[opp], py_s[opp], amp * 1.1f, 8, bw * 0.85f,
+                      strobe_inv ? 0.0f : ea * 0.72f, grain_seed + (uint32_t)a0 * 43u);
         }
     }
 
     /* ---- Layer 7: DIRT black G_PAINT CRT fracture tears + grit ---- */
-    if (dirt > 0.02f) {
+    if (!strobe_inv && dirt > 0.02f) {
         uint32_t s = grain_seed;
         int n = (int)(dirt * dirt * 95.0f);
         int ns = 1 + (int)(dirt * 5.0f);
@@ -746,13 +896,22 @@ static SMALL APART void bonk_draw(const Vis *vis)
         }
     }
     g_origin(0.0f, 0.0f);
+    if (strobe_inv) {
+        g_mode(G_PAINT);
+        g_rect(0.0f, 0.0f, 240.0f, 22.0f, 0.0f);
+        g_rect(0.0f, 218.0f, 240.0f, 22.0f, 0.0f);
+        g_mode(G_MAX);
+    } else if (rave > 0.04f) {
+        bonk_warehouse_strobe(t, rave, f20);
+    }
+    g_mode(G_MAX);
 }
 
 const InstDef inst_bonk = {
     "BONK",
     {255, 255, 255},
     {"TUNE", "DECAY", "PUNCH", "DIRT"},
-    {"BOOM", "SNAP", "DUST", "WOOD", "TIN", "TABLA", "ZAP", "JUNK"},
+    {"BOOM", "SNAP", "DUST", "WOOD", "TIN", "909", "RUMBLE", "JUNK", "SCHRANZ"},
     {{50, 50, 45, 5}, 0, {0, 50, 100, 75}, {0, 55, 0, 0}, {0, 3, 12, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.55f,
     bonk_block, bonk_note, bonk_render, 0, bonk_draw,

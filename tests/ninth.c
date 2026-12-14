@@ -82,14 +82,14 @@ int main(void)
     CHECK(h1_algorithm() == 8, "on LAVA ALGORITHM turns on from QUAKE to HOOVER");
     h1_encoder(H1_ENC_ALGO, 1);
     CHECK(h1_algorithm() == 0, "and from HOOVER round to MOLTEN");
-    to(2, 7);
+    to(3, 7);                                    /* HAUNT has eight algorithms */
     h1_encoder(H1_ENC_ALGO, 1);
     CHECK(h1_algorithm() == 0, "on another instrument it goes round after the eighth");
     h1_control_set(H1_ENC_ALGO, 8);
     CHECK(h1_algorithm() == 7, "and cannot be set to a ninth");
     CHECK(1u + 15u * NALGO + 8u <= 255u && PART_INST(PART(13, 8)) == 13 && PART_ALGO(PART(13, 8)) == 8 && !PART_SOME(0),
           "a part fits sixteen instruments of nine in a byte, and 0 is none");
-    CHECK(!part_ok(PART(2, 8)) && part_ok(PART(LAVA, 8)), "a ninth algorithm is a part only where there is one");
+    CHECK(!part_ok(PART(3, 8)) && part_ok(PART(LAVA, 8)), "a ninth algorithm is a part only where there is one");
 
     /* ---- HOOVER sounds, as loud as the rest ---- */
     for (a = 0; a < NALGO; a++) {

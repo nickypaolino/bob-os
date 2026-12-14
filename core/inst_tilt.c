@@ -68,13 +68,14 @@ typedef struct Kit {
 static const Kit KITS[NALGO] = {
     /* root   pitch  sweep  dec    noise  fm    p2r    p2     alt   wave lfsr step updown */
     {0.0f, 1.0f, 1.0f, 0.8f, 1.0f, 0.0f, 2.0f, 0.0f, 0.0f, 1, 1, 1, 1},          /* 8BIT: a sound chip */
-    {0.0f, 0.9f, 0.9f, 1.5f, 0.85f, 0.0f, 1.5f, 0.0f, 0.2f, 0, 0, 0, 1},         /* ANALOG: sines and hiss, long */
+    {0.0f, 1.25f, 0.85f, 0.95f, 0.75f, 3.2f, 2.71f, 0.65f, 0.80f, 0, 0, 0, 1},   /* CLANG: ring-mod metal perc */
     {0.0f, 1.12f, 1.6f, 0.65f, 1.25f, 0.5f, 2.0f, 0.0f, 0.15f, 0, 0, 0, 1},      /* HOUSE: short and hard */
     {0.0f, 1.1f, 1.2f, 1.0f, 0.7f, 2.4f, 1.5f, 0.0f, 0.45f, 0, 0, 0, 1},         /* FM: one sine bends another */
     {0.0f, 2.4f, 3.2f, 0.9f, 0.6f, 0.0f, 2.0f, 0.0f, 0.3f, 3, 1, 0, 1},          /* ZAP: saws that dive */
     {0.0f, 1.6f, 0.4f, 0.3f, 1.1f, 3.5f, 3.37f, 0.3f, 0.6f, 2, 1, 0, -1},        /* GLITCH: never the same twice */
     {523.0f, 1.0f, 0.1f, 0.22f, 0.12f, 0.0f, 2.0f, 0.0f, 1.0f, 0, 0, 0, 1},      /* CLICK: tuned blips, hardly there */
     {0.0f, 0.85f, 2.2f, 1.5f, 1.2f, 1.0f, 1.0f, 0.0f, 0.3f, 0, 0, 0, 1},         /* RAVE: everything through the fuzz */
+    {0.0f, 0.92f, 2.8f, 1.35f, 1.15f, 1.4f, 1.5f, 0.25f, 0.20f, 2, 0, 0, 1},     /* GABBER: overdriven hardcore */
 };
 
 static struct {
@@ -85,7 +86,7 @@ static uint32_t hat_gen;
 
 static void tilt_block(const Blk *b)
 {
-    K.algo = b->algo & 7;
+    K.algo = iclamp(b->algo, 0, NALGO - 1);
     K.tune = (b->k[0] - 0.5f) * 24.0f;
     K.dec = exp2fx((b->k[1] - 0.5f) * 5.0f);
     K.bounce = b->k[2];
@@ -115,7 +116,7 @@ static void tilt_note(Voice *v, const Blk *b)
     if (type == HAT)
         hat_gen++;
     v->u[2] = hat_gen;
-    v->pan = clampf(((f32)type - 5.5f) * 0.11f, -0.6f, 0.6f);
+    v->pan = (type == KICK || type == SNARE) ? 0.0f : clampf(((f32)type - 5.5f) * 0.11f, -0.6f, 0.6f);
 }
 
 static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
@@ -139,7 +140,8 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 duty = type == RIM ? 0.125f : (type == COW ? 0.25f : 0.5f);
     f32 la = v->s[2], lf = v->s[3], nb = 1.0f;
     uint32_t reg = v->q[2] | 1u, tick = v->q[3], per = (uint32_t)(b->sr * (1.0f / 60.0f));
-    f32 drive = K.algo == 7 ? 7.0f : 1.4f, dnorm = K.algo == 7 ? 0.75f : 1.0f;
+    f32 drive = K.algo == 8 ? 11.0f : (K.algo == 7 ? 7.0f : 1.4f);
+    f32 dnorm = K.algo == 8 ? 0.64f : (K.algo == 7 ? 0.75f : 1.0f);
     int wave = k->wave, clap = type == CLAP;
 
     if (wave == 1 && (type == RIM || type == COW))
@@ -205,13 +207,16 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
             if (ph >= 1.0f) ph -= 1.0f;
             ph2 += f * k->p2r;
             if (ph2 >= 1.0f) ph2 -= (f32)(int)ph2;
+            f32 nyq = sat((0.40f - f * k->p2r) * 8.0f);
             switch (wave) {
             case 1: y = ph < 0.5f ? ph * 4.0f - 1.0f : 3.0f - ph * 4.0f; y = (f32)ifloor(y * 7.5f + 0.5f) * (1.0f / 7.5f); break;
             case 2: y = pulse_bl(ph, f, duty) * 0.6f; break;
             case 3: y = saw_bl(ph, f) * 0.6f; break;
-            default: y = tsin(ph + k->fm * 0.16f * la * tsin(ph2)); break;
+            default: y = tsin(ph + k->fm * nyq * 0.16f * la * tsin(ph2)); break;
             }
-            x = tone * la * (y + k->p2 * la * tsin(ph2));
+            if (K.algo == 1)                     /* CLANG: ring-modulated metallic industrial perc */
+                y *= 0.35f + 0.65f * nyq * tsin(ph2);
+            x = tone * la * (y + k->p2 * nyq * la * tsin(ph2));
             at *= kt;
         }
         sw *= ks;
@@ -317,6 +322,42 @@ static APART void draw_bolt(f32 x0, f32 y0, f32 x1, f32 y1, uint32_t seed, f32 a
     }
 }
 
+static APART void draw_branched_bolt(f32 x0, f32 y0, f32 x1, f32 y1, uint32_t seed, f32 amp, int segs, f32 w, f32 a, int depth)
+{
+    f32 dx = x1 - x0, dy = y1 - y0;
+    f32 l2 = dx * dx + dy * dy;
+    f32 inv, len, px, py, lx, ly;
+    int i;
+    if (l2 < 2.0f || a < 0.03f)
+        return;
+    inv = rsqrtf(l2);
+    len = l2 * inv;
+    px = -dy * inv;
+    py = dx * inv;
+    lx = x0;
+    ly = y0;
+    for (i = 1; i <= segs; i++) {
+        f32 u = (f32)i / (f32)segs;
+        f32 env = 1.0f - absf(2.0f * u - 1.0f) * 0.35f;
+        f32 j = (i == segs) ? 0.0f : (tilt_hsh(seed + (uint32_t)i * 37u) - 0.5f) * 2.0f * amp * env;
+        f32 nx = x0 + dx * u + px * j;
+        f32 ny = y0 + dy * u + py * j;
+        g_line(lx, ly, nx, ny, w, a);
+        if (depth > 0 && i >= 2 && i < segs && tilt_hsh(seed + (uint32_t)i * 89u) > 0.42f) {
+            f32 side = tilt_hsh(seed + (uint32_t)i * 113u) > 0.5f ? 1.0f : -1.0f;
+            f32 b_ang = (0.07f + 0.09f * tilt_hsh(seed + (uint32_t)i * 53u)) * side;
+            f32 cs = cos_turns(b_ang), sn = sin_turns(b_ang);
+            f32 blen = len * (0.36f + 0.25f * tilt_hsh(seed + (uint32_t)i * 67u));
+            f32 rx = (dx * inv * cs - dy * inv * sn) * blen;
+            f32 ry = (dx * inv * sn + dy * inv * cs) * blen;
+            draw_branched_bolt(nx, ny, nx + rx, ny + ry, seed * 3u + (uint32_t)i * 19u,
+                               amp * 0.65f, imax(3, segs - 2), maxf(1.0f, w * 0.65f), a * 0.78f, depth - 1);
+        }
+        lx = nx;
+        ly = ny;
+    }
+}
+
 static APART void ball_spawn(int idx, f32 bx, f32 by, f32 ang, f32 speed, f32 life)
 {
     PitBall *b = &ball[idx];
@@ -329,12 +370,12 @@ static APART void ball_spawn(int idx, f32 bx, f32 by, f32 ang, f32 speed, f32 li
     b->trail_init = 1;
 }
 
-static APART void pit_step(f32 dt, f32 r_coil_base, f32 r_ball, f32 bounce)
+static APART void pit_step(f32 dt, f32 r_coil_base, f32 r_ball, f32 bounce, f32 power_mul)
 {
     const int SUB = 4;
     f32 h = dt / (f32)SUB;
     f32 rest = 0.78f + 0.34f * bounce;
-    f32 min_sp = 62.0f + 85.0f * bounce;
+    f32 min_sp = (62.0f + 85.0f * bounce) * power_mul;
     f32 max_sp = 320.0f + 190.0f * bounce;
     int s, i, k;
 
@@ -480,6 +521,61 @@ static APART void pit_floor(int algo, f32 t, f32 beat_p, f32 bounce, f32 hit_e)
     }
 }
 
+static APART void tilt_meltdown_fx(f32 t, f32 melt)
+{
+    const f32 scx = 120.0f, scy = 112.0f;
+    uint32_t f20, sd;
+    f32 core_r;
+    int c, r, k;
+
+    if (melt <= 0.05f)
+        return;
+
+    f20 = (uint32_t)(t * 20.0f);
+    sd = f20 * 337u + 19u;
+    core_r = 9.0f + 16.0f * melt + 4.0f * sin_turns(t * 4.6f);
+
+    /* 1. Sculpted dark contrast void + controlled G_ADD plasma halo */
+    g_mode(G_PAINT);
+    g_disc(scx, scy, core_r * 1.35f, 0.0f);
+    g_mode(G_ADD);
+    g_glow(scx, scy, 38.0f + 34.0f * melt, 0.42f * melt);
+    g_glow(scx, scy, 16.0f + 10.0f * melt, 0.65f * melt);
+    g_mode(G_MAX);
+
+    /* 2. Overload feeder arcs from all 3 Tesla coils into central singularity */
+    for (c = 0; c < 3; c++) {
+        draw_branched_bolt(coil_x[c], coil_y[c], scx, scy,
+                           sd + (uint32_t)c * 43u, 11.0f * melt, 6, 2.2f + 1.0f * melt, sat(0.75f + 0.25f * melt), 1);
+    }
+
+    /* Swirling magnetic containment rings around singularity */
+    for (r = 0; r < 3; r++) {
+        f32 a0 = fractf(t * (1.8f + 0.8f * (f32)r) * ((r & 1) ? -1.0f : 1.0f));
+        f32 rr = core_r + 5.0f + (f32)r * 7.5f;
+        g_arc(scx, scy, rr, a0, a0 + 0.34f, 1.9f, 0.94f * melt);
+        g_arc(scx, scy, rr, a0 + 0.5f, a0 + 0.84f, 1.9f, 0.94f * melt);
+    }
+    g_disc(scx, scy, core_r * 0.36f, melt);
+    g_ring(scx, scy, core_r * 0.68f, 2.2f, melt);
+
+    /* 3. Razor Branching Chain-Lightning filling the frame */
+    if (melt > 0.22f) {
+        f32 bolt_a = sat((melt - 0.18f) * 1.22f);
+        for (k = 0; k < 8; k++) {
+            f32 ang = (f32)k * 0.125f + 0.07f * (tilt_hsh(sd + (uint32_t)k * 23u) - 0.5f);
+            f32 tx = scx + cos_turns(ang) * 145.0f;
+            f32 ty = scy + sin_turns(ang) * 145.0f;
+            draw_branched_bolt(scx, scy, tx, ty, sd + (uint32_t)k * 61u + 5u,
+                               13.0f * bolt_a, 7, 1.9f, bolt_a, 1);
+        }
+        if ((f20 % 4u) < 3u) {
+            f32 su = fractf(t * 4.4f);
+            g_ring(scx, scy, 18.0f + su * 135.0f, 2.4f * (1.0f - su) + 0.8f, (1.0f - su) * 0.88f * bolt_a);
+        }
+    }
+}
+
 SMALL static void tilt_draw(const Vis *vis)
 {
     f32 dt = vis->dt, tune = vis->k[0], decay = vis->k[1], bounce = vis->k[2], bits = vis->k[3];
@@ -487,8 +583,19 @@ SMALL static void tilt_draw(const Vis *vis)
     f32 r_coil_base = lerpf(26.0f, 19.5f, tune);
     f32 r_ball = lerpf(10.0f, 6.8f, tune);
     f32 decay_k = 1.0f / (0.16f + 1.25f * decay * decay);
-    int algo = vis->algo & 7, trails = 1 + (int)(decay * 5.0f), i, k;
-    f32 wall[16], strobe;
+    int algo = vis->algo & 7, trails = 1 + (int)(decay * 5.0f), i, k, dim256;
+    f32 wall[16], ui_dim, melt = 0.0f, overload = 0.0f, power_mul = 1.0f, shake_amp = 0.0f, dim_floor = 1.0f;
+
+    /* Preserve UI fade-in dimming across pit dimming */
+    {
+        uint8_t prev0 = g_fb[0];
+        g_fb[0] = 0;
+        g_mode(G_MAX);
+        g_rect(0.0f, 0.0f, 1.0f, 1.0f, 1.0f);
+        dim256 = (int)g_fb[0] + (g_fb[0] ? 1 : 0);
+        g_fb[0] = prev0;
+        ui_dim = (f32)dim256 * (1.0f / 256.0f);
+    }
 
     if (vis->fresh) {
         for (i = 0; i < 3; i++) {
@@ -558,6 +665,8 @@ SMALL static void tilt_draw(const Vis *vis)
     heat = maxf(0.0f, heat - heat * 0.9f * dt);
     if (tilt_t > 0.0f) {
         tilt_t -= dt;
+        if (tilt_t < 0.0f)
+            tilt_t = 0.0f;
     } else if (heat > 24.0f && EGGS_ON) {
         tilt_t = 1.5f;
         heat = 0.0f;
@@ -571,23 +680,41 @@ SMALL static void tilt_draw(const Vis *vis)
         }
     }
 
+    if (tilt_t > 0.0f) {
+        f32 u = sat(1.0f - tilt_t * (1.0f / 1.5f));
+        if (u < 0.25f)
+            melt = smooth01(u * 4.0f);
+        else if (u < 0.78f)
+            melt = 1.0f;
+        else
+            melt = 1.0f - smooth01((u - 0.78f) * (1.0f / 0.22f));
+        overload = melt * 0.72f;
+        power_mul = 1.0f + 0.6f * melt;
+        shake_amp = melt * (2.5f + 5.0f * sat((melt - 0.3f) * 1.4f));
+        dim_floor = 1.0f - 0.32f * melt;
+    }
+
     for (i = 0; i < 3; i++) {
-        coil_e[i] = maxf(0.0f, coil_e[i] - dt * decay_k * (0.35f + coil_e[i]));
+        coil_e[i] = maxf(overload * 0.9f, coil_e[i] - dt * decay_k * (0.35f + coil_e[i]));
         coil_ring[i] = minf(1.0f, coil_ring[i] + dt * (1.25f - 0.55f * decay));
     }
     hit_max = maxf(coil_e[0], maxf(coil_e[1], coil_e[2]));
     spring_z(&lean_x, &lean_vx, 0.0f, 18.0f, 0.34f, dt);
     lean_x = clampf(lean_x, -9.0f, 9.0f);
 
-    /* GLITCH algo jitters coil positions slightly on hits */
+    /* GLITCH algo or Tesla Meltdown overload jitters coil positions */
     for (i = 0; i < 3; i++) {
         f32 jx = algo == 5 ? (rng_s(vis->rng) * 3.5f * coil_e[i]) : 0.0f;
         f32 jy = algo == 5 ? (rng_s(vis->rng) * 3.5f * coil_e[i]) : 0.0f;
+        if (overload > 0.01f) {
+            jx += (tilt_hsh((uint32_t)(vis->t * 60.0f) * 41u + (uint32_t)i * 7u) - 0.5f) * 6.0f * overload;
+            jy += (tilt_hsh((uint32_t)(vis->t * 60.0f) * 53u + (uint32_t)i * 11u) - 0.5f) * 6.0f * overload;
+        }
         coil_x[i] = COILS_BASE[i][0] + jx;
         coil_y[i] = COILS_BASE[i][1] + jy;
     }
 
-    pit_step(dt, r_coil_base, r_ball, bounce);
+    pit_step(dt, r_coil_base, r_ball, bounce, power_mul);
 
     /* Record ball trails */
     for (i = 0; i < NBALL; i++) {
@@ -610,23 +737,31 @@ SMALL static void tilt_draw(const Vis *vis)
         }
     }
 
-    strobe = tilt_t > 0.0f && fractf(tilt_t * 6.0f) > 0.5f ? 1.0f : 0.0f;
-    g_origin(lean_x, 0.0f);
+    {
+        f32 sx = lean_x, sy = 0.0f;
+        if (shake_amp > 0.01f) {
+            uint32_t sd_shk = (uint32_t)(vis->t * 60.0f) * 97u + 3u;
+            sx += (tilt_hsh(sd_shk) - 0.5f) * 2.0f * shake_amp;
+            sy += (tilt_hsh(sd_shk + 5u) - 0.5f) * 2.0f * shake_amp;
+        }
+        g_origin(sx, sy);
+    }
+    g_dim(ui_dim * dim_floor);
 
     /* Full-screen octagonal containment pit & corner structural ticks */
     for (i = 0; i < 8; i++) {
         wall[2 * i] = PIT_WALL[i][0];
         wall[2 * i + 1] = PIT_WALL[i][1];
     }
-    g_poly(wall, 8, 1, 2.4f, 0.48f + 0.22f * beat_p + 0.25f * strobe);
-    draw_corner_ticks(20.0f, 1.8f, 0.45f + 0.30f * bounce + 0.25f * strobe);
+    g_poly(wall, 8, 1, 2.4f, 0.48f + 0.22f * beat_p);
+    draw_corner_ticks(20.0f, 1.8f, 0.45f + 0.30f * bounce);
 
     pit_floor(algo, vis->t, beat_p, bounce, hit_max);
 
     /* Corner power struts & inter-coil tension lines */
-    g_line(coil_x[0], coil_y[0], 0.0f, 0.0f, 3.0f, 0.38f + 0.42f * coil_e[0]);
-    g_line(coil_x[1], coil_y[1], 239.0f, 0.0f, 3.0f, 0.38f + 0.42f * coil_e[1]);
-    g_line(coil_x[2], coil_y[2], 120.0f, 239.0f, 3.0f, 0.38f + 0.42f * coil_e[2]);
+    g_line(coil_x[0], coil_y[0], 0.0f, 0.0f, 3.0f, 0.38f + 0.42f * sat(coil_e[0]));
+    g_line(coil_x[1], coil_y[1], 239.0f, 0.0f, 3.0f, 0.38f + 0.42f * sat(coil_e[1]));
+    g_line(coil_x[2], coil_y[2], 120.0f, 239.0f, 3.0f, 0.38f + 0.42f * sat(coil_e[2]));
     for (i = 0; i < 3; i++) {
         int ni = (i + 1) % 3;
         g_line(coil_x[i], coil_y[i], coil_x[ni], coil_y[ni], 1.1f, 0.16f + 0.18f * bounce);
@@ -634,7 +769,7 @@ SMALL static void tilt_draw(const Vis *vis)
 
     /* 3 Industrial Tesla coils + shockwave rings + G_ADD corona */
     for (i = 0; i < 3; i++) {
-        f32 cx = coil_x[i], cy = coil_y[i], e = maxf(coil_e[i], strobe);
+        f32 cx = coil_x[i], cy = coil_y[i], e = sat(coil_e[i]);
         f32 r_coil = r_coil_base + 4.0f * e + 1.5f * beat_p;
         g_mode(G_PAINT);
         if (algo == 0)
@@ -723,8 +858,8 @@ SMALL static void tilt_draw(const Vis *vis)
     }
 
     /* Punchy BOUNCE / LFSR BITS glitch bars & bit-ticks on drum hits */
-    if ((hit_max > 0.25f || strobe > 0.5f) && bits > 0.10f) {
-        f32 g_int = maxf(hit_max, strobe) * bits;
+    if ((hit_max > 0.25f || melt > 0.20f) && bits > 0.10f) {
+        f32 g_int = maxf(hit_max, melt * 0.85f) * bits;
         int n_bars = 4 + (int)(7.0f * g_int);
         uint32_t frm = (uint32_t)(vis->t * 30.0f);
         for (i = 0; i < n_bars; i++) {
@@ -737,14 +872,9 @@ SMALL static void tilt_draw(const Vis *vis)
         }
     }
 
-    /* Hidden TILT easter egg strobe banner */
-    if (tilt_t > 0.0f && fractf(tilt_t * 5.0f) > 0.35f) {
-        g_mode(G_PAINT);
-        g_rect(64.0f, 102.0f, 112.0f, 36.0f, 0.0f);
-        g_mode(G_MAX);
-        g_rect(66.0f, 104.0f, 108.0f, 32.0f, 0.22f);
-        g_text(120.0f, 108.0f, "TILT", 24.0f, 3.0f, 1.0f, 1);
-    }
+    /* Hidden TILT Tesla Meltdown plasma singularity & branching chain lightning */
+    g_dim(ui_dim);
+    tilt_meltdown_fx(vis->t, melt);
 
     g_origin(0.0f, 0.0f);
     g_mode(G_MAX);
@@ -754,7 +884,7 @@ const InstDef inst_tilt = {
     "TILT",
     {255, 150, 48},
     {"TUNE", "DECAY", "BOUNCE", "BITS"},
-    {"8BIT", "ANALOG", "HOUSE", "FM", "ZAP", "GLITCH", "CLICK", "RAVE"},
+    {"8BIT", "CLANG", "HOUSE", "FM", "ZAP", "GLITCH", "CLICK", "RAVE", "GABBER"},
     {{50, 50, 30, 15}, 0, {0, 50, 100, 75}, {0, 55, 0, 0}, {0, 3, 10, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.55f,
     tilt_block, tilt_note, tilt_render, 0, tilt_draw,

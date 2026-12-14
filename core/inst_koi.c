@@ -28,6 +28,7 @@ static const KAlgo KA[NALGO] = {
     /* GAMELAN */ {{1.0f, 2.76f, 5.4f, 8.93f}, {1.0f, 0.5f, 0.28f, 0.14f}, {2.4f, 1.5f, 0.7f, 0.3f}, 0.6f, 2.2f},
     /* BOWL    */ {{1.0f, 2.71f, 5.15f, 8.4f}, {1.0f, 0.55f, 0.26f, 0.1f}, {7.0f, 5.0f, 2.6f, 1.2f}, 0.15f, 0.7f},
     /* RAIN    */ {{1.0f, 3.0f, 6.2f, 10.1f}, {1.0f, 0.3f, 0.14f, 0.05f}, {0.35f, 0.16f, 0.07f, 0.03f}, 0.4f, 0.0f},
+    /* VACTROL */ {{1.0f, 2.0f, 3.0f, 5.0f}, {1.0f, 0.45f, 0.25f, 0.12f}, {0.95f, 0.35f, 0.15f, 0.07f}, 0.35f, 0.0f},
 };
 
 static struct {
@@ -38,7 +39,7 @@ static f32 sink_l[2], sink_r[2];
 
 static void koi_block(const Blk *b)
 {
-    K.algo = b->algo;
+    K.algo = iclamp(b->algo, 0, NALGO - 1);
     K.mallet = b->k[0];
     K.ripple = b->k[1];
     K.linger = b->k[2];
@@ -62,15 +63,17 @@ static void koi_note(Voice *v, const Blk *b)
     v->s[7] = 0.0f;
     v->s[8] = 1.0f;
     v->s[9] = 0.0f;                              /* the soft mallet's way in */
+    v->s[11] = v->s[12] = 0.0f;                  /* VACTROL LPG SVF state */
 }
 
 static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const KAlgo *a = &KA[K.algo];
+    Svf lpg;
     f32 dt = (f32)n * b->isr, pitch = v->pitch + b->bend, m = K.mallet, ks, f, d0, d[4], g[4], d4, rd, inv, hit, hk, nlp = v->s[10], nk, att = v->s[9], da, atk, amp;
     f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], p4 = v->ph[4], strike;
     int algo = K.algo, i, k;
-    f32 trim = algo == 4 ? 0.8f : (algo == 7 || algo == 3 ? 0.68f : 0.55f);
+    f32 trim = algo == 4 ? 0.8f : (algo == 7 || algo == 3 || algo == 8 ? 0.68f : 0.55f);
 
     if (algo == 7) {                             /* RAIN: while you hold it, it keeps landing, here and octaves up */
         if (v->gate) {
@@ -117,11 +120,24 @@ static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
     hk = 1.0f - b->isr / (0.003f + 0.012f * (1.0f - m));
     atk = 0.007f * (1.0f - m) * (1.0f - m) + (algo == 4 ? 0.004f : 0.0f) + (algo == 6 ? 0.012f : 0.0f);
     da = atk > 0.0f ? b->isr / atk : 1.0f;
+    if (algo == 8) {                             /* VACTROL: Buchla 292 wavefolded FM LPG pluck */
+        f32 lpg_c = clampf((140.0f + 5600.0f * v->s[0] * v->s[0]) * (0.4f + 1.4f * m), 120.0f, 14000.0f);
+        svf_set(&lpg, lpg_c, 0.9f + 1.4f * K.ripple, b->isr);
+    }
 
     for (i = 0; i < n; i++) {
         f32 x;
         nlp += (noise_s(&v->u[0]) - nlp) * nk;
-        x = g[0] * (tsin(p0) + rd * tsin(p4)) * inv + g[1] * tsin(p1) + g[2] * tsin(p2) + g[3] * tsin(p3) + nlp * hit * strike;
+        if (algo == 8) {
+            f32 fm = tsin(p0 + (0.4f + 1.8f * m * v->s[1]) * tsin(p1) + 0.3f * K.ripple * tsin(p2));
+            f32 fold = tsin(fm * (0.28f + 0.62f * m * v->s[0])) + 0.35f * nlp * hit * strike;
+            f32 lo, bp;
+            SVF_TICK(lpg, &v->s[11], fold, lo, bp);
+            (void)bp;
+            x = lo * v->s[0] * 1.35f;
+        } else {
+            x = g[0] * (tsin(p0) + rd * tsin(p4)) * inv + g[1] * tsin(p1) + g[2] * tsin(p2) + g[3] * tsin(p3) + nlp * hit * strike;
+        }
         out[i] = x * trim * att * amp;
         p0 += d0; if (p0 >= 1.0f) p0 -= 1.0f;
         p1 += d[1]; if (p1 >= 1.0f) p1 -= 1.0f;
@@ -141,13 +157,14 @@ static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
 
 static void koi_post(const Blk *b, f32 *l, f32 *r, int n)
 {
-    f32 cut = 16000.0f * exp2fx(-K.sink * 4.6f), k = onepole_k(1.0f / (H1_TAU * cut), b->sr);
+    f32 cut = 16000.0f * exp2fx(-K.sink * 4.8f), k = onepole_k(1.0f / (H1_TAU * cut), b->sr);
+    f32 drv = 1.0f + 0.9f * K.sink * K.sink, inv = 1.0f / (1.0f + 0.35f * K.sink * K.sink);
     int i;
-    for (i = 0; i < n; i++) {                    /* SINK: heard through the water */
+    for (i = 0; i < n; i++) {                    /* SINK: warm saturated underwater LP */
         sink_l[0] += (l[i] - sink_l[0]) * k; sink_l[1] += (sink_l[0] - sink_l[1]) * k;
         sink_r[0] += (r[i] - sink_r[0]) * k; sink_r[1] += (sink_r[0] - sink_r[1]) * k;
-        l[i] = sink_l[1];
-        r[i] = sink_r[1];
+        l[i] = softclip(sink_l[1] * drv) * inv;
+        r[i] = softclip(sink_r[1] * drv) * inv;
     }
 }
 
@@ -181,6 +198,7 @@ static const struct { uint8_t n; f32 sc; } FK[NALGO] = {
     {2, 1.04f}, /* GAMELAN */
     {1, 1.24f}, /* BOWL */
     {3, 0.94f}, /* RAIN */
+    {3, 0.90f}, /* VACTROL */
 };
 
 static f32 hsh(uint32_t n)
@@ -231,12 +249,38 @@ static void fish_place(KoiFish *f, int i, f32 seg)
     f->chase = 0;
 }
 
-static APART void fish_move(KoiFish *f, int i, int algo, f32 scale, f32 lev, f32 ripple, f32 t, f32 dt)
+static f32 frog_hsh2(int x, int y)
+{
+    uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return (f32)(((h ^ (h >> 16)) >> 8) & 65535u) * (1.0f / 32768.0f) - 1.0f;
+}
+
+static APART void koi_bolt(f32 x0, f32 y0, f32 x1, f32 y1, f32 amp, int segs, f32 w, f32 a, uint32_t seed)
+{
+    f32 dx = x1 - x0, dy = y1 - y0, len = sqrtfx(dx * dx + dy * dy);
+    f32 nx = len > 0.1f ? -dy / len : 0.0f, ny = len > 0.1f ? dx / len : 0.0f;
+    f32 px = x0, py = y0;
+    int i;
+    if (len < 2.0f || a < 0.02f)
+        return;
+    for (i = 1; i <= segs; i++) {
+        f32 u = (f32)i / (f32)segs;
+        f32 off = (i < segs) ? frog_hsh2((int)seed + i * 31, i) * amp : 0.0f;
+        f32 qx = x0 + dx * u + nx * off;
+        f32 qy = y0 + dy * u + ny * off;
+        g_line(px, py, qx, qy, w, a);
+        px = qx;
+        py = qy;
+    }
+}
+
+static APART void fish_move(KoiFish *f, int i, int algo, f32 scale, f32 lev, f32 ripple, f32 t, f32 dt, f32 vortex_u)
 {
     f32 seg = 7.2f * scale;
     f32 hx = f->j[0][0], hy = f->j[0][1];
     f32 dx, dy, d2, inv, cr, dot, amt, ang, want;
-    f32 base = (algo == 2 ? 54.0f : 38.0f) + 22.0f * lev + 16.0f * ripple;
+    f32 base = (algo == 2 ? 54.0f : 38.0f) + 22.0f * lev + 16.0f * ripple + 115.0f * vortex_u;
     int j;
 
     dx = f->tx - hx;
@@ -245,7 +289,18 @@ static APART void fish_move(KoiFish *f, int i, int algo, f32 scale, f32 lev, f32
     if (f->chase && (d2 < (18.0f * scale) * (18.0f * scale) || f->ex <= 0.05f))
         f->chase = 0;
 
-    if (!f->chase) {
+    if (vortex_u > 0.05f) {
+        /* Feeding Frenzy: tight luminous spiral vortex around center anomaly */
+        f32 an = fractf(t * (0.95f + 0.35f * vortex_u) + (f32)i / (f32)NFISH);
+        f32 rad = lerpf(72.0f, 32.0f + 16.0f * sin_turns(t * 1.4f + (f32)i * 0.31f), vortex_u);
+        f->tx = 120.0f + cos_turns(an + 0.14f) * rad;
+        f->ty = 120.0f + sin_turns(an + 0.14f) * rad;
+        f->flare = maxf(f->flare, vortex_u);
+        f->ex = maxf(f->ex, 0.85f * vortex_u);
+        dx = f->tx - hx;
+        dy = f->ty - hy;
+        d2 = dx * dx + dy * dy;
+    } else if (!f->chase) {
         if (algo == 1) {
             /* TONGUE: tight nose-to-tail sonar vortex */
             f32 rx = hx - 120.0f, ry = hy - 120.0f;
@@ -278,16 +333,16 @@ static APART void fish_move(KoiFish *f, int i, int algo, f32 scale, f32 lev, f32
     cr = f->hx * dy - f->hy * dx;
     dot = f->hx * dx + f->hy * dy;
     amt = dot < 0.0f ? (cr >= 0.0f ? 1.0f : -1.0f) : cr;
-    want = base * (1.0f + 1.6f * f->ex);
-    ang = amt * want / maxf(16.0f, 26.0f * scale) * dt;
+    want = base * (1.0f + (vortex_u > 0.05f ? 1.2f : 1.6f) * f->ex);
+    ang = amt * want / maxf(vortex_u > 0.05f ? 12.0f : 16.0f, (vortex_u > 0.05f ? 22.0f : 26.0f) * scale) * dt;
     hx = f->hx - f->hy * ang;
     hy = f->hy + f->hx * ang;
     inv = rsqrtf(hx * hx + hy * hy + 1e-6f);
     f->hx = hx * inv;
     f->hy = hy * inv;
     want *= 0.45f + 0.55f * maxf(0.0f, dot);
-    f->sp += (want - f->sp) * minf(1.0f, dt * 4.5f);
-    f->ph = fractf(f->ph + dt * (0.85f + f->sp * 0.025f + 0.45f * ripple));
+    f->sp += (want - f->sp) * minf(1.0f, dt * (vortex_u > 0.05f ? 6.5f : 4.5f));
+    f->ph = fractf(f->ph + dt * (0.85f + f->sp * 0.025f + 0.45f * ripple + 1.2f * vortex_u));
 
     f->j[0][0] += f->hx * f->sp * dt;
     f->j[0][1] += f->hy * f->sp * dt;
@@ -507,63 +562,100 @@ static void strike_at(f32 pitch, f32 hard, int algo, int nfish)
     }
 }
 
-/* (hidden) five notes down at once is a stone in the pond. The frog that was under a pad all along has had
- * enough: it comes up, says so, goes over to a quieter spot, and after a while slips back in. */
+/* (hidden) five notes down at once is a stone in the pond: triggers Feeding Frenzy vortex + bio-electric sparks. */
 static f32 frog;
 static int frog_done;
 
-static APART void frog_run(const Vis *vis)
+static APART void frenzy_step(const Vis *vis, f32 *frenzy_out, f32 *vortex_out)
 {
-    f32 t = vis->t, u, j, fly, s, x, y, hx, hy, puff;
-    int i;
-    {
-        int held = 0;
-        for (i = 0; i < NVOICE; i++)
-            held += vis->v[i].on && vis->v[i].gate && !vis->v[i].seq;
-        if (held < 2)
-            frog_done = 0;
-        if (held >= 5 && !frog_done && frog <= 0.0f && EGGS_ON) {
-            frog_done = 1;
-            frog = 1.0f;
-            eng_cue(CUE_KOI);
+    int i, held = 0;
+    f32 frenzy_env = 0.0f, vortex_u = 0.0f;
+
+    for (i = 0; i < NVOICE; i++)
+        held += vis->v[i].on && vis->v[i].gate && !vis->v[i].seq;
+    if (held < 2)
+        frog_done = 0;
+    if (held >= 5 && !frog_done && frog <= 0.0f && EGGS_ON) {
+        frog_done = 1;
+        frog = 1.0f;
+        eng_cue(CUE_KOI);
+    }
+
+    if (frog > 0.0f) {
+        frog -= vis->dt * 0.28f;
+        if (frog <= 0.0f) {
+            frog = 0.0f;
+            rip[rip_i].x = 120.0f;
+            rip[rip_i].y = 120.0f;
+            rip[rip_i].age = 0.0f;
+            rip[rip_i].hard = 0.65f;
+            rip_i = (rip_i + 1) % NRIP;
+        } else {
+            f32 u = 1.0f - frog;
+            if (u < 0.17f) {
+                frenzy_env = smooth01(u / 0.17f);
+                vortex_u = frenzy_env * 0.45f;
+            } else if (u < 0.83f) {
+                frenzy_env = 1.0f;
+                vortex_u = 0.45f + 0.55f * smooth01((u - 0.17f) / 0.20f);
+            } else {
+                f32 d = 1.0f - smooth01((u - 0.83f) / 0.17f);
+                frenzy_env = d;
+                vortex_u = d * 0.40f;
+            }
         }
     }
-    if (frog <= 0.0f)
+    *frenzy_out = frenzy_env;
+    *vortex_out = vortex_u;
+}
+
+static APART void frenzy_bg(f32 t, f32 frenzy_env)
+{
+    f32 pulse, cr, ru;
+    int i;
+    if (frenzy_env <= 0.02f)
         return;
-    frog -= vis->dt * 0.14f;
-    if (frog <= 0.0f) {
-        rip[rip_i].x = 42.0f;
-        rip[rip_i].y = 202.0f;
-        rip[rip_i].age = 0.0f;
-        rip[rip_i].hard = 0.35f;
-        rip_i = (rip_i + 1) % NRIP;
+    pulse = 0.65f + 0.35f * sin_turns(t * 4.5f);
+    g_mode(G_ADD);
+    for (i = 0; i < 5; i++) {
+        f32 r = 24.0f + (f32)i * 12.5f;
+        f32 a0 = fractf(t * (1.1f + 0.15f * (f32)i) + (f32)i * 0.2f);
+        g_arc(120.0f, 120.0f, r, a0, a0 + 0.38f, 2.4f - (f32)i * 0.25f, (0.58f - (f32)i * 0.08f) * frenzy_env);
+    }
+    g_glow(120.0f, 120.0f, 44.0f * frenzy_env * (0.85f + 0.35f * pulse), 0.72f * frenzy_env);
+    g_mode(G_MAX);
+
+    cr = (8.0f + 5.0f * pulse) * frenzy_env;
+    g_disc(120.0f, 120.0f, cr * 0.55f, frenzy_env);
+    g_ring(120.0f, 120.0f, cr * 1.45f, 1.8f, 0.92f * frenzy_env);
+    for (i = 0; i < 4; i++) {
+        f32 an = t * 1.4f + (f32)i * 0.25f;
+        g_line(120.0f + cos_turns(an) * cr * 2.1f, 120.0f + sin_turns(an) * cr * 2.1f,
+               120.0f - cos_turns(an) * cr * 2.1f, 120.0f - sin_turns(an) * cr * 2.1f,
+               1.5f, 0.95f * frenzy_env);
+    }
+    ru = fractf(t * 2.2f);
+    g_ring(120.0f, 120.0f, 10.0f + ru * 110.0f, 1.4f, (1.0f - ru) * 0.75f * frenzy_env);
+}
+
+static APART void frenzy_fg(f32 t, f32 vortex_u)
+{
+    int i, j;
+    uint32_t frm;
+    if (vortex_u <= 0.15f)
         return;
+    frm = (uint32_t)(t * 20.0f);
+    for (i = 0; i < NFISH; i++) {
+        if (fish[i].fa > 0.25f && ((frm + (uint32_t)i) & 1u) == 0u)
+            koi_bolt(fish[i].j[0][0], fish[i].j[0][1], 120.0f, 120.0f,
+                     5.5f, 4, 1.4f, 0.85f * vortex_u * fish[i].fa, frm * 41u + (uint32_t)i * 17u);
     }
-    u = 1.0f - frog;
-    j = sat((u - 0.36f) * 7.0f);
-    fly = sin_turns(j * 0.5f);
-    s = sat(u * 14.0f) * sat((1.0f - u) * 12.0f) * (1.3f + 0.6f * fly);
-    x = 26.0f + (42.0f - 26.0f) * j;
-    y = 122.0f + (202.0f - 122.0f) * j;
-    hx = 0.19f * s;
-    hy = 0.98f * s;
-    puff = u < 0.3f ? 0.5f + 0.5f * sin_turns(t * 3.0f) : 0.0f;
-    for (i = -1; i <= 1; i += 2) {
-        f32 px = -hy * (f32)i, py = hx * (f32)i;
-        f32 ax = x - 3.0f * hx + 4.0f * px, ay = y - 3.0f * hy + 4.0f * py;
-        f32 kx = ax + (6.0f * px + 3.0f * hx) * (1.0f - fly) + (1.0f * px - 6.0f * hx) * fly;
-        f32 ky = ay + (6.0f * py + 3.0f * hy) * (1.0f - fly) + (1.0f * py - 6.0f * hy) * fly;
-        g_line(ax, ay, kx, ky, 2.0f * s, 0.9f);
-        g_line(kx, ky, kx - 7.0f * hx + 2.0f * px * fly, ky - 7.0f * hy + 2.0f * py * fly, 1.6f * s, 0.9f);
-    }
-    g_disc(x, y, 6.5f * s, 0.92f);
-    g_disc(x + 5.5f * hx, y + 5.5f * hy, (4.6f + 1.6f * puff) * s, 0.92f);
-    for (i = -1; i <= 1; i += 2) {
-        f32 ex = x + 7.0f * hx - 3.6f * hy * (f32)i, ey = y + 7.0f * hy + 3.6f * hx * (f32)i;
-        g_disc(ex, ey, 2.3f * s, 1.0f);
-        g_mode(G_PAINT);
-        g_disc(ex, ey, 1.0f * s, 0.0f);
-        g_mode(G_MAX);
+    for (j = 0; j < 14; j++) {
+        f32 su = fractf(hsh((uint32_t)j + 800u) + t * 2.4f);
+        f32 an = hsh((uint32_t)j + 840u) + su * 0.22f;
+        f32 sr = 24.0f + su * 78.0f;
+        g_disc(120.0f + cos_turns(an) * sr, 120.0f + sin_turns(an) * sr,
+               1.8f * (1.0f - su * 0.5f), (1.0f - su) * vortex_u);
     }
 }
 
@@ -573,7 +665,7 @@ static SMALL void koi_draw(const Vis *vis)
     f32 mt = smooth01(vis->algo_t);
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
     f32 life = 0.85f + 2.8f * linger, dim = 1.0f - 0.54f * sink;
-    f32 hit_flare = 0.0f, moon_a, rain_a, drop_a, gam_a;
+    f32 hit_flare = 0.0f, moon_a, rain_a, drop_a, gam_a, frenzy_env, vortex_u;
     int algo = vis->algo, nfish = FK[algo].n, i, j;
 
     if (vis->fresh) {
@@ -591,6 +683,7 @@ static SMALL void koi_draw(const Vis *vis)
         drop_acc = 0.0f;
     }
 
+    frenzy_step(vis, &frenzy_env, &vortex_u);
     lev_s += (sat(vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
     k_scale += (FK[algo].sc - k_scale) * minf(1.0f, dt * 2.5f);
 
@@ -605,11 +698,12 @@ static SMALL void koi_draw(const Vis *vis)
     for (i = 0; i < NFISH; i++) {
         KoiFish *f = &fish[i];
         f32 sc = i == 0 ? k_scale : (i == 1 ? 0.64f * k_scale : 0.56f * k_scale);
-        f->fa += ((i < nfish ? 1.0f : 0.0f) - f->fa) * minf(1.0f, dt * 2.2f);
-        if (i >= nfish)
+        f32 want_fa = i < nfish ? 1.0f : frenzy_env;
+        f->fa += (want_fa - f->fa) * minf(1.0f, dt * (frenzy_env > 0.05f ? 4.5f : 2.2f));
+        if (i >= nfish && frenzy_env <= 0.05f)
             f->chase = 0;
         if (f->fa > 0.01f)
-            fish_move(f, i, algo, sc, lev_s, ripple, t, dt);
+            fish_move(f, i, algo, sc, lev_s, ripple, t, dt, vortex_u);
         hit_flare = maxf(hit_flare, f->flare);
     }
     for (i = 0; i < NRIP; i++)
@@ -695,13 +789,17 @@ static SMALL void koi_draw(const Vis *vis)
         }
     }
 
+    frenzy_bg(t, frenzy_env);
+
     /* Render shadow/companion cyber-koi back-to-front, then apex predator on top */
     for (i = NFISH - 1; i >= 0; i--) {
         f32 sc = i == 0 ? k_scale : (i == 1 ? 0.64f * k_scale : 0.56f * k_scale);
-        f32 fdim = i == 0 ? dim : (0.34f + 0.16f * beat_p) * dim;
-        f32 wamp = i == 0 ? (6.8f + 5.8f * ripple + 4.5f * hit_flare) : (5.0f + 3.5f * ripple);
+        f32 base_comp = algo == 2 ? 0.56f : 0.34f;
+        f32 fdim = i == 0 ? dim : (base_comp + 0.16f * beat_p + 0.45f * vortex_u) * dim;
+        f32 wamp = i == 0 ? (6.8f + 5.8f * ripple + 4.5f * hit_flare + 3.5f * vortex_u) : (5.0f + 3.5f * ripple + 4.0f * vortex_u);
         f32 ffl = maxf(fish[i].flare, mallet * (i == 0 ? 0.65f : 0.25f));
-        draw_cyber_koi(&fish[i], sc * (1.0f - 0.14f * sink), wamp, ffl, linger, fdim);
+        sc = lerpf(sc, maxf(sc, 0.58f), vortex_u);
+        draw_cyber_koi(&fish[i], sc * (1.0f - 0.14f * sink), wamp, ffl, linger + 0.8f * vortex_u, sat(fdim));
     }
 
     /* RAIN algo: continuous cyber-rain streaks & surface sonar drop rings */
@@ -726,7 +824,7 @@ static SMALL void koi_draw(const Vis *vis)
         }
     }
 
-    frog_run(vis);
+    frenzy_fg(t, vortex_u);
     g_mode(G_MAX);
 }
 
@@ -734,7 +832,7 @@ const InstDef inst_koi = {
     "KOI",
     {104, 238, 150},
     {"MALLET", "RIPPLE", "LINGER", "SINK"},
-    {"PAN", "TONGUE", "KALIMBA", "MARIMBA", "DROPS", "GAMELAN", "BOWL", "RAIN"},
+    {"PAN", "TONGUE", "KALIMBA", "MARIMBA", "DROPS", "GAMELAN", "BOWL", "RAIN", "VACTROL"},
     {{50, 30, 50, 8}, 0, {0, 60, 100, 78}, {0, 55, 0, 0}, {22, 5, 46, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     koi_block, koi_note, koi_render, koi_post, koi_draw,

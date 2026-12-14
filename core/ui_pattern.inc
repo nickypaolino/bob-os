@@ -1917,6 +1917,20 @@ static SMALL void pt_do_undo(int redo)
     }
 }
 
+static uint8_t mix_from_hold_edit;
+
+static SMALL void mix_swap_inst(int d)
+{
+    int ni = ((st.inst + d) % NINST + NINST) % NINST;
+    char hdr[16], *q;
+    set_instrument(ni);
+    sq_info(&sqi);
+    q = put_s(hdr, "T");
+    q = put_i(q, sqi.sel + 1);
+    put_s(q, " ");
+    toast(hdr, 0, 0, insts[ni]->name, -1);
+}
+
 static SMALL int mix_button(int btn, int down)
 {
     if (!mix_open)
@@ -1958,6 +1972,14 @@ static SMALL int mix_button(int btn, int down)
     if (btn == H1_BTN_GLO || btn == H1_BTN_HOME || btn == H1_BTN_PLAY || btn == H1_BTN_EDIT ||
         (mix_open == 2 && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP))) {
         btn_held &= ~(1u << btn);
+        if (btn == H1_BTN_EDIT) {
+            if (btn_fired[btn] == 3) {
+                mix_from_hold_edit = 0;
+                mix_enter(0, 0);
+                return 1;
+            }
+            mix_from_hold_edit = 0;
+        }
         if (btn_fired[btn])
             return 1;
         if (btn == H1_BTN_GLO) {
@@ -2027,14 +2049,28 @@ static SMALL int mix_encoder(int enc, int d)
         return 1;
     }
     if (enc == H1_ENC_PRESET) {
-        if (mix_open == 1 || mix_tab == 1 || mix_tab == 2 || mix_tab == 4) {
+        int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+        if (edit) {
+            mix_swap_inst(d);
+            if (mix_open == 1 && mix_from_hold_edit)
+                btn_fired[H1_BTN_EDIT] = 3;
+            else
+                btn_fired[H1_BTN_EDIT] = 2;
+        } else if (mix_open == 1) {
+            mix_swap_inst(d);                     /* 1-handed Track Mix: PRESETS swaps track instrument (1..15) */
+        } else if (mix_tab == 1 || mix_tab == 2 || mix_tab == 4) {
             int t = iclamp(sqi.sel + turn, 0, SQ_TRACKS - 1);
             if (t != sqi.sel)
                 sq_post(SQ_SELECT, t, 0, 0);
         }
         return 1;
     }
-    if (enc == H1_ENC_ALGO || i < 0)
+    if (enc == H1_ENC_ALGO) {
+        if (mix_open == 1)
+            set_algo(st.ip[st.inst].algo + d);    /* 1-handed Track Mix: ALGORITHM swaps algorithm */
+        return 1;
+    }
+    if (i < 0)
         return 1;
     mix_col = i;
     if (mix_open == 1) {
@@ -2456,7 +2492,7 @@ static SMALL APART void draw_mixer(void)
         mix_col_draw(2, "ECHO", buf, (f32)tk->send_echo * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
         put_i(buf, tk->send_space);
         mix_col_draw(3, "SPACE", buf, (f32)tk->send_space * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
-        g_text(120.0f, 214.0f, edit ? "ALT: DRIVE + DJ FILT" : "HOLD EDIT: DRIVE / FILT", 10.0f, 1.3f, 0.45f, 1);
+        g_text(120.0f, 214.0f, edit ? "ALT: DRIVE + DJ FILT" : "PRESET: INST  SEL: TRK", 10.0f, 1.3f, 0.45f, 1);
         return;
     }
 

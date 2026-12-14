@@ -21,7 +21,7 @@ static volatile f32 ink_pitch[NVOICE];
 
 static void ink_block(const Blk *b)
 {
-    I.algo = b->algo;
+    I.algo = iclamp(b->algo, 0, NALGO - 1);
     I.kslide = onepole_k(0.004f + 0.45f * b->k[0] * b->k[0] * (b->algo == 5 ? 2.5f : 1.0f), b->sr / (f32)CTRL);
     I.shake = b->k[1];
     I.press = b->k[2];
@@ -46,7 +46,8 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
     Svf f, f2;
     int algo = I.algo, i;
     f32 dt = (f32)n * b->isr, pitch, vib, d, cut, q = 1.2f, drive = 1.0f + 3.0f * I.press * I.press, breath = I.dry * I.dry * 0.5f, thin = I.dry * 0.75f;
-    f32 pa = v->ph[0], hp = v->s[8], x1 = v->s[9], outg = I.algo == 6 ? 2.4f : 0.8f;
+    f32 pa = v->ph[0], pb = v->ph[2], hp = v->s[8], x1 = v->s[9], outg = (algo == 6 ? 2.4f : 0.8f);
+    f32 ds = 0.0f;
 
     v->s[0] += (v->pitch - v->s[0]) * I.kslide;
     v->ph[1] = fractf(v->ph[1] + (5.2f + 1.5f * I.shake + (algo == 3 ? 0.8f : 0.0f)) * dt);
@@ -63,12 +64,15 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
     ink_pitch[v->idx] = pitch - b->bend;
     if (algo == 4) pitch += 12.0f;
     d = minf(mtof(pitch) * b->isr, 0.45f);
+    ds = minf(d * (1.3f + 4.8f * I.press + 2.4f * exp2fx(-v->age * 6.0f)), 0.45f);
     cut = 500.0f * exp2fx(I.press * 4.6f + (pitch - 60.0f) * (1.0f / 16.0f) + 1.2f * exp2fx(-v->age * 7.0f));
     if (algo == 1) q = 2.6f;
+    if (I.dry > 0.5f) q += (I.dry - 0.5f) * 7.5f;   /* expose filter resonance Q above 50% DRY */
+    if (algo == 8) { q = 4.2f + 4.2f * I.press; drive *= 2.4f; }
     if (algo == 6) drive *= 6.0f;
     if (algo == 6) thin *= 0.3f;
     svf_set(&f, cut, q, b->isr);
-    svf_set(&f2, 1250.0f, 4.0f, b->isr);         /* ERHU: the snakeskin */
+    svf_set(&f2, algo == 8 ? 110.0f * exp2fx(I.dry * 4.5f) : 1250.0f, algo == 8 ? (3.5f + 4.0f * I.dry) : 4.0f, b->isr);
 
     for (i = 0; i < n; i++) {
         f32 x, lo, bp, nz = noise_s(&v->u[0]);
@@ -80,11 +84,12 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
         default: x = saw_bl(pa, d); break;                                           /* BRUSH */
         case 1: x = pulse_bl(pa, d, 0.5f); break;                                    /* REED */
         case 2: x = tsin(pa) + 0.2f * tsin(pa * 2.0f) + 0.25f * nz; break;           /* FLUTE */
-        case 3: x = saw_bl(pa, d); break;                                            /* ERHU */
+        case 3: x = saw_bl(pb, ds) * 0.85f + saw_bl(pa, d) * 0.25f; break;           /* SYNC: hard-sync mono lead */
         case 4: x = tsin(pa) + 0.06f * nz; break;                                    /* WHISTLE */
         case 5: x = tsin(pa + 0.06f * x1); break;                                    /* THEREMIN */
         case 6: x = saw_bl(pa, d); break;                                            /* FUZZ */
-        case 7: x = pa < 0.5f ? 0.8f : -0.8f; break;                                 /* GLITCH */
+        case 7: x = pulse_bl(pa, d, 0.5f) * 0.8f; break;                             /* GLITCH (bandlimited!) */
+        case 8: x = saw_bl(pa, d) * 0.7f + pulse_bl(pa, d, 0.28f) * 0.5f; break;     /* SCREAM (MS-20 dual HPF+LPF) */
         }
         x1 = x;
         x = softclip((x + breath * nz * 1.5f) * drive) * (1.0f / (0.6f + 0.4f * drive));
@@ -92,17 +97,24 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
             lo = x;
         else
             SVF_TICK(f, &v->s[1], x, lo, bp);
-        if (algo == 3) {
-            f32 l2;
-            SVF_TICK(f2, &v->s[6], lo, l2, bp);
-            lo = lo * 0.5f + bp * 0.9f;
-            (void)l2;
+        if (algo == 8) {                         /* SCREAM: resonant MS-20 HPF after LPF */
+            f32 l2, b2;
+            SVF_TICK(f2, &v->s[6], lo, l2, b2);
+            lo = softclip((lo - l2 - b2 * f2.k + b2 * 0.45f) * 1.6f) * 0.8f;
         }
         hp += (lo - hp) * 0.02f;                 /* DRY: the body goes out of it */
         out[i] = (lo - hp * thin) * outg;
-        pa += d; if (pa >= 1.0f) pa -= 1.0f;
+        int synced = 0;
+        pa += d;
+        if (pa >= 1.0f) {
+            pa -= 1.0f;
+            if (algo == 3) { pb = pa * (ds / maxf(d, 1e-6f)); synced = 1; }
+        }
+        if (!synced) pb += ds;
+        if (pb >= 1.0f) pb -= (f32)(int)pb;
     }
     v->ph[0] = pa;
+    v->ph[2] = pb;
     v->s[8] = hp;
     v->s[9] = x1;
 }
@@ -116,12 +128,40 @@ static f32 scroll_acc = 0.0f, impA_amp = 0.0f, impB_amp = 0.0f, qrs_t = 1.0f;
 static f32 beat_prev = 0.0f, lev_s = 0.0f;
 static uint32_t col_n = 0, seen_notes = 0;
 static int head_col = 0;
+static uint32_t ink_egg_seen;
+static f32 ink_egg_t, ink_egg_cd, ink_egg_clk, ink_ht[6], ink_hp[6];
+static int ink_hi, ink_hn;
 
 static f32 hs(uint32_t i)
 {
     i = i * 747796405u + 2891336453u;
     i = ((i >> ((i >> 28) + 4u)) ^ i) * 277803737u;
     return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
+}
+
+static APART void ink_draw_bolt(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a, f32 jag_amp, uint32_t seed)
+{
+    f32 dx = x1 - x0, dy = y1 - y0;
+    f32 l2 = dx * dx + dy * dy;
+    f32 il, px, py, pts[2 * 11];
+    int i;
+    if (l2 < 1.0f || a < 0.01f)
+        return;
+    il = rsqrtf(l2);
+    px = -dy * il;
+    py = dx * il;
+    for (i = 0; i < 11; i++) {
+        f32 u = (f32)i / 10.0f;
+        f32 env = 1.0f - absf(u * 2.0f - 1.0f);
+        f32 jag = (i == 0 || i == 10) ? 0.0f : (hs(seed + (uint32_t)i * 37u) - 0.5f) * 2.0f * jag_amp * env;
+        pts[2 * i] = lerpf(x0, x1, u) + px * jag;
+        pts[2 * i + 1] = lerpf(y0, y1, u) + py * jag;
+    }
+    g_mode(G_ADD);
+    for (i = 0; i < 10; i++)
+        g_beam(pts[2 * i], pts[2 * i + 1], pts[2 * i + 2], pts[2 * i + 3], w * 3.4f, w * 3.4f, a * 0.34f, a * 0.34f, 1.0f);
+    g_mode(G_MAX);
+    g_poly(pts, 11, 0, w, sat(a));
 }
 
 static inline void ink_put(int ring_i, f32 yA, f32 yB, f32 wA, f32 wB, f32 blipA, f32 blipB)
@@ -147,13 +187,42 @@ static inline void ink_get(int ring_i, f32 *yA, f32 *yB, f32 *wA, f32 *wB, f32 *
 }
 
 static APART void ink_step_col(const Vis *vis, f32 slide, f32 shake, f32 press, f32 beat_p,
-                               f32 lead_p, f32 active_env, f32 hitA, f32 hitB, f32 sub_dt)
+                               f32 lead_p, f32 active_env, f32 hitA, f32 hitB, f32 sub_dt,
+                               f32 egg_f, f32 egg_fstep)
 {
     f32 sc = vis->scope ? vis->scope[(vis->scope_pos + (int)(col_n * 7u)) & (SCOPE_N - 1)] : 0.0f;
     f32 targetA = 74.0f - (lead_p - 60.0f) * 2.1f * sat(active_env * 2.5f) + 6.5f * sin_turns(vis->t * 0.42f + (f32)col_n * 0.008f);
     f32 targetB = 166.0f - 4.5f * sin_turns(vis->t * 0.65f + (f32)col_n * 0.011f);
     f32 shake_amp = 1.8f + 18.0f * shake + 14.0f * lev_s;
     f32 jA, jB, omega, wA, wB;
+
+    /* Hidden Easter Egg: Flatline & Defib Spike */
+    if (egg_f >= 11.0f && egg_f < 30.0f) {
+        if (egg_f < 26.0f) {
+            curA += (74.0f - curA) * 0.75f;
+            curB += (166.0f - curB) * 0.75f;
+            if (egg_f >= 12.0f) {
+                curA = 74.0f;
+                curB = 166.0f;
+            }
+            vA = vB = 0.0f;
+            head_col = (head_col + 1) % INK_COLS;
+            col_n++;
+            ink_put(head_col, curA, curB, 1.25f, 1.25f, 0.0f, 0.0f);
+            return;
+        }
+        {
+            f32 u = (egg_fstep - 26.0f) / 3.2f;
+            f32 sw = u < 0.28f ? -1.0f : (u < 0.62f ? 0.92f : (u < 0.85f ? -0.55f : 0.25f));
+            curA = clampf(74.0f + sw * 68.0f, 5.0f, 126.0f);
+            curB = clampf(166.0f - sw * 68.0f, 114.0f, 235.0f);
+            vA = vB = 0.0f;
+            head_col = (head_col + 1) % INK_COLS;
+            col_n++;
+            ink_put(head_col, curA, curB, 3.0f, 3.0f, u < 0.65f ? 1.0f : 0.4f, u < 0.65f ? 1.0f : 0.4f);
+            return;
+        }
+    }
 
     if (impA_amp > 0.05f || impA_amp < -0.05f) {
         targetA += impA_amp * cos_turns((f32)(col_n & 7u) * 0.25f);
@@ -194,7 +263,7 @@ static SMALL void ink_draw(const Vis *vis)
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
     f32 speed = 64.0f + 0.34f * (f32)st.glo[0];
     f32 lead_p = 60.0f, active_env = 0.0f, hitA = 0.0f, hitB = 0.0f;
-    f32 tipA, tipB;
+    f32 tipA, tipB, egg_f = 0.0f;
     int style = mt < 0.5f ? vis->algo_prev : vis->algo;
     int i, x, steps, grid_off;
 
@@ -211,6 +280,45 @@ static SMALL void ink_draw(const Vis *vis)
         beat_prev = vis->beat;
         seen_notes = vis->notes;
         lev_s = 0.0f;
+        ink_egg_seen = vis->hand;
+        ink_egg_t = ink_egg_cd = ink_egg_clk = 0.0f;
+        ink_hi = ink_hn = 0;
+    }
+
+    ink_egg_clk += dt;
+    if (ink_egg_cd > 0.0f)
+        ink_egg_cd = maxf(0.0f, ink_egg_cd - dt);
+    if (ink_egg_t > 0.0f) {
+        ink_egg_t = maxf(0.0f, ink_egg_t - dt);
+        ink_egg_seen = vis->hand;
+        ink_hn = 0;
+        egg_f = 11.0f + (1.20f - ink_egg_t) * 20.0f;
+    } else if (vis->hand != ink_egg_seen) {
+        ink_egg_seen = vis->hand;
+        if (ink_egg_cd <= 0.0f) {
+            ink_ht[ink_hi] = ink_egg_clk;
+            ink_hp[ink_hi] = vis->hand_pitch;
+            ink_hi = (ink_hi + 1) % 6;
+            if (ink_hn < 6)
+                ink_hn++;
+            if (ink_hn >= 6 && (ink_egg_clk - ink_ht[ink_hi]) <= 1.5f) {
+                f32 travel = 0.0f;
+                int k;
+                for (k = 0; k < 5; k++) {
+                    int idx0 = (ink_hi + k) % 6;
+                    int idx1 = (ink_hi + k + 1) % 6;
+                    travel += absf(ink_hp[idx1] - ink_hp[idx0]);
+                }
+                if (travel >= 5.0f && EGGS_ON) {
+                    ink_egg_t = 1.20f;
+                    ink_egg_cd = 4.0f;
+                    ink_hn = 0;
+                    egg_f = 11.0f;
+                }
+            }
+        } else {
+            ink_hn = 0;
+        }
     }
 
     lev_s += (sat(vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
@@ -230,21 +338,25 @@ static SMALL void ink_draw(const Vis *vis)
         impB_amp = (vis->notes & 2u ? -1.0f : 1.0f) * (36.0f + 20.0f * press);
         qrs_t = 0.0f;
     }
-    if (vis->beat < beat_prev) {
+    if (vis->beat < beat_prev && !(egg_f >= 11.0f && egg_f < 30.0f)) {
         hitB = maxf(hitB, 0.50f + 0.35f * press);
         impB_amp = -32.0f - 18.0f * press;
         qrs_t = 0.0f;
     }
     beat_prev = vis->beat;
 
+    if (egg_f >= 11.0f && egg_f < 26.5f)
+        speed *= 1.38f;
     scroll_acc += speed * dt;
     steps = iclamp((int)scroll_acc, 0, 12);
     scroll_acc -= (f32)steps;
     if (steps == 0)
         steps = 1;
     for (i = 0; i < steps; i++) {
+        f32 f_step = egg_f + ((f32)i / (f32)steps) * (dt * 20.0f);
         ink_step_col(vis, slide, shake, press, beat_p, lead_p, active_env,
-                     i == 0 ? hitA : 0.0f, i == 0 ? hitB : 0.0f, dt / (f32)steps);
+                     i == 0 ? hitA : 0.0f, i == 0 ? hitB : 0.0f, dt / (f32)steps,
+                     egg_f, f_step);
     }
 
     /* Scrolling vertical grid lines & top/bottom calibration ticks */
@@ -388,6 +500,45 @@ static SMALL void ink_draw(const Vis *vis)
             g_mode(G_MAX);
         }
     }
+
+    /* Hidden Easter Egg Overlay: Flatline alarm -> CLEAR -> DEFIB Lightning Jolt */
+    if (egg_f >= 18.0f && egg_f < 24.0f && (((int)egg_f) & 1) == 0) {
+        g_mode(G_PAINT);
+        g_rect(58.0f, 108.0f, 124.0f, 24.0f, 0.0f);
+        g_mode(G_MAX);
+        g_line(58.0f, 108.0f, 182.0f, 108.0f, 1.5f, 0.85f);
+        g_line(58.0f, 132.0f, 182.0f, 132.0f, 1.5f, 0.85f);
+        g_text(120.0f, 113.0f, "NO PULSE", 12.0f, 1.7f, 0.90f, 1);
+    }
+    if (egg_f >= 24.0f && egg_f < 34.0f) {
+        int is_defib = (egg_f >= 26.0f);
+        f32 str = is_defib ? sat(1.0f - (egg_f - 30.0f) * 0.33f) : 1.0f;
+        if (egg_f >= 26.0f && egg_f < 30.0f) {
+            uint32_t bs = (uint32_t)(int)egg_f * 331u + 17u;
+            ink_draw_bolt(188.0f, 0.0f, INK_PEN_X, tipA, 2.4f, str, 16.0f, bs);
+            ink_draw_bolt(188.0f, 239.0f, INK_PEN_X, tipB, 2.4f, str, 16.0f, bs + 99u);
+            g_mode(G_ADD);
+            g_glow(INK_PEN_X, tipA, 48.0f, 0.85f * str);
+            g_glow(INK_PEN_X, tipB, 48.0f, 0.85f * str);
+            g_mode(G_MAX);
+            if (egg_f < 28.0f) {
+                g_line(1.0f, 1.0f, 239.0f, 1.0f, 2.5f, 0.95f);
+                g_line(1.0f, 239.0f, 239.0f, 239.0f, 2.5f, 0.95f);
+            }
+        }
+        if (str > 0.05f) {
+            g_mode(G_PAINT);
+            g_rect(54.0f, 100.0f, 132.0f, 40.0f, 0.0f);
+            g_mode(G_MAX);
+            g_line(54.0f, 100.0f, 186.0f, 100.0f, 2.4f, str);
+            g_line(186.0f, 100.0f, 186.0f, 140.0f, 2.4f, str);
+            g_line(186.0f, 140.0f, 54.0f, 140.0f, 2.4f, str);
+            g_line(54.0f, 140.0f, 54.0f, 100.0f, 2.4f, str);
+            g_line(58.0f, 104.0f, 182.0f, 104.0f, 1.0f, 0.6f * str);
+            g_line(58.0f, 136.0f, 182.0f, 136.0f, 1.0f, 0.6f * str);
+            g_text(120.0f, 109.0f, is_defib ? "DEFIB" : "CLEAR", 22.0f, 2.8f, str, 1);
+        }
+    }
     g_mode(G_MAX);
 }
 
@@ -395,7 +546,7 @@ const InstDef inst_ink = {
     "INK",
     {255, 232, 196},
     {"SLIDE", "SHAKE", "PRESS", "DRY"},
-    {"BRUSH", "REED", "FLUTE", "ERHU", "WHISTLE", "THEREMIN", "FUZZ", "GLITCH"},
+    {"BRUSH", "REED", "FLUTE", "SYNC", "WHISTLE", "THEREMIN", "FUZZ", "GLITCH", "SCREAM"},
     {{35, 30, 50, 10}, 0, {12, 50, 85, 40}, {0, 55, 0, 0}, {22, 4, 30, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.28f,
     ink_block, ink_note, ink_render, 0, ink_draw,

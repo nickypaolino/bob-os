@@ -212,16 +212,17 @@ static const char *const DOG24[24] = {
 };
 
 #define NBIT 36
-#define NRING 4
+#define NRING 6
 static struct { f32 x, y, vx, vy, life; } bits[NBIT];
 static struct { f32 t, str, dir; int active; } rings[NRING];
 static f32 hop, hopv, str, strv, tilt, tiltv, mouth_o, blink, look_x, look_v, wob_ph, zflash, lev_s;
 static uint32_t seen, spark_seed = 1;
 static int dance, ring_cur;
-/* (hidden) a run of eight notes, each higher than the last and none of them late: one up */
+/* (hidden) a run of eight notes, each higher than the last and none of them late: bork overdrive */
 static f32 run_p, run_t, up_t;
 static int run_n;
 static uint32_t run_seen;
+static uint8_t bork_fired;
 
 static uint32_t hash2(int x, int y)
 {
@@ -248,7 +249,7 @@ static APART void pip_bolt(f32 x0, f32 y0, f32 x1, f32 y1, f32 amp, int segs, f3
     }
 }
 
-static void dog_grid(int algo, uint8_t m[24][24], const Vis *vis, int mouth_w, int open)
+static void dog_grid(int algo, uint8_t m[24][24], const Vis *vis, int mouth_w, int open, int bork_jaw)
 {
     int x, y;
     for (y = 0; y < 24; y++)
@@ -256,7 +257,19 @@ static void dog_grid(int algo, uint8_t m[24][24], const Vis *vis, int mouth_w, i
             char ch = DOG24[y][x];
             m[y][x] = ch == 'X' ? 3 : ch == 'M' ? 2 : ch == 'D' ? 1 : 0;
         }
-    if (!open) {
+    if (bork_jaw) {
+        /* Huge roaring barking maw with sharp upper & lower pixel fangs */
+        for (y = 16; y <= 20; y++)
+            for (x = 6; x < 18; x++)
+                m[y][x] = (y == 20) ? 1 : 0;
+        for (x = 5; x < 19; x++) {
+            m[16][x] = 3;
+            m[20][x] = (x >= 7 && x <= 16) ? 3 : 1;
+        }
+        m[17][7] = 3; m[17][8] = 3; m[17][15] = 3; m[17][16] = 3;
+        m[18][7] = 3; m[18][16] = 3;
+        m[19][8] = 3; m[19][15] = 3;
+    } else if (!open) {
         for (x = 7; x < 17; x++) {
             m[17][x] = m[18][x];
             m[18][x] = m[19][x];
@@ -285,7 +298,7 @@ static void dog_grid(int algo, uint8_t m[24][24], const Vis *vis, int mouth_w, i
     }
 }
 
-static APART void one_up(const Vis *vis)
+static APART void one_up_trigger(const Vis *vis)
 {
     int i;
     if (vis->hand != run_seen) {
@@ -299,36 +312,33 @@ static APART void one_up(const Vis *vis)
         if (run_n == 8 && EGGS_ON) {
             run_n = -1;
             up_t = 1.0f;
+            bork_fired = 0;
             hopv = -620.0f;
             eng_cue(CUE_PIP);
+            for (i = 0; i < NBIT; i++)
+                if (bits[i].life <= 0.0f) {
+                    bits[i].x = 120.0f + 75.0f * rng_s(vis->rng);
+                    bits[i].y = 130.0f;
+                    bits[i].vx = 220.0f * rng_s(vis->rng);
+                    bits[i].vy = -(180.0f + 240.0f * rng_f(vis->rng));
+                    bits[i].life = 1.0f;
+                }
         }
     }
     run_t += vis->dt;
-    if (up_t > 0.0f) {                           /* one up: it goes up from his head, and he throws everything he has */
-        f32 u = 1.0f - up_t;
-        up_t -= vis->dt * 0.45f;
-        g_text(206.0f, 44.0f - 34.0f * ease_out(u), "1UP", 15.0f, 2.6f, sat(up_t * 4.0f), 1);
-        for (i = 0; i < NBIT && u < 0.3f; i++)
-            if (bits[i].life <= 0.0f) {
-                bits[i].x = 120.0f + 75.0f * rng_s(vis->rng);
-                bits[i].y = 130.0f;
-                bits[i].vx = 220.0f * rng_s(vis->rng);
-                bits[i].vy = -(180.0f + 240.0f * rng_f(vis->rng));
-                bits[i].life = 1.0f;
-            }
-    }
 }
 
 /* Full-screen dark-rave background waves, algo visuals & expanding shock-frames (0..240) */
-static APART void pip_backdrop(const Vis *vis, int bs, f32 lvl, f32 wob, f32 zap, f32 beat_p)
+static APART void pip_backdrop(const Vis *vis, int bs, f32 lvl, f32 wob, f32 zap, f32 beat_p, f32 bork_amp)
 {
     int i, b, algo = vis->algo;
     f32 step = 7.0f + (f32)(bs - 1) * 4.0f, shape_k = vis->k[0], t = vis->t;
-    f32 base_a = (0.14f + 0.24f * sat(lvl * 1.4f + zflash * 0.4f));
+    f32 base_a = (0.14f + 0.24f * sat(lvl * 1.4f + zflash * 0.4f + bork_amp * 0.45f));
 
     /* Radial cyber-aura behind the Evil Dog */
     g_mode(G_ADD);
-    g_glow(120.0f, 120.0f, 108.0f + 26.0f * sat(lvl + beat_p * 0.3f), 0.14f + 0.20f * sat(lvl + zflash * 0.4f));
+    g_glow(120.0f, 120.0f, 108.0f + 26.0f * sat(lvl + beat_p * 0.3f) + 34.0f * bork_amp,
+           0.14f + 0.20f * sat(lvl + zflash * 0.4f) + 0.26f * bork_amp);
     g_mode(G_MAX);
 
     /* Expanding full-screen octagonal pixel shock-rings spawned on notes & strong beats */
@@ -368,7 +378,7 @@ static APART void pip_backdrop(const Vis *vis, int bs, f32 lvl, f32 wob, f32 zap
         }
         for (b = 0; b < 3; b++) {
             f32 py = BANDY[b], yshift = wob * 12.0f * sin_turns(wob_ph + (f32)b * 0.31f);
-            f32 gain = (b == 1 ? 75.0f : 48.0f) * (1.0f + 0.4f * zflash);
+            f32 gain = (b == 1 ? 75.0f : 48.0f) * (1.0f + 0.4f * zflash + 0.7f * bork_amp);
             int have = 0;
             for (i = 0; i < nstep; i++) {
                 int idx = (vis->scope_pos + start + (i * span / nstep) + b * 43) & (SCOPE_N - 1);
@@ -430,21 +440,68 @@ static APART void pip_backdrop(const Vis *vis, int bs, f32 lvl, f32 wob, f32 zap
 
 static SMALL void pip_draw(const Vis *vis)
 {
+    static const f32 BARK_U[3] = {0.25f, 0.42f, 0.59f};
     uint8_t ma[24][24], mb[24][24];
     f32 dt = vis->dt, cs, sx, sy, x0, y0, lvl = 0.0f, zap = (vis->k[2] - 0.5f) * 2.0f, wob = vis->k[1];
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat), sway_x;
-    int x, y, i, res, bs, mouth_w, open, blinking, up;
+    f32 bork_charge = 0.0f, bork_bark = 0.0f, bork_env = 0.0f, shake_x = 0.0f, shake_y = 0.0f, u_egg = 0.0f;
+    int x, y, i, res, bs, mouth_w, open, blinking, up, bork_jaw = 0, bork_idx = -1;
 
     if (vis->fresh) {
         hop = hopv = str = strv = tilt = tiltv = mouth_o = zflash = up_t = lev_s = 0.0f;
         run_n = 0;
         run_seen = vis->hand;
         seen = vis->notes;
+        bork_fired = 0;
         for (i = 0; i < NBIT; i++)
             bits[i].life = 0.0f;
         for (i = 0; i < NRING; i++)
             rings[i].active = 0;
     }
+    one_up_trigger(vis);
+
+    if (up_t > 0.0f) {
+        u_egg = 1.0f - up_t;
+        up_t = maxf(0.0f, up_t - dt * 0.45f);
+        if (u_egg < 0.25f) {
+            bork_charge = smooth01(u_egg / 0.25f);
+        } else if (u_egg <= 0.80f) {
+            bork_env = 1.0f;
+            bork_charge = u_egg > 0.55f ? 1.0f - smooth01((u_egg - 0.55f) / 0.25f) * 0.5f : 1.0f;
+            for (i = 0; i < 3; i++) {
+                f32 du = u_egg - BARK_U[i];
+                if (du >= 0.0f && !(bork_fired & (1u << i))) {
+                    bork_fired |= (uint8_t)(1u << i);
+                    zflash = 1.0f;
+                    strv += 5.5f;
+                    rings[ring_cur].active = 1;
+                    rings[ring_cur].t = 0.0f;
+                    rings[ring_cur].str = 1.0f;
+                    rings[ring_cur].dir = (i & 1) ? 1.0f : -1.0f;
+                    ring_cur = (ring_cur + 1) % NRING;
+                }
+                if (du >= 0.0f && du < 0.16f) {
+                    bork_bark = maxf(bork_bark, 1.0f - du / 0.16f);
+                    if (du < 0.10f) bork_jaw = 1;
+                    bork_idx = i;
+                }
+            }
+        } else {
+            f32 d = smooth01((u_egg - 0.80f) / 0.20f);
+            bork_charge = 0.5f * (1.0f - d);
+            bork_env = 1.0f - d;
+        }
+        if (bork_bark > 0.05f) {
+            f32 mag = 7.5f * bork_bark;
+            shake_x = mag * sin_turns(vis->t * 14.3f);
+            shake_y = mag * cos_turns(vis->t * 17.7f);
+        } else if (bork_charge > 0.35f && u_egg < 0.25f) {
+            f32 mag = 1.8f * bork_charge;
+            shake_x = mag * sin_turns(vis->t * 19.1f);
+            shake_y = mag * cos_turns(vis->t * 15.7f);
+        }
+    }
+
     for (i = 0; i < NVOICE; i++)
         if (vis->v[i].on && vis->v[i].env > lvl)
             lvl = vis->v[i].env;
@@ -493,18 +550,18 @@ static SMALL void pip_draw(const Vis *vis)
     blink -= dt;
     if (blink < -0.12f)
         blink = 1.6f + 2.8f * rng_f(vis->rng);
-    blinking = blink < 0.0f && mouth_o < 0.2f;
+    blinking = blink < 0.0f && mouth_o < 0.2f && bork_charge < 0.05f && bork_env < 0.05f;
     mouth_w = vis->algo == 0 || vis->algo == 2 ? 2 * iclamp((int)((1.0f - vis->k[0]) * 2.99f) + 1, 1, 3)
                                                : 2 * iclamp((int)(vis->k[0] * 2.99f) + 1, 1, 3);
     open = mouth_o > 0.22f || (vis->k[0] > 0.72f && vis->level > 0.01f);
-    up = mouth_o > 0.42f;
+    up = mouth_o > 0.42f || bork_jaw;
 
     /* CRUNCH: 24, 12, 8, or 6 pixels across */
     res = vis->k[3] < 0.22f ? 24 : (vis->k[3] < 0.50f ? 12 : (vis->k[3] < 0.80f ? 8 : 6));
     bs = 24 / res;
-    dog_grid(vis->algo, ma, vis, mouth_w, open);
+    dog_grid(vis->algo, ma, vis, mouth_w, open, bork_jaw);
     if (vis->algo_t < 1.0f) {                    /* algorithm change: pixel dissolve */
-        dog_grid(vis->algo_prev, mb, vis, mouth_w, open);
+        dog_grid(vis->algo_prev, mb, vis, mouth_w, open, bork_jaw);
         for (y = 0; y < 24; y++)
             for (x = 0; x < 24; x++)
                 if ((f32)(hash2(x, y) & 255u) > vis->algo_t * 255.0f)
@@ -514,16 +571,18 @@ static SMALL void pip_draw(const Vis *vis)
     wob_ph = fractf(wob_ph + dt * (0.85f + 1.15f * wob));
     zflash = maxf(0.0f, zflash - dt * 2.8f);
 
+    g_origin(shake_x, shake_y);
+
     /* Full-screen dark-rave wavefield + expanding shock-rings behind the hound */
-    pip_backdrop(vis, bs, lvl, wob, zap, beat_p);
+    pip_backdrop(vis, bs, lvl, wob, zap, beat_p, bork_env);
 
     /* Scale 24x24 Evil Dog UP to command the full 240x240 frame (cs = 9.4..9.9) */
-    cs = 9.4f + 0.35f * beat_p + 0.25f * sat(lvl);
-    sy = clampf(1.0f + str * 0.42f + zap * 0.12f, 0.76f, 1.28f);
-    sx = clampf(1.0f - str * 0.26f - zap * 0.06f, 0.80f, 1.22f);
+    cs = (9.4f + 0.35f * beat_p + 0.25f * sat(lvl)) * (1.0f + 0.14f * bork_charge + 0.05f * bork_bark);
+    sy = clampf(1.0f + str * 0.42f + zap * 0.12f + 0.08f * bork_bark, 0.76f, 1.32f);
+    sx = clampf(1.0f - str * 0.26f - zap * 0.06f + 0.10f * bork_charge, 0.76f, 1.28f);
     sway_x = wob * 14.0f * sin_turns(vis->t * 0.52f) + look_x * 6.0f;
     x0 = 120.0f - 12.0f * cs * sx + sway_x;
-    y0 = 7.0f + hop * 1.35f + (24.0f * cs) * (1.0f - sy) * 0.55f + 4.5f * sin_turns(vis->t * 0.65f);
+    y0 = 7.0f + hop * 1.35f + (24.0f * cs) * (1.0f - sy) * 0.55f + 4.5f * sin_turns(vis->t * 0.65f) + 4.0f * bork_charge;
 
     /* PWM / DUO / TRIAD ghostly phase-shifted cyber-echo behind the main Evil Dog */
     if (vis->algo == 2 || vis->algo == 7 || vis->algo == 3) {
@@ -546,6 +605,7 @@ static SMALL void pip_draw(const Vis *vis)
     for (y = 0; y < 24; y += bs) {
         f32 shear = wob * 13.0f * sin_turns(wob_ph + (f32)y * 0.055f) + ((f32)y - 12.0f) * cs * tilt;
         f32 ear_dy = y < 6 ? clampf(-hopv * 0.020f, -8.0f, 8.0f) : 0.0f;
+        f32 jaw_dy = (bork_jaw && y >= 18) ? 5.0f * bork_bark : 0.0f;
         if (zflash > 0.30f && (y == 9 || y == 17))
             shear += (y == 9 ? -5.0f : 5.0f) * zflash;
         for (x = 0; x < 24; x += bs) {
@@ -562,7 +622,8 @@ static SMALL void pip_draw(const Vis *vis)
             if (tot * 2 < bs * bs || !tot)
                 continue;
             a = c3 * 2 >= tot ? 0.98f : c2 >= c1 ? 0.62f : 0.36f;
-            g_rect(x0 + (f32)x * cs * sx + shear + 0.6f, y0 + (f32)y * cs * sy + ear_dy + tilt_y + 0.6f,
+            if (bork_charge > 0.1f) a = sat(a + 0.25f * bork_charge);
+            g_rect(x0 + (f32)x * cs * sx + shear + 0.6f, y0 + (f32)y * cs * sy + ear_dy + tilt_y + jaw_dy + 0.6f,
                    (f32)bs * cs * sx - 1.2f, (f32)bs * cs * sy - 1.2f, a);
         }
     }
@@ -585,12 +646,24 @@ static SMALL void pip_draw(const Vis *vis)
         g_mode(G_PAINT);
         g_rect(x0 + 6.0f * cs * sx + esh, y0 + 9.0f * cs * sy, 4.0f * cs * sx, 3.0f * cs * sy, 0.0f);
         g_rect(x0 + 14.0f * cs * sx + esh, y0 + 9.0f * cs * sy, 4.0f * cs * sx, 3.0f * cs * sy, 0.0f);
-        g_rect(x0 + (12.0f - (f32)mouth_w * 0.6f) * cs * sx + msh, y0 + 17.0f * cs * sy,
-               (f32)mouth_w * 1.2f * cs * sx, (open ? 2.4f : 1.1f) * cs * sy, 0.0f);
+        if (!bork_jaw)
+            g_rect(x0 + (12.0f - (f32)mouth_w * 0.6f) * cs * sx + msh, y0 + 17.0f * cs * sy,
+                   (f32)mouth_w * 1.2f * cs * sx, (open ? 2.4f : 1.1f) * cs * sy, 0.0f);
         g_mode(G_MAX);
     }
 
-    /* Glowing menacing laser slit eyes that track pitch, lift on loud notes, and blink */
+    /* Bork maw interior void + roaring sonic core */
+    if (bork_jaw) {
+        f32 mx = x0 + 7.2f * cs * sx, my = y0 + 17.0f * cs * sy;
+        f32 mw = 9.6f * cs * sx, mh = 3.2f * cs * sy + 4.0f * bork_bark;
+        g_mode(G_PAINT);
+        g_rect(mx, my, mw, mh, 0.0f);
+        g_mode(G_ADD);
+        g_glow(x0 + 12.0f * cs * sx, my + mh * 0.5f, 34.0f, 0.65f * bork_bark);
+        g_mode(G_MAX);
+    }
+
+    /* Glowing menacing laser slit eyes that track pitch, lift on loud notes, flare in overdrive, and blink */
     {
         f32 ey_row = up ? 10.0f : 11.0f;
         f32 esh = wob * 13.0f * sin_turns(wob_ph + ey_row * 0.055f) + (ey_row - 12.0f) * cs * tilt;
@@ -599,13 +672,21 @@ static SMALL void pip_draw(const Vis *vis)
         f32 ely = y0 + ey_row * cs * sy - 4.0f * cs * tilt * 0.42f;
         f32 ery = y0 + ey_row * cs * sy + 4.0f * cs * tilt * 0.42f;
         if (!blinking) {
-            f32 eg = 0.62f + 0.38f * sat(lvl + zflash * 0.5f);
+            f32 eg = 0.62f + 0.38f * sat(lvl + zflash * 0.5f + bork_charge);
             g_mode(G_ADD);
-            g_glow(elx, ely, 17.0f + 5.0f * zflash, eg * 0.72f);
-            g_glow(erx, ery, 17.0f + 5.0f * zflash, eg * 0.72f);
+            g_glow(elx, ely, 17.0f + 5.0f * zflash + 22.0f * bork_charge, minf(1.0f, eg * (0.72f + 0.55f * bork_charge)));
+            g_glow(erx, ery, 17.0f + 5.0f * zflash + 22.0f * bork_charge, minf(1.0f, eg * (0.72f + 0.55f * bork_charge)));
+            if (bork_charge > 0.15f) {
+                g_beam(elx - 45.0f * bork_charge, ely - 12.0f * bork_charge,
+                       elx + 28.0f * bork_charge, ely + 8.0f * bork_charge,
+                       3.5f, 0.8f, 0.85f * bork_charge, 0.15f, 0.6f);
+                g_beam(erx + 45.0f * bork_charge, ery - 12.0f * bork_charge,
+                       erx - 28.0f * bork_charge, ery + 8.0f * bork_charge,
+                       3.5f, 0.8f, 0.85f * bork_charge, 0.15f, 0.6f);
+            }
             g_mode(G_MAX);
-            g_line(elx - 7.5f, ely - 3.6f, elx + 7.5f, ely + 2.8f, 3.2f, 1.0f);
-            g_line(erx - 7.5f, ery + 2.8f, erx + 7.5f, ery - 3.6f, 3.2f, 1.0f);
+            g_line(elx - 7.5f, ely - 3.6f, elx + 7.5f, ely + 2.8f, 3.2f + 1.5f * bork_charge, 1.0f);
+            g_line(erx - 7.5f, ery + 2.8f, erx + 7.5f, ery - 3.6f, 3.2f + 1.5f * bork_charge, 1.0f);
         } else {
             g_line(elx - 6.5f, ely, elx + 6.5f, ely, 2.0f, 0.55f);
             g_line(erx - 6.5f, ery, erx + 6.5f, ery, 2.0f, 0.55f);
@@ -613,15 +694,22 @@ static SMALL void pip_draw(const Vis *vis)
     }
 
     /* ZAP: full-height high-voltage lightning bolts & shooting chevrons across the wings (0..240) */
-    if (absf(zap) >= 0.06f) {
-        f32 dir = zap > 0.0f ? -1.0f : 1.0f, fly = (1.0f - zflash) * (1.0f - zflash), a0 = 0.45f + 0.55f * zflash;
-        int nz = iclamp((int)(absf(zap) * 4.0f) + 1, 1, 4), side;
+    if (absf(zap) >= 0.06f || bork_charge > 0.25f) {
+        f32 dir = zap > 0.0f ? -1.0f : 1.0f, fly = (1.0f - zflash) * (1.0f - zflash);
+        f32 a0 = maxf(0.45f + 0.55f * zflash, bork_charge * 0.95f);
+        int nz = absf(zap) >= 0.06f ? iclamp((int)(absf(zap) * 4.0f) + 1, 1, 4) : 0, side;
         for (side = 0; side < 2; side++) {
             f32 earx = x0 + (side ? 21.0f : 3.0f) * cs * sx;
             f32 eary = y0 + 2.0f * cs * sy;
             f32 edgex = side ? 238.0f : 2.0f;
-            if (zflash > 0.15f || absf(zap) > 0.4f)
-                pip_bolt(earx, eary, edgex, 22.0f + 90.0f * (1.0f - fly), 6.0f + 8.0f * absf(zap), 6, 1.5f + zflash, a0 * 0.85f, spark_seed + (uint32_t)side * 41u);
+            if (zflash > 0.15f || absf(zap) > 0.4f || bork_charge > 0.30f) {
+                uint32_t sd = spark_seed + (uint32_t)(maxf(0.0f, vis->t) * 20.0f) * 29u + (uint32_t)side * 41u;
+                f32 edgey = bork_charge > 0.30f
+                          ? 22.0f + 50.0f * ((f32)(hash2((int)sd, side) & 255u) * (1.0f / 256.0f))
+                          : 22.0f + 90.0f * (1.0f - fly);
+                pip_bolt(earx, eary, edgex, edgey, 6.0f + 8.0f * absf(zap) + 6.0f * bork_charge, 6,
+                         1.5f + zflash + bork_charge, maxf(a0 * 0.85f, bork_charge * 0.95f), sd);
+            }
             for (i = 0; i < nz; i++) {
                 f32 cx = side ? 226.0f : 14.0f;
                 f32 cy = 112.0f - dir * ((f32)i - 0.5f * (f32)(nz - 1)) * 22.0f;
@@ -635,7 +723,43 @@ static SMALL void pip_draw(const Vis *vis)
         }
     }
 
-    one_up(vis);
+    /* BORK OVERDRIVE OVERLAY: Concentric Sonic Shockwaves & Brutalist Bark Typography */
+    if (bork_env > 0.02f) {
+        f32 scx = x0 + 12.0f * cs * sx;
+        f32 scy = y0 + 17.5f * cs * sy;
+        for (i = 0; i < 3; i++) {
+            f32 du = u_egg - BARK_U[i];
+            if (du >= 0.0f && du < 0.40f) {
+                f32 u = du / 0.40f;
+                f32 eu = ease_out(u);
+                f32 r = 24.0f + eu * 185.0f;
+                f32 a = (1.0f - u) * bork_env;
+                f32 oct[16];
+                int k;
+                g_ring(scx, scy, r, 3.2f * (1.0f - u * 0.6f) + 1.0f, sat(a * 1.15f));
+                g_ring(scx, scy, r * 0.72f, 1.6f, a * 0.72f);
+                for (k = 0; k < 8; k++) {
+                    f32 an = (f32)k * 0.125f + (f32)i * 0.06f;
+                    oct[2 * k]     = scx + cos_turns(an) * (r * 0.92f);
+                    oct[2 * k + 1] = scy + sin_turns(an) * (r * 0.92f);
+                }
+                g_poly(oct, 8, 1, 1.5f, a * 0.85f);
+                g_arc(scx, scy, r * 0.82f, -0.11f, 0.11f, 2.6f, sat(a * 1.1f));
+                g_arc(scx, scy, r * 0.82f, 0.39f, 0.61f, 2.6f, sat(a * 1.1f));
+            }
+        }
+        if (bork_bark > 0.05f || (bork_idx >= 0 && u_egg <= 0.78f)) {
+            f32 pulse = maxf(bork_bark, 0.35f * bork_env);
+            f32 sz = 18.0f + 5.0f * pulse;
+            f32 ty_top = 8.0f + 3.0f * (1.0f - pulse);
+            g_mode(G_PAINT);
+            g_rect(70.0f, ty_top - 2.0f, 100.0f, sz + 4.0f, 0.0f);
+            g_mode(G_MAX);
+            g_rect(72.0f, ty_top, 96.0f, sz, 0.16f * pulse);
+            g_text(122.0f, ty_top + 2.0f, "BORK!", sz, 2.4f, 0.40f * pulse, 1);
+            g_text(120.0f, ty_top, "BORK!", sz, 2.8f, sat(pulse * 1.25f), 1);
+        }
+    }
 
     /* NOISE algo: full-screen CRT dropout tears + static flecks */
     if (vis->algo == 6) {
@@ -693,6 +817,7 @@ static SMALL void pip_draw(const Vis *vis)
             have = 1;
         }
     }
+    g_origin(0.0f, 0.0f);
 }
 
 const InstDef inst_pip = {

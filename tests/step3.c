@@ -504,8 +504,15 @@ int main(void)
         h1_button(H1_BTN_EDIT, 1); go(450); h1_button(H1_BTN_EDIT, 0); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "TRACK MIX"), "HOLD EDIT opens Track Mix");
-        enc(H1_ENC_PRESET, 1);
-        CHECK(info().sel == 1, "Track Mix PRESET selects next track");
+        enc(H1_ENC_SELECT, 1);
+        CHECK(info().sel == 1, "Track Mix SELECT selects next track");
+        {
+            int was_i = h1_instrument();
+            enc(H1_ENC_PRESET, 1);
+            CHECK(h1_instrument() == (was_i + 1) % NINST, "Track Mix PRESETS swaps track instrument 1-handed");
+            enc(H1_ENC_PRESET, -1);
+            CHECK(h1_instrument() == was_i, "Track Mix PRESETS swaps back cleanly");
+        }
         enc(H1_ENC_K1, -5); enc(H1_ENC_K2, 4); enc(H1_ENC_K3, -6); enc(H1_ENC_K4, -7);
         CHECK(sq_pattern()->trk[1].level < 100 && sq_pattern()->trk[1].pan > 50, "Track Mix K1/K2 set LEVEL and PAN");
         CHECK(sq_pattern()->trk[1].send_echo < 100 && sq_pattern()->trk[1].send_space < 100, "Track Mix K3/K4 set ECHO and SPACE sends");
@@ -515,6 +522,16 @@ int main(void)
         tap(H1_BTN_EDIT); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(strcmp(nm, "TRACK MIX") != 0, "tap EDIT exits Track Mix");
+        /* EDIT + PRESETS held >450ms (past HOLD_EDIT) still swaps instrument & auto-closes Track Mix on release */
+        {
+            int was_i = h1_instrument();
+            h1_button(H1_BTN_EDIT, 1); go(450);
+            enc(H1_ENC_PRESET, 1);
+            h1_button(H1_BTN_EDIT, 0); go(30);
+            CHECK(h1_instrument() == (was_i + 1) % NINST, "slow EDIT(>450ms)+PRESETS swaps track instrument");
+            h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+            CHECK(strcmp(nm, "TRACK MIX") != 0, "slow EDIT+PRESETS auto-closes Track Mix on release");
+        }
 
         /* Tab 3 COMP + sidechain: duck T2 when T1 kick hits */
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);

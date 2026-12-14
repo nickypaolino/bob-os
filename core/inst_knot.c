@@ -32,6 +32,7 @@ static const KAlgo KA[NALGO] = {
     {{4.0f, 6.27f, 10.0f, 17.5f}, {0.4f, 0.3f, 0.16f, 0.08f}, 0.45f, 2.2f, 1, 0, 4.0f, 6.0f},             /* BOX */
     {{2.0f, 3.01f, 4.17f, 5.43f}, {0.55f, 0.6f, 0.45f, 0.3f}, 1.6f, 0.4f, 0, 0, 3.01f, 5.43f},            /* CHIME */
     {{0.5f, 1.004f, 1.498f, 2.007f}, {0.7f, 0.6f, 0.3f, 0.2f}, 3.0f, 0.1f, -1, 0.4f, 0.5f, 1.498f},       /* VOID */
+    {{1.414f, 2.31f, 3.73f, 5.89f}, {0.65f, 0.55f, 0.45f, 0.35f}, 1.1f, 0.35f, 0, 0, 1.414f, 3.73f},      /* CLANG */
 };
 
 static struct {
@@ -43,10 +44,11 @@ static struct {
 
 static void knot_block(const Blk *b)
 {
-    const KAlgo *a = &KA[b->algo];
+    int algo = iclamp(b->algo, 0, NALGO - 1);
+    const KAlgo *a = &KA[algo];
     f32 tau = 0.18f * exp2fx(b->k[1] * 5.2f) * a->dec, rate = b->sr / (f32)CTRL;
     int i;
-    N.algo = b->algo;
+    N.algo = algo;
     N.bloom = b->k[0];
     N.twist = b->k[2];
     N.warp = b->k[3];
@@ -64,20 +66,28 @@ static void knot_note(Voice *v, const Blk *b)
     for (i = 0; i <= NPART; i++)
         v->s[i] = 1.0f;                          /* the partials' levels */
     v->s[5] = 1.0f;                              /* the strike */
-    if (v->env < 0.001f)
+    if (v->env < 0.001f) {
+        v->s[6] = v->s[7] = 0.0f;
         for (i = 0; i < 6; i++)
             v->ph[i] = 0.0f;
+    }
 }
 
 static void knot_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const KAlgo *a = &KA[N.algo];
+    Svf sf;
     f32 f = mtof(v->pitch + b->bend + 12.0f * a->oct) * b->isr, d[NPART], amp[NPART], g0 = v->s[0], strike = v->s[5];
-    f32 stretch = N.twist * N.twist, warp = N.warp * N.warp * 0.5f, late = sat(v->age * 1.4f);
-    int i, j;
+    /* Unlocked TWIST (6%..85% nonlinear) & WARP (0.5..2.4x) — sweet at low settings, metallic shred at high */
+    f32 stretch = N.twist * N.twist * (0.06f + 0.79f * N.twist);
+    f32 warp = N.warp * N.warp * (0.5f + 1.9f * N.warp), late = sat(v->age * 1.4f);
+    f32 drv = 1.0f + maxf(0.0f, N.warp - 0.35f) * 3.8f;
+    int i, j, use_sf = N.warp > 0.35f || N.algo == 8;
+    if (use_sf)
+        svf_set(&sf, clampf(1200.0f * exp2fx(N.bloom * 3.8f), 200.0f, 14000.0f), 1.2f + 2.8f * N.warp, b->isr);
     for (j = 0; j < NPART; j++) {
         f32 r = a->rat[j];
-        r *= 1.0f + stretch * 0.06f * (r - 1.0f) * (j & 1 ? 1.0f : -0.6f);     /* TWIST pulls the partials apart */
+        r = maxf(0.25f, r * (1.0f + stretch * (r - 1.0f) * (j & 1 ? 1.0f : -0.55f))); /* TWIST: never negative */
         d[j] = minf(f * r, 0.45f);
         /* (a partial near half the rate fades out, as a glide or TWIST takes it there, instead of being
          * cut off between one block and the next: a click) */
@@ -95,6 +105,12 @@ static void knot_render(Voice *v, const Blk *b, f32 *out, int n)
         if (strike > 0.002f) {
             x += strike * 0.35f * (0.3f + N.bloom) * noise_s(&v->u[0]);
             strike *= 0.993f;
+        }
+        if (use_sf) {
+            f32 lo, bp;
+            x = softclip(x * drv) * (1.0f / (0.65f + 0.35f * drv));
+            SVF_TICK(sf, &v->s[6], x, lo, bp);
+            x = lerpf(x, lo + 0.25f * bp, sat((N.warp - 0.35f) * 1.6f));
         }
         v->ph[0] += f;
         if (v->ph[0] >= 1.0f) v->ph[0] -= 1.0f;
@@ -116,6 +132,39 @@ static f32 k_px[KNOT_N + 1], k_py[KNOT_N + 1], k_pz[KNOT_N + 1];
 static uint8_t k_ord[KNOT_N], k_al[KNOT_N];
 static f32 knot_lev, knot_pulse, knot_pulsev, knot_vglow[5];
 static uint32_t knot_seen;
+static uint32_t knot_egg_seen;
+static f32 knot_egg_t, knot_egg_cd, knot_egg_clk, knot_ht[5], knot_hp[5];
+static int knot_hi, knot_hn, knot_cdone;
+
+static APART f32 knot_egg_env(f32 f, f32 f_in0, f32 f_in1, f32 f_out0, f32 f_out1)
+{
+    if (f < f_in0 || f > f_out1) return 0.0f;
+    if (f < f_in1) return smooth01((f - f_in0) / (f_in1 - f_in0));
+    if (f > f_out0) return 1.0f - smooth01((f - f_out0) / (f_out1 - f_out0));
+    return 1.0f;
+}
+
+static APART void draw_occult_rune(f32 cx, f32 cy, f32 sz, int idx, f32 rot, f32 a)
+{
+    f32 ca = cos_turns(rot), sa = sin_turns(rot);
+    #define RX(lx, ly) (cx + (lx) * ca - (ly) * sa)
+    #define RY(lx, ly) (cy + (lx) * sa + (ly) * ca)
+    f32 t0x = RX(0.0f, -sz), t0y = RY(0.0f, -sz);
+    f32 b0x = RX(-sz * 0.72f, sz * 0.65f), b0y = RY(-sz * 0.72f, sz * 0.65f);
+    f32 b1x = RX( sz * 0.72f, sz * 0.65f), b1y = RY( sz * 0.72f, sz * 0.65f);
+    g_line(t0x, t0y, b0x, b0y, 1.3f, a);
+    g_line(b0x, b0y, b1x, b1y, 1.3f, a);
+    g_line(b1x, b1y, t0x, t0y, 1.3f, a);
+    if ((idx & 1) == 0) {
+        g_line(RX(-sz * 0.85f, 0.0f), RY(-sz * 0.85f, 0.0f), RX(sz * 0.85f, 0.0f), RY(sz * 0.85f, 0.0f), 1.3f, a);
+        g_line(RX(0.0f, -sz * 1.15f), RY(0.0f, -sz * 1.15f), RX(0.0f, sz * 0.95f), RY(0.0f, sz * 0.95f), 1.3f, a);
+    } else {
+        g_line(RX(-sz * 0.55f, -sz * 0.35f), RY(-sz * 0.55f, -sz * 0.35f), RX(sz * 0.55f, -sz * 0.35f), RY(sz * 0.55f, -sz * 0.35f), 1.3f, a);
+        g_disc(cx, cy + sz * 0.1f, 2.0f, a);
+    }
+    #undef RX
+    #undef RY
+}
 
 /* Evaluate {5/2} pentagram point with sleek filleted vertices + exact alternating over/under depth z */
 static APART void pentagram_pt(f32 u, f32 R, f32 rot, f32 fillet, f32 *ox, f32 *oy, f32 *oz)
@@ -288,8 +337,11 @@ static APART void knot_raster_bands(int dim256, f32 w_base)
             uint8_t *in_row = &ink[(y - by0) * FB_W];
             for (x = 0; x < FB_W; x++) {
                 uint8_t iv = in_row[x];
-                if (iv > 0)
-                    fb_row[x] = (uint8_t)((iv * dim256) >> 8);
+                if (iv > 0) {
+                    int m = (iv * dim256) >> 8;
+                    if (m > fb_row[x])
+                        fb_row[x] = (uint8_t)m;
+                }
             }
         }
     }
@@ -311,6 +363,7 @@ static SMALL void knot_draw(const Vis *vis)
     f32 algo_t = vis->algo_t, mt = smooth01(algo_t);
     f32 chaos = sin_turns(sat(algo_t) * 0.5f);
     f32 R, rot, energy_u, fillet, w_base;
+    f32 ritual_lock = 0.0f, laser_pow = 0.0f, egg_f = 0.0f;
     int algo = mt < 0.5f ? vis->algo_prev : vis->algo;
     int i, j, dim256;
 
@@ -321,7 +374,66 @@ static SMALL void knot_draw(const Vis *vis)
         knot_lev = knot_pulse = knot_pulsev = 0.0f;
         for (i = 0; i < 5; i++)
             knot_vglow[i] = 0.0f;
+        knot_egg_seen = vis->hand;
+        knot_egg_t = knot_egg_cd = knot_egg_clk = 0.0f;
+        knot_hi = knot_hn = knot_cdone = 0;
     }
+
+    knot_egg_clk += dt;
+    if (knot_egg_cd > 0.0f)
+        knot_egg_cd = maxf(0.0f, knot_egg_cd - dt);
+    {
+        int held = 0, trig = 0;
+        for (i = 0; i < NVOICE; i++)
+            held += vis->v[i].on && vis->v[i].gate && !vis->v[i].seq;
+        if (held < 2)
+            knot_cdone = 0;
+        if (knot_egg_t > 0.0f) {
+            knot_egg_t = maxf(0.0f, knot_egg_t - dt);
+            knot_egg_seen = vis->hand;
+            knot_hn = 0;
+            egg_f = 11.0f + (1.50f - knot_egg_t) * 20.0f;
+            ritual_lock = knot_egg_env(egg_f, 11.0f, 16.0f, 34.0f, 40.0f);
+            laser_pow = knot_egg_env(egg_f, 17.0f, 21.0f, 32.0f, 36.0f);
+        } else {
+            if (held >= 5 && !knot_cdone && knot_egg_cd <= 0.0f)
+                trig = 1;
+            if (vis->hand != knot_egg_seen) {
+                knot_egg_seen = vis->hand;
+                if (knot_egg_cd <= 0.0f) {
+                    knot_ht[knot_hi] = knot_egg_clk;
+                    knot_hp[knot_hi] = vis->hand_pitch;
+                    knot_hi = (knot_hi + 1) % 5;
+                    if (knot_hn < 5)
+                        knot_hn++;
+                    if (knot_hn >= 5 && (knot_egg_clk - knot_ht[knot_hi]) <= 1.5f) {
+                        int ndist = 0, a, b;
+                        for (a = 0; a < 5; a++) {
+                            int dup = 0;
+                            for (b = 0; b < a; b++)
+                                if (absf(knot_hp[a] - knot_hp[b]) < 0.5f)
+                                    dup = 1;
+                            if (!dup)
+                                ndist++;
+                        }
+                        if (ndist >= 3)
+                            trig = 1;
+                    }
+                } else {
+                    knot_hn = 0;
+                }
+            }
+            if (trig && knot_egg_cd <= 0.0f && EGGS_ON) {
+                knot_egg_t = 1.50f;
+                knot_egg_cd = 4.0f;
+                knot_hn = 0;
+                egg_f = 11.0f;
+                if (held >= 5)
+                    knot_cdone = 1;
+            }
+        }
+    }
+
     knot_lev += (sat(vis->level * 2.4f) - knot_lev) * minf(1.0f, dt * 8.0f);
     if (vis->notes != knot_seen) {
         int vi = ((int)(vis->last_pitch + 0.5f) % 5 + 5) % 5;
@@ -349,9 +461,21 @@ static SMALL void knot_draw(const Vis *vis)
     fillet = algo == 5 ? 0.018f : 0.055f;
     w_base = algo == 4 ? 4.2f : 3.5f;
 
+    /* Hidden Easter Egg: Pentagram Ritual Lock */
+    if (ritual_lock > 0.0f) {
+        f32 rot_err = fractf(rot * 5.0f + 0.5f) - 0.5f;
+        rot = lerpf(rot, rot - rot_err * 0.2f, ritual_lock);
+        R = lerpf(R, 102.0f, ritual_lock);
+        fillet = lerpf(fillet, 0.008f, ritual_lock);
+        bloom *= (1.0f - ritual_lock);
+        twist *= (1.0f - ritual_lock);
+        warp *= (1.0f - ritual_lock);
+    }
+
     /* Background sacred resonance rings & algo geometry */
     g_mode(G_ADD);
-    g_glow(120.0f, 120.0f, 84.0f + 34.0f * ring + 18.0f * knot_lev, 0.14f + 0.18f * knot_lev + 0.12f * beat_p);
+    g_glow(120.0f, 120.0f, 84.0f + 34.0f * ring + 18.0f * knot_lev + 30.0f * laser_pow,
+           0.14f + 0.18f * knot_lev + 0.12f * beat_p + 0.25f * laser_pow);
     g_mode(G_MAX);
     for (i = 0; i < 3; i++) {
         f32 rr = 46.0f + (f32)i * 34.0f + 4.0f * sin_turns(t * 0.4166667f + (f32)i * 0.25f);
@@ -360,25 +484,54 @@ static SMALL void knot_draw(const Vis *vis)
         g_ring(120.0f, 120.0f, rr, 1.2f, (0.14f + 0.26f * ring + 0.16f * beat_p) * (1.0f - 0.35f * chaos));
     }
     if (algo == 3) {                             /* ORGAN: 10-petal mandala ticks */
-        for (i = 0; i < 10; i++) {
-            f32 an = (f32)i * 0.1f + rot;
-            g_line(120.0f + cos_turns(an) * 42.0f, 120.0f + sin_turns(an) * 42.0f,
-                   120.0f + cos_turns(an) * (66.0f + 24.0f * bloom), 120.0f + sin_turns(an) * (66.0f + 24.0f * bloom),
-                   1.2f, 0.18f + 0.20f * bloom);
+        f32 fade = 1.0f - ritual_lock;
+        if (fade > 0.02f) {
+            for (i = 0; i < 10; i++) {
+                f32 an = (f32)i * 0.1f + rot;
+                g_line(120.0f + cos_turns(an) * 42.0f, 120.0f + sin_turns(an) * 42.0f,
+                       120.0f + cos_turns(an) * (66.0f + 24.0f * bloom), 120.0f + sin_turns(an) * (66.0f + 24.0f * bloom),
+                       1.2f, (0.18f + 0.20f * bloom) * fade);
+            }
         }
     } else if (algo == 1) {                      /* BELL: inner pentagon chord ring */
-        f32 p5[2 * 5];
-        for (i = 0; i < 5; i++) {
-            f32 an = (f32)i * 0.2f - 0.25f + rot;
-            p5[2 * i] = 120.0f + cos_turns(an) * (R * 0.382f);
-            p5[2 * i + 1] = 120.0f + sin_turns(an) * (R * 0.382f);
+        f32 fade = 1.0f - ritual_lock;
+        if (fade > 0.02f) {
+            f32 p5[2 * 5];
+            for (i = 0; i < 5; i++) {
+                f32 an = (f32)i * 0.2f - 0.25f + rot;
+                p5[2 * i] = 120.0f + cos_turns(an) * (R * 0.382f);
+                p5[2 * i + 1] = 120.0f + sin_turns(an) * (R * 0.382f);
+            }
+            g_poly(p5, 5, 1, 1.3f, (0.25f + 0.25f * knot_lev) * fade);
         }
-        g_poly(p5, 5, 1, 1.3f, 0.25f + 0.25f * knot_lev);
     } else if (algo == 7) {                      /* VOID: deep dark core */
-        g_mode(G_PAINT);
-        g_disc(120.0f, 120.0f, 24.0f + 6.0f * knot_lev, 0.0f);
-        g_mode(G_MAX);
-        g_ring(120.0f, 120.0f, 25.0f + 6.0f * knot_lev, 1.5f, 0.45f + 0.35f * knot_lev);
+        f32 fade = 1.0f - ritual_lock;
+        if (fade > 0.02f) {
+            g_mode(G_PAINT);
+            g_disc(120.0f, 120.0f, (24.0f + 6.0f * knot_lev) * fade, 0.0f);
+            g_mode(G_MAX);
+            g_ring(120.0f, 120.0f, 25.0f + 6.0f * knot_lev, 1.5f, (0.45f + 0.35f * knot_lev) * fade);
+        }
+    }
+
+    /* Outer Occult Rune Ring during Ritual Lock */
+    if (ritual_lock > 0.02f) {
+        f32 ring_rot = (egg_f - 11.0f) * 0.004f;
+        g_ring(120.0f, 120.0f, 104.0f, 1.9f, 0.90f * ritual_lock);
+        g_ring(120.0f, 120.0f, 117.0f, 1.4f, 0.72f * ritual_lock);
+        for (i = 0; i < 60; i++) {
+            f32 an = (f32)i / 60.0f + ring_rot;
+            f32 r0 = (i % 5 == 0) ? 104.0f : 112.0f;
+            g_line(120.0f + cos_turns(an) * r0, 120.0f + sin_turns(an) * r0,
+                   120.0f + cos_turns(an) * 117.0f, 120.0f + sin_turns(an) * 117.0f,
+                   (i % 5 == 0) ? 1.8f : 1.0f, ((i % 5 == 0) ? 0.85f : 0.42f) * ritual_lock);
+        }
+        for (i = 0; i < 5; i++) {
+            f32 sector_an = (f32)i * 0.2f - 0.25f + 0.1f;
+            f32 rx = 120.0f + cos_turns(sector_an) * 95.0f;
+            f32 ry = 120.0f + sin_turns(sector_an) * 95.0f;
+            draw_occult_rune(rx, ry, 7.5f, i, sector_an + 0.25f, 0.88f * ritual_lock);
+        }
     }
 
     for (i = 0; i <= KNOT_N; i++) {
@@ -434,7 +587,7 @@ static SMALL void knot_draw(const Vis *vis)
         f32 d_pulse = absf(fractf(u - energy_u + 0.5f) - 0.5f);
         f32 pulse_glow = sat(1.0f - d_pulse * 8.0f) * (0.45f + 0.55f * knot_lev);
         f32 zm = 0.5f * (k_pz[i] + k_pz[i + 1]);
-        f32 al = sat(0.58f + 0.42f * sat(0.5f + zm * 0.65f) + 0.30f * pulse_glow);
+        f32 al = sat(0.58f + 0.42f * sat(0.5f + zm * 0.65f) + 0.30f * pulse_glow + 0.20f * ritual_lock);
         k_al[i] = (uint8_t)iclamp((int)(al * 255.0f + 0.5f), 0, 255);
     }
 
@@ -450,6 +603,53 @@ static SMALL void knot_draw(const Vis *vis)
 
     knot_sort(KNOT_N);
     knot_raster_bands(dim256, w_base);
+
+    /* 5-Vertex Ignition & Laser Convergence onto Center Sigil */
+    if (ritual_lock > 0.05f) {
+        f32 c_rot = (egg_f - 16.0f) * -0.018f;
+        f32 p5[2 * 5], star5[2 * 5];
+        for (j = 0; j < 5; j++) {
+            int vi = (j * KNOT_N) / 5;
+            f32 vx = k_px[vi], vy = k_py[vi];
+            f32 v_lit = sat((egg_f - 15.0f - (f32)((j * 2) % 5) * 0.7f) * 0.45f) * laser_pow;
+            if (v_lit > 0.02f) {
+                g_mode(G_ADD);
+                g_glow(vx, vy, 26.0f * v_lit, 0.78f * v_lit);
+                g_beam(vx, vy, 120.0f, 120.0f, 4.8f * v_lit, 3.6f * v_lit, 0.48f * v_lit, 0.62f * v_lit, 1.0f);
+                g_mode(G_MAX);
+                g_line(vx, vy, 120.0f, 120.0f, 2.0f, sat(v_lit));
+                g_line(vx - 8.0f * v_lit, vy, vx + 8.0f * v_lit, vy, 1.6f, v_lit);
+                g_line(vx, vy - 8.0f * v_lit, vx, vy + 8.0f * v_lit, 1.6f, v_lit);
+                g_disc(vx, vy, 4.2f * v_lit, 1.0f);
+            }
+        }
+        if (laser_pow > 0.05f) {
+            f32 sr = 29.0f * laser_pow;
+            g_mode(G_PAINT);
+            g_disc(120.0f, 120.0f, sr * 0.52f, 0.0f);
+            g_mode(G_ADD);
+            g_glow(120.0f, 120.0f, 44.0f * laser_pow, 0.75f * laser_pow);
+            g_mode(G_MAX);
+            for (j = 0; j < 5; j++) {
+                f32 a0 = (f32)j * 0.2f - 0.25f + c_rot;
+                f32 a1 = (f32)((j * 2) % 5) * 0.2f + 0.25f - c_rot * 1.4f;
+                p5[2 * j] = 120.0f + cos_turns(a0) * sr;
+                p5[2 * j + 1] = 120.0f + sin_turns(a0) * sr;
+                star5[2 * j] = 120.0f + cos_turns(a1) * (sr * 0.82f);
+                star5[2 * j + 1] = 120.0f + sin_turns(a1) * (sr * 0.82f);
+            }
+            g_poly(p5, 5, 1, 1.8f, laser_pow);
+            g_poly(star5, 5, 1, 1.4f, 0.90f * laser_pow);
+            g_ring(120.0f, 120.0f, 10.0f * laser_pow, 2.0f, laser_pow);
+            g_disc(120.0f, 120.0f, 4.5f * laser_pow, 1.0f);
+            if (egg_f >= 20.0f && egg_f <= 34.0f) {
+                f32 pu = fractf((egg_f - 20.0f) / 5.0f);
+                f32 pr = 22.0f + pu * 120.0f;
+                f32 pa = (1.0f - pu) * 0.70f * laser_pow;
+                g_ring(120.0f, 120.0f, pr, 2.0f, pa);
+            }
+        }
+    }
 
     /* Vertex accents for active notes / GLASS algorithm */
     for (j = 0; j < 5; j++) {
@@ -478,7 +678,7 @@ const InstDef inst_knot = {
     "KNOT",
     {196, 164, 255},
     {"BLOOM", "RING", "TWIST", "WARP"},
-    {"PURE", "BELL", "GLASS", "ORGAN", "GONG", "BOX", "CHIME", "VOID"},
+    {"PURE", "BELL", "GLASS", "ORGAN", "GONG", "BOX", "CHIME", "VOID", "CLANG"},
     {{35, 60, 12, 0}, 0, {0, 60, 100, 78}, {0, 55, 0, 0}, {12, 4, 38, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.27f,
     knot_block, knot_note, knot_render, 0, knot_draw,
