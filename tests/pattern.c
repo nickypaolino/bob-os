@@ -61,7 +61,7 @@ static void lane(int row)                         /* a drum track: SELECT to tha
     for (i = 0; i < row; i++) enc(H1_ENC_SELECT, 1);
 }
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
-static void clear_track(void) { h1_button(H1_BTN_SAVE, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_SAVE, 0); go(30); }
+static void clear_track(void) { h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_SEQ, 0); go(30); }
 /* play for a while, the note-ons from the start of it */
 static void play(int msec)
 {
@@ -142,7 +142,7 @@ int main(void)
 
     /* ---- conditions ---- */
     clear_track();
-    CHECK(!sq_track_used(0), "SAVE + OCT- empties the track");
+    CHECK(!sq_track_used(0), "SEQ + OCT- empties the track");
     trig(0);
     press(BK[1]); go(20);                            /* BK2 = TRIG 1 on latched step 0 */
     for (i = 0; i < 30; i++) h1_encoder(H1_ENC_K4, 1), go(20);
@@ -839,15 +839,15 @@ int main(void)
         h1_button(H1_BTN_SEQ, 0);
         go(50);
         CHECK(sq_step_used(0, 0), "holding SEQ 1.2s no longer clears track");
-        /* SAVE + OCT- clears active track, SAVE + OCT+ undoes it */
-        h1_button(H1_BTN_SAVE, 1); go(20);
+        /* SEQ + OCT- clears active track without entering PG_SEQ/Grid, SEQ + OCT+ undoes it */
+        h1_button(H1_BTN_SEQ, 1); go(20);
         h1_button(H1_BTN_OCTDN, 1); go(20);
-        h1_button(H1_BTN_OCTDN, 0); h1_button(H1_BTN_SAVE, 0); go(50);
-        CHECK(!sq_step_used(0, 0), "SAVE + OCT- clears active track");
-        h1_button(H1_BTN_SAVE, 1); go(20);
+        h1_button(H1_BTN_OCTDN, 0); h1_button(H1_BTN_SEQ, 0); go(50);
+        CHECK(!sq_step_used(0, 0) && h1_page() == 0, "SEQ + OCT- clears active track without opening PG_SEQ");
+        h1_button(H1_BTN_SEQ, 1); go(20);
         h1_button(H1_BTN_OCTUP, 1); go(20);
-        h1_button(H1_BTN_OCTUP, 0); h1_button(H1_BTN_SAVE, 0); go(50);
-        CHECK(sq_step_used(0, 0), "SAVE + OCT+ undoes track clear");
+        h1_button(H1_BTN_OCTUP, 0); h1_button(H1_BTN_SEQ, 0); go(50);
+        CHECK(sq_step_used(0, 0) && h1_page() == 0, "SEQ + OCT+ undoes track clear without opening PG_SEQ");
         /* Whole-pattern copy: SEQ + EDIT + BK6 on P1 -> SEQ + BK2 (P2) -> Smart Paste SEQ + BK7 */
         h1_button(H1_BTN_SEQ, 1); h1_button(H1_BTN_EDIT, 1); go(20);
         key(BK[5], 1); key(BK[5], 0); go(20);

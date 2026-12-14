@@ -914,15 +914,16 @@ static SMALL void ui_button(int btn, int down)
         pt_do_undo(btn == H1_BTN_OCTUP);
         return;
     }
-    if (down && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && (btn_held & (1u << H1_BTN_SAVE))) {
+    if (down && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && (btn_held & (1u << H1_BTN_SEQ))) {
         btn_held |= 1u << btn;
         btn_ms[btn] = now;
         btn_fired[btn] = 3;
-        btn_fired[H1_BTN_SAVE] = 3;
+        btn_fired[H1_BTN_SEQ] = 3;
+        seq_tap_ms = 0;
         pat_cancel_erase();
         if (btn == H1_BTN_OCTDN) {
             sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
-            toast("CLR SV+OCT+ UNDO", 0, 0, 0, -1);
+            toast("CLR SEQ+OCT+ UNDO", 0, 0, 0, -1);
         } else {
             pt_do_undo(0);
         }
