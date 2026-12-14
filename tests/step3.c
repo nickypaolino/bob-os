@@ -340,13 +340,18 @@ int main(void)
     for (i = 0; i < 4; i++) enc(H1_ENC_K1, -1);
     CHECK(sq_pattern()->trk[0].len == 12, "PG_SEQ K1 sets TRK LEN");
     tap(H1_BTN_HOME);
-    /* Drum kits BONK, TILT, PLUNK all recognized */
-    for (i = 0; i < NINST; i++)
-        if (insts[i] == &inst_tilt || insts[i] == &inst_plunk) {
+    /* Drum kits BONK and TILT recognized; SLAB and ACID are melodic */
+    for (i = 0; i < NINST; i++) {
+        if (insts[i] == &inst_bonk || insts[i] == &inst_tilt) {
             h1_control_set(H1_ENC_PRESET, i);
             go(100);
-            CHECK(sq_is_drum(0), "TILT and PLUNK recognized as drum tracks");
+            CHECK(sq_is_drum(0), "BONK and TILT recognized as drum tracks");
+        } else if (insts[i] == &inst_acid || insts[i] == &inst_slab) {
+            h1_control_set(H1_ENC_PRESET, i);
+            go(100);
+            CHECK(!sq_is_drum(0), "ACID and SLAB recognized as melodic tracks");
         }
+    }
     /* P0 fixes: EDIT combo no volume ring, SEQ+B4 picks pattern 4 on drum track, ARP page plays notes, tap-EDIT clears lock */
     h1_init(44100);
     sq_enter();
@@ -442,7 +447,7 @@ int main(void)
         const char *nm = 0, *tx = 0;
         int32_t tmp[64];
         double rms_dry = 0.0, rms_duck = 0.0;
-        int i, tilt_i = -1, plunk_i = -1;
+        int i, bonk_i = -1, tilt_i = -1, slab_i = -1;
         uint32_t bsz;
         uint8_t *buf;
 
@@ -547,12 +552,13 @@ int main(void)
         stop();
         CHECK(rms_duck < rms_dry * 0.7, "sidechain comp (SC SRC=T1) measurably ducks T2 audio");
 
-        /* TILT and PLUNK drum sequencer checks: single-tap SEQ entry/exit, black keys choose drum, white keys place/hold P-locks, Mixer isolation */
+        /* TILT and BONK drum sequencer checks + SLAB melodic check */
         for (i = 0; i < NINST; i++) {
+            if (insts[i] == &inst_bonk) bonk_i = i;
             if (insts[i] == &inst_tilt) tilt_i = i;
-            if (insts[i] == &inst_plunk) plunk_i = i;
+            if (insts[i] == &inst_slab) slab_i = i;
         }
-        CHECK(tilt_i >= 0 && plunk_i >= 0, "found TILT and PLUNK instruments");
+        CHECK(bonk_i >= 0 && tilt_i >= 0 && slab_i >= 0, "found BONK, TILT, and SLAB instruments");
         fresh();
         h1_control_set(H1_ENC_PRESET, tilt_i); go(60);
         CHECK(sq_is_drum(0), "TILT is recognized as a drum machine track");
@@ -577,29 +583,42 @@ int main(void)
         press(W[5]);
         CHECK(!sq_step_used(0, 5), "single-tap SEQ on TILT exits Grid back to PLAY");
 
-        h1_control_set(H1_ENC_PRESET, plunk_i); go(60);
-        CHECK(sq_is_drum(0), "PLUNK is recognized as a drum machine track");
+        h1_control_set(H1_ENC_PRESET, bonk_i); go(60);
+        CHECK(sq_is_drum(0), "BONK is recognized as a drum machine track");
         tap(H1_BTN_ENV);
         tap(H1_BTN_SEQ); go(30);
-        CHECK(h1_page() == 0 && !strcmp(h1_grid_header(0), "T01 GRID"), "single-tap SEQ on PLUNK from ENV enters Drum Grid");
+        CHECK(h1_page() == 0 && !strcmp(h1_grid_header(0), "T01 GRID"), "single-tap SEQ on BONK from ENV enters Drum Grid");
         press(BK[2]);                                         /* HAT (drum 6) via black key 3 */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "HAT") && (h1_key_leds() >> BK[2] & 1u), "black key chooses HAT on PLUNK");
+        CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "HAT") && (h1_key_leds() >> BK[2] & 1u), "black key chooses HAT on BONK");
         press(W[2]);
-        CHECK(sq_step_used(0, 2) && (sq_drum_bits(sq_step(0, 2)) & (1 << 6)), "white key 3 places HAT step on PLUNK");
+        CHECK(sq_step_used(0, 2) && (sq_drum_bits(sq_step(0, 2)) & (1 << 6)), "white key 3 places HAT step on BONK");
         key(W[2], 1); tap(H1_BTN_ENV); enc(H1_ENC_K2, 5); tap(H1_BTN_HOME); key(W[2], 0); go(30);
         CHECK((sq_drum_bits(sq_step(0, 2)) & (1 << 6)) && sq_lock_get(0, 2, SQP_DEC) > 50,
-              "holding entered PLUNK step locks ENV DECAY without deleting step");
+              "holding entered BONK step locks ENV DECAY without deleting step");
         /* CRASH (lane 11) mute via EDIT + SELECT */
         h1_control_set(H1_ENC_SELECT, 11); go(20);
         h1_button(H1_BTN_EDIT, 1); enc(H1_ENC_SELECT, 1); h1_button(H1_BTN_EDIT, 0); go(30);
         CHECK((sq_drum_mutes(0) & (1 << 11)) != 0, "EDIT + SELECT mutes CRASH lane");
-        /* HOLD SEQ > 850ms clears PLUNK track without exiting/entering wrong mode */
+        /* HOLD SEQ > 850ms clears BONK track without exiting/entering wrong mode */
         h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(30);
-        CHECK(!sq_track_used(0), "long-hold SEQ on PLUNK clears active track");
+        CHECK(!sq_track_used(0), "long-hold SEQ on BONK clears active track");
         tap(H1_BTN_SEQ); go(30);
         press(W[4]);
-        CHECK(!sq_step_used(0, 4), "single-tap SEQ on PLUNK exits Grid back to PLAY");
+        CHECK(!sq_step_used(0, 4), "single-tap SEQ on BONK exits Grid back to PLAY");
+        /* SLAB is a melodic chord synth (not a drum kit): single-tap SEQ stays in PLAY, double-tap enters Grid */
+        h1_control_set(H1_ENC_PRESET, slab_i); go(60);
+        CHECK(!sq_is_drum(0), "SLAB is recognized as a melodic track");
+        go(420);
+        tap(H1_BTN_SEQ); go(30);
+        press(W[4]);
+        CHECK(!sq_step_used(0, 4), "single-tap SEQ on melodic SLAB stays in PLAY");
+        go(420);
+        grid();
+        press(W[4]);
+        CHECK(sq_step_used(0, 4), "double-tap SEQ on SLAB enters melodic Grid");
+        grid();
+        sq_handle(SQ_CLEAR, SQC_PATTERN, 0, 0); go(30);
 
         /* Bank round-trip preserves sends & compressor */
         sq_post(SQ_TRACK_SET, 0, SQT_SEND_ECHO, 42);

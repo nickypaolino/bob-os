@@ -12,7 +12,6 @@
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* (the loop recorder's layers: only their room in the saved state is left) */
 #define CTRL 32                  /* frames per control block: envelopes, LFO, coefficients */
-#define KS_LEN 1024              /* a string's delay line: down to 43 Hz at 44.1 kHz */
 #define SCOPE_N 512
 
 /* big zeroed buffers: the device puts them in its .pool RAM (fm1-base PLAT_POOL) */
@@ -41,12 +40,6 @@ void pic_take(int inst);
 #define LFO_NSYNC 7                              /* LFO RATE 101..107: 4, 2, 1 bars, 1/2 1/4 1/8 1/16 */
 
 /* ---- voices --------------------------------------------------------------------------- */
-typedef struct SmpR {            /* where a voice is in a recording (smp.h) */
-    uint32_t frac;               /* how far between two stored samples, in 1/65536 */
-    uint32_t idx;                /* the next stored sample to take up */
-    f32 w[4];                    /* the last four taken up */
-} SmpR;
-
 typedef struct Voice {
     uint8_t stage;               /* 0 off, 1 attack, 2 decay, 3 sustain, 4 release */
     uint8_t gate;
@@ -68,7 +61,6 @@ typedef struct Voice {
     f32 s[14];                   /* the instrument's own state */
     uint32_t u[3];
     uint32_t q[4];
-    SmpR r[2];
     f32 vamp, vk, vlp[2];        /* velocity: the gain, the low-pass's coefficient (1: open) and its two poles */
     f32 last, tail;              /* the last sample it put in the mix (gain in, before the pan), and what is
                                   * left of a jump when it was taken over, dying away */
@@ -240,8 +232,8 @@ typedef struct InstDef {
     void (*draw)(const Vis *vis);
 } InstDef;
 
-extern const InstDef inst_pip, inst_bonk, inst_urchin, inst_twang, inst_lava, inst_knot, inst_ink, inst_tide, inst_haunt,
-                     inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_tilt, inst_plunk;
+extern const InstDef inst_pip, inst_bonk, inst_urchin, inst_acid, inst_lava, inst_knot, inst_ink, inst_tide, inst_haunt,
+                     inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_tilt, inst_slab;
 extern const InstDef *const insts[NINST];
 /* how many algorithms an instrument has: eight, or nine where it names a ninth */
 #define NALGOS(i) (insts[i]->algo[NALGO - 1] ? NALGO : NALGO - 1)
@@ -348,7 +340,6 @@ extern volatile f32 eng_bend, eng_wheel;         /* MIDI in: the pitch bend in s
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: a track of the pattern playing is on this instrument */
 extern Voice voices[NVOICE];
-extern f32 ks_line[NVOICE][2][KS_LEN];
 extern uint32_t eng_rng;
 
 /* scale helper shared by UI and engine */

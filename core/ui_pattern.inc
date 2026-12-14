@@ -10,7 +10,7 @@
  *
  *   PM_GRID (SEQ on drum tracks, double-tap SEQ on melodic):
  *     White keys 1-16 = steps 1-16 (on BOTH melodic and drum tracks: tap toggle, hold P-lock).
- *     Black keys on drum tracks (BONK, TILT, PLUNK) = choose drum lane (EDIT+black = mute lane).
+ *     Black keys on drum tracks (BONK, TILT) = choose drum lane (EDIT+black = mute lane).
  *     EDIT (tap) cycles SYNTH -> TRIG/TRK 1 -> TRIG/TRK 2; HOME returns to PM_PLAY.
  *     SEQ + W1-8 (track), BK1-4 (pattern/chain), BK5 (FILL), BK6-8 (COPY/PASTE/CLEAR), BK9 (NOTE/PLAY), BK10 (TAP). */
 
@@ -37,7 +37,7 @@ static uint8_t pt_enote[H1_NKEYS];                        /* note number capture
 static uint32_t pt_tap_ms[4];
 static int pt_ntap;
 
-/* Drum tracks (BONK, TILT, PLUNK): 12 lanes (BK1-11 + SELECT) */
+/* Drum tracks (BONK, TILT): 12 lanes (BK1-11 + SELECT) */
 static const uint8_t DRUM_OF[SQ_DRUMS] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9, 11};
 static const char *const DRUM_NAME[SQ_DRUMS] = {"KICK", "RIM", "SNARE", "CLAP", "LOW TOM", "MID TOM", "HAT", "HIGH TOM",
                                                 "SHAKER", "COWBELL", "OPEN HAT", "CRASH"};

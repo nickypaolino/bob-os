@@ -256,7 +256,7 @@ static SMALL void drum_write(SqStep *s, int m)
 SMALL int sq_part_is_drum(int part)
 {
     const InstDef *d = insts[PART_INST(part)];
-    return d == &inst_bonk || d == &inst_tilt || d == &inst_plunk;
+    return d == &inst_bonk || d == &inst_tilt;
 }
 
 SMALL int sq_is_drum(int trk)
@@ -892,10 +892,13 @@ static SMALL void record_on(int note, int vel)
         r->skip[(k % len) >> 5] |= 1u << ((k % len) & 31);
     {
         int raw = (int)(where - (f32)(k * SQ_STEP_TICKS));
+        int had_trig;
         k %= len;
         s = &PAT->step[t][k];
+        had_trig = (s->flags & SQF_TRIG) != 0;
         step_add(t, k, note, vel);
-        s->len = 4;
+        if (!had_trig)
+            s->len = 4;                                   /* preserve longer chord/overdub duration on existing steps */
         /* QUANT on (SEQ's SNAP other than FREE) puts it on the grid; off keeps how it was played */
         s->micro = (int8_t)(st.seq[3] ? 0 : iclamp(raw, -23, 23));
     }
@@ -908,8 +911,9 @@ static SMALL void record_on(int note, int vel)
 
 static SMALL void record_off(int note)
 {
-    int t = rec_at[note].trk, len;
+    int t = rec_at[note].trk, len, stp = rec_at[note].step, other_held = 0, i;
     SqPattern *p;
+    uint8_t cur;
     if (!rec_at[note].on)
         return;
     rec_at[note].on = 0;
@@ -918,7 +922,15 @@ static SMALL void record_off(int note)
                 / (f32)(SQ_STEP_TICKS / 4) + 0.5f);
     if (sq_part_is_drum(p->trk[t].part) && len > 4)
         len = 4;                                          /* keep live drum gates short so voices stay reclaimable */
-    p->step[t][rec_at[note].step].len = (uint8_t)iclamp(len, 1, 255);
+    len = iclamp(len, 1, 255);
+    for (i = 0; i < 128; i++)
+        if (rec_at[i].on && rec_at[i].pat == rec_at[note].pat && rec_at[i].trk == t && rec_at[i].step == stp) {
+            other_held = 1;
+            break;
+        }
+    cur = p->step[t][stp].len;
+    if (other_held || cur <= 4 || (uint8_t)len > cur)
+        p->step[t][stp].len = (uint8_t)(other_held && (uint8_t)len < cur ? cur : len);
     changed();
 }
 

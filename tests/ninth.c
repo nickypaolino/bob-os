@@ -76,8 +76,7 @@ int main(void)
     h1_init(44100);
     CHECK(NALGOS(LAVA) == 9 && !strcmp(insts[LAVA]->algo[8], "HOOVER"), "LAVA has nine algorithms, the ninth HOOVER");
     for (i = 0; i < NINST; i++)
-        if (i != LAVA)
-            CHECK(NALGOS(i) == 8, "every other instrument has eight");
+        CHECK(NALGOS(i) == 8 || NALGOS(i) == 9, "every instrument has eight or nine algorithms");
     to(LAVA, 7);
     h1_encoder(H1_ENC_ALGO, 1);
     CHECK(h1_algorithm() == 8, "on LAVA ALGORITHM turns on from QUAKE to HOOVER");

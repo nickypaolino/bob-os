@@ -1,0 +1,550 @@
+/* h1 - SLAB: 1-voice paraphonic chord & tape stab.
+ * Four chord oscillators inside a single Voice feed a 24 dB resonant SVF and a 2 KB stereo
+ * tape/chorus post-stage, leaving 7 other voices free in the pool for drums, bass, and leads.
+ *
+ *   K1 SHAPE   oscillator morph / tine & unison spread  roof slant & bevel angle
+ *   K2 CUTOFF  24 dB SVF filter cutoff                  sky light shafts & face brightness
+ *   K3 RESO    filter resonance & stab punch            standing-wave strata & crown halo
+ *   K4 TAPE    stereo BBD chorus, wow & tape warmth     sway, echo ghosts, glitch shear
+ */
+#include "internal.h"
+#include "dsp.h"
+
+/* ---- sound ------------------------------------------------------------------------------ */
+static const f32 SLAB_CHORDS[NALGO][4] = {
+    { 0.0f,  3.0f,  7.0f, 10.0f},   /* MIN7 */
+    { 0.0f,  3.0f, 10.0f, 14.0f},   /* MIN9 */
+    { 0.0f,  4.0f,  7.0f, 11.0f},   /* MAJ7 */
+    { 0.0f,  3.0f,  7.0f, 10.0f},   /* TINE m7 */
+    { 0.0f,  5.0f,  7.0f, 12.0f},   /* SUS4 */
+    { 0.0f,  3.0f, 10.0f, 17.0f},   /* MIN11 */
+    {-12.0f, 0.0f,  7.0f, 12.0f},   /* 5TH */
+    { 0.0f,  3.0f,  6.0f,  9.0f},   /* DIM */
+    { 0.0f,  0.0f,  0.0f,  0.0f},   /* UNISON */
+};
+
+static struct {
+    int algo;
+    f32 shape, cutoff, reso, tape, wow;
+} S;
+
+static f32 slab_wow_ph, slab_flut_ph;
+
+static void slab_block(const Blk *b)
+{
+    f32 dt = b->step;
+    S.algo = (uint32_t)b->algo < NALGO ? b->algo : 0;
+    S.shape = b->k[0];
+    S.cutoff = b->k[1];
+    S.reso = b->k[2];
+    S.tape = b->k[3];
+    slab_wow_ph = fractf(slab_wow_ph + 0.58f * dt);
+    slab_flut_ph = fractf(slab_flut_ph + 5.9f * dt);
+    S.wow = S.tape * S.tape * (0.28f * tsin(slab_wow_ph) + 0.06f * tsin(slab_flut_ph));
+}
+
+static void slab_note(Voice *v, const Blk *b)
+{
+    int i;
+    (void)b;
+    if (!v->u[0])
+        v->u[0] = 0x51ABCA57u + v->idx * 5113u;
+    if (v->env < 0.001f) {
+        for (i = 0; i < 4; i++)
+            v->ph[i] = fractf(v->r1 * (f32)(i + 1) * 0.29f + v->r2 * (f32)i * 0.17f);
+        v->s[0] = v->s[1] = v->s[2] = v->s[3] = 0.0f;
+        v->s[6] = 0.0f;
+        v->s[7] = 0.0f;
+    }
+    v->s[4] = 1.0f;                              /* filter stab envelope */
+    v->s[5] = 1.0f;                              /* tine / transient punch */
+}
+
+static void slab_render(Voice *v, const Blk *b, f32 *out, int n)
+{
+    static const f32 MICRO_DET[4] = {-0.045f, 0.020f, -0.020f, 0.045f};
+    static const f32 UNI_DET[4]   = {-1.00f, -0.34f,  0.34f,  1.00f};
+    Svf f1, f2;
+    int algo = S.algo, i, k;
+    f32 dt = (f32)n * b->isr;
+    f32 vel_n = (f32)v->vel * (1.0f / 127.0f);
+    f32 stab = v->s[4], tine_e = v->s[5], dc = v->s[6];
+    f32 pitch, cut, q1, q2, shape = S.shape, tape = S.tape;
+    f32 duty, saw_mix, shim, tine_idx;
+    f32 d[4], p[4], h7[4];
+
+    v->s[7] += (rng_s(&v->u[0]) - v->s[7]) * 0.005f;
+    pitch = v->pitch + b->bend + S.wow + v->s[7] * tape * 0.14f;
+
+    /* 24 dB resonant SVF */
+    cut = 62.0f * exp2fx(S.cutoff * 7.5f +
+                         (1.1f + 2.8f * S.cutoff + 1.4f * S.reso) * (0.35f + 0.65f * vel_n) * stab +
+                         (pitch - 60.0f) * (1.0f / 26.0f));
+    cut = clampf(cut, 35.0f, 15200.0f);
+    q1 = 0.72f + S.reso * S.reso * 3.4f;
+    q2 = 0.75f + S.reso * S.reso * 5.2f;
+    svf_set(&f1, cut, q1, b->isr);
+    svf_set(&f2, cut, q2, b->isr);
+
+    for (k = 0; k < 4; k++) {
+        f32 det = algo == 8
+            ? UNI_DET[k] * (0.04f + 0.30f * shape)
+            : MICRO_DET[k] * (0.5f + 1.4f * shape);
+        f32 note_k = pitch + SLAB_CHORDS[algo][k] + det;
+        d[k] = clampf(mtof(note_k) * b->isr, 0.0001f, 0.45f);
+        p[k] = v->ph[k];
+        h7[k] = sat((0.44f - d[k] * 7.0f) * 8.0f);
+    }
+
+    duty = 0.50f - 0.32f * sat(shape * 1.4f);
+    saw_mix = sat((shape - 0.25f) * 1.6f);
+    shim = sat((shape - 0.72f) * (1.0f / 0.28f));
+    tine_idx = (0.35f + 1.45f * shape) * VEL_FM(v);
+
+    for (i = 0; i < n; i++) {
+        f32 sum = 0.0f, lo1, bp1, lo2, bp2;
+        if (algo == 3) {                         /* TINE m7: Rhodes / electric piano chord */
+            f32 mod_amt = tine_idx * (0.25f + 0.55f * stab);
+            f32 tine_amt = tine_e * (0.38f * shape + 0.16f);
+            for (k = 0; k < 4; k++) {
+                f32 body = tsin(p[k] + mod_amt * tsin(p[k]));
+                f32 tine = tine_amt * h7[k] * tsin(p[k] * 7.0f);
+                sum += body * 0.32f + tine * 0.25f;
+            }
+        } else {
+            f32 pulse_w = 1.0f - saw_mix;
+            for (k = 0; k < 4; k++) {
+                f32 w = pulse_w * pulse_bl(p[k], d[k], duty) + saw_mix * saw_bl(p[k], d[k]);
+                if (shim > 0.0f)
+                    w += 0.24f * shim * saw_bl(fractf(p[k] * 2.0f), minf(d[k] * 2.0f, 0.45f));
+                sum += w * 0.46f;
+            }
+        }
+
+        /* 24 dB cascaded trapezoidal SVF with warm inter-stage tape compression */
+        SVF_TICK(f1, &v->s[0], sum, lo1, bp1);
+        (void)bp1;
+        lo1 = softclip(lo1 * (1.0f + 0.65f * tape)) * (1.0f / (1.0f + 0.22f * tape));
+        SVF_TICK(f2, &v->s[2], lo1, lo2, bp2);
+        (void)bp2;
+
+        dc += (lo2 - dc) * 0.0012f;
+        out[i] = lo2 - dc;
+
+        for (k = 0; k < 4; k++) {
+            p[k] += d[k];
+            if (p[k] >= 1.0f)
+                p[k] -= 1.0f;
+        }
+    }
+
+    for (k = 0; k < 4; k++)
+        v->ph[k] = p[k];
+    if (absf(v->s[0]) < 1.0e-12f) v->s[0] = 0.0f;
+    if (absf(v->s[1]) < 1.0e-12f) v->s[1] = 0.0f;
+    if (absf(v->s[2]) < 1.0e-12f) v->s[2] = 0.0f;
+    if (absf(v->s[3]) < 1.0e-12f) v->s[3] = 0.0f;
+    if (absf(dc) < 1.0e-12f) dc = 0.0f;
+
+    v->s[4] = stab * exp2fx(-dt * 1.442695f / 0.175f);
+    v->s[5] = tine_e * exp2fx(-dt * 1.442695f / 0.075f);
+    if (v->s[4] < 1.0e-6f) v->s[4] = 0.0f;
+    if (v->s[5] < 1.0e-6f) v->s[5] = 0.0f;
+    v->s[6] = dc;
+}
+
+/* ---- stereo tape/chorus post (2 KB .bss delay buffer) ------------------------------------ */
+#define SLAB_CH_N 256u
+static f32 ch_buf[2][SLAB_CH_N];
+static uint32_t ch_w;
+static f32 ch_lfo_ph, ch_flut_ph, ch_lp_l, ch_lp_r;
+static f32 ch_dl_prev = 100.0f, ch_dr_prev = 100.0f;
+
+static void slab_post(const Blk *b, f32 *l, f32 *r, int n)
+{
+    f32 tape = S.tape;
+    f32 dt = (f32)n * b->isr;
+    f32 wet = 0.24f + 0.48f * tape;
+    f32 dry = 1.0f - 0.35f * wet;
+    f32 drv = 1.0f + 1.5f * tape * tape;
+    f32 inv = 1.0f / (1.0f + 0.58f * tape * tape);
+    f32 lp_cut = 14500.0f * exp2fx(-tape * 1.35f);
+    f32 lp_k = onepole_k(1.0f / (H1_TAU * lp_cut), b->sr);
+    f32 depth = 22.0f + 56.0f * tape;
+    f32 dl_tgt, dr_tgt, dl, dr, ddl, ddr, inv_n = 1.0f / (f32)n;
+    int i;
+
+    ch_lfo_ph = fractf(ch_lfo_ph + (0.42f + 0.55f * tape) * dt);
+    ch_flut_ph = fractf(ch_flut_ph + 5.7f * dt);
+
+    {
+        f32 mod = tsin(ch_lfo_ph);
+        f32 flut = 4.5f * tape * tape * tsin(ch_flut_ph);
+        dl_tgt = clampf(104.0f + depth * mod + flut, 6.0f, (f32)(SLAB_CH_N - 4u));
+        dr_tgt = clampf(104.0f - depth * mod - flut * 0.7f, 6.0f, (f32)(SLAB_CH_N - 4u));
+    }
+
+    dl = ch_dl_prev;
+    dr = ch_dr_prev;
+    ddl = (dl_tgt - dl) * inv_n;
+    ddr = (dr_tgt - dr) * inv_n;
+    ch_dl_prev = dl_tgt;
+    ch_dr_prev = dr_tgt;
+
+    for (i = 0; i < n; i++) {
+        f32 xl = l[i], xr = r[i];
+        f32 pos_l, pos_r, cl, cr;
+        int32_t il, ir;
+        uint32_t i0, i1;
+        f32 fl, fr;
+
+        ch_buf[0][ch_w] = xl;
+        ch_buf[1][ch_w] = xr;
+
+        pos_l = (f32)SLAB_CH_N + (f32)ch_w - dl;
+        il = ifloor(pos_l);
+        fl = pos_l - (f32)il;
+        i0 = (uint32_t)il & (SLAB_CH_N - 1u);
+        i1 = (i0 + 1u) & (SLAB_CH_N - 1u);
+        cl = ch_buf[0][i0] + (ch_buf[0][i1] - ch_buf[0][i0]) * fl;
+
+        pos_r = (f32)SLAB_CH_N + (f32)ch_w - dr;
+        ir = ifloor(pos_r);
+        fr = pos_r - (f32)ir;
+        i0 = (uint32_t)ir & (SLAB_CH_N - 1u);
+        i1 = (i0 + 1u) & (SLAB_CH_N - 1u);
+        cr = ch_buf[1][i0] + (ch_buf[1][i1] - ch_buf[1][i0]) * fr;
+
+        ch_w = (ch_w + 1u) & (SLAB_CH_N - 1u);
+        dl += ddl;
+        dr += ddr;
+
+        cl = softclip((xl * dry + cr * wet) * drv) * inv;
+        cr = softclip((xr * dry + cl * wet * 0.85f) * drv) * inv;
+
+        ch_lp_l += (cl - ch_lp_l) * lp_k;
+        ch_lp_r += (cr - ch_lp_r) * lp_k;
+        l[i] = ch_lp_l;
+        r[i] = ch_lp_r;
+    }
+
+    if (absf(ch_lp_l) < 1.0e-12f) ch_lp_l = 0.0f;
+    if (absf(ch_lp_r) < 1.0e-12f) ch_lp_r = 0.0f;
+}
+
+/* ---- picture: Option A — Brutalist Concrete Monoliths ----------------------------------- */
+#define OPTA_FLOOR_Y 190.0f
+
+typedef struct SlabState {
+    uint32_t seen_notes;
+    uint32_t seen_ser[NVOICE];
+    f32 h[4], hv[4];
+    f32 flash[4];
+    f32 frac[4];
+    f32 echo_h[4][2];
+    f32 echo_a[4][2];
+    f32 lev_s;
+    f32 beat_s;
+} SlabState;
+
+static SlabState sA;
+
+static APART void draw_fracture(f32 cx, f32 top_y, f32 bot_y, f32 half_w, int idx, f32 intensity, f32 tape_jit)
+{
+    static const f32 PAT[4][7] = {
+        { 0.05f, -0.28f,  0.16f, -0.36f,  0.08f, -0.18f,  0.02f},
+        {-0.10f,  0.24f, -0.18f,  0.34f, -0.12f,  0.22f, -0.05f},
+        { 0.12f, -0.16f,  0.30f, -0.10f,  0.26f, -0.24f,  0.06f},
+        {-0.04f,  0.32f, -0.22f,  0.14f, -0.32f,  0.12f, -0.08f},
+    };
+    f32 span, px[7], py[7];
+    int k;
+
+    if (intensity < 0.03f || bot_y - top_y < 16.0f)
+        return;
+    span = bot_y - top_y;
+    for (k = 0; k < 7; k++) {
+        f32 u = (f32)k / 6.0f;
+        f32 jit = (k > 0 && k < 6) ? tape_jit * sin_turns(u * 2.0f + (f32)idx * 0.27f) : 0.0f;
+        px[k] = cx + PAT[idx][k] * half_w * 0.68f + jit;
+        py[k] = top_y + 5.0f + u * (span - 9.0f);
+    }
+    for (k = 0; k < 6; k++) {
+        f32 a_seg = intensity * (0.75f + 0.25f * (1.0f - (f32)k / 6.0f));
+        g_beam(px[k], py[k], px[k + 1], py[k + 1], 4.8f * a_seg + 1.0f, 3.4f * a_seg + 1.0f,
+               a_seg * 0.45f, a_seg * 0.36f, 1.0f);
+        g_line(px[k], py[k], px[k + 1], py[k + 1], 0.9f + 0.75f * a_seg, sat(a_seg * 1.15f));
+    }
+    {
+        int b = 2 + (idx & 1);
+        f32 sx = px[b] + ((idx & 1) ? -half_w * 0.34f : half_w * 0.36f);
+        f32 sy = py[b] + span * 0.14f;
+        g_line(px[b], py[b], sx, sy, 0.8f, sat(intensity * 0.72f));
+    }
+}
+
+static SMALL void slab_draw(const Vis *vis)
+{
+    static const f32 VOICE_H_BIAS[4] = {12.0f, -14.0f, 22.0f, -4.0f};
+    f32 dt = vis->dt;
+    f32 t = vis->t;
+    f32 shape = vis->k[0];
+    f32 cutoff = vis->k[1];
+    f32 reso = vis->k[2];
+    f32 tape = vis->k[3];
+    int algo = (uint32_t)vis->algo < NALGO ? vis->algo : 0;
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 loop_ph = t * (1.0f / 2.4f);
+    int act[NVOICE], n_act = 0, newest = -1, i, g, e, s, r;
+    uint32_t best_ser = 0;
+    int note_hit;
+
+    if (vis->fresh) {
+        uint8_t *p = (uint8_t *)&sA;
+        for (i = 0; i < (int)sizeof sA; i++)
+            p[i] = 0;
+        sA.seen_notes = vis->notes;
+        for (i = 0; i < NVOICE; i++)
+            sA.seen_ser[i] = vis->v[i].serial;
+        for (i = 0; i < 4; i++)
+            sA.h[i] = 74.0f + VOICE_H_BIAS[i] * 0.5f;
+    }
+
+    sA.lev_s += (sat(vis->level * 1.4f) - sA.lev_s) * minf(1.0f, dt * 8.0f);
+    sA.beat_s += (beat_p - sA.beat_s) * minf(1.0f, dt * 16.0f);
+
+    /* Gather live SLAB voices only (vis->v[i].on is cleared for other instruments) */
+    for (i = 0; i < NVOICE; i++) {
+        if (vis->v[i].on) {
+            act[n_act++] = i;
+            if (newest < 0 || vis->v[i].serial >= best_ser) {
+                best_ser = vis->v[i].serial;
+                newest = i;
+            }
+        }
+    }
+
+    note_hit = vis->notes != sA.seen_notes;
+    sA.seen_notes = vis->notes;
+
+    for (i = 0; i < 4; i++) {
+        const VVoice *vv = n_act > 1 ? &vis->v[act[i % n_act]] : (newest >= 0 ? &vis->v[newest] : 0);
+        int trig = 0;
+        f32 vel_n = 0.85f, pitch_i = vis->last_pitch + SLAB_CHORDS[algo][i], env_i = 0.0f;
+        f32 idle_h, pitch_boost, target_h;
+
+        if (vv) {
+            vel_n = (f32)vv->vel * (1.0f / 127.0f);
+            pitch_i = vv->pitch + SLAB_CHORDS[algo][i] * (n_act > 1 ? 0.5f : 1.0f);
+            env_i = vv->env;
+            if (n_act > 1) {
+                int vi = act[i % n_act];
+                if (vv->serial != sA.seen_ser[vi])
+                    trig = 1;
+            } else if (note_hit || vv->serial != sA.seen_ser[newest]) {
+                trig = 1;
+            }
+        } else if (note_hit) {
+            trig = 1;
+        }
+
+        if (trig) {
+            sA.echo_h[i][1] = sA.echo_h[i][0];
+            sA.echo_a[i][1] = sA.echo_a[i][0];
+            sA.echo_h[i][0] = maxf(sA.h[i], 116.0f + vel_n * 38.0f + VOICE_H_BIAS[i] * 0.6f);
+            sA.echo_a[i][0] = 0.62f * (0.35f + 0.65f * tape);
+
+            sA.hv[i] += 760.0f + 360.0f * vel_n;
+            sA.flash[i] = 0.78f + 0.22f * vel_n;
+            sA.frac[i] = 0.85f + 0.15f * vel_n;
+        }
+
+        idle_h = 62.0f + VOICE_H_BIAS[i] * 0.45f + 10.0f * sin_turns(loop_ph + (f32)i * 0.22f) + 8.0f * beat_p;
+        pitch_boost = pitch_i > 10.0f ? clampf((pitch_i - 42.0f) * 1.3f, -4.0f, 24.0f) : 0.0f;
+        target_h = idle_h + env_i * (86.0f + 18.0f * cutoff + pitch_boost + VOICE_H_BIAS[i]);
+        target_h = clampf(target_h, 42.0f, 182.0f);
+
+        spring_z(&sA.h[i], &sA.hv[i], target_h, 13.5f, 0.54f, dt);
+        sA.h[i] = clampf(sA.h[i], 36.0f, 184.0f);
+
+        sA.flash[i] = maxf(0.0f, sA.flash[i] - dt * 3.1f);
+        sA.frac[i] = maxf(0.0f, sA.frac[i] - dt * (1.40f - 0.60f * tape));
+
+        for (e = 0; e < 2; e++) {
+            sA.echo_a[i][e] = maxf(0.0f, sA.echo_a[i][e] - dt * (1.35f - 0.65f * tape) * (e == 0 ? 1.0f : 1.25f));
+            sA.echo_h[i][e] += (target_h * 0.92f - sA.echo_h[i][e]) * minf(1.0f, dt * 1.5f);
+        }
+    }
+    for (i = 0; i < NVOICE; i++)
+        sA.seen_ser[i] = vis->v[i].serial;
+
+    /* 1. Dark atmospheric sky & CUTOFF light shafts in the narrow gaps */
+    g_mode(G_ADD);
+    {
+        f32 sky_a = (0.03f + 0.26f * cutoff * cutoff + 0.18f * sA.lev_s) * (0.75f + 0.25f * beat_p);
+        g_glow(120.0f, 34.0f - 16.0f * cutoff, 160.0f, sky_a * 0.52f);
+        for (g = 0; g < 3; g++) {
+            f32 gx = 60.0f + (f32)g * 60.0f;
+            f32 ga = (0.02f + 0.28f * cutoff * cutoff + 0.24f * sA.lev_s) * (0.7f + 0.3f * sin_turns(loop_ph * 2.0f + (f32)g * 0.33f));
+            g_beam(gx, 0.0f, gx, OPTA_FLOOR_Y, 8.0f + 16.0f * cutoff, 3.0f, ga * 0.72f, ga * 0.18f, 1.0f);
+        }
+    }
+
+    /* 2. Dub-echo ghost monolith silhouettes trailing behind on stabs */
+    g_mode(G_MAX);
+    for (i = 0; i < 4; i++) {
+        f32 x0 = (f32)i * 60.0f + (i == 0 ? 0.0f : 2.0f);
+        f32 x1 = (f32)(i + 1) * 60.0f - (i == 3 ? 0.0f : 2.0f);
+        for (e = 1; e >= 0; e--) {
+            f32 ea = sA.echo_a[i][e];
+            f32 eh, ey, shift, sx0, sx1;
+            f32 poly[8];
+            if (ea < 0.03f)
+                continue;
+            eh = sA.echo_h[i][e];
+            ey = OPTA_FLOOR_Y - eh;
+            shift = ((i & 1) ? 1.0f : -1.0f) * (3.5f + 5.5f * (f32)(e + 1)) * (0.35f + 0.65f * tape);
+            sx0 = x0 + shift;
+            sx1 = x1 + shift;
+            poly[0] = sx0; poly[1] = ey; poly[2] = sx1; poly[3] = ey;
+            poly[4] = sx1; poly[5] = OPTA_FLOOR_Y; poly[6] = sx0; poly[7] = OPTA_FLOOR_Y;
+            g_fillv(poly, 4, ey, ea * 0.40f, OPTA_FLOOR_Y, ea * 0.05f);
+            g_line(sx0, ey, sx1, ey, 1.0f, ea * 0.75f);
+        }
+    }
+
+    /* 3. The 4 cohesive Brutalist Concrete Monoliths (0..240) */
+    for (i = 0; i < 4; i++) {
+        f32 tape_sway = tape * (1.0f + 2.8f * sA.lev_s + 1.5f * sA.flash[i]) *
+                        sin_turns(loop_ph * 4.0f + (f32)i * 0.21f);
+        f32 base_x0 = (f32)i * 60.0f + (i == 0 ? -2.0f : 2.5f) + tape_sway * 0.65f;
+        f32 base_x1 = (f32)(i + 1) * 60.0f - (i == 3 ? -2.0f : 2.5f) + tape_sway * 0.65f;
+        f32 w = base_x1 - base_x0;
+        f32 cx = 0.5f * (base_x0 + base_x1);
+        f32 h = sA.h[i];
+        f32 top_y = OPTA_FLOOR_Y - h;
+        f32 fl = sA.flash[i];
+        f32 fr = sA.frac[i];
+
+        f32 slant = (shape - 0.22f) * 26.0f * ((i & 1) ? 1.0f : -1.0f);
+        f32 top_yl = clampf(top_y + slant * 0.5f, 4.0f, OPTA_FLOOR_Y - 22.0f);
+        f32 top_yr = clampf(top_y - slant * 0.5f, 4.0f, OPTA_FLOOR_Y - 22.0f);
+        f32 top_ym = minf(top_yl, top_yr);
+        f32 bevel_w = w * (0.14f + 0.24f * shape);
+
+        f32 body[8];
+        f32 top_lum = 0.14f + 0.36f * cutoff + 0.34f * fl;
+        f32 bot_lum = 0.02f + 0.10f * cutoff + 0.12f * fl;
+        body[0] = base_x0; body[1] = top_yl; body[2] = base_x1; body[3] = top_yr;
+        body[4] = base_x1; body[5] = OPTA_FLOOR_Y; body[6] = base_x0; body[7] = OPTA_FLOOR_Y;
+        g_mode(G_PAINT);
+        g_fillv(body, 4, top_ym, top_lum, OPTA_FLOOR_Y, bot_lum);
+
+        if (bevel_w > 3.0f) {
+            f32 bx = (i < 2) ? (base_x1 - bevel_w) : (base_x0 + bevel_w);
+            f32 b_poly[8];
+            if (i < 2) {
+                b_poly[0] = bx; b_poly[1] = lerpf(top_yl, top_yr, (bx - base_x0) / w);
+                b_poly[2] = base_x1; b_poly[3] = top_yr;
+                b_poly[4] = base_x1; b_poly[5] = OPTA_FLOOR_Y;
+                b_poly[6] = bx; b_poly[7] = OPTA_FLOOR_Y;
+            } else {
+                b_poly[0] = base_x0; b_poly[1] = top_yl;
+                b_poly[2] = bx; b_poly[3] = lerpf(top_yl, top_yr, (bx - base_x0) / w);
+                b_poly[4] = bx; b_poly[5] = OPTA_FLOOR_Y;
+                b_poly[6] = base_x0; b_poly[7] = OPTA_FLOOR_Y;
+            }
+            g_mode(G_MAX);
+            g_fillv(b_poly, 4, top_ym, top_lum * 1.48f + 0.08f, OPTA_FLOOR_Y, bot_lum * 1.25f);
+            g_line(bx, b_poly[1], bx, OPTA_FLOOR_Y, 0.9f, 0.22f + 0.28f * cutoff + 0.26f * fl);
+        }
+
+        for (s = 1; s <= 4; s++) {
+            f32 u = (f32)s / 5.0f;
+            f32 syl = lerpf(top_yl, OPTA_FLOOR_Y, u);
+            f32 syr = lerpf(top_yr, OPTA_FLOOR_Y, u);
+            f32 seam_a = (0.10f + 0.50f * reso) * (0.30f + 0.70f * (fl + cutoff * 0.55f)) * (1.0f - 0.55f * u);
+            g_mode(G_PAINT);
+            g_line(base_x0 + 1.0f, syl - 1.2f, base_x1 - 1.0f, syr - 1.2f, 1.2f, 0.0f);
+            g_mode(G_MAX);
+            g_line(base_x0 + 1.0f, syl, base_x1 - 1.0f, syr, 0.9f + 0.9f * reso, sat(seam_a));
+        }
+
+        if (tape > 0.30f && (fl > 0.08f || sA.lev_s > 0.25f)) {
+            f32 gy = lerpf(top_ym + 8.0f, OPTA_FLOOR_Y - 12.0f, fractf(loop_ph * 3.0f + (f32)i * 0.37f));
+            f32 gdx = tape * 8.0f * sin_turns(loop_ph * 7.0f + (f32)i * 0.41f);
+            g_mode(G_ADD);
+            g_beam(base_x0 + gdx, gy, base_x1 + gdx, gy, 3.2f, 3.2f, 0.35f * tape, 0.35f * tape, 1.0f);
+        }
+
+        {
+            f32 rim_a = sat(0.40f + 0.36f * cutoff + 0.45f * fl + 0.16f * sA.beat_s);
+            g_mode(G_MAX);
+            g_line(base_x0, top_yl, base_x1, top_yr, 1.8f + 1.5f * fl, rim_a);
+            g_line(base_x0, top_yl, base_x0, OPTA_FLOOR_Y, 1.1f, rim_a * 0.60f);
+            g_line(base_x1, top_yr, base_x1, OPTA_FLOOR_Y, 1.1f, rim_a * 0.60f);
+
+            if (reso > 0.18f) {
+                f32 halo_y = top_ym - 4.0f - 6.0f * fl;
+                if (halo_y > 2.0f) {
+                    g_mode(G_ADD);
+                    g_beam(base_x0 + 3.0f, halo_y, base_x1 - 3.0f, halo_y,
+                           2.0f + 3.8f * reso, 2.0f + 3.8f * reso,
+                           reso * (0.28f + 0.48f * fl), reso * (0.28f + 0.48f * fl), 1.0f);
+                }
+            }
+        }
+
+        g_mode(G_ADD);
+        draw_fracture(cx, top_ym, OPTA_FLOOR_Y, w * 0.5f, i,
+                      sat(fr * (0.68f + 0.42f * cutoff) + reso * 0.16f * sA.lev_s),
+                      tape * 2.4f);
+    }
+
+    /* 4. Carve clean pitch-black 3px architectural gutters between slabs */
+    g_mode(G_PAINT);
+    for (g = 0; g < 3; g++) {
+        f32 gx = 58.5f + (f32)g * 60.0f;
+        g_rect(gx, 0.0f, 3.0f, OPTA_FLOOR_Y, 0.0f);
+    }
+
+    /* 5. Hazy Dub Echo Floor (y = 190..240) */
+    g_mode(G_PAINT);
+    g_rect(0.0f, OPTA_FLOOR_Y, 240.0f, 240.0f - OPTA_FLOOR_Y, 0.0f);
+
+    g_mode(G_MAX);
+    g_line(0.0f, OPTA_FLOOR_Y, 240.0f, OPTA_FLOOR_Y, 1.5f, 0.50f + 0.34f * cutoff + 0.26f * sA.lev_s);
+
+    for (i = 0; i < 4; i++) {
+        f32 cx = 30.0f + (f32)i * 60.0f;
+        f32 ref_a = sat(0.22f + 0.34f * sA.flash[i] + 0.24f * sA.frac[i] + 0.16f * cutoff);
+        for (r = 0; r < 6; r++) {
+            f32 ry = OPTA_FLOOR_Y + 4.5f + (f32)r * 7.6f;
+            f32 wave = (2.0f + 7.5f * tape) * sin_turns(loop_ph * 3.0f + (f32)r * 0.23f + (f32)i * 0.17f);
+            f32 rw = (24.0f - (f32)r * 2.2f) * (0.6f + 0.5f * (sA.h[i] / 160.0f));
+            g_mode(G_ADD);
+            g_beam(cx + wave - rw, ry, cx + wave + rw, ry,
+                   3.2f, 3.2f, 0.0f, ref_a * (1.0f - (f32)r * 0.14f), 1.0f);
+        }
+    }
+
+    {
+        f32 pulse_y = OPTA_FLOOR_Y + 2.0f + 44.0f * vis->beat;
+        f32 pulse_a = (1.0f - vis->beat) * (1.0f - vis->beat) * (0.34f + 0.34f * sA.lev_s);
+        if (pulse_y < 238.0f && pulse_a > 0.02f) {
+            g_mode(G_ADD);
+            g_beam(0.0f, pulse_y, 240.0f, pulse_y, 3.6f, 3.6f, pulse_a * 0.55f, pulse_a * 0.55f, 1.0f);
+        }
+    }
+    g_mode(G_MAX);
+}
+
+const InstDef inst_slab = {
+    "SLAB",
+    {140, 225, 255},
+    {"SHAPE", "CUTOFF", "RESO", "TAPE"},
+    {"MIN7", "MIN9", "MAJ7", "TINE m7", "SUS4", "MIN11", "5TH", "DIM", "UNISON"},
+    {{45, 52, 28, 35}, 0, {0, 48, 72, 45}, {0, 55, 0, 0}, {18, 3, 32, 50}, {0, 3, 1, 60}, {0, 0, 0}},
+    0.32f,
+    slab_block, slab_note, slab_render, slab_post, slab_draw,
+};
