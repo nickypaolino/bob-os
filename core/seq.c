@@ -1028,17 +1028,24 @@ SMALL void sq_handle(int op, int a, int b, int c)
     int t = bank.sel, k = a & (SQ_STEPS - 1);
     SqStep *s = &PAT->step[t][k];
     switch (op) {
-    case SQ_SELECT:
+    case SQ_SELECT: {
+        int ri;
         if ((a & (SQ_TRACKS - 1)) == bank.sel)
             break;
+        for (ri = 0; ri < 128; ri++)
+            if (rec_at[ri].on && rec_at[ri].trk == bank.sel)
+                record_off(ri);
         sq_capture();
         bank.sel = (uint8_t)(a & (SQ_TRACKS - 1));
         panel_load(bank.sel);
         gesture = 0;
         auto_step = -1;
         break;
+    }
     case SQ_TOGGLE:
         if (s->flags & (SQF_TRIG | SQF_LOCK)) {
+            if (locks_of(PAT, t, k, 0))
+                mark();
             clear_range(PAT, t, k, k + 1);
         } else {
             int j;
@@ -1067,6 +1074,10 @@ SMALL void sq_handle(int op, int a, int b, int c)
         break;
     case SQ_DEL_LOCK:
         lock_del_where(PAT, t, k, k + 1, b);
+        if (!(s->flags & SQF_TRIG) && (s->flags & SQF_LOCK) && !locks_of(PAT, t, k, 0)) {
+            clear_step(s);
+            changed();
+        }
         break;
     case SQ_FIELD:
         if (b == SQS_VEL) s->vel = (uint8_t)iclamp(c, 1, 127);

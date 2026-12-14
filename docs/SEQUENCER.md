@@ -27,14 +27,14 @@ trig conditions, micro-timing, retrigs, parameter slides, live recording, and pa
 | Play / Stop | **PLAY** |
 | Arm Live Recording (starts on first note) | tap **REC** (`REC` LED blinks; **REC + PLAY** starts immediately) |
 | Toggle Play HUD | tap **EDIT** (**HOME** closes pages and returns to Play) |
-| Enter / Exit Grid Edit (Step Sequencer) | **double-tap SEQ** (`HOME` also exits Grid) |
+| Enter / Exit Step Sequencer (`STEP SEQ`) | **tap SEQ** on drum tracks (`BONK`, `TILT`, `PLUNK`); **double-tap SEQ** on melodic tracks (`HOME` also exits) |
 | Live Erase (while live recording) | hold **EDIT** + hold any key (erases note/drum) or turn any knob (erases locks) as the playhead passes |
 | Clear Active Track Pattern | **hold SEQ** (>850 ms; undoable with **EDIT + OCT −**) |
 | Undo / Redo (everywhere) | **EDIT + OCT −** (Undo) / **EDIT + OCT +** (Redo) |
 | Temp Save current pattern | **SEQ + SAVE** |
-| Open `SEQ` settings (`TRK LEN`, `MASTER`, `METER`, `QUANT`) | tap **SEQ** |
-| Open / Close **Master Mixer** | **hold GLO** (>550 ms) |
-| Quick Track / Pattern in PLAY mode | hold **SEQ** + white 1–8 (track), black 1–4 (pattern) |
+| Open `SEQ` settings (`TRK LEN`, `MASTER`, `METER`, `QUANT`) | tap **SEQ** (melodic tracks; on drum tracks, hold a step or use `PG_SEQ`) |
+| Open / Close **Master Mixer** | **hold GLO** (>400 ms) |
+| Quick Track / Pattern / Fill / Tap in PLAY mode | hold **SEQ** + white 1–8 (track), black 1–4 (pattern), black 5 (`FILL`), black 6/7 (copy/paste track), black 10 (tap tempo) |
 
 ### In Grid Edit (**double-tap SEQ**, `SEQ` & `EDIT` LEDs lit)
 
@@ -88,5 +88,10 @@ Track **Mute**, **Solo**, **Level**, **Pan**, **Delay/Reverb Sends**, and the **
 
 ### Performance Extras
 
-- **Momentary FX:** hold **FX** and turn **K1–K4** (`ECHO`, `TIME`, `SPACE`, `TONE`). Releasing **FX** snaps them back.
+- **16 Live Punch-In Master FX:** hold **FX** and hold any **white key 1–16** to engage a momentary master-bus effect across all playing tracks (the FX preset name displays live on screen while held, and releases cleanly with zero clicks):
+  - **Beat Repeat (W1–W4):** `W1` `RPT 1/4` · `W2` `RPT 1/8` · `W3` `RPT 1/16` · `W4` `RPT 1/32`
+  - **Tape & Time (W5–W8):** `W5` `TAPE STOP` · `W6` `HALF SPD` · `W7` `REVERSE` · `W8` `GATE 1/16`
+  - **Filter & Mod (W9–W12):** `W9` `LPF SWP` · `W10` `HPF SWP` · `W11` `RADIO` · `W12` `TREMOLO`
+  - **Dirt & Space (W13–W16):** `W13` `CRUSH` · `W14` `OVERDRV` · `W15` `DUB ECHO` · `W16` `WASH`
+- **Momentary FX Knobs:** hold **FX** and turn **K1–K4** (`ECHO`, `TIME`, `SPACE`, `TONE`). Releasing **FX** snaps them back.
 - **Synced LFO:** turn LFO **RATE** past 100 for `4 BAR`..`1/16` synced rates.

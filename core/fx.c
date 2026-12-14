@@ -25,11 +25,181 @@ static f32 tone_s[2][2], tone_k = 1.0f, tone_wet;
 static int tone_mode, tone_last = 1;
 static f32 SRf = 44100.0f;
 
+/* ---- 16 Live Punch-In Master FX (FX held + white keys 1-16) ------------------------------- */
+#define PFX_N 16384u
+static int16_t pfx_buf[PFX_N][2] H1_POOL;
+static uint32_t pfx_w;
+static volatile uint16_t pfx_mask;
+static uint16_t pfx_prev;
+static f32 pfx_wet, pfx_pos, pfx_spd, pfx_ph, pfx_swp;
+static f32 pfx_lp[2][2], pfx_hp[2][2], pfx_hl, pfx_hr;
+static int pfx_hc;
+static uint32_t pfx_loop_start, pfx_loop_len;
+
+static const char *const PFX_NAMES[16] = {
+    "RPT 1/4",  "RPT 1/8",  "RPT 1/16", "RPT 1/32",
+    "TAPE STOP","HALF SPD", "REVERSE",  "GATE 1/16",
+    "LPF SWP",  "HPF SWP",  "RADIO",    "TREMOLO",
+    "CRUSH",    "OVERDRV",  "DUB ECHO", "WASH"
+};
+
+void fx_punch_set(uint16_t mask) { pfx_mask = mask; }
+const char *fx_punch_name(int idx) { return (idx >= 0 && idx < 16) ? PFX_NAMES[idx] : ""; }
+
+static inline void pfx_read(f32 pos, f32 *ol, f32 *or_)
+{
+    int32_t d = ifloor(pos);
+    f32 fr = pos - (f32)d;
+    uint32_t i0 = (uint32_t)d & (PFX_N - 1u), i1 = (i0 + 1u) & (PFX_N - 1u);
+    f32 al = (f32)pfx_buf[i0][0], bl = (f32)pfx_buf[i1][0];
+    f32 ar = (f32)pfx_buf[i0][1], br = (f32)pfx_buf[i1][1];
+    *ol = (al + (bl - al) * fr) * (1.0f / 32768.0f);
+    *or_ = (ar + (br - ar) * fr) * (1.0f / 32768.0f);
+}
+
+static void pfx_process(f32 *l, f32 *r, f32 bpm)
+{
+    static const f32 RPT_BEATS[4] = {1.0f, 0.5f, 0.25f, 0.125f};
+    uint16_t m = pfx_mask & 0x3FFFu;             /* bits 0..13 here; 14=DUB ECHO & 15=WASH drive ECHO/SPACE */
+    uint16_t trig = (uint16_t)(m & ~pfx_prev);
+    int n, c, act = -1;
+    f32 tgt_wet = m ? 1.0f : 0.0f;
+
+    /* Always keep ring buffer fresh with dry master stereo audio (unless actively looping/tape-stopping) */
+    if (!(m & 0x007Fu)) {
+        for (n = 0; n < CTRL; n++) {
+            pfx_buf[pfx_w & (PFX_N - 1u)][0] = (int16_t)(clampf(l[n], -1.0f, 1.0f) * 32767.0f);
+            pfx_buf[pfx_w & (PFX_N - 1u)][1] = (int16_t)(clampf(r[n], -1.0f, 1.0f) * 32767.0f);
+            pfx_w++;
+        }
+    }
+    if (!m && pfx_wet < 0.001f) {
+        pfx_wet = 0.0f;
+        pfx_prev = 0;
+        return;
+    }
+    for (n = 13; n >= 0; n--)
+        if (m >> n & 1u) { act = n; break; }
+    if (trig) {
+        f32 beat_s = 60.0f / maxf(bpm, 40.0f) * SRf;
+        if (act >= 0 && act <= 3) {
+            uint32_t ll = (uint32_t)(beat_s * RPT_BEATS[act]);
+            if (ll < 256u) ll = 256u;
+            if (ll > PFX_N - 64u) ll = PFX_N - 64u;
+            pfx_loop_len = ll;
+            pfx_loop_start = pfx_w - ll;
+            pfx_pos = 0.0f;
+        } else if (act == 4) {                   /* TAPE STOP */
+            pfx_pos = (f32)(pfx_w - 64u);
+            pfx_spd = 1.0f;
+        } else if (act == 5) {                   /* HALF SPD */
+            pfx_pos = (f32)(pfx_w - 64u);
+            pfx_spd = 0.5f;
+        } else if (act == 6) {                   /* REVERSE */
+            uint32_t ll = (uint32_t)(beat_s * 0.5f);
+            if (ll < 512u) ll = 512u;
+            if (ll > PFX_N - 64u) ll = PFX_N - 64u;
+            pfx_loop_len = ll;
+            pfx_loop_start = pfx_w - ll;
+            pfx_pos = (f32)(ll - 2u);
+        } else if (act == 8 || act == 9) {       /* LPF / HPF SWP */
+            pfx_swp = 0.0f;
+            for (c = 0; c < 2; c++)
+                pfx_lp[c][0] = pfx_lp[c][1] = pfx_hp[c][0] = pfx_hp[c][1] = 0.0f;
+        } else if (act == 7 || act == 11) {      /* GATE / TREMOLO */
+            pfx_ph = 0.0f;
+        }
+    }
+    pfx_prev = m;
+    {
+        f32 w0 = pfx_wet, w1 = w0 + (tgt_wet - w0) * 0.35f, dw, w;
+        f32 step_hz = (bpm / 60.0f) * 4.0f;      /* 1/16th note frequency */
+        if (absf(tgt_wet - w1) < 0.002f) w1 = tgt_wet;
+        dw = (w1 - w0) * (1.0f / (f32)CTRL);
+        for (n = 0, w = w0; n < CTRL; n++, w += dw) {
+            f32 dl = l[n], dr = r[n], wl = dl, wr = dr;
+            if (act >= 0 && act <= 3) {          /* Beat Repeat 1/4 .. 1/32 */
+                pfx_read((f32)pfx_loop_start + pfx_pos, &wl, &wr);
+                pfx_pos += 1.0f;
+                if (pfx_pos >= (f32)pfx_loop_len) pfx_pos -= (f32)pfx_loop_len;
+            } else if (act == 4) {               /* TAPE STOP */
+                pfx_read(pfx_pos, &wl, &wr);
+                pfx_pos += pfx_spd;
+                pfx_spd = maxf(0.0f, pfx_spd - 1.0f / (SRf * 0.45f));
+                wl *= pfx_spd;
+                wr *= pfx_spd;
+            } else if (act == 5) {               /* HALF SPD */
+                pfx_read(pfx_pos, &wl, &wr);
+                pfx_pos += 0.5f;
+            } else if (act == 6) {               /* REVERSE */
+                pfx_read((f32)pfx_loop_start + pfx_pos, &wl, &wr);
+                pfx_pos -= 1.0f;
+                if (pfx_pos < 0.0f) pfx_pos += (f32)pfx_loop_len;
+            } else if (act == 7) {               /* GATE 1/16 */
+                f32 g = pfx_ph < 0.45f ? 1.0f : 0.05f;
+                wl = dl * g; wr = dr * g;
+                pfx_ph = fractf(pfx_ph + step_hz / SRf);
+            } else if (act == 8) {               /* LPF SWP */
+                f32 fc = 5000.0f * exp2fx(-pfx_swp * 4.0f);
+                f32 k = onepole_k(1.0f / (H1_TAU * fc), SRf);
+                pfx_swp = minf(1.0f, pfx_swp + 1.0f / (SRf * 0.65f));
+                pfx_lp[0][0] += (dl - pfx_lp[0][0]) * k;
+                pfx_lp[0][1] += (pfx_lp[0][0] - pfx_lp[0][1]) * k;
+                pfx_lp[1][0] += (dr - pfx_lp[1][0]) * k;
+                pfx_lp[1][1] += (pfx_lp[1][0] - pfx_lp[1][1]) * k;
+                wl = pfx_lp[0][1] * 1.15f; wr = pfx_lp[1][1] * 1.15f;
+            } else if (act == 9) {               /* HPF SWP */
+                f32 fc = 80.0f * exp2fx(pfx_swp * 4.6f);
+                f32 k = onepole_k(1.0f / (H1_TAU * fc), SRf);
+                pfx_swp = minf(1.0f, pfx_swp + 1.0f / (SRf * 0.65f));
+                pfx_hp[0][0] += (dl - pfx_hp[0][0]) * k;
+                pfx_hp[0][1] += (pfx_hp[0][0] - pfx_hp[0][1]) * k;
+                pfx_hp[1][0] += (dr - pfx_hp[1][0]) * k;
+                pfx_hp[1][1] += (pfx_hp[1][0] - pfx_hp[1][1]) * k;
+                wl = dl - pfx_hp[0][1]; wr = dr - pfx_hp[1][1];
+            } else if (act == 10) {              /* RADIO (BP + grit) */
+                f32 kl = onepole_k(1.0f / (H1_TAU * 2200.0f), SRf);
+                f32 kh = onepole_k(1.0f / (H1_TAU * 520.0f), SRf);
+                pfx_lp[0][0] += (dl - pfx_lp[0][0]) * kl;
+                pfx_hp[0][0] += (pfx_lp[0][0] - pfx_hp[0][0]) * kh;
+                pfx_lp[1][0] += (dr - pfx_lp[1][0]) * kl;
+                pfx_hp[1][0] += (pfx_lp[1][0] - pfx_hp[1][0]) * kh;
+                wl = softclip((pfx_lp[0][0] - pfx_hp[0][0]) * 1.9f);
+                wr = softclip((pfx_lp[1][0] - pfx_hp[1][0]) * 1.9f);
+            } else if (act == 11) {              /* TREMOLO (stereo auto-pan) */
+                f32 s = 0.5f + 0.5f * tsin(pfx_ph);
+                wl = dl * (0.15f + 0.85f * s);
+                wr = dr * (0.15f + 0.85f * (1.0f - s));
+                pfx_ph = fractf(pfx_ph + step_hz / SRf);
+            } else if (act == 12) {              /* CRUSH (4-bit + 6x downsample) */
+                if (++pfx_hc >= 6) {
+                    pfx_hc = 0;
+                    pfx_hl = (f32)ifloor(dl * 8.0f + 0.5f) * 0.125f;
+                    pfx_hr = (f32)ifloor(dr * 8.0f + 0.5f) * 0.125f;
+                }
+                wl = pfx_hl; wr = pfx_hr;
+            } else if (act == 13) {              /* OVERDRV */
+                wl = softclip(dl * 3.0f) * 0.72f;
+                wr = softclip(dr * 3.0f) * 0.72f;
+            }
+            l[n] = dl + (wl - dl) * w;
+            r[n] = dr + (wr - dr) * w;
+        }
+        pfx_wet = w1;
+    }
+}
+
 void fx_init(f32 sr)
 {
     f32 *p = rev_buf;
     int c, i;
     SRf = sr;
+    pfx_mask = pfx_prev = 0;
+    pfx_w = 0;
+    pfx_wet = pfx_pos = pfx_spd = pfx_ph = pfx_swp = pfx_hl = pfx_hr = 0.0f;
+    pfx_hc = 0;
+    for (c = 0; c < 2; c++)
+        pfx_lp[c][0] = pfx_lp[c][1] = pfx_hp[c][0] = pfx_hp[c][1] = 0.0f;
     for (c = 0; c < 2; c++) {
         for (i = 0; i < NCOMB; i++) {
             comb_b[c][i] = p;
@@ -114,9 +284,9 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
     }
 
     /* ECHO */
-    x = (f32)ip->fx[0] * 0.01f;
+    x = (pfx_mask >> 14 & 1u) ? 0.92f : (f32)ip->fx[0] * 0.01f;
     send = x * 0.85f;
-    fb = x > 0.0f ? 0.22f + 0.56f * x : 0.0f;
+    fb = (pfx_mask >> 14 & 1u) ? 0.82f : (x > 0.0f ? 0.22f + 0.56f * x : 0.0f);
     tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * 0.5f;
     while (tgt > 15800.0f)
         tgt *= 0.5f;
@@ -143,42 +313,43 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
     }
 
     /* SPACE */
-    x = (f32)ip->fx[2] * 0.01f;
-    wet = x * (0.25f + 0.55f * x);
-    room = 0.74f + 0.235f * x;
-    if (x <= 0.0f && wet_s < 0.0005f)
-        return;
-    for (n = 0; n < CTRL; n++) {
-        f32 in, o[2];
-        wet_s += (wet - wet_s) * 0.002f;
-        room_s += (room - room_s) * 0.002f;
-        in = (sl[n] + sr[n]) * 0.03f + 1e-18f;
-        for (c = 0; c < 2; c++) {
-            f32 acc = 0.0f;
-            for (i = 0; i < NCOMB; i++) {
-                f32 *b = comb_b[c][i];
-                uint16_t k = comb_i[c][i];
-                f32 y = b[k];
-                comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
-                b[k] = in + comb_f[c][i] * room_s;
-                if (++k >= comb_n[c][i]) k = 0;
-                comb_i[c][i] = k;
-                acc += y;
+    x = (pfx_mask >> 15 & 1u) ? 1.0f : (f32)ip->fx[2] * 0.01f;
+    wet = (pfx_mask >> 15 & 1u) ? 0.85f : x * (0.25f + 0.55f * x);
+    room = (pfx_mask >> 15 & 1u) ? 0.975f : 0.74f + 0.235f * x;
+    if (x > 0.0f || wet_s >= 0.0005f) {
+        for (n = 0; n < CTRL; n++) {
+            f32 in, o[2];
+            wet_s += (wet - wet_s) * 0.002f;
+            room_s += (room - room_s) * 0.002f;
+            in = (sl[n] + sr[n]) * 0.03f + 1e-18f;
+            for (c = 0; c < 2; c++) {
+                f32 acc = 0.0f;
+                for (i = 0; i < NCOMB; i++) {
+                    f32 *b = comb_b[c][i];
+                    uint16_t k = comb_i[c][i];
+                    f32 y = b[k];
+                    comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
+                    b[k] = in + comb_f[c][i] * room_s;
+                    if (++k >= comb_n[c][i]) k = 0;
+                    comb_i[c][i] = k;
+                    acc += y;
+                }
+                for (i = 0; i < NAP; i++) {
+                    f32 *b = ap_b[c][i];
+                    uint16_t k = ap_i[c][i];
+                    f32 y = b[k];
+                    b[k] = acc + y * 0.5f;
+                    acc = y - acc;
+                    if (++k >= ap_n[c][i]) k = 0;
+                    ap_i[c][i] = k;
+                }
+                o[c] = acc;
             }
-            for (i = 0; i < NAP; i++) {
-                f32 *b = ap_b[c][i];
-                uint16_t k = ap_i[c][i];
-                f32 y = b[k];
-                b[k] = acc + y * 0.5f;
-                acc = y - acc;
-                if (++k >= ap_n[c][i]) k = 0;
-                ap_i[c][i] = k;
-            }
-            o[c] = acc;
+            l[n] += o[0] * wet_s * 2.2f;
+            r[n] += o[1] * wet_s * 2.2f;
         }
-        l[n] += o[0] * wet_s * 2.2f;
-        r[n] += o[1] * wet_s * 2.2f;
     }
+    pfx_process(l, r, bpm);
 }
 
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)

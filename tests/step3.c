@@ -255,11 +255,13 @@ int main(void)
         h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); tap(H1_BTN_OCTUP); h1_button(H1_BTN_EDIT, 0); go(60);
     }
 
-    /* ---- a drum track: SELECT & black keys pick lane, heard when stopped ---- */
+    /* ---- a drum track: single-tap SEQ enters Grid, SELECT & black keys pick lane, heard when stopped ---- */
     h1_init(44100);
     sq_enter();
     go(200);
-    grid();
+    tap(H1_BTN_SEQ); go(30);
+    CHECK(h1_page() == 0 && !strcmp(h1_grid_header(0), "T01 GRID"),
+          "single-tap SEQ on BONK enters Grid immediately");
     CHECK(sq_is_drum(0), "(track 1 plays the drums)");
     h1_encoder(H1_ENC_SELECT, 1);
     go(10);
@@ -270,6 +272,9 @@ int main(void)
     go(500);
     press(W[1]);
     CHECK(sq_drum_bits(sq_step(0, 1)) == 1 << 2, "a white key puts that lane's drum on the step");
+    tap(H1_BTN_SEQ); go(30);
+    press(W[3]);
+    CHECK(!sq_step_used(0, 3), "single-tap SEQ on BONK exits Grid back to PLAY");
 
     /* ---- original REC armed, single vs double SEQ, long-hold SEQ, headers ---- */
     fresh();
@@ -346,7 +351,7 @@ int main(void)
     h1_button(H1_BTN_SEQ, 1); go(30); press(BK[3]); h1_button(H1_BTN_SEQ, 0); go(30);
     CHECK(info().pat == 3 && sq_drum_mutes(0) == 0, "SEQ + Black 4 on drum track selects Pattern 4");
     h1_button(H1_BTN_SEQ, 1); go(30); press(BK[0]); h1_button(H1_BTN_SEQ, 0); go(30);
-    grid();
+    tap(H1_BTN_SEQ); go(30);
     h1_button(H1_BTN_EDIT, 1); go(450); press(W[0]);
     CHECK(h1_volume_ring() == 0, "EDIT sequencer combo does NOT raise the volume ring");
     h1_button(H1_BTN_EDIT, 0); go(30);
@@ -511,38 +516,59 @@ int main(void)
         CHECK(st.seq[5] == 1, "MASTER K1 cycles CLICK");
         tap(H1_BTN_GLO); go(30);
 
-        /* TILT and PLUNK drum sequencer checks: black keys choose drum, white keys place step, Mixer isolation */
+        /* TILT and PLUNK drum sequencer checks: single-tap SEQ entry/exit, black keys choose drum, white keys place/hold P-locks, Mixer isolation */
         for (i = 0; i < NINST; i++) {
             if (insts[i] == &inst_tilt) tilt_i = i;
             if (insts[i] == &inst_plunk) plunk_i = i;
         }
         CHECK(tilt_i >= 0 && plunk_i >= 0, "found TILT and PLUNK instruments");
         fresh();
-        grid();
         h1_control_set(H1_ENC_PRESET, tilt_i); go(60);
         CHECK(sq_is_drum(0), "TILT is recognized as a drum machine track");
+        st.hud = 1;
+        tap(H1_BTN_SEQ); go(30);
+        CHECK(h1_page() == 0 && !strcmp(h1_grid_header(0), "T01 GRID"), "single-tap SEQ on TILT immediately enters Drum Grid");
+        st.hud = 0;
         press(BK[1]);                                         /* SNARE (drum 2) via black key 2 */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "SNARE") && (h1_key_leds() >> BK[1] & 1u), "black key chooses SNARE on TILT");
         press(W[0]);
         CHECK(sq_step_used(0, 0) && (sq_drum_bits(sq_step(0, 0)) & (1 << 2)), "white key 1 places SNARE step on TILT");
+        key(W[0], 1); enc(H1_ENC_K1, 6); enc(H1_ENC_SELECT, 4); key(W[0], 0); go(30);
+        CHECK((sq_drum_bits(sq_step(0, 0)) & (1 << 2)) && sq_lock_get(0, 0, SQP_K1) > 50 && sq_step(0, 0)->micro == 4,
+              "holding entered TILT step adjusts K1 and micro-timing without deleting step");
         h1_button(H1_BTN_EDIT, 1); press(BK[1]); h1_button(H1_BTN_EDIT, 0); go(30);
         CHECK((sq_drum_mutes(0) & (1 << 2)) && !(sq_pattern()->trk[0].mute & 1), "EDIT + black key mutes TILT lane without track mute");
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         press(BK[0]); press(W[0]); tap(H1_BTN_GLO); go(30);
         CHECK((sq_pattern()->trk[0].mute & 1) && (sq_drum_mutes(0) & (1 << 2)), "Master Mixer mute does not clobber TILT drum lane mutes");
+        tap(H1_BTN_SEQ); go(30);
+        press(W[5]);
+        CHECK(!sq_step_used(0, 5), "single-tap SEQ on TILT exits Grid back to PLAY");
 
         h1_control_set(H1_ENC_PRESET, plunk_i); go(60);
         CHECK(sq_is_drum(0), "PLUNK is recognized as a drum machine track");
+        tap(H1_BTN_ENV);
+        tap(H1_BTN_SEQ); go(30);
+        CHECK(h1_page() == 0 && !strcmp(h1_grid_header(0), "T01 GRID"), "single-tap SEQ on PLUNK from ENV enters Drum Grid");
         press(BK[2]);                                         /* HAT (drum 6) via black key 3 */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "HAT") && (h1_key_leds() >> BK[2] & 1u), "black key chooses HAT on PLUNK");
         press(W[2]);
         CHECK(sq_step_used(0, 2) && (sq_drum_bits(sq_step(0, 2)) & (1 << 6)), "white key 3 places HAT step on PLUNK");
+        key(W[2], 1); tap(H1_BTN_ENV); enc(H1_ENC_K2, 5); tap(H1_BTN_HOME); key(W[2], 0); go(30);
+        CHECK((sq_drum_bits(sq_step(0, 2)) & (1 << 6)) && sq_lock_get(0, 2, SQP_DEC) > 50,
+              "holding entered PLUNK step locks ENV DECAY without deleting step");
         /* CRASH (lane 11) mute via EDIT + SELECT */
         h1_control_set(H1_ENC_SELECT, 11); go(20);
         h1_button(H1_BTN_EDIT, 1); enc(H1_ENC_SELECT, 1); h1_button(H1_BTN_EDIT, 0); go(30);
         CHECK((sq_drum_mutes(0) & (1 << 11)) != 0, "EDIT + SELECT mutes CRASH lane");
+        /* HOLD SEQ > 850ms clears PLUNK track without exiting/entering wrong mode */
+        h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(30);
+        CHECK(!sq_track_used(0), "long-hold SEQ on PLUNK clears active track");
+        tap(H1_BTN_SEQ); go(30);
+        press(W[4]);
+        CHECK(!sq_step_used(0, 4), "single-tap SEQ on PLUNK exits Grid back to PLAY");
 
         /* Bank round-trip preserves sends & compressor */
         sq_post(SQ_TRACK_SET, 0, SQT_SEND_ECHO, 42);
@@ -660,6 +686,32 @@ int main(void)
                 CHECK(fx_now[0] == sq_pattern()->fx[0], "FX P-lock releases after step gate ends");
             }
             stop();
+
+            /* 6. Live Punch-In Master FX: hold FX + white key shows FX preset name and doesn't open PG_FX */
+            fresh();
+            h1_button(H1_BTN_FX, 1); go(30);
+            h1_key(W[4], 1); go(60);
+            CHECK(!strcmp(h1_toast_now(), "FX: TAPE STOP"), "FX + W5 shows FX: TAPE STOP on screen");
+            CHECK((h1_key_leds() >> W[4] & 1u) != 0, "FX + W5 lights active punch-in white key LED");
+            h1_key(W[15], 1); go(60);
+            CHECK(!strcmp(h1_toast_now(), "FX: WASH"), "FX + W16 shows FX: WASH on screen");
+            h1_key(W[15], 0); go(30);
+            CHECK(!strcmp(h1_toast_now(), "FX: TAPE STOP"), "releasing W16 restores still-held FX: TAPE STOP name");
+            h1_key(W[4], 0);
+            h1_button(H1_BTN_FX, 0); go(30);
+            CHECK(h1_page() == 0, "releasing FX after punch-in does not open PG_FX");
+
+            /* 7. SEQ + BK5 (FILL) works in PM_PLAY; HOLD SEQ while holding a trig does NOT wipe track */
+            fresh();
+            h1_button(H1_BTN_SEQ, 1); go(20); key(BK[SF_FILL], 1); go(30);
+            CHECK(info().fill == 1 && !strcmp(h1_toast_now(), "FILL"), "SEQ + BK5 activates FILL in PM_PLAY");
+            key(BK[SF_FILL], 0); h1_button(H1_BTN_SEQ, 0); go(30);
+            grid();
+            press(W[0]);
+            h1_key(W[0], 1); go(40);
+            h1_button(H1_BTN_SEQ, 1); go(950); h1_button(H1_BTN_SEQ, 0);
+            h1_key(W[0], 0); go(30);
+            CHECK(sq_step_used(0, 0), "HOLD SEQ while holding a step does NOT wipe the track");
         }
     }
 

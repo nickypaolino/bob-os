@@ -400,11 +400,29 @@ int main(void)
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
-    grid();
+    /* ---- drum lanes: single-tap SEQ enters Grid; black keys + SELECT choose, white keys are steps, hold edits P-locks ---- */
+    h1_init(44100);
+    st.seq[0] = SEQ_STEP;
+    sq_enter();
+    go(200);
+    st.hud = 1;
+    tap(H1_BTN_FX);
+    CHECK(h1_page() == PG_FX, "(on FX page before SEQ)");
+    tap(H1_BTN_SEQ); go(30);
+    CHECK(h1_page() == 0 && !strcmp(h1_grid_header(0), "T01 GRID"),
+          "single-tap SEQ on BONK from any page enters Drum Grid immediately (no PG_SEQ detour)");
+    st.hud = 0;
     {
         static const int drum[12] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9, 11};   /* the lanes, top down */
+        static const char *const dname[11] = {"KICK", "SNARE", "HAT", "OPEN HAT", "CLAP", "RIM",
+                                              "LOW TOM", "MID TOM", "HIGH TOM", "SHAKER", "COWBELL"};
         int k, m;
         CHECK(sq_is_drum(0) && !sq_is_drum(1), "track 1 is the drum track");
+        for (k = 0; k < 11; k++) {
+            press(BK[k]);
+            CHECK(!strcmp(h1_toast_now(), dname[k]), "black key selects matching drum lane");
+            go(20);
+        }
         for (k = 0; k < 6; k++) {                    /* black keys BK0..5 choose first six drums on step 1 */
             press(BK[k]);
             trig(0);
@@ -430,6 +448,125 @@ int main(void)
         CHECK(sq_drum_mutes(0) == (1 | 1 << 10 | 1 << 7), "other lanes mute too");
         h1_button(H1_BTN_EDIT, 1); press(BK[0]); h1_button(H1_BTN_EDIT, 0); go(60);
         CHECK(sq_drum_mutes(0) == (1 << 10 | 1 << 7), "and again: on");
+
+        /* Hold an already-entered drum step (<350ms and >350ms) and edit P-locks & note params without erasing it */
+        h1_button(H1_BTN_EDIT, 1); press(BK[3]); press(BK[8]); h1_button(H1_BTN_EDIT, 0); go(60);
+        press(BK[0]); trig(4);                               /* place KICK on step 5 */
+        CHECK(sq_drum_bits(sq_step(0, 4)) == 1, "KICK placed on step 5");
+        key(W[4], 1); enc(H1_ENC_K1, 8); key(W[4], 0); go(30); /* quick hold+edit < 350ms */
+        CHECK((sq_drum_bits(sq_step(0, 4)) & 1) && sq_lock_get(0, 4, SQP_K1) > 50,
+              "quick hold + K1 on entered drum step locks K1 without deleting step");
+        key(W[4], 1);
+        tap(H1_BTN_ENV); enc(H1_ENC_K1, 4);
+        tap(H1_BTN_LFO); enc(H1_ENC_K3, 6);
+        tap(H1_BTN_FX); enc(H1_ENC_K1, 7);
+        tap(H1_BTN_HOME);
+        enc(H1_ENC_SELECT, -5);                              /* micro-timing */
+        enc(H1_ENC_ALGO, 1);                                 /* algo lock */
+        key(W[4], 0); go(30);
+        CHECK((sq_drum_bits(sq_step(0, 4)) & 1) && sq_lock_get(0, 4, SQP_ATK) > 0 &&
+              sq_lock_get(0, 4, SQP_DEPTH) > 0 && sq_lock_get(0, 4, SQP_ECHO) > 0 &&
+              sq_step(0, 4)->micro == -5 && sq_lock_get(0, 4, SQP_SOUND) == PART(st.inst, 1),
+              "holding entered drum step writes ENV/LFO/FX/MICRO/ALGO P-locks");
+
+        /* TRIG 1 K1 while holding drum step must NOT mutate active drum lane pt_drum */
+        press(BK[0]);                                        /* active lane = KICK (0) */
+        tap(H1_BTN_EDIT);                                    /* TRIG 1 */
+        key(W[4], 1);
+        enc(H1_ENC_K1, 1);                                   /* DRUM encoder on TRIG 1 */
+        enc(H1_ENC_K2, -10);                                 /* VEL */
+        enc(H1_ENC_K3, 1); enc(H1_ENC_K3, 1);                  /* LEN: +2 steps cleanly (avoid accel d>=2) */
+        enc(H1_ENC_K4, 1);                                   /* COND */
+        key(W[4], 0); go(30);
+        tap(H1_BTN_EDIT);
+        {
+            const char *nm = 0, *tx = 0;
+            h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+            CHECK(!strcmp(tx, "KICK") && (h1_key_leds() >> BK[0] & 1u),
+                  "holding step on TRIG 1 K1 does NOT mutate active drum lane");
+        }
+        CHECK(sq_step(0, 4)->vel < 100 && sq_step(0, 4)->len == 6 && sq_step(0, 4)->cond == 1,
+              "TRIG 1 K2/K3/K4 edit VEL/LEN/COND on held drum step");
+        /* TRIG 2: RETRIG, SLIDE, LEVEL, PAN */
+        key(W[4], 1);
+        enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1);                  /* RETRIG = 2 (two detents) */
+        enc(H1_ENC_K2, 1);                                   /* SLIDE */
+        enc(H1_ENC_K3, -15);                                 /* LEVEL */
+        enc(H1_ENC_K4, -20);                                 /* PAN */
+        key(W[4], 0); go(30);
+        tap(H1_BTN_EDIT);                                    /* back to SYNTH */
+        CHECK(sq_step(0, 4)->retrig == 2 && (sq_step(0, 4)->flags & SQF_SLIDE) &&
+              sq_lock_get(0, 4, SQP_LEVEL) < 100 && sq_lock_get(0, 4, SQP_PAN) < 50,
+              "TRIG 2 edits RETRIG/SLIDE/LEVEL/PAN on held drum step");
+
+        /* SQF_LOCK / trigless lock visibility and lock editing on drum track */
+        h1_button(H1_BTN_EDIT, 1); go(20); trig(7); h1_button(H1_BTN_EDIT, 0); go(30);
+        CHECK(sq_step(0, 7)->flags == SQF_LOCK, "EDIT + white key places SQF_LOCK on drum track");
+        {
+            uint32_t seen = 0;
+            for (k = 0; k < 40; k++) {
+                go(25);
+                seen |= h1_key_leds();
+            }
+            CHECK((seen >> W[7] & 1u) != 0, "SQF_LOCK is visible on drum track key LEDs");
+        }
+        key(W[7], 1); enc(H1_ENC_K2, 8); key(W[7], 0); go(30);
+        CHECK(sq_step(0, 7)->flags == SQF_LOCK && sq_lock_get(0, 7, SQP_K2) > 50,
+              "holding SQF_LOCK on drum track locks params without turning it into a drum trig");
+
+        /* Playback verification of drum P-locks (K1, LEVEL & PAN on single and multi-drum steps) */
+        clear_track();
+        press(BK[0]); trig(0);                               /* step 1: KICK */
+        press(BK[2]); trig(0);                               /* step 1: + HAT */
+        key(W[0], 1); h1_control_set(H1_ENC_K1, 90); key(W[0], 0);
+        tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);                  /* TRIG 2 */
+        key(W[0], 1);
+        h1_control_set(H1_ENC_K3, 35);                       /* LEVEL = 35 */
+        h1_control_set(H1_ENC_K4, 0);                        /* PAN = hard left */
+        key(W[0], 0);
+        press(BK[0]); trig(4);                               /* step 5: KICK */
+        key(W[4], 1);
+        h1_control_set(H1_ENC_K3, 100);                      /* LEVEL = 100 */
+        h1_control_set(H1_ENC_K4, 100);                      /* PAN = hard right */
+        key(W[4], 0);
+        tap(H1_BTN_EDIT);                                    /* SYNTH */
+        go(1500);                                            /* let live drum audition tails die away */
+        {
+            static int32_t buf[64];
+            double e0_l = 0.0, e0_r = 0.0, e4_l = 0.0, e4_r = 0.0;
+            int b, locked_voices = 0;
+            h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+            for (b = 0; b < 140; b++) {                      /* ~100ms covering step 1 */
+                h1_render(buf, 32);
+                for (k = 0; k < 64; k += 2) {
+                    e0_l += (double)buf[k] * buf[k];
+                    e0_r += (double)buf[k + 1] * buf[k + 1];
+                }
+            }
+            for (k = 0; k < NVOICE; k++)
+                if (voices[k].stage && sq_voice[k].trk == 1 && (sq_voice[k].mask & (1u << SQP_K1)) &&
+                    sq_voice[k].val[SQP_K1] == 90)
+                    locked_voices++;
+            go(450);                                         /* advance past step 4 into step 5 (~536ms at 112 BPM) */
+            for (b = 0; b < 140; b++) {                      /* ~100ms covering step 5 */
+                h1_render(buf, 32);
+                for (k = 0; k < 64; k += 2) {
+                    e4_l += (double)buf[k] * buf[k];
+                    e4_r += (double)buf[k + 1] * buf[k + 1];
+                }
+            }
+            stop();
+            CHECK(locked_voices >= 2, "multi-drum step applies K1 P-lock to all drums on that step");
+            CHECK(e0_l > e0_r * 3.0 && e4_r > e4_l * 3.0,
+                  "drum PAN P-locks steer audio hard left on step 1 and hard right on step 5");
+            CHECK((e0_l + e0_r) < (e4_l + e4_r) * 0.2,
+                  "drum LEVEL P-locks attenuate step 1 relative to step 5");
+        }
+
+        /* Single tap SEQ again exits Drum Grid back to PLAY */
+        tap(H1_BTN_SEQ); go(30);
+        press(W[9]);
+        CHECK(!sq_step_used(0, 9), "second single-tap SEQ on drum track exits Grid back to PLAY");
     }
 
     /* ---- chords: a step held, SEL, and the notes played ---- */
@@ -437,7 +574,7 @@ int main(void)
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
-    grid();
+    tap(H1_BTN_SEQ); go(30);
     seq_w(2); go(40);
     {
         const SqStep *q;
