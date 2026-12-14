@@ -523,7 +523,7 @@ static SMALL void erase_step(int t, int k)
         } else {
             for (j = n = 0; j < SQ_NOTES; j++) {
                 int v = s->note[j];
-                if (v && !(erase_notes[(v - 1) >> 5] >> ((v - 1) & 31) & 1u))
+                if (v >= 1 && v <= 128 && !(erase_notes[(v - 1) >> 5] >> ((v - 1) & 31) & 1u))
                     s->note[n++] = (uint8_t)v;
                 else if (v)
                     gone = 1;
@@ -1502,7 +1502,7 @@ static SMALL void tidy(SqPattern *p)
             SqStep *s = &p->step[t][k];
             s->flags &= SQF_TRIG | SQF_LOCK | SQF_SLIDE;
             for (j = 0; j < SQ_NOTES; j++)
-                if (s->note[j] > 128 && !(j < 2 && s->note[j] >= DRUM_MARK)) s->note[j] = 0;
+                if (s->note[j] > 128 && !(j < 2 && s->note[0] >= DRUM_MARK && s->note[j] >= DRUM_MARK)) s->note[j] = 0;
             if (s->vel < 1 || s->vel > 127) s->vel = 100;
             s->micro = (int8_t)iclamp(s->micro, -23, 23);
             if (s->cond >= SQ_NCOND) s->cond = 0;
