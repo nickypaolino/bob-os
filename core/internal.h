@@ -8,7 +8,7 @@
 #define NVOICE 8
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
-#define NINST 16
+#define NINST 15
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* (the loop recorder's layers: only their room in the saved state is left) */
 #define CTRL 32                  /* frames per control block: envelopes, LFO, coefficients */
@@ -241,7 +241,7 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef inst_pip, inst_bonk, inst_urchin, inst_twang, inst_lava, inst_knot, inst_ink, inst_tide, inst_haunt,
-                     inst_bard, inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_tilt, inst_plunk;
+                     inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_tilt, inst_plunk;
 extern const InstDef *const insts[NINST];
 /* how many algorithms an instrument has: eight, or nine where it names a ninth */
 #define NALGOS(i) (insts[i]->algo[NALGO - 1] ? NALGO : NALGO - 1)
