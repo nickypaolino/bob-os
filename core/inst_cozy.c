@@ -172,177 +172,24 @@ static void cozy_post(const Blk *b, f32 *l, f32 *r, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define WX0 98.0f
-#define WX1 226.0f
-#define WY0 24.0f
-#define WY1 150.0f
-#define NMOTE 36
-static f32 lit[12], ear, tail_ph, rec_ph, steam, lamp_a, lamp_v, cur_c, bolt, bolt_x;
-static struct { f32 x, y, age; } fw[4];
-static uint32_t seen, bolt_seed;
-enum { W_RAIN, W_SUNSET, W_SNOW, W_MOON, W_STARS, W_FOG, W_FIREWORKS, W_STORM };
+static f32 cozy_lev, cozy_eye_x, cozy_eye_xv, cozy_blink_t, cozy_pend_a, cozy_pend_v, cozy_flash, cozy_tear_y;
+static uint32_t cozy_seen;
+static f32 cozy_pts[2 * 49], cozy_mask[2 * 40];
 
-static f32 hsh(uint32_t n) { n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n *= 0x27d4eb2du; n ^= n >> 15; return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f); }
-
-static APART void weather(int w, f32 a, const Vis *vis)
-{
-    f32 t = vis->t, W = WX1 - WX0, H = WY1 - WY0;
-    int i, j;
-    if (a < 0.02f)
-        return;
-    switch (w) {
-    default:
-    case W_STORM:
-    case W_RAIN: {
-        int storm = w == W_STORM, nf = storm ? 24 : 15, nn = storm ? 13 : 8;
-        f32 lean = storm ? 0.5f + 0.12f * sin_turns(t * 0.13f) : 0.24f + 0.06f * sin_turns(t * 0.07f), fast = storm ? 1.5f : 1.0f;
-        for (i = 0; i < nf; i++) {               /* far off, a thin grey rain */
-            f32 sp = 0.55f + 0.35f * hsh((uint32_t)i + 3u), u = fractf(hsh((uint32_t)i + 50u) + t * sp * fast);
-            f32 y = WY0 + 2.0f + u * (H - 16.0f), x = WX0 + 6.0f + fractf(hsh((uint32_t)i + 90u) - u * lean * 0.5f) * (W - 12.0f);
-            g_beam(x + lean * 9.0f, y - 9.0f, x, y, 1.0f, 1.1f, 0.0f, a * 0.38f * sat(u * 6.0f), 0.0f);
-        }
-        for (i = 0; i < nn; i++) {               /* nearer, drops you could count: a streak with a bright head */
-            f32 sp = 1.0f + 0.6f * hsh((uint32_t)i + 13u), u = fractf(hsh((uint32_t)i + 150u) + t * sp * fast), len = 13.0f + 9.0f * hsh((uint32_t)i + 170u);
-            f32 y = WY0 + 2.0f + u * (H - 6.0f), x = WX0 + 6.0f + fractf(hsh((uint32_t)i + 190u) - u * lean * 0.9f) * (W - 12.0f);
-            g_beam(x + lean * len, maxf(y - len, WY0 + 1.0f), x, y, 1.0f, 1.8f, 0.0f, a * 0.8f * sat(u * 8.0f), 0.0f);
-        }
-        if (w == W_STORM && bolt > 0.0f) {       /* a note in a storm is a stroke of lightning */
-            f32 xy[2 * 8], x = bolt_x, y = WY0 + 2.0f;
-            for (i = 0; i < 8; i++) {
-                xy[2 * i] = x; xy[2 * i + 1] = y;
-                x += (hsh(bolt_seed + (uint32_t)i) - 0.5f) * 22.0f;
-                x = clampf(x, WX0 + 6.0f, WX1 - 6.0f);
-                y += 11.0f;
-            }
-            g_poly(xy, 8, 0, 1.0f + 2.0f * bolt, a * sat(bolt * 3.0f));
-        }
-        break;
-    }
-    case W_SUNSET: {
-        f32 cx = WX0 + W * 0.5f, cy = WY1 - 34.0f;
-        g_disc(cx, cy, 26.0f, a);
-        for (i = 0; i < 9; i++) {
-            f32 an = 0.5f + ((f32)i + 0.5f) / 9.0f * 0.5f, r0 = 30.0f + 2.0f * sin_turns(t * 0.2f + (f32)i * 0.3f), r1 = r0 + ((i & 1) ? 9.0f : 16.0f);
-            g_line(cx + cos_turns(an) * r0, cy + sin_turns(an) * r0, cx + cos_turns(an) * r1, cy + sin_turns(an) * r1, 1.4f, a * 0.8f);
-        }
-        for (i = 0; i < 6; i++) {                /* birds going home: a loose skein, each beating in its own time and gliding when it likes */
-            f32 h = hsh((uint32_t)i + 811u), h2 = hsh((uint32_t)i + 823u), row = (f32)((i + 1) / 2), side = (i & 1) ? 1.0f : -1.0f;
-            f32 lead = fractf(t * 0.03f + (i == 5 ? 0.45f : 0.0f)) * (W + 90.0f) - 20.0f;
-            f32 bx = WX0 + lead - row * (10.0f + 3.0f * h) + 2.5f * sin_turns(t * (0.11f + 0.07f * h) + h2);
-            f32 by = WY0 + 24.0f + 7.0f * sin_turns(t * 0.05f) + 4.0f * sin_turns(t * 0.13f + 0.3f) + side * row * (5.5f + 2.0f * h2) + 2.0f * sin_turns(t * (0.17f + 0.1f * h2) + h);
-            f32 beat = sat(0.6f + 1.6f * sin_turns(t * (0.09f + 0.05f * h) + h * 3.0f)), ph = t * (2.3f + 0.5f * h) + h2;
-            f32 sz = 0.62f + 0.25f * h2, in = 0.05f + beat * 0.15f * sin_turns(ph), out = -0.03f + beat * 0.2f * sin_turns(ph - 0.17f);
-            f32 ba = a * 0.9f * sat((bx - WX0 - 2.0f) * 0.25f) * sat((WX1 - 2.0f - bx) * 0.25f);
-            if (i == 5) by += 22.0f;             /* (and one that is late) */
-            if (ba < 0.03f)
-                continue;
-            by -= 1.4f * beat * sin_turns(ph + 0.2f) * sz;       /* the body rides the stroke */
-            for (j = -1; j <= 1; j += 2) {
-                f32 ex = bx + (f32)j * 3.6f * sz * cos_turns(in) - 0.8f * sz, ey = by - 3.6f * sz * sin_turns(in);
-                f32 tx = ex + (f32)j * 4.2f * sz * cos_turns(out) - 1.2f * sz, ty = ey - 4.2f * sz * sin_turns(out);
-                g_line(bx, by, ex, ey, 1.3f, ba);
-                g_line(ex, ey, tx, ty, 1.0f, ba);
-            }
-            g_disc(bx, by + 0.3f, 1.1f * sz, ba);
-        }
-        break;
-    }
-    case W_SNOW:
-        for (i = 0; i < 30; i++) {
-            f32 sp = 0.1f + 0.14f * hsh((uint32_t)i + 3u), u = fractf(hsh((uint32_t)i + 50u) + t * sp);
-            f32 x = WX0 + 5.0f + fractf(hsh((uint32_t)i + 90u)) * (W - 10.0f) + 5.0f * sin_turns(t * 0.3f * (0.5f + sp * 4.0f) + (f32)i), y = WY0 + 3.0f + u * (H - 8.0f);
-            if (x > WX0 + 2.0f && x < WX1 - 2.0f)
-                g_disc(x, y, 0.8f + 1.3f * hsh((uint32_t)i + 7u), a * (0.5f + 0.4f * hsh((uint32_t)i + 9u)));
-        }
-        break;
-    case W_MOON:
-    case W_STARS: {
-        int n = w == W_STARS ? 22 : 9;
-        for (i = 0; i < n; i++) {
-            f32 x = WX0 + 6.0f + hsh((uint32_t)i + 200u) * (W - 12.0f), y = WY0 + 5.0f + hsh((uint32_t)i + 240u) * (H - 60.0f);
-            f32 tw = 0.5f + 0.5f * sin_turns(t * (0.2f + 0.3f * hsh((uint32_t)i)) + (f32)i * 0.3f);
-            if (w == W_STARS && i % 4 == 0) {
-                g_line(x - 2.0f - 2.0f * tw, y, x + 2.0f + 2.0f * tw, y, 1.0f, a * 0.8f);
-                g_line(x, y - 2.0f - 2.0f * tw, x, y + 2.0f + 2.0f * tw, 1.0f, a * 0.8f);
-            } else
-                g_disc(x, y, 0.9f, a * (0.4f + 0.5f * tw));
-        }
-        if (w == W_MOON) {
-            g_disc(WX1 - 34.0f, WY0 + 30.0f, 15.0f, a);
-            g_mode(G_PAINT);
-            g_disc(WX1 - 28.0f, WY0 + 26.0f, 13.0f, 0.0f);
-            g_mode(G_MAX);
-            g_ring(WX1 - 34.0f, WY0 + 30.0f, 21.0f + 1.5f * sin_turns(t * 0.1f), 1.0f, a * 0.3f);
-        } else {                                 /* now and then one falls */
-            f32 u = fractf(t * 0.11f);
-            if (u < 0.12f) {
-                f32 x = WX0 + 30.0f + 70.0f * hsh((uint32_t)(t * 0.11f)) + u * 260.0f, y = WY0 + 10.0f + u * 220.0f;
-                if (x < WX1 - 4.0f)
-                    g_line(x - 12.0f, y - 10.0f, x, y, 1.2f, a * (1.0f - u * 8.0f));
-            }
-        }
-        break;
-    }
-    case W_FOG:
-        for (j = 0; j < 5; j++) {
-            f32 xy[2 * 12], y0 = WY0 + 22.0f + (f32)j * 21.0f;
-            for (i = 0; i < 12; i++) {
-                xy[2 * i] = WX0 + 3.0f + (W - 6.0f) * (f32)i / 11.0f;
-                xy[2 * i + 1] = y0 + 4.0f * sin_turns((f32)i * 0.11f + t * (0.05f + 0.02f * (f32)j) + (f32)j * 0.3f);
-            }
-            g_poly(xy, 12, 0, 2.0f + (f32)(j % 3), a * (0.2f + 0.1f * (f32)(j % 2)));
-        }
-        break;
-    case W_FIREWORKS:
-        for (i = 0; i < 4; i++)
-            if (fw[i].age < 1.0f) {
-                f32 r = 30.0f * ease_out(fw[i].age), fade = 1.0f - fw[i].age;
-                for (j = 0; j < 12; j++) {
-                    f32 an = (f32)j / 12.0f + (f32)i * 0.03f, c = cos_turns(an), s = sin_turns(an), dr = fw[i].age * fw[i].age * 10.0f;
-                    f32 x0 = fw[i].x + c * r * 0.55f, y0 = fw[i].y + s * r * 0.55f + dr, x1 = fw[i].x + c * r, y1 = fw[i].y + s * r + dr;
-                    if (x1 > WX0 + 2.0f && x1 < WX1 - 2.0f && y1 > WY0 + 2.0f)
-                        g_line(x0, y0, x1, y1, 1.3f, a * fade);
-                }
-            }
-        for (i = 0; i < 8; i++)
-            g_disc(WX0 + 8.0f + hsh((uint32_t)i + 200u) * (W - 16.0f), WY0 + 6.0f + hsh((uint32_t)i + 240u) * 50.0f, 0.8f, a * 0.5f);
-        break;
-    }
-}
-
-/* RAIN and STORM: drops on the glass itself. Each sits and swells, then lets go and runs down in fits,
- * leaving a wet track that dries from the top. */
-static APART void glass(int w, f32 a, const Vis *vis)
-{
-    f32 t = vis->t, W = WX1 - WX0;
-    int i, n = w == W_STORM ? 9 : 6;
-    if (a < 0.02f || (w != W_RAIN && w != W_STORM))
-        return;
-    for (i = 0; i < n; i++) {
-        f32 per = (w == W_STORM ? 3.0f : 5.0f) + 4.0f * hsh((uint32_t)i + 31u), ph = t / per + hsh((uint32_t)i + 37u), q = fractf(ph);
-        uint32_t cyc = (uint32_t)ifloor(ph) * 16u + (uint32_t)i;
-        f32 x0 = WX0 + 14.0f + hsh(cyc + 41u) * (W - 28.0f), y0 = WY0 + 8.0f + hsh(cyc + 43u) * 56.0f, x = x0, y = y0, r = 0.9f + 1.1f * sat(q * 2.0f);
-        if (q > 0.5f) {
-            f32 g = (q - 0.5f) * 2.0f, run = g * g + 0.05f * sin_turns(g * 4.0f) * (1.0f - g);        /* it goes, catches, goes */
-            y = y0 + sat(run) * (WY1 - 6.0f - y0);
-            x = x0 + 2.5f * sin_turns(run * 1.7f + hsh(cyc + 47u)) * sat(run * 4.0f);
-            g_beam(x0, y0 + (y - y0) * sat(g * 1.6f - 0.4f), x, y, 1.0f, 1.6f, 0.0f, a * 0.5f, 0.0f);
-            r = 2.0f - 0.5f * g;
-        }
-        g_disc(x, y, r, a * (0.55f + 0.4f * sat(q * 2.0f)));
-        g_mode(G_PAINT);
-        g_disc(x + r * 0.3f, y + r * 0.3f, r * 0.45f, 0.0f);     /* (a drop is clear: only its edge shows) */
-        g_mode(G_MAX);
-    }
-}
-
-/* (hidden) the same note over and over walks the plant along the sill, a little each time. It walks back
- * when it is left alone. Keep on and it goes off the end. */
+/* (hidden) the same note over and over walks the ritual vessel along the ledge, a little each time.
+ * It walks back when left alone. Keep on and it goes off the end. */
 static f32 pot_x, pot_y, pot_v, pot_t, pot_p, pot_idle;
 static uint32_t pot_seen;
 static int pot_done;
 
-static APART void pot(const Vis *vis)
+static inline f32 hsh32(uint32_t i)
+{
+    i = i * 747796405u + 2891336453u;
+    i = ((i >> ((i >> 28) + 4u)) ^ i) * 277803737u;
+    return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
+}
+
+static APART void cozy_pot(const Vis *vis)
 {
     f32 t = vis->t;
     int i;
@@ -357,251 +204,313 @@ static APART void pot(const Vis *vis)
     }
     pot_idle += vis->dt;
     pot_x = maxf(0.0f, pot_x - vis->dt * (pot_v == 0.0f ? 1.2f : 0.0f));
-    if (pot_x > 24.0f || pot_v != 0.0f) {        /* over the end: down onto the desk, and that is that */
+    if (pot_x > 24.0f || pot_v != 0.0f) {        /* over the end: down off the sill, and that is that */
         pot_v += 600.0f * vis->dt;
         pot_y += pot_v * vis->dt;
         if (pot_y > 58.0f) {
             pot_v = pot_x = pot_y = 0.0f;
             pot_t = 1.0f;
             pot_done = 1;
-            ear = 1.0f;
+            cozy_flash = 1.0f;
             eng_cue(CUE_COZY);
         }
     }
     pot_t = maxf(0.0f, pot_t - vis->dt * 0.14f);
-    if (pot_t > 0.86f) {                         /* what is left of it, on the desk */
+    g_line(192.0f, 224.0f, 236.0f, 224.0f, 1.3f, 0.36f);
+    if (pot_t > 0.86f) {                         /* what is left of it, shattering below */
         for (i = 0; i < 7; i++) {
-            f32 u = (1.0f - pot_t) * 7.0f, an = -0.05f - 0.4f * hsh((uint32_t)i + 640u), r = (10.0f + 30.0f * hsh((uint32_t)i + 650u)) * u;
-            f32 x = 231.0f + cos_turns(an) * r, y = 206.0f + sin_turns(an) * r + 60.0f * u * u;
-            if (y < 207.0f)
-                g_line(x, y, x + 4.0f * cos_turns(an * 3.0f + u), y + 4.0f * sin_turns(an * 3.0f + u), 1.6f, 1.0f - u * 0.7f);
+            f32 u = (1.0f - pot_t) * 7.0f, an = -0.05f - 0.4f * hsh32((uint32_t)i + 640u);
+            f32 r = (10.0f + 26.0f * hsh32((uint32_t)i + 650u)) * u;
+            f32 x = 228.0f + cos_turns(an) * r, y = 236.0f + sin_turns(an) * r + 40.0f * u * u;
+            if (y < 239.0f)
+                g_line(x, y, x + 4.0f * cos_turns(an * 3.0f + u), y + 4.0f * sin_turns(an * 3.0f + u), 1.5f, 0.85f * (1.0f - u * 0.7f));
         }
     }
-    if (pot_t < 0.25f) {                         /* the plant (and after a while somebody puts another one there) */
-        f32 bx = WX1 - 18.0f + pot_x + 130.0f * pot_t, by = WY1 - 1.0f + pot_y, q[8];
-        q[0] = bx - 7.0f; q[1] = by - 11.0f; q[2] = bx + 7.0f; q[3] = by - 11.0f; q[4] = bx + 5.0f; q[5] = by; q[6] = bx - 5.0f; q[7] = by;
+    if (pot_t < 0.25f) {                         /* the dark sill vessel (and after a while somebody puts another one back) */
+        f32 bx = 204.0f + pot_x + 130.0f * pot_t, by = 223.0f + pot_y, q[8];
+        q[0] = bx - 6.0f; q[1] = by - 9.0f; q[2] = bx + 6.0f; q[3] = by - 9.0f;
+        q[4] = bx + 4.5f; q[5] = by;        q[6] = bx - 4.5f; q[7] = by;
         g_mode(G_PAINT);
-        g_rect(bx - 8.0f, by - 12.0f, 16.0f, 12.0f, 0.0f);
+        g_rect(bx - 7.0f, by - 10.0f, 14.0f, 10.0f, 0.0f);
         g_mode(G_MAX);
-        g_fill(q, 4, 0.95f);
-        for (i = 0; i < 5; i++) {
-            f32 an = -0.42f + (f32)i * 0.085f + lamp_a * 0.6f + 0.01f * sin_turns(t * 0.3f + (f32)i), L = 16.0f + 7.0f * hsh((uint32_t)i + 600u);
-            f32 mx = bx + cos_turns(an) * L * 0.6f, my = by - 11.0f + sin_turns(an) * L * 0.7f, ex = bx + cos_turns(an) * L * 1.1f, ey = by - 11.0f + sin_turns(an) * L * 0.85f + 3.0f;
-            g_line(bx, by - 11.0f, mx, my, 1.6f, 0.95f);
-            g_line(mx, my, ex, ey, 1.2f, 0.95f);
-            g_disc(mx, my, 2.0f, 0.9f);
+        g_fill(q, 4, 0.62f);
+        for (i = 0; i < 4; i++) {
+            f32 an = -0.40f + (f32)i * 0.105f + cozy_pend_a * 0.65f + 0.012f * sin_turns(t * 0.3f + (f32)i);
+            f32 L = 12.0f + 5.0f * hsh32((uint32_t)i + 600u);
+            f32 mx = bx + cos_turns(an) * L * 0.6f, my = by - 9.0f + sin_turns(an) * L * 0.7f;
+            f32 ex = bx + cos_turns(an) * L * 1.1f, ey = by - 9.0f + sin_turns(an) * L * 0.85f + 2.5f;
+            g_line(bx, by - 9.0f, mx, my, 1.3f, 0.62f);
+            g_line(mx, my, ex, ey, 1.0f, 0.58f);
         }
     }
 }
 
-static SMALL void cozy_draw(const Vis *vis)
+static APART void cozy_crt_vinyl(const Vis *vis, f32 eye_cx, f32 eye_cy, f32 mt, f32 beat_p)
 {
-    f32 dt = vis->dt, t = vis->t, dust = vis->k[0], wow = vis->k[1], muffle = vis->k[2], sway = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 lev = sat(vis->level * 3.0f), want[12] = {0}, W = WX1 - WX0;
+    f32 t = vis->t, wow = vis->k[1], muffle = vis->k[2], sway = vis->k[3];
+    int algo = mt < 0.5f ? vis->algo_prev : vis->algo;
+    f32 algo_fade = 0.35f + 0.65f * absf(2.0f * mt - 1.0f);
+    f32 tape_k = algo == 3 ? 1.55f : 1.0f;
+    f32 radio_k = algo == 7 ? 1.0f : 0.0f;
+    f32 vibes_k = algo == 4 ? 1.0f : 0.0f;
+    f32 felt_k = algo == 2 ? 0.72f : 1.0f;
     int i, j;
 
+    /* 1. Clean Warped CRT Analog Scanline Field (0..240 edge-to-edge) */
+    for (j = 0; j < 40; j++) {
+        f32 y0 = 4.0f + (f32)j * 6.0f;
+        f32 wob = wow * 4.0f * tape_k * sin_turns(y0 * 0.015f + t * 1.25f);
+        f32 tear = 0.0f;
+        f32 trem = 1.0f + 0.30f * vibes_k * vis->lfo;
+        f32 a = (0.09f + 0.05f * sin_turns(y0 * 0.04f - t * 0.833f) + 0.05f * cozy_lev)
+              * (1.0f - 0.35f * muffle) * felt_k * trem;
+        if (algo == 3 && absf(y0 - cozy_tear_y) < 12.0f) {
+            tear = 14.0f * (0.4f + 0.6f * wow) * sin_turns((y0 - cozy_tear_y) * 0.04f);
+            a *= 1.35f;
+        }
+        if (radio_k > 0.0f && hsh32((uint32_t)(maxf(0.0f, t) * 20.0f) * 37u + (uint32_t)j) > 0.86f) {
+            tear += (hsh32((uint32_t)j * 17u + (uint32_t)(maxf(0.0f, t) * 20.0f)) - 0.5f) * 18.0f;
+            a *= 1.4f;
+        }
+        for (i = 0; i < 17; i++) {
+            f32 u = (f32)i / 16.0f;
+            f32 x = -4.0f + u * 248.0f;
+            f32 nx = (x - 120.0f) * (1.0f / 120.0f);
+            f32 ny = (y0 - 120.0f) * (1.0f / 120.0f);
+            f32 barrel = ny * nx * nx * (14.0f + 12.0f * wow * tape_k);
+            cozy_pts[2 * i] = x + wob + tear;
+            cozy_pts[2 * i + 1] = y0 + barrel + wow * 2.2f * tape_k * sin_turns(u * 2.0f + t * 2.08f);
+        }
+        g_poly(cozy_pts, 17, 0, 1.0f, sat(a));
+    }
+
+    /* Subtle CRT phosphor waveform trace across the center plane when voices sound */
+    if (vis->scope && cozy_lev > 0.02f) {
+        f32 sa = sat(cozy_lev * 0.55f) * (1.0f - 0.45f * muffle) * (algo == 7 ? 1.35f : 0.75f);
+        for (i = 0; i < 32; i++) {
+            int idx = (vis->scope_pos + i * (SCOPE_N / 32)) & (SCOPE_N - 1);
+            f32 u = (f32)i / 31.0f;
+            f32 x = u * 240.0f;
+            f32 y = eye_cy + vis->scope[idx] * (22.0f + 18.0f * radio_k);
+            cozy_pts[2 * i] = x;
+            cozy_pts[2 * i + 1] = y;
+        }
+        g_poly(cozy_pts, 32, 0, 1.1f, sat(sa));
+    }
+
+    /* 2. High-Contrast Warped Floating Vinyl Grooves */
+    for (j = 0; j < 8; j++) {
+        f32 u = (f32)j / 7.0f;
+        f32 rx = 58.0f + u * 100.0f;
+        f32 ry = 28.0f + u * 54.0f;
+        f32 venv = vis->v[j % NVOICE].on ? vis->v[j % NVOICE].env : 0.0f;
+        f32 groove_a = (0.42f + 0.24f * (1.0f - u) + 0.24f * cozy_flash + 0.18f * venv) * (1.0f - 0.28f * muffle);
+        f32 w = j == 7 ? 2.2f : 1.25f + 0.6f * venv;
+        for (i = 0; i <= 48; i++) {
+            f32 th = (f32)i / 48.0f;
+            f32 warp = wow * (7.0f + 9.5f * u) * tape_k * sin_turns(th * 2.0f + t * 0.833f + u * 0.35f)
+                     + wow * 4.0f * sin_turns(th * 3.0f - t * 1.25f)
+                     + (cozy_flash * 3.8f + venv * 3.0f) * sin_turns(th * 5.0f + t * 2.0f);
+            cozy_pts[2 * i] = eye_cx + cos_turns(th) * (rx + warp);
+            cozy_pts[2 * i + 1] = eye_cy + 14.0f + sin_turns(th) * (ry + warp * 0.65f) + 5.0f * wow * sin_turns(th + t * 0.4166667f);
+        }
+        g_poly(cozy_pts, 48, 1, w, sat(groove_a));
+    }
+
+    /* Algorithm accents around the vinyl & seance stage */
+    if (algo == 1) {                             /* REED: twin harmonic reed arcs flanking the disc */
+        for (i = -1; i <= 1; i += 2) {
+            f32 a0 = (i < 0 ? 0.36f : -0.14f) + 0.03f * sway * sin_turns(t * 0.4166667f);
+            g_arc(eye_cx, eye_cy + 14.0f, 168.0f, a0, a0 + 0.28f, 1.5f, 0.36f * algo_fade);
+        }
+    } else if (algo == 6) {                      /* TOY: clockwork reticle ticks around the outer vinyl */
+        for (i = 0; i < 12; i++) {
+            f32 an = (f32)i / 12.0f + t * 0.04f;
+            g_line(eye_cx + cos_turns(an) * 144.0f, eye_cy + 14.0f + sin_turns(an) * 76.0f,
+                   eye_cx + cos_turns(an) * 156.0f, eye_cy + 14.0f + sin_turns(an) * 82.0f, 1.4f, 0.42f * algo_fade);
+        }
+    } else if (algo == 5) {                      /* DUSK: glowing twilight aura ring */
+        g_ring(eye_cx, eye_cy + 14.0f, 166.0f, 1.3f, (0.20f + 0.18f * beat_p) * algo_fade);
+    }
+
+    g_mode(G_ADD);
+    for (i = 0; i < 2; i++) {
+        f32 an = fractf(t * 0.4166667f * 0.5f + (f32)i * 0.5f);
+        g_beam(eye_cx + cos_turns(an) * 44.0f, eye_cy + 14.0f + sin_turns(an) * 22.0f,
+               eye_cx + cos_turns(an) * 145.0f, eye_cy + 14.0f + sin_turns(an) * 76.0f,
+               8.0f, 26.0f, 0.16f + 0.14f * cozy_lev, 0.0f, 1.0f);
+    }
+    g_mode(G_MAX);
+}
+
+static APART void cozy_pendulum(const Vis *vis, f32 beat_p)
+{
+    f32 piv_x = 120.0f, piv_y = -24.0f, len = 224.0f;
+    int tr;
+    for (tr = 2; tr >= 0; tr--) {
+        f32 ang = 0.25f + cozy_pend_a * (1.0f - (f32)tr * 0.18f);
+        f32 bx = piv_x + cos_turns(ang) * len;
+        f32 by = piv_y + sin_turns(ang) * len;
+        f32 pa = tr == 0 ? 1.0f : (tr == 1 ? 0.30f : 0.13f);
+        if (tr == 0) {
+            g_mode(G_PAINT);
+            g_line(piv_x, piv_y, bx, by, 7.0f, 0.0f);
+            g_disc(bx, by, 21.0f, 0.0f);
+            g_mode(G_MAX);
+            g_mode(G_ADD);
+            g_glow(bx, by, 34.0f + 16.0f * cozy_lev, 0.24f + 0.22f * beat_p + 0.18f * cozy_flash);
+            g_mode(G_MAX);
+            if (vis->algo == 4) {                /* VIBES: tremolo aura ring on the bob */
+                g_ring(bx, by, 23.0f + 5.0f * vis->lfo, 1.2f, 0.28f + 0.22f * cozy_lev);
+            }
+        }
+        g_line(piv_x, piv_y, bx, by, tr == 0 ? 2.4f : 1.2f, pa);
+        g_ring(bx, by, 14.0f + 3.0f * beat_p, tr == 0 ? 2.2f : 1.1f, pa);
+        g_arc(bx, by - 5.0f, 20.0f, 0.08f, 0.42f, tr == 0 ? 2.0f : 1.0f, pa * 0.9f);
+        if (tr == 0)
+            g_disc(bx, by, 4.5f + 2.0f * cozy_lev, 1.0f);
+    }
+}
+
+static APART void cozy_eye(const Vis *vis, f32 eye_cx, f32 eye_cy, f32 cozy_blink, f32 beat_p)
+{
+    f32 t = vis->t, muffle = vis->k[2];
+    f32 ew = 62.0f, eh = (32.0f + 5.0f * cozy_lev) * cozy_blink * (1.0f - 0.32f * muffle);
+    f32 ir = 22.0f + 3.0f * cozy_lev;
+    f32 px = eye_cx + cozy_eye_x * 16.0f;
+    f32 py = eye_cy + 1.5f * sin_turns(t * 0.833f);
+    f32 lid_top[2 * 21], lid_bot[2 * 21];
+    int i;
+
+    for (i = 0; i <= 20; i++) {
+        f32 u = (f32)i / 20.0f * 2.0f - 1.0f;
+        f32 arch = (1.0f - u * u);
+        f32 curve = eh * arch * (1.0f + 0.14f * u * u);
+        lid_top[2 * i] = eye_cx + u * ew;
+        lid_top[2 * i + 1] = eye_cy - curve;
+        lid_bot[2 * (20 - i)] = eye_cx + u * ew;
+        lid_bot[2 * (20 - i) + 1] = eye_cy + curve;
+    }
+    g_mode(G_PAINT);
+    for (i = 0; i < 20; i++) {
+        cozy_mask[2 * i] = lid_top[2 * i];
+        cozy_mask[2 * i + 1] = lid_top[2 * i + 1];
+        cozy_mask[2 * (20 + i)] = lid_bot[2 * i];
+        cozy_mask[2 * (20 + i) + 1] = lid_bot[2 * i + 1];
+    }
+    g_fill(cozy_mask, 40, 0.0f);
+    g_mode(G_MAX);
+
+    g_mode(G_ADD);
+    g_glow(px, eye_cy, 58.0f + 20.0f * cozy_lev, (0.24f + 0.22f * cozy_lev + 0.18f * cozy_flash) * cozy_blink);
+    g_mode(G_MAX);
+
+    if (cozy_blink > 0.22f) {
+        f32 open = sat((cozy_blink - 0.22f) / 0.78f);
+        g_ring(px, py, ir, 2.2f, 0.92f * open);
+        g_ring(px, py, ir * 0.65f, 1.2f, 0.55f * open);
+        for (i = 0; i < 16; i++) {
+            f32 an = (f32)i / 16.0f + t * 0.06f;
+            g_line(px + cos_turns(an) * ir * 0.52f, py + sin_turns(an) * ir * 0.52f,
+                   px + cos_turns(an) * ir * 0.96f, py + sin_turns(an) * ir * 0.96f, 1.1f, 0.48f * open);
+        }
+        g_mode(G_PAINT);
+        g_ellipse(px, py, (4.2f + 4.0f * (1.0f - cozy_lev)) * open, ir * 0.85f * open, 0.0f, 0.0f);
+        g_mode(G_MAX);
+        g_ellipse(px, py, (4.2f + 4.0f * (1.0f - cozy_lev)) * open, ir * 0.85f * open, 1.4f, 0.95f * open);
+        g_disc(px - 6.0f, py - 6.0f, 2.2f * open, 1.0f);
+    }
+
+    g_poly(lid_top, 21, 0, 2.6f, 1.0f);
+    g_poly(lid_bot, 21, 0, 2.4f, 0.95f);
+    g_line(eye_cx - ew - 14.0f, eye_cy, eye_cx + ew + 14.0f, eye_cy, 1.1f, 0.45f);
+    g_line(eye_cx, eye_cy - eh - 18.0f, eye_cx, eye_cy - eh - 4.0f, 1.6f, 0.85f);
+    g_line(eye_cx, eye_cy + eh + 4.0f, eye_cx, eye_cy + eh + 18.0f, 1.6f, 0.85f);
+    if (vis->algo == 7 && cozy_flash > 0.1f) {   /* RADIO: lightning crackle off the occult axis */
+        g_line(eye_cx, eye_cy - eh - 18.0f, eye_cx + 7.0f * sin_turns(t * 7.0f), eye_cy - eh - 32.0f, 1.4f, cozy_flash * 0.85f);
+        g_line(eye_cx, eye_cy + eh + 18.0f, eye_cx - 7.0f * sin_turns(t * 7.0f), eye_cy + eh + 32.0f, 1.4f, cozy_flash * 0.85f);
+    }
+    (void)beat_p;
+}
+
+static SMALL void cozy_draw(const Vis *vis)
+{
+    f32 dt = vis->dt, t = vis->t;
+    f32 dust = vis->k[0], wow = vis->k[1], muffle = vis->k[2], sway = vis->k[3];
+    f32 mt = smooth01(vis->algo_t);
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 eye_cx = 120.0f, eye_cy = 102.0f, cozy_blink;
+    int i, nmote;
+
     if (vis->fresh) {
-        seen = vis->notes;
-        for (i = 0; i < 12; i++) lit[i] = 0.0f;
-        for (i = 0; i < 4; i++) fw[i].age = 1.0f;
-        ear = bolt = 0.0f;
-        cur_c = muffle;
-        pot_x = pot_y = pot_v = pot_t = 0.0f;
+        cozy_seen = vis->notes;
+        cozy_lev = cozy_eye_x = cozy_eye_xv = cozy_pend_a = cozy_pend_v = cozy_flash = 0.0f;
+        cozy_blink_t = 1.8f;
+        cozy_tear_y = 120.0f;
+        pot_x = pot_y = pot_v = pot_t = pot_idle = 0.0f;
         pot_seen = vis->hand;
         pot_done = 0;
     }
-    for (i = 0; i < NVOICE; i++)
-        if (vis->v[i].on) {
-            int pc = ((int)(vis->v[i].pitch + 0.5f) % 12 + 12) % 12;
-            if (vis->v[i].env > want[pc]) want[pc] = vis->v[i].env;
-        }
-    for (i = 0; i < 12; i++)
-        lit[i] += (sat(want[i] * 1.5f) - lit[i]) * minf(1.0f, dt * (want[i] > lit[i] ? 20.0f : 2.0f));
-    if (vis->notes != seen) {
-        int best = 0;
-        seen = vis->notes;
-        ear = 1.0f;
-        bolt = 0.35f;
-        bolt_x = WX0 + 14.0f + sat((vis->last_pitch - 48.0f) * (1.0f / 36.0f)) * (W - 28.0f);
-        bolt_seed = rng_next(vis->rng);
-        for (i = 1; i < 4; i++)
-            if (fw[i].age > fw[best].age) best = i;
-        fw[best].age = 0.0f;
-        fw[best].x = bolt_x;
-        fw[best].y = WY0 + 26.0f + 34.0f * rng_f(vis->rng);
-    }
-    for (i = 0; i < 4; i++)
-        fw[i].age = minf(1.0f, fw[i].age + dt * 0.9f);
-    ear = maxf(0.0f, ear - dt * 3.0f);
-    bolt = maxf(0.0f, bolt - dt);
-    steam += (lev - steam) * minf(1.0f, dt * 2.0f);
-    tail_ph = fractf(tail_ph + dt * (0.18f + 0.5f * lev));
-    rec_ph = fractf(rec_ph + dt * 0.555f);       /* 33 and a third */
-    spring(&lamp_a, &lamp_v, sway * 0.055f * sin_turns(t * (0.45f + 0.35f * sway)), 9.0f, dt);
-    cur_c += (muffle - cur_c) * minf(1.0f, dt * 7.0f);
+    cozy_lev += (sat(vis->level * 2.4f) - cozy_lev) * minf(1.0f, dt * 8.0f);
+    cozy_flash = maxf(0.0f, cozy_flash - dt * 2.5f);
+    cozy_tear_y -= dt * (28.0f + 56.0f * wow);
+    if (cozy_tear_y < -16.0f)
+        cozy_tear_y = 252.0f;
 
-    /* the window: what is outside it first */
-    if (mt < 1.0f)
-        weather(vis->algo_prev, 1.0f - mt, vis);
-    weather(vis->algo, mt, vis);
-    {                                            /* the town: roofs, and a lit window for every pitch */
-        f32 px = WX0, py = WY1 - 20.0f, x = WX0;
-        g_mode(G_PAINT);
-        for (i = 0; i < 10; i++) {
-            f32 bw = 10.0f + 7.0f * hsh((uint32_t)i + 400u), top = WY1 - 18.0f - 36.0f * hsh((uint32_t)i + 420u);
-            if (x + bw > WX1) bw = WX1 - x;
-            g_rect(x, top, bw, WY1 - top, 0.0f);
-            x += bw;
-        }
-        g_mode(G_MAX);
-        x = WX0;
-        for (i = 0; i < 10; i++) {
-            f32 bw = 10.0f + 7.0f * hsh((uint32_t)i + 400u), top = WY1 - 18.0f - 36.0f * hsh((uint32_t)i + 420u), wy;
-            int row = 0;
-            if (x + bw > WX1) bw = WX1 - x;
-            if (bw < 2.0f) break;
-            if (i) g_line(px, py, x, py, 1.0f, 0.7f);
-            g_line(x, py, x, top, 1.0f, 0.7f);
-            if (hsh((uint32_t)i + 430u) > 0.6f)  /* an aerial */
-                g_line(x + bw * 0.5f, top, x + bw * 0.5f, top - 7.0f, 1.0f, 0.6f);
-            for (wy = top + 4.0f; wy < WY1 - 5.0f; wy += 7.0f, row++)
-                for (j = 0; j < 2; j++) {
-                    int pc = (i * 7 + row * 5 + j * 3) % 12;
-                    f32 wx = x + 2.5f + (f32)j * (bw - 8.0f);
-                    if (j && bw < 11.0f) break;
-                    if (hsh((uint32_t)(i * 31 + row * 7 + j) + 440u) < 0.3f) continue;       /* nobody home */
-                    g_rect(wx, wy, 3.0f, 3.5f, 0.1f + 0.9f * lit[pc]);
-                }
-            px = x; py = top;
-            x += bw;
-        }
-        g_line(px, py, WX1, py, 1.0f, 0.7f);
-    }
-    if (mt < 1.0f)
-        glass(vis->algo_prev, 1.0f - mt, vis);
-    glass(vis->algo, mt, vis);
-    /* MUFFLE: the curtains */
-    {
-        f32 cw = 9.0f + cur_c * (W * 0.5f - 7.0f);
-        for (j = 0; j < 2; j++) {
-            f32 x0 = j ? WX1 - cw : WX0, dir = j ? -1.0f : 1.0f, edge = j ? WX1 - cw : WX0 + cw;
-            int folds = 2 + (int)(cw / 9.0f);
-            g_mode(G_PAINT);
-            g_rect(x0, WY0, cw, WY1 - WY0, 0.0f);
-            g_mode(G_MAX);
-            for (i = 0; i <= folds; i++) {
-                f32 u = (f32)i / (f32)folds, x = (j ? WX1 : WX0) + dir * cw * u, sw = 1.5f * sin_turns(t * 0.11f + u * 0.7f + (f32)j * 0.3f) * u;
-                g_line(x, WY0 + 1.0f, x + sw, WY1 - 5.0f - 3.0f * sin_turns(u * 1.5f), i == folds ? 1.6f : 1.0f, i == folds ? 0.9f : 0.4f + 0.2f * (f32)(i & 1));
-            }
-            (void)edge;
-        }
-    }
-    /* the frame, the bars, the sill, the rod */
-    {                                            /* lightning lights the frame up for a moment */
-        f32 fl = vis->algo == W_STORM ? sat((bolt - 0.2f) * 6.0f) : 0.0f, fw2 = 2.0f + 3.0f * fl;
-        g_line(WX0, WY0, WX1, WY0, fw2, 1.0f); g_line(WX0, WY0, WX0, WY1, fw2, 1.0f); g_line(WX1, WY0, WX1, WY1, fw2, 1.0f);
-    }
-    if (cur_c < 0.94f) {
-        f32 cw = 9.0f + cur_c * (W * 0.5f - 7.0f);
-        g_line(WX0 + cw, (WY0 + WY1) * 0.5f, WX1 - cw, (WY0 + WY1) * 0.5f, 1.4f, 0.85f);
-        if (cur_c < 0.9f)
-            g_line((WX0 + WX1) * 0.5f, WY0, (WX0 + WX1) * 0.5f, WY1, 1.4f, 0.85f);
-    }
-    g_line(WX0 - 9.0f, WY1 + 1.0f, WX1 + 8.0f, WY1 + 1.0f, 3.0f, 1.0f);
-    g_line(WX0 - 6.0f, WY1 + 6.0f, WX1 + 5.0f, WY1 + 6.0f, 1.0f, 0.6f);
-    g_line(WX0 - 10.0f, WY0 - 6.0f, WX1 + 10.0f, WY0 - 6.0f, 1.5f, 0.9f);
-    g_disc(WX0 - 11.0f, WY0 - 6.0f, 2.5f, 0.9f); g_disc(WX1 + 11.0f, WY0 - 6.0f, 2.5f, 0.9f);
-
-    /* a plant on the sill */
-    pot(vis);
-    /* the cat: sitting, looking out, back to you. Its ear turns to each note and its tail keeps time. */
-    {
-        f32 cx = WX0 + 36.0f, by = WY1 - 1.0f, tri[6], sw = sin_turns(tail_ph), xy[2 * 9];
-        g_mode(G_PAINT);
-        g_ellipse(cx, by - 15.0f, 15.0f, 17.0f, 0.0f, 0.0f);
-        g_disc(cx, by - 35.0f, 10.5f, 0.0f);
-        g_mode(G_MAX);
-        g_ellipse(cx, by - 15.0f, 13.5f, 15.5f, 0.0f, 1.0f);
-        g_disc(cx, by - 35.0f, 9.0f, 1.0f);
-        for (i = -1; i <= 1; i += 2) {
-            f32 fl = i > 0 ? ear * 3.0f : 0.0f;
-            tri[0] = cx + (f32)i * 2.5f; tri[1] = by - 41.0f;
-            tri[2] = cx + (f32)i * 9.5f; tri[3] = by - 39.0f;
-            tri[4] = cx + (f32)i * (8.5f + fl); tri[5] = by - 50.0f + fl * 0.6f;
-            g_fill(tri, 3, 1.0f);
-        }
-        for (i = 0; i < 9; i++) {                /* the tail hangs off the sill and swings from its root */
-            f32 u = (f32)i / 8.0f;
-            xy[2 * i] = cx - 10.0f - 3.0f * u + sw * 9.0f * u * u + 4.0f * sin_turns(tail_ph * 2.0f + u * 0.6f) * u * (0.3f + lev);
-            xy[2 * i + 1] = by - 2.0f + 30.0f * u;
-        }
-        g_poly(xy, 9, 0, 4.2f, 1.0f);
+    if (vis->notes != cozy_seen) {
+        f32 tx = clampf((vis->last_pitch - 56.0f) / 24.0f, -1.0f, 1.0f);
+        cozy_seen = vis->notes;
+        cozy_flash = 1.0f;
+        cozy_eye_xv += tx * 14.0f;
+        cozy_pend_v += (tx >= 0.0f ? 1.0f : -1.0f) * 0.05f;
     }
 
-    /* the lamp, and the record under it */
     {
-        f32 px = 48.0f, c = cos_turns(0.25f + lamp_a), s = sin_turns(0.25f + lamp_a), L = 52.0f, hx = px + c * L, hy = s * L, q[8];
-        f32 rx = 34.0f, ry = 12.0f, rcx = 48.0f, rcy = 190.0f, wob = wow * 3.2f * sin_turns(rec_ph), tilt = wow * 0.1f * sin_turns(rec_ph + 0.25f);
-        g_line(px, -2.0f, hx, hy, 1.0f, 0.9f);
-        q[0] = hx - 5.0f; q[1] = hy; q[2] = hx + 5.0f; q[3] = hy; q[4] = hx + 17.0f; q[5] = hy + 15.0f; q[6] = hx - 17.0f; q[7] = hy + 15.0f;
-        g_fill(q, 4, 1.0f);
-        g_disc(hx, hy + 17.0f, 3.5f, 0.9f);
-        g_line(hx - 17.0f, hy + 16.0f, rcx - 46.0f + (hx - px) * 1.6f, 176.0f, 1.0f, 0.2f);         /* the edge of the light */
-        g_line(hx + 17.0f, hy + 16.0f, rcx + 46.0f + (hx - px) * 1.6f, 176.0f, 1.0f, 0.2f);
-        for (i = 0; i < (int)(dust * (f32)NMOTE); i++) {        /* DUST: motes in the light */
-            f32 u = fractf(hsh((uint32_t)i + 700u) + t * (0.012f + 0.02f * hsh((uint32_t)i + 710u))), wd = 14.0f + 36.0f * u;
-            f32 mx = hx + (hx - px) * 1.6f * u + (hsh((uint32_t)i + 720u) - 0.5f) * 2.0f * wd + 5.0f * sin_turns(t * 0.11f + (f32)i * 0.37f);
-            f32 my = hy + 20.0f + u * (150.0f - hy), tw = 0.5f + 0.5f * sin_turns(t * 0.5f + (f32)i * 0.41f);
-            g_disc(mx, my, 0.7f + 0.7f * tw, (0.25f + 0.6f * tw) * sat(dust * 2.0f));
-        }
-        /* the deck */
-        g_line(6.0f, 205.0f, 92.0f, 205.0f, 1.2f, 0.8f); g_line(6.0f, 205.0f, 6.0f, 214.0f, 1.2f, 0.8f); g_line(92.0f, 205.0f, 92.0f, 214.0f, 1.2f, 0.8f);
-        g_line(6.0f, 214.0f, 92.0f, 214.0f, 1.2f, 0.8f);
-        g_line(6.0f, 205.0f, 14.0f, 176.0f, 1.0f, 0.5f); g_line(92.0f, 205.0f, 86.0f, 176.0f, 1.0f, 0.5f); g_line(14.0f, 176.0f, 86.0f, 176.0f, 1.0f, 0.5f);
-        g_mode(G_PAINT);
-        g_ellipse(rcx, rcy + wob * 0.3f, rx + 1.5f, ry + 1.5f + absf(wob) * 0.3f, 0.0f, 0.0f);
-        g_mode(G_MAX);
-        for (i = 0; i < 5; i++) {                /* the record: grooves, and the wobble if it is warped */
-            f32 k = 1.0f - (f32)i * 0.15f, yy = rcy + wob * k * 0.6f * sin_turns(rec_ph + (f32)i * 0.07f);
-            g_ellipse(rcx, yy, rx * k, ry * k * (1.0f + tilt), i == 0 ? 1.8f : 1.0f, i == 0 ? 1.0f : 0.4f + 0.12f * (f32)(i & 1));
-        }
-        g_ellipse(rcx, rcy, rx * 0.3f, ry * 0.3f, 0.0f, 0.5f + 0.5f * lev);
-        g_mode(G_PAINT);
-        g_disc(rcx, rcy, 1.2f, 0.0f);
-        g_mode(G_MAX);
-        for (i = 0; i < 3; i++) {                /* the light going round on it */
-            f32 an = rec_ph + (f32)i / 3.0f;
-            g_line(rcx + cos_turns(an) * rx * 0.36f, rcy + sin_turns(an) * ry * 0.36f, rcx + cos_turns(an) * rx * 0.92f, rcy + sin_turns(an) * ry * 0.92f + wob * 0.5f, 1.0f, 0.5f);
-        }
-        {                                        /* the arm */
-            f32 ax = 84.0f, ay = 180.0f, tx = rcx + rx * 0.62f, ty = rcy - ry * 0.35f + wob * 0.8f;
-            g_disc(ax, ay, 3.2f, 1.0f);
-            g_line(ax, ay, tx + 4.0f, ty - 5.0f, 1.8f, 1.0f);
-            g_line(tx + 4.0f, ty - 5.0f, tx, ty, 3.0f, 1.0f);
-        }
+        f32 target_x = 0.55f * sin_turns(t * 0.4166667f * 0.5f)
+                     + 0.35f * clampf((vis->last_pitch - 56.0f) / 24.0f, -1.0f, 1.0f) * cozy_lev;
+        spring_z(&cozy_eye_x, &cozy_eye_xv, clampf(target_x, -0.85f, 0.85f), 11.0f, 0.55f, dt);
+        spring_z(&cozy_pend_a, &cozy_pend_v, (0.045f + 0.052f * sway) * sin_turns(t * 0.4166667f * 0.5f), 8.5f, 0.45f, dt);
     }
 
-    /* the desk under the window: a mug still steaming, a few books */
-    {
-        f32 mx = 152.0f, my = 198.0f, q[8];
-        g_line(102.0f, 208.0f, 238.0f, 208.0f, 1.6f, 0.9f);
-        q[0] = mx - 8.0f; q[1] = my - 12.0f; q[2] = mx + 8.0f; q[3] = my - 12.0f; q[4] = mx + 7.0f; q[5] = my + 9.0f; q[6] = mx - 7.0f; q[7] = my + 9.0f;
-        g_fill(q, 4, 1.0f);
-        g_arc(mx + 8.0f, my - 1.0f, 5.5f, 0.75f, 1.25f, 1.6f, 1.0f);
-        g_mode(G_ADD);                           /* steam: breaths of it leaving the mug, swelling, wandering off and thinning to nothing */
-        for (i = 0; i < 13; i++) {
-            f32 h = hsh((uint32_t)i + 950u), u = fractf(h + t * (0.085f + 0.03f * hsh((uint32_t)i + 960u)) * (1.0f + 0.5f * steam)), hgt = 26.0f + 14.0f * steam;
-            f32 x = mx + (h - 0.5f) * 5.0f + (1.0f + 8.0f * u) * sin_turns(t * 0.12f + u * 0.8f + (f32)(i & 1) * 0.5f) * (0.5f + 0.5f * u), y = my - 13.0f - hgt * u;
-            g_glow(x, y, 2.4f + 6.5f * u, (0.42f + 0.4f * steam) * sat(u * 7.0f) * (1.0f - u) * (1.0f - u));
-        }
-        g_mode(G_MAX);
-        for (i = 0; i < 4; i++) {                /* books, one of them not straight */
-            f32 bx = 186.0f + (f32)i * 9.0f, lean = i == 3 ? 6.0f : 0.0f, hh = 24.0f + 6.0f * hsh((uint32_t)i + 900u);
-            g_line(bx, 207.0f, bx + lean, 207.0f - hh, 1.2f, 0.9f); g_line(bx + 7.0f, 207.0f, bx + 7.0f + lean, 207.0f - hh, 1.2f, 0.9f);
-            g_line(bx + lean, 207.0f - hh, bx + 7.0f + lean, 207.0f - hh, 1.2f, 0.9f);
-            g_line(bx + 1.5f + lean * 0.2f, 201.0f, bx + 5.5f + lean * 0.2f, 201.0f, 1.0f, 0.6f);
-        }
+    cozy_blink_t -= dt;
+    if (cozy_blink_t < -0.22f)
+        cozy_blink_t = 2.0f + 2.8f * (vis->rng ? rng_f(vis->rng) : hsh32((uint32_t)(maxf(0.0f, t) * 20.0f)));
+    if (cozy_blink_t < 0.0f) {
+        f32 u = absf(cozy_blink_t + 0.11f) * (1.0f / 0.11f);
+        cozy_blink = 0.14f + 0.86f * smooth01(u);
+    } else {
+        cozy_blink = 1.0f;
     }
+
+    cozy_crt_vinyl(vis, eye_cx, eye_cy, mt, beat_p);
+    cozy_pendulum(vis, beat_p);
+    cozy_eye(vis, eye_cx, eye_cy, cozy_blink, beat_p);
+    cozy_pot(vis);
+
+    /* MUFFLE: closing dark velvet curtains from screen edges */
+    if (muffle > 0.05f) {
+        f32 cw = 44.0f * muffle;
+        g_mode(G_PAINT);
+        g_beam(-2.0f, 120.0f, cw, 120.0f, 240.0f, 240.0f, 0.88f * muffle, 0.0f, 1.0f);
+        g_beam(242.0f, 120.0f, 240.0f - cw, 120.0f, 240.0f, 240.0f, 0.88f * muffle, 0.0f, 1.0f);
+        g_mode(G_MAX);
+        g_line(cw * 0.72f, 0.0f, cw * 0.72f, 240.0f, 1.1f, 0.25f * muffle);
+        g_line(240.0f - cw * 0.72f, 0.0f, 240.0f - cw * 0.72f, 240.0f, 1.1f, 0.25f * muffle);
+    }
+
+    /* DUST: drifting motes in the haunted CRT glow */
+    g_mode(G_ADD);
+    nmote = iclamp((int)(8.0f + dust * 16.0f), 0, 24);
+    for (i = 0; i < nmote; i++) {
+        f32 h1 = hsh32((uint32_t)i + 101u);
+        f32 h2 = hsh32((uint32_t)i + 202u);
+        f32 u = fractf(h1 + t * 0.4166667f * (0.25f + 0.25f * (f32)(i & 1)));
+        f32 mx = fractf(h2 + 0.06f * sin_turns(t * 0.4166667f + h1 * 3.0f)) * 232.0f + 4.0f;
+        f32 my = 8.0f + u * 224.0f;
+        f32 tw = 0.35f + 0.65f * sin_turns(t * 0.833f + h2 * 5.0f);
+        g_disc(mx, my, 0.8f + 1.1f * tw, (0.28f + 0.52f * dust) * tw * sat(u * 6.0f) * sat((1.0f - u) * 6.0f));
+    }
+    g_mode(G_MAX);
 }
 
 const InstDef inst_cozy = {

@@ -98,390 +98,302 @@ static void tide_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NLINE 9
-#define NPT 44
-#define NBG 12
-static f32 swell[NVOICE], swx[NVOICE], lev, sea_ph[3], bolt_t, bolt_x, comet_u, comet_v, eye_x, eye_xv, eye_o, hz_y = 128.0f, hz_v;
-static f32 gyre, hole_ey, hole_tw;
-static uint32_t seen, bolt_seed;
-static f32 bg[NBG][2];
-static int bg_ready;
+#define TIDE_NLINE 7
+#define TIDE_NPT   82
+static f32 tide_poly[2 * TIDE_NPT], tide_col_y[FB_W];
+static f32 tide_swell[NVOICE], tide_swx[NVOICE], tide_lev, tide_emp, tide_eye_o, tide_eye_x, tide_eye_xv;
+static f32 tide_hz = 104.0f, tide_hzv, tide_comet_u, tide_comet_v;
+static uint32_t tide_seen, tide_bolt_seed;
 
-static f32 key_x(f32 pitch) { return 16.0f + clampf((pitch - 41.0f) / 50.0f, 0.0f, 1.0f) * 208.0f; }
-
-/* ABYSS: the water near the hole is carried round it and drawn in. Works on a point of a wave. */
-static void whirl(f32 *x, f32 *y)
+static inline f32 tide_hsh32(uint32_t i)
 {
-    f32 nx = (*x - 120.0f) * (1.0f / 112.0f), ny = (*y - hole_ey) * (1.0f / 60.0f), d2 = nx * nx + ny * ny, w, c, s, k;
-    if (d2 >= 1.0f)
-        return;
-    w = 1.0f - sqrtfx(d2);
-    w *= w;
-    c = cos_turns(hole_tw * w * 2.2f); s = sin_turns(hole_tw * w * 2.2f);
-    k = 1.0f - 1.6f * hole_tw * w;
-    *x = 120.0f + (nx * c - ny * s) * k * 112.0f;
-    *y = hole_ey + (ny * c + nx * s) * k * 60.0f;
+    i = i * 747796405u + 2891336453u;
+    i = ((i >> ((i >> 28) + 4u)) ^ i) * 277803737u;
+    return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
 }
 
-static void star(f32 x, f32 y, f32 s, f32 a)
+static inline f32 tide_key_x(f32 pitch)
 {
-    g_line(x - s, y, x + s, y, 1.6f, a);
-    g_line(x, y - s, x, y + s, 1.6f, a);
-    g_disc(x, y, s * 0.36f, a);
+    return 20.0f + clampf((pitch - 36.0f) / 48.0f, 0.0f, 1.0f) * 200.0f;
 }
 
-static f32 cloud_x(f32 mx, f32 t) { return (f32)ifloor(mx - 14.0f + 8.0f * sin_turns(t * 0.05f)); }
-
-/* STORM's near rain: where drop i is across the sky (before the wind leans it) and how far down, 0..1 */
-#define NFAR 18
-#define NNEAR 12
-static f32 rain_lean;
-static void rain_drop(int i, f32 t, f32 cx, f32 *x, f32 *u)
+static APART void tide_sky(const Vis *vis, f32 ex, f32 ey, f32 ER, f32 H, f32 beat_p, f32 mt)
 {
-    f32 h = fractf((f32)i * 0.618f + 0.27f);
-    *u = fractf(h * 5.0f + t * (0.8f + 0.5f * h));
-    *x = cx - 60.0f + fractf((f32)i * 0.381f + 0.5f) * 128.0f;
-}
+    f32 t = vis->t, glow = vis->k[0], halo = vis->k[1], drift = vis->k[2];
+    int algo = mt < 0.5f ? vis->algo_prev : vis->algo;
+    f32 algo_a = 0.25f + 0.75f * absf(2.0f * mt - 1.0f);
+    int i;
 
-/* part of an ellipse as a polyline: angles in turns */
-static void ell_arc(f32 cx, f32 cy, f32 rx, f32 ry, f32 t0, f32 t1, f32 w, f32 a)
-{
-    f32 xy[2 * 16];
-    int i, n = iclamp((int)((t1 - t0) * 40.0f) + 3, 3, 16);
-    if (a < 0.02f)
-        return;
-    for (i = 0; i < n; i++) {
-        f32 an = lerpf(t0, t1, (f32)i / (f32)(n - 1));
-        xy[2 * i] = cx + cos_turns(an) * rx;
-        xy[2 * i + 1] = cy + sin_turns(an) * ry;
-    }
-    g_poly(xy, n, 0, w, a);
-}
-
-static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
-{
-    f32 glow = vis->k[0], halo = vis->k[1], t = vis->t, r = 29.0f + 4.0f * lev;
-    int i, j;
-    if (a <= 0.01f)
-        return;
-    /* HALO, for anything round */
-    if (algo != 3 && algo != 4 && algo != 6)
-        for (j = 0; j < 3; j++) {
-            f32 ha = halo * (1.0f - 0.27f * (f32)j) * (0.45f + 0.55f * sat(lev * 2.0f + 0.3f * sin_turns(t * 0.4f + (f32)j * 0.2f))) * a;
-            f32 rr = (algo == 7 ? 15.0f : r) + 9.0f + (f32)j * (9.0f + 5.0f * halo) + 2.0f * sin_turns(t * 0.7f - (f32)j * 0.17f);
-            if (ha > 0.02f)
-                g_ring(mx, my, rr, 1.6f, ha);
-        }
-    switch (algo) {
-    default:                                     /* MOON: GLOW is its phase too */
-        g_disc(mx, my, r, a);
-        g_mode(G_PAINT);
-        g_disc(mx - r * (0.42f + 1.7f * glow), my - r * 0.18f * (1.0f - glow), r * 1.02f, 0.0f);
-        g_mode(G_MAX);
-        break;
-    case 1: {                                    /* SUN */
-        f32 rs = r * 0.86f;
-        g_disc(mx, my, rs, a);
-        for (i = 0; i < 12; i++) {
-            f32 an = (f32)i / 12.0f + t * 0.02f, c = cos_turns(an), s = sin_turns(an);
-            f32 l0 = rs + 6.0f, l1 = l0 + 5.0f + 9.0f * glow + 16.0f * lev * (0.6f + 0.4f * sin_turns(t * 0.9f + (f32)i * 0.31f));
-            g_line(mx + c * l0, my + s * l0, mx + c * l1, my + s * l1, 2.6f, a);
-        }
-        break;
-    }
-    case 2:                                      /* ECLIPSE: a hole with a corona */
-        for (i = 0; i < 28; i++) {
-            f32 an = (f32)i / 28.0f + t * 0.006f, c = cos_turns(an), s = sin_turns(an);
-            f32 l1 = r + 4.0f + (6.0f + 22.0f * glow) * (0.45f + 0.55f * sin_turns(t * 0.23f + (f32)i * 0.618f)) + 14.0f * lev;
-            g_line(mx + c * r, my + s * r, mx + c * l1, my + s * l1, 1.4f, 0.8f * a);
-        }
-        g_mode(G_PAINT);
-        g_disc(mx, my, r, 0.0f);
-        g_mode(G_MAX);
-        g_ring(mx, my, r, 2.2f, a);
-        g_disc(mx + r * cos_turns(0.62f - glow * 0.5f), my + r * sin_turns(0.62f - glow * 0.5f), 3.0f + 3.0f * glow, a);
-        break;
-    case 3:                                      /* AURORA: curtains */
-        for (i = 0; i < 44; i++) {
-            f32 x = -6.0f + (f32)i * 5.8f, w1 = sin_turns(x * 0.006f + t * 0.05f), w2 = sin_turns(x * 0.017f - t * 0.08f);
-            f32 top = 26.0f + 16.0f * w1 + 8.0f * w2, len = (18.0f + 62.0f * glow) * (0.35f + 0.65f * (0.5f + 0.5f * sin_turns(x * 0.011f + t * 0.11f + w2 * 0.2f))) + 30.0f * lev;
-            f32 al = (0.3f + 0.7f * (0.5f + 0.5f * sin_turns(x * 0.023f - t * 0.13f))) * a;
-            g_line(x + 5.0f * w2, top, x + 9.0f * w2, minf(top + len, H - 4.0f), 2.0f, al);
-        }
-        break;
-    case 4: {                                    /* STORM: a cloud, rain, and lightning where you play */
-        f32 cy = (f32)ifloor(50.0f - 14.0f * glow), cx = cloud_x(mx, t), base = cy + 17.0f, flash = sat(bolt_t * 4.0f);     /* (on whole pixels: its shading holds still) */
-        static const f32 PUFF[8][3] = {{-60, 7, 15}, {-38, -5, 23}, {-10, -15, 28}, {22, -12, 26}, {48, -2, 21}, {68, 9, 13}, {-16, 6, 22}, {20, 6, 22}};
-        for (i = 0; i < NFAR; i++) {             /* the far rain: a grey veil under the cloud, leaning with the wind */
-            f32 h = fractf((f32)i * 0.381f + 0.13f), u = fractf(h * 7.0f + t * (0.55f + 0.25f * h)), x0 = cx - 66.0f + fractf((f32)i * 0.618f) * 136.0f;
-            f32 y = base + 2.0f + u * (H - base - 12.0f);
-            g_beam(x0 - rain_lean * (y - base), y, x0 - rain_lean * (y + 11.0f - base), y + 11.0f, 1.0f, 1.2f, 0.0f, 0.34f * a * sat(u * 5.0f), 0.0f);
-        }
-        if (bolt_t > 0.0f) {
-            f32 xy[2 * 7], bx = bolt_x;
-            uint32_t s = bolt_seed;
-            for (i = 0; i < 7; i++) {
-                xy[2 * i] = bx + (i == 0 || i == 6 ? 0.0f : rng_s(&s) * 15.0f);
-                xy[2 * i + 1] = cy + 16.0f + (H - cy - 16.0f) * (f32)i / 6.0f;
-            }
-            g_glow(bx, H - 2.0f, 30.0f, flash * 0.5f * a);
-            g_poly(xy, 7, 0, 2.6f, sat(bolt_t * 5.0f) * a);
-        }
-        for (i = 0; i < 8; i++)                  /* the cloud: its billows, */
-            g_disc(cx + PUFF[i][0], cy + PUFF[i][1], PUFF[i][2], (0.4f + 0.3f * glow + 0.3f * flash) * a);
-        g_mode(G_PAINT);                         /* its belly, heavy and dark, */
-        for (i = 0; i < 5; i++)
-            g_glow(cx - 62.0f + (f32)i * 33.0f, base + 9.0f, 34.0f, (0.93f - 0.5f * flash) * a);
-        g_mode(G_MAX);
-        for (i = 0; i < 6; i++)                  /* and the light along the top of each billow */
-            g_arc(cx + PUFF[i][0], cy + PUFF[i][1], PUFF[i][2] - 0.7f, 0.57f + 0.02f * (f32)i, 0.9f + 0.012f * (f32)i, 1.5f, (0.8f + 0.2f * flash) * a);
-        if (flash > 0.0f)                        /* (the stroke lights it from inside) */
-            g_glow(clampf(bolt_x, cx - 50.0f, cx + 56.0f), cy + 4.0f, 30.0f, flash * 0.8f * a);
-        for (i = 0; i < NNEAR; i++) {            /* the near rain: each drop a streak with a bright head */
-            f32 x, y, u, len = 13.0f + 9.0f * fractf((f32)i * 0.731f);
-            rain_drop(i, t, cx, &x, &u);
-            y = base + 4.0f + u * (H - base - 4.0f);
-            g_beam(x - rain_lean * (y - len - base), maxf(y - len, base), x - rain_lean * (y - base), y, 1.0f, 1.9f, 0.0f, 0.85f * a * sat(u * 6.0f), 0.0f);
-        }
-        break;
-    }
-    case 5:                                      /* FOG: a moon behind slow bands */
-        g_disc(mx, my, r * 1.08f, (0.35f + 0.6f * glow) * a);
-        g_mode(G_PAINT);
-        for (i = 0; i < 5; i++) {
-            f32 by = my - r + fractf((f32)i * 0.2f + t * 0.012f) * 2.0f * r;
-            g_rect(mx - r - 6.0f, by - 2.5f, 2.0f * r + 12.0f, 4.5f + 2.0f * sin_turns(t * 0.1f + (f32)i * 0.3f), 0.0f);
-        }
-        g_mode(G_MAX);
-        for (i = 0; i < 7; i++) {
-            f32 fy = 22.0f + (f32)i * 15.0f + 4.0f * sin_turns(t * 0.03f + (f32)i * 0.4f), fx = fractf((f32)i * 0.37f + t * 0.008f * (f32)(1 + i % 3)) * 380.0f - 110.0f;
-            g_line(fx, fy, fx + 70.0f + 14.0f * (f32)(i % 4), fy, 2.2f, 0.4f * a);
-        }
-        break;
-    case 6: {                                    /* COMET: each note throws it further round */
-        f32 an = 0.5f + comet_u * 0.5f, cx = 120.0f + 150.0f * cos_turns(an), cy = H + 10.0f + 118.0f * sin_turns(an);
-        f32 tx = sin_turns(an), ty = -cos_turns(an);
-        g_comet(cx, cy, 5.0f + 2.0f * lev, tx, ty, 46.0f + 90.0f * glow + 50.0f * lev, 10.0f + 16.0f * glow, a, t, 0.61f);
-        break;
-    }
-    case 7:                                      /* ABYSS: a small moon far up; the rest is underwater */
-        g_disc(mx, my, 15.0f, a);
-        break;
-    }
-}
-
-static void tide_draw(const Vis *vis)
-{
-    f32 dt = vis->dt, t = vis->t, glow = vis->k[0], drift = vis->k[2], surge = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 H, mx = 152.0f, my, big, ab, want[NVOICE] = {0};
-    int i, j, k;
-
-    if (!bg_ready) {
-        uint32_t s = 0xC0FFEE11u;
-        for (i = 0; i < NBG; i++) {
-            bg[i][0] = rng_f(&s) * 240.0f;
-            bg[i][1] = rng_f(&s);
-        }
-        bg_ready = 1;
-    }
-    if (vis->fresh) {
-        seen = vis->notes;
-        lev = 0.0f;
-        bolt_t = 0.0f;
-        hz_y = vis->algo == 7 ? 56.0f : 128.0f;
-        hz_v = 0.0f;
-        for (i = 0; i < NVOICE; i++)
-            swell[i] = 0.0f;
-    }
-    lev += (minf(1.0f, vis->level * 3.5f) - lev) * minf(1.0f, dt * 6.0f);
-    spring(&hz_y, &hz_v, vis->algo == 7 ? 56.0f : 128.0f, 7.0f, dt);
-    H = hz_y;
-    my = vis->algo == 7 ? H - 22.0f - glow * 14.0f : H + 16.0f - glow * 98.0f;
-    if (vis->notes != seen) {
-        seen = vis->notes;
-        bolt_t = 0.3f;
-        bolt_x = key_x(vis->last_pitch);
-        bolt_seed = rng_next(vis->rng) | 1u;
-        comet_v += 0.22f;
-    }
-    bolt_t = maxf(0.0f, bolt_t - dt);
-    comet_v -= comet_v * minf(1.0f, dt * 2.5f);
-    comet_u = fractf(comet_u + dt * (0.012f + comet_v));
-    for (i = 0; i < NVOICE; i++) {
-        if (vis->v[i].on) {
-            want[i] = vis->v[i].env;
-            swx[i] = key_x(vis->v[i].pitch);
-        }
-        swell[i] += (want[i] - swell[i]) * minf(1.0f, dt * (want[i] > swell[i] ? 5.0f : 2.2f));
-    }
-    rain_lean = 0.26f + 0.1f * sin_turns(t * 0.06f) + 0.25f * surge;
-    for (i = 0; i < 3; i++)
-        sea_ph[i] = fractf(sea_ph[i] + dt * (0.05f + 0.07f * (f32)i) * (1.0f + 1.5f * surge));
-
-    /* the sky */
-    for (i = 0; i < NBG; i++) {
-        f32 y = 8.0f + bg[i][1] * (H - 30.0f), tw = 0.5f + 0.5f * sin_turns(t * (0.2f + 0.05f * (f32)(i % 4)) + bg[i][1] * 3.0f);
-        if (y < H - 8.0f)
-            g_disc(bg[i][0], y, 1.1f, 0.2f + 0.3f * tw);
-    }
-    if (mt < 1.0f)
-        sky(vis->algo_prev, 1.0f - mt, vis, mx, my, H);
-    sky(vis->algo, mt, vis, mx, my, H);
-    for (i = 0; i < NVOICE; i++)                 /* a star for every sounding note, above its swell */
-        if (swell[i] > 0.02f) {
-            f32 sy = 14.0f + fractf((f32)i * 0.618f + 0.1f) * (H - 50.0f);
-            star(swx[i], sy, (3.0f + 6.0f * swell[i]) * (0.85f + 0.15f * sin_turns(t * 1.3f + (f32)i * 0.2f)), sat(swell[i] * 3.0f));
-        }
-
-    /* everything below the horizon is water */
-    g_mode(G_PAINT);
-    g_rect(-1.0f, H, 242.0f, 242.0f - H, 0.0f);
+    /* 1. Abyssal EMP Eclipse Sky */
+    g_mode(G_ADD);
+    g_glow(ex, ey, ER * (2.6f + 1.2f * glow), 0.24f + 0.24f * glow + 0.20f * tide_lev + 0.14f * beat_p);
     g_mode(G_MAX);
 
-    ab = vis->algo == 7 ? mt : (vis->algo_prev == 7 ? 1.0f - mt : 0.0f);
-    if (ab > 0.0f) {                             /* ABYSS: the sea turns round a hole, and what lives in it looks up when you play */
-        spring(&eye_x, &eye_xv, (key_x(vis->last_pitch) - 120.0f) * 0.2f, 6.0f, dt);
-        eye_o += ((0.06f + 0.94f * sat(lev * 1.6f)) - eye_o) * minf(1.0f, dt * 5.0f);
-        gyre = fractf(gyre + dt * (0.05f + 0.12f * surge + 0.2f * lev));
-        hole_ey = H + 104.0f;
-        hole_tw = ab * (0.2f + 0.16f * sat(lev * 1.5f) + 0.14f * surge + 0.03f * sin_turns(t * 0.11f));
+    for (i = 0; i < 16; i++) {
+        f32 sx = tide_hsh32((uint32_t)i + 401u) * 232.0f + 4.0f;
+        f32 sy = 6.0f + tide_hsh32((uint32_t)i + 451u) * maxf(10.0f, H - 18.0f);
+        f32 tw = 0.4f + 0.6f * sin_turns(t * 0.4166667f + tide_hsh32((uint32_t)i + 491u) * 3.0f);
+        g_disc(sx, sy, 0.9f, (0.20f + 0.35f * tw) * (1.0f - 0.4f * sat(1.0f - absf(sx - ex) / 60.0f)));
     }
 
-    /* the sea: lines that come nearer and bigger, bleeding off both sides */
-    big = 0.35f + 0.9f * surge + 0.45f * lev;
-    for (k = 0; k < NLINE; k++) {
-        f32 u = (f32)k / (f32)(NLINE - 1), y0 = H + 5.0f + u * sqrtfx(u) * (236.0f - H), amp = (1.0f + 7.0f * u) * big, xy[2 * NPT];
-        f32 wl = 1.0f / (46.0f + 70.0f * u), dir = (k & 1) ? 1.0f : -1.0f, heave = 5.0f * surge * u * sin_turns(sea_ph[0] * 0.5f + u * 0.2f);
-        for (j = 0; j < NPT; j++) {
-            f32 x = -9.0f + (f32)j * 6.0f, y;
-            y = amp * (sin_turns(x * wl + dir * sea_ph[0] + u * 1.7f) + 0.5f * sin_turns(x * wl * 1.9f - dir * sea_ph[1] + u * 0.6f));
-            if (drift > 0.01f)
-                y += amp * drift * (0.45f * sin_turns(x * wl * 2.7f + sea_ph[2] * 3.0f + u * 2.0f) + 0.3f * sin_turns(x * wl * 4.1f - sea_ph[1] * 4.0f + u));
-            for (i = 0; i < NVOICE; i++)
-                if (swell[i] > 0.01f) {
-                    f32 d = (x - swx[i]) / (16.0f + 22.0f * u);
-                    if (d > -2.0f && d < 2.0f) {
-                        d = 1.0f - d * d * 0.25f;
-                        y -= swell[i] * (4.0f + 13.0f * u) * d * d;
+    /* Algorithm sky atmosphere beneath/around the eclipse */
+    if (algo == 3) {                             /* AURORA: shimmering vertical curtains */
+        g_mode(G_ADD);
+        for (i = 0; i < 20; i++) {
+            f32 ax = 8.0f + (f32)i * 11.8f;
+            f32 w = sin_turns(ax * 0.006f + t * 0.14f) + 0.5f * sin_turns(ax * 0.015f - t * 0.22f);
+            f32 top = 12.0f + 14.0f * w;
+            f32 len = (24.0f + 46.0f * glow + 18.0f * tide_lev) * (0.4f + 0.6f * sin_turns(ax * 0.012f + t * 0.2f));
+            f32 aa = (0.12f + 0.14f * glow) * algo_a * (0.4f + 0.6f * drift);
+            g_beam(ax, top, ax + 5.0f * w, minf(top + len, H - 2.0f), 2.5f, 4.5f, sat(aa), 0.0f, 1.0f);
+        }
+        g_mode(G_MAX);
+    } else if (algo == 4) {                      /* STORM: slanting rain + note lightning */
+        for (i = 0; i < 14; i++) {
+            f32 h = tide_hsh32((uint32_t)i + 551u);
+            f32 u = fractf(h + t * (0.8f + 0.5f * h));
+            f32 ry = 4.0f + u * (H - 8.0f);
+            f32 rx = 12.0f + tide_hsh32((uint32_t)i + 581u) * 216.0f - u * 16.0f;
+            g_beam(rx + 6.0f, maxf(2.0f, ry - 12.0f), rx, ry, 0.9f, 1.3f, 0.0f, 0.36f * algo_a, 0.0f);
+        }
+        if (tide_emp > 0.12f) {
+            f32 lxy[2 * 6], bx = tide_key_x(vis->last_pitch);
+            uint32_t s = tide_bolt_seed | 1u;
+            for (i = 0; i < 6; i++) {
+                lxy[2 * i] = bx + (i == 0 || i == 5 ? 0.0f : rng_s(&s) * 14.0f);
+                lxy[2 * i + 1] = (H - 2.0f) * (f32)i / 5.0f;
+            }
+            g_poly(lxy, 6, 0, 2.0f, 0.85f * tide_emp * algo_a);
+        }
+    } else if (algo == 6) {                      /* COMET: arcing across the EMP sky */
+        f32 an = 0.52f + tide_comet_u * 0.46f;
+        f32 cx = 120.0f + 135.0f * cos_turns(an), cy = H + 8.0f + 98.0f * sin_turns(an);
+        g_comet(cx, cy, 4.2f + 1.8f * tide_lev, sin_turns(an), -cos_turns(an),
+                38.0f + 56.0f * glow + 32.0f * tide_lev, 8.0f + 12.0f * glow, 0.85f * algo_a, t, 0.61f);
+    } else if (algo == 1) {                      /* SUN: rotating solar corona rays */
+        for (i = 0; i < 12; i++) {
+            f32 an = (f32)i / 12.0f + t * 0.04f, c = cos_turns(an), s = sin_turns(an);
+            f32 l1 = ER + 10.0f + 16.0f * glow + 14.0f * tide_lev * (0.5f + 0.5f * sin_turns(t * 0.8f + (f32)i * 0.3f));
+            g_line(ex + c * (ER + 2.0f), ey + s * (ER + 2.0f), ex + c * l1, ey + s * l1, 1.8f, 0.55f * algo_a);
+        }
+    }
+
+    if (tide_emp > 0.05f) {
+        g_mode(G_ADD);
+        for (i = 0; i < 4; i++) {
+            f32 ry = 14.0f + tide_hsh32((uint32_t)(maxf(0.0f, t) * 20.0f) * 11u + (uint32_t)i) * maxf(12.0f, H - 12.0f);
+            g_line(0.0f, ry, 240.0f, ry, 1.3f, 0.24f * tide_emp);
+        }
+        g_mode(G_MAX);
+    }
+
+    for (i = 0; i < 3; i++) {
+        f32 ph = fractf(t * 0.4166667f * 0.5f + (f32)i * 0.333f);
+        f32 rr = ER + 8.0f + ph * (44.0f + 38.0f * halo);
+        g_ring(ex, ey, rr, 1.5f - 0.3f * (f32)i, (0.28f + 0.52f * halo + 0.25f * tide_emp) * (1.0f - ph * 0.65f));
+    }
+    if (tide_emp > 0.02f) {
+        f32 er = ER + (1.0f - tide_emp) * 118.0f;
+        g_ring(ex, ey, er, 2.2f * tide_emp + 0.8f, 0.85f * tide_emp);
+    }
+    g_mode(G_PAINT);
+    g_disc(ex, ey, ER, 0.0f);
+    if (algo == 0) {                             /* MOON: subtle crescent shadow offset */
+        g_mode(G_MAX);
+        g_disc(ex, ey, ER * 0.92f, 0.26f * algo_a);
+        g_mode(G_PAINT);
+        g_disc(ex - ER * (0.38f + 0.40f * glow), ey - ER * 0.14f, ER * 0.94f, 0.0f);
+    }
+    g_mode(G_MAX);
+    g_ring(ex, ey, ER, 2.6f + 1.2f * beat_p, 1.0f);
+    g_arc(ex, ey, ER + 5.0f, fractf(t * 0.4166667f) - 0.12f, fractf(t * 0.4166667f) + 0.14f, 1.8f, 0.85f);
+    g_arc(ex, ey, ER + 5.0f, fractf(t * 0.4166667f) + 0.38f, fractf(t * 0.4166667f) + 0.64f, 1.8f, 0.85f);
+
+    if (algo == 5) {                             /* FOG: soft drifting mist ribbons across the upper sky */
+        for (i = 0; i < 4; i++) {
+            f32 fy = 18.0f + (f32)i * 20.0f + 4.0f * sin_turns(t * 0.12f + (f32)i * 0.3f);
+            f32 fx = fractf(tide_hsh32((uint32_t)i + 611u) + t * (0.04f + 0.02f * (f32)(i & 1))) * 340.0f - 100.0f;
+            g_mode(G_PAINT);
+            g_beam(fx, fy, fx + 95.0f, fy, 7.0f, 7.0f, 0.55f * algo_a, 0.55f * algo_a, 1.0f);
+            g_mode(G_MAX);
+            g_line(fx + 6.0f, fy, fx + 89.0f, fy, 1.2f, 0.25f * algo_a);
+        }
+    }
+}
+
+static APART void tide_sub_eye(f32 ph0, f32 ph1, f32 drift, f32 glow, f32 ab)
+{
+    f32 e_cy = 186.0f + 3.0f * sin_turns(ph0 + 0.1f);
+    f32 e_hw = 58.0f + 10.0f * tide_lev;
+    f32 e_hh = 26.0f * tide_eye_o;
+    f32 ltop[2 * 25], lbot[2 * 25];
+    f32 ir = minf(e_hh * 0.88f, 18.0f);
+    f32 px = 120.0f + clampf(tide_eye_x, -26.0f, 26.0f);
+    int i;
+
+    g_mode(G_PAINT);
+    g_ellipse(120.0f, e_cy, e_hw * 0.92f, e_hh * 0.95f, 0.0f, 0.0f);
+    g_mode(G_ADD);
+    g_glow(px, e_cy, 62.0f, 0.36f * tide_eye_o * (0.65f + 0.35f * glow));
+    g_mode(G_MAX);
+
+    if (ab > 0.05f) {
+        for (i = 0; i < 3; i++) {
+            f32 a0 = fractf(ph0 * (1.2f + 0.4f * (f32)i) + (f32)i * 0.33f);
+            g_arc(120.0f, e_cy, e_hw * (0.85f + 0.18f * (f32)i), a0, a0 + 0.22f, 1.4f, 0.32f * ab * tide_eye_o);
+        }
+    }
+
+    for (i = 0; i <= 24; i++) {
+        f32 q = (f32)i / 24.0f * 2.0f - 1.0f;
+        f32 wv = drift * 4.5f * sin_turns(q * 1.5f + ph1);
+        f32 arc = e_hh * (1.0f - q * q);
+        ltop[2 * i] = 120.0f + q * e_hw;
+        ltop[2 * i + 1] = e_cy - arc + wv;
+        lbot[2 * i] = 120.0f + q * e_hw;
+        lbot[2 * i + 1] = e_cy + arc + wv;
+    }
+    g_poly(ltop, 25, 0, 2.3f, 0.95f * tide_eye_o);
+    g_poly(lbot, 25, 0, 2.3f, 0.95f * tide_eye_o);
+    if (ir > 2.5f) {
+        g_disc(px, e_cy, ir, 0.96f * tide_eye_o);
+        g_mode(G_PAINT);
+        g_ellipse(px, e_cy, ir * (0.20f + 0.28f * (1.0f - tide_lev)), ir * 0.82f, 0.0f, 0.0f);
+        g_mode(G_MAX);
+        g_ring(px, e_cy, ir + 4.0f, 1.3f, 0.65f * tide_eye_o);
+    }
+}
+
+static SMALL void tide_draw(const Vis *vis)
+{
+    f32 dt = vis->dt, t = vis->t;
+    f32 glow = vis->k[0], drift = vis->k[2], surge = vis->k[3];
+    f32 mt = smooth01(vis->algo_t);
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 ab = vis->algo == 7 ? mt : (vis->algo_prev == 7 ? 1.0f - mt : 0.0f);
+    f32 H_target = (104.0f - 10.0f * ab) - 6.0f * surge;
+    f32 H, ex = 120.0f, ey, ER = 29.0f + 10.0f * glow + 4.0f * beat_p;
+    int i, j, k;
+
+    if (vis->fresh) {
+        tide_seen = vis->notes;
+        tide_lev = tide_emp = tide_eye_x = tide_eye_xv = tide_comet_v = 0.0f;
+        tide_eye_o = 0.16f;
+        tide_hz = H_target;
+        tide_hzv = 0.0f;
+        tide_bolt_seed = 1u;
+        for (i = 0; i < NVOICE; i++)
+            tide_swell[i] = 0.0f;
+    }
+
+    tide_lev += (sat(vis->level * 2.4f) - tide_lev) * minf(1.0f, dt * 6.5f);
+    tide_emp = maxf(0.0f, tide_emp - dt * 1.8f);
+    if (vis->notes != tide_seen) {
+        tide_seen = vis->notes;
+        tide_emp = 1.0f;
+        tide_eye_xv += ((vis->last_pitch - 56.0f) / 24.0f) * 28.0f;
+        tide_comet_v += 0.28f;
+        tide_bolt_seed = vis->rng ? rng_next(vis->rng) : (tide_bolt_seed * 1664525u + 1013904223u);
+    }
+    spring(&tide_hz, &tide_hzv, H_target, 7.5f, dt);
+    H = tide_hz;
+    ey = minf(H - ER - 6.0f, 56.0f - 7.0f * glow);
+    spring(&tide_eye_x, &tide_eye_xv, clampf((vis->last_pitch - 56.0f) / 24.0f, -1.0f, 1.0f) * 14.0f * tide_lev, 7.0f, dt);
+    tide_eye_o += ((0.18f + 0.82f * sat(tide_lev * 1.5f + 0.25f * ab)) - tide_eye_o) * minf(1.0f, dt * 5.0f);
+    tide_comet_v -= tide_comet_v * minf(1.0f, dt * 2.5f);
+    tide_comet_u = fractf(tide_comet_u + dt * (0.04f + tide_comet_v));
+
+    for (i = 0; i < NVOICE; i++) {
+        f32 w = vis->v[i].on ? vis->v[i].env : 0.0f;
+        if (vis->v[i].on)
+            tide_swx[i] = tide_key_x(vis->v[i].pitch);
+        tide_swell[i] += (w - tide_swell[i]) * minf(1.0f, dt * (w > tide_swell[i] ? 6.0f : 2.2f));
+    }
+
+    tide_sky(vis, ex, ey, ER, H, beat_p, mt);
+
+    /* 2. Smooth Flowing Ocean Swell Ribbons + Pixel-Exact g_vspan Occlusion */
+    g_mode(G_PAINT);
+    g_rect(-2.0f, H, 244.0f, 244.0f - H, 0.0f);
+    g_mode(G_MAX);
+
+    {
+        f32 ph0 = t * 0.4166667f;
+        f32 ph1 = t * 0.4166667f * 2.0f;
+        f32 amp_k = 0.60f + 1.05f * surge + 0.45f * tide_lev;
+
+        for (k = 0; k < TIDE_NLINE; k++) {
+            f32 u = (f32)k / (f32)(TIDE_NLINE - 1);
+            f32 y0 = H + 5.0f + u * sqrtfx(u) * (224.0f - H);
+            f32 amp = (2.2f + 9.0f * u) * amp_k;
+            f32 wl = 1.0f / (92.0f + 115.0f * u);
+            f32 dir = (k & 1) ? 1.0f : -1.0f;
+            f32 heave = 7.0f * surge * u * sin_turns(ph0 + u * 0.3f);
+            int px_x;
+
+            for (j = 0; j < TIDE_NPT; j++) {
+                f32 x = -3.0f + (f32)j * 3.0f;
+                f32 y = amp * (sin_turns(x * wl + dir * ph0 + u * 1.1f) + 0.42f * sin_turns(x * wl * 1.75f - dir * ph1 + u * 0.5f));
+                if (drift > 0.02f)
+                    y += amp * drift * (0.36f * sin_turns(x * wl * 2.4f + ph1 + u * 1.6f));
+                if (vis->scope && tide_lev > 0.08f) {
+                    int si = (vis->scope_pos + ((j * 6 + k * 53) % SCOPE_N)) & (SCOPE_N - 1);
+                    y += vis->scope[si] * (1.8f + 3.5f * u) * tide_lev;
+                }
+                for (i = 0; i < NVOICE; i++) {
+                    if (tide_swell[i] > 0.02f) {
+                        f32 d = (x - tide_swx[i]) / (26.0f + 32.0f * u);
+                        if (d > -2.0f && d < 2.0f) {
+                            f32 dd = 1.0f - d * d * 0.25f;
+                            y -= tide_swell[i] * (4.5f + 12.0f * u) * dd * dd;
+                        }
                     }
                 }
-            xy[2 * j] = x;
-            xy[2 * j + 1] = y0 + y + heave;
-        }
-        if (ab > 0.0f && y0 > hole_ey - 70.0f) { /* ABYSS: the line is bent round the hole, with a point more between two where the bend is tight */
-            static f32 wxy[2 * (2 * NPT - 1)];
-            int n = 0;
-            for (j = 0; j < NPT; j++) {
-                f32 nx = (xy[2 * j] - 120.0f) * (1.0f / 112.0f), ny = (xy[2 * j + 1] - hole_ey) * (1.0f / 60.0f);
-                if (j && nx * nx + ny * ny < 0.5f) {
-                    wxy[2 * n] = 0.5f * (xy[2 * j] + xy[2 * j - 2]);
-                    wxy[2 * n + 1] = 0.5f * (xy[2 * j + 1] + xy[2 * j - 1]);
-                    whirl(&wxy[2 * n], &wxy[2 * n + 1]);
-                    n++;
+                if (k >= 5) {
+                    f32 d_eye = absf(x - 120.0f) / 86.0f;
+                    if (d_eye < 1.0f) {
+                        f32 push = (1.0f - d_eye * d_eye) * 24.0f * tide_eye_o;
+                        y += push;
+                    }
                 }
-                wxy[2 * n] = xy[2 * j];
-                wxy[2 * n + 1] = xy[2 * j + 1];
-                whirl(&wxy[2 * n], &wxy[2 * n + 1]);
-                n++;
+                tide_poly[2 * j] = x;
+                tide_poly[2 * j + 1] = y0 + y + heave;
             }
-            g_poly(wxy, n, 0, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
-        } else
-            g_poly(xy, NPT, 0, 1.3f + 2.0f * u, 0.3f + 0.7f * u);
-        /* the light on the water: under the moon the swell itself lights up. The lit stretch of
-         * each wave is broken into glints by two slow ripples crossing, so the path shivers
-         * instead of blinking, and it widens towards you. */
-        if (vis->algo != 3 && vis->algo != 4 && vis->algo != 6 && vis->algo != 7 && my < H - 4.0f) {
-            f32 half = (4.0f + 34.0f * u * (0.55f + 0.45f * u)) * (0.6f + 0.8f * glow), gl = (0.35f + 0.65f * glow) * mt;
-            f32 cx = mx + 4.0f * u * sin_turns(t * 0.13f + (f32)k * 0.29f), px = 0.0f, py = 0.0f, pa = 0.0f, x;
-            f32 r1 = 0.022f + 0.003f * (f32)k, r2 = 0.057f - 0.002f * (f32)k, lw2 = 2.9f + 3.3f * u;
-            for (x = cx - half; x <= cx + half + 0.5f; x += 2.5f) {
-                f32 fx = (x + 9.0f) * (1.0f / 6.0f), d = (x - cx) / half, yy, m, ga;
-                int j0 = iclamp((int)fx, 0, NPT - 2);
-                yy = lerpf(xy[2 * j0 + 1], xy[2 * j0 + 3], sat(fx - (f32)j0));
-                m = sin_turns(x * r1 + t * 0.21f * dir + (f32)k * 0.37f) + sin_turns(x * r2 - t * 0.34f * dir + (f32)k * 0.61f);
-                m = smooth01(m * 0.9f + 0.25f);
-                ga = gl * (1.0f - d * d) * m;
-                if (pa > 0.04f && ga > 0.04f)
-                    g_line(px, py - 0.5f, x, yy - 0.5f, lw2 * (0.55f + 0.45f * sat(0.5f * (pa + ga) * 1.5f)), sat(0.75f * (pa + ga)));
-                px = x; py = yy; pa = ga;
-            }
-            if (k == 0)                          /* where the path meets the horizon it is one bright seam */
-                g_line(mx - 3.0f - 5.0f * glow, H + 2.0f, mx + 3.0f + 5.0f * glow, H + 2.0f, 1.4f, gl * 0.9f);
-        }
-    }
 
-    if (vis->algo == 4 || (mt < 1.0f && vis->algo_prev == 4)) {      /* STORM: where the near rain lands, a ring on the water */
-        f32 a = vis->algo == 4 ? mt : 1.0f - mt, cx = cloud_x(mx, t), base = 67.0f - 14.0f * glow;
-        for (i = 0; i < NNEAR; i++) {
-            f32 x, u, d = fractf((f32)i * 0.447f + 0.2f);
-            rain_drop(i, t, cx, &x, &u);
-            if (u < 0.3f) {
-                f32 g = u * (1.0f / 0.3f), sx = x - rain_lean * (H - base), sy = H + 5.0f + 44.0f * d * d;
-                g_ellipse(sx, sy, (2.0f + 9.0f * g) * (0.6f + d), (0.7f + 2.2f * g) * (0.6f + d), 1.0f, a * (1.0f - g) * (0.5f + 0.4f * d));
-                if (g < 0.4f)
-                    g_line(sx, sy, sx, sy - 4.0f * (1.0f - g * 2.5f) * (0.6f + d), 1.2f, a * 0.8f);
+            /* Pixel-exact column occlusion beneath the smooth wave */
+            for (px_x = 0; px_x < FB_W; px_x++) {
+                f32 fx = ((f32)px_x + 3.0f) * (1.0f / 3.0f);
+                int j0 = iclamp((int)fx, 0, TIDE_NPT - 2);
+                tide_col_y[px_x] = lerpf(tide_poly[2 * j0 + 1], tide_poly[2 * j0 + 3], sat(fx - (f32)j0));
             }
-        }
-    }
+            g_mode(G_PAINT);
+            for (px_x = 0; px_x < FB_W; px_x++)
+                g_vspan(px_x, tide_col_y[px_x] + 0.5f, 241.0f, 0.0f);
+            g_mode(G_MAX);
 
-    if (ab > 0.0f) {                             /* ABYSS: the hole itself, over the sea that pours into it */
-        f32 ex = 120.0f, ey = hole_ey, rx = (54.0f + 6.0f * lev) * ab, ry = rx * 0.47f, lid, xy[2 * 13], ga = (0.55f + 0.45f * glow) * ab;
-        for (k = 0; k < 3; k++)                  /* foam drawn out along the turning water */
-            for (j = 0; j < 1; j++) {
-                f32 a0 = gyre + (f32)k / 3.0f + (f32)j * 0.13f, r0 = 1.12f + 0.2f * (f32)j;
-                for (i = 0; i < 9; i++) {
-                    f32 q = (f32)i / 8.0f, an = a0 - q * 0.3f, rr = r0 + q * (0.55f + 0.2f * (f32)j);
-                    xy[2 * i] = ex + cos_turns(an) * rx * rr;
-                    xy[2 * i + 1] = ey + sin_turns(an) * ry * rr;
+            /* Smooth luminous swell crest */
+            g_poly(tide_poly, TIDE_NPT, 0, 1.5f + 2.3f * u, 0.38f + 0.62f * u);
+
+            /* Shimmering EMP reflection spine under eclipse */
+            {
+                f32 half = (16.0f + 42.0f * u) * (0.65f + 0.65f * glow);
+                for (j = 0; j < TIDE_NPT - 1; j++) {
+                    f32 xm = 0.5f * (tide_poly[2 * j] + tide_poly[2 * j + 2]);
+                    f32 d = absf(xm - ex) / half;
+                    if (d < 1.0f) {
+                        f32 shimmer = 0.5f + 0.5f * sin_turns(xm * 0.04f + ph1 * dir + (f32)k * 0.3f);
+                        f32 ga = (1.0f - d * d) * (0.42f + 0.58f * glow) * shimmer;
+                        if (ga > 0.08f)
+                            g_line(tide_poly[2 * j], tide_poly[2 * j + 1] - 0.5f,
+                                   tide_poly[2 * j + 2], tide_poly[2 * j + 3] - 0.5f,
+                                   2.5f + 2.6f * u, sat(ga * 1.15f));
+                    }
                 }
-                g_poly(xy, 5, 0, 2.0f - 0.6f * (f32)j, ga * (0.8f - 0.3f * (f32)j));
-                g_poly(xy + 8, 5, 0, 1.2f, ga * (0.4f - 0.15f * (f32)j));
             }
-        g_mode(G_PAINT);
-        g_ellipse(ex, ey, rx, ry, 0.0f, 0.0f);
-        g_mode(G_MAX);
-        for (k = 0; k < 3; k++) {                /* the walls of it going down: rings, each lower, smaller and turning faster */
-            f32 q = (f32)k / 4.0f, kx = rx * (1.0f - 0.2f * q * (2.0f - q) * 2.0f), ky = ry * (1.0f - 0.2f * q * (2.0f - q) * 2.0f), cy = ey + ry * 0.42f * q;
-            if (k == 0) {
-                g_ellipse(ex, cy, kx, ky, 2.4f + 1.6f * lev, ab);
-                continue;
-            }
-            for (j = 0; j < 2; j++) {
-                f32 a0 = gyre * (1.0f + (f32)k) + (f32)j / 2.0f + (f32)k * 0.17f;
-                ell_arc(ex, cy, kx, ky, a0, a0 + 0.3f - 0.04f * (f32)k, 1.5f - 0.2f * (f32)k, ga * (0.75f - 0.17f * (f32)k));
-            }
-        }
-        for (i = 0; i < 6; i++) {                /* whatever was floating goes round, and in */
-            f32 h = fractf((f32)i * 0.618f), q = fractf(h + t * (0.05f + 0.03f * h)), rr = 2.1f - 1.5f * q, an = h + gyre * 0.5f + q * q * 1.6f;
-            f32 px = ex + cos_turns(an) * rx * rr, py = ey + sin_turns(an) * ry * rr;
-            if (rr > 1.02f)
-                g_line(px, py, px + sin_turns(an) * 4.0f * q, py - cos_turns(an) * 2.0f * q, 1.4f, ga * sat(q * 4.0f));
-        }
-        /* the eye, at the bottom */
-        lid = ry * 0.56f * eye_o;
-        {
-            f32 cy = ey + ry * 0.28f, lw = rx * 0.6f, ir = minf(lid * 0.92f, rx * 0.2f), px = ex + eye_x * ab;
-            g_glow(ex, cy, rx * 0.5f, 0.25f * ga * eye_o);
-            for (j = -1; j <= 1; j += 2) {       /* two lids */
-                for (i = 0; i < 13; i++) {
-                    f32 q = (f32)i / 12.0f * 2.0f - 1.0f;
-                    xy[2 * i] = ex + q * lw;
-                    xy[2 * i + 1] = cy + (f32)j * maxf(lid, 1.0f) * (1.0f - q * q);
-                }
-                g_poly(xy, 13, 0, 1.8f, ga);
-            }
-            if (ir > 2.5f) {
-                g_disc(px, cy, ir, ga);
-                g_mode(G_PAINT);
-                for (i = 0; i < 10; i++) {       /* the iris has a grain */
-                    f32 an = (f32)i / 10.0f + 0.03f * sin_turns(t * 0.2f + (f32)i);
-                    g_line(px + cos_turns(an) * ir * 0.45f, cy + sin_turns(an) * ir * 0.45f, px + cos_turns(an) * ir * 0.86f, cy + sin_turns(an) * ir * 0.86f, 1.0f, 0.0f);
-                }
-                g_ellipse(px, cy, ir * (0.2f + 0.3f * (1.0f - sat(lev * 1.5f))), ir * 0.62f, 0.0f, 0.0f);       /* a slit that narrows at the sound */
-                g_mode(G_MAX);
-                g_ring(px, cy, ir + 2.2f, 1.0f, ga * 0.6f);
-                g_disc(px - ir * 0.38f, cy - ir * 0.4f, 1.3f, ga);
-            }
+
+            /* 3. Eerie Submerged Abyssal Eye (framed clearly in parted foreground trough at k == 4) */
+            if (k == 4 && tide_eye_o > 0.05f)
+                tide_sub_eye(ph0, ph1, drift, glow, ab);
         }
     }
 }

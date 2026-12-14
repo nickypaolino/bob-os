@@ -419,7 +419,6 @@ static SMALL APART void bonk_draw(const Vis *vis)
             if (d == KICK || d == TOML) {
                 kick_wave = 0.0f;
                 kick_wv_a = 0.85f + 0.15f * vel_n;
-                core_popv_kick:
                 core_pop_v += 16.0f + 24.0f * punch;
                 hex_slam_v += 11.0f + 18.0f * punch;
                 shake_mag = maxf(shake_mag, (2.2f + 4.2f * punch) * (0.6f + 0.4f * vel_n));
@@ -442,8 +441,11 @@ static SMALL APART void bonk_draw(const Vis *vis)
                 cross_a = maxf(cross_a, 0.9f);
                 cross_x = p->x + p->kx;
                 cross_y = p->y + p->ky;
-                if (d == CRASH)
-                    goto core_popv_kick;
+                if (d == CRASH) {
+                    core_pop_v += 16.0f + 24.0f * punch;
+                    hex_slam_v += 11.0f + 18.0f * punch;
+                    shake_mag = maxf(shake_mag, (2.2f + 4.2f * punch) * (0.6f + 0.4f * vel_n));
+                }
             }
             /* Radial blast-wave impulse pushing neighbor pylons */
             for (k = 0; k < NDRUM; k++) {

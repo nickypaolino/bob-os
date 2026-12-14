@@ -108,17 +108,14 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define HN 124                                   /* columns of the scroll, 2 pixels apart */
-#define PEN 196.0f
-typedef InkCol Col;
-#define hist pic_mem.ink
-typedef char hist_fits[HN == PIC_INK_N ? 1 : -1];
-static int head;                                 /* the newest column */
-static uint32_t col_n;                           /* columns laid down so far */
-static f32 scroll, pen_y = 120.0f, pen_v, beat_x, splay;
-static f32 cur_y[NVOICE], cur_w[NVOICE];
-static uint8_t cur_id[NVOICE];
-static uint32_t seen_i[NVOICE];
+#define INK_COLS 216
+#define INK_PEN_X 215.0f
+
+static f32 curA = 74.0f, vA = 0.0f, curB = 166.0f, vB = 0.0f;
+static f32 scroll_acc = 0.0f, impA_amp = 0.0f, impB_amp = 0.0f, qrs_t = 1.0f;
+static f32 beat_prev = 0.0f, lev_s = 0.0f;
+static uint32_t col_n = 0, seen_notes = 0;
+static int head_col = 0;
 
 static f32 hs(uint32_t i)
 {
@@ -127,220 +124,271 @@ static f32 hs(uint32_t i)
     return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
 }
 
-static f32 pitch_y(f32 p) { return clampf(204.0f - (p - 41.0f) * 3.3f, 14.0f, 222.0f); }
-
-/* one pixel column of one stroke: centre y, width w, in the algorithm's hand. cn = which column
- * of the scroll (it stays with the ink as it moves), id = which stroke, age in columns. */
-static void ink_col(int style, int x, f32 y, f32 w, uint32_t cn, uint32_t id, f32 age, f32 dry, f32 press, f32 a)
+static inline void ink_put(int ring_i, f32 yA, f32 yB, f32 wA, f32 wB, f32 blipA, f32 blipB)
 {
-    int k;
-    f32 h = w * 0.5f;
-    if (w < 0.3f)
-        return;
-    switch (style) {
-    default: {                                   /* BRUSH: five bristles, each running dry by itself */
-        if (dry < 0.5f)
-            g_vspan(x, y - h * 1.45f, y + h * 1.45f, a * 0.16f * (1.0f - 2.0f * dry));     /* wet ink spreads a little */
-        for (k = 0; k < 5; k++) {
-            f32 ya = y - h + w * (f32)k * 0.2f, wet = hs(id * 131u + (uint32_t)k * 17u + (cn >> 3)), wet2 = hs(id * 131u + (uint32_t)k * 17u + (cn >> 3) + 1u);
-            f32 m = lerpf(wet, wet2, (f32)(cn & 7u) * 0.125f), al = 1.0f;
-            if (dry > 0.02f)
-                al = sat((m - dry * 0.62f) * 6.0f + (k == 2 ? 0.25f : 0.0f) + (1.0f - dry));
-            if (al > 0.02f)
-                g_vspan(x, ya, ya + w * 0.2f + 0.3f, a * al);
-        }
-        if (press > 0.45f && hs(cn * 7u + id) < (press - 0.45f) * 0.14f)             /* PRESS: it runs */
-            g_vspan(x, y + h, y + h + minf(age * 0.5f, 6.0f + 40.0f * hs(cn + id * 3u)), a * 0.8f);
-        break;
+    int s = ring_i >> 1, h = (ring_i & 1) * 2;
+    pic_mem.ink[s].y[h + 0] = (int16_t)clampf(yA * 64.0f, -32000.0f, 32000.0f);
+    pic_mem.ink[s].y[h + 1] = (int16_t)clampf(yB * 64.0f, -32000.0f, 32000.0f);
+    pic_mem.ink[s].w[h + 0] = (uint8_t)clampf(wA * 16.0f, 8.0f, 255.0f);
+    pic_mem.ink[s].w[h + 1] = (uint8_t)clampf(wB * 16.0f, 8.0f, 255.0f);
+    pic_mem.ink[s].id[h + 0] = (uint8_t)clampf(blipA * 255.0f, 0.0f, 255.0f);
+    pic_mem.ink[s].id[h + 1] = (uint8_t)clampf(blipB * 255.0f, 0.0f, 255.0f);
+}
+
+static inline void ink_get(int ring_i, f32 *yA, f32 *yB, f32 *wA, f32 *wB, f32 *bA, f32 *bB)
+{
+    int s = ring_i >> 1, h = (ring_i & 1) * 2;
+    *yA = (f32)pic_mem.ink[s].y[h + 0] * (1.0f / 64.0f);
+    *yB = (f32)pic_mem.ink[s].y[h + 1] * (1.0f / 64.0f);
+    *wA = (f32)pic_mem.ink[s].w[h + 0] * (1.0f / 16.0f);
+    *wB = (f32)pic_mem.ink[s].w[h + 1] * (1.0f / 16.0f);
+    *bA = (f32)pic_mem.ink[s].id[h + 0] * (1.0f / 255.0f);
+    *bB = (f32)pic_mem.ink[s].id[h + 1] * (1.0f / 255.0f);
+}
+
+static APART void ink_step_col(const Vis *vis, f32 slide, f32 shake, f32 press, f32 beat_p,
+                               f32 lead_p, f32 active_env, f32 hitA, f32 hitB, f32 sub_dt)
+{
+    f32 sc = vis->scope ? vis->scope[(vis->scope_pos + (int)(col_n * 7u)) & (SCOPE_N - 1)] : 0.0f;
+    f32 targetA = 74.0f - (lead_p - 60.0f) * 2.1f * sat(active_env * 2.5f) + 6.5f * sin_turns(vis->t * 0.42f + (f32)col_n * 0.008f);
+    f32 targetB = 166.0f - 4.5f * sin_turns(vis->t * 0.65f + (f32)col_n * 0.011f);
+    f32 shake_amp = 1.8f + 18.0f * shake + 14.0f * lev_s;
+    f32 jA, jB, omega, wA, wB;
+
+    if (impA_amp > 0.05f || impA_amp < -0.05f) {
+        targetA += impA_amp * cos_turns((f32)(col_n & 7u) * 0.25f);
+        impA_amp *= 0.84f;
     }
-    case 1:                                      /* REED: a split nib, two edges */
-        g_vspan(x, y - h, y - h + 1.4f, a);
-        g_vspan(x, y + h - 1.4f, y + h, a);
-        break;
-    case 2:                                      /* FLUTE: breath, a spray of dots */
-        for (k = 0; k < 3; k++) {
-            f32 r = hs(cn * 13u + (uint32_t)k + id * 5u);
-            if (hs(cn * 29u + (uint32_t)k) < 0.55f - 0.3f * dry)
-                g_vspan(x, y + (r - 0.5f) * w * 1.3f, y + (r - 0.5f) * w * 1.3f + 1.4f, a * (0.5f + 0.5f * r));
-        }
-        break;
-    case 3:                                      /* ERHU: two hairs */
-        g_vspan(x, y - h * 0.6f - 0.8f, y - h * 0.6f + 0.8f, a);
-        g_vspan(x, y + h * 0.6f - 0.5f, y + h * 0.6f + 0.5f, a * 0.6f);
-        break;
-    case 4:                                      /* WHISTLE: beads */
-        if ((cn & 3u) < 2u)
-            g_vspan(x, y - minf(h, 2.6f), y + minf(h, 2.6f), a);
-        break;
-    case 5:                                      /* THEREMIN: a tube of light */
-        g_vspan(x, y - h * 1.5f, y + h * 1.5f, a * 0.25f);
-        g_vspan(x, y - h * 0.45f, y + h * 0.45f, a);
-        break;
-    case 6: {                                    /* FUZZ: hairy */
-        f32 r1 = hs(cn * 3u + id), r2 = hs(cn * 5u + id + 9u);
-        g_vspan(x, y - h * (1.0f + 1.6f * r1 * r1), y + h * (1.0f + 1.6f * r2 * r2), a * 0.55f);
-        g_vspan(x, y - h * 0.7f, y + h * 0.7f, a);
-        break;
+    if (qrs_t < 0.28f) {
+        f32 qrs = qrs_t < 0.07f ? 1.0f : (qrs_t < 0.16f ? -0.68f : 0.36f);
+        targetB += impB_amp * qrs;
     }
-    case 7:                                      /* GLITCH: blocks */
-        y = (f32)ifloor(y / 6.0f) * 6.0f;
-        if ((cn & 3u) != 3u)
-            g_vspan(x, y, y + 5.0f, a);
-        break;
-    }
+    qrs_t = minf(1.0f, qrs_t + sub_dt * 1.45f);
+
+    targetA += sc * (14.0f + 16.0f * press);
+    targetB -= sc * (12.0f + 14.0f * press);
+
+    jA = (hs(col_n * 37u + 11u) - 0.5f) * shake_amp * (0.28f + 0.72f * shake)
+       + sin_turns(vis->t * 5.2f + (f32)col_n * 0.09f) * shake_amp * 0.44f;
+    jB = (hs(col_n * 53u + 29u) - 0.5f) * shake_amp * (0.24f + 0.68f * shake)
+       - sin_turns(vis->t * 4.3f + (f32)col_n * 0.07f) * shake_amp * 0.36f;
+
+    omega = 44.0f - 24.0f * slide;
+    spring_z(&curA, &vA, clampf(targetA + jA, 14.0f, 117.0f), omega, 0.34f, sub_dt);
+    spring_z(&curB, &vB, clampf(targetB + jB, 123.0f, 226.0f), omega, 0.32f, sub_dt);
+    curA = clampf(curA, 14.0f, 117.0f);
+    curB = clampf(curB, 123.0f, 226.0f);
+
+    wA = 1.2f + 2.5f * press + 1.5f * hitA + 0.45f * beat_p;
+    wB = 1.2f + 2.5f * press + 1.5f * hitB + 0.45f * beat_p;
+
+    head_col = (head_col + 1) % INK_COLS;
+    col_n++;
+    ink_put(head_col, curA, curB, wA, wB, hitA, hitB);
 }
 
 static SMALL void ink_draw(const Vis *vis)
 {
-    f32 dt = vis->dt, t = vis->t, shake = vis->k[1], press = vis->k[2], dry = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 speed = 18.0f + 0.26f * (f32)st.glo[0], dim = 0.2f + 0.8f * absf(2.0f * mt - 1.0f), bw = (3.0f + 29.0f * press * (0.4f + 0.6f * press));
-    int i, c, x, style = mt < 0.5f ? vis->algo_prev : vis->algo, any = 0;
+    f32 dt = vis->dt, slide = vis->k[0], shake = vis->k[1], press = vis->k[2], dry = vis->k[3];
+    f32 mt = smooth01(vis->algo_t);
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 speed = 64.0f + 0.34f * (f32)st.glo[0];
+    f32 lead_p = 60.0f, active_env = 0.0f, hitA = 0.0f, hitB = 0.0f;
+    f32 tipA, tipB;
+    int style = mt < 0.5f ? vis->algo_prev : vis->algo;
+    int i, x, steps, grid_off;
 
     if (vis->fresh) {
-        for (c = 0; c < HN; c++)
-            for (i = 0; i < NVOICE; i++)
-                hist[c].w[i] = 0;
-        for (i = 0; i < NVOICE; i++) {
-            seen_i[i] = vis->v[i].serial;
-            cur_w[i] = 0.0f;
-            cur_id[i] = 0;
-        }
-        scroll = 0.0f;
+        for (i = 0; i < INK_COLS; i++)
+            ink_put(i, 74.0f, 166.0f, 1.2f, 1.2f, 0.0f, 0.0f);
+        curA = 74.0f; vA = 0.0f;
+        curB = 166.0f; vB = 0.0f;
+        head_col = 0;
+        col_n = 0;
+        scroll_acc = 0.0f;
+        impA_amp = impB_amp = 0.0f;
+        qrs_t = 1.0f;
+        beat_prev = vis->beat;
+        seen_notes = vis->notes;
+        lev_s = 0.0f;
     }
 
-    /* what the brush is doing now */
+    lev_s += (sat(vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
+
     for (i = 0; i < NVOICE; i++) {
-        const VVoice *v = &vis->v[i];
-        f32 w = 0.0f, y;
-        if (v->serial != seen_i[i]) {
-            seen_i[i] = v->serial;
-            if (cur_w[i] < 0.4f)
-                cur_id[i] = (uint8_t)(v->serial * 8u + (uint32_t)i);     /* a new stroke, not a legato one */
-        }
-        if (v->on && v->env > 0.004f) {
-            y = pitch_y(ink_pitch[i]);
-            w = bw * sqrtfx(v->env) * (0.75f + 0.25f * sat(v->age * 6.0f));
-            w /= 1.0f + absf(y - cur_y[i]) * 0.12f;                      /* a fast stroke is a thin one */
-            if (cur_w[i] < 0.05f)
-                cur_y[i] = y;
-            cur_y[i] += (y - cur_y[i]) * minf(1.0f, dt * 40.0f);
-            any = 1;
-            spring(&pen_y, &pen_v, cur_y[i], 14.0f, dt);
-        }
-        cur_w[i] += (w - cur_w[i]) * minf(1.0f, dt * 30.0f);
-    }
-
-    /* the scroll moves; every two pixels the brush leaves a column behind */
-    scroll += speed * dt;
-    beat_x = fractf(beat_x + speed * dt / 48.0f);
-    while (scroll >= 2.0f) {
-        scroll -= 2.0f;
-        head = (head + 1) % HN;
-        col_n++;
-        for (i = 0; i < NVOICE; i++) {
-            hist[head].y[i] = (int16_t)(cur_y[i] * 64.0f);
-            hist[head].w[i] = (uint8_t)clampf(cur_w[i] * 8.0f, 0.0f, 255.0f);
-            hist[head].id[i] = cur_id[i];
+        if (vis->v[i].on && vis->v[i].env > active_env) {
+            active_env = vis->v[i].env;
+            lead_p = ink_pitch[i];
         }
     }
 
-    /* the paper: a rule every beat's worth, going by */
-    for (i = 0; i < 6; i++) {
-        f32 rx = PEN + 44.0f - (beat_x + (f32)i) * 48.0f;
-        int j;
-        for (j = 0; j < 12; j++)
-            g_disc(rx, 20.0f + (f32)j * 18.0f, 0.9f, 0.2f * dim);
+    if (vis->notes != seen_notes) {
+        seen_notes = vis->notes;
+        impA_amp = ((vis->notes & 1u) ? -1.0f : 1.0f) * (28.0f + 26.0f * press);
+        hitA = 0.55f + 0.45f * press;
+        hitB = 0.45f + 0.55f * press;
+        impB_amp = (vis->notes & 2u ? -1.0f : 1.0f) * (36.0f + 20.0f * press);
+        qrs_t = 0.0f;
+    }
+    if (vis->beat < beat_prev) {
+        hitB = maxf(hitB, 0.50f + 0.35f * press);
+        impB_amp = -32.0f - 18.0f * press;
+        qrs_t = 0.0f;
+    }
+    beat_prev = vis->beat;
+
+    scroll_acc += speed * dt;
+    steps = iclamp((int)scroll_acc, 0, 12);
+    scroll_acc -= (f32)steps;
+    if (steps == 0)
+        steps = 1;
+    for (i = 0; i < steps; i++) {
+        ink_step_col(vis, slide, shake, press, beat_p, lead_p, active_env,
+                     i == 0 ? hitA : 0.0f, i == 0 ? hitB : 0.0f, dt / (f32)steps);
     }
 
-    /* the strokes, newest first */
-    for (i = 0; i < NVOICE; i++) {
-        f32 y1 = cur_y[i], w1 = cur_w[i], x1 = PEN;
-        uint8_t id1 = cur_id[i];
-        for (c = 0; c < HN; c++) {
-            const Col *h = &hist[(head - c + HN) % HN];
-            f32 y0 = (f32)h->y[i] * (1.0f / 64.0f), w0 = (f32)h->w[i] * 0.125f, x0 = PEN - scroll - 2.0f * (f32)c, fade;
-            uint32_t cn = col_n - (uint32_t)c;
-            if (x0 < -3.0f)
-                break;
-            fade = sat((x0 + 4.0f) * (1.0f / 60.0f)) * dim;              /* the ink fades as it leaves */
-            if (w0 > 0.2f && w1 > 0.2f && h->id[i] == id1) {
-                int xa = (int)x0 + 1, xb = (int)x1;
-                for (x = xa; x <= xb; x++) {
-                    f32 u = x1 > x0 ? ((f32)x - x0) / (x1 - x0) : 0.0f, yy = lerpf(y0, y1, u), ww = lerpf(w0, w1, u);
-                    f32 lo = minf(y0, y1), hi = maxf(y0, y1);
-                    if (hi - lo > ww)            /* a leap: the stroke stands up */
-                        g_vspan(x, lo - ww * 0.3f, hi + ww * 0.3f, fade * 0.9f);
-                    else
-                        ink_col(style, x, yy, ww, cn * 2u + (uint32_t)(x & 1), h->id[i], (f32)c, dry, press, fade);
-                }
-            } else if (w0 > 0.6f && w1 <= 0.2f && press > 0.3f) {      /* where a stroke began: blots */
-                int k;
-                for (k = 0; k < 4; k++) {
-                    f32 r = hs(cn * 11u + (uint32_t)k);
-                    g_disc(x0 + 3.0f + r * 14.0f * press, y0 + (hs(cn * 23u + (uint32_t)k) - 0.5f) * 30.0f * press, 0.8f + 2.0f * r * press, fade * 0.85f);
-                }
-            }
-            x1 = x0; y1 = y0; w1 = w0; id1 = h->id[i];
-        }
-        if (cur_w[i] > 0.4f)                     /* the wet tip */
-            g_disc(PEN, cur_y[i], cur_w[i] * 0.5f + 1.2f, dim);
+    /* Scrolling vertical grid lines & top/bottom calibration ticks */
+    grid_off = (int)(col_n % 24u);
+    for (x = 216 - grid_off; x >= 0; x -= 24) {
+        g_line((f32)x, 10.0f, (f32)x, 229.0f, 1.0f, 0.11f + 0.05f * beat_p);
+        g_line((f32)x, 0.0f, (f32)x, 7.0f, 1.4f, 0.45f);
+        g_line((f32)x, 232.0f, (f32)x, 239.0f, 1.4f, 0.45f);
     }
 
-    /* the brush itself, waiting */
-    if (!any)
-        spring(&pen_y, &pen_v, pen_y, 6.0f, dt);
+    g_line(0.0f, 74.0f, 216.0f, 74.0f, 1.0f, 0.22f + 0.10f * beat_p);
+    g_line(0.0f, 166.0f, 216.0f, 166.0f, 1.0f, 0.22f + 0.10f * beat_p);
+    g_line(0.0f, 120.0f, 239.0f, 120.0f, 1.0f, 0.16f);
+
+    /* Ghostly heartbeat echoes shifted left & vertically offset */
+    for (x = 14; x < INK_COLS; x++) {
+        int r0 = (head_col + x - 13 + INK_COLS) % INK_COLS;
+        int r1 = (head_col + x - 12 + INK_COLS) % INK_COLS;
+        f32 yA0, yB0, w0a, w0b, b0a, b0b;
+        f32 yA1, yB1, w1a, w1b, b1a, b1b;
+        f32 fade = (f32)(x - 14) / (f32)(INK_COLS - 14);
+        ink_get(r0, &yA0, &yB0, &w0a, &w0b, &b0a, &b0b);
+        ink_get(r1, &yA1, &yB1, &w1a, &w1b, &b1a, &b1b);
+        g_line((f32)(x - 1), yA0 + 8.0f, (f32)x, yA1 + 8.0f, 1.0f, 0.24f * fade * (0.4f + 0.6f * shake));
+        g_line((f32)(x - 1), yB0 - 8.0f, (f32)x, yB1 - 8.0f, 1.0f, 0.24f * fade * (0.4f + 0.6f * shake));
+    }
+
+    /* Main twin dark-rave polygraph traces across 1..215 styled by algo & DRY/PRESS */
     {
-        /* PRESS: the brush is pushed into the paper. Its head splays as wide as the stroke it will
-         * leave, the handle leans over, and a wet mark under it shows the width before you play. */
-        f32 by = pen_y + (any ? 0.0f : 3.0f * sin_turns(t * 0.35f)) + shake * 2.0f * sin_turns(t * 5.5f);
-        f32 hw = 0.5f * bw, lean = 0.13f - 0.07f * press + clampf(pen_v * 0.0005f, -0.035f, 0.035f) + (any ? 0.0f : 0.008f * sin_turns(t * 0.21f));
-        f32 hx = cos_turns(lean), hy = -sin_turns(lean), px = -hy, py = hx;      /* along the brush, and across it */
-        f32 hl = 23.0f + 6.0f * press, a0 = (any ? 1.0f : 0.78f) * dim, tx = PEN + 0.5f, fx = tx + hx * hl, fy = by + hy * hl;
-        f32 bl = 0.46f, bwd = 5.0f + 2.2f * press, bx = tx + hx * hl * bl, bby = by + hy * hl * bl, q[10];
-        int k;
-        if (!any) {
-            g_vspan((int)PEN, by - hw, by + hw, 0.22f * dim);
-            g_vspan((int)PEN - 1, by - hw * 0.8f, by + hw * 0.8f, 0.12f * dim);
+        f32 prev_yA, prev_yB, dummy_wA, dummy_wB, dummy_bA, dummy_bB;
+        int r_start = (head_col + 1) % INK_COLS;
+        ink_get(r_start, &prev_yA, &prev_yB, &dummy_wA, &dummy_wB, &dummy_bA, &dummy_bB);
+        for (x = 1; x < INK_COLS; x++) {
+            int r_cur = (head_col + 1 + x) % INK_COLS;
+            f32 yA, yB, wA, wB, bA, bB;
+            f32 edge_fade = sat((f32)x / 22.0f);
+            uint32_t col_id = col_n - (uint32_t)(INK_COLS - 1 - x);
+            f32 dry_mask = (dry > 0.05f && hs(col_id * 17u + 3u) < dry * 0.58f) ? 0.16f : 1.0f;
+            f32 a = (0.76f + 0.24f * press) * edge_fade * dry_mask;
+
+            if ((x & 31) == 0)
+                G_POLL();
+
+            ink_get(r_cur, &yA, &yB, &wA, &wB, &bA, &bB);
+
+            if (press > 0.14f) {
+                g_vspan(x, yA - wA * 1.45f, yA + wA * 1.45f, 0.14f * press * edge_fade * dry_mask);
+                g_vspan(x, yB - wB * 1.45f, yB + wB * 1.45f, 0.14f * press * edge_fade * dry_mask);
+            }
+
+            switch (style) {
+            default:                             /* BRUSH: bold solid trace + occasional PRESS drips */
+                g_line((f32)(x - 1), prev_yA, (f32)x, yA, wA, a);
+                g_line((f32)(x - 1), prev_yB, (f32)x, yB, wB, a);
+                if (press > 0.52f && hs(col_id * 7u + 1u) < (press - 0.52f) * 0.10f)
+                    g_vspan(x, yA + wA * 0.5f, yA + wA * 0.5f + 8.0f + 22.0f * hs(col_id + 5u), a * 0.65f);
+                break;
+            case 1:                              /* REED: hollow split-nib double edge */
+                g_line((f32)(x - 1), prev_yA - wA * 0.48f, (f32)x, yA - wA * 0.48f, 1.15f, a);
+                g_line((f32)(x - 1), prev_yA + wA * 0.48f, (f32)x, yA + wA * 0.48f, 1.15f, a);
+                g_line((f32)(x - 1), prev_yB - wB * 0.48f, (f32)x, yB - wB * 0.48f, 1.15f, a);
+                g_line((f32)(x - 1), prev_yB + wB * 0.48f, (f32)x, yB + wB * 0.48f, 1.15f, a);
+                break;
+            case 2:                              /* FLUTE: airy breath spray particles */
+                g_line((f32)(x - 1), prev_yA, (f32)x, yA, wA * 0.65f, a * 0.65f);
+                g_line((f32)(x - 1), prev_yB, (f32)x, yB, wB * 0.65f, a * 0.65f);
+                if ((col_id & 1u) == 0u) {
+                    f32 sp = (hs(col_id * 13u + 1u) - 0.5f) * (6.0f + 10.0f * press);
+                    g_vspan(x, yA + sp, yA + sp + 1.5f, a * 0.85f);
+                    g_vspan(x, yB - sp, yB - sp + 1.5f, a * 0.85f);
+                }
+                break;
+            case 3:                              /* ERHU: twin asymmetric bowed hairlines */
+                g_line((f32)(x - 1), prev_yA, (f32)x, yA, wA * 0.72f, a);
+                g_line((f32)(x - 1), prev_yA + 3.2f, (f32)x, yA + 3.2f, 1.0f, a * 0.55f);
+                g_line((f32)(x - 1), prev_yB, (f32)x, yB, wB * 0.72f, a);
+                g_line((f32)(x - 1), prev_yB - 3.2f, (f32)x, yB - 3.2f, 1.0f, a * 0.55f);
+                break;
+            case 4:                              /* WHISTLE: crisp rhythmic pulse beads */
+                if ((col_id % 4u) < 2u) {
+                    g_line((f32)(x - 1), prev_yA, (f32)x, yA, wA, a);
+                    g_line((f32)(x - 1), prev_yB, (f32)x, yB, wB, a);
+                }
+                break;
+            case 5:                              /* THEREMIN: glowing soft tube core */
+                g_vspan(x, yA - wA * 1.9f, yA + wA * 1.9f, 0.24f * a);
+                g_vspan(x, yB - wB * 1.9f, yB + wB * 1.9f, 0.24f * a);
+                g_line((f32)(x - 1), prev_yA, (f32)x, yA, wA * 0.75f, a);
+                g_line((f32)(x - 1), prev_yB, (f32)x, yB, wB * 0.75f, a);
+                break;
+            case 6: {                            /* FUZZ: jagged hairy spikes bursting outward */
+                f32 f1 = hs(col_id * 3u + 1u) * (4.0f + 10.0f * press);
+                f32 f2 = hs(col_id * 5u + 9u) * (4.0f + 10.0f * press);
+                g_vspan(x, yA - f1, yA + f2, a * 0.55f);
+                g_vspan(x, yB - f2, yB + f1, a * 0.55f);
+                g_line((f32)(x - 1), prev_yA, (f32)x, yA, wA, a);
+                g_line((f32)(x - 1), prev_yB, (f32)x, yB, wB, a);
+                break;
+            }
+            case 7: {                            /* GLITCH: quantized digital step blocks */
+                f32 qa = (f32)ifloor(yA * (1.0f / 6.0f)) * 6.0f;
+                f32 qb = (f32)ifloor(yB * (1.0f / 6.0f)) * 6.0f;
+                if ((col_id & 3u) != 3u) {
+                    g_vspan(x, qa, qa + 4.5f, a);
+                    g_vspan(x, qb, qb + 4.5f, a);
+                }
+                break;
+            }
+            }
+
+            /* Sharp razor pressure blip spikes */
+            if (bA > 0.1f) {
+                f32 b = bA * edge_fade;
+                g_beam((f32)x, yA - 26.0f * b, (f32)x, yA + 26.0f * b, 0.8f, 0.8f, b * 0.15f, b * 0.90f, 0.5f);
+                g_line((f32)x - 3.5f * b, yA, (f32)x + 3.5f * b, yA, 1.3f, b);
+            }
+            if (bB > 0.1f) {
+                f32 b = bB * edge_fade;
+                g_beam((f32)x, yB - 26.0f * b, (f32)x, yB + 26.0f * b, 0.8f, 0.8f, b * 0.15f, b * 0.90f, 0.5f);
+                g_line((f32)x - 3.5f * b, yB, (f32)x + 3.5f * b, yB, 1.3f, b);
+            }
+
+            prev_yA = yA;
+            prev_yB = yB;
         }
-        splay += ((any ? 1.0f : 0.12f) - splay) * minf(1.0f, dt * 14.0f);       /* lifted, the hair comes back to its point */
-        hw *= splay;
-        /* the handle: bamboo, a little thicker at the ferrule, with its joints and the loop it hangs by */
-        g_beam(fx + hx * 3.0f, fy + hy * 3.0f, fx + hx * 70.0f, fy + hy * 70.0f, 6.0f + 1.0f * press, 4.4f, a0 * 0.9f, a0 * 0.9f, 0.0f);
-        g_ring(fx + hx * 73.5f, fy + hy * 73.5f, 3.0f, 1.0f, a0 * 0.8f);
-        g_mode(G_PAINT);
-        for (k = 0; k < 2; k++) {
-            f32 d = 20.0f + 19.0f * (f32)k;
-            g_line(fx + hx * d - px * 4.0f, fy + hy * d - py * 4.0f, fx + hx * d + px * 4.0f, fy + hy * d + py * 4.0f, 1.2f, 0.0f);
-        }
-        g_line(fx + hx * 8.0f + px * 0.9f, fy + hy * 8.0f + py * 0.9f, fx + hx * 16.0f + px * 0.8f, fy + hy * 16.0f + py * 0.8f, 1.0f, 0.25f * a0);   /* (a shadow down its length) */
-        g_mode(G_MAX);
-        /* the head: a belly of hair that comes to a point, and splays on the paper as wide as the stroke it will leave */
-        q[0] = tx; q[1] = by;
-        q[2] = bx + px * bwd; q[3] = bby + py * bwd;
-        q[4] = fx + px * 3.0f; q[5] = fy + py * 3.0f;
-        q[6] = fx - px * 3.0f; q[7] = fy - py * 3.0f;
-        q[8] = bx - px * bwd; q[9] = bby - py * bwd;
-        g_fill(q, 5, a0 * 0.8f);
-        if (hw > 1.5f) {
-            f32 tri[6];
-            tri[0] = bx; tri[1] = bby; tri[2] = PEN + 1.0f; tri[3] = by - hw * 0.92f; tri[4] = PEN + 1.0f; tri[5] = by + hw * 0.92f;
-            g_fill(tri, 3, a0 * 0.8f);
-            g_line(bx + px * bwd, bby + py * bwd, PEN + 1.0f, by + hw * 0.92f, 1.2f, a0);
-            g_line(bx - px * bwd, bby - py * bwd, PEN + 1.0f, by - hw * 0.92f, 1.2f, a0);
-        }
-        q[8] = q[0]; q[9] = q[1];
-        g_poly(q, 5, 0, 1.2f, a0);               /* one side, round the ferrule end, */
-        g_line(q[6], q[7], bx - px * bwd, bby - py * bwd, 1.2f, a0);
-        g_line(bx - px * bwd, bby - py * bwd, tx, by, 1.2f, a0);
-        g_mode(G_PAINT);                         /* and the hair itself */
-        for (k = -1; k <= 1; k++) {
-            f32 o = (f32)k * 0.42f;
-            g_line(fx + px * o * 3.0f - hx * 2.5f, fy + py * o * 3.0f - hy * 2.5f, tx + hx * hl * 0.16f + px * o * bwd * 0.5f, by + hy * hl * 0.16f + py * o * bwd * 0.5f, 1.0f, 0.3f * a0);
-        }
-        g_mode(G_MAX);
-        g_line(fx - px * 3.3f, fy - py * 3.3f, fx + px * 3.3f, fy + py * 3.3f, 3.0f, a0);                /* the binding */
-        g_line(fx - px * 3.5f + hx * 4.0f, fy - py * 3.5f + hy * 4.0f, fx + px * 3.5f + hx * 4.0f, fy + py * 3.5f + hy * 4.0f, 1.6f, a0);
     }
+
+    /* Twin mechanical polygraph pen hinge arms on the right (x = 215 -> 242) */
+    tipA = curA;
+    tipB = curB;
+    {
+        f32 arms[2][2] = {{tipA, 74.0f}, {tipB, 166.0f}};
+        for (i = 0; i < 2; i++) {
+            f32 ty = arms[i][0], by = arms[i][1], hinge_x = 242.0f;
+            g_beam(INK_PEN_X, ty, hinge_x, by - 5.0f, 1.5f, 4.2f, 1.0f, 0.75f, 0.0f);
+            g_beam(INK_PEN_X, ty, hinge_x, by + 5.0f, 1.5f, 4.2f, 1.0f, 0.75f, 0.0f);
+            g_line(226.0f, (ty + by) * 0.5f - 3.0f, 226.0f, (ty + by) * 0.5f + 3.0f, 1.4f, 0.8f);
+            g_disc(INK_PEN_X, ty, 2.5f + 1.2f * press, 1.0f);
+            g_mode(G_ADD);
+            g_glow(INK_PEN_X, ty, 14.0f + 10.0f * press, 0.55f + 0.35f * press);
+            g_mode(G_MAX);
+        }
+    }
+    g_mode(G_MAX);
 }
 
 const InstDef inst_ink = {

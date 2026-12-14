@@ -676,20 +676,37 @@ static APART void fire_ex(int t, int k, int aud)
             }
         return;
     }
-    for (j = 0; j < SQ_HELD; j++)
-        if (r->held[j].note)
-            eng_sq_off(t, r->held[j].note - 1);
     {
         int rpart = (r->sv.mask >> SQP_SOUND & 1u && part_ok(r->sv.val[SQP_SOUND])) ? r->sv.val[SQP_SOUND] : track_part(t);
-        step_notes(t, rpart, s, note);
-    }
-    for (j = 0; j < SQ_HELD; j++) {
-        Held *h = &r->held[j];
-        h->note = note[j];
-        h->vel = s->vel;
-        h->retrig = s->retrig < SQ_NRETRIG ? RETRIG_TICKS[s->retrig] : 0;
-        h->left = (f32)((s->len ? s->len : 1) * (SQ_STEP_TICKS / 4)) - 1.0f;
-        h->next = (f32)h->retrig;
+        int nn = step_notes(t, rpart, s, note);
+        f32 nleft = (f32)((s->len ? s->len : 1) * (SQ_STEP_TICKS / 4)) - 1.0f;
+        uint16_t nretrig = s->retrig < SQ_NRETRIG ? RETRIG_TICKS[s->retrig] : 0;
+        /* Polyphonic overlap: keep sustaining notes from earlier steps/bars alive; only choke
+         * a held note if this step re-strikes the exact same pitch or all SQ_HELD slots are full. */
+        for (i = 0; i < nn; i++) {
+            int slot = -1, oldest = 0;
+            for (j = 0; j < SQ_HELD; j++) {
+                if (r->held[j].note == note[i]) {
+                    eng_sq_off(t, r->held[j].note - 1);
+                    slot = j;
+                    break;
+                }
+                if (!r->held[j].note && slot < 0)
+                    slot = j;
+                if (r->held[j].note && r->held[j].left < r->held[oldest].left)
+                    oldest = j;
+            }
+            if (slot < 0) {
+                slot = oldest;
+                if (r->held[slot].note)
+                    eng_sq_off(t, r->held[slot].note - 1);
+            }
+            r->held[slot].note = note[i];
+            r->held[slot].vel = s->vel;
+            r->held[slot].retrig = nretrig;
+            r->held[slot].left = nleft;
+            r->held[slot].next = (f32)nretrig;
+        }
     }
     sound(t, s, s->vel ? s->vel : 100);
 }

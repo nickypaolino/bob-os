@@ -130,114 +130,256 @@ static void turbo_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define HZ 126.0f
-#define DEP 124.0f
-#define NOBJ 12
-static struct { f32 z; int8_t side; uint8_t lit; f32 seed; } ob[NOBJ];
-static f32 dist, curve, curvev, steer, steerv, bounce, bouncev, slat, flash, tear_y = 60.0f;
-static uint32_t seen;
+#define HZ 108.0f
+#define DEP 132.0f
+#define NPYLON 10
 
-static f32 hsh(uint32_t n) { n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n *= 0x27d4eb2du; n ^= n >> 15; return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f); }
-static f32 road_cx(f32 y) { f32 u = (250.0f - y) * (1.0f / DEP); return 120.0f + curve * 78.0f * u * u; }
-static f32 road_hw(f32 y) { return 2.0f + (y - HZ) * 0.8f; }
+static struct { f32 z; int8_t side; f32 flash; } pylons[NPYLON];
+static f32 dist_p, curve, curvev, steer, steerv, bounce, bouncev, squash, squashv;
+static f32 ear_back, ear_backv, flash_p, tear_y = 74.0f, stride_ph, prev_beat;
+static uint32_t seen_notes, frame_cnt;
 
-/* something beside the road: its foot at (x, y), s = 1 when it is right beside you */
-static void thing(int kind, f32 x, f32 y, f32 s, f32 a, f32 seed, f32 t, int lit)
+static f32 hsh(uint32_t n)
 {
-    f32 h = 118.0f * s, w = 1.0f + 2.2f * s;
+    n = (n ^ 61u) ^ (n >> 16);
+    n *= 9u;
+    n ^= n >> 4;
+    n *= 0x27d4eb2du;
+    n ^= n >> 15;
+    return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f);
+}
+
+static f32 road_cx(f32 y)
+{
+    f32 u = (240.0f - y) * (1.0f / (240.0f - HZ));
+    return 120.0f + curve * 86.0f * u * u;
+}
+
+static f32 road_hw(f32 y)
+{
+    return 5.0f + (y - HZ) * 0.88f;
+}
+
+static void quad(f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, f32 x3, f32 y3, f32 a)
+{
+    f32 q[8] = {x0, y0, x1, y1, x2, y2, x3, y3};
+    g_fill(q, 4, a);
+}
+
+static void tri(f32 x0, f32 y0, f32 x1, f32 y1, f32 x2, f32 y2, f32 a)
+{
+    f32 p[6] = {x0, y0, x1, y1, x2, y2};
+    g_fill(p, 3, a);
+}
+
+/* Draw the giant car-sized border-collie / shepherd dog from BEHIND, charging forward into traffic (~108px wide) */
+static APART void draw_giant_dog(f32 lev, f32 drive, f32 glare)
+{
+    f32 cx = 120.0f + steer * 42.0f;
+    f32 lean = clampf(steerv * 0.72f + curve * 10.0f, -13.5f, 13.5f);
+    f32 sq = clampf(squash, -0.20f, 0.30f);
+    /* 10% smaller than ~124px so the dog-car sits cleanly in the highway lane (~108px wide) */
+    f32 sy = (1.0f - sq * 0.70f) * 0.90f;
+    f32 sx = (1.0f + sq * 0.46f) * 0.90f;
+    f32 gy = 228.0f + bounce * 0.32f;
+    f32 ear_sweep = clampf(ear_back + drive * 0.45f, 0.0f, 1.0f);
+    f32 tail_glow = sat(0.45f + 0.55f * flash_p + 0.35f * lev + 0.20f * glare);
+    f32 paw_l = maxf(0.0f, sin_turns(stride_ph)) * (4.5f + 7.5f * drive);
+    f32 paw_r = maxf(0.0f, -sin_turns(stride_ph)) * (4.5f + 7.5f * drive);
+    f32 hx = cx + lean * 0.85f;
+    f32 hy = gy - 69.0f * sy;
+    f32 head_tilt = lean * 0.014f;
     int i;
-    if (h < 2.0f)
-        return;
-    switch (kind) {
-    default:
-    case 0: {                                    /* a palm: a leaning trunk and fronds that hang */
-        f32 lean = (seed - 0.5f) * 0.5f * h, tx = x + lean, ty = y - h;
-        g_line(x, y, x + lean * 0.35f, y - h * 0.5f, w * 1.5f, a);
-        g_line(x + lean * 0.35f, y - h * 0.5f, tx, ty, w * 1.2f, a);
-        for (i = 0; i < 7; i++) {                /* each frond arches up and out, then hangs */
-            f32 an = -0.5f + (f32)i / 6.0f * 0.5f + 0.012f * sin_turns(t * 0.4f + (f32)i * 0.2f + seed);
-            f32 c = cos_turns(an), sn = sin_turns(an), L = h * (0.34f + 0.1f * absf(c));
-            f32 x1 = tx + c * L * 0.45f, y1 = ty + sn * L * 0.5f - h * 0.03f, x2 = tx + c * L * 0.85f, y2 = ty + sn * L * 0.45f + h * 0.03f;
-            f32 x3 = tx + c * L * 1.05f, y3 = ty + sn * L * 0.2f + h * 0.13f;
-            g_line(tx, ty, x1, y1, w * 1.5f, a);
-            g_line(x1, y1, x2, y2, w * 1.2f, a);
-            g_line(x2, y2, x3, y3, w * 0.8f, a);
+
+    /* 1. Ground shadow & neon underbody glow beneath the dog-car */
+    g_mode(G_ADD);
+    g_glow(cx, gy + 1.0f, 64.0f * sx, 0.25f + 0.32f * flash_p + 0.20f * drive);
+    g_mode(G_PAINT);
+    g_ellipse(cx, gy + 2.0f, 52.0f * sx, 9.5f, 0.0f, 0.0f);
+
+    /* 2. Tall Pointed Ears (REAR VIEW: dark furry backs, flattening back aerodynamically on DRIVE) */
+    for (i = -1; i <= 1; i += 2) {
+        f32 s = (f32)i;
+        f32 bx0 = hx + s * 11.5f * sx;
+        f32 by0 = hy - 21.0f * sy;
+        f32 bx1 = hx + s * 28.5f * sx;
+        f32 by1 = hy - 6.0f * sy;
+        f32 tip_x = hx + s * (32.0f + 24.0f * ear_sweep) * sx + lean * 0.36f;
+        f32 tip_y = hy - (54.0f - 29.0f * ear_sweep) * sy + s * head_tilt * 18.0f;
+
+        g_mode(G_PAINT);
+        tri(bx0, by0, bx1, by1, tip_x, tip_y, 0.0f);
+
+        g_mode(G_MAX);
+        g_line(bx0, by0, tip_x, tip_y, 2.0f, 0.96f);
+        g_line(bx1, by1, tip_x, tip_y, 2.0f, 0.96f);
+        /* Subtle outer ear-pocket fur crease (reads cleanly as the back of the ear) */
+        g_line(bx1 - s * 3.5f * sx, by1 - 2.0f * sy,
+               lerpf(bx1, tip_x, 0.36f) - s * 2.8f * sx, lerpf(by1, tip_y, 0.36f), 1.3f, 0.40f);
+
+        if (ear_sweep > 0.32f) {
+            f32 ws = sat((ear_sweep - 0.32f) * 1.5f);
+            g_beam(tip_x, tip_y, tip_x + s * (14.0f + 15.0f * ws), tip_y - 2.5f + 5.5f * ear_sweep,
+                   2.0f, 0.5f, 0.72f * ws, 0.0f, 0.4f);
         }
-        g_disc(tx, ty + h * 0.02f, w * 1.6f, a);
-        break;
     }
-    case 1: {                                    /* a beach umbrella */
-        f32 r = h * 0.3f, cy = y - h * 0.55f;
-        g_line(x, y, x, cy - r * 0.6f, w, a);
-        g_arc(x, cy, r, 0.5f, 1.0f, w * 1.3f, a);
-        g_line(x - r, cy, x + r, cy, w, a);
-        for (i = -1; i <= 1; i++)
-            g_line(x, cy - r, x + (f32)i * r * 0.5f, cy, w * 0.7f, a * 0.8f);
-        break;
+
+    /* 3. Back of Head Silhouette (dark furry cranium + backlit shaggy cheek tufts, NO forward face/horn!) */
+    g_mode(G_PAINT);
+    g_ellipse(hx, hy - 4.0f * sy, 30.0f * sx, 24.0f * sy, 0.0f, 0.0f);
+    for (i = -1; i <= 1; i += 2) {
+        f32 s = (f32)i;
+        tri(hx + s * 21.0f * sx, hy - 8.0f * sy,
+            hx + s * 38.5f * sx, hy + 4.0f * sy,
+            hx + s * 23.0f * sx, hy + 16.0f * sy, 0.0f);
     }
-    case 2: {                                    /* a tower block, lit windows */
-        f32 bw = h * (0.2f + 0.14f * seed), bh = h * (0.7f + 0.6f * seed);
-        g_line(x - bw, y, x - bw, y - bh, w, a); g_line(x + bw, y, x + bw, y - bh, w, a);
-        g_line(x - bw, y - bh, x + bw, y - bh, w, a);
-        if (s > 0.12f)
-            for (i = 0; i < 12; i++)
-                if (hsh((uint32_t)(seed * 977.0f) + (uint32_t)i) > 0.4f)
-                    g_rect(x - bw * 0.6f + (f32)(i % 3) * bw * 0.45f, y - bh * 0.9f + (f32)(i / 3) * bh * 0.21f, bw * 0.28f, bh * 0.09f, a * 0.9f);
-        g_line(x, y - bh, x, y - bh - h * 0.14f, w * 0.7f, a);
-        break;
+
+    g_mode(G_MAX);
+    g_arc(hx, hy - 5.0f * sy, 28.0f * sx, 0.56f, 0.94f, 1.9f, 0.94f);
+    /* Subtle dark-fur crown rim texture on the back of the skull */
+    g_arc(hx, hy - 5.0f * sy, 21.5f * sx, 0.64f, 0.86f, 1.0f, 0.16f);
+    for (i = -1; i <= 1; i += 2) {
+        f32 s = (f32)i;
+        g_line(hx + s * 24.0f * sx, hy - 4.0f * sy, hx + s * 38.5f * sx, hy + 3.0f * sy, 1.9f, 0.90f);
+        g_line(hx + s * 38.5f * sx, hy + 3.0f * sy, hx + s * 27.0f * sx, hy + 11.0f * sy, 1.6f, 0.82f);
+        g_line(hx + s * 34.5f * sx, hy + 9.0f * sy, hx + s * 23.0f * sx, hy + 16.0f * sy, 1.6f, 0.74f);
     }
-    case 3: {                                    /* a bend sign: chevrons */
-        f32 bw = h * 0.22f, top = y - h * 0.62f, bot = y - h * 0.34f, mid = (top + bot) * 0.5f;
-        g_line(x, y, x, bot, w, a);
-        g_line(x - bw, top, x + bw, top, w, a); g_line(x - bw, bot, x + bw, bot, w, a);
-        g_line(x - bw, top, x - bw, bot, w, a); g_line(x + bw, top, x + bw, bot, w, a);
+
+    /* 4. Car-Wide Sleek Black Muscular Haunches & Shoulders + Fluffy White Neck Ruff */
+    g_mode(G_PAINT);
+    g_ellipse(cx - 24.5f * sx + lean * 0.25f, gy - 22.0f * sy, 28.5f * sx, 23.0f * sy, 0.0f, 0.0f);
+    g_ellipse(cx + 24.5f * sx + lean * 0.25f, gy - 22.0f * sy, 28.5f * sx, 23.0f * sy, 0.0f, 0.0f);
+    quad(cx - 48.0f * sx, gy - 7.0f,
+         cx + 48.0f * sx, gy - 7.0f,
+         cx + 44.0f * sx + lean * 0.4f, gy - 46.0f * sy,
+         cx - 44.0f * sx + lean * 0.4f, gy - 46.0f * sy, 0.0f);
+
+    /* Sleek rim-lit muscular hindquarters & shoulders */
+    g_mode(G_MAX);
+    g_line(cx - 50.0f * sx, gy - 9.0f, cx - 44.0f * sx + lean * 0.4f, gy - 42.0f * sy, 2.0f, 0.92f);
+    g_line(cx + 50.0f * sx, gy - 9.0f, cx + 44.0f * sx + lean * 0.4f, gy - 42.0f * sy, 2.0f, 0.92f);
+    g_line(cx - 44.0f * sx + lean * 0.4f, gy - 42.0f * sy, hx - 21.0f * sx, hy + 10.0f * sy, 1.9f, 0.86f);
+    g_line(cx + 44.0f * sx + lean * 0.4f, gy - 42.0f * sy, hx + 21.0f * sx, hy + 10.0f * sy, 1.9f, 0.86f);
+    g_line(cx - 42.0f * sx, gy - 15.0f * sy, cx - 33.0f * sx + lean * 0.35f, gy - 35.0f * sy, 1.3f, 0.38f);
+    g_line(cx + 42.0f * sx, gy - 15.0f * sy, cx + 33.0f * sx + lean * 0.35f, gy - 35.0f * sy, 1.3f, 0.38f);
+
+    /* Tight fluffy white neck/shoulder collar ruff wrapping ONLY the upper nape (leaving sleek black rump below!) */
+    {
+        f32 rx = cx + lean * 0.65f;
+        f32 ry_top = hy + 16.0f * sy;
         for (i = -1; i <= 1; i += 2) {
-            f32 cx = x + (f32)i * bw * 0.4f, dir = curve >= 0.0f ? 1.0f : -1.0f;
-            g_line(cx - dir * bw * 0.22f, top + 2.0f * s, cx + dir * bw * 0.22f, mid, w, a);
-            g_line(cx + dir * bw * 0.22f, mid, cx - dir * bw * 0.22f, bot - 2.0f * s, w, a);
+            f32 s = (f32)i;
+            g_beam(rx + s * 6.0f * sx, ry_top + 2.0f * sy,
+                   rx + s * 33.0f * sx, ry_top + 11.0f * sy,
+                   7.5f * sx, 2.0f, 0.78f, 0.28f, 0.32f);
+            /* Fluffy white hind-leg feathering ("collie britches") */
+            g_beam(cx + s * 28.0f * sx, gy - 22.0f * sy,
+                   cx + s * 40.0f * sx, gy - 9.0f * sy,
+                   6.0f * sx, 1.8f, 0.62f, 0.18f, 0.32f);
         }
-        break;
     }
-    case 4: {                                    /* a column from somebody's idea of Greece */
-        f32 cw = h * 0.085f, top = y - h * 0.8f;
-        for (i = -2; i <= 2; i++)
-            g_line(x + (f32)i * cw * 0.5f, y - h * 0.05f, x + (f32)i * cw * 0.5f, top + h * 0.05f, w * 0.7f, a * (i == -2 || i == 2 ? 1.0f : 0.6f));
-        g_rect(x - cw * 1.6f, top, cw * 3.2f, h * 0.05f, a); g_rect(x - cw * 1.6f, y - h * 0.05f, cw * 3.2f, h * 0.05f, a);
-        g_arc(x - cw * 1.6f, top + h * 0.05f, h * 0.03f, 0.0f, 1.0f, w * 0.7f, a);
-        g_arc(x + cw * 1.6f, top + h * 0.05f, h * 0.03f, 0.0f, 1.0f, w * 0.7f, a);
-        break;
-    }
-    case 5: {                                    /* a saguaro */
-        f32 ah = h * (0.28f + 0.2f * seed);
-        g_line(x, y, x, y - h * 0.75f, w * 2.4f, a);
-        g_line(x, y - h * 0.3f, x - h * 0.16f, y - h * 0.3f, w * 2.0f, a); g_line(x - h * 0.16f, y - h * 0.3f, x - h * 0.16f, y - h * 0.3f - ah, w * 2.0f, a);
-        g_line(x, y - h * 0.42f, x + h * 0.14f, y - h * 0.42f, w * 2.0f, a); g_line(x + h * 0.14f, y - h * 0.42f, x + h * 0.14f, y - h * 0.42f - ah * 0.7f, w * 2.0f, a);
-        break;
-    }
-    case 6: {                                    /* a wire pyramid */
-        f32 bw = h * 0.42f, ty = y - h * 0.62f, sh = bw * 0.5f * (seed - 0.5f);
-        g_line(x - bw, y, x, ty, w, a); g_line(x + bw, y, x, ty, w, a); g_line(x - bw, y, x + bw, y, w, a);
-        g_line(x + sh, y - h * 0.08f, x, ty, w * 0.7f, a * 0.8f);
-        g_line(x - bw, y, x + sh, y - h * 0.08f, w * 0.7f, a * 0.6f); g_line(x + bw, y, x + sh, y - h * 0.08f, w * 0.7f, a * 0.6f);
-        for (i = 1; i < 4; i++) {
-            f32 u = (f32)i * 0.25f;
-            g_line(x - bw * (1.0f - u), y - (y - ty) * u, x + bw * (1.0f - u), y - (y - ty) * u, w * 0.6f, a * 0.5f);
+
+    /* 5. Curved Glowing Cyber-Collar Taillight Bar Across Back of Neck */
+    {
+        f32 col_x = cx + lean * 0.68f;
+        f32 col_y = hy + 17.5f * sy;
+        g_mode(G_ADD);
+        g_glow(col_x, col_y + 3.0f * sy, 32.0f * sx, 0.22f + 0.34f * flash_p + 0.20f * lev);
+        g_mode(G_PAINT);
+        g_arc(col_x, col_y - 31.0f * sy, 37.0f * sx, 0.145f, 0.355f, 8.0f * sy, 0.0f);
+        g_mode(G_MAX);
+        g_arc(col_x, col_y - 31.0f * sy, 40.8f * sx, 0.15f, 0.35f, 1.3f, 0.86f);
+        g_arc(col_x, col_y - 31.0f * sy, 33.2f * sx, 0.15f, 0.35f, 1.3f, 0.86f);
+        /* 6 Segmented Curved Taillight / Brake EQ Bars */
+        for (i = 0; i < 6; i++) {
+            int dist_mid = i < 3 ? 2 - i : i - 3;
+            int outer = (i == 0 || i == 5);
+            f32 u = ((f32)i - 2.5f) / 2.5f;
+            f32 lx = col_x + u * 21.5f * sx;
+            f32 ly = col_y + (5.2f - u * u * 3.7f) * sy;
+            f32 bw = (outer ? 6.0f : 4.8f) * sx;
+            f32 on = sat(lev * 4.2f + flash_p * 1.1f - (f32)dist_mid * 0.45f + (outer ? 0.42f : 0.24f));
+            g_rect(lx - bw * 0.5f, ly - 1.6f * sy, bw, 3.2f * sy, 0.35f + 0.65f * on * tail_glow);
         }
-        break;
     }
-    case 7: {                                    /* a street lamp */
-        f32 top = y - h * 0.86f, dir = x < 120.0f ? 1.0f : -1.0f, lx = x + dir * h * 0.2f;
-        g_line(x, y, x, top, w, a);
-        g_line(x, top, lx, top, w, a);
-        g_disc(lx, top + 2.0f * s, 1.0f + 4.0f * s, a);
-        g_ring(lx, top + 2.0f * s, 3.0f + 9.0f * s, 1.0f, a * 0.5f);
-        break;
+
+    /* 6. Running / Kicking Rear Paws (tucked cleanly under hindquarters, showing paw pads when lifted) */
+    for (i = -1; i <= 1; i += 2) {
+        f32 s = (f32)i;
+        f32 lift = (i < 0) ? paw_l : paw_r;
+        f32 px = cx + s * 34.0f * sx;
+        f32 py = gy - lift;
+        g_mode(G_PAINT);
+        quad(cx + s * 18.0f * sx, gy - 26.0f * sy,
+             cx + s * 43.0f * sx, gy - 19.0f * sy,
+             px + s * 11.5f * sx, py - 5.0f * sy,
+             px - s * 10.0f * sx, py - 5.0f * sy, 0.0f);
+        g_mode(G_MAX);
+        g_line(cx + s * 43.0f * sx, gy - 19.0f * sy, px + s * 11.5f * sx, py - 5.0f * sy, 1.9f, 0.94f);
+        g_line(cx + s * 18.0f * sx, gy - 26.0f * sy, px - s * 10.0f * sx, py - 5.0f * sy, 1.6f, 0.78f);
+
+        /* Broad white furry rear paw */
+        g_ellipse(px, py - 2.0f * sy, 14.5f * sx, 8.0f * sy, 0.0f, 0.96f);
+        g_mode(G_PAINT);
+        if (lift > 2.2f) {
+            /* Kicking paw raised: show dark heel pad + 3 toe pads underneath! */
+            g_ellipse(px, py - 0.5f * sy, 4.8f * sx, 2.8f * sy, 0.0f, 0.0f);
+            g_disc(px - 5.8f * sx, py - 4.4f * sy, 2.0f * sx, 0.0f);
+            g_disc(px, py - 5.2f * sy, 2.1f * sx, 0.0f);
+            g_disc(px + 5.8f * sx, py - 4.4f * sy, 2.0f * sx, 0.0f);
+        } else {
+            g_line(px - 5.0f * sx, py + 3.0f * sy, px - 4.2f * sx, py - 2.5f * sy, 1.4f, 0.0f);
+            g_line(px, py + 3.2f * sy, px, py - 2.5f * sy, 1.4f, 0.0f);
+            g_line(px + 5.5f * sx, py + 3.0f * sy, px + 4.2f * sx, py - 2.5f * sy, 1.4f, 0.0f);
+        }
+
+        /* Nitro exhaust flame streaks & road-speed sparks blasting out from behind paws */
+        g_mode(G_ADD);
+        {
+            f32 burst = sat(drive * 0.92f + flash_p * 0.95f);
+            if (burst > 0.10f) {
+                int sp;
+                g_glow(px + s * 8.0f * sx, py + 1.5f, 20.0f + 16.0f * burst, 0.36f * burst);
+                for (sp = 0; sp < 5; sp++) {
+                    f32 h = hsh(frame_cnt * 19u + (uint32_t)(sp * 11 + (i > 0 ? 100 : 0)));
+                    f32 len = (11.0f + 32.0f * burst) * (0.45f + 0.55f * h);
+                    f32 dy = 1.0f + 11.0f * h - 4.0f * (sp & 1);
+                    g_beam(px + s * 8.0f * sx, py + 1.0f,
+                           px + s * (14.0f + len), minf(239.0f, py + dy),
+                           3.0f, 0.5f, 0.96f * burst, 0.0f, 0.35f);
+                }
+            }
+        }
+        g_mode(G_MAX);
+        g_beam(px - s * 3.0f * sx, py + 4.0f, px + s * 9.0f * sx, minf(239.0f, py + 14.0f),
+               5.2f, 1.1f, 0.50f + 0.40f * drive, 0.0f, 0.45f);
     }
-    }
-    if (lit) {                                   /* the one a note just called up: it carries a star */
-        f32 r = 3.0f + 9.0f * s, yy = y - h - 4.0f - 9.0f * s;
-        g_line(x - r, yy, x + r, yy, w, a); g_line(x, yy - r, x, yy + r, w, a);
-        g_line(x - r * 0.5f, yy - r * 0.5f, x + r * 0.5f, yy + r * 0.5f, w * 0.7f, a); g_line(x - r * 0.5f, yy + r * 0.5f, x + r * 0.5f, yy - r * 0.5f, w * 0.7f, a);
+
+    /* 7. Wagging / Streaming Bushy White-Tipped Tail Whipping Out From Center Black Rump */
+    {
+        f32 wag = sin_turns(stride_ph * 2.0f + 0.10f) * (24.0f + 18.0f * drive) - steer * 15.0f - lean * 0.50f;
+        f32 s_dir = wag >= 0.0f ? 1.0f : -1.0f;
+        f32 w_mag = absf(wag) + 14.0f;
+        f32 tx0 = cx + lean * 0.24f;
+        f32 ty0 = gy - 26.0f * sy;
+        f32 tx1 = tx0 + s_dir * w_mag * 0.42f;
+        f32 ty1 = ty0 - 2.0f * sy;
+        f32 tx2 = tx1 + s_dir * w_mag * 0.48f;
+        f32 ty2 = ty1 - 8.5f * sy + 3.0f * sin_turns(stride_ph * 4.0f);
+        f32 tx3 = tx2 + s_dir * w_mag * 0.34f;
+        f32 ty3 = ty2 - 6.5f * sy;
+
+        /* Crisp dark silhouette halo around tail so it pops vividly off the black rump & hip */
+        g_mode(G_PAINT);
+        g_beam(tx0, ty0, tx1, ty1, 10.5f * sx, 10.0f * sx, 0.0f, 0.0f, 0.0f);
+        g_beam(tx1, ty1, tx2, ty2, 10.0f * sx, 9.2f * sx, 0.0f, 0.0f, 0.0f);
+        g_beam(tx2, ty2, tx3, ty3, 9.2f * sx, 4.5f * sx, 0.0f, 0.0f, 0.0f);
+        g_mode(G_MAX);
+        /* Dark fur tail base -> bright fluffy white tail plume whipping out sideways! */
+        g_beam(tx0, ty0, tx1, ty1, 4.4f * sx, 6.0f * sx, 0.38f, 0.72f, 0.22f);
+        g_beam(tx1, ty1, tx2, ty2, 6.0f * sx, 7.6f * sx, 0.76f, 0.96f, 0.20f);
+        g_beam(tx2, ty2, tx3, ty3, 7.6f * sx, 2.5f * sx, 0.98f, 0.92f, 0.18f);
+        g_disc(tx3, ty3, 2.6f * sx, 0.98f);
     }
 }
 
@@ -291,121 +433,186 @@ static APART void mirror(const Vis *vis)
 
 static SMALL void turbo_draw(const Vis *vis)
 {
-    f32 dt = vis->dt, t = vis->t, chorus = vis->k[0], tape = vis->k[1], glare = vis->k[2], drive = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 lev = sat(vis->level * 3.0f), speed = (1.4f + 6.5f * drive * (0.4f + 0.6f * drive)) * (0.85f + 0.3f * lev), want, par, sunx, R, cy;
+    f32 dt = vis->dt, t = vis->t;
+    f32 chorus = vis->k[0], tape = vis->k[1], glare = vis->k[2], drive = vis->k[3];
+    f32 mt = smooth01(vis->algo_t), sa = absf(2.0f * mt - 1.0f);
+    f32 lev = sat(vis->level * 2.4f);
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 speed = (2.6f + 7.2f * drive * (0.4f + 0.6f * drive)) * (0.85f + 0.35f * lev);
+    f32 want, par, sunx, suny, R;
     int i, k, algo = mt < 0.5f ? vis->algo_prev : vis->algo, night = algo == 7 || algo == 6, lanes;
-    f32 sa = absf(2.0f * mt - 1.0f);
 
     if (vis->fresh) {
-        seen = vis->notes;
-        for (i = 0; i < NOBJ; i++) {
-            ob[i].z = 1.2f + (f32)i * 1.3f;
-            ob[i].side = (i & 1) ? 1 : -1;
-            ob[i].lit = 0;
-            ob[i].seed = hsh((uint32_t)i + 5u);
+        seen_notes = vis->notes;
+        for (i = 0; i < NPYLON; i++) {
+            pylons[i].z = 1.0f + (f32)i * 1.15f;
+            pylons[i].side = (i & 1) ? 1 : -1;
+            pylons[i].flash = 0.0f;
         }
-        curve = curvev = steer = steerv = bounce = bouncev = flash = fast = cop = 0.0f;
+        dist_p = curve = curvev = steer = steerv = bounce = bouncev = squash = squashv = 0.0f;
+        ear_back = ear_backv = flash_p = stride_ph = 0.0f;
+        prev_beat = vis->beat;
+        tear_y = 74.0f;
+        fast = cop = 0.0f;
         cop_done = 0;
         cop_seen = vis->hand;
+        frame_cnt = 0;
     }
-    want = clampf((vis->last_pitch - 65.0f) * (1.0f / 13.0f), -1.0f, 1.0f);
-    if (vis->notes != seen) {
-        int best = -1;
-        seen = vis->notes;
-        flash = 1.0f;
-        bouncev -= 26.0f;
-        for (i = 0; i < NOBJ; i++)               /* the furthest thing on the note's side of the road lights up */
-            if (!ob[i].lit && ob[i].z > 5.0f && (best < 0 || ob[i].z > ob[best].z) && (ob[i].side > 0) == (want >= 0.0f))
-                best = i;
-        if (best >= 0)
-            ob[best].lit = 1;
-    }
-    spring(&curve, &curvev, want * 0.85f, 1.3f, dt);
-    spring(&steer, &steerv, want, 5.0f, dt);
-    spring_z(&bounce, &bouncev, 0.0f, 22.0f, 0.3f, dt);
-    flash = maxf(0.0f, flash - dt * 2.5f);
-    dist += speed * dt;
-    slat = fractf(slat + dt * 0.11f);
-    par = -curve * 16.0f;
-    sunx = 120.0f + par * 1.6f;
-    R = 30.0f + 22.0f * glare + 3.0f * flash;
-    cy = HZ - 22.0f - 8.0f * glare;
+    frame_cnt++;
 
-    /* the sky */
+    want = clampf((vis->last_pitch - 60.0f) * (1.0f / 14.0f), -1.0f, 1.0f);
+    if (vis->notes != seen_notes) {
+        int best = -1;
+        seen_notes = vis->notes;
+        flash_p = 1.0f;
+        bouncev -= 42.0f;
+        squashv += 3.2f;
+        ear_backv += 4.2f;
+        for (i = 0; i < NPYLON; i++) {
+            if (pylons[i].z > 2.6f && (best < 0 || pylons[i].z > pylons[best].z) && (pylons[i].side > 0) == (want >= 0.0f))
+                best = i;
+        }
+        if (best >= 0)
+            pylons[best].flash = 1.0f;
+    }
+    if (vis->beat < prev_beat) {
+        squashv += 0.60f;
+        bouncev -= 8.0f;
+    }
+    prev_beat = vis->beat;
+
+    spring(&curve, &curvev, want * 0.92f + 0.16f * chorus * sin_turns(t * (1.0f / 2.4f)), 2.4f, dt);
+    spring(&steer, &steerv, want, 6.2f, dt);
+    spring_z(&bounce, &bouncev, 0.0f, 22.0f, 0.34f, dt);
+    spring_z(&squash, &squashv, 0.0f, 20.0f, 0.36f, dt);
+    spring(&ear_back, &ear_backv, 0.12f + 0.58f * drive + 0.38f * flash_p, 6.5f, dt);
+
+    flash_p = maxf(0.0f, flash_p - dt * 2.8f);
+    dist_p += speed * dt;
+    stride_ph = fractf(stride_ph + dt * (1.8f + 3.4f * drive));
+    par = -curve * 22.0f;
+    sunx = 120.0f + par * 1.5f;
+    R = 36.0f + 22.0f * glare + 4.5f * flash_p + 3.0f * beat_p;
+    suny = HZ - 20.0f - 8.0f * glare;
+
+    /* ---- 1. Sky: Slatted Strobe Sun / ARCADE Grid / NIGHT Moon & Horizon Silhouettes ---- */
     if (night) {
-        for (i = 0; i < 26; i++) {
-            f32 sx = fractf(hsh((uint32_t)i + 9u) + par * 0.002f) * 240.0f, sy = 6.0f + hsh((uint32_t)i + 77u) * (HZ - 40.0f);
-            g_disc(sx, sy, 0.9f, 0.3f + 0.5f * (0.5f + 0.5f * sin_turns(t * 0.3f + (f32)i * 0.13f)));
+        for (i = 0; i < 24; i++) {
+            f32 sx = fractf(hsh((uint32_t)i + 9u) + par * 0.002f) * 240.0f;
+            f32 sy = 6.0f + hsh((uint32_t)i + 77u) * (HZ - 36.0f);
+            g_disc(sx, sy, 0.9f, (0.3f + 0.5f * (0.5f + 0.5f * sin_turns(t * 0.3f + (f32)i * 0.13f))) * sa);
         }
     }
-    if (algo == 6) {                             /* ARCADE has no sun: the grid goes over the sky as well */
-        for (k = 0; k < 9; k++) {
-            f32 z = 0.95f + ((f32)(k + 1) - fractf(dist * 0.5f)) * 1.1f, y = HZ - DEP / z;
+    if (algo == 6) {
+        for (k = 0; k < 8; k++) {
+            f32 z = 0.95f + ((f32)(k + 1) - fractf(dist_p * 0.5f)) * 1.1f;
+            f32 y = HZ - DEP / z;
             if (y > -2.0f)
-                g_line(0.0f, y, 240.0f, y, 1.0f, sat(1.5f / z) * 0.7f * sa);
+                g_line(0.0f, y, 240.0f, y, 1.0f, sat(1.5f / z) * 0.65f * sa);
         }
         for (i = -6; i <= 6; i++)
-            g_line(120.0f + par + (f32)i * 9.0f, HZ - 2.0f, 120.0f + (f32)i * 62.0f, -4.0f, 1.0f, 0.3f * sa);
+            g_line(120.0f + par + (f32)i * 9.0f, HZ - 2.0f, 120.0f + (f32)i * 62.0f, -4.0f, 1.0f, 0.28f * sa);
     } else {
-        g_disc(sunx, cy, R, sa);
-        if (algo == 7) {                         /* NIGHT: a moon, the lit side only */
-            g_mode(G_PAINT);
-            g_disc(sunx + R * 0.45f, cy - R * 0.2f, R * 0.92f, 0.0f);
+        if (algo == 7) {
             g_mode(G_MAX);
+            g_disc(sunx, suny, R, 0.96f * sa);
+            g_mode(G_PAINT);
+            g_disc(sunx + R * 0.45f, suny - R * 0.2f, R * 0.92f, 0.0f);
+            g_mode(G_ADD);
+            g_glow(sunx - R * 0.28f, suny, R * (1.35f + 0.55f * glare), (0.20f + 0.20f * glare + 0.14f * flash_p) * sa);
         } else {
-            g_mode(G_PAINT);                     /* the slats: they sink through the sun and fatten as they go */
+            g_mode(G_ADD);
+            g_glow(sunx, suny, R * (1.85f + 0.65f * glare), (0.28f + 0.26f * glare + 0.18f * flash_p) * sa);
+            g_mode(G_MAX);
+            g_disc(sunx, suny, R, 0.96f * sa);
+            g_mode(G_PAINT);
             for (i = 0; i < 7; i++) {
-                f32 u = ((f32)i + slat) / 7.0f, y = cy - R * 0.15f + R * 1.2f * u, th = (1.0f + 6.5f * u) * (1.0f - 0.6f * glare);
+                f32 u = ((f32)i + fractf(t * (1.0f / 1.2f))) / 7.0f;
+                f32 y = suny - R * 0.12f + R * 1.18f * u;
+                f32 th = (1.2f + 6.2f * u) * (1.0f - 0.45f * glare);
                 g_rect(sunx - R - 2.0f, y, 2.0f * R + 4.0f, th, 0.0f);
             }
-            g_mode(G_MAX);
-            for (i = 1; i <= 2; i++)             /* GLARE: haze around it */
-                g_ring(sunx, cy, R + 5.0f * (f32)i + 2.0f * sin_turns(t * 0.2f + (f32)i * 0.3f), 1.0f, sat(glare * 1.6f - 0.3f * (f32)i) * 0.6f * sa);
+        }
+        g_mode(G_MAX);
+        for (i = 1; i <= 2; i++) {
+            f32 rr = R + 6.0f * (f32)i + 2.5f * beat_p;
+            g_ring(sunx, suny, rr, 1.3f, sat(0.25f + 0.65f * glare - 0.15f * (f32)i) * sa);
         }
     }
-    /* what stands on the horizon: wire mountains, mesas, or a skyline */
-    for (k = 0; k < 2; k++) {
-        f32 px = 0.0f, py = 0.0f;
-        for (i = 0; i <= 9; i++) {
-            f32 u = (f32)i / 9.0f, x = (k ? 148.0f : -6.0f) + 98.0f * u + par * 0.6f, hh = hsh((uint32_t)(i + k * 16 + algo * 3)), y;
-            f32 env = sin_turns(u * 0.5f) * (0.5f + 0.5f * (k ? u : 1.0f - u));
-            if (algo == 2 || algo == 7)
-                y = HZ - 6.0f - (f32)(int)(hh * 5.0f) * 6.0f * (0.4f + env);
-            else if (algo == 5)
-                y = HZ - (hh > 0.5f ? 20.0f : 5.0f) * (0.3f + env);
-            else
-                y = HZ - (5.0f + 34.0f * hh) * env * (algo == 3 ? 1.5f : 1.0f);
-            if (algo == 1 || algo == 6)
-                y = HZ;
-            if (i) {
-                if (algo == 2 || algo == 7 || algo == 5) {
-                    g_line(px, py, x, py, 1.2f, 0.8f * sa);
-                    g_line(x, py, x, y, 1.2f, 0.8f * sa);
-                } else
-                    g_line(px, py, x, y, 1.3f, 0.85f * sa);
-                if (algo != 1 && algo != 6)
-                    g_line(x, y, x + (x - 120.0f) * 0.05f, HZ, 1.0f, 0.28f * sa);
+    /* Crisp flanking horizon ridges / skyline silhouettes per algo */
+    if (algo != 1 && algo != 6) {
+        for (k = 0; k < 2; k++) {
+            f32 px = 0.0f, py = 0.0f;
+            for (i = 0; i <= 8; i++) {
+                f32 u = (f32)i / 8.0f;
+                f32 x = (k ? 152.0f : -6.0f) + 94.0f * u + par * 0.6f;
+                f32 hh = hsh((uint32_t)(i + k * 16 + algo * 3));
+                f32 env = sin_turns(u * 0.5f) * (0.5f + 0.5f * (k ? u : 1.0f - u));
+                f32 y;
+                if (algo == 2 || algo == 7)
+                    y = HZ - 5.0f - (f32)(int)(hh * 4.0f) * 5.0f * (0.4f + env);
+                else if (algo == 4)
+                    y = HZ - (hh > 0.45f ? 24.0f : 7.0f) * (0.35f + env);
+                else
+                    y = HZ - (4.0f + 28.0f * hh) * env * (algo == 3 ? 1.4f : 1.0f);
+                if (i) {
+                    if (algo == 2 || algo == 7 || algo == 4) {
+                        g_line(px, py, x, py, 1.1f, 0.72f * sa);
+                        g_line(x, py, x, y, 1.1f, 0.72f * sa);
+                    } else {
+                        g_line(px, py, x, y, 1.2f, 0.76f * sa);
+                    }
+                    g_line(x, y, x + (x - 120.0f) * 0.05f, HZ, 1.0f, 0.24f * sa);
+                }
+                px = x;
+                py = y;
             }
-            px = x; py = y;
         }
     }
+
+    /* ---- 2. Clean Horizon Cut & Perspective Ground Grid ---- */
     g_mode(G_PAINT);
     g_rect(-1.0f, HZ, 242.0f, 242.0f - HZ, 0.0f);
     g_mode(G_MAX);
-    g_line(0.0f, HZ, 240.0f, HZ, 1.2f, 0.9f);
+    g_line(0.0f, HZ, 240.0f, HZ, 1.5f, 0.95f);
 
-    /* the ground: a grid that runs at you, and lines that run to the vanishing point */
-    for (k = 0; k < 11; k++) {
-        f32 z = 0.95f + ((f32)(k + 1) - fractf(dist)) * 1.0f, y = HZ + DEP / z;
+    for (k = 0; k < 10; k++) {
+        f32 z = 0.9f + ((f32)(k + 1) - fractf(dist_p)) * 1.0f;
+        f32 y = HZ + DEP / z;
         if (y < 241.0f)
-            g_line(0.0f, y, 240.0f, y, 1.0f, sat(1.6f / z) * 0.55f);
+            g_line(0.0f, y, 240.0f, y, 1.0f, sat(1.6f / z) * 0.52f);
     }
-    for (i = -9; i <= 9; i++) {
+    for (i = -8; i <= 8; i++) {
         f32 vx = road_cx(HZ);
         if (i == 0) continue;
-        g_line(vx + (f32)i * 3.0f, HZ + 1.0f, 120.0f + (f32)i * 58.0f - curve * 20.0f, 241.0f, 1.0f, 0.34f);
+        g_line(vx + (f32)i * 4.0f, HZ + 1.0f, 120.0f + (f32)i * 64.0f - curve * 24.0f, 241.0f, 1.0f, 0.32f);
     }
-    /* the road: cut out of the grid with direct scanline spans, then its edges, rumble strips and lanes put back */
+
+    /* ---- 3. Octagonal Hyper-Tunnel Ribs (spanning full 240x240 height around sky & road shoulders) ---- */
+    for (k = 0; k < 6; k++) {
+        f32 z = 0.85f + ((f32)(k + 1) - fractf(dist_p * 0.48f)) * 1.6f;
+        f32 s = 1.0f / z;
+        f32 hw = 188.0f * s + 18.0f;
+        f32 hh = 148.0f * s + 10.0f;
+        f32 ch = 0.34f;
+        f32 tcx = 120.0f + par * (1.4f - 0.8f * s);
+        f32 tcy = HZ - 2.0f;
+        f32 a = sat(1.1f / z) * (0.42f + 0.36f * glare + 0.22f * flash_p);
+        f32 oct[16] = {
+            tcx - hw * (1.0f - ch), tcy - hh,
+            tcx + hw * (1.0f - ch), tcy - hh,
+            tcx + hw,               tcy - hh * (1.0f - ch),
+            tcx + hw,               tcy + hh * (1.0f - ch),
+            tcx + hw * (1.0f - ch), tcy + hh,
+            tcx - hw * (1.0f - ch), tcy + hh,
+            tcx - hw,               tcy + hh * (1.0f - ch),
+            tcx - hw,               tcy - hh * (1.0f - ch)
+        };
+        if (z > 0.75f && a > 0.05f)
+            g_poly(oct, 8, 1, 1.1f + 0.8f * s, a);
+    }
+
+    /* ---- 4. Perspective Highway Cutout + CHORUS Multi-Lane Strips ---- */
     for (i = (int)HZ + 1; i < 240; i++) {
         f32 rcx = road_cx((f32)i), rhw = road_hw((f32)i);
         int x0 = imax(0, ifloor(rcx - rhw)), x1 = imin(FB_W, ifloor(rcx + rhw) + 1);
@@ -416,115 +623,115 @@ static SMALL void turbo_draw(const Vis *vis)
         }
     }
     {
-        f32 xl[2 * 16], xr[2 * 16];
+        f32 xl[32], xr[32];
         for (i = 0; i < 16; i++) {
             f32 u = (f32)i / 15.0f, y = HZ + 1.0f + (239.0f - HZ) * u * u;
             xl[2 * i] = road_cx(y) - road_hw(y); xl[2 * i + 1] = y;
             xr[2 * i] = road_cx(y) + road_hw(y); xr[2 * i + 1] = y;
         }
-        g_poly(xl, 16, 0, 1.6f, 1.0f);
-        g_poly(xr, 16, 0, 1.6f, 1.0f);
+        g_poly(xl, 16, 0, 2.0f, 1.0f);
+        g_poly(xr, 16, 0, 2.0f, 1.0f);
     }
+
     lanes = 1 + (int)(chorus * 2.99f);
     for (k = 0; k < 8; k++) {
-        f32 z0 = 0.9f + ((f32)k - fractf(dist * 0.5f)) * 2.0f + 2.0f, z1 = z0 - 0.75f, y0, y1, q[8];
+        f32 z0 = 0.88f + ((f32)k - fractf(dist_p * 0.5f)) * 2.0f + 2.0f, z1 = z0 - 0.8f, y0, y1;
         int ln;
-        if (z1 < 0.92f) z1 = 0.92f;
+        if (z1 < 0.90f) z1 = 0.90f;
         if (z0 <= z1) continue;
         y0 = HZ + DEP / z0; y1 = HZ + DEP / z1;
-        for (ln = 0; ln < lanes + 2; ln++) {     /* (the last two are the rumble strips on the edges) */
+        for (ln = 0; ln < lanes + 2; ln++) {
             f32 off, hw0, hw1, a;
             if (ln < lanes) {
-                off = lanes == 1 ? 0.0f : ((f32)ln / (f32)(lanes - 1) - 0.5f) * (lanes == 2 ? 0.7f : 1.1f);
-                hw0 = road_hw(y0) * 0.03f; hw1 = road_hw(y1) * 0.03f; a = 0.95f;
+                off = lanes == 1 ? 0.0f : ((f32)ln / (f32)(lanes - 1) - 0.5f) * (lanes == 2 ? 0.68f : 1.06f);
+                hw0 = road_hw(y0) * 0.032f; hw1 = road_hw(y1) * 0.032f; a = 0.95f;
             } else {
-                off = ln == lanes ? -0.93f : 0.93f;
-                hw0 = road_hw(y0) * 0.055f; hw1 = road_hw(y1) * 0.055f; a = 0.7f;
+                off = ln == lanes ? -0.94f : 0.94f;
+                hw0 = road_hw(y0) * 0.058f; hw1 = road_hw(y1) * 0.058f; a = 0.72f;
             }
-            q[0] = road_cx(y0) + off * road_hw(y0) - hw0; q[1] = y0;
-            q[2] = road_cx(y0) + off * road_hw(y0) + hw0; q[3] = y0;
-            q[4] = road_cx(y1) + off * road_hw(y1) + hw1; q[5] = y1;
-            q[6] = road_cx(y1) + off * road_hw(y1) - hw1; q[7] = y1;
-            g_fill(q, 4, a * sat(3.0f / z0));
+            quad(road_cx(y0) + off * road_hw(y0) - hw0, y0,
+                 road_cx(y0) + off * road_hw(y0) + hw0, y0,
+                 road_cx(y1) + off * road_hw(y1) + hw1, y1,
+                 road_cx(y1) + off * road_hw(y1) - hw1, y1, a * sat(2.8f / z0));
         }
     }
 
-    /* what goes by: far things first */
-    for (k = 0; k < NOBJ; k++) {
-        ob[k].z -= speed * dt;
-        if (ob[k].z < 0.86f) {
-            ob[k].z += (f32)NOBJ * 1.3f;
-            ob[k].lit = 0;
-            ob[k].seed = hsh((uint32_t)(dist * 31.0f) + (uint32_t)k * 131u);
+    /* ---- 5. Laser Pylons Hurtling Past on Both Shoulders ---- */
+    for (k = 0; k < NPYLON; k++) {
+        pylons[k].z -= speed * dt;
+        pylons[k].flash = maxf(0.0f, pylons[k].flash - dt * 2.8f);
+        if (pylons[k].z < 0.85f) {
+            pylons[k].z += (f32)NPYLON * 1.15f;
+            pylons[k].flash = 0.0f;
         }
     }
-    for (i = 0; i < NOBJ; i++) {
+    for (i = 0; i < NPYLON; i++) {
         int j, idx = -1;
-        f32 y, s, x;
-        for (j = 0; j < NOBJ && idx < 0; j++) {  /* the i-th furthest */
+        f32 y, s, x, h, pw, a;
+        for (j = 0; j < NPYLON && idx < 0; j++) {
             int rank = 0;
-            for (k = 0; k < NOBJ; k++)
-                if (ob[k].z > ob[j].z || (ob[k].z == ob[j].z && k < j))
+            for (k = 0; k < NPYLON; k++)
+                if (pylons[k].z > pylons[j].z || (pylons[k].z == pylons[j].z && k < j))
                     rank++;
-            if (rank == i)
-                idx = j;
+            if (rank == i) idx = j;
         }
-        if (idx < 0)
-            continue;
-        y = HZ + DEP / ob[idx].z;
-        s = 1.0f / ob[idx].z;
-        x = road_cx(y) + (f32)ob[idx].side * (road_hw(y) + 30.0f * s + 60.0f * s * ob[idx].seed * (algo == 6 || algo == 2 ? 1.0f : 0.3f));
-        thing(algo, x, y, s, sat(2.6f * s + 0.15f) * sa * (ob[idx].lit ? 1.0f : 0.85f), ob[idx].seed, t, ob[idx].lit);
+        if (idx < 0) continue;
+        y = HZ + DEP / pylons[idx].z;
+        s = 1.0f / pylons[idx].z;
+        x = road_cx(y) + (f32)pylons[idx].side * (road_hw(y) + 22.0f * s);
+        h = 115.0f * s;
+        pw = 5.0f * s + 1.2f;
+        a = sat(2.2f * s + 0.15f) * (0.70f + 0.30f * pylons[idx].flash);
+        g_mode(G_MAX);
+        quad(x - pw, y, x + pw, y, x + pw * 0.4f, y - h, x - pw * 0.4f, y - h, 0.25f * a);
+        g_line(x - pw, y, x - pw * 0.4f, y - h, 1.3f, a);
+        g_line(x + pw, y, x + pw * 0.4f, y - h, 1.3f, a);
+        g_line(x - pw * 0.4f, y - h, x + pw * 0.4f, y - h, 1.5f, a);
+        if (pylons[idx].flash > 0.05f || glare > 0.55f) {
+            f32 la = maxf(pylons[idx].flash, (glare - 0.55f) * 1.2f) * a;
+            g_mode(G_ADD);
+            g_beam(x, y - h, x, y - h - 78.0f * s, 3.0f * s + 1.0f, 0.6f, la * 0.85f, 0.0f, 0.5f);
+            g_disc(x, y - h, 2.5f * s + 1.0f, la);
+            g_mode(G_MAX);
+        }
     }
 
-    /* the car */
+    /* ---- 6. THE GIANT REAR-VIEW DOG-CAR (facing forward into traffic, ~110px wide) ---- */
+    draw_giant_dog(lev, drive, glare);
+
+    /* ---- 7. Outer Hyperspace Speed-Lines on DRIVE / Note Surges ---- */
     {
-        f32 x = 120.0f + steer * 46.0f, y = 216.0f + bounce * 0.25f, q[8], lean = clampf(steerv * 0.9f, -4.0f, 4.0f);
-        g_mode(G_PAINT);
-        g_rect(x - 34.0f, y - 20.0f, 68.0f, 28.0f, 0.0f);
-        g_mode(G_MAX);
-        g_rect(x - 32.0f, y - 3.0f, 10.0f, 9.0f, 0.75f);                           /* tyres */
-        g_rect(x + 22.0f, y - 3.0f, 10.0f, 9.0f, 0.75f);
-        q[0] = x - 32.0f; q[1] = y; q[2] = x + 32.0f; q[3] = y; q[4] = x + 29.0f + lean; q[5] = y - 17.0f; q[6] = x - 29.0f + lean; q[7] = y - 17.0f;
-        g_fill(q, 4, 1.0f);                                                          /* the body */
-        q[0] = x - 23.0f + lean; q[1] = y - 17.0f; q[2] = x + 23.0f + lean; q[3] = y - 17.0f; q[4] = x + 16.0f + lean * 1.6f; q[5] = y - 30.0f; q[6] = x - 16.0f + lean * 1.6f; q[7] = y - 30.0f;
-        g_fill(q, 4, 1.0f);                                                          /* the cabin */
-        g_line(x - 27.0f + lean * 1.6f, y - 33.0f, x + 27.0f + lean * 1.6f, y - 33.0f, 2.6f, 1.0f);    /* the wing */
-        g_line(x - 21.0f + lean * 1.6f, y - 33.0f, x - 20.0f + lean, y - 26.0f, 2.0f, 1.0f);
-        g_line(x + 21.0f + lean * 1.6f, y - 33.0f, x + 20.0f + lean, y - 26.0f, 2.0f, 1.0f);
-        g_mode(G_PAINT);
-        q[0] = x - 19.0f + lean; q[1] = y - 19.0f; q[2] = x + 19.0f + lean; q[3] = y - 19.0f; q[4] = x + 13.5f + lean * 1.6f; q[5] = y - 28.0f; q[6] = x - 13.5f + lean * 1.6f; q[7] = y - 28.0f;
-        g_fill(q, 4, 0.0f);                                                          /* the back window */
-        g_rect(x - 28.0f + lean * 0.8f, y - 13.5f, 56.0f, 5.5f, 0.0f);               /* the light bar's slot */
-        g_rect(x - 30.0f, y - 4.5f, 60.0f, 1.2f, 0.0f);                              /* the bumper line */
-        g_mode(G_MAX);
-        for (i = 0; i < 6; i++) {                /* the light bar: it runs outward from the middle with the music */
-            f32 on = sat(lev * 6.0f - (f32)(i < 3 ? 2 - i : i - 3) * 1.6f + 0.35f) ;
-            g_rect(x - 27.0f + lean * 0.8f + (f32)i * 9.2f, y - 12.5f, 7.6f, 3.5f, 0.35f + 0.65f * on);
-        }
-        g_line(x - 6.0f + lean, y - 21.0f, x - 6.0f + lean * 1.4f, y - 25.0f, 3.0f, 0.8f);       /* two headrests */
-        g_line(x + 7.0f + lean, y - 21.0f, x + 7.0f + lean * 1.4f, y - 25.0f, 3.0f, 0.8f);
-        if (drive > 0.3f)                        /* DRIVE: flame in the pipes */
-            for (i = -1; i <= 1; i += 2) {
-                f32 fl = (drive - 0.3f) * (5.0f + 6.0f * hsh((uint32_t)(t * 30.0f) + (uint32_t)(i + 2)));
-                g_line(x + (f32)i * 15.0f, y + 2.0f, x + (f32)i * 15.0f, y + 2.0f + fl, 2.5f, 0.9f);
+        f32 rush = sat(drive * 0.88f + flash_p * 0.80f - 0.14f);
+        if (rush > 0.05f) {
+            g_mode(G_ADD);
+            for (i = 0; i < 14; i++) {
+                f32 an = (f32)i * (1.0f / 14.0f) + 0.025f * sin_turns(t * (1.0f / 1.2f) + (f32)i * 0.13f);
+                f32 cs = cos_turns(an), sn = sin_turns(an);
+                f32 r0 = 88.0f + 16.0f * fractf(t * 2.5f + (f32)i * 0.37f);
+                f32 r1 = r0 + 30.0f + 40.0f * rush;
+                g_beam(120.0f + cs * r0, 120.0f + sn * r0,
+                       120.0f + cs * r1, 120.0f + sn * r1,
+                       0.8f, 2.8f, 0.0f, 0.70f * rush, 0.4f);
             }
+            g_mode(G_MAX);
+        }
     }
 
+    /* ---- 8. Easter Egg: Rearview Mirror Siren (CUE_TURBO) ---- */
     mirror(vis);
 
-    /* TAPE: a band of the picture slips sideways and crawls up the screen, with dropouts in it */
-    if (tape > 0.03f) {
-        int y0, hgt = 3 + (int)(tape * 14.0f), y, x, sh;
-        tear_y -= dt * (18.0f + 50.0f * tape);
-        if (tear_y < -20.0f)
-            tear_y = 250.0f + 60.0f * hsh((uint32_t)(t * 3.0f));
+    /* ---- 9. TAPE Horizontal Glitch Tear ---- */
+    if (tape > 0.05f) {
+        int y0, hgt = 5 + (int)(tape * 18.0f), y, x, sh;
+        tear_y -= dt * (36.0f + 78.0f * tape);
+        if (tear_y < -20.0f) tear_y = 248.0f;
         y0 = (int)tear_y;
         for (y = y0; y < y0 + hgt; y++) {
             uint8_t *row;
             if (y < 0 || y >= FB_H) continue;
             row = &g_fb[y * FB_W];
-            sh = (int)(tape * 26.0f * sin_turns((f32)(y - y0) / (f32)hgt * 0.5f)) + (int)(3.0f * tape * (hsh((uint32_t)y + (uint32_t)(t * 20.0f)) - 0.5f) * 6.0f);
+            sh = (int)(tape * 34.0f * sin_turns((f32)(y - y0) / (f32)hgt * 0.5f))
+               + (int)(10.0f * tape * (hsh((uint32_t)y + frame_cnt * 31u) - 0.5f));
             if (sh > 0) {
                 for (x = FB_W - 1; x >= sh; x--) row[x] = row[x - sh];
                 for (x = 0; x < sh; x++) row[x] = 0;
@@ -533,9 +740,10 @@ static SMALL void turbo_draw(const Vis *vis)
                 for (x = FB_W + sh; x < FB_W; x++) row[x] = 0;
             }
         }
-        for (i = 0; i < (int)(tape * 9.0f); i++) {
-            f32 nx = hsh((uint32_t)(t * 24.0f) * 7u + (uint32_t)i) * 240.0f, ny = (f32)y0 + hsh((uint32_t)(t * 24.0f) * 13u + (uint32_t)i) * (f32)hgt;
-            g_line(nx, ny, nx + 6.0f + 14.0f * tape, ny, 1.0f, 0.8f);
+        for (i = 0; i < (int)(tape * 10.0f); i++) {
+            f32 nx = hsh(frame_cnt * 7u + (uint32_t)i) * 240.0f;
+            f32 ny = (f32)y0 + hsh(frame_cnt * 13u + (uint32_t)i) * (f32)hgt;
+            g_line(nx, ny, nx + 8.0f + 16.0f * tape, ny, 1.2f, 0.9f);
         }
     }
 }

@@ -152,327 +152,363 @@ static void koi_post(const Blk *b, f32 *l, f32 *r, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NFISH 10
-#define NJ 9
+#define NFISH 6
+#define NJ 14
 #define NRIP 10
-#define NTR 6
-#define NDROP 12
+#define NDROP 14
 
-typedef struct Fish {
-    f32 j[NJ][2];                /* the spine, head first: each joint is towed by the one ahead */
-    f32 hx, hy;                  /* which way it is facing */
-    f32 sp, tx, ty, ph, ex, wait, fa;
-    f32 tr[NTR][2];              /* where its tail has been */
-    f32 tr_t;
-    uint8_t tr_i, chase;
-} Fish;
-typedef struct Rip { f32 x, y, age, hard; } Rip;
+typedef struct KoiFish {
+    f32 j[NJ][2];
+    f32 hx, hy;
+    f32 sp, tx, ty, ph, ex, fa, flare;
+    uint8_t chase;
+} KoiFish;
+typedef struct KoiRip { f32 x, y, age, hard; } KoiRip;
 
-static Fish fish[NFISH];
-static Rip rip[NRIP];
-static struct { f32 x, y, age; } drop[NDROP];
+static KoiFish fish[NFISH];
+static KoiRip rip[NRIP];
+static struct { f32 x, y, age; } rain_drop[NDROP];
 static uint32_t vser[NVOICE];
-static f32 kR, bloom, drop_acc, pad_kick[5];
+static f32 k_scale, drop_acc, lev_s;
 static int rip_i, drop_i;
 
-static const struct { uint8_t n; f32 R; } FK[NALGO] = {
-    {3, 8.5f}, {5, 6.0f}, {10, 3.0f}, {4, 7.0f}, {2, 9.5f}, {6, 5.5f}, {1, 14.0f}, {4, 7.0f},
-};
-static const f32 PAD[5][4] = {                   /* x, y, radius, where the notch points (turns) */
-    {196.0f, 40.0f, 22.0f, 0.36f}, {223.0f, 80.0f, 13.0f, 0.55f}, {26.0f, 122.0f, 15.0f, 0.93f},
-    {42.0f, 206.0f, 24.0f, 0.8f}, {88.0f, 224.0f, 12.0f, 0.62f},
+static const struct { uint8_t n; f32 sc; } FK[NALGO] = {
+    {2, 1.04f}, /* PAN */
+    {3, 0.92f}, /* TONGUE */
+    {6, 0.62f}, /* KALIMBA */
+    {2, 1.00f}, /* MARIMBA */
+    {2, 0.98f}, /* DROPS */
+    {2, 1.04f}, /* GAMELAN */
+    {1, 1.24f}, /* BOWL */
+    {3, 0.94f}, /* RAIN */
 };
 
-static f32 hsh(uint32_t n) { n = (n ^ 61u) ^ (n >> 16); n *= 9u; n ^= n >> 4; n *= 0x27d4eb2du; n ^= n >> 15; return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f); }
-
-/* half the body's width along its length: a blunt head, widest at the shoulder, down to the wrist of the tail */
-static f32 fish_w(f32 u)
+static f32 hsh(uint32_t n)
 {
-    f32 t;
-    if (u < 0.2f)
-        return 0.62f + 0.38f * smooth01(u * 5.0f);
-    t = (u - 0.2f) * 1.25f;
-    return 1.0f - 0.82f * t * (0.55f + 0.45f * t);
+    n = (n ^ 61u) ^ (n >> 16);
+    n *= 9u;
+    n ^= n >> 4;
+    n *= 0x27d4eb2du;
+    n ^= n >> 15;
+    return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f);
 }
 
-static void fish_place(Fish *f, int i, f32 seg)
+static APART void draw_corner_ticks(f32 len, f32 w, f32 a)
+{
+    g_line(0.0f, 0.0f, len, 0.0f, w, a);
+    g_line(0.0f, 0.0f, 0.0f, len, w, a);
+    g_line(239.0f, 0.0f, 239.0f - len, 0.0f, w, a);
+    g_line(239.0f, 0.0f, 239.0f, len, w, a);
+    g_line(0.0f, 239.0f, len, 239.0f, w, a);
+    g_line(0.0f, 239.0f, 0.0f, 239.0f - len, w, a);
+    g_line(239.0f, 239.0f, 239.0f - len, 239.0f, w, a);
+    g_line(239.0f, 239.0f, 239.0f, 239.0f - len, w, a);
+}
+
+static void fish_place(KoiFish *f, int i, f32 seg)
 {
     int j;
-    f32 x = 30.0f + 180.0f * hsh((uint32_t)i + 11u), y = 30.0f + 180.0f * hsh((uint32_t)i + 31u), s = (i & 1) ? -1.0f : 1.0f;
+    f32 u = (f32)i * 0.27f;
+    f32 x = 120.0f + 70.0f * sin_turns(u);
+    f32 y = 120.0f + 52.0f * sin_turns(u * 2.0f);
+    f32 dx = cos_turns(u), dy = 1.4f * cos_turns(u * 2.0f);
+    f32 inv = rsqrtf(dx * dx + dy * dy + 1e-4f);
+    dx *= inv;
+    dy *= inv;
     for (j = 0; j < NJ; j++) {
-        f->j[j][0] = x - s * seg * (f32)j;
-        f->j[j][1] = y;
+        f->j[j][0] = x - dx * seg * (f32)j;
+        f->j[j][1] = y - dy * seg * (f32)j;
     }
-    for (j = 0; j < NTR; j++) {
-        f->tr[j][0] = f->j[NJ - 1][0];
-        f->tr[j][1] = f->j[NJ - 1][1];
-    }
-    f->hx = s; f->hy = 0.0f;
-    f->sp = 12.0f;
-    f->tx = x; f->ty = y;
+    f->hx = dx;
+    f->hy = dy;
+    f->sp = 34.0f;
+    f->tx = x + dx * 20.0f;
+    f->ty = y + dy * 20.0f;
     f->ph = hsh((uint32_t)i + 51u);
-    f->ex = 0.0f; f->wait = 0.0f; f->fa = 0.0f;
-    f->tr_t = 0.0f; f->tr_i = 0; f->chase = 0;
+    f->ex = 0.0f;
+    f->fa = 0.0f;
+    f->flare = 0.0f;
+    f->chase = 0;
 }
 
-static void fish_move(Fish *f, int i, int algo, f32 R, f32 lev, f32 dt, uint32_t *rng)
+static APART void fish_move(KoiFish *f, int i, int algo, f32 scale, f32 lev, f32 ripple, f32 t, f32 dt)
 {
-    f32 seg = R * 0.8f, hx = f->j[0][0], hy = f->j[0][1], dx, dy, d2, inv, cr, dot, amt, ang, want, base = R < 4.0f ? 30.0f : 15.0f + lev * 10.0f;
+    f32 seg = 7.2f * scale;
+    f32 hx = f->j[0][0], hy = f->j[0][1];
+    f32 dx, dy, d2, inv, cr, dot, amt, ang, want;
+    f32 base = (algo == 2 ? 54.0f : 38.0f) + 22.0f * lev + 16.0f * ripple;
     int j;
 
-    dx = f->tx - hx; dy = f->ty - hy;
+    dx = f->tx - hx;
+    dy = f->ty - hy;
     d2 = dx * dx + dy * dy;
-    if (f->chase && (d2 < (R * 2.0f + 9.0f) * (R * 2.0f + 9.0f) || f->ex <= 0.0f)) {       /* got there: nothing to eat after all */
+    if (f->chase && (d2 < (18.0f * scale) * (18.0f * scale) || f->ex <= 0.05f))
         f->chase = 0;
-        f->wait = 0.0f;
-    }
+
     if (!f->chase) {
-        f->wait -= dt;
-        if (algo == 1) {                         /* TONGUE: they go round, nose to tail */
-            f32 rx = hx - 120.0f, ry = hy - 120.0f, ri = rsqrtf(rx * rx + ry * ry + 0.01f);
-            rx *= ri; ry *= ri;
-            f->tx = 120.0f + rx * 64.0f - ry * 46.0f;
-            f->ty = 120.0f + ry * 64.0f + rx * 46.0f;
-        } else if (algo == 2 && i > 0) {         /* KALIMBA: a school, and the first of them leads it */
-            f->tx = fish[0].j[3][0] + (hsh((uint32_t)i + 71u) - 0.5f) * 76.0f;
-            f->ty = fish[0].j[3][1] + (hsh((uint32_t)i + 91u) - 0.5f) * 76.0f;
-        } else if (f->wait <= 0.0f || d2 < 400.0f) {
-            f->tx = 26.0f + 188.0f * rng_f(rng);
-            f->ty = 26.0f + 188.0f * rng_f(rng);
-            f->wait = 3.0f + 5.0f * rng_f(rng);
+        if (algo == 1) {
+            /* TONGUE: tight nose-to-tail sonar vortex */
+            f32 rx = hx - 120.0f, ry = hy - 120.0f;
+            f32 ri = rsqrtf(rx * rx + ry * ry + 1.0f);
+            rx *= ri;
+            ry *= ri;
+            f->tx = 120.0f + rx * 64.0f - ry * 48.0f;
+            f->ty = 120.0f + ry * 64.0f + rx * 48.0f;
+        } else if (algo == 2 && i > 0) {
+            /* KALIMBA: schooling cyber-minnows trailing apex koi */
+            f32 side = (i & 1) ? 1.0f : -1.0f;
+            f->tx = fish[0].j[3][0] - fish[0].hy * side * (16.0f + 12.0f * (f32)(i / 2));
+            f->ty = fish[0].j[3][1] + fish[0].hx * side * (16.0f + 12.0f * (f32)(i / 2));
+        } else {
+            /* Fluid full-screen figure-8 Lissajous patrol */
+            f32 u = fractf(t * (0.056f + 0.016f * ripple + 0.012f * lev) + (f32)i * 0.48f + 0.045f);
+            f->tx = 120.0f + 76.0f * sin_turns(u);
+            f->ty = 120.0f + 56.0f * sin_turns(u * 2.0f);
         }
-        dx = f->tx - hx; dy = f->ty - hy;
+        dx = f->tx - hx;
+        dy = f->ty - hy;
         d2 = dx * dx + dy * dy;
     }
-    f->ex = maxf(0.0f, f->ex - dt * 0.45f);
-    inv = rsqrtf(d2 + 0.01f);
-    dx *= inv; dy *= inv;
-    cr = f->hx * dy - f->hy * dx;                /* turn towards it, as fast as a fish can and no faster */
+
+    f->ex = maxf(0.0f, f->ex - dt * 0.55f);
+    f->flare = maxf(0.0f, f->flare - dt * 1.15f);
+    inv = rsqrtf(d2 + 0.25f);
+    dx *= inv;
+    dy *= inv;
+    cr = f->hx * dy - f->hy * dx;
     dot = f->hx * dx + f->hy * dy;
     amt = dot < 0.0f ? (cr >= 0.0f ? 1.0f : -1.0f) : cr;
-    want = base * (1.0f + 4.0f * f->ex);
-    ang = amt * want / (R * 3.6f) * dt;         /* a long fish cannot turn in its own length */
-    hx = f->hx - f->hy * ang; hy = f->hy + f->hx * ang;
+    want = base * (1.0f + 1.6f * f->ex);
+    ang = amt * want / maxf(16.0f, 26.0f * scale) * dt;
+    hx = f->hx - f->hy * ang;
+    hy = f->hy + f->hx * ang;
     inv = rsqrtf(hx * hx + hy * hy + 1e-6f);
-    f->hx = hx * inv; f->hy = hy * inv;
-    want *= 0.3f + 0.7f * maxf(0.0f, dot);       /* it slows to turn */
-    f->sp += (want - f->sp) * minf(1.0f, dt * 3.0f);
-    f->ph = fractf(f->ph + dt * (0.55f + f->sp * 0.045f));
+    f->hx = hx * inv;
+    f->hy = hy * inv;
+    want *= 0.45f + 0.55f * maxf(0.0f, dot);
+    f->sp += (want - f->sp) * minf(1.0f, dt * 4.5f);
+    f->ph = fractf(f->ph + dt * (0.85f + f->sp * 0.025f + 0.45f * ripple));
+
     f->j[0][0] += f->hx * f->sp * dt;
     f->j[0][1] += f->hy * f->sp * dt;
     for (j = 1; j < NJ; j++) {
-        f32 ex = f->j[j][0] - f->j[j - 1][0], ey = f->j[j][1] - f->j[j - 1][1], k = seg * rsqrtf(ex * ex + ey * ey + 1e-4f);
+        f32 ex = f->j[j][0] - f->j[j - 1][0];
+        f32 ey = f->j[j][1] - f->j[j - 1][1];
+        f32 k = seg * rsqrtf(ex * ex + ey * ey + 1e-4f);
         f->j[j][0] = f->j[j - 1][0] + ex * k;
         f->j[j][1] = f->j[j - 1][1] + ey * k;
-        if (j >= 2) {                            /* a spine, not a rope: it wants to be straight */
-            f32 stiff = minf(0.5f, dt * 3.0f);
+        if (j >= 2) {
+            f32 stiff = minf(0.45f, dt * 3.5f);
             f->j[j][0] += (2.0f * f->j[j - 1][0] - f->j[j - 2][0] - f->j[j][0]) * stiff;
             f->j[j][1] += (2.0f * f->j[j - 1][1] - f->j[j - 2][1] - f->j[j][1]) * stiff;
+            ex = f->j[j][0] - f->j[j - 1][0];
+            ey = f->j[j][1] - f->j[j - 1][1];
+            k = seg * rsqrtf(ex * ex + ey * ey + 1e-4f);
+            f->j[j][0] = f->j[j - 1][0] + ex * k;
+            f->j[j][1] = f->j[j - 1][1] + ey * k;
         }
-    }
-    f->tr_t += f->sp * dt / maxf(8.0f, R * 1.7f);
-    if (f->tr_t >= 1.0f) {
-        f->tr_t = 0.0f;
-        f->tr_i = (uint8_t)((f->tr_i + 1) % NTR);
-        f->tr[f->tr_i][0] = f->j[NJ - 1][0];
-        f->tr[f->tr_i][1] = f->j[NJ - 1][1];
     }
 }
 
-static void fish_draw(const Fish *f, int i, f32 R, f32 dim, f32 linger)
+static APART void draw_cyber_koi(const KoiFish *f, f32 scale, f32 wave_amp, f32 flare, f32 linger, f32 dim)
 {
-    f32 D[NJ][2], Q[NJ][2], a = f->fa * dim, tri[6], sw, bx, by, px, py, fl, live = sat(f->sp * (1.0f / 40.0f));
-    int j, s, style = i & 3, small = R < 4.0f, ntr;
+    f32 jx[NJ], jy[NJ], nx[NJ], ny[NJ];
+    f32 a = f->fa * dim;
+    f32 ds = 7.2f * scale;
+    int i;
 
     if (a < 0.02f)
         return;
-    /* the wake: the rings its tail left behind. LINGER keeps more of them. */
-    ntr = small ? 2 : 1 + (int)(linger * (f32)(NTR - 1) + 0.5f);
-    for (j = 0; j < ntr; j++) {
-        int idx = ((int)f->tr_i - j + NTR) % NTR;
-        f32 u = ((f32)j + f->tr_t) / (f32)ntr;
-        if (u < 1.0f)
-            g_ring(f->tr[idx][0], f->tr[idx][1], R * 0.3f + 1.0f + u * (f32)ntr * (1.6f + R * 0.2f), 1.0f, a * 0.4f * (1.0f - u));
-    }
-    for (j = 0; j < NJ; j++) {                   /* the swimming: a wave that grows towards the tail */
-        f32 u = (f32)j / (f32)(NJ - 1), ex, ey, k, off;
-        if (j == 0) { ex = f->hx; ey = f->hy; }
-        else {
-            ex = f->j[j - 1][0] - f->j[j][0]; ey = f->j[j - 1][1] - f->j[j][1];
-            k = rsqrtf(ex * ex + ey * ey + 1e-4f);
-            ex *= k; ey *= k;
+
+    for (i = 0; i < NJ; i++) {
+        f32 frac = (f32)i / (f32)(NJ - 1);
+        f32 ex, ey, inv, lat;
+        if (i == 0) {
+            ex = f->hx;
+            ey = f->hy;
+        } else {
+            ex = f->j[i - 1][0] - f->j[i][0];
+            ey = f->j[i - 1][1] - f->j[i][1];
+            inv = rsqrtf(ex * ex + ey * ey + 1e-4f);
+            ex *= inv;
+            ey *= inv;
         }
-        Q[j][0] = ex; Q[j][1] = ey;
-        off = R * 0.55f * u * u * sin_turns(f->ph - u * 0.75f) * (0.45f + 0.55f * live);
-        D[j][0] = f->j[j][0] - ey * off;
-        D[j][1] = f->j[j][1] + ex * off;
+        nx[i] = -ey;
+        ny[i] = ex;
+        lat = sin_turns(f->ph - frac * 0.68f) * wave_amp * scale * (0.12f + 0.88f * frac * frac);
+        jx[i] = f->j[i][0] + nx[i] * lat;
+        jy[i] = f->j[i][1] + ny[i] * lat;
     }
-    /* the tail fin: two lobes that follow the wave a moment late */
-    bx = -Q[NJ - 1][0]; by = -Q[NJ - 1][1]; px = -by; py = bx;
-    sw = sin_turns(f->ph - 0.95f) * (0.4f + 0.6f * live);
-    fl = style == 2 && !small ? 1.45f : 1.0f;    /* one of them has the long fins */
-    for (s = -1; s <= 1; s += 2) {
-        f32 sd = (f32)s * R * 1.15f * fl + sw * R * 0.9f;
-        tri[0] = D[NJ - 1][0] - bx * R * 0.3f; tri[1] = D[NJ - 1][1] - by * R * 0.3f;
-        tri[2] = D[NJ - 1][0] + bx * R * 2.1f * fl + px * sd; tri[3] = D[NJ - 1][1] + by * R * 2.1f * fl + py * sd;
-        tri[4] = D[NJ - 1][0] + bx * R * 1.15f * fl + px * sw * R * 0.5f; tri[5] = D[NJ - 1][1] + by * R * 1.15f * fl + py * sw * R * 0.5f;
-        g_fill(tri, 3, a * 0.7f);
+
+    /* Ghostly caudal wake behind tail (LINGER) */
+    {
+        int nw = 3 + (int)(linger * 4.5f);
+        f32 tx = jx[NJ - 1] - jx[NJ - 2], ty = jy[NJ - 1] - jy[NJ - 2];
+        f32 inv = rsqrtf(tx * tx + ty * ty + 1e-4f);
+        f32 px0 = jx[NJ - 1], py0 = jy[NJ - 1];
+        tx *= inv;
+        ty *= inv;
+        g_mode(G_ADD);
+        for (i = 0; i < nw; i++) {
+            f32 frac = 1.0f + (f32)(i + 1) * 0.09f;
+            f32 lat = sin_turns(f->ph - frac * 0.68f) * wave_amp * scale;
+            f32 px1 = jx[NJ - 1] + tx * ds * (f32)(i + 1) + nx[NJ - 1] * lat * 0.35f;
+            f32 py1 = jy[NJ - 1] + ty * ds * (f32)(i + 1) + ny[NJ - 1] * lat * 0.35f;
+            f32 wa = (1.0f - (f32)i / (f32)nw) * (0.18f + 0.32f * flare + 0.18f * linger) * a;
+            f32 w0 = maxf(0.8f, (3.4f - (f32)i * 0.40f) * scale);
+            f32 w1 = maxf(0.6f, (2.8f - (f32)i * 0.40f) * scale);
+            g_beam(px0, py0, px1, py1, w0, w1, wa, wa * 0.55f, 1.0f);
+            px0 = px1;
+            py0 = py1;
+        }
+        g_mode(G_MAX);
     }
-    if (!small) {                                /* the two fins it steers with */
-        f32 fp = 0.5f + 0.5f * sin_turns(f->ph * 2.0f + 0.2f);
-        px = -Q[2][1]; py = Q[2][0];
-        for (s = -1; s <= 1; s += 2) {
-            f32 sd = (f32)s;
-            tri[0] = D[1][0] + px * sd * R * 0.7f; tri[1] = D[1][1] + py * sd * R * 0.7f;
-            tri[2] = D[2][0] + px * sd * R * (1.5f + 0.35f * fp) * fl - Q[2][0] * R * (1.25f - 0.45f * fp); tri[3] = D[2][1] + py * sd * R * (1.5f + 0.35f * fp) * fl - Q[2][1] * R * (1.25f - 0.45f * fp);
-            tri[4] = D[3][0] + px * sd * R * 0.75f; tri[5] = D[3][1] + py * sd * R * 0.75f;
-            g_fill(tri, 3, a * 0.6f);
+
+    /* Forked scythe caudal tail at joint NJ-1 */
+    {
+        f32 tx = jx[NJ - 1] - jx[NJ - 2], ty = jy[NJ - 1] - jy[NJ - 2];
+        f32 inv = rsqrtf(tx * tx + ty * ty + 1e-4f);
+        int sgn;
+        tx *= inv;
+        ty *= inv;
+        for (sgn = -1; sgn <= 1; sgn += 2) {
+            f32 spread = (f32)sgn * (14.5f + 4.5f * flare) * scale;
+            f32 tail_len = (28.0f + 7.5f * flare) * scale;
+            f32 tipx = jx[NJ - 1] + tx * tail_len + nx[NJ - 1] * spread;
+            f32 tipy = jy[NJ - 1] + ty * tail_len + ny[NJ - 1] * spread;
+            f32 midx = jx[NJ - 1] + tx * tail_len * 0.52f + nx[NJ - 1] * spread * 0.78f;
+            f32 midy = jy[NJ - 1] + ty * tail_len * 0.52f + ny[NJ - 1] * spread * 0.78f;
+            g_beam(jx[NJ - 1], jy[NJ - 1], midx, midy, 2.2f * scale, 3.2f * scale, 0.88f * a, 0.72f * a, 0.0f);
+            g_beam(midx, midy, tipx, tipy, 3.2f * scale, 0.6f, 0.72f * a, 0.25f * a, 0.0f);
+            g_line(jx[NJ - 1], jy[NJ - 1], midx * 0.5f + jx[NJ - 1] * 0.5f + tx * 8.0f * scale,
+                   midy * 0.5f + jy[NJ - 1] * 0.5f + ty * 8.0f * scale, 1.1f * scale, 0.58f * a);
         }
     }
-    /* the body */
-    if (style == 1 && !small) {                  /* a dark one: an outline, with the water showing through */
-        for (s = 0; s < 2 * NJ - 1; s++) {
-            f32 u = (f32)s / (f32)(2 * NJ - 2), x = s & 1 ? (D[s / 2][0] + D[s / 2 + 1][0]) * 0.5f : D[s / 2][0], y = s & 1 ? (D[s / 2][1] + D[s / 2 + 1][1]) * 0.5f : D[s / 2][1];
-            g_disc(x, y, R * fish_w(u) + 1.1f, a * 0.9f);
+
+    /* Sleek pectoral & pelvic scythe fins */
+    if (scale > 0.55f) {
+        int fidx, sgn;
+        for (fidx = 0; fidx < 2; fidx++) {
+            int ji = fidx == 0 ? 3 : 8;
+            f32 span = (fidx == 0 ? 24.5f : 12.5f) * scale * (1.0f + 0.16f * flare);
+            f32 back = (fidx == 0 ? 14.5f : 9.5f) * scale;
+            f32 bx = jx[ji + 1] - jx[ji - 1], by = jy[ji + 1] - jy[ji - 1];
+            f32 inv = rsqrtf(bx * bx + by * by + 1e-4f);
+            bx *= inv;
+            by *= inv;
+            for (sgn = -1; sgn <= 1; sgn += 2) {
+                f32 tipx = jx[ji] + nx[ji] * (f32)sgn * span + bx * back;
+                f32 tipy = jy[ji] + ny[ji] * (f32)sgn * span + by * back;
+                f32 root2x = jx[ji + 2] + nx[ji + 2] * (f32)sgn * span * 0.30f + bx * back * 0.25f;
+                f32 root2y = jy[ji + 2] + ny[ji + 2] * (f32)sgn * span * 0.30f + by * back * 0.25f;
+                f32 tri[6] = {jx[ji], jy[ji], tipx, tipy, root2x, root2y};
+                g_fill(tri, 3, (0.20f + 0.22f * flare) * a);
+                g_line(jx[ji], jy[ji], tipx, tipy, 1.5f * scale, 0.94f * a);
+                g_line(tipx, tipy, root2x, root2y, 1.0f * scale, 0.68f * a);
+                g_line(jx[ji + 1], jy[ji + 1], tipx * 0.62f + jx[ji] * 0.38f, tipy * 0.62f + jy[ji] * 0.38f, 1.0f, 0.48f * a);
+            }
         }
+    }
+
+    /* Skeletal cyber-ribcage & glowing spinal column */
+    for (i = 1; i < NJ; i++) {
+        f32 u = (f32)i / (f32)(NJ - 1);
+        f32 w_body = (u < 0.22f ? 0.55f + 0.45f * smooth01(u / 0.22f) : (1.0f - 0.85f * (u - 0.22f) / 0.78f));
+        f32 half_w = (11.5f + 2.5f * flare) * scale * w_body;
+
+        if (i >= 2 && i <= NJ - 3) {
+            f32 bx = jx[i + 1] - jx[i - 1], by = jy[i + 1] - jy[i - 1];
+            f32 inv = rsqrtf(bx * bx + by * by + 1e-4f);
+            int sgn;
+            bx *= inv;
+            by *= inv;
+            for (sgn = -1; sgn <= 1; sgn += 2) {
+                f32 rx = jx[i] + nx[i] * (f32)sgn * half_w + bx * (3.6f * scale);
+                f32 ry = jy[i] + ny[i] * (f32)sgn * half_w + by * (3.6f * scale);
+                f32 mx = jx[i] + nx[i] * (f32)sgn * half_w * 0.58f + bx * (1.0f * scale);
+                f32 my = jy[i] + ny[i] * (f32)sgn * half_w * 0.58f + by * (1.0f * scale);
+                g_line(jx[i], jy[i], mx, my, 1.4f * scale, (0.72f + 0.24f * flare) * a);
+                g_line(mx, my, rx, ry, 1.0f * scale, (0.54f + 0.38f * flare) * a);
+            }
+        }
+
+        g_beam(jx[i - 1], jy[i - 1], jx[i], jy[i],
+               (3.4f - u * 2.0f) * scale, (3.4f - u * 2.0f) * scale,
+               (0.86f + 0.14f * flare) * a, (0.76f + 0.16f * flare) * a, 0.2f);
+        if ((i & 1) == 0 && i < NJ - 2)
+            g_disc(jx[i], jy[i], (2.0f - u * 0.9f) * scale, a);
+    }
+
+    /* Predatory cyber-skull + sensor barbels at head (joints 0..2) */
+    {
+        f32 fx = jx[0] - jx[1], fy = jy[0] - jy[1];
+        f32 inv = rsqrtf(fx * fx + fy * fy + 1e-4f);
+        f32 tipx, tipy, jaw_w = 9.4f * scale, skull[8];
+        int sgn;
+        fx *= inv;
+        fy *= inv;
+        tipx = jx[0] + fx * (12.0f * scale);
+        tipy = jy[0] + fy * (12.0f * scale);
+        skull[0] = tipx; skull[1] = tipy;
+        skull[2] = jx[1] + nx[1] * jaw_w; skull[3] = jy[1] + ny[1] * jaw_w;
+        skull[4] = jx[2] + fx * 2.0f * scale; skull[5] = jy[2] + fy * 2.0f * scale;
+        skull[6] = jx[1] - nx[1] * jaw_w; skull[7] = jy[1] - ny[1] * jaw_w;
+
         g_mode(G_PAINT);
-        for (s = 0; s < 2 * NJ - 1; s++) {
-            f32 u = (f32)s / (f32)(2 * NJ - 2), x = s & 1 ? (D[s / 2][0] + D[s / 2 + 1][0]) * 0.5f : D[s / 2][0], y = s & 1 ? (D[s / 2][1] + D[s / 2 + 1][1]) * 0.5f : D[s / 2][1];
-            g_disc(x, y, maxf(0.6f, R * fish_w(u) - 0.3f), a * 0.2f);
-        }
+        g_fill(skull, 4, 0.0f);
         g_mode(G_MAX);
-        for (j = 0; j < 3; j++) {                /* and its markings are the bright part */
-            int jj = 1 + (int)(hsh((uint32_t)(i * 13 + j) + 300u) * 2.99f) + j * 2;
-            f32 u = (f32)jj / (f32)(NJ - 1), w = R * fish_w(u), o = (hsh((uint32_t)(i * 13 + j) + 320u) - 0.5f) * 0.7f * w;
-            if (jj < NJ - 1)
-                g_disc(D[jj][0] - Q[jj][1] * o, D[jj][1] + Q[jj][0] * o, w * (0.45f + 0.2f * hsh((uint32_t)(i * 13 + j) + 340u)), a);
+        g_fill(skull, 4, (0.28f + 0.28f * flare) * a);
+        g_poly(skull, 4, 1, 1.7f * scale, a);
+
+        for (sgn = -1; sgn <= 1; sgn += 2) {
+            f32 b1x = jx[0] + nx[0] * (f32)sgn * 7.2f * scale + fx * 3.5f * scale;
+            f32 b1y = jy[0] + ny[0] * (f32)sgn * 7.2f * scale + fy * 3.5f * scale;
+            f32 b2x = jx[2] + nx[2] * (f32)sgn * 18.0f * scale - fx * 6.5f * scale;
+            f32 b2y = jy[2] + ny[2] * (f32)sgn * 18.0f * scale - fy * 6.5f * scale;
+            f32 ex = jx[0] + nx[0] * (f32)sgn * 4.5f * scale + fx * 1.8f * scale;
+            f32 ey = jy[0] + ny[0] * (f32)sgn * 4.5f * scale + fy * 1.8f * scale;
+            g_beam(tipx - fx * 3.0f * scale, tipy - fy * 3.0f * scale, b1x, b1y, 1.5f * scale, 1.1f * scale, 0.92f * a, 0.72f * a, 0.0f);
+            g_beam(b1x, b1y, b2x, b2y, 1.1f * scale, 0.4f, 0.72f * a, 0.16f * a, 0.0f);
+            g_disc(ex, ey, 1.7f * scale, a);
         }
-    } else {
-        int step = small ? 2 : 1;
-        for (s = 0; s < 2 * NJ - 1; s += step) {
-            f32 u = (f32)s / (f32)(2 * NJ - 2), x = s & 1 ? (D[s / 2][0] + D[s / 2 + 1][0]) * 0.5f : D[s / 2][0], y = s & 1 ? (D[s / 2][1] + D[s / 2 + 1][1]) * 0.5f : D[s / 2][1];
-            g_disc(x, y, R * fish_w(u), a * 0.95f);
-        }
-        if (!small) {
-            g_mode(G_PAINT);
-            if (style == 0) {                    /* three patches, where they fell */
-                for (j = 0; j < 3; j++) {
-                    int jj = 1 + j * 2 + (int)(hsh((uint32_t)(i * 13 + j) + 300u) * 1.99f);
-                    f32 u = (f32)jj / (f32)(NJ - 1), w = R * fish_w(u), o = (hsh((uint32_t)(i * 13 + j) + 320u) - 0.5f) * 0.8f * w;
-                    g_disc(D[jj][0] - Q[jj][1] * o, D[jj][1] + Q[jj][0] * o, w * (0.5f + 0.22f * hsh((uint32_t)(i * 13 + j) + 340u)), a * 0.24f);
-                }
-            } else if (style == 2) {             /* one round mark on the head, and nothing else */
-                g_disc(D[1][0] + Q[1][0] * R * 0.1f, D[1][1] + Q[1][1] * R * 0.1f, R * 0.5f, a * 0.24f);
-            } else {                             /* freckled all the way down */
-                for (j = 0; j < 9; j++) {
-                    int jj = 1 + j % 6;
-                    f32 u = (f32)jj / (f32)(NJ - 1), w = R * fish_w(u), o = (hsh((uint32_t)(i * 13 + j) + 320u) - 0.5f) * 1.3f * w;
-                    f32 al = (hsh((uint32_t)(i * 13 + j) + 360u) - 0.5f) * R * 0.7f;
-                    g_disc(D[jj][0] - Q[jj][1] * o + Q[jj][0] * al, D[jj][1] + Q[jj][0] * o + Q[jj][1] * al, maxf(1.0f, R * 0.16f), a * 0.24f);
-                }
-            }
-            {                                    /* the ridge of its back */
-                f32 xy[8];
-                for (j = 0; j < 4; j++) { xy[2 * j] = D[j + 2][0]; xy[2 * j + 1] = D[j + 2][1]; }
-                g_poly(xy, 4, 0, 1.0f, a * 0.66f);
-            }
-            g_mode(G_MAX);
-        }
-    }
-    if (!small) {                                /* eyes, and the two whiskers a koi has */
-        f32 er = maxf(1.0f, R * 0.14f);
-        px = -Q[0][1]; py = Q[0][0];
-        if (style != 1) g_mode(G_PAINT);
-        for (s = -1; s <= 1; s += 2)
-            g_disc(D[0][0] + Q[0][0] * R * 0.12f + px * (f32)s * R * 0.4f, D[0][1] + Q[0][1] * R * 0.12f + py * (f32)s * R * 0.4f, er, style == 1 ? a : 0.0f);
+        g_mode(G_ADD);
+        g_glow(jx[0], jy[0], 17.0f * scale, (0.20f + 0.34f * flare) * a);
         g_mode(G_MAX);
-        if (R >= 5.5f)
-            for (s = -1; s <= 1; s += 2) {
-                f32 x0 = D[0][0] + Q[0][0] * R * 0.55f + px * (f32)s * R * 0.22f, y0 = D[0][1] + Q[0][1] * R * 0.55f + py * (f32)s * R * 0.22f;
-                g_line(x0, y0, x0 + Q[0][0] * R * 0.45f + px * (f32)s * R * 0.4f, y0 + Q[0][1] * R * 0.45f + py * (f32)s * R * 0.4f, 1.0f, a * 0.7f);
-            }
     }
 }
 
 static void strike_at(f32 pitch, f32 hard, int algo, int nfish)
 {
     int pc = ((int)(pitch + 0.5f) % 12 + 12) % 12, i, best = -1, second = -1;
-    f32 x = 30.0f + sat((pitch - 53.0f) * (1.0f / 26.0f)) * 180.0f, y = 36.0f + (f32)((pc * 7) % 12) * (168.0f / 11.0f), bd = 1e9f, sd = 1e9f;
-    Rip *r = &rip[rip_i];
+    f32 x = 28.0f + sat((pitch - 48.0f) * (1.0f / 36.0f)) * 184.0f;
+    f32 y = 30.0f + (f32)((pc * 7) % 12) * (180.0f / 11.0f);
+    f32 bd = 1e9f, sd = 1e9f;
+    KoiRip *r = &rip[rip_i];
     rip_i = (rip_i + 1) % NRIP;
-    r->x = x; r->y = y; r->age = 0.0f; r->hard = hard;
-    for (i = 0; i < 5; i++) {                    /* the pads near it rock */
-        f32 dx = PAD[i][0] - x, dy = PAD[i][1] - y;
-        pad_kick[i] = maxf(pad_kick[i], sat(1.3f - sqrtfx(dx * dx + dy * dy) * (1.0f / 110.0f)));
-    }
-    for (i = 0; i < nfish; i++) {                /* and whoever is nearest comes to see */
-        f32 dx = fish[i].j[0][0] - x, dy = fish[i].j[0][1] - y, d = dx * dx + dy * dy + (fish[i].chase ? 4000.0f : 0.0f);
+    r->x = x;
+    r->y = y;
+    r->age = 0.0f;
+    r->hard = hard;
+
+    for (i = 0; i < nfish; i++) {
+        f32 dx = fish[i].j[0][0] - x, dy = fish[i].j[0][1] - y;
+        f32 d = dx * dx + dy * dy + (fish[i].chase ? 4000.0f : 0.0f);
         if (d < bd) { sd = bd; second = best; bd = d; best = i; }
         else if (d < sd) { sd = d; second = i; }
     }
-    for (i = 0; i < nfish; i++)
-        if (i == best || (i == second && nfish >= 4) || algo == 2) {
+    for (i = 0; i < nfish; i++) {
+        if (i == best || (i == second && nfish >= 3) || algo == 2) {
             fish[i].tx = x + (algo == 2 ? (hsh((uint32_t)i + 71u) - 0.5f) * 44.0f : 0.0f);
             fish[i].ty = y + (algo == 2 ? (hsh((uint32_t)i + 91u) - 0.5f) * 44.0f : 0.0f);
             fish[i].chase = 1;
             fish[i].ex = 1.0f;
+            fish[i].flare = maxf(fish[i].flare, 0.45f + 0.55f * hard);
         }
-}
-
-static void pad_draw(int i, f32 t, f32 ripple)
-{
-    f32 x = PAD[i][0], y = PAD[i][1], r = PAD[i][2] * (1.0f + 0.05f * pad_kick[i] * sin_turns(t * 2.2f + (f32)i)), no = PAD[i][3] + 0.015f * sin_turns(t * 0.05f + (f32)i * 0.3f), tri[6];
-    int j;
-    x += (0.6f + 2.0f * ripple) * sin_turns(t * 0.11f + (f32)i * 0.37f);
-    y += (0.6f + 2.0f * ripple) * sin_turns(t * 0.09f + (f32)i * 0.21f);
-    g_mode(G_PAINT);
-    g_disc(x, y, r, 0.15f);
-    tri[0] = x; tri[1] = y;
-    tri[2] = x + cos_turns(no - 0.045f) * (r + 3.0f); tri[3] = y + sin_turns(no - 0.045f) * (r + 3.0f);
-    tri[4] = x + cos_turns(no + 0.045f) * (r + 3.0f); tri[5] = y + sin_turns(no + 0.045f) * (r + 3.0f);
-    g_fill(tri, 3, 0.0f);
-    g_mode(G_MAX);
-    g_arc(x, y, r, no + 0.045f, no + 0.955f, 1.5f, 0.9f);
-    g_line(x, y, x + cos_turns(no - 0.045f) * r, y + sin_turns(no - 0.045f) * r, 1.2f, 0.9f);
-    g_line(x, y, x + cos_turns(no + 0.045f) * r, y + sin_turns(no + 0.045f) * r, 1.2f, 0.9f);
-    for (j = 1; j < 8; j++) {                    /* veins */
-        f32 an = no + (f32)j / 8.0f, L = r * (j & 1 ? 0.82f : 0.62f);
-        g_line(x + cos_turns(an) * 2.5f, y + sin_turns(an) * 2.5f, x + cos_turns(an) * L, y + sin_turns(an) * L, 1.0f, 0.42f);
     }
-}
-
-static void petal(f32 cx, f32 cy, f32 an, f32 r0, f32 L, f32 w, f32 fill, f32 edge)
-{
-    f32 c = cos_turns(an), s = sin_turns(an), q[8];
-    q[0] = cx + c * r0; q[1] = cy + s * r0;
-    q[2] = cx + c * (r0 + L * 0.5f) - s * w; q[3] = cy + s * (r0 + L * 0.5f) + c * w;
-    q[4] = cx + c * (r0 + L); q[5] = cy + s * (r0 + L);
-    q[6] = cx + c * (r0 + L * 0.5f) + s * w; q[7] = cy + s * (r0 + L * 0.5f) - c * w;
-    g_mode(G_PAINT);
-    g_fill(q, 4, fill);
-    g_mode(G_MAX);
-    g_poly(q, 4, 1, 1.0f, edge);
-}
-
-static void stone(const f32 *xy, int n, f32 cx, f32 cy)
-{
-    static const f32 LV[6] = {0.07f, 0.15f, 0.1f, 0.2f, 0.08f, 0.13f};
-    int i;
-    g_mode(G_PAINT);
-    for (i = 0; i < n; i++) {                    /* cut in facets, each catching a different light */
-        int k = (i + 1) % n;
-        f32 tri[6];
-        tri[0] = cx; tri[1] = cy; tri[2] = xy[2 * i]; tri[3] = xy[2 * i + 1]; tri[4] = xy[2 * k]; tri[5] = xy[2 * k + 1];
-        g_fill(tri, 3, LV[i % 6]);
-    }
-    g_mode(G_MAX);
-    for (i = 0; i < n; i++)
-        g_line(cx, cy, xy[2 * i], xy[2 * i + 1], 1.0f, 0.3f);
-    g_poly(xy, n, 1, 1.5f, 0.8f);
 }
 
 /* (hidden) five notes down at once is a stone in the pond. The frog that was under a pad all along has had
- * enough: it comes up, says so, goes over to a quieter pad, and after a while slips back in. */
+ * enough: it comes up, says so, goes over to a quieter spot, and after a while slips back in. */
 static f32 frog;
 static int frog_done;
 
@@ -495,25 +531,34 @@ static APART void frog_run(const Vis *vis)
     if (frog <= 0.0f)
         return;
     frog -= vis->dt * 0.14f;
-    if (frog <= 0.0f) {                          /* gone: the ring it leaves */
-        rip[rip_i].x = PAD[3][0]; rip[rip_i].y = PAD[3][1] - 4.0f; rip[rip_i].age = 0.0f; rip[rip_i].hard = 0.0f;
+    if (frog <= 0.0f) {
+        rip[rip_i].x = 42.0f;
+        rip[rip_i].y = 202.0f;
+        rip[rip_i].age = 0.0f;
+        rip[rip_i].hard = 0.35f;
         rip_i = (rip_i + 1) % NRIP;
         return;
     }
-    u = 1.0f - frog; j = sat((u - 0.36f) * 7.0f); fly = sin_turns(j * 0.5f);
+    u = 1.0f - frog;
+    j = sat((u - 0.36f) * 7.0f);
+    fly = sin_turns(j * 0.5f);
     s = sat(u * 14.0f) * sat((1.0f - u) * 12.0f) * (1.3f + 0.6f * fly);
-    x = PAD[2][0] + (PAD[3][0] - PAD[2][0]) * j; y = PAD[2][1] + (PAD[3][1] - PAD[2][1]) * j - 4.0f;
-    hx = 0.19f * s; hy = 0.98f * s;
+    x = 26.0f + (42.0f - 26.0f) * j;
+    y = 122.0f + (202.0f - 122.0f) * j;
+    hx = 0.19f * s;
+    hy = 0.98f * s;
     puff = u < 0.3f ? 0.5f + 0.5f * sin_turns(t * 3.0f) : 0.0f;
     for (i = -1; i <= 1; i += 2) {
-        f32 px = -hy * (f32)i, py = hx * (f32)i, ax = x - 3.0f * hx + 4.0f * px, ay = y - 3.0f * hy + 4.0f * py;
-        f32 kx = ax + (6.0f * px + 3.0f * hx) * (1.0f - fly) + (1.0f * px - 6.0f * hx) * fly, ky = ay + (6.0f * py + 3.0f * hy) * (1.0f - fly) + (1.0f * py - 6.0f * hy) * fly;
-        g_line(ax, ay, kx, ky, 2.0f * s, 0.9f);                                     /* the back legs: folded, or out behind it */
+        f32 px = -hy * (f32)i, py = hx * (f32)i;
+        f32 ax = x - 3.0f * hx + 4.0f * px, ay = y - 3.0f * hy + 4.0f * py;
+        f32 kx = ax + (6.0f * px + 3.0f * hx) * (1.0f - fly) + (1.0f * px - 6.0f * hx) * fly;
+        f32 ky = ay + (6.0f * py + 3.0f * hy) * (1.0f - fly) + (1.0f * py - 6.0f * hy) * fly;
+        g_line(ax, ay, kx, ky, 2.0f * s, 0.9f);
         g_line(kx, ky, kx - 7.0f * hx + 2.0f * px * fly, ky - 7.0f * hy + 2.0f * py * fly, 1.6f * s, 0.9f);
     }
     g_disc(x, y, 6.5f * s, 0.92f);
     g_disc(x + 5.5f * hx, y + 5.5f * hy, (4.6f + 1.6f * puff) * s, 0.92f);
-    for (i = -1; i <= 1; i += 2) {               /* its eyes stand out of its head */
+    for (i = -1; i <= 1; i += 2) {
         f32 ex = x + 7.0f * hx - 3.6f * hy * (f32)i, ey = y + 7.0f * hy + 3.6f * hx * (f32)i;
         g_disc(ex, ey, 2.3f * s, 1.0f);
         g_mode(G_PAINT);
@@ -524,163 +569,165 @@ static APART void frog_run(const Vis *vis)
 
 static SMALL void koi_draw(const Vis *vis)
 {
-    f32 dt = vis->dt, t = vis->t, mallet = vis->k[0], ripple = vis->k[1], linger = vis->k[2], sink = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 lev = sat(vis->level * 3.0f), life = 1.2f + 3.2f * linger, dim = 1.0f - 0.58f * sink, Rv;
+    f32 dt = vis->dt, t = vis->t, mallet = vis->k[0], ripple = vis->k[1], linger = vis->k[2], sink = vis->k[3];
+    f32 mt = smooth01(vis->algo_t);
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 life = 0.85f + 2.8f * linger, dim = 1.0f - 0.54f * sink;
+    f32 hit_flare = 0.0f, moon_a, rain_a, drop_a, gam_a;
     int algo = vis->algo, nfish = FK[algo].n, i, j;
 
     if (vis->fresh) {
-        kR = FK[algo].R;
-        for (i = 0; i < NFISH; i++) fish_place(&fish[i], i, kR * 0.8f);
-        for (i = 0; i < NRIP; i++) rip[i].age = 1e3f;
-        for (i = 0; i < NDROP; i++) drop[i].age = 1.0f;
-        for (i = 0; i < NVOICE; i++) vser[i] = vis->v[i].serial;
-        for (i = 0; i < 5; i++) pad_kick[i] = 0.0f;
-        bloom = mallet;
+        k_scale = FK[algo].sc;
+        for (i = 0; i < NFISH; i++)
+            fish_place(&fish[i], i, 7.2f * k_scale);
+        for (i = 0; i < NRIP; i++)
+            rip[i].age = 1e3f;
+        for (i = 0; i < NDROP; i++)
+            rain_drop[i].age = 1.0f;
+        for (i = 0; i < NVOICE; i++)
+            vser[i] = vis->v[i].serial;
         frog = 0.0f;
+        lev_s = 0.0f;
+        drop_acc = 0.0f;
     }
-    kR += (FK[algo].R - kR) * minf(1.0f, dt * 2.5f);
-    for (i = 0; i < NVOICE; i++)
+
+    lev_s += (sat(vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
+    k_scale += (FK[algo].sc - k_scale) * minf(1.0f, dt * 2.5f);
+
+    for (i = 0; i < NVOICE; i++) {
         if (vis->v[i].serial != vser[i]) {
             vser[i] = vis->v[i].serial;
             if (vis->v[i].on)
-                strike_at(vis->v[i].pitch, mallet, algo, nfish);
+                strike_at(vis->v[i].pitch, 0.28f + 0.72f * sat(mallet * 0.75f + (f32)vis->v[i].vel * (0.35f / 127.0f)), algo, nfish);
         }
+    }
+
     for (i = 0; i < NFISH; i++) {
-        Fish *f = &fish[i];
-        f->fa += ((i < nfish ? 1.0f : 0.0f) - f->fa) * minf(1.0f, dt * 2.0f);
-        if (i >= nfish) f->chase = 0;
+        KoiFish *f = &fish[i];
+        f32 sc = i == 0 ? k_scale : (i == 1 ? 0.64f * k_scale : 0.56f * k_scale);
+        f->fa += ((i < nfish ? 1.0f : 0.0f) - f->fa) * minf(1.0f, dt * 2.2f);
+        if (i >= nfish)
+            f->chase = 0;
         if (f->fa > 0.01f)
-            fish_move(f, i, algo, kR, lev, dt, vis->rng);
+            fish_move(f, i, algo, sc, lev_s, ripple, t, dt);
+        hit_flare = maxf(hit_flare, f->flare);
     }
-    for (i = 0; i < NRIP; i++) rip[i].age += dt;
-    for (i = 0; i < 5; i++) pad_kick[i] = maxf(0.0f, pad_kick[i] - dt * 0.7f);
-    bloom += (sat(mallet * 0.85f + lev * 0.25f) - bloom) * minf(1.0f, dt * 6.0f);
+    for (i = 0; i < NRIP; i++)
+        rip[i].age += dt;
 
-    /* GAMELAN plays at night: the moon is in the pond, and the water will not leave it alone */
-    {
-        f32 ma = algo == 5 ? mt : (vis->algo_prev == 5 ? 1.0f - mt : 0.0f);
-        if (ma > 0.02f) {
-            f32 cx = 122.0f, cy = 112.0f, r = 30.0f, wb = (0.6f + 2.4f * ripple + 2.0f * lev) * sin_turns(t * 0.21f);
-            g_ellipse(cx, cy, r + wb, r - wb, 0.0f, 0.36f * ma);
-            g_ellipse(cx, cy, r + 6.0f - wb * 1.5f, r + 6.0f + wb * 1.5f, 1.0f, 0.2f * ma);
-            for (j = 0; j < 4; j++) {            /* and what is left of it further down the water */
-                f32 y = cy + r + 9.0f + (f32)j * 7.0f, hw = (17.0f - (f32)j * 3.5f) * (0.8f + 0.2f * sin_turns(t * 0.3f + (f32)j * 0.3f));
-                g_line(cx - hw + wb * 2.0f, y, cx + hw + wb * 2.0f, y, 1.6f, (0.3f - 0.05f * (f32)j) * ma);
-            }
+    /* Full-screen abyssal sonar framing rings & corner ticks */
+    g_ring(120.0f, 120.0f, 116.0f + 3.0f * beat_p, 1.0f, 0.08f + 0.12f * beat_p + 0.10f * ripple);
+    g_ring(120.0f, 120.0f, 148.0f, 1.0f, 0.07f + 0.09f * beat_p + 0.08f * ripple);
+    if (ripple > 0.08f) {
+        f32 ar = 84.0f + 16.0f * fractf(t * 0.25f);
+        g_ring(120.0f, 120.0f, ar, 1.0f, (0.06f + 0.18f * ripple) * (1.0f - (ar - 84.0f) * 0.06f));
+    }
+    draw_corner_ticks(16.0f, 1.4f, 0.26f + 0.26f * beat_p + 0.22f * ripple);
+
+    /* Algo-specific water atmosphere (GAMELAN moon, BOWL harmonic halo, MARIMBA bars) */
+    moon_a = algo == 5 ? mt : (vis->algo_prev == 5 ? 1.0f - mt : 0.0f);
+    if (moon_a > 0.02f) {
+        f32 cx = 120.0f, cy = 114.0f, r = 34.0f;
+        f32 wb = (0.7f + 2.8f * ripple + 2.4f * lev_s) * sin_turns(t * 0.21f);
+        g_ellipse(cx, cy, r + wb, r - wb, 1.1f, 0.34f * moon_a * dim);
+        g_ellipse(cx, cy, r + 8.0f - wb * 1.4f, r + 8.0f + wb * 1.4f, 1.0f, 0.18f * moon_a * dim);
+        for (j = 0; j < 4; j++) {
+            f32 y = cy + r + 10.0f + (f32)j * 8.0f;
+            f32 hw = (20.0f - (f32)j * 4.0f) * (0.8f + 0.2f * sin_turns(t * 0.3f + (f32)j * 0.3f));
+            g_line(cx - hw + wb * 2.0f, y, cx + hw + wb * 2.0f, y, 1.5f, (0.28f - 0.05f * (f32)j) * moon_a * dim);
         }
     }
-    /* RIPPLE: the pads are never quite still, and the rings go out from them */
-    {
-        int nr = 1 + (int)(ripple * 2.99f);
-        for (i = 0; i < 5; i++)
-            for (j = 0; j < nr; j++) {
-                f32 u = fractf(t * 0.16f + (f32)i * 0.23f + (f32)j / (f32)nr);
-                g_ring(PAD[i][0], PAD[i][1], PAD[i][2] + 3.0f + u * (16.0f + 22.0f * ripple), 1.0f, (0.1f + 0.5f * ripple) * (1.0f - u) * (0.6f + 0.4f * dim));
-            }
+    gam_a = algo == 3 ? mt : (vis->algo_prev == 3 ? 1.0f - mt : 0.0f);
+    if (gam_a > 0.02f && hit_flare > 0.05f) {
+        g_line(0.0f, 120.0f, 240.0f, 120.0f, 1.0f, 0.14f * gam_a * hit_flare);
+        g_line(120.0f, 0.0f, 120.0f, 240.0f, 1.0f, 0.14f * gam_a * hit_flare);
     }
-    /* where the notes fell */
+
+    /* Expanding concentric sonar ripple rings + MALLET splash bursts */
+    drop_a = algo == 4 ? mt : (vis->algo_prev == 4 ? 1.0f - mt : 0.0f);
     for (i = 0; i < NRIP; i++) {
-        Rip *r = &rip[i];
-        f32 u = r->age / life, big = (algo == 6 ? 1.7f : (algo == 4 ? 1.25f : 1.0f)), rad, fade;
-        int nr = 2 + (int)(ripple * 2.99f) + (algo == 6 ? 1 : 0);
-        if (u >= 1.0f) continue;
-        rad = 5.0f + (34.0f + 52.0f * ripple) * big * ease_out(u);
-        fade = (1.0f - u) * (1.0f - u);
-        for (j = 0; j < nr; j++) {
-            f32 rr = rad - (f32)j * (8.0f + 3.0f * big);
-            if (rr > 2.0f)
-                g_ring(r->x, r->y, rr, 1.8f - 0.3f * (f32)j, fade * (0.95f - 0.2f * (f32)j));
+        KoiRip *r = &rip[i];
+        f32 u = r->age / life;
+        f32 big = (algo == 6 ? 1.38f : (algo == 4 ? 1.18f : 1.0f));
+        f32 rad, a, sp_u;
+        int nd;
+        if (u >= 1.0f)
+            continue;
+        rad = 6.0f + (124.0f * r->hard + 34.0f * ripple) * big * ease_out(u);
+        a = (1.0f - u) * (1.0f - u) * r->hard;
+        g_ring(r->x, r->y, rad, 1.3f + 1.7f * (1.0f - u), a * 0.85f);
+        if (u > 0.10f)
+            g_ring(r->x, r->y, rad * 0.68f, 1.0f, a * (0.38f + 0.20f * ripple));
+        if ((r->hard > 0.55f || ripple > 0.35f) && u > 0.18f)
+            g_ring(r->x, r->y, rad * 0.42f, 1.0f, a * 0.32f);
+        if (u < 0.35f) {
+            f32 k = (1.0f - u / 0.35f) * r->hard;
+            g_mode(G_ADD);
+            g_glow(r->x, r->y, 24.0f * r->hard, k * 0.72f);
+            g_mode(G_MAX);
+            g_line(r->x - 10.0f * k, r->y, r->x + 10.0f * k, r->y, 1.2f, k);
+            g_line(r->x, r->y - 10.0f * k, r->x, r->y + 10.0f * k, 1.2f, k);
+            if (drop_a > 0.05f)
+                g_beam(r->x, r->y + 38.0f * (1.0f - k), r->x, r->y, 1.0f, 3.0f, 0.0f, k * drop_a * 0.85f, 0.2f);
+        }
+        sp_u = r->age * 2.4f;
+        if (sp_u < 1.0f) {
+            nd = 4 + (int)(r->hard * 8.0f);
+            for (j = 0; j < nd; j++) {
+                f32 an = ((f32)j + hsh((uint32_t)(i * 17 + j) + 700u) * 0.7f) / (f32)nd;
+                f32 far = (8.0f + 34.0f * r->hard) * ease_out(sp_u);
+                g_disc(r->x + cos_turns(an) * (4.0f + far), r->y + sin_turns(an) * (4.0f + far),
+                       (1.0f + 1.2f * r->hard) * (1.0f - sp_u * 0.6f), (1.0f - sp_u) * (0.45f + 0.45f * r->hard));
+            }
         }
     }
 
-    /* the fish, the deep ones dimmer and smaller */
-    Rv = kR * (1.0f - 0.2f * sink);
-    for (i = NFISH - 1; i >= 0; i--)
-        fish_draw(&fish[i], i, Rv, dim, linger);
-
-    /* SINK: what comes up */
-    {
-        int nb = (int)(sink * 12.0f + 0.5f);
+    /* SINK: rising abyssal bioluminescent bubbles */
+    if (sink > 0.03f) {
+        int nb = (int)(sink * 14.0f + 0.5f);
         for (i = 0; i < nb; i++) {
-            f32 sp = 0.22f + 0.2f * hsh((uint32_t)i + 500u), u = fractf(hsh((uint32_t)i + 510u) + t * sp);
+            f32 sp = 0.22f + 0.22f * hsh((uint32_t)i + 500u);
+            f32 u = fractf(hsh((uint32_t)i + 510u) + t * sp);
             uint32_t lap = (uint32_t)(int)(hsh((uint32_t)i + 510u) + t * sp) * 97u + (uint32_t)i;
-            f32 x = 20.0f + 200.0f * hsh(lap + 520u) + 2.0f * sin_turns(t * 0.7f + (f32)i), y = 20.0f + 200.0f * hsh(lap + 540u);
-            g_ring(x, y, 0.8f + 3.6f * u, 1.0f, sat(sink * 3.0f) * 0.75f * (u < 0.85f ? 1.0f : (1.0f - u) * 6.6f));
-            if (u > 0.5f)
-                g_ring(x + 5.0f, y + 3.0f, 0.6f + 2.0f * (u - 0.5f), 1.0f, sat(sink * 3.0f) * 0.5f * (1.0f - u) * 2.0f);
+            f32 bx = 18.0f + 204.0f * hsh(lap + 520u) + 2.5f * sin_turns(t * 0.7f + (f32)i);
+            f32 by = 18.0f + 204.0f * hsh(lap + 540u);
+            g_ring(bx, by, 0.9f + 4.0f * u, 1.0f, sat(sink * 2.6f) * 0.72f * (u < 0.85f ? 1.0f : (1.0f - u) * 6.6f));
         }
     }
 
-    /* the stones at the edge */
-    {
-        static const f32 SA[] = {-2, -2, 48, -2, 55, 12, 44, 31, 17, 39, -2, 31};
-        static const f32 SB[] = {58, -2, 84, -2, 86, 9, 72, 15, 60, 9};
-        static const f32 SC[] = {242, 242, 186, 242, 181, 225, 196, 205, 224, 198, 242, 206};
-        static const f32 SD[] = {242, 196, 226, 190, 220, 172, 230, 160, 242, 160};
-        stone(SA, 6, 22.0f, 14.0f);
-        stone(SB, 5, 72.0f, 4.0f);
-        stone(SC, 6, 216.0f, 224.0f);
-        stone(SD, 5, 234.0f, 178.0f);
+    /* Render shadow/companion cyber-koi back-to-front, then apex predator on top */
+    for (i = NFISH - 1; i >= 0; i--) {
+        f32 sc = i == 0 ? k_scale : (i == 1 ? 0.64f * k_scale : 0.56f * k_scale);
+        f32 fdim = i == 0 ? dim : (0.34f + 0.16f * beat_p) * dim;
+        f32 wamp = i == 0 ? (6.8f + 5.8f * ripple + 4.5f * hit_flare) : (5.0f + 3.5f * ripple);
+        f32 ffl = maxf(fish[i].flare, mallet * (i == 0 ? 0.65f : 0.25f));
+        draw_cyber_koi(&fish[i], sc * (1.0f - 0.14f * sink), wamp, ffl, linger, fdim);
     }
-    /* the pads, over the fish */
-    for (i = 0; i < 5; i++)
-        pad_draw(i, t, ripple);
-    frog_run(vis);
-    /* MALLET: the lotus. A bud for felt, wide open for wood. */
-    {
-        f32 cx = PAD[0][0] - 5.0f + (0.6f + 2.0f * ripple) * sin_turns(t * 0.11f), cy = PAD[0][1] + 4.0f + (0.6f + 2.0f * ripple) * sin_turns(t * 0.09f), o = bloom;
-        f32 turn = 0.02f * sin_turns(t * 0.07f);
-        for (i = 0; i < 9; i++)
-            petal(cx, cy, turn + (f32)i / 9.0f, 1.0f, 6.0f + 11.0f * o, 3.6f - 0.8f * o, 0.42f, 0.95f);
-        for (i = 0; i < 6; i++)
-            petal(cx, cy, turn + ((f32)i + 0.5f) / 6.0f, 0.5f, 4.0f + 6.0f * o, 2.6f - 0.4f * o, 0.72f, 1.0f);
-        g_mode(G_PAINT);
-        g_disc(cx, cy, 1.4f + 1.6f * o, 0.2f);
-        g_mode(G_MAX);
-        g_ring(cx, cy, 1.4f + 1.6f * o, 1.0f, 1.0f);
-    }
-    /* petals from a tree you cannot see, going where the water takes them */
-    for (i = 0; i < 6; i++) {
-        f32 x = fractf(hsh((uint32_t)i + 600u) + t * (0.006f + 0.006f * hsh((uint32_t)i + 610u))) * 270.0f - 15.0f;
-        f32 y = 14.0f + 212.0f * hsh((uint32_t)i + 620u) + 7.0f * sin_turns(t * 0.04f + (f32)i * 0.4f), an = t * (0.03f + 0.03f * hsh((uint32_t)i + 630u)) + (f32)i * 0.3f;
-        f32 c = cos_turns(an), s = sin_turns(an), q[8];
-        q[0] = x - c * 3.6f; q[1] = y - s * 3.6f; q[2] = x - s * 1.9f; q[3] = y + c * 1.9f;
-        q[4] = x + c * 3.6f; q[5] = y + s * 3.6f; q[6] = x + s * 1.9f; q[7] = y - c * 1.9f;
-        g_fill(q, 4, 0.8f);
-    }
-    /* the splash: MALLET throws the drops */
-    for (i = 0; i < NRIP; i++) {
-        Rip *r = &rip[i];
-        f32 u = r->age * (1.0f / 0.42f), big = algo == 4 ? 1.6f : 1.0f;
-        int nd = 4 + (int)(r->hard * 9.0f);
-        if (u >= 1.0f) continue;
-        for (j = 0; j < nd; j++) {
-            f32 an = ((f32)j + hsh((uint32_t)(i * 17 + j) + 700u) * 0.7f) / (f32)nd, far = (10.0f + 40.0f * r->hard * (0.5f + 0.5f * hsh((uint32_t)(i * 17 + j) + 720u))) * big * ease_out(u);
-            g_disc(r->x + cos_turns(an) * (4.0f + far), r->y + sin_turns(an) * (4.0f + far), (1.0f + 1.3f * r->hard) * (1.0f - u * 0.6f), (1.0f - u) * (0.5f + 0.5f * r->hard));
+
+    /* RAIN algo: continuous cyber-rain streaks & surface sonar drop rings */
+    rain_a = algo == 7 ? mt : (vis->algo_prev == 7 ? 1.0f - mt : 0.0f);
+    if (rain_a > 0.02f) {
+        drop_acc += dt * (4.0f + 32.0f * lev_s);
+        while (drop_acc >= 1.0f) {
+            drop_acc -= 1.0f;
+            rain_drop[drop_i].x = 8.0f + 224.0f * rng_f(vis->rng);
+            rain_drop[drop_i].y = 8.0f + 224.0f * rng_f(vis->rng);
+            rain_drop[drop_i].age = 0.0f;
+            drop_i = (drop_i + 1) % NDROP;
         }
-        g_disc(r->x, r->y, 3.0f * (1.0f - u) * big, 1.0f - u);
-    }
-    /* RAIN: it comes down harder the more you play */
-    {
-        f32 ra = algo == 7 ? mt : (vis->algo_prev == 7 ? 1.0f - mt : 0.0f);
-        if (ra > 0.02f) {
-            drop_acc += dt * (3.0f + 34.0f * lev);
-            while (drop_acc >= 1.0f) {
-                drop_acc -= 1.0f;
-                drop[drop_i].x = 6.0f + 228.0f * rng_f(vis->rng);
-                drop[drop_i].y = 6.0f + 228.0f * rng_f(vis->rng);
-                drop[drop_i].age = 0.0f;
-                drop_i = (drop_i + 1) % NDROP;
+        for (i = 0; i < NDROP; i++) {
+            if (rain_drop[i].age < 1.0f) {
+                g_ring(rain_drop[i].x, rain_drop[i].y, 1.5f + 13.0f * ease_out(rain_drop[i].age), 1.0f,
+                       rain_a * 0.72f * (1.0f - rain_drop[i].age));
+                if (rain_drop[i].age < 0.25f)
+                    g_disc(rain_drop[i].x, rain_drop[i].y, 1.4f, rain_a * (1.0f - rain_drop[i].age * 4.0f));
+                rain_drop[i].age += dt * 1.5f;
             }
-            for (i = 0; i < NDROP; i++)
-                if (drop[i].age < 1.0f) {
-                    g_ring(drop[i].x, drop[i].y, 1.0f + 11.0f * ease_out(drop[i].age), 1.0f, ra * 0.7f * (1.0f - drop[i].age));
-                    if (drop[i].age < 0.25f)
-                        g_disc(drop[i].x, drop[i].y, 1.3f, ra * (1.0f - drop[i].age * 4.0f));
-                    drop[i].age += dt * 1.5f;
-                }
         }
     }
+
+    frog_run(vis);
+    g_mode(G_MAX);
 }
 
 const InstDef inst_koi = {

@@ -171,339 +171,259 @@ static void plunk_render(Voice *v, const Blk *b, f32 *out, int n)
 
 /* ---- picture ---------------------------------------------------------------------------- */
 typedef struct Sky {
-    uint8_t n, len;                              /* streaks, and how long each is */
-    int16_t speed;                               /* pixels a second; negative: it rains upward */
-    int8_t slant;                                /* in 1/100 of its fall */
-    uint8_t flake, moon, bolt;                   /* snow instead; 1 a full moon, 2 a thin one; lightning */
+    uint8_t n, len;
+    int16_t speed;
+    int8_t slant;
+    uint8_t flake, bolt;
 } Sky;
 static const Sky SKIES[NALGO] = {
-    {40, 13, 300, 12, 0, 1, 0},                  /* WORLD: steady rain under a full moon */
-    {24, 6, 210, -8, 0, 2, 0},                   /* HANDS: a drizzle */
-    {76, 22, 430, 4, 0, 0, 1},                   /* HALL: a downpour */
-    {50, 9, 340, 55, 0, 0, 0},                   /* SHOP: sleet, sideways */
-    {46, 1, 46, 6, 1, 2, 0},                     /* CHIME: snow */
-    {28, 30, 120, 10, 0, 1, 0},                  /* TAPE: slowed down */
-    {90, 3, 250, 16, 0, 2, 0},                   /* TINY: a mist */
-    {40, 12, -260, -14, 0, 1, 1},                /* DICE: it rains upward */
+    {36, 13, 280, 14, 0, 0},                     /* WORLD: steady slanted rain */
+    {22, 7, 210, -10, 0, 0},                     /* HANDS: light counter-drizzle */
+    {62, 22, 420, 6, 0, 1},                      /* HALL: heavy downpour + lightning */
+    {44, 10, 340, 52, 0, 0},                     /* SHOP: sideways sleet */
+    {38, 1, 52, 8, 1, 0},                        /* CHIME: crystalline snow */
+    {26, 28, 125, 12, 0, 0},                     /* TAPE: slow heavy streaks */
+    {64, 4, 240, 18, 0, 0},                      /* TINY: fine dense mist */
+    {38, 13, -260, -14, 0, 1},                   /* DICE: upward anti-gravity rain + lightning */
 };
 
-#define NDROP 36
 #define NRING 10
-#define CX 120.0f
-#define BASE 211.0f                              /* where the drum's underside meets the lawn */
-static struct { f32 x, y, vx, vy, life; } drop[NDROP];
-static struct { f32 x, y, t; } ring[NRING];
-static f32 glow[NDRUM], nod[3], nod_v[3], bolt_t;
+#define NFORK 8
+static struct { f32 t, v; uint8_t poly; } ring[NRING];
+static f32 fork_e[NFORK], bolt_t, lev_s;
 static uint32_t seen_serial[NVOICE], bolt_seed;
-static int next_drop, next_ring;
+static int next_ring;
 
-static f32 hashf(uint32_t i)
+static f32 pl_hsh(uint32_t n)
 {
-    i = i * 747796405u + 2891336453u;
-    i = ((i >> ((i >> 28) + 4u)) ^ i) * 277803737u;
-    return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
+    n = (n ^ 61u) ^ (n >> 16);
+    n *= 9u;
+    n ^= n >> 4;
+    n *= 0x27d4eb2du;
+    n ^= n >> 15;
+    return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f);
 }
 
-/* a leaf or a stem: from its foot, len long, leaning by lean (turns from straight up), bending over as it
- * goes, in seg pieces; thick at the foot and a point at the tip. Leaves where the tip is. */
-static APART void blade(f32 x, f32 y, f32 len, f32 lean, f32 bend, f32 w, f32 a, int seg, f32 *tx, f32 *ty)
+static APART void draw_corner_ticks(f32 len, f32 w, f32 a)
 {
+    g_line(0.0f, 0.0f, len, 0.0f, w, a);
+    g_line(0.0f, 0.0f, 0.0f, len, w, a);
+    g_line(239.0f, 0.0f, 239.0f - len, 0.0f, w, a);
+    g_line(239.0f, 0.0f, 239.0f, len, w, a);
+    g_line(0.0f, 239.0f, len, 239.0f, w, a);
+    g_line(0.0f, 239.0f, 0.0f, 239.0f - len, w, a);
+    g_line(239.0f, 239.0f, 239.0f - len, 239.0f, w, a);
+    g_line(239.0f, 239.0f, 239.0f, 239.0f - len, w, a);
+}
+
+static APART void draw_ngon(f32 cx, f32 cy, f32 r, int sides, f32 rot_turns, f32 w, f32 a)
+{
+    f32 xy[16];
     int i;
-    f32 step = len / (f32)seg, taper = 0.88f / (f32)seg;
-    for (i = 0; i < seg; i++) {
-        f32 an = -0.25f + lean + bend * (f32)i * 4.0f / (f32)seg, nx = x + cos_turns(an) * step, ny = y + sin_turns(an) * step;
-        g_beam(x, y, nx, ny, w * (1.0f - taper * (f32)i), w * (1.0f - taper * (f32)(i + 1)), a, a * 0.85f, 0.0f);
-        x = nx; y = ny;
+    if (sides > 8)
+        sides = 8;
+    for (i = 0; i < sides; i++) {
+        f32 t = rot_turns + (f32)i / (f32)sides;
+        xy[i * 2] = cx + cos_turns(t) * r;
+        xy[i * 2 + 1] = cy + sin_turns(t) * r;
     }
-    if (tx) { *tx = x; *ty = y; }
+    g_poly(xy, sides, 1, w, a);
 }
 
-/* a tuft of lawn: three short blades from one foot */
-static APART void tuft(f32 x, f32 y, f32 h, f32 sway, f32 a)
+static APART void draw_bolt(f32 x0, f32 y0, f32 x1, f32 y1, uint32_t seed, f32 amp, f32 w, f32 a)
 {
-    int k;
-    for (k = -1; k <= 1; k++)
-        g_line(x + (f32)k * 1.5f, y, x + ((f32)k * 0.34f + sway) * h, y - h * (k ? 0.78f : 1.0f), 1.3f, a);
+    const int SEG = 5;
+    f32 dx = x1 - x0, dy = y1 - y0;
+    f32 inv = rsqrtf(dx * dx + dy * dy + 1e-4f);
+    f32 px = -dy * inv, py = dx * inv;
+    f32 lx = x0, ly = y0;
+    int i;
+    for (i = 1; i <= SEG; i++) {
+        f32 t = (f32)i / (f32)SEG;
+        f32 j = (i == SEG) ? 0.0f : (pl_hsh(seed + (uint32_t)i * 31u) - 0.5f) * 2.0f * amp;
+        f32 nx = x0 + dx * t + px * j;
+        f32 ny = y0 + dy * t + py * j;
+        g_line(lx, ly, nx, ny, w, a);
+        lx = nx;
+        ly = ny;
+    }
 }
 
 static SMALL void plunk_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, tune = vis->k[0], decay = vis->k[1], wind = vis->k[2], storm = vis->k[3];
-    int algo = vis->algo & 7, i, n, half;
+    int algo = vis->algo & 7, i, n;
     const Sky *sky = &SKIES[algo];
-    int snow = sky->flake, up = sky->speed < 0;
-    f32 scale = 1.16f - 0.32f * tune, slant = (f32)sky->slant * 0.01f + (wind - 0.2f) * 0.9f;
-    f32 gust = sin_turns(t * 0.11f) * 0.6f + sin_turns(t * 0.29f) * 0.4f, flash = 0.0f;
-    f32 sway = gust * (0.012f + 0.07f * wind) + slant * 0.03f, lit = sat(vis->level * 3.0f);
-    f32 rx = 60.0f * scale, ry = 22.0f * scale, depth = 13.0f * scale, cy = BASE - ry - depth, xy[24], sx[NDRUM], sy[NDRUM];
+    int snow = sky->flake;
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 slant = (f32)sky->slant * 0.01f + (wind - 0.2f) * 0.65f;
+    f32 dec_rate = 1.0f / (0.28f + 1.15f * decay * decay);
+    f32 strike_max = 0.0f, mem_r, mem_rot, bolt_e = 0.0f;
 
     if (vis->fresh) {
-        for (i = 0; i < NDROP; i++) drop[i].life = 0.0f;
-        for (i = 0; i < NRING; i++) ring[i].t = 1.0f;
-        for (i = 0; i < NDRUM; i++) glow[i] = 0.0f;
-        for (i = 0; i < 3; i++) nod[i] = nod_v[i] = 0.0f;
-        for (i = 0; i < NVOICE; i++) seen_serial[i] = vis->v[i].serial;
+        for (i = 0; i < NRING; i++)
+            ring[i].t = 1.0f;
+        for (i = 0; i < NFORK; i++)
+            fork_e[i] = 0.0f;
+        for (i = 0; i < NVOICE; i++)
+            seen_serial[i] = vis->v[i].serial;
         bolt_t = 1.0f;
+        lev_s = 0.0f;
     }
 
-    /* lightning, when the storm is up (and now and then where the sky has it) */
-    bolt_t += dt * 2.6f;
-    if (bolt_t >= 1.0f && storm + (sky->bolt ? 0.35f : 0.0f) > 0.62f && rng_f(vis->rng) < dt * (0.25f + 1.2f * storm)) {
-        bolt_t = 0.0f;
-        bolt_seed = rng_next(vis->rng);
-    }
-    if (bolt_t < 1.0f) {
-        f32 bx = 30.0f + hashf(bolt_seed) * 180.0f, by = 0.0f;
-        flash = (1.0f - bolt_t) * (1.0f - bolt_t);
-        for (i = 0; i < 6 && flash > 0.15f; i++) {
-            f32 nx = bx + (hashf(bolt_seed + (uint32_t)i * 7u + 1u) - 0.5f) * 44.0f, ny = by + 8.0f + hashf(bolt_seed + (uint32_t)i * 7u + 2u) * 13.0f;
-            g_line(bx, by, nx, ny, 1.0f + 2.0f * flash, flash);
-            bx = nx; by = ny;
+    lev_s += (sat(vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
+
+    /* Note-ons: strike tuning-fork shards & emit chamber shockwaves */
+    for (i = 0; i < NVOICE; i++) {
+        if (vis->v[i].serial != seen_serial[i]) {
+            int fk = ((int)(vis->v[i].pitch + 0.5f) % NFORK + NFORK) % NFORK;
+            f32 v = (f32)vis->v[i].vel * (1.0f / 127.0f);
+            f32 s = 0.55f + 0.45f * v;
+            seen_serial[i] = vis->v[i].serial;
+            fork_e[fk] = maxf(fork_e[fk], s);
+            ring[next_ring].t = 0.0f;
+            ring[next_ring].v = s;
+            ring[next_ring].poly = v > 0.65f || algo == 2 ? 1u : 0u;
+            next_ring = (next_ring + 1) % NRING;
+            if ((storm > 0.45f || sky->bolt) && v > 0.72f && bolt_t > 0.45f) {
+                bolt_t = 0.0f;
+                bolt_seed = rng_next(vis->rng) | 1u;
+            }
         }
     }
 
-    /* the moon, behind everything */
-    if (sky->moon) {
-        g_glow(192.0f, 36.0f, 36.0f, 0.24f * (1.0f - 0.7f * storm));
-        g_disc(192.0f, 36.0f, 13.0f, 0.8f - 0.45f * storm);
-        if (sky->moon == 2) {
-            g_mode(G_PAINT);
-            g_disc(198.0f, 33.0f, 12.0f, 0.0f);
+    for (i = 0; i < NFORK; i++) {
+        fork_e[i] = maxf(0.0f, fork_e[i] - dt * dec_rate * (0.35f + fork_e[i]));
+        strike_max = maxf(strike_max, fork_e[i]);
+    }
+
+    bolt_t += dt * 2.8f;
+    if (bolt_t >= 1.0f && (storm + (sky->bolt ? 0.32f : 0.0f)) > 0.62f && rng_f(vis->rng) < dt * (0.25f + 1.1f * storm)) {
+        bolt_t = 0.0f;
+        bolt_seed = rng_next(vis->rng) | 1u;
+    }
+    if (bolt_t < 1.0f)
+        bolt_e = (1.0f - bolt_t) * (1.0f - bolt_t);
+
+    /* Full-screen brutalist octagonal acoustic chamber & corner ticks (0..240) */
+    draw_corner_ticks(24.0f, 1.8f, 0.32f + 0.34f * strike_max + 0.16f * beat_p);
+    draw_ngon(120.0f, 120.0f, 116.0f, 8, 0.0625f, 2.0f, 0.34f + 0.25f * strike_max + 0.12f * beat_p);
+    for (i = 0; i < NFORK; i++) {
+        f32 ang = (f32)i * 0.125f;
+        f32 c = cos_turns(ang), s = sin_turns(ang);
+        f32 px = -s, py = c;
+        f32 bx = 120.0f + c * 119.0f, by = 120.0f + s * 119.0f;
+        f32 tx = 120.0f + c * 98.0f, ty = 120.0f + s * 98.0f;
+        f32 baf[6] = {tx, ty, bx + px * 8.0f, by + py * 8.0f, bx - px * 8.0f, by - py * 8.0f};
+        g_fill(baf, 3, 0.16f + 0.26f * fork_e[i]);
+        g_poly(baf, 3, 1, 1.1f, 0.38f + 0.40f * fork_e[i]);
+    }
+
+    /* Expanding concentric & octagonal chamber shockwaves */
+    for (i = 0; i < NRING; i++) {
+        f32 u = ring[i].t;
+        f32 e, r;
+        if (u >= 1.0f)
+            continue;
+        e = (1.0f - u) * ring[i].v;
+        r = 18.0f + (108.0f + 28.0f * decay) * ease_out(u);
+        g_ring(120.0f, 120.0f, r, 1.5f * e + 0.8f, e * 0.80f);
+        if (ring[i].poly)
+            draw_ngon(120.0f, 120.0f, r * 0.82f, 8, 0.0625f + u * 0.125f, 1.2f, e * 0.56f);
+        ring[i].t = u + dt * (1.85f - 1.15f * decay);
+    }
+
+    /* Central Chladni resonator octagon membrane & flexing spokes */
+    mem_r = lerpf(64.0f, 48.0f, tune) + 4.5f * beat_p + 7.5f * strike_max;
+    mem_rot = 0.0625f + 0.025f * sin_turns(t * (algo == 5 ? 0.55f : 0.95f));
+    draw_ngon(120.0f, 120.0f, mem_r, 8, mem_rot, 2.0f, 0.72f + 0.28f * strike_max);
+    draw_ngon(120.0f, 120.0f, mem_r * 0.62f, 4, mem_rot + 0.125f, 1.3f, 0.48f + 0.40f * strike_max);
+    draw_ngon(120.0f, 120.0f, mem_r * 0.62f, 4, mem_rot, 1.3f, 0.48f + 0.40f * strike_max);
+
+    for (i = 0; i < NFORK; i++) {
+        f32 a = mem_rot + (f32)i * 0.125f;
+        f32 flex = (fork_e[i] * 6.0f) * sin_turns(t * 7.5f + (f32)i * 0.25f);
+        f32 c = cos_turns(a), s = sin_turns(a);
+        g_line(120.0f + c * 12.0f, 120.0f + s * 12.0f,
+               120.0f + c * mem_r - s * flex, 120.0f + s * mem_r + c * flex,
+               1.1f, 0.35f + 0.55f * fork_e[i]);
+    }
+    g_mode(G_PAINT);
+    g_disc(120.0f, 120.0f, 10.0f + 3.0f * strike_max, 0.0f);
+    g_mode(G_MAX);
+    g_ring(120.0f, 120.0f, 10.0f + 3.0f * strike_max, 1.5f, 0.90f);
+    g_disc(120.0f, 120.0f, 5.0f + 3.5f * strike_max + 2.0f * lev_s, 0.90f + 0.10f * strike_max);
+
+    /* 8 Struck vibrating radial tuning-fork shards */
+    for (i = 0; i < NFORK; i++) {
+        f32 ang = (f32)i * 0.125f + 0.0625f;
+        f32 c = cos_turns(ang), s = sin_turns(ang);
+        f32 px = -s, py = c;
+        f32 e = fork_e[i];
+        f32 vib = (0.5f * beat_p + 6.0f * e) * sin_turns(t * 13.0f + (f32)i * 0.19f);
+        f32 r_base = 98.0f;
+        f32 r_tip = 50.0f - 5.0f * e - 3.0f * tune;
+        int tine;
+
+        for (tine = -1; tine <= 1; tine += 2) {
+            f32 base_off = (f32)tine * 4.2f;
+            f32 tip_off = (f32)tine * (4.2f + vib);
+            f32 bx = 120.0f + c * r_base + px * base_off;
+            f32 by = 120.0f + s * r_base + py * base_off;
+            f32 tx = 120.0f + c * r_tip + px * tip_off;
+            f32 ty = 120.0f + s * r_tip + py * tip_off;
+            g_beam(bx, by, tx, ty, 2.6f, 1.3f, 0.65f + 0.35f * e, 0.92f + 0.08f * e, 0.0f);
+            if (e > 0.18f) {
+                f32 g_off = (f32)tine * (4.2f + 6.2f * e);
+                g_mode(G_ADD);
+                g_line(bx, by, 120.0f + c * r_tip + px * g_off, 120.0f + s * r_tip + py * g_off, 1.2f, e * 0.44f);
+                g_line(bx, by, 120.0f + c * r_tip + px * ((f32)tine * maxf(1.2f, 4.2f - 4.0f * e)),
+                       120.0f + s * r_tip + py * ((f32)tine * maxf(1.2f, 4.2f - 4.0f * e)), 1.2f, e * 0.44f);
+                g_mode(G_MAX);
+            }
+        }
+        if (e > 0.25f || snow) {
+            f32 ga = snow ? maxf(e * 0.65f, 0.18f + 0.15f * beat_p) : e * 0.68f;
+            g_mode(G_ADD);
+            g_glow(120.0f + c * r_tip, 120.0f + s * r_tip, 15.0f + 12.0f * e, ga);
             g_mode(G_MAX);
         }
     }
 
-    /* the back of the garden: a bamboo fence, its canes of uneven height, tied to two rails */
-    for (i = 0; i < 17; i++) {
-        f32 fx = 3.0f + (f32)i * 14.6f;
-        g_line(fx, 150.0f + 9.0f * hashf((uint32_t)i + 40u), fx, 190.0f, 2.2f, 0.14f + 0.05f * hashf((uint32_t)i + 70u) + 0.15f * flash);
-    }
-    g_line(0.0f, 163.0f, 240.0f, 163.0f, 1.4f, 0.17f + 0.15f * flash);
-    g_line(0.0f, 181.0f, 240.0f, 181.0f, 1.4f, 0.13f + 0.15f * flash);
-
-    /* a stone lantern to the left, lit; a fern at its foot */
-    {
-        static const f32 ROOF[8] = {19.0f, 153.0f, 57.0f, 153.0f, 45.0f, 142.0f, 31.0f, 142.0f};
-        f32 flick = 0.5f + 0.1f * sin_turns(t * 1.7f) + 0.06f * sin_turns(t * 4.3f) + 0.3f * lit;
-        g_mode(G_PAINT);
-        g_rect(30.0f, 142.0f, 16.0f, 62.0f, 0.0f);                       /* (the fence does not show through the stone) */
-        g_fill(ROOF, 4, 0.0f);
-        g_mode(G_MAX);
-        g_glow(38.0f, 161.0f, 30.0f, 0.3f * flick);
-        g_rect(24.0f, 200.0f, 28.0f, 5.0f, 0.3f + 0.2f * flash);
-        g_rect(34.0f, 174.0f, 8.0f, 26.0f, 0.24f + 0.2f * flash);
-        g_rect(28.0f, 169.0f, 20.0f, 5.0f, 0.34f + 0.2f * flash);
-        g_rect(31.0f, 153.0f, 14.0f, 16.0f, 0.2f);
-        g_rect(34.0f, 156.0f, 8.0f, 10.0f, sat(0.55f + 0.5f * flick));    /* its window */
-        g_line(38.0f, 156.0f, 38.0f, 166.0f, 1.0f, 0.0f);
-        g_fill(ROOF, 4, 0.4f + 0.2f * flash);
-        g_disc(38.0f, 139.0f, 2.6f, 0.45f);
-        if (snow)
-            g_line(22.0f, 151.5f, 54.0f, 151.5f, 2.6f, 0.85f);           /* (snow lies on its roof) */
-    }
-    for (i = 0; i < 6; i++) {
-        f32 h = hashf((uint32_t)i + 11u), lean = ((f32)i - 2.5f) * 0.05f + sway * (0.6f + h);
-        blade(10.0f + (f32)i * 1.6f, 212.0f, 26.0f + 30.0f * h, lean, ((f32)i - 2.5f) * 0.014f + sway * 0.5f, 5.0f, 0.38f + 0.3f * h + 0.2f * flash, 3, 0, 0);
-    }
-
-    /* to the right two reeds, and three flowers that nod when a note lands */
-    for (i = 0; i < 2; i++) {
-        f32 tx, ty, a = 0.3f + 0.1f * (f32)i + 0.2f * flash;
-        blade(228.0f + (f32)i * 7.0f, 214.0f, 84.0f - 22.0f * (f32)i, -0.02f + sway * 1.2f, -0.004f + sway * 0.7f, 2.0f, a, 3, &tx, &ty);
-        g_line(tx, ty, tx + sway * 30.0f, ty - 11.0f, 4.0f, a + 0.1f);
-    }
-    for (i = 0; i < 3; i++) {
-        static const uint8_t FX[3] = {196, 212, 222}, FL[3] = {66, 40, 54};
-        f32 fx = (f32)FX[i], tx, ty, r = 6.5f - 0.8f * (f32)i;
-        int p;
-        spring_z(&nod[i], &nod_v[i], 0.0f, 6.0f, 0.45f, dt);
-        blade(fx, 216.0f, (f32)FL[i], -0.015f * (f32)i + sway * 1.4f + nod[i] * 0.04f, -0.006f + sway * 0.8f + nod[i] * 0.03f, 2.2f, 0.5f, 4, &tx, &ty);
-        blade(fx, 204.0f, 14.0f, (i & 1 ? 0.14f : -0.14f) + sway, i & 1 ? 0.05f : -0.05f, 4.5f, 0.45f, 2, 0, 0);
-        for (p = 0; p < 5; p++) {
-            f32 an = (f32)p * 0.2f + t * 0.02f + nod[i] * 0.1f;
-            g_disc(tx + cos_turns(an) * r, ty + sin_turns(an) * r * 0.85f, r * 0.62f, 0.62f + 0.25f * flash);
-        }
-        g_mode(G_PAINT);
-        g_disc(tx, ty, r * 0.5f, 0.0f);
-        g_mode(G_MAX);
-        g_disc(tx, ty, r * 0.3f, 1.0f);
-    }
-
-    /* the lawn behind the drum, in rows that get taller toward the front */
-    for (i = 0; i < 22; i++) {
-        f32 h = hashf((uint32_t)i + 130u), row = (f32)(i % 3);
-        tuft((f32)i * 11.3f + h * 7.0f - 3.0f, 195.0f + row * 5.0f + h * 3.0f, 4.0f + row * 1.5f + 3.0f * h, sway * 2.0f, 0.16f + 0.05f * row + 0.2f * flash);
-    }
-
-    /* the drum: a round steel shell sat down in the grass, its top face seen from above the rim. Nothing
-     * moves it: only its tongues answer a note. */
-    g_glow(CX, BASE - 2.0f, rx * 1.25f, 0.07f + 0.1f * lit);            /* (the wet lawn round it, lit) */
-    for (half = 0; half < 4; half++) {           /* its side, round under the rim, in two halves (a fill takes eight corners): first cleared, then inked */
-        n = half & 1 ? 1 : -1;
-        xy[0] = CX + (f32)n * rx; xy[1] = cy;
-        xy[2] = CX - (f32)n; xy[3] = cy;
-        xy[4] = CX - (f32)n; xy[5] = BASE;
-        for (i = 1; i < 6; i++) {
-            f32 an = (f32)i * (0.25f / 6.0f);
-            xy[16 - 2 * i] = CX + (f32)n * cos_turns(an) * rx;
-            xy[17 - 2 * i] = cy + sin_turns(an) * (ry + depth);
-        }
-        g_mode(half < 2 ? G_PAINT : G_MAX);
-        if (half < 2)
-            g_fill(xy, 8, 0.0f);
-        else
-            g_fillv(xy, 8, cy, 0.6f + 0.3f * flash, BASE, 0.12f);
-    }
-    for (i = 0; i <= 10; i++) {                  /* the seam where its two halves were joined */
-        f32 an = (f32)i * 0.05f;
-        xy[2 * i] = CX + cos_turns(an) * rx * 0.985f;
-        xy[2 * i + 1] = cy + depth * 0.55f + sin_turns(an) * ry;
-    }
-    g_poly(xy, 11, 0, 1.0f, 0.3f);
-    g_mode(G_PAINT);
-    g_ellipse(CX, cy, rx, ry, 0.0f, 0.0f);
-    g_mode(G_MAX);
-    g_ellipse(CX, cy, rx, ry, 0.0f, 0.2f + 0.14f * flash);
-    g_ellipse(CX, cy, rx, ry, 2.0f, 0.95f);
-    if (snow)                                    /* (and on its far rim) */
-        for (i = 0; i < 7; i++) {
-            f32 an = 0.59f + (f32)i * 0.053f;
-            g_disc(CX + cos_turns(an) * rx * 0.97f, cy + sin_turns(an) * ry * 0.97f - 1.0f, 2.4f, 0.8f);
-        }
-
-    /* its twelve tongues: one in the middle, eleven round it, each cut out of the steel on three sides with
-     * its round tip toward the middle */
-    for (i = 0; i < NDRUM; i++) {
-        static const int8_t TA[6] = {-10, -10, -5, 5, 10, 10}, TR[6] = {84, 50, 36, 36, 50, 84};
-        f32 an = ((f32)i - 0.5f) * (1.0f / 11.0f) + 0.02f, e;
-        int j;
-        e = glow[i] = maxf(0.0f, glow[i] - dt * (0.3f + glow[i]) / (0.15f + 1.1f * decay * decay));
-        if (i == KICK) {
-            sx[i] = CX; sy[i] = cy;
-            g_ellipse(CX, cy, rx * 0.22f, ry * 0.22f, e > 0.02f ? 0.0f : 1.4f, 0.55f + 0.45f * e);
-            g_ellipse(CX, cy, rx * 0.22f, ry * 0.22f, 1.4f, 0.6f + 0.4f * e);
-            continue;
-        }
-        sx[i] = CX + cos_turns(an) * rx * 0.6f;
-        sy[i] = cy + sin_turns(an) * ry * 0.6f;
-        for (j = 0; j < 6; j++) {
-            f32 pa = an + (f32)TA[j] * 0.003f, pr = (f32)TR[j] * 0.01f;
-            xy[2 * j] = CX + cos_turns(pa) * rx * pr;
-            xy[2 * j + 1] = cy + sin_turns(pa) * ry * pr;
-        }
-        if (e > 0.03f) {
-            g_fill(xy + 2, 4, e * 0.7f);
-            g_glow(sx[i], sy[i], 9.0f + 12.0f * e, e * 0.8f);
-        }
-        g_poly(xy, 6, 0, 1.2f + 1.2f * e, 0.55f + 0.45f * sat(e * 2.5f));
-    }
-
-    /* a note: the weather lands on its tongue. Rain throws a crown of water; snow a puff that drifts; and
-     * where the rain falls upward, the water leaves the steel and goes with it. */
-    for (i = 0; i < NVOICE; i++)
-        if (vis->v[i].serial != seen_serial[i]) {
-            int ty = vis->v[i].note % 12, k, crown = snow ? 6 : 4 + (int)(storm * 5.0f);
-            seen_serial[i] = vis->v[i].serial;
-            glow[ty] = 1.0f;
-            nod_v[vis->v[i].serial % 3u] += 1.6f;
-            ring[next_ring].x = sx[ty];
-            ring[next_ring].y = sy[ty];
-            ring[next_ring].t = 0.0f;
-            next_ring = (next_ring + 1) % NRING;
-            for (k = 0; k < crown; k++) {
-                f32 an = 0.5f + ((f32)k + 0.5f) / (f32)crown * 0.5f, sp = 60.0f + 70.0f * storm + 30.0f * rng_f(vis->rng);
-                if (snow)
-                    sp = 16.0f + 22.0f * rng_f(vis->rng);
-                else if (up)
-                    an = 0.68f + ((f32)k + 0.5f) / (f32)crown * 0.14f;   /* (a narrow spray, straight up) */
-                drop[next_drop].x = sx[ty];
-                drop[next_drop].y = sy[ty];
-                drop[next_drop].vx = cos_turns(an) * sp * 0.7f + slant * 30.0f;
-                drop[next_drop].vy = sin_turns(an) * sp;
-                drop[next_drop].life = 1.0f;
-                next_drop = (next_drop + 1) % NDROP;
-            }
-        }
-
-    /* what goes out over the steel from where it landed, and what made it */
-    for (i = 0; i < NRING; i++) {
-        f32 u, reach, er, x, y;
-        if (ring[i].t >= 1.0f)
-            continue;
-        u = ring[i].t;
-        x = ring[i].x; y = ring[i].y;
-        reach = 10.0f + 30.0f * decay;
-        er = ease_out(u);
-        if (snow) {                              /* a flake's worth of powder, lifting and thinning */
-            g_glow(x, y - 2.0f - 7.0f * er, 7.0f + 13.0f * er, 0.75f * (1.0f - u));
-            g_ellipse(x, y, 3.0f + reach * 0.6f * er, 1.0f + reach * 0.24f * er, 1.0f, 0.35f * (1.0f - u));
-        } else {
-            if (up && u < 0.4f) {                /* the drop, on its way up and out */
-                f32 head = 230.0f * u, tail = maxf(0.0f, head - 36.0f);
-                g_beam(x - slant * tail, y - tail, x - slant * head, y - head, 3.2f, 1.0f, 1.0f - u * 2.5f, 0.0f, 0.0f);
-            } else if (!up && u < 0.2f)          /* the drop, coming down */
-                g_beam(x - slant * 60.0f, y - 60.0f, x, y, 1.0f, 3.4f, 0.0f, 1.0f - u * 5.0f, 0.0f);
-            g_ellipse(x, y, 3.0f + reach * er, 1.0f + reach * 0.4f * er, 1.6f * (1.0f - u) + 0.4f, 1.0f - u);
-            if (u > 0.25f)
-                g_ellipse(x, y, 3.0f + reach * ease_out(u - 0.25f), 1.0f + reach * 0.4f * ease_out(u - 0.25f), 1.0f, 0.6f * (1.0f - u));
-        }
-        ring[i].t = u + dt / (0.35f + 0.9f * decay);
-    }
-    for (i = 0; i < NDROP; i++) {
-        if (drop[i].life <= 0.0f)
-            continue;
-        if (snow) {                              /* (powder: it slows in the air and sinks) */
-            drop[i].vx -= drop[i].vx * 2.2f * dt;
-            drop[i].vy += (26.0f - drop[i].vy * 2.2f) * dt;
-        } else
-            drop[i].vy += (up ? -260.0f : 420.0f) * dt;
-        drop[i].x += drop[i].vx * dt;
-        drop[i].y += drop[i].vy * dt;
-        drop[i].life -= dt * (snow ? 0.9f : up ? 1.1f : 1.8f);
-        if (drop[i].y > BASE + 6.0f || drop[i].y < -4.0f)
-            drop[i].life = 0.0f;
-        else if (snow)
-            g_glow(drop[i].x, drop[i].y, 2.5f + 3.0f * drop[i].life, sat(drop[i].life * 1.3f));
-        else
-            g_disc(drop[i].x, drop[i].y, 0.8f + 1.4f * drop[i].life, sat(drop[i].life * 1.6f));
-    }
-
-    /* in front: stepping stones up to the drum, a puddle the rain rings, and the lawn's nearest grass,
-     * some of it over the drum's foot */
-    g_ellipse(104.0f, 224.0f, 17.0f, 3.6f, 0.0f, 0.2f + 0.2f * flash);
-    g_ellipse(74.0f, 233.0f, 21.0f, 4.4f, 0.0f, 0.24f + 0.2f * flash);
-    g_ellipse(172.0f, 229.0f, 26.0f, 5.0f, 1.0f, 0.3f + 0.2f * flash);
-    if (!snow)
-        for (i = 0; i < 3; i++) {
-            f32 turn = t * (0.7f + 0.9f * storm) + (f32)i * 0.37f, p = fractf(turn);
-            uint32_t k = (uint32_t)ifloor(turn) * 3u + (uint32_t)i;
-            f32 r = 2.0f + 9.0f * p;
-            g_ellipse(156.0f + 32.0f * hashf(k + 200u), 228.0f + 2.0f * hashf(k + 300u), r, r * 0.3f, 1.0f, 0.55f * (1.0f - p));
-        }
-    for (i = 0; i < 28; i++) {
-        f32 h = hashf((uint32_t)i + 60u);
-        if ((i & 7) == 0)
-            G_POLL();
-        tuft((f32)i * 8.9f + h * 5.0f - 2.0f, (i & 3) == 1 ? BASE + 3.0f + h * 3.0f : 240.0f - h * 14.0f, 7.0f + 9.0f * hashf((uint32_t)i + 90u),
-             (h - 0.5f) * 0.5f + sway * 2.5f * (1.0f + h), 0.3f + 0.35f * h + 0.2f * flash);
-    }
-
-    /* the weather */
-    n = (int)((f32)sky->n * (0.45f + 1.3f * storm));
-    if (n > 140)
-        n = 140;
+    /* Full-screen algo-driven storm rain / drifting snow (WIND + STORM) */
+    n = (int)((f32)sky->n * (0.45f + 1.05f * storm));
+    if (n > 84)
+        n = 84;
     for (i = 0; i < n; i++) {
-        f32 h = hashf((uint32_t)i * 3u + 1u), sp = (f32)sky->speed * (0.75f + 0.5f * hashf((uint32_t)i * 3u + 2u));
-        f32 turn = h * 7.0f + t * sp * (1.0f / 250.0f), ph = fractf(turn), y = ph * 250.0f - 10.0f, len = (f32)sky->len * (0.6f + 0.8f * h);
-        f32 x = fractf(hashf((uint32_t)i * 3u + 3u) + ph * slant + (f32)ifloor(turn) * 0.37f) * 260.0f - 10.0f;
-        f32 a = 0.2f + 0.4f * h + 0.3f * flash;
-        if ((i & 7) == 0)
+        f32 h1 = pl_hsh((uint32_t)i * 13u + 5u);
+        f32 h2 = pl_hsh((uint32_t)i * 29u + 17u);
+        f32 sp = (f32)sky->speed * (0.75f + 0.5f * pl_hsh((uint32_t)i * 7u + 3u));
+        f32 trn = h1 * 7.0f + t * sp * (1.0f / 250.0f);
+        f32 ph = fractf(trn);
+        f32 y = ph * 268.0f - 14.0f;
+        f32 x = fractf(h2 + ph * slant * 0.6f + (f32)ifloor(trn) * 0.37f) * 268.0f - 14.0f;
+        f32 len = ((f32)sky->len + 12.0f * storm) * (0.6f + 0.6f * h1);
+        f32 a = 0.20f + 0.42f * storm + 0.24f * maxf(strike_max, bolt_e);
+        if ((i & 15) == 0)
             G_POLL();
         if (snow)
-            g_disc(x + sin_turns(t * 0.3f + h * 9.0f) * 6.0f, y, 0.8f + 1.1f * h, a + 0.2f);
+            g_disc(x + sin_turns(t * 0.35f + h1 * 9.0f) * (4.0f + 8.0f * wind), y, 0.9f + 1.2f * h1, a + 0.18f);
         else
             g_line(x - slant * len, y - len, x, y, 1.0f, a);
     }
+
+    /* Jagged storm lightning flash */
+    if (bolt_e > 0.05f) {
+        f32 bx = 40.0f + 160.0f * pl_hsh(bolt_seed);
+        f32 by = sky->speed < 0 ? 239.0f : 0.0f;
+        f32 tx = 120.0f + (pl_hsh(bolt_seed + 3u) - 0.5f) * 70.0f;
+        f32 ty = sky->speed < 0 ? 148.0f : 92.0f;
+        draw_bolt(bx, by, tx, ty, bolt_seed, 11.0f, 2.0f, bolt_e);
+        g_mode(G_ADD);
+        g_glow(120.0f, 120.0f, 90.0f, bolt_e * 0.35f);
+        g_mode(G_MAX);
+    }
+    g_mode(G_MAX);
 }
 
 const InstDef inst_plunk = {

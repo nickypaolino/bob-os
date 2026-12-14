@@ -252,1049 +252,502 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
     v->q[2] = reg; v->q[3] = tick;
 }
 
-/* ---- picture ----------------------------------------------------------------------------
- * The table is 100 units across and 160 long, 0 at its far end, and it is seen from the player's end:
- * a unit is PS pixels wide where it lies (fewer far off), and what stands on the table stands straight
- * up on the screen. The balls are worked out flat on the table, as real ones, and drawn through that. */
-#define PF 858.0f
-#define PD 536.5f
-#define PH 276.5f
-#define PY0 (-392.4f)
-#define SQ (PH / PF)                             /* a circle lying on the table: this much of PS flatter than it is wide */
+/* ---- picture ---------------------------------------------------------------------------- */
 #define NBALL 6
-#define NSEG 48
-#define GRAV 150.0f
-#define FLIP_L 13.0f
-#define BELL_X 76.0f
-#define BELL_Y 80.0f
-#define CYM_X 18.0f
-#define CYM_Y 31.0f
+#define NTRAIL 6
 
-enum { W_SOLID = 1, W_DEAD = 2, W_MIR = 4, W_CLOSE = 8, W_LOW = 16, W_KICK = 32, W_RAIL = 64, W_PEG = 128 };
-#define WEND 255
-/* walls: a byte of flags, then corners (x, y) up to WEND. W_MIR: and again mirrored about x = 46. W_PEG: every
- * corner is a post of its own */
-static const uint8_t WALLS[] = {
-    W_SOLID | W_DEAD | W_RAIL, 4, 160, 4, 42, 6, 32, 10, 22, 18, 14, 27, 8, 38, 4, 50, 3, 63, 4, 74, 8, 83, 14, 91, 22, 95, 32, 97, 42, 97, 160, WEND,
-    W_SOLID | W_DEAD, 88, 160, 88, 44, 87, 35, 83, 28, 77, 21, WEND,                 /* the shooter lane's inner rail */
-    W_SOLID, 4, 40, 11, 48, WEND,                                                    /* what turns a ball off the left rail */
-    W_SOLID | W_MIR | W_LOW, 34, 11, 34, 19, WEND,                                   /* the four lanes at the top */
-    W_SOLID | W_LOW, 46, 9, 46, 17, WEND,
-    W_SOLID | W_MIR | W_LOW, 10, 108, 10, 128, 26, 137, WEND,                        /* the lane guides */
-    W_SOLID | W_MIR | W_LOW | W_CLOSE, 16, 108, 16, 124, 25, 130, WEND,              /* the slingshots */
-    WEND
+typedef struct PitBall {
+    f32 x, y, vx, vy;
+    f32 tx[NTRAIL], ty[NTRAIL];
+    f32 life;
+    uint8_t on, trail_init;
+} PitBall;
+
+static const f32 PIT_WALL[8][2] = {
+    {26.0f, 8.0f},   {214.0f, 8.0f},
+    {232.0f, 26.0f}, {232.0f, 214.0f},
+    {214.0f, 232.0f},{26.0f, 232.0f},
+    {8.0f, 214.0f},  {8.0f, 26.0f}
 };
-/* what each kit adds to the table, kit after kit, each one's list ending at a WEND */
-static const uint8_t KIT_WALLS[] = {
-    W_SOLID | W_MIR | W_LOW, 4, 89, 13, 93, 13, 98, 21, 102, WEND, WEND,             /* 8BIT: stairs down both sides */
-    W_SOLID | W_MIR | W_LOW, 4, 88, 15, 96, WEND, WEND,                              /* ANALOG: a fader either side */
-    WEND,                                                                            /* HOUSE */
-    W_SOLID | W_LOW, 36, 112, 41, 109, 46, 108, 51, 109, 56, 112, WEND, WEND,        /* FM: an arch over the flippers */
-    W_SOLID | W_PEG, 30, 86, 46, 92, 62, 86, WEND, WEND,                             /* ZAP: three rods */
-    W_SOLID | W_LOW, 6, 92, 14, 96, WEND, W_SOLID | W_LOW, 70, 97, 80, 92, WEND,     /* GLITCH: what is left of some rails */
-    W_SOLID | W_LOW, 42, 84, 50, 87, WEND, WEND,
-    WEND,                                                                            /* CLICK */
-    WEND,                                                                            /* RAVE */
-};
-/* and what moves on it: the kind, where, how long or how far.
- * MV_STEP: a block that marches a step a beat. MV_NEEDLE: a meter's needle, over as far as the kit is loud.
- * MV_SLIDE: a puck going from side to side. MV_JUMP: a bar that is somewhere else after every note.
- * MV_PEND: a metronome's arm. MV_ROTOR: a bar turning, half a turn a beat */
-enum { MV_NONE, MV_STEP, MV_SLIDE, MV_NEEDLE, MV_JUMP, MV_PEND, MV_ROTOR };
-static const uint8_t MOVER[NALGO][4] = {
-    {MV_STEP, 46, 90, 8}, {MV_NEEDLE, 46, 84, 15}, {MV_SLIDE, 46, 110, 16}, {MV_NONE, 0, 0, 0},
-    {MV_NONE, 0, 0, 0}, {MV_JUMP, 46, 104, 6}, {MV_PEND, 46, 128, 17}, {MV_ROTOR, 46, 104, 9},
-};
-/* the drums' own shape in each kit: how wide the body is and how tall, in sixteenths of the drum's size.
- * 8BIT pads (boxes), ANALOG drums, HOUSE decks with a record turning, FM coils, ZAP rods with a ball on top,
- * GLITCH boxes of wire that will not stay put, CLICK pucks, RAVE bumpers with a cap */
-static const uint8_t FORM[NALGO][2] = {{16, 14}, {16, 16}, {16, 5}, {0, 22}, {2, 30}, {16, 16}, {16, 3}, {7, 20}};
+static const f32 COILS_BASE[3][2] = {{58.0f, 62.0f}, {182.0f, 62.0f}, {120.0f, 184.0f}};
 
-/* the four drums that are bumpers: snare, low tom, mid tom, high tom. x, y, twice the radius, height */
-static const uint8_t DT[4] = {SNARE, TOML, TOMM, TOMH};
-static const uint8_t DRUM_AT[4][4] = {{46, 70, 17, 5}, {27, 52, 14, 8}, {65, 50, 12, 7}, {46, 33, 10, 6}};   /* (x, y: see KIT_AT) */
+static PitBall ball[NBALL];
+static f32 coil_e[3], coil_ring[3], coil_x[3], coil_y[3];
+static f32 heat, tilt_t, lean_x, lean_vx, hit_max, lev_s, beat_prev, spin_ph;
+static uint32_t seen_serial[NVOICE], tilt_rng = 0x7117u;
 
-/* where each kit stands them (the same four), so that every kit is its own table */
-static const uint8_t KIT_AT[NALGO][4][2] = {
-    {{46, 70}, {27, 52}, {65, 50}, {46, 33}},    /* 8BIT: a diamond */
-    {{46, 54}, {29, 72}, {63, 72}, {46, 36}},    /* ANALOG: the snare in the middle of the three */
-    {{46, 72}, {26, 48}, {66, 48}, {46, 40}},    /* HOUSE: three in a row over it */
-    {{56, 72}, {30, 42}, {60, 48}, {35, 60}},    /* FM: a zigzag */
-    {{46, 44}, {31, 60}, {61, 60}, {46, 76}},    /* ZAP */
-    {{36, 68}, {31, 46}, {62, 44}, {60, 66}},    /* GLITCH: a square, not quite */
-    {{52, 76}, {28, 60}, {46, 50}, {64, 40}},    /* CLICK: a stair */
-    {{46, 58}, {26, 44}, {68, 44}, {46, 76}},    /* RAVE */
-};
-
-/* what springs back to rest: the drums' heads, the shaker's beads, the slingshots' bands, the cymbal, the
- * cowbell, the plunger, the cabinet (rocked). Hz, damping in hundredths, how far it may go in tenths */
-enum { POP = 0, BEAD = 4, SL = 8, CYM = 10, BELL, PLUNG, LEAN, NSPR };
-static const uint8_t SPR[NSPR][3] = {
-    {26, 25, 10}, {26, 25, 10}, {26, 25, 10}, {26, 25, 10}, {13, 20, 255}, {13, 20, 255}, {13, 20, 255}, {13, 20, 255},
-    {30, 35, 15}, {30, 35, 15}, {17, 10, 10}, {20, 12, 6}, {22, 30, 10}, {9, 12, 90},
-};
-
-typedef struct Ball {
-    f32 x, y, vx, vy, z, vz;
-    f32 tx[3], ty[3];                            /* where it was on the screen a frame ago, and before */
-    uint8_t on, drawn;
-} Ball;
-static Ball ball[NBALL];
-static uint8_t seg[NSEG][5];                     /* the walls as strokes: ax, ay, bx, by, flags */
-static int nseg;
-static uint32_t seen_serial[NVOICE];
-static f32 beat_prev;
-static f32 PX, PY, PS;                           /* the last point put through pj */
-static struct {
-    f32 e[NDRUM];                                /* each drum's light */
-    f32 fa, ft;                                  /* the flippers: 0 down .. 1 up, and how much longer they are held up */
-    f32 s[NSPR], sv[NSPR];                       /* what springs back: where each is (see SPR), and how fast */
-    f32 dx[4], dy[4], dvx[4], dvy[4];            /* where the drums stand, and how they are moving there */
-    f32 spin, spinw, spink;                      /* the hat: turns, turns a second, its drag */
-    f32 heat, tilt;                              /* how hard it has been played, TILT's seconds left */
-    f32 feed, chase, bump, flash;
-    f32 ax, ay, bx, by, mw, mphi, mr, vu;        /* what moves: from a to b, turning at mw about a, mr thick; the meter */
-    int mt, kit;                                 /* its kind; the kit the walls are of, + 1 */
-    uint32_t score;                              /* in tens */
-    uint32_t seed;
-    int side;
-} M;
-
-static void pj(f32 x, f32 y, f32 z)
+static f32 tilt_hsh(uint32_t n)
 {
-    PS = PF / (PD - y);
-    PY = PY0 + (PH - z) * PS;
-    PX = 120.0f + (x - 50.0f) * PS + M.s[LEAN] * (238.0f - PY) * (1.0f / 188.0f);
+    n = (n ^ 61u) ^ (n >> 16);
+    n *= 9u;
+    n ^= n >> 4;
+    n *= 0x27d4eb2du;
+    n ^= n >> 15;
+    return (f32)(n & 0xFFFFu) * (1.0f / 65536.0f);
 }
 
-/* a stroke between two points of the table, w wide at the near end */
-SMALL static void tline(f32 x0, f32 y0, f32 z0, f32 x1, f32 y1, f32 z1, f32 w, f32 a)
+static APART void draw_corner_ticks(f32 len, f32 w, f32 a)
 {
-    f32 ax, ay, as;
-    pj(x0, y0, z0);
-    ax = PX; ay = PY; as = PS;
-    pj(x1, y1, z1);
-    g_line(ax, ay, PX, PY, w * (as + PS) * 0.22f, a);
+    g_line(0.0f, 0.0f, len, 0.0f, w, a);
+    g_line(0.0f, 0.0f, 0.0f, len, w, a);
+    g_line(239.0f, 0.0f, 239.0f - len, 0.0f, w, a);
+    g_line(239.0f, 0.0f, 239.0f, len, w, a);
+    g_line(0.0f, 239.0f, len, 239.0f, w, a);
+    g_line(0.0f, 239.0f, 0.0f, 239.0f - len, w, a);
+    g_line(239.0f, 239.0f, 239.0f - len, 239.0f, w, a);
+    g_line(239.0f, 239.0f, 239.0f, 239.0f - len, w, a);
 }
 
-/* and one that lies on the floor */
-SMALL static void fline(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a)
+static APART void draw_bolt(f32 x0, f32 y0, f32 x1, f32 y1, uint32_t seed, f32 amp, f32 w, f32 a)
 {
-    tline(x0, y0, 0.0f, x1, y1, 0.0f, w, a);
-}
-
-/* An oval. w <= 0: filled. (Cheaper than g_ellipse by far: a path of strokes, or an eight-cornered fill
- * that the oval's own outline, drawn after it, rounds off.) */
-static const int8_t CIRC[24][2] = {{127, 0}, {123, 33}, {110, 63}, {90, 90}, {64, 110}, {33, 123}, {0, 127}, {-33, 123}, {-63, 110}, {-90, 90}, {-110, 63}, {-123, 33}, {-127, 0}, {-123, -33}, {-110, -63}, {-90, -90}, {-64, -110}, {-33, -123}, {0, -127}, {33, -123}, {64, -110}, {90, -90}, {110, -64}, {123, -33}};
-SMALL static void oval(f32 X, f32 Y, f32 rx, f32 ry, f32 w, f32 a)
-{
-    f32 xy[48];
-    int step = w <= 0.0f || rx < 6.0f ? 3 : (rx < 16.0f ? 2 : 1), n = 0, k;
-    rx *= w <= 0.0f ? 1.04f / 127.0f : 1.0f / 127.0f;
-    ry *= w <= 0.0f ? 1.04f / 127.0f : 1.0f / 127.0f;
-    for (k = 0; k < 24; k += step, n++) {
-        xy[2 * n] = X + (f32)CIRC[k][0] * rx;
-        xy[2 * n + 1] = Y + (f32)CIRC[k][1] * ry;
-    }
-    if (w <= 0.0f)
-        g_fill(xy, 8, a);
-    else
-        g_poly(xy, n, 1, w, a);
-}
-
-/* a circle lying flat on the table, r across; w <= 0: filled */
-SMALL static void tell(f32 x, f32 y, f32 z, f32 r, f32 w, f32 a)
-{
-    pj(x, y, z);
-    oval(PX, PY, r * PS, r * PS * PS * SQ, w, a);
-}
-
-/* ---- the balls ---- */
-/* The ball against a stroke from a to b, rad away from it (a point when a is b). The stroke turns about a at
- * w radians a second (a flipper). Returns how fast the ball came into it, 0 when it did not. */
-SMALL static f32 bump(Ball *b, f32 ax, f32 ay, f32 bx, f32 by, f32 rad, f32 rest, f32 w)
-{
-    f32 dx = bx - ax, dy = by - ay, qx = b->x - ax, qy = b->y - ay;
-    f32 t = sat((qx * dx + qy * dy) / (dx * dx + dy * dy + 1e-6f));
-    f32 nx = qx - dx * t, ny = qy - dy * t, d2 = nx * nx + ny * ny, id, vn;
-    if (d2 >= rad * rad || d2 < 1e-6f)
-        return 0.0f;
-    id = rsqrtf(d2);
-    nx *= id; ny *= id;
-    b->x += nx * (rad - d2 * id);
-    b->y += ny * (rad - d2 * id);
-    vn = (b->vx + w * qy) * nx + (b->vy - w * qx) * ny;
-    if (vn >= 0.0f)
-        return 0.0f;
-    b->vx -= (1.0f + rest) * vn * nx;
-    b->vy -= (1.0f + rest) * vn * ny;
-    return -vn;
-}
-
-SMALL static Ball *ball_new(void)
-{
-    Ball *b = &ball[0];
+    const int SEG = 5;
+    f32 dx = x1 - x0, dy = y1 - y0;
+    f32 inv = rsqrtf(dx * dx + dy * dy + 1e-4f);
+    f32 px = -dy * inv, py = dx * inv;
+    f32 lx = x0, ly = y0;
     int i;
-    for (i = 0; i < NBALL; i++) {
-        if (!ball[i].on) {
-            b = &ball[i];
-            break;
-        }
-        if (ball[i].x < 88.0f && (b->x >= 88.0f || ball[i].y > b->y))
-            b = &ball[i];                        /* none free: the one furthest down the table goes */
+    for (i = 1; i <= SEG; i++) {
+        f32 t = (f32)i / (f32)SEG;
+        f32 j = (i == SEG) ? 0.0f : (tilt_hsh(seed + (uint32_t)i * 31u) - 0.5f) * 2.0f * amp;
+        f32 nx = x0 + dx * t + px * j;
+        f32 ny = y0 + dy * t + py * j;
+        g_line(lx, ly, nx, ny, w, a);
+        lx = nx;
+        ly = ny;
     }
-    b->z = b->vz = b->vx = b->vy = 0.0f;
+}
+
+static APART void ball_spawn(int idx, f32 bx, f32 by, f32 ang, f32 speed, f32 life)
+{
+    PitBall *b = &ball[idx];
+    b->x = bx;
+    b->y = by;
+    b->vx = cos_turns(ang) * speed;
+    b->vy = sin_turns(ang) * speed;
+    b->life = life;
     b->on = 1;
-    b->drawn = 2;                                /* (no tail yet) */
-    return b;
+    b->trail_init = 1;
 }
 
-/* Something on the table throws: the balls that are at it fly off, and if none was there one comes out of it.
- * dir: which way, in turns; < 0: any */
-SMALL static void throw(f32 cx, f32 cy, f32 R, f32 speed, f32 dir, uint32_t *rng)
+static APART void pit_step(f32 dt, f32 r_coil_base, f32 r_ball, f32 bounce)
 {
-    Ball *b;
-    f32 c, s;
-    int i, any = 0;
-    for (i = 0; i < NBALL; i++) {
-        f32 dx, dy, d2, k;
-        b = &ball[i];
-        dx = b->x - cx; dy = b->y - cy;
-        d2 = dx * dx + dy * dy;
-        if (!b->on || d2 > (R + 6.0f) * (R + 6.0f))
-            continue;
-        k = speed * rsqrtf(d2 + 0.01f);
-        b->vx = dx * k; b->vy = dy * k;
-        b->vz = speed * 0.25f;
-        any = 1;
-    }
-    if (any)
-        return;
-    if (dir < 0.0f)
-        dir = rng_f(rng);
-    c = cos_turns(dir); s = sin_turns(dir);
-    b = ball_new();
-    b->x = cx + c * (R + 3.0f); b->y = cy + s * (R + 3.0f);
-    b->vx = c * speed; b->vy = s * speed;
-    b->vz = speed * 0.25f;
-}
+    const int SUB = 4;
+    f32 h = dt / (f32)SUB;
+    f32 rest = 0.78f + 0.34f * bounce;
+    f32 min_sp = 62.0f + 85.0f * bounce;
+    f32 max_sp = 320.0f + 190.0f * bounce;
+    int s, i, k;
 
-SMALL static void physics(f32 dt, f32 rad, f32 size, f32 rest, f32 hop)
-{
-    int n = iclamp((int)(dt * 300.0f) + 1, 1, 12), s, i, j;
-    f32 h = dt / (f32)n;
-    for (s = 0; s < n; s++) {
-        f32 was = M.fa, w, c, sn, yp = 151.0f + 5.0f * M.s[PLUNG];
-        M.fa = sat(M.fa + (M.ft > 0.0f ? 30.0f : -11.0f) * h);
-        M.ft -= h;
-        w = (M.fa - was) / h * -1.05f;
-        c = cos_turns(0.08f - 0.167f * M.fa) * FLIP_L;
-        sn = sin_turns(0.08f - 0.167f * M.fa) * FLIP_L;
+    for (s = 0; s < SUB; s++) {
         for (i = 0; i < NBALL; i++) {
-            Ball *b = &ball[i];
-            f32 v, hitv = 0.0f, sp2;
-            int ix, iy;
+            PitBall *b = &ball[i];
+            f32 sp2, sp;
             if (!b->on)
                 continue;
-            b->vy += GRAV * h;
-            b->vx -= b->vx * 0.3f * h;
-            b->vy -= b->vy * 0.3f * h;
-            sp2 = b->vx * b->vx + b->vy * b->vy;
-            if (sp2 > 420.0f * 420.0f) {
-                v = 420.0f * rsqrtf(sp2);
-                b->vx *= v; b->vy *= v;
+            if (b->life > 0.0f) {
+                b->life -= h;
+                if (b->life <= 0.0f) {
+                    b->on = 0;
+                    continue;
+                }
             }
             b->x += b->vx * h;
             b->y += b->vy * h;
-            ix = (int)clampf(b->x, -50.0f, 300.0f);
-            iy = (int)clampf(b->y, -50.0f, 300.0f);
-            for (j = 0; j < nseg; j++) {
-                const uint8_t *g = seg[j];
-                if (ix + 5 < imin(g[0], g[2]) || ix - 5 > imax(g[0], g[2]) || iy + 5 < imin(g[1], g[3]) || iy - 5 > imax(g[1], g[3]))
-                    continue;
-                v = bump(b, (f32)g[0], (f32)g[1], (f32)g[2], (f32)g[3], rad, g[4] & W_DEAD ? 0.12f : rest, 0.0f);
-                if (v > 25.0f && (g[4] & W_KICK)) {      /* a slingshot kicks what runs into it */
-                    b->vx *= 1.5f; b->vy *= 1.5f;
-                    M.sv[SL + (g[0] > 46)] += 14.0f;
+
+            /* Collide against all 8 octagonal pit walls */
+            for (k = 0; k < 8; k++) {
+                int kn = (k + 1) & 7;
+                f32 ax = PIT_WALL[k][0], ay = PIT_WALL[k][1];
+                f32 ex = PIT_WALL[kn][0] - ax, ey = PIT_WALL[kn][1] - ay;
+                f32 qx = b->x - ax, qy = b->y - ay;
+                f32 t = sat((qx * ex + qy * ey) / (ex * ex + ey * ey + 1e-4f));
+                f32 nx = qx - ex * t, ny = qy - ey * t;
+                f32 d2 = nx * nx + ny * ny;
+                if (d2 < r_ball * r_ball && d2 > 1e-5f) {
+                    f32 inv = rsqrtf(d2), dist = d2 * inv, vn;
+                    nx *= inv; ny *= inv;
+                    b->x += nx * (r_ball - dist);
+                    b->y += ny * (r_ball - dist);
+                    vn = b->vx * nx + b->vy * ny;
+                    if (vn < 0.0f) {
+                        b->vx -= (1.0f + rest) * vn * nx;
+                        b->vy -= (1.0f + rest) * vn * ny;
+                    }
                 }
-                hitv = maxf(hitv, v);
             }
-            for (j = 0; j < 4; j++) {            /* the drums */
-                v = bump(b, M.dx[j], M.dy[j], M.dx[j], M.dy[j], rad + (f32)DRUM_AT[j][2] * 0.5f * size, rest, 0.0f);
-                if (v > 0.0f) {
-                    M.sv[POP + j] += v * 0.06f;
-                    b->vx *= 1.12f; b->vy *= 1.12f;
+
+            /* Collide against the 3 Tesla coils */
+            for (k = 0; k < 3; k++) {
+                f32 dx = b->x - coil_x[k], dy = b->y - coil_y[k];
+                f32 rc = r_coil_base + 4.0f * coil_e[k] + r_ball;
+                f32 d2 = dx * dx + dy * dy;
+                if (d2 < rc * rc && d2 > 1e-5f) {
+                    f32 inv = rsqrtf(d2), dist = d2 * inv, vn;
+                    dx *= inv; dy *= inv;
+                    b->x += dx * (rc - dist);
+                    b->y += dy * (rc - dist);
+                    vn = b->vx * dx + b->vy * dy;
+                    if (vn < 0.0f) {
+                        b->vx -= (1.0f + rest) * vn * dx;
+                        b->vy -= (1.0f + rest) * vn * dy;
+                        coil_e[k] = maxf(coil_e[k], 0.30f);
+                    }
                 }
-                hitv = maxf(hitv, v);
             }
-            v = bump(b, BELL_X, BELL_Y, BELL_X, BELL_Y, rad + 4.0f, rest, 0.0f);
-            if (v > 0.0f)
-                M.sv[BELL] += (b->vx > 0.0f ? -0.03f : 0.03f) * v;
-            hitv = maxf(hitv, v);
-            hitv = maxf(hitv, bump(b, 75.0f, 26.0f, 75.0f, 26.0f, rad + 5.5f, rest, 0.0f));
-            bump(b, CYM_X, CYM_Y, CYM_X, CYM_Y, rad + 1.2f, rest, 0.0f);
-            bump(b, 11.0f, 82.0f, 11.0f, 82.0f, rad + 1.0f, rest, 0.0f);
-            bump(b, 23.0f, 82.0f, 23.0f, 82.0f, rad + 1.0f, rest, 0.0f);
-            if (absf(b->x - 17.0f) < 5.0f && absf(b->y - 82.0f) < 1.5f) {      /* through the hat: it spins */
-                M.spinw += b->vy * 0.012f;
-                M.spink = 2.5f;
+
+            /* Gentle damping + speed floor/ceiling so kinetic energy stays alive */
+            b->vx -= b->vx * 0.22f * h;
+            b->vy -= b->vy * 0.22f * h;
+            sp2 = b->vx * b->vx + b->vy * b->vy;
+            if (sp2 < min_sp * min_sp) {
+                f32 inv = rsqrtf(sp2 + 1e-4f);
+                b->vx *= min_sp * inv;
+                b->vy *= min_sp * inv;
+            } else if (sp2 > max_sp * max_sp) {
+                f32 inv = rsqrtf(sp2);
+                b->vx *= max_sp * inv;
+                b->vy *= max_sp * inv;
             }
-            hitv = maxf(hitv, bump(b, 28.0f, 138.0f, 28.0f + c, 138.0f + sn, rad + 1.5f, 0.45f, w));
-            hitv = maxf(hitv, bump(b, 64.0f, 138.0f, 64.0f - c, 138.0f + sn, rad + 1.5f, 0.45f, -w));
-            bump(b, 88.0f, yp, 97.0f, yp, rad, 0.2f, 0.0f);
-            if (M.mt) {
-                hitv = maxf(hitv, bump(b, M.ax, M.ay, M.bx, M.by, rad + M.mr, rest, M.mw));
-                if (M.mt == MV_ROTOR)
-                    hitv = maxf(hitv, bump(b, M.ax, M.ay, 2.0f * M.ax - M.bx, 2.0f * M.ay - M.by, rad + M.mr, rest, M.mw));
-            }
-            if (hitv > 45.0f && b->z <= 0.0f)
-                b->vz = hitv * hop;
-            b->vz -= 420.0f * h;
-            b->z += b->vz * h;
-            if (b->z < 0.0f)
-                b->z = b->vz = 0.0f;
-            if (b->x < 88.0f && b->vx * b->vx + b->vy * b->vy < 16.0f) {      /* wedged somewhere: knocked loose */
-                M.side ^= 1;
-                b->vx = M.side ? 45.0f : -45.0f;
-                b->vy = -45.0f;
-                b->vz = 35.0f;
-            }
-            if (b->y > 157.0f || b->y < -20.0f || !(b->x > -20.0f && b->x < 120.0f))
-                b->on = 0;
+            (void)sp;
+            b->x = clampf(b->x, 12.0f, 228.0f);
+            b->y = clampf(b->y, 12.0f, 228.0f);
         }
     }
 }
 
-/* ---- a note ---- */
-SMALL static void hit(int type, f32 v, uint32_t *rng)
+static APART void pit_floor(int algo, f32 t, f32 beat_p, f32 bounce, f32 hit_e)
 {
-    static const uint8_t PTS[NDRUM] = {1, 5, 50, 25, 10, 20, 1, 30, 2, 15, 3, 100};
-    f32 s = 0.45f + 0.55f * v, sp = 75.0f + 95.0f * v;
-    int d = -1, i;
-    M.e[type] = s;
-    M.score = (M.score + PTS[type] * (uint32_t)(1 + (int)(v * 3.9f))) % 1000000u;
-    M.bump = 1.0f;
-    M.heat += type == HAT || type == OHAT || type == SHAKE ? s * 0.3f : s;
-    switch (type) {
-    case KICK:
-        M.ft = 0.11f;
-        for (i = 0; i < NBALL; i++)
-            if (ball[i].on && ball[i].y > 122.0f && ball[i].x > 22.0f && ball[i].x < 70.0f)
-                break;
-        if (i == NBALL) {                        /* nothing for the flippers to hit: one is served */
-            M.side ^= 1;
-            throw(M.side ? 56.0f : 36.0f, 131.0f, 0.0f, sp + 25.0f, M.side ? 0.72f : 0.78f, rng);
-        }
-        break;
-    case SNARE: d = 0; break;
-    case TOML: d = 1; break;
-    case TOMM: d = 2; break;
-    case TOMH: d = 3; break;
-    case CLAP:
-        M.sv[SL] += 40.0f * s;
-        M.sv[SL + 1] += 40.0f * s;
-        M.side ^= 1;
-        throw(M.side ? 71.5f : 20.5f, 119.0f, 0.0f, sp, M.side ? 0.562f : 0.938f, rng);
-        break;
-    case HAT:
-        M.spinw = 7.0f + 5.0f * v;
-        M.spink = 7.0f;
-        break;
-    case OHAT:
-        M.spinw = 11.0f + 7.0f * v;
-        M.spink = 1.3f;
-        break;
-    case SHAKE:
-        for (i = 0; i < 4; i++)
-            M.sv[BEAD + i] = (25.0f + 60.0f * rng_f(rng)) * s;
-        break;
-    case COW:
-        M.sv[BELL] += (rng_next(rng) & 1u ? 7.0f : -7.0f) * s;
-        throw(BELL_X, BELL_Y, 4.0f, sp * 0.8f, -1.0f, rng);
-        break;
-    case CRASH:
-        M.sv[PLUNG] = -60.0f;
-        M.sv[CYM] += 16.0f * s;
-        M.flash = 1.0f;
-        M.feed = 0.6f;
-        for (i = 0; i < NBALL; i++)
-            if (ball[i].on && ball[i].x > 88.0f && ball[i].y > 110.0f) {
-                ball[i].vx = 0.0f;
-                ball[i].vy = -(330.0f + 80.0f * v);
-            }
-        break;
-    default: break;
-    }
-    if (d >= 0) {
-        M.sv[POP + d] += 10.0f + 26.0f * s;
-        throw(M.dx[d], M.dy[d], (f32)DRUM_AT[d][2] * 0.5f, sp, -1.0f, rng);
-    }
-}
-
-/* ---- drawing ---- */
-/* a plate in front of what is behind it: lit e inside, its edge w wide */
-SMALL static void plate(f32 X, f32 Y, f32 rx, f32 ry, f32 e, f32 w, f32 a)
-{
-    g_mode(G_PAINT);
-    oval(X, Y, rx + 1.5f, ry + 1.5f, 0.0f, 0.0f);
-    g_mode(G_MAX);
-    if (e > 0.02f)
-        oval(X, Y, rx, ry, 0.0f, e);
-    oval(X, Y, rx, ry, w, a);
-}
-
-/* the side of something round that stands on the table, from Yb up to Yt, as light as shade; its edges a */
-SMALL static void shell(f32 X, f32 Yb, f32 Yt, f32 rx, f32 ry, f32 shade, f32 a)
-{
-    plate(X, Yb, rx, ry, shade, 1.3f, 0.6f);
-    g_mode(G_PAINT);
-    g_rect(X - rx - 1.5f, Yt, 2.0f * rx + 3.0f, Yb - Yt, 0.0f);
-    g_rect(X - rx, Yt, 2.0f * rx, Yb - Yt, shade);
-    g_mode(G_MAX);
-    g_line(X - rx, Yt, X - rx, Yb, 1.3f, a);
-    g_line(X + rx, Yt, X + rx, Yb, 1.3f, a);
-}
-
-/* a box standing on the table, r from its middle to a side, h tall, its top lit e. wire: only its edges */
-SMALL static void box(f32 x, f32 y, f32 r, f32 h, f32 e, f32 shade, int wire)
-{
-    static const uint8_t FACE[4][4] = {{0, 3, 7, 4}, {1, 2, 6, 5}, {3, 2, 6, 7}, {4, 5, 6, 7}};      /* two sides, the front, the top */
-    f32 p[16], q[8];
-    int f, j;
-    for (j = 0; j < 8; j++) {                    /* the floor's corners, far left, far right, near right, near left; then the top's */
-        pj(x + ((j + 1) & 2 ? r : -r), y + (j & 2 ? r : -r), j & 4 ? h : 0.0f);
-        p[2 * j] = PX; p[2 * j + 1] = PY;
-    }
-    for (f = 0; f < 4; f++) {
-        for (j = 0; j < 4; j++) {
-            q[2 * j] = p[2 * FACE[f][j]];
-            q[2 * j + 1] = p[2 * FACE[f][j] + 1];
-        }
-        if (!wire) {
-            g_mode(G_PAINT);
-            g_fill(q, 4, f == 3 ? 0.0f : (f == 2 ? shade : shade * 0.5f));
-        }
-        g_mode(G_MAX);
-        if (f == 3 && e > 0.02f)
-            g_fill(q, 4, e);
-        g_poly(q, 4, 1, 1.3f, f == 3 ? 0.9f : 0.6f);
-    }
-}
-
-/* a drum standing on the table, in its kit's shape. e: its head's light. rim: its hoop's */
-SMALL static void draw_drum(int i, int algo, f32 size, f32 e, f32 rim, f32 pulse, f32 t)
-{
-    f32 r = (f32)DRUM_AT[i][2] * 0.5f * size, sr = (f32)FORM[algo][0] * (1.0f / 16.0f), X, Yb, Yt, rx, ry, k;
-    f32 h = (f32)(DRUM_AT[i][3] * FORM[algo][1]) * (1.0f / 16.0f) * (1.0f - 0.22f * M.s[POP + i]);
-    f32 shade = 0.12f + 0.3f * rim, edge = 0.6f + 0.4f * rim;
-    int j;
-    if (algo == 0 || algo == 5) {
-        box(M.dx[i] + (algo == 5 ? rng_s(&M.seed) * 4.0f * e : 0.0f), M.dy[i], r * 0.8f, h, e, shade, algo == 5);
-        return;
-    }
-    pj(M.dx[i], M.dy[i], 0.0f);
-    X = PX; Yb = PY;
-    rx = r * PS; ry = rx * PS * SQ;
-    Yt = Yb - h * PS;
-    if (sr < 1.0f)                               /* narrower than what a ball runs into: that is drawn on the floor */
-        oval(X, Yb, rx, ry, 1.0f, 0.35f + 0.5f * e);
-    if (sr > 0.0f)
-        shell(X, Yb, Yt, rx * sr, ry * sr, shade, edge);
-    if (algo == 1)
-        for (j = -1; j <= 1; j++) {              /* the lugs */
-            f32 u = (f32)j * 0.56f, yo = ry * sqrtfx(1.0f - u * u);
-            g_line(X + rx * u, Yt + yo + 2.5f, X + rx * u, Yb + yo - 2.5f, 1.0f, 0.4f + 0.6f * rim);
-        }
-    if (algo == 3)                               /* a coil: turns of it, swaying when it is hit */
-        for (j = 1; j < 3; j++)
-            oval(X + (j == 1 ? 2.5f : -2.5f) * M.s[POP + i], Yb + (Yt - Yb) * (f32)j * (1.0f / 3.0f), rx, ry, 1.2f, 0.5f);
-    if (algo == 4) {                             /* a rod: the ball on top of it */
-        g_mode(G_PAINT);
-        g_disc(X, Yt, rx * 0.34f + 1.5f, 0.0f);
-        g_mode(G_MAX);
-        g_disc(X, Yt, rx * 0.34f, 0.25f + 0.75f * e);
-        g_ring(X, Yt, rx * 0.34f, 1.2f, 0.9f);
-        return;
-    }
-    if (algo == 7)                               /* a cap: its underside */
-        plate(X, Yt + 2.5f, rx, ry, 0.0f, 1.3f, 0.6f);
-    plate(X, Yt, rx, ry, e, 1.5f + 2.0f * rim, 0.85f);
-    k = clampf(0.55f + 0.2f * pulse - 0.3f * M.s[POP + i], 0.15f, 0.9f);
-    if (algo == 2) {                             /* a record: its label, and the light on it going round */
-        g_line(X + cos_turns(t * 0.55f) * rx * 0.35f, Yt + sin_turns(t * 0.55f) * ry * 0.35f, X + cos_turns(t * 0.55f) * rx * 0.9f, Yt + sin_turns(t * 0.55f) * ry * 0.9f, 1.3f, 0.7f);
-        k = 0.3f;
-    }
-    if (algo == 6) {                             /* a puck: a mark to aim at */
-        g_line(X - rx * 0.6f, Yt, X + rx * 0.6f, Yt, 1.0f, 0.6f);
-        g_line(X, Yt - ry * 0.6f, X, Yt + ry * 0.6f, 1.0f, 0.6f);
-    }
-    oval(X, Yt, rx * k, ry * k, 1.0f, 0.45f);
-}
-
-/* the burst round something that was hit: n rays, further out and fainter as e runs down */
-SMALL static void rays(f32 X, f32 Y, f32 rx, f32 ry, f32 e, int n)
-{
-    int k;
-    if (e < 0.04f)
-        return;
-    for (k = 0; k < n; k++) {
-        f32 a = ((f32)k + 0.5f) / (f32)n, c = cos_turns(a), s = sin_turns(a), r0 = 1.3f + (1.0f - e) * 0.9f, r1 = r0 + 0.5f * e;
-        g_line(X + c * rx * r0, Y + s * ry * r0, X + c * rx * r1, Y + s * ry * r1, 1.3f, e);
-    }
-}
-
-/* a light set in the table's floor */
-SMALL static void lamp(f32 x, f32 y, f32 r, f32 e)
-{
-    f32 rx;
-    pj(x, y, 0.0f);
-    rx = r * PS;
-    if (e > 0.03f)
-        oval(PX, PY, rx, rx * PS * SQ, 0.0f, e);
-    oval(PX, PY, rx, rx * PS * SQ, 1.0f, 0.3f);
-}
-
-SMALL static void draw_ball(Ball *b, f32 rad, int tails, int algo, f32 t)
-{
-    f32 r;
-    int g;
-    if (b->z > 0.4f) {                           /* off the table: where it will come down */
-        pj(b->x, b->y, 0.0f);
-        oval(PX, PY, rad * PS * 0.8f, rad * PS * PS * SQ * 0.8f, 1.0f, 0.35f);
-    }
-    pj(b->x, b->y, b->z + rad);
-    r = rad * PS * 0.92f;
-    if (b->drawn == 2)
-        for (g = 0; g < 3; g++) {
-            b->tx[g] = PX; b->ty[g] = PY;
-        }
-    if (algo == 0) {                             /* 8BIT: everything on its grid */
-        PX = (f32)(ifloor(PX * 0.5f) * 2);
-        PY = (f32)(ifloor(PY * 0.5f) * 2);
-    }
-    for (g = tails - 1; g >= 0; g--)
-        g_disc(b->tx[g], b->ty[g], r * (0.8f - 0.18f * (f32)g), 0.42f - 0.12f * (f32)g);
-    g_mode(G_PAINT);
-    g_disc(PX, PY, r + 1.5f, 0.0f);
-    g_mode(G_MAX);
-    switch (algo) {
-    case 0:                                      /* 8BIT: a block */
-        g_rect(PX - r, PY - r, 2.0f * r, 2.0f * r, 1.0f);
-        g_mode(G_PAINT);
-        g_rect(PX, PY, r, r, 0.45f);
-        break;
-    case 3:                                      /* FM: a ring, and a moon going round it */
-        g_ring(PX, PY, r * 0.8f, r * 0.42f, 1.0f);
-        g_disc(PX + cos_turns(t * 2.0f) * r * 1.7f, PY + sin_turns(t * 2.0f) * r * 0.8f, r * 0.3f, 1.0f);
-        break;
-    case 4:                                      /* ZAP: a spark */
-    case 5:                                      /* GLITCH: a splinter, never the same one */
-        for (g = 0; g < 3; g++) {
-            f32 a = (algo == 4 ? t * 0.9f : (f32)(rng_next(&M.seed) & 255u) * (1.0f / 256.0f)) + (f32)g * (1.0f / 3.0f);
-            f32 l = r * (algo == 4 ? 1.5f : 0.6f + (f32)(rng_next(&M.seed) & 15u) * 0.08f);
-            g_line(PX - cos_turns(a) * l, PY - sin_turns(a) * l, PX + cos_turns(a) * l, PY + sin_turns(a) * l, algo == 4 ? 1.4f : 2.4f, 1.0f);
-        }
-        g_disc(PX, PY, r * 0.5f, 1.0f);
-        break;
-    case 6:                                      /* CLICK: a dot in a ring */
-        g_ring(PX, PY, r, 1.0f, 0.7f);
-        g_disc(PX, PY, r * 0.4f, 1.0f);
-        break;
-    case 7:                                      /* RAVE: a light */
-        g_glow(PX, PY, r * 2.6f, 0.9f);
-        g_disc(PX, PY, r * 0.6f, 1.0f);
-        break;
-    default:                                     /* a steel ball; HOUSE: a mirror ball */
-        g_disc(PX, PY, r, 1.0f);
-        g_mode(G_PAINT);
-        if (algo == 2) {
-            g_line(PX - r, PY, PX + r, PY, 1.0f, 0.0f);
-            g_line(PX - r * 0.5f, PY - r, PX - r * 0.5f, PY + r, 1.0f, 0.0f);
-            g_line(PX + r * 0.5f, PY - r, PX + r * 0.5f, PY + r, 1.0f, 0.0f);
-        } else
-            g_disc(PX + r * 0.3f, PY + r * 0.34f, r * 0.5f, 0.42f);
-        break;
-    }
-    g_mode(G_MAX);
-    b->tx[2] = b->tx[1]; b->ty[2] = b->ty[1];
-    b->tx[1] = b->tx[0]; b->ty[1] = b->ty[0];
-    b->tx[0] = PX; b->ty[0] = PY;
-    b->drawn = 1;
-}
-
-/* What is painted on the table's floor: the kit's own. */
-SMALL static void floor_art(const Vis *vis, int algo, f32 size)
-{
-    f32 sx = M.dx[0], sy = M.dy[0], x, y;
     int i, j;
     switch (algo) {
-    case 0:                                      /* 8BIT: squared paper */
-        for (i = 0; i < 13; i++)
-            fline(i < 3 ? 15.0f : 5.0f, 20.0f + 10.0f * (f32)i, i < 3 ? 80.0f : 87.0f, 20.0f + 10.0f * (f32)i, 1.0f, 0.13f);
-        for (i = 0; i < 7; i++)
-            fline(16.0f + 10.0f * (f32)i, 14.0f, 16.0f + 10.0f * (f32)i, 150.0f, 1.0f, 0.13f);
-        break;
-    case 1:                                      /* ANALOG: a dial round every drum */
-        for (i = 0; i < 4; i++) {
-            f32 r = (f32)DRUM_AT[i][2] * 0.5f * size + 4.0f;
-            tell(M.dx[i], M.dy[i], 0.0f, r, 1.0f, 0.2f);
-            for (j = 0; j < 24; j += 2)
-                fline(M.dx[i] + (f32)CIRC[j][0] * (r + 1.5f) * (1.0f / 127.0f), M.dy[i] + (f32)CIRC[j][1] * (r + 1.5f) * (1.0f / 127.0f), M.dx[i] + (f32)CIRC[j][0] * (r + 4.0f) * (1.0f / 127.0f), M.dy[i] + (f32)CIRC[j][1] * (r + 4.0f) * (1.0f / 127.0f), 1.0f, 0.2f);
-        }
-        break;
-    case 2:                                      /* HOUSE: a dance floor, the tile of the beat lit */
-        for (i = 0; i < 4; i++) {
-            fline(16.0f + 20.0f * (f32)i, 26.0f, 16.0f + 20.0f * (f32)i, 86.0f, 1.0f, 0.18f);
-            fline(16.0f, 26.0f + 20.0f * (f32)i, 76.0f, 26.0f + 20.0f * (f32)i, 1.0f, 0.18f);
-        }
-        i = (int)M.chase & 3;
-        x = i == 1 || i == 2 ? 56.0f : 16.0f;
-        y = i >= 2 ? 66.0f : 26.0f;
-        for (j = 2; j < 20; j += 3)              /* (hatched: a fill would hide what rolls over it) */
-            fline(x + (f32)j, y + 1.0f, x + (f32)j, y + 19.0f, 1.0f, 0.16f + 0.3f * (1.0f - vis->beat));
-        break;
-    case 3:                                      /* FM: rings from two drums, crossing */
+    case 0:                                      /* 8BIT: pixel calibration grid */
         for (i = 0; i < 5; i++) {
-            tell(sx, sy, 0.0f, 12.0f + 6.0f * (f32)i, 1.0f, 0.15f);
-            tell(M.dx[3], M.dy[3], 0.0f, 9.0f + 6.0f * (f32)i, 1.0f, 0.15f);
+            f32 p = 40.0f + (f32)i * 40.0f;
+            g_line(24.0f, p, 216.0f, p, 1.0f, 0.12f + 0.08f * beat_p);
+            g_line(p, 24.0f, p, 216.0f, 1.0f, 0.12f + 0.08f * beat_p);
         }
         break;
-    case 4:                                      /* ZAP: arcs from the snare to the toms, alive while either rings */
-        for (i = 1; i < 4; i++) {
-            f32 e = maxf(M.e[SNARE], M.e[DT[i]]), ux = (M.dx[i] - sx) * 0.2f, uy = (M.dy[i] - sy) * 0.2f, px = sx, py = sy;
-            for (j = 1; j <= 5; j++) {
-                f32 k = j == 5 ? 0.0f : ((j & 1) ? 0.35f : -0.35f) * (e > 0.05f ? rng_s(&M.seed) * 2.0f : 1.0f);
-                x = sx + ux * (f32)j - uy * k;
-                y = sy + uy * (f32)j + ux * k;
-                fline(px, py, x, y, 1.2f + e, 0.16f + 0.84f * e);
-                px = x; py = y;
+    case 1:                                      /* ANALOG: radial calibration ticks around coils */
+        for (i = 0; i < 3; i++) {
+            for (j = 0; j < 12; j++) {
+                f32 a = (f32)j / 12.0f;
+                f32 c = cos_turns(a), s = sin_turns(a);
+                g_line(coil_x[i] + c * 29.0f, coil_y[i] + s * 29.0f,
+                       coil_x[i] + c * 34.0f, coil_y[i] + s * 34.0f, 1.0f, 0.24f + 0.35f * coil_e[i]);
             }
         }
         break;
-    case 5: {                                    /* GLITCH: scraps of scan line, somewhere else at every note */
-        uint32_t h = vis->notes * 2654435761u + 77u;
+    case 2:                                      /* HOUSE: 4-beat dance quadrant pulse */
+        g_line(120.0f, 18.0f, 120.0f, 222.0f, 1.0f, 0.14f + 0.12f * beat_p);
+        g_line(18.0f, 120.0f, 222.0f, 120.0f, 1.0f, 0.14f + 0.12f * beat_p);
+        break;
+    case 3:                                      /* FM: concentric modulator carrier rings */
+        for (i = 0; i < 3; i++) {
+            g_ring(120.0f, 120.0f, 44.0f + (f32)i * 28.0f + 5.0f * beat_p, 1.0f, 0.14f + 0.14f * hit_e);
+        }
+        break;
+    case 4:                                      /* ZAP: continuous plasma filaments between coils */
+        for (i = 0; i < 3; i++) {
+            int ni = (i + 1) % 3;
+            uint32_t sd = (uint32_t)(t * 24.0f) * 37u + (uint32_t)i * 19u;
+            draw_bolt(coil_x[i], coil_y[i], coil_x[ni], coil_y[ni], sd, 6.0f + 8.0f * bounce, 1.1f, 0.22f + 0.38f * maxf(coil_e[i], coil_e[ni]));
+        }
+        break;
+    case 5:                                      /* GLITCH: scattered digital scan-tears */
+        for (i = 0; i < 6; i++) {
+            uint32_t sd = (uint32_t)(t * 18.0f) * 73u + (uint32_t)i * 29u;
+            f32 gx = 24.0f + 120.0f * tilt_hsh(sd);
+            f32 gy = 24.0f + 190.0f * tilt_hsh(sd + 1u);
+            g_line(gx, gy, gx + 16.0f + 42.0f * tilt_hsh(sd + 2u), gy, 1.2f, 0.18f + 0.30f * hit_e);
+        }
+        break;
+    case 6:                                      /* CLICK: surgical crosshair register marks */
+        for (i = 0; i < 3; i++) {
+            for (j = 0; j < 3; j++) {
+                f32 rx = 58.0f + (f32)i * 62.0f, ry = 58.0f + (f32)j * 62.0f;
+                g_line(rx - 4.0f, ry, rx + 4.0f, ry, 1.0f, 0.24f);
+                g_line(rx, ry - 4.0f, rx, ry + 4.0f, 1.0f, 0.24f);
+            }
+        }
+        break;
+    default:                                     /* RAVE: rotating laser sunburst behind pit */
         for (i = 0; i < 12; i++) {
-            x = 8.0f + (f32)(rng_next(&h) % 60u);
-            y = 22.0f + (f32)(rng_next(&h) % 120u);
-            fline(x, y, x + 4.0f + (f32)(rng_next(&h) % 16u), y, 1.0f + (f32)(h & 2u), 0.22f);
+            f32 a = spin_ph * 0.25f + (f32)i / 12.0f;
+            f32 c = cos_turns(a), s = sin_turns(a);
+            g_line(120.0f + c * 24.0f, 120.0f + s * 24.0f, 120.0f + c * 118.0f, 120.0f + s * 118.0f,
+                   1.2f, (i & 1) ? (0.14f + 0.26f * beat_p) : 0.10f);
         }
         break;
     }
-    case 6:                                      /* CLICK: register marks */
-        for (i = 0; i < 4; i++)
-            for (j = 0; j < 6; j++) {
-                x = 16.0f + 20.0f * (f32)i;
-                y = 24.0f + 22.0f * (f32)j;
-                fline(x - 1.5f, y, x + 1.5f, y, 1.0f, 0.3f);
-                fline(x, y - 2.0f, x, y + 2.0f, 1.0f, 0.3f);
-            }
-        break;
-    default:                                     /* RAVE: a sunburst from the snare, every other ray on every other beat */
-        for (j = 0; j < 24; j += 2) {
-            int lit = ((j >> 1) ^ (int)M.chase) & 1;
-            f32 r1 = lit ? 34.0f : 24.0f, c = (f32)CIRC[j][0] * (1.0f / 127.0f), sn = (f32)CIRC[j][1] * (1.0f / 127.0f);
-            fline(sx + c * 13.0f, sy + sn * 13.0f, sx + c * r1, sy + sn * r1, 1.4f, lit ? 0.2f + 0.5f * (1.0f - vis->beat) * (1.0f - vis->beat) : 0.14f);
-        }
-        break;
-    }
-}
-
-/* the backbox: the score, the bulbs round it, the plumb bob that knows how hard the table is played */
-SMALL static void backbox(const Vis *vis, f32 tail)
-{
-    static const f32 BOX[8] = {28.0f, 2.0f, 212.0f, 2.0f, 212.0f, 46.0f, 28.0f, 46.0f};
-    static const f32 WIN[8] = {62.0f, 13.0f, 180.0f, 13.0f, 180.0f, 41.0f, 62.0f, 41.0f};
-    char s[8];
-    uint32_t v = M.score;
-    f32 sw;
-    int i, n = 0;
-    g_origin(M.s[LEAN] * 1.13f, 0.0f);
-    g_poly(BOX, 4, 1, 1.6f, 0.7f);
-    g_poly(WIN, 4, 1, 1.0f, 0.35f);
-    for (i = 0; i < 13; i++) {                   /* the bulbs: a light runs along them in time */
-        f32 ph = fractf(M.chase * 0.5f - (f32)i * (1.0f / 13.0f)), e = maxf(M.flash, sat(1.0f - ph * tail));
-        g_disc(36.0f + (f32)i * 14.0f, 7.5f, 1.2f + 1.0f * e, 0.25f + 0.75f * e);
-    }
-    s[6] = '0';
-    s[7] = 0;
-    for (i = 5; i >= 0; i--) {
-        s[i] = (char)('0' + v % 10u);
-        v /= 10u;
-    }
-    if (M.tilt > 0.0f) {
-        if (fractf(M.tilt * 5.0f) > 0.4f)
-            g_text(121.0f, 18.0f, "TILT", 18.0f, 2.6f, 1.0f, 1);
-    } else {
-        f32 x0 = 176.0f - g_text_w(s, 16.0f);
-        char z[8];
-        for (i = 0; s[i] == '0' && i < 6; i++)
-            z[i] = '0';
-        z[i] = 0;
-        g_text(x0, 19.0f, z, 16.0f, 1.3f, 0.22f, 0);
-        g_text(176.0f, 19.0f, s + i, 16.0f, 1.8f + 0.8f * M.bump, 1.0f, 2);
-    }
-    /* the bob */
-    sw = sin_turns(vis->t * 1.3f) * minf(M.heat * 0.04f + (M.tilt > 0.0f ? 1.0f : 0.0f), 1.0f);
-    g_ring(45.0f, 31.0f, 8.0f, 1.0f, 0.4f);
-    g_line(45.0f, 13.0f, 45.0f + sw * 8.0f, 31.0f, 1.0f, 0.5f);
-    g_disc(45.0f + sw * 8.0f, 31.0f, 2.4f, 1.0f);
-    /* the balls in play */
-    for (i = 0; i < NBALL; i++)
-        n += ball[i].on;
-    for (i = 0; i < NBALL; i++)
-        g_disc(190.0f + (f32)(i % 2) * 11.0f, 18.0f + (f32)(i / 2) * 9.0f, i < n ? 2.6f : 1.2f, i < n ? 1.0f : 0.3f);
-    g_origin(0.0f, 0.0f);
-}
-
-/* BITS: the picture falls into blocks q pixels across, and into fewer shades */
-SMALL static void mosaic(int q)
-{
-    int bx, by, x, y, sh = q + 1;
-    for (by = 0; by < FB_H; by += q) {
-        G_POLL();
-        for (bx = 0; bx < FB_W; bx += q) {
-            int v = 0, x1 = imin(bx + q, FB_W), y1 = imin(by + q, FB_H);
-            for (y = by; y < y1; y++)
-                for (x = bx; x < x1; x++)
-                    v = imax(v, g_fb[y * FB_W + x]);
-            v = (v >> sh) * 255 / (255 >> sh);
-            for (y = by; y < y1; y++)
-                for (x = bx; x < x1; x++)
-                    g_fb[y * FB_W + x] = (uint8_t)v;
-        }
-    }
-}
-
-/* A list of walls into strokes (keep 0: only gone through). Returns where the list ended. */
-SMALL static const uint8_t *walls(const uint8_t *wp, int keep)
-{
-    while (*wp != WEND) {
-        int fl = *wp++, np = 0, m, k;
-        while (wp[np * 2] != WEND)
-            np++;
-        for (m = 0; keep && m <= ((fl & W_MIR) ? 1 : 0); m++)
-            for (k = 0; k < np - ((fl & (W_CLOSE | W_PEG)) ? 0 : 1) && nseg < NSEG; k++) {
-                const uint8_t *pa = wp + k * 2, *pb = fl & W_PEG ? pa : wp + ((k + 1) % np) * 2;
-                seg[nseg][0] = (uint8_t)(m ? 92 - pa[0] : pa[0]); seg[nseg][1] = pa[1];
-                seg[nseg][2] = (uint8_t)(m ? 92 - pb[0] : pb[0]); seg[nseg][3] = pb[1];
-                seg[nseg++][4] = (uint8_t)(fl | ((fl & W_CLOSE) && k == np - 1 ? W_KICK : 0));   /* (the side that closes a slingshot kicks) */
-            }
-        wp += np * 2 + 1;
-    }
-    return wp + 1;
 }
 
 SMALL static void tilt_draw(const Vis *vis)
 {
     f32 dt = vis->dt, tune = vis->k[0], decay = vis->k[1], bounce = vis->k[2], bits = vis->k[3];
-    f32 size = 1.25f - 0.5f * tune, rad = 2.9f - 1.1f * tune, glow_k = 1.0f / (0.1f + 0.8f * decay * decay);
-    f32 pulse = (1.0f - vis->beat) * (1.0f - vis->beat), tail = 8.0f - 6.6f * decay, c, sn, yp, strobe;
-    int algo = vis->algo & 7, i, j, tails = (int)(decay * 3.4f), q = 1 + (int)(maxf(bits - 0.2f, 0.0f) * 5.6f), done = 0;
-    const uint8_t *wp;
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 r_coil_base = lerpf(26.0f, 19.5f, tune);
+    f32 r_ball = lerpf(10.0f, 6.8f, tune);
+    f32 decay_k = 1.0f / (0.16f + 1.25f * decay * decay);
+    int algo = vis->algo & 7, trails = 1 + (int)(decay * 5.0f), i, k;
+    f32 wall[16], strobe;
 
     if (vis->fresh) {
-        for (i = 0; i < (int)sizeof M; i++)
-            ((uint8_t *)&M)[i] = 0;
+        for (i = 0; i < 3; i++) {
+            coil_x[i] = COILS_BASE[i][0];
+            coil_y[i] = COILS_BASE[i][1];
+            coil_e[i] = 0.0f;
+            coil_ring[i] = 1.0f;
+        }
         for (i = 0; i < NBALL; i++)
             ball[i].on = 0;
+        for (i = 0; i < 3; i++)
+            ball_spawn(i, 120.0f + ((f32)i - 1.0f) * 32.0f, 118.0f, 0.14f + (f32)i * 0.33f, 125.0f + 35.0f * (f32)i, -1.0f);
         for (i = 0; i < NVOICE; i++)
             seen_serial[i] = vis->v[i].serial;
-        for (i = 0; i < 4; i++) {
-            M.dx[i] = (f32)KIT_AT[algo][i][0];
-            M.dy[i] = (f32)KIT_AT[algo][i][1];
-        }
+        heat = tilt_t = lean_x = lean_vx = hit_max = lev_s = spin_ph = 0.0f;
         beat_prev = vis->beat;
-        M.seed = 0x7117u;
     }
 
-    if (M.kit != algo + 1) {                     /* the table's walls, and this kit's own */
-        M.kit = algo + 1;
-        nseg = 0;
-        walls(WALLS, 1);
-        for (wp = KIT_WALLS, i = 0; i <= algo; i++)
-            wp = walls(wp, i == algo);
-    }
+    lev_s += (sat(vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
+    spin_ph = fractf(spin_ph + dt * (0.25f + 0.65f * lev_s));
 
-    /* the notes */
-    for (i = 0; i < NVOICE; i++)
+    /* Beat pulse hops kinetic balls slightly */
+    if (vis->beat < beat_prev) {
+        for (i = 0; i < 3; i++) {
+            ball[i].vx += ((i & 1) ? 1.0f : -1.0f) * (20.0f + 35.0f * bounce);
+            ball[i].vy += -25.0f - 30.0f * bounce;
+        }
+    }
+    beat_prev = vis->beat;
+
+    /* Note-ons: trigger 3-coil arcs, shockwaves, ball blasts, and accumulate TILT easter-egg heat */
+    for (i = 0; i < NVOICE; i++) {
         if (vis->v[i].serial != seen_serial[i]) {
+            int type = vis->v[i].note % 12;
+            f32 v = (f32)vis->v[i].vel * (1.0f / 127.0f);
+            f32 s = 0.45f + 0.55f * v;
+            int c;
             seen_serial[i] = vis->v[i].serial;
-            {
-                f32 heat = M.heat;
-                hit(vis->v[i].note % 12, (f32)vis->v[i].vel * (1.0f / 127.0f), vis->rng);
-                if (vis->v[i].seq)               /* (a loop going round plays the table, and does not tilt it) */
-                    M.heat = heat;
+            if (!vis->v[i].seq)
+                heat += (type == HAT || type == OHAT || type == SHAKE) ? s * 0.3f : s;
+
+            c = (type == KICK || type == TOML || type == TOMM) ? 2 : ((type == HAT || type == OHAT || type == SHAKE || type == COW || type == CRASH) ? 1 : 0);
+            coil_e[c] = maxf(coil_e[c], 0.55f + 0.45f * v);
+            coil_ring[c] = 0.0f;
+            hit_max = maxf(hit_max, coil_e[c]);
+            lean_vx += ((c == 0 ? -1.0f : (c == 1 ? 1.0f : 0.0f)) * (32.0f + 48.0f * bounce));
+
+            if (type == KICK || type == CRASH) {
+                for (k = 0; k < 3; k++) {
+                    f32 dx = ball[k].x - coil_x[c], dy = ball[k].y - coil_y[c];
+                    f32 inv = rsqrtf(dx * dx + dy * dy + 1.0f);
+                    ball[k].vx += dx * inv * (90.0f + 140.0f * bounce);
+                    ball[k].vy += dy * inv * (90.0f + 140.0f * bounce);
+                }
+            }
+            if (v > 0.65f) {
+                for (k = 3; k < NBALL; k++) {
+                    if (!ball[k].on) {
+                        ball_spawn(k, coil_x[c], coil_y[c], rng_f(vis->rng), 160.0f + 140.0f * bounce, 1.4f + 1.2f * decay);
+                        break;
+                    }
+                }
             }
         }
+    }
 
-    /* time */
-    {
-        f32 db = vis->beat - beat_prev;
-        if (db < 0.0f) {                         /* the beat: what waits on the plunger hops */
-            db += 1.0f;
-            for (i = 0; i < NBALL; i++)
-                if (ball[i].on && ball[i].x > 88.0f && ball[i].y > 140.0f && ball[i].z <= 0.0f)
-                    ball[i].vz = 20.0f + 90.0f * bounce;
-        }
-        beat_prev = vis->beat;
-        M.chase += db;
-        if (M.chase >= 64.0f)
-            M.chase -= 64.0f;
-    }
-    {                                            /* what moves on this kit's table */
-        const uint8_t *mv = MOVER[algo];
-        uint32_t hh = vis->notes * 2654435761u;
-        f32 phi = 0.0f, len = (f32)mv[3], d;
-        static const int8_t ST[8] = {0, 1, 2, 1, 0, -1, -2, -1};
-        M.mt = mv[0];
-        M.ax = (f32)mv[1]; M.ay = (f32)mv[2];
-        M.mr = 1.2f;
-        M.vu += (sat(vis->level * 2.5f) - M.vu) * minf(1.0f, 12.0f * dt);
-        switch (M.mt) {
-        case MV_STEP: M.ax += len * (f32)ST[(int)M.chase & 7]; break;
-        case MV_SLIDE: M.ax += len * sin_turns(M.chase * 0.25f); break;
-        case MV_NEEDLE: phi = 0.41f - 0.32f * M.vu; break;
-        case MV_JUMP:
-            M.ax += (f32)(hh >> 4 & 31u) - 16.0f;
-            M.ay += (f32)(hh >> 12 & 15u) - 8.0f;
-            phi = (f32)(hh >> 20 & 255u) * (1.0f / 256.0f);
-            M.mphi = phi;
-            break;
-        case MV_PEND: phi = -0.25f + 0.085f * sin_turns(M.chase * 0.5f); break;
-        default: phi = M.chase * 0.5f; break;
-        }
-        if (M.mt <= MV_SLIDE) {                  /* (a block or a puck: round, and not a bar) */
-            len = 0.0f;
-            M.mr = 3.0f;
-            M.mphi = phi;
-        }
-        d = phi - M.mphi;
-        M.mw = (d - (f32)ifloor(d + 0.5f)) * 6.2832f / maxf(dt, 0.002f);
-        M.mphi = phi;
-        M.bx = M.ax + cos_turns(phi) * len;
-        M.by = M.ay + sin_turns(phi) * len;
-    }
-    for (i = 0; i < NDRUM; i++)
-        M.e[i] = maxf(0.0f, M.e[i] - dt * glow_k * (0.3f + M.e[i]));
-    for (i = 0; i < 4; i++) {
-        spring(&M.dx[i], &M.dvx[i], (f32)KIT_AT[algo][i][0], 8.0f, dt);     /* another kit: the drums change places */
-        spring(&M.dy[i], &M.dvy[i], (f32)KIT_AT[algo][i][1], 8.0f, dt);
-    }
-    for (i = 0; i < NSPR; i++) {
-        f32 lim = (f32)SPR[i][2] * 0.1f;
-        spring_z(&M.s[i], &M.sv[i], 0.0f, (f32)SPR[i][0], (f32)SPR[i][1] * 0.01f, dt);
-        M.s[i] = clampf(M.s[i], -lim, lim);
-    }
-    M.spin += M.spinw * dt;
-    M.spinw -= M.spinw * minf(1.0f, (M.spink / (0.4f + 1.6f * decay) + 0.4f) * dt);
-    M.spin = fractf(M.spin + 0.5f) - 0.5f;
-    if (absf(M.spinw) < 1.5f)                    /* nearly still: it hangs flat again */
-        M.spin -= M.spin * minf(1.0f, 7.0f * dt);
-    M.bump = maxf(0.0f, M.bump - dt * 5.0f);
-    M.flash = maxf(0.0f, M.flash - dt * glow_k * 2.0f);
-    M.heat = maxf(0.0f, M.heat - M.heat * 0.9f * dt);
-    if (M.tilt > 0.0f)
-        M.tilt -= dt;
-    else if (M.heat > 24.0f && EGGS_ON) {        /* hammered: TILT */
-        M.tilt = 1.5f;
-        M.heat = 0.0f;
+    heat = maxf(0.0f, heat - heat * 0.9f * dt);
+    if (tilt_t > 0.0f) {
+        tilt_t -= dt;
+    } else if (heat > 24.0f && EGGS_ON) {
+        tilt_t = 1.5f;
+        heat = 0.0f;
         eng_cue(CUE_TILT);
-        M.sv[LEAN] = rng_next(vis->rng) & 1u ? 150.0f : -150.0f;
-        for (i = 0; i < NBALL; i++)
-            ball[i].vx += M.sv[LEAN];
-    }
-    M.feed -= dt;
-    if (M.feed < 0.0f) {                         /* a ball for the plunger, when the lane is empty */
-        Ball *b;
-        M.feed = 0.4f;
-        for (i = 0, j = 0; i < NBALL; i++)
-            j |= ball[i].on && ball[i].x > 88.0f;
-        if (!j) {
-            b = ball_new();
-            b->x = 92.5f;
-            b->y = 146.0f;
+        lean_vx = (rng_next(vis->rng) & 1u) ? 160.0f : -160.0f;
+        for (i = 0; i < NBALL; i++) {
+            if (ball[i].on) {
+                ball[i].vx += lean_vx * 1.4f;
+                ball[i].vy -= 140.0f;
+            }
         }
     }
-    physics(dt, rad, size, 0.35f + 0.5f * bounce, 0.12f + 0.5f * bounce);
 
-    strobe = M.tilt > 0.0f && fractf(M.tilt * 6.0f) > 0.5f ? 1.0f : 0.0f;
-    backbox(vis, tail);
+    for (i = 0; i < 3; i++) {
+        coil_e[i] = maxf(0.0f, coil_e[i] - dt * decay_k * (0.35f + coil_e[i]));
+        coil_ring[i] = minf(1.0f, coil_ring[i] + dt * (1.25f - 0.55f * decay));
+    }
+    hit_max = maxf(coil_e[0], maxf(coil_e[1], coil_e[2]));
+    spring_z(&lean_x, &lean_vx, 0.0f, 18.0f, 0.34f, dt);
+    lean_x = clampf(lean_x, -9.0f, 9.0f);
 
-    /* the floor: what is painted on it and the lights set in it */
-    floor_art(vis, algo, size);
-    for (i = 0; i < 4; i++) {                    /* the rings that run out from a drum that was hit */
-        f32 e = M.e[DT[i]];
-        if (e > 0.03f)
-            tell(M.dx[i], M.dy[i], 0.0f, (f32)DRUM_AT[i][2] * 0.5f * size + 2.0f + (1.0f - e) * (7.0f + 9.0f * decay), 1.4f, e * 0.6f);
-    }
-    for (i = 0; i < NDRUM; i++) {                /* twelve lights in a bow, a note each */
-        f32 a = 0.065f + (f32)i * (0.37f / 11.0f);
-        lamp(46.0f - 22.0f * cos_turns(a), 84.0f + 19.0f * sin_turns(a), 1.5f, maxf(M.e[i], strobe));
-    }
-    for (i = 0; i < 4; i++)                      /* a light over each lane at the top: the beats of the bar */
-        lamp(28.0f + 12.0f * (f32)i, 15.0f - (i == 1 || i == 2 ? 2.0f : 0.0f), 2.0f,
-             maxf(maxf(M.flash, strobe), (((int)M.chase) & 3) == i ? pulse : 0.0f));
-    lamp(46.0f, 133.0f, 3.4f, maxf(M.e[KICK], strobe));      /* the kick's, between the flippers */
-    for (i = 0; i < 10; i++) {                   /* arrows up the middle, a light running up them in time */
-        f32 x = i < 5 ? 37.0f : 55.0f, y = 124.0f - (f32)(i % 5) * 4.5f;
-        f32 ph = fractf(M.chase - (f32)(i % 5) * 0.2f), e = maxf(maxf(M.flash, strobe), sat(1.0f - ph * tail * 0.6f));
-        fline(x - 1.6f, y + 1.2f, x, y - 1.2f, 1.3f, 0.25f + 0.75f * e);
-        fline(x + 1.6f, y + 1.2f, x, y - 1.2f, 1.3f, 0.25f + 0.75f * e);
+    /* GLITCH algo jitters coil positions slightly on hits */
+    for (i = 0; i < 3; i++) {
+        f32 jx = algo == 5 ? (rng_s(vis->rng) * 3.5f * coil_e[i]) : 0.0f;
+        f32 jy = algo == 5 ? (rng_s(vis->rng) * 3.5f * coil_e[i]) : 0.0f;
+        coil_x[i] = COILS_BASE[i][0] + jx;
+        coil_y[i] = COILS_BASE[i][1] + jy;
     }
 
-    /* the walls */
-    for (j = 0; j < nseg; j++) {
-        const uint8_t *g = seg[j];
-        f32 z = g[4] & W_LOW ? 2.0f : 4.0f;
-        if (g[4] & W_KICK)
+    pit_step(dt, r_coil_base, r_ball, bounce);
+
+    /* Record ball trails */
+    for (i = 0; i < NBALL; i++) {
+        PitBall *b = &ball[i];
+        if (!b->on)
             continue;
-        if (g[4] & W_PEG) {
-            tline((f32)g[0], (f32)g[1], 0.0f, (f32)g[0], (f32)g[1], 6.0f, 1.6f, 0.8f);
-            tell((f32)g[0], (f32)g[1], 6.0f, 1.3f, 0.0f, 0.4f + 0.6f * maxf(M.e[CLAP], M.e[SNARE]));
-            continue;
+        if (b->trail_init) {
+            for (k = 0; k < NTRAIL; k++) {
+                b->tx[k] = b->x;
+                b->ty[k] = b->y;
+            }
+            b->trail_init = 0;
+        } else {
+            for (k = NTRAIL - 1; k > 0; k--) {
+                b->tx[k] = b->tx[k - 1];
+                b->ty[k] = b->ty[k - 1];
+            }
+            b->tx[0] = b->x;
+            b->ty[0] = b->y;
         }
-        fline((f32)g[0], (f32)g[1], (f32)g[2], (f32)g[3], 1.0f, 0.3f);
-        tline((f32)g[0], (f32)g[1], z, (f32)g[2], (f32)g[3], z, 1.8f, 0.8f);
-        if (g[4] & W_LOW)                        /* a post where a low rail begins */
-            tell((f32)g[0], (f32)g[1], 2.0f, 1.2f, 0.0f, 1.0f);
-        if (g[4] & W_RAIL)                       /* the cabinet's own side: the outer edge of its wood */
-            tline(50.5f + ((f32)g[0] - 50.5f) * 1.07f, 42.0f + ((f32)g[1] - 42.0f) * (g[1] < 42 ? 1.09f : 1.0f), z,
-                  50.5f + ((f32)g[2] - 50.5f) * 1.07f, 42.0f + ((f32)g[3] - 42.0f) * (g[3] < 42 ? 1.09f : 1.0f), z, 1.6f, 0.55f);
     }
-    /* what moves */
-    if (M.mt == MV_STEP)
-        box(M.ax, M.ay, 2.6f, 3.0f, pulse, 0.3f, 0);
-    else if (M.mt == MV_SLIDE) {
-        fline(30.0f, M.ay, 62.0f, M.ay, 1.0f, 0.3f);
-        tell(M.ax, M.ay, 2.0f, 3.0f, 0.0f, 0.3f + 0.7f * pulse);
-        tell(M.ax, M.ay, 2.0f, 3.0f, 1.3f, 1.0f);
-    } else if (M.mt) {
-        tline(M.ax, M.ay, 2.0f, M.bx, M.by, 2.0f, M.mt == MV_NEEDLE ? 1.6f : 2.6f, 1.0f);
-        if (M.mt == MV_ROTOR)
-            tline(M.ax, M.ay, 2.0f, 2.0f * M.ax - M.bx, 2.0f * M.ay - M.by, 2.0f, 2.6f, 1.0f);
-        if (M.mt == MV_PEND)
-            tell(M.ax + (M.bx - M.ax) * 0.55f, M.ay + (M.by - M.ay) * 0.55f, 2.0f, 2.2f, 0.0f, 1.0f);
-        tell(M.ax, M.ay, 2.0f, 1.5f, 0.0f, 1.0f);
+
+    strobe = tilt_t > 0.0f && fractf(tilt_t * 6.0f) > 0.5f ? 1.0f : 0.0f;
+    g_origin(lean_x, 0.0f);
+
+    /* Full-screen octagonal containment pit & corner structural ticks */
+    for (i = 0; i < 8; i++) {
+        wall[2 * i] = PIT_WALL[i][0];
+        wall[2 * i + 1] = PIT_WALL[i][1];
     }
-    /* the slingshots' bands and lights */
-    for (i = 0; i < 2; i++) {
-        f32 mx = 20.5f + 2.6f * M.s[SL + i], my = 119.0f - 1.1f * M.s[SL + i], e = maxf(M.e[CLAP], strobe);
-        if (i) mx = 92.0f - mx;
-        tline(i ? 76.0f : 16.0f, 108.0f, 2.0f, mx, my, 2.0f, 2.2f, 1.0f);
-        tline(i ? 67.0f : 25.0f, 130.0f, 2.0f, mx, my, 2.0f, 2.2f, 1.0f);
-        lamp(i ? 73.0f : 19.0f, 120.0f, 1.8f, e);
+    g_poly(wall, 8, 1, 2.4f, 0.48f + 0.22f * beat_p + 0.25f * strobe);
+    draw_corner_ticks(20.0f, 1.8f, 0.45f + 0.30f * bounce + 0.25f * strobe);
+
+    pit_floor(algo, vis->t, beat_p, bounce, hit_max);
+
+    /* Corner power struts & inter-coil tension lines */
+    g_line(coil_x[0], coil_y[0], 0.0f, 0.0f, 3.0f, 0.38f + 0.42f * coil_e[0]);
+    g_line(coil_x[1], coil_y[1], 239.0f, 0.0f, 3.0f, 0.38f + 0.42f * coil_e[1]);
+    g_line(coil_x[2], coil_y[2], 120.0f, 239.0f, 3.0f, 0.38f + 0.42f * coil_e[2]);
+    for (i = 0; i < 3; i++) {
+        int ni = (i + 1) % 3;
+        g_line(coil_x[i], coil_y[i], coil_x[ni], coil_y[ni], 1.1f, 0.16f + 0.18f * bounce);
     }
-    /* the flippers */
-    c = cos_turns(0.08f - 0.167f * M.fa) * FLIP_L;
-    sn = sin_turns(0.08f - 0.167f * M.fa) * FLIP_L;
-    for (i = 0; i < 2; i++) {
-        f32 ax, ay, as;
-        pj(i ? 64.0f : 28.0f, 138.0f, 1.5f);
-        ax = PX; ay = PY; as = PS;
-        pj(i ? 64.0f - c : 28.0f + c, 138.0f + sn, 1.5f);
-        g_beam(ax, ay, PX, PY, 5.2f * as, 2.6f * as, 1.0f, 1.0f, 0.0f);
+
+    /* 3 Industrial Tesla coils + shockwave rings + G_ADD corona */
+    for (i = 0; i < 3; i++) {
+        f32 cx = coil_x[i], cy = coil_y[i], e = maxf(coil_e[i], strobe);
+        f32 r_coil = r_coil_base + 4.0f * e + 1.5f * beat_p;
         g_mode(G_PAINT);
-        g_disc(ax, ay, 1.1f * as, 0.0f);
+        if (algo == 0)
+            g_rect(cx - r_coil, cy - r_coil, r_coil * 2.0f, r_coil * 2.0f, 0.0f);
+        else
+            g_disc(cx, cy, r_coil, 0.0f);
         g_mode(G_MAX);
-    }
-    /* the plunger */
-    yp = 151.0f + 5.0f * M.s[PLUNG];
-    tline(88.5f, yp, 1.0f, 96.5f, yp, 1.0f, 2.4f, 0.9f);
-    tline(92.5f, yp, 1.0f, 92.5f, 166.0f, 1.0f, 1.6f, 0.6f);
-    /* the apron */
-    fline(4.0f, 149.0f, 38.0f, 160.0f, 1.4f, 0.5f);
-    fline(88.0f, 149.0f, 54.0f, 160.0f, 1.4f, 0.5f);
-
-    /* what stands on the table, and the balls among it, from the far end to the near */
-    for (i = 0; i < NBALL; i++)
-        ball[i].drawn &= 2;
-    for (;;) {
-        f32 y = 1e9f, X, Y, s, e;
-        int k = -1;
-        G_POLL();
-        for (j = 0; j < 8; j++) {
-            f32 oy = j < 4 ? M.dy[j] : (j == 4 ? CYM_Y : (j == 5 ? 26.0f : (j == 6 ? BELL_Y : 82.0f)));
-            if (!(done & (1 << j)) && oy < y) {
-                y = oy;
-                k = j;
-            }
+        if (algo == 0) {
+            g_rect(cx - r_coil, cy - r_coil, r_coil * 2.0f, r_coil * 2.0f, 0.32f + 0.42f * e);
+            g_rect(cx - r_coil * 0.55f, cy - r_coil * 0.55f, r_coil * 1.1f, r_coil * 1.1f, 0.45f + 0.55f * e);
+        } else {
+            g_ring(cx, cy, r_coil, 2.2f + 1.2f * e, 0.65f + 0.35f * e);
+            g_ring(cx, cy, r_coil * 0.68f, 1.5f, 0.45f + 0.55f * e + 0.12f * beat_p);
+            g_ring(cx, cy, r_coil * 0.38f, 1.2f, 0.40f + 0.60f * e + 0.15f * beat_p);
+            g_disc(cx, cy, 4.5f + 3.0f * e, 0.85f + 0.15f * e);
         }
-        for (i = 0; i < NBALL; i++)
-            if (ball[i].on && !(ball[i].drawn & 1) && ball[i].y < y)
-                draw_ball(&ball[i], rad, tails, algo, vis->t);
-        if (k < 0)
-            break;
-        done |= 1 << k;
-        switch (k) {
-        case 0: case 1: case 2: case 3: {
-            e = maxf(M.e[DT[k]], strobe);
-            draw_drum(k, algo, size, e, k ? 0.0f : M.e[RIM], pulse * bounce, vis->t);
-            pj(M.dx[k], M.dy[k], (f32)(DRUM_AT[k][3] * FORM[algo][1]) * (1.0f / 16.0f));
-            rays(PX, PY, (f32)DRUM_AT[k][2] * 0.5f * size * PS, (f32)DRUM_AT[k][2] * 0.5f * size * PS * PS * SQ + 3.0f, maxf(M.e[DT[k]], k ? 0.0f : M.e[RIM]), 10);
-            break;
+        if (coil_ring[i] < 1.0f) {
+            f32 u = coil_ring[i], re = 1.0f - u;
+            g_ring(cx, cy, r_coil + (62.0f + 36.0f * decay) * ease_out(u), 1.8f * re + 0.8f, re * 0.88f);
         }
-        case 4: {                                /* the crash: a cymbal on its stand */
-            f32 rx, ry;
-            e = maxf(M.e[CRASH], strobe);
-            tline(CYM_X, CYM_Y, 0.0f, CYM_X, CYM_Y, 11.0f, 1.6f, 0.6f);
-            pj(CYM_X + 1.5f * M.s[CYM], CYM_Y, 11.0f);
-            rx = 10.5f * PS; ry = rx * (0.2f + 0.2f * absf(M.s[CYM]));
-            plate(PX, PY, rx, ry, e * 0.85f, 1.4f, 0.9f);
-            oval(PX, PY, rx * 0.55f, ry * 0.55f, 1.0f, 0.4f);
-            oval(PX, PY - 1.0f, rx * 0.18f, ry * 0.3f + 0.6f, 0.0f, 0.9f);
-            rays(PX, PY, rx, ry + 4.0f, M.e[CRASH], 14);
-            break;
-        }
-        case 5: {                                /* the shaker: beads in a cup */
-            static const int8_t BD[4][2] = {{-25, -8}, {22, -12}, {-6, 14}, {12, 6}};
-            pj(75.0f, 26.0f, 0.0f);
-            X = PX; Y = PY; s = PS;
-            e = maxf(M.e[SHAKE], strobe);
-            shell(X, Y, Y - 5.0f * s, 5.5f * s, 5.5f * s * s * SQ, 0.0f, 0.6f);
-            oval(X, Y - 5.0f * s, 5.5f * s, 5.5f * s * s * SQ, 1.2f, 0.8f);
-            for (j = 0; j < 4; j++) {
-                pj(75.0f + (f32)BD[j][0] * 0.1f, 26.0f + (f32)BD[j][1] * 0.1f, 2.0f + absf(M.s[BEAD + j]));
-                g_disc(PX, PY, 1.9f, 0.5f + 0.5f * e);
-            }
-            break;
-        }
-        case 6: {                                /* the cowbell, hung from its top */
-            f32 xy[8], ph = M.s[BELL];
-            pj(BELL_X, BELL_Y, 0.0f);
-            s = PS;
-            X = PX; Y = PY - 10.0f * s;
-            e = maxf(M.e[COW], strobe);
-            g_line(X, Y, X, Y - 2.0f * s, 1.4f, 0.6f);
-            g_line(X - 3.0f * s, Y - 2.0f * s, X + 3.0f * s, Y - 2.0f * s, 1.4f, 0.6f);
-            xy[0] = X - 2.3f * s; xy[1] = Y;
-            xy[2] = X + 2.3f * s; xy[3] = Y;
-            xy[4] = X + 4.0f * s - 8.5f * s * ph; xy[5] = Y + 8.5f * s + 4.0f * s * ph;
-            xy[6] = X - 4.0f * s - 8.5f * s * ph; xy[7] = Y + 8.5f * s - 4.0f * s * ph;
-            g_mode(G_PAINT);
-            g_fill(xy, 4, 0.0f);
+        if (e > 0.04f) {
+            g_mode(G_ADD);
+            g_glow(cx, cy, 32.0f + 26.0f * e, e * 0.65f);
             g_mode(G_MAX);
-            if (e > 0.02f)
-                g_fill(xy, 4, e);
-            g_poly(xy, 4, 1, 1.5f, 0.9f);
-            rays(X - 4.0f * s * ph, Y + 5.0f * s, 5.0f * s, 5.0f * s, M.e[COW], 8);
-            break;
-        }
-        default: {                               /* the hat: a plate that spins on a wire between two posts */
-            f32 cs = cos_turns(M.spin), rx, ry;
-            e = maxf(maxf(M.e[HAT], M.e[OHAT]), strobe);
-            tline(11.0f, 82.0f, 0.0f, 11.0f, 82.0f, 10.0f, 1.6f, 0.7f);
-            tline(23.0f, 82.0f, 0.0f, 23.0f, 82.0f, 10.0f, 1.6f, 0.7f);
-            tline(11.0f, 82.0f, 6.5f, 23.0f, 82.0f, 6.5f, 1.0f, 0.5f);
-            pj(17.0f, 82.0f, 6.5f);
-            rx = 4.6f * PS; ry = maxf(4.2f * PS * absf(cs), 0.8f);
-            plate(PX, PY, rx, ry, cs > 0.0f ? 0.35f + 0.65f * e : 0.0f, 1.4f, 0.9f);
-            break;
-        }
         }
     }
 
-    if (q > 1)
-        mosaic(iclamp(q, 2, 5));
+    /* Kinetic steel balls + motion trails */
+    for (i = 0; i < NBALL; i++) {
+        PitBall *b = &ball[i];
+        f32 px, py, r = r_ball;
+        if (!b->on)
+            continue;
+        px = algo == 0 ? (f32)(ifloor(b->x * 0.5f) * 2) : b->x;
+        py = algo == 0 ? (f32)(ifloor(b->y * 0.5f) * 2) : b->y;
+        for (k = trails - 1; k >= 0; k--) {
+            f32 a = (1.0f - (f32)(k + 1) / (f32)(trails + 1)) * (0.45f + 0.40f * hit_max);
+            f32 tr_r = maxf(1.5f, r * (0.62f - 0.08f * (f32)k));
+            if (algo == 0)
+                g_rect(b->tx[k] - tr_r, b->ty[k] - tr_r, tr_r * 2.0f, tr_r * 2.0f, a);
+            else
+                g_disc(b->tx[k], b->ty[k], tr_r, a);
+        }
+
+        g_mode(G_PAINT);
+        g_disc(px, py, r + 1.4f, 0.0f);
+        g_mode(G_MAX);
+
+        if (algo == 0) {
+            g_rect(px - r, py - r, r * 2.0f, r * 2.0f, 1.0f);
+            g_mode(G_PAINT);
+            g_rect(px, py, r, r, 0.35f);
+            g_mode(G_MAX);
+        } else if (algo == 4 || algo == 5) {
+            for (k = 0; k < 3; k++) {
+                f32 a = (algo == 4 ? vis->t * 1.1f : tilt_hsh(tilt_rng + (uint32_t)k)) + (f32)k * (1.0f / 3.0f);
+                g_line(px - cos_turns(a) * r * 1.4f, py - sin_turns(a) * r * 1.4f,
+                       px + cos_turns(a) * r * 1.4f, py + sin_turns(a) * r * 1.4f, 1.5f, 1.0f);
+            }
+            g_disc(px, py, r * 0.45f, 1.0f);
+        } else if (algo == 7) {
+            g_mode(G_ADD);
+            g_glow(px, py, r * 2.6f, 0.85f);
+            g_mode(G_MAX);
+            g_ring(px, py, r, 1.5f, 1.0f);
+            g_disc(px, py, r * 0.45f, 1.0f);
+        } else {
+            g_ring(px, py, r + 1.2f * hit_max, 1.5f, 0.98f);
+            g_ring(px, py, r * 0.60f + 0.8f * hit_max, 1.1f, 0.72f);
+            g_disc(px, py, r * 0.30f + 0.6f * hit_max, 1.0f);
+        }
+    }
+
+    /* High-voltage coil lightning bolts arcing to nearest ball & between coils */
+    for (i = 0; i < 3; i++) {
+        f32 e = coil_e[i];
+        if (e > 0.20f) {
+            int bi = i % 3;
+            uint32_t seed = (uint32_t)(vis->t * 36.0f) * 71u + (uint32_t)i * 29u + 3u;
+            draw_bolt(coil_x[i], coil_y[i], ball[bi].x, ball[bi].y, seed, 9.0f + 9.0f * bounce, 1.8f, sat(e * 1.15f));
+            if (e > 0.52f) {
+                int ni = (i + 1) % 3;
+                draw_bolt(coil_x[i], coil_y[i], coil_x[ni], coil_y[ni], seed + 17u, 13.0f, 1.5f, e);
+            }
+        }
+    }
+
+    /* Punchy BOUNCE / LFSR BITS glitch bars & bit-ticks on drum hits */
+    if ((hit_max > 0.25f || strobe > 0.5f) && bits > 0.10f) {
+        f32 g_int = maxf(hit_max, strobe) * bits;
+        int n_bars = 4 + (int)(7.0f * g_int);
+        uint32_t frm = (uint32_t)(vis->t * 30.0f);
+        for (i = 0; i < n_bars; i++) {
+            uint32_t sd = frm * 193u + (uint32_t)i * 41u + 9u;
+            f32 gy = 14.0f + 210.0f * tilt_hsh(sd);
+            f32 gx = 10.0f + 145.0f * tilt_hsh(sd + 1u);
+            f32 gw = 28.0f + 64.0f * tilt_hsh(sd + 2u);
+            f32 gh = 1.6f + 2.8f * tilt_hsh(sd + 3u);
+            g_rect(gx, gy, gw, gh, 0.72f * g_int);
+        }
+    }
+
+    /* Hidden TILT easter egg strobe banner */
+    if (tilt_t > 0.0f && fractf(tilt_t * 5.0f) > 0.35f) {
+        g_mode(G_PAINT);
+        g_rect(64.0f, 102.0f, 112.0f, 36.0f, 0.0f);
+        g_mode(G_MAX);
+        g_rect(66.0f, 104.0f, 108.0f, 32.0f, 0.22f);
+        g_text(120.0f, 108.0f, "TILT", 24.0f, 3.0f, 1.0f, 1);
+    }
+
+    g_origin(0.0f, 0.0f);
+    g_mode(G_MAX);
 }
 
 const InstDef inst_tilt = {
