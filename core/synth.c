@@ -1262,6 +1262,7 @@ static f32 comp_env, comp_g = 1.0f, comp_sc_lp;
 static int comp_rel_last = -1;
 static f32 comp_k_att, comp_k_rel, comp_k_hp;
 static volatile uint8_t trk_drive[SQ_TRACKS], trk_filt[SQ_TRACKS];
+static volatile uint8_t master_glue, master_width = 100;
 static f32 trk_filt_s[NINST][2][2];
 static f32 last_se[NINST], last_sr[NINST], v_gl[NVOICE], v_gr[NVOICE];
 static uint32_t v_gl_ser[NVOICE];
@@ -1277,6 +1278,16 @@ void eng_trk_fx_set(int trk, int drive, int filt)
     int t = trk & (SQ_TRACKS - 1);
     if (drive >= 0) trk_drive[t] = (uint8_t)iclamp(drive, 0, 100);
     if (filt >= 0) trk_filt[t] = (uint8_t)iclamp(filt, 0, 100);
+}
+void eng_master_fx_get(uint8_t *glue, uint8_t *width)
+{
+    if (glue) *glue = master_glue;
+    if (width) *width = master_width;
+}
+void eng_master_fx_set(int glue, int width)
+{
+    if (glue >= 0) master_glue = (uint8_t)iclamp(glue, 0, 100);
+    if (width >= 0) master_width = (uint8_t)iclamp(width, 0, 100);
 }
 
 static void block(f32 *L, f32 *R)
@@ -1931,6 +1942,28 @@ static void block(f32 *L, f32 *R)
         }
     }
 
+    /* Master Bus GLUE (analog saturation) & WIDTH (M/S stereo width; 0% CPU when at defaults 0 / 100) */
+    {
+        uint8_t mg = master_glue, mw = master_width;
+        if (mg > 0) {
+            f32 drv = 1.0f + (f32)mg * 0.032f;
+            f32 inv = 1.0f / (1.0f + (f32)mg * 0.015f);
+            for (n = 0; n < CTRL; n++) {
+                L[n] = softclip(L[n] * drv) * inv;
+                R[n] = softclip(R[n] * drv) * inv;
+            }
+        }
+        if (mw < 100) {
+            f32 ws = (f32)mw * 0.01f;
+            for (n = 0; n < CTRL; n++) {
+                f32 mid = (L[n] + R[n]) * 0.5f;
+                f32 side = (L[n] - R[n]) * 0.5f * ws;
+                L[n] = mid + side;
+                R[n] = mid - side;
+            }
+        }
+    }
+
     if (cue_p)
         cue_block(L, R);
     if (click_env > 0.001f) {
@@ -2125,6 +2158,8 @@ SMALL void eng_init(uint32_t sample_rate)
     comp_g = 1.0f;
     comp_sc_lp = 0.0f;
     comp_rel_last = -1;
+    master_glue = 0;
+    master_width = 100;
     lim_g = lim_need = 1.0f;
     switch_instrument(st.inst < NINST ? st.inst : 0);
     for (i = 0; i < NVOICE; i++) {               /* nothing sounds and nothing runs: as the power coming on leaves it */

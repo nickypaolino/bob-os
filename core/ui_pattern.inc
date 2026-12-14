@@ -2054,20 +2054,22 @@ static SMALL int mix_encoder(int enc, int d)
             else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp(tk->send_echo + accel(enc, d), 0, 100));
             else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp(tk->send_space + accel(enc, d), 0, 100));
         }
-    } else if (mix_tab == 0) {                   /* Tab 0 MASTER: CLICK, ECHO, SPACE, TEMPO (ALT: QUANT, SWING, TONE, TIME) */
+    } else if (mix_tab == 0) {                   /* Tab 0 MASTER: ECHO, TIME, SPACE, FILTER (ALT: GLUE, WIDTH, BRIGHT, TUNE) */
         uint8_t *fx = (uint8_t *)p->fx;
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
         if (edit) {
+            uint8_t mg, mw;
             btn_fired[H1_BTN_EDIT] = 1;
-            if (i == 0) { st.seq[3] = (uint8_t)iclamp((int)st.seq[3] + turn, 0, 2); mark_dirty(); }
-            else if (i == 1) { st.glo[1] = (uint8_t)iclamp((int)st.glo[1] + accel(enc, d), 0, 100); mark_dirty(); }
-            else if (i == 2) { fx[3] = (uint8_t)iclamp((int)fx[3] + accel(enc, d), 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
-            else { fx[1] = (uint8_t)iclamp((int)fx[1] + turn, 0, 7); sq_post(SQ_TOUCH, 0, 0, 0); }
+            eng_master_fx_get(&mg, &mw);
+            if (i == 0) eng_master_fx_set((int)mg + accel(enc, d), -1);
+            else if (i == 1) eng_master_fx_set(-1, (int)mw + accel(enc, d));
+            else if (i == 2) { st.glo[3] = (uint8_t)iclamp((int)st.glo[3] + accel(enc, d), 20, 100); mark_dirty(); }
+            else { st.glo[2] = (uint8_t)iclamp((int)st.glo[2] + accel(enc, d), 0, 100); mark_dirty(); }
         } else {
-            if (i == 0) { st.seq[5] = (uint8_t)iclamp((int)st.seq[5] + turn, 0, 2); mark_dirty(); }
-            else if (i == 1) { fx[0] = (uint8_t)iclamp((int)fx[0] + accel(enc, d), 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+            if (i == 0) { fx[0] = (uint8_t)iclamp((int)fx[0] + accel(enc, d), 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+            else if (i == 1) { fx[1] = (uint8_t)iclamp((int)fx[1] + turn, 0, 7); sq_post(SQ_TOUCH, 0, 0, 0); }
             else if (i == 2) { fx[2] = (uint8_t)iclamp((int)fx[2] + accel(enc, d), 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
-            else set_tempo(st.glo[0] + accel(enc, d));
+            else { fx[3] = (uint8_t)iclamp((int)fx[3] + accel(enc, d), 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
         }
     } else if (mix_tab == 1 || mix_tab == 2) {   /* Tab 1 MIX 1-4 / Tab 2 MIX 5-8 */
         int t = (mix_tab == 2 ? 4 : 0) + i;
@@ -2468,7 +2470,7 @@ static SMALL APART void draw_mixer(void)
     put_s(put_s(d, " "), insts[PART_INST(p->trk[sqi.sel].part)]->name);
     g_text(228.0f, 24.0f, right, 10.0f, 1.4f, 0.72f, 2);
 
-    if (mix_tab == 0) {                          /* Tab 0 MASTER (First Page!): CLICK, ECHO, SPACE, TEMPO */
+    if (mix_tab == 0) {                          /* Tab 0 MASTER: ECHO, TIME, SPACE, FILTER (ALT: GLUE, WIDTH, BRIGHT, TUNE) */
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
         f32 bus_pk = 0.0f;
         for (i = 0; i < SQ_TRACKS; i++)
@@ -2479,26 +2481,32 @@ static SMALL APART void draw_mixer(void)
         if (bus_pk > 0.01f)
             g_line(12.0f, 65.0f, 12.0f + sat(bus_pk * 1.4f) * 216.0f, 65.0f, 4.0f, 0.95f);
         if (edit) {
-            int tval = (int)p->fx[3] - 50;
-            mix_col_draw(0, "QUANT", O_QUANT[st.seq[3] < 3 ? st.seq[3] : 0], (f32)(st.seq[3] < 3 ? st.seq[3] : 0) * 0.5f,
-                         2, 3, 74.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
-            put_i(buf, st.glo[1]);
-            mix_col_draw(1, "SWING", buf, (f32)st.glo[1] * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
-            if (tval > 0) { buf[0] = '+'; put_i(buf + 1, tval); }
-            else put_i(buf, tval);
-            mix_col_draw(2, "TONE", buf, (f32)p->fx[3] * 0.01f, 1, 0, 74.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
-            mix_col_draw(3, "TIME", O_TIME[p->fx[1] < 8 ? p->fx[1] : 0], (f32)(p->fx[1] < 8 ? p->fx[1] : 0) / 7.0f,
-                         2, 8, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+            uint8_t mg, mw;
+            int tn = (int)st.glo[2] - 50;
+            eng_master_fx_get(&mg, &mw);
+            put_i(buf, mg);
+            mix_col_draw(0, "GLUE", buf, (f32)mg * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            put_i(buf, mw);
+            mix_col_draw(1, "WIDTH", buf, (f32)mw * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+            put_i(buf, st.glo[3]);
+            mix_col_draw(2, "BRIGHT", buf, (f32)(st.glo[3] - 20) / 80.0f, 0, 0, 74.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
+            if (tn > 0) { buf[0] = '+'; put_i(buf + 1, tn); }
+            else put_i(buf, tn);
+            mix_col_draw(3, "TUNE", buf, (f32)st.glo[2] * 0.01f, 1, 0, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         } else {
-            mix_col_draw(0, "CLICK", O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0], (f32)(st.seq[5] < 3 ? st.seq[5] : 0) * 0.5f,
-                         2, 3, 74.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            uint8_t fv = p->fx[3];
             put_i(buf, p->fx[0]);
-            mix_col_draw(1, "ECHO", buf, (f32)p->fx[0] * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(0, "ECHO", buf, (f32)p->fx[0] * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(1, "TIME", O_TIME[p->fx[1] < 8 ? p->fx[1] : 0], (f32)(p->fx[1] < 8 ? p->fx[1] : 0) / 7.0f,
+                         2, 8, 74.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
             put_i(buf, p->fx[2]);
             mix_col_draw(2, "SPACE", buf, (f32)p->fx[2] * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
-            put_i(buf, st.glo[0]);
-            mix_col_draw(3, "TEMPO", buf, (f32)(st.glo[0] - 40) / 200.0f, 0, 0, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+            if (fv >= 47 && fv <= 53) put_s(buf, "OFF");
+            else if (fv < 47) put_i(put_s(buf, "LP"), 47 - fv);
+            else put_i(put_s(buf, "HP"), fv - 53);
+            mix_col_draw(3, "FILTER", buf, (f32)fv * 0.01f, 1, 0, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         }
+        g_text(120.0f, 214.0f, edit ? "ALT: GLUE / WIDTH / BRIGHT / TUNE" : "HOLD EDIT: GLUE / WIDTH / BRIGHT / TUNE", 10.0f, 1.3f, 0.42f, 1);
     } else if (mix_tab == 1 || mix_tab == 2) {   /* Tab 1 MIX 1-4 / Tab 2 MIX 5-8 */
         int base = mix_tab == 2 ? 4 : 0;
         mix_track_strip(p);

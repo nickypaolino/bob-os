@@ -396,16 +396,22 @@ int main(void)
     key(W[0], 1); key(W[4], 1);
     CHECK(!strcmp(h1_grid_header(0), "S01+1 TRIG"), "multi-trig hold header shows S01+1 TRIG");
     key(W[4], 0); key(W[0], 0);
-    /* Master Mixer Page 1 (MASTER): TEMPO (K4), ALT SWING (K2), ALT QUANT (K1) + OCT page LEDs */
+    /* 1x GLO (TEMPO, SWING, CLICK, QUANT) + HOLD GLO MASTER (ECHO, TIME, SPACE, FILTER + ALT GLUE/WIDTH) */
+    tap(H1_BTN_GLO); go(30);
+    enc(H1_ENC_K1, 4); enc(H1_ENC_K2, 5); enc(H1_ENC_K3, 1); enc(H1_ENC_K4, 1);
+    CHECK(st.glo[0] > 112 && st.glo[1] > 0 && st.seq[5] == 1 && st.seq[3] == 2, "1x GLO adjusts TEMPO, SWING, CLICK, QUANT");
+    tap(H1_BTN_GLO); go(140);
     h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-    enc(H1_ENC_K4, 4);
-    CHECK(st.glo[0] > 112, "MASTER Page 1 K4 adjusts TEMPO (BPM)");
-    h1_button(H1_BTN_EDIT, 1); go(20);
-    enc(H1_ENC_K2, 5);
-    CHECK(st.glo[1] > 0, "MASTER Page 1 ALT K2 adjusts SWING");
-    enc(H1_ENC_K1, 1);
-    CHECK(st.seq[3] == 2, "MASTER Page 1 ALT K1 adjusts QUANT");
-    h1_button(H1_BTN_EDIT, 0); go(30);
+    enc(H1_ENC_K4, -6);
+    CHECK(sq_pattern()->fx[3] < 50, "MASTER Page 1 K4 adjusts FILTER");
+    {
+        uint8_t mg = 0, mw = 100;
+        h1_button(H1_BTN_EDIT, 1); go(20);
+        enc(H1_ENC_K1, 5); enc(H1_ENC_K2, -5);
+        h1_button(H1_BTN_EDIT, 0); go(30);
+        eng_master_fx_get(&mg, &mw);
+        CHECK(mg > 0 && mw < 100, "MASTER Page 1 ALT K1/K2 adjust GLUE and WIDTH");
+    }
     tap(H1_BTN_HOME); go(30);
     sq_post(SQ_TRACK_SET, 0, SQT_LEN, 32); go(30);
     CHECK((h1_button_leds() >> H1_BTN_OCTUP & 1u) && !(h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 1 of 2 lights OCT+");
@@ -448,16 +454,16 @@ int main(void)
         h1_button(H1_BTN_SEQ, 1); go(30); press(W[8]); h1_button(H1_BTN_SEQ, 0); go(30);
         CHECK(!(sq_pattern()->trk[0].mute & 1), "GRID + SEQ + W9 does not mute track 1");
 
-        /* Hold GLO (> 400 ms) opens Master Mixer on Page 1 (MASTER: CLICK + TEMPO); tap GLO cycles 5 tabs, HOME closes */
+        /* Hold GLO (> 400 ms) opens Master Mixer on Page 1 (MASTER: ECHO, TIME, SPACE, FILTER); tap GLO cycles 5 tabs, HOME closes */
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "MIX TAB") && !strcmp(tx, "MASTER"), "hold GLO opens Master Mixer on MASTER (Page 1)");
         h1_control(H1_ENC_K1, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "CLICK"), "MASTER Page 1 K1 is CLICK");
+        CHECK(!strcmp(nm, "ECHO"), "MASTER Page 1 K1 is ECHO");
         h1_control(H1_ENC_K4, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "TEMPO"), "MASTER Page 1 K4 is TEMPO (BPM)");
-        enc(H1_ENC_K1, 1);
-        CHECK(st.seq[5] == 1, "MASTER K1 cycles CLICK");
+        CHECK(!strcmp(nm, "FILTER"), "MASTER Page 1 K4 is FILTER");
+        enc(H1_ENC_K1, 3);
+        CHECK(sq_pattern()->fx[0] > 0, "MASTER K1 adjusts ECHO");
         CHECK((h1_key_leds() >> W[0] & 1u) && !(h1_key_leds() >> W[8] & 1u), "Mixer key LEDs: unmuted lit, no solo lit");
         press(W[0]); go(30);
         CHECK((sq_pattern()->trk[0].mute & 1) && !(h1_key_leds() >> W[0] & 1u), "W1 mutes T1 in Mixer");

@@ -48,7 +48,7 @@ static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32
 const PageDef pages[NPAGE] = {
     {"HOME", {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
     {"FX", {{"ECHO", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME},
-            {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TONE", PK_PCT, 100, 0, -50, 0}}},
+            {"SPACE", PK_PCT, 100, 0, 0, 0}, {"FILTER", PK_PCT, 100, 0, -50, 0}}},
     {"KEYS", {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 7, 0, 0, O_SCALE},
               {"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD}}},
     {"ENV", {{"ATTACK", PK_PCT, 100, 0, 0, 0}, {"DECAY", PK_PCT, 100, 0, 0, 0},
@@ -56,7 +56,7 @@ const PageDef pages[NPAGE] = {
     {"LFO", {{"SHAPE", PK_ENUM, 5, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100 + LFO_NSYNC, 0, 0, 0},
              {"DEPTH", PK_PCT, 100, 0, 0, 0}, {"TO", PK_ENUM, 6, 0, 0, O_TARGET}}},
     {"GLOBAL", {{"TEMPO", PK_INT, 240, 40, 0, 0}, {"SWING", PK_PCT, 100, 0, 0, 0},
-                {"TUNE", PK_PCT, 100, 0, -50, 0}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
+                {"CLICK", PK_ENUM, 2, 0, 0, O_CLICK}, {"QUANT", PK_ENUM, 2, 0, 0, O_QUANT}}},
     {"ARP", {{"MODE", PK_ENUM, 6, 0, 0, O_ARPMODE}, {"RATE", PK_ENUM, 5, 0, 0, O_RATE},
              {"RANGE", PK_INT, 4, 1, 0, 0}, {"GATE", PK_PCT, 100, 5, 0, 0}}},
     /* TRK LEN: active track length; MASTER: pattern master length; METER: bar length; QUANT: live rec snap */
@@ -94,7 +94,7 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_LFO: return &ip->lfo[i];
     case PG_ENV: return &ip->env[i];
     case PG_KEYS: return &st.keys[i];
-    case PG_GLO: return &st.glo[i];
+    case PG_GLO: return i == 2 ? &st.seq[5] : (i == 3 ? &st.seq[3] : &st.glo[i]);
     case PG_SEQ: return &st.seq[i];
     case PG_MIDI: return &opt[i];
     case PG_SETUP: return &opt[4 + i];
@@ -1010,15 +1010,17 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
             } else if (mix_tab == 0) {
                 int edit = (btn_held >> H1_BTN_EDIT) & 1u;
                 if (edit) {
-                    if (i == 0) { v = st.seq[3] < 3 ? st.seq[3] : 0; b = 2; nm = "QUANT"; tx = O_QUANT[v]; }
-                    else if (i == 1) { v = st.glo[1]; b = 100; nm = "SWING"; put_i(d, v); }
-                    else if (i == 2) { v = p->fx[3]; b = 100; nm = "TONE"; put_i(d, v - 50); }
-                    else { v = p->fx[1] < 8 ? p->fx[1] : 0; b = 7; nm = "TIME"; tx = O_TIME[v]; }
+                    uint8_t mg, mw;
+                    eng_master_fx_get(&mg, &mw);
+                    if (i == 0) { v = mg; b = 100; nm = "GLUE"; put_i(d, v); }
+                    else if (i == 1) { v = mw; b = 100; nm = "WIDTH"; put_i(d, v); }
+                    else if (i == 2) { v = st.glo[3]; a = 20; b = 100; nm = "BRIGHT"; put_i(d, v); }
+                    else { v = st.glo[2]; b = 100; nm = "TUNE"; put_i(d, v - 50); }
                 } else {
-                    if (i == 0) { v = st.seq[5] < 3 ? st.seq[5] : 0; b = 2; nm = "CLICK"; tx = O_CLICK[v]; }
-                    else if (i == 1) { v = p->fx[0]; b = 100; nm = "ECHO"; put_i(d, v); }
+                    if (i == 0) { v = p->fx[0]; b = 100; nm = "ECHO"; put_i(d, v); }
+                    else if (i == 1) { v = p->fx[1] < 8 ? p->fx[1] : 0; b = 7; nm = "TIME"; tx = O_TIME[v]; }
                     else if (i == 2) { v = p->fx[2]; b = 100; nm = "SPACE"; put_i(d, v); }
-                    else { v = st.glo[0]; a = 40; b = 240; nm = "TEMPO"; put_i(d, v); }
+                    else { v = p->fx[3]; b = 100; nm = "FILTER"; put_i(d, v - 50); }
                 }
             } else if (mix_tab == 1 || mix_tab == 2) {
                 int t = (mix_tab == 2 ? 4 : 0) + i;
@@ -1119,15 +1121,15 @@ SMALL void h1_control_set(int enc, int v)
                 uint8_t *fx = (uint8_t *)sq_pattern()->fx;
                 int edit = (btn_held >> H1_BTN_EDIT) & 1u;
                 if (edit) {
-                    if (i == 0) { st.seq[3] = (uint8_t)iclamp(v, 0, 2); mark_dirty(); }
-                    else if (i == 1) { st.glo[1] = (uint8_t)iclamp(v, 0, 100); mark_dirty(); }
-                    else if (i == 2) { fx[3] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
-                    else { fx[1] = (uint8_t)iclamp(v, 0, 7); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    if (i == 0) eng_master_fx_set(v, -1);
+                    else if (i == 1) eng_master_fx_set(-1, v);
+                    else if (i == 2) { st.glo[3] = (uint8_t)iclamp(v, 20, 100); mark_dirty(); }
+                    else { st.glo[2] = (uint8_t)iclamp(v, 0, 100); mark_dirty(); }
                 } else {
-                    if (i == 0) { st.seq[5] = (uint8_t)iclamp(v, 0, 2); mark_dirty(); }
-                    else if (i == 1) { fx[0] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    if (i == 0) { fx[0] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 1) { fx[1] = (uint8_t)iclamp(v, 0, 7); sq_post(SQ_TOUCH, 0, 0, 0); }
                     else if (i == 2) { fx[2] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
-                    else set_tempo(v);
+                    else { fx[3] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
                 }
             } else if (mix_tab == 1 || mix_tab == 2)
                 sq_post(SQ_TRACK_SET, (mix_tab == 2 ? 4 : 0) + i, SQT_LEVEL, iclamp(v, 0, 100));
