@@ -30,7 +30,7 @@ static void lava_block(const Blk *b)
     V.cut = 90.0f * exp2fx(b->k[1] * 6.6f);
     V.lean = b->k[2];
     V.sub = b->k[3];
-    wob_ph = fractf(wob_ph + b->bpm * (1.0f / 60.0f) * b->step);      /* QUAKE wobbles in time */
+    wob_ph = fractf(wob_ph + b->bpm * (V.lean > 0.5f ? (1.0f / 30.0f) : (1.0f / 60.0f)) * b->step); /* WOBBLE: 1/4 vs 1/8 synced */
     V.wob = 0.5f - 0.5f * tsin(wob_ph + 0.25f);
     pwm_ph = fractf(pwm_ph + 0.43f * b->step);   /* HOOVER's sweep: slow, and not in time */
     V.pwm = 0.5f + (0.08f + 0.34f * b->k[0]) * tsin(pwm_ph);
@@ -77,25 +77,28 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
         bias = 0.0f;
         break;
     case 6: hp = 0.5f; gdyn *= 1.5f; oct += 1.0f; break;                                 /* SHRED */
-    case 7: q = 2.6f; oct = -1.0f + 3.4f * V.wob; break;                                 /* QUAKE */
+    case 7: q = 3.2f + 1.4f * V.wob; oct = -0.6f + 3.8f * V.wob;                         /* WOBBLE */
+        bias = (V.lean > 0.5f ? (V.lean - 0.5f) : V.lean) * 1.6f;
+        break;
     default: break;
     }
     svf_set(&f, V.cut * exp2fx(oct), q, b->isr);
     norm = 0.75f / (1.0f + 0.25f * absf(bias));
+    f32 b_dc = fold_sin(bias), b_dc1 = fold_sin(bias * 0.4f), b_dc6 = fold_tri(b_dc * 2.2f);
 
     for (i = 0; i < n; i++) {
         f32 x, lo, bp, s = tsin(pc);
         switch (algo) {
-        default: x = fold_sin(tsin(pa) * gdyn + bias); break;                            /* MOLTEN: a sine, folded */
+        default: x = fold_sin(tsin(pa) * gdyn + bias) - b_dc; break;                     /* MOLTEN: a sine, folded */
         case 1: x = saw_bl(pa, d); break;                                                /* ACID: resonant SVF first, fold after! */
         case 2: x = fold_tri(pulse_bl(pa, d, 0.5f - 0.38f * V.lean) * 0.6f * gdyn + tsin(pa) * gdyn * 0.5f); break;   /* SQUARE */
-        case 3: x = fold_sin((saw_bl(pa, d) + saw_bl(pb, d2) + saw_bl(pd, d3)) * 0.36f * gdyn + bias); break;         /* GROWL: 3-saw Reese */
+        case 3: x = fold_sin((saw_bl(pa, d) + saw_bl(pb, d2) + saw_bl(pd, d3)) * 0.36f * gdyn + bias) - b_dc; break;  /* GROWL: 3-saw Reese */
         case 4: {                                                                        /* REED: bandlimited odd-harmonic triangle */
             f32 tri_bl = tsin(pa) - h3 * tsin(3.0f * pa) + h5 * tsin(5.0f * pa);
-            x = fold_sin(tri_bl * gdyn + bias);
+            x = fold_sin(tri_bl * gdyn + bias) - b_dc;
             break;
         }
-        case 5: x = fold_sin(tsin(pa + 0.35f * V.fold * 0.2f * s) * gdyn * 0.8f + bias); break;                       /* HOLLOW */
+        case 5: x = fold_sin(tsin(pa + 0.35f * V.fold * 0.2f * s) * gdyn * 0.8f + bias) - b_dc; break;                /* HOLLOW */
         case 8: {                                                                        /* HOOVER: two PWM saws */
             f32 qa = pa + V.pwm, qb = pb + (1.0f - V.pwm);
             if (qa >= 1.0f) qa -= 1.0f;
@@ -104,12 +107,12 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
             x = fold_sin(x * (1.0f + 0.08f * V.fold));
             break;
         }
-        case 6: x = fold_tri(fold_sin(saw_bl(pa, d) * gdyn + bias) * 2.2f); break;       /* SHRED: folded twice */
-        case 7: x = fold_sin(tsin(pa) * gdyn + bias) + 0.5f * s; break;                  /* QUAKE */
+        case 6: x = fold_tri(fold_sin(saw_bl(pa, d) * gdyn + bias) * 2.2f) - b_dc6; break; /* SHRED: folded twice */
+        case 7: x = fold_sin((saw_bl(pa, d) * 0.62f + tsin(pa + 0.45f * V.wob * s) * 0.55f) * gdyn + bias) - b_dc + 0.45f * s; break; /* WOBBLE */
         }
         SVF_TICK(f, &v->s[0], x, lo, bp);
         if (algo == 1)
-            lo = fold_sin(softclip(lo * 0.45f) * (1.4f + 0.35f * gdyn) + bias * 0.4f);
+            lo = fold_sin(softclip(lo * 0.45f) * (1.4f + 0.35f * gdyn) + bias * 0.4f) - b_dc1;
         x = lo - hp * (lo - (x - lo - bp * f.k)) * 0.5f;
         v->s[2] += (x - v->s[2]) * 0.0006f;                                              /* the lean leaves a DC offset: take it out */
         out[i] = (x - v->s[2]) * norm + sub * s;
@@ -125,52 +128,66 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
 #define LAVA_CH_N 256u
 static f32 lava_ch_buf[2][LAVA_CH_N];
 static uint32_t lava_ch_w;
-static f32 lava_ch_ph, lava_dl_p = 90.0f, lava_dr_p = 90.0f;
+static f32 lava_ch_ph, lava_dl_p = 90.0f, lava_dr_p = 90.0f, lava_sub_l, lava_sub_r;
 
 static void lava_post(const Blk *b, f32 *l, f32 *r, int n)
 {
     f32 wet = (V.algo == 3 || V.algo == 8) ? (0.34f + 0.28f * V.lean) : 0.0f;
+    f32 xk = onepole_k(1.0f / (H1_TAU * 140.0f), b->sr);
     f32 dt = (f32)n * b->isr;
-    f32 dl_tgt, dr_tgt, dl, dr, ddl, ddr, inv_n = 1.0f / (f32)n;
-    int i;
-    if (wet <= 0.001f)
-        return;
-    lava_ch_ph = fractf(lava_ch_ph + 0.62f * dt);
-    dl_tgt = 96.0f + 46.0f * tsin(lava_ch_ph);
-    dr_tgt = 96.0f + 46.0f * tsin(lava_ch_ph + 0.33f);
-    dl = lava_dl_p;
-    dr = lava_dr_p;
-    ddl = (dl_tgt - dl) * inv_n;
-    ddr = (dr_tgt - dr) * inv_n;
-    for (i = 0; i < n; i++) {
-        f32 xl = l[i], xr = r[i], rd_l, rd_r, fl, fr;
-        uint32_t wl = lava_ch_w & (LAVA_CH_N - 1u);
-        uint32_t i0, i1;
-        lava_ch_buf[0][wl] = xl;
-        lava_ch_buf[1][wl] = xr;
-
-        rd_l = (f32)wl - dl;
-        if (rd_l < 0.0f) rd_l += (f32)LAVA_CH_N;
-        i0 = (uint32_t)rd_l & (LAVA_CH_N - 1u);
-        i1 = (i0 + 1u) & (LAVA_CH_N - 1u);
-        fl = rd_l - (f32)(uint32_t)rd_l;
-        f32 cl = lerpf(lava_ch_buf[0][i0], lava_ch_buf[0][i1], fl);
-
-        rd_r = (f32)wl - dr;
-        if (rd_r < 0.0f) rd_r += (f32)LAVA_CH_N;
-        i0 = (uint32_t)rd_r & (LAVA_CH_N - 1u);
-        i1 = (i0 + 1u) & (LAVA_CH_N - 1u);
-        fr = rd_r - (f32)(uint32_t)rd_r;
-        f32 cr = lerpf(lava_ch_buf[1][i0], lava_ch_buf[1][i1], fr);
-
-        l[i] = xl * (1.0f - 0.25f * wet) + cr * wet;
-        r[i] = xr * (1.0f - 0.25f * wet) + cl * wet;
-        lava_ch_w++;
-        dl += ddl;
-        dr += ddr;
+    f32 dl_tgt = 0.0f, dr_tgt = 0.0f, dl = lava_dl_p, dr = lava_dr_p, ddl = 0.0f, ddr = 0.0f, inv_n = 1.0f / (f32)n;
+    int i, do_ch = wet > 0.001f;
+    if (do_ch) {
+        lava_ch_ph = fractf(lava_ch_ph + 0.62f * dt);
+        dl_tgt = 96.0f + 46.0f * tsin(lava_ch_ph);
+        dr_tgt = 96.0f + 46.0f * tsin(lava_ch_ph + 0.33f);
+        ddl = (dl_tgt - dl) * inv_n;
+        ddr = (dr_tgt - dr) * inv_n;
     }
-    lava_dl_p = dl_tgt;
-    lava_dr_p = dr_tgt;
+    for (i = 0; i < n; i++) {
+        f32 xl = l[i], xr = r[i], sub, hl, hr;
+        lava_sub_l += (xl - lava_sub_l) * xk;
+        lava_sub_r += (xr - lava_sub_r) * xk;
+        sub = 0.5f * (lava_sub_l + lava_sub_r);
+        hl = xl - lava_sub_l;
+        hr = xr - lava_sub_r;
+        if (do_ch) {
+            f32 rd_l, rd_r, fl, fr;
+            uint32_t wl = lava_ch_w & (LAVA_CH_N - 1u);
+            uint32_t i0, i1;
+            lava_ch_buf[0][wl] = hl;
+            lava_ch_buf[1][wl] = hr;
+
+            rd_l = (f32)wl - dl;
+            if (rd_l < 0.0f) rd_l += (f32)LAVA_CH_N;
+            i0 = (uint32_t)rd_l & (LAVA_CH_N - 1u);
+            i1 = (i0 + 1u) & (LAVA_CH_N - 1u);
+            fl = rd_l - (f32)(uint32_t)rd_l;
+            f32 cl = lerpf(lava_ch_buf[0][i0], lava_ch_buf[0][i1], fl);
+
+            rd_r = (f32)wl - dr;
+            if (rd_r < 0.0f) rd_r += (f32)LAVA_CH_N;
+            i0 = (uint32_t)rd_r & (LAVA_CH_N - 1u);
+            i1 = (i0 + 1u) & (LAVA_CH_N - 1u);
+            fr = rd_r - (f32)(uint32_t)rd_r;
+            f32 cr = lerpf(lava_ch_buf[1][i0], lava_ch_buf[1][i1], fr);
+
+            l[i] = sub + hl * (1.0f - 0.25f * wet) + cr * wet;
+            r[i] = sub + hr * (1.0f - 0.25f * wet) + cl * wet;
+            lava_ch_w++;
+            dl += ddl;
+            dr += ddr;
+        } else {
+            l[i] = sub + hl;
+            r[i] = sub + hr;
+        }
+    }
+    if (do_ch) {
+        lava_dl_p = dl_tgt;
+        lava_dr_p = dr_tgt;
+    }
+    if (absf(lava_sub_l) < 1.0e-12f) lava_sub_l = 0.0f;
+    if (absf(lava_sub_r) < 1.0e-12f) lava_sub_r = 0.0f;
 }
 
 /* ---- picture: 3D Perspective Molten Caldera River & Twin Distant Volcanoes ------------- */
@@ -993,7 +1010,7 @@ const InstDef inst_lava = {
     "LAVA",
     {255, 72, 168},
     {"FOLD", "HEAT", "LEAN", "SUB"},
-    {"MOLTEN", "ACID", "SQUARE", "GROWL", "REED", "HOLLOW", "SHRED", "QUAKE", "HOOVER"},
+    {"MOLTEN", "ACID", "SQUARE", "GROWL", "REED", "HOLLOW", "SHRED", "WOBBLE", "HOOVER"},
     {{35, 50, 0, 30}, 0, {0, 55, 80, 30}, {0, 55, 0, 0}, {0, 3, 10, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     lava_block, lava_note, lava_render, lava_post, lava_draw,

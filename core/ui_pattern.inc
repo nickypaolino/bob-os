@@ -20,9 +20,13 @@ enum { PM_PLAY, PM_GRID, PM_NOTES };
 #define PT_TAP_MS 350u
 
 static int pt_mode, pt_strip, pt_page, pt_follow = 1;
-static int pt_latch = -1, pt_lpage = 0, pt_latch_was = -1; /* Latched step (0..63) & P-lock page (Drum 0..6, Synth 0..7) */
+static int pt_latch = -1, pt_lpage = 0, pt_latch_was = -1; /* Latched step (0..63) & P-lock page (Drum 0..7, Synth 0..7) */
 static const char *const LPAGE_NAME[8] = {"SYN FX", "TRIG 1", "TRIG 2", "ENV", "LFO", "FX", "NOTE", "STEP"};
-static const char *const DLPAGE_NAME[7] = {"SYN FX", "TRIG 1", "TRIG 2", "ENV", "LFO", "FX", "STEP"};
+static const char *const DLPAGE_NAME[8] = {"SYN FX", "TRIG 1", "TRIG 2", "ENV", "LFO", "FX", "STEP", "RATCHET"};
+static const char *const RAT_CNT[8] = {"OFF", "FLAM", "2X", "3X", "4X", "5X", "6X", "8X"};
+static const char *const RAT_RAMP[4] = {"FLAT", "RISE", "FADE", "RAND"};
+static const char *const RAT_CURVE[4] = {"EVEN", "ACCEL", "DECEL", "SWING"};
+static const char *const RAT_MODE[2] = {"ALL", "FILL"};
 static int mix_tab, mix_col;                              /* Master Mixer active tab (0..4) and focused knob col */
 static uint16_t pt_held, pt_fresh, pt_edited, pt_down;   /* trigs held/pressed on current page */
 static uint32_t pt_ms[16];
@@ -42,7 +46,7 @@ static const uint8_t DRUM_OF[SQ_DRUMS] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9, 11};
 static const char *const DRUM_NAME[SQ_DRUMS] = {"KICK", "RIM", "SNARE", "CLAP", "LOW TOM", "MID TOM", "HAT", "HIGH TOM",
                                                 "SHAKER", "COWBELL", "OPEN HAT", "CRASH"};
 static const char *const DRUM_SHORT[SQ_DRUMS] = {"KIK", "RIM", "SNR", "CLP", "LT", "MT", "HAT", "HT", "SHK", "COW", "OHT", "CRS"};
-static int pt_drum;
+static int pt_drum, pt_rat_drum;
 static int pt_daud;
 static uint32_t pt_daud_ms;
 static uint16_t pt_has;
@@ -67,6 +71,102 @@ static SMALL int pt_step_drum(const SqStep *q)
         if (bits >> DRUM_OF[k] & 1)
             return DRUM_OF[k];
     return -1;
+}
+static SMALL int pt_rat_target(int s)
+{
+    const SqStep *q = sq_step(sqi.sel, s);
+    int bits = (q->flags & SQF_TRIG) ? sq_drum_bits(q) : 0;
+    if (pt_rat_drum >= 0 && pt_rat_drum < SQ_DRUMS && (bits >> pt_rat_drum & 1))
+        return pt_rat_drum;
+    return pt_step_drum(q);
+}
+static SMALL void pt_rat_cycle(int s, int dir)
+{
+    const SqStep *q = sq_step(sqi.sel, s);
+    int bits = (q->flags & SQF_TRIG) ? sq_drum_bits(q) : 0;
+    int list[SQ_DRUMS], n = 0, k, cur = 0, tgt = pt_rat_target(s);
+    for (k = 0; k < SQ_DRUMS; k++)
+        if (bits >> DRUM_OF[k] & 1)
+            list[n++] = DRUM_OF[k];
+    if (!n) {
+        pt_rat_drum = -1;
+        return;
+    }
+    for (k = 0; k < n; k++)
+        if (list[k] == tgt)
+            cur = k;
+    pt_rat_drum = list[((cur + dir) % n + n) % n];
+}
+static SMALL void pt_rat_col(int col, int s, int *v, int *b, const char **nm, const char **tx, int *lk)
+{
+    int rdr = pt_rat_target(s);
+    int raw = rdr >= 0 ? sq_lock_get(sqi.sel, s, SQP_DRUM_RAT(rdr)) : -1;
+    uint8_t cfg = raw >= 0 ? (uint8_t)raw : 0;
+    if (col == 0) {
+        *v = (int)SQR_CNT(cfg); *b = 7; *nm = "COUNT";
+        *tx = rdr >= 0 ? RAT_CNT[*v] : "-";
+    } else if (col == 1) {
+        *v = (int)SQR_RAMP(cfg); *b = 3; *nm = "RAMP"; *tx = RAT_RAMP[*v];
+    } else if (col == 2) {
+        *v = (int)SQR_CURVE(cfg); *b = 3; *nm = "CURVE"; *tx = RAT_CURVE[*v];
+    } else {
+        *v = (int)SQR_FILL(cfg); *b = 1; *nm = "MODE"; *tx = RAT_MODE[*v];
+    }
+    if (lk)
+        *lk = raw >= 0 && *v > 0;
+}
+static SMALL void pt_rat_set(int s, int col, int val, int clear)
+{
+    int dr = pt_rat_target(s), cur, had, next;
+    if (dr < 0)
+        return;
+    pt_rat_drum = dr;
+    if (clear) {
+        if (sq_lock_get(sqi.sel, s, SQP_DRUM_RAT(dr)) >= 0)
+            sq_post(SQ_DEL_LOCK, s, SQP_DRUM_RAT(dr), 0);
+        toast("LOCK OFF", 0, 0, 0, -1);
+        return;
+    }
+    cur = sq_lock_get(sqi.sel, s, SQP_DRUM_RAT(dr));
+    had = cur >= 0;
+    if (!had)
+        cur = 0;
+    if (col == 0) {
+        int c = iclamp(val, 0, 7);
+        if (c == 0) {
+            if (had)
+                sq_post(SQ_DEL_LOCK, s, SQP_DRUM_RAT(dr), 0);
+            return;
+        }
+        next = (cur & ~7) | c;
+    } else if (col == 1) {
+        next = (cur & ~(3 << 3)) | (iclamp(val, 0, 3) << 3);
+    } else if (col == 2) {
+        next = (cur & ~(3 << 5)) | (iclamp(val, 0, 3) << 5);
+    } else {
+        next = (cur & ~(1 << 7)) | (iclamp(val, 0, 1) << 7);
+    }
+    if (next == 0) {
+        if (had)
+            sq_post(SQ_DEL_LOCK, s, SQP_DRUM_RAT(dr), 0);
+        return;
+    }
+    if (!had && sq_pattern()->nlock >= SQ_LOCKS) {
+        toast("LOCKS FULL", 0, 0, 0, -1);
+        return;
+    }
+    sq_post(SQ_SET_LOCK, s, SQP_DRUM_RAT(dr), next);
+}
+static SMALL void pt_rat_edit(int s, int col, int d, int clear)
+{
+    int v, b;
+    const char *nm, *tx;
+    if (clear) {
+        pt_rat_set(s, col, 0, 1);
+        return;
+    }
+    pt_rat_col(col, s, &v, &b, &nm, &tx, 0);
+    pt_rat_set(s, col, v + d, 0);
 }
 static SMALL char *pt_tail(char *s) { while (*s) s++; return s; }
 static SMALL int pat_grid_shown(void) { return pt_mode != PM_PLAY; }
@@ -110,6 +210,7 @@ static SMALL void pat_init(void)
     pt_inst = -1;
     pt_live_was = 0;
     pt_drum = 0;
+    pt_rat_drum = 0;
     pt_nmask = pt_wipe = pt_has = 0;
     pt_daud = 0;
     pt_erase = 0;
@@ -554,12 +655,22 @@ static SMALL int pat_encoder(int enc, int d)
         }
         return 1;
     }
-    /* Hands-free latched Step Seq (both Drum 0..6 and Synth 0..7): SELECT sweeps pages, K1-K4 edit directly */
+    /* Hands-free latched Step Seq (both Drum 0..7 and Synth 0..7): SELECT sweeps pages, K1-K4 edit directly */
     if (!pt_held && page == PG_HOME && pt_mode == PM_GRID && pt_latch >= 0) {
-        int clr = edit || pt_clrlock, dr = pt_drums(), np = dr ? 7 : 8;
-        int lp = dr && pt_lpage >= 6 ? 7 : pt_lpage; /* map drum page 6 -> STEP (7) */
+        int clr = edit || pt_clrlock, dr = pt_drums(), np = 8;
+        int lp = dr && pt_lpage == 6 ? 7 : dr && pt_lpage == 7 ? 8 : pt_lpage;
         if (enc == H1_ENC_SELECT) {
+            if (dr && pt_lpage == 7 && edit) {
+                int rdr;
+                btn_fired[H1_BTN_EDIT] = 1;
+                pt_rat_cycle(pt_latch, turn);
+                rdr = pt_rat_target(pt_latch);
+                toast(rdr >= 0 ? DRUM_NAME[rdr] : "NO DRUM", 0, 0, " RATCHET", -1);
+                return 1;
+            }
             pt_lpage = ((pt_lpage + turn) % np + np) % np;
+            if (dr && pt_lpage == 7)
+                pt_rat_drum = pt_rat_target(pt_latch);
             return 1;
         }
         if (i >= 0) {
@@ -590,7 +701,7 @@ static SMALL int pat_encoder(int enc, int d)
                 pt_lock(p, p == SQP_TIME ? d : accel(enc, d), clr);
             } else if (lp == 6) {                /* NOTE (synth): transpose step notes */
                 pt_move(d);
-            } else {                             /* STEP: MICRO, SOUND, ALGO, CLR LOCKS */
+            } else if (lp == 7) {                /* STEP: MICRO, SOUND, ALGO, CLR LOCKS */
                 if (i == 0) pt_field(SQS_MICRO, d);
                 else if (i == 1) pt_sound_lock(turn);
                 else if (i == 2) pt_algo_lock(turn);
@@ -601,6 +712,8 @@ static SMALL int pat_encoder(int enc, int d)
                             sq_post(SQ_DEL_LOCK, pt_latch, p, 0);
                     toast("LOCKS CLEARED", 0, 0, 0, -1);
                 }
+            } else {                             /* RATCHET (drum): COUNT, RAMP, CURVE, MODE */
+                pt_rat_edit(pt_latch, i, d, clr);
             }
             return 1;
         }
@@ -912,6 +1025,7 @@ static SMALL int pat_key(int key, int down)
                             if (pt_latch_was < 0)
                                 pt_lpage = 0;
                             pt_latch = pt_abs(w); /* tapping an entered drum step opens/switches Latched P-Lock */
+                            pt_rat_drum = pt_step_drum(sq_step(sqi.sel, pt_latch));
                         }
                     } else if (pt_abs(w) == pt_latch_was) {
                         sq_post(SQ_TOGGLE, pt_abs(w), 0, 0);
@@ -1006,9 +1120,16 @@ static SMALL int pat_key(int key, int down)
     if (b < 11) {
         if (pt_drums()) {
             if (pt_latch >= 0) {
-                /* Inside Drum Latched P-Lock Menu: BK1..BK7 latch P-Lock page, BK10 auditions, BK11 clears & exits */
-                if (b < 7) {
+                /* Inside Drum Latched P-Lock Menu: BK1..BK8 latch P-Lock page, BK9 cycles drum on RATCHET, BK10 auditions, BK11 clears & exits */
+                if (b < 8) {
                     pt_lpage = b;
+                    if (b == 7)
+                        pt_rat_drum = pt_rat_target(pt_latch);
+                } else if (b == 8 && pt_lpage == 7) {
+                    int rdr;
+                    pt_rat_cycle(pt_latch, 1);
+                    rdr = pt_rat_target(pt_latch);
+                    toast(rdr >= 0 ? DRUM_NAME[rdr] : "NO DRUM", 0, 0, " RATCHET", -1);
                 } else if (b == 9 && !sqi.playing) {
                     sq_post(SQ_AUDITION, pt_latch, 0, 0);
                 } else if (b == 10) {
@@ -1211,7 +1332,7 @@ static SMALL int pat_key_leds(uint32_t *out)
     }
     if (pt_drums()) {
         if (pt_latch >= 0) {
-            if (pt_lpage >= 0 && pt_lpage < 7)
+            if (pt_lpage >= 0 && pt_lpage < 8)
                 m |= 1u << BLACK_KEY[pt_lpage];
         } else {
             int muted = (sq_drum_mutes(sqi.sel) >> pt_drum) & 1;
@@ -1404,7 +1525,8 @@ static SMALL void draw_drum_columns(void)
 static SMALL void draw_synth_columns(int s)
 {
     const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
-    int i, lp = s >= 0 ? (pt_held ? pt_strip : pt_lpage) : -1;
+    int dr = pt_drums();
+    int i, lp = s >= 0 ? (pt_held ? pt_strip : (dr && pt_lpage == 6 ? 7 : dr && pt_lpage == 7 ? 8 : pt_lpage)) : -1;
     char buf[16];
     if (s < 0) {
         if (pt_strip == 1) {
@@ -1495,6 +1617,13 @@ static SMALL void draw_synth_columns(int s)
         pt_drum_col(2, "ALGO", buf, snd >= 0 ? (f32)PART_ALGO(snd) / 5.0f : 0.0f, 2, 6, snd >= 0, 0);
         put_i(buf, lc);
         pt_drum_col(3, "CLR LCK", buf, minf((f32)lc / 8.0f, 1.0f), 0, 0, lc > 0, 0);
+    } else if (lp == 8) {                        /* RATCHET (drum): COUNT, RAMP, CURVE, MODE */
+        for (i = 0; i < 4; i++) {
+            int v, b, lk;
+            const char *nm, *tx;
+            pt_rat_col(i, s, &v, &b, &nm, &tx, &lk);
+            pt_drum_col(i, nm, tx, b > 0 ? (f32)v / (f32)b : 0.0f, 2, b + 1, lk, 1);
+        }
     } else {                                     /* 0: SYNTH K1-K4 P-locks */
         for (i = 0; i < 4; i++) {
             int v = pt_value(s, i), snd = sq_lock_get(sqi.sel, s, SQP_SOUND);
@@ -1755,7 +1884,7 @@ static SMALL APART void draw_grid(void)
         if (pt_mode == PM_NOTES || ms >= 0) {
             const char *badge = pt_mode == PM_NOTES ? "NOTE"
                               : pt_held ? (pt_strip == 1 ? "TRIG 1" : pt_strip == 2 ? "TRIG 2" : "LOCK")
-                              : pt_drums() ? DLPAGE_NAME[pt_lpage % 7]
+                              : pt_drums() ? DLPAGE_NAME[pt_lpage & 7]
                               : LPAGE_NAME[pt_lpage & 7];
             f32 tw = minf(g_text_w(title, 22.0f), 146.0f);
             f32 bw = g_text_w(badge, 10.0f) + 10.0f;
@@ -1792,12 +1921,22 @@ static SMALL APART void draw_grid(void)
             const SqStep *q = sq_step(sqi.sel, ms);
             d = sub;
             if (pt_drums() && (q->flags & SQF_TRIG)) {
-                int bits = sq_drum_bits(q), cnt = 0;
-                for (k = 0; k < SQ_DRUMS && cnt < 4; k++)
+                int bits = sq_drum_bits(q), cnt = 0, seen_rdr = 0;
+                int rdr = (!pt_held && pt_latch >= 0 && pt_lpage == 7) ? pt_rat_target(ms) : -1;
+                for (k = 0; k < SQ_DRUMS && cnt < (rdr >= 0 && !seen_rdr ? 3 : 4); k++)
                     if (bits >> DRUM_OF[k] & 1) {
                         if (cnt++) d = put_s(d, " ");
+                        if (DRUM_OF[k] == rdr) {
+                            d = put_s(d, "*");
+                            seen_rdr = 1;
+                        }
                         d = put_s(d, DRUM_SHORT[DRUM_OF[k]]);
                     }
+                if (rdr >= 0 && !seen_rdr && (bits >> rdr & 1)) {
+                    if (cnt++) d = put_s(d, " ");
+                    d = put_s(d, "*");
+                    d = put_s(d, DRUM_SHORT[rdr]);
+                }
             } else if ((q->flags & SQF_TRIG) && q->note[0]) {
                 if (q->note[0] >= 0xC0u) {
                     int bits = sq_drum_bits(q);
@@ -1871,13 +2010,8 @@ static SMALL APART void draw_grid(void)
         draw_drum_columns();
     else if (pt_drums() && pt_held)
         draw_drum_columns();
-    else {
-        int saved = pt_lpage;
-        if (pt_drums() && pt_lpage >= 6)
-            pt_lpage = 7;                        /* map Drum page 6 -> STEP (7) */
+    else
         draw_synth_columns(ms);
-        pt_lpage = saved;
-    }
 }
 
 /* ---- Track Mix (1x GLO) & Master Mixer (hold GLO: 5 tabs starting on MASTER) -------------- */
@@ -2275,10 +2409,15 @@ static SMALL int pat_control(int enc, int *v, int *a, int *b, const char **nm, c
     }
     if (enc == H1_ENC_SELECT && !pt_held && page == PG_HOME && pt_mode == PM_GRID && pt_latch >= 0) {
         if (pt_drums()) {
-            *v = pt_lpage; *a = 0; *b = 6; *nm = "STEP PAGE"; *tx = DLPAGE_NAME[pt_lpage % 7];
+            *v = pt_lpage; *a = 0; *b = 7; *nm = "STEP PAGE"; *tx = DLPAGE_NAME[pt_lpage & 7];
         } else {
             *v = pt_lpage; *a = 0; *b = 7; *nm = "STEP PAGE"; *tx = LPAGE_NAME[pt_lpage & 7];
         }
+        return 1;
+    }
+    if (i >= 0 && !pt_held && page == PG_HOME && pt_mode == PM_GRID && pt_latch >= 0 && pt_drums() && pt_lpage == 7) {
+        pt_rat_col(i, pt_latch, v, b, nm, tx, 0);
+        *a = 0;
         return 1;
     }
     if (i >= 0 && page == PG_HOME && pt_mode == PM_GRID && !pt_held && pt_strip) {
@@ -2366,7 +2505,20 @@ static SMALL int pat_control_set(int enc, int v)
         pt_nmask = (uint16_t)(1u << (k % 16));
         return 1;
     }
-    if (enc == H1_ENC_SELECT && page == PG_HOME && pt_drums() && pt_mode == PM_GRID) {
+    if (enc == H1_ENC_SELECT && !pt_held && page == PG_HOME && pt_mode == PM_GRID && pt_latch >= 0) {
+        pt_lpage = iclamp(v, 0, 7);
+        if (pt_drums() && pt_lpage == 7)
+            pt_rat_drum = pt_rat_target(pt_latch);
+        return 1;
+    }
+    if (i >= 0 && !pt_held && page == PG_HOME && pt_mode == PM_GRID && pt_latch >= 0 && pt_drums() && pt_lpage == 7) {
+        int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+        if (edit)
+            btn_fired[H1_BTN_EDIT] = 1;
+        pt_rat_set(pt_latch, i, v, edit || pt_clrlock);
+        return 1;
+    }
+    if (enc == H1_ENC_SELECT && !pt_held && page == PG_HOME && pt_drums() && pt_mode == PM_GRID && pt_latch < 0) {
         pt_drum_pick(iclamp(v, 0, SQ_DRUMS - 1));
         return 1;
     }

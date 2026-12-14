@@ -22,7 +22,7 @@ static f32 hum_ph;
 
 static void haunt_block(const Blk *b)
 {
-    H.algo = b->algo;
+    H.algo = iclamp(b->algo, 0, NALGO - 1);
     H.fog = b->k[0];
     H.dread = b->k[1];
     H.shiver = b->k[2];
@@ -42,8 +42,6 @@ static void haunt_note(Voice *v, const Blk *b)
         for (i = 0; i < 6; i++)
             v->ph[i] = fractf(v->r1 * (f32)(i + 1) * 0.31f);
     }
-    v->s[8] = 1.0f;                              /* BELLS: struck */
-    v->s[9] = 1.4f + 2.5f * v->r2;
 }
 
 static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
@@ -51,8 +49,9 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
     Svf fw, f2;
     int algo = H.algo, i;
     f32 dt = (f32)n * b->isr, pitch = v->pitch + b->bend, f, d0, d1, d2, d3, amp, shadow = H.dread * H.dread * 0.55f;
-    f32 bl2, bl5, wind = H.fog * H.fog * 5.0f, wf, wq = 9.0f, sub = H.depth * 0.8f, lpk, swell, vib = 0.0f, bell = 0.0f, tone = 1.0f, up = 0.0f, det;
+    f32 wind = H.fog * H.fog * 5.0f, wf, wq = 9.0f, sub = H.depth * 0.8f, lpk, swell, vib = 0.0f, tone = 1.0f, up = 0.0f, det;
     f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], lp = v->s[6], fbk = v->s[12], dc = v->s[7];
+    f32 d_ens = 0.0f, d_hi = 0.0f, hi_g = 0.0f, th_env = 0.0f, sub_env = 0.0f;
 
     /* every voice wanders by itself, and shivers by itself */
     v->s[3] += (rng_s(&v->u[0]) - v->s[3]) * 0.004f;
@@ -68,61 +67,100 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
 
     switch (algo) {
     default: break;                                                                   /* SEANCE */
-    case 1: pitch -= 12.0f; det += 0.12f; wq = 2.5f; sub += 0.3f; break;              /* CRYPT */
+    case 1: pitch -= 12.0f; det += 0.14f; wq = 2.5f; sub = H.depth * 0.6f; break;    /* FOGHORN: -12 st industrial brassy growl */
     case 2: pitch -= 0.8f * exp2fx(-v->age * 1.1f); vib = 0.3f * sat(v->age * 0.6f); break;   /* WRAITH */
     case 3: tone = 0.12f; wind = wind * 1.5f + 1.6f; wq = 24.0f; amp *= H.hum; break; /* STATIC */
     case 4: tone = 0.0f; wind *= 0.5f; break;                                         /* CHOIR */
-    case 5: tone = 0.35f; break;                                                      /* BELLS */
-    case 6: pitch -= 24.0f; sub += 0.5f; amp *= 0.75f; break;                                       /* DEEP */
-    case 7:                                                                           /* VOID: every swell runs backwards */
+    case 5: amp *= sat(v->age * 1.8f); wind *= 0.45f; break;                          /* BOWED: slow-attack dark cello/string ensemble */
+    case 6: pitch -= 24.0f; det = 0.18f + 0.65f * H.dread; sub += 0.4f; amp *= 0.76f; break;   /* ABYSS: -24 st Reese sub drone */
+    case 7:                                                                           /* VOID: backward swell + octave shimmer */
         v->s[13] = fractf(v->s[13] + 0.62f * dt);
         amp *= 0.12f + v->s[13] * v->s[13] * 1.5f;
         up = 0.35f * v->s[13];
+        break;
+    case 8:                                                                           /* IMPACT: cinematic sub-drop & thunder transient */
+        pitch -= 24.0f * (1.0f - exp2fx(-v->age * (4.5f + 4.0f * H.shiver))) - 7.0f * exp2fx(-v->age * 40.0f);
+        amp *= sat(v->age * 600.0f);
+        sub *= 0.6f;
         break;
     }
     pitch += vib * tsin(v->ph[5]);
     f = mtof(pitch);
     d0 = minf(f * b->isr, 0.4f);
-    d1 = d0 * exp2fx(det * (1.0f / 12.0f));
-    d2 = minf(d0 * (algo == 5 ? 2.76f : (up > 0.0f ? 2.0f : 1.0595f)), 0.45f);             /* the shadow: a semitone up */
-    d3 = algo == 6 ? d0 : d0 * 0.5f;             /* (DEEP is two octaves down already: an octave under that is not a sound) */
-    wf = algo == 1 ? f * 1.5f : (algo == 3 ? f * 4.0f : f * (2.5f + 1.5f * swell));
+    d1 = minf(d0 * exp2fx(det * (1.0f / 12.0f)), 0.45f);
+    d2 = minf(d0 * (up > 0.0f ? 2.0f : 1.0595f), 0.45f);                              /* the shadow: a semitone up */
+    d3 = (algo == 6 || algo == 8 || (algo == 1 && f < 55.0f)) ? d0 : d0 * 0.5f;       /* (sub-safe at -24 st) */
+    wf = algo == 1 ? f * 1.8f : (algo == 3 ? f * 4.0f : f * (2.5f + 1.5f * swell));
     svf_set(&fw, minf(wf, 9000.0f), wq, b->isr);
     lpk = onepole_k(1.0f / (H1_TAU * (7000.0f * exp2fx(-H.depth * 3.8f))), b->sr);
 
-    /* BELLS' partials at 2.76 and 5.4 times the note fade out on the way to half the rate: past it they
-     * came back down as other notes (the higher bells rang out of tune) */
-    bl2 = 1.1f * sat((0.45f - d0 * 2.76f) * 20.0f);
-    bl5 = 0.5f * sat((0.45f - d0 * 5.4f) * 20.0f);
-    if (algo == 5) {                             /* BELLS: it tolls again, when it likes */
-        v->s[9] -= dt;
-        if (v->s[9] <= 0.0f && v->gate) {
-            v->s[8] = 0.7f + 0.3f * rng_f(&v->u[0]);
-            v->s[9] = 1.0f + 3.0f * rng_f(&v->u[0]);
-        }
-        bell = v->s[8];
-        v->s[8] *= 1.0f - onepole_k(1.3f, b->sr / (f32)n);
-    }
     if (algo == 4) {                             /* CHOIR: two formants, sliding between OO and AH */
         f32 m = 0.5f + 0.5f * tsin(v->ph[4] + v->r1);   /* (a whole turn a swell: 0.7 of one jumped back at its end) */
         svf_set(&fw, lerpf(320.0f, 720.0f, m), 9.0f, b->isr);
         svf_set(&f2, lerpf(820.0f, 1150.0f, m), 10.0f, b->isr);
-    } else
+    } else if (algo == 1) {
+        svf_set(&f2, clampf(f * (1.8f + 2.8f * sat(v->age * 4.0f) + 2.0f * H.fog), 90.0f, 3600.0f), 2.0f, b->isr);
+    } else if (algo == 5) {
+        d_ens = minf(d0 * exp2fx((-0.09f - 0.35f * H.dread) * (1.0f / 12.0f)), 0.45f);
+        svf_set(&f2, clampf(f * (2.6f + 1.4f * swell) * (1.0f - 0.45f * H.depth), 180.0f, 4500.0f), 1.15f, b->isr);
+    } else if (algo == 6) {
+        svf_set(&f2, clampf(f * (2.2f + 2.4f * swell + 2.0f * H.fog), 80.0f, 1800.0f), 1.6f, b->isr);
+    } else if (algo == 8) {
+        th_env = exp2fx(-v->age * (2.6f - 1.4f * H.fog));
+        sub_env = 0.22f + 0.78f * exp2fx(-v->age * 1.4f);
+        svf_set(&f2, clampf(160.0f + 2000.0f * exp2fx(-v->age * 6.5f) + 800.0f * H.fog, 110.0f, 5500.0f), 1.8f, b->isr);
+    } else {
+        if (algo == 7) {
+            d_hi = minf(d0 * 4.0f, 0.45f);
+            hi_g = sat((0.43f - d0 * 4.0f) * 16.0f);
+        }
         svf_set(&f2, 1000.0f, 1.0f, b->isr);
+    }
 
     for (i = 0; i < n; i++) {
         f32 x, nz = noise_s(&v->u[0]), lo, bp;
         switch (algo) {
         default: x = tsin(p0) + 0.8f * tsin(p1); break;
-        case 2: fbk = tsin(p0 + 0.19f * fbk); x = 1.3f * fbk + 0.4f * tsin(p1); break;
-        case 5:                                  /* (s[10], s[11]: two more of the bell's partials) */
-            v->s[10] += d0 * 5.4f; if (v->s[10] >= 1.0f) v->s[10] -= (f32)(int)v->s[10];
-            v->s[11] += d0 * 1.19f; if (v->s[11] >= 1.0f) v->s[11] -= 1.0f;
-            x = tsin(p0) + 0.8f * tsin(p1) + bell * (bl2 * tsin(p2) + bl5 * tsin(v->s[10]) + 0.7f * tsin(v->s[11]));
+        case 1: {                                /* FOGHORN: industrial -12 st brassy growl */
+            f32 horn = saw_bl(p0, d0) * 0.55f + saw_bl(p1, d1) * 0.55f + 0.35f * pulse_bl(p0, d0, 0.25f);
+            SVF_TICK(f2, &v->s[10], horn, lo, bp);
+            x = softclip((lo + 0.3f * bp) * (1.8f + 1.4f * H.dread)) * 1.45f;
             break;
-        case 6: x = 1.4f * tsin(p0 + 0.2f * swell * tsin(p1 * 2.0f)) + 0.8f * tsin(p1); break;
         }
-        x = x * tone * 0.5f + shadow * 0.5f * tsin(p2) * (algo == 5 ? 0.0f : 1.0f) + up * tsin(p2);
+        case 2: fbk = tsin(p0 + 0.19f * fbk); x = 1.3f * fbk + 0.4f * tsin(p1); break;
+        case 5: {                                /* BOWED: 3-osc detuned dark cello/string ensemble */
+            f32 bow;
+            v->s[8] += d_ens; if (v->s[8] >= 1.0f) v->s[8] -= 1.0f;
+            bow = 0.42f * (saw_bl(p0, d0) * 0.55f + pulse_bl(p0, d0, 0.32f) * 0.45f)
+                + 0.42f * (saw_bl(p1, d1) * 0.55f + pulse_bl(p1, d1, 0.64f) * 0.45f)
+                + 0.40f * (saw_bl(v->s[8], d_ens) * 0.55f + pulse_bl(v->s[8], d_ens, 0.48f) * 0.45f)
+                + 0.14f * nz * exp2fx(-v->age * 5.0f);
+            SVF_TICK(f2, &v->s[10], bow, lo, bp);
+            x = lo * 1.55f + bp * 0.25f;
+            break;
+        }
+        case 6: {                                /* ABYSS: -24 st Reese-modulated sub drone w/ sub-safe saturation */
+            f32 r_raw = 0.5f * (saw_bl(p0, d0) + saw_bl(p1, d1));
+            SVF_TICK(f2, &v->s[10], r_raw, lo, bp);
+            (void)bp;
+            x = 0.8f * tsin(p0) + 0.35f * tsin(p0 + 0.25f * swell * tsin(p1)) + softclip(lo * (1.8f + 1.4f * H.dread)) * 0.65f;
+            break;
+        }
+        case 8: {                                /* IMPACT: sub-drop + thunder burst */
+            f32 th, sub_b;
+            v->s[8] += (rng_f(&v->u[0]) - v->s[8]) * 0.08f;
+            SVF_TICK(f2, &v->s[10], nz, lo, bp);
+            th = (bp * 0.85f + lo * 0.55f) * (0.4f + 1.1f * v->s[8]) * th_env;
+            sub_b = softclip((tsin(p0) * 1.1f + 0.45f * saw_bl(p1, minf(d0 * 1.008f, 0.45f))) * (1.4f + 1.2f * H.dread)) * sub_env;
+            x = (sub_b + th * 1.35f) * 1.35f;
+            break;
+        }
+        }
+        x = x * tone * 0.5f + shadow * 0.5f * tsin(p2) + up * tsin(p2);
+        if (algo == 7) {
+            v->s[8] += d_hi; if (v->s[8] >= 1.0f) v->s[8] -= 1.0f;
+            x += (0.16f + 0.24f * v->s[13]) * (0.45f * hi_g * tsin(v->s[8]) + 0.2f * tsin(p2 * 1.5f));
+        }
         if (algo == 4) {
             f32 src = pulse_bl(p0, d0, 0.3f) + 0.6f * pulse_bl(p1, d1, 0.3f) + shadow * pulse_bl(p2, d2, 0.3f) + H.fog * 0.5f * nz, a1, a2;
             SVF_TICK(fw, &v->s[0], src, lo, a1);
@@ -701,7 +739,7 @@ const InstDef inst_haunt = {
     "HAUNT",
     {150, 255, 214},
     {"FOG", "DREAD", "SHIVER", "DEPTH"},
-    {"SEANCE", "CRYPT", "WRAITH", "STATIC", "CHOIR", "BELLS", "DEEP", "VOID"},
+    {"SEANCE", "FOGHORN", "WRAITH", "STATIC", "CHOIR", "BOWED", "ABYSS", "VOID", "IMPACT"},
     {{35, 30, 20, 30}, 0, {64, 60, 85, 80}, {5, 12, 22, 2}, {34, 6, 78, 42}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     haunt_block, haunt_note, haunt_render, 0, haunt_draw,

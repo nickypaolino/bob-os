@@ -52,8 +52,8 @@ static const Kit KITS[NALGO] = {
     {1.0f, 1.0f, 1.25f, 0.85f, 0.85f, 0.0f, 0.0f, 0, 1},      /* BOOM */
     {1.15f, 1.5f, 0.6f, 1.1f, 1.3f, 0.15f, 0.0f, 0, 1},       /* SNAP */
     {0.92f, 0.9f, 0.9f, 1.2f, 0.6f, 0.2f, 0.75f, 0, 1},       /* DUST */
-    {1.9f, 0.25f, 0.5f, 0.2f, 0.7f, 0.0f, 0.0f, 1, 1},        /* WOOD */
-    {1.45f, 0.4f, 1.0f, 0.5f, 1.35f, 2.0f, 0.0f, 0, 1},       /* TIN */
+    {0.94f, 1.45f, 1.10f, 1.15f, 1.45f, 0.12f, 0.0f, 1, 1},   /* TRAP */
+    {1.12f, 1.40f, 0.72f, 1.30f, 1.50f, 0.18f, 0.0f, 0, 1},   /* UKG */
     {1.08f, 1.35f, 0.85f, 1.15f, 1.40f, 0.08f, 0.0f, 0, 1},   /* 909 */
     {0.94f, 1.65f, 1.35f, 1.05f, 0.72f, 0.25f, 0.10f, 0, 1},  /* RUMBLE */
     {1.0f, 0.6f, 0.8f, 1.6f, 1.0f, 1.1f, 0.4f, 1, 1},         /* JUNK */
@@ -117,9 +117,26 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 crush = clampf(k->crush + 0.8f * K.dirt * K.dirt, 0.0f, 0.95f), hold = v->s[12], hc = v->s[13], hstep = 1.0f - crush * 0.93f;
     f32 rk = onepole_k(1.0f / (H1_TAU * 110.0f), b->sr);
     int nmet = type == COW ? 2 : 6, clap = type == CLAP;
-    int is_909 = K.algo == 5, is_rumble = (K.algo == 6 && type == KICK), is_schranz = K.algo == 8;
-    if (is_909 && type == KICK)
+    int is_trap = K.algo == 3, is_ukg = K.algo == 4, is_909 = K.algo == 5, is_rumble = (K.algo == 6 && type == KICK), is_schranz = K.algo == 8;
+    f32 tsw = d->tsw * (k->updown < 0 ? 4.0f : (is_trap && type == KICK ? 2.2f : 1.0f));
+    if (is_trap)
+        dec *= (type == KICK ? 1.85f : (type == HAT ? 0.65f : (type <= CLAP ? 0.68f : 0.90f)));
+    else if (is_ukg)
+        dec *= (type == KICK ? 0.68f : (type == CRASH ? 0.52f : 0.78f));
+    kt = 1.0f - onepole_k(d->tdec * dec, b->sr);
+    kn = 1.0f - onepole_k(d->ndec * dec, b->sr);
+    km = 1.0f - onepole_k(d->mdec * dec, b->sr);
+    ks = 1.0f - onepole_k(tsw, b->sr);
+    if ((is_909 || is_ukg) && type == KICK)
         click += 0.35f * (0.4f + 0.6f * K.punch);
+    else if (is_trap && type == KICK) {
+        click += 0.24f * (0.3f + 0.7f * K.punch);
+        drive *= 1.35f;
+    }
+    if (is_trap && (type == SNARE || type == RIM))
+        nlev *= 1.25f;
+    if (is_ukg && type == CRASH)
+        mf *= 1.22f;
 
     if (type == OHAT && v->u[2] != hat_gen)      /* a closed hat chokes the open one */
         km = 0.995f;
@@ -127,8 +144,9 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
         nlev += 2.6f;
         tone *= 0.3f;
     }
-    svf_set(&fn, (K.algo == 7 && d->tone > 0.0f ? f0 * 2.0f : d->nfc * k->bright * (0.7f + 0.6f * v->r2)), K.algo == 7 ? 9.0f : d->nq, b->isr);
-    svf_set(&fm, minf(5200.0f * k->bright, 15000.0f), 0.8f, b->isr);
+    svf_set(&fn, (K.algo == 7 && d->tone > 0.0f ? f0 * 2.0f : d->nfc * k->bright * (is_ukg && type == CLAP ? 1.35f : 1.0f) * (0.7f + 0.6f * v->r2)),
+            K.algo == 7 ? 9.0f : (is_trap && (type == HAT || type == OHAT) ? 1.15f : d->nq), b->isr);
+    svf_set(&fm, minf((is_trap ? 7600.0f : (is_ukg ? 6400.0f : 5200.0f)) * k->bright, 15500.0f), 0.8f, b->isr);
 
     f32 f_cur = 0.0f, f_df = 0.0f;
     if (tone > 0.0f && n > 0) {
@@ -179,7 +197,8 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
             SVF_TICK(fn, &v->s[0], nz, lo, bp);
             x += nlev * an * (d->nmode == 0 ? lo : (d->nmode == 1 ? bp * 1.4f : nz - lo - bp * fn.k));
             an *= kn;
-            if (clap && (v->u[1] == 420u || v->u[1] == 860u || v->u[1] == 1300u))
+            if (clap && (is_ukg ? (v->u[1] == 260u || v->u[1] == 540u || v->u[1] == 820u)
+                                : (v->u[1] == 420u || v->u[1] == 860u || v->u[1] == 1300u)))
                 an = 1.0f;                       /* three hands, then the room */
         }
         if (mlev > 0.0f) {
@@ -201,6 +220,8 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
             x = (softclip(x * sdrv + 0.28f) - softclip(0.28f)) * (0.95f / (0.65f + 0.35f * sdrv));
         } else {
             x = softclip(x * drive) * (1.0f / (0.55f + 0.45f * drive));
+            if (is_ukg)
+                x *= 1.22f;
         }
         if (crush > 0.01f) {                     /* fewer samples, the cheap way */
             hc += hstep;
@@ -911,7 +932,7 @@ const InstDef inst_bonk = {
     "BONK",
     {255, 255, 255},
     {"TUNE", "DECAY", "PUNCH", "DIRT"},
-    {"BOOM", "SNAP", "DUST", "WOOD", "TIN", "909", "RUMBLE", "JUNK", "SCHRANZ"},
+    {"BOOM", "SNAP", "DUST", "TRAP", "UKG", "909", "RUMBLE", "JUNK", "SCHRANZ"},
     {{50, 50, 45, 5}, 0, {0, 50, 100, 75}, {0, 55, 0, 0}, {0, 3, 12, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.55f,
     bonk_block, bonk_note, bonk_render, 0, bonk_draw,

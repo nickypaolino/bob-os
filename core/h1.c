@@ -11,10 +11,18 @@ SMALL void knobs_default(int inst, int algo)
                 KNOBS(inst, a)[k] = insts[inst]->def.knob0[k];
 }
 
+SMALL void inst_mod_default(int i)
+{
+    st.lfo2[i][0] = 0; st.lfo2[i][1] = 55; st.lfo2[i][2] = 0; st.lfo2[i][3] = 0;
+    st.lfo_cfg[i][0] = 0; st.lfo_cfg[i][1] = 0; st.lfo_cfg[i][2] = 0; st.lfo_cfg[i][3] = 0;
+    st.env_mod[i][0] = 0; st.env_mod[i][1] = 35; st.env_mod[i][2] = 0; st.env_mod[i][3] = 50;
+}
+
 static SMALL void inst_default(int i)
 {
     st.ip[i] = insts[i]->def;
     knobs_default(i, -1);
+    inst_mod_default(i);
     st.ink[i][0] = insts[i]->ink[0];
     st.ink[i][1] = insts[i]->ink[1];
     st.ink[i][2] = insts[i]->ink[2];
@@ -36,6 +44,8 @@ static SMALL void defaults(void)
     st.seq[3] = 1;                               /* live recording snaps to 1/16 */
     st.seq[4] = 1;                               /* steps of 1/16 */
     st.ninst = NINST;
+    for (i = 0; i < NSLOT; i++)
+        inst_mod_default(i);
     for (i = 0; i < NINST; i++)
         inst_default(i);
 }
@@ -113,10 +123,10 @@ typedef char v4_is_664_bytes[H1_VERSION_4_SIZE == 664u ? 1 : -1];   /* what the 
 typedef char v5_is_920_bytes[H1_VERSION_5_SIZE == 920u ? 1 : -1];   /* must not move with the layout */
 typedef char v6_is_1880_bytes[H1_VERSION_6_SIZE == 1880u ? 1 : -1];
 typedef char v8_is_3160_bytes[H1_VERSION_8_SIZE == 3160u ? 1 : -1];
-typedef char v9_is_3344_bytes[sizeof(H1State) == 3344u ? 1 : -1];
+typedef char v9_is_3344_bytes[H1_VERSION_9_SIZE == 3344u ? 1 : -1];
 typedef char old_head_is_the_same[offsetof(H1Old, ip) == offsetof(H1State, ip) ? 1 : -1];
 typedef char the_slots_hold_the_instruments[NINST <= NSLOT && NSLOT * NALGO < 255 ? 1 : -1];
-typedef char v9_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
+typedef char v10_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
 static SMALL void bytes(void *to, const uint8_t *from, uint32_t n)
 {
     uint8_t *d = (uint8_t *)to;
@@ -156,8 +166,8 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     int i, j, pg, a, had;
     if (!blob)
         return -1;
-    was = size == sizeof st ? H1_VERSION : size == H1_VERSION_8_SIZE ? 8u : size == H1_VERSION_6_SIZE ? 6u
-        : size == H1_VERSION_5_SIZE ? 5u : size == H1_VERSION_4_SIZE ? 4u : 0u;
+    was = size == sizeof st ? H1_VERSION : size == H1_VERSION_9_SIZE ? 9u : size == H1_VERSION_8_SIZE ? 8u
+        : size == H1_VERSION_6_SIZE ? 6u : size == H1_VERSION_5_SIZE ? 5u : size == H1_VERSION_4_SIZE ? 4u : 0u;
     if (!was)
         return -1;
     for (n = 0; n < 4u; n++)
@@ -166,6 +176,13 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         return -1;                               /* (refused: nothing has been touched) */
     if (was == H1_VERSION) {
         bytes(d, b, (uint32_t)sizeof st);
+        had = st.ninst < NINST ? st.ninst : NINST;
+    } else if (was == 9u) {
+        for (n = 0; n < sizeof st; n++)
+            d[n] = 0;
+        bytes(d, b, (uint32_t)H1_VERSION_9_SIZE);
+        for (i = 0; i < NSLOT; i++)
+            inst_mod_default(i);
         had = st.ninst < NINST ? st.ninst : NINST;
     } else {
         /* An older state, of fourteen instruments of eight algorithms: each of its tables goes to the start
@@ -206,6 +223,8 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         for (i = 0; i < (int)H1_OLD_NINST && i < NINST; i++)
             for (a = (int)H1_OLD_NALGO; a < NALGO; a++)
                 knobs_default(i, a);
+        for (i = 0; i < NSLOT; i++)
+            inst_mod_default(i);
         had = (int)H1_OLD_NINST < NINST ? (int)H1_OLD_NINST : NINST;
     }
     for (i = had; i < NSLOT; i++) {              /* instruments that came after the state was saved: as new */
@@ -217,6 +236,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         for (a = 0; a < NALGO; a++)
             for (j = 0; j < 4; j++)
                 st.knob[i][a][j] = 0;
+        inst_mod_default(i);
         if (i < NINST)
             inst_default(i);
     }
@@ -241,6 +261,18 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
                 uint8_t *v = page_value(pg, j);
                 *v = (uint8_t)iclamp(*v, page_param(pg, j)->min, page_param(pg, j)->max);
             }
+        st.lfo2[i][0] = (uint8_t)iclamp(st.lfo2[i][0], 0, 7);
+        st.lfo2[i][1] = (uint8_t)iclamp(st.lfo2[i][1], 0, 100 + LFO_NSYNC);
+        st.lfo2[i][2] = (uint8_t)iclamp(st.lfo2[i][2], 0, 100);
+        st.lfo2[i][3] = (uint8_t)iclamp(st.lfo2[i][3], 0, 6);
+        for (j = 0; j < 2; j++) {
+            uint8_t *c0 = &st.lfo_cfg[i][j * 2], *c1 = &st.lfo_cfg[i][j * 2 + 1];
+            lfo_cfg_set(c0, c1, lfo_cfg_mode(*c0), lfo_cfg_pol(*c0), lfo_cfg_phase(*c0, *c1), lfo_cfg_slew(*c1));
+        }
+        st.env_mod[i][0] = (uint8_t)iclamp(st.env_mod[i][0], 0, 100);
+        st.env_mod[i][1] = (uint8_t)iclamp(st.env_mod[i][1], 0, 100);
+        st.env_mod[i][2] = (uint8_t)iclamp(st.env_mod[i][2], 0, 5);
+        st.env_mod[i][3] = (uint8_t)iclamp(st.env_mod[i][3], 0, 100);
         st.inst = keep;
     }
     seq_tidy();

@@ -274,6 +274,172 @@ int main(void)
 
     /* (a step's notes: tests/pattern.c. The old step grid is only read now, to bring a pattern across) */
 
+    /* ---- Version 10 state layout, v9 migration, ENV, Dual-LFO, MOD ENV, UI ---- */
+    {
+        static uint8_t blob9[sizeof(H1State) + 8], blob10[sizeof(H1State)];
+        static int32_t b32[64];
+        const char *tx = 0, *nm = 0;
+        int lo = 0, hi = 0;
+        Vis vcheck;
+        /* v9 -> v10 migration */
+        h1_init(44100);
+        to(2, 1);
+        st.lfo2[2][0] = 6; st.lfo2[2][2] = 77;
+        lfo_cfg_set(&st.lfo_cfg[2][0], &st.lfo_cfg[2][1], 1, 2, 12, 45);
+        st.env_mod[2][0] = 10; st.env_mod[2][1] = 60; st.env_mod[2][2] = 1; st.env_mod[2][3] = 85;
+        memcpy(blob10, h1_state(&size), size);
+        CHECK(size == 3536u && H1_VERSION == 10u && H1_VERSION_9_SIZE == 3344u, "v10 state is 3536 bytes (v9 is 3344)");
+        h1_init(44100);
+        CHECK(h1_state_load(blob10, size) == 0, "v10 state loads");
+        CHECK(st.lfo2[2][0] == 6 && st.lfo2[2][2] == 77, "v10 roundtrip keeps LFO 2");
+        CHECK(lfo_cfg_mode(st.lfo_cfg[2][0]) == 1 && lfo_cfg_pol(st.lfo_cfg[2][0]) == 2 &&
+              lfo_cfg_phase(st.lfo_cfg[2][0], st.lfo_cfg[2][1]) == 12 && lfo_cfg_slew(st.lfo_cfg[2][1]) == 45,
+              "v10 roundtrip keeps LFO cfg");
+        CHECK(st.env_mod[2][0] == 10 && st.env_mod[2][2] == 1 && st.env_mod[2][3] == 85, "v10 roundtrip keeps MOD ENV");
+        memset(blob9, 0xCC, sizeof blob9);
+        memcpy(blob9 + 1, blob10, H1_VERSION_9_SIZE);
+        blob9[1 + offsetof(H1State, version)] = 9;
+        h1_init(44100);
+        CHECK(h1_state_load(blob9 + 1, (uint32_t)H1_VERSION_9_SIZE) == 0, "v9 state loads from odd address");
+        CHECK(st.version == H1_VERSION && st.lfo2[2][1] == 55 && st.lfo2[2][2] == 0 &&
+              st.lfo_cfg[2][0] == 0 && st.env_mod[2][1] == 35 && st.env_mod[2][2] == 0 && st.env_mod[2][3] == 50,
+              "v9 migration sets clean LFO2/cfg/MOD ENV defaults");
+
+        /* ENV: 1-block instant attack at ATK=0, clean SUS=0 stage-2 termination, tight DEC/REL */
+        h1_init(44100);
+        to(5, 0); /* PIP */
+        st.ip[5].env[0] = 0; st.ip[5].env[1] = 0; st.ip[5].env[2] = 0; st.ip[5].env[3] = 0;
+        go(20);
+        h1_key(7, 1);
+        h1_render(b32, 32);
+        {
+            int active = 0;
+            f32 ev = 0.0f;
+            for (i = 0; i < NVOICE; i++)
+                if (voices[i].stage) { active++; ev = voices[i].env; }
+            CHECK(active == 1 && ev > 0.8f, "ENV ATK=0 reaches full level on block 0");
+        }
+        go(100);
+        CHECK(h1_voices_active() == 0, "ENV SUS=0 terminates stage 2 cleanly with key still held");
+        h1_key(7, 0);
+        go(20);
+
+        /* LFO: STEP/DRIFT cold-start active from beat 1, dotted 1/4D continuity, 1-SHOT & KEY SYNC */
+        h1_init(44100);
+        to(0, 0);
+        st.ip[0].lfo[0] = 4; st.ip[0].lfo[1] = 10; st.ip[0].lfo[2] = 100; st.ip[0].lfo[3] = 1;
+        h1_render(b32, 32);
+        eng_snapshot(&vcheck);
+        CHECK(vcheck.lfo != 0.0f, "LFO STEP is non-zero from beat 1");
+        /* Dual-LFO + MOD ENV simultaneous modulation */
+        st.ip[0].lfo[0] = 6; st.ip[0].lfo[1] = 108; st.ip[0].lfo[2] = 80; st.ip[0].lfo[3] = 1; /* SAW UP 1/4D -> K1 */
+        st.lfo2[0][0] = 7; st.lfo2[0][1] = 60; st.lfo2[0][2] = 50; st.lfo2[0][3] = 6;          /* EXP DECAY -> PAN */
+        lfo_cfg_set(&st.lfo_cfg[0][2], &st.lfo_cfg[0][3], 2, 1, 0, 20); /* LFO 2: 1-SHOT +UNI */
+        st.env_mod[0][0] = 0; st.env_mod[0][1] = 30; st.env_mod[0][2] = 5; st.env_mod[0][3] = 80; /* MOD ENV -> PITCH */
+        h1_key(7, 1);
+        h1_render(b32, 32);
+        {
+            f32 mv = 0.0f;
+            for (i = 0; i < NVOICE; i++)
+                if (voices[i].stage) mv = voices[i].menv;
+            CHECK(mv > 0.5f, "MOD ENV retriggers cleanly on note-on");
+        }
+        go(400);
+        h1_key(7, 0);
+        go(100);
+
+        /* UI: HOME->LFO1->LFO2->HOME, EDIT+LFO/ENV, HOLD_EDIT suppression, HOLD EDIT+K1..K4, ms/s readouts */
+        h1_init(44100);
+        go(30);
+        tap(H1_BTN_ENV);
+        CHECK(h1_page() == PG_ENV, "1x ENV opens ENV");
+        h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "0MS"), "PG_ENV ATK=0 reads 0MS");
+        h1_control_set(H1_ENC_K2, 0);
+        h1_control(H1_ENC_K2, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "4MS"), "PG_ENV DEC=0 reads 4MS");
+        h1_button(H1_BTN_EDIT, 1); go(450); /* past HOLD_EDIT */
+        CHECK(h1_page() == PG_ENV, "HOLD_EDIT on PG_ENV does NOT open Track Mix");
+        h1_button(H1_BTN_EDIT, 0); go(30);
+        tap(H1_BTN_ENV);
+        CHECK(h1_page() == PG_ENV, "2x ENV stays on PG_ENV (MOD ENV subview)");
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "M ENV"), "MOD ENV subview title is M ENV");
+        tap(H1_BTN_ENV);
+        CHECK(h1_page() == PG_HOME, "3x ENV closes to HOME");
+
+        tap(H1_BTN_LFO);
+        CHECK(h1_page() == PG_LFO, "1x LFO opens LFO 1");
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "LFO 1"), "LFO 1 title is LFO 1");
+        h1_button(H1_BTN_EDIT, 1); go(450);
+        CHECK(h1_page() == PG_LFO, "HOLD_EDIT on PG_LFO does NOT open Track Mix");
+        h1_encoder(H1_ENC_K1, 1); /* MODE -> KEY */
+        h1_encoder(H1_ENC_K2, 1); /* POL -> +UNI */
+        h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "KEY") && lfo_cfg_mode(st.lfo_cfg[st.inst][0]) == 1, "HOLD EDIT + K1 sets LFO MODE");
+        h1_control(H1_ENC_K2, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "+UNI") && lfo_cfg_pol(st.lfo_cfg[st.inst][0]) == 1, "HOLD EDIT + K2 sets LFO POL");
+        h1_button(H1_BTN_EDIT, 0); go(30);
+        tap(H1_BTN_LFO);
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(h1_page() == PG_LFO && !strcmp(tx, "LFO 2"), "2x LFO switches to LFO 2");
+        tap(H1_BTN_LFO);
+        CHECK(h1_page() == PG_HOME, "3x LFO closes to HOME");
+        h1_button(H1_BTN_EDIT, 1); tap(H1_BTN_LFO); h1_button(H1_BTN_EDIT, 0);
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(h1_page() == PG_LFO && !strcmp(tx, "LFO 2"), "EDIT + LFO opens LFO 2 directly");
+        /* Dotted 1/4D sync (108) continuity across 4-bar boundary */
+        h1_init(44100);
+        st.glo[0] = 120; /* 2 beats/sec = 192 ticks/sec; 4 bars = 1536 ticks = 8.0s; 1/4D = 144 ticks = 0.75s */
+        to(0, 0);
+        st.ip[0].lfo[0] = 2; st.ip[0].lfo[1] = 108; st.ip[0].lfo[2] = 100; st.ip[0].lfo[3] = 5;
+        h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+        go(7900);
+        eng_snapshot(&vcheck);
+        {
+            f32 prev_lfo = vcheck.lfo, max_jump = 0.0f;
+            int step_i;
+            for (step_i = 0; step_i < 25; step_i++) {
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                eng_snapshot(&vcheck);
+                if (absf(vcheck.lfo - prev_lfo) > max_jump)
+                    max_jump = absf(vcheck.lfo - prev_lfo);
+                prev_lfo = vcheck.lfo;
+            }
+            /* Across 8.0s (4-bar boundary), 1/4D (144 ticks) is at phase 1536/144 = 10.667, NOT wrapping! */
+            CHECK(max_jump < 0.25f, "1/4D sync stays continuous across 4-bar boundary");
+        }
+        h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+        go(50);
+
+        /* MOD ENV -> K1 (ACID cutoff) & SAVE reset check */
+        h1_init(44100);
+        to(8, 0); /* ACID */
+        st.env_mod[8][0] = 0; st.env_mod[8][1] = 35; st.env_mod[8][2] = 1; st.env_mod[8][3] = 90; /* +80% -> K1 */
+        h1_key(5, 1);
+        h1_render(b32, 32);
+        {
+            f32 mv = 0.0f;
+            for (i = 0; i < NVOICE; i++)
+                if (voices[i].stage) mv = voices[i].menv;
+            CHECK(mv > 0.5f, "MOD ENV -> K1 runs on ACID");
+        }
+        h1_key(5, 0);
+        go(100);
+        hold(H1_BTN_SAVE, 2800);
+        CHECK(st.env_mod[8][2] == 0 && st.env_mod[8][3] == 50, "SAVE inst reset restores MOD ENV defaults");
+
+        tap(H1_BTN_HOME);
+    }
+
     printf("knobs: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

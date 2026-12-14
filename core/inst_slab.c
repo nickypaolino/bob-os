@@ -128,6 +128,7 @@ static void slab_render(Voice *v, const Blk *b, f32 *out, int n)
         SVF_TICK(f2, &v->s[2], lo1, lo2, bp2);
         (void)bp2;
 
+        lo2 = softclip(lo2 * 0.75f) * 1.33f;
         dc += (lo2 - dc) * 0.0012f;
         out[i] = lo2 - dc;
 
@@ -157,12 +158,13 @@ static void slab_render(Voice *v, const Blk *b, f32 *out, int n)
 #define SLAB_CH_N 256u
 static f32 ch_buf[2][SLAB_CH_N];
 static uint32_t ch_w;
-static f32 ch_lfo_ph, ch_flut_ph, ch_lp_l, ch_lp_r;
+static f32 ch_lfo_ph, ch_flut_ph, ch_lp_l, ch_lp_r, slab_sub_l, slab_sub_r;
 static f32 ch_dl_prev = 100.0f, ch_dr_prev = 100.0f;
 
 static void slab_post(const Blk *b, f32 *l, f32 *r, int n)
 {
     f32 tape = S.tape;
+    f32 xk = onepole_k(1.0f / (H1_TAU * 140.0f), b->sr);
     f32 dt = (f32)n * b->isr;
     f32 wet = 0.24f + 0.48f * tape;
     f32 dry = 1.0f - 0.35f * wet;
@@ -192,14 +194,20 @@ static void slab_post(const Blk *b, f32 *l, f32 *r, int n)
     ch_dr_prev = dr_tgt;
 
     for (i = 0; i < n; i++) {
-        f32 xl = l[i], xr = r[i];
+        f32 xl = l[i], xr = r[i], sub, hl, hr;
         f32 pos_l, pos_r, cl, cr;
         int32_t il, ir;
         uint32_t i0, i1;
         f32 fl, fr;
 
-        ch_buf[0][ch_w] = xl;
-        ch_buf[1][ch_w] = xr;
+        slab_sub_l += (xl - slab_sub_l) * xk;
+        slab_sub_r += (xr - slab_sub_r) * xk;
+        sub = 0.5f * (slab_sub_l + slab_sub_r);
+        hl = xl - slab_sub_l;
+        hr = xr - slab_sub_r;
+
+        ch_buf[0][ch_w] = hl;
+        ch_buf[1][ch_w] = hr;
 
         pos_l = (f32)SLAB_CH_N + (f32)ch_w - dl;
         il = ifloor(pos_l);
@@ -219,8 +227,8 @@ static void slab_post(const Blk *b, f32 *l, f32 *r, int n)
         dl += ddl;
         dr += ddr;
 
-        f32 ol = softclip((xl * dry + cr * wet) * drv) * inv;
-        f32 or_ = softclip((xr * dry + cl * wet) * drv) * inv;
+        f32 ol = softclip((sub + hl * dry + cr * wet) * drv) * inv;
+        f32 or_ = softclip((sub + hr * dry + cl * wet) * drv) * inv;
 
         ch_lp_l += (ol - ch_lp_l) * lp_k;
         ch_lp_r += (or_ - ch_lp_r) * lp_k;
@@ -230,6 +238,8 @@ static void slab_post(const Blk *b, f32 *l, f32 *r, int n)
 
     if (absf(ch_lp_l) < 1.0e-12f) ch_lp_l = 0.0f;
     if (absf(ch_lp_r) < 1.0e-12f) ch_lp_r = 0.0f;
+    if (absf(slab_sub_l) < 1.0e-12f) slab_sub_l = 0.0f;
+    if (absf(slab_sub_r) < 1.0e-12f) slab_sub_r = 0.0f;
 }
 
 /* ---- picture: Option A — Brutalist Concrete Monoliths ----------------------------------- */

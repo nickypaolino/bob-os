@@ -55,10 +55,11 @@ static void orbit_note(Voice *v, const Blk *b)
 static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     Svf fl, f2;
-    f32 dt = (f32)n * b->isr, pitch = v->pitch + b->bend, f, d0, d1, d2, cut, q = 2.2f, amp = 1.0f, sh = O.shimmer, lo, bp;
-    f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], p4 = v->ph[4], pw = 0.5f, idx = 0.0f, tw, gate = 1.0f;
+    f32 dt = (f32)n * b->isr, pitch = v->pitch + b->bend, f, d0, d1, d2, d3, d5 = 0.0f, cut, q = 2.2f, amp = 1.0f, sh = O.shimmer, lo, bp;
+    f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], p4 = v->ph[4], p5 = v->ph[5], pw = 0.5f, tw;
     f32 w0 = 0.0f, w1 = 0.0f, w2 = 0.0f, wa0 = 0.0f, wa1 = 0.0f, wa2 = 0.0f;
-    static const f32 TRIM[NALGO] = {0.5f, 1.0f, 1.6f, 0.55f, 0.65f, 0.75f, 0.55f, 1.0f, 0.85f};
+    f32 air_env = 0.0f, sub_env = 0.0f, tail_env = 0.0f, hi_g = 0.0f, slfo = 0.0f;
+    static const f32 TRIM[NALGO] = {1.05f, 1.0f, 1.6f, 0.62f, 0.72f, 0.65f, 0.55f, 1.0f, 0.85f};
     f32 trim;
     int algo = O.algo, i;
 
@@ -67,7 +68,6 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
     if (!v->gate)
         v->s[5] += dt * (0.3f + 2.0f * O.grav) * O.grav;
     pitch -= v->s[5] * 14.0f + O.grav * 2.5f * exp2fx(-v->age * 12.0f);
-    if (algo == 3) pitch -= v->age * (0.4f + 2.0f * O.grav);          /* COMET is always falling */
     if (algo == 7) pitch -= 12.0f + sat(v->age * 0.1f) * 5.0f * O.grav;
 
     /* SHIMMER: the glitter comes and goes by itself */
@@ -77,7 +77,12 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
     cut = 110.0f * exp2fx(O.sweep * 6.6f);
     switch (algo) {
     default:
-    case 0: cut *= exp2fx(O.lfo * 0.9f); amp = sat(v->age * 4.0f); pw = 0.5f + 0.4f * tsin(spin_ph + v->r1); break;   /* (a whole turn a SPIN: half of one jumped back as spin_ph wrapped) */
+    case 0:                                      /* SWARM: wide dark 5-osc spectral cloud */
+        cut *= 0.58f * exp2fx(O.lfo * 0.75f);
+        q = 1.6f;
+        amp = sat(v->age * 2.5f);
+        pw = 0.5f + 0.25f * O.lfo;
+        break;
     case 1: {                                    /* PULSAR: the filter jumps to a new place on every tick */
         f32 tick = fractf(spin_ph * 4.0f + v->r1 * 0.0f);
         if (tick < v->s[7]) v->s[8] = rng_f(&v->u[0]);
@@ -88,14 +93,28 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
         break;
     }
     case 2: q = 26.0f; amp = sat(v->age * 2.5f); break;         /* (levelled below, once the pitch is known) */
-    case 3: cut *= 1.6f; break;
-    case 4: idx = (0.15f + 0.9f * O.sweep) * (0.6f + 0.4f * O.lfo); break;
-    case 5: {                                    /* RADIO: keyed like a number station */
-        f32 tick = spin_ph * 8.0f + v->r1 * 16.0f;
-        uint32_t h = (uint32_t)(int)tick * 2654435761u;
-        gate = (v->age < 0.18f || ((h >> 13) & 3u)) ? 1.0f : 0.3f;      /* a new note always gets through */
-        v->s[10] += (gate - v->s[10]) * 0.2f;
-        amp = v->s[10];
+    case 3:                                      /* IMPACT: -24 st sub-drop + rumble + filtered air burst */
+        pitch -= 24.0f * (1.0f - exp2fx(-v->age * (5.5f + 7.5f * O.spin)));
+        amp = sat(v->age * 600.0f);
+        air_env = exp2fx(-v->age * (5.0f + 5.5f * (1.0f - O.sweep)));
+        cut *= 1.4f;
+        q = 1.4f;
+        break;
+    case 4:                                      /* SONAR: deep dub-techno sub-ping + decaying metallic tail */
+        pitch += 12.0f * exp2fx(-v->age * 45.0f);
+        amp = sat(v->age * 500.0f);
+        sub_env = 0.28f + 0.72f * exp2fx(-v->age * 2.4f);
+        tail_env = exp2fx(-v->age * (1.1f + 2.2f * (1.0f - O.sweep)));
+        q = 2.8f;
+        break;
+    case 5: {                                    /* DUB SIREN: LFO pitch-swept siren via SPIN rate & SWEEP filter */
+        f32 siren_rate = 0.9f * exp2fx(O.spin * 4.0f);
+        v->s[12] = fractf(v->s[12] + siren_rate * dt);
+        slfo = lerpf(tsin(v->s[12]), softclip(tsin(v->s[12]) * 3.0f), sat((O.spin - 0.5f) * 2.0f));
+        pitch += slfo * (4.0f + 5.0f * O.sweep);
+        amp = sat(v->age * 400.0f);
+        cut = 140.0f * exp2fx(O.sweep * 6.2f) * (0.75f + 0.35f * slfo);
+        q = 2.6f + 2.2f * O.sweep;
         break;
     }
     case 6: cut *= 1.0f + 1.5f * O.rise; break;
@@ -116,8 +135,27 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
     d0 = minf(f * b->isr, 0.45f);
     d1 = minf(d0 * 1.0045f, 0.45f);
     d2 = minf(d0 * 2.0f, 0.45f);
+    d3 = d0 * 0.5f;
+    if (algo == 0) {
+        d1 = minf(d0 * exp2fx((0.13f + 0.16f * O.spin) * (1.0f / 12.0f)), 0.45f);
+        d2 = minf(d0 * exp2fx((-0.12f - 0.15f * O.spin) * (1.0f / 12.0f)), 0.45f);
+        d3 = minf(d0 * 0.501f, 0.45f);
+        d5 = minf(d0 * exp2fx((0.24f + 0.28f * O.spin) * (1.0f / 12.0f)), 0.45f);
+    } else if (algo == 3) {
+        d1 = minf(d0 * 1.008f, 0.45f);
+    } else if (algo == 4) {
+        d1 = minf(d0 * 1.4142f, 0.45f);
+        d2 = minf(d0 * 2.756f, 0.45f);
+        d5 = minf(d0 * 5.404f, 0.45f);
+        hi_g = sat((0.44f - d0 * 5.404f) * 16.0f);
+    } else if (algo == 5) {
+        d1 = minf(d0 * 1.003f, 0.45f);
+    }
     svf_set(&fl, clampf(cut, 40.0f, 15000.0f), q, b->isr);
-    svf_set(&f2, clampf(algo == 5 ? 1400.0f * clampf(sqrtfx(f * (1.0f / 400.0f)), 0.5f, 2.0f) : f * 2.0f, 60.0f, 12000.0f), algo == 5 ? 2.0f : q, b->isr);   /* (RADIO: the set's band leans after the note, so low ones get through) */
+    if (algo == 3)
+        svf_set(&f2, clampf(cut * (0.6f + 2.8f * air_env), 140.0f, 11000.0f), 1.8f, b->isr);
+    else
+        svf_set(&f2, clampf(f * 2.0f, 60.0f, 12000.0f), q, b->isr);
     if (algo == 2)
         svf_set(&fl, clampf(f, 60.0f, 9000.0f), q, b->isr);
     if (algo == 6) {                             /* the riser: when it wraps, each saw hands its place to the one below */
@@ -132,10 +170,10 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
         f32 x = 0.0f, nz, y;
         switch (algo) {
         default:
-        case 0:
-            x = pulse_bl(p0, d0, pw) * 0.6f + pulse_bl(p1, d1, 1.0f - pw * 0.8f) * 0.6f;
+        case 0:                                  /* SWARM: wide dark 5-osc spectral cloud */
+            x = 0.24f * (saw_bl(p0, d0) + saw_bl(p1, d1) + saw_bl(p2, d2) + saw_bl(p5, d5)) + 0.28f * pulse_bl(p3, d3, pw);
             SVF_TICK(fl, &v->s[0], x, lo, bp);
-            y = lo;
+            y = softclip((lo + 0.22f * bp * O.sweep) * 1.3f) * 0.9f;
             break;
         case 1:
             x = saw_bl(p0, d0) * 0.8f + saw_bl(p1, d1) * 0.4f;
@@ -150,18 +188,27 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
             y = (bp + 0.6f * b2 * O.sweep) * 0.22f + 0.3f * tsin(p0) * (0.3f + 0.7f * O.sweep);
             break;
         }
-        case 3:
-            x = tsin(p0) * 0.8f + saw_bl(p1, d1) * 0.5f;
+        case 3: {                                /* IMPACT: -24 st sub-drop + rumble + filtered air burst */
+            f32 sub = tsin(p0) * 0.9f + 0.45f * saw_bl(p1, d1) + 0.25f * tsin(p3);
+            f32 rumble = softclip(sub * (1.4f + 1.3f * O.sweep));
+            f32 air_lo, air_bp;
+            SVF_TICK(fl, &v->s[0], rumble, lo, bp);
+            nz = noise_s(&v->u[0]);
+            SVF_TICK(f2, &v->s[2], nz, air_lo, air_bp);
+            y = softclip((lo * 0.9f + (air_bp * 0.85f + air_lo * 0.35f) * air_env * (0.4f + 0.85f * O.sweep)) * 1.25f);
+            break;
+        }
+        case 4: {                                /* SONAR: deep dub-techno sub-ping + decaying metallic tail */
+            f32 fm_idx = (0.35f + 1.4f * O.sweep) * tail_env;
+            f32 metal = tsin(p1 + fm_idx * tsin(p2)) * 0.55f + 0.35f * hi_g * tsin(p5);
+            SVF_TICK(fl, &v->s[0], metal * (0.7f + 0.3f * O.lfo), lo, bp);
+            y = softclip((tsin(p0) * sub_env * 0.85f + (lo * 0.55f + bp * 0.75f) * tail_env * (0.4f + 0.85f * O.sweep)) * 1.25f) * 0.85f;
+            break;
+        }
+        case 5:                                  /* DUB SIREN: LFO pitch-swept siren */
+            x = pulse_bl(p0, d0, 0.35f) * 0.65f + saw_bl(p1, d1) * 0.45f + tsin(p0 + 0.35f * tsin(p2)) * 0.25f;
             SVF_TICK(fl, &v->s[0], x, lo, bp);
-            y = lo;
-            break;
-        case 4:
-            y = tsin(p0 + idx * tsin(p2) + 0.35f * idx * tsin(p3)) * 0.8f;
-            break;
-        case 5:
-            x = tsin(p0) * tsin(p2) * 1.2f + 0.25f * noise_s(&v->u[0]) * (1.0f - O.sweep);
-            SVF_TICK(f2, &v->s[2], x, lo, bp);
-            y = bp * 0.9f + 0.2f * tsin(p0);
+            y = softclip((lo * 0.7f + bp * 0.55f) * 1.3f);
             break;
         case 6:                                  /* WARP: three saws an octave apart, all climbing, each through a window */
             x = saw_bl(p0, w0) * wa0 + saw_bl(p1, w1) * wa1 + saw_bl(p3, w2) * wa2;
@@ -184,15 +231,17 @@ static void orbit_render(Voice *v, const Blk *b, f32 *out, int n)
         out[i] = y * amp * trim;
         p0 += d0; if (p0 >= 1.0f) p0 -= 1.0f;
         if (algo == 6) { p0 += w0 - d0; p1 += w1; p3 += w2; }
-        else { p1 += d1; p3 += d0 * 0.5f; }
+        else { p1 += d1; p3 += d3; }
         if (p1 >= 1.0f) p1 -= 1.0f;
         if (p3 >= 1.0f) p3 -= 1.0f;
-        p2 += algo == 4 ? minf(d0 * 3.01f, 0.45f) : (algo == 5 ? minf(d0 * (1.5f + 2.5f * O.sweep), 0.45f) : d2);
+        p2 += d2;
         if (p2 >= 1.0f) p2 -= 1.0f;
+        p5 += d5;
+        if (p5 >= 1.0f) p5 -= 1.0f;
         p4 += d2 * 2.0f > 0.45f ? d2 : d2 * 2.0f;                    /* two octaves up while there is room */
         if (p4 >= 2.0f) p4 -= 2.0f;
     }
-    v->ph[0] = p0; v->ph[1] = p1; v->ph[2] = p2; v->ph[3] = p3; v->ph[4] = p4;
+    v->ph[0] = p0; v->ph[1] = p1; v->ph[2] = p2; v->ph[3] = p3; v->ph[4] = p4; v->ph[5] = p5;
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
@@ -688,7 +737,7 @@ const InstDef inst_orbit = {
     "ORBIT",
     {206, 224, 255},
     {"SWEEP", "SPIN", "SHIMMER", "GRAVITY"},
-    {"NEBULA", "DRIFT", "PULSAR", "COMET", "QUASAR", "RADIO", "WARP", "HOLE", "SHUTTER"},
+    {"NEBULA", "SWARM", "PULSAR", "IMPACT", "SONAR", "DUB SIREN", "WARP", "HOLE", "SHUTTER"},
     {{55, 30, 35, 15}, 0, {34, 60, 85, 72}, {0, 55, 0, 0}, {30, 5, 66, 52}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     orbit_block, orbit_note, orbit_render, 0, orbit_draw,

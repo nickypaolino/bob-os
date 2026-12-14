@@ -24,15 +24,15 @@ typedef struct KAlgo {
 } KAlgo;
 
 static const KAlgo KA[NALGO] = {
-    {{2.0f, 3.0f, 4.0f, 5.0f}, {0.5f, 0.28f, 0.14f, 0.08f}, 1.0f, 0.5f, 0, 0, 2.0f, 3.0f},                /* PURE */
+    {{2.0f, 3.0f, 4.0f, 5.0f}, {0.62f, 0.42f, 0.24f, 0.14f}, 0.72f, 1.6f, 0, 0, 2.0f, 3.0f},                /* PLUCK */
     {{1.183f, 1.506f, 2.0f, 2.662f}, {0.45f, 0.5f, 0.6f, 0.35f}, 1.3f, 0.35f, 0, 0, 2.0f, 2.662f},        /* BELL */
-    {{2.756f, 5.404f, 8.933f, 13.34f}, {0.6f, 0.4f, 0.25f, 0.12f}, 0.7f, 1.3f, 0, 0, 2.756f, 5.404f},     /* GLASS */
+    {{2.0f, 3.0f, 4.0f, 6.0f}, {0.72f, 0.65f, 0.56f, 0.44f}, 4.5f, 0.08f, 0, 0.55f, 2.0f, 5.0f},          /* FORMANT */
     {{2.0f, 3.0f, 4.0f, 6.0f}, {0.6f, 0.5f, 0.4f, 0.3f}, 40.0f, 0.0f, 0, 0, 3.0f, 4.0f},                  /* ORGAN */
     {{1.34f, 1.72f, 2.25f, 2.91f}, {0.6f, 0.55f, 0.5f, 0.4f}, 2.2f, 0.15f, -1, 1.0f, 1.34f, 2.25f},       /* GONG */
-    {{4.0f, 6.27f, 10.0f, 17.5f}, {0.4f, 0.3f, 0.16f, 0.08f}, 0.45f, 2.2f, 1, 0, 4.0f, 6.0f},             /* BOX */
-    {{2.0f, 3.01f, 4.17f, 5.43f}, {0.55f, 0.6f, 0.45f, 0.3f}, 1.6f, 0.4f, 0, 0, 3.01f, 5.43f},            /* CHIME */
+    {{2.0f, 3.0f, 4.0f, 5.0f}, {0.65f, 0.52f, 0.40f, 0.30f}, 3.2f, 0.15f, 0, 0.85f, 2.0f, 4.0f},          /* BRASS */
+    {{2.008f, 3.019f, 4.507f, 6.021f}, {0.55f, 0.50f, 0.42f, 0.35f}, 4.5f, 0.12f, 0, 0.90f, 3.019f, 6.021f}, /* SPECTRAL */
     {{0.5f, 1.004f, 1.498f, 2.007f}, {0.7f, 0.6f, 0.3f, 0.2f}, 3.0f, 0.1f, -1, 0.4f, 0.5f, 1.498f},       /* VOID */
-    {{1.414f, 2.31f, 3.73f, 5.89f}, {0.65f, 0.55f, 0.45f, 0.35f}, 1.1f, 0.35f, 0, 0, 1.414f, 3.73f},      /* CLANG */
+    {{1.414f, 2.387f, 3.812f, 5.931f}, {0.72f, 0.62f, 0.52f, 0.42f}, 1.45f, 0.25f, 0, 0, 1.414f, 3.812f}, /* ANVIL */
 };
 
 static struct {
@@ -77,23 +77,52 @@ static void knot_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const KAlgo *a = &KA[N.algo];
     Svf sf;
-    f32 f = mtof(v->pitch + b->bend + 12.0f * a->oct) * b->isr, d[NPART], amp[NPART], g0 = v->s[0], strike = v->s[5];
+    f32 fhz = mtof(v->pitch + b->bend + 12.0f * a->oct);
+    if (N.algo == 5)                             /* BRASS: subtle lip-scoop attack */
+        fhz *= 1.0f - 0.015f * exp2fx(-v->age * 16.0f);
+    f32 f = fhz * b->isr, d[NPART], amp[NPART], g0 = v->s[0], strike = v->s[5];
     /* Unlocked TWIST (6%..85% nonlinear) & WARP (0.5..2.4x) — sweet at low settings, metallic shred at high */
     f32 stretch = N.twist * N.twist * (0.06f + 0.79f * N.twist);
     f32 warp = N.warp * N.warp * (0.5f + 1.9f * N.warp), late = sat(v->age * 1.4f);
-    f32 drv = 1.0f + maxf(0.0f, N.warp - 0.35f) * 3.8f;
+    f32 drv = 1.0f + maxf(0.0f, N.warp - 0.35f) * 3.8f + (N.algo == 8 ? 1.8f + 1.5f * N.warp : 0.0f);
+    f32 f1_form = 270.0f + 460.0f * (0.65f * N.bloom + 0.35f * N.twist);
+    f32 f2_form = 720.0f * exp2fx(1.65f * (0.45f * N.bloom + 0.55f * N.twist));
+    f32 strike_lv = (N.algo == 2 || N.algo == 6) ? 0.0f : (N.algo == 5 ? 0.08f : (N.algo == 8 ? 0.55f : 0.35f));
+    f32 strike_k = N.algo == 0 ? 0.985f : 0.993f;
     int i, j, use_sf = N.warp > 0.35f || N.algo == 8;
-    if (use_sf)
-        svf_set(&sf, clampf(1200.0f * exp2fx(N.bloom * 3.8f), 200.0f, 14000.0f), 1.2f + 2.8f * N.warp, b->isr);
+    if (N.algo == 2) {
+        stretch *= 0.04f;                        /* FORMANT: keep ratios vocal/harmonic, use TWIST to sweep choir/formant */
+        g0 *= sat(v->age * 2.8f + 0.18f);
+    } else if (N.algo == 6) {
+        g0 *= sat(v->age * 3.0f + 0.35f);        /* SPECTRAL: smooth additive pad swell */
+    } else if (N.algo == 8) {
+        warp *= 1.0f + 1.4f * exp2fx(-v->age * 8.0f);
+    }
+    if (use_sf) {
+        f32 sf_fc = N.algo == 8 ? clampf(fhz * 2.4f * exp2fx(N.bloom * 1.6f), 400.0f, 12000.0f)
+                                : clampf(1200.0f * exp2fx(N.bloom * 3.8f), 200.0f, 14000.0f);
+        svf_set(&sf, sf_fc, N.algo == 8 ? (2.4f + 2.8f * N.warp) : (1.2f + 2.8f * N.warp), b->isr);
+    }
     for (j = 0; j < NPART; j++) {
         f32 r = a->rat[j];
-        r = maxf(0.25f, r * (1.0f + stretch * (r - 1.0f) * (j & 1 ? 1.0f : -0.55f))); /* TWIST: never negative */
+        if (N.algo == 6)                         /* SPECTRAL: subtle shimmer detune across voices & twist */
+            r *= 1.0f + (0.004f + 0.014f * N.twist) * ((j & 1) ? 1.0f : -1.0f);
+        else
+            r = maxf(0.25f, r * (1.0f + stretch * (r - 1.0f) * (j & 1 ? 1.0f : -0.55f))); /* TWIST: never negative */
         d[j] = minf(f * r, 0.45f);
         /* (a partial near half the rate fades out, as a glide or TWIST takes it there, instead of being
          * cut off between one block and the next: a click) */
         amp[j] = a->amp[j] * (0.15f + 1.1f * N.bloom) * v->s[j + 1] * sat((0.42f - d[j]) * 25.0f);
-        if (a->swell > 0.0f)
-            amp[j] *= lerpf(1.0f, late * (1.0f + (f32)j * 0.3f), a->swell);
+        if (N.algo == 2) {                       /* FORMANT: vowel throat spectral peaks around F1 and F2 */
+            f32 fp = fhz * r;
+            f32 df1 = (fp - f1_form) / (0.35f * f1_form + 60.0f);
+            f32 df2 = (fp - f2_form) / (0.28f * f2_form + 120.0f);
+            amp[j] *= 0.30f + 1.35f / (1.0f + df1 * df1) + 1.05f / (1.0f + df2 * df2);
+        }
+        if (a->swell > 0.0f) {
+            f32 sw_env = N.algo == 5 ? sat(v->age * (5.5f - 0.9f * (f32)j)) : late * (1.0f + (f32)j * 0.3f);
+            amp[j] *= lerpf(1.0f, sw_env, a->swell);
+        }
     }
     for (i = 0; i < n; i++) {
         f32 x0 = tsin(v->ph[0]), pm = x0 * warp, x = x0 * g0;
@@ -102,19 +131,22 @@ static void knot_render(Voice *v, const Blk *b, f32 *out, int n)
             v->ph[j + 1] += d[j];
             if (v->ph[j + 1] >= 1.0f) v->ph[j + 1] -= 1.0f;
         }
-        if (strike > 0.002f) {
-            x += strike * 0.35f * (0.3f + N.bloom) * noise_s(&v->u[0]);
-            strike *= 0.993f;
+        if (strike_lv > 0.0f && strike > 0.002f) {
+            x += strike * strike_lv * (0.3f + N.bloom) * noise_s(&v->u[0]);
+            strike *= strike_k;
         }
         if (use_sf) {
             f32 lo, bp;
             x = softclip(x * drv) * (1.0f / (0.65f + 0.35f * drv));
             SVF_TICK(sf, &v->s[6], x, lo, bp);
-            x = lerpf(x, lo + 0.25f * bp, sat((N.warp - 0.35f) * 1.6f));
+            if (N.algo == 8)
+                x = (x * 0.72f + bp * 0.65f + (x - lo - bp * sf.k) * 0.30f) * 1.35f;
+            else
+                x = lerpf(x, lo + 0.25f * bp, sat((N.warp - 0.35f) * 1.6f));
         }
         v->ph[0] += f;
         if (v->ph[0] >= 1.0f) v->ph[0] -= 1.0f;
-        out[i] = x * 0.6f;
+        out[i] = x * (N.algo == 5 ? 0.42f : (N.algo == 6 ? 0.90f : 0.6f));
     }
     v->s[5] = strike;
     v->s[0] *= N.kd[0];                          /* each partial rings down at its own rate */
@@ -678,7 +710,7 @@ const InstDef inst_knot = {
     "KNOT",
     {196, 164, 255},
     {"BLOOM", "RING", "TWIST", "WARP"},
-    {"PURE", "BELL", "GLASS", "ORGAN", "GONG", "BOX", "CHIME", "VOID", "CLANG"},
+    {"PLUCK", "BELL", "FORMANT", "ORGAN", "GONG", "BRASS", "SPECTRAL", "VOID", "ANVIL"},
     {{35, 60, 12, 0}, 0, {0, 60, 100, 78}, {0, 55, 0, 0}, {12, 4, 38, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.27f,
     knot_block, knot_note, knot_render, 0, knot_draw,

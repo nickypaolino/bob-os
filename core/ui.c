@@ -26,8 +26,11 @@
 /* ---- pages ------------------------------------------------------------------------------ */
 static const char *const O_ARPMODE[] = {"OFF", "UP", "DOWN", "UPDN", "RAND", "ORDER", "CHORD"};
 static const char *const O_RATE[] = {"1/4", "1/8", "1/8T", "1/16", "1/16T", "1/32"};
-static const char *const O_SHAPE[] = {"SINE", "TRI", "RAMP", "SQR", "STEP", "DRIFT"};
+static const char *const O_SHAPE[] = {"SINE", "TRI", "RAMP", "SQR", "STEP", "DRIFT", "SAW", "EXP"};
 static const char *const O_TARGET[] = {"PITCH", "K1", "K2", "K3", "K4", "LEVEL", "PAN"};
+static const char *const O_MDEST[] = {"OFF", "K1", "K2", "K3", "K4", "PITCH"};
+static const char *const O_LFO_MODE[] = {"FREE", "KEY", "1SHOT"};
+static const char *const O_LFO_POL[] = {"BI", "+UNI", "-UNI", "INV"};
 static const char *const O_TIME[] = {"1/32", "1/16", "1/8T", "1/8", "3/16", "1/4", "3/8", "1/2"};
 static const char *const O_ROOT[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 static const char *const O_SCALE[] = {"CHROM", "MAJOR", "MINOR", "PENTA", "MPENT", "BLUES", "DORIAN", "WHOLE"};
@@ -53,7 +56,7 @@ const PageDef pages[NPAGE] = {
               {"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD}}},
     {"ENV", {{"ATTACK", PK_PCT, 100, 0, 0, 0}, {"DECAY", PK_PCT, 100, 0, 0, 0},
              {"SUSTAIN", PK_PCT, 100, 0, 0, 0}, {"RELEASE", PK_PCT, 100, 0, 0, 0}}},
-    {"LFO", {{"SHAPE", PK_ENUM, 5, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100 + LFO_NSYNC, 0, 0, 0},
+    {"LFO", {{"SHAPE", PK_ENUM, 7, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100 + LFO_NSYNC, 0, 0, 0},
              {"DEPTH", PK_PCT, 100, 0, 0, 0}, {"TO", PK_ENUM, 6, 0, 0, O_TARGET}}},
     {"GLOBAL", {{"TEMPO", PK_INT, 240, 40, 0, 0}, {"SWING", PK_PCT, 100, 0, 0, 0},
                 {"CLICK", PK_ENUM, 2, 0, 0, O_CLICK}, {"QUANT", PK_ENUM, 2, 0, 0, O_QUANT}}},
@@ -102,6 +105,21 @@ SMALL uint8_t *page_value(int pg, int i)
     default: return &KNOBS_NOW(st.inst)[i];
     }
 }
+
+static const ParamDef P_MENV[4] = {
+    {"ATK", PK_PCT, 100, 0, 0, 0},
+    {"DEC", PK_PCT, 100, 0, 0, 0},
+    {"DEST", PK_ENUM, 5, 0, 0, O_MDEST},
+    {"AMT", PK_PCT, 100, 0, -50, 0},
+};
+static const ParamDef P_LFO_CFG[4] = {
+    {"MODE", PK_ENUM, 2, 0, 0, O_LFO_MODE},
+    {"POL", PK_ENUM, 3, 0, 0, O_LFO_POL},
+    {"PHASE", PK_INT, 23, 0, 0, 0},
+    {"SLEW", PK_PCT, 100, 0, 0, 0},
+};
+static const uint8_t LFO_SYNC_ORDER[LFO_NSYNC] = {101, 102, 103, 104, 108, 105, 109, 110, 106, 111, 107, 112, 113};
+static uint8_t env_sub, lfo_sub;
 
 /* ---- state ------------------------------------------------------------------------------ */
 static int page = PG_HOME;
@@ -215,12 +233,59 @@ static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f3
     g_text(cx - w * 0.5f, y, s, size, maxf(1.3f, size * 0.13f), a, 0);
 }
 
+static SMALL void fmt_time_ms(char *out, f32 sec)
+{
+    int tms;
+    if (sec <= 0.0f) {
+        put_s(out, "0MS");
+        return;
+    }
+    tms = (int)(sec * 10000.0f + 0.5f);
+    if (tms < 30 && (tms % 10) != 0) {
+        char *d = put_i(out, tms / 10);
+        *d++ = '.';
+        d = put_i(d, tms % 10);
+        put_s(d, "MS");
+        return;
+    }
+    if (sec < 0.995f) {
+        put_s(put_i(out, (tms + 5) / 10), "MS");
+        return;
+    }
+    {
+        int tenths = (int)(sec * 10.0f + 0.5f);
+        char *d = put_i(out, tenths / 10);
+        *d++ = '.';
+        d = put_i(d, tenths % 10);
+        put_s(d, "S");
+    }
+}
+
+static SMALL f32 env_time_sec(int menv, int i, int v)
+{
+    if (i == 0)
+        return v <= 0 ? 0.0f : (menv ? 0.001f : 0.002f) * exp2fx((f32)v * 0.110f);
+    if (i == 1)
+        return 0.004f * exp2fx((f32)v * 0.103f);
+    return 0.0025f * exp2fx((f32)v * 0.109f);
+}
+
 static APART void value_text_of(int pg, int i, int val, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = val;
+    if (pg == PG_ENV) {
+        if (i == 2)
+            put_s(put_i(out, v), "%");
+        else
+            fmt_time_ms(out, env_time_sec(0, i, v));
+        return;
+    }
     if (pg == PG_LFO && i == 1 && v > 100) {
-        static const char *const SYNC[LFO_NSYNC] = {"4 BAR", "2 BAR", "1 BAR", "1/2", "1/4", "1/8", "1/16"};
+        static const char *const SYNC[LFO_NSYNC] = {
+            "4 BAR", "2 BAR", "1 BAR", "1/2", "1/4", "1/8", "1/16",
+            "1/4D", "1/4T", "1/8D", "1/8T", "1/16T", "1/32"
+        };
         put_s(out, SYNC[imin(v, 100 + LFO_NSYNC) - 101]);
         return;
     }
@@ -237,8 +302,6 @@ static APART void value_text_of(int pg, int i, int val, char *out)
         put_i(d, shown);
     }
 }
-
-static APART void value_text(int pg, int i, char *out) { value_text_of(pg, i, *page_value(pg, i), out); }
 
 /* the pattern sequencer's panel (ui_pattern.inc, further down) */
 static int mix_open;
@@ -285,6 +348,8 @@ static APART void set_instrument(int i)
     vis.enter = 0.0f;
     vis.algo = vis.algo_prev = st.ip[i].algo;
     vis.algo_t = 1.0f;
+    env_sub = 0;
+    lfo_sub = 0;
     toast_t = 9.0f;
     if (ring_kind == RING_INST)
         ring_t = 9.0f;                           /* (that was the last instrument's volume: the name first) */
@@ -302,6 +367,8 @@ static APART void open_page(int pg)
     pat_mark_held_page(pg);
     page = pg;
     page_t = 0.0f;
+    env_sub = 0;
+    lfo_sub = 0;
     if (pg != PG_HOME)
         for (i = 0; i < 4; i++) {
             const ParamDef *p = page_param(pg, i);
@@ -477,18 +544,125 @@ static APART void octave(int d)
     mark_dirty();
 }
 
-/* LFO RATE: the divisions above 100 go by one a click, and a fast turn of the free rates stops at 100 */
+/* LFO RATE: the divisions above 100 step in musical order, and a fast turn of free rates stops at 100 */
 static SMALL int lfo_rate_step(int v, int step, int d)
 {
-    if (v > 100 || (v == 100 && d > 0))
-        return d > 0 ? 1 : -1;
-    return imin(step, 100 - v);
+    int idx;
+    if (v <= 100) {
+        if (v == 100 && d > 0)
+            return 1;
+        return d > 0 ? imin(step, 100 - v) : imax(step, -v);
+    }
+    for (idx = 0; idx < LFO_NSYNC; idx++)
+        if (LFO_SYNC_ORDER[idx] == v)
+            break;
+    if (idx >= LFO_NSYNC)
+        return d > 0 ? 0 : 100 - v;
+    if (idx == 0 && d < 0)
+        return 100 - v;
+    {
+        int ni = iclamp(idx + (d > 0 ? 1 : -1), 0, LFO_NSYNC - 1);
+        return (int)LFO_SYNC_ORDER[ni] - v;
+    }
 }
 
 static void set_tempo(int bpm);
 static void rsquare(f32 x, f32 y, f32 sz, f32 a);
 static SMALL void set_algo(int a);
 #include "ui_pattern.inc"
+
+static SMALL int ui_lfo_cfg_active(void)
+{
+    return page == PG_LFO && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
+}
+
+static SMALL const ParamDef *ui_param_cur(int pg, int i)
+{
+    if (pg == PG_LFO && ui_lfo_cfg_active())
+        return &P_LFO_CFG[i];
+    if (pg == PG_ENV && env_sub && !pt_held)
+        return &P_MENV[i];
+    return page_param(pg, i);
+}
+
+static SMALL int ui_val_get(int pg, int i)
+{
+    if (pg == PG_LFO && ui_lfo_cfg_active()) {
+        uint8_t c0 = st.lfo_cfg[st.inst][lfo_sub * 2], c1 = st.lfo_cfg[st.inst][lfo_sub * 2 + 1];
+        if (i == 0) return lfo_cfg_mode(c0);
+        if (i == 1) return lfo_cfg_pol(c0);
+        if (i == 2) return lfo_cfg_phase(c0, c1);
+        return lfo_cfg_slew(c1);
+    }
+    if (pg == PG_LFO && lfo_sub && !pt_held)
+        return st.lfo2[st.inst][i];
+    if (pg == PG_ENV && env_sub && !pt_held)
+        return st.env_mod[st.inst][i];
+    return *page_value(pg, i);
+}
+
+static SMALL const char *ui_page_title(int pg)
+{
+    if (pg == PG_ENV)
+        return (env_sub && !pt_held) ? "M ENV" : "ENV";
+    if (pg == PG_LFO) {
+        if (ui_lfo_cfg_active())
+            return lfo_sub ? "L2 CFG" : "L1 CFG";
+        return (lfo_sub && !pt_held) ? "LFO 2" : "LFO 1";
+    }
+    return pages[pg].title;
+}
+
+static SMALL void ui_val_text(int pg, int i, int v, char *out)
+{
+    if (pg == PG_LFO && ui_lfo_cfg_active()) {
+        if (i == 2)
+            put_i(out, v * 15);
+        else if (P_LFO_CFG[i].kind == PK_ENUM)
+            put_s(out, P_LFO_CFG[i].opts[v <= P_LFO_CFG[i].max ? v : 0]);
+        else
+            put_i(out, v);
+        return;
+    }
+    if (pg == PG_ENV && env_sub && !pt_held) {
+        if (i < 2)
+            fmt_time_ms(out, env_time_sec(1, i, v));
+        else if (i == 2) {
+            if (v >= 1 && v <= 4)
+                put_s(out, insts[st.inst]->knob[v - 1]);
+            else
+                put_s(out, O_MDEST[v <= 5 ? v : 0]);
+        } else {
+            int pct = (v - 50) * 2;
+            char *d = out;
+            if (pct > 0) *d++ = '+';
+            put_s(put_i(d, pct), "%");
+        }
+        return;
+    }
+    value_text_of(pg, i, v, out);
+}
+
+static SMALL f32 ui_col_frac(int pg, int i, int v)
+{
+    const ParamDef *p = ui_param_cur(pg, i);
+    if (pg == PG_LFO && !ui_lfo_cfg_active() && i == 1 && v > 100) {
+        int idx;
+        for (idx = 0; idx < LFO_NSYNC; idx++)
+            if (LFO_SYNC_ORDER[idx] == v)
+                return (f32)(101 + idx) / (f32)(100 + LFO_NSYNC);
+    }
+    return p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
+}
+
+static SMALL void sync_col_springs(int pg)
+{
+    int i;
+    for (i = 0; i < 4; i++) {
+        col_v[i] = ui_col_frac(pg, i, ui_val_get(pg, i));
+        col_vv[i] = 0.0f;
+    }
+}
 
 /* ---- FX held and a knob turned: the FX moved for as long as FX is held ------------------------ */
 static struct { uint8_t on, was; } fx_held[4];
@@ -675,6 +849,7 @@ static SMALL void ui_button(int btn, int down)
         if (btn == H1_BTN_EDIT) {
             if (page != PG_HOME) {          /* on a page: home, with the knob strip up (#49) */
                 page = PG_HOME;
+                env_sub = lfo_sub = 0;
                 st.hud = 1;
             } else
                 st.hud ^= 1;
@@ -687,8 +862,42 @@ static SMALL void ui_button(int btn, int down)
     btn_fired[btn] = 0;
     switch (btn) {
     case H1_BTN_SEL: open_page(PG_KEYS); break;
-    case H1_BTN_ENV: open_page(PG_ENV); break;
-    case H1_BTN_LFO: open_page(PG_LFO); break;
+    case H1_BTN_ENV:
+        if ((btn_held & (1u << H1_BTN_EDIT)) && !pt_held && !mix_open) {
+            btn_fired[H1_BTN_EDIT] = 1;
+            if (page != PG_ENV) {
+                open_page(PG_ENV);
+                env_sub = 1;
+            } else
+                env_sub ^= 1;
+            sync_col_springs(PG_ENV);
+        } else if (!pt_held && page == PG_ENV) {
+            if (env_sub == 0) {
+                env_sub = 1;
+                sync_col_springs(PG_ENV);
+            } else
+                open_page(PG_ENV);
+        } else
+            open_page(PG_ENV);
+        break;
+    case H1_BTN_LFO:
+        if ((btn_held & (1u << H1_BTN_EDIT)) && !pt_held && !mix_open) {
+            btn_fired[H1_BTN_EDIT] = 1;
+            if (page != PG_LFO) {
+                open_page(PG_LFO);
+                lfo_sub = 1;
+            } else
+                lfo_sub ^= 1;
+            sync_col_springs(PG_LFO);
+        } else if (!pt_held && page == PG_LFO) {
+            if (lfo_sub == 0) {
+                lfo_sub = 1;
+                sync_col_springs(PG_LFO);
+            } else
+                open_page(PG_LFO);
+        } else
+            open_page(PG_LFO);
+        break;
     case H1_BTN_ARP: open_page(PG_ARP); break;
     case H1_BTN_PLAY:
         eng_post(EV_PLAY, 0);
@@ -744,11 +953,14 @@ SMALL void h1_toast(const char *text)
 
 static APART void holds(void)
 {
-    /* hold EDIT: opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT), replacing the old volume popup */
-    if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
+    /* hold EDIT: opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT), suppressed on PG_ENV/PG_LFO */
+    if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() &&
+        now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 2;
-        mix_from_hold_edit = 1;
-        mix_enter(1, 0);
+        if (page != PG_ENV && page != PG_LFO) {
+            mix_from_hold_edit = 1;
+            mix_enter(1, 0);
+        }
     }
     if ((btn_held & (1u << H1_BTN_SEL)) && !btn_fired[H1_BTN_SEL] && now - btn_ms[H1_BTN_SEL] > 550u && st.keys[3]) {
         btn_fired[H1_BTN_SEL] = 1;               /* (its light means HOLD: hold it to let everything go) */
@@ -784,6 +996,7 @@ static APART void holds(void)
         btn_fired[H1_BTN_SAVE] = 2;
         st.ip[st.inst] = insts[st.inst]->def;
         knobs_default(st.inst, -1);
+        inst_mod_default(st.inst);
         vis.algo_prev = alg;
         vis.algo = st.ip[st.inst].algo;
         vis.algo_t = 0.0f;
@@ -798,6 +1011,7 @@ static APART void holds(void)
         for (i = 0; i < NINST; i++) {
             st.ip[i] = insts[i]->def;
             knobs_default(i, -1);
+            inst_mod_default(i);
         }
         st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
         st.glo[0] = 112;
@@ -907,13 +1121,49 @@ static APART void set_param(int i, int v)
     mark_dirty();
 }
 
+static APART void ui_val_set(int pg, int i, int v)
+{
+    const ParamDef *p = ui_param_cur(pg, i);
+    v = iclamp(v, p->min, p->max);
+    active_col = i;
+    if (pg == PG_LFO && ui_lfo_cfg_active()) {
+        uint8_t *c0 = &st.lfo_cfg[st.inst][lfo_sub * 2], *c1 = &st.lfo_cfg[st.inst][lfo_sub * 2 + 1];
+        int m = lfo_cfg_mode(*c0), po = lfo_cfg_pol(*c0), ph = lfo_cfg_phase(*c0, *c1), sl = lfo_cfg_slew(*c1);
+        if (i == 0) m = v;
+        else if (i == 1) po = v;
+        else if (i == 2) ph = v;
+        else sl = v;
+        lfo_cfg_set(c0, c1, m, po, ph, sl);
+        mark_dirty();
+        return;
+    }
+    if (pg == PG_LFO && lfo_sub && !pt_held) {
+        if (v != st.lfo2[st.inst][i]) {
+            st.lfo2[st.inst][i] = (uint8_t)v;
+            mark_dirty();
+        }
+        return;
+    }
+    if (pg == PG_ENV && env_sub && !pt_held) {
+        if (v != st.env_mod[st.inst][i]) {
+            st.env_mod[st.inst][i] = (uint8_t)v;
+            mark_dirty();
+        }
+        return;
+    }
+    set_param(i, v);
+}
+
 static SMALL void ui_encoder(int enc, int d)
 {
+    int sub_edit = !mix_open && !pt_held && pt_latch < 0 && !pt_erase && enc >= H1_ENC_K1 &&
+                   ((page == PG_LFO && (lfo_sub || (btn_held & (1u << H1_BTN_EDIT)))) ||
+                    (page == PG_ENV && env_sub));
     if (!d || enc < 0 || enc >= H1_NENC)
         return;
     if (fx_turn(enc, d))
         return;
-    if (mix_encoder(enc, d) || pat_encoder(enc, d))
+    if (mix_encoder(enc, d) || (!sub_edit && pat_encoder(enc, d)))
         return;
     switch (enc) {
     case H1_ENC_PRESET:
@@ -948,11 +1198,14 @@ static SMALL void ui_encoder(int enc, int d)
         if (page == PG_HOME)
             set_knob(i, KNOBS_NOW(st.inst)[i] + accel(enc, d));
         else {
-            const ParamDef *p = page_param(page, i);
-            int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16) ? d : accel(enc, d);
-            if (page == PG_LFO && i == 1)
-                step = lfo_rate_step(*page_value(page, i), step, d);
-            set_param(i, *page_value(page, i) + step);
+            const ParamDef *p = ui_param_cur(page, i);
+            int cur_v = ui_val_get(page, i);
+            int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 25) ? d : accel(enc, d);
+            if (page == PG_LFO && !ui_lfo_cfg_active() && i == 1)
+                step = lfo_rate_step(cur_v, step, d);
+            if (ui_lfo_cfg_active())
+                btn_fired[H1_BTN_EDIT] = 1;
+            ui_val_set(page, i, cur_v + step);
         }
         break;
     }
@@ -1080,7 +1333,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
             v = st.glo[0]; a = 40; b = 240; nm = "TEMPO";
             put_s(put_i(d, v), " BPM");
         } else {
-            v = page; a = 1; b = NPAGE - 1; nm = "PAGE"; tx = pages[page].title;
+            v = page; a = 1; b = NPAGE - 1; nm = "PAGE"; tx = ui_page_title(page);
         }
         break;
     default: {
@@ -1091,9 +1344,9 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
             v = KNOBS_NOW(st.inst)[i]; b = 100; nm = insts[st.inst]->knob[i];
             put_i(d, v);
         } else {
-            const ParamDef *p = page_param(page, i);
-            v = *page_value(page, i); a = p->min; b = p->max; nm = p->name;
-            value_text(page, i, d);
+            const ParamDef *p = ui_param_cur(page, i);
+            v = ui_val_get(page, i); a = p->min; b = p->max; nm = p->name;
+            ui_val_text(page, i, v, d);
         }
         break;
     }
@@ -1182,8 +1435,11 @@ SMALL void h1_control_set(int enc, int v)
         if (page == PG_HOME) {
             if (iclamp(v, 0, 100) != KNOBS_NOW(st.inst)[enc - H1_ENC_K1])
                 set_knob(enc - H1_ENC_K1, v);
-        } else
-            set_param(enc - H1_ENC_K1, v);
+        } else {
+            if (ui_lfo_cfg_active())
+                btn_fired[H1_BTN_EDIT] = 1;
+            ui_val_set(page, enc - H1_ENC_K1, v);
+        }
         break;
     }
 }
@@ -1422,26 +1678,125 @@ static SMALL void draw_hold_bar(void)
     }
 }
 
+static SMALL f32 lfo_wave_val(int shape, int pol, f32 ph)
+{
+    f32 v;
+    ph = fractf(ph);
+    switch (shape) {
+    case 1: v = 4.0f * absf(ph - 0.5f) - 1.0f; break;
+    case 2: v = 1.0f - 2.0f * ph; break;
+    case 3: v = ph < 0.5f ? 1.0f : -1.0f; break;
+    case 4: v = ((int)(ph * 6.0f) & 1) ? 0.65f : -0.55f; break;
+    case 5: v = 0.6f * sin_turns(ph) + 0.35f * sin_turns(ph * 2.3f + 0.17f); break;
+    case 6: v = 2.0f * ph - 1.0f; break;
+    case 7: {
+        f32 e = exp2fx(-ph * 6.0f);
+        v = clampf(2.0f * (e - 0.015625f) * (1.0f / 0.984375f) - 1.0f, -1.0f, 1.0f);
+        break;
+    }
+    default: v = sin_turns(ph); break;
+    }
+    switch (pol) {
+    case 1: return 0.5f + 0.5f * v;
+    case 2: return -(0.5f + 0.5f * v);
+    case 3: return -v;
+    default: return v;
+    }
+}
+
+static SMALL void draw_page_graphic(int pg, f32 intro)
+{
+    const f32 x0 = 104.0f, x1 = 148.0f, w = 44.0f, y0 = 14.0f, y1 = 33.0f, ym = 23.5f;
+    g_dim(intro);
+    if (pg == PG_ENV) {
+        if (env_sub && !pt_held) {
+            f32 wa = 4.0f + 16.0f * ((f32)st.env_mod[st.inst][0] * 0.01f);
+            f32 amp = ((f32)st.env_mod[st.inst][3] - 50.0f) * 0.02f;
+            f32 yp = ym - amp * 9.0f;
+            f32 xd = x0 + wa + (w - wa) * (0.2f + 0.8f * ((f32)st.env_mod[st.inst][1] * 0.01f));
+            f32 xy[8] = {x0, ym, x0 + wa, yp, xd, ym, x1, ym};
+            g_line(x0, ym, x1, ym, 1.0f, 0.22f);
+            g_poly(xy, 4, 0, 1.5f, st.env_mod[st.inst][2] ? 0.92f : 0.35f);
+        } else {
+            int lock_d = 0;
+            int av = pat_shown(PG_ENV, 0, *page_value(PG_ENV, 0), &lock_d);
+            int dv = pat_shown(PG_ENV, 1, *page_value(PG_ENV, 1), &lock_d);
+            int sv = pat_shown(PG_ENV, 2, *page_value(PG_ENV, 2), &lock_d);
+            int rv = pat_shown(PG_ENV, 3, *page_value(PG_ENV, 3), &lock_d);
+            f32 fa = av == 0 ? 0.04f : 0.12f + 0.88f * ((f32)av * 0.01f);
+            f32 fd = 0.16f + 0.84f * ((f32)dv * 0.01f);
+            f32 fr = 0.16f + 0.84f * ((f32)rv * 0.01f);
+            f32 fs = 0.45f;
+            f32 norm = w / (fa + fd + fs + fr);
+            f32 wa = fa * norm, wd = fd * norm, ws = fs * norm;
+            f32 sus = (f32)sv * 0.01f;
+            f32 ys = lerpf(y1, y0, sus * sus);
+            f32 xy[12] = {
+                x0, y1,
+                x0 + wa * 0.45f, av > 0 ? lerpf(y1, y0, 0.72f) : y0,
+                x0 + wa, y0,
+                x0 + wa + wd, ys,
+                x0 + wa + wd + ws, ys,
+                x1, y1
+            };
+            g_line(x0, y1, x1, y1, 1.0f, 0.22f);
+            g_poly(xy, 6, 0, 1.5f, 0.92f);
+        }
+    } else if (pg == PG_LFO) {
+        const uint8_t *lp = (lfo_sub && !pt_held) ? st.lfo2[st.inst] : st.ip[st.inst].lfo;
+        uint8_t c0 = st.lfo_cfg[st.inst][lfo_sub * 2], c1 = st.lfo_cfg[st.inst][lfo_sub * 2 + 1];
+        int lock_d = 0;
+        int sh = (lfo_sub && !pt_held) ? lp[0] : pat_shown(PG_LFO, 0, lp[0], &lock_d);
+        int pol = lfo_cfg_pol(c0), slew = lfo_cfg_slew(c1);
+        f32 ph_off = (f32)lfo_cfg_phase(c0, c1) * (1.0f / 24.0f);
+        f32 sk = slew ? 1.0f - (f32)slew * 0.0072f : 1.0f;
+        f32 xy[48], prev = 0.0f;
+        int n = 23, k;
+        g_line(x0, ym, x1, ym, 1.0f, 0.22f);
+        for (k = 0; k < n; k++) {
+            f32 t = (f32)k / (f32)(n - 1);
+            f32 raw = lfo_wave_val(sh, pol, t + ph_off);
+            prev = k == 0 ? raw : prev + (raw - prev) * sk;
+            xy[k * 2] = x0 + t * w;
+            xy[k * 2 + 1] = ym - prev * 8.5f;
+        }
+        g_poly(xy, n, 0, 1.4f, 0.85f);
+        {
+            f32 p = vis.lfo_ph[lfo_sub];
+            f32 dot_y = ym - lfo_wave_val(sh, pol, p) * 8.5f;
+            g_disc(x0 + fractf(p - ph_off) * w, dot_y, 2.1f, 1.0f);
+        }
+    }
+    g_dim(1.0f);
+}
+
 static SMALL void draw_page(void)
 {
-    const PageDef *pd = &pages[page];
+    const char *title = ui_page_title(page);
     char buf[28];
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
-    g_text(12.0f, 14.0f, pd->title, 22.0f, 3.0f, 1.0f, 0);
+    if (g_text_w(title, 22.0f) > 88.0f)
+        fit_text(56.0f, 14.0f, title, 22.0f, 88.0f, 1.0f);
+    else
+        g_text(12.0f, 14.0f, title, 22.0f, 3.0f, 1.0f, 0);
+    if (page == PG_ENV || page == PG_LFO)
+        draw_page_graphic(page, intro);
     pat_draw_page_lock(page);
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
         rsquare(154.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
     for (i = PG_BUTTONS; i < NPAGE; i++)         /* overflow dots: MIDI, SETUP, PREFS (via SELECT) */
         g_disc(226.0f, 14.0f + (f32)(i - PG_BUTTONS) * 6.0f, i == page ? 2.2f : 1.3f, i == page ? 1.0f : 0.32f);
     for (i = 0; i < 4; i++) {
-        const ParamDef *p = page_param(page, i);
+        const ParamDef *p = ui_param_cur(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 26.0f;
         f32 a = (i == active_col ? 1.0f : 0.62f) * intro;
         f32 top = 60.0f + lift, bot = 142.0f + lift, h = bot - top;
-        int locked = 0, v = pat_shown(page, i, *page_value(page, i), &locked);
-        f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
+        int locked = 0, raw_v = ui_val_get(page, i);
+        int v = (page == PG_LFO && (lfo_sub || ui_lfo_cfg_active())) || (page == PG_ENV && env_sub)
+                ? raw_v : pat_shown(page, i, raw_v, &locked);
+        f32 tgt = ui_col_frac(page, i, v);
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
         g_dim(a);
         if (p->kind == PK_ENUM) {                /* one dash per option, the chosen one wide */
@@ -1464,7 +1819,7 @@ static SMALL void draw_page(void)
                 g_line(cx, bot, cx, y, 9.0f, 1.0f);
             g_line(cx - 13.0f, y, cx + 13.0f, y, 3.0f, 1.0f);
         }
-        value_text_of(page, i, v, buf);
+        ui_val_text(page, i, v, buf);
         if (locked)                              /* a trig is held and this is its own value */
             g_disc(cx, 54.0f + lift, 2.5f, 1.0f);
         fit_text(cx, 152.0f + lift, buf, 16.0f, 50.0f, 1.0f);

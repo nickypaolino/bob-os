@@ -25,8 +25,8 @@ static const CAlgo CA[NALGO] = {
     /* TAPE  */ {0.0f, 0.07f, 0.4f},
     /* VIBES */ {3.4f, 0.0f, 0.4f},
     /* DUSK  */ {0.0f, 0.16f, 0.5f},
-    /* TOY     */ {0.75f, 0.0f, 0.8f},
-    /* RADIO   */ {1.9f, 0.0f, 1.0f},
+    /* TAPE BRASS */ {0.0f, 0.045f, 0.85f},
+    /* TAPE STR   */ {0.0f, 0.22f, 0.7f},
     /* DETROIT */ {2.1f, 0.0f, 1.05f},
 };
 
@@ -34,7 +34,7 @@ static struct {
     int algo;
     f32 dust, wowk, muffle, sway, wow, kd, trem;
 } C;
-static f32 wow_ph, flut_ph, trem_ph, wander, wander_t, lp_l[2], lp_r[2], pop_e, pop_lp, hiss_lp, act, radio_s[2], hum_ph;
+static f32 wow_ph, flut_ph, trem_ph, wander, wander_t, lp_l[2], lp_r[2], pop_e, pop_lp, hiss_lp, act;
 static uint32_t dust_rng = 0xD057D057u;
 static volatile int sounding;
 
@@ -63,9 +63,11 @@ static void cozy_note(Voice *v, const Blk *b)
     int i;
     (void)b;
     if (!v->u[0]) v->u[0] = 0xC0270001u + v->idx * 7919u;
-    if (v->env < 0.001f)
+    if (v->env < 0.001f) {
         for (i = 0; i < 6; i++)
             v->ph[i] = 0.0f;
+        v->s[0] = v->s[1] = v->s[5] = 0.0f;
+    }
     v->s[2] = 1.0f;                              /* the note's own dying away */
     v->s[3] = 1.0f;                              /* the hammer, the tine's ping */
     v->s[4] = 0.0f;
@@ -74,6 +76,7 @@ static void cozy_note(Voice *v, const Blk *b)
 static void cozy_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const CAlgo *a = &CA[C.algo];
+    Svf vf;
     f32 pitch = v->pitch + b->bend + C.wow, f = mtof(pitch), d0 = minf(f * b->isr, 0.45f), body = v->s[2], hit = v->s[3];
     f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], amp = a->att > 0.0f ? sat(v->age / a->att) : 1.0f, fb = v->s[4];
     f32 key = clampf(1.0f - (pitch - 60.0f) * (1.0f / 60.0f), 0.5f, 1.4f);       /* high notes are thinner and shorter */
@@ -87,11 +90,20 @@ static void cozy_render(Voice *v, const Blk *b, f32 *out, int n)
     case 3: r1 = 2.0f; break;
     case 4: r1 = 4.0f; r2 = 9.9f; break;
     case 5: r1 = 1.006f; r2 = 0.5f; break;
-    case 6: r1 = 5.43f; r2 = 9.13f; break;
+    case 6: r1 = 1.0045f; r2 = 0.9955f; r3 = 0.5f; break;                        /* TAPE BRASS: detuned 3-saw/tri swell */
+    case 7: r1 = 1.0052f; r2 = 2.002f; r3 = 0.995f; break;                         /* TAPE STR: Mellotron M400 string ensemble */
     case 8: r1 = 1.4983f; r2 = 0.5f; r3 = 3.0f; break;   /* DETROIT: dark sub-tine fifth keys */
     }
     d1 = minf(d0 * r1, 0.45f); d2 = minf(d0 * r2, 0.45f); d3 = minf(d0 * r3, 0.45f);
     f32 h3 = d0 < 0.15f ? 0.111f : 0.0f, h5 = d0 < 0.09f ? 0.04f : 0.0f;
+    if (algo == 6) {
+        f32 bloom = sat(v->age * 11.0f) * (0.55f + 0.45f * exp2fx(-v->age * 2.2f));
+        svf_set(&vf, clampf(f * (1.25f + (2.6f + 3.4f * VEL_FM(v)) * bloom), 120.0f, 11000.0f), 1.05f, b->isr);
+    } else if (algo == 7) {
+        svf_set(&vf, clampf(f * 3.6f, 850.0f, 4200.0f), 0.95f, b->isr);
+    } else {
+        vf.g = vf.k = vf.a1 = vf.a2 = vf.a3 = 0.0f;
+    }
 
     for (i = 0; i < n; i++) {
         f32 x;
@@ -121,12 +133,25 @@ static void cozy_render(Voice *v, const Blk *b, f32 *out, int n)
             x = t0 * 0.85f + t1 * 0.65f + 0.3f * tsin(p2);
             break;
         }
-        case 6:                                  /* TOY: rods, not strings: bright, out of tune with itself, short */
-            x = tsin(p0) + 0.55f * body * tsin(p1) + 0.3f * hit * tsin(p2);
+        case 6: {                                /* TAPE BRASS: warm detuned 3-saw/tri brass swell */
+            f32 lo, bp;
+            f32 t0 = tsin(p0) - h3 * tsin(3.0f * p0) + h5 * tsin(5.0f * p0);
+            f32 raw = 0.32f * (saw_bl(p0, d0) + saw_bl(p1, d1) + saw_bl(p2, d2)) + 0.28f * t0 + 0.14f * tsin(p3);
+            SVF_TICK(vf, &v->s[0], raw, lo, bp);
+            (void)bp;
+            x = softclip(lo * 1.4f) * 1.35f;
             break;
-        case 7:
-            x = tsin(p0 + a->idx * (0.3f + 0.7f * body) * 0.45f * tsin(p1));
+        }
+        case 7: {                                /* TAPE STR: Mellotron M400 dual pulse/saw strings + tape hiss */
+            f32 lo, bp, str;
+            v->s[5] += (noise_s(&v->u[0]) - v->s[5]) * 0.22f;
+            str = 0.26f * (saw_bl(p0, d0) + pulse_bl(p0, d0, 0.34f))
+                + 0.26f * (saw_bl(p1, d1) + pulse_bl(p1, d1, 0.62f))
+                + 0.16f * saw_bl(p3, d3) + 0.09f * tsin(p2) + 0.045f * v->s[5];
+            SVF_TICK(vf, &v->s[0], str, lo, bp);
+            x = softclip((lo + 0.32f * bp) * 1.25f) * 1.35f;
             break;
+        }
         case 8:                                  /* DETROIT: dark sub-tine fifth keys */
             x = tsin(p0 + a->idx * VEL_FM(v) * (0.2f + 0.8f * hit) * 0.45f * tsin(p3))
                 + 0.48f * body * tsin(p1) + 0.42f * tsin(p2);
@@ -148,16 +173,14 @@ static void cozy_render(Voice *v, const Blk *b, f32 *out, int n)
 
 static void cozy_post(const Blk *b, f32 *l, f32 *r, int n)
 {
-    f32 cut = 15000.0f * exp2fx(-C.muffle * 4.6f), d2 = C.dust * C.dust;
+    f32 cut = 15000.0f * exp2fx(-C.muffle * 6.5f), d2 = C.dust * C.dust;
     f32 depth = C.sway * 0.7f, tl = 1.0f - depth * (0.5f + 0.5f * C.trem), tr = 1.0f - depth * (0.5f - 0.5f * C.trem);
     f32 pp = d2 * 0.0012f, want = sounding ? 1.0f : 0.3f;
-    Svf rf, mf;
-    int i, radio = C.algo == 7;
+    Svf mf;
+    int i;
     sounding = 0;
-    svf_set(&rf, 1300.0f, 0.9f, b->isr);
     /* Warm resonant SVF for MUFFLE (zero extra SRAM — reuses lp_l/lp_r state) */
     svf_set(&mf, clampf(cut, 160.0f, 15000.0f), 0.75f + 1.65f * C.muffle * (1.0f - 0.3f * C.muffle), b->isr);
-    hum_ph = fractf(hum_ph + 100.0f * (f32)n * b->isr);
     for (i = 0; i < n; i++) {
         f32 nz = noise_s(&dust_rng), x, lo, bp;
         act += (want - act) * 0.00005f;
@@ -168,12 +191,6 @@ static void cozy_post(const Blk *b, f32 *l, f32 *r, int n)
         hiss_lp += (nz - hiss_lp) * 0.3f;
         /* (the pops were 0.5 of full scale: on top of a chord they were the loudest thing in the mix) */
         x = (pop_lp * 0.25f + hiss_lp * 0.02f * (0.4f + C.dust)) * C.dust * act;
-        if (radio) {                             /* RADIO: a small speaker, and the mains under it */
-            f32 m = (l[i] + r[i]) * 0.5f;
-            SVF_TICK(rf, radio_s, m, lo, bp);
-            (void)lo;
-            l[i] = r[i] = softclip(bp * 2.2f) * 0.8f + 0.006f * tsin(hum_ph + (f32)i * 100.0f * b->isr);
-        }
         l[i] = l[i] * tl + x;
         r[i] = r[i] * tr + x;
         SVF_TICK(mf, lp_l, l[i], lo, bp);
@@ -700,7 +717,7 @@ const InstDef inst_cozy = {
     "COZY",
     {255, 176, 138},
     {"DUST", "WOW", "MUFFLE", "SWAY"},
-    {"TINE", "REED", "FELT", "TAPE", "VIBES", "DUSK", "TOY", "RADIO", "DETROIT"},
+    {"TINE", "REED", "FELT", "TAPE", "VIBES", "DUSK", "TAPE BRASS", "TAPE STR", "DETROIT"},
     {{35, 30, 35, 25}, 0, {0, 60, 100, 50}, {0, 55, 0, 0}, {8, 4, 30, 42}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     cozy_block, cozy_note, cozy_render, cozy_post, cozy_draw,

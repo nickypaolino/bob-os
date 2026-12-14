@@ -571,6 +571,95 @@ int main(void)
                   "drum LEVEL P-locks attenuate step 1 relative to step 5");
         }
 
+        /* Per-lane drum ratchets (BK8 RATCHET) */
+        CHECK(sizeof(SqStep) == 9 && sizeof(SqPattern) == 5950,
+              "SqStep stays 9 bytes and SqPattern size unchanged");
+        clear_track();
+        press(BK[0]); trig(0);                               /* step 1: KICK (lane 0) */
+        press(BK[2]); trig(0);                               /* step 1: + HAT (lane 6) */
+        sq_post(SQ_FIELD, 0, SQS_LEN, 1); go(20);            /* short gate (6 ticks) must not cut 4X roll */
+        trig(0);                                             /* open Latched P-Lock on step 1 */
+        {
+            const char *nm = 0, *tx = 0;
+            int v, lo, hi, kick_n = 0, hat_n = 0, hv[8] = {0};
+            enc(H1_ENC_SELECT, -1);                          /* wrap 0 -> 7 (RATCHET) */
+            v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+            CHECK(v == 7 && lo == 0 && hi == 7 && !strcmp(nm, "STEP PAGE") && !strcmp(tx, "RATCHET") &&
+                  (h1_key_leds() >> BK[7] & 1u),
+                  "SELECT wraps to BK8 RATCHET page and lights BK8 LED");
+            press(BK[8]); go(20);                            /* BK9 cycles active drum: HAT -> KICK */
+            CHECK(strstr(h1_toast_now(), "KICK") != 0, "BK9 cycles active drum inside RATCHET");
+            h1_button(H1_BTN_EDIT, 1); enc(H1_ENC_SELECT, 1); h1_button(H1_BTN_EDIT, 0); go(20);
+            CHECK(strstr(h1_toast_now(), "HAT") != 0, "EDIT + SELECT cycles active drum back to HAT");
+            enc(H1_ENC_K1, 4);                               /* COUNT = 4X */
+            enc(H1_ENC_K2, 1);                               /* RAMP = RISE */
+            enc(H1_ENC_K3, 2);                               /* CURVE = DECEL */
+            h1_control_set(H1_ENC_K3, 0); go(20);            /* CURVE = EVEN via control_set */
+            v = h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
+            CHECK(v == 4 && lo == 0 && hi == 7 && !strcmp(nm, "COUNT") && !strcmp(tx, "4X"),
+                  "BK8 K1 exposes COUNT = 4X");
+            v = h1_control(H1_ENC_K2, &lo, &hi, &nm, &tx);
+            CHECK(v == 1 && lo == 0 && hi == 3 && !strcmp(nm, "RAMP") && !strcmp(tx, "RISE"),
+                  "BK8 K2 exposes RAMP = RISE");
+            v = h1_control(H1_ENC_K3, &lo, &hi, &nm, &tx);
+            CHECK(v == 0 && lo == 0 && hi == 3 && !strcmp(nm, "CURVE") && !strcmp(tx, "EVEN"),
+                  "BK8 K3 exposes CURVE = EVEN");
+            v = h1_control(H1_ENC_K4, &lo, &hi, &nm, &tx);
+            CHECK(v == 0 && lo == 0 && hi == 1 && !strcmp(nm, "MODE") && !strcmp(tx, "ALL"),
+                  "BK8 K4 exposes MODE = ALL");
+            CHECK(sq_lock_get(0, 0, SQP_DRUM_RAT(6)) >= 0 && sq_lock_get(0, 0, SQP_DRUM_RAT(0)) < 0,
+                  "ratchet lock is written only for HAT lane");
+            tap(H1_BTN_EDIT); go(20);
+
+            play(150); stop();
+            for (i = 0; i < nons; i++) {
+                if (ons[i].note == 60) kick_n++;
+                else if (ons[i].note == 66 && hat_n < 8) hv[hat_n++] = ons[i].vel;
+            }
+            CHECK(kick_n == 1 && hat_n == 4,
+                  "per-lane ratchet fires 4X on HAT without ratcheting KICK on the same step");
+            CHECK(hat_n == 4 && hv[0] < hv[1] && hv[1] < hv[2] && hv[2] < hv[3],
+                  "RISE ramp increases velocity monotonically across HAT sub-hits");
+
+            trig(0); press(BK[7]); go(20);                   /* re-open BK8 RATCHET */
+            h1_control_set(H1_ENC_K4, 1); go(20);            /* MODE = FILL */
+            tap(H1_BTN_EDIT); go(20);
+            play(150); stop();
+            for (i = 0, kick_n = 0, hat_n = 0; i < nons; i++) {
+                if (ons[i].note == 60) kick_n++;
+                else if (ons[i].note == 66) hat_n++;
+            }
+            CHECK(kick_n == 1 && hat_n == 1, "FILL mode does not ratchet HAT when FILL is inactive");
+            sq_post(SQ_FILL, 1, 0, 0); go(20);
+            play(150); stop();
+            for (i = 0, kick_n = 0, hat_n = 0; i < nons; i++) {
+                if (ons[i].note == 60) kick_n++;
+                else if (ons[i].note == 66) hat_n++;
+            }
+            sq_post(SQ_FILL, 0, 0, 0); go(20);
+            CHECK(kick_n == 1 && hat_n == 4, "FILL mode ratchets HAT when FILL is active");
+
+            trig(0); press(BK[7]); go(20);
+            h1_control_set(H1_ENC_K1, 0); go(20);            /* COUNT = OFF deletes lock */
+            CHECK(sq_lock_get(0, 0, SQP_DRUM_RAT(6)) < 0, "COUNT = OFF deletes ratchet lock");
+            h1_control_set(H1_ENC_K1, 3); go(20);
+            CHECK(sq_lock_get(0, 0, SQP_DRUM_RAT(6)) >= 0, "re-enabling COUNT restores lock");
+            h1_button(H1_BTN_EDIT, 1); enc(H1_ENC_K2, 1); h1_button(H1_BTN_EDIT, 0); go(20);
+            CHECK(sq_lock_get(0, 0, SQP_DRUM_RAT(6)) < 0, "EDIT + turn K2 deletes ratchet lock");
+            h1_control_set(H1_ENC_K1, 4); go(20);
+            tap(H1_BTN_EDIT); go(20);
+            press(BK[2]);
+            h1_button(H1_BTN_EDIT, 1); trig(0); h1_button(H1_BTN_EDIT, 0); go(30); /* delete HAT from step 1 */
+            CHECK(sq_drum_bits(sq_step(0, 0)) == 1 && sq_lock_get(0, 0, SQP_DRUM_RAT(6)) < 0,
+                  "deleting HAT from multi-drum step cleans up HAT ratchet lock");
+            press(BK[0]); trig(4);
+            press(BK[2]); trig(4);
+            sq_post(SQ_SET_LOCK, 4, SQP_DRUM_RAT(6), 4); go(20);
+            sq_post(SQ_CLEAR_NOTE, 6, 0, 0); go(20);
+            CHECK(sq_drum_bits(sq_step(0, 4)) == 1 && sq_lock_get(0, 4, SQP_DRUM_RAT(6)) < 0,
+                  "SQ_CLEAR_NOTE cleans up deleted drum lane ratchet lock");
+        }
+
         /* Single tap SEQ again exits Drum Grid back to PLAY */
         tap(H1_BTN_SEQ); go(30);
         press(W[9]);

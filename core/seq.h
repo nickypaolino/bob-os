@@ -25,8 +25,14 @@ enum { SQP_K1, SQP_K2, SQP_K3, SQP_K4,
        SQP_SHAPE, SQP_RATE, SQP_DEPTH, SQP_TO,
        SQP_LEVEL, SQP_PAN, SQP_SOUND,
        SQP_ECHO, SQP_TIME, SQP_SPACE, SQP_TONE,
-       SQP_N };
+       SQP_RATCHET0,
+       SQP_N = SQP_RATCHET0 + SQ_DRUMS };
 #define SQP_VOICE SQP_ECHO       /* from here on a lock is the pattern's FX, not a voice's */
+#define SQP_DRUM_RAT(d) (SQP_RATCHET0 + ((d) & 15))
+#define SQR_CNT(v)  ((v) & 7u)
+#define SQR_RAMP(v) (((v) >> 3) & 3u)
+#define SQR_CURVE(v) (((v) >> 5) & 3u)
+#define SQR_FILL(v) (((v) >> 7) & 1u)
 
 #define SQF_TRIG  1u             /* a note trig */
 #define SQF_LOCK  2u             /* a lock trig: no note, its locks go to what the track is sounding */

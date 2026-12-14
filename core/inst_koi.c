@@ -21,13 +21,13 @@ typedef struct KAlgo {
 } KAlgo;
 static const KAlgo KA[NALGO] = {
     /* PAN     */ {{1.0f, 2.0f, 3.0f, 5.04f}, {1.0f, 0.5f, 0.32f, 0.07f}, {1.5f, 1.0f, 0.7f, 0.12f}, 0.5f, 0.0f},
-    /* TONGUE  */ {{1.0f, 2.0f, 3.01f, 6.3f}, {1.0f, 0.22f, 0.1f, 0.05f}, {3.2f, 1.8f, 0.9f, 0.25f}, 0.25f, 0.4f},
+    /* LOG DRUM */ {{1.0f, 2.0f, 3.0f, 4.98f}, {1.0f, 0.55f, 0.35f, 0.12f}, {1.15f, 0.14f, 0.06f, 0.03f}, 0.65f, 0.0f},
     /* KALIMBA */ {{1.0f, 2.0f, 5.8f, 12.3f}, {1.0f, 0.12f, 0.3f, 0.1f}, {1.1f, 0.5f, 0.09f, 0.03f}, 0.6f, 0.0f},
     /* MARIMBA */ {{1.0f, 3.98f, 9.9f, 2.0f}, {1.0f, 0.32f, 0.1f, 0.04f}, {0.55f, 0.13f, 0.045f, 0.3f}, 0.7f, 0.0f},
-    /* DROPS   */ {{1.0f, 2.0f, 3.2f, 4.7f}, {1.0f, 0.15f, 0.06f, 0.0f}, {0.3f, 0.12f, 0.06f, 0.05f}, 0.08f, 0.0f},
-    /* GAMELAN */ {{1.0f, 2.76f, 5.4f, 8.93f}, {1.0f, 0.5f, 0.28f, 0.14f}, {2.4f, 1.5f, 0.7f, 0.3f}, 0.6f, 2.2f},
-    /* BOWL    */ {{1.0f, 2.71f, 5.15f, 8.4f}, {1.0f, 0.55f, 0.26f, 0.1f}, {7.0f, 5.0f, 2.6f, 1.2f}, 0.15f, 0.7f},
-    /* RAIN    */ {{1.0f, 3.0f, 6.2f, 10.1f}, {1.0f, 0.3f, 0.14f, 0.05f}, {0.35f, 0.16f, 0.07f, 0.03f}, 0.4f, 0.0f},
+    /* DONK     */ {{1.0f, 2.0f, 4.0f, 3.0f}, {1.0f, 0.8f, 0.25f, 0.1f}, {0.42f, 0.085f, 0.03f, 0.05f}, 0.25f, 0.0f},
+    /* GAMELAN  */ {{1.0f, 2.76f, 5.4f, 8.93f}, {1.0f, 0.5f, 0.28f, 0.14f}, {2.4f, 1.5f, 0.7f, 0.3f}, 0.6f, 2.2f},
+    /* KOTO     */ {{1.0f, 2.0f, 3.01f, 5.05f}, {1.0f, 0.65f, 0.35f, 0.18f}, {2.2f, 0.95f, 0.35f, 0.11f}, 0.85f, 0.9f},
+    /* MICRO    */ {{1.0f, 2.0f, 3.02f, 5.18f}, {1.0f, 0.55f, 0.35f, 0.22f}, {0.34f, 0.095f, 0.055f, 0.035f}, 0.6f, 0.0f},
     /* VACTROL */ {{1.0f, 2.0f, 3.0f, 5.0f}, {1.0f, 0.45f, 0.25f, 0.12f}, {0.95f, 0.35f, 0.15f, 0.07f}, 0.35f, 0.0f},
 };
 
@@ -58,12 +58,12 @@ static void koi_note(Voice *v, const Blk *b)
     for (i = 0; i < 4; i++)
         v->s[i] = 1.0f;                          /* every partial struck at once */
     v->s[4] = 1.0f;                              /* the knock */
-    v->s[5] = 1.0f;                              /* DROPS: how far below the note it still is */
-    v->s[6] = 0.1f + 0.3f * rng_f(&v->u[0]);     /* RAIN: until the next drop */
+    v->s[5] = 1.0f;                              /* LOG DRUM / DONK / KOTO: pitch thump/twang */
+    v->s[6] = 0.0f;
     v->s[7] = 0.0f;
     v->s[8] = 1.0f;
     v->s[9] = 0.0f;                              /* the soft mallet's way in */
-    v->s[11] = v->s[12] = 0.0f;                  /* VACTROL LPG SVF state */
+    v->s[11] = v->s[12] = v->s[13] = 0.0f;       /* LPG / Karplus SVF & feedback state */
 }
 
 static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
@@ -71,33 +71,25 @@ static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
     const KAlgo *a = &KA[K.algo];
     Svf lpg;
     f32 dt = (f32)n * b->isr, pitch = v->pitch + b->bend, m = K.mallet, ks, f, d0, d[4], g[4], d4, rd, inv, hit, hk, nlp = v->s[10], nk, att = v->s[9], da, atk, amp;
-    f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], p4 = v->ph[4], strike;
+    f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], p4 = v->ph[4], strike, fb = v->s[13];
     int algo = K.algo, i, k;
-    f32 trim = algo == 4 ? 0.8f : (algo == 7 || algo == 3 || algo == 8 ? 0.68f : 0.55f);
+    f32 trim = (algo == 1 || algo == 4) ? 0.78f : (algo == 7 || algo == 3 || algo == 8 ? 0.72f : (algo == 6 ? 0.68f : 0.55f));
 
-    if (algo == 7) {                             /* RAIN: while you hold it, it keeps landing, here and octaves up */
-        if (v->gate) {
-            v->s[6] -= dt;
-            if (v->s[6] <= 0.0f) {
-                static const f32 UP[6] = {0.0f, 12.0f, 12.0f, 24.0f, 19.0f, 0.0f};
-                v->s[7] = UP[(rng_next(&v->u[0]) >> 8) % 6u];
-                v->s[8] = 0.3f + 0.7f * rng_f(&v->u[0]);
-                for (k = 0; k < 4; k++) v->s[k] = 1.0f;
-                v->s[4] = 1.0f;
-                v->s[6] = 0.05f + rng_f(&v->u[0]) * (0.55f - 0.42f * K.ripple);
-            }
-        }
-    } else {
-        v->s[7] = 0.0f;
-        v->s[8] = 1.0f;
-    }
+    v->s[7] = 0.0f;
+    v->s[8] = 1.0f;
     amp = v->s[8];
     hit = v->s[4];
     pitch += v->s[7];
     pitch -= K.sink * K.sink * 5.0f * (1.0f - exp2fx(-v->age * 4.0f));          /* SINK: the note bends as it goes under */
-    if (algo == 4) {                             /* DROPS: it comes up to the note from below, fast */
-        pitch -= 15.0f * v->s[5];
-        v->s[5] *= exp2fx(-dt * 1.4427f / 0.028f);
+    if (algo == 1) {                             /* LOG DRUM: crisp downward woody pitch thump */
+        pitch += (10.0f + 8.0f * m) * v->s[5];
+        v->s[5] *= exp2fx(-dt * 1.4427f / 0.016f);
+    } else if (algo == 4) {                      /* DONK: tight rubbery pitch snap */
+        pitch += 5.0f * v->s[5];
+        v->s[5] *= exp2fx(-dt * 1.4427f / 0.011f);
+    } else if (algo == 6) {                      /* KOTO: subtle plectrum string tension settle */
+        pitch += (0.35f + 0.5f * m) * v->s[5];
+        v->s[5] *= exp2fx(-dt * 1.4427f / 0.020f);
     }
     ks = clampf(exp2fx((60.0f - pitch) * (1.0f / 30.0f)), 0.35f, 2.2f);       /* low bars ring longer */
     f = mtof(pitch);
@@ -111,6 +103,13 @@ static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
         if (d[k] > 0.42f) { d[k] = 0.0f; g[k] = 0.0f; }                          /* too high to be a pitch any more */
         g[k] *= v->s[k];
     }
+    if (algo == 7) {                             /* MICRO: stochastic harmonic shimmer partial */
+        static const f32 SHIM_R[4] = {3.0f, 4.0f, 5.0f, 6.0f};
+        int si = iclamp((int)(v->r1 * 4.0f), 0, 3);
+        d[3] = d0 * (SHIM_R[si] + 0.015f * v->r2);
+        if (d[3] > 0.42f) { d[3] = 0.0f; g[3] = 0.0f; }
+        v->s[6] += (rng_f(&v->u[0]) - v->s[6]) * 0.04f;
+    }
     /* RIPPLE: a second bar a few cycles a second away from the first */
     d4 = d0 + (a->beat + K.ripple * (0.5f + 6.0f * K.ripple)) * b->isr;
     rd = minf(0.85f, a->beat > 0.0f ? 0.3f + K.ripple : K.ripple * 1.5f);
@@ -118,17 +117,46 @@ static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
     strike = a->strike * (0.12f + 1.5f * m * m);
     nk = 0.06f + 0.7f * m;
     hk = 1.0f - b->isr / (0.003f + 0.012f * (1.0f - m));
-    atk = 0.007f * (1.0f - m) * (1.0f - m) + (algo == 4 ? 0.004f : 0.0f) + (algo == 6 ? 0.012f : 0.0f);
+    atk = 0.007f * (1.0f - m) * (1.0f - m);
     da = atk > 0.0f ? b->isr / atk : 1.0f;
-    if (algo == 8) {                             /* VACTROL: Buchla 292 wavefolded FM LPG pluck */
+    if (algo == 6) {                             /* KOTO: Karplus-inspired harmonic damping LPF */
+        f32 koto_c = clampf(f * (1.8f + (3.5f + 10.0f * m * VEL_FM(v)) * v->s[1] * v->s[1]), 140.0f, 13000.0f);
+        svf_set(&lpg, koto_c, 0.85f + 0.7f * m, b->isr);
+    } else if (algo == 7) {                      /* MICRO: resonant woody pluck filter */
+        f32 micro_c = clampf(f * (1.4f + (2.5f + 6.5f * m) * v->s[1] * v->s[1]) * (0.85f + 0.3f * v->r2), 140.0f, 12000.0f);
+        svf_set(&lpg, micro_c, 2.1f + 2.6f * K.ripple, b->isr);
+    } else if (algo == 8) {                      /* VACTROL: Buchla 292 wavefolded FM LPG pluck */
         f32 lpg_c = clampf((140.0f + 5600.0f * v->s[0] * v->s[0]) * (0.4f + 1.4f * m), 120.0f, 14000.0f);
         svf_set(&lpg, lpg_c, 0.9f + 1.4f * K.ripple, b->isr);
+    } else {
+        lpg.g = lpg.k = lpg.a1 = lpg.a2 = lpg.a3 = 0.0f;
     }
 
     for (i = 0; i < n; i++) {
         f32 x;
         nlp += (noise_s(&v->u[0]) - nlp) * nk;
-        if (algo == 8) {
+        if (algo == 1) {                         /* LOG DRUM: hollow woody FM sub-log drum */
+            f32 fm_log = (0.45f + 1.35f * m) * VEL_FM(v);
+            f32 body = tsin(p0 + fm_log * (0.55f * v->s[1] * tsin(p1) + 0.45f * v->s[2] * tsin(p2)));
+            x = softclip(body * (1.15f + 0.5f * m)) * v->s[0] + 0.25f * rd * v->s[0] * tsin(p4) + nlp * hit * strike * 0.65f;
+        } else if (algo == 4) {                  /* DONK: UKG 1:2 hollow rubbery FM bass */
+            f32 fm_donk = (0.8f + 2.4f * m) * VEL_FM(v) * v->s[1];
+            f32 donk = tsin(p0 + fm_donk * tsin(p1) + 0.35f * fm_donk * v->s[2] * tsin(p2));
+            x = softclip((donk + 0.22f * rd * tsin(p4)) * 1.2f) * v->s[0] + nlp * hit * strike * 0.4f;
+        } else if (algo == 6) {                  /* KOTO: FM harmonic plucked string + plectrum click */
+            f32 fm_k = (0.28f + 0.42f * m * v->s[1]) * VEL_FM(v);
+            f32 lo, bp, str;
+            fb = tsin(p0 + fm_k * fb + 0.25f * v->s[2] * tsin(p1));
+            str = fb + rd * tsin(p4 + fm_k * 0.7f * tsin(p4)) + 0.35f * v->s[3] * tsin(p2) + nlp * hit * strike;
+            SVF_TICK(lpg, &v->s[11], str, lo, bp);
+            (void)bp;
+            x = lo * v->s[0] * 1.1f;
+        } else if (algo == 7) {                  /* MICRO: minimal resonant woody pluck + stochastic shimmer */
+            f32 lo, bp;
+            f32 wood = tsin(p0 + (0.35f + 1.1f * m * v->s[2]) * tsin(p1)) + 0.4f * v->s[2] * tsin(p2) + 0.32f * nlp * hit * strike;
+            SVF_TICK(lpg, &v->s[11], wood, lo, bp);
+            x = softclip((lo * 0.72f + bp * 0.52f) * 1.15f) * v->s[0] + (0.14f + 0.22f * K.ripple) * v->s[6] * v->s[3] * tsin(p3) + 0.25f * rd * v->s[0] * tsin(p4);
+        } else if (algo == 8) {
             f32 fm = tsin(p0 + (0.4f + 1.8f * m * v->s[1]) * tsin(p1) + 0.3f * K.ripple * tsin(p2));
             f32 fold = tsin(fm * (0.28f + 0.62f * m * v->s[0])) + 0.35f * nlp * hit * strike;
             f32 lo, bp;
@@ -153,6 +181,7 @@ static void koi_render(Voice *v, const Blk *b, f32 *out, int n)
     v->s[4] = hit;
     v->s[9] = att;
     v->s[10] = nlp;
+    v->s[13] = fb;
 }
 
 static void koi_post(const Blk *b, f32 *l, f32 *r, int n)
@@ -832,7 +861,7 @@ const InstDef inst_koi = {
     "KOI",
     {104, 238, 150},
     {"MALLET", "RIPPLE", "LINGER", "SINK"},
-    {"PAN", "TONGUE", "KALIMBA", "MARIMBA", "DROPS", "GAMELAN", "BOWL", "RAIN", "VACTROL"},
+    {"PAN", "LOG DRUM", "KALIMBA", "MARIMBA", "DONK", "GAMELAN", "KOTO", "MICRO", "VACTROL"},
     {{50, 30, 50, 8}, 0, {0, 60, 100, 78}, {0, 55, 0, 0}, {22, 5, 46, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     koi_block, koi_note, koi_render, koi_post, koi_draw,

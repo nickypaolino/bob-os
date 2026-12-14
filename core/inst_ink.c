@@ -46,7 +46,7 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
     Svf f, f2;
     int algo = I.algo, i;
     f32 dt = (f32)n * b->isr, pitch, vib, d, cut, q = 1.2f, drive = 1.0f + 3.0f * I.press * I.press, breath = I.dry * I.dry * 0.5f, thin = I.dry * 0.75f;
-    f32 pa = v->ph[0], pb = v->ph[2], hp = v->s[8], x1 = v->s[9], outg = (algo == 6 ? 2.4f : 0.8f);
+    f32 pa = v->ph[0], pb = v->ph[2], hp = v->s[8], x1 = v->s[9], outg = (algo == 6 ? 2.4f : (algo == 1 ? 1.30f : (algo == 5 ? 1.05f : 0.8f)));
     f32 ds = 0.0f;
 
     v->s[0] += (v->pitch - v->s[0]) * I.kslide;
@@ -66,38 +66,58 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
     d = minf(mtof(pitch) * b->isr, 0.45f);
     ds = minf(d * (1.3f + 4.8f * I.press + 2.4f * exp2fx(-v->age * 6.0f)), 0.45f);
     cut = 500.0f * exp2fx(I.press * 4.6f + (pitch - 60.0f) * (1.0f / 16.0f) + 1.2f * exp2fx(-v->age * 7.0f));
-    if (algo == 1) q = 2.6f;
-    if (I.dry > 0.5f) q += (I.dry - 0.5f) * 7.5f;   /* expose filter resonance Q above 50% DRY */
+    if (algo == 1) {
+        cut = 320.0f * exp2fx(I.press * 1.45f + 0.45f * exp2fx(-v->age * 8.0f));
+        q = 3.8f;
+    } else if (algo == 5) {
+        cut = 420.0f * exp2fx(I.press * 3.8f + (pitch - 60.0f) * (1.0f / 16.0f));
+        q = 1.4f + 0.8f * I.press;
+    }
+    if (I.dry > 0.5f) q += (I.dry - 0.5f) * (algo == 1 ? 4.5f : 7.5f); /* expose filter resonance Q above 50% DRY */
     if (algo == 8) { q = 4.2f + 4.2f * I.press; drive *= 2.4f; }
     if (algo == 6) drive *= 6.0f;
     if (algo == 6) thin *= 0.3f;
     svf_set(&f, cut, q, b->isr);
-    svf_set(&f2, algo == 8 ? 110.0f * exp2fx(I.dry * 4.5f) : 1250.0f, algo == 8 ? (3.5f + 4.0f * I.dry) : 4.0f, b->isr);
+    svf_set(&f2, algo == 8 ? 110.0f * exp2fx(I.dry * 4.5f)
+                           : (algo == 1 ? 720.0f * exp2fx(I.press * 1.85f + 0.6f * exp2fx(-v->age * 6.0f))
+                                        : (algo == 5 ? (pitch < 55.0f ? 280.0f : 480.0f) : 1250.0f)),
+            algo == 8 ? (3.5f + 4.0f * I.dry) : (algo == 1 ? (4.2f + 3.2f * I.dry) : (algo == 5 ? 2.2f : 4.0f)), b->isr);
 
     for (i = 0; i < n; i++) {
-        f32 x, lo, bp, nz = noise_s(&v->u[0]);
-        if (algo == 2 || algo == 4) {            /* breath is not hiss: its top comes off */
-            v->s[3] += 0.28f * (nz - v->s[3]);
+        f32 x, lo, bp, nz = noise_s(&v->u[0]), rosin = 0.0f;
+        if (algo == 2 || algo == 4 || algo == 5) { /* breath / rosin is not raw hiss */
+            v->s[3] += (algo == 5 ? 0.32f : 0.28f) * (nz - v->s[3]);
+            rosin = nz - v->s[3];
             nz = v->s[3] * 2.2f;
         }
         switch (algo) {
         default: x = saw_bl(pa, d); break;                                           /* BRUSH */
-        case 1: x = pulse_bl(pa, d, 0.5f); break;                                    /* REED */
+        case 1: x = saw_bl(pa, d) * 0.75f + pulse_bl(pa, d, 0.22f) * 0.40f; break;   /* TALK: harmonic carrier for dual-formant talkbox */
         case 2: x = tsin(pa) + 0.2f * tsin(pa * 2.0f) + 0.25f * nz; break;           /* FLUTE */
         case 3: x = saw_bl(pb, ds) * 0.85f + saw_bl(pa, d) * 0.25f; break;           /* SYNC: hard-sync mono lead */
         case 4: x = tsin(pa) + 0.06f * nz; break;                                    /* WHISTLE */
-        case 5: x = tsin(pa + 0.06f * x1); break;                                    /* THEREMIN */
+        case 5: x = saw_bl(pa, d) * 0.72f + tsin(pa) * 0.28f + (0.04f + 0.14f * I.press) * rosin; break; /* BOWED: cello/violin + rosin */
         case 6: x = saw_bl(pa, d); break;                                            /* FUZZ */
         case 7: x = pulse_bl(pa, d, 0.5f) * 0.8f; break;                             /* GLITCH (bandlimited!) */
         case 8: x = saw_bl(pa, d) * 0.7f + pulse_bl(pa, d, 0.28f) * 0.5f; break;     /* SCREAM (MS-20 dual HPF+LPF) */
         }
-        x1 = x;
+        (void)x1;
         x = softclip((x + breath * nz * 1.5f) * drive) * (1.0f / (0.6f + 0.4f * drive));
-        if (algo == 2 || algo == 4 || algo == 5)
+        if (algo == 2 || algo == 4)
             lo = x;
         else
             SVF_TICK(f, &v->s[1], x, lo, bp);
-        if (algo == 8) {                         /* SCREAM: resonant MS-20 HPF after LPF */
+        if (algo == 1) {                         /* TALK: resonant formant f2 swept by PRESS */
+            f32 l2, b2;
+            SVF_TICK(f2, &v->s[6], x, l2, b2);
+            (void)l2;
+            lo = softclip((lo * 0.50f + bp * 0.85f + b2 * 1.25f) * 1.15f);
+        } else if (algo == 5) {                  /* BOWED: wooden cello/violin body resonance */
+            f32 l2, b2;
+            SVF_TICK(f2, &v->s[6], lo, l2, b2);
+            (void)l2;
+            lo = lo * 0.82f + b2 * 0.32f;
+        } else if (algo == 8) {                  /* SCREAM: resonant MS-20 HPF after LPF */
             f32 l2, b2;
             SVF_TICK(f2, &v->s[6], lo, l2, b2);
             lo = softclip((lo - l2 - b2 * f2.k + b2 * 0.45f) * 1.6f) * 0.8f;
@@ -546,7 +566,7 @@ const InstDef inst_ink = {
     "INK",
     {255, 232, 196},
     {"SLIDE", "SHAKE", "PRESS", "DRY"},
-    {"BRUSH", "REED", "FLUTE", "SYNC", "WHISTLE", "THEREMIN", "FUZZ", "GLITCH", "SCREAM"},
+    {"BRUSH", "TALK", "FLUTE", "SYNC", "WHISTLE", "BOWED", "FUZZ", "GLITCH", "SCREAM"},
     {{35, 30, 50, 10}, 0, {12, 50, 85, 40}, {0, 55, 0, 0}, {22, 4, 30, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.28f,
     ink_block, ink_note, ink_render, 0, ink_draw,

@@ -82,14 +82,17 @@ int main(void)
     CHECK(h1_algorithm() == 8, "on LAVA ALGORITHM turns on from QUAKE to HOOVER");
     h1_encoder(H1_ENC_ALGO, 1);
     CHECK(h1_algorithm() == 0, "and from HOOVER round to MOLTEN");
-    to(3, 7);                                    /* HAUNT has eight algorithms */
+    to(3, 7);                                    /* HAUNT also has nine algorithms now (IMPACT) */
     h1_encoder(H1_ENC_ALGO, 1);
-    CHECK(h1_algorithm() == 0, "on another instrument it goes round after the eighth");
+    CHECK(h1_algorithm() == 8, "on HAUNT ALGORITHM turns on from the eighth to the ninth");
+    h1_encoder(H1_ENC_ALGO, 1);
+    CHECK(h1_algorithm() == 0, "and from the ninth round to the first");
     h1_control_set(H1_ENC_ALGO, 8);
-    CHECK(h1_algorithm() == 7, "and cannot be set to a ninth");
+    CHECK(h1_algorithm() == 8, "and can be set to the ninth");
     CHECK(1u + 15u * NALGO + 8u <= 255u && PART_INST(PART(13, 8)) == 13 && PART_ALGO(PART(13, 8)) == 8 && !PART_SOME(0),
           "a part fits sixteen instruments of nine in a byte, and 0 is none");
-    CHECK(!part_ok(PART(3, 8)) && part_ok(PART(LAVA, 8)), "a ninth algorithm is a part only where there is one");
+    CHECK(part_ok(PART(3, 8)) && part_ok(PART(LAVA, 8)) && !part_ok(PART(NINST, 0)),
+          "a ninth algorithm is a part where there is one, and out-of-range instrument is not");
 
     /* ---- HOOVER sounds, as loud as the rest ---- */
     for (a = 0; a < NALGO; a++) {
@@ -168,7 +171,8 @@ int main(void)
     to(11, 4);
     h1_midi(0xB0, 22, 0);
     memcpy(blob, h1_state(&size), size);
-    CHECK(size == 3344u, "a version 9 state is 3344 bytes");
+    CHECK(size == sizeof(H1State) && size == 3536u && H1_VERSION_9_SIZE == 3344u,
+          "a version 10 state is 3536 bytes (v9 was 3344)");
     ((H1State *)(void *)blob)->ninst = 12;
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "it loads");

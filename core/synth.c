@@ -24,11 +24,11 @@ static const f32 algo_gain[NINST][NALGO] = {           /* (0: an algorithm the i
     /* COZY   */ {1.334f, 1.413f, 1.000f, 0.794f, 1.334f, 1.189f, 1.334f, 1.334f, 1.189f},
     /* ORBIT  */ {1.122f, 0.794f, 0.794f, 0.794f, 0.794f, 0.668f, 0.668f, 0.750f, 0.841f},
     /* KOI    */ {1.000f, 1.000f, 1.189f, 1.189f, 1.122f, 1.000f, 0.750f, 1.259f, 1.059f},
-    /* HAUNT  */ {0.794f, 0.841f, 0.750f, 1.679f, 0.668f, 1.413f, 1.000f, 1.000f, 0.000f},
+    /* HAUNT  */ {0.794f, 0.841f, 0.750f, 1.679f, 0.668f, 1.413f, 1.000f, 1.000f, 0.891f},
     /* TIDE   */ {1.000f, 1.000f, 1.334f, 1.259f, 0.891f, 1.334f, 1.259f, 0.841f, 0.944f},
-    /* PIP    */ {0.841f, 1.000f, 1.000f, 1.000f, 0.841f, 1.585f, 1.000f, 1.000f, 0.000f},
+    /* PIP    */ {0.841f, 1.000f, 1.000f, 1.000f, 0.841f, 1.585f, 1.000f, 1.000f, 0.944f},
     /* BONK   */ {0.794f, 1.000f, 1.000f, 1.000f, 0.668f, 0.891f, 0.891f, 1.000f, 0.794f},
-    /* URCHIN */ {1.000f, 1.122f, 0.891f, 1.122f, 1.413f, 1.189f, 1.189f, 1.000f, 1.059f},
+    /* URCHIN */ {0.944f, 0.944f, 0.891f, 0.944f, 0.841f, 0.891f, 1.000f, 0.944f, 0.891f},
     /* ACID   */ {1.059f, 1.059f, 0.750f, 0.708f, 0.841f, 0.944f, 1.259f, 0.750f, 0.708f},
     /* LAVA   */ {0.841f, 0.794f, 1.000f, 0.891f, 1.000f, 0.891f, 1.496f, 1.000f, 1.426f},
     /* KNOT   */ {1.000f, 0.891f, 1.000f, 0.668f, 0.841f, 1.259f, 0.841f, 0.841f, 0.944f},
@@ -46,37 +46,48 @@ static Blk blk;                                  /* the numbers of the instrumen
 /* What the engine keeps for each instrument while it sounds. The sequencer's tracks on other instruments
  * go on sounding beside the one in hand, so every one of them needs its own eased
  * knobs, LFO and envelope rates. */
-typedef struct Lfo { f32 ph, sh, drift; } Lfo;
+typedef struct Lfo {
+    f32 ph, sh, drift, out, cycle_pos;
+    uint8_t init, active, mode_was;
+} Lfo;
+typedef struct ModSmooth {
+    f32 kmod[4], bend;
+    uint8_t init;
+} ModSmooth;
 typedef struct Mod {                             /* what the LFO and ENV pages make of a control block */
-    f32 kmod;                                    /* what the LFO adds to a knob, and which (-1: none) */
-    int kmod_k;
-    f32 vol, panmod, bend, lfo;
+    f32 kmod[4];                                 /* what the LFOs add to each knob */
+    f32 vol, panmod, bend, lfo, lfo2;
     f32 att, kd, sus, kr;                        /* the envelope's rates */
+    f32 matt, mdec, menv_amt;                    /* mod envelope rates & amount */
+    int8_t menv_dest;                            /* 0=OFF, 1..4=K1..K4, 5=PITCH */
 } Mod;
 typedef struct IRun {
     Blk b;                                       /* its numbers for this control block */
     f32 knob_s[4];                               /* the knobs of the algorithm in hand, eased */
     Mod m;
-    Lfo lf;                                      /* its own LFO, while it is not the one in hand */
+    Lfo lf, lf2;                                 /* its own LFOs, while it is not the one in hand */
+    ModSmooth ms;
     f32 ig;                                      /* its own volume (INST_VOL) as a gain, eased: what the mix takes of it */
     f32 last_pitch;
     uint32_t at;                                 /* the control block b is for */
     uint32_t adv;                                /* the control block its own clocks last moved in */
     uint16_t linger;                             /* control blocks its post still runs after its last voice */
     uint8_t owner;                               /* the part its block() was last called for */
+    uint8_t retrig;                              /* key sync / 1-shot LFO retrig pending in this block */
 } IRun;
 #define LINGER 400                               /* 0.3 s */
 static IRun ir[NINST];
 static uint32_t blkno = 16;
-static Lfo lfo_live;                             /* the LFO of the instrument in hand: one clock across instruments */
-static uint32_t lfo_rng = 0x1F0C1F0Cu;
+static Lfo lfo_live, lfo2_live;                  /* the LFOs of the instrument in hand: one clock across instruments */
+static ModSmooth lfo_live_ms;
+static uint32_t lfo_rng = 0x1F0C1F0Cu, lfo2_rng = 0x5A3C961Bu;
 static f32 run_time;
 static uint32_t stamp_ctr;
 static f32 last_pitch = 60.0f;
 static volatile uint32_t note_count, hand_count;
 static volatile f32 hand_pitch;
 static volatile f32 level_out;
-static volatile f32 lfo_out;
+static volatile f32 lfo_out, lfo2_out, lfo_ph_out[2];
 static volatile f32 beat_out;
 
 static f32 scope[SCOPE_N];
@@ -207,6 +218,22 @@ void eng_load(int pct)
 }
 int eng_vcap(void) { return vcap; }
 static int voice_key(const Voice *v);
+static void lfo_retrig(Lfo *lf, uint8_t c0, uint32_t *rng)
+{
+    int mode = lfo_cfg_mode(c0);
+    if (!mode)
+        return;
+    lf->init = 1;
+    lf->active = 1;
+    lf->mode_was = (uint8_t)mode;
+    lf->ph = 0.0f;
+    lf->cycle_pos = 0.0f;
+    lf->sh = rng_s(rng);
+    if (lf->sh == 0.0f)
+        lf->sh = 0.5f;
+}
+
+static struct { Lfo was, now, was2, now2; ModSmooth ms_was, ms_now; uint32_t at; } sql[SQ_TRACKS];
 static const Blk *sq_set(int part, int vi);
 static SqVoice sq_next;                         /* what the voice about to start carries: eng_sq_on */
 /* the oldest sounding voice that is held (gated 1) or let go (0); same: only those of sq_next's track */
@@ -314,14 +341,33 @@ static void voice_on_part(int note, int part, int seq, int vel)
     v->note = (uint8_t)note;
     v->gate = 1;
     v->stage = 1;
+    v->menv = 0.0f;
+    v->mstage = 1;
     v->age = 0.0f;
     v->stamp = ++stamp_ctr;
     v->pan = clampf(((f32)note - 64.0f) * (1.0f / 40.0f), -0.45f, 0.45f);
     v->r1 = rng_f(&eng_rng);
     v->r2 = rng_f(&eng_rng);
-    /* (a trig's note starts on its track's settings, as it then sounds: an instrument that reads its knobs
-     * at the note, as TILT's BOUNCE does, would take the hand's otherwise, #52) */
-    b = (seq && sq_next.trk) ? sq_set(part, (int)(v - voices)) : part_set(part);
+    if (seq && sq_next.trk) {
+        int t = (sq_next.trk - 1) & (SQ_TRACKS - 1);
+        if (sql[t].at != blkno) {
+            sql[t].was = sql[t].now;
+            sql[t].was2 = sql[t].now2;
+            sql[t].ms_was = sql[t].ms_now;
+            sql[t].at = blkno;
+        }
+        lfo_retrig(&sql[t].was, st.lfo_cfg[inst][0], &lfo_rng);
+        lfo_retrig(&sql[t].was2, st.lfo_cfg[inst][2], &lfo2_rng);
+        b = sq_set(part, (int)(v - voices));
+    } else {
+        Lfo *lf1 = (inst == cur_i) ? &lfo_live : &ir[inst].lf;
+        Lfo *lf2 = (inst == cur_i) ? &lfo2_live : &ir[inst].lf2;
+        lfo_retrig(lf1, st.lfo_cfg[inst][0], inst == cur_i ? &eng_rng : &lfo_rng);
+        lfo_retrig(lf2, st.lfo_cfg[inst][2], &lfo2_rng);
+        ir[inst].retrig = 1;
+        ir[inst].owner = 0;
+        b = part_set(part);
+    }
     insts[inst]->note(v, b);
     v->serial++;
     if (inst == cur_i) {
@@ -955,6 +1001,8 @@ static void switch_instrument(int i)
         voices[v].idx = (uint8_t)v;
     }
     ir[i].at = blkno - 2u;                       /* (its knobs are taken as they stand, not eased from where they were) */
+    lfo_live_ms.init = 0;
+    lfo_out = lfo2_out = 0.0f;
     for (j = 0; j < NINST; j++)
         ir[j].linger = 0;                        /* (every voice is gone: nothing of another instrument rings on) */
 }
@@ -967,83 +1015,240 @@ static void switch_instrument(int i)
 static f32 blk_time;
 
 /* ---- the LFO in time with the music (RATE above 100) --------------------------------------
- * Ticks since the transport started, round in four bars (every division goes into four bars a whole
- * number of times). Written once a block, before any voice reads it. */
-static f32 sync_pos;
+ * Continuous fractional tick accumulator so dotted/triplet sync divisions never glitch on bar wraps. */
+static uint32_t sync_tick_i;
+static f32 sync_tick_f;
 static int sync_run;
-static const uint8_t SYNC_DIV[LFO_NSYNC] = {0, 0, 0, 192, 96, 48, 24};   /* 0: 4, 2 and 1 bars */
-static f32 sync_ticks(int i) { return i < 3 ? (f32)((4 >> i) * seq_bar_ticks()) : (f32)SYNC_DIV[i]; }
+/* 101..107 preserved for legacy patch compatibility (4 BAR..1/16); 108..113: 1/4D, 1/4T, 1/8D, 1/8T, 1/16T, 1/32 */
+static const uint8_t SYNC_DIV[LFO_NSYNC] = {0, 0, 0, 192, 96, 48, 24, 144, 64, 72, 32, 16, 12};
+static uint32_t sync_ticks_i(int i)
+{
+    return i < 3 ? (uint32_t)((4 >> i) * seq_bar_ticks()) : (uint32_t)SYNC_DIV[i];
+}
 
 static void sync_tick(f32 dticks)
 {
     int run = sq_playing();
-    f32 four = sync_ticks(0);
-    sync_pos = run && !sync_run ? 0.0f : sync_pos + dticks;
-    while (sync_pos >= four)
-        sync_pos -= four;
+    if (run && !sync_run) {
+        sync_tick_i = 0;
+        sync_tick_f = 0.0f;
+    } else {
+        sync_tick_f += dticks;
+        while (sync_tick_f >= 1.0f) {
+            sync_tick_f -= 1.0f;
+            sync_tick_i++;
+        }
+    }
     sync_run = run;
 }
 
-/* An LFO moved on a control block and put on its target, and the envelope's rates: from an LFO page and an
- * ENV page (an instrument's, or a track's) */
-static void mod_run(Mod *m, const uint8_t *lfo_p, const uint8_t *env_p, Lfo *lf, uint32_t *rng, int live)
+static f32 lfo_step(Lfo *lf, const uint8_t *lfo_p, uint8_t c0, uint8_t c1, uint32_t *rng, f32 dt, f32 brate)
 {
-    f32 dt = (f32)CTRL * ISR, brate = SR / (f32)CTRL, lfo, depth, f;
-    int target;
-    if (lfo_p[1] > 100) {                        /* a division of the beat, its phase the transport's */
-        f32 len = sync_ticks(imin(lfo_p[1], 100 + LFO_NSYNC) - 101), ph = sync_pos / len;
-        f = (f32)iclamp(st.glo[0], 40, 240) * (96.0f / 60.0f) / len;
-        ph -= (f32)ifloor(ph);
-        if (sync_run ? ph < lf->ph : lf->ph + f * dt >= 1.0f)
-            lf->sh = rng_s(rng);
-        if (!sync_run) {                         /* stopped: at the tempo, from where it is */
-            ph = lf->ph + f * dt;
-            ph -= (f32)ifloor(ph);
-        }
-        lf->ph = ph;
+    int shape = lfo_p[0] < 8 ? lfo_p[0] : 0;
+    int rate = lfo_p[1];
+    int mode = lfo_cfg_mode(c0);
+    int pol = lfo_cfg_pol(c0);
+    f32 ph_off = (f32)lfo_cfg_phase(c0, c1) * (1.0f / 24.0f);
+    int slew_p = lfo_cfg_slew(c1);
+    int was_init = lf->init;
+    f32 f, eval_ph, raw, slew_s;
+
+    if (!was_init) {
+        lf->init = 1;
+        lf->mode_was = (uint8_t)mode;
+        lf->active = (uint8_t)(mode != 2);
+        lf->sh = rng_s(rng);
+        if (lf->sh == 0.0f) lf->sh = 0.5f;
+        lf->drift = 0.0f;
+        lf->ph = 0.0f;
+        lf->cycle_pos = 0.0f;
     } else {
-        f = 0.05f * exp2fx((f32)lfo_p[1] * 0.09f);
-        lf->ph += f * dt;
-        if (lf->ph >= 1.0f) {
-            lf->ph -= (f32)ifloor(lf->ph);
-            lf->sh = rng_s(rng);
+        if (mode == 2 && lf->mode_was != 2)
+            lf->active = 0;
+        else if (mode != 2)
+            lf->active = 1;
+        lf->mode_was = (uint8_t)mode;
+    }
+
+    if (rate > 100) {
+        int idx = imin(rate, 100 + LFO_NSYNC) - 101;
+        uint32_t len_i = sync_ticks_i(idx);
+        f = (f32)iclamp(st.glo[0], 40, 240) * (96.0f / 60.0f) / (f32)len_i;
+        if (mode == 0) {
+            if (sync_run) {
+                f32 ph = ((f32)(sync_tick_i % len_i) + sync_tick_f) / (f32)len_i;
+                if (ph < lf->ph) {
+                    lf->sh = rng_s(rng);
+                    if (lf->sh == 0.0f) lf->sh = 0.5f;
+                }
+                lf->ph = ph;
+            } else if (dt > 0.0f) {
+                f32 ph = lf->ph + f * dt;
+                if (ph >= 1.0f) {
+                    ph -= (f32)ifloor(ph);
+                    lf->sh = rng_s(rng);
+                    if (lf->sh == 0.0f) lf->sh = 0.5f;
+                }
+                lf->ph = ph;
+            }
+        } else if (lf->active && dt > 0.0f) {
+            f32 adv = f * dt;
+            lf->cycle_pos += adv;
+            if (mode == 2 && lf->cycle_pos >= 1.0f) {
+                lf->cycle_pos = 1.0f;
+                lf->active = 0;
+            }
+            lf->ph += adv;
+            if (lf->ph >= 1.0f) {
+                lf->ph -= (f32)ifloor(lf->ph);
+                lf->sh = rng_s(rng);
+                if (lf->sh == 0.0f) lf->sh = 0.5f;
+            }
+        }
+    } else {
+        f = 0.04f * exp2fx((f32)rate * 0.09643856f);
+        if ((mode == 0 || lf->active) && dt > 0.0f) {
+            f32 adv = f * dt;
+            if (mode == 2) {
+                lf->cycle_pos += adv;
+                if (lf->cycle_pos >= 1.0f) {
+                    lf->cycle_pos = 1.0f;
+                    lf->active = 0;
+                }
+            }
+            lf->ph += adv;
+            if (lf->ph >= 1.0f) {
+                lf->ph -= (f32)ifloor(lf->ph);
+                lf->sh = rng_s(rng);
+                if (lf->sh == 0.0f) lf->sh = 0.5f;
+            }
         }
     }
-    lf->drift += (lf->sh - lf->drift) * minf(1.0f, f * dt * 3.0f);
-    switch (lfo_p[0]) {
-    case 1: lfo = 4.0f * absf(lf->ph - 0.5f) - 1.0f; break;
-    case 2: lfo = 1.0f - 2.0f * lf->ph; break;
-    case 3: lfo = lf->ph < 0.5f ? 1.0f : -1.0f; break;
-    case 4: lfo = lf->sh; break;
-    case 5: lfo = clampf(lf->drift * 1.6f, -1.0f, 1.0f); break;
-    default: lfo = tsin(lf->ph); break;
+
+    if (dt > 0.0f)
+        lf->drift += (lf->sh - lf->drift) * minf(1.0f, f * dt * 3.0f);
+
+    if (mode == 2 && !lf->active) {
+        raw = 0.0f;
+    } else {
+        eval_ph = fractf(lf->ph + ph_off);
+        switch (shape) {
+        case 1: raw = 4.0f * absf(eval_ph - 0.5f) - 1.0f; break;
+        case 2: raw = 1.0f - 2.0f * eval_ph; break;
+        case 3: raw = eval_ph < 0.5f ? 1.0f : -1.0f; break;
+        case 4: raw = lf->sh; break;
+        case 5: raw = clampf(lf->drift * 1.6f, -1.0f, 1.0f); break;
+        case 6: raw = 2.0f * eval_ph - 1.0f; break;
+        case 7: {
+            f32 e = exp2fx(-eval_ph * 6.0f);
+            raw = clampf(2.0f * (e - 0.015625f) * (1.0f / 0.984375f) - 1.0f, -1.0f, 1.0f);
+            break;
+        }
+        default: raw = tsin(eval_ph); break;
+        }
+        switch (pol) {
+        case 1: raw = 0.5f + 0.5f * raw; break;
+        case 2: raw = -(0.5f + 0.5f * raw); break;
+        case 3: raw = -raw; break;
+        default: break;
+        }
     }
-    depth = (f32)lfo_p[2] * 0.01f;
-    if (live)                                    /* MIDI's mod wheel: more of the LFO (on PITCH, a vibrato) */
-        depth = minf(1.0f, depth + eng_wheel * 0.35f);
-    target = lfo_p[3];
-    if (live == 1)
-        lfo_out = lfo * depth;
+
+    slew_s = slew_p ? (0.0015f * exp2fx((f32)slew_p * 0.084f))
+                    : (mode == 2 && !lf->active ? 0.004f : (shape == 3 || shape == 4 ? 0.0015f : 0.0f));
+    if (!was_init || slew_s <= 0.0f)
+        lf->out = raw;
+    else if (dt > 0.0f) {
+        f32 sk = onepole_k(slew_s, brate);
+        lf->out += (raw - lf->out) * sk;
+    } else if (mode != 0)
+        lf->out = raw;
+    return lf->out;
+}
+
+static void apply_lfo_target(int target, f32 val, f32 depth, f32 kmod[4], f32 *bend, f32 *vol, f32 *panmod)
+{
+    if (depth <= 0.0f)
+        return;
+    if (target == 0)
+        *bend += val * depth * depth * sqrtfx(depth) * 12.0f;
+    else if (target <= 4)
+        kmod[target - 1] += val * depth * 0.5f;
+    else if (target == 5)
+        *vol *= clampf(1.0f - depth * (0.5f + 0.5f * val), 0.0f, 1.0f);
+    else
+        *panmod += val * depth;
+}
+
+/* Both LFOs moved on a control block, combined onto targets, plus AMP ENV and MOD ENV rates */
+static void mod_run(Mod *m, const uint8_t *lfo1_p, const uint8_t *lfo2_p, const uint8_t *cfg_p,
+                    const uint8_t *env_p, const uint8_t *env_mod_p,
+                    Lfo *lf1, Lfo *lf2, ModSmooth *ms, uint32_t *rng, int live, f32 dt_lfo)
+{
+    f32 brate = SR / (f32)CTRL, lfo1, lfo2, depth1, depth2;
+    f32 tgt_kmod[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    f32 tgt_bend = ((f32)st.glo[2] - 50.0f) * 0.01f + (live ? eng_bend : 0.0f);
+    f32 sus;
+    int k;
+
+    lfo1 = lfo_step(lf1, lfo1_p, cfg_p[0], cfg_p[1], rng, dt_lfo, brate);
+    lfo2 = lfo_step(lf2, lfo2_p, cfg_p[2], cfg_p[3], &lfo2_rng, dt_lfo, brate);
+    depth1 = (f32)lfo1_p[2] * 0.01f;
+    if (live)                                    /* MIDI's mod wheel: more of LFO 1 */
+        depth1 = minf(1.0f, depth1 + eng_wheel * 0.35f);
+    depth2 = (f32)lfo2_p[2] * 0.01f;
+
+    if (live) {
+        lfo_out = lfo1 * depth1;
+        lfo2_out = lfo2 * depth2;
+        lfo_ph_out[0] = fractf(lf1->ph + (f32)lfo_cfg_phase(cfg_p[0], cfg_p[1]) * (1.0f / 24.0f));
+        lfo_ph_out[1] = fractf(lf2->ph + (f32)lfo_cfg_phase(cfg_p[2], cfg_p[3]) * (1.0f / 24.0f));
+    }
+
     m->vol = 1.0f;
     m->panmod = 0.0f;
-    m->kmod_k = -1;
-    m->kmod = 0.0f;
-    m->lfo = lfo;
-    m->bend = ((f32)st.glo[2] - 50.0f) * 0.01f + (live ? eng_bend : 0.0f);
-    if (target == 0)
-        m->bend += lfo * depth * depth * 12.0f;
-    else if (target <= 4) {
-        m->kmod_k = target - 1;
-        m->kmod = lfo * depth * 0.5f;
+    m->lfo = lfo1;
+    m->lfo2 = lfo2;
+    apply_lfo_target(lfo1_p[3], lfo1, depth1, tgt_kmod, &tgt_bend, &m->vol, &m->panmod);
+    apply_lfo_target(lfo2_p[3], lfo2, depth2, tgt_kmod, &tgt_bend, &m->vol, &m->panmod);
+
+    if (!ms->init) {
+        ms->init = 1;
+        for (k = 0; k < 4; k++)
+            ms->kmod[k] = tgt_kmod[k];
+        ms->bend = tgt_bend;
+    } else if (dt_lfo > 0.0f) {
+        f32 mk = onepole_k(0.002f, brate);
+        for (k = 0; k < 4; k++) {
+            ms->kmod[k] += (tgt_kmod[k] - ms->kmod[k]) * mk;
+            if (absf(ms->kmod[k]) < 1.0e-6f && tgt_kmod[k] == 0.0f)
+                ms->kmod[k] = 0.0f;
+        }
+        ms->bend += (tgt_bend - ms->bend) * mk;
+        if (absf(ms->bend) < 1.0e-6f && tgt_bend == 0.0f)
+            ms->bend = 0.0f;
+    } else {
+        for (k = 0; k < 4; k++)
+            ms->kmod[k] = tgt_kmod[k];
+        ms->bend = tgt_bend;
     }
-    else if (target == 5)
-        m->vol = 1.0f - depth * (0.5f + 0.5f * lfo);
-    else
-        m->panmod = lfo * depth;
-    m->att = dt / (0.0015f * exp2fx((f32)env_p[0] * 0.114f));
-    m->kd = onepole_k(0.02f * exp2fx((f32)env_p[1] * 0.08f), brate);
-    m->sus = (f32)env_p[2] * 0.01f;
-    m->kr = onepole_k(0.015f * exp2fx((f32)env_p[3] * 0.084f), brate);
+    for (k = 0; k < 4; k++)
+        m->kmod[k] = ms->kmod[k];
+    m->bend = ms->bend;
+
+    m->att = env_p[0] ? onepole_k(0.002f * exp2fx((f32)env_p[0] * 0.110f) * 0.491f, brate) : 1.0f;
+    m->kd = onepole_k(0.004f * exp2fx((f32)env_p[1] * 0.103f), brate);
+    sus = (f32)env_p[2] * 0.01f;
+    m->sus = sus * sus;
+    m->kr = onepole_k(0.0025f * exp2fx((f32)env_p[3] * 0.109f), brate);
+
+    m->matt = env_mod_p[0] ? onepole_k(0.001f * exp2fx((f32)env_mod_p[0] * 0.110f) * 0.491f, brate) : 1.0f;
+    m->mdec = onepole_k(0.004f * exp2fx((f32)env_mod_p[1] * 0.103f), brate);
+    m->menv_dest = (int8_t)(env_mod_p[2] <= 5 ? env_mod_p[2] : 0);
+    {
+        f32 ma = ((f32)env_mod_p[3] - 50.0f) * 0.02f;
+        m->menv_amt = m->menv_dest == 5 ? ma * absf(ma) * 24.0f : ma;
+    }
 }
 
 static void inst_touch(int i)
@@ -1051,16 +1256,22 @@ static void inst_touch(int i)
     IRun *r = &ir[i];
     const InstParams *ip = &st.ip[i];
     const uint8_t *kn = KNOBS_NOW(i);
-    int k;
-    if (r->at == blkno)
+    int k, is_retrig = r->retrig;
+    f32 dt_lfo;
+    if (r->at == blkno && !is_retrig)
         return;
-    if (r->at != blkno - 1u)                     /* it was silent: the knobs where they stand */
+    r->retrig = 0;
+    dt_lfo = (r->at == blkno) ? 0.0f : (f32)CTRL * ISR;
+    if (r->at != blkno - 1u && r->at != blkno)   /* it was silent: the knobs where they stand */
         for (k = 0; k < 4; k++)
             r->knob_s[k] = (f32)kn[k] * 0.01f;
     r->at = blkno;
-    mod_run(&r->m, ip->lfo, ip->env, i == cur_i ? &lfo_live : &r->lf, i == cur_i ? &eng_rng : &lfo_rng, i == cur_i);
-    for (k = 0; k < 4; k++)
-        r->knob_s[k] += ((f32)kn[k] * 0.01f - r->knob_s[k]) * 0.06f;
+    mod_run(&r->m, ip->lfo, st.lfo2[i], st.lfo_cfg[i], ip->env, st.env_mod[i],
+            i == cur_i ? &lfo_live : &r->lf, i == cur_i ? &lfo2_live : &r->lf2,
+            i == cur_i ? &lfo_live_ms : &r->ms, i == cur_i ? &eng_rng : &lfo_rng, i == cur_i, dt_lfo);
+    if (dt_lfo > 0.0f)
+        for (k = 0; k < 4; k++)
+            r->knob_s[k] += ((f32)kn[k] * 0.01f - r->knob_s[k]) * 0.06f;
     r->b.bend = r->m.bend;
     r->b.sr = SR;
     r->b.isr = ISR;
@@ -1083,12 +1294,10 @@ static const Blk *part_set(int part)
      * stand on any other */
     if (PART_ALGO(part) == (st.ip[i].algo < NALGOS(i) ? st.ip[i].algo : 0))
         for (k = 0; k < 4; k++)
-            r->b.k[k] = r->knob_s[k];
+            r->b.k[k] = sat(r->knob_s[k] + r->m.kmod[k]);
     else
         for (k = 0; k < 4; k++)
-            r->b.k[k] = (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
-    if (r->m.kmod_k >= 0)
-        r->b.k[r->m.kmod_k] = sat(r->b.k[r->m.kmod_k] + r->m.kmod);
+            r->b.k[k] = sat((f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f + r->m.kmod[k]);
     r->b.step = r->adv == blkno ? 0.0f : (f32)CTRL * ISR;
     r->adv = blkno;
     r->owner = (uint8_t)part;
@@ -1098,29 +1307,34 @@ static const Blk *part_set(int part)
 
 
 /* The instrument's block() for a group of the pattern sequencer's voices: the track's sound with the
- * trig's locks on it (vi: any voice of the group). The track has an LFO of its own, moved once a block
+ * trig's locks on it (vi: any voice of the group). The track has LFOs of its own, moved once a block
  * however many groups it has. */
 static struct { Blk b; Mod m; f32 level, pan; } sqg;
-static struct { Lfo was, now; uint32_t at; } sql[SQ_TRACKS];
 static const Blk *sq_set(int part, int vi)
 {
     int i = PART_INST(part), k, t = (sq_voice[vi].trk - 1) & (SQ_TRACKS - 1);
     IRun *r = &ir[i];
     uint8_t knob[4], env[4], lfo[4];
-    Lfo lf;
+    Lfo lf, lf2;
+    ModSmooth ms;
     sq_resolve(vi, part, knob, env, lfo, &sqg.level, &sqg.pan);
     if (sql[t].at != blkno) {
         sql[t].was = sql[t].now;
+        sql[t].was2 = sql[t].now2;
+        sql[t].ms_was = sql[t].ms_now;
         sql[t].at = blkno;
     }
     lf = sql[t].was;
-    mod_run(&sqg.m, lfo, env, &lf, &lfo_rng, t == sq_sel() ? 2 : 0);
+    lf2 = sql[t].was2;
+    ms = sql[t].ms_was;
+    mod_run(&sqg.m, lfo, st.lfo2[i], st.lfo_cfg[i], env, st.env_mod[i],
+            &lf, &lf2, &ms, &lfo_rng, t == sq_sel() ? 2 : 0, (f32)CTRL * ISR);
     sql[t].now = lf;
+    sql[t].now2 = lf2;
+    sql[t].ms_now = ms;
     sqg.b.algo = PART_ALGO(part);
     for (k = 0; k < 4; k++)
-        sqg.b.k[k] = (f32)knob[k] * 0.01f;
-    if (sqg.m.kmod_k >= 0)
-        sqg.b.k[sqg.m.kmod_k] = sat(sqg.b.k[sqg.m.kmod_k] + sqg.m.kmod);
+        sqg.b.k[k] = sat((f32)knob[k] * 0.01f + sqg.m.kmod[k]);
     sqg.b.bend = sqg.m.bend;
     sqg.b.sr = SR;
     sqg.b.isr = ISR;
@@ -1154,6 +1368,8 @@ typedef struct {                                 /* what a voice's block needs: 
     const InstDef *def;
     const Blk *b;
     f32 att, kd, sus, kr, kg, dt;
+    f32 matt, mdec, menv_amt;
+    int8_t menv_dest;
 } VoiceJob;
 static VoiceJob vj, vj_tab[NVOICE];
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
@@ -1171,7 +1387,7 @@ static void voice_block_job(int i, const VoiceJob *j)
     f32 e0 = v->env;
     switch (v->stage) {
     case 1:
-        v->env += j->att;
+        v->env += (1.15f - v->env) * j->att;
         if (v->env >= 1.0f) {
             v->env = 1.0f;
             v->stage = 2;
@@ -1180,6 +1396,10 @@ static void voice_block_job(int i, const VoiceJob *j)
     case 2:
     case 3:
         v->env += (j->sus - v->env) * j->kd;
+        if (j->sus <= 0.0001f && v->env <= 0.0003f) {
+            v->env = 0.0f;
+            v->stage = 4;
+        }
         break;
     default:
         v->env -= v->env * (fast_rel ? maxf(j->kr, 0.3f) : j->kr) + 0.00002f;
@@ -1187,9 +1407,40 @@ static void voice_block_job(int i, const VoiceJob *j)
             v->env = 0.0f;
         break;
     }
+    switch (v->mstage) {
+    case 1:
+        v->menv += (1.15f - v->menv) * j->matt;
+        if (v->menv >= 1.0f) {
+            v->menv = 1.0f;
+            v->mstage = 2;
+        }
+        break;
+    case 2:
+        v->menv -= v->menv * j->mdec;
+        if (v->menv <= 0.0003f) {
+            v->menv = 0.0f;
+            v->mstage = 0;
+        }
+        break;
+    default:
+        v->menv = 0.0f;
+        break;
+    }
     v->env_prev = e0;
     v->pitch += (v->target - v->pitch) * j->kg;
-    j->def->render(v, j->b, vt[i], CTRL);
+    if (j->menv_dest >= 1 && j->menv_dest <= 4 && j->menv_amt != 0.0f) {
+        Blk vb = *j->b;
+        vb.k[j->menv_dest - 1] = sat(vb.k[j->menv_dest - 1] + v->menv * j->menv_amt);
+        vb.step = 0.0f;
+        j->def->block(&vb);
+        j->def->render(v, &vb, vt[i], CTRL);
+    } else if (j->menv_dest == 5 && j->menv_amt != 0.0f) {
+        Blk vb = *j->b;
+        vb.bend += v->menv * j->menv_amt;
+        j->def->render(v, &vb, vt[i], CTRL);
+    } else {
+        j->def->render(v, j->b, vt[i], CTRL);
+    }
     v->age += j->dt;
 }
 
@@ -1394,6 +1645,8 @@ static void block(f32 *L, f32 *R)
                 int grp = key >> 8;
                 const Blk *pb = grp ? sq_set(key & 255, first) : part_set(key);
                 const Mod *pm = grp ? &sqg.m : &ir[inst].m;
+                if (pm->menv_dest >= 1 && pm->menv_dest <= 4 && pm->menv_amt != 0.0f)
+                    continue;
                 pre_b[inst] = *pb;
                 pre_m[inst] = *pm;
                 pre_lg[inst] = grp ? sqg.level : 1.0f;
@@ -1410,6 +1663,10 @@ static void block(f32 *L, f32 *R)
                     vj_tab[i].kr = pm->kr;
                     vj_tab[i].kg = kg;
                     vj_tab[i].dt = dt;
+                    vj_tab[i].matt = pm->matt;
+                    vj_tab[i].mdec = pm->mdec;
+                    vj_tab[i].menv_dest = pm->menv_dest;
+                    vj_tab[i].menv_amt = pm->menv_amt;
                     if (nv_all & 1)
                         pre_other |= 1u << i;
                     else
@@ -1439,7 +1696,7 @@ static void block(f32 *L, f32 *R)
         uint16_t parts[NVOICE + 1];
         f32 fade = 1.0f, kr;
         static f32 idl[CTRL], idr[CTRL], irl[CTRL], irr[CTRL];
-        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, same_sends = 1, nv_sends = 0;
+        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, same_sends = 1, nv_sends = 0, restore_blk = 0;
         f32 inst_se = -1.0f, inst_sr = -1.0f, sum_se = 0.0f, sum_sr = 0.0f;
         if (imask >> inst & 1u)
             r->linger = LINGER;
@@ -1498,14 +1755,19 @@ static void block(f32 *L, f32 *R)
                 } else
                     b = part_set(parts[p]);
                 kr = m->kr;
-                for (i = 0; i < NVOICE; i++)     /* every other voice of the part to the second core, if there is one */
-                    if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
-                        if (c2_run && (nv & 1))
-                            other |= 1u << i;
-                        else
-                            mine |= 1u << i;
-                        nv++;
-                    }
+                {
+                    int need_blk = m->menv_dest >= 1 && m->menv_dest <= 4 && m->menv_amt != 0.0f;
+                    if (need_blk)
+                        restore_blk = 1;
+                    for (i = 0; i < NVOICE; i++)     /* every other voice of the part to the second core, if there is one */
+                        if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
+                            if (!need_blk && c2_run && (nv & 1))
+                                other |= 1u << i;
+                            else
+                                mine |= 1u << i;
+                            nv++;
+                        }
+                }
                 vj.def = def;
                 vj.b = b;
                 vj.att = m->att;
@@ -1514,6 +1776,10 @@ static void block(f32 *L, f32 *R)
                 vj.kr = kr;
                 vj.kg = kg;
                 vj.dt = dt;
+                vj.matt = m->matt;
+                vj.mdec = m->mdec;
+                vj.menv_dest = m->menv_dest;
+                vj.menv_amt = m->menv_amt;
                 if (other) {
                     int on2 = c2_run(voices_job, other);
                     voices_job(mine);
@@ -1688,6 +1954,11 @@ static void block(f32 *L, f32 *R)
         }
         if (in_hand && !has_live)
             b = part_set(live);
+        else if (restore_blk) {
+            Blk pb = *b;
+            pb.step = 0.0f;
+            def->block(&pb);
+        }
         if (def->post) {
             if (cs && !same_sends && nv_sends > 0) {
                 static f32 pre_l[CTRL], pre_r[CTRL];
@@ -2137,6 +2408,16 @@ SMALL void eng_init(uint32_t sample_rate)
         uint32_t k;
         for (k = 0; k < sizeof ir; k++)
             p[k] = 0;
+        p = (uint8_t *)sql;
+        for (k = 0; k < sizeof sql; k++)
+            p[k] = 0;
+        p = (uint8_t *)&lfo_live;
+        for (k = 0; k < sizeof lfo_live; k++)
+            p[k] = 0;
+        p = (uint8_t *)&lfo2_live;
+        for (k = 0; k < sizeof lfo2_live; k++)
+            p[k] = 0;
+        lfo_live_ms.init = 0;
     }
     for (i = 0; i < NINST; i++) {
         ir[i].ig = inst_gain(i);
@@ -2170,8 +2451,10 @@ SMALL void eng_init(uint32_t sample_rate)
     phys_down = nheld = arp_ncur = 0;
     arp_acc = 1e9f;
     sq_next.trk = 0;
-    sync_pos = 0.0f;
+    sync_tick_i = 0;
+    sync_tick_f = 0.0f;
     sync_run = 0;
+    lfo_ph_out[0] = lfo_ph_out[1] = 0.0f;
     sq_reset();
     free_on = 0;
     click_at = -1;
@@ -2199,6 +2482,9 @@ void eng_snapshot(Vis *vis)
         vis->k[i] = blk.k[i];
     vis->level = level_out;
     vis->lfo = lfo_out;
+    vis->lfo2 = lfo2_out;
+    vis->lfo_ph[0] = lfo_ph_out[0];
+    vis->lfo_ph[1] = lfo_ph_out[1];
     vis->beat = beat_out;
     vis->notes = note_count;
     vis->last_pitch = last_pitch;

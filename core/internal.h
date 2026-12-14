@@ -37,7 +37,7 @@ typedef union PicMem {
 extern PicMem pic_mem;
 void pic_take(int inst);
 
-#define LFO_NSYNC 7                              /* LFO RATE 101..107: 4, 2, 1 bars, 1/2 1/4 1/8 1/16 */
+#define LFO_NSYNC 13                             /* LFO RATE 101..113: 101..107 legacy 4 BAR..1/16, 108..113 1/4D..1/32 */
 
 /* ---- voices --------------------------------------------------------------------------- */
 typedef struct Voice {
@@ -49,11 +49,13 @@ typedef struct Voice {
     uint8_t seq;                 /* 1: the sequencer started it, and the sequencer lets it go */
     uint8_t vel;                 /* the note's velocity, 1..127 (the panel's keys: 127) */
     uint8_t declick;             /* 1: it was taken over while it still sounded (voice_on_part) */
+    uint8_t mstage;              /* mod env: 0 off, 1 attack, 2 decay */
     uint32_t serial;             /* counts note-ons: the picture sees a new note when it changes */
     uint32_t stamp;              /* allocation order */
     f32 pitch;                   /* MIDI note, gliding, before bends */
     f32 target;
     f32 env, env_prev;
+    f32 menv;                    /* per-voice mod envelope, 0..1 */
     f32 age;                     /* seconds since the note began */
     f32 pan;                     /* -1..1 */
     f32 r1, r2;                  /* two random numbers per note */
@@ -83,7 +85,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 9u
+#define H1_VERSION 10u
 /* Version 9 has room for NSLOT instruments of NALGO algorithms, and says in ninst how many it was saved
  * with: the slots from there on are taken as new when it is loaded, so instruments can be added without a
  * new version. Versions 4, 5, 6 and 8 are of fourteen instruments of eight algorithms (H1Old, below: only
@@ -148,7 +150,27 @@ typedef struct H1State {
     uint8_t step_vel[NSTEP][NSNOTE];    /* each step note's velocity, 0 = 127 (version 8) */
     uint8_t step_lay[NSTEP][NSNOTE];    /* (unused: the loop recorder's layers) */
     Layer layer[NLAYER];                /* (unused) */
+    uint8_t v9_pad[3];                  /* matches v9 trailing struct alignment padding so lfo2 starts at 3344 */
+    uint8_t lfo2[NSLOT][4];             /* LFO 2: shape, rate, depth, target (version 10) */
+    uint8_t lfo_cfg[NSLOT][4];          /* LFO1 [0]=mode|pol<<2|ph<<4, [1]=slew|(ph_hi<<7); LFO2 [2..3] */
+    uint8_t env_mod[NSLOT][4];          /* mod env: attack, decay, dest (0..5), amount (0..100, 50=0) */
 } H1State;
+#define H1_VERSION_9_SIZE offsetof(H1State, lfo2)
+
+static inline int lfo_cfg_mode(uint8_t c0) { int m = c0 & 3u; return m <= 2 ? m : 0; }
+static inline int lfo_cfg_pol(uint8_t c0) { return (c0 >> 2) & 3u; }
+static inline int lfo_cfg_phase(uint8_t c0, uint8_t c1) { int p = ((c0 >> 4) & 15u) | (((c1 >> 7) & 1u) << 4); return p < 24 ? p : 0; }
+static inline int lfo_cfg_slew(uint8_t c1) { int s = c1 & 127u; return s <= 100 ? s : 100; }
+static inline void lfo_cfg_set(uint8_t *c0, uint8_t *c1, int mode, int pol, int phase, int slew)
+{
+    uint32_t m = (uint32_t)(mode >= 0 && mode <= 2 ? mode : 0);
+    uint32_t po = (uint32_t)(pol & 3);
+    uint32_t ph = (uint32_t)(phase >= 0 && phase < 24 ? phase : 0);
+    uint32_t sl = (uint32_t)(slew >= 0 && slew <= 100 ? slew : 0);
+    *c0 = (uint8_t)(m | (po << 2) | ((ph & 15u) << 4));
+    *c1 = (uint8_t)(sl | (((ph >> 4) & 1u) << 7));
+}
+void inst_mod_default(int i);
 
 /* the four home knobs of an instrument's algorithm, and of the algorithm it is on */
 #define KNOBS(inst, algo) (st.knob[inst][(uint32_t)(algo) < NALGO ? (uint32_t)(algo) : 0u])
@@ -216,6 +238,8 @@ typedef struct Vis {
     const f32 *scope;            /* the last SCOPE_N mono samples, scope_pos = the oldest */
     int scope_pos;
     uint32_t *rng;
+    f32 lfo2;                    /* LFO 2 visual output */
+    f32 lfo_ph[2];               /* live phases 0..1 for LFO 1 and LFO 2 */
 } Vis;
 
 typedef struct InstDef {

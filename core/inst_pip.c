@@ -15,26 +15,13 @@ static struct {
     int algo, chord;
 } B;
 static f32 pwm_ph;
-static f32 wt[4][32];
-static int wt_ready;
 static f32 cr_acc, cr_l, cr_r;
 
 static const int8_t CHORDS[5][4] = {{0, 4, 7, 12}, {0, 3, 7, 12}, {0, 5, 7, 12}, {0, 7, 12, 19}, {0, 12, 24, 12}};
 
 static void pip_block(const Blk *b)
 {
-    if (!wt_ready) {
-        int i;
-        for (i = 0; i < 32; i++) {
-            f32 p = ((f32)i + 0.5f) / 32.0f;
-            wt[0][i] = sin_turns(p);
-            wt[1][i] = 0.55f * sin_turns(p) + 0.35f * sin_turns(2.0f * p) + 0.3f * sin_turns(3.0f * p);
-            wt[2][i] = 0.5f * (2.0f * p - 1.0f) + 0.5f * sin_turns(4.0f * p);
-            wt[3][i] = (p < 0.5f ? 0.6f : -0.6f) + 0.4f * sin_turns(3.0f * p);
-        }
-        wt_ready = 1;
-    }
-    B.algo = b->algo;
+    B.algo = iclamp(b->algo, 0, NALGO - 1);
     B.duty = lerpf(0.5f, 0.06f, b->k[0]);
     B.vib = b->k[1] * b->k[1] * 0.9f;
     B.vibrate = 5.2f + b->k[1] * 2.2f;
@@ -51,6 +38,10 @@ static void pip_note(Voice *v, const Blk *b)
     (void)b;
     v->ph[2] = 0.0f;
     v->s[1] = 0.0f;
+    if (v->env < 0.001f) {
+        v->ph[0] = v->ph[1] = v->ph[3] = v->ph[4] = 0.0f;
+        v->s[0] = v->s[2] = v->s[3] = v->s[4] = 0.0f;
+    }
     if (!v->u[0]) v->u[0] = 1;
 }
 
@@ -67,24 +58,27 @@ static void pip_render(Voice *v, const Blk *b, f32 *out, int n)
         pitch += B.zap * 14.0f * exp2fx(-v->age * 20.0f);
 
     switch (B.algo) {
+    case 1:                                      /* SUB TRI: -12 st sub + built-in pitch-punch zap */
+        pitch -= 12.0f;
+        pitch += (10.0f + 8.0f * b->k[0]) * exp2fx(-v->age * 42.0f);
+        break;
     case 3:                                      /* TRIAD: a chord, one note at a time, very fast */
         pitch += (f32)CHORDS[B.chord][(int)(v->age * 44.0f) & 3];
         break;
-    case 4:                                      /* LEAP: an octave blip in front of the note */
-        if (v->age < 0.032f) pitch += 12.0f;
+    case 8:                                      /* HYPER: hyperpop pitch-bent snap */
+        pitch += 14.0f * exp2fx(-v->age * 40.0f);
         break;
     default: break;
     }
     f = mtof(pitch);
     if (f > 0.45f * b->sr) f = 0.45f * b->sr;
-    dt = f * b->isr;
+    dt = maxf(f * b->isr, 1e-6f);
 
     switch (B.algo) {
     default:
     case 0:
-    case 3:
-    case 4: {
-        f32 duty = B.algo == 0 ? B.duty : (B.algo == 3 ? 0.25f : lerpf(0.5f, 0.12f, b->k[0]));
+    case 3: {
+        f32 duty = B.algo == 0 ? B.duty : 0.25f;
         for (i = 0; i < n; i++) {
             out[i] = pulse_bl(ph, dt, duty);
             ph += dt;
@@ -92,11 +86,11 @@ static void pip_render(Voice *v, const Blk *b, f32 *out, int n)
         }
         break;
     }
-    case 1: {                                    /* STAIRS: the 16-step triangle, skewed towards a saw */
-        f32 pk = lerpf(0.5f, 0.95f, b->k[0]), ipk = 1.0f / pk, ifl = 1.0f / (1.0f - pk);
+    case 1: {                                    /* SUB TRI: punchy NES 4-bit triangle sub w/ pitch-punch zap */
+        f32 pk = lerpf(0.5f, 0.88f, b->k[0]), ipk = 1.0f / pk, ifl = 1.0f / (1.0f - pk);
         for (i = 0; i < n; i++) {
             f32 x = ph < pk ? ph * ipk : (1.0f - ph) * ifl;
-            out[i] = ((f32)(int)(x * 15.99f) * (1.0f / 7.5f) - 1.0f) * 1.25f;
+            out[i] = softclip(((f32)(int)(x * 15.99f) * (1.0f / 7.5f) - 1.0f) * 1.32f);
             ph += dt;
             if (ph >= 1.0f) ph -= 1.0f;
         }
@@ -109,17 +103,50 @@ static void pip_render(Voice *v, const Blk *b, f32 *out, int n)
             if (ph >= 1.0f) ph -= 1.0f;
         }
         break;
-    case 5: {                                    /* WAVE: 32 steps of 4 bits, morphing through four shapes */
-        f32 m = b->k[0] * 2.999f;
-        int a = (int)m;
-        f32 fr = m - (f32)a;
+    case 4: {                                    /* SID SYNC: C64 6581 screaming hard-sync / ring-mod chip lead */
+        f32 ph2 = v->ph[1];
+        f32 sync_rat = 1.0f + b->k[0] * 5.0f + (1.5f + 2.5f * b->k[0]) * exp2fx(-v->age * 5.5f);
+        f32 dt2 = minf(dt * sync_rat, 0.45f);
+        f32 ratio = dt2 / dt;
+        Svf sf;
+        svf_set(&sf, clampf(f * (2.5f + 5.0f * b->k[0]), 220.0f, 9500.0f), 2.4f, b->isr);
         for (i = 0; i < n; i++) {
-            int j = (int)(ph * 32.0f) & 31;
-            f32 x = wt[a][j] + (wt[a + 1][j] - wt[a][j]) * fr;
-            out[i] = (f32)ifloor(x * 7.5f + 0.5f) * (1.0f / 7.5f) * 1.1f;
+            f32 sync_w = 2.0f * ph2 - 1.0f;
+            f32 ring_w = sync_w * (ph < 0.5f ? 1.0f : -1.0f);
+            f32 raw = lerpf(sync_w, ring_w, 0.35f + 0.45f * b->k[0]);
+            f32 lo, bp;
+            SVF_TICK(sf, &v->s[2], raw, lo, bp);
+            out[i] = softclip((lo * 0.85f + bp * 0.35f) * 1.45f) * 1.15f;
+            ph += dt;
+            ph2 += dt2;
+            if (ph >= 1.0f) {
+                ph -= 1.0f;
+                ph2 = fractf(ph * ratio);
+            }
+            if (ph2 >= 1.0f) ph2 -= 1.0f;
+        }
+        v->ph[1] = ph2;
+        break;
+    }
+    case 5: {                                    /* OPL2: MegaDrive/YM2612 crunchy 4-bit quantized 2-op FM */
+        static const f32 FM_RAT[6] = {1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 7.0f};
+        int ri = iclamp((int)(b->k[0] * 5.99f), 0, 5);
+        f32 dt2 = minf(dt * FM_RAT[ri], 0.45f);
+        f32 ph2 = v->ph[1], fb = v->s[0];
+        f32 fm_env = 0.35f + 0.65f * exp2fx(-v->age * 6.5f);
+        f32 fm_idx = (0.65f + 1.45f * b->k[0]) * VEL_FM(v) * fm_env;
+        for (i = 0; i < n; i++) {
+            f32 x;
+            fb = tsin(ph2 + 0.32f * fb);
+            x = tsin(ph + fm_idx * fb);
+            out[i] = (f32)ifloor(x * 7.5f + 0.5f) * (1.0f / 7.5f) * 0.88f;
             ph += dt;
             if (ph >= 1.0f) ph -= 1.0f;
+            ph2 += dt2;
+            if (ph2 >= 1.0f) ph2 -= 1.0f;
         }
+        v->ph[1] = ph2;
+        v->s[0] = fb;
         break;
     }
     case 6: {                                    /* NOISE: a shift register clocked by the key */
@@ -140,18 +167,47 @@ static void pip_render(Voice *v, const Blk *b, f32 *out, int n)
         v->s[1] = acc;
         break;
     }
-    case 7: {                                    /* DUO: two pulses, detuned and then a fifth or an octave apart */
-        f32 off = b->k[0] < 0.5f ? b->k[0] * 0.7f : (b->k[0] < 0.75f ? 7.0f : 12.0f);
-        f32 dt2 = dt * exp2fx(off * (1.0f / 12.0f)), ph2 = v->ph[1];
-        if (dt2 > 0.45f) dt2 = 0.45f;
+    case 7: {                                    /* RAVE CHIP: 3-osc stacked root/5th/oct chiptune rave stab */
+        f32 det = b->k[0] * 0.25f;
+        f32 dt2 = minf(dt * 1.4983f * exp2fx(det * (1.0f / 12.0f)), 0.45f);
+        f32 dt3 = minf(dt * 2.0f * exp2fx(-det * (1.0f / 12.0f)), 0.45f);
+        f32 ph2 = v->ph[1], ph3 = v->ph[3];
+        f32 duty = lerpf(0.25f, 0.5f, b->k[0]);
+        f32 stab = 0.45f + 0.55f * exp2fx(-v->age * 8.0f);
         for (i = 0; i < n; i++) {
-            out[i] = 0.6f * (pulse_bl(ph, dt, 0.25f) + pulse_bl(ph2, dt2, 0.5f));
-            ph += dt;
-            if (ph >= 1.0f) ph -= 1.0f;
-            ph2 += dt2;
-            if (ph2 >= 1.0f) ph2 -= 1.0f;
+            f32 x = 0.45f * (pulse_bl(ph, dt, duty) + 0.85f * stab * pulse_bl(ph2, dt2, 0.25f) + 0.80f * stab * saw_bl(ph3, dt3));
+            out[i] = softclip(x * 1.25f) * 1.15f;
+            ph += dt; if (ph >= 1.0f) ph -= 1.0f;
+            ph2 += dt2; if (ph2 >= 1.0f) ph2 -= 1.0f;
+            ph3 += dt3; if (ph3 >= 1.0f) ph3 -= 1.0f;
         }
         v->ph[1] = ph2;
+        v->ph[3] = ph3;
+        break;
+    }
+    case 8: {                                    /* HYPER: hyperpop/glitch bit-crushed FM+pulse pitch-bent bass/lead */
+        f32 ph2 = v->ph[1], hold = v->s[0], acc = v->s[4];
+        f32 dt2 = minf(dt * (2.0f + 3.0f * b->k[0]), 0.45f);
+        f32 duty = lerpf(0.15f, 0.48f, b->k[0]);
+        f32 idx = (0.9f + 2.2f * b->k[0]) * VEL_FM(v);
+        f32 lv = lerpf(12.0f, 4.0f, b->k[0]);
+        f32 srate = 1.0f + b->k[0] * 3.5f;
+        for (i = 0; i < n; i++) {
+            acc -= 1.0f;
+            if (acc <= 0.0f) {
+                f32 fm = tsin(ph + idx * tsin(ph2));
+                f32 pls = pulse_bl(ph, dt, duty);
+                f32 raw = softclip((fm * 0.65f + pls * 0.55f) * 1.45f);
+                hold = (f32)ifloor(raw * lv + 0.5f) / lv;
+                acc += srate;
+            }
+            out[i] = hold;
+            ph += dt; if (ph >= 1.0f) ph -= 1.0f;
+            ph2 += dt2; if (ph2 >= 1.0f) ph2 -= 1.0f;
+        }
+        v->ph[1] = ph2;
+        v->s[0] = hold;
+        v->s[4] = acc;
         break;
     }
     }
@@ -824,7 +880,7 @@ const InstDef inst_pip = {
     "PIP",
     {200, 255, 74},
     {"SHAPE", "WOBBLE", "ZAP", "CRUNCH"},
-    {"PULSE", "STAIRS", "PWM", "TRIAD", "LEAP", "WAVE", "NOISE", "DUO"},
+    {"PULSE", "SUB TRI", "PWM", "TRIAD", "SID SYNC", "OPL2", "NOISE", "RAVE CHIP", "HYPER"},
     {{35, 20, 50, 0}, 0, {0, 30, 70, 22}, {0, 55, 0, 0}, {22, 3, 12, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.2f,
     pip_block, pip_note, pip_render, pip_post, pip_draw,

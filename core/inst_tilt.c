@@ -69,12 +69,12 @@ static const Kit KITS[NALGO] = {
     /* root   pitch  sweep  dec    noise  fm    p2r    p2     alt   wave lfsr step updown */
     {0.0f, 1.0f, 1.0f, 0.8f, 1.0f, 0.0f, 2.0f, 0.0f, 0.0f, 1, 1, 1, 1},          /* 8BIT: a sound chip */
     {0.0f, 1.25f, 0.85f, 0.95f, 0.75f, 3.2f, 2.71f, 0.65f, 0.80f, 0, 0, 0, 1},   /* CLANG: ring-mod metal perc */
-    {0.0f, 1.12f, 1.6f, 0.65f, 1.25f, 0.5f, 2.0f, 0.0f, 0.15f, 0, 0, 0, 1},      /* HOUSE: short and hard */
-    {0.0f, 1.1f, 1.2f, 1.0f, 0.7f, 2.4f, 1.5f, 0.0f, 0.45f, 0, 0, 0, 1},         /* FM: one sine bends another */
+    {0.0f, 1.16f, 1.45f, 0.52f, 1.15f, 0.45f, 2.0f, 0.15f, 0.25f, 0, 0, 0, 1},   /* UKG: tight bouncy 2-step micro-perc */
+    {0.0f, 1.15f, 1.35f, 0.78f, 0.55f, 2.8f, 1.618f, 0.35f, 0.72f, 0, 0, 0, 1}, /* MODULAR: Buchla pinged woody perc */
     {0.0f, 2.4f, 3.2f, 0.9f, 0.6f, 0.0f, 2.0f, 0.0f, 0.3f, 3, 1, 0, 1},          /* ZAP: saws that dive */
     {0.0f, 1.6f, 0.4f, 0.3f, 1.1f, 3.5f, 3.37f, 0.3f, 0.6f, 2, 1, 0, -1},        /* GLITCH: never the same twice */
     {523.0f, 1.0f, 0.1f, 0.22f, 0.12f, 0.0f, 2.0f, 0.0f, 1.0f, 0, 0, 0, 1},      /* CLICK: tuned blips, hardly there */
-    {0.0f, 0.85f, 2.2f, 1.5f, 1.2f, 1.0f, 1.0f, 0.0f, 0.3f, 0, 0, 0, 1},         /* RAVE: everything through the fuzz */
+    {0.0f, 1.04f, 1.55f, 0.68f, 1.35f, 0.65f, 1.5f, 0.12f, 0.20f, 0, 0, 0, 1},   /* BREAK: crushed jungle/amen transient kit */
     {0.0f, 0.92f, 2.8f, 1.35f, 1.15f, 1.4f, 1.5f, 0.25f, 0.20f, 2, 0, 0, 1},     /* GABBER: overdriven hardcore */
 };
 
@@ -102,7 +102,7 @@ static void tilt_note(Voice *v, const Blk *b)
     v->s[8] = (f32)type;
     v->s[4] = v->s[5] = v->s[7] = 1.0f;          /* the tone's and the noise's loudness, the pitch drop */
     v->s[0] = v->s[1] = v->s[2] = v->s[3] = 0.0f;
-    v->s[6] = maxf(0.0f, K.bounce - 0.3f) * 1.1f;        /* how loud it comes back the next time */
+    v->s[6] = maxf(0.0f, K.bounce - (K.algo == 2 ? 0.18f : 0.3f)) * (K.algo == 2 ? 1.15f : 1.1f);        /* how loud it comes back the next time */
     v->s[9] = v->s[10] = v->s[11] = 0.0f;
     v->s[12] = 0.0f;
     v->s[13] = 1.0f;
@@ -124,24 +124,25 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
     int type = (int)v->s[8], i;
     const Drum *d = &DRUMS[type >= 0 && type < NDRUM ? type : 0];
     const Kit *k = &KITS[K.algo];
-    Svf fn;
+    Svf fn, flpg;
+    int is_ukg = K.algo == 2, is_mod = K.algo == 3, is_break = K.algo == 7;
     f32 oct = ((f32)v->note - 60.0f - (f32)type) * (1.0f / 12.0f);     /* which octave it was played in */
     f32 semis = K.tune + oct * (k->root > 0.0f ? 12.0f : 5.0f) + b->bend + (K.algo == 5 ? (v->r1 - 0.5f) * 14.0f : 0.0f);
     f32 f0 = (k->root > 0.0f ? k->root * exp2fx((f32)d->deg * (1.0f / 12.0f)) : d->f0 * k->pitch) * exp2fx(semis * (1.0f / 12.0f));
-    f32 dec = K.dec * k->dec;
+    f32 dec = K.dec * k->dec * (is_ukg ? (type == KICK ? 0.68f : (type == CRASH ? 0.55f : 0.72f)) : 1.0f);
     f32 sweep = d->sweep * k->sweep * (0.35f + 1.3f * K.bounce) * (f32)k->updown;
     f32 kt = 1.0f - onepole_k(d->tdec * dec, b->sr), kn = 1.0f - onepole_k(d->ndec * dec, b->sr);
     f32 ks = 1.0f - onepole_k(d->tsw * (k->updown < 0 ? 3.0f : 1.0f), b->sr);
     f32 at = v->s[4], an = v->s[5], back = v->s[6], sw = v->s[7], ph = v->s[9], ph2 = v->s[10], nacc = v->s[11];
     f32 tone = k->root > 0.0f ? 1.0f : maxf(d->tone, k->alt), nlev = d->nlev * k->noise;
-    f32 nclk = d->nfc * (0.8f + 0.4f * v->r2) * exp2fx(semis * (1.0f / 24.0f));
-    f32 crush = clampf((k->step ? 0.25f : 0.0f) + 0.85f * K.bits, 0.0f, 0.95f), hstep = 1.0f - crush * 0.93f;
-    f32 levels = 2.0f + 46.0f * (1.0f - K.bits) * (1.0f - K.bits), hold = v->s[12], hc = v->s[13];
+    f32 nclk = d->nfc * (is_ukg && type == CLAP ? 1.30f : 1.0f) * (0.8f + 0.4f * v->r2) * exp2fx(semis * (1.0f / 24.0f));
+    f32 crush = clampf((k->step ? 0.25f : (is_break ? 0.32f : 0.0f)) + 0.85f * K.bits, 0.0f, 0.95f), hstep = 1.0f - crush * 0.93f;
+    f32 levels = is_break ? (4.0f + 22.0f * (1.0f - K.bits) * (1.0f - K.bits)) : (2.0f + 46.0f * (1.0f - K.bits) * (1.0f - K.bits)), hold = v->s[12], hc = v->s[13];
     f32 duty = type == RIM ? 0.125f : (type == COW ? 0.25f : 0.5f);
     f32 la = v->s[2], lf = v->s[3], nb = 1.0f;
     uint32_t reg = v->q[2] | 1u, tick = v->q[3], per = (uint32_t)(b->sr * (1.0f / 60.0f));
-    f32 drive = K.algo == 8 ? 11.0f : (K.algo == 7 ? 7.0f : 1.4f);
-    f32 dnorm = K.algo == 8 ? 0.64f : (K.algo == 7 ? 0.75f : 1.0f);
+    f32 drive = K.algo == 8 ? 11.0f : (is_break ? 4.8f : 1.4f);
+    f32 dnorm = K.algo == 8 ? 0.64f : (is_break ? 1.15f : (is_mod ? 0.68f : 1.0f));
     int wave = k->wave, clap = type == CLAP;
 
     if (wave == 1 && (type == RIM || type == COW))
@@ -151,7 +152,9 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
     if (type == SHAKE)
         kn = 1.0f - onepole_k(d->ndec * dec * 0.7f, b->sr);
     svf_set(&fn, k->root > 0.0f && type != HAT && type != OHAT && type != CRASH ? minf(f0 * 1.5f, 9000.0f) : minf(nclk, 14000.0f),
-            k->root > 0.0f ? 3.0f : 0.9f, b->isr);
+            k->root > 0.0f ? 3.0f : (is_break ? 1.35f : 0.9f), b->isr);
+    if (is_mod)
+        svf_set(&flpg, clampf(f0 * (1.2f + 7.5f * at * at), 90.0f, 11000.0f), 2.4f, b->isr);
     if (per < 64u)
         per = 64u;
 
@@ -189,6 +192,8 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
                 }
                 f_cur = minf(f0 * exp2fx(sweep * sw), 11000.0f) * b->isr;
                 f_df = (minf(f0 * exp2fx(sweep * sw * ks_rem), 11000.0f) * b->isr - f_cur) / (f32)rem;
+                if (is_mod)
+                    svf_set(&flpg, clampf(f0 * (1.2f + 7.5f * at * at), 90.0f, 11000.0f), 2.4f, b->isr);
             }
         }
         if (!k->step) {
@@ -217,6 +222,10 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
             if (K.algo == 1)                     /* CLANG: ring-modulated metallic industrial perc */
                 y *= 0.35f + 0.65f * nyq * tsin(ph2);
             x = tone * la * (y + k->p2 * nyq * la * tsin(ph2));
+            if (is_break && (type == KICK || type == SNARE) && v->u[1] < 64u) {
+                f32 cu = 1.0f - (f32)v->u[1] * (1.0f / 64.0f);
+                x += 0.45f * cu * cu * tsin((f32)v->u[1] * (1.0f / 18.0f));
+            }
             at *= kt;
         }
         sw *= ks;
@@ -236,8 +245,14 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
             }
             x += nlev * (k->step ? (f32)ifloor(an * 15.0f + 0.5f) * (1.0f / 15.0f) : an) * nz;
             an *= kn;
-            if (clap && (v->u[1] == 420u || v->u[1] == 860u || v->u[1] == 1300u))
+            if (clap && (is_ukg ? (v->u[1] == 260u || v->u[1] == 540u || v->u[1] == 820u)
+                                : (v->u[1] == 420u || v->u[1] == 860u || v->u[1] == 1300u)))
                 an = 1.0f;
+        }
+        if (is_mod) {                            /* MODULAR: Buchla pinged woody LPG */
+            f32 lpg_lp, lpg_bp;
+            SVF_TICK(flpg, &v->s[2], x, lpg_lp, lpg_bp);
+            x = lpg_lp * 0.85f + lpg_bp * 0.35f;
         }
         v->u[1]++;
         x = softclip(x * drive) * dnorm;
@@ -251,7 +266,10 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
         }
         out[i] = x;
     }
-    v->s[2] = la; v->s[3] = lf;
+    if (k->step) {
+        v->s[2] = la;
+        v->s[3] = lf;
+    }
     v->s[4] = at; v->s[5] = an; v->s[6] = back; v->s[7] = sw; v->s[9] = ph; v->s[10] = ph2; v->s[11] = nacc;
     v->s[12] = hold; v->s[13] = hc;
     v->q[2] = reg; v->q[3] = tick;
@@ -884,7 +902,7 @@ const InstDef inst_tilt = {
     "TILT",
     {255, 150, 48},
     {"TUNE", "DECAY", "BOUNCE", "BITS"},
-    {"8BIT", "CLANG", "HOUSE", "FM", "ZAP", "GLITCH", "CLICK", "RAVE", "GABBER"},
+    {"8BIT", "CLANG", "UKG", "MODULAR", "ZAP", "GLITCH", "CLICK", "BREAK", "GABBER"},
     {{50, 50, 30, 15}, 0, {0, 50, 100, 75}, {0, 55, 0, 0}, {0, 3, 10, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.55f,
     tilt_block, tilt_note, tilt_render, 0, tilt_draw,

@@ -58,38 +58,59 @@ static void turbo_render(Voice *v, const Blk *b, f32 *out, int n)
 
     switch (algo) {
     default: break;
-    case 2: pitch -= 12.0f; break;
+    case 1: case 2: pitch -= 12.0f; break;                           /* EBM BASS / SLAP */
     case 3: pitch -= 0.5f * exp2fx(-v->age * 18.0f); break;          /* BRASS scoops up into the note */
     case 4: det = 0.08f + 0.35f * T.chorus; break;                   /* RAVE 5TH: 1-voice 5th/oct stab */
-    case 5:
-        v->s[3] = fractf(v->s[3] + 5.4f * dt);
-        pitch += 0.22f * tsin(v->s[3]) * sat(v->age * 3.0f - 0.6f);
-        pw = 0.5f + 0.38f * tsin(v->s[3] * 0.23f + v->r2);
+    case 5:                                                          /* ITALO: octave pluck bass-lead */
+        v->s[3] = fractf(v->s[3] + 5.2f * dt);
+        pitch += 0.18f * tsin(v->s[3]) * sat(v->age * 3.0f - 0.6f);
+        pw = 0.5f + 0.32f * tsin(v->s[3] * 0.31f + v->r2);
         break;
     case 6:                                      /* ARCADE: the note comes back on every sixteenth, an octave up, fading */
         amp = 0.45f + 1.1f * exp2fx(-fractf(T.step + 0.001f) * 5.0f) * exp2fx(-v->age * 1.2f);
         if (((int)(v->age * b->bpm * (1.0f / 15.0f))) & 1)
             pitch += 12.0f;
         break;
+    case 8:                                      /* MENTASM: aggressive pitch sweep + rapid PWM */
+        v->s[3] = fractf(v->s[3] + (1.4f + 2.4f * T.chorus) * dt);
+        pitch -= 5.0f * exp2fx(-v->age * 11.0f);
+        pw = 0.5f + 0.38f * tsin(v->s[3]);
+        break;
     }
     f = mtof(pitch);
     d0 = minf(f * b->isr, 0.45f);
-    d1 = algo == 4 ? minf(d0 * 1.4983f * exp2fx(det * (1.0f / 12.0f)), 0.45f)
-                   : (algo == 8 ? minf(d0 * (1.25f + 4.4f * T.glare + 3.2f * pk), 0.45f)
-                                : minf(d0 * exp2fx(det * (1.0f / 12.0f)), 0.45f));
-    d2 = algo == 4 ? minf(d0 * 2.0f * exp2fx(-det * (1.0f / 12.0f)), 0.45f)
-                   : minf(d0 * exp2fx(-det * 0.8f * (1.0f / 12.0f)), 0.45f);
+    if (algo == 1) {
+        d1 = minf(d0 * 2.0f * exp2fx(det * (1.0f / 12.0f)), 0.45f);
+        d2 = minf(d0 * exp2fx(-det * 0.8f * (1.0f / 12.0f)), 0.45f);
+    } else if (algo == 4) {
+        d1 = minf(d0 * 1.4983f * exp2fx(det * (1.0f / 12.0f)), 0.45f);
+        d2 = minf(d0 * 2.0f * exp2fx(-det * (1.0f / 12.0f)), 0.45f);
+    } else if (algo == 5) {
+        d1 = minf(d0 * exp2fx(det * (1.0f / 12.0f)), 0.45f);
+        d2 = minf(d0 * 2.0f * exp2fx(-det * (1.0f / 12.0f)), 0.45f);
+    } else if (algo == 7) {
+        d1 = minf(d0 * 1.4983f * exp2fx(det * 0.5f * (1.0f / 12.0f)), 0.45f);
+        d2 = minf(d0 * 2.0f * exp2fx(-det * 0.5f * (1.0f / 12.0f)), 0.45f);
+    } else if (algo == 8) {
+        d1 = minf(d0 * exp2fx((0.18f + 0.55f * T.chorus) * (1.0f / 12.0f)), 0.45f);
+        d2 = minf(d0 * 2.0f * exp2fx(-(0.15f + 0.40f * T.chorus) * (1.0f / 12.0f)), 0.45f);
+    } else {
+        d1 = minf(d0 * exp2fx(det * (1.0f / 12.0f)), 0.45f);
+        d2 = minf(d0 * exp2fx(-det * 0.8f * (1.0f / 12.0f)), 0.45f);
+    }
     cut = 180.0f * exp2fx(T.glare * 6.2f);
     switch (algo) {
     default: cut *= 1.0f + 5.0f * pk; break;
+    case 1: cut = 160.0f * exp2fx(T.glare * 5.6f) * (0.8f + 5.5f * pk * pk); q = 2.6f + 1.4f * T.glare; drive *= 1.35f; comp *= 1.25f; break;
+    case 2: cut = 900.0f * exp2fx(T.glare * 4.2f); break;
     case 3: cut *= 0.6f + 5.0f * sat(v->age * 11.0f) * (0.35f + 0.65f * pk); q = 1.5f; break;
     case 4: cut *= 0.9f + 6.0f * pk; q = 1.8f; break;
-    case 5: cut *= 2.0f; q = 2.4f; break;
-    case 8: cut *= 1.6f + 4.0f * pk; q = 2.2f; break;
-    case 1: case 2: case 7: cut = 900.0f * exp2fx(T.glare * 4.2f); break;
+    case 5: cut = 210.0f * exp2fx(T.glare * 5.8f) * (0.7f + 5.0f * pk); q = 2.1f; break;
+    case 7: cut = 420.0f * exp2fx(T.glare * 4.8f) * (0.7f + 3.8f * pk * pk); q = 1.3f; break;
+    case 8: cut = 280.0f * exp2fx(T.glare * 5.8f) * (1.1f + 3.6f * pk); q = 2.6f; break;
     }
     svf_set(&fl, minf(cut, 15000.0f), q, b->isr);
-    fmi = (algo == 2 ? 0.9f : (algo == 7 ? 0.35f : 0.5f)) * (0.25f + 1.4f * T.glare) * VEL_FM(v);
+    fmi = (algo == 2 ? 0.9f : (algo == 7 ? 0.55f : 0.5f)) * (0.25f + 1.4f * T.glare) * VEL_FM(v);
 
     for (i = 0; i < n; i++) {
         f32 x;
@@ -98,59 +119,60 @@ static void turbo_render(Voice *v, const Blk *b, f32 *out, int n)
         case 0: case 3: case 4:
             x = (saw_bl(p0, d0) + saw_bl(p1, d1) + saw_bl(p2, d2)) * 0.55f;
             break;
-        case 1:                                  /* KEYS: a tine (a bright bar that dies fast) on a soft body */
-            x = tsin(p0 + fmi * (0.5f + 2.5f * pk) * tsin(p1)) * 0.9f + 0.25f * pk * tsin(p2 + 0.3f * tsin(p1));
+        case 1:                                  /* EBM BASS: snarling octave saw-pulse */
+            x = saw_bl(p0, d0) * 0.65f + pulse_bl(p0, d0, 0.22f + 0.14f * T.chorus) * 0.45f + saw_bl(p1, d1) * 0.42f;
             break;
         case 2:                                  /* SLAP: the index snaps shut */
             x = tsin(p0 + fmi * (0.3f + 3.6f * pk * pk) * tsin(p1 + 0.25f * tsin(p1))) * 1.1f;
             break;
-        case 5:
-            x = pulse_bl(p0, d0, pw) * 0.7f + saw_bl(p1, d1) * 0.45f;
+        case 5:                                  /* ITALO: snappy octave pluck bass-lead */
+            x = pulse_bl(p0, d0, pw) * 0.55f + saw_bl(p1, d1) * 0.45f + saw_bl(p2, d2) * (0.35f + 0.35f * pk);
             break;
         case 6:
             x = pulse_bl(p0, d0, 0.5f) * 0.6f + pulse_bl(p1, d1, 0.25f) * 0.4f;
             break;
-        case 7:                                  /* NIGHT: a glass bell over a soft saw */
-            x = tsin(p0 + fmi * (0.4f + 1.6f * pk) * tsin(p2)) * 0.8f + saw_bl(p1, d1) * 0.3f * sat(v->age * 2.0f);
+        case 7: {                                /* ORCH HIT: Fairlight/D-50 stacked 5th/FM-bell/noise rave stab */
+            f32 hbell = sat((0.20f - d0) * 12.0f);
+            f32 bell = hbell * tsin(p0 * 2.0f + fmi * (0.6f + 2.2f * pk) * tsin(p1 * 2.0f)) * (0.45f * pk + 0.12f);
+            f32 stab = (saw_bl(p0, d0) + saw_bl(p1, d1) + saw_bl(p2, d2)) * 0.42f;
+            f32 nz = noise_s(&v->u[0]) * (0.45f * pk * pk);
+            x = stab + bell + nz;
             break;
-        case 8:                                  /* HARD SYNC: master p0 resets slave saw p1 */
-            x = saw_bl(p1, d1) * 0.85f + saw_bl(p0, d0) * 0.30f;
+        }
+        case 8: {                                /* MENTASM: thick detuned dual-saw rave/techno hoover screech */
+            f32 q0 = p0 + pw, q1 = p1 + (1.0f - pw);
+            if (q0 >= 1.0f) q0 -= 1.0f;
+            if (q1 >= 1.0f) q1 -= 1.0f;
+            x = (saw_bl(p0, d0) + saw_bl(q0, d0) + saw_bl(p1, d1) + saw_bl(q1, d1) + 0.75f * saw_bl(p2, d2)) * 0.46f;
             break;
+        }
         }
         x = softclip(x * drive) * comp;
         SVF_TICK(fl, &v->s[0], x, lo, bp);
         (void)bp;
         out[i] = lo * amp;
-        int synced = 0;
-        p0 += d0;
-        if (p0 >= 1.0f) {
-            p0 -= 1.0f;
-            if (algo == 8) { p1 = p0 * (d1 / maxf(d0, 1e-6f)); synced = 1; }
-        }
-        if (algo == 1) {                         /* (the piano's modulators: the same pitch, and fourteen times it) */
-            p1 += d0; if (p1 >= 1.0f) p1 -= 1.0f;
-            p2 += minf(d0 * 14.0f, 0.45f); if (p2 >= 1.0f) p2 -= 1.0f;
-        } else if (algo == 2) {
+        p0 += d0; if (p0 >= 1.0f) p0 -= 1.0f;
+        if (algo == 2) {
             p1 += d0; if (p1 >= 1.0f) p1 -= 1.0f;
         } else {
-            if (!synced) p1 += d1;
-            if (p1 >= 1.0f) p1 -= (f32)(int)p1;
-            p2 += algo == 7 ? minf(d0 * 3.5f, 0.45f) : d2; if (p2 >= 1.0f) p2 -= 1.0f;
+            p1 += d1; if (p1 >= 1.0f) p1 -= 1.0f;
+            p2 += d2; if (p2 >= 1.0f) p2 -= 1.0f;
         }
     }
     v->ph[0] = p0; v->ph[1] = p1; v->ph[2] = p2;
-    v->s[2] = pk * (1.0f - onepole_k(algo == 2 ? 0.07f : (algo == 1 ? 0.22f : (algo == 7 ? 0.9f : 0.16f)), b->sr / (f32)n));
+    v->s[2] = pk * (1.0f - onepole_k(algo == 2 ? 0.07f : (algo == 1 ? 0.11f : (algo == 5 ? 0.10f : (algo == 7 ? 0.18f : 0.16f))), b->sr / (f32)n));
 }
 
 /* ---- stereo chorus post (2 KB .bss) ----------------------------------------------------- */
 #define TURBO_CH_N 256u
 static f32 turbo_ch_buf[2][TURBO_CH_N];
 static uint32_t turbo_ch_w;
-static f32 turbo_ch_ph, turbo_dl_p = 88.0f, turbo_dr_p = 88.0f;
+static f32 turbo_ch_ph, turbo_dl_p = 88.0f, turbo_dr_p = 88.0f, turbo_sub_l, turbo_sub_r;
 
 static void turbo_post(const Blk *b, f32 *l, f32 *r, int n)
 {
     f32 wet = 0.14f + 0.46f * T.chorus;
+    f32 xk = onepole_k(1.0f / (H1_TAU * 140.0f), b->sr);
     f32 dt = (f32)n * b->isr;
     f32 dl_tgt, dr_tgt, dl, dr, ddl, ddr, inv_n = 1.0f / (f32)n;
     int i;
@@ -162,11 +184,17 @@ static void turbo_post(const Blk *b, f32 *l, f32 *r, int n)
     ddl = (dl_tgt - dl) * inv_n;
     ddr = (dr_tgt - dr) * inv_n;
     for (i = 0; i < n; i++) {
-        f32 xl = l[i], xr = r[i], rd_l, rd_r, fl, fr;
+        f32 xl = l[i], xr = r[i], sub, hl, hr, rd_l, rd_r, fl, fr;
         uint32_t wl = turbo_ch_w & (TURBO_CH_N - 1u);
         uint32_t i0, i1;
-        turbo_ch_buf[0][wl] = xl;
-        turbo_ch_buf[1][wl] = xr;
+        turbo_sub_l += (xl - turbo_sub_l) * xk;
+        turbo_sub_r += (xr - turbo_sub_r) * xk;
+        sub = 0.5f * (turbo_sub_l + turbo_sub_r);
+        hl = xl - turbo_sub_l;
+        hr = xr - turbo_sub_r;
+
+        turbo_ch_buf[0][wl] = hl;
+        turbo_ch_buf[1][wl] = hr;
 
         rd_l = (f32)wl - dl;
         if (rd_l < 0.0f) rd_l += (f32)TURBO_CH_N;
@@ -182,14 +210,16 @@ static void turbo_post(const Blk *b, f32 *l, f32 *r, int n)
         fr = rd_r - (f32)(uint32_t)rd_r;
         f32 cr = lerpf(turbo_ch_buf[1][i0], turbo_ch_buf[1][i1], fr);
 
-        l[i] = xl * (1.0f - 0.25f * wet) + cr * wet;
-        r[i] = xr * (1.0f - 0.25f * wet) + cl * wet;
+        l[i] = sub + hl * (1.0f - 0.25f * wet) + cr * wet;
+        r[i] = sub + hr * (1.0f - 0.25f * wet) + cl * wet;
         turbo_ch_w++;
         dl += ddl;
         dr += ddr;
     }
     turbo_dl_p = dl_tgt;
     turbo_dr_p = dr_tgt;
+    if (absf(turbo_sub_l) < 1.0e-12f) turbo_sub_l = 0.0f;
+    if (absf(turbo_sub_r) < 1.0e-12f) turbo_sub_r = 0.0f;
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
@@ -1080,7 +1110,7 @@ const InstDef inst_turbo = {
     "TURBO",
     {236, 96, 255},
     {"CHORUS", "TAPE", "GLARE", "DRIVE"},
-    {"CRUISE", "KEYS", "SLAP", "BRASS", "RAVE 5TH", "LEAD", "ARCADE", "NIGHT", "HARD SYNC"},
+    {"CRUISE", "EBM BASS", "SLAP", "BRASS", "RAVE 5TH", "ITALO", "ARCADE", "ORCH HIT", "MENTASM"},
     {{45, 20, 55, 25}, 0, {4, 58, 70, 52}, {0, 55, 0, 0}, {24, 4, 40, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.26f,
     turbo_block, turbo_note, turbo_render, turbo_post, turbo_draw,

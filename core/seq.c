@@ -24,7 +24,14 @@ static const uint8_t RETRIG_TICKS[SQ_NRETRIG] = {0, 24, 16, 12, 8, 6, 4};
 static const uint8_t PROB[21] = {1, 2, 4, 6, 9, 13, 19, 25, 33, 41, 50, 59, 67, 75, 81, 87, 91, 94, 96, 98, 99};
 
 /* ---- how a track is playing ------------------------------------------------------------- */
-typedef struct Held { uint8_t note; f32 left; uint8_t retrig, vel; f32 next; } Held;
+typedef struct Held {
+    uint8_t note;
+    f32 left;
+    uint8_t retrig, vel;
+    f32 next;
+    uint8_t rat_n, rat_i, rat_cfg, rat_v0;
+    f32 rat_t, rat_span;
+} Held;
 typedef struct Run {
     f32 pos;                     /* ticks into the track's cycle */
     int next;                    /* the step to fire next; len: step 0 of the next cycle */
@@ -446,8 +453,10 @@ SMALL void sq_import_old(void)
 static SMALL void release_track(int t)
 {
     int j;
-    for (j = 0; j < SQ_HELD; j++)
+    for (j = 0; j < SQ_HELD; j++) {
         run[t].held[j].note = 0;
+        run[t].held[j].rat_n = 0;
+    }
     run[t].fx_mask = 0;
     eng_sq_off(t, -1);
 }
@@ -535,16 +544,44 @@ static SMALL int condition(int t, int c)
     return out;
 }
 
-static SMALL void sound(int t, const SqStep *s, int vel)         /* a trig's notes, on the track's voice settings */
+static SMALL int rat_count(int cnt)
 {
-    Run *r = &run[t];
-    int part = track_part(t), j, n;
-    uint8_t note[SQ_HELD];
-    if (r->sv.mask >> SQP_SOUND & 1u && part_ok(r->sv.val[SQP_SOUND]))
-        part = r->sv.val[SQP_SOUND];
-    n = step_notes(t, part, s, note);
-    for (j = 0; j < n; j++)
-        eng_sq_on(note[j] - 1, part, vel, &r->sv);
+    static const uint8_t N[8] = {0, 2, 2, 3, 4, 5, 6, 8};
+    return N[cnt & 7];
+}
+
+static SMALL f32 rat_hit_time(int i, int n, int cnt_enum, int curve, f32 span)
+{
+    f32 u;
+    if (i <= 0 || n <= 1)
+        return 0.0f;
+    if (cnt_enum == 1)
+        return minf(3.0f, span * 0.25f);
+    u = (f32)i / (f32)n;
+    if (curve == 1)
+        u = u * (1.5f - 0.5f * u);               /* ACCEL: wide at start, tighter at end */
+    else if (curve == 2)
+        u = u * (0.5f + 0.5f * u);               /* DECEL: tight at start, wider at end */
+    else if (curve == 3 && (i & 1))
+        u += 0.33f / (f32)n;                     /* SWING: delay odd sub-hits */
+    return span * u;
+}
+
+static SMALL int rat_vel(int base, uint8_t cfg, int i, int n)
+{
+    int ramp = (int)SQR_RAMP(cfg), v;
+    f32 f, sc = 1.0f;
+    if (ramp == 1) {
+        f = n > 1 ? (f32)i / (f32)(n - 1) : 1.0f;
+        sc = 0.25f + 0.75f * f;                  /* RISE: 25% -> 100% */
+    } else if (ramp == 2) {
+        f = n > 1 ? (f32)i / (f32)(n - 1) : 0.0f;
+        sc = 1.0f - 0.80f * f;                   /* FADE: 100% -> 20% */
+    } else if (ramp == 3) {
+        sc = 0.35f + 0.65f * rng_f(&rnd);        /* RAND: 35% .. 100% */
+    }
+    v = (int)((f32)base * sc + 0.5f);
+    return iclamp(v, 1, 127);
 }
 
 static void clear_range(SqPattern *p, int t, int s0, int s1);
@@ -564,9 +601,13 @@ static SMALL void erase_step(int t, int k)
         if (sq_is_drum(t) || s->note[0] >= DRUM_MARK) {
             int d = sq_drum_bits(s);
             if (d & erase_drums) {
-                if (d & ~erase_drums)
+                if (d & ~erase_drums) {
+                    int dr;
                     drum_write(s, d & ~erase_drums);
-                else
+                    for (dr = 0; dr < SQ_DRUMS; dr++)
+                        if ((d & erase_drums) >> dr & 1)
+                            lock_del_where(p, t, k, k + 1, SQP_DRUM_RAT(dr));
+                } else
                     clear_range(p, t, k, k + 1);   /* (no drum left: the trig goes, its locks with it) */
                 changed();
             }
@@ -591,7 +632,7 @@ static SMALL void erase_step(int t, int k)
 
 /* aud: an audition (a trig held, PLAY, while stopped): it sounds as it would, whatever mutes, skips or
  * conditions say, and the playhead stays where it is */
-static APART void fire_ex(int t, int k, int aud)
+static APART void fire_ex(int t, int k, int aud, f32 overshot)
 {
     SqPattern *p = PAT;
     Run *r = &run[t];
@@ -678,13 +719,22 @@ static APART void fire_ex(int t, int k, int aud)
     }
     {
         int rpart = (r->sv.mask >> SQP_SOUND & 1u && part_ok(r->sv.val[SQP_SOUND])) ? r->sv.val[SQP_SOUND] : track_part(t);
+        int is_dr = sq_part_is_drum(rpart);
         int nn = step_notes(t, rpart, s, note);
+        uint8_t hit_vel[SQ_HELD];
+        int base_vel = s->vel ? s->vel : 100;
         f32 nleft = (f32)((s->len ? s->len : 1) * (SQ_STEP_TICKS / 4)) - 1.0f;
-        uint16_t nretrig = s->retrig < SQ_NRETRIG ? RETRIG_TICKS[s->retrig] : 0;
+        uint8_t nretrig = s->retrig < SQ_NRETRIG ? RETRIG_TICKS[s->retrig] : 0;
+        f32 sw = (f32)(st.glo[1] <= 100 ? st.glo[1] : 100) * 0.01f * 0.34f * (f32)SQ_STEP_TICKS;
+        f32 span = (k & 1) ? ((f32)SQ_STEP_TICKS - sw) : ((f32)SQ_STEP_TICKS + sw);
         /* Polyphonic overlap: keep sustaining notes from earlier steps/bars alive; only choke
          * a held note if this step re-strikes the exact same pitch or all SQ_HELD slots are full. */
         for (i = 0; i < nn; i++) {
             int slot = -1, oldest = 0;
+            int dr = note[i] - 61;
+            uint8_t cfg = (is_dr && dr >= 0 && dr < SQ_DRUMS && (mask >> SQP_DRUM_RAT(dr) & 1u))
+                        ? val[SQP_DRUM_RAT(dr)] : 0;
+            int rn = rat_count((int)SQR_CNT(cfg));
             for (j = 0; j < SQ_HELD; j++) {
                 if (r->held[j].note == note[i]) {
                     eng_sq_off(t, r->held[j].note - 1);
@@ -703,15 +753,28 @@ static APART void fire_ex(int t, int k, int aud)
             }
             r->held[slot].note = note[i];
             r->held[slot].vel = s->vel;
-            r->held[slot].retrig = nretrig;
-            r->held[slot].left = nleft;
             r->held[slot].next = (f32)nretrig;
+            if (rn > 0 && (!SQR_FILL(cfg) || fill)) {
+                r->held[slot].retrig = 0;
+                r->held[slot].rat_n = (uint8_t)rn;
+                r->held[slot].rat_i = 1;
+                r->held[slot].rat_cfg = cfg;
+                r->held[slot].rat_v0 = (uint8_t)base_vel;
+                r->held[slot].rat_t = maxf(0.0f, overshot);
+                r->held[slot].rat_span = span;
+                r->held[slot].left = maxf(nleft, span - 0.5f);
+                hit_vel[i] = (uint8_t)rat_vel(base_vel, cfg, 0, rn);
+            } else {
+                r->held[slot].retrig = nretrig;
+                r->held[slot].rat_n = 0;
+                r->held[slot].left = nleft;
+                hit_vel[i] = (uint8_t)base_vel;
+            }
         }
+        for (i = 0; i < nn; i++)
+            eng_sq_on(note[i] - 1, rpart, hit_vel[i], &r->sv);
     }
-    sound(t, s, s->vel ? s->vel : 100);
 }
-
-static SMALL void fire(int t, int k) { fire_ex(t, k, 0); }
 
 static SMALL void held_tick(int t, f32 dt)
 {
@@ -725,9 +788,28 @@ static SMALL void held_tick(int t, f32 dt)
         if (h->left <= 0.0f) {
             eng_sq_off(t, h->note - 1);
             h->note = 0;
+            h->rat_n = 0;
             continue;
         }
-        if (h->retrig) {
+        if (h->rat_n) {
+            h->rat_t += dt;
+            while (h->rat_i < h->rat_n) {
+                f32 next_t = rat_hit_time(h->rat_i, h->rat_n, (int)SQR_CNT(h->rat_cfg),
+                                          (int)SQR_CURVE(h->rat_cfg), h->rat_span);
+                int part;
+                if (h->rat_t < next_t)
+                    break;
+                part = track_part(t);
+                if (r->sv.mask >> SQP_SOUND & 1u && part_ok(r->sv.val[SQP_SOUND]))
+                    part = r->sv.val[SQP_SOUND];
+                eng_sq_off(t, h->note - 1);
+                eng_sq_on(h->note - 1, part,
+                          rat_vel(h->rat_v0 ? h->rat_v0 : 100, h->rat_cfg, h->rat_i, h->rat_n), &r->sv);
+                h->rat_i++;
+            }
+            if (h->rat_i >= h->rat_n)
+                h->rat_n = 0;
+        } else if (h->retrig) {
             h->next -= dt;
             if (h->next <= 0.0f) {
                 int part = track_part(t);
@@ -832,8 +914,9 @@ SMALL void sq_tick(f32 dticks)
                 r->pos -= wrap;
                 r->cycle++;
                 r->next = 0;
+                due -= wrap;
             }
-            fire(t, r->next);
+            fire_ex(t, r->next, 0, r->pos - due);
             r->next++;
         }
     }
@@ -1141,6 +1224,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
                 run[t].held[0].note = s->note[0];
                 run[t].held[0].left = 40.0f;
                 run[t].held[0].retrig = 0;
+                run[t].held[0].rat_n = 0;
             }
         }
         changed();
@@ -1277,7 +1361,8 @@ SMALL void sq_handle(int op, int a, int b, int c)
         fill = a != 0;
         break;
     case SQ_CLEAR_NOTE: {
-        int i, bit = 1 << (a % SQ_DRUMS), had = 0;
+        int dr = a % SQ_DRUMS;
+        int i, bit = 1 << dr, had = 0;
         if (!sq_is_drum(t))
             break;
         for (i = 0; i < SQ_STEPS; i++)
@@ -1290,16 +1375,17 @@ SMALL void sq_handle(int op, int a, int b, int c)
             int m = sq_drum_bits(q);
             if (!(q->flags & SQF_TRIG) || !(m & bit))
                 continue;
-            if (m & ~bit)
+            if (m & ~bit) {
                 drum_write(q, m & ~bit);
-            else
+                lock_del_where(PAT, t, i, i + 1, SQP_DRUM_RAT(dr));
+            } else
                 clear_range(PAT, t, i, i + 1);   /* (a trig with no drum left goes, its locks with it) */
         }
         changed();
         break;
     }
     case SQ_DRUM: {
-        int bit = 1 << (b % SQ_DRUMS), m = (s->flags & SQF_TRIG) ? sq_drum_bits(s) : 0;
+        int dr = b % SQ_DRUMS, bit = 1 << dr, m = (s->flags & SQF_TRIG) ? sq_drum_bits(s) : 0;
         if (c) {
             if (!(s->flags & SQF_TRIG)) {
                 if (!(s->flags & SQF_LOCK))
@@ -1310,9 +1396,10 @@ SMALL void sq_handle(int op, int a, int b, int c)
             drum_write(s, m | bit);
             changed();
         } else if (m & bit) {
-            if (m & ~bit)
+            if (m & ~bit) {
                 drum_write(s, m & ~bit);
-            else
+                lock_del_where(PAT, t, k, k + 1, SQP_DRUM_RAT(dr));
+            } else
                 clear_range(PAT, t, k, k + 1);
             changed();
         }
@@ -1364,7 +1451,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
         break;
     case SQ_AUDITION:
         if (!playing && a >= 0 && a < track_len(t))
-            fire_ex(t, a, 1);                    /* (its length ends it: held_tick runs while stopped) */
+            fire_ex(t, a, 1, 0.0f);              /* (its length ends it: held_tick runs while stopped) */
         break;
     case SQ_STEP_NOTE:
         if (sq_is_drum(t))
@@ -1533,7 +1620,8 @@ SMALL int sq_base_value(int trk, int param)
     if (param == SQP_LEVEL) return tk->level;
     if (param == SQP_PAN) return tk->pan;
     if (param == SQP_SOUND) return part;
-    return param < SQP_N ? PAT->fx[param - SQP_ECHO] : 0;
+    if (param >= SQP_ECHO && param <= SQP_TONE) return PAT->fx[param - SQP_ECHO];
+    return 0;
 }
 
 static SMALL char *cat(char *d, const char *s) { while (*s) *d++ = *s++; *d = 0; return d; }
@@ -1682,6 +1770,7 @@ static SMALL void tidy(SqPattern *p)
             else if (pa >= SQP_SHAPE && pa <= SQP_TO)
                 ok = v <= page_param(PG_LFO, pa - SQP_SHAPE)->max;
             else if (pa == SQP_TIME) ok = v <= 7;
+            else if (pa >= SQP_RATCHET0) ok = 1;
             else ok = v <= 100;
         }
         if (ok) i++;

@@ -1,12 +1,11 @@
-/* h1 - URCHIN: the FM instrument. Two modulators crossfading under one carrier, eight ways to
- * wire them, and a spiny round thing whose outline is itself an FM waveform wrapped in a circle.
+/* h1 - URCHIN: Elektron Digitone II / Digitakt II-inspired 4-Op FM Engine (FM TONE-first).
+ * Four-operator FM & drum machines with Nyquist-guarded feedback scream, bipolar Base-Width
+ * SVF filter, zero-DC asymmetric overdrive/bit-crush, and stereo Comb-/+ / mono-sub chorus post.
  *
- *   K1 RATIO   which overtones the modulator adds      the wiggles riding on his spines
- *   K2 DEPTH   how hard it modulates                   how long and how bent the spines are
- *   K3 FUZZ    modulator feedback, towards noise       his outline bristles
- *   K4 TAIL    how long the brightness (and the note) rings on       rings nested inside him, and
- *                                                      how far the echoes of each note travel
- * Every note pushes a spine out at its place on the clock of twelve pitches, so a chord is a shape.
+ *   K1 RATIO   morphs operator ratios A / B1 / B2, carrier harmonics & swarm detune
+ *   K2 DEPTH   0-70% exponential 4-Op FM index (VEL_FM), 70-100% feedback & cross-mod scream
+ *   K3 BASE-W  bipolar Base-Width filter (<45% LPF, 45-55% neutral, >55% HPF; COMB: delay/pol)
+ *   K4 DRIVE   0-65% zero-DC asymmetric overdrive + drum snap, 65-100% hot sat + SRR/bitcrush
  */
 #include "internal.h"
 #include "dsp.h"
@@ -14,115 +13,563 @@
 /* ---- sound ------------------------------------------------------------------------------ */
 typedef struct UAlgo {
     f32 crat;                    /* carrier ratio */
-    f32 rat[6];                  /* RATIO walks through these */
-    f32 idx;                     /* modulation at full DEPTH, in turns */
-    f32 adec;                    /* how fast the note itself dies, 0 = it sustains */
-    f32 matt;                    /* seconds for the modulation to arrive (brass) */
-    uint8_t mode;                /* 0 plain, 1 two carriers, 2 organ stack, 3 ring, 4 carrier feedback */
+    f32 rat[6];                  /* RATIO walks slot A through these (silent-slot crossfade) */
+    f32 b1[6];                   /* RATIO morphs Op3 (B1) through these */
+    f32 b2[6];                   /* RATIO morphs Op4 (B2) through these */
+    f32 idx;                     /* peak modulation index at 70% DEPTH, in turns */
+    f32 mrate;                   /* FM index envelope decay rate */
+    f32 mfloor;                  /* FM index sustain floor */
+    f32 adec;                    /* internal voice decay rate (0 = sustains) */
+    uint8_t mode;                /* 0..8 matching inst_urchin.algo */
 } UAlgo;
 
 static const UAlgo UA[NALGO] = {
-    /* KEYS  */ {1.0f, {1.0f, 2.0f, 3.0f, 5.0f, 7.0f, 14.0f}, 0.50f, 0.9f, 0.0f, 0},
-    /* BELL  */ {1.0f, {1.41f, 2.0f, 2.76f, 3.5f, 5.4f, 7.1f}, 0.60f, 0.7f, 0.0f, 1},
-    /* BASS  */ {0.5f, {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f}, 0.90f, 0.25f, 0.0f, 0},
-    /* BRASS */ {1.0f, {0.5f, 1.0f, 1.0f, 2.0f, 3.0f, 4.0f}, 0.70f, 0.0f, 0.07f, 1},
-    /* ORGAN */ {1.0f, {1.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f}, 0.35f, 0.0f, 0.0f, 2},
-    /* GLASS */ {1.0f, {4.0f, 5.0f, 6.0f, 7.0f, 9.0f, 11.0f}, 0.38f, 0.5f, 0.0f, 1},
-    /* METAL */ {1.0f, {1.5f, 2.33f, 3.14f, 4.71f, 6.3f, 8.2f}, 0.70f, 0.8f, 0.0f, 3},
-    /* CHAOS */ {1.0f, {0.5f, 1.01f, 1.99f, 3.03f, 5.1f, 7.77f}, 1.00f, 0.0f, 0.0f, 4},
-    /* CLANG */ {1.0f, {1.414f, 2.27f, 3.141f, 4.73f, 6.19f, 8.83f}, 1.15f, 1.35f, 0.0f, 5},
+    /* FM TONE  */ {1.00f, {0.5f, 1.0f, 2.0f, 3.0f, 5.0f, 7.0f},
+                           {1.0f, 1.0f, 2.0f, 3.0f, 4.0f, 6.0f},
+                           {1.0f, 2.0f, 3.0f, 4.0f, 7.0f, 11.0f}, 0.58f, 2.2f, 0.22f, 0.0f, 0},
+    /* FM DRUM  */ {0.75f, {0.5f, 1.41f, 2.0f, 2.76f, 4.13f, 6.40f},
+                           {1.0f, 1.5f, 2.41f, 3.31f, 5.12f, 7.80f},
+                           {1.5f, 2.2f, 3.5f, 4.7f, 6.8f, 9.5f}, 0.82f, 28.0f, 0.04f, 2.8f, 1},
+    /* KICK FM  */ {0.50f, {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f},
+                           {1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 5.0f},
+                           {2.0f, 2.5f, 3.0f, 4.0f, 5.0f, 6.0f}, 0.70f, 34.0f, 0.02f, 2.1f, 2},
+    /* SNARE FM */ {1.00f, {1.47f, 1.47f, 1.62f, 1.83f, 2.15f, 2.61f},
+                           {2.31f, 2.76f, 3.14f, 3.83f, 4.51f, 5.42f},
+                           {3.73f, 4.19f, 5.07f, 6.13f, 7.31f, 8.91f}, 0.76f, 22.0f, 0.06f, 6.8f, 3},
+    /* METAL FM */ {1.414f, {2.718f, 2.718f, 3.14f, 3.77f, 4.41f, 5.63f},
+                           {3.53f, 3.53f, 4.19f, 5.07f, 6.13f, 7.41f},
+                           {5.19f, 5.19f, 6.31f, 7.77f, 8.93f, 10.6f}, 0.78f, 4.2f, 0.18f, 1.6f, 4},
+    /* DONK FM  */ {0.50f, {1.0f, 1.5f, 2.0f, 3.0f, 4.0f, 6.0f},
+                           {1.5f, 1.5f, 2.0f, 3.0f, 4.5f, 6.0f},
+                           {2.0f, 3.0f, 4.0f, 5.0f, 7.0f, 9.0f}, 0.75f, 14.0f, 0.06f, 2.4f, 5},
+    /* BELL FM  */ {1.00f, {1.5f, 3.0f, 4.0f, 5.0f, 7.0f, 9.0f},
+                           {1.003f, 1.003f, 1.003f, 1.003f, 1.003f, 1.003f},
+                           {5.0f, 7.0f, 7.0f, 9.0f, 11.0f, 14.0f}, 0.52f, 1.8f, 0.15f, 0.85f, 6},
+    /* COMB FM  */ {1.00f, {0.5f, 1.0f, 2.0f, 3.14f, 4.7f, 7.1f},
+                           {1.0f, 2.0f, 3.0f, 4.2f, 5.5f, 8.0f},
+                           {2.0f, 3.0f, 4.5f, 6.1f, 7.9f, 11.0f}, 0.68f, 32.0f, 0.05f, 14.0f, 7},
+    /* SWARM FM */ {1.00f, {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f},
+                           {1.0f, 1.0f, 2.0f, 2.0f, 3.0f, 4.0f},
+                           {2.0f, 2.0f, 3.0f, 4.0f, 6.0f, 8.0f}, 0.50f, 1.4f, 0.35f, 0.0f, 8},
 };
 
 static struct {
     int algo;
-    f32 ra, rb, wb;              /* the two modulator slots and the weight of the second */
-    f32 index, fb, mrate, floor, along;
+    f32 ratio, depth, basew, drive;
+    f32 ra, rb, wb, rb1, rb2;    /* operator ratio slots */
+    f32 idx, scream, fb;
 } B;
+
+static inline f32 nyq_guard(f32 d)
+{
+    return sat((0.40f - d) * 8.0f);
+}
 
 static void urchin_block(const Blk *b)
 {
-    const UAlgo *a = &UA[b->algo];
-    f32 x = b->k[0] * 4.999f, fr, t = b->k[3];
+    int algo = iclamp(b->algo, 0, NALGO - 1);
+    const UAlgo *a = &UA[algo];
+    f32 x = sat(b->k[0]) * 4.999f, fr, d = sat(b->k[1]), d07, scr;
     int i = (int)x;
     fr = x - (f32)i;
-    B.algo = b->algo;
-    /* even ratios live in slot A, odd ones in slot B: a slot only changes ratio while it is silent */
+    B.algo = algo;
+    B.ratio = sat(b->k[0]);
+    B.depth = d;
+    B.basew = sat(b->k[2]);
+    B.drive = sat(b->k[3]);
+
+    /* Even ratios live in slot A, odd in slot B: a slot only changes ratio while silent */
     B.ra = a->rat[2 * ((i + 1) / 2)];
     B.rb = a->rat[2 * (i / 2) + 1];
     B.wb = (i & 1) ? 1.0f - fr : fr;
-    B.index = b->k[1] * sqrtfx(b->k[1]) * a->idx;
-    B.fb = b->k[2] * b->k[2] * 0.85f;
-    B.mrate = 1.0f / (0.04f * exp2fx(t * 7.0f));          /* 40 ms .. 5 s */
-    B.floor = t > 0.96f ? 1.0f : 0.06f + 0.5f * t * t;
-    B.along = exp2fx(2.0f - t * 4.0f);                    /* the note's own decay: 4x .. 1/4x */
+    B.rb1 = lerpf(a->b1[i], a->b1[i + 1], fr);
+    B.rb2 = lerpf(a->b2[i], a->b2[i + 1], fr);
+
+    /* 0-70% exponential FM index; 70-100% operator self-feedback & cross-mod scream */
+    d07 = sat(d * (1.0f / 0.70f));
+    scr = sat((d - 0.70f) * (1.0f / 0.30f));
+    B.idx = a->idx * (0.04f + 0.96f * (exp2fx(d07 * 3.2f) - 1.0f) * (1.0f / 8.1912f)) * (1.0f + 0.55f * scr);
+    B.scream = scr;
+    B.fb = 0.14f * d07 + 0.78f * scr;
 }
 
 static void urchin_note(Voice *v, const Blk *b)
 {
-    (void)b;
-    if (v->env < 0.001f) {
-        v->ph[0] = v->ph[1] = v->ph[2] = v->ph[3] = 0.0f;
-        v->s[0] = v->s[1] = v->s[2] = v->s[3] = 0.0f;
-        v->s[4] = 1.0f;
+    int algo = iclamp(b->algo, 0, NALGO - 1);
+    int i;
+    if (!v->u[0])
+        v->u[0] = 0x55524348u + (uint32_t)v->idx * 7919u;
+    v->u[1] = 0;                                 /* sample counter for phase-locked transient */
+    if (v->env < 0.001f || algo == 1 || algo == 2 || algo == 3 || algo == 5 || algo == 7) {
+        if (algo == 8) {                         /* SWARM FM: slight phase stagger avoids cancellation */
+            v->ph[0] = 0.00f;
+            v->ph[1] = 0.09f;
+            v->ph[2] = 0.21f;
+            v->ph[3] = 0.34f;
+            v->ph[4] = 0.00f;
+            v->ph[5] = 0.00f;
+        } else {
+            for (i = 0; i < 6; i++)
+                v->ph[i] = 0.0f;
+        }
     }
+    if (v->env < 0.001f) {
+        for (i = 0; i < 14; i++)
+            v->s[i] = 0.0f;
+    } else {
+        v->s[0] = 0.0f;
+        v->s[11] = 0.0f;
+    }
+    v->s[6] = 1.0f;
+    v->s[12] = 1.0f;
 }
 
 static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const UAlgo *a = &UA[B.algo];
-    f32 pitch = v->pitch + b->bend, f, dc, da, db, dd;
-    f32 ks = clampf(exp2fx((60.0f - pitch) * (1.0f / 24.0f)), 0.3f, 1.6f);
-    f32 menv, I = v->s[0], I1, dI, amp = v->s[4], amp1, damp;
-    f32 pc = v->ph[0], pa = v->ph[1], pb = v->ph[2], pd = v->ph[3];
-    f32 za = v->s[1], zb = v->s[2], zo = v->s[3], wa = 1.0f - B.wb, wb = B.wb, fb = B.fb;
-    int i, mode = a->mode;
+    int mode = a->mode, i;
+    f32 pitch = v->pitch + b->bend, f, ks, vel_fm = VEL_FM(v);
+    f32 dc, da, db, d3, d4, d5 = 0.0f;
+    f32 g_c, g_a, g_b, g_3, g_4;
+    f32 menv, menv_hi, I = v->s[0], I1, dI, amp = v->s[6], amp1, damp;
+    f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], p4 = v->ph[4], p5 = v->ph[5];
+    f32 z2a = v->s[1], z2b = v->s[2], z1 = v->s[3], z3 = v->s[4], z4 = v->s[5];
+    f32 wa = 1.0f - B.wb, wb = B.wb, fb = B.fb, scr = B.scream;
+    f32 dr = B.drive, bw = B.basew, snap = 1.0f + 1.25f * sat(dr * (1.0f / 0.65f));
+    Svf nf, bwf;
+    int use_nf = (mode == 1 || mode == 3 || mode == 7);
+    int use_lp = (mode != 7 && bw < 0.45f), use_hp = (mode != 7 && bw > 0.55f);
+    f32 bw_mix = 0.0f, bw_u = 0.0f;
 
-    if (mode == 4)                               /* CHAOS never plays it straight */
-        pitch += 0.35f * tsin(v->age * (3.0f + 5.0f * v->r1)) * v->r2;
-    else if (mode == 5)                          /* CLANG: fast inharmonic FM perc pitch sweep */
-        pitch += 14.0f * exp2fx(-v->age * 42.0f);
+    /* Per-algorithm pitch contour & tracking */
+    if (mode == 1)                               /* FM DRUM: exponential pitched transient sweep */
+        pitch += (14.0f + 18.0f * sat(B.depth * 1.2f)) * exp2fx(-v->age * 52.0f);
+    else if (mode == 2)                          /* KICK FM: deep +36 st sub-kick pitch drop */
+        pitch += 36.0f * exp2fx(-v->age * 46.0f);
+    else if (mode == 3)                          /* SNARE FM: snappy +14 st membrane drop */
+        pitch += 14.0f * exp2fx(-v->age * 68.0f);
+
+    ks = clampf(exp2fx((60.0f - pitch) * (1.0f / 24.0f)), 0.28f, 1.55f);
     f = mtof(pitch);
-    dc = minf(f * a->crat * b->isr, 0.45f);
-    da = minf(f * B.ra * b->isr, 0.45f);
-    db = minf(f * B.rb * b->isr, 0.45f);
-    dd = minf(dc * (mode == 3 ? 3.53f : (mode == 5 ? 2.718f : 1.0035f)), 0.45f);
 
-    menv = B.floor + (1.0f - B.floor) * exp2fx(-v->age * B.mrate * 1.4427f);
-    if (a->matt > 0.0f)
-        menv *= 0.25f + 0.75f * sat(v->age / a->matt);
-    I1 = B.index * ks * menv * VEL_FM(v);        /* (played softer, less bright) */
-    dI = (I1 - I) / (f32)n;
-    amp1 = a->adec > 0.0f ? exp2fx(-v->age * a->adec * B.along * (0.5f + 0.5f / ks)) : 1.0f;
-    damp = (amp1 - amp) / (f32)n;
+    if (mode == 4) {                             /* METAL FM: scale matrix around 1.414:2.718:3.53:5.19 */
+        f32 sc = 0.60f + 0.80f * B.ratio;
+        dc = minf(f * 1.414f * sc * b->isr, 0.45f);
+        da = minf(f * 2.718f * sc * b->isr, 0.45f);
+        db = da;
+        d3 = minf(f * 3.53f * sc * b->isr, 0.45f);
+        d4 = minf(f * 5.19f * sc * b->isr, 0.45f);
+    } else if (mode == 8) {                      /* SWARM FM: -14, -5, +5, +14 ct scaled by RATIO */
+        f32 spread = 0.22f + 1.56f * B.ratio;
+        dc = minf(f * exp2fx(-14.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
+        da = minf(f * exp2fx(-5.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
+        db = minf(f * exp2fx(5.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
+        d3 = minf(f * exp2fx(14.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
+        d4 = minf(f * B.rb1 * b->isr, 0.45f);
+        d5 = minf(f * B.rb2 * b->isr, 0.45f);
+    } else {
+        dc = minf(f * a->crat * b->isr, 0.45f);
+        da = minf(f * B.ra * b->isr, 0.45f);
+        db = minf(f * B.rb * b->isr, 0.45f);
+        d3 = minf(f * B.rb1 * b->isr, 0.45f);
+        d4 = minf(f * B.rb2 * b->isr, 0.45f);
+    }
+
+    g_c = nyq_guard(dc);
+    g_a = nyq_guard(da);
+    g_b = nyq_guard(db);
+    g_3 = nyq_guard(d3);
+    g_4 = nyq_guard(d4);
+
+    /* Exponential FM index envelope (VEL_FM-scaled so soft notes are darker) */
+    {
+        f32 mrate = a->mrate * (1.35f - 0.55f * sat(B.depth * (1.0f / 0.70f)));
+        menv = a->mfloor + (1.0f - a->mfloor) * exp2fx(-v->age * mrate * 1.4427f);
+        menv_hi = exp2fx(-v->age * (mrate * 1.85f + 4.0f) * 1.4427f);
+    }
+    I1 = B.idx * ks * menv * vel_fm;
+    amp1 = a->adec > 0.0f ? exp2fx(-v->age * a->adec * (0.55f + 0.45f / ks)) : 1.0f;
+    if (v->age == 0.0f && (mode == 1 || mode == 2 || mode == 3 || mode == 5 || mode == 7)) {
+        I = I1;
+        dI = 0.0f;
+        amp = amp1;
+        damp = 0.0f;
+    } else {
+        dI = (I1 - I) / (f32)n;
+        damp = (amp1 - amp) / (f32)n;
+    }
+
+    if (use_nf) {
+        f32 nfc = mode == 3 ? (2400.0f + 2200.0f * B.ratio) : (mode == 7 ? 3400.0f : (2200.0f + 3200.0f * B.ratio));
+        svf_set(&nf, clampf(nfc, 350.0f, 11000.0f), mode == 1 ? 1.8f : 1.25f, b->isr);
+    }
+    if (use_lp) {
+        bw_u = sat(bw * (1.0f / 0.45f));
+        bw_mix = sat((0.45f - bw) * (1.0f / 0.04f));
+        svf_set(&bwf, 140.0f * exp2fx(bw_u * 6.8365f), lerpf(1.55f, 0.75f, bw_u * bw_u), b->isr);
+    } else if (use_hp) {
+        bw_u = sat((bw - 0.55f) * (1.0f / 0.45f));
+        bw_mix = sat((bw - 0.55f) * (1.0f / 0.04f));
+        svf_set(&bwf, 30.0f * exp2fx(bw_u * 6.3219f), 0.78f + 1.15f * bw_u, b->isr);
+    }
 
     for (i = 0; i < n; i++) {
-        f32 ma = tsin(pa + fb * za), mb = tsin(pb + fb * zb), mod, o;
-        za = 0.5f * (za + ma);
-        zb = 0.5f * (zb + mb);
-        mod = (wa * ma + wb * mb) * I;
+        f32 o = 0.0f, nz = 0.0f, nlo, nbp;
+        if (use_nf) {
+            nz = noise_s(&v->u[0]);
+            SVF_TICK(nf, &v->s[7], nz, nlo, nbp);
+            (void)nlo;
+        } else {
+            nbp = 0.0f;
+        }
+
         switch (mode) {
-        default: o = tsin(pc + mod); break;
-        case 1: o = 0.5f * (tsin(pc + mod) + tsin(pd + mod)); break;
-        case 2: o = 0.5f * tsin(pc + 0.3f * mod) + 0.32f * tsin(2.0f * pc + mod) + 0.2f * tsin(4.0f * pc + mod); break;
-        case 3: o = 1.4f * tsin(pc + mod) * (0.35f + 0.65f * tsin(pd)); break;
-        case 4:
-            o = tsin(pc + mod + 0.22f * zo * (0.3f + I));
-            zo = 0.5f * (zo + o);
-            break;
-        case 5:
-            o = tsin(pc + mod) * (0.45f + 0.55f * tsin(pd + 0.45f * mod));
+        default:
+        case 0: {                                /* FM TONE: Digitone Algo 1 (Op4->Op3->Op2->Op1) + carrier fb */
+            f32 m4 = tsin(p4 + fb * g_4 * z4 + 0.35f * scr * g_4 * z1);
+            f32 m3 = tsin(p3 + (0.34f * I * menv_hi + 0.20f * scr) * g_4 * m4 + 0.55f * fb * g_3 * z3);
+            f32 mod3 = (0.45f * I * menv_hi + 0.16f * scr) * g_3 * m3;
+            f32 m2a = tsin(p1 + mod3 + fb * g_a * z2a);
+            f32 m2b = tsin(p2 + mod3 + fb * g_b * z2b);
+            f32 mod = wa * g_a * m2a + wb * g_b * m2b;
+            f32 cfb = (0.14f + 0.24f * sat(B.depth) + 0.22f * scr) * g_c * z1;
+            o = tsin(p0 + I * mod + cfb) + 0.14f * B.ratio * g_c * tsin(p0 + p0);
+            z4 = 0.5f * (z4 + m4);
+            z3 = 0.5f * (z3 + m3);
+            z2a = 0.5f * (z2a + m2a);
+            z2b = 0.5f * (z2b + m2b);
+            z1 = 0.5f * (z1 + o);
             break;
         }
-        out[i] = o * amp;
+        case 1: {                                /* FM DRUM: pitched FM + BP click + wavefold on DRIVE */
+            f32 m4 = tsin(p4 + 0.45f * fb * g_4 * z4);
+            f32 m3 = tsin(p3 + 0.40f * I * g_4 * m4);
+            f32 m2 = wa * g_a * tsin(p1 + 0.45f * I * g_3 * m3 + fb * g_a * z2a)
+                   + wb * g_b * tsin(p2 + 0.45f * I * g_3 * m3 + fb * g_b * z2b);
+            f32 body = tsin(p0 + I * m2 + 0.18f * g_c * z1);
+            f32 fold = 0.45f * dr * tsin(body * (0.40f + 0.85f * dr));
+            f32 nburst = nbp * 1.4f * exp2fx(-v->age * 95.0f) * snap * vel_fm;
+            o = body * (1.0f - 0.3f * dr) + fold + nburst;
+            z4 = 0.5f * (z4 + m4);
+            z2a = 0.5f * (z2a + m2);
+            z2b = z2a;
+            z1 = 0.5f * (z1 + body);
+            break;
+        }
+        case 2: {                                /* KICK FM: +36 st drop + zero-DC phase-locked click */
+            f32 m3 = tsin(p3 + 0.35f * fb * g_3 * z3);
+            f32 m2 = wa * g_a * tsin(p1 + 0.38f * I * g_3 * m3 + 0.3f * fb * g_a * z2a)
+                   + wb * g_b * tsin(p2 + 0.38f * I * g_3 * m3 + 0.3f * fb * g_b * z2b);
+            f32 body = tsin(p0 + I * m2 + 0.14f * g_c * z1);
+            f32 click = 0.0f;
+            if (v->u[1] < 96u) {
+                f32 cu = 1.0f - (f32)v->u[1] * (1.0f / 96.0f);
+                click = 0.48f * snap * vel_fm * cu * cu * tsin((f32)v->u[1] * (1.0f / 26.0f));
+            }
+            o = body + click;
+            z3 = 0.5f * (z3 + m3);
+            z2a = 0.5f * (z2a + m2);
+            z2b = z2a;
+            z1 = 0.5f * (z1 + body);
+            break;
+        }
+        case 3: {                                /* SNARE FM: dual-ratio body (1:1.47) + metallic rattle + BP noise */
+            f32 m4 = tsin(p4 + 0.50f * fb * g_4 * z4);
+            f32 m3 = tsin(p3 + (0.55f * I + 0.25f * scr) * g_4 * m4 + 0.45f * fb * g_3 * z3);
+            f32 rat_mod = (0.45f + 0.70f * I) * g_3 * m3;
+            f32 b1 = tsin(p0 + 0.35f * rat_mod);
+            f32 b2 = wa * tsin(p1 + 0.50f * rat_mod) + wb * tsin(p2 + 0.50f * rat_mod);
+            f32 body = (0.56f * b1 + 0.44f * b2) * exp2fx(-v->age * 11.0f);
+            f32 rattle = 0.30f * (0.35f + 0.85f * B.depth) * vel_fm * g_3 * m3 * exp2fx(-v->age * 16.0f);
+            f32 nenv = exp2fx(-v->age * 9.5f);
+            o = body + rattle + nbp * 0.95f * nenv * snap * vel_fm;
+            z4 = 0.5f * (z4 + m4);
+            z3 = 0.5f * (z3 + m3);
+            break;
+        }
+        case 4: {                                /* METAL FM: 4-Op inharmonic cross-coupled FM/ring matrix */
+            f32 m4 = tsin(p4 + (0.25f + 0.65f * fb) * g_4 * z4 + (0.18f + 0.35f * scr) * g_4 * z1);
+            f32 m3 = tsin(p3 + (0.48f * I + 0.20f * scr) * g_4 * m4 + 0.45f * fb * g_3 * z3);
+            f32 m2 = tsin(p1 + (0.58f * I + 0.22f * scr) * g_3 * m3 + 0.45f * fb * g_a * z2a);
+            f32 fm_c = tsin(p0 + I * (0.65f * g_a * m2 + 0.35f * g_3 * m3));
+            f32 ring = fm_c * (0.45f + 0.55f * (0.55f * g_a * m2 + 0.45f * g_4 * m4));
+            o = lerpf(fm_c, ring, 0.35f + 0.55f * sat(B.depth));
+            z4 = 0.5f * (z4 + m4);
+            z3 = 0.5f * (z3 + m3);
+            z2a = 0.5f * (z2a + m2);
+            z1 = 0.5f * (z1 + fm_c);
+            break;
+        }
+        case 5: {                                /* DONK FM: -12 st carrier + fast 2:1/3:1 pluck + sub sine */
+            f32 m3 = tsin(p3 + 0.40f * fb * g_3 * z3);
+            f32 m2a = tsin(p1 + 0.42f * I * g_3 * m3 + fb * g_a * z2a);
+            f32 m2b = tsin(p2 + 0.42f * I * g_3 * m3 + fb * g_b * z2b);
+            f32 mod = wa * g_a * m2a + wb * g_b * m2b;
+            f32 plk = tsin(p0 + I * mod + 0.22f * g_c * z1);
+            f32 sub = 0.32f * tsin(p0);
+            o = 0.78f * plk + sub;
+            z3 = 0.5f * (z3 + m3);
+            z2a = 0.5f * (z2a + m2a);
+            z2b = 0.5f * (z2b + m2b);
+            z1 = 0.5f * (z1 + plk);
+            break;
+        }
+        case 6: {                                /* BELL FM: detuned dual carriers (1:1.003 + 3.0:7.0) */
+            f32 m2a = tsin(p1 + fb * g_a * z2a);
+            f32 m2b = tsin(p2 + fb * g_b * z2b);
+            f32 mod_a = wa * g_a * m2a + wb * g_b * m2b;
+            f32 m4 = tsin(p4 + fb * g_4 * z4 + 0.25f * scr * g_4 * mod_a);
+            f32 c1 = tsin(p0 + I * mod_a + 0.10f * g_c * z1);
+            f32 c2 = tsin(p3 + (0.85f * I * menv_hi + 0.15f * scr) * g_4 * m4);
+            o = 0.55f * (c1 + c2);
+            z2a = 0.5f * (z2a + m2a);
+            z2b = 0.5f * (z2b + m2b);
+            z4 = 0.5f * (z4 + m4);
+            z1 = 0.5f * (z1 + c1);
+            break;
+        }
+        case 7: {                                /* COMB FM: short 4-Op FM + noise exciter for Comb-/+ post */
+            f32 m4 = tsin(p4 + fb * g_4 * z4);
+            f32 m3 = tsin(p3 + 0.45f * I * g_4 * m4);
+            f32 m2 = wa * g_a * tsin(p1 + 0.55f * I * g_3 * m3 + fb * g_a * z2a)
+                   + wb * g_b * tsin(p2 + 0.55f * I * g_3 * m3 + fb * g_b * z2b);
+            f32 exc = tsin(p0 + I * m2);
+            f32 nz_b = nbp * 0.85f * exp2fx(-v->age * 55.0f) * vel_fm;
+            o = exc * 0.82f + nz_b;
+            z4 = 0.5f * (z4 + m4);
+            z2a = 0.5f * (z2a + m2);
+            z2b = z2a;
+            break;
+        }
+        case 8: {                                /* SWARM FM: 4-carrier detuned FM unison stack */
+            f32 g5 = nyq_guard(d4), g6 = nyq_guard(d5);
+            f32 m6 = tsin(p5 + fb * g6 * z4);
+            f32 m5 = tsin(p4 + (0.42f * I * menv_hi + 0.18f * scr) * g6 * m6 + 0.6f * fb * g5 * z3);
+            f32 mod = I * g5 * m5;
+            f32 c1 = tsin(p0 + mod + 0.14f * g_c * z1);
+            f32 c2 = tsin(p1 + mod * 0.92f);
+            f32 c3 = tsin(p2 + mod * 0.92f);
+            f32 c4 = tsin(p3 + mod);
+            o = 0.48f * (c1 + c2 + c3 + c4);
+            z4 = 0.5f * (z4 + m6);
+            z3 = 0.5f * (z3 + m5);
+            z1 = 0.5f * (z1 + c1);
+            break;
+        }
+        }
+
+        o *= amp;
+
+        /* Bipolar Elektron Base-Width Filter (skipped on COMB FM where BASE-W tunes Comb-/+) */
+        if (use_lp) {
+            f32 lo, bp;
+            SVF_TICK(bwf, &v->s[9], o, lo, bp);
+            (void)bp;
+            o = lerpf(o, lo, bw_mix);
+        } else if (use_hp) {
+            f32 lo, bp, hp;
+            SVF_TICK(bwf, &v->s[9], o, lo, bp);
+            hp = o - lo - bwf.k * bp;
+            o = lerpf(o, hp + (0.28f * bw_u) * bp, bw_mix);
+        }
+
+        /* Zero-DC asymmetric overdrive (0-65%) + hot saturation (65-100%) */
+        if (mode != 7 && dr > 0.002f) {
+            f32 d01 = sat(dr * (1.0f / 0.65f));
+            f32 hot = sat((dr - 0.65f) * (1.0f / 0.35f));
+            f32 drv = 1.0f + 3.6f * d01 * (0.4f + 0.6f * d01) + 2.4f * hot;
+            f32 bias = 0.22f * sat(dr * 10.0f);
+            f32 sc_b = softclip(bias);
+            f32 inv = 1.0f / (lerpf(1.0f, 0.95f, sat(dr * 10.0f)) + 0.44f * (drv - 1.0f));
+            o = (softclip(o * drv + bias) - sc_b) * inv;
+        }
+
+        out[i] = o;
         I += dI;
         amp += damp;
-        pc += dc; if (pc >= 1.0f) pc -= 1.0f;
-        pa += da; if (pa >= 1.0f) pa -= 1.0f;
-        pb += db; if (pb >= 1.0f) pb -= 1.0f;
-        pd += dd; if (pd >= 1.0f) pd -= 1.0f;
+        if (v->u[1] < 96u) v->u[1]++;
+        p0 += dc; if (p0 >= 1.0f) p0 -= 1.0f;
+        p1 += da; if (p1 >= 1.0f) p1 -= 1.0f;
+        p2 += db; if (p2 >= 1.0f) p2 -= 1.0f;
+        p3 += d3; if (p3 >= 1.0f) p3 -= 1.0f;
+        p4 += d4; if (p4 >= 1.0f) p4 -= 1.0f;
+        if (mode == 8) { p5 += d5; if (p5 >= 1.0f) p5 -= 1.0f; }
     }
-    v->ph[0] = pc; v->ph[1] = pa; v->ph[2] = pb; v->ph[3] = pd;
-    v->s[0] = I; v->s[1] = za; v->s[2] = zb; v->s[3] = zo; v->s[4] = amp;
+
+    /* Digitakt II sample-rate & bit reduction on DRIVE 65-100% */
+    if (mode != 7 && dr > 0.65f) {
+        f32 hot = sat((dr - 0.65f) * (1.0f / 0.35f));
+        f32 hstep = 1.0f - hot * 0.85f;
+        f32 lv = lerpf(24.0f, 3.5f, hot);
+        f32 mix = sat(hot * 6.0f);
+        f32 hold = v->s[11], hc = v->s[12];
+        for (i = 0; i < n; i++) {
+            hc += hstep;
+            if (hc >= 1.0f) {
+                hc -= 1.0f;
+                hold = (f32)ifloor(out[i] * lv + 0.5f) / lv;
+            }
+            out[i] = lerpf(out[i], hold, mix);
+        }
+        v->s[11] = hold;
+        v->s[12] = hc;
+    }
+
+    v->ph[0] = p0; v->ph[1] = p1; v->ph[2] = p2; v->ph[3] = p3; v->ph[4] = p4; v->ph[5] = p5;
+    v->s[0] = I; v->s[1] = z2a; v->s[2] = z2b; v->s[3] = z1; v->s[4] = z3; v->s[5] = z4; v->s[6] = amp;
+}
+
+/* ---- stereo Comb-/+ resonator & mono-sub stereo chorus post (4 KiB int16_t buffer) ------- */
+#define URCH_COMB_N 1024u
+#define URCH_COMB_MASK (URCH_COMB_N - 1u)
+static int16_t comb_buf[2][URCH_COMB_N];
+static uint32_t comb_w;
+static f32 comb_lp_l, comb_lp_r, comb_dl_p = 535.0f, comb_dr_p = 541.0f;
+static f32 ch_ph = 0.18f, ch_dl_p = 210.0f, ch_dr_p = 210.0f, xo_l[2], xo_r[2];
+static int post_mode = -1;
+
+static void urchin_post_clear(void)
+{
+    uint32_t i;
+    for (i = 0; i < URCH_COMB_N; i++) {
+        comb_buf[0][i] = 0;
+        comb_buf[1][i] = 0;
+    }
+    comb_lp_l = comb_lp_r = 0.0f;
+    xo_l[0] = xo_l[1] = xo_r[0] = xo_r[1] = 0.0f;
+}
+
+static void urchin_post(const Blk *b, f32 *l, f32 *r, int n)
+{
+    int algo = B.algo, i;
+    f32 inv_n = 1.0f / (f32)n;
+
+    if (algo == 7) {                             /* COMB FM: Digitakt II tuned stereo Comb-/+ resonator */
+        f32 bw = B.basew, dr = B.drive;
+        f32 pol = bw < 0.50f ? -1.0f : 1.0f;
+        f32 dist = absf(bw - 0.50f) * 2.0f;
+        f32 fc = 82.4f * exp2fx(dist * 4.30f);   /* 82.4 Hz (50%) -> 1623 Hz (0% or 100%) */
+        f32 dl_tgt = clampf(b->sr / fc, 8.0f, (f32)(URCH_COMB_N - 4u));
+        f32 dr_tgt = clampf(dl_tgt * 1.012f, 8.0f, (f32)(URCH_COMB_N - 4u));
+        f32 fb = clampf(0.45f + 0.42f * dr, 0.0f, 0.875f);
+        f32 dk = onepole_k(1.0f / (H1_TAU * lerpf(9200.0f, 3600.0f, dr * 0.75f)), b->sr);
+        f32 dl, dr_, ddl, ddr;
+        if (post_mode != 7) {
+            urchin_post_clear();
+            comb_dl_p = dl_tgt;
+            comb_dr_p = dr_tgt;
+            post_mode = 7;
+        }
+        dl = comb_dl_p;
+        dr_ = comb_dr_p;
+        ddl = (dl_tgt - dl) * inv_n;
+        ddr = (dr_tgt - dr_) * inv_n;
+        comb_dl_p = dl_tgt;
+        comb_dr_p = dr_tgt;
+        for (i = 0; i < n; i++) {
+            f32 xl = l[i], xr = r[i], pos_l, pos_r, fl, fr, tap_l, tap_r, fb_l, fb_r;
+            uint32_t w = comb_w & URCH_COMB_MASK, i0, i1;
+            int32_t il, ir_;
+
+            pos_l = (f32)URCH_COMB_N + (f32)w - dl;
+            il = ifloor(pos_l);
+            fl = pos_l - (f32)il;
+            i0 = (uint32_t)il & URCH_COMB_MASK;
+            i1 = (i0 + 1u) & URCH_COMB_MASK;
+            tap_l = ((f32)comb_buf[0][i0] + ((f32)comb_buf[0][i1] - (f32)comb_buf[0][i0]) * fl) * (1.0f / 16384.0f);
+
+            pos_r = (f32)URCH_COMB_N + (f32)w - dr_;
+            ir_ = ifloor(pos_r);
+            fr = pos_r - (f32)ir_;
+            i0 = (uint32_t)ir_ & URCH_COMB_MASK;
+            i1 = (i0 + 1u) & URCH_COMB_MASK;
+            tap_r = ((f32)comb_buf[1][i0] + ((f32)comb_buf[1][i1] - (f32)comb_buf[1][i0]) * fr) * (1.0f / 16384.0f);
+
+            comb_lp_l += (tap_l - comb_lp_l) * dk;
+            comb_lp_r += (tap_r - comb_lp_r) * dk;
+            if (absf(comb_lp_l) < 1.0e-12f) comb_lp_l = 0.0f;
+            if (absf(comb_lp_r) < 1.0e-12f) comb_lp_r = 0.0f;
+
+            fb_l = softclip((xl + pol * fb * comb_lp_l) * 0.60f) * (1.0f / 0.60f);
+            fb_r = softclip((xr + pol * fb * comb_lp_r) * 0.60f) * (1.0f / 0.60f);
+            comb_buf[0][w] = (int16_t)clampf(fb_l * 16384.0f, -32767.0f, 32767.0f);
+            comb_buf[1][w] = (int16_t)clampf(fb_r * 16384.0f, -32767.0f, 32767.0f);
+
+            l[i] = softclip(xl * 0.55f + comb_lp_l * 0.78f);
+            r[i] = softclip(xr * 0.55f + comb_lp_r * 0.78f);
+            comb_w++;
+            dl += ddl;
+            dr_ += ddr;
+        }
+        return;
+    }
+
+    if (algo == 6 || algo == 8) {                /* BELL FM & SWARM FM: stereo chorus + 140 Hz mono-sub */
+        Svf xf;
+        f32 wet = algo == 8 ? 0.48f : 0.44f;
+        f32 dry = 1.0f - 0.30f * wet;
+        f32 rate = algo == 8 ? 0.48f : 0.62f;
+        f32 depth = algo == 8 ? 84.0f : 72.0f;
+        f32 dl_tgt, dr_tgt, dl, dr_, ddl, ddr;
+        svf_set(&xf, 140.0f, 0.5f, b->isr);      /* Linkwitz-Riley 2nd-order 140 Hz mono-sub crossover */
+        ch_ph = fractf(ch_ph + rate * (f32)n * b->isr);
+        dl_tgt = 210.0f + depth * tsin(ch_ph);
+        dr_tgt = 210.0f + depth * tsin(ch_ph + 0.33f);
+        if (post_mode != 68) {
+            urchin_post_clear();
+            ch_dl_p = dl_tgt;
+            ch_dr_p = dr_tgt;
+            post_mode = 68;
+        }
+        dl = ch_dl_p;
+        dr_ = ch_dr_p;
+        ddl = (dl_tgt - dl) * inv_n;
+        ddr = (dr_tgt - dr_) * inv_n;
+        ch_dl_p = dl_tgt;
+        ch_dr_p = dr_tgt;
+        for (i = 0; i < n; i++) {
+            f32 xl = l[i], xr = r[i], lo_l, bp_l, lo_r, bp_r, sub, hi_l, hi_r;
+            f32 pos_l, pos_r, fl, fr, cl, cr;
+            uint32_t w = comb_w & URCH_COMB_MASK, i0, i1;
+            int32_t il, ir_;
+
+            SVF_TICK(xf, xo_l, xl, lo_l, bp_l);
+            SVF_TICK(xf, xo_r, xr, lo_r, bp_r);
+            if (absf(xo_l[0]) < 1.0e-12f) xo_l[0] = 0.0f;
+            if (absf(xo_l[1]) < 1.0e-12f) xo_l[1] = 0.0f;
+            if (absf(xo_r[0]) < 1.0e-12f) xo_r[0] = 0.0f;
+            if (absf(xo_r[1]) < 1.0e-12f) xo_r[1] = 0.0f;
+            sub = 0.5f * (lo_l + lo_r);
+            hi_l = -(xl - lo_l - xf.k * bp_l);   /* inverted LR2 HP aligns flat with LP sum */
+            hi_r = -(xr - lo_r - xf.k * bp_r);
+
+            comb_buf[0][w] = (int16_t)clampf(hi_l * 16384.0f, -32767.0f, 32767.0f);
+            comb_buf[1][w] = (int16_t)clampf(hi_r * 16384.0f, -32767.0f, 32767.0f);
+
+            pos_l = (f32)URCH_COMB_N + (f32)w - dl;
+            il = ifloor(pos_l);
+            fl = pos_l - (f32)il;
+            i0 = (uint32_t)il & URCH_COMB_MASK;
+            i1 = (i0 + 1u) & URCH_COMB_MASK;
+            cl = ((f32)comb_buf[0][i0] + ((f32)comb_buf[0][i1] - (f32)comb_buf[0][i0]) * fl) * (1.0f / 16384.0f);
+
+            pos_r = (f32)URCH_COMB_N + (f32)w - dr_;
+            ir_ = ifloor(pos_r);
+            fr = pos_r - (f32)ir_;
+            i0 = (uint32_t)ir_ & URCH_COMB_MASK;
+            i1 = (i0 + 1u) & URCH_COMB_MASK;
+            cr = ((f32)comb_buf[1][i0] + ((f32)comb_buf[1][i1] - (f32)comb_buf[1][i0]) * fr) * (1.0f / 16384.0f);
+
+            l[i] = sub + hi_l * dry + cr * wet;
+            r[i] = sub + hi_r * dry + cl * wet;
+            comb_w++;
+            dl += ddl;
+            dr_ += ddr;
+        }
+        return;
+    }
+
+    post_mode = 0;
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
@@ -576,9 +1023,9 @@ static SMALL void urchin_draw(const Vis *vis)
 const InstDef inst_urchin = {
     "URCHIN",
     {255, 96, 64},
-    {"RATIO", "DEPTH", "FUZZ", "TAIL"},
-    {"KEYS", "BELL", "BASS", "BRASS", "ORGAN", "GLASS", "METAL", "CHAOS", "CLANG"},
-    {{20, 45, 8, 45}, 0, {0, 40, 60, 30}, {0, 55, 0, 0}, {18, 3, 20, 50}, {0, 3, 1, 60}, {0, 0, 0}},
+    {"RATIO", "DEPTH", "BASE-W", "DRIVE"},
+    {"FM TONE", "FM DRUM", "KICK FM", "SNARE FM", "METAL FM", "DONK FM", "BELL FM", "COMB FM", "SWARM FM"},
+    {{20, 45, 50, 22}, 0, {0, 40, 60, 30}, {0, 55, 0, 0}, {18, 3, 20, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.26f,
-    urchin_block, urchin_note, urchin_render, 0, urchin_draw,
+    urchin_block, urchin_note, urchin_render, urchin_post, urchin_draw,
 };

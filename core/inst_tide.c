@@ -31,7 +31,12 @@ static void tide_note(Voice *v, const Blk *b)
     (void)b;
     if (!v->u[0]) v->u[0] = 0x51ED270Bu + v->idx * 3571u;
     if (v->env < 0.001f) {
-        v->s[0] = v->s[1] = v->s[6] = v->s[7] = 0.0f;
+        v->s[0] = v->s[1] = v->s[7] = v->s[8] = v->s[9] = 0.0f;
+        v->ph[0] = v->r1;
+        v->ph[1] = fractf(v->r1 * 1.73f + v->r2 * 0.41f);
+        v->ph[2] = fractf(v->r2 * 1.37f + v->r1 * 0.59f);
+        v->ph[3] = fractf(v->r1 * 0.83f + v->r2 * 1.17f);
+        v->s[6] = fractf(v->r1 * 0.47f + v->r2 * 1.91f);
         v->ph[4] = v->r1;
         v->ph[5] = v->r2;
     }
@@ -39,51 +44,78 @@ static void tide_note(Voice *v, const Blk *b)
 
 static void tide_render(Voice *v, const Blk *b, f32 *out, int n)
 {
-    Svf f;
+    Svf f, f2;
     f32 pitch = v->pitch + b->bend, det = D.det, cut, oct = 0.0f, l1, l2, amp, bpmix = 0.0f, nz = 0.0f, sub = 0.0f, hi = 0.0f, duty = 0.5f;
     f32 da, db, dc, dd, de, pa = v->ph[0], pb = v->ph[1], pc = v->ph[2], pd = v->ph[3], pe = v->s[6], hp = v->s[7], q = D.q, shim = 0.0f;
     f32 hpk = onepole_k(1.0f / (H1_TAU * 40.0f), b->sr);
+    f32 g_hi2 = 0.0f, g_hi3 = 0.0f, g_hi4 = 0.0f, glass_env = 0.0f;
     int i, algo = D.algo;
 
-    /* Decoupled pitch wander: gentle on harmonic pads, full on STORM/FOG */
+    /* Decoupled pitch wander: gentle on harmonic pads, full on FOG */
     v->s[3] += (rng_s(&v->u[0]) - v->s[3]) * 0.004f;
     v->s[2] += (v->s[3] - v->s[2]) * 0.01f;
-    pitch += v->s[2] * D.drift * ((algo == 4 || algo == 5) ? 2.2f : (0.45f * D.drift));
+    pitch += v->s[2] * D.drift * (algo == 5 ? 2.2f : (0.45f * D.drift));
     v->ph[4] = fractf(v->ph[4] + (0.07f + 0.5f * D.surge * D.surge) * (0.8f + 0.4f * v->r2) * (f32)n * b->isr);
     v->ph[5] = fractf(v->ph[5] + 0.31f * (f32)n * b->isr);
     l1 = tsin(v->ph[4]);
     l2 = tsin(v->ph[5]);
-    /* Skip forced slow filter-bloom attack on COMET & SUPERSAW */
-    oct = D.surge * 1.8f * l1 - ((algo == 6 || algo == 8) ? 0.0f : 1.3f * exp2fx(-v->age * 1.6f));
+    /* Skip forced slow filter-bloom attack on BRASS, COMET, PLUCK & SUPERSAW */
+    oct = D.surge * 1.8f * l1 - ((algo == 1 || algo == 6 || algo == 7 || algo == 8) ? 0.0f : 1.3f * exp2fx(-v->age * 1.6f));
     amp = 1.0f - 0.4f * D.surge * (0.5f - 0.5f * tsin(v->ph[4] + 0.2f));
 
     switch (algo) {
     default: sub = 0.5f; break;                                       /* MOON */
-    case 1: hi = 0.3f; oct += 1.0f; break;                            /* SUN */
+    case 1: {                                                         /* BRASS: Oberheim/Prophet warm swelling poly-brass */
+        f32 br_open = 1.0f - exp2fx(-v->age * 22.0f);
+        sub = 0.22f;
+        oct += (1.35f * br_open * (0.38f + 0.62f * exp2fx(-v->age * 2.2f)) - 0.85f * exp2fx(-v->age * 26.0f)) * (0.55f + 0.45f * VEL_FM(v));
+        break;
+    }
     case 2: bpmix = 0.6f; duty = 0.5f + 0.38f * l2; break;            /* ECLIPSE */
     case 3: shim = sat(v->age * 0.6f) * (0.5f + 0.5f * l2); oct += 0.5f * l2; break;   /* AURORA */
-    case 4: nz = 0.3f; det *= 2.5f; q += 1.5f; v->s[5] += (rng_s(&v->u[0]) - v->s[5]) * 0.02f; oct += v->s[5] * 2.0f; break;   /* STORM */
+    case 4:                                                           /* GLASS PAD: PPG/D-50 warm digital-analog glassy choral pad */
+        duty = 0.35f + 0.22f * l2;
+        oct += 0.35f * l2 + 0.6f * exp2fx(-v->age * 4.5f);
+        break;
     case 5: nz = 0.9f; bpmix = 0.7f; sub = 0.45f; oct += (pitch - 60.0f) * (1.0f / 14.0f); break;   /* FOG */
     case 6: pitch += 12.0f * exp2fx(-v->age * 8.0f); oct += 3.2f * exp2fx(-v->age * 2.6f); break;   /* COMET */
-    case 7: pitch -= 12.0f; sub = 0.9f; oct -= 0.8f; break;           /* ABYSS */
+    case 7:                                                           /* PLUCK: tight melodic-techno detuned saw pluck */
+        det = 0.06f + 0.28f * D.drift;
+        oct = D.surge * 1.0f * l1 + (2.6f + 1.1f * VEL_FM(v)) * exp2fx(-v->age * (6.5f - 2.5f * D.surge));
+        amp *= 0.32f + 0.68f * exp2fx(-v->age * 3.5f);
+        break;
     case 8: det = 0.14f + 0.55f * D.drift; oct += 0.8f; break;        /* SUPERSAW: 5-osc + 40 Hz HPF */
     }
     if (algo == 5) amp *= 2.2f;
     cut = D.cut * exp2fx(oct + (pitch - 60.0f) * (1.0f / 30.0f));
+    if (v->age == 0.0f && (algo == 1 || algo == 7))
+        v->s[4] = cut;
     v->s[4] += (cut - v->s[4]) * 0.25f;
     svf_set(&f, v->s[4], q, b->isr);
+    if (algo == 4)
+        svf_set(&f2, clampf(750.0f + 550.0f * (0.5f + 0.5f * l2), 300.0f, 2400.0f), 3.2f, b->isr);
+    else
+        f2.g = f2.k = f2.a1 = f2.a2 = f2.a3 = 0.0f;
 
     da = minf(mtof(pitch) * b->isr, 0.45f);
     db = minf(da * exp2fx(det * (1.0f / 12.0f)), 0.45f);
     dc = da * exp2fx(-det * 0.8f * (1.0f / 12.0f));
     dd = algo == 8 ? minf(da * exp2fx(det * 1.65f * (1.0f / 12.0f)), 0.45f)
-                   : (sub > 0.0f ? da * 0.5f : (shim > 0.0f ? minf(da * 3.0f, 0.45f) : minf(da * 2.0f, 0.45f)));
-    de = da * exp2fx(-det * 1.55f * (1.0f / 12.0f));
+                   : (algo == 4 ? minf(da * 2.0f, 0.45f)
+                   : (sub > 0.0f ? da * 0.5f : (shim > 0.0f ? minf(da * 3.0f, 0.45f) : minf(da * 2.0f, 0.45f))));
+    de = algo == 4 ? minf(da * 3.01f, 0.45f) : da * exp2fx(-det * 1.55f * (1.0f / 12.0f));
+    if (algo == 4) {
+        g_hi2 = sat((0.44f - da * 2.0f) * 16.0f);
+        g_hi3 = sat((0.44f - da * 3.01f) * 16.0f);
+        g_hi4 = sat((0.44f - da * 4.0f) * 16.0f);
+        glass_env = 0.42f * exp2fx(-v->age * 4.2f) + 0.48f * (0.5f + 0.5f * l2);
+    }
 
     for (i = 0; i < n; i++) {
         f32 x, lo, bp;
         switch (algo) {
         case 2: x = 0.5f * (pulse_bl(pa, da, duty) + pulse_bl(pb, db, 1.0f - duty * 0.9f)); break;
+        case 4: x = 0.32f * (saw_bl(pa, da) + saw_bl(pb, db) + pulse_bl(pc, dc, duty)); break;
         case 5: x = 0.12f * saw_bl(pa, da); break;
         case 8: x = 0.25f * (saw_bl(pa, da) + saw_bl(pb, db) + saw_bl(pc, dc) + saw_bl(pd, dd) + saw_bl(pe, de)); break;
         default: x = 0.36f * (saw_bl(pa, da) + saw_bl(pb, db) + saw_bl(pc, dc)); break;
@@ -93,6 +125,15 @@ static void tide_render(Voice *v, const Blk *b, f32 *out, int n)
         if (nz > 0.0f) x += nz * noise_s(&v->u[0]);
         SVF_TICK(f, &v->s[0], x, lo, bp);
         x = lo + (bp - lo) * bpmix;
+        if (algo == 4) {
+            f32 b_lo, b_bp, glass;
+            SVF_TICK(f2, &v->s[8], 0.35f * noise_s(&v->u[0]) + 0.45f * pulse_bl(pa, da, duty), b_lo, b_bp);
+            (void)b_lo;
+            glass = (0.28f * g_hi2 * tsin(pd) + 0.18f * g_hi4 * tsin(pd * 2.0f) + 0.15f * g_hi3 * tsin(pe)) * glass_env;
+            x = lo * 1.18f + (glass + 0.22f * b_bp) * (0.45f + 0.55f * sat(D.cut * (1.0f / 2000.0f)));
+        }
+        if (algo == 7)
+            x += 0.14f * exp2fx(-v->age * 80.0f) * tsin(pa);
         if (algo == 8) {
             hp += (x - hp) * hpk;
             x -= hp;
@@ -114,11 +155,12 @@ static void tide_render(Voice *v, const Blk *b, f32 *out, int n)
 static f32 tide_ch_buf[2][TIDE_CH_N];
 static uint32_t tide_ch_w;
 static f32 tide_ch_ph, tide_dl_p = 96.0f, tide_dr_p = 96.0f;
+static f32 tide_lp1_l, tide_lp2_l, tide_lp1_r, tide_lp2_r;
 
 static void tide_post(const Blk *b, f32 *l, f32 *r, int n)
 {
     f32 wet = 0.22f + 0.36f * D.drift + (D.algo == 8 ? 0.16f : 0.0f);
-    f32 dt = (f32)n * b->isr;
+    f32 dt = (f32)n * b->isr, k140 = onepole_k(1.0f / (H1_TAU * 140.0f), b->sr);
     f32 dl_tgt, dr_tgt, dl, dr, ddl, ddr, inv_n = 1.0f / (f32)n;
     int i;
     tide_ch_ph = fractf(tide_ch_ph + (0.38f + 0.45f * D.surge) * dt);
@@ -129,28 +171,38 @@ static void tide_post(const Blk *b, f32 *l, f32 *r, int n)
     ddl = (dl_tgt - dl) * inv_n;
     ddr = (dr_tgt - dr) * inv_n;
     for (i = 0; i < n; i++) {
-        f32 xl = l[i], xr = r[i], rd_l, rd_r, fl, fr;
+        f32 xl = l[i], xr = r[i], hp_l, hp_r, sub_mono, rd_l, rd_r, fl, fr, cl, cr;
         uint32_t wl = tide_ch_w & (TIDE_CH_N - 1u);
         uint32_t i0, i1;
-        tide_ch_buf[0][wl] = xl;
-        tide_ch_buf[1][wl] = xr;
+
+        /* 140 Hz LR2 mono-sub crossover: <140 Hz stays dead-center mono, >140 Hz feeds stereo BBD chorus */
+        tide_lp1_l += (xl - tide_lp1_l) * k140;
+        tide_lp2_l += (tide_lp1_l - tide_lp2_l) * k140;
+        hp_l = xl - 2.0f * tide_lp1_l + tide_lp2_l;
+        tide_lp1_r += (xr - tide_lp1_r) * k140;
+        tide_lp2_r += (tide_lp1_r - tide_lp2_r) * k140;
+        hp_r = xr - 2.0f * tide_lp1_r + tide_lp2_r;
+        sub_mono = -0.5f * (tide_lp2_l + tide_lp2_r);
+
+        tide_ch_buf[0][wl] = hp_l;
+        tide_ch_buf[1][wl] = hp_r;
 
         rd_l = (f32)wl - dl;
         if (rd_l < 0.0f) rd_l += (f32)TIDE_CH_N;
         i0 = (uint32_t)rd_l & (TIDE_CH_N - 1u);
         i1 = (i0 + 1u) & (TIDE_CH_N - 1u);
         fl = rd_l - (f32)(uint32_t)rd_l;
-        f32 cl = lerpf(tide_ch_buf[0][i0], tide_ch_buf[0][i1], fl);
+        cl = lerpf(tide_ch_buf[0][i0], tide_ch_buf[0][i1], fl);
 
         rd_r = (f32)wl - dr;
         if (rd_r < 0.0f) rd_r += (f32)TIDE_CH_N;
         i0 = (uint32_t)rd_r & (TIDE_CH_N - 1u);
         i1 = (i0 + 1u) & (TIDE_CH_N - 1u);
         fr = rd_r - (f32)(uint32_t)rd_r;
-        f32 cr = lerpf(tide_ch_buf[1][i0], tide_ch_buf[1][i1], fr);
+        cr = lerpf(tide_ch_buf[1][i0], tide_ch_buf[1][i1], fr);
 
-        l[i] = xl * (1.0f - 0.25f * wet) + cr * wet;
-        r[i] = xr * (1.0f - 0.25f * wet) + cl * wet;
+        l[i] = sub_mono + hp_l * (1.0f - 0.25f * wet) + cr * wet;
+        r[i] = sub_mono + hp_r * (1.0f - 0.25f * wet) + cl * wet;
         tide_ch_w++;
         dl += ddl;
         dr += ddr;
@@ -1132,7 +1184,7 @@ const InstDef inst_tide = {
     "TIDE",
     {128, 212, 255},
     {"GLOW", "HALO", "DRIFT", "SURGE"},
-    {"MOON", "SUN", "ECLIPSE", "AURORA", "STORM", "FOG", "COMET", "ABYSS", "SUPERSAW"},
+    {"MOON", "BRASS", "ECLIPSE", "AURORA", "GLASS PAD", "FOG", "COMET", "PLUCK", "SUPERSAW"},
     {{55, 25, 35, 30}, 0, {55, 60, 80, 62}, {0, 55, 0, 0}, {20, 4, 45, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     tide_block, tide_note, tide_render, tide_post, tide_draw,
