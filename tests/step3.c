@@ -742,7 +742,7 @@ int main(void)
             {
                 const char *nm = 0, *tx = 0;
                 h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-                CHECK(!strcmp(nm, "STEP PAGE") && !strcmp(tx, "SYNTH"), "tap empty synth step latches it on SYNTH page");
+                CHECK(!strcmp(nm, "STEP PAGE") && !strcmp(tx, "SYN FX"), "tap empty synth step latches it on SYN FX page");
                 enc(H1_ENC_SELECT, 1); enc(H1_ENC_SELECT, 1); enc(H1_ENC_SELECT, 1); /* SYNTH -> TRIG1 -> TRIG2 -> ENV */
                 h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
                 CHECK(!strcmp(tx, "ENV"), "SELECT sweeps latched synth step to ENV page");
@@ -779,7 +779,7 @@ int main(void)
                 CHECK(!strcmp(nm, "DRUM") && (sq_drum_bits(sq_step(0, 4)) & 1), "tap empty drum step adds hit and stays in Drum Grid");
                 press(W[4]); go(30);                  /* press entered step 5 -> opens Latched P-Lock Menu */
                 h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-                CHECK(!strcmp(nm, "STEP PAGE") && !strcmp(tx, "SYNTH"), "pressing entered drum step opens Latched P-Lock Menu");
+                CHECK(!strcmp(nm, "STEP PAGE") && !strcmp(tx, "SYN FX"), "pressing entered drum step opens Latched P-Lock Menu");
                 press(BK[3]); go(30);                 /* BK4 = ENV -> stays latched on release */
                 h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
                 CHECK(!strcmp(tx, "ENV"), "black key selects ENV P-lock page and remains latched on release");

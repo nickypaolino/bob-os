@@ -21,8 +21,8 @@ enum { PM_PLAY, PM_GRID, PM_NOTES };
 
 static int pt_mode, pt_strip, pt_page, pt_follow = 1;
 static int pt_latch = -1, pt_lpage = 0, pt_latch_was = -1; /* Latched step (0..63) & P-lock page (Drum 0..6, Synth 0..7) */
-static const char *const LPAGE_NAME[8] = {"SYNTH", "TRIG 1", "TRIG 2", "ENV", "LFO", "FX", "NOTE", "STEP"};
-static const char *const DLPAGE_NAME[7] = {"SYNTH", "TRIG 1", "TRIG 2", "ENV", "LFO", "FX", "STEP"};
+static const char *const LPAGE_NAME[8] = {"SYN FX", "TRIG 1", "TRIG 2", "ENV", "LFO", "FX", "NOTE", "STEP"};
+static const char *const DLPAGE_NAME[7] = {"SYN FX", "TRIG 1", "TRIG 2", "ENV", "LFO", "FX", "STEP"};
 static int mix_tab, mix_col;                              /* Master Mixer active tab (0..4) and focused knob col */
 static uint16_t pt_held, pt_fresh, pt_edited, pt_down;   /* trigs held/pressed on current page */
 static uint32_t pt_ms[16];
