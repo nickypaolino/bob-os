@@ -82,6 +82,21 @@ static inline f32 exp2fx(f32 x)
     return v.f;
 }
 
+/* log2(x) for x > 0: IEEE-754 exponent + degree-3 polynomial on [1, 2) */
+static inline f32 log2fx(f32 x)
+{
+    union { f32 f; uint32_t u; } v;
+    int32_t e;
+    f32 m, t;
+    if (!(x > 1e-12f)) return -40.0f;
+    v.f = x;
+    e = (int32_t)((v.u >> 23) & 255u) - 127;
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u;
+    m = v.f;
+    t = (m - 1.0f) / (m + 1.0f);                 /* artanh series converges fast on [1, 2) */
+    return (f32)e + 2.88539008f * t * (1.0f + t * t * (0.33333333f + t * t * 0.2f));
+}
+
 /* tan(x) for 0 <= x < ~1.3 (filter prewarp): Pade [3/2] */
 static inline f32 tanfx(f32 x)
 {

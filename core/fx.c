@@ -57,10 +57,12 @@ static inline f32 echo_read(f32 delay)
     return (a + (b - a) * fr) * (1.0f / 32768.0f);
 }
 
-void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
+void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr, const InstParams *ip, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
     f32 x, send, fb, tgt, wet, room, t;
+    const f32 *el = dl ? dl : l, *er = dr ? dr : r;
+    const f32 *sl = rl ? rl : l, *sr = rr ? rr : r;
     int n, c, i;
 
     /* TONE */
@@ -106,7 +108,7 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         send_s += (send - send_s) * 0.02f;
         fb_s += (fb - fb_s) * 0.02f;
         echo_t += (tgt - echo_t) * 0.0012f;
-        in = (l[n] + r[n] + l[n + 1] + r[n + 1]) * 0.25f * send_s;
+        in = (el[n] + er[n] + el[n + 1] + er[n + 1]) * 0.25f * send_s;
         tl = echo_read(echo_t);
         tr = echo_read(echo_t * 2.0f);
         echo_lp += (tr * fb_s - echo_lp) * 0.42f;
@@ -131,7 +133,7 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         f32 in, o[2];
         wet_s += (wet - wet_s) * 0.002f;
         room_s += (room - room_s) * 0.002f;
-        in = (l[n] + r[n]) * 0.03f + 1e-18f;
+        in = (sl[n] + sr[n]) * 0.03f + 1e-18f;
         for (c = 0; c < 2; c++) {
             f32 acc = 0.0f;
             for (i = 0; i < NCOMB; i++) {
@@ -158,4 +160,9 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         l[n] += o[0] * wet_s * 2.2f;
         r[n] += o[1] * wet_s * 2.2f;
     }
+}
+
+void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
+{
+    fx_block_sends(l, r, 0, 0, 0, 0, ip, bpm);
 }

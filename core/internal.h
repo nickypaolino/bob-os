@@ -333,6 +333,8 @@ uint32_t eng_sounding_lo(void);                  /* notes sounding, as key bits 
 int eng_seq_leds(uint32_t *out, int page_open, int blink);   /* the pattern on the white keys; 0: not showing */
 uint32_t eng_voices(void);
 void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI out, on MIDI's CHAN */
+void eng_mix_meters(f32 trk[8], f32 *comp_gr);
+void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr, const InstParams *ip, f32 bpm);
 int eng_silent(void);
 void eng_load(int pct);
 int eng_vcap(void);

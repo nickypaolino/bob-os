@@ -239,6 +239,9 @@ static APART void value_text_of(int pg, int i, int val, char *out)
 static APART void value_text(int pg, int i, char *out) { value_text_of(pg, i, *page_value(pg, i), out); }
 
 /* the pattern sequencer's panel (ui_pattern.inc, further down) */
+static int mix_open;
+static int mix_key(int key, int down);
+static int mix_button(int btn, int down);
 static int pat_key(int key, int down);
 static uint32_t btn_held;
 
@@ -300,7 +303,7 @@ static SMALL void ui_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
-    if (!key_down[key] && pat_key(key, down))   /* (a note already sounding ends as a note) */
+    if (!key_down[key] && (mix_key(key, down) || pat_key(key, down))) /* (a note already sounding ends as a note) */
         return;
     if (down) {
         int note = key_note_of(key);
@@ -408,7 +411,7 @@ SMALL void h1_master(int level)
     from = vol_seen;
     vol_seen = level;
     vol_t = 0.0f;
-    if (btn_held & (1u << H1_BTN_EDIT)) {
+    if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {
         if (glob_held < 0)
             glob_held = edit_at >= 0 ? edit_at : was;   /* everything stays as loud as it was when EDIT went down */
         btn_fired[H1_BTN_EDIT] = 2;
@@ -456,6 +459,7 @@ static SMALL int lfo_rate_step(int v, int step, int d)
 }
 
 static void set_tempo(int bpm);
+static void rsquare(f32 x, f32 y, f32 sz, f32 a);
 #include "ui_pattern.inc"
 
 /* ---- FX held and a knob turned: the FX moved for as long as FX is held ------------------------ */
@@ -499,7 +503,7 @@ static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes d
     int k;
     pt_wipe = 0;
     sq_info(&sqi);
-    if (!sq_is_drum(sqi.sel) || pt_held || sqi.steprec || sqi.live || pt_mode != PM_PLAY)
+    if (mix_open || !sq_is_drum(sqi.sel) || pt_held || sqi.steprec || sqi.live || pt_mode != PM_PLAY)
         return;
     for (k = 0; k < H1_NKEYS; k++)
         if (key_down[k])
@@ -524,7 +528,7 @@ static SMALL void ui_button(int btn, int down)
             return;
         }
     }
-    if (pat_button(btn, down))
+    if (mix_button(btn, down) || pat_button(btn, down))
         return;
     if (!down) {
         btn_held &= ~(1u << btn);
@@ -641,9 +645,7 @@ static APART void holds(void)
     }
     if ((btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 550u) {
         btn_fired[H1_BTN_GLO] = 1;
-        st.seq[5] = (uint8_t)((st.seq[5] + 1u) % 3u);
-        toast(O_CLICK[st.seq[5]], 0, 0, 0, -1);
-        mark_dirty();
+        mix_enter(!mix_open, 1);
     }
     /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
      * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
@@ -792,7 +794,7 @@ static SMALL void ui_encoder(int enc, int d)
         return;
     if (fx_turn(enc, d))
         return;
-    if (pat_encoder(enc, d))
+    if (mix_encoder(enc, d) || pat_encoder(enc, d))
         return;
     switch (enc) {
     case H1_ENC_PRESET:
@@ -802,7 +804,7 @@ static SMALL void ui_encoder(int enc, int d)
         set_algo(st.ip[st.inst].algo + d);
         break;
     case H1_ENC_SELECT:
-        if (btn_held & (1u << H1_BTN_EDIT)) {    /* EDIT held: the instrument's volume, on any page */
+        if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {    /* EDIT held: the instrument's volume, on any page */
             btn_fired[H1_BTN_EDIT] = 2;
             set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
         } else if (step_cursor_live())
@@ -846,6 +848,63 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     d = buf[enc];
     d[0] = 0;
     tx = d;
+    if (mix_open) {
+        const SqPattern *p = sq_pattern();
+        static const char *const TKN[8] = {"T1 LVL", "T2 LVL", "T3 LVL", "T4 LVL", "T5 LVL", "T6 LVL", "T7 LVL", "T8 LVL"};
+        sq_info(&sqi);
+        switch (enc) {
+        case H1_ENC_PRESET:
+            if (mix_tab == 2) {
+                v = sqi.sel; b = SQ_TRACKS - 1; nm = "TRACK";
+                tx = insts[PART_INST(p->trk[v].part)]->name;
+            } else {
+                nm = "MIXER"; tx = MIX_TABS[mix_tab];
+            }
+            break;
+        case H1_ENC_ALGO:
+            nm = "-"; tx = "";
+            break;
+        case H1_ENC_SELECT:
+            v = mix_tab; b = 4; nm = "MIX TAB"; tx = MIX_TABS[mix_tab];
+            break;
+        default: {
+            int i = enc - H1_ENC_K1;
+            if (mix_tab == 0 || mix_tab == 1) {
+                int t = (mix_tab ? 4 : 0) + i;
+                v = p->trk[t].level; b = 100; nm = TKN[t]; put_i(d, v);
+            } else if (mix_tab == 2) {
+                const SqTrack *tk = &p->trk[sqi.sel];
+                if (i == 0) { v = tk->level; b = 100; nm = "LEVEL"; put_i(d, v); }
+                else if (i == 1) { v = tk->pan; b = 100; nm = "PAN"; mix_pan_text(v, d); }
+                else if (i == 2) { v = tk->send_echo; b = 100; nm = "DELAY"; put_i(d, v); }
+                else { v = tk->send_space; b = 100; nm = "REVERB"; put_i(d, v); }
+            } else if (mix_tab == 3) {
+                const uint8_t *cp = sq_comp();
+                int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+                if (i == 0) {
+                    if (edit) { v = cp[2]; b = 100; nm = "REL"; put_i(d, v); }
+                    else { v = cp[0]; b = 100; nm = "THRESH"; put_i(d, (int)(-36.0f + (f32)v * 0.36f + (v >= 100 ? 0.0f : -0.5f))); }
+                } else if (i == 1) { v = cp[1]; b = 5; nm = "RATIO"; tx = COMP_RAT[v < 6 ? v : 0]; }
+                else if (i == 2) {
+                    v = cp[5]; b = SQ_TRACKS; nm = "SC SRC";
+                    if (v == 0) tx = "MAIN"; else { d[0] = 'T'; d[1] = (char)('0' + v); d[2] = 0; }
+                } else if (edit) { v = cp[3]; b = 100; nm = "MAKEUP"; put_i(d, v); }
+                else { v = cp[4]; b = 100; nm = "MIX"; put_i(d, v); }
+            } else {
+                if (i == 0) { v = st.seq[5] < 3 ? st.seq[5] : 0; b = 2; nm = "CLICK"; tx = O_CLICK[v]; }
+                else if (i == 1) { v = p->fx[0]; b = 100; nm = "ECHO"; put_i(d, v); }
+                else if (i == 2) { v = p->fx[2]; b = 100; nm = "SPACE"; put_i(d, v); }
+                else { v = p->fx[3]; b = 100; nm = "TONE"; put_i(d, v - 50); }
+            }
+            break;
+        }
+        }
+        if (lo) *lo = a;
+        if (hi) *hi = b;
+        if (name) *name = nm;
+        if (text) *text = tx;
+        return v;
+    }
     switch (enc) {
     case H1_ENC_PRESET:
         v = st.inst; b = NINST - 1; nm = "PRESETS"; tx = insts[st.inst]->name;
@@ -878,10 +937,10 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
             if (pt_strip == 1) {
                 if (i == 0) { v = tk->len; a = 1; b = SQ_STEPS; nm = "LENGTH"; put_i(d, v); }
                 else if (i == 1) { v = tk->speed; b = SQ_NSPEED - 1; nm = "SPEED"; tx = sq_speed_name(v); }
-                else if (i == 2) { v = tk->level; b = 100; nm = "LEVEL"; put_i(d, v); }
+                else if (i == 2) { v = st.seq[2] < 5 ? st.seq[2] : 0; b = 4; nm = "METER"; tx = O_METER[v]; }
                 else { v = sq_pattern()->mlen; a = 1; b = SQ_STEPS; nm = "MASTER"; put_i(d, v); }
             } else {
-                if (i == 0) { v = tk->pan; b = 100; nm = "PAN"; put_i(d, v); }
+                if (i == 0) { v = st.seq[5] < 3 ? st.seq[5] : 0; b = 2; nm = "CLICK"; tx = O_CLICK[v]; }
                 else if (i == 1) { v = st.glo[1]; b = 100; nm = "SWING"; put_i(d, v); }
                 else if (i == 2) { v = st.seq[3] < 3 ? st.seq[3] : 0; b = 2; nm = "QUANT"; tx = O_QUANT[v]; }
                 else { v = st.glo[0]; a = 40; b = 240; nm = "BPM"; put_i(d, v); }
@@ -909,6 +968,39 @@ SMALL void h1_control_set(int enc, int v)
     if (enc < 0 || enc >= H1_NENC)
         return;
     sq_panel_sync();                             /* (the panel first shows the track in hand) */
+    if (mix_open) {
+        int i = enc - H1_ENC_K1;
+        sq_info(&sqi);
+        if (enc == H1_ENC_SELECT) {
+            mix_tab = iclamp(v, 0, 4);
+        } else if (enc == H1_ENC_PRESET && mix_tab == 2) {
+            v = iclamp(v, 0, SQ_TRACKS - 1);
+            if (v != sqi.sel)
+                sq_post(SQ_SELECT, v, 0, 0);
+        } else if (i >= 0) {
+            if (mix_tab == 0 || mix_tab == 1)
+                sq_post(SQ_TRACK_SET, (mix_tab ? 4 : 0) + i, SQT_LEVEL, iclamp(v, 0, 100));
+            else if (mix_tab == 2) {
+                if (i == 0) sq_post(SQ_TRACK_SET, sqi.sel, SQT_LEVEL, iclamp(v, 0, 100));
+                else if (i == 1) sq_post(SQ_TRACK_SET, sqi.sel, SQT_PAN, iclamp(v, 0, 100));
+                else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp(v, 0, 100));
+                else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp(v, 0, 100));
+            } else if (mix_tab == 3) {
+                int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+                if (i == 0) sq_post(SQ_COMP, edit ? 2 : 0, iclamp(v, 0, 100), 0);
+                else if (i == 1) sq_post(SQ_COMP, 1, iclamp(v, 0, 5), 0);
+                else if (i == 2) sq_post(SQ_COMP, 5, iclamp(v, 0, SQ_TRACKS), 0);
+                else sq_post(SQ_COMP, edit ? 3 : 4, iclamp(v, 0, 100), 0);
+            } else {
+                uint8_t *fx = (uint8_t *)sq_pattern()->fx;
+                if (i == 0) { st.seq[5] = (uint8_t)iclamp(v, 0, 2); mark_dirty(); }
+                else if (i == 1) { fx[0] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                else if (i == 2) { fx[2] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                else { fx[3] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+            }
+        }
+        return;
+    }
     switch (enc) {
     case H1_ENC_PRESET:
         v = iclamp(v, 0, NINST - 1);
@@ -917,7 +1009,7 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: set_algo(iclamp(v, 0, NALGOS(st.inst) - 1)); break;
     case H1_ENC_SELECT:
-        if (btn_held & (1u << H1_BTN_EDIT)) {
+        if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {
             btn_fired[H1_BTN_EDIT] = 2;
             if (iclamp(v, 0, 100) != INST_VOL(st.inst))
                 set_inst_vol(v);
@@ -1170,8 +1262,7 @@ static SMALL void draw_page(void)
     f32 intro = ease_out(page_t / 0.22f);
     g_text(12.0f, 14.0f, pd->title, 22.0f, 3.0f, 1.0f, 0);
     if (page == PG_GLO) {                        /* what holding this page's button does */
-        put_s(put_s(buf, "HOLD GLO: "), O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0]);
-        g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
+        g_text(13.0f, 43.0f, "HOLD GLO: MIXER", 8.0f, 1.0f, 0.5f * intro, 0);
     }
     if (page == PG_SEQ) {
         /* The sequencer's buttons do more held or paired than the line holds: they go by as a marquee,
@@ -1292,7 +1383,11 @@ SMALL void ui_frame(uint32_t now_ms)
     if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
-        if (pat_grid_shown()) {
+        if (mix_open) {
+            draw_mixer();
+            draw_seq_mark();
+            draw_toast();
+        } else if (pat_grid_shown()) {
             draw_grid();
             draw_seq_mark();
             draw_toast();
@@ -1475,6 +1570,8 @@ SMALL uint32_t h1_key_leds(void)
     uint32_t m;
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
+    if (mix_key_leds(&m))
+        return m;
     if (pat_key_leds(&m))
         return m;
     if ((page == PG_SEQ || seq.write || opt[OPT_LEDS] == 1) && eng_seq_leds(&m, page == PG_SEQ, fractf(tsec * 2.2f) < 0.6f))
@@ -1497,8 +1594,15 @@ SMALL uint32_t h1_key_leds(void)
 SMALL void h1_key_glow(uint32_t *mid, uint32_t *low)
 {
     uint32_t beats = 1u << WHITE_KEY[0] | 1u << WHITE_KEY[4] | 1u << WHITE_KEY[8] | 1u << WHITE_KEY[12];
-    uint32_t all = (1u << H1_NKEYS) - 1u, lit = h1_key_leds();
-    int m = opt[OPT_LEDS];
+    uint32_t all, lit;
+    int m;
+    if (mix_open) {
+        *mid = *low = 0u;
+        return;
+    }
+    all = (1u << H1_NKEYS) - 1u;
+    lit = h1_key_leds();
+    m = opt[OPT_LEDS];
     *mid = (m == 4 ? all : m == 6 ? beats : 0u) & ~lit;
     *low = (m == 5 ? all : m == 7 ? beats : 0u) & ~lit;
 }
@@ -1513,6 +1617,16 @@ SMALL uint32_t h1_button_leds(void)
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f))
         m |= 1u << H1_BTN_ARP;
     sq_info(&sqi);
+    if (mix_open) {
+        m |= blink ? (1u << H1_BTN_GLO) : 0u;
+        if (mix_tab > 0) m |= 1u << H1_BTN_OCTDN;
+        if (mix_tab < 4) m |= 1u << H1_BTN_OCTUP;
+        if (st.keys[3]) m |= 1u << H1_BTN_SEL;
+        if (seq.playing) m |= 1u << H1_BTN_PLAY;
+        if (sq_recording()) m |= blink ? (1u << H1_BTN_REC) : 0u;
+        else if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
+        return m;
+    }
     if (st.hud && !pat_grid_shown()) m |= 1u << H1_BTN_EDIT;
     if (pt_erase && blink) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;

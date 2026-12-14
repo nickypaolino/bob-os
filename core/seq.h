@@ -59,7 +59,8 @@ typedef struct SqTrack {
     uint8_t len;                 /* 1..64 steps */
     uint8_t speed;               /* index into the speeds: 1/8 1/4 1/2 3/4 1x 3/2 2x */
     uint8_t mute;
-    uint8_t rsv;
+    uint8_t rsv;                 /* drum lane mutes 0..7 (bits 8..11 live in mute >> 1) */
+    uint8_t send_echo, send_space; /* 0..100, default 100 */
 } SqTrack;
 #define SQ_NSPEED 7
 #define SQ_SPEED_1X 4
@@ -73,6 +74,7 @@ typedef struct SqPattern {
     SqStep step[SQ_TRACKS][SQ_STEPS];
     uint16_t lkey[SQ_LOCKS];
     uint8_t lval[SQ_LOCKS];
+    uint8_t comp[6];             /* thresh 0..100, ratio 0..5, rel 0..100, makeup 0..100, mix 0..100, sc_src 0..8 */
 } SqPattern;
 
 /* what a voice the sequencer started carries */
@@ -114,11 +116,12 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_STEP_NOTE,             /* a: step, b: note, c: 1 the first of a chord (the old notes go) */
        SQ_SOLO,                  /* a: track: soloed or not (not saved) */
        SQ_AUDITION,              /* a: step: heard as it is, while stopped (a trig held + PLAY) */
-       SQ_ERASE,                 /* a: SQE_*, b: note or param: live erase (CLEAR held while recording) */
+       SQ_ERASE,                 /* a: SQE_*, b: note or param: live erase (EDIT held while recording) */
+       SQ_COMP,                  /* a: comp param 0..5, b: value */
        SQ_END };
 enum { SQE_END, SQE_NOTE_ON, SQE_NOTE_OFF, SQE_PARAM };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
-enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE };
+enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE, SQT_SEND_ECHO, SQT_SEND_SPACE };
 enum { SQC_STEP, SQC_PAGE, SQC_TRACK, SQC_PATTERN };
 void sq_post(int op, int a, int b, int c);
 
@@ -164,6 +167,9 @@ void sq_handle(int op, int a, int b, int c);
 void sq_note(int note, int on, int vel);  /* a note played by hand (or by the arpeggiator while it records) */
 int sq_recording(void);
 void sq_fx(uint8_t fx[4]);                /* the pattern's FX with whatever a trig has locked */
+void sq_track_sends(int trk, f32 *echo, f32 *space);
+int sq_has_custom_sends(void);
+const uint8_t *sq_comp(void);
 /* a voice's sound as the sequencer has it: what it is not locked to comes from its track */
 void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4], f32 *level, f32 *pan);
 int sq_click_tick(void);                  /* where in the bar the sequencer is */

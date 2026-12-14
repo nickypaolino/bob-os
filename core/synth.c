@@ -1205,14 +1205,21 @@ static APART void stem_map(void)
             stem_of[i] = NSTEM - 1;
 }
 
+static volatile f32 trk_meter_out[SQ_TRACKS], comp_gr_out;
+static f32 comp_env, comp_g = 1.0f;
+static f32 last_se[NINST], last_sr[NINST];
+
 static void block(f32 *L, f32 *R)
 {
     static f32 bl[CTRL], br[CTRL];               /* one instrument's voices, before its post */
+    static f32 del_l[CTRL], del_r[CTRL], rev_l[CTRL], rev_r[CTRL], sc_buf[CTRL];
     const InstParams *ip;
     const Blk *b;
     f32 dt = (f32)CTRL * ISR, bpm, dticks, kg, peak = 0.0f;
+    f32 trk_pk[SQ_TRACKS];
     uint32_t imask = 0;
-    int i, n, inst, live;
+    int i, n, inst, live, cs, sc_trk;
+    const uint8_t *cp;
 
     blkno++;
     ip = &st.ip[cur_i];
@@ -1255,6 +1262,17 @@ static void block(f32 *L, f32 *R)
 
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
+    cs = sq_has_custom_sends();
+    cp = sq_comp();
+    sc_trk = (cp[1] && cp[5] >= 1 && cp[5] <= SQ_TRACKS) ? (int)cp[5] - 1 : -1;
+    for (i = 0; i < SQ_TRACKS; i++)
+        trk_pk[i] = 0.0f;
+    if (cs)
+        for (n = 0; n < CTRL; n++)
+            del_l[n] = del_r[n] = rev_l[n] = rev_r[n] = 0.0f;
+    if (sc_trk >= 0)
+        for (n = 0; n < CTRL; n++)
+            sc_buf[n] = 0.0f;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage)
             imask |= 1u << PART_INST(voices[i].part);
@@ -1276,7 +1294,9 @@ static void block(f32 *L, f32 *R)
         const InstDef *def = insts[inst];
         uint16_t parts[NVOICE + 1];
         f32 fade = 1.0f, kr;
-        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0;
+        static f32 idl[CTRL], idr[CTRL], irl[CTRL], irr[CTRL];
+        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, same_sends = 1;
+        f32 inst_se = -1.0f, inst_sr = -1.0f;
         if (imask >> inst & 1u)
             r->linger = LINGER;
         else if (!in_hand) {
@@ -1305,6 +1325,9 @@ static void block(f32 *L, f32 *R)
             parts[np++] = (uint16_t)live;
         for (n = 0; n < CTRL; n++)
             bl[n] = br[n] = 0.0f;
+        if (cs)
+            for (n = 0; n < CTRL; n++)
+                idl[n] = idr[n] = irl[n] = irr[n] = 0.0f;
         b = &r->b;
         for (p = 0; p < np; p++) {
             uint32_t mine = 0, other = 0;
@@ -1370,33 +1393,99 @@ static void block(f32 *L, f32 *R)
                     v->declick = 0;
                 }
                 tail = v->tail;
-                if (vk >= 1.0f && tail == 0.0f)
-                    for (n = 0; n < CTRL; n++) {
-                        s = tmp[n] * e0;
-                        e0 += de;
-                        bl[n] += s * gl;
-                        br[n] += s * gr;
+                {
+                    int trk = (int)sq_voice[i].trk - 1;
+                    f32 vp = 0.0f, vse = 1.0f, vsr = 1.0f;
+                    if (cs) {
+                        if (trk >= 0 && trk < SQ_TRACKS)
+                            sq_track_sends(trk, &vse, &vsr);
+                        if (inst_se < 0.0f) {
+                            inst_se = vse;
+                            inst_sr = vsr;
+                        } else if (vse != inst_se || vsr != inst_sr)
+                            same_sends = 0;
                     }
-                else {
-                    f32 lp = v->vlp[0], lp2 = v->vlp[1];
-                    for (n = 0; n < CTRL; n++) {
-                        s = tmp[n] * e0;
-                        e0 += de;
-                        if (vk < 1.0f) {
-                            lp += (s - lp) * vk;
-                            lp2 += (lp - lp2) * vk;
-                            s = lp2;
+                    if (vk >= 1.0f && tail == 0.0f) {
+                        if (!cs && trk != sc_trk) {
+                            for (n = 0; n < CTRL; n++) {
+                                s = tmp[n] * e0;
+                                e0 += de;
+                                bl[n] += s * gl;
+                                br[n] += s * gr;
+                                vp = maxf(vp, absf(s));
+                            }
+                        } else {
+                            for (n = 0; n < CTRL; n++) {
+                                f32 sl, sr;
+                                s = tmp[n] * e0;
+                                e0 += de;
+                                sl = s * gl;
+                                sr = s * gr;
+                                bl[n] += sl;
+                                br[n] += sr;
+                                vp = maxf(vp, absf(s));
+                                if (trk == sc_trk)
+                                    sc_buf[n] += s * g * r->ig;
+                                if (cs) {
+                                    idl[n] += sl * vse;
+                                    idr[n] += sr * vse;
+                                    irl[n] += sl * vsr;
+                                    irr[n] += sr * vsr;
+                                }
+                            }
                         }
-                        y = tail;
-                        tail *= 0.985f;          /* (about 1.5 ms) */
-                        bl[n] += s * gl + y * pl;
-                        br[n] += s * gr + y * pr;
+                    } else {
+                        f32 lp = v->vlp[0], lp2 = v->vlp[1];
+                        if (!cs && trk != sc_trk) {
+                            for (n = 0; n < CTRL; n++) {
+                                s = tmp[n] * e0;
+                                e0 += de;
+                                if (vk < 1.0f) {
+                                    lp += (s - lp) * vk;
+                                    lp2 += (lp - lp2) * vk;
+                                    s = lp2;
+                                }
+                                y = tail;
+                                tail *= 0.985f;      /* (about 1.5 ms) */
+                                bl[n] += s * gl + y * pl;
+                                br[n] += s * gr + y * pr;
+                                vp = maxf(vp, absf(s));
+                            }
+                        } else {
+                            for (n = 0; n < CTRL; n++) {
+                                f32 sl, sr;
+                                s = tmp[n] * e0;
+                                e0 += de;
+                                if (vk < 1.0f) {
+                                    lp += (s - lp) * vk;
+                                    lp2 += (lp - lp2) * vk;
+                                    s = lp2;
+                                }
+                                y = tail;
+                                tail *= 0.985f;      /* (about 1.5 ms) */
+                                sl = s * gl + y * pl;
+                                sr = s * gr + y * pr;
+                                bl[n] += sl;
+                                br[n] += sr;
+                                vp = maxf(vp, absf(s));
+                                if (trk == sc_trk)
+                                    sc_buf[n] += s * g * r->ig;
+                                if (cs) {
+                                    idl[n] += sl * vse;
+                                    idr[n] += sr * vse;
+                                    irl[n] += sl * vsr;
+                                    irr[n] += sr * vsr;
+                                }
+                            }
+                        }
+                        v->vlp[0] = lp;
+                        v->vlp[1] = lp2;
+                        if (absf(tail) < 1.0e-6f)
+                            tail = 0.0f;
+                        v->tail = tail;
                     }
-                    v->vlp[0] = lp;
-                    v->vlp[1] = lp2;
-                    if (absf(tail) < 1.0e-6f)
-                        tail = 0.0f;
-                    v->tail = tail;
+                    if (trk >= 0 && trk < SQ_TRACKS)
+                        trk_pk[trk] = maxf(trk_pk[trk], vp * g * r->ig);
                 }
                 v->last = s * g + tail;
                 if (v->stage == 4 && v->env <= 0.0f) {
@@ -1423,12 +1512,38 @@ static void block(f32 *L, f32 *R)
                 for (n = 0; n < CTRL; n++) {
                     bl[n] *= g;
                     br[n] *= g;
+                    if (cs && !same_sends) {
+                        idl[n] *= g;
+                        idr[n] *= g;
+                        irl[n] *= g;
+                        irr[n] *= g;
+                    }
                     g += dg;
                 }
             }
             for (n = 0; n < CTRL; n++) {
                 L[n] += bl[n];
                 R[n] += br[n];
+            }
+            if (cs) {
+                if (same_sends) {
+                    f32 se = inst_se >= 0.0f ? inst_se : last_se[inst];
+                    f32 sr = inst_sr >= 0.0f ? inst_sr : last_sr[inst];
+                    last_se[inst] = se;
+                    last_sr[inst] = sr;
+                    for (n = 0; n < CTRL; n++) {
+                        del_l[n] += bl[n] * se;
+                        del_r[n] += br[n] * se;
+                        rev_l[n] += bl[n] * sr;
+                        rev_r[n] += br[n] * sr;
+                    }
+                } else
+                    for (n = 0; n < CTRL; n++) {
+                        del_l[n] += idl[n];
+                        del_r[n] += idr[n];
+                        rev_l[n] += irl[n];
+                        rev_r[n] += irr[n];
+                    }
             }
             if (stem_on) {                       /* and into its stem (USB audio) */
                 f32 *sl = stem_b[stem_w][stem_of[inst]][0], *sr = stem_b[stem_w][stem_of[inst]][1];
@@ -1467,12 +1582,60 @@ static void block(f32 *L, f32 *R)
         f32 lv = level_out;
         lv += (peak - lv) * (peak > lv ? 0.5f : 0.02f);
         level_out = lv;
-    }
-
-    {                                            /* the pattern has FX of its own, and trigs lock them */
-        static InstParams fxp;
-        sq_fx(fxp.fx);
-        fx_block(L, R, &fxp, bpm);
+        for (i = 0; i < SQ_TRACKS; i++) {
+            f32 tv = trk_meter_out[i];
+            tv += (trk_pk[i] - tv) * (trk_pk[i] > tv ? 0.5f : 0.02f);
+            trk_meter_out[i] = tv;
+        }
+        {                                        /* the pattern has FX of its own, and trigs lock them */
+            static InstParams fxp;
+            sq_fx(fxp.fx);
+            fx_block_sends(L, R, cs ? del_l : 0, cs ? del_r : 0, cs ? rev_l : 0, cs ? rev_r : 0, &fxp, bpm);
+        }
+        if (cp[1] == 0) {
+            comp_env = 0.0f;
+            comp_g = 1.0f;
+            comp_gr_out = 0.0f;
+        } else {
+            static const f32 RATIOS[6] = {1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 100.0f};
+            f32 inv_r = 1.0f / RATIOS[cp[1] < 6 ? cp[1] : 0];
+            f32 thresh_db = -36.0f + (f32)cp[0] * 0.36f;
+            f32 rel_s = 0.015f * exp2fx((f32)cp[2] * 0.0574f);
+            f32 k_att = onepole_k(0.002f, SR), k_rel = onepole_k(rel_s, SR);
+            f32 env = comp_env, env_db, over, gr_db, g_wet, mix, g0 = comp_g, g1, dg, g;
+            for (n = 0; n < CTRL; n++) {
+                f32 a = sc_trk >= 0 ? absf(sc_buf[n]) : maxf(absf(L[n]), absf(R[n]));
+                env += (a - env) * (a > env ? k_att : k_rel);
+            }
+            comp_env = env;
+            env_db = 6.0206f * log2fx(maxf(env, 1.0e-6f));
+            over = env_db - thresh_db;
+            gr_db = over > 0.0f ? over * (1.0f - inv_r) : 0.0f;
+            g_wet = exp2fx(-gr_db * 0.1660964f) * exp2fx((f32)cp[3] * 0.02f);
+            mix = (f32)cp[4] * 0.01f;
+            g1 = 1.0f + (g_wet - 1.0f) * mix;
+            dg = (g1 - g0) * (1.0f / (f32)CTRL);
+            for (n = 0, g = g0; n < CTRL; n++, g += dg) {
+                L[n] *= g;
+                R[n] *= g;
+            }
+            if (stem_on && (g0 != 1.0f || g1 != 1.0f)) {
+                int k;
+                for (k = 0; k < NSTEM; k++) {
+                    f32 *sl = stem_b[stem_w][k][0], *sr = stem_b[stem_w][k][1];
+                    for (n = 0, g = g0; n < CTRL; n++, g += dg) {
+                        sl[n] *= g;
+                        sr[n] *= g;
+                    }
+                }
+            }
+            comp_g = g1;
+            {
+                f32 tgt_gr = sat(gr_db * (1.0f / 18.0f)), cg = comp_gr_out;
+                cg += (tgt_gr - cg) * (tgt_gr > cg ? 0.5f : 0.08f);
+                comp_gr_out = cg;
+            }
+        }
     }
 
     if (cue_p)
@@ -1654,8 +1817,15 @@ SMALL void eng_init(uint32_t sample_rate)
         for (k = 0; k < sizeof ir; k++)
             p[k] = 0;
     }
-    for (i = 0; i < NINST; i++)
+    for (i = 0; i < NINST; i++) {
         ir[i].ig = inst_gain(i);
+        last_se[i] = last_sr[i] = 1.0f;
+    }
+    for (i = 0; i < SQ_TRACKS; i++)
+        trk_meter_out[i] = 0.0f;
+    comp_gr_out = 0.0f;
+    comp_env = 0.0f;
+    comp_g = 1.0f;
     lim_g = lim_need = 1.0f;
     switch_instrument(st.inst < NINST ? st.inst : 0);
     for (i = 0; i < NVOICE; i++) {               /* nothing sounds and nothing runs: as the power coming on leaves it */
@@ -1708,6 +1878,15 @@ void eng_snapshot(Vis *vis)
             vis->v[i].on = 0;
     vis->scope = scope;
     vis->scope_pos = (int)(scope_w & (SCOPE_N - 1));
+}
+
+void eng_mix_meters(f32 trk[8], f32 *comp_gr)
+{
+    int i;
+    for (i = 0; i < SQ_TRACKS; i++)
+        trk[i] = trk_meter_out[i];
+    if (comp_gr)
+        *comp_gr = comp_gr_out;
 }
 
 uint32_t eng_sounding_lo(void)

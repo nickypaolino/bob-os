@@ -4,7 +4,7 @@
 #include "seq.h"
 
 typedef char step_is_9_bytes[sizeof(SqStep) == 9 ? 1 : -1];
-typedef char pattern_is_5928_bytes[sizeof(SqPattern) == 5928 ? 1 : -1];
+typedef char pattern_is_5950_bytes[sizeof(SqPattern) == 5950 ? 1 : -1];
 
 typedef struct SqBank {
     uint8_t cur, sel;            /* the pattern playing, the track in hand */
@@ -309,12 +309,20 @@ static SMALL void clear_pattern(SqPattern *p)
         tk->pan = 50;
         tk->len = 16;
         tk->speed = SQ_SPEED_1X;
+        tk->send_echo = 100;
+        tk->send_space = 100;
         for (k = 0; k < SQ_STEPS; k++)
             clear_step(&p->step[t][k]);
     }
     for (k = 0; k < 4; k++)
         p->fx[k] = insts[0]->def.fx[k];
     p->mlen = 16;
+    p->comp[0] = 60;
+    p->comp[1] = 0;
+    p->comp[2] = 40;
+    p->comp[3] = 0;
+    p->comp[4] = 100;
+    p->comp[5] = 0;
 }
 
 static SMALL void runs_reset(void)
@@ -1029,6 +1037,8 @@ SMALL void sq_handle(int op, int a, int b, int c)
         else if (b == SQT_SPEED) tk->speed = (uint8_t)iclamp(c, 0, SQ_NSPEED - 1);
         else if (b == SQT_LEVEL) tk->level = (uint8_t)iclamp(c, 0, 100);
         else if (b == SQT_PAN) tk->pan = (uint8_t)iclamp(c, 0, 100);
+        else if (b == SQT_SEND_ECHO) tk->send_echo = (uint8_t)iclamp(c, 0, 100);
+        else if (b == SQT_SEND_SPACE) tk->send_space = (uint8_t)iclamp(c, 0, 100);
         else if (b == SQT_MUTE) {
             tk->mute = (uint8_t)((tk->mute & ~1) | (c != 0));
             if (tk->mute & 1)
@@ -1192,7 +1202,10 @@ SMALL void sq_handle(int op, int a, int b, int c)
     }
     case SQ_SOLO: {
         int i;
-        solo ^= (uint8_t)(1u << (a & (SQ_TRACKS - 1)));
+        if (a == 255)
+            solo = 0;
+        else
+            solo ^= (uint8_t)(1u << (a & (SQ_TRACKS - 1)));
         for (i = 0; i < SQ_TRACKS; i++)
             if (solo && !(solo >> i & 1))
                 release_track(i);
@@ -1248,6 +1261,14 @@ SMALL void sq_handle(int op, int a, int b, int c)
         }
         step_add(t, k, b & 127, chord_vel[t] ? chord_vel[t] : 100);
         break;
+    case SQ_COMP: {
+        static const uint8_t CMAX[6] = {100, 5, 100, 100, 100, SQ_TRACKS};
+        if (a >= 0 && a < 6) {
+            PAT->comp[a] = (uint8_t)iclamp(b, 0, CMAX[a]);
+            changed();
+        }
+        break;
+    }
     default:
         break;
     }
@@ -1264,6 +1285,25 @@ SMALL void sq_fx(uint8_t fx[4])
             if (run[t].fx_mask >> i & 1u)
                 fx[i] = run[t].fx[i];
 }
+
+SMALL void sq_track_sends(int trk, f32 *echo, f32 *space)
+{
+    const SqTrack *tk = &PAT->trk[trk & (SQ_TRACKS - 1)];
+    *echo = (f32)(tk->send_echo <= 100 ? tk->send_echo : 100) * 0.01f;
+    *space = (f32)(tk->send_space <= 100 ? tk->send_space : 100) * 0.01f;
+}
+
+SMALL int sq_has_custom_sends(void)
+{
+    const SqPattern *p = PAT;
+    int t;
+    for (t = 0; t < SQ_TRACKS; t++)
+        if (p->trk[t].send_echo < 100 || p->trk[t].send_space < 100)
+            return 1;
+    return 0;
+}
+
+SMALL const uint8_t *sq_comp(void) { return PAT->comp; }
 
 SMALL void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t lfo[4], f32 *level, f32 *pan)
 {
@@ -1452,7 +1492,7 @@ SMALL uint32_t sq_bank_size(void)                      /* (and the header is set
     for (i = 0; i < BANK_HEAD; i++)
         head[i] = 0;
     head[0] = 'H'; head[1] = '1'; head[2] = 'S'; head[3] = 'Q';
-    head[4] = 3;                                 /* (1: 10-byte steps, 4-byte locks; 2: the pools of 50ce125) */
+    head[4] = 4;                                 /* (1..3: earlier patterns; 4: per-track sends & master comp) */
     head[5] = bank.cur;
     head[6] = bank.sel;
     head[7] = (uint8_t)m;
@@ -1502,6 +1542,8 @@ static SMALL void tidy(SqPattern *p)
         if (tk->pan > 100) tk->pan = 50;
         if (tk->len < 1 || tk->len > SQ_STEPS) tk->len = 16;
         if (tk->speed >= SQ_NSPEED) tk->speed = SQ_SPEED_1X;
+        if (tk->send_echo > 100) tk->send_echo = 100;
+        if (tk->send_space > 100) tk->send_space = 100;
         tk->mute &= 31;                          /* bit 0 the track, 1..4 drums 9..12 */
         for (k = 0; k < SQ_STEPS; k++) {
             SqStep *s = &p->step[t][k];
@@ -1527,12 +1569,17 @@ static SMALL void tidy(SqPattern *p)
         if (ok) i++;
         else { p->lkey[i] = p->lkey[p->nlock - 1]; p->lval[i] = p->lval[p->nlock - 1]; p->nlock--; }
     }
+    {
+        static const uint8_t CMAX[6] = {100, 5, 100, 100, 100, SQ_TRACKS};
+        for (i = 0; i < 6; i++)
+            if (p->comp[i] > CMAX[i]) p->comp[i] = i == 4 ? 100 : 0;
+    }
 }
 
 SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
 {
     uint32_t m, i, k, at = BANK_HEAD;
-    if (!b || n < BANK_HEAD || b[0] != 'H' || b[1] != '1' || b[2] != 'S' || b[3] != 'Q' || b[4] != 3)
+    if (!b || n < BANK_HEAD || b[0] != 'H' || b[1] != '1' || b[2] != 'S' || b[3] != 'Q' || b[4] != 4)
         return -1;
     m = b[7];
     if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPattern) || m >> SQ_PATTERNS || n != size_of_mask(m))

@@ -474,6 +474,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (us > pf_audio_max)
         pf_audio_max = us;
     pf_block_us = n * 1000000u / 44100u;
+#ifndef PLAT_HOST
+    if (pf_block_us)
+        h1_load((int)(us * 100u / pf_block_us));
+#endif
 }
 
 void app_panic(void) { h1_midi(0xB0, 123, 0); }

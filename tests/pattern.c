@@ -44,7 +44,7 @@ static void press(int k) { key(k, 1); key(k, 0); }
 
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-enum { TRK, PTN, PAGE, MUTE, FILL, COPY, PASTE, CLEAR, NOTE, TRIG, TAP };
+enum { TRK, PTN, PAGE, MIX, FILL, COPY, PASTE, CLEAR, NOTE, TRIG, TAP };
 
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
 static void trig(int w) { press(W[w]); }
@@ -194,11 +194,15 @@ int main(void)
         play(4300);
         CHECK(nons > 4, "both tracks play");
         stop();
-        combo(MUTE, 1); go(30);
+        h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+        press(W[1]); go(30);
+        tap(H1_BTN_GLO); go(30);
         play(4200);
         CHECK(nons == 2, "a muted track is silent: track 1's two bars are left");
         stop();
-        combo(MUTE, 1); go(30);
+        h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+        press(W[1]); go(30);
+        tap(H1_BTN_GLO); go(30);
         CHECK(sq_pattern()->trk[1].len == len && !sq_pattern()->trk[1].mute, "unmuted");
     }
     clear_track(); combo(TRK, 0); go(60); clear_track();
@@ -416,16 +420,16 @@ int main(void)
         nons = 0; play(300); stop();
         CHECK(nons >= 6, "all six sound");
         lane(0);
-        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
-        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "MUTE + EDIT mutes the chosen lane only");
+        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
+        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "MIX + EDIT mutes the chosen lane only");
         CHECK(info().playing == 0 && st.seq[0] == SEQ_STEP, "still STEP");
         lane(3);
-        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
+        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
         lane(8);
-        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
+        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
         CHECK(sq_drum_mutes(0) == (1 | 1 << 10 | 1 << 7), "other lanes mute too");
         lane(0);
-        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
+        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
         CHECK(sq_drum_mutes(0) == (1 << 10 | 1 << 7), "and again: on");
         h1_button(H1_BTN_SEQ, 1); go(900); h1_button(H1_BTN_SEQ, 0); go(60);
         CHECK(st.seq[0] == SEQ_STEP && sq_drum_mutes(0) == (1 << 10 | 1 << 7), "SEQ held alone changes nothing");
@@ -517,8 +521,10 @@ int main(void)
     sq_enter();
     go(200);
     tap(H1_BTN_REC); trig(0);
-    key(BK[MUTE], 1); h1_button(H1_BTN_EDIT, 1); press(W[1]); h1_button(H1_BTN_EDIT, 0); key(BK[MUTE], 0); go(60);
-    CHECK(info().solo == 2, "MUTE held + EDIT + key 2 solos track 2");
+    h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+    press(W[9]); go(30);
+    tap(H1_BTN_GLO); go(30);
+    CHECK(info().solo == 2, "Mixer key 10 solos track 2");
     nons = 0; play(400); stop();
     CHECK(nons == 0, "the others are silent");
     st.keys[3] = 1;
