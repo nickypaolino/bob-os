@@ -36,17 +36,25 @@ trig conditions, micro-timing, retrigs, parameter slides, live recording, and pa
 | Open / Close **Master Mixer** | **hold GLO** (>400 ms) |
 | Quick Track / Pattern / Fill / Tap in PLAY mode | hold **SEQ** + white 1–8 (track), black 1–4 (pattern), black 5 (`FILL`), black 6/7 (copy/paste track), black 10 (tap tempo) |
 
-### In Grid Edit (**double-tap SEQ**, `SEQ` & `EDIT` LEDs lit)
+### In Step Sequencer (`STEP SEQ`)
 
-The **16 white keys + LEDs** are the 16-step grid for the current page, while the **240×240 screen** displays big Elektron-style parameter gauges, held-step P-locks, and drum/note details. **`PRESETS`** and **`ALGORITHM`** always change the track's instrument and algorithm (unless a trig is held, in which case they set Sound/Algo locks).
+The **16 white keys + LEDs** are the 16-step grid for the current page, while the **240×240 screen** displays full-screen native `bob-os` parameter gauges, held/latched-step P-locks, and drum/chord details.
 
+#### Synth Tracks (`2× SEQ` to enter/exit) — Hands-Free Latched Editing
+- **Tap an empty white key:** Places a step **and latches it** (`S05`) hands-free.
+- **Tap an existing (unselected) white key:** Latches it hands-free to inspect/edit without deleting it.
+- **Tap the already-latched white key again:** Deletes the step and unlatches.
+- **Turn `SELECT` while latched:** Sweeps smoothly through all 8 step P-lock & action pages:
+  **`SYNTH`** (`K1–K4`) → **`TRIG 1`** (`NOTE`, `VEL`, `GATE`, `COND`) → **`TRIG 2`** (`RETRIG`, `SLIDE`, `LEVEL`, `PAN`) → **`ENV`** → **`LFO`** → **`FX`** → **`NOTE`** (27-key chord visual) → **`STEP`** (`MICRO`, `SOUND`, `ALGO`, `CLR LCK`).
+- **Black keys (`BK1–BK11`):** `BK1–BK8` jump directly to those 8 pages (`BK7` twice or **`SEL`** enters 27-key piano chord entry `PM_NOTES`); `BK9` = **COPY**, `BK10` = **PASTE**, `BK11` = **CLEAR** (`EDIT + BK11` clears locks).
+- **Tap `EDIT`:** Unlatches the step and cycles track settings (`TRK 1` / `TRK 2`).
+
+#### General Step Controls (Both Synth & Drum)
 | Action | Control |
 |---|---|
-| Add / remove a trig | tap a white key |
-| Cycle knob strip (`SYNTH` → `TRIG/TRK 1` → `TRIG/TRK 2`) | tap **EDIT** |
-| Parameter lock | hold 1+ white keys, turn **K1–K4** (works on Home, `ENV`, `LFO`, `FX`, or `TRIG` strips) |
-| Clear a parameter lock | hold trig + tap **EDIT** (or hold **EDIT**), turn that knob |
-| Micro-timing / Sound lock / Algo lock | hold trig, turn **SELECT** / **PRESETS** / **ALGORITHM** |
+| Parameter lock (held or latched) | hold a white key (or latch on synth), turn **K1–K4** |
+| Clear a parameter lock | hold **EDIT** + turn that knob (or `STEP` page `K4` on synth) |
+| Micro-timing / Sound lock / Algo lock | hold trig, turn **SELECT** / **PRESETS** / **ALGORITHM** (or `STEP` page on synth) |
 | Transpose trig octave | hold trig, press **OCT − / +** |
 | Audition trig (stopped) | hold trig, press **PLAY** |
 | Trigless lock (no note) | **EDIT** + tap white key |

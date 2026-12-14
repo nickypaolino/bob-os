@@ -96,7 +96,9 @@ int main(void)
         CHECK(!sq_step_used(0, i) == (i % 4 != 0), "a tap puts a trig, on the steps tapped only");
     CHECK(sq_step(0, 0)->note[0] == 61, "a new trig has C4");
     go(500); trig(8);
-    CHECK(!sq_step_used(0, 8), "a second tap takes it away");
+    CHECK(sq_step_used(0, 8), "first tap on existing synth step latches it hands-free");
+    trig(8);
+    CHECK(!sq_step_used(0, 8), "second tap on latched synth step takes it away");
     trig(8);
 
     /* ---- playing: on time ---- */

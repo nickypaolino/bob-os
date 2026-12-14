@@ -361,7 +361,7 @@ int main(void)
     h1_button(H1_BTN_EDIT, 0); go(30);
     CHECK(h1_volume_ring() == 0, "and stays off after release");
     h1_control_set(H1_ENC_PRESET, 0); go(100);
-    press(W[0]);
+    press(W[0]); press(W[0]);                             /* latch then clear the trigless lock from line 359 */
     key(W[0], 1); enc(H1_ENC_K1, 5);
     CHECK(sq_lock_get(0, 0, SQP_K1) >= 0, "p-lock set while holding trig");
     tap(H1_BTN_EDIT);
@@ -730,6 +730,27 @@ int main(void)
             h1_button(H1_BTN_SEQ, 1); go(950); h1_button(H1_BTN_SEQ, 0);
             h1_key(W[0], 0); go(30);
             CHECK(sq_step_used(0, 0), "HOLD SEQ while holding a step does NOT wipe the track");
+
+            /* 8. Hands-free latched Synth Step Seq: tap latches, SELECT sweeps 8 pages, K1-K4 P-lock without holding key */
+            fresh();
+            h1_control_set(H1_ENC_PRESET, 1); go(60); /* melodic synth on T1 */
+            grid();
+            press(W[2]); go(30);                      /* place & latch step 3 */
+            {
+                const char *nm = 0, *tx = 0;
+                h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+                CHECK(!strcmp(nm, "STEP PAGE") && !strcmp(tx, "SYNTH"), "tap empty synth step latches it on SYNTH page");
+                enc(H1_ENC_SELECT, 1); enc(H1_ENC_SELECT, 1); enc(H1_ENC_SELECT, 1); /* SYNTH -> TRIG1 -> TRIG2 -> ENV */
+                h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+                CHECK(!strcmp(tx, "ENV"), "SELECT sweeps latched synth step to ENV page");
+                enc(H1_ENC_K1, 5);                    /* P-lock ATTACK hands-free without holding W[2] */
+                CHECK(sq_lock_get(0, 2, SQP_ATK) >= 0, "K1 P-locks ENV ATTACK on latched step hands-free");
+                press(BK[1]); go(30);
+                h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+                CHECK(!strcmp(tx, "TRIG 1"), "BK2 jumps latched synth step directly to TRIG 1");
+                press(W[2]); go(30);
+                CHECK(!sq_step_used(0, 2), "second tap on already-latched synth step deletes it");
+            }
         }
     }
 
