@@ -334,6 +334,8 @@ int eng_seq_leds(uint32_t *out, int page_open, int blink);   /* the pattern on t
 uint32_t eng_voices(void);
 void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI out, on MIDI's CHAN */
 void eng_mix_meters(f32 trk[8], f32 *comp_gr);
+void eng_trk_fx_get(int trk, uint8_t *drive, uint8_t *filt);
+void eng_trk_fx_set(int trk, int drive, int filt);
 void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr, const InstParams *ip, f32 bpm);
 void fx_punch_set(uint16_t mask);                /* 16 master-bus punch-in FX (FX held + white keys 1-16) */
 const char *fx_punch_name(int idx);              /* display name for punch-in FX 0..15 */

@@ -200,26 +200,7 @@ typedef struct Shape {
 static Shape sh[NDRUM];
 static uint32_t seen_serial[NVOICE];
 static uint32_t grain_seed = 1;
-static f32 grain_t, jit[NDRUM][2];
-
-/* the home composition (BOOM): x, y, size, rotation in turns */
-static const f32 HOME[NDRUM][4] = {
-    {80, 152, 44, 0},          /* kick: the big disc */
-    {26, 104, 11, 0.02f},      /* rim: a cross */
-    {172, 92, 34, 0.02f},      /* snare: a triangle */
-    {58, 54, 27, -0.07f},      /* clap: three bars */
-    {34, 212, 17, 0.04f},      /* low tom: a square */
-    {126, 42, 15, 0},          /* mid tom: a target */
-    {198, 38, 17, 0},          /* hat: nine dots */
-    {214, 132, 9, 0},          /* high tom: a ring */
-    {150, 222, 30, 0},         /* shaker: a zigzag */
-    {128, 100, 15, -0.03f},    /* cowbell: a trapezoid */
-    {132, 142, 82, 0.1f},      /* open hat: a long arc */
-    {196, 190, 24, 0},         /* crash: a burst */
-};
-static const uint8_t ORDER[NDRUM] = {OHAT, KICK, SNARE, CLAP, COW, TOML, TOMM, TOMH, HAT, SHAKE, RIM, CRASH};
-
-static const f32 NEST[NDRUM] = {42, 92, 64, 17, 30, 29, 52, 21, 76, 24, 100, 11};
+static f32 grain_t, hex_rot, kick_wave, kick_wv_a;
 
 static f32 hashf(uint32_t i)
 {
@@ -228,253 +209,191 @@ static f32 hashf(uint32_t i)
     return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
 }
 
-static APART void layout(int algo, int i, f32 t, f32 *o)
+static APART void bonk_bolt(f32 x0, f32 y0, f32 x1, f32 y1, f32 amp, int segs, f32 w, f32 a, uint32_t seed)
 {
-    f32 a;
-    o[0] = HOME[i][0]; o[1] = HOME[i][1]; o[2] = HOME[i][2]; o[3] = HOME[i][3];
-    switch (algo) {
-    default:
-        break;
-    case 1:                                      /* SNAP: a strict grid */
-        o[0] = 42.0f + (f32)(i % 4) * 52.0f;
-        o[1] = 66.0f + (f32)(i / 4) * 56.0f;
-        o[2] = i == OHAT ? 19.0f : (i == KICK ? 20.0f : 15.0f);
-        o[3] = 0.0f;
-        break;
-    case 2:                                      /* DUST: thrown about, small, turning */
-        o[0] = 28.0f + hashf((uint32_t)i * 7u + 1u) * 184.0f;
-        o[1] = 44.0f + hashf((uint32_t)i * 7u + 2u) * 168.0f;
-        o[2] = HOME[i][2] * 0.62f;
-        o[3] = hashf((uint32_t)i * 7u + 3u) + t * 0.02f * (i & 1 ? 1.0f : -1.0f);
-        break;
-    case 3:                                      /* WOOD: two totems */
-        o[0] = (i & 1) ? 158.0f : 82.0f;
-        o[1] = 40.0f + (f32)(i / 2) * 33.0f;
-        o[2] = 12.0f + 5.0f * hashf((uint32_t)i + 40u);
-        o[3] = 0.0f;
-        break;
-    case 4:                                      /* TIN: a dial, turning */
-        a = (f32)i / 12.0f + t * 0.025f;
-        o[0] = 120.0f + 84.0f * cos_turns(a);
-        o[1] = 124.0f + 84.0f * sin_turns(a);
-        o[2] = 13.0f;
-        o[3] = a + 0.25f;
-        break;
-    case 5:                                      /* TABLA: everything on one centre, nested */
-        o[0] = 120.0f;
-        o[1] = 124.0f;
-        o[2] = NEST[i];
-        o[3] = (f32)i * 0.03f + t * 0.014f * (i & 1 ? 1.0f : -1.0f);
-        break;
-    case 6:                                      /* ZAP: a slanted rank */
-        o[0] = 22.0f + (f32)i * 17.8f;
-        o[1] = 212.0f - (f32)i * 15.5f;
-        o[2] = 12.0f + (f32)(i % 3) * 3.0f;
-        o[3] = -0.11f;
-        break;
-    case 7:                                      /* JUNK: a heap on the floor */
-        o[2] = 12.0f + 14.0f * hashf((uint32_t)i + 90u);
-        o[0] = 26.0f + (f32)((i * 5) % 12) * 17.0f;
-        o[1] = 226.0f - o[2] - (f32)(i % 3) * 26.0f * hashf((uint32_t)i + 70u);
-        o[3] = hashf((uint32_t)i + 80u) * 0.3f - 0.15f;
-        break;
-    }
-}
-
-/* one shape at (x, y), size s, turned by r; fill 0..1 floods it, a is the line */
-static APART void shape(int type, f32 x, f32 y, f32 s, f32 r, f32 fill, f32 a, f32 w)
-{
-    f32 c = cos_turns(r), sn = sin_turns(r), xy[16];
+    f32 dx = x1 - x0, dy = y1 - y0, len = sqrtfx(dx * dx + dy * dy);
+    f32 nx = len > 0.1f ? -dy / len : 0.0f, ny = len > 0.1f ? dx / len : 0.0f;
+    f32 px = x0, py = y0;
     int i;
-#define PX(u, v) (x + ((u) * c - (v) * sn) * s)
-#define PY(u, v) (y + ((u) * sn + (v) * c) * s)
-    switch (type) {
-    case KICK:
-        if (fill > 0.02f) g_disc(x, y, s, fill);
-        g_ring(x, y, s, w, a);
-        break;
-    case RIM:
-        g_line(PX(-1, 0), PY(-1, 0), PX(1, 0), PY(1, 0), w + 1.0f + 3.0f * fill, a);
-        g_line(PX(0, -1), PY(0, -1), PX(0, 1), PY(0, 1), w + 1.0f + 3.0f * fill, a);
-        break;
-    case SNARE:
-        xy[0] = PX(0, -1.0f); xy[1] = PY(0, -1.0f);
-        xy[2] = PX(0.92f, 0.72f); xy[3] = PY(0.92f, 0.72f);
-        xy[4] = PX(-0.92f, 0.72f); xy[5] = PY(-0.92f, 0.72f);
-        if (fill > 0.02f) g_fill(xy, 3, fill);
-        g_poly(xy, 3, 1, w, a);
-        break;
-    case CLAP:
-        for (i = -1; i <= 1; i++) {
-            f32 v = (f32)i * 0.62f;
-            xy[0] = PX(-1, v - 0.17f); xy[1] = PY(-1, v - 0.17f);
-            xy[2] = PX(1, v - 0.17f); xy[3] = PY(1, v - 0.17f);
-            xy[4] = PX(1, v + 0.17f); xy[5] = PY(1, v + 0.17f);
-            xy[6] = PX(-1, v + 0.17f); xy[7] = PY(-1, v + 0.17f);
-            if (fill > 0.02f) g_fill(xy, 4, fill);
-            g_poly(xy, 4, 1, w * 0.8f, a);
-        }
-        break;
-    case TOML:
-        xy[0] = PX(-1, -1); xy[1] = PY(-1, -1);
-        xy[2] = PX(1, -1); xy[3] = PY(1, -1);
-        xy[4] = PX(1, 1); xy[5] = PY(1, 1);
-        xy[6] = PX(-1, 1); xy[7] = PY(-1, 1);
-        if (fill > 0.02f) g_fill(xy, 4, fill);
-        g_poly(xy, 4, 1, w, a);
-        break;
-    case TOMM:
-        g_ring(x, y, s, w, a);
-        g_disc(x, y, s * (0.34f + 0.5f * fill), maxf(a * 0.9f, fill));
-        break;
-    case HAT:
-        for (i = 0; i < 9; i++) {
-            f32 u = (f32)(i % 3 - 1) * 0.8f, v = (f32)(i / 3 - 1) * 0.8f;
-            g_disc(PX(u, v), PY(u, v), s * (0.13f + 0.2f * fill) + w * 0.3f, a);
-        }
-        break;
-    case TOMH:
-        g_ring(x, y, s, w + 1.5f + 4.0f * fill, a);
-        break;
-    case SHAKE:
-        for (i = 0; i < 7; i++) {
-            f32 u = -1.0f + (f32)i / 3.0f, v = (i & 1 ? 0.3f : -0.3f) * (1.0f + 1.6f * fill);
-            xy[2 * i] = PX(u, v);
-            xy[2 * i + 1] = PY(u, v);
-        }
-        g_poly(xy, 7, 0, w, a);
-        break;
-    case COW:
-        xy[0] = PX(-0.55f, -1); xy[1] = PY(-0.55f, -1);
-        xy[2] = PX(0.55f, -1); xy[3] = PY(0.55f, -1);
-        xy[4] = PX(1, 1); xy[5] = PY(1, 1);
-        xy[6] = PX(-1, 1); xy[7] = PY(-1, 1);
-        if (fill > 0.02f) g_fill(xy, 4, fill);
-        g_poly(xy, 4, 1, w, a);
-        break;
-    case OHAT:
-        g_arc(x, y, s, r + 0.02f, r + 0.6f + 0.3f * fill, w * 0.7f + 2.0f * fill, a);
-        g_disc(x + s * cos_turns(r + 0.02f), y + s * sin_turns(r + 0.02f), 3.5f + 3.0f * fill, a);
-        break;
-    default:                                     /* CRASH */
-        for (i = 0; i < 10; i++) {
-            f32 an = (f32)i / 10.0f + r, l0 = 0.3f - 0.2f * fill, l1 = (i & 1 ? 0.7f : 1.0f) * (1.0f + 0.5f * fill);
-            g_line(x + cos_turns(an) * s * l0, y + sin_turns(an) * s * l0, x + cos_turns(an) * s * l1, y + sin_turns(an) * s * l1, w * 0.8f, a);
-        }
-        break;
+    for (i = 1; i <= segs; i++) {
+        f32 u = (f32)i / (f32)segs;
+        f32 off = (i < segs) ? (hashf(seed + (uint32_t)i * 31u) * 2.0f - 1.0f) * amp : 0.0f;
+        f32 qx = x0 + dx * u + nx * off;
+        f32 qy = y0 + dy * u + ny * off;
+        g_line(px, py, qx, qy, w, a);
+        px = qx; py = qy;
     }
-#undef PX
-#undef PY
 }
 
-static SMALL void bonk_draw(const Vis *vis)
+/* BONK — High-Voltage Ritual Drum Matrix (Occult-Circuitry / Dark Rave CRT) */
+static SMALL APART void bonk_draw(const Vis *vis)
 {
+    const f32 cx = 120.0f, cy = 128.0f;
     f32 dt = vis->dt, t = vis->t, tune = vis->k[0], decay = vis->k[1], punch = vis->k[2], dirt = vis->k[3];
-    f32 scale = 1.28f - 0.56f * tune, glow_k = 1.0f / (0.12f + 0.9f * decay * decay), ring_k = 1.0f / (0.3f + 0.9f * decay);
-    f32 lw = 1.6f + 1.8f * punch;
-    int i, j, algo = vis->algo;
+    f32 scale = 1.12f - 0.24f * tune;
+    f32 glow_k = 1.0f / (0.10f + 0.75f * decay * decay);
+    f32 ring_k = 1.0f / (0.22f + 0.75f * decay);
+    f32 lw = 1.6f + 1.5f * punch;
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 nx[NDRUM], ny[NDRUM], tot_e = 0.0f, kick_pop, snare_pop;
+    int i, algo = vis->algo, act[NDRUM], nact = 0;
 
     if (vis->fresh) {
         for (i = 0; i < NDRUM; i++) {
-            f32 o[4];
-            layout(algo, i, t, o);
-            sh[i].x = o[0]; sh[i].y = o[1]; sh[i].sz = o[2]; sh[i].rot = o[3];
-            sh[i].vx = sh[i].vy = sh[i].vs = sh[i].vr = 0.0f;
-            sh[i].e = sh[i].pop = sh[i].popv = sh[i].fall = sh[i].fallv = 0.0f;
+            sh[i].e = sh[i].pop = sh[i].popv = 0.0f;
             sh[i].ring = 1.0f;
         }
         for (i = 0; i < NVOICE; i++)
             seen_serial[i] = vis->v[i].serial;
+        hex_rot = 0.0f;
+        kick_wave = 1.0f;
+        kick_wv_a = 0.0f;
     }
-    for (i = 0; i < NVOICE; i++)
+    for (i = 0; i < NVOICE; i++) {
         if (vis->v[i].serial != seen_serial[i]) {
-            Shape *s = &sh[vis->v[i].note % 12];
+            int d = vis->v[i].note % 12;
+            Shape *s = &sh[d];
             seen_serial[i] = vis->v[i].serial;
             s->e = 1.0f;
-            s->popv += 9.0f + 22.0f * punch;
+            s->popv += 11.0f + 24.0f * punch;
             s->ring = 0.0f;
-            s->fallv = -(150.0f + 260.0f * punch);
+            if (d == KICK || d == TOML) {
+                kick_wave = 0.0f;
+                kick_wv_a = 1.0f;
+            }
         }
+    }
     grain_t += dt;
-    if (grain_t > 0.085f) {                      /* the grain and the shake move at twelve a second, like a flick book */
+    if (grain_t > 0.065f) {
         grain_t = 0.0f;
         grain_seed = rng_next(vis->rng) | 1u;
-        for (i = 0; i < NDRUM; i++) {
-            jit[i][0] = rng_s(vis->rng);
-            jit[i][1] = rng_s(vis->rng);
-        }
     }
 
-    for (j = 0; j < NDRUM; j++) {
-        Shape *s;
-        f32 o[4], bob, x, y, sz, a;
-        i = ORDER[j];
-        s = &sh[i];
-        layout(algo, i, t, o);
-        spring(&s->x, &s->vx, o[0], 9.0f, dt);
-        spring(&s->y, &s->vy, o[1], 9.0f, dt);
-        spring(&s->sz, &s->vs, o[2], 9.0f, dt);
-        spring(&s->rot, &s->vr, o[3], 9.0f, dt);
-        spring_z(&s->pop, &s->popv, 0.0f, 24.0f, 0.22f, dt);
-        s->e = maxf(0.0f, s->e - dt * glow_k * (0.3f + s->e));
+    for (i = 0; i < NDRUM; i++) {
+        Shape *s = &sh[i];
+        spring_z(&s->pop, &s->popv, 0.0f, 26.0f, 0.24f, dt);
+        s->e = maxf(0.0f, s->e - dt * glow_k * (0.35f + s->e));
         s->ring = minf(1.0f, s->ring + dt * ring_k);
-        if (algo == 7) {                         /* JUNK: a hit throws it up, and it comes down again */
-            s->fallv += 900.0f * dt;
-            s->fall += s->fallv * dt;
-            if (s->fall > 0.0f) {
-                s->fall = 0.0f;
-                s->fallv = s->fallv > 60.0f ? -s->fallv * 0.42f : 0.0f;
-            }
-        } else
-            s->fall = s->fallv = 0.0f;
-        bob = sin_turns(t * (0.11f + 0.013f * (f32)i) + (f32)i * 0.31f);
-        if (i == OHAT && algo == 0)
-            s->rot = o[3] + t * 0.012f;          /* the long arc keeps turning */
-        x = s->x + jit[i][0] * dirt * 2.2f + (algo == 6 ? s->pop * 26.0f : 0.0f);
-        y = s->y + bob * 2.2f + jit[i][1] * dirt * 2.2f + s->fall - (algo == 6 ? s->pop * 22.0f : 0.0f);
-        sz = s->sz * (i == OHAT || algo == 5 ? 0.75f + 0.25f * scale : scale) * (1.0f + s->pop * (i == OHAT || algo == 5 ? 0.25f : 0.8f));
-        sz *= 1.0f + 0.025f * (1.0f - vis->beat) * (1.0f - vis->beat) * (j & 1 ? 1.0f : -1.0f);      /* a breath on the beat */
-        a = 0.62f + 0.38f * sat(s->e * 3.0f);
-        if (sz < 1.0f)
-            sz = 1.0f;
-        if (s->ring < 1.0f) {                    /* the ring: the shape's own outline, going out */
-            f32 rr = ease_out(s->ring), ra = (1.0f - s->ring) * 0.7f;
-            shape(i, x, y, sz * (1.0f + rr * (0.5f + 1.0f * decay) * (i == OHAT ? 0.3f : 1.0f)), s->rot + bob * 0.006f, 0.0f, ra, 1.3f);
-            if (algo == 6)                       /* ZAP: and a streak behind it */
-                g_line(x - 60.0f * (1.0f - s->ring), y + 52.0f * (1.0f - s->ring), x - 14.0f, y + 12.0f, 1.5f, ra);
-        }
-        {                                        /* DECAY: every shape trails outlines of itself, more the longer it rings */
-            f32 gh = decay * 3.0f;
-            int g;
-            for (g = 1; g <= 3; g++) {
-                f32 ga = sat(gh - (f32)(g - 1)) * (0.42f - 0.09f * (f32)g) * (0.7f + 0.6f * sat(s->e * 2.0f));
-                if (ga > 0.02f)
-                    shape(i, x, y, sz * (1.0f + (0.16f + 0.05f * s->e) * (f32)g * (i == OHAT ? 0.3f : 1.0f)), s->rot + bob * 0.006f, 0.0f, ga, 1.0f);
-            }
-        }
-        shape(i, x, y, sz, s->rot + bob * 0.006f + (i == RIM || i == CRASH ? s->pop * 0.2f : 0.0f), s->e, a, lw);
+        tot_e += s->e;
     }
-    if (algo == 7)
-        g_line(0.0f, 229.0f, 240.0f, 229.0f, 1.5f, 0.45f);
-    if (algo == 3) {                             /* WOOD: the poles the totems hang on */
-        g_line(82.0f, 14.0f, 82.0f, 232.0f, 1.2f, 0.3f);
-        g_line(158.0f, 14.0f, 158.0f, 232.0f, 1.2f, 0.3f);
+    kick_wave = minf(1.0f, kick_wave + dt * (1.2f + 1.4f * (1.0f - decay)));
+    kick_wv_a = maxf(0.0f, kick_wv_a - dt * (1.5f + 1.5f * (1.0f - decay)));
+    hex_rot = fractf(hex_rot + dt * (0.015f + 0.025f * (f32)(algo & 3) + 0.08f * sat(tot_e * 0.5f)));
+
+    kick_pop = sh[KICK].pop * 0.35f + sh[TOML].pop * 0.20f;
+    snare_pop = sh[SNARE].pop * 0.35f + sh[CLAP].pop * 0.28f + sh[RIM].pop * 0.22f;
+
+    /* Heavy concentric kick shockwave rings */
+    {
+        f32 r_main = (50.0f + 10.0f * kick_pop + 2.5f * beat_p) * scale;
+        f32 r_mid  = (68.0f + 5.0f * kick_pop) * scale;
+        f32 r_out  = (86.0f + 3.0f * beat_p) * scale;
+        g_ring(cx, cy, r_out, 1.0f, 0.16f + 0.12f * sat(tot_e * 0.4f));
+        g_ring(cx, cy, r_mid, 1.3f, 0.32f + 0.20f * sat(sh[KICK].e + sh[SNARE].e));
+        g_ring(cx, cy, r_main, lw + 0.6f, 0.78f + 0.22f * sat(sh[KICK].e * 2.0f));
+        g_ring(cx, cy, (16.0f + 6.0f * snare_pop) * scale, 1.7f, 0.75f + 0.25f * sat(snare_pop * 2.0f));
+        /* Expanding seismic ring on every kick/low-tom hit */
+        if (kick_wave < 1.0f && kick_wv_a > 0.02f) {
+            f32 rw = r_main + ease_out(kick_wave) * (46.0f + 22.0f * decay);
+            g_ring(cx, cy, rw, 1.5f + 1.4f * (1.0f - kick_wave), (1.0f - kick_wave) * kick_wv_a * 0.85f);
+        }
     }
 
-    if (dirt > 0.02f) {                          /* DIRT: grain eats holes in the print */
+    /* Razor occult crosshairs (0/90 deg + 45 deg framing) */
+    {
+        f32 ca = 0.34f + 0.42f * sat(sh[SNARE].e + sh[RIM].e + sh[CLAP].e);
+        f32 jx = (hashf(grain_seed + 3u) - 0.5f) * dirt * 4.0f;
+        f32 jy = (hashf(grain_seed + 7u) - 0.5f) * dirt * 4.0f;
+        g_line(cx + jx, 36.0f, cx + jx, 218.0f, 1.1f + 0.7f * sh[RIM].e, ca);
+        g_line(24.0f, cy + jy, 216.0f, cy + jy, 1.1f + 0.7f * sh[RIM].e, ca);
+        for (i = 0; i < 4; i++) {
+            f32 ang = 0.125f + (f32)i * 0.25f + (algo == 4 ? hex_rot * 0.5f : 0.0f);
+            g_line(cx + 54.0f * scale * cos_turns(ang), cy + 54.0f * scale * sin_turns(ang),
+                   cx + 84.0f * scale * cos_turns(ang), cy + 84.0f * scale * sin_turns(ang), 1.0f, 0.26f + 0.24f * sh[HAT].e);
+        }
+    }
+
+    /* Alchemical drum hexagram: inverted outer triangle (Kick/Toms) + upright inner triangle (Snare/Hats) */
+    {
+        f32 r_inv = (54.0f + 12.0f * kick_pop) * scale;
+        f32 r_up  = (28.0f + 9.0f * snare_pop) * scale;
+        f32 rot_inv = (algo >= 4 ? hex_rot : 0.0f) + kick_pop * 0.03f;
+        f32 rot_up  = (algo >= 4 ? -hex_rot * 1.5f : 0.0f) - snare_pop * 0.05f;
+        f32 inv[6], up[6];
+        for (i = 0; i < 3; i++) {
+            f32 a1 = 0.25f + (f32)i / 3.0f + rot_inv;
+            f32 a2 = -0.25f + (f32)i / 3.0f + rot_up;
+            inv[2 * i] = cx + r_inv * cos_turns(a1);
+            inv[2 * i + 1] = cy + r_inv * sin_turns(a1);
+            up[2 * i]  = cx + r_up * cos_turns(a2);
+            up[2 * i + 1]  = cy + r_up * sin_turns(a2);
+        }
+        if (sh[KICK].e > 0.25f)
+            g_fill(inv, 3, (sh[KICK].e - 0.25f) * 0.22f);
+        g_poly(inv, 3, 1, lw, 0.78f + 0.22f * sat(sh[KICK].e * 2.0f));
+        if (sh[SNARE].e > 0.2f || sh[CLAP].e > 0.2f)
+            g_fill(up, 3, maxf(sh[SNARE].e, sh[CLAP].e) * 0.28f);
+        g_poly(up, 3, 1, 1.5f + 1.0f * snare_pop, 0.65f + 0.35f * sat(sh[SNARE].e + sh[CLAP].e));
+    }
+
+    /* 12 Radial drum hit nodes + live shockwave rings + high-voltage lightning arcs */
+    {
+        f32 r_ring = 68.0f * scale;
+        f32 spin = (algo == 4 || algo == 5) ? hex_rot : 0.0f;
+        for (i = 0; i < NDRUM; i++) {
+            f32 ang = (f32)i / 12.0f - 0.25f + spin;
+            f32 rad = r_ring + sh[i].pop * 10.0f;
+            nx[i] = cx + rad * cos_turns(ang);
+            ny[i] = cy + rad * sin_turns(ang);
+            if (sh[i].e > 0.06f) {
+                act[nact++] = i;
+                g_mode(G_ADD);
+                g_glow(nx[i], ny[i], 10.0f + 10.0f * sh[i].e, 0.45f * sh[i].e);
+                g_mode(G_MAX);
+                if (sh[i].ring < 1.0f)
+                    g_ring(nx[i], ny[i], 4.5f + ease_out(sh[i].ring) * (10.0f + 8.0f * decay), 1.2f, (1.0f - sh[i].ring) * 0.85f);
+                g_disc(nx[i], ny[i], 2.4f + 2.4f * sh[i].e + sh[i].pop * 1.5f, 0.65f + 0.35f * sh[i].e);
+            } else {
+                g_rect(nx[i] - 1.5f, ny[i] - 1.5f, 3.0f, 3.0f, 0.32f + 0.14f * beat_p);
+            }
+        }
+        /* Fire lightning arcs between simultaneously active drum hits and into center punch node */
+        for (i = 0; i < nact && i < 5; i++) {
+            int a0 = act[i];
+            f32 ea = sat(sh[a0].e * 1.4f);
+            if (i + 1 < nact) {
+                int a1 = act[i + 1];
+                bonk_bolt(nx[a0], ny[a0], nx[a1], ny[a1], 4.5f + 4.5f * punch, 7, 1.5f + 0.8f * punch, ea * 0.95f, grain_seed + (uint32_t)a0 * 17u);
+            } else {
+                bonk_bolt(nx[a0], ny[a0], cx, cy, 4.0f + 4.0f * punch, 6, 1.5f + 0.7f * punch, ea * 0.90f, grain_seed + (uint32_t)a0 * 23u);
+            }
+        }
+    }
+
+    /* Center punch core */
+    g_mode(G_ADD);
+    g_glow(cx, cy, 14.0f + 14.0f * sat(tot_e * 0.5f), 0.35f * sat(tot_e * 0.6f + 0.15f));
+    g_mode(G_MAX);
+    g_disc(cx, cy, 3.8f + 3.2f * sat(kick_pop + snare_pop), 0.90f + 0.10f * beat_p);
+
+    /* DIRT: Razor black G_PAINT CRT fracture slices + glitch sparks */
+    if (dirt > 0.03f) {
         uint32_t s = grain_seed;
-        int n = (int)(dirt * dirt * 150.0f);
+        int ns = 1 + (int)(dirt * 4.0f);
         g_mode(G_PAINT);
-        for (i = 0; i < n; i++) {
-            f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
-            g_disc(gx, gy, 0.8f + rng_f(&s) * 2.0f * dirt, 0.0f);
+        for (i = 0; i < ns; i++) {
+            f32 sy = 44.0f + rng_f(&s) * 156.0f;
+            f32 sw = 60.0f + rng_f(&s) * 140.0f;
+            f32 sx = 20.0f + rng_f(&s) * (200.0f - sw);
+            g_rect(sx, sy, sw, 1.5f + dirt * 2.0f, 0.0f);
         }
         g_mode(G_MAX);
-        for (i = 0; i < n / 2; i++) {            /* and leaves specks where there was none */
-            f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
-            g_disc(gx, gy, 0.5f + rng_f(&s) * 0.9f, 0.25f + 0.4f * rng_f(&s));
+        for (i = 0; i < (int)(dirt * 28.0f); i++) {
+            f32 sx = 18.0f + rng_f(&s) * 204.0f, sy = 38.0f + rng_f(&s) * 178.0f;
+            g_disc(sx, sy, 0.7f + rng_f(&s) * 1.1f, 0.40f + 0.55f * rng_f(&s));
         }
     }
+    (void)t;
 }
 
 const InstDef inst_bonk = {

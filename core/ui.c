@@ -118,6 +118,8 @@ static int active_col = 0;
 static f32 col_v[4], col_vv[4];                  /* the gauges, eased */
 static char toast_s[24];
 static f32 toast_t = 9.0f;
+static f32 swap_hint_t = 9.0f;
+static uint8_t swap_hint_n;
 static f32 vol_t = 9.0f;                         /* seconds since MASTER last moved */
 static int vol_seen = -1;
 /* MASTER is a knob with end stops: it says where it stands and nothing else. Turned with EDIT held it
@@ -926,6 +928,10 @@ static SMALL void ui_encoder(int enc, int d)
             sq_info(&sqi);
             t = ((sqi.sel + (d < 0 ? -1 : 1)) % SQ_TRACKS + SQ_TRACKS) % SQ_TRACKS;
             sq_post(SQ_SELECT, t, 0, 0);
+            if (swap_hint_n < 3) {
+                swap_hint_t = 0.0f;
+                swap_hint_n++;
+            }
         }
         break;
     case H1_ENC_ALGO:
@@ -1503,6 +1509,7 @@ SMALL void ui_frame(uint32_t now_ms)
     name_t += dt;
     page_t += dt;
     toast_t += dt;
+    swap_hint_t += dt;
     if (pfx_ui_mask)
         toast_t = 0.0f;                          /* keep active punch-in FX preset name on screen while held */
     vol_t += dt;
@@ -1539,6 +1546,17 @@ SMALL void ui_frame(uint32_t now_ms)
         draw_seq_mark();
         pat_draw_play_status();
         draw_toast();
+        if (swap_hint_t < 2.4f && !mix_open && !sqi.steprec && page == PG_HOME) {
+            f32 ha = 1.0f - smooth01((swap_hint_t - 1.6f) / 0.8f);
+            if (ha > 0.02f) {
+                g_mode(G_PAINT);
+                g_rect(54.0f, 212.0f, 132.0f, 14.0f, 0.0f);
+                g_mode(G_MAX);
+                g_dim(ha * 0.65f);
+                g_text(120.0f, 215.0f, "EDIT+PRESET: INST", 10.0f, 1.3f, 1.0f, 1);
+                g_dim(1.0f);
+            }
+        }
         draw_name();
         }
     } else {

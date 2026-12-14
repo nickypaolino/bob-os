@@ -314,9 +314,9 @@ static SMALL void clear_step(SqStep *s)
 
 static SMALL void clear_pattern(SqPattern *p)
 {
-    /* the machines the tracks come with: drums, bass, keys, pad, lead, bells, FM, strings */
-    static const InstDef *const DEF[SQ_TRACKS] = {&inst_bonk, &inst_lava, &inst_cozy, &inst_tide,
-                                                  &inst_pip, &inst_knot, &inst_urchin, &inst_twang};
+    /* the 8 default track instruments: Bonk, Cozy, Urchin, Lava, Tide, Haunt, Turbo, PIP */
+    static const InstDef *const DEF[SQ_TRACKS] = {&inst_bonk, &inst_cozy, &inst_urchin, &inst_lava,
+                                                  &inst_tide, &inst_haunt, &inst_turbo, &inst_pip};
     uint8_t *b = (uint8_t *)p;
     uint32_t n;
     int t, i, k;

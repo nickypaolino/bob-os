@@ -26,6 +26,7 @@ usb_host = true
 # stored trimmed to each glyph's lit box and Huffman-coded, the same pixels in about 17.5 KB instead of 61 KB
 font_trim = true
 font_pack = true
+boot_pack = true
 # what a crash leaves behind is kept in flash (read with base/tools/fm1_remote.py crashes), with each stack's
 # room at the crash; the stacks are painted at every start, so their unused bytes can be read (app.c's PERF)
 crash_history = true

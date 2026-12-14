@@ -2032,10 +2032,21 @@ static SMALL int mix_encoder(int enc, int d)
     mix_col = i;
     if (mix_open == 1) {
         const SqTrack *tk = &p->trk[sqi.sel];
-        if (i == 0) sq_post(SQ_TRACK_SET, sqi.sel, SQT_LEVEL, iclamp(tk->level + accel(enc, d), 0, 100));
-        else if (i == 1) sq_post(SQ_TRACK_SET, sqi.sel, SQT_PAN, iclamp(tk->pan + accel(enc, d), 0, 100));
-        else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp(tk->send_echo + accel(enc, d), 0, 100));
-        else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp(tk->send_space + accel(enc, d), 0, 100));
+        int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+        if (edit) {
+            uint8_t td, tf;
+            btn_fired[H1_BTN_EDIT] = 1;
+            eng_trk_fx_get(sqi.sel, &td, &tf);
+            if (i == 0) eng_trk_fx_set(sqi.sel, (int)td + accel(enc, d), -1);
+            else if (i == 1) eng_trk_fx_set(sqi.sel, -1, (int)tf + accel(enc, d));
+            else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp(tk->send_echo + accel(enc, d), 0, 100));
+            else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp(tk->send_space + accel(enc, d), 0, 100));
+        } else {
+            if (i == 0) sq_post(SQ_TRACK_SET, sqi.sel, SQT_LEVEL, iclamp(tk->level + accel(enc, d), 0, 100));
+            else if (i == 1) sq_post(SQ_TRACK_SET, sqi.sel, SQT_PAN, iclamp(tk->pan + accel(enc, d), 0, 100));
+            else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp(tk->send_echo + accel(enc, d), 0, 100));
+            else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp(tk->send_space + accel(enc, d), 0, 100));
+        }
     } else if (mix_tab == 0) {                   /* Tab 0 MASTER: CLICK, ECHO, SPACE, TEMPO (ALT: QUANT, SWING, TONE, TIME) */
         uint8_t *fx = (uint8_t *)p->fx;
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
@@ -2410,20 +2421,33 @@ static SMALL APART void draw_mixer(void)
     g_dim(1.0f);
 
     if (mix_open == 1) {
-        /* 1x GLO: Track Mix (pure PG_GLOBAL 4-column layout) */
+        /* 1x GLO: Track Mix (pure PG_GLOBAL 4-column layout; hold EDIT for DRIVE + DJ FILTER) */
         const SqTrack *tk = &p->trk[sqi.sel];
+        int edit = (btn_held >> H1_BTN_EDIT) & 1u;
         d = put_s(title, "T");
         d = put_i(d, sqi.sel + 1);
         put_s(put_s(d, " "), insts[PART_INST(tk->part)]->name);
         pt_title_fit(title);
-        put_i(buf, tk->level);
-        mix_col_draw(0, "LEVEL", buf, (f32)tk->level * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
-        mix_pan_text(tk->pan, buf);
-        mix_col_draw(1, "PAN", buf, (f32)tk->pan * 0.01f, 1, 0, 62.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+        if (edit) {
+            uint8_t td, tf;
+            eng_trk_fx_get(sqi.sel, &td, &tf);
+            put_i(buf, td);
+            mix_col_draw(0, "DRIVE", buf, (f32)td * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            if (tf >= 48 && tf <= 52) put_s(buf, "OFF");
+            else if (tf < 48) put_i(put_s(buf, "LP"), 48 - tf);
+            else put_i(put_s(buf, "HP"), tf - 52);
+            mix_col_draw(1, "FILT", buf, (f32)tf * 0.01f, 1, 0, 62.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+        } else {
+            put_i(buf, tk->level);
+            mix_col_draw(0, "LEVEL", buf, (f32)tk->level * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_pan_text(tk->pan, buf);
+            mix_col_draw(1, "PAN", buf, (f32)tk->pan * 0.01f, 1, 0, 62.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+        }
         put_i(buf, tk->send_echo);
         mix_col_draw(2, "ECHO", buf, (f32)tk->send_echo * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
         put_i(buf, tk->send_space);
         mix_col_draw(3, "SPACE", buf, (f32)tk->send_space * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+        g_text(120.0f, 214.0f, edit ? "ALT: DRIVE + DJ FILT" : "HOLD EDIT: DRIVE / FILT", 10.0f, 1.3f, 0.45f, 1);
         return;
     }
 

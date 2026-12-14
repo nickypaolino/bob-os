@@ -7,8 +7,8 @@
 #define ECHO_N 32768u
 static int16_t echo_buf[ECHO_N] H1_POOL;
 static uint32_t echo_w, echo_idle;
-static f32 echo_t = 4000.0f, echo_lp, echo_ol, echo_or;
-static f32 send_s, fb_s, wet_s, room_s;
+static f32 echo_t = 4000.0f, echo_lp, echo_hp, echo_ol, echo_or;
+static f32 send_s, fb_s, wet_s, room_s, rev_hp;
 
 #define NCOMB 4
 #define NAP 2
@@ -201,6 +201,7 @@ void fx_init(f32 sr)
     int c, i;
     SRf = sr;
     echo_idle = 0;
+    echo_lp = echo_hp = echo_ol = echo_or = rev_hp = 0.0f;
     pfx_mask = pfx_prev = 0;
     pfx_w = 0;
     pfx_wet = pfx_pos = pfx_spd = pfx_ph = pfx_swp = pfx_hl = pfx_hr = 0.0f;
@@ -306,23 +307,28 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
         if (send == 0.0f && send_s < 1e-4f && fb_s < 1e-4f)
             echo_idle--;
         for (n = 0; n < CTRL; n += 2) {
-            f32 in, tl, tr, w;
+            f32 in, tl, tr, fb_sig, w, dl_out, dr_out;
             send_s += (send - send_s) * 0.02f;
             fb_s += (fb - fb_s) * 0.02f;
             echo_t += (tgt - echo_t) * 0.0012f;
             in = (el[n] + er[n] + el[n + 1] + er[n + 1]) * 0.25f * send_s;
             tl = echo_read(echo_t);
             tr = echo_read(echo_t * 2.0f);
-            echo_lp += (tr * fb_s - echo_lp) * 0.42f;
-            w = softclip(in + echo_lp) * 32767.0f;
+            /* Dub tape feedback: warm LP roll-off + ~160 Hz HPF so sub-bass never muddies repeats */
+            echo_lp += (tr * fb_s - echo_lp) * 0.36f;
+            echo_hp += (echo_lp - echo_hp) * 0.045f;
+            fb_sig = echo_lp - echo_hp;
+            w = softclip((in + fb_sig) * 1.12f) * (32767.0f / 1.12f);
             echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
             echo_w++;
-            l[n] += (echo_ol + tl) * 0.5f;
-            r[n] += (echo_or + tr) * 0.5f;
-            l[n + 1] += tl;
-            r[n + 1] += tr;
-            echo_ol = tl;
-            echo_or = tr;
+            dl_out = tl - tr * 0.14f;
+            dr_out = tr - tl * 0.14f;
+            l[n] += (echo_ol + dl_out) * 0.5f;
+            r[n] += (echo_or + dr_out) * 0.5f;
+            l[n + 1] += dl_out;
+            r[n + 1] += dr_out;
+            echo_ol = dl_out;
+            echo_or = dr_out;
         }
     } else {
         echo_t += (tgt - echo_t) * 0.02f;
@@ -333,18 +339,21 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
     wet = (pm >> 15 & 1u) ? 0.85f : x * (0.25f + 0.55f * x);
     room = (pm >> 15 & 1u) ? 0.975f : 0.74f + 0.235f * x;
     if (x > 0.0f || wet_s >= 0.0005f) {
+        f32 da = 0.62f - 0.16f * x, db = 1.0f - da;   /* darker high-frequency damping on huge dark-techno halls */
         for (n = 0; n < CTRL; n++) {
-            f32 in, o[2];
+            f32 raw, in, o[2], wl, wr;
             wet_s += (wet - wet_s) * 0.002f;
             room_s += (room - room_s) * 0.002f;
-            in = (sl[n] + sr[n]) * 0.03f + 1e-18f;
+            raw = (sl[n] + sr[n]) * 0.03f;
+            rev_hp += (raw - rev_hp) * 0.017f;        /* ~120 Hz HPF on reverb send keeps kick/sub clean */
+            in = (raw - rev_hp) + 1e-18f;
             for (c = 0; c < 2; c++) {
                 f32 acc = 0.0f;
                 for (i = 0; i < NCOMB; i++) {
                     f32 *b = comb_b[c][i];
                     uint16_t k = comb_i[c][i];
                     f32 y = b[k];
-                    comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
+                    comb_f[c][i] = y * da + comb_f[c][i] * db;
                     b[k] = in + comb_f[c][i] * room_s;
                     if (++k >= comb_n[c][i]) k = 0;
                     comb_i[c][i] = k;
@@ -361,8 +370,10 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
                 }
                 o[c] = acc;
             }
-            l[n] += o[0] * wet_s * 2.2f;
-            r[n] += o[1] * wet_s * 2.2f;
+            wl = (o[0] + o[1] * 0.14f) * wet_s * 2.15f;
+            wr = (o[1] + o[0] * 0.14f) * wet_s * 2.15f;
+            l[n] += wl;
+            r[n] += wr;
         }
     }
     pfx_process(l, r, bpm, pm);

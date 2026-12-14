@@ -1155,11 +1155,12 @@ static const Blk *sq_set(int part, int vi)
  * on a second core at the same time. They are mixed afterwards, in voice order, so the sound is the
  * same to the bit whichever core made which. */
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
-static struct {                                  /* what a voice's block needs: set before any job is handed over */
+typedef struct {                                 /* what a voice's block needs: set before any job is handed over */
     const InstDef *def;
     const Blk *b;
     f32 att, kd, sus, kr, kg, dt;
-} vj;
+} VoiceJob;
+static VoiceJob vj, vj_tab[NVOICE];
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
 static int (*c2_wait)(void);
 
@@ -1169,13 +1170,13 @@ void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(v
     c2_wait = wait;
 }
 
-static void voice_block(int i)
+static void voice_block_job(int i, const VoiceJob *j)
 {
     Voice *v = &voices[i];
     f32 e0 = v->env;
     switch (v->stage) {
     case 1:
-        v->env += vj.att;
+        v->env += j->att;
         if (v->env >= 1.0f) {
             v->env = 1.0f;
             v->stage = 2;
@@ -1183,18 +1184,18 @@ static void voice_block(int i)
         break;
     case 2:
     case 3:
-        v->env += (vj.sus - v->env) * vj.kd;
+        v->env += (j->sus - v->env) * j->kd;
         break;
     default:
-        v->env -= v->env * (fast_rel ? maxf(vj.kr, 0.3f) : vj.kr) + 0.00002f;
+        v->env -= v->env * (fast_rel ? maxf(j->kr, 0.3f) : j->kr) + 0.00002f;
         if (v->env <= 0.0003f)
             v->env = 0.0f;
         break;
     }
     v->env_prev = e0;
-    v->pitch += (v->target - v->pitch) * vj.kg;
-    vj.def->render(v, vj.b, vt[i], CTRL);
-    v->age += vj.dt;
+    v->pitch += (v->target - v->pitch) * j->kg;
+    j->def->render(v, j->b, vt[i], CTRL);
+    v->age += j->dt;
 }
 
 static void voices_job(uint32_t mask)            /* (this is what the second core is handed) */
@@ -1202,7 +1203,15 @@ static void voices_job(uint32_t mask)            /* (this is what the second cor
     int i;
     for (i = 0; i < NVOICE; i++)
         if (mask >> i & 1u)
-            voice_block(i);
+            voice_block_job(i, &vj);
+}
+
+static void voices_multi_job(uint32_t mask)      /* unified multi-track dispatch across distinct instruments */
+{
+    int i;
+    for (i = 0; i < NVOICE; i++)
+        if (mask >> i & 1u)
+            voice_block_job(i, &vj_tab[i]);
 }
 
 /* the group a voice sounds in: its part, and above it the sequencer's group (a trig's locks, or its track) */
@@ -1249,9 +1258,26 @@ static APART void stem_map(void)
 }
 
 static volatile f32 trk_meter_out[SQ_TRACKS], comp_gr_out;
-static f32 comp_env, comp_g = 1.0f;
+static f32 comp_env, comp_g = 1.0f, comp_sc_lp;
+static int comp_rel_last = -1;
+static f32 comp_k_att, comp_k_rel, comp_k_hp;
+static volatile uint8_t trk_drive[SQ_TRACKS], trk_filt[SQ_TRACKS];
+static f32 trk_filt_s[NINST][2][2];
 static f32 last_se[NINST], last_sr[NINST], v_gl[NVOICE], v_gr[NVOICE];
 static uint32_t v_gl_ser[NVOICE];
+
+void eng_trk_fx_get(int trk, uint8_t *drive, uint8_t *filt)
+{
+    int t = trk & (SQ_TRACKS - 1);
+    if (drive) *drive = trk_drive[t];
+    if (filt) *filt = trk_filt[t];
+}
+void eng_trk_fx_set(int trk, int drive, int filt)
+{
+    int t = trk & (SQ_TRACKS - 1);
+    if (drive >= 0) trk_drive[t] = (uint8_t)iclamp(drive, 0, 100);
+    if (filt >= 0) trk_filt[t] = (uint8_t)iclamp(filt, 0, 100);
+}
 
 static void block(f32 *L, f32 *R)
 {
@@ -1329,6 +1355,73 @@ static void block(f32 *L, f32 *R)
             z[n] = 0.0f;
     }
 
+    /* Unified dual-core voice dispatch: when Core 2 is available, pre-render all voices of single-part
+     * instruments (distinct instruments have independent static K state) in ONE balanced 50/50 split across
+     * all active tracks, keeping Core 2 busy even when every track is monophonic. */
+    uint32_t pre_inst = 0;
+    static Blk pre_b[NINST];
+    static Mod pre_m[NINST];
+    static f32 pre_lg[NINST], pre_pan[NINST];
+    if (c2_run && imask) {
+        uint32_t pre_mine = 0, pre_other = 0;
+        int nv_all = 0;
+        for (inst = 0; inst < NINST; inst++) {
+            int key = -1, first = -1, multi = 0;
+            if (!(imask >> inst & 1u))
+                continue;
+            for (i = 0; i < NVOICE; i++) {
+                int vk;
+                if (!voices[i].stage || PART_INST(voices[i].part) != inst)
+                    continue;
+                vk = voice_key(&voices[i]);
+                if (key < 0) {
+                    key = vk;
+                    first = i;
+                } else if (vk != key) {
+                    multi = 1;
+                    break;
+                }
+            }
+            if (multi || key < 0)
+                continue;
+            {
+                int grp = key >> 8;
+                const Blk *pb = grp ? sq_set(key & 255, first) : part_set(key);
+                const Mod *pm = grp ? &sqg.m : &ir[inst].m;
+                pre_b[inst] = *pb;
+                pre_m[inst] = *pm;
+                pre_lg[inst] = grp ? sqg.level : 1.0f;
+                pre_pan[inst] = grp ? sqg.pan : 0.0f;
+                pre_inst |= 1u << inst;
+                for (i = 0; i < NVOICE; i++) {
+                    if (!voices[i].stage || PART_INST(voices[i].part) != inst)
+                        continue;
+                    vj_tab[i].def = insts[inst];
+                    vj_tab[i].b = &pre_b[inst];
+                    vj_tab[i].att = pm->att;
+                    vj_tab[i].kd = pm->kd;
+                    vj_tab[i].sus = pm->sus;
+                    vj_tab[i].kr = pm->kr;
+                    vj_tab[i].kg = kg;
+                    vj_tab[i].dt = dt;
+                    if (nv_all & 1)
+                        pre_other |= 1u << i;
+                    else
+                        pre_mine |= 1u << i;
+                    nv_all++;
+                }
+            }
+        }
+        if (pre_other) {
+            int on2 = c2_run(voices_multi_job, pre_other);
+            voices_multi_job(pre_mine);
+            if (!on2 || c2_wait() != 0)
+                voices_multi_job(pre_other);
+        } else if (pre_mine) {
+            voices_multi_job(pre_mine);
+        }
+    }
+
     /* Instrument by instrument: each part's voices into the instrument's own pair of buffers, then the
      * instrument's post over the lot. An instrument holds one part's numbers at a time, so its block()
      * runs again before each part, and the part in hand goes last: its numbers are what the post and
@@ -1378,40 +1471,51 @@ static void block(f32 *L, f32 *R)
             uint32_t mine = 0, other = 0;
             int nv = 0, grp = parts[p] >> 8;
             const Mod *m = &r->m;
-            f32 lg = 1.0f;
-            if (grp) {                           /* the pattern sequencer's: its locks, level and pan */
-                for (i = 0; i < NVOICE - 1; i++)
+            f32 lg = 1.0f, span = 0.0f;
+            if (pre_inst >> inst & 1u) {         /* already rendered in the unified dual-core batch */
+                b = &pre_b[inst];
+                m = &pre_m[inst];
+                lg = pre_lg[inst];
+                span = pre_pan[inst];
+                for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage && voice_key(&voices[i]) == parts[p])
-                        break;
-                b = sq_set(parts[p] & 255, i);
-                m = &sqg.m;
-                lg = sqg.level;
-            } else
-                b = part_set(parts[p]);
-            kr = m->kr;
-            for (i = 0; i < NVOICE; i++)         /* every other voice of the part to the second core, if there is one */
-                if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
-                    if (c2_run && (nv & 1))
-                        other |= 1u << i;
-                    else
                         mine |= 1u << i;
-                    nv++;
-                }
-            vj.def = def;
-            vj.b = b;
-            vj.att = m->att;
-            vj.kd = m->kd;
-            vj.sus = m->sus;
-            vj.kr = kr;
-            vj.kg = kg;
-            vj.dt = dt;
-            if (other) {
-                int on2 = c2_run(voices_job, other);
-                voices_job(mine);
-                if (!on2 || c2_wait() != 0)      /* it did not take them, or it dropped them: here, then */
-                    voices_job(other);
-            } else
-                voices_job(mine);
+            } else {
+                if (grp) {                       /* the pattern sequencer's: its locks, level and pan */
+                    for (i = 0; i < NVOICE - 1; i++)
+                        if (voices[i].stage && voice_key(&voices[i]) == parts[p])
+                            break;
+                    b = sq_set(parts[p] & 255, i);
+                    m = &sqg.m;
+                    lg = sqg.level;
+                    span = sqg.pan;
+                } else
+                    b = part_set(parts[p]);
+                kr = m->kr;
+                for (i = 0; i < NVOICE; i++)     /* every other voice of the part to the second core, if there is one */
+                    if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
+                        if (c2_run && (nv & 1))
+                            other |= 1u << i;
+                        else
+                            mine |= 1u << i;
+                        nv++;
+                    }
+                vj.def = def;
+                vj.b = b;
+                vj.att = m->att;
+                vj.kd = m->kd;
+                vj.sus = m->sus;
+                vj.kr = kr;
+                vj.kg = kg;
+                vj.dt = dt;
+                if (other) {
+                    int on2 = c2_run(voices_job, other);
+                    voices_job(mine);
+                    if (!on2 || c2_wait() != 0)  /* it did not take them, or it dropped them: here, then */
+                        voices_job(other);
+                } else
+                    voices_job(mine);
+            }
             for (i = 0; i < NVOICE; i++) {
                 Voice *v = &voices[i];
                 const f32 *tmp = vt[i];
@@ -1421,7 +1525,7 @@ static void block(f32 *L, f32 *R)
                 e0 = v->env_prev;
                 e1 = v->env;
                 {
-                    f32 vlg = lg, vpan = grp && sqg.pan != 0.0f ? sqg.pan : v->pan;
+                    f32 vlg = lg, vpan = grp && span != 0.0f ? span : v->pan;
                     if (!grp && sq_voice[i].trk) {
                         const SqTrack *tk = &sq_pattern()->trk[(sq_voice[i].trk - 1) & (SQ_TRACKS - 1)];
                         vlg = (f32)tk->level * 0.01f;
@@ -1617,6 +1721,50 @@ static void block(f32 *L, f32 *R)
                     g += dg;
                 }
             }
+            /* Per-track analog overdrive + bipolar DJ filter (0% CPU when bypassed at drive=0, filt=50) */
+            {
+                const SqPattern *sp = sq_pattern();
+                int trk_hit = -1, ti;
+                for (ti = 0; ti < SQ_TRACKS; ti++)
+                    if (PART_INST(sp->trk[ti].part) == inst) { trk_hit = ti; break; }
+                if (trk_hit >= 0) {
+                    uint8_t td = trk_drive[trk_hit], tf = trk_filt[trk_hit];
+                    if (td > 0) {
+                        f32 drv = 1.0f + (f32)td * 0.055f;
+                        f32 inv = 1.0f / (1.0f + (f32)td * 0.024f);
+                        for (n = 0; n < CTRL; n++) {
+                            bl[n] = softclip(bl[n] * drv) * inv;
+                            br[n] = softclip(br[n] * drv) * inv;
+                        }
+                    }
+                    if (tf < 48 || tf > 52) {
+                        f32 fk;
+                        if (tf < 48) {
+                            f32 fc = 140.0f * exp2fx(((f32)tf / 48.0f) * 6.9f);
+                            fk = onepole_k(1.0f / (H1_TAU * fc), SR);
+                            for (n = 0; n < CTRL; n++) {
+                                trk_filt_s[inst][0][0] += (bl[n] - trk_filt_s[inst][0][0]) * fk;
+                                trk_filt_s[inst][0][1] += (trk_filt_s[inst][0][0] - trk_filt_s[inst][0][1]) * fk;
+                                trk_filt_s[inst][1][0] += (br[n] - trk_filt_s[inst][1][0]) * fk;
+                                trk_filt_s[inst][1][1] += (trk_filt_s[inst][1][0] - trk_filt_s[inst][1][1]) * fk;
+                                bl[n] = trk_filt_s[inst][0][1];
+                                br[n] = trk_filt_s[inst][1][1];
+                            }
+                        } else {
+                            f32 fc = 40.0f * exp2fx(((f32)(tf - 52) / 48.0f) * 7.2f);
+                            fk = onepole_k(1.0f / (H1_TAU * fc), SR);
+                            for (n = 0; n < CTRL; n++) {
+                                trk_filt_s[inst][0][0] += (bl[n] - trk_filt_s[inst][0][0]) * fk;
+                                trk_filt_s[inst][0][1] += (trk_filt_s[inst][0][0] - trk_filt_s[inst][0][1]) * fk;
+                                trk_filt_s[inst][1][0] += (br[n] - trk_filt_s[inst][1][0]) * fk;
+                                trk_filt_s[inst][1][1] += (trk_filt_s[inst][1][0] - trk_filt_s[inst][1][1]) * fk;
+                                bl[n] -= trk_filt_s[inst][0][1];
+                                br[n] -= trk_filt_s[inst][1][1];
+                            }
+                        }
+                    }
+                }
+            }
             for (n = 0; n < CTRL; n++) {
                 L[n] += bl[n];
                 R[n] += br[n];
@@ -1718,24 +1866,51 @@ static void block(f32 *L, f32 *R)
             static const f32 RATIOS[6] = {1.0f, 2.0f, 4.0f, 8.0f, 16.0f, 100.0f};
             f32 inv_r = 1.0f / RATIOS[cp[1] < 6 ? cp[1] : 0];
             f32 thresh_db = -36.0f + (f32)cp[0] * 0.36f;
-            f32 rel_s = 0.015f * exp2fx((f32)cp[2] * 0.0574f);
-            f32 k_att = onepole_k(0.002f, SR), k_rel = onepole_k(rel_s, SR);
             f32 env = comp_env, env_db, over, gr_db, g_wet, mix, g0 = comp_g, g1, dg, g;
+            if ((int)cp[2] != comp_rel_last) {
+                f32 rel_s = 0.015f * exp2fx((f32)cp[2] * 0.0574f);
+                comp_k_att = onepole_k(0.002f, SR);
+                comp_k_rel = onepole_k(rel_s, SR);
+                comp_k_hp = onepole_k(1.0f / (H1_TAU * 90.0f), SR);
+                comp_rel_last = (int)cp[2];
+            }
             for (n = 0; n < CTRL; n++) {
-                f32 a = sc_trk >= 0 ? absf(sc_buf[n]) : maxf(absf(L[n]), absf(R[n]));
-                env += (a - env) * (a > env ? k_att : k_rel);
+                f32 a;
+                if (sc_trk >= 0) {
+                    a = absf(sc_buf[n]);
+                } else {
+                    /* 90 Hz sidechain HPF on master bus so sub-bass does not pump the mids/highs */
+                    f32 mono = (L[n] + R[n]) * 0.5f;
+                    comp_sc_lp += (mono - comp_sc_lp) * comp_k_hp;
+                    a = absf(mono - comp_sc_lp);
+                }
+                env += (a - env) * (a > env ? comp_k_att : comp_k_rel);
             }
             comp_env = env;
             env_db = 6.0206f * log2fx(maxf(env, 1.0e-6f));
             over = env_db - thresh_db;
-            gr_db = over > 0.0f ? over * (1.0f - inv_r) : 0.0f;
+            /* 6 dB soft knee (-3..+3 dB) for smooth analog bus glue */
+            if (over <= -3.0f)
+                gr_db = 0.0f;
+            else if (over < 3.0f)
+                gr_db = (over + 3.0f) * (over + 3.0f) * (1.0f / 12.0f) * (1.0f - inv_r);
+            else
+                gr_db = over * (1.0f - inv_r);
             g_wet = exp2fx(-gr_db * 0.1660964f) * exp2fx((f32)cp[3] * 0.02f);
             mix = (f32)cp[4] * 0.01f;
             g1 = 1.0f + (g_wet - 1.0f) * mix;
             dg = (g1 - g0) * (1.0f / (f32)CTRL);
-            for (n = 0, g = g0; n < CTRL; n++, g += dg) {
-                L[n] *= g;
-                R[n] *= g;
+            {
+                f32 glue = mix * 0.55f;
+                for (n = 0, g = g0; n < CTRL; n++, g += dg) {
+                    f32 xl = L[n] * g, xr = R[n] * g;
+                    if (glue > 0.01f) {
+                        xl += (softclip(xl * 1.12f) * (1.0f / 1.12f) - xl) * glue;
+                        xr += (softclip(xr * 1.12f) * (1.0f / 1.12f) - xr) * glue;
+                    }
+                    L[n] = xl;
+                    R[n] = xr;
+                }
             }
             if (stem_on && (g0 != 1.0f || g1 != 1.0f)) {
                 int k;
@@ -1938,12 +2113,18 @@ SMALL void eng_init(uint32_t sample_rate)
     for (i = 0; i < NINST; i++) {
         ir[i].ig = inst_gain(i);
         last_se[i] = last_sr[i] = 1.0f;
+        trk_filt_s[i][0][0] = trk_filt_s[i][0][1] = trk_filt_s[i][1][0] = trk_filt_s[i][1][1] = 0.0f;
     }
-    for (i = 0; i < SQ_TRACKS; i++)
+    for (i = 0; i < SQ_TRACKS; i++) {
         trk_meter_out[i] = 0.0f;
+        trk_drive[i] = 0;
+        trk_filt[i] = 50;
+    }
     comp_gr_out = 0.0f;
     comp_env = 0.0f;
     comp_g = 1.0f;
+    comp_sc_lp = 0.0f;
+    comp_rel_last = -1;
     lim_g = lim_need = 1.0f;
     switch_instrument(st.inst < NINST ? st.inst : 0);
     for (i = 0; i < NVOICE; i++) {               /* nothing sounds and nothing runs: as the power coming on leaves it */
