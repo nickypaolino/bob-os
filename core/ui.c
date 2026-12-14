@@ -41,7 +41,6 @@ static const char *const O_BEND[] = {"OFF", "2", "12"};
 static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[] = {"AUTO", "FAST", "SAFE"};
 static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE", "FULL", "MEDIUM", "LOW", "1-5 MED", "1-5 LOW"};
-static const char *const O_FXALL[] = {"EACH", "ALL"};
 static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%"};
 static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32"};
 
@@ -68,8 +67,8 @@ const PageDef pages[NPAGE] = {
               {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"SETUP", {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"EGGS", PK_ENUM, 1, 0, 0, O_ONOFF_R},
                {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN}, {"LEDS", PK_ENUM, 7, 0, 0, O_LEDS}}},
-    /* 0.4.0: FX for every instrument at once, a cap on the volume, the panel keys' velocity, a transpose */
-    {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
+    /* FOLLOW: grid follows playhead, a cap on the volume, the panel keys' velocity, a transpose */
+    {"PLAY", {{"FOLLOW", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
               {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
 };
 
@@ -94,7 +93,6 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_ARP: return &ip->arp[i];
     case PG_LFO: return &ip->lfo[i];
     case PG_ENV: return &ip->env[i];
-    case PG_FX: return &ip->fx[i];
     case PG_KEYS: return &st.keys[i];
     case PG_GLO: return &st.glo[i];
     case PG_SEQ: return &st.seq[i];
@@ -413,7 +411,7 @@ SMALL void h1_master(int level)
     if (btn_held & (1u << H1_BTN_EDIT)) {
         if (glob_held < 0)
             glob_held = edit_at >= 0 ? edit_at : was;   /* everything stays as loud as it was when EDIT went down */
-        btn_fired[H1_BTN_EDIT] = 1;
+        btn_fired[H1_BTN_EDIT] = 2;
         set_inst_vol(((level - 15) * 100 + 485) / 970);
         return;
     }
@@ -631,7 +629,7 @@ static APART void holds(void)
     /* hold EDIT: the ring comes up with the volume of the instrument in hand, for SELECT to turn. (A
      * turn of SELECT before that does the same at once: h1_encoder.) */
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
-        btn_fired[H1_BTN_EDIT] = 1;
+        btn_fired[H1_BTN_EDIT] = 2;
         ring_show(RING_INST);
     }
     if ((btn_held & (1u << H1_BTN_SEL)) && !btn_fired[H1_BTN_SEL] && now - btn_ms[H1_BTN_SEL] > 550u && st.keys[3]) {
@@ -749,14 +747,6 @@ static SMALL void set_knob(int i, int v)
         eng_mout3(0xB0u, (uint8_t)(20 + i), (uint8_t)((*k * 127 + 50) / 100));
 }
 
-static APART void fx_all(void)
-{
-    int k, j;
-    for (k = 0; k < NINST; k++)
-        for (j = 0; j < 4; j++)
-            st.ip[k].fx[j] = st.ip[st.inst].fx[j];
-}
-
 static APART void set_param(int i, int v)
 {
     const ParamDef *p = page_param(page, i);
@@ -784,8 +774,6 @@ static APART void set_param(int i, int v)
         eng_post(EV_UNLATCH, 0);
     if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
         opt_pack();
-        if (page == PG_PLAY && i == 0 && v)
-            fx_all();
         if (page == PG_MIDI && i == OPT_PEDAL && !v)
             eng_post(EV_SUSTAIN, 0);             /* (a pedal down when it was switched off lets go) */
         if (page == PG_MIDI && i == OPT_BEND && !v)
@@ -815,7 +803,7 @@ static SMALL void ui_encoder(int enc, int d)
         break;
     case H1_ENC_SELECT:
         if (btn_held & (1u << H1_BTN_EDIT)) {    /* EDIT held: the instrument's volume, on any page */
-            btn_fired[H1_BTN_EDIT] = 1;
+            btn_fired[H1_BTN_EDIT] = 2;
             set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
         } else if (step_cursor_live())
             sq_post(SQ_CURSOR, iclamp(d, -100, 100) + 128, 0, 0);
@@ -866,7 +854,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM"; tx = insts[st.inst]->algo[v];
         break;
     case H1_ENC_SELECT:
-        if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT]) {     /* (held, not on its way to a tap) */
+        if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 2) {     /* (held, not on its way to a tap) */
             v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
             put_i(d, v);
         } else if (step_cursor_live()) {
@@ -913,7 +901,7 @@ SMALL void h1_control_set(int enc, int v)
     case H1_ENC_ALGO: set_algo(iclamp(v, 0, NALGOS(st.inst) - 1)); break;
     case H1_ENC_SELECT:
         if (btn_held & (1u << H1_BTN_EDIT)) {
-            btn_fired[H1_BTN_EDIT] = 1;
+            btn_fired[H1_BTN_EDIT] = 2;
             if (iclamp(v, 0, 100) != INST_VOL(st.inst))
                 set_inst_vol(v);
         } else if (step_cursor_live()) {
@@ -1016,17 +1004,20 @@ static SMALL void draw_hud(void)
 
 static SMALL void draw_toast(void)
 {
-    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
+    int grid = pat_grid_shown() && page == PG_HOME;
+    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f);
+    f32 y = grid ? 216.0f : 206.0f, sz = grid ? 13.0f : 15.0f, w;
     int i;
     if (a <= 0.01f || !toast_s[0])
         return;
-    w = g_text_w(toast_s, 15.0f);
+    w = minf(g_text_w(toast_s, sz), 220.0f);
     g_mode(G_PAINT);
-    g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, toast_pips >= 0 ? 42.0f : 31.0f, 0.0f);
+    g_rect(120.0f - w * 0.5f - 10.0f, y - (grid ? 5.0f : 8.0f), w + 20.0f,
+           !grid && toast_pips >= 0 ? 42.0f : grid ? 24.0f : 31.0f, 0.0f);
     g_mode(G_MAX);
     g_dim(a);
-    g_text(120.0f, y, toast_s, 15.0f, 2.0f, 1.0f, 1);
-    if (toast_pips >= 0)
+    fit_text(120.0f, y, toast_s, sz, 220.0f, 1.0f);
+    if (!grid && toast_pips >= 0)
         for (i = 0; i < NALGOS(st.inst); i++) {
             f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 11.0f;
             if (i == toast_pips) g_disc(x, y + 26.0f, 3.2f, 1.0f);
@@ -1067,7 +1058,7 @@ static SMALL void draw_volume(f32 dt)
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
-    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] && name_t >= 1.05f) {
+    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 2 && name_t >= 1.05f) {
         /* EDIT is held: the instrument's ring stays, and comes back once another volume's ring or a
          * new instrument's name has had its moment */
         if (ring_t >= RING_STAYS + 0.4f)
@@ -1228,7 +1219,7 @@ static SMALL void draw_page(void)
         }
         value_text_of(page, i, v, buf);
         if (locked)                              /* a trig is held and this is its own value */
-            g_disc(cx, 208.0f + lift, 3.0f, 1.0f);
+            g_disc(cx, 213.0f + lift, 2.5f, 1.0f);
         fit_text(cx, 166.0f + lift, buf, 17.0f, 50.0f, 1.0f);
         fit_text(cx, 196.0f + lift, p->name, 10.0f, 48.0f, 0.75f);
         g_line(cx - 3.0f, 222.0f, cx + 3.0f, 222.0f, 2.0f, i == active_col ? 1.0f : 0.35f);

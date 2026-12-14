@@ -41,7 +41,7 @@ The **16 white keys** represent steps 1–16 of the current page. **`PRESETS`** 
 |---|---|
 | Add / remove a trig | tap a white key |
 | Parameter lock | hold 1+ white keys, turn **K1–K4** (works on Home, `ENV`, `LFO`, `FX`, or `TRIG` strips) |
-| Clear a parameter lock | hold trig + **EDIT**, turn that knob |
+| Clear a parameter lock | hold trig + tap **EDIT** (or hold **EDIT**), turn that knob |
 | Micro-timing / Sound lock / Algo lock | hold trig, turn **SELECT** / **PRESETS** / **ALGORITHM** |
 | Transpose trig octave | hold trig, press **OCT − / +** |
 | Audition trig (stopped) | hold trig, press **PLAY** |
@@ -60,9 +60,9 @@ Identical on both melodic and drum tracks. `COPY`, `PASTE`, and `CLEAR` **never 
 | 3 (A#3) | **PAGE** | Tap: cycle pages 1–4 (also target for `COPY`/`PASTE`/`CLEAR`) |
 | 4 (C#4) | **MUTE** | Hold + white 1–8: mute track; hold + white 9–16 (or `EDIT` + 1–8): solo track |
 | 5 (D#4) | **FILL** | Hold: `FILL` trig conditions are active |
-| 6 (F#4) | **COPY** | Hold + step / `PAGE` / `TRK` / `PTN` + 1–4 |
-| 7 (G#4) | **PASTE** | Hold + step / `PAGE` / `TRK` / `PTN` + 1–4 |
-| 8 (A#4) | **CLEAR** | Hold + step / `PAGE` / `TRK` / `PTN` + 1–4 |
+| 6 (F#4) | **COPY** | Hold + step / `PAGE` / `TRK` / `PTN` (or `PTN` + 1–4) |
+| 7 (G#4) | **PASTE** | Hold + step / `PAGE` / `TRK` / `PTN` (or `PTN` + 1–4) |
+| 8 (A#4) | **CLEAR** | Hold + step / `PAGE` / `TRK` / `PTN` (or `PTN` + 1–4) |
 | 9 (C#5) | **NOTE** | With step(s) held: chord/note entry on all 27 keys; alone: return to PLAY |
 | 10 (D#5) | **TRIG** | Tap: cycle knob strip (`SYNTH` → `TRIG 1` / `TRACK 1` → `TRIG 2` / `TRACK 2`) |
 | 11 (F#5) | **TAP** | Tap tempo |
@@ -71,7 +71,7 @@ Identical on both melodic and drum tracks. `COPY`, `PASTE`, and `CLEAR` **never 
 
 - Turn **SELECT** in Grid mode to pick the active drum lane (auditioned for 300 ms when stopped).
 - Tap white keys 1–16 to toggle that drum on each step.
-- **SEQ + MUTE** mutes/unmutes the active drum lane.
+- **MUTE (held) + EDIT** in Grid mutes/unmutes the active drum lane.
 - In PLAY mode, hold a drum key and tap **EDIT** to clear that drum from every step on the track (`EDIT + SAVE` undoes).
 
 ### Performance Extras

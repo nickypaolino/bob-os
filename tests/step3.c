@@ -326,6 +326,31 @@ int main(void)
             go(100);
             CHECK(sq_is_drum(0), "TILT and PLUNK recognized as drum tracks");
         }
+    /* P0 fixes: EDIT combo no volume ring, SEQ+B4 picks pattern 4 on drum track, ARP page plays notes, tap-EDIT clears lock */
+    h1_init(44100);
+    sq_enter();
+    go(1200);
+    h1_button(H1_BTN_SEQ, 1); go(30); press(BK[3]); h1_button(H1_BTN_SEQ, 0); go(30);
+    CHECK(info().pat == 3 && sq_drum_mutes(0) == 0, "SEQ + Black 4 on drum track selects Pattern 4");
+    h1_button(H1_BTN_SEQ, 1); go(30); press(BK[0]); h1_button(H1_BTN_SEQ, 0); go(30);
+    tap(H1_BTN_REC);
+    h1_button(H1_BTN_EDIT, 1); go(450); press(W[0]);
+    CHECK(h1_volume_ring() == 0, "EDIT sequencer combo does NOT raise the volume ring");
+    h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(h1_volume_ring() == 0, "and stays off after release");
+    h1_control_set(H1_ENC_PRESET, 0); go(100);
+    press(W[0]);
+    key(W[0], 1); enc(H1_ENC_K1, 5);
+    CHECK(sq_lock_get(0, 0, SQP_K1) >= 0, "p-lock set while holding trig");
+    tap(H1_BTN_EDIT);
+    CHECK(h1_volume_ring() == 0, "tap EDIT while holding trig does not raise volume ring");
+    enc(H1_ENC_K1, 1);
+    key(W[0], 0);
+    CHECK(sq_lock_get(0, 0, SQP_K1) < 0 && sq_step_used(0, 0), "hold trig + tap EDIT + turn knob clears p-lock");
+    tap(H1_BTN_ARP);
+    press(W[1]);
+    CHECK(!sq_step_used(0, 1), "non-lockable page (ARP) in Grid lets keys play without editing steps");
+    tap(H1_BTN_HOME);
 
     printf("step3: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

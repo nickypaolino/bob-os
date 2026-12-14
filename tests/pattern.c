@@ -240,10 +240,12 @@ int main(void)
     /* ---- patterns: copy, paste, queue ---- */
     tap(H1_BTN_REC);
     trig(0); trig(2);
-    key(BK[COPY], 1); press(BK[PTN]); key(BK[COPY], 0); go(30);      /* (PTN pressed alone: nothing copied) */
-    key(BK[PTN], 1); key(BK[COPY], 1); press(W[0]); key(BK[COPY], 0); key(BK[PTN], 0); go(30);
+    key(BK[COPY], 1); press(BK[PTN]); key(BK[COPY], 0); go(30);      /* (COPY + PTN copies current pattern 1) */
     key(BK[PTN], 1); key(BK[PASTE], 1); press(W[1]); key(BK[PASTE], 0); key(BK[PTN], 0); go(30);
-    CHECK(sq_pattern_used(1), "pattern 1 pasted onto pattern 2");
+    CHECK(sq_pattern_used(1), "pattern 1 pasted onto pattern 2 via COPY+PTN");
+    key(BK[PTN], 1); key(BK[COPY], 1); press(W[1]); key(BK[COPY], 0); key(BK[PTN], 0); go(30);
+    key(BK[PTN], 1); key(BK[PASTE], 1); press(W[2]); key(BK[PASTE], 0); key(BK[PTN], 0); go(30);
+    CHECK(sq_pattern_used(2), "pattern 2 pasted onto pattern 3");
     play(300);
     combo(PTN, 1); go(30);
     CHECK(info().pat == 0 && info().queued == 1, "a pattern chosen while playing waits");
@@ -414,16 +416,16 @@ int main(void)
         nons = 0; play(300); stop();
         CHECK(nons >= 6, "all six sound");
         lane(0);
-        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
-        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "SEQ + MUTE mutes the chosen lane only");
+        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
+        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "MUTE + EDIT mutes the chosen lane only");
         CHECK(info().playing == 0 && st.seq[0] == SEQ_STEP, "still STEP");
         lane(3);
-        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
+        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
         lane(8);
-        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
+        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
         CHECK(sq_drum_mutes(0) == (1 | 1 << 10 | 1 << 7), "other lanes mute too");
         lane(0);
-        h1_button(H1_BTN_SEQ, 1); go(30); press(BK[MUTE]); h1_button(H1_BTN_SEQ, 0); go(60);
+        key(BK[MUTE], 1); tap(H1_BTN_EDIT); key(BK[MUTE], 0); go(60);
         CHECK(sq_drum_mutes(0) == (1 << 10 | 1 << 7), "and again: on");
         h1_button(H1_BTN_SEQ, 1); go(900); h1_button(H1_BTN_SEQ, 0); go(60);
         CHECK(st.seq[0] == SEQ_STEP && sq_drum_mutes(0) == (1 << 10 | 1 << 7), "SEQ held alone changes nothing");
