@@ -93,6 +93,7 @@ static void post(uint32_t e)
     if (nx == ev_r)
         return;                                  /* full: drop (64 events inside one block) */
     evq[w] = e;
+    __asm__ volatile("" ::: "memory");
     ev_w = nx;
 }
 void eng_post(int type, int a) { post(((uint32_t)type << 8) | ((uint32_t)a & 255u)); }
@@ -1282,6 +1283,7 @@ static void block(f32 *L, f32 *R)
      * a note that starts in an instrument's very first block finds them set */
     while (ev_r != ev_w) {
         uint32_t e = evq[ev_r];
+        __asm__ volatile("" ::: "memory");
         ev_r = (ev_r + 1u) & 63u;
         handle(e);
     }

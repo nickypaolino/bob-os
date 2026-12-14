@@ -6,7 +6,7 @@
 
 #define ECHO_N 32768u
 static int16_t echo_buf[ECHO_N] H1_POOL;
-static uint32_t echo_w;
+static uint32_t echo_w, echo_idle;
 static f32 echo_t = 4000.0f, echo_lp, echo_ol, echo_or;
 static f32 send_s, fb_s, wet_s, room_s;
 
@@ -56,16 +56,16 @@ static inline void pfx_read(f32 pos, f32 *ol, f32 *or_)
     *ol = *or_ = s;
 }
 
-static void pfx_process(f32 *l, f32 *r, f32 bpm)
+static void pfx_process(f32 *l, f32 *r, f32 bpm, uint16_t pm)
 {
     static const f32 RPT_BEATS[4] = {1.0f, 0.5f, 0.25f, 0.125f};
-    uint16_t m = pfx_mask & 0x3FFFu;             /* bits 0..13 here; 14=DUB ECHO & 15=WASH drive ECHO/SPACE */
+    uint16_t m = pm & 0x3FFFu;                   /* bits 0..13 here; 14=DUB ECHO & 15=WASH drive ECHO/SPACE */
     uint16_t trig = (uint16_t)(m & ~pfx_prev);
     int n, c, act = -1;
     f32 tgt_wet = m ? 1.0f : 0.0f;
 
-    /* Always keep ring buffer fresh with 2x-decimated mono audio (unless actively looping/tape-stopping) */
-    if (!(m & 0x007Fu)) {
+    /* Keep ring buffer fresh with 2x-decimated mono audio (freeze on Repeat/TapeStop/Reverse; keep recording on HalfSpd so read lags cleanly behind write) */
+    if (!(m & 0x005Fu)) {
         for (n = 0; n < CTRL; n += 2) {
             f32 s = (l[n] + r[n] + l[n + 1] + r[n + 1]) * 0.25f;
             pfx_buf[pfx_w & (PFX_N - 1u)] = (int16_t)(clampf(s, -1.0f, 1.0f) * 32767.0f);
@@ -88,10 +88,10 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm)
             pfx_loop_len = ll;
             pfx_loop_start = (pfx_w - ll) & (PFX_N - 1u);
             pfx_pos = 0.0f;
-        } else if (act == 4) {                   /* TAPE STOP */
-            pfx_pos = (f32)((pfx_w - 32u) & (PFX_N - 1u));
+        } else if (act == 4) {                   /* TAPE STOP: 0.45s spin-down travels ~4961 half-rate samples; start 5120 back so it never crosses pfx_w */
+            pfx_pos = (f32)((pfx_w - 5120u) & (PFX_N - 1u));
             pfx_spd = 1.0f;
-        } else if (act == 5) {                   /* HALF SPD */
+        } else if (act == 5) {                   /* HALF SPD: pfx_w keeps advancing +0.5 while pfx_pos advances +0.25, avoiding seam click */
             pfx_pos = (f32)((pfx_w - 32u) & (PFX_N - 1u));
             pfx_spd = 0.5f;
         } else if (act == 6) {                   /* REVERSE */
@@ -113,6 +113,19 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm)
     {
         f32 w0 = pfx_wet, w1 = w0 + (tgt_wet - w0) * 0.35f, dw, w;
         f32 step_hz = (bpm / 60.0f) * 4.0f;      /* 1/16th note frequency */
+        f32 swp_k = 0.0f, rad_kl = 0.0f, rad_kh = 0.0f;
+        if (act == 8) {
+            f32 fc = 5000.0f * exp2fx(-pfx_swp * 4.0f);
+            swp_k = onepole_k(1.0f / (H1_TAU * fc), SRf);
+            pfx_swp = minf(1.0f, pfx_swp + (f32)CTRL / (SRf * 0.65f));
+        } else if (act == 9) {
+            f32 fc = 80.0f * exp2fx(pfx_swp * 4.6f);
+            swp_k = onepole_k(1.0f / (H1_TAU * fc), SRf);
+            pfx_swp = minf(1.0f, pfx_swp + (f32)CTRL / (SRf * 0.65f));
+        } else if (act == 10) {
+            rad_kl = onepole_k(1.0f / (H1_TAU * 2200.0f), SRf);
+            rad_kh = onepole_k(1.0f / (H1_TAU * 520.0f), SRf);
+        }
         if (absf(tgt_wet - w1) < 0.002f) w1 = tgt_wet;
         dw = (w1 - w0) * (1.0f / (f32)CTRL);
         for (n = 0, w = w0; n < CTRL; n++, w += dw) {
@@ -141,30 +154,22 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm)
                 wl = dl * g; wr = dr * g;
                 pfx_ph = fractf(pfx_ph + step_hz / SRf);
             } else if (act == 8) {               /* LPF SWP */
-                f32 fc = 5000.0f * exp2fx(-pfx_swp * 4.0f);
-                f32 k = onepole_k(1.0f / (H1_TAU * fc), SRf);
-                pfx_swp = minf(1.0f, pfx_swp + 1.0f / (SRf * 0.65f));
-                pfx_lp[0][0] += (dl - pfx_lp[0][0]) * k;
-                pfx_lp[0][1] += (pfx_lp[0][0] - pfx_lp[0][1]) * k;
-                pfx_lp[1][0] += (dr - pfx_lp[1][0]) * k;
-                pfx_lp[1][1] += (pfx_lp[1][0] - pfx_lp[1][1]) * k;
+                pfx_lp[0][0] += (dl - pfx_lp[0][0]) * swp_k;
+                pfx_lp[0][1] += (pfx_lp[0][0] - pfx_lp[0][1]) * swp_k;
+                pfx_lp[1][0] += (dr - pfx_lp[1][0]) * swp_k;
+                pfx_lp[1][1] += (pfx_lp[1][0] - pfx_lp[1][1]) * swp_k;
                 wl = pfx_lp[0][1] * 1.15f; wr = pfx_lp[1][1] * 1.15f;
             } else if (act == 9) {               /* HPF SWP */
-                f32 fc = 80.0f * exp2fx(pfx_swp * 4.6f);
-                f32 k = onepole_k(1.0f / (H1_TAU * fc), SRf);
-                pfx_swp = minf(1.0f, pfx_swp + 1.0f / (SRf * 0.65f));
-                pfx_hp[0][0] += (dl - pfx_hp[0][0]) * k;
-                pfx_hp[0][1] += (pfx_hp[0][0] - pfx_hp[0][1]) * k;
-                pfx_hp[1][0] += (dr - pfx_hp[1][0]) * k;
-                pfx_hp[1][1] += (pfx_hp[1][0] - pfx_hp[1][1]) * k;
+                pfx_hp[0][0] += (dl - pfx_hp[0][0]) * swp_k;
+                pfx_hp[0][1] += (pfx_hp[0][0] - pfx_hp[0][1]) * swp_k;
+                pfx_hp[1][0] += (dr - pfx_hp[1][0]) * swp_k;
+                pfx_hp[1][1] += (pfx_hp[1][0] - pfx_hp[1][1]) * swp_k;
                 wl = dl - pfx_hp[0][1]; wr = dr - pfx_hp[1][1];
             } else if (act == 10) {              /* RADIO (BP + grit) */
-                f32 kl = onepole_k(1.0f / (H1_TAU * 2200.0f), SRf);
-                f32 kh = onepole_k(1.0f / (H1_TAU * 520.0f), SRf);
-                pfx_lp[0][0] += (dl - pfx_lp[0][0]) * kl;
-                pfx_hp[0][0] += (pfx_lp[0][0] - pfx_hp[0][0]) * kh;
-                pfx_lp[1][0] += (dr - pfx_lp[1][0]) * kl;
-                pfx_hp[1][0] += (pfx_lp[1][0] - pfx_hp[1][0]) * kh;
+                pfx_lp[0][0] += (dl - pfx_lp[0][0]) * rad_kl;
+                pfx_hp[0][0] += (pfx_lp[0][0] - pfx_hp[0][0]) * rad_kh;
+                pfx_lp[1][0] += (dr - pfx_lp[1][0]) * rad_kl;
+                pfx_hp[1][0] += (pfx_lp[1][0] - pfx_hp[1][0]) * rad_kh;
                 wl = softclip((pfx_lp[0][0] - pfx_hp[0][0]) * 1.9f);
                 wr = softclip((pfx_lp[1][0] - pfx_hp[1][0]) * 1.9f);
             } else if (act == 11) {              /* TREMOLO (stereo auto-pan) */
@@ -195,6 +200,7 @@ void fx_init(f32 sr)
     f32 *p = rev_buf;
     int c, i;
     SRf = sr;
+    echo_idle = 0;
     pfx_mask = pfx_prev = 0;
     pfx_w = 0;
     pfx_wet = pfx_pos = pfx_spd = pfx_ph = pfx_swp = pfx_hl = pfx_hr = 0.0f;
@@ -232,6 +238,7 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
     f32 x, send, fb, tgt, wet, room, t;
+    const uint16_t pm = pfx_mask;
     const f32 *el = dl ? dl : l, *er = dr ? dr : r;
     const f32 *sl = rl ? rl : l, *sr = rr ? rr : r;
     int n, c, i;
@@ -285,38 +292,46 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
     }
 
     /* ECHO */
-    x = (pfx_mask >> 14 & 1u) ? 0.92f : (f32)ip->fx[0] * 0.01f;
+    x = (pm >> 14 & 1u) ? 0.92f : (f32)ip->fx[0] * 0.01f;
     send = x * 0.85f;
-    fb = (pfx_mask >> 14 & 1u) ? 0.82f : (x > 0.0f ? 0.22f + 0.56f * x : 0.0f);
+    fb = (pm >> 14 & 1u) ? 0.82f : (x > 0.0f ? 0.22f + 0.56f * x : 0.0f);
     tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * 0.5f;
     while (tgt > 15800.0f)
         tgt *= 0.5f;
     if (tgt < 24.0f)
         tgt = 24.0f;
-    for (n = 0; n < CTRL; n += 2) {
-        f32 in, tl, tr, w;
-        send_s += (send - send_s) * 0.02f;
-        fb_s += (fb - fb_s) * 0.02f;
-        echo_t += (tgt - echo_t) * 0.0012f;
-        in = (el[n] + er[n] + el[n + 1] + er[n + 1]) * 0.25f * send_s;
-        tl = echo_read(echo_t);
-        tr = echo_read(echo_t * 2.0f);
-        echo_lp += (tr * fb_s - echo_lp) * 0.42f;
-        w = softclip(in + echo_lp) * 32767.0f;
-        echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
-        echo_w++;
-        l[n] += (echo_ol + tl) * 0.5f;
-        r[n] += (echo_or + tr) * 0.5f;
-        l[n + 1] += tl;
-        r[n + 1] += tr;
-        echo_ol = tl;
-        echo_or = tr;
+    if (send > 0.0f || send_s >= 1e-4f || fb_s >= 1e-4f)
+        echo_idle = 2500u;
+    if (echo_idle > 0u) {
+        if (send == 0.0f && send_s < 1e-4f && fb_s < 1e-4f)
+            echo_idle--;
+        for (n = 0; n < CTRL; n += 2) {
+            f32 in, tl, tr, w;
+            send_s += (send - send_s) * 0.02f;
+            fb_s += (fb - fb_s) * 0.02f;
+            echo_t += (tgt - echo_t) * 0.0012f;
+            in = (el[n] + er[n] + el[n + 1] + er[n + 1]) * 0.25f * send_s;
+            tl = echo_read(echo_t);
+            tr = echo_read(echo_t * 2.0f);
+            echo_lp += (tr * fb_s - echo_lp) * 0.42f;
+            w = softclip(in + echo_lp) * 32767.0f;
+            echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
+            echo_w++;
+            l[n] += (echo_ol + tl) * 0.5f;
+            r[n] += (echo_or + tr) * 0.5f;
+            l[n + 1] += tl;
+            r[n + 1] += tr;
+            echo_ol = tl;
+            echo_or = tr;
+        }
+    } else {
+        echo_t += (tgt - echo_t) * 0.02f;
     }
 
     /* SPACE */
-    x = (pfx_mask >> 15 & 1u) ? 1.0f : (f32)ip->fx[2] * 0.01f;
-    wet = (pfx_mask >> 15 & 1u) ? 0.85f : x * (0.25f + 0.55f * x);
-    room = (pfx_mask >> 15 & 1u) ? 0.975f : 0.74f + 0.235f * x;
+    x = (pm >> 15 & 1u) ? 1.0f : (f32)ip->fx[2] * 0.01f;
+    wet = (pm >> 15 & 1u) ? 0.85f : x * (0.25f + 0.55f * x);
+    room = (pm >> 15 & 1u) ? 0.975f : 0.74f + 0.235f * x;
     if (x > 0.0f || wet_s >= 0.0005f) {
         for (n = 0; n < CTRL; n++) {
             f32 in, o[2];
@@ -350,7 +365,7 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
             r[n] += o[1] * wet_s * 2.2f;
         }
     }
-    pfx_process(l, r, bpm);
+    pfx_process(l, r, bpm, pm);
 }
 
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)

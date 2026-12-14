@@ -124,10 +124,25 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
     svf_set(&fn, (K.algo == 7 && d->tone > 0.0f ? f0 * 2.0f : d->nfc * k->bright * (0.7f + 0.6f * v->r2)), K.algo == 7 ? 9.0f : d->nq, b->isr);
     svf_set(&fm, minf(5200.0f * k->bright, 15000.0f), 0.8f, b->isr);
 
+    f32 f_cur = 0.0f, f_df = 0.0f;
+    if (tone > 0.0f && n > 0) {
+        f32 ks_blk = 1.0f, kb = ks;
+        int m = n;
+        while (m > 0) {
+            if (m & 1) ks_blk *= kb;
+            kb *= kb;
+            m >>= 1;
+        }
+        f_cur = minf(f0 * exp2fx(sweep * sw), 12000.0f) * b->isr;
+        f_df = (minf(f0 * exp2fx(sweep * sw * ks_blk), 12000.0f) * b->isr - f_cur) / (f32)n;
+        sw *= ks_blk;
+    }
+
     for (i = 0; i < n; i++) {
         f32 x = 0.0f, nz, lo, bp, f;
         if (tone > 0.0f) {
-            f = minf(f0 * exp2fx(sweep * sw), 12000.0f) * b->isr;
+            f = f_cur;
+            f_cur += f_df;
             ph += f;
             if (ph >= 1.0f) ph -= 1.0f;
             fb = tsin(ph + fb * k->fm * 0.32f + (k->fm > 1.0f ? 0.3f * tsin(ph * 2.41f) * at : 0.0f));
@@ -139,7 +154,6 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
             x *= tone * at;
             if (click > 0.0f && v->u[1] < 96u)
                 x += click * (1.0f - (f32)v->u[1] * (1.0f / 96.0f));
-            sw *= ks;
             at *= kt;
         }
         if (nlev > 0.0f) {

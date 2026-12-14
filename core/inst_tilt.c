@@ -153,6 +153,19 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
     if (per < 64u)
         per = 64u;
 
+    f32 f_cur = lf, f_df = 0.0f;
+    if (!k->step && n > 0) {
+        f32 ks_blk = 1.0f, kb = ks;
+        int m = n;
+        while (m > 0) {
+            if (m & 1) ks_blk *= kb;
+            kb *= kb;
+            m >>= 1;
+        }
+        f_cur = minf(f0 * exp2fx(sweep * sw), 11000.0f) * b->isr;
+        f_df = (minf(f0 * exp2fx(sweep * sw * ks_blk), 11000.0f) * b->isr - f_cur) / (f32)n;
+    }
+
     for (i = 0; i < n; i++) {
         f32 x = 0.0f, y, f, lo, bp, nz;
         if (back > 0.04f && v->u[1] >= v->q[0]) {        /* BOUNCE: it lands again, sooner and softer each time */
@@ -164,10 +177,26 @@ static void tilt_render(Voice *v, const Blk *b, f32 *out, int n)
                 back = 0.0f;
             v->q[0] += v->q[1];
             tick = per;
+            if (!k->step) {
+                f32 ks_rem = 1.0f, kb = ks;
+                int rem = n - i, m = rem;
+                while (m > 0) {
+                    if (m & 1) ks_rem *= kb;
+                    kb *= kb;
+                    m >>= 1;
+                }
+                f_cur = minf(f0 * exp2fx(sweep * sw), 11000.0f) * b->isr;
+                f_df = (minf(f0 * exp2fx(sweep * sw * ks_rem), 11000.0f) * b->isr - f_cur) / (f32)rem;
+            }
         }
-        if (!k->step || ++tick >= per) {         /* 8BIT: the sound chip is told sixty times a second */
+        if (!k->step) {
             tick = 0;
-            la = k->step ? (f32)ifloor(at * 15.0f + 0.5f) * (1.0f / 15.0f) : at;
+            la = at;
+            lf = f_cur;
+            f_cur += f_df;
+        } else if (++tick >= per) {              /* 8BIT: the sound chip is told sixty times a second */
+            tick = 0;
+            la = (f32)ifloor(at * 15.0f + 0.5f) * (1.0f / 15.0f);
             lf = minf(f0 * exp2fx(sweep * sw), 11000.0f) * b->isr;
         }
         f = lf;

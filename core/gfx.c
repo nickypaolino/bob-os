@@ -56,8 +56,8 @@ static inline void put(int x, int y, int cov)
         v = *p + ((cov * glevel) >> 8);
         *p = (uint8_t)(v > 255 ? 255 : v);
     } else {
-        v = glevel - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
+        v = (glevel - *p) * cov;
+        *p = (uint8_t)(*p + ((v + (v < 0 ? 255 : 0)) >> 8));
     }
 }
 
@@ -80,8 +80,16 @@ static void hspan(int y, f32 xa, f32 xb, int cy)
         return;
     }
     put(x0, y, (cov_of((f32)x0 + 0.5f - xa) * cy) >> 8);
-    for (x = x0 + 1; x < x1; x++)
-        put(x, y, cy);
+    if (x1 > x0 + 1) {
+        if (cy == 256 && gm == G_PAINT) {
+            uint8_t *p = &g_fb[y * FB_W + x0 + 1], lv = (uint8_t)glevel;
+            int n = x1 - x0 - 1;
+            while (n--) *p++ = lv;
+        } else {
+            for (x = x0 + 1; x < x1; x++)
+                put(x, y, cy);
+        }
+    }
     put(x1, y, (cov_of(xb - ((f32)x1 - 0.5f)) * cy) >> 8);
 }
 
@@ -210,24 +218,49 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
     y1 = imin(FB_H - 1, ifloor(cy + ry + pad) + 1);
     x0 = imax(0, ifloor(cx - rx - pad));
     x1 = imin(FB_W - 1, ifloor(cx + rx + pad) + 1);
-    for (y = y0; y <= y1; y++) {
-        f32 dy = (f32)y - cy;
-        for (x = x0; x <= x1; x++) {
-            f32 dx = (f32)x - cx;
-            f32 f2 = dx * dx * irx2 + dy * dy * iry2, f, g2, d;
-            if (w <= 0.0f && f2 < 0.5f) {      /* well inside a filled one */
-                put(x, y, 256);
+    {
+        f32 rx_o = rx + pad, ry_o = ry + pad;
+        f32 rx_i = w > 0.0f && rx > pad ? rx - pad : 0.0f;
+        f32 ry_i = w > 0.0f && ry > pad ? ry - pad : 0.0f;
+        for (y = y0; y <= y1; y++) {
+            f32 dy = (f32)y - cy, u = dy / ry_o, hw;
+            int xa, xb, hole = 0, ha = 0, hb = 0;
+            if (u * u >= 1.0f)
                 continue;
+            hw = rx_o * sqrtfx(1.0f - u * u);
+            xa = imax(x0, ifloor(cx - hw));
+            xb = imin(x1, ifloor(cx + hw) + 1);
+            if (ry_i > 0.0f) {
+                f32 ui = dy / ry_i;
+                if (ui * ui < 1.0f) {
+                    f32 hwi = rx_i * sqrtfx(1.0f - ui * ui);
+                    ha = ifloor(cx - hwi) + 1;
+                    hb = ifloor(cx + hwi) - 1;
+                    hole = hb > ha;
+                }
             }
-            if (f2 < 1e-6f)
-                continue;
-            f = sqrtfx(f2);
-            g2 = dx * dx * irx2 * irx2 + dy * dy * iry2 * iry2;
-            d = (f - 1.0f) * f * rsqrtf(g2);   /* signed distance to the edge, first order */
-            if (w <= 0.0f)
-                put(x, y, cov_of(0.5f - d));
-            else
-                put(x, y, cov_of(h + 0.5f - absf(d)));
+            for (x = xa; x <= xb; x++) {
+                f32 dx, f2, f, g2, d;
+                if (hole && x >= ha && x <= hb) {
+                    x = hb;
+                    continue;
+                }
+                dx = (f32)x - cx;
+                f2 = dx * dx * irx2 + dy * dy * iry2;
+                if (w <= 0.0f && f2 < 0.5f) {      /* well inside a filled one */
+                    put(x, y, 256);
+                    continue;
+                }
+                if (f2 < 1e-6f)
+                    continue;
+                f = sqrtfx(f2);
+                g2 = dx * dx * irx2 * irx2 + dy * dy * iry2 * iry2;
+                d = (f - 1.0f) * f * rsqrtf(g2);   /* signed distance to the edge, first order */
+                if (w <= 0.0f)
+                    put(x, y, cov_of(0.5f - d));
+                else
+                    put(x, y, cov_of(h + 0.5f - absf(d)));
+            }
         }
     }
 }
@@ -246,8 +279,8 @@ static inline void ink(uint8_t *p, int cov, int mode, int lev)
         v = *p + ((cov * lev) >> 8);
         *p = (uint8_t)(v > 255 ? 255 : v);
     } else {
-        v = lev - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
+        v = (lev - *p) * cov;
+        *p = (uint8_t)(*p + ((v + (v < 0 ? 255 : 0)) >> 8));
     }
 }
 

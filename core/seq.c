@@ -219,6 +219,7 @@ SMALL SMALL void sq_panel_sync(void)                   /* the main loop's */
             st.ip[inst].env[k] = tk->env[k];
             st.ip[inst].lfo[k] = tk->lfo[k];
         }
+    __asm__ volatile("" ::: "memory");
     panel_loaded = want;                     /* (asked again meanwhile: once more next time) */
 }
 

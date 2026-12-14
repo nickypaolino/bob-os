@@ -207,9 +207,10 @@ static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f3
     if (w > max_w) {
         f32 ns = size * max_w / w;
         y += (size - ns) * 0.5f;
-        size = ns;
+        g_text(cx, y, s, ns, maxf(1.3f, ns * 0.13f), a, 1);
+        return;
     }
-    g_text(cx, y, s, size, maxf(1.3f, size * 0.13f), a, 1);
+    g_text(cx - w * 0.5f, y, s, size, maxf(1.3f, size * 0.13f), a, 0);
 }
 
 static APART void value_text_of(int pg, int i, int val, char *out)
@@ -443,9 +444,10 @@ SMALL void h1_master(int level)
     }
     if (glob_held >= 0) {
         int near = level > glob_held ? level - glob_held : glob_held - level;
-        if (near <= 12 || (from <= glob_held && level >= glob_held) || (from >= glob_held && level <= glob_held))
+        if (near <= 12 || (from <= glob_held && level >= glob_held) || (from >= glob_held && level <= glob_held)) {
             glob_held = -1;
-    edit_at = -1;                      /* the knob has come back through it: it follows again */
+            edit_at = -1;                      /* the knob has come back through it: it follows again */
+        }
     }
     ring_show(RING_GLOBAL);
 }
@@ -1366,6 +1368,9 @@ static SMALL void draw_seq_mark(void)
     gap = groups > 1 ? 5.0f : 0.0f;
     pitch = (232.0f - gap * (f32)(groups - 1)) / (f32)n;
     w = clampf((f32)ifloor(pitch - 1.0f), 1.0f, 3.0f);
+    g_mode(G_PAINT);                             /* one clear band keeps every notch clear of the art */
+    g_rect(3.0f, 227.0f, 234.0f, 13.0f, 0.0f);
+    g_mode(G_MAX);
     for (i = 0; i < n; i++) {
         int acc = seq_accent((i * SQ_STEP_TICKS) % seq_bar_ticks()), full = sq_step_used(q.sel, i);
         int at = q.playing && i == q.at, cur = q.steprec && !q.playing && i == q.cursor;
@@ -1385,9 +1390,6 @@ static SMALL void draw_seq_mark(void)
             g_mode(G_MAX);
             g_disc(x + w * 0.5f - 0.5f, 224.0f, 1.6f, 1.0f);
         }
-        g_mode(G_PAINT);                         /* a hair of black round each notch keeps it clear of the art */
-        g_rect(x - 1.0f, 238.0f - h, w + 2.0f, h + 2.0f, 0.0f);
-        g_mode(G_MAX);
         g_rect(x, 239.0f - h, w, h, a);
     }
 }

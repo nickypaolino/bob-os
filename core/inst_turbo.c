@@ -405,11 +405,16 @@ static SMALL void turbo_draw(const Vis *vis)
         if (i == 0) continue;
         g_line(vx + (f32)i * 3.0f, HZ + 1.0f, 120.0f + (f32)i * 58.0f - curve * 20.0f, 241.0f, 1.0f, 0.34f);
     }
-    /* the road: cut out of the grid, then its edges, rumble strips and lanes put back */
-    g_mode(G_PAINT);
-    for (i = (int)HZ + 1; i < 240; i++)
-        g_rect(road_cx((f32)i) - road_hw((f32)i), (f32)i, 2.0f * road_hw((f32)i), 1.0f, 0.0f);
-    g_mode(G_MAX);
+    /* the road: cut out of the grid with direct scanline spans, then its edges, rumble strips and lanes put back */
+    for (i = (int)HZ + 1; i < 240; i++) {
+        f32 rcx = road_cx((f32)i), rhw = road_hw((f32)i);
+        int x0 = imax(0, ifloor(rcx - rhw)), x1 = imin(FB_W, ifloor(rcx + rhw) + 1);
+        if (x1 > x0) {
+            uint8_t *p = &g_fb[i * FB_W + x0];
+            int n = x1 - x0;
+            while (n--) *p++ = 0;
+        }
+    }
     {
         f32 xl[2 * 16], xr[2 * 16];
         for (i = 0; i < 16; i++) {

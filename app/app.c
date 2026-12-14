@@ -406,7 +406,7 @@ static void bank_step(void)              /* every frame */
 
 void app_init(void)
 {
-    static uint32_t blob[PLAT_STORE_MAX / 4];               /* words: the store fills it, the core reads it */
+    uint32_t blob[PLAT_STORE_MAX / 4];                      /* stack-local at boot: saves 3,840 B permanent .bss */
     uint32_t size;
     int n;
     h1_init(44100);
