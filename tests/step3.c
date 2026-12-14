@@ -1,8 +1,8 @@
 /* Step 3 of the sequencer's Digitakt-style workflow, on the core alone, through the panel. Run by
  * tests/run_tests.sh.
  *
- *   voices        a track takes over its own voices first: free, the oldest let-go one of the same
- *                 track, the oldest let-go one anywhere, the oldest held one of the same track, the
+ *   voices        one voice per melodic track: its own let-go voice before a free one; then free, the
+ *                 oldest let-go one of the same track, the oldest let-go one anywhere, the oldest held one of the same track, the
  *                 oldest held one overall
  *   ALGORITHM     a trig held: an algorithm lock, on the instrument of its sound lock if it has one
  *   audition      a trig held and PLAY, stopped: it sounds, the transport stays stopped, it ends
@@ -78,6 +78,15 @@ int main(void)
     memset(&s2, 0, sizeof s2);
     s1.trk = 1; s1.grp = NLAYER + 1;
     s2.trk = 2; s2.grp = NLAYER + 2;
+    eng_sq_on(30, PART(0, 0), 100, &s1);         /* one voice per track: a let-go one is the track's next */
+    v = voice_of(30);
+    eng_sq_off(0, 30);
+    eng_sq_on(31, PART(0, 0), 100, &s1);
+    CHECK(voice_of(31) == v && voice_of(30) < 0, "a melodic track's new note takes its own let-go voice, with free ones about");
+    eng_sq_on(32, PART(0, 0), 100, &s1);
+    CHECK(voice_of(32) >= 0 && voice_of(32) != v && voice_of(31) == v, "a note while one is held (a chord): another voice");
+    eng_sq_off(-1, -1);
+    go(3000);
     eng_sq_on(40, PART(0, 0), 100, &s2);         /* the oldest: track 2 */
     eng_sq_on(41, PART(0, 0), 100, &s1);         /* then track 1 */
     for (i = 0; i < NVOICE - 2; i++)

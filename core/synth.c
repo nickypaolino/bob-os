@@ -235,6 +235,12 @@ static void voice_on_part(int note, int part, int seq, int vel)
         j += voices[i].stage != 0;
         g += voices[i].stage && voices[i].gate;
     }
+    /* One voice per track (a melodic sequencer track, as on the Digitakt): a new trig takes over the track's
+     * own let-go voice before a free one, so its tail is choked (declicked, below) and the track never
+     * spreads over the other tracks' voices. A chord's notes are all held, so they still take free ones.
+     * The drums are left polyphonic: a kick under a hat. */
+    if (!v && seq && sq_next.trk && insts[inst] != &inst_bonk)
+        v = voice_oldest(0, 1);
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
