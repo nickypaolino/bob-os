@@ -16,7 +16,7 @@
 
 static const uint8_t BLACK_KEY[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 enum { SF_FILL = 4, SF_COPY, SF_PASTE, SF_CLEAR, SF_NOTE, SF_TAP };
-enum { PM_PLAY, PM_GRID, PM_NOTES };
+enum { PM_PLAY, PM_GRID, PM_NOTES, PM_EUCLID };
 #define PT_TAP_MS 350u
 
 static int pt_mode, pt_strip, pt_page, pt_follow = 1;
@@ -52,6 +52,82 @@ static uint32_t pt_daud_ms;
 static uint16_t pt_has;
 static uint16_t pt_nmask;                                 /* steps of current page targeted by PM_NOTES */
 static uint16_t pt_wipe;                                  /* drums armed to clear on EDIT tap in PM_PLAY */
+
+/* Euclidean Sequencer (PM_EUCLID): per-track generator state + live note pool */
+typedef struct EucState {
+    uint8_t len, pulses, rot, order;
+    uint8_t prob, acc, spice, gate;
+    uint8_t pool_n, pool[16];
+    uint16_t seed;
+    uint8_t inited;
+} EucState;
+static EucState euc_st[SQ_TRACKS];
+static int euc_page;                                      /* 0 = CORE, 1 = SPICE */
+static int euc_dirty;                                     /* 0 until first write in session -> triggers mark() once */
+static int euc_live_seq;                                  /* 0 until first live note in session -> replaces seed pool */
+static uint32_t euc_last_note_ms;                         /* <1200ms appends to pool; >=1200ms starts fresh */
+static const char *const EUC_ORD_NAME[SQ_EUC_NORDER] = {"PLAYED", "UP", "DOWN", "PEND", "RAND", "CHORD"};
+
+static SMALL int pt_drums(void);
+static SMALL void pt_drop_holds(void);
+
+static SMALL EucState *euc_ensure(int t)
+{
+    EucState *e = &euc_st[t & (SQ_TRACKS - 1)];
+    if (!e->inited) {
+        const SqTrack *tk = &sq_pattern()->trk[t & (SQ_TRACKS - 1)];
+        e->len = (uint8_t)iclamp(tk->len, 1, SQ_STEPS);
+        e->pulses = (uint8_t)iclamp(5, 0, e->len);
+        e->rot = 0;
+        e->order = SQ_EUC_PLAYED;
+        e->prob = 100;
+        e->acc = 45;
+        e->spice = 0;
+        e->gate = 4;
+        e->pool_n = 3;
+        e->pool[0] = 60; e->pool[1] = 64; e->pool[2] = 67;
+        e->seed = (uint16_t)(1 + (t & (SQ_TRACKS - 1)) * 37);
+        e->inited = 1;
+    }
+    return e;
+}
+
+static SMALL void euc_apply(void)
+{
+    EucState *e = euc_ensure(sqi.sel);
+    SqEuclidReq req;
+    int j;
+    req.trk = (uint8_t)sqi.sel;
+    req.is_drum = (uint8_t)(pt_drums() ? 1 : 0);
+    req.len = e->len;
+    req.pulses = e->pulses;
+    req.rot = e->rot;
+    req.order = e->order;
+    req.drum_lane = (uint8_t)pt_drum;
+    req.prob = e->prob;
+    req.acc = e->acc;
+    req.spice = e->spice;
+    req.gate = e->gate;
+    req.pool_n = e->pool_n;
+    for (j = 0; j < 16; j++)
+        req.pool[j] = e->pool[j];
+    req.seed = e->seed;
+    sq_euclid_submit(&req, !euc_dirty);
+    euc_dirty = 1;
+}
+
+static SMALL void euc_enter(void)
+{
+    euc_ensure(sqi.sel);
+    euc_page = 0;
+    euc_dirty = 0;
+    euc_live_seq = 0;
+    pt_drop_holds();
+    pt_mode = PM_EUCLID;
+    page = PG_HOME;
+    pt_strip = 0;
+    toast("EUCLID", 0, 0, 0, -1);
+}
 
 static SMALL int pt_drums(void)
 {
@@ -591,6 +667,56 @@ static SMALL int pat_encoder(int enc, int d)
 {
     int i = enc - H1_ENC_K1, edit = (btn_held >> H1_BTN_EDIT) & 1u, turn = d < 0 ? -1 : 1;
     sq_info(&sqi);
+    if (pt_mode == PM_EUCLID && page == PG_HOME) {
+        EucState *e = euc_ensure(sqi.sel);
+        int dr = pt_drums();
+        if (enc == H1_ENC_SELECT) {
+            if (dr) {
+                pt_drum_step(turn);
+            } else {
+                e->seed = (uint16_t)(e->seed + (turn > 0 ? 1 : 251));
+                euc_apply();
+                toast("RESEED", 0, 0, 0, -1);
+            }
+            return 1;
+        }
+        if (i < 0)
+            return 0;
+        if (euc_page == 0) {                      /* CORE: LEN / PULSES / ROT / ORDER (or LANE) */
+            if (i == 0) {
+                e->len = (uint8_t)iclamp((int)e->len + accel(enc, d), 1, SQ_STEPS);
+                if (e->pulses > e->len) e->pulses = e->len;
+                if (e->rot >= e->len) e->rot = (uint8_t)(e->len - 1);
+                euc_apply();
+            } else if (i == 1) {
+                e->pulses = (uint8_t)iclamp((int)e->pulses + accel(enc, d), 0, (int)e->len);
+                euc_apply();
+            } else if (i == 2) {
+                int len = e->len > 0 ? (int)e->len : 1;
+                e->rot = (uint8_t)(((int)e->rot + d) % len + len) % len;
+                euc_apply();
+            } else {
+                if (dr) {
+                    pt_drum_step(turn);
+                } else {
+                    e->order = (uint8_t)(((int)e->order + turn) % SQ_EUC_NORDER + SQ_EUC_NORDER) % SQ_EUC_NORDER;
+                    euc_apply();
+                }
+            }
+        } else {                                  /* SPICE: PROB / ACCENT / SLIDE(or RAT) / GATE */
+            if (i == 0)
+                e->prob = (uint8_t)iclamp((int)e->prob + accel(enc, d) * 2, 0, 100);
+            else if (i == 1)
+                e->acc = (uint8_t)iclamp((int)e->acc + accel(enc, d), 0, 100);
+            else if (i == 2) {
+                if (dr) e->spice = (uint8_t)iclamp((int)e->spice + turn, 0, 7);
+                else e->spice = (uint8_t)iclamp((int)e->spice + accel(enc, d), 0, 100);
+            } else
+                e->gate = (uint8_t)iclamp((int)e->gate + turn, 1, 16);
+            euc_apply();
+        }
+        return 1;
+    }
     if (pt_mode == PM_NOTES && enc == H1_ENC_SELECT) {
         int k;
         for (k = 0; k < 15 && !(pt_nmask >> k & 1u); k++)
@@ -767,6 +893,18 @@ static SMALL int pat_button(int btn, int down)
 {
     sq_info(&sqi);
     if (down) {
+        /* SEQ + ARP (or ARP + SEQ): zero-collision toggle into/out of Euclidean Sequencer (PM_EUCLID) */
+        if ((btn == H1_BTN_ARP && (btn_held >> H1_BTN_SEQ & 1u) && btn_fired[H1_BTN_SEQ] != 2) ||
+            (btn == H1_BTN_SEQ && (btn_held >> H1_BTN_ARP & 1u))) {
+            btn_held |= 1u << btn;
+            btn_fired[H1_BTN_SEQ] = btn_fired[H1_BTN_ARP] = 3;
+            seq_tap_ms = 0;
+            if (pt_mode == PM_EUCLID)
+                pt_set_mode(PM_GRID, 1);
+            else
+                euc_enter();
+            return 1;
+        }
         if (btn == H1_BTN_SEQ) {
             pt_chain = 0;
             return 0;
@@ -917,6 +1055,18 @@ static SMALL int pat_button(int btn, int down)
             if (pt_nmask >> k & 1u)
                 sq_post(SQ_CLEAR, SQC_STEP, pt_abs(k), 0);
         toast("STEP CLEARED", 0, 0, 0, -1);
+        return 1;
+    }
+    if (btn == H1_BTN_EDIT && pt_mode == PM_EUCLID) {
+        btn_held &= ~(1u << btn);
+        euc_page ^= 1;
+        toast(euc_page ? "EUCLID SPICE" : "EUCLID CORE", 0, 0, 0, -1);
+        return 1;
+    }
+    if (btn == H1_BTN_SEQ && pt_mode == PM_EUCLID) {
+        btn_held &= ~(1u << btn);
+        seq_tap_ms = 0;
+        pt_set_mode(PM_GRID, 1);
         return 1;
     }
     if (btn == H1_BTN_EDIT && pt_mode == PM_GRID && !pt_held) {
@@ -1095,7 +1245,7 @@ static SMALL int pat_key(int key, int down)
             }
             return 1;
         }
-        if (w < SQ_TRACKS)
+        if (w < sq_tracks_active())
             sq_post(SQ_SELECT, w, 0, 0);
         return 1;
     }
@@ -1113,6 +1263,23 @@ static SMALL int pat_key(int key, int down)
     /* PM_PLAY: all 27 keys play */
     if (pt_mode == PM_PLAY)
         return 0;
+    /* PM_EUCLID: synth tracks play chromatic keys into live note pool; drum tracks pick lane (BK) or rotation (W) */
+    if (pt_mode == PM_EUCLID) {
+        if (!pt_drums())
+            return 0;
+        if (b < 11) {
+            pt_drum_pick(DRUM_OF[b]);
+            return 1;
+        }
+        if (w < 16) {
+            EucState *e = euc_ensure(sqi.sel);
+            int len = e->len > 0 ? (int)e->len : 1;
+            e->rot = (uint8_t)(w % len);
+            euc_apply();
+            return 1;
+        }
+        return 1;
+    }
     /* Non-lockable settings pages (KEYS, ARP, GLO, SEQ, MIDI, SETUP, PLAY): keys play to audition */
     if (page != PG_HOME && pt_param(page, 0) < 0)
         return 0;
@@ -1236,10 +1403,28 @@ static SMALL int pat_key(int key, int down)
     return 1;
 }
 
-/* Note entry: notes played together form one chord on the targeted step(s) */
+/* Note entry: notes played together form one chord on the targeted step(s), or feed PM_EUCLID live pool */
 static SMALL void pt_entry(int key, int note)
 {
     int k, first = 1;
+    if (pt_mode == PM_EUCLID && !pt_drums() && page == PG_HOME) {
+        EucState *e = euc_ensure(sqi.sel);
+        int held_other = 0;
+        if (key >= 0) {
+            for (k = 0; k < H1_NKEYS; k++)
+                if (k != key && key_down[k])
+                    held_other = 1;
+        }
+        if (!euc_live_seq || (!held_other && (now - euc_last_note_ms) >= 1200u)) {
+            e->pool_n = 0;
+            euc_live_seq = 1;
+        }
+        if (e->pool_n < 16)
+            e->pool[e->pool_n++] = (uint8_t)(note & 127);
+        euc_last_note_ms = now;
+        euc_apply();
+        return;
+    }
     if (pt_mode != PM_NOTES || !pt_nmask || page != PG_HOME)
         return;
     if (key >= 0) {
@@ -1821,8 +2006,211 @@ static SMALL void pt_title_fit(const char *s)
     g_text(12.0f, 12.0f + (22.0f - sz) * 0.5f, s, sz, maxf(1.8f, sz * 0.135f), 1.0f, 0);
 }
 
+static SMALL void draw_euclid_ring(f32 cx, f32 cy, f32 r, int len, uint64_t mask, int rot, int play_step, f32 a, int is_main)
+{
+    int i, first = -1, prev = -1;
+    f32 fx = 0.0f, fy = 0.0f, px = 0.0f, py = 0.0f;
+    if (len < 1) len = 1;
+    g_ring(cx, cy, r, is_main ? 1.4f : 1.0f, a * 0.34f);
+    for (i = 0; i < len; i++) {
+        int ri = (i - rot + len) % len;
+        int hit = (int)((mask >> ri) & 1ULL);
+        f32 t = -0.25f + (f32)i / (f32)len;
+        f32 nx = cx + r * cos_turns(t);
+        f32 ny = cy + r * sin_turns(t);
+        if (is_main && len <= 32)
+            g_disc(nx, ny, hit ? 2.5f : 1.0f, hit ? a : a * 0.28f);
+        else if (hit)
+            g_disc(nx, ny, is_main ? 2.0f : 1.6f, a * 0.90f);
+        if (hit) {
+            if (first < 0) { first = i; fx = nx; fy = ny; }
+            else g_line(px, py, nx, ny, is_main ? 1.5f : 1.0f, a * (is_main ? 0.72f : 0.45f));
+            px = nx; py = ny; prev = i;
+        }
+        if (sqi.playing && i == play_step)
+            g_ring(nx, ny, is_main ? 4.4f : 3.2f, 1.4f, 1.0f);
+    }
+    if (first >= 0 && prev != first)
+        g_line(px, py, fx, fy, is_main ? 1.5f : 1.0f, a * (is_main ? 0.72f : 0.45f));
+}
+
+static SMALL APART void draw_euclid(void)
+{
+    const SqPattern *p = sq_pattern();
+    EucState *e = euc_ensure(sqi.sel);
+    int dr = pt_drums(), i, j;
+    int len = iclamp(e->len, 1, SQ_STEPS);
+    uint64_t mask = sq_bjorklund_mask(e->pulses, len);
+    char buf[40], *d;
+
+    g_mode(G_MAX);
+    g_dim(1.0f);
+
+    /* Header: EUCLID + CORE/SPICE pill + T<n> <INST> */
+    g_text(12.0f, 10.0f, "EUCLID", 14.0f, 1.8f, 1.0f, 0);
+    {
+        const char *pill = euc_page ? "SPICE" : "CORE";
+        f32 pw = g_text_w(pill, 8.5f) + 8.0f;
+        g_rect(86.0f, 11.0f, pw, 12.0f, 1.0f);
+        g_mode(G_PAINT);
+        g_text(86.0f + pw * 0.5f, 12.5f, pill, 8.5f, 1.2f, 0.0f, 1);
+        g_mode(G_MAX);
+    }
+    d = put_s(buf, "T");
+    d = put_i(d, sqi.sel + 1);
+    d = put_s(d, " ");
+    put_s(d, insts[PART_INST(p->trk[sqi.sel].part)]->name);
+    g_text(228.0f, 12.0f, buf, 10.0f, 1.4f, 0.85f, 2);
+
+    /* Subtitle: live note pool (synth) or drum lane (drum) */
+    if (dr) {
+        d = put_s(buf, "LANE ");
+        d = put_s(d, DRUM_NAME[pt_drum]);
+        if (e->spice > 0) {
+            d = put_s(d, "  RAT ");
+            put_s(d, RAT_CNT[e->spice & 7]);
+        }
+        fit_text(120.0f, 30.0f, buf, 9.0f, 216.0f, 0.78f);
+    } else {
+        d = put_s(buf, "POOL ");
+        if (e->pool_n == 0) {
+            put_s(d, "PLAY KEYS");
+        } else {
+            int show = e->pool_n < 5 ? e->pool_n : 5;
+            for (i = 0; i < show; i++) {
+                if (i) d = put_s(d, " ");
+                pt_note_name(e->pool[i], d);
+                d = pt_tail(d);
+            }
+            if (e->pool_n > 5) {
+                d = put_s(d, " +");
+                put_i(d, e->pool_n - 5);
+            }
+        }
+        fit_text(120.0f, 30.0f, buf, 9.0f, 216.0f, 0.78f);
+    }
+    g_line(12.0f, 43.0f, 228.0f, 43.0f, 1.0f, 0.24f);
+
+    /* Left Panel: 3 Concentric Polymeter Rings (cx=56, cy=101) */
+    {
+        f32 cx = 56.0f, cy = 101.0f;
+        draw_euclid_ring(cx, cy, 42.0f, len, mask, e->rot, sqi.at, 1.0f, 1);
+        /* Middle & inner rings: neighbor tracks (synth) or sibling drum lanes (drum) */
+        for (j = 0; j < 2; j++) {
+            uint64_t nm = 0ULL;
+            int nlen = 16;
+            if (dr) {
+                int sdr = (pt_drum + (j == 0 ? 2 : 6)) % SQ_DRUMS;
+                nlen = iclamp(p->trk[sqi.sel].len, 1, SQ_STEPS);
+                for (i = 0; i < nlen && i < 64; i++) {
+                    const SqStep *st_i = sq_step(sqi.sel, i);
+                    if ((st_i->flags & SQF_TRIG) && (sq_drum_bits(st_i) >> sdr & 1))
+                        nm |= 1ULL << i;
+                }
+            } else {
+                int nt = (sqi.sel + j + 1) % sq_tracks_active();
+                nlen = iclamp(p->trk[nt].len, 1, SQ_STEPS);
+                for (i = 0; i < nlen && i < 64; i++)
+                    if (sq_step(nt, i)->flags & SQF_TRIG)
+                        nm |= 1ULL << i;
+            }
+            draw_euclid_ring(cx, cy, j == 0 ? 29.0f : 17.0f, nlen, nm, 0, -1, j == 0 ? 0.56f : 0.38f, 0);
+        }
+        d = put_i(buf, e->pulses);
+        d = put_s(d, "/");
+        put_i(d, len);
+        fit_text(cx, cy - 4.0f, buf, 9.0f, 28.0f, 0.92f);
+    }
+
+    /* Right Panel: Track-Aware 16-Step Bar Chart (x=114..226, y=54..150) */
+    {
+        f32 bx0 = 114.0f, by_bot = 148.0f, maxh = 78.0f;
+        const char *cap = euc_page ? "VEL + PROB" : (dr ? "VEL + RATCHET" : "PITCH + GATE");
+        g_text(170.0f, 49.0f, cap, 8.5f, 1.2f, 0.72f, 1);
+        g_line(bx0, by_bot, bx0 + 112.0f, by_bot, 1.0f, 0.35f);
+        for (i = 0; i < 16; i++) {
+            int s = pt_page * 16 + i;
+            f32 x = bx0 + (f32)i * 7.0f;
+            int active = s < len;
+            const SqStep *q = active ? sq_step(sqi.sel, s) : 0;
+            int hit = 0;
+            if (active && (q->flags & SQF_TRIG))
+                hit = dr ? ((sq_drum_bits(q) >> pt_drum) & 1) : (q->note[0] != 0);
+            if (!active)
+                continue;
+            if (!hit) {
+                g_rect(x + 1.0f, by_bot - 3.0f, 4.0f, 2.5f, (sqi.playing && s == sqi.at) ? 0.85f : 0.18f);
+                continue;
+            }
+            {
+                f32 bh = 16.0f;
+                int prob_lt = q->cond >= 9 && q->cond < 30;
+                int rat = dr ? sq_lock_get(sqi.sel, s, SQP_DRUM_RAT(pt_drum)) : -1;
+                f32 ba = (sqi.playing && s == sqi.at) ? 1.0f : (prob_lt && euc_page ? 0.45f : 0.86f);
+                if (!euc_page && !dr) {
+                    int n = (q->note[0] > 0 && q->note[0] <= 128) ? (q->note[0] - 1) : 60;
+                    bh = 14.0f + sat((f32)(n - 36) / 48.0f) * (maxh - 16.0f);
+                } else {
+                    bh = 12.0f + sat((f32)q->vel / 127.0f) * (maxh - 14.0f);
+                }
+                if (prob_lt && euc_page) {
+                    g_rect(x, by_bot - bh, 5.2f, 1.2f, ba);
+                    g_rect(x, by_bot - bh, 1.2f, bh, ba);
+                    g_rect(x + 4.0f, by_bot - bh, 1.2f, bh, ba);
+                } else {
+                    g_rect(x, by_bot - bh, 5.2f, bh, ba);
+                }
+                /* Synth CORE: gate length cap + slide indicator */
+                if (!dr && (q->flags & SQF_SLIDE))
+                    g_line(x, by_bot - bh - 3.0f, x + 5.2f, by_bot - bh - 6.0f, 1.3f, 1.0f);
+                else if (!dr && !euc_page && q->len > 4)
+                    g_line(x, by_bot - bh - 2.0f, x + 5.2f, by_bot - bh - 2.0f, 1.2f, 0.72f);
+                /* Drum ratchet pips above bar */
+                if (dr && rat > 0) {
+                    int rc = (rat & 7);
+                    int np = rc > 3 ? 3 : rc;
+                    for (j = 0; j < np; j++)
+                        g_disc(x + 2.6f, by_bot - bh - 4.0f - (f32)j * 3.5f, 1.2f, 1.0f);
+                }
+            }
+        }
+    }
+
+    /* Bottom 4-Column K1..K4 Strip (y=160..216) */
+    g_line(12.0f, 158.0f, 228.0f, 158.0f, 1.0f, 0.24f);
+    for (i = 0; i < 4; i++) {
+        f32 cx = 30.0f + (f32)i * 60.0f;
+        const char *lbl = "";
+        f32 frac = 0.0f;
+        buf[0] = 0;
+        if (euc_page == 0) {
+            if (i == 0) { lbl = "LEN"; put_i(buf, len); frac = (f32)(len - 1) / 63.0f; }
+            else if (i == 1) { lbl = "PULSES"; put_i(buf, e->pulses); frac = len > 0 ? (f32)e->pulses / (f32)len : 0.0f; }
+            else if (i == 2) { lbl = "ROT"; put_i(buf, e->rot); frac = len > 1 ? (f32)e->rot / (f32)(len - 1) : 0.0f; }
+            else if (dr) { lbl = "LANE"; put_s(buf, DRUM_SHORT[pt_drum]); frac = (f32)pt_drum / 11.0f; }
+            else { lbl = "ORDER"; put_s(buf, EUC_ORD_NAME[e->order % SQ_EUC_NORDER]); frac = (f32)e->order / (f32)(SQ_EUC_NORDER - 1); }
+        } else {
+            if (i == 0) { lbl = "PROB"; d = put_i(buf, e->prob); put_s(d, "%"); frac = (f32)e->prob * 0.01f; }
+            else if (i == 1) { lbl = "ACCENT"; put_i(buf, e->acc); frac = (f32)e->acc * 0.01f; }
+            else if (i == 2) {
+                if (dr) { lbl = "RATCHET"; put_s(buf, RAT_CNT[e->spice & 7]); frac = (f32)(e->spice & 7) / 7.0f; }
+                else { lbl = "SLIDE"; d = put_i(buf, e->spice); put_s(d, "%"); frac = (f32)e->spice * 0.01f; }
+            } else { lbl = "GATE"; put_i(buf, e->gate); frac = (f32)(e->gate - 1) / 15.0f; }
+        }
+        fit_text(cx, 168.0f, buf, 13.0f, 54.0f, 1.0f);
+        g_line(cx - 20.0f, 189.0f, cx + 20.0f, 189.0f, 1.5f, 0.24f);
+        if (frac > 0.01f)
+            g_line(cx - 20.0f, 189.0f, cx - 20.0f + 40.0f * sat(frac), 189.0f, 2.6f, 0.95f);
+        fit_text(cx, 198.0f, lbl, 8.5f, 54.0f, 0.72f);
+    }
+}
+
 static SMALL APART void draw_grid(void)
 {
+    if (pt_mode == PM_EUCLID) {
+        draw_euclid();
+        return;
+    }
     const SqPattern *p = sq_pattern();
     char title[28], sub[40], right[24];
     char *d;
@@ -2176,7 +2564,7 @@ static SMALL int mix_encoder(int enc, int d)
         if (mix_open == 2)
             mix_tab = ((mix_tab + turn) % 5 + 5) % 5;
         else {
-            int t = iclamp(sqi.sel + turn, 0, SQ_TRACKS - 1);
+            int t = iclamp(sqi.sel + turn, 0, sq_tracks_active() - 1);
             if (t != sqi.sel)
                 sq_post(SQ_SELECT, t, 0, 0);
         }
@@ -2193,7 +2581,7 @@ static SMALL int mix_encoder(int enc, int d)
         } else if (mix_open == 1) {
             mix_swap_inst(d);                     /* 1-handed Track Mix: PRESETS swaps track instrument (1..15) */
         } else if (mix_tab == 1 || mix_tab == 2 || mix_tab == 4) {
-            int t = iclamp(sqi.sel + turn, 0, SQ_TRACKS - 1);
+            int t = iclamp(sqi.sel + turn, 0, sq_tracks_active() - 1);
             if (t != sqi.sel)
                 sq_post(SQ_SELECT, t, 0, 0);
         }
@@ -2299,13 +2687,13 @@ static SMALL int mix_key(int key, int down)
     }
     for (w = 0; w < 16 && WHITE_KEY[w] != key; w++)
         ;
-    if (w < SQ_TRACKS) {
+    if (w < sq_tracks_active()) {
         if ((mix_tab == 1 || mix_tab == 2 || mix_tab == 4) && (btn_held >> H1_BTN_EDIT & 1u)) {
             btn_fired[H1_BTN_EDIT] = 1;
             sq_post(SQ_SELECT, w, 0, 0);
         } else
             pt_mute_key(w);
-    } else if (w < 16) {
+    } else if (w >= SQ_TRACKS && w - SQ_TRACKS < sq_tracks_active()) {
         pt_solo_key(w - SQ_TRACKS);
     }
     return 1;

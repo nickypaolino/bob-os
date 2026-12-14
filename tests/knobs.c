@@ -288,14 +288,22 @@ int main(void)
         lfo_cfg_set(&st.lfo_cfg[2][0], &st.lfo_cfg[2][1], 1, 2, 12, 45);
         st.env_mod[2][0] = 10; st.env_mod[2][1] = 60; st.env_mod[2][2] = 1; st.env_mod[2][3] = 85;
         memcpy(blob10, h1_state(&size), size);
-        CHECK(size == 3536u && H1_VERSION == 10u && H1_VERSION_9_SIZE == 3344u, "v10 state is 3536 bytes (v9 is 3344)");
+        CHECK(size == 3552u && H1_VERSION == 11u && H1_VERSION_10_SIZE == 3536u && H1_VERSION_9_SIZE == 3344u,
+              "v11 state is 3552 bytes (v10 is 3536, v9 is 3344)");
         h1_init(44100);
-        CHECK(h1_state_load(blob10, size) == 0, "v10 state loads");
-        CHECK(st.lfo2[2][0] == 6 && st.lfo2[2][2] == 77, "v10 roundtrip keeps LFO 2");
+        CHECK(h1_state_load(blob10, size) == 0, "v11 state loads");
+        CHECK(st.lfo2[2][0] == 6 && st.lfo2[2][2] == 77, "v11 roundtrip keeps LFO 2");
         CHECK(lfo_cfg_mode(st.lfo_cfg[2][0]) == 1 && lfo_cfg_pol(st.lfo_cfg[2][0]) == 2 &&
               lfo_cfg_phase(st.lfo_cfg[2][0], st.lfo_cfg[2][1]) == 12 && lfo_cfg_slew(st.lfo_cfg[2][1]) == 45,
-              "v10 roundtrip keeps LFO cfg");
-        CHECK(st.env_mod[2][0] == 10 && st.env_mod[2][2] == 1 && st.env_mod[2][3] == 85, "v10 roundtrip keeps MOD ENV");
+              "v11 roundtrip keeps LFO cfg");
+        CHECK(st.env_mod[2][0] == 10 && st.env_mod[2][2] == 1 && st.env_mod[2][3] == 85, "v11 roundtrip keeps MOD ENV");
+        /* v10 -> v11 odd-address migration */
+        memset(blob9, 0xCC, sizeof blob9);
+        memcpy(blob9 + 1, blob10, H1_VERSION_10_SIZE);
+        blob9[1 + offsetof(H1State, version)] = 10;
+        h1_init(44100);
+        CHECK(h1_state_load(blob9 + 1, (uint32_t)H1_VERSION_10_SIZE) == 0, "v10 state loads from odd address");
+        CHECK(st.version == H1_VERSION && opt[OPT_MIDI_MODE] == 0 && opt[OPT_LAYOUT] == 0, "v10 migration sets clean v11 defaults");
         memset(blob9, 0xCC, sizeof blob9);
         memcpy(blob9 + 1, blob10, H1_VERSION_9_SIZE);
         blob9[1 + offsetof(H1State, version)] = 9;

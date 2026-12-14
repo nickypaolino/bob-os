@@ -318,6 +318,9 @@ static int pat_control_set(int enc, int v);
 static void pt_do_undo(int redo);
 static void fx_let_go(void);
 static int pat_midi_cc(int i, int v);
+static int boot_key(int key, int down);
+static int boot_button(int btn, int down);
+static int boot_encoder(int enc, int d);
 static void pat_exit_notes(void);
 static void pat_mark_held_page(int pg);
 static void pat_cancel_erase(void);
@@ -391,6 +394,8 @@ static SMALL void ui_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
+    if (boot_key(key, down))
+        return;
     if (!key_down[key] && (fx_punch_key(key, down) || mix_key(key, down) || pat_key(key, down)))
         return;
     if (down) {
@@ -403,7 +408,7 @@ static SMALL void ui_key(int key, int down)
         pt_entry(key, note);
     } else if (key_down[key]) {
         key_down[key] = 0;
-        eng_post(EV_NOTE_OFF, key_note[key]);
+        eng_post_note(0, key_note[key], 0, 0);
     }
 }
 SMALL void h1_key(int key, int down)
@@ -412,14 +417,59 @@ SMALL void h1_key(int key, int down)
     ui_key(key, down);
 }
 
+static uint32_t midi_clk_last_t24;
+static int midi_clk_have_t24;
+
+SMALL void h1_midi_clock(uint8_t status, uint32_t t24)
+{
+    uint16_t dt_q = 0;
+    if (status == 0xF8u) {
+        if (midi_clk_have_t24 && t24 != 0u) {
+            uint32_t diff = (t24 - midi_clk_last_t24) & 0xFFFFFFu;
+            uint32_t q = diff >> 5;
+            dt_q = (uint16_t)(q > 65535u ? 65535u : q);
+        }
+        midi_clk_last_t24 = t24;
+        midi_clk_have_t24 = (t24 != 0u);
+    } else if (status == 0xFAu || status == 0xFBu || status == 0xFCu) {
+        midi_clk_have_t24 = 0;
+    } else {
+        return;
+    }
+    eng_post_midi_clk(status, dt_q);
+}
+
 static SMALL void ui_midi(uint8_t status, uint8_t d1, uint8_t d2)
 {
     uint8_t type = status & 0xF0u;
-    if (opt[OPT_CHAN] && type >= 0x80u && type < 0xF0u && (status & 15u) != opt[OPT_CHAN] - 1u)
-        return;                                              /* MIDI page CHAN: one channel only */
+    int ch = (int)(status & 15u);
+    int trk = 15;                                            /* 15 = active track (sq_sel) */
+    if (status >= 0xF8u) {
+        h1_midi_clock(status, 0u);
+        return;
+    }
+    if (opt[OPT_MIDI_MODE]) {
+        /* MULTI mode: Ch 1..sq_tracks_active() -> Tracks 0..N-1; AUTO_CH -> active track (15) */
+        if (opt[OPT_AUTO_CH] && ch == (int)opt[OPT_AUTO_CH] - 1)
+            trk = 15;
+        else if (ch < sq_tracks_active())
+            trk = ch;
+        else
+            return;
+    } else if (opt[OPT_CHAN] && type >= 0x80u && type < 0xF0u && ch != opt[OPT_CHAN] - 1) {
+        return;                                              /* LEGACY CHAN: one channel only */
+    }
     if (type == 0xE0u) {                                     /* pitch bend, by BEND's range */
         if (opt[OPT_BEND])
             eng_bend = (f32)((int)((d2 & 127u) << 7 | (d1 & 127u)) - 8192) * (opt[OPT_BEND] == 1 ? 2.0f : 12.0f) * (1.0f / 8192.0f);
+        return;
+    }
+    if (type == 0xD0u) {                                     /* channel aftertouch */
+        eng_post_midi_at(d1 & 127, trk);
+        return;
+    }
+    if (type == 0xC0u) {                                     /* program change: 0..15 -> instrument */
+        eng_post_midi_pc(d1 & 127, 1, trk);
         return;
     }
     if (type == 0xB0u && d1 == 1) {                          /* the mod wheel */
@@ -429,23 +479,33 @@ static SMALL void ui_midi(uint8_t status, uint8_t d1, uint8_t d2)
     }
     if (type == 0xB0u && d1 == 64) {                         /* the sustain pedal */
         if (opt[OPT_PEDAL])
-            eng_post(EV_SUSTAIN, d2 >= 64u);
+            eng_post(EV_SUSTAIN, (d2 >= 64u) | 2);
         return;
     }
     if (type == 0x90u && d2) {
-        eng_post_note(1, d1 & 127, d2 & 127, 1);             /* with its velocity */
-        pt_entry(-1, d1 & 127);
-    } else if (type == 0x80u || type == 0x90u)
-        eng_post_note(0, d1 & 127, 0, 1);
-    else if (type == 0xB0u && d1 == 123)
+        eng_post_note_ch(1, d1 & 127, d2 & 127, 1, trk);     /* with its velocity & track */
+        if (trk == 15 || trk == sq_sel())
+            pt_entry(-1, d1 & 127);
+    } else if (type == 0x80u || type == 0x90u) {
+        eng_post_note_ch(0, d1 & 127, 0, 1, trk);
+    } else if (type == 0xB0u && (d1 == 120 || d1 == 123)) {
         eng_post(EV_PANIC, 1);                               /* (1: it came in over MIDI, and is not sent back) */
-    else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {      /* CC 20-23: the four knobs (P-locks / Live Rec / Live Erase) */
-        int ki = d1 - 20, kv = ((d2 & 127) * 100 + 63) / 127;
-        if (!pat_midi_cc(ki, kv)) {
-            KNOBS_NOW(st.inst)[ki] = (uint8_t)kv;
-            knob_touch[ki] = 0.0f;
-            mark_dirty();
+    } else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {      /* CC 20-23: K1-K4 */
+        if (trk < SQ_TRACKS && trk != sq_sel()) {
+            eng_post_midi_cc(d1, d2 & 127, trk);
+        } else {
+            int ki = d1 - 20, kv = ((d2 & 127) * 100 + 63) / 127;
+            if (!pat_midi_cc(ki, kv)) {
+                KNOBS_NOW(st.inst)[ki] = (uint8_t)kv;
+                knob_touch[ki] = 0.0f;
+                mark_dirty();
+            }
         }
+    } else if (type == 0xB0u) {
+        /* Extended studio CCs: 16-19 macros, 7/10/14/15/71/74/91/94 */
+        if ((d1 >= 16 && d1 <= 19) || d1 == 7 || d1 == 10 || d1 == 14 || d1 == 15 ||
+            d1 == 71 || d1 == 74 || d1 == 91 || d1 == 94)
+            eng_post_midi_cc(d1, d2 & 127, trk);
     }
 }
 SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
@@ -570,16 +630,53 @@ static void set_tempo(int bpm);
 static void rsquare(f32 x, f32 y, f32 sz, f32 a);
 static SMALL void set_algo(int a);
 #include "ui_pattern.inc"
+#include "ui_welcome.inc"
+
+static const char *const O_MMODE[] = {"LEG", "MULTI"};
+static const char *const O_MCLK[] = {"INT", "EXT", "INT+T", "EXT+T"};
+static const char *const O_MMAP[] = {"CHROM", "GM"};
+static const char *const O_MACRO[] = {"OFF", "MIX", "K1-4"};
+static const char *const O_LAYOUT[] = {"8T/12", "6T/16"};
+static const char *const O_DASH[] = {"---"};
+
+static const ParamDef P_MIDI2[4] = {
+    {"MODE", PK_ENUM, 1, 0, 0, O_MMODE},
+    {"AUTO", PK_INT, 16, 0, 0, 0},
+    {"CLK", PK_ENUM, 3, 0, 0, O_MCLK},
+    {"MAP", PK_ENUM, 1, 0, 0, O_MMAP},
+};
+static const ParamDef P_PREFS2[4] = {
+    {"TRK/V", PK_ENUM, 1, 0, 0, O_LAYOUT},
+    {"CC16", PK_ENUM, 2, 0, 0, O_MACRO},
+    {"---", PK_ENUM, 0, 0, 0, O_DASH},
+    {"---", PK_ENUM, 0, 0, 0, O_DASH},
+};
 
 static SMALL int ui_lfo_cfg_active(void)
 {
     return page == PG_LFO && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
+}
+static SMALL int ui_midi2_active(void)
+{
+    return page == PG_MIDI && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
+}
+static SMALL int ui_prefs2_active(void)
+{
+    return page == PG_PLAY && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
+}
+static SMALL int ui_shift_sub_active(void)
+{
+    return ui_lfo_cfg_active() || ui_midi2_active() || ui_prefs2_active();
 }
 
 static SMALL const ParamDef *ui_param_cur(int pg, int i)
 {
     if (pg == PG_LFO && ui_lfo_cfg_active())
         return &P_LFO_CFG[i];
+    if (pg == PG_MIDI && ui_midi2_active())
+        return &P_MIDI2[i];
+    if (pg == PG_PLAY && ui_prefs2_active())
+        return &P_PREFS2[i];
     if (pg == PG_ENV && env_sub && !pt_held)
         return &P_MENV[i];
     return page_param(pg, i);
@@ -594,6 +691,10 @@ static SMALL int ui_val_get(int pg, int i)
         if (i == 2) return lfo_cfg_phase(c0, c1);
         return lfo_cfg_slew(c1);
     }
+    if (pg == PG_MIDI && ui_midi2_active())
+        return opt[OPT_MIDI_MODE + i];
+    if (pg == PG_PLAY && ui_prefs2_active())
+        return i == 0 ? opt[OPT_LAYOUT] : (i == 1 ? opt[OPT_MACRO] : 0);
     if (pg == PG_LFO && lfo_sub && !pt_held)
         return st.lfo2[st.inst][i];
     if (pg == PG_ENV && env_sub && !pt_held)
@@ -610,6 +711,10 @@ static SMALL const char *ui_page_title(int pg)
             return lfo_sub ? "L2 CFG" : "L1 CFG";
         return (lfo_sub && !pt_held) ? "LFO 2" : "LFO 1";
     }
+    if (pg == PG_MIDI && ui_midi2_active())
+        return "MIDI 2";
+    if (pg == PG_PLAY && ui_prefs2_active())
+        return "PREFS 2";
     return pages[pg].title;
 }
 
@@ -622,6 +727,19 @@ static SMALL void ui_val_text(int pg, int i, int v, char *out)
             put_s(out, P_LFO_CFG[i].opts[v <= P_LFO_CFG[i].max ? v : 0]);
         else
             put_i(out, v);
+        return;
+    }
+    if (pg == PG_MIDI && ui_midi2_active()) {
+        if (i == 1) {
+            if (!v) put_s(out, "OFF");
+            else put_i(out, v);
+        } else {
+            put_s(out, P_MIDI2[i].opts[v <= P_MIDI2[i].max ? v : 0]);
+        }
+        return;
+    }
+    if (pg == PG_PLAY && ui_prefs2_active()) {
+        put_s(out, P_PREFS2[i].opts[v <= P_PREFS2[i].max ? v : 0]);
         return;
     }
     if (pg == PG_ENV && env_sub && !pt_held) {
@@ -769,6 +887,8 @@ static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes d
 static SMALL void ui_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
+        return;
+    if (boot_button(btn, down))
         return;
     if (down && btn == H1_BTN_EDIT)
         edit_at = master_raw;
@@ -957,7 +1077,7 @@ static APART void holds(void)
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() &&
         now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 2;
-        if (page != PG_ENV && page != PG_LFO) {
+        if (page != PG_ENV && page != PG_LFO && page != PG_MIDI && page != PG_PLAY) {
             mix_from_hold_edit = 1;
             mix_enter(1, 0);
         }
@@ -973,16 +1093,16 @@ static APART void holds(void)
         btn_fired[H1_BTN_GLO] = 1;
         mix_enter(mix_open == 2 ? 0 : 2, 1);
     }
-    if (!mix_open && !pt_held && !sqi.live && pt_mode != PM_NOTES && !pt_seq_bk &&
+    if (!boot_stage && !mix_open && !pt_held && !sqi.live && pt_mode != PM_NOTES && !pt_seq_bk &&
         (btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 850u) {
         btn_fired[H1_BTN_SEQ] = 2;
         seq_tap_ms = 0;
         sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
-        toast("TRACK CLEARED", 0, 0, 0, -1);
+        toast("CLR ED+OCT- UNDO", 0, 0, 0, -1);
     }
     /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
      * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
-    if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
+    if (!boot_stage && (btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
         int i;
         btn_fired[H1_BTN_SAVE] = 1;
         knobs_default(st.inst, st.ip[st.inst].algo);
@@ -1137,6 +1257,26 @@ static APART void ui_val_set(int pg, int i, int v)
         mark_dirty();
         return;
     }
+    if (pg == PG_MIDI && ui_midi2_active()) {
+        int oi = OPT_MIDI_MODE + i;
+        if (v != opt[oi]) {
+            opt[oi] = (uint8_t)v;
+            opt_pack();
+            mark_dirty();
+        }
+        return;
+    }
+    if (pg == PG_PLAY && ui_prefs2_active()) {
+        int oi = i == 0 ? OPT_LAYOUT : (i == 1 ? OPT_MACRO : -1);
+        if (oi >= 0 && v != opt[oi]) {
+            opt[oi] = (uint8_t)v;
+            opt_pack();
+            if (oi == OPT_LAYOUT)
+                eng_layout_changed();
+            mark_dirty();
+        }
+        return;
+    }
     if (pg == PG_LFO && lfo_sub && !pt_held) {
         if (v != st.lfo2[st.inst][i]) {
             st.lfo2[st.inst][i] = (uint8_t)v;
@@ -1158,8 +1298,11 @@ static SMALL void ui_encoder(int enc, int d)
 {
     int sub_edit = !mix_open && !pt_held && pt_latch < 0 && !pt_erase && enc >= H1_ENC_K1 &&
                    ((page == PG_LFO && (lfo_sub || (btn_held & (1u << H1_BTN_EDIT)))) ||
+                    ((page == PG_MIDI || page == PG_PLAY) && (btn_held & (1u << H1_BTN_EDIT))) ||
                     (page == PG_ENV && env_sub));
     if (!d || enc < 0 || enc >= H1_NENC)
+        return;
+    if (boot_encoder(enc, d))
         return;
     if (fx_turn(enc, d))
         return;
@@ -1203,7 +1346,7 @@ static SMALL void ui_encoder(int enc, int d)
             int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 25) ? d : accel(enc, d);
             if (page == PG_LFO && !ui_lfo_cfg_active() && i == 1)
                 step = lfo_rate_step(cur_v, step, d);
-            if (ui_lfo_cfg_active())
+            if (ui_shift_sub_active())
                 btn_fired[H1_BTN_EDIT] = 1;
             ui_val_set(page, i, cur_v + step);
         }
@@ -1436,7 +1579,7 @@ SMALL void h1_control_set(int enc, int v)
             if (iclamp(v, 0, 100) != KNOBS_NOW(st.inst)[enc - H1_ENC_K1])
                 set_knob(enc - H1_ENC_K1, v);
         } else {
-            if (ui_lfo_cfg_active())
+            if (ui_shift_sub_active())
                 btn_fired[H1_BTN_EDIT] = 1;
             ui_val_set(page, enc - H1_ENC_K1, v);
         }
@@ -1447,7 +1590,11 @@ SMALL void h1_control_set(int enc, int v)
 /* ---- palette ---------------------------------------------------------------------------- */
 static APART void build_palette(void)
 {
-    const uint8_t *ink = st.ink[st.inst];
+    static const uint8_t WLC_INK[3] = {255, 110, 68};
+    static const uint8_t BAY_INK[3] = {195, 255, 215};
+    const uint8_t *ink = boot_stage == BOOT_WELCOME ? WLC_INK
+                       : boot_stage == BOOT_SLOTS ? BAY_INK
+                       : st.ink[st.inst];
     f32 bright = (f32)st.glo[3] * 0.01f;
     int i;
     if (pal_key[0] == ink[0] && pal_key[1] == ink[1] && pal_key[2] == ink[2] && pal_key[3] == st.glo[3] && pal_key[4])
@@ -1794,7 +1941,8 @@ static SMALL void draw_page(void)
         f32 a = (i == active_col ? 1.0f : 0.62f) * intro;
         f32 top = 60.0f + lift, bot = 142.0f + lift, h = bot - top;
         int locked = 0, raw_v = ui_val_get(page, i);
-        int v = (page == PG_LFO && (lfo_sub || ui_lfo_cfg_active())) || (page == PG_ENV && env_sub)
+        int v = (page == PG_LFO && (lfo_sub || ui_lfo_cfg_active())) || (page == PG_ENV && env_sub) ||
+                ui_midi2_active() || ui_prefs2_active()
                 ? raw_v : pat_shown(page, i, raw_v, &locked);
         f32 tgt = ui_col_frac(page, i, v);
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
@@ -1842,6 +1990,7 @@ SMALL void ui_frame(uint32_t now_ms)
     tsec += dt;
     sq_panel_sync();                             /* (once a frame, so the picture sees one instrument) */
     holds();
+    boot_tick(dt);
     pat_frame();
 
     eng_snapshot(&vis);
@@ -1875,7 +2024,13 @@ SMALL void ui_frame(uint32_t now_ms)
     g_mode(G_MAX);
     g_dim(1.0f);
     g_origin(0.0f, 0.0f);
-    if (page == PG_HOME) {
+    if (boot_stage == BOOT_WELCOME) {
+        draw_welcome_a1();
+        draw_toast();
+    } else if (boot_stage == BOOT_SLOTS) {
+        draw_cartridge_bay();
+        draw_toast();
+    } else if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (mix_open) {
@@ -2079,6 +2234,8 @@ SMALL uint32_t h1_key_leds(void)
     uint32_t m;
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
+    if (boot_key_leds(&m))
+        return m;
     if (!mix_open && (btn_held >> H1_BTN_FX & 1u)) {
         int i;
         m = 0;
@@ -2156,6 +2313,8 @@ SMALL uint32_t h1_button_leds(void)
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;
     int blink = fractf(tsec * 2.5f) < 0.5f;
+    if (boot_button_leds(&m))
+        return m;
     if (page != PG_HOME && page < PG_BUTTONS)
         m |= 1u << PAGE_BTN[page];
     else if (page >= PG_BUTTONS && blink)
@@ -2184,6 +2343,11 @@ SMALL uint32_t h1_button_leds(void)
         return m;
     }
     if (st.hud || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
+    if (pt_mode == PM_EUCLID) {
+        m |= (1u << H1_BTN_SEQ) | (1u << H1_BTN_ARP);
+        if (euc_page || blink)
+            m |= 1u << H1_BTN_EDIT;
+    }
     if (pt_erase || (pt_mode == PM_GRID && pt_drums() && pt_latch >= 0))
         m = (m & ~(1u << H1_BTN_EDIT)) | (blink ? (1u << H1_BTN_EDIT) : 0u);
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;

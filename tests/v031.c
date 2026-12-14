@@ -260,7 +260,7 @@ int main(void)
         h1_key(i, 0);
     for (i = 0; i < 400; i++)
         h1_load(30);
-    CHECK(eng_vcap() == NVOICE, "back under: all of them");
+    CHECK(eng_vcap() == eng_vcap_max(), "back under: all of them");
     go(300);
     for (i = 0; i < 8; i++)
         h1_key(i, 1);

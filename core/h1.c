@@ -51,7 +51,10 @@ static SMALL void defaults(void)
 }
 
 uint8_t opt[NOPT];
-static const uint8_t OPT_MAX[NOPT] = {16, 2, 1, 1, 1, 1, 2, 7, 1, 8, 6, 24};
+static const uint8_t OPT_MAX[NOPT] = {
+    16, 2, 1, 1, 1, 1, 2, 7, 1, 8, 6, 24,
+    1, 16, 3, 1, 2, 1
+};
 const uint8_t KEYVEL[7] = {127, 112, 96, 80, 64, 48, 32};
 
 /* rsv[0]: the channel (0 all, 1..16), PEDAL << 5, WHEEL << 6, LEDS << 7. rsv[1]: BEND, ANIM << 2, EGGS << 3,
@@ -77,6 +80,12 @@ SMALL void opt_unpack(void)
     opt[OPT_MAXVOL] = st.rsv[2] & 15u;
     opt[OPT_KEYVEL] = st.rsv[2] >> 4 & 15u;
     opt[OPT_TRANS] = st.rsv[3] ? (uint8_t)((st.rsv[3] & 31u) - 4u) : TRANS_MID;
+    opt[OPT_MIDI_MODE] = st.opt_v11[0];
+    opt[OPT_AUTO_CH] = st.opt_v11[1];
+    opt[OPT_CLK] = st.opt_v11[2];
+    opt[OPT_MAP] = st.opt_v11[3];
+    opt[OPT_MACRO] = st.opt_v11[4];
+    opt[OPT_LAYOUT] = st.opt_v11[5];
     for (i = 0; i < NOPT; i++)
         if (opt[i] > OPT_MAX[i])
             opt[i] = i == OPT_TRANS ? TRANS_MID : 0;
@@ -90,6 +99,12 @@ SMALL void opt_pack(void)
                           | opt[OPT_FX] << 6 | (opt[OPT_LEDS] == 2) << 7);
     st.rsv[2] = (uint8_t)(opt[OPT_MAXVOL] | opt[OPT_KEYVEL] << 4);
     st.rsv[3] = (uint8_t)((opt[OPT_TRANS] + 4u) | (opt[OPT_LEDS] > 2 ? (opt[OPT_LEDS] - 2u) << 5 : 0u));  /* (4..28: never 0, so 0 is an older state's "none") */
+    st.opt_v11[0] = opt[OPT_MIDI_MODE];
+    st.opt_v11[1] = opt[OPT_AUTO_CH];
+    st.opt_v11[2] = opt[OPT_CLK];
+    st.opt_v11[3] = opt[OPT_MAP];
+    st.opt_v11[4] = opt[OPT_MACRO];
+    st.opt_v11[5] = opt[OPT_LAYOUT];
 }
 
 SMALL void h1_init(uint32_t sample_rate)
@@ -124,9 +139,10 @@ typedef char v5_is_920_bytes[H1_VERSION_5_SIZE == 920u ? 1 : -1];   /* must not 
 typedef char v6_is_1880_bytes[H1_VERSION_6_SIZE == 1880u ? 1 : -1];
 typedef char v8_is_3160_bytes[H1_VERSION_8_SIZE == 3160u ? 1 : -1];
 typedef char v9_is_3344_bytes[H1_VERSION_9_SIZE == 3344u ? 1 : -1];
+typedef char v10_is_3536_bytes[H1_VERSION_10_SIZE == 3536u ? 1 : -1];
 typedef char old_head_is_the_same[offsetof(H1Old, ip) == offsetof(H1State, ip) ? 1 : -1];
 typedef char the_slots_hold_the_instruments[NINST <= NSLOT && NSLOT * NALGO < 255 ? 1 : -1];
-typedef char v10_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
+typedef char v11_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
 static SMALL void bytes(void *to, const uint8_t *from, uint32_t n)
 {
     uint8_t *d = (uint8_t *)to;
@@ -166,8 +182,9 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     int i, j, pg, a, had;
     if (!blob)
         return -1;
-    was = size == sizeof st ? H1_VERSION : size == H1_VERSION_9_SIZE ? 9u : size == H1_VERSION_8_SIZE ? 8u
-        : size == H1_VERSION_6_SIZE ? 6u : size == H1_VERSION_5_SIZE ? 5u : size == H1_VERSION_4_SIZE ? 4u : 0u;
+    was = size == sizeof st ? H1_VERSION : size == H1_VERSION_10_SIZE ? 10u : size == H1_VERSION_9_SIZE ? 9u
+        : size == H1_VERSION_8_SIZE ? 8u : size == H1_VERSION_6_SIZE ? 6u
+        : size == H1_VERSION_5_SIZE ? 5u : size == H1_VERSION_4_SIZE ? 4u : 0u;
     if (!was)
         return -1;
     for (n = 0; n < 4u; n++)
@@ -176,6 +193,11 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         return -1;                               /* (refused: nothing has been touched) */
     if (was == H1_VERSION) {
         bytes(d, b, (uint32_t)sizeof st);
+        had = st.ninst < NINST ? st.ninst : NINST;
+    } else if (was == 10u) {
+        for (n = 0; n < sizeof st; n++)
+            d[n] = 0;
+        bytes(d, b, (uint32_t)H1_VERSION_10_SIZE);
         had = st.ninst < NINST ? st.ninst : NINST;
     } else if (was == 9u) {
         for (n = 0; n < sizeof st; n++)

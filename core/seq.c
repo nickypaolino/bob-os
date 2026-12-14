@@ -272,6 +272,48 @@ SMALL int sq_is_drum(int trk)
 }
 
 SMALL int sq_sel(void) { return bank.sel & (SQ_TRACKS - 1); }
+SMALL int sq_tracks_active(void) { return opt[OPT_LAYOUT] ? 6 : SQ_TRACKS; }
+SMALL int sq_track_part(int trk) { return track_part(trk & (SQ_TRACKS - 1)); }
+SMALL void sq_midi_set_part(int trk, int inst, int algo)
+{
+    int t = trk & (SQ_TRACKS - 1);
+    SqTrack *tk = &PAT->trk[t];
+    int cur_p = track_part(t);
+    int ni = inst >= 0 && inst < NINST ? inst : PART_INST(cur_p);
+    int na = algo >= 0 && algo < NALGOS(ni) ? algo : (PART_ALGO(cur_p) < NALGOS(ni) ? PART_ALGO(cur_p) : 0);
+    tk->part = (uint8_t)PART(ni, na);
+    if (t == bank.sel)
+        panel_load(t);
+    changed();
+}
+SMALL void sq_midi_set_knob(int trk, int k, int val)
+{
+    int t = trk & (SQ_TRACKS - 1);
+    if (k < 0 || k > 3)
+        return;
+    PAT->trk[t].knob[k] = (uint8_t)iclamp(val, 0, 100);
+    PAT->trk[t].own |= 1u;
+    if (t == bank.sel) {
+        KNOBS_NOW(st.inst)[k] = PAT->trk[t].knob[k];
+        st.ip[st.inst].knob0[k] = PAT->trk[t].knob[k];
+    }
+    changed();
+}
+static SMALL void release_track(int t);
+SMALL void sq_midi_set_track(int trk, int field, int val)
+{
+    int t = trk & (SQ_TRACKS - 1);
+    SqTrack *tk = &PAT->trk[t];
+    switch (field) {
+    case SQT_LEVEL: tk->level = (uint8_t)iclamp(val, 0, 100); break;
+    case SQT_PAN: tk->pan = (uint8_t)iclamp(val, 0, 100); break;
+    case SQT_MUTE: tk->mute = (uint8_t)((tk->mute & ~1u) | (val ? 1u : 0u)); if (val) release_track(t); break;
+    case SQT_SEND_ECHO: tk->send_echo = (uint8_t)iclamp(val, 0, 100); break;
+    case SQT_SEND_SPACE: tk->send_space = (uint8_t)iclamp(val, 0, 100); break;
+    default: return;
+    }
+    changed();
+}
 SMALL f32 sq_mpos(void) { return mpos; }
 SMALL void sq_fx_hold_mask(uint8_t mask) { fx_hold = mask & 15u; }
 
@@ -281,6 +323,69 @@ SMALL int sq_drum_mutes(int trk)
     return tk->rsv | (tk->mute >> 1 & 15) << 8;
 }
 
+static SqEuclidReq euc_req[2];
+static uint8_t euc_slot;
+
+SMALL uint64_t sq_bjorklund_mask(int k, int n)
+{
+    uint64_t pa = 1ULL, pb = 0ULL, out = 0ULL;
+    int ca, cb, la = 1, lb = 1, pos = 0, i;
+    if (n < 1) n = 1;
+    if (n > SQ_STEPS) n = SQ_STEPS;
+    ca = iclamp(k, 0, n);
+    cb = n - ca;
+    if (ca <= 0) return 0ULL;
+    if (cb <= 0) return n == 64 ? ~0ULL : ((1ULL << n) - 1ULL);
+    while (cb > 1 && ca > 0) {
+        if (ca >= cb) {
+            uint64_t old_pa = pa;
+            int old_la = la;
+            pa = pa | (pb << la);
+            la += lb;
+            cb = ca - cb;
+            ca = ca - cb;
+            pb = old_pa;
+            lb = old_la;
+        } else {
+            pa = pa | (pb << la);
+            la += lb;
+            cb -= ca;
+        }
+    }
+    for (i = 0; i < ca && pos < 64; i++) { out |= pa << pos; pos += la; }
+    for (i = 0; i < cb && pos < 64; i++) { out |= pb << pos; pos += lb; }
+    return out;
+}
+
+SMALL void sq_euclid_submit(const SqEuclidReq *req, int first_write)
+{
+    int slot = euc_slot & 1;
+    euc_slot ^= 1u;
+    euc_req[slot] = *req;
+    sq_post(SQ_EUCLID, slot, first_write ? 1 : 0, 0);
+}
+
+static SMALL uint8_t euc_prob_cond(int prob)
+{
+    int i, best = 0, bd = 1000;
+    if (prob >= 100)
+        return 0;
+    if (prob <= 0)
+        return 9;
+    for (i = 0; i < 21; i++) {
+        int d = prob - (int)PROB[i];
+        if (d < 0) d = -d;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return (uint8_t)(9 + best);
+}
+
+static SMALL uint32_t euc_lcg(uint32_t *s)
+{
+    *s = *s * 1664525u + 1013904223u;
+    return (*s >> 16) & 0x7FFFu;
+}
+
 /* What a step plays, as note + 1. Drums come the last first, so that the kick is struck last and is the
  * last whose voice is taken. */
 static SMALL int step_notes(int t, int part, const SqStep *s, uint8_t out[SQ_HELD])
@@ -288,9 +393,14 @@ static SMALL int step_notes(int t, int part, const SqStep *s, uint8_t out[SQ_HEL
     int j, n = 0, m;
     if (sq_part_is_drum(part)) {
         m = sq_drum_bits(s) & ~sq_drum_mutes(t);
-        for (j = SQ_DRUMS - 1; j >= 0; j--)
-            if (m >> j & 1 && n < SQ_HELD)
+        for (j = 0; j < SQ_DRUMS && n < SQ_HELD; j++)
+            if (m >> j & 1)
                 out[n++] = (uint8_t)(61 + j);
+        for (j = 0; j < n / 2; j++) {
+            uint8_t tmp = out[j];
+            out[j] = out[n - 1 - j];
+            out[n - 1 - j] = tmp;
+        }
     } else if (s->note[0] >= DRUM_MARK) {
         m = sq_drum_bits(s);
         for (j = 0; j < SQ_DRUMS; j++)
@@ -491,6 +601,14 @@ SMALL void sq_play(void)
     eng_click_restart();
     if (live == 2)
         live_begin();
+}
+
+SMALL void sq_continue(void)
+{
+    if (playing)
+        return;
+    playing = 1;
+    eng_click_restart();
 }
 
 SMALL void sq_stop(void)
@@ -877,7 +995,7 @@ SMALL void sq_tick(f32 dticks)
             mpos = over;
         }
     }
-    for (t = 0; t < SQ_TRACKS; t++) {
+    for (t = 0; t < sq_tracks_active(); t++) {
         Run *r = &run[t];
         int len = track_len(t), guard = 0;
         f32 dt = dticks * SPEED[PAT->trk[t].speed < SQ_NSPEED ? PAT->trk[t].speed : SQ_SPEED_1X];
@@ -1142,14 +1260,16 @@ SMALL void sq_handle(int op, int a, int b, int c)
     SqStep *s = &PAT->step[t][k];
     switch (op) {
     case SQ_SELECT: {
-        int ri;
-        if ((a & (SQ_TRACKS - 1)) == bank.sel)
+        int ri, nt = a & (SQ_TRACKS - 1);
+        if (nt >= sq_tracks_active())
+            nt = sq_tracks_active() - 1;
+        if (nt == bank.sel)
             break;
         for (ri = 0; ri < 128; ri++)
             if (rec_at[ri].on && rec_at[ri].trk == bank.sel)
                 record_off(ri);
         sq_capture();
-        bank.sel = (uint8_t)(a & (SQ_TRACKS - 1));
+        bank.sel = (uint8_t)nt;
         panel_load(bank.sel);
         gesture = 0;
         auto_step = -1;
@@ -1472,6 +1592,116 @@ SMALL void sq_handle(int op, int a, int b, int c)
             PAT->comp[a] = (uint8_t)iclamp(b, 0, CMAX[a]);
             changed();
         }
+        break;
+    }
+    case SQ_EUCLID: {
+        const SqEuclidReq *r = &euc_req[a & 1];
+        int et = r->trk & (SQ_TRACKS - 1);
+        int len = iclamp(r->len, 1, SQ_STEPS);
+        int pulses = iclamp(r->pulses, 0, len);
+        int rot = len > 0 ? ((int)r->rot % len + len) % len : 0;
+        uint64_t mask = sq_bjorklund_mask(pulses, len);
+        uint8_t pcond = euc_prob_cond(r->prob);
+        uint32_t rng = (uint32_t)r->seed * 2654435761u + 17u;
+        int i, pidx = 0;
+        if (b)
+            mark();
+        PAT->trk[et].len = (uint8_t)len;
+        if (r->is_drum) {
+            int dr = r->drum_lane % SQ_DRUMS, bit = 1 << dr, rat = r->spice & 7;
+            for (i = 0; i < len; i++) {
+                int ri = (i - rot + len) % len;
+                int hit = (int)((mask >> ri) & 1ULL);
+                SqStep *st_i = &PAT->step[et][i];
+                int m = (st_i->flags & SQF_TRIG) ? sq_drum_bits(st_i) : 0;
+                if (hit) {
+                    int is_acc = (pidx == 0) || (pidx % 3 == 0);
+                    int vel = is_acc ? iclamp(96 + ((int)r->acc * 31) / 100, 1, 127)
+                                     : iclamp(100 - ((int)r->acc * 36) / 100, 32, 127);
+                    if (!(st_i->flags & SQF_TRIG)) {
+                        if (!(st_i->flags & SQF_LOCK))
+                            clear_step(st_i);
+                        st_i->flags = (uint8_t)((st_i->flags & ~SQF_LOCK) | SQF_TRIG);
+                    }
+                    drum_write(st_i, m | bit);
+                    st_i->vel = (uint8_t)vel;
+                    st_i->cond = pcond;
+                    if (rat > 0)
+                        lock_set(et, i, SQP_DRUM_RAT(dr), rat);
+                    else
+                        lock_del_where(PAT, et, i, i + 1, SQP_DRUM_RAT(dr));
+                    pidx++;
+                } else if (m & bit) {
+                    if (m & ~bit) {
+                        drum_write(st_i, m & ~bit);
+                        lock_del_where(PAT, et, i, i + 1, SQP_DRUM_RAT(dr));
+                    } else
+                        clear_range(PAT, et, i, i + 1);
+                }
+            }
+        } else {
+            uint8_t sorted[16];
+            int pn = iclamp(r->pool_n, 0, 16), j;
+            if (pn == 0) {
+                sorted[0] = 60;
+                pn = 1;
+            } else {
+                for (j = 0; j < pn; j++)
+                    sorted[j] = (uint8_t)iclamp(r->pool[j], 0, 127);
+                if (r->order == SQ_EUC_UP || r->order == SQ_EUC_DOWN || r->order == SQ_EUC_PEND) {
+                    for (j = 1; j < pn; j++) {
+                        uint8_t key = sorted[j];
+                        int q = j - 1;
+                        while (q >= 0 && sorted[q] > key) {
+                            sorted[q + 1] = sorted[q];
+                            q--;
+                        }
+                        sorted[q + 1] = key;
+                    }
+                }
+            }
+            for (i = 0; i < len; i++) {
+                int ri = (i - rot + len) % len;
+                int hit = (int)((mask >> ri) & 1ULL);
+                SqStep *st_i = &PAT->step[et][i];
+                if (hit) {
+                    int is_acc = (pidx == 0) || (pidx % 3 == 0);
+                    int vel = is_acc ? iclamp(96 + ((int)r->acc * 31) / 100, 1, 127)
+                                     : iclamp(100 - ((int)r->acc * 36) / 100, 32, 127);
+                    clear_step(st_i);
+                    st_i->flags = SQF_TRIG;
+                    if (r->order == SQ_EUC_CHORD) {
+                        int cn = pn < SQ_NOTES ? pn : SQ_NOTES;
+                        for (j = 0; j < cn; j++)
+                            st_i->note[j] = (uint8_t)((r->pool_n ? iclamp(r->pool[j], 0, 127) : 60) + 1);
+                    } else {
+                        int idx = 0;
+                        if (r->order == SQ_EUC_PLAYED || r->order == SQ_EUC_UP)
+                            idx = pidx % pn;
+                        else if (r->order == SQ_EUC_DOWN)
+                            idx = (pn - 1) - (pidx % pn);
+                        else if (r->order == SQ_EUC_PEND) {
+                            if (pn <= 1) idx = 0;
+                            else {
+                                int span = 2 * pn - 2;
+                                int p = pidx % span;
+                                idx = p < pn ? p : span - p;
+                            }
+                        } else
+                            idx = (int)(euc_lcg(&rng) % (uint32_t)pn);
+                        st_i->note[0] = (uint8_t)(sorted[idx] + 1);
+                    }
+                    st_i->vel = (uint8_t)vel;
+                    st_i->len = (uint8_t)iclamp(r->gate, 1, 16);
+                    st_i->cond = pcond;
+                    if (r->spice > 0 && (int)(euc_lcg(&rng) % 100u) < (int)r->spice)
+                        st_i->flags |= SQF_SLIDE;
+                    pidx++;
+                } else
+                    clear_range(PAT, et, i, i + 1);
+            }
+        }
+        changed();
         break;
     }
     default:
@@ -1874,3 +2104,22 @@ SMALL uint32_t h1_bank_size(void) { return sq_bank_size(); }
 SMALL void h1_bank_read(uint32_t off, uint8_t *dst, uint32_t n) { sq_bank_read(off, dst, n); }
 SMALL int h1_bank_load(const void *blob, uint32_t size) { return sq_bank_load((const uint8_t *)blob, size); }
 SMALL uint32_t h1_bank_gen(void) { return sq_gen(); }
+SMALL void h1_bank_clear(void)
+{
+    sq_reset();
+    if (st.seq[0] == SEQ_STEP)
+        sq_enter();
+}
+SMALL void h1_bank_meta(uint8_t *bpm, uint8_t *pat_mask, uint8_t *trk_cnt)
+{
+    int i, pm = 0, tc = 0;
+    for (i = 0; i < SQ_PATTERNS; i++)
+        if (sq_pattern_used(i))
+            pm |= 1 << i;
+    for (i = 0; i < SQ_TRACKS; i++)
+        if (sq_track_used(i))
+            tc++;
+    if (bpm) *bpm = (uint8_t)iclamp(st.glo[0], 20, 240);
+    if (pat_mask) *pat_mask = (uint8_t)pm;
+    if (trk_cnt) *trk_cnt = (uint8_t)tc;
+}

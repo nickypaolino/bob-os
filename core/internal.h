@@ -5,7 +5,7 @@
 #include "mathx.h"
 #include "gfx.h"
 
-#define NVOICE 8
+#define NVOICE 16
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
 #define NINST 16
@@ -25,7 +25,7 @@
  * Only the instrument on the screen draws (ui.c: insts[st.inst]->draw), on the main loop, so KNOT's
  * cord bed, LAVA's field and INK's scroll can share their RAM: pic_take(st.inst) before each draw
  * clears it when the instrument drawn is another than last time (all three read as empty then). */
-typedef struct InkCol { int16_t y[NVOICE]; uint8_t w[NVOICE]; uint8_t id[NVOICE]; } InkCol;
+typedef struct InkCol { int16_t y[4]; uint8_t w[4]; uint8_t id[4]; } InkCol;
 #define PIC_BED_WORDS ((FB_W + 31) / 32)
 #define PIC_LAVA_GN (240 / 6 + 1)
 #define PIC_INK_N 124
@@ -85,7 +85,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 10u
+#define H1_VERSION 11u
 /* Version 9 has room for NSLOT instruments of NALGO algorithms, and says in ninst how many it was saved
  * with: the slots from there on are taken as new when it is loaded, so instruments can be added without a
  * new version. Versions 4, 5, 6 and 8 are of fourteen instruments of eight algorithms (H1Old, below: only
@@ -154,8 +154,10 @@ typedef struct H1State {
     uint8_t lfo2[NSLOT][4];             /* LFO 2: shape, rate, depth, target (version 10) */
     uint8_t lfo_cfg[NSLOT][4];          /* LFO1 [0]=mode|pol<<2|ph<<4, [1]=slew|(ph_hi<<7); LFO2 [2..3] */
     uint8_t env_mod[NSLOT][4];          /* mod env: attack, decay, dest (0..5), amount (0..100, 50=0) */
+    uint8_t opt_v11[16];                /* version 11 options: MIDI 2 (mode/auto/clk/map/macro) & layout (8T/12V vs 6T/16V) */
 } H1State;
 #define H1_VERSION_9_SIZE offsetof(H1State, lfo2)
+#define H1_VERSION_10_SIZE offsetof(H1State, opt_v11)
 
 static inline int lfo_cfg_mode(uint8_t c0) { int m = c0 & 3u; return m <= 2 ? m : 0; }
 static inline int lfo_cfg_pol(uint8_t c0) { return (c0 >> 2) & 3u; }
@@ -271,7 +273,8 @@ enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_SEQ, PG_MIDI,
 /* The MIDI and SETUP pages' settings (0.3.1): each 0 as it was before them. Saved packed in H1State.rsv, so
  * the state stays version 9 and a 0.3.0 reads it (and leaves them off). */
 enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_EGGS, OPT_SCREEN, OPT_LEDS,
-       OPT_FX, OPT_MAXVOL, OPT_KEYVEL, OPT_TRANS, NOPT };   /* (0.4.0: the PLAY page, from OPT_FX; LEDS 2 = SCALE) */
+       OPT_FX, OPT_MAXVOL, OPT_KEYVEL, OPT_TRANS,
+       OPT_MIDI_MODE, OPT_AUTO_CH, OPT_CLK, OPT_MAP, OPT_MACRO, OPT_LAYOUT, NOPT };
 #define TRANS_MID 12             /* OPT_TRANS: semitones + 12 (12: none) */
 extern const uint8_t KEYVEL[];   /* OPT_KEYVEL: the velocity the panel's keys play at */
 extern uint8_t opt[NOPT];
@@ -302,7 +305,12 @@ uint8_t *page_value(int page, int i);
 enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH, EV_PLAY,
        EV_CLEAR,                 /* the pattern playing, all of it */
        EV_CUE,                   /* a: one of the cues below */
-       EV_SUSTAIN };             /* MIDI's sustain pedal: a = 1 down, 0 up */
+       EV_SUSTAIN,               /* MIDI's sustain pedal: bit0 down, bit1 from_midi, bits4..7 trk */
+       EV_MIDI_CC,               /* external MIDI CC: [7:0] cc, [23:16] val, [27:24] trk (0..7 or 0xF active) */
+       EV_MIDI_PC,               /* external MIDI Program Change: [7:0] prog, [23:16] from_midi, [27:24] trk */
+       EV_MIDI_AT,               /* external MIDI Channel Aftertouch: [7:0] val, [27:24] trk */
+       EV_MIDI_CLK,              /* external MIDI Clock/Transport: [7:0] status, [31:16] dt_q */
+       EV_RELEASE_MIDI };        /* release MIDI/track voices on layout/mode change */
 enum { SEQ_LOOP, SEQ_STEP };     /* st.seq[0]: always SEQ_STEP now (SEQ_LOOP only in an older saved state) */
 enum { CLICK_REC, CLICK_ON, CLICK_OFF };       /* the metronome: while recording, always, never */
 
@@ -340,6 +348,12 @@ void eng_init(uint32_t sample_rate);
 void eng_post(int type, int a);                  /* main loop -> audio, lock-free */
 void eng_post_note(int on, int note, int vel, int from_midi);   /* a note, with its velocity (1..127) and whether it
                                                   * came in over MIDI (then it is not sent out again) */
+void eng_post_note_ch(int on, int note, int vel, int from_midi, int trk);
+void eng_post_midi_cc(int cc, int val, int trk);
+void eng_post_midi_pc(int prog, int from_midi, int trk);
+void eng_post_midi_at(int val, int trk);
+void eng_post_midi_clk(uint8_t status, uint16_t dt_q);
+void eng_layout_changed(void);
 /* MIDI out (h1_midi_out): the engine calls it from inside the render, the UI from the main loop */
 extern void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
 void eng_render(int32_t *lr, uint32_t n);
@@ -360,6 +374,8 @@ const char *fx_punch_name(int idx);              /* display name for punch-in FX
 int eng_silent(void);
 void eng_load(int pct);
 int eng_vcap(void);
+int eng_vcap_max(void);
+int sq_tracks_active(void);
 extern volatile f32 eng_bend, eng_wheel;         /* MIDI in: the pitch bend in semitones, the mod wheel 0..1 */
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: a track of the pattern playing is on this instrument */

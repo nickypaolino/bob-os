@@ -124,6 +124,7 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_AUDITION,              /* a: step: heard as it is, while stopped (a trig held + PLAY) */
        SQ_ERASE,                 /* a: SQE_*, b: note or param: live erase (EDIT held while recording) */
        SQ_COMP,                  /* a: comp param 0..5, b: value */
+       SQ_EUCLID,                /* a: double-buffer slot 0..1, b: first_write (1 = mark undo) */
        SQ_END };
 enum { SQE_END, SQE_NOTE_ON, SQE_NOTE_OFF, SQE_PARAM };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
@@ -163,12 +164,37 @@ void sq_cond_name(int c, char *out);      /* 8 bytes at most */
 const char *sq_speed_name(int s);
 const char *sq_retrig_name(int r);
 
+enum { SQ_EUC_PLAYED, SQ_EUC_UP, SQ_EUC_DOWN, SQ_EUC_PEND, SQ_EUC_RAND, SQ_EUC_CHORD, SQ_EUC_NORDER };
+typedef struct SqEuclidReq {
+    uint8_t trk;
+    uint8_t is_drum;
+    uint8_t len;                 /* 1..64 */
+    uint8_t pulses;              /* 0..len */
+    uint8_t rot;                 /* 0..len-1 */
+    uint8_t order;               /* SQ_EUC_* */
+    uint8_t drum_lane;           /* 0..11 */
+    uint8_t prob;                /* 0..100 */
+    uint8_t acc;                 /* 0..100 */
+    uint8_t spice;               /* synth: slide% 0..100; drum: ratchet count 0..7 */
+    uint8_t gate;                /* 1..16 */
+    uint8_t pool_n;              /* 0..16 */
+    uint8_t pool[16];            /* MIDI notes 0..127 */
+    uint16_t seed;
+} SqEuclidReq;
+uint64_t sq_bjorklund_mask(int k, int n);
+void sq_euclid_submit(const SqEuclidReq *req, int first_write);
+
 /* ---- the engine's side (synth.c) ------------------------------------------------------ */
 void sq_reset(void);                      /* an empty bank: eng_init */
 void sq_import_old(void);                 /* the old step pattern (st.steps) into pattern 1, when the bank is empty */
 void sq_enter(void);                      /* step mode begins: the track in hand's sound onto the panel */
 void sq_play(void);
+void sq_continue(void);
 void sq_stop(void);
+int sq_track_part(int trk);
+void sq_midi_set_part(int trk, int inst, int algo);
+void sq_midi_set_knob(int trk, int k, int val);
+void sq_midi_set_track(int trk, int field, int val);
 int sq_playing(void);
 void sq_tick(f32 dticks);                 /* a control block */
 void sq_capture(void);                    /* the panel's settings are the track in hand's */

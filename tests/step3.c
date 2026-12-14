@@ -92,7 +92,7 @@ int main(void)
     go(3000);
     eng_sq_on(40, PART(0, 0), 100, &s2);         /* the oldest: track 2 */
     eng_sq_on(41, PART(0, 0), 100, &s1);         /* then track 1 */
-    for (i = 0; i < NVOICE - 2; i++)
+    for (i = 0; i < eng_vcap_max() - 2; i++)
         eng_sq_on(50 + i, PART(0, 0), 100, i & 1 ? &s1 : &s2);
     eng_sq_off(1, 40);                           /* both let go: track 2's the older */
     eng_sq_off(0, 41);
@@ -102,9 +102,12 @@ int main(void)
     v = voice_of(40);
     eng_sq_on(71, PART(0, 0), 100, &s1);
     CHECK(voice_of(71) == v, "none of its own let go: the oldest let-go voice anywhere");
-    for (i = 0; i < NVOICE && voices[i].gate; i++)
-        ;
-    CHECK(i == NVOICE, "(every voice held now)");
+    {
+        int held_n = 0;
+        for (i = 0; i < NVOICE; i++)
+            held_n += voices[i].stage && voices[i].gate;
+        CHECK(held_n == eng_vcap_max(), "(every voice held now)");
+    }
     {
         uint32_t best = 0xFFFFFFFFu;
         for (i = 0, v = -1; i < NVOICE; i++)
@@ -119,10 +122,10 @@ int main(void)
     {
         uint32_t best = 0xFFFFFFFFu;
         go(3000);
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < eng_vcap_max(); i++)
             eng_sq_on(80 + i, PART(0, 0), 100, &s2);
         for (i = 0, v = -1; i < NVOICE; i++)
-            if (voices[i].stamp < best) {
+            if (voices[i].stage && voices[i].stamp < best) {
                 best = voices[i].stamp;
                 v = i;
             }

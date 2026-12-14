@@ -244,16 +244,26 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
     const f32 *sl = rl ? rl : l, *sr = rr ? rr : r;
     int n, c, i;
 
-    /* TONE */
-    t = (f32)ip->fx[3] * 0.01f;
-    if (t < 0.47f) {
-        tone_mode = 1;
-        tone_k = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
-    } else if (t > 0.53f) {
-        tone_mode = 2;
-        tone_k = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
-    } else
-        tone_mode = 0;
+    /* TONE (cached coeff on fx[3] + SRf to skip per-block exp2fx) */
+    {
+        static int tone_p_was = -1;
+        static f32 tone_sr_was = 0.0f;
+        int tp = ip->fx[3];
+        if (tp != tone_p_was || SRf != tone_sr_was) {
+            tone_p_was = tp;
+            tone_sr_was = SRf;
+            t = (f32)tp * 0.01f;
+            if (t < 0.47f) {
+                tone_mode = 1;
+                tone_k = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
+            } else if (t > 0.53f) {
+                tone_mode = 2;
+                tone_k = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
+            } else {
+                tone_mode = 0;
+            }
+        }
+    }
     {
         f32 tgt_wet = tone_mode ? 1.0f : 0.0f;
         int eff = tone_mode ? tone_mode : tone_last;

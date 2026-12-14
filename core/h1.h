@@ -25,6 +25,7 @@ void h1_button(int btn, int down);
 void h1_encoder(int enc, int detents);           /* + = clockwise */
 void h1_midi(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI in: notes with their velocity, CC 20-23 the
                                                   * knobs, CC 123 all notes off */
+void h1_midi_clock(uint8_t status, uint32_t t24); /* MIDI realtime clock/transport (0xF8/FA/FB/FC) with 24-bit TIMER5 stamp */
 /* MIDI out: fn is called with each message h1 sends, on channel 1: the notes played on the keys, by the
  * arpeggiator and by the sequencer (note-on with its velocity, note-off), CC 20-23 as the four home knobs
  * turn, and CC 123 on a hush. Never what came in over MIDI. The notes are sent from inside h1_render, the
@@ -95,6 +96,31 @@ uint32_t h1_bank_gen(void);
 uint32_t h1_bank_size(void);
 void h1_bank_read(uint32_t off, uint8_t *dst, uint32_t n);
 int h1_bank_load(const void *blob, uint32_t size);
+void h1_bank_clear(void);
+void h1_bank_meta(uint8_t *bpm, uint8_t *pat_mask, uint8_t *trk_cnt);
+
+/* 4-slot song cartridge bay + dedicated flash trash undo (port-provided flash ops) */
+typedef struct H1SlotMeta {
+    uint8_t used;
+    uint8_t bpm;
+    uint8_t pat_mask;
+    uint8_t trk_cnt;
+    char name[10];
+} H1SlotMeta;
+
+typedef struct H1SlotOps {
+    int (*active)(void);
+    int (*meta)(int slot, H1SlotMeta *out);
+    int (*trash_origin)(void);
+    int (*busy)(void);
+    int (*load)(int slot);
+    int (*save)(int slot);
+    int (*del)(int slot);
+    int (*undo)(void);
+} H1SlotOps;
+void h1_slot_ops(const H1SlotOps *ops);
+void h1_boot_welcome(void);
+int h1_boot_stage(void);
 
 /* USB host: OCT- and OCT+ held together for a second turn the USB port into a host for a USB-MIDI keyboard,
  * and again back to the computer. The core keeps the choice (not saved: every start is a device) and calls

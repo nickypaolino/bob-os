@@ -111,10 +111,13 @@ static void midi_in(void)
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
-        if (((pkt >> 8) & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
+        uint8_t st_b = (uint8_t)(pkt >> 8);
+        if (st_b >= 0xF8u)
+            h1_midi_clock(st_b, plat_midi_in_t24());
+        else if ((st_b & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
             pf_ask = 1;                                     /* (see "how long things take") */
         else
-            h1_midi((uint8_t)(pkt >> 8), (uint8_t)(pkt >> 16), (uint8_t)(pkt >> 24));
+            h1_midi(st_b, (uint8_t)(pkt >> 16), (uint8_t)(pkt >> 24));
     }
 }
 
@@ -219,7 +222,7 @@ static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
 {
     uint32_t pkt = (uint32_t)(status >> 4) | (uint32_t)status << 8 | (uint32_t)d1 << 16 | (uint32_t)d2 << 24;
     uint32_t room = plat_midi_out_room(TO_USB);
-    int off = (status & 0xF0u) == 0x80u || (status == 0xB0u && d1 == 123u);
+    int off = (status & 0xF0u) == 0x80u || ((status & 0xF0u) == 0xB0u && d1 == 123u) || status == 0xFCu;
     if (off ? room > 0u : room > MIDI_SPARE)
         plat_midi_send(pkt, TO_USB);
 }
@@ -255,36 +258,60 @@ static int flash_blank(const uint8_t *p, uint32_t n)
 }
 
 /* ---- the pattern bank (core/seq.c) ---------------------------------------------------------------
- * Two slots of eight sectors at 0xB8000. A record is a header page (magic, sequence, length,
- * CRC-32) and the bank after it; records go one after another into erased space, so a save needs no
- * erase and can happen while the pattern plays. A slot is erased only when nothing sounds, never the one
- * holding the newest record. A save waits until the pattern has been left alone for a moment. A bank
- * changed while it is being written is committed all the same (the core checks every value it loads) and
- * written again. */
+ * Six 32 KiB physical slots (0x98000..0xC7FFF = 192 KiB) holding 4 Song Slots (0..3) + 1 Dedicated
+ * Flash Trash/Undo Slot (4) + at least 1 unpinned atomic staging slot (pigeonhole: 5 live <= 6 - 1).
+ * Physical slots 4 (0xB8000) and 5 (0xC0000) sit at the exact legacy bank addresses so existing
+ * user songs (head[16] == 0xFF) auto-migrate cleanly into Song Slot 1 on upgrade. */
 #define BANK_SECT 8u
-#define BANK_SLOTS 2u
+#define BANK_PHYS 6u
+#define BANK_NSLOTS 4u
+#define BANK_TRASH 4u
+#define BANK_LOG 5u
 #define BANK_SLOT_BYTES (BANK_SECT * 4096u)
-#define BANK_BASE 0xB8000u                                      /* (where it always was: under the old loop ring) */
+#define BANK_BASE 0x98000u
 #define BANK_MAGIC 0x52533148u                                  /* "H1SR" */
+#define BANK_FLAG_TOMB 0x01u
 #define BANK_WAIT 60u                                           /* frames: about a second and a half */
 typedef char bank_in_the_data_area[BANK_BASE >= PLAT_DATA_LO ? 1 : -1];
+typedef char bank_below_panel_cal[BANK_BASE + BANK_PHYS * BANK_SLOT_BYTES <= 0xDC000u ? 1 : -1];
 
 static struct {
-    int cur;                             /* the slot with the newest record, -1 none */
-    uint32_t cur_at, seq;
-    uint32_t fill[BANK_SLOTS];           /* where a slot's next record goes; BANK_SLOT_BYTES: none fits */
-    int to;                              /* the slot being written, -1 none */
-    uint32_t to_at, len, at, crc;
+    int active;                          /* active song slot 0..3 */
+    int phys[BANK_LOG];                  /* newest physical slot 0..5 for logical 0..4, -1 none */
+    uint32_t at[BANK_LOG];               /* byte offset of newest record inside phys[l] */
+    uint32_t len[BANK_LOG];              /* blob length; 0 for tombstone */
+    uint32_t lseq[BANK_LOG];             /* seq of newest record for logical l */
+    uint8_t tomb[BANK_LOG];              /* 1 = deleted tombstone */
+    uint8_t origin[BANK_LOG];            /* for TRASH: origin song slot 0..3 */
+    uint8_t bpm[BANK_LOG];
+    uint8_t pat_mask[BANK_LOG];
+    uint8_t trk_cnt[BANK_LOG];
+    uint32_t seq;                        /* highest sequence number across all 6 physical slots */
+    uint32_t fill[BANK_PHYS];            /* next free byte offset per physical slot */
+    int to;                              /* physical slot being written, -1 none */
+    int to_log;                          /* logical slot being written */
+    uint32_t to_at, wlen, wat, crc;
     uint32_t wait, seen, saved, begun;   /* h1_bank_gen: last looked at, in flash, being written */
-    int er;                              /* the slot being erased, -1 none */
+    int er;                              /* physical slot being erased, -1 none */
     uint32_t er_k;
-} bk = {-1, 0, 0, {BANK_SLOT_BYTES, BANK_SLOT_BYTES}, -1, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0};
+} bk = {0, {-1, -1, -1, -1, -1}, {0}, {0}, {0}, {0}, {0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, {0}, {0}, {0},
+        0, {BANK_SLOT_BYTES, BANK_SLOT_BYTES, BANK_SLOT_BYTES, BANK_SLOT_BYTES, BANK_SLOT_BYTES, BANK_SLOT_BYTES},
+        -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0};
 
-static uint32_t bank_off(int slot) { return BANK_BASE + (uint32_t)slot * BANK_SLOT_BYTES; }
+static uint32_t bank_off(int p) { return BANK_BASE + (uint32_t)p * BANK_SLOT_BYTES; }
 
-static uint32_t bank_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
+static int bank_phys_pinned(int p)
 {
-    const uint8_t *s = plat_data(bank_off(slot));
+    int l;
+    for (l = 0; l < (int)BANK_LOG; l++)
+        if (bk.phys[l] == p)
+            return 1;
+    return 0;
+}
+
+static uint32_t bank_scan_phys(int p)
+{
+    const uint8_t *s = plat_data(bank_off(p));
     uint32_t o = 0, n;
     if (!s)
         return BANK_SLOT_BYTES;
@@ -295,70 +322,318 @@ static uint32_t bank_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
         n = rd32(h + 8);
         if (rd32(h) != BANK_MAGIC || n > BANK_SLOT_BYTES - REC_BODY || o + REC_BODY + rec_pages(n) > BANK_SLOT_BYTES)
             return BANK_SLOT_BYTES;
-        if (crc32_of(h + REC_BODY, n) == rd32(h + 12) && (*len == 0 || (int32_t)(rd32(h + 4) - *seq) > 0)) {
-            *at = o;
-            *len = n;
-            *seq = rd32(h + 4);
+        if (n == 0 ? rd32(h + 12) == 0u : crc32_of(h + REC_BODY, n) == rd32(h + 12)) {
+            uint32_t rseq = rd32(h + 4);
+            uint8_t sl = h[16] == 0xFFu ? 0u : h[16];
+            uint8_t fl = h[17] == 0xFFu ? 0u : h[17];
+            if (bk.seq == 0 || (int32_t)(rseq - bk.seq) > 0)
+                bk.seq = rseq;
+            if (sl < BANK_LOG && (bk.phys[sl] < 0 || (int32_t)(rseq - bk.lseq[sl]) > 0)) {
+                bk.phys[sl] = p;
+                bk.at[sl] = o;
+                bk.len[sl] = n;
+                bk.lseq[sl] = rseq;
+                bk.tomb[sl] = (uint8_t)((fl & BANK_FLAG_TOMB) != 0 || n == 0);
+                bk.origin[sl] = h[18];
+                bk.bpm[sl] = h[19] == 0xFFu ? 0u : h[19];
+                bk.pat_mask[sl] = h[20] == 0xFFu ? 0x0Fu : h[20];
+                bk.trk_cnt[sl] = h[21] == 0xFFu ? 0u : h[21];
+            }
         }
         o += REC_BODY + rec_pages(n);
     }
     return o;
 }
 
-static void bank_start(int load)         /* before the sound: the newest whole bank found, and loaded */
+static void bank_start(int load)         /* before the sound: scan all 6 slots, load newest active song */
 {
-    uint32_t at, n, s, best = 0;
-    int i;
-    bk.cur = bk.to = bk.er = -1;
+    int i, best = -1;
+    uint32_t best_seq = 0;
+    bk.to = bk.er = -1;
     bk.seq = bk.wait = 0;
-    for (i = 0; i < (int)BANK_SLOTS; i++) {
-        at = n = s = 0;
-        bk.fill[i] = bank_scan(i, &at, &n, &s);
-        if (n && (bk.cur < 0 || (int32_t)(s - bk.seq) > 0)) {
-            bk.cur = i;
-            bk.cur_at = at;
-            bk.seq = s;
-            best = n;
+    for (i = 0; i < (int)BANK_LOG; i++) {
+        bk.phys[i] = -1;
+        bk.at[i] = bk.len[i] = bk.lseq[i] = 0;
+        bk.tomb[i] = 0;
+        bk.origin[i] = 0xFFu;
+        bk.bpm[i] = bk.pat_mask[i] = bk.trk_cnt[i] = 0;
+    }
+    for (i = 0; i < (int)BANK_PHYS; i++)
+        bk.fill[i] = bank_scan_phys(i);
+    for (i = 0; i < (int)BANK_NSLOTS; i++) {
+        if (bk.phys[i] >= 0 && !bk.tomb[i] && bk.len[i] > 0 &&
+            (best < 0 || (int32_t)(bk.lseq[i] - best_seq) > 0)) {
+            best = i;
+            best_seq = bk.lseq[i];
         }
     }
-    if (bk.cur >= 0 && load)
-        h1_bank_load(plat_data(bank_off(bk.cur) + bk.cur_at) + REC_BODY, best);
+    bk.active = best >= 0 ? best : 0;
+    if (best >= 0 && load)
+        h1_bank_load(plat_data(bank_off(bk.phys[best]) + bk.at[best]) + REC_BODY, bk.len[best]);
     bk.saved = bk.seen = h1_bank_gen();
 }
 
-static void bank_step(void)              /* every frame */
+static void bank_abort_bg(void)
+{
+    if (bk.to >= 0) {
+        bk.fill[bk.to] = BANK_SLOT_BYTES;
+        bk.to = -1;
+    }
+    if (bk.er >= 0) {
+        bk.fill[bk.er] = BANK_SLOT_BYTES;
+        bk.er = -1;
+    }
+}
+
+static int bank_ensure_room(uint32_t need)
+{
+    int i, p = -1;
+    for (i = 0; i < (int)BANK_PHYS; i++)
+        if (bk.fill[i] + need <= BANK_SLOT_BYTES)
+            return i;
+    for (i = 0; i < (int)BANK_PHYS; i++)
+        if (!bank_phys_pinned(i)) {
+            p = i;
+            break;
+        }
+    if (p < 0)
+        return -1;
+    bk.fill[p] = BANK_SLOT_BYTES;
+    for (i = 0; i < (int)BANK_SECT; i++)
+        if (plat_data_erase(bank_off(p) + (uint32_t)i * 4096u) != 0)
+            return -1;
+    bk.fill[p] = 0;
+    return p;
+}
+
+static void bank_commit_meta(int dst_log, int p, uint32_t off_in_p, uint32_t len, uint32_t rseq,
+                             uint8_t tomb, uint8_t orig, uint8_t bpm, uint8_t pm, uint8_t tc)
+{
+    bk.phys[dst_log] = p;
+    bk.at[dst_log] = off_in_p;
+    bk.len[dst_log] = len;
+    bk.lseq[dst_log] = rseq;
+    bk.tomb[dst_log] = tomb;
+    bk.origin[dst_log] = orig;
+    bk.bpm[dst_log] = bpm;
+    bk.pat_mask[dst_log] = pm;
+    bk.trk_cnt[dst_log] = tc;
+    bk.seq = rseq;
+}
+
+static int bank_write_head(int dst_log, int p, uint32_t off_in_p, uint32_t len, uint32_t crc,
+                           uint8_t flags, uint8_t orig, uint8_t bpm, uint8_t pm, uint8_t tc)
+{
+    uint8_t head[24];
+    uint32_t off = bank_off(p) + off_in_p, rseq = bk.seq + 1u;
+    const uint8_t *h;
+    wr32(head, BANK_MAGIC);
+    wr32(head + 4, rseq);
+    wr32(head + 8, len);
+    wr32(head + 12, crc);
+    head[16] = (uint8_t)dst_log;
+    head[17] = flags;
+    head[18] = orig;
+    head[19] = bpm;
+    head[20] = pm;
+    head[21] = tc;
+    head[22] = 0;
+    head[23] = 0;
+    bk.fill[p] = off_in_p + REC_BODY + rec_pages(len);
+    h = plat_data_write(off, head, sizeof head) == 0 ? plat_data(off) : 0;
+    if (h && rd32(h) == BANK_MAGIC && rd32(h + 8) == len &&
+        (len == 0 ? rd32(h + 12) == 0u : crc32_of(h + REC_BODY, len) == rd32(h + 12))) {
+        bank_commit_meta(dst_log, p, off_in_p, len, rseq,
+                         (uint8_t)((flags & BANK_FLAG_TOMB) != 0 || len == 0), orig, bpm, pm, tc);
+        return 0;
+    }
+    bk.fill[p] = BANK_SLOT_BYTES;
+    return -1;
+}
+
+static int bank_write_tomb(int dst_log)
+{
+    int p;
+    uint32_t at;
+    bank_abort_bg();
+    p = bank_ensure_room(REC_BODY);
+    if (p < 0)
+        return -1;
+    at = bk.fill[p];
+    return bank_write_head(dst_log, p, at, 0, 0, BANK_FLAG_TOMB, 0xFFu, 0, 0, 0);
+}
+
+static int bank_write_from_flash(int dst_log, int src_log, uint8_t orig)
+{
+    static uint8_t page[REC_PAGE];
+    uint32_t len, pos = 0, crc = 0xFFFFFFFFu, at, off;
+    const uint8_t *src;
+    uint8_t bpm, pm, tc;
+    int p;
+    if (src_log < 0 || src_log >= (int)BANK_LOG || bk.phys[src_log] < 0 || bk.tomb[src_log] || bk.len[src_log] == 0)
+        return -1;
+    len = bk.len[src_log];
+    bpm = bk.bpm[src_log];
+    pm = bk.pat_mask[src_log];
+    tc = bk.trk_cnt[src_log];
+    bank_abort_bg();
+    p = bank_ensure_room(REC_BODY + rec_pages(len));
+    if (p < 0)
+        return -1;
+    src = plat_data(bank_off(bk.phys[src_log]) + bk.at[src_log]) + REC_BODY;
+    if (!src)
+        return -1;
+    at = bk.fill[p];
+    off = bank_off(p) + at;
+    while (pos < len) {
+        uint32_t n = len - pos;
+        uint32_t i;
+        if (n > REC_PAGE)
+            n = REC_PAGE;
+        for (i = 0; i < n; i++)
+            page[i] = src[pos + i];
+        crc = crc32_run(crc, page, n);
+        if (plat_data_write(off + REC_BODY + pos, page, n) != 0) {
+            bk.fill[p] = BANK_SLOT_BYTES;
+            return -1;
+        }
+        pos += n;
+    }
+    return bank_write_head(dst_log, p, at, len, ~crc, 0, orig, bpm, pm, tc);
+}
+
+static int bank_write_live(int dst_log)
+{
+    static uint8_t page[REC_PAGE];
+    uint32_t size = h1_bank_size(), pos = 0, crc = 0xFFFFFFFFu, at, off;
+    uint8_t bpm = 0, pm = 0, tc = 0;
+    int p;
+    if (size == 0 || size > BANK_SLOT_BYTES - REC_BODY)
+        return -1;
+    h1_bank_meta(&bpm, &pm, &tc);
+    bank_abort_bg();
+    p = bank_ensure_room(REC_BODY + rec_pages(size));
+    if (p < 0)
+        return -1;
+    at = bk.fill[p];
+    off = bank_off(p) + at;
+    while (pos < size) {
+        uint32_t n = size - pos;
+        if (n > REC_PAGE)
+            n = REC_PAGE;
+        h1_bank_read(pos, page, n);
+        crc = crc32_run(crc, page, n);
+        if (plat_data_write(off + REC_BODY + pos, page, n) != 0) {
+            bk.fill[p] = BANK_SLOT_BYTES;
+            return -1;
+        }
+        pos += n;
+    }
+    return bank_write_head(dst_log, p, at, size, ~crc, 0, 0xFFu, bpm, pm, tc);
+}
+
+static int bank_slot_load(int slot)
+{
+    if (slot < 0 || slot >= (int)BANK_NSLOTS)
+        return -1;
+    bank_abort_bg();
+    bk.active = slot;
+    if (bk.phys[slot] >= 0 && !bk.tomb[slot] && bk.len[slot] > 0) {
+        const uint8_t *p = plat_data(bank_off(bk.phys[slot]) + bk.at[slot]);
+        if (p)
+            h1_bank_load(p + REC_BODY, bk.len[slot]);
+    } else {
+        h1_bank_clear();
+    }
+    bk.saved = bk.seen = h1_bank_gen();
+    bk.wait = 0;
+    return 0;
+}
+
+static int bank_slot_save(int slot)
+{
+    if (slot < 0 || slot >= (int)BANK_NSLOTS)
+        return -1;
+    if (slot != bk.active && bk.phys[slot] >= 0 && !bk.tomb[slot] && bk.len[slot] > 0)
+        (void)bank_write_from_flash(BANK_TRASH, slot, (uint8_t)slot);
+    if (bank_write_live(slot) != 0)
+        return -1;
+    bk.active = slot;
+    bk.saved = bk.seen = h1_bank_gen();
+    bk.wait = 0;
+    return 0;
+}
+
+static int bank_slot_del(int slot)
+{
+    if (slot < 0 || slot >= (int)BANK_NSLOTS)
+        return -1;
+    if (bk.phys[slot] < 0 || bk.tomb[slot] || bk.len[slot] == 0)
+        return -1;
+    if (bank_write_from_flash(BANK_TRASH, slot, (uint8_t)slot) != 0)
+        return -1;
+    if (bank_write_tomb(slot) != 0)
+        return -1;
+    if (slot == bk.active) {
+        h1_bank_clear();
+        bk.saved = bk.seen = h1_bank_gen();
+        bk.wait = 0;
+    }
+    return 0;
+}
+
+static int bank_slot_undo(void)
+{
+    int dst;
+    if (bk.phys[BANK_TRASH] < 0 || bk.tomb[BANK_TRASH] || bk.len[BANK_TRASH] == 0)
+        return -1;
+    dst = bk.origin[BANK_TRASH] < BANK_NSLOTS ? (int)bk.origin[BANK_TRASH] : bk.active;
+    if (bank_write_from_flash(dst, BANK_TRASH, 0xFFu) != 0)
+        return -1;
+    (void)bank_write_tomb(BANK_TRASH);
+    bk.active = dst;
+    if (bk.phys[dst] >= 0 && !bk.tomb[dst] && bk.len[dst] > 0) {
+        const uint8_t *p = plat_data(bank_off(bk.phys[dst]) + bk.at[dst]);
+        if (p)
+            h1_bank_load(p + REC_BODY, bk.len[dst]);
+    }
+    bk.saved = bk.seen = h1_bank_gen();
+    bk.wait = 0;
+    return 0;
+}
+
+static int bank_active(void) { return bk.active; }
+static int bank_trash_origin(void)
+{
+    if (bk.phys[BANK_TRASH] < 0 || bk.tomb[BANK_TRASH] || bk.len[BANK_TRASH] == 0)
+        return -1;
+    return bk.origin[BANK_TRASH] < BANK_NSLOTS ? (int)bk.origin[BANK_TRASH] : 0;
+}
+static int bank_busy(void) { return bk.to >= 0 || bk.er >= 0; }
+
+static void bank_step(void)              /* every frame: non-blocking auto-save of active slot + silent erase */
 {
     static uint8_t page[REC_PAGE];
     uint32_t gen = h1_bank_gen();
     int i;
     if (bk.to >= 0) {
-        uint32_t off = bank_off(bk.to) + bk.to_at, n = bk.len - bk.at;
+        uint32_t off = bank_off(bk.to) + bk.to_at, n = bk.wlen - bk.wat;
         if (n) {
             if (n > REC_PAGE)
                 n = REC_PAGE;
-            h1_bank_read(bk.at, page, n);
+            h1_bank_read(bk.wat, page, n);
             bk.crc = crc32_run(bk.crc, page, n);
-            if (plat_data_write(off + REC_BODY + bk.at, page, n) != 0) {
+            if (plat_data_write(off + REC_BODY + bk.wat, page, n) != 0) {
                 bk.fill[bk.to] = BANK_SLOT_BYTES;
                 bk.to = -1;
                 return;
             }
-            bk.at += n;
+            bk.wat += n;
         } else {
-            static uint8_t head[16];
-            wr32(head, BANK_MAGIC);
-            wr32(head + 4, bk.seq + 1u);
-            wr32(head + 8, bk.len);
-            wr32(head + 12, ~bk.crc);
-            bk.fill[bk.to] = bk.to_at + REC_BODY + rec_pages(bk.len);
-            const uint8_t *h = plat_data_write(off, head, sizeof head) == 0 ? plat_data(off) : 0;
-            if (h && rd32(h) == BANK_MAGIC && rd32(h + 8) == bk.len && crc32_of(h + REC_BODY, bk.len) == rd32(h + 12)) {
-                bk.cur = bk.to;          /* (read back whole: only now is it the newest) */
-                bk.cur_at = bk.to_at;
-                bk.seq++;
+            uint8_t bpm = 0, pm = 0, tc = 0;
+            h1_bank_meta(&bpm, &pm, &tc);
+            if (bank_write_head(bk.to_log, bk.to, bk.to_at, bk.wlen, ~bk.crc, 0, 0xFFu, bpm, pm, tc) == 0)
                 bk.saved = bk.begun;
-            } else
-                bk.fill[bk.to] = BANK_SLOT_BYTES;
             bk.to = -1;
         }
         return;
@@ -369,23 +644,25 @@ static void bank_step(void)              /* every frame */
     }
     if (gen != bk.saved && ++bk.wait > BANK_WAIT && bk.er < 0) {
         uint32_t size = h1_bank_size();
-        for (i = 0; i < (int)BANK_SLOTS; i++) {
-            int sl = bk.cur >= 0 ? (bk.cur + i) % (int)BANK_SLOTS : i;
-            if (bk.fill[sl] + REC_BODY + rec_pages(size) <= BANK_SLOT_BYTES) {
-                bk.to = sl;
-                bk.to_at = bk.fill[sl];
-                bk.len = size;
-                bk.at = 0;
+        int cur_p = bk.phys[bk.active];
+        for (i = 0; i < (int)BANK_PHYS; i++) {
+            int p = cur_p >= 0 ? (cur_p + i) % (int)BANK_PHYS : i;
+            if (bk.fill[p] + REC_BODY + rec_pages(size) <= BANK_SLOT_BYTES) {
+                bk.to = p;
+                bk.to_log = bk.active;
+                bk.to_at = bk.fill[p];
+                bk.wlen = size;
+                bk.wat = 0;
                 bk.crc = 0xFFFFFFFFu;
                 bk.begun = gen;
                 return;
             }
         }
     }
-    if (h1_silent()) {                   /* a sector a frame, of a slot that does not hold the newest */
+    if (h1_silent()) {                   /* a sector a frame, of an unpinned physical slot */
         if (bk.er < 0)
-            for (i = 0; i < (int)BANK_SLOTS; i++)
-                if (bk.fill[i] != 0 && i != bk.cur) {
+            for (i = 0; i < (int)BANK_PHYS; i++)
+                if (bk.fill[i] != 0 && !bank_phys_pinned(i)) {
                     bk.er = i;
                     bk.er_k = 0;
                     bk.fill[i] = BANK_SLOT_BYTES;
@@ -403,6 +680,31 @@ static void bank_step(void)              /* every frame */
         }
     }
 }
+
+#ifndef BANKSAVE_TEST
+static int bank_meta_cb(int slot, H1SlotMeta *out)
+{
+    if (!out || slot < 0 || slot >= (int)BANK_LOG)
+        return -1;
+    out->used = (uint8_t)(bk.phys[slot] >= 0 && !bk.tomb[slot] && bk.len[slot] > 0);
+    out->bpm = bk.bpm[slot];
+    out->pat_mask = bk.pat_mask[slot];
+    out->trk_cnt = bk.trk_cnt[slot];
+    out->name[0] = 0;
+    return 0;
+}
+
+static const H1SlotOps bank_slot_ops = {
+    bank_active,
+    bank_meta_cb,
+    bank_trash_origin,
+    bank_busy,
+    bank_slot_load,
+    bank_slot_save,
+    bank_slot_del,
+    bank_slot_undo,
+};
+#endif
 
 void app_init(void)
 {
@@ -425,6 +727,7 @@ void app_init(void)
          * record is, bank_step took every slot for an old one and erased it the moment it was quiet, saved
          * patterns with it. */
         bank_start(0);
+        h1_slot_ops(&bank_slot_ops);
         return;
     }
     h1_state(&size);
@@ -432,6 +735,8 @@ void app_init(void)
     if (n > 0)
         h1_state_load(blob, (uint32_t)n);                   /* refused unless it is this version's, or one it knows */
     bank_start(1);                                          /* then the patterns (the state's load empties them) */
+    h1_slot_ops(&bank_slot_ops);
+    h1_boot_welcome();                                      /* Welcome A1 (Bobbi & Ripley) -> auto-load Cartridge Bay C */
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)

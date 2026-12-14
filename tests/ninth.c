@@ -171,8 +171,8 @@ int main(void)
     to(11, 4);
     h1_midi(0xB0, 22, 0);
     memcpy(blob, h1_state(&size), size);
-    CHECK(size == sizeof(H1State) && size == 3536u && H1_VERSION_9_SIZE == 3344u,
-          "a version 10 state is 3536 bytes (v9 was 3344)");
+    CHECK(size == sizeof(H1State) && size == 3552u && H1_VERSION_10_SIZE == 3536u && H1_VERSION_9_SIZE == 3344u,
+          "a version 11 state is 3552 bytes (v10 was 3536, v9 was 3344)");
     ((H1State *)(void *)blob)->ninst = 12;
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "it loads");
