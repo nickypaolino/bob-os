@@ -144,6 +144,8 @@ int sq_track_used(int trk);
 int sq_auto_value(int param);             /* what live recording last took for a knob, -1 none */
 int sq_base_value(int trk, int param);    /* what an unlocked step of the track sounds with */
 int sq_pattern_used(int p);
+int sq_undo_state(void);                  /* 0 none for current pattern, 1 undo ready, 2 redo ready */
+int sq_clip_kind(void);                   /* SQC_* currently on clipboard, -1 empty */
 void sq_cond_name(int c, char *out);      /* 8 bytes at most */
 const char *sq_speed_name(int s);
 const char *sq_retrig_name(int r);

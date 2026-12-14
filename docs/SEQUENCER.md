@@ -29,7 +29,8 @@ trig conditions, micro-timing, retrigs, parameter slides, live recording, step r
 | Live Recording | **REC + PLAY** or **PLAY + REC** (`REC` LED blinks; all 27 keys play & record; tap **REC** to end take while playing) |
 | Live Erase (while live recording) | hold **EDIT** + hold any key (erases note/drum) or turn any knob (erases locks) as the playhead passes |
 | Step Recording | **SEQ + REC** (grid shown with cursor; all 27 keys write chords; **SELECT** moves cursor; **EDIT** writes a rest) |
-| Undo / Redo | **EDIT + SAVE** |
+| Undo / Redo (or Reload Temp Save) | **EDIT + SAVE** |
+| Temp Save current pattern (in Grid) | hold **PTN** + press **SAVE** |
 | Open `SEQ` settings (`TRK LEN`, `MASTER`, `METER`, `QUANT`) | tap **SEQ** |
 | Quick Track / Mute / Pattern in PLAY mode | hold **SEQ** + white 1–8 (track), white 9–16 (mute), black 1–4 (pattern) |
 
@@ -56,15 +57,15 @@ Identical on both melodic and drum tracks. `COPY`, `PASTE`, and `CLEAR` **never 
 | Key | Name | Function |
 |---|---|---|
 | 1 (F#3) | **TRK** | Hold + white 1–8: select track (also target for `COPY`/`PASTE`/`CLEAR`) |
-| 2 (G#3) | **PTN** | Hold + white 1–4: select/queue pattern; tap multiple in sequence to chain |
+| 2 (G#3) | **PTN** | Hold + white 1–4: select/queue pattern; tap multiple in sequence to chain; + **SAVE**: temp save |
 | 3 (A#3) | **PAGE** | Tap: cycle pages 1–4 (also target for `COPY`/`PASTE`/`CLEAR`) |
-| 4 (C#4) | **MUTE** | Hold + white 1–8: mute track; hold + white 9–16 (or `EDIT` + 1–8): solo track |
+| 4 (C#4) | **MUTE** | Hold + white 1–8: mute track; hold + white 9–16: solo track |
 | 5 (D#4) | **FILL** | Hold: `FILL` trig conditions are active |
 | 6 (F#4) | **COPY** | Hold + step / `PAGE` / `TRK` / `PTN` (or `PTN` + 1–4) |
 | 7 (G#4) | **PASTE** | Hold + step / `PAGE` / `TRK` / `PTN` (or `PTN` + 1–4) |
 | 8 (A#4) | **CLEAR** | Hold + step / `PAGE` / `TRK` / `PTN` (or `PTN` + 1–4) |
-| 9 (C#5) | **NOTE** | With step(s) held: chord/note entry on all 27 keys; alone: return to PLAY |
-| 10 (D#5) | **TRIG** | Tap: cycle knob strip (`SYNTH` → `TRIG 1` / `TRACK 1` → `TRIG 2` / `TRACK 2`) |
+| 9 (C#5) | **NOTE** | With step(s) held: chord/note entry on all 27 keys (**EDIT** clears step); alone: return to PLAY |
+| 10 (D#5) | **TRIG** | Tap: cycle knob strip (`SYNTH` → `TRIG 1` / `TRACK 1` → `TRIG 2` / `TRACK 2: PAN, SWING, QUANT, BPM`) |
 | 11 (F#5) | **TAP** | Tap tempo |
 
 ### Drum Tracks (`BONK`, `TILT`, `PLUNK`)

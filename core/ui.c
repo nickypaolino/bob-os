@@ -854,9 +854,12 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM"; tx = insts[st.inst]->algo[v];
         break;
     case H1_ENC_SELECT:
+        sq_info(&sqi);
         if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 2) {     /* (held, not on its way to a tap) */
             v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
             put_i(d, v);
+        } else if (pt_mode == PM_GRID && page == PG_HOME && !pt_held && pt_drums() && !sqi.steprec) {
+            v = pt_drum; b = SQ_DRUMS - 1; nm = "DRUM"; tx = DRUM_NAME[pt_drum];
         } else if (step_cursor_live()) {
             v = seq.cursor + 1; a = 1; b = seq.nsteps; nm = "STEP";
             put_i(d, v);
@@ -869,7 +872,21 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME) {
+        sq_info(&sqi);
+        if (page == PG_HOME && pt_mode == PM_GRID && !pt_held && pt_strip) {
+            const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
+            if (pt_strip == 1) {
+                if (i == 0) { v = tk->len; a = 1; b = SQ_STEPS; nm = "LENGTH"; put_i(d, v); }
+                else if (i == 1) { v = tk->speed; b = SQ_NSPEED - 1; nm = "SPEED"; tx = sq_speed_name(v); }
+                else if (i == 2) { v = tk->level; b = 100; nm = "LEVEL"; put_i(d, v); }
+                else { v = sq_pattern()->mlen; a = 1; b = SQ_STEPS; nm = "MASTER"; put_i(d, v); }
+            } else {
+                if (i == 0) { v = tk->pan; b = 100; nm = "PAN"; put_i(d, v); }
+                else if (i == 1) { v = st.glo[1]; b = 100; nm = "SWING"; put_i(d, v); }
+                else if (i == 2) { v = st.seq[3] < 3 ? st.seq[3] : 0; b = 2; nm = "QUANT"; tx = O_QUANT[v]; }
+                else { v = st.glo[0]; a = 40; b = 240; nm = "BPM"; put_i(d, v); }
+            }
+        } else if (page == PG_HOME) {
             v = KNOBS_NOW(st.inst)[i]; b = 100; nm = insts[st.inst]->knob[i];
             put_i(d, v);
         } else {
@@ -1185,6 +1202,7 @@ static SMALL void draw_page(void)
         g_rect(229.0f, 40.0f, 11.0f, 14.0f, 0.0f);
         g_mode(G_MAX);
     }
+    pat_draw_page_lock(page);
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
         rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
     for (i = 0; i < 4; i++) {
@@ -1292,6 +1310,7 @@ SMALL void ui_frame(uint32_t now_ms)
         g_origin(0.0f, 0.0f);
         draw_hud();
         draw_seq_mark();
+        pat_draw_play_status();
         draw_toast();
         draw_name();
         }
@@ -1495,13 +1514,21 @@ SMALL uint32_t h1_button_leds(void)
         m |= 1u << PAGE_BTN[page];
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f))
         m |= 1u << H1_BTN_ARP;
-    if (st.hud) m |= 1u << H1_BTN_EDIT;
+    sq_info(&sqi);
+    if (st.hud && !pat_grid_shown()) m |= 1u << H1_BTN_EDIT;
+    if (pt_erase && blink) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
     if (seq.playing) m |= 1u << H1_BTN_PLAY;
-    if (seq.write || pat_grid_active()) m |= 1u << H1_BTN_REC;
+    if (seq.write) m |= 1u << H1_BTN_SEQ;
+    if (seq.write || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
     if (sq_recording()) m = (m & ~(1u << H1_BTN_REC)) | (blink ? (1u << H1_BTN_REC) : 0u);
-    if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
-    if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
+    if (pt_mode == PM_GRID && !sqi.steprec) {
+        if (pt_page > 0) m |= 1u << H1_BTN_OCTDN;
+        if ((pt_page + 1) * 16 < sqi.len) m |= 1u << H1_BTN_OCTUP;
+    } else {
+        if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
+        if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
+    }
     return m;
 }
 

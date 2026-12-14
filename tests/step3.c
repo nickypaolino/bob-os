@@ -351,6 +351,47 @@ int main(void)
     press(W[1]);
     CHECK(!sq_step_used(0, 1), "non-lockable page (ARP) in Grid lets keys play without editing steps");
     tap(H1_BTN_HOME);
+    /* P1+P2 QOL: Temp Save + Reload/Redo + NOTHING TO UNDO, CLIP EMPTY, TRACK 2, LEDs, headers */
+    fresh();
+    tap(H1_BTN_REC);
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(!strcmp(h1_toast_now(), "NOTHING TO UNDO"), "clean pattern undo says NOTHING TO UNDO");
+    key(BK[PASTE], 1); press(W[0]); key(BK[PASTE], 0); go(30);
+    CHECK(!strcmp(h1_toast_now(), "CLIP EMPTY"), "empty paste says CLIP EMPTY");
+    press(W[0]);
+    key(BK[PTN], 1); tap(H1_BTN_SAVE); key(BK[PTN], 0); go(30);
+    CHECK(!strcmp(h1_toast_now(), "TEMP SAVED"), "PTN + SAVE temp saves pattern");
+    press(W[4]);
+    CHECK(sq_step_used(0, 4), "step 5 added after temp save");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(!sq_step_used(0, 4) && !strcmp(h1_toast_now(), "UNDO"), "EDIT + SAVE reloads temp save");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(sq_step_used(0, 4) && !strcmp(h1_toast_now(), "REDO"), "second EDIT + SAVE redoes");
+    /* Multi-trig header */
+    key(W[0], 1); key(W[4], 1);
+    CHECK(!strcmp(h1_grid_header(0), "S01+1 TRIG"), "multi-trig hold header shows S01+1 TRIG");
+    key(W[4], 0); key(W[0], 0);
+    /* TRACK 2: SWING, QUANT, BPM + OCT page LEDs */
+    press(BK[TRIG]); press(BK[TRIG]);
+    enc(H1_ENC_K2, 5);
+    CHECK(st.glo[1] > 0, "TRACK 2 K2 adjusts SWING");
+    enc(H1_ENC_K3, 1);
+    CHECK(st.seq[3] == 2, "TRACK 2 K3 adjusts QUANT");
+    enc(H1_ENC_K4, 4);
+    CHECK(st.glo[0] > 112, "TRACK 2 K4 adjusts BPM");
+    press(BK[TRIG]);
+    sq_post(SQ_TRACK_SET, 0, SQT_LEN, 32); go(30);
+    CHECK((h1_button_leds() >> H1_BTN_OCTUP & 1u) && !(h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 1 of 2 lights OCT+");
+    tap(H1_BTN_OCTUP);
+    CHECK(!(h1_button_leds() >> H1_BTN_OCTUP & 1u) && (h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 2 of 2 lights OCT-");
+    /* PLAY mode SEQ-held key LEDs & Step Rec header */
+    tap(H1_BTN_REC);
+    h1_button(H1_BTN_SEQ, 1); go(30);
+    CHECK((h1_key_leds() >> W[8] & 1u) && (h1_key_leds() >> BK[0] & 1u), "PLAY + SEQ lights mute/pattern LEDs");
+    h1_button(H1_BTN_SEQ, 0); go(30);
+    h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_REC); h1_button(H1_BTN_SEQ, 0); go(30);
+    CHECK(!strcmp(h1_grid_header(0), "S01 STEP"), "Step Rec header shows cursor step");
+    tap(H1_BTN_REC);
 
     printf("step3: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

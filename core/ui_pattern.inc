@@ -72,7 +72,6 @@ static uint16_t pt_wipe;                                  /* drums armed to clea
 
 static SMALL int pt_drums(void) { return sq_is_drum(sqi.sel); }
 static SMALL char *pt_tail(char *s) { while (*s) s++; return s; }
-static SMALL int pat_grid_active(void) { return pt_mode == PM_GRID; }
 static SMALL int pat_grid_shown(void) { return pt_mode != PM_PLAY || sqi.steprec; }
 static SMALL int pat_edit_busy(void) { return pt_mode != PM_PLAY || sqi.live || sqi.steprec || pt_held || pt_mods; }
 static SMALL int pt_abs(int k) { return pt_page * 16 + k; }
@@ -174,10 +173,10 @@ static SMALL void pat_frame(void)
     }
     if (pt_mode == PM_NOTES) {
         /* hold page while entering notes */
-    } else if (!pt_held && pt_follow && !opt[OPT_FX] && sqi.playing)
-        pt_page = sqi.at / 16;
-    else if (!pt_held && sqi.steprec)
+    } else if (!pt_held && sqi.steprec)
         pt_page = sqi.cursor / 16;
+    else if (!pt_held && pt_follow && !opt[OPT_FX] && sqi.playing)
+        pt_page = sqi.at / 16;
     if (pt_page * 16 >= sqi.len) {
         pt_page = 0;
         if (pt_mode == PM_NOTES) {
@@ -292,7 +291,8 @@ static SMALL void pt_move(int semis)
 
 static SMALL void pt_sound_lock(int d)
 {
-    int k, base = PART_INST(sq_pattern()->trk[sqi.sel].part);
+    int k, base = PART_INST(sq_pattern()->trk[sqi.sel].part), shown = -1, cleared = 0;
+    int full = sq_pattern()->nlock >= SQ_LOCKS;
     for (k = 0; k < 16; k++) {
         int s = pt_abs(k), v, i;
         if (!(pt_held >> k & 1u))
@@ -300,42 +300,85 @@ static SMALL void pt_sound_lock(int d)
         v = sq_lock_get(sqi.sel, s, SQP_SOUND);
         i = v >= 0 ? PART_INST(v) : base;
         i = ((i + d) % NINST + NINST) % NINST;
-        if (i == base)
+        if (i == base) {
             sq_post(SQ_DEL_LOCK, s, SQP_SOUND, 0);
-        else
+            if (shown < 0)
+                cleared = 1;
+        } else {
+            if (full && v < 0) {
+                toast("LOCKS FULL", 0, 0, 0, -1);
+                return;
+            }
             sq_post(SQ_SET_LOCK, s, SQP_SOUND, PART(i, insts[i]->def.algo));
+            if (shown < 0) {
+                shown = i;
+                cleared = 0;
+            }
+        }
     }
-    k = pt_first();
-    if (k >= 0) {
-        int v = sq_lock_get(sqi.sel, k, SQP_SOUND), i = ((v >= 0 ? PART_INST(v) : base) + d + 2 * NINST) % NINST;
+    if (shown >= 0) {
         toast("SOUND ", 0, 0, 0, -1);
-        put_s(toast_s + 6, insts[i]->name);
-    }
+        put_s(toast_s + 6, insts[shown]->name);
+    } else if (cleared)
+        toast("SOUND TRK", 0, 0, 0, -1);
 }
 
 static SMALL void pt_algo_lock(int d)
 {
-    int k, base = sq_pattern()->trk[sqi.sel].part, shown = -1;
+    int k, base = sq_pattern()->trk[sqi.sel].part, shown = -1, cleared = 0;
+    int full = sq_pattern()->nlock >= SQ_LOCKS;
     if (!part_ok((uint32_t)base))
         base = PART(0, 0);
     for (k = 0; k < 16; k++) {
-        int s = pt_abs(k), v, i, a;
+        int s = pt_abs(k), v, i, a, had;
         if (!(pt_held >> k & 1u))
             continue;
         v = sq_lock_get(sqi.sel, s, SQP_SOUND);
+        had = v >= 0;
         if (v < 0 || !part_ok((uint32_t)v))
             v = base;
         i = PART_INST(v);
         a = iclamp(PART_ALGO(v) + d, 0, NALGOS(i) - 1);
-        if (PART(i, a) == base)
+        if (PART(i, a) == base) {
             sq_post(SQ_DEL_LOCK, s, SQP_SOUND, 0);
-        else
+            if (shown < 0)
+                cleared = 1;
+        } else {
+            if (full && !had) {
+                toast("LOCKS FULL", 0, 0, 0, -1);
+                return;
+            }
             sq_post(SQ_SET_LOCK, s, SQP_SOUND, PART(i, a));
-        if (shown < 0)
-            shown = PART(i, a);
+            if (shown < 0) {
+                shown = PART(i, a);
+                cleared = 0;
+            }
+        }
     }
     if (shown >= 0)
         toast("ALGO ", PART_ALGO(shown) + 1, 1, 0, -1);
+    else if (cleared)
+        toast("ALGO TRK", 0, 0, 0, -1);
+}
+
+static SMALL void pt_drum_step(int turn)
+{
+    int row, dr;
+    for (row = 0; row < SQ_DRUMS && DRUM_OF[row] != pt_drum; row++)
+        ;
+    row = iclamp(row + turn, 0, SQ_DRUMS - 1);
+    dr = pt_drum = DRUM_OF[row];
+    if (pt_daud)
+        eng_post(EV_NOTE_OFF, pt_daud - 1);
+    pt_daud = 0;
+    if (!sqi.playing) {
+        eng_post_note(1, 60 + dr, KEYVEL[opt[OPT_KEYVEL]], 0);
+        pt_daud = 60 + dr + 1;
+        pt_daud_ms = now;
+    }
+    toast(DRUM_NAME[dr], 0, 0, 0, -1);
+    if (sq_drum_mutes(sqi.sel) >> dr & 1)
+        put_s(pt_tail(toast_s), " MUTED");
 }
 
 /* ---- encoders ------------------------------------------------------------------------------ */
@@ -353,22 +396,7 @@ static SMALL int pat_encoder(int enc, int d)
         return 1;
     }
     if (enc == H1_ENC_SELECT && !pt_held && !edit && page == PG_HOME && pt_drums() && pt_mode == PM_GRID && !sqi.steprec) {
-        int row, dr;
-        for (row = 0; row < SQ_DRUMS && DRUM_OF[row] != pt_drum; row++)
-            ;
-        row = iclamp(row + turn, 0, SQ_DRUMS - 1);
-        dr = pt_drum = DRUM_OF[row];
-        if (pt_daud)
-            eng_post(EV_NOTE_OFF, pt_daud - 1);
-        pt_daud = 0;
-        if (!sqi.playing) {
-            eng_post_note(1, 60 + dr, KEYVEL[opt[OPT_KEYVEL]], 0);
-            pt_daud = 60 + dr + 1;
-            pt_daud_ms = now;
-        }
-        toast(DRUM_NAME[dr], 0, 0, 0, -1);
-        if (sq_drum_mutes(sqi.sel) >> dr & 1)
-            put_s(pt_tail(toast_s), " MUTED");
+        pt_drum_step(turn);
         return 1;
     }
     if (pt_held) {
@@ -383,7 +411,10 @@ static SMALL int pat_encoder(int enc, int d)
         else if (enc == H1_ENC_PRESET)
             pt_sound_lock(turn);
         else if (i >= 0 && page == PG_HOME && pt_strip == 1) {
-            if (i == 0) pt_move(d);
+            if (i == 0) {
+                if (pt_drums()) pt_drum_step(turn);
+                else pt_move(d);
+            }
             else if (i == 1) pt_field(SQS_VEL, accel(enc, d));
             else if (i == 2) pt_field(SQS_LEN, accel(enc, d));
             else pt_field(SQS_COND, d);
@@ -415,8 +446,12 @@ static SMALL int pat_encoder(int enc, int d)
             else if (i == 1) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SPEED, iclamp(tk->speed + turn, 0, SQ_NSPEED - 1));
             else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_LEVEL, iclamp(tk->level + accel(enc, d), 0, 100));
             else sq_post(SQ_MLEN, iclamp(sq_pattern()->mlen + accel(enc, d), 1, SQ_STEPS), 0, 0);
-        } else if (i == 0)
-            sq_post(SQ_TRACK_SET, sqi.sel, SQT_PAN, iclamp(tk->pan + accel(enc, d), 0, 100));
+        } else {
+            if (i == 0) sq_post(SQ_TRACK_SET, sqi.sel, SQT_PAN, iclamp(tk->pan + accel(enc, d), 0, 100));
+            else if (i == 1) { st.glo[1] = (uint8_t)iclamp(st.glo[1] + accel(enc, d), 0, 100); mark_dirty(); }
+            else if (i == 2) { st.seq[3] = (uint8_t)iclamp(st.seq[3] + turn, 0, 2); mark_dirty(); }
+            else set_tempo(st.glo[0] + accel(enc, d));
+        }
         return 1;
     }
     if (sqi.live && pt_erase && pt_param(page, i) >= 0) {
@@ -547,12 +582,25 @@ static SMALL int pat_button(int btn, int down)
             btn_fired[btn] = btn_fired[other] = 3;
             return 1;
         }
+        if (btn == H1_BTN_SAVE && pt_mode == PM_GRID && (pt_mods >> BK_PTN & 1u)) {
+            btn_held |= 1u << btn;
+            btn_fired[btn] = 3;
+            pt_ptn_used = 1;
+            sq_post(SQ_MARK, 0, 0, 0);
+            toast("TEMP SAVED", 0, 0, 0, -1);
+            return 1;
+        }
         if (btn == H1_BTN_SAVE && (btn_held & (1u << H1_BTN_EDIT))) {
+            int us = sq_undo_state();
             btn_held |= 1u << btn;
             btn_fired[btn] = 3;
             btn_fired[H1_BTN_EDIT] = 1;
-            sq_post(SQ_UNDO, 0, 0, 0);
-            toast("UNDO", 0, 0, 0, -1);
+            if (!us)
+                toast("NOTHING TO UNDO", 0, 0, 0, -1);
+            else {
+                sq_post(SQ_UNDO, 0, 0, 0);
+                toast(us == 2 ? "REDO" : "UNDO", 0, 0, 0, -1);
+            }
             return 1;
         }
         if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && pt_held) {
@@ -607,6 +655,15 @@ static SMALL int pat_button(int btn, int down)
             pt_set_mode(PM_PLAY, 1);
         return 1;
     }
+    if (btn == H1_BTN_EDIT && pt_mode == PM_NOTES && pt_nmask) {
+        int k;
+        btn_held &= ~(1u << btn);
+        for (k = 0; k < 16; k++)
+            if (pt_nmask >> k & 1u)
+                sq_post(SQ_CLEAR, SQC_STEP, pt_abs(k), 0);
+        toast("STEP CLEARED", 0, 0, 0, -1);
+        return 1;
+    }
     if (btn == H1_BTN_EDIT && sqi.steprec && page == PG_HOME) {
         btn_held &= ~(1u << btn);
         sq_post(SQ_REST, 0, 0, 0);
@@ -624,6 +681,17 @@ static SMALL int pt_what(void)
 static SMALL void pt_op(int op, int kind, int b)
 {
     static const char *const KIND[4] = {"STEP", "PAGE", "TRACK", "PATTERN"};
+    if (op == SQ_PASTE) {
+        int ck = sq_clip_kind();
+        if (ck < 0) {
+            toast("CLIP EMPTY", 0, 0, 0, -1);
+            return;
+        }
+        if (ck != kind) {
+            toast("WRONG CLIP", 0, 0, 0, -1);
+            return;
+        }
+    }
     sq_post(op, kind, b, 0);
     toast(op == SQ_COPY ? "COPY " : op == SQ_PASTE ? "PASTE " : "CLEAR ", 0, 0, 0, -1);
     put_s(toast_s + (op == SQ_COPY ? 5 : 6), KIND[kind]);
@@ -926,6 +994,35 @@ static SMALL int pat_key_leds(uint32_t *out)
 {
     uint32_t m = 0;
     int i, slow = fractf(tsec * 2.2f) < 0.6f, fast = fractf(tsec * 6.0f) < 0.5f;
+    if (pt_mode == PM_PLAY && !sqi.live && !sqi.steprec && (btn_held >> H1_BTN_SEQ & 1u)) {
+        for (i = 0; i < SQ_TRACKS; i++)
+            if (i == sqi.sel ? slow : sq_track_used(i))
+                m |= 1u << WHITE_KEY[i];
+        for (i = 0; i < SQ_TRACKS; i++)
+            if (!(sq_pattern()->trk[i].mute & 1))
+                m |= 1u << WHITE_KEY[SQ_TRACKS + i];
+        for (i = 0; i < SQ_PATTERNS; i++)
+            if (i == sqi.pat ? slow : i == sqi.queued ? fast : sq_pattern_used(i))
+                m |= 1u << BLACK_KEY[i];
+        *out = m;
+        return 1;
+    }
+    if (pt_mode == PM_NOTES && pt_nmask) {
+        int k, j;
+        const SqStep *q;
+        for (k = 0; k < 15 && !(pt_nmask >> k & 1u); k++)
+            ;
+        q = sq_step(sqi.sel, pt_abs(k));
+        if (q->flags & SQF_TRIG)
+            for (i = 0; i < H1_NKEYS; i++) {
+                int kn = key_note_of(i) + 1;
+                for (j = 0; j < SQ_NOTES; j++)
+                    if (q->note[j] == kn)
+                        m |= 1u << i;
+            }
+        *out = m;
+        return 1;
+    }
     if (pt_mode != PM_GRID || sqi.live || sqi.steprec || (page != PG_HOME && pt_param(page, 0) < 0))
         return 0;
     if (pt_mods >> BK_TRK & 1u) {
@@ -961,7 +1058,7 @@ static SMALL int pat_key_leds(uint32_t *out)
         }
     }
     for (i = 0; i < 11; i++)
-        if (pt_mods >> i & 1u)
+        if ((pt_mods >> i & 1u) || (pt_what() && (i == BK_TRK || i == BK_PTN || i == BK_PAGE) && slow))
             m |= 1u << BLACK_KEY[i];
     *out = m;
     return 1;
@@ -1000,6 +1097,11 @@ static SMALL void draw_columns(void)
         } else {
             put_i(buf, tk->pan);
             pt_column(0, "PAN", buf, 0);
+            put_i(buf, st.glo[1]);
+            pt_column(1, "SWING", buf, 0);
+            pt_column(2, "QUANT", O_QUANT[st.seq[3] < 3 ? st.seq[3] : 0], 0);
+            put_i(buf, st.glo[0]);
+            pt_column(3, "BPM", buf, 0);
         }
         return;
     }
@@ -1087,19 +1189,32 @@ static SMALL void draw_notes(void)
         ;
     q = sq_step(sqi.sel, pt_abs(k));
     for (j = 0; j < SQ_NOTES; j++) {
+        static const char *const NL[4] = {"N1", "N2", "N3", "N4"};
         if ((q->flags & SQF_TRIG) && q->note[j] && q->note[j] <= 128)
             pt_note_name(q->note[j] - 1, buf);
         else
             put_s(buf, "-");
-        pt_column(j, "NOTE", buf, 0);
+        pt_column(j, NL[j], buf, 0);
     }
+}
+
+static SMALL int pt_held_count(void)
+{
+    int k, n = 0;
+    for (k = 0; k < 16; k++)
+        n += (pt_held >> k & 1u);
+    return n;
 }
 
 static SMALL void pt_header(char *left, char *right)
 {
     char *d;
-    int s = pt_first(), i;
-    if (pt_mode == PM_NOTES) {
+    int s = pt_first(), i, nh = pt_held_count();
+    if (sqi.steprec) {
+        d = put_s(left, sqi.cursor < 9 ? "S0" : "S");
+        d = put_i(d, sqi.cursor + 1);
+        put_s(d, " STEP");
+    } else if (pt_mode == PM_NOTES) {
         int k;
         for (k = 0; k < 15 && !(pt_nmask >> k & 1u); k++)
             ;
@@ -1110,6 +1225,10 @@ static SMALL void pt_header(char *left, char *right)
     } else if (s >= 0) {
         d = put_s(left, s < 9 ? "S0" : "S");
         d = put_i(d, s + 1);
+        if (nh > 1) {
+            d = put_s(d, "+");
+            d = put_i(d, nh - 1);
+        }
         put_s(d, " TRIG");
     } else {
         d = put_s(left, sqi.sel < 9 ? "T0" : "T");
@@ -1140,26 +1259,82 @@ static SMALL void pt_header(char *left, char *right)
 static SMALL const char *pt_footer(void)
 {
     if (sqi.steprec)
-        return "KEYS: WRITE  SELECT: MOVE  EDIT: REST";
+        return "KEYS:WRITE  SEL:STEP  EDT:RST";
     if (pt_mode == PM_NOTES)
-        return "PLAY KEYS  SELECT: STEP  SEL: DONE";
+        return "KEYS:CHORD  EDT:CLR  SEL:OK";
     if (pt_mods >> BK_TRK & 1u)
-        return "TRACK: TAP 1-8  OR CPY/PST/CLR";
+        return "TRK: 1-8  OR CPY/PST/CLR";
     if (pt_mods >> BK_PTN & 1u)
-        return "PATTERN: TAP 1-4 (MULTI=CHAIN)";
+        return "PTN: 1-4  SAVE:TEMP SAVE";
     if (pt_mods >> BK_MUTE & 1u)
-        return "MUTE: 1-8 MUTE  9-16 SOLO";
+        return "MUTE: 1-8  SOLO: 9-16";
     if (pt_mods >> BK_COPY & 1u)
-        return "COPY: TAP STEP / PG / TRK / PTN";
+        return "COPY: STEP / PG / TRK / PTN";
     if (pt_mods >> BK_PASTE & 1u)
-        return "PASTE: TAP STEP / PG / TRK / PTN";
+        return "PASTE: STEP / PG / TRK / PTN";
     if (pt_mods >> BK_CLEAR & 1u)
-        return "CLEAR: TAP STEP / PG / TRK / PTN";
+        return "CLEAR: STEP / PG / TRK / PTN";
     if (pt_held)
-        return "KNOBS: LOCK  SEL: NOTES  PLAY: HEAR";
+        return "KNOBS:LOCK  SEL:NT  PLY:HEAR";
     if (pt_drums())
-        return "SELECT: DRUM  TRK PTN PG  MUT FIL";
-    return "TRK PTN PG  MUT FIL  CPY PST CLR  NT TRG TP";
+        return "SEL:DRUM  MUT+EDT:LANE";
+    return "REC:PLAY  OCT:PG  TRG:STRIP";
+}
+
+static SMALL void pat_draw_play_status(void)
+{
+    sq_info(&sqi);
+    if (btn_held >> H1_BTN_SEQ & 1u) {
+        g_mode(G_PAINT);
+        g_rect(0.0f, 208.0f, 240.0f, 15.0f, 0.0f);
+        g_mode(G_MAX);
+        fit_text(120.0f, 211.0f, "1-8 TRK  9-16 MUTE  B1-4 PTN", 8.0f, 232.0f, 0.9f);
+    }
+    if (sqi.live || sqi.playing || st.hud) {
+        char b[20], *d;
+        f32 w;
+        if (pt_erase)
+            put_s(b, "ERASE");
+        else if (sqi.live) {
+            if (fractf(tsec * 2.5f) >= 0.5f)
+                return;
+            put_s(b, "REC");
+        } else {
+            d = put_s(b, "T");
+            d = put_i(d, sqi.sel + 1);
+            d = put_s(d, " P");
+            d = put_i(d, sqi.pat + 1);
+            if (sqi.queued >= 0 && sqi.queued != sqi.pat) {
+                d = put_s(d, ">");
+                put_i(d, sqi.queued + 1);
+            }
+        }
+        w = g_text_w(b, 8.0f);
+        g_mode(G_PAINT);
+        g_rect(230.0f - w, 31.0f, w + 8.0f, 13.0f, 0.0f);
+        g_mode(G_MAX);
+        g_text(234.0f, 33.0f, b, 8.0f, 1.3f, 0.9f, 2);
+    }
+}
+
+static SMALL void pat_draw_page_lock(int pg)
+{
+    int s, nh;
+    char b[20], *d;
+    if (!pt_held || pt_param(pg, 0) < 0)
+        return;
+    sq_info(&sqi);
+    s = pt_first();
+    if (s < 0)
+        return;
+    nh = pt_held_count();
+    d = put_s(b, s < 9 ? "LOCK S0" : "LOCK S");
+    d = put_i(d, s + 1);
+    if (nh > 1) {
+        d = put_s(d, "+");
+        put_i(d, nh - 1);
+    }
+    g_text(13.0f, 43.0f, b, 8.0f, 1.0f, 0.75f, 0);
 }
 
 /* Public simulator/test helpers */

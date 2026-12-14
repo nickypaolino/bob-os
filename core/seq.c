@@ -13,7 +13,8 @@ typedef struct SqBank {
 } SqBank;
 static SqBank bank H1_POOL;
 static SqPattern undo_pat H1_POOL;           /* the pattern as it was at the last mark */
-static int undo_of = -1;
+static int undo_of = -1, undo_redo;
+static struct { uint8_t what, pat, trk; uint8_t at; } clip = {255, 0, 0, 0};
 SqVoice sq_voice[NVOICE];
 static volatile uint32_t gen;
 
@@ -58,7 +59,7 @@ static f32 rec_clock;            /* ticks since the recording began */
 /* knobs turned while recording: written as locks while they move */
 static struct { uint8_t val, have; f32 left; } autom[SQP_N];
 static int auto_step = -1;
-/* live erase (CLEAR held while recording): notes and knobs whose trigs and locks the playhead wipes */
+/* live erase (EDIT held while recording): notes and knobs whose trigs and locks the playhead wipes */
 static uint32_t erase_notes[4];
 static uint16_t erase_drums;
 static uint32_t erase_mask;
@@ -347,6 +348,8 @@ SMALL void sq_reset(void)
     queued = -1;
     chain_n = chain_at = 0;
     undo_of = -1;
+    undo_redo = 0;
+    clip.what = 255;
     cursor = gesture = 0;
     auto_step = -1;
     hands[0] = hands[1] = hands[2] = hands[3] = 0;
@@ -871,7 +874,6 @@ SMALL void sq_note(int note, int on, int vel)
 }
 
 /* ---- what the panel asks ------------------------------------------------------------------ */
-static struct { uint8_t what, pat, trk; uint8_t at; } clip = {255, 0, 0, 0};
 
 static SMALL void mark(void)
 {
@@ -881,6 +883,7 @@ static SMALL void mark(void)
     for (n = 0; n < sizeof undo_pat; n++)
         d[n] = s[n];
     undo_of = bank.cur;
+    undo_redo = 0;
 }
 
 static SMALL void clear_range(SqPattern *p, int t, int s0, int s1)
@@ -1081,7 +1084,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
         mark();
         break;
     case SQ_UNDO:
-        if (undo_of >= 0) {                              /* (a swap, so a second undo brings it back) */
+        if (undo_of == bank.cur) {                        /* (a swap, so a second undo brings it back) */
             uint8_t *x = (uint8_t *)&bank.pat[undo_of], *y = (uint8_t *)&undo_pat;
             uint32_t n;
             for (n = 0; n < sizeof undo_pat; n++) {
@@ -1089,8 +1092,8 @@ SMALL void sq_handle(int op, int a, int b, int c)
                 x[n] = y[n];
                 y[n] = v;
             }
-            if (undo_of == bank.cur)
-                panel_load(bank.sel);
+            undo_redo ^= 1;
+            panel_load(bank.sel);
             changed();
         }
         break;
@@ -1357,6 +1360,8 @@ SMALL int sq_pattern_used(int p)
     return 0;
 }
 SMALL int sq_auto_value(int param) { return live && param >= 0 && param < SQP_N && autom[param].have ? autom[param].val : -1; }
+SMALL int sq_undo_state(void) { return undo_of == bank.cur ? (undo_redo ? 2 : 1) : 0; }
+SMALL int sq_clip_kind(void) { return clip.what < 4 ? (int)clip.what : -1; }
 
 SMALL int sq_base_value(int trk, int param)
 {
@@ -1545,6 +1550,7 @@ SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
     bank.cur = b[5] & (SQ_PATTERNS - 1);
     bank.sel = b[6] & (SQ_TRACKS - 1);
     undo_of = -1;
+    undo_redo = 0;
     runs_reset();
     if (st.seq[0] == SEQ_STEP)
         panel_load(bank.sel);
