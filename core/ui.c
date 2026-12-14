@@ -636,8 +636,12 @@ static SMALL void ui_button(int btn, int down)
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
         if (btn_fired[btn])
             return;
-        if (btn == H1_BTN_GLO)
-            open_page(PG_GLO);
+        if (btn == H1_BTN_GLO) {
+            if (page == PG_GLO)
+                open_page(PG_GLO);
+            else
+                mix_enter(1, 0);
+        }
         if (btn == H1_BTN_SEQ) {
             sq_info(&sqi);
             if (pt_drums()) {
@@ -754,7 +758,7 @@ static APART void holds(void)
     }
     if ((btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 400u) {
         btn_fired[H1_BTN_GLO] = 1;
-        mix_enter(!mix_open, 1);
+        mix_enter(mix_open == 2 ? 0 : 2, 1);
     }
     if (!mix_open && !pt_held && !sqi.live && pt_mode != PM_NOTES && !pt_seq_bk &&
         (btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 850u) {
@@ -966,7 +970,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         sq_info(&sqi);
         switch (enc) {
         case H1_ENC_PRESET:
-            if (mix_tab == 2) {
+            if (mix_open == 1 || mix_tab <= 1) {
                 v = sqi.sel; b = SQ_TRACKS - 1; nm = "TRACK";
                 tx = insts[PART_INST(p->trk[v].part)]->name;
             } else {
@@ -977,20 +981,25 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
             nm = "-"; tx = "";
             break;
         case H1_ENC_SELECT:
-            v = mix_tab; b = 4; nm = "MIX TAB"; tx = MIX_TABS[mix_tab];
+            if (mix_open == 1) {
+                v = sqi.sel; b = SQ_TRACKS - 1; nm = "TRACK MIX";
+                tx = insts[PART_INST(p->trk[v].part)]->name;
+            } else {
+                v = mix_tab; b = 3; nm = "MIX TAB"; tx = MIX_TABS[mix_tab];
+            }
             break;
         default: {
             int i = enc - H1_ENC_K1;
-            if (mix_tab == 0 || mix_tab == 1) {
-                int t = (mix_tab ? 4 : 0) + i;
-                v = p->trk[t].level; b = 100; nm = TKN[t]; put_i(d, v);
-            } else if (mix_tab == 2) {
+            if (mix_open == 1) {
                 const SqTrack *tk = &p->trk[sqi.sel];
                 if (i == 0) { v = tk->level; b = 100; nm = "LEVEL"; put_i(d, v); }
                 else if (i == 1) { v = tk->pan; b = 100; nm = "PAN"; mix_pan_text(v, d); }
-                else if (i == 2) { v = tk->send_echo; b = 100; nm = "DELAY"; put_i(d, v); }
-                else { v = tk->send_space; b = 100; nm = "REVERB"; put_i(d, v); }
-            } else if (mix_tab == 3) {
+                else if (i == 2) { v = tk->send_echo; b = 100; nm = "ECHO"; put_i(d, v); }
+                else { v = tk->send_space; b = 100; nm = "SPACE"; put_i(d, v); }
+            } else if (mix_tab == 0 || mix_tab == 1) {
+                int t = (mix_tab ? 4 : 0) + i;
+                v = p->trk[t].level; b = 100; nm = TKN[t]; put_i(d, v);
+            } else if (mix_tab == 2) {
                 const uint8_t *cp = sq_comp();
                 int edit = (btn_held >> H1_BTN_EDIT) & 1u;
                 if (i == 0) {
@@ -1068,20 +1077,22 @@ SMALL void h1_control_set(int enc, int v)
         int i = enc - H1_ENC_K1;
         sq_info(&sqi);
         if (enc == H1_ENC_SELECT) {
-            mix_tab = iclamp(v, 0, 4);
-        } else if (enc == H1_ENC_PRESET && mix_tab == 2) {
+            if (mix_open == 2)
+                mix_tab = iclamp(v, 0, 3);
+        } else if (enc == H1_ENC_PRESET && (mix_open == 1 || mix_tab <= 1)) {
             v = iclamp(v, 0, SQ_TRACKS - 1);
             if (v != sqi.sel)
                 sq_post(SQ_SELECT, v, 0, 0);
         } else if (i >= 0) {
-            if (mix_tab == 0 || mix_tab == 1)
-                sq_post(SQ_TRACK_SET, (mix_tab ? 4 : 0) + i, SQT_LEVEL, iclamp(v, 0, 100));
-            else if (mix_tab == 2) {
+            mix_col = i;
+            if (mix_open == 1) {
                 if (i == 0) sq_post(SQ_TRACK_SET, sqi.sel, SQT_LEVEL, iclamp(v, 0, 100));
                 else if (i == 1) sq_post(SQ_TRACK_SET, sqi.sel, SQT_PAN, iclamp(v, 0, 100));
                 else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp(v, 0, 100));
                 else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp(v, 0, 100));
-            } else if (mix_tab == 3) {
+            } else if (mix_tab == 0 || mix_tab == 1)
+                sq_post(SQ_TRACK_SET, (mix_tab ? 4 : 0) + i, SQT_LEVEL, iclamp(v, 0, 100));
+            else if (mix_tab == 2) {
                 int edit = (btn_held >> H1_BTN_EDIT) & 1u;
                 if (i == 0) sq_post(SQ_COMP, edit ? 2 : 0, iclamp(v, 0, 100), 0);
                 else if (i == 1) sq_post(SQ_COMP, 1, iclamp(v, 0, 5), 0);
@@ -1693,7 +1704,7 @@ SMALL void h1_key_glow(uint32_t *mid, uint32_t *low)
     uint32_t beats = 1u << WHITE_KEY[0] | 1u << WHITE_KEY[4] | 1u << WHITE_KEY[8] | 1u << WHITE_KEY[12];
     uint32_t all, lit;
     int m;
-    if (mix_open) {
+    if (mix_open == 2) {
         *mid = *low = 0u;
         return;
     }
@@ -1743,14 +1754,24 @@ SMALL uint32_t h1_button_leds(void)
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f))
         m |= 1u << H1_BTN_ARP;
     sq_info(&sqi);
-    if (mix_open) {
+    if (mix_open == 2) {
         m |= blink ? (1u << H1_BTN_GLO) : 0u;
         if (mix_tab > 0) m |= 1u << H1_BTN_OCTDN;
-        if (mix_tab < 4) m |= 1u << H1_BTN_OCTUP;
+        if (mix_tab < 3) m |= 1u << H1_BTN_OCTUP;
         if (st.keys[3]) m |= 1u << H1_BTN_SEL;
         if (seq.playing) m |= 1u << H1_BTN_PLAY;
         if (sqi.live == 1) m |= 1u << H1_BTN_REC;
         else if (sqi.live == 2 && blink) m |= 1u << H1_BTN_REC;
+        return m;
+    }
+    if (mix_open == 1) {
+        m |= 1u << H1_BTN_GLO;
+        if (st.keys[3]) m |= 1u << H1_BTN_SEL;
+        if (seq.playing) m |= 1u << H1_BTN_PLAY;
+        if (sqi.live == 1) m |= 1u << H1_BTN_REC;
+        else if (sqi.live == 2 && blink) m |= 1u << H1_BTN_REC;
+        if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
+        if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
         return m;
     }
     if (st.hud || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;

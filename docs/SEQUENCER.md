@@ -68,16 +68,17 @@ All sequencer functions live uniformly under **hold `SEQ`** so black keys stay d
 | **SEQ** + black 10 (`D#5`) | Tap tempo |
 | **SEQ + SAVE** / **hold SEQ** | Temp save pattern / Clear active track pattern |
 
-### Master Mixer (**hold GLO** anywhere)
+### Track Mix (**1× GLO**) & Master Mixer (**hold GLO** anywhere)
 
-Track **Mute**, **Solo**, **Level**, **Pan**, **Delay/Reverb Sends**, and the **Master Compressor + Sidechain** live **exclusively** in the Master Mixer so they never interfere with the sequencer.
+Track **Mute**, **Solo**, **Level**, **Pan**, **Echo/Space Sends**, and the **Master Compressor + Sidechain** live **exclusively** in the Mixer so they never interfere with the sequencer.
 
-- **Keys (same on all 5 tabs):** White 1–8 mute/unmute tracks 1–8; White 9–16 solo/unsolo tracks 1–8; Black 1–5 jump directly to tabs 1–5; **OCT − / +** and **SELECT** switch tabs; tap **EDIT** clears all solos (or unmutes all tracks if no solo is active); tap **GLO** or **HOME** closes the Mixer.
-- **Tab 1 — `MIX 1-4`:** Faders + live level meters for tracks 1–4 (`K1–K4`).
-- **Tab 2 — `MIX 5-8`:** Faders + live level meters for tracks 5–8 (`K1–K4`).
-- **Tab 3 — `CHANNEL`:** Active track `LEVEL`, `PAN`, `DELAY` send, `REVERB` send (`PRESETS` or `EDIT + white 1–8` picks the track).
-- **Tab 4 — `COMP`:** Live gain-reduction meter + `THRESH` (`EDIT`: `REL`), `RATIO` (`OFF`..`LIM`), `SC SRC` (`MAIN`, `T1–T8`), `MIX` (`EDIT`: `MAKEUP`).
-- **Tab 5 — `MASTER`:** `CLICK` (`REC`/`ON`/`OFF`), `ECHO`, `SPACE`, master `TONE`.
+- **`1× GLO` (Track Mix):** Opens the active track's `LEVEL`, `PAN`, `ECHO`, and `SPACE` sends while keeping all 27 keys playable live (`PRESETS` or `SELECT` switches track; a 2nd `GLO` tap opens `GLOBAL` `TEMPO/SWING/TUNE/BRIGHT`; `HOME` exits).
+- **`HOLD GLO` (Master Mixer):** Opens on `MIX 1-4`. **Tap `GLO`** cycles through all 4 tabs (`MIX 1-4` → `MIX 5-8` → `COMP` → `MASTER`); `OCT − / +`, `SELECT`, and **Black 1–4** also jump tabs; **HOME** (or **hold GLO**) exits.
+- **Keys in Master Mixer:** White 1–8 mute/unmute tracks 1–8 (`EDIT + White 1–8` selects active track on `MIX 1-4` / `MIX 5-8`); White 9–16 solo/unsolo tracks 1–8; tap **EDIT** clears all solos (or unmutes all tracks if no solo is active).
+- **Tab 1 — `MIX 1-4`:** Faders + dotted VU ladders for tracks 1–4 (`K1–K4`).
+- **Tab 2 — `MIX 5-8`:** Faders + dotted VU ladders for tracks 5–8 (`K1–K4`).
+- **Tab 3 — `COMP`:** Horizontal gain-reduction meter + `THRESH` (`EDIT`: `REL`), `RATIO` (`OFF`..`LIM`), `SC SRC` (`MAIN`, `T1–T8`), `MIX` (`EDIT`: `MAKEUP`).
+- **Tab 4 — `MASTER`:** `CLICK` (`REC`/`ON`/`OFF`), `ECHO`, `SPACE`, master `TONE`.
 
 ### Drum Tracks (`BONK`, `TILT`, `PLUNK`)
 

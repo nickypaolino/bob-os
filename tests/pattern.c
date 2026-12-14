@@ -200,13 +200,13 @@ int main(void)
         stop();
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         press(W[1]); go(30);
-        tap(H1_BTN_GLO); go(30);
+        tap(H1_BTN_HOME); go(30);
         play(4200);
         CHECK(nons == 2, "a muted track is silent: track 1's two bars are left");
         stop();
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         press(W[1]); go(30);
-        tap(H1_BTN_GLO); go(30);
+        tap(H1_BTN_HOME); go(30);
         CHECK(sq_pattern()->trk[1].len == len && !sq_pattern()->trk[1].mute, "unmuted");
     }
     clear_track(); seq_w(0); clear_track();
@@ -419,8 +419,10 @@ int main(void)
         int k, m;
         CHECK(sq_is_drum(0) && !sq_is_drum(1), "track 1 is the drum track");
         for (k = 0; k < 11; k++) {
+            const char *nm = 0, *tx = 0;
             press(BK[k]);
-            CHECK(!strcmp(h1_toast_now(), dname[k]), "black key selects matching drum lane");
+            h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+            CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, dname[k]), "black key selects matching drum lane");
             go(20);
         }
         for (k = 0; k < 6; k++) {                    /* black keys BK0..5 choose first six drums on step 1 */
@@ -657,7 +659,7 @@ int main(void)
     grid(); trig(0);
     h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
     press(W[9]); go(30);
-    tap(H1_BTN_GLO); go(30);
+    tap(H1_BTN_HOME); go(30);
     CHECK(info().solo == 2, "Mixer key 10 solos track 2");
     nons = 0; play(400); stop();
     CHECK(nons == 0, "the others are silent");

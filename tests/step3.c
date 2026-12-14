@@ -268,7 +268,11 @@ int main(void)
     for (i = v = 0; i < NVOICE; i++)
         v |= voices[i].stage != 0;
     CHECK(v, "SELECT on a drum track: the lane's drum is struck");
-    CHECK(!strcmp(h1_toast_now(), "SNARE"), "and named (the second lane)");
+    {
+        const char *nm = 0, *tx = 0;
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "SNARE"), "and named (the second lane)");
+    }
     go(500);
     press(W[1]);
     CHECK(sq_drum_bits(sq_step(0, 1)) == 1 << 2, "a white key puts that lane's drum on the step");
@@ -424,7 +428,7 @@ int main(void)
     h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
     h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTUP); h1_button(H1_BTN_EDIT, 0); go(30);
     CHECK(sq_step_used(0, 8) && !strcmp(h1_toast_now(), "REDO"), "EDIT + OCT+ redoes inside Master Mixer too");
-    tap(H1_BTN_GLO); go(30);
+    tap(H1_BTN_HOME); go(30);
 
     /* ---- Master Mixer separation, sends, compressor/sidechain, drum isolation, bank round-trip ---- */
     {
@@ -443,7 +447,7 @@ int main(void)
         h1_button(H1_BTN_SEQ, 1); go(30); press(W[8]); h1_button(H1_BTN_SEQ, 0); go(30);
         CHECK(!(sq_pattern()->trk[0].mute & 1), "GRID + SEQ + W9 does not mute track 1");
 
-        /* Hold GLO (> 550 ms) opens Master Mixer; W1-8 mute, W9-16 solo, EDIT clears solos/mutes, tap GLO closes */
+        /* Hold GLO (> 400 ms) opens Master Mixer; W1-8 mute, W9-16 solo, EDIT clears solos/mutes, tap GLO cycles tabs, HOME closes */
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "MIX TAB") && !strcmp(tx, "MIX 1-4"), "hold GLO opens Master Mixer on MIX 1-4");
@@ -460,37 +464,51 @@ int main(void)
         CHECK(!(sq_pattern()->trk[0].mute & 1), "second EDIT tap unmutes all tracks");
         tap(H1_BTN_GLO); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(strcmp(nm, "MIX TAB") != 0, "tap GLO closes Master Mixer");
+        CHECK(!strcmp(nm, "MIX TAB") && !strcmp(tx, "MIX 5-8"), "tap GLO inside Master Mixer cycles to MIX 5-8");
+        tap(H1_BTN_GLO); go(30);
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(!strcmp(tx, "COMP"), "second tap GLO cycles to COMP");
+        tap(H1_BTN_GLO); go(30);
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(!strcmp(tx, "MASTER"), "third tap GLO cycles to MASTER");
+        tap(H1_BTN_HOME); go(30);
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(strcmp(nm, "MIX TAB") != 0, "HOME closes Master Mixer");
 
-        /* Tab 2 CHANNEL: track select + LEVEL, PAN, DELAY, REVERB */
-        h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-        press(BK[2]); go(30);
+        /* 1x GLO Track Mix: track select + LEVEL, PAN, ECHO, SPACE; 2nd GLO opens GLOBAL */
+        tap(H1_BTN_GLO); go(30);
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(!strcmp(nm, "TRACK MIX"), "1x GLO opens Track Mix");
         enc(H1_ENC_PRESET, 1);
-        CHECK(info().sel == 1, "CHANNEL PRESET selects next track");
+        CHECK(info().sel == 1, "Track Mix PRESET selects next track");
         enc(H1_ENC_K1, -5); enc(H1_ENC_K2, 4); enc(H1_ENC_K3, -6); enc(H1_ENC_K4, -7);
-        CHECK(sq_pattern()->trk[1].level < 100 && sq_pattern()->trk[1].pan > 50, "CHANNEL K1/K2 set LEVEL and PAN");
-        CHECK(sq_pattern()->trk[1].send_echo < 100 && sq_pattern()->trk[1].send_space < 100, "CHANNEL K3/K4 set DELAY and REVERB sends");
+        CHECK(sq_pattern()->trk[1].level < 100 && sq_pattern()->trk[1].pan > 50, "Track Mix K1/K2 set LEVEL and PAN");
+        CHECK(sq_pattern()->trk[1].send_echo < 100 && sq_pattern()->trk[1].send_space < 100, "Track Mix K3/K4 set ECHO and SPACE sends");
         CHECK(sq_has_custom_sends(), "sq_has_custom_sends active when sends != 100");
         h1_control(H1_ENC_K3, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "DELAY"), "CHANNEL K3 reports DELAY");
-
-        /* Tab 3 COMP + sidechain: duck T2 when T1 kick hits */
-        press(BK[3]); go(30);
-        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(tx, "COMP"), "BK4 jumps to COMP tab");
+        CHECK(!strcmp(nm, "ECHO"), "Track Mix K3 reports ECHO");
         tap(H1_BTN_GLO); go(30);
+        CHECK(h1_page() == 5, "2nd GLO tap from Track Mix opens GLOBAL page");
+        tap(H1_BTN_HOME); go(30);
+
+        /* Tab 2 COMP + sidechain: duck T2 when T1 kick hits */
+        h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+        press(BK[2]); go(30);
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(!strcmp(tx, "COMP"), "BK3 jumps to COMP tab");
+        tap(H1_BTN_HOME); go(30);
 
         fresh();
         grid(); press(W[0]);                                  /* T1 kick/note on step 1 */
         seq_w(1); press(W[0]);                                /* T2 note on step 1 */
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-        press(BK[3]); go(30);
+        press(BK[2]); go(30);
         /* Set THRESH=0, RATIO=0 (OFF) first to measure unducked T2 */
         h1_control_set(H1_ENC_K1, 0);
         h1_control_set(H1_ENC_K2, 0);
         h1_control_set(H1_ENC_K3, 1);                         /* SC SRC = T1 */
         h1_control_set(H1_ENC_K4, 100);
-        tap(H1_BTN_GLO); go(30);
+        tap(H1_BTN_HOME); go(30);
         tap(H1_BTN_PLAY);
         for (i = 0; i < 60; i++) {
             int k;
@@ -509,12 +527,12 @@ int main(void)
         stop();
         CHECK(rms_duck < rms_dry * 0.7, "sidechain comp (SC SRC=T1) measurably ducks T2 audio");
 
-        /* Tab 4 MASTER: CLICK, ECHO, SPACE, TONE */
+        /* Tab 3 MASTER: CLICK, ECHO, SPACE, TONE */
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-        press(BK[4]); go(30);
+        press(BK[3]); go(30);
         enc(H1_ENC_K1, 1);
         CHECK(st.seq[5] == 1, "MASTER K1 cycles CLICK");
-        tap(H1_BTN_GLO); go(30);
+        tap(H1_BTN_HOME); go(30);
 
         /* TILT and PLUNK drum sequencer checks: single-tap SEQ entry/exit, black keys choose drum, white keys place/hold P-locks, Mixer isolation */
         for (i = 0; i < NINST; i++) {
@@ -540,7 +558,7 @@ int main(void)
         h1_button(H1_BTN_EDIT, 1); press(BK[1]); h1_button(H1_BTN_EDIT, 0); go(30);
         CHECK((sq_drum_mutes(0) & (1 << 2)) && !(sq_pattern()->trk[0].mute & 1), "EDIT + black key mutes TILT lane without track mute");
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-        press(BK[0]); press(W[0]); tap(H1_BTN_GLO); go(30);
+        press(BK[0]); press(W[0]); tap(H1_BTN_HOME); go(30);
         CHECK((sq_pattern()->trk[0].mute & 1) && (sq_drum_mutes(0) & (1 << 2)), "Master Mixer mute does not clobber TILT drum lane mutes");
         tap(H1_BTN_SEQ); go(30);
         press(W[5]);
@@ -655,10 +673,10 @@ int main(void)
             h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
             press(W[0]); go(30);
             CHECK((sq_pattern()->trk[0].mute & 1) != 0, "T1 muted in Mixer");
-            press(BK[3]); go(30);
+            press(BK[2]); go(30);
             h1_button(H1_BTN_EDIT, 1); go(420); h1_button(H1_BTN_EDIT, 0); go(30);
             CHECK((sq_pattern()->trk[0].mute & 1) != 0, "holding EDIT > 350ms on COMP preserves mutes");
-            tap(H1_BTN_GLO); go(30);
+            tap(H1_BTN_HOME); go(30);
 
             /* 4. QUANT = 1/8 snaps live-recorded hit to even step */
             fresh();
