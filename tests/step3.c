@@ -295,11 +295,11 @@ int main(void)
     key(W[0], 1); go(60); key(W[0], 0); go(30);
     CHECK(info().live == 1 && info().playing && sq_step_used(0, 0), "first note press starts transport and records step 1");
     tap(H1_BTN_REC); stop();
-    /* Long-hold SEQ (> 850 ms) clears active track; undoable via EDIT+OCT- */
-    h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(30);
-    CHECK(!sq_track_used(0), "long-hold SEQ clears active track pattern");
-    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
-    CHECK(sq_step_used(0, 0), "EDIT + OCT- undoes long-hold SEQ track clear");
+    /* SAVE + OCT- clears active track; undoable via SAVE + OCT+ (and EDIT + OCT-) */
+    h1_button(H1_BTN_SAVE, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_SAVE, 0); go(30);
+    CHECK(!sq_track_used(0), "SAVE + OCT- clears active track pattern");
+    h1_button(H1_BTN_SAVE, 1); go(20); tap(H1_BTN_OCTUP); h1_button(H1_BTN_SAVE, 0); go(30);
+    CHECK(sq_step_used(0, 0), "SAVE + OCT+ undoes track clear");
     /* Single-tap EDIT toggles HUD; single-tap SEQ opens PG_SEQ; double-tap SEQ enters/exits Grid */
     fresh();
     tap(H1_BTN_EDIT); press(W[0]);
@@ -620,9 +620,9 @@ int main(void)
         h1_control_set(H1_ENC_SELECT, 11); go(20);
         h1_button(H1_BTN_EDIT, 1); enc(H1_ENC_SELECT, 1); h1_button(H1_BTN_EDIT, 0); go(30);
         CHECK((sq_drum_mutes(0) & (1 << 11)) != 0, "EDIT + SELECT mutes CRASH lane");
-        /* HOLD SEQ > 850ms clears BONK track without exiting/entering wrong mode */
-        h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(30);
-        CHECK(!sq_track_used(0), "long-hold SEQ on BONK clears active track");
+        /* SAVE + OCT- clears BONK track without exiting/entering wrong mode */
+        h1_button(H1_BTN_SAVE, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_SAVE, 0); go(30);
+        CHECK(!sq_track_used(0), "SAVE + OCT- on BONK clears active track");
         tap(H1_BTN_SEQ); go(30);
         press(W[4]);
         CHECK(!sq_step_used(0, 4), "single-tap SEQ on BONK exits Grid back to PLAY");

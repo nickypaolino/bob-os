@@ -23,35 +23,38 @@ export function attach({ node, ac, status }) {
     };
   }
 
-  // Ergonomics: hold E = EDIT button + visible hint for single-mouse latching & 1-handed Track Mix swap
-  const findEditBtn = () => document.querySelector('#controls [aria-label^="EDIT"], #controls [aria-label*="EDIT"]');
-  let eHeld = false;
+  // Ergonomics: hold V = EDIT, hold B = SEQ (unmapped in fm1-base KEYMAP; uses Space keydown/keyup to avoid setPointerCapture errors)
+  const findBtn = (label) => document.querySelector(`#controls [aria-label^="${label}"], #controls [aria-label*="${label}"]`);
+  const holdState = { v: false, b: false };
+  const fireHold = (key, label, down) => {
+    const btn = findBtn(label);
+    if (!btn) return;
+    holdState[key] = down;
+    btn.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", { key: " ", code: "Space", bubbles: true }));
+  };
+  const isTypingTarget = (el) => el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
   window.addEventListener("keydown", (e) => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === "e" || e.key === "E") {
-      const btn = findEditBtn();
-      if (btn && !eHeld) {
-        eHeld = true;
-        btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, pointerId: 99 }));
-      }
-    }
+    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+    const k = e.key.toLowerCase();
+    if (k === "v" && !holdState.v) fireHold("v", "EDIT", true);
+    else if (k === "b" && !holdState.b) fireHold("b", "SEQ", true);
   });
-  const releaseEdit = () => {
-    if (!eHeld) return;
-    eHeld = false;
-    const btn = findEditBtn();
-    if (btn) btn.dispatchEvent(new PointerEvent("pointerup", { bubbles: true, button: 0, pointerId: 99 }));
+  const releaseAll = () => {
+    if (holdState.v) fireHold("v", "EDIT", false);
+    if (holdState.b) fireHold("b", "SEQ", false);
   };
   window.addEventListener("keyup", (e) => {
-    if (e.key === "e" || e.key === "E") releaseEdit();
+    const k = e.key.toLowerCase();
+    if (k === "v" && holdState.v) fireHold("v", "EDIT", false);
+    else if (k === "b" && holdState.b) fireHold("b", "SEQ", false);
   });
-  window.addEventListener("blur", releaseEdit);
+  window.addEventListener("blur", releaseAll);
 
   if (document.body && !document.getElementById("bob-emu-hint")) {
     const bar = document.createElement("div");
     bar.id = "bob-emu-hint";
-    bar.textContent = "Hold E = EDIT (E + PRESETS: swap inst)  |  Right-click / Shift-click: latch button";
-    bar.style.cssText = "position:fixed;left:0;right:0;bottom:4px;text-align:center;font:11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:rgba(255,255,255,0.58);pointer-events:none;z-index:9999;padding:0 8px;";
+    bar.textContent = "Hold V = EDIT  |  Hold B = SEQ  |  Right-click / Shift-click: latch button";
+    bar.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:8px;text-align:center;font:600 11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:#e6edf3;background:rgba(12,16,20,0.86);border:1px solid rgba(255,255,255,0.16);border-radius:6px;pointer-events:none;z-index:9999;padding:4px 10px;white-space:nowrap;";
     document.body.appendChild(bar);
   }
 

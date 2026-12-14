@@ -108,7 +108,7 @@ static SMALL int set_encoder(int enc, int d)
         else set_opt_write(OPT_PEDAL, 0, 1, (int)opt[OPT_PEDAL] + turn);
     } else if (set_tab == 1) {                    /* TAB 1: MIDI STUDIO */
         if (i == 0) set_opt_write(OPT_MIDI_MODE, 0, 1, (int)opt[OPT_MIDI_MODE] + turn);
-        else if (i == 1) set_opt_write(OPT_AUTO_CH, 0, 16, (int)opt[OPT_AUTO_CH] + turn);
+        else if (i == 1) set_opt_write(OPT_AUTO_CH, 0, 16, ((int)opt[OPT_AUTO_CH] + turn + 17) % 17);
         else if (i == 2) set_opt_write(OPT_CLK, 0, 3, (int)opt[OPT_CLK] + turn);
         else set_opt_write(OPT_MAP, 0, 1, (int)opt[OPT_MAP] + turn);
     } else if (set_tab == 2) {                    /* TAB 2: VOICE & DSP */
@@ -128,16 +128,20 @@ static SMALL int set_encoder(int enc, int d)
         if (edit) {
             if (i == 0) set_opt_write(OPT_EGGS, 0, 1, (int)opt[OPT_EGGS] + turn);
             else if (i == 1) {
-                if (usb_fn) {
-                    usb_host = !usb_host;
-                    usb_fn(usb_host);
-                    toast(usb_host ? "USB HOST" : "USB DEVICE", 0, 0, 0, -1);
-                } else
-                    toast("NO USB HOST", 0, 0, 0, -1);
+                if (turn > 0) {
+                    if (usb_fn) {
+                        usb_host = !usb_host;
+                        usb_fn(usb_host);
+                        toast(usb_host ? "USB HOST" : "USB DEVICE", 0, 0, 0, -1);
+                    } else
+                        toast("NO USB HOST", 0, 0, 0, -1);
+                }
             } else if (i == 2) {
-                set_open = 0;
-                slots_open();
-            } else {
+                if (turn > 0) {
+                    set_open = 0;
+                    slots_open();
+                }
+            } else if (turn > 0) {
                 eng_post(EV_PANIC, 0);
                 toast("MIDI PANIC", 0, 0, 0, -1);
             }

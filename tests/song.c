@@ -146,6 +146,15 @@ int main(void)
     h1_bank_clear();
     assert(sq_song()->len == 0 && sq_song()->mode == SQ_SONG_OFF);
 
+    /* 9. Empty-song MUTE EDIT guard: tapping EDIT on 00/16 must not block W1 adding Row 01 */
+    h1_button(H1_BTN_SEQ, 1); step_ms(20u);
+    h1_button(H1_BTN_REC, 1); step_ms(20u);
+    h1_button(H1_BTN_REC, 0); h1_button(H1_BTN_SEQ, 0); step_ms(20u);
+    h1_button(H1_BTN_EDIT, 1); step_ms(20u); h1_button(H1_BTN_EDIT, 0); step_ms(20u);
+    h1_key(0, 1); h1_key(0, 0); go(256);
+    assert(sq_song()->len == 1);
+    h1_bank_clear();
+
     assert(h1_bank_load(blob, sz) == 0);
     sg = sq_song();
     assert(sg->len == 4 && sg->mode == SQ_SONG_PLAY);

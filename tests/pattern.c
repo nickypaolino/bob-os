@@ -61,7 +61,7 @@ static void lane(int row)                         /* a drum track: SELECT to tha
     for (i = 0; i < row; i++) enc(H1_ENC_SELECT, 1);
 }
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
-static void clear_track(void) { h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(30); }
+static void clear_track(void) { h1_button(H1_BTN_SAVE, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_SAVE, 0); go(30); }
 /* play for a while, the note-ons from the start of it */
 static void play(int msec)
 {
@@ -142,7 +142,7 @@ int main(void)
 
     /* ---- conditions ---- */
     clear_track();
-    CHECK(!sq_track_used(0), "hold SEQ empties the track");
+    CHECK(!sq_track_used(0), "SAVE + OCT- empties the track");
     trig(0);
     press(BK[1]); go(20);                            /* BK2 = TRIG 1 on latched step 0 */
     for (i = 0; i < 30; i++) h1_encoder(H1_ENC_K4, 1), go(20);
@@ -820,6 +820,47 @@ int main(void)
         play(600);
         CHECK(nons >= 5, "and it plays");
         stop();
+    }
+
+    /* ---- whole-pattern copy (SEQ+EDIT+BK6 -> SEQ+BK2 -> Smart Paste SEQ+BK7) & SAVE+OCT-/+ track clear/undo ---- */
+    {
+        h1_init(44100);
+        st.seq[0] = SEQ_STEP;
+        sq_enter();
+        go(200);
+        sq_handle(SQ_DRUM, 0, 0, 1);                 /* P1 T1 step 0 kick */
+        sq_handle(SQ_SELECT, 1, 0, 0);
+        sq_handle(SQ_TOGGLE, 4, 0, 0);               /* P1 T2 step 4 note */
+        sq_handle(SQ_SELECT, 0, 0, 0);
+        go(50);
+        /* Holding SEQ for 1200ms must NOT clear active track */
+        h1_button(H1_BTN_SEQ, 1);
+        go(1200);
+        h1_button(H1_BTN_SEQ, 0);
+        go(50);
+        CHECK(sq_step_used(0, 0), "holding SEQ 1.2s no longer clears track");
+        /* SAVE + OCT- clears active track, SAVE + OCT+ undoes it */
+        h1_button(H1_BTN_SAVE, 1); go(20);
+        h1_button(H1_BTN_OCTDN, 1); go(20);
+        h1_button(H1_BTN_OCTDN, 0); h1_button(H1_BTN_SAVE, 0); go(50);
+        CHECK(!sq_step_used(0, 0), "SAVE + OCT- clears active track");
+        h1_button(H1_BTN_SAVE, 1); go(20);
+        h1_button(H1_BTN_OCTUP, 1); go(20);
+        h1_button(H1_BTN_OCTUP, 0); h1_button(H1_BTN_SAVE, 0); go(50);
+        CHECK(sq_step_used(0, 0), "SAVE + OCT+ undoes track clear");
+        /* Whole-pattern copy: SEQ + EDIT + BK6 on P1 -> SEQ + BK2 (P2) -> Smart Paste SEQ + BK7 */
+        h1_button(H1_BTN_SEQ, 1); h1_button(H1_BTN_EDIT, 1); go(20);
+        key(BK[5], 1); key(BK[5], 0); go(20);
+        h1_button(H1_BTN_EDIT, 0);
+        key(BK[1], 1); key(BK[1], 0); go(50);        /* switch to P2 */
+        CHECK(info().pat == 1, "SEQ+BK2 switches to P2");
+        key(BK[6], 1); key(BK[6], 0); go(50);        /* Smart Paste full Pattern on P2 */
+        h1_button(H1_BTN_SEQ, 0); go(50);
+        CHECK(sq_step_used(0, 0) && sq_step_used(1, 4), "SEQ+EDIT+BK6 + Smart Paste SEQ+BK7 copies all tracks P1->P2");
+        /* Undo brings P2 back empty */
+        h1_button(H1_BTN_EDIT, 1); h1_button(H1_BTN_OCTDN, 1); go(20);
+        h1_button(H1_BTN_OCTDN, 0); h1_button(H1_BTN_EDIT, 0); go(50);
+        CHECK(!sq_step_used(0, 0) && !sq_step_used(1, 4), "EDIT+OCT- undoes full pattern paste");
     }
 
     /* ---- any panel input in the sequencer ---- */

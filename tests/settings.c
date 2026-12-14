@@ -52,11 +52,13 @@ int main(void)
         }
     }
 
-    /* 3. Tab 4 (SYS) + HOLD EDIT -> K1 toggles OPT_EGGS, K3 opens Cartridge Bay C */
+    /* 3. Tab 4 (SYS) + HOLD EDIT -> K1 toggles OPT_EGGS, K3 (-1) ignored, K3 (+1) opens Cartridge Bay C */
     h1_button(H1_BTN_EDIT, 1); step_ms(20u);
     h1_encoder(H1_ENC_K1, 1); step_ms(20u);
     assert(opt[OPT_EGGS] == 1);
-    h1_encoder(H1_ENC_K3, 1); step_ms(20u); /* jumps to Cartridge Bay C */
+    h1_encoder(H1_ENC_K3, -1); step_ms(20u); /* CCW bump ignored */
+    assert(h1_settings_open() == 1 && h1_boot_stage() == 0);
+    h1_encoder(H1_ENC_K3, 1); step_ms(20u); /* CW turn jumps to Cartridge Bay C */
     h1_button(H1_BTN_EDIT, 0);
     assert(h1_settings_open() == 0 && h1_boot_stage() == 2);
     h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);
@@ -71,7 +73,11 @@ int main(void)
     h1_encoder(H1_ENC_SELECT, 1); /* 4 -> 0 */
     h1_encoder(H1_ENC_SELECT, 1); /* 0 -> 1 (STUDIO) */
     h1_encoder(H1_ENC_K1, 1);     /* MODE = MULTI */
-    h1_encoder(H1_ENC_K2, 16);    /* AUTO = 16 */
+    h1_encoder(H1_ENC_K2, -1);    /* AUTO wraps 0 (OFF) -> 16 (CH16) in 1 CCW click */
+    assert(opt[OPT_AUTO_CH] == 16);
+    h1_encoder(H1_ENC_K2, 1);     /* 16 -> 0 */
+    assert(opt[OPT_AUTO_CH] == 0);
+    h1_encoder(H1_ENC_K2, 16);    /* 0 -> 1 (1 turn = +1 detent) */
     h1_encoder(H1_ENC_K3, 3);     /* CLK = EXT+T */
     h1_encoder(H1_ENC_K4, 1);     /* MAP = GM */
     assert(opt[OPT_MIDI_MODE] == 1);

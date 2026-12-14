@@ -914,6 +914,20 @@ static SMALL void ui_button(int btn, int down)
         pt_do_undo(btn == H1_BTN_OCTUP);
         return;
     }
+    if (down && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && (btn_held & (1u << H1_BTN_SAVE))) {
+        btn_held |= 1u << btn;
+        btn_ms[btn] = now;
+        btn_fired[btn] = 3;
+        btn_fired[H1_BTN_SAVE] = 3;
+        pat_cancel_erase();
+        if (btn == H1_BTN_OCTDN) {
+            sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
+            toast("CLR SV+OCT+ UNDO", 0, 0, 0, -1);
+        } else {
+            pt_do_undo(0);
+        }
+        return;
+    }
     if (btn == H1_BTN_EDIT) {
         if (down)
             arm_drum_clear();
@@ -948,7 +962,7 @@ static SMALL void ui_button(int btn, int down)
             return;
         if (btn == H1_BTN_GLO)
             open_page(PG_GLO);
-        if (btn == H1_BTN_SEQ) {
+        if (btn == H1_BTN_SEQ && now - btn_ms[H1_BTN_SEQ] < 450u) {
             sq_info(&sqi);
             if (pt_drums()) {
                 int target = pt_mode != PM_PLAY ? PM_PLAY : PM_GRID;
@@ -1093,7 +1107,7 @@ SMALL void h1_toast(const char *text)
 static APART void holds(void)
 {
     /* hold EDIT: opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT), suppressed on PG_ENV/PG_LFO */
-    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() &&
+    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_EDIT)) && !(btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() &&
         now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 2;
         if (page != PG_ENV && page != PG_LFO && page != PG_MIDI && page != PG_PLAY) {
@@ -1111,13 +1125,6 @@ static APART void holds(void)
     if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 400u) {
         btn_fired[H1_BTN_GLO] = 1;
         mix_enter(mix_open == 2 ? 0 : 2, 1);
-    }
-    if (!boot_stage && !mix_open && !pt_held && !sqi.live && pt_mode != PM_NOTES && pt_mode != PM_SONG && !pt_seq_bk &&
-        (btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 850u) {
-        btn_fired[H1_BTN_SEQ] = 2;
-        seq_tap_ms = 0;
-        sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
-        toast("CLR ED+OCT- UNDO", 0, 0, 0, -1);
     }
     /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
      * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */

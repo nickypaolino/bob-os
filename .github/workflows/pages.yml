@@ -61,6 +61,29 @@ jobs:
           done
           printf '{"version":"%s","build":%s,"sha":"%s","tag":"%s","deployedAt":"%s"}\n' \
             "$version" "${GITHUB_RUN_NUMBER}" "$SHA" "$TAG" "$DEPLOYED_AT" > build/pages/version.json
+          # Inject pre-power version badge so exact build & URL are visible before clicking "Switch on" (keeps base/ clean)
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("build/pages/index.html")
+          html = p.read_text()
+          snippet = (
+            '<script>'
+            'fetch("./version.json",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(v=>{'
+            'if(!v||!v.tag||document.getElementById("bob-emu-ver"))return;'
+            'document.title=`bob-os ${v.tag} (${v.sha||""})`;'
+            'const a=document.createElement("a");a.id="bob-emu-ver";'
+            'const pin=location.pathname.includes("/"+v.tag+"/");'
+            'a.href=pin?location.href:`./${v.tag}/`;'
+            'a.textContent=`BOB-OS ${v.tag}${v.sha?" · "+v.sha:""}${pin?" (pinned)":""}`;'
+            'a.title=v.deployedAt?`Deployed ${v.deployedAt}`:"Open versioned build URL";'
+            'a.style.cssText="position:fixed;top:8px;right:10px;z-index:9999;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;color:#8ef5c8;background:rgba(12,16,20,0.86);border:1px solid rgba(142,245,200,0.38);border-radius:6px;padding:4px 8px;text-decoration:none;letter-spacing:0.02em;";'
+            'document.body.appendChild(a);'
+            '}).catch(()=>{});'
+            '</script></body>'
+          )
+          if "</body>" in html:
+              p.write_text(html.replace("</body>", snippet, 1))
+          PY
           # Also publish an immutable versioned subpath (/vX.Y.Z-bN/) alongside root (/)
           mkdir -p "build/pages/${TAG}"
           for item in build/pages/*; do

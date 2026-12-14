@@ -1109,8 +1109,13 @@ static SMALL int pat_button(int btn, int down)
     }
     if (btn == H1_BTN_EDIT && pt_mode == PM_SONG) {
         btn_held &= ~(1u << btn);
-        song_mute_edit ^= 1;
-        toast(song_mute_edit ? "MUTE EDIT ON" : "ROW MODE", 0, 0, 0, -1);
+        if (sq_song()->len == 0) {
+            song_mute_edit = 0;
+            toast("ADD ROW FIRST", 0, 0, 0, -1);
+        } else {
+            song_mute_edit ^= 1;
+            toast(song_mute_edit ? "MUTE EDIT ON" : "ROW MODE", 0, 0, 0, -1);
+        }
         return 1;
     }
     if (btn == H1_BTN_SEQ && pt_mode == PM_SONG) {
@@ -1155,7 +1160,10 @@ static SMALL void pt_op(int op, int kind, int b)
             toast("CLIP EMPTY", 0, 0, 0, -1);
             return;
         }
-        if (ck != kind) {
+        if (ck == SQC_PATTERN && kind == SQC_TRACK) {
+            kind = SQC_PATTERN;                  /* Smart Paste: SEQ+BK7 in PM_PLAY pastes full Pattern */
+            b = sqi.pat;
+        } else if (ck != kind) {
             toast("WRONG CLIP", 0, 0, 0, -1);
             return;
         }
@@ -1302,7 +1310,10 @@ static SMALL int pat_key(int key, int down)
                 pt_tap();
             } else if (b == SF_COPY || b == SF_PASTE || b == SF_CLEAR) {
                 int op = b == SF_COPY ? SQ_COPY : b == SF_PASTE ? SQ_PASTE : SQ_CLEAR;
-                if (pt_mode == PM_PLAY || pt_strip > 0)
+                if (edit) {
+                    btn_fired[H1_BTN_EDIT] = 1;
+                    pt_op(op, SQC_PATTERN, sqi.pat);
+                } else if (pt_mode == PM_PLAY || pt_strip > 0)
                     pt_op(op, SQC_TRACK, sqi.sel);
                 else
                     pt_op(op, SQC_PAGE, pt_page);
@@ -1359,6 +1370,7 @@ static SMALL int pat_key(int key, int down)
                 sq_post(SQ_SONG, SQG_PASTE, 0, 0);
                 toast("ROW PASTED", 0, 0, 0, -1);
             } else if (b == 7) {                  /* BK8: DEL */
+                if (sg->len <= 1) song_mute_edit = 0;
                 sq_post(SQ_SONG, SQG_DEL, 0, 0);
                 toast("ROW DELETED", 0, 0, 0, -1);
             } else if (b == 8) {                  /* BK9: SONG <-> ROW loop */
@@ -3435,7 +3447,7 @@ static SMALL APART void draw_mixer(void)
             else put_i(put_s(buf, "HP"), fv - 53);
             mix_col_draw(3, "FILTER", buf, (f32)fv * 0.01f, 1, 0, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         }
-        g_text(120.0f, 214.0f, edit ? "ALT: GLUE / WIDTH / BRIGHT / TUNE" : "HOLD EDIT: GLUE / WIDTH / BRIGHT / TUNE", 10.0f, 1.3f, 0.42f, 1);
+        fit_text(120.0f, 214.0f, edit ? "ALT: GLUE WIDTH BRIGHT TUNE" : "HOLD EDIT: GLUE WIDTH BRIGHT TUNE", 10.0f, 224.0f, 0.48f);
     } else if (mix_tab == 1 || mix_tab == 2) {   /* Tab 1 MIX 1-4 / Tab 2 MIX 5-8 */
         int base = mix_tab == 2 ? 4 : 0;
         mix_track_strip(p);
