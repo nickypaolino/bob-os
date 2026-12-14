@@ -1,7 +1,7 @@
 # Stems (USB audio's channels 3..10): three sequencer tracks on three instruments, then a fourth played over
 # them by hand; tools/h1_stems.py checks that each is on its own pair and that the stems add up to the master
 wait 600
-# track 1: two notes, recorded live (REC held and PLAY)
+# track 1 (the drums): two hits, recorded live (REC held and PLAY)
 press REC
 wait 50
 press PLAY
@@ -16,11 +16,13 @@ wait 150
 key 16 up
 wait 300
 tap REC
-# track 2 (EDIT + the second white key), on the third instrument: recorded over it as it plays
-press EDIT
+# track 2 (TRK + the second white key; EDIT + PRESET its instrument), on the third instrument: recorded over it as it plays
+key b0 down
 tapkey w1
-release EDIT
+key b0 up
+press EDIT
 turn PRESET 2
+release EDIT
 wait 800
 press REC
 wait 50
@@ -33,10 +35,12 @@ key 19 up
 wait 300
 tap REC
 # track 3, on the fourth
-press EDIT
+key b0 down
 tapkey w2
-release EDIT
+key b0 up
+press EDIT
 turn PRESET 1
+release EDIT
 wait 800
 press REC
 wait 50
@@ -48,12 +52,16 @@ wait 400
 key 7 up
 wait 300
 tap REC
-# track 4 in hand, on the fifth: played by hand, not recorded
-press EDIT
+# track 4 in hand, on the fifth: played by hand (KEYS), not recorded
+key b0 down
 tapkey w3
-release EDIT
+key b0 up
+press EDIT
 turn PRESET 1
+release EDIT
 wait 800
+key b8 down
+key b8 up
 usbwav stems.wav
 wait 3000
 key 3 down
@@ -61,13 +69,19 @@ wait 500
 key 3 up
 wait 1500
 usbwavstop
-# track 1 muted (EDIT + MUTE + its key): it keeps its stem (silent now), so nothing moves and the hand stays
-# on stem 4
+# track 1 muted (out of KEYS with EDIT + KEYS; MUTE, its key, MUTE): it keeps its stem (silent now), so
+# nothing moves and the hand stays on stem 4
 press EDIT
-key b5 down
-tapkey w0
-key b5 up
+key b8 down
+key b8 up
 release EDIT
+key b3 down
+key b3 up
+tapkey w0
+key b3 down
+key b3 up
+key b8 down
+key b8 up
 wait 600
 usbwav stems_mute.wav
 key 3 down

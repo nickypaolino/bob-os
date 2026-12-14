@@ -498,9 +498,12 @@ static SMALL int pat_button(int btn, int down)
             return 1;
         }
         if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && !pt_held && !pt_keys && !pt_nmask) {
+            int other = btn == H1_BTN_OCTUP ? H1_BTN_OCTDN : H1_BTN_OCTUP;
             btn_held |= 1u << btn;                /* the grid: OCT - / OCT + turn the page of steps */
-            btn_fired[btn] = 3;
-            pt_page_go(btn == H1_BTN_OCTUP ? 1 : -1);
+            btn_ms[btn] = now;
+            btn_fired[btn] = 0;                   /* (both held a second is still the USB host) */
+            if (!(btn_held >> other & 1u))
+                pt_page_go(btn == H1_BTN_OCTUP ? 1 : -1);
             return 1;
         }
         if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && pt_held) {

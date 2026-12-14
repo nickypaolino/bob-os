@@ -2,7 +2,10 @@
 #   ./build.sh --host, then app/build/host/h1_host tests/basic.txt app/build/host
 wait 600
 shot boot.png
-# a key sounds, and lets go
+# the sequencer's grid at boot, track 1 on the drums; KEYS (C#5) and a key sounds, and lets go
+key b8 down
+key b8 up
+wait 100
 key 7 down
 wait 50
 wav note.wav
@@ -24,16 +27,16 @@ wait 200
 # a screen reader hears where it is, then each change
 listen
 wait 100
-said HOME. DUST. WOW. MUFFLE. SWAY
+said HOME. TUNE. DECAY. PUNCH. DIRT
 turn PRESET 1
 wait 200
-said ORBIT. NEBULA
+said URCHIN. KEYS
 turn ALGO 1
 wait 200
-said ORBIT. DRIFT
+said URCHIN. BELL
 turn K1 3
 wait 600
-said SWEEP
+said RATIO
 tap FX
 wait 100
 said PAGE
@@ -49,9 +52,12 @@ tap SAVE
 wait 200
 reboot
 wait 600
+key b8 down
+key b8 up
+wait 100
 turn ALGO 1
 wait 200
-said ORBIT. PULSAR
+said URCHIN. BASS
 # live recording: REC held and PLAY; a key played goes into the pattern, REC ends the recording
 press REC
 wait 50
@@ -86,12 +92,12 @@ reboot
 wait 600
 where
 wait 100
-said h1. COZY. TINE
+said h1. BONK. BOOM
 reboot
 wait 600
 where
 wait 100
-said h1. ORBIT
+said h1. URCHIN
 # the pattern survives a power-off: record into it, stop with PLAY, let the tails go (the bank is
 # written then), cut the power, and PLAY after the start plays it
 press REC

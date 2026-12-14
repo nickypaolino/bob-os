@@ -44,7 +44,7 @@ static void press(int k) { key(k, 1); key(k, 0); }
 
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-enum { PAGE1, PAGE2, PAGE3, PAGE4, FILL, MUTE, TRK, PTN, COPY, PASTE, CLEAR };
+enum { TRK, PTN, BANK, MUTE, FILL, COPY, CLEAR, PASTE, KEYS, SOUND, TAP };
 
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
 static void trig(int w) { press(W[w]); }
@@ -83,6 +83,9 @@ int main(void)
     /* ---- into pattern mode, and the grid ---- */
     h1_button(H1_BTN_SEQ, 1); go(800); h1_button(H1_BTN_SEQ, 0); go(100);
     CHECK(st.seq[0] == SEQ_STEP, "holding SEQ goes to the pattern sequencer");
+    CHECK(sq_is_drum(0) && insts[st.inst] == &inst_bonk, "track 1 starts with the drum kit");
+    h1_control_set(H1_ENC_PRESET, 0);                /* (COZY on track 1 for the melodic checks) */
+    go(100);
     CHECK(info().sel == 0 && st.inst == PART_INST(sq_pattern()->trk[0].part), "track 1's instrument is in hand");
     tap(H1_BTN_REC);
     for (i = 0; i < 16; i += 4)
@@ -191,11 +194,11 @@ int main(void)
         play(4300);
         CHECK(nons > 4, "both tracks play");
         stop();
-        combo(MUTE, 1); go(30);
+        press(BK[MUTE]); trig(1); press(BK[MUTE]); go(30);
         play(4200);
         CHECK(nons == 2, "a muted track is silent: track 1's two bars are left");
         stop();
-        combo(MUTE, 1); go(30);
+        press(BK[MUTE]); trig(1); press(BK[MUTE]); go(30);
         CHECK(sq_pattern()->trk[1].len == len && !sq_pattern()->trk[1].mute, "unmuted");
     }
     clear_track(); combo(TRK, 0); go(60); clear_track();
@@ -360,17 +363,16 @@ int main(void)
 
     /* ---- a drum key held, then EDIT: that drum off the track ---- */
     h1_init(44100);
-    for (int n = 0; n < NINST && insts[h1_instrument()] != &inst_bonk; n++)
-        h1_encoder(H1_ENC_PRESET, 1);
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
     {
         const int a = 1 << 0, b = 1 << 2;           /* kick and snare */
-        press(BK[0]); sq_handle(SQ_DRUM, 0, 0, 1); sq_handle(SQ_DRUM, 0, 2, 1);
+        sq_handle(SQ_DRUM, 0, 0, 1); sq_handle(SQ_DRUM, 0, 2, 1);
         sq_handle(SQ_DRUM, 4, 0, 1); sq_handle(SQ_DRUM, 4, 2, 1);
         CHECK(sq_drum_bits(sq_step(0, 0)) == (a | b), "two drums on a step");
         st.octave = 0;
+        h1_keys_mode(1);                            /* (KEYS: the keys play the drums) */
         key(W[4], 1);                               /* (a key of the keyboard that plays some drum) */
         {
             int d = 1 << ((53 + W[4]) % 12);
@@ -385,8 +387,6 @@ int main(void)
 
     /* ---- drum lanes: SELECT chooses, white keys are the steps, black keys are the functions ---- */
     h1_init(44100);
-    for (int n = 0; n < NINST && insts[h1_instrument()] != &inst_bonk; n++)
-        h1_encoder(H1_ENC_PRESET, 1);
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
@@ -409,8 +409,8 @@ int main(void)
         CHECK(sq_drum_bits(sq_step(0, 0)) == (m & ~1), "a tap on a step that has the drum takes it off");
         trig(0);
         CHECK(sq_drum_bits(sq_step(0, 0)) == m, "and puts it back");
-        press(BK[PAGE2]);
-        CHECK(sq_drum_bits(sq_step(0, 0)) == m && strstr(h1_toast_now(), "PAST END"), "a black key is a function on a drum track too");
+        press(BK[TAP]);
+        CHECK(sq_drum_bits(sq_step(0, 0)) == m && strstr(h1_toast_now(), "TAP"), "a black key is a function on a drum track too");
         nons = 0; play(300); stop();
         CHECK(nons >= 6, "all six sound");
         lane(0);
@@ -431,12 +431,10 @@ int main(void)
 
     /* ---- chords: a step held, SEL, and the notes played ---- */
     h1_init(44100);
-    for (int n = 0; n < NINST && insts[h1_instrument()] == &inst_bonk; n++)
-        h1_encoder(H1_ENC_PRESET, 1);
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
-    h1_button(H1_BTN_EDIT, 1); go(20); press(W[2]); h1_button(H1_BTN_EDIT, 0); go(100);
+    combo(TRK, 2); go(100);
     tap(H1_BTN_REC);
     {
         const SqStep *q;
@@ -484,6 +482,9 @@ int main(void)
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
+    h1_keys_mode(1);                                 /* (the keys play: KEYS, and COZY in hand) */
+    h1_control_set(H1_ENC_PRESET, 0);
+    go(100);
     {
         static int32_t out[64];
         InstParams *ip = &st.ip[st.inst];
@@ -514,8 +515,8 @@ int main(void)
     sq_enter();
     go(200);
     tap(H1_BTN_REC); trig(0);
-    h1_button(H1_BTN_EDIT, 1); key(BK[MUTE], 1); press(W[9]); key(BK[MUTE], 0); h1_button(H1_BTN_EDIT, 0); go(60);
-    CHECK(info().solo == 2, "MUTE + key 10 solos track 2");
+    press(BK[MUTE]); h1_button(H1_BTN_EDIT, 1); press(W[1]); h1_button(H1_BTN_EDIT, 0); press(BK[MUTE]); go(60);
+    CHECK(info().solo == 2, "mute mode, EDIT + key 2 solos track 2");
     nons = 0; play(400); stop();
     CHECK(nons == 0, "the others are silent");
     st.keys[3] = 1;

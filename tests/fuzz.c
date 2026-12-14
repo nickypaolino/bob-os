@@ -300,11 +300,18 @@ static void part_state(int rounds)
     /* a good state comes back, wherever the buffer sits */
     for (k = 1; k < 4; k++) {
         fresh(0);
-        h1_encoder(H1_ENC_PRESET, 3 + k);
+        h1_encoder(H1_ENC_K1, 3 + k);                /* (a knob of the sound in hand: the state's own) */
         memcpy(odd + k, h1_state(&size), size);
         fresh(0);
-        if (h1_state_load(odd + k, size) != 0 || h1_instrument() != 3 + k)
-            die("a good state was refused at an odd address", k, h1_instrument(), 0, 0);
+        {
+            uint32_t again;
+            const uint8_t *back;
+            if (h1_state_load(odd + k, size) != 0)
+                die("a good state was refused at an odd address", k, 0, 0, 0);
+            back = h1_state(&again);
+            if (again != size || memcmp(back, odd + k, size))
+                die("a good state from an odd address did not come back as it was", k, (int)again, (int)size, 0);
+        }
     }
     /* what is not this version's is refused and changes nothing */
     fresh(0);
@@ -407,7 +414,9 @@ static void part_panel(int steps)
     part = "panel";
     for (inst = 0; inst < h1_instrument_count(); inst++) {
         fresh(inst & 1 ? 0xFFFF0000u : 0u);
-        h1_encoder(H1_ENC_PRESET, inst);
+        h1_control_set(H1_ENC_PRESET, inst);                 /* (the track in hand gets it) */
+        if (inst & 2)
+            h1_keys_mode(1);                                 /* KEYS half the time, the grid the rest */
         for (n = 0; n < steps; n++) {
             poke(1);
             if (n % 4 == 0)
@@ -427,6 +436,7 @@ static void part_long(void)
     int inst, algo, k, n;
     part = "long notes";
     fresh(0);
+    h1_keys_mode(1);                                         /* (KEYS: the keys play, PRESET and ALGO are the sound's) */
     for (inst = 0; inst < h1_instrument_count(); inst++) {
         for (algo = 0; algo < nalgos(inst); algo++) {
             for (k = 0; k < 4; k++)                          /* the knobs at their ends, mostly */

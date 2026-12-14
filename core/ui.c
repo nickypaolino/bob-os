@@ -501,7 +501,7 @@ static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes d
     int k;
     pt_wipe = 0;
     sq_info(&sqi);
-    if (!sq_is_drum(sqi.sel) || pt_held || sqi.steprec)
+    if (!sq_is_drum(sqi.sel) || pt_held || sqi.steprec || !pt_keys)   /* (KEYS: in the grid the keys are steps) */
         return;
     for (k = 0; k < H1_NKEYS; k++)
         if (key_down[k])

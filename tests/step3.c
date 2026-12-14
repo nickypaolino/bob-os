@@ -37,7 +37,7 @@ static void key(int k, int down) { h1_key(k, down); go(15); }
 static void press(int k) { key(k, 1); key(k, 0); }
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-enum { PAGE1, PAGE2, PAGE3, PAGE4, FILL, MUTE, TRK, PTN, COPY, PASTE, CLEAR };
+enum { TRK, PTN, BANK, MUTE, FILL, COPY, CLEAR, PASTE, KEYS, SOUND, TAP };
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
 static void enc(int e, int d) { h1_encoder(e, d); go(120); }
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
@@ -56,14 +56,14 @@ static int voice_of(int note)
             return v;
     return -1;
 }
-/* a fresh h1 with track 1 on a sound that is not BONK, the grid off */
+/* a fresh h1 with track 1 on COZY (it starts on the drums), grid recording off */
 static void fresh(void)
 {
     h1_init(44100);
-    for (int n = 0; n < NINST && insts[h1_instrument()] == &inst_bonk; n++)
-        h1_encoder(H1_ENC_PRESET, 1);
     sq_enter();
     go(200);
+    h1_control_set(H1_ENC_PRESET, 0);
+    go(100);
 }
 
 int main(void)
@@ -246,8 +246,6 @@ int main(void)
 
     /* ---- a drum track: SELECT picks the lane, heard when stopped ---- */
     h1_init(44100);
-    for (int n = 0; n < NINST && insts[h1_instrument()] != &inst_bonk; n++)
-        h1_encoder(H1_ENC_PRESET, 1);
     sq_enter();
     go(200);
     tap(H1_BTN_REC);
