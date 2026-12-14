@@ -192,34 +192,21 @@ static void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
     v->s[4] = at; v->s[5] = an; v->s[6] = am; v->s[7] = sw; v->s[9] = ph; v->s[11] = fb; v->s[12] = hold; v->s[13] = hc;
 }
 
-/* ---- picture: Full-Screen 240x240 Kinetic Dark-Techno Percussion Storm ---------------- */
-typedef struct Shape {
-    f32 x, y, sz, rot, vx, vy, vs, vr;           /* layout springs */
-    f32 kx, ky, kvx, kvy;                        /* blast-wave recoil & collision scatter springs */
-    f32 e, pop, popv, ring, fall, fallv;         /* hit glow, recoil pop, expanding outline, JUNK bounce */
-} Shape;
-static Shape sh[NDRUM];
+/* ---- picture: Full-Screen 240x240 Brutalist Dark-Techno Drum Reactor ------------------ */
+typedef struct Pylon {
+    f32 x, y, vx, vy;                            /* layout springs across full 240x240 */
+    f32 kx, ky, kvx, kvy;                        /* blast-wave recoil springs */
+    f32 rot, vr;                                 /* orientation spring */
+    f32 e, pop, popv, ring, fall, fallv;         /* flash, recoil pop, shock ring, JUNK floor slam */
+} Pylon;
+
+static Pylon py[NDRUM];
 static uint32_t seen_serial[NVOICE];
 static uint32_t grain_seed = 1;
-static f32 grain_t, jit[NDRUM][2], kick_wave, kick_wv_a, kick_x, kick_y;
-
-/* Home composition (BOOM): edge-to-edge full-screen tectonic layout */
-static const f32 HOME[NDRUM][4] = {
-    {74, 152, 48, 0.0f},       /* kick: massive bass reactor */
-    {22, 102, 14, 0.02f},      /* rim: razor cross */
-    {176, 86, 38, 0.02f},      /* snare: shattered delta */
-    {54, 48, 30, -0.07f},      /* clap: three guillotine slats */
-    {30, 212, 20, 0.04f},      /* low tom: armored plate */
-    {124, 34, 18, 0.0f},       /* mid tom: radar target */
-    {204, 34, 19, 0.0f},       /* hat: shrapnel star */
-    {216, 134, 12, 0.0f},      /* high tom: resonance ring */
-    {152, 218, 34, 0.0f},      /* shaker: lightning ribbon */
-    {124, 106, 17, -0.03f},    /* cowbell: brutalist anvil */
-    {132, 138, 92, 0.10f},     /* open hat: full-screen scythe arc */
-    {202, 194, 28, 0.0f},      /* crash: explosive nova */
-};
-static const uint8_t ORDER[NDRUM] = {OHAT, KICK, SNARE, CLAP, COW, TOML, TOMM, TOMH, HAT, SHAKE, RIM, CRASH};
-static const f32 NEST[NDRUM] = {46, 104, 70, 19, 34, 31, 58, 24, 86, 27, 114, 13};
+static f32 grain_t, jit[NDRUM][2];
+static f32 hex_rot_a, hex_rot_b, hex_slam, hex_slam_v;
+static f32 tri_flash_a, tri_flash_b, core_pop, core_pop_v;
+static f32 kick_wave, kick_wv_a, shake_mag, cross_a, cross_x, cross_y, lev_s;
 
 static f32 hashf(uint32_t i)
 {
@@ -232,7 +219,7 @@ static APART void bonk_bolt(f32 x0, f32 y0, f32 x1, f32 y1, f32 amp, int segs, f
 {
     f32 dx = x1 - x0, dy = y1 - y0, len = sqrtfx(dx * dx + dy * dy);
     f32 nx = len > 0.1f ? -dy / len : 0.0f, ny = len > 0.1f ? dx / len : 0.0f;
-    f32 px = x0, py = y0;
+    f32 px = x0, py0 = y0;
     int i;
     if (len < 2.0f || a < 0.02f)
         return;
@@ -242,260 +229,244 @@ static APART void bonk_bolt(f32 x0, f32 y0, f32 x1, f32 y1, f32 amp, int segs, f
         f32 off = (i < segs) ? (hashf(seed + (uint32_t)i * 31u) * 2.0f - 1.0f) * amp * env : 0.0f;
         f32 qx = x0 + dx * u + nx * off;
         f32 qy = y0 + dy * u + ny * off;
-        g_line(px, py, qx, qy, w, a);
-        px = qx; py = qy;
+        g_line(px, py0, qx, qy, w, a);
+        px = qx; py0 = qy;
     }
 }
 
-static APART void layout(int algo, int i, f32 t, f32 beat_p, f32 punch, f32 *o)
+/* 12 outer industrial pylon positions spanning the full 240x240 display for each algorithm */
+static APART void pylon_layout(int algo, int i, f32 t, f32 beat_p, f32 punch, f32 tune, f32 *o)
 {
-    f32 a, ph = (f32)i * 0.27f;
-    o[0] = HOME[i][0] + 6.5f * sin_turns(t * (0.045f + 0.004f * (f32)i) + ph);
-    o[1] = HOME[i][1] + 5.5f * cos_turns(t * (0.037f + 0.005f * (f32)i) + ph * 1.3f);
-    o[2] = HOME[i][2];
-    o[3] = HOME[i][3] + 0.015f * sin_turns(t * 0.06f + ph);
+    f32 a, r, ph = (f32)i * 0.27f;
     switch (algo) {
-    default:
+    default:                                     /* BOOM: wide perimeter ring framing 240x240 */
+        a = (f32)i / 12.0f + t * 0.016f;
+        r = 101.0f + 8.0f * (1.0f - tune) + 4.5f * beat_p + ((i & 1) ? 4.0f : -3.0f);
+        o[0] = 120.0f + r * cos_turns(a);
+        o[1] = 120.0f + r * sin_turns(a);
+        o[2] = a + 0.25f;
         break;
-    case 1: {                                    /* SNAP: kinetic industrial phase-matrix across full 240x240 */
+    case 1: {                                    /* SNAP: full-screen 4x3 laser cross-matrix */
         int row = i / 4, col = i % 4;
         f32 dir = (row & 1) ? 1.0f : -1.0f;
         f32 wave = sin_turns(t * 0.14f + (f32)row * 0.33f);
-        o[0] = 28.0f + (f32)col * 61.0f + dir * (14.0f * wave + 6.0f * beat_p * punch);
-        o[1] = 44.0f + (f32)row * 74.0f + ((col & 1) ? -1.0f : 1.0f) * 8.0f * cos_turns(t * 0.11f + (f32)col * 0.25f);
-        o[2] = i == OHAT ? 24.0f : (i == KICK ? 25.0f : 18.0f);
-        o[3] = dir * 0.04f * wave;
+        o[0] = 20.0f + (f32)col * 66.7f + dir * (10.0f * wave + 5.0f * beat_p * punch);
+        o[1] = 24.0f + (f32)row * 96.0f + ((col & 1) ? -1.0f : 1.0f) * 6.0f * cos_turns(t * 0.11f + (f32)col * 0.25f);
+        o[2] = dir * 0.06f * wave;
         break;
     }
-    case 2: {                                    /* DUST: zero-g roaming shrapnel storm across 0..240 */
-        f32 fx = 0.035f + 0.008f * (f32)(i % 5);
-        f32 fy = 0.029f + 0.007f * (f32)(i % 4);
-        o[0] = 120.0f + 98.0f * sin_turns(t * fx + hashf((uint32_t)i * 7u + 1u));
-        o[1] = 120.0f + 96.0f * cos_turns(t * fy + hashf((uint32_t)i * 7u + 2u));
-        o[2] = HOME[i][2] * 0.68f;
-        o[3] = hashf((uint32_t)i * 7u + 3u) + t * 0.065f * (i & 1 ? 1.0f : -1.0f);
+    case 2:                                      /* DUST: wide roaming orbital shrapnel across 0..240 */
+        o[0] = 120.0f + 104.0f * sin_turns(t * (0.032f + 0.007f * (f32)(i % 5)) + hashf((uint32_t)i * 7u + 1u));
+        o[1] = 120.0f + 102.0f * cos_turns(t * (0.027f + 0.006f * (f32)(i % 4)) + hashf((uint32_t)i * 7u + 2u));
+        o[2] = hashf((uint32_t)i * 7u + 3u) + t * 0.08f * (i & 1 ? 1.0f : -1.0f);
         break;
-    }
-    case 3: {                                    /* WOOD: twin counter-swinging hydraulic pendulums */
+    case 3: {                                    /* WOOD: twin full-height vertical hydraulic columns */
         f32 side = (i & 1) ? 1.0f : -1.0f;
-        f32 sway = 22.0f * sin_turns(t * 0.16f + (f32)(i / 2) * 0.14f);
-        o[0] = 120.0f + side * (56.0f - 10.0f * beat_p) + side * sway;
-        o[1] = 28.0f + (f32)(i / 2) * 37.0f;
-        o[2] = 14.0f + 6.0f * hashf((uint32_t)i + 40u);
-        o[3] = side * sway * 0.004f;
+        f32 clamp_x = 92.0f - (18.0f + 14.0f * punch) * beat_p - 10.0f * tune;
+        o[0] = 120.0f + side * clamp_x;
+        o[1] = 18.0f + (f32)(i / 2) * 40.8f + 5.0f * sin_turns(t * 0.12f + ph);
+        o[2] = side * 0.25f;
         break;
     }
-    case 4:                                      /* TIN: full-screen orbital turbine (r=98) */
-        a = (f32)i / 12.0f + t * 0.038f;
-        o[0] = 120.0f + (96.0f + 6.0f * beat_p) * cos_turns(a);
-        o[1] = 120.0f + (96.0f + 6.0f * beat_p) * sin_turns(a);
-        o[2] = 16.0f;
-        o[3] = a + 0.25f;
+    case 4:                                      /* TIN: spinning outer saw-turbine stator ring */
+        a = (f32)i / 12.0f + t * (0.055f + 0.055f * punch);
+        r = 104.0f + 6.0f * (1.0f - tune) + 4.0f * beat_p;
+        o[0] = 120.0f + r * cos_turns(a);
+        o[1] = 120.0f + r * sin_turns(a);
+        o[2] = a + 0.125f;
         break;
-    case 5:                                      /* TABLA: colossal edge-to-edge nested mandalas */
-        o[0] = 120.0f + 6.0f * sin_turns(t * 0.07f + (f32)i * 0.19f);
-        o[1] = 120.0f + 6.0f * cos_turns(t * 0.06f + (f32)i * 0.23f);
-        o[2] = NEST[i];
-        o[3] = (f32)i * 0.03f + t * (0.018f + 0.004f * (f32)(i & 3)) * (i & 1 ? 1.0f : -1.0f);
+    case 5:                                      /* TABLA: nested full-screen harmonic interference nodes */
+        a = (f32)i / 12.0f + t * 0.024f * (i & 1 ? 1.0f : -1.0f);
+        r = (i & 1) ? 110.0f : 96.0f;
+        r += 5.0f * sin_turns(t * 0.15f + (f32)i * 0.25f);
+        o[0] = 120.0f + r * cos_turns(a);
+        o[1] = 120.0f + r * sin_turns(a);
+        o[2] = a;
         break;
-    case 6: {                                    /* ZAP: corner-to-corner diagonal railgun volley */
-        f32 u = (f32)i / 11.0f;
-        f32 slide = 8.0f * sin_turns(t * 0.18f + u);
-        o[0] = 20.0f + u * 200.0f + slide;
-        o[1] = 218.0f - u * 196.0f + slide;
-        o[2] = 14.0f + (f32)(i % 3) * 3.5f;
-        o[3] = -0.125f;
+    case 6: {                                    /* ZAP: corner-to-corner X-railgun barrel pylons */
+        int arm = i & 1;
+        f32 u = (f32)(i / 2) / 5.0f;
+        f32 s = 16.0f + u * 208.0f + 7.0f * sin_turns(t * 0.18f + ph);
+        o[0] = s;
+        o[1] = arm ? s : (240.0f - s);
+        o[2] = arm ? 0.125f : -0.125f;
         break;
     }
-    case 7:                                      /* JUNK: full-width gravity scrapyard pit */
-        o[2] = 13.0f + 15.0f * hashf((uint32_t)i + 90u);
-        o[0] = 20.0f + (f32)((i * 5) % 12) * 18.2f + 6.0f * sin_turns(t * 0.05f + (f32)i * 0.4f);
-        o[1] = 228.0f - o[2] - (f32)(i % 3) * 24.0f * hashf((uint32_t)i + 70u);
-        o[3] = hashf((uint32_t)i + 80u) * 0.35f - 0.17f;
+    case 7:                                      /* JUNK: heavy scrapyard pylons piled over full-width floor */
+        o[0] = 16.0f + (f32)((i * 5) % 12) * 18.8f + 4.0f * sin_turns(t * 0.04f + ph);
+        o[1] = 212.0f - (f32)(i % 3) * 18.0f * hashf((uint32_t)i + 70u);
+        o[2] = hashf((uint32_t)i + 80u) * 0.35f - 0.17f;
         break;
     }
 }
 
-/* One scary/industrial drum shape at (x, y), radius s, angle r, hit glow fill, alpha a, stroke w */
-static APART void shape(int type, f32 x, f32 y, f32 s, f32 r, f32 fill, f32 a, f32 w)
+/* Brutalist industrial pylon terminal node at (x, y) */
+static APART void draw_pylon(f32 x, f32 y, f32 sz, f32 rot, f32 flash, f32 a, f32 w)
 {
-    f32 c = cos_turns(r), sn = sin_turns(r), xy[16];
-    int i;
-#define PX(u, v) (x + ((u) * c - (v) * sn) * s)
-#define PY(u, v) (y + ((u) * sn + (v) * c) * s)
-    switch (type) {
-    case KICK:
-        if (fill > 0.02f) g_disc(x, y, s * 0.88f, fill * 0.65f);
-        g_ring(x, y, s, w + 0.6f, a);
-        g_ring(x, y, s * (0.48f + 0.18f * fill), maxf(1.0f, w * 0.65f), a * 0.85f);
-        if (fill > 0.05f) {
-            for (i = 0; i < 4; i++) {
-                f32 ang = (f32)i * 0.25f + r;
-                g_line(x + cos_turns(ang) * s * 0.72f, y + sin_turns(ang) * s * 0.72f,
-                       x + cos_turns(ang) * s * 1.15f, y + sin_turns(ang) * s * 1.15f, w * 0.8f, a);
-            }
-        }
-        break;
-    case RIM:
-        g_line(PX(-1.05f, 0), PY(-1.05f, 0), PX(1.05f, 0), PY(1.05f, 0), w + 1.0f + 3.2f * fill, a);
-        g_line(PX(0, -1.05f), PY(0, -1.05f), PX(0, 1.05f), PY(0, 1.05f), w + 1.0f + 3.2f * fill, a);
-        g_ring(x, y, s * 0.45f, 1.1f, a * 0.75f);
-        break;
-    case SNARE:
-        xy[0] = PX(0, -1.05f);     xy[1] = PY(0, -1.05f);
-        xy[2] = PX(0.96f, 0.76f);  xy[3] = PY(0.96f, 0.76f);
-        xy[4] = PX(-0.96f, 0.76f); xy[5] = PY(-0.96f, 0.76f);
-        if (fill > 0.02f) g_fill(xy, 3, fill * 0.72f);
-        g_poly(xy, 3, 1, w, a);
-        xy[0] = PX(0, 0.62f);      xy[1] = PY(0, 0.62f);
-        xy[2] = PX(-0.55f, -0.35f); xy[3] = PY(-0.55f, -0.35f);
-        xy[4] = PX(0.55f, -0.35f);  xy[5] = PY(0.55f, -0.35f);
-        g_poly(xy, 3, 1, maxf(1.0f, w * 0.55f), a * (0.45f + 0.55f * fill));
-        break;
-    case CLAP: {
-        f32 sp = 0.60f + 0.22f * fill;
-        for (i = -1; i <= 1; i++) {
-            f32 v = (f32)i * sp;
-            xy[0] = PX(-1.05f, v - 0.16f); xy[1] = PY(-1.05f, v - 0.16f);
-            xy[2] = PX(1.05f, v - 0.16f);  xy[3] = PY(1.05f, v - 0.16f);
-            xy[4] = PX(0.92f, v + 0.16f);  xy[5] = PY(0.92f, v + 0.16f);
-            xy[6] = PX(-0.92f, v + 0.16f); xy[7] = PY(-0.92f, v + 0.16f);
-            if (fill > 0.02f) g_fill(xy, 4, fill * 0.85f);
-            g_poly(xy, 4, 1, w * 0.8f, a);
-        }
-        break;
-    }
-    case TOML:
-        xy[0] = PX(-1, -1); xy[1] = PY(-1, -1);
-        xy[2] = PX(1, -1);  xy[3] = PY(1, -1);
-        xy[4] = PX(1, 1);   xy[5] = PY(1, 1);
-        xy[6] = PX(-1, 1);  xy[7] = PY(-1, 1);
-        if (fill > 0.02f) g_fill(xy, 4, fill * 0.72f);
-        g_poly(xy, 4, 1, w, a);
-        g_line(PX(-0.6f, -0.6f), PY(-0.6f, -0.6f), PX(0.6f, 0.6f), PY(0.6f, 0.6f), 1.1f, a * 0.65f);
-        break;
-    case TOMM:
-        g_ring(x, y, s, w, a);
-        g_ring(x, y, s * 0.66f, 1.0f, a * 0.55f);
-        g_disc(x, y, s * (0.32f + 0.52f * fill), maxf(a * 0.9f, fill));
-        break;
-    case HAT:
-        for (i = 0; i < 8; i++) {
-            f32 an = (f32)i * 0.125f + r;
-            f32 rr = (i & 1) ? 0.55f : 0.95f;
-            f32 px = x + cos_turns(an) * s * rr, py = y + sin_turns(an) * s * rr;
-            g_line(x, y, px, py, maxf(1.0f, w * 0.45f), a * (0.45f + 0.55f * fill));
-            g_disc(px, py, s * (0.11f + 0.16f * fill) + w * 0.25f, a);
-        }
-        break;
-    case TOMH:
-        g_ring(x, y, s, w + 1.4f + 4.0f * fill, a);
-        g_arc(x, y, s * 0.62f, r, r + 0.55f, 1.3f, a * 0.75f);
-        break;
-    case SHAKE:
-        for (i = 0; i < 7; i++) {
-            f32 u = -1.05f + (f32)i * (2.1f / 6.0f);
-            f32 v = (i & 1 ? 0.34f : -0.34f) * (1.0f + 1.6f * fill);
-            xy[2 * i] = PX(u, v);
-            xy[2 * i + 1] = PY(u, v);
-        }
-        g_poly(xy, 7, 0, w, a);
-        break;
-    case COW:
-        xy[0] = PX(-0.56f, -1); xy[1] = PY(-0.56f, -1);
-        xy[2] = PX(0.56f, -1);  xy[3] = PY(0.56f, -1);
-        xy[4] = PX(1.0f, 1);    xy[5] = PY(1.0f, 1);
-        xy[6] = PX(-1.0f, 1);   xy[7] = PY(-1.0f, 1);
-        if (fill > 0.02f) g_fill(xy, 4, fill * 0.8f);
-        g_poly(xy, 4, 1, w, a);
-        g_line(PX(-0.4f, 0), PY(-0.4f, 0), PX(0.4f, 0), PY(0.4f, 0), 1.3f + 1.5f * fill, a * 0.85f);
-        break;
-    case OHAT:
-        g_arc(x, y, s, r + 0.02f, r + 0.62f + 0.30f * fill, w * 0.75f + 2.4f * fill, a);
-        g_disc(x + s * cos_turns(r + 0.02f), y + s * sin_turns(r + 0.02f), 3.5f + 3.5f * fill, a);
-        break;
-    default:                                     /* CRASH: jagged shrapnel nova */
-        for (i = 0; i < 10; i++) {
-            f32 an = (f32)i * 0.1f + r;
-            f32 l0 = 0.25f - 0.18f * fill;
-            f32 l1 = (i & 1 ? 0.72f : 1.08f) * (1.0f + 0.52f * fill);
-            g_line(x + cos_turns(an) * s * l0, y + sin_turns(an) * s * l0,
-                   x + cos_turns(an) * s * l1, y + sin_turns(an) * s * l1, w * 0.8f, a);
-        }
-        break;
-    }
+    f32 c = cos_turns(rot), sn = sin_turns(rot), xy[8];
+#define PX(u, v) (x + ((u) * c - (v) * sn) * sz)
+#define PY(u, v) (y + ((u) * sn + (v) * c) * sz)
+    xy[0] = PX(0.0f, -1.1f); xy[1] = PY(0.0f, -1.1f);
+    xy[2] = PX(0.75f, 0.0f); xy[3] = PY(0.75f, 0.0f);
+    xy[4] = PX(0.0f, 1.1f);  xy[5] = PY(0.0f, 1.1f);
+    xy[6] = PX(-0.75f, 0.0f); xy[7] = PY(-0.75f, 0.0f);
+    if (flash > 0.04f)
+        g_fill(xy, 4, flash * 0.78f);
+    g_poly(xy, 4, 1, w, a);
+    g_line(PX(-1.25f, 0.0f), PY(-1.25f, 0.0f), PX(1.25f, 0.0f), PY(1.25f, 0.0f), maxf(1.0f, w * 0.65f), a * (0.55f + 0.45f * flash));
+    g_disc(x, y, sz * (0.22f + 0.25f * flash), a);
 #undef PX
 #undef PY
+}
+
+/* Full-screen tectonic triangle (r = 102..118+); fractures when frac > 0, morphs aspect in WOOD/ZAP */
+static APART void draw_tectonic_tri(f32 cx, f32 cy, f32 rx, f32 ry, f32 rot, f32 frac, f32 flash, f32 w, f32 a, int inner_bevel)
+{
+    f32 vx[3], vy[3], xy[6];
+    int i;
+    for (i = 0; i < 3; i++) {
+        f32 an = rot + (f32)i * (1.0f / 3.0f);
+        vx[i] = cx + rx * cos_turns(an);
+        vy[i] = cy + ry * sin_turns(an);
+        xy[2 * i] = vx[i];
+        xy[2 * i + 1] = vy[i];
+    }
+    if (flash > 0.03f && frac < 0.15f)
+        g_fill(xy, 3, flash * 0.18f);
+
+    if (frac > 0.06f) {
+        for (i = 0; i < 3; i++) {
+            int j = (i + 1) % 3;
+            f32 mx = 0.5f * (vx[i] + vx[j]), my = 0.5f * (vy[i] + vy[j]);
+            f32 dx = mx - cx, dy = my - cy;
+            f32 inv = rsqrtf(dx * dx + dy * dy + 1.0f);
+            f32 shift = frac * (9.0f + 16.0f * flash);
+            f32 sx = dx * inv * shift, sy = dy * inv * shift;
+            f32 gap = 0.08f + 0.14f * frac;
+            f32 ax = lerpf(vx[i], vx[j], 0.5f - gap) + sx;
+            f32 ay = lerpf(vy[i], vy[j], 0.5f - gap) + sy;
+            f32 bx = lerpf(vx[i], vx[j], 0.5f + gap) + sx;
+            f32 by = lerpf(vy[i], vy[j], 0.5f + gap) + sy;
+            g_line(vx[i] + sx * 0.45f, vy[i] + sy * 0.45f, ax, ay, w, a);
+            g_line(bx, by, vx[j] + sx * 0.45f, vy[j] + sy * 0.45f, w, a);
+        }
+    } else {
+        g_poly(xy, 3, 1, w, a);
+    }
+
+    if (inner_bevel) {
+        for (i = 0; i < 3; i++) {
+            xy[2 * i] = cx + (vx[i] - cx) * 0.85f;
+            xy[2 * i + 1] = cy + (vy[i] - cy) * 0.85f;
+        }
+        g_poly(xy, 3, 1, maxf(1.0f, w * 0.52f), a * (0.36f + 0.48f * flash));
+        if (flash > 0.15f) {
+            for (i = 0; i < 3; i++) {
+                int j = (i + 1) % 3;
+                f32 mx = 0.5f * (vx[i] + vx[j]), my = 0.5f * (vy[i] + vy[j]);
+                g_line(cx, cy, mx, my, maxf(1.0f, w * 0.55f), flash * 0.55f);
+            }
+        }
+    }
 }
 
 static SMALL APART void bonk_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, tune = vis->k[0], decay = vis->k[1], punch = vis->k[2], dirt = vis->k[3];
-    f32 scale = 1.32f - 0.58f * tune;
     f32 glow_k = 1.0f / (0.11f + 0.88f * decay * decay);
     f32 ring_k = 1.0f / (0.28f + 0.88f * decay);
-    f32 lw = 1.6f + 1.9f * punch;
+    f32 lw = 1.75f + 2.0f * punch;
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
-    f32 sx[NDRUM], sy[NDRUM], shake_x = 0.0f, shake_y = 0.0f;
+    f32 px[NDRUM], py_s[NDRUM], shake_x = 0.0f, shake_y = 0.0f;
+    f32 r_hex, rx_hex, ry_hex, fall_tri = 0.0f, frac_amt;
     int i, j, k, algo = vis->algo, act[NDRUM], nact = 0;
 
     if (vis->fresh) {
         for (i = 0; i < NDRUM; i++) {
-            f32 o[4];
-            layout(algo, i, t, beat_p, punch, o);
-            sh[i].x = o[0]; sh[i].y = o[1]; sh[i].sz = o[2]; sh[i].rot = o[3];
-            sh[i].vx = sh[i].vy = sh[i].vs = sh[i].vr = 0.0f;
-            sh[i].kx = sh[i].ky = sh[i].kvx = sh[i].kvy = 0.0f;
-            sh[i].e = sh[i].pop = sh[i].popv = sh[i].fall = sh[i].fallv = 0.0f;
-            sh[i].ring = 1.0f;
+            f32 o[3];
+            pylon_layout(algo, i, t, beat_p, punch, tune, o);
+            py[i].x = o[0]; py[i].y = o[1]; py[i].rot = o[2];
+            py[i].vx = py[i].vy = py[i].vr = 0.0f;
+            py[i].kx = py[i].ky = py[i].kvx = py[i].kvy = 0.0f;
+            py[i].e = py[i].pop = py[i].popv = py[i].fall = py[i].fallv = 0.0f;
+            py[i].ring = 1.0f;
         }
         for (i = 0; i < NVOICE; i++)
             seen_serial[i] = vis->v[i].serial;
+        hex_rot_a = 0.75f;
+        hex_rot_b = 0.25f;
+        hex_slam = hex_slam_v = tri_flash_a = tri_flash_b = core_pop = core_pop_v = 0.0f;
         kick_wave = 1.0f;
-        kick_wv_a = 0.0f;
-        kick_x = 120.0f;
-        kick_y = 120.0f;
+        kick_wv_a = shake_mag = cross_a = lev_s = 0.0f;
+        cross_x = cross_y = 120.0f;
     }
 
-    /* Note-ons: trigger glows, shockwaves, gravity bounces, and radial blast impulses across neighbors */
+    lev_s += (minf(1.0f, vis->level * 3.0f) - lev_s) * minf(1.0f, dt * 8.0f);
+
+    /* Note-ons: trigger pylon recoil, hydraulic core slam, hexagram flashes, shockwaves, and crosshairs */
     for (i = 0; i < NVOICE; i++) {
         if (vis->v[i].serial != seen_serial[i]) {
             int d = vis->v[i].note % 12;
-            Shape *s = &sh[d];
+            Pylon *p = &py[d];
+            f32 vel_n = (f32)vis->v[i].vel * (1.0f / 127.0f);
             seen_serial[i] = vis->v[i].serial;
-            s->e = 1.0f;
-            s->popv += 10.0f + 24.0f * punch;
-            s->ring = 0.0f;
-            s->fallv = -(210.0f + 330.0f * punch);
-            s->vr += (d & 1 ? 1.0f : -1.0f) * (0.35f + 0.85f * punch);
-            if (d == KICK || d == TOML || d == CRASH) {
+            p->e = 1.0f;
+            p->popv += 12.0f + 22.0f * punch;
+            p->ring = 0.0f;
+            p->fallv = -(220.0f + 340.0f * punch);
+            p->vr += (d & 1 ? 1.0f : -1.0f) * (0.35f + 0.85f * punch);
+
+            if (d == KICK || d == TOML) {
                 kick_wave = 0.0f;
-                kick_wv_a = 1.0f;
-                kick_x = s->x + s->kx;
-                kick_y = s->y + s->ky;
+                kick_wv_a = 0.85f + 0.15f * vel_n;
+                core_popv_kick:
+                core_pop_v += 16.0f + 24.0f * punch;
+                hex_slam_v += 11.0f + 18.0f * punch;
+                shake_mag = maxf(shake_mag, (2.2f + 4.2f * punch) * (0.6f + 0.4f * vel_n));
+            } else if (d == TOMM || d == TOMH) {
+                core_pop_v += 10.0f + 14.0f * punch;
+                hex_slam_v += 6.0f + 9.0f * punch;
+                shake_mag = maxf(shake_mag, 1.4f + 2.2f * punch);
             }
-            /* Radial blast-wave scatter: push nearby entities outward */
+            if (d == SNARE || d == RIM) {
+                tri_flash_a = 1.0f;
+                hex_slam_v += 9.0f + 14.0f * punch;
+                cross_a = 1.0f;
+                cross_x = p->x + p->kx;
+                cross_y = p->y + p->ky;
+                shake_mag = maxf(shake_mag, 1.5f + 2.5f * punch);
+            }
+            if (d == CLAP || d == CRASH) {
+                tri_flash_b = 1.0f;
+                hex_slam_v += 9.0f + 14.0f * punch;
+                cross_a = maxf(cross_a, 0.9f);
+                cross_x = p->x + p->kx;
+                cross_y = p->y + p->ky;
+                if (d == CRASH)
+                    goto core_popv_kick;
+            }
+            /* Radial blast-wave impulse pushing neighbor pylons */
             for (k = 0; k < NDRUM; k++) {
-                if (k == d) {
-                    s->kvx += (120.0f - s->x) * (0.4f + 0.8f * punch);
-                    s->kvy += (120.0f - s->y) * (0.4f + 0.8f * punch);
-                    continue;
-                }
-                f32 dx = (sh[k].x + sh[k].kx) - (s->x + s->kx);
-                f32 dy = (sh[k].y + sh[k].ky) - (s->y + s->ky);
+                f32 dx = (py[k].x + py[k].kx) - (p->x + p->kx);
+                f32 dy = (py[k].y + py[k].ky) - (p->y + p->ky);
                 f32 d2 = dx * dx + dy * dy;
-                if (d2 > 4.0f && d2 < 24000.0f) {
+                if (k == d) {
+                    f32 cx = p->x - 120.0f, cy = p->y - 120.0f;
+                    f32 cd = sqrtfx(cx * cx + cy * cy + 1.0f);
+                    p->kvx += (cx / cd) * (55.0f + 95.0f * punch);
+                    p->kvy += (cy / cd) * (55.0f + 95.0f * punch);
+                } else if (d2 > 4.0f && d2 < 28000.0f) {
                     f32 inv = rsqrtf(d2);
-                    f32 blast = (95.0f + 220.0f * punch) * (1.0f - d2 / 24000.0f);
-                    sh[k].kvx += dx * inv * blast;
-                    sh[k].kvy += dy * inv * blast;
+                    f32 blast = (70.0f + 180.0f * punch) * (1.0f - d2 / 28000.0f);
+                    py[k].kvx += dx * inv * blast;
+                    py[k].kvy += dy * inv * blast;
                 }
             }
         }
     }
 
     grain_t += dt;
-    if (grain_t > 0.075f) {
+    if (grain_t > 0.065f) {
         grain_t = 0.0f;
         grain_seed = rng_next(vis->rng) | 1u;
         for (i = 0; i < NDRUM; i++) {
@@ -504,146 +475,275 @@ static SMALL APART void bonk_draw(const Vis *vis)
         }
     }
 
-    kick_wave = minf(1.0f, kick_wave + dt * (1.1f + 1.3f * (1.0f - decay)));
-    kick_wv_a = maxf(0.0f, kick_wv_a - dt * (1.1f + 1.2f * (1.0f - decay)));
-    if (kick_wave < 0.35f) {
-        f32 sk = (1.0f - kick_wave / 0.35f) * (1.5f + 3.5f * punch);
-        shake_x = (hashf(grain_seed + 5u) - 0.5f) * sk;
-        shake_y = (hashf(grain_seed + 9u) - 0.5f) * sk;
+    /* Update global reactor kinematics & springs */
+    {
+        f32 spin = (0.014f + 0.040f * tune + 0.045f * lev_s) * (algo == 4 ? 2.6f : 1.0f);
+        hex_rot_a = fractf(hex_rot_a + dt * (spin + 0.14f * tri_flash_a * punch));
+        hex_rot_b = fractf(hex_rot_b - dt * (spin * 0.85f + 0.14f * tri_flash_b * punch));
+    }
+    spring_z(&hex_slam, &hex_slam_v, 0.0f, 19.0f, 0.25f, dt);
+    spring_z(&core_pop, &core_pop_v, 0.0f, 22.0f, 0.24f, dt);
+    tri_flash_a = maxf(0.0f, tri_flash_a - dt * glow_k * (0.45f + tri_flash_a));
+    tri_flash_b = maxf(0.0f, tri_flash_b - dt * glow_k * (0.45f + tri_flash_b));
+    cross_a = maxf(0.0f, cross_a - dt * (3.2f - 1.6f * decay));
+    kick_wave = minf(1.0f, kick_wave + dt * (1.05f + 1.25f * (1.0f - decay)));
+    kick_wv_a = maxf(0.0f, kick_wv_a - dt * (1.0f + 1.1f * (1.0f - decay)));
+    shake_mag = maxf(0.0f, shake_mag - dt * 16.0f);
+
+    if (shake_mag > 0.05f || dirt > 0.15f) {
+        f32 sk = shake_mag + dirt * 1.4f * (0.3f + lev_s);
+        shake_x = (hashf(grain_seed + 5u) - 0.5f) * 2.0f * sk;
+        shake_y = (hashf(grain_seed + 9u) - 0.5f) * 2.0f * sk;
+    }
+    g_origin(shake_x, shake_y);
+
+    /* ---- Layer 1: Full-Screen Algo Architecture (0..240 edge-to-edge) ---- */
+    switch (algo) {
+    default: {                                   /* BOOM: perimeter structural truss ring + radial ribs */
+        f32 tr = 104.0f + 8.0f * (1.0f - tune) + 4.0f * beat_p;
+        g_ring(120.0f, 120.0f, tr, 1.1f, 0.22f + 0.16f * beat_p);
+        for (i = 0; i < 6; i++) {
+            f32 an = (f32)i * (1.0f / 6.0f) + hex_rot_a;
+            g_line(120.0f + 36.0f * cos_turns(an), 120.0f + 36.0f * sin_turns(an),
+                   120.0f + 132.0f * cos_turns(an), 120.0f + 132.0f * sin_turns(an), 1.0f, 0.16f + 0.18f * lev_s);
+        }
+        break;
+    }
+    case 1:                                      /* SNAP: full-screen laser cross-matrix spanning 0..240 */
+        for (i = 0; i < 4; i++) {
+            f32 gx = 20.0f + (f32)i * 66.7f;
+            g_line(gx, 0.0f, gx, 240.0f, 1.3f, 0.36f + 0.22f * beat_p);
+        }
+        for (i = 0; i < 3; i++) {
+            f32 gy = 24.0f + (f32)i * 96.0f;
+            g_line(0.0f, gy, 240.0f, gy, 1.3f, 0.36f + 0.22f * beat_p);
+        }
+        for (i = 0; i < NDRUM; i++) {
+            if (py[i].e > 0.25f) {
+                f32 lx = py[i].x + py[i].kx, ly = py[i].y + py[i].ky;
+                g_line(0.0f, ly, 240.0f, ly, 1.6f, py[i].e * 0.58f);
+                g_line(lx, 0.0f, lx, 240.0f, 1.6f, py[i].e * 0.58f);
+            }
+        }
+        break;
+    case 2:                                      /* DUST: fractured sweeping orbital rings */
+        g_ring(120.0f + 12.0f * cos_turns(t * 0.09f), 120.0f + 12.0f * sin_turns(t * 0.07f),
+               108.0f + 10.0f * beat_p, 1.2f, 0.28f + 0.24f * lev_s);
+        g_ring(120.0f - 10.0f * sin_turns(t * 0.06f), 120.0f + 10.0f * cos_turns(t * 0.08f),
+               74.0f, 1.0f, 0.22f);
+        break;
+    case 3: {                                    /* WOOD: full-height vertical hydraulic rams (0..240) */
+        f32 ram_h = 20.0f + 26.0f * beat_p + 24.0f * sat(core_pop);
+        for (i = 0; i < 4; i++) {
+            static const f32 RX[4] = {28.0f, 76.0f, 164.0f, 212.0f};
+            g_line(RX[i], 0.0f, RX[i], 240.0f, 1.8f, 0.42f + 0.26f * beat_p);
+        }
+        g_line(76.0f, 0.0f, 76.0f, ram_h, 5.5f, 0.72f);
+        g_line(164.0f, 0.0f, 164.0f, ram_h, 5.5f, 0.72f);
+        g_line(76.0f, 240.0f, 76.0f, 240.0f - ram_h, 5.5f, 0.72f);
+        g_line(164.0f, 240.0f, 164.0f, 240.0f - ram_h, 5.5f, 0.72f);
+        g_line(0.0f, ram_h, 240.0f, ram_h, 4.0f, 0.72f + 0.28f * beat_p);
+        g_line(0.0f, 240.0f - ram_h, 240.0f, 240.0f - ram_h, 4.0f, 0.72f + 0.28f * beat_p);
+        g_line(0.0f, 120.0f, 240.0f, 120.0f, 1.4f + 2.6f * sat(core_pop), 0.30f + 0.55f * sat(core_pop));
+        break;
+    }
+    case 4: {                                    /* TIN: colossal spinning 12-tooth industrial saw-turbine */
+        f32 spin = hex_rot_a * 1.2f;
+        for (i = 0; i < 12; i++) {
+            f32 a0 = spin + (f32)i / 12.0f, a1 = a0 + 0.045f, a2 = a0 + 1.0f / 12.0f;
+            f32 r0 = 92.0f - 8.0f * tune, r1 = 117.0f + 6.0f * sat(hex_slam);
+            g_line(120.0f + r0 * cos_turns(a0), 120.0f + r0 * sin_turns(a0),
+                   120.0f + r1 * cos_turns(a1), 120.0f + r1 * sin_turns(a1), lw * 0.85f, 0.65f + 0.30f * beat_p);
+            g_line(120.0f + r1 * cos_turns(a1), 120.0f + r1 * sin_turns(a1),
+                   120.0f + r0 * cos_turns(a2), 120.0f + r0 * sin_turns(a2), lw * 0.65f, 0.48f);
+        }
+        g_ring(120.0f, 120.0f, 64.0f + 6.0f * beat_p, 1.6f, 0.45f + 0.35f * lev_s);
+        break;
+    }
+    case 5: {                                    /* TABLA: colossal nested full-screen interference rings */
+        f32 dx = (5.5f + 6.5f * punch) * cos_turns(t * 0.14f);
+        f32 dy = (5.5f + 6.5f * punch) * sin_turns(t * 0.11f);
+        for (i = 0; i < 7; i++) {
+            f32 rr = 22.0f + (f32)i * 21.0f + 4.5f * sin_turns(t * 0.22f - (f32)i * 0.14f) + 6.0f * beat_p;
+            f32 ra = (0.28f + 0.36f * (1.0f - (f32)i / 7.0f)) * (0.75f + 0.25f * lev_s);
+            g_ring(120.0f + dx * (i & 1 ? 1.0f : -1.0f), 120.0f + dy * (i & 1 ? -1.0f : 1.0f), rr, 1.35f, ra);
+        }
+        break;
+    }
+    case 6: {                                    /* ZAP: corner-to-corner diagonal railgun beams */
+        f32 ba = 0.32f + 0.55f * maxf(sat(core_pop), maxf(tri_flash_a, tri_flash_b));
+        f32 bw = 1.8f + 4.5f * punch * maxf(sat(core_pop), beat_p * 0.5f);
+        g_mode(G_ADD);
+        g_beam(0.0f, 0.0f, 240.0f, 240.0f, bw, bw, ba, ba, 0.7f);
+        g_beam(0.0f, 240.0f, 240.0f, 0.0f, bw, bw, ba, ba, 0.7f);
+        g_mode(G_MAX);
+        g_line(0.0f, 0.0f, 240.0f, 240.0f, 1.3f, 0.50f + 0.40f * ba);
+        g_line(0.0f, 240.0f, 240.0f, 0.0f, 1.3f, 0.50f + 0.40f * ba);
+        break;
+    }
+    case 7:                                      /* JUNK: full-width steel floor anvil */
+        g_line(0.0f, 226.0f, 240.0f, 226.0f, 2.4f, 0.72f + 0.28f * beat_p);
+        g_line(0.0f, 232.0f, 240.0f, 232.0f, 1.2f, 0.38f);
+        fall_tri = 20.0f + py[KICK].fall * 0.72f;
+        break;
     }
 
-    /* Full-screen seismic shockwave + rail/pole guides */
+    /* ---- Layer 2: Massive Concentric Seismic Shockwave Rings (out to r=155+) ---- */
     if (kick_wave < 1.0f && kick_wv_a > 0.02f) {
-        f32 rw = 20.0f + ease_out(kick_wave) * (135.0f + 45.0f * decay);
-        f32 ra = (1.0f - kick_wave) * kick_wv_a * 0.78f;
-        g_ring(kick_x, kick_y, rw, 1.8f + 1.8f * (1.0f - kick_wave), ra);
-        g_ring(kick_x, kick_y, rw * 0.65f, 1.1f, ra * 0.55f);
-    }
-    if (algo == 3) {                             /* WOOD: full-height hydraulic rails */
-        g_line(64.0f, 0.0f, 64.0f, 240.0f, 1.2f, 0.28f + 0.25f * beat_p);
-        g_line(176.0f, 0.0f, 176.0f, 240.0f, 1.2f, 0.28f + 0.25f * beat_p);
-    } else if (algo == 7) {                      /* JUNK: full-width floor line */
-        g_line(0.0f, 229.0f, 240.0f, 229.0f, 1.6f, 0.48f);
+        f32 rw = 18.0f + ease_out(kick_wave) * (137.0f + 22.0f * decay);
+        f32 ra = (1.0f - kick_wave) * kick_wv_a * 0.88f;
+        g_ring(120.0f, 120.0f, rw, 2.2f + 2.2f * (1.0f - kick_wave), ra);
+        g_ring(120.0f, 120.0f, rw * 0.68f, 1.35f, ra * 0.62f);
+        if (decay > 0.3f)
+            g_ring(120.0f, 120.0f, rw * 0.42f, 1.0f, ra * 0.40f * decay);
     }
 
-    /* Update springs and draw all 12 kinetic drum entities */
+    /* ---- Layer 3: Full-Screen Counter-Rotating Tectonic Triangles / Hexagram (r=102..118) ---- */
+    r_hex = (107.0f + 10.5f * (1.0f - tune)) + hex_slam * (10.0f + 14.0f * punch) + 3.5f * beat_p;
+    rx_hex = algo == 3 ? r_hex * 0.72f : r_hex;
+    ry_hex = algo == 3 ? r_hex * 1.10f : r_hex;
+    frac_amt = sat((algo == 2 ? 0.55f : (algo == 7 ? 0.45f : 0.0f)) + 0.65f * maxf(tri_flash_a, tri_flash_b) + 0.45f * dirt);
+
+    /* DECAY ghost silhouettes of the tectonic hexagram */
+    for (k = 1; k <= 2; k++) {
+        f32 ga = sat(decay * 2.0f - (f32)(k - 1)) * (0.28f - 0.08f * (f32)k) * (0.6f + 0.4f * maxf(tri_flash_a, tri_flash_b));
+        if (ga > 0.02f) {
+            f32 sc = 1.0f + (0.065f + 0.03f * sat(hex_slam)) * (f32)k;
+            draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex * sc, ry_hex * sc, hex_rot_a, 0.0f, 0.0f, 1.0f, ga, 0);
+            draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex * sc, ry_hex * sc, hex_rot_b, 0.0f, 0.0f, 1.0f, ga, 0);
+        }
+    }
+    draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex, ry_hex, hex_rot_a, frac_amt, tri_flash_a,
+                      lw * (0.95f + 0.35f * tri_flash_a), 0.66f + 0.34f * tri_flash_a, 1);
+    draw_tectonic_tri(120.0f, 120.0f + fall_tri, rx_hex, ry_hex, hex_rot_b, frac_amt, tri_flash_b,
+                      lw * (0.95f + 0.35f * tri_flash_b), 0.66f + 0.34f * tri_flash_b, 1);
+
+    /* ---- Layer 4: Central Hydraulic Piston Core ---- */
+    {
+        f32 cr = (24.0f + 12.0f * (1.0f - tune)) * (1.0f + 0.22f * sat(core_pop) + 0.08f * beat_p);
+        f32 ca = 0.72f + 0.28f * sat(core_pop + beat_p * 0.4f);
+        if (core_pop > 0.04f || beat_p > 0.2f) {
+            g_mode(G_ADD);
+            g_glow(120.0f, 120.0f + fall_tri, cr * 2.1f, (0.28f * sat(core_pop) + 0.14f * beat_p));
+            g_mode(G_MAX);
+        }
+        if (core_pop > 0.05f)
+            g_disc(120.0f, 120.0f + fall_tri, cr * 0.62f * sat(core_pop * 1.4f), sat(core_pop) * 0.85f);
+        g_ring(120.0f, 120.0f + fall_tri, cr, lw * 1.15f, ca);
+        g_ring(120.0f, 120.0f + fall_tri, cr * 0.52f, maxf(1.2f, lw * 0.75f), ca * 0.85f);
+        for (i = 0; i < 4; i++) {
+            f32 an = (f32)i * 0.25f + hex_rot_a * 0.5f;
+            g_line(120.0f + cr * 0.68f * cos_turns(an), 120.0f + fall_tri + cr * 0.68f * sin_turns(an),
+                   120.0f + cr * 1.25f * cos_turns(an), 120.0f + fall_tri + cr * 1.25f * sin_turns(an), lw * 0.85f, ca);
+        }
+    }
+
+    /* ---- Layer 5: Edge-to-Edge Razor Crosshairs on SNARE / RIM / CLAP ---- */
+    if (cross_a > 0.04f) {
+        f32 ca = cross_a * 0.86f;
+        g_line(0.0f, cross_y, 240.0f, cross_y, 1.2f + 1.4f * punch * cross_a, ca);
+        g_line(cross_x, 0.0f, cross_x, 240.0f, 1.2f + 1.4f * punch * cross_a, ca);
+        if (cross_a > 0.35f) {
+            g_line(0.0f, 120.0f, 240.0f, 120.0f, 1.0f, (cross_a - 0.35f) * 0.75f);
+            g_line(120.0f, 0.0f, 120.0f, 240.0f, 1.0f, (cross_a - 0.35f) * 0.75f);
+        }
+    }
+
+    /* ---- Layer 6: 12 Outer Industrial Pylons & Cross-Screen Lightning Arcs ---- */
     for (j = 0; j < NDRUM; j++) {
-        Shape *s;
-        f32 o[4], bob, x, y, sz, a, r;
-        int g;
-        i = ORDER[j];
-        s = &sh[i];
-        layout(algo, i, t, beat_p, punch, o);
-        spring(&s->x, &s->vx, o[0], 8.5f, dt);
-        spring(&s->y, &s->vy, o[1], 8.5f, dt);
-        spring(&s->sz, &s->vs, o[2], 8.5f, dt);
-        spring(&s->rot, &s->vr, o[3], 8.5f, dt);
-        spring_z(&s->kx, &s->kvx, 0.0f, 11.0f, 0.36f, dt);
-        spring_z(&s->ky, &s->kvy, 0.0f, 11.0f, 0.36f, dt);
-        spring_z(&s->pop, &s->popv, 0.0f, 23.0f, 0.22f, dt);
-        s->e = maxf(0.0f, s->e - dt * glow_k * (0.30f + s->e));
-        s->ring = minf(1.0f, s->ring + dt * ring_k);
+        Pylon *p = &py[j];
+        f32 o[3], bob, x, y, psz, a;
+        pylon_layout(algo, j, t, beat_p, punch, tune, o);
+        spring(&p->x, &p->vx, o[0], 9.0f, dt);
+        spring(&p->y, &p->vy, o[1], 9.0f, dt);
+        spring(&p->rot, &p->vr, o[2], 9.0f, dt);
+        spring_z(&p->kx, &p->kvx, 0.0f, 12.0f, 0.35f, dt);
+        spring_z(&p->ky, &p->kvy, 0.0f, 12.0f, 0.35f, dt);
+        spring_z(&p->pop, &p->popv, 0.0f, 22.0f, 0.24f, dt);
+        p->e = maxf(0.0f, p->e - dt * glow_k * (0.32f + p->e));
+        p->ring = minf(1.0f, p->ring + dt * ring_k);
 
-        if (algo == 7) {                         /* JUNK: gravity toss + floor bounce */
-            s->fallv += 920.0f * dt;
-            s->fall += s->fallv * dt;
-            if (s->fall > 0.0f) {
-                s->fall = 0.0f;
-                s->fallv = s->fallv > 60.0f ? -s->fallv * 0.44f : 0.0f;
+        if (algo == 7) {
+            p->fallv += 940.0f * dt;
+            p->fall += p->fallv * dt;
+            if (p->fall > 0.0f) {
+                p->fall = 0.0f;
+                p->fallv = p->fallv > 65.0f ? -p->fallv * 0.42f : 0.0f;
             }
         } else {
-            s->fall = s->fallv = 0.0f;
+            p->fall = p->fallv = 0.0f;
         }
 
-        bob = sin_turns(t * (0.13f + 0.015f * (f32)i) + (f32)i * 0.31f);
-        x = s->x + s->kx + shake_x + jit[i][0] * dirt * 2.8f + (algo == 6 ? s->pop * 28.0f : 0.0f);
-        y = s->y + s->ky + shake_y + bob * 3.2f + jit[i][1] * dirt * 2.8f + s->fall - (algo == 6 ? s->pop * 24.0f : 0.0f);
-        sx[i] = x;
-        sy[i] = y;
-        if (s->e > 0.06f)
-            act[nact++] = i;
+        bob = sin_turns(t * (0.14f + 0.015f * (f32)j) + (f32)j * 0.31f);
+        x = p->x + p->kx + jit[j][0] * dirt * 2.5f;
+        y = p->y + p->ky + bob * 2.5f + jit[j][1] * dirt * 2.5f + p->fall;
+        px[j] = x;
+        py_s[j] = y;
+        if (p->e > 0.06f)
+            act[nact++] = j;
 
-        sz = s->sz * (i == OHAT || algo == 5 ? 0.78f + 0.22f * scale : scale)
-                   * (1.0f + s->pop * (i == OHAT || algo == 5 ? 0.26f : 0.78f));
-        sz *= 1.0f + 0.032f * beat_p * (j & 1 ? 1.0f : -1.0f);
-        if (sz < 1.5f) sz = 1.5f;
-        r = s->rot + bob * 0.008f + (i == RIM || i == CRASH || i == HAT ? s->pop * 0.22f : 0.0f);
-        a = 0.62f + 0.38f * sat(s->e * 3.0f);
-
-        /* Hit additive glow + full-screen razor crosshairs on sharp snare/rim/clap hits */
-        if (s->e > 0.12f) {
+        psz = (9.5f + 2.5f * (1.0f - tune)) * (1.0f + p->pop * 0.55f);
+        a = 0.62f + 0.38f * sat(p->e * 2.5f);
+        if (p->e > 0.12f) {
             g_mode(G_ADD);
-            g_glow(x, y, sz * 1.45f + 12.0f, 0.36f * s->e);
+            g_glow(x, y, psz * 2.2f + 10.0f, 0.36f * p->e);
             g_mode(G_MAX);
-            if ((i == SNARE || i == RIM || i == CLAP) && s->e > 0.42f) {
-                f32 ca = (s->e - 0.42f) * 0.68f;
-                g_line(0.0f, y, 240.0f, y, 1.0f, ca);
-                g_line(x, 0.0f, x, 240.0f, 1.0f, ca);
-            }
         }
-
-        /* Expanding shape-matched shockwave outline */
-        if (s->ring < 1.0f) {
-            f32 rr = ease_out(s->ring), ra = (1.0f - s->ring) * 0.76f;
-            f32 rsz = sz * (1.0f + rr * (0.65f + 1.25f * decay) * (i == OHAT ? 0.38f : 1.0f));
-            shape(i, x, y, rsz, r, 0.0f, ra, 1.35f);
-            if (algo == 6)
-                g_line(x - 75.0f * (1.0f - s->ring), y + 66.0f * (1.0f - s->ring), x - 12.0f, y + 10.0f, 1.6f, ra);
+        if (p->ring < 1.0f) {
+            f32 rr = ease_out(p->ring), ra = (1.0f - p->ring) * 0.78f;
+            g_ring(x, y, psz * (1.1f + rr * (1.8f + 1.8f * decay)), 1.3f, ra);
         }
-
-        /* DECAY: ghostly expanding trailing silhouettes */
-        for (g = 1; g <= 3; g++) {
-            f32 ga = sat(decay * 3.0f - (f32)(g - 1)) * (0.40f - 0.09f * (f32)g) * (0.68f + 0.65f * sat(s->e * 2.0f));
-            if (ga > 0.02f)
-                shape(i, x, y, sz * (1.0f + (0.16f + 0.05f * s->e) * (f32)g * (i == OHAT ? 0.3f : 1.0f)), r, 0.0f, ga, 1.0f);
-        }
-
-        shape(i, x, y, sz, r, s->e, a, lw);
+        draw_pylon(x, y, psz, p->rot, p->e, a, lw * 0.82f);
     }
 
-    /* SNAP electromagnetic cross-ties between matrix nodes when active */
+    /* SNAP matrix cross-ties on active nodes */
     if (algo == 1) {
         for (i = 0; i < nact; i++) {
             int d = act[i], partner = (d + 4) % NDRUM;
-            g_line(sx[d], sy[d], sx[partner], sy[partner], 1.0f, sh[d].e * 0.38f);
+            g_line(px[d], py_s[d], px[partner], py_s[partner], 1.2f, py[d].e * 0.48f);
         }
     }
 
-    /* High-voltage lightning arcs bridging active hits across the entire 240x240 screen */
+    /* Bold high-voltage lightning arcs tearing between active perimeter pylons and core */
     for (i = 0; i < nact && i < 6; i++) {
         int a0 = act[i];
-        f32 ea = sat(sh[a0].e * 1.4f);
+        f32 ea = sat(py[a0].e * 1.4f);
+        f32 amp = 6.0f + 7.5f * punch;
+        f32 bw = 1.45f + 0.95f * punch;
+        bonk_bolt(px[a0], py_s[a0], 120.0f, 120.0f + fall_tri, amp, 7, bw, ea * 0.92f, grain_seed + (uint32_t)a0 * 17u);
         if (i + 1 < nact) {
             int a1 = act[i + 1];
-            bonk_bolt(sx[a0], sy[a0], sx[a1], sy[a1], 5.5f + 6.5f * punch, 7, 1.45f + 0.85f * punch, ea * 0.92f, grain_seed + (uint32_t)a0 * 19u);
-        } else if (sh[a0].e > 0.30f && punch > 0.15f) {
+            bonk_bolt(px[a0], py_s[a0], px[a1], py_s[a1], amp * 1.15f, 8, bw * 0.95f, ea * 0.88f, grain_seed + (uint32_t)a0 * 31u);
+        } else if (py[a0].e > 0.25f && punch > 0.12f) {
             int opp = (a0 + 6) % NDRUM;
-            bonk_bolt(sx[a0], sy[a0], sx[opp], sy[opp], 5.0f + 5.5f * punch, 7, 1.3f + 0.7f * punch, ea * 0.65f, grain_seed + (uint32_t)a0 * 29u);
+            bonk_bolt(px[a0], py_s[a0], px[opp], py_s[opp], amp * 1.1f, 8, bw * 0.85f, ea * 0.72f, grain_seed + (uint32_t)a0 * 43u);
         }
     }
 
-    /* DIRT: full-screen G_PAINT CRT fracture slices + pitted grit + static specks */
+    /* ---- Layer 7: DIRT black G_PAINT CRT fracture tears + grit ---- */
     if (dirt > 0.02f) {
         uint32_t s = grain_seed;
-        int n = (int)(dirt * dirt * 130.0f);
+        int n = (int)(dirt * dirt * 95.0f);
         int ns = 1 + (int)(dirt * 5.0f);
+        g_origin(0.0f, 0.0f);
         g_mode(G_PAINT);
         for (i = 0; i < ns; i++) {
             f32 fy = rng_f(&s) * 236.0f;
-            f32 fw = 70.0f + rng_f(&s) * 170.0f;
+            f32 fw = 75.0f + rng_f(&s) * 165.0f;
             f32 fx = rng_f(&s) * (240.0f - fw);
-            g_rect(fx, fy, fw, 1.4f + dirt * 2.4f, 0.0f);
+            g_rect(fx, fy, fw, 1.5f + dirt * 2.6f, 0.0f);
         }
         for (i = 0; i < n; i++) {
             f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
-            g_disc(gx, gy, 0.8f + rng_f(&s) * 2.0f * dirt, 0.0f);
+            g_disc(gx, gy, 0.8f + rng_f(&s) * 1.8f * dirt, 0.0f);
         }
         g_mode(G_MAX);
-        for (i = 0; i < n / 2 + (int)(dirt * 14.0f); i++) {
+        for (i = 0; i < n / 2 + (int)(dirt * 12.0f); i++) {
             f32 gx = rng_f(&s) * 240.0f, gy = rng_f(&s) * 240.0f;
-            g_disc(gx, gy, 0.55f + rng_f(&s) * 0.95f, 0.28f + 0.55f * rng_f(&s));
+            g_disc(gx, gy, 0.55f + rng_f(&s) * 0.9f, 0.30f + 0.50f * rng_f(&s));
         }
     }
+    g_origin(0.0f, 0.0f);
 }
 
 const InstDef inst_bonk = {
