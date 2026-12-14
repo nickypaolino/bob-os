@@ -5,11 +5,13 @@
 
 typedef char step_is_9_bytes[sizeof(SqStep) == 9 ? 1 : -1];
 typedef char pattern_is_5950_bytes[sizeof(SqPattern) == 5950 ? 1 : -1];
+typedef char song_is_68_bytes[sizeof(SqSong) == 68 ? 1 : -1];
 
 typedef struct SqBank {
     uint8_t cur, sel;            /* the pattern playing, the track in hand */
     uint8_t rsv[2];
     SqPattern pat[SQ_PATTERNS];
+    SqSong song;
 } SqBank;
 static SqBank bank H1_POOL;
 static SqPattern undo_pat H1_POOL;           /* the pattern as it was at the last mark */
@@ -48,6 +50,33 @@ static Run run[SQ_TRACKS];
 static uint8_t fx_hold;          /* bits 0..3: momentary FX knobs held by hand override locks */
 static int playing, live, steprec, fill;
 static int queued = -1;
+static uint8_t song_row, song_rep, song_active_mute;
+static int8_t song_queued = -1;
+static SqSongRow song_clip;
+static uint8_t song_clip_ok;
+
+static SMALL int song_active(void) { return bank.song.mode != SQ_SONG_OFF && bank.song.len > 0; }
+static SMALL int eff_fill(void)
+{
+    if (fill)
+        return 1;
+    if (playing && song_active() && song_row < bank.song.len) {
+        const SqSongRow *sr = &bank.song.row[song_row];
+        if (sr->flags == 2)
+            return 1;
+        if (sr->flags == 1 && (sr->reps == 0 || song_rep + 1 >= sr->reps))
+            return 1;
+    }
+    return 0;
+}
+static SMALL int eff_muted(int t)
+{
+    if (PAT->trk[t].mute & 1)
+        return 1;
+    if (playing && song_active() && ((song_active_mute >> t) & 1))
+        return 1;
+    return 0;
+}
 static uint8_t chain[16];
 static int chain_n, chain_at;
 static f32 mpos;                 /* ticks into the pattern's master length */
@@ -483,6 +512,14 @@ SMALL void sq_reset(void)
     for (i = 0; i < SQ_PATTERNS; i++)
         clear_pattern(&bank.pat[i]);
     bank.cur = bank.sel = 0;
+    {
+        uint8_t *sb = (uint8_t *)&bank.song;
+        for (n = 0; n < sizeof bank.song; n++)
+            sb[n] = 0;
+    }
+    song_row = song_rep = song_active_mute = 0;
+    song_queued = -1;
+    song_clip_ok = 0;
     bank.rsv[0] = bank.rsv[1] = 0;
     panel_asked = panel_loaded = 0;
     for (n = 0; n < sizeof sq_voice; n++)
@@ -592,7 +629,18 @@ SMALL void sq_play(void)
         release_track(t);
     runs_reset();
     chain_at = 0;
-    if (chain_n && chain[0] != bank.cur) {
+    if (song_active()) {
+        int r0 = bank.song.mode == SQ_SONG_LOOP_ROW ? iclamp(bank.song.cur, 0, bank.song.len - 1) : 0;
+        song_row = (uint8_t)r0;
+        song_rep = 0;
+        song_queued = -1;
+        song_active_mute = bank.song.row[r0].mute;
+        if ((bank.song.row[r0].pat & 3) != bank.cur) {
+            sq_capture();
+            bank.cur = (uint8_t)(bank.song.row[r0].pat & 3);
+            panel_load(bank.sel);
+        }
+    } else if (chain_n && chain[0] != bank.cur) {
         sq_capture();
         bank.cur = chain[0];
         panel_load(bank.sel);
@@ -638,8 +686,8 @@ static SMALL int condition(int t, int c)
     if (c <= 0 || c >= SQ_NCOND)
         return 1;
     switch (c) {
-    case 1: out = fill; break;
-    case 2: out = !fill; break;
+    case 1: out = eff_fill(); break;
+    case 2: out = !eff_fill(); break;
     case 3: return r->pre;                                 /* (PRE and NEI read the last one, and leave it) */
     case 4: return !r->pre;
     case 5: return t ? run[t - 1].pre : 0;
@@ -770,7 +818,7 @@ static APART void fire_ex(int t, int k, int aud, f32 overshot)
         r->skip[k >> 5] &= ~(1u << (k & 31));
         return;
     }
-    if (!aud && ((p->trk[t].mute & 1) || (solo && !(solo >> t & 1)) || !condition(t, s->cond)))
+    if (!aud && (eff_muted(t) || (solo && !(solo >> t & 1)) || !condition(t, s->cond)))
         return;
     mask = locks_of(p, t, k, val);
     for (i = 0; i < (int)sizeof sv; i++)
@@ -872,7 +920,7 @@ static APART void fire_ex(int t, int k, int aud, f32 overshot)
             r->held[slot].note = note[i];
             r->held[slot].vel = s->vel;
             r->held[slot].next = (f32)nretrig;
-            if (rn > 0 && (!SQR_FILL(cfg) || fill)) {
+            if (rn > 0 && (!SQR_FILL(cfg) || eff_fill())) {
                 r->held[slot].retrig = 0;
                 r->held[slot].rat_n = (uint8_t)rn;
                 r->held[slot].rat_i = 1;
@@ -943,8 +991,28 @@ static SMALL void held_tick(int t, f32 dt)
 
 static SMALL void pattern_go(int n)
 {
-    int t;
+    int t, i;
     sq_capture();
+    /* Snapshot active voices before switching patterns so ringing tails decay with old pattern's level/pan/knobs */
+    for (i = 0; i < NVOICE; i++) {
+        SqVoice *v = &sq_voice[i];
+        if (v->trk && v->slide != 2) {
+            int vt = (v->trk - 1) & (SQ_TRACKS - 1), k;
+            const SqTrack *tk = &PAT->trk[vt];
+            uint8_t kn[4], en[4], lf[4];
+            int part = (v->mask >> SQP_SOUND & 1u && part_ok(v->val[SQP_SOUND])) ? v->val[SQP_SOUND] : track_part(vt);
+            track_sound(tk, PART_INST(part), PART_ALGO(part), kn, en, lf);
+            for (k = 0; k < 4; k++) {
+                if (!(v->mask >> k & 1u)) v->val[k] = kn[k];
+                if (!(v->mask >> (4 + k) & 1u)) v->val[4 + k] = en[k];
+                if (!(v->mask >> (8 + k) & 1u)) v->val[8 + k] = lf[k];
+            }
+            if (!(v->mask >> SQP_LEVEL & 1u)) v->val[SQP_LEVEL] = tk->level;
+            if (!(v->mask >> SQP_PAN & 1u)) v->val[SQP_PAN] = tk->pan;
+            v->mask |= 0x3FFFu;
+            v->slide = 2;                        /* 2 = frozen snapshot for smooth cross-pattern release */
+        }
+    }
     for (t = 0; t < SQ_TRACKS; t++)
         release_track(t);
     bank.cur = (uint8_t)(n & (SQ_PATTERNS - 1));
@@ -982,7 +1050,39 @@ SMALL void sq_tick(f32 dticks)
         mpos -= (f32)(PAT->mlen * SQ_STEP_TICKS);
         while (mpos >= (f32)(PAT->mlen * SQ_STEP_TICKS))   /* (MASTER made shorter: one change, not one a block) */
             mpos -= (f32)(PAT->mlen * SQ_STEP_TICKS);
-        if (queued >= 0) {
+        if (song_active()) {
+            int nr = song_row;
+            uint8_t old_m = song_active_mute, new_m;
+            if (song_queued >= 0 && song_queued < bank.song.len) {
+                nr = song_queued;
+                song_queued = -1;
+                song_rep = 0;
+            } else if (bank.song.mode == SQ_SONG_LOOP_ROW) {
+                nr = iclamp(bank.song.cur, 0, bank.song.len - 1);
+                song_rep = 0;
+            } else {
+                uint8_t reps = bank.song.row[song_row].reps;
+                if (reps == 0) {
+                    if (song_rep < 254) song_rep++;
+                } else if (song_rep + 1 < reps) {
+                    song_rep++;
+                } else {
+                    nr = (song_row + 1) % bank.song.len;
+                    song_rep = 0;
+                }
+            }
+            song_row = (uint8_t)nr;
+            new_m = bank.song.row[nr].mute;
+            song_active_mute = new_m;
+            next = bank.song.row[nr].pat & 3;
+            if (next == bank.cur) {
+                /* Same-pattern row transition: keep polyrhythms & ringing tails intact, only release newly muted tracks */
+                for (t = 0; t < SQ_TRACKS; t++)
+                    if (((new_m & ~old_m) >> t) & 1)
+                        release_track(t);
+                next = -1;
+            }
+        } else if (queued >= 0) {
             next = queued;
             queued = -1;
         } else if (chain_n > 1) {
@@ -1010,7 +1110,7 @@ SMALL void sq_tick(f32 dticks)
         }
         held_tick(t, dt);
         for (i = 0; i < NVOICE; i++)
-            if (sq_voice[i].trk == t + 1 && sq_voice[i].slide)
+            if (sq_voice[i].trk == t + 1 && sq_voice[i].slide == 1)
                 sq_voice[i].t += dt;
         if (r->next > len) {                     /* the track was made shorter than where it is: on from the same
                                                   * place in the shorter cycle, not every step it skipped at once */
@@ -1704,6 +1804,125 @@ SMALL void sq_handle(int op, int a, int b, int c)
         changed();
         break;
     }
+    case SQ_SONG: {
+        SqSong *sg = &bank.song;
+        switch (a) {
+        case SQG_MODE:
+            sg->mode = (uint8_t)iclamp(b, 0, 2);
+            if (sg->mode != SQ_SONG_OFF && sg->len > 0 && playing) {
+                if (song_row >= sg->len) song_row = 0;
+                song_active_mute = sg->row[song_row].mute;
+            }
+            changed();
+            break;
+        case SQG_CUR:
+            if (sg->len > 0)
+                sg->cur = (uint8_t)iclamp(b, 0, sg->len - 1);
+            else
+                sg->cur = 0;
+            break;
+        case SQG_ADD:
+            if (sg->len < SQ_SONG_ROWS) {
+                int ins = sg->len == 0 ? 0 : iclamp((int)sg->cur + 1, 0, (int)sg->len);
+                int j;
+                for (j = sg->len; j > ins; j--)
+                    sg->row[j] = sg->row[j - 1];
+                if (sg->len == 0) {
+                    sg->row[0].pat = bank.cur & 3;
+                    sg->row[0].reps = 2;
+                    sg->row[0].mute = 0;
+                    sg->row[0].flags = 0;
+                    if (sg->mode == SQ_SONG_OFF)
+                        sg->mode = SQ_SONG_PLAY;
+                } else {
+                    const SqSongRow *prev = &sg->row[ins - 1];
+                    sg->row[ins].pat = (uint8_t)((prev->pat + 1) & 3);
+                    sg->row[ins].reps = prev->reps ? prev->reps : 2;
+                    sg->row[ins].mute = prev->mute;
+                    sg->row[ins].flags = 0;
+                }
+                sg->len++;
+                sg->cur = (uint8_t)ins;
+                changed();
+            }
+            break;
+        case SQG_DEL:
+            if (sg->len > 0) {
+                int del = iclamp(sg->cur, 0, sg->len - 1), j;
+                for (j = del; j + 1 < sg->len; j++)
+                    sg->row[j] = sg->row[j + 1];
+                sg->len--;
+                if (sg->len == 0) {
+                    sg->cur = 0;
+                    sg->mode = SQ_SONG_OFF;
+                    song_queued = -1;
+                } else if (sg->cur >= sg->len)
+                    sg->cur = (uint8_t)(sg->len - 1);
+                if (song_row >= sg->len) song_row = 0;
+                if (song_queued >= sg->len) song_queued = -1;
+                changed();
+            }
+            break;
+        case SQG_PAT:
+            if (sg->len > 0) {
+                sg->row[iclamp(sg->cur, 0, sg->len - 1)].pat = (uint8_t)(b & 3);
+                changed();
+            }
+            break;
+        case SQG_REPS:
+            if (sg->len > 0) {
+                sg->row[iclamp(sg->cur, 0, sg->len - 1)].reps = (uint8_t)iclamp(b, 0, 16);
+                changed();
+            }
+            break;
+        case SQG_MUTE:
+            if (sg->len > 0 && b >= 0 && b < SQ_TRACKS) {
+                int r = iclamp(sg->cur, 0, sg->len - 1);
+                sg->row[r].mute ^= (uint8_t)(1u << b);
+                if (playing && song_active() && r == song_row) {
+                    song_active_mute = sg->row[r].mute;
+                    if ((song_active_mute >> b) & 1)
+                        release_track(b);
+                }
+                changed();
+            }
+            break;
+        case SQG_MUTE_ALL:
+            if (sg->len > 0) {
+                int r = iclamp(sg->cur, 0, sg->len - 1);
+                sg->row[r].mute = 0;
+                if (playing && song_active() && r == song_row)
+                    song_active_mute = 0;
+                changed();
+            }
+            break;
+        case SQG_FILL:
+            if (sg->len > 0) {
+                sg->row[iclamp(sg->cur, 0, sg->len - 1)].flags = (uint8_t)iclamp(b, 0, 2);
+                changed();
+            }
+            break;
+        case SQG_QUEUE:
+            if (sg->len > 0)
+                song_queued = (int8_t)iclamp(b, 0, sg->len - 1);
+            break;
+        case SQG_COPY:
+            if (sg->len > 0) {
+                song_clip = sg->row[iclamp(sg->cur, 0, sg->len - 1)];
+                song_clip_ok = 1;
+            }
+            break;
+        case SQG_PASTE:
+            if (sg->len > 0 && song_clip_ok) {
+                sg->row[iclamp(sg->cur, 0, sg->len - 1)] = song_clip;
+                changed();
+            }
+            break;
+        default:
+            break;
+        }
+        break;
+    }
     default:
         break;
     }
@@ -1747,6 +1966,17 @@ SMALL void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t
     const SqTrack *tk = &PAT->trk[t];
     int inst = PART_INST(part), algo = PART_ALGO(part);
     f32 f = 0.0f, lv, pn;
+    if (v->slide == 2) {                         /* frozen cross-pattern snapshot: decay smoothly with old pattern */
+        for (i = 0; i < 4; i++) {
+            knob[i] = v->val[i];
+            env[i] = v->val[4 + i];
+            lfo[i] = v->val[8 + i];
+        }
+        lv = minf(100.0f, maxf(0.0f, (f32)v->val[SQP_LEVEL])) * 0.01f;
+        *level = lv * lv;
+        *pan = (minf(100.0f, maxf(0.0f, (f32)v->val[SQP_PAN])) - 50.0f) * 0.02f;
+        return;
+    }
     if (t == bank.sel && !panel_waits() && inst == st.inst && algo == st.ip[inst].algo) {   /* the panel's, as turned */
         for (i = 0; i < 4; i++) {
             knob[i] = KNOBS(inst, algo)[i];
@@ -1757,14 +1987,14 @@ SMALL void sq_resolve(int vi, int part, uint8_t knob[4], uint8_t env[4], uint8_t
         track_sound(tk, inst, algo, knob, env, lfo);
     lv = (f32)tk->level;
     pn = (f32)tk->pan;
-    if (v->slide && v->dur > 0.0f)
+    if (v->slide == 1 && v->dur > 0.0f)
         f = minf(1.0f, v->t / v->dur);
     for (i = 0; i < SQP_VOICE; i++) {
         int x;
         if (!(v->mask >> i & 1u) || i == SQP_SOUND)
             continue;
         x = v->val[i];
-        if (v->slide && i != SQP_SHAPE && i != SQP_TO
+        if (v->slide == 1 && i != SQP_SHAPE && i != SQP_TO
             && !(i == SQP_RATE && (v->val[i] > 100 || v->to[i] > 100)))   /* (a synced rate is a step, not a glide) */
             x = (int)((f32)v->val[i] + ((f32)v->to[i] - (f32)v->val[i]) * f + 0.5f);
         if (i < 4) knob[i] = (uint8_t)iclamp(x, 0, 100);
@@ -1809,6 +2039,13 @@ SMALL void sq_info(SqInfo *si)
 
 SMALL int sq_chain_get(int i) { return i >= 0 && i < chain_n && i < 16 ? chain[i] : -1; }
 SMALL const SqPattern *sq_pattern(void) { return PAT; }
+SMALL const SqSong *sq_song(void) { return &bank.song; }
+SMALL void sq_song_state(int *row, int *rep, int *queued_row)
+{
+    if (row) *row = song_row;
+    if (rep) *rep = song_rep;
+    if (queued_row) *queued_row = song_queued;
+}
 SMALL const SqStep *sq_step(int trk, int step) { return &PAT->step[trk & (SQ_TRACKS - 1)][step & (SQ_STEPS - 1)]; }
 SMALL int sq_lock_get(int trk, int step, int param)
 {
@@ -1928,23 +2165,25 @@ SMALL uint32_t sq_bank_size(void)                      /* (and the header is set
     for (i = 0; i < BANK_HEAD; i++)
         head[i] = 0;
     head[0] = 'H'; head[1] = '1'; head[2] = 'S'; head[3] = 'Q';
-    head[4] = 4;                                 /* (1..3: earlier patterns; 4: per-track sends & master comp) */
+    head[4] = 5;                                 /* (4: sends & comp; 5: + 68-byte SqSong playlist) */
     head[5] = bank.cur;
     head[6] = bank.sel;
     head[7] = (uint8_t)m;
     head[8] = (uint8_t)sizeof(SqPattern);
     head[9] = (uint8_t)(sizeof(SqPattern) >> 8);
-    return size_of_mask(m);
+    head[10] = (uint8_t)sizeof(SqSong);
+    head[11] = (uint8_t)(sizeof(SqSong) >> 8);
+    return size_of_mask(m) + (uint32_t)sizeof(SqSong);
 }
 
 SMALL void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n)
 {
-    uint32_t m = head[7];
+    uint32_t m = head[7], pat_end = size_of_mask(m);
     while (n--) {
         uint8_t v = 0;
         if (off < BANK_HEAD)
             v = head[off];
-        else {
+        else if (off < pat_end) {
             uint32_t o = off - BANK_HEAD, k = o / (uint32_t)sizeof(SqPattern), i;
             for (i = 0; i < SQ_PATTERNS; i++)
                 if (m >> i & 1u) {
@@ -1953,6 +2192,8 @@ SMALL void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n)
                         break;
                     }
                 }
+        } else if (off - pat_end < (uint32_t)sizeof(SqSong)) {
+            v = ((const uint8_t *)&bank.song)[off - pat_end];
         }
         *dst++ = v;
         off++;
@@ -2038,7 +2279,12 @@ SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
     m = b[7];
     if (m >> SQ_PATTERNS)
         return -1;
-    if (ver == 4) {
+    if (ver == 5) {
+        if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPattern) ||
+            (b[10] | (uint32_t)b[11] << 8) != sizeof(SqSong) ||
+            n != size_of_mask(m) + (uint32_t)sizeof(SqSong))
+            return -1;
+    } else if (ver == 4) {
         if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPattern) || n != size_of_mask(m))
             return -1;
     } else if (ver == 3) {
@@ -2054,7 +2300,7 @@ SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
         clear_pattern(&bank.pat[i]);
         if (!(m >> i & 1u))
             continue;
-        if (ver == 4) {
+        if (ver >= 4) {
             uint8_t *d = (uint8_t *)&bank.pat[i];
             for (k = 0; k < sizeof(SqPattern); k++)
                 d[k] = b[at + k];
@@ -2092,6 +2338,22 @@ SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
     }
     bank.cur = b[5] & (SQ_PATTERNS - 1);
     bank.sel = b[6] & (SQ_TRACKS - 1);
+    {
+        uint8_t *sb = (uint8_t *)&bank.song;
+        for (k = 0; k < sizeof(SqSong); k++)
+            sb[k] = (ver == 5 && at + k < n) ? b[at + k] : 0;
+        if (bank.song.mode > 2) bank.song.mode = 0;
+        if (bank.song.len > SQ_SONG_ROWS) bank.song.len = 0;
+        if (bank.song.len == 0) { bank.song.cur = 0; bank.song.mode = 0; }
+        else if (bank.song.cur >= bank.song.len) bank.song.cur = (uint8_t)(bank.song.len - 1);
+        for (k = 0; k < SQ_SONG_ROWS; k++) {
+            bank.song.row[k].pat &= 3;
+            if (bank.song.row[k].reps > 16) bank.song.row[k].reps = 2;
+            if (bank.song.row[k].flags > 2) bank.song.row[k].flags = 0;
+        }
+    }
+    song_row = song_rep = song_active_mute = 0;
+    song_queued = -1;
     undo_of = -1;
     undo_redo = 0;
     runs_reset();

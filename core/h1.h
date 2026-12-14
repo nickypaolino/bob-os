@@ -121,6 +121,7 @@ typedef struct H1SlotOps {
 void h1_slot_ops(const H1SlotOps *ops);
 void h1_boot_welcome(void);
 int h1_boot_stage(void);
+int h1_settings_open(void);
 
 /* USB host: OCT- and OCT+ held together for a second turn the USB port into a host for a USB-MIDI keyboard,
  * and again back to the computer. The core keeps the choice (not saved: every start is a device) and calls

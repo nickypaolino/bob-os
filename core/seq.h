@@ -125,7 +125,10 @@ enum { SQ_SELECT = 32,           /* a: the track in hand */
        SQ_ERASE,                 /* a: SQE_*, b: note or param: live erase (EDIT held while recording) */
        SQ_COMP,                  /* a: comp param 0..5, b: value */
        SQ_EUCLID,                /* a: double-buffer slot 0..1, b: first_write (1 = mark undo) */
+       SQ_SONG,                  /* a: SQG_*, b/c: args */
        SQ_END };
+enum { SQG_MODE, SQG_CUR, SQG_ADD, SQG_DEL, SQG_PAT, SQG_REPS, SQG_MUTE, SQG_MUTE_ALL,
+       SQG_FILL, SQG_QUEUE, SQG_COPY, SQG_PASTE };
 enum { SQE_END, SQE_NOTE_ON, SQE_NOTE_OFF, SQE_PARAM };
 enum { SQS_VEL, SQS_LEN, SQS_MICRO, SQS_COND, SQS_RETRIG, SQS_SLIDE };
 enum { SQT_LEN, SQT_SPEED, SQT_LEVEL, SQT_PAN, SQT_MUTE, SQT_SEND_ECHO, SQT_SEND_SPACE };
@@ -183,6 +186,25 @@ typedef struct SqEuclidReq {
 } SqEuclidReq;
 uint64_t sq_bjorklund_mask(int k, int n);
 void sq_euclid_submit(const SqEuclidReq *req, int first_write);
+
+/* Flat 16-row Elektron-style Song Mode (68 bytes, persisted in H1SQ v5) */
+#define SQ_SONG_ROWS 16
+enum { SQ_SONG_OFF = 0, SQ_SONG_PLAY = 1, SQ_SONG_LOOP_ROW = 2 };
+typedef struct SqSongRow {
+    uint8_t pat;                 /* 0..3 (P1..P4) */
+    uint8_t reps;                /* 1..16 repeats, 0 = INF */
+    uint8_t mute;                /* bit t (0..7): 1 = track muted in this row */
+    uint8_t flags;               /* 0 = FILL OFF, 1 = FILL LAST, 2 = FILL ALL */
+} SqSongRow;
+typedef struct SqSong {
+    uint8_t mode;                /* SQ_SONG_OFF / SQ_SONG_PLAY / SQ_SONG_LOOP_ROW */
+    uint8_t len;                 /* 0..16 active rows */
+    uint8_t cur;                 /* 0..15 selected row */
+    uint8_t rsv;
+    SqSongRow row[SQ_SONG_ROWS];
+} SqSong;
+const SqSong *sq_song(void);
+void sq_song_state(int *row, int *rep, int *queued_row);
 
 /* ---- the engine's side (synth.c) ------------------------------------------------------ */
 void sq_reset(void);                      /* an empty bank: eng_init */

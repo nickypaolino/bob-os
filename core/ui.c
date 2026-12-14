@@ -321,6 +321,11 @@ static int pat_midi_cc(int i, int v);
 static int boot_key(int key, int down);
 static int boot_button(int btn, int down);
 static int boot_encoder(int enc, int d);
+static int set_button(int btn, int down);
+static int set_encoder(int enc, int d);
+static void (*usb_fn)(int on);
+static int usb_host;
+static uint8_t midi_sub, play_sub;
 static void pat_exit_notes(void);
 static void pat_mark_held_page(int pg);
 static void pat_cancel_erase(void);
@@ -353,6 +358,8 @@ static APART void set_instrument(int i)
     vis.algo_t = 1.0f;
     env_sub = 0;
     lfo_sub = 0;
+    midi_sub = 0;
+    play_sub = 0;
     toast_t = 9.0f;
     if (ring_kind == RING_INST)
         ring_t = 9.0f;                           /* (that was the last instrument's volume: the name first) */
@@ -372,6 +379,8 @@ static APART void open_page(int pg)
     page_t = 0.0f;
     env_sub = 0;
     lfo_sub = 0;
+    midi_sub = 0;
+    play_sub = 0;
     if (pg != PG_HOME)
         for (i = 0; i < 4; i++) {
             const ParamDef *p = page_param(pg, i);
@@ -652,17 +661,19 @@ static const ParamDef P_PREFS2[4] = {
     {"---", PK_ENUM, 0, 0, 0, O_DASH},
 };
 
+#include "ui_settings.inc"
+
 static SMALL int ui_lfo_cfg_active(void)
 {
     return page == PG_LFO && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
 }
 static SMALL int ui_midi2_active(void)
 {
-    return page == PG_MIDI && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
+    return page == PG_MIDI && !pt_held && !mix_open && (midi_sub || (btn_held & (1u << H1_BTN_EDIT)) != 0);
 }
 static SMALL int ui_prefs2_active(void)
 {
-    return page == PG_PLAY && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
+    return page == PG_PLAY && !pt_held && !mix_open && (play_sub || (btn_held & (1u << H1_BTN_EDIT)) != 0);
 }
 static SMALL int ui_shift_sub_active(void)
 {
@@ -888,7 +899,7 @@ static SMALL void ui_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
         return;
-    if (boot_button(btn, down))
+    if (boot_button(btn, down) || set_button(btn, down))
         return;
     if (down && btn == H1_BTN_EDIT)
         edit_at = master_raw;
@@ -1023,10 +1034,20 @@ static SMALL void ui_button(int btn, int down)
         eng_post(EV_PLAY, 0);
         break;
     case H1_BTN_OCTDN:
-        octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1);
+        if ((page == PG_MIDI || page == PG_PLAY) && !boot_stage && !set_open && !mix_open && !pt_held && !(btn_held & (1u << H1_BTN_OCTUP))) {
+            if (page == PG_MIDI) midi_sub ^= 1;
+            else play_sub ^= 1;
+            sync_col_springs(page);
+        } else
+            octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1);
         break;
     case H1_BTN_OCTUP:
-        octave((btn_held & (1u << H1_BTN_OCTDN)) ? 0 : 1);
+        if ((page == PG_MIDI || page == PG_PLAY) && !boot_stage && !set_open && !mix_open && !pt_held && !(btn_held & (1u << H1_BTN_OCTDN))) {
+            if (page == PG_MIDI) midi_sub ^= 1;
+            else play_sub ^= 1;
+            sync_col_springs(page);
+        } else
+            octave((btn_held & (1u << H1_BTN_OCTDN)) ? 0 : 1);
         break;
     default: break;
     }
@@ -1044,8 +1065,6 @@ SMALL void h1_button(int btn, int down)
 #define HOLD_EDIT 350u                           /* EDIT held this long shows the instrument's volume, and is not a tap */
 #define HOLD_USB 1000u                           /* OCT- and OCT+ held this long: USB host, or back to the computer */
 
-static void (*usb_fn)(int on);
-static int usb_host;
 SMALL void h1_usb_host_fn(void (*fn)(int on)) { usb_fn = fn; }
 SMALL int h1_usb_host(void) { return usb_host; }
 
@@ -1074,7 +1093,7 @@ SMALL void h1_toast(const char *text)
 static APART void holds(void)
 {
     /* hold EDIT: opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT), suppressed on PG_ENV/PG_LFO */
-    if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() &&
+    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() &&
         now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 2;
         if (page != PG_ENV && page != PG_LFO && page != PG_MIDI && page != PG_PLAY) {
@@ -1089,11 +1108,11 @@ static APART void holds(void)
         toast("HOLD OFF", 0, 0, 0, -1);
         mark_dirty();
     }
-    if ((btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 400u) {
+    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 400u) {
         btn_fired[H1_BTN_GLO] = 1;
         mix_enter(mix_open == 2 ? 0 : 2, 1);
     }
-    if (!boot_stage && !mix_open && !pt_held && !sqi.live && pt_mode != PM_NOTES && !pt_seq_bk &&
+    if (!boot_stage && !mix_open && !pt_held && !sqi.live && pt_mode != PM_NOTES && pt_mode != PM_SONG && !pt_seq_bk &&
         (btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 850u) {
         btn_fired[H1_BTN_SEQ] = 2;
         seq_tap_ms = 0;
@@ -1296,13 +1315,14 @@ static APART void ui_val_set(int pg, int i, int v)
 
 static SMALL void ui_encoder(int enc, int d)
 {
-    int sub_edit = !mix_open && !pt_held && pt_latch < 0 && !pt_erase && enc >= H1_ENC_K1 &&
+    int sub_edit = !mix_open && !set_open && !pt_held && pt_latch < 0 && !pt_erase && enc >= H1_ENC_K1 &&
                    ((page == PG_LFO && (lfo_sub || (btn_held & (1u << H1_BTN_EDIT)))) ||
-                    ((page == PG_MIDI || page == PG_PLAY) && (btn_held & (1u << H1_BTN_EDIT))) ||
+                    (page == PG_MIDI && ui_midi2_active()) ||
+                    (page == PG_PLAY && ui_prefs2_active()) ||
                     (page == PG_ENV && env_sub));
     if (!d || enc < 0 || enc >= H1_NENC)
         return;
-    if (boot_encoder(enc, d))
+    if (boot_encoder(enc, d) || set_encoder(enc, d))
         return;
     if (fx_turn(enc, d))
         return;
@@ -1592,8 +1612,10 @@ static APART void build_palette(void)
 {
     static const uint8_t WLC_INK[3] = {255, 110, 68};
     static const uint8_t BAY_INK[3] = {195, 255, 215};
+    static const uint8_t SET_INK[3] = {150, 255, 200};
     const uint8_t *ink = boot_stage == BOOT_WELCOME ? WLC_INK
                        : boot_stage == BOOT_SLOTS ? BAY_INK
+                       : set_open ? SET_INK
                        : st.ink[st.inst];
     f32 bright = (f32)st.glo[3] * 0.01f;
     int i;
@@ -2012,6 +2034,7 @@ SMALL void ui_frame(uint32_t now_ms)
     name_t += dt;
     page_t += dt;
     toast_t += dt;
+    set_rx_t += dt;
     swap_hint_t += dt;
     if (pfx_ui_mask)
         toast_t = 0.0f;                          /* keep active punch-in FX preset name on screen while held */
@@ -2029,6 +2052,10 @@ SMALL void ui_frame(uint32_t now_ms)
         draw_toast();
     } else if (boot_stage == BOOT_SLOTS) {
         draw_cartridge_bay();
+        draw_toast();
+    } else if (set_open) {
+        draw_settings_hub();
+        draw_seq_mark();
         draw_toast();
     } else if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
@@ -2313,7 +2340,7 @@ SMALL uint32_t h1_button_leds(void)
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;
     int blink = fractf(tsec * 2.5f) < 0.5f;
-    if (boot_button_leds(&m))
+    if (boot_button_leds(&m) || set_button_leds(&m))
         return m;
     if (page != PG_HOME && page < PG_BUTTONS)
         m |= 1u << PAGE_BTN[page];
@@ -2346,6 +2373,11 @@ SMALL uint32_t h1_button_leds(void)
     if (pt_mode == PM_EUCLID) {
         m |= (1u << H1_BTN_SEQ) | (1u << H1_BTN_ARP);
         if (euc_page || blink)
+            m |= 1u << H1_BTN_EDIT;
+    }
+    if (pt_mode == PM_SONG) {
+        m |= (1u << H1_BTN_SEQ) | (1u << H1_BTN_REC);
+        if (song_mute_edit && blink)
             m |= 1u << H1_BTN_EDIT;
     }
     if (pt_erase || (pt_mode == PM_GRID && pt_drums() && pt_latch >= 0))
