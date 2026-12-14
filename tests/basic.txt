@@ -29,10 +29,10 @@ press EDIT
 turn PRESET 1
 release EDIT
 wait 200
-said URCHIN. KEYS
+said URCHIN. FM TONE
 turn ALGO 1
 wait 200
-said URCHIN. BELL
+said URCHIN. FM DRUM
 turn K1 3
 wait 600
 said RATIO
@@ -53,7 +53,7 @@ reboot
 wait 600
 turn ALGO 1
 wait 200
-said URCHIN. BASS
+said URCHIN. KICK FM
 # live recording: REC held and PLAY; a key played goes into the pattern, REC ends the recording
 press REC
 wait 50
