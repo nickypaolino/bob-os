@@ -65,9 +65,11 @@ usbwavstop
 press GLO
 wait 650
 release GLO
+wait 50
 tapkey w0
+wait 50
 tap GLO
-wait 600
+wait 1500
 usbwav stems_mute.wav
 key 3 down
 wait 500
