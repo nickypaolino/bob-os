@@ -46,6 +46,13 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Resolve build version
+        run: |
+          version=$(sed -n 's/^## \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' CHANGELOG.md | head -1)
+          test -n "$version"
+          echo "FW_VERSION=$version" >> "$GITHUB_ENV"
+          echo "BUILD_TAG=v${version}-b${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+          echo "REL_VER=${version}-b${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065   # v5.6.0
         with:
           python-version: '3.12'
@@ -82,7 +89,7 @@ jobs:
           cat app/build/h1.sym
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
-          name: h1-dev-build
+          name: h1-dev-build-${{ env.BUILD_TAG }}
           path: |
             app/build/h1.fwsc
             app/build/h1.bin
@@ -92,19 +99,17 @@ jobs:
             app/build/firmware.json
           if-no-files-found: error
       # The next release, built as it will be (identity FM-1_481XXYYZZ, from the newest heading of CHANGELOG.md)
-      # with "-test" on its name, to try on an FM-1 before the tag. Not attested and not a release: The Firmware
+      # with "-b<run>" on its name, to try on an FM-1 before the tag. Not attested and not a release: The Firmware
       # Hub only takes releases.
       - name: Build the next release's test package
         run: |
-          version=$(sed -n 's/^## \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' CHANGELOG.md | head -1)
-          test -n "$version"
-          ./build.sh --release "$version-test"
-          sha256sum "app/build/h1-$version-test.fwsc"
+          ./build.sh --release "${REL_VER}"
+          sha256sum "app/build/h1-${REL_VER}.fwsc"
           mkdir -p build/test-package
-          cp "app/build/h1-$version-test.fwsc" app/build/firmware.json build/test-package/
+          cp "app/build/h1-${REL_VER}.fwsc" app/build/firmware.json build/test-package/
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
-          name: h1-release-test
+          name: h1-release-test-${{ env.BUILD_TAG }}
           path: build/test-package/
           if-no-files-found: error
       # The same firmware without the chip's second core (FM1B_CPU2=0: the first core renders every voice). Not what
@@ -120,7 +125,7 @@ jobs:
           cat app/build/h1.sym
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
-          name: h1-dev-build-one-core
+          name: h1-dev-build-one-core-${{ env.BUILD_TAG }}
           path: |
             app/build/h1.fwsc
             app/build/h1.bin

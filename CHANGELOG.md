@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0
+
+`bob-os` v1.0.0 baseline for M-VAVE FM-1 (Identity `FM-1_481010000`).
+- **16 Instruments × 9 Algorithms each** (incl. Elektron-inspired 4-Op FM `URCHIN`, 303/SH-101 `ACID`, paraphonic `SLAB`, 9-algo wavetable `BUSH` on Slot 16, and 9-algo `LAVA`).
+- **Voice Architecture (`6T/16V` vs `8T/12V`):** 16-voice engine (`NVOICE = 16`), kick steal protection, `5.7 ms` de-click, `H1_VERSION = 11`.
+- **Full Studio MIDI:** Multi-timbral `Ch 1..6/8` IN/OUT, `Auto-Ch 1..16`, SHRUB-aligned GM Drum map (`35..59`) with hat choke, `CC 16-19` macros, Clock PLL + Master TX.
+- **Euclidean Sequencer (`SEQ + ARP`):** Double-buffered `PM_EUCLID` with 3 concentric rings, live 16-note synth pool, non-destructive drum layering & ratchets, atomic Undo.
+- **Welcome A1 (`Bobbi & Ripley`) & 4-Slot Cartridge Bay C (`SEQ + GLO`):** 192 KiB flash manager (4 song slots + dedicated reboot-proof Flash Trash Undo + atomic staging).
+- **Unified 5-Tab Settings Hub (`EDIT + GLO`):** `I/O`, `STUDIO` Routing Matrix, `DSP` 16-bar Voice Meter, `PLAY`, `SYS` + `HOLD EDIT` ALT layer.
+- **Song Mode v2 (`SEQ + REC`):** Flat 16-row Elektron playlist with per-row non-destructive mutes, auto-fill, live bar-quantized queue (`Q>`), `HOME` HUD badge, smooth cross-pattern voice tails, and `H1SQ` v5 persistence.
+
 ## 0.4.0
 
 Identity `FM-1_481000400`. What the GitHub issues and Reddit asked for most, USB audio stems, and the
