@@ -26,8 +26,8 @@ static int tone_mode, tone_last = 1;
 static f32 SRf = 44100.0f;
 
 /* ---- 16 Live Punch-In Master FX (FX held + white keys 1-16) ------------------------------- */
-#define PFX_N 16384u
-static int16_t pfx_buf[PFX_N][2] H1_POOL;
+#define PFX_N 8192u                              /* 2x-decimated mono (371 ms at 22.05 kHz, 16 KB in .pool) */
+static int16_t pfx_buf[PFX_N] H1_POOL;
 static uint32_t pfx_w;
 static volatile uint16_t pfx_mask;
 static uint16_t pfx_prev;
@@ -51,10 +51,9 @@ static inline void pfx_read(f32 pos, f32 *ol, f32 *or_)
     int32_t d = ifloor(pos);
     f32 fr = pos - (f32)d;
     uint32_t i0 = (uint32_t)d & (PFX_N - 1u), i1 = (i0 + 1u) & (PFX_N - 1u);
-    f32 al = (f32)pfx_buf[i0][0], bl = (f32)pfx_buf[i1][0];
-    f32 ar = (f32)pfx_buf[i0][1], br = (f32)pfx_buf[i1][1];
-    *ol = (al + (bl - al) * fr) * (1.0f / 32768.0f);
-    *or_ = (ar + (br - ar) * fr) * (1.0f / 32768.0f);
+    f32 a = (f32)pfx_buf[i0], b = (f32)pfx_buf[i1];
+    f32 s = (a + (b - a) * fr) * (1.0f / 32768.0f);
+    *ol = *or_ = s;
 }
 
 static void pfx_process(f32 *l, f32 *r, f32 bpm)
@@ -65,11 +64,11 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm)
     int n, c, act = -1;
     f32 tgt_wet = m ? 1.0f : 0.0f;
 
-    /* Always keep ring buffer fresh with dry master stereo audio (unless actively looping/tape-stopping) */
+    /* Always keep ring buffer fresh with 2x-decimated mono audio (unless actively looping/tape-stopping) */
     if (!(m & 0x007Fu)) {
-        for (n = 0; n < CTRL; n++) {
-            pfx_buf[pfx_w & (PFX_N - 1u)][0] = (int16_t)(clampf(l[n], -1.0f, 1.0f) * 32767.0f);
-            pfx_buf[pfx_w & (PFX_N - 1u)][1] = (int16_t)(clampf(r[n], -1.0f, 1.0f) * 32767.0f);
+        for (n = 0; n < CTRL; n += 2) {
+            f32 s = (l[n] + r[n] + l[n + 1] + r[n + 1]) * 0.25f;
+            pfx_buf[pfx_w & (PFX_N - 1u)] = (int16_t)(clampf(s, -1.0f, 1.0f) * 32767.0f);
             pfx_w++;
         }
     }
@@ -81,24 +80,24 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm)
     for (n = 13; n >= 0; n--)
         if (m >> n & 1u) { act = n; break; }
     if (trig) {
-        f32 beat_s = 60.0f / maxf(bpm, 40.0f) * SRf;
+        f32 beat_s = 60.0f / maxf(bpm, 40.0f) * (SRf * 0.5f);
         if (act >= 0 && act <= 3) {
             uint32_t ll = (uint32_t)(beat_s * RPT_BEATS[act]);
-            if (ll < 256u) ll = 256u;
-            if (ll > PFX_N - 64u) ll = PFX_N - 64u;
+            if (ll < 128u) ll = 128u;
+            if (ll > PFX_N - 32u) ll = PFX_N - 32u;
             pfx_loop_len = ll;
             pfx_loop_start = pfx_w - ll;
             pfx_pos = 0.0f;
         } else if (act == 4) {                   /* TAPE STOP */
-            pfx_pos = (f32)(pfx_w - 64u);
+            pfx_pos = (f32)(pfx_w - 32u);
             pfx_spd = 1.0f;
         } else if (act == 5) {                   /* HALF SPD */
-            pfx_pos = (f32)(pfx_w - 64u);
+            pfx_pos = (f32)(pfx_w - 32u);
             pfx_spd = 0.5f;
         } else if (act == 6) {                   /* REVERSE */
             uint32_t ll = (uint32_t)(beat_s * 0.5f);
-            if (ll < 512u) ll = 512u;
-            if (ll > PFX_N - 64u) ll = PFX_N - 64u;
+            if (ll < 256u) ll = 256u;
+            if (ll > PFX_N - 32u) ll = PFX_N - 32u;
             pfx_loop_len = ll;
             pfx_loop_start = pfx_w - ll;
             pfx_pos = (f32)(ll - 2u);
@@ -120,20 +119,20 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm)
             f32 dl = l[n], dr = r[n], wl = dl, wr = dr;
             if (act >= 0 && act <= 3) {          /* Beat Repeat 1/4 .. 1/32 */
                 pfx_read((f32)pfx_loop_start + pfx_pos, &wl, &wr);
-                pfx_pos += 1.0f;
+                pfx_pos += 0.5f;
                 if (pfx_pos >= (f32)pfx_loop_len) pfx_pos -= (f32)pfx_loop_len;
             } else if (act == 4) {               /* TAPE STOP */
                 pfx_read(pfx_pos, &wl, &wr);
-                pfx_pos += pfx_spd;
+                pfx_pos += pfx_spd * 0.5f;
                 pfx_spd = maxf(0.0f, pfx_spd - 1.0f / (SRf * 0.45f));
                 wl *= pfx_spd;
                 wr *= pfx_spd;
             } else if (act == 5) {               /* HALF SPD */
                 pfx_read(pfx_pos, &wl, &wr);
-                pfx_pos += 0.5f;
+                pfx_pos += 0.25f;
             } else if (act == 6) {               /* REVERSE */
                 pfx_read((f32)pfx_loop_start + pfx_pos, &wl, &wr);
-                pfx_pos -= 1.0f;
+                pfx_pos -= 0.5f;
                 if (pfx_pos < 0.0f) pfx_pos += (f32)pfx_loop_len;
             } else if (act == 7) {               /* GATE 1/16 */
                 f32 g = pfx_ph < 0.45f ? 1.0f : 0.05f;
