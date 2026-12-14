@@ -57,7 +57,7 @@ static int sounding(void)
         n += voices[v].stage != 0;
     return n;
 }
-enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, ACID, LAVA, KNOT, INK, TURBO, TILT, SLAB };
+enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, ACID, LAVA, KNOT, INK, TURBO, TILT, SLAB, SHRUB };
 
 int main(void)
 {
