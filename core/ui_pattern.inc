@@ -198,6 +198,8 @@ static SMALL void pat_frame(void)
         pt_latch = -1;
         if (pt_mode == PM_NOTES)
             pt_mode = PM_GRID;
+        if (pt_mode == PM_PLAY)
+            name_t = 0.0f;
         pt_toast_track();
     }
     if (sqi.pat != pt_pat) {

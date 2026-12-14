@@ -751,6 +751,20 @@ int main(void)
                 press(W[2]); go(30);
                 CHECK(!sq_step_used(0, 2), "second tap on already-latched synth step deletes it");
             }
+
+            /* 9. Turning PRESETS switches isolated tracks (T1->T2) with ZERO step carry-over; EDIT+PRESETS swaps track instrument */
+            fresh();
+            grid();                                   /* T1 -> Step Seq */
+            press(W[0]); go(30);                      /* place step 1 on T1 */
+            CHECK(sq_step_used(0, 0) && !sq_step_used(1, 0), "T1 has step 1, T2 is empty");
+            enc(H1_ENC_PRESET, 1); go(60);            /* turn PRESETS -> switches to Track 2 (LAVA) */
+            CHECK(info().sel == 1 && !sq_step_used(1, 0) && sq_step_used(0, 0),
+                  "turning PRESETS switches to T2 with zero step carry-over while keeping T1 intact");
+            {
+                int before = st.inst;
+                h1_button(H1_BTN_EDIT, 1); go(20); enc(H1_ENC_PRESET, 1); h1_button(H1_BTN_EDIT, 0); go(60);
+                CHECK(info().sel == 1 && st.inst != before, "EDIT + PRESETS swaps current track's instrument");
+            }
         }
     }
 

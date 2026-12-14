@@ -25,7 +25,9 @@ wait 200
 listen
 wait 100
 said HOME. TUNE. DECAY. PUNCH. DIRT
+press EDIT
 turn PRESET 1
+release EDIT
 wait 200
 said URCHIN. KEYS
 turn ALGO 1

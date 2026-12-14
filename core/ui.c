@@ -916,7 +916,15 @@ static SMALL void ui_encoder(int enc, int d)
         return;
     switch (enc) {
     case H1_ENC_PRESET:
-        set_instrument(((st.inst + d) % NINST + NINST) % NINST);
+        if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {
+            btn_fired[H1_BTN_EDIT] = 2;
+            set_instrument(((st.inst + d) % NINST + NINST) % NINST);
+        } else {
+            int t;
+            sq_info(&sqi);
+            t = ((sqi.sel + (d < 0 ? -1 : 1)) % SQ_TRACKS + SQ_TRACKS) % SQ_TRACKS;
+            sq_post(SQ_SELECT, t, 0, 0);
+        }
         break;
     case H1_ENC_ALGO:
         set_algo(st.ip[st.inst].algo + d);

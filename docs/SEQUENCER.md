@@ -34,7 +34,9 @@ trig conditions, micro-timing, retrigs, parameter slides, live recording, and pa
 | Temp Save current pattern | **SEQ + SAVE** |
 | Open `SEQ` settings (`TRK LEN`, `MASTER`, `METER`, `QUANT`) | tap **SEQ** (melodic tracks; on drum tracks, hold a step or use `PG_SEQ`) |
 | Open / Close **Master Mixer** | **hold GLO** (>400 ms) |
-| Quick Track / Pattern / Fill / Tap in PLAY mode | hold **SEQ** + white 1–8 (track), black 1–4 (pattern), black 5 (`FILL`), black 6/7 (copy/paste track), black 10 (tap tempo) |
+| Switch Track (`T1..T8`, isolated patterns) | turn **PRESETS** (or hold **SEQ** + white 1–8) |
+| Change Track's Instrument (`1..15`) | hold **EDIT** + turn **PRESETS** |
+| Quick Pattern / Fill / Tap in PLAY mode | hold **SEQ** + black 1–4 (pattern), black 5 (`FILL`), black 6/7 (copy/paste track), black 10 (tap tempo) |
 
 ### In Step Sequencer (`STEP SEQ`)
 

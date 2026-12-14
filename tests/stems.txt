@@ -20,7 +20,9 @@ tap REC
 press SEQ
 tapkey w1
 release SEQ
+press EDIT
 turn PRESET 2
+release EDIT
 wait 800
 press REC
 wait 50
@@ -36,7 +38,9 @@ tap REC
 press SEQ
 tapkey w2
 release SEQ
+press EDIT
 turn PRESET 1
+release EDIT
 wait 800
 press REC
 wait 50
@@ -52,7 +56,9 @@ tap REC
 press SEQ
 tapkey w3
 release SEQ
+press EDIT
 turn PRESET 1
+release EDIT
 wait 800
 usbwav stems.wav
 wait 3000
