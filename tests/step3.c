@@ -485,10 +485,14 @@ int main(void)
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(strcmp(nm, "MIX TAB") != 0, "HOME closes Master Mixer");
 
-        /* 1x GLO Track Mix: track select + LEVEL, PAN, ECHO, SPACE; 2nd GLO opens GLOBAL */
+        /* 1x GLO opens GLOBAL directly; HOLD EDIT (from PLAY) opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT) */
+        fresh();
         tap(H1_BTN_GLO); go(30);
+        CHECK(h1_page() == 5, "1x GLO opens GLOBAL page directly");
+        tap(H1_BTN_HOME); go(30);
+        h1_button(H1_BTN_EDIT, 1); go(450); h1_button(H1_BTN_EDIT, 0); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "TRACK MIX"), "1x GLO opens Track Mix");
+        CHECK(!strcmp(nm, "TRACK MIX"), "HOLD EDIT opens Track Mix");
         enc(H1_ENC_PRESET, 1);
         CHECK(info().sel == 1, "Track Mix PRESET selects next track");
         enc(H1_ENC_K1, -5); enc(H1_ENC_K2, 4); enc(H1_ENC_K3, -6); enc(H1_ENC_K4, -7);
@@ -497,9 +501,9 @@ int main(void)
         CHECK(sq_has_custom_sends(), "sq_has_custom_sends active when sends != 100");
         h1_control(H1_ENC_K3, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "ECHO"), "Track Mix K3 reports ECHO");
-        tap(H1_BTN_GLO); go(30);
-        CHECK(h1_page() == 5, "2nd GLO tap from Track Mix opens GLOBAL page");
-        tap(H1_BTN_HOME); go(30);
+        tap(H1_BTN_EDIT); go(30);
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(strcmp(nm, "TRACK MIX") != 0, "tap EDIT exits Track Mix");
 
         /* Tab 3 COMP + sidechain: duck T2 when T1 kick hits */
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);

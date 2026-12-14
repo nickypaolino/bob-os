@@ -1923,7 +1923,7 @@ static SMALL int mix_button(int btn, int down)
         return 0;
     sq_info(&sqi);
     if (down) {
-        if (btn == H1_BTN_GLO || btn == H1_BTN_HOME || (mix_open == 2 && btn == H1_BTN_EDIT)) {
+        if (btn == H1_BTN_GLO || btn == H1_BTN_HOME || btn == H1_BTN_EDIT) {
             btn_held |= 1u << btn;
             btn_ms[btn] = now;
             btn_fired[btn] = 0;
@@ -1955,8 +1955,8 @@ static SMALL int mix_button(int btn, int down)
         mix_enter(0, 0);                          /* FX, SEL, ENV, LFO, ARP, SEQ, REC exit Mixer first */
         return 0;
     }
-    if (btn == H1_BTN_GLO || btn == H1_BTN_HOME || btn == H1_BTN_PLAY ||
-        (mix_open == 2 && (btn == H1_BTN_EDIT || btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP))) {
+    if (btn == H1_BTN_GLO || btn == H1_BTN_HOME || btn == H1_BTN_PLAY || btn == H1_BTN_EDIT ||
+        (mix_open == 2 && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP))) {
         btn_held &= ~(1u << btn);
         if (btn_fired[btn])
             return 1;
@@ -1979,20 +1979,27 @@ static SMALL int mix_button(int btn, int down)
             return 1;
         }
         if (btn == H1_BTN_EDIT) {
-            const SqPattern *p = sq_pattern();
-            int t, muted = 0;
-            if (now - btn_ms[H1_BTN_EDIT] >= 350u)
-                return 1;                         /* hold EDIT to inspect COMP ALT without wiping solos/mutes */
-            if (sqi.solo) {
-                sq_post(SQ_SOLO, 255, 0, 0);
-                toast("SOLOS OFF", 0, 0, 0, -1);
-            } else {
-                for (t = 0; t < SQ_TRACKS; t++)
-                    if (p->trk[t].mute & 1) {
-                        sq_post(SQ_TRACK_SET, t, SQT_MUTE, 0);
-                        muted = 1;
-                    }
-                toast(muted ? "ALL TRACKS ON" : "NO MUTE OR SOLO", 0, 0, 0, -1);
+            if (mix_open == 1) {
+                if (now - btn_ms[H1_BTN_EDIT] < 350u)
+                    mix_enter(0, 0);              /* tap EDIT exits Track Mix; hold EDIT previews ALT DRIVE/FILT */
+                return 1;
+            }
+            {
+                const SqPattern *p = sq_pattern();
+                int t, muted = 0;
+                if (now - btn_ms[H1_BTN_EDIT] >= 350u)
+                    return 1;                     /* hold EDIT to inspect COMP ALT without wiping solos/mutes */
+                if (sqi.solo) {
+                    sq_post(SQ_SOLO, 255, 0, 0);
+                    toast("SOLOS OFF", 0, 0, 0, -1);
+                } else {
+                    for (t = 0; t < SQ_TRACKS; t++)
+                        if (p->trk[t].mute & 1) {
+                            sq_post(SQ_TRACK_SET, t, SQT_MUTE, 0);
+                            muted = 1;
+                        }
+                    toast(muted ? "ALL TRACKS ON" : "NO MUTE OR SOLO", 0, 0, 0, -1);
+                }
             }
             return 1;
         }

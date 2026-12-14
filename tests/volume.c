@@ -210,47 +210,44 @@ int main(void)
     CHECK(st.hud == hud0, "EDIT tapped again: unpinned");
     CHECK(h1_global_volume() == -1, "EDIT let go without MASTER turned: everything's volume follows the knob");
 
-    /* ---- EDIT held: the ring, INSTRUMENT, for as long as it is held, and no tap ---- */
+    /* ---- EDIT held: opens Track Mix (no INSTRUMENT volume ring popup), and is not a tap ---- */
     h1_button(H1_BTN_EDIT, 1);
     go(500);
-    CHECK(h1_volume_ring() == 2, "EDIT held: the ring, INSTRUMENT");
-    go(3000);
-    CHECK(h1_volume_ring() == 2, "EDIT still held: the ring stays");
+    CHECK(h1_volume_ring() == 0, "EDIT held: no INSTRUMENT volume popup (opens Track Mix)");
+    h1_button(H1_BTN_EDIT, 0);
+    go(40);
+    CHECK(st.hud == hud0, "EDIT held is not a tap");
+    tap(H1_BTN_EDIT);                            /* close Track Mix back to HOME */
+    go(40);
+    /* EDIT + MASTER quick-turn (before HOLD_EDIT threshold) still adjusts instrument volume */
+    h1_button(H1_BTN_EDIT, 1);
+    go(60);
     CHECK(h1_global_volume() == 704, "EDIT held, MASTER not turned: everything's volume where the knob stands");
     i = vol();
     h1_master(708);                              /* (#38: a turn too small to count yet) */
-    go(60);
+    go(40);
     CHECK(h1_global_volume() == 704 && vol() == i, "a nudge under EDIT moves neither everything's volume nor the instrument's");
     h1_master(704);
     h1_master(300);                              /* MASTER turned meanwhile: it is the instrument's volume now */
-    go(60);
+    go(40);
     CHECK(h1_volume_ring() == 2, "EDIT held and MASTER turned: the ring is INSTRUMENT");
     CHECK(vol() == 29, "EDIT + MASTER: the instrument is where the knob stands");
     CHECK(h1_global_volume() == 704, "EDIT + MASTER: everything's volume stays where the knob was");
     h1_master(0);
-    go(60);
+    go(40);
     CHECK(vol() == 0, "EDIT + MASTER: the bottom of the knob is nothing");
     h1_master(8);
-    go(60);
+    go(40);
     CHECK(vol() == 0, "EDIT + MASTER: and so is a knob that does not quite reach the bottom");
     h1_master(990);
-    go(60);
+    go(40);
     CHECK(vol() == 100, "EDIT + MASTER: a knob that does not quite reach the top is full");
     h1_master(1000);
-    go(60);
+    go(40);
     CHECK(vol() == 100 && h1_global_volume() == 704, "EDIT + MASTER: the top is full, and everything's is still held");
-    go(2000);
-    CHECK(h1_volume_ring() == 2, "EDIT still held: the ring is still INSTRUMENT");
-    h1_encoder(H1_ENC_PRESET, 1);                /* another instrument: its name first, then its ring */
-    go(100);
-    CHECK(h1_volume_ring() == 0, "EDIT held and PRESETS turned: the name has the middle of the screen");
-    go(1500);
-    CHECK(h1_volume_ring() == 2, "EDIT still held: the new instrument's ring");
-    h1_encoder(H1_ENC_PRESET, -1);
-    go(1500);
     h1_button(H1_BTN_EDIT, 0);
     go(40);
-    CHECK(st.hud == hud0, "EDIT held is not a tap");
+    CHECK(st.hud == hud0, "EDIT + MASTER is not a tap");
     go(1500);
     CHECK(h1_volume_ring() == 0, "EDIT let go: the ring goes");
 

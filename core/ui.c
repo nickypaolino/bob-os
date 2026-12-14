@@ -640,12 +640,8 @@ static SMALL void ui_button(int btn, int down)
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
         if (btn_fired[btn])
             return;
-        if (btn == H1_BTN_GLO) {
-            if (page == PG_GLO)
-                open_page(PG_GLO);
-            else
-                mix_enter(1, 0);
-        }
+        if (btn == H1_BTN_GLO)
+            open_page(PG_GLO);
         if (btn == H1_BTN_SEQ) {
             sq_info(&sqi);
             if (pt_drums()) {
@@ -747,11 +743,10 @@ SMALL void h1_toast(const char *text)
 
 static APART void holds(void)
 {
-    /* hold EDIT: the ring comes up with the volume of the instrument in hand, for SELECT to turn. (A
-     * turn of SELECT before that does the same at once: h1_encoder.) */
+    /* hold EDIT: opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT), replacing the old volume popup */
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 2;
-        ring_show(RING_INST);
+        mix_enter(1, 0);
     }
     if ((btn_held & (1u << H1_BTN_SEL)) && !btn_fired[H1_BTN_SEL] && now - btn_ms[H1_BTN_SEL] > 550u && st.keys[3]) {
         btn_fired[H1_BTN_SEL] = 1;               /* (its light means HOLD: hold it to let everything go) */
@@ -1310,14 +1305,6 @@ static SMALL void draw_volume(f32 dt)
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
-    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 2 && name_t >= 1.05f) {
-        /* EDIT is held: the instrument's ring stays, and comes back once another volume's ring or a
-         * new instrument's name has had its moment */
-        if (ring_t >= RING_STAYS + 0.4f)
-            ring_show(RING_INST);
-        else if (ring_kind == RING_INST)
-            ring_t = 0.0f;
-    }
     if (!ring_kind || ring_t >= RING_STAYS + 0.4f)
         return;
     spring(&ring_x, &ring_v, ring_value(ring_kind), 40.0f, dt);
@@ -1820,7 +1807,7 @@ SMALL uint32_t h1_button_leds(void)
         return m;
     }
     if (mix_open == 1) {
-        m |= 1u << H1_BTN_GLO;
+        m |= 1u << H1_BTN_EDIT;
         if (st.keys[3]) m |= 1u << H1_BTN_SEL;
         if (seq.playing) m |= 1u << H1_BTN_PLAY;
         if (sqi.live == 1) m |= 1u << H1_BTN_REC;
