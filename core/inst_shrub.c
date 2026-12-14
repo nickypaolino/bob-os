@@ -1,4 +1,4 @@
-/* h1 - SHRUB: 9-Algorithm Mipmapped Wavetable & Procedural Synth (Slot 16).
+/* h1 - BUSH: 9-Algorithm Mipmapped Wavetable & Procedural Synth (Slot 16).
  * Six Fourier-bandlimited wavetable banks (21.0 KiB ROM, 3 octave mipmaps) + four zero-ROM
  * procedural engines (SHRUBBY graphic scan, ADDITIVE Chebyshev, CELL CA, RAVE PolyBLEP),
  * shared-frame unison, per-sample sub-block interpolation, per-voice ZDF filters (SVF,
@@ -972,9 +972,14 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
     }
 }
 
-/* ---- V4 Mirrored Wavetable Canyon Visual (~2.1 KiB stack, NO Easter Egg yet) ------------ */
-static uint32_t vis_seen_notes;
+/* ---- V4 Mirrored Wavetable Canyon Visual + HYPER SCANNER Easter Egg (~2.1 KiB stack) ---- */
+static uint32_t vis_seen_notes, vis_seen_hand;
 static f32 vis_hit_flare, vis_lev_s;
+static f32 egg_hit_t[6];
+static int egg_hit_idx, egg_hit_n;
+static f32 egg_morph_lo, egg_morph_hi, egg_morph_t;
+static int egg_active;
+static f32 egg_t, egg_cd;
 
 static APART f32 v4_pow_sat(f32 x, f32 e)
 {
@@ -1113,32 +1118,206 @@ static APART void v4_corner_brackets(f32 len, f32 pad, f32 w, f32 a)
     g_line(p1, p1, p1, p1 - len, w, a);
 }
 
+static APART void v4_draw_laser_scanner_plane(int algo, f32 scan_zm, f32 scan_env,
+                                              f32 morph, f32 warp, f32 cut, f32 sub, f32 u)
+{
+    enum { NLC = 72 };
+    f32 px[NLC], py[NLC];
+    f32 Z = lerpf(1.94f, 1.00f, scan_zm);
+    f32 p, p_norm, half_w, yb, lx, rx, y_ceil, zm_c, h_scale;
+    int i, t, r;
+    if (scan_env <= 0.01f) return;
+    if (Z < 0.72f) Z = 0.72f;
+    p = 1.0f / Z;
+    p_norm = (p - (1.0f / 1.94f)) / (1.0f - (1.0f / 1.94f));
+    half_w = lerpf(56.0f, 104.0f, p_norm);
+    yb = lerpf(52.0f, 128.0f, p_norm);
+    lx = 120.0f - half_w;
+    rx = 120.0f + half_w;
+    y_ceil = maxf(13.0f, yb - 50.0f * p);
+
+    /* 1. Additive wireframe laser curtain threads */
+    g_mode(G_ADD);
+    for (t = 1; t < 8; t++) {
+        f32 tx = lerpf(lx, rx, (f32)t * (1.0f / 8.0f));
+        g_beam(tx, yb, tx, y_ceil, 1.8f, 1.4f, 0.12f * scan_env, 0.08f * scan_env, 1.0f);
+    }
+    for (r = 1; r <= 2; r++) {
+        f32 ry = lerpf(yb, y_ceil, (f32)r * (1.0f / 3.0f));
+        g_beam(lx, ry, rx, ry, 2.2f, 2.2f, 0.14f * scan_env, 0.14f * scan_env, 1.0f);
+    }
+
+    /* 2. Laser-intersection wavetable curve across the canyon plane */
+    zm_c = sat(scan_zm);
+    h_scale = lerpf(0.84f, 1.04f, zm_c);
+    for (i = 0; i < NLC; i++) {
+        f32 xu = (f32)i / (f32)(NLC - 1);
+        f32 win = smooth01(xu / 0.11f) * smooth01((1.0f - xu) / 0.11f);
+        f32 dist_mid = absf(xu - 0.5f) * 2.0f;
+        f32 canyon_flank = 0.44f + 0.78f * smooth01(dist_mid / 0.76f);
+        f32 ph = xu * (1.28f + 0.68f * warp) + 0.14f * sin_turns(u + zm_c * 0.35f) + (1.0f - zm_c) * 0.22f;
+        f32 local_morph = clampf(lerpf(zm_c, morph, 0.40f), 0.0f, 1.0f);
+        f32 w = v4_wt_sample(algo, xu, ph, local_morph, warp * 0.80f, cut, sub);
+        f32 h = (9.5f + 25.0f * canyon_flank * (0.40f + 0.60f * absf(w))
+                 + 9.5f * maxf(0.0f, w)
+                 + 22.0f * (0.35f + 0.65f * absf(w))) * win * p * h_scale;
+        px[i] = lerpf(lx, rx, xu);
+        py[i] = yb - h;
+    }
+    g_mode(G_ADD);
+    for (i = 0; i < NLC - 1; i++)
+        g_beam(px[i], py[i], px[i + 1], py[i + 1], 6.5f * scan_env, 6.5f * scan_env,
+               0.38f * scan_env, 0.38f * scan_env, 1.0f);
+    g_mode(G_MAX);
+    for (i = 0; i < NLC - 1; i++)
+        g_line(px[i], py[i], px[i + 1], py[i + 1], 1.75f, scan_env);
+
+    /* 3. Outer laser frame rails & corner nodes */
+    g_mode(G_ADD);
+    g_beam(lx, yb, rx, yb, 5.0f, 5.0f, 0.38f * scan_env, 0.38f * scan_env, 1.0f);
+    g_beam(lx, y_ceil, rx, y_ceil, 4.4f, 4.4f, 0.34f * scan_env, 0.34f * scan_env, 1.0f);
+    g_beam(lx, yb, lx, y_ceil, 4.8f, 4.8f, 0.44f * scan_env, 0.44f * scan_env, 1.0f);
+    g_beam(rx, yb, rx, y_ceil, 4.8f, 4.8f, 0.44f * scan_env, 0.44f * scan_env, 1.0f);
+    g_mode(G_MAX);
+    g_line(lx, yb, rx, yb, 1.25f, 0.92f * scan_env);
+    g_line(lx, y_ceil, rx, y_ceil, 1.25f, 0.92f * scan_env);
+    g_line(lx, yb, lx, y_ceil, 1.45f, scan_env);
+    g_line(rx, yb, rx, y_ceil, 1.45f, scan_env);
+    g_disc(lx, y_ceil, 1.65f, scan_env);
+    g_disc(rx, y_ceil, 1.65f, scan_env);
+    g_disc(lx, yb, 1.65f, scan_env);
+    g_disc(rx, yb, 1.65f, scan_env);
+
+    /* 4. Flanking double caliper rails */
+    {
+        f32 cw = 12.0f * (0.75f + 0.45f * p_norm);
+        f32 lx_out = lx - cw - 2.0f;
+        f32 rx_out = rx + cw + 2.0f;
+        f32 y_jaw_top = lerpf(yb, y_ceil, 0.42f);
+        f32 y_jaw_bot = yb + 4.5f;
+        g_mode(G_ADD);
+        g_beam(lx_out, yb - 2.6f, lx - 1.5f, yb - 2.6f, 3.2f, 3.2f, 0.42f * scan_env, 0.42f * scan_env, 1.0f);
+        g_beam(lx_out, yb + 2.6f, lx - 1.5f, yb + 2.6f, 3.2f, 3.2f, 0.42f * scan_env, 0.42f * scan_env, 1.0f);
+        g_beam(rx + 1.5f, yb - 2.6f, rx_out, yb - 2.6f, 3.2f, 3.2f, 0.42f * scan_env, 0.42f * scan_env, 1.0f);
+        g_beam(rx + 1.5f, yb + 2.6f, rx_out, yb + 2.6f, 3.2f, 3.2f, 0.42f * scan_env, 0.42f * scan_env, 1.0f);
+        g_mode(G_MAX);
+        g_line(lx_out, yb - 2.6f, lx - 1.5f, yb - 2.6f, 1.35f, scan_env);
+        g_line(lx_out, yb + 2.6f, lx - 1.5f, yb + 2.6f, 1.35f, scan_env);
+        g_line(rx + 1.5f, yb - 2.6f, rx_out, yb - 2.6f, 1.35f, scan_env);
+        g_line(rx + 1.5f, yb + 2.6f, rx_out, yb + 2.6f, 1.35f, scan_env);
+        g_line(lx_out - 2.0f, y_jaw_top, lx_out - 2.0f, y_jaw_bot, 1.35f, scan_env);
+        g_line(rx_out + 2.0f, y_jaw_top, rx_out + 2.0f, y_jaw_bot, 1.35f, scan_env);
+        g_disc(lx_out - 2.0f, yb - 2.6f, 1.6f, scan_env);
+        g_disc(lx_out - 2.0f, yb + 2.6f, 1.6f, scan_env);
+        g_disc(rx_out + 2.0f, yb - 2.6f, 1.6f, scan_env);
+        g_disc(rx_out + 2.0f, yb + 2.6f, 1.6f, scan_env);
+    }
+
+    /* 5. Ceiling HUD scanline ticks */
+    g_mode(G_MAX);
+    for (t = 0; t <= 8; t++) {
+        f32 tx = lerpf(lx, rx, (f32)t * (1.0f / 8.0f));
+        f32 th = (t == 4) ? 5.0f : ((t % 2 == 0) ? 3.5f : 2.2f);
+        g_line(tx, y_ceil - th, tx, y_ceil + 1.5f, 1.0f, (t == 4 ? 1.0f : 0.78f) * scan_env);
+    }
+}
+
 static SMALL void shrub_draw(const Vis *vis)
 {
-    enum { NS = 16, NP = 112, HZ_I = 132 };
+    enum { NS = 16, NP = 112, HZ_I = 132, NSHOCK = 4 };
     const f32 hz_y = (f32)HZ_I;
     f32 sx[2][NP], sy[2][NP];
+    f32 sh_rx[NSHOCK], sh_ry[NSHOCK], sh_a[NSHOCK];
+    f32 dt = clampf(vis->dt, 0.0f, 0.1f);
     f32 u = fractf(vis->t * (1.0f / 2.4f));
     f32 morph = sat(vis->k[0]), warp = sat(vis->k[1]), cut = sat(vis->k[2]), sub = sat(vis->k[3]);
     f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
     f32 flare, xl0, xr0, yb0, p0_g, xl_last, xr_last, yb_last, p_last;
+    f32 scan_env = 0.0f, scan_zm = -0.2f;
     int algo = (uint32_t)vis->algo < NALGO ? vis->algo : 0;
-    int best_s = 0, s, i, y, x, t;
+    int best_s = 0, plane_drawn = 0, any_shock = 0, s, i, y, x, t, k;
     f32 best_d = 99.0f;
 
     if (vis->fresh) {
         vis_seen_notes = vis->notes;
+        vis_seen_hand = vis->hand;
         vis_hit_flare = 0.0f;
         vis_lev_s = 0.0f;
+        egg_hit_idx = 0;
+        egg_hit_n = 0;
+        egg_morph_lo = morph;
+        egg_morph_hi = morph;
+        egg_morph_t = 0.0f;
+        egg_active = 0;
+        egg_t = 0.0f;
+        egg_cd = 0.0f;
     }
     if (vis->notes != vis_seen_notes) {
         vis_seen_notes = vis->notes;
         vis_hit_flare = 1.0f;
     } else {
-        vis_hit_flare *= exp2fx(-clampf(vis->dt, 0.0f, 0.1f) * 8.0f);
+        vis_hit_flare *= exp2fx(-dt * 8.0f);
     }
-    vis_lev_s += (sat(vis->level * 2.2f) - vis_lev_s) * minf(1.0f, clampf(vis->dt, 0.0f, 0.1f) * 12.0f);
+    vis_lev_s += (sat(vis->level * 2.2f) - vis_lev_s) * minf(1.0f, dt * 12.0f);
     flare = vis_hit_flare;
+
+    /* HYPER SCANNER Easter Egg trigger (EGGS_ON & played hand notes or rapid MORPH whip) */
+    if (!EGGS_ON) {
+        egg_active = 0;
+        egg_t = 0.0f;
+        egg_hit_n = 0;
+    } else {
+        if (egg_cd > 0.0f) egg_cd = maxf(0.0f, egg_cd - dt);
+        if (vis->hand != vis_seen_hand) {
+            uint32_t dh = vis->hand - vis_seen_hand;
+            vis_seen_hand = vis->hand;
+            if (dh > 6u) dh = 6u;
+            while (dh--) {
+                egg_hit_t[egg_hit_idx] = vis->t;
+                egg_hit_idx = (egg_hit_idx + 1) % 6;
+                if (egg_hit_n < 6) egg_hit_n++;
+            }
+        }
+        if (vis->enter > 0.8f) {
+            if (morph < egg_morph_lo) egg_morph_lo = morph;
+            if (morph > egg_morph_hi) egg_morph_hi = morph;
+            egg_morph_t += dt;
+            if (egg_morph_t > 0.65f) {
+                egg_morph_lo = morph;
+                egg_morph_hi = morph;
+                egg_morph_t = 0.0f;
+            }
+        } else {
+            egg_morph_lo = morph;
+            egg_morph_hi = morph;
+            egg_morph_t = 0.0f;
+        }
+        if (!egg_active && egg_cd <= 0.0f) {
+            int run_trig = (egg_hit_n >= 6 && (vis->t - egg_hit_t[egg_hit_idx]) <= 1.4f);
+            int whip_trig = (vis->enter > 0.8f && (egg_morph_hi - egg_morph_lo) >= 0.72f);
+            if (run_trig || whip_trig) {
+                egg_active = 1;
+                egg_t = 0.0f;
+                egg_hit_n = 0;
+                egg_morph_lo = morph;
+                egg_morph_hi = morph;
+                egg_morph_t = 0.0f;
+            }
+        }
+        if (egg_active) {
+            egg_t += dt;
+            if (egg_t >= 3.2f) {
+                egg_active = 0;
+                egg_t = 0.0f;
+                egg_cd = 5.0f;
+            } else {
+                f32 su = sat(egg_t * (1.0f / 2.65f));
+                scan_zm = lerpf(-0.04f, 1.12f, su);
+                scan_env = smooth01(egg_t * (1.0f / 0.22f))
+                         * (1.0f - smooth01((egg_t - 2.45f) * (1.0f / 0.75f)));
+            }
+        }
+    }
 
     g_clear();
     g_origin(0.0f, 0.0f);
@@ -1156,15 +1335,25 @@ static SMALL void shrub_draw(const Vis *vis)
     v4_slice_geom(NS - 1, NS, hz_y, &xl_last, &xr_last, &yb_last, &p_last);
 
     g_mode(G_MAX);
-    g_line(xl0, yb0, xl_last, yb_last, 1.0f, 0.28f);
-    g_line(xr0, yb0, xr_last, yb_last, 1.0f, 0.28f);
+    g_line(xl0, yb0, xl_last, yb_last, 1.0f, 0.28f + 0.28f * scan_env);
+    g_line(xr0, yb0, xr_last, yb_last, 1.0f, 0.28f + 0.28f * scan_env);
 
     for (s = 0; s < NS; s++) {
         int cur = s & 1, prv = cur ^ 1;
         f32 zm = (f32)s / (f32)(NS - 1);
         f32 d_scan = absf(zm - morph);
         f32 scan_w = smooth01(1.0f - sat(d_scan / 0.125f));
+        f32 d_laser = scan_zm - zm;
+        f32 hit_w = scan_env > 0.01f ? smooth01(1.0f - sat(absf(d_laser) / 0.095f)) * scan_env : 0.0f;
+        f32 wake_w = (scan_env > 0.01f && d_laser > 0.0f) ? smooth01(1.0f - sat(d_laser / 0.25f)) * 0.55f * scan_env : 0.0f;
+        f32 hyper = maxf(hit_w, wake_w);
+        f32 glow_str = maxf(scan_w, hyper);
         f32 xl, xr, yb, p;
+
+        if (!plane_drawn && scan_env > 0.01f && scan_zm < zm) {
+            v4_draw_laser_scanner_plane(algo, scan_zm, scan_env, morph, warp, cut, sub, u);
+            plane_drawn = 1;
+        }
 
         v4_slice_geom(s, NS, hz_y, &xl, &xr, &yb, &p);
 
@@ -1177,7 +1366,7 @@ static SMALL void shrub_draw(const Vis *vis)
             f32 local_morph = clampf(lerpf(zm, morph, 0.40f), 0.0f, 1.0f);
             f32 w = v4_wt_sample(algo, xu, ph, local_morph, warp * 0.80f, cut, sub);
             f32 v_spike = 0.0f;
-            f32 sub_lift, h_scale, h;
+            f32 sub_lift, h_scale, laser_peak, h;
             int v;
 
             for (v = 0; v < NVOICE; v++) {
@@ -1191,9 +1380,11 @@ static SMALL void shrub_draw(const Vis *vis)
 
             sub_lift = beat_p * (2.6f + 4.8f * sub) * zm * win;
             h_scale = lerpf(0.84f, 1.04f, zm) * (algo == SH_RAVE ? 1.12f : 1.0f);
+            laser_peak = 13.5f * hit_w * (0.35f + 0.65f * absf(w));
             h = (9.5f + 25.0f * canyon_flank * (0.40f + 0.60f * absf(w))
                  + 9.5f * maxf(0.0f, w)
                  + 14.0f * scan_w * (0.40f + 0.60f * absf(w))
+                 + laser_peak
                  + 16.0f * v_spike) * win * p * h_scale + sub_lift;
 
             sx[cur][i] = lerpf(xl, xr, xu);
@@ -1201,10 +1392,10 @@ static SMALL void shrub_draw(const Vis *vis)
         }
 
         if (s > 0) {
-            f32 rib_a = 0.12f + 0.17f * zm + 0.14f * scan_w;
+            f32 rib_a = sat(0.12f + 0.17f * zm + 0.14f * scan_w + 0.26f * hyper);
             g_mode(G_MAX);
             for (i = 8; i < NP - 8; i += 8)
-                g_line(sx[prv][i], sy[prv][i], sx[cur][i], sy[cur][i], 0.80f, rib_a);
+                g_line(sx[prv][i], sy[prv][i], sx[cur][i], sy[cur][i], 0.80f + 0.40f * hit_w, rib_a);
         }
 
         g_mode(G_PAINT);
@@ -1220,13 +1411,13 @@ static SMALL void shrub_draw(const Vis *vis)
             }
         }
 
-        if (scan_w > 0.30f) {
-            f32 ba = 0.17f * scan_w * (0.55f + 0.45f * cut);
+        if (glow_str > 0.25f) {
+            f32 bw = lerpf(5.2f, 7.6f, hit_w);
+            f32 ba = (0.17f * scan_w + 0.24f * hyper) * (0.55f + 0.45f * cut);
             g_mode(G_ADD);
             for (i = 0; i < NP - 2; i += 2) {
                 int j = imin(NP - 1, i + 2);
-                g_beam(sx[cur][i], sy[cur][i], sx[cur][j], sy[cur][j],
-                       5.2f * scan_w, 5.2f * scan_w, ba, ba, 1.0f);
+                g_beam(sx[cur][i], sy[cur][i], sx[cur][j], sy[cur][j], bw, bw, ba, ba, 1.0f);
             }
         }
 
@@ -1234,30 +1425,31 @@ static SMALL void shrub_draw(const Vis *vis)
         {
             f32 crest_a = lerpf(0.38f, 0.88f, zm);
             f32 crest_w = lerpf(1.05f, 1.50f, zm);
-            if (scan_w > 0.05f) {
-                crest_a = lerpf(crest_a, 1.0f, scan_w);
-                crest_w = lerpf(crest_w, 2.05f, scan_w);
+            if (glow_str > 0.05f) {
+                crest_a = lerpf(crest_a, 1.0f, sat(glow_str));
+                crest_w = lerpf(crest_w, 2.30f, sat(maxf(scan_w * 0.85f, hit_w)));
             }
             for (i = 0; i < NP - 1; i++)
                 g_line(sx[cur][i], sy[cur][i], sx[cur][i + 1], sy[cur][i + 1], crest_w, crest_a);
         }
 
-        g_line(xl - 3.5f, yb, xl, yb, 0.95f, 0.26f + 0.65f * scan_w);
-        g_line(xr, yb, xr + 3.5f, yb, 0.95f, 0.26f + 0.65f * scan_w);
+        g_line(xl - 3.5f, yb, xl, yb, 0.95f, sat(0.26f + 0.65f * glow_str));
+        g_line(xr, yb, xr + 3.5f, yb, 0.95f, sat(0.26f + 0.65f * glow_str));
 
-        if (s == best_s) {
+        if (s == best_s && scan_env < 0.70f) {
+            f32 cal_a = 1.0f - scan_env;
             f32 bw = 9.5f;
             f32 lx = xl - bw - 3.0f;
             f32 rx = xr + bw + 3.0f;
-            g_line(lx, yb, xl - 1.0f, yb, 1.55f, 1.0f);
-            g_line(xr + 1.0f, yb, rx, yb, 1.55f, 1.0f);
-            g_line(lx - 2.0f, yb - 3.5f, lx - 2.0f, yb + 3.5f, 1.15f, 0.94f);
-            g_line(rx + 2.0f, yb - 3.5f, rx + 2.0f, yb + 3.5f, 1.15f, 0.94f);
-            g_disc(lx - 2.0f, yb, 1.75f, 1.0f);
-            g_disc(rx + 2.0f, yb, 1.75f, 1.0f);
+            g_line(lx, yb, xl - 1.0f, yb, 1.55f, cal_a);
+            g_line(xr + 1.0f, yb, rx, yb, 1.55f, cal_a);
+            g_line(lx - 2.0f, yb - 3.5f, lx - 2.0f, yb + 3.5f, 1.15f, 0.94f * cal_a);
+            g_line(rx + 2.0f, yb - 3.5f, rx + 2.0f, yb + 3.5f, 1.15f, 0.94f * cal_a);
+            g_disc(lx - 2.0f, yb, 1.75f, cal_a);
+            g_disc(rx + 2.0f, yb, 1.75f, cal_a);
         }
 
-        if (s == best_s && flare > 0.08f) {
+        if (s == best_s && flare > 0.08f && scan_env < 0.40f) {
             int last_spike_i = -99;
             for (i = 10; i < NP - 10; i++) {
                 f32 peak_d = yb - sy[cur][i];
@@ -1276,9 +1468,50 @@ static SMALL void shrub_draw(const Vis *vis)
                 }
             }
         }
+
+        if (hit_w > 0.48f) {
+            int last_laser_i = -99;
+            for (i = 10; i < NP - 10; i++) {
+                f32 peak_d = yb - sy[cur][i];
+                int is_local_peak = (sy[cur][i] <= sy[cur][i - 2] && sy[cur][i] <= sy[cur][i + 2]
+                                     && sy[cur][i] <= sy[cur][i - 5] && sy[cur][i] <= sy[cur][i + 5]);
+                if (is_local_peak && peak_d > 16.0f * p && (i - last_laser_i) >= 14) {
+                    f32 sp_h = (13.0f + 20.0f * hit_w) * p;
+                    f32 top_y = maxf(16.0f, sy[cur][i] - sp_h);
+                    g_mode(G_ADD);
+                    g_beam(sx[cur][i], sy[cur][i], sx[cur][i], top_y,
+                           3.2f, 0.35f, 0.54f * hit_w, 0.14f * hit_w, 0.88f);
+                    g_mode(G_MAX);
+                    g_line(sx[cur][i], sy[cur][i], sx[cur][i], top_y, 1.10f, hit_w);
+                    g_disc(sx[cur][i], top_y, 0.95f, hit_w);
+                    last_laser_i = i;
+                }
+            }
+        }
     }
 
-    /* Direct in-place reflection sampling g_fb (0..HZ_I-1 -> HZ_I..FB_H-1) */
+    if (!plane_drawn && scan_env > 0.01f)
+        v4_draw_laser_scanner_plane(algo, scan_zm, scan_env, morph, warp, cut, sub, u);
+
+    /* Staggered concentric shock-ripples on the lake during HYPER SCANNER (0 B upper_fb) */
+    for (k = 0; k < NSHOCK; k++) {
+        f32 t0 = 0.08f + (f32)k * 0.56f;
+        f32 dur = 1.25f;
+        if (egg_active && egg_t > t0 && egg_t < t0 + dur) {
+            f32 uk = (egg_t - t0) * (1.0f / dur);
+            f32 ease = 1.0f - (1.0f - uk) * (1.0f - uk);
+            sh_rx[k] = lerpf(12.0f, 148.0f, ease);
+            sh_ry[k] = sh_rx[k] * 0.32f;
+            sh_a[k] = smooth01(uk * 10.0f) * (1.0f - smooth01((uk - 0.30f) * (1.0f / 0.70f))) * sat(scan_env * 1.35f);
+            if (sh_a[k] > 0.01f) any_shock = 1;
+        } else {
+            sh_rx[k] = 0.0f;
+            sh_ry[k] = 0.0f;
+            sh_a[k] = 0.0f;
+        }
+    }
+
+    /* Direct in-place reflection sampling g_fb (0..HZ_I-1 -> HZ_I..FB_H-1) + clipped shock-rings */
     for (y = HZ_I; y < FB_H; y++) {
         f32 fy = (f32)y;
         f32 dy = fy - hz_y;
@@ -1295,25 +1528,57 @@ static SMALL void shrub_draw(const Vis *vis)
             f32 wave_ph = wz * 0.44f - u * 2.0f + 0.22f * sin_turns(fx * (1.0f / 115.0f) + u);
             f32 dx_rip = (0.65f + 2.6f * u_y + 1.4f * sub) * sin_turns(wave_ph);
             f32 dy_rip = 0.90f * sin_turns(wz * 0.52f - u * 2.0f + fx * (1.0f / 180.0f));
-            f32 src_y = hz_y - 1.0f - (dy * 0.97f + dy_rip);
-            f32 v = 0.0f;
+            f32 shock_boost = 1.0f, ring_add = 0.0f, src_y, v = 0.0f;
             int q;
 
+            if (any_shock) {
+                f32 ex = fx - 120.0f;
+                f32 ey = (fy - 178.0f) * (1.0f / 0.32f);
+                f32 r_ell = sqrtfx(ex * ex + ey * ey);
+                f32 inv_r = r_ell > 1.0f ? 1.0f / r_ell : 0.0f;
+                for (k = 0; k < NSHOCK; k++) {
+                    f32 dr, ad;
+                    if (sh_a[k] <= 0.01f) continue;
+                    dr = r_ell - sh_rx[k];
+                    ad = absf(dr);
+                    if (ad < 11.0f) {
+                        f32 w_ring = smooth01(1.0f - ad * (1.0f / 11.0f)) * sh_a[k];
+                        f32 push = sin_turns(dr * 0.10f) * 3.2f * w_ring;
+                        dx_rip += ex * inv_r * push;
+                        dy_rip += ey * inv_r * push * 0.45f;
+                        shock_boost += 0.28f * w_ring;
+                        ring_add += 0.14f * w_ring * (0.65f + 0.35f * u_y);
+                        if (ad < 5.2f)
+                            ring_add += 0.22f * sh_a[k] * (1.0f - ad * (1.0f / 5.2f));
+                        if (ad < 1.8f)
+                            ring_add += 0.58f * sh_a[k] * (1.0f - ad * (1.0f / 1.8f));
+                    }
+                    if (sh_rx[k] > 24.0f) {
+                        f32 ad2 = absf(r_ell - sh_rx[k] * 0.70f);
+                        if (ad2 < 1.8f)
+                            ring_add += 0.26f * sh_a[k] * (1.0f - ad2 * (1.0f / 1.8f));
+                    }
+                }
+            }
+
+            src_y = hz_y - 1.0f - (dy * 0.97f + dy_rip);
             if (src_y >= 16.0f && src_y < (f32)(HZ_I - 1))
                 v = v4_sample_fb_bilinear(g_fb, FB_W, HZ_I, fx + dx_rip, src_y);
-            q = (int)(sat(v * ripple_band * refl_fade) * 255.0f + 0.5f);
+            q = (int)(sat(v * ripple_band * refl_fade * shock_boost + ring_add) * 255.0f + 0.5f);
             g_fb[y * FB_W + x] = (uint8_t)iclamp(q, 0, 255);
         }
     }
 
     g_mode(G_ADD);
-    g_beam(16.0f, hz_y, 224.0f, hz_y, 2.2f, 2.2f, 0.30f + 0.18f * beat_p, 0.30f + 0.18f * beat_p, 0.75f);
+    g_beam(16.0f, hz_y, 224.0f, hz_y, 2.2f + 1.2f * scan_env, 2.2f + 1.2f * scan_env,
+           0.30f + 0.18f * beat_p + 0.16f * scan_env,
+           0.30f + 0.18f * beat_p + 0.16f * scan_env, 0.75f);
     g_mode(G_MAX);
-    g_line(14.0f, hz_y, 226.0f, hz_y, 1.15f, 0.68f + 0.24f * beat_p);
+    g_line(14.0f, hz_y, 226.0f, hz_y, 1.15f, sat(0.68f + 0.24f * beat_p + 0.20f * scan_env));
     g_line(7.0f, hz_y, 11.0f, hz_y, 1.0f, 0.38f + 0.22f * beat_p);
     g_line(229.0f, hz_y, 233.0f, hz_y, 1.0f, 0.38f + 0.22f * beat_p);
 
-    v4_corner_brackets(14.0f, 8.0f, 1.15f, 0.22f + 0.14f * beat_p + 0.10f * vis_lev_s);
+    v4_corner_brackets(14.0f, 8.0f, 1.15f, sat(0.22f + 0.14f * beat_p + 0.10f * vis_lev_s + 0.16f * scan_env));
     {
         f32 lfo2_p = absf(vis->lfo2) * 0.22f;
         for (t = -4; t <= 4; t++) {
@@ -1322,12 +1587,30 @@ static SMALL void shrub_draw(const Vis *vis)
                    1.0f, (t == 0 ? 0.40f : 0.16f) + lfo2_p);
         }
     }
+    if (scan_env > 0.02f) {
+        f32 Z_cur = clampf(lerpf(1.94f, 1.00f, scan_zm), 0.75f, 1.94f);
+        f32 pn = ((1.0f / Z_cur) - (1.0f / 1.94f)) / (1.0f - (1.0f / 1.94f));
+        f32 yb_hud = clampf(lerpf(52.0f, hz_y - 4.0f, pn), 52.0f, hz_y - 2.0f);
+        for (s = 0; s < NS; s++) {
+            f32 xl_t, xr_t, ys, p_t, near, ta, tw;
+            v4_slice_geom(s, NS, hz_y, &xl_t, &xr_t, &ys, &p_t);
+            near = smooth01(1.0f - sat(absf(ys - yb_hud) * (1.0f / 14.0f)));
+            ta = (0.22f + 0.72f * near) * scan_env;
+            tw = 2.5f + 3.0f * near;
+            g_line(10.0f, ys, 10.0f + tw, ys, 1.0f, ta);
+            g_line(230.0f - tw, ys, 230.0f, ys, 1.0f, ta);
+        }
+        g_mode(G_ADD);
+        g_disc(9.0f, yb_hud, 1.8f, 0.85f * scan_env);
+        g_disc(231.0f, yb_hud, 1.8f, 0.85f * scan_env);
+        g_mode(G_MAX);
+    }
     /* Sub-bar positioned at y = 224.0f to clear draw_seq_mark() at y = 227..239 */
     g_line(xl_last, 224.0f, xr_last, 224.0f, 1.05f, 0.20f + 0.22f * sub + 0.14f * beat_p);
 }
 
 const InstDef inst_shrub = {
-    "SHRUB",
+    "BUSH",
     {255, 198, 76},
     {"MORPH", "WARP", "CUTOFF", "SUB"},
     {"MORPH", "SYNC", "REESE", "GROWL", "OXIDE", "CELL", "SPEC", "COMB", "RAVE"},
