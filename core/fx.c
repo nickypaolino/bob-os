@@ -21,8 +21,8 @@ static f32 *comb_b[2][NCOMB], *ap_b[2][NAP];
 static uint16_t comb_n[2][NCOMB], ap_n[2][NAP], comb_i[2][NCOMB], ap_i[2][NAP];
 static f32 comb_f[2][NCOMB];
 
-static f32 tone_s[2][2], tone_k = 1.0f;
-static int tone_mode;
+static f32 tone_s[2][2], tone_k = 1.0f, tone_wet;
+static int tone_mode, tone_last = 1;
 static f32 SRf = 44100.0f;
 
 void fx_init(f32 sr)
@@ -75,24 +75,43 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
         tone_k = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
     } else
         tone_mode = 0;
-    if (tone_mode)
-        for (n = 0; n < CTRL; n++) {
-            f32 a = l[n], b = r[n];
-            tone_s[0][0] += (a - tone_s[0][0]) * tone_k;
-            tone_s[0][1] += (tone_s[0][0] - tone_s[0][1]) * tone_k;
-            tone_s[1][0] += (b - tone_s[1][0]) * tone_k;
-            tone_s[1][1] += (tone_s[1][0] - tone_s[1][1]) * tone_k;
-            if (tone_mode == 1) {
-                l[n] = tone_s[0][1];
-                r[n] = tone_s[1][1];
-            } else {
-                l[n] = a - tone_s[0][1];
-                r[n] = b - tone_s[1][1];
+    {
+        f32 tgt_wet = tone_mode ? 1.0f : 0.0f;
+        int eff = tone_mode ? tone_mode : tone_last;
+        if (tone_mode && tone_mode != tone_last && tone_wet > 0.01f)
+            tgt_wet = 0.0f;
+        else if (tone_mode)
+            tone_last = tone_mode;
+        if (tgt_wet == 0.0f && tone_wet < 0.001f) {
+            tone_wet = 0.0f;
+            for (c = 0; c < 2; c++)
+                tone_s[c][0] = tone_s[c][1] = (c ? r[CTRL - 1] : l[CTRL - 1]);
+        } else {
+            f32 w0 = tone_wet, w1 = w0 + (tgt_wet - w0) * 0.25f, dw, w;
+            if (absf(tgt_wet - w1) < 0.001f)
+                w1 = tgt_wet;
+            dw = (w1 - w0) * (1.0f / (f32)CTRL);
+            for (n = 0, w = w0; n < CTRL; n++, w += dw) {
+                f32 a = l[n], b = r[n], fl, fr;
+                tone_s[0][0] += (a - tone_s[0][0]) * tone_k;
+                tone_s[0][1] += (tone_s[0][0] - tone_s[0][1]) * tone_k;
+                tone_s[1][0] += (b - tone_s[1][0]) * tone_k;
+                tone_s[1][1] += (tone_s[1][0] - tone_s[1][1]) * tone_k;
+                if (eff == 1) {
+                    fl = tone_s[0][1];
+                    fr = tone_s[1][1];
+                } else {
+                    fl = a - tone_s[0][1];
+                    fr = b - tone_s[1][1];
+                }
+                l[n] = a + (fl - a) * w;
+                r[n] = b + (fr - b) * w;
             }
+            tone_wet = w1;
+            if (tone_mode && tone_mode != tone_last && w1 == 0.0f)
+                tone_last = tone_mode;
         }
-    else
-        for (c = 0; c < 2; c++)
-            tone_s[c][0] = tone_s[c][1] = (c ? r[CTRL - 1] : l[CTRL - 1]);
+    }
 
     /* ECHO */
     x = (f32)ip->fx[0] * 0.01f;

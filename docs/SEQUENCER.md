@@ -1,7 +1,7 @@
 # The Pattern Sequencer (Digitakt-Style)
 
 `h1` includes an 8-track, 64-step Elektron Digitakt-style pattern sequencer with parameter locks,
-trig conditions, micro-timing, retrigs, parameter slides, live recording, step recording, and pattern chaining.
+trig conditions, micro-timing, retrigs, parameter slides, live recording, and pattern chaining.
 
 ## Overview
 
@@ -26,19 +26,19 @@ trig conditions, micro-timing, retrigs, parameter slides, live recording, step r
 |---|---|
 | Play / Stop | **PLAY** |
 | Arm Live Recording (starts on first note) | tap **REC** (`REC` LED blinks; **REC + PLAY** starts immediately) |
-| Toggle Play HUD / Enter Grid Edit | tap **EDIT** (single tap = toggle HUD; double-tap = enter **Grid Edit**; **HOME** exits Grid) |
+| Toggle Play HUD | tap **EDIT** (**HOME** closes pages and returns to Play) |
+| Enter / Exit Grid Edit (Step Sequencer) | **double-tap SEQ** (`HOME` also exits Grid) |
 | Live Erase (while live recording) | hold **EDIT** + hold any key (erases note/drum) or turn any knob (erases locks) as the playhead passes |
-| Step Recording | **SEQ + REC** (grid shown with cursor; all 27 keys write chords; **SELECT** moves cursor; **EDIT** writes a rest) |
-| Clear Active Track Pattern | **hold SEQ** (>650 ms; undoable with **EDIT + SAVE**) |
-| Undo / Redo (or Reload Temp Save) | **EDIT + SAVE** |
+| Clear Active Track Pattern | **hold SEQ** (>850 ms; undoable with **EDIT + OCT −**) |
+| Undo / Redo (everywhere) | **EDIT + OCT −** (Undo) / **EDIT + OCT +** (Redo) |
 | Temp Save current pattern | **SEQ + SAVE** |
 | Open `SEQ` settings (`TRK LEN`, `MASTER`, `METER`, `QUANT`) | tap **SEQ** |
 | Open / Close **Master Mixer** | **hold GLO** (>550 ms) |
 | Quick Track / Pattern in PLAY mode | hold **SEQ** + white 1–8 (track), black 1–4 (pattern) |
 
-### In Grid Edit (**double-tap EDIT**, `EDIT` LED solid)
+### In Grid Edit (**double-tap SEQ**, `SEQ` & `EDIT` LEDs lit)
 
-The **16 white keys + LEDs** are the 16-step grid for the current page, while the **240×240 screen** displays big Elektron-style parameter gauges, held-step P-locks, drum/note details, and track cards under `SEQ`. **`PRESETS`** and **`ALGORITHM`** always change the track's instrument and algorithm (unless a trig is held, in which case they set Sound/Algo locks).
+The **16 white keys + LEDs** are the 16-step grid for the current page, while the **240×240 screen** displays big Elektron-style parameter gauges, held-step P-locks, and drum/note details. **`PRESETS`** and **`ALGORITHM`** always change the track's instrument and algorithm (unless a trig is held, in which case they set Sound/Algo locks).
 
 | Action | Control |
 |---|---|
@@ -83,8 +83,8 @@ Track **Mute**, **Solo**, **Level**, **Pan**, **Delay/Reverb Sends**, and the **
 
 - **Tap black keys 1–11** (or turn **SELECT**) in Grid Edit to choose and audition the active drum lane (`SELECT` reaches all 12 including Crash).
 - **Tap white keys 1–16** to place/toggle steps for that drum.
-- **EDIT + black key** in Grid Edit mutes/unmutes that drum lane.
-- In PLAY mode, hold a drum key and tap **EDIT** to clear that drum from every step on the track (`EDIT + SAVE` undoes).
+- **EDIT + black key** (or **EDIT + turn SELECT**) in Grid Edit mutes/unmutes that drum lane (including Crash).
+- In PLAY mode, hold a drum key and tap **EDIT** to clear that drum from every step on the track (**EDIT + OCT −** undoes).
 
 ### Performance Extras
 

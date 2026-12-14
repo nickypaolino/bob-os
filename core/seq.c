@@ -1112,7 +1112,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
         mark();
         break;
     case SQ_UNDO:
-        if (undo_of == bank.cur) {                        /* (a swap, so a second undo brings it back) */
+        if (undo_of == bank.cur && (a == 0 || (a == 1 && !undo_redo) || (a == 2 && undo_redo))) {
             uint8_t *x = (uint8_t *)&bank.pat[undo_of], *y = (uint8_t *)&undo_pat;
             uint32_t n;
             for (n = 0; n < sizeof undo_pat; n++) {
@@ -1591,23 +1591,82 @@ static SMALL void tidy(SqPattern *p)
     }
 }
 
+typedef struct {
+    uint8_t part, own, knob[4], env[4], lfo[4], level, pan, len, speed, mute, rsv;
+} SqTrackV3;
+
+typedef struct {
+    SqTrackV3 trk[SQ_TRACKS];
+    uint8_t fx[4], mlen, rsv;
+    uint16_t nlock;
+    SqStep step[SQ_TRACKS][SQ_STEPS];
+    uint16_t lkey[SQ_LOCKS];
+    uint8_t lval[SQ_LOCKS];
+} SqPatternV3;
+
+_Static_assert(sizeof(SqPatternV3) == 5928, "SqPatternV3 layout mismatch");
+
 SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
 {
-    uint32_t m, i, k, at = BANK_HEAD;
-    if (!b || n < BANK_HEAD || b[0] != 'H' || b[1] != '1' || b[2] != 'S' || b[3] != 'Q' || b[4] != 4)
+    uint32_t m, i, k, t, at = BANK_HEAD;
+    int ver;
+    if (!b || n < BANK_HEAD || b[0] != 'H' || b[1] != '1' || b[2] != 'S' || b[3] != 'Q')
         return -1;
+    ver = b[4];
     m = b[7];
-    if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPattern) || m >> SQ_PATTERNS || n != size_of_mask(m))
+    if (m >> SQ_PATTERNS)
+        return -1;
+    if (ver == 4) {
+        if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPattern) || n != size_of_mask(m))
+            return -1;
+    } else if (ver == 3) {
+        uint32_t expect = BANK_HEAD;
+        for (i = 0; i < SQ_PATTERNS; i++)
+            if (m >> i & 1u)
+                expect += (uint32_t)sizeof(SqPatternV3);
+        if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPatternV3) || n != expect)
+            return -1;
+    } else
         return -1;
     for (i = 0; i < SQ_PATTERNS; i++) {
         clear_pattern(&bank.pat[i]);
-        if (m >> i & 1u) {
+        if (!(m >> i & 1u))
+            continue;
+        if (ver == 4) {
             uint8_t *d = (uint8_t *)&bank.pat[i];
             for (k = 0; k < sizeof(SqPattern); k++)
                 d[k] = b[at + k];
             at += (uint32_t)sizeof(SqPattern);
-            tidy(&bank.pat[i]);
+        } else {
+            const uint8_t *s = b + at;
+            SqPattern *dst = &bank.pat[i];
+            uint32_t off = (uint32_t)sizeof(SqTrackV3) * SQ_TRACKS;
+            for (t = 0; t < SQ_TRACKS; t++) {
+                const uint8_t *st3 = s + t * (uint32_t)sizeof(SqTrackV3);
+                uint8_t *dt = (uint8_t *)&dst->trk[t];
+                for (k = 0; k < (uint32_t)sizeof(SqTrackV3); k++)
+                    dt[k] = st3[k];
+            }
+            for (k = 0; k < 4; k++) dst->fx[k] = s[off + k];
+            dst->mlen = s[off + 4];
+            dst->rsv = s[off + 5];
+            dst->nlock = (uint16_t)(s[off + 6] | (uint16_t)s[off + 7] << 8);
+            off += 8;
+            {
+                uint8_t *ds = (uint8_t *)dst->step;
+                for (k = 0; k < (uint32_t)sizeof(dst->step); k++)
+                    ds[k] = s[off + k];
+                off += (uint32_t)sizeof(dst->step);
+            }
+            for (k = 0; k < SQ_LOCKS; k++) {
+                dst->lkey[k] = (uint16_t)(s[off + 2 * k] | (uint16_t)s[off + 2 * k + 1] << 8);
+            }
+            off += 2u * SQ_LOCKS;
+            for (k = 0; k < SQ_LOCKS; k++)
+                dst->lval[k] = s[off + k];
+            at += (uint32_t)sizeof(SqPatternV3);
         }
+        tidy(&bank.pat[i]);
     }
     bank.cur = b[5] & (SQ_PATTERNS - 1);
     bank.sel = b[6] & (SQ_TRACKS - 1);

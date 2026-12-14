@@ -100,7 +100,7 @@ static void tilt_note(Voice *v, const Blk *b)
     if (!v->u[0]) v->u[0] = 0x91E4C0DEu + v->idx * 977u;
     v->s[8] = (f32)type;
     v->s[4] = v->s[5] = v->s[7] = 1.0f;          /* the tone's and the noise's loudness, the pitch drop */
-    v->s[0] = v->s[1] = 0.0f;
+    v->s[0] = v->s[1] = v->s[2] = v->s[3] = 0.0f;
     v->s[6] = maxf(0.0f, K.bounce - 0.3f) * 1.1f;        /* how loud it comes back the next time */
     v->s[9] = v->s[10] = v->s[11] = 0.0f;
     v->s[12] = 0.0f;

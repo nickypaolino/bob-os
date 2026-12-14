@@ -45,7 +45,7 @@ static void press(int k) { key(k, 1); key(k, 0); }
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 enum { SF_FILL = 4, SF_COPY, SF_PASTE, SF_CLEAR, SF_NOTE, SF_TAP };
-static void grid(void) { tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); go(30); }
+static void grid(void) { tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(30); }
 static void seq_w(int w) { h1_button(H1_BTN_SEQ, 1); go(15); press(W[w]); h1_button(H1_BTN_SEQ, 0); go(30); }
 static void seq_bk(int b) { h1_button(H1_BTN_SEQ, 1); go(15); press(BK[b]); h1_button(H1_BTN_SEQ, 0); go(30); }
 
@@ -61,7 +61,7 @@ static void lane(int row)                         /* a drum track: SELECT to tha
     for (i = 0; i < row; i++) enc(H1_ENC_SELECT, 1);
 }
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
-static void clear_track(void) { h1_button(H1_BTN_SEQ, 1); go(700); h1_button(H1_BTN_SEQ, 0); go(30); }
+static void clear_track(void) { h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(30); }
 /* play for a while, the note-ons from the start of it */
 static void play(int msec)
 {
@@ -83,7 +83,7 @@ int main(void)
     go(300);
 
     /* ---- into pattern mode, and the grid ---- */
-    h1_button(H1_BTN_SEQ, 1); go(800); h1_button(H1_BTN_SEQ, 0); go(100);
+    h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(100);
     CHECK(st.seq[0] == SEQ_STEP, "holding SEQ goes to the pattern sequencer");
     CHECK(sq_is_drum(0) && insts[st.inst] == &inst_bonk, "track 1 starts with the drum kit");
     h1_control_set(H1_ENC_PRESET, 0);                /* (COZY on track 1 for the melodic checks) */
@@ -242,8 +242,8 @@ int main(void)
         CHECK(nons >= 1, "and the pattern plays it back");
     }
     stop();
-    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(60);
-    CHECK(!sq_track_used(0), "EDIT + SAVE undoes the take");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(60);
+    CHECK(!sq_track_used(0), "EDIT + OCT- undoes the take");
 
     /* ---- patterns: copy, paste, queue ---- */
     grid();

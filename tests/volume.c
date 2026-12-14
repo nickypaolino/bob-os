@@ -309,27 +309,16 @@ int main(void)
     CHECK(vol() == 30 && h1_page() == i, "on a page: EDIT + SELECT is the volume, and the page stays");
     tap(H1_BTN_HOME);
 
-    /* ---- writing steps: EDIT tapped is a rest, EDIT + SELECT is still the volume ---- */
-    hold(H1_BTN_SEQ, 700);
-    h1_button(H1_BTN_SEQ, 1);                    /* SEQ + REC: step recording */
-    go(30);
-    tap(H1_BTN_REC);
-    h1_button(H1_BTN_SEQ, 0);
-    go(100);
-    eng_seq_info(&si);
-    CHECK(si.write && si.cursor == 0, "step-write, at the first step");
+    /* ---- grid edit: EDIT tapped cycles strips, EDIT + SELECT is still the volume ---- */
+    tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(60);     /* double-tap SEQ: Grid Edit */
     hud0 = st.hud;
     tap(H1_BTN_EDIT);
     go(100);
-    eng_seq_info(&si);
-    CHECK(si.cursor == 1 && st.hud == hud0, "EDIT tapped while writing: a rest, and the strip is left alone");
+    CHECK(st.hud == hud0 && !strcmp(h1_grid_header(0), "T01 TRACK"), "EDIT tapped in Grid: cycles strip, HUD left alone");
     turn(-5);
     go(100);
-    eng_seq_info(&si);
-    CHECK(vol() == 25 && si.cursor == 1, "EDIT + SELECT while writing: the volume, no rest, the cursor stays");
-    tap(H1_BTN_REC);
-    hold(H1_BTN_SEQ, 700);
-    go(100);
+    CHECK(vol() == 25 && !strcmp(h1_grid_header(0), "T01 TRACK"), "EDIT + SELECT in Grid: the volume, strip stays");
+    tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(100);    /* double-tap SEQ: exit Grid */
 
     /* ---- saved, and loaded ---- */
     inst(0);

@@ -137,7 +137,6 @@ static f32 ring_up = 9.0f;                       /* seconds since it came up */
 static int toast_pips = -1;
 
 static SeqInfo seq;                              /* the sequencer, as of this frame */
-static int seq_write_was;
 static uint32_t enc_ms[H1_NENC];
 static uint8_t key_note[H1_NKEYS];
 static uint8_t key_down[H1_NKEYS];
@@ -240,11 +239,18 @@ static APART void value_text(int pg, int i, char *out) { value_text_of(pg, i, *p
 
 /* the pattern sequencer's panel (ui_pattern.inc, further down) */
 static int mix_open;
-static uint32_t edit_tap_ms;
-static uint8_t edit_hud_was;
+static uint32_t seq_tap_ms;
+static uint8_t seq_grid_was;
 static int mix_key(int key, int down);
 static int mix_button(int btn, int down);
 static int pat_key(int key, int down);
+static int pat_button(int btn, int down);
+static int mix_encoder(int enc, int d);
+static int pat_encoder(int enc, int d);
+static int pat_control(int enc, int *v, int *a, int *b, const char **nm, char *d, const char **tx);
+static int pat_control_set(int enc, int v);
+static void pt_do_undo(int redo);
+static void fx_let_go(void);
 static uint32_t btn_held;
 
 /* ---- input ------------------------------------------------------------------------------ */
@@ -279,6 +285,7 @@ static APART void set_instrument(int i)
 static APART void open_page(int pg)
 {
     int i;
+    seq_tap_ms = 0;
     if (page == pg)
         pg = PG_HOME;
     page = pg;
@@ -473,7 +480,7 @@ static SMALL int fx_turn(int enc, int d)
     const ParamDef *p;
     uint8_t *q;
     char t[24], val[12];
-    if (i < 0 || !(btn_held >> H1_BTN_FX & 1u) || pt_held)
+    if (i < 0 || !(btn_held >> H1_BTN_FX & 1u) || pt_held || mix_open)
         return 0;
     p = page_param(PG_FX, i);
     q = page_value(PG_FX, i);
@@ -505,7 +512,7 @@ static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes d
     int k;
     pt_wipe = 0;
     sq_info(&sqi);
-    if (mix_open || !sq_is_drum(sqi.sel) || pt_held || sqi.steprec || sqi.live || pt_mode != PM_PLAY)
+    if (mix_open || !sq_is_drum(sqi.sel) || pt_held || sqi.live || pt_mode != PM_PLAY)
         return;
     for (k = 0; k < H1_NKEYS; k++)
         if (key_down[k])
@@ -516,6 +523,18 @@ static SMALL void ui_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
         return;
+    if (down && btn == H1_BTN_EDIT)
+        edit_at = master_raw;
+    if (down && btn != H1_BTN_SEQ)
+        seq_tap_ms = 0;
+    if (down && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && (btn_held & (1u << H1_BTN_EDIT))) {
+        btn_held |= 1u << btn;
+        btn_ms[btn] = now;
+        btn_fired[btn] = 3;
+        btn_fired[H1_BTN_EDIT] = 1;
+        pt_do_undo(btn == H1_BTN_OCTUP);
+        return;
+    }
     if (btn == H1_BTN_EDIT) {
         if (down)
             arm_drum_clear();
@@ -525,7 +544,6 @@ static SMALL void ui_button(int btn, int down)
                 if (pt_wipe >> d & 1u)
                     sq_post(SQ_CLEAR_NOTE, d, 0, 0);
             pt_wipe = 0;
-            edit_tap_ms = 0;
             btn_held &= ~(1u << btn);
             toast("CLEARED", 0, 0, 0, -1);
             return;
@@ -545,8 +563,19 @@ static SMALL void ui_button(int btn, int down)
             return;
         if (btn == H1_BTN_GLO)
             open_page(PG_GLO);
-        if (btn == H1_BTN_SEQ)
-            open_page(PG_SEQ);
+        if (btn == H1_BTN_SEQ) {
+            if (seq_tap_ms && now - seq_tap_ms < 380u) {
+                int target = seq_grid_was ? PM_PLAY : PM_GRID;
+                seq_tap_ms = 0;
+                page = PG_HOME;
+                pt_set_mode(target, 1);
+            } else {
+                uint8_t was_grid = (uint8_t)(pt_mode != PM_PLAY);
+                open_page(PG_SEQ);
+                seq_tap_ms = now;
+                seq_grid_was = was_grid;
+            }
+        }
         if (btn == H1_BTN_HOME) {
             if (page == PG_HOME)
                 name_t = 0.0f;
@@ -559,26 +588,14 @@ static SMALL void ui_button(int btn, int down)
         }
         if (btn == H1_BTN_EDIT) {
             if (page != PG_HOME) {          /* on a page: home, with the knob strip up (#49) */
-                edit_tap_ms = 0;
                 page = PG_HOME;
                 st.hud = 1;
-                mark_dirty();
-            } else if (edit_tap_ms && now - edit_tap_ms < 380u) {
-                edit_tap_ms = 0;
-                st.hud = edit_hud_was;
-                mark_dirty();
-                pt_set_mode(PM_GRID, 1);
-            } else {
-                edit_tap_ms = now;
-                edit_hud_was = st.hud;
+            } else
                 st.hud ^= 1;
-                mark_dirty();
-            }
+            mark_dirty();
         }
         return;
     }
-    if (btn == H1_BTN_EDIT)
-        edit_at = master_raw;
     btn_held |= 1u << btn;
     btn_ms[btn] = now;
     btn_fired[btn] = 0;
@@ -658,8 +675,9 @@ static APART void holds(void)
         btn_fired[H1_BTN_GLO] = 1;
         mix_enter(!mix_open, 1);
     }
-    if ((btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 650u) {
-        btn_fired[H1_BTN_SEQ] = 1;
+    if (!mix_open && (btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 850u) {
+        btn_fired[H1_BTN_SEQ] = 2;
+        seq_tap_ms = 0;
         sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
         toast("TRACK CLEARED", 0, 0, 0, -1);
     }
@@ -802,8 +820,6 @@ static APART void set_param(int i, int v)
     mark_dirty();
 }
 
-static SMALL int step_cursor_live(void) { return page == PG_HOME && seq.write; }
-
 static SMALL void ui_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC)
@@ -823,9 +839,7 @@ static SMALL void ui_encoder(int enc, int d)
         if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {    /* EDIT held: the instrument's volume, on any page */
             btn_fired[H1_BTN_EDIT] = 2;
             set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
-        } else if (step_cursor_live())
-            sq_post(SQ_CURSOR, iclamp(d, -100, 100) + 128, 0, 0);
-        else if (page == PG_HOME)
+        } else if (page == PG_HOME)
             set_tempo(st.glo[0] + accel(enc, d));
         else
             goto_page(page + (d > 0 ? 1 : -1));
@@ -933,11 +947,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 2) {     /* (held, not on its way to a tap) */
             v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
             put_i(d, v);
-        } else if (pt_mode == PM_GRID && page == PG_HOME && !pt_held && pt_drums() && !sqi.steprec) {
-            v = pt_drum; b = SQ_DRUMS - 1; nm = "DRUM"; tx = DRUM_NAME[pt_drum];
-        } else if (step_cursor_live()) {
-            v = seq.cursor + 1; a = 1; b = seq.nsteps; nm = "STEP";
-            put_i(d, v);
+        } else if (pat_control(enc, &v, &a, &b, &nm, d, &tx)) {
         } else if (page == PG_HOME) {
             v = st.glo[0]; a = 40; b = 240; nm = "TEMPO";
             put_s(put_i(d, v), " BPM");
@@ -948,19 +958,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     default: {
         int i = enc - H1_ENC_K1;
         sq_info(&sqi);
-        if (page == PG_HOME && pt_mode == PM_GRID && !pt_held && pt_strip) {
-            const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
-            if (pt_strip == 1) {
-                if (i == 0) { v = tk->len; a = 1; b = SQ_STEPS; nm = "LENGTH"; put_i(d, v); }
-                else if (i == 1) { v = tk->speed; b = SQ_NSPEED - 1; nm = "SPEED"; tx = sq_speed_name(v); }
-                else if (i == 2) { v = st.seq[2] < 5 ? st.seq[2] : 0; b = 4; nm = "METER"; tx = O_METER[v]; }
-                else { v = sq_pattern()->mlen; a = 1; b = SQ_STEPS; nm = "MASTER"; put_i(d, v); }
-            } else {
-                if (i == 0) { v = st.seq[5] < 3 ? st.seq[5] : 0; b = 2; nm = "CLICK"; tx = O_CLICK[v]; }
-                else if (i == 1) { v = st.glo[1]; b = 100; nm = "SWING"; put_i(d, v); }
-                else if (i == 2) { v = st.seq[3] < 3 ? st.seq[3] : 0; b = 2; nm = "QUANT"; tx = O_QUANT[v]; }
-                else { v = st.glo[0]; a = 40; b = 240; nm = "BPM"; put_i(d, v); }
-            }
+        if (pat_control(enc, &v, &a, &b, &nm, d, &tx)) {
         } else if (page == PG_HOME) {
             v = KNOBS_NOW(st.inst)[i]; b = 100; nm = insts[st.inst]->knob[i];
             put_i(d, v);
@@ -1017,6 +1015,8 @@ SMALL void h1_control_set(int enc, int v)
         }
         return;
     }
+    if (pat_control_set(enc, v))
+        return;
     switch (enc) {
     case H1_ENC_PRESET:
         v = iclamp(v, 0, NINST - 1);
@@ -1029,12 +1029,6 @@ SMALL void h1_control_set(int enc, int v)
             btn_fired[H1_BTN_EDIT] = 2;
             if (iclamp(v, 0, 100) != INST_VOL(st.inst))
                 set_inst_vol(v);
-        } else if (step_cursor_live()) {
-            int dlt = iclamp(v, 1, seq.nsteps) - 1 - seq.cursor;
-            if (dlt) {
-                sq_post(SQ_CURSOR, iclamp(dlt, -100, 100) + 128, 0, 0);
-                seq.cursor += dlt;               /* (until the engine says so itself) */
-            }
         } else if (page == PG_HOME) {
             if (iclamp(v, 40, 240) != st.glo[0])
                 set_tempo(v);
@@ -1129,13 +1123,13 @@ static SMALL void draw_hud(void)
 
 static SMALL void draw_toast(void)
 {
-    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
+    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 205.0f, w;
     int i;
     if (a <= 0.01f || !toast_s[0])
         return;
     w = minf(g_text_w(toast_s, 15.0f), 220.0f);
     g_mode(G_PAINT);
-    g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, toast_pips >= 0 ? 42.0f : 31.0f, 0.0f);
+    g_rect(120.0f - w * 0.5f - 10.0f, y - 6.0f, w + 20.0f, toast_pips >= 0 ? 38.0f : 26.0f, 0.0f);
     g_mode(G_MAX);
     g_dim(a);
     fit_text(120.0f, y, toast_s, 15.0f, 220.0f, 1.0f);
@@ -1283,7 +1277,7 @@ static SMALL void draw_page(void)
     if (page == PG_SEQ) {
         /* The sequencer's buttons do more held or paired than the line holds: they go by as a marquee,
          * still for a moment when the page opens, then round and round. */
-        static const char *const hint[3] = {"REC: LIVE ARM  2X EDIT: GRID", "SEQ + REC: STEP  HOLD SEQ: CLR", "EDIT + SAVE: UNDO"};
+        static const char *const hint[3] = {"2X SEQ: STEP SEQ  REC: LIVE ARM", "HOLD SEQ: CLEAR TRK  SEQ+SV: TMP", "EDT+OCT-/+: UNDO/REDO  HOM: EXT"};
         f32 wd[3], total = 0.0f, off, x;
         int nh = 3;
         for (i = 0; i < nh; i++) {
@@ -1366,10 +1360,6 @@ SMALL void ui_frame(uint32_t now_ms)
 
     eng_snapshot(&vis);
     eng_seq_info(&seq);
-    if (seq.write != seq_write_was) {
-        seq_write_was = seq.write;
-        toast(seq.write ? "STEP REC" : "STEP REC OFF", 0, 0, 0, -1);
-    }
     for (i = 0; i < 4; i++) {
         if (vis.fresh) {
             vk[i] = vis.k[i];
@@ -1445,7 +1435,7 @@ SMALL void ui_init(void)
     dirty = 0;                                   /* what is in RAM is what was loaded: nothing to save */
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
-    edit_tap_ms = 0;
+    seq_tap_ms = 0;
     pat_init();
     glob_held = -1;
     master_raw = -1;
@@ -1591,7 +1581,7 @@ SMALL uint32_t h1_key_leds(void)
         return m;
     if (pat_key_leds(&m))
         return m;
-    if ((page == PG_SEQ || seq.write || opt[OPT_LEDS] == 1) && eng_seq_leds(&m, page == PG_SEQ, fractf(tsec * 2.2f) < 0.6f))
+    if ((page == PG_SEQ || opt[OPT_LEDS] == 1) && eng_seq_leds(&m, page == PG_SEQ, fractf(tsec * 2.2f) < 0.6f))
         return m;
     if (opt[OPT_LEDS] == 2) {                    /* LEDS SCALE (0.4.0): the keys in the scale lit, a played one dark */
         int k, n;
@@ -1644,14 +1634,14 @@ SMALL uint32_t h1_button_leds(void)
         else if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
         return m;
     }
-    if ((st.hud && !pat_grid_shown()) || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
+    if (st.hud || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
     if (pt_erase && blink) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
     if (seq.playing) m |= 1u << H1_BTN_PLAY;
-    if (seq.write) m |= 1u << H1_BTN_SEQ;
-    if (seq.write || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
+    if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_SEQ;
+    if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
     if (sq_recording()) m = (m & ~(1u << H1_BTN_REC)) | (blink ? (1u << H1_BTN_REC) : 0u);
-    if (pt_mode == PM_GRID && !sqi.steprec) {
+    if (pt_mode == PM_GRID) {
         if (pt_page > 0) m |= 1u << H1_BTN_OCTDN;
         if ((pt_page + 1) * 16 < sqi.len) m |= 1u << H1_BTN_OCTUP;
     } else {

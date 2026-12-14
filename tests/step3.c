@@ -38,7 +38,7 @@ static void press(int k) { key(k, 1); key(k, 0); }
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 enum { SF_FILL = 4, SF_COPY, SF_PASTE, SF_CLEAR, SF_NOTE, SF_TAP };
-static void grid(void) { tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); go(30); }
+static void grid(void) { tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(30); }
 static void seq_w(int w) { h1_button(H1_BTN_SEQ, 1); go(15); press(W[w]); h1_button(H1_BTN_SEQ, 0); go(30); }
 static void seq_bk(int b) { h1_button(H1_BTN_SEQ, 1); go(15); press(BK[b]); h1_button(H1_BTN_SEQ, 0); go(30); }
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
@@ -252,8 +252,7 @@ int main(void)
         CHECK(n >= 1, "and a knob records locks again");
         tap(H1_BTN_REC);
         stop();
-        h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(60);
-        h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(60);
+        h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); tap(H1_BTN_OCTUP); h1_button(H1_BTN_EDIT, 0); go(60);
     }
 
     /* ---- a drum track: SELECT & black keys pick lane, heard when stopped ---- */
@@ -272,7 +271,7 @@ int main(void)
     press(W[1]);
     CHECK(sq_drum_bits(sq_step(0, 1)) == 1 << 2, "a white key puts that lane's drum on the step");
 
-    /* ---- original REC armed, single vs double EDIT, long-hold SEQ, headers ---- */
+    /* ---- original REC armed, single vs double SEQ, long-hold SEQ, headers ---- */
     fresh();
     CHECK(h1_page() == 0, "boots on home");
     key(W[0], 1); go(30);
@@ -280,22 +279,24 @@ int main(void)
     key(W[0], 0); go(30);
     /* Single-tap REC arms live recording; first note starts transport and records onto step 1 */
     tap(H1_BTN_REC);
-    CHECK(info().live == 2 && !info().playing, "single-tap REC arms live recording without starting transport");
+    CHECK(info().live == 2 && !info().playing && !strcmp(h1_toast_now(), "REC ARMED"), "single-tap REC arms live recording without starting transport");
     key(W[0], 1); go(60); key(W[0], 0); go(30);
     CHECK(info().live == 1 && info().playing && sq_step_used(0, 0), "first note press starts transport and records step 1");
     tap(H1_BTN_REC); stop();
-    /* Long-hold SEQ clears active track; undoable via EDIT+SAVE */
-    h1_button(H1_BTN_SEQ, 1); go(700); h1_button(H1_BTN_SEQ, 0); go(30);
+    /* Long-hold SEQ (> 850 ms) clears active track; undoable via EDIT+OCT- */
+    h1_button(H1_BTN_SEQ, 1); go(920); h1_button(H1_BTN_SEQ, 0); go(30);
     CHECK(!sq_track_used(0), "long-hold SEQ clears active track pattern");
-    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
-    CHECK(sq_step_used(0, 0), "EDIT + SAVE undoes long-hold SEQ track clear");
-    /* Single-tap EDIT toggles HUD in PLAY; double-tap EDIT enters Grid */
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(sq_step_used(0, 0), "EDIT + OCT- undoes long-hold SEQ track clear");
+    /* Single-tap EDIT toggles HUD; single-tap SEQ opens PG_SEQ; double-tap SEQ enters/exits Grid */
     fresh();
     tap(H1_BTN_EDIT); press(W[0]);
     CHECK(st.hud == 1 && !sq_step_used(0, 0), "single-tap EDIT toggles HUD in PLAY without entering Grid");
-    go(420);
+    tap(H1_BTN_SEQ); go(420);
+    CHECK(h1_page() == 7, "single-tap SEQ opens PG_SEQ");
+    tap(H1_BTN_HOME);
     grid();
-    CHECK(!strcmp(h1_grid_header(0), "T01 GRID") && !strcmp(h1_grid_header(1), "P1"), "double-tap EDIT enters the grid: T01 GRID, P1");
+    CHECK(!strcmp(h1_grid_header(0), "T01 GRID") && !strcmp(h1_grid_header(1), "P1"), "double-tap SEQ enters the grid: T01 GRID, P1");
     press(W[0]);
     press(BK[SF_CLEAR]); go(30);
     CHECK(sq_step_used(0, 0), "bare black key tap does NOT wipe the page");
@@ -325,15 +326,8 @@ int main(void)
                 found = 1;
         CHECK(found, "live rec records black keys (sharps/flats) cleanly");
     }
-    /* Step rec records all 27 keys */
-    fresh();
-    h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_REC); h1_button(H1_BTN_SEQ, 0); go(30);
-    CHECK(info().steprec, "SEQ + REC enters step recording");
-    press(BK[0]); go(30);
-    CHECK(sq_step_used(0, 0) && info().cursor == 1, "step rec writes black keys and advances cursor");
-    tap(H1_BTN_REC);
-    CHECK(!info().steprec, "REC exits step recording");
     /* PG_SEQ K1 edits TRK LEN */
+    fresh();
     tap(H1_BTN_SEQ);
     for (i = 0; i < 4; i++) enc(H1_ENC_K1, -1);
     CHECK(sq_pattern()->trk[0].len == 12, "PG_SEQ K1 sets TRK LEN");
@@ -370,11 +364,13 @@ int main(void)
     press(W[1]);
     CHECK(!sq_step_used(0, 1), "non-lockable page (ARP) in Grid lets keys play without editing steps");
     tap(H1_BTN_HOME);
-    /* P1+P2 QOL: Temp Save + Reload/Redo + NOTHING TO UNDO, CLIP EMPTY, TRACK 2, LEDs, headers */
+    /* P1+P2 QOL: Temp Save + EDIT+OCT-/+ Undo/Redo, CLIP EMPTY, TRACK 2, LEDs, CRASH mute, 2x SEQ exit */
     fresh();
     grid();
-    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
     CHECK(!strcmp(h1_toast_now(), "NOTHING TO UNDO"), "clean pattern undo says NOTHING TO UNDO");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTUP); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(!strcmp(h1_toast_now(), "NOTHING TO REDO"), "clean pattern redo says NOTHING TO REDO");
     seq_bk(SF_PASTE);
     CHECK(!strcmp(h1_toast_now(), "CLIP EMPTY"), "empty paste says CLIP EMPTY");
     press(W[0]);
@@ -382,10 +378,12 @@ int main(void)
     CHECK(!strcmp(h1_toast_now(), "TEMP SAVED"), "SEQ + SAVE temp saves pattern");
     press(W[4]);
     CHECK(sq_step_used(0, 4), "step 5 added after temp save");
-    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
-    CHECK(!sq_step_used(0, 4) && !strcmp(h1_toast_now(), "UNDO"), "EDIT + SAVE reloads temp save");
-    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
-    CHECK(sq_step_used(0, 4) && !strcmp(h1_toast_now(), "REDO"), "second EDIT + SAVE redoes");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(!sq_step_used(0, 4) && !strcmp(h1_toast_now(), "UNDO"), "EDIT + OCT- reloads temp save");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(!sq_step_used(0, 4) && !strcmp(h1_toast_now(), "NOTHING TO UNDO"), "second EDIT + OCT- does not redo");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTUP); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(sq_step_used(0, 4) && !strcmp(h1_toast_now(), "REDO"), "EDIT + OCT+ redoes");
     /* Multi-trig header */
     key(W[0], 1); key(W[4], 1);
     CHECK(!strcmp(h1_grid_header(0), "S01+1 TRIG"), "multi-trig hold header shows S01+1 TRIG");
@@ -403,15 +401,25 @@ int main(void)
     CHECK((h1_button_leds() >> H1_BTN_OCTUP & 1u) && !(h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 1 of 2 lights OCT+");
     tap(H1_BTN_OCTUP);
     CHECK(!(h1_button_leds() >> H1_BTN_OCTUP & 1u) && (h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 2 of 2 lights OCT-");
-    /* PLAY mode SEQ-held key LEDs (no mute LEDs in PLAY+SEQ) & Step Rec header */
+    /* PLAY mode SEQ-held key LEDs (no mute LEDs in PLAY+SEQ), double-tap SEQ exits Grid, EDIT+OCT- inside Mixer */
     tap(H1_BTN_HOME);
     h1_button(H1_BTN_SEQ, 1); go(30);
     CHECK((h1_key_leds() >> W[0] & 1u) && !(h1_key_leds() >> W[8] & 1u) && (h1_key_leds() >> BK[0] & 1u),
           "PLAY + SEQ lights track/pattern LEDs without mute LEDs");
-    h1_button(H1_BTN_SEQ, 0); go(30);
-    h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_REC); h1_button(H1_BTN_SEQ, 0); go(30);
-    CHECK(!strcmp(h1_grid_header(0), "S01 STEP"), "Step Rec header shows cursor step");
-    tap(H1_BTN_REC);
+    h1_button(H1_BTN_SEQ, 0); go(420);
+    grid();
+    tap(H1_BTN_OCTDN);
+    press(W[8]);
+    CHECK(sq_step_used(0, 8), "double-tap SEQ entered Grid cleanly");
+    grid();
+    key(W[9], 1); go(20); key(W[9], 0);
+    CHECK(!sq_step_used(0, 9), "double-tap SEQ exits Grid back to PLAY");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(sq_step_used(0, 0) && !sq_step_used(0, 8) && !strcmp(h1_toast_now(), "UNDO"), "EDIT + OCT- undoes in PLAY mode too");
+    h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTUP); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(sq_step_used(0, 8) && !strcmp(h1_toast_now(), "REDO"), "EDIT + OCT+ redoes inside Master Mixer too");
+    tap(H1_BTN_GLO); go(30);
 
     /* ---- Master Mixer separation, sends, compressor/sidechain, drum isolation, bank round-trip ---- */
     {
@@ -531,6 +539,10 @@ int main(void)
         CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "HAT") && (h1_key_leds() >> BK[2] & 1u), "black key chooses HAT on PLUNK");
         press(W[2]);
         CHECK(sq_step_used(0, 2) && (sq_drum_bits(sq_step(0, 2)) & (1 << 6)), "white key 3 places HAT step on PLUNK");
+        /* CRASH (lane 11) mute via EDIT + SELECT */
+        h1_control_set(H1_ENC_SELECT, 11); go(20);
+        h1_button(H1_BTN_EDIT, 1); enc(H1_ENC_SELECT, 1); h1_button(H1_BTN_EDIT, 0); go(30);
+        CHECK((sq_drum_mutes(0) & (1 << 11)) != 0, "EDIT + SELECT mutes CRASH lane");
 
         /* Bank round-trip preserves sends & compressor */
         sq_post(SQ_TRACK_SET, 0, SQT_SEND_ECHO, 42);
@@ -548,6 +560,29 @@ int main(void)
         CHECK(sq_pattern()->trk[0].send_echo == 42 && sq_pattern()->trk[0].send_space == 17, "bank round-trip preserves track sends");
         CHECK(sq_comp()[0] == 75 && sq_comp()[1] == 3 && sq_comp()[5] == 2, "bank round-trip preserves comp & sidechain");
         free(buf);
+
+        /* v3 -> v4 bank migration check: genuine 5928-byte SqPatternV3 payload migrates cleanly */
+        {
+            uint32_t v3sz = 16u + 5928u;
+            uint8_t *v3 = (uint8_t *)calloc(1u, v3sz);
+            CHECK(v3 != 0, "v3 bank buffer alloc");
+            v3[0] = 'H'; v3[1] = '1'; v3[2] = 'S'; v3[3] = 'Q';
+            v3[4] = 3;                           /* version 3 */
+            v3[7] = 1;                           /* pattern 0 bit */
+            v3[8] = 0x28; v3[9] = 0x17;          /* sizeof(SqPatternV3) = 5928 */
+            v3[16 + 8 * 20 + 0] = 0;             /* fx[0] = 0 */
+            v3[16 + 8 * 20 + 4] = 12;            /* mlen = 12 */
+            v3[16 + 8 * 20 + 8] = 1;             /* step[0][0].flags = SQF_TRIG */
+            v3[16 + 8 * 20 + 9] = 61;            /* step[0][0].note[0] = 61 */
+            v3[16 + 8 * 20 + 13] = 100;          /* step[0][0].vel = 100 */
+            v3[16 + 8 * 20 + 14] = 4;            /* step[0][0].len = 4 */
+            fresh();
+            CHECK(sq_bank_load(v3, v3sz) == 0, "v3 bank migrates cleanly to v4");
+            CHECK(sq_pattern()->mlen == 12 && sq_step_used(0, 0), "v3 migration preserves mlen & steps");
+            CHECK(sq_pattern()->trk[0].send_echo == 100 && sq_pattern()->trk[0].send_space == 100, "v3 migration defaults sends to 100");
+            CHECK(sq_comp()[1] == 0 && sq_comp()[4] == 100, "v3 migration defaults comp cleanly");
+            free(v3);
+        }
     }
 
     printf("step3: %d checks, %d failed\n", checks, fails);
