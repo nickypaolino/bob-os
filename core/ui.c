@@ -33,7 +33,6 @@ static const char *const O_ROOT[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", 
 static const char *const O_SCALE[] = {"CHROM", "MAJOR", "MINOR", "PENTA", "MPENT", "BLUES", "DORIAN", "WHOLE"};
 static const char *const O_ONOFF[] = {"OFF", "ON"};
 static const char *const O_QUANT[] = {"FREE", "1/16", "1/8"};
-static const char *const O_SEQMODE[] = {"STEP"};
 static const char *const O_METER[] = {"4/4", "3/4", "5/4", "6/8", "7/8"};
 static const char *const O_CLICK[] = {"CLICK REC", "CLICK ON", "CLICK OFF"};
 static const char *const O_HOLD[] = {"OFF", "ON", "ARP"};
@@ -61,10 +60,9 @@ const PageDef pages[NPAGE] = {
                 {"TUNE", PK_PCT, 100, 0, -50, 0}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
     {"ARP", {{"MODE", PK_ENUM, 6, 0, 0, O_ARPMODE}, {"RATE", PK_ENUM, 5, 0, 0, O_RATE},
              {"RANGE", PK_INT, 4, 1, 0, 0}, {"GATE", PK_PCT, 100, 5, 0, 0}}},
-    /* MODE: only STEP now (the loop recorder is gone). MASTER: the pattern's length (SQ_MLEN). SNAP: live
-     * recording on the grid or as played */
-    {"SEQ", {{"MODE", PK_ENUM, 0, 0, 0, O_SEQMODE}, {"MASTER", PK_INT, SQ_STEPS, 1, 0, 0},
-             {"METER", PK_ENUM, 4, 0, 0, O_METER}, {"SNAP", PK_ENUM, 2, 0, 0, O_QUANT}}},
+    /* TRK LEN: active track length; MASTER: pattern master length; METER: bar length; QUANT: live rec snap */
+    {"SEQ", {{"TRK LEN", PK_INT, SQ_STEPS, 1, 0, 0}, {"MASTER", PK_INT, SQ_STEPS, 1, 0, 0},
+             {"METER", PK_ENUM, 4, 0, 0, O_METER}, {"QUANT", PK_ENUM, 2, 0, 0, O_QUANT}}},
     /* no buttons: SELECT turns on to them from SEQ (0.3.1). Every one is off, or as before, until set. */
     {"MIDI", {{"CHAN", PK_ENUM, 16, 0, 0, O_CHAN}, {"BEND", PK_ENUM, 2, 0, 0, O_BEND},
               {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
@@ -82,12 +80,14 @@ SMALL const ParamDef *page_param(int pg, int i) { return &pages[pg].p[i]; }
 
 SMALL uint8_t *page_value(int pg, int i)
 {
-    static uint8_t mode_shown;                   /* (MODE: STEP, the only one) */
     InstParams *ip = &st.ip[st.inst];
     if (pg == PG_FX)                             /* the pattern has FX of its own */
         return (uint8_t *)&sq_pattern()->fx[i];
-    if (pg == PG_SEQ && i == 0)
-        return &mode_shown;
+    if (pg == PG_SEQ && i == 0) {                /* (read here; set_param sets it through the sequencer) */
+        SqInfo q;
+        sq_info(&q);
+        return (uint8_t *)&sq_pattern()->trk[q.sel].len;
+    }
     if (pg == PG_SEQ && i == 1)                  /* (read here; set_param sets it through the sequencer) */
         return (uint8_t *)&sq_pattern()->mlen;
     switch (pg) {
@@ -501,7 +501,7 @@ static SMALL void arm_drum_clear(void)          /* drum keys held as EDIT goes d
     int k;
     pt_wipe = 0;
     sq_info(&sqi);
-    if (!sq_is_drum(sqi.sel) || pt_held || sqi.steprec || !pt_keys)   /* (KEYS: in the grid the keys are steps) */
+    if (!sq_is_drum(sqi.sel) || pt_held || sqi.steprec || sqi.live || pt_mode != PM_PLAY)
         return;
     for (k = 0; k < H1_NKEYS; k++)
         if (key_down[k])
@@ -630,7 +630,7 @@ static APART void holds(void)
 {
     /* hold EDIT: the ring comes up with the volume of the instrument in hand, for SELECT to turn. (A
      * turn of SELECT before that does the same at once: h1_encoder.) */
-    if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pt_held && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
+    if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 1;
         ring_show(RING_INST);
     }
@@ -765,6 +765,12 @@ static APART void set_param(int i, int v)
     active_col = i;
     if (v == *q)
         return;
+    if (page == PG_SEQ && i == 0) {              /* TRK LEN: active track's length, written by the sequencer */
+        SqInfo q;
+        sq_info(&q);
+        sq_post(SQ_TRACK_SET, q.sel, SQT_LEN, v);
+        return;
+    }
     if (page == PG_SEQ && i == 1) {              /* MASTER: the pattern's, written by the sequencer */
         sq_post(SQ_MLEN, v, 0, 0);
         return;
@@ -1501,8 +1507,8 @@ SMALL uint32_t h1_button_leds(void)
     if (st.hud) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
     if (seq.playing) m |= 1u << H1_BTN_PLAY;
-    if (seq.write || pt_grid) m |= 1u << H1_BTN_REC;
-    if (sq_recording() && blink) m |= 1u << H1_BTN_REC;
+    if (seq.write || pat_grid_active()) m |= 1u << H1_BTN_REC;
+    if (sq_recording()) m = (m & ~(1u << H1_BTN_REC)) | (blink ? (1u << H1_BTN_REC) : 0u);
     if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
     if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
     return m;

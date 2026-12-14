@@ -2,10 +2,7 @@
 #   ./build.sh --host, then app/build/host/h1_host tests/basic.txt app/build/host
 wait 600
 shot boot.png
-# the sequencer's grid at boot, track 1 on the drums; KEYS (C#5) and a key sounds, and lets go
-key b8 down
-key b8 up
-wait 100
+# boots in PLAY mode (track 1 on the drums): keys sound right away, and let go
 key 7 down
 wait 50
 wav note.wav
@@ -52,9 +49,6 @@ tap SAVE
 wait 200
 reboot
 wait 600
-key b8 down
-key b8 up
-wait 100
 turn ALGO 1
 wait 200
 said URCHIN. BASS

@@ -37,7 +37,7 @@ static void key(int k, int down) { h1_key(k, down); go(15); }
 static void press(int k) { key(k, 1); key(k, 0); }
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-enum { TRK, PTN, BANK, MUTE, FILL, COPY, CLEAR, PASTE, KEYS, SOUND, TAP };
+enum { TRK, PTN, PAGE, MUTE, FILL, COPY, PASTE, CLEAR, NOTE, TRIG, TAP };
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
 static void enc(int e, int d) { h1_encoder(e, d); go(120); }
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
@@ -225,20 +225,20 @@ int main(void)
         CHECK(k < H1_NKEYS, "(a key plays the trigs' note)");
         h1_button(H1_BTN_REC, 1); go(20); h1_button(H1_BTN_PLAY, 1); go(20);
         h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(30);
-        key(BK[CLEAR], 1);
-        CHECK(info().erasing == 0, "CLEAR alone erases nothing yet");
+        h1_button(H1_BTN_EDIT, 1); go(20);
+        CHECK(info().erasing == 0, "EDIT alone erases nothing yet");
         enc(H1_ENC_K2, 1);                       /* the knob touched: its locks go */
         go(2300);                                /* (a whole pass of 16 steps at 112) */
-        CHECK(sq_lock_get(0, 0, SQP_K2) < 0 && sq_lock_get(0, 8, SQP_K2) < 0, "CLEAR + a knob: its locks wiped as the playhead passes");
+        CHECK(sq_lock_get(0, 0, SQP_K2) < 0 && sq_lock_get(0, 8, SQP_K2) < 0, "EDIT + a knob: its locks wiped as the playhead passes");
         for (i = n = 0; i < 16; i++) n += (sq_step(0, i)->flags & SQF_TRIG) != 0;
         CHECK(n == 4, "and the trigs left");
         key(k, 1);
         go(2300);
         key(k, 0);
         for (i = n = 0; i < 16; i++) n += sq_step_used(0, i) != 0;
-        CHECK(n == 0, "CLEAR + the key: its note wiped from every step passed");
-        key(BK[CLEAR], 0);
-        CHECK(!info().erasing, "CLEAR up: erasing ends");
+        CHECK(n == 0, "EDIT + the key: its note wiped from every step passed");
+        h1_button(H1_BTN_EDIT, 0); go(30);
+        CHECK(!info().erasing, "EDIT up: erasing ends");
         press(k);
         go(300);
         for (i = n = 0; i < 16; i++) n += (sq_step(0, i)->flags & SQF_TRIG) != 0;
@@ -269,16 +269,23 @@ int main(void)
     press(W[1]);
     CHECK(sq_drum_bits(sq_step(0, 1)) == 1 << 2, "a white key puts that lane's drum on the step");
 
-    /* ---- headers ---- */
+    /* ---- headers & rebuilt Digitakt UX ---- */
     fresh();
+    CHECK(h1_page() == 0, "boots on home");
+    key(W[0], 1); go(30);
+    CHECK(h1_voices_active() > 0, "boots in PLAY mode: keys play notes right away");
+    key(W[0], 0); go(30);
     tap(H1_BTN_REC);
     CHECK(!strcmp(h1_grid_header(0), "T01 GRID") && !strcmp(h1_grid_header(1), "P1"), "the grid: T01 GRID, P1");
+    press(W[0]);
+    press(BK[CLEAR]); go(30);
+    CHECK(sq_step_used(0, 0), "bare CLEAR tap does NOT wipe the page");
     key(W[4], 1);
     CHECK(!strcmp(h1_grid_header(0), "S05 TRIG"), "a trig held: S05 TRIG");
     key(W[4], 0);
-    tap(H1_BTN_SEQ);
-    CHECK(!strcmp(h1_grid_header(0), "T01 TRACK"), "SEQ, no trig: the track's settings, T01 TRACK");
-    tap(H1_BTN_HOME);
+    press(BK[TRIG]);
+    CHECK(!strcmp(h1_grid_header(0), "T01 TRACK"), "TRIG black key, no trig: track settings, T01 TRACK");
+    press(BK[TRIG]); press(BK[TRIG]);
     h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); go(100);
     CHECK(!strcmp(h1_grid_header(1), "P1 PLAY"), "playing: P1 PLAY");
     key(BK[PTN], 1); press(W[1]); key(BK[PTN], 0); go(30);
@@ -287,6 +294,38 @@ int main(void)
     stop();
     key(BK[PTN], 1); press(W[0]); press(W[1]); key(BK[PTN], 0); go(30);
     CHECK(!strcmp(h1_grid_header(1), "CH 1-2"), "a chain: CH 1-2");
+    /* Live rec records black keys too! */
+    h1_button(H1_BTN_REC, 1); go(20); h1_button(H1_BTN_PLAY, 1); go(20);
+    h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(30);
+    key(BK[0], 1); go(100); key(BK[0], 0); go(60);
+    tap(H1_BTN_REC); stop();
+    {
+        int found = 0;
+        for (i = 0; i < 16; i++)
+            if (sq_step(0, i)->flags & SQF_TRIG)
+                found = 1;
+        CHECK(found, "live rec records black keys (sharps/flats) cleanly");
+    }
+    /* Step rec records all 27 keys */
+    fresh();
+    h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_REC); h1_button(H1_BTN_SEQ, 0); go(30);
+    CHECK(info().steprec, "SEQ + REC enters step recording");
+    press(BK[0]); go(30);
+    CHECK(sq_step_used(0, 0) && info().cursor == 1, "step rec writes black keys and advances cursor");
+    tap(H1_BTN_REC);
+    CHECK(!info().steprec, "REC exits step recording");
+    /* PG_SEQ K1 edits TRK LEN */
+    tap(H1_BTN_SEQ);
+    for (i = 0; i < 4; i++) enc(H1_ENC_K1, -1);
+    CHECK(sq_pattern()->trk[0].len == 12, "PG_SEQ K1 sets TRK LEN");
+    tap(H1_BTN_HOME);
+    /* Drum kits BONK, TILT, PLUNK all recognized */
+    for (i = 0; i < NINST; i++)
+        if (insts[i] == &inst_tilt || insts[i] == &inst_plunk) {
+            h1_control_set(H1_ENC_PRESET, i);
+            go(100);
+            CHECK(sq_is_drum(0), "TILT and PLUNK recognized as drum tracks");
+        }
 
     printf("step3: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

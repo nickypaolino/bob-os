@@ -239,7 +239,7 @@ static void voice_on_part(int note, int part, int seq, int vel)
      * own let-go voice before a free one, so its tail is choked (declicked, below) and the track never
      * spreads over the other tracks' voices. A chord's notes are all held, so they still take free ones.
      * The drums are left polyphonic: a kick under a hat. */
-    if (!v && seq && sq_next.trk && insts[inst] != &inst_bonk)
+    if (!v && seq && sq_next.trk && insts[inst] != &inst_bonk && insts[inst] != &inst_tilt && insts[inst] != &inst_plunk)
         v = voice_oldest(0, 1);
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)

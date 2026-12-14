@@ -16,13 +16,11 @@ wait 150
 key 16 up
 wait 300
 tap REC
-# track 2 (TRK + the second white key; EDIT + PRESET its instrument), on the third instrument: recorded over it as it plays
-key b0 down
+# track 2 (SEQ + second white key; PRESET its instrument), on the third instrument: recorded over it as it plays
+press SEQ
 tapkey w1
-key b0 up
-press EDIT
+release SEQ
 turn PRESET 2
-release EDIT
 wait 800
 press REC
 wait 50
@@ -35,12 +33,10 @@ key 19 up
 wait 300
 tap REC
 # track 3, on the fourth
-key b0 down
+press SEQ
 tapkey w2
-key b0 up
-press EDIT
+release SEQ
 turn PRESET 1
-release EDIT
 wait 800
 press REC
 wait 50
@@ -52,16 +48,12 @@ wait 400
 key 7 up
 wait 300
 tap REC
-# track 4 in hand, on the fifth: played by hand (KEYS), not recorded
-key b0 down
+# track 4 in hand, on the fifth: played by hand (PLAY mode), not recorded
+press SEQ
 tapkey w3
-key b0 up
-press EDIT
+release SEQ
 turn PRESET 1
-release EDIT
 wait 800
-key b8 down
-key b8 up
 usbwav stems.wav
 wait 3000
 key 3 down
@@ -69,19 +61,10 @@ wait 500
 key 3 up
 wait 1500
 usbwavstop
-# track 1 muted (out of KEYS with EDIT + KEYS; MUTE, its key, MUTE): it keeps its stem (silent now), so
-# nothing moves and the hand stays on stem 4
-press EDIT
-key b8 down
-key b8 up
-release EDIT
-key b3 down
-key b3 up
-tapkey w0
-key b3 down
-key b3 up
-key b8 down
-key b8 up
+# track 1 muted (SEQ + white key 9): it keeps its stem (silent now), so nothing moves and the hand stays on stem 4
+press SEQ
+tapkey w8
+release SEQ
 wait 600
 usbwav stems_mute.wav
 key 3 down

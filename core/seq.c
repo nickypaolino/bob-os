@@ -163,11 +163,11 @@ SMALL void sq_capture(void)
     SqTrack *tk;
     uint8_t now[14];
     const uint8_t *was;
-    int inst = st.inst < NINST ? st.inst : 0, k, diff;
-    if (st.seq[0] != SEQ_STEP || panel_waits())
+    int part = eng_live_part(), inst = PART_INST(part), k, diff;
+    if (st.seq[0] != SEQ_STEP || panel_waits() || inst != (int)st.inst || inst >= NINST)
         return;
     tk = &PAT->trk[bank.sel];
-    now[0] = (uint8_t)eng_live_part();
+    now[0] = (uint8_t)part;
     now[1] = 1;
     for (k = 0; k < 4; k++) {
         now[2 + k] = KNOBS_NOW(inst)[k];
@@ -245,7 +245,11 @@ static SMALL void drum_write(SqStep *s, int m)
     s->note[2] = s->note[3] = 0;
 }
 
-SMALL int sq_is_drum(int trk) { return insts[PART_INST(PAT->trk[trk & (SQ_TRACKS - 1)].part)] == &inst_bonk; }
+SMALL int sq_is_drum(int trk)
+{
+    const InstDef *d = insts[PART_INST(PAT->trk[trk & (SQ_TRACKS - 1)].part)];
+    return d == &inst_bonk || d == &inst_tilt || d == &inst_plunk;
+}
 
 SMALL int sq_drum_mutes(int trk)
 {
@@ -1131,7 +1135,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
         if (live && a < SQP_N) {
             autom[a].val = (uint8_t)b;
             autom[a].have = 1;
-            autom[a].left = (f32)(SQ_STEP_TICKS * 2);
+            autom[a].left = (f32)SQ_STEP_TICKS * 0.65f;
             auto_write();
         }
         break;
