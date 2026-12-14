@@ -80,22 +80,27 @@ All sequencer functions live uniformly under **hold `SEQ`** so black keys stay d
 
 ### Track Mix (**1× GLO**) & Master Mixer (**hold GLO** anywhere)
 
-Track **Mute**, **Solo**, **Level**, **Pan**, **Echo/Space Sends**, and the **Master Compressor + Sidechain** live **exclusively** in the Mixer so they never interfere with the sequencer.
+Track **Mute**, **Solo**, **Level**, **Pan**, **Echo/Space Sends**, **CLICK + BPM**, **Pattern Timing (`TRK LEN`, `SPEED`, `METER`, `MASTER`)**, and the **Master Compressor + Sidechain** live **exclusively** in the Mixer so they never interfere with the sequencer.
 
 - **`1× GLO` (Track Mix):** Opens the active track's `LEVEL`, `PAN`, `ECHO`, and `SPACE` sends while keeping all 27 keys playable live (`PRESETS` or `SELECT` switches track; a 2nd `GLO` tap opens `GLOBAL` `TEMPO/SWING/TUNE/BRIGHT`; `HOME` exits).
-- **`HOLD GLO` (Master Mixer):** Opens on `MIX 1-4`. **Tap `GLO`** cycles through all 4 tabs (`MIX 1-4` → `MIX 5-8` → `COMP` → `MASTER`); `OCT − / +`, `SELECT`, and **Black 1–4** also jump tabs; **HOME** (or **hold GLO**) exits.
-- **Keys in Master Mixer:** White 1–8 mute/unmute tracks 1–8 (`EDIT + White 1–8` selects active track on `MIX 1-4` / `MIX 5-8`); White 9–16 solo/unsolo tracks 1–8; tap **EDIT** clears all solos (or unmutes all tracks if no solo is active).
-- **Tab 1 — `MIX 1-4`:** Faders + dotted VU ladders for tracks 1–4 (`K1–K4`).
-- **Tab 2 — `MIX 5-8`:** Faders + dotted VU ladders for tracks 5–8 (`K1–K4`).
-- **Tab 3 — `COMP`:** Horizontal gain-reduction meter + `THRESH` (`EDIT`: `REL`), `RATIO` (`OFF`..`LIM`), `SC SRC` (`MAIN`, `T1–T8`), `MIX` (`EDIT`: `MAKEUP`).
-- **Tab 4 — `MASTER`:** `CLICK` (`REC`/`ON`/`OFF`), `ECHO`, `SPACE`, master `TONE`.
+- **`HOLD GLO` (Master Mixer):** Always opens on **Page 1 (`MASTER`: `CLICK` + `TEMPO`)**. **Tap `GLO`** cycles through all 5 tabs (`MASTER` → `MIX 1-4` → `MIX 5-8` → `COMP` → `PATTERN`); `OCT − / +`, `SELECT`, and **Black 1–5** also jump tabs; **HOME** (or **hold GLO**) exits.
+- **Keys in Master Mixer:** White 1–8 mute/unmute tracks 1–8 (`EDIT + White 1–8` selects active track on `MIX 1-4` / `MIX 5-8` / `PATTERN`); White 9–16 solo/unsolo tracks 1–8; tap **EDIT** clears all solos (or unmutes all tracks if no solo is active).
+- **Tab 1 — `MASTER`:** `CLICK` (`REC`/`ON`/`OFF`), `ECHO`, `SPACE`, `TEMPO` (`40..240` BPM) — hold **EDIT** for `ALT` (`QUANT`, `SWING`, `TONE`, `TIME`).
+- **Tab 2 — `MIX 1-4`:** Faders + dotted VU ladders for tracks 1–4 (`K1–K4`).
+- **Tab 3 — `MIX 5-8`:** Faders + dotted VU ladders for tracks 5–8 (`K1–K4`).
+- **Tab 4 — `COMP`:** Horizontal gain-reduction meter + `THRESH` (`EDIT`: `REL`), `RATIO` (`OFF`..`LIM`), `SC SRC` (`MAIN`, `T1–T8`), `MIX` (`EDIT`: `MAKEUP`).
+- **Tab 5 — `PATTERN`:** `TRK LEN` (`1..64`), `SPEED` (`1/8X..2X`), `METER` (`4/4..7/8`), `MASTER` (`1..64`).
 
 ### Drum Tracks (`BONK`, `TILT`, `PLUNK`)
 
-- **Tap black keys 1–11** (or turn **SELECT**) in Grid Edit to choose and audition the active drum lane (`SELECT` reaches all 12 including Crash).
-- **Tap white keys 1–16** to place/toggle steps for that drum.
-- **EDIT + black key** (or **EDIT + turn SELECT**) in Grid Edit mutes/unmutes that drum lane (including Crash).
-- In PLAY mode, hold a drum key and tap **EDIT** to clear that drum from every step on the track (**EDIT + OCT −** undoes).
+- **Tap `SEQ`** to enter/exit Drum Step Sequencer immediately.
+- **Tap black keys 1–11** (or turn **SELECT**) to choose & audition the active drum lane (`EDIT + black key` mutes/unmutes lane).
+- **Tap an empty white key (1–16)** to add a step for that drum.
+- **Tap an entered white key** to open the **Latched P-Lock Menu** for that step:
+  - **Black keys 1–7** select & latch the P-Lock page on release (`BK1` `SYNTH`, `BK2` `TRIG 1`, `BK3` `TRIG 2`, `BK4` `ENV`, `BK5` `LFO`, `BK6` `FX`, `BK7` `STEP`); `BK10` auditions; `BK11` clears the step & exits.
+  - **Turn `K1–K4`** hands-free to set P-locks (`EDIT` held + turn clears that lock).
+  - **Exit P-Lock Menu back to Drum Grid:** tap **`EDIT`** (`EDIT` LED slow-blinks), tap the **same latched white key** again, or tap **`HOME`**.
+- **Quick Delete:** **`EDIT` + white key** deletes the drum hit directly without opening P-Lock.
 
 ### Performance Extras
 

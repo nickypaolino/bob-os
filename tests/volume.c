@@ -309,15 +309,15 @@ int main(void)
     CHECK(vol() == 30 && h1_page() == i, "on a page: EDIT + SELECT is the volume, and the page stays");
     tap(H1_BTN_HOME);
 
-    /* ---- grid edit: EDIT tapped cycles strips, EDIT + SELECT is still the volume ---- */
+    /* ---- grid edit: EDIT tapped does not toggle HUD or strip, EDIT + SELECT is still the volume ---- */
     tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(60);     /* double-tap SEQ: Grid Edit */
     hud0 = st.hud;
     tap(H1_BTN_EDIT);
     go(100);
-    CHECK(st.hud == hud0 && !strcmp(h1_grid_header(0), "T01 TRACK"), "EDIT tapped in Grid: cycles strip, HUD left alone");
+    CHECK(st.hud == hud0 && !strcmp(h1_grid_header(0), "T01 GRID"), "EDIT tapped in Grid: stays T01 GRID, HUD left alone");
     turn(-5);
     go(100);
-    CHECK(vol() == 25 && !strcmp(h1_grid_header(0), "T01 TRACK"), "EDIT + SELECT in Grid: the volume, strip stays");
+    CHECK(vol() == 25 && !strcmp(h1_grid_header(0), "T01 GRID"), "EDIT + SELECT in Grid: the volume, grid stays");
     tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(100);    /* double-tap SEQ: exit Grid */
 
     /* ---- saved, and loaded ---- */

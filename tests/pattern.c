@@ -130,10 +130,11 @@ int main(void)
     CHECK(sq_lock_get(0, 4, SQP_K1) < 0 && sq_step_used(0, 4), "EDIT and the knob take the lock away");
     CHECK(st.hud == 0, "(and EDIT did not do its tap)");
 
-    /* ---- micro timing and pitch ---- */
-    tap(H1_BTN_EDIT);                                /* TRIG 1 */
-    hold(4); enc(H1_ENC_SELECT, 8); enc(H1_ENC_K1, 7); let(4);
-    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); go(30);      /* past TRIG 2 back to SYNTH */
+    /* ---- micro timing and pitch (latched step 4: BK2 = TRIG 1, BK8 = STEP MICRO) ---- */
+    hold(4); enc(H1_ENC_SELECT, 8); let(4);          /* SELECT while held sets micro-timing */
+    press(BK[1]); go(20);                            /* BK2 = TRIG 1 on latched step 4 */
+    enc(H1_ENC_K1, 7); go(30);
+    press(BK[0]); go(20);                            /* back to SYNTH */
     CHECK(sq_step(0, 4)->micro == 8 && sq_step(0, 4)->note[0] == 68, "SELECT: micro timing, the TRIG page's first knob: pitch");
     play(1000);
     CHECK(nons >= 2 && near((double)(ons[1].at - ons[0].at), (4 * 24 + 8) * TICK) && ons[1].note == 67, "it sounds late and higher");
@@ -143,21 +144,22 @@ int main(void)
     clear_track();
     CHECK(!sq_track_used(0), "hold SEQ empties the track");
     trig(0);
-    tap(H1_BTN_EDIT);                                /* the TRIG page */
-    hold(0);
+    press(BK[1]); go(20);                            /* BK2 = TRIG 1 on latched step 0 */
     for (i = 0; i < 30; i++) h1_encoder(H1_ENC_K4, 1), go(20);
-    let(0); go(30);
+    go(30);
     {
         char name[16];
         sq_cond_name(sq_step(0, 0)->cond, name);
         CHECK(!strcmp(name, "1 OF 2"), "COND reaches 1 OF 2");
     }
-    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);              /* past TRIG 2, back to SYNTH */
+    press(BK[0]); go(20);
     play(8 * 2143 - 300);                            /* 8 bars of 16 steps */
     CHECK(nons == 4, "1 OF 2 sounds on every other pass");
     stop();
-    tap(H1_BTN_EDIT); hold(0); for (i = 0; i < 100; i++) h1_encoder(H1_ENC_K4, -1), go(3); h1_encoder(H1_ENC_K4, 1); go(20);
-    let(0); tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);
+    press(BK[1]); go(20);
+    for (i = 0; i < 100; i++) h1_encoder(H1_ENC_K4, -1), go(3);
+    h1_encoder(H1_ENC_K4, 1); go(20);
+    press(BK[0]); go(20);
     CHECK(sq_step(0, 0)->cond == 1, "FILL");
     play(2000);
     CHECK(nons == 0, "a FILL trig is silent without fill");
@@ -167,7 +169,7 @@ int main(void)
 
     /* ---- retrig ---- */
     clear_track(); trig(0);
-    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); hold(0); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); let(0); tap(H1_BTN_EDIT);
+    press(BK[2]); go(20); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); press(BK[0]); go(20);
     CHECK(sq_step(0, 0)->retrig == 3, "RETRIG 1/32");
     play(1500);
     CHECK(nons == 2 && near((double)(ons[1].at - ons[0].at), 12 * TICK), "a step long at 1/32: two hits");
@@ -178,7 +180,7 @@ int main(void)
     h1_button(H1_BTN_EDIT, 1); go(20); trig(8); h1_button(H1_BTN_EDIT, 0); go(30);
     CHECK(sq_step(0, 8)->flags == SQF_LOCK, "EDIT + trig: a lock trig");
     hold(8); enc(H1_ENC_K2, 9); let(8); go(30);
-    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); hold(0); enc(H1_ENC_SELECT, 0); enc(H1_ENC_K2, 1); let(0); tap(H1_BTN_EDIT);
+    trig(0); press(BK[2]); go(20); enc(H1_ENC_K2, 1); press(BK[0]); go(20);
     CHECK(sq_step(0, 0)->flags & SQF_SLIDE, "SLIDE on");
     play(700);
     for (i = n = 0; i < NVOICE; i++)
@@ -192,7 +194,11 @@ int main(void)
     seq_w(1);
     CHECK(info().sel == 1 && st.inst == PART_INST(sq_pattern()->trk[1].part), "SEQ + 2: track 2 and its instrument");
     seq_w(0); trig(0); seq_w(1); trig(0);
-    tap(H1_BTN_EDIT); enc(H1_ENC_K1, -4); enc(H1_ENC_K2, 1); enc(H1_ENC_K2, 1); tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);
+    /* TRK LEN & SPEED now live in Master Mixer Tab 4 (PATTERN) */
+    h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+    press(BK[4]); go(30);
+    enc(H1_ENC_K1, -4); enc(H1_ENC_K2, 1); enc(H1_ENC_K2, 1);
+    tap(H1_BTN_HOME); go(30);
     CHECK(sq_pattern()->trk[1].len == 12 || sq_pattern()->trk[1].len < 16, "the track is shorter");
     CHECK(sq_pattern()->trk[1].speed == 6, "and at 2X");
     {
@@ -437,8 +443,9 @@ int main(void)
         CHECK(sq_drum_bits(sq_step(0, 0)) == m, "black keys pick six drums on one step");
         lane(11); trig(2);
         CHECK(sq_drum_bits(sq_step(0, 2)) == 1 << 11, "SELECT to the last lane: crash");
-        press(BK[0]); trig(0);
-        CHECK(sq_drum_bits(sq_step(0, 0)) == (m & ~1), "a tap on a step that has the drum takes it off");
+        press(BK[0]);
+        h1_button(H1_BTN_EDIT, 1); trig(0); h1_button(H1_BTN_EDIT, 0); go(30);
+        CHECK(sq_drum_bits(sq_step(0, 0)) == (m & ~1), "EDIT + white key takes the drum off");
         trig(0);
         CHECK(sq_drum_bits(sq_step(0, 0)) == m, "and puts it back");
         seq_bk(SF_TAP);
@@ -473,35 +480,32 @@ int main(void)
               sq_step(0, 4)->micro == -5 && sq_lock_get(0, 4, SQP_SOUND) == PART(st.inst, 1),
               "holding entered drum step writes ENV/LFO/FX/MICRO/ALGO P-locks");
 
-        /* TRIG 1 K1 while holding drum step must NOT mutate active drum lane pt_drum */
+        /* Latched Drum P-Lock TRIG 1 (BK2) & TRIG 2 (BK3): must NOT mutate active drum lane pt_drum */
         press(BK[0]);                                        /* active lane = KICK (0) */
-        tap(H1_BTN_EDIT);                                    /* TRIG 1 */
-        key(W[4], 1);
+        trig(4);                                             /* open Latched P-Lock on step 5 */
+        press(BK[1]); go(20);                                /* BK2 = TRIG 1 */
         enc(H1_ENC_K1, 1);                                   /* DRUM encoder on TRIG 1 */
         enc(H1_ENC_K2, -10);                                 /* VEL */
-        enc(H1_ENC_K3, 1); enc(H1_ENC_K3, 1);                  /* LEN: +2 steps cleanly (avoid accel d>=2) */
+        enc(H1_ENC_K3, 1); enc(H1_ENC_K3, 1);                /* LEN: +2 steps */
         enc(H1_ENC_K4, 1);                                   /* COND */
-        key(W[4], 0); go(30);
-        tap(H1_BTN_EDIT);
+        CHECK(sq_step(0, 4)->vel < 100 && sq_step(0, 4)->len == 6 && sq_step(0, 4)->cond == 1,
+              "TRIG 1 K2/K3/K4 edit VEL/LEN/COND on latched drum step");
+        /* TRIG 2 (BK3): RETRIG, SLIDE, LEVEL, PAN */
+        press(BK[2]); go(20);                                /* BK3 = TRIG 2 */
+        enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1);                /* RETRIG = 2 */
+        enc(H1_ENC_K2, 1);                                   /* SLIDE */
+        enc(H1_ENC_K3, -15);                                 /* LEVEL */
+        enc(H1_ENC_K4, -20);                                 /* PAN */
+        tap(H1_BTN_EDIT); go(30);                            /* exit Latched P-Lock back to Drum Grid */
         {
             const char *nm = 0, *tx = 0;
             h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
             CHECK(!strcmp(tx, "KICK") && (h1_key_leds() >> BK[0] & 1u),
-                  "holding step on TRIG 1 K1 does NOT mutate active drum lane");
+                  "latched P-Lock TRIG 1 K1 does NOT mutate active drum lane");
         }
-        CHECK(sq_step(0, 4)->vel < 100 && sq_step(0, 4)->len == 6 && sq_step(0, 4)->cond == 1,
-              "TRIG 1 K2/K3/K4 edit VEL/LEN/COND on held drum step");
-        /* TRIG 2: RETRIG, SLIDE, LEVEL, PAN */
-        key(W[4], 1);
-        enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1);                  /* RETRIG = 2 (two detents) */
-        enc(H1_ENC_K2, 1);                                   /* SLIDE */
-        enc(H1_ENC_K3, -15);                                 /* LEVEL */
-        enc(H1_ENC_K4, -20);                                 /* PAN */
-        key(W[4], 0); go(30);
-        tap(H1_BTN_EDIT);                                    /* back to SYNTH */
         CHECK(sq_step(0, 4)->retrig == 2 && (sq_step(0, 4)->flags & SQF_SLIDE) &&
               sq_lock_get(0, 4, SQP_LEVEL) < 100 && sq_lock_get(0, 4, SQP_PAN) < 50,
-              "TRIG 2 edits RETRIG/SLIDE/LEVEL/PAN on held drum step");
+              "TRIG 2 edits RETRIG/SLIDE/LEVEL/PAN on latched drum step");
 
         /* SQF_LOCK / trigless lock visibility and lock editing on drum track */
         h1_button(H1_BTN_EDIT, 1); go(20); trig(7); h1_button(H1_BTN_EDIT, 0); go(30);
@@ -523,17 +527,17 @@ int main(void)
         press(BK[0]); trig(0);                               /* step 1: KICK */
         press(BK[2]); trig(0);                               /* step 1: + HAT */
         key(W[0], 1); h1_control_set(H1_ENC_K1, 90); key(W[0], 0);
-        tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);                  /* TRIG 2 */
-        key(W[0], 1);
-        h1_control_set(H1_ENC_K3, 35);                       /* LEVEL = 35 */
-        h1_control_set(H1_ENC_K4, 0);                        /* PAN = hard left */
-        key(W[0], 0);
+        trig(0);                                             /* latch step 1 */
+        press(BK[2]); go(20);                                /* BK3 = TRIG 2 */
+        enc(H1_ENC_K3, -15);                                 /* LEVEL = 40 (accel x4 = -60) */
+        enc(H1_ENC_K4, -50);                                 /* PAN = hard left (0) */
+        tap(H1_BTN_EDIT); go(20);                            /* exit P-Lock */
         press(BK[0]); trig(4);                               /* step 5: KICK */
-        key(W[4], 1);
-        h1_control_set(H1_ENC_K3, 100);                      /* LEVEL = 100 */
-        h1_control_set(H1_ENC_K4, 100);                      /* PAN = hard right */
-        key(W[4], 0);
-        tap(H1_BTN_EDIT);                                    /* SYNTH */
+        trig(4);                                             /* latch step 5 */
+        press(BK[2]); go(20);                                /* BK3 = TRIG 2 */
+        enc(H1_ENC_K3, 50);                                  /* LEVEL = 100 */
+        enc(H1_ENC_K4, 50);                                  /* PAN = hard right */
+        tap(H1_BTN_EDIT); go(20);                            /* exit P-Lock */
         go(1500);                                            /* let live drum audition tails die away */
         {
             static int32_t buf[64];
