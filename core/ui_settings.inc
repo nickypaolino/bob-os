@@ -250,141 +250,212 @@ static SMALL void set_col_val(int tab, int edit, int i, const char **lbl, char *
     }
 }
 
+enum {
+    SC_UNI = 0,
+    SC_BIP = 1,
+    SC_ENUM = 2,
+    SC_TRIG_BAY = 3,
+    SC_TRIG_HUSH = 4
+};
+
+static SMALL void set_draw_col(int i, const char *name, const char *val, f32 frac, int mode, int n_enum,
+                               f32 top, f32 bot, f32 val_y, f32 lbl_y, f32 und_y,
+                               f32 val_sz, f32 lbl_sz, int active, f32 col_a)
+{
+    f32 cx = 30.0f + (f32)i * 60.0f;
+    f32 h = bot - top;
+    int j;
+
+    g_dim(col_a);
+    if (mode == SC_ENUM) {
+        int n = imax(2, n_enum);
+        f32 gap = h / (f32)(n - 1);
+        f32 sel = bot - sat(frac) * h;
+        for (j = 0; j < n; j++) {
+            f32 y = bot - (f32)j * gap;
+            g_line(cx - 5.0f, y, cx + 5.0f, y, 2.0f, 0.38f);
+        }
+        g_line(cx - 15.0f, sel, cx + 15.0f, sel, 5.0f, 1.0f);
+    } else if (mode == SC_BIP) {
+        f32 mid = (top + bot) * 0.5f, y = bot - sat(frac) * h;
+        g_line(cx, top, cx, bot, 2.0f, 0.28f);
+        g_line(cx - 9.0f, mid, cx + 9.0f, mid, 2.0f, 0.50f);
+        g_line(cx, mid, cx, y, 9.0f, 1.0f);
+        g_line(cx - 13.0f, y, cx + 13.0f, y, 3.0f, 1.0f);
+    } else if (mode == SC_UNI) {
+        f32 y = bot - sat(frac) * h;
+        g_line(cx, top, cx, bot, 2.0f, 0.28f);
+        g_line(cx, bot, cx, y, 9.0f, 1.0f);
+        g_line(cx - 13.0f, y, cx + 13.0f, y, 3.0f, 1.0f);
+    } else if (mode == SC_TRIG_BAY) {
+        f32 y_trig = top + 11.0f;
+        g_line(cx, top, cx, bot, 2.0f, 0.24f);
+        g_line(cx - 5.0f, bot, cx + 5.0f, bot, 2.0f, 0.32f);
+        g_line(cx - 8.0f, y_trig + 6.0f, cx, y_trig - 2.0f, 2.6f, 0.95f);
+        g_line(cx, y_trig - 2.0f, cx + 8.0f, y_trig + 6.0f, 2.6f, 0.95f);
+        g_line(cx - 12.0f, top, cx + 12.0f, top, 3.5f, 0.90f);
+    } else if (mode == SC_TRIG_HUSH) {
+        f32 mid = (top + bot) * 0.5f;
+        g_line(cx, top, cx, bot, 2.0f, 0.24f);
+        g_line(cx - 13.0f, top + 2.0f, cx + 13.0f, top + 2.0f, 4.0f, 1.0f);
+        g_line(cx - 7.0f, mid, cx + 7.0f, mid, 2.0f, 0.45f);
+        g_disc(cx, bot - 4.0f, 2.6f, 0.85f);
+    }
+
+    fit_text(cx, val_y, val, val_sz, 44.0f, 1.0f);
+    fit_text(cx, lbl_y, name, lbl_sz, 44.0f, 0.68f);
+    g_line(cx - 5.0f, und_y, cx + 5.0f, und_y, 2.0f, active ? 1.0f : 0.30f);
+    g_dim(1.0f);
+}
+
+static SMALL void set_draw_tabs(int active_tab)
+{
+    static const char *const TABS[5] = {"I/O", "STUDIO", "DSP", "PLAY", "SYS"};
+    static const f32 TX[5] = {24.0f, 70.0f, 120.0f, 166.0f, 212.0f};
+    static const f32 TW[5] = {24.0f, 44.0f, 26.0f, 30.0f, 26.0f};
+    int i;
+    g_line(12.0f, 29.0f, 228.0f, 29.0f, 1.0f, 0.18f);
+    for (i = 0; i < 5; i++) {
+        int act = (i == active_tab);
+        fit_text(TX[i], 12.0f, TABS[i], 9.0f, TW[i], act ? 1.0f : 0.42f);
+        if (act)
+            g_line(TX[i] - TW[i] * 0.5f, 28.5f, TX[i] + TW[i] * 0.5f, 28.5f, 2.4f, 1.0f);
+    }
+}
+
 static SMALL APART void draw_settings_hub(void)
 {
-    static const char *const PILLS[5] = {"I/O", "STUDIO", "DSP", "PLAY", "SYS"};
     int edit = (btn_held >> H1_BTN_EDIT & 1u) != 0;
     int i, k;
     char buf[40], *d;
+    f32 col_top = 74.0f, col_bot = 176.0f, val_y = 186.0f, lbl_y = 210.0f, val_sz = 15.5f;
 
     g_mode(G_MAX);
     g_dim(1.0f);
+    set_draw_tabs(set_tab);
 
-    /* Top 5 Pill Tabs (y=10..28) */
-    for (i = 0; i < 5; i++) {
-        f32 x = 10.0f + (f32)i * 44.5f;
-        if (i == set_tab) {
-            g_rect(x, 10.0f, 41.0f, 18.0f, 1.0f);
-            g_mode(G_PAINT);
-            fit_text(x + 20.5f, 14.0f, PILLS[i], 8.5f, 38.0f, 0.0f);
-            g_mode(G_MAX);
-        } else {
-            g_rect(x, 10.0f, 41.0f, 18.0f, 0.14f);
-            fit_text(x + 20.5f, 14.0f, PILLS[i], 8.5f, 38.0f, 0.58f);
-        }
-    }
-    g_line(10.0f, 33.0f, 230.0f, 33.0f, 1.0f, 0.22f);
-
-    /* Upper Visual Canvas (y=38..134) */
-    if (set_tab == 1) {                           /* STUDIO MIDI ROUTING MATRIX */
+    if (set_tab == 0) {                           /* TAB 0: MIDI I/O */
+        g_text(12.0f, 40.0f, "MIDI I/O", 13.0f, 1.85f, 0.98f, 0);
+        d = put_s(buf, "IN + OUT  CH: ");
+        if (!opt[OPT_CHAN]) put_s(d, "ALL");
+        else put_i(d, opt[OPT_CHAN]);
+        g_text(228.0f, 43.0f, buf, 8.0f, 1.1f, 0.72f, 2);
+        g_line(12.0f, 64.0f, 228.0f, 64.0f, 1.0f, 0.16f);
+        col_top = 74.0f; col_bot = 176.0f; val_y = 186.0f; lbl_y = 210.0f; val_sz = 15.5f;
+    } else if (set_tab == 1) {                    /* TAB 1: STUDIO MIDI ROUTING MATRIX */
         int multi = opt[OPT_MIDI_MODE] != 0;
         int ntrk = sq_tracks_active();
         f32 rx_a = set_rx_t < 0.35f ? 1.0f : 0.45f;
         f32 p1 = fractf(tsec * 1.8f), p2 = fractf(tsec * 1.8f + 0.5f);
-        wlc_box(12.0f, 46.0f, 54.0f, 32.0f, 1.4f, rx_a);
-        fit_text(39.0f, 52.0f, "USB+DIN", 8.0f, 48.0f, 0.95f);
-        fit_text(39.0f, 65.0f, usb_host ? "HOST" : "DEVICE", 7.0f, 48.0f, 0.58f);
 
-        wlc_box(92.0f, 46.0f, 54.0f, 32.0f, 1.8f, 1.0f);
-        fit_text(119.0f, 52.0f, multi ? "MULTI" : "LEGACY", 8.5f, 48.0f, 1.0f);
-        if (opt[OPT_AUTO_CH]) {
-            d = put_s(buf, "AUTO ");
-            put_i(d, opt[OPT_AUTO_CH]);
-        } else
-            put_s(buf, "AUTO OFF");
-        fit_text(119.0f, 65.0f, buf, 7.0f, 48.0f, 0.68f);
+        wlc_box(12.0f, 41.0f, 58.0f, 38.0f, 1.0f, 0.28f);
+        fit_text(41.0f, 49.0f, "USB+DIN", 8.5f, 48.0f, 0.92f);
+        fit_text(41.0f, 64.0f, usb_host ? "HOST" : "DEVICE", 7.0f, 48.0f, 0.52f);
 
-        wlc_box(172.0f, 42.0f, 56.0f, 42.0f, 1.4f, 0.85f);
+        wlc_box(88.0f, 41.0f, 64.0f, 38.0f, 1.1f, 0.78f);
+        fit_text(120.0f, 49.0f, multi ? "MULTI" : "LEGACY", 9.0f, 54.0f, 1.0f);
+        if (opt[OPT_AUTO_CH]) { d = put_s(buf, "AUTO "); put_i(d, opt[OPT_AUTO_CH]); }
+        else put_s(buf, "AUTO OFF");
+        fit_text(120.0f, 64.0f, buf, 7.0f, 54.0f, 0.60f);
+
         for (k = 0; k < 8; k++) {
-            f32 tx = 178.0f + (f32)(k & 3) * 12.0f;
-            f32 ty = 48.0f + (f32)(k >> 2) * 16.0f;
-            int act = k < ntrk;
-            int sel = k == sqi.sel;
-            g_rect(tx, ty, 9.0f, 11.0f, sel ? 1.0f : (act ? (multi ? 0.55f : 0.28f) : 0.08f));
+            f32 tx = 176.0f + (f32)(k & 3) * 12.5f;
+            f32 ty = 44.0f + (f32)(k >> 2) * 17.0f;
+            int act = k < ntrk, sel = k == sqi.sel;
+            if (sel) g_rect(tx, ty, 9.5f, 12.0f, 1.0f);
+            else wlc_box(tx, ty, 9.5f, 12.0f, 1.0f, act ? (multi ? 0.55f : 0.26f) : 0.10f);
         }
-        g_line(66.0f, 62.0f, 92.0f, 62.0f, 1.6f, 0.55f);
-        g_line(146.0f, 62.0f, 172.0f, 62.0f, 1.6f, 0.55f);
-        g_disc(66.0f + 26.0f * p1, 62.0f, 2.4f, rx_a);
-        g_disc(146.0f + 26.0f * p2, 62.0f, 2.4f, 0.92f);
 
-        wlc_box(12.0f, 94.0f, 102.0f, 30.0f, 1.2f, 0.55f);
-        d = put_s(buf, "CLK ");
-        put_s(d, O_MCLK[opt[OPT_CLK] & 3]);
-        fit_text(63.0f, 100.0f, buf, 8.0f, 94.0f, 0.90f);
-        d = put_i(buf, st.glo[0]);
-        put_s(d, " BPM");
-        fit_text(63.0f, 112.0f, buf, 7.0f, 94.0f, 0.55f);
+        g_line(70.0f, 60.0f, 88.0f, 60.0f, 1.0f, 0.36f);
+        g_line(152.0f, 60.0f, 172.0f, 60.0f, 1.0f, 0.36f);
+        g_disc(70.0f + 18.0f * p1, 60.0f, 2.0f, rx_a);
+        g_disc(152.0f + 20.0f * p2, 60.0f, 2.0f, 0.92f);
 
-        wlc_box(124.0f, 94.0f, 104.0f, 30.0f, 1.2f, 0.55f);
-        fit_text(176.0f, 100.0f, opt[OPT_MAP] ? "GM DRUM 35-59" : "CHROM DRUM MAP", 8.0f, 96.0f, 0.90f);
-        fit_text(176.0f, 112.0f, multi ? "CH 1-8 PER TRK" : "SINGLE CHANNEL", 7.0f, 96.0f, 0.55f);
-    } else if (set_tab == 2) {                    /* VOICE & DSP ALLOCATION CANVAS */
+        g_line(120.0f, 94.0f, 120.0f, 123.0f, 1.0f, 0.16f);
+        d = put_s(buf, "CLK "); put_s(d, O_MCLK[opt[OPT_CLK] & 3]);
+        fit_text(63.0f, 96.0f, buf, 9.0f, 94.0f, 0.88f);
+        d = put_i(buf, st.glo[0]); put_s(d, " BPM");
+        fit_text(63.0f, 111.0f, buf, 7.5f, 94.0f, 0.52f);
+        fit_text(177.0f, 96.0f, opt[OPT_MAP] ? "GM DRUM 35-59" : "CHROM MAP", 9.0f, 100.0f, 0.88f);
+        fit_text(177.0f, 111.0f, multi ? "CH 1-8 PER TRK" : "SINGLE CHANNEL", 7.5f, 106.0f, 0.52f);
+
+        g_line(12.0f, 134.0f, 228.0f, 134.0f, 1.0f, 0.14f);
+        col_top = 142.0f; col_bot = 180.0f; val_y = 188.0f; lbl_y = 211.0f; val_sz = 12.0f;
+    } else if (set_tab == 2) {                    /* TAB 2: VOICE & DSP */
         int vcap = opt[OPT_LAYOUT] ? 16 : 12;
         int vact = (int)h1_voices_active();
         d = put_s(buf, opt[OPT_LAYOUT] ? "6 TRACKS  16 VOICES" : "8 TRACKS  12 VOICES");
-        fit_text(120.0f, 42.0f, buf, 9.0f, 216.0f, 0.92f);
+        fit_text(120.0f, 38.0f, buf, 9.0f, 216.0f, 0.92f);
         for (k = 0; k < 16; k++) {
             f32 vx = 16.0f + (f32)k * 13.0f;
-            int avail = k < vcap;
-            int lit = k < vact;
-            g_rect(vx, 60.0f, 9.5f, 38.0f, lit ? 1.0f : (avail ? 0.24f : 0.06f));
+            int avail = k < vcap, lit = k < vact;
+            g_rect(vx, 56.0f, 9.5f, 42.0f, lit ? 1.0f : (avail ? 0.24f : 0.06f));
         }
-        d = put_s(buf, "ACTIVE ");
-        d = put_i(d, vact);
-        d = put_s(d, "/");
-        put_i(d, vcap);
-        fit_text(120.0f, 106.0f, buf, 8.0f, 216.0f, 0.70f);
-        d = put_s(buf, "CC16-19: ");
-        put_s(d, O_MACRO[opt[OPT_MACRO] % 3]);
-        fit_text(120.0f, 119.0f, buf, 7.5f, 216.0f, 0.52f);
-    } else if (set_tab == 0) {                    /* MIDI I/O OVERVIEW */
-        wlc_box(16.0f, 46.0f, 208.0f, 76.0f, 1.2f, 0.45f);
-        d = put_s(buf, "MIDI CHAN: ");
-        if (!opt[OPT_CHAN]) put_s(d, "ALL");
-        else put_i(d, opt[OPT_CHAN]);
-        fit_text(120.0f, 58.0f, buf, 11.0f, 196.0f, 0.95f);
-        d = put_s(buf, "BEND ");
-        d = put_s(d, opt[OPT_BEND] == 2 ? "12ST" : opt[OPT_BEND] == 1 ? "2ST" : "OFF");
-        d = put_s(d, "  WHL ");
-        d = put_s(d, opt[OPT_WHEEL] ? "ON" : "OFF");
-        d = put_s(d, "  PED ");
-        put_s(d, opt[OPT_PEDAL] ? "ON" : "OFF");
-        fit_text(120.0f, 84.0f, buf, 8.0f, 196.0f, 0.68f);
-        fit_text(120.0f, 102.0f, "TAB 2 STUDIO FOR MULTI + CLK", 7.5f, 196.0f, 0.48f);
-    } else if (set_tab == 3) {                    /* PLAY & KEYS OVERVIEW */
+        d = put_s(buf, "ACTIVE "); d = put_i(d, vact); d = put_s(d, "/"); put_i(d, vcap);
+        g_text(16.0f, 108.0f, buf, 8.5f, 1.15f, 0.78f, 0);
+        d = put_s(buf, "CC16-19: "); put_s(d, O_MACRO[opt[OPT_MACRO] % 3]);
+        g_text(224.0f, 108.0f, buf, 8.5f, 1.15f, 0.52f, 2);
+        g_line(12.0f, 126.0f, 228.0f, 126.0f, 1.0f, 0.14f);
+        col_top = 136.0f; col_bot = 178.0f; val_y = 188.0f; lbl_y = 211.0f; val_sz = 12.0f;
+    } else if (set_tab == 3) {                    /* TAB 3: PLAY & KEYS */
         int tr = (int)opt[OPT_TRANS] - 12;
-        f32 kv = (f32)(6 - iclamp(opt[OPT_KEYVEL], 0, 6)) / 6.0f;
-        wlc_box(16.0f, 46.0f, 208.0f, 76.0f, 1.2f, 0.45f);
-        fit_text(120.0f, 56.0f, "KEY RESPONSE + GAIN CAP", 9.0f, 196.0f, 0.85f);
-        g_rect(32.0f, 76.0f, 176.0f, 12.0f, 0.14f);
-        g_rect(32.0f, 76.0f, 176.0f * (0.25f + 0.75f * kv), 12.0f, 0.92f);
-        d = put_s(buf, "TRANSPOSE ");
+        g_text(12.0f, 40.0f, "PLAY + KEYS", 12.5f, 1.75f, 0.95f, 0);
+        d = put_s(buf, "TRANS ");
         if (tr > 0) d = put_s(d, "+");
-        d = put_i(d, tr);
-        put_s(d, " ST   PLAY KEYS TO TEST");
-        fit_text(120.0f, 100.0f, buf, 7.5f, 196.0f, 0.58f);
-    } else {                                      /* SYSTEM OVERVIEW */
-        wlc_box(16.0f, 46.0f, 208.0f, 76.0f, 1.2f, 0.45f);
-        fit_text(120.0f, 58.0f, edit ? "ALT: EGGS / USB / BAY / PANIC" : "SYSTEM HARDWARE + DISPLAY", 9.0f, 196.0f, 0.92f);
-        d = put_s(buf, "BRIGHT ");
-        d = put_i(d, st.glo[3]);
-        d = put_s(d, "%   USB ");
-        put_s(d, usb_host ? "HOST" : "DEV");
-        fit_text(120.0f, 82.0f, buf, 8.5f, 196.0f, 0.68f);
-        fit_text(120.0f, 102.0f, edit ? "TURN K3 FOR CARTRIDGE BAY" : "HOLD EDIT FOR USB + BAY + PANIC", 7.5f, 196.0f, 0.50f);
+        d = put_i(d, tr); put_s(d, " ST");
+        g_text(228.0f, 43.0f, buf, 8.5f, 1.15f, 0.70f, 2);
+        g_line(12.0f, 64.0f, 228.0f, 64.0f, 1.0f, 0.16f);
+        col_top = 74.0f; col_bot = 176.0f; val_y = 186.0f; lbl_y = 210.0f; val_sz = 13.0f;
+    } else if (edit) {                            /* TAB 4: SYS + EDIT HELD (ALT) */
+        wlc_box(12.0f, 38.0f, 30.0f, 15.0f, 1.0f, 0.85f);
+        fit_text(27.0f, 41.5f, "ALT", 8.5f, 24.0f, 1.0f);
+        g_text(49.0f, 41.5f, "EDIT HELD", 9.0f, 1.2f, 0.75f, 0);
+        g_text(228.0f, 41.5f, usb_host ? "USB HOST" : "USB DEV", 9.0f, 1.2f, 0.58f, 2);
+        col_top = 66.0f; col_bot = 176.0f; val_y = 186.0f; lbl_y = 210.0f; val_sz = 12.2f;
+    } else {                                      /* TAB 4: SYS PRIMARY */
+        g_text(12.0f, 40.0f, "SYSTEM", 13.0f, 1.85f, 0.95f, 0);
+        d = put_s(buf, "USB "); put_s(d, usb_host ? "HOST" : "DEV");
+        g_text(228.0f, 43.0f, buf, 8.5f, 1.15f, 0.68f, 2);
+        g_line(12.0f, 64.0f, 228.0f, 64.0f, 1.0f, 0.16f);
+        col_top = 74.0f; col_bot = 176.0f; val_y = 186.0f; lbl_y = 210.0f; val_sz = 12.0f;
     }
 
-    /* Lower 4-Column Arc Gauges + Values + Labels */
-    g_line(10.0f, 136.0f, 230.0f, 136.0f, 1.0f, 0.22f);
+    /* 4-Column Vertical Controls landing cleanly at y=229 */
     for (i = 0; i < 4; i++) {
         const char *lbl = "";
-        f32 frac = 0.0f, cx = 30.0f + (f32)i * 60.0f;
+        f32 frac = 0.0f;
+        int mode = SC_UNI, n_enum = 2;
+        f32 col_a = (i == set_col) ? 1.0f : 0.65f;
         set_col_val(set_tab, edit, i, &lbl, buf, &frac);
-        g_arc(cx, 158.0f, 13.0f, 0.375f, 1.125f, 2.2f, 0.22f);
-        if (frac > 0.01f)
-            g_arc(cx, 158.0f, 13.0f, 0.375f, 0.375f + 0.75f * sat(frac), 3.0f, i == set_col ? 1.0f : 0.85f);
-        fit_text(cx, 178.0f, buf, 11.5f, 54.0f, 1.0f);
-        fit_text(cx, 195.0f, lbl, 8.5f, 50.0f, 0.68f);
+
+        if (set_tab == 0) {
+            if (i == 0) mode = SC_UNI;
+            else if (i == 1) { mode = SC_ENUM; n_enum = 3; }
+            else { mode = SC_ENUM; n_enum = 2; }
+        } else if (set_tab == 1) {
+            if (i == 0 || i == 3) { mode = SC_ENUM; n_enum = 2; }
+            else if (i == 2) { mode = SC_ENUM; n_enum = 4; }
+            else mode = SC_UNI;
+        } else if (set_tab == 2) {
+            if (i == 0) { mode = SC_ENUM; n_enum = 2; }
+            else if (i == 1) { mode = SC_ENUM; n_enum = 3; }
+            else if (i == 2) mode = SC_BIP;
+            else mode = SC_UNI;
+        } else if (set_tab == 3) {
+            if (i == 0) { mode = SC_ENUM; n_enum = 2; }
+            else if (i == 3) mode = SC_BIP;
+            else mode = SC_UNI;
+        } else if (edit) {
+            if (i == 0 || i == 1) { mode = SC_ENUM; n_enum = 2; col_a = (i == set_col) ? 1.0f : 0.68f; }
+            else if (i == 2) { mode = SC_TRIG_BAY; col_a = 0.80f; }
+            else { mode = SC_TRIG_HUSH; col_a = 0.80f; }
+        } else {
+            if (i == 0) { mode = SC_ENUM; n_enum = 3; }
+            else if (i == 1) { mode = SC_ENUM; n_enum = 8; }
+            else if (i == 2) mode = SC_UNI;
+            else { mode = SC_ENUM; n_enum = 2; }
+        }
+        set_draw_col(i, lbl, buf, frac, mode, n_enum, col_top, col_bot, val_y, lbl_y, 229.0f,
+                     val_sz, 9.5f, i == set_col, col_a);
     }
-    g_text(120.0f, 212.0f, "SEL/OCT: TAB   HOME: EXIT", 8.0f, 1.1f, 0.42f, 1);
 }

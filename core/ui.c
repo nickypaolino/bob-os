@@ -2063,18 +2063,17 @@ SMALL void ui_frame(uint32_t now_ms)
         draw_toast();
     } else if (set_open) {
         draw_settings_hub();
-        draw_seq_mark();
         draw_toast();
     } else if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (mix_open) {
             draw_mixer();
-            draw_seq_mark();
             draw_toast();
         } else if (pat_grid_shown()) {
             draw_grid();
-            draw_seq_mark();
+            if (pt_mode != PM_EUCLID && pt_mode != PM_SONG)
+                draw_seq_mark();
             draw_toast();
         } else {
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */

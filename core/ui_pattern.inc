@@ -66,6 +66,7 @@ static int euc_page;                                      /* 0 = CORE, 1 = SPICE
 static int euc_dirty;                                     /* 0 until first write in session -> triggers mark() once */
 static int euc_live_seq;                                  /* 0 until first live note in session -> replaces seed pool */
 static int song_mute_edit;                                /* 1 = locked per-row track mute editing in PM_SONG */
+static int euc_col, song_col;                             /* last touched K1..K4 column in PM_EUCLID / PM_SONG */
 static uint32_t euc_last_note_ms;                         /* <1200ms appends to pool; >=1200ms starts fresh */
 static const char *const EUC_ORD_NAME[SQ_EUC_NORDER] = {"PLAYED", "UP", "DOWN", "PEND", "RAND", "CHORD"};
 
@@ -677,6 +678,7 @@ static SMALL int pat_encoder(int enc, int d)
         }
         if (i < 0)
             return 0;
+        song_col = i;
         if (i == 0) {
             if (sg->len > 0)
                 sq_post(SQ_SONG, SQG_PAT, ((int)sg->row[sg->cur].pat + turn + 4) & 3, 0);
@@ -706,6 +708,7 @@ static SMALL int pat_encoder(int enc, int d)
         }
         if (i < 0)
             return 0;
+        euc_col = i;
         if (euc_page == 0) {                      /* CORE: LEN / PULSES / ROT / ORDER (or LANE) */
             if (i == 0) {
                 e->len = (uint8_t)iclamp((int)e->len + accel(enc, d), 1, SQ_STEPS);
@@ -2194,6 +2197,42 @@ static SMALL void pt_title_fit(const char *s)
     g_text(12.0f, 12.0f + (22.0f - sz) * 0.5f, s, sz, maxf(1.8f, sz * 0.135f), 1.0f, 0);
 }
 
+static SMALL void song_box(f32 x, f32 y, f32 w, f32 h, f32 lw, f32 a)
+{
+    g_rect(x, y, w, lw, a);
+    g_rect(x, y + h - lw, w, lw, a);
+    g_rect(x, y, lw, h, a);
+    g_rect(x + w - lw, y, lw, h, a);
+}
+
+static SMALL void pat_draw_hcol(int i, const char *name, const char *val, f32 frac, int is_enum, int n_enum,
+                                f32 val_y, f32 rail_y, f32 lbl_y, f32 und_y,
+                                f32 val_sz, f32 lbl_sz, int active, f32 col_a)
+{
+    f32 cx = 30.0f + (f32)i * 60.0f;
+    f32 x0 = cx - 15.0f, x1 = cx + 15.0f, rw = x1 - x0;
+    f32 px = x0 + sat(frac) * rw;
+    int j;
+
+    g_dim(col_a);
+    g_line(x0, rail_y, x1, rail_y, 1.5f, 0.24f);
+    if (is_enum && n_enum > 1) {
+        for (j = 0; j < n_enum; j++) {
+            f32 tx = x0 + (f32)j * (rw / (f32)(n_enum - 1));
+            g_line(tx, rail_y - 2.5f, tx, rail_y + 2.5f, 1.2f, 0.32f);
+        }
+        g_line(px, rail_y - 4.5f, px, rail_y + 4.5f, 3.5f, 1.0f);
+    } else {
+        if (frac > 0.01f)
+            g_line(x0, rail_y, px, rail_y, 2.5f, 0.92f);
+        g_line(px, rail_y - 4.0f, px, rail_y + 4.0f, 2.6f, 1.0f);
+    }
+    fit_text(cx, val_y, val, val_sz, 44.0f, 1.0f);
+    fit_text(cx, lbl_y, name, lbl_sz, 44.0f, 0.68f);
+    g_line(cx - 5.0f, und_y, cx + 5.0f, und_y, 2.0f, active ? 1.0f : 0.30f);
+    g_dim(1.0f);
+}
+
 static SMALL void draw_euclid_ring(f32 cx, f32 cy, f32 r, int len, uint64_t mask, int rot, int play_step, f32 a, int is_main)
 {
     int i, first = -1, prev = -1;
@@ -2210,16 +2249,16 @@ static SMALL void draw_euclid_ring(f32 cx, f32 cy, f32 r, int len, uint64_t mask
             g_disc(nx, ny, hit ? 2.5f : 1.0f, hit ? a : a * 0.28f);
         else if (hit)
             g_disc(nx, ny, is_main ? 2.0f : 1.6f, a * 0.90f);
-        if (hit) {
+        if (hit && is_main) {
             if (first < 0) { first = i; fx = nx; fy = ny; }
-            else g_line(px, py, nx, ny, is_main ? 1.5f : 1.0f, a * (is_main ? 0.72f : 0.45f));
+            else g_line(px, py, nx, ny, 1.5f, a * 0.72f);
             px = nx; py = ny; prev = i;
         }
         if (sqi.playing && i == play_step)
             g_ring(nx, ny, is_main ? 4.4f : 3.2f, 1.4f, 1.0f);
     }
-    if (first >= 0 && prev != first)
-        g_line(px, py, fx, fy, is_main ? 1.5f : 1.0f, a * (is_main ? 0.72f : 0.45f));
+    if (is_main && first >= 0 && prev != first)
+        g_line(px, py, fx, fy, 1.5f, a * 0.72f);
 }
 
 static SMALL APART void draw_euclid(void)
@@ -2234,56 +2273,45 @@ static SMALL APART void draw_euclid(void)
     g_mode(G_MAX);
     g_dim(1.0f);
 
-    /* Header: EUCLID + CORE/SPICE pill + T<n> <INST> */
-    g_text(12.0f, 10.0f, "EUCLID", 14.0f, 1.8f, 1.0f, 0);
+    /* Chunky 22px EUCLID header matching T8 PIP / MASTER + CORE/SPICE pill + stacked T<n>/POOL */
+    g_text(10.0f, 8.0f, "EUCLID", 22.0f, 3.0f, 1.0f, 0);
     {
         const char *pill = euc_page ? "SPICE" : "CORE";
-        f32 pw = g_text_w(pill, 8.5f) + 8.0f;
-        g_rect(86.0f, 11.0f, pw, 12.0f, 1.0f);
-        g_mode(G_PAINT);
-        g_text(86.0f + pw * 0.5f, 12.5f, pill, 8.5f, 1.2f, 0.0f, 1);
-        g_mode(G_MAX);
+        f32 pw = euc_page ? 38.0f : 34.0f;
+        song_box(142.0f, 12.0f, pw, 14.0f, 1.0f, 0.72f);
+        fit_text(142.0f + pw * 0.5f, 15.0f, pill, 8.0f, pw - 6.0f, 0.95f);
     }
-    d = put_s(buf, "T");
-    d = put_i(d, sqi.sel + 1);
-    d = put_s(d, " ");
+    d = put_s(buf, "T"); d = put_i(d, sqi.sel + 1); d = put_s(d, " ");
     put_s(d, insts[PART_INST(p->trk[sqi.sel].part)]->name);
-    g_text(228.0f, 12.0f, buf, 10.0f, 1.4f, 0.85f, 2);
+    g_text(10.0f, 35.0f, buf, 9.0f, 1.25f, 0.88f, 0);
 
-    /* Subtitle: live note pool (synth) or drum lane (drum) */
     if (dr) {
-        d = put_s(buf, "LANE ");
-        d = put_s(d, DRUM_NAME[pt_drum]);
-        if (e->spice > 0) {
-            d = put_s(d, "  RAT ");
-            put_s(d, RAT_CNT[e->spice & 7]);
-        }
-        fit_text(120.0f, 30.0f, buf, 9.0f, 216.0f, 0.78f);
+        d = put_s(buf, "LANE "); d = put_s(d, DRUM_NAME[pt_drum]);
+        if (e->spice > 0) { d = put_s(d, "  RAT "); put_s(d, RAT_CNT[e->spice & 7]); }
     } else {
         d = put_s(buf, "POOL ");
-        if (e->pool_n == 0) {
-            put_s(d, "PLAY KEYS");
-        } else {
-            int show = e->pool_n < 5 ? e->pool_n : 5;
+        if (e->pool_n == 0) put_s(d, "PLAY KEYS");
+        else {
+            int show = e->pool_n < 4 ? e->pool_n : 4;
             for (i = 0; i < show; i++) {
                 if (i) d = put_s(d, " ");
                 pt_note_name(e->pool[i], d);
                 d = pt_tail(d);
             }
-            if (e->pool_n > 5) {
-                d = put_s(d, " +");
-                put_i(d, e->pool_n - 5);
-            }
+            if (e->pool_n > 4) { d = put_s(d, "+"); put_i(d, e->pool_n - 4); }
         }
-        fit_text(120.0f, 30.0f, buf, 9.0f, 216.0f, 0.78f);
     }
-    g_line(12.0f, 43.0f, 228.0f, 43.0f, 1.0f, 0.24f);
-
-    /* Left Panel: 3 Concentric Polymeter Rings (cx=56, cy=101) */
     {
-        f32 cx = 56.0f, cy = 101.0f;
-        draw_euclid_ring(cx, cy, 42.0f, len, mask, e->rot, sqi.at, 1.0f, 1);
-        /* Middle & inner rings: neighbor tracks (synth) or sibling drum lanes (drum) */
+        f32 bw = g_text_w(buf, 9.0f);
+        f32 bs = bw > 140.0f ? 9.0f * (140.0f / bw) : 9.0f;
+        g_text(230.0f, 35.0f + (9.0f - bs) * 0.5f, buf, bs, 1.2f, 0.72f, 2);
+    }
+    g_line(12.0f, 50.0f, 228.0f, 50.0f, 1.0f, 0.18f);
+
+    /* Left: Expanded 3 Concentric Rings + Single Outer Polygon + Black Center Knockout (y=56..164) */
+    {
+        f32 cx = 56.0f, cy = 110.0f;
+        draw_euclid_ring(cx, cy, 46.0f, len, mask, e->rot, sqi.playing ? sqi.at : -1, 1.0f, 1);
         for (j = 0; j < 2; j++) {
             uint64_t nm = 0ULL;
             int nlen = 16;
@@ -2302,39 +2330,41 @@ static SMALL APART void draw_euclid(void)
                     if (sq_step(nt, i)->flags & SQF_TRIG)
                         nm |= 1ULL << i;
             }
-            draw_euclid_ring(cx, cy, j == 0 ? 29.0f : 17.0f, nlen, nm, 0, -1, j == 0 ? 0.56f : 0.38f, 0);
+            draw_euclid_ring(cx, cy, j == 0 ? 33.0f : 21.0f, nlen, nm, 0, -1, j == 0 ? 0.56f : 0.38f, 0);
         }
-        d = put_i(buf, e->pulses);
-        d = put_s(d, "/");
-        put_i(d, len);
-        fit_text(cx, cy - 4.0f, buf, 9.0f, 28.0f, 0.92f);
+        g_mode(G_PAINT);
+        g_disc(cx, cy, 16.5f, 0.0f);
+        g_mode(G_MAX);
+        g_ring(cx, cy, 16.5f, 1.0f, 0.18f);
+        d = put_i(buf, e->pulses); d = put_s(d, "/"); put_i(d, len);
+        fit_text(cx, cy - 4.5f, buf, 9.5f, 28.0f, 0.95f);
     }
 
-    /* Right Panel: Track-Aware 16-Step Bar Chart (x=114..226, y=54..150) */
+    /* Right: Track-Aware 16-Step Bar Chart (y=58..152) + Integrated 16-Step Strip (y=155..164) */
     {
-        f32 bx0 = 114.0f, by_bot = 148.0f, maxh = 78.0f;
+        f32 bx0 = 114.0f, pitch = 7.25f, by_bot = 152.0f, maxh = 72.0f;
         const char *cap = euc_page ? "VEL + PROB" : (dr ? "VEL + RATCHET" : "PITCH + GATE");
-        g_text(170.0f, 49.0f, cap, 8.5f, 1.2f, 0.72f, 1);
-        g_line(bx0, by_bot, bx0 + 112.0f, by_bot, 1.0f, 0.35f);
+        g_text(172.0f, 58.0f, cap, 8.5f, 1.2f, 0.68f, 1);
+        g_line(bx0, by_bot, 229.0f, by_bot, 1.0f, 0.28f);
         for (i = 0; i < 16; i++) {
             int s = pt_page * 16 + i;
-            f32 x = bx0 + (f32)i * 7.0f;
+            f32 x = bx0 + (f32)i * pitch + 1.3f;
+            f32 cx_col = x + 2.25f;
             int active = s < len;
             const SqStep *q = active ? sq_step(sqi.sel, s) : 0;
             int hit = 0;
+            int at = sqi.playing && s == sqi.at;
+            int acc = (i % 4 == 0) ? ((i == 0) ? 2 : 1) : 0;
             if (active && (q->flags & SQF_TRIG))
                 hit = dr ? ((sq_drum_bits(q) >> pt_drum) & 1) : (q->note[0] != 0);
             if (!active)
                 continue;
-            if (!hit) {
-                g_rect(x + 1.0f, by_bot - 3.0f, 4.0f, 2.5f, (sqi.playing && s == sqi.at) ? 0.85f : 0.18f);
-                continue;
-            }
-            {
-                f32 bh = 16.0f;
+
+            if (hit) {
                 int prob_lt = q->cond >= 9 && q->cond < 30;
                 int rat = dr ? sq_lock_get(sqi.sel, s, SQP_DRUM_RAT(pt_drum)) : -1;
-                f32 ba = (sqi.playing && s == sqi.at) ? 1.0f : (prob_lt && euc_page ? 0.45f : 0.86f);
+                f32 ba = at ? 1.0f : (prob_lt && euc_page ? 0.45f : 0.82f);
+                f32 bh;
                 if (!euc_page && !dr) {
                     int n = (q->note[0] > 0 && q->note[0] <= 128) ? (q->note[0] - 1) : 60;
                     bh = 14.0f + sat((f32)(n - 36) / 48.0f) * (maxh - 16.0f);
@@ -2342,63 +2372,60 @@ static SMALL APART void draw_euclid(void)
                     bh = 12.0f + sat((f32)q->vel / 127.0f) * (maxh - 14.0f);
                 }
                 if (prob_lt && euc_page) {
-                    g_rect(x, by_bot - bh, 5.2f, 1.2f, ba);
+                    g_rect(x, by_bot - bh, 4.5f, 1.2f, ba);
                     g_rect(x, by_bot - bh, 1.2f, bh, ba);
-                    g_rect(x + 4.0f, by_bot - bh, 1.2f, bh, ba);
+                    g_rect(x + 3.3f, by_bot - bh, 1.2f, bh, ba);
                 } else {
-                    g_rect(x, by_bot - bh, 5.2f, bh, ba);
+                    g_rect(x, by_bot - bh, 4.5f, bh, ba);
                 }
-                /* Synth CORE: gate length cap + slide indicator */
                 if (!dr && (q->flags & SQF_SLIDE))
-                    g_line(x, by_bot - bh - 3.0f, x + 5.2f, by_bot - bh - 6.0f, 1.3f, 1.0f);
+                    g_line(x, by_bot - bh - 3.0f, x + 4.5f, by_bot - bh - 6.0f, 1.3f, 1.0f);
                 else if (!dr && !euc_page && q->len > 4)
-                    g_line(x, by_bot - bh - 2.0f, x + 5.2f, by_bot - bh - 2.0f, 1.2f, 0.72f);
-                /* Drum ratchet pips above bar */
+                    g_line(x, by_bot - bh - 2.0f, x + 4.5f, by_bot - bh - 2.0f, 1.2f, at ? 0.95f : 0.65f);
                 if (dr && rat > 0) {
                     int rc = (rat & 7);
                     int np = rc > 3 ? 3 : rc;
                     for (j = 0; j < np; j++)
-                        g_disc(x + 2.6f, by_bot - bh - 4.0f - (f32)j * 3.5f, 1.2f, 1.0f);
+                        g_disc(cx_col, by_bot - bh - 4.0f - (f32)j * 3.5f, 1.2f, 1.0f);
                 }
+            }
+
+            /* Integrated 16-step sequence strip directly under baseline (y=155..164) */
+            {
+                f32 sh = at ? 9.0f : (hit ? 6.5f : (acc == 2 ? 4.0f : (acc ? 3.5f : 2.0f)));
+                f32 sa = at ? 1.0f : (hit ? 0.85f : (acc ? 0.50f : 0.28f));
+                f32 sw = at ? 3.5f : 3.0f;
+                g_rect(cx_col - sw * 0.5f, 164.0f - sh, sw, sh, sa);
+                if (at)
+                    g_disc(cx_col, 167.2f, 1.3f, 1.0f);
             }
         }
     }
 
-    /* Bottom 4-Column K1..K4 Strip (y=160..216) */
-    g_line(12.0f, 158.0f, 228.0f, 158.0f, 1.0f, 0.24f);
+    /* Hairline + Bottom K1-K4 Strip landing cleanly at y=229 */
+    g_line(12.0f, 171.0f, 228.0f, 171.0f, 1.0f, 0.18f);
     for (i = 0; i < 4; i++) {
-        f32 cx = 30.0f + (f32)i * 60.0f;
         const char *lbl = "";
         f32 frac = 0.0f;
+        int is_enum = 0, n_enum = 0;
         buf[0] = 0;
         if (euc_page == 0) {
             if (i == 0) { lbl = "LEN"; put_i(buf, len); frac = (f32)(len - 1) / 63.0f; }
             else if (i == 1) { lbl = "PULSES"; put_i(buf, e->pulses); frac = len > 0 ? (f32)e->pulses / (f32)len : 0.0f; }
             else if (i == 2) { lbl = "ROT"; put_i(buf, e->rot); frac = len > 1 ? (f32)e->rot / (f32)(len - 1) : 0.0f; }
-            else if (dr) { lbl = "LANE"; put_s(buf, DRUM_SHORT[pt_drum]); frac = (f32)pt_drum / 11.0f; }
-            else { lbl = "ORDER"; put_s(buf, EUC_ORD_NAME[e->order % SQ_EUC_NORDER]); frac = (f32)e->order / (f32)(SQ_EUC_NORDER - 1); }
+            else if (dr) { lbl = "LANE"; put_s(buf, DRUM_SHORT[pt_drum]); frac = (f32)pt_drum / 11.0f; is_enum = 1; n_enum = 12; }
+            else { lbl = "ORDER"; put_s(buf, EUC_ORD_NAME[e->order % SQ_EUC_NORDER]); frac = (f32)e->order / (f32)(SQ_EUC_NORDER - 1); is_enum = 1; n_enum = SQ_EUC_NORDER; }
         } else {
             if (i == 0) { lbl = "PROB"; d = put_i(buf, e->prob); put_s(d, "%"); frac = (f32)e->prob * 0.01f; }
             else if (i == 1) { lbl = "ACCENT"; put_i(buf, e->acc); frac = (f32)e->acc * 0.01f; }
             else if (i == 2) {
-                if (dr) { lbl = "RATCHET"; put_s(buf, RAT_CNT[e->spice & 7]); frac = (f32)(e->spice & 7) / 7.0f; }
+                if (dr) { lbl = "RATCHET"; put_s(buf, RAT_CNT[e->spice & 7]); frac = (f32)(e->spice & 7) / 7.0f; is_enum = 1; n_enum = 8; }
                 else { lbl = "SLIDE"; d = put_i(buf, e->spice); put_s(d, "%"); frac = (f32)e->spice * 0.01f; }
             } else { lbl = "GATE"; put_i(buf, e->gate); frac = (f32)(e->gate - 1) / 15.0f; }
         }
-        fit_text(cx, 168.0f, buf, 13.0f, 54.0f, 1.0f);
-        g_line(cx - 20.0f, 189.0f, cx + 20.0f, 189.0f, 1.5f, 0.24f);
-        if (frac > 0.01f)
-            g_line(cx - 20.0f, 189.0f, cx - 20.0f + 40.0f * sat(frac), 189.0f, 2.6f, 0.95f);
-        fit_text(cx, 198.0f, lbl, 8.5f, 54.0f, 0.72f);
+        pat_draw_hcol(i, lbl, buf, frac, is_enum, n_enum, 178.0f, 199.0f, 212.0f, 229.0f,
+                      11.2f, 9.5f, i == euc_col, i == euc_col ? 1.0f : 0.72f);
     }
-}
-
-static SMALL void song_box(f32 x, f32 y, f32 w, f32 h, f32 lw, f32 a)
-{
-    g_rect(x, y, w, lw, a);
-    g_rect(x, y + h - lw, w, lw, a);
-    g_rect(x, y, lw, h, a);
-    g_rect(x + w - lw, y, lw, h, a);
 }
 
 static SMALL APART void draw_song(void)
@@ -2414,52 +2441,50 @@ static SMALL APART void draw_song(void)
     g_mode(G_MAX);
     g_dim(1.0f);
 
-    /* Header: SONG + Mode Pill + R02/04 1/2 (or 04/16) */
-    g_text(12.0f, 10.0f, "SONG", 14.0f, 1.8f, 1.0f, 0);
+    /* Chunky 22px SONG header matching T8 PIP / MASTER + Mode Pill + MUTE badge + 00/16 */
+    g_text(10.0f, 8.0f, "SONG", 22.0f, 3.0f, 1.0f, 0);
     {
         const char *pill = (sqi.playing && sg->mode != SQ_SONG_OFF && sg->len > 0) ? "PLAY"
                          : sg->mode == SQ_SONG_PLAY ? "SONG"
                          : sg->mode == SQ_SONG_LOOP_ROW ? "LOOP" : "OFF";
         if (sg->mode != SQ_SONG_OFF) {
-            g_rect(76.0f, 11.0f, 42.0f, 14.0f, 1.0f);
+            g_rect(100.0f, 12.0f, 36.0f, 14.0f, 1.0f);
             g_mode(G_PAINT);
-            fit_text(97.0f, 13.5f, pill, 8.5f, 38.0f, 0.0f);
+            fit_text(118.0f, 15.0f, pill, 8.0f, 30.0f, 0.0f);
             g_mode(G_MAX);
         } else {
-            song_box(76.0f, 11.0f, 42.0f, 14.0f, 1.2f, 0.45f);
-            fit_text(97.0f, 13.5f, pill, 8.5f, 38.0f, 0.65f);
+            song_box(100.0f, 12.0f, 36.0f, 14.0f, 1.0f, 0.42f);
+            fit_text(118.0f, 15.0f, pill, 8.0f, 30.0f, 0.78f);
         }
+    }
+    if (mute_ed) {
+        g_rect(140.0f, 12.0f, 32.0f, 14.0f, 1.0f);
+        g_mode(G_PAINT);
+        fit_text(156.0f, 15.0f, "MUTE", 8.0f, 26.0f, 0.0f);
+        g_mode(G_MAX);
     }
     if (sqi.playing && sg->mode != SQ_SONG_OFF && sg->len > 0 && prow < sg->len) {
-        d = put_s(buf, prow < 9 ? "R0" : "R");
-        d = put_i(d, prow + 1);
-        if (pq >= 0 && pq < sg->len) {
-            d = put_s(d, pq < 9 ? ">0" : ">");
-            d = put_i(d, pq + 1);
-        } else {
-            d = put_s(d, sg->len < 10 ? "/0" : "/");
-            d = put_i(d, sg->len);
-        }
-        d = put_s(d, " ");
-        d = put_i(d, prep + 1);
-        if (sg->row[prow].reps > 0) {
-            d = put_s(d, "/");
-            put_i(d, sg->row[prow].reps);
-        }
+        d = put_s(buf, prow < 9 ? "R0" : "R"); d = put_i(d, prow + 1);
+        if (pq >= 0 && pq < sg->len) { d = put_s(d, pq < 9 ? ">0" : ">"); d = put_i(d, pq + 1); }
+        else { d = put_s(d, sg->len < 10 ? "/0" : "/"); d = put_i(d, sg->len); }
+        d = put_s(d, " "); d = put_i(d, prep + 1);
+        if (sg->row[prow].reps > 0) { d = put_s(d, "/"); put_i(d, sg->row[prow].reps); }
     } else {
-        d = put_s(buf, sg->len < 10 ? "0" : "");
-        d = put_i(d, sg->len);
-        put_s(d, "/16");
+        d = put_s(buf, sg->len < 10 ? "0" : ""); d = put_i(d, sg->len); put_s(d, "/16");
     }
-    g_text(228.0f, 12.0f, buf, 9.5f, 1.3f, 0.85f, 2);
-    g_line(12.0f, 29.0f, 228.0f, 29.0f, 1.0f, 0.24f);
+    {
+        f32 mw = mute_ed ? 52.0f : 88.0f;
+        f32 bw = g_text_w(buf, 10.0f);
+        f32 bs = bw > mw ? 10.0f * (mw / bw) : 10.0f;
+        g_text(230.0f, 14.0f + (10.0f - bs) * 0.5f, buf, bs, 1.35f, 0.88f, 2);
+    }
+    g_line(12.0f, 36.0f, 228.0f, 36.0f, 1.0f, 0.18f);
 
-    /* 4-Row Visible Scrolling Playlist (y=33..146) */
+    /* Open Boxless Center Canvas (y=42..160) */
     if (sg->len == 0) {
-        song_box(12.0f, 36.0f, 216.0f, 104.0f, 1.2f, 0.28f);
-        fit_text(120.0f, 62.0f, "NO SONG ROWS", 12.0f, 196.0f, 0.78f);
-        fit_text(120.0f, 86.0f, "W1 OR BK5: +ADD", 9.0f, 196.0f, 0.58f);
-        fit_text(120.0f, 106.0f, "BK1-4: PAT P1-P4", 8.5f, 196.0f, 0.42f);
+        g_text(120.0f, 76.0f, "NO SONG ROWS", 15.0f, 2.0f, 0.90f, 1);
+        fit_text(120.0f, 108.0f, "W1 OR BK5: +ADD", 10.0f, 208.0f, 0.68f);
+        fit_text(120.0f, 128.0f, "BK1-4: PAT P1-P4", 10.0f, 208.0f, 0.48f);
     } else {
         int focus = (sqi.playing && sg->mode == SQ_SONG_PLAY) ? prow : (int)sg->cur;
         if (sg->len > 4) {
@@ -2468,80 +2493,54 @@ static SMALL APART void draw_song(void)
             if (top > (int)sg->len - 4) top = (int)sg->len - 4;
         }
         for (i = 0; i < 4 && top + i < sg->len; i++) {
-            const SqSongRow *sr;
-            f32 ry = 33.0f + (f32)i * 28.0f;
-            int is_cur, is_play;
-            r = top + i;
-            sr = &sg->row[r];
-            is_cur = (r == sg->cur);
-            is_play = (sqi.playing && sg->mode != SQ_SONG_OFF && r == prow);
-            g_rect(12.0f, ry, 212.0f, 26.0f, is_cur ? 0.14f : 0.06f);
-            song_box(12.0f, ry, 212.0f, 26.0f, is_cur ? 1.8f : 1.0f, is_cur ? 1.0f : 0.24f);
+            const SqSongRow *sr = &sg->row[top + i];
+            f32 ry = 42.0f + (f32)i * 30.0f;
+            int is_cur = (top + i == sg->cur);
+            int is_play = (sqi.playing && sg->mode != SQ_SONG_OFF && top + i == prow);
+            if (is_cur) {
+                g_rect(12.0f, ry, 212.0f, 26.0f, 0.08f);
+                g_rect(12.0f, ry, 2.5f, 26.0f, 1.0f);
+            }
             if (is_play) {
                 f32 bar_ticks = (f32)(sq_pattern()->mlen * SQ_STEP_TICKS);
                 f32 bar_p = bar_ticks > 1.0f ? sat(sq_mpos() / bar_ticks) : 0.0f;
                 f32 prg = sr->reps > 0 ? sat(((f32)prep + bar_p) / (f32)sr->reps) : bar_p;
-                f32 tri[6];
-                tri[0] = 15.0f; tri[1] = ry + 9.0f;
-                tri[2] = 15.0f; tri[3] = ry + 17.0f;
-                tri[4] = 20.0f; tri[5] = ry + 13.0f;
-                g_rect(12.0f, ry + 22.0f, 212.0f * prg, 4.0f, 0.92f);
-                g_fill(tri, 3, 1.0f);
+                g_rect(14.5f, ry + 24.0f, 209.5f * prg, 2.0f, 0.85f);
             }
-            d = put_s(buf, r < 9 ? "0" : "");
-            put_i(d, r + 1);
-            g_text(22.0f, ry + 8.0f, buf, 9.5f, 1.25f, is_cur ? 1.0f : 0.65f, 0);
-            d = put_s(buf, "P");
-            put_i(d, (sr->pat & 3) + 1);
-            g_text(46.0f, ry + 7.5f, buf, 11.0f, 1.5f, 1.0f, 0);
-            if (sr->reps == 0)
-                put_s(buf, "INF");
-            else {
-                d = put_i(buf, sr->reps);
-                put_s(d, "X");
+            r = top + i;
+            d = put_s(buf, r < 9 ? "0" : ""); d = put_i(d, r + 1);
+            g_text(20.0f, ry + 7.5f, buf, 10.0f, 1.35f, is_cur ? 1.0f : 0.58f, 0);
+            d = put_s(buf, "P"); put_i(d, (sr->pat & 3) + 1);
+            g_text(52.0f, ry + 7.5f, buf, 11.0f, 1.5f, is_cur ? 1.0f : 0.85f, 0);
+            if (sr->reps == 0) put_s(buf, "INF");
+            else { d = put_i(buf, sr->reps); put_s(d, "X"); }
+            g_text(88.0f, ry + 8.0f, buf, 9.5f, 1.3f, 0.72f, 0);
+            for (t = 0; t < nt; t++) {
+                int m = (sr->mute >> t) & 1;
+                g_rect(128.0f + (f32)t * 10.0f, ry + 9.0f, 7.0f, 8.0f, m ? 0.14f : (is_cur ? 0.85f : 0.48f));
             }
-            g_text(74.0f, ry + 8.0f, buf, 9.5f, 1.25f, 0.85f, 0);
-
-            /* 6 or 8 Track Mute Boxes */
-            {
-                f32 bw = nt <= 6 ? 11.5f : 9.2f;
-                f32 dx = nt <= 6 ? 14.5f : 11.0f;
-                for (t = 0; t < nt; t++) {
-                    f32 tx = 108.0f + (f32)t * dx;
-                    int muted = (sr->mute >> t) & 1;
-                    buf[0] = (char)('1' + t); buf[1] = 0;
-                    if (!muted) {
-                        g_rect(tx, ry + 6.0f, bw, 14.0f, is_cur ? 0.92f : 0.58f);
-                        g_mode(G_PAINT);
-                        g_text(tx + bw * 0.5f, ry + 9.0f, buf, 8.0f, 1.2f, 0.0f, 1);
-                        g_mode(G_MAX);
-                    } else {
-                        song_box(tx, ry + 6.0f, bw, 14.0f, 1.0f, 0.24f);
-                        g_text(tx + bw * 0.5f, ry + 9.0f, "-", 8.0f, 1.2f, 0.38f, 1);
-                    }
-                }
-                if (mute_ed && is_cur)
-                    g_line(107.0f, ry + 22.0f, 108.0f + (f32)nt * dx, ry + 22.0f, 1.6f, 1.0f);
-            }
-            if (r == pq) g_text(219.0f, ry + 8.5f, "Q>", 8.5f, 1.2f, 1.0f, 2);
-            else if (sr->flags == 1) g_text(219.0f, ry + 8.5f, "F!", 8.5f, 1.2f, 0.92f, 2);
-            else if (sr->flags == 2) g_text(219.0f, ry + 8.5f, "FA", 8.5f, 1.2f, 0.92f, 2);
+            if (mute_ed && is_cur)
+                g_line(127.0f, ry + 20.5f, 128.0f + (f32)nt * 10.0f - 2.0f, ry + 20.5f, 1.6f, 1.0f);
+            if (r == pq) g_text(220.0f, ry + 8.0f, "Q>", 9.0f, 1.25f, 1.0f, 2);
+            else if (sr->flags == 1) g_text(220.0f, ry + 8.0f, "F!", 9.0f, 1.25f, 0.92f, 2);
+            else if (sr->flags == 2) g_text(220.0f, ry + 8.0f, "FA", 9.0f, 1.25f, 0.92f, 2);
         }
         if (sg->len > 4) {
-            f32 sh = 110.0f * (4.0f / (f32)sg->len);
-            f32 sy = 33.0f + (110.0f - sh) * ((f32)top / (f32)(sg->len - 4));
-            g_rect(227.0f, 33.0f, 2.0f, 110.0f, 0.16f);
+            f32 sh = 116.0f * (4.0f / (f32)sg->len);
+            f32 sy = 42.0f + (116.0f - sh) * ((f32)top / (f32)(sg->len - 4));
+            g_rect(227.0f, 42.0f, 2.0f, 116.0f, 0.16f);
             g_rect(227.0f, sy, 2.0f, sh, 0.85f);
         }
     }
-    g_line(12.0f, 149.0f, 228.0f, 149.0f, 1.0f, 0.24f);
 
-    /* 4-Column K1..K4 Bar (y=154..198) */
+    /* Hairline + Bottom K1-K4 Strip landing cleanly at y=229 */
+    g_line(12.0f, 166.0f, 228.0f, 166.0f, 1.0f, 0.18f);
     for (i = 0; i < 4; i++) {
-        f32 cx = 30.0f + (f32)i * 60.0f, frac = 0.0f;
+        f32 frac = 0.0f;
+        int is_enum = 0, n_enum = 0;
         buf[0] = 0;
         if (i == 0) {
-            if (sg->len > 0) { d = put_s(buf, "P"); put_i(d, (sg->row[sg->cur].pat & 3) + 1); frac = (f32)(sg->row[sg->cur].pat & 3) / 3.0f; }
+            if (sg->len > 0) { d = put_s(buf, "P"); put_i(d, (sg->row[sg->cur].pat & 3) + 1); frac = (f32)(sg->row[sg->cur].pat & 3) / 3.0f; is_enum = 1; n_enum = 4; }
             else put_s(buf, "--");
         } else if (i == 1) {
             if (sg->len > 0) {
@@ -2551,19 +2550,14 @@ static SMALL APART void draw_song(void)
         } else if (i == 2) {
             int fl = sg->len > 0 ? sg->row[sg->cur].flags : 0;
             put_s(buf, fl == 1 ? "LAST" : fl == 2 ? "ALL" : "OFF");
-            frac = (f32)fl * 0.5f;
+            frac = (f32)fl * 0.5f; is_enum = 1; n_enum = 3;
         } else {
             put_s(buf, sg->mode == SQ_SONG_PLAY ? "SONG" : sg->mode == SQ_SONG_LOOP_ROW ? "ROW" : "OFF");
-            frac = (f32)sg->mode * 0.5f;
+            frac = (f32)sg->mode * 0.5f; is_enum = 1; n_enum = 3;
         }
-        fit_text(cx, 157.0f, buf, 12.5f, 54.0f, 1.0f);
-        g_line(cx - 20.0f, 177.0f, cx + 20.0f, 177.0f, 1.5f, 0.24f);
-        if (frac > 0.01f)
-            g_line(cx - 20.0f, 177.0f, cx - 20.0f + 40.0f * sat(frac), 177.0f, 2.5f, 0.95f);
-        fit_text(cx, 186.0f, K_LBL[i], 8.5f, 50.0f, 0.70f);
+        pat_draw_hcol(i, K_LBL[i], buf, frac, is_enum, n_enum, 175.0f, 197.0f, 211.0f, 229.0f,
+                      12.2f, 9.5f, i == song_col, i == song_col ? 1.0f : 0.72f);
     }
-    fit_text(120.0f, 205.0f, mute_ed ? "TAP W1-8 TO MUTE TRACKS" : "W1-16:ROW  BK1-4:PAT  BK5:+  ED:MUTE",
-             8.0f, 220.0f, mute_ed ? 0.95f : 0.50f);
 }
 
 static SMALL APART void draw_grid(void)
@@ -3292,12 +3286,12 @@ static SMALL int pat_control_set(int enc, int v)
     return 0;
 }
 
-/* Native draw_page() (PG_GLOBAL) column for Track Mix & Master Mixer:
- * uses exact Barlow Semi Condensed font tiers (22 / 16 / 10) and generous spacing. */
+/* Full-screen 240x240 v3 column for Track Mix & Master Mixer (y=8..229, max_w=44px) */
 static SMALL void mix_col_draw(int i, const char *name, const char *val, f32 frac, int mode, int n_enum,
-                               f32 top, f32 bot, f32 col_a, f32 vu)
+                               f32 top, f32 bot, f32 val_sz, f32 col_a, f32 vu)
 {
     f32 cx = 30.0f + (f32)i * 60.0f, h = bot - top;
+    f32 val_y = val_sz > 14.0f ? 186.0f : 187.0f;
     int j;
     g_dim(col_a);
     if (mode == 2) {                             /* PK_ENUM: horizontal dashes, chosen wide */
@@ -3305,38 +3299,38 @@ static SMALL void mix_col_draw(int i, const char *name, const char *val, f32 fra
         f32 gap = h / (f32)(n - 1), sel = bot - sat(frac) * h;
         for (j = 0; j < n; j++) {
             f32 y = bot - (f32)j * gap;
-            g_line(cx - 5.0f, y, cx + 5.0f, y, 2.0f, 0.4f);
+            g_line(cx - 5.0f, y, cx + 5.0f, y, 2.0f, 0.38f);
         }
         g_line(cx - 15.0f, sel, cx + 15.0f, sel, 5.0f, 1.0f);
-    } else if (mode == 1) {                      /* vertical bipolar (exact TUNE style on PG_GLOBAL) */
+    } else if (mode == 1) {                      /* vertical bipolar */
         f32 mid = (top + bot) * 0.5f, y = bot - sat(frac) * h;
-        g_line(cx, top, cx, bot, 2.0f, 0.3f);
-        g_line(cx - 9.0f, mid, cx + 9.0f, mid, 2.0f, 0.5f);
+        g_line(cx, top, cx, bot, 2.0f, 0.28f);
+        g_line(cx - 9.0f, mid, cx + 9.0f, mid, 2.0f, 0.50f);
         g_line(cx, mid, cx, y, 9.0f, 1.0f);
         g_line(cx - 13.0f, y, cx + 13.0f, y, 3.0f, 1.0f);
     } else {                                     /* unipolar fill */
         f32 y = bot - sat(frac) * h;
-        g_line(cx, top, cx, bot, 2.0f, 0.3f);
+        g_line(cx, top, cx, bot, 2.0f, 0.28f);
         g_line(cx, bot, cx, y, 9.0f, 1.0f);
         g_line(cx - 13.0f, y, cx + 13.0f, y, 3.0f, 1.0f);
     }
-    if (vu >= 0.0f) {                            /* subtle 8-dot VU ladder tucked clear of the +-13 cap */
+    if (vu >= 0.0f) {                            /* subtle 8-dot VU ladder tucked clear of +-13 cap */
         int lit = (int)(sat(vu) * 8.0f + 0.35f);
         for (j = 0; j < 8; j++) {
             f32 dy = bot - (f32)j * (h / 7.0f);
             g_disc(cx + 19.0f, dy, j < lit ? 1.8f : 1.1f, j < lit ? 0.95f : 0.18f);
         }
     }
-    fit_text(cx, 172.0f, val, 16.0f, 52.0f, 1.0f);
-    fit_text(cx, 196.0f, name, 10.0f, 52.0f, 0.75f);
-    g_line(cx - 5.0f, 214.0f, cx + 5.0f, 214.0f, 2.0f, i == mix_col ? 1.0f : 0.35f);
+    fit_text(cx, val_y, val, val_sz, 44.0f, 1.0f);
+    fit_text(cx, 210.0f, name, 10.0f, 44.0f, 0.68f);
+    g_line(cx - 5.0f, 229.0f, cx + 5.0f, 229.0f, 2.0f, i == mix_col ? 1.0f : 0.30f);
     g_dim(1.0f);
 }
 
 static SMALL void mix_track_strip(const SqPattern *p)
 {
-    int i;
-    for (i = 0; i < SQ_TRACKS; i++) {
+    int i, nt = sq_tracks_active();
+    for (i = 0; i < nt; i++) {
         f32 cx = 19.0f + (f32)i * 28.8f;
         int muted = (p->trk[i].mute & 1) || (sqi.solo && !(sqi.solo >> i & 1));
         int solo = (sqi.solo >> i) & 1;
@@ -3344,17 +3338,17 @@ static SMALL void mix_track_strip(const SqPattern *p)
         char tb[2];
         tb[0] = (char)('1' + i); tb[1] = 0;
         if (solo) {
-            g_rect(cx - 7.0f, 43.0f, 14.0f, 13.0f, 1.0f);
+            g_rect(cx - 7.0f, 40.0f, 14.0f, 13.0f, 1.0f);
             g_mode(G_PAINT);
-            g_text(cx, 44.0f, tb, 10.0f, 1.4f, 0.0f, 1);
+            g_text(cx, 41.0f, tb, 10.0f, 1.4f, 0.0f, 1);
             g_mode(G_MAX);
         } else {
-            g_text(cx, 44.0f, tb, 10.0f, 1.4f, muted ? 0.28f : sel ? 1.0f : 0.65f, 1);
+            g_text(cx, 41.0f, tb, 10.0f, 1.4f, muted ? 0.28f : sel ? 1.0f : 0.50f, 1);
             if (muted)
-                g_line(cx - 5.0f, 49.0f, cx + 5.0f, 49.0f, 1.5f, 0.55f);
+                g_line(cx - 5.0f, 46.0f, cx + 5.0f, 46.0f, 1.5f, 0.55f);
         }
         if (sel)
-            g_line(cx - 6.0f, 58.0f, cx + 6.0f, 58.0f, 2.0f, 1.0f);
+            g_line(cx - 6.0f, 54.0f, cx + 6.0f, 54.0f, 2.0f, 1.0f);
     }
 }
 
@@ -3364,165 +3358,182 @@ static SMALL APART void draw_mixer(void)
     f32 trk_m[SQ_TRACKS], comp_gr = 0.0f;
     char title[24], right[20], buf[16];
     char *d;
-    int i;
+    int i, nt = sq_tracks_active();
     sq_info(&sqi);
     eng_mix_meters(trk_m, &comp_gr);
     g_mode(G_MAX);
     g_dim(1.0f);
 
     if (mix_open == 1) {
-        /* 1x GLO: Track Mix (pure PG_GLOBAL 4-column layout; hold EDIT for DRIVE + DJ FILTER) */
+        /* Track Mix (full-screen 240x240 v3; hold EDIT for DRIVE + DJ FILT) */
         const SqTrack *tk = &p->trk[sqi.sel];
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+        f32 tw, sz, lw;
         d = put_s(title, "T");
         d = put_i(d, sqi.sel + 1);
         put_s(put_s(d, " "), insts[PART_INST(tk->part)]->name);
-        pt_title_fit(title);
+        tw = g_text_w(title, 22.0f);
+        sz = tw > 130.0f ? 22.0f * (130.0f / tw) : 22.0f;
+        lw = clampf(sz * (3.0f / 22.0f), 1.8f, 3.0f);
+        g_text(10.0f, 8.0f + (22.0f - sz) * 0.4f, title, sz, lw, 1.0f, 0);
+        for (i = 0; i < nt; i++)
+            rsquare(148.0f + (f32)i * 10.2f, 14.0f, 7.0f, i == sqi.sel ? 1.0f : 0.28f);
+        if (edit)
+            g_text(230.0f, 24.0f, "ALT", 9.0f, 1.25f, 0.90f, 2);
         if (edit) {
             uint8_t td, tf;
             eng_trk_fx_get(sqi.sel, &td, &tf);
             put_i(buf, td);
-            mix_col_draw(0, "DRIVE", buf, (f32)td * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(0, "DRIVE", buf, (f32)td * 0.01f, 0, 0, 50.0f, 176.0f, 16.0f, mix_col == 0 ? 1.0f : 0.62f, -1.0f);
             if (tf >= 48 && tf <= 52) put_s(buf, "OFF");
             else if (tf < 48) put_i(put_s(buf, "LP"), 48 - tf);
             else put_i(put_s(buf, "HP"), tf - 52);
-            mix_col_draw(1, "FILT", buf, (f32)tf * 0.01f, 1, 0, 62.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(1, "FILT", buf, (f32)tf * 0.01f, 1, 0, 50.0f, 176.0f, 16.0f, mix_col == 1 ? 1.0f : 0.62f, -1.0f);
         } else {
             put_i(buf, tk->level);
-            mix_col_draw(0, "LEVEL", buf, (f32)tk->level * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(0, "LEVEL", buf, (f32)tk->level * 0.01f, 0, 0, 50.0f, 176.0f, 16.0f, mix_col == 0 ? 1.0f : 0.62f, -1.0f);
             mix_pan_text(tk->pan, buf);
-            mix_col_draw(1, "PAN", buf, (f32)tk->pan * 0.01f, 1, 0, 62.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(1, "PAN", buf, (f32)tk->pan * 0.01f, 1, 0, 50.0f, 176.0f, 16.0f, mix_col == 1 ? 1.0f : 0.62f, -1.0f);
         }
         put_i(buf, tk->send_echo);
-        mix_col_draw(2, "ECHO", buf, (f32)tk->send_echo * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
+        mix_col_draw(2, "ECHO", buf, (f32)tk->send_echo * 0.01f, 0, 0, 50.0f, 176.0f, 16.0f, mix_col == 2 ? 1.0f : 0.62f, -1.0f);
         put_i(buf, tk->send_space);
-        mix_col_draw(3, "SPACE", buf, (f32)tk->send_space * 0.01f, 0, 0, 62.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
-        g_text(120.0f, 214.0f, edit ? "ALT: DRIVE + DJ FILT" : "PRESET: INST  SEL: TRK", 10.0f, 1.3f, 0.45f, 1);
+        mix_col_draw(3, "SPACE", buf, (f32)tk->send_space * 0.01f, 0, 0, 50.0f, 176.0f, 16.0f, mix_col == 3 ? 1.0f : 0.62f, -1.0f);
         return;
     }
 
-    /* HOLD GLO: Master Mixer (5 tabs cycled with tap GLO: MASTER, MIX 1-4, MIX 5-8, COMP, PATTERN) */
-    put_s(title, MIX_TABS[mix_tab % 5]);
-    pt_title_fit(title);
+    /* HOLD GLO: Master Mixer (5 tabs: MASTER, MIX 1-4, MIX 5-8, COMP, PATTERN) */
+    {
+        f32 tw, sz, lw;
+        put_s(title, MIX_TABS[mix_tab % 5]);
+        tw = g_text_w(title, 22.0f);
+        sz = tw > 156.0f ? 22.0f * (156.0f / tw) : 22.0f;
+        lw = clampf(sz * (3.0f / 22.0f), 1.8f, 3.0f);
+        g_text(10.0f, 8.0f + (22.0f - sz) * 0.4f, title, sz, lw, 1.0f, 0);
+    }
     for (i = 0; i < 5; i++)
-        rsquare(173.0f + (f32)i * 11.0f, 12.0f, 8.0f, i == mix_tab ? 1.0f : 0.3f);
+        rsquare(174.0f + (f32)i * 11.0f, 9.0f, 8.0f, i == mix_tab ? 1.0f : 0.28f);
     d = put_s(right, "T");
     d = put_i(d, sqi.sel + 1);
     put_s(put_s(d, " "), insts[PART_INST(p->trk[sqi.sel].part)]->name);
-    g_text(228.0f, 24.0f, right, 10.0f, 1.4f, 0.72f, 2);
+    g_text(230.0f, 22.0f, right, 9.0f, 1.25f, 0.65f, 2);
 
     if (mix_tab == 0) {                          /* Tab 0 MASTER: ECHO, TIME, SPACE, FILTER (ALT: GLUE, WIDTH, BRIGHT, TUNE) */
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
         f32 bus_pk = 0.0f;
-        for (i = 0; i < SQ_TRACKS; i++)
+        for (i = 0; i < nt; i++)
             if (trk_m[i] > bus_pk)
                 bus_pk = trk_m[i];
+        if (edit)
+            g_text(166.0f, 12.0f, "ALT", 9.0f, 1.25f, 0.92f, 2);
         mix_track_strip(p);
-        g_line(12.0f, 65.0f, 228.0f, 65.0f, 2.0f, 0.25f);
+        g_line(12.0f, 61.0f, 228.0f, 61.0f, 1.2f, 0.20f);
         if (bus_pk > 0.01f)
-            g_line(12.0f, 65.0f, 12.0f + sat(bus_pk * 1.4f) * 216.0f, 65.0f, 4.0f, 0.95f);
+            g_line(12.0f, 61.0f, 12.0f + sat(bus_pk * 1.4f) * 216.0f, 61.0f, 2.6f, 0.92f);
         if (edit) {
             uint8_t mg, mw;
             int tn = (int)st.glo[2] - 50;
             eng_master_fx_get(&mg, &mw);
             put_i(buf, mg);
-            mix_col_draw(0, "GLUE", buf, (f32)mg * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(0, "GLUE", buf, (f32)mg * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
             put_i(buf, mw);
-            mix_col_draw(1, "WIDTH", buf, (f32)mw * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(1, "WIDTH", buf, (f32)mw * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
             put_i(buf, st.glo[3]);
-            mix_col_draw(2, "BRIGHT", buf, (f32)(st.glo[3] - 20) / 80.0f, 0, 0, 74.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(2, "BRIGHT", buf, (f32)(st.glo[3] - 20) / 80.0f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
             if (tn > 0) { buf[0] = '+'; put_i(buf + 1, tn); }
             else put_i(buf, tn);
-            mix_col_draw(3, "TUNE", buf, (f32)st.glo[2] * 0.01f, 1, 0, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(3, "TUNE", buf, (f32)st.glo[2] * 0.01f, 1, 0, 72.0f, 176.0f, 12.8f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         } else {
             uint8_t fv = p->fx[3];
             put_i(buf, p->fx[0]);
-            mix_col_draw(0, "ECHO", buf, (f32)p->fx[0] * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(0, "ECHO", buf, (f32)p->fx[0] * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
             mix_col_draw(1, "TIME", O_TIME[p->fx[1] < 8 ? p->fx[1] : 0], (f32)(p->fx[1] < 8 ? p->fx[1] : 0) / 7.0f,
-                         2, 8, 74.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+                         2, 8, 72.0f, 176.0f, 12.8f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
             put_i(buf, p->fx[2]);
-            mix_col_draw(2, "SPACE", buf, (f32)p->fx[2] * 0.01f, 0, 0, 74.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(2, "SPACE", buf, (f32)p->fx[2] * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
             if (fv >= 47 && fv <= 53) put_s(buf, "OFF");
             else if (fv < 47) put_i(put_s(buf, "LP"), 47 - fv);
             else put_i(put_s(buf, "HP"), fv - 53);
-            mix_col_draw(3, "FILTER", buf, (f32)fv * 0.01f, 1, 0, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(3, "FILTER", buf, (f32)fv * 0.01f, 1, 0, 72.0f, 176.0f, 12.8f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         }
-        fit_text(120.0f, 214.0f, edit ? "ALT: GLUE WIDTH BRIGHT TUNE" : "HOLD EDIT: GLUE WIDTH BRIGHT TUNE", 10.0f, 224.0f, 0.48f);
     } else if (mix_tab == 1 || mix_tab == 2) {   /* Tab 1 MIX 1-4 / Tab 2 MIX 5-8 */
         int base = mix_tab == 2 ? 4 : 0;
         mix_track_strip(p);
         for (i = 0; i < 4; i++) {
             int t = base + i;
             const SqTrack *tk = &p->trk[t];
+            int off = t >= nt;
             int muted = (tk->mute & 1) || (sqi.solo && !(sqi.solo >> t & 1));
             int solo = (sqi.solo >> t) & 1;
             f32 cx = 30.0f + (f32)i * 60.0f;
-            f32 col_a = muted ? 0.32f : (solo || i == mix_col) ? 1.0f : 0.68f;
+            f32 col_a = off ? 0.18f : (muted ? 0.32f : (solo || i == mix_col) ? 1.0f : 0.65f);
             buf[0] = 'T'; buf[1] = (char)('1' + t); buf[2] = 0;
-            g_text(cx - 12.0f, 64.0f, buf, 10.0f, 1.4f, col_a, 0);
-            if (solo) {
-                g_rect(cx + 6.0f, 63.0f, 12.0f, 12.0f, 1.0f);
+            g_text(cx - 12.0f, 61.0f, buf, 9.5f, 1.3f, col_a, 0);
+            if (!off && solo) {
+                g_rect(cx + 6.0f, 60.0f, 12.0f, 12.0f, 1.0f);
                 g_mode(G_PAINT);
-                g_text(cx + 12.0f, 64.0f, "S", 10.0f, 1.4f, 0.0f, 1);
+                g_text(cx + 12.0f, 61.0f, "S", 9.5f, 1.3f, 0.0f, 1);
                 g_mode(G_MAX);
-            } else if (muted) {
-                g_text(cx + 12.0f, 64.0f, "M", 10.0f, 1.4f, 0.55f, 1);
+            } else if (!off && muted) {
+                g_text(cx + 12.0f, 61.0f, "M", 9.5f, 1.3f, 0.55f, 1);
             }
-            if (muted) put_s(buf, "MUTE");
+            if (off) put_s(buf, "--");
+            else if (muted) put_s(buf, "MUTE");
             else put_i(buf, tk->level);
             mix_col_draw(i, insts[PART_INST(tk->part)]->name, buf, (f32)tk->level * 0.01f, 0, 0,
-                         80.0f, 158.0f, col_a, sat(trk_m[t] * 1.4f));
+                         78.0f, 176.0f, 12.8f, col_a, off ? -1.0f : sat(trk_m[t] * 1.4f));
         }
     } else if (mix_tab == 3) {                   /* Tab 3 COMP */
         const uint8_t *cp = sq_comp();
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
         f32 gx = 36.0f, gw = 132.0f, fill = sat(comp_gr) * gw;
         int gr_db = (int)(sat(comp_gr) * 18.0f + 0.5f);
-        g_text(12.0f, 45.0f, edit ? "ALT" : "GR", 10.0f, 1.4f, edit ? 1.0f : 0.78f, 0);
-        g_line(gx, 50.0f, gx + gw, 50.0f, 2.0f, 0.28f);
-        g_line(gx + gw * 0.5f, 46.0f, gx + gw * 0.5f, 54.0f, 1.5f, 0.45f);
+        g_text(12.0f, 45.0f, edit ? "ALT" : "GR", 9.5f, 1.35f, edit ? 1.0f : 0.78f, 0);
+        g_line(gx, 50.0f, gx + gw, 50.0f, 1.5f, 0.24f);
+        g_line(gx + gw * 0.5f, 46.0f, gx + gw * 0.5f, 54.0f, 1.2f, 0.45f);
         if (fill > 0.5f)
-            g_line(gx + gw - fill, 50.0f, gx + gw, 50.0f, 6.0f, 1.0f);
+            g_line(gx + gw - fill, 50.0f, gx + gw, 50.0f, 4.5f, 1.0f);
         if (gr_db > 0) {
             d = put_s(buf, "-");
             d = put_i(d, gr_db);
             put_s(d, "DB");
         } else
             put_s(buf, "0DB");
-        g_text(228.0f, 45.0f, buf, 10.0f, 1.4f, gr_db > 0 ? 1.0f : 0.55f, 2);
+        g_text(228.0f, 45.0f, buf, 9.5f, 1.35f, gr_db > 0 ? 1.0f : 0.55f, 2);
 
         if (edit) {
             put_i(buf, cp[2]);
-            mix_col_draw(0, "REL", buf, (f32)cp[2] * 0.01f, 0, 0, 68.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(0, "REL", buf, (f32)cp[2] * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
         } else {
             int db = (int)(-36.0f + (f32)cp[0] * 0.36f + (cp[0] >= 100 ? 0.0f : -0.5f));
             put_i(buf, db);
-            mix_col_draw(0, "THRESH", buf, (f32)cp[0] * 0.01f, 0, 0, 68.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(0, "THRESH", buf, (f32)cp[0] * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
         }
-        mix_col_draw(1, "RATIO", COMP_RAT[cp[1] < 6 ? cp[1] : 0], (f32)cp[1] * 0.2f, 2, 6, 68.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+        mix_col_draw(1, "RATIO", COMP_RAT[cp[1] < 6 ? cp[1] : 0], (f32)cp[1] * 0.2f, 2, 6, 72.0f, 176.0f, 12.8f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
         if (cp[5] == 0)
             put_s(buf, "MAIN");
         else {
             buf[0] = 'T'; buf[1] = (char)('0' + cp[5]); buf[2] = 0;
         }
-        mix_col_draw(2, "SC SRC", buf, (f32)cp[5] / (f32)SQ_TRACKS, 2, SQ_TRACKS + 1, 68.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
+        mix_col_draw(2, "SC SRC", buf, (f32)cp[5] / (f32)SQ_TRACKS, 2, SQ_TRACKS + 1, 72.0f, 176.0f, 12.8f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
         if (edit) {
             put_i(buf, cp[3]);
-            mix_col_draw(3, "MAKEUP", buf, (f32)cp[3] * 0.01f, 0, 0, 68.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(3, "MAKEUP", buf, (f32)cp[3] * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         } else {
             put_i(buf, cp[4]);
-            mix_col_draw(3, "MIX", buf, (f32)cp[4] * 0.01f, 0, 0, 68.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+            mix_col_draw(3, "MIX", buf, (f32)cp[4] * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         }
     } else {                                     /* Tab 4 PATTERN: TRK LEN, SPEED, METER, MASTER */
         const SqTrack *tk = &p->trk[sqi.sel];
         mix_track_strip(p);
+        g_line(12.0f, 61.0f, 228.0f, 61.0f, 1.0f, 0.16f);
         put_i(buf, tk->len);
-        mix_col_draw(0, "TRK LEN", buf, (f32)(tk->len - 1) / 63.0f, 0, 0, 74.0f, 158.0f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
+        mix_col_draw(0, "TRK LEN", buf, (f32)(tk->len - 1) / 63.0f, 0, 0, 78.0f, 176.0f, 12.8f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
         mix_col_draw(1, "SPEED", sq_speed_name(tk->speed), (f32)tk->speed / (f32)(SQ_NSPEED - 1), 2, SQ_NSPEED,
-                     74.0f, 158.0f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
+                     78.0f, 176.0f, 12.8f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
         mix_col_draw(2, "METER", O_METER[st.seq[2] < 5 ? st.seq[2] : 0], (f32)(st.seq[2] < 5 ? st.seq[2] : 0) * 0.25f,
-                     2, 5, 74.0f, 158.0f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
+                     2, 5, 78.0f, 176.0f, 12.8f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
         put_i(buf, p->mlen);
-        mix_col_draw(3, "MASTER", buf, (f32)(p->mlen - 1) / 63.0f, 0, 0, 74.0f, 158.0f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
+        mix_col_draw(3, "MASTER", buf, (f32)(p->mlen - 1) / 63.0f, 0, 0, 78.0f, 176.0f, 12.8f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
     }
 }

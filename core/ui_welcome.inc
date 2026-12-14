@@ -445,21 +445,25 @@ static SMALL APART void draw_cartridge_bay(void)
     int busy = (slot_ops && slot_ops->busy) ? slot_ops->busy() : 0;
     H1SlotMeta cur_m;
     char buf[40], *d;
+    f32 w22, hdr_sz, hdr_lw;
     int s, k;
 
     g_mode(G_MAX);
     g_dim(1.0f);
 
-    /* Header */
-    g_text(12.0f, 10.0f, "CARTRIDGE BAY", 14.0f, 1.8f, 1.0f, 0);
-    g_text(228.0f, 13.0f, busy ? "SAVING" : trash >= 0 ? "UNDO OK" : "4 SLOTS", 8.5f, 1.15f, trash >= 0 ? 0.88f : 0.55f, 2);
+    /* Full chunky MASTER/PIP display weight CARTRIDGE BAY header across x=10..230 */
+    w22 = g_text_w("CARTRIDGE BAY", 22.0f);
+    hdr_sz = w22 > 220.0f ? 22.0f * (220.0f / w22) : 22.0f;
+    hdr_lw = clampf(hdr_sz * (3.0f / 22.0f), 2.6f, 3.0f);
+    g_text(10.0f, 8.0f + (22.0f - hdr_sz) * 0.4f, "CARTRIDGE BAY", hdr_sz, hdr_lw, 1.0f, 0);
 
-    /* 4 Vertical Tape Reel Bays */
+    /* 4 Tall Tape-Reel Bays (y=38..118, r=14px; outline ONLY on focused slot) */
     cur_m.used = 0; cur_m.bpm = 0; cur_m.pat_mask = 0; cur_m.trk_cnt = 0; cur_m.name[0] = 0;
     for (s = 0; s < 4; s++) {
         H1SlotMeta m;
-        f32 x = 12.0f + (f32)s * 55.0f, y = 36.0f, w = 51.0f, h = 68.0f;
-        f32 rcx = x + w * 0.5f, rcy = y + 38.0f;
+        f32 cx = 33.0f + (f32)s * 58.0f;
+        f32 x = cx - 23.0f, y = 38.0f, w = 46.0f, h = 80.0f;
+        f32 rcy = y + 42.0f;
         int is_act = (s == act), is_cur = (s == slot_cur), occ, np;
         m.used = 0; m.bpm = 0; m.pat_mask = 0; m.trk_cnt = 0; m.name[0] = 0;
         if (slot_ops && slot_ops->meta)
@@ -471,81 +475,74 @@ static SMALL APART void draw_cartridge_bay(void)
         if (occ && np == 0)
             np = 1;
 
-        g_rect(x, y, w, h, is_act ? 0.24f : (occ ? 0.10f : 0.03f));
-        wlc_box(x, y, w, h, is_cur ? 2.0f : 1.0f, is_cur ? 1.0f : (occ ? 0.38f : 0.16f));
+        if (is_cur) {
+            g_rect(x, y, w, h, 0.05f);
+            wlc_box(x, y, w, h, 1.5f, 0.95f);
+        }
 
         d = put_s(buf, "0");
         put_i(d, s + 1);
-        fit_text(rcx, y + 6.0f, buf, 11.0f, 40.0f, occ || is_cur ? 1.0f : 0.35f);
+        fit_text(cx, y + 6.0f, buf, 12.0f, 38.0f, is_cur ? 1.0f : (occ ? 0.72f : 0.30f));
 
-        g_ring(rcx, rcy, 12.0f, 1.4f, occ ? 0.85f : 0.20f);
-        g_disc(rcx, rcy, 3.0f, occ ? 0.90f : 0.20f);
+        g_ring(cx, rcy, 14.0f, 1.4f, occ ? 0.88f : 0.20f);
+        g_disc(cx, rcy, 3.2f, occ ? 0.92f : 0.20f);
         if (occ) {
-            f32 rot = is_act ? tsec * 0.45f : 0.1f * (f32)s;
+            f32 rot = is_act ? tsec * 0.45f : 0.08f * (f32)(s + 1);
             for (k = 0; k < 3; k++) {
                 f32 ang = rot + (f32)k * 0.3333333f;
-                g_line(rcx + 4.0f * cos_turns(ang), rcy + 4.0f * sin_turns(ang),
-                       rcx + 11.0f * cos_turns(ang), rcy + 11.0f * sin_turns(ang), 1.4f, 0.9f);
+                g_line(cx + 4.5f * cos_turns(ang), rcy + 4.5f * sin_turns(ang),
+                       cx + 12.8f * cos_turns(ang), rcy + 12.8f * sin_turns(ang), 1.5f, 0.90f);
             }
         }
-        if (occ) {
-            d = put_i(buf, np);
-            put_s(d, "P");
-        } else {
-            put_s(buf, "--");
-        }
-        fit_text(rcx, y + 55.0f, buf, 7.5f, 40.0f, occ ? 0.72f : 0.28f);
+        if (occ) { d = put_i(buf, np); put_s(d, "P"); }
+        else put_s(buf, "--");
+        fit_text(cx, y + 64.0f, buf, 8.0f, 38.0f, occ ? 0.72f : 0.26f);
     }
 
-    /* Focused Detail Panel (y=112..182) */
-    g_rect(12.0f, 112.0f, 216.0f, 70.0f, 0.09f);
-    wlc_box(12.0f, 112.0f, 216.0f, 70.0f, 1.2f, 0.45f);
+    /* Open Borderless Detail Section (y=126..192) */
+    g_line(12.0f, 126.0f, 228.0f, 126.0f, 1.0f, 0.18f);
     d = put_s(buf, "SLOT 0");
     put_i(d, slot_cur + 1);
-    g_text(20.0f, 120.0f, buf, 13.0f, 1.7f, 1.0f, 0);
-    g_text(220.0f, 122.0f, slot_cur == act ? "ACTIVE" : (cur_m.used ? "READY" : "EMPTY"),
-           8.5f, 1.15f, slot_cur == act ? 1.0f : 0.72f, 2);
+    g_text(12.0f, 134.0f, buf, 16.0f, 2.1f, 1.0f, 0);
+    g_text(228.0f, 138.0f, slot_cur == act ? "ACTIVE" : (cur_m.used ? "READY" : "EMPTY"),
+           9.5f, 1.25f, slot_cur == act ? 0.95f : 0.68f, 2);
 
     if (slot_save_hold) {
         f32 p = sat((f32)(now - slot_save_ms) / 800.0f);
-        g_text(20.0f, 142.0f, "HOLD SAVE TO WRITE", 10.5f, 1.4f, 1.0f, 0);
-        g_rect(20.0f, 162.0f, 200.0f, 10.0f, 0.16f);
-        g_rect(20.0f, 162.0f, 200.0f * p, 10.0f, 1.0f);
+        g_text(12.0f, 157.0f, "HOLD SAVE TO WRITE", 11.0f, 1.45f, 1.0f, 0);
+        g_rect(12.0f, 178.0f, 216.0f, 8.0f, 0.16f);
+        g_rect(12.0f, 178.0f, 216.0f * p, 8.0f, 1.0f);
     } else if (slot_del_arm == slot_cur) {
-        d = put_s(buf, "DEL SLOT 0");
-        d = put_i(d, slot_cur + 1);
-        put_s(d, "? PRESS BK8");
-        g_text(20.0f, 142.0f, buf, 10.5f, 1.4f, 1.0f, 0);
-        g_text(20.0f, 163.0f, "MOVES TO FLASH TRASH", 8.0f, 1.05f, 0.72f, 0);
+        d = put_s(buf, "DEL SLOT 0"); d = put_i(d, slot_cur + 1); put_s(d, "? PRESS BK8");
+        g_text(12.0f, 157.0f, buf, 11.0f, 1.45f, 1.0f, 0);
+        g_text(12.0f, 178.0f, "MOVES TO FLASH TRASH", 8.5f, 1.1f, 0.72f, 0);
     } else if (cur_m.used) {
-        if (cur_m.name[0])
-            put_s(buf, cur_m.name);
-        else {
-            d = put_s(buf, "SONG 0");
-            put_i(d, slot_cur + 1);
-        }
-        g_text(20.0f, 142.0f, buf, 11.5f, 1.45f, 0.92f, 0);
+        if (cur_m.name[0]) put_s(buf, cur_m.name);
+        else { d = put_s(buf, "SONG 0"); put_i(d, slot_cur + 1); }
+        g_text(12.0f, 157.0f, buf, 13.0f, 1.65f, 0.90f, 0);
         d = buf;
-        if (cur_m.bpm) {
-            d = put_i(d, cur_m.bpm);
-            d = put_s(d, " BPM   ");
-        }
+        if (cur_m.bpm) { d = put_i(d, cur_m.bpm); d = put_s(d, " BPM  "); }
         d = put_i(d, wlc_pop4(cur_m.pat_mask) ? wlc_pop4(cur_m.pat_mask) : 1);
-        d = put_s(d, " PATS   32K");
-        g_text(20.0f, 164.0f, buf, 8.0f, 1.05f, 0.65f, 0);
+        put_s(d, " PATS  32K");
+        g_text(12.0f, 178.0f, buf, 8.5f, 1.1f, 0.60f, 0);
+        g_text(228.0f, 178.0f, busy ? "SAVING" : trash >= 0 ? "UNDO OK" : "4 SLOTS",
+               8.5f, 1.15f, trash >= 0 ? 0.88f : 0.45f, 2);
     } else {
-        g_text(20.0f, 142.0f, "EMPTY CARTRIDGE", 11.0f, 1.4f, 0.55f, 0);
-        g_text(20.0f, 164.0f, "PRESS PLAY TO START NEW", 8.0f, 1.05f, 0.55f, 0);
+        g_text(12.0f, 157.0f, "EMPTY CARTRIDGE", 12.0f, 1.55f, 0.55f, 0);
+        g_text(12.0f, 178.0f, "PRESS PLAY TO START NEW", 8.5f, 1.1f, 0.50f, 0);
+        g_text(228.0f, 178.0f, busy ? "SAVING" : trash >= 0 ? "UNDO OK" : "4 SLOTS",
+               8.5f, 1.15f, trash >= 0 ? 0.88f : 0.45f, 2);
     }
 
-    /* Explicit 4-Action Safety Bar (y=190..226) */
+    /* Unboxed Bottom Action Strip (y=198..233) */
+    g_line(12.0f, 198.0f, 228.0f, 198.0f, 1.0f, 0.20f);
     for (k = 0; k < 4; k++) {
-        f32 bx = 12.0f + (f32)k * 55.0f;
-        f32 oa = (k == 0) ? 0.85f
-               : (k == 2 && slot_del_arm == slot_cur) ? 1.0f
-               : (k == 3 && trash >= 0) ? 0.85f : 0.35f;
-        wlc_box(bx, 190.0f, 51.0f, 36.0f, 1.0f, oa);
-        fit_text(bx + 25.5f, 196.0f, ACTS[k], 8.5f, 45.0f, (k == 3 && trash < 0) ? 0.35f : 0.95f);
-        fit_text(bx + 25.5f, 211.0f, KEYS[k], 7.0f, 45.0f, 0.55f);
+        f32 cx = 30.0f + (f32)k * 60.0f;
+        int dim_undo = (k == 3 && trash < 0);
+        int hi = (k == 0) || (k == 2 && slot_del_arm == slot_cur);
+        if (hi)
+            g_line(cx - 8.0f, 198.0f, cx + 8.0f, 198.0f, 2.2f, 0.95f);
+        fit_text(cx, 206.0f, ACTS[k], 10.0f, 44.0f, dim_undo ? 0.35f : (hi ? 1.0f : 0.86f));
+        fit_text(cx, 223.0f, KEYS[k], 8.5f, 44.0f, dim_undo ? 0.28f : 0.54f);
     }
 }
