@@ -205,6 +205,7 @@ int main(void)
     go(40);
     CHECK(st.hud == !hud0, "EDIT tapped: the knob strip is pinned");
     CHECK(h1_volume_ring() == 0, "EDIT tapped: no ring");
+    go(400);
     tap(H1_BTN_EDIT);
     CHECK(st.hud == hud0, "EDIT tapped again: unpinned");
     CHECK(h1_global_volume() == -1, "EDIT let go without MASTER turned: everything's volume follows the knob");

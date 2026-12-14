@@ -240,6 +240,8 @@ static APART void value_text(int pg, int i, char *out) { value_text_of(pg, i, *p
 
 /* the pattern sequencer's panel (ui_pattern.inc, further down) */
 static int mix_open;
+static uint32_t edit_tap_ms;
+static uint8_t edit_hud_was;
 static int mix_key(int key, int down);
 static int mix_button(int btn, int down);
 static int pat_key(int key, int down);
@@ -523,6 +525,7 @@ static SMALL void ui_button(int btn, int down)
                 if (pt_wipe >> d & 1u)
                     sq_post(SQ_CLEAR_NOTE, d, 0, 0);
             pt_wipe = 0;
+            edit_tap_ms = 0;
             btn_held &= ~(1u << btn);
             toast("CLEARED", 0, 0, 0, -1);
             return;
@@ -556,10 +559,18 @@ static SMALL void ui_button(int btn, int down)
         }
         if (btn == H1_BTN_EDIT) {
             if (page != PG_HOME) {          /* on a page: home, with the knob strip up (#49) */
+                edit_tap_ms = 0;
                 page = PG_HOME;
                 st.hud = 1;
                 mark_dirty();
+            } else if (edit_tap_ms && now - edit_tap_ms < 380u) {
+                edit_tap_ms = 0;
+                st.hud = edit_hud_was;
+                mark_dirty();
+                pt_set_mode(PM_GRID, 1);
             } else {
+                edit_tap_ms = now;
+                edit_hud_was = st.hud;
                 st.hud ^= 1;
                 mark_dirty();
             }
@@ -646,6 +657,11 @@ static APART void holds(void)
     if ((btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 550u) {
         btn_fired[H1_BTN_GLO] = 1;
         mix_enter(!mix_open, 1);
+    }
+    if ((btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 650u) {
+        btn_fired[H1_BTN_SEQ] = 1;
+        sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
+        toast("TRACK CLEARED", 0, 0, 0, -1);
     }
     /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
      * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
@@ -1267,7 +1283,7 @@ static SMALL void draw_page(void)
     if (page == PG_SEQ) {
         /* The sequencer's buttons do more held or paired than the line holds: they go by as a marquee,
          * still for a moment when the page opens, then round and round. */
-        static const char *const hint[3] = {"REC: GRID  REC + PLAY: LIVE", "SEQ + REC: STEP REC", "EDIT + SAVE: UNDO"};
+        static const char *const hint[3] = {"REC: LIVE ARM  2X EDIT: GRID", "SEQ + REC: STEP  HOLD SEQ: CLR", "EDIT + SAVE: UNDO"};
         f32 wd[3], total = 0.0f, off, x;
         int nh = 3;
         for (i = 0; i < nh; i++) {
@@ -1429,6 +1445,7 @@ SMALL void ui_init(void)
     dirty = 0;                                   /* what is in RAM is what was loaded: nothing to save */
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
+    edit_tap_ms = 0;
     pat_init();
     glob_held = -1;
     master_raw = -1;
@@ -1627,7 +1644,7 @@ SMALL uint32_t h1_button_leds(void)
         else if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_REC;
         return m;
     }
-    if (st.hud && !pat_grid_shown()) m |= 1u << H1_BTN_EDIT;
+    if ((st.hud && !pat_grid_shown()) || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
     if (pt_erase && blink) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
     if (seq.playing) m |= 1u << H1_BTN_PLAY;

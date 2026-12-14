@@ -37,7 +37,10 @@ static void key(int k, int down) { h1_key(k, down); go(15); }
 static void press(int k) { key(k, 1); key(k, 0); }
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-enum { TRK, PTN, PAGE, MIX, FILL, COPY, PASTE, CLEAR, NOTE, TRIG, TAP };
+enum { SF_FILL = 4, SF_COPY, SF_PASTE, SF_CLEAR, SF_NOTE, SF_TAP };
+static void grid(void) { tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); go(30); }
+static void seq_w(int w) { h1_button(H1_BTN_SEQ, 1); go(15); press(W[w]); h1_button(H1_BTN_SEQ, 0); go(30); }
+static void seq_bk(int b) { h1_button(H1_BTN_SEQ, 1); go(15); press(BK[b]); h1_button(H1_BTN_SEQ, 0); go(30); }
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
 static void enc(int e, int d) { h1_encoder(e, d); go(120); }
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
@@ -130,7 +133,7 @@ int main(void)
 
     /* ---- ALGORITHM with a trig held: an algorithm lock ---- */
     fresh();
-    tap(H1_BTN_REC);                             /* the grid */
+    grid();                                      /* double-tap EDIT enters the grid */
     {
         int base = sq_pattern()->trk[0].part, bi = PART_INST(base), ba = PART_ALGO(base), lk;
         int next = (ba + 1) % NALGOS(bi);
@@ -197,7 +200,7 @@ int main(void)
     CHECK(info().live && info().playing, "PLAY held from stopped + REC: live recording");
     tap(H1_BTN_REC);
     stop();
-    tap(H1_BTN_REC);                             /* the grid on */
+    grid();                                      /* the grid on */
     CHECK(info().sel == 0 && h1_page() == 0, "(the grid)");
     h1_button(H1_BTN_REC, 1); go(20); h1_button(H1_BTN_PLAY, 1); go(20);
     h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(30);
@@ -210,7 +213,7 @@ int main(void)
 
     /* ---- live erase: CLEAR + a key, CLEAR + a knob ---- */
     fresh();
-    tap(H1_BTN_REC);                             /* the grid: four trigs, with a lock on two */
+    grid();                                      /* the grid: four trigs, with a lock on two */
     for (i = 0; i < 16; i += 4)
         press(W[i]);
     key(W[0], 1); enc(H1_ENC_K2, 5); key(W[0], 0);
@@ -253,11 +256,11 @@ int main(void)
         h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(60);
     }
 
-    /* ---- a drum track: SELECT picks the lane, heard when stopped ---- */
+    /* ---- a drum track: SELECT & black keys pick lane, heard when stopped ---- */
     h1_init(44100);
     sq_enter();
     go(200);
-    tap(H1_BTN_REC);
+    grid();
     CHECK(sq_is_drum(0), "(track 1 plays the drums)");
     h1_encoder(H1_ENC_SELECT, 1);
     go(10);
@@ -269,30 +272,46 @@ int main(void)
     press(W[1]);
     CHECK(sq_drum_bits(sq_step(0, 1)) == 1 << 2, "a white key puts that lane's drum on the step");
 
-    /* ---- headers & rebuilt Digitakt UX ---- */
+    /* ---- original REC armed, single vs double EDIT, long-hold SEQ, headers ---- */
     fresh();
     CHECK(h1_page() == 0, "boots on home");
     key(W[0], 1); go(30);
     CHECK(h1_voices_active() > 0, "boots in PLAY mode: keys play notes right away");
     key(W[0], 0); go(30);
+    /* Single-tap REC arms live recording; first note starts transport and records onto step 1 */
     tap(H1_BTN_REC);
-    CHECK(!strcmp(h1_grid_header(0), "T01 GRID") && !strcmp(h1_grid_header(1), "P1"), "the grid: T01 GRID, P1");
+    CHECK(info().live == 2 && !info().playing, "single-tap REC arms live recording without starting transport");
+    key(W[0], 1); go(60); key(W[0], 0); go(30);
+    CHECK(info().live == 1 && info().playing && sq_step_used(0, 0), "first note press starts transport and records step 1");
+    tap(H1_BTN_REC); stop();
+    /* Long-hold SEQ clears active track; undoable via EDIT+SAVE */
+    h1_button(H1_BTN_SEQ, 1); go(700); h1_button(H1_BTN_SEQ, 0); go(30);
+    CHECK(!sq_track_used(0), "long-hold SEQ clears active track pattern");
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(sq_step_used(0, 0), "EDIT + SAVE undoes long-hold SEQ track clear");
+    /* Single-tap EDIT toggles HUD in PLAY; double-tap EDIT enters Grid */
+    fresh();
+    tap(H1_BTN_EDIT); press(W[0]);
+    CHECK(st.hud == 1 && !sq_step_used(0, 0), "single-tap EDIT toggles HUD in PLAY without entering Grid");
+    go(420);
+    grid();
+    CHECK(!strcmp(h1_grid_header(0), "T01 GRID") && !strcmp(h1_grid_header(1), "P1"), "double-tap EDIT enters the grid: T01 GRID, P1");
     press(W[0]);
-    press(BK[CLEAR]); go(30);
-    CHECK(sq_step_used(0, 0), "bare CLEAR tap does NOT wipe the page");
+    press(BK[SF_CLEAR]); go(30);
+    CHECK(sq_step_used(0, 0), "bare black key tap does NOT wipe the page");
     key(W[4], 1);
     CHECK(!strcmp(h1_grid_header(0), "S05 TRIG"), "a trig held: S05 TRIG");
     key(W[4], 0);
-    press(BK[TRIG]);
-    CHECK(!strcmp(h1_grid_header(0), "T01 TRACK"), "TRIG black key, no trig: track settings, T01 TRACK");
-    press(BK[TRIG]); press(BK[TRIG]);
+    tap(H1_BTN_EDIT);
+    CHECK(!strcmp(h1_grid_header(0), "T01 TRACK"), "tap EDIT in Grid cycles track strip: T01 TRACK");
+    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);
     h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); go(100);
     CHECK(!strcmp(h1_grid_header(1), "P1 PLAY"), "playing: P1 PLAY");
-    key(BK[PTN], 1); press(W[1]); key(BK[PTN], 0); go(30);
+    seq_bk(1);
     CHECK(!strcmp(h1_grid_header(1), "P1>2"), "a pattern queued: P1>2");
     go(5000);
     stop();
-    key(BK[PTN], 1); press(W[0]); press(W[1]); key(BK[PTN], 0); go(30);
+    h1_button(H1_BTN_SEQ, 1); go(15); press(BK[0]); press(BK[1]); h1_button(H1_BTN_SEQ, 0); go(30);
     CHECK(!strcmp(h1_grid_header(1), "CH 1-2"), "a chain: CH 1-2");
     /* Live rec records black keys too! */
     h1_button(H1_BTN_REC, 1); go(20); h1_button(H1_BTN_PLAY, 1); go(20);
@@ -333,7 +352,7 @@ int main(void)
     h1_button(H1_BTN_SEQ, 1); go(30); press(BK[3]); h1_button(H1_BTN_SEQ, 0); go(30);
     CHECK(info().pat == 3 && sq_drum_mutes(0) == 0, "SEQ + Black 4 on drum track selects Pattern 4");
     h1_button(H1_BTN_SEQ, 1); go(30); press(BK[0]); h1_button(H1_BTN_SEQ, 0); go(30);
-    tap(H1_BTN_REC);
+    grid();
     h1_button(H1_BTN_EDIT, 1); go(450); press(W[0]);
     CHECK(h1_volume_ring() == 0, "EDIT sequencer combo does NOT raise the volume ring");
     h1_button(H1_BTN_EDIT, 0); go(30);
@@ -353,14 +372,14 @@ int main(void)
     tap(H1_BTN_HOME);
     /* P1+P2 QOL: Temp Save + Reload/Redo + NOTHING TO UNDO, CLIP EMPTY, TRACK 2, LEDs, headers */
     fresh();
-    tap(H1_BTN_REC);
+    grid();
     h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
     CHECK(!strcmp(h1_toast_now(), "NOTHING TO UNDO"), "clean pattern undo says NOTHING TO UNDO");
-    key(BK[PASTE], 1); press(W[0]); key(BK[PASTE], 0); go(30);
+    seq_bk(SF_PASTE);
     CHECK(!strcmp(h1_toast_now(), "CLIP EMPTY"), "empty paste says CLIP EMPTY");
     press(W[0]);
-    key(BK[PTN], 1); tap(H1_BTN_SAVE); key(BK[PTN], 0); go(30);
-    CHECK(!strcmp(h1_toast_now(), "TEMP SAVED"), "PTN + SAVE temp saves pattern");
+    h1_button(H1_BTN_SEQ, 1); go(15); tap(H1_BTN_SAVE); h1_button(H1_BTN_SEQ, 0); go(30);
+    CHECK(!strcmp(h1_toast_now(), "TEMP SAVED"), "SEQ + SAVE temp saves pattern");
     press(W[4]);
     CHECK(sq_step_used(0, 4), "step 5 added after temp save");
     h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_SAVE); h1_button(H1_BTN_EDIT, 0); go(30);
@@ -372,20 +391,20 @@ int main(void)
     CHECK(!strcmp(h1_grid_header(0), "S01+1 TRIG"), "multi-trig hold header shows S01+1 TRIG");
     key(W[4], 0); key(W[0], 0);
     /* TRACK 2: SWING, QUANT, BPM + OCT page LEDs */
-    press(BK[TRIG]); press(BK[TRIG]);
+    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);
     enc(H1_ENC_K2, 5);
     CHECK(st.glo[1] > 0, "TRACK 2 K2 adjusts SWING");
     enc(H1_ENC_K3, 1);
     CHECK(st.seq[3] == 2, "TRACK 2 K3 adjusts QUANT");
     enc(H1_ENC_K4, 4);
     CHECK(st.glo[0] > 112, "TRACK 2 K4 adjusts BPM");
-    press(BK[TRIG]);
+    tap(H1_BTN_EDIT);
     sq_post(SQ_TRACK_SET, 0, SQT_LEN, 32); go(30);
     CHECK((h1_button_leds() >> H1_BTN_OCTUP & 1u) && !(h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 1 of 2 lights OCT+");
     tap(H1_BTN_OCTUP);
     CHECK(!(h1_button_leds() >> H1_BTN_OCTUP & 1u) && (h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 2 of 2 lights OCT-");
     /* PLAY mode SEQ-held key LEDs (no mute LEDs in PLAY+SEQ) & Step Rec header */
-    tap(H1_BTN_REC);
+    tap(H1_BTN_HOME);
     h1_button(H1_BTN_SEQ, 1); go(30);
     CHECK((h1_key_leds() >> W[0] & 1u) && !(h1_key_leds() >> W[8] & 1u) && (h1_key_leds() >> BK[0] & 1u),
           "PLAY + SEQ lights track/pattern LEDs without mute LEDs");
@@ -407,25 +426,17 @@ int main(void)
         /* Mute/Solo exclusivity: must NEVER work outside Master Mixer */
         h1_button(H1_BTN_SEQ, 1); go(30); press(W[8]); h1_button(H1_BTN_SEQ, 0); go(30);
         CHECK(!(sq_pattern()->trk[0].mute & 1), "PLAY + SEQ + W9 does not mute track 1");
-        tap(H1_BTN_REC);
-        key(BK[MIX], 1); press(W[0]); key(BK[MIX], 0); go(30);
-        CHECK(!(sq_pattern()->trk[0].mute & 1), "GRID + MIX + W1 does not mute track 1");
+        grid();
+        h1_button(H1_BTN_SEQ, 1); go(30); press(W[8]); h1_button(H1_BTN_SEQ, 0); go(30);
+        CHECK(!(sq_pattern()->trk[0].mute & 1), "GRID + SEQ + W9 does not mute track 1");
 
-        /* Tap MIX in Grid opens Master Mixer; HOLD GLO also opens/toggles it */
-        press(BK[MIX]); go(30);
+        /* Hold GLO (> 550 ms) opens Master Mixer; W1-8 mute, W9-16 solo, EDIT clears solos/mutes, tap GLO closes */
+        h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "MIX TAB") && !strcmp(tx, "MIX 1-4"), "tap MIX in Grid opens Master Mixer on MIX 1-4");
+        CHECK(!strcmp(nm, "MIX TAB") && !strcmp(tx, "MIX 1-4"), "hold GLO opens Master Mixer on MIX 1-4");
         h1_control(H1_ENC_K1, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "T1 LVL"), "MIX 1-4 K1 is T1 LVL");
         CHECK((h1_key_leds() >> W[0] & 1u) && !(h1_key_leds() >> W[8] & 1u), "Mixer key LEDs: unmuted lit, no solo lit");
-        tap(H1_BTN_GLO); go(30);
-        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(strcmp(nm, "MIX TAB") != 0, "tap GLO closes Master Mixer");
-
-        /* Hold GLO (> 550 ms) opens Master Mixer; W1-8 mute, W9-16 solo, EDIT clears solos/mutes */
-        h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "MIX TAB") && !strcmp(tx, "MIX 1-4"), "hold GLO opens Master Mixer");
         press(W[0]); go(30);
         CHECK((sq_pattern()->trk[0].mute & 1) && !(h1_key_leds() >> W[0] & 1u), "W1 mutes T1 in Mixer");
         press(W[8]); go(30);
@@ -434,8 +445,12 @@ int main(void)
         CHECK(info().solo == 0 && (sq_pattern()->trk[0].mute & 1), "first EDIT tap clears solos");
         tap(H1_BTN_EDIT);
         CHECK(!(sq_pattern()->trk[0].mute & 1), "second EDIT tap unmutes all tracks");
+        tap(H1_BTN_GLO); go(30);
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(strcmp(nm, "MIX TAB") != 0, "tap GLO closes Master Mixer");
 
         /* Tab 2 CHANNEL: track select + LEVEL, PAN, DELAY, REVERB */
+        h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         press(BK[2]); go(30);
         enc(H1_ENC_PRESET, 1);
         CHECK(info().sel == 1, "CHANNEL PRESET selects next track");
@@ -453,9 +468,8 @@ int main(void)
         tap(H1_BTN_GLO); go(30);
 
         fresh();
-        tap(H1_BTN_REC); press(W[0]);                         /* T1 kick/note on step 1 */
-        key(BK[TRK], 1); press(W[1]); key(BK[TRK], 0); go(30);
-        press(W[0]);                                          /* T2 note on step 1 */
+        grid(); press(W[0]);                                  /* T1 kick/note on step 1 */
+        seq_w(1); press(W[0]);                                /* T2 note on step 1 */
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         press(BK[3]); go(30);
         /* Set THRESH=0, RATIO=0 (OFF) first to measure unducked T2 */
@@ -489,34 +503,34 @@ int main(void)
         CHECK(st.seq[5] == 1, "MASTER K1 cycles CLICK");
         tap(H1_BTN_GLO); go(30);
 
-        /* TILT and PLUNK drum sequencer checks + Mixer isolation */
+        /* TILT and PLUNK drum sequencer checks: black keys choose drum, white keys place step, Mixer isolation */
         for (i = 0; i < NINST; i++) {
             if (insts[i] == &inst_tilt) tilt_i = i;
             if (insts[i] == &inst_plunk) plunk_i = i;
         }
         CHECK(tilt_i >= 0 && plunk_i >= 0, "found TILT and PLUNK instruments");
         fresh();
-        tap(H1_BTN_REC);
+        grid();
         h1_control_set(H1_ENC_PRESET, tilt_i); go(60);
         CHECK(sq_is_drum(0), "TILT is recognized as a drum machine track");
-        enc(H1_ENC_SELECT, 1);
+        press(BK[1]);                                         /* SNARE (drum 2) via black key 2 */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "DRUM") && strcmp(tx, "KICK") != 0, "SELECT chooses drum lane on TILT");
+        CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "SNARE") && (h1_key_leds() >> BK[1] & 1u), "black key chooses SNARE on TILT");
         press(W[0]);
-        CHECK(sq_step_used(0, 0) && sq_drum_bits(sq_step(0, 0)), "white key 1 places drum step on TILT");
-        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(30);
-        CHECK(sq_drum_mutes(0) != 0 && !(sq_pattern()->trk[0].mute & 1), "MIX + EDIT mutes TILT lane without track mute");
+        CHECK(sq_step_used(0, 0) && (sq_drum_bits(sq_step(0, 0)) & (1 << 2)), "white key 1 places SNARE step on TILT");
+        h1_button(H1_BTN_EDIT, 1); press(BK[1]); h1_button(H1_BTN_EDIT, 0); go(30);
+        CHECK((sq_drum_mutes(0) & (1 << 2)) && !(sq_pattern()->trk[0].mute & 1), "EDIT + black key mutes TILT lane without track mute");
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-        press(W[0]); tap(H1_BTN_GLO); go(30);
-        CHECK((sq_pattern()->trk[0].mute & 1) && sq_drum_mutes(0) != 0, "Master Mixer mute does not clobber TILT drum lane mutes");
+        press(BK[0]); press(W[0]); tap(H1_BTN_GLO); go(30);
+        CHECK((sq_pattern()->trk[0].mute & 1) && (sq_drum_mutes(0) & (1 << 2)), "Master Mixer mute does not clobber TILT drum lane mutes");
 
         h1_control_set(H1_ENC_PRESET, plunk_i); go(60);
         CHECK(sq_is_drum(0), "PLUNK is recognized as a drum machine track");
-        enc(H1_ENC_SELECT, 1);
+        press(BK[2]);                                         /* HAT (drum 6) via black key 3 */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "DRUM"), "SELECT chooses drum lane on PLUNK");
+        CHECK(!strcmp(nm, "DRUM") && !strcmp(tx, "HAT") && (h1_key_leds() >> BK[2] & 1u), "black key chooses HAT on PLUNK");
         press(W[2]);
-        CHECK(sq_step_used(0, 2) && sq_drum_bits(sq_step(0, 2)), "white key 3 places drum step on PLUNK");
+        CHECK(sq_step_used(0, 2) && (sq_drum_bits(sq_step(0, 2)) & (1 << 6)), "white key 3 places HAT step on PLUNK");
 
         /* Bank round-trip preserves sends & compressor */
         sq_post(SQ_TRACK_SET, 0, SQT_SEND_ECHO, 42);

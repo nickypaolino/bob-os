@@ -44,14 +44,16 @@ static void press(int k) { key(k, 1); key(k, 0); }
 
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-enum { TRK, PTN, PAGE, MIX, FILL, COPY, PASTE, CLEAR, NOTE, TRIG, TAP };
+enum { SF_FILL = 4, SF_COPY, SF_PASTE, SF_CLEAR, SF_NOTE, SF_TAP };
+static void grid(void) { tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); go(30); }
+static void seq_w(int w) { h1_button(H1_BTN_SEQ, 1); go(15); press(W[w]); h1_button(H1_BTN_SEQ, 0); go(30); }
+static void seq_bk(int b) { h1_button(H1_BTN_SEQ, 1); go(15); press(BK[b]); h1_button(H1_BTN_SEQ, 0); go(30); }
 
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
 static void trig(int w) { press(W[w]); }
 static void hold(int w) { key(W[w], 1); }
 static void let(int w) { key(W[w], 0); }
 static void enc(int e, int d) { h1_encoder(e, d); go(120); }   /* (slow: one click is one unit) */
-static void combo(int bk, int w) { key(BK[bk], 1); press(W[w]); key(BK[bk], 0); }
 static void lane(int row)                         /* a drum track: SELECT to that lane, from the top */
 {
     int i;
@@ -59,7 +61,7 @@ static void lane(int row)                         /* a drum track: SELECT to tha
     for (i = 0; i < row; i++) enc(H1_ENC_SELECT, 1);
 }
 static void stop(void) { if (info().playing) tap(H1_BTN_PLAY); go(100); }
-static void clear_track(void) { key(BK[CLEAR], 1); press(BK[TRK]); key(BK[CLEAR], 0); go(30); }
+static void clear_track(void) { h1_button(H1_BTN_SEQ, 1); go(700); h1_button(H1_BTN_SEQ, 0); go(30); }
 /* play for a while, the note-ons from the start of it */
 static void play(int msec)
 {
@@ -87,7 +89,7 @@ int main(void)
     h1_control_set(H1_ENC_PRESET, 0);                /* (COZY on track 1 for the melodic checks) */
     go(100);
     CHECK(info().sel == 0 && st.inst == PART_INST(sq_pattern()->trk[0].part), "track 1's instrument is in hand");
-    tap(H1_BTN_REC);
+    grid();
     for (i = 0; i < 16; i += 4)
         trig(i);
     for (i = 0; i < 16; i++)
@@ -127,7 +129,9 @@ int main(void)
     CHECK(st.hud == 0, "(and EDIT did not do its tap)");
 
     /* ---- micro timing and pitch ---- */
-    hold(4); enc(H1_ENC_SELECT, 8); press(BK[TRIG]); enc(H1_ENC_K1, 7); let(4); press(BK[TRIG]); press(BK[TRIG]); go(30);
+    tap(H1_BTN_EDIT);                                /* TRIG 1 */
+    hold(4); enc(H1_ENC_SELECT, 8); enc(H1_ENC_K1, 7); let(4);
+    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); go(30);      /* past TRIG 2 back to SYNTH */
     CHECK(sq_step(0, 4)->micro == 8 && sq_step(0, 4)->note[0] == 68, "SELECT: micro timing, the TRIG page's first knob: pitch");
     play(1000);
     CHECK(nons >= 2 && near((double)(ons[1].at - ons[0].at), (4 * 24 + 8) * TICK) && ons[1].note == 67, "it sounds late and higher");
@@ -135,9 +139,9 @@ int main(void)
 
     /* ---- conditions ---- */
     clear_track();
-    CHECK(!sq_track_used(0), "CLEAR + TRK empties the track");
+    CHECK(!sq_track_used(0), "hold SEQ empties the track");
     trig(0);
-    press(BK[TRIG]);                                 /* the TRIG page */
+    tap(H1_BTN_EDIT);                                /* the TRIG page */
     hold(0);
     for (i = 0; i < 30; i++) h1_encoder(H1_ENC_K4, 1), go(20);
     let(0); go(30);
@@ -146,22 +150,22 @@ int main(void)
         sq_cond_name(sq_step(0, 0)->cond, name);
         CHECK(!strcmp(name, "1 OF 2"), "COND reaches 1 OF 2");
     }
-    press(BK[TRIG]); press(BK[TRIG]);                /* past TRIG 2, back to SYNTH */
+    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);              /* past TRIG 2, back to SYNTH */
     play(8 * 2143 - 300);                            /* 8 bars of 16 steps */
     CHECK(nons == 4, "1 OF 2 sounds on every other pass");
     stop();
-    press(BK[TRIG]); hold(0); for (i = 0; i < 100; i++) h1_encoder(H1_ENC_K4, -1), go(3); h1_encoder(H1_ENC_K4, 1); go(20);
-    let(0); press(BK[TRIG]); press(BK[TRIG]);
+    tap(H1_BTN_EDIT); hold(0); for (i = 0; i < 100; i++) h1_encoder(H1_ENC_K4, -1), go(3); h1_encoder(H1_ENC_K4, 1); go(20);
+    let(0); tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);
     CHECK(sq_step(0, 0)->cond == 1, "FILL");
     play(2000);
     CHECK(nons == 0, "a FILL trig is silent without fill");
-    key(BK[FILL], 1); go(2000); key(BK[FILL], 0);
+    h1_button(H1_BTN_SEQ, 1); key(BK[SF_FILL], 1); go(2000); key(BK[SF_FILL], 0); h1_button(H1_BTN_SEQ, 0);
     CHECK(nons == 1, "and sounds while FILL is held");
     stop();
 
     /* ---- retrig ---- */
     clear_track(); trig(0);
-    press(BK[TRIG]); press(BK[TRIG]); hold(0); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); let(0); press(BK[TRIG]);
+    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); hold(0); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); enc(H1_ENC_K1, 1); let(0); tap(H1_BTN_EDIT);
     CHECK(sq_step(0, 0)->retrig == 3, "RETRIG 1/32");
     play(1500);
     CHECK(nons == 2 && near((double)(ons[1].at - ons[0].at), 12 * TICK), "a step long at 1/32: two hits");
@@ -172,7 +176,7 @@ int main(void)
     h1_button(H1_BTN_EDIT, 1); go(20); trig(8); h1_button(H1_BTN_EDIT, 0); go(30);
     CHECK(sq_step(0, 8)->flags == SQF_LOCK, "EDIT + trig: a lock trig");
     hold(8); enc(H1_ENC_K2, 9); let(8); go(30);
-    hold(0); enc(H1_ENC_SELECT, 0); press(BK[TRIG]); press(BK[TRIG]); enc(H1_ENC_K2, 1); let(0); press(BK[TRIG]);
+    tap(H1_BTN_EDIT); tap(H1_BTN_EDIT); hold(0); enc(H1_ENC_SELECT, 0); enc(H1_ENC_K2, 1); let(0); tap(H1_BTN_EDIT);
     CHECK(sq_step(0, 0)->flags & SQF_SLIDE, "SLIDE on");
     play(700);
     for (i = n = 0; i < NVOICE; i++)
@@ -183,10 +187,10 @@ int main(void)
 
     /* ---- tracks: select, length, speed, mute ---- */
     clear_track();
-    combo(TRK, 1); go(60);
-    CHECK(info().sel == 1 && st.inst == PART_INST(sq_pattern()->trk[1].part), "TRK + 2: track 2 and its instrument");
-    combo(TRK, 0); go(60); trig(0); combo(TRK, 1); go(60); trig(0);
-    press(BK[TRIG]); enc(H1_ENC_K1, -4); enc(H1_ENC_K2, 1); enc(H1_ENC_K2, 1); press(BK[TRIG]); press(BK[TRIG]);
+    seq_w(1);
+    CHECK(info().sel == 1 && st.inst == PART_INST(sq_pattern()->trk[1].part), "SEQ + 2: track 2 and its instrument");
+    seq_w(0); trig(0); seq_w(1); trig(0);
+    tap(H1_BTN_EDIT); enc(H1_ENC_K1, -4); enc(H1_ENC_K2, 1); enc(H1_ENC_K2, 1); tap(H1_BTN_EDIT); tap(H1_BTN_EDIT);
     CHECK(sq_pattern()->trk[1].len == 12 || sq_pattern()->trk[1].len < 16, "the track is shorter");
     CHECK(sq_pattern()->trk[1].speed == 6, "and at 2X");
     {
@@ -205,10 +209,10 @@ int main(void)
         tap(H1_BTN_GLO); go(30);
         CHECK(sq_pattern()->trk[1].len == len && !sq_pattern()->trk[1].mute, "unmuted");
     }
-    clear_track(); combo(TRK, 0); go(60); clear_track();
+    clear_track(); seq_w(0); clear_track();
 
     /* ---- live recording, with a knob ---- */
-    tap(H1_BTN_REC);                                 /* out of the grid */
+    tap(H1_BTN_HOME);                                /* out of the grid */
     CHECK(!sq_track_used(0), "empty before the take");
     h1_button(H1_BTN_REC, 1); go(20); h1_button(H1_BTN_PLAY, 1); go(20);
     h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(10);
@@ -242,28 +246,28 @@ int main(void)
     CHECK(!sq_track_used(0), "EDIT + SAVE undoes the take");
 
     /* ---- patterns: copy, paste, queue ---- */
-    tap(H1_BTN_REC);
+    grid();
     trig(0); trig(2);
-    key(BK[COPY], 1); press(BK[PTN]); key(BK[COPY], 0); go(30);      /* (COPY + PTN copies current pattern 1) */
-    key(BK[PTN], 1); key(BK[PASTE], 1); press(W[1]); key(BK[PASTE], 0); key(BK[PTN], 0); go(30);
-    CHECK(sq_pattern_used(1), "pattern 1 pasted onto pattern 2 via COPY+PTN");
-    key(BK[PTN], 1); key(BK[COPY], 1); press(W[1]); key(BK[COPY], 0); key(BK[PTN], 0); go(30);
-    key(BK[PTN], 1); key(BK[PASTE], 1); press(W[2]); key(BK[PASTE], 0); key(BK[PTN], 0); go(30);
-    CHECK(sq_pattern_used(2), "pattern 2 pasted onto pattern 3");
+    seq_bk(SF_COPY); seq_bk(1); seq_bk(SF_PASTE);
+    CHECK(sq_pattern_used(1), "page 1 pasted onto pattern 2 via SEQ+COPY/PASTE");
+    seq_bk(SF_COPY); seq_bk(2); seq_bk(SF_PASTE);
+    CHECK(sq_pattern_used(2), "page 2 pasted onto pattern 3");
+    seq_bk(0);
     play(300);
-    combo(PTN, 1); go(30);
+    seq_bk(1);
     CHECK(info().pat == 0 && info().queued == 1, "a pattern chosen while playing waits");
     go(2300);
     CHECK(info().pat == 1 && info().queued < 0, "and takes over at the end of the master length");
     stop();
-    combo(PTN, 0); go(30);
+    seq_bk(0);
     CHECK(info().pat == 0, "stopped: at once");
 
     /* ---- step copy, paste, clear ---- */
     hold(0); enc(H1_ENC_K3, 5); let(0); go(30);
-    combo(COPY, 0); combo(PASTE, 9); go(30);
+    hold(0); seq_bk(SF_COPY); let(0); go(30);
+    hold(9); seq_bk(SF_PASTE); let(9); go(30);
     CHECK(sq_step_used(0, 9) && sq_lock_get(0, 9, SQP_K3) == sq_lock_get(0, 0, SQP_K3), "a step pasted, its lock with it");
-    combo(CLEAR, 9); go(30);
+    hold(9); seq_bk(SF_CLEAR); let(9); go(30);
     CHECK(!sq_step_used(0, 9) && sq_lock_get(0, 9, SQP_K3) < 0, "and cleared, lock and all");
 
     /* ---- the bank, saved and loaded ---- */
@@ -391,48 +395,41 @@ int main(void)
         CHECK(sq_step_used(0, 4), "undo");
     }
 
-    /* ---- drum lanes: SELECT chooses, white keys are the steps, black keys are the functions ---- */
+    /* ---- drum lanes: black keys + SELECT choose, white keys are the steps, SEQ+black are functions ---- */
     h1_init(44100);
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
-    tap(H1_BTN_REC);
+    grid();
     {
         static const int drum[12] = {0, 2, 6, 10, 3, 1, 4, 5, 7, 8, 9, 11};   /* the lanes, top down */
         int k, m;
         CHECK(sq_is_drum(0) && !sq_is_drum(1), "track 1 is the drum track");
-        for (k = 0; k < 6; k++) {                    /* kick rim snare clap low-tom mid-tom on step 1 */
-            lane(k);
+        for (k = 0; k < 6; k++) {                    /* black keys BK0..5 choose first six drums on step 1 */
+            press(BK[k]);
             trig(0);
             go(400);
         }
         m = 0;
         for (k = 0; k < 6; k++) m |= 1 << drum[k];
-        CHECK(sq_drum_bits(sq_step(0, 0)) == m, "six drums on one step");
+        CHECK(sq_drum_bits(sq_step(0, 0)) == m, "black keys pick six drums on one step");
         lane(11); trig(2);
         CHECK(sq_drum_bits(sq_step(0, 2)) == 1 << 11, "SELECT to the last lane: crash");
-        lane(0); trig(0);
+        press(BK[0]); trig(0);
         CHECK(sq_drum_bits(sq_step(0, 0)) == (m & ~1), "a tap on a step that has the drum takes it off");
         trig(0);
         CHECK(sq_drum_bits(sq_step(0, 0)) == m, "and puts it back");
-        press(BK[TAP]);
-        CHECK(sq_drum_bits(sq_step(0, 0)) == m && strstr(h1_toast_now(), "TAP"), "a black key is a function on a drum track too");
+        seq_bk(SF_TAP);
+        CHECK(sq_drum_bits(sq_step(0, 0)) == m && strstr(h1_toast_now(), "TAP"), "SEQ + black key runs functions on a drum track");
         nons = 0; play(300); stop();
         CHECK(nons >= 6, "all six sound");
-        lane(0);
-        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
-        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "MIX + EDIT mutes the chosen lane only");
+        h1_button(H1_BTN_EDIT, 1); press(BK[0]); h1_button(H1_BTN_EDIT, 0); go(60);
+        CHECK(sq_drum_mutes(0) == 1 && !(sq_pattern()->trk[0].mute & 1), "EDIT + black key mutes the chosen lane only");
         CHECK(info().playing == 0 && st.seq[0] == SEQ_STEP, "still STEP");
-        lane(3);
-        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
-        lane(8);
-        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
+        h1_button(H1_BTN_EDIT, 1); press(BK[3]); press(BK[8]); h1_button(H1_BTN_EDIT, 0); go(60);
         CHECK(sq_drum_mutes(0) == (1 | 1 << 10 | 1 << 7), "other lanes mute too");
-        lane(0);
-        key(BK[MIX], 1); tap(H1_BTN_EDIT); key(BK[MIX], 0); go(60);
+        h1_button(H1_BTN_EDIT, 1); press(BK[0]); h1_button(H1_BTN_EDIT, 0); go(60);
         CHECK(sq_drum_mutes(0) == (1 << 10 | 1 << 7), "and again: on");
-        h1_button(H1_BTN_SEQ, 1); go(900); h1_button(H1_BTN_SEQ, 0); go(60);
-        CHECK(st.seq[0] == SEQ_STEP && sq_drum_mutes(0) == (1 << 10 | 1 << 7), "SEQ held alone changes nothing");
     }
 
     /* ---- chords: a step held, SEL, and the notes played ---- */
@@ -440,8 +437,8 @@ int main(void)
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
-    tap(H1_BTN_REC);
-    combo(TRK, 2); go(100);
+    grid();
+    seq_w(2); go(40);
     {
         const SqStep *q;
         CHECK(info().sel == 2, "track 3");
@@ -520,7 +517,7 @@ int main(void)
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
-    tap(H1_BTN_REC); trig(0);
+    grid(); trig(0);
     h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
     press(W[9]); go(30);
     tap(H1_BTN_GLO); go(30);
@@ -547,12 +544,11 @@ int main(void)
     st.seq[0] = SEQ_STEP;
     sq_enter();
     go(200);
-    tap(H1_BTN_REC); trig(0);
-    h1_button(H1_BTN_EDIT, 1);                    /* (the drum track: the menu keys are EDIT + black) */
-    combo(PTN, 1); go(30);
-    h1_button(H1_BTN_EDIT, 0); trig(4);
-    h1_button(H1_BTN_EDIT, 1); combo(PTN, 0); go(30);
-    key(BK[PTN], 1); press(W[0]); press(W[1]); key(BK[PTN], 0); h1_button(H1_BTN_EDIT, 0); go(30);
+    grid(); trig(0);
+    seq_bk(1); go(30);
+    trig(4);
+    seq_bk(0); go(30);
+    h1_button(H1_BTN_SEQ, 1); go(15); press(BK[0]); press(BK[1]); h1_button(H1_BTN_SEQ, 0); go(30);
     play(300);
     {
         int seen1 = 0, back = 0;

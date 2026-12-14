@@ -429,6 +429,20 @@ static SMALL void release_track(int t)
     eng_sq_off(t, -1);
 }
 
+static SMALL void mark(void);
+
+static SMALL void live_begin(void)
+{
+    int i;
+    mark();
+    steprec = 0;
+    live = 1;
+    rec_clock = 0.0f;
+    auto_step = -1;
+    for (i = 0; i < SQP_N; i++)
+        autom[i].have = 0;
+}
+
 SMALL void sq_play(void)
 {
     int t;
@@ -443,6 +457,8 @@ SMALL void sq_play(void)
     }
     playing = 1;
     eng_click_restart();
+    if (live == 2)
+        live_begin();
 }
 
 SMALL void sq_stop(void)
@@ -859,6 +875,8 @@ SMALL void sq_note(int note, int on, int vel)
         hands[note >> 5] &= ~bit;
         nhands--;
     }
+    if (live == 2 && on)
+        sq_play();
     if (live && playing) {
         if (on)
             record_on(note, vel);
@@ -1108,17 +1126,14 @@ SMALL void sq_handle(int op, int a, int b, int c)
         }
         break;
     case SQ_LIVE:
-        if (a && !live) {
-            int i;
-            mark();
+        if (a == 2 && !playing) {
             steprec = 0;
+            live = 2;
+            erasing = 0;
+        } else if (a && live != 1) {
             if (!playing)
                 sq_play();
-            live = 1;
-            rec_clock = 0.0f;
-            auto_step = -1;
-            for (i = 0; i < SQP_N; i++)
-                autom[i].have = 0;
+            live_begin();
         } else if (!a) {
             live = 0;
             erasing = 0;
