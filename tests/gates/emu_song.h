@@ -1,0 +1,18 @@
+/* The fixed song for the emu/host parity gate: SONG(instrument, algorithm, {notes}, velocity, hold_frames, tail_frames).
+ * Notes in parentheses. Parsed by emu_parity.mjs with a regex, and expanded by emu_ref.c: keep one SONG(...) per line, numbers only. */
+SONG(0, 0, (60, 64, 67), 100, 4096, 2048)
+SONG(1, 0, (36), 127, 4096, 2048)
+SONG(2, 3, (48, 55), 90, 4096, 2048)
+SONG(3, 1, (72), 64, 4096, 2048)
+SONG(4, 2, (60, 67, 72), 110, 4096, 2048)
+SONG(5, 0, (55), 100, 4096, 2048)
+SONG(6, 4, (62, 65), 100, 4096, 2048)
+SONG(7, 0, (60), 127, 4096, 2048)
+SONG(8, 5, (40, 47), 100, 4096, 2048)
+SONG(9, 0, (64), 80, 4096, 2048)
+SONG(10, 2, (57, 60, 64), 100, 4096, 2048)
+SONG(11, 1, (60), 100, 4096, 2048)
+SONG(12, 0, (48, 52, 55, 59), 100, 4096, 2048)
+SONG(13, 6, (67), 100, 4096, 2048)
+SONG(14, 0, (50, 57), 100, 4096, 2048)
+SONG(15, 3, (60), 100, 4096, 2048)
