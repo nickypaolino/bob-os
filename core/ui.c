@@ -1069,6 +1069,8 @@ SMALL void h1_button(int btn, int down)
 {
     sq_panel_sync();                             /* (the panel first shows the track in hand) */
     ui_button(btn, down);
+    if (!down && (unsigned)btn < H1_NBTN)        /* guarantee no sub-handler can leak a stuck held bit */
+        btn_held &= ~(1u << btn);
 }
 
 /* how long SAVE is held for each reset, in milliseconds */
@@ -2304,7 +2306,7 @@ SMALL uint32_t h1_button_leds(void)
         if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
         return m;
     }
-    if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
+    if (pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
     if (pt_mode == PM_EUCLID) {
         m |= (1u << H1_BTN_SEQ) | (1u << H1_BTN_ARP);
         if (euc_page || blink)
