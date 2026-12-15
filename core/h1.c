@@ -5,9 +5,14 @@
 SMALL const uint8_t *h1_knob_default(int inst, int algo)
 {
     /* Targeted sweet-spot overrides for specialized algorithms where def.knob0 lands on a boundary */
-    static const uint8_t K_URCHIN_KICK[4]  = {18, 55, 45, 25};
-    static const uint8_t K_URCHIN_COMB[4]  = {25, 42, 28, 30};
-    static const uint8_t K_URCHIN_SWARM[4] = {30, 48, 45, 28};
+    static const uint8_t K_URCHIN_BASS[4]  = {24, 52, 50, 30}; /* 1 FM BASS  */
+    static const uint8_t K_URCHIN_DUB[4]   = {26, 44, 50, 20}; /* 2 DUB CHORD */
+    static const uint8_t K_URCHIN_ACID[4]  = {22, 62, 50, 32}; /* 3 ACID FM  */
+    static const uint8_t K_URCHIN_BRASS[4] = {24, 48, 50, 22}; /* 4 FM BRASS */
+    static const uint8_t K_URCHIN_BELL[4]  = {32, 40, 50, 16}; /* 5 FM BELL  */
+    static const uint8_t K_URCHIN_CHAOS[4] = {28, 56, 50, 26}; /* 6 FM CHAOS */
+    static const uint8_t K_URCHIN_COMB[4]  = {25, 42, 28, 30}; /* 7 FM COMB  */
+    static const uint8_t K_URCHIN_SWARM[4] = {30, 48, 50, 24}; /* 8 FM SWARM */
     static const uint8_t K_BUSH_GROWL[4]   = {38, 48, 42, 48};
     static const uint8_t K_BUSH_OXIDE[4]   = {45, 42, 50, 32};
     static const uint8_t K_BUSH_SPEC[4]    = {32, 30, 74, 38};
@@ -15,8 +20,13 @@ SMALL const uint8_t *h1_knob_default(int inst, int algo)
     static const uint8_t K_BUSH_RAVE[4]    = {42, 62, 72, 40};
     static const uint8_t K_SLAB_TINE[4]    = {68, 22, 48, 28};
     static const uint8_t K_ORBIT_SHUT[4]   = {52, 58, 45, 35};
-    if (inst == 7) {                             /* URCHIN */
-        if (algo == 2) return K_URCHIN_KICK;
+    if (inst == 7) {                             /* ELEKTRIK URCHIN */
+        if (algo == 1) return K_URCHIN_BASS;
+        if (algo == 2) return K_URCHIN_DUB;
+        if (algo == 3) return K_URCHIN_ACID;
+        if (algo == 4) return K_URCHIN_BRASS;
+        if (algo == 5) return K_URCHIN_BELL;
+        if (algo == 6) return K_URCHIN_CHAOS;
         if (algo == 7) return K_URCHIN_COMB;
         if (algo == 8) return K_URCHIN_SWARM;
     } else if (inst == 15) {                     /* BUSH */

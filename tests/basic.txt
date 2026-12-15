@@ -37,7 +37,7 @@ wait 200
 said ELEKTRIK URCHIN. FM TONE
 turn ALGO 1
 wait 200
-said ELEKTRIK URCHIN. FM PERC
+said ELEKTRIK URCHIN. FM BASS
 turn K1 3
 wait 600
 said RATIO
@@ -65,7 +65,7 @@ tap HOME
 wait 50
 turn ALGO 1
 wait 200
-said ELEKTRIK URCHIN. FM KICK
+said ELEKTRIK URCHIN. DUB CHORD
 # live recording: REC held and PLAY; a key played goes into the pattern, REC ends the recording
 press REC
 wait 50

@@ -460,8 +460,8 @@ static SMALL void clear_step(SqStep *s)
 
 static SMALL void clear_pattern(SqPattern *p)
 {
-    /* the 8 default track instruments: Bonk, Cozy, Urchin, Lava, Tide, Haunt, Turbo, PIP */
-    static const InstDef *const DEF[SQ_TRACKS] = {&inst_bonk, &inst_cozy, &inst_urchin, &inst_lava,
+    /* the 8 default track instruments: Bonk, Bush, Elektrik Urchin, Lava, Tide, Haunt, Turbo, PIP */
+    static const InstDef *const DEF[SQ_TRACKS] = {&inst_bonk, &inst_shrub, &inst_urchin, &inst_lava,
                                                   &inst_tide, &inst_haunt, &inst_turbo, &inst_pip};
     uint8_t *b = (uint8_t *)p;
     uint32_t n;
@@ -2377,12 +2377,12 @@ SMALL void h1_bank_clear(void)
 }
 SMALL void h1_bank_clear_slot(int slot)
 {
-    /* 4 genre starter kits: BONK(6), URCHIN(7), BUSH(15), TILT(13) on ALL 4 + all 16 instruments covered */
+    /* 4 genre starter kits: T1=BONK(6), T2=BUSH(15), T3=ELEKTRIK URCHIN(7) on ALL 4 + all 16 instruments covered */
     static const uint8_t KIT[4][SQ_TRACKS] = {
-        {6, 8, 7, 15, 14, 9, 3, 13},     /* TECHNO:    BONK, ACID, URCHIN, BUSH, SLAB, LAVA, HAUNT, TILT */
-        {6, 12, 7, 15, 5, 4, 8, 13},     /* RAVE:      BONK, TURBO, URCHIN, BUSH, PIP, TIDE, ACID, TILT */
-        {6, 14, 7, 15, 0, 10, 1, 13},    /* DUB HYPNO: BONK, SLAB, URCHIN, BUSH, COZY, KNOT, ORBIT, TILT */
-        {6, 0, 7, 15, 9, 2, 11, 13}      /* HIP-HOP:   BONK, COZY, URCHIN, BUSH, LAVA, KOI, INK, TILT */
+        {6, 15, 7, 8, 14, 9, 3, 13},     /* TECHNO:    BONK, BUSH, ELEKTRIK URCHIN, ACID, STAB, LAVA, HAUNT, TILT */
+        {6, 15, 7, 12, 5, 4, 8, 13},     /* RAVE:      BONK, BUSH, ELEKTRIK URCHIN, TURBO, PIP, TIDE, ACID, TILT */
+        {6, 15, 7, 14, 0, 10, 1, 13},    /* DUB HYPNO: BONK, BUSH, ELEKTRIK URCHIN, STAB, COZY, KNOT, ORBIT, TILT */
+        {6, 15, 7, 0, 9, 2, 11, 13}      /* HIP-HOP:   BONK, BUSH, ELEKTRIK URCHIN, COZY, LAVA, KOI, INK, TILT */
     };
     int s = slot & 3, p, t;
     sq_reset();
