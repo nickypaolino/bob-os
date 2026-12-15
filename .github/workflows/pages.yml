@@ -53,6 +53,7 @@ jobs:
           rm -rf build/pages
           mkdir -p build/pages
           cp -R app/build/emu/. build/pages/
+          cp -R app/web/editor build/pages/editor
           # Drop intermediate Emscripten object directories so only static web assets are published
           rm -rf build/pages/o2 build/pages/web
           touch build/pages/.nojekyll
@@ -96,6 +97,7 @@ jobs:
           {
             echo "### Browser Emulator Deployed (${TAG} · \`${SHA}\`)"
             echo "- **Latest URL:** https://nickypaolino.github.io/bob-os/"
+            echo "- **Web Editor (+ Serum .fxp):** https://nickypaolino.github.io/bob-os/editor/"
             echo "- **Versioned URL:** https://nickypaolino.github.io/bob-os/${TAG}/"
           } >> "$GITHUB_STEP_SUMMARY"
           ls -lh build/pages "build/pages/${TAG}"

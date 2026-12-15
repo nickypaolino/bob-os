@@ -89,6 +89,17 @@ export function attach({ node, ac, status }) {
     document.body.appendChild(bar);
   }
 
+  // Quick link to the BOB OS Web Editor + Serum .fxp Importer
+  if (document.body && !document.getElementById("bob-emu-editor-link")) {
+    const ed = document.createElement("a");
+    ed.id = "bob-emu-editor-link";
+    ed.href = "./editor/";
+    ed.textContent = "Web Editor (+ Serum .fxp) ↗";
+    ed.title = "Open BOB OS Web Editor & Serum .fxp Preset Importer";
+    ed.style.cssText = "position:fixed;top:8px;right:196px;z-index:9999;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;color:#f0a830;background:rgba(12,16,20,0.86);border:1px solid rgba(240,168,48,0.42);border-radius:6px;padding:4px 9px;text-decoration:none;letter-spacing:0.02em;";
+    document.body.appendChild(ed);
+  }
+
   // Build/version badge (fetched uncached from ./version.json so exact build & URL are always visible)
   if (document.body && !document.getElementById("bob-emu-ver")) {
     fetch("./version.json", { cache: "no-store" })
