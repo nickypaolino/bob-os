@@ -52,16 +52,22 @@ int main(void)
         }
     }
 
-    /* 3. Tab 4 (SYS) + HOLD EDIT -> K1 toggles OPT_EGGS, K3 (-1) ignored, K3 (+1) opens Cartridge Bay C */
+    /* 3. Tab 4 (SYS) + HOLD EDIT -> K1 toggles OPT_EGGS, K3 (-1) ignored, K3 (+1 twice) resets instrument */
     h1_button(H1_BTN_EDIT, 1); step_ms(20u);
     h1_encoder(H1_ENC_K1, 1); step_ms(20u);
     assert(opt[OPT_EGGS] == 1);
     h1_encoder(H1_ENC_K3, -1); step_ms(20u); /* CCW bump ignored */
     assert(h1_settings_open() == 1 && h1_boot_stage() == 0);
-    h1_encoder(H1_ENC_K3, 1); step_ms(20u); /* CW turn jumps to Cartridge Bay C */
+    h1_encoder(H1_ENC_K3, 1); step_ms(20u);  /* 1st CW turn arms RESET INST */
+    h1_encoder(H1_ENC_K3, 1); step_ms(20u);  /* 2nd CW turn confirms RESET INST */
     h1_button(H1_BTN_EDIT, 0);
-    assert(h1_settings_open() == 0 && h1_boot_stage() == 2);
-    h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);
+    assert(h1_settings_open() == 1);
+    /* Close Settings Hub via HOME (on release), then tap SAVE to open Cartridge Bay */
+    h1_button(H1_BTN_HOME, 1); step_ms(20u); h1_button(H1_BTN_HOME, 0); step_ms(20u);
+    assert(h1_settings_open() == 0);
+    h1_button(H1_BTN_SAVE, 1); step_ms(20u); h1_button(H1_BTN_SAVE, 0); step_ms(20u);
+    assert(h1_boot_stage() == 2);
+    h1_button(H1_BTN_HOME, 1); step_ms(20u); h1_button(H1_BTN_HOME, 0); step_ms(20u);
     assert(h1_boot_stage() == 0);
 
     /* 4. Re-open Settings Hub, switch to Tab 1 (STUDIO) & Tab 2 (DSP), edit MIDI & 6T/16V */

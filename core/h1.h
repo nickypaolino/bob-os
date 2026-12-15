@@ -97,6 +97,7 @@ uint32_t h1_bank_size(void);
 void h1_bank_read(uint32_t off, uint8_t *dst, uint32_t n);
 int h1_bank_load(const void *blob, uint32_t size);
 void h1_bank_clear(void);
+void h1_bank_clear_slot(int slot);
 void h1_bank_meta(uint8_t *bpm, uint8_t *pat_mask, uint8_t *trk_cnt);
 
 /* 4-slot song cartridge bay + dedicated flash trash undo (port-provided flash ops) */

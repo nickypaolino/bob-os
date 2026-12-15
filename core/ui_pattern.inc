@@ -254,7 +254,6 @@ static SMALL void pt_rat_edit(int s, int col, int d, int clear)
 }
 static SMALL char *pt_tail(char *s) { while (*s) s++; return s; }
 static SMALL int pat_grid_shown(void) { return pt_mode != PM_PLAY; }
-static SMALL int pat_edit_busy(void) { return pt_mode != PM_PLAY || mix_open || sqi.live || pt_held || pt_wipe; }
 static SMALL int pt_abs(int k) { return pt_page * 16 + k; }
 
 static SMALL void pat_exit_notes(void)
@@ -993,7 +992,7 @@ static SMALL int pat_button(int btn, int down)
             toast(pt_clrlock ? "CLEAR LOCK: TURN" : "LOCK MODE", 0, 0, 0, -1);
             return 1;
         }
-        if (pt_mode == PM_NOTES && (btn == H1_BTN_SEL || btn == H1_BTN_SEQ || btn == H1_BTN_HOME || btn == H1_BTN_REC)) {
+        if (pt_mode == PM_NOTES && (btn == H1_BTN_SEL || btn == H1_BTN_SEQ || btn == H1_BTN_REC)) {
             btn_held |= 1u << btn;
             btn_fired[btn] = 3;
             seq_tap_ms = 0;
@@ -1107,8 +1106,12 @@ static SMALL int pat_button(int btn, int down)
         btn_held &= ~(1u << btn);
         if (page != PG_HOME)
             page = PG_HOME;
-        else if (pt_mode == PM_GRID && pt_drums() && pt_latch >= 0)
-            pt_latch = -1;                        /* first HOME exits Drum P-Lock menu back to Drum Grid */
+        else if (pt_mode == PM_NOTES) {
+            pt_nmask = 0;
+            pt_mode = PM_GRID;
+            toast("NOTES SET", 0, 0, 0, -1);
+        } else if (pt_mode == PM_GRID && pt_latch >= 0)
+            pt_latch = -1;                        /* first HOME unlatches Synth & Drum P-Lock back to Grid */
         else
             pt_set_mode(PM_PLAY, 1);
         return 1;
@@ -1626,7 +1629,8 @@ static SMALL int pat_key_leds(uint32_t *out)
     uint32_t m = 0;
     int i, slow = fractf(tsec * 2.2f) < 0.6f, fast = fractf(tsec * 6.0f) < 0.5f;
     if (!sqi.live && (btn_held >> H1_BTN_SEQ & 1u) && btn_fired[H1_BTN_SEQ] != 2) {
-        for (i = 0; i < SQ_TRACKS; i++)
+        int nt = sq_tracks_active();
+        for (i = 0; i < nt; i++)
             if (i == sqi.sel ? slow : sq_track_used(i))
                 m |= 1u << WHITE_KEY[i];
         for (i = 0; i < SQ_PATTERNS; i++)
@@ -1690,7 +1694,7 @@ static SMALL int pat_key_leds(uint32_t *out)
         on = (f & SQF_TRIG) || ((f & SQF_LOCK) && slow);
         if (pt_drums())
             on = ((f & SQF_TRIG) && (sq_drum_bits(sq_step(sqi.sel, s)) >> pt_drum & 1)) || ((f & SQF_LOCK) && slow);
-        if ((pt_held >> i & 1u) || (pt_drums() && pt_latch == s))
+        if ((pt_held >> i & 1u) || pt_latch == s)
             on = fast;
         if (sqi.playing && s == sqi.at)
             on = !on;
@@ -2826,7 +2830,7 @@ static SMALL void pt_do_undo(int redo)
     }
 }
 
-static uint8_t mix_from_hold_edit;
+static uint8_t mix_trk_page;                              /* Track Mix page: 0=P1 (LEVEL/PAN), 1=P2 (DRIVE/FILT) */
 
 static SMALL void mix_swap_inst(int d)
 {
@@ -2881,14 +2885,6 @@ static SMALL int mix_button(int btn, int down)
     if (btn == H1_BTN_GLO || btn == H1_BTN_HOME || btn == H1_BTN_PLAY || btn == H1_BTN_EDIT ||
         (mix_open == 2 && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP))) {
         btn_held &= ~(1u << btn);
-        if (btn == H1_BTN_EDIT) {
-            if (btn_fired[btn] == 3) {
-                mix_from_hold_edit = 0;
-                mix_enter(0, 0);
-                return 1;
-            }
-            mix_from_hold_edit = 0;
-        }
         if (btn_fired[btn])
             return 1;
         if (btn == H1_BTN_GLO) {
@@ -2901,6 +2897,7 @@ static SMALL int mix_button(int btn, int down)
             return 1;
         }
         if (btn == H1_BTN_HOME) {
+            mix_trk_page = 0;
             mix_enter(0, mix_open == 2);
             return 1;
         }
@@ -2911,8 +2908,12 @@ static SMALL int mix_button(int btn, int down)
         }
         if (btn == H1_BTN_EDIT) {
             if (mix_open == 1) {
-                if (now - btn_ms[H1_BTN_EDIT] < 350u)
-                    mix_enter(0, 0);              /* tap EDIT exits Track Mix; hold EDIT previews ALT DRIVE/FILT */
+                if (mix_trk_page == 0) {
+                    mix_trk_page = 1;             /* 2nd EDIT tap -> Track Mix P2 (DRIVE/FILT) */
+                } else {
+                    mix_trk_page = 0;             /* 3rd EDIT tap -> back to Instrument */
+                    mix_enter(0, 0);
+                }
                 return 1;
             }
             {
@@ -2961,10 +2962,7 @@ static SMALL int mix_encoder(int enc, int d)
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
         if (edit) {
             mix_swap_inst(d);
-            if (mix_open == 1 && mix_from_hold_edit)
-                btn_fired[H1_BTN_EDIT] = 3;
-            else
-                btn_fired[H1_BTN_EDIT] = 2;
+            btn_fired[H1_BTN_EDIT] = 2;
         } else if (mix_open == 1) {
             mix_swap_inst(d);                     /* 1-handed Track Mix: PRESETS swaps track instrument (1..15) */
         } else if (mix_tab == 1 || mix_tab == 2 || mix_tab == 4) {
@@ -2984,7 +2982,7 @@ static SMALL int mix_encoder(int enc, int d)
     mix_col = i;
     if (mix_open == 1) {
         const SqTrack *tk = &p->trk[sqi.sel];
-        int edit = !mix_from_hold_edit && ((btn_held >> H1_BTN_EDIT) & 1u);
+        int edit = mix_trk_page != 0;
         if (edit) {
             uint8_t td, tf;
             btn_fired[H1_BTN_EDIT] = 1;
@@ -3393,9 +3391,9 @@ static SMALL APART void draw_mixer(void)
     g_dim(1.0f);
 
     if (mix_open == 1) {
-        /* Track Mix (full-screen 240x240 v3; hold EDIT for DRIVE + DJ FILT) */
+        /* Track Mix (full-screen 240x240 v3; 1st EDIT = P1 LEVEL/PAN, 2nd EDIT = P2 DRIVE/FILT, 3rd EDIT = exit) */
         const SqTrack *tk = &p->trk[sqi.sel];
-        int edit = !mix_from_hold_edit && ((btn_held >> H1_BTN_EDIT) & 1u);
+        int edit = mix_trk_page != 0;
         f32 tw, sz, lw;
         d = put_s(title, "T");
         d = put_i(d, sqi.sel + 1);
@@ -3407,7 +3405,7 @@ static SMALL APART void draw_mixer(void)
         for (i = 0; i < nt; i++)
             rsquare(148.0f + (f32)i * 10.2f, 14.0f, 7.0f, i == sqi.sel ? 1.0f : 0.28f);
         if (edit)
-            g_text(230.0f, 24.0f, "ALT", 9.0f, 1.25f, 0.90f, 2);
+            g_text(230.0f, 24.0f, "P2", 9.0f, 1.25f, 0.90f, 2);
         if (edit) {
             uint8_t td, tf;
             eng_trk_fx_get(sqi.sel, &td, &tf);

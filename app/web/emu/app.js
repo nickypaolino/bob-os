@@ -53,7 +53,7 @@ export function attach({ node, ac, status }) {
   if (document.body && !document.getElementById("bob-emu-hint")) {
     const bar = document.createElement("div");
     bar.id = "bob-emu-hint";
-    bar.textContent = "Hold V = EDIT  |  Hold B = SEQ  |  Right-click / Shift-click: latch button";
+    bar.textContent = "EDIT: Track Mix P1/P2  |  SEQ: Grid/Euclid/Song  |  SAVE: Bay  |  V=EDIT B=SEQ";
     bar.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:8px;text-align:center;font:600 11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:#e6edf3;background:rgba(12,16,20,0.86);border:1px solid rgba(255,255,255,0.16);border-radius:6px;pointer-events:none;z-index:9999;padding:4px 10px;white-space:nowrap;";
     document.body.appendChild(bar);
   }

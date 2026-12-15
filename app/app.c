@@ -547,7 +547,7 @@ static int bank_slot_load(int slot)
         if (p)
             h1_bank_load(p + REC_BODY, bk.len[slot]);
     } else {
-        h1_bank_clear();
+        h1_bank_clear_slot(slot);
     }
     bk.saved = bk.seen = h1_bank_gen();
     bk.wait = 0;

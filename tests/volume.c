@@ -196,29 +196,27 @@ int main(void)
     go(60);
     CHECK(h1_volume_ring() == 0, "MASTER's own unrest does not bring the ring up");
 
-    /* ---- EDIT: a tap is still a tap, on the way up ---- */
+    /* ---- EDIT: 3-click Track Mix cycle (P1 -> P2 -> Home), no volume ring ---- */
     hud0 = st.hud;
     h1_button(H1_BTN_EDIT, 1);
     go(60);
     CHECK(st.hud == hud0, "EDIT down: nothing yet");
     h1_button(H1_BTN_EDIT, 0);
     go(40);
-    CHECK(st.hud == !hud0, "EDIT tapped: the knob strip is pinned");
-    CHECK(h1_volume_ring() == 0, "EDIT tapped: no ring");
+    CHECK(h1_volume_ring() == 0, "EDIT tapped (P1): no ring");
     go(400);
-    tap(H1_BTN_EDIT);
-    CHECK(st.hud == hud0, "EDIT tapped again: unpinned");
+    tap(H1_BTN_EDIT);                            /* P2 (DRIVE/FILT) */
+    tap(H1_BTN_EDIT);                            /* back to Home */
+    CHECK(st.hud == hud0, "EDIT 3-click returns to Home");
     CHECK(h1_global_volume() == -1, "EDIT let go without MASTER turned: everything's volume follows the knob");
 
-    /* ---- EDIT held: opens Track Mix (no INSTRUMENT volume ring popup), and is not a tap ---- */
+    /* ---- EDIT held: modifier only (no INSTRUMENT volume popup, does NOT open Track Mix) ---- */
     h1_button(H1_BTN_EDIT, 1);
     go(500);
-    CHECK(h1_volume_ring() == 0, "EDIT held: no INSTRUMENT volume popup (opens Track Mix)");
+    CHECK(h1_volume_ring() == 0, "EDIT held: no INSTRUMENT volume popup");
     h1_button(H1_BTN_EDIT, 0);
     go(40);
     CHECK(st.hud == hud0, "EDIT held is not a tap");
-    tap(H1_BTN_EDIT);                            /* close Track Mix back to HOME */
-    go(40);
     /* EDIT + MASTER quick-turn (before HOLD_EDIT threshold) still adjusts instrument volume */
     h1_button(H1_BTN_EDIT, 1);
     go(60);
@@ -307,7 +305,7 @@ int main(void)
     tap(H1_BTN_HOME);
 
     /* ---- grid edit: EDIT tapped does not toggle HUD or strip, EDIT + SELECT is still the volume ---- */
-    tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(60);     /* double-tap SEQ: Grid Edit */
+    tap(H1_BTN_SEQ); go(60);                      /* 1x SEQ: Grid Edit */
     hud0 = st.hud;
     tap(H1_BTN_EDIT);
     go(100);
@@ -315,7 +313,7 @@ int main(void)
     turn(-5);
     go(100);
     CHECK(vol() == 25 && !strcmp(h1_grid_header(0), "T01 GRID"), "EDIT + SELECT in Grid: the volume, grid stays");
-    tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(100);    /* double-tap SEQ: exit Grid */
+    tap(H1_BTN_HOME); go(100);                    /* HOME: exit Grid */
 
     /* ---- saved, and loaded ---- */
     inst(0);
@@ -340,7 +338,7 @@ int main(void)
     CHECK(h1_instrument_volume(2) == 0 && h1_instrument_volume(4) == 100 && h1_instrument_volume(6) == 100,
           "nonsense where the volume is: full, not an instrument gone quiet");
 
-    /* ---- the resets ---- */
+    /* ---- instrument reset moved to SETTINGS -> SYS ALT K3 (SAVE hold only quick-saves!) ---- */
     h1_init(44100);
     go(100);
     inst(2);
@@ -349,13 +347,17 @@ int main(void)
     set_vol(60);
     inst(2);
     hold(H1_BTN_SAVE, 1300);
-    CHECK(vol() == 30, "SAVE held to the algorithm's reset: the volume is the instrument's, and stays");
-    hold(H1_BTN_SAVE, 2800);
-    CHECK(vol() == 100 && h1_instrument_volume(5) == 60, "SAVE held to the instrument's reset: it is at full, the others as they were");
-    set_vol(45);
-    hold(H1_BTN_SAVE, 4600);
-    for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == 100, "SAVE held to the end: every instrument at full");
+    CHECK(vol() == 30, "SAVE hold quick-saves and never resets volume");
+    /* Reset instrument 2 via SETTINGS -> SYS ALT K3 (2 CW turns) */
+    h1_button(H1_BTN_EDIT, 1); go(20); h1_button(H1_BTN_GLO, 1); go(20);
+    h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_EDIT, 0); go(20);
+    h1_encoder(H1_ENC_SELECT, -1); /* Tab 0 -> Tab 4 (SYS) */
+    h1_button(H1_BTN_EDIT, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_button(H1_BTN_EDIT, 0); go(20);
+    tap(H1_BTN_HOME); go(20);
+    CHECK(vol() == 100 && h1_instrument_volume(5) == 60, "SYS ALT RESET resets current instrument volume, others untouched");
 
     /* ---- MASTER after it has been the instrument's: everything's volume waits for the knob ---- */
     h1_init(44100);

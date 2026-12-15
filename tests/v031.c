@@ -179,17 +179,19 @@ int main(void)
     }
     go(300);
 
-    /* ---- EDIT on a page: home, with the knob strip (#49) ---- */
-    st.hud = 0;
+    /* ---- EDIT cycles Track Mix P1 -> P2 -> Home ---- */
     tap(H1_BTN_FX);
     CHECK(h1_page() == PG_FX, "FX opens its page");
     tap(H1_BTN_EDIT);
-    CHECK(h1_page() == PG_HOME && st.hud == 1, "EDIT there: home, the knob strip up");
+    CHECK(h1_page() == PG_HOME, "EDIT from FX opens Track Mix P1");
     tap(H1_BTN_EDIT);
-    CHECK(st.hud == 0, "EDIT at home: as before, the strip down");
+    tap(H1_BTN_EDIT);
+    CHECK(h1_page() == PG_HOME, "3rd EDIT returns to Home");
 
-    /* ---- SELECT goes on from SEQ to MIDI and SETUP ---- */
-    tap(H1_BTN_SEQ);
+    /* ---- SELECT goes on from ARP -> SEQ -> MIDI -> SETUP -> PLAY -> FX ---- */
+    tap(H1_BTN_ARP);
+    h1_encoder(H1_ENC_SELECT, 1);
+    CHECK(h1_page() == PG_SEQ, "SELECT from ARP: SEQ");
     h1_encoder(H1_ENC_SELECT, 1);
     CHECK(h1_page() == PG_MIDI, "SELECT from SEQ: MIDI");
     h1_encoder(H1_ENC_SELECT, 1);
@@ -200,7 +202,8 @@ int main(void)
     tap(H1_BTN_HOME);
     go(300);
     h1_encoder(H1_ENC_K1, -1);                   /* (home: a knob of the instrument's) */
-    tap(H1_BTN_SEQ);
+    tap(H1_BTN_ARP);
+    h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_K1, -1);

@@ -132,12 +132,11 @@ static uint32_t vrng = 0x9E3779B9u;
 static f32 name_t = 0.0f;                        /* seconds since the instrument came up */
 static f32 page_t = 9.0f;                        /* seconds since the page opened */
 static f32 knob_touch[4] = {9.0f, 9.0f, 9.0f, 9.0f};
+static int hud_active_k = -1;                     /* last turned K1-K4 for auto-HUD highlight */
 static int active_col = 0;
 static f32 col_v[4], col_vv[4];                  /* the gauges, eased */
 static char toast_s[24];
 static f32 toast_t = 9.0f;
-static f32 swap_hint_t = 9.0f;
-static uint8_t swap_hint_n;
 static f32 vol_t = 9.0f;                         /* seconds since MASTER last moved */
 static int vol_seen = -1;
 /* MASTER is a knob with end stops: it says where it stands and nothing else. Turned with EDIT held it
@@ -306,7 +305,6 @@ static APART void value_text_of(int pg, int i, int val, char *out)
 /* the pattern sequencer's panel (ui_pattern.inc, further down) */
 static int mix_open;
 static uint32_t seq_tap_ms;
-static uint8_t seq_grid_was;
 static int mix_key(int key, int down);
 static int mix_button(int btn, int down);
 static int pat_key(int key, int down);
@@ -505,8 +503,11 @@ static SMALL void ui_midi(uint8_t status, uint8_t d1, uint8_t d2)
         } else {
             int ki = d1 - 20, kv = ((d2 & 127) * 100 + 63) / 127;
             if (!pat_midi_cc(ki, kv)) {
+                int j;
                 KNOBS_NOW(st.inst)[ki] = (uint8_t)kv;
-                knob_touch[ki] = 0.0f;
+                hud_active_k = ki;
+                for (j = 0; j < 4; j++)
+                    knob_touch[j] = 0.0f;
                 mark_dirty();
             }
         }
@@ -914,19 +915,15 @@ static SMALL void ui_button(int btn, int down)
         pt_do_undo(btn == H1_BTN_OCTUP);
         return;
     }
-    if (down && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && (btn_held & (1u << H1_BTN_SEQ))) {
+    if (down && btn == H1_BTN_OCTDN && (btn_held & (1u << H1_BTN_SEQ))) {
         btn_held |= 1u << btn;
         btn_ms[btn] = now;
         btn_fired[btn] = 3;
         btn_fired[H1_BTN_SEQ] = 3;
         seq_tap_ms = 0;
         pat_cancel_erase();
-        if (btn == H1_BTN_OCTDN) {
-            sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
-            toast("CLR SEQ+OCT+ UNDO", 0, 0, 0, -1);
-        } else {
-            pt_do_undo(0);
-        }
+        sq_post(SQ_CLEAR, SQC_TRACK, 0, 0);
+        toast("CLR EDIT+OCT- UNDO", 0, 0, 0, -1);
         return;
     }
     if (btn == H1_BTN_EDIT) {
@@ -965,21 +962,20 @@ static SMALL void ui_button(int btn, int down)
             open_page(PG_GLO);
         if (btn == H1_BTN_SEQ && now - btn_ms[H1_BTN_SEQ] < 450u) {
             sq_info(&sqi);
-            if (pt_drums()) {
-                int target = pt_mode != PM_PLAY ? PM_PLAY : PM_GRID;
-                seq_tap_ms = 0;
-                page = PG_HOME;
-                pt_set_mode(target, 1);
-            } else if (seq_tap_ms && now - seq_tap_ms < 380u) {
-                int target = seq_grid_was ? PM_PLAY : PM_GRID;
-                seq_tap_ms = 0;
-                page = PG_HOME;
-                pt_set_mode(target, 1);
+            seq_tap_ms = 0;
+            page = PG_HOME;
+            if (pt_mode == PM_PLAY) {
+                pt_set_mode(PM_GRID, 1);
+            } else if (pt_mode == PM_GRID || pt_mode == PM_NOTES) {
+                euc_enter();
+            } else if (pt_mode == PM_EUCLID) {
+                pt_drop_holds();
+                pt_mode = PM_SONG;
+                pt_strip = 0;
+                song_mute_edit = 0;
+                toast("SONG MODE", 0, 0, 0, -1);
             } else {
-                uint8_t was_grid = (uint8_t)(pt_mode != PM_PLAY);
-                open_page(PG_SEQ);
-                seq_tap_ms = now;
-                seq_grid_was = was_grid;
+                pt_set_mode(PM_PLAY, 1);
             }
         }
         if (btn == H1_BTN_HOME) {
@@ -988,18 +984,13 @@ static SMALL void ui_button(int btn, int down)
             page = PG_HOME;
         }
         if (btn == H1_BTN_SAVE) {
-            dirty = save_asked = 1;
-            dirty_ms = now - 5000u;
-            toast("SAVED", 0, 0, 0, -1);
+            slots_open();
         }
-        if (btn == H1_BTN_EDIT) {
-            if (page != PG_HOME) {          /* on a page: home, with the knob strip up (#49) */
-                page = PG_HOME;
-                env_sub = lfo_sub = 0;
-                st.hud = 1;
-            } else
-                st.hud ^= 1;
-            mark_dirty();
+        if (btn == H1_BTN_EDIT && now - btn_ms[H1_BTN_EDIT] < 400u) {
+            page = PG_HOME;
+            env_sub = lfo_sub = 0;
+            mix_trk_page = 0;
+            mix_enter(1, 0);
         }
         return;
     }
@@ -1107,15 +1098,6 @@ SMALL void h1_toast(const char *text)
 
 static APART void holds(void)
 {
-    /* hold EDIT: opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT), suppressed on PG_ENV/PG_LFO */
-    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_EDIT)) && !(btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_EDIT] && !pat_edit_busy() &&
-        now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
-        btn_fired[H1_BTN_EDIT] = 2;
-        if (page != PG_ENV && page != PG_LFO && page != PG_MIDI && page != PG_PLAY) {
-            mix_from_hold_edit = 1;
-            mix_enter(1, 0);
-        }
-    }
     if ((btn_held & (1u << H1_BTN_SEL)) && !btn_fired[H1_BTN_SEL] && now - btn_ms[H1_BTN_SEL] > 550u && st.keys[3]) {
         btn_fired[H1_BTN_SEL] = 1;               /* (its light means HOLD: hold it to let everything go) */
         st.keys[3] = 0;
@@ -1127,49 +1109,12 @@ static APART void holds(void)
         btn_fired[H1_BTN_GLO] = 1;
         mix_enter(mix_open == 2 ? 0 : 2, 1);
     }
-    /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
-     * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
-    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
-        int i;
+    /* hold SAVE (>450ms): quick-save active state/slot (Factory Reset moved safely to SETTINGS -> SYS ALT) */
+    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > 450u) {
         btn_fired[H1_BTN_SAVE] = 1;
-        knobs_default(st.inst, st.ip[st.inst].algo);
-        for (i = 0; i < 4; i++)
-            knob_touch[i] = 0.0f;                /* (the strip shows where they went) */
-        toast(insts[st.inst]->algo[st.ip[st.inst].algo], 0, 0, " RESET", -1);
-        mark_dirty();
-    }
-    if ((btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] == 1 && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_INST) {
-        int alg = st.ip[st.inst].algo, i;
-        btn_fired[H1_BTN_SAVE] = 2;
-        st.ip[st.inst] = insts[st.inst]->def;
-        knobs_default(st.inst, -1);
-        inst_mod_default(st.inst);
-        vis.algo_prev = alg;
-        vis.algo = st.ip[st.inst].algo;
-        vis.algo_t = 0.0f;
-        for (i = 0; i < 4; i++)
-            knob_touch[i] = 0.0f;
-        toast(insts[st.inst]->name, 0, 0, " RESET", -1);
-        mark_dirty();
-    }
-    if ((btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] == 2 && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALL) {
-        int i;                                   /* still held: everything, as it was the first time it was switched on */
-        btn_fired[H1_BTN_SAVE] = 3;
-        for (i = 0; i < NINST; i++) {
-            st.ip[i] = insts[i]->def;
-            knobs_default(i, -1);
-            inst_mod_default(i);
-        }
-        st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
-        st.glo[0] = 112;
-        st.glo[1] = 0;
-        st.glo[2] = 50;
-        st.glo[3] = 100;
-        st.octave = 0;
-        st.hud = 0;
-        eng_post(EV_UNLATCH, 0);
-        toast("ALL RESET", 0, 0, 0, -1);
-        mark_dirty();
+        dirty = save_asked = 1;
+        dirty_ms = now - 5000u;
+        toast("SAVED", 0, 0, 0, -1);
     }
     if ((btn_held & (1u << H1_BTN_HOME)) && !btn_fired[H1_BTN_HOME] && now - btn_ms[H1_BTN_HOME] > 700u) {
         btn_fired[H1_BTN_HOME] = 1;
@@ -1224,8 +1169,11 @@ static SMALL void goto_page(int pg)
 static SMALL void set_knob(int i, int v)
 {
     uint8_t *k = &KNOBS_NOW(st.inst)[i], was = *k;
+    int j;
     *k = (uint8_t)iclamp(v, 0, 100);
-    knob_touch[i] = 0.0f;
+    hud_active_k = i;
+    for (j = 0; j < 4; j++)
+        knob_touch[j] = 0.0f;
     mark_dirty();
     if (*k != was && eng_midi_fn)                /* out as CC 20-23, as they come in */
         eng_mout3(0xB0u, (uint8_t)(20 + i), (uint8_t)((*k * 127 + 50) / 100));
@@ -1342,14 +1290,10 @@ static SMALL void ui_encoder(int enc, int d)
             btn_fired[H1_BTN_EDIT] = 2;
             set_instrument(((st.inst + d) % NINST + NINST) % NINST);
         } else {
-            int t;
+            int nt = sq_tracks_active(), t;
             sq_info(&sqi);
-            t = ((sqi.sel + (d < 0 ? -1 : 1)) % SQ_TRACKS + SQ_TRACKS) % SQ_TRACKS;
+            t = ((sqi.sel + (d < 0 ? -1 : 1)) % nt + nt) % nt;
             sq_post(SQ_SELECT, t, 0, 0);
-            if (swap_hint_n < 3) {
-                swap_hint_t = 0.0f;
-                swap_hint_n++;
-            }
         }
         break;
     case H1_ENC_ALGO:
@@ -1682,14 +1626,15 @@ static SMALL void draw_hud(void)
     const InstDef *in = insts[st.inst];
     int i;
     for (i = 0; i < 4; i++) {
-        f32 a = st.hud ? 0.9f : 1.0f - smooth01((knob_touch[i] - 0.9f) / 0.5f);
+        f32 a = 1.0f - smooth01((knob_touch[i] - 1.8f) / 0.5f);
         f32 x0 = 8.0f + (f32)i * 58.0f, w = 50.0f, v = vk[i];
+        f32 ka = (hud_active_k < 0 || i == hud_active_k) ? a : a * 0.62f;
         if (a <= 0.01f)
             continue;
         g_mode(G_PAINT);
         g_rect(x0 - 4.0f, 0.0f, w + 8.0f, 30.0f, 0.0f);
         g_mode(G_MAX);
-        g_dim(a);
+        g_dim(ka);
         g_line(x0, 7.0f, x0 + w, 7.0f, 2.0f, 0.3f);
         g_line(x0, 7.0f, x0 + w * v, 7.0f, 4.0f, 1.0f);
         fit_text(x0 + w * 0.5f, 15.0f, in->knob[i], 10.0f, w, 1.0f);
@@ -1711,7 +1656,7 @@ static SMALL void draw_toast(void)
     g_mode(G_MAX);
     g_dim(a);
     if (hi_bar)
-        wlc_box(120.0f - w * 0.5f - 10.0f, y - 6.0f, w + 20.0f, 26.0f, 1.0f, 0.45f);
+        wlc_box(120.0f - w * 0.5f - 10.0f, y - 6.0f, w + 20.0f, 26.0f, 1.4f, 0.72f);
     fit_text(120.0f, y, toast_s, 15.0f, 220.0f, 1.0f);
     if (toast_pips >= 0)
         for (i = 0; i < NALGOS(st.inst); i++) {
@@ -1838,22 +1783,7 @@ static SMALL void draw_seq_mark(void)
 
 static SMALL void draw_hold_bar(void)
 {
-    f32 frac = 0.0f;
-    int save_mode = 0;
-    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] < 3 && now - btn_ms[H1_BTN_SAVE] > 280u) {
-        frac = sat((f32)(now - btn_ms[H1_BTN_SAVE]) / (f32)HOLD_RESET_ALL);
-        save_mode = 1;
-    } else
-        return;
-    g_mode(G_PAINT);
-    g_rect(10.0f, 224.0f, 220.0f, 4.0f, 0.0f);
-    g_mode(G_MAX);
-    g_rect(12.0f, 225.0f, 216.0f, 2.0f, 0.22f);
-    g_rect(12.0f, 225.0f, 216.0f * frac, 2.0f, 1.0f);
-    if (save_mode) {
-        g_rect(12.0f + 216.0f * ((f32)HOLD_RESET_ALGO / (f32)HOLD_RESET_ALL), 224.0f, 1.5f, 4.0f, 0.7f);
-        g_rect(12.0f + 216.0f * ((f32)HOLD_RESET_INST / (f32)HOLD_RESET_ALL), 224.0f, 1.5f, 4.0f, 0.7f);
-    }
+    /* Factory reset moved safely to SETTINGS -> SYS ALT */
 }
 
 static SMALL f32 lfo_wave_val(int shape, int pol, f32 ph)
@@ -2044,7 +1974,6 @@ SMALL void ui_frame(uint32_t now_ms)
     page_t += dt;
     toast_t += dt;
     set_rx_t += dt;
-    swap_hint_t += dt;
     if (pfx_ui_mask)
         toast_t = 0.0f;                          /* keep active punch-in FX preset name on screen while held */
     vol_t += dt;
@@ -2090,17 +2019,6 @@ SMALL void ui_frame(uint32_t now_ms)
         draw_seq_mark();
         pat_draw_play_status();
         draw_toast();
-        if (swap_hint_t < 2.4f && !mix_open && !sqi.steprec && page == PG_HOME) {
-            f32 ha = 1.0f - smooth01((swap_hint_t - 1.6f) / 0.8f);
-            if (ha > 0.02f) {
-                g_mode(G_PAINT);
-                g_rect(54.0f, 212.0f, 132.0f, 14.0f, 0.0f);
-                g_mode(G_MAX);
-                g_dim(ha * 0.65f);
-                g_text(120.0f, 215.0f, "EDIT+PRESET: INST", 10.0f, 1.3f, 1.0f, 1);
-                g_dim(1.0f);
-            }
-        }
         draw_name();
         }
     } else {
@@ -2305,7 +2223,7 @@ SMALL void h1_key_glow(uint32_t *mid, uint32_t *low)
     uint32_t beats = 1u << WHITE_KEY[0] | 1u << WHITE_KEY[4] | 1u << WHITE_KEY[8] | 1u << WHITE_KEY[12];
     uint32_t all, lit;
     int m;
-    if (mix_open == 2) {
+    if (mix_open == 2 || set_open || boot_stage) {
         *mid = *low = 0u;
         return;
     }
@@ -2368,7 +2286,7 @@ SMALL uint32_t h1_button_leds(void)
         return m;
     }
     if (mix_open == 1) {
-        m |= 1u << H1_BTN_EDIT;
+        if (!mix_trk_page || blink) m |= 1u << H1_BTN_EDIT;
         if (st.keys[3]) m |= 1u << H1_BTN_SEL;
         if (seq.playing) m |= 1u << H1_BTN_PLAY;
         if (sqi.live == 1) m |= 1u << H1_BTN_REC;

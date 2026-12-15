@@ -120,9 +120,7 @@ static SMALL int boot_button(int btn, int down)
         btn_ms[btn] = now;
         btn_fired[btn] = 3;
         if (btn == H1_BTN_HOME) {
-            slot_save_hold = 0;
-            slot_del_arm = -1;
-            boot_stage = BOOT_NONE;
+            btn_fired[btn] = 0;                   /* release exits Bay; 700ms hold triggers universal HUSH panic */
             return 1;
         }
         if (btn == H1_BTN_PLAY) {
@@ -153,7 +151,10 @@ static SMALL int boot_button(int btn, int down)
             return 1;
         }
         if (btn == H1_BTN_SAVE) {
-            if (btn_held >> H1_BTN_EDIT & 1u) {
+            int act = (slot_ops && slot_ops->active) ? slot_ops->active() : -1;
+            H1SlotMeta m;
+            int occ = (slot_ops && slot_ops->meta && slot_ops->meta(slot_cur, &m) == 0 && m.used);
+            if ((btn_held >> H1_BTN_EDIT & 1u) || slot_cur == act || !occ) {
                 slots_do_save(slot_cur);
             } else {
                 slot_save_hold = 1;
@@ -165,9 +166,15 @@ static SMALL int boot_button(int btn, int down)
     }
     /* Key-up in BOOT_SLOTS */
     btn_held &= ~(1u << btn);
+    if (btn == H1_BTN_HOME && !btn_fired[btn]) {
+        slot_save_hold = 0;
+        slot_del_arm = -1;
+        boot_stage = BOOT_NONE;
+        return 1;
+    }
     if (btn == H1_BTN_SAVE && slot_save_hold) {
         slot_save_hold = 0;
-        toast("HOLD SAVE / ED+SV", 0, 0, 0, -1);
+        toast("HOLD SAVE TO OVERWRITE", 0, 0, 0, -1);
     }
     return 1;
 }
@@ -439,7 +446,7 @@ static SMALL int wlc_pop4(uint8_t m)
 static SMALL APART void draw_cartridge_bay(void)
 {
     static const char *const ACTS[4] = {"LOAD", "WRITE", "DELX2", "UNDO"};
-    static const char *const KEYS[4] = {"PLAY", "ED+SV", "BK8", "BK10"};
+    static const char *const KEYS[4] = {"PLAY", "SAVE", "BK8", "BK10"};
     int act = (slot_ops && slot_ops->active) ? iclamp(slot_ops->active(), 0, 3) : 0;
     int trash = (slot_ops && slot_ops->trash_origin) ? slot_ops->trash_origin() : -1;
     int busy = (slot_ops && slot_ops->busy) ? slot_ops->busy() : 0;
@@ -528,8 +535,9 @@ static SMALL APART void draw_cartridge_bay(void)
         g_text(228.0f, 178.0f, busy ? "SAVING" : trash >= 0 ? "UNDO OK" : "4 SLOTS",
                8.5f, 1.15f, trash >= 0 ? 0.88f : 0.45f, 2);
     } else {
-        g_text(12.0f, 157.0f, "EMPTY CARTRIDGE", 12.0f, 1.55f, 0.55f, 0);
-        g_text(12.0f, 178.0f, "PRESS PLAY TO START NEW", 8.5f, 1.1f, 0.50f, 0);
+        static const char *const VIBE[4] = {"NEW: TECHNO", "NEW: RAVE", "NEW: DUB HYPNO", "NEW: HIP-HOP"};
+        g_text(12.0f, 157.0f, VIBE[slot_cur & 3], 12.0f, 1.55f, 0.72f, 0);
+        g_text(12.0f, 178.0f, "PLAY TO START KIT", 8.5f, 1.1f, 0.50f, 0);
         g_text(228.0f, 178.0f, busy ? "SAVING" : trash >= 0 ? "UNDO OK" : "4 SLOTS",
                8.5f, 1.15f, trash >= 0 ? 0.88f : 0.45f, 2);
     }

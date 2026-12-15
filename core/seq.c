@@ -2375,6 +2375,24 @@ SMALL void h1_bank_clear(void)
     if (st.seq[0] == SEQ_STEP)
         sq_enter();
 }
+SMALL void h1_bank_clear_slot(int slot)
+{
+    /* 4 genre starter kits across all 16 instruments (BONK=6 on T1, TILT=13 on T8 in all 4):
+     * 0=TECHNO, 1=RAVE, 2=DUB HYPNO, 3=HIP-HOP */
+    static const uint8_t KIT[4][SQ_TRACKS] = {
+        {6, 8, 7, 14, 9, 15, 3, 13},     /* TECHNO:    BONK, ACID, URCHIN, SLAB, LAVA, BUSH, HAUNT, TILT */
+        {6, 12, 15, 5, 4, 8, 11, 13},    /* RAVE:      BONK, TURBO, BUSH, PIP, TIDE, ACID, INK, TILT */
+        {6, 14, 0, 2, 10, 1, 3, 13},     /* DUB HYPNO: BONK, SLAB, COZY, KOI, KNOT, ORBIT, HAUNT, TILT */
+        {6, 0, 9, 2, 11, 7, 1, 13}       /* HIP-HOP:   BONK, COZY, LAVA, KOI, INK, URCHIN, ORBIT, TILT */
+    };
+    int s = slot & 3, p, t;
+    sq_reset();
+    for (p = 0; p < SQ_PATTERNS; p++)
+        for (t = 0; t < SQ_TRACKS; t++)
+            bank.pat[p].trk[t].part = (uint8_t)(KIT[s][t] * NALGO);
+    if (st.seq[0] == SEQ_STEP)
+        sq_enter();
+}
 SMALL void h1_bank_meta(uint8_t *bpm, uint8_t *pat_mask, uint8_t *trk_cnt)
 {
     int i, pm = 0, tc = 0;

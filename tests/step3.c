@@ -38,7 +38,7 @@ static void press(int k) { key(k, 1); key(k, 0); }
 static const int W[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 enum { SF_FILL = 4, SF_COPY, SF_PASTE, SF_CLEAR, SF_NOTE, SF_TAP };
-static void grid(void) { tap(H1_BTN_SEQ); tap(H1_BTN_SEQ); go(30); }
+static void grid(void) { if (h1_button_leds() & (1u << H1_BTN_SEQ)) tap(H1_BTN_HOME); else tap(H1_BTN_SEQ); go(30); }
 static void seq_w(int w) { h1_button(H1_BTN_SEQ, 1); go(15); press(W[w]); h1_button(H1_BTN_SEQ, 0); go(30); }
 static void seq_bk(int b) { h1_button(H1_BTN_SEQ, 1); go(15); press(BK[b]); h1_button(H1_BTN_SEQ, 0); go(30); }
 static SqInfo info(void) { SqInfo q; sq_info(&q); return q; }
@@ -279,9 +279,9 @@ int main(void)
     go(500);
     press(W[1]);
     CHECK(sq_drum_bits(sq_step(0, 1)) == 1 << 2, "a white key puts that lane's drum on the step");
-    tap(H1_BTN_SEQ); go(30);
+    tap(H1_BTN_HOME); go(30);
     press(W[3]);
-    CHECK(!sq_step_used(0, 3), "single-tap SEQ on BONK exits Grid back to PLAY");
+    CHECK(!sq_step_used(0, 3), "HOME on BONK exits Grid back to PLAY");
 
     /* ---- original REC armed, single vs double SEQ, long-hold SEQ, headers ---- */
     fresh();
@@ -295,17 +295,18 @@ int main(void)
     key(W[0], 1); go(60); key(W[0], 0); go(30);
     CHECK(info().live == 1 && info().playing && sq_step_used(0, 0), "first note press starts transport and records step 1");
     tap(H1_BTN_REC); stop();
-    /* SEQ + OCT- clears active track; undoable via SEQ + OCT+ (and EDIT + OCT-) */
+    /* SEQ + OCT- clears active track; undoable via EDIT + OCT- */
     h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_SEQ, 0); go(30);
     CHECK(!sq_track_used(0), "SEQ + OCT- clears active track pattern");
-    h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_OCTUP); h1_button(H1_BTN_SEQ, 0); go(30);
-    CHECK(sq_step_used(0, 0), "SEQ + OCT+ undoes track clear");
-    /* Single-tap EDIT toggles HUD; single-tap SEQ opens PG_SEQ; double-tap SEQ enters/exits Grid */
+    h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
+    CHECK(sq_step_used(0, 0), "EDIT + OCT- undoes track clear");
+    /* 1x EDIT opens Track Mix P1 (2x P2, 3x exit); 1x SEQ enters Grid directly; ARP+SELECT opens PG_SEQ */
     fresh();
     tap(H1_BTN_EDIT); press(W[0]);
-    CHECK(st.hud == 1 && !sq_step_used(0, 0), "single-tap EDIT toggles HUD in PLAY without entering Grid");
-    tap(H1_BTN_SEQ); go(420);
-    CHECK(h1_page() == 7, "single-tap SEQ opens PG_SEQ");
+    CHECK(!sq_step_used(0, 0), "single-tap EDIT opens Track Mix in PLAY without entering Grid");
+    tap(H1_BTN_HOME);
+    tap(H1_BTN_ARP); enc(H1_ENC_SELECT, 1);
+    CHECK(h1_page() == 7, "ARP + SELECT opens PG_SEQ");
     tap(H1_BTN_HOME);
     grid();
     CHECK(!strcmp(h1_grid_header(0), "T01 GRID") && !strcmp(h1_grid_header(1), "P1"), "double-tap SEQ enters the grid: T01 GRID, P1");
@@ -337,9 +338,9 @@ int main(void)
                 found = 1;
         CHECK(found, "live rec records black keys (sharps/flats) cleanly");
     }
-    /* PG_SEQ K1 edits TRK LEN */
+    /* PG_SEQ K1 edits TRK LEN (reached via ARP + SELECT) */
     fresh();
-    tap(H1_BTN_SEQ);
+    tap(H1_BTN_ARP); enc(H1_ENC_SELECT, 1);
     for (i = 0; i < 4; i++) enc(H1_ENC_K1, -1);
     CHECK(sq_pattern()->trk[0].len == 12, "PG_SEQ K1 sets TRK LEN");
     tap(H1_BTN_HOME);
@@ -427,17 +428,22 @@ int main(void)
     CHECK(!(h1_button_leds() >> H1_BTN_OCTUP & 1u) && (h1_button_leds() >> H1_BTN_OCTDN & 1u), "page 2 of 2 lights OCT-");
     /* PLAY mode SEQ-held key LEDs (no mute LEDs in PLAY+SEQ), double-tap SEQ exits Grid, EDIT+OCT- inside Mixer */
     tap(H1_BTN_HOME);
-    h1_button(H1_BTN_SEQ, 1); go(30);
-    CHECK((h1_key_leds() >> W[0] & 1u) && !(h1_key_leds() >> W[8] & 1u) && (h1_key_leds() >> BK[0] & 1u),
-          "PLAY + SEQ lights track/pattern LEDs without mute LEDs");
-    h1_button(H1_BTN_SEQ, 0); go(420);
+    h1_button(H1_BTN_SEQ, 1);
+    {
+        uint32_t kl = 0;
+        for (i = 0; i < 12; i++) { kl |= h1_key_leds(); go(40); }
+        CHECK((kl >> W[0] & 1u) && !(kl >> W[8] & 1u) && (kl >> BK[0] & 1u),
+              "PLAY + SEQ lights track/pattern LEDs without mute LEDs");
+    }
+    h1_button(H1_BTN_SEQ, 0); go(30);
     grid();
     tap(H1_BTN_OCTDN);
     press(W[8]);
-    CHECK(sq_step_used(0, 8), "double-tap SEQ entered Grid cleanly");
-    grid();
+    CHECK(sq_step_used(0, 8), "1x SEQ entered Grid cleanly");
+    tap(H1_BTN_HOME); go(30);                     /* 1st HOME unlatches Synth P-Lock */
+    tap(H1_BTN_HOME); go(30);                     /* 2nd HOME exits Grid back to PLAY */
     key(W[9], 1); go(20); key(W[9], 0);
-    CHECK(!sq_step_used(0, 9), "double-tap SEQ exits Grid back to PLAY");
+    CHECK(!sq_step_used(0, 9), "HOME unlatches then exits Grid back to PLAY");
     h1_button(H1_BTN_EDIT, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_EDIT, 0); go(30);
     CHECK(sq_step_used(0, 0) && !sq_step_used(0, 8) && !strcmp(h1_toast_now(), "UNDO"), "EDIT + OCT- undoes in PLAY mode too");
     h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
@@ -499,14 +505,14 @@ int main(void)
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(strcmp(nm, "MIX TAB") != 0, "HOME closes Master Mixer");
 
-        /* 1x GLO opens GLOBAL directly; HOLD EDIT (from PLAY) opens Track Mix (LEVEL, PAN, ECHO, SPACE + ALT DRIVE/FILT) */
+        /* 1x GLO opens GLOBAL directly; 1x EDIT opens Track Mix P1, 2x EDIT -> P2 (DRIVE/FILT), 3x EDIT -> exit */
         fresh();
         tap(H1_BTN_GLO); go(30);
         CHECK(h1_page() == 5, "1x GLO opens GLOBAL page directly");
         tap(H1_BTN_HOME); go(30);
-        h1_button(H1_BTN_EDIT, 1); go(450); h1_button(H1_BTN_EDIT, 0); go(30);
+        tap(H1_BTN_EDIT); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(nm, "TRACK MIX"), "HOLD EDIT opens Track Mix");
+        CHECK(!strcmp(nm, "TRACK MIX"), "1x EDIT opens Track Mix P1");
         enc(H1_ENC_SELECT, 1);
         CHECK(info().sel == 1, "Track Mix SELECT selects next track");
         {
@@ -522,10 +528,13 @@ int main(void)
         CHECK(sq_has_custom_sends(), "sq_has_custom_sends active when sends != 100");
         h1_control(H1_ENC_K3, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "ECHO"), "Track Mix K3 reports ECHO");
-        tap(H1_BTN_EDIT); go(30);
+        tap(H1_BTN_EDIT); go(30);                             /* 2nd EDIT tap -> Track Mix P2 (DRIVE/FILT) */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(strcmp(nm, "TRACK MIX") != 0, "tap EDIT exits Track Mix");
-        /* EDIT + PRESETS held >450ms (past HOLD_EDIT) still swaps instrument & auto-closes Track Mix on release */
+        CHECK(!strcmp(nm, "TRACK MIX"), "2nd EDIT tap stays in Track Mix (P2 DRIVE/FILT)");
+        tap(H1_BTN_EDIT); go(30);                             /* 3rd EDIT tap -> exits Track Mix */
+        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
+        CHECK(strcmp(nm, "TRACK MIX") != 0, "3rd EDIT tap exits Track Mix back to instrument");
+        /* EDIT + PRESETS held >450ms swaps instrument without opening Track Mix */
         {
             int was_i = h1_instrument();
             h1_button(H1_BTN_EDIT, 1); go(450);
@@ -533,7 +542,7 @@ int main(void)
             h1_button(H1_BTN_EDIT, 0); go(30);
             CHECK(h1_instrument() == (was_i + 1) % NINST, "slow EDIT(>450ms)+PRESETS swaps track instrument");
             h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-            CHECK(strcmp(nm, "TRACK MIX") != 0, "slow EDIT+PRESETS auto-closes Track Mix on release");
+            CHECK(strcmp(nm, "TRACK MIX") != 0, "slow EDIT+PRESETS never opens Track Mix on release");
         }
 
         /* Tab 3 COMP + sidechain: duck T2 when T1 kick hits */
@@ -599,9 +608,9 @@ int main(void)
         h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
         press(BK[0]); press(W[0]); tap(H1_BTN_HOME); go(30);
         CHECK((sq_pattern()->trk[0].mute & 1) && (sq_drum_mutes(0) & (1 << 2)), "Master Mixer mute does not clobber TILT drum lane mutes");
-        tap(H1_BTN_SEQ); go(30);
+        tap(H1_BTN_HOME); go(30);
         press(W[5]);
-        CHECK(!sq_step_used(0, 5), "single-tap SEQ on TILT exits Grid back to PLAY");
+        CHECK(!sq_step_used(0, 5), "HOME exits TILT Grid back to PLAY");
 
         h1_control_set(H1_ENC_PRESET, bonk_i); go(60);
         CHECK(sq_is_drum(0), "BONK is recognized as a drum machine track");
@@ -623,21 +632,21 @@ int main(void)
         /* SEQ + OCT- clears BONK track without exiting/entering wrong mode */
         h1_button(H1_BTN_SEQ, 1); go(20); tap(H1_BTN_OCTDN); h1_button(H1_BTN_SEQ, 0); go(30);
         CHECK(!sq_track_used(0), "SEQ + OCT- on BONK clears active track");
-        tap(H1_BTN_SEQ); go(30);
+        tap(H1_BTN_HOME); go(30);
         press(W[4]);
-        CHECK(!sq_step_used(0, 4), "single-tap SEQ on BONK exits Grid back to PLAY");
-        /* SLAB is a melodic chord synth (not a drum kit): single-tap SEQ stays in PLAY, double-tap enters Grid */
+        CHECK(!sq_step_used(0, 4), "HOME exits BONK Grid back to PLAY");
+        /* SLAB is a melodic chord synth: single-tap SEQ cycles GRID -> EUCLID -> SONG -> PLAY */
         h1_control_set(H1_ENC_PRESET, slab_i); go(60);
         CHECK(!sq_is_drum(0), "SLAB is recognized as a melodic track");
         go(420);
-        tap(H1_BTN_SEQ); go(30);
+        tap(H1_BTN_SEQ); go(30);                              /* PLAY -> GRID */
         press(W[4]);
-        CHECK(!sq_step_used(0, 4), "single-tap SEQ on melodic SLAB stays in PLAY");
-        go(420);
-        grid();
-        press(W[4]);
-        CHECK(sq_step_used(0, 4), "double-tap SEQ on SLAB enters melodic Grid");
-        grid();
+        CHECK(sq_step_used(0, 4), "single-tap SEQ on SLAB enters melodic Grid");
+        tap(H1_BTN_SEQ); go(30);                              /* GRID -> EUCLID */
+        tap(H1_BTN_SEQ); go(30);                              /* EUCLID -> SONG */
+        tap(H1_BTN_SEQ); go(30);                              /* SONG -> PLAY */
+        press(W[5]);
+        CHECK(!sq_step_used(0, 5), "SEQ cycle returns to PLAY");
         sq_handle(SQ_CLEAR, SQC_PATTERN, 0, 0); go(30);
 
         /* Bank round-trip preserves sends & compressor */

@@ -239,30 +239,25 @@ int main(void)
     h1_control_set(H1_ENC_K1, 77);               /* ECHO, a page of the instrument */
     tap(H1_BTN_HOME);
     tap(H1_BTN_SAVE);
-    CHECK(are(5, 6, 7, 8), "a tap of SAVE resets nothing");
-    hold(H1_BTN_SAVE, 600);
-    CHECK(are(5, 6, 7, 8), "nor does a short hold");
-    hold(H1_BTN_SAVE, 1300);
-    CHECK(as_new() && h1_algorithm() == 6, "hold SAVE: the algorithm in hand's knobs are as new");
-    to(4, 2);
-    CHECK(are(1, 2, 3, 4), "and the instrument's other algorithms are left alone");
-    tap(H1_BTN_FX);
-    CHECK(knob(0) == 77, "and its pages");
+    CHECK(h1_boot_stage() == 2 && are(5, 6, 7, 8), "tap SAVE opens Cartridge Bay and resets nothing");
     tap(H1_BTN_HOME);
-    to(4, 6);
-    set4(5, 6, 7, 8);
-    hold(H1_BTN_SAVE, 2800);
-    CHECK(h1_instrument() == 4 && all_as_new(4), "held on: every algorithm of the instrument is as new");
+    hold(H1_BTN_SAVE, 1300);
+    CHECK(are(5, 6, 7, 8), "hold SAVE quick-saves and never factory-resets");
+    /* Instrument reset now lives safely in SETTINGS -> SYS ALT K3 (2 CW turns) */
+    h1_button(H1_BTN_EDIT, 1); go(20); h1_button(H1_BTN_GLO, 1); go(20);
+    h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_EDIT, 0); go(20);
+    h1_encoder(H1_ENC_SELECT, -1); /* Tab 0 -> Tab 4 (SYS) */
+    h1_button(H1_BTN_EDIT, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_button(H1_BTN_EDIT, 0); go(20);
+    tap(H1_BTN_HOME); go(20);
+    CHECK(h1_instrument() == 4 && all_as_new(4), "SYS ALT RESET resets every algorithm of current instrument");
     tap(H1_BTN_FX);
-    CHECK(knob(0) == 77, "the FX page is the pattern's (step mode is the only mode): an instrument's reset leaves it");
+    CHECK(knob(0) == 77, "the FX page is the pattern's: an instrument's reset leaves it");
     tap(H1_BTN_HOME);
     to(7, 3);
     CHECK(are(9, 9, 9, 9), "and another instrument is left alone");
-    to(4, 6);
-    set4(5, 6, 7, 8);
-    hold(H1_BTN_SAVE, 4600);
-    for (i = 0; i < NINST; i++)
-        CHECK(all_as_new(i), "held four seconds: every instrument is as new");
 
     /* (a reset says the algorithm's or the instrument's name and " RESET": it must fit the toast) */
     for (i = 0; i < NINST; i++) {
@@ -442,8 +437,14 @@ int main(void)
         }
         h1_key(5, 0);
         go(100);
-        hold(H1_BTN_SAVE, 2800);
-        CHECK(st.env_mod[8][2] == 0 && st.env_mod[8][3] == 50, "SAVE inst reset restores MOD ENV defaults");
+        h1_button(H1_BTN_EDIT, 1); go(20); h1_button(H1_BTN_GLO, 1); go(20);
+        h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_EDIT, 0); go(20);
+        h1_button(H1_BTN_EDIT, 1); go(20);
+        h1_encoder(H1_ENC_K3, 1); go(20);
+        h1_encoder(H1_ENC_K3, 1); go(20);
+        h1_button(H1_BTN_EDIT, 0); go(20);
+        tap(H1_BTN_HOME); go(20);
+        CHECK(st.env_mod[8][2] == 0 && st.env_mod[8][3] == 50, "SYS ALT RESET restores MOD ENV defaults");
 
         tap(H1_BTN_HOME);
     }

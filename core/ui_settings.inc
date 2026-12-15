@@ -6,6 +6,7 @@ static int set_open;
 static int set_tab;                               /* 0=I/O, 1=STUDIO, 2=DSP, 3=PLAY, 4=SYS */
 static int set_col;                               /* last touched knob 0..3 */
 static f32 set_rx_t = 9.0f;                       /* seconds since last incoming MIDI message */
+static uint32_t set_rst_ms;                       /* 2-step arm timestamp for SYS ALT RESET */
 
 SMALL int h1_settings_open(void) { return set_open; }
 
@@ -51,8 +52,8 @@ static SMALL int set_button(int btn, int down)
     if (down) {
         if (btn == H1_BTN_HOME) {
             btn_held |= 1u << btn;
-            btn_fired[btn] = 3;
-            set_open = 0;
+            btn_ms[btn] = now;
+            btn_fired[btn] = 0;                   /* release closes Settings; 700ms hold triggers HUSH panic */
             return 1;
         }
         if (btn == H1_BTN_EDIT) {
@@ -82,6 +83,12 @@ static SMALL int set_button(int btn, int down)
         return 0;
     }
     /* Key-up inside Settings Hub */
+    if (btn == H1_BTN_HOME) {
+        btn_held &= ~(1u << btn);
+        if (!btn_fired[btn])
+            set_open = 0;
+        return 1;
+    }
     if (btn == H1_BTN_GLO) {
         btn_held &= ~(1u << btn);
         if (!btn_fired[btn])
@@ -145,8 +152,23 @@ static SMALL int set_encoder(int enc, int d)
                 }
             } else if (i == 2) {
                 if (turn > 0) {
-                    set_open = 0;
-                    slots_open();
+                    if (set_rst_ms && now - set_rst_ms < 3000u) {
+                        int alg = st.ip[st.inst].algo, k;
+                        set_rst_ms = 0;
+                        st.ip[st.inst] = insts[st.inst]->def;
+                        knobs_default(st.inst, -1);
+                        inst_mod_default(st.inst);
+                        vis.algo_prev = alg;
+                        vis.algo = st.ip[st.inst].algo;
+                        vis.algo_t = 0.0f;
+                        for (k = 0; k < 4; k++)
+                            knob_touch[k] = 0.0f;
+                        toast(insts[st.inst]->name, 0, 0, " RESET", -1);
+                        mark_dirty();
+                    } else {
+                        set_rst_ms = now ? now : 1u;
+                        toast("RESET INST? TURN AGAIN", 0, 0, 0, -1);
+                    }
                 }
             } else if (turn > 0) {
                 eng_post(EV_PANIC, 0);
@@ -171,7 +193,7 @@ static SMALL int set_button_leds(uint32_t *out)
     int blink = fractf(tsec * 2.5f) < 0.5f;
     if (!set_open)
         return 0;
-    if (blink) m |= 1u << H1_BTN_GLO;
+    if (blink) m |= (1u << H1_BTN_EDIT) | (1u << H1_BTN_GLO);
     m |= 1u << H1_BTN_HOME;
     if (set_tab > 0) m |= 1u << H1_BTN_OCTDN;
     if (set_tab < 4) m |= 1u << H1_BTN_OCTUP;
@@ -247,7 +269,7 @@ static SMALL void set_col_val(int tab, int edit, int i, const char **lbl, char *
     } else if (edit) {
         if (i == 0) { *lbl = "EGGS"; put_s(val, O_ONOFFR[opt[OPT_EGGS] & 1]); *frac = (f32)(1 - (opt[OPT_EGGS] & 1)); }
         else if (i == 1) { *lbl = "USB"; put_s(val, usb_host ? "HOST" : "DEV"); *frac = (f32)(usb_host != 0); }
-        else if (i == 2) { *lbl = "SLOTS"; put_s(val, "BAY>"); *frac = 1.0f; }
+        else if (i == 2) { *lbl = "RESET"; put_s(val, (set_rst_ms && now - set_rst_ms < 3000u) ? "SURE?" : "INST>"); *frac = 1.0f; }
         else { *lbl = "HUSH"; put_s(val, "PANIC"); *frac = 1.0f; }
     } else {
         if (i == 0) { *lbl = "SCREEN"; put_s(val, O_SCR[opt[OPT_SCREEN] % 3]); *frac = (f32)(opt[OPT_SCREEN] % 3) * 0.5f; }
@@ -421,8 +443,7 @@ static SMALL APART void draw_settings_hub(void)
         col_top = 66.0f; col_bot = 176.0f; val_y = 186.0f; lbl_y = 210.0f; val_sz = 12.2f;
     } else {                                      /* TAB 4: SYS PRIMARY */
         g_text(12.0f, 40.0f, "SYSTEM", 13.0f, 1.85f, 0.95f, 0);
-        d = put_s(buf, "USB "); put_s(d, usb_host ? "HOST" : "DEV");
-        g_text(228.0f, 43.0f, buf, 8.5f, 1.15f, 0.68f, 2);
+        g_text(228.0f, 43.0f, "HOLD EDIT: ALT", 8.5f, 1.15f, 0.58f, 2);
         g_line(12.0f, 64.0f, 228.0f, 64.0f, 1.0f, 0.16f);
         col_top = 74.0f; col_bot = 176.0f; val_y = 186.0f; lbl_y = 210.0f; val_sz = 12.0f;
     }

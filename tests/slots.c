@@ -128,24 +128,24 @@ int main(void)
     h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_SEQ, 0);
     assert(h1_boot_stage() == 2);
 
-    /* 5. Quick tap SAVE does NOT overwrite (zero-hazard safety!) */
+    /* 5. Tap SAVE on active slot writes immediately; tap SAVE on foreign occupied slot requires hold */
+    h1_key(0, 1); h1_key(0, 0); /* W1 = slot 0 (occupied foreign slot; active is slot 2) */
     h1_button(H1_BTN_SAVE, 1); step_ms(120u);
     h1_button(H1_BTN_SAVE, 0); step_ms(20u);
     assert(mock_fs.save_cnt == 0);
 
-    /* 6. Hold SAVE >= 0.8s writes safely WITHOUT triggering synth factory reset */
-    h1_key(6, 1); h1_key(6, 0); /* W4 = slot 3 (empty) */
+    /* 6. Hold SAVE >= 0.8s overwrites foreign occupied slot safely WITHOUT synth factory reset */
     h1_button(H1_BTN_SAVE, 1);
     for (i = 0; i < 20; i++)
         step_ms(45u); /* 900ms */
     h1_button(H1_BTN_SAVE, 0);
-    assert(mock_fs.save_cnt == 1 && mock_fs.last_saved == 3);
+    assert(mock_fs.save_cnt == 1 && mock_fs.last_saved == 0);
     assert(h1_boot_stage() == 2); /* stays in Cartridge Bay */
 
-    /* 7. EDIT + SAVE writes immediately */
-    h1_button(H1_BTN_EDIT, 1); step_ms(20u);
+    /* 7. Tap SAVE on empty slot (W4 = slot 3) or EDIT + SAVE writes immediately */
+    h1_key(6, 1); h1_key(6, 0); /* W4 = slot 3 (empty) */
     h1_button(H1_BTN_SAVE, 1); step_ms(20u);
-    h1_button(H1_BTN_SAVE, 0); h1_button(H1_BTN_EDIT, 0);
+    h1_button(H1_BTN_SAVE, 0); step_ms(20u);
     assert(mock_fs.save_cnt == 2 && mock_fs.last_saved == 3);
 
     /* 8. 2-step safe delete (BK8 = key 17) + Flash Trash Undo (BK10 = key 22) */

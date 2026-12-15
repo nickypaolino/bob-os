@@ -40,11 +40,12 @@ int main(void)
 
     /* ---- the PLAY page: FX ALL, MAX VOL, KEY VEL, TRANSP; LEDS SCALE ---- */
     tap(H1_BTN_HOME);
-    tap(H1_BTN_SEQ);
+    tap(H1_BTN_ARP);
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_SELECT, 1);
-    CHECK(h1_page() == PG_PLAY, "SELECT from SEQ, three on: PLAY");
+    h1_encoder(H1_ENC_SELECT, 1);
+    CHECK(h1_page() == PG_PLAY, "SELECT from ARP, four on: PLAY");
     CHECK(!opt[OPT_FX] && !opt[OPT_MAXVOL] && !opt[OPT_KEYVEL] && opt[OPT_TRANS] == TRANS_MID,
           "every PLAY setting as before until set");
     h1_encoder(H1_ENC_K1, 1);
