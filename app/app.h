@@ -13,7 +13,8 @@ void app_splash(void);                   /* instrument comes up */
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms */
 #define APP_USB_HOST_NAME                /* the USB host reads a keyboard's name, to show when it connects */
 
-/* the store: the saved state, the platform's panel calibration and the loop recorder's loop. Each object is an
+/* the store: the saved state, the platform's panel calibration and the loop recorder's loop (no longer read or
+ * written: the loop recorder is gone; kept so nothing is renumbered). Each object is an
  * A/B pair of 4 KiB sectors, written by the platform's storage (CRC, a torn write leaves the copy before in
  * charge) through felucca-bsp's flash driver, which knows both chips the FM-1 has shipped with (P25Q80H and
  * UC25HQ80). The loop's pair, 0xDE000..0xDFFFF, is the top of the data area the platform gives apps
@@ -27,7 +28,7 @@ enum { OBJ_STATE, OBJ_PANEL, OBJ_LOOP, OBJ_NOBJ };
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d);
 #endif
 
-/* SysEx from the computer: the loop asked for as a .mid's makings (app.c, export) */
+/* SysEx from the computer: nothing is answered now (the loop's .mid export went with the loop recorder) */
 #define APP_SYSEX
 int app_sysex(const uint8_t *p, uint32_t n);
 

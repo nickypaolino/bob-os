@@ -59,14 +59,16 @@ static void blit(int x, int y, int w, int h)
 
 extern uint32_t h1_fuzz_nan;                 /* core/synth.c, in this build: samples that were not numbers */
 
-/* MIDI out (h1_midi_out): every message a well-formed one on MIDI's CHAN (1 when it is ALL), notes and CC 20-23 and 123 only */
+/* MIDI out (h1_midi_out): notes/CCs (per-track 1..8 in MULTI/ALL or MIDI's CHAN) and real-time clock/transport */
 static volatile uint32_t midi_outs;
 static void midi_out_check(uint8_t status, uint8_t d1, uint8_t d2)
 {
     int ch = h1_midi_channel(), t = status & 0xF0;
-    int ok = d1 < 128 && d2 < 128 && (status & 15) == (ch ? ch - 1 : 0) &&
+    int rt_ok = (status == 0xF8 || status == 0xFA || status == 0xFB || status == 0xFC) && d1 == 0 && d2 == 0;
+    int ch_ok = (status & 15) < 8 || (ch && (status & 15) == ch - 1);
+    int ok = rt_ok || (d1 < 128 && d2 < 128 && ch_ok &&
              ((t == 0x90 && d2 >= 1) || (t == 0x80 && d2 == 0) ||
-              (t == 0xB0 && ((d1 >= 20 && d1 <= 23) || (d1 == 123 && d2 == 0))));
+              (t == 0xB0 && ((d1 >= 20 && d1 <= 23) || (d1 == 123 && d2 == 0)))));
     if (!ok)
         die("a MIDI message out that is not one", status, d1, d2, 0);
     midi_outs++;
@@ -210,16 +212,7 @@ static void poke(int with_sound)
             while (n--)
                 h1_load(pct);
         }
-        if (below(8) == 0) {                                 /* a loop sent out: what comes back is whole */
-            uint32_t size = 0;
-            uint8_t meta[H1_META_N];
-            const uint8_t *p = (const uint8_t *)h1_loop_export(&size, meta);
-            volatile uint8_t sum = 0;
-            uint32_t i;
-            if (size > H1_LOOP_MAX)
-                die("a loop sent out bigger than any", (int)size, 0, 0, 0);
-            for (i = 0; p && i < size; i++)
-                sum ^= p[i];
+        if (below(8) == 0) {                                 /* the port's questions, at any time */
             (void)h1_silent();
             (void)h1_screen();
             (void)h1_state_asked();
@@ -296,7 +289,6 @@ static void fresh(uint32_t t0)
 }
 
 /* ---- 1. any saved state, from an odd address ----------------------------------------------- */
-static int loops_taken;
 static void part_state(int rounds)
 {
     static uint8_t odd[4096 + 8];
@@ -310,11 +302,18 @@ static void part_state(int rounds)
     /* a good state comes back, wherever the buffer sits */
     for (k = 1; k < 4; k++) {
         fresh(0);
-        h1_encoder(H1_ENC_PRESET, 3 + k);
+        h1_encoder(H1_ENC_K1, 3 + k);                /* (a knob of the sound in hand: the state's own) */
         memcpy(odd + k, h1_state(&size), size);
         fresh(0);
-        if (h1_state_load(odd + k, size) != 0 || h1_instrument() != 3 + k)
-            die("a good state was refused at an odd address", k, h1_instrument(), 0, 0);
+        {
+            uint32_t again;
+            const uint8_t *back;
+            if (h1_state_load(odd + k, size) != 0)
+                die("a good state was refused at an odd address", k, 0, 0, 0);
+            back = h1_state(&again);
+            if (again != size || memcmp(back, odd + k, size))
+                die("a good state from an odd address did not come back as it was", k, (int)again, (int)size, 0);
+        }
     }
     /* what is not this version's is refused and changes nothing */
     fresh(0);
@@ -331,8 +330,8 @@ static void part_state(int rounds)
             for (k = 0; k < 40; k++) odd[1 + 5 + below((int)size - 5)] = (uint8_t)rnd();   /* a few bytes */
         if (n % 5 == 4) {                                    /* the state before LAYERS: version 4, 664 bytes */
             odd[1 + 4] = 4;
-            if (h1_state_load(odd + 1, 664u) != 0 || !h1_layers())
-                die("a version 4 state was refused, or came back with LAYERS off", n, h1_layers(), 0, 0);
+            if (h1_state_load(odd + 1, 664u) != 0)
+                die("a version 4 state was refused", n, 0, 0, 0);
         } else if (n % 5 == 2) {                             /* the one before a step's eight notes and each algorithm's
                                                               * knobs: version 5, 920 bytes */
             odd[1 + 4] = 5;
@@ -340,33 +339,14 @@ static void part_state(int rounds)
                 die("a version 5 state was refused", n, 0, 0, 0);
         } else if (n % 5 == 1) {                             /* the one of fourteen instruments: version 6, 1880 bytes */
             odd[1 + 4] = 6;
-            if (h1_state_load(odd + 1, 1880u) != 0 || !h1_layers())
-                die("a version 6 state was refused, or came back with LAYERS off", n, 0, 0, 0);
+            if (h1_state_load(odd + 1, 1880u) != 0)
+                die("a version 6 state was refused", n, 0, 0, 0);
         } else if (n % 5 == 3) {                             /* and that with velocities and layers: version 8, 3160 bytes */
             odd[1 + 4] = 8;
             if (h1_state_load(odd + 1, 3160u) != 0)
                 die("a version 8 state was refused", n, 0, 0, 0);
         } else if (h1_state_load(odd + 1, size) != 0)
             die("a state with the right magic and version was refused", n, 0, 0, 0);
-        if (n % 2 == 0) {                                    /* and a saved loop: any bytes after its head, from an
-                                                              * odd address (the state's layers are what it names) */
-            static uint8_t lp[H1_LOOP_MAX + 8];
-            uint32_t ln = 12u + 8u * (uint32_t)below(400), j;
-            if (ln > H1_LOOP_MAX + 4u)
-                ln = H1_LOOP_MAX + 4u;
-            for (j = 0; j < ln; j++)
-                lp[3 + j] = (uint8_t)rnd();
-            lp[3] = 'H'; lp[4] = '1'; lp[5] = 'L'; lp[6] = 'P'; lp[7] = 1;
-            if (below(4)) {                                  /* a count that fits, a length in range (mostly) */
-                uint32_t ne = (ln - 12u) / 8u, len = 24u + (uint32_t)below(3840 - 24 + 1);
-                lp[9] = (uint8_t)ne; lp[10] = (uint8_t)(ne >> 8);
-                lp[11] = (uint8_t)len; lp[12] = (uint8_t)(len >> 8);
-            }
-            if (below(8) == 0)
-                lp[3 + (uint32_t)below((int)ln)] ^= (uint8_t)(1u << below(8));
-            if (h1_loop_load(lp + 3, below(4) ? ln : ln - (uint32_t)below(9)) == 0)
-                loops_taken++;
-        }
         for (k = 0; k < 6; k++)
             frame(16, 1);
         h1_button(H1_BTN_PLAY, 1);                           /* whatever the pattern holds, play it */
@@ -378,8 +358,56 @@ static void part_state(int rounds)
         for (k = 0; k < 60; k++)
             poke(1);
     }
-    if (rounds >= 20 && !loops_taken)
-        die("no saved loop was ever taken: the loop part tested nothing", rounds, 0, 0, 0);
+}
+
+/* ---- the pattern bank: any saved one, from an odd address, then played and poked at -------- */
+static int banks_taken;
+static void part_bank(int rounds)
+{
+    static uint8_t blob[32768 + 8];
+    int n, k;
+    part = "bank";
+    for (n = 0; n < rounds; n++) {
+        uint8_t head[16], *b = blob + 1;
+        uint32_t i, size, ts, ss, nt;
+        fresh(0);
+        (void)h1_bank_size();
+        h1_bank_read(0, head, sizeof head);                  /* (the header this build writes) */
+        ts = head[8] | (uint32_t)head[9] << 8;               /* a pattern's size */
+        ss = head[4] >= 5 ? (head[10] | (uint32_t)head[11] << 8) : 0u; /* song trailer size (H1SQ v5+) */
+        head[7] = (uint8_t)(1 + below(15));                  /* which patterns follow */
+        for (nt = 0, i = 0; i < 4; i++)
+            nt += head[7] >> i & 1u;
+        size = 16u + nt * ts + ss;
+        if (size + 1 > sizeof blob)
+            die("the bank outgrew this test", (int)size, 0, 0, 0);
+        for (i = 0; i < size; i++)
+            b[i] = (uint8_t)rnd();
+        memcpy(b, head, 12);
+        b[5] = (uint8_t)rnd(); b[6] = (uint8_t)rnd();
+        if (below(10) == 0)
+            b[below(12)] ^= (uint8_t)(1u << below(8));
+        if (h1_bank_load(b, below(8) ? size : size - (uint32_t)below(9)) == 0)
+            banks_taken++;
+        h1_button(H1_BTN_SEQ, 1);                            /* held: over to STEP */
+        for (k = 0; k < 70; k++)
+            frame(16, 1);
+        h1_button(H1_BTN_SEQ, 0);
+        h1_button(H1_BTN_PLAY, 1);
+        h1_button(H1_BTN_PLAY, 0);
+        for (k = 0; k < 100; k++)
+            frame(16 + (uint32_t)(k % 3 == 0), 1);
+        for (k = 0; k < 400; k++)
+            poke(1);
+        size = h1_bank_size();                               /* and what it saves, it takes back */
+        if (size > 32768u - 256u)
+            die("a bank too big for its slot", (int)size, 0, 0, 0);
+        h1_bank_read(0, b, size);
+        if (h1_bank_load(b, size) != 0)
+            die("a bank just saved was refused", n, (int)size, 0, 0);
+    }
+    if (rounds >= 20 && !banks_taken)
+        die("no saved bank was ever taken: the bank part tested nothing", rounds, 0, 0, 0);
 }
 
 /* ---- 2. the panel, any way at all ------------------------------------------------------------ */
@@ -389,51 +417,18 @@ static void part_panel(int steps)
     part = "panel";
     for (inst = 0; inst < h1_instrument_count(); inst++) {
         fresh(inst & 1 ? 0xFFFF0000u : 0u);
-        h1_encoder(H1_ENC_PRESET, inst);
-        if (inst & 2) {                                      /* half of them with LAYERS off from the start */
-            h1_button(H1_BTN_SEQ, 1);
-            h1_button(H1_BTN_REC, 1);
-            h1_button(H1_BTN_REC, 0);
-            h1_button(H1_BTN_SEQ, 0);
-            if (h1_layers())
-                die("SEQ and REC together did not turn LAYERS off", inst, 0, 0, 0);
-        }
+        h1_control_set(H1_ENC_PRESET, inst);                 /* (the track in hand gets it) */
+        if (inst & 2)
+            h1_keys_mode(1);                                 /* KEYS half the time, the grid the rest */
         for (n = 0; n < steps; n++) {
             poke(1);
             if (n % 4 == 0)
                 frame(16 + (uint32_t)(n % 3 == 0), 1);
         }
-        {                                                    /* the loop as it would be saved, loaded again: the same */
-            static uint8_t a[H1_LOOP_MAX + 4], b[H1_LOOP_MAX + 4];
-            uint32_t na, nb;
-            const void *p = h1_loop(&na);
-            if (na > H1_LOOP_MAX)
-                die("a saved loop longer than its room", (int)na, 0, 0, 0);
-            memcpy(a + 1, p, na);
-            for (n = 12; n + 8 <= (int)na; n += 8) {        /* (bit 7 of on: played this pass, not saved; */
-                a[1 + n + 3] &= 1;                           /* rsv: a short take's tag, only while it is */
-                a[1 + n + 7] = 0;                            /* taken, and a loop is saved only after) */
-            }
-            if (na) {
-                if (h1_loop_load(a + 1, na) != 0)
-                    die("a loop it saved itself was refused", (int)na, 0, 0, 0);
-                p = h1_loop(&nb);
-                memcpy(b, p, nb);
-                if (nb != na || memcmp(a + 1, b, na)) {
-                    uint32_t q;
-                    for (q = 0; q < na; q++)
-                        if (a[1 + q] != b[q])
-                            fprintf(stderr, "byte %u (event %d field %d): %u -> %u\n", q, (int)(q - 12) / 8,
-                                    (int)(q - 12) % 8, a[1 + q], b[q]);
-                }
-                if (nb != na || memcmp(a + 1, b, na))
-                    die("a loop saved, loaded and saved again changed", (int)na, (int)nb, 0, 0);
-                h1_button(H1_BTN_PLAY, 1);
-                h1_button(H1_BTN_PLAY, 0);
-                for (n = 0; n < 30; n++)
-                    frame(16, 1);
-            }
-        }
+        h1_button(H1_BTN_PLAY, 1);                           /* and whatever it made, played */
+        h1_button(H1_BTN_PLAY, 0);
+        for (n = 0; n < 30; n++)
+            frame(16, 1);
     }
 }
 
@@ -444,6 +439,7 @@ static void part_long(void)
     int inst, algo, k, n;
     part = "long notes";
     fresh(0);
+    h1_keys_mode(1);                                         /* (KEYS: the keys play, PRESET and ALGO are the sound's) */
     for (inst = 0; inst < h1_instrument_count(); inst++) {
         for (algo = 0; algo < nalgos(inst); algo++) {
             for (k = 0; k < 4; k++)                          /* the knobs at their ends, mostly */
@@ -505,6 +501,7 @@ int main(int argc, char **argv)
         seed_now = s;
         rng_s = s * 2654435761u + 1u;
         part_state(40);
+        part_bank(30);
         part_panel(1500);
         part_long();
         part_threads(6000);

@@ -8,6 +8,10 @@
 #include <stdint.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
+#include "../core/seq.h"
 
 static uint32_t ms;
 static int fails, checks;
@@ -30,8 +34,8 @@ static void go(int msec)                         /* the sound and the frames, as
 }
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void key(int k, int down_ms, int up_ms) { h1_key(k, 1); go(down_ms); h1_key(k, 0); go(up_ms); }
-static void inst(int i) { h1_encoder(H1_ENC_PRESET, i - h1_instrument()); go(600); }
-enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, TWANG, LAVA, KNOT, INK, BARD, TURBO, TILT, PLUNK };
+static void inst(int i) { h1_control_set(H1_ENC_PRESET, i); go(600); }
+enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, ACID, LAVA, KNOT, INK, TURBO, TILT, SLAB, SHRUB };
 
 static void run_up(void)                         /* eight notes, each higher than the last */
 {
@@ -104,27 +108,27 @@ int main(void)
     go(200);
     CHECK(eng_cues() == n + 2, "a run down is not a run up");
 
-    /* a loop that plays the run back does not set it off */
+    /* the sequencer playing the run back does not set it off */
     go(3200);
     n = eng_cues();
-    tap(H1_BTN_REC);
+    h1_button(H1_BTN_REC, 1); go(30); h1_button(H1_BTN_PLAY, 1); go(30);   /* live recording */
+    h1_button(H1_BTN_PLAY, 0); h1_button(H1_BTN_REC, 0); go(30);
     run_up();
     go(400);
-    tap(H1_BTN_REC);                             /* the take closes and goes round */
-    CHECK(eng_cues() == n + 1, "played into a take, it comes out");
+    tap(H1_BTN_REC);                             /* recording off; the pattern goes round */
+    CHECK(eng_cues() == n + 1, "played while recording live in KEYS mode (the picture up), it comes out");
     {
-        SeqInfo si;
+        SqInfo si;
         go(3000);
-        eng_seq_info(&si);
-        CHECK(si.loop_state == LOOP_PLAY, "(the loop is going round)");
+        sq_info(&si);
+        CHECK(si.playing && !si.live, "(the pattern is going round)");
         peak = 0;
         go(6000);
         CHECK(peak > 100000, "(and is heard)");
     }
-    CHECK(eng_cues() == n + 1, "the loop playing it back does not set it off");
+    CHECK(eng_cues() == n + 1, "the sequencer playing it back does not set it off");
     tap(H1_BTN_PLAY);
-    h1_button(H1_BTN_REC, 1); go(3300); h1_button(H1_BTN_REC, 0); go(200);       /* (and the loop is cleared) */
-    tap(H1_BTN_REC);                             /* (REC again: all of it) */
+    sq_handle(SQ_CLEAR, SQC_PATTERN, 0, 0);
     go(200);
 
     /* TURBO: fast, for long enough */

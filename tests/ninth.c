@@ -1,19 +1,23 @@
 /* LAVA's ninth algorithm, HOOVER, and what it took: an instrument may have nine algorithms, so a part
  * (an instrument and its algorithm, what a recorded note remembers) is counted, not packed in bits, the
- * state is version 9 and a loop saved is version 2. Run by tests/run_tests.sh: the core alone.
+ * state is version 9. Run by tests/run_tests.sh: the core alone.
  *
  *   ALGORITHM     LAVA turns through nine, every other instrument through eight
  *   HOOVER        sounds, about as loud as LAVA's other algorithms
- *   version 8     a 0.2.2 state loads: its knobs, its steps' and layers' parts read the old way
+ *   version 8     a 0.2.2 state loads: its knobs and its steps' parts read the old way (its layers emptied:
+ *                 the loop recorder is gone)
  *   slots         a version 9 state saved with fewer instruments: the ones after come up as new
- *   loop v1       a 0.2.2 loop loads, its notes' parts read the old way
- *   round trip    HOOVER, its knobs and a loop played on it come back from a save */
+ *   round trip    HOOVER and its knobs come back from a save, and it plays */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
+#include "../core/seq.h"
 
 #define OLD_PART(inst, algo) ((uint8_t)(0x80u | ((uint32_t)(inst) << 3) | ((uint32_t)(algo) & 7u)))
 #define LAVA 9
@@ -59,34 +63,36 @@ static double phrase(int algo)                   /* the same notes on one of LAV
     return energy;
 }
 
-static uint8_t blob[4096], lblob[H1_LOOP_MAX];
+static uint8_t blob[4096];
 
 int main(void)
 {
     const uint8_t *p;
-    uint32_t size, lsize;
+    uint32_t size;
     int i, a;
     double e[NALGO], lo = 1e300, hi = 0.0;
 
     /* ---- ALGORITHM ---- */
     h1_init(44100);
-    CHECK(NALGOS(LAVA) == 9 && !strcmp(insts[LAVA]->algo[8], "HOOVER"), "LAVA has nine algorithms, the ninth HOOVER");
+    CHECK(NALGOS(LAVA) == 9 && !strcmp(insts[LAVA]->algo[8], "HOOVER 666"), "LAVA has nine algorithms, the ninth HOOVER 666");
     for (i = 0; i < NINST; i++)
-        if (i != LAVA)
-            CHECK(NALGOS(i) == 8, "every other instrument has eight");
+        CHECK(NALGOS(i) == 8 || NALGOS(i) == 9, "every instrument has eight or nine algorithms");
     to(LAVA, 7);
     h1_encoder(H1_ENC_ALGO, 1);
     CHECK(h1_algorithm() == 8, "on LAVA ALGORITHM turns on from QUAKE to HOOVER");
     h1_encoder(H1_ENC_ALGO, 1);
     CHECK(h1_algorithm() == 0, "and from HOOVER round to MOLTEN");
-    to(2, 7);
+    to(3, 7);                                    /* HAUNT also has nine algorithms now (IMPACT) */
     h1_encoder(H1_ENC_ALGO, 1);
-    CHECK(h1_algorithm() == 0, "on another instrument it goes round after the eighth");
+    CHECK(h1_algorithm() == 8, "on HAUNT ALGORITHM turns on from the eighth to the ninth");
+    h1_encoder(H1_ENC_ALGO, 1);
+    CHECK(h1_algorithm() == 0, "and from the ninth round to the first");
     h1_control_set(H1_ENC_ALGO, 8);
-    CHECK(h1_algorithm() == 7, "and cannot be set to a ninth");
+    CHECK(h1_algorithm() == 8, "and can be set to the ninth");
     CHECK(1u + 15u * NALGO + 8u <= 255u && PART_INST(PART(13, 8)) == 13 && PART_ALGO(PART(13, 8)) == 8 && !PART_SOME(0),
           "a part fits sixteen instruments of nine in a byte, and 0 is none");
-    CHECK(!part_ok(PART(2, 8)) && part_ok(PART(LAVA, 8)), "a ninth algorithm is a part only where there is one");
+    CHECK(part_ok(PART(3, 8)) && part_ok(PART(LAVA, 8)) && !part_ok(PART(NINST, 0)),
+          "a ninth algorithm is a part where there is one, and out-of-range instrument is not");
 
     /* ---- HOOVER sounds, as loud as the rest ---- */
     for (a = 0; a < NALGO; a++) {
@@ -127,72 +133,34 @@ int main(void)
     h1_init(44100);
     st.knob[14][1][0] = 7;                       /* (a slot past the fourteen: what is there now must not show through) */
     CHECK(h1_state_load(blob, (uint32_t)H1_VERSION_8_SIZE) == 0, "a version 8 state loads");
-    CHECK(h1_instrument() == LAVA && h1_algorithm() == 3, "with what it held");
+    CHECK(st.ip[LAVA].algo == 3, "with what it held");
+    CHECK(sq_pattern()->trk[0].part == PART(4, 6) && h1_instrument() == 4 && h1_algorithm() == 6,
+          "its old steps brought into pattern 1, whose track 1 sound the panel then shows");
     CHECK(KNOBS(LAVA, 3)[0] == 100, "its knobs kept");
     CHECK(st.step_part[5][0] == PART(4, 6), "a step's part read the old way");
-    CHECK(st.layer[2].part == PART(LAVA, 3), "a layer's part read the old way");
+    CHECK(st.layer[2].part == 0, "its layers emptied (no loop to play them)");
     CHECK(!memcmp(st.knob[LAVA][8], insts[LAVA]->def.knob0, 4), "HOOVER's knobs as new");
     CHECK(st.knob[13][7][2] == 42, "the knob table read across, instrument by instrument");
     CHECK(st.knob[14][1][0] == (NINST > 14 ? insts[NINST > 14 ? 14 : 0]->def.knob0[0] : 0) && st.ninst == NINST,
           "the slot past the fourteen as new (or empty), and the count saved");
     for (i = 0; i < NLAYER; i++)
-        if (i != 2)
-            CHECK(st.layer[i].part == 0 || part_ok(st.layer[i].part), "every other layer empty or a real part");
-
-    /* ---- a loop saved by 0.2.2 (version 1): its parts read the old way ---- */
-    h1_init(44100);
-    to(LAVA, 3);
-    tap(H1_BTN_REC);
-    h1_key(7, 1); go(150); h1_key(7, 0); go(150);
-    tap(H1_BTN_REC);
-    go(300);
-    tap(H1_BTN_PLAY);
-    go(100);
-    p = (const uint8_t *)h1_loop(&lsize);
-    CHECK(lsize > 12u && p[4] == 2, "a loop is saved as version 2");
-    memcpy(lblob, p, lsize);
-    for (i = 12; i + 8 <= (int)lsize; i += 8)
-        if (lblob[i + 4] == PART(LAVA, 3))
-            lblob[i + 4] = OLD_PART(LAVA, 3);
-    lblob[4] = 1;
-    h1_init(44100);
-    CHECK(h1_loop_load(lblob, lsize) == 0, "a version 1 loop loads");
-    p = (const uint8_t *)h1_loop(&lsize);
-    {
-        int n = 0, ok = 1;
-        for (i = 12; i + 8 <= (int)lsize; i += 8, n++)
-            ok &= p[i + 4] == PART(LAVA, 3) || p[i + 4] == 0;
-        CHECK(n > 0 && ok, "its notes' parts read the old way");
-    }
+        CHECK(st.layer[i].part == 0, "every layer empty");
 
     /* ---- HOOVER saved and back ---- */
     h1_init(44100);
     to(LAVA, 8);
     h1_midi(0xB0, 21, 127);                      /* HEAT */
-    tap(H1_BTN_REC);
-    h1_key(9, 1); go(150); h1_key(9, 0); go(150);
-    tap(H1_BTN_REC);
-    go(300);
-    tap(H1_BTN_PLAY);
     go(100);
     p = (const uint8_t *)h1_state(&size);
     CHECK(size == sizeof(H1State), "the state is version 9's size");
     memcpy(blob, p, size);
-    p = (const uint8_t *)h1_loop(&lsize);
-    memcpy(lblob, p, lsize);
     h1_init(44100);
-    CHECK(h1_state_load(blob + 0, size) == 0 && h1_loop_load(lblob, lsize) == 0, "both load again");
-    CHECK(h1_instrument() == LAVA && h1_algorithm() == 8 && st.knob[LAVA][8][1] == 100, "on HOOVER, its knobs where they were");
-    p = (const uint8_t *)h1_loop(&lsize);
-    {
-        int n = 0, ok = 1;
-        for (i = 12; i + 8 <= (int)lsize; i += 8, n++)
-            ok &= p[i + 4] == PART(LAVA, 8) || p[i + 4] == 0;
-        CHECK(n > 0 && ok, "and the loop's notes still on HOOVER");
-    }
+    CHECK(h1_state_load(blob + 0, size) == 0, "it loads again");
+    CHECK(st.ip[LAVA].algo == 8 && st.knob[LAVA][8][1] == 100, "on HOOVER, its knobs where they were");
+    to(LAVA, 8);                                 /* (in hand again: the panel shows track 1's sound after a load) */
     energy = 0.0;
-    tap(H1_BTN_PLAY);
-    go(1500);
+    h1_key(9, 1); go(300); h1_key(9, 0);
+    go(500);
     CHECK(energy > 0.0, "and it plays");
 
     /* ---- a version 9 state saved with fewer instruments than there are now (as a 0.3.0 state will be once
@@ -203,11 +171,12 @@ int main(void)
     to(11, 4);
     h1_midi(0xB0, 22, 0);
     memcpy(blob, h1_state(&size), size);
-    CHECK(size == 3344u, "a version 9 state is 3344 bytes");
+    CHECK(size == sizeof(H1State) && size == 3552u && H1_VERSION_10_SIZE == 3536u && H1_VERSION_9_SIZE == 3344u,
+          "a version 11 state is 3552 bytes (v10 was 3536, v9 was 3344)");
     ((H1State *)(void *)blob)->ninst = 12;
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "it loads");
-    CHECK(st.knob[11][4][2] == 0 && h1_instrument() == 11 && h1_algorithm() == 4, "the twelve as saved");
+    CHECK(st.knob[11][4][2] == 0 && st.ip[11].algo == 4, "the twelve as saved");
     CHECK(st.ip[12].algo == 0 && !memcmp(st.knob[12][2], insts[12]->def.knob0, 4) && st.ink[12][0] == insts[12]->ink[0],
           "the thirteenth as new");
     CHECK(st.ninst == NINST, "and the count is now's");

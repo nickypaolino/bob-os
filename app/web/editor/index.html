@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BOB OS // WEB EDITOR</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Persistent Top Header -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-led" id="brand-led"></span>
+          <span class="brand-title">BOB OS</span>
+          <span class="brand-sep">//</span>
+          <span class="brand-sub">EDITOR</span>
+        </div>
+
+        <nav class="nav-tabs" id="nav-tabs" role="tablist">
+          <button class="nav-tab active" data-tab="osc" role="tab" aria-selected="true">
+            <span class="tab-led"></span>OSC
+          </button>
+          <button class="nav-tab" data-tab="matrix" role="tab" aria-selected="false">
+            <span class="tab-led"></span>MATRIX
+          </button>
+          <button class="nav-tab" data-tab="urchin" role="tab" aria-selected="false">
+            <span class="tab-led"></span>URCHIN
+          </button>
+          <button class="nav-tab" data-tab="fx" role="tab" aria-selected="false">
+            <span class="tab-led"></span>FX / MIX
+          </button>
+          <button class="nav-tab" data-tab="library" role="tab" aria-selected="false">
+            <span class="tab-led"></span>LIBRARY
+          </button>
+        </nav>
+      </div>
+
+      <div class="topbar-center">
+        <div class="preset-bar">
+          <button class="icon-btn" id="btn-preset-prev" title="Previous Preset">◀</button>
+          <select id="preset-select" class="preset-select" title="Select Preset"></select>
+          <button class="icon-btn" id="btn-preset-next" title="Next Preset">▶</button>
+        </div>
+
+        <div class="dropdown" id="file-dropdown">
+          <button class="btn btn-subtle" id="btn-file-menu" aria-haspopup="true" aria-expanded="false">
+            File <span class="caret">▾</span>
+          </button>
+          <div class="dropdown-menu" id="file-menu" role="menu">
+            <button class="menu-item menu-highlight" data-action="import-fxp">Import Serum .fxp…</button>
+            <button class="menu-item" data-action="open-patch">Open .bobpatch / .bush…</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" data-action="save-bobpatch">Save .bobpatch</button>
+            <button class="menu-item" data-action="export-bush">Export 148 B .bush</button>
+            <button class="menu-item" data-action="render-wav">Render Note to .wav</button>
+            <div class="menu-sep"></div>
+            <button class="menu-item" data-action="init-patch">Init Patch</button>
+            <button class="menu-item" data-action="undo">Undo <span class="shortcut">⌘Z</span></button>
+            <button class="menu-item" data-action="redo">Redo <span class="shortcut">⇧⌘Z</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <button class="btn btn-danger-ghost" id="btn-panic" title="All Notes Off / Panic">⚠</button>
+
+        <div class="audio-strip">
+          <button class="btn btn-toggle" id="btn-audio" title="Toggle Browser Preview Audio">
+            <span class="led-dot" id="audio-led"></span>Browser Sound
+          </button>
+          <label class="mon-wrap" title="Monitor Volume">
+            <span class="mon-lbl">MON</span>
+            <input type="range" id="mon-vol" min="0" max="100" value="72" class="mon-slider" />
+          </label>
+          <canvas id="meter-canvas" width="56" height="18" title="Audio Output Level"></canvas>
+        </div>
+
+        <div class="hw-strip">
+          <button class="btn btn-midi" id="btn-midi" title="Connect FM-1 over WebMIDI">
+            <span class="led-dot" id="midi-led"></span>
+            <span id="midi-label">Connect FM-1</span>
+          </button>
+          <button class="btn btn-subtle btn-xs" id="btn-hw-get" title="Request Patch from FM-1">Get</button>
+          <button class="btn btn-amber btn-xs" id="btn-hw-send" title="Send Patch to FM-1">Send</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Hidden File Inputs -->
+    <input type="file" id="input-fxp" accept=".fxp" hidden />
+    <input type="file" id="input-open" accept=".bobpatch,.bush,.json,.fxp" hidden />
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- ==================== OSC TAB ==================== -->
+      <section class="tab-panel active" id="tab-osc" data-panel="osc">
+        <div class="osc-layout">
+          <!-- Left Column: SUB + NOISE -->
+          <div class="osc-left-col">
+            <!-- SUB Module -->
+            <div class="panel module-sub">
+              <div class="panel-hdr">
+                <span class="panel-title accent-amber">SUB</span>
+                <div class="seg-group" id="sub-bus-group" title="Sub Routing Bus">
+                  <button class="seg-btn active" data-bus="0">FILT</button>
+                  <button class="seg-btn" data-bus="1">FX</button>
+                  <button class="seg-btn" data-bus="2">DRY</button>
+                </div>
+              </div>
+              <div class="sub-shapes" id="sub-shapes"></div>
+              <div class="knob-row compact">
+                <div class="knob-slot" data-knob="sub_oct"></div>
+                <div class="knob-slot" data-knob="sub_lvl"></div>
+              </div>
+            </div>
+
+            <!-- NOISE Module -->
+            <div class="panel module-noise">
+              <div class="panel-hdr">
+                <span class="panel-title accent-cyan">NOISE</span>
+                <select id="noise-col" class="mini-select" title="Noise Color"></select>
+              </div>
+              <div class="knob-row compact">
+                <div class="knob-slot" data-knob="noise_pitch"></div>
+                <div class="knob-slot" data-knob="noise_lvl"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Center/Right Main Area -->
+          <div class="osc-main-col">
+            <!-- Top Row: OSC A & OSC B -->
+            <div class="osc-pair">
+              <!-- OSC A -->
+              <div class="panel module-osc" id="panel-osc-0">
+                <div class="panel-hdr">
+                  <div class="hdr-left">
+                    <span class="panel-title accent-amber">OSC A</span>
+                    <select id="osc0-bank" class="mini-select bank-select" title="OSC A Wavetable Bank"></select>
+                  </div>
+                  <div class="pitch-trio">
+                    <label class="num-pill"><span>OCT</span><input type="number" id="osc0-oct" min="-4" max="4" value="0" /></label>
+                    <label class="num-pill"><span>SEMI</span><input type="number" id="osc0-semi" min="-12" max="12" value="0" /></label>
+                    <label class="num-pill"><span>FINE</span><input type="number" id="osc0-fine" min="-100" max="100" value="0" /></label>
+                  </div>
+                </div>
+                <div class="osc-body">
+                  <div class="wt-stage">
+                    <canvas id="wt-canvas-0" width="280" height="126" class="interactive-canvas" title="Drag horizontally to scrub WT POS"></canvas>
+                    <div class="canvas-hud">
+                      <span id="wt-hud-0">POS 0%</span>
+                      <span class="hud-hint">DRAG POS</span>
+                    </div>
+                  </div>
+                  <div class="osc-controls">
+                    <div class="knob-row">
+                      <div class="knob-slot" data-knob="osc0_pos"></div>
+                      <div class="warp-box">
+                        <span class="mini-lbl">WARP</span>
+                        <select id="osc0-warp" class="mini-select"></select>
+                      </div>
+                      <div class="knob-slot" data-knob="osc0_warp_amt"></div>
+                      <div class="knob-slot" data-knob="osc0_pan"></div>
+                      <div class="knob-slot" data-knob="osc0_level"></div>
+                    </div>
+                    <div class="unison-strip">
+                      <span class="strip-tag">UNISON</span>
+                      <div class="knob-slot sm" data-knob="osc0_voices"></div>
+                      <div class="knob-slot sm" data-knob="osc0_detune"></div>
+                      <div class="knob-slot sm" data-knob="osc0_blend"></div>
+                      <div class="knob-slot sm" data-knob="osc0_width"></div>
+                      <div class="knob-slot sm" data-knob="osc0_phase"></div>
+                      <div class="knob-slot sm" data-knob="osc0_rand_ph"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- OSC B -->
+              <div class="panel module-osc" id="panel-osc-1">
+                <div class="panel-hdr">
+                  <div class="hdr-left">
+                    <span class="panel-title accent-cyan">OSC B</span>
+                    <select id="osc1-bank" class="mini-select bank-select" title="OSC B Wavetable Bank"></select>
+                  </div>
+                  <div class="pitch-trio">
+                    <label class="num-pill"><span>OCT</span><input type="number" id="osc1-oct" min="-4" max="4" value="0" /></label>
+                    <label class="num-pill"><span>SEMI</span><input type="number" id="osc1-semi" min="-12" max="12" value="0" /></label>
+                    <label class="num-pill"><span>FINE</span><input type="number" id="osc1-fine" min="-100" max="100" value="0" /></label>
+                  </div>
+                </div>
+                <div class="osc-body">
+                  <div class="wt-stage">
+                    <canvas id="wt-canvas-1" width="280" height="126" class="interactive-canvas" title="Drag horizontally to scrub WT POS"></canvas>
+                    <div class="canvas-hud">
+                      <span id="wt-hud-1">POS 0%</span>
+                      <span class="hud-hint">DRAG POS</span>
+                    </div>
+                  </div>
+                  <div class="osc-controls">
+                    <div class="knob-row">
+                      <div class="knob-slot" data-knob="osc1_pos"></div>
+                      <div class="warp-box">
+                        <span class="mini-lbl">WARP</span>
+                        <select id="osc1-warp" class="mini-select"></select>
+                      </div>
+                      <div class="knob-slot" data-knob="osc1_warp_amt"></div>
+                      <div class="knob-slot" data-knob="osc1_pan"></div>
+                      <div class="knob-slot" data-knob="osc1_level"></div>
+                    </div>
+                    <div class="unison-strip">
+                      <span class="strip-tag">UNISON</span>
+                      <div class="knob-slot sm" data-knob="osc1_voices"></div>
+                      <div class="knob-slot sm" data-knob="osc1_detune"></div>
+                      <div class="knob-slot sm" data-knob="osc1_blend"></div>
+                      <div class="knob-slot sm" data-knob="osc1_width"></div>
+                      <div class="knob-slot sm" data-knob="osc1_phase"></div>
+                      <div class="knob-slot sm" data-knob="osc1_rand_ph"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Mid Row: FILTER -->
+            <div class="panel module-filter">
+              <div class="panel-hdr">
+                <div class="hdr-left">
+                  <span class="panel-title accent-green">FILTER</span>
+                  <select id="flt-type" class="mini-select flt-select" title="Filter Type"></select>
+                  <button class="pill-toggle" id="flt-keytrk" title="Keyboard Tracking">KEY TRK</button>
+                </div>
+                <div class="hdr-right">
+                  <span class="mini-lbl">ROUTE</span>
+                  <div class="route-pills" id="flt-route-pills">
+                    <button class="route-pill active" data-route="a" title="Route OSC A to Filter">A</button>
+                    <button class="route-pill active" data-route="b" title="Route OSC B to Filter">B</button>
+                    <button class="route-pill active" data-route="n" title="Route Noise to Filter">N</button>
+                    <button class="route-pill active" data-route="s" title="Route Sub to Filter">S</button>
+                  </div>
+                </div>
+              </div>
+              <div class="filter-body">
+                <div class="flt-stage">
+                  <canvas id="flt-canvas" width="320" height="96" class="interactive-canvas" title="Drag X for Cutoff, Y for Resonance"></canvas>
+                  <div class="canvas-hud">
+                    <span id="flt-hud">CUT 68% · RES 15%</span>
+                  </div>
+                </div>
+                <div class="knob-row filter-knobs">
+                  <div class="knob-slot" data-knob="flt_cut"></div>
+                  <div class="knob-slot" data-knob="flt_res"></div>
+                  <div class="knob-slot" data-knob="flt_drv"></div>
+                  <div class="knob-slot" data-knob="flt_env2"></div>
+                  <div class="knob-slot" data-knob="flt_stereo"></div>
+                  <div class="knob-slot" data-knob="flt_morph"></div>
+                  <div class="knob-slot" data-knob="flt_mix"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Bottom Row: ENV + LFO + CHAOS -->
+            <div class="mod-row">
+              <!-- ENV 1 / ENV 2 -->
+              <div class="panel module-env">
+                <div class="panel-hdr">
+                  <div class="subtab-group" id="env-tabs">
+                    <button class="subtab-btn active" data-env="0">ENV 1</button>
+                    <button class="subtab-btn" data-env="1">ENV 2</button>
+                  </div>
+                  <span class="mini-lbl" id="env-role-lbl">AMP</span>
+                </div>
+                <div class="env-stage">
+                  <canvas id="env-canvas" width="280" height="82" class="interactive-canvas" title="Drag envelope nodes"></canvas>
+                </div>
+                <div class="knob-row mod-knobs">
+                  <div class="knob-slot sm" data-knob="env_atk"></div>
+                  <div class="knob-slot sm" data-knob="env_hold"></div>
+                  <div class="knob-slot sm" data-knob="env_dec"></div>
+                  <div class="knob-slot sm" data-knob="env_sus"></div>
+                  <div class="knob-slot sm" data-knob="env_rel"></div>
+                  <div class="knob-slot sm" data-knob="env_a_crv"></div>
+                  <div class="knob-slot sm" data-knob="env_d_crv"></div>
+                  <div class="knob-slot sm" data-knob="env_r_crv"></div>
+                </div>
+              </div>
+
+              <!-- LFO 1 / LFO 2 -->
+              <div class="panel module-lfo">
+                <div class="panel-hdr">
+                  <div class="subtab-group" id="lfo-tabs">
+                    <button class="subtab-btn active" data-lfo="0">LFO 1</button>
+                    <button class="subtab-btn" data-lfo="1">LFO 2</button>
+                  </div>
+                  <div class="hdr-toggles">
+                    <button class="pill-toggle" id="lfo-bpm">BPM</button>
+                    <button class="pill-toggle" id="lfo-bip">BIP</button>
+                    <select id="lfo-mode" class="mini-select xs"></select>
+                    <select id="lfo-rand" class="mini-select xs"></select>
+                  </div>
+                </div>
+                <div class="lfo-stage">
+                  <canvas id="lfo-canvas" width="280" height="82" class="interactive-canvas" title="Drag peak to adjust skew & peak"></canvas>
+                </div>
+                <div class="knob-row mod-knobs">
+                  <div class="knob-slot sm" data-knob="lfo_rate"></div>
+                  <div class="knob-slot sm" data-knob="lfo_skew"></div>
+                  <div class="knob-slot sm" data-knob="lfo_phase"></div>
+                  <div class="knob-slot sm" data-knob="lfo_smooth"></div>
+                  <div class="knob-slot sm" data-knob="lfo_depth"></div>
+                </div>
+              </div>
+
+              <!-- CHAOS 1 (LORENZ) & CHAOS 2 (ROSSLER) -->
+              <div class="panel module-chaos">
+                <div class="panel-hdr">
+                  <span class="panel-title accent-green">CHAOS</span>
+                  <span class="mini-lbl">ATTRACTORS</span>
+                </div>
+                <div class="chaos-pair">
+                  <div class="chaos-unit">
+                    <div class="chaos-hdr">
+                      <span>CH 1 · LORENZ</span>
+                      <button class="pill-toggle xs" id="chaos0-bpm">BPM</button>
+                    </div>
+                    <canvas id="chaos-canvas-0" width="124" height="74"></canvas>
+                    <div class="knob-slot sm" data-knob="chaos0_rate"></div>
+                  </div>
+                  <div class="chaos-unit">
+                    <div class="chaos-hdr">
+                      <span>CH 2 · ROSSLER</span>
+                      <button class="pill-toggle xs" id="chaos1-bpm">BPM</button>
+                    </div>
+                    <canvas id="chaos-canvas-1" width="124" height="74"></canvas>
+                    <div class="knob-slot sm" data-knob="chaos1_rate"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== MATRIX TAB ==================== -->
+      <section class="tab-panel" id="tab-matrix" data-panel="matrix">
+        <div class="matrix-layout">
+          <div class="panel matrix-table-panel">
+            <div class="panel-hdr">
+              <span class="panel-title accent-cyan">MODULATION MATRIX</span>
+              <span class="mini-lbl">8 BIPOLAR ROUTING SLOTS · AUX SCALING</span>
+            </div>
+            <div class="matrix-head">
+              <span>#</span>
+              <span>SOURCE</span>
+              <span>AMOUNT</span>
+              <span>DESTINATION</span>
+              <span>±</span>
+              <span>CURVE</span>
+              <span>AUX SRC</span>
+              <span>AUX MODE</span>
+              <span>AUX CRV</span>
+              <span></span>
+            </div>
+            <div class="matrix-rows" id="matrix-rows"></div>
+          </div>
+
+          <div class="panel sigflow-panel">
+            <div class="panel-hdr">
+              <span class="panel-title accent-amber">SIGNAL FLOW</span>
+              <span class="mini-lbl">LIVE ROUTING MONITOR</span>
+            </div>
+            <div class="sigflow-diagram" id="sigflow-diagram">
+              <div class="sf-group sf-sources">
+                <div class="sf-node active" id="sf-osca">OSC A</div>
+                <div class="sf-node" id="sf-oscb">OSC B</div>
+                <div class="sf-node" id="sf-sub">SUB <small id="sf-sub-bus">FILT</small></div>
+                <div class="sf-node" id="sf-noise">NOISE</div>
+              </div>
+              <div class="sf-arrow">➜</div>
+              <div class="sf-node sf-wide accent-green" id="sf-filter">
+                FILTER <small id="sf-flt-name">POLY LP 12</small>
+              </div>
+              <div class="sf-arrow">➜</div>
+              <div class="sf-node sf-wide" id="sf-post">
+                POST <small>COMB / CHORUS / OTT</small>
+              </div>
+              <div class="sf-arrow">➜</div>
+              <div class="sf-node sf-wide accent-cyan" id="sf-fx">
+                ECHO / SPACE <small id="sf-lofi-tag">FULL SR</small>
+              </div>
+              <div class="sf-arrow">➜</div>
+              <div class="sf-node sf-master accent-amber">MASTER</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== URCHIN TAB ==================== -->
+      <section class="tab-panel" id="tab-urchin" data-panel="urchin">
+        <div class="urchin-layout">
+          <div class="panel urchin-topo-panel">
+            <div class="panel-hdr">
+              <div class="hdr-left">
+                <span class="panel-title accent-amber">URCHIN // 4-OP FM TOPOLOGY</span>
+                <span class="badge-amber" id="urchin-algo-name">ALGO 1 · DUAL-BUS X/Y</span>
+              </div>
+              <div class="hdr-right">
+                <button class="pill-toggle" id="btn-urchin-audition" title="Audition Urchin FM Engine on Keyboard">AUDITION URCHIN</button>
+                <button class="btn btn-subtle btn-xs" id="btn-urchin-init">INIT SINE</button>
+                <button class="btn btn-amber btn-xs" id="btn-urchin-send">Send Urchin</button>
+              </div>
+            </div>
+            <div class="urchin-canvas-wrap">
+              <canvas id="urchin-canvas" width="540" height="220"></canvas>
+            </div>
+            <div class="urchin-algo-bar">
+              <span class="mini-lbl">LIVE ALGO OVERRIDE</span>
+              <div class="algo-btns" id="urchin-algo-btns"></div>
+            </div>
+          </div>
+
+          <div class="panel urchin-ctrl-panel">
+            <div class="panel-hdr">
+              <span class="panel-title accent-cyan">PRESET &amp; FM MACROS</span>
+              <select id="urchin-preset-select" class="mini-select"></select>
+            </div>
+            <div class="urchin-knobs-grid">
+              <div class="knob-slot lg" data-knob="u_harm"></div>
+              <div class="knob-slot lg" data-knob="u_mod"></div>
+              <div class="knob-slot lg" data-knob="u_snap"></div>
+              <div class="knob-slot lg" data-knob="u_tone"></div>
+              <div class="knob-slot lg" data-knob="u_mix"></div>
+              <div class="knob-slot lg" data-knob="u_detn"></div>
+              <div class="knob-slot lg" data-knob="u_ratio"></div>
+              <div class="knob-slot lg" data-knob="u_res"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== FX / MIX TAB ==================== -->
+      <section class="tab-panel" id="tab-fx" data-panel="fx">
+        <div class="fx-layout">
+          <div class="panel fx-global-panel">
+            <div class="panel-hdr">
+              <span class="panel-title accent-cyan">BOB OS GLOBAL FX</span>
+              <div class="hdr-right">
+                <button class="lofi-switch" id="fx-lofi-toggle">
+                  <span class="led-dot" id="fx-lofi-led"></span>LOFI 1/2 SR
+                </button>
+              </div>
+            </div>
+            <div class="fx-controls-row">
+              <div class="knob-slot lg" data-knob="fx_echo"></div>
+              <div class="fx-time-box">
+                <span class="mini-lbl">ECHO TIME</span>
+                <select id="fx-time-select" class="mini-select"></select>
+              </div>
+              <div class="knob-slot lg" data-knob="fx_space"></div>
+              <div class="knob-slot lg" data-knob="fx_tone"></div>
+            </div>
+          </div>
+
+          <div class="panel mixer-panel">
+            <div class="panel-hdr">
+              <span class="panel-title accent-amber">8-TRACK GROOVEBOX MIXER</span>
+              <span class="mini-lbl">LIVE WEBMIDI CC · 7 LVL · 10 PAN · 94 ECHO · 91 SPACE</span>
+            </div>
+            <div class="mixer-strips" id="mixer-strips"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== LIBRARY TAB ==================== -->
+      <section class="tab-panel" id="tab-library" data-panel="library">
+        <div class="library-layout">
+          <div class="panel lib-col">
+            <div class="panel-hdr">
+              <span class="panel-title accent-amber">FACTORY BUSH (9)</span>
+            </div>
+            <div class="lib-list" id="lib-factory-bush"></div>
+          </div>
+
+          <div class="panel lib-col">
+            <div class="panel-hdr">
+              <span class="panel-title accent-cyan">FACTORY URCHIN (9)</span>
+            </div>
+            <div class="lib-list" id="lib-factory-urchin"></div>
+          </div>
+
+          <div class="panel lib-col">
+            <div class="panel-hdr">
+              <span class="panel-title accent-green">USER BANK</span>
+              <button class="btn btn-amber btn-xs" id="btn-save-user">+ Save Current</button>
+            </div>
+            <div class="lib-list" id="lib-user-bank"></div>
+          </div>
+        </div>
+
+        <div class="panel fxp-drop-panel">
+          <div class="fxp-dropzone" id="fxp-dropzone">
+            <div class="dropzone-icon">⬇</div>
+            <div class="dropzone-text">
+              <strong>Drop Serum <code>.fxp</code>, <code>.bobpatch</code>, or <code>.bush</code> here</strong>
+              <span>or click to browse · Automatic Serum → BUSH parameter mapping &amp; hardware transfer</span>
+            </div>
+          </div>
+          <div class="fxp-report hidden" id="fxp-report">
+            <div class="fxp-report-hdr">
+              <div>
+                <span class="badge-green">IMPORTED</span>
+                <strong id="fxp-report-name">Preset</strong>
+                <span class="fxp-report-summary" id="fxp-report-summary"></span>
+              </div>
+              <div class="fxp-report-actions">
+                <button class="btn btn-subtle btn-xs" id="btn-fxp-audition">▶ Audition</button>
+                <button class="btn btn-amber btn-xs" id="btn-fxp-send">Send to FM-1</button>
+              </div>
+            </div>
+            <ul class="fxp-report-notes" id="fxp-report-notes"></ul>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Persistent Bottom Footer: 4-Octave Keyboard + 4 Performance Macros -->
+    <footer class="footer-bar">
+      <div class="kbd-section">
+        <div class="kbd-controls">
+          <button class="icon-btn xs" id="btn-oct-down" title="Octave Down (Z)">◀</button>
+          <span class="oct-readout" id="oct-readout">C1–B4</span>
+          <button class="icon-btn xs" id="btn-oct-up" title="Octave Up (X)">▶</button>
+          <span class="kbd-hint">KEYS: A W S E D F T G Y H U J K</span>
+        </div>
+        <div class="piano-wrap" id="piano-wrap"></div>
+      </div>
+
+      <div class="macro-section">
+        <div class="macro-title">LIVE MACROS</div>
+        <div class="macro-knobs">
+          <div class="knob-slot macro" data-knob="macro_morph"></div>
+          <div class="knob-slot macro" data-knob="macro_warp"></div>
+          <div class="knob-slot macro" data-knob="macro_cutoff"></div>
+          <div class="knob-slot macro" data-knob="macro_sub"></div>
+        </div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Global Drag-and-Drop Overlay -->
+  <div class="drop-overlay hidden" id="drop-overlay">
+    <div class="drop-overlay-box">
+      <div class="drop-overlay-title">DROP TO IMPORT INTO BOB OS</div>
+      <div class="drop-overlay-sub">Supports Serum .fxp · .bobpatch · 148 B .bush</div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

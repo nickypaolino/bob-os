@@ -1,171 +1,168 @@
-/* What 0.3.3 fixes in the loop's saving, on the core alone. Run by tests/run_tests.sh.
- *
- *   clear      CLEAR ALL lets go of the layers too: the layer view shows none, and a solo left on one hushes
- *              nothing recorded after (#55, #71)
- *   song       the steps and the layers go with the loop's record (h1_song), so they keep through a power-off
- *              while it plays: the state, saved only once nothing sounds, may not have them (#39, #71)
- *   arp        with SNAP on, the arpeggiator's notes go in on its own RATE's grid, not on 1/16 (#49)
- *   old record a loop saved by 0.3.2 (no song after it) over a state that lost its layers: the layers come back */
+/* tests/song.c - Carbon Song Mode v2 (PM_SONG, Flat 16-Row Elektron Playlist + H1SQ v5 + Voice-Tail Freeze) */
+#include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../core/internal.h"
-#include "../core/h1.h"
 
-static uint32_t ms;
-static int fails, checks;
-#define CHECK(c, what) do { checks++; if (!(c)) { fails++; printf("FAIL line %d: %s\n", __LINE__, what); } } while (0)
+#include "h1.h"
+#include "internal.h"
+#include "seq.h"
 
-static void go(int msec)
+static uint32_t g_ms = 100u;
+static void step_ms(uint32_t dt) { g_ms += dt; h1_frame(g_ms); }
+static void go(int n)
 {
-    static int32_t out[512];
-    int blocks = msec * 441 / 2560 + 1, i;
-    for (i = 0; i < blocks; i++) {
-        h1_render(out, 256);
-        if (i % 3 == 0)
-            h1_frame(ms += 17);
+    int32_t b[256];
+    while (n > 0) {
+        int m = n > 128 ? 128 : n;
+        h1_render(b, (uint32_t)m);
+        n -= m;
     }
 }
-static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
-static void hold(int b, int msec) { h1_button(b, 1); go(msec); h1_button(b, 0); go(40); }
-static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
-static void inst(int i) { h1_encoder(H1_ENC_PRESET, i - h1_instrument()); go(600); }
-static uint32_t heard(int msec)
-{
-    static int32_t out[512];
-    int blocks = msec * 441 / 2560 + 1, i, v;
-    uint32_t m = 0;
-    for (i = 0; i < blocks; i++) {
-        h1_render(out, 256);
-        if (i % 3 == 0)
-            h1_frame(ms += 17);
-        for (v = 0; v < NVOICE; v++)
-            if (voices[v].stage && voices[v].gate && voices[v].seq && voices[v].lay)
-                m |= 1u << (voices[v].lay - 1);
-    }
-    return m;
-}
-static int nlayers(void)
-{
-    int i, n = 0;
-    for (i = 0; i < NLAYER; i++)
-        n += st.layer[i].part != 0;
-    return n;
-}
-static void take(int key)
-{
-    tap(H1_BTN_REC);
-    note(key, 200);
-    go(2200);
-    tap(H1_BTN_REC);
-    go(300);
-}
-static void clear_all(void) { hold(H1_BTN_REC, 3200); tap(H1_BTN_REC); go(300); }
-enum { COZY, ORBIT, KOI };
 
-static uint8_t sblob[8192], lblob[H1_LOOP_MAX + H1_SONG_MAX];
+static void chord_btn(int a, int b)
+{
+    h1_button(a, 1); go(64); step_ms(25u);
+    h1_button(b, 1); go(128); step_ms(25u);
+    h1_button(b, 0); h1_button(a, 0); go(128); step_ms(25u);
+}
+
+static int lit_pixels(void)
+{
+    const uint8_t *fb = h1_framebuffer();
+    int i, nz = 0;
+    for (i = 0; i < 240 * 240; i++)
+        if (fb[i]) nz++;
+    return nz;
+}
 
 int main(void)
 {
-    uint32_t size, ls, ss;
-    const uint8_t *p;
-    h1_init(44100);
-    go(300);
-    st.seq[6] = 1;                               /* LAYERS on */
+    const SqSong *sg;
+    SqInfo si;
+    int prow = 0, prep = 0, pq = -1;
+    uint32_t leds, sz;
+    uint8_t *blob;
 
-    /* ---- CLEAR ALL takes the layers with it ---- */
-    inst(COZY);
-    take(0);
-    inst(ORBIT);
-    take(7);
-    CHECK(nlayers() == 2, "two layers");
-    st.layer[1].rsv[1] = LAY_SOLO;               /* the second soloed */
-    st.layer[0].rsv[0] = 60;
-    clear_all();
-    CHECK(nlayers() == 0, "CLEAR ALL: no layer left for the layer view to show");
-    inst(KOI);
-    take(4);
-    CHECK(nlayers() == 1 && st.layer[0].rsv[0] == 0 && !st.layer[0].rsv[1], "a new take: one layer, at full, heard");
-    CHECK(heard(4000) == 1u, "and it plays (no solo left over hushes it)");
-    clear_all();
+    h1_init(44100u);
+    go(256);
+    step_ms(16u);
 
-    /* ---- the steps and the layers go with the loop's record ---- */
-    inst(COZY);
-    take(0);
-    p = (const uint8_t *)h1_state(&size);         /* the state as saved now: one layer, no steps */
-    memcpy(sblob, p, size);
-    h1_state_saved();
-    inst(ORBIT);
-    take(7);                                     /* a second layer while it plays */
-    st.steps[3][0] = 61;                         /* and a step written */
-    st.step_part[3][0] = st.layer[1].part;
-    st.step_lay[3][0] = 2;
-    st.layer[1].rsv[1] = LAY_MUTE;
-    CHECK(h1_loop_dirty(), "a change to the steps or the layers asks for a save");
-    p = (const uint8_t *)h1_loop(&ls);
-    memcpy(lblob, p, ls);
-    p = (const uint8_t *)h1_song(&ss);
-    CHECK(ss == H1_SONG_MAX, "the song's size");
-    memcpy(lblob + ls, p, ss);
-    h1_loop_saved();
-    CHECK(!h1_loop_dirty(), "clean once saved");
-    st.steps[3][1] = 62;
-    CHECK(h1_loop_dirty(), "a step more: dirty again");
-    st.steps[3][1] = 0;
-    h1_init(44100);                              /* a power-off: the state from before, the record from after */
-    go(100);
-    CHECK(h1_state_load(sblob, size) == 0, "the old state loads");
-    CHECK(nlayers() == 1 && !st.steps[3][0], "(it has one layer and no step)");
-    CHECK(h1_loop_load(lblob, ls + ss) == 0, "the record loads");
-    CHECK(nlayers() == 2 && st.layer[1].rsv[1] == LAY_MUTE, "both layers back, the mute with them");
-    CHECK(st.steps[3][0] == 61 && st.step_lay[3][0] == 2, "the step back");
-    CHECK(!h1_loop_dirty(), "and nothing to save after a load");
-    st.seq[6] = 1;
-    tap(H1_BTN_PLAY);
-    CHECK(heard(5000) == 1u, "layer 1 plays, layer 2 muted");
-    tap(H1_BTN_PLAY);
-    go(300);
+    /* 1. Put a kick on P1 step 0 and a snare on P2 step 0 so both patterns are used */
+    sq_post(SQ_DRUM, 0, 0, 1);
+    go(256);
+    sq_post(SQ_PATTERN, 1, 0, 0);
+    go(256);
+    sq_post(SQ_DRUM, 0, 2, 1);
+    go(256);
+    sq_post(SQ_PATTERN, 0, 0, 0);
+    go(256);
 
-    /* ---- a 0.3.2 record (no song) over a state that lost the layers ---- */
-    h1_init(44100);
-    go(100);
-    CHECK(h1_state_load(sblob, size) == 0, "the old state");
-    memset(st.layer, 0, sizeof st.layer);        /* (as a state saved before the takes) */
-    CHECK(h1_loop_load(lblob, ls) == 0, "the loop alone loads");
-    CHECK(nlayers() == 2, "its two layers come back, from the notes");
-    st.seq[6] = 1;
-    tap(H1_BTN_PLAY);
-    CHECK(heard(5000) == 3u, "both play");
+    /* 2. Enter PM_SONG via SEQ + REC */
+    chord_btn(H1_BTN_SEQ, H1_BTN_REC);
+    leds = h1_button_leds();
+    assert((leds & (1u << H1_BTN_SEQ)) != 0u);
+    assert((leds & (1u << H1_BTN_REC)) != 0u);
+    step_ms(32u);
+    assert(lit_pixels() > 1500); /* empty state renders cleanly */
 
-    /* ---- the arpeggiator's notes recorded on its own RATE (#49) ---- */
-    tap(H1_BTN_PLAY);
-    clear_all();
-    inst(COZY);
-    st.ip[COZY].arp[0] = 1;                      /* UP */
-    st.ip[COZY].arp[1] = 2;                      /* 1/8T: 32 ticks a step */
-    tap(H1_BTN_REC);
-    h1_key(0, 1);
-    go(1500);
-    h1_key(0, 0);
-    go(1200);
-    tap(H1_BTN_REC);
-    go(200);
-    {
-        uint32_t i, ne, on = 0, off = 0;
-        p = (const uint8_t *)h1_loop(&ls);
-        ne = (uint32_t)p[6] | (uint32_t)p[7] << 8;
-        for (i = 0; i < ne; i++) {
-            const uint8_t *e = p + 12 + i * 8;
-            if (e[3] & 1) {
-                on++;
-                off += (((uint32_t)e[0] | (uint32_t)e[1] << 8) % 32u) != 0;
-            }
-        }
-        CHECK(on >= 4, "the ARP's notes went in");
-        CHECK(off == 0, "each on the 1/8T grid, not SNAP's 1/16");
-    }
-    st.ip[COZY].arp[0] = 0;
+    /* 3. Build 4 rows: W1 adds Row 01 (P1, auto-enables SONG mode), BK5 adds Rows 02..04 */
+    h1_key(0, 1); h1_key(0, 0); go(256); /* W1 -> Row 01: P1 2X */
+    sg = sq_song();
+    assert(sg->len == 1 && sg->mode == SQ_SONG_PLAY && sg->row[0].pat == 0 && sg->row[0].reps == 2);
 
-    printf("song: %d checks, %d failed\n", checks, fails);
-    return fails != 0;
+    /* Change Row 01 reps to 1X via K2 (-1) so playback advances quickly in test */
+    h1_encoder(H1_ENC_K2, -1); go(256);
+    assert(sg->row[0].reps == 1);
+
+    /* BK5 (key 10) -> Row 02: defaults to P2 1X */
+    h1_key(10, 1); h1_key(10, 0); go(256);
+    assert(sg->len == 2 && sg->cur == 1 && sg->row[1].pat == 1);
+
+    /* BK5 -> Row 03, set PAT = P2 via BK2 (key 3), FILL = LAST via BK10 (key 22) */
+    h1_key(10, 1); h1_key(10, 0); go(256);
+    h1_key(3, 1); h1_key(3, 0); go(256);
+    h1_key(22, 1); h1_key(22, 0); go(256);
+    assert(sg->len == 3 && sg->row[2].pat == 1 && sg->row[2].flags == 1);
+
+    /* BK5 -> Row 04, set PAT = P1 via BK1 (key 1) */
+    h1_key(10, 1); h1_key(10, 0); go(256);
+    h1_key(1, 1); h1_key(1, 0); go(256);
+    assert(sg->len == 4 && sg->row[3].pat == 0);
+
+    /* 4. Per-row track mutes on Row 01 via EDIT + W2 (key 2), without mutating PAT->trk[1].mute */
+    h1_key(0, 1); h1_key(0, 0); go(256); /* select Row 01 */
+    assert(sg->cur == 0);
+    h1_button(H1_BTN_EDIT, 1); step_ms(20u);
+    h1_key(2, 1); h1_key(2, 0); go(256); /* W2 = Track 2 mute */
+    h1_button(H1_BTN_EDIT, 0); step_ms(20u);
+    assert((sg->row[0].mute & (1u << 1)) != 0u);
+    assert((sq_pattern()->trk[1].mute & 1u) == 0u); /* underlying pattern untouched! */
+
+    /* Render PM_SONG with 4 rows & mutes */
+    step_ms(32u);
+    assert(lit_pixels() > 3000);
+
+    /* 5. Play Song -> verify auto-step from Row 01 (P1) into Row 02 (P2) */
+    h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+    go(1024);
+    sq_song_state(&prow, &prep, &pq);
+    assert(prow == 0);
+
+    /* At 112 BPM, 16 steps (1 bar) = 4 beats = 4 * 60/112 * 44100 ~= 94500 samples */
+    go(100000);
+    sq_song_state(&prow, &prep, &pq);
+    sq_info(&si);
+    assert(prow == 1 && si.pat == 1); /* auto-advanced to Row 02 (P2)! */
+
+    /* 6. Queue live jump to Row 04 via W4 (key 6) -> verify Q> and bar-quantized transition */
+    h1_key(6, 1); h1_key(6, 0); go(256);
+    sq_song_state(&prow, &prep, &pq);
+    assert(pq == 3);
+    go(100000);
+    sq_song_state(&prow, &prep, &pq);
+    sq_info(&si);
+    assert(prow == 3 && pq == -1 && si.pat == 0); /* jumped cleanly to Row 04 (P1)! */
+
+    /* 7. HOME returns to live synth screen while Song keeps playing with HUD badge */
+    h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);
+    step_ms(32u);
+    sq_info(&si);
+    assert(si.playing == 1);
+    assert(lit_pixels() > 1500);
+
+    /* Stop playback */
+    h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+    go(256);
+
+    /* 8. H1SQ v5 save/reload roundtrip preserves SqSong completely */
+    sz = h1_bank_size();
+    blob = (uint8_t *)malloc(sz);
+    assert(blob != NULL);
+    h1_bank_read(0, blob, sz);
+    assert(blob[4] == 6);
+
+    h1_bank_clear();
+    assert(sq_song()->len == 0 && sq_song()->mode == SQ_SONG_OFF);
+
+    /* 9. Empty-song MUTE EDIT guard: tapping EDIT on 00/16 must not block W1 adding Row 01 */
+    h1_button(H1_BTN_SEQ, 1); step_ms(20u);
+    h1_button(H1_BTN_REC, 1); step_ms(20u);
+    h1_button(H1_BTN_REC, 0); h1_button(H1_BTN_SEQ, 0); step_ms(20u);
+    h1_button(H1_BTN_EDIT, 1); step_ms(20u); h1_button(H1_BTN_EDIT, 0); step_ms(20u);
+    h1_key(0, 1); h1_key(0, 0); go(256);
+    assert(sq_song()->len == 1);
+    h1_bank_clear();
+
+    assert(h1_bank_load(blob, sz) == 0);
+    sg = sq_song();
+    assert(sg->len == 4 && sg->mode == SQ_SONG_PLAY);
+    assert(sg->row[0].pat == 0 && sg->row[0].reps == 1 && (sg->row[0].mute & (1u << 1)) != 0u);
+    assert(sg->row[2].pat == 1 && sg->row[2].flags == 1);
+    assert(sg->row[3].pat == 0);
+    free(blob);
+
+    printf("song: ALL PASS\n");
+    return 0;
 }

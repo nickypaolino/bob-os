@@ -20,9 +20,9 @@ static struct {
 } H;
 static f32 hum_ph;
 
-static void haunt_block(const Blk *b)
+static SMALL void haunt_block(const Blk *b)
 {
-    H.algo = b->algo;
+    H.algo = iclamp(b->algo, 0, NALGO - 1);
     H.fog = b->k[0];
     H.dread = b->k[1];
     H.shiver = b->k[2];
@@ -31,7 +31,7 @@ static void haunt_block(const Blk *b)
     H.hum = hum_ph < 0.5f ? 1.0f : 0.35f;
 }
 
-static void haunt_note(Voice *v, const Blk *b)
+static SMALL void haunt_note(Voice *v, const Blk *b)
 {
     int i;
     (void)b;
@@ -42,8 +42,6 @@ static void haunt_note(Voice *v, const Blk *b)
         for (i = 0; i < 6; i++)
             v->ph[i] = fractf(v->r1 * (f32)(i + 1) * 0.31f);
     }
-    v->s[8] = 1.0f;                              /* BELLS: struck */
-    v->s[9] = 1.4f + 2.5f * v->r2;
 }
 
 static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
@@ -51,8 +49,9 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
     Svf fw, f2;
     int algo = H.algo, i;
     f32 dt = (f32)n * b->isr, pitch = v->pitch + b->bend, f, d0, d1, d2, d3, amp, shadow = H.dread * H.dread * 0.55f;
-    f32 bl2, bl5, wind = H.fog * H.fog * 5.0f, wf, wq = 9.0f, sub = H.depth * 0.8f, lpk, swell, vib = 0.0f, bell = 0.0f, tone = 1.0f, up = 0.0f, det;
+    f32 wind = H.fog * H.fog * 5.0f, wf, wq = 9.0f, sub = H.depth * 0.8f, lpk, swell, vib = 0.0f, tone = 1.0f, up = 0.0f, det;
     f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3], lp = v->s[6], fbk = v->s[12], dc = v->s[7];
+    f32 d_ens = 0.0f, d_hi = 0.0f, hi_g = 0.0f, th_env = 0.0f, sub_env = 0.0f;
 
     /* every voice wanders by itself, and shivers by itself */
     v->s[3] += (rng_s(&v->u[0]) - v->s[3]) * 0.004f;
@@ -68,61 +67,100 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
 
     switch (algo) {
     default: break;                                                                   /* SEANCE */
-    case 1: pitch -= 12.0f; det += 0.12f; wq = 2.5f; sub += 0.3f; break;              /* CRYPT */
+    case 1: pitch -= 12.0f; det += 0.14f; wq = 2.5f; sub = H.depth * 0.6f; break;    /* FOGHORN: -12 st industrial brassy growl */
     case 2: pitch -= 0.8f * exp2fx(-v->age * 1.1f); vib = 0.3f * sat(v->age * 0.6f); break;   /* WRAITH */
     case 3: tone = 0.12f; wind = wind * 1.5f + 1.6f; wq = 24.0f; amp *= H.hum; break; /* STATIC */
     case 4: tone = 0.0f; wind *= 0.5f; break;                                         /* CHOIR */
-    case 5: tone = 0.35f; break;                                                      /* BELLS */
-    case 6: pitch -= 24.0f; sub += 0.5f; amp *= 0.75f; break;                                       /* DEEP */
-    case 7:                                                                           /* VOID: every swell runs backwards */
+    case 5: amp *= sat(v->age * 1.8f); wind *= 0.45f; break;                          /* BOWED: slow-attack dark cello/string ensemble */
+    case 6: pitch -= 24.0f; det = 0.18f + 0.65f * H.dread; sub += 0.4f; amp *= 0.76f; break;   /* ABYSS: -24 st Reese sub drone */
+    case 7:                                                                           /* VOID: backward swell + octave shimmer */
         v->s[13] = fractf(v->s[13] + 0.62f * dt);
         amp *= 0.12f + v->s[13] * v->s[13] * 1.5f;
         up = 0.35f * v->s[13];
+        break;
+    case 8:                                                                           /* IMPACT: cinematic sub-drop & thunder transient */
+        pitch -= 24.0f * (1.0f - exp2fx(-v->age * (4.5f + 4.0f * H.shiver))) - 7.0f * exp2fx(-v->age * 40.0f);
+        amp *= sat(v->age * 600.0f);
+        sub *= 0.6f;
         break;
     }
     pitch += vib * tsin(v->ph[5]);
     f = mtof(pitch);
     d0 = minf(f * b->isr, 0.4f);
-    d1 = d0 * exp2fx(det * (1.0f / 12.0f));
-    d2 = minf(d0 * (algo == 5 ? 2.76f : (up > 0.0f ? 2.0f : 1.0595f)), 0.45f);             /* the shadow: a semitone up */
-    d3 = algo == 6 ? d0 : d0 * 0.5f;             /* (DEEP is two octaves down already: an octave under that is not a sound) */
-    wf = algo == 1 ? f * 1.5f : (algo == 3 ? f * 4.0f : f * (2.5f + 1.5f * swell));
+    d1 = minf(d0 * exp2fx(det * (1.0f / 12.0f)), 0.45f);
+    d2 = minf(d0 * (up > 0.0f ? 2.0f : 1.0595f), 0.45f);                              /* the shadow: a semitone up */
+    d3 = (algo == 6 || algo == 8 || (algo == 1 && f < 55.0f)) ? d0 : d0 * 0.5f;       /* (sub-safe at -24 st) */
+    wf = algo == 1 ? f * 1.8f : (algo == 3 ? f * 4.0f : f * (2.5f + 1.5f * swell));
     svf_set(&fw, minf(wf, 9000.0f), wq, b->isr);
     lpk = onepole_k(1.0f / (H1_TAU * (7000.0f * exp2fx(-H.depth * 3.8f))), b->sr);
 
-    /* BELLS' partials at 2.76 and 5.4 times the note fade out on the way to half the rate: past it they
-     * came back down as other notes (the higher bells rang out of tune) */
-    bl2 = 1.1f * sat((0.45f - d0 * 2.76f) * 20.0f);
-    bl5 = 0.5f * sat((0.45f - d0 * 5.4f) * 20.0f);
-    if (algo == 5) {                             /* BELLS: it tolls again, when it likes */
-        v->s[9] -= dt;
-        if (v->s[9] <= 0.0f && v->gate) {
-            v->s[8] = 0.7f + 0.3f * rng_f(&v->u[0]);
-            v->s[9] = 1.0f + 3.0f * rng_f(&v->u[0]);
-        }
-        bell = v->s[8];
-        v->s[8] *= 1.0f - onepole_k(1.3f, b->sr / (f32)n);
-    }
     if (algo == 4) {                             /* CHOIR: two formants, sliding between OO and AH */
         f32 m = 0.5f + 0.5f * tsin(v->ph[4] + v->r1);   /* (a whole turn a swell: 0.7 of one jumped back at its end) */
         svf_set(&fw, lerpf(320.0f, 720.0f, m), 9.0f, b->isr);
         svf_set(&f2, lerpf(820.0f, 1150.0f, m), 10.0f, b->isr);
-    } else
+    } else if (algo == 1) {
+        svf_set(&f2, clampf(f * (1.8f + 2.8f * sat(v->age * 4.0f) + 2.0f * H.fog), 90.0f, 3600.0f), 2.0f, b->isr);
+    } else if (algo == 5) {
+        d_ens = minf(d0 * exp2fx((-0.09f - 0.35f * H.dread) * (1.0f / 12.0f)), 0.45f);
+        svf_set(&f2, clampf(f * (2.6f + 1.4f * swell) * (1.0f - 0.45f * H.depth), 180.0f, 4500.0f), 1.15f, b->isr);
+    } else if (algo == 6) {
+        svf_set(&f2, clampf(f * (2.2f + 2.4f * swell + 2.0f * H.fog), 80.0f, 1800.0f), 1.6f, b->isr);
+    } else if (algo == 8) {
+        th_env = exp2fx(-v->age * (2.6f - 1.4f * H.fog));
+        sub_env = 0.22f + 0.78f * exp2fx(-v->age * 1.4f);
+        svf_set(&f2, clampf(160.0f + 2000.0f * exp2fx(-v->age * 6.5f) + 800.0f * H.fog, 110.0f, 5500.0f), 1.8f, b->isr);
+    } else {
+        if (algo == 7) {
+            d_hi = minf(d0 * 4.0f, 0.45f);
+            hi_g = sat((0.43f - d0 * 4.0f) * 16.0f);
+        }
         svf_set(&f2, 1000.0f, 1.0f, b->isr);
+    }
 
     for (i = 0; i < n; i++) {
         f32 x, nz = noise_s(&v->u[0]), lo, bp;
         switch (algo) {
         default: x = tsin(p0) + 0.8f * tsin(p1); break;
-        case 2: fbk = tsin(p0 + 0.19f * fbk); x = 1.3f * fbk + 0.4f * tsin(p1); break;
-        case 5:                                  /* (s[10], s[11]: two more of the bell's partials) */
-            v->s[10] += d0 * 5.4f; if (v->s[10] >= 1.0f) v->s[10] -= (f32)(int)v->s[10];
-            v->s[11] += d0 * 1.19f; if (v->s[11] >= 1.0f) v->s[11] -= 1.0f;
-            x = tsin(p0) + 0.8f * tsin(p1) + bell * (bl2 * tsin(p2) + bl5 * tsin(v->s[10]) + 0.7f * tsin(v->s[11]));
+        case 1: {                                /* FOGHORN: industrial -12 st brassy growl */
+            f32 horn = saw_bl(p0, d0) * 0.55f + saw_bl(p1, d1) * 0.55f + 0.35f * pulse_bl(p0, d0, 0.25f);
+            SVF_TICK(f2, &v->s[10], horn, lo, bp);
+            x = softclip((lo + 0.3f * bp) * (1.8f + 1.4f * H.dread)) * 1.45f;
             break;
-        case 6: x = 1.4f * tsin(p0 + 0.2f * swell * tsin(p1 * 2.0f)) + 0.8f * tsin(p1); break;
         }
-        x = x * tone * 0.5f + shadow * 0.5f * tsin(p2) * (algo == 5 ? 0.0f : 1.0f) + up * tsin(p2);
+        case 2: fbk = tsin(p0 + 0.19f * fbk); x = 1.3f * fbk + 0.4f * tsin(p1); break;
+        case 5: {                                /* BOWED: 3-osc detuned dark cello/string ensemble */
+            f32 bow;
+            v->s[8] += d_ens; if (v->s[8] >= 1.0f) v->s[8] -= 1.0f;
+            bow = 0.42f * (saw_bl(p0, d0) * 0.55f + pulse_bl(p0, d0, 0.32f) * 0.45f)
+                + 0.42f * (saw_bl(p1, d1) * 0.55f + pulse_bl(p1, d1, 0.64f) * 0.45f)
+                + 0.40f * (saw_bl(v->s[8], d_ens) * 0.55f + pulse_bl(v->s[8], d_ens, 0.48f) * 0.45f)
+                + 0.14f * nz * exp2fx(-v->age * 5.0f);
+            SVF_TICK(f2, &v->s[10], bow, lo, bp);
+            x = lo * 1.55f + bp * 0.25f;
+            break;
+        }
+        case 6: {                                /* ABYSS: -24 st Reese-modulated sub drone w/ sub-safe saturation */
+            f32 r_raw = 0.5f * (saw_bl(p0, d0) + saw_bl(p1, d1));
+            SVF_TICK(f2, &v->s[10], r_raw, lo, bp);
+            (void)bp;
+            x = 0.8f * tsin(p0) + 0.35f * tsin(p0 + 0.25f * swell * tsin(p1)) + softclip(lo * (1.8f + 1.4f * H.dread)) * 0.65f;
+            break;
+        }
+        case 8: {                                /* IMPACT: sub-drop + thunder burst */
+            f32 th, sub_b;
+            v->s[8] += (rng_f(&v->u[0]) - v->s[8]) * 0.08f;
+            SVF_TICK(f2, &v->s[10], nz, lo, bp);
+            th = (bp * 0.85f + lo * 0.55f) * (0.4f + 1.1f * v->s[8]) * th_env;
+            sub_b = softclip((tsin(p0) * 1.1f + 0.45f * saw_bl(p1, minf(d0 * 1.008f, 0.45f))) * (1.4f + 1.2f * H.dread)) * sub_env;
+            x = (sub_b + th * 1.35f) * 1.35f;
+            break;
+        }
+        }
+        x = x * tone * 0.5f + shadow * 0.5f * tsin(p2) + up * tsin(p2);
+        if (algo == 7) {
+            v->s[8] += d_hi; if (v->s[8] >= 1.0f) v->s[8] -= 1.0f;
+            x += (0.16f + 0.24f * v->s[13]) * (0.45f * hi_g * tsin(v->s[8]) + 0.2f * tsin(p2 * 1.5f));
+        }
         if (algo == 4) {
             f32 src = pulse_bl(p0, d0, 0.3f) + 0.6f * pulse_bl(p1, d1, 0.3f) + shadow * pulse_bl(p2, d2, 0.3f) + H.fog * 0.5f * nz, a1, a2;
             SVF_TICK(fw, &v->s[0], src, lo, a1);
@@ -148,506 +186,606 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 
 /* ---- picture ---------------------------------------------------------------------------- */
-#define NTH 11
-#define NSEG 7
-typedef struct Ghost { f32 x, y, home, grow, a, fray, toll; } Ghost;
-static Ghost gh[NVOICE];
-static uint32_t seen_g[NVOICE];
-static f32 lev_h, wisp_x = 60.0f, wisp_y = 150.0f, flick;
-static f32 thin;                                 /* 0 alone .. 1 a crowd: every other thread is let go */
-static f32 twist;                                /* VOID: how far round the hole a hem is carried, in turns */
-static uint32_t jitter_seed = 1;
+static f32 haunt_lev, haunt_eye_open, haunt_flick, haunt_vx[NVOICE], haunt_va[NVOICE], haunt_vtoll[NVOICE];
+static uint32_t haunt_seen, haunt_vseen[NVOICE], haunt_shiver_seed = 1u;
+static f32 haunt_pts[2 * 41];
 
-static f32 hsh(uint32_t i)
+static inline f32 hsh(uint32_t i)
 {
     i = i * 747796405u + 2891336453u;
     i = ((i >> ((i >> 28) + 4u)) ^ i) * 277803737u;
     return (f32)((i ^ (i >> 22)) >> 8) * (1.0f / 16777216.0f);
 }
 
-static f32 key_x(f32 pitch) { return 22.0f + clampf((pitch - 41.0f) / 50.0f, 0.0f, 1.0f) * 196.0f; }
-
-/* One apparition: a hood of threads from (x, top), len long. dir +1 hangs down, -1 grows up from
- * below. style 0 threads, 1 scan-lines. bend pulls the hems toward (bx, by). fine is how much of
- * the odd threads is drawn (1 all of them, 0 none): a crowd is drawn with fewer threads each, so
- * that eight apparitions cost the frame about what three do. lines is how much of the folds and
- * the hood's rim is drawn over the cloth (0: cloth alone, for what stands behind). cloth 0: no
- * cloth, only its outline. */
-static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 shiver, uint32_t id, int dir, int style, f32 bend, f32 bx, f32 by, f32 fine, f32 lines, int cloth)
+static inline f32 key_x(f32 pitch)
 {
-    int k, j, step;
-    uint32_t js = jitter_seed + id * 7919u;
-    static f32 P[NTH][NSEG + 1][2];              /* (not on the stack: the FM-1's is small) */
-    if (a <= 0.01f || len < 2.0f)
-        return;
-    if (style == 1) {                            /* STATIC: the same shape, as lines of a bad picture */
-        for (j = 0; j < 22; j++) {
-            f32 s = (f32)j / 21.0f, y = top + s * len, w = hw * (s < 0.18f ? sqrtfx(s / 0.18f) : 1.0f + (s - 0.18f) * 0.9f);
-            f32 off = (hsh(js + (uint32_t)j) < 0.12f + shiver * 0.4f ? (hsh(js + 99u + (uint32_t)j) - 0.5f) * 30.0f : 0.0f);
-            f32 al = a * (1.0f - s) * (0.5f + 0.5f * hsh(js + 300u + (uint32_t)j));
-            if (s > 0.06f && s < 0.3f) {         /* the hood is empty */
-                g_line(x + off - w, y, x + off - w * 0.45f, y, 1.5f, al);
-                g_line(x + off + w * 0.45f, y, x + off + w, y, 1.5f, al);
-            } else
-                g_line(x + off - w, y, x + off + w, y, 1.5f, al);
-        }
-        return;
-    }
-    for (k = 0; k < NTH; k++) {                  /* where every thread runs: the veil is hung on them */
-        f32 u = (f32)k / (f32)(NTH - 1) * 2.0f - 1.0f, au = absf(u);
-        f32 hx = x + u * hw, hy = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
-        f32 lk = len * (0.6f + 0.4f * hsh(id * 131u + (uint32_t)k)), ph = hsh(id * 17u + (uint32_t)k + 50u);
-        f32 jx = shiver * 3.0f * (hsh(js + (uint32_t)k) - 0.5f);
-        if (au < 0.34f)                          /* the middle threads start lower: the hood has nothing in it */
-            hy += (f32)dir * hw * 1.5f * (1.0f - au / 0.34f);
-        P[k][0][0] = hx;
-        P[k][0][1] = hy;
-        for (j = 1; j <= NSEG; j++) {
-            f32 s = (f32)j / (f32)NSEG, d = s * lk, qx, qy;
-            qx = hx + u * d * 0.13f + sway * s * (5.0f + 9.0f * s) * sin_turns(d * 0.009f - t * 0.33f + u * 0.13f + ph * 0.25f) + jx * s;
-            qy = hy + (f32)dir * d;
-            if (bend > 0.0f) {                   /* VOID: drawn toward the hole, and round it */
-                f32 w = bend * s * s, rx, ry, c = cos_turns(twist * w), sn = sin_turns(twist * w);
-                qx += (bx - qx) * w;
-                qy += (by - qy) * w;
-                rx = qx - bx; ry = qy - by;
-                qx = bx + rx * c - ry * sn;
-                qy = by + ry * c + rx * sn;
-            }
-            P[k][j][0] = qx;
-            P[k][j][1] = qy;
-        }
-    }
-    /* the cloth: one piece from edge to edge for each length of thread, thinning to nothing at the hem,
-     * and the hollow of the hood cut out of it. A crowd, and whatever stands behind, gets longer pieces. */
-    step = lines > 0.0f && fine >= 0.5f ? 1 : 2;
-    for (j = 0; j < NSEG && cloth; j += step) {
-        int j1 = imin(j + step, NSEG);
-        f32 s0 = (f32)j / (f32)NSEG, s1 = (f32)j1 / (f32)NSEG, a0 = a * 0.4f * (1.0f - s0) * (1.0f - 0.4f * s0), a1 = a * 0.4f * (1.0f - s1) * (1.0f - 0.4f * s1), q[8];
-        if (a0 < 0.02f)
-            break;
-        q[0] = P[0][j][0]; q[1] = P[0][j][1];
-        q[2] = P[NTH - 1][j][0]; q[3] = P[NTH - 1][j][1];
-        q[4] = P[NTH - 1][j1][0]; q[5] = P[NTH - 1][j1][1] + 0.7f * (f32)dir;        /* (each piece laps over the next: no seam) */
-        q[6] = P[0][j1][0]; q[7] = P[0][j1][1] + 0.7f * (f32)dir;
-        g_fillv(q, 4, 0.5f * (q[1] + q[3]), a0, 0.5f * (P[NTH - 1][j1][1] + P[0][j1][1]), a1);
-    }
-    if (cloth) {                                 /* the top of the hood, over the first piece */
-        f32 q[2 * 7];
-        for (k = 0; k < 7; k++) {
-            f32 u = ((f32)k / 6.0f) * 2.0f - 1.0f;
-            q[2 * k] = x + u * hw;
-            q[2 * k + 1] = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
-        }
-        g_fill(q, 7, a * 0.4f);
-    }
-    if (lines > 0.0f) {
-        static const uint8_t FOLD[4] = {0, NTH - 1, 3, 7};
-        int i, js2 = cloth ? 1 : 2;              /* (an outline alone is drawn in longer strokes) */
-        for (i = 0; i < (cloth && fine > 0.3f ? 4 : 2); i++) {       /* its two edges, and two folds that a crowd goes without */
-            f32 ak = a * lines * (i < 2 ? 1.0f : 0.85f * fine);
-            k = FOLD[i];
-            for (j = js2; j <= NSEG + js2 - 1; j += js2) {
-                int jb = imin(j, NSEG), ja = j - js2;
-                f32 s = (f32)jb / (f32)NSEG, al = ak * (1.0f - (s - 0.5f / (f32)NSEG)) * sat(1.15f - s * s);
-                if (al >= 0.012f)                /* (fainter than that is black on the panel) */
-                    g_line(P[k][ja][0], P[k][ja][1], P[k][jb][0], P[k][jb][1], 1.3f, al);
-            }
-        }
-        if (cloth) {                             /* the rim of the hood */
-            f32 q[2 * 7];
-            for (k = 0; k < 7; k++) {
-                f32 u = ((f32)k / 6.0f) * 2.0f - 1.0f;
-                q[2 * k] = x + u * hw;
-                q[2 * k + 1] = top + (f32)dir * hw * 1.25f * (1.0f - sqrtfx(1.0f - u * u * 0.97f));
-            }
-            g_poly(q, 7, 0, 1.4f, a * lines);
-        }
-    }
-    if (cloth) {
-        g_mode(G_PAINT);                         /* and under the hood, nothing */
-        g_ellipse(x, top + (f32)dir * hw * 0.95f, hw * 0.4f, hw * 0.8f, 0.0f, 0.0f);
-        g_mode(G_MAX);
-    }
+    return 20.0f + clampf((pitch - 36.0f) / 48.0f, 0.0f, 1.0f) * 200.0f;
 }
 
-/* a pointed arch: two jambs up from the row gy to the springing at sy, half the opening hw wide */
-static void lancet(f32 cx, f32 gy, f32 sy, f32 hw, f32 w, f32 a)
-{
-    g_line(cx - hw, gy, cx - hw, sy, w, a);
-    g_line(cx + hw, gy, cx + hw, sy, w, a);
-    g_arc(cx + hw * 0.62f, sy, hw * 1.62f, 0.5f, 0.672f, w, a);
-    g_arc(cx - hw * 0.62f, sy, hw * 1.62f, -0.172f, 0.0f, w, a);
-}
-
-/* CHOIR's cathedral, standing in the water at gy. It is drawn faint: the choir is in front of it. Its
- * windows have light behind them when there is singing, and something goes round the spires. */
-static void minster(f32 gy, f32 t, f32 lev, f32 dim)
-{
-    f32 a = (0.2f + 0.06f * sin_turns(t * 0.05f)) * dim, lit = (0.1f + 0.6f * lev) * dim, ry = gy - 112.0f;
-    int i, k;
-    for (k = -1; k <= 1; k += 2) {               /* the two towers, their spires not quite true */
-        f32 cx = 120.0f + (f32)k * 68.0f, in = cx - (f32)k * 22.0f, out = cx + (f32)k * 22.0f, ty = gy - 138.0f, ax = cx + (f32)k * 2.5f, ay = gy - 212.0f, q[8];
-        g_line(in, gy, in, ty, 1.3f, a * 1.2f);
-        g_line(out, gy, out, ty + 4.0f, 1.3f, a * 1.2f);
-        g_line(in, ty, out, ty + 4.0f, 1.3f, a * 1.2f);
-        g_line(in + (f32)k * 2.0f, ty, ax, ay, 1.2f, a * 1.2f);
-        g_line(out - (f32)k * 2.0f, ty + 4.0f, ax, ay, 1.2f, a * 1.2f);
-        g_line(ax, ay, ax, ay - 9.0f, 1.0f, a * 1.3f);                   /* a cross on each */
-        g_line(ax - 3.0f, ay - 6.0f, ax + 3.0f, ay - 6.0f, 1.0f, a * 1.3f);
-        g_line(out, ty + 4.0f, out, ty - 12.0f, 1.0f, a);               /* pinnacles at the corners */
-        g_line(in, ty, in, ty - 14.0f, 1.0f, a);
-        g_line(in, gy - 60.0f, out, gy - 60.0f, 1.0f, a * 0.8f);        /* string courses */
-        g_line(in, gy - 104.0f, out, gy - 104.0f, 1.0f, a * 0.8f);
-        for (i = 0; i < 2; i++) {                /* the belfry: two tall lights with louvres, and a window under them */
-            f32 lx = cx + ((f32)i - 0.5f) * 17.0f;
-            lancet(lx, gy - 108.0f, gy - 126.0f, 5.0f, 1.0f, a);
-            g_line(lx - 5.0f, gy - 114.0f, lx + 5.0f, gy - 116.0f, 1.0f, a * 0.7f);
-            g_line(lx - 5.0f, gy - 120.0f, lx + 5.0f, gy - 122.0f, 1.0f, a * 0.7f);
-        }
-        q[0] = cx - 6.0f; q[1] = gy - 92.0f; q[2] = cx + 6.0f; q[3] = gy - 92.0f; q[4] = cx + 6.0f; q[5] = gy - 66.0f; q[6] = cx - 6.0f; q[7] = gy - 66.0f;
-        g_fillv(q, 4, gy - 92.0f, lit * (0.7f + 0.3f * sin_turns(t * 0.9f + (f32)k)), gy - 66.0f, lit * 0.15f);
-        lancet(cx, gy - 66.0f, gy - 90.0f, 7.0f, 1.2f, a * 1.2f);
-        g_line(cx, gy - 66.0f, cx, gy - 96.0f, 1.0f, a);
-        lancet(cx, gy, gy - 26.0f, 9.0f, 1.0f, a);                      /* and a side door */
-    }
-    /* between them: the gable, the rose, a gallery of little arches, and the great door */
-    g_line(74.0f, gy - 128.0f, 120.0f, gy - 170.0f, 1.3f, a * 1.2f);
-    g_line(166.0f, gy - 128.0f, 120.0f, gy - 170.0f, 1.3f, a * 1.2f);
-    g_line(120.0f, gy - 170.0f, 120.0f, gy - 181.0f, 1.0f, a * 1.3f);
-    g_line(116.5f, gy - 177.0f, 123.5f, gy - 177.0f, 1.0f, a * 1.3f);
-    g_line(74.0f, gy - 128.0f, 166.0f, gy - 128.0f, 1.0f, a);
-    g_line(74.0f, gy - 80.0f, 166.0f, gy - 80.0f, 1.0f, a);
-    for (i = 0; i < 7; i++)
-        g_arc(81.0f + (f32)i * 13.0f, gy - 70.0f, 5.0f, 0.5f, 1.0f, 1.0f, a * 0.9f);
-    g_line(76.0f, gy - 70.0f, 164.0f, gy - 70.0f, 1.0f, a * 0.5f);
-    g_mode(G_ADD);
-    g_glow(120.0f, ry, 30.0f, lit * 0.55f);
-    g_mode(G_MAX);
-    for (i = 0; i < 12; i++) {                   /* the rose: twelve petals turning too slowly to see */
-        f32 an = (f32)i / 12.0f + t * 0.004f, c = cos_turns(an), sn = sin_turns(an);
-        g_line(120.0f + 6.0f * c, ry + 6.0f * sn, 120.0f + 15.0f * c, ry + 15.0f * sn, 1.0f, a + lit * 0.5f);
-        g_ring(120.0f + 18.0f * cos_turns(an + 1.0f / 24.0f), ry + 18.0f * sin_turns(an + 1.0f / 24.0f), 3.6f, 1.0f, a + lit * 0.6f);
-    }
-    g_ring(120.0f, ry, 23.5f, 1.4f, a * 1.3f + lit * 0.5f);
-    g_ring(120.0f, ry, 5.5f, 1.2f, a * 1.3f + lit * 0.6f);
-    for (i = 0; i < 3; i++)                      /* the door: three orders of arch, each inside the last, and dark all the way in */
-        lancet(120.0f, gy, gy - 34.0f + 3.0f * (f32)i, 21.0f - 5.0f * (f32)i, 1.2f, a * (1.3f - 0.2f * (f32)i));
-    g_line(120.0f, gy, 120.0f, gy - 44.0f, 1.0f, a * 0.8f);
-    g_line(86.0f, gy - 3.0f, 154.0f, gy - 3.0f, 1.0f, a * 0.8f);        /* steps */
-    for (i = 0; i < 3; i++) {                    /* and whatever it is that lives in the spires */
-        f32 ph = t * (0.05f + 0.013f * (f32)i) + (f32)i * 0.37f, bx = 120.0f + (f32)(i == 1 ? -1 : 1) * 68.0f + 26.0f * sin_turns(ph), by = gy - 176.0f - 12.0f * (f32)i + 9.0f * sin_turns(ph * 2.0f + 0.2f);
-        f32 fl = 2.6f * sin_turns(t * 2.6f + (f32)i * 0.3f);
-        g_line(bx, by, bx - 3.5f, by - 1.0f - fl, 1.0f, a * 1.6f);
-        g_line(bx, by, bx + 3.5f, by - 1.0f - fl, 1.0f, a * 1.6f);
-    }
-}
-
-/* (hidden) hold a tritone, bare, the interval they would not have in a church: lightning, thunder, and for a
- * moment you can see what has been standing behind the dark the whole time, looking at you */
+/* (hidden) hold a tritone, bare, the interval they would not have in a church: parts the wraith's shroud into
+ * 666 Static with inverted pentagrams, CRT snow, and jagged VHS scanline fractures. */
 static f32 tri_t, eyes;
 static int eyes_done;
 
-static APART void eyes_run(const Vis *vis)
+static APART void haunt_scanline_tear(int y0, int hgt, f32 max_shift, uint32_t seed)
 {
-    f32 t = vis->t, u, open, look;
-    int i;
-    {
-        int held = 0, n0 = 0, n1 = 0;
-        for (i = 0; i < NVOICE; i++)
-            if (vis->v[i].on && vis->v[i].gate && !vis->v[i].seq) {
-                n1 = n0;
-                n0 = vis->v[i].note;
-                held++;
-            }
-        if (held == 2 && (n0 - n1 + 120) % 12 == 6)
-            tri_t += vis->dt;
-        else
-            tri_t = 0.0f, eyes_done = 0;
-        if (tri_t > 1.0f && !eyes_done && eyes <= 0.0f && EGGS_ON) {
-            eyes_done = 1;
-            eyes = 1.0f;
-            eng_cue(CUE_HAUNT);
+    int y;
+    for (y = y0; y < y0 + hgt; y++) {
+        uint8_t *row;
+        f32 u;
+        int sh, x;
+        if ((unsigned)y >= FB_H)
+            continue;
+        if (((y - y0) & 3) == 0)
+            G_POLL();
+        row = &g_fb[y * FB_W];
+        u = (f32)(y - y0) / (f32)imax(1, hgt);
+        sh = (int)(max_shift * sin_turns(u * 0.5f))
+           + (int)(max_shift * 0.45f * (hsh((uint32_t)y * 17u + seed) - 0.5f));
+        if (sh > 0 && sh < FB_W) {
+            for (x = FB_W - 1; x >= sh; x--)
+                row[x] = row[x - sh];
+            for (x = 0; x < sh; x++)
+                row[x] = 0;
+        } else if (sh < 0 && -sh < FB_W) {
+            for (x = 0; x < FB_W + sh; x++)
+                row[x] = row[x - sh];
+            for (x = FB_W + sh; x < FB_W; x++)
+                row[x] = 0;
         }
     }
-    if (eyes <= 0.0f)
+}
+
+static APART void draw_inverted_pentagram(f32 cx, f32 cy, f32 r, f32 w, f32 a, f32 rot)
+{
+    f32 px[5], py[5];
+    int i;
+    for (i = 0; i < 5; i++) {
+        f32 th = 0.25f + rot + (f32)i * 0.2f;
+        px[i] = cx + r * cos_turns(th);
+        py[i] = cy + r * sin_turns(th);
+    }
+    g_ring(cx, cy, r * 1.04f, w * 0.9f, a * 0.9f);
+    g_ring(cx, cy, r * 1.15f, maxf(1.0f, w * 0.55f), a * 0.55f);
+    for (i = 0; i < 5; i++) {
+        int j = (i + 2) % 5;
+        g_line(px[i], py[i], px[j], py[j], w, a);
+    }
+}
+
+static APART void eyes_step(const Vis *vis, f32 *tear_out, f32 *static_out, uint32_t *f20_out)
+{
+    int i, held = 0, n0 = 0, n1 = 0;
+    f32 tear = 0.0f, static_e = 0.0f;
+    uint32_t f20 = 0u;
+
+    for (i = 0; i < NVOICE; i++) {
+        if (vis->v[i].on && vis->v[i].gate && !vis->v[i].seq) {
+            n1 = n0;
+            n0 = vis->v[i].note;
+            held++;
+        }
+    }
+    if (held == 2 && (n0 - n1 + 120) % 12 == 6)
+        tri_t += vis->dt;
+    else
+        tri_t = 0.0f, eyes_done = 0;
+    if (tri_t > 1.0f && !eyes_done && eyes <= 0.0f && EGGS_ON) {
+        eyes_done = 1;
+        eyes = 1.0f;
+        eng_cue(CUE_HAUNT);
+    }
+
+    if (eyes > 0.0f) {
+        eyes -= vis->dt * 0.24f;
+        if (eyes <= 0.0f) {
+            eyes = 0.0f;
+        } else {
+            f32 u = 1.0f - eyes;
+            if (u < 0.14f)
+                tear = smooth01(u / 0.14f);
+            else if (u < 0.84f)
+                tear = 1.0f;
+            else
+                tear = 1.0f - smooth01((u - 0.84f) / 0.16f);
+            f20 = (uint32_t)(u * 83.333f);
+            static_e = tear * (0.72f + 0.28f * sin_turns((f32)f20 * 0.35f));
+        }
+    }
+    *tear_out = tear;
+    *static_out = static_e;
+    *f20_out = f20;
+}
+
+static APART void haunt_static_666(f32 tear, f32 static_e, uint32_t f20)
+{
+    uint32_t sd = f20 * 997u + 41u;
+    int strobe_inv = (tear > 0.75f) && (f20 == 14u || f20 == 24u || f20 == 34u || f20 == 44u || f20 == 54u || f20 == 64u);
+    int show_sigil = ((f20 % 4u) >= 2u);
+    f32 rift_w = 18.0f + 92.0f * tear;
+    int i, k, n_snow = (int)(70.0f * static_e);
+
+    if (static_e <= 0.05f)
         return;
-    eyes -= vis->dt * 0.24f;
-    u = 1.0f - eyes;
-    open = sat(u * 9.0f) * sat((1.0f - u) * 4.0f) * (fractf(t * 0.4f) > 0.94f ? 0.15f : 1.0f);
-    look = 5.0f * sin_turns(t * 0.23f);
-    if (u < 0.05f || (u > 0.09f && u < 0.11f))   /* the flash, and its second stroke */
-        g_rect(0.0f, 0.0f, 240.0f, 240.0f, 0.55f);
-    for (i = -1; i <= 1; i += 2) {
-        f32 cx = 120.0f + 36.0f * (f32)i, cy = 34.0f;
-        g_mode(G_PAINT);
-        g_ellipse(cx, cy, 19.0f, 10.0f * open, 0.0f, 0.0f);
+
+    /* Violent CRT static snow bursts across the torn central void */
+    g_mode(G_PAINT);
+    g_rect(120.0f - rift_w * 0.52f, 14.0f, rift_w * 1.04f, 178.0f, 0.0f);
+    g_mode(G_MAX);
+    for (i = 0; i < n_snow; i++) {
+        f32 rx = 120.0f + (hsh(sd + (uint32_t)i * 7u) - 0.5f) * (rift_w * 1.35f + 55.0f);
+        f32 ry = 8.0f + hsh(sd + (uint32_t)i * 13u) * 206.0f;
+        f32 rw = 4.0f + hsh(sd + (uint32_t)i * 23u) * 44.0f;
+        f32 rh = (i % 7 == 0) ? (2.5f + 4.5f * hsh(sd + (uint32_t)i)) : 1.1f;
+        g_rect(rx - rw * 0.5f, ry, rw, rh, (0.35f + 0.65f * hsh(sd + (uint32_t)i * 31u)) * static_e);
+    }
+
+    if (strobe_inv) {
+        /* Brutalist inverted strobe slab with black 666 + inverted sigil carved out */
         g_mode(G_MAX);
-        g_ellipse(cx, cy, 19.0f, 10.0f * open, 1.5f, 0.9f);
-        g_line(cx + look, cy - 8.0f * open, cx + look, cy + 8.0f * open, 4.0f, 1.0f);
-        g_line(cx + 22.0f * (f32)i, cy - 18.0f * open, cx - 12.0f * (f32)i, cy - 9.0f * open, 2.0f, 0.8f * open);
+        g_rect(26.0f, 38.0f, 188.0f, 146.0f, 0.94f);
+        g_mode(G_PAINT);
+        draw_inverted_pentagram(120.0f, 111.0f, 62.0f, 2.8f, 0.0f, 0.0f);
+        g_text(120.0f, 76.0f, "666", 62.0f, 6.0f, 0.0f, 1);
+        g_mode(G_MAX);
+    } else {
+        if (show_sigil || f20 > 18u) {
+            f32 sa = sat(static_e * 1.15f) * (show_sigil ? 0.96f : 0.45f);
+            f32 rot = 0.015f * (hsh(sd + 5u) - 0.5f);
+            int s;
+            g_mode(G_ADD);
+            g_glow(120.0f, 108.0f, 76.0f, 0.34f * sa);
+            g_mode(G_MAX);
+            draw_inverted_pentagram(120.0f, 108.0f, 54.0f, 2.2f, sa, rot);
+            for (s = -1; s <= 1; s += 2) {
+                f32 cx = 120.0f + (f32)s * 74.0f, cy = 104.0f;
+                g_line(cx, cy - 20.0f, cx, cy + 20.0f, 2.0f, sa * 0.85f);
+                g_line(cx - 11.0f, cy + 8.0f, cx + 11.0f, cy + 8.0f, 2.0f, sa * 0.85f);
+            }
+        }
+        if (!show_sigil || (f20 & 1u)) {
+            f32 bx = 120.0f + (hsh(sd + 11u) - 0.5f) * 6.0f;
+            f32 by = 78.0f + (hsh(sd + 19u) - 0.5f) * 4.0f;
+            g_mode(G_PAINT);
+            g_rect(bx - 64.0f, by - 8.0f, 128.0f, 70.0f, 0.0f);
+            g_mode(G_ADD);
+            g_glow(bx, by + 26.0f, 58.0f, 0.35f * static_e);
+            g_mode(G_MAX);
+            g_rect(bx - 62.0f, by - 6.0f, 124.0f, 66.0f, 0.16f);
+            g_text(bx + 4.0f, by + 2.0f, "666", 54.0f, 2.2f, 0.42f * static_e, 1);
+            g_text(bx, by, "666", 54.0f, 5.2f, 1.0f, 1);
+        }
+    }
+
+    /* Jagged VHS scanline fractures across the framebuffer */
+    g_origin(0.0f, 0.0f);
+    for (k = 0; k < 5; k++) {
+        int y0 = (int)(hsh(sd + (uint32_t)k * 59u) * 224.0f);
+        int h = 4 + (int)(hsh(sd + (uint32_t)k * 67u) * 14.0f);
+        f32 sh = (hsh(sd + (uint32_t)k * 73u) - 0.5f) * 48.0f * static_e;
+        haunt_scanline_tear(y0, h, sh, sd + (uint32_t)k * 101u);
+        g_mode(G_MAX);
+        g_line(0.0f, (f32)y0, 240.0f, (f32)y0, 1.1f, 0.52f * static_e);
+    }
+}
+
+static APART void haunt_algo_bg(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, int algo, f32 shroud_part)
+{
+    f32 t = vis->t, dread = vis->k[1];
+    int i;
+    switch (algo) {
+    default:                                     /* WRAITH: thin moon & wandering wisp */
+        g_disc(198.0f + shroud_part * 18.0f, 34.0f, 12.0f, 0.45f * algo_a);
+        g_mode(G_PAINT);
+        g_disc(193.0f + shroud_part * 18.0f, 31.0f, 11.2f, 0.0f);
+        g_mode(G_MAX);
+        break;
+    case 0: {                                    /* SEANCE: flickering spectral altar flame */
+        f32 fl = 0.7f + 0.3f * sin_turns(t * 1.9f) + 0.4f * haunt_lev;
+        f32 lean = 2.0f * sin_turns(t * 1.1f);
+        f32 fy = water_y - 12.0f;
+        g_mode(G_ADD);
+        g_glow(120.0f, fy - 6.0f, 30.0f + 8.0f * fl, 0.16f * fl * algo_a);
+        g_mode(G_MAX);
+        g_line(110.0f, water_y - 2.0f, 130.0f, water_y - 2.0f, 1.8f, 0.55f * algo_a);
+        g_ellipse(120.0f + lean * 0.3f, fy - 4.0f * fl, 3.2f, 8.0f * fl, 0.0f, 0.75f * algo_a);
+        break;
+    }
+    case 1:                                      /* CRYPT: looming gothic lancet arches */
+        for (i = 0; i < 3; i++) {
+            f32 cx = 44.0f + (f32)i * 76.0f, w = 30.0f;
+            f32 shift = (i == 0 ? -1.0f : (i == 2 ? 1.0f : 0.0f)) * shroud_part * 22.0f;
+            f32 a = (0.16f + 0.08f * sin_turns(ph + (f32)i * 0.3f)) * algo_a * (1.0f - 0.45f * shroud_part);
+            g_line(cx + shift - w, water_y, cx + shift - w, 92.0f, 1.2f, a);
+            g_line(cx + shift + w, water_y, cx + shift + w, 92.0f, 1.2f, a);
+            g_arc(cx + shift + w * 0.62f, 92.0f, w * 1.62f, 0.5f, 0.672f, 1.2f, a);
+            g_arc(cx + shift - w * 0.62f, 92.0f, w * 1.62f, -0.172f, 0.0f, 1.2f, a);
+        }
+        break;
+    case 3:                                      /* STATIC: CRT static snow flickers */
+        for (i = 0; i < 18; i++) {
+            f32 sx = hsh(haunt_shiver_seed + (uint32_t)i * 7u) * 232.0f;
+            f32 sy = hsh(haunt_shiver_seed + 500u + (uint32_t)i * 13u) * water_y;
+            g_line(sx, sy, sx + 4.0f + 12.0f * hsh(haunt_shiver_seed + (uint32_t)i), sy, 1.1f, (0.16f + 0.25f * haunt_lev) * algo_a);
+        }
+        break;
+    case 4: {                                    /* CHOIR: cathedral rose halo & flanking spires */
+        f32 ry = water_y - 108.0f, a = (0.14f + 0.16f * haunt_lev) * algo_a;
+        g_ring(120.0f, ry, 24.0f, 1.2f, a);
+        for (i = 0; i < 8; i++) {
+            f32 an = (f32)i / 8.0f + t * 0.02f;
+            g_line(120.0f + cos_turns(an) * 7.0f, ry + sin_turns(an) * 7.0f,
+                   120.0f + cos_turns(an) * 23.0f, ry + sin_turns(an) * 23.0f, 1.0f, a * 0.85f);
+        }
+        g_line(48.0f, water_y, 52.0f, 24.0f, 1.1f, a);
+        g_line(192.0f, water_y, 188.0f, 24.0f, 1.1f, a);
+        break;
+    }
+    case 5:                                      /* BELLS: top crossbeam + tolling voice pendulums */
+        g_line(0.0f, 9.0f, 240.0f, 9.0f, 1.8f, 0.36f * algo_a);
+        for (i = 0; i < NVOICE; i++) {
+            if (haunt_va[i] > 0.08f) {
+                f32 sw = 0.045f * sin_turns(t * 0.6f + (f32)i * 0.2f) * (0.3f + haunt_vtoll[i] * 2.0f);
+                f32 blen = 36.0f + 34.0f * hsh((uint32_t)i + 9u);
+                f32 bx = haunt_vx[i] + blen * sin_turns(sw), by = 9.0f + blen * cos_turns(sw);
+                g_line(haunt_vx[i], 9.0f, bx, by, 1.2f, haunt_va[i] * 0.65f * algo_a);
+                g_ring(bx, by + 6.0f, 6.0f, 1.5f, haunt_va[i] * 0.75f * algo_a);
+                if (haunt_vtoll[i] > 0.05f)
+                    g_ring(bx, by + 6.0f, 9.0f + 18.0f * (1.0f - haunt_vtoll[i]), 1.0f, haunt_va[i] * haunt_vtoll[i] * 0.55f * algo_a);
+            }
+        }
+        break;
+    case 6:                                      /* DEEP: swaying abyssal light shafts & rising snow */
+        g_mode(G_ADD);
+        for (i = 0; i < 3; i++) {
+            f32 x0 = 56.0f + (f32)i * 64.0f + 12.0f * sin_turns(ph * 0.2f + (f32)i * 0.3f);
+            g_beam(x0, -4.0f, x0 - 28.0f, water_y * 0.75f, 8.0f, 26.0f, (0.14f + 0.10f * haunt_lev) * algo_a, 0.0f, 1.0f);
+        }
+        g_mode(G_MAX);
+        for (i = 0; i < 10; i++) {
+            f32 h = hsh((uint32_t)i + 600u), u = fractf(h + ph * (0.08f + 0.06f * h));
+            f32 mx = hsh((uint32_t)i + 620u) * 232.0f + 4.0f + 7.0f * sin_turns(ph * 0.5f + h * 4.0f);
+            g_disc(mx, water_y - 6.0f - u * (water_y - 14.0f), 0.9f, 0.35f * algo_a * sat(u * 5.0f) * sat((1.0f - u) * 5.0f));
+        }
+        break;
+    case 7: {                                    /* VOID: gravitational dark abyss center */
+        f32 R = 24.0f + 6.0f * haunt_lev + 4.0f * dread;
+        g_mode(G_ADD);
+        g_glow(120.0f, 70.0f, R * 1.8f, (0.20f + 0.22f * haunt_lev) * algo_a);
+        g_mode(G_MAX);
+        for (i = 0; i < 3; i++) {
+            f32 a0 = fractf(ph * (0.6f + 0.2f * (f32)i) * ((i & 1) ? -1.0f : 1.0f));
+            g_arc(120.0f, 70.0f, R + 6.0f + (f32)i * 7.0f, a0, a0 + 0.28f, 1.4f, (0.45f - 0.1f * (f32)i) * algo_a);
+        }
+        g_ring(120.0f, 70.0f, R, 1.8f, 0.65f * algo_a);
+        break;
+    }
+    }
+}
+
+static APART void haunt_veils(const Vis *vis, f32 ph, f32 water_y, f32 algo_a, int algo,
+                              f32 shroud_part, f32 extra_tear, f32 tear_amt)
+{
+    f32 dread = lerpf(vis->k[1], maxf(vis->k[1], 0.88f), tear_amt);
+    f32 shiver = lerpf(vis->k[2], maxf(vis->k[2], 0.96f), tear_amt);
+    f32 void_pull = algo == 7 ? algo_a * (0.45f + 0.25f * haunt_lev) : 0.0f;
+    f32 tear_p = algo == 3 ? (0.4f + 0.6f * shiver) * algo_a : 0.0f;
+    int i, j, s, k;
+
+    /* 1. Gossamer Edge-to-Edge Flowing Phase-Shifted Veil Ribbons (4 strands per veil!) */
+    for (j = 0; j < 6; j++) {
+        f32 u = (f32)j / 5.0f;
+        f32 side_sign = u < 0.5f ? -1.0f : 1.0f;
+        f32 base_x = 16.0f + u * 208.0f + side_sign * shroud_part * 56.0f;
+        f32 side_dread = (u - 0.5f) * (1.0f + 0.6f * dread);
+        f32 half_w = 14.0f + 12.0f * dread;
+        f32 rib_a = 0.24f + 0.16f * sin_turns(ph + u * 0.7f) + 0.24f * haunt_lev;
+
+        for (k = 0; k < NVOICE; k++) {
+            if (haunt_va[k] > 0.05f) {
+                f32 dv = absf(base_x - haunt_vx[k]) / 42.0f;
+                if (dv < 1.0f)
+                    rib_a += (1.0f - dv * dv) * 0.22f * haunt_va[k];
+            }
+        }
+
+        for (s = 0; s < 4; s++) {
+            f32 su = (f32)s / 3.0f * 2.0f - 1.0f;
+            f32 sa = rib_a * (s == 0 || s == 3 ? 0.95f : 0.42f);
+            for (i = 0; i <= 24; i++) {
+                f32 v = (f32)i / 24.0f;
+                f32 y = -4.0f + v * (water_y + 10.0f);
+                f32 wave = (18.0f + 20.0f * dread) * sin_turns(v * 0.80f - ph * 0.5f + u * 0.37f + su * 0.04f)
+                         + 8.0f * sin_turns(v * 1.6f + ph + u * 0.21f);
+                f32 jit = (shiver + extra_tear * 0.8f) * 6.5f * (hsh(haunt_shiver_seed * 13u + (uint32_t)(j * 31 + i)) - 0.5f)
+                        * (hsh(haunt_shiver_seed * 7u + (uint32_t)i) > 0.64f ? 1.0f : 0.12f);
+                f32 cx = base_x + wave + side_dread * v * 28.0f + jit;
+                f32 x = cx + su * half_w * (0.40f + 0.85f * v);
+                for (k = 0; k < NVOICE; k++) {
+                    if (haunt_va[k] > 0.05f) {
+                        f32 dxv = x - haunt_vx[k];
+                        if (absf(dxv) < 36.0f) {
+                            f32 push = (1.0f - absf(dxv) / 36.0f);
+                            x += (dxv >= 0.0f ? 1.0f : -1.0f) * push * 10.0f * haunt_va[k] * v;
+                        }
+                    }
+                }
+                if ((tear_p > 0.05f || extra_tear > 0.04f) && hsh(haunt_shiver_seed + (uint32_t)(i * 19 + j)) > 0.78f)
+                    x += (hsh(haunt_shiver_seed + (uint32_t)i * 41u) - 0.5f) * maxf(26.0f * tear_p, 34.0f * extra_tear);
+                if (void_pull > 0.01f) {
+                    f32 w = void_pull * v * v;
+                    f32 rx = x + (120.0f - x) * w - 120.0f;
+                    f32 ry = y + (70.0f - y) * w - 70.0f;
+                    f32 c = cos_turns(0.14f * w), sn = sin_turns(0.14f * w);
+                    x = 120.0f + rx * c - ry * sn;
+                    y = 70.0f + ry * c + rx * sn;
+                }
+                haunt_pts[2 * i] = x;
+                haunt_pts[2 * i + 1] = y;
+            }
+            g_poly(haunt_pts, 25, 0, s == 0 || s == 3 ? 1.35f : 2.6f, sat(sa));
+        }
+    }
+}
+
+static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, int algo,
+                               f32 shroud_part, f32 extra_tear, f32 eye_suppress)
+{
+    f32 dread = lerpf(vis->k[1], maxf(vis->k[1], 0.88f), eye_suppress);
+    f32 cx = 120.0f + 6.0f * sin_turns(ph * 0.5f);
+    f32 top_y = 8.0f - 4.0f * dread + 3.0f * sin_turns(ph);
+    f32 bot_y = maxf(water_y + 18.0f, 238.0f);
+    f32 cowl_w = 88.0f + 16.0f * dread + 8.0f * haunt_lev;
+    f32 split = shroud_part * 62.0f;
+    int i, s, r;
+
+    /* Cathedral Wraith: towering full-frame gothic pointed-arch shroud & spectral ribs */
+    if (split < 2.0f) {
+        /* 1. Outer gothic cathedral-arch mantle reaching screen edges (x=4..236, y=8..238) */
+        for (i = 0; i <= 40; i++) {
+            f32 u = (f32)i / 40.0f * 2.0f - 1.0f;
+            f32 au = absf(u);
+            f32 arch = au * (0.34f + 0.66f * au);
+            f32 y = top_y + (bot_y - top_y) * arch;
+            f32 flare = 0.62f + 0.68f * au + 0.12f * sin_turns(au * 2.5f - ph * 0.7f);
+            f32 spread = u * cowl_w * flare;
+            f32 sw = (11.0f + 6.0f * dread) * au * au * sin_turns(ph - au * 0.45f);
+            haunt_pts[2 * i] = cx + spread + sw;
+            haunt_pts[2 * i + 1] = y + 3.0f * sin_turns(u * 2.5f + ph);
+        }
+
+        /* Dark hollowed cowl interior + spectral backlight halo */
+        g_mode(G_PAINT);
+        g_ellipse(cx, top_y + 52.0f, 34.0f + 6.0f * dread, 42.0f, 0.0f, 0.0f);
+        g_mode(G_ADD);
+        g_glow(cx, top_y + 48.0f, 68.0f + 24.0f * haunt_lev, 0.16f + 0.22f * haunt_lev);
+        g_mode(G_MAX);
+
+        /* Primary towering outer cowl silhouette */
+        g_poly(haunt_pts, 41, 0, 2.4f, 0.90f + 0.10f * haunt_lev);
+
+        /* 2. Sharp cathedral-arch vector ribs fanning edge-to-edge */
+        for (r = 0; r < 3; r++) {
+            f32 rf = (f32)(r + 1) / 4.0f;
+            f32 rib_w = cowl_w * (0.44f + 0.28f * (f32)r);
+            f32 rib_top = top_y + 6.0f + (f32)r * 7.0f;
+            f32 rib_a = (0.72f - 0.15f * (f32)r) * (0.68f + 0.32f * haunt_lev);
+            for (i = 0; i <= 32; i++) {
+                f32 u = (f32)i / 32.0f * 2.0f - 1.0f;
+                f32 au = absf(u);
+                f32 arch = au * (0.40f + 0.60f * au);
+                f32 y = rib_top + (bot_y - rib_top) * arch;
+                f32 spread = u * rib_w * (0.70f + 0.56f * au);
+                f32 sw = (8.0f + 5.0f * rf) * au * au * sin_turns(ph * 0.9f - au * 0.5f + rf * 0.18f);
+                haunt_pts[2 * i] = cx + spread + sw;
+                haunt_pts[2 * i + 1] = y + 2.0f * sin_turns(u * 2.0f + ph + rf);
+            }
+            g_poly(haunt_pts, 33, 0, r == 0 ? 1.8f : 1.3f, sat(rib_a));
+        }
+
+        /* 3. Pointed gothic brow crown framing the central face */
+        g_arc(cx, top_y + 44.0f, 36.0f + 6.0f * dread, 0.55f, 0.95f, 1.9f, 0.82f + 0.14f * haunt_lev);
+        g_line(cx - 26.0f, top_y + 22.0f, cx, top_y + 2.0f, 1.7f, 0.84f);
+        g_line(cx + 26.0f, top_y + 22.0f, cx, top_y + 2.0f, 1.7f, 0.84f);
+
+        /* 4. Edge-reaching ectoplasm wisps & tattered outer tendrils */
+        for (s = -1; s <= 1; s += 2) {
+            for (r = 0; r < 3; r++) {
+                f32 wp[2 * 11];
+                f32 y0 = top_y + 52.0f + (f32)r * 44.0f;
+                f32 x0 = cx + (f32)s * (46.0f + (f32)r * 22.0f);
+                f32 x1 = (s < 0) ? 2.0f : 238.0f;
+                f32 wa = (0.34f + 0.42f * haunt_lev + 0.16f * beat_p) * (1.0f - 0.18f * (f32)r);
+                for (i = 0; i <= 10; i++) {
+                    f32 v = (f32)i / 10.0f;
+                    wp[2 * i] = lerpf(x0, x1, v);
+                    wp[2 * i + 1] = y0 + v * (36.0f + 18.0f * (f32)r)
+                                  + (9.0f + 5.0f * dread) * v * sin_turns(ph * 1.1f + v * 0.85f + (f32)r * 0.27f + (f32)s * 0.15f);
+                }
+                g_poly(wp, 11, 0, 1.25f, sat(wa));
+            }
+        }
+    } else {
+        int side;
+        for (side = -1; side <= 1; side += 2) {
+            f32 lpts[2 * 21];
+            for (i = 0; i <= 20; i++) {
+                f32 v = (f32)i / 20.0f;
+                f32 u = (f32)side * v;
+                f32 arch = v * (0.34f + 0.66f * v);
+                f32 y = top_y + (bot_y - top_y) * arch;
+                f32 spread = u * cowl_w * (0.62f + 0.68f * v) + (f32)side * split;
+                f32 sw = 11.0f * v * v * sin_turns(ph - v * 0.45f);
+                f32 jag = extra_tear * 12.0f * (hsh(haunt_shiver_seed + (uint32_t)(i * 13 + (side > 0 ? 7 : 0))) - 0.5f) * (1.0f - v * 0.5f);
+                lpts[2 * i] = cx + spread + sw + jag;
+                lpts[2 * i + 1] = y + 3.0f * sin_turns(u * 2.5f + ph);
+            }
+            g_mode(G_MAX);
+            g_poly(lpts, 21, 0, 2.3f, 0.86f);
+            if (extra_tear > 0.08f) {
+                int f;
+                for (f = 0; f < 5; f++) {
+                    int idx = 2 + f * 3;
+                    f32 fx0 = lpts[2 * idx], fy0 = lpts[2 * idx + 1];
+                    f32 flen = (10.0f + 22.0f * hsh(haunt_shiver_seed + (uint32_t)(f * 17 + side))) * extra_tear;
+                    g_line(fx0, fy0, fx0 - (f32)side * flen, fy0 + (hsh((uint32_t)f + haunt_shiver_seed) - 0.5f) * 8.0f,
+                           1.2f, 0.62f * extra_tear);
+                }
+            }
+        }
+    }
+
+    /* Inner spectral cathedral drapes descending inside the hood */
+    for (s = -1; s <= 1; s += 2) {
+        f32 dr[2 * 13];
+        for (i = 0; i <= 12; i++) {
+            f32 v = (f32)i / 12.0f;
+            dr[2 * i] = cx + (f32)s * (22.0f + v * 58.0f + split * 0.92f) + 8.0f * v * sin_turns(ph + v * 0.7f + (f32)s * 0.2f);
+            dr[2 * i + 1] = top_y + 74.0f + v * maxf(12.0f, bot_y - top_y - 74.0f);
+        }
+        g_poly(dr, 13, 0, 1.5f, (0.40f + 0.38f * haunt_lev) * (1.0f - 0.35f * shroud_part));
+    }
+
+    /* Hollow Glowing Spectral Eyes Emerging on Chord Swell (suppress as 666 rift takes over) */
+    if (haunt_eye_open > 0.10f && eye_suppress < 0.98f) {
+        f32 eo = haunt_eye_open;
+        f32 ey = top_y + 52.0f;
+        f32 look = 5.0f * sin_turns(ph * 0.5f);
+        int pairs = (haunt_lev > 0.55f || dread > 0.55f || algo == 4) ? 3 : 1;
+        int p;
+
+        for (p = 0; p < pairs; p++) {
+            f32 pcx = p == 0 ? cx : (p == 1 ? 38.0f : 202.0f);
+            f32 pcy = p == 0 ? ey : 114.0f + (f32)(p - 1) * 14.0f;
+            f32 sep = p == 0 ? (15.5f + split * 0.5f) : 10.0f;
+            f32 ew = p == 0 ? 11.5f : 7.0f;
+            f32 eh = (p == 0 ? 7.5f : 4.5f) * eo;
+            f32 pa = (p == 0 ? eo : eo * sat((haunt_lev - 0.25f) * 1.8f + (algo == 4 ? 0.35f : 0.0f)) * 0.68f) * (1.0f - eye_suppress);
+            if (pa < 0.04f) continue;
+
+            for (i = -1; i <= 1; i += 2) {
+                f32 ex = pcx + (f32)i * sep;
+                f32 slant = (f32)i * (p == 0 ? 3.5f : 2.0f);
+                g_mode(G_ADD);
+                g_glow(ex, pcy, p == 0 ? 24.0f : 14.0f, 0.58f * pa);
+                g_mode(G_MAX);
+                g_line(ex - ew, pcy - slant * 0.5f, ex + ew, pcy + slant * 0.5f, 1.4f, pa * 0.9f);
+                g_ellipse(ex, pcy, ew, eh, 1.3f, pa);
+                g_disc(ex + look * 0.35f, pcy, 2.2f + 1.2f * beat_p, pa);
+            }
+        }
     }
 }
 
 static SMALL void haunt_draw(const Vis *vis)
 {
-    f32 dt = vis->dt, t = vis->t, fog = vis->k[0], dread = vis->k[1], shiver = vis->k[2], depth = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 fine, water = 232.0f - 46.0f * depth, dim = 0.15f + 0.85f * absf(2.0f * mt - 1.0f), tall = 84.0f + 80.0f * dread, vx = 120.0f, vy = 78.0f;
-    int i, j, algo = mt < 0.5f ? vis->algo_prev : vis->algo, dir = 1, style = 0;
+    f32 dt = vis->dt, t = vis->t;
+    f32 fog = vis->k[0], depth = vis->k[3];
+    f32 mt = smooth01(vis->algo_t);
+    f32 algo_a = 0.25f + 0.75f * absf(2.0f * mt - 1.0f);
+    f32 beat_p = (1.0f - vis->beat) * (1.0f - vis->beat);
+    f32 ph = t * 0.4166667f;
+    f32 water_y = 224.0f - 44.0f * depth;
+    f32 tear = 0.0f, static_e = 0.0f, sx = 0.0f, sy = 0.0f;
+    uint32_t f20 = 0u;
+    int algo = mt < 0.5f ? vis->algo_prev : vis->algo;
+    int i, j;
 
     if (vis->fresh) {
+        haunt_seen = vis->notes;
+        haunt_lev = haunt_eye_open = haunt_flick = tri_t = eyes = 0.0f;
+        eyes_done = 0;
+        haunt_shiver_seed = 1u;
         for (i = 0; i < NVOICE; i++) {
-            gh[i].a = gh[i].grow = gh[i].fray = gh[i].toll = 0.0f;
-            gh[i].x = 120.0f;
-            gh[i].y = gh[i].home = 60.0f;
-            seen_g[i] = vis->v[i].serial;
+            haunt_vx[i] = 120.0f;
+            haunt_va[i] = haunt_vtoll[i] = 0.0f;
+            haunt_vseen[i] = vis->v[i].serial;
         }
-        lev_h = eyes = tri_t = 0.0f;
-        thin = 0.0f;
     }
-    lev_h += (minf(1.0f, vis->level * 4.0f) - lev_h) * minf(1.0f, dt * 5.0f);
-    flick += dt;
-    if (flick > 0.06f) {                         /* the shiver is redrawn sixteen times a second */
-        flick = 0.0f;
-        jitter_seed = rng_next(vis->rng) | 1u;
-    }
-    twist = 0.07f + 0.06f * sin_turns(t * 0.07f) + 0.1f * lev_h;
-    if (algo == 6) dir = -1;
-    if (algo == 3) style = 1;
+    haunt_lev += (sat(vis->level * 2.2f) - haunt_lev) * minf(1.0f, dt * 5.5f);
+    if (vis->notes != haunt_seen)
+        haunt_seen = vis->notes;
+    haunt_eye_open += ((0.28f + 0.72f * sat(haunt_lev * 1.4f)) - haunt_eye_open) * minf(1.0f, dt * 4.5f);
 
-    /* what stands in the dark */
-    switch (algo) {
-    default: {                                   /* SEANCE: a candle burning down in its dish */
-        f32 fl = 0.72f + 0.16f * sin_turns(t * 1.7f) * sin_turns(t * 0.61f) + 0.07f * sin_turns(t * 4.3f + 0.2f) + 0.45f * lev_h;
-        f32 wt = water - 31.0f, lean = 1.6f * sin_turns(t * 0.9f) + 1.1f * sin_turns(t * 2.3f) * (0.4f + lev_h), fh = 10.0f + 6.5f * fl, fw = 3.7f + 0.9f * fl, fy = wt - 4.0f, q[16];
-        static const f32 TEAR[8][2] = {{0.0f, 0.03f}, {-0.5f, -0.14f}, {-0.6f, -0.33f}, {-0.36f, -0.64f}, {0.0f, -1.0f}, {0.36f, -0.64f}, {0.6f, -0.33f}, {0.5f, -0.14f}};
-        g_mode(G_ADD);                           /* its light: close and warm, then wide and thin */
-        g_glow(120.0f, fy - fh * 0.45f, 38.0f + 7.0f * fl, 0.15f * fl * dim);
-        g_glow(120.0f + lean * 0.4f, fy - fh * 0.45f, 17.0f + 5.0f * fl, 0.42f * fl * dim);
-        g_mode(G_MAX);
-        g_line(107.0f, water - 2.5f, 133.0f, water - 2.5f, 2.2f, 0.75f * dim);       /* the dish, and its ring to carry it by */
-        g_arc(120.0f, water - 15.0f, 15.5f, 0.17f, 0.33f, 1.3f, 0.6f * dim);
-        g_ring(137.0f, water - 5.0f, 3.2f, 1.2f, 0.6f * dim);
-        q[0] = 116.2f; q[1] = wt; q[2] = 123.8f; q[3] = wt; q[4] = 124.4f; q[5] = water - 4.0f; q[6] = 115.6f; q[7] = water - 4.0f;
-        g_fillv(q, 4, wt, (0.62f + 0.3f * sat(fl)) * dim, water - 4.0f, 0.2f * dim);     /* the wax, lit from its own top */
-        g_line(116.2f, wt, 115.6f, water - 4.0f, 1.0f, 0.6f * dim);
-        g_line(123.8f, wt, 124.4f, water - 4.0f, 1.0f, 0.6f * dim);
-        g_line(124.4f, wt + 1.0f, 124.8f, wt + 9.0f, 2.0f, 0.75f * dim);             /* where it has run, and set */
-        g_disc(124.9f, wt + 10.0f, 1.6f, 0.75f * dim);
-        g_line(117.0f, wt + 1.0f, 116.6f, wt + 5.0f, 1.8f, 0.7f * dim);
-        g_ellipse(120.0f, wt, 3.8f, 1.2f, 0.0f, 0.9f * dim);                         /* the pool round the wick */
-        g_line(120.0f, wt, 120.0f + lean * 0.15f, fy + 0.5f, 1.0f, 0.9f * dim);
-        for (i = 0; i < 8; i++) {                /* the flame: a tear that leans and stretches */
-            f32 up = -TEAR[i][1];
-            q[2 * i] = 120.0f + TEAR[i][0] * fw + lean * up * up;
-            q[2 * i + 1] = fy + TEAR[i][1] * fh;
-        }
-        g_fill(q, 8, sat(0.75f + 0.3f * fl) * dim);
-        g_mode(G_PAINT);                         /* (dark at its root, where the wick is) */
-        g_ellipse(120.0f + lean * 0.03f, fy - fh * 0.2f, fw * 0.2f, fh * 0.15f, 0.0f, 0.25f * dim);
-        g_mode(G_MAX);
-        break;
-    }
-    case 1:                                      /* CRYPT: arches */
-        for (i = 0; i < 3; i++) {
-            f32 cx = 44.0f + (f32)i * 76.0f, w = 30.0f, a = (0.22f + 0.1f * sin_turns(t * 0.07f + (f32)i * 0.3f)) * dim;
-            g_line(cx - w, water, cx - w, 96.0f, 1.3f, a);
-            g_line(cx + w, water, cx + w, 96.0f, 1.3f, a);
-            g_arc(cx + w * 0.62f, 96.0f, w * 1.62f, 0.5f, 0.672f, 1.3f, a);
-            g_arc(cx - w * 0.62f, 96.0f, w * 1.62f, -0.172f, 0.0f, 1.3f, a);
-        }
-        break;
-    case 2:                                      /* WRAITH: a thin moon */
-        g_disc(196.0f, 40.0f, 15.0f, 0.75f * dim);
-        g_mode(G_PAINT);
-        g_disc(190.0f, 36.0f, 14.0f, 0.0f);
-        g_mode(G_MAX);
-        break;
-    case 3:                                      /* STATIC: snow */
-        for (i = 0; i < 26; i++) {
-            f32 sx = hsh(jitter_seed + (uint32_t)i) * 240.0f, sy = hsh(jitter_seed + 500u + (uint32_t)i) * 240.0f;
-            g_line(sx, sy, sx + 2.0f + 5.0f * hsh(jitter_seed + 900u + (uint32_t)i), sy, 1.0f, (0.18f + 0.3f * lev_h) * dim);
-        }
-        break;
-    case 4:                                      /* CHOIR: the west front of a cathedral nobody goes into now */
-        minster(water, t, lev_h, dim);
-        break;
-    case 5:                                      /* BELLS: the beam they hang from */
-        g_line(0.0f, 9.0f, 240.0f, 9.0f, 2.0f, 0.4f * dim);
-        break;
-    case 6:                                      /* DEEP: light from far above, in shafts that sway, and what drifts through them */
-        for (i = 0; i < 3; i++) {
-            f32 x0 = 62.0f + (f32)i * 58.0f + 12.0f * sin_turns(t * 0.023f + (f32)i * 0.27f), run = 96.0f + 30.0f * hsh((uint32_t)i + 5u) + 16.0f * sin_turns(t * 0.05f + (f32)i * 0.4f);
-            f32 br = (0.26f + 0.1f * sin_turns(t * 0.11f + (f32)i * 0.37f) + 0.07f * sin_turns(t * 0.47f + (f32)i * 0.21f) + 0.12f * lev_h) * dim;
-            g_beam(x0, -6.0f, x0 - 34.0f - 6.0f * sin_turns(t * 0.031f), run, 6.0f, 24.0f + 6.0f * (f32)(i & 1), br, 0.0f, 1.0f);
-            g_line(x0 - 9.0f, 1.5f, x0 + 9.0f + 5.0f * sin_turns(t * 0.3f + (f32)i), 1.5f, 1.6f, br * 1.6f);       /* where it comes through the surface */
-        }
-        for (i = 0; i < 12; i++) {               /* marine snow, going the slow way up */
-            f32 h = hsh((uint32_t)i + 600u), u = fractf(h + t * (0.012f + 0.014f * hsh((uint32_t)i + 610u)));
-            f32 mx = hsh((uint32_t)i + 620u) * 240.0f + 9.0f * sin_turns(t * 0.07f + h * 5.0f), my = water - 8.0f - u * (water - 16.0f);
-            g_disc(mx, my, 0.8f + 0.7f * h, (0.2f + 0.45f * (0.5f + 0.5f * sin_turns(t * 0.3f + h * 9.0f))) * sat(u * 8.0f) * sat((1.0f - u) * 6.0f) * dim);
-        }
-        break;
-    case 7:                                      /* VOID: the hole (drawn after the threads, over them) */
-        break;
+    haunt_flick += dt;
+    if (haunt_flick > 0.05f) {
+        haunt_flick = 0.0f;
+        haunt_shiver_seed = vis->rng ? (rng_next(vis->rng) | 1u) : (haunt_shiver_seed * 1664525u + 1013904223u);
     }
 
-    eyes_run(vis);
-    /* something small is always out there */
-    {
-        f32 gx = 120.0f + 86.0f * sin_turns(t * 0.013f), gy = water - 56.0f + 5.0f * sin_turns(t * 0.05f);
-        shroud(gx, dir > 0 ? gy : water - 4.0f, 34.0f, 6.5f, (0.28f + 0.1f * sin_turns(t * 0.09f)) * dim * (1.0f - 0.6f * sat(lev_h * 2.0f)), t, 1.0f, shiver, 77u, dir, style, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1);
-    }
-
-    /* the apparitions: alone, each has all its threads; from the third on they thin out */
-    {
-        f32 crowd = 0.0f;
-        for (i = 0; i < NVOICE; i++)
-            crowd += sat(gh[i].a * 5.0f);
-        thin += (sat((crowd - 2.0f) * 0.5f) - thin) * minf(1.0f, dt * 3.0f);
-        fine = 1.0f - thin;
-    }
     for (i = 0; i < NVOICE; i++) {
         const VVoice *v = &vis->v[i];
-        Ghost *g = &gh[i];
-        f32 want = 0.0f, top, len, hw;
-        if (v->serial != seen_g[i]) {
-            seen_g[i] = v->serial;
-            g->toll = 1.0f;
-            g->home = 46.0f + 26.0f * hsh(v->serial * 31u + (uint32_t)i);
-            if (g->a < 0.03f) {
-                g->grow = 0.0f;
-                g->y = g->home;
-                g->x = key_x(v->pitch);
-            }
+        f32 want = v->on ? v->env : 0.0f;
+        if (v->serial != haunt_vseen[i]) {
+            haunt_vseen[i] = v->serial;
+            haunt_vtoll[i] = 1.0f;
+            if (haunt_va[i] < 0.05f)
+                haunt_vx[i] = key_x(v->pitch);
         }
-        if (v->on) {
-            want = v->env;
-            g->x += (key_x(v->pitch) - g->x) * minf(1.0f, dt * 3.0f);
-        }
-        g->a += (want - g->a) * minf(1.0f, dt * (want > g->a ? 6.0f : 1.6f));
-        g->grow += ((v->on && v->gate ? 1.0f : 0.55f) - g->grow) * minf(1.0f, dt * 1.8f);
-        g->fray += ((v->on && v->gate ? 0.0f : 1.0f) - g->fray) * minf(1.0f, dt * 1.5f);
-        g->toll = maxf(0.0f, g->toll - dt * 0.8f);
-        if (v->on && v->gate)
-            g->y += (g->home - g->y) * minf(1.0f, dt * 4.0f);   /* struck again, it comes back down */
-        else
-            g->y -= dt * 9.0f;                   /* let go, it drifts up and away */
-        if (g->a < 0.015f)
-            continue;
-        hw = 10.0f + 8.0f * dread;
-        len = tall * g->grow;
-        top = g->y + 4.0f * sin_turns(t * 0.11f + (f32)i * 0.21f);
-        if (algo == 5) {                         /* BELLS: ropes from the beam, a bell on each, swinging when it tolls */
-            f32 sw = 0.05f * sin_turns(t * 0.45f + (f32)i * 0.2f) * (0.3f + g->toll * 2.0f), l = 60.0f + 70.0f * hsh((uint32_t)i + 9u);
-            f32 ex = g->x + l * sin_turns(sw), ey = 9.0f + l * cos_turns(sw);
-            g_line(g->x, 9.0f, ex, ey, 1.4f, g->a * dim);
-            g_ring(ex, ey + 8.0f, 8.0f, 2.0f, g->a * dim);
-            g_ring(ex, ey + 8.0f, 13.0f + 22.0f * (1.0f - g->toll), 1.0f, g->a * g->toll * 0.6f * dim);
-            top = ey + 24.0f;
-            len *= 0.6f;
-        }
-        if (dir < 0)
-            top = water - 6.0f;
-        if (dread > 0.03f)                       /* DREAD: its second self, a step to one side */
-            shroud(g->x + 9.0f + 14.0f * dread, top - (f32)dir * 7.0f * dread, len * 1.06f, hw, g->a * dread * 0.5f * dim, t + 1.7f, 1.0f + 2.0f * g->fray, shiver, (uint32_t)i + 40u, dir, style,
-                   algo == 7 ? 0.5f : 0.0f, vx, vy, 0.0f, 1.0f, 0);
-        shroud(g->x, top, len, hw, g->a * dim, t, 1.0f + 2.0f * g->fray, shiver, (uint32_t)i, dir, style, algo == 7 ? 0.55f : 0.0f, vx, vy, fine, 1.0f, 1);
-        if (algo == 4)                           /* CHOIR: it does not come alone */
-            for (j = -1; j <= 1; j += 2)
-                if (thin < 0.5f || ((i & 1) ? j > 0 : j < 0))    /* (in a crowd, one each) */
-                shroud(g->x + (f32)j * (hw * 2.0f + 6.0f), top + 16.0f, len * 0.7f, hw * 0.7f, g->a * 0.55f * dim, t + (f32)j, 1.0f + 2.0f * g->fray, shiver, (uint32_t)(i * 3 + j + 60), dir, style, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1);
+        if (v->on)
+            haunt_vx[i] += (key_x(v->pitch) - haunt_vx[i]) * minf(1.0f, dt * 4.0f);
+        haunt_va[i] += (want - haunt_va[i]) * minf(1.0f, dt * (want > haunt_va[i] ? 7.0f : 2.0f));
+        haunt_vtoll[i] = maxf(0.0f, haunt_vtoll[i] - dt * 0.9f);
     }
 
-    if (algo == 7) {                             /* VOID: everything hangs toward it, is carried round it, and goes out */
-        f32 toll = 0.0f, R, xy[2 * 24], spin = t * 0.11f;
-        for (i = 0; i < NVOICE; i++)
-            toll = maxf(toll, gh[i].toll * sat(gh[i].a * 8.0f + 0.2f));
-        R = 25.0f + 5.0f * lev_h + 3.0f * toll * toll;
-        g_mode(G_PAINT);                         /* light does not get away from near it */
-        g_glow(vx, vy, R * 1.8f, 0.97f * dim);
-        g_mode(G_ADD);
-        g_glow(vx, vy, R * 1.7f, (0.24f + 0.34f * lev_h) * dim);
-        g_mode(G_MAX);
-        for (j = 0; j < 4; j++) {                /* what is left of what went in: arcs of it, each ring turning at its own rate, the inner ones fastest */
-            f32 rr = R + 5.0f + (f32)j * (5.0f + 1.5f * (f32)j) + 2.0f * sin_turns(t * 0.21f + (f32)j * 0.3f), w = spin * (4.0f - (f32)j) * ((j & 1) ? -1.0f : 1.0f);
-            for (i = 0; i < 3; i++) {
-                f32 h = hsh(jitter_seed * (shiver > 0.5f ? 1u : 0u) + (uint32_t)(j * 3 + i)), a0 = w + (f32)i / 3.0f + 0.07f * sin_turns(t * 0.13f + (f32)(i + j)), span = 0.06f + 0.16f * hsh((uint32_t)(j * 5 + i) + 70u);
-                g_arc(vx + shiver * 3.0f * (h - 0.5f), vy, rr, a0, a0 + span, 1.7f - 0.3f * (f32)j, (0.75f - 0.15f * (f32)j) * (0.5f + 0.5f * lev_h + 0.3f * sin_turns(t * 0.4f + h * 7.0f)) * dim);
-            }
-        }
-        for (i = 0; i < 14; i++) {               /* and what is going in now: slower, then round, then all at once */
-            f32 h = hsh((uint32_t)i + 400u), q = fractf(h + t * (0.07f + 0.06f * hsh((uint32_t)i + 410u)) * (1.0f + 1.5f * lev_h)), q2 = q * q;
-            f32 r0 = R * (3.6f - 2.6f * q2), an = h * 3.0f + q2 * 1.4f + spin, r1 = R * (3.6f - 2.6f * (q2 + 0.03f + 0.09f * q)), an1 = an + 0.012f + 0.05f * q;
-            if (r1 > R)
-                g_line(vx + cos_turns(an) * r0, vy + sin_turns(an) * r0, vx + cos_turns(an1) * r1, vy + sin_turns(an1) * r1, 1.0f + 0.8f * q, sat(q * 3.0f) * (0.4f + 0.6f * q) * dim);
-        }
-        g_mode(G_PAINT);
-        g_disc(vx, vy, R, 0.0f);
-        g_mode(G_MAX);
-        for (i = 0; i < 24; i++) {               /* its edge is not a circle, and will not keep still */
-            f32 an = (f32)i / 24.0f, rr = R * (1.0f + (0.02f + 0.03f * lev_h) * sin_turns(an * 3.0f + t * 0.31f) + 0.02f * sin_turns(an * 5.0f - t * 0.53f)
-                                                 + shiver * 0.07f * (hsh(jitter_seed + (uint32_t)i) - 0.5f));
-            xy[2 * i] = vx + cos_turns(an) * rr;
-            xy[2 * i + 1] = vy + sin_turns(an) * rr;
-        }
-        g_poly(xy, 24, 1, 1.7f + 1.6f * lev_h, (0.6f + 0.4f * lev_h) * dim);
-        if (toll > 0.02f)                        /* a note goes out from it as a ring, once */
-            g_ring(vx, vy, R + 4.0f + 74.0f * (1.0f - toll), 1.0f + 1.5f * toll, toll * toll * 0.8f * dim);
+    /* Hidden tritone trigger & 666 Static envelope (CUE_HAUNT) */
+    eyes_step(vis, &tear, &static_e, &f20);
+    if (static_e > 0.1f) {
+        uint32_t sd = f20 * 131u + 17u;
+        sx = (hsh(sd) - 0.5f) * 9.0f * static_e;
+        sy = (hsh(sd + 3u) - 0.5f) * 5.0f * static_e;
     }
+    g_origin(sx, sy);
 
-    /* DEPTH: black water, and what it shows */
+    haunt_algo_bg(vis, ph, water_y, algo_a, algo, tear * 0.82f);
+    haunt_veils(vis, ph, water_y, algo_a, algo, tear * 0.82f, static_e, tear);
+    haunt_wraith(vis, ph, water_y, beat_p, algo, tear * 0.82f, static_e, tear);
+
+    /* 4. DEPTH Rising Black Water & Reflections */
     g_mode(G_PAINT);
-    g_rect(-1.0f, water, 242.0f, 242.0f - water, 0.0f);
+    g_rect(-2.0f, water_y, 244.0f, 244.0f - water_y, 0.0f);
     g_mode(G_MAX);
-    for (j = 0; j < 5; j++) {
-        f32 y = water + 2.0f + (f32)j * (3.0f + 2.0f * (f32)j), a = (0.4f - 0.07f * (f32)j) * dim;
-        if (y > 238.0f)
-            break;
-        for (i = 0; i < 7; i++) {
-            f32 x0 = fractf(hsh((uint32_t)(j * 7 + i)) + t * 0.006f * (f32)(1 + (j & 1))) * 300.0f - 30.0f, w = 12.0f + 30.0f * hsh((uint32_t)(j * 7 + i) + 33u);
-            g_line(x0, y, x0 + w, y, 1.2f, a * (0.5f + 0.5f * sin_turns(t * 0.2f + (f32)i * 0.3f + (f32)j)));
-        }
+    g_line(0.0f, water_y, 240.0f, water_y, 1.3f, 0.45f + 0.25f * haunt_lev);
+    for (j = 0; j < 6; j++) {
+        f32 ry = water_y + 5.0f + (f32)j * 6.5f;
+        f32 rw = (28.0f + 18.0f * (f32)j) * (0.65f + 0.55f * haunt_lev);
+        f32 rx = 120.0f + 12.0f * sin_turns(ph + (f32)j * 0.2f);
+        if (ry < 238.0f)
+            g_beam(rx - rw, ry, rx + rw, ry, 2.2f, 2.2f, 0.0f, (0.48f - 0.06f * (f32)j) * (0.4f + 0.6f * haunt_lev), 1.0f);
     }
-    if (algo == 0)                               /* SEANCE: the flame, in the water */
-        for (j = 0; j < 5; j++) {
-            f32 y = water + 4.0f + (f32)j * 5.0f, w = (4.0f + 2.5f * (f32)j) * (0.7f + 0.3f * sin_turns(t * 0.5f + (f32)j * 0.3f));
-            if (y < 238.0f)
-                g_beam(120.0f - w + 2.0f * sin_turns(t * 0.3f + (f32)j), y, 120.0f + w + 2.0f * sin_turns(t * 0.3f + (f32)j), y, 2.0f, 2.0f, (0.5f - 0.08f * (f32)j) * (0.7f + 0.5f * lev_h) * dim, (0.5f - 0.08f * (f32)j) * (0.7f + 0.5f * lev_h) * dim, 0.6f);
-        }
-    for (i = 0; i < NVOICE; i++)                 /* each apparition's light on the water */
-        if (gh[i].a > 0.03f)
-            for (j = 0; j < 4; j++) {
-                f32 y = water + 4.0f + (f32)j * 6.0f, w = (10.0f + 6.0f * (f32)j) * (0.7f + 0.3f * sin_turns(t * 0.6f + (f32)j * 0.3f + (f32)i));
-                if (y < 238.0f)
-                    g_line(gh[i].x - w, y, gh[i].x + w, y, 1.6f, gh[i].a * (0.6f - 0.12f * (f32)j) * dim);
-            }
-
-    /* FOG: bands that drift across, in front of everything, and cut what they cross */
-    if (fog > 0.02f) {
-        int nf = 3 + (int)(fog * 9.0f);
-        for (i = 0; i < nf; i++) {
-            f32 y = 26.0f + hsh((uint32_t)i + 200u) * (water - 40.0f) + 5.0f * sin_turns(t * 0.04f + (f32)i * 0.4f);
-            f32 x0 = fractf(hsh((uint32_t)i + 240u) + t * (0.01f + 0.012f * hsh((uint32_t)i + 280u))) * 420.0f - 150.0f, w = 60.0f + 80.0f * hsh((uint32_t)i + 320u);
-            g_mode(G_PAINT);                     /* (a soft cut: it goes through the candle's light as mist, not as a bar) */
-            g_beam(x0, y, x0 + w, y, 8.0f + 7.0f * fog, 8.0f + 7.0f * fog, 0.85f, 0.85f, 1.0f);
-            g_mode(G_MAX);
-            g_line(x0 + 6.0f, y, x0 + w - 6.0f, y, 1.2f, 0.32f * fog * dim);
+    for (i = 0; i < NVOICE; i++) {
+        if (haunt_va[i] > 0.08f) {
+            f32 ry = water_y + 6.0f + (f32)(i & 3) * 5.0f;
+            f32 rw = 10.0f + 10.0f * haunt_va[i];
+            if (ry < 238.0f)
+                g_beam(haunt_vx[i] - rw, ry, haunt_vx[i] + rw, ry, 1.8f, 1.8f, 0.0f, 0.35f * haunt_va[i], 1.0f);
         }
     }
 
-    /* a will-o'-the-wisp, wandering */
-    wisp_x = 120.0f + 92.0f * sin_turns(t * 0.021f) * cos_turns(t * 0.0083f);
-    wisp_y = water - 30.0f - 60.0f * (0.5f + 0.5f * sin_turns(t * 0.017f + 0.2f));
-    g_disc(wisp_x, wisp_y, 1.6f + 0.8f * sin_turns(t * 0.8f), (0.5f + 0.4f * sin_turns(t * 0.37f)) * dim);
-    g_ring(wisp_x, wisp_y, 5.0f + 2.0f * sin_turns(t * 0.8f), 1.0f, 0.16f * dim);
+    /* FOG mist drifting across */
+    if (fog > 0.04f) {
+        for (i = 0; i < 4; i++) {
+            f32 fy = 38.0f + (f32)i * 42.0f + 8.0f * sin_turns(ph * 0.5f + (f32)i * 0.3f);
+            f32 fx = fractf(hsh((uint32_t)i + 711u) + ph * (0.25f + 0.25f * (f32)(i & 1))) * 340.0f - 100.0f;
+            g_mode(G_PAINT);
+            g_beam(fx, fy, fx + 120.0f, fy, 12.0f + 10.0f * fog, 12.0f + 10.0f * fog, 0.72f * fog, 0.72f * fog, 1.0f);
+            g_mode(G_ADD);
+            g_beam(fx + 10.0f, fy, fx + 110.0f, fy, 4.0f, 4.0f, 0.18f * fog, 0.18f * fog, 1.0f);
+        }
+        g_mode(G_MAX);
+    }
+
+    /* 666 Static + Inverted Sigils + VHS scanline fractures */
+    haunt_static_666(tear, static_e, f20);
+    g_origin(0.0f, 0.0f);
+    g_mode(G_MAX);
 }
 
 const InstDef inst_haunt = {
     "HAUNT",
     {150, 255, 214},
     {"FOG", "DREAD", "SHIVER", "DEPTH"},
-    {"SEANCE", "CRYPT", "WRAITH", "STATIC", "CHOIR", "BELLS", "DEEP", "VOID"},
+    {"SEANCE", "FOGHORN", "WRAITH PAD", "DEAD RADIO", "HEX CHOIR", "BOWED IRON", "ABYSS SUB", "VOID DRONE", "DOOM HIT"},
     {{35, 30, 20, 30}, 0, {64, 60, 85, 80}, {5, 12, 22, 2}, {34, 6, 78, 42}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     haunt_block, haunt_note, haunt_render, 0, haunt_draw,

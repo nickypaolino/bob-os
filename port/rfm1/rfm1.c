@@ -54,7 +54,7 @@ void *memmove(void *d, const void *s, size_t_ n)
 #define NB 14                            /* button labels: FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+ */
 #define NE 8                             /* knob roles: SELECT ALGORITHM PRESETS K1..K4, then MASTER */
 #define FLASH_SIZE 0x100000u
-#define LOOP_AT 0x8000u                  /* (the state from 0, the loop from here) */
+#define LOOP_AT 0x8000u                  /* (the state from 0; the loop recorder's loop was kept from here) */
 #define ABI 6u
 
 typedef struct {
@@ -156,35 +156,11 @@ static void state_out(void)
     h1_state_saved();
     flash_writes++;
 }
-/* the loop recorder's loop, as the device keeps it in a store object of its own: here at LOOP_AT */
-static void loop_out(void)
-{
-    uint32_t n, sn, i;
-    const uint8_t *s = (const uint8_t *)h1_loop(&n);
-    const uint8_t *g = (const uint8_t *)h1_song(&sn);   /* (the steps and the layers after it, as the device's ring) */
-    if (!n || n + sn > 0x8000u - 16u)
-        return;
-    for (i = 0; i < sn; i++)
-        image[LOOP_AT + 8 + n + i] = g[i];
-    for (i = 0; i < n; i++)
-        image[LOOP_AT + 8 + i] = s[i];
-    n += sn;
-    put32(image + LOOP_AT, MAGIC ^ 0x4C4F4F50u);
-    put32(image + LOOP_AT + 4, n);
-    put32(image + LOOP_AT + 8 + n, crc32(image + LOOP_AT, 8 + n));
-    h1_loop_saved();
-    flash_writes++;
-}
 static void state_in(void)
 {
     uint32_t n = get32(image + 4);
     if (get32(image) == MAGIC && n <= LOOP_AT - 16u && get32(image + 8 + n) == crc32(image, 8 + n))
         h1_state_load(image + 8, n);     /* refused by the core unless it is this version's or an older one it knows */
-    n = get32(image + LOOP_AT + 4);      /* then the loop, which the state's load empties (and kept with no state
-                                          * written: a loop recorded before any setting changed) */
-    if (get32(image + LOOP_AT) == (MAGIC ^ 0x4C4F4F50u) && n <= 0x8000u - 16u &&
-        get32(image + LOOP_AT + 8 + n) == crc32(image + LOOP_AT, 8 + n))
-        h1_loop_load(image + LOOP_AT + 8, n);
 }
 
 static int c_flash_stage(const uint8_t *bytes, uint32_t n)
@@ -200,10 +176,61 @@ static int c_flash_sync(void)
 {
     if (booted && h1_state_dirty())
         state_out();
-    if (booted && h1_loop_dirty())
-        loop_out();
     return 1;
 }
+
+/* ---- 4-slot RAM Cartridge Bay (H1SlotOps) for .rfm1 hosts ---------------------------------- */
+#define RFM1_SLOTS 4
+#define RFM1_SLOT_CAP 32768u
+static uint8_t  rfm1_slot_buf[RFM1_SLOTS][RFM1_SLOT_CAP];
+static uint32_t rfm1_slot_len[RFM1_SLOTS];
+static H1SlotMeta rfm1_slot_meta[RFM1_SLOTS];
+static int rfm1_slot_act = 0;
+
+static int rfm1_s_active(void) { return rfm1_slot_act; }
+static int rfm1_s_meta(int s, H1SlotMeta *m)
+{
+    if ((uint32_t)s >= RFM1_SLOTS || !m) return -1;
+    *m = rfm1_slot_meta[s];
+    return 0;
+}
+static int rfm1_s_save(int s)
+{
+    uint32_t sz;
+    if ((uint32_t)s >= RFM1_SLOTS) return -1;
+    sz = h1_bank_size();
+    if (sz > RFM1_SLOT_CAP) return -1;
+    h1_bank_read(0, rfm1_slot_buf[s], sz);
+    rfm1_slot_len[s] = sz;
+    rfm1_slot_meta[s].used = 1;
+    h1_bank_meta(&rfm1_slot_meta[s].bpm, &rfm1_slot_meta[s].pat_mask, &rfm1_slot_meta[s].trk_cnt);
+    rfm1_slot_act = s;
+    return 0;
+}
+static int rfm1_s_load(int s)
+{
+    if ((uint32_t)s >= RFM1_SLOTS) return -1;
+    rfm1_slot_act = s;
+    if (rfm1_slot_meta[s].used && rfm1_slot_len[s])
+        return h1_bank_load(rfm1_slot_buf[s], rfm1_slot_len[s]);
+    h1_bank_clear_slot(s);
+    return 0;
+}
+static int rfm1_s_del(int s)
+{
+    if ((uint32_t)s >= RFM1_SLOTS) return -1;
+    rfm1_slot_len[s] = 0;
+    memset(&rfm1_slot_meta[s], 0, sizeof rfm1_slot_meta[s]);
+    if (s == rfm1_slot_act)
+        h1_bank_clear();
+    return 0;
+}
+static int rfm1_s_trash(void) { return -1; }
+static int rfm1_s_busy(void) { return 0; }
+static int rfm1_s_undo(void) { return -1; }
+static const H1SlotOps rfm1_slot_ops = {
+    rfm1_s_active, rfm1_s_meta, rfm1_s_trash, rfm1_s_busy, rfm1_s_load, rfm1_s_save, rfm1_s_del, rfm1_s_undo
+};
 
 /* ---- the panel ------------------------------------------------------------------------------ */
 static uint32_t keys_was, btn_was;
@@ -306,6 +333,7 @@ static void c_init(int demo)
     if (!panel.master)
         panel.master = 820;
     h1_init(44100);
+    h1_slot_ops(&rfm1_slot_ops);
     state_in();
     keys_was = btn_was = 0;
     ms_now = 0;
@@ -331,8 +359,6 @@ static void c_idle(void)
     if (!booted) return;
     if (h1_state_dirty())
         state_out();                     /* the device would write its store now */
-    else if (h1_loop_dirty())
-        loop_out();
 }
 #define CHUNK 512u
 static int32_t abuf[CHUNK * 2];
@@ -371,7 +397,6 @@ static void c_ui_info(char *buf, uint32_t n) { put_str(buf, n, booted ? h1_instr
 static void c_shutdown(void)
 {
     if (booted && h1_state_dirty()) state_out();
-    if (booted && h1_loop_dirty()) loop_out();
 }
 static int c_halted(void) { return 0; }
 

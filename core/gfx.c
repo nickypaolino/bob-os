@@ -1,5 +1,5 @@
 /* h1 - graphics primitives. See gfx.h. */
-#include "gfx.h"
+#include "internal.h"                            /* (gfx.h, and the pictures' shared RAM: pic_mem) */
 
 #ifdef H1_DEVICE
 uint32_t g_fb_w[FB_W * FB_H / 4] __attribute__((section(".pool")));
@@ -15,6 +15,7 @@ void (*g_poll_fn)(void);
 
 void g_mode(int mode) { gm = mode; }
 void g_dim(f32 k) { gdim = sat(k); }
+f32 g_get_dim(void) { return gdim; }
 void g_origin(f32 ox, f32 oy) { gox = ox; goy = oy; }
 
 void g_clear(void)
@@ -56,8 +57,8 @@ static inline void put(int x, int y, int cov)
         v = *p + ((cov * glevel) >> 8);
         *p = (uint8_t)(v > 255 ? 255 : v);
     } else {
-        v = glevel - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
+        v = (glevel - *p) * cov;
+        *p = (uint8_t)(*p + ((v + (v < 0 ? 255 : 0)) >> 8));
     }
 }
 
@@ -80,8 +81,16 @@ static void hspan(int y, f32 xa, f32 xb, int cy)
         return;
     }
     put(x0, y, (cov_of((f32)x0 + 0.5f - xa) * cy) >> 8);
-    for (x = x0 + 1; x < x1; x++)
-        put(x, y, cy);
+    if (x1 > x0 + 1) {
+        if (cy == 256 && gm == G_PAINT) {
+            uint8_t *p = &g_fb[y * FB_W + x0 + 1], lv = (uint8_t)glevel;
+            int n = x1 - x0 - 1;
+            while (n--) *p++ = lv;
+        } else {
+            for (x = x0 + 1; x < x1; x++)
+                put(x, y, cy);
+        }
+    }
     put(x1, y, (cov_of(xb - ((f32)x1 - 0.5f)) * cy) >> 8);
 }
 
@@ -210,24 +219,49 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
     y1 = imin(FB_H - 1, ifloor(cy + ry + pad) + 1);
     x0 = imax(0, ifloor(cx - rx - pad));
     x1 = imin(FB_W - 1, ifloor(cx + rx + pad) + 1);
-    for (y = y0; y <= y1; y++) {
-        f32 dy = (f32)y - cy;
-        for (x = x0; x <= x1; x++) {
-            f32 dx = (f32)x - cx;
-            f32 f2 = dx * dx * irx2 + dy * dy * iry2, f, g2, d;
-            if (w <= 0.0f && f2 < 0.5f) {      /* well inside a filled one */
-                put(x, y, 256);
+    {
+        f32 rx_o = rx + pad, ry_o = ry + pad;
+        f32 rx_i = w > 0.0f && rx > pad ? rx - pad : 0.0f;
+        f32 ry_i = w > 0.0f && ry > pad ? ry - pad : 0.0f;
+        for (y = y0; y <= y1; y++) {
+            f32 dy = (f32)y - cy, u = dy / ry_o, hw;
+            int xa, xb, hole = 0, ha = 0, hb = 0;
+            if (u * u >= 1.0f)
                 continue;
+            hw = rx_o * sqrtfx(1.0f - u * u);
+            xa = imax(x0, ifloor(cx - hw));
+            xb = imin(x1, ifloor(cx + hw) + 1);
+            if (ry_i > 0.0f) {
+                f32 ui = dy / ry_i;
+                if (ui * ui < 1.0f) {
+                    f32 hwi = rx_i * sqrtfx(1.0f - ui * ui);
+                    ha = ifloor(cx - hwi) + 1;
+                    hb = ifloor(cx + hwi) - 1;
+                    hole = hb > ha;
+                }
             }
-            if (f2 < 1e-6f)
-                continue;
-            f = sqrtfx(f2);
-            g2 = dx * dx * irx2 * irx2 + dy * dy * iry2 * iry2;
-            d = (f - 1.0f) * f * rsqrtf(g2);   /* signed distance to the edge, first order */
-            if (w <= 0.0f)
-                put(x, y, cov_of(0.5f - d));
-            else
-                put(x, y, cov_of(h + 0.5f - absf(d)));
+            for (x = xa; x <= xb; x++) {
+                f32 dx, f2, f, g2, d;
+                if (hole && x >= ha && x <= hb) {
+                    x = hb;
+                    continue;
+                }
+                dx = (f32)x - cx;
+                f2 = dx * dx * irx2 + dy * dy * iry2;
+                if (w <= 0.0f && f2 < 0.5f) {      /* well inside a filled one */
+                    put(x, y, 256);
+                    continue;
+                }
+                if (f2 < 1e-6f)
+                    continue;
+                f = sqrtfx(f2);
+                g2 = dx * dx * irx2 * irx2 + dy * dy * iry2 * iry2;
+                d = (f - 1.0f) * f * rsqrtf(g2);   /* signed distance to the edge, first order */
+                if (w <= 0.0f)
+                    put(x, y, cov_of(0.5f - d));
+                else
+                    put(x, y, cov_of(h + 0.5f - absf(d)));
+            }
         }
     }
 }
@@ -246,8 +280,8 @@ static inline void ink(uint8_t *p, int cov, int mode, int lev)
         v = *p + ((cov * lev) >> 8);
         *p = (uint8_t)(v > 255 ? 255 : v);
     } else {
-        v = lev - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
+        v = (lev - *p) * cov;
+        *p = (uint8_t)(*p + ((v + (v < 0 ? 255 : 0)) >> 8));
     }
 }
 
@@ -460,15 +494,25 @@ void g_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a) { line_seg(x0, y0, x1,
  * A path is stamped into a mask of one bit a pixel, and the mask is taken out of the picture in one
  * go. However often the path crosses itself, each pixel is cleared once: a 9-wide g_line with no ink
  * went over every pixel of a tangled cord five and six times, and that was most of its frame. */
-#define BED_WORDS ((FB_W + 31) / 32)
-#ifdef H1_DEVICE
-static uint32_t bed[FB_H * BED_WORDS] __attribute__((section(".pool")));
-#else
-static uint32_t bed[FB_H * BED_WORDS];
-#endif
+#define BED_WORDS PIC_BED_WORDS
+PicMem pic_mem H1_POOL;
+#define bed pic_mem.knot_bed
 static int bed_y0 = FB_H, bed_y1 = -1;           /* the rows that hold anything */
 static int32_t bed_x, bed_y;                     /* where the path is, 16.16 */
 static int bed_px, bed_py;
+
+static int pic_owner = -1;
+void pic_take(int inst)
+{
+    uint32_t *w = pic_mem.knot_bed, i;
+    if (inst == pic_owner)
+        return;
+    pic_owner = inst;
+    for (i = 0; i < sizeof pic_mem / 4u; i++)
+        w[i] = 0;
+    bed_y0 = FB_H;
+    bed_y1 = -1;
+}
 
 static void bed_dot(int x, int y)
 {
@@ -904,6 +948,10 @@ static const uint8_t F_GT[] = {P(1,2),P(7,6),P(1,10),END};
 static const uint8_t F_USC[] = {P(0,12),P(8,12),END};
 static const uint8_t F_EQ[] = {P(1,4),P(7,4),UP,P(1,8),P(7,8),END};
 static const uint8_t F_HASH[] = {P(3,1),P(2,11),UP,P(6,1),P(5,11),UP,P(0,4),P(8,4),UP,P(0,8),P(8,8),END};
+static const uint8_t F_LPAR[] = {P(6,0),P(3,3),P(3,9),P(6,12),END};
+static const uint8_t F_RPAR[] = {P(2,0),P(5,3),P(5,9),P(2,12),END};
+static const uint8_t F_LBRK[] = {P(6,0),P(2,0),P(2,12),P(6,12),END};
+static const uint8_t F_RBRK[] = {P(2,0),P(6,0),P(6,12),P(2,12),END};
 static const uint8_t F_NONE[] = {END};
 
 static const uint8_t *glyph(char c)
@@ -928,6 +976,10 @@ static const uint8_t *glyph(char c)
     case '_': return F_USC;
     case '=': return F_EQ;
     case '#': return F_HASH;
+    case '(': return F_LPAR;
+    case ')': return F_RPAR;
+    case '[': return F_LBRK;
+    case ']': return F_RBRK;
     default: return F_NONE;
     }
 }
@@ -939,6 +991,7 @@ static f32 advance_of(char c, f32 size)
 {
     if (c == ' ') return size * 0.5f;
     if (c == '.' || c == ':' || c == '!') return size * (5.0f / 12.0f + GLYPH_GAP * 0.6f);
+    if (c == '(' || c == ')' || c == '[' || c == ']') return size * (6.0f / 12.0f + GLYPH_GAP * 0.7f);
     if (c == '1' || c == 'I') return size * (7.0f / 12.0f + GLYPH_GAP);
     return size * (GLYPH_W + GLYPH_GAP);
 }

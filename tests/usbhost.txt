@@ -2,6 +2,11 @@
 # and again back to the computer. Run by tests/run_tests.sh in fm1-base's host simulator:
 #   ./build.sh --host, then app/build/host/h1_host tests/usbhost.txt app/build/host
 wait 600
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 listen
 # a tap of both is still the middle octave, and no host
 tap OCT-

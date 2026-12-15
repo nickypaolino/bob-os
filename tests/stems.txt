@@ -1,7 +1,17 @@
-# Stems (USB audio's channels 3..10): three layers on three instruments, then a fourth played over them by hand;
-# tools/h1_stems.py checks that each is on its own pair and that the stems add up to the master
+# Stems (USB audio's channels 3..10): three sequencer tracks on three instruments, then a fourth played over
+# them by hand; tools/h1_stems.py checks that each is on its own pair and that the stems add up to the master
 wait 600
-tap REC
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
+# track 1 (the drums): two hits, recorded live (REC held and PLAY)
+press REC
+wait 50
+press PLAY
+release PLAY
+release REC
 wait 100
 key 12 down
 wait 150
@@ -9,25 +19,51 @@ key 12 up
 key 16 down
 wait 150
 key 16 up
-wait 1500
+wait 300
 tap REC
+# track 2 (SEQ + second white key; PRESET its instrument), on the third instrument: recorded over it as it plays
+press SEQ
+tapkey w1
+release SEQ
+press EDIT
 turn PRESET 2
+release EDIT
 wait 800
-tap REC
+press REC
+wait 50
+press PLAY
+release PLAY
+release REC
 key 19 down
 wait 300
 key 19 up
-wait 1500
+wait 300
 tap REC
-turn PRESET 3
+# track 3, on the fourth
+press SEQ
+tapkey w2
+release SEQ
+press EDIT
+turn PRESET 1
+release EDIT
 wait 800
-tap REC
+press REC
+wait 50
+press PLAY
+release PLAY
+release REC
 key 7 down
 wait 400
 key 7 up
-wait 1200
+wait 300
 tap REC
-turn PRESET 4
+# track 4 in hand, on the fifth: played by hand (PLAY mode), not recorded
+press SEQ
+tapkey w3
+release SEQ
+press EDIT
+turn PRESET 1
+release EDIT
 wait 800
 usbwav stems.wav
 wait 3000
@@ -36,13 +72,15 @@ wait 500
 key 3 up
 wait 1500
 usbwavstop
-# layer 1 muted in the layer view: it keeps its stem (silent now), so nothing moves and the hand stays on stem 4
-press PLAY
-wait 100
+# track 1 muted (hold GLO -> Master Mixer -> W0, then tap HOME): it keeps its stem (silent now), so nothing moves and the hand stays on stem 4
+press GLO
+wait 650
+release GLO
+wait 50
 tapkey w0
-wait 100
-release PLAY
-wait 600
+wait 50
+tap HOME
+wait 1500
 usbwav stems_mute.wav
 key 3 down
 wait 500

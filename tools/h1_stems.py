@@ -67,26 +67,27 @@ def main():
             print(f"{i * 0.5:4.1f}  " + " ".join(f"{v:7.0f}" for v in r))
         print(f"master {master:.0f}, master less the stems {resid:.0f} ({resid / max(master, 1e-9):.0%})")
         return
-    # tests/stems.txt: layers 1, 2 and 3 on stems 1..3, the instrument in hand played over them on stem 4
+    # tests/stems.txt: sequencer tracks 1, 2 and 3 on stems 1..3, the instrument in hand played over them on
+    # stem 4. Each is heard on its own pair at some point carrying most of the master (the hand's, played over
+    # all three, a good part of it).
     bad = []
     for p in range(1, 5):
+        share = 0.6 if p < 4 else 0.4
         if max(r[p] for r in rows) < 20:
             bad.append(f"stem {p} silent")
-    for at, p in ((0, 1), (5, 2), (3, 3), (6, 4)):  # each layer's note on its own pair, the hand's on the fourth
-        r = rows[at]
-        if r[p] < 0.6 * r[0]:
-            bad.append(f"{at * 0.5:.1f} s: stem {p} at {r[p]:.0f}, the master at {r[0]:.0f}")
+        elif not any(r[0] > 20 and r[p] >= share * r[0] for r in rows):
+            bad.append(f"stem {p} never carries the master (at most {max(r[p] / max(r[0], 1e-9) for r in rows):.0%})")
     for i, r in enumerate(rows):                     # a stem is never louder than the master is with it, and none
         if r[0] < 2 and max(r[1:]) > 2:              # sounds while the master is silent
             bad.append(f"{i * 0.5:.1f} s: a stem without the master")
     if resid > 0.2 * master:
         bad.append(f"the stems are {resid / master:.0%} off the master")
     mute = os.path.join(os.path.dirname(sys.argv[1]), "stems_mute.wav")
-    if os.path.exists(mute):                         # layer 1 muted: stem 1 silent, the hand still on stem 4
+    if os.path.exists(mute):                         # track 1 muted: stem 1 silent, the hand still on stem 4
         _, mc = read(mute)
         r = [pair_rms(mc, p, 0, rate // 2) for p in range(5)]
         if r[1] > 2 or r[4] < 0.6 * r[0]:
-            bad.append(f"layer 1 muted: stem 1 at {r[1]:.0f}, stem 4 at {r[4]:.0f}, the master at {r[0]:.0f}")
+            bad.append(f"track 1 muted: stem 1 at {r[1]:.0f}, stem 4 at {r[4]:.0f}, the master at {r[0]:.0f}")
     if bad:
         sys.exit("stems: " + "; ".join(bad))
     print(f"stems: four pairs heard, {resid / master:.0%} of the master is not on them (its effects)")

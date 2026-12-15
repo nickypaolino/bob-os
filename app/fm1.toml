@@ -6,6 +6,7 @@ usb_product = "h1 FM-1"
 # the core is the DSP and the drawing: separate units at -O2
 o2 = ["../core/*.c"]
 o2_cflags = ["-DH1_DEVICE=1"]
+unity_opt = "z"                # keep platform + app unity build compact (-Oz) while DSP units stay -O2
 words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the
 # framebuffer and its copy, the echo, the reverb, the string lines) and its .data/.bss small
@@ -22,10 +23,12 @@ ble = false
 # OCT- and OCT+ held: the USB port as a host for a USB-MIDI keyboard or synth (powered hub or adapter: the FM-1 gives
 # the port no power). Boot is always a device, so a computer can always reach it after a restart.
 usb_host = true
+midi_stamp = true
 # fm1-base's own fonts only draw its update, crash and safe-mode screens (h1 draws with its own stroke font):
 # stored trimmed to each glyph's lit box and Huffman-coded, the same pixels in about 17.5 KB instead of 61 KB
 font_trim = true
 font_pack = true
+boot_pack = true
 # what a crash leaves behind is kept in flash (read with base/tools/fm1_remote.py crashes), with each stack's
 # room at the crash; the stacks are painted at every start, so their unused bytes can be read (app.c's PERF)
 crash_history = true

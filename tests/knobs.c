@@ -2,10 +2,7 @@
  * hold SAVE puts them back, a step further the longer it is held (the algorithm, the instrument,
  * everything). Run by tests/run_tests.sh: the core alone, its panel worked as a hand would.
  * Also here, since it came with the same saved state: a step holds eight notes.
- *
- * The second half listens: with LAYERS on, a loop recorded on one algorithm goes on sounding with
- * that algorithm's knobs while another algorithm of the same instrument is in hand. It plays the
- * same thing with different knobs on each side and compares what comes out. */
+ * (What a trig on another algorithm hears, now the loop recorder is gone: tests/step3.c.) */
 #define _POSIX_C_SOURCE 200809L
 #include <stddef.h>
 #include <stdio.h>
@@ -17,6 +14,9 @@
 /* a part as states before version 9 kept it (internal.h, PART_V8) */
 #define OLD_PART(inst, algo) ((uint8_t)(0x80u | ((uint32_t)(inst) << 3) | ((uint32_t)(algo) & 7u)))
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
 
 static uint32_t ms;
 static int fails, checks;
@@ -37,16 +37,6 @@ static void go(int msec)                         /* the sound and the frames, as
 }
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void hold(int b, int msec) { h1_button(b, 1); go(msec); h1_button(b, 0); go(40); }
-static void pair(void)                           /* SEQ and REC together: LAYERS */
-{
-    h1_button(H1_BTN_SEQ, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 0);
-    h1_button(H1_BTN_SEQ, 0);
-    go(40);
-}
 static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
 
 static int knob(int k) { return h1_control(H1_ENC_K1 + k, 0, 0, 0, 0); }
@@ -60,7 +50,7 @@ static void set4(int a, int b, int c, int d)
 static int are(int a, int b, int c, int d) { return knob(0) == a && knob(1) == b && knob(2) == c && knob(3) == d; }
 static int as_new(void)                          /* the algorithm in hand has the knobs its instrument starts with */
 {
-    const uint8_t *d = insts[h1_instrument()]->def.knob0;
+    const uint8_t *d = h1_knob_default(h1_instrument(), h1_algorithm());
     return are(d[0], d[1], d[2], d[3]);
 }
 static void to(int inst, int algo)
@@ -78,60 +68,10 @@ static int all_as_new(int inst)                  /* every algorithm of the instr
     return ok;
 }
 
-/* An instrument with LAYERS on: a loop recorded on algorithm 1 with the knobs at ka, then algorithm 5 in
- * hand with the knobs at kb, and nothing played on it. What the loop sounds like over four seconds.
- * (In a process of its own: h1_init does not wind the engine's clocks and random numbers back, so two
- * takes in one process would not sound the same whatever the knobs.) */
-static uint32_t loop_take(int inst, const int *ka, const int *kb)
-{
-    h1_init(44100);
-    ms = 0;
-    go(100);
-    to(inst, 1);
-    set4(ka[0], ka[1], ka[2], ka[3]);
-    if (!h1_layers())                        /* (on from the start since 0.2.2) */
-        pair();
-    tap(H1_BTN_REC);
-    note(5, 200);
-    go(300);
-    note(12, 200);
-    go(5000);                                    /* the take runs out its two bars and plays */
-    h1_control_set(H1_ENC_ALGO, 5);
-    set4(kb[0], kb[1], kb[2], kb[3]);
-    go(700);                                     /* (what rang on from before the change is gone) */
-    heard = 0;
-    go(4000);
-    return heard;
-}
-static uint32_t loop_heard(int inst, const int *ka, const int *kb)
-{
-    int fd[2];
-    uint32_t h = 0;
-    pid_t pid;
-    fflush(stdout);
-    if (pipe(fd) != 0 || (pid = fork()) < 0) {
-        printf("FAIL: no process for a take\n");
-        exit(1);
-    }
-    if (pid == 0) {
-        h = loop_take(inst, ka, kb);
-        _exit(write(fd[1], &h, sizeof h) == (ssize_t)sizeof h ? 0 : 1);
-    }
-    close(fd[1]);
-    if (read(fd[0], &h, sizeof h) != (ssize_t)sizeof h) {
-        printf("FAIL: a take did not come back\n");
-        exit(1);
-    }
-    close(fd[0]);
-    waitpid(pid, 0, 0);
-    return h;
-}
-
 int main(void)
 {
     static uint8_t blob[sizeof(H1State)];
-    static const int K1[4] = {20, 70, 30, 60}, K2[4] = {90, 10, 80, 5}, K3[4] = {55, 45, 65, 35};
-    uint32_t size = 0, h1, h2, h3;
+    uint32_t size = 0;
     H1State *s = (H1State *)(void *)blob;
     int i, a, longest = 0;
 
@@ -168,7 +108,9 @@ int main(void)
     CHECK(size == sizeof(H1State), "the state is one H1State");
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "the saved state loads");
-    CHECK(h1_instrument() == 2 && h1_algorithm() == 1 && are(91, 100, 73, 64), "an algorithm's knobs are saved");
+    /* (the panel then shows track 1's sound: the pattern bank, saved apart, says which; here it is empty) */
+    CHECK(st.ip[2].algo == 1 && KNOBS(2, 1)[0] == 91 && KNOBS(2, 1)[1] == 100 && KNOBS(2, 1)[2] == 73 && KNOBS(2, 1)[3] == 64,
+          "an algorithm's knobs are saved");
     to(2, 0);
     CHECK(are(11, 22, 33, 44), "each algorithm's");
 
@@ -258,9 +200,9 @@ int main(void)
             ok &= st.ip[i].algo == 0 && st.ink[i][0] == insts[i]->ink[0];
             for (a = 0; a < NALGO; a++)
                 for (k = 0; k < 4; k++)
-                    ok &= st.knob[i][a][k] == insts[i]->def.knob0[k];
+                    ok &= st.knob[i][a][k] == h1_knob_default(i, a)[k];
         }
-        CHECK(ok, "TILT and PLUNK come up as new");
+        CHECK(ok, "TILT and SLAB come up as new");
         CHECK(h1_state_load(blob6 + 1, 1879u) != 0, "a version 6 state of the wrong size is refused");
 
         /* and version 8, the same fourteen with each step note's velocity and layer and the layers after */
@@ -273,14 +215,14 @@ int main(void)
         h1_init(44100);
         CHECK(H1_VERSION_8_SIZE == 3160u, "a version 8 state is 3160 bytes");
         CHECK(h1_state_load(blob6 + 1, 3160u) == 0, "a version 8 state loads");
-        CHECK(st.step_vel[9][7] == 40 && st.step_lay[9][7] == 3 && st.layer[2].part == PART(13, 5) && st.layer[2].knob[0] == 61,
-              "a step note's velocity and layer and a layer's settings are where they were");
+        CHECK(st.step_vel[9][7] == 40, "a step note's velocity is where it was");
+        CHECK(st.step_lay[9][7] == 0 && st.layer[2].part == 0, "and the layers it had are emptied (the loop is gone)");
         CHECK(st.knob[13][7][3] == (uint8_t)((13 * 7 + 7 * 3 + 3) % 101) && st.ip[13].algo == 5 && st.steps[9][7] == 64,
               "with the fourteen's knobs and steps");
         ok = st.version == H1_VERSION;
         for (i = (int)H1_OLD_NINST; i < NINST; i++)
-            ok &= st.ip[i].algo == 0 && st.knob[i][3][2] == insts[i]->def.knob0[2];
-        CHECK(ok, "and TILT and PLUNK as new");
+            ok &= st.ip[i].algo == 0 && st.knob[i][3][2] == h1_knob_default(i, 3)[2];
+        CHECK(ok, "and TILT and SLAB as new");
     }
 
     /* ---- hold SAVE: the algorithm, then the instrument, then everything ---- */
@@ -297,30 +239,25 @@ int main(void)
     h1_control_set(H1_ENC_K1, 77);               /* ECHO, a page of the instrument */
     tap(H1_BTN_HOME);
     tap(H1_BTN_SAVE);
-    CHECK(are(5, 6, 7, 8), "a tap of SAVE resets nothing");
-    hold(H1_BTN_SAVE, 600);
-    CHECK(are(5, 6, 7, 8), "nor does a short hold");
-    hold(H1_BTN_SAVE, 1300);
-    CHECK(as_new() && h1_algorithm() == 6, "hold SAVE: the algorithm in hand's knobs are as new");
-    to(4, 2);
-    CHECK(are(1, 2, 3, 4), "and the instrument's other algorithms are left alone");
-    tap(H1_BTN_FX);
-    CHECK(knob(0) == 77, "and its pages");
+    CHECK(h1_boot_stage() == 2 && are(5, 6, 7, 8), "tap SAVE opens Cartridge Bay and resets nothing");
     tap(H1_BTN_HOME);
-    to(4, 6);
-    set4(5, 6, 7, 8);
-    hold(H1_BTN_SAVE, 2800);
-    CHECK(h1_instrument() == 4 && all_as_new(4), "held on: every algorithm of the instrument is as new");
+    hold(H1_BTN_SAVE, 1300);
+    CHECK(are(5, 6, 7, 8), "hold SAVE quick-saves and never factory-resets");
+    /* Instrument reset now lives safely in SETTINGS -> SYS ALT K3 (2 CW turns) */
+    h1_button(H1_BTN_EDIT, 1); go(20); h1_button(H1_BTN_GLO, 1); go(20);
+    h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_EDIT, 0); go(20);
+    h1_encoder(H1_ENC_SELECT, -1); /* Tab 0 -> Tab 4 (SYS) */
+    h1_button(H1_BTN_EDIT, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_button(H1_BTN_EDIT, 0); go(20);
+    tap(H1_BTN_HOME); go(20);
+    CHECK(h1_instrument() == 4 && all_as_new(4), "SYS ALT RESET resets every algorithm of current instrument");
     tap(H1_BTN_FX);
-    CHECK(knob(0) == insts[4]->def.fx[0], "and its pages");
+    CHECK(knob(0) == 77, "the FX page is the pattern's: an instrument's reset leaves it");
     tap(H1_BTN_HOME);
     to(7, 3);
     CHECK(are(9, 9, 9, 9), "and another instrument is left alone");
-    to(4, 6);
-    set4(5, 6, 7, 8);
-    hold(H1_BTN_SAVE, 4600);
-    for (i = 0; i < NINST; i++)
-        CHECK(all_as_new(i), "held four seconds: every instrument is as new");
 
     /* (a reset says the algorithm's or the instrument's name and " RESET": it must fit the toast) */
     for (i = 0; i < NINST; i++) {
@@ -330,59 +267,186 @@ int main(void)
     }
     CHECK(longest + 6 < 24, "the longest name and RESET fit the toast");
 
-    /* ---- a step holds eight notes ---- */
-    {
-        int j, n = 0, most = 0;
-        h1_init(44100);
-        go(100);
-        h1_control_set(H1_ENC_PRESET, 8);        /* TWANG: plucked, every note its own voice */
-        hold(H1_BTN_SEQ, 700);                   /* the sequencer to STEP */
-        tap(H1_BTN_REC);                         /* step-write */
-        for (j = 0; j < 9; j++) {                /* nine keys down together on the first step */
-            h1_key(j * 2, 1);
-            go(20);
-        }
-        for (j = 0; j < 9; j++)
-            h1_key(j * 2, 0);
-        go(100);
-        for (j = 0; j < NSNOTE; j++)
-            n += st.steps[0][j] != 0;
-        CHECK(NSNOTE == 8 && n == 8, "nine keys on a step: it holds eight");
-        for (i = 0; i < NSNOTE; i++)
-            for (j = i + 1; j < NSNOTE; j++)
-                CHECK(st.steps[0][i] != st.steps[0][j], "eight different notes");
-        tap(H1_BTN_REC);
-        tap(H1_BTN_PLAY);
-        for (i = 0; i < 400; i++) {              /* the pattern comes round: all eight sound at once */
-            int v, on = 0;
-            go(10);
-            for (v = 0; v < NVOICE; v++)
-                on += voices[v].stage && voices[v].gate;
-            if (on > most) most = on;
-        }
-        CHECK(most == 8, "the step plays all eight");
-        memcpy(blob, h1_state(&size), sizeof blob);
-        h1_init(44100);
-        n = 0;
-        if (h1_state_load(blob, size) == 0)
-            for (j = 0; j < NSNOTE; j++)
-                n += st.steps[0][j] != 0;
-        CHECK(n == 8, "and they are saved");
-    }
+    /* (a step's notes: tests/pattern.c. The old step grid is only read now, to bring a pattern across) */
 
-    /* ---- a recorded part keeps its own algorithm's knobs ---- */
-    /* What the instrument keeps for all its voices goes with the algorithm in hand, as its effects do:
-     * the post stage of COZY, KOI, PIP and BARD, and ORBIT's spin. There a loop hears both. */
-    for (i = 0; i < NINST; i++) {
-        const char *nm = insts[i]->name;
-        int shared = !strcmp(nm, "COZY") || !strcmp(nm, "KOI") || !strcmp(nm, "PIP") || !strcmp(nm, "BARD") || !strcmp(nm, "ORBIT");
-        h1 = loop_heard(i, K1, K2);
-        h2 = loop_heard(i, K1, K3);
-        h3 = loop_heard(i, K3, K2);
-        if ((h1 != h2 && !shared) || h1 == h3)
-            printf("  %s: %08x %08x %08x\n", nm, (unsigned)h1, (unsigned)h2, (unsigned)h3);
-        CHECK(h1 == h2 || shared, "a loop on one algorithm does not hear the knobs of the algorithm in hand");
-        CHECK(h1 != h3, "it hears its own");
+    /* ---- Version 10 state layout, v9 migration, ENV, Dual-LFO, MOD ENV, UI ---- */
+    {
+        static uint8_t blob9[sizeof(H1State) + 8], blob10[sizeof(H1State)];
+        static int32_t b32[64];
+        const char *tx = 0, *nm = 0;
+        int lo = 0, hi = 0;
+        Vis vcheck;
+        /* v9 -> v10 migration */
+        h1_init(44100);
+        to(2, 1);
+        st.lfo2[2][0] = 6; st.lfo2[2][2] = 77;
+        lfo_cfg_set(&st.lfo_cfg[2][0], &st.lfo_cfg[2][1], 1, 2, 12, 45);
+        st.env_mod[2][0] = 10; st.env_mod[2][1] = 60; st.env_mod[2][2] = 1; st.env_mod[2][3] = 85;
+        memcpy(blob10, h1_state(&size), size);
+        CHECK(size == 3552u && H1_VERSION == 11u && H1_VERSION_10_SIZE == 3536u && H1_VERSION_9_SIZE == 3344u,
+              "v11 state is 3552 bytes (v10 is 3536, v9 is 3344)");
+        h1_init(44100);
+        CHECK(h1_state_load(blob10, size) == 0, "v11 state loads");
+        CHECK(st.lfo2[2][0] == 6 && st.lfo2[2][2] == 77, "v11 roundtrip keeps LFO 2");
+        CHECK(lfo_cfg_mode(st.lfo_cfg[2][0]) == 1 && lfo_cfg_pol(st.lfo_cfg[2][0]) == 2 &&
+              lfo_cfg_phase(st.lfo_cfg[2][0], st.lfo_cfg[2][1]) == 12 && lfo_cfg_slew(st.lfo_cfg[2][1]) == 45,
+              "v11 roundtrip keeps LFO cfg");
+        CHECK(st.env_mod[2][0] == 10 && st.env_mod[2][2] == 1 && st.env_mod[2][3] == 85, "v11 roundtrip keeps MOD ENV");
+        /* v10 -> v11 odd-address migration */
+        memset(blob9, 0xCC, sizeof blob9);
+        memcpy(blob9 + 1, blob10, H1_VERSION_10_SIZE);
+        blob9[1 + offsetof(H1State, version)] = 10;
+        h1_init(44100);
+        CHECK(h1_state_load(blob9 + 1, (uint32_t)H1_VERSION_10_SIZE) == 0, "v10 state loads from odd address");
+        CHECK(st.version == H1_VERSION && opt[OPT_MIDI_MODE] == 0 && opt[OPT_LAYOUT] == 0, "v10 migration sets clean v11 defaults");
+        memset(blob9, 0xCC, sizeof blob9);
+        memcpy(blob9 + 1, blob10, H1_VERSION_9_SIZE);
+        blob9[1 + offsetof(H1State, version)] = 9;
+        h1_init(44100);
+        CHECK(h1_state_load(blob9 + 1, (uint32_t)H1_VERSION_9_SIZE) == 0, "v9 state loads from odd address");
+        CHECK(st.version == H1_VERSION && st.lfo2[2][1] == 55 && st.lfo2[2][2] == 0 &&
+              st.lfo_cfg[2][0] == 0 && st.env_mod[2][1] == 35 && st.env_mod[2][2] == 0 && st.env_mod[2][3] == 50,
+              "v9 migration sets clean LFO2/cfg/MOD ENV defaults");
+
+        /* ENV: 1-block instant attack at ATK=0, clean SUS=0 stage-2 termination, tight DEC/REL */
+        h1_init(44100);
+        to(5, 0); /* PIP */
+        st.ip[5].env[0] = 0; st.ip[5].env[1] = 0; st.ip[5].env[2] = 0; st.ip[5].env[3] = 0;
+        go(20);
+        h1_key(7, 1);
+        h1_render(b32, 32);
+        {
+            int active = 0;
+            f32 ev = 0.0f;
+            for (i = 0; i < NVOICE; i++)
+                if (voices[i].stage) { active++; ev = voices[i].env; }
+            CHECK(active == 1 && ev > 0.8f, "ENV ATK=0 reaches full level on block 0");
+        }
+        go(100);
+        CHECK(h1_voices_active() == 0, "ENV SUS=0 terminates stage 2 cleanly with key still held");
+        h1_key(7, 0);
+        go(20);
+
+        /* LFO: STEP/DRIFT cold-start active from beat 1, dotted 1/4D continuity, 1-SHOT & KEY SYNC */
+        h1_init(44100);
+        to(0, 0);
+        st.ip[0].lfo[0] = 4; st.ip[0].lfo[1] = 10; st.ip[0].lfo[2] = 100; st.ip[0].lfo[3] = 1;
+        h1_render(b32, 32);
+        eng_snapshot(&vcheck);
+        CHECK(vcheck.lfo != 0.0f, "LFO STEP is non-zero from beat 1");
+        /* Dual-LFO + MOD ENV simultaneous modulation */
+        st.ip[0].lfo[0] = 6; st.ip[0].lfo[1] = 108; st.ip[0].lfo[2] = 80; st.ip[0].lfo[3] = 1; /* SAW UP 1/4D -> K1 */
+        st.lfo2[0][0] = 7; st.lfo2[0][1] = 60; st.lfo2[0][2] = 50; st.lfo2[0][3] = 6;          /* EXP DECAY -> PAN */
+        lfo_cfg_set(&st.lfo_cfg[0][2], &st.lfo_cfg[0][3], 2, 1, 0, 20); /* LFO 2: 1-SHOT +UNI */
+        st.env_mod[0][0] = 0; st.env_mod[0][1] = 30; st.env_mod[0][2] = 5; st.env_mod[0][3] = 80; /* MOD ENV -> PITCH */
+        h1_key(7, 1);
+        h1_render(b32, 32);
+        {
+            f32 mv = 0.0f;
+            for (i = 0; i < NVOICE; i++)
+                if (voices[i].stage) mv = voices[i].menv;
+            CHECK(mv > 0.5f, "MOD ENV retriggers cleanly on note-on");
+        }
+        go(400);
+        h1_key(7, 0);
+        go(100);
+
+        /* UI: HOME->LFO1->LFO2->HOME, EDIT+LFO/ENV, HOLD_EDIT suppression, HOLD EDIT+K1..K4, ms/s readouts */
+        h1_init(44100);
+        go(30);
+        tap(H1_BTN_ENV);
+        CHECK(h1_page() == PG_ENV, "1x ENV opens ENV");
+        h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "0MS"), "PG_ENV ATK=0 reads 0MS");
+        h1_control_set(H1_ENC_K2, 0);
+        h1_control(H1_ENC_K2, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "4MS"), "PG_ENV DEC=0 reads 4MS");
+        h1_button(H1_BTN_EDIT, 1); go(450); /* past HOLD_EDIT */
+        CHECK(h1_page() == PG_ENV, "HOLD_EDIT on PG_ENV does NOT open Track Mix");
+        h1_button(H1_BTN_EDIT, 0); go(30);
+        tap(H1_BTN_ENV);
+        CHECK(h1_page() == PG_ENV, "2x ENV stays on PG_ENV (MOD ENV subview)");
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "M ENV"), "MOD ENV subview title is M ENV");
+        tap(H1_BTN_ENV);
+        CHECK(h1_page() == PG_HOME, "3x ENV closes to HOME");
+
+        tap(H1_BTN_LFO);
+        CHECK(h1_page() == PG_LFO, "1x LFO opens LFO 1");
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "LFO 1"), "LFO 1 title is LFO 1");
+        h1_button(H1_BTN_EDIT, 1); go(450);
+        CHECK(h1_page() == PG_LFO, "HOLD_EDIT on PG_LFO does NOT open Track Mix");
+        h1_encoder(H1_ENC_K1, 1); /* MODE -> KEY */
+        h1_encoder(H1_ENC_K2, 1); /* POL -> +UNI */
+        h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "KEY") && lfo_cfg_mode(st.lfo_cfg[st.inst][0]) == 1, "HOLD EDIT + K1 sets LFO MODE");
+        h1_control(H1_ENC_K2, &lo, &hi, &nm, &tx);
+        CHECK(!strcmp(tx, "+UNI") && lfo_cfg_pol(st.lfo_cfg[st.inst][0]) == 1, "HOLD EDIT + K2 sets LFO POL");
+        h1_button(H1_BTN_EDIT, 0); go(30);
+        tap(H1_BTN_LFO);
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(h1_page() == PG_LFO && !strcmp(tx, "LFO 2"), "2x LFO switches to LFO 2");
+        tap(H1_BTN_LFO);
+        CHECK(h1_page() == PG_HOME, "3x LFO closes to HOME");
+        h1_button(H1_BTN_EDIT, 1); tap(H1_BTN_LFO); h1_button(H1_BTN_EDIT, 0);
+        h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+        CHECK(h1_page() == PG_LFO && !strcmp(tx, "LFO 2"), "EDIT + LFO opens LFO 2 directly");
+        /* Dotted 1/4D sync (108) continuity across 4-bar boundary */
+        h1_init(44100);
+        st.glo[0] = 120; /* 2 beats/sec = 192 ticks/sec; 4 bars = 1536 ticks = 8.0s; 1/4D = 144 ticks = 0.75s */
+        to(0, 0);
+        st.ip[0].lfo[0] = 2; st.ip[0].lfo[1] = 108; st.ip[0].lfo[2] = 100; st.ip[0].lfo[3] = 5;
+        h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+        go(7900);
+        eng_snapshot(&vcheck);
+        {
+            f32 prev_lfo = vcheck.lfo, max_jump = 0.0f;
+            int step_i;
+            for (step_i = 0; step_i < 25; step_i++) {
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                h1_render(b32, 32);
+                eng_snapshot(&vcheck);
+                if (absf(vcheck.lfo - prev_lfo) > max_jump)
+                    max_jump = absf(vcheck.lfo - prev_lfo);
+                prev_lfo = vcheck.lfo;
+            }
+            /* Across 8.0s (4-bar boundary), 1/4D (144 ticks) is at phase 1536/144 = 10.667, NOT wrapping! */
+            CHECK(max_jump < 0.25f, "1/4D sync stays continuous across 4-bar boundary");
+        }
+        h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+        go(50);
+
+        /* MOD ENV -> K1 (ACID cutoff) & SAVE reset check */
+        h1_init(44100);
+        to(8, 0); /* ACID */
+        st.env_mod[8][0] = 0; st.env_mod[8][1] = 35; st.env_mod[8][2] = 1; st.env_mod[8][3] = 90; /* +80% -> K1 */
+        h1_key(5, 1);
+        h1_render(b32, 32);
+        {
+            f32 mv = 0.0f;
+            for (i = 0; i < NVOICE; i++)
+                if (voices[i].stage) mv = voices[i].menv;
+            CHECK(mv > 0.5f, "MOD ENV -> K1 runs on ACID");
+        }
+        h1_key(5, 0);
+        go(100);
+        h1_button(H1_BTN_EDIT, 1); go(20); h1_button(H1_BTN_GLO, 1); go(20);
+        h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_EDIT, 0); go(20);
+        h1_button(H1_BTN_EDIT, 1); go(20);
+        h1_encoder(H1_ENC_K3, 1); go(20);
+        h1_encoder(H1_ENC_K3, 1); go(20);
+        h1_button(H1_BTN_EDIT, 0); go(20);
+        tap(H1_BTN_HOME); go(20);
+        CHECK(st.env_mod[8][2] == 0 && st.env_mod[8][3] == 50, "SYS ALT RESET restores MOD ENV defaults");
+
+        tap(H1_BTN_HOME);
     }
 
     printf("knobs: %d checks, %d failed\n", checks, fails);

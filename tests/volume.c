@@ -4,8 +4,7 @@
  * alone, its panel worked as a hand would.
  *
  * The second half listens: an instrument turned down is the same sound, quieter; at nothing it is
- * silent; a turn of the knob does not click; and with LAYERS on, what was recorded on an instrument
- * follows that instrument's volume while another is in hand, which is what the volume is for. */
+ * silent; and a turn of the knob does not click. (The loop recorder's LAYERS checks went with it.) */
 #define _POSIX_C_SOURCE 200809L
 #include <stddef.h>
 #include <stdio.h>
@@ -15,6 +14,9 @@
 #include <sys/wait.h>
 #include "../core/internal.h"
 #include "../core/h1.h"
+/* (the keys play notes here: KEYS mode, where the sequencer's grid would have them as steps; and COZY
+ * in hand, as h1 started before track 1 kept its drums) */
+#define h1_init(sr) (h1_init(sr), h1_keys_mode(1), h1_control_set(H1_ENC_PRESET, 0))
 
 static uint32_t ms;
 static int fails, checks;
@@ -51,16 +53,6 @@ static void listen(void)
 }
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void hold(int b, int msec) { h1_button(b, 1); go(msec); h1_button(b, 0); go(40); }
-static void pair(void)                           /* SEQ and REC together: LAYERS */
-{
-    h1_button(H1_BTN_SEQ, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 1);
-    go(30);
-    h1_button(H1_BTN_REC, 0);
-    h1_button(H1_BTN_SEQ, 0);
-    go(40);
-}
 static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
 static void inst(int i) { h1_control_set(H1_ENC_PRESET, i); go(60); }
 static int vol(void) { return h1_instrument_volume(h1_instrument()); }
@@ -94,7 +86,7 @@ static void set_vol(int v)                       /* the way the simulator's slid
  * would not be the same notes, and the second would have the first's tail in it). The instrument and
  * its volume are set before anything is rendered: COZY and ORBIT sound with no key down, and what one
  * of them puts in the echo is not the next instrument's to turn down. ---- */
-enum { T_CHORD, T_TURNED, T_LAYER, T_LAYER_LIVE };
+enum { T_CHORD, T_TURNED };
 static void set_vol_now(int v)                   /* (no sound in between) */
 {
     h1_button(H1_BTN_EDIT, 1);
@@ -124,25 +116,6 @@ static Heard take(int kind, int i, int v)
             set_vol_now(v);
         go(600);
         h1_key(5, 0); h1_key(9, 0); h1_key(12, 0);
-    } else {                                     /* LAYERS: a loop on instrument i at volume v, then another in hand */
-        int other = (i + 5) % NINST < 2 ? 4 : (i + 5) % NINST;   /* (one that is silent with no key down) */
-        if (!h1_layers())                    /* (on from the start since 0.2.2) */
-            pair();
-        tap(H1_BTN_REC);
-        note(5, 200);
-        go(300);
-        note(12, 200);
-        go(5000);                                /* the take runs out its two bars and plays */
-        inst(other);
-        go(1500);
-        listen();
-        if (kind == T_LAYER_LIVE) {
-            h1_key(7, 1);
-            go(1500);
-            h1_key(7, 0);
-            go(2500);
-        } else
-            go(4000);
     }
     return heard;
 }
@@ -202,17 +175,6 @@ int main(void)
         quiet += cut.energy < steady.energy;
     }
     CHECK(quiet == NINST, "and turned down under the hand, every instrument is quieter");
-    for (i = 0; i < NINST; i += 3) {
-        /* LAYERS: the loop was played on one instrument and another is in hand. The loop follows its own
-         * instrument's volume, and what the hand plays on the other is as loud as ever. */
-        Heard full = taken(T_LAYER, i, 100), half = taken(T_LAYER, i, 50), none = taken(T_LAYER, i, 0);
-        Heard live = taken(T_LAYER_LIVE, i, 0);
-        CHECK(full.peak > 20000, "LAYERS: the loop sounds under another instrument");
-        CHECK(half.energy < full.energy * 0.2 && half.energy > 0.0, "LAYERS: its instrument at 50, the loop is quieter");
-        CHECK(none.peak == 0, "LAYERS: its instrument at nothing, the loop is silent");
-        CHECK(live.peak > 20000, "LAYERS: and the instrument in hand is heard over it");
-    }
-
     h1_init(44100);
     go(100);
 
@@ -234,60 +196,56 @@ int main(void)
     go(60);
     CHECK(h1_volume_ring() == 0, "MASTER's own unrest does not bring the ring up");
 
-    /* ---- EDIT: a tap is still a tap, on the way up ---- */
+    /* ---- EDIT: 3-click Track Mix cycle (P1 -> P2 -> Home), no volume ring ---- */
     hud0 = st.hud;
     h1_button(H1_BTN_EDIT, 1);
     go(60);
     CHECK(st.hud == hud0, "EDIT down: nothing yet");
     h1_button(H1_BTN_EDIT, 0);
     go(40);
-    CHECK(st.hud == !hud0, "EDIT tapped: the knob strip is pinned");
-    CHECK(h1_volume_ring() == 0, "EDIT tapped: no ring");
-    tap(H1_BTN_EDIT);
-    CHECK(st.hud == hud0, "EDIT tapped again: unpinned");
+    CHECK(h1_volume_ring() == 0, "EDIT tapped (P1): no ring");
+    go(400);
+    tap(H1_BTN_EDIT);                            /* P2 (DRIVE/FILT) */
+    tap(H1_BTN_EDIT);                            /* back to Home */
+    CHECK(st.hud == hud0, "EDIT 3-click returns to Home");
     CHECK(h1_global_volume() == -1, "EDIT let go without MASTER turned: everything's volume follows the knob");
 
-    /* ---- EDIT held: the ring, INSTRUMENT, for as long as it is held, and no tap ---- */
+    /* ---- EDIT held: modifier only (no INSTRUMENT volume popup, does NOT open Track Mix) ---- */
     h1_button(H1_BTN_EDIT, 1);
     go(500);
-    CHECK(h1_volume_ring() == 2, "EDIT held: the ring, INSTRUMENT");
-    go(3000);
-    CHECK(h1_volume_ring() == 2, "EDIT still held: the ring stays");
+    CHECK(h1_volume_ring() == 0, "EDIT held: no INSTRUMENT volume popup");
+    h1_button(H1_BTN_EDIT, 0);
+    go(40);
+    CHECK(st.hud == hud0, "EDIT held is not a tap");
+    /* EDIT + MASTER quick-turn (before HOLD_EDIT threshold) still adjusts instrument volume */
+    h1_button(H1_BTN_EDIT, 1);
+    go(60);
     CHECK(h1_global_volume() == 704, "EDIT held, MASTER not turned: everything's volume where the knob stands");
     i = vol();
     h1_master(708);                              /* (#38: a turn too small to count yet) */
-    go(60);
+    go(40);
     CHECK(h1_global_volume() == 704 && vol() == i, "a nudge under EDIT moves neither everything's volume nor the instrument's");
     h1_master(704);
     h1_master(300);                              /* MASTER turned meanwhile: it is the instrument's volume now */
-    go(60);
+    go(40);
     CHECK(h1_volume_ring() == 2, "EDIT held and MASTER turned: the ring is INSTRUMENT");
     CHECK(vol() == 29, "EDIT + MASTER: the instrument is where the knob stands");
     CHECK(h1_global_volume() == 704, "EDIT + MASTER: everything's volume stays where the knob was");
     h1_master(0);
-    go(60);
+    go(40);
     CHECK(vol() == 0, "EDIT + MASTER: the bottom of the knob is nothing");
     h1_master(8);
-    go(60);
+    go(40);
     CHECK(vol() == 0, "EDIT + MASTER: and so is a knob that does not quite reach the bottom");
     h1_master(990);
-    go(60);
+    go(40);
     CHECK(vol() == 100, "EDIT + MASTER: a knob that does not quite reach the top is full");
     h1_master(1000);
-    go(60);
+    go(40);
     CHECK(vol() == 100 && h1_global_volume() == 704, "EDIT + MASTER: the top is full, and everything's is still held");
-    go(2000);
-    CHECK(h1_volume_ring() == 2, "EDIT still held: the ring is still INSTRUMENT");
-    h1_encoder(H1_ENC_PRESET, 1);                /* another instrument: its name first, then its ring */
-    go(100);
-    CHECK(h1_volume_ring() == 0, "EDIT held and PRESETS turned: the name has the middle of the screen");
-    go(1500);
-    CHECK(h1_volume_ring() == 2, "EDIT still held: the new instrument's ring");
-    h1_encoder(H1_ENC_PRESET, -1);
-    go(1500);
     h1_button(H1_BTN_EDIT, 0);
     go(40);
-    CHECK(st.hud == hud0, "EDIT held is not a tap");
+    CHECK(st.hud == hud0, "EDIT + MASTER is not a tap");
     go(1500);
     CHECK(h1_volume_ring() == 0, "EDIT let go: the ring goes");
 
@@ -346,24 +304,16 @@ int main(void)
     CHECK(vol() == 30 && h1_page() == i, "on a page: EDIT + SELECT is the volume, and the page stays");
     tap(H1_BTN_HOME);
 
-    /* ---- writing steps: EDIT tapped is a rest, EDIT + SELECT is still the volume ---- */
-    hold(H1_BTN_SEQ, 700);
-    tap(H1_BTN_REC);
-    go(100);
-    eng_seq_info(&si);
-    CHECK(si.mode == SEQ_STEP && si.write && si.cursor == 0, "step-write, at the first step");
+    /* ---- grid edit: EDIT tapped does not toggle HUD or strip, EDIT + SELECT is still the volume ---- */
+    tap(H1_BTN_SEQ); go(60);                      /* 1x SEQ: Grid Edit */
     hud0 = st.hud;
     tap(H1_BTN_EDIT);
     go(100);
-    eng_seq_info(&si);
-    CHECK(si.cursor == 1 && st.hud == hud0, "EDIT tapped while writing: a rest, and the strip is left alone");
+    CHECK(st.hud == hud0 && !strcmp(h1_grid_header(0), "T01 GRID"), "EDIT tapped in Grid: stays T01 GRID, HUD left alone");
     turn(-5);
     go(100);
-    eng_seq_info(&si);
-    CHECK(vol() == 25 && si.cursor == 1, "EDIT + SELECT while writing: the volume, no rest, the cursor stays");
-    tap(H1_BTN_REC);
-    hold(H1_BTN_SEQ, 700);
-    go(100);
+    CHECK(vol() == 25 && !strcmp(h1_grid_header(0), "T01 GRID"), "EDIT + SELECT in Grid: the volume, grid stays");
+    tap(H1_BTN_HOME); go(100);                    /* HOME: exit Grid */
 
     /* ---- saved, and loaded ---- */
     inst(0);
@@ -388,7 +338,7 @@ int main(void)
     CHECK(h1_instrument_volume(2) == 0 && h1_instrument_volume(4) == 100 && h1_instrument_volume(6) == 100,
           "nonsense where the volume is: full, not an instrument gone quiet");
 
-    /* ---- the resets ---- */
+    /* ---- instrument reset moved to SETTINGS -> SYS ALT K3 (SAVE hold only quick-saves!) ---- */
     h1_init(44100);
     go(100);
     inst(2);
@@ -397,13 +347,17 @@ int main(void)
     set_vol(60);
     inst(2);
     hold(H1_BTN_SAVE, 1300);
-    CHECK(vol() == 30, "SAVE held to the algorithm's reset: the volume is the instrument's, and stays");
-    hold(H1_BTN_SAVE, 2800);
-    CHECK(vol() == 100 && h1_instrument_volume(5) == 60, "SAVE held to the instrument's reset: it is at full, the others as they were");
-    set_vol(45);
-    hold(H1_BTN_SAVE, 4600);
-    for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == 100, "SAVE held to the end: every instrument at full");
+    CHECK(vol() == 30, "SAVE hold quick-saves and never resets volume");
+    /* Reset instrument 2 via SETTINGS -> SYS ALT K3 (2 CW turns) */
+    h1_button(H1_BTN_EDIT, 1); go(20); h1_button(H1_BTN_GLO, 1); go(20);
+    h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_EDIT, 0); go(20);
+    h1_encoder(H1_ENC_SELECT, -1); /* Tab 0 -> Tab 4 (SYS) */
+    h1_button(H1_BTN_EDIT, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_encoder(H1_ENC_K3, 1); go(20);
+    h1_button(H1_BTN_EDIT, 0); go(20);
+    tap(H1_BTN_HOME); go(20);
+    CHECK(vol() == 100 && h1_instrument_volume(5) == 60, "SYS ALT RESET resets current instrument volume, others untouched");
 
     /* ---- MASTER after it has been the instrument's: everything's volume waits for the knob ---- */
     h1_init(44100);

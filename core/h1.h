@@ -25,6 +25,7 @@ void h1_button(int btn, int down);
 void h1_encoder(int enc, int detents);           /* + = clockwise */
 void h1_midi(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI in: notes with their velocity, CC 20-23 the
                                                   * knobs, CC 123 all notes off */
+void h1_midi_clock(uint8_t status, uint32_t t24); /* MIDI realtime clock/transport (0xF8/FA/FB/FC) with 24-bit TIMER5 stamp */
 /* MIDI out: fn is called with each message h1 sends, on channel 1: the notes played on the keys, by the
  * arpeggiator and by the sequencer (note-on with its velocity, note-off), CC 20-23 as the four home knobs
  * turn, and CC 123 on a hush. Never what came in over MIDI. The notes are sent from inside h1_render, the
@@ -44,7 +45,7 @@ void h1_render(int32_t *lr, uint32_t n);
 /* Stems, for a USB audio input with 8 channels of the port's own beside the master: get gives the frame off
  * frames into the render being made (8 int16s, the next frame stride on, for *run frames), or NULL while nobody
  * records. h1_render then writes four stereo stems there, at the master's scale before MASTER: the instruments of
- * the recorded layers in the layer view's order, then the one in hand, a pair each, and everything else on the
+ * the pattern's first tracks in use, then the one in hand, a pair each, and everything else on the
  * fourth; each after its own volume, without the effects over the whole mix. Set it before the audio starts. */
 void h1_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride);
 
@@ -79,6 +80,7 @@ void h1_while_drawing(void (*fn)(void));
 
 /* lights */
 uint32_t h1_key_leds(void);                      /* bit k = key k */
+void h1_key_glow(uint32_t *mid, uint32_t *low);  /* keys lit dimmer: two levels */
 uint32_t h1_button_leds(void);                   /* bit b = H1_BTN_b */
 
 /* saved state: one blob. dirty() says it changed and may be written (then call saved()). */
@@ -86,32 +88,41 @@ const void *h1_state(uint32_t *size);
 int h1_state_load(const void *blob, uint32_t size);   /* 0 = taken */
 int h1_state_dirty(void);
 void h1_state_saved(void);
-/* The loop recorder's loop, as a blob of its own (at most H1_LOOP_MAX bytes: 2,048 events, a note-on
- * and a note-off a note), so that what was recorded is there
- * after a power-off. Load it after h1_state_load (which empties the loop). dirty() is 1 when it changed and no take
- * is going into it, whether it plays or not; then h1_loop gives it, and saved() takes the dirt off what was given.
- * h1_loop is the main loop's, and may be called while the loop plays: it only reads what is recorded. The blob
- * is the engine's own memory, not a copy, and stays a loadable loop until a take records again. */
-const void *h1_loop(uint32_t *size);
-int h1_loop_load(const void *blob, uint32_t size);   /* 0 = taken; anything else leaves the loop empty */
-int h1_loop_dirty(void);
-/* The loop sent out to a computer as a .mid's makings (0.3.1, app.c over SysEx): the same blob as h1_loop's,
- * without moving what h1_loop_saved counts as saved, and what a file needs besides: H1_META_N bytes,
- * [0] 1 (this layout), [1] tempo, [2] meter (SEQ's METER), [3] bars (SEQ's BARS, 2^n), [4] swing, [5] how many
- * instruments, [6..21] each layer's part (0 none; else 1 + instrument * 8 + algorithm), [22..37] each
- * layer's volume cut (0..100), [38..53] each layer's mute and solo (1, 2). */
-#define H1_META_N 54
-const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N]);
-int h1_loop_quiet(void);                         /* 1: the loop is stopped (or empty), no take going */
-void h1_loop_saved(void);
-#define H1_LOOP_MAX 16396u                       /* 12 + 8 x 2048 */
-/* The song (0.3.3): the sequencer's settings, the steps and the layers, as a blob to save right after the loop's
- * in the same record, so they keep while the loop plays (the state waits for silence). h1_loop_load takes the two
- * together and the loop's alone; dirty() moves with the song too, and h1_song is called with h1_loop for a save. */
-#define H1_SONG_MAX 2352u
-const void *h1_song(uint32_t *size);
-uint32_t h1_loop_gen(void);                     /* moves whenever what is recorded changes */
-int h1_loop_room(void);                          /* notes that still fit in the loop (0: full) */
+/* The pattern sequencer's bank (seq.c): its patterns, saved apart from the state. gen() moves
+ * whenever a pattern changes. size() gives the blob's length and settles it for read(), which copies any
+ * part of it out, so a port saves it a page at a time without a copy of its own. Load it after
+ * h1_state_load: 0 = taken; anything else leaves the bank as it was. */
+uint32_t h1_bank_gen(void);
+uint32_t h1_bank_size(void);
+void h1_bank_read(uint32_t off, uint8_t *dst, uint32_t n);
+int h1_bank_load(const void *blob, uint32_t size);
+void h1_bank_clear(void);
+void h1_bank_clear_slot(int slot);
+void h1_bank_meta(uint8_t *bpm, uint8_t *pat_mask, uint8_t *trk_cnt);
+
+/* 4-slot song cartridge bay + dedicated flash trash undo (port-provided flash ops) */
+typedef struct H1SlotMeta {
+    uint8_t used;
+    uint8_t bpm;
+    uint8_t pat_mask;
+    uint8_t trk_cnt;
+    char name[10];
+} H1SlotMeta;
+
+typedef struct H1SlotOps {
+    int (*active)(void);
+    int (*meta)(int slot, H1SlotMeta *out);
+    int (*trash_origin)(void);
+    int (*busy)(void);
+    int (*load)(int slot);
+    int (*save)(int slot);
+    int (*del)(int slot);
+    int (*undo)(void);
+} H1SlotOps;
+void h1_slot_ops(const H1SlotOps *ops);
+void h1_boot_welcome(void);
+int h1_boot_stage(void);
+int h1_settings_open(void);
 
 /* USB host: OCT- and OCT+ held together for a second turn the USB port into a host for a USB-MIDI keyboard,
  * and again back to the computer. The core keeps the choice (not saved: every start is a device) and calls
@@ -126,7 +137,8 @@ int h1_instrument(void);
 int h1_algorithm(void);                          /* of the current instrument, 0..7 (LAVA 0..8) */
 int h1_page(void);                               /* 0 = home, else a settings page */
 const char *h1_toast_now(void);                  /* the toast showing, "" when none */
-int h1_layers(void);                             /* 1 while LAYERS is on: recorded notes keep their instrument */
+const char *h1_grid_header(int side);
+void h1_keys_mode(int on);                       /* the sequencer's KEYS mode (the keys a keyboard), as the KEYS key does */            /* the sequencer grid's header: 0 left, 1 right */
 int h1_instrument_volume(int inst);              /* 0..100: the instrument's own volume (EDIT held, and SELECT) */
 int h1_volume_ring(void);                        /* the volume ring: 0 not up, 1 GLOBAL (MASTER), 2 INSTRUMENT */
 int h1_instrument_count(void);

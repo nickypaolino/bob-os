@@ -2,7 +2,12 @@
 #   ./build.sh --host, then app/build/host/h1_host tests/basic.txt app/build/host
 wait 600
 shot boot.png
-# a key sounds, and lets go
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
+# boots in PLAY mode (track 1 on the drums): keys sound right away, and let go
 key 7 down
 wait 50
 wav note.wav
@@ -24,16 +29,18 @@ wait 200
 # a screen reader hears where it is, then each change
 listen
 wait 100
-said HOME. DUST. WOW. MUFFLE. SWAY
+said HOME. TUNE. DECAY. PUNCH. DIRT
+press EDIT
 turn PRESET 1
+release EDIT
 wait 200
-said ORBIT. NEBULA
+said ELEKTRIK URCHIN. FM TONE
 turn ALGO 1
 wait 200
-said ORBIT. DRIFT
+said ELEKTRIK URCHIN. FM BASS
 turn K1 3
 wait 600
-said SWEEP
+said RATIO
 tap FX
 wait 100
 said PAGE
@@ -44,66 +51,49 @@ said HOME
 midi B0 77 01
 wait 100
 said PERF. FPS
-# SAVE writes the settings, and a restart keeps them
-tap SAVE
+# HOLD SAVE writes the settings, and a restart keeps them
+press SAVE
+wait 550
+release SAVE
 wait 200
 reboot
 wait 600
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 turn ALGO 1
 wait 200
-said ORBIT. PULSAR
-# the sequencer has the white keys while it runs: REC arms the loop, a key starts the take
-tap REC
+said ELEKTRIK URCHIN. DUB CHORD
+# live recording: REC held and PLAY; a key played goes into the pattern, REC ends the recording
+press REC
+wait 50
+press PLAY
+release PLAY
+release REC
 wait 100
 key 12 down
-wait 150
+wait 300
 key 12 up
 wait 300
 leds
-shot loop.png
-tap PLAY
-wait 100
-# SEQ and REC together: LAYERS, and the reader says so (on from the start since 0.2.2: off, then on
-# again). With it on, what was recorded keeps its instrument: the loop sounds on with another instrument
-# in hand and no key down
-press SEQ
-press REC
-release REC
-release SEQ
-wait 200
-said LAYERS OFF
-press SEQ
-press REC
-release REC
-release SEQ
-wait 200
-said LAYERS ON
+shot live.png
 tap REC
 wait 100
-key 14 down
-wait 150
-key 14 up
-wait 300
-tap REC
-turn PRESET 3
-wait 1500
+# the pattern plays what was recorded, with no key down; SEQ shows the steps
 peakreset
-wait 4500
+wait 4000
 expect peak_db_min -50
 tap SEQ
 wait 2500
-shot layers.png
+shot seq.png
 tap HOME
 tap PLAY
-turn PRESET -3
-press SEQ
-press REC
-release REC
-release SEQ
-wait 200
-said LAYERS OFF
 # (the settings are written once nothing sounds: the last notes' tails first)
-tap SAVE
+press SAVE
+wait 550
+release SAVE
 wait 4000
 # a start that failed (a crash or a hang in its first 30 seconds): the next one leaves the saved
 # state alone and comes up as new, and the start after that has the saved state again
@@ -112,28 +102,40 @@ reboot
 wait 600
 where
 wait 100
-said h1. COZY. TINE
+said h1. BONK. 808 DOOM
 reboot
 wait 600
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 where
 wait 100
-said h1. ORBIT
-# the loop survives a power-off: record one, stop it with PLAY, let the tails go (it is written then), cut
-# the power, and PLAY after the start plays it (held REC clears what any earlier part of this left first)
+said h1. ELEKTRIK URCHIN
+# the pattern survives a power-off: record into it, stop with PLAY, let the tails go (the bank is
+# written then), cut the power, and PLAY after the start plays it
 press REC
-wait 2500
+wait 50
+press PLAY
+release PLAY
 release REC
-wait 300
-tap REC
 wait 100
 key 9 down
 wait 300
 key 9 up
-wait 5000
+wait 300
+tap REC
+wait 2000
 tap PLAY
-wait 3000
+wait 5000
 reboot
 wait 600
+# dismiss Welcome A1 and Cartridge Bay C into PLAY mode
+tap HOME
+wait 50
+tap HOME
+wait 50
 tap PLAY
 wait 200
 peakreset
