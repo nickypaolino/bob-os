@@ -499,10 +499,7 @@ int main(void)
         CHECK(!strcmp(tx, "COMP"), "3rd tap GLO cycles to COMP");
         tap(H1_BTN_GLO); go(30);
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(!strcmp(tx, "PATTERN"), "4th tap GLO cycles to PATTERN (TRK LEN/SPEED/METER/MASTER)");
-        tap(H1_BTN_HOME); go(30);
-        h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(strcmp(nm, "MIX TAB") != 0, "HOME closes Master Mixer");
+        CHECK(strcmp(nm, "MIX TAB") != 0, "4th tap GLO exits Master Mixer back to instrument");
 
         /* 1x GLO opens GLOBAL directly; 1x EDIT opens Track Mix P1, 2x EDIT -> P2 (DRIVE/FILT), 3x EDIT -> exit */
         fresh();
@@ -530,9 +527,12 @@ int main(void)
         tap(H1_BTN_EDIT); go(30);                             /* 2nd EDIT tap -> Track Mix P2 (DRIVE/FILT) */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
         CHECK(!strcmp(nm, "TRACK MIX"), "2nd EDIT tap stays in Track Mix (P2 DRIVE/FILT)");
-        tap(H1_BTN_EDIT); go(30);                             /* 3rd EDIT tap -> exits Track Mix */
+        tap(H1_BTN_EDIT); go(30);                             /* 3rd EDIT tap -> Track Mix P3 (PATTERN: TRK LEN/SPEED/METER/MASTER) */
+        h1_control(H1_ENC_K1, 0, 0, &nm, &tx);
+        CHECK(!strcmp(nm, "TRK LEN"), "3rd EDIT tap enters Track Mix P3 (TRK LEN/SPEED/METER/MASTER)");
+        tap(H1_BTN_EDIT); go(30);                             /* 4th EDIT tap -> exits Track Mix */
         h1_control(H1_ENC_SELECT, 0, 0, &nm, &tx);
-        CHECK(strcmp(nm, "TRACK MIX") != 0, "3rd EDIT tap exits Track Mix back to instrument");
+        CHECK(strcmp(nm, "TRACK MIX") != 0, "4th EDIT tap exits Track Mix back to instrument");
         /* EDIT + PRESETS held >450ms swaps instrument without opening Track Mix */
         {
             int was_i = h1_instrument();

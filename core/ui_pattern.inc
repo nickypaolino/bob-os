@@ -27,7 +27,7 @@ static const char *const RAT_CNT[8] = {"OFF", "FLAM", "2X", "3X", "4X", "5X", "6
 static const char *const RAT_RAMP[4] = {"FLAT", "RISE", "FADE", "RAND"};
 static const char *const RAT_CURVE[4] = {"EVEN", "ACCEL", "DECEL", "SWING"};
 static const char *const RAT_MODE[2] = {"ALL", "FILL"};
-static int mix_tab, mix_col;                              /* Master Mixer active tab (0..4) and focused knob col */
+static int mix_tab, mix_col;                              /* Master Mixer active tab (0..3) and focused knob col */
 static uint16_t pt_held, pt_fresh, pt_edited, pt_down;   /* trigs held/pressed on current page */
 static uint32_t pt_ms[16];
 static uint16_t pt_seq_bk;                                /* black keys pressed while SEQ held */
@@ -2790,7 +2790,7 @@ static SMALL APART void draw_grid(void)
 
 /* ---- Track Mix (1x GLO) & Master Mixer (hold GLO: 5 tabs starting on MASTER) -------------- */
 static const char *const COMP_RAT[6] = {"OFF", "2:1", "4:1", "8:1", "16:1", "LIM"};
-static const char *const MIX_TABS[5] = {"MASTER", "MIX 1-4", "MIX 5-8", "COMP", "PATTERN"};
+static const char *const MIX_TABS[4] = {"MASTER", "MIX 1-4", "MIX 5-8", "COMP"};
 
 static SMALL void mix_pan_text(int pan, char *out)
 {
@@ -2825,7 +2825,7 @@ static SMALL void pt_do_undo(int redo)
     }
 }
 
-static uint8_t mix_trk_page;                              /* Track Mix page: 0=P1 (LEVEL/PAN), 1=P2 (DRIVE/FILT) */
+static uint8_t mix_trk_page;                              /* Track Mix page: 0=P1 (LEVEL/PAN), 1=P2 (DRIVE/FILT), 2=P3 (PATTERN) */
 
 static SMALL void mix_swap_inst(int d)
 {
@@ -2857,7 +2857,7 @@ static SMALL int mix_button(int btn, int down)
             btn_ms[btn] = now;
             btn_fired[btn] = 0;
             if (!(btn_held >> other & 1u))
-                mix_tab = iclamp(mix_tab + (btn == H1_BTN_OCTUP ? 1 : -1), 0, 4);
+                mix_tab = iclamp(mix_tab + (btn == H1_BTN_OCTUP ? 1 : -1), 0, 3);
             return 1;
         }
         if (mix_open == 1 && (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP))
@@ -2886,8 +2886,8 @@ static SMALL int mix_button(int btn, int down)
             if (mix_open == 1) {
                 mix_enter(0, 0);
                 open_page(PG_GLO);                /* GLO from Track Mix jumps to GLOBAL */
-            } else if (mix_tab < 4) {
-                mix_tab++;                        /* multi-click GLO: GLOBAL -> MASTER -> MIX 1-4 -> MIX 5-8 -> COMP -> PATTERN -> HOME */
+            } else if (mix_tab < 3) {
+                mix_tab++;                        /* multi-click GLO: GLOBAL -> MASTER -> MIX 1-4 -> MIX 5-8 -> COMP -> HOME */
             } else {
                 mix_tab = 0;
                 mix_enter(0, 0);
@@ -2906,10 +2906,10 @@ static SMALL int mix_button(int btn, int down)
         }
         if (btn == H1_BTN_EDIT) {
             if (mix_open == 1) {
-                if (mix_trk_page == 0) {
-                    mix_trk_page = 1;             /* 2nd EDIT tap -> Track Mix P2 (DRIVE/FILT) */
+                if (mix_trk_page < 2) {
+                    mix_trk_page++;               /* EDIT tap cycle: P1 (MIX) -> P2 (DRIVE/FILT) -> P3 (PATTERN) -> exit */
                 } else {
-                    mix_trk_page = 0;             /* 3rd EDIT tap -> back to Instrument */
+                    mix_trk_page = 0;             /* 4th EDIT tap -> back to Instrument */
                     mix_enter(0, 0);
                 }
                 return 1;
@@ -2948,7 +2948,7 @@ static SMALL int mix_encoder(int enc, int d)
     p = sq_pattern();
     if (enc == H1_ENC_SELECT) {
         if (mix_open == 2)
-            mix_tab = ((mix_tab + turn) % 5 + 5) % 5;
+            mix_tab = ((mix_tab + turn) % 4 + 4) % 4;
         else {
             int t = iclamp(sqi.sel + turn, 0, sq_tracks_active() - 1);
             if (t != sqi.sel)
@@ -2963,7 +2963,7 @@ static SMALL int mix_encoder(int enc, int d)
             btn_fired[H1_BTN_EDIT] = 2;
         } else if (mix_open == 1) {
             mix_swap_inst(d);                     /* 1-handed Track Mix: PRESETS swaps track instrument (1..15) */
-        } else if (mix_tab == 1 || mix_tab == 2 || mix_tab == 4) {
+        } else if (mix_tab == 1 || mix_tab == 2) {
             int t = iclamp(sqi.sel + turn, 0, sq_tracks_active() - 1);
             if (t != sqi.sel)
                 sq_post(SQ_SELECT, t, 0, 0);
@@ -2980,8 +2980,12 @@ static SMALL int mix_encoder(int enc, int d)
     mix_col = i;
     if (mix_open == 1) {
         const SqTrack *tk = &p->trk[sqi.sel];
-        int edit = mix_trk_page != 0;
-        if (edit) {
+        if (mix_trk_page == 2) {                  /* Track Mix P3: TRK LEN, SPEED, METER, MASTER */
+            if (i == 0) sq_post(SQ_TRACK_SET, sqi.sel, SQT_LEN, iclamp(tk->len + accel(enc, d), 1, SQ_STEPS));
+            else if (i == 1) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SPEED, iclamp(tk->speed + turn, 0, SQ_NSPEED - 1));
+            else if (i == 2) { st.seq[2] = (uint8_t)iclamp((int)st.seq[2] + turn, 0, 4); mark_dirty(); }
+            else sq_post(SQ_MLEN, iclamp(p->mlen + accel(enc, d), 1, SQ_STEPS), 0, 0);
+        } else if (mix_trk_page == 1) {
             uint8_t td, tf;
             btn_fired[H1_BTN_EDIT] = 1;
             eng_trk_fx_get(sqi.sel, &td, &tf);
@@ -3015,7 +3019,7 @@ static SMALL int mix_encoder(int enc, int d)
     } else if (mix_tab == 1 || mix_tab == 2) {   /* Tab 1 MIX 1-4 / Tab 2 MIX 5-8 */
         int t = (mix_tab == 2 ? 4 : 0) + i;
         sq_post(SQ_TRACK_SET, t, SQT_LEVEL, iclamp(p->trk[t].level + accel(enc, d), 0, 100));
-    } else if (mix_tab == 3) {                   /* Tab 3 COMP */
+    } else {                                     /* Tab 3 COMP */
         int edit = (btn_held >> H1_BTN_EDIT) & 1u;
         const uint8_t *cp = sq_comp();
         if (edit)
@@ -3031,12 +3035,6 @@ static SMALL int mix_encoder(int enc, int d)
             int idx = edit ? 3 : 4;
             sq_post(SQ_COMP, idx, iclamp((int)cp[idx] + accel(enc, d), 0, 100), 0);
         }
-    } else {                                     /* Tab 4 PATTERN: TRK LEN, SPEED, METER, MASTER */
-        const SqTrack *tk = &p->trk[sqi.sel];
-        if (i == 0) sq_post(SQ_TRACK_SET, sqi.sel, SQT_LEN, iclamp(tk->len + accel(enc, d), 1, SQ_STEPS));
-        else if (i == 1) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SPEED, iclamp(tk->speed + turn, 0, SQ_NSPEED - 1));
-        else if (i == 2) { st.seq[2] = (uint8_t)iclamp((int)st.seq[2] + turn, 0, 4); mark_dirty(); }
-        else sq_post(SQ_MLEN, iclamp(p->mlen + accel(enc, d), 1, SQ_STEPS), 0, 0);
     }
     return 1;
 }
@@ -3062,16 +3060,16 @@ static SMALL int mix_key(int key, int down)
     if (!down)
         return 1;
     sq_info(&sqi);
-    for (b = 0; b < 5 && BLACK_KEY[b] != key; b++)
+    for (b = 0; b < 4 && BLACK_KEY[b] != key; b++)
         ;
-    if (b < 5) {
+    if (b < 4) {
         mix_tab = b;
         return 1;
     }
     for (w = 0; w < 16 && WHITE_KEY[w] != key; w++)
         ;
     if (w < sq_tracks_active()) {
-        if ((mix_tab == 1 || mix_tab == 2 || mix_tab == 4) && (btn_held >> H1_BTN_EDIT & 1u)) {
+        if ((mix_tab == 1 || mix_tab == 2) && (btn_held >> H1_BTN_EDIT & 1u)) {
             btn_fired[H1_BTN_EDIT] = 1;
             sq_post(SQ_SELECT, w, 0, 0);
         } else
@@ -3097,7 +3095,7 @@ static SMALL int mix_key_leds(uint32_t *out)
     for (i = 0; i < SQ_TRACKS; i++)
         if (sqi.solo >> i & 1)
             m |= 1u << WHITE_KEY[SQ_TRACKS + i];
-    m |= 1u << BLACK_KEY[mix_tab % 5];
+    m |= 1u << BLACK_KEY[mix_tab & 3];
     *out = m;
     return 1;
 }
@@ -3389,9 +3387,8 @@ static SMALL APART void draw_mixer(void)
     g_dim(1.0f);
 
     if (mix_open == 1) {
-        /* Track Mix (full-screen 240x240 v3; 1st EDIT = P1 LEVEL/PAN, 2nd EDIT = P2 DRIVE/FILT, 3rd EDIT = exit) */
+        /* Track Mix (full-screen 240x240; 1st EDIT = P1 MIX, 2nd EDIT = P2 DRIVE/FILT, 3rd EDIT = P3 PATTERN, 4th = exit) */
         const SqTrack *tk = &p->trk[sqi.sel];
-        int edit = mix_trk_page != 0;
         f32 tw, sz, lw;
         d = put_s(title, "T");
         d = put_i(d, sqi.sel + 1);
@@ -3402,9 +3399,22 @@ static SMALL APART void draw_mixer(void)
         g_text(10.0f, 8.0f + (22.0f - sz) * 0.4f, title, sz, lw, 1.0f, 0);
         for (i = 0; i < nt; i++)
             rsquare(148.0f + (f32)i * 10.2f, 14.0f, 7.0f, i == sqi.sel ? 1.0f : 0.28f);
-        if (edit)
+        if (mix_trk_page == 1)
             g_text(230.0f, 24.0f, "P2", 9.0f, 1.25f, 0.90f, 2);
-        if (edit) {
+        else if (mix_trk_page == 2)
+            g_text(230.0f, 24.0f, "P3", 9.0f, 1.25f, 0.90f, 2);
+        if (mix_trk_page == 2) {
+            put_i(buf, tk->len);
+            mix_col_draw(0, "TRK LEN", buf, (f32)(tk->len - 1) / 63.0f, 0, 0, 50.0f, 176.0f, 16.0f, mix_col == 0 ? 1.0f : 0.62f, -1.0f);
+            mix_col_draw(1, "SPEED", sq_speed_name(tk->speed), (f32)tk->speed / (f32)(SQ_NSPEED - 1), 2, SQ_NSPEED,
+                         50.0f, 176.0f, 16.0f, mix_col == 1 ? 1.0f : 0.62f, -1.0f);
+            mix_col_draw(2, "METER", O_METER[st.seq[2] < 5 ? st.seq[2] : 0], (f32)(st.seq[2] < 5 ? st.seq[2] : 0) * 0.25f,
+                         2, 5, 50.0f, 176.0f, 16.0f, mix_col == 2 ? 1.0f : 0.62f, -1.0f);
+            put_i(buf, p->mlen);
+            mix_col_draw(3, "MASTER", buf, (f32)(p->mlen - 1) / 63.0f, 0, 0, 50.0f, 176.0f, 16.0f, mix_col == 3 ? 1.0f : 0.62f, -1.0f);
+            return;
+        }
+        if (mix_trk_page == 1) {
             uint8_t td, tf;
             eng_trk_fx_get(sqi.sel, &td, &tf);
             put_i(buf, td);
@@ -3426,17 +3436,17 @@ static SMALL APART void draw_mixer(void)
         return;
     }
 
-    /* HOLD GLO: Master Mixer (5 tabs: MASTER, MIX 1-4, MIX 5-8, COMP, PATTERN) */
+    /* GLO multi-click: Master Mixer (4 tabs: MASTER, MIX 1-4, MIX 5-8, COMP) */
     {
         f32 tw, sz, lw;
-        put_s(title, MIX_TABS[mix_tab % 5]);
+        put_s(title, MIX_TABS[mix_tab & 3]);
         tw = g_text_w(title, 22.0f);
         sz = tw > 156.0f ? 22.0f * (156.0f / tw) : 22.0f;
         lw = clampf(sz * (3.0f / 22.0f), 1.8f, 3.0f);
         g_text(10.0f, 8.0f + (22.0f - sz) * 0.4f, title, sz, lw, 1.0f, 0);
     }
-    for (i = 0; i < 5; i++)
-        rsquare(174.0f + (f32)i * 11.0f, 9.0f, 8.0f, i == mix_tab ? 1.0f : 0.28f);
+    for (i = 0; i < 4; i++)
+        rsquare(185.0f + (f32)i * 11.0f, 9.0f, 8.0f, i == mix_tab ? 1.0f : 0.28f);
     d = put_s(right, "T");
     d = put_i(d, sqi.sel + 1);
     put_s(put_s(d, " "), insts[PART_INST(p->trk[sqi.sel].part)]->name);
@@ -3547,17 +3557,5 @@ static SMALL APART void draw_mixer(void)
             put_i(buf, cp[4]);
             mix_col_draw(3, "MIX", buf, (f32)cp[4] * 0.01f, 0, 0, 72.0f, 176.0f, 12.8f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
         }
-    } else {                                     /* Tab 4 PATTERN: TRK LEN, SPEED, METER, MASTER */
-        const SqTrack *tk = &p->trk[sqi.sel];
-        mix_track_strip(p);
-        g_line(12.0f, 61.0f, 228.0f, 61.0f, 1.0f, 0.16f);
-        put_i(buf, tk->len);
-        mix_col_draw(0, "TRK LEN", buf, (f32)(tk->len - 1) / 63.0f, 0, 0, 78.0f, 176.0f, 12.8f, mix_col == 0 ? 1.0f : 0.65f, -1.0f);
-        mix_col_draw(1, "SPEED", sq_speed_name(tk->speed), (f32)tk->speed / (f32)(SQ_NSPEED - 1), 2, SQ_NSPEED,
-                     78.0f, 176.0f, 12.8f, mix_col == 1 ? 1.0f : 0.65f, -1.0f);
-        mix_col_draw(2, "METER", O_METER[st.seq[2] < 5 ? st.seq[2] : 0], (f32)(st.seq[2] < 5 ? st.seq[2] : 0) * 0.25f,
-                     2, 5, 78.0f, 176.0f, 12.8f, mix_col == 2 ? 1.0f : 0.65f, -1.0f);
-        put_i(buf, p->mlen);
-        mix_col_draw(3, "MASTER", buf, (f32)(p->mlen - 1) / 63.0f, 0, 0, 78.0f, 176.0f, 12.8f, mix_col == 3 ? 1.0f : 0.65f, -1.0f);
     }
 }

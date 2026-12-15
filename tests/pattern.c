@@ -194,9 +194,9 @@ int main(void)
     seq_w(1);
     CHECK(info().sel == 1 && st.inst == PART_INST(sq_pattern()->trk[1].part), "SEQ + 2: track 2 and its instrument");
     seq_w(0); trig(0); seq_w(1); trig(0);
-    /* TRK LEN & SPEED now live in Master Mixer Tab 4 (PATTERN) */
-    h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
-    press(BK[4]); go(30);
+    /* TRK LEN & SPEED now live in Track Edit Page 3 (3x EDIT tap from PLAY/HOME) */
+    tap(H1_BTN_HOME); tap(H1_BTN_HOME); go(30);
+    tap(H1_BTN_EDIT); go(30); tap(H1_BTN_EDIT); go(30); tap(H1_BTN_EDIT); go(30);
     enc(H1_ENC_K1, -4); enc(H1_ENC_K2, 1); enc(H1_ENC_K2, 1);
     tap(H1_BTN_HOME); go(30);
     CHECK(sq_pattern()->trk[1].len == 12 || sq_pattern()->trk[1].len < 16, "the track is shorter");
