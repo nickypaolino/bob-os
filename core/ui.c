@@ -119,7 +119,7 @@ static const ParamDef P_LFO_CFG[4] = {
     {"SLEW", PK_PCT, 100, 0, 0, 0},
 };
 static const uint8_t LFO_SYNC_ORDER[LFO_NSYNC] = {101, 102, 103, 104, 108, 105, 109, 110, 106, 111, 107, 112, 113};
-static uint8_t env_sub, lfo_sub, lfo_cfg_pin;
+static uint8_t env_sub, lfo_sub, lfo_cfg_pin, urch_fm_page;
 
 /* ---- state ------------------------------------------------------------------------------ */
 static int page = PG_HOME;
@@ -357,6 +357,7 @@ static APART void set_instrument(int i)
     env_sub = 0;
     lfo_sub = 0;
     lfo_cfg_pin = 0;
+    urch_fm_page = 0;
     midi_sub = 0;
     play_sub = 0;
     toast_t = 9.0f;
@@ -379,6 +380,7 @@ static APART void open_page(int pg)
     env_sub = 0;
     lfo_sub = 0;
     lfo_cfg_pin = 0;
+    urch_fm_page = 0;
     midi_sub = 0;
     play_sub = 0;
     if (pg != PG_HOME)
@@ -991,15 +993,30 @@ static SMALL void ui_button(int btn, int down)
             }
         }
         if (btn == H1_BTN_HOME) {
-            if (page == PG_HOME)
+            if (page == PG_HOME && !urch_fm_page)
                 name_t = 0.0f;
+            urch_fm_page = 0;
             page = PG_HOME;
         }
         if (btn == H1_BTN_SAVE) {
+            urch_fm_page = 0;
             slots_open();
         }
         if (btn == H1_BTN_EDIT && now - btn_ms[H1_BTN_EDIT] < 400u) {
-            if (st.inst == 15) {
+            if (st.inst == 7) {
+                /* ELEKTRIK URCHIN unique EDIT tap flow: FM 1 -> FM 2 -> Track Mix P1 -> P2 -> P3 -> HOME */
+                page = PG_HOME;
+                env_sub = lfo_sub = lfo_cfg_pin = 0;
+                if (urch_fm_page == 0) {
+                    urch_fm_page = 1;
+                } else if (urch_fm_page == 1) {
+                    urch_fm_page = 2;
+                } else {
+                    urch_fm_page = 0;
+                    mix_trk_page = 0;
+                    mix_enter(1, 0);
+                }
+            } else if (st.inst == 15) {
                 /* BUSH wavetable EDIT tap chain: ENV 1 -> ENV 2 (MOD) -> LFO 1 -> LFO 2 -> LFO CFG -> FX -> MIX P1 -> P2 -> P3 -> HOME */
                 if (page == PG_ENV && !env_sub) {
                     env_sub = 1;
@@ -1355,7 +1372,22 @@ static SMALL void ui_encoder(int enc, int d)
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME)
+        if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
+            uint8_t fp[4];
+            urchin_fm_get(fp);
+            active_col = i;
+            if (urch_fm_page == 1) {
+                if (i == 0) urchin_fm_set(0, (int)fp[0] + accel(enc, d));               /* HARM */
+                else if (i == 1) set_knob(1, KNOBS_NOW(7)[1] + accel(enc, d));        /* MOD (DEPTH) */
+                else if (i == 2) urchin_fm_set(1, (int)fp[1] + accel(enc, d));        /* SNAP */
+                else set_knob(2, KNOBS_NOW(7)[2] + accel(enc, d));                    /* TONE (BASE-W) */
+            } else {
+                if (i == 0) urchin_fm_set(2, (int)fp[2] + accel(enc, d));             /* MIX (X/Y) */
+                else if (i == 1) urchin_fm_set(3, (int)fp[3] + accel(enc, d));        /* DETN */
+                else if (i == 2) set_knob(0, KNOBS_NOW(7)[0] + accel(enc, d));        /* RATIO */
+                else set_knob(3, KNOBS_NOW(7)[3] + accel(enc, d));                    /* DRIVE */
+            }
+        } else if (page == PG_HOME)
             set_knob(i, KNOBS_NOW(st.inst)[i] + accel(enc, d));
         else {
             const ParamDef *p = ui_param_cur(page, i);
@@ -1938,6 +1970,139 @@ static SMALL void draw_page_graphic(int pg, f32 intro)
     g_dim(1.0f);
 }
 
+/* ELEKTRIK URCHIN Option 1 Split Matrix FM Edit Page (FM 1: HARM/MOD/SNAP/TONE, FM 2: MIX/DETN/RATIO/DRIVE) */
+static SMALL void draw_urchin_fm_page(void)
+{
+    static const char *const N1[4] = {"HARM", "MOD", "SNAP", "TONE"};
+    static const char *const N2[4] = {"MIX", "DETN", "RATIO", "DRIVE"};
+    static const char *const RAT_LBL[9] = {"1:2:4", "0.5:2", "MIN7", "1:2:3", "1:2:2", "3:7:1", "1.4:3.5", "COMB", "4X UN"};
+    uint8_t fp[4];
+    int algo = st.ip[7].algo < NALGO ? st.ip[7].algo : 0;
+    const uint8_t *kn = KNOBS_NOW(7);
+    const char *title = inst_urchin.algo[algo];
+    const char *badge = urch_fm_page == 1 ? "FM 1" : "FM 2";
+    f32 bw_pill = g_text_w(badge, 8.5f) + 10.0f;
+    f32 xy_pos;
+    int i;
+
+    urchin_fm_get(fp);
+    g_mode(G_MAX);
+    g_dim(1.0f);
+
+    /* Header: Preset Name + FM 1/FM 2 inverted pill + 5-dot flow strip + y=36 hairline */
+    if (g_text_w(title, 20.0f) > 154.0f)
+        fit_text(86.0f, 8.0f, title, 20.0f, 154.0f, 1.0f);
+    else
+        g_text(10.0f, 8.0f, title, 20.0f, 2.8f, 1.0f, 0);
+    g_rect(228.0f - bw_pill, 10.0f, bw_pill, 14.0f, 0.92f);
+    g_mode(G_PAINT);
+    g_text(228.0f - bw_pill * 0.5f, 13.0f, badge, 8.5f, 1.2f, 0.0f, 1);
+    g_mode(G_MAX);
+    for (i = 0; i < 5; i++)
+        g_disc(224.0f - (f32)(4 - i) * 9.0f, 30.0f, i == (int)urch_fm_page - 1 ? 2.5f : 1.4f,
+               i == (int)urch_fm_page - 1 ? 1.0f : 0.35f);
+    g_line(12.0f, 36.0f, 228.0f, 36.0f, 1.0f, 0.18f);
+
+    /* Left half (x=10..104): Dynamic 4-Op FM Topology Diagram (outlined mods + solid carriers + Op4 FIR loop) */
+    {
+        f32 bw = 24.0f, bh = 18.0f;
+        f32 x4 = 26.0f, y4 = 58.0f, x3 = 66.0f, y3 = 84.0f, x2 = 26.0f, y2 = 114.0f, x1 = 66.0f, y1 = 114.0f;
+        int c2_car = (algo == 0 || algo == 2 || algo == 5 || algo == 8);
+        /* Op4 FIR feedback loop */
+        g_line(x4 + 12.0f, y4, x4 + 12.0f, y4 - 8.0f, 1.2f, 0.72f);
+        g_line(x4 + 12.0f, y4 - 8.0f, x4 - 8.0f, y4 - 8.0f, 1.2f, 0.72f);
+        g_line(x4 - 8.0f, y4 - 8.0f, x4 - 8.0f, y4 + 9.0f, 1.2f, 0.72f);
+        g_line(x4 - 8.0f, y4 + 9.0f, x4, y4 + 9.0f, 1.2f, 0.72f);
+        /* Op4 & Op3 boxes */
+        wlc_box(x4, y4, bw, bh, 1.4f, 0.85f); fit_text(x4 + 12.0f, y4 + 4.0f, "4", 9.0f, 18.0f, 0.95f);
+        if (algo == 2) {                         /* DUB CHORD: 3 parallel carriers */
+            g_rect(x3, y3, bw, bh, 0.95f); g_mode(G_PAINT); fit_text(x3 + 12.0f, y3 + 4.0f, "3", 9.0f, 18.0f, 0.0f); g_mode(G_MAX);
+        } else {
+            wlc_box(x3, y3, bw, bh, 1.4f, 0.85f); fit_text(x3 + 12.0f, y3 + 4.0f, "3", 9.0f, 18.0f, 0.95f);
+        }
+        /* Op2 box (carrier or modulator) */
+        if (c2_car) {
+            g_rect(x2, y2, bw, bh, 0.95f); g_mode(G_PAINT); fit_text(x2 + 12.0f, y2 + 4.0f, "2", 9.0f, 18.0f, 0.0f); g_mode(G_MAX);
+        } else {
+            wlc_box(x2, y2, bw, bh, 1.4f, 0.85f); fit_text(x2 + 12.0f, y2 + 4.0f, "2", 9.0f, 18.0f, 0.95f);
+        }
+        /* Op1 carrier (always solid inverted) */
+        g_rect(x1, y1, bw, bh, 0.95f); g_mode(G_PAINT); fit_text(x1 + 12.0f, y1 + 4.0f, "1", 9.0f, 18.0f, 0.0f); g_mode(G_MAX);
+        /* Signal routing lines */
+        g_line(x4 + 12.0f, y4 + bh, x2 + 12.0f, y2, 1.4f, 0.88f);
+        g_line(x4 + bw, y4 + 9.0f, x3 + 12.0f, y4 + 9.0f, 1.3f, 0.78f);
+        g_line(x3 + 12.0f, y4 + 9.0f, x3 + 12.0f, y3, 1.3f, 0.78f);
+        g_line(x3 + 12.0f, y3 + bh, x1 + 12.0f, y1, 1.4f, 0.88f);
+        if (!c2_car)
+            g_line(x2 + bw, y2 + 9.0f, x1, y1 + 9.0f, 1.4f, 0.88f);
+        else {
+            g_line(x2 + 12.0f, y2 + bh, x2 + 12.0f, y2 + bh + 10.0f, 1.3f, 0.65f);
+            g_line(x1 + 12.0f, y1 + bh, x1 + 12.0f, y1 + bh + 10.0f, 1.3f, 0.65f);
+            g_line(x2 + 12.0f, y2 + bh + 10.0f, x1 + 12.0f, y2 + bh + 10.0f, 1.3f, 0.65f);
+        }
+    }
+
+    /* Right half (x=114..228): Live FM Oscilloscope + X/Y Carrier Morph Bar */
+    g_line(106.0f, 44.0f, 106.0f, 156.0f, 1.0f, 0.16f);
+    {
+        char albl[12];
+        if (urch_fm_page == 1) put_i(put_s(albl, "ALGO "), algo + 1);
+        else put_s(albl, "X/Y BUS");
+        g_text(114.0f, 43.0f, albl, 8.5f, 1.15f, 0.65f, 0);
+        g_text(228.0f, 43.0f, RAT_LBL[algo], 8.5f, 1.15f, 0.65f, 2);
+    }
+    {
+        f32 x0 = 114.0f, y0 = 56.0f, w = 114.0f, h = 84.0f, cy = y0 + h * 0.5f;
+        f32 pts[2 * 49];
+        f32 mod_d = 0.18f + 0.55f * ((f32)kn[1] * 0.01f);
+        f32 hm = ((f32)fp[0] - 50.0f) * 0.02f;
+        g_line(x0, cy, x0 + w, cy, 1.0f, 0.16f);
+        for (i = 0; i <= 48; i++) {
+            f32 u = (f32)i / 48.0f;
+            f32 sc_v = vis.scope[(i * (SCOPE_N - 1)) / 48];
+            f32 synth_v = 0.72f * sin_turns(u + mod_d * sin_turns(u * (1.0f + (f32)kn[0] * 0.04f)))
+                        + 0.24f * hm * sin_turns(u * 3.0f);
+            f32 val = vis.level > 0.02f ? clampf(sc_v * 1.45f, -1.0f, 1.0f) : clampf(synth_v, -1.0f, 1.0f);
+            pts[2 * i] = x0 + u * w;
+            pts[2 * i + 1] = cy - val * (h * 0.44f);
+        }
+        g_mode(G_ADD); g_poly(pts, 49, 0, 3.2f, 0.25f); g_mode(G_MAX);
+        g_poly(pts, 49, 0, 1.6f, 0.98f);
+        xy_pos = sat((f32)fp[2] * 0.01f);
+        g_text(x0, y0 + h + 4.5f, "X", 7.5f, 1.0f, 0.65f, 0);
+        g_text(x0 + w, y0 + h + 4.5f, "Y", 7.5f, 1.0f, 0.65f, 2);
+        g_line(x0 + 10.0f, y0 + h + 8.0f, x0 + w - 10.0f, y0 + h + 8.0f, 1.4f, 0.24f);
+        {
+            f32 px = lerpf(x0 + 10.0f, x0 + w - 10.0f, xy_pos);
+            g_line(px - 6.0f, y0 + h + 8.0f, px + 6.0f, y0 + h + 8.0f, 3.4f, 1.0f);
+        }
+    }
+
+    /* Bottom horizontal pat_draw_hcol() row */
+    g_line(12.0f, 166.0f, 228.0f, 166.0f, 1.0f, 0.20f);
+    for (i = 0; i < 4; i++) {
+        char vb[12];
+        int v, bip = 0;
+        if (urch_fm_page == 1) {
+            if (i == 0) { v = (int)fp[0] - 50; bip = 1; }
+            else if (i == 1) v = kn[1];
+            else if (i == 2) v = fp[1];
+            else { v = (int)kn[2] - 50; bip = 1; }
+        } else {
+            if (i == 0) v = fp[2];
+            else if (i == 1) { v = (int)fp[3] - 50; bip = 1; }
+            else if (i == 2) v = kn[0];
+            else v = kn[3];
+        }
+        if (bip && v > 0) { vb[0] = '+'; put_i(vb + 1, v); }
+        else put_i(vb, v);
+        pat_draw_hcol(i, urch_fm_page == 1 ? N1[i] : N2[i], vb,
+                      bip ? (f32)(v + 50) * 0.01f : (f32)v * 0.01f, 0, 0,
+                      175.0f, 197.0f, 211.0f, 229.0f, 14.0f, 8.8f, i == active_col,
+                      i == active_col ? 1.0f : 0.65f);
+    }
+}
+
 static SMALL void draw_page(void)
 {
     const char *title = ui_page_title(page);
@@ -2127,6 +2292,10 @@ SMALL void ui_frame(uint32_t now_ms)
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (mix_open) {
             draw_mixer();
+            draw_toast();
+        } else if (st.inst == 7 && urch_fm_page > 0) {
+            draw_urchin_fm_page();
+            draw_seq_mark();
             draw_toast();
         } else if (pat_grid_shown()) {
             draw_grid();
@@ -2423,6 +2592,8 @@ SMALL uint32_t h1_button_leds(void)
         if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
         return m;
     }
+    if (st.inst == 7 && urch_fm_page > 0 && page == PG_HOME)
+        m |= 1u << H1_BTN_EDIT;
     if (pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
     if (pt_mode == PM_EUCLID) {
         m |= (1u << H1_BTN_SEQ) | (1u << H1_BTN_ARP);

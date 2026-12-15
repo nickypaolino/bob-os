@@ -58,7 +58,21 @@ static struct {
     f32 ratio, depth, basew, drive;
     f32 ra, rb, wb, rb1, rb2;    /* operator ratio slots */
     f32 idx, scream, fb;
+    f32 harm_off, snap_mul, mix_off, detn_off;
 } B;
+
+static uint8_t urch_fm_p[4] = {50, 50, 50, 50}; /* 0=HARM(-50..+50), 1=SNAP(0..100), 2=MIX(0..100), 3=DETN(-50..+50) */
+
+SMALL void urchin_fm_get(uint8_t out[4])
+{
+    int i;
+    for (i = 0; i < 4; i++) out[i] = urch_fm_p[i];
+}
+SMALL void urchin_fm_set(int idx, int val)
+{
+    if ((uint32_t)idx < 4u)
+        urch_fm_p[idx] = (uint8_t)iclamp(val, 0, 100);
+}
 
 static inline f32 nyq_guard(f32 d)
 {
@@ -109,6 +123,10 @@ static void urchin_block(const Blk *b)
     B.idx = a->idx * (0.04f + 0.96f * (exp2fx(d07 * 3.2f) - 1.0f) * (1.0f / 8.1912f)) * (1.0f + 0.55f * scr);
     B.scream = scr;
     B.fb = 0.14f * d07 + 0.78f * scr;
+    B.harm_off = ((f32)urch_fm_p[0] - 50.0f) * 0.02f;
+    B.snap_mul = (f32)urch_fm_p[1] * 0.02f;
+    B.mix_off  = ((f32)urch_fm_p[2] - 50.0f) * 0.02f;
+    B.detn_off = ((f32)urch_fm_p[3] - 50.0f) * 0.02f;
 }
 
 static void urchin_note(Voice *v, const Blk *b)
@@ -161,11 +179,11 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
     int use_lp = (mode != 7 && bw < 0.45f), use_hp = (mode != 7 && bw > 0.55f);
     f32 bw_mix = 0.0f, bw_u = 0.0f;
 
-    /* Step-free per-sample PUNCH pitch transient (zero extra voice state) */
-    if (mode == 0) { p_st = 2.0f * sat(dr * 1.4f); p_rate = 85.0f; }
-    else if (mode == 1) { p_st = 5.0f + 7.0f * sat(dr * 1.4f); p_rate = 90.0f; }
-    else if (mode == 3) { p_st = 3.5f * sat(dr * 1.3f); p_rate = 95.0f; }
-    else if (mode == 7) { p_st = 10.0f; p_rate = 110.0f; }
+    /* Step-free per-sample PUNCH pitch transient (zero extra voice state; scaled by FM 1 SNAP) */
+    if (mode == 0) { p_st = 2.0f * sat(dr * 1.4f) * B.snap_mul; p_rate = 85.0f; }
+    else if (mode == 1) { p_st = (5.0f + 7.0f * sat(dr * 1.4f)) * B.snap_mul; p_rate = 90.0f; }
+    else if (mode == 3) { p_st = 3.5f * sat(dr * 1.3f) * B.snap_mul; p_rate = 95.0f; }
+    else if (mode == 7) { p_st = 10.0f * B.snap_mul; p_rate = 110.0f; }
     if (p_st > 0.0f && v->age < 0.25f) {
         f32 pm0 = exp2fx(p_st * exp2fx(-v->age * p_rate) * (1.0f / 12.0f));
         f32 pm1 = exp2fx(p_st * exp2fx(-(v->age + (f32)n * b->isr) * p_rate) * (1.0f / 12.0f));
@@ -194,8 +212,8 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
         db = da;
         d3 = minf(f * 3.53f * sc * b->isr, 0.45f);
         d4 = minf(f * 5.19f * sc * b->isr, 0.45f);
-    } else if (mode == 8) {                      /* FM SWARM: -14, -5, +5, +14 ct scaled by RATIO */
-        f32 spread = 0.22f + 1.56f * B.ratio;
+    } else if (mode == 8) {                      /* FM SWARM: -14, -5, +5, +14 ct scaled by RATIO + FM 2 DETN */
+        f32 spread = clampf(0.22f + 1.56f * B.ratio + 0.85f * B.detn_off, 0.05f, 2.50f);
         dc = minf(f * exp2fx(-14.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
         da = minf(f * exp2fx(-5.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
         db = minf(f * exp2fx(5.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
@@ -204,8 +222,8 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
         d5 = minf(f * B.rb2 * b->isr, 0.45f);
     } else {
         dc = minf(f * a->crat * b->isr, 0.45f);
-        da = minf(f * B.ra * b->isr, 0.45f);
-        db = minf(f * B.rb * b->isr, 0.45f);
+        da = minf(f * B.ra * (1.0f + 0.015f * B.detn_off) * b->isr, 0.45f);
+        db = minf(f * B.rb * (1.0f - 0.015f * B.detn_off) * b->isr, 0.45f);
         d3 = minf(f * B.rb1 * b->isr, 0.45f);
         d4 = minf(f * B.rb2 * b->isr, 0.45f);
     }
@@ -260,7 +278,7 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
         default:
         case 0: {                                /* 0 FM TONE: Digitone Algo 1 Dual-Bus X/Y + Bipolar HARM + 2-tap FIR FB */
             f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 hm = clampf((B.depth - 0.35f) * 1.35f, -1.0f, 1.0f);
+            f32 hm = clampf((B.depth - 0.35f) * 1.35f + B.harm_off, -1.0f, 1.0f);
             f32 m4 = urch_harm(p4, fb * g_4 * fb4 + 0.35f * scr * g_4 * z1, d4, hm);
             f32 m3 = urch_harm(p3, (0.34f * I * menv_hi + 0.20f * scr) * g_4 * m4 + 0.55f * fb * g_3 * z3, d3, hm * 0.7f);
             f32 mod3 = (0.45f * I * menv_hi + 0.16f * scr) * g_3 * m3;
@@ -269,8 +287,8 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             f32 mod = wa * g_a * m2a + wb * g_b * m2b;
             f32 cfb = (0.14f + 0.24f * sat(B.depth) + 0.22f * scr) * g_c * z1;
             f32 bus_x = tsin(p0 + I * mod + cfb);
-            f32 bus_y = urch_harm(p0, (0.58f * I * menv_hi + 0.18f * scr) * g_3 * m3 + 0.5f * cfb, dc, 0.45f + 0.45f * B.ratio);
-            f32 xy = sat(0.15f + 0.50f * B.ratio + 0.25f * sat(B.depth - 0.35f));
+            f32 bus_y = urch_harm(p0, (0.58f * I * menv_hi + 0.18f * scr) * g_3 * m3 + 0.5f * cfb, dc, clampf(0.45f + 0.45f * B.ratio + B.harm_off * 0.5f, -1.0f, 1.0f));
+            f32 xy = sat(0.15f + 0.50f * B.ratio + 0.25f * sat(B.depth - 0.35f) + 0.50f * B.mix_off);
             o = lerpf(bus_x, bus_y, xy);
             z4_p = z4; z4 = m4;
             z3 = 0.5f * (z3 + m3);
@@ -342,7 +360,7 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             f32 m4 = urch_harm(p4, fb * g_4 * fb4 + 0.25f * scr * g_4 * mod_a, d4, 0.30f + 0.55f * B.depth);
             f32 c1 = tsin(p0 + I * mod_a + 0.10f * g_c * z1);
             f32 c2 = tsin(p3 + (0.85f * I * menv_hi + 0.15f * scr) * g_4 * m4);
-            f32 wx = lerpf(0.76f, 0.24f, B.ratio);
+            f32 wx = clampf(lerpf(0.76f, 0.24f, B.ratio) - 0.45f * B.mix_off, 0.05f, 0.95f);
             o = 1.10f * (wx * c1 + (1.0f - wx) * c2);
             z2a = 0.5f * (z2a + m2a);
             z2b = 0.5f * (z2b + m2b);
