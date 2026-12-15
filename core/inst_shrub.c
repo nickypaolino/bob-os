@@ -92,20 +92,13 @@ static inline f32 shrub_sample_tier(int bank, int frame, int tier, int i128)
 {
     if (tier == 0)
         return (f32)SHRUB_WT_128[bank][frame][i128 & 127];
-    if (tier == 1) {
+    {
         int j = (i128 >> 1) & 63;
         int j1 = (j + 1) & 63;
         f32 s0 = (f32)SHRUB_WT_64[bank][frame][j];
         if (!(i128 & 1))
             return s0;
         return 0.5f * (s0 + (f32)SHRUB_WT_64[bank][frame][j1]);
-    }
-    {
-        int j = (i128 >> 2) & 31;
-        int j1 = (j + 1) & 31;
-        f32 f = (f32)(i128 & 3) * 0.25f;
-        f32 s0 = (f32)SHRUB_WT_32[bank][frame][j];
-        return s0 + ((f32)SHRUB_WT_32[bank][frame][j1] - s0) * f;
     }
 }
 
