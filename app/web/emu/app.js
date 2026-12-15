@@ -60,14 +60,25 @@ export function attach({ node, ac, status }) {
   };
   window.addEventListener("keyup", (e) => {
     const k = e.key.toLowerCase();
-    if (k === "v" && holdState.v) fireHold("v", "EDIT", false);
-    else if (k === "b" && holdState.b) fireHold("b", "SEQ", false);
+    if (k === "v" && holdState.v) { fireHold("v", "EDIT", false); return; }
+    if (k === "b" && holdState.b) { fireHold("b", "SEQ", false); return; }
+    if (controlsEl && !controlsEl.contains(e.target)) {
+      controlsEl.dispatchEvent(new KeyboardEvent("keyup", {
+        key: e.key, code: e.code, shiftKey: e.shiftKey, bubbles: false, cancelable: true,
+      }));
+    }
   });
   window.addEventListener("blur", releaseAll);
-  // Prevent clicked panel buttons from keeping browser focus (which causes Space/keyboard to re-stick ARP/SEQ/FX/EDIT)
+  // Prevent clicked panel buttons from taking focus (prevents Space re-sticking AND prevents #controls blur from killing held notes!)
+  document.addEventListener("mousedown", (e) => {
+    const t = e.target;
+    if (t && t.closest && t.closest("#controls button")) e.preventDefault();
+  }, true);
   document.addEventListener("pointerup", () => {
     const el = document.activeElement;
-    if (el && el.closest && el.closest("#controls")) el.blur();
+    if (el && el !== controlsEl && el.closest && el.closest("#controls") && controlsEl) {
+      controlsEl.focus({ preventScroll: true });
+    }
   }, true);
 
   if (document.body && !document.getElementById("bob-emu-hint")) {

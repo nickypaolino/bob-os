@@ -1758,11 +1758,8 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
             if (absf(post_xo_l[i]) < 1.0e-12f) post_xo_l[i] = 0.0f;
             if (absf(post_xo_r[i]) < 1.0e-12f) post_xo_r[i] = 0.0f;
         }
-        return;
-    }
-
-    /* Hoisted 140 Hz LR2 mono-sub crossover; 0..50% = clean dry mono sub, 50..100% = chorus/flanger/OTT */
-    if (k4 <= 0.50f) {
+    } else if (k4 <= 0.50f) {
+        /* Hoisted 140 Hz LR2 mono-sub crossover; 0..50% = clean dry mono sub */
         for (i = 0; i < n; i++) {
             f32 xl = l[i], xr = r[i], lo_l, bp_l, lo_r, bp_r, sub, hi_l, hi_r;
             lo_l = sh_svf_tick(&post_xo_sub, post_xo_l, xl, &bp_l);
@@ -1777,10 +1774,7 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
             if (absf(post_xo_l[i]) < 1.0e-12f) post_xo_l[i] = 0.0f;
             if (absf(post_xo_r[i]) < 1.0e-12f) post_xo_r[i] = 0.0f;
         }
-        return;
-    }
-
-    {
+    } else {
         f32 kw = (k4 - 0.50f) * 2.0f;
         f32 wet, dry, rate, base_dly, depth, fb_amt = 0.0f;
         f32 dl_tgt, dr_tgt, dl, dr_, ddl, ddr;

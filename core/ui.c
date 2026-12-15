@@ -1291,9 +1291,10 @@ static SMALL void set_algo(int a)
     ip->algo = (uint8_t)a;
     vis.algo = a;
     vis.algo_t = 0.0f;
-    if (st.inst == 7)
+    if (st.inst == 7) {
         urchin_load_preset(a);
-    else if (st.inst == 15) {
+        sq_touch();
+    } else if (st.inst == 15) {
         if (frame_n > 0 && bush_algo_ms != 0 && now > bush_algo_ms && (now - bush_algo_ms) < 150u) {
             bush_algo_pend = (int8_t)a;
             bush_algo_ms = now;
@@ -1302,6 +1303,7 @@ static SMALL void set_algo(int a)
             bush_algo_pend = -1;
             bush_algo_ms = now;
         }
+        sq_touch();
     }
     if (!(st.inst == 7 && urch_fm_page > 0))
         toast(insts[st.inst]->algo[a], 0, 0, 0, a);
@@ -1335,6 +1337,7 @@ static SMALL void set_knob(int i, int v)
         else if (i == 1) bp->osc[0].warp_amt = *k;
         else if (i == 2) bp->flt_cut = *k;
         else if (i == 3) bp->sub_lvl = *k;
+        sq_touch();
     }
     hud_active_k = i;
     for (j = 0; j < 4; j++)
@@ -1829,16 +1832,16 @@ static SMALL void ui_encoder(int enc, int d)
                     else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp((int)tk->send_space + step, 0, 100));
                     else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp((int)tk->send_echo + step, 0, 100));
                 }
-                sq_touch();
                 mark_dirty();
             }
+            sq_touch();
         } else if (bush_dom_raw && pt_erase) {
             /* Exact per-tab Live Erase on BUSH EDIT/ENV/LFO/FX (never mis-erase wrong SQP_*) */
             int ep = -1;
             if (page == PG_HOME && bush_edit_tab == 1 && (bush_edit_dot[0] & 3) == 0) {
                 if (i == 0) ep = SQP_K1;
                 else if (i == 2) ep = SQP_K2;
-            } else if (page == PG_HOME && bush_edit_tab == 3 && (bush_edit_dot[2] & 1) == 0 && i == 2) {
+            } else if (page == PG_HOME && bush_edit_tab == 3 && (bush_edit_dot[2] & 1) == 0 && i == 3) {
                 ep = SQP_K4;
             } else if (page == PG_HOME && bush_edit_tab == 4 && (bush_edit_dot[3] & 3) == 0 && i == 0) {
                 ep = SQP_K3;
@@ -1850,8 +1853,10 @@ static SMALL void ui_encoder(int enc, int d)
                 else
                     ep = (i == 0) ? SQP_SPACE : (i == 1) ? SQP_TONE : -1;
             }
-            if (ep >= 0)
-                sq_post(SQ_ERASE, ep, 0, 0);
+            if (ep >= 0) {
+                btn_fired[H1_BTN_EDIT] = 1;
+                sq_post(SQ_ERASE, SQE_PARAM, ep, 0);
+            }
         } else if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
             uint8_t fp[5];
             urchin_fm_get(fp);
@@ -1859,7 +1864,8 @@ static SMALL void ui_encoder(int enc, int d)
             if (pt_erase) {
                 static const int FM1_P[4] = {SQP_URCH_HARM, SQP_K2, SQP_URCH_SNAP, SQP_K3};
                 static const int FM2_P[4] = {SQP_URCH_MIX, SQP_URCH_DETN, SQP_K1, SQP_URCH_RES};
-                sq_post(SQ_ERASE, urch_fm_page == 1 ? FM1_P[i] : FM2_P[i], 0, 0);
+                btn_fired[H1_BTN_EDIT] = 1;
+                sq_post(SQ_ERASE, SQE_PARAM, urch_fm_page == 1 ? FM1_P[i] : FM2_P[i], 0);
             } else if (urch_fm_page == 1) {
                 /* FM 1: HARM, MOD, SNAP, TONE */
                 if (i == 0) { int nv = iclamp((int)fp[0] + accel(enc, d), 0, 100); urchin_fm_set(0, nv); sq_post(SQ_AUTO, SQP_URCH_HARM, nv, 0); mark_dirty(); }
@@ -2249,11 +2255,12 @@ SMALL void h1_control_set(int enc, int v)
     }
     if (pat_control_set(enc, v))
         return;
-    if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
+    if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0 &&
+        (enc == H1_ENC_SELECT || enc >= H1_ENC_K1)) {
         if (enc == H1_ENC_SELECT) {
             if (urch_fm_page == 1) set_algo(iclamp(v, 0, NALGOS(7) - 1));
             else { urchin_algo_set(iclamp(v, 1, 8)); mark_dirty(); }
-        } else if (enc >= H1_ENC_K1) {
+        } else {
             int i = enc - H1_ENC_K1, nv = iclamp(v, 0, 100);
             if (urch_fm_page == 1) {
                 if (i == 0) { urchin_fm_set(0, nv); mark_dirty(); }
@@ -2270,7 +2277,8 @@ SMALL void h1_control_set(int enc, int v)
         return;
     }
     if (st.inst == 15 && !pat_grid_shown() &&
-        ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX)) {
+        ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX) &&
+        (enc == H1_ENC_SELECT || enc >= H1_ENC_K1)) {
         BushPatch *bp = bush_patch();
         if (enc == H1_ENC_SELECT) {
             if (page == PG_HOME) {
@@ -2285,7 +2293,7 @@ SMALL void h1_control_set(int enc, int v)
             } else {
                 bush_fx_tab = (uint8_t)iclamp(v, 0, 1);
             }
-        } else if (enc >= H1_ENC_K1) {
+        } else {
             int i = enc - H1_ENC_K1;
             if (page == PG_HOME && bush_edit_tab == 1) {
                 if (i == 0) { bp->osc[0].pos = (uint8_t)iclamp(v, 0, 100); set_knob(0, bp->osc[0].pos); }
@@ -2318,8 +2326,20 @@ SMALL void h1_control_set(int enc, int v)
                 else if (i == 1) l->skew = (uint8_t)iclamp(v, 0, 100);
                 else if (i == 2) l->mode = (uint8_t)iclamp(v, 0, 2);
                 else l->depth = (uint8_t)iclamp(v, 0, 100);
-            } else if (page == PG_FX && bush_fx_tab == 0 && i == 3) {
-                fx_echo_lofi_set(v ? 1 : 0);
+            } else if (page == PG_FX) {
+                uint8_t *fx = (uint8_t *)sq_pattern()->fx;
+                sq_info(&sqi);
+                if ((bush_fx_tab & 1u) == 0) {
+                    if (i == 0) { fx[0] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 1) { fx[1] = (uint8_t)iclamp(v, 0, 7); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 2) { fx[3] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else fx_echo_lofi_set(v ? 1 : 0);
+                } else {
+                    if (i == 0) { fx[2] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 1) { fx[3] = (uint8_t)iclamp(v, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp(v, 0, 100));
+                    else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp(v, 0, 100));
+                }
             }
             sq_touch();
         }
