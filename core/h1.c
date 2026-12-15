@@ -71,7 +71,7 @@ static SMALL void inst_default(int i)
     if (i == 7)
         urchin_load_preset(st.ip[7].algo);
     if (i == 15) {
-        static const uint8_t Z[30] = {0};
+        static const uint8_t Z[sizeof(BushPatch)] = {0};
         bush_state_unpack(Z);
     }
 }
@@ -197,6 +197,7 @@ typedef char v10_is_3536_bytes[H1_VERSION_10_SIZE == 3536u ? 1 : -1];
 typedef char old_head_is_the_same[offsetof(H1Old, ip) == offsetof(H1State, ip) ? 1 : -1];
 typedef char the_slots_hold_the_instruments[NINST <= NSLOT && NSLOT * NALGO < 255 ? 1 : -1];
 typedef char v11_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
+typedef char bush_patch_fits_layer[sizeof(BushPatch) <= sizeof(((H1State *)0)->layer) ? 1 : -1];
 static SMALL void bytes(void *to, const uint8_t *from, uint32_t n)
 {
     uint8_t *d = (uint8_t *)to;
@@ -315,6 +316,13 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         inst_mod_default(i);
         if (i < NINST)
             inst_default(i);
+    }
+    if (was < H1_VERSION) {
+        for (n = 0; n < sizeof st.layer; n++)
+            ((uint8_t *)st.layer)[n] = 0;
+        st.ip[0].mix[1] = 0;
+    } else {
+        st.ip[0].mix[1] &= 1u;
     }
     opt_unpack();                                /* (0.3.0 and before kept zeros there: every setting as it was) */
     st.ninst = NINST;

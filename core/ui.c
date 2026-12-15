@@ -120,7 +120,41 @@ static const ParamDef P_LFO_CFG[4] = {
 };
 static const uint8_t LFO_SYNC_ORDER[LFO_NSYNC] = {101, 102, 103, 104, 108, 105, 109, 110, 106, 111, 107, 112, 113};
 static uint8_t env_sub, lfo_sub, lfo_cfg_pin, urch_fm_page;
-static uint8_t bush_edit_tab, bush_env_tab, bush_lfo_tab, bush_mat_slot;
+static uint8_t bush_edit_tab, bush_edit_dot[4], bush_env_tab, bush_env_dot[2];
+static uint8_t bush_lfo_tab, bush_lfo_dot[2], bush_mat_dot, bush_mat_slot, bush_mat_top, bush_fx_tab;
+static uint32_t bush_algo_ms;
+static int8_t bush_algo_pend = -1;
+
+static const char *const BUSH_WARP_NAMES[18] = {
+    "OFF", "SYNC", "SYNC WIN", "SYNC 1/2", "BEND+", "BEND-", "BEND+/-", "PWM",
+    "ASYM+", "ASYM-", "ASYM+/-", "FLIP", "MIRROR", "QUANTIZE", "FM B/A", "FM SUB", "FM NOISE", "AM / RM"
+};
+static const char *const BUSH_SUB_NAMES[6]   = {"SINE", "TRIANGLE", "SQUARE", "SAW", "RND RECT", "PULSE"};
+static const char *const BUSH_SUB_BUS[3]     = {"FILT", "FX", "DRY"};
+static const char *const BUSH_NOISE_NAMES[7] = {"WHITE", "PINK", "BROWN", "BLUE", "CRUSH", "RADIO", "SID"};
+static const char *const BUSH_FLT_NAMES[14]  = {
+    "POLY LP 12", "POLY LP 24", "POLY BP 12", "POLY HP 12",
+    "MG LOW 12",  "MG LOW 24",  "MG DIRTY",   "ACID LADDER",
+    "NOTCH 12",   "PEAK 12",    "L+H DUAL",   "COMB -/+",
+    "FORMANT I",  "FORMANT II"
+};
+static const char *const BUSH_SYNC_NAMES[19] = {
+    "8 BAR", "4 BAR", "2 BAR", "1 BAR", "1/2D", "1/2", "1/4D", "1/4", "1/8D",
+    "1/4T",  "1/8",   "1/16D", "1/8T",  "1/16", "1/32D","1/16T","1/32","1/64", "1/64T"
+};
+static const char *const BUSH_LFO_MODES[3] = {"FREE", "RETRIG", "ENVELOPE"};
+static const char *const BUSH_LFO_RAND[3]  = {"OFF", "S&H", "SMOOTH"};
+static const char *const BUSH_SRC_NAMES[BM_NSRC] = {
+    "-", "LFO 1", "LFO 2", "ENV 1", "ENV 2",
+    "CHAOS 1X", "CHAOS 1Y", "CHAOS 2X", "CHAOS 2Y",
+    "NOTE", "VEL", "RAND", "MOD WHL"
+};
+static const char *const BUSH_DST_NAMES[BM_NDST] = {
+    "-", "A POS", "A WARP", "A LEVEL", "A PITCH", "A PAN",
+    "B POS", "B WARP", "B LEVEL", "B PITCH", "B PAN",
+    "SUB LVL", "NOISE", "CUTOFF", "RES", "DRIVE", "FLT MIX",
+    "LFO1 RT", "LFO2 RT"
+};
 
 /* ---- state ------------------------------------------------------------------------------ */
 static int page = PG_HOME;
@@ -359,6 +393,7 @@ static APART void set_instrument(int i)
     lfo_sub = 0;
     lfo_cfg_pin = 0;
     urch_fm_page = 0;
+    bush_edit_tab = 0;
     midi_sub = 0;
     play_sub = 0;
     toast_t = 9.0f;
@@ -382,6 +417,8 @@ static APART void open_page(int pg)
     lfo_sub = 0;
     lfo_cfg_pin = 0;
     urch_fm_page = 0;
+    if (pg != PG_HOME)
+        bush_edit_tab = 0;
     midi_sub = 0;
     play_sub = 0;
     if (pg != PG_HOME)
@@ -930,6 +967,13 @@ static SMALL void ui_button(int btn, int down)
             mark_dirty();
             return;
         }
+        if (btn == H1_BTN_OCTDN && st.inst == 15 && !mix_open && !pt_held &&
+            ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX)) {
+            bush_load_init();
+            toast("INIT BUSH", 0, 0, 0, -1);
+            mark_dirty();
+            return;
+        }
         pt_do_undo(btn == H1_BTN_OCTUP);
         return;
     }
@@ -970,12 +1014,47 @@ static SMALL void ui_button(int btn, int down)
         btn_held &= ~(1u << btn);
         if (btn == H1_BTN_FX) {
             fx_let_go();
-            if (!btn_fired[btn])
-                open_page(PG_FX);
+            if (!btn_fired[btn]) {
+                if (st.inst == 15 && !pt_held && !mix_open) {
+                    bush_edit_tab = 0;
+                    if (page != PG_FX) {
+                        open_page(PG_FX);
+                        bush_fx_tab = 0;
+                    } else if (bush_fx_tab == 0) {
+                        bush_fx_tab = 1;
+                    } else {
+                        open_page(PG_FX);        /* toggles back to PG_HOME */
+                    }
+                } else {
+                    open_page(PG_FX);
+                }
+            }
         }
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
         if (btn_fired[btn])
             return;
+        if (btn == H1_BTN_ENV && st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT))) {
+            /* V2.19 short-release section advance on BUSH ENV: [ENV 1] -> [ENV 2] -> [MATRIX] */
+            bush_edit_tab = 0;
+            if (page != PG_ENV) {
+                open_page(PG_ENV);
+                bush_env_tab = 0;
+            } else {
+                bush_env_tab = (uint8_t)((bush_env_tab + 1) % 3);
+            }
+            return;
+        }
+        if (btn == H1_BTN_LFO && st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT))) {
+            /* V2.19 short-release section advance on BUSH LFO: [LFO 1] -> [LFO 2] -> [CHAOS] -> [MATRIX] */
+            bush_edit_tab = 0;
+            if (page != PG_LFO) {
+                open_page(PG_LFO);
+                bush_lfo_tab = 0;
+            } else {
+                bush_lfo_tab = (uint8_t)((bush_lfo_tab + 1) % 4);
+            }
+            return;
+        }
         if (btn == H1_BTN_GLO) {
             if (page == PG_GLO) {
                 page = PG_HOME;
@@ -1058,19 +1137,8 @@ static SMALL void ui_button(int btn, int down)
     case H1_BTN_SEL: open_page(PG_KEYS); break;
     case H1_BTN_ENV:
         bush_edit_tab = 0;
-        if (st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT))) {
-            /* BUSH SHRUB-exact ENV pills: [ENV 1] -> [ENV 2] -> [MATRIX] */
-            if (page != PG_ENV) {
-                open_page(PG_ENV);
-                bush_env_tab = 0;
-                env_sub = 0;
-            } else {
-                bush_env_tab = (uint8_t)((bush_env_tab + 1) % 3);
-                env_sub = (bush_env_tab == 1);
-                sync_col_springs(PG_ENV);
-            }
-            break;
-        }
+        if (st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT)))
+            break;                               /* handled on V2.19 short release above */
         if ((btn_held & (1u << H1_BTN_EDIT)) && !pt_held && !mix_open) {
             btn_fired[H1_BTN_EDIT] = 1;
             if (page != PG_ENV) {
@@ -1090,20 +1158,8 @@ static SMALL void ui_button(int btn, int down)
         break;
     case H1_BTN_LFO:
         bush_edit_tab = 0;
-        if (st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT))) {
-            /* BUSH SHRUB-exact LFO pills: [LFO 1] -> [LFO 2] -> [CHAOS] -> [MATRIX] */
-            if (page != PG_LFO) {
-                open_page(PG_LFO);
-                bush_lfo_tab = 0;
-                lfo_sub = 0; lfo_cfg_pin = 0;
-            } else {
-                bush_lfo_tab = (uint8_t)((bush_lfo_tab + 1) % 4);
-                lfo_sub = (bush_lfo_tab == 1);
-                lfo_cfg_pin = 0;
-                sync_col_springs(PG_LFO);
-            }
-            break;
-        }
+        if (st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT)))
+            break;                               /* handled on V2.19 short release above */
         if ((btn_held & (1u << H1_BTN_EDIT)) && !pt_held && !mix_open) {
             btn_fired[H1_BTN_EDIT] = 1;
             if (page != PG_LFO) {
@@ -1239,6 +1295,16 @@ static SMALL void set_algo(int a)
     vis.algo_t = 0.0f;
     if (st.inst == 7)
         urchin_load_preset(a);
+    else if (st.inst == 15) {
+        if (frame_n > 0 && bush_algo_ms != 0 && now > bush_algo_ms && (now - bush_algo_ms) < 150u) {
+            bush_algo_pend = (int8_t)a;
+            bush_algo_ms = now;
+        } else {
+            bush_on_algo_change(a);
+            bush_algo_pend = -1;
+            bush_algo_ms = now;
+        }
+    }
     if (!(st.inst == 7 && urch_fm_page > 0))
         toast(insts[st.inst]->algo[a], 0, 0, 0, a);
     mark_dirty();
@@ -1265,6 +1331,13 @@ static SMALL void set_knob(int i, int v)
     uint8_t *k = &KNOBS_NOW(st.inst)[i], was = *k;
     int j;
     *k = (uint8_t)iclamp(v, 0, 100);
+    if (st.inst == 15) {
+        BushPatch *bp = bush_patch();
+        if (i == 0) bp->osc[0].pos = *k;
+        else if (i == 1) bp->osc[0].warp_amt = *k;
+        else if (i == 2) bp->flt_cut = *k;
+        else if (i == 3) bp->sub_lvl = *k;
+    }
     hud_active_k = i;
     for (j = 0; j < 4; j++)
         knob_touch[j] = 0.0f;
@@ -1282,9 +1355,9 @@ static APART void set_param(int i, int v)
     if (v == *q)
         return;
     if (page == PG_SEQ && i == 0) {              /* TRK LEN: active track's length, written by the sequencer */
-        SqInfo q;
-        sq_info(&q);
-        sq_post(SQ_TRACK_SET, q.sel, SQT_LEN, v);
+        SqInfo qi;
+        sq_info(&qi);
+        sq_post(SQ_TRACK_SET, qi.sel, SQT_LEN, v);
         return;
     }
     if (page == PG_SEQ && i == 1) {              /* MASTER: the pattern's, written by the sequencer */
@@ -1294,6 +1367,13 @@ static APART void set_param(int i, int v)
     if (page == PG_MIDI && i == OPT_CHAN)
         eng_mout3(0xB0u, 123u, 0u);              /* (what was sent on the old channel is let go there) */
     *q = (uint8_t)v;
+    if (st.inst == 15 && page == PG_ENV && !env_sub) {
+        BushPatch *bp = bush_patch();
+        if (i == 0) bp->env[0].atk = (uint8_t)v;
+        else if (i == 1) bp->env[0].dec = (uint8_t)v;
+        else if (i == 2) bp->env[0].sus = (uint8_t)v;
+        else if (i == 3) bp->env[0].rel = (uint8_t)v;
+    }
     if (page == PG_FX)
         sq_post(SQ_TOUCH, 0, 0, 0);
     if (page == PG_KEYS && i == 3 && v != 1)
@@ -1363,13 +1443,47 @@ static APART void ui_val_set(int pg, int i, int v)
     set_param(i, v);
 }
 
+static int bush_lfo_primary_slot(BushPatch *bp, int li, int create)
+{
+    uint8_t want = (uint8_t)(BM_SRC_LFO1 + li);
+    int s;
+    for (s = 0; s < BUSH_MAT_N; s++)
+        if (bp->mat[s].src == want)
+            return s;
+    if (!create)
+        return -1;
+    for (s = 0; s < BUSH_MAT_N; s++)
+        if (bp->mat[s].src == BM_SRC_NONE || bp->mat[s].dst == BM_DST_NONE) {
+            bp->mat[s].src = want;
+            return s;
+        }
+    bp->mat[BUSH_MAT_N - 1].src = want;
+    return BUSH_MAT_N - 1;
+}
+
+static void bush_mat_scroll_sync(void)
+{
+    if (bush_mat_slot >= BUSH_MAT_N)
+        bush_mat_slot = BUSH_MAT_N - 1;
+    if (bush_mat_slot < bush_mat_top)
+        bush_mat_top = bush_mat_slot;
+    if (bush_mat_slot > bush_mat_top + 3)
+        bush_mat_top = (uint8_t)(bush_mat_slot - 3);
+}
+
 static SMALL void ui_encoder(int enc, int d)
 {
-    int sub_edit = !mix_open && !set_open && !pt_held && pt_latch < 0 && !pt_erase && enc >= H1_ENC_K1 &&
-                   ((page == PG_LFO && (lfo_sub || lfo_cfg_pin || (btn_held & (1u << H1_BTN_EDIT)))) ||
-                    (page == PG_MIDI && ui_midi2_active()) ||
-                    (page == PG_PLAY && ui_prefs2_active()) ||
-                    (page == PG_ENV && env_sub));
+    int step1 = d > 0 ? 1 : -1;
+    int bush_dom = st.inst == 15 && !mix_open && !set_open && !pt_held && pt_latch < 0 && !pt_erase &&
+                   !pat_grid_shown() &&
+                   ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX);
+    int sub_edit = !mix_open && !set_open && !pt_held && pt_latch < 0 && !pt_erase &&
+                   ((bush_dom && enc != H1_ENC_PRESET) ||
+                    (enc >= H1_ENC_K1 &&
+                     ((page == PG_LFO && (lfo_sub || lfo_cfg_pin || (btn_held & (1u << H1_BTN_EDIT)))) ||
+                      (page == PG_MIDI && ui_midi2_active()) ||
+                      (page == PG_PLAY && ui_prefs2_active()) ||
+                      (page == PG_ENV && env_sub))));
     if (!d || enc < 0 || enc >= H1_NENC)
         return;
     if (boot_encoder(enc, d) || set_encoder(enc, d))
@@ -1391,9 +1505,95 @@ static SMALL void ui_encoder(int enc, int d)
         }
         break;
     case H1_ENC_ALGO:
+        if (bush_dom) {
+            BushPatch *bp = bush_patch();
+            if (page == PG_HOME && bush_edit_tab == 2) {
+                int nb = ((int)bp->osc[1].bank + step1 + NALGO) % NALGO;
+                bp->osc[1].bank = (uint8_t)nb;
+                toast(insts[15]->algo[nb], 0, 0, 0, nb);
+                mark_dirty();
+                break;
+            }
+            if (page == PG_HOME && bush_edit_tab == 3) {
+                if ((bush_edit_dot[2] & 1u) == 0) {
+                    int ns = ((int)bp->sub_shape + step1 + 6) % 6;
+                    bp->sub_shape = (uint8_t)ns;
+                    toast(BUSH_SUB_NAMES[ns], 0, 0, 0, -1);
+                } else {
+                    int nn = ((int)bp->noise_col + step1 + 7) % 7;
+                    bp->noise_col = (uint8_t)nn;
+                    toast(BUSH_NOISE_NAMES[nn], 0, 0, 0, -1);
+                }
+                mark_dirty();
+                break;
+            }
+            if (page == PG_HOME && bush_edit_tab == 4) {
+                int nf = ((int)bp->flt_type + step1 + 14) % 14;
+                bp->flt_type = (uint8_t)nf;
+                toast(BUSH_FLT_NAMES[nf], 0, 0, 0, -1);
+                mark_dirty();
+                break;
+            }
+            if (page == PG_LFO && bush_lfo_tab < 2) {
+                int nm = ((int)bp->lfo[bush_lfo_tab].mode + step1 + 3) % 3;
+                bp->lfo[bush_lfo_tab].mode = (uint8_t)nm;
+                toast(BUSH_LFO_MODES[nm], 0, 0, 0, -1);
+                mark_dirty();
+                break;
+            }
+        }
         set_algo(st.ip[st.inst].algo + d);
         break;
     case H1_ENC_SELECT:
+        if (bush_dom) {
+            if ((btn_held & (1u << H1_BTN_EDIT)) && page == PG_HOME && bush_edit_tab > 0) {
+                btn_fired[H1_BTN_EDIT] = 2;
+                bush_edit_tab = (uint8_t)((((int)bush_edit_tab - 1 + step1) % 4 + 4) % 4 + 1);
+                mark_dirty();
+                break;
+            }
+            if ((btn_held & (1u << H1_BTN_ENV)) && page == PG_ENV) {
+                btn_fired[H1_BTN_ENV] = 2;
+                bush_env_tab = (uint8_t)((((int)bush_env_tab + step1) % 3 + 3) % 3);
+                env_sub = (bush_env_tab == 1);
+                mark_dirty();
+                break;
+            }
+            if ((btn_held & (1u << H1_BTN_LFO)) && page == PG_LFO) {
+                btn_fired[H1_BTN_LFO] = 2;
+                bush_lfo_tab = (uint8_t)((((int)bush_lfo_tab + step1) % 4 + 4) % 4);
+                lfo_sub = (bush_lfo_tab == 1);
+                mark_dirty();
+                break;
+            }
+            if ((btn_held & (1u << H1_BTN_FX)) && page == PG_FX) {
+                btn_fired[H1_BTN_FX] = 2;
+                bush_fx_tab ^= 1u;
+                mark_dirty();
+                break;
+            }
+            if (!(btn_held & (1u << H1_BTN_EDIT))) {
+                if (page == PG_HOME && bush_edit_tab > 0) {
+                    int ti = (int)bush_edit_tab - 1;
+                    int nd = (ti == 2) ? 2 : 4;
+                    bush_edit_dot[ti] = (uint8_t)((((int)bush_edit_dot[ti] + step1) % nd + nd) % nd);
+                } else if (page == PG_ENV) {
+                    if (bush_env_tab < 2)
+                        bush_env_dot[bush_env_tab] = (uint8_t)((bush_env_dot[bush_env_tab] + 1u) & 1u);
+                    else
+                        bush_mat_dot = (uint8_t)((((int)bush_mat_dot + step1) % 3 + 3) % 3);
+                } else if (page == PG_LFO) {
+                    if (bush_lfo_tab < 2)
+                        bush_lfo_dot[bush_lfo_tab] = (uint8_t)((((int)bush_lfo_dot[bush_lfo_tab] + step1) % 4 + 4) % 4);
+                    else if (bush_lfo_tab == 3)
+                        bush_mat_dot = (uint8_t)((((int)bush_mat_dot + step1) % 3 + 3) % 3);
+                } else if (page == PG_FX) {
+                    bush_fx_tab ^= 1u;
+                }
+                mark_dirty();
+                break;
+            }
+        }
         if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {    /* EDIT held: the instrument's volume, on any page */
             btn_fired[H1_BTN_EDIT] = 2;
             set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
@@ -1404,17 +1604,6 @@ static SMALL void ui_encoder(int enc, int d)
             urchin_algo_set(na);                                 /* FM 2 SELECT: live ALGO 1..8 override */
             sq_post(SQ_AUTO, SQP_URCH_ALGO, na, 0);
             mark_dirty();
-        } else if (page == PG_HOME && st.inst == 15 && bush_edit_tab > 0) {
-            bush_edit_tab = (uint8_t)((((int)bush_edit_tab - 1 + (d > 0 ? 1 : -1)) % 4 + 4) % 4 + 1);
-        } else if (st.inst == 15 && page == PG_ENV && !pt_held) {
-            bush_env_tab = (uint8_t)((((int)bush_env_tab + (d > 0 ? 1 : -1)) % 3 + 3) % 3);
-            env_sub = (bush_env_tab == 1);
-            sync_col_springs(PG_ENV);
-        } else if (st.inst == 15 && page == PG_LFO && !pt_held) {
-            bush_lfo_tab = (uint8_t)((((int)bush_lfo_tab + (d > 0 ? 1 : -1)) % 4 + 4) % 4);
-            lfo_sub = (bush_lfo_tab == 1);
-            lfo_cfg_pin = 0;
-            sync_col_springs(PG_LFO);
         } else if (page == PG_HOME)
             set_tempo(st.glo[0] + accel(enc, d));
         else
@@ -1422,48 +1611,216 @@ static SMALL void ui_encoder(int enc, int d)
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME && st.inst == 15 && bush_edit_tab > 0) {
+        if (bush_dom) {
+            BushPatch *bp = bush_patch();
             int step = accel(enc, d);
             active_col = i;
-            if (bush_edit_tab == 1) {                            /* OSC A: WT POS, WARP, AMOUNT, LEVEL */
-                if (i == 0) set_knob(0, KNOBS_NOW(15)[0] + step);
-                else if (i == 1) { bush_p_set(0, bush_p_get(0) + (d > 0 ? 1 : -1)); mark_dirty(); }
-                else if (i == 2) set_knob(1, KNOBS_NOW(15)[1] + step);
-                else { bush_p_set(1, bush_p_get(1) + step); mark_dirty(); }
-            } else if (bush_edit_tab == 2) {                     /* OSC B: WT POS, WARP, AMOUNT, LEVEL */
-                if (i == 0) { bush_p_set(2, bush_p_get(2) + step); mark_dirty(); }
-                else if (i == 1) { bush_p_set(3, bush_p_get(3) + (d > 0 ? 1 : -1)); mark_dirty(); }
-                else if (i == 2) { bush_p_set(4, bush_p_get(4) + step); mark_dirty(); }
-                else { bush_p_set(5, bush_p_get(5) + step); mark_dirty(); }
-            } else if (bush_edit_tab == 3) {                     /* SUB/NOISE: SHAPE, OCT, NOISE, SUB */
-                if (i == 0) { bush_p_set(6, bush_p_get(6) + (d > 0 ? 1 : -1)); mark_dirty(); }
-                else if (i == 1) { bush_p_set(7, bush_p_get(7) + (d > 0 ? 1 : -1)); mark_dirty(); }
-                else if (i == 2) { bush_p_set(8, bush_p_get(8) + step); mark_dirty(); }
-                else set_knob(3, KNOBS_NOW(15)[3] + step);
-            } else {                                             /* FILTER: CUTOFF, RES, DRIVE, MIX */
-                if (i == 0) set_knob(2, KNOBS_NOW(15)[2] + step);
-                else if (i == 1) { bush_p_set(9, bush_p_get(9) + step); mark_dirty(); }
-                else if (i == 2) { bush_p_set(10, bush_p_get(10) + step); mark_dirty(); }
-                else { bush_p_set(11, bush_p_get(11) + step); mark_dirty(); }
+            if (page == PG_HOME && (bush_edit_tab == 1 || bush_edit_tab == 2)) {
+                int oi = (int)bush_edit_tab - 1;
+                BushOsc *o = &bp->osc[oi];
+                int dot = bush_edit_dot[oi] & 3;
+                if (dot == 0) {
+                    if (i == 0) {
+                        int nv = iclamp((int)o->pos + step, 0, 100);
+                        o->pos = (uint8_t)nv;
+                        if (oi == 0) set_knob(0, nv);
+                    } else if (i == 1) {
+                        o->warp_mode = (uint8_t)(((int)o->warp_mode + step1 + 18) % 18);
+                    } else if (i == 2) {
+                        int nv = iclamp((int)o->warp_amt + step, 0, 100);
+                        o->warp_amt = (uint8_t)nv;
+                        if (oi == 0) set_knob(1, nv);
+                    } else {
+                        o->level = (uint8_t)iclamp((int)o->level + step, 0, 100);
+                    }
+                } else if (dot == 1) {
+                    if (i == 0) o->voices = (uint8_t)iclamp((int)o->voices + step1, 1, 8);
+                    else if (i == 1) o->detune = (uint8_t)iclamp((int)o->detune + step, 0, 100);
+                    else if (i == 2) o->blend = (uint8_t)iclamp((int)o->blend + step, 0, 100);
+                    else o->width = (int8_t)iclamp((int)o->width + step, -100, 100);
+                } else if (dot == 2) {
+                    if (i == 0) o->oct = (int8_t)iclamp((int)o->oct + step1, -4, 4);
+                    else if (i == 1) o->semi = (int8_t)iclamp((int)o->semi + step1, -12, 12);
+                    else if (i == 2) o->fine = (int8_t)iclamp((int)o->fine + step, -100, 100);
+                    else o->range = (uint8_t)iclamp((int)o->range + step1, 0, 48);
+                } else {
+                    if (i == 0) o->pan = (int8_t)iclamp((int)o->pan + step, -50, 50);
+                    else if (i == 1) o->phase = (uint8_t)iclamp((int)o->phase + step, 0, 101);
+                    else if (i == 2) o->rand_ph = (uint8_t)iclamp((int)o->rand_ph + step, 0, 100);
+                }
+                mark_dirty();
+            } else if (page == PG_HOME && bush_edit_tab == 3) {
+                int dot = bush_edit_dot[2] & 1;
+                if (dot == 0) {
+                    if (i == 0) bp->sub_shape = (uint8_t)(((int)bp->sub_shape + step1 + 6) % 6);
+                    else if (i == 1) bp->sub_oct = (int8_t)iclamp((int)bp->sub_oct + step1, -4, 4);
+                    else if (i == 2) bp->sub_bus = (uint8_t)(((int)bp->sub_bus + step1 + 3) % 3);
+                    else {
+                        int nv = iclamp((int)bp->sub_lvl + step, 0, 100);
+                        bp->sub_lvl = (uint8_t)nv;
+                        set_knob(3, nv);
+                    }
+                } else {
+                    if (i == 0) bp->noise_col = (uint8_t)(((int)bp->noise_col + step1 + 7) % 7);
+                    else if (i == 1) bp->noise_pitch = (uint8_t)iclamp((int)bp->noise_pitch + step, 0, 100);
+                    else if (i == 2) bp->noise_lvl = (uint8_t)iclamp((int)bp->noise_lvl + step, 0, 100);
+                }
+                mark_dirty();
+            } else if (page == PG_HOME && bush_edit_tab == 4) {
+                int dot = bush_edit_dot[3] & 3;
+                if (dot == 0) {
+                    if (i == 0) {
+                        int nv = iclamp((int)bp->flt_cut + step, 0, 100);
+                        bp->flt_cut = (uint8_t)nv;
+                        set_knob(2, nv);
+                    } else if (i == 1) bp->flt_res = (uint8_t)iclamp((int)bp->flt_res + step, 0, 100);
+                    else if (i == 2) bp->flt_drv = (uint8_t)iclamp((int)bp->flt_drv + step, 0, 100);
+                    else bp->flt_mix = (uint8_t)iclamp((int)bp->flt_mix + step, 0, 100);
+                } else if (dot == 1) {
+                    if (i == 0) bp->flt_morph = (uint8_t)iclamp((int)bp->flt_morph + step, 0, 100);
+                    else if (i == 1) bp->flt_keytrk = (uint8_t)(step1 > 0 ? 1 : 0);
+                    else if (i == 2) bp->flt_env2 = (int8_t)iclamp((int)bp->flt_env2 + step, -100, 100);
+                    else bp->flt_stereo = (uint8_t)iclamp((int)bp->flt_stereo + step, 0, 100);
+                } else if (dot == 2) {
+                    /* Guardrail #6: 1:1 sync between FILTER 3/4 routing switches and SUB BUS! */
+                    if (i == 0) bp->flt_route = (uint8_t)((bp->flt_route & ~1u) | (step1 > 0 ? 1u : 0u));
+                    else if (i == 1) bp->flt_route = (uint8_t)((bp->flt_route & ~2u) | (step1 > 0 ? 2u : 0u));
+                    else if (i == 2) bp->sub_bus = (uint8_t)(step1 > 0 ? 0 : 2);
+                    else bp->flt_route = (uint8_t)((bp->flt_route & ~4u) | (step1 > 0 ? 4u : 0u));
+                } else if (i == 0) {
+                    bp->flt_mix_mode = (uint8_t)(step1 > 0 ? 1 : 0);
+                }
+                mark_dirty();
+            } else if (page == PG_ENV && bush_env_tab < 2) {
+                int ei = bush_env_tab & 1;
+                BushEnv *ev = &bp->env[ei];
+                int dot = bush_env_dot[ei] & 1;
+                if (dot == 0) {
+                    if (i == 0) ev->atk = (uint8_t)iclamp((int)ev->atk + step, 0, 100);
+                    else if (i == 1) ev->dec = (uint8_t)iclamp((int)ev->dec + step, 0, 100);
+                    else if (i == 2) ev->sus = (uint8_t)iclamp((int)ev->sus + step, 0, 100);
+                    else ev->rel = (uint8_t)iclamp((int)ev->rel + step, 0, 100);
+                    if (ei == 0) {
+                        st.ip[15].env[0] = ev->atk;
+                        st.ip[15].env[1] = ev->dec;
+                        st.ip[15].env[2] = ev->sus;
+                        st.ip[15].env[3] = ev->rel;
+                    }
+                } else {
+                    if (i == 0) ev->hold = (uint8_t)iclamp((int)ev->hold + step, 0, 100);
+                    else if (i == 1) ev->a_crv = (int8_t)iclamp((int)ev->a_crv + step, -100, 100);
+                    else if (i == 2) ev->d_crv = (int8_t)iclamp((int)ev->d_crv + step, -100, 100);
+                    else ev->r_crv = (int8_t)iclamp((int)ev->r_crv + step, -100, 100);
+                }
+                mark_dirty();
+            } else if (page == PG_LFO && bush_lfo_tab < 2) {
+                int li = bush_lfo_tab & 1;
+                BushLfo *lf = &bp->lfo[li];
+                int dot = bush_lfo_dot[li] & 3;
+                if (dot == 0) {
+                    if (i == 0) {
+                        if (lf->bpm_sync)
+                            lf->rate = (uint8_t)iclamp((int)(lf->rate < 19 ? lf->rate : 7) + step1, 0, 18);
+                        else
+                            lf->rate = (uint8_t)iclamp((int)lf->rate + step, 0, 100);
+                    } else if (i == 1) {
+                        lf->skew = (uint8_t)iclamp((int)lf->skew + step, 0, 100);
+                    } else if (i == 2) {
+                        int ms = bush_lfo_primary_slot(bp, li, 1);
+                        bp->mat[ms].dst = (uint8_t)(((int)bp->mat[ms].dst + step1 + BM_NDST) % BM_NDST);
+                    } else {
+                        int ms = bush_lfo_primary_slot(bp, li, 1);
+                        if (bp->mat[ms].dst == BM_DST_NONE)
+                            bp->mat[ms].dst = BM_DST_A_POS;
+                        bp->mat[ms].amt = (int8_t)iclamp((int)bp->mat[ms].amt + step, -100, 100);
+                    }
+                } else if (dot == 1) {
+                    if (i == 0) {
+                        uint8_t nb = (uint8_t)(step1 > 0 ? 1 : 0);
+                        if (nb != lf->bpm_sync) {
+                            lf->bpm_sync = nb;
+                            lf->rate = nb ? 7 : 38;
+                        }
+                    } else if (i == 1) lf->mode = (uint8_t)(((int)lf->mode + step1 + 3) % 3);
+                    else if (i == 2) lf->phase = (uint8_t)iclamp((int)lf->phase + step, 0, 100);
+                    else lf->bipolar = (uint8_t)(step1 > 0 ? 1 : 0);
+                } else if (dot == 2) {
+                    if (i == 0) lf->start = (uint8_t)iclamp((int)lf->start + step, 0, 100);
+                    else if (i == 1) lf->peak = (uint8_t)iclamp((int)lf->peak + step, 0, 100);
+                    else if (i == 2) lf->end_lv = (uint8_t)iclamp((int)lf->end_lv + step, 0, 100);
+                    else lf->random = (uint8_t)(((int)lf->random + step1 + 3) % 3);
+                } else {
+                    if (i == 0) lf->pt_x = (uint8_t)iclamp((int)lf->pt_x + step, 0, 100);
+                    else if (i == 1) lf->pt_y = (uint8_t)iclamp((int)lf->pt_y + step, 0, 100);
+                    else if (i == 2) lf->smooth = (uint8_t)iclamp((int)lf->smooth + step, 0, 100);
+                    else lf->depth = (uint8_t)iclamp((int)lf->depth + step, 0, 100);
+                }
+                mark_dirty();
+            } else if (page == PG_LFO && bush_lfo_tab == 2) {
+                if (i == 0) {
+                    if (bp->chaos_bpm[0])
+                        bp->chaos_rate[0] = (uint8_t)iclamp((int)(bp->chaos_rate[0] < 19 ? bp->chaos_rate[0] : 7) + step1, 0, 18);
+                    else
+                        bp->chaos_rate[0] = (uint8_t)iclamp((int)bp->chaos_rate[0] + step, 0, 100);
+                } else if (i == 1) {
+                    uint8_t nb = (uint8_t)(step1 > 0 ? 1 : 0);
+                    if (nb != bp->chaos_bpm[0]) { bp->chaos_bpm[0] = nb; bp->chaos_rate[0] = nb ? 7 : 32; }
+                } else if (i == 2) {
+                    if (bp->chaos_bpm[1])
+                        bp->chaos_rate[1] = (uint8_t)iclamp((int)(bp->chaos_rate[1] < 19 ? bp->chaos_rate[1] : 7) + step1, 0, 18);
+                    else
+                        bp->chaos_rate[1] = (uint8_t)iclamp((int)bp->chaos_rate[1] + step, 0, 100);
+                } else {
+                    uint8_t nb = (uint8_t)(step1 > 0 ? 1 : 0);
+                    if (nb != bp->chaos_bpm[1]) { bp->chaos_bpm[1] = nb; bp->chaos_rate[1] = nb ? 7 : 38; }
+                }
+                mark_dirty();
+            } else if ((page == PG_ENV && bush_env_tab == 2) || (page == PG_LFO && bush_lfo_tab == 3)) {
+                int dot = bush_mat_dot % 3;
+                BushModSlot *ms;
+                if (i == 0) {
+                    bush_mat_slot = (uint8_t)((((int)bush_mat_slot + step1) % BUSH_MAT_N + BUSH_MAT_N) % BUSH_MAT_N);
+                    bush_mat_scroll_sync();
+                } else {
+                    bush_mat_scroll_sync();
+                    ms = &bp->mat[bush_mat_slot];
+                    if (dot == 0) {
+                        if (i == 1) ms->src = (uint8_t)(((int)ms->src + step1 + BM_NSRC) % BM_NSRC);
+                        else if (i == 2) ms->dst = (uint8_t)(((int)ms->dst + step1 + BM_NDST) % BM_NDST);
+                        else ms->amt = (int8_t)iclamp((int)ms->amt + step, -100, 100);
+                    } else if (dot == 1) {
+                        if (i == 1) ms->flags_aux = (uint8_t)((ms->flags_aux & ~1u) | (step1 > 0 ? 1u : 0u));
+                        else if (i == 2) ms->curve = (int8_t)iclamp((int)ms->curve + step, -100, 100);
+                    } else {
+                        if (i == 1) {
+                            int cur = (ms->flags_aux >> 2) & 0x3F;
+                            cur = (cur + step1 + BM_NSRC) % BM_NSRC;
+                            ms->flags_aux = (uint8_t)((ms->flags_aux & 3u) | ((uint8_t)cur << 2));
+                        } else if (i == 2) {
+                            ms->flags_aux = (uint8_t)((ms->flags_aux & ~2u) | (step1 > 0 ? 2u : 0u));
+                        } else {
+                            ms->aux_curve = (int8_t)iclamp((int)ms->aux_curve + step, -100, 100);
+                        }
+                    }
+                }
+                mark_dirty();
+            } else if (page == PG_FX) {
+                uint8_t *fx = (uint8_t *)sq_pattern()->fx;
+                sq_info(&sqi);
+                if ((bush_fx_tab & 1u) == 0) {
+                    if (i == 0) { fx[0] = (uint8_t)iclamp((int)fx[0] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 1) { fx[1] = (uint8_t)iclamp((int)fx[1] + step1, 0, 7); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 2) { fx[3] = (uint8_t)iclamp((int)fx[3] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else fx_echo_lofi_set(step1 > 0 ? 1 : 0);
+                } else {
+                    const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
+                    if (i == 0) { fx[2] = (uint8_t)iclamp((int)fx[2] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 1) { fx[3] = (uint8_t)iclamp((int)fx[3] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp((int)tk->send_space + step, 0, 100));
+                    else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp((int)tk->send_echo + step, 0, 100));
+                }
+                mark_dirty();
             }
-        } else if (st.inst == 15 && page == PG_LFO && bush_lfo_tab == 2 && !pt_held) {
-            /* CHAOS: CHAOS 1, BPM, CHAOS 2, BPM */
-            active_col = i;
-            if (i == 0) bush_p_set(12, bush_p_get(12) + accel(enc, d));
-            else if (i == 1) bush_p_set(13, bush_p_get(13) + (d > 0 ? 1 : -1));
-            else if (i == 2) bush_p_set(14, bush_p_get(14) + accel(enc, d));
-            else bush_p_set(15, bush_p_get(15) + (d > 0 ? 1 : -1));
-            mark_dirty();
-        } else if (st.inst == 15 && ((page == PG_ENV && bush_env_tab == 2) || (page == PG_LFO && bush_lfo_tab == 3)) && !pt_held) {
-            /* MATRIX: SLOT, SOURCE, DEST, AMOUNT */
-            uint8_t m[3];
-            bush_mat_get(bush_mat_slot, m);
-            active_col = i;
-            if (i == 0) bush_mat_slot = (uint8_t)((((int)bush_mat_slot + (d > 0 ? 1 : -1)) % 4 + 4) % 4);
-            else if (i == 1) bush_mat_set(bush_mat_slot, 0, (int)m[0] + (d > 0 ? 1 : -1));
-            else if (i == 2) bush_mat_set(bush_mat_slot, 1, (int)m[1] + (d > 0 ? 1 : -1));
-            else bush_mat_set(bush_mat_slot, 2, (int)m[2] + accel(enc, d));
-            mark_dirty();
         } else if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
             uint8_t fp[5];
             urchin_fm_get(fp);
@@ -2294,22 +2651,126 @@ static SMALL void draw_urchin_fm_page(void)
     }
 }
 
-/* Exact BOB OS boxless header: 20px chunky title (y=5..25) + 9px breathing room + underline tabs (y=35..49) */
-static SMALL void draw_bush_pill_header(const char *title, const char *const *pills, int npills, int active)
+/* ---- BUSH × SHRUB V2.33 23-screen golden-amber UI grammar -------------------------------- */
+static char *put_bush_signed(char *d, int v, const char *suf)
+{
+    if (v > 0) {
+        *d++ = '+';
+        d = put_i(d, v);
+    } else {
+        d = put_i(d, v);
+    }
+    return suf ? put_s(d, suf) : d;
+}
+
+static void fmt_bush_pan(char *d, int pan)
+{
+    if (pan == 0) put_s(d, "C");
+    else if (pan < 0) put_s(put_i(d, -pan), "L");
+    else put_s(put_i(d, pan), "R");
+}
+
+static void fmt_bush_hz(char *d, int cut_pct)
+{
+    f32 hz = 20.0f * exp2fx(sat((f32)cut_pct * 0.01f) * 9.9658f);
+    if (hz >= 1000.0f) {
+        int t10 = (int)(hz * 0.01f + 0.5f);
+        char *p = put_i(d, t10 / 10);
+        *p++ = '.';
+        *p++ = (char)('0' + (t10 % 10));
+        put_s(p, "K");
+    } else {
+        put_s(put_i(d, (int)(hz + 0.5f)), "HZ");
+    }
+}
+
+static void fmt_bush_env_ms(char *d, int pct, int is_hold)
+{
+    f32 s;
+    if (is_hold && pct == 0) { put_s(d, "0 MS"); return; }
+    s = is_hold ? (0.002f * exp2fx((f32)pct * 0.11f))
+                : (0.0005f * exp2fx((f32)pct * 0.142f));
+    if (s < 0.010f) {
+        int m10 = (int)(s * 10000.0f + 0.5f);
+        char *p = put_i(d, m10 / 10);
+        *p++ = '.';
+        *p++ = (char)('0' + (m10 % 10));
+        put_s(p, "MS");
+    } else if (s < 1.0f) {
+        put_s(put_i(d, (int)(s * 1000.0f + 0.5f)), "MS");
+    } else {
+        int s10 = (int)(s * 10.0f + 0.5f);
+        char *p = put_i(d, s10 / 10);
+        *p++ = '.';
+        *p++ = (char)('0' + (s10 % 10));
+        put_s(p, "S");
+    }
+}
+
+static void fmt_bush_lfo_hz(char *d, int pct)
+{
+    f32 hz = 0.05f * exp2fx(sat((f32)pct * 0.01f) * 8.9658f);
+    if (hz < 10.0f) {
+        int h100 = (int)(hz * 100.0f + 0.5f);
+        char *p = put_i(d, h100 / 100);
+        *p++ = '.';
+        *p++ = (char)('0' + ((h100 / 10) % 10));
+        *p++ = (char)('0' + (h100 % 10));
+        put_s(p, "HZ");
+    } else {
+        int h10 = (int)(hz * 10.0f + 0.5f);
+        char *p = put_i(d, h10 / 10);
+        *p++ = '.';
+        *p++ = (char)('0' + (h10 % 10));
+        put_s(p, "HZ");
+    }
+}
+
+/* Equal-gap boxless BOB OS pill-tab header + sub-page counter/dots */
+static SMALL void draw_bush_pill_header(const char *title, const char *const *pills, int npills, int active, int dot, int ndots)
 {
     int i;
-    f32 step = 216.0f / (f32)npills;
+    f32 tw[6], sum_w = 0.0f, gap, x;
     g_mode(G_MAX);
     g_dim(1.0f);
-    g_text(10.0f, 5.0f, title, 20.0f, 2.8f, 1.0f, 0);
-    g_line(12.0f, 49.0f, 228.0f, 49.0f, 1.0f, 0.18f);
+    g_text(10.0f, 5.0f, title, 19.5f, 2.7f, 1.0f, 0);
+    if (ndots > 1) {
+        char db[12];
+        char *p = put_i(db, dot + 1);
+        *p++ = '/';
+        put_i(p, ndots);
+        g_text(228.0f - (f32)ndots * 8.0f - 4.0f, 10.0f, db, 8.5f, 1.15f, 0.58f, 2);
+        for (i = 0; i < ndots; i++) {
+            f32 dx = 228.0f - (f32)(ndots - 1 - i) * 8.0f - 2.0f;
+            g_disc(dx, 14.5f, i == dot ? 2.4f : 1.5f, i == dot ? 1.0f : 0.30f);
+        }
+    }
+    g_line(12.0f, 48.0f, 228.0f, 48.0f, 1.0f, 0.18f);
     for (i = 0; i < npills; i++) {
-        int act = (i == active);
-        f32 cx = 12.0f + ((f32)i + 0.5f) * step;
-        f32 tw = minf(g_text_w(pills[i], 9.0f) + 8.0f, step - 6.0f);
-        fit_text(cx, 35.0f, pills[i], 9.0f, step - 6.0f, act ? 1.0f : 0.42f);
-        if (act)
-            g_line(cx - tw * 0.5f, 48.5f, cx + tw * 0.5f, 48.5f, 2.4f, 1.0f);
+        tw[i] = g_text_w(pills[i], 8.8f);
+        sum_w += tw[i];
+    }
+    if (npills == 1) {
+        g_text(12.0f, 34.5f, pills[0], 8.8f, 1.25f, 1.0f, 0);
+        g_line(12.0f, 47.5f, 12.0f + tw[0] + 6.0f, 47.5f, 2.4f, 1.0f);
+    } else if (npills == 2) {
+        for (i = 0; i < 2; i++) {
+            int act = (i == active);
+            f32 lx = i == 0 ? 14.0f : 86.0f;
+            g_text(lx, 34.5f, pills[i], 8.8f, 1.25f, act ? 1.0f : 0.42f, 0);
+            if (act)
+                g_line(lx - 2.0f, 47.5f, lx + tw[i] + 2.0f, 47.5f, 2.4f, 1.0f);
+        }
+    } else {
+        gap = maxf(6.0f, (216.0f - sum_w) / (f32)(npills - 1));
+        x = 12.0f;
+        for (i = 0; i < npills; i++) {
+            int act = (i == active);
+            g_text(x, 34.5f, pills[i], 8.8f, 1.25f, act ? 1.0f : 0.42f, 0);
+            if (act)
+                g_line(x - 2.0f, 47.5f, x + tw[i] + 2.0f, 47.5f, 2.4f, 1.0f);
+            x += tw[i] + gap;
+        }
     }
     g_line(12.0f, 166.0f, 228.0f, 166.0f, 1.0f, 0.20f);
 }
@@ -2318,116 +2779,243 @@ static SMALL void draw_bush_grid_bg(void)
 {
     int i;
     for (i = 1; i < 6; i++)
-        g_line(14.0f + (f32)i * 35.0f, 56.0f, 14.0f + (f32)i * 35.0f, 154.0f, 1.0f, 0.10f);
+        g_line(14.0f + (f32)i * 35.3f, 55.0f, 14.0f + (f32)i * 35.3f, 155.0f, 1.0f, 0.09f);
     for (i = 1; i < 4; i++)
-        g_line(14.0f, 56.0f + (f32)i * 24.5f, 226.0f, 56.0f + (f32)i * 24.5f, 1.0f, 0.10f);
+        g_line(14.0f, 55.0f + (f32)i * 25.0f, 226.0f, 55.0f + (f32)i * 25.0f, 1.0f, 0.09f);
 }
 
-/* Dense 22-slice golden-amber V4 Mirrored Canyon (y=54..160) with blazing sliding active WT POS slice (1..55)! */
-static SMALL void draw_bush_dense_canyon(int algo, int pos_pct, int warp_pct, int lvl_pct, int show_active, int dim_bg)
+/* Horizontal BOB OS knob column with bipolar support, blank slots, and live mod excursion tick! */
+static SMALL void draw_bush_knob(int col, const char *lbl, const char *val, f32 fr,
+                                 int bipolar, int nticks, f32 mod_d)
 {
-    const int NS = 22;
-    const int N = 48;
-    f32 hy = 114.0f;
-    f32 pos01 = sat((f32)pos_pct * 0.01f), warp01 = sat((f32)warp_pct * 0.01f);
-    f32 lvl_sc = 0.35f + 0.65f * sat((f32)lvl_pct * 0.01f);
-    f32 pts[2 * 49];
-    int s, i;
-    int act_s = show_active ? iclamp((int)(pos01 * (f32)(NS - 1) + 0.5f), 0, NS - 1) : -1;
-
-    g_mode(G_MAX);
-    g_dim(dim_bg ? 0.24f : 1.0f);
-    if (!opt[OPT_ANIM]) {
-        for (s = NS - 1; s >= 0; s--) {
-            f32 d = (f32)s / (f32)(NS - 1);      /* 0 = front, 1 = far back */
-            f32 w_span = lerpf(212.0f, 118.0f, d);
-            f32 x0 = 120.0f - w_span * 0.5f;
-            f32 y_base = lerpf(hy - 2.0f, 68.0f, d * 0.88f + d * d * 0.12f);
-            int is_act = (s == act_s);
-            f32 a = is_act ? 1.0f : (s == 0) ? 0.88f : lerpf(0.55f, 0.20f, d);
-            f32 lw = is_act ? 2.1f : (s == 0 ? 1.35f : 0.90f);
-            f32 local_m = clampf(pos01 + (d - 0.5f) * 0.65f, 0.0f, 1.0f);
-
-            for (i = 0; i <= N; i++) {
-                f32 u = (f32)i * (1.0f / 48.0f);
-                f32 edge = sin_turns(u * 0.5f);
-                f32 wv = bush_wt_eval(algo, u, local_m, warp01);
-                f32 hill = (0.35f + 0.65f * edge) * lerpf(10.5f, 7.0f, d) * lvl_sc;
-                f32 amp = (is_act ? 13.0f : lerpf(9.5f, 6.5f, d)) * lvl_sc;
-                pts[2 * i] = x0 + u * w_span;
-                pts[2 * i + 1] = clampf(y_base - (hill + wv * amp * edge), 54.0f, hy - 1.0f);
-            }
-            if (is_act) {
-                g_mode(G_ADD); g_poly(pts, N + 1, 0, 4.0f, 0.34f); g_mode(G_MAX);
-            }
-            g_poly(pts, N + 1, 0, lw, a);
+    f32 cx = 30.0f + (f32)col * 60.0f;
+    f32 x0 = cx - 22.0f, x1 = cx + 22.0f, w = 44.0f;
+    f32 tx;
+    int act = (col == active_col);
+    if (!lbl) {
+        g_line(cx - 8.0f, 197.0f, cx + 8.0f, 197.0f, 1.0f, 0.14f);
+        return;
+    }
+    fr = clampf(fr, 0.0f, 1.0f);
+    tx = x0 + fr * w;
+    fit_text(cx, 175.0f, val, 12.8f, 54.0f, act ? 1.0f : 0.78f);
+    g_line(x0, 197.0f, x1, 197.0f, 1.4f, 0.24f);
+    if (nticks > 1 && nticks <= 10) {
+        int t;
+        for (t = 0; t < nticks; t++) {
+            f32 kx = x0 + ((f32)t / (f32)(nticks - 1)) * w;
+            g_line(kx, 194.0f, kx, 200.0f, 1.0f, 0.30f);
         }
-        /* Flanking —+— reticles + crisp horizon */
-        g_line(34.0f, 82.0f, 54.0f, 82.0f, 1.3f, 0.82f);
-        g_line(40.0f, 79.0f, 40.0f, 85.0f, 1.3f, 0.82f);
-        g_line(186.0f, 82.0f, 206.0f, 82.0f, 1.3f, 0.82f);
-        g_line(200.0f, 79.0f, 200.0f, 85.0f, 1.3f, 0.82f);
-        g_line(14.0f, hy, 226.0f, hy, 1.0f, 0.32f);
-        /* Clean mirrored water reflection (y=117..160) */
-        for (s = 0; s < 44; s++) {
-            int sy = (int)hy - 1 - (s * 52) / 44;
-            int ty = (int)hy + 3 + s;
-            f32 fade = 1.0f - (f32)s * (1.0f / 44.0f);
-            int k256 = (int)(fade * fade * (dim_bg ? 48.0f : 112.0f));
-            const uint8_t *src;
-            uint8_t *dst;
-            if (sy < 54 || ty >= 162) break;
-            src = &g_fb[sy * FB_W];
-            dst = &g_fb[ty * FB_W];
-            for (i = 0; i < FB_W; i++) {
-                uint8_t v = (uint8_t)((src[i] * k256) >> 8);
-                if (v > dst[i]) dst[i] = v;
+    } else if (bipolar) {
+        g_line(cx, 193.0f, cx, 201.0f, 1.1f, 0.42f);
+    }
+    if (bipolar)
+        g_line(cx, 197.0f, tx, 197.0f, 3.0f, act ? 0.95f : 0.65f);
+    else if (nticks <= 1)
+        g_line(x0, 197.0f, tx, 197.0f, 3.0f, act ? 0.95f : 0.65f);
+    g_line(tx, 191.5f, tx, 202.5f, 2.6f, act ? 1.0f : 0.80f);
+    if (absf(mod_d) > 0.004f) {
+        f32 mx = x0 + clampf(fr + mod_d, 0.0f, 1.0f) * w;
+        g_line(tx, 190.0f, mx, 190.0f, 1.4f, 0.88f);
+        g_disc(mx, 190.0f, 1.9f, 1.0f);
+    }
+    fit_text(cx, 211.0f, lbl, 8.5f, 54.0f, act ? 0.95f : 0.56f);
+    g_line(cx - 7.0f, 229.0f, cx + 7.0f, 229.0f, 2.0f, act ? 1.0f : 0.24f);
+}
+
+/* True SHRUB edge-to-edge 3D isometric wavetable stack + occluded active WT POS crest */
+static SMALL void draw_bush_3d_wt(const BushOsc *o, f32 mod_pos, f32 mod_warp, int dim_off)
+{
+    const int NS = 15;
+    const int NP = 64;
+    f32 y_occ[FB_W];
+    f32 pos_eff = clampf((f32)o->pos * 0.01f + mod_pos, 0.0f, 1.0f);
+    f32 wa_eff = clampf((f32)o->warp_amt * 0.01f + mod_warp, 0.0f, 1.0f);
+    f32 amp_sc = dim_off ? 0.55f : (0.50f + 0.50f * sat((f32)o->level * 0.01f));
+    int wm = o->warp_mode < 18 ? o->warp_mode : 0;
+    int bank = o->bank < NALGO ? o->bank : 0;
+    int act_between = iclamp((int)(pos_eff * (f32)(NS - 1)), 0, NS - 1);
+    int x, s, i;
+    char cnt[16];
+    int p55 = 1 + (int)(pos_eff * 54.0f + 0.5f);
+
+    for (x = 0; x < FB_W; x++)
+        y_occ[x] = 165.0f;
+    g_mode(G_MAX);
+    g_dim(dim_off ? 0.35f : 1.0f);
+
+    for (s = 0; s < NS; s++) {
+        f32 d = (f32)s / (f32)(NS - 1);          /* 0 = front, 1 = back */
+        f32 x0 = lerpf(14.0f, 54.0f, d);
+        f32 ws = lerpf(188.0f, 152.0f, d);
+        f32 yb = lerpf(142.0f, 76.0f, d);
+        f32 amp = lerpf(17.5f, 12.0f, d) * amp_sc;
+        f32 a_bg = lerpf(0.50f, 0.18f, d);
+        f32 px0 = x0, py0 = yb;
+
+        for (i = 0; i <= NP; i++) {
+            f32 u = (f32)i * (1.0f / (f32)NP);
+            f32 wv = bush_wt_ui_sample(bank, u, d, wm, wa_eff);
+            f32 px = x0 + u * ws;
+            f32 py = clampf(yb - wv * amp, 53.0f, 158.0f);
+            int ix = iclamp((int)(px + 0.5f), 0, FB_W - 1);
+            if (i > 0) {
+                int ix0 = iclamp((int)(px0 + 0.5f), 0, FB_W - 1);
+                if (py <= y_occ[ix] + 0.5f || py0 <= y_occ[ix0] + 0.5f)
+                    g_line(px0, minf(py0, y_occ[ix0]), px, minf(py, y_occ[ix]), 0.95f, a_bg);
             }
+            px0 = px;
+            py0 = py;
+        }
+        /* Draw active WT POS slice right behind foreground slice act_between, then update occlusion */
+        if (s == act_between) {
+            f32 da = pos_eff;
+            f32 ax0 = lerpf(14.0f, 54.0f, da);
+            f32 aws = lerpf(188.0f, 152.0f, da);
+            f32 ayb = lerpf(142.0f, 76.0f, da);
+            f32 aamp = lerpf(18.5f, 13.0f, da) * amp_sc;
+            f32 apx0 = ax0, apy0 = ayb;
+            for (i = 0; i <= NP; i++) {
+                f32 u = (f32)i * (1.0f / (f32)NP);
+                f32 wv = bush_wt_ui_sample(bank, u, pos_eff, wm, wa_eff);
+                f32 px = ax0 + u * aws;
+                f32 py = clampf(ayb - wv * aamp, 52.0f, 158.0f);
+                int ix = iclamp((int)(px + 0.5f), 0, FB_W - 1);
+                if (i > 0) {
+                    int ix0 = iclamp((int)(apx0 + 0.5f), 0, FB_W - 1);
+                    /* Continuous dim spine keeps occluded high-freq peaks visually connected */
+                    g_line(apx0, apy0, px, py, 1.1f, 0.30f);
+                    if (py <= y_occ[ix] + 0.6f || apy0 <= y_occ[ix0] + 0.6f) {
+                        f32 cy0 = minf(apy0, y_occ[ix0]), cy1 = minf(py, y_occ[ix]);
+                        g_mode(G_ADD);
+                        g_line(apx0, cy0, px, cy1, 3.8f, 0.32f);
+                        g_mode(G_MAX);
+                        g_line(apx0, cy0, px, cy1, 2.15f, 1.0f);
+                    }
+                }
+                apx0 = px;
+                apy0 = py;
+            }
+            /* Active slice occludes slices behind it */
+            apx0 = ax0;
+            apy0 = ayb;
+            for (i = 0; i <= NP; i++) {
+                f32 u = (f32)i * (1.0f / (f32)NP);
+                f32 wv = bush_wt_ui_sample(bank, u, pos_eff, wm, wa_eff);
+                f32 px = ax0 + u * aws;
+                f32 py = clampf(ayb - wv * aamp, 52.0f, 158.0f);
+                if (i > 0) {
+                    int x_lo = iclamp((int)apx0, 0, FB_W - 1), x_hi = iclamp((int)px, 0, FB_W - 1), k;
+                    for (k = x_lo; k <= x_hi; k++) {
+                        f32 t = x_hi > x_lo ? (f32)(k - x_lo) / (f32)(x_hi - x_lo) : 0.0f;
+                        f32 yk = lerpf(apy0, py, t);
+                        if (yk < y_occ[k]) y_occ[k] = yk;
+                    }
+                }
+                apx0 = px;
+                apy0 = py;
+            }
+        }
+        /* Update painter's horizon from slice s */
+        px0 = x0;
+        py0 = yb;
+        for (i = 0; i <= NP; i++) {
+            f32 u = (f32)i * (1.0f / (f32)NP);
+            f32 wv = bush_wt_ui_sample(bank, u, d, wm, wa_eff);
+            f32 px = x0 + u * ws;
+            f32 py = clampf(yb - wv * amp, 53.0f, 158.0f);
+            if (i > 0) {
+                int x_lo = iclamp((int)px0, 0, FB_W - 1), x_hi = iclamp((int)px, 0, FB_W - 1), k;
+                for (k = x_lo; k <= x_hi; k++) {
+                    f32 t = x_hi > x_lo ? (f32)(k - x_lo) / (f32)(x_hi - x_lo) : 0.0f;
+                    f32 yk = lerpf(py0, py, t);
+                    if (yk < y_occ[k]) y_occ[k] = yk;
+                }
+            }
+            px0 = px;
+            py0 = py;
         }
     }
     g_dim(1.0f);
+    g_text(14.0f, 54.0f, insts[15]->algo[bank], 8.2f, 1.1f, dim_off ? 0.42f : 0.72f, 0);
+    if (dim_off)
+        g_text(226.0f, 54.0f, "GATED OFF", 8.0f, 1.1f, 0.55f, 2);
+    else if (o->voices > 1) {
+        char ub[12];
+        put_s(put_i(ub, o->voices), "V UNI");
+        g_text(226.0f, 54.0f, ub, 8.0f, 1.1f, 0.68f, 2);
+    }
+    g_mode(G_PAINT);
+    g_rect(168.0f, 137.0f, 60.0f, 25.0f, 0.0f);
+    g_mode(G_MAX);
+    g_text(226.0f, 139.0f, BUSH_WARP_NAMES[wm], 8.2f, 1.1f, 0.82f, 2);
+    put_s(put_i(cnt, p55), " / 55");
+    g_text(226.0f, 151.0f, cnt, 8.2f, 1.1f, 0.70f, 2);
 }
 
 static SMALL void draw_bush_matrix_canvas(void)
 {
-    static const char *const SRC_N[6] = {"LFO 1", "LFO 2", "ENV 2", "CHAOS 1", "CHAOS 2", "VEL"};
-    static const char *const DST_N[8] = {"A POS", "A WARP", "B POS", "B LVL", "CUTOFF", "RES", "DRIVE", "SUB"};
-    static const char *const KN_M[4] = {"SLOT", "SOURCE", "DEST", "AMOUNT"};
-    uint8_t cur[3];
+    static const char *const KN0[4] = {"SLOT", "SOURCE", "DEST", "AMOUNT"};
+    static const char *const KN1[4] = {"SLOT", "BIPOLAR", "CURVE", 0};
+    static const char *const KN2[4] = {"SLOT", "AUX", "MODE", "AUX CRV"};
+    const BushPatch *bp = bush_patch();
+    int dot = bush_mat_dot % 3;
     int r, i;
 
+    bush_mat_scroll_sync();
     for (r = 0; r < 4; r++) {
-        uint8_t m[3];
-        f32 y = 58.0f + (f32)r * 25.0f;
-        char row[28];
-        f32 amt;
-        bush_mat_get(r, m);
-        amt = ((f32)m[2] - 50.0f) * 0.02f;
-        if (r == (int)bush_mat_slot)
-            g_rect(10.0f, y - 3.0f, 220.0f, 19.0f, 0.16f);
-        row[0] = (char)('1' + r); row[1] = ' ';
-        put_s(put_s(put_s(row + 2, SRC_N[m[0] % 6]), " > "), DST_N[m[1] % 8]);
-        g_text(14.0f, y + 2.0f, row, 9.0f, 1.2f, r == (int)bush_mat_slot ? 1.0f : 0.68f, 0);
-        g_line(166.0f, y + 7.0f, 224.0f, y + 7.0f, 1.4f, 0.26f);
-        g_line(195.0f, y + 4.0f, 195.0f, y + 10.0f, 1.0f, 0.45f);
-        g_line(195.0f, y + 7.0f, 195.0f + amt * 29.0f, y + 7.0f, 2.8f, r == (int)bush_mat_slot ? 1.0f : 0.72f);
+        int si = (int)bush_mat_top + r;
+        const BushModSlot *ms = &bp->mat[si];
+        f32 y = 57.0f + (f32)r * 25.5f;
+        int act = (si == (int)bush_mat_slot);
+        char row[32];
+        f32 amt = clampf((f32)ms->amt * 0.01f, -1.0f, 1.0f);
+        if (act)
+            g_rect(10.0f, y - 2.5f, 212.0f, 20.0f, 0.16f);
+        row[0] = (char)('1' + si);
+        row[1] = ' ';
+        put_s(put_s(put_s(row + 2, BUSH_SRC_NAMES[ms->src < BM_NSRC ? ms->src : 0]), " > "),
+              BUSH_DST_NAMES[ms->dst < BM_NDST ? ms->dst : 0]);
+        g_text(14.0f, y + 2.5f, row, 8.8f, 1.2f, act ? 1.0f : 0.66f, 0);
+        g_line(162.0f, y + 7.5f, 218.0f, y + 7.5f, 1.4f, 0.25f);
+        g_line(190.0f, y + 4.0f, 190.0f, y + 11.0f, 1.0f, 0.45f);
+        g_line(190.0f, y + 7.5f, 190.0f + amt * 28.0f, y + 7.5f, 2.8f, act ? 1.0f : 0.72f);
     }
-    bush_mat_get(bush_mat_slot, cur);
-    for (i = 0; i < 4; i++) {
-        char vb[16];
-        f32 fr;
-        if (i == 0) { put_i(vb, bush_mat_slot + 1); fr = (f32)bush_mat_slot * (1.0f / 3.0f); }
-        else if (i == 1) { put_s(vb, SRC_N[cur[0] % 6]); fr = (f32)cur[0] * (1.0f / 5.0f); }
-        else if (i == 2) { put_s(vb, DST_N[cur[1] % 8]); fr = (f32)cur[1] * (1.0f / 7.0f); }
-        else {
-            int av = (int)cur[2] - 50;
-            if (av > 0) { vb[0] = '+'; put_s(put_i(vb + 1, av), "%"); }
-            else put_s(put_i(vb, av), "%");
-            fr = (f32)cur[2] * 0.01f;
+    /* 8-slot scrollbar indicator along x=226 */
+    g_line(226.0f, 57.0f, 226.0f, 153.0f, 1.4f, 0.20f);
+    {
+        f32 sy = 57.0f + ((f32)bush_mat_top * (1.0f / 4.0f)) * 48.0f;
+        g_line(226.0f, sy, 226.0f, sy + 48.0f, 2.6f, 0.78f);
+    }
+    {
+        const BushModSlot *cur = &bp->mat[bush_mat_slot];
+        for (i = 0; i < 4; i++) {
+            char vb[16];
+            const char *lbl = dot == 0 ? KN0[i] : dot == 1 ? KN1[i] : KN2[i];
+            f32 fr = 0.0f;
+            int bip = 0, nt = 0;
+            if (!lbl) {
+                draw_bush_knob(i, 0, "", 0.0f, 0, 0, 0.0f);
+                continue;
+            }
+            if (i == 0) {
+                put_i(vb, (int)bush_mat_slot + 1);
+                fr = (f32)bush_mat_slot * (1.0f / 7.0f);
+                nt = 8;
+            } else if (dot == 0) {
+                if (i == 1) { put_s(vb, BUSH_SRC_NAMES[cur->src % BM_NSRC]); fr = (f32)cur->src / (f32)(BM_NSRC - 1); }
+                else if (i == 2) { put_s(vb, BUSH_DST_NAMES[cur->dst % BM_NDST]); fr = (f32)cur->dst / (f32)(BM_NDST - 1); }
+                else { put_bush_signed(vb, cur->amt, "%"); fr = ((f32)cur->amt + 100.0f) * 0.005f; bip = 1; }
+            } else if (dot == 1) {
+                if (i == 1) { int bi = cur->flags_aux & 1; put_s(vb, bi ? "BI" : "UNI"); fr = (f32)bi; nt = 2; }
+                else { put_bush_signed(vb, cur->curve, "%"); fr = ((f32)cur->curve + 100.0f) * 0.005f; bip = 1; }
+            } else {
+                if (i == 1) { int ax = (cur->flags_aux >> 2) & 0x3F; put_s(vb, BUSH_SRC_NAMES[ax % BM_NSRC]); fr = (f32)(ax % BM_NSRC) / (f32)(BM_NSRC - 1); }
+                else if (i == 2) { int md = (cur->flags_aux >> 1) & 1; put_s(vb, md ? "X 1-AUX" : "X AUX"); fr = (f32)md; nt = 2; }
+                else { put_bush_signed(vb, cur->aux_curve, "%"); fr = ((f32)cur->aux_curve + 100.0f) * 0.005f; bip = 1; }
+            }
+            draw_bush_knob(i, lbl, vb, fr, bip, nt, 0.0f);
         }
-        pat_draw_hcol(i, KN_M[i], vb, fr, i < 3, i == 0 ? 4 : i == 1 ? 6 : i == 2 ? 8 : 0,
-                      175.0f, 197.0f, 211.0f, 229.0f, 13.0f, 8.5f, i == active_col,
-                      i == active_col ? 1.0f : 0.65f);
     }
 }
 
@@ -2435,113 +3023,172 @@ static SMALL void draw_bush_edit_page(void)
 {
     static const char *const EP[4] = {"OSC A", "OSC B", "SUB", "FILTER"};
     static const char *const ET[4] = {"OSC A", "OSC B", "SUB/NOISE", "FILTER"};
-    static const char *const WM[6] = {"OFF", "BEND", "SYNC", "PWM", "FM", "FOLD"};
-    static const char *const SHP[4] = {"SINE", "TRI", "SAW", "PULSE"};
-    static const char *const OCT[3] = {"-2", "-1", "0"};
-    const uint8_t *kn = KNOBS_NOW(15);
+    const BushPatch *bp = bush_patch();
+    f32 env_x[2], lfo_ph[2], mod_off[BM_NDST];
     int tab = iclamp((int)bush_edit_tab - 1, 0, 3), i;
-    int algo = st.ip[15].algo < NALGO ? st.ip[15].algo : 0;
 
-    if (tab == 0) {
-        /* OSC A: 22-slice dense golden-amber canyon + blazing sliding active WT POS slice (1..55) */
-        static const char *const KN[4] = {"WT POS", "WARP", "AMOUNT", "LEVEL"};
-        char cnt[16];
-        int p55 = 1 + (kn[0] * 54) / 100;
-        draw_bush_dense_canyon(algo, kn[0], kn[1], bush_p_get(1), 1, 0);
-        draw_bush_pill_header(ET[tab], EP, 4, tab);
-        put_s(put_i(cnt, p55), "/55");
-        g_text(226.0f, 150.0f, cnt, 8.0f, 1.1f, 0.70f, 2);
+    g_mode(G_MAX);
+    g_dim(1.0f);
+    g_origin(0.0f, 0.0f);
+    bush_ui_telemetry(env_x, lfo_ph, mod_off);
+
+    if (tab == 0 || tab == 1) {
+        const BushOsc *o = &bp->osc[tab];
+        int dot = bush_edit_dot[tab] & 3;
+        f32 mp = tab == 0 ? mod_off[BM_DST_A_POS] : mod_off[BM_DST_B_POS];
+        f32 mw = tab == 0 ? mod_off[BM_DST_A_WARP] : mod_off[BM_DST_B_WARP];
+        draw_bush_3d_wt(o, mp, mw, tab == 1 && o->level == 0);
+        draw_bush_pill_header(ET[tab], EP, 4, tab, dot, 4);
         for (i = 0; i < 4; i++) {
-            char vb[12]; f32 fr; int is_e = (i == 1);
-            if (i == 0) { put_i(vb, p55); fr = (f32)kn[0] * 0.01f; }
-            else if (i == 1) { int wm = bush_p_get(0); put_s(vb, WM[wm % 6]); fr = (f32)wm * 0.2f; }
-            else if (i == 2) { put_s(put_i(vb, kn[1]), "%"); fr = (f32)kn[1] * 0.01f; }
-            else { int lv = bush_p_get(1); put_s(put_i(vb, lv), "%"); fr = (f32)lv * 0.01f; }
-            pat_draw_hcol(i, KN[i], vb, fr, is_e, is_e ? 6 : 0, 175.0f, 197.0f, 211.0f, 229.0f,
-                          13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
-        }
-    } else if (tab == 1) {
-        /* OSC B: 22-slice dense canyon + sliding active WT POS slice (0% LEVEL = gated off) */
-        static const char *const KN[4] = {"WT POS", "WARP", "AMOUNT", "LEVEL"};
-        int bp = bush_p_get(2), bw = bush_p_get(3), ba = bush_p_get(4), bl = bush_p_get(5);
-        int p55 = 1 + (bp * 54) / 100;
-        char cnt[16];
-        draw_bush_dense_canyon(0, bp, ba, bl > 0 ? bl : 25, 1, bl == 0);
-        draw_bush_pill_header(ET[tab], EP, 4, tab);
-        put_s(put_i(cnt, p55), "/55");
-        g_text(226.0f, 150.0f, cnt, 8.0f, 1.1f, 0.70f, 2);
-        for (i = 0; i < 4; i++) {
-            char vb[12]; f32 fr; int is_e = (i == 1);
-            if (i == 0) { put_i(vb, p55); fr = (f32)bp * 0.01f; }
-            else if (i == 1) { put_s(vb, WM[bw % 6]); fr = (f32)bw * 0.2f; }
-            else if (i == 2) { put_s(put_i(vb, ba), "%"); fr = (f32)ba * 0.01f; }
-            else { put_s(put_i(vb, bl), "%"); fr = (f32)bl * 0.01f; }
-            pat_draw_hcol(i, KN[i], vb, fr, is_e, is_e ? 6 : 0, 175.0f, 197.0f, 211.0f, 229.0f,
-                          13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
+            char vb[16];
+            const char *lbl = "";
+            f32 fr = 0.0f, md = 0.0f;
+            int bip = 0, nt = 0;
+            if (dot == 0) {
+                static const char *const KN[4] = {"WT POS", "WARP", "AMOUNT", "LEVEL"};
+                lbl = KN[i];
+                if (i == 0) { put_i(vb, 1 + (o->pos * 54) / 100); fr = (f32)o->pos * 0.01f; md = mp; }
+                else if (i == 1) { put_s(vb, BUSH_WARP_NAMES[o->warp_mode % 18]); fr = (f32)o->warp_mode * (1.0f / 17.0f); }
+                else if (i == 2) { put_s(put_i(vb, o->warp_amt), "%"); fr = (f32)o->warp_amt * 0.01f; md = mw; }
+                else { put_s(put_i(vb, o->level), "%"); fr = (f32)o->level * 0.01f; md = tab == 0 ? mod_off[BM_DST_A_LVL] : mod_off[BM_DST_B_LVL]; }
+            } else if (dot == 1) {
+                static const char *const KN[4] = {"VOICES", "DETUNE", "BLEND", "WIDTH"};
+                lbl = KN[i];
+                if (i == 0) { put_i(vb, o->voices); fr = (f32)(o->voices - 1) * (1.0f / 7.0f); nt = 8; }
+                else if (i == 1) { put_s(put_i(vb, o->detune), "%"); fr = (f32)o->detune * 0.01f; }
+                else if (i == 2) { put_s(put_i(vb, o->blend), "%"); fr = (f32)o->blend * 0.01f; }
+                else { put_bush_signed(vb, o->width, "%"); fr = ((f32)o->width + 100.0f) * 0.005f; bip = 1; }
+            } else if (dot == 2) {
+                static const char *const KN[4] = {"OCTAVE", "SEMI", "FINE", "RANGE"};
+                lbl = KN[i];
+                if (i == 0) { put_bush_signed(vb, o->oct, 0); fr = ((f32)o->oct + 4.0f) * (1.0f / 8.0f); bip = 1; nt = 9; }
+                else if (i == 1) { put_bush_signed(vb, o->semi, "ST"); fr = ((f32)o->semi + 12.0f) * (1.0f / 24.0f); bip = 1; }
+                else if (i == 2) { put_bush_signed(vb, o->fine, "C"); fr = ((f32)o->fine + 100.0f) * 0.005f; bip = 1; }
+                else { put_s(put_i(vb, o->range), "ST"); fr = (f32)o->range * (1.0f / 48.0f); }
+            } else {
+                static const char *const KN[4] = {"PAN", "PHASE", "RANDOM", 0};
+                lbl = KN[i];
+                if (i == 0) { fmt_bush_pan(vb, o->pan); fr = ((f32)o->pan + 50.0f) * 0.01f; bip = 1; md = tab == 0 ? mod_off[BM_DST_A_PAN] : mod_off[BM_DST_B_PAN]; }
+                else if (i == 1) {
+                    if (o->phase > 100) put_s(vb, "MEM");
+                    else put_s(put_i(vb, (o->phase * 360) / 100), "DG");
+                    fr = minf(1.0f, (f32)o->phase * 0.01f);
+                } else if (i == 2) { put_s(put_i(vb, o->rand_ph), "%"); fr = (f32)o->rand_ph * 0.01f; }
+                else vb[0] = 0;
+            }
+            draw_bush_knob(i, lbl, vb, fr, bip, nt, md);
         }
     } else if (tab == 2) {
-        /* SUB/NOISE: Clean golden-amber 2D live sub waveform (morphs SINE/TRI/SAW/PULSE + noise grit) */
-        static const char *const KN[4] = {"SHAPE", "OCT", "NOISE", "SUB"};
-        int sh = bush_p_get(6), oc = bush_p_get(7), nz = bush_p_get(8), sb = kn[3];
-        f32 pts[2 * 49];
+        int dot = bush_edit_dot[2] & 1;
+        f32 pts[2 * 65];
         draw_bush_grid_bg();
-        g_text(14.0f, 55.0f, SHP[sh & 3], 8.5f, 1.15f, 0.76f, 0);
-        for (i = 0; i <= 48; i++) {
-            f32 u = (f32)i * (1.0f / 48.0f), w;
-            if (sh == 0) w = sin_turns(u);
-            else if (sh == 1) w = 1.0f - 4.0f * absf(fractf(u + 0.25f) - 0.5f);
-            else if (sh == 2) w = 1.0f - 2.0f * u;
-            else w = u < 0.5f ? 0.85f : -0.85f;
-            if (nz > 0) w += ((f32)(((i * 37 + (int)(vis.t * 60.0f)) & 15) - 8) * (1.0f / 24.0f)) * ((f32)nz * 0.01f);
-            pts[2 * i] = 14.0f + u * 212.0f;
-            pts[2 * i + 1] = clampf(108.0f - w * (12.0f + 24.0f * ((f32)sb * 0.01f)), 58.0f, 152.0f);
+        if (dot == 0) {
+            int sh = bp->sub_shape % 6;
+            f32 sc = 0.25f + 0.75f * sat((f32)bp->sub_lvl * 0.01f);
+            g_text(14.0f, 54.0f, BUSH_SUB_NAMES[sh], 8.5f, 1.15f, 0.78f, 0);
+            for (i = 0; i <= 64; i++) {
+                f32 u = (f32)i * (1.0f / 64.0f);
+                f32 ph = fractf(u * 2.0f);
+                f32 w = 0.0f;
+                if (sh == 0) w = sin_turns(ph);
+                else if (sh == 1) w = 1.0f - 4.0f * absf(fractf(ph + 0.25f) - 0.5f);
+                else if (sh == 2) w = ph < 0.5f ? 0.85f : -0.85f;
+                else if (sh == 3) w = 1.0f - 2.0f * ph;
+                else if (sh == 4) w = clampf(sin_turns(ph) * 2.4f, -0.88f, 0.88f);
+                else w = ph < 0.25f ? 0.90f : -0.55f;
+                pts[2 * i] = 14.0f + u * 212.0f;
+                pts[2 * i + 1] = 107.0f - w * 38.0f * sc;
+            }
+        } else {
+            int nt_id = bp->noise_col % 7;
+            f32 sc = 0.25f + 0.75f * sat((f32)bp->noise_lvl * 0.01f);
+            int step_div = 1 + (100 - (int)bp->noise_pitch) / 16;
+            g_text(14.0f, 54.0f, BUSH_NOISE_NAMES[nt_id], 8.5f, 1.15f, 0.78f, 0);
+            for (i = 0; i <= 64; i++) {
+                int qi = (nt_id == 4 || nt_id == 6) ? (i / step_div) * step_div : i;
+                uint32_t h = (uint32_t)(qi * 2654435761u + (uint32_t)(nt_id * 97));
+                f32 w = ((f32)((int)((h >> 16) & 255) - 128)) * (1.0f / 128.0f);
+                if (nt_id == 2 && i > 0)
+                    w = clampf(((107.0f - pts[2 * (i - 1) + 1]) / maxf(38.0f * sc, 1.0f)) * 0.72f + w * 0.45f, -1.0f, 1.0f);
+                pts[2 * i] = 14.0f + ((f32)i * (1.0f / 64.0f)) * 212.0f;
+                pts[2 * i + 1] = 107.0f - w * 38.0f * sc;
+            }
         }
-        g_mode(G_ADD); g_poly(pts, 49, 0, 3.6f, 0.28f); g_mode(G_MAX);
-        g_poly(pts, 49, 0, 1.8f, 0.98f);
-        draw_bush_pill_header(ET[tab], EP, 4, tab);
+        g_mode(G_ADD); g_poly(pts, 65, 0, 3.6f, 0.26f); g_mode(G_MAX);
+        g_poly(pts, 65, 0, 1.8f, 0.98f);
+        draw_bush_pill_header(ET[2], EP, 4, 2, dot, 2);
         for (i = 0; i < 4; i++) {
-            char vb[12]; f32 fr; int is_e = (i < 2);
-            if (i == 0) { put_s(vb, SHP[sh & 3]); fr = (f32)sh * (1.0f / 3.0f); }
-            else if (i == 1) { put_s(vb, OCT[oc % 3]); fr = (f32)oc * 0.5f; }
-            else if (i == 2) { put_s(put_i(vb, nz), "%"); fr = (f32)nz * 0.01f; }
-            else { put_s(put_i(vb, sb), "%"); fr = (f32)sb * 0.01f; }
-            pat_draw_hcol(i, KN[i], vb, fr, is_e, i == 0 ? 4 : i == 1 ? 3 : 0, 175.0f, 197.0f, 211.0f, 229.0f,
-                          13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
+            char vb[16];
+            if (dot == 0) {
+                static const char *const KN[4] = {"SHAPE", "OCTAVE", "SUB BUS", "LEVEL"};
+                if (i == 0) { put_s(vb, BUSH_SUB_NAMES[bp->sub_shape % 6]); draw_bush_knob(i, KN[i], vb, (f32)(bp->sub_shape % 6) * 0.2f, 0, 6, 0.0f); }
+                else if (i == 1) { put_bush_signed(vb, bp->sub_oct, 0); draw_bush_knob(i, KN[i], vb, ((f32)bp->sub_oct + 4.0f) * 0.125f, 1, 9, 0.0f); }
+                else if (i == 2) { put_s(vb, BUSH_SUB_BUS[bp->sub_bus % 3]); draw_bush_knob(i, KN[i], vb, (f32)(bp->sub_bus % 3) * 0.5f, 0, 3, 0.0f); }
+                else { put_s(put_i(vb, bp->sub_lvl), "%"); draw_bush_knob(i, KN[i], vb, (f32)bp->sub_lvl * 0.01f, 0, 0, mod_off[BM_DST_SUB_LVL]); }
+            } else {
+                static const char *const KN[4] = {"COLOR", "PITCH", "LEVEL", 0};
+                if (i == 0) { put_s(vb, BUSH_NOISE_NAMES[bp->noise_col % 7]); draw_bush_knob(i, KN[i], vb, (f32)(bp->noise_col % 7) * (1.0f / 6.0f), 0, 7, 0.0f); }
+                else if (i == 1) { put_s(put_i(vb, bp->noise_pitch), "%"); draw_bush_knob(i, KN[i], vb, (f32)bp->noise_pitch * 0.01f, 0, 0, 0.0f); }
+                else if (i == 2) { put_s(put_i(vb, bp->noise_lvl), "%"); draw_bush_knob(i, KN[i], vb, (f32)bp->noise_lvl * 0.01f, 0, 0, mod_off[BM_DST_NOISE_LVL]); }
+                else draw_bush_knob(i, 0, "", 0.0f, 0, 0, 0.0f);
+            }
         }
     } else {
-        /* FILTER: Live golden-amber MG LOW 24 LP/HP curve + resonant peak dot + DRIVE glow + MIX morph */
-        static const char *const KN[4] = {"CUTOFF", "RES", "DRIVE", "MIX"};
-        int ct = kn[2], rs = bush_p_get(9), dr = bush_p_get(10), mx = bush_p_get(11);
-        f32 cf = sat((f32)ct * 0.01f), rf = sat((f32)rs * 0.01f), mf = sat((f32)mx * 0.01f);
-        f32 pts[2 * 49];
+        int dot = bush_edit_dot[3] & 3;
+        int ft = bp->flt_type % 14;
+        f32 cf = clampf((f32)bp->flt_cut * 0.01f + mod_off[BM_DST_CUTOFF], 0.0f, 1.0f);
+        f32 rf = clampf((f32)bp->flt_res * 0.01f + mod_off[BM_DST_RES], 0.0f, 1.0f);
+        f32 mf = sat((f32)bp->flt_morph * 0.01f);
+        f32 mixf = sat((f32)bp->flt_mix * 0.01f);
+        f32 pts[2 * 65];
         draw_bush_grid_bg();
-        g_text(14.0f, 55.0f, "MG LOW 24", 8.5f, 1.15f, 0.76f, 0);
-        for (i = 0; i <= 48; i++) {
-            f32 u = (f32)i * (1.0f / 48.0f);
-            f32 d = u - (0.14f + 0.72f * cf);
-            f32 mag = d < 0.0f ? 0.58f : maxf(0.0f, 0.58f - d * 2.7f);
-            f32 pk = rf * 0.38f * exp2fx(-d * d * 180.0f);
-            f32 yv = lerpf(0.58f, clampf(mag + pk, 0.0f, 1.0f), mf);
+        g_text(14.0f, 54.0f, BUSH_FLT_NAMES[ft], 8.5f, 1.15f, 0.78f, 0);
+        for (i = 0; i <= 64; i++) {
+            f32 u = (f32)i * (1.0f / 64.0f);
+            f32 mag = bush_flt_ui_mag(ft, u, cf, rf, mf);
+            f32 yv = lerpf(0.55f, mag, mixf);
             pts[2 * i] = 14.0f + u * 212.0f;
-            pts[2 * i + 1] = 152.0f - yv * 86.0f;
+            pts[2 * i + 1] = 153.0f - yv * 88.0f;
         }
         g_mode(G_ADD);
-        for (i = 0; i < 48; i++)
-            g_rect(pts[2 * i], pts[2 * i + 1], 4.6f, 152.0f - pts[2 * i + 1], 0.14f + 0.08f * ((f32)dr * 0.01f));
-        g_poly(pts, 49, 0, 3.6f + 1.4f * ((f32)dr * 0.01f), 0.30f);
+        for (i = 0; i < 64; i++)
+            g_rect(pts[2 * i], pts[2 * i + 1], 3.4f, 153.0f - pts[2 * i + 1], 0.12f + 0.08f * ((f32)bp->flt_drv * 0.01f));
+        g_poly(pts, 65, 0, 3.6f, 0.28f);
         g_mode(G_MAX);
-        g_poly(pts, 49, 0, 1.8f, 1.0f);
-        g_disc(14.0f + (0.14f + 0.72f * cf) * 212.0f,
-               152.0f - lerpf(0.58f, clampf(0.58f + rf * 0.38f, 0.0f, 1.0f), mf) * 86.0f, 2.8f, 1.0f);
-        draw_bush_pill_header(ET[tab], EP, 4, tab);
+        g_poly(pts, 65, 0, 1.85f, 1.0f);
+        {
+            f32 cx = 14.0f + (0.12f + 0.76f * cf) * 212.0f;
+            int ci = iclamp((int)((0.12f + 0.76f * cf) * 64.0f + 0.5f), 0, 64);
+            g_disc(cx, pts[2 * ci + 1], 2.7f, 1.0f);
+        }
+        draw_bush_pill_header(ET[3], EP, 4, 3, dot, 4);
         for (i = 0; i < 4; i++) {
-            char vb[12]; f32 fr;
-            if (i == 0) { put_i(vb, ct); fr = cf; }
-            else if (i == 1) { put_s(put_i(vb, rs), "%"); fr = rf; }
-            else if (i == 2) { put_s(put_i(vb, dr), "%"); fr = (f32)dr * 0.01f; }
-            else { put_s(put_i(vb, mx), "%"); fr = mf; }
-            pat_draw_hcol(i, KN[i], vb, fr, 0, 0, 175.0f, 197.0f, 211.0f, 229.0f,
-                          13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
+            char vb[16];
+            if (dot == 0) {
+                static const char *const KN[4] = {"CUTOFF", "RES", "DRIVE", "MIX"};
+                const char *kl = (i == 3 && bp->flt_mix_mode) ? "LEVEL" : KN[i];
+                if (i == 0) { fmt_bush_hz(vb, bp->flt_cut); draw_bush_knob(i, kl, vb, (f32)bp->flt_cut * 0.01f, 0, 0, mod_off[BM_DST_CUTOFF]); }
+                else if (i == 1) { put_s(put_i(vb, bp->flt_res), "%"); draw_bush_knob(i, kl, vb, (f32)bp->flt_res * 0.01f, 0, 0, mod_off[BM_DST_RES]); }
+                else if (i == 2) { put_s(put_i(vb, bp->flt_drv), "%"); draw_bush_knob(i, kl, vb, (f32)bp->flt_drv * 0.01f, 0, 0, mod_off[BM_DST_DRIVE]); }
+                else { put_s(put_i(vb, bp->flt_mix), "%"); draw_bush_knob(i, kl, vb, (f32)bp->flt_mix * 0.01f, 0, 0, mod_off[BM_DST_FLT_MIX]); }
+            } else if (dot == 1) {
+                static const char *const KN[4] = {"MORPH", "KEYTRK", "ENV 2", "STEREO"};
+                if (i == 0) { put_s(put_i(vb, bp->flt_morph), "%"); draw_bush_knob(i, KN[i], vb, (f32)bp->flt_morph * 0.01f, 0, 0, 0.0f); }
+                else if (i == 1) { put_s(vb, bp->flt_keytrk ? "ON" : "OFF"); draw_bush_knob(i, KN[i], vb, (f32)(bp->flt_keytrk & 1), 0, 2, 0.0f); }
+                else if (i == 2) { put_bush_signed(vb, bp->flt_env2, "%"); draw_bush_knob(i, KN[i], vb, ((f32)bp->flt_env2 + 100.0f) * 0.005f, 1, 0, 0.0f); }
+                else { put_s(put_i(vb, bp->flt_stereo), "%"); draw_bush_knob(i, KN[i], vb, (f32)bp->flt_stereo * 0.01f, 0, 0, 0.0f); }
+            } else if (dot == 2) {
+                static const char *const KN[4] = {"OSC A", "OSC B", "SUB", "NOISE"};
+                int on = i == 0 ? ((bp->flt_route & 1u) != 0) :
+                         i == 1 ? ((bp->flt_route & 2u) != 0) :
+                         i == 2 ? (bp->sub_bus == 0) :
+                                  ((bp->flt_route & 4u) != 0);
+                put_s(vb, on ? "ON" : "OFF");
+                draw_bush_knob(i, KN[i], vb, on ? 1.0f : 0.0f, 0, 2, 0.0f);
+            } else {
+                if (i == 0) { put_s(vb, bp->flt_mix_mode ? "LEVEL" : "MIX"); draw_bush_knob(0, "MIX MODE", vb, (f32)(bp->flt_mix_mode & 1), 0, 2, 0.0f); }
+                else draw_bush_knob(i, 0, "", 0.0f, 0, 0, 0.0f);
+            }
         }
     }
 }
@@ -2554,132 +3201,303 @@ static SMALL void draw_page(void)
     f32 intro = ease_out(page_t / 0.22f);
     int has_gfx = (page == PG_ENV || page == PG_LFO);
     if (st.inst == 15 && (page == PG_ENV || page == PG_LFO || page == PG_FX) && !pt_held) {
+        BushPatch *bp = bush_patch();
+        f32 env_x[2], lfo_ph[2], mod_off[BM_NDST];
+        g_mode(G_MAX);
+        g_dim(1.0f);
+        g_origin(0.0f, 0.0f);
+        bush_ui_telemetry(env_x, lfo_ph, mod_off);
         if (page == PG_ENV) {
             static const char *const EP[3] = {"ENV 1", "ENV 2", "MATRIX"};
             int et = bush_env_tab % 3;
             if (et == 2) {
-                draw_bush_dense_canyon(st.ip[15].algo, KNOBS_NOW(15)[0], KNOBS_NOW(15)[1], 75, 0, 1);
-                draw_bush_pill_header(EP[et], EP, 3, et);
+                draw_bush_pill_header("MATRIX", EP, 3, 2, bush_mat_dot % 3, 3);
                 draw_bush_matrix_canvas();
                 return;
             }
-            /* Live golden-amber exponential ADSR / Mod-Env curve on subtle hairline grid */
-            draw_bush_grid_bg();
             {
-                f32 a = (f32)ui_val_get(PG_ENV, 0) * 0.01f, dc = (f32)ui_val_get(PG_ENV, 1) * 0.01f;
-                f32 su = et == 0 ? (f32)ui_val_get(PG_ENV, 2) * 0.01f : 0.0f;
-                f32 rl = et == 0 ? (f32)ui_val_get(PG_ENV, 3) * 0.01f : 0.15f;
-                f32 xa = 16.0f + a * 52.0f, xd = xa + 24.0f + dc * 76.0f, xs = et == 0 ? 182.0f : xd, xr = minf(224.0f, xs + 10.0f + rl * 34.0f);
-                f32 yt = 60.0f, yb = 152.0f, ys = yb - su * (yb - yt);
-                f32 pts[2 * 41];
-                for (i = 0; i <= 40; i++) {
-                    f32 x = lerpf(16.0f, 224.0f, (f32)i * (1.0f / 40.0f)), y;
-                    if (x <= xa) y = lerpf(yb, yt, (xa > 16.0f) ? (x - 16.0f) / (xa - 16.0f) : 1.0f);
-                    else if (x <= xd) { f32 u = (x - xa) / maxf(xd - xa, 1.0f); y = ys + (yt - ys) * exp2fx(-u * 3.8f); }
-                    else if (x <= xs) y = ys;
-                    else if (x <= xr) { f32 u = (x - xs) / maxf(xr - xs, 1.0f); y = yb + (ys - yb) * exp2fx(-u * 3.8f); }
-                    else y = yb;
-                    pts[2 * i] = x; pts[2 * i + 1] = y;
+                const BushEnv *ev = &bp->env[et];
+                int dot = bush_env_dot[et] & 1;
+                f32 a = (f32)ev->atk * 0.01f, hd = (f32)ev->hold * 0.01f;
+                f32 dc = (f32)ev->dec * 0.01f, su = (f32)ev->sus * 0.01f, rl = (f32)ev->rel * 0.01f;
+                f32 xa = 16.0f + a * 44.0f;
+                f32 xh = xa + hd * 28.0f;
+                f32 xd = xh + 18.0f + dc * 58.0f;
+                f32 xs = maxf(xd, 178.0f);
+                f32 xr = minf(224.0f, xs + 8.0f + rl * 38.0f);
+                f32 yt = 59.0f, yb = 152.0f, ys = yb - su * (yb - yt);
+                f32 ac = (f32)ev->a_crv * 0.01f, dcv = (f32)ev->d_crv * 0.01f, rc = (f32)ev->r_crv * 0.01f;
+                f32 pts[2 * 49];
+                draw_bush_grid_bg();
+                for (i = 0; i <= 48; i++) {
+                    f32 x = lerpf(16.0f, 224.0f, (f32)i * (1.0f / 48.0f)), y;
+                    if (x <= xa) {
+                        f32 u = (xa > 16.0f) ? (x - 16.0f) / (xa - 16.0f) : 1.0f;
+                        f32 cu = ac >= 0.0f ? lerpf(u, 1.0f - (1.0f - u) * (1.0f - u), ac) : lerpf(u, u * u, -ac);
+                        y = lerpf(yb, yt, cu);
+                    } else if (x <= xh) {
+                        y = yt;
+                    } else if (x <= xd) {
+                        f32 u = (x - xh) / maxf(xd - xh, 1.0f);
+                        f32 e = exp2fx(-u * (3.6f - 2.0f * dcv));
+                        y = ys + (yt - ys) * sat((e - exp2fx(-(3.6f - 2.0f * dcv))) / (1.0f - exp2fx(-(3.6f - 2.0f * dcv))));
+                    } else if (x <= xs) {
+                        y = ys;
+                    } else if (x <= xr) {
+                        f32 u = (x - xs) / maxf(xr - xs, 1.0f);
+                        f32 e = exp2fx(-u * (3.6f - 2.0f * rc));
+                        y = yb + (ys - yb) * sat((e - exp2fx(-(3.6f - 2.0f * rc))) / (1.0f - exp2fx(-(3.6f - 2.0f * rc))));
+                    } else {
+                        y = yb;
+                    }
+                    pts[2 * i] = x;
+                    pts[2 * i + 1] = y;
                 }
                 g_mode(G_ADD);
-                for (i = 0; i < 40; i++) g_rect(pts[2 * i], pts[2 * i + 1], 5.4f, yb - pts[2 * i + 1], 0.14f);
-                g_poly(pts, 41, 0, 3.6f, 0.28f);
+                for (i = 0; i < 48; i++)
+                    g_rect(pts[2 * i], pts[2 * i + 1], 4.4f, yb - pts[2 * i + 1], 0.13f);
+                g_poly(pts, 49, 0, 3.5f, 0.28f);
                 g_mode(G_MAX);
-                g_poly(pts, 41, 0, 1.8f, 1.0f);
-                g_disc(16.0f, pts[1], 2.5f, 1.0f);
-                g_disc(224.0f, pts[81], 2.5f, 1.0f);
+                g_poly(pts, 49, 0, 1.85f, 1.0f);
+                g_disc(xa, yt, 2.3f, 1.0f);
+                if (ev->hold > 0) g_disc(xh, yt, 2.3f, 1.0f);
+                g_disc(xs, ys, 2.3f, 1.0f);
+                if (env_x[et] > 0.01f) {
+                    f32 ex = lerpf(16.0f, 224.0f, sat(env_x[et]));
+                    int ei_idx = iclamp((int)(sat(env_x[et]) * 48.0f + 0.5f), 0, 48);
+                    g_line(ex, yt, ex, yb, 1.0f, 0.45f);
+                    g_disc(ex, pts[2 * ei_idx + 1], 2.7f, 1.0f);
+                }
+                draw_bush_pill_header(EP[et], EP, 3, et, dot, 2);
+                for (i = 0; i < 4; i++) {
+                    char vb[16];
+                    if (dot == 0) {
+                        static const char *const KN[4] = {"ATTACK", "DECAY", "SUSTAIN", "RELEASE"};
+                        if (i == 0) { fmt_bush_env_ms(vb, ev->atk, 0); draw_bush_knob(i, KN[i], vb, a, 0, 0, 0.0f); }
+                        else if (i == 1) { fmt_bush_env_ms(vb, ev->dec, 0); draw_bush_knob(i, KN[i], vb, dc, 0, 0, 0.0f); }
+                        else if (i == 2) {
+                            if (et == 0 && ev->sus == 0) put_s(vb, "-INF DB");
+                            else if (et == 0) { int db = (int)(-36.0f * (1.0f - su) - 0.4f); put_s(put_i(vb, db), " DB"); }
+                            else put_s(put_i(vb, ev->sus), "%");
+                            draw_bush_knob(i, KN[i], vb, su, 0, 0, 0.0f);
+                        } else { fmt_bush_env_ms(vb, ev->rel, 0); draw_bush_knob(i, KN[i], vb, rl, 0, 0, 0.0f); }
+                    } else {
+                        static const char *const KN[4] = {"HOLD", "A CURVE", "D CURVE", "R CURVE"};
+                        if (i == 0) { fmt_bush_env_ms(vb, ev->hold, 1); draw_bush_knob(i, KN[i], vb, hd, 0, 0, 0.0f); }
+                        else if (i == 1) { put_bush_signed(vb, ev->a_crv, "%"); draw_bush_knob(i, KN[i], vb, ((f32)ev->a_crv + 100.0f) * 0.005f, 1, 0, 0.0f); }
+                        else if (i == 2) { put_bush_signed(vb, ev->d_crv, "%"); draw_bush_knob(i, KN[i], vb, ((f32)ev->d_crv + 100.0f) * 0.005f, 1, 0, 0.0f); }
+                        else { put_bush_signed(vb, ev->r_crv, "%"); draw_bush_knob(i, KN[i], vb, ((f32)ev->r_crv + 100.0f) * 0.005f, 1, 0, 0.0f); }
+                    }
+                }
+                return;
             }
-            draw_bush_pill_header(EP[et], EP, 3, et);
         } else if (page == PG_LFO) {
             static const char *const LP[4] = {"LFO 1", "LFO 2", "CHAOS", "MATRIX"};
             int lt = bush_lfo_tab % 4;
             if (lt == 3) {
-                draw_bush_dense_canyon(st.ip[15].algo, KNOBS_NOW(15)[0], KNOBS_NOW(15)[1], 75, 0, 1);
-                draw_bush_pill_header(LP[lt], LP, 4, lt);
+                draw_bush_pill_header("MATRIX", LP, 4, 3, bush_mat_dot % 3, 3);
                 draw_bush_matrix_canvas();
                 return;
             }
             if (lt == 2) {
-                /* CHAOS: Side-by-side LORENZ & ROSSLER attractors in golden-amber BOB OS grammar */
                 static const char *const KN[4] = {"CHAOS 1", "BPM", "CHAOS 2", "BPM"};
-                f32 ch[4], pts[2 * 33];
+                f32 ch[4], pts[2 * 37];
                 bush_chaos_state(ch);
-                g_line(120.0f, 58.0f, 120.0f, 154.0f, 1.0f, 0.14f);
-                g_text(14.0f, 56.0f, "LORENZ", 8.5f, 1.15f, 0.76f, 0);
-                g_text(128.0f, 56.0f, "ROSSLER", 8.5f, 1.15f, 0.76f, 0);
-                for (i = 0; i <= 32; i++) {
-                    f32 u = (f32)i * (1.0f / 32.0f);
-                    pts[2 * i] = 64.0f + 38.0f * sin_turns(u + vis.t * 0.25f);
-                    pts[2 * i + 1] = 108.0f + 22.0f * sin_turns(u * 2.0f + ch[0] * 0.3f);
+                g_line(120.0f, 56.0f, 120.0f, 155.0f, 1.0f, 0.14f);
+                g_text(14.0f, 55.0f, "LORENZ", 8.5f, 1.15f, 0.78f, 0);
+                g_text(128.0f, 55.0f, "ROSSLER", 8.5f, 1.15f, 0.78f, 0);
+                for (i = 0; i <= 36; i++) {
+                    f32 u = (f32)i * (1.0f / 36.0f);
+                    pts[2 * i] = 64.0f + 38.0f * sin_turns(u + vis.t * 0.22f);
+                    pts[2 * i + 1] = 109.0f + 23.0f * sin_turns(u * 2.0f + ch[0] * 0.28f);
                 }
-                g_poly(pts, 33, 0, 1.2f, 0.65f);
-                g_disc(64.0f + ch[0] * 36.0f, 108.0f + ch[1] * 22.0f, 2.8f, 1.0f);
-                for (i = 0; i <= 32; i++) {
-                    f32 u = (f32)i * (1.0f / 32.0f), rad = 10.0f + u * 26.0f;
-                    pts[2 * i] = 176.0f + rad * cos_turns(u * 2.5f + vis.t * 0.2f);
-                    pts[2 * i + 1] = 108.0f + rad * 0.65f * sin_turns(u * 2.5f + vis.t * 0.2f);
+                g_poly(pts, 37, 0, 1.25f, 0.64f);
+                g_disc(64.0f + ch[0] * 36.0f, 109.0f + ch[1] * 22.0f, 2.9f, 1.0f);
+                for (i = 0; i <= 36; i++) {
+                    f32 u = (f32)i * (1.0f / 36.0f), rad = 10.0f + u * 27.0f;
+                    pts[2 * i] = 176.0f + rad * cos_turns(u * 2.5f + vis.t * 0.18f);
+                    pts[2 * i + 1] = 109.0f + rad * 0.65f * sin_turns(u * 2.5f + vis.t * 0.18f);
                 }
-                g_poly(pts, 33, 0, 1.2f, 0.65f);
-                g_disc(176.0f + ch[2] * 32.0f, 108.0f + ch[3] * 20.0f, 2.8f, 1.0f);
-                draw_bush_pill_header(LP[lt], LP, 4, lt);
+                g_poly(pts, 37, 0, 1.25f, 0.64f);
+                g_disc(176.0f + ch[2] * 32.0f, 109.0f + ch[3] * 20.0f, 2.9f, 1.0f);
+                draw_bush_pill_header("CHAOS", LP, 4, 2, 0, 1);
                 for (i = 0; i < 4; i++) {
-                    char vb[12]; f32 fr; int is_e = (i == 1 || i == 3);
-                    int v = bush_p_get(12 + i);
-                    if (is_e) { put_s(vb, v ? "SYNC" : "OFF"); fr = (f32)v; }
-                    else { put_s(put_i(vb, v), "%"); fr = (f32)v * 0.01f; }
-                    pat_draw_hcol(i, KN[i], vb, fr, is_e, is_e ? 2 : 0, 175.0f, 197.0f, 211.0f, 229.0f,
-                                  13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
+                    char vb[16];
+                    int ci = i >> 1;
+                    if ((i & 1) == 0) {
+                        if (bp->chaos_bpm[ci]) {
+                            int si = bp->chaos_rate[ci] < 19 ? bp->chaos_rate[ci] : 7;
+                            put_s(vb, BUSH_SYNC_NAMES[si]);
+                            draw_bush_knob(i, KN[i], vb, (f32)si * (1.0f / 18.0f), 0, 0, 0.0f);
+                        } else {
+                            fmt_bush_lfo_hz(vb, bp->chaos_rate[ci]);
+                            draw_bush_knob(i, KN[i], vb, (f32)bp->chaos_rate[ci] * 0.01f, 0, 0, 0.0f);
+                        }
+                    } else {
+                        int on = bp->chaos_bpm[ci] & 1;
+                        put_s(vb, on ? "ON" : "OFF");
+                        draw_bush_knob(i, KN[i], vb, (f32)on, 0, 2, 0.0f);
+                    }
                 }
                 return;
             }
-            /* LFO 1 / LFO 2: Live golden-amber waveform + shaded fill + moving playhead line & dot */
-            draw_bush_grid_bg();
             {
-                int sh = ui_val_get(PG_LFO, 0);
-                f32 ph = fractf(vis.t * (0.25f + 0.02f * (f32)ui_val_get(PG_LFO, 1)));
+                const BushLfo *lf = &bp->lfo[lt];
+                int dot = bush_lfo_dot[lt] & 3;
+                f32 ph = fractf(lfo_ph[lt]);
                 f32 pts[2 * 49], py_cur;
-                g_text(224.0f, 55.0f, "RETRIG", 8.0f, 1.1f, 0.72f, 2);
+                int ms = bush_lfo_primary_slot(bp, lt, 0);
+                draw_bush_grid_bg();
+                g_text(224.0f, 54.0f, BUSH_LFO_MODES[lf->mode % 3], 8.2f, 1.1f, 0.75f, 2);
                 for (i = 0; i <= 48; i++) {
-                    f32 u = (f32)i * (1.0f / 48.0f), w;
-                    if (sh == 0) w = 0.5f + 0.5f * sin_turns(u);
-                    else if (sh == 1) w = 1.0f - absf(2.0f * u - 1.0f);
-                    else if (sh == 2) w = 1.0f - u;
-                    else if (sh == 3) w = u;
-                    else w = u < 0.5f ? 1.0f : 0.0f;
+                    f32 u = (f32)i * (1.0f / 48.0f);
+                    f32 w;
+                    if (lf->random == 1) {
+                        int step_i = (i / 6) * 6;
+                        uint32_t h = (uint32_t)(step_i * 2246822519u + (uint32_t)(lt * 131));
+                        w = (f32)((h >> 16) & 255) * (1.0f / 255.0f);
+                    } else if (lf->random == 2) {
+                        w = 0.5f + 0.34f * sin_turns(u * 2.0f + 0.13f) + 0.14f * sin_turns(u * 5.0f);
+                    } else {
+                        w = bush_lfo_shape_eval(lf, u);
+                    }
                     pts[2 * i] = 14.0f + u * 212.0f;
-                    pts[2 * i + 1] = 152.0f - w * 86.0f;
+                    pts[2 * i + 1] = 152.0f - clampf(w, 0.0f, 1.0f) * 86.0f;
                 }
                 g_mode(G_ADD);
-                for (i = 0; i < 48; i++) g_rect(pts[2 * i], pts[2 * i + 1], 4.6f, 152.0f - pts[2 * i + 1], 0.14f);
-                g_poly(pts, 49, 0, 3.6f, 0.28f);
+                for (i = 0; i < 48; i++)
+                    g_rect(pts[2 * i], pts[2 * i + 1], 4.5f, 152.0f - pts[2 * i + 1], 0.13f);
+                g_poly(pts, 49, 0, 3.5f, 0.28f);
                 g_mode(G_MAX);
-                g_poly(pts, 49, 0, 1.8f, 1.0f);
-                py_cur = pts[2 * iclamp((int)(ph * 48.0f), 0, 48) + 1];
-                g_line(14.0f + ph * 212.0f, 60.0f, 14.0f + ph * 212.0f, 152.0f, 1.1f, 0.55f);
+                g_poly(pts, 49, 0, 1.85f, 1.0f);
+                g_disc(14.0f, pts[1], 2.4f, 1.0f);
+                g_disc(226.0f, pts[97], 2.4f, 1.0f);
+                if (lf->pt_x > 0) {
+                    f32 ex = 14.0f + sat((f32)lf->pt_x * 0.01f) * 212.0f;
+                    f32 ey = 152.0f - sat((f32)lf->pt_y * 0.01f) * 86.0f;
+                    g_disc(ex, ey, 2.8f, 1.0f);
+                }
+                py_cur = pts[2 * iclamp((int)(ph * 48.0f + 0.5f), 0, 48) + 1];
+                g_line(14.0f + ph * 212.0f, 59.0f, 14.0f + ph * 212.0f, 152.0f, 1.1f, 0.52f);
                 g_disc(14.0f + ph * 212.0f, py_cur, 2.8f, 1.0f);
+                draw_bush_pill_header(LP[lt], LP, 4, lt, dot, 4);
+                for (i = 0; i < 4; i++) {
+                    char vb[16];
+                    if (dot == 0) {
+                        static const char *const KN[4] = {"RATE", "SKEW", "DEST", "AMOUNT"};
+                        f32 rt_md = lt == 0 ? mod_off[BM_DST_LFO1_RATE] : mod_off[BM_DST_LFO2_RATE];
+                        if (i == 0) {
+                            if (lf->bpm_sync) {
+                                int si = lf->rate < 19 ? lf->rate : 7;
+                                put_s(vb, BUSH_SYNC_NAMES[si]);
+                                draw_bush_knob(i, KN[i], vb, (f32)si * (1.0f / 18.0f), 0, 0, rt_md);
+                            } else {
+                                fmt_bush_lfo_hz(vb, lf->rate);
+                                draw_bush_knob(i, KN[i], vb, (f32)lf->rate * 0.01f, 0, 0, rt_md);
+                            }
+                        } else if (i == 1) {
+                            if (lf->skew == 0) put_s(vb, "SAW DN");
+                            else if (lf->skew == 50) put_s(vb, "TRI");
+                            else if (lf->skew == 100) put_s(vb, "SAW UP");
+                            else put_s(put_i(vb, lf->skew), "%");
+                            draw_bush_knob(i, KN[i], vb, (f32)lf->skew * 0.01f, 0, 0, 0.0f);
+                        } else if (i == 2) {
+                            int dst = ms >= 0 ? (bp->mat[ms].dst % BM_NDST) : 0;
+                            put_s(vb, BUSH_DST_NAMES[dst]);
+                            draw_bush_knob(i, KN[i], vb, (f32)dst / (f32)(BM_NDST - 1), 0, 0, 0.0f);
+                        } else {
+                            int amt = ms >= 0 ? bp->mat[ms].amt : 0;
+                            put_bush_signed(vb, amt, "%");
+                            draw_bush_knob(i, KN[i], vb, ((f32)amt + 100.0f) * 0.005f, 1, 0, 0.0f);
+                        }
+                    } else if (dot == 1) {
+                        static const char *const KN[4] = {"BPM", "MODE", "PHASE", "BIPOLAR"};
+                        if (i == 0) { put_s(vb, lf->bpm_sync ? "ON" : "OFF"); draw_bush_knob(i, KN[i], vb, (f32)(lf->bpm_sync & 1), 0, 2, 0.0f); }
+                        else if (i == 1) { put_s(vb, BUSH_LFO_MODES[lf->mode % 3]); draw_bush_knob(i, KN[i], vb, (f32)(lf->mode % 3) * 0.5f, 0, 3, 0.0f); }
+                        else if (i == 2) { put_s(put_i(vb, (lf->phase * 360) / 100), "DG"); draw_bush_knob(i, KN[i], vb, (f32)lf->phase * 0.01f, 0, 0, 0.0f); }
+                        else { put_s(vb, lf->bipolar ? "BI" : "UNI"); draw_bush_knob(i, KN[i], vb, (f32)(lf->bipolar & 1), 0, 2, 0.0f); }
+                    } else if (dot == 2) {
+                        static const char *const KN[4] = {"START", "PEAK", "END", "RANDOM"};
+                        if (i == 0) { put_s(put_i(vb, lf->start), "%"); draw_bush_knob(i, KN[i], vb, (f32)lf->start * 0.01f, 0, 0, 0.0f); }
+                        else if (i == 1) { put_s(put_i(vb, lf->peak), "%"); draw_bush_knob(i, KN[i], vb, (f32)lf->peak * 0.01f, 0, 0, 0.0f); }
+                        else if (i == 2) { put_s(put_i(vb, lf->end_lv), "%"); draw_bush_knob(i, KN[i], vb, (f32)lf->end_lv * 0.01f, 0, 0, 0.0f); }
+                        else { put_s(vb, BUSH_LFO_RAND[lf->random % 3]); draw_bush_knob(i, KN[i], vb, (f32)(lf->random % 3) * 0.5f, 0, 3, 0.0f); }
+                    } else {
+                        static const char *const KN[4] = {"POINT X", "POINT Y", "SMOOTH", "DEPTH"};
+                        if (i == 0) { if (!lf->pt_x) put_s(vb, "OFF"); else put_s(put_i(vb, lf->pt_x), "%"); draw_bush_knob(i, KN[i], vb, (f32)lf->pt_x * 0.01f, 0, 0, 0.0f); }
+                        else if (i == 1) { put_s(put_i(vb, lf->pt_y), "%"); draw_bush_knob(i, KN[i], vb, (f32)lf->pt_y * 0.01f, 0, 0, 0.0f); }
+                        else if (i == 2) { put_s(put_i(vb, lf->smooth), "%"); draw_bush_knob(i, KN[i], vb, (f32)lf->smooth * 0.01f, 0, 0, 0.0f); }
+                        else { put_s(put_i(vb, lf->depth), "%"); draw_bush_knob(i, KN[i], vb, (f32)lf->depth * 0.01f, 0, 0, 0.0f); }
+                    }
+                }
+                return;
             }
-            draw_bush_pill_header(LP[lt], LP, 4, lt);
         } else {
-            static const char *const FP[1] = {"PATTERN FX"};
-            draw_bush_dense_canyon(st.ip[15].algo, KNOBS_NOW(15)[0], KNOBS_NOW(15)[1], 75, 0, 0);
-            draw_bush_pill_header("FX", FP, 1, 0);
+            /* PG_FX on BUSH: [DELAY] [REVERB] pill bar + live calculated delay MS readout + V2.26 LOFI toggle */
+            static const char *const FP[2] = {"DELAY", "REVERB"};
+            static const f32 ECHO_BEATS[8] = {0.125f, 0.25f, 0.3333f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
+            const SqPattern *pat = sq_pattern();
+            int ft = bush_fx_tab & 1;
+            int lofi = fx_echo_lofi_get();
+            int ti = pat->fx[1] < 8 ? pat->fx[1] : 4;
+            sq_info(&sqi);
+            draw_bush_grid_bg();
+            if (ft == 0) {
+                static const char *const KN[4] = {"ECHO", "TIME", "TONE", "LOFI"};
+                f32 ech = (f32)pat->fx[0] * 0.01f;
+                f32 beat_ms = 60000.0f / (f32)iclamp((int)st.glo[0], 40, 240);
+                int max_ms = lofi ? 1433 : 716;
+                int dly_ms = iclamp((int)(beat_ms * ECHO_BEATS[ti] + 0.5f), 10, max_ms);
+                char ms_buf[20];
+                g_text(14.0f, 54.0f, lofi ? "LOFI 1/4 SR" : "STEREO DUB", 8.5f, 1.15f, 0.78f, 0);
+                for (i = 0; i < 6; i++) {
+                    f32 bx = 22.0f + (f32)i * 23.0f;
+                    f32 decay = exp2fx(-(f32)i * (1.25f - 0.75f * ech));
+                    f32 bh = (12.0f + 68.0f * ech) * decay;
+                    g_rect(bx, 152.0f - bh, 11.0f, bh, 0.22f + 0.65f * decay);
+                    g_line(bx, 152.0f - bh, bx + 11.0f, 152.0f - bh, 2.0f, 0.95f);
+                }
+                g_text(226.0f, 139.0f, O_TIME[ti], 8.2f, 1.1f, 0.82f, 2);
+                put_s(put_i(ms_buf, dly_ms), " MS");
+                g_text(226.0f, 151.0f, ms_buf, 8.2f, 1.1f, 0.70f, 2);
+                draw_bush_pill_header("FX", FP, 2, 0, 0, 2);
+                for (i = 0; i < 4; i++) {
+                    char vb[16];
+                    if (i == 0) { put_s(put_i(vb, pat->fx[0]), "%"); draw_bush_knob(i, KN[i], vb, ech, 0, 0, 0.0f); }
+                    else if (i == 1) { put_s(vb, O_TIME[ti]); draw_bush_knob(i, KN[i], vb, (f32)ti * (1.0f / 7.0f), 0, 8, 0.0f); }
+                    else if (i == 2) { put_bush_signed(vb, (int)pat->fx[3] - 50, 0); draw_bush_knob(i, KN[i], vb, (f32)pat->fx[3] * 0.01f, 1, 0, 0.0f); }
+                    else { put_s(vb, lofi ? "ON" : "OFF"); draw_bush_knob(i, KN[i], vb, (f32)lofi, 0, 2, 0.0f); }
+                }
+            } else {
+                static const char *const KN[4] = {"SPACE", "TONE", "TRK SND", "DLY SND"};
+                const SqTrack *tk = &pat->trk[sqi.sel];
+                f32 sp = (f32)pat->fx[2] * 0.01f;
+                f32 pts[2 * 49];
+                g_text(14.0f, 54.0f, "LUSH HALL", 8.5f, 1.15f, 0.78f, 0);
+                for (i = 0; i <= 48; i++) {
+                    f32 u = (f32)i * (1.0f / 48.0f);
+                    f32 env_r = exp2fx(-u * (4.2f - 2.6f * sp)) * (0.25f + 0.75f * sp);
+                    f32 rip = 1.0f + 0.12f * sin_turns(u * 9.0f);
+                    pts[2 * i] = 14.0f + u * 212.0f;
+                    pts[2 * i + 1] = 152.0f - clampf(env_r * rip, 0.0f, 1.0f) * 84.0f;
+                }
+                g_mode(G_ADD);
+                for (i = 0; i < 48; i++)
+                    g_rect(pts[2 * i], pts[2 * i + 1], 4.5f, 152.0f - pts[2 * i + 1], 0.14f);
+                g_poly(pts, 49, 0, 3.5f, 0.28f);
+                g_mode(G_MAX);
+                g_poly(pts, 49, 0, 1.85f, 1.0f);
+                draw_bush_pill_header("FX", FP, 2, 1, 1, 2);
+                for (i = 0; i < 4; i++) {
+                    char vb[16];
+                    if (i == 0) { put_s(put_i(vb, pat->fx[2]), "%"); draw_bush_knob(i, KN[i], vb, sp, 0, 0, 0.0f); }
+                    else if (i == 1) { put_bush_signed(vb, (int)pat->fx[3] - 50, 0); draw_bush_knob(i, KN[i], vb, (f32)pat->fx[3] * 0.01f, 1, 0, 0.0f); }
+                    else if (i == 2) { put_s(put_i(vb, tk->send_space), "%"); draw_bush_knob(i, KN[i], vb, (f32)tk->send_space * 0.01f, 0, 0, 0.0f); }
+                    else { put_s(put_i(vb, tk->send_echo), "%"); draw_bush_knob(i, KN[i], vb, (f32)tk->send_echo * 0.01f, 0, 0, 0.0f); }
+                }
+            }
+            return;
         }
-        pat_draw_page_lock(page);
-        for (i = 0; i < 4; i++) {
-            const ParamDef *p = ui_param_cur(page, i);
-            int locked = 0, raw_v = ui_val_get(page, i);
-            int v = (page == PG_LFO && lfo_sub) || (page == PG_ENV && env_sub)
-                    ? raw_v : pat_shown(page, i, raw_v, &locked);
-            f32 tgt = ui_col_frac(page, i, v);
-            spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
-            ui_val_text(page, i, v, buf);
-            pat_draw_hcol(i, p->name, buf, col_v[i], p->kind == PK_ENUM, p->kind == PK_ENUM ? p->max + 1 : 0,
-                          175.0f, 197.0f, 211.0f, 229.0f, 13.5f, 8.5f, i == active_col,
-                          (i == active_col ? 1.0f : 0.65f) * intro);
-            if (locked)
-                g_disc(30.0f + (f32)i * 60.0f, 170.0f, 2.2f, 1.0f);
-        }
-        return;
     }
     if (g_text_w(title, 22.0f) > 130.0f)
         fit_text(75.0f, 8.0f, title, 22.0f, 130.0f, 1.0f);
@@ -2749,6 +3567,11 @@ SMALL void ui_frame(uint32_t now_ms)
     tsec += dt;
     sq_panel_sync();                             /* (once a frame, so the picture sees one instrument) */
     holds();
+    if (bush_algo_pend >= 0 && now - bush_algo_ms >= 150u) {
+        bush_on_algo_change(bush_algo_pend);
+        bush_algo_pend = -1;
+        mark_dirty();
+    }
     boot_tick(dt);
     pat_frame();
 
@@ -2848,6 +3671,9 @@ SMALL void ui_init(void)
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
     seq_tap_ms = 0;
+    bush_edit_tab = 0;
+    bush_algo_ms = 0;
+    bush_algo_pend = -1;
     fx_let_go();
     pat_init();
     glob_held = -1;
@@ -3099,6 +3925,8 @@ SMALL uint32_t h1_button_leds(void)
         return m;
     }
     if (st.inst == 7 && urch_fm_page > 0 && page == PG_HOME)
+        m |= 1u << H1_BTN_EDIT;
+    if (st.inst == 15 && bush_edit_tab > 0 && page == PG_HOME)
         m |= 1u << H1_BTN_EDIT;
     if (pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
     if (pt_mode == PM_EUCLID) {

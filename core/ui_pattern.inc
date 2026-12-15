@@ -1922,12 +1922,12 @@ static SMALL void draw_synth_columns(int s)
     if (lp == 1) {                               /* TRIG 1 */
         const SqStep *q = sq_step(sqi.sel, s);
         if (pt_drums()) {
-            int dr = pt_step_drum(q), row = 0;
-            if (dr >= 0) {
-                for (row = 0; row < SQ_DRUMS && DRUM_OF[row] != dr; row++)
+            int drm = pt_step_drum(q), row = 0;
+            if (drm >= 0) {
+                for (row = 0; row < SQ_DRUMS && DRUM_OF[row] != drm; row++)
                     ;
             }
-            put_s(buf, dr >= 0 ? DRUM_SHORT[dr] : "-");
+            put_s(buf, drm >= 0 ? DRUM_SHORT[drm] : "-");
             pt_drum_col(0, "DRUM", buf, (f32)row / (f32)(SQ_DRUMS - 1), 2, 7, 0, 0);
         } else {
             if (q->note[0] && q->note[0] <= 128) pt_note_name(q->note[0] - 1, buf);

@@ -7,6 +7,7 @@
 #define ECHO_N 32768u
 static int16_t echo_buf[ECHO_N] H1_POOL;
 static uint32_t echo_w, echo_idle;
+static int echo_lofi_was;
 static f32 echo_t = 4000.0f, echo_lp, echo_hp, echo_ol, echo_or;
 static f32 send_s, fb_s, wet_s, room_s, rev_hp;
 
@@ -208,6 +209,7 @@ void fx_init(f32 sr)
     int c, i;
     SRf = sr;
     echo_idle = 0;
+    echo_lofi_was = 0;
     echo_lp = echo_hp = echo_ol = echo_or = rev_hp = 0.0f;
     pfx_mask = pfx_prev = 0;
     pfx_w = 0;
@@ -309,46 +311,86 @@ void fx_block_sends(f32 *l, f32 *r, const f32 *dl, const f32 *dr, const f32 *rl,
         }
     }
 
-    /* ECHO */
-    x = (pm >> 14 & 1u) ? 0.92f : (f32)ip->fx[0] * 0.01f;
-    send = x * 0.85f;
-    fb = (pm >> 14 & 1u) ? 0.82f : (x > 0.0f ? 0.22f + 0.56f * x : 0.0f);
-    tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * 0.5f;
-    while (tgt > 15800.0f)
-        tgt *= 0.5f;
-    if (tgt < 24.0f)
-        tgt = 24.0f;
-    if (send > 0.0f || send_s >= 1e-4f || fb_s >= 1e-4f)
-        echo_idle = 2500u;
-    if (echo_idle > 0u) {
-        if (send == 0.0f && send_s < 1e-4f && fb_s < 1e-4f)
-            echo_idle--;
-        for (n = 0; n < CTRL; n += 2) {
-            f32 in, tl, tr, fb_sig, w, dl_out, dr_out;
-            send_s += (send - send_s) * 0.02f;
-            fb_s += (fb - fb_s) * 0.02f;
-            echo_t += (tgt - echo_t) * 0.0012f;
-            in = (el[n] + er[n] + el[n + 1] + er[n + 1]) * 0.25f * send_s;
-            tl = echo_read(echo_t);
-            tr = echo_read(echo_t * 2.0f);
-            /* Dub tape feedback: warm LP roll-off + ~160 Hz HPF so sub-bass never muddies repeats */
-            echo_lp += (tr * fb_s - echo_lp) * 0.36f;
-            echo_hp += (echo_lp - echo_hp) * 0.045f;
-            fb_sig = echo_lp - echo_hp;
-            w = softclip((in + fb_sig) * 1.12f) * (32767.0f / 1.12f);
-            echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
-            echo_w++;
-            dl_out = tl - tr * 0.14f;
-            dr_out = tr - tl * 0.14f;
-            l[n] += (echo_ol + dl_out) * 0.5f;
-            r[n] += (echo_or + dr_out) * 0.5f;
-            l[n + 1] += dl_out;
-            r[n + 1] += dr_out;
-            echo_ol = dl_out;
-            echo_or = dr_out;
+    /* ECHO (standard 1/2 SR = 22.05 kHz; V2.26 LOFI = 1/4 SR 11.025 kHz 4-sample avg + linear interp = 2x max time, +0 B RAM) */
+    {
+        int lofi = (int)(ip->mix[1] & 1u);
+        if (lofi != echo_lofi_was) {
+            echo_t = clampf(echo_t * (lofi ? 0.5f : 2.0f), 12.0f, 15800.0f);
+            echo_lofi_was = lofi;
         }
-    } else {
-        echo_t += (tgt - echo_t) * 0.02f;
+        x = (pm >> 14 & 1u) ? 0.92f : (f32)ip->fx[0] * 0.01f;
+        send = x * 0.85f;
+        fb = (pm >> 14 & 1u) ? 0.82f : (x > 0.0f ? 0.22f + 0.56f * x : 0.0f);
+        tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * (lofi ? 0.25f : 0.5f);
+        while (tgt > 15800.0f)
+            tgt *= 0.5f;
+        if (tgt < (lofi ? 12.0f : 24.0f))
+            tgt = lofi ? 12.0f : 24.0f;
+        if (send > 0.0f || send_s >= 1e-4f || fb_s >= 1e-4f)
+            echo_idle = 2500u;
+        if (echo_idle > 0u) {
+            if (send == 0.0f && send_s < 1e-4f && fb_s < 1e-4f)
+                echo_idle--;
+            if (lofi && (CTRL & 3) == 0) {
+                for (n = 0; n < CTRL; n += 4) {
+                    f32 in, tl, tr, fb_sig, w, dl_out, dr_out, d_l, d_r;
+                    send_s += (send - send_s) * 0.04f;
+                    fb_s += (fb - fb_s) * 0.04f;
+                    echo_t += (tgt - echo_t) * 0.0024f;
+                    in = (el[n] + er[n] + el[n + 1] + er[n + 1] +
+                          el[n + 2] + er[n + 2] + el[n + 3] + er[n + 3]) * 0.125f * send_s;
+                    tl = echo_read(echo_t);
+                    tr = echo_read(echo_t * 2.0f);
+                    echo_lp += (tr * fb_s - echo_lp) * 0.30f;
+                    echo_hp += (echo_lp - echo_hp) * 0.055f;
+                    fb_sig = echo_lp - echo_hp;
+                    w = softclip((in + fb_sig) * 1.12f) * (32767.0f / 1.12f);
+                    echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
+                    echo_w++;
+                    dl_out = tl - tr * 0.14f;
+                    dr_out = tr - tl * 0.14f;
+                    d_l = (dl_out - echo_ol) * 0.25f;
+                    d_r = (dr_out - echo_or) * 0.25f;
+                    l[n]     += echo_ol + d_l;
+                    r[n]     += echo_or + d_r;
+                    l[n + 1] += echo_ol + d_l * 2.0f;
+                    r[n + 1] += echo_or + d_r * 2.0f;
+                    l[n + 2] += echo_ol + d_l * 3.0f;
+                    r[n + 2] += echo_or + d_r * 3.0f;
+                    l[n + 3] += dl_out;
+                    r[n + 3] += dr_out;
+                    echo_ol = dl_out;
+                    echo_or = dr_out;
+                }
+            } else {
+                for (n = 0; n < CTRL; n += 2) {
+                    f32 in, tl, tr, fb_sig, w, dl_out, dr_out;
+                    send_s += (send - send_s) * 0.02f;
+                    fb_s += (fb - fb_s) * 0.02f;
+                    echo_t += (tgt - echo_t) * 0.0012f;
+                    in = (el[n] + er[n] + el[n + 1] + er[n + 1]) * 0.25f * send_s;
+                    tl = echo_read(echo_t);
+                    tr = echo_read(echo_t * 2.0f);
+                    /* Dub tape feedback: warm LP roll-off + ~160 Hz HPF so sub-bass never muddies repeats */
+                    echo_lp += (tr * fb_s - echo_lp) * 0.36f;
+                    echo_hp += (echo_lp - echo_hp) * 0.045f;
+                    fb_sig = echo_lp - echo_hp;
+                    w = softclip((in + fb_sig) * 1.12f) * (32767.0f / 1.12f);
+                    echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
+                    echo_w++;
+                    dl_out = tl - tr * 0.14f;
+                    dr_out = tr - tl * 0.14f;
+                    l[n] += (echo_ol + dl_out) * 0.5f;
+                    r[n] += (echo_or + dr_out) * 0.5f;
+                    l[n + 1] += dl_out;
+                    r[n + 1] += dr_out;
+                    echo_ol = dl_out;
+                    echo_or = dr_out;
+                }
+            }
+        } else {
+            echo_t += (tgt - echo_t) * 0.02f;
+        }
     }
 
     /* SPACE */

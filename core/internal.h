@@ -376,15 +376,128 @@ void urchin_load_init(void);                     /* INIT SINE: Algo 1, clean sin
 int  urchin_is_init(void);                       /* 1 if INIT SINE is active */
 void urchin_state_pack(uint8_t out[7]);          /* pack into st.opt_v11[6..12] */
 void urchin_state_unpack(const uint8_t in[7], int preset); /* unpack with algo==0 legacy guard */
-int  bush_p_get(int idx);                        /* BUSH SHRUB-style extra params 0..15 */
-void bush_p_set(int idx, int val);
-void bush_mat_get(int slot, uint8_t out[3]);     /* BUSH mod matrix slots 0..3: {src, dst, amt} */
-void bush_mat_set(int slot, int field, int val);
-int  bush_osc_b_active(void);                    /* 1 when OSC B LEVEL > 0 (caps BUSH at 3 voices) */
-void bush_chaos_state(f32 out[4]);               /* live {lorenz_x, lorenz_z, rossler_x, rossler_y} */
-f32  bush_wt_eval(int algo, f32 u, f32 pos01, f32 warp01); /* real wavetable sample for SHRUB 3D UI */
-void bush_state_pack(uint8_t *dst);              /* pack 30 B into unused st.layer[0] with 0xB5 magic */
-void bush_state_unpack(const uint8_t *src);      /* unpack with legacy 0 fallback */
+#define BUSH_MAGIC 0xB6u
+#define BUSH_VER   2u
+#define BUSH_MAT_N 8
+
+enum {
+    BM_SRC_NONE = 0,
+    BM_SRC_LFO1, BM_SRC_LFO2,
+    BM_SRC_ENV1, BM_SRC_ENV2,
+    BM_SRC_CH1X, BM_SRC_CH1Y, BM_SRC_CH2X, BM_SRC_CH2Y,
+    BM_SRC_NOTE, BM_SRC_VEL, BM_SRC_RAND, BM_SRC_WHEEL,
+    BM_NSRC
+};
+
+enum {
+    BM_DST_NONE = 0,
+    BM_DST_A_POS, BM_DST_A_WARP, BM_DST_A_LVL, BM_DST_A_PITCH, BM_DST_A_PAN,
+    BM_DST_B_POS, BM_DST_B_WARP, BM_DST_B_LVL, BM_DST_B_PITCH, BM_DST_B_PAN,
+    BM_DST_SUB_LVL, BM_DST_NOISE_LVL,
+    BM_DST_CUTOFF, BM_DST_RES, BM_DST_DRIVE, BM_DST_FLT_MIX,
+    BM_DST_LFO1_RATE, BM_DST_LFO2_RATE,
+    BM_NDST
+};
+
+typedef struct BushOsc {
+    uint8_t bank;                /* 0..8 (OSC A mirrors st.ip[15].algo; OSC B independent 0..8) */
+    uint8_t pos;                 /* 0..100 (OSC A aliases KNOBS_NOW(15)[0]) */
+    uint8_t warp_mode;           /* 0..17 (18 mathematical Serum warps) */
+    uint8_t warp_amt;            /* 0..100 (OSC A aliases KNOBS_NOW(15)[1]) */
+    uint8_t level;               /* 0..100 (OSC A default 75; OSC B default 0 = CPU-gated) */
+    uint8_t voices;              /* 1..8 inline shared-frame unison */
+    uint8_t detune;              /* 0..100 (%) */
+    uint8_t blend;               /* 0..100 (%) */
+    int8_t  width;               /* -100..+100 (%) */
+    int8_t  oct;                 /* -4..+4 */
+    int8_t  semi;                /* -12..+12 */
+    int8_t  fine;                /* -100..+100 (ct) */
+    uint8_t range;               /* 0..48 (st bend range) */
+    int8_t  pan;                 /* -50..+50 */
+    uint8_t phase;               /* 0..101 (0..100 = 0..359 deg, 101 = MEM free phase) */
+    uint8_t rand_ph;             /* 0..100 (%) */
+} BushOsc;
+
+typedef struct BushEnv {
+    uint8_t atk;                 /* 0..100 (ENV 1 aliases st.ip[15].env[0]) */
+    uint8_t dec;                 /* 0..100 (ENV 1 aliases st.ip[15].env[1]) */
+    uint8_t sus;                 /* 0..100 (ENV 1 aliases st.ip[15].env[2]) */
+    uint8_t rel;                 /* 0..100 (ENV 1 aliases st.ip[15].env[3]) */
+    uint8_t hold;                /* 0..100 (0.0 ms .. 32.0 s) */
+    int8_t  a_crv;               /* -100..+100 (%) */
+    int8_t  d_crv;               /* -100..+100 (%) */
+    int8_t  r_crv;               /* -100..+100 (%) */
+} BushEnv;
+
+typedef struct BushLfo {
+    uint8_t rate;                /* 0..100 (Hz log 0.01..100 Hz; or sync idx 0..18 when bpm_sync=1) */
+    uint8_t skew;                /* 0..100 (0=SAW DN, 50=TRI, 100=SAW UP) */
+    uint8_t bpm_sync;            /* 0=OFF, 1=ON */
+    uint8_t mode;                /* 0=FREE, 1=RETRIG, 2=ENVELOPE */
+    uint8_t phase;               /* 0..100 (0..360 deg) */
+    uint8_t bipolar;             /* 0=OFF, 1=ON */
+    uint8_t start;               /* 0..100 (%) */
+    uint8_t peak;                /* 0..100 (%) */
+    uint8_t end_lv;              /* 0..100 (%) */
+    uint8_t random;              /* 0=OFF, 1=S&H, 2=SMOOTH */
+    uint8_t pt_x;                /* 0=OFF, 1..100 = 1..100% */
+    uint8_t pt_y;                /* 0..100 (%) */
+    uint8_t smooth;              /* 0..100 (%) */
+    uint8_t depth;               /* 0..100 (%) */
+} BushLfo;
+
+typedef struct BushModSlot {     /* 6 B x 8 = 48 B */
+    uint8_t src;                 /* 0..BM_NSRC-1 */
+    uint8_t dst;                 /* 0..BM_NDST-1 */
+    int8_t  amt;                 /* -100..+100 (%) */
+    int8_t  curve;               /* -100..+100 (%) */
+    uint8_t flags_aux;           /* bit 0: bipolar, bit 1: aux_mode (0=X AUX, 1=X 1-AUX), bits 2..7: aux_src */
+    int8_t  aux_curve;           /* -100..+100 (%) */
+} BushModSlot;
+
+typedef struct BushPatch {       /* 148 B <= 256 B st.layer pool (+0 B H1State growth) */
+    uint8_t magic;
+    uint8_t ver;
+    BushOsc osc[2];
+    uint8_t sub_shape;           /* 0..5: SINE, TRIANGLE, SQUARE, SAW, RND RECT, PULSE */
+    int8_t  sub_oct;             /* -4..+4 */
+    uint8_t sub_bus;             /* 0=FILT, 1=FX, 2=DRY (synced 1:1 with FILTER 3/4 SUB ON/OFF) */
+    uint8_t sub_lvl;             /* 0..100 (aliases KNOBS_NOW(15)[3]) */
+    uint8_t noise_col;           /* 0..6: WHITE, PINK, BROWN, BLUE, CRUSH, RADIO, SID */
+    uint8_t noise_pitch;         /* 0..100 (%) */
+    uint8_t noise_lvl;           /* 0..100 (%) */
+    uint8_t flt_type;            /* 0..13 (POLY LP 12 .. FORMANT II) */
+    uint8_t flt_cut;             /* 0..100 (aliases KNOBS_NOW(15)[2]) */
+    uint8_t flt_res;             /* 0..100 (%) */
+    uint8_t flt_drv;             /* 0..100 (%) */
+    uint8_t flt_mix;             /* 0..100 (%) */
+    uint8_t flt_morph;           /* 0..100 (%) */
+    uint8_t flt_keytrk;          /* 0=OFF, 1=ON */
+    int8_t  flt_env2;            /* -100..+100 (%) */
+    uint8_t flt_stereo;          /* 0..100 (%) */
+    uint8_t flt_route;           /* bit 0: OSC A, bit 1: OSC B, bit 2: NOISE */
+    uint8_t flt_mix_mode;        /* 0=MIX, 1=LEVEL */
+    BushEnv env[2];
+    BushLfo lfo[2];
+    uint8_t chaos_rate[2];       /* 0..100 (Hz or sync idx 0..18) */
+    uint8_t chaos_bpm[2];        /* 0=OFF, 1=ON */
+    BushModSlot mat[BUSH_MAT_N];
+} BushPatch;
+
+BushPatch *bush_patch(void);
+void bush_load_init(void);
+void bush_on_algo_change(int algo);
+int  bush_osc_b_active(void);
+void bush_chaos_state(f32 out[4]);
+void bush_ui_telemetry(f32 env_x[2], f32 lfo_ph[2], f32 mod_off[BM_NDST]);
+f32  bush_lfo_shape_eval(const BushLfo *lf, f32 ph01);
+f32  bush_wt_ui_sample(int bank, f32 u, f32 pos01, int warp_mode, f32 warp01);
+f32  bush_flt_ui_mag(int flt_type, f32 u_freq, f32 cut01, f32 res01, f32 morph01);
+void bush_state_pack(uint8_t *dst);
+void bush_state_unpack(const uint8_t *src);
+void eng_bush_release_held(void);
+static inline int  fx_echo_lofi_get(void) { return (int)(st.ip[0].mix[1] & 1u); }
+static inline void fx_echo_lofi_set(int on) { st.ip[0].mix[1] = (uint8_t)((st.ip[0].mix[1] & ~1u) | (on ? 1u : 0u)); }
 void eng_trk_fx_set(int trk, int drive, int filt);
 void eng_master_fx_get(uint8_t *glue, uint8_t *width);
 void eng_master_fx_set(int glue, int width);

@@ -37,7 +37,7 @@ static const f32 algo_gain[NINST][NALGO] = {           /* (0: an algorithm the i
     /* TURBO  */ {1.189f, 1.000f, 1.000f, 1.189f, 1.059f, 1.000f, 1.259f, 1.000f, 0.944f},
     /* TILT   */ {0.750f, 0.841f, 0.750f, 0.750f, 1.059f, 1.000f, 1.189f, 0.447f, 0.562f},
     /* SLAB   */ {1.059f, 1.059f, 1.059f, 0.944f, 1.000f, 1.000f, 1.189f, 1.059f, 1.122f},
-    /* SHRUB  */ {1.259f, 1.496f, 1.259f, 1.413f, 1.059f, 1.122f, 1.000f, 1.259f, 1.585f},
+    /* SHRUB  */ {1.493f, 1.750f, 1.445f, 1.413f, 1.059f, 0.931f, 1.163f, 1.477f, 1.905f},
 };
 
 static f32 SR = 44100.0f, ISR = 1.0f / 44100.0f;
@@ -146,6 +146,10 @@ void eng_post_midi_clk(uint8_t status, uint16_t dt_q)
 void eng_layout_changed(void)
 {
     eng_post(EV_RELEASE_MIDI, 1);
+}
+void eng_bush_release_held(void)
+{
+    eng_post(EV_RELEASE_MIDI + 1, 0);
 }
 
 /* SHRUB-aligned GM Drum Map (35..59 <-> BONK/TILT lanes 0..11) */
@@ -1146,10 +1150,22 @@ static void handle(uint32_t e)
         }
         break;
     case EV_PLAY:
-        if (sq_playing())
+        if (sq_playing()) {
             sq_stop();
-        else
+            for (i = 0; i < NVOICE; i++)         /* V2.32: ensure STOP cleanly releases any latched/held BUSH voices */
+                if (voices[i].stage && voices[i].gate && PART_INST(voices[i].part) == 15 && !phys_down) {
+                    voices[i].gate = 0;
+                    voices[i].stage = 4;
+                }
+        } else
             sq_play();
+        break;
+    case EV_RELEASE_MIDI + 1:                    /* clean BUSH voice release on preset/init switch */
+        for (i = 0; i < NVOICE; i++)
+            if (voices[i].stage && voices[i].gate && PART_INST(voices[i].part) == 15) {
+                voices[i].gate = 0;
+                voices[i].stage = 4;
+            }
         break;
     case EV_CLEAR: {                             /* the pattern playing, all of it */
         SqInfo q;
@@ -2392,6 +2408,7 @@ static void block(f32 *L, f32 *R)
         {                                        /* the pattern has FX of its own, and trigs lock them */
             static InstParams fxp;
             sq_fx(fxp.fx);
+            fxp.mix[1] = st.ip[0].mix[1] & 1u;   /* fixed pattern-global LOFI Echo flag */
             fx_block_sends(L, R, cs ? del_l : 0, cs ? del_r : 0, cs ? rev_l : 0, cs ? rev_r : 0, &fxp, bpm);
         }
         if (cp[1] == 0) {

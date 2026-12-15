@@ -340,117 +340,152 @@ static APART void shrub_build_frame(int algo, f32 morph, f32 warp, f32 dt, int16
     }
 }
 
-/* ---- Aliasing-safe phase warps ---------------------------------------------------------- */
+/* ---- 18 Mathematical Serum Phase Warps (Alias-Guarded, +0 B SRAM) ----------------------- */
 
-static APART f32 shrub_warp_phase(int algo, f32 p, f32 w, f32 dt, f32 mod_sig, f32 vel_fm, f32 *win_out)
+enum {
+    BW_OFF = 0, BW_SYNC, BW_SYNC_WIN, BW_SYNC_HALF,
+    BW_BEND_P, BW_BEND_M, BW_BEND_PM, BW_PWM,
+    BW_ASYM_P, BW_ASYM_M, BW_ASYM_PM, BW_FLIP,
+    BW_MIRROR, BW_QUANT, BW_FM_OSC, BW_FM_SUB,
+    BW_FM_NOISE, BW_AM_RM, BW_NWARP
+};
+
+static APART f32 bush_pow_fast(f32 x, f32 e)
+{
+    x = sat(x);
+    if (x <= 1.0e-6f) return 0.0f;
+    return sh_exp2fx(log2fx(x) * e);
+}
+
+static APART f32 bush_warp_eval(int wmode, f32 p, f32 w, f32 dt,
+                                f32 mod_osc, f32 mod_sub, f32 mod_nz, f32 vel_fm, f32 *win_out)
 {
     *win_out = 1.0f;
-    if (w <= 0.0005f)
+    p = fractf(p);
+    if (wmode <= BW_OFF || w <= 0.0005f)
         return p;
 
-    switch (algo) {
-    case SH_MORPH: {                             /* BEND +/- */
-        f32 b = w * 0.28f * sh_tsin(p) - w * 0.11f * sh_tsin(p * 2.0f);
-        return fractf(p + b);
+    switch (wmode) {
+    case BW_SYNC: {
+        f32 r = 1.0f + w * 4.5f;
+        *win_out = 1.0f - 0.16f * w * sat((p - 0.90f) * 10.0f);
+        return fractf(p * r);
     }
-    case SH_SYNC: {                              /* SYNC WIN */
+    case BW_SYNC_WIN: {
         f32 r = 1.0f + w * 4.5f;
         *win_out = 0.5f - 0.5f * sh_tsin(p + 0.25f);
         return fractf(p * r);
     }
-    case SH_REESE: {                             /* ASYM + */
+    case BW_SYNC_HALF: {
+        f32 r = 1.0f + w * 4.5f;
+        *win_out = sh_tsin(p * 0.5f);
+        return fractf(p * r);
+    }
+    case BW_BEND_P: {
+        f32 s = p * 2.0f - 1.0f;
+        f32 e = 1.0f + 1.55f * w;
+        f32 v = bush_pow_fast(absf(s), e);
+        return 0.5f + 0.5f * (s < 0.0f ? -v : v);
+    }
+    case BW_BEND_M: {
+        f32 s = p * 2.0f - 1.0f;
+        f32 e = 1.0f - 0.65f * w;
+        f32 v = bush_pow_fast(absf(s), e);
+        return 0.5f + 0.5f * (s < 0.0f ? -v : v);
+    }
+    case BW_BEND_PM: {
+        f32 b = w * 0.28f * sh_tsin(p) - w * 0.11f * sh_tsin(p * 2.0f);
+        return fractf(p + b);
+    }
+    case BW_PWM: {
+        f32 pw_d = 1.0f - 0.78f * w;
+        return p < pw_d ? (p / pw_d) : 1.0f;
+    }
+    case BW_ASYM_P: {
         f32 d = 0.5f - 0.40f * w;
         f32 pw = p < d ? (0.5f * p / d) : (0.5f + 0.5f * (p - d) / (1.0f - d));
-        return fractf(pw + 0.08f * w * sh_tsin(pw * 2.0f));
+        return fractf(pw + 0.06f * w * sh_tsin(pw * 2.0f));
     }
-    case SH_GROWL: {                             /* FM (SUB) + FLIP */
-        f32 fm = nyq_guard(dt) * (w * 0.42f) * vel_fm * mod_sig;
-        f32 pw = fractf(p + fm);
-        if (w > 0.45f) {
-            f32 flip = sat((w - 0.45f) * (1.0f / 0.55f));
-            f32 pm = 1.0f - absf(2.0f * pw - 1.0f);
-            pw = lerpf(pw, pm, 0.55f * flip);
-        }
-        return pw;
-    }
-    case SH_OXIDE: {                             /* FM (OSC B) + QUANT */
-        f32 fm = nyq_guard(dt) * (w * 0.55f) * vel_fm * mod_sig;
-        f32 pw = fractf(p + fm);
-        if (w > 0.50f) {
-            f32 qamt = sat((w - 0.50f) * 2.0f) * nyq_guard(dt * 1.4f);
-            f32 steps = 32.0f - 24.0f * qamt;
-            f32 pq = (f32)ifloor(clampf(pw * steps, 0.0f, 32.0f)) / steps;
-            pw = lerpf(pw, pq, 0.65f * qamt);
-        }
-        return pw;
-    }
-    case SH_CELL: {                              /* MIRROR + QUANTIZE */
-        f32 pm = 1.0f - absf(2.0f * fractf(p * (1.0f + 1.5f * w)) - 1.0f);
-        f32 pw = lerpf(p, pm, sat(w * 1.35f));
-        f32 steps = 32.0f - 26.0f * w;
-        f32 pq = (f32)ifloor(clampf(pw * steps, 0.0f, 32.0f)) / steps;
-        return lerpf(pw, pq, 0.70f * w * nyq_guard(dt * 1.5f));
-    }
-    case SH_COMB: {                              /* ASYM - */
+    case BW_ASYM_M: {
         f32 d = 0.5f + 0.40f * w;
         return p < d ? (0.5f * p / d) : (0.5f + 0.5f * (p - d) / (1.0f - d));
     }
+    case BW_ASYM_PM: {
+        f32 d = clampf(0.5f + (0.5f - w) * 0.78f, 0.10f, 0.90f);
+        return p < d ? (0.5f * p / d) : (0.5f + 0.5f * (p - d) / (1.0f - d));
+    }
+    case BW_FLIP: {
+        f32 sp = 1.0f - 0.85f * w;
+        *win_out = p < sp ? 1.0f : -1.0f;
+        return p;
+    }
+    case BW_MIRROR: {
+        f32 pm = 1.0f - absf(2.0f * fractf(p * (1.0f + 1.5f * w)) - 1.0f);
+        return lerpf(p, pm, sat(w * 1.35f));
+    }
+    case BW_QUANT: {
+        f32 qamt = w * nyq_guard(dt * 1.5f);
+        f32 steps = maxf(2.0f, 32.0f - 28.0f * qamt);
+        f32 pq = (f32)ifloor(clampf(p * steps, 0.0f, 32.0f)) / steps;
+        return lerpf(p, pq, sat(qamt * 1.15f));
+    }
+    case BW_FM_OSC:
+        return fractf(p + nyq_guard(dt) * (w * 0.55f) * vel_fm * mod_osc);
+    case BW_FM_SUB: {
+        f32 pw = fractf(p + nyq_guard(dt) * (w * 0.42f) * vel_fm * mod_sub);
+        if (w > 0.45f) {
+            f32 fl = sat((w - 0.45f) * (1.0f / 0.55f));
+            pw = lerpf(pw, 1.0f - absf(2.0f * pw - 1.0f), 0.50f * fl);
+        }
+        return pw;
+    }
+    case BW_FM_NOISE:
+        return fractf(p + nyq_guard(dt * 1.4f) * (w * 0.28f) * mod_nz);
+    case BW_AM_RM:
+        *win_out = lerpf(1.0f, mod_osc, w);
+        return p;
     default:
         return p;
     }
 }
 
-/* ---- SHRUB-Style Extra Params (OSC A/B, SUB/NOISE, FILTER, CHAOS 1/2, MATRIX) ----------- */
-/* 0=A_WARP_MODE(0..5), 1=A_LVL(75), 2=B_POS(0), 3=B_WARP_MODE(0..5), 4=B_AMT(0), 5=B_LVL(0),
- * 6=SUB_SHAPE(0..3), 7=SUB_OCT(0..2:-2/-1/0), 8=NOISE(0), 9=FLT_RES(10), 10=FLT_DRV(0),
- * 11=FLT_MIX(100), 12=CH1_RATE(35), 13=CH1_BPM(0..1), 14=CH2_RATE(35), 15=CH2_BPM(0..1) */
-static const uint8_t BUSH_P_DEF[16] = {
-    0, 75, 0, 0, 0, 0, 0, 1, 0, 10, 0, 100, 35, 0, 35, 0
+/* ---- Full BushPatch State, Hydration, Serialization & Parametric LFO/AHDSR -------------- */
+
+static BushPatch BP;
+static f32 ch1_x = 0.1f, ch1_y = 0.0f, ch1_z = 0.0f;
+static f32 ch2_x = 0.2f, ch2_y = 0.1f, ch2_z = 0.0f;
+
+static const uint8_t ALGO_DEF_WARP[NALGO] = {
+    BW_BEND_PM, BW_SYNC_WIN, BW_ASYM_P, BW_FM_SUB, BW_FM_OSC,
+    BW_MIRROR,  BW_PWM,      BW_ASYM_M, BW_SYNC_WIN
 };
-static const uint8_t BUSH_P_MAX[16] = {
-    5, 100, 100, 5, 100, 100, 3, 2, 100, 100, 100, 100, 100, 1, 100, 1
+static const uint8_t ALGO_DEF_FLT[NALGO] = {1, 5, 7, 13, 10, 2, 0, 11, 5};
+static const uint8_t ALGO_DEF_VOICES[NALGO] = {2, 2, 3, 1, 1, 1, 2, 1, 4};
+static const uint8_t ALGO_DEF_DET[NALGO]    = {14, 10, 28, 0, 0, 0, 14, 0, 36};
+static const uint8_t ALGO_DEF_RES[NALGO]    = {28, 35, 45, 50, 24, 48, 22, 55, 24};
+static const uint8_t ALGO_DEF_DRV[NALGO]    = {8,  10, 20, 24, 22, 8,  0,  10, 12};
+
+static const f32 BUSH_SYNC_BEATS[19] = {
+    32.0f, 16.0f, 8.0f, 4.0f, 3.0f, 2.0f, 1.5f, 1.0f, 0.75f,
+    2.0f / 3.0f, 0.5f, 0.375f, 1.0f / 3.0f, 0.25f, 3.0f / 16.0f,
+    1.0f / 6.0f, 0.125f, 0.0625f, 1.0f / 24.0f
 };
-static uint8_t bush_p[16] = {0, 75, 0, 0, 0, 0, 0, 1, 0, 10, 0, 100, 35, 0, 35, 0};
-/* 4 Mod Matrix slots: {src(0..5: LFO1/LFO2/ENV2/CH1/CH2/VEL), dst(0..7: A_POS/A_WARP/B_POS/B_LVL/CUT/RES/DRV/SUB), amt(0..100, 50=0)} */
-static uint8_t bush_mat[4][3] = {
-    {3, 0, 50}, {4, 4, 50}, {0, 1, 50}, {2, 4, 50}
-};
-static f32 ch1_x = 0.1f, ch1_y = 0.0f, ch1_z = 0.0f; /* Lorenz attractor */
-static f32 ch2_x = 0.2f, ch2_y = 0.1f, ch2_z = 0.0f; /* Rossler attractor */
 
 static struct {
-    f32 a_lvl, b_pos, b_amt, b_lvl;
-    f32 noise_lvl, flt_res, flt_drv, flt_mix;
-    int sub_shape, sub_oct;
-    f32 ch1, ch2;
-    f32 mod_pos, mod_warp, mod_cut, mod_blvl;
+    f32 lfo_ph[2];
+    f32 lfo_val[2];
+    f32 lfo_rnd[2];
+    uint32_t lfo_rng;
+    f32 sh_env2, sh_env2_t;
+    uint8_t sh_env2_stg, sh_was_held;
+    f32 ch[4];
+    f32 ui_env_x[2];
+    f32 ui_mod[BM_NDST];
 } SB;
 
-SMALL int bush_p_get(int idx)
-{
-    return (uint32_t)idx < 16u ? (int)bush_p[idx] : 0;
-}
-SMALL void bush_p_set(int idx, int val)
-{
-    if ((uint32_t)idx < 16u)
-        bush_p[idx] = (uint8_t)iclamp(val, 0, (int)BUSH_P_MAX[idx]);
-}
-SMALL void bush_mat_get(int slot, uint8_t out[3])
-{
-    int s = iclamp(slot, 0, 3);
-    out[0] = bush_mat[s][0]; out[1] = bush_mat[s][1]; out[2] = bush_mat[s][2];
-}
-SMALL void bush_mat_set(int slot, int field, int val)
-{
-    int s = iclamp(slot, 0, 3);
-    if (field == 0) bush_mat[s][0] = (uint8_t)iclamp(val, 0, 5);
-    else if (field == 1) bush_mat[s][1] = (uint8_t)iclamp(val, 0, 7);
-    else if (field == 2) bush_mat[s][2] = (uint8_t)iclamp(val, 0, 100);
-}
-SMALL int bush_osc_b_active(void)
-{
-    return bush_p[5] > 0;
-}
+SMALL BushPatch *bush_patch(void) { return &BP; }
+SMALL int bush_osc_b_active(void) { return BP.osc[1].level > 0; }
+
 SMALL void bush_chaos_state(f32 out[4])
 {
     out[0] = clampf(ch1_x * 0.045f, -1.0f, 1.0f);
@@ -458,117 +493,598 @@ SMALL void bush_chaos_state(f32 out[4])
     out[2] = clampf(ch2_x * 0.085f, -1.0f, 1.0f);
     out[3] = clampf(ch2_y * 0.085f, -1.0f, 1.0f);
 }
-SMALL void bush_state_pack(uint8_t *dst)
+
+SMALL void bush_ui_telemetry(f32 env_x[2], f32 lfo_ph[2], f32 mod_off[BM_NDST])
 {
     int i;
-    dst[0] = 0xB5u;
-    dst[1] = 1u;
-    for (i = 0; i < 16; i++) dst[2 + i] = bush_p[i];
-    for (i = 0; i < 4; i++) {
-        dst[18 + i * 3 + 0] = bush_mat[i][0];
-        dst[18 + i * 3 + 1] = bush_mat[i][1];
-        dst[18 + i * 3 + 2] = bush_mat[i][2];
-    }
+    if (env_x) { env_x[0] = SB.ui_env_x[0]; env_x[1] = SB.ui_env_x[1]; }
+    if (lfo_ph) { lfo_ph[0] = SB.lfo_ph[0]; lfo_ph[1] = SB.lfo_ph[1]; }
+    if (mod_off)
+        for (i = 0; i < BM_NDST; i++)
+            mod_off[i] = SB.ui_mod[i];
 }
-SMALL void bush_state_unpack(const uint8_t *src)
+
+static SMALL void bush_hydrate_for_algo(int algo)
+{
+    int a = iclamp(algo, 0, NALGO - 1), i;
+    const uint8_t *kd = h1_knob_default(15, a);
+    uint8_t *raw = (uint8_t *)&BP;
+    for (i = 0; i < (int)sizeof(BP); i++)
+        raw[i] = 0;
+
+    BP.magic = BUSH_MAGIC;
+    BP.ver   = BUSH_VER;
+
+    BP.osc[0].bank      = (uint8_t)a;
+    BP.osc[0].pos       = kd[0];
+    BP.osc[0].warp_mode = ALGO_DEF_WARP[a];
+    BP.osc[0].warp_amt  = kd[1];
+    BP.osc[0].level     = 80;
+    BP.osc[0].voices    = ALGO_DEF_VOICES[a];
+    BP.osc[0].detune    = ALGO_DEF_DET[a];
+    BP.osc[0].blend     = 65;
+    BP.osc[0].width     = 75;
+    BP.osc[0].range     = 2;
+    BP.osc[0].rand_ph   = (a == SH_RAVE || a == SH_REESE) ? 65 : 15;
+
+    BP.osc[1].bank      = 0;
+    BP.osc[1].pos       = 25;
+    BP.osc[1].warp_mode = BW_BEND_PM;
+    BP.osc[1].warp_amt  = 0;
+    BP.osc[1].level     = 0;
+    BP.osc[1].voices    = 1;
+    BP.osc[1].detune    = 18;
+    BP.osc[1].blend     = 65;
+    BP.osc[1].width     = 60;
+    BP.osc[1].fine      = 5;
+    BP.osc[1].range     = 2;
+    BP.osc[1].rand_ph   = 20;
+
+    BP.sub_shape   = (a == SH_REESE) ? 3 : 0;
+    BP.sub_oct     = -1;
+    BP.sub_bus     = (a == SH_GROWL || a == SH_OXIDE || a == SH_CELL || a == SH_COMB) ? 2 : 0;
+    BP.sub_lvl     = kd[3];
+    BP.noise_col   = (a == SH_CELL) ? 4 : 0;
+    BP.noise_pitch = 50;
+    BP.noise_lvl   = 0;
+
+    BP.flt_type     = ALGO_DEF_FLT[a];
+    BP.flt_cut      = kd[2];
+    BP.flt_res      = ALGO_DEF_RES[a];
+    BP.flt_drv      = ALGO_DEF_DRV[a];
+    BP.flt_mix      = 100;
+    BP.flt_morph    = 50;
+    BP.flt_keytrk   = 1;
+    BP.flt_env2     = 0;
+    BP.flt_stereo   = 20;
+    BP.flt_route    = 0x07u;
+    BP.flt_mix_mode = 0;
+
+    BP.env[0].atk = 2;  BP.env[0].dec = 48; BP.env[0].sus = 72; BP.env[0].rel = 28;
+    BP.env[0].hold = 0; BP.env[0].a_crv = 0; BP.env[0].d_crv = -50; BP.env[0].r_crv = -50;
+
+    BP.env[1].atk = 2;  BP.env[1].dec = 42; BP.env[1].sus = 0;  BP.env[1].rel = 22;
+    BP.env[1].hold = 0; BP.env[1].a_crv = 0; BP.env[1].d_crv = -55; BP.env[1].r_crv = -50;
+
+    for (i = 0; i < 2; i++) {
+        BP.lfo[i].rate     = i == 0 ? 40 : 52;
+        BP.lfo[i].skew     = i == 0 ? 50 : 0;
+        BP.lfo[i].bpm_sync = (uint8_t)i;
+        BP.lfo[i].mode     = 1;
+        BP.lfo[i].phase    = 0;
+        BP.lfo[i].bipolar  = (uint8_t)(1 - i);
+        BP.lfo[i].start    = 0;
+        BP.lfo[i].peak     = 100;
+        BP.lfo[i].end_lv   = 0;
+        BP.lfo[i].random   = 0;
+        BP.lfo[i].pt_x     = 0;
+        BP.lfo[i].pt_y     = 50;
+        BP.lfo[i].smooth   = i == 0 ? 35 : 0;
+        BP.lfo[i].depth    = 100;
+    }
+    BP.chaos_rate[0] = 35; BP.chaos_bpm[0] = 0;
+    BP.chaos_rate[1] = 30; BP.chaos_bpm[1] = 0;
+
+    BP.mat[0].src = BM_SRC_LFO1; BP.mat[0].dst = BM_DST_A_POS;   BP.mat[0].amt = 0; BP.mat[0].flags_aux = 1;
+    BP.mat[1].src = BM_SRC_ENV2; BP.mat[1].dst = BM_DST_CUTOFF;  BP.mat[1].amt = 0; BP.mat[1].flags_aux = 0;
+    BP.mat[2].src = BM_SRC_CH1X; BP.mat[2].dst = BM_DST_A_WARP;  BP.mat[2].amt = 0; BP.mat[2].flags_aux = 1;
+    BP.mat[3].src = BM_SRC_LFO2; BP.mat[3].dst = BM_DST_B_LVL;   BP.mat[3].amt = 0; BP.mat[3].flags_aux = 0;
+}
+
+SMALL void bush_on_algo_change(int algo)
+{
+    int a = iclamp(algo, 0, NALGO - 1);
+    bush_hydrate_for_algo(a);
+    BP.osc[0].pos      = KNOBS(15, a)[0];
+    BP.osc[0].warp_amt = KNOBS(15, a)[1];
+    BP.flt_cut         = KNOBS(15, a)[2];
+    BP.sub_lvl         = KNOBS(15, a)[3];
+}
+
+SMALL void bush_load_init(void)
+{
+    bush_hydrate_for_algo(0);
+    st.ip[15].algo        = 0;
+    BP.osc[0].bank        = 0;
+    BP.osc[0].pos         = 0;
+    BP.osc[0].warp_mode   = BW_OFF;
+    BP.osc[0].warp_amt    = 0;
+    BP.osc[0].level       = 80;
+    BP.osc[0].voices      = 1;
+    BP.osc[0].detune      = 0;
+    BP.osc[0].blend       = 50;
+    BP.osc[0].width       = 0;
+    BP.osc[0].rand_ph     = 0;
+    BP.osc[1].bank        = 0;
+    BP.osc[1].pos         = 0;
+    BP.osc[1].warp_mode   = BW_OFF;
+    BP.osc[1].warp_amt    = 0;
+    BP.osc[1].level       = 0;
+    BP.osc[1].voices      = 1;
+    BP.osc[1].detune      = 0;
+    BP.osc[1].blend       = 50;
+    BP.osc[1].width       = 0;
+    BP.osc[1].rand_ph     = 0;
+    BP.sub_lvl            = 0;
+    BP.sub_bus            = 2;
+    BP.noise_lvl          = 0;
+    BP.flt_type           = 5;
+    BP.flt_cut            = 100;
+    BP.flt_res            = 0;
+    BP.flt_drv            = 0;
+    BP.flt_mix            = 100;
+    BP.flt_env2           = 0;
+    st.ip[15].env[0] = BP.env[0].atk = 4;
+    st.ip[15].env[1] = BP.env[0].dec = 50;
+    st.ip[15].env[2] = BP.env[0].sus = 100;
+    st.ip[15].env[3] = BP.env[0].rel = 22;
+    {
+        int s;
+        for (s = 0; s < BUSH_MAT_N; s++) {
+            BP.mat[s].src = BM_SRC_NONE;
+            BP.mat[s].dst = BM_DST_NONE;
+            BP.mat[s].amt = 0;
+            BP.mat[s].curve = 0;
+            BP.mat[s].flags_aux = 0;
+            BP.mat[s].aux_curve = 0;
+        }
+    }
+    KNOBS_NOW(15)[0] = 0;
+    KNOBS_NOW(15)[1] = 0;
+    KNOBS_NOW(15)[2] = 100;
+    KNOBS_NOW(15)[3] = 0;
+    eng_bush_release_held();
+}
+
+static SMALL void bush_sanitize(void)
 {
     int i;
-    if (src[0] != 0xB5u) {
-        for (i = 0; i < 16; i++) bush_p[i] = BUSH_P_DEF[i];
-        bush_mat[0][0] = 3; bush_mat[0][1] = 0; bush_mat[0][2] = 50;
-        bush_mat[1][0] = 4; bush_mat[1][1] = 4; bush_mat[1][2] = 50;
-        bush_mat[2][0] = 0; bush_mat[2][1] = 1; bush_mat[2][2] = 50;
-        bush_mat[3][0] = 2; bush_mat[3][1] = 4; bush_mat[3][2] = 50;
-        return;
+    BP.magic = BUSH_MAGIC;
+    BP.ver   = BUSH_VER;
+    for (i = 0; i < 2; i++) {
+        BushOsc *o = &BP.osc[i];
+        o->bank      = (uint8_t)iclamp(o->bank, 0, NALGO - 1);
+        o->pos       = (uint8_t)iclamp(o->pos, 0, 100);
+        o->warp_mode = (uint8_t)iclamp(o->warp_mode, 0, BW_NWARP - 1);
+        o->warp_amt  = (uint8_t)iclamp(o->warp_amt, 0, 100);
+        o->level     = (uint8_t)iclamp(o->level, 0, 100);
+        o->voices    = (uint8_t)iclamp(o->voices, 1, 8);
+        o->detune    = (uint8_t)iclamp(o->detune, 0, 100);
+        o->blend     = (uint8_t)iclamp(o->blend, 0, 100);
+        o->width     = (int8_t)iclamp(o->width, -100, 100);
+        o->oct       = (int8_t)iclamp(o->oct, -4, 4);
+        o->semi      = (int8_t)iclamp(o->semi, -12, 12);
+        o->fine      = (int8_t)iclamp(o->fine, -100, 100);
+        o->range     = (uint8_t)iclamp(o->range, 0, 48);
+        o->pan       = (int8_t)iclamp(o->pan, -50, 50);
+        o->phase     = (uint8_t)iclamp(o->phase, 0, 101);
+        o->rand_ph   = (uint8_t)iclamp(o->rand_ph, 0, 100);
     }
-    for (i = 0; i < 16; i++)
-        bush_p[i] = (uint8_t)iclamp((int)src[2 + i], 0, (int)BUSH_P_MAX[i]);
-    for (i = 0; i < 4; i++) {
-        bush_mat[i][0] = (uint8_t)iclamp((int)src[18 + i * 3 + 0], 0, 5);
-        bush_mat[i][1] = (uint8_t)iclamp((int)src[18 + i * 3 + 1], 0, 7);
-        bush_mat[i][2] = (uint8_t)iclamp((int)src[18 + i * 3 + 2], 0, 100);
+    BP.sub_shape    = (uint8_t)iclamp(BP.sub_shape, 0, 5);
+    BP.sub_oct      = (int8_t)iclamp(BP.sub_oct, -4, 4);
+    BP.sub_bus      = (uint8_t)iclamp(BP.sub_bus, 0, 2);
+    BP.sub_lvl      = (uint8_t)iclamp(BP.sub_lvl, 0, 100);
+    BP.noise_col    = (uint8_t)iclamp(BP.noise_col, 0, 6);
+    BP.noise_pitch  = (uint8_t)iclamp(BP.noise_pitch, 0, 100);
+    BP.noise_lvl    = (uint8_t)iclamp(BP.noise_lvl, 0, 100);
+    BP.flt_type     = (uint8_t)iclamp(BP.flt_type, 0, 13);
+    BP.flt_cut      = (uint8_t)iclamp(BP.flt_cut, 0, 100);
+    BP.flt_res      = (uint8_t)iclamp(BP.flt_res, 0, 100);
+    BP.flt_drv      = (uint8_t)iclamp(BP.flt_drv, 0, 100);
+    BP.flt_mix      = (uint8_t)iclamp(BP.flt_mix, 0, 100);
+    BP.flt_morph    = (uint8_t)iclamp(BP.flt_morph, 0, 100);
+    BP.flt_keytrk   = (uint8_t)(BP.flt_keytrk ? 1 : 0);
+    BP.flt_env2     = (int8_t)iclamp(BP.flt_env2, -100, 100);
+    BP.flt_stereo   = (uint8_t)iclamp(BP.flt_stereo, 0, 100);
+    BP.flt_route   &= 0x07u;
+    BP.flt_mix_mode = (uint8_t)(BP.flt_mix_mode ? 1 : 0);
+    for (i = 0; i < 2; i++) {
+        BushEnv *e = &BP.env[i];
+        BushLfo *l = &BP.lfo[i];
+        e->atk   = (uint8_t)iclamp(e->atk, 0, 100);
+        e->dec   = (uint8_t)iclamp(e->dec, 0, 100);
+        e->sus   = (uint8_t)iclamp(e->sus, 0, 100);
+        e->rel   = (uint8_t)iclamp(e->rel, 0, 100);
+        e->hold  = (uint8_t)iclamp(e->hold, 0, 100);
+        e->a_crv = (int8_t)iclamp(e->a_crv, -100, 100);
+        e->d_crv = (int8_t)iclamp(e->d_crv, -100, 100);
+        e->r_crv = (int8_t)iclamp(e->r_crv, -100, 100);
+        l->rate     = (uint8_t)iclamp(l->rate, 0, 100);
+        l->skew     = (uint8_t)iclamp(l->skew, 0, 100);
+        l->bpm_sync = (uint8_t)(l->bpm_sync ? 1 : 0);
+        l->mode     = (uint8_t)iclamp(l->mode, 0, 2);
+        l->phase    = (uint8_t)iclamp(l->phase, 0, 100);
+        l->bipolar  = (uint8_t)(l->bipolar ? 1 : 0);
+        l->start    = (uint8_t)iclamp(l->start, 0, 100);
+        l->peak     = (uint8_t)iclamp(l->peak, 0, 100);
+        l->end_lv   = (uint8_t)iclamp(l->end_lv, 0, 100);
+        l->random   = (uint8_t)iclamp(l->random, 0, 2);
+        l->pt_x     = (uint8_t)iclamp(l->pt_x, 0, 100);
+        l->pt_y     = (uint8_t)iclamp(l->pt_y, 0, 100);
+        l->smooth   = (uint8_t)iclamp(l->smooth, 0, 100);
+        l->depth    = (uint8_t)iclamp(l->depth, 0, 100);
+        BP.chaos_rate[i] = (uint8_t)iclamp(BP.chaos_rate[i], 0, 100);
+        BP.chaos_bpm[i]  = (uint8_t)(BP.chaos_bpm[i] ? 1 : 0);
+    }
+    for (i = 0; i < BUSH_MAT_N; i++) {
+        BushModSlot *m = &BP.mat[i];
+        uint8_t aux = (uint8_t)((m->flags_aux >> 2) & 0x3Fu);
+        if (aux >= BM_NSRC) aux = 0;
+        m->src       = (uint8_t)iclamp(m->src, 0, BM_NSRC - 1);
+        m->dst       = (uint8_t)iclamp(m->dst, 0, BM_NDST - 1);
+        m->amt       = (int8_t)iclamp(m->amt, -100, 100);
+        m->curve     = (int8_t)iclamp(m->curve, -100, 100);
+        m->flags_aux = (uint8_t)((m->flags_aux & 3u) | (aux << 2));
+        m->aux_curve = (int8_t)iclamp(m->aux_curve, -100, 100);
     }
 }
 
-/* ---- Sound Engine ----------------------------------------------------------------------- */
+SMALL void bush_state_pack(uint8_t *dst)
+{
+    const uint8_t *s = (const uint8_t *)&BP;
+    uint32_t i;
+    if (BP.magic != BUSH_MAGIC || BP.ver != BUSH_VER)
+        bush_hydrate_for_algo(st.ip[15].algo);
+    for (i = 0; i < (uint32_t)sizeof(BushPatch); i++)
+        dst[i] = s[i];
+}
+
+SMALL void bush_state_unpack(const uint8_t *src)
+{
+    uint32_t i;
+    if (!src || src[0] != BUSH_MAGIC || src[1] != BUSH_VER) {
+        bush_hydrate_for_algo(st.ip[15].algo);
+        return;
+    }
+    for (i = 0; i < (uint32_t)sizeof(BushPatch); i++)
+        ((uint8_t *)&BP)[i] = src[i];
+    bush_sanitize();
+}
+
+SMALL f32 bush_lfo_shape_eval(const BushLfo *lf, f32 ph01)
+{
+    f32 wx[5], wy[5];
+    int npts = 0, k;
+    f32 u = fractf(ph01 + (f32)lf->phase * 0.01f);
+    f32 sk = (f32)lf->skew * 0.01f;
+    f32 st_v = (f32)lf->start * 0.01f, pk_v = (f32)lf->peak * 0.01f, en_v = (f32)lf->end_lv * 0.01f;
+    int has_pt = (lf->pt_x > 0);
+    f32 ptx = (f32)lf->pt_x * 0.01f, pty = (f32)lf->pt_y * 0.01f;
+    f32 sm = (f32)lf->smooth * 0.01f;
+    f32 v;
+
+    wx[npts] = 0.0f; wy[npts++] = (sk <= 0.005f) ? pk_v : st_v;
+    if (has_pt && ptx > 0.005f && ptx < sk - 0.005f) { wx[npts] = ptx; wy[npts++] = pty; }
+    if (sk > 0.005f && sk < 0.995f) { wx[npts] = sk; wy[npts++] = pk_v; }
+    if (has_pt && ptx >= sk && ptx < 0.995f) { wx[npts] = ptx; wy[npts++] = pty; }
+    wx[npts] = 1.0f; wy[npts++] = (sk >= 0.995f) ? pk_v : en_v;
+
+    v = wy[npts - 1];
+    for (k = 0; k < npts - 1; k++) {
+        if (u >= wx[k] && u <= wx[k + 1]) {
+            f32 span = wx[k + 1] - wx[k];
+            f32 t = span > 1.0e-4f ? (u - wx[k]) / span : 0.0f;
+            if (sm > 0.01f)
+                t = lerpf(t, t * t * (3.0f - 2.0f * t), sm);
+            v = lerpf(wy[k], wy[k + 1], t);
+            break;
+        }
+    }
+    v = sat(v);
+    if (lf->bipolar)
+        v = v * 2.0f - 1.0f;
+    return v * ((f32)lf->depth * 0.01f);
+}
+
+static APART f32 bush_lfo_hz(uint8_t rate, uint8_t bpm_sync, f32 bpm)
+{
+    if (bpm_sync) {
+        int idx = iclamp((rate * 18 + 50) / 100, 0, 18);
+        return maxf(bpm, 40.0f) / (60.0f * BUSH_SYNC_BEATS[idx]);
+    }
+    return 0.02f * sh_exp2fx((f32)rate * 0.1164f);
+}
+
+static APART f32 bush_env_sec(uint8_t v)
+{
+    if (v == 0) return 0.0005f;
+    return 0.001f * sh_exp2fx((f32)v * 0.1496f);
+}
+
+static APART f32 bush_curve_shape(f32 u, int8_t crv_pct)
+{
+    f32 c = (f32)crv_pct * 0.01f;
+    u = sat(u);
+    if (absf(c) < 0.02f) return u;
+    return bush_pow_fast(u, sh_exp2fx(-c * 1.65f));
+}
+
+static APART f32 bush_env_step(const BushEnv *e, int gate, f32 age, f32 dt_blk,
+                               uint8_t *stg_p, f32 *lin_p)
+{
+    uint8_t stg = *stg_p;
+    f32 lin = *lin_p;
+    f32 sus = e->sus == 0 ? 0.0f : sh_exp2fx(((f32)e->sus - 100.0f) * 0.06f);
+    f32 out;
+
+    if (!gate && stg != 0 && stg != 4)
+        stg = 4;
+
+    if (stg == 1) {
+        f32 ta = bush_env_sec(e->atk);
+        lin += dt_blk / ta;
+        if (lin >= 1.0f) {
+            lin = 1.0f;
+            stg = e->hold > 0 ? 5 : 2;
+        }
+        out = bush_curve_shape(lin, e->a_crv);
+    } else if (stg == 5) {
+        f32 th = bush_env_sec(e->atk) + (e->hold > 0 ? bush_env_sec(e->hold) : 0.0f);
+        lin = 1.0f;
+        out = 1.0f;
+        if (age >= th)
+            stg = 2;
+    } else if (stg == 2) {
+        f32 td = bush_env_sec(e->dec);
+        lin -= dt_blk / td;
+        if (lin <= 0.0f) {
+            lin = 0.0f;
+            stg = 3;
+        }
+        out = lerpf(sus, 1.0f, bush_curve_shape(lin, (int8_t)(-e->d_crv)));
+    } else if (stg == 3) {
+        lin = 0.0f;
+        out = sus;
+        if (sus <= 0.0002f)
+            out = 0.0f;
+    } else if (stg == 4) {
+        f32 tr = bush_env_sec(e->rel);
+        lin -= dt_blk / tr;
+        if (lin <= 0.0f) {
+            lin = 0.0f;
+            stg = 0;
+            out = 0.0f;
+        } else {
+            out = bush_curve_shape(lin, (int8_t)(-e->r_crv));
+        }
+    } else {
+        lin = 0.0f;
+        out = 0.0f;
+    }
+
+    *stg_p = stg;
+    *lin_p = lin;
+    return sat(out);
+}
+
+static inline f32 bush_sub_wave(int shape, f32 p, f32 dt)
+{
+    p = fractf(p);
+    switch (shape) {
+    case 0: return sh_tsin(p);
+    case 1: return 1.0f - 4.0f * absf(fractf(p + 0.25f) - 0.5f);
+    case 2: return pulse_bl(p, dt, 0.50f);
+    case 3: return saw_bl(p, dt);
+    case 4: return fast_tanh(sh_tsin(p) * 2.60f) * 1.04f;
+    default: return pulse_bl(p, dt, 0.25f);
+    }
+}
+
+static inline f32 bush_noise_sample(int col, f32 pitch01, f32 *st_p, uint16_t *cnt_p, uint32_t *rng_p)
+{
+    f32 nz = rng_s(rng_p);
+    f32 st_v = *st_p;
+    switch (col) {
+    case 0: return nz;
+    case 1:
+        st_v += (nz - st_v) * 0.28f;
+        *st_p = st_v;
+        return st_v * 1.45f;
+    case 2:
+        st_v = clampf(st_v * 0.96f + nz * 0.14f, -1.0f, 1.0f);
+        *st_p = st_v;
+        return st_v * 1.35f;
+    case 3:
+        st_v += (nz - st_v) * 0.45f;
+        *st_p = st_v;
+        return (nz - st_v) * 1.15f;
+    case 4: {
+        uint16_t dec = (uint16_t)(2 + (int)((1.0f - pitch01) * 28.0f));
+        if (++(*cnt_p) >= dec) {
+            *cnt_p = 0u;
+            st_v = (f32)ifloor(nz * 6.0f + 0.5f) * (1.0f / 6.0f);
+            *st_p = st_v;
+        }
+        return st_v;
+    }
+    case 5:
+        st_v += (nz - st_v) * (0.12f + 0.35f * pitch01);
+        *st_p = st_v;
+        return fast_tanh((nz - st_v) * 2.2f);
+    default: {
+        uint16_t dec = (uint16_t)(1 + (int)((1.0f - pitch01) * 18.0f));
+        if (++(*cnt_p) >= dec) {
+            *cnt_p = 0u;
+            st_v = ((*rng_p >> 15) & 1u) ? 0.85f : -0.85f;
+            *st_p = st_v;
+        }
+        return st_v;
+    }
+    }
+}
 
 static void shrub_block(const Blk *b)
 {
-    /* Control-rate Lorenz (CHAOS 1) & Rossler (CHAOS 2) attractors + 4-slot Matrix on Core 0.
-     * SB is strictly read-only during shrub_render() -> 100% dual-core bit-exact. */
-    f32 dt1 = (0.002f + 0.018f * ((f32)bush_p[12] * 0.01f)) * (bush_p[13] ? (b->bpm * (1.0f / 120.0f)) : 1.0f);
-    f32 dt2 = (0.004f + 0.032f * ((f32)bush_p[14] * 0.01f)) * (bush_p[15] ? (b->bpm * (1.0f / 120.0f)) : 1.0f);
-    f32 dx1 = 10.0f * (ch1_y - ch1_x);
-    f32 dy1 = ch1_x * (28.0f - ch1_z) - ch1_y;
-    f32 dz1 = ch1_x * ch1_y - (8.0f / 3.0f) * ch1_z;
-    f32 dx2 = -ch2_y - ch2_z;
-    f32 dy2 = ch2_x + 0.2f * ch2_y;
-    f32 dz2 = 0.2f + ch2_z * (ch2_x - 5.7f);
-    int s;
-    ch1_x = clampf(ch1_x + dx1 * dt1, -24.0f, 24.0f);
-    ch1_y = clampf(ch1_y + dy1 * dt1, -30.0f, 30.0f);
-    ch1_z = clampf(ch1_z + dz1 * dt1, 0.0f, 52.0f);
-    ch2_x = clampf(ch2_x + dx2 * dt2, -14.0f, 14.0f);
-    ch2_y = clampf(ch2_y + dy2 * dt2, -14.0f, 14.0f);
-    ch2_z = clampf(ch2_z + dz2 * dt2, -2.0f, 24.0f);
+    int i, held_bush = 0;
+    f32 max_e1_x = 0.0f, max_e2_x = 0.0f;
 
-    SB.a_lvl     = (f32)bush_p[1] * (1.0f / 75.0f);
-    SB.b_pos     = (f32)bush_p[2] * 0.01f;
-    SB.b_amt     = (f32)bush_p[4] * 0.01f;
-    SB.b_lvl     = (f32)bush_p[5] * 0.01f;
-    SB.sub_shape = (int)bush_p[6];
-    SB.sub_oct   = (int)bush_p[7];
-    SB.noise_lvl = (f32)bush_p[8] * 0.01f;
-    SB.flt_res   = (f32)bush_p[9] * 0.01f;
-    SB.flt_drv   = (f32)bush_p[10] * 0.01f;
-    SB.flt_mix   = (f32)bush_p[11] * 0.01f;
-    SB.ch1       = clampf(ch1_x * 0.045f, -1.0f, 1.0f);
-    SB.ch2       = clampf(ch2_x * 0.085f, -1.0f, 1.0f);
-    SB.mod_pos = SB.mod_warp = SB.mod_cut = SB.mod_blvl = 0.0f;
-    for (s = 0; s < 4; s++) {
-        f32 amt = ((f32)bush_mat[s][2] - 50.0f) * 0.02f;
-        f32 sv;
-        if (absf(amt) < 0.01f) continue;
-        sv = bush_mat[s][0] == 3 ? SB.ch1 : bush_mat[s][0] == 4 ? SB.ch2 : 0.0f;
-        if (bush_mat[s][1] == 0) SB.mod_pos  += sv * amt * 0.45f;
-        if (bush_mat[s][1] == 1) SB.mod_warp += sv * amt * 0.45f;
-        if (bush_mat[s][1] == 3) SB.mod_blvl += sv * amt * 0.45f;
-        if (bush_mat[s][1] == 4) SB.mod_cut  += sv * amt * 0.45f;
+    if (BP.magic != BUSH_MAGIC)
+        bush_hydrate_for_algo(b->algo);
+
+    for (i = 0; i < NVOICE; i++) {
+        if (voices[i].stage && PART_INST(voices[i].part) == 15) {
+            if (voices[i].gate)
+                held_bush++;
+            if (voices[i].stage == 1) max_e1_x = maxf(max_e1_x, 0.16f);
+            else if (voices[i].stage == 2 || voices[i].stage == 3) max_e1_x = maxf(max_e1_x, 0.48f);
+            else if (voices[i].stage == 4) max_e1_x = maxf(max_e1_x, 0.86f);
+        }
+    }
+
+    if (b->step > 0.0f) {
+        f32 hz1 = bush_lfo_hz(BP.chaos_rate[0], BP.chaos_bpm[0], b->bpm);
+        f32 hz2 = bush_lfo_hz(BP.chaos_rate[1], BP.chaos_bpm[1], b->bpm);
+        f32 dt1 = clampf(hz1 * b->step * 1.4f, 0.0005f, 0.025f);
+        f32 dt2 = clampf(hz2 * b->step * 2.4f, 0.0008f, 0.040f);
+        f32 dx1 = 10.0f * (ch1_y - ch1_x);
+        f32 dy1 = ch1_x * (28.0f - ch1_z) - ch1_y;
+        f32 dz1 = ch1_x * ch1_y - (8.0f / 3.0f) * ch1_z;
+        f32 dx2 = -ch2_y - ch2_z;
+        f32 dy2 = ch2_x + 0.2f * ch2_y;
+        f32 dz2 = 0.2f + ch2_z * (ch2_x - 5.7f);
+        ch1_x = clampf(ch1_x + dx1 * dt1, -24.0f, 24.0f);
+        ch1_y = clampf(ch1_y + dy1 * dt1, -30.0f, 30.0f);
+        ch1_z = clampf(ch1_z + dz1 * dt1, 0.0f, 52.0f);
+        ch2_x = clampf(ch2_x + dx2 * dt2, -14.0f, 14.0f);
+        ch2_y = clampf(ch2_y + dy2 * dt2, -14.0f, 14.0f);
+        ch2_z = clampf(ch2_z + dz2 * dt2, -2.0f, 24.0f);
+
+        SB.ch[0] = clampf(ch1_x * 0.045f, -1.0f, 1.0f);
+        SB.ch[1] = clampf((ch1_z - 25.0f) * 0.045f, -1.0f, 1.0f);
+        SB.ch[2] = clampf(ch2_x * 0.085f, -1.0f, 1.0f);
+        SB.ch[3] = clampf(ch2_y * 0.085f, -1.0f, 1.0f);
+
+        /* V2.21 Shared Paraphonic ENV 2: ONLY enters Release when held_bush drops to 0! */
+        if (held_bush > 0 && !SB.sh_was_held) {
+            SB.sh_env2_stg = 1;
+            SB.sh_env2_t   = 0.0f;
+        }
+        SB.sh_was_held = (uint8_t)(held_bush > 0);
+        if (SB.sh_env2_stg)
+            SB.sh_env2_t += b->step;
+        {
+            f32 lin = SB.sh_env2;
+            SB.sh_env2 = bush_env_step(&BP.env[1], held_bush > 0, SB.sh_env2_t, b->step, &SB.sh_env2_stg, &lin);
+        }
+
+        if (!SB.lfo_rng) SB.lfo_rng = 0x9E3779B9u;
+        for (i = 0; i < 2; i++) {
+            f32 hz = bush_lfo_hz(BP.lfo[i].rate, BP.lfo[i].bpm_sync, b->bpm);
+            f32 nx = SB.lfo_ph[i] + hz * b->step;
+            if (nx >= 1.0f) {
+                SB.lfo_rnd[i] = rng_s(&SB.lfo_rng);
+                nx = fractf(nx);
+            }
+            SB.lfo_ph[i] = nx;
+            if (BP.lfo[i].random == 1)
+                SB.lfo_val[i] = (BP.lfo[i].bipolar ? SB.lfo_rnd[i] : (0.5f + 0.5f * SB.lfo_rnd[i])) * ((f32)BP.lfo[i].depth * 0.01f);
+            else if (BP.lfo[i].random == 2)
+                SB.lfo_val[i] = lerpf(SB.lfo_val[i], SB.lfo_rnd[i], sat(hz * b->step * 4.0f));
+            else
+                SB.lfo_val[i] = bush_lfo_shape_eval(&BP.lfo[i], SB.lfo_ph[i]);
+        }
+
+        if (SB.sh_env2_stg == 1) max_e2_x = 0.14f;
+        else if (SB.sh_env2_stg == 5) max_e2_x = 0.24f;
+        else if (SB.sh_env2_stg == 2) max_e2_x = 0.40f;
+        else if (SB.sh_env2_stg == 3) max_e2_x = 0.65f;
+        else if (SB.sh_env2_stg == 4) max_e2_x = 0.88f;
+        SB.ui_env_x[0] = max_e1_x;
+        SB.ui_env_x[1] = max_e2_x;
+
+        for (i = 0; i < BM_NDST; i++)
+            SB.ui_mod[i] = 0.0f;
+        if (BP.flt_env2 != 0)
+            SB.ui_mod[BM_DST_CUTOFF] += SB.sh_env2 * ((f32)BP.flt_env2 * 0.01f);
+        for (i = 0; i < BUSH_MAT_N; i++) {
+            const BushModSlot *m = &BP.mat[i];
+            f32 sv = 0.0f, amt = (f32)m->amt * 0.01f;
+            if (m->src == BM_SRC_NONE || m->dst == BM_DST_NONE || m->dst >= BM_NDST || absf(amt) < 0.005f)
+                continue;
+            switch (m->src) {
+            case BM_SRC_LFO1:  sv = SB.lfo_val[0]; break;
+            case BM_SRC_LFO2:  sv = SB.lfo_val[1]; break;
+            case BM_SRC_ENV1:  sv = held_bush > 0 ? 0.75f : 0.0f; break;
+            case BM_SRC_ENV2:  sv = SB.sh_env2; break;
+            case BM_SRC_CH1X:  sv = SB.ch[0]; break;
+            case BM_SRC_CH1Y:  sv = SB.ch[1]; break;
+            case BM_SRC_CH2X:  sv = SB.ch[2]; break;
+            case BM_SRC_CH2Y:  sv = SB.ch[3]; break;
+            case BM_SRC_WHEEL: sv = eng_wheel; break;
+            default: sv = 0.5f; break;
+            }
+            SB.ui_mod[m->dst] = clampf(SB.ui_mod[m->dst] + sv * amt, -1.0f, 1.0f);
+        }
     }
 }
 
 static void shrub_note(Voice *v, const Blk *b)
 {
     int i;
-    if (!v->u[0])
-        v->u[0] = 0x5482B101u + (uint32_t)v->idx * 7919u + (uint32_t)v->note * 131u;
-    if (v->env < 0.001f) {
-        static const f32 GPHI[4] = {0.00f, 0.27f, 0.59f, 0.83f};
+    v->u[0] = 0x5482B101u ^ (v->serial * 2654435761u) ^ ((uint32_t)v->note * 40503u) ^ ((uint32_t)v->idx * 7919u);
+    if (!v->u[0]) v->u[0] = 0x5482B101u;
+
+    if (v->env < 0.001f || BP.osc[0].phase <= 100) {
+        static const f32 GPHI[8] = {0.00f, 0.27f, 0.59f, 0.83f, 0.14f, 0.41f, 0.71f, 0.93f};
+        f32 base_a = BP.osc[0].phase <= 100 ? (f32)BP.osc[0].phase * 0.01f : fractf(v->ph[0]);
+        f32 rnd_a  = (f32)BP.osc[0].rand_ph * 0.01f;
+        f32 base_b = BP.osc[1].phase <= 100 ? (f32)BP.osc[1].phase * 0.01f : fractf(v->ph[5]);
+        f32 rnd_b  = (f32)BP.osc[1].rand_ph * 0.01f;
         for (i = 0; i < 4; i++)
-            v->ph[i] = fractf(GPHI[i] + v->r1 * 0.23f);
-        v->ph[4] = fractf(v->r2 * 0.37f);
-        v->ph[5] = 0.0f;
-        for (i = 0; i < 7; i++)
-            v->s[i] = 0.0f;
-        v->s[11] = 0.0f;
-        v->s[13] = 0.0f;
-        v->u[1] = 0u;
+            v->ph[i] = fractf(base_a + (GPHI[i] + v->r1 * 0.23f) * rnd_a);
+        v->ph[4] = fractf(v->r2 * 0.37f * rnd_a);
+        v->ph[5] = fractf(base_b + v->r2 * 0.31f * rnd_b);
+        for (i = 0; i < 4; i++) {
+            f32 qp = bush_osc_b_active()
+                   ? fractf(base_b + (GPHI[i] + v->r2 * 0.29f) * rnd_b)
+                   : fractf(base_a + (GPHI[4 + i] + v->r1 * 0.19f) * rnd_a);
+            v->q[i] = (uint32_t)(qp * 65536.0f) << 16;
+        }
     }
-    /* Sub-block interpolation start points + transient envelope */
-    v->s[7] = sat(b->k[0]);
-    v->s[8] = sat(b->k[1]);
-    v->s[9] = sat(b->k[2]);
-    v->s[10] = sat(b->k[3]);
-    v->s[12] = 1.0f;
+    if (v->env < 0.001f) {
+        for (i = 0; i < 8; i++)
+            v->s[i] = 0.0f;
+        v->s[13] = 0.0f;
+    }
+    v->s[8]  = sat(b->k[0]);
+    v->s[9]  = sat(b->k[1]);
+    v->s[10] = sat(b->k[2]);
+    v->s[11] = 0.0f;
+    v->s[12] = 0.0f;
+
+    {
+        uint16_t p1 = (uint16_t)((uint32_t)BP.lfo[0].phase * 65535u / 100u);
+        uint16_t p2 = (uint16_t)((uint32_t)BP.lfo[1].phase * 65535u / 100u);
+        v->u[1] = (uint32_t)p1 | ((uint32_t)p2 << 16);
+    }
+    v->u[2] = 1u | (1u << 3);
 }
 
-/* 4-pole ZDF Ladder / Acid Diode step in v->s[0..3] */
-static APART f32 zdf_ladder_tick(f32 s[4], f32 sig, f32 G, f32 k_res, int acid)
+static APART f32 zdf_ladder_tick_ex(f32 s[4], f32 sig, f32 G, f32 k_res, int acid, int tap2)
 {
     f32 Gc = 1.0f - G;
     f32 G2 = G * G, G3 = G2 * G, G4 = G2 * G2;
     f32 S = Gc * (G3 * s[0] + G2 * s[1] + G * s[2] + s[3]);
-    /* Bass & passband gain compensation (offsets 1/(1+k_res) drop cleanly) */
     f32 comp = sig * (1.0f + 0.85f * k_res);
     f32 fb = acid ? softclip(S * 1.18f + 0.10f * S * S) : S;
     f32 u = (comp - k_res * fb) / (1.0f + k_res * G4);
@@ -578,7 +1094,27 @@ static APART f32 zdf_ladder_tick(f32 s[4], f32 sig, f32 G, f32 k_res, int acid)
     y1 = G * y0 + Gc * s[1]; s[1] = 2.0f * y1 - s[1];
     y2 = G * y1 + Gc * s[2]; s[2] = 2.0f * y2 - s[2];
     y3 = G * y2 + Gc * s[3]; s[3] = 2.0f * y3 - s[3];
-    return y3;
+    return tap2 ? y1 : y3;
+}
+
+static APART f32 bush_eval_mod_src(int src, f32 lfo1, f32 lfo2, f32 env1, f32 env2,
+                                   f32 note01, f32 vel01, f32 rnd_v)
+{
+    switch (src) {
+    case BM_SRC_LFO1:  return lfo1;
+    case BM_SRC_LFO2:  return lfo2;
+    case BM_SRC_ENV1:  return env1;
+    case BM_SRC_ENV2:  return env2;
+    case BM_SRC_CH1X:  return SB.ch[0];
+    case BM_SRC_CH1Y:  return SB.ch[1];
+    case BM_SRC_CH2X:  return SB.ch[2];
+    case BM_SRC_CH2Y:  return SB.ch[3];
+    case BM_SRC_NOTE:  return note01 * 2.0f - 1.0f;
+    case BM_SRC_VEL:   return vel01;
+    case BM_SRC_RAND:  return rnd_v;
+    case BM_SRC_WHEEL: return eng_wheel;
+    default:           return 0.0f;
+    }
 }
 
 static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
@@ -590,376 +1126,455 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
         { 570.0f,  840.0f, 2410.0f}, /* O */
         { 300.0f,  870.0f, 2240.0f}, /* U */
     };
-    static const f32 UNI_OFF[4] = {-1.0f, 1.0f, -0.45f, 0.45f};
-    static const int8_t NUNI[NALGO] = {2, 2, 3, 1, 1, 1, 2, 1, 4};
+    static const f32 UNI_OFF[8] = {-1.0f, 1.0f, -0.45f, 0.45f, -0.74f, 0.74f, -0.20f, 0.20f};
 
-    int algo = (uint32_t)b->algo < NALGO ? b->algo : 0;
-    f32 m0 = v->s[7], w0 = v->s[8], c0 = v->s[9], s0 = v->s[10];
-    f32 m1 = sat(b->k[0]), w1 = sat(b->k[1]), c1 = sat(b->k[2]), s1 = sat(b->k[3]);
-    f32 inv_n = 1.0f / (f32)n;
-    f32 dm = (m1 - m0) * inv_n, dw = (w1 - w0) * inv_n;
-    f32 dc_k = (c1 - c0) * inv_n, ds = (s1 - s0) * inv_n;
-    int morph_sweep = absf(m1 - m0) > 0.002f || (algo == SH_SPEC && absf(w1 - w0) > 0.002f);
-
-    f32 pitch = v->pitch + b->bend;
-    f32 dt0 = clampf(mtof(pitch) * b->isr, 0.0001f, 0.45f);
+    int algo_a = (uint32_t)b->algo < NALGO ? b->algo : 0;
+    int algo_b = BP.osc[1].bank < NALGO ? (int)BP.osc[1].bank : 0;
+    f32 dt_blk = (f32)n * b->isr;
+    f32 inv_n  = 1.0f / (f32)n;
     f32 vel_fm = VEL_FM(v);
-    f32 vel_n = (f32)v->vel * (1.0f / 127.0f);
-    f32 atk_e = v->s[12];
-    f32 dc_st = v->s[11];
-    f32 noise_st = v->s[6];
-    f32 sh_val = v->s[13];
+    f32 vel_n  = (f32)v->vel * (1.0f / 127.0f);
+    f32 note_n = sat(((f32)v->note - 24.0f) * (1.0f / 72.0f));
     uint32_t rng = v->u[0] ? v->u[0] : (0x5482B101u + (uint32_t)v->idx * 7919u);
-    uint32_t ncnt = v->u[1];
-
-    int n_osc = NUNI[algo];
-    f32 p[4], d[4], p_sub, d_sub, p_mod, d_mod;
-    f32 det_st, fc0, fc1, dfc, lad_G0 = 0.0f, lad_dG = 0.0f;
-    Svf f1, f2, f3;
-    int16_t wf_a[128], wf_b[128];
-    int filt_sweep = absf(c1 - c0) > 0.002f || (algo == SH_OXIDE && absf(w1 - w0) > 0.002f);
-    f32 cell_m0 = m0, cell_m1 = m1;
-    uint32_t cell_sh_per = 4096u;
+    uint16_t lfo_p16[2];
+    uint8_t env1_stg = (uint8_t)(v->u[2] & 7u);
+    uint8_t env2_stg = (uint8_t)((v->u[2] >> 3) & 7u);
+    uint8_t lfo_done = (uint8_t)((v->u[2] >> 6) & 3u);
+    uint16_t ncnt    = (uint16_t)(v->u[2] >> 16);
+    f32 env1_lin = v->s[11], env2_lin = v->s[12];
+    f32 env1_val, env2_val, lfo_v[2];
+    f32 mod_dst[BM_NDST];
+    f32 noise_st = v->s[6], dc_st = v->s[7], sh_val = v->s[13];
+    f32 atk_e = v->age < 0.35f ? sh_exp2fx(-v->age * 63.6f) : 0.0f;
     int i, k;
 
-    /* SH_CELL: deterministic pitch+warp rate-coupled S&H stepped morph on v->u[1] / v->s[13] */
-    if (algo == SH_CELL && w1 > 0.65f) {
-        f32 sh_wt = sat((w1 - 0.65f) * (1.0f / 0.35f));
-        f32 sh_hz = clampf(4.0f + 56.0f * sh_wt * (0.5f + 0.5f * sat((pitch - 36.0f) * (1.0f / 48.0f))), 4.0f, 60.0f);
-        cell_sh_per = (uint32_t)iclamp((int)(b->sr / sh_hz), 512, 12000);
-        if (ncnt >= cell_sh_per) {
-            ncnt -= cell_sh_per;
-            sh_val = rng_s(&rng);
-        }
-        cell_m0 = sat(m0 + sh_val * sh_wt * 0.48f);
-        cell_m1 = sat(m1 + sh_val * sh_wt * 0.48f);
-    }
+    lfo_p16[0] = (uint16_t)(v->u[1] & 0xFFFFu);
+    lfo_p16[1] = (uint16_t)(v->u[1] >> 16);
 
-    /* Shared unison stack wavetable frame(s) */
-    if (algo != SH_RAVE && (algo != SH_CELL || dt0 * 16.0f > 0.30f)) {
-        f32 fm0 = algo == SH_CELL ? cell_m0 : m0;
-        f32 fm1 = algo == SH_CELL ? cell_m1 : m1;
-        if (morph_sweep) {
-            shrub_build_frame(algo, fm0, w0, dt0, wf_a);
-            shrub_build_frame(algo, fm1, w1, dt0, wf_b);
+    if (BP.env[0].hold > 0 || BP.env[0].a_crv != 0 || BP.env[0].d_crv != -50 || BP.env[0].r_crv != -50) {
+        f32 e1_prev = v->env;
+        env1_val = bush_env_step(&BP.env[0], v->gate, v->age, dt_blk, &env1_stg, &env1_lin);
+        v->env_prev = e1_prev;
+        v->env = env1_val;
+        if (!v->gate && env1_stg == 0)
+            v->env = 0.0f;
+        else if (v->gate && env1_val < 0.0005f && env1_stg != 0)
+            v->env = 0.0005f;
+    } else {
+        env1_val = v->env;
+    }
+    env2_val = bush_env_step(&BP.env[1], v->gate, v->age, dt_blk, &env2_stg, &env2_lin);
+
+    for (k = 0; k < 2; k++) {
+        const BushLfo *lf = &BP.lfo[k];
+        if (lf->mode == 0) {
+            lfo_v[k] = SB.lfo_val[k];
         } else {
-            shrub_build_frame(algo, fm1, w1, dt0, wf_a);
-        }
-    }
-
-    /* Unison / sub / FM modulator increments */
-    if (algo == SH_RAVE)
-        det_st = 0.05f + 0.34f * m1;
-    else if (algo == SH_REESE)
-        det_st = 0.07f + 0.19f * s1;
-    else if (algo == SH_SYNC)
-        det_st = 0.03f + 0.09f * s1;
-    else
-        det_st = 0.04f + 0.14f * s1;
-
-    for (k = 0; k < n_osc; k++) {
-        f32 off = n_osc == 1 ? 0.0f : UNI_OFF[k] * det_st;
-        d[k] = clampf(mtof(pitch + off) * b->isr, 0.0001f, 0.45f);
-        p[k] = v->ph[k];
-    }
-    p_sub = v->ph[4];
-    d_sub = dt0 * 0.25f;                         /* -2 oct clock; fractf(p_sub * 2.0f) gives continuous -1 oct */
-    p_mod = v->ph[5];
-    d_mod = clampf(dt0 * (algo == SH_OXIDE ? (1.0f + (f32)(int)(m1 * 5.0f)) : 1.0f), 0.0001f, 0.45f);
-
-    /* Filter endpoints computed once per block */
-    fc0 = clampf(75.0f * sh_exp2fx(c0 * 7.75f + (pitch - 60.0f) * (1.0f / 30.0f) + (vel_n - 0.5f) * 0.65f),
-                 55.0f, 16500.0f);
-    fc1 = clampf(75.0f * sh_exp2fx(c1 * 7.75f + (pitch - 60.0f) * (1.0f / 30.0f) + (vel_n - 0.5f) * 0.65f),
-                 55.0f, 16500.0f);
-    dfc = (fc1 - fc0) * inv_n;
-
-    if (algo == SH_SYNC || algo == SH_RAVE || algo == SH_REESE) {
-        f32 x0 = clampf(fc0 * b->isr, 0.0002f, 0.38f);
-        f32 x1 = clampf(fc1 * b->isr, 0.0002f, 0.38f);
-        f32 g0 = tanfx(H1_PI * x0), g1 = tanfx(H1_PI * x1);
-        lad_G0 = g0 / (1.0f + g0);
-        lad_dG = (g1 / (1.0f + g1) - lad_G0) * inv_n;
-    } else if (algo == SH_MORPH) {
-        f32 q = svf_q_tuck(fc0, 0.72f + 0.88f * sat(1.0f - absf(c1 - 0.55f) * 1.4f));
-        sh_svf_set(&f1, fc0, q, b->isr);
-        sh_svf_set(&f2, fc0, maxf(0.707f, q * 0.92f), b->isr);
-    } else if (algo == SH_OXIDE) {
-        oxide_svf_update(&f1, &f2, c0, w0, pitch, vel_n, b->isr);
-    } else if (algo == SH_SPEC) {
-        sh_svf_set(&f1, fc0, 0.78f + 0.45f * w1, b->isr);
-    } else if (algo == SH_CELL) {
-        sh_svf_set(&f1, fc0, svf_q_tuck(fc0, 1.50f + 1.60f * w1), b->isr);
-    } else if (algo == SH_COMB) {
-        f32 damp = clampf(1600.0f + 13500.0f * (1.0f - 0.45f * w1), 600.0f, 16000.0f);
-        sh_svf_set(&f1, damp, 0.65f, b->isr);
-    } else if (algo == SH_GROWL) {
-        f32 vp = sat(c0) * 4.0f;
-        int vi = iclamp((int)vp, 0, 3);
-        f32 vf = vp - (f32)vi;
-        f32 sc = 0.75f + 0.55f * c0;
-        sh_svf_set(&f1, lerpf(FORM_F[vi][0], FORM_F[vi + 1][0], vf) * sc, 4.2f, b->isr);
-        sh_svf_set(&f2, lerpf(FORM_F[vi][1], FORM_F[vi + 1][1], vf) * sc, 5.5f, b->isr);
-        sh_svf_set(&f3, lerpf(FORM_F[vi][2], FORM_F[vi + 1][2], vf) * sc, 6.5f, b->isr);
-    }
-
-    /* CA row state if SH_CELL */
-    uint16_t ca_r0 = 0, ca_r1 = 0;
-    f32 ca_blend = 0.0f, ca_blep_w = 0.0f;
-    if (algo == SH_CELL) {
-        ca_r0 = ca_pick_row(cell_m1, w1, &ca_blend, &ca_r1);
-        ca_blep_w = 1.0f - sat((dt0 * 16.0f - 0.30f) * (1.0f / 0.15f));
-    }
-
-    for (i = 0; i < n; i++) {
-        f32 u_blk = (f32)i * inv_n;
-        f32 mk = m0 + dm * (f32)i;
-        f32 wk = w0 + dw * (f32)i;
-        f32 ck = c0 + dc_k * (f32)i;
-        f32 sk = s0 + ds * (f32)i;
-        f32 fc = fc0 + dfc * (f32)i;
-        f32 sig = 0.0f, mod_sig = 0.0f, sub_sig = 0.0f, post_sub = 0.0f;
-        f32 pitch_mul = 1.0f;
-
-        if (algo == SH_GROWL && wk > 0.25f && atk_e > 0.01f) {
-            f32 ae3 = atk_e * atk_e * atk_e;
-            pitch_mul = sh_exp2fx(ae3 * (5.0f + 7.0f * vel_n) * (1.0f / 12.0f));
-        } else if (algo == SH_SYNC && wk > 0.50f && atk_e > 0.01f) {
-            f32 ae2 = atk_e * atk_e;
-            pitch_mul = sh_exp2fx(ae2 * (3.0f + 3.0f * vel_n) * (1.0f / 12.0f));
-        }
-
-        if (algo == SH_OXIDE)
-            mod_sig = tsin(p_mod) * (0.35f + 0.85f * atk_e);
-        else if (algo == SH_GROWL)
-            mod_sig = tsin(p_sub);
-
-        /* Primary Oscillator / Unison */
-        if (algo == SH_RAVE) {
-            f32 duty = lerpf(0.50f, 0.22f, sat((mk - 0.45f) * 1.8f));
-            f32 p_mix = sat((mk - 0.35f) * 1.6f);
-            f32 r_sync = 1.0f + wk * 2.5f;
-            f32 sheen_g = wk * nyq_guard(dt0 * 1.8f) * 0.32f;
-            for (k = 0; k < 4; k++) {
-                f32 sw = saw_bl(p[k], d[k]);
-                f32 pw = pulse_bl(p[k], d[k], duty);
-                sig += lerpf(sw, pw, p_mix) * 0.62f;
-            }
-            if (sheen_g > 0.002f) {
-                f32 win = 0.5f - 0.5f * tsin(p[0] + 0.25f);
-                f32 sh_p = fractf(p[0] * r_sync);
-                sig += saw_bl(sh_p, minf(d[0] * r_sync, 0.45f)) * win * sheen_g;
-            }
-        } else if (algo == SH_CELL) {
-            f32 win, pw = shrub_warp_phase(algo, p[0], wk, d[0], 0.0f, vel_fm, &win);
-            f32 c_bl = 0.0f;
-            if (ca_blep_w > 0.001f) {
-                f32 c0_v = ca_blep_row(ca_r0, pw, d[0]);
-                f32 c1_v = ca_blep_row(ca_r1, pw, d[0]);
-                c_bl = lerpf(c0_v, c1_v, ca_blend);
-            }
-            if (ca_blep_w < 0.999f) {
-                f32 wt = wt_read_128(wf_a, pw);
-                if (morph_sweep)
-                    wt = lerpf(wt, wt_read_128(wf_b, pw), u_blk);
-                sig = lerpf(wt, c_bl, ca_blep_w);
-            } else {
-                sig = c_bl;
-            }
-        } else {
-            f32 osc_g = n_osc == 1 ? 1.15f : (n_osc == 2 ? 0.72f : 0.56f);
-            for (k = 0; k < n_osc; k++) {
-                f32 win, pw = shrub_warp_phase(algo, p[k], wk, d[k], mod_sig, vel_fm, &win);
-                f32 val = wt_read_128(wf_a, pw);
-                if (morph_sweep)
-                    val = lerpf(val, wt_read_128(wf_b, pw), u_blk);
-                sig += val * win * osc_g;
-            }
-        }
-
-        /* SH_SPEC: PPG Glass Pluck odd-harmonic bell sparkle on attack */
-        if (algo == SH_SPEC && atk_e > 0.005f) {
-            f32 sw_spot = sat(1.0f - absf(mk - 0.30f) * 2.2f) * sat(1.0f - absf(wk - 0.32f) * 2.2f);
-            f32 bell_a = atk_e * atk_e * vel_n * (0.08f + 0.18f * sw_spot);
-            sig += bell_a * (0.50f * nyq_guard(d[0] * 5.0f) * tsin(p[0] * 5.0f)
-                           + 0.32f * nyq_guard(d[0] * 7.0f) * tsin(p[0] * 7.0f)
-                           + 0.18f * nyq_guard(d[0] * 9.0f) * tsin(p[0] * 9.0f));
-        }
-
-        /* Gated OSC B (reuses SHRUB_WT_64 ROM tables; 0% CPU when LEVEL == 0) + LFSR Noise */
-        if (SB.b_lvl > 0.005f) {
-            f32 bp = fractf(p[0] + 0.15f * SB.b_amt * tsin(p[0] * 2.0f));
-            int bf = iclamp((int)(SB.b_pos * 6.999f), 0, 6);
-            int bi = (int)(bp * 64.0f) & 63;
-            f32 b_s = (f32)SHRUB_WT_64[0][bf][bi] * (1.0f / 32768.0f);
-            sig = sig * SB.a_lvl + b_s * sat(SB.b_lvl + SB.mod_blvl) * 0.72f;
-        }
-        if (SB.noise_lvl > 0.005f)
-            sig += rng_s(&rng) * SB.noise_lvl * 0.34f;
-        if (SB.flt_drv > 0.005f)
-            sig = tape_drive(sig, 1.0f + 2.8f * SB.flt_drv, 0.12f * SB.flt_drv) * (1.0f / (1.0f + 0.40f * SB.flt_drv));
-
-        /* 70-100% Warp saturation/fold (DC-compensated asymmetric Padé tape warmth on MORPH/RAVE) */
-        if (wk > 0.70f) {
-            f32 fold = sat((wk - 0.70f) * (1.0f / 0.30f));
-            f32 drv = (algo == SH_MORPH || algo == SH_RAVE)
-                    ? tape_drive(sig, 1.0f + 1.6f * fold, 0.14f * fold) * 1.12f
-                    : softclip(sig * (1.0f + 1.6f * fold)) * 1.12f;
-            sig = lerpf(sig, drv, fold);
-        }
-
-        /* Sub & Noise exciter (K4: 0..50% sub/body, 50..100% extra grit/noise; clean post-filter sub on GROWL/OXIDE/CELL/COMB) */
-        if (sk > 0.005f) {
-            f32 p_s1 = fractf(p_sub * 2.0f);
-            f32 sub_amt = sat(sk * 2.0f) * 0.45f;
-            f32 hi_k4 = sat((sk - 0.50f) * 2.0f);
-            f32 sub2_ok = sat((dt0 - 0.0020f) * 500.0f);
-            f32 clean_sub = lerpf(tsin(p_s1), 0.70f * tsin(p_s1) + 0.30f * tsin(p_sub), hi_k4 * sub2_ok);
-
-            if (algo == SH_GROWL || algo == SH_OXIDE || algo == SH_CELL || algo == SH_COMB) {
-                post_sub = clean_sub * sub_amt;
-            } else if (algo == SH_REESE) {
-                f32 s1_w = saw_bl(p_s1, d_sub * 2.0f) * 0.55f + tsin(p_s1) * 0.45f;
-                f32 s2_w = saw_bl(p_sub, d_sub) * 0.45f + tsin(p_sub) * 0.55f;
-                sub_sig = lerpf(s1_w, 0.60f * s1_w + 0.45f * s2_w, hi_k4 * sub2_ok);
-                sig += sub_sig * (sub_amt * 0.50f);
-                post_sub = clean_sub * (sub_amt * 0.50f);
-            } else if (algo == SH_RAVE) {
-                sub_sig = saw_bl(p_s1, d_sub * 2.0f) * 0.55f + tsin(p_s1) * 0.45f;
-                sig += sub_sig * sub_amt;
-            } else if (algo == SH_SYNC) {
-                sub_sig = 1.0f - 4.0f * absf(fractf(p_s1 + 0.25f) - 0.5f);
-                sig += sub_sig * sub_amt;
-            } else {
-                sig += clean_sub * sub_amt;
-            }
-
-            if (algo == SH_SPEC && hi_k4 > 0.005f) {
-                f32 shim_p = fractf(p[0] * 2.0f);
-                sig += tsin(shim_p) * hi_k4 * 0.22f * nyq_guard(dt0 * 2.0f);
-            }
-        }
-
-        /* Transient/LFSR noise for OXIDE, COMB, CELL (CELL decimated noise moved to noise_st -> frees sh_val for S&H morph) */
-        if (algo == SH_OXIDE || algo == SH_COMB || algo == SH_CELL) {
-            f32 nz = rng_s(&rng);
-            if (algo == SH_CELL) {
-                int dec = 3 + (int)(wk * 12.0f);
-                if ((i % dec) == 0)
-                    noise_st = nz;
-                sig += noise_st * sat((sk - 0.35f) * 1.54f) * 0.24f;
-                if (w1 > 0.65f) {
-                    ncnt++;
-                    if (ncnt >= cell_sh_per) {
-                        ncnt = 0u;
+            f32 hz = bush_lfo_hz(lf->rate, lf->bpm_sync, b->bpm);
+            uint32_t d16 = (uint32_t)iclamp((int)(hz * dt_blk * 65536.0f), 0, 65535);
+            uint32_t nxt = (uint32_t)lfo_p16[k] + d16;
+            f32 ph;
+            if (lf->mode == 2 && ((lfo_done >> k) & 1u)) {
+                nxt = 65535u;
+            } else if (nxt >= 65536u) {
+                if (lf->mode == 2) {
+                    nxt = 65535u;
+                    lfo_done |= (uint8_t)(1u << k);
+                } else {
+                    nxt &= 0xFFFFu;
+                    if (lf->random)
                         sh_val = rng_s(&rng);
+                }
+            }
+            lfo_p16[k] = (uint16_t)nxt;
+            ph = (f32)lfo_p16[k] * (1.0f / 65536.0f);
+            if (lf->random == 1)
+                lfo_v[k] = (lf->bipolar ? sh_val : (0.5f + 0.5f * sh_val)) * ((f32)lf->depth * 0.01f);
+            else if (lf->random == 2)
+                lfo_v[k] = sh_val * ((f32)lf->depth * 0.01f);
+            else
+                lfo_v[k] = bush_lfo_shape_eval(lf, ph);
+        }
+    }
+
+    for (k = 0; k < BM_NDST; k++)
+        mod_dst[k] = 0.0f;
+    for (k = 0; k < BUSH_MAT_N; k++) {
+        const BushModSlot *m = &BP.mat[k];
+        f32 amt, sv, mag, sgn;
+        uint8_t aux_src;
+        if (m->src == BM_SRC_NONE || m->dst == BM_DST_NONE || m->dst >= BM_NDST || m->amt == 0)
+            continue;
+        amt = (f32)m->amt * 0.01f;
+        sv = bush_eval_mod_src(m->src, lfo_v[0], lfo_v[1], env1_val,
+                               (m->dst >= BM_DST_CUTOFF && SB.sh_was_held) ? maxf(env2_val, SB.sh_env2) : env2_val,
+                               note_n, vel_n, v->r1 * 2.0f - 1.0f);
+        if ((m->flags_aux & 1u) && (m->src == BM_SRC_ENV1 || m->src == BM_SRC_ENV2 || m->src == BM_SRC_VEL || m->src == BM_SRC_WHEEL))
+            sv = sv * 2.0f - 1.0f;
+        if (m->curve != 0) {
+            sgn = sv < 0.0f ? -1.0f : 1.0f;
+            mag = bush_curve_shape(absf(sv), m->curve);
+            sv  = sgn * mag;
+        }
+        aux_src = (uint8_t)((m->flags_aux >> 2) & 0x3Fu);
+        if (aux_src > BM_SRC_NONE && aux_src < BM_NSRC) {
+            f32 av = sat(0.5f + 0.5f * bush_eval_mod_src(aux_src, lfo_v[0], lfo_v[1], env1_val, env2_val, note_n, vel_n, v->r2 * 2.0f - 1.0f));
+            if (m->aux_curve != 0)
+                av = bush_curve_shape(av, m->aux_curve);
+            if (m->flags_aux & 2u)
+                av = 1.0f - av;
+            sv *= av;
+        }
+        mod_dst[m->dst] += sv * amt;
+    }
+
+    {
+        f32 m0 = v->s[8], w0 = v->s[9], c0 = v->s[10];
+        f32 m1 = sat(b->k[0] + mod_dst[BM_DST_A_POS]);
+        f32 w1 = sat(b->k[1] + mod_dst[BM_DST_A_WARP]);
+        f32 env2_cut = ((f32)BP.flt_env2 * 0.01f) * (SB.sh_was_held ? maxf(env2_val, SB.sh_env2) : env2_val);
+        f32 c1 = sat(b->k[2] + env2_cut + mod_dst[BM_DST_CUTOFF]);
+        f32 sub_lv = sat(b->k[3] + mod_dst[BM_DST_SUB_LVL]);
+        f32 nz_lv  = sat((f32)BP.noise_lvl * 0.01f + mod_dst[BM_DST_NOISE_LVL]);
+        f32 a_lvl  = sat((f32)BP.osc[0].level * (1.0f / 80.0f) + mod_dst[BM_DST_A_LVL]);
+        f32 b_lvl  = sat((f32)BP.osc[1].level * 0.01f + mod_dst[BM_DST_B_LVL]);
+        int osc_b_on = (b_lvl > 0.001f);
+        f32 b_pos  = sat((f32)BP.osc[1].pos * 0.01f + mod_dst[BM_DST_B_POS]);
+        f32 b_warp = sat((f32)BP.osc[1].warp_amt * 0.01f + mod_dst[BM_DST_B_WARP]);
+        f32 dm = (m1 - m0) * inv_n, dw = (w1 - w0) * inv_n, dc_k = (c1 - c0) * inv_n;
+
+        f32 bend_a = b->bend * ((f32)BP.osc[0].range * 0.5f);
+        f32 pitch_a = v->pitch + bend_a + (f32)BP.osc[0].oct * 12.0f + (f32)BP.osc[0].semi
+                    + (f32)BP.osc[0].fine * 0.01f + mod_dst[BM_DST_A_PITCH] * 12.0f;
+        f32 pitch_b = v->pitch + b->bend * ((f32)BP.osc[1].range * 0.5f)
+                    + (f32)BP.osc[1].oct * 12.0f + (f32)BP.osc[1].semi
+                    + (f32)BP.osc[1].fine * 0.01f + mod_dst[BM_DST_B_PITCH] * 12.0f;
+        f32 dt_a = clampf(mtof(pitch_a) * b->isr, 0.0001f, 0.45f);
+        f32 dt_b = osc_b_on ? clampf(mtof(pitch_b) * b->isr, 0.0001f, 0.45f) : dt_a;
+
+        int n_uni_a = iclamp((int)BP.osc[0].voices, 1, osc_b_on ? 4 : 8);
+        int n_uni_b = osc_b_on ? iclamp((int)BP.osc[1].voices, 1, 4) : 0;
+        f32 det_a = (f32)BP.osc[0].detune * 0.0042f;
+        f32 det_b = (f32)BP.osc[1].detune * 0.0042f;
+        f32 uni_norm_a = 1.0f / sqrtfx((f32)n_uni_a);
+        f32 uni_norm_b = osc_b_on ? (1.0f / sqrtfx((f32)n_uni_b)) : 0.0f;
+        f32 blend_a = (f32)BP.osc[0].blend * 0.01f;
+        f32 pa[4], da[4], p_sub, d_sub, pb0, db0;
+        uint32_t qa[4], dqa[4];
+        int16_t wf_a0[128], wf_a1[128], wf_b0[128];
+        int sweep_a = absf(m1 - m0) > 0.0005f || absf(w1 - w0) > 0.0005f;
+        int wmode_a = (int)BP.osc[0].warp_mode;
+        int wmode_b = (int)BP.osc[1].warp_mode;
+        int flt_type = (int)BP.flt_type;
+        f32 flt_res = sat((f32)BP.flt_res * 0.01f + mod_dst[BM_DST_RES]);
+        f32 flt_drv = sat((f32)BP.flt_drv * 0.01f + mod_dst[BM_DST_DRIVE]);
+        f32 flt_mix = sat((f32)BP.flt_mix * 0.01f + mod_dst[BM_DST_FLT_MIX]);
+        f32 flt_mrp = (f32)BP.flt_morph * 0.01f;
+        uint8_t route = BP.flt_route;
+        int sub_to_flt = (BP.sub_bus == 0);
+        f32 kt = BP.flt_keytrk ? ((pitch_a - 60.0f) * (1.0f / 30.0f)) : 0.0f;
+        f32 fc0 = clampf(45.0f * sh_exp2fx(c0 * 8.50f + kt + (vel_n - 0.5f) * 0.45f), 25.0f, 18500.0f);
+        f32 fc1 = clampf(45.0f * sh_exp2fx(c1 * 8.50f + kt + (vel_n - 0.5f) * 0.45f), 25.0f, 18500.0f);
+        f32 dfc = (fc1 - fc0) * inv_n;
+        int filt_sweep = absf(c1 - c0) > 0.0015f;
+        f32 lad_G0 = 0.0f, lad_dG = 0.0f;
+        Svf f1, f2, f3;
+        f32 cell_m0 = m0, cell_m1 = m1;
+        uint16_t ca_r0 = 0, ca_r1 = 0;
+        f32 ca_blend = 0.0f, ca_blep_w = 0.0f;
+
+        if (algo_a == SH_CELL && w1 > 0.65f) {
+            f32 sh_wt = sat((w1 - 0.65f) * (1.0f / 0.35f));
+            cell_m0 = sat(m0 + sh_val * sh_wt * 0.48f);
+            cell_m1 = sat(m1 + sh_val * sh_wt * 0.48f);
+        }
+
+        /* Check #1: smooth wf_a0 -> wf_a1 crossfade across block whenever pos or warp moves */
+        if (algo_a != SH_RAVE && (algo_a != SH_CELL || dt_a * 16.0f > 0.30f)) {
+            f32 fm0 = algo_a == SH_CELL ? cell_m0 : m0;
+            f32 fm1 = algo_a == SH_CELL ? cell_m1 : m1;
+            if (sweep_a) {
+                shrub_build_frame(algo_a, fm0, w0, dt_a, wf_a0);
+                shrub_build_frame(algo_a, fm1, w1, dt_a, wf_a1);
+            } else {
+                shrub_build_frame(algo_a, fm1, w1, dt_a, wf_a0);
+            }
+        }
+        if (osc_b_on && algo_b != SH_RAVE)
+            shrub_build_frame(algo_b, b_pos, b_warp, dt_b, wf_b0);
+
+        if (algo_a == SH_CELL) {
+            ca_r0 = ca_pick_row(cell_m1, w1, &ca_blend, &ca_r1);
+            ca_blep_w = 1.0f - sat((dt_a * 16.0f - 0.30f) * (1.0f / 0.15f));
+        }
+
+        for (k = 0; k < (n_uni_a > 4 ? 4 : n_uni_a); k++) {
+            f32 off = n_uni_a == 1 ? 0.0f : UNI_OFF[k] * det_a;
+            da[k] = clampf(mtof(pitch_a + off) * b->isr, 0.0001f, 0.45f);
+            pa[k] = v->ph[k];
+        }
+        for (k = 0; k < 4; k++) {
+            qa[k] = v->q[k];
+            dqa[k] = 0u;
+        }
+        if (!osc_b_on && n_uni_a > 4) {
+            for (k = 4; k < n_uni_a; k++) {
+                f32 dk = clampf(mtof(pitch_a + UNI_OFF[k] * det_a) * b->isr, 0.0001f, 0.45f);
+                dqa[k - 4] = (uint32_t)(dk * 65536.0f) << 16;
+            }
+        } else if (osc_b_on) {
+            for (k = 0; k < n_uni_b; k++) {
+                f32 off = n_uni_b == 1 ? 0.0f : UNI_OFF[k] * det_b;
+                f32 dk = clampf(mtof(pitch_b + off) * b->isr, 0.0001f, 0.45f);
+                dqa[k] = (uint32_t)(dk * 65536.0f) << 16;
+            }
+        }
+        p_sub = v->ph[4];
+        d_sub = clampf(dt_a * sh_exp2fx((f32)BP.sub_oct), 0.00005f, 0.45f);
+        pb0   = v->ph[5];
+        db0   = osc_b_on ? dt_b : clampf(dt_a * (algo_a == SH_OXIDE ? (1.0f + (f32)(int)(m1 * 5.0f)) : 1.0f), 0.0001f, 0.45f);
+
+        if (flt_type >= 4 && flt_type <= 7) {
+            f32 x0 = clampf(fc0 * b->isr, 0.0002f, 0.38f);
+            f32 x1 = clampf(fc1 * b->isr, 0.0002f, 0.38f);
+            f32 g0 = tanfx(H1_PI * x0), g1 = tanfx(H1_PI * x1);
+            lad_G0 = g0 / (1.0f + g0);
+            lad_dG = (g1 / (1.0f + g1) - lad_G0) * inv_n;
+        } else if (flt_type == 1) {
+            f32 q = svf_q_tuck(fc0, 0.707f + 2.4f * flt_res);
+            sh_svf_set(&f1, fc0, q, b->isr);
+            sh_svf_set(&f2, fc0, maxf(0.707f, q * 0.88f), b->isr);
+        } else if (flt_type == 10) {
+            oxide_svf_update(&f1, &f2, c0, flt_res, pitch_a, vel_n, b->isr);
+        } else if (flt_type == 11) {
+            f32 damp = clampf(1600.0f + 13500.0f * (1.0f - 0.45f * flt_res), 600.0f, 16000.0f);
+            sh_svf_set(&f1, damp, 0.65f, b->isr);
+        } else if (flt_type == 12 || flt_type == 13) {
+            f32 vp = sat(0.5f * c0 + 0.5f * flt_mrp) * 4.0f;
+            int vi = iclamp((int)vp, 0, 3);
+            f32 vf = vp - (f32)vi;
+            f32 sc = (flt_type == 12 ? 0.62f : 0.78f) + 0.52f * c0;
+            f32 qf = 3.2f + 4.0f * flt_res;
+            sh_svf_set(&f1, lerpf(FORM_F[vi][0], FORM_F[vi + 1][0], vf) * sc, qf, b->isr);
+            sh_svf_set(&f2, lerpf(FORM_F[vi][1], FORM_F[vi + 1][1], vf) * sc, qf * 1.2f, b->isr);
+            sh_svf_set(&f3, lerpf(FORM_F[vi][2], FORM_F[vi + 1][2], vf) * sc, qf * 1.4f, b->isr);
+        } else {
+            f32 q = svf_q_tuck(fc0, 0.707f + 3.2f * flt_res);
+            sh_svf_set(&f1, fc0, q, b->isr);
+        }
+
+        for (i = 0; i < n; i++) {
+            f32 u_blk = (f32)i * inv_n;
+            f32 mk = m0 + dm * (f32)i;
+            f32 wk = w0 + dw * (f32)i;
+            f32 ck = c0 + dc_k * (f32)i;
+            f32 fc = fc0 + dfc * (f32)i;
+            f32 osc_a_sig = 0.0f, osc_b_sig = 0.0f, sub_sig = 0.0f, nz_sig = 0.0f;
+            f32 flt_in = 0.0f, dry_bypass = 0.0f, sig, pitch_mul = 1.0f;
+            f32 sub_raw = bush_sub_wave((int)BP.sub_shape, p_sub, d_sub);
+            f32 mod_osc_sig;
+
+            if (algo_a == SH_GROWL && wk > 0.25f && atk_e > 0.01f) {
+                f32 ae3 = atk_e * atk_e * atk_e;
+                pitch_mul = sh_exp2fx(ae3 * (5.0f + 7.0f * vel_n) * (1.0f / 12.0f));
+            } else if (algo_a == SH_SYNC && wk > 0.50f && atk_e > 0.01f) {
+                f32 ae2 = atk_e * atk_e;
+                pitch_mul = sh_exp2fx(ae2 * (3.0f + 3.0f * vel_n) * (1.0f / 12.0f));
+            }
+
+            if (nz_lv > 0.001f || wmode_a == BW_FM_NOISE || wmode_b == BW_FM_NOISE) {
+                f32 nraw = bush_noise_sample((int)BP.noise_col, (f32)BP.noise_pitch * 0.01f, &noise_st, &ncnt, &rng);
+                nz_sig = nraw * nz_lv * 0.45f;
+            } else if ((algo_a == SH_OXIDE || algo_a == SH_COMB) && atk_e > 0.01f) {
+                f32 nraw = rng_s(&rng);
+                noise_st += (nraw - noise_st) * 0.42f;
+                nz_sig = noise_st * (atk_e * atk_e) * 0.22f;
+            }
+
+            if (osc_b_on) {
+                for (k = 0; k < n_uni_b; k++) {
+                    f32 pb = (f32)(qa[k] >> 8) * (1.0f / 16777216.0f);
+                    f32 win_b, pwb = bush_warp_eval(wmode_b, pb, b_warp, dt_b, sh_tsin(pa[0]), sub_raw, noise_st, vel_fm, &win_b);
+                    f32 s_b = (algo_b == SH_RAVE) ? saw_bl(pwb, dt_b) : wt_read_128(wf_b0, pwb);
+                    osc_b_sig += s_b * win_b * (k == 0 ? 1.0f : 0.75f);
+                }
+                osc_b_sig *= uni_norm_b * b_lvl;
+                mod_osc_sig = osc_b_sig;
+            } else {
+                mod_osc_sig = sh_tsin(pb0) * (algo_a == SH_OXIDE ? (0.35f + 0.85f * atk_e) : 1.0f);
+            }
+
+            if (algo_a == SH_RAVE) {
+                f32 duty = lerpf(0.50f, 0.22f, sat((mk - 0.45f) * 1.8f));
+                f32 p_mix = sat((mk - 0.35f) * 1.6f);
+                int n4 = n_uni_a > 4 ? 4 : n_uni_a;
+                for (k = 0; k < n4; k++) {
+                    f32 sw = saw_bl(pa[k], da[k]);
+                    f32 pw = pulse_bl(pa[k], da[k], duty);
+                    osc_a_sig += lerpf(sw, pw, p_mix) * (k == 0 ? 1.0f : blend_a);
+                }
+                osc_a_sig *= uni_norm_a * 0.85f;
+            } else if (algo_a == SH_CELL && ca_blep_w > 0.001f) {
+                f32 win_a, pwa = bush_warp_eval(wmode_a, pa[0], wk, da[0], mod_osc_sig, sub_raw, noise_st, vel_fm, &win_a);
+                f32 c_bl = lerpf(ca_blep_row(ca_r0, pwa, da[0]), ca_blep_row(ca_r1, pwa, da[0]), ca_blend);
+                if (ca_blep_w < 0.999f) {
+                    f32 wt = wt_read_128(wf_a0, pwa);
+                    if (sweep_a) wt = lerpf(wt, wt_read_128(wf_a1, pwa), u_blk);
+                    c_bl = lerpf(wt, c_bl, ca_blep_w);
+                }
+                osc_a_sig = c_bl * win_a;
+            } else {
+                int n_lo = n_uni_a > 4 ? 4 : n_uni_a;
+                for (k = 0; k < n_lo; k++) {
+                    f32 win_a, pwa = bush_warp_eval(wmode_a, pa[k], wk, da[k], mod_osc_sig, sub_raw, noise_st, vel_fm, &win_a);
+                    f32 s_a = wt_read_128(wf_a0, pwa);
+                    if (sweep_a)
+                        s_a = lerpf(s_a, wt_read_128(wf_a1, pwa), u_blk);
+                    osc_a_sig += s_a * win_a * (k == 0 ? 1.0f : blend_a);
+                }
+                if (!osc_b_on && n_uni_a > 4) {
+                    for (k = 4; k < n_uni_a; k++) {
+                        f32 pq = (f32)(qa[k - 4] >> 8) * (1.0f / 16777216.0f);
+                        f32 win_a, pwa = bush_warp_eval(wmode_a, pq, wk, dt_a, mod_osc_sig, sub_raw, noise_st, vel_fm, &win_a);
+                        f32 s_a = wt_read_128(wf_a0, pwa);
+                        if (sweep_a)
+                            s_a = lerpf(s_a, wt_read_128(wf_a1, pwa), u_blk);
+                        osc_a_sig += s_a * win_a * blend_a;
                     }
                 }
-            } else {
-                f32 burst = atk_e * atk_e;
-                f32 n_amt = (algo == SH_COMB) ? (0.14f + 0.34f * sk) * burst : (0.16f * burst * (0.4f + 0.6f * sk));
-                noise_st += (nz - noise_st) * 0.42f;
-                sig += noise_st * n_amt;
+                osc_a_sig *= uni_norm_a;
+                if (algo_a == SH_SPEC && atk_e > 0.005f) {
+                    f32 spk = (atk_e * atk_e) * vel_n * 0.14f;
+                    osc_a_sig += spk * (sh_tsin(pa[0] * 5.0f) * nyq_guard(da[0] * 5.0f)
+                                      + 0.7f * sh_tsin(pa[0] * 7.0f) * nyq_guard(da[0] * 7.0f));
+                }
             }
+            osc_a_sig *= a_lvl;
+
+            if (sub_lv > 0.001f) {
+                f32 sub_ok = BP.sub_oct <= -2 ? sat((dt_a - 0.0018f) * 500.0f) : 1.0f;
+                sub_sig = sub_raw * sub_lv * 0.52f * (0.25f + 0.75f * sub_ok);
+            }
+
+            if (route & 1u) flt_in += osc_a_sig; else dry_bypass += osc_a_sig;
+            if (route & 2u) flt_in += osc_b_sig; else dry_bypass += osc_b_sig;
+            if (route & 4u) flt_in += nz_sig;    else dry_bypass += nz_sig;
+            if (sub_to_flt) flt_in += sub_sig;   else dry_bypass += sub_sig;
+
+            if (flt_drv > 0.01f)
+                flt_in = tape_drive(flt_in, 1.0f + 2.2f * flt_drv, 0.14f * flt_drv) * (1.0f / (1.0f + 0.30f * flt_drv));
+
+            {
+                f32 flt_out = flt_in;
+                if (flt_type >= 4 && flt_type <= 7) {
+                    f32 G = lad_G0 + lad_dG * (f32)i;
+                    f32 kres = 0.20f + 3.10f * flt_res;
+                    int is_acid = (flt_type == 6 || flt_type == 7);
+                    f32 lin_in = (flt_type == 6) ? tape_drive(flt_in, 1.4f + 1.5f * flt_mrp, 0.12f) : flt_in;
+                    flt_out = zdf_ladder_tick_ex(v->s, lin_in, G, kres, is_acid, flt_type == 4);
+                } else if (flt_type == 1) {
+                    f32 lo1;
+                    if (filt_sweep && (i & 3) == 0) {
+                        f32 q = svf_q_tuck(fc, 0.707f + 2.4f * flt_res);
+                        sh_svf_set(&f1, fc, q, b->isr);
+                        sh_svf_set(&f2, fc, maxf(0.707f, q * 0.88f), b->isr);
+                    }
+                    lo1 = sh_svf_tick(&f1, &v->s[0], flt_in, 0);
+                    lo1 = softclip(lo1 * 1.10f) * (1.0f / 1.10f);
+                    flt_out = sh_svf_tick(&f2, &v->s[2], lo1, 0);
+                } else if (flt_type == 10) {
+                    f32 lp, hp_bp, hp_lp, hp, t_hp;
+                    if (filt_sweep && (i & 3) == 0)
+                        oxide_svf_update(&f1, &f2, ck, flt_res, pitch_a, vel_n, b->isr);
+                    lp = sh_svf_tick(&f1, &v->s[0], flt_in, 0);
+                    hp_lp = sh_svf_tick(&f2, &v->s[2], lp, &hp_bp);
+                    hp = lp - hp_lp - f2.k * hp_bp;
+                    t_hp = sat((ck - 0.50f) * 2.0f);
+                    flt_out = lerpf(lp, hp, smooth01(t_hp * 5.0f));
+                    if (t_hp > 0.002f)
+                        flt_out = tape_drive(flt_out, 1.0f + 2.4f * t_hp, 0.16f * t_hp) * (1.0f / (1.0f + 0.35f * t_hp));
+                } else if (flt_type == 12 || flt_type == 13) {
+                    f32 lp1, bp1, bp2, bp3;
+                    if (filt_sweep && (i & 3) == 0) {
+                        f32 vp = sat(0.5f * ck + 0.5f * flt_mrp) * 4.0f;
+                        int vi = iclamp((int)vp, 0, 3);
+                        f32 vf = vp - (f32)vi;
+                        f32 sc = (flt_type == 12 ? 0.62f : 0.78f) + 0.52f * ck;
+                        f32 qf = 3.2f + 4.0f * flt_res;
+                        sh_svf_set(&f1, lerpf(FORM_F[vi][0], FORM_F[vi + 1][0], vf) * sc, qf, b->isr);
+                        sh_svf_set(&f2, lerpf(FORM_F[vi][1], FORM_F[vi + 1][1], vf) * sc, qf * 1.2f, b->isr);
+                        sh_svf_set(&f3, lerpf(FORM_F[vi][2], FORM_F[vi + 1][2], vf) * sc, qf * 1.4f, b->isr);
+                    }
+                    lp1 = sh_svf_tick(&f1, &v->s[0], flt_in, &bp1);
+                    (void)sh_svf_tick(&f2, &v->s[2], flt_in, &bp2);
+                    (void)sh_svf_tick(&f3, &v->s[4], flt_in, &bp3);
+                    flt_out = softclip((bp1 * 1.05f + bp2 * 0.85f + bp3 * 0.45f + lp1 * 0.15f) * (1.0f + 0.45f * flt_drv));
+                } else if (flt_type == 11) {
+                    flt_out = sh_svf_tick(&f1, &v->s[0], flt_in, 0);
+                } else {
+                    f32 lp, bp, hp;
+                    if (filt_sweep && (i & 3) == 0)
+                        sh_svf_set(&f1, fc, svf_q_tuck(fc, 0.707f + 3.2f * flt_res), b->isr);
+                    lp = sh_svf_tick(&f1, &v->s[0], flt_in, &bp);
+                    hp = flt_in - lp - f1.k * bp;
+                    if (flt_type == 0) flt_out = lp;
+                    else if (flt_type == 2) flt_out = bp + lp * 0.18f;
+                    else if (flt_type == 3) flt_out = hp;
+                    else if (flt_type == 8) flt_out = flt_in - f1.k * bp;
+                    else flt_out = flt_in + (0.5f + 1.8f * flt_res) * bp;
+                }
+
+                sig = BP.flt_mix_mode ? (flt_out * flt_mix) : lerpf(flt_in, flt_out, flt_mix);
+                sig += dry_bypass;
+            }
+
+            dc_st += (sig - dc_st) * 0.0012f;
+            out[i] = softclip((sig - dc_st) * 1.35f);
+
+            {
+                int n_lo = n_uni_a > 4 ? 4 : n_uni_a;
+                for (k = 0; k < n_lo; k++) {
+                    pa[k] += minf(da[k] * pitch_mul, 0.45f);
+                    if (pa[k] >= 1.0f) pa[k] -= 1.0f;
+                }
+                for (k = 0; k < 4; k++)
+                    qa[k] += dqa[k];
+            }
+            p_sub += minf(d_sub * pitch_mul, 0.45f);
+            if (p_sub >= 1.0f) p_sub -= 1.0f;
+            pb0 += db0;
+            if (pb0 >= 1.0f) pb0 -= 1.0f;
+            atk_e *= 0.9990f;
         }
 
-        /* Per-voice ZDF filter */
-        if (algo == SH_SYNC || algo == SH_RAVE || algo == SH_REESE) {
-            f32 G = lad_G0 + lad_dG * (f32)i;
-            f32 kres = (algo == SH_REESE) ? (0.65f + 1.75f * wk)
-                     : (algo == SH_SYNC)  ? (0.45f + 1.45f * sat(1.0f - absf(ck - 0.5f) * 1.5f))
-                                          : (0.25f + 0.70f * wk);
-            sig = zdf_ladder_tick(v->s, sig, G, kres, algo == SH_REESE);
-        } else if (algo == SH_MORPH) {
-            f32 lo1, lo2;
-            if (filt_sweep && (i & 3) == 0) {
-                f32 q = svf_q_tuck(fc, 0.72f + 0.88f * sat(1.0f - absf(ck - 0.55f) * 1.4f));
-                sh_svf_set(&f1, fc, q, b->isr);
-                sh_svf_set(&f2, fc, maxf(0.707f, q * 0.92f), b->isr);
-            }
-            lo1 = sh_svf_tick(&f1, &v->s[0], sig, 0);
-            lo1 = softclip(lo1 * 1.10f) * (1.0f / 1.10f);
-            lo2 = sh_svf_tick(&f2, &v->s[2], lo1, 0);
-            sig = lo2;
-        } else if (algo == SH_OXIDE) {
-            f32 lp, hp_bp, hp_lp, hp, t_hp;
-            if (filt_sweep && (i & 3) == 0)
-                oxide_svf_update(&f1, &f2, ck, wk, pitch, vel_n, b->isr);
-            lp = sh_svf_tick(&f1, &v->s[0], sig, 0);
-            hp_lp = sh_svf_tick(&f2, &v->s[2], lp, &hp_bp);
-            hp = lp - hp_lp - f2.k * hp_bp;
-            t_hp = sat((ck - 0.50f) * 2.0f);
-            sig = lerpf(lp, hp, smooth01(t_hp * 5.0f));
-            if (t_hp > 0.002f)
-                sig = tape_drive(sig, 1.0f + 2.4f * t_hp, 0.16f * t_hp) * (1.0f / (1.0f + 0.35f * t_hp));
-        } else if (algo == SH_GROWL) {
-            f32 lp1, bp1, bp2, bp3;
-            if (filt_sweep && (i & 3) == 0) {
-                f32 vp = sat(ck) * 4.0f;
-                int vi = iclamp((int)vp, 0, 3);
-                f32 vf = vp - (f32)vi;
-                f32 sc = 0.75f + 0.55f * ck;
-                sh_svf_set(&f1, lerpf(FORM_F[vi][0], FORM_F[vi + 1][0], vf) * sc, 4.2f, b->isr);
-                sh_svf_set(&f2, lerpf(FORM_F[vi][1], FORM_F[vi + 1][1], vf) * sc, 5.5f, b->isr);
-                sh_svf_set(&f3, lerpf(FORM_F[vi][2], FORM_F[vi + 1][2], vf) * sc, 6.5f, b->isr);
-            }
-            lp1 = sh_svf_tick(&f1, &v->s[0], sig, &bp1);
-            (void)sh_svf_tick(&f2, &v->s[2], sig, &bp2);
-            (void)sh_svf_tick(&f3, &v->s[4], sig, &bp3);
-            sig = softclip((bp1 * 1.05f + bp2 * 0.85f + bp3 * 0.45f + lp1 * 0.15f) * (1.0f + 0.5f * wk));
-        } else if (algo == SH_CELL) {
-            f32 lp, bp, hp;
-            if (filt_sweep && (i & 3) == 0)
-                sh_svf_set(&f1, fc, svf_q_tuck(fc, 1.50f + 1.60f * wk), b->isr);
-            lp = sh_svf_tick(&f1, &v->s[0], sig, &bp);
-            hp = sig - lp - f1.k * bp;
-            sig = ck < 0.5f ? lerpf(lp, bp, ck * 2.0f) : lerpf(bp, hp, (ck - 0.5f) * 2.0f);
-            sig += lp * 0.22f;
-        } else {
-            if (algo != SH_COMB && filt_sweep && (i & 3) == 0)
-                sh_svf_set(&f1, fc, 0.78f + 0.45f * wk, b->isr);
-            sig = sh_svf_tick(&f1, &v->s[0], sig, 0);
-        }
+        for (k = 0; k < (n_uni_a > 4 ? 4 : n_uni_a); k++)
+            v->ph[k] = pa[k];
+        v->ph[4] = p_sub;
+        v->ph[5] = pb0;
+        for (k = 0; k < 4; k++)
+            v->q[k] = qa[k];
 
-        /* Mix clean post-filter sub before DC blocker */
-        sig += post_sub;
+        for (k = 0; k < 6; k++)
+            if (absf(v->s[k]) < 1.0e-12f) v->s[k] = 0.0f;
+        if (absf(noise_st) < 1.0e-12f) noise_st = 0.0f;
+        if (absf(dc_st) < 1.0e-12f) dc_st = 0.0f;
+        if (absf(sh_val) < 1.0e-12f) sh_val = 0.0f;
+        if (absf(env1_lin) < 1.0e-12f) env1_lin = 0.0f;
+        if (absf(env2_lin) < 1.0e-12f) env2_lin = 0.0f;
 
-        /* DC blocker & output */
-        dc_st += (sig - dc_st) * 0.0012f;
-        out[i] = softclip((sig - dc_st) * 1.35f);
-
-        /* Advance phases (with phase-locked pitch transient on GROWL/SYNC) */
-        for (k = 0; k < n_osc; k++) {
-            p[k] += minf(d[k] * pitch_mul, 0.45f);
-            if (p[k] >= 1.0f) p[k] -= 1.0f;
-        }
-        p_sub += minf(d_sub * pitch_mul, 0.225f);
-        if (p_sub >= 1.0f) p_sub -= 1.0f;
-        p_mod += d_mod;
-        if (p_mod >= 1.0f) p_mod -= 1.0f;
-        atk_e *= 0.9990f;
+        v->s[6]  = noise_st;
+        v->s[7]  = dc_st;
+        v->s[8]  = m1;
+        v->s[9]  = w1;
+        v->s[10] = c1;
+        v->s[11] = env1_lin;
+        v->s[12] = env2_lin;
+        v->s[13] = sh_val;
+        v->u[0]  = rng;
+        v->u[1]  = (uint32_t)lfo_p16[0] | ((uint32_t)lfo_p16[1] << 16);
+        v->u[2]  = (uint32_t)(env1_stg & 7u) | ((uint32_t)(env2_stg & 7u) << 3)
+                 | ((uint32_t)(lfo_done & 3u) << 6) | ((uint32_t)ncnt << 16);
     }
-
-    for (k = 0; k < n_osc; k++)
-        v->ph[k] = p[k];
-    v->ph[4] = p_sub;
-    v->ph[5] = p_mod;
-    for (k = 0; k < 6; k++)
-        if (absf(v->s[k]) < 1.0e-12f) v->s[k] = 0.0f;
-    if (absf(noise_st) < 1.0e-12f) noise_st = 0.0f;
-    if (absf(dc_st) < 1.0e-12f) dc_st = 0.0f;
-    if (absf(sh_val) < 1.0e-12f) sh_val = 0.0f;
-    if (atk_e < 1.0e-6f) atk_e = 0.0f;
-    v->s[6] = noise_st;
-    v->s[7] = m1;
-    v->s[8] = w1;
-    v->s[9] = c1;
-    v->s[10] = s1;
-    v->s[11] = dc_st;
-    v->s[12] = atk_e;
-    v->s[13] = sh_val;
-    v->u[0] = rng;
-    v->u[1] = ncnt;
 }
 
 /* ---- Shared Stereo Post-Processing (8,192 B H1_POOL, 140 Hz mono-sub, OTT-Lite) --------- */
@@ -1060,8 +1675,8 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
         post_idle = 0u;
     }
 
-    /* Tuned stereo COMB +/- resonator on Algo 7 (K3 drives pitch, polarity & resonance) */
-    if (algo == SH_COMB) {
+    /* Tuned stereo COMB +/- resonator in dedicated wt_dly[2][2048] (when Algo 7 or FILTER == COMB -/+; isolated from URCHIN) */
+    if (algo == SH_COMB || BP.flt_type == 11) {
         f32 pol = k3 < 0.50f ? -1.0f : 1.0f;
         f32 dist = absf(k3 - 0.50f) * 2.0f;
         f32 fc = 82.4f * exp2fx(dist * 4.30f);
@@ -1322,9 +1937,94 @@ static APART f32 v4_wt_sample(int algo, f32 xu, f32 ph, f32 morph, f32 warp, f32
     return clampf(w, -1.25f, 1.25f);
 }
 
-SMALL f32 bush_wt_eval(int algo, f32 u, f32 pos01, f32 warp01)
+/* Exact raw mathematical single-cycle UI wave evaluator for SHRUB 3D isometric stack (OSC A & OSC B) */
+SMALL f32 bush_wt_ui_sample(int bank_algo, f32 u, f32 pos01, int warp_mode, f32 warp01)
 {
-    return v4_wt_sample(algo, u, u, sat(pos01), sat(warp01), 0.72f, 0.0f);
+    static const int8_t ALGO_BANK[NALGO] = {0, 1, 2, 3, 4, -1, -1, 5, -1};
+    int a = iclamp(bank_algo, 0, NALGO - 1);
+    int bank = ALGO_BANK[a];
+    f32 win = 1.0f;
+    f32 mod_osc = sin_turns(u * 2.0f);
+    f32 mod_sub = sin_turns(u);
+    f32 mod_nz  = sin_turns(u * 11.0f) * 0.7f;
+    f32 pw = bush_warp_eval(iclamp(warp_mode, 0, BW_NWARP - 1), u, sat(warp01), 0.005f,
+                            mod_osc, mod_sub, mod_nz, 1.0f, &win);
+    f32 w;
+    if (bank >= 0) {
+        w = v4_rom_sample(bank, pw, sat(pos01));
+        if (a == SH_MORPH)
+            w = lerpf(w, shrubby_math(pw, sat(pos01)) * 0.95f, 0.42f);
+    } else if (a == SH_CELL) {
+        uint16_t r1 = 0;
+        f32 cb = 0.0f;
+        uint16_t r0 = ca_pick_row(sat(pos01), sat(warp01), &cb, &r1);
+        int cell = (int)(pw * 16.0f) & 15;
+        f32 v0 = ((r0 >> cell) & 1u) ? 0.85f : -0.85f;
+        f32 v1 = ((r1 >> cell) & 1u) ? 0.85f : -0.85f;
+        w = lerpf(v0, v1, cb);
+    } else if (a == SH_SPEC) {
+        w = (sin_turns(pw) * 0.70f
+           + sin_turns(pw * 2.0f) * (0.20f + 0.42f * sat(pos01))
+           + sin_turns(pw * 3.0f) * (0.18f + 0.36f * sat(warp01))
+           + sin_turns(pw * 5.0f) * (0.14f + 0.28f * sat(pos01))) * 0.78f;
+    } else {
+        f32 duty = lerpf(0.50f, 0.22f, sat((pos01 - 0.45f) * 1.8f));
+        f32 p_mix = sat((pos01 - 0.35f) * 1.6f);
+        f32 sw = 1.0f - 2.0f * pw;
+        f32 sq = pw < duty ? 0.88f : -0.88f;
+        w = lerpf(sw, sq, p_mix);
+    }
+    return clampf(w * win, -1.05f, 1.05f);
+}
+
+/* Exact log-frequency transfer response evaluator for all 14 FILTER topologies */
+SMALL f32 bush_flt_ui_mag(int flt_type, f32 u, f32 cut01, f32 res01, f32 morph01)
+{
+    f32 c = 0.12f + 0.76f * sat(cut01);
+    f32 d = u - c;
+    f32 pk = sat(res01) * 0.40f * sh_exp2fx(-d * d * 170.0f);
+    switch (iclamp(flt_type, 0, 13)) {
+    case 0:
+    case 4:
+        return clampf((d < 0.0f ? 0.58f : maxf(0.0f, 0.58f - d * 1.75f)) + pk, 0.0f, 1.0f);
+    case 1:
+    case 5:
+    case 6:
+    case 7:
+        return clampf((d < 0.0f ? 0.58f : maxf(0.0f, 0.58f - d * 2.95f)) + pk, 0.0f, 1.0f);
+    case 2:
+        return clampf(0.06f + (0.58f + 0.36f * res01) * sh_exp2fx(-d * d * (36.0f + 90.0f * res01)), 0.0f, 1.0f);
+    case 3:
+        return clampf((d > 0.0f ? 0.58f : maxf(0.0f, 0.58f + d * 2.40f)) + pk, 0.0f, 1.0f);
+    case 8:
+        return clampf(0.62f - 0.54f * sh_exp2fx(-d * d * (55.0f + 90.0f * res01)), 0.0f, 1.0f);
+    case 9:
+        return clampf(0.42f + (0.20f + 0.38f * res01) * sh_exp2fx(-d * d * 95.0f), 0.0f, 1.0f);
+    case 10: {
+        if (cut01 <= 0.50f) {
+            f32 cl = 0.12f + 0.76f * (cut01 * 2.0f), dl = u - cl;
+            return clampf((dl < 0.0f ? 0.58f : maxf(0.0f, 0.58f - dl * 2.6f)) + res01 * 0.30f * sh_exp2fx(-dl * dl * 140.0f), 0.0f, 1.0f);
+        } else {
+            f32 ch = 0.10f + 0.68f * ((cut01 - 0.50f) * 2.0f), dh = u - ch;
+            return clampf((dh > 0.0f ? 0.58f : maxf(0.0f, 0.58f + dh * 2.6f)) + res01 * 0.30f * sh_exp2fx(-dh * dh * 140.0f), 0.0f, 1.0f);
+        }
+    }
+    case 11: {
+        f32 pol = cut01 < 0.5f ? -1.0f : 1.0f;
+        f32 tooth = sin_turns(u * (3.5f + 5.0f * absf(cut01 - 0.5f)));
+        return clampf(0.46f + pol * (0.18f + 0.28f * res01) * tooth, 0.05f, 0.98f);
+    }
+    default: {
+        f32 vm = 0.5f * sat(cut01) + 0.5f * sat(morph01);
+        f32 sh = flt_type == 12 ? -0.05f : 0.02f;
+        f32 c1 = 0.22f + sh + 0.18f * vm, c2 = 0.50f + sh + 0.20f * vm, c3 = 0.76f + sh + 0.10f * vm;
+        f32 qk = 80.0f + 90.0f * res01;
+        return clampf(0.10f
+            + 0.74f * sh_exp2fx(-(u - c1) * (u - c1) * qk)
+            + 0.62f * sh_exp2fx(-(u - c2) * (u - c2) * (qk * 1.25f))
+            + 0.38f * sh_exp2fx(-(u - c3) * (u - c3) * (qk * 1.50f)), 0.0f, 1.0f);
+    }
+    }
 }
 
 static APART f32 v4_sample_fb_bilinear(const uint8_t *buf, int w, int h, f32 fx, f32 fy)

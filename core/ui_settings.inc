@@ -207,8 +207,6 @@ static SMALL int set_button_leds(uint32_t *out)
 /* ---- Mock C Renderer: 5-Pill Tab Strip + Live Routing/Voice Canvas + 4 Arc Gauges ---------- */
 static SMALL void set_col_val(int tab, int edit, int i, const char **lbl, char *val, f32 *frac)
 {
-    static const char *const O_BEND[3] = {"OFF", "2", "12"};
-    static const char *const O_ONOFF[2] = {"OFF", "ON"};
     static const char *const O_ONOFFR[2] = {"ON", "OFF"};
     static const char *const O_SCR[3] = {"AUTO", "FAST", "SAFE"};
     static const char *const O_LED[8] = {"PLAYED", "SEQ", "SCALE", "FULL", "MED", "LOW", "1-5M", "1-5L"};
