@@ -6,6 +6,7 @@ usb_product = "h1 FM-1"
 # the core is the DSP and the drawing: separate units at -O2
 o2 = ["../core/*.c"]
 o2_cflags = ["-DH1_DEVICE=1"]
+unity_opt = "z"                # keep platform + app unity build compact (-Oz) while DSP units stay -O2
 words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the
 # framebuffer and its copy, the echo, the reverb, the string lines) and its .data/.bss small

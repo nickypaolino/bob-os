@@ -1444,7 +1444,7 @@ static APART void ui_val_set(int pg, int i, int v)
     set_param(i, v);
 }
 
-static int bush_lfo_primary_slot(BushPatch *bp, int li, int create)
+static SMALL int bush_lfo_primary_slot(BushPatch *bp, int li, int create)
 {
     uint8_t want = (uint8_t)(BM_SRC_LFO1 + li);
     int s;
@@ -1462,7 +1462,7 @@ static int bush_lfo_primary_slot(BushPatch *bp, int li, int create)
     return BUSH_MAT_N - 1;
 }
 
-static void bush_mat_scroll_sync(void)
+static SMALL void bush_mat_scroll_sync(void)
 {
     if (bush_mat_slot >= BUSH_MAT_N)
         bush_mat_slot = BUSH_MAT_N - 1;
@@ -1914,6 +1914,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     d = buf[enc];
     d[0] = 0;
     tx = d;
+#ifndef H1_DEVICE
     if (boot_stage == BOOT_SLOTS && enc == H1_ENC_SELECT) {
         v = slot_cur; b = 3; nm = "SLOT";
         d[0] = 'S'; d[1] = (char)('1' + (slot_cur & 3)); d[2] = 0;
@@ -1932,6 +1933,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         if (text) *text = tx;
         return v;
     }
+#endif
     if (mix_open) {
         const SqPattern *p = sq_pattern();
         static const char *const TKN[8] = {"T1 LVL", "T2 LVL", "T3 LVL", "T4 LVL", "T5 LVL", "T6 LVL", "T7 LVL", "T8 LVL"};
@@ -2023,6 +2025,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         if (text) *text = tx;
         return v;
     }
+#ifndef H1_DEVICE
     if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
         uint8_t fp[5];
         urchin_fm_get(fp);
@@ -2141,6 +2144,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         if (text) *text = tx;
         return v;
     }
+#endif
     switch (enc) {
     case H1_ENC_PRESET:
         v = st.inst; b = NINST - 1; nm = "PRESETS"; tx = insts[st.inst]->name;
@@ -2928,7 +2932,7 @@ static SMALL void draw_urchin_fm_page(void)
 }
 
 /* ---- BUSH × SHRUB V2.33 23-screen golden-amber UI grammar -------------------------------- */
-static char *put_bush_signed(char *d, int v, const char *suf)
+static SMALL char *put_bush_signed(char *d, int v, const char *suf)
 {
     if (v > 0) {
         *d++ = '+';
@@ -2939,14 +2943,14 @@ static char *put_bush_signed(char *d, int v, const char *suf)
     return suf ? put_s(d, suf) : d;
 }
 
-static void fmt_bush_pan(char *d, int pan)
+static SMALL void fmt_bush_pan(char *d, int pan)
 {
     if (pan == 0) put_s(d, "C");
     else if (pan < 0) put_s(put_i(d, -pan), "L");
     else put_s(put_i(d, pan), "R");
 }
 
-static void fmt_bush_hz(char *d, int cut_pct)
+static SMALL void fmt_bush_hz(char *d, int cut_pct)
 {
     f32 hz = 20.0f * exp2fx(sat((f32)cut_pct * 0.01f) * 9.9658f);
     if (hz >= 1000.0f) {
@@ -2960,7 +2964,7 @@ static void fmt_bush_hz(char *d, int cut_pct)
     }
 }
 
-static void fmt_bush_env_ms(char *d, int pct, int is_hold)
+static SMALL void fmt_bush_env_ms(char *d, int pct, int is_hold)
 {
     f32 s;
     if (is_hold && pct == 0) { put_s(d, "0 MS"); return; }
@@ -2983,7 +2987,7 @@ static void fmt_bush_env_ms(char *d, int pct, int is_hold)
     }
 }
 
-static void fmt_bush_lfo_hz(char *d, int pct)
+static SMALL void fmt_bush_lfo_hz(char *d, int pct)
 {
     f32 hz = 0.05f * exp2fx(sat((f32)pct * 0.01f) * 8.9658f);
     if (hz < 10.0f) {

@@ -946,7 +946,7 @@ static inline f32 bush_noise_sample(int col, f32 pitch01, f32 *st_p, uint16_t *c
     }
 }
 
-static void shrub_block(const Blk *b)
+static SMALL void shrub_block(const Blk *b)
 {
     int i, held_bush = 0;
     f32 max_e1_x = 0.0f, max_e2_x = 0.0f;
@@ -1050,7 +1050,7 @@ static void shrub_block(const Blk *b)
     }
 }
 
-static void shrub_note(Voice *v, const Blk *b)
+static SMALL void shrub_note(Voice *v, const Blk *b)
 {
     int i;
     v->u[0] = 0x5482B101u ^ (v->serial * 2654435761u) ^ ((uint32_t)v->note * 40503u) ^ ((uint32_t)v->idx * 7919u);
