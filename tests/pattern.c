@@ -194,9 +194,9 @@ int main(void)
     seq_w(1);
     CHECK(info().sel == 1 && st.inst == PART_INST(sq_pattern()->trk[1].part), "SEQ + 2: track 2 and its instrument");
     seq_w(0); trig(0); seq_w(1); trig(0);
-    /* Track 2 is BUSH (inst 15): 6 wavetable pages + 3 Track Mix pages -> 9x EDIT tap reaches P3 (TRK LEN / SPEED) */
+    /* Track 2 is BUSH (inst 15): 4 SHRUB EDIT pills (OSC A/B/SUB/FILTER) + 3 Track Mix pages -> 7x EDIT tap reaches P3 */
     tap(H1_BTN_HOME); tap(H1_BTN_HOME); go(30);
-    { int e; for (e = 0; e < 9; e++) { tap(H1_BTN_EDIT); go(30); } }
+    { int e; for (e = 0; e < 7; e++) { tap(H1_BTN_EDIT); go(30); } }
     enc(H1_ENC_K1, -4); enc(H1_ENC_K2, 1); enc(H1_ENC_K2, 1);
     tap(H1_BTN_HOME); go(30);
     CHECK(sq_pattern()->trk[1].len == 12 || sq_pattern()->trk[1].len < 16, "the track is shorter");

@@ -361,13 +361,14 @@ static void voice_on_part(int note, int part, int seq, int vel)
             }
         }
     }
-    /* ELEKTRIK URCHIN (inst 7): cap at 4 concurrent voices so a 5th note steals the oldest URCHIN voice
-     * (with 2 ms declick below) and never steals drum or other synth tracks. */
-    if (!v && inst == 7) {
+    /* ELEKTRIK URCHIN (inst 7): cap at 4 concurrent voices; BUSH (inst 15): cap at 4 (3 when OSC B active)
+     * whenever the global pool is busy (or OSC B is on) so drums never drop out while solo pads keep polyphony. */
+    if (!v && (inst == 7 || (inst == 15 && (bush_osc_b_active() || j >= vcap - 4)))) {
+        int cap = (inst == 15 && bush_osc_b_active()) ? 3 : 4;
         int uc = 0;
         Voice *u_rel = 0, *u_held = 0;
         for (i = 0; i < NVOICE; i++) {
-            if (voices[i].stage && PART_INST(voices[i].part) == 7) {
+            if (voices[i].stage && PART_INST(voices[i].part) == inst) {
                 uc++;
                 if (!voices[i].gate) {
                     if (!u_rel || voices[i].stamp < u_rel->stamp) u_rel = &voices[i];
@@ -376,7 +377,7 @@ static void voice_on_part(int note, int part, int seq, int vel)
                 }
             }
         }
-        if (uc >= 4)
+        if (uc >= cap)
             v = u_rel ? u_rel : u_held;
     }
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */

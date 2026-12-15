@@ -376,6 +376,15 @@ void urchin_load_init(void);                     /* INIT SINE: Algo 1, clean sin
 int  urchin_is_init(void);                       /* 1 if INIT SINE is active */
 void urchin_state_pack(uint8_t out[7]);          /* pack into st.opt_v11[6..12] */
 void urchin_state_unpack(const uint8_t in[7], int preset); /* unpack with algo==0 legacy guard */
+int  bush_p_get(int idx);                        /* BUSH SHRUB-style extra params 0..15 */
+void bush_p_set(int idx, int val);
+void bush_mat_get(int slot, uint8_t out[3]);     /* BUSH mod matrix slots 0..3: {src, dst, amt} */
+void bush_mat_set(int slot, int field, int val);
+int  bush_osc_b_active(void);                    /* 1 when OSC B LEVEL > 0 (caps BUSH at 3 voices) */
+void bush_chaos_state(f32 out[4]);               /* live {lorenz_x, lorenz_z, rossler_x, rossler_y} */
+f32  bush_wt_eval(int algo, f32 u, f32 pos01, f32 warp01); /* real wavetable sample for SHRUB 3D UI */
+void bush_state_pack(uint8_t *dst);              /* pack 30 B into unused st.layer[0] with 0xB5 magic */
+void bush_state_unpack(const uint8_t *src);      /* unpack with legacy 0 fallback */
 void eng_trk_fx_set(int trk, int drive, int filt);
 void eng_master_fx_get(uint8_t *glue, uint8_t *width);
 void eng_master_fx_set(int glue, int width);

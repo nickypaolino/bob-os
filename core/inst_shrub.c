@@ -400,12 +400,141 @@ static APART f32 shrub_warp_phase(int algo, f32 p, f32 w, f32 dt, f32 mod_sig, f
     }
 }
 
+/* ---- SHRUB-Style Extra Params (OSC A/B, SUB/NOISE, FILTER, CHAOS 1/2, MATRIX) ----------- */
+/* 0=A_WARP_MODE(0..5), 1=A_LVL(75), 2=B_POS(0), 3=B_WARP_MODE(0..5), 4=B_AMT(0), 5=B_LVL(0),
+ * 6=SUB_SHAPE(0..3), 7=SUB_OCT(0..2:-2/-1/0), 8=NOISE(0), 9=FLT_RES(10), 10=FLT_DRV(0),
+ * 11=FLT_MIX(100), 12=CH1_RATE(35), 13=CH1_BPM(0..1), 14=CH2_RATE(35), 15=CH2_BPM(0..1) */
+static const uint8_t BUSH_P_DEF[16] = {
+    0, 75, 0, 0, 0, 0, 0, 1, 0, 10, 0, 100, 35, 0, 35, 0
+};
+static const uint8_t BUSH_P_MAX[16] = {
+    5, 100, 100, 5, 100, 100, 3, 2, 100, 100, 100, 100, 100, 1, 100, 1
+};
+static uint8_t bush_p[16] = {0, 75, 0, 0, 0, 0, 0, 1, 0, 10, 0, 100, 35, 0, 35, 0};
+/* 4 Mod Matrix slots: {src(0..5: LFO1/LFO2/ENV2/CH1/CH2/VEL), dst(0..7: A_POS/A_WARP/B_POS/B_LVL/CUT/RES/DRV/SUB), amt(0..100, 50=0)} */
+static uint8_t bush_mat[4][3] = {
+    {3, 0, 50}, {4, 4, 50}, {0, 1, 50}, {2, 4, 50}
+};
+static f32 ch1_x = 0.1f, ch1_y = 0.0f, ch1_z = 0.0f; /* Lorenz attractor */
+static f32 ch2_x = 0.2f, ch2_y = 0.1f, ch2_z = 0.0f; /* Rossler attractor */
+
+static struct {
+    f32 a_lvl, b_pos, b_amt, b_lvl;
+    f32 noise_lvl, flt_res, flt_drv, flt_mix;
+    int sub_shape, sub_oct;
+    f32 ch1, ch2;
+    f32 mod_pos, mod_warp, mod_cut, mod_blvl;
+} SB;
+
+SMALL int bush_p_get(int idx)
+{
+    return (uint32_t)idx < 16u ? (int)bush_p[idx] : 0;
+}
+SMALL void bush_p_set(int idx, int val)
+{
+    if ((uint32_t)idx < 16u)
+        bush_p[idx] = (uint8_t)iclamp(val, 0, (int)BUSH_P_MAX[idx]);
+}
+SMALL void bush_mat_get(int slot, uint8_t out[3])
+{
+    int s = iclamp(slot, 0, 3);
+    out[0] = bush_mat[s][0]; out[1] = bush_mat[s][1]; out[2] = bush_mat[s][2];
+}
+SMALL void bush_mat_set(int slot, int field, int val)
+{
+    int s = iclamp(slot, 0, 3);
+    if (field == 0) bush_mat[s][0] = (uint8_t)iclamp(val, 0, 5);
+    else if (field == 1) bush_mat[s][1] = (uint8_t)iclamp(val, 0, 7);
+    else if (field == 2) bush_mat[s][2] = (uint8_t)iclamp(val, 0, 100);
+}
+SMALL int bush_osc_b_active(void)
+{
+    return bush_p[5] > 0;
+}
+SMALL void bush_chaos_state(f32 out[4])
+{
+    out[0] = clampf(ch1_x * 0.045f, -1.0f, 1.0f);
+    out[1] = clampf((ch1_z - 25.0f) * 0.045f, -1.0f, 1.0f);
+    out[2] = clampf(ch2_x * 0.085f, -1.0f, 1.0f);
+    out[3] = clampf(ch2_y * 0.085f, -1.0f, 1.0f);
+}
+SMALL void bush_state_pack(uint8_t *dst)
+{
+    int i;
+    dst[0] = 0xB5u;
+    dst[1] = 1u;
+    for (i = 0; i < 16; i++) dst[2 + i] = bush_p[i];
+    for (i = 0; i < 4; i++) {
+        dst[18 + i * 3 + 0] = bush_mat[i][0];
+        dst[18 + i * 3 + 1] = bush_mat[i][1];
+        dst[18 + i * 3 + 2] = bush_mat[i][2];
+    }
+}
+SMALL void bush_state_unpack(const uint8_t *src)
+{
+    int i;
+    if (src[0] != 0xB5u) {
+        for (i = 0; i < 16; i++) bush_p[i] = BUSH_P_DEF[i];
+        bush_mat[0][0] = 3; bush_mat[0][1] = 0; bush_mat[0][2] = 50;
+        bush_mat[1][0] = 4; bush_mat[1][1] = 4; bush_mat[1][2] = 50;
+        bush_mat[2][0] = 0; bush_mat[2][1] = 1; bush_mat[2][2] = 50;
+        bush_mat[3][0] = 2; bush_mat[3][1] = 4; bush_mat[3][2] = 50;
+        return;
+    }
+    for (i = 0; i < 16; i++)
+        bush_p[i] = (uint8_t)iclamp((int)src[2 + i], 0, (int)BUSH_P_MAX[i]);
+    for (i = 0; i < 4; i++) {
+        bush_mat[i][0] = (uint8_t)iclamp((int)src[18 + i * 3 + 0], 0, 5);
+        bush_mat[i][1] = (uint8_t)iclamp((int)src[18 + i * 3 + 1], 0, 7);
+        bush_mat[i][2] = (uint8_t)iclamp((int)src[18 + i * 3 + 2], 0, 100);
+    }
+}
+
 /* ---- Sound Engine ----------------------------------------------------------------------- */
 
 static void shrub_block(const Blk *b)
 {
-    /* Render reads b->k[0..3] and b->algo directly; no mutable global state touched. */
-    (void)b;
+    /* Control-rate Lorenz (CHAOS 1) & Rossler (CHAOS 2) attractors + 4-slot Matrix on Core 0.
+     * SB is strictly read-only during shrub_render() -> 100% dual-core bit-exact. */
+    f32 dt1 = (0.002f + 0.018f * ((f32)bush_p[12] * 0.01f)) * (bush_p[13] ? (b->bpm * (1.0f / 120.0f)) : 1.0f);
+    f32 dt2 = (0.004f + 0.032f * ((f32)bush_p[14] * 0.01f)) * (bush_p[15] ? (b->bpm * (1.0f / 120.0f)) : 1.0f);
+    f32 dx1 = 10.0f * (ch1_y - ch1_x);
+    f32 dy1 = ch1_x * (28.0f - ch1_z) - ch1_y;
+    f32 dz1 = ch1_x * ch1_y - (8.0f / 3.0f) * ch1_z;
+    f32 dx2 = -ch2_y - ch2_z;
+    f32 dy2 = ch2_x + 0.2f * ch2_y;
+    f32 dz2 = 0.2f + ch2_z * (ch2_x - 5.7f);
+    int s;
+    ch1_x = clampf(ch1_x + dx1 * dt1, -24.0f, 24.0f);
+    ch1_y = clampf(ch1_y + dy1 * dt1, -30.0f, 30.0f);
+    ch1_z = clampf(ch1_z + dz1 * dt1, 0.0f, 52.0f);
+    ch2_x = clampf(ch2_x + dx2 * dt2, -14.0f, 14.0f);
+    ch2_y = clampf(ch2_y + dy2 * dt2, -14.0f, 14.0f);
+    ch2_z = clampf(ch2_z + dz2 * dt2, -2.0f, 24.0f);
+
+    SB.a_lvl     = (f32)bush_p[1] * (1.0f / 75.0f);
+    SB.b_pos     = (f32)bush_p[2] * 0.01f;
+    SB.b_amt     = (f32)bush_p[4] * 0.01f;
+    SB.b_lvl     = (f32)bush_p[5] * 0.01f;
+    SB.sub_shape = (int)bush_p[6];
+    SB.sub_oct   = (int)bush_p[7];
+    SB.noise_lvl = (f32)bush_p[8] * 0.01f;
+    SB.flt_res   = (f32)bush_p[9] * 0.01f;
+    SB.flt_drv   = (f32)bush_p[10] * 0.01f;
+    SB.flt_mix   = (f32)bush_p[11] * 0.01f;
+    SB.ch1       = clampf(ch1_x * 0.045f, -1.0f, 1.0f);
+    SB.ch2       = clampf(ch2_x * 0.085f, -1.0f, 1.0f);
+    SB.mod_pos = SB.mod_warp = SB.mod_cut = SB.mod_blvl = 0.0f;
+    for (s = 0; s < 4; s++) {
+        f32 amt = ((f32)bush_mat[s][2] - 50.0f) * 0.02f;
+        f32 sv;
+        if (absf(amt) < 0.01f) continue;
+        sv = bush_mat[s][0] == 3 ? SB.ch1 : bush_mat[s][0] == 4 ? SB.ch2 : 0.0f;
+        if (bush_mat[s][1] == 0) SB.mod_pos  += sv * amt * 0.45f;
+        if (bush_mat[s][1] == 1) SB.mod_warp += sv * amt * 0.45f;
+        if (bush_mat[s][1] == 3) SB.mod_blvl += sv * amt * 0.45f;
+        if (bush_mat[s][1] == 4) SB.mod_cut  += sv * amt * 0.45f;
+    }
 }
 
 static void shrub_note(Voice *v, const Blk *b)
@@ -656,6 +785,19 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
                            + 0.32f * nyq_guard(d[0] * 7.0f) * tsin(p[0] * 7.0f)
                            + 0.18f * nyq_guard(d[0] * 9.0f) * tsin(p[0] * 9.0f));
         }
+
+        /* Gated OSC B (reuses SHRUB_WT_64 ROM tables; 0% CPU when LEVEL == 0) + LFSR Noise */
+        if (SB.b_lvl > 0.005f) {
+            f32 bp = fractf(p[0] + 0.15f * SB.b_amt * tsin(p[0] * 2.0f));
+            int bf = iclamp((int)(SB.b_pos * 6.999f), 0, 6);
+            int bi = (int)(bp * 64.0f) & 63;
+            f32 b_s = (f32)SHRUB_WT_64[0][bf][bi] * (1.0f / 32768.0f);
+            sig = sig * SB.a_lvl + b_s * sat(SB.b_lvl + SB.mod_blvl) * 0.72f;
+        }
+        if (SB.noise_lvl > 0.005f)
+            sig += rng_s(&rng) * SB.noise_lvl * 0.34f;
+        if (SB.flt_drv > 0.005f)
+            sig = tape_drive(sig, 1.0f + 2.8f * SB.flt_drv, 0.12f * SB.flt_drv) * (1.0f / (1.0f + 0.40f * SB.flt_drv));
 
         /* 70-100% Warp saturation/fold (DC-compensated asymmetric Padé tape warmth on MORPH/RAVE) */
         if (wk > 0.70f) {
@@ -1178,6 +1320,11 @@ static APART f32 v4_wt_sample(int algo, f32 xu, f32 ph, f32 morph, f32 warp, f32
         w = w * (1.0f - 0.18f * sub) + 0.30f * sub * s;
     }
     return clampf(w, -1.25f, 1.25f);
+}
+
+SMALL f32 bush_wt_eval(int algo, f32 u, f32 pos01, f32 warp01)
+{
+    return v4_wt_sample(algo, u, u, sat(pos01), sat(warp01), 0.72f, 0.0f);
 }
 
 static APART f32 v4_sample_fb_bilinear(const uint8_t *buf, int w, int h, f32 fx, f32 fy)
