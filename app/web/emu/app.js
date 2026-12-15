@@ -23,7 +23,13 @@ export function attach({ node, ac, status }) {
     };
   }
 
-  // Ergonomics: hold V = EDIT, hold B = SEQ (unmapped in fm1-base KEYMAP; uses Space keydown/keyup to avoid setPointerCapture errors)
+  // Rebrand top-left emulator header from "h1" to "BOB OS"
+  const heading = document.querySelector("h1");
+  if (heading) heading.textContent = "BOB OS";
+  document.title = "BOB OS";
+
+  // Ergonomics: hold V = EDIT, hold B = SEQ, and forward computer keyboard anywhere on page to #controls
+  const controlsEl = document.getElementById("controls");
   const findBtn = (label) => document.querySelector(`#controls [aria-label^="${label}"], #controls [aria-label*="${label}"]`);
   const holdState = { v: false, b: false };
   const fireHold = (key, label, down) => {
@@ -34,10 +40,19 @@ export function attach({ node, ac, status }) {
   };
   const isTypingTarget = (el) => el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
   window.addEventListener("keydown", (e) => {
-    if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
     const k = e.key.toLowerCase();
-    if (k === "v" && !holdState.v) fireHold("v", "EDIT", true);
-    else if (k === "b" && !holdState.b) fireHold("b", "SEQ", true);
+    if (!e.repeat && k === "v" && !holdState.v) { fireHold("v", "EDIT", true); return; }
+    if (!e.repeat && k === "b" && !holdState.b) { fireHold("b", "SEQ", true); return; }
+    // Forward synth keyboard shortcuts (QWERTYUI, ASDFGHJK, 1-0, -, Z/X, P/O, Esc, Arrows) even when #controls isn't focused
+    if (controlsEl && !controlsEl.contains(e.target)) {
+      const fwd = new KeyboardEvent("keydown", {
+        key: e.key, code: e.code, repeat: e.repeat,
+        shiftKey: e.shiftKey, bubbles: false, cancelable: true,
+      });
+      controlsEl.dispatchEvent(fwd);
+      if (fwd.defaultPrevented) e.preventDefault();
+    }
   });
   const releaseAll = () => {
     if (holdState.v) fireHold("v", "EDIT", false);
@@ -58,7 +73,7 @@ export function attach({ node, ac, status }) {
   if (document.body && !document.getElementById("bob-emu-hint")) {
     const bar = document.createElement("div");
     bar.id = "bob-emu-hint";
-    bar.textContent = "EDIT: Track Mix P1/P2  |  GLO: Global/Mixer  |  SEQ: Grid/Euclid/Song  |  SAVE: Bay";
+    bar.textContent = "Keys: Q-I / A-K (white) · 1-0 - (black) · Z/X Oct  |  EDIT: Track P1-P3  |  GLO: Mixer  |  SEQ: Grid/Euc/Song  |  SAVE: Bay";
     bar.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:8px;text-align:center;font:600 11px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;color:#e6edf3;background:rgba(12,16,20,0.86);border:1px solid rgba(255,255,255,0.16);border-radius:6px;pointer-events:none;z-index:9999;padding:4px 10px;white-space:nowrap;";
     document.body.appendChild(bar);
   }
