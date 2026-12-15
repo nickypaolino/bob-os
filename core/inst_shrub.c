@@ -1565,7 +1565,7 @@ static SMALL void shrub_draw(const Vis *vis)
             src_y = hz_y - 1.0f - (dy * 0.97f + dy_rip);
             if (src_y >= 16.0f && src_y < (f32)(HZ_I - 1))
                 v = v4_sample_fb_bilinear(g_fb, FB_W, HZ_I, fx + dx_rip, src_y);
-            q = (int)(sat(v * ripple_band * refl_fade * shock_boost + ring_add) * 255.0f + 0.5f);
+            q = (int)(sat(v * ripple_band * refl_fade * shock_boost + ring_add * g_get_dim()) * 255.0f + 0.5f);
             g_fb[y * FB_W + x] = (uint8_t)iclamp(q, 0, 255);
         }
     }

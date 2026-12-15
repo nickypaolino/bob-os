@@ -34,6 +34,7 @@ static uint16_t pt_seq_bk;                                /* black keys pressed 
 static int pt_chain;                                      /* patterns tapped since SEQ went down */
 static SqInfo sqi;
 static int pt_inst = -1, pt_pat, pt_sel, pt_live_was;
+static f32 pt_badge_t = 0.0f;                             /* seconds since track/pattern change (2s top-right badge) */
 static int pt_erase;                                      /* EDIT held while live recording */
 static int pt_clrlock;                                    /* EDIT tapped while holding trig: clear locks */
 static uint32_t pt_ekeys;                                 /* keys held during live erase */
@@ -372,13 +373,16 @@ static SMALL void pt_set_mode(int m, int announce)
 static SMALL void pat_frame(void)
 {
     sq_info(&sqi);
+    pt_badge_t += vis.dt;
     if (pt_inst < 0) {
         pt_inst = st.inst;
         pt_pat = sqi.pat;
         pt_sel = sqi.sel;
+        pt_badge_t = 0.0f;
     }
     if (sqi.sel != pt_sel) {
         pt_sel = sqi.sel;
+        pt_badge_t = 0.0f;
         pt_drop_holds();
         pt_latch = -1;
         euc_dirty = 0;
@@ -391,6 +395,7 @@ static SMALL void pat_frame(void)
     }
     if (sqi.pat != pt_pat) {
         pt_pat = sqi.pat;
+        pt_badge_t = 0.0f;
         pt_drop_holds();
         pt_latch = -1;
         euc_dirty = 0;
@@ -1136,26 +1141,10 @@ static SMALL int pat_button(int btn, int down)
         }
         return 1;
     }
-    if (btn == H1_BTN_SEQ && pt_mode == PM_SONG) {
-        const SqSong *sg = sq_song();
-        btn_held &= ~(1u << btn);
-        seq_tap_ms = 0;
-        song_mute_edit = 0;
-        if (sg->len > 0 && !sqi.playing)
-            sq_post(SQ_PATTERN, sg->row[sg->cur].pat & 3, 0, 0);
-        pt_set_mode(PM_GRID, 1);
-        return 1;
-    }
     if (btn == H1_BTN_EDIT && pt_mode == PM_EUCLID) {
         btn_held &= ~(1u << btn);
         euc_page ^= 1;
         toast(euc_page ? "EUCLID SPICE" : "EUCLID CORE", 0, 0, 0, -1);
-        return 1;
-    }
-    if (btn == H1_BTN_SEQ && pt_mode == PM_EUCLID) {
-        btn_held &= ~(1u << btn);
-        seq_tap_ms = 0;
-        pt_set_mode(PM_GRID, 1);
         return 1;
     }
     if (btn == H1_BTN_EDIT && pt_mode == PM_GRID && !pt_held) {
@@ -2134,19 +2123,25 @@ static SMALL void pat_draw_play_status(void)
             }
             return;
         }
-        d = put_s(b, "T");
-        d = put_i(d, sqi.sel + 1);
-        d = put_s(d, " P");
-        d = put_i(d, sqi.pat + 1);
-        if (sqi.queued >= 0 && sqi.queued != sqi.pat) {
-            d = put_s(d, ">");
-            put_i(d, sqi.queued + 1);
+        {
+            int qd = (sqi.queued >= 0 && sqi.queued != sqi.pat);
+            f32 ba = qd ? 1.0f : (1.0f - smooth01((pt_badge_t - 2.0f) / 0.4f));
+            if (ba > 0.02f) {
+                d = put_s(b, "T");
+                d = put_i(d, sqi.sel + 1);
+                d = put_s(d, " P");
+                d = put_i(d, sqi.pat + 1);
+                if (qd) {
+                    d = put_s(d, ">");
+                    put_i(d, sqi.queued + 1);
+                }
+                w = g_text_w(b, 10.0f);
+                g_mode(G_PAINT);
+                g_rect(224.0f - w, 32.0f, w + 8.0f, 14.0f, 0.0f);
+                g_mode(G_MAX);
+                g_text(228.0f, 33.0f, b, 10.0f, 1.4f, 0.85f * ba, 2);
+            }
         }
-        w = g_text_w(b, 10.0f);
-        g_mode(G_PAINT);
-        g_rect(224.0f - w, 32.0f, w + 8.0f, 14.0f, 0.0f);
-        g_mode(G_MAX);
-        g_text(228.0f, 33.0f, b, 10.0f, 1.4f, 0.85f, 2);
     }
     {
         const SqSong *sg = sq_song();
@@ -2890,9 +2885,12 @@ static SMALL int mix_button(int btn, int down)
         if (btn == H1_BTN_GLO) {
             if (mix_open == 1) {
                 mix_enter(0, 0);
-                open_page(PG_GLO);                /* 2nd GLO tap reaches GLOBAL (TEMPO/SWING/TUNE/BRIGHT) */
+                open_page(PG_GLO);                /* GLO from Track Mix jumps to GLOBAL */
+            } else if (mix_tab < 4) {
+                mix_tab++;                        /* multi-click GLO: GLOBAL -> MASTER -> MIX 1-4 -> MIX 5-8 -> COMP -> PATTERN -> HOME */
             } else {
-                mix_tab = (mix_tab + 1) % 5;      /* tap GLO cycles MASTER -> MIX 1-4 -> MIX 5-8 -> COMP -> PATTERN */
+                mix_tab = 0;
+                mix_enter(0, 0);
             }
             return 1;
         }

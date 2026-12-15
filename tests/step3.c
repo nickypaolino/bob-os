@@ -405,12 +405,11 @@ int main(void)
     key(W[0], 1); key(W[4], 1);
     CHECK(!strcmp(h1_grid_header(0), "S01+1 TRIG"), "multi-trig hold header shows S01+1 TRIG");
     key(W[4], 0); key(W[0], 0);
-    /* 1x GLO (TEMPO, SWING, CLICK, QUANT) + HOLD GLO MASTER (ECHO, TIME, SPACE, FILTER + ALT GLUE/WIDTH) */
+    /* 1x GLO (TEMPO, SWING, CLICK, QUANT) + 2x GLO -> Master Mixer (ECHO, TIME, SPACE, FILTER + ALT GLUE/WIDTH) */
     tap(H1_BTN_GLO); go(30);
     enc(H1_ENC_K1, 4); enc(H1_ENC_K2, 5); enc(H1_ENC_K3, 1); enc(H1_ENC_K4, 1);
     CHECK(st.glo[0] > 112 && st.glo[1] > 0 && st.seq[5] == 1 && st.seq[3] == 2, "1x GLO adjusts TEMPO, SWING, CLICK, QUANT");
-    tap(H1_BTN_GLO); go(140);
-    h1_button(H1_BTN_GLO, 1); go(650); h1_button(H1_BTN_GLO, 0); go(30);
+    tap(H1_BTN_GLO); go(30);                      /* 2nd GLO tap enters Master Mixer Tab 0 (MASTER) */
     enc(H1_ENC_K4, -6);
     CHECK(sq_pattern()->fx[3] < 50, "MASTER Page 1 K4 adjusts FILTER");
     {

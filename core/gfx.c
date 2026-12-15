@@ -15,6 +15,7 @@ void (*g_poll_fn)(void);
 
 void g_mode(int mode) { gm = mode; }
 void g_dim(f32 k) { gdim = sat(k); }
+f32 g_get_dim(void) { return gdim; }
 void g_origin(f32 ox, f32 oy) { gox = ox; goy = oy; }
 
 void g_clear(void)

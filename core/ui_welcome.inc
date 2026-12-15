@@ -124,21 +124,18 @@ static SMALL int boot_button(int btn, int down)
             return 1;
         }
         if (btn == H1_BTN_PLAY) {
-            char msg[20], *d;
+            char msg[32], *d;
             int act = (slot_ops && slot_ops->active) ? slot_ops->active() : -1;
             slot_save_hold = 0;
             slot_del_arm = -1;
-            if (slot_ops && slot_ops->load && slot_cur != act) {
+            if (slot_ops && slot_ops->load && slot_cur != act)
                 slot_ops->load(slot_cur);
-                d = put_s(msg, "LOADED SLOT 0");
-                put_i(d, slot_cur + 1);
-            } else {
-                d = put_s(msg, "SLOT 0");
-                d = put_i(d, slot_cur + 1);
-                put_s(d, " READY");
-            }
+            d = put_s(msg, "WELCOME TO SONG 666 (");
+            d = put_i(d, slot_cur + 1);
+            put_s(d, ")");
             boot_stage = BOOT_NONE;
             toast(msg, 0, 0, 0, -1);
+            toast_t = -0.6f;                      /* bold confirmation flash (~1.8s) */
             return 1;
         }
         if (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) {

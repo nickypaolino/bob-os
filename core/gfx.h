@@ -26,6 +26,7 @@ void g_clear(void);
 void g_fade(int mul256);                                   /* every pixel * mul/256: trails */
 void g_mode(int mode);
 void g_dim(f32 k);                                         /* global multiplier on every later alpha (0..1) */
+f32 g_get_dim(void);
 void g_origin(f32 ox, f32 oy);                             /* added to every coordinate */
 
 void g_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a); /* round caps; w = stroke width */

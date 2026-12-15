@@ -135,7 +135,7 @@ static f32 knob_touch[4] = {9.0f, 9.0f, 9.0f, 9.0f};
 static int hud_active_k = -1;                     /* last turned K1-K4 for auto-HUD highlight */
 static int active_col = 0;
 static f32 col_v[4], col_vv[4];                  /* the gauges, eased */
-static char toast_s[24];
+static char toast_s[32];
 static f32 toast_t = 9.0f;
 static f32 vol_t = 9.0f;                         /* seconds since MASTER last moved */
 static int vol_seen = -1;
@@ -226,10 +226,10 @@ static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f3
     if (w > max_w) {
         f32 ns = size * max_w / w;
         y += (size - ns) * 0.5f;
-        g_text(cx, y, s, ns, maxf(1.3f, ns * 0.13f), a, 1);
+        g_text(cx, y, s, ns, maxf(0.95f, ns * 0.125f), a, 1);
         return;
     }
-    g_text(cx - w * 0.5f, y, s, size, maxf(1.3f, size * 0.13f), a, 0);
+    g_text(cx - w * 0.5f, y, s, size, maxf(0.95f, size * 0.125f), a, 0);
 }
 
 static SMALL void fmt_time_ms(char *out, f32 sec)
@@ -958,8 +958,15 @@ static SMALL void ui_button(int btn, int down)
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
         if (btn_fired[btn])
             return;
-        if (btn == H1_BTN_GLO)
-            open_page(PG_GLO);
+        if (btn == H1_BTN_GLO) {
+            if (page == PG_GLO) {
+                page = PG_HOME;
+                mix_tab = 0;
+                mix_enter(2, 1);                  /* 2nd GLO tap enters Master Mixer (multi-click cycle!) */
+            } else {
+                open_page(PG_GLO);
+            }
+        }
         if (btn == H1_BTN_SEQ && now - btn_ms[H1_BTN_SEQ] < 450u) {
             sq_info(&sqi);
             seq_tap_ms = 0;
@@ -1746,7 +1753,7 @@ static SMALL void draw_seq_mark(void)
     f32 gap, pitch, w, x;
     sq_info(&q);
     n = q.len;
-    show = q.playing || q.steprec || page == PG_SEQ;
+    show = q.playing || q.steprec || page == PG_SEQ || pt_mode == PM_GRID;
     for (i = 0; i < n && !show; i++)
         show = sq_step_used(q.sel, i);
     if (!show || n < 1)
@@ -1884,23 +1891,26 @@ static SMALL void draw_page(void)
     char buf[28];
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
-    if (g_text_w(title, 22.0f) > 88.0f)
-        fit_text(56.0f, 14.0f, title, 22.0f, 88.0f, 1.0f);
+    int has_gfx = (page == PG_ENV || page == PG_LFO);
+    if (g_text_w(title, 22.0f) > 130.0f)
+        fit_text(75.0f, 8.0f, title, 22.0f, 130.0f, 1.0f);
     else
-        g_text(12.0f, 14.0f, title, 22.0f, 3.0f, 1.0f, 0);
-    if (page == PG_ENV || page == PG_LFO)
+        g_text(10.0f, 8.0f, title, 22.0f, 3.0f, 1.0f, 0);
+    if (has_gfx)
         draw_page_graphic(page, intro);
+    else
+        g_line(12.0f, 38.0f, 228.0f, 38.0f, 1.0f, 0.16f);
     pat_draw_page_lock(page);
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
-        rsquare(154.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
+        rsquare(154.0f + (f32)PAGE_AT[i][0] * 11.0f, 8.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
     for (i = PG_BUTTONS; i < NPAGE; i++)         /* overflow dots: MIDI, SETUP, PREFS (via SELECT) */
-        g_disc(226.0f, 14.0f + (f32)(i - PG_BUTTONS) * 6.0f, i == page ? 2.2f : 1.3f, i == page ? 1.0f : 0.32f);
+        g_disc(226.0f, 10.0f + (f32)(i - PG_BUTTONS) * 6.0f, i == page ? 2.2f : 1.3f, i == page ? 1.0f : 0.32f);
     for (i = 0; i < 4; i++) {
         const ParamDef *p = ui_param_cur(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 26.0f;
+        f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 22.0f;
         f32 a = (i == active_col ? 1.0f : 0.62f) * intro;
-        f32 top = 60.0f + lift, bot = 142.0f + lift, h = bot - top;
+        f32 top = (has_gfx ? 64.0f : 52.0f) + lift, bot = 166.0f + lift, h = bot - top;
         int locked = 0, raw_v = ui_val_get(page, i);
         int v = (page == PG_LFO && (lfo_sub || ui_lfo_cfg_active())) || (page == PG_ENV && env_sub) ||
                 ui_midi2_active() || ui_prefs2_active()
@@ -1911,7 +1921,6 @@ static SMALL void draw_page(void)
         if (p->kind == PK_ENUM) {                /* one dash per option, the chosen one wide */
             int n = p->max + 1;
             f32 gap = n > 1 ? h / (f32)(n - 1) : 0.0f, sel = bot - col_v[i] * h;
-            if (n > 9) gap = h / (f32)(n - 1);
             for (j = 0; j < n; j++) {
                 f32 y = bot - (f32)j * gap;
                 g_line(cx - 5.0f, y, cx + 5.0f, y, 2.0f, 0.4f);
@@ -1930,10 +1939,10 @@ static SMALL void draw_page(void)
         }
         ui_val_text(page, i, v, buf);
         if (locked)                              /* a trig is held and this is its own value */
-            g_disc(cx, 54.0f + lift, 2.5f, 1.0f);
-        fit_text(cx, 152.0f + lift, buf, 16.0f, 50.0f, 1.0f);
-        fit_text(cx, 177.0f + lift, p->name, 10.0f, 48.0f, 0.75f);
-        g_line(cx - 5.0f, 192.0f, cx + 5.0f, 192.0f, 2.0f, i == active_col ? 1.0f : 0.35f);
+            g_disc(cx, top - 6.0f, 2.5f, 1.0f);
+        fit_text(cx, 176.0f + lift, buf, 16.0f, 46.0f, 1.0f);
+        fit_text(cx, 199.0f + lift, p->name, 10.0f, 46.0f, 0.75f);
+        g_line(cx - 6.0f, 216.0f, cx + 6.0f, 216.0f, 2.0f, i == active_col ? 1.0f : 0.32f);
         g_dim(1.0f);
     }
 }
@@ -2295,7 +2304,7 @@ SMALL uint32_t h1_button_leds(void)
         if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
         return m;
     }
-    if (st.hud || pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
+    if (pt_mode == PM_GRID || pt_mode == PM_NOTES) m |= 1u << H1_BTN_EDIT;
     if (pt_mode == PM_EUCLID) {
         m |= (1u << H1_BTN_SEQ) | (1u << H1_BTN_ARP);
         if (euc_page || blink)

@@ -2377,13 +2377,12 @@ SMALL void h1_bank_clear(void)
 }
 SMALL void h1_bank_clear_slot(int slot)
 {
-    /* 4 genre starter kits across all 16 instruments (BONK=6 on T1, TILT=13 on T8 in all 4):
-     * 0=TECHNO, 1=RAVE, 2=DUB HYPNO, 3=HIP-HOP */
+    /* 4 genre starter kits: BONK(6), URCHIN(7), BUSH(15), TILT(13) on ALL 4 + all 16 instruments covered */
     static const uint8_t KIT[4][SQ_TRACKS] = {
-        {6, 8, 7, 14, 9, 15, 3, 13},     /* TECHNO:    BONK, ACID, URCHIN, SLAB, LAVA, BUSH, HAUNT, TILT */
-        {6, 12, 15, 5, 4, 8, 11, 13},    /* RAVE:      BONK, TURBO, BUSH, PIP, TIDE, ACID, INK, TILT */
-        {6, 14, 0, 2, 10, 1, 3, 13},     /* DUB HYPNO: BONK, SLAB, COZY, KOI, KNOT, ORBIT, HAUNT, TILT */
-        {6, 0, 9, 2, 11, 7, 1, 13}       /* HIP-HOP:   BONK, COZY, LAVA, KOI, INK, URCHIN, ORBIT, TILT */
+        {6, 8, 7, 15, 14, 9, 3, 13},     /* TECHNO:    BONK, ACID, URCHIN, BUSH, SLAB, LAVA, HAUNT, TILT */
+        {6, 12, 7, 15, 5, 4, 8, 13},     /* RAVE:      BONK, TURBO, URCHIN, BUSH, PIP, TIDE, ACID, TILT */
+        {6, 14, 7, 15, 0, 10, 1, 13},    /* DUB HYPNO: BONK, SLAB, URCHIN, BUSH, COZY, KNOT, ORBIT, TILT */
+        {6, 0, 7, 15, 9, 2, 11, 13}      /* HIP-HOP:   BONK, COZY, URCHIN, BUSH, LAVA, KOI, INK, TILT */
     };
     int s = slot & 3, p, t;
     sq_reset();
