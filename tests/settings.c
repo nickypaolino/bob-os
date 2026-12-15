@@ -91,9 +91,35 @@ int main(void)
     h1_encoder(H1_ENC_SELECT, 1); /* 1 -> 2 (DSP) */
     h1_encoder(H1_ENC_K1, 1);     /* LAYOUT = 6T/16V */
     h1_encoder(H1_ENC_K2, 1);     /* MACRO = MIX */
+    go(256);
     assert(opt[OPT_LAYOUT] == 1);
     assert(opt[OPT_MACRO] == 1);
+    assert(sq_tracks_active() == 6);
     step_ms(32u);
+
+    /* 4b. Verify Settings Hub opt[] edits persist across h1_state() -> h1_state_load() */
+    {
+        uint32_t sz = 0;
+        const void *blob = h1_state(&sz);
+        static uint8_t copy[8192];
+        assert(sz > 0 && sz <= sizeof copy);
+        for (tab = 0; tab < (int)sz; tab++)
+            copy[tab] = ((const uint8_t *)blob)[tab];
+        h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);
+        h1_init(44100u);
+        assert(h1_state_load(copy, sz) == 0);
+        assert(opt[OPT_MIDI_MODE] == 1);
+        assert(opt[OPT_AUTO_CH] == 1);
+        assert(opt[OPT_CLK] == 1);
+        assert(opt[OPT_MAP] == 1);
+        assert(opt[OPT_LAYOUT] == 1);
+        assert(opt[OPT_MACRO] == 1);
+        /* Re-open Settings Hub for remaining checks */
+        h1_button(H1_BTN_EDIT, 1); step_ms(20u);
+        h1_button(H1_BTN_GLO, 1); step_ms(20u);
+        h1_button(H1_BTN_GLO, 0); h1_button(H1_BTN_EDIT, 0);
+        assert(h1_settings_open() == 1);
+    }
 
     /* 5. Keys remain live playable inside Settings Hub */
     h1_key(7, 1); go(256);

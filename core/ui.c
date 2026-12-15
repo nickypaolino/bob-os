@@ -1129,7 +1129,7 @@ static APART void holds(void)
     }
     /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
      * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
-    if (!boot_stage && (btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
+    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
         int i;
         btn_fired[H1_BTN_SAVE] = 1;
         knobs_default(st.inst, st.ip[st.inst].algo);
@@ -1699,7 +1699,9 @@ static SMALL void draw_hud(void)
 
 static SMALL void draw_toast(void)
 {
-    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 205.0f, w;
+    int hi_bar = (toast_pips < 0) && (mix_open || set_open || boot_stage == BOOT_SLOTS ||
+                                      pt_mode == PM_EUCLID || pt_mode == PM_SONG);
+    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = hi_bar ? 148.0f : 205.0f, w;
     int i;
     if (a <= 0.01f || !toast_s[0])
         return;
@@ -1708,6 +1710,8 @@ static SMALL void draw_toast(void)
     g_rect(120.0f - w * 0.5f - 10.0f, y - 6.0f, w + 20.0f, toast_pips >= 0 ? 38.0f : 26.0f, 0.0f);
     g_mode(G_MAX);
     g_dim(a);
+    if (hi_bar)
+        wlc_box(120.0f - w * 0.5f - 10.0f, y - 6.0f, w + 20.0f, 26.0f, 1.0f, 0.45f);
     fit_text(120.0f, y, toast_s, 15.0f, 220.0f, 1.0f);
     if (toast_pips >= 0)
         for (i = 0; i < NALGOS(st.inst); i++) {
@@ -1836,10 +1840,7 @@ static SMALL void draw_hold_bar(void)
 {
     f32 frac = 0.0f;
     int save_mode = 0;
-    if (!mix_open && !pt_held && !sqi.live && pt_mode != PM_NOTES && !pt_seq_bk &&
-        (btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 280u) {
-        frac = sat((f32)(now - btn_ms[H1_BTN_SEQ] - 280u) / (850.0f - 280.0f));
-    } else if ((btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] < 3 && now - btn_ms[H1_BTN_SAVE] > 280u) {
+    if (!boot_stage && !set_open && (btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] < 3 && now - btn_ms[H1_BTN_SAVE] > 280u) {
         frac = sat((f32)(now - btn_ms[H1_BTN_SAVE]) / (f32)HOLD_RESET_ALL);
         save_mode = 1;
     } else

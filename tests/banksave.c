@@ -178,6 +178,13 @@ int main(void)
     }
     CHECK(1, "delete power cuts done");
 
+    /* 6. Unsaved edits on active slot are flushed before switching to another slot */
+    bank_slot_load(0);
+    bank_val = 77;
+    bank_gen++;
+    CHECK(bank_slot_load(1) == 0, "switch slot 0 -> 1 flushes dirty slot 0");
+    CHECK(bank_slot_load(0) == 0 && loaded == 77, "dirty slot 0 survived immediate slot switch");
+
     printf("bank saver: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

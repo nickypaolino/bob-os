@@ -536,6 +536,10 @@ static int bank_slot_load(int slot)
 {
     if (slot < 0 || slot >= (int)BANK_NSLOTS)
         return -1;
+    if (slot != bk.active && (h1_bank_gen() != bk.saved || bk.to >= 0)) {
+        bank_abort_bg();
+        (void)bank_write_live(bk.active);
+    }
     bank_abort_bg();
     bk.active = slot;
     if (bk.phys[slot] >= 0 && !bk.tomb[slot] && bk.len[slot] > 0) {

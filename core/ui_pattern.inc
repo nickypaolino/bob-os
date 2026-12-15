@@ -56,12 +56,12 @@ static uint16_t pt_wipe;                                  /* drums armed to clea
 /* Euclidean Sequencer (PM_EUCLID): per-track generator state + live note pool */
 typedef struct EucState {
     uint8_t len, pulses, rot, order;
-    uint8_t prob, acc, spice, gate;
+    uint8_t prob, acc, spice, gate, rat_ramp;
     uint8_t pool_n, pool[16];
     uint16_t seed;
     uint8_t inited;
 } EucState;
-static EucState euc_st[SQ_TRACKS];
+static EucState euc_st[SQ_PATTERNS][SQ_TRACKS];
 static int euc_page;                                      /* 0 = CORE, 1 = SPICE */
 static int euc_dirty;                                     /* 0 until first write in session -> triggers mark() once */
 static int euc_live_seq;                                  /* 0 until first live note in session -> replaces seed pool */
@@ -75,7 +75,7 @@ static SMALL void pt_drop_holds(void);
 
 static SMALL EucState *euc_ensure(int t)
 {
-    EucState *e = &euc_st[t & (SQ_TRACKS - 1)];
+    EucState *e = &euc_st[sqi.pat & (SQ_PATTERNS - 1)][t & (SQ_TRACKS - 1)];
     if (!e->inited) {
         const SqTrack *tk = &sq_pattern()->trk[t & (SQ_TRACKS - 1)];
         e->len = (uint8_t)iclamp(tk->len, 1, SQ_STEPS);
@@ -86,6 +86,7 @@ static SMALL EucState *euc_ensure(int t)
         e->acc = 45;
         e->spice = 0;
         e->gate = 4;
+        e->rat_ramp = 0;
         e->pool_n = 3;
         e->pool[0] = 60; e->pool[1] = 64; e->pool[2] = 67;
         e->seed = (uint16_t)(1 + (t & (SQ_TRACKS - 1)) * 37);
@@ -108,7 +109,7 @@ static SMALL void euc_apply(void)
     req.drum_lane = (uint8_t)pt_drum;
     req.prob = e->prob;
     req.acc = e->acc;
-    req.spice = e->spice;
+    req.spice = req.is_drum ? (uint8_t)((e->spice & 7) | ((e->rat_ramp & 3) << 3)) : e->spice;
     req.gate = e->gate;
     req.pool_n = e->pool_n;
     for (j = 0; j < 16; j++)
@@ -120,7 +121,12 @@ static SMALL void euc_apply(void)
 
 static SMALL void euc_enter(void)
 {
-    euc_ensure(sqi.sel);
+    EucState *e = euc_ensure(sqi.sel);
+    e->len = (uint8_t)iclamp(sq_pattern()->trk[sqi.sel].len, 1, SQ_STEPS);
+    if (e->pulses > e->len)
+        e->pulses = e->len;
+    if (e->rot >= e->len)
+        e->rot = (uint8_t)(e->len > 0 ? e->len - 1 : 0);
     euc_page = 0;
     euc_dirty = 0;
     euc_live_seq = 0;
@@ -376,6 +382,8 @@ static SMALL void pat_frame(void)
         pt_sel = sqi.sel;
         pt_drop_holds();
         pt_latch = -1;
+        euc_dirty = 0;
+        euc_live_seq = 0;
         if (pt_mode == PM_NOTES)
             pt_mode = PM_GRID;
         if (pt_mode == PM_PLAY)
@@ -386,6 +394,8 @@ static SMALL void pat_frame(void)
         pt_pat = sqi.pat;
         pt_drop_holds();
         pt_latch = -1;
+        euc_dirty = 0;
+        euc_live_seq = 0;
         if (pt_mode == PM_NOTES)
             pt_mode = PM_GRID;
         toast("PATTERN ", sqi.pat + 1, 1, 0, -1);
@@ -738,8 +748,10 @@ static SMALL int pat_encoder(int enc, int d)
             else if (i == 2) {
                 if (dr) e->spice = (uint8_t)iclamp((int)e->spice + turn, 0, 7);
                 else e->spice = (uint8_t)iclamp((int)e->spice + accel(enc, d), 0, 100);
-            } else
-                e->gate = (uint8_t)iclamp((int)e->gate + turn, 1, 16);
+            } else {
+                if (dr) e->rat_ramp = (uint8_t)iclamp((int)e->rat_ramp + turn, 0, 3);
+                else e->gate = (uint8_t)iclamp((int)e->gate + turn, 1, 16);
+            }
             euc_apply();
         }
         return 1;
@@ -1493,9 +1505,12 @@ static SMALL int pat_key(int key, int down)
                         pt_latch = -1;
                         toast("STEP CLEARED", 0, 0, 0, -1);
                     }
-                } else {
+                } else if (edit) {
+                    btn_fired[H1_BTN_EDIT] = 1;
                     sq_post(SQ_CLEAR, SQC_PAGE, pt_page, 0);
                     toast("PAGE CLEARED", 0, 0, 0, -1);
+                } else {
+                    toast("EDIT+BK11: CLR PAGE", 0, 0, 0, -1);
                 }
             }
         }
@@ -2147,10 +2162,13 @@ static SMALL void pat_draw_play_status(void)
                 d = put_s(d, "/");
                 put_i(d, reps);
             }
-            g_rect(144.0f, 10.0f, 84.0f, 16.0f, 1.0f);
-            g_mode(G_PAINT);
-            fit_text(186.0f, 13.0f, sb, 9.0f, 78.0f, 0.0f);
-            g_mode(G_MAX);
+            {
+                f32 sy = sqi.live ? 50.0f : 32.0f;
+                g_rect(144.0f, sy, 84.0f, 16.0f, 1.0f);
+                g_mode(G_PAINT);
+                fit_text(186.0f, sy + 3.0f, sb, 9.0f, 78.0f, 0.0f);
+                g_mode(G_MAX);
+            }
         }
     }
 }
@@ -2316,7 +2334,10 @@ static SMALL APART void draw_euclid(void)
             uint64_t nm = 0ULL;
             int nlen = 16;
             if (dr) {
-                int sdr = (pt_drum + (j == 0 ? 2 : 6)) % SQ_DRUMS;
+                int dpos = 0, k, sdr;
+                for (k = 0; k < SQ_DRUMS; k++)
+                    if (DRUM_OF[k] == pt_drum) { dpos = k; break; }
+                sdr = DRUM_OF[(dpos + (j == 0 ? 1 : 2)) % SQ_DRUMS];
                 nlen = iclamp(p->trk[sqi.sel].len, 1, SQ_STEPS);
                 for (i = 0; i < nlen && i < 64; i++) {
                     const SqStep *st_i = sq_step(sqi.sel, i);
@@ -2413,7 +2434,12 @@ static SMALL APART void draw_euclid(void)
             if (i == 0) { lbl = "LEN"; put_i(buf, len); frac = (f32)(len - 1) / 63.0f; }
             else if (i == 1) { lbl = "PULSES"; put_i(buf, e->pulses); frac = len > 0 ? (f32)e->pulses / (f32)len : 0.0f; }
             else if (i == 2) { lbl = "ROT"; put_i(buf, e->rot); frac = len > 1 ? (f32)e->rot / (f32)(len - 1) : 0.0f; }
-            else if (dr) { lbl = "LANE"; put_s(buf, DRUM_SHORT[pt_drum]); frac = (f32)pt_drum / 11.0f; is_enum = 1; n_enum = 12; }
+            else if (dr) {
+                int dpos = 0, k;
+                for (k = 0; k < SQ_DRUMS; k++)
+                    if (DRUM_OF[k] == pt_drum) { dpos = k; break; }
+                lbl = "LANE"; put_s(buf, DRUM_SHORT[pt_drum]); frac = (f32)dpos / 11.0f; is_enum = 1; n_enum = 12;
+            }
             else { lbl = "ORDER"; put_s(buf, EUC_ORD_NAME[e->order % SQ_EUC_NORDER]); frac = (f32)e->order / (f32)(SQ_EUC_NORDER - 1); is_enum = 1; n_enum = SQ_EUC_NORDER; }
         } else {
             if (i == 0) { lbl = "PROB"; d = put_i(buf, e->prob); put_s(d, "%"); frac = (f32)e->prob * 0.01f; }
@@ -2421,6 +2447,8 @@ static SMALL APART void draw_euclid(void)
             else if (i == 2) {
                 if (dr) { lbl = "RATCHET"; put_s(buf, RAT_CNT[e->spice & 7]); frac = (f32)(e->spice & 7) / 7.0f; is_enum = 1; n_enum = 8; }
                 else { lbl = "SLIDE"; d = put_i(buf, e->spice); put_s(d, "%"); frac = (f32)e->spice * 0.01f; }
+            } else if (dr) {
+                lbl = "RAMP"; put_s(buf, RAT_RAMP[e->rat_ramp & 3]); frac = (f32)(e->rat_ramp & 3) / 3.0f; is_enum = 1; n_enum = 4;
             } else { lbl = "GATE"; put_i(buf, e->gate); frac = (f32)(e->gate - 1) / 15.0f; }
         }
         pat_draw_hcol(i, lbl, buf, frac, is_enum, n_enum, 178.0f, 199.0f, 212.0f, 229.0f,
@@ -2956,7 +2984,7 @@ static SMALL int mix_encoder(int enc, int d)
     mix_col = i;
     if (mix_open == 1) {
         const SqTrack *tk = &p->trk[sqi.sel];
-        int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+        int edit = !mix_from_hold_edit && ((btn_held >> H1_BTN_EDIT) & 1u);
         if (edit) {
             uint8_t td, tf;
             btn_fired[H1_BTN_EDIT] = 1;
@@ -3367,7 +3395,7 @@ static SMALL APART void draw_mixer(void)
     if (mix_open == 1) {
         /* Track Mix (full-screen 240x240 v3; hold EDIT for DRIVE + DJ FILT) */
         const SqTrack *tk = &p->trk[sqi.sel];
-        int edit = (btn_held >> H1_BTN_EDIT) & 1u;
+        int edit = !mix_from_hold_edit && ((btn_held >> H1_BTN_EDIT) & 1u);
         f32 tw, sz, lw;
         d = put_s(title, "T");
         d = put_i(d, sqi.sel + 1);

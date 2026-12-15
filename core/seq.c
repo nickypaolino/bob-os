@@ -1708,7 +1708,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
             mark();
         PAT->trk[et].len = (uint8_t)len;
         if (r->is_drum) {
-            int dr = r->drum_lane % SQ_DRUMS, bit = 1 << dr, rat = r->spice & 7;
+            int dr = r->drum_lane % SQ_DRUMS, bit = 1 << dr, rat_cnt = r->spice & 7, rat_val = r->spice & 0x1F;
             for (i = 0; i < len; i++) {
                 int ri = (i - rot + len) % len;
                 int hit = (int)((mask >> ri) & 1ULL);
@@ -1718,16 +1718,19 @@ SMALL void sq_handle(int op, int a, int b, int c)
                     int is_acc = (pidx == 0) || (pidx % 3 == 0);
                     int vel = is_acc ? iclamp(96 + ((int)r->acc * 31) / 100, 1, 127)
                                      : iclamp(100 - ((int)r->acc * 36) / 100, 32, 127);
+                    int had_other = (m & ~bit) != 0;
                     if (!(st_i->flags & SQF_TRIG)) {
                         if (!(st_i->flags & SQF_LOCK))
                             clear_step(st_i);
                         st_i->flags = (uint8_t)((st_i->flags & ~SQF_LOCK) | SQF_TRIG);
                     }
                     drum_write(st_i, m | bit);
-                    st_i->vel = (uint8_t)vel;
-                    st_i->cond = pcond;
-                    if (rat > 0)
-                        lock_set(et, i, SQP_DRUM_RAT(dr), rat);
+                    if (!had_other) {
+                        st_i->vel = (uint8_t)vel;
+                        st_i->cond = pcond;
+                    }
+                    if (rat_cnt > 0)
+                        lock_set(et, i, SQP_DRUM_RAT(dr), rat_val);
                     else
                         lock_del_where(PAT, et, i, i + 1, SQP_DRUM_RAT(dr));
                     pidx++;

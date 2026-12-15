@@ -14,11 +14,18 @@ static SMALL void set_opt_write(int idx, int lo, int hi, int v)
     int nv = iclamp(v, lo, hi);
     if (nv == (int)opt[idx])
         return;
+    if (idx == OPT_CHAN)
+        eng_mout3(0xB0u, 123u, 0u);
     opt[idx] = (uint8_t)nv;
+    opt_pack();
     if (idx == OPT_PEDAL && !nv)
         eng_post(EV_SUSTAIN, 0);
-    if (idx == OPT_CHAN)
-        eng_post(EV_PANIC, 0);
+    if (idx == OPT_BEND && !nv)
+        eng_bend = 0.0f;
+    if (idx == OPT_WHEEL && !nv)
+        eng_wheel = 0.0f;
+    if (idx == OPT_LAYOUT)
+        eng_layout_changed();
     mark_dirty();
 }
 
@@ -99,7 +106,7 @@ static SMALL int set_encoder(int enc, int d)
     }
     i = enc - H1_ENC_K1;
     if (i < 0 || i > 3)
-        return 0;
+        return 1;
     set_col = i;
     if (set_tab == 0) {                           /* TAB 0: MIDI I/O */
         if (i == 0) set_opt_write(OPT_CHAN, 0, 16, (int)opt[OPT_CHAN] + turn);
