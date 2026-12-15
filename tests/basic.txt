@@ -34,10 +34,10 @@ press EDIT
 turn PRESET 1
 release EDIT
 wait 200
-said URCHIN. FM TONE
+said ELEKTRIK URCHIN. FM TONE
 turn ALGO 1
 wait 200
-said URCHIN. FM PERC
+said ELEKTRIK URCHIN. FM PERC
 turn K1 3
 wait 600
 said RATIO
@@ -65,7 +65,7 @@ tap HOME
 wait 50
 turn ALGO 1
 wait 200
-said URCHIN. FM KICK
+said ELEKTRIK URCHIN. FM KICK
 # live recording: REC held and PLAY; a key played goes into the pattern, REC ends the recording
 press REC
 wait 50
@@ -112,7 +112,7 @@ tap HOME
 wait 50
 where
 wait 100
-said h1. URCHIN
+said h1. ELEKTRIK URCHIN
 # the pattern survives a power-off: record into it, stop with PLAY, let the tails go (the bank is
 # written then), cut the power, and PLAY after the start plays it
 press REC

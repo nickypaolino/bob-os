@@ -1021,7 +1021,7 @@ static SMALL void urchin_draw(const Vis *vis)
 }
 
 const InstDef inst_urchin = {
-    "URCHIN",
+    "ELEKTRIK URCHIN",
     {255, 96, 64},
     {"RATIO", "DEPTH", "BASE-W", "DRIVE"},
     {"FM TONE", "FM PERC", "FM KICK", "FM SNARE", "FM METAL", "FM DONK", "FM BELL", "FM COMB", "FM SWARM"},

@@ -319,6 +319,9 @@ static SMALL void mix_enter(int on, int announce)
     pt_down = 0;
     pt_wipe = 0;
     if (on) {
+        ring_kind = 0;
+        if (!announce)
+            toast_t = 9.0f;                       /* clear stale overlays so Track Edit opens cleanly */
         fx_let_go();
         if (btn_held & (1u << H1_BTN_FX))
             btn_fired[H1_BTN_FX] = 1;
@@ -1821,7 +1824,7 @@ static SMALL void draw_drum_columns(void)
 {
     const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
     int s = pt_first(), i;
-    char buf[16];
+    char buf[24];
     if (pt_strip && s < 0) {
         if (pt_strip == 1) {
             put_i(buf, tk->len);
@@ -1887,7 +1890,7 @@ static SMALL void draw_synth_columns(int s)
     const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
     int dr = pt_drums();
     int i, lp = s >= 0 ? (pt_held ? pt_strip : (dr && pt_lpage == 6 ? 7 : dr && pt_lpage == 7 ? 8 : pt_lpage)) : -1;
-    char buf[16];
+    char buf[24];
     if (s < 0) {
         if (pt_strip == 1) {
             put_i(buf, tk->len);
@@ -2099,16 +2102,41 @@ static SMALL void pat_draw_play_status(void)
             return;
         }
         if (sqi.live == 2) {
-            /* Armed Live Recording: framed ARM pill + Q:1/16 16 STEPS bottom bar */
-            g_line(180.0f, 32.0f, 228.0f, 32.0f, 1.2f, 0.9f);
-            g_line(180.0f, 46.0f, 228.0f, 46.0f, 1.2f, 0.9f);
-            g_line(180.0f, 32.0f, 180.0f, 46.0f, 1.2f, 0.9f);
-            g_line(228.0f, 32.0f, 228.0f, 46.0f, 1.2f, 0.9f);
-            g_disc(190.0f, 39.0f, 2.8f, fractf(tsec * 2.5f) < 0.5f ? 1.0f : 0.35f);
+            /* Armed Live Recording: severed-arm outline housing ARM + Q:1/16 16 STEPS bottom bar */
+            static const f32 ARM_BODY[16] = {
+                162.0f, 31.0f,  188.0f, 32.0f,  210.0f, 33.0f,  218.0f, 33.0f,
+                218.0f, 45.0f,  210.0f, 45.0f,  188.0f, 46.0f,  162.0f, 47.0f
+            };
+            static const f32 STUMP[10] = {
+                162.0f, 31.0f,  159.0f, 35.0f,  163.0f, 39.0f,  159.0f, 43.0f,  162.0f, 47.0f
+            };
             g_mode(G_PAINT);
-            g_disc(190.0f, 39.0f, 1.4f, 0.0f);
+            g_rect(162.0f, 32.0f, 52.0f, 14.0f, 0.0f);
             g_mode(G_MAX);
-            g_text(210.0f, 33.0f, "ARM", 10.0f, 1.4f, 0.95f, 1);
+            /* Protruding severed bone end on left */
+            g_line(150.0f, 37.0f, 161.0f, 37.0f, 1.2f, 0.92f);
+            g_line(150.0f, 41.0f, 161.0f, 41.0f, 1.2f, 0.92f);
+            g_disc(149.0f, 36.0f, 2.0f, 0.92f);
+            g_disc(149.0f, 42.0f, 2.0f, 0.92f);
+            /* Jagged severed stump + blood drips */
+            g_poly(STUMP, 5, 0, 1.3f, 0.95f);
+            g_disc(160.0f, 51.0f, 1.3f, fractf(tsec * 2.0f) < 0.7f ? 0.85f : 0.35f);
+            g_disc(164.0f, 54.0f, 1.0f, fractf(tsec * 2.0f + 0.35f) < 0.7f ? 0.75f : 0.25f);
+            /* Forearm silhouette */
+            g_poly(ARM_BODY, 8, 0, 1.3f, 0.92f);
+            /* Clawed hand (thumb + 4 fingers) on right */
+            g_line(214.0f, 33.0f, 220.0f, 26.0f, 1.3f, 0.92f);  /* thumb */
+            g_line(220.0f, 26.0f, 224.0f, 28.0f, 1.2f, 0.85f);
+            g_line(218.0f, 34.0f, 233.0f, 31.0f, 1.2f, 0.92f);  /* index */
+            g_line(218.0f, 37.5f, 235.0f, 36.5f, 1.2f, 0.95f);  /* middle */
+            g_line(218.0f, 41.0f, 234.0f, 42.0f, 1.2f, 0.92f);  /* ring */
+            g_line(217.0f, 44.5f, 230.0f, 47.0f, 1.2f, 0.88f);  /* pinky */
+            /* Blinking REC dot + ARM label inside forearm */
+            g_disc(171.0f, 39.0f, 2.6f, fractf(tsec * 2.5f) < 0.5f ? 1.0f : 0.35f);
+            g_mode(G_PAINT);
+            g_disc(171.0f, 39.0f, 1.2f, 0.0f);
+            g_mode(G_MAX);
+            g_text(194.0f, 34.0f, "ARM", 10.0f, 1.4f, 0.98f, 1);
             if (toast_t >= 1.25f) {
                 d = put_s(b, "Q:");
                 d = put_s(d, O_QUANT[st.seq[3] < 3 ? st.seq[3] : 0]);
@@ -2598,7 +2626,7 @@ static SMALL APART void draw_grid(void)
         return;
     }
     const SqPattern *p = sq_pattern();
-    char title[28], sub[40], right[24];
+    char title[28], sub[56], right[24];
     char *d;
     int s = pt_first(), nh = pt_held_count(), k;
     int ms = (s < 0 && pt_latch >= 0) ? pt_latch : s;
@@ -2628,7 +2656,7 @@ static SMALL APART void draw_grid(void)
     }
     pt_title_fit(title);
     {
-        char tr[18], pr[18];
+        char tr[28], pr[24];
         int npg = (sqi.len + 15) / 16;
         d = put_s(tr, "T");
         d = put_i(d, sqi.sel + 1);
@@ -2830,7 +2858,7 @@ static uint8_t mix_trk_page;                              /* Track Mix page: 0=P
 static SMALL void mix_swap_inst(int d)
 {
     int ni = ((st.inst + d) % NINST + NINST) % NINST;
-    char hdr[16], *q;
+    char hdr[28], *q;
     set_instrument(ni);
     sq_info(&sqi);
     q = put_s(hdr, "T");
@@ -3378,7 +3406,7 @@ static SMALL APART void draw_mixer(void)
 {
     const SqPattern *p = sq_pattern();
     f32 trk_m[SQ_TRACKS], comp_gr = 0.0f;
-    char title[24], right[20], buf[16];
+    char title[28], right[28], buf[16];
     char *d;
     int i, nt = sq_tracks_active();
     sq_info(&sqi);

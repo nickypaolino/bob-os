@@ -575,6 +575,8 @@ SMALL void h1_master(int level)
     vol_seen = level;
     vol_t = 0.0f;
     if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {
+        if (d < 24)
+            return;                               /* ignore analog pot jitter during a quick EDIT tap */
         if (glob_held < 0)
             glob_held = edit_at >= 0 ? edit_at : was;   /* everything stays as loud as it was when EDIT went down */
         btn_fired[H1_BTN_EDIT] = 2;
@@ -666,15 +668,15 @@ static const ParamDef P_PREFS2[4] = {
 
 static SMALL int ui_lfo_cfg_active(void)
 {
-    return page == PG_LFO && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0;
+    return page == PG_LFO && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0 && (now - btn_ms[H1_BTN_EDIT] >= 220u);
 }
 static SMALL int ui_midi2_active(void)
 {
-    return page == PG_MIDI && !pt_held && !mix_open && (midi_sub || (btn_held & (1u << H1_BTN_EDIT)) != 0);
+    return page == PG_MIDI && !pt_held && !mix_open && (midi_sub || ((btn_held & (1u << H1_BTN_EDIT)) != 0 && (now - btn_ms[H1_BTN_EDIT] >= 220u)));
 }
 static SMALL int ui_prefs2_active(void)
 {
-    return page == PG_PLAY && !pt_held && !mix_open && (play_sub || (btn_held & (1u << H1_BTN_EDIT)) != 0);
+    return page == PG_PLAY && !pt_held && !mix_open && (play_sub || ((btn_held & (1u << H1_BTN_EDIT)) != 0 && (now - btn_ms[H1_BTN_EDIT] >= 220u)));
 }
 static SMALL int ui_shift_sub_active(void)
 {
