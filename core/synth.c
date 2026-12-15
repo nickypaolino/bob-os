@@ -361,6 +361,24 @@ static void voice_on_part(int note, int part, int seq, int vel)
             }
         }
     }
+    /* ELEKTRIK URCHIN (inst 7): cap at 4 concurrent voices so a 5th note steals the oldest URCHIN voice
+     * (with 2 ms declick below) and never steals drum or other synth tracks. */
+    if (!v && inst == 7) {
+        int uc = 0;
+        Voice *u_rel = 0, *u_held = 0;
+        for (i = 0; i < NVOICE; i++) {
+            if (voices[i].stage && PART_INST(voices[i].part) == 7) {
+                uc++;
+                if (!voices[i].gate) {
+                    if (!u_rel || voices[i].stamp < u_rel->stamp) u_rel = &voices[i];
+                } else {
+                    if (!u_held || voices[i].stamp < u_held->stamp) u_held = &voices[i];
+                }
+            }
+        }
+        if (uc >= 4)
+            v = u_rel ? u_rel : u_held;
+    }
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];

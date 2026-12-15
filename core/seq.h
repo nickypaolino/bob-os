@@ -29,6 +29,13 @@ enum { SQP_K1, SQP_K2, SQP_K3, SQP_K4,
        SQP_N = SQP_RATCHET0 + SQ_DRUMS };
 #define SQP_VOICE SQP_ECHO       /* from here on a lock is the pattern's FX, not a voice's */
 #define SQP_DRUM_RAT(d) (SQP_RATCHET0 + ((d) & 15))
+/* Non-drum URCHIN FM 1/2 + ALGO P-locks reuse SQP_RATCHET0..+5 (+0 B SqPattern SRAM) */
+#define SQP_URCH_HARM  (SQP_RATCHET0 + 0)
+#define SQP_URCH_SNAP  (SQP_RATCHET0 + 1)
+#define SQP_URCH_MIX   (SQP_RATCHET0 + 2)
+#define SQP_URCH_DETN  (SQP_RATCHET0 + 3)
+#define SQP_URCH_RES   (SQP_RATCHET0 + 4)
+#define SQP_URCH_ALGO  (SQP_RATCHET0 + 5)
 #define SQR_CNT(v)  ((v) & 7u)
 #define SQR_RAMP(v) (((v) >> 3) & 3u)
 #define SQR_CURVE(v) (((v) >> 5) & 3u)
@@ -90,6 +97,8 @@ typedef struct SqVoice {
     uint8_t slide;
     uint32_t mask;               /* bit p: param p is locked for this voice */
     uint8_t val[SQP_VOICE], to[SQP_VOICE];
+    uint8_t urch_mask;           /* bit 0..5: URCHIN HARM/SNAP/MIX/DETN/RES/ALGO locked */
+    uint8_t urch[6];
     f32 t, dur;                  /* a slide: ticks gone, ticks in all */
 } SqVoice;
 extern SqVoice sq_voice[NVOICE];

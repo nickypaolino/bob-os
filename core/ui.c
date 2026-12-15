@@ -917,8 +917,18 @@ static SMALL void ui_button(int btn, int down)
         btn_held |= 1u << btn;
         btn_ms[btn] = now;
         btn_fired[btn] = 3;
-        btn_fired[H1_BTN_EDIT] = 1;
+        btn_fired[H1_BTN_EDIT] = 2;              /* swallow EDIT release so it never advances FM 1/2/MIX */
         pat_cancel_erase();
+        if (btn == H1_BTN_OCTDN && page == PG_HOME && st.inst == 7 && urch_fm_page > 0 && !mix_open) {
+            urchin_load_init();
+            KNOBS_NOW(7)[0] = 20;                /* RATIO 1.00 */
+            KNOBS_NOW(7)[1] = 0;                 /* MOD 0 */
+            KNOBS_NOW(7)[2] = 50;                /* TONE 0 (neutral) */
+            KNOBS_NOW(7)[3] = 0;                 /* DRIVE 0 */
+            toast("INIT SINE", 0, 0, 0, -1);
+            mark_dirty();
+            return;
+        }
         pt_do_undo(btn == H1_BTN_OCTUP);
         return;
     }
@@ -978,6 +988,7 @@ static SMALL void ui_button(int btn, int down)
             sq_info(&sqi);
             seq_tap_ms = 0;
             page = PG_HOME;
+            urch_fm_page = 0;                    /* P0-2: never mask sequencer views under URCHIN FM 1/2 */
             if (pt_mode == PM_PLAY) {
                 pt_set_mode(PM_GRID, 1);
             } else if (pt_mode == PM_GRID || pt_mode == PM_NOTES) {
@@ -1202,13 +1213,16 @@ static SMALL void set_algo(int a)
 {
     InstParams *ip = &st.ip[st.inst];
     a = (a % NALGOS(st.inst) + NALGOS(st.inst)) % NALGOS(st.inst);
-    if (a == ip->algo)
+    if (a == ip->algo && !(st.inst == 7 && urchin_is_init()))
         return;
     vis.algo_prev = ip->algo;
     ip->algo = (uint8_t)a;
     vis.algo = a;
     vis.algo_t = 0.0f;
-    toast(insts[st.inst]->algo[a], 0, 0, 0, a);
+    if (st.inst == 7)
+        urchin_load_preset(a);
+    if (!(st.inst == 7 && urch_fm_page > 0))
+        toast(insts[st.inst]->algo[a], 0, 0, 0, a);
     mark_dirty();
 }
 
@@ -1365,6 +1379,13 @@ static SMALL void ui_encoder(int enc, int d)
         if ((btn_held & (1u << H1_BTN_EDIT)) && !mix_open) {    /* EDIT held: the instrument's volume, on any page */
             btn_fired[H1_BTN_EDIT] = 2;
             set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
+        } else if (page == PG_HOME && st.inst == 7 && urch_fm_page == 1) {
+            set_algo(st.ip[7].algo + (d > 0 ? 1 : -1));         /* FM 1 SELECT: scroll Presets 01..09 */
+        } else if (page == PG_HOME && st.inst == 7 && urch_fm_page == 2) {
+            int na = ((urchin_algo_get() - 1 + (d > 0 ? 1 : -1)) % 8 + 8) % 8 + 1;
+            urchin_algo_set(na);                                 /* FM 2 SELECT: live ALGO 1..8 override */
+            sq_post(SQ_AUTO, SQP_URCH_ALGO, na, 0);
+            mark_dirty();
         } else if (page == PG_HOME)
             set_tempo(st.glo[0] + accel(enc, d));
         else
@@ -1377,15 +1398,17 @@ static SMALL void ui_encoder(int enc, int d)
             urchin_fm_get(fp);
             active_col = i;
             if (urch_fm_page == 1) {
-                if (i == 0) urchin_fm_set(0, (int)fp[0] + accel(enc, d));               /* HARM */
-                else if (i == 1) urchin_fm_set(2, (int)fp[2] + accel(enc, d));        /* MIX (X/Y) */
-                else if (i == 2) set_knob(1, KNOBS_NOW(7)[1] + accel(enc, d));        /* MOD (DEPTH) */
-                else urchin_fm_set(3, (int)fp[3] + accel(enc, d));                    /* DETN */
+                /* FM 1: HARM, MOD, SNAP, TONE */
+                if (i == 0) { int nv = iclamp((int)fp[0] + accel(enc, d), 0, 100); urchin_fm_set(0, nv); sq_post(SQ_AUTO, SQP_URCH_HARM, nv, 0); mark_dirty(); }
+                else if (i == 1) { int nv = iclamp((int)KNOBS_NOW(7)[1] + accel(enc, d), 0, 100); set_knob(1, nv); sq_post(SQ_AUTO, SQP_K2, nv, 0); }
+                else if (i == 2) { int nv = iclamp((int)fp[1] + accel(enc, d), 0, 100); urchin_fm_set(1, nv); sq_post(SQ_AUTO, SQP_URCH_SNAP, nv, 0); mark_dirty(); }
+                else { int nv = iclamp((int)KNOBS_NOW(7)[2] + accel(enc, d), 0, 100); set_knob(2, nv); sq_post(SQ_AUTO, SQP_K3, nv, 0); }
             } else {
-                if (i == 0) urchin_fm_set(1, (int)fp[1] + accel(enc, d));             /* SNAP */
-                else if (i == 1) set_knob(0, KNOBS_NOW(7)[0] + accel(enc, d));        /* RATIO */
-                else if (i == 2) set_knob(2, KNOBS_NOW(7)[2] + accel(enc, d));        /* TONE (BASE-W) */
-                else urchin_fm_set(4, (int)fp[4] + accel(enc, d));                    /* RES */
+                /* FM 2: MIX, DETN, RATIO, RES */
+                if (i == 0) { int nv = iclamp((int)fp[2] + accel(enc, d), 0, 100); urchin_fm_set(2, nv); sq_post(SQ_AUTO, SQP_URCH_MIX, nv, 0); mark_dirty(); }
+                else if (i == 1) { int nv = iclamp((int)fp[3] + accel(enc, d), 0, 100); urchin_fm_set(3, nv); sq_post(SQ_AUTO, SQP_URCH_DETN, nv, 0); mark_dirty(); }
+                else if (i == 2) { int nv = iclamp((int)KNOBS_NOW(7)[0] + accel(enc, d), 0, 100); set_knob(0, nv); sq_post(SQ_AUTO, SQP_K1, nv, 0); }
+                else { int nv = iclamp((int)fp[4] + accel(enc, d), 0, 100); urchin_fm_set(4, nv); sq_post(SQ_AUTO, SQP_URCH_RES, nv, 0); mark_dirty(); }
             }
         } else if (page == PG_HOME)
             set_knob(i, KNOBS_NOW(st.inst)[i] + accel(enc, d));
@@ -1737,7 +1760,8 @@ static SMALL void draw_hud(void)
 static SMALL void draw_toast(void)
 {
     int hi_bar = (toast_pips < 0) && (mix_open || set_open || boot_stage == BOOT_SLOTS ||
-                                      pt_mode == PM_EUCLID || pt_mode == PM_SONG);
+                                      pt_mode == PM_EUCLID || pt_mode == PM_SONG ||
+                                      (st.inst == 7 && urch_fm_page > 0) || page != PG_HOME);
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = hi_bar ? 148.0f : 205.0f, w;
     int i;
     if (a <= 0.01f || !toast_s[0])
@@ -1971,90 +1995,183 @@ static SMALL void draw_page_graphic(int pg, f32 intro)
 }
 
 /* ELEKTRIK URCHIN Option 1 Split Matrix FM Edit Page (FM 1: HARM/MIX/MOD/DETN, FM 2: SNAP/RATIO/TONE/RES) */
+static SMALL void draw_urch_op(f32 x, f32 y, f32 bw, f32 bh, const char *num, int is_car)
+{
+    if (is_car) {
+        g_rect(x, y, bw, bh, 0.95f);
+        g_mode(G_PAINT);
+        fit_text(x + bw * 0.5f, y + 4.0f, num, 9.0f, bw - 4.0f, 0.0f);
+        g_mode(G_MAX);
+    } else {
+        wlc_box(x, y, bw, bh, 1.4f, 0.85f);
+        fit_text(x + bw * 0.5f, y + 4.0f, num, 9.0f, bw - 4.0f, 0.95f);
+    }
+}
+
 static SMALL void draw_urchin_fm_page(void)
 {
-    static const char *const N1[4] = {"HARM", "MIX", "MOD", "DETN"};
-    static const char *const N2[4] = {"SNAP", "RATIO", "TONE", "RES"};
+    static const char *const N1[4] = {"HARM", "MOD", "SNAP", "TONE"};
+    static const char *const N2[4] = {"MIX", "DETN", "RATIO", "RES"};
     static const char *const RAT_LBL[9] = {"1:2:4", "0.5:2", "MIN7", "1:2:3", "1:2:2", "3:7:1", "1.4:3.5", "COMB", "4X UN"};
     uint8_t fp[5];
-    int algo = st.ip[7].algo < NALGO ? st.ip[7].algo : 0;
+    int preset = st.ip[7].algo < NALGO ? st.ip[7].algo : 0;
+    int algo_id = urchin_algo_get();             /* 1..8 live 4-Op topology */
+    int is_init = urchin_is_init();
     const uint8_t *kn = KNOBS_NOW(7);
-    const char *title = inst_urchin.algo[algo];
     const char *badge = urch_fm_page == 1 ? "FM 1" : "FM 2";
+    char hdr[28], albl[12];
     f32 bw_pill = g_text_w(badge, 8.5f) + 10.0f;
     f32 xy_pos;
     int i;
 
     urchin_fm_get(fp);
+    if (is_init) {
+        put_s(hdr, "INIT SINE");
+    } else {
+        hdr[0] = '0';
+        hdr[1] = (char)('1' + preset);
+        hdr[2] = ' ';
+        put_s(hdr + 3, inst_urchin.algo[preset]);
+    }
+    put_i(put_s(albl, "ALGO "), algo_id);
+
     g_mode(G_MAX);
     g_dim(1.0f);
 
-    /* Header: Preset Name + FM 1/FM 2 inverted pill + 5-dot flow strip + y=36 hairline */
-    if (g_text_w(title, 20.0f) > 154.0f)
-        fit_text(86.0f, 8.0f, title, 20.0f, 154.0f, 1.0f);
-    else
-        g_text(10.0f, 8.0f, title, 20.0f, 2.8f, 1.0f, 0);
-    g_rect(228.0f - bw_pill, 10.0f, bw_pill, 14.0f, 0.92f);
-    g_mode(G_PAINT);
-    g_text(228.0f - bw_pill * 0.5f, 13.0f, badge, 8.5f, 1.2f, 0.0f, 1);
-    g_mode(G_MAX);
+    /* Header: Solid inverted pill = SELECT encoder target (Preset on FM 1; plain context on FM 2).
+     * Both [FM 1] and [FM 2] page badges stay outlined so only ONE solid pill exists per screen. */
+    if (urch_fm_page == 1) {
+        f32 pw = minf(g_text_w(hdr, 14.5f) + 14.0f, 166.0f);
+        g_rect(10.0f, 7.0f, pw, 22.0f, 0.94f);
+        g_mode(G_PAINT);
+        fit_text(10.0f + pw * 0.5f, 11.0f, hdr, 14.5f, pw - 8.0f, 0.0f);
+        g_mode(G_MAX);
+    } else {
+        if (g_text_w(hdr, 15.5f) > 162.0f)
+            fit_text(91.0f, 10.0f, hdr, 15.5f, 162.0f, 0.78f);
+        else
+            g_text(10.0f, 10.0f, hdr, 15.5f, 2.1f, 0.78f, 0);
+    }
+    wlc_box(228.0f - bw_pill, 9.0f, bw_pill, 14.0f, 1.2f, 0.80f);
+    g_text(228.0f - bw_pill * 0.5f, 12.0f, badge, 8.5f, 1.2f, 0.92f, 1);
     for (i = 0; i < 5; i++)
         g_disc(224.0f - (f32)(4 - i) * 9.0f, 30.0f, i == (int)urch_fm_page - 1 ? 2.5f : 1.4f,
                i == (int)urch_fm_page - 1 ? 1.0f : 0.35f);
     g_line(12.0f, 36.0f, 228.0f, 36.0f, 1.0f, 0.18f);
 
-    /* Left half (x=10..104): Dynamic 4-Op FM Topology Diagram (outlined mods + solid carriers + Op4 FIR loop) */
+    /* Left half (x=10..104): Dynamic 4-Op FM Topology Diagram for ALL 8 Algorithms (1..8) */
     {
         f32 bw = 24.0f, bh = 18.0f;
-        f32 x4 = 26.0f, y4 = 58.0f, x3 = 66.0f, y3 = 84.0f, x2 = 26.0f, y2 = 114.0f, x1 = 66.0f, y1 = 114.0f;
-        int c2_car = (algo == 0 || algo == 2 || algo == 5 || algo == 8);
+        f32 x4 = 24.0f, y4 = 56.0f, x3 = 66.0f, y3 = 82.0f;
+        f32 x2 = 24.0f, y2 = 114.0f, x1 = 66.0f, y1 = 114.0f;
+        int c1 = 1, c2 = 0, c3 = 0, c4 = 0;
+
+        if (algo_id == 1) { c2 = 1; }
+        else if (algo_id == 3) { y3 = 56.0f; }
+        else if (algo_id == 4) { c2 = 1; y3 = 56.0f; }
+        else if (algo_id == 5) {
+            c2 = 1; c3 = 1; bw = 20.0f;
+            x4 = 45.0f; y4 = 54.0f; x3 = 12.0f; y3 = 114.0f; x2 = 45.0f; y2 = 114.0f; x1 = 78.0f; y1 = 114.0f;
+        } else if (algo_id == 6) { y3 = 56.0f; }
+        else if (algo_id == 7) { y3 = 82.0f; }
+        else if (algo_id == 8) {
+            c2 = 1; c3 = 1; c4 = 1; bw = 18.0f;
+            x4 = 12.0f; y4 = 96.0f; x3 = 34.0f; y3 = 96.0f; x2 = 56.0f; y2 = 96.0f; x1 = 78.0f; y1 = 96.0f;
+        }
+
         /* Op4 FIR feedback loop */
-        g_line(x4 + 12.0f, y4, x4 + 12.0f, y4 - 8.0f, 1.2f, 0.72f);
-        g_line(x4 + 12.0f, y4 - 8.0f, x4 - 8.0f, y4 - 8.0f, 1.2f, 0.72f);
-        g_line(x4 - 8.0f, y4 - 8.0f, x4 - 8.0f, y4 + 9.0f, 1.2f, 0.72f);
-        g_line(x4 - 8.0f, y4 + 9.0f, x4, y4 + 9.0f, 1.2f, 0.72f);
-        /* Op4 & Op3 boxes */
-        wlc_box(x4, y4, bw, bh, 1.4f, 0.85f); fit_text(x4 + 12.0f, y4 + 4.0f, "4", 9.0f, 18.0f, 0.95f);
-        if (algo == 2) {                         /* DUB CHORD: 3 parallel carriers */
-            g_rect(x3, y3, bw, bh, 0.95f); g_mode(G_PAINT); fit_text(x3 + 12.0f, y3 + 4.0f, "3", 9.0f, 18.0f, 0.0f); g_mode(G_MAX);
-        } else {
-            wlc_box(x3, y3, bw, bh, 1.4f, 0.85f); fit_text(x3 + 12.0f, y3 + 4.0f, "3", 9.0f, 18.0f, 0.95f);
-        }
-        /* Op2 box (carrier or modulator) */
-        if (c2_car) {
-            g_rect(x2, y2, bw, bh, 0.95f); g_mode(G_PAINT); fit_text(x2 + 12.0f, y2 + 4.0f, "2", 9.0f, 18.0f, 0.0f); g_mode(G_MAX);
-        } else {
-            wlc_box(x2, y2, bw, bh, 1.4f, 0.85f); fit_text(x2 + 12.0f, y2 + 4.0f, "2", 9.0f, 18.0f, 0.95f);
-        }
-        /* Op1 carrier (always solid inverted) */
-        g_rect(x1, y1, bw, bh, 0.95f); g_mode(G_PAINT); fit_text(x1 + 12.0f, y1 + 4.0f, "1", 9.0f, 18.0f, 0.0f); g_mode(G_MAX);
-        /* Signal routing lines */
-        g_line(x4 + 12.0f, y4 + bh, x2 + 12.0f, y2, 1.4f, 0.88f);
-        g_line(x4 + bw, y4 + 9.0f, x3 + 12.0f, y4 + 9.0f, 1.3f, 0.78f);
-        g_line(x3 + 12.0f, y4 + 9.0f, x3 + 12.0f, y3, 1.3f, 0.78f);
-        g_line(x3 + 12.0f, y3 + bh, x1 + 12.0f, y1, 1.4f, 0.88f);
-        if (!c2_car)
-            g_line(x2 + bw, y2 + 9.0f, x1, y1 + 9.0f, 1.4f, 0.88f);
-        else {
+        g_line(x4 + bw * 0.5f, y4, x4 + bw * 0.5f, y4 - 8.0f, 1.2f, 0.72f);
+        g_line(x4 + bw * 0.5f, y4 - 8.0f, x4 - 7.0f, y4 - 8.0f, 1.2f, 0.72f);
+        g_line(x4 - 7.0f, y4 - 8.0f, x4 - 7.0f, y4 + bh * 0.5f, 1.2f, 0.72f);
+        g_line(x4 - 7.0f, y4 + bh * 0.5f, x4, y4 + bh * 0.5f, 1.2f, 0.72f);
+
+        draw_urch_op(x4, y4, bw, bh, "4", c4);
+        draw_urch_op(x3, y3, bw, bh, "3", c3);
+        draw_urch_op(x2, y2, bw, bh, "2", c2);
+        draw_urch_op(x1, y1, bw, bh, "1", c1);
+
+        if (algo_id == 1) {
+            g_line(x4 + 12.0f, y4 + bh, x2 + 12.0f, y2, 1.4f, 0.88f);
+            g_line(x4 + bw, y4 + 9.0f, x3 + 12.0f, y4 + 9.0f, 1.3f, 0.78f);
+            g_line(x3 + 12.0f, y4 + 9.0f, x3 + 12.0f, y3, 1.3f, 0.78f);
+            g_line(x3 + 12.0f, y3 + bh, x1 + 12.0f, y1, 1.4f, 0.88f);
             g_line(x2 + 12.0f, y2 + bh, x2 + 12.0f, y2 + bh + 10.0f, 1.3f, 0.65f);
             g_line(x1 + 12.0f, y1 + bh, x1 + 12.0f, y1 + bh + 10.0f, 1.3f, 0.65f);
             g_line(x2 + 12.0f, y2 + bh + 10.0f, x1 + 12.0f, y2 + bh + 10.0f, 1.3f, 0.65f);
+        } else if (algo_id == 2) {
+            g_line(x4 + bw, y4 + 9.0f, x3 + 12.0f, y4 + 9.0f, 1.4f, 0.88f);
+            g_line(x3 + 12.0f, y4 + 9.0f, x3 + 12.0f, y3, 1.4f, 0.88f);
+            g_line(x3, y3 + 9.0f, x2 + 12.0f, y3 + 9.0f, 1.4f, 0.88f);
+            g_line(x2 + 12.0f, y3 + 9.0f, x2 + 12.0f, y2, 1.4f, 0.88f);
+            g_line(x2 + bw, y2 + 9.0f, x1, y1 + 9.0f, 1.4f, 0.88f);
+            g_line(x1 + 12.0f, y1 + bh, x1 + 12.0f, y1 + bh + 10.0f, 1.3f, 0.65f);
+        } else if (algo_id == 3) {
+            g_line(x4 + 12.0f, y4 + bh, x4 + 12.0f, 92.0f, 1.4f, 0.88f);
+            g_line(x3 + 12.0f, y3 + bh, x3 + 12.0f, 92.0f, 1.4f, 0.88f);
+            g_line(x4 + 12.0f, 92.0f, x3 + 12.0f, 92.0f, 1.4f, 0.88f);
+            g_line(x2 + 12.0f, 92.0f, x2 + 12.0f, y2, 1.4f, 0.88f);
+            g_line(x2 + bw, y2 + 9.0f, x1, y1 + 9.0f, 1.4f, 0.88f);
+            g_line(x1 + 12.0f, y1 + bh, x1 + 12.0f, y1 + bh + 10.0f, 1.3f, 0.65f);
+        } else if (algo_id == 4) {
+            g_line(x4 + 12.0f, y4 + bh, x2 + 12.0f, y2, 1.4f, 0.88f);
+            g_line(x3 + 12.0f, y3 + bh, x1 + 12.0f, y1, 1.4f, 0.88f);
+            g_line(x2 + 12.0f, y2 + bh, x2 + 12.0f, y2 + bh + 10.0f, 1.3f, 0.65f);
+            g_line(x1 + 12.0f, y1 + bh, x1 + 12.0f, y1 + bh + 10.0f, 1.3f, 0.65f);
+            g_line(x2 + 12.0f, y2 + bh + 10.0f, x1 + 12.0f, y2 + bh + 10.0f, 1.3f, 0.65f);
+        } else if (algo_id == 5) {
+            f32 bus_y = 92.0f;
+            g_line(x4 + bw * 0.5f, y4 + bh, x4 + bw * 0.5f, bus_y, 1.4f, 0.88f);
+            g_line(x3 + bw * 0.5f, bus_y, x1 + bw * 0.5f, bus_y, 1.4f, 0.88f);
+            g_line(x3 + bw * 0.5f, bus_y, x3 + bw * 0.5f, y3, 1.4f, 0.88f);
+            g_line(x2 + bw * 0.5f, bus_y, x2 + bw * 0.5f, y2, 1.4f, 0.88f);
+            g_line(x1 + bw * 0.5f, bus_y, x1 + bw * 0.5f, y1, 1.4f, 0.88f);
+            g_line(x3 + bw * 0.5f, y3 + bh, x3 + bw * 0.5f, y3 + bh + 10.0f, 1.3f, 0.65f);
+            g_line(x2 + bw * 0.5f, y2 + bh, x2 + bw * 0.5f, y2 + bh + 10.0f, 1.3f, 0.65f);
+            g_line(x1 + bw * 0.5f, y1 + bh, x1 + bw * 0.5f, y1 + bh + 10.0f, 1.3f, 0.65f);
+            g_line(x3 + bw * 0.5f, y3 + bh + 10.0f, x1 + bw * 0.5f, y3 + bh + 10.0f, 1.3f, 0.65f);
+        } else if (algo_id == 6) {
+            /* Cross-FB ring matrix: 4->3, 3<->2, 2->1, 4->2 */
+            g_line(x4 + bw, y4 + 9.0f, x3, y3 + 9.0f, 1.4f, 0.88f);
+            g_line(x4 + 12.0f, y4 + bh, x2 + 12.0f, y2, 1.3f, 0.78f);
+            g_line(x3 + 12.0f, y3 + bh, x2 + bw, y2 + 4.0f, 1.4f, 0.88f);
+            g_line(x2 + bw, y2 + 12.0f, x1, y1 + 12.0f, 1.4f, 0.88f);
+            g_line(x1 + 12.0f, y1 + bh, x1 + 12.0f, y1 + bh + 10.0f, 1.3f, 0.65f);
+        } else if (algo_id == 7) {
+            /* Comb Exciter: 4->3->1 + 2->1 + COMB tag */
+            g_line(x4 + bw, y4 + 9.0f, x3 + 12.0f, y4 + 9.0f, 1.4f, 0.88f);
+            g_line(x3 + 12.0f, y4 + 9.0f, x3 + 12.0f, y3, 1.4f, 0.88f);
+            g_line(x3 + 12.0f, y3 + bh, x1 + 12.0f, y1, 1.4f, 0.88f);
+            g_line(x2 + bw, y2 + 9.0f, x1, y1 + 9.0f, 1.4f, 0.88f);
+            g_line(x1 + 12.0f, y1 + bh, x1 + 12.0f, y1 + bh + 10.0f, 1.3f, 0.65f);
+            g_text(22.0f, 144.0f, "COMB", 7.5f, 1.0f, 0.65f, 0);
+        } else {
+            /* ALGO 8: 4-Carrier Unison Swarm */
+            g_line(x4 + 9.0f, y4 + bh, x4 + 9.0f, y4 + bh + 14.0f, 1.3f, 0.68f);
+            g_line(x3 + 9.0f, y3 + bh, x3 + 9.0f, y3 + bh + 14.0f, 1.3f, 0.68f);
+            g_line(x2 + 9.0f, y2 + bh, x2 + 9.0f, y2 + bh + 14.0f, 1.3f, 0.68f);
+            g_line(x1 + 9.0f, y1 + bh, x1 + 9.0f, y1 + bh + 14.0f, 1.3f, 0.68f);
+            g_line(x4 + 9.0f, y4 + bh + 14.0f, x1 + 9.0f, y4 + bh + 14.0f, 1.3f, 0.68f);
+            g_text(54.0f, 64.0f, "4X UNI", 8.0f, 1.0f, 0.70f, 1);
         }
     }
 
-    /* Right half (x=114..228): Live FM Oscilloscope + X/Y Carrier Morph Bar */
+    /* Right half (x=114..228): Live FM Oscilloscope + X/Y MIX Bar */
     g_line(106.0f, 44.0f, 106.0f, 156.0f, 1.0f, 0.16f);
-    {
-        char albl[12];
-        if (urch_fm_page == 1) put_i(put_s(albl, "ALGO "), algo + 1);
-        else put_s(albl, "X/Y BUS");
-        g_text(114.0f, 43.0f, albl, 8.5f, 1.15f, 0.65f, 0);
-        g_text(228.0f, 43.0f, RAT_LBL[algo], 8.5f, 1.15f, 0.65f, 2);
+    if (urch_fm_page == 2) {
+        /* Highlighted ALGO pill = SELECT encoder target on FM 2 */
+        f32 aw = g_text_w(albl, 9.0f) + 12.0f;
+        g_rect(114.0f, 40.0f, aw, 14.0f, 0.95f);
+        g_mode(G_PAINT);
+        g_text(114.0f + aw * 0.5f, 43.0f, albl, 9.0f, 1.3f, 0.0f, 1);
+        g_mode(G_MAX);
+    } else {
+        g_text(114.0f, 43.0f, albl, 8.5f, 1.15f, 0.55f, 0);
     }
+    g_text(228.0f, 43.0f, is_init ? "1:1:1" : RAT_LBL[preset], 8.5f, 1.15f, 0.65f, 2);
     {
-        f32 x0 = 114.0f, y0 = 56.0f, w = 114.0f, h = 84.0f, cy = y0 + h * 0.5f;
+        f32 x0 = 114.0f, y0 = 58.0f, w = 114.0f, h = 82.0f, cy = y0 + h * 0.5f;
         f32 pts[2 * 49];
-        f32 mod_d = 0.18f + 0.55f * ((f32)kn[1] * 0.01f);
+        f32 mod_d = 0.12f + 0.58f * ((f32)kn[1] * 0.01f);
         f32 hm = ((f32)fp[0] - 50.0f) * 0.02f;
         g_line(x0, cy, x0 + w, cy, 1.0f, 0.16f);
         for (i = 0; i <= 48; i++) {
@@ -2068,30 +2185,32 @@ static SMALL void draw_urchin_fm_page(void)
         }
         g_mode(G_ADD); g_poly(pts, 49, 0, 3.2f, 0.25f); g_mode(G_MAX);
         g_poly(pts, 49, 0, 1.6f, 0.98f);
+        /* Exact symmetric X — Y bar bound 1:1 to MIX (fp[2]: 0=left, 50=center, 100=right) */
         xy_pos = sat((f32)fp[2] * 0.01f);
-        g_text(x0, y0 + h + 4.5f, "X", 7.5f, 1.0f, 0.65f, 0);
-        g_text(x0 + w, y0 + h + 4.5f, "Y", 7.5f, 1.0f, 0.65f, 2);
-        g_line(x0 + 10.0f, y0 + h + 8.0f, x0 + w - 10.0f, y0 + h + 8.0f, 1.4f, 0.24f);
+        g_text(x0, y0 + h + 4.5f, "X", 7.5f, 1.0f, urch_fm_page == 2 ? 1.0f : 0.58f, 0);
+        g_text(x0 + w, y0 + h + 4.5f, "Y", 7.5f, 1.0f, urch_fm_page == 2 ? 1.0f : 0.58f, 2);
+        g_line(x0 + 12.0f, y0 + h + 8.0f, x0 + w - 12.0f, y0 + h + 8.0f, 1.4f, urch_fm_page == 2 ? 0.36f : 0.22f);
         {
-            f32 px = lerpf(x0 + 10.0f, x0 + w - 10.0f, xy_pos);
-            g_line(px - 6.0f, y0 + h + 8.0f, px + 6.0f, y0 + h + 8.0f, 3.4f, 1.0f);
+            f32 px = lerpf(x0 + 12.0f, x0 + w - 12.0f, xy_pos);
+            g_line(px - 6.0f, y0 + h + 8.0f, px + 6.0f, y0 + h + 8.0f,
+                   urch_fm_page == 2 ? 3.8f : 2.8f, urch_fm_page == 2 ? 1.0f : 0.78f);
         }
     }
 
-    /* Bottom horizontal pat_draw_hcol() row */
+    /* Bottom horizontal pat_draw_hcol() row: FM 1 = HARM/MOD/SNAP/TONE, FM 2 = MIX/DETN/RATIO/RES */
     g_line(12.0f, 166.0f, 228.0f, 166.0f, 1.0f, 0.20f);
     for (i = 0; i < 4; i++) {
         char vb[12];
         int v, bip = 0;
         if (urch_fm_page == 1) {
             if (i == 0) { v = (int)fp[0] - 50; bip = 1; }      /* HARM */
-            else if (i == 1) v = fp[2];                        /* MIX */
-            else if (i == 2) v = kn[1];                        /* MOD */
-            else { v = (int)fp[3] - 50; bip = 1; }             /* DETN */
+            else if (i == 1) v = kn[1];                        /* MOD */
+            else if (i == 2) v = fp[1];                        /* SNAP */
+            else { v = (int)kn[2] - 50; bip = 1; }             /* TONE */
         } else {
-            if (i == 0) v = fp[1];                             /* SNAP */
-            else if (i == 1) v = kn[0];                        /* RATIO */
-            else if (i == 2) { v = (int)kn[2] - 50; bip = 1; } /* TONE */
+            if (i == 0) v = fp[2];                             /* MIX */
+            else if (i == 1) { v = (int)fp[3] - 50; bip = 1; } /* DETN */
+            else if (i == 2) v = kn[0];                        /* RATIO */
             else v = fp[4];                                    /* RES */
         }
         if (bip && v > 0) { vb[0] = '+'; put_i(vb + 1, v); }
@@ -2293,14 +2412,13 @@ SMALL void ui_frame(uint32_t now_ms)
         if (mix_open) {
             draw_mixer();
             draw_toast();
-        } else if (st.inst == 7 && urch_fm_page > 0) {
-            draw_urchin_fm_page();
-            draw_seq_mark();
-            draw_toast();
-        } else if (pat_grid_shown()) {
+        } else if (pat_grid_shown()) {           /* P0-2: sequencer views always take priority over FM 1/2 */
             draw_grid();
             if (pt_mode != PM_EUCLID && pt_mode != PM_SONG)
                 draw_seq_mark();
+            draw_toast();
+        } else if (st.inst == 7 && urch_fm_page > 0) {
+            draw_urchin_fm_page();               /* P0-3: skip draw_seq_mark() so y=229 focus dashes stay crisp */
             draw_toast();
         } else {
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */
@@ -2319,8 +2437,7 @@ SMALL void ui_frame(uint32_t now_ms)
         draw_name();
         }
     } else {
-        draw_page();
-        draw_seq_mark();
+        draw_page();                             /* P0-3: full-bleed draw_page() skips draw_seq_mark() */
         draw_toast();
     }
     draw_hold_bar();

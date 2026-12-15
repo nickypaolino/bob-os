@@ -9,6 +9,7 @@
  */
 #include "internal.h"
 #include "dsp.h"
+#include "seq.h"
 
 /* ---- sound ------------------------------------------------------------------------------ */
 typedef struct UAlgo {
@@ -54,15 +55,38 @@ static const UAlgo UA[NALGO] = {
 };
 
 static struct {
-    int algo;
+    int preset;                  /* 0..8 preset envelope/ratio table */
+    int algo_id;                 /* 1..8 active 4-Op wiring topology */
+    int is_init;
     f32 ratio, depth, basew, drive;
     f32 ra, rb, wb, rb1, rb2;    /* operator ratio slots */
     f32 idx, scream, fb;
-    f32 harm_off, snap_mul, mix_off, detn_off, res_add;
+    f32 harm, snap, mix, detn, res;
 } B;
 
-static uint8_t urch_fm_p[5] = {50, 50, 50, 50, 35}; /* 0=HARM, 1=SNAP, 2=MIX, 3=DETN, 4=RES */
+/* Preset 0..8 -> default 4-Op Algorithm (1..8) and default FM 1/2 macros {HARM, SNAP, MIX, DETN, RES} */
+static const uint8_t URCH_DEF_ALGO[NALGO] = {1, 2, 5, 2, 3, 4, 6, 7, 8};
+static const uint8_t URCH_DEF_FM[NALGO][5] = {
+    {50, 40, 50, 50, 20},        /* 0 FM TONE  (Algo 1: Dual-Bus X/Y) */
+    {25, 72, 48, 50, 25},        /* 1 FM BASS  (Algo 2: Serial Stack + Hollow Donk) */
+    {65, 25, 50, 56, 20},        /* 2 DUB CHORD(Algo 5: 3-Carrier Chord) */
+    {75, 58, 25, 50, 48},        /* 3 ACID FM  (Algo 2: Serial Acid Screamer) */
+    {72, 15, 55, 58, 18},        /* 4 FM BRASS (Algo 3: Parallel Dual-Mod) */
+    {60, 20, 42, 54, 15},        /* 5 FM BELL  (Algo 4: Dual 2-Op Stacks) */
+    {70, 35, 62, 65, 35},        /* 6 FM CHAOS (Algo 6: Cross-FB Ring Matrix) */
+    {62, 85, 45, 50, 30},        /* 7 FM COMB  (Algo 7: Comb Resonator Exciter) */
+    {64, 10, 55, 68, 20},        /* 8 FM SWARM (Algo 8: 4-Carrier Unison Swarm) */
+};
 
+static uint8_t urch_fm_p[5] = {50, 40, 50, 50, 20}; /* 0=HARM, 1=SNAP, 2=MIX, 3=DETN, 4=RES */
+static uint8_t urch_algo_id = 1;                    /* 1..8 live algorithm override */
+static uint8_t urch_init_on = 0;                    /* 1 when INIT SINE loaded */
+static int     urch_last_preset = -1;
+
+SMALL int urchin_preset_default_algo(int preset)
+{
+    return (int)URCH_DEF_ALGO[iclamp(preset, 0, NALGO - 1)];
+}
 SMALL void urchin_fm_get(uint8_t out[5])
 {
     int i;
@@ -72,6 +96,59 @@ SMALL void urchin_fm_set(int idx, int val)
 {
     if ((uint32_t)idx < 5u)
         urch_fm_p[idx] = (uint8_t)iclamp(val, 0, 100);
+}
+SMALL int urchin_algo_get(void)
+{
+    return iclamp((int)urch_algo_id, 1, 8);
+}
+SMALL void urchin_algo_set(int algo1_8)
+{
+    urch_algo_id = (uint8_t)iclamp(algo1_8, 1, 8);
+}
+SMALL void urchin_load_preset(int preset)
+{
+    int p = iclamp(preset, 0, NALGO - 1), i;
+    urch_algo_id = URCH_DEF_ALGO[p];
+    for (i = 0; i < 5; i++)
+        urch_fm_p[i] = URCH_DEF_FM[p][i];
+    urch_init_on = 0;
+    urch_last_preset = p;
+}
+SMALL void urchin_load_init(void)
+{
+    urch_algo_id = 1;
+    urch_fm_p[0] = 50;           /* HARM 0 (pure sine) */
+    urch_fm_p[1] = 0;            /* SNAP 0 */
+    urch_fm_p[2] = 50;           /* MIX 50 (center) */
+    urch_fm_p[3] = 50;           /* DETN 0 */
+    urch_fm_p[4] = 0;            /* RES 0 */
+    urch_init_on = 1;
+}
+SMALL int urchin_is_init(void)
+{
+    return (int)urch_init_on;
+}
+SMALL void urchin_state_pack(uint8_t out[7])
+{
+    int i;
+    out[0] = (uint8_t)iclamp((int)urch_algo_id, 1, 8);
+    for (i = 0; i < 5; i++)
+        out[1 + i] = (uint8_t)(iclamp((int)urch_fm_p[i], 0, 100) + 1);
+    out[6] = urch_init_on ? 1u : 0u;
+}
+SMALL void urchin_state_unpack(const uint8_t in[7], int preset)
+{
+    int p = iclamp(preset, 0, NALGO - 1), i;
+    /* Legacy bank guard: algo_id == 0 (or > 8) falls back to the preset's default algorithm & macros */
+    if (in[0] < 1u || in[0] > 8u) {
+        urchin_load_preset(p);
+        return;
+    }
+    urch_algo_id = in[0];
+    for (i = 0; i < 5; i++)
+        urch_fm_p[i] = (in[1 + i] >= 1u && in[1 + i] <= 101u) ? (uint8_t)(in[1 + i] - 1u) : URCH_DEF_FM[p][i];
+    urch_init_on = in[6] ? 1u : 0u;
+    urch_last_preset = p;
 }
 
 static inline f32 nyq_guard(f32 d)
@@ -99,46 +176,60 @@ static inline f32 urch_harm(f32 base_ph, f32 mod_ph, f32 d, f32 h)
 
 static void urchin_block(const Blk *b)
 {
-    int algo = iclamp(b->algo, 0, NALGO - 1);
-    const UAlgo *a = &UA[algo];
+    int preset = iclamp(b->algo, 0, NALGO - 1);
+    const UAlgo *a = &UA[preset];
     f32 x = sat(b->k[0]) * 4.999f, fr, d = sat(b->k[1]), d07, scr;
     int i = (int)x;
     fr = x - (f32)i;
-    B.algo = algo;
+    if (urch_last_preset != preset && !urch_init_on)
+        urchin_load_preset(preset);
+    B.preset = preset;
+    B.algo_id = iclamp((int)urch_algo_id, 1, 8);
+    B.is_init = (int)urch_init_on;
     B.ratio = sat(b->k[0]);
     B.depth = d;
     B.basew = sat(b->k[2]);
     B.drive = sat(b->k[3]);
 
     /* Even ratios live in slot A, odd in slot B: a slot only changes ratio while silent */
-    B.ra = a->rat[2 * ((i + 1) / 2)];
-    B.rb = a->rat[2 * (i / 2) + 1];
-    B.wb = (i & 1) ? 1.0f - fr : fr;
-    B.rb1 = lerpf(a->b1[i], a->b1[i + 1], fr);
-    B.rb2 = lerpf(a->b2[i], a->b2[i + 1], fr);
+    if (B.is_init) {
+        static const f32 INIT_R[6] = {0.5f, 1.0f, 1.5f, 2.0f, 3.0f, 4.0f};
+        B.ra = INIT_R[2 * ((i + 1) / 2)];
+        B.rb = INIT_R[2 * (i / 2) + 1];
+        B.wb = (i & 1) ? 1.0f - fr : fr;
+        B.rb1 = lerpf(INIT_R[i], INIT_R[i + 1], fr);
+        B.rb2 = B.rb1;
+    } else {
+        B.ra = a->rat[2 * ((i + 1) / 2)];
+        B.rb = a->rat[2 * (i / 2) + 1];
+        B.wb = (i & 1) ? 1.0f - fr : fr;
+        B.rb1 = lerpf(a->b1[i], a->b1[i + 1], fr);
+        B.rb2 = lerpf(a->b2[i], a->b2[i + 1], fr);
+    }
 
     /* 0-70% exponential FM index; 70-100% operator self-feedback & cross-mod scream */
     d07 = sat(d * (1.0f / 0.70f));
     scr = sat((d - 0.70f) * (1.0f / 0.30f));
-    B.idx = a->idx * (0.04f + 0.96f * (exp2fx(d07 * 3.2f) - 1.0f) * (1.0f / 8.1912f)) * (1.0f + 0.55f * scr);
+    B.idx = (B.is_init ? 0.58f : a->idx) * (0.04f + 0.96f * (exp2fx(d07 * 3.2f) - 1.0f) * (1.0f / 8.1912f)) * (1.0f + 0.55f * scr);
     B.scream = scr;
     B.fb = 0.14f * d07 + 0.78f * scr;
-    B.harm_off = ((f32)urch_fm_p[0] - 50.0f) * 0.02f;
-    B.snap_mul = (f32)urch_fm_p[1] * 0.02f;
-    B.mix_off  = ((f32)urch_fm_p[2] - 50.0f) * 0.02f;
-    B.detn_off = ((f32)urch_fm_p[3] - 50.0f) * 0.02f;
-    B.res_add  = ((f32)urch_fm_p[4] - 35.0f) * (2.6f / 65.0f);
+    B.harm = ((f32)urch_fm_p[0] - 50.0f) * 0.02f;
+    B.snap = (f32)urch_fm_p[1] * 0.01f;
+    B.mix  = (f32)urch_fm_p[2] * 0.01f;
+    B.detn = ((f32)urch_fm_p[3] - 50.0f) * 0.02f;
+    B.res  = (f32)urch_fm_p[4] * 0.01f;
 }
 
 static void urchin_note(Voice *v, const Blk *b)
 {
-    int algo = iclamp(b->algo, 0, NALGO - 1);
+    int algo_id = B.algo_id;
     int i;
+    (void)b;
     if (!v->u[0])
         v->u[0] = 0x55524348u + (uint32_t)v->idx * 7919u;
     v->u[1] = 0;                                 /* sample counter for phase-locked transient */
-    if (v->env < 0.001f || algo == 1 || algo == 3 || algo == 7) {
-        if (algo == 8) {                         /* FM SWARM: slight phase stagger avoids cancellation */
+    if (v->env < 0.001f || algo_id == 2 || algo_id == 7 || B.snap > 0.35f) {
+        if (algo_id == 8) {                      /* Algo 8 Swarm: slight phase stagger avoids cancellation */
             v->ph[0] = 0.00f;
             v->ph[1] = 0.09f;
             v->ph[2] = 0.21f;
@@ -164,8 +255,16 @@ static void urchin_note(Voice *v, const Blk *b)
 
 static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
 {
-    const UAlgo *a = &UA[B.algo];
-    int mode = a->mode, i;
+    const UAlgo *a = &UA[B.preset];
+    const SqVoice *sv = &sq_voice[v->idx];
+    uint8_t um = v->seq ? sv->urch_mask : 0u;
+    int algo_id = (um & 32u) ? iclamp((int)sv->urch[5], 1, 8) : B.algo_id;
+    f32 v_harm = (um & 1u)  ? ((f32)sv->urch[0] - 50.0f) * 0.02f : B.harm;
+    f32 v_snap = (um & 2u)  ? (f32)sv->urch[1] * 0.01f           : B.snap;
+    f32 v_mix  = (um & 4u)  ? (f32)sv->urch[2] * 0.01f           : B.mix;
+    f32 v_detn = (um & 8u)  ? ((f32)sv->urch[3] - 50.0f) * 0.02f : B.detn;
+    f32 v_res  = (um & 16u) ? (f32)sv->urch[4] * 0.01f           : B.res;
+    int i;
     f32 pitch = v->pitch + b->bend, f, ks, vel_fm = VEL_FM(v);
     f32 dc, da, db, d3, d4, d5 = 0.0f;
     f32 g_c, g_a, g_b, g_3, g_4;
@@ -174,18 +273,19 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 z2a = v->s[1], z2b = v->s[2], z1 = v->s[3], z3 = v->s[4], z4 = v->s[5], z4_p = v->s[13];
     f32 wa = 1.0f - B.wb, wb = B.wb, fb = B.fb, scr = B.scream;
     f32 dr = B.drive, bw = B.basew;
-    f32 pm = 1.0f, dpm = 0.0f, p_st = 0.0f, p_rate = 90.0f;
+    f32 pm = 1.0f, dpm = 0.0f, p_st = 0.0f, p_rate = 95.0f;
     Svf nf, bwf;
-    int use_nf = (mode == 7);
-    int use_lp = (mode != 7 && bw < 0.45f), use_hp = (mode != 7 && bw > 0.55f);
+    int use_nf = (algo_id == 7);
+    int use_lp = (algo_id != 7 && bw < 0.45f), use_hp = (algo_id != 7 && bw > 0.55f);
+    int use_pk = (algo_id != 7 && !use_lp && !use_hp && v_res > 0.08f);
     f32 bw_mix = 0.0f, bw_u = 0.0f;
+    f32 det_p = exp2fx(v_detn * (18.0f / 1200.0f));
+    f32 det_m = exp2fx(-v_detn * (18.0f / 1200.0f));
 
-    /* Step-free per-sample PUNCH pitch transient (zero extra voice state; scaled by FM 1 SNAP) */
-    if (mode == 0) { p_st = 2.0f * sat(dr * 1.4f) * B.snap_mul; p_rate = 85.0f; }
-    else if (mode == 1) { p_st = (5.0f + 7.0f * sat(dr * 1.4f)) * B.snap_mul; p_rate = 90.0f; }
-    else if (mode == 3) { p_st = 3.5f * sat(dr * 1.3f) * B.snap_mul; p_rate = 95.0f; }
-    else if (mode == 7) { p_st = 10.0f * B.snap_mul; p_rate = 110.0f; }
-    if (p_st > 0.0f && v->age < 0.25f) {
+    /* Universal step-free per-sample SNAP pitch transient (live on ALL 8 algos) */
+    p_st = 12.0f * v_snap * v_snap * (0.65f + 0.35f * sat(dr * 1.4f));
+    if (algo_id == 7) p_rate = 110.0f;
+    if (p_st > 0.02f && v->age < 0.25f) {
         f32 pm0 = exp2fx(p_st * exp2fx(-v->age * p_rate) * (1.0f / 12.0f));
         f32 pm1 = exp2fx(p_st * exp2fx(-(v->age + (f32)n * b->isr) * p_rate) * (1.0f / 12.0f));
         pm = pm0;
@@ -195,26 +295,26 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
     ks = clampf(exp2fx((60.0f - pitch) * (1.0f / 24.0f)), 0.28f, 1.55f);
     f = mtof(pitch);
 
-    if (mode == 2) {                             /* DUB CHORD: 3 parallel carriers (root, 3rd/4th, 5th/7th/9th) + Op4 mod */
+    if (algo_id == 5) {                          /* ALGO 5: 3-Carrier Chord (root, 3rd/4th, 5th/7th/9th) + Op4 mod */
         static const f32 C2[4] = {1.1892f, 1.3348f, 1.1892f, 1.4983f};
         static const f32 C3[4] = {1.7818f, 1.4983f, 2.2449f, 2.0000f};
         f32 u = sat(B.ratio) * 2.999f;
         int ci = (int)u;
         f32 cf = u - (f32)ci;
         dc = minf(f * b->isr, 0.45f);
-        da = minf(f * lerpf(C2[ci], C2[ci + 1], cf) * b->isr, 0.45f);
-        db = minf(f * lerpf(C3[ci], C3[ci + 1], cf) * b->isr, 0.45f);
+        da = minf(f * lerpf(C2[ci], C2[ci + 1], cf) * det_p * b->isr, 0.45f);
+        db = minf(f * lerpf(C3[ci], C3[ci + 1], cf) * det_m * b->isr, 0.45f);
         d3 = minf(f * B.rb1 * b->isr, 0.45f);
         d4 = minf(f * B.rb2 * b->isr, 0.45f);
-    } else if (mode == 6) {                      /* FM CHAOS: inharmonic matrix 1.414:2.718:3.53:5.19 */
+    } else if (algo_id == 6) {                   /* ALGO 6: Cross-FB Ring Matrix (inharmonic 1.414:2.718:3.53:5.19) */
         f32 sc = 0.60f + 0.80f * B.ratio;
         dc = minf(f * 1.414f * sc * b->isr, 0.45f);
-        da = minf(f * 2.718f * sc * b->isr, 0.45f);
+        da = minf(f * 2.718f * sc * det_p * b->isr, 0.45f);
         db = da;
-        d3 = minf(f * 3.53f * sc * b->isr, 0.45f);
+        d3 = minf(f * 3.53f * sc * det_m * b->isr, 0.45f);
         d4 = minf(f * 5.19f * sc * b->isr, 0.45f);
-    } else if (mode == 8) {                      /* FM SWARM: -14, -5, +5, +14 ct scaled by RATIO + FM 2 DETN */
-        f32 spread = clampf(0.22f + 1.56f * B.ratio + 0.85f * B.detn_off, 0.05f, 2.50f);
+    } else if (algo_id == 8) {                   /* ALGO 8: 4-Carrier Unison Swarm (-14/-5/+5/+14 ct * DETN/RATIO) */
+        f32 spread = clampf(0.30f + 1.20f * B.ratio + 1.10f * v_detn, 0.05f, 2.60f);
         dc = minf(f * exp2fx(-14.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
         da = minf(f * exp2fx(-5.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
         db = minf(f * exp2fx(5.0f * spread * (1.0f / 1200.0f)) * b->isr, 0.45f);
@@ -222,11 +322,12 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
         d4 = minf(f * B.rb1 * b->isr, 0.45f);
         d5 = minf(f * B.rb2 * b->isr, 0.45f);
     } else {
-        dc = minf(f * a->crat * b->isr, 0.45f);
-        da = minf(f * B.ra * (1.0f + 0.015f * B.detn_off) * b->isr, 0.45f);
-        db = minf(f * B.rb * (1.0f - 0.015f * B.detn_off) * b->isr, 0.45f);
-        d3 = minf(f * B.rb1 * b->isr, 0.45f);
-        d4 = minf(f * B.rb2 * b->isr, 0.45f);
+        f32 crat = B.is_init ? 1.0f : a->crat;
+        dc = minf(f * crat * b->isr, 0.45f);
+        da = minf(f * B.ra * det_p * b->isr, 0.45f);
+        db = minf(f * B.rb * det_m * b->isr, 0.45f);
+        d3 = minf(f * B.rb1 * det_p * b->isr, 0.45f);
+        d4 = minf(f * B.rb2 * det_m * b->isr, 0.45f);
     }
 
     g_c = nyq_guard(dc);
@@ -237,13 +338,16 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
 
     /* Exponential FM index envelope (VEL_FM-scaled so soft notes are darker) */
     {
-        f32 mrate = a->mrate * (1.35f - 0.55f * sat(B.depth * (1.0f / 0.70f)));
-        menv = a->mfloor + (1.0f - a->mfloor) * exp2fx(-v->age * mrate * 1.4427f);
+        f32 mr_base = B.is_init ? 2.2f : a->mrate;
+        f32 mf_base = B.is_init ? 0.35f : a->mfloor;
+        f32 mrate = mr_base * (1.35f - 0.55f * sat(B.depth * (1.0f / 0.70f)));
+        menv = mf_base + (1.0f - mf_base) * exp2fx(-v->age * mrate * 1.4427f);
         menv_hi = exp2fx(-v->age * (mrate * 1.85f + 4.0f) * 1.4427f);
     }
     I1 = B.idx * ks * menv * vel_fm;
-    amp1 = a->adec > 0.0f ? exp2fx(-v->age * a->adec * (0.55f + 0.45f / ks)) : 1.0f;
-    if (v->age == 0.0f && (mode == 1 || mode == 3 || mode == 7)) {
+    amp1 = (!B.is_init && a->adec > 0.0f) ? exp2fx(-v->age * a->adec * (0.55f + 0.45f / ks)) : 1.0f;
+    /* Snap-on-Trig: sample 0 of every triggered step/note snaps FM index & amp immediately (no 1-pole lag) */
+    if (v->age == 0.0f) {
         I = I1;
         dI = 0.0f;
         amp = amp1;
@@ -258,11 +362,15 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
     if (use_lp) {
         bw_u = sat(bw * (1.0f / 0.45f));
         bw_mix = sat((0.45f - bw) * (1.0f / 0.04f));
-        svf_set(&bwf, 140.0f * exp2fx(bw_u * 6.8365f), clampf(lerpf(1.55f, 0.75f, bw_u * bw_u) + B.res_add, 0.65f, 4.5f), b->isr);
+        svf_set(&bwf, 140.0f * exp2fx(bw_u * 6.8365f), clampf(0.75f + 3.6f * v_res, 0.70f, 4.5f), b->isr);
     } else if (use_hp) {
         bw_u = sat((bw - 0.55f) * (1.0f / 0.45f));
         bw_mix = sat((bw - 0.55f) * (1.0f / 0.04f));
-        svf_set(&bwf, 30.0f * exp2fx(bw_u * 6.3219f), clampf(0.78f + 1.15f * bw_u + B.res_add, 0.65f, 4.5f), b->isr);
+        svf_set(&bwf, 30.0f * exp2fx(bw_u * 6.3219f), clampf(0.75f + 3.6f * v_res, 0.70f, 4.5f), b->isr);
+    } else if (use_pk) {
+        /* Resonant body even at neutral TONE=50 so RES is always audibly live */
+        f32 pk_fc = clampf(f * (1.8f + 3.0f * B.ratio), 260.0f, 4800.0f);
+        svf_set(&bwf, pk_fc, clampf(1.2f + 3.2f * v_res, 1.2f, 4.5f), b->isr);
     }
 
     for (i = 0; i < n; i++) {
@@ -275,11 +383,11 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             nbp = 0.0f;
         }
 
-        switch (mode) {
+        switch (algo_id) {
         default:
-        case 0: {                                /* 0 FM TONE: Digitone Algo 1 Dual-Bus X/Y + Bipolar HARM + 2-tap FIR FB */
+        case 1: {                                /* ALGO 1: Dual-Bus X/Y (4->2, 4->3->1; C=1,2) */
             f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 hm = clampf((B.depth - 0.35f) * 1.35f + B.harm_off, -1.0f, 1.0f);
+            f32 hm = clampf(v_harm, -1.0f, 1.0f);
             f32 m4 = urch_harm(p4, fb * g_4 * fb4 + 0.35f * scr * g_4 * z1, d4, hm);
             f32 m3 = urch_harm(p3, (0.34f * I * menv_hi + 0.20f * scr) * g_4 * m4 + 0.55f * fb * g_3 * z3, d3, hm * 0.7f);
             f32 mod3 = (0.45f * I * menv_hi + 0.16f * scr) * g_3 * m3;
@@ -288,9 +396,8 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             f32 mod = wa * g_a * m2a + wb * g_b * m2b;
             f32 cfb = (0.14f + 0.24f * sat(B.depth) + 0.22f * scr) * g_c * z1;
             f32 bus_x = tsin(p0 + I * mod + cfb);
-            f32 bus_y = urch_harm(p0, (0.58f * I * menv_hi + 0.18f * scr) * g_3 * m3 + 0.5f * cfb, dc, clampf(0.45f + 0.45f * B.ratio + B.harm_off * 0.5f, -1.0f, 1.0f));
-            f32 xy = sat(0.15f + 0.50f * B.ratio + 0.25f * sat(B.depth - 0.35f) + 0.50f * B.mix_off);
-            o = lerpf(bus_x, bus_y, xy);
+            f32 bus_y = urch_harm(p0, (0.58f * I * menv_hi + 0.18f * scr) * g_3 * m3 + 0.5f * cfb, dc, clampf(hm * 0.85f + 0.25f * B.depth, -1.0f, 1.0f));
+            o = lerpf(bus_x, bus_y, v_mix);
             z4_p = z4; z4 = m4;
             z3 = 0.5f * (z3 + m3);
             z2a = 0.5f * (z2a + m2a);
@@ -298,117 +405,110 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             z1 = 0.5f * (z1 + o);
             break;
         }
-        case 1: {                                /* 1 FM BASS: Digitone 2 Solid FM Bass / UK Donk (-12 st + hollow HARM + PUNCH) */
-            f32 h_od = -(0.30f + 0.70f * B.depth);
-            f32 m3 = tsin(p3 + 0.40f * fb * g_3 * z3);
-            f32 m2a = urch_harm(p1, 0.42f * I * g_3 * m3 + fb * g_a * z2a, da, h_od);
-            f32 m2b = urch_harm(p2, 0.42f * I * g_3 * m3 + fb * g_b * z2b, db, h_od);
+        case 2: {                                /* ALGO 2: Serial Stack (4->3->2->1; C=1; MIX = FM <-> Sub) */
+            f32 fb4 = 0.5f * (z4 + z4_p);
+            f32 m4 = urch_harm(p4, (fb + 0.40f * scr) * g_4 * fb4 + 0.30f * scr * g_4 * z1, d4, v_harm);
+            f32 m3 = urch_harm(p3, (0.50f * I + 0.30f * scr) * g_4 * m4 + 0.50f * fb * g_3 * z3, d3, v_harm * 0.85f);
+            f32 m2a = urch_harm(p1, (0.48f * I + 0.22f * scr) * g_3 * m3 + fb * g_a * z2a, da, v_harm);
+            f32 m2b = urch_harm(p2, (0.48f * I + 0.22f * scr) * g_3 * m3 + fb * g_b * z2b, db, v_harm);
             f32 mod = wa * g_a * m2a + wb * g_b * m2b;
-            f32 plk = tsin(p0 + I * mod + 0.22f * g_c * z1);
-            f32 sub = 0.32f * tsin(p0);
-            o = 0.78f * plk + sub;
+            f32 cfb = (0.18f + 0.28f * scr) * g_c * z1;
+            f32 fm_o = tsin(p0 + I * mod + cfb);
+            f32 sub = tsin(p0);
+            o = lerpf(fm_o, 0.72f * fm_o + 0.45f * sub, v_mix);
+            z4_p = z4; z4 = m4;
             z3 = 0.5f * (z3 + m3);
             z2a = 0.5f * (z2a + m2a);
             z2b = 0.5f * (z2b + m2b);
-            z1 = 0.5f * (z1 + plk);
+            z1 = 0.5f * (z1 + fm_o);
             break;
         }
-        case 2: {                                /* 2 DUB CHORD: Digitone Algo 5 Single-Voice 3-Carrier Metallic Dub Chord */
+        case 3: {                                /* ALGO 3: Parallel Dual-Mod (4+3 -> 2 -> 1; MIX balances 4 vs 3) */
             f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 m4 = urch_harm(p4, fb * g_4 * fb4, d4, 0.35f + 0.55f * B.depth);
+            f32 bloom = 1.0f - 0.55f * exp2fx(-v->age * 16.0f);
+            f32 m4 = urch_harm(p4, fb * g_4 * fb4, d4, v_harm);
+            f32 m3 = urch_harm(p3, 0.45f * fb * g_3 * z3, d3, clampf(v_harm * 0.75f + 0.25f * B.ratio, -1.0f, 1.0f));
+            f32 sum_m = (1.0f - v_mix) * g_4 * m4 + v_mix * g_3 * m3;
+            f32 m2a = tsin(p1 + 0.65f * I * sum_m + 0.35f * fb * g_a * z2a);
+            f32 m2b = tsin(p2 + 0.65f * I * sum_m + 0.35f * fb * g_b * z2b);
+            f32 mod = bloom * I * (wa * g_a * m2a + wb * g_b * m2b + 0.45f * sum_m);
+            o = tsin(p0 + mod + 0.16f * g_c * z1);
+            z4_p = z4; z4 = m4;
+            z3 = 0.5f * (z3 + m3);
+            z2a = 0.5f * (z2a + m2a);
+            z2b = 0.5f * (z2b + m2b);
+            z1 = 0.5f * (z1 + o);
+            break;
+        }
+        case 4: {                                /* ALGO 4: Dual 2-Op Stacks (4->2, 3->1; C=1,2; MIX = X/Y) */
+            f32 fb4 = 0.5f * (z4 + z4_p);
+            f32 m2a = urch_harm(p1, fb * g_a * z2a, da, v_harm * 0.65f);
+            f32 m2b = urch_harm(p2, fb * g_b * z2b, db, v_harm * 0.65f);
+            f32 mod_a = wa * g_a * m2a + wb * g_b * m2b;
+            f32 m4 = urch_harm(p4, fb * g_4 * fb4 + 0.25f * scr * g_4 * mod_a, d4, v_harm);
+            f32 c1 = tsin(p0 + I * mod_a + 0.10f * g_c * z1);
+            f32 c2 = tsin(p3 + (0.85f * I * menv_hi + 0.15f * scr) * g_4 * m4);
+            o = 1.12f * lerpf(c1, c2, v_mix);
+            z2a = 0.5f * (z2a + m2a);
+            z2b = 0.5f * (z2b + m2b);
+            z4_p = z4; z4 = m4;
+            z1 = 0.5f * (z1 + c1);
+            break;
+        }
+        case 5: {                                /* ALGO 5: 3-Carrier Chord (4->3, 2, 1; MIX = Root <-> Full Chord) */
+            f32 fb4 = 0.5f * (z4 + z4_p);
+            f32 m4 = urch_harm(p4, fb * g_4 * fb4, d4, v_harm);
             f32 mod = I * g_4 * m4;
             f32 c1 = tsin(p0 + mod + 0.14f * g_c * z1);
             f32 c2 = tsin(p1 + mod * 0.92f);
             f32 c3 = tsin(p2 + mod * 0.85f);
-            o = 0.52f * (c1 + c2 + c3);
+            f32 chord = 0.52f * (c1 + c2 + c3);
+            o = lerpf(0.85f * c1, chord, 0.25f + 0.75f * v_mix);
             z4_p = z4; z4 = m4;
             z1 = 0.5f * (z1 + c1);
             break;
         }
-        case 3: {                                /* 3 ACID FM: Digitone Algo 2 3-Op Acid Feedback Screamer + PUNCH */
+        case 6: {                                /* ALGO 6: Cross-FB Ring Matrix (MIX = FM <-> Ring Mod) */
             f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 m4 = urch_harm(p4, (fb + 0.45f * scr) * g_4 * fb4 + 0.35f * scr * g_4 * z1, d4, 0.40f + 0.60f * B.depth);
-            f32 m3 = urch_harm(p3, (0.55f * I + 0.35f * scr) * g_4 * m4 + 0.55f * fb * g_3 * z3, d3, 0.35f + 0.55f * B.depth);
-            f32 m2a = tsin(p1 + (0.55f * I + 0.25f * scr) * g_3 * m3 + fb * g_a * z2a);
-            f32 m2b = tsin(p2 + (0.55f * I + 0.25f * scr) * g_3 * m3 + fb * g_b * z2b);
-            f32 mod = wa * g_a * m2a + wb * g_b * m2b;
-            f32 cfb = (0.18f + 0.30f * scr) * g_c * z1;
-            o = tsin(p0 + I * mod + cfb);
-            z4_p = z4; z4 = m4;
-            z3 = 0.5f * (z3 + m3);
-            z2a = 0.5f * (z2a + m2a);
-            z2b = 0.5f * (z2b + m2b);
-            z1 = 0.5f * (z1 + o);
-            break;
-        }
-        case 4: {                                /* 4 FM BRASS: Digitone Algo 3 Dual Parallel PD-Saw Mods + Blooming Brass Swell */
-            f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 bloom = 1.0f - 0.65f * exp2fx(-v->age * 16.0f);
-            f32 m4 = urch_harm(p4, fb * g_4 * fb4, d4, 0.55f + 0.40f * B.depth);
-            f32 m3 = urch_harm(p3, 0.45f * fb * g_3 * z3, d3, 0.35f + 0.45f * B.ratio);
-            f32 mod = bloom * I * (0.55f * g_4 * m4 + 0.45f * g_3 * m3);
-            o = tsin(p0 + mod + 0.16f * g_c * z1);
-            z4_p = z4; z4 = m4;
-            z3 = 0.5f * (z3 + m3);
-            z1 = 0.5f * (z1 + o);
-            break;
-        }
-        case 5: {                                /* 5 FM BELL: Digitone Algo 4 Glass Marimba / Crystal Bell (Wide X/Y Crossfade) */
-            f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 m2a = tsin(p1 + fb * g_a * z2a);
-            f32 m2b = tsin(p2 + fb * g_b * z2b);
-            f32 mod_a = wa * g_a * m2a + wb * g_b * m2b;
-            f32 m4 = urch_harm(p4, fb * g_4 * fb4 + 0.25f * scr * g_4 * mod_a, d4, 0.30f + 0.55f * B.depth);
-            f32 c1 = tsin(p0 + I * mod_a + 0.10f * g_c * z1);
-            f32 c2 = tsin(p3 + (0.85f * I * menv_hi + 0.15f * scr) * g_4 * m4);
-            f32 wx = clampf(lerpf(0.76f, 0.24f, B.ratio) - 0.45f * B.mix_off, 0.05f, 0.95f);
-            o = 1.10f * (wx * c1 + (1.0f - wx) * c2);
-            z2a = 0.5f * (z2a + m2a);
-            z2b = 0.5f * (z2b + m2b);
-            z4_p = z4; z4 = m4;
-            z1 = 0.5f * (z1 + c1);
-            break;
-        }
-        case 6: {                                /* 6 FM CHAOS: Digitone Algo 7/8 Metallic Clang -> Cross-FB Chaos Drone */
-            f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 m4 = urch_harm(p4, (0.25f + 0.65f * fb) * g_4 * fb4 + (0.18f + 0.35f * scr) * g_4 * z1, d4, 0.30f + 0.60f * B.depth);
+            f32 m4 = urch_harm(p4, (0.25f + 0.65f * fb) * g_4 * fb4 + (0.18f + 0.35f * scr) * g_4 * z1, d4, v_harm);
             f32 m3 = tsin(p3 + (0.48f * I + 0.20f * scr) * g_4 * m4 + 0.45f * fb * g_3 * z3);
             f32 m2 = tsin(p1 + (0.58f * I + 0.22f * scr) * g_3 * m3 + 0.45f * fb * g_a * z2a);
             f32 fm_c = tsin(p0 + I * (0.65f * g_a * m2 + 0.35f * g_3 * m3));
             f32 ring = fm_c * (0.45f + 0.55f * (0.55f * g_a * m2 + 0.45f * g_4 * m4));
-            o = lerpf(fm_c, ring, 0.35f + 0.55f * sat(B.depth));
+            o = lerpf(fm_c, ring, v_mix);
             z4_p = z4; z4 = m4;
             z3 = 0.5f * (z3 + m3);
             z2a = 0.5f * (z2a + m2);
             z1 = 0.5f * (z1 + fm_c);
             break;
         }
-        case 7: {                                /* 7 FM COMB: Physical-Model FM Exciter + +10 st Pluck + BP Noise */
+        case 7: {                                /* ALGO 7: Comb Resonator Exciter (MIX = FM Exc <-> Noise Burst) */
             f32 fb4 = 0.5f * (z4 + z4_p);
-            f32 m4 = urch_harm(p4, fb * g_4 * fb4, d4, 0.35f + 0.50f * B.depth);
+            f32 m4 = urch_harm(p4, fb * g_4 * fb4, d4, v_harm);
             f32 m3 = tsin(p3 + 0.45f * I * g_4 * m4);
             f32 m2 = wa * g_a * tsin(p1 + 0.55f * I * g_3 * m3 + fb * g_a * z2a)
                    + wb * g_b * tsin(p2 + 0.55f * I * g_3 * m3 + fb * g_b * z2b);
             f32 exc = tsin(p0 + I * m2);
-            f32 nz_b = nbp * 0.85f * exp2fx(-v->age * 55.0f) * vel_fm;
-            o = exc * 0.82f + nz_b;
+            f32 nz_b = nbp * 1.15f * exp2fx(-v->age * 55.0f) * vel_fm;
+            o = lerpf(exc * 0.90f, exc * 0.55f + nz_b, v_mix);
             z4_p = z4; z4 = m4;
             z2a = 0.5f * (z2a + m2);
             z2b = z2a;
             break;
         }
-        case 8: {                                /* 8 FM SWARM: 6-Op Evolving Ice-to-Brass Unison Pad */
+        case 8: {                                /* ALGO 8: 4-Carrier Unison Swarm (MIX = Core <-> Wide Swarm) */
             f32 fb4 = 0.5f * (z4 + z4_p);
             f32 g5 = nyq_guard(d4), g6 = nyq_guard(d5);
-            f32 hs = sat(B.depth * 1.15f);
-            f32 m6 = urch_harm(p5, fb * g6 * fb4, d5, hs);
-            f32 m5 = urch_harm(p4, (0.42f * I * menv_hi + 0.18f * scr) * g6 * m6 + 0.6f * fb * g5 * z3, d4, hs * 0.7f);
+            f32 m6 = urch_harm(p5, fb * g6 * fb4, d5, v_harm);
+            f32 m5 = urch_harm(p4, (0.42f * I * menv_hi + 0.18f * scr) * g6 * m6 + 0.6f * fb * g5 * z3, d4, v_harm * 0.7f);
             f32 mod = I * g5 * m5;
             f32 c1 = tsin(p0 + mod + 0.14f * g_c * z1);
             f32 c2 = tsin(p1 + mod * 0.92f);
             f32 c3 = tsin(p2 + mod * 0.92f);
             f32 c4 = tsin(p3 + mod);
-            o = 0.48f * (c1 + c2 + c3 + c4);
+            f32 core = 0.62f * (c1 + c2);
+            f32 wide = 0.48f * (c1 + c2 + c3 + c4);
+            o = lerpf(core, wide, v_mix);
             z4_p = z4; z4 = m6;
             z3 = 0.5f * (z3 + m5);
             z1 = 0.5f * (z1 + c1);
@@ -418,7 +518,7 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
 
         o *= amp;
 
-        /* Bipolar Elektron Base-Width Filter (skipped on COMB FM where BASE-W tunes Comb-/+) */
+        /* Bipolar Elektron Base-Width Filter + neutral-center RES formant body */
         if (use_lp) {
             f32 lo, bp;
             SVF_TICK(bwf, &v->s[9], o, lo, bp);
@@ -429,10 +529,15 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             SVF_TICK(bwf, &v->s[9], o, lo, bp);
             hp = o - lo - bwf.k * bp;
             o = lerpf(o, hp + (0.28f * bw_u) * bp, bw_mix);
+        } else if (use_pk) {
+            f32 lo, bp;
+            SVF_TICK(bwf, &v->s[9], o, lo, bp);
+            (void)lo;
+            o = clampf(o + (0.42f * v_res) * bp, -1.5f, 1.5f);
         }
 
         /* Zero-DC asymmetric overdrive (0-65%) + hot saturation (65-100%) */
-        if (mode != 7 && dr > 0.002f) {
+        if (algo_id != 7 && dr > 0.002f) {
             f32 d01 = sat(dr * (1.0f / 0.65f));
             f32 hot = sat((dr - 0.65f) * (1.0f / 0.35f));
             f32 drv = 1.0f + 3.6f * d01 * (0.4f + 0.6f * d01) + 2.4f * hot;
@@ -452,6 +557,7 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             p2 += minf(db * pm, 0.45f); if (p2 >= 1.0f) p2 -= 1.0f;
             p3 += minf(d3 * pm, 0.45f); if (p3 >= 1.0f) p3 -= 1.0f;
             p4 += minf(d4 * pm, 0.45f); if (p4 >= 1.0f) p4 -= 1.0f;
+            if (algo_id == 8) { p5 += minf(d5 * pm, 0.45f); if (p5 >= 1.0f) p5 -= 1.0f; }
             pm += dpm;
         } else {
             p0 += dc; if (p0 >= 1.0f) p0 -= 1.0f;
@@ -459,12 +565,12 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             p2 += db; if (p2 >= 1.0f) p2 -= 1.0f;
             p3 += d3; if (p3 >= 1.0f) p3 -= 1.0f;
             p4 += d4; if (p4 >= 1.0f) p4 -= 1.0f;
-            if (mode == 8) { p5 += d5; if (p5 >= 1.0f) p5 -= 1.0f; }
+            if (algo_id == 8) { p5 += d5; if (p5 >= 1.0f) p5 -= 1.0f; }
         }
     }
 
     /* Digitakt II sample-rate & bit reduction on DRIVE 65-100% */
-    if (mode != 7 && dr > 0.65f) {
+    if (algo_id != 7 && dr > 0.65f) {
         f32 hot = sat((dr - 0.65f) * (1.0f / 0.35f));
         f32 hstep = 1.0f - hot * 0.85f;
         f32 lv = lerpf(24.0f, 3.5f, hot);
@@ -516,7 +622,7 @@ static void urchin_post_clear(void)
 
 static void urchin_post(const Blk *b, f32 *l, f32 *r, int n)
 {
-    int algo = B.algo, i;
+    int algo = B.algo_id, i;
     f32 inv_n = 1.0f / (f32)n;
 
     if (algo == 7) {                             /* COMB FM: Digitakt II tuned stereo Comb-/+ resonator */
@@ -579,7 +685,7 @@ static void urchin_post(const Blk *b, f32 *l, f32 *r, int n)
         return;
     }
 
-    if (algo == 2 || algo == 5 || algo == 8) {   /* DUB CHORD, FM BELL & FM SWARM: stereo chorus + 140 Hz mono-sub */
+    if (algo == 4 || algo == 5 || algo == 8) {   /* ALGO 4/5/8 (Bell, Dub Chord, Swarm): stereo chorus + 140 Hz mono-sub */
         Svf xf;
         f32 wet = algo == 8 ? 0.48f : 0.44f;
         f32 dry = 1.0f - 0.30f * wet;

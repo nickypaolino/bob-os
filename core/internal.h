@@ -368,6 +368,14 @@ void eng_mix_meters(f32 trk[8], f32 *comp_gr);
 void eng_trk_fx_get(int trk, uint8_t *drive, uint8_t *filt);
 void urchin_fm_get(uint8_t out[5]);
 void urchin_fm_set(int idx, int val);
+int  urchin_algo_get(void);                      /* active 4-Op wiring algorithm 1..8 */
+void urchin_algo_set(int algo1_8);               /* live algo override (keeps macros/ratios) */
+int  urchin_preset_default_algo(int preset);     /* default algo 1..8 for preset 0..8 */
+void urchin_load_preset(int preset);             /* load preset's default algo + FM macros */
+void urchin_load_init(void);                     /* INIT SINE: Algo 1, clean sine, neutral macros */
+int  urchin_is_init(void);                       /* 1 if INIT SINE is active */
+void urchin_state_pack(uint8_t out[7]);          /* pack into st.opt_v11[6..12] */
+void urchin_state_unpack(const uint8_t in[7], int preset); /* unpack with algo==0 legacy guard */
 void eng_trk_fx_set(int trk, int drive, int filt);
 void eng_master_fx_get(uint8_t *glue, uint8_t *width);
 void eng_master_fx_set(int glue, int width);

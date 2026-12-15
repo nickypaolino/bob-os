@@ -68,6 +68,8 @@ static SMALL void inst_default(int i)
     st.ink[i][0] = insts[i]->ink[0];
     st.ink[i][1] = insts[i]->ink[1];
     st.ink[i][2] = insts[i]->ink[2];
+    if (i == 7)
+        urchin_load_preset(st.ip[7].algo);
 }
 
 static SMALL void defaults(void)
@@ -131,6 +133,7 @@ SMALL void opt_unpack(void)
     for (i = 0; i < NOPT; i++)
         if (opt[i] > OPT_MAX[i])
             opt[i] = i == OPT_TRANS ? TRANS_MID : 0;
+    urchin_state_unpack(&st.opt_v11[6], st.ip[7].algo);
     opt_pack();
 }
 
@@ -147,6 +150,7 @@ SMALL void opt_pack(void)
     st.opt_v11[3] = opt[OPT_MAP];
     st.opt_v11[4] = opt[OPT_MACRO];
     st.opt_v11[5] = opt[OPT_LAYOUT];
+    urchin_state_pack(&st.opt_v11[6]);
 }
 
 SMALL void h1_init(uint32_t sample_rate)
@@ -164,6 +168,7 @@ SMALL void h1_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t strid
 
 SMALL const void *h1_state(uint32_t *size)
 {
+    urchin_state_pack(&st.opt_v11[6]);
     if (size)
         *size = (uint32_t)sizeof st;
     return &st;

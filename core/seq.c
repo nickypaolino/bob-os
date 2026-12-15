@@ -827,6 +827,11 @@ static APART void fire_ex(int t, int k, int aud, f32 overshot)
     sv.mask = mask & ((1u << SQP_VOICE) - 1u);
     for (i = 0; i < SQP_VOICE; i++)
         sv.val[i] = sv.mask >> i & 1u ? val[i] : 0;
+    if (!sq_part_is_drum(track_part(t))) {
+        sv.urch_mask = (uint8_t)((mask >> SQP_RATCHET0) & 63u);
+        for (i = 0; i < 6; i++)
+            sv.urch[i] = (sv.urch_mask >> i & 1u) ? val[SQP_RATCHET0 + i] : 0;
+    }
     if (s->flags & SQF_SLIDE) {                             /* towards the next trig's locks, over the gap */
         uint8_t nv[SQP_N];
         uint32_t nm;
@@ -873,6 +878,12 @@ static APART void fire_ex(int t, int k, int aud, f32 overshot)
                         sq_voice[i].to[p2] = sv.to[p2];
                     }
                 sq_voice[i].mask = keep | sv.mask;
+                if (sv.urch_mask) {
+                    for (p2 = 0; p2 < 6; p2++)
+                        if (sv.urch_mask >> p2 & 1u)
+                            sq_voice[i].urch[p2] = sv.urch[p2];
+                    sq_voice[i].urch_mask |= sv.urch_mask;
+                }
                 if (sv.slide) {
                     sq_voice[i].slide = 1;
                     sq_voice[i].t = 0.0f;
