@@ -42,7 +42,7 @@ static struct {
     f32 tau;                                     /* the fundamental's decay time, for the picture */
 } N;
 
-static void knot_block(const Blk *b)
+static SMALL void knot_block(const Blk *b)
 {
     int algo = iclamp(b->algo, 0, NALGO - 1);
     const KAlgo *a = &KA[algo];
@@ -58,7 +58,7 @@ static void knot_block(const Blk *b)
         N.kd[i + 1] = 1.0f - onepole_k(tau / (1.0f + a->hi * (f32)(i + 1)), rate);
 }
 
-static void knot_note(Voice *v, const Blk *b)
+static SMALL void knot_note(Voice *v, const Blk *b)
 {
     int i;
     (void)b;

@@ -38,7 +38,7 @@ static f32 wow_ph, flut_ph, trem_ph, wander, wander_t, lp_l[2], lp_r[2], pop_e, 
 static uint32_t dust_rng = 0xD057D057u;
 static volatile int sounding;
 
-static void cozy_block(const Blk *b)
+static SMALL void cozy_block(const Blk *b)
 {
     f32 dt = b->step;
     C.algo = iclamp(b->algo, 0, NALGO - 1);
@@ -58,7 +58,7 @@ static void cozy_block(const Blk *b)
     C.kd = CA[C.algo].dec > 0.0f ? 1.0f - onepole_k(CA[C.algo].dec, b->sr / (f32)CTRL) : 1.0f;
 }
 
-static void cozy_note(Voice *v, const Blk *b)
+static SMALL void cozy_note(Voice *v, const Blk *b)
 {
     int i;
     (void)b;

@@ -37,7 +37,7 @@ static struct {
 } K;
 static f32 sink_l[2], sink_r[2];
 
-static void koi_block(const Blk *b)
+static SMALL void koi_block(const Blk *b)
 {
     K.algo = iclamp(b->algo, 0, NALGO - 1);
     K.mallet = b->k[0];
@@ -47,7 +47,7 @@ static void koi_block(const Blk *b)
     K.lmul = exp2fx((K.linger - 0.5f) * 4.0f);
 }
 
-static void koi_note(Voice *v, const Blk *b)
+static SMALL void koi_note(Voice *v, const Blk *b)
 {
     int i;
     (void)b;

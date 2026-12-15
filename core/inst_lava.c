@@ -23,7 +23,7 @@ static struct {
 } V;
 static f32 wob_ph, pwm_ph;
 
-static void lava_block(const Blk *b)
+static SMALL void lava_block(const Blk *b)
 {
     V.algo = b->algo;
     V.fold = 0.8f + b->k[0] * b->k[0] * 9.0f;
@@ -36,7 +36,7 @@ static void lava_block(const Blk *b)
     V.pwm = 0.5f + (0.08f + 0.34f * b->k[0]) * tsin(pwm_ph);
 }
 
-static void lava_note(Voice *v, const Blk *b)
+static SMALL void lava_note(Voice *v, const Blk *b)
 {
     (void)b;
     if (!v->u[0]) v->u[0] = 0x1A7A1A7Au + v->idx * 2221u;

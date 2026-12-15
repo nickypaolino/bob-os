@@ -14,7 +14,7 @@ static struct {
     f32 cutoff, reso, envmod, accent;
 } A;
 
-static void acid_block(const Blk *b)
+static SMALL void acid_block(const Blk *b)
 {
     A.algo = b->algo;
     A.cutoff = b->k[0];
@@ -23,7 +23,7 @@ static void acid_block(const Blk *b)
     A.accent = b->k[3];
 }
 
-static void acid_note(Voice *v, const Blk *b)
+static SMALL void acid_note(Voice *v, const Blk *b)
 {
     int my_inst = PART_INST(v->part);
     int i, legato = 0;

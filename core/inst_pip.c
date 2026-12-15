@@ -19,7 +19,7 @@ static f32 cr_acc, cr_l, cr_r;
 
 static const int8_t CHORDS[5][4] = {{0, 4, 7, 12}, {0, 3, 7, 12}, {0, 5, 7, 12}, {0, 7, 12, 19}, {0, 12, 24, 12}};
 
-static void pip_block(const Blk *b)
+static SMALL void pip_block(const Blk *b)
 {
     B.algo = iclamp(b->algo, 0, NALGO - 1);
     B.duty = lerpf(0.5f, 0.06f, b->k[0]);
@@ -33,7 +33,7 @@ static void pip_block(const Blk *b)
     B.pwm = 0.5f + 0.42f * tsin(pwm_ph);
 }
 
-static void pip_note(Voice *v, const Blk *b)
+static SMALL void pip_note(Voice *v, const Blk *b)
 {
     (void)b;
     v->ph[2] = 0.0f;

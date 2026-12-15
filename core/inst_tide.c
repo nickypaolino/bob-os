@@ -16,7 +16,7 @@ static struct {
     f32 cut, q, det, drift, surge;
 } D;
 
-static void tide_block(const Blk *b)
+static SMALL void tide_block(const Blk *b)
 {
     D.algo = iclamp(b->algo, 0, NALGO - 1);
     D.cut = 70.0f * exp2fx(b->k[0] * 7.3f);
@@ -26,7 +26,7 @@ static void tide_block(const Blk *b)
     D.surge = b->k[3];
 }
 
-static void tide_note(Voice *v, const Blk *b)
+static SMALL void tide_note(Voice *v, const Blk *b)
 {
     (void)b;
     if (!v->u[0]) v->u[0] = 0x51ED270Bu + v->idx * 3571u;

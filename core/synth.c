@@ -319,7 +319,7 @@ static struct { Lfo was, now, was2, now2; ModSmooth ms_was, ms_now; uint32_t at;
 static const Blk *sq_set(int part, int vi);
 static SqVoice sq_next;                         /* what the voice about to start carries: eng_sq_on */
 /* the oldest sounding voice that is held (gated 1) or let go (0); same: only those of sq_next's track */
-static Voice *voice_oldest(int gated, int same)
+static SMALL Voice *voice_oldest(int gated, int same)
 {
     Voice *v = 0;
     uint32_t best = 0xFFFFFFFFu;
@@ -332,7 +332,7 @@ static Voice *voice_oldest(int gated, int same)
         }
     return v;
 }
-static void voice_on_part(int note, int part, int seq, int vel)
+static SMALL void voice_on_part(int note, int part, int seq, int vel)
 {
     Voice *v = 0;
     const Blk *b;
@@ -491,7 +491,7 @@ static void voice_on_part(int note, int part, int seq, int vel)
     }
 }
 
-static void voice_on(int note, int vel)
+static SMALL void voice_on(int note, int vel)
 {
     sq_next.trk = (uint8_t)(sq_sel() + 1);
     sq_next.grp = 0;
@@ -502,7 +502,7 @@ static void voice_on(int note, int vel)
 }
 
 /* a note played by hand, or by the arpeggiator, ends: whatever algorithm it began on */
-static void voice_off(int note)
+static SMALL void voice_off(int note)
 {
     int i;
     for (i = 0; i < NVOICE; i++)
@@ -544,7 +544,7 @@ static void arp_play(int note, int vel)
     arp_cur[arp_ncur++] = (uint8_t)note;
 }
 
-static void arp_fire(const InstParams *ip, f32 len)
+static SMALL void arp_fire(const InstParams *ip, f32 len)
 {
     uint8_t s[16], sv[16];
     int n = nheld, i, j, range = iclamp(ip->arp[2], 1, 4), total, idx = 0, mode = ip->arp[0];
@@ -596,7 +596,7 @@ static void arp_fire(const InstParams *ip, f32 len)
 }
 
 static void unlatch(void);
-static void arp_tick(const InstParams *ip, f32 dticks)
+static SMALL void arp_tick(const InstParams *ip, f32 dticks)
 {
     f32 step, sw, len;
     if (ip->arp[0] == 0) {
@@ -646,7 +646,7 @@ static void arp_tick(const InstParams *ip, f32 dticks)
 
 /* a note after the latch and the sequencer: to the arpeggiator when it runs, else to a voice (and out, unless
  * it came in over MIDI) */
-static void route(int note, int on, int vel, int from_midi)
+static SMALL void route(int note, int on, int vel, int from_midi)
 {
     int i;
     uint32_t bit = 1u << (note & 31);
@@ -936,7 +936,7 @@ static void unlatch(void)
  * was heard.) */
 static uint32_t sus_keep[4], sus_midi[4];
 static int sus_on;
-static void live_note(int note, int on, int vel, int from_midi);
+static SMALL void live_note(int note, int on, int vel, int from_midi);
 static void sustain(int down)
 {
     int n;
@@ -953,7 +953,7 @@ static void sustain(int down)
 }
 
 /* Multi-timbral external MIDI note on a specific track t != sq_sel() (never echoes back, never killed by sq_stop) */
-static void midi_trk_note(int trk, int note, int on, int vel)
+static SMALL void midi_trk_note(int trk, int note, int on, int vel)
 {
     int i, t = trk & (SQ_TRACKS - 1);
     int part = sq_track_part(t);
@@ -980,7 +980,7 @@ static void midi_trk_note(int trk, int note, int on, int vel)
 /* KEYS HOLD: OFF, ON (what is played stays until the next), ARP (the same, only while the ARP runs) */
 static int hold_on(void) { return st.keys[3] == 1 || (st.keys[3] == 2 && st.ip[cur_i].arp[0]); }
 
-static void live_note(int note, int on, int vel, int from_midi)
+static SMALL void live_note(int note, int on, int vel, int from_midi)
 {
     uint32_t bit = 1u << (note & 31);
     if (on) {
@@ -1012,7 +1012,7 @@ static void live_note(int note, int on, int vel, int from_midi)
         phys_down--;
 }
 
-static void panic(int from_midi)
+static SMALL void panic(int from_midi)
 {
     int i;
     if (eng_midi_fn && !from_midi)               /* (all notes off, out too; not back to where a CC 123 came from:
@@ -1035,7 +1035,7 @@ static void panic(int from_midi)
         }
 }
 
-static void handle(uint32_t e)
+static SMALL void handle(uint32_t e)
 {
     int type = (int)(e >> 8 & 255u), a = (int)(e & 255u), vel = (int)(e >> 16 & 127u), midi = (int)(e >> 23 & 1u), i;
     int trk = (int)(e >> 24 & 15u);
@@ -1182,7 +1182,7 @@ static void handle(uint32_t e)
     }
 }
 
-void eng_seq_info(SeqInfo *si)
+SMALL void eng_seq_info(SeqInfo *si)
 {
     SqInfo q;
     sq_info(&q);
@@ -1234,7 +1234,7 @@ static f32 inst_gain(int i)
     return v * v;
 }
 
-static void switch_instrument(int i)
+static SMALL void switch_instrument(int i)
 {
     int v, j;
     cur_i = i;
@@ -1289,7 +1289,7 @@ static void sync_tick(f32 dticks)
     sync_run = run;
 }
 
-static f32 lfo_step(Lfo *lf, const uint8_t *lfo_p, uint8_t c0, uint8_t c1, uint32_t *rng, f32 dt, f32 brate)
+static SMALL f32 lfo_step(Lfo *lf, const uint8_t *lfo_p, uint8_t c0, uint8_t c1, uint32_t *rng, f32 dt, f32 brate)
 {
     int shape = lfo_p[0] < 8 ? lfo_p[0] : 0;
     int rate = lfo_p[1];
@@ -1413,7 +1413,7 @@ static f32 lfo_step(Lfo *lf, const uint8_t *lfo_p, uint8_t c0, uint8_t c1, uint3
     return lf->out;
 }
 
-static void apply_lfo_target(int target, f32 val, f32 depth, f32 kmod[4], f32 *bend, f32 *vol, f32 *panmod)
+static SMALL void apply_lfo_target(int target, f32 val, f32 depth, f32 kmod[4], f32 *bend, f32 *vol, f32 *panmod)
 {
     if (depth <= 0.0f)
         return;
@@ -1428,7 +1428,7 @@ static void apply_lfo_target(int target, f32 val, f32 depth, f32 kmod[4], f32 *b
 }
 
 /* Both LFOs moved on a control block, combined onto targets, plus AMP ENV and MOD ENV rates */
-static void mod_run(Mod *m, const uint8_t *lfo1_p, const uint8_t *lfo2_p, const uint8_t *cfg_p,
+static SMALL void mod_run(Mod *m, const uint8_t *lfo1_p, const uint8_t *lfo2_p, const uint8_t *cfg_p,
                     const uint8_t *env_p, const uint8_t *env_mod_p,
                     Lfo *lf1, Lfo *lf2, ModSmooth *ms, uint32_t *rng, int live, f32 dt_lfo)
 {
@@ -2796,7 +2796,7 @@ SMALL void eng_init(uint32_t sample_rate)
 }
 
 /* ---- for the main loop ------------------------------------------------------------------ */
-void eng_snapshot(Vis *vis)
+SMALL void eng_snapshot(Vis *vis)
 {
     int i;
     for (i = 0; i < NVOICE; i++) {

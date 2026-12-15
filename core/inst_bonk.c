@@ -67,7 +67,7 @@ static struct {
 static uint32_t hat_gen;
 static const f32 METAL[6] = {1.0f, 1.4471f, 1.6170f, 1.9265f, 2.5028f, 2.6637f};
 
-static void bonk_block(const Blk *b)
+static SMALL void bonk_block(const Blk *b)
 {
     K.algo = iclamp(b->algo, 0, NALGO - 1);
     K.tune = (b->k[0] - 0.5f) * 24.0f;
@@ -76,7 +76,7 @@ static void bonk_block(const Blk *b)
     K.dirt = b->k[3];
 }
 
-static void bonk_note(Voice *v, const Blk *b)
+static SMALL void bonk_note(Voice *v, const Blk *b)
 {
     int type = v->note % 12, i;
     (void)b;

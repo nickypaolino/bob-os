@@ -30,7 +30,7 @@ static struct {
 
 static f32 slab_wow_ph, slab_flut_ph;
 
-static void slab_block(const Blk *b)
+static SMALL void slab_block(const Blk *b)
 {
     f32 dt = b->step;
     S.algo = (uint32_t)b->algo < NALGO ? b->algo : 0;
@@ -43,7 +43,7 @@ static void slab_block(const Blk *b)
     S.wow = S.tape * S.tape * (0.28f * tsin(slab_wow_ph) + 0.06f * tsin(slab_flut_ph));
 }
 
-static void slab_note(Voice *v, const Blk *b)
+static SMALL void slab_note(Voice *v, const Blk *b)
 {
     int i;
     (void)b;
