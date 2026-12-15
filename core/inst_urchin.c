@@ -179,7 +179,7 @@ static inline f32 urch_harm(f32 base_ph, f32 mod_ph, f32 d, f32 h)
     return s;
 }
 
-static void urchin_block(const Blk *b)
+static SMALL void urchin_block(const Blk *b)
 {
     int preset = iclamp(b->algo, 0, NALGO - 1);
     const UAlgo *a = &UA[preset];
@@ -225,7 +225,7 @@ static void urchin_block(const Blk *b)
     B.res  = (f32)urch_fm_p[4] * 0.01f;
 }
 
-static void urchin_note(Voice *v, const Blk *b)
+static SMALL void urchin_note(Voice *v, const Blk *b)
 {
     int algo_id = B.algo_id;
     int i;
@@ -614,7 +614,7 @@ static f32 comb_lp_l, comb_lp_r, comb_dl_p = 535.0f, comb_dr_p = 541.0f;
 static f32 ch_ph = 0.18f, ch_dl_p = 210.0f, ch_dr_p = 210.0f, xo_l[2], xo_r[2];
 static int post_mode = -1;
 
-static void urchin_post_clear(void)
+static SMALL void urchin_post_clear(void)
 {
     uint32_t i;
     for (i = 0; i < URCH_COMB_N; i++) {

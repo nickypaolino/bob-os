@@ -109,7 +109,7 @@ static inline f32 shrub_sample_tier(int bank, int frame, int tier, int i128)
     }
 }
 
-static f32 shrub_eval_rom_pt(int bank, int f0, f32 ff, f32 dt_eff, int i128)
+static SMALL f32 shrub_eval_rom_pt(int bank, int f0, f32 ff, f32 dt_eff, int i128)
 {
     int tA = 0, tB = 0;
     f32 tm = 0.0f;

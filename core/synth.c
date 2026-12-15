@@ -100,7 +100,7 @@ static volatile uint32_t scope_w;
 static volatile uint32_t evq[EVQ_N];
 static volatile uint32_t ev_w, ev_r;
 
-static void post(uint32_t e)
+static SMALL void post(uint32_t e)
 {
     uint32_t w = ev_w, nx = (w + 1u) & (EVQ_N - 1u);
     if (nx == ev_r)
@@ -115,39 +115,39 @@ void sq_post(int op, int a, int b, int c)
     post(((uint32_t)op << 8) | ((uint32_t)a & 255u) | ((uint32_t)b & 255u) << 16 | ((uint32_t)c & 255u) << 24);
 }
 /* bits 16..22 velocity, bit 23 from_midi, bits 24..27 trk (0..7 or 0xF = active track) */
-void eng_post_note_ch(int on, int note, int vel, int from_midi, int trk)
+SMALL void eng_post_note_ch(int on, int note, int vel, int from_midi, int trk)
 {
     post(((uint32_t)(on ? EV_NOTE_ON : EV_NOTE_OFF) << 8) | ((uint32_t)note & 127u) |
          ((uint32_t)(on ? iclamp(vel, 1, 127) : 0) << 16) | (from_midi ? 1u << 23 : 0u) |
          (((uint32_t)trk & 15u) << 24));
 }
-void eng_post_note(int on, int note, int vel, int from_midi)
+SMALL void eng_post_note(int on, int note, int vel, int from_midi)
 {
     eng_post_note_ch(on, note, vel, from_midi, 15);
 }
-void eng_post_midi_cc(int cc, int val, int trk)
+SMALL void eng_post_midi_cc(int cc, int val, int trk)
 {
     post(((uint32_t)EV_MIDI_CC << 8) | ((uint32_t)cc & 127u) |
          (((uint32_t)val & 127u) << 16) | (((uint32_t)trk & 15u) << 24));
 }
-void eng_post_midi_pc(int prog, int from_midi, int trk)
+SMALL void eng_post_midi_pc(int prog, int from_midi, int trk)
 {
     post(((uint32_t)EV_MIDI_PC << 8) | ((uint32_t)prog & 127u) |
          (((uint32_t)(from_midi & 1)) << 16) | (((uint32_t)trk & 15u) << 24));
 }
-void eng_post_midi_at(int val, int trk)
+SMALL void eng_post_midi_at(int val, int trk)
 {
     post(((uint32_t)EV_MIDI_AT << 8) | ((uint32_t)val & 127u) | (((uint32_t)trk & 15u) << 24));
 }
-void eng_post_midi_clk(uint8_t status, uint16_t dt_q)
+SMALL void eng_post_midi_clk(uint8_t status, uint16_t dt_q)
 {
     post(((uint32_t)EV_MIDI_CLK << 8) | (uint32_t)status | ((uint32_t)dt_q << 16));
 }
-void eng_layout_changed(void)
+SMALL void eng_layout_changed(void)
 {
     eng_post(EV_RELEASE_MIDI, 1);
 }
-void eng_bush_release_held(void)
+SMALL void eng_bush_release_held(void)
 {
     eng_post(EV_RELEASE_MIDI + 1, 0);
 }
@@ -178,7 +178,7 @@ static int bonk_gm_out(int note)
 /* ---- MIDI out: what is played on the keys, the arpeggiator and the sequencer, on channel 1 (or MIDI's
  * CHAN). Not what came in over MIDI (a computer that sends a note in would hear it echoed back). ------ */
 void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
-void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2)
+SMALL void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2)
 {
     void (*fn)(uint8_t, uint8_t, uint8_t) = eng_midi_fn;
     if (fn) {
@@ -187,7 +187,7 @@ void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2)
         fn((uint8_t)(status | ch), d1, d2);
     }
 }
-static void mout_ch(int on, int note, int vel, int trk)
+static SMALL void mout_ch(int on, int note, int vel, int trk)
 {
     void (*fn)(uint8_t, uint8_t, uint8_t) = eng_midi_fn;
     if (fn && note >= 0 && note < 128) {
@@ -239,13 +239,13 @@ int scale_snap(int note)
 
 /* ---- voices --------------------------------------------------------------------------- */
 static uint8_t live_part(void) { return PART(cur_i, st.ip[cur_i].algo < NALGOS(cur_i) ? st.ip[cur_i].algo : 0); }
-static const Blk *part_set(int part);
+static SMALL const Blk *part_set(int part);
 
 /* Velocity: louder, and brighter. The gain is a curve with about 20 dB between the softest note and the
  * hardest; the brightness is a low-pass on the voice (two poles, 12 dB an octave), wide open at 127, near
  * 6 kHz at 100, 2 kHz at 64 and 400 Hz at 1. The panel's keys play at 127, so they sound as they always
  * have, to the bit. */
-static void vel_set(Voice *v, int vel)
+static SMALL void vel_set(Voice *v, int vel)
 {
     f32 x, fc;
     vel = iclamp(vel, 1, 127);
@@ -263,7 +263,7 @@ static void vel_set(Voice *v, int vel)
 
 /* A note starts, on a part: an instrument and one of its algorithms. A voice that last sounded another
  * instrument is emptied first: what an instrument keeps in a voice means nothing to the next. */
-static const Blk *part_set(int part);
+static SMALL const Blk *part_set(int part);
 /* The CPU guard: the port says how much of each block's time the sound took (h1_load). Kept over ~88 % for
  * a moment, fewer voices may sound at once (a new note takes over the oldest, and what is letting go dies
  * away quicker); back under 60 %, they come back one at a time. Four instruments at once could
@@ -316,7 +316,7 @@ static void lfo_retrig(Lfo *lf, uint8_t c0, uint32_t *rng)
 }
 
 static struct { Lfo was, now, was2, now2; ModSmooth ms_was, ms_now; uint32_t at; } sql[SQ_TRACKS];
-static const Blk *sq_set(int part, int vi);
+static SMALL const Blk *sq_set(int part, int vi);
 static SqVoice sq_next;                         /* what the voice about to start carries: eng_sq_on */
 /* the oldest sounding voice that is held (gated 1) or let go (0); same: only those of sq_next's track */
 static SMALL Voice *voice_oldest(int gated, int same)
@@ -523,9 +523,9 @@ static int arp_ncur;
 static int arp_was, arp_firing;
 static const f32 RATE_TICKS[6] = {96.0f, 48.0f, 32.0f, 24.0f, 16.0f, 12.0f};
 
-static void arp_take(int note, int on, int vel);  /* (the sequencer's live recording, below) */
+static SMALL void arp_take(int note, int on, int vel);  /* (the sequencer's live recording, below) */
 
-static void arp_release(void)
+static SMALL void arp_release(void)
 {
     int i;
     for (i = 0; i < arp_ncur; i++) {
@@ -536,7 +536,7 @@ static void arp_release(void)
     arp_ncur = 0;
 }
 
-static void arp_play(int note, int vel)
+static SMALL void arp_play(int note, int vel)
 {
     voice_on(note, vel);
     mout(1, note, vel);
@@ -595,7 +595,7 @@ static SMALL void arp_fire(const InstParams *ip, f32 len)
     arp_off = gate >= 0.995f ? 1e9f : len * maxf(0.06f, gate);
 }
 
-static void unlatch(void);
+static SMALL void unlatch(void);
 static SMALL void arp_tick(const InstParams *ip, f32 dticks)
 {
     f32 step, sw, len;
@@ -811,7 +811,7 @@ static void click_run(f32 pos, int sound)
 }
 
 /* With the ARP on, what the sequencer records is what the arpeggiator played, not the keys that were held */
-static void arp_take(int note, int on, int vel)
+static SMALL void arp_take(int note, int on, int vel)
 {
     if (st.ip[cur_i].arp[0] && sq_recording())
         sq_note(note, on, vel);
@@ -830,7 +830,7 @@ void eng_click_restart(void)
  * taken over by another note (eight voices, eight tracks) would otherwise never send its note-off */
 static uint32_t sq_mout[SQ_TRACKS][4];
 
-void eng_sq_on(int note, int part, int vel, const SqVoice *sv)
+SMALL void eng_sq_on(int note, int part, int vel, const SqVoice *sv)
 {
     int t = sv->trk - 1;
     if (!part_ok((uint32_t)part) || note < 0 || note > 127)
@@ -850,7 +850,7 @@ void eng_sq_on(int note, int part, int vel, const SqVoice *sv)
     mout_ch(1, note, vel, t);
 }
 
-void eng_sq_off(int trk, int note)
+SMALL void eng_sq_off(int trk, int note)
 {
     int i, t, n;
     for (i = 0; i < NVOICE; i++)
@@ -870,8 +870,8 @@ void eng_sq_off(int trk, int note)
     }
 }
 
-static void unlatch(void);
-void eng_sq_select(int inst)                     /* another track in hand: at once, what sounds goes on */
+static SMALL void unlatch(void);
+SMALL void eng_sq_select(int inst)                     /* another track in hand: at once, what sounds goes on */
 {
     int i;
     if (inst == cur_i || inst < 0 || inst >= NINST)
@@ -889,7 +889,7 @@ void eng_sq_select(int inst)                     /* another track in hand: at on
 }
 
 /* with nothing playing, the metronome keeps its own bar, if it is ON */
-static void free_tick(f32 dticks)
+static SMALL void free_tick(f32 dticks)
 {
     if (sq_playing() || click_mode() != CLICK_ON) {
         free_on = 0;
@@ -913,7 +913,7 @@ static void free_tick(f32 dticks)
 static uint32_t latched[4];
 static int phys_down;
 
-static void eff_note(int note, int on, int vel, int from_midi)
+static SMALL void eff_note(int note, int on, int vel, int from_midi)
 {
     if (!st.ip[cur_i].arp[0] || !sq_recording())   /* (with the ARP on, what it plays is recorded) */
         sq_note(note, on, vel);
@@ -921,7 +921,7 @@ static void eff_note(int note, int on, int vel, int from_midi)
 }
 
 static uint32_t latched_midi[4];                 /* (which latched notes came in over MIDI: their note-off is not sent) */
-static void unlatch(void)
+static SMALL void unlatch(void)
 {
     int n;
     for (n = 0; n < 128; n++)
@@ -937,7 +937,7 @@ static void unlatch(void)
 static uint32_t sus_keep[4], sus_midi[4];
 static int sus_on;
 static SMALL void live_note(int note, int on, int vel, int from_midi);
-static void sustain(int down)
+static SMALL void sustain(int down)
 {
     int n;
     sus_on = down;
@@ -1273,7 +1273,7 @@ static uint32_t sync_ticks_i(int i)
     return i < 3 ? (uint32_t)((4 >> i) * seq_bar_ticks()) : (uint32_t)SYNC_DIV[i];
 }
 
-static void sync_tick(f32 dticks)
+static SMALL void sync_tick(f32 dticks)
 {
     int run = sq_playing();
     if (run && !sync_run) {
@@ -1498,7 +1498,7 @@ static SMALL void mod_run(Mod *m, const uint8_t *lfo1_p, const uint8_t *lfo2_p, 
     }
 }
 
-static void inst_touch(int i)
+static SMALL void inst_touch(int i)
 {
     IRun *r = &ir[i];
     const InstParams *ip = &st.ip[i];
@@ -1529,7 +1529,7 @@ static void inst_touch(int i)
 
 /* The instrument's block() for a part, if what the instrument holds is another part's numbers or its
  * own clocks have not moved in this control block. They move once a block, whoever asks first. */
-static const Blk *part_set(int part)
+static SMALL const Blk *part_set(int part)
 {
     int i = PART_INST(part), k;
     IRun *r = &ir[i];
@@ -1557,7 +1557,7 @@ static const Blk *part_set(int part)
  * trig's locks on it (vi: any voice of the group). The track has LFOs of its own, moved once a block
  * however many groups it has. */
 static struct { Blk b; Mod m; f32 level, pan; } sqg;
-static const Blk *sq_set(int part, int vi)
+static SMALL const Blk *sq_set(int part, int vi)
 {
     int i = PART_INST(part), k, t = (sq_voice[vi].trk - 1) & (SQ_TRACKS - 1);
     IRun *r = &ir[i];
@@ -1729,7 +1729,7 @@ static int stem_on;
 static int16_t *(*stem_get)(uint32_t off, uint32_t *run);
 static uint32_t stem_stride;
 
-void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride)
+SMALL void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride)
 {
     stem_get = get;
     stem_stride = stride;
