@@ -80,6 +80,12 @@ jobs:
             'a.style.cssText="position:fixed;top:8px;right:10px;z-index:9999;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;color:#8ef5c8;background:rgba(12,16,20,0.86);border:1px solid rgba(142,245,200,0.38);border-radius:6px;padding:4px 8px;text-decoration:none;letter-spacing:0.02em;";'
             'document.body.appendChild(a);'
             '}).catch(()=>{});'
+            'if(!document.getElementById("bob-emu-editor-link")){'
+            'const e=document.createElement("a");e.id="bob-emu-editor-link";e.href="./editor/";'
+            'e.textContent="Web Editor (+ Serum .fxp) \\u2197";'
+            'e.style.cssText="position:fixed;top:8px;right:196px;z-index:9999;font:600 11px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;color:#f0a830;background:rgba(12,16,20,0.86);border:1px solid rgba(240,168,48,0.42);border-radius:6px;padding:4px 9px;text-decoration:none;letter-spacing:0.02em;";'
+            'document.body.appendChild(e);'
+            '}'
             '</script></body>'
           )
           if "</body>" in html:
