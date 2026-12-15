@@ -43,6 +43,39 @@ static inline f32 nyq_guard(f32 d)
     return sat((0.40f - d) * 8.0f);
 }
 
+static inline f32 fast_tanh(f32 x)
+{
+    f32 x2;
+    if (!(x >= -3.0f)) return -1.0f;             /* NaN-safe lower clamp */
+    if (x > 3.0f) return 1.0f;
+    x2 = x * x;
+    return x * (27.0f + x2) / (27.0f + 9.0f * x2);
+}
+
+static inline f32 tape_drive(f32 x, f32 drv, f32 bias)
+{
+    return fast_tanh(x * drv + bias) - fast_tanh(bias);
+}
+
+static inline f32 svf_q_tuck(f32 fc, f32 q)
+{
+    if (fc < 120.0f && q > 0.72f)
+        return lerpf(0.72f, q, sat((fc - 55.0f) * (1.0f / 65.0f)));
+    return q;
+}
+
+static APART void oxide_svf_update(Svf *f1, Svf *f2, f32 ck, f32 wk, f32 pitch, f32 vel_n, f32 isr)
+{
+    f32 t_lp = sat(ck * 2.0f);
+    f32 t_hp = sat((ck - 0.50f) * 2.0f);
+    f32 kt = (1.0f - t_lp) * ((pitch - 60.0f) * (1.0f / 30.0f) + (vel_n - 0.5f) * 0.65f);
+    f32 fc_lp = ck < 0.50f ? clampf(75.0f * sh_exp2fx(t_lp * 7.78136f + kt), 55.0f, 16500.0f) : 16500.0f;
+    f32 q_lp = svf_q_tuck(fc_lp, lerpf(0.78f + 0.45f * wk, 0.72f, t_lp * t_lp));
+    f32 fc_hp = clampf(35.0f * sh_exp2fx(t_hp * 7.42146f), 35.0f, 6000.0f);
+    sh_svf_set(f1, fc_lp, q_lp, isr);
+    sh_svf_set(f2, fc_hp, 0.72f + 0.30f * t_hp, isr);
+}
+
 /* ---- Wavetable frame builders (512 B shared stack frame for unison) --------------------- */
 
 static inline f32 wt_read_128(const int16_t wf[128], f32 p)
@@ -455,16 +488,33 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 det_st, fc0, fc1, dfc, lad_G0 = 0.0f, lad_dG = 0.0f;
     Svf f1, f2, f3;
     int16_t wf_a[128], wf_b[128];
-    int filt_sweep = absf(c1 - c0) > 0.002f;
+    int filt_sweep = absf(c1 - c0) > 0.002f || (algo == SH_OXIDE && absf(w1 - w0) > 0.002f);
+    f32 cell_m0 = m0, cell_m1 = m1;
+    uint32_t cell_sh_per = 4096u;
     int i, k;
+
+    /* SH_CELL: deterministic pitch+warp rate-coupled S&H stepped morph on v->u[1] / v->s[13] */
+    if (algo == SH_CELL && w1 > 0.65f) {
+        f32 sh_wt = sat((w1 - 0.65f) * (1.0f / 0.35f));
+        f32 sh_hz = clampf(4.0f + 56.0f * sh_wt * (0.5f + 0.5f * sat((pitch - 36.0f) * (1.0f / 48.0f))), 4.0f, 60.0f);
+        cell_sh_per = (uint32_t)iclamp((int)(b->sr / sh_hz), 512, 12000);
+        if (ncnt >= cell_sh_per) {
+            ncnt -= cell_sh_per;
+            sh_val = rng_s(&rng);
+        }
+        cell_m0 = sat(m0 + sh_val * sh_wt * 0.48f);
+        cell_m1 = sat(m1 + sh_val * sh_wt * 0.48f);
+    }
 
     /* Shared unison stack wavetable frame(s) */
     if (algo != SH_RAVE && (algo != SH_CELL || dt0 * 16.0f > 0.30f)) {
+        f32 fm0 = algo == SH_CELL ? cell_m0 : m0;
+        f32 fm1 = algo == SH_CELL ? cell_m1 : m1;
         if (morph_sweep) {
-            shrub_build_frame(algo, m0, w0, dt0, wf_a);
-            shrub_build_frame(algo, m1, w1, dt0, wf_b);
+            shrub_build_frame(algo, fm0, w0, dt0, wf_a);
+            shrub_build_frame(algo, fm1, w1, dt0, wf_b);
         } else {
-            shrub_build_frame(algo, m1, w1, dt0, wf_a);
+            shrub_build_frame(algo, fm1, w1, dt0, wf_a);
         }
     }
 
@@ -502,13 +552,15 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
         lad_G0 = g0 / (1.0f + g0);
         lad_dG = (g1 / (1.0f + g1) - lad_G0) * inv_n;
     } else if (algo == SH_MORPH) {
-        f32 q = 0.72f + 0.88f * sat(1.0f - absf(c1 - 0.55f) * 1.4f);
+        f32 q = svf_q_tuck(fc0, 0.72f + 0.88f * sat(1.0f - absf(c1 - 0.55f) * 1.4f));
         sh_svf_set(&f1, fc0, q, b->isr);
-        sh_svf_set(&f2, fc0, q * 0.92f, b->isr);
-    } else if (algo == SH_OXIDE || algo == SH_SPEC) {
+        sh_svf_set(&f2, fc0, maxf(0.707f, q * 0.92f), b->isr);
+    } else if (algo == SH_OXIDE) {
+        oxide_svf_update(&f1, &f2, c0, w0, pitch, vel_n, b->isr);
+    } else if (algo == SH_SPEC) {
         sh_svf_set(&f1, fc0, 0.78f + 0.45f * w1, b->isr);
     } else if (algo == SH_CELL) {
-        sh_svf_set(&f1, fc0, 1.50f + 1.60f * w1, b->isr);
+        sh_svf_set(&f1, fc0, svf_q_tuck(fc0, 1.50f + 1.60f * w1), b->isr);
     } else if (algo == SH_COMB) {
         f32 damp = clampf(1600.0f + 13500.0f * (1.0f - 0.45f * w1), 600.0f, 16000.0f);
         sh_svf_set(&f1, damp, 0.65f, b->isr);
@@ -526,7 +578,7 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
     uint16_t ca_r0 = 0, ca_r1 = 0;
     f32 ca_blend = 0.0f, ca_blep_w = 0.0f;
     if (algo == SH_CELL) {
-        ca_r0 = ca_pick_row(m1, w1, &ca_blend, &ca_r1);
+        ca_r0 = ca_pick_row(cell_m1, w1, &ca_blend, &ca_r1);
         ca_blep_w = 1.0f - sat((dt0 * 16.0f - 0.30f) * (1.0f / 0.15f));
     }
 
@@ -537,7 +589,16 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
         f32 ck = c0 + dc_k * (f32)i;
         f32 sk = s0 + ds * (f32)i;
         f32 fc = fc0 + dfc * (f32)i;
-        f32 sig = 0.0f, mod_sig = 0.0f, sub_sig = 0.0f;
+        f32 sig = 0.0f, mod_sig = 0.0f, sub_sig = 0.0f, post_sub = 0.0f;
+        f32 pitch_mul = 1.0f;
+
+        if (algo == SH_GROWL && wk > 0.25f && atk_e > 0.01f) {
+            f32 ae3 = atk_e * atk_e * atk_e;
+            pitch_mul = sh_exp2fx(ae3 * (5.0f + 7.0f * vel_n) * (1.0f / 12.0f));
+        } else if (algo == SH_SYNC && wk > 0.50f && atk_e > 0.01f) {
+            f32 ae2 = atk_e * atk_e;
+            pitch_mul = sh_exp2fx(ae2 * (3.0f + 3.0f * vel_n) * (1.0f / 12.0f));
+        }
 
         if (algo == SH_OXIDE)
             mod_sig = tsin(p_mod) * (0.35f + 0.85f * atk_e);
@@ -587,32 +648,49 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
             }
         }
 
-        /* 70-100% Warp saturation/fold */
+        /* SH_SPEC: PPG Glass Pluck odd-harmonic bell sparkle on attack */
+        if (algo == SH_SPEC && atk_e > 0.005f) {
+            f32 sw_spot = sat(1.0f - absf(mk - 0.30f) * 2.2f) * sat(1.0f - absf(wk - 0.32f) * 2.2f);
+            f32 bell_a = atk_e * atk_e * vel_n * (0.08f + 0.18f * sw_spot);
+            sig += bell_a * (0.50f * nyq_guard(d[0] * 5.0f) * tsin(p[0] * 5.0f)
+                           + 0.32f * nyq_guard(d[0] * 7.0f) * tsin(p[0] * 7.0f)
+                           + 0.18f * nyq_guard(d[0] * 9.0f) * tsin(p[0] * 9.0f));
+        }
+
+        /* 70-100% Warp saturation/fold (DC-compensated asymmetric Padé tape warmth on MORPH/RAVE) */
         if (wk > 0.70f) {
             f32 fold = sat((wk - 0.70f) * (1.0f / 0.30f));
-            f32 drv = softclip(sig * (1.0f + 1.6f * fold)) * 1.12f;
+            f32 drv = (algo == SH_MORPH || algo == SH_RAVE)
+                    ? tape_drive(sig, 1.0f + 1.6f * fold, 0.14f * fold) * 1.12f
+                    : softclip(sig * (1.0f + 1.6f * fold)) * 1.12f;
             sig = lerpf(sig, drv, fold);
         }
 
-        /* Sub & Noise exciter (K4: 0..50% sub/body, 50..100% extra grit/noise) */
+        /* Sub & Noise exciter (K4: 0..50% sub/body, 50..100% extra grit/noise; clean post-filter sub on GROWL/OXIDE/CELL/COMB) */
         if (sk > 0.005f) {
             f32 p_s1 = fractf(p_sub * 2.0f);
             f32 sub_amt = sat(sk * 2.0f) * 0.45f;
             f32 hi_k4 = sat((sk - 0.50f) * 2.0f);
-            if (algo == SH_REESE) {
+            f32 sub2_ok = sat((dt0 - 0.0020f) * 500.0f);
+            f32 clean_sub = lerpf(tsin(p_s1), 0.70f * tsin(p_s1) + 0.30f * tsin(p_sub), hi_k4 * sub2_ok);
+
+            if (algo == SH_GROWL || algo == SH_OXIDE || algo == SH_CELL || algo == SH_COMB) {
+                post_sub = clean_sub * sub_amt;
+            } else if (algo == SH_REESE) {
                 f32 s1_w = saw_bl(p_s1, d_sub * 2.0f) * 0.55f + tsin(p_s1) * 0.45f;
                 f32 s2_w = saw_bl(p_sub, d_sub) * 0.45f + tsin(p_sub) * 0.55f;
-                sub_sig = lerpf(s1_w, 0.60f * s1_w + 0.45f * s2_w, hi_k4);
+                sub_sig = lerpf(s1_w, 0.60f * s1_w + 0.45f * s2_w, hi_k4 * sub2_ok);
+                sig += sub_sig * (sub_amt * 0.50f);
+                post_sub = clean_sub * (sub_amt * 0.50f);
             } else if (algo == SH_RAVE) {
                 sub_sig = saw_bl(p_s1, d_sub * 2.0f) * 0.55f + tsin(p_s1) * 0.45f;
-            } else if (algo == SH_GROWL) {
-                sub_sig = lerpf(tsin(p_s1), pulse_bl(p_s1, d_sub * 2.0f, 0.5f), 0.35f + 0.35f * hi_k4);
+                sig += sub_sig * sub_amt;
             } else if (algo == SH_SYNC) {
                 sub_sig = 1.0f - 4.0f * absf(fractf(p_s1 + 0.25f) - 0.5f);
+                sig += sub_sig * sub_amt;
             } else {
-                sub_sig = tsin(p_s1);
+                sig += clean_sub * sub_amt;
             }
-            sig += sub_sig * sub_amt;
 
             if (algo == SH_SPEC && hi_k4 > 0.005f) {
                 f32 shim_p = fractf(p[0] * 2.0f);
@@ -620,14 +698,21 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
             }
         }
 
-        /* Transient/LFSR noise for OXIDE, COMB, CELL */
+        /* Transient/LFSR noise for OXIDE, COMB, CELL (CELL decimated noise moved to noise_st -> frees sh_val for S&H morph) */
         if (algo == SH_OXIDE || algo == SH_COMB || algo == SH_CELL) {
             f32 nz = rng_s(&rng);
             if (algo == SH_CELL) {
-                uint32_t dec = (uint32_t)(3 + (int)(wk * 12.0f));
-                if ((ncnt++ % dec) == 0u)
-                    sh_val = nz;
-                sig += sh_val * sat((sk - 0.35f) * 1.54f) * 0.24f;
+                int dec = 3 + (int)(wk * 12.0f);
+                if ((i % dec) == 0)
+                    noise_st = nz;
+                sig += noise_st * sat((sk - 0.35f) * 1.54f) * 0.24f;
+                if (w1 > 0.65f) {
+                    ncnt++;
+                    if (ncnt >= cell_sh_per) {
+                        ncnt = 0u;
+                        sh_val = rng_s(&rng);
+                    }
+                }
             } else {
                 f32 burst = atk_e * atk_e;
                 f32 n_amt = (algo == SH_COMB) ? (0.14f + 0.34f * sk) * burst : (0.16f * burst * (0.4f + 0.6f * sk));
@@ -646,14 +731,25 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
         } else if (algo == SH_MORPH) {
             f32 lo1, lo2;
             if (filt_sweep && (i & 3) == 0) {
-                f32 q = 0.72f + 0.88f * sat(1.0f - absf(ck - 0.55f) * 1.4f);
+                f32 q = svf_q_tuck(fc, 0.72f + 0.88f * sat(1.0f - absf(ck - 0.55f) * 1.4f));
                 sh_svf_set(&f1, fc, q, b->isr);
-                sh_svf_set(&f2, fc, q * 0.92f, b->isr);
+                sh_svf_set(&f2, fc, maxf(0.707f, q * 0.92f), b->isr);
             }
             lo1 = sh_svf_tick(&f1, &v->s[0], sig, 0);
             lo1 = softclip(lo1 * 1.10f) * (1.0f / 1.10f);
             lo2 = sh_svf_tick(&f2, &v->s[2], lo1, 0);
             sig = lo2;
+        } else if (algo == SH_OXIDE) {
+            f32 lp, hp_bp, hp_lp, hp, t_hp;
+            if (filt_sweep && (i & 3) == 0)
+                oxide_svf_update(&f1, &f2, ck, wk, pitch, vel_n, b->isr);
+            lp = sh_svf_tick(&f1, &v->s[0], sig, 0);
+            hp_lp = sh_svf_tick(&f2, &v->s[2], lp, &hp_bp);
+            hp = lp - hp_lp - f2.k * hp_bp;
+            t_hp = sat((ck - 0.50f) * 2.0f);
+            sig = lerpf(lp, hp, smooth01(t_hp * 5.0f));
+            if (t_hp > 0.002f)
+                sig = tape_drive(sig, 1.0f + 2.4f * t_hp, 0.16f * t_hp) * (1.0f / (1.0f + 0.35f * t_hp));
         } else if (algo == SH_GROWL) {
             f32 lp1, bp1, bp2, bp3;
             if (filt_sweep && (i & 3) == 0) {
@@ -672,7 +768,7 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
         } else if (algo == SH_CELL) {
             f32 lp, bp, hp;
             if (filt_sweep && (i & 3) == 0)
-                sh_svf_set(&f1, fc, 1.50f + 1.60f * wk, b->isr);
+                sh_svf_set(&f1, fc, svf_q_tuck(fc, 1.50f + 1.60f * wk), b->isr);
             lp = sh_svf_tick(&f1, &v->s[0], sig, &bp);
             hp = sig - lp - f1.k * bp;
             sig = ck < 0.5f ? lerpf(lp, bp, ck * 2.0f) : lerpf(bp, hp, (ck - 0.5f) * 2.0f);
@@ -683,16 +779,19 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
             sig = sh_svf_tick(&f1, &v->s[0], sig, 0);
         }
 
+        /* Mix clean post-filter sub before DC blocker */
+        sig += post_sub;
+
         /* DC blocker & output */
         dc_st += (sig - dc_st) * 0.0012f;
         out[i] = softclip((sig - dc_st) * 1.35f);
 
-        /* Advance phases */
+        /* Advance phases (with phase-locked pitch transient on GROWL/SYNC) */
         for (k = 0; k < n_osc; k++) {
-            p[k] += d[k];
+            p[k] += minf(d[k] * pitch_mul, 0.45f);
             if (p[k] >= 1.0f) p[k] -= 1.0f;
         }
-        p_sub += d_sub;
+        p_sub += minf(d_sub * pitch_mul, 0.225f);
         if (p_sub >= 1.0f) p_sub -= 1.0f;
         p_mod += d_mod;
         if (p_mod >= 1.0f) p_mod -= 1.0f;
@@ -707,6 +806,7 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
         if (absf(v->s[k]) < 1.0e-12f) v->s[k] = 0.0f;
     if (absf(noise_st) < 1.0e-12f) noise_st = 0.0f;
     if (absf(dc_st) < 1.0e-12f) dc_st = 0.0f;
+    if (absf(sh_val) < 1.0e-12f) sh_val = 0.0f;
     if (atk_e < 1.0e-6f) atk_e = 0.0f;
     v->s[6] = noise_st;
     v->s[7] = m1;
@@ -834,26 +934,37 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
 
         for (i = 0; i < n; i++) {
             uint32_t w = post_w & SHRUB_DLY_MASK;
-            f32 xl = l[i], xr = r[i];
+            f32 xl = l[i], xr = r[i], lo_l, bp_l, lo_r, bp_r, sub, hi_l, hi_r;
             f32 tap_l = shrub_dly_read(wt_dly[0], post_w, dl);
             f32 tap_r = shrub_dly_read(wt_dly[1], post_w, dr_);
             f32 fb_l, fb_r;
+
+            /* 140 Hz LR2 crossover: clean mono sub bypasses stereo comb to prevent low-end cancellation */
+            lo_l = sh_svf_tick(&post_xo_sub, post_xo_l, xl, &bp_l);
+            lo_r = sh_svf_tick(&post_xo_sub, post_xo_r, xr, &bp_r);
+            sub = 0.5f * (lo_l + lo_r);
+            hi_l = -(xl - lo_l - post_xo_sub.k * bp_l);
+            hi_r = -(xr - lo_r - post_xo_sub.k * bp_r);
 
             post_lp_l += (tap_l - post_lp_l) * dk;
             post_lp_r += (tap_r - post_lp_r) * dk;
             if (absf(post_lp_l) < 1.0e-12f) post_lp_l = 0.0f;
             if (absf(post_lp_r) < 1.0e-12f) post_lp_r = 0.0f;
 
-            fb_l = softclip((xl + pol * fb * post_lp_l) * 0.60f) * (1.0f / 0.60f);
-            fb_r = softclip((xr + pol * fb * post_lp_r) * 0.60f) * (1.0f / 0.60f);
+            fb_l = softclip((hi_l + pol * fb * post_lp_l) * 0.60f) * (1.0f / 0.60f);
+            fb_r = softclip((hi_r + pol * fb * post_lp_r) * 0.60f) * (1.0f / 0.60f);
             wt_dly[0][w] = (int16_t)clampf(fb_l * 16384.0f, -32767.0f, 32767.0f);
             wt_dly[1][w] = (int16_t)clampf(fb_r * 16384.0f, -32767.0f, 32767.0f);
 
-            l[i] = softclip(xl * 0.56f + post_lp_l * 0.72f);
-            r[i] = softclip(xr * 0.56f + post_lp_r * 0.72f);
+            l[i] = softclip(sub + hi_l * 0.56f + post_lp_l * 0.72f);
+            r[i] = softclip(sub + hi_r * 0.56f + post_lp_r * 0.72f);
             post_w++;
             dl += ddl;
             dr_ += ddr;
+        }
+        for (i = 0; i < 2; i++) {
+            if (absf(post_xo_l[i]) < 1.0e-12f) post_xo_l[i] = 0.0f;
+            if (absf(post_xo_r[i]) < 1.0e-12f) post_xo_r[i] = 0.0f;
         }
         return;
     }
@@ -989,82 +1100,77 @@ static APART f32 v4_pow_sat(f32 x, f32 e)
     return exp2fx(log2fx(x) * e);
 }
 
-static APART f32 v4_wt_frame(f32 ph, int frame, f32 cut)
+static APART f32 v4_rom_sample(int bank, f32 ph, f32 morph)
 {
-    f32 p = fractf(ph);
-    f32 hi = 0.25f + 0.75f * sat(cut);
-    switch (frame) {
-    case 0:
-        return 0.88f * sin_turns(p)
-             + 0.14f * hi * sin_turns(p * 2.0f + 0.06f)
-             + 0.05f * hi * sin_turns(p * 3.0f);
-    case 1: {
-        f32 saw = 1.0f - 2.0f * p;
-        f32 s1 = sin_turns(p);
-        f32 fold = sin_turns(saw * (0.62f + 0.58f * hi));
-        return lerpf(s1, fold, 0.80f);
-    }
-    case 2: {
-        f32 env = 0.5f - 0.5f * cos_turns(p);
-        f32 car = sin_turns(p * (4.0f + 3.0f * hi));
-        return 0.44f * sin_turns(p) + 0.68f * env * car;
-    }
-    case 3:
-        return 0.50f * sin_turns(p + 0.36f * hi * sin_turns(p * 3.0f))
-             + 0.36f * hi * sin_turns(p * 5.0f + 0.10f)
-             + 0.22f * hi * sin_turns(p * 7.0f);
-    case 4: {
-        f32 env = 1.0f - p * 0.75f;
-        f32 sync = sin_turns(p * (3.2f + 2.6f * hi));
-        f32 ring = sin_turns(p * 2.0f) * 0.30f;
-        return softclip((sync * env * 1.15f + ring) * 1.1f);
-    }
-    default: {
-        f32 drive = 1.38f + 1.15f * hi;
-        f32 base = sin_turns(p) * drive + 0.42f * sin_turns(p * 2.0f + 0.14f);
-        return sin_turns(base * 0.48f) * 0.90f + 0.22f * hi * sin_turns(p * 5.0f + 0.08f);
-    }
-    }
+    f32 fpos = sat(morph) * 7.0f;
+    int f0 = iclamp(ifloor(fpos), 0, 6);
+    f32 ff = fpos - (f32)f0;
+    f32 pos = fractf(ph) * 64.0f;
+    int j0 = (int)pos & 63;
+    int j1 = (j0 + 1) & 63;
+    f32 pf = pos - (f32)(int)pos;
+    f32 a0 = (f32)SHRUB_WT_64[bank][f0][j0];
+    f32 a1 = (f32)SHRUB_WT_64[bank][f0][j1];
+    f32 b0 = (f32)SHRUB_WT_64[bank][f0 + 1][j0];
+    f32 b1 = (f32)SHRUB_WT_64[bank][f0 + 1][j1];
+    return lerpf(a0 + (a1 - a0) * pf, b0 + (b1 - b0) * pf, ff) * (1.0f / 24000.0f);
 }
 
 static APART f32 v4_wt_sample(int algo, f32 xu, f32 ph, f32 morph, f32 warp, f32 cut, f32 sub)
 {
+    static const int8_t ALGO_BANK[NALGO] = {0, 1, 2, 3, 4, -1, -1, 5, -1};
+    int bank = (uint32_t)algo < NALGO ? ALGO_BANK[algo] : 0;
     f32 p = fractf(ph);
     f32 bend = warp * 0.22f * sin_turns(p) - warp * 0.10f * sin_turns(p * 2.0f);
     f32 pw = fractf(p + bend);
-    f32 fpos = sat(morph) * 5.0f;
-    int i0 = iclamp(ifloor(fpos), 0, 4);
-    f32 frac = smooth01(fpos - (f32)i0);
-    f32 w = lerpf(v4_wt_frame(pw, i0, cut), v4_wt_frame(pw, i0 + 1, cut), frac);
+    f32 hi = 0.30f + 0.70f * sat(cut);
+    f32 w;
+
+    if (bank >= 0) {
+        w = v4_rom_sample(bank, pw, morph);
+        if (algo == SH_MORPH)
+            w = lerpf(w, shrubby_math(pw, morph) * 0.95f, 0.42f);
+        /* Cutoff tilts upper harmonic contrast smoothly */
+        w = lerpf(sin_turns(pw) * 0.72f, w, hi);
+    } else if (algo == SH_CELL) {
+        uint16_t r1 = 0;
+        f32 cb = 0.0f;
+        uint16_t r0 = ca_pick_row(morph, warp, &cb, &r1);
+        int cell = (int)(pw * 16.0f) & 15;
+        f32 v0 = ((r0 >> cell) & 1u) ? 0.85f : -0.85f;
+        f32 v1 = ((r1 >> cell) & 1u) ? 0.85f : -0.85f;
+        w = lerpf(sin_turns(pw) * 0.65f, lerpf(v0, v1, cb), 0.35f + 0.65f * hi);
+    } else if (algo == SH_SPEC) {
+        f32 h1 = sin_turns(pw);
+        f32 h2 = sin_turns(pw * 2.0f) * (0.20f + 0.45f * morph);
+        f32 h3 = sin_turns(pw * 3.0f) * (0.15f + 0.40f * warp);
+        f32 h5 = sin_turns(pw * 5.0f + xu * 0.4f) * (0.12f + 0.32f * (1.0f - 0.5f * morph)) * hi;
+        w = (h1 * 0.72f + h2 * 0.42f + h3 * 0.34f + h5) * 0.95f;
+    } else {                                     /* SH_RAVE: Saw <-> PWM unison stack */
+        f32 duty = lerpf(0.50f, 0.22f, sat((morph - 0.45f) * 1.8f));
+        f32 p_mix = sat((morph - 0.35f) * 1.6f);
+        f32 sw = 1.0f - 2.0f * pw;
+        f32 sq = pw < duty ? 0.90f : -0.90f;
+        w = lerpf(sw, sq, p_mix) * (0.55f + 0.45f * hi) + 0.24f * (1.0f - 2.0f * fractf(p * 2.0f));
+    }
 
     if (warp > 0.25f) {
         f32 fold_amt = (warp - 0.25f) * 1.333f;
         f32 wf = sin_turns(w * (0.44f + 0.36f * fold_amt));
         w = lerpf(w, wf, 0.55f * fold_amt);
     }
-    /* Algo-aware canyon ridge flavoring */
-    switch (algo) {
-    case SH_SYNC: {
+    /* Algo-aware ridge shaping (SYNC teeth, GROWL formants, OXIDE bipolar HP+tape drive) */
+    if (algo == SH_SYNC) {
         f32 tooth = 1.0f - 2.0f * fractf(p * (2.0f + 3.0f * warp));
         w = lerpf(w, tooth * (0.5f + 0.5f * absf(sin_turns(p))), 0.45f);
-        break;
-    }
-    case SH_GROWL: {
+    } else if (algo == SH_GROWL) {
         f32 r1 = exp2fx(-(xu - 0.34f) * (xu - 0.34f) * 42.0f);
         f32 r2 = exp2fx(-(xu - 0.66f) * (xu - 0.66f) * 42.0f);
         w = w * 0.65f + (r1 + r2) * (0.55f + 0.40f * cut);
-        break;
-    }
-    case SH_CELL: {
-        f32 steps = 10.0f - 5.0f * warp;
-        w = (f32)ifloor(clampf(w * steps, -16.0f, 16.0f)) / steps;
-        break;
-    }
-    case SH_RAVE:
-        w = w * 1.15f + 0.28f * (1.0f - 2.0f * fractf(p * 2.0f));
-        break;
-    default:
-        break;
+    } else if (algo == SH_OXIDE) {
+        f32 hp_d = sat((cut - 0.50f) * 2.0f);
+        if (hp_d > 0.01f)
+            w = lerpf(w, tape_drive(w, 1.0f + 2.0f * hp_d, 0.16f * hp_d) + 0.20f * hp_d * sin_turns(p * 6.0f), hp_d * 0.78f);
     }
 
     if (sub > 0.02f) {

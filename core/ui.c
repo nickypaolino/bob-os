@@ -119,7 +119,7 @@ static const ParamDef P_LFO_CFG[4] = {
     {"SLEW", PK_PCT, 100, 0, 0, 0},
 };
 static const uint8_t LFO_SYNC_ORDER[LFO_NSYNC] = {101, 102, 103, 104, 108, 105, 109, 110, 106, 111, 107, 112, 113};
-static uint8_t env_sub, lfo_sub;
+static uint8_t env_sub, lfo_sub, lfo_cfg_pin;
 
 /* ---- state ------------------------------------------------------------------------------ */
 static int page = PG_HOME;
@@ -356,6 +356,7 @@ static APART void set_instrument(int i)
     vis.algo_t = 1.0f;
     env_sub = 0;
     lfo_sub = 0;
+    lfo_cfg_pin = 0;
     midi_sub = 0;
     play_sub = 0;
     toast_t = 9.0f;
@@ -377,6 +378,7 @@ static APART void open_page(int pg)
     page_t = 0.0f;
     env_sub = 0;
     lfo_sub = 0;
+    lfo_cfg_pin = 0;
     midi_sub = 0;
     play_sub = 0;
     if (pg != PG_HOME)
@@ -668,7 +670,8 @@ static const ParamDef P_PREFS2[4] = {
 
 static SMALL int ui_lfo_cfg_active(void)
 {
-    return page == PG_LFO && !pt_held && !mix_open && (btn_held & (1u << H1_BTN_EDIT)) != 0 && (now - btn_ms[H1_BTN_EDIT] >= 220u);
+    return page == PG_LFO && !pt_held && !mix_open &&
+           (lfo_cfg_pin || ((btn_held & (1u << H1_BTN_EDIT)) != 0 && (now - btn_ms[H1_BTN_EDIT] >= 220u)));
 }
 static SMALL int ui_midi2_active(void)
 {
@@ -996,10 +999,31 @@ static SMALL void ui_button(int btn, int down)
             slots_open();
         }
         if (btn == H1_BTN_EDIT && now - btn_ms[H1_BTN_EDIT] < 400u) {
-            page = PG_HOME;
-            env_sub = lfo_sub = 0;
-            mix_trk_page = 0;
-            mix_enter(1, 0);
+            if (st.inst == 15 && (page == PG_ENV || page == PG_LFO || page == PG_FX)) {
+                /* BUSH wavetable EDIT tap chain: ENV 1 -> ENV 2 (MOD) -> LFO 1 -> LFO 2 -> LFO CFG -> FX -> HOME */
+                if (page == PG_ENV && !env_sub) {
+                    env_sub = 1;
+                    sync_col_springs(PG_ENV);
+                } else if (page == PG_ENV) {
+                    open_page(PG_LFO);
+                    lfo_sub = 0; lfo_cfg_pin = 0;
+                } else if (page == PG_LFO && !lfo_cfg_pin && !lfo_sub) {
+                    lfo_sub = 1;
+                    sync_col_springs(PG_LFO);
+                } else if (page == PG_LFO && !lfo_cfg_pin) {
+                    lfo_sub = 0; lfo_cfg_pin = 1;
+                    sync_col_springs(PG_LFO);
+                } else if (page == PG_LFO) {
+                    open_page(PG_FX);
+                } else {
+                    open_page(PG_HOME);
+                }
+            } else {
+                page = PG_HOME;
+                env_sub = lfo_sub = lfo_cfg_pin = 0;
+                mix_trk_page = 0;
+                mix_enter(1, 0);
+            }
         }
         return;
     }
@@ -1036,7 +1060,10 @@ static SMALL void ui_button(int btn, int down)
                 lfo_sub ^= 1;
             sync_col_springs(PG_LFO);
         } else if (!pt_held && page == PG_LFO) {
-            if (lfo_sub == 0) {
+            if (lfo_cfg_pin) {
+                lfo_cfg_pin = 0;
+                open_page(PG_LFO);
+            } else if (lfo_sub == 0) {
                 lfo_sub = 1;
                 sync_col_springs(PG_LFO);
             } else
@@ -1283,7 +1310,7 @@ static APART void ui_val_set(int pg, int i, int v)
 static SMALL void ui_encoder(int enc, int d)
 {
     int sub_edit = !mix_open && !set_open && !pt_held && pt_latch < 0 && !pt_erase && enc >= H1_ENC_K1 &&
-                   ((page == PG_LFO && (lfo_sub || (btn_held & (1u << H1_BTN_EDIT)))) ||
+                   ((page == PG_LFO && (lfo_sub || lfo_cfg_pin || (btn_held & (1u << H1_BTN_EDIT)))) ||
                     (page == PG_MIDI && ui_midi2_active()) ||
                     (page == PG_PLAY && ui_prefs2_active()) ||
                     (page == PG_ENV && env_sub));
@@ -1911,6 +1938,72 @@ static SMALL void draw_page(void)
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
     int has_gfx = (page == PG_ENV || page == PG_LFO);
+        if (page == PG_ENV || page == PG_LFO || page == PG_FX) {
+            if (st.inst == 15) {
+                /* BUSH unified live wavetable canyon overlay (y=40..162) + horizontal pat_draw_hcol() knob row */
+                int y, x;
+                if (!opt[OPT_ANIM]) {
+                    insts[15]->draw(&vis);
+                    /* In-place vertical rescale of rows 16..221 -> 40..162 (+0 B static SRAM, split at y=76) */
+                    for (y = 75; y >= 40; y--) {
+                        int sy = 16 + ((y - 40) * 205) / 122;
+                        f32 env = y < 48 ? (f32)(y - 40) * (1.0f / 8.0f) : 1.0f;
+                        int k256 = (int)(env * 236.0f);
+                        uint8_t *dst = &g_fb[y * FB_W];
+                        const uint8_t *src = &g_fb[sy * FB_W];
+                        for (x = 0; x < FB_W; x++)
+                            dst[x] = (uint8_t)((src[x] * k256) >> 8);
+                    }
+                    for (y = 76; y <= 162; y++) {
+                        int sy = 16 + ((y - 40) * 205) / 122;
+                        f32 env = y > 154 ? (f32)(162 - y) * (1.0f / 8.0f) : 1.0f;
+                        int k256 = (int)(env * 236.0f);
+                        uint8_t *dst = &g_fb[y * FB_W];
+                        const uint8_t *src = &g_fb[sy * FB_W];
+                        for (x = 0; x < FB_W; x++)
+                            dst[x] = (uint8_t)((src[x] * k256) >> 8);
+                    }
+                    for (y = 0; y < 40; y++) {
+                        uint8_t *dst = &g_fb[y * FB_W];
+                        for (x = 0; x < FB_W; x++) dst[x] = 0;
+                    }
+                    for (y = 163; y < FB_H; y++) {
+                        uint8_t *dst = &g_fb[y * FB_W];
+                        for (x = 0; x < FB_W; x++) dst[x] = 0;
+                    }
+                    g_mode(G_MAX);
+                    g_dim(1.0f);
+                }
+                if (g_text_w(title, 22.0f) > 130.0f)
+                    fit_text(75.0f, 8.0f, title, 22.0f, 130.0f, 1.0f);
+                else
+                    g_text(10.0f, 8.0f, title, 22.0f, 3.0f, 1.0f, 0);
+                if (has_gfx)
+                    draw_page_graphic(page, intro);
+                g_line(12.0f, 36.0f, 228.0f, 36.0f, 1.0f, 0.18f);
+                g_line(12.0f, 166.0f, 228.0f, 166.0f, 1.0f, 0.20f);
+                pat_draw_page_lock(page);
+                for (i = 1; i < PG_BUTTONS; i++)
+                    rsquare(154.0f + (f32)PAGE_AT[i][0] * 11.0f, 8.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
+                for (i = PG_BUTTONS; i < NPAGE; i++)
+                    g_disc(226.0f, 10.0f + (f32)(i - PG_BUTTONS) * 6.0f, i == page ? 2.2f : 1.3f, i == page ? 1.0f : 0.32f);
+                for (i = 0; i < 4; i++) {
+                    const ParamDef *p = ui_param_cur(page, i);
+                    int locked = 0, raw_v = ui_val_get(page, i);
+                    int v = (page == PG_LFO && (lfo_sub || ui_lfo_cfg_active())) || (page == PG_ENV && env_sub)
+                            ? raw_v : pat_shown(page, i, raw_v, &locked);
+                    f32 tgt = ui_col_frac(page, i, v);
+                    spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
+                    ui_val_text(page, i, v, buf);
+                    pat_draw_hcol(i, p->name, buf, col_v[i], p->kind == PK_ENUM, p->kind == PK_ENUM ? p->max + 1 : 0,
+                                  175.0f, 197.0f, 211.0f, 229.0f, 14.0f, 8.8f, i == active_col,
+                                  (i == active_col ? 1.0f : 0.65f) * intro);
+                    if (locked)
+                        g_disc(30.0f + (f32)i * 60.0f, 170.0f, 2.2f, 1.0f);
+                }
+                return;
+            }
+        }
     if (g_text_w(title, 22.0f) > 130.0f)
         fit_text(75.0f, 8.0f, title, 22.0f, 130.0f, 1.0f);
     else

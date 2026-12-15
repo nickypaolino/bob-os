@@ -221,7 +221,7 @@ int main(void)
               "with the fourteen's knobs and steps");
         ok = st.version == H1_VERSION;
         for (i = (int)H1_OLD_NINST; i < NINST; i++)
-            ok &= st.ip[i].algo == 0 && st.knob[i][3][2] == insts[i]->def.knob0[2];
+            ok &= st.ip[i].algo == 0 && st.knob[i][3][2] == h1_knob_default(i, 3)[2];
         CHECK(ok, "and TILT and SLAB as new");
     }
 
