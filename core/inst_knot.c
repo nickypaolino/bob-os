@@ -710,7 +710,7 @@ const InstDef inst_knot = {
     "KNOT",
     {196, 164, 255},
     {"BLOOM", "RING", "TWIST", "WARP"},
-    {"PLUCK", "BELL", "FORMANT", "ORGAN", "GONG", "BRASS", "SPECTRAL", "VOID", "ANVIL"},
+    {"WIRE PLUCK", "CRYPT BELL", "THROAT VOX", "RAVE ORGAN", "IRON GONG", "HEX BRASS", "SPECTRAL", "VOID SINE", "666 ANVIL"},
     {{35, 60, 12, 0}, 0, {0, 60, 100, 78}, {0, 55, 0, 0}, {12, 4, 38, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.27f,
     knot_block, knot_note, knot_render, 0, knot_draw,

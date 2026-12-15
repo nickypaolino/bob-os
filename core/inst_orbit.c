@@ -737,7 +737,7 @@ const InstDef inst_orbit = {
     "ORBIT",
     {206, 224, 255},
     {"SWEEP", "SPIN", "SHIMMER", "GRAVITY"},
-    {"NEBULA", "SWARM", "PULSAR", "IMPACT", "SONAR", "DUB SIREN", "WARP", "HOLE", "SHUTTER"},
+    {"NEBULA PAD", "SWARM PAD", "PULSAR LFO", "ORBIT DROP", "SONAR PING", "DUB SIREN", "WARP RISER", "BLACK HOLE", "GATE CHOP"},
     {{55, 30, 35, 15}, 0, {34, 60, 85, 72}, {0, 55, 0, 0}, {30, 5, 66, 52}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     orbit_block, orbit_note, orbit_render, 0, orbit_draw,

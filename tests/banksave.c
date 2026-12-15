@@ -53,6 +53,7 @@ static int h1_bank_load(const void *blob, uint32_t size)
     return 0;
 }
 static void h1_bank_clear(void) { loaded = 0; }
+static void h1_bank_clear_slot(int slot) { (void)slot; loaded = 0; }
 static void h1_bank_meta(uint8_t *bpm, uint8_t *pm, uint8_t *tc) { *bpm = 128; *pm = 0x0F; *tc = 6; }
 static int h1_silent(void) { return silent; }
 
@@ -181,7 +182,7 @@ int main(void)
     /* 6. Unsaved edits on active slot are flushed before switching to another slot */
     bank_slot_load(0);
     bank_val = 77;
-    bank_gen++;
+    core_gen++;
     CHECK(bank_slot_load(1) == 0, "switch slot 0 -> 1 flushes dirty slot 0");
     CHECK(bank_slot_load(0) == 0 && loaded == 77, "dirty slot 0 survived immediate slot switch");
 

@@ -1110,7 +1110,7 @@ const InstDef inst_turbo = {
     "TURBO",
     {236, 96, 255},
     {"CHORUS", "TAPE", "GLARE", "DRIVE"},
-    {"CRUISE", "EBM BASS", "SLAP", "BRASS", "RAVE 5TH", "ITALO", "ARCADE", "ORCH HIT", "MENTASM"},
+    {"OUTRUN SAW", "EBM BASS", "SLAP BASS", "80S BRASS", "RAVE 5TH", "ITALO SYN", "ARCADE FM", "ORCH HIT", "MENTASM"},
     {{45, 20, 55, 25}, 0, {4, 58, 70, 52}, {0, 55, 0, 0}, {24, 4, 40, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.26f,
     turbo_block, turbo_note, turbo_render, turbo_post, turbo_draw,

@@ -1184,7 +1184,7 @@ const InstDef inst_tide = {
     "TIDE",
     {128, 212, 255},
     {"GLOW", "HALO", "DRIFT", "SURGE"},
-    {"MOON", "BRASS", "ECLIPSE", "AURORA", "GLASS PAD", "FOG", "COMET", "PLUCK", "SUPERSAW"},
+    {"DARK MOON", "SYN BRASS", "ECLIPSE", "NEON PAD", "GLASS PAD", "MIST FOG", "LASER SWP", "RAVE PLUCK", "SUPERSAW"},
     {{55, 25, 35, 30}, 0, {55, 60, 80, 62}, {0, 55, 0, 0}, {20, 4, 45, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     tide_block, tide_note, tide_render, tide_post, tide_draw,

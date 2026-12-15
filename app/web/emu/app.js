@@ -49,6 +49,11 @@ export function attach({ node, ac, status }) {
     else if (k === "b" && holdState.b) fireHold("b", "SEQ", false);
   });
   window.addEventListener("blur", releaseAll);
+  // Prevent clicked panel buttons from keeping browser focus (which causes Space/keyboard to re-stick ARP/SEQ/FX/EDIT)
+  document.addEventListener("pointerup", () => {
+    const el = document.activeElement;
+    if (el && el.closest && el.closest("#controls")) el.blur();
+  }, true);
 
   if (document.body && !document.getElementById("bob-emu-hint")) {
     const bar = document.createElement("div");

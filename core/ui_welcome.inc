@@ -134,6 +134,7 @@ static SMALL int boot_button(int btn, int down)
             d = put_i(d, slot_cur + 1);
             put_s(d, ")");
             boot_stage = BOOT_NONE;
+            btn_held = 0;
             toast(msg, 0, 0, 0, -1);
             toast_t = -0.6f;                      /* bold confirmation flash (~1.8s) */
             return 1;
@@ -167,6 +168,7 @@ static SMALL int boot_button(int btn, int down)
         slot_save_hold = 0;
         slot_del_arm = -1;
         boot_stage = BOOT_NONE;
+        btn_held = 0;
         return 1;
     }
     if (btn == H1_BTN_SAVE && slot_save_hold) {

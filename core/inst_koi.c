@@ -861,7 +861,7 @@ const InstDef inst_koi = {
     "KOI",
     {104, 238, 150},
     {"MALLET", "RIPPLE", "LINGER", "SINK"},
-    {"PAN", "LOG DRUM", "KALIMBA", "MARIMBA", "DONK", "GAMELAN", "KOTO", "MICRO", "VACTROL"},
+    {"STEEL PAN", "LOG DRUM", "KALIMBA", "MARIMBA", "RAVE DONK", "GAMELAN", "CYBER KOTO", "MICRO PING", "LPG PLUCK"},
     {{50, 30, 50, 8}, 0, {0, 60, 100, 78}, {0, 55, 0, 0}, {22, 5, 46, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     koi_block, koi_note, koi_render, koi_post, koi_draw,

@@ -853,7 +853,7 @@ const InstDef inst_acid = {
     "ACID",
     {210, 255, 48},
     {"CUTOFF", "RESO", "ENV MOD", "ACCENT"},
-    {"303 SAW", "303 SQR", "DEVIL", "SH-101", "MOOG SUB", "RAT-303", "TWIN-303", "BP-SQUELCH", "SUB-ACID"},
+    {"SAW-303", "SQR-303", "DEVILFISH", "101 RAZOR", "SUB LADDER", "RAT-303", "DUAL-303", "BP SQUELCH", "SUB-303"},
     {{42, 48, 62, 55}, 0, {0, 52, 78, 28}, {0, 55, 0, 0}, {16, 3, 24, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.58f,
     acid_block, acid_note, acid_render, 0, acid_draw,

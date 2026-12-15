@@ -566,7 +566,7 @@ const InstDef inst_ink = {
     "INK",
     {255, 232, 196},
     {"SLIDE", "SHAKE", "PRESS", "DRY"},
-    {"BRUSH", "TALK", "FLUTE", "SYNC", "WHISTLE", "BOWED", "FUZZ", "GLITCH", "SCREAM"},
+    {"GLIDE LEAD", "VOX LEAD", "COLD FLUTE", "HARD SYNC", "THEREMIN", "BOWED SAW", "FUZZ LEAD", "GLITCH LD", "SCREAM LD"},
     {{35, 30, 50, 10}, 0, {12, 50, 85, 40}, {0, 55, 0, 0}, {22, 4, 30, 55}, {0, 3, 1, 60}, {0, 0, 0}},
     0.28f,
     ink_block, ink_note, ink_render, 0, ink_draw,

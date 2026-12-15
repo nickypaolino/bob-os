@@ -880,7 +880,7 @@ const InstDef inst_pip = {
     "PIP",
     {200, 255, 74},
     {"SHAPE", "WOBBLE", "ZAP", "CRUNCH"},
-    {"PULSE", "SUB TRI", "PWM", "TRIAD", "SID SYNC", "OPL2", "NOISE", "RAVE CHIP", "HYPER"},
+    {"8BIT PULSE", "4BIT SUB", "CHIP PWM", "CHIP ARP", "C64 SYNC", "OPL2 FM", "LFSR NOISE", "RAVE CHIP", "HYPER CHIP"},
     {{35, 20, 50, 0}, 0, {0, 30, 70, 22}, {0, 55, 0, 0}, {22, 3, 12, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.2f,
     pip_block, pip_note, pip_render, pip_post, pip_draw,

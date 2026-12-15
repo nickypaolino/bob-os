@@ -255,6 +255,8 @@ typedef struct SlabState {
     f32 echo_a[4][2];
     f32 lev_s;
     f32 beat_s;
+    f32 axe_t;
+    f32 axe_v;
 } SlabState;
 
 static SlabState sA;
@@ -422,6 +424,8 @@ static SMALL void slab_draw(const Vis *vis)
             sA.hv[i] += 760.0f + 360.0f * vel_n;
             sA.flash[i] = 0.78f + 0.22f * vel_n;
             sA.frac[i] = 0.85f + 0.15f * vel_n;
+            sA.axe_t = 1.0f;
+            sA.axe_v = maxf(sA.axe_v, 0.55f + 0.45f * vel_n);
         }
 
         idle_h = 62.0f + VOICE_H_BIAS[i] * 0.45f + 10.0f * sin_turns(loop_ph + (f32)i * 0.22f) + 8.0f * beat_p;
@@ -442,6 +446,9 @@ static SMALL void slab_draw(const Vis *vis)
     }
     for (i = 0; i < NVOICE; i++)
         sA.seen_ser[i] = vis->v[i].serial;
+    sA.axe_t = maxf(0.0f, sA.axe_t - dt * 2.15f);
+    if (sA.axe_t <= 0.01f)
+        sA.axe_v = 0.0f;
 
     /* Hidden Easter Egg: Infinite Receding Brutalist Perspective Hall */
     if (dim_t > 0.05f) {
@@ -652,6 +659,98 @@ static SMALL void slab_draw(const Vis *vis)
             f32 gx = 58.5f + (f32)g * 60.0f;
             g_rect(gx, 0.0f, 3.0f, OPTA_FLOOR_Y, 0.0f);
         }
+
+        /* 4b. STAB Mock 2: Diagonal Void Slash & Cyber-Axe cleaving the stone monoliths */
+        {
+            f32 at = sA.axe_t;
+            f32 av = at > 0.01f ? maxf(0.65f, sA.axe_v) : 0.35f;
+            f32 p = 1.0f - at;                            /* 0 at impact -> 1 at rest */
+            f32 swing = at > 0.01f ? smooth01(minf(1.0f, p * 4.2f)) : 0.0f;
+            f32 cleave_a = at > 0.01f ? sat(at * 1.35f) * av : 0.0f;
+
+            /* Diagonal cleave across all 4 monoliths: upper-right (236, 22) -> lower-left (4, 172) */
+            if (cleave_a > 0.02f) {
+                f32 sx0 = 236.0f, sy0 = 22.0f;
+                f32 sx1 = lerpf(sx0, 4.0f, swing);
+                f32 sy1 = lerpf(sy0, 172.0f, swing);
+                f32 arc_pts[2 * 13];
+                int k;
+
+                /* Pitch-black razor cleave split carved through the stone slabs */
+                g_mode(G_PAINT);
+                g_line(sx0, sy0, sx1, sy1, 2.2f + 2.4f * cleave_a, 0.0f);
+
+                /* Glowing kinetic void slash beam + razor core */
+                g_mode(G_ADD);
+                g_beam(sx0, sy0, sx1, sy1, 9.0f * cleave_a + 2.0f, 12.0f * cleave_a + 2.5f,
+                       0.65f * cleave_a, 0.85f * cleave_a, 1.0f);
+                g_mode(G_MAX);
+                g_line(sx0, sy0, sx1, sy1, 1.6f + 1.4f * cleave_a, sat(0.85f + 0.15f * cleave_a));
+
+                /* Curved kinetic motion-arc trail following the axe blade */
+                for (k = 0; k <= 12; k++) {
+                    f32 u = (f32)k / 12.0f * swing;
+                    f32 bow = 26.0f * sin_turns(u * 0.5f) * (0.4f + 0.6f * cleave_a);
+                    arc_pts[2 * k] = lerpf(sx0, 4.0f, u) - bow * 0.55f;
+                    arc_pts[2 * k + 1] = lerpf(sy0, 172.0f, u) - bow * 0.85f;
+                }
+                g_mode(G_ADD);
+                g_poly(arc_pts, 13, 0, 2.2f * cleave_a + 0.8f, sat(0.55f * cleave_a));
+                for (k = 0; k <= 12; k++) {
+                    f32 u = (f32)k / 12.0f * swing;
+                    f32 bow = 14.0f * sin_turns(u * 0.5f) * (0.4f + 0.6f * cleave_a);
+                    arc_pts[2 * k] = lerpf(sx0, 4.0f, u) + bow * 0.45f;
+                    arc_pts[2 * k + 1] = lerpf(sy0, 172.0f, u) + bow * 0.65f;
+                }
+                g_poly(arc_pts, 13, 0, 1.4f * cleave_a + 0.6f, sat(0.38f * cleave_a));
+
+                /* Stone shards bursting off the diagonal cleave at each monolith */
+                g_mode(G_MAX);
+                for (k = 0; k < 4; k++) {
+                    f32 u = 0.14f + (f32)k * 0.24f;
+                    if (u > swing) continue;
+                    f32 cx = lerpf(sx0, 4.0f, u);
+                    f32 cy = lerpf(sy0, 172.0f, u);
+                    f32 sp = (1.0f - at) * (16.0f + 12.0f * av);
+                    f32 sdir = (k & 1) ? 1.0f : -1.0f;
+                    g_line(cx + sdir * sp * 0.4f, cy - sdir * sp * 0.7f,
+                           cx + sdir * (sp + 8.0f), cy - sdir * (sp * 0.9f + 6.0f),
+                           1.3f, sat(cleave_a * 0.90f));
+                    g_disc(cx - sdir * sp * 0.5f, cy + sdir * sp * 0.6f, 1.8f * cleave_a, sat(cleave_a));
+                }
+            }
+
+            /* Geometric Cyber-Axe: poised upper-right at idle, sweeping diagonally on hit */
+            {
+                f32 ax_x = at > 0.01f ? lerpf(216.0f, 36.0f, swing) : (208.0f + 3.0f * sin_turns(loop_ph));
+                f32 ax_y = at > 0.01f ? lerpf(26.0f, 152.0f, swing) : (32.0f + 4.0f * sin_turns(loop_ph * 0.5f));
+                f32 ang = at > 0.01f ? lerpf(0.08f, -0.18f, swing) : 0.10f;
+                f32 ca = cos_turns(ang), sa = sin_turns(ang);
+                f32 ax_a = at > 0.01f ? sat(0.45f + 0.55f * cleave_a) : (0.34f + 0.14f * sA.beat_s);
+                /* Local axe polygon (haft + sharp cyber-blade) rotated around (ax_x, ax_y) */
+                f32 hx0 = ax_x + ca * (-26.0f) - sa * (-22.0f);
+                f32 hy0 = ax_y + sa * (-26.0f) + ca * (-22.0f);
+                f32 hx1 = ax_x + ca * (34.0f)  - sa * (28.0f);
+                f32 hy1 = ax_y + sa * (34.0f)  + ca * (28.0f);
+                f32 b[10];
+                b[0] = ax_x + ca * (-12.0f) - sa * (-10.0f); b[1] = ax_y + sa * (-12.0f) + ca * (-10.0f);
+                b[2] = ax_x + ca * (-32.0f) - sa * (8.0f);   b[3] = ax_y + sa * (-32.0f) + ca * (8.0f);
+                b[4] = ax_x + ca * (-20.0f) - sa * (26.0f);  b[5] = ax_y + sa * (-20.0f) + ca * (26.0f);
+                b[6] = ax_x + ca * (4.0f)   - sa * (24.0f);  b[7] = ax_y + sa * (4.0f)   + ca * (24.0f);
+                b[8] = ax_x + ca * (6.0f)   - sa * (4.0f);   b[9] = ax_y + sa * (6.0f)   + ca * (4.0f);
+
+                g_mode(G_PAINT);
+                g_fillv(b, 5, ax_y - 26.0f, ax_a * 0.25f, ax_y + 28.0f, ax_a * 0.55f);
+                g_mode(G_MAX);
+                g_line(hx0, hy0, hx1, hy1, 2.3f, sat(ax_a * 0.92f));
+                g_poly(b, 5, 1, 1.7f, sat(ax_a));
+                /* Razor glowing cutting edge */
+                g_mode(G_ADD);
+                g_beam(b[2], b[3], b[4], b[5], 3.5f, 3.5f, ax_a * 0.65f, ax_a * 0.85f, 1.0f);
+                g_beam(b[4], b[5], b[6], b[7], 3.5f, 3.5f, ax_a * 0.85f, ax_a * 0.65f, 1.0f);
+                g_mode(G_MAX);
+            }
+        }
     }
 
     /* 5. Hazy Dub Echo Floor (y = 190..240) */
@@ -686,10 +785,10 @@ static SMALL void slab_draw(const Vis *vis)
 }
 
 const InstDef inst_slab = {
-    "SLAB",
+    "STAB",
     {140, 225, 255},
     {"SHAPE", "CUTOFF", "RESO", "TAPE"},
-    {"MIN7", "MIN9", "MAJ7", "TINE m7", "SUS4", "MIN11", "5TH", "DIM", "UNISON"},
+    {"SLASH [M7]", "CLEAV [M9]", "BLADE[MJ7]", "SHIV [M7]", "PIERC [S4]", "REND [M11]", "GUT [5TH]", "HEX [DIM]", "AXE [UNI]"},
     {{45, 52, 28, 35}, 0, {0, 48, 72, 45}, {0, 55, 0, 0}, {18, 3, 32, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.32f,
     slab_block, slab_note, slab_render, slab_post, slab_draw,

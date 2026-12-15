@@ -948,6 +948,10 @@ static const uint8_t F_GT[] = {P(1,2),P(7,6),P(1,10),END};
 static const uint8_t F_USC[] = {P(0,12),P(8,12),END};
 static const uint8_t F_EQ[] = {P(1,4),P(7,4),UP,P(1,8),P(7,8),END};
 static const uint8_t F_HASH[] = {P(3,1),P(2,11),UP,P(6,1),P(5,11),UP,P(0,4),P(8,4),UP,P(0,8),P(8,8),END};
+static const uint8_t F_LPAR[] = {P(6,0),P(3,3),P(3,9),P(6,12),END};
+static const uint8_t F_RPAR[] = {P(2,0),P(5,3),P(5,9),P(2,12),END};
+static const uint8_t F_LBRK[] = {P(6,0),P(2,0),P(2,12),P(6,12),END};
+static const uint8_t F_RBRK[] = {P(2,0),P(6,0),P(6,12),P(2,12),END};
 static const uint8_t F_NONE[] = {END};
 
 static const uint8_t *glyph(char c)
@@ -972,6 +976,10 @@ static const uint8_t *glyph(char c)
     case '_': return F_USC;
     case '=': return F_EQ;
     case '#': return F_HASH;
+    case '(': return F_LPAR;
+    case ')': return F_RPAR;
+    case '[': return F_LBRK;
+    case ']': return F_RBRK;
     default: return F_NONE;
     }
 }
@@ -983,6 +991,7 @@ static f32 advance_of(char c, f32 size)
 {
     if (c == ' ') return size * 0.5f;
     if (c == '.' || c == ':' || c == '!') return size * (5.0f / 12.0f + GLYPH_GAP * 0.6f);
+    if (c == '(' || c == ')' || c == '[' || c == ']') return size * (6.0f / 12.0f + GLYPH_GAP * 0.7f);
     if (c == '1' || c == 'I') return size * (7.0f / 12.0f + GLYPH_GAP);
     return size * (GLYPH_W + GLYPH_GAP);
 }

@@ -532,33 +532,79 @@ static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, 
                                f32 shroud_part, f32 extra_tear, f32 eye_suppress)
 {
     f32 dread = lerpf(vis->k[1], maxf(vis->k[1], 0.88f), eye_suppress);
-    f32 cx = 120.0f + 8.0f * sin_turns(ph * 0.5f);
-    f32 top_y = 24.0f - 8.0f * dread + 4.0f * sin_turns(ph);
-    f32 cowl_w = 48.0f + 16.0f * dread + 8.0f * haunt_lev;
+    f32 cx = 120.0f + 6.0f * sin_turns(ph * 0.5f);
+    f32 top_y = 8.0f - 4.0f * dread + 3.0f * sin_turns(ph);
+    f32 bot_y = maxf(water_y + 18.0f, 238.0f);
+    f32 cowl_w = 88.0f + 16.0f * dread + 8.0f * haunt_lev;
     f32 split = shroud_part * 62.0f;
-    int i, s;
+    int i, s, r;
 
-    /* Silky curved hooded silhouette (continuous at u=0, or torn apart when 666 rift opens) */
+    /* Cathedral Wraith: towering full-frame gothic pointed-arch shroud & spectral ribs */
     if (split < 2.0f) {
+        /* 1. Outer gothic cathedral-arch mantle reaching screen edges (x=4..236, y=8..238) */
         for (i = 0; i <= 40; i++) {
             f32 u = (f32)i / 40.0f * 2.0f - 1.0f;
             f32 au = absf(u);
-            f32 arch = au * au * 0.65f + au * 0.35f * au;
-            f32 y = top_y + (water_y + 12.0f - top_y) * arch;
-            f32 spread = u * cowl_w * (0.72f + 0.62f * au);
-            f32 sw = 10.0f * au * au * sin_turns(ph - au * 0.4f);
+            f32 arch = au * (0.34f + 0.66f * au);
+            f32 y = top_y + (bot_y - top_y) * arch;
+            f32 flare = 0.62f + 0.68f * au + 0.12f * sin_turns(au * 2.5f - ph * 0.7f);
+            f32 spread = u * cowl_w * flare;
+            f32 sw = (11.0f + 6.0f * dread) * au * au * sin_turns(ph - au * 0.45f);
             haunt_pts[2 * i] = cx + spread + sw;
-            haunt_pts[2 * i + 1] = y + 2.5f * sin_turns(u * 2.0f + ph);
+            haunt_pts[2 * i + 1] = y + 3.0f * sin_turns(u * 2.5f + ph);
         }
 
+        /* Dark hollowed cowl interior + spectral backlight halo */
         g_mode(G_PAINT);
-        g_ellipse(cx, top_y + 40.0f, cowl_w * 0.44f, 38.0f, 0.0f, 0.0f);
+        g_ellipse(cx, top_y + 52.0f, 34.0f + 6.0f * dread, 42.0f, 0.0f, 0.0f);
         g_mode(G_ADD);
-        g_glow(cx, top_y + 38.0f, 54.0f + 20.0f * haunt_lev, 0.14f + 0.18f * haunt_lev);
+        g_glow(cx, top_y + 48.0f, 68.0f + 24.0f * haunt_lev, 0.16f + 0.22f * haunt_lev);
         g_mode(G_MAX);
 
-        g_poly(haunt_pts, 41, 0, 2.3f, 0.88f + 0.12f * haunt_lev);
-        g_arc(cx, top_y + 30.0f, cowl_w * 0.64f, 0.56f, 0.94f, 1.8f, 0.78f);
+        /* Primary towering outer cowl silhouette */
+        g_poly(haunt_pts, 41, 0, 2.4f, 0.90f + 0.10f * haunt_lev);
+
+        /* 2. Sharp cathedral-arch vector ribs fanning edge-to-edge */
+        for (r = 0; r < 3; r++) {
+            f32 rf = (f32)(r + 1) / 4.0f;
+            f32 rib_w = cowl_w * (0.44f + 0.28f * (f32)r);
+            f32 rib_top = top_y + 6.0f + (f32)r * 7.0f;
+            f32 rib_a = (0.72f - 0.15f * (f32)r) * (0.68f + 0.32f * haunt_lev);
+            for (i = 0; i <= 32; i++) {
+                f32 u = (f32)i / 32.0f * 2.0f - 1.0f;
+                f32 au = absf(u);
+                f32 arch = au * (0.40f + 0.60f * au);
+                f32 y = rib_top + (bot_y - rib_top) * arch;
+                f32 spread = u * rib_w * (0.70f + 0.56f * au);
+                f32 sw = (8.0f + 5.0f * rf) * au * au * sin_turns(ph * 0.9f - au * 0.5f + rf * 0.18f);
+                haunt_pts[2 * i] = cx + spread + sw;
+                haunt_pts[2 * i + 1] = y + 2.0f * sin_turns(u * 2.0f + ph + rf);
+            }
+            g_poly(haunt_pts, 33, 0, r == 0 ? 1.8f : 1.3f, sat(rib_a));
+        }
+
+        /* 3. Pointed gothic brow crown framing the central face */
+        g_arc(cx, top_y + 44.0f, 36.0f + 6.0f * dread, 0.55f, 0.95f, 1.9f, 0.82f + 0.14f * haunt_lev);
+        g_line(cx - 26.0f, top_y + 22.0f, cx, top_y + 2.0f, 1.7f, 0.84f);
+        g_line(cx + 26.0f, top_y + 22.0f, cx, top_y + 2.0f, 1.7f, 0.84f);
+
+        /* 4. Edge-reaching ectoplasm wisps & tattered outer tendrils */
+        for (s = -1; s <= 1; s += 2) {
+            for (r = 0; r < 3; r++) {
+                f32 wp[2 * 11];
+                f32 y0 = top_y + 52.0f + (f32)r * 44.0f;
+                f32 x0 = cx + (f32)s * (46.0f + (f32)r * 22.0f);
+                f32 x1 = (s < 0) ? 2.0f : 238.0f;
+                f32 wa = (0.34f + 0.42f * haunt_lev + 0.16f * beat_p) * (1.0f - 0.18f * (f32)r);
+                for (i = 0; i <= 10; i++) {
+                    f32 v = (f32)i / 10.0f;
+                    wp[2 * i] = lerpf(x0, x1, v);
+                    wp[2 * i + 1] = y0 + v * (36.0f + 18.0f * (f32)r)
+                                  + (9.0f + 5.0f * dread) * v * sin_turns(ph * 1.1f + v * 0.85f + (f32)r * 0.27f + (f32)s * 0.15f);
+                }
+                g_poly(wp, 11, 0, 1.25f, sat(wa));
+            }
+        }
     } else {
         int side;
         for (side = -1; side <= 1; side += 2) {
@@ -566,13 +612,13 @@ static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, 
             for (i = 0; i <= 20; i++) {
                 f32 v = (f32)i / 20.0f;
                 f32 u = (f32)side * v;
-                f32 arch = v * v * 0.65f + v * 0.35f * v;
-                f32 y = top_y + (water_y + 12.0f - top_y) * arch;
-                f32 spread = u * cowl_w * (0.72f + 0.62f * v) + (f32)side * split;
-                f32 sw = 10.0f * v * v * sin_turns(ph - v * 0.4f);
+                f32 arch = v * (0.34f + 0.66f * v);
+                f32 y = top_y + (bot_y - top_y) * arch;
+                f32 spread = u * cowl_w * (0.62f + 0.68f * v) + (f32)side * split;
+                f32 sw = 11.0f * v * v * sin_turns(ph - v * 0.45f);
                 f32 jag = extra_tear * 12.0f * (hsh(haunt_shiver_seed + (uint32_t)(i * 13 + (side > 0 ? 7 : 0))) - 0.5f) * (1.0f - v * 0.5f);
                 lpts[2 * i] = cx + spread + sw + jag;
-                lpts[2 * i + 1] = y + 2.5f * sin_turns(u * 2.0f + ph);
+                lpts[2 * i + 1] = y + 3.0f * sin_turns(u * 2.5f + ph);
             }
             g_mode(G_MAX);
             g_poly(lpts, 21, 0, 2.3f, 0.86f);
@@ -589,28 +635,28 @@ static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, 
         }
     }
 
-    /* Inner spectral drapes descending inside the hood */
+    /* Inner spectral cathedral drapes descending inside the hood */
     for (s = -1; s <= 1; s += 2) {
         f32 dr[2 * 13];
         for (i = 0; i <= 12; i++) {
             f32 v = (f32)i / 12.0f;
-            dr[2 * i] = cx + (f32)s * (18.0f + v * 36.0f + split * 0.92f) + 7.0f * v * sin_turns(ph + v * 0.7f + (f32)s * 0.2f);
-            dr[2 * i + 1] = top_y + 64.0f + v * maxf(8.0f, water_y - top_y - 54.0f);
+            dr[2 * i] = cx + (f32)s * (22.0f + v * 58.0f + split * 0.92f) + 8.0f * v * sin_turns(ph + v * 0.7f + (f32)s * 0.2f);
+            dr[2 * i + 1] = top_y + 74.0f + v * maxf(12.0f, bot_y - top_y - 74.0f);
         }
-        g_poly(dr, 13, 0, 1.4f, (0.35f + 0.35f * haunt_lev) * (1.0f - 0.35f * shroud_part));
+        g_poly(dr, 13, 0, 1.5f, (0.40f + 0.38f * haunt_lev) * (1.0f - 0.35f * shroud_part));
     }
 
     /* Hollow Glowing Spectral Eyes Emerging on Chord Swell (suppress as 666 rift takes over) */
     if (haunt_eye_open > 0.10f && eye_suppress < 0.98f) {
         f32 eo = haunt_eye_open;
-        f32 ey = top_y + 40.0f;
+        f32 ey = top_y + 52.0f;
         f32 look = 5.0f * sin_turns(ph * 0.5f);
         int pairs = (haunt_lev > 0.55f || dread > 0.55f || algo == 4) ? 3 : 1;
         int p;
 
         for (p = 0; p < pairs; p++) {
-            f32 pcx = p == 0 ? cx : (p == 1 ? 40.0f : 200.0f);
-            f32 pcy = p == 0 ? ey : 108.0f + (f32)(p - 1) * 14.0f;
+            f32 pcx = p == 0 ? cx : (p == 1 ? 38.0f : 202.0f);
+            f32 pcy = p == 0 ? ey : 114.0f + (f32)(p - 1) * 14.0f;
             f32 sep = p == 0 ? (15.5f + split * 0.5f) : 10.0f;
             f32 ew = p == 0 ? 11.5f : 7.0f;
             f32 eh = (p == 0 ? 7.5f : 4.5f) * eo;
@@ -621,7 +667,7 @@ static APART void haunt_wraith(const Vis *vis, f32 ph, f32 water_y, f32 beat_p, 
                 f32 ex = pcx + (f32)i * sep;
                 f32 slant = (f32)i * (p == 0 ? 3.5f : 2.0f);
                 g_mode(G_ADD);
-                g_glow(ex, pcy, p == 0 ? 22.0f : 13.0f, 0.55f * pa);
+                g_glow(ex, pcy, p == 0 ? 24.0f : 14.0f, 0.58f * pa);
                 g_mode(G_MAX);
                 g_line(ex - ew, pcy - slant * 0.5f, ex + ew, pcy + slant * 0.5f, 1.4f, pa * 0.9f);
                 g_ellipse(ex, pcy, ew, eh, 1.3f, pa);
@@ -659,7 +705,7 @@ static SMALL void haunt_draw(const Vis *vis)
     haunt_lev += (sat(vis->level * 2.2f) - haunt_lev) * minf(1.0f, dt * 5.5f);
     if (vis->notes != haunt_seen)
         haunt_seen = vis->notes;
-    haunt_eye_open += ((0.06f + 0.94f * sat(haunt_lev * 1.4f)) - haunt_eye_open) * minf(1.0f, dt * 4.5f);
+    haunt_eye_open += ((0.28f + 0.72f * sat(haunt_lev * 1.4f)) - haunt_eye_open) * minf(1.0f, dt * 4.5f);
 
     haunt_flick += dt;
     if (haunt_flick > 0.05f) {
@@ -739,7 +785,7 @@ const InstDef inst_haunt = {
     "HAUNT",
     {150, 255, 214},
     {"FOG", "DREAD", "SHIVER", "DEPTH"},
-    {"SEANCE", "FOGHORN", "WRAITH", "STATIC", "CHOIR", "BOWED", "ABYSS", "VOID", "IMPACT"},
+    {"SEANCE", "FOGHORN", "WRAITH PAD", "DEAD RADIO", "HEX CHOIR", "BOWED IRON", "ABYSS SUB", "VOID DRONE", "DOOM HIT"},
     {{35, 30, 20, 30}, 0, {64, 60, 85, 80}, {5, 12, 22, 2}, {34, 6, 78, 42}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     haunt_block, haunt_note, haunt_render, 0, haunt_draw,

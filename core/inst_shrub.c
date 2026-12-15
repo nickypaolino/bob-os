@@ -1614,7 +1614,7 @@ const InstDef inst_shrub = {
     "BUSH",
     {255, 198, 76},
     {"MORPH", "WARP", "CUTOFF", "SUB"},
-    {"MORPH", "SYNC", "REESE", "GROWL", "OXIDE", "CELL", "SPEC", "COMB", "RAVE"},
+    {"WT MORPH", "WT SYNC", "REESE 666", "NEURO GRWL", "OXIDE MTL", "CELL CA", "SPEC ADD", "COMB RESO", "RAVE STACK"},
     {{28, 35, 68, 42}, 0, {2, 48, 72, 28}, {0, 103, 25, 1}, {16, 3, 24, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.28f,
     shrub_block, shrub_note, shrub_render, shrub_post, shrub_draw,

@@ -902,7 +902,7 @@ const InstDef inst_tilt = {
     "TILT",
     {255, 150, 48},
     {"TUNE", "DECAY", "BOUNCE", "BITS"},
-    {"8BIT", "CLANG", "UKG", "MODULAR", "ZAP", "GLITCH", "CLICK", "BREAK", "GABBER"},
+    {"8BIT KIT", "CLANG MTL", "SPEED UKG", "EURORACK", "LASER ZAP", "IDM GLITCH", "MIN CLICK", "JUNGLE BRK", "666 GABBER"},
     {{50, 50, 30, 15}, 0, {0, 50, 100, 75}, {0, 55, 0, 0}, {0, 3, 10, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.55f,
     tilt_block, tilt_note, tilt_render, 0, tilt_draw,

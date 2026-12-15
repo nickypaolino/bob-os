@@ -932,7 +932,7 @@ const InstDef inst_bonk = {
     "BONK",
     {255, 255, 255},
     {"TUNE", "DECAY", "PUNCH", "DIRT"},
-    {"BOOM", "SNAP", "DUST", "TRAP", "UKG", "909", "RUMBLE", "JUNK", "SCHRANZ"},
+    {"808 DOOM", "SNAP-707", "ASH-LOFI", "TRAP-808", "UKG 2STEP", "909 RAVE", "RUMBLE", "IRON JUNK", "SCHRANZ"},
     {{50, 50, 45, 5}, 0, {0, 50, 100, 75}, {0, 55, 0, 0}, {0, 3, 12, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.55f,
     bonk_block, bonk_note, bonk_render, 0, bonk_draw,

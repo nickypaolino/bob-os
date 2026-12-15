@@ -1024,7 +1024,7 @@ const InstDef inst_urchin = {
     "URCHIN",
     {255, 96, 64},
     {"RATIO", "DEPTH", "BASE-W", "DRIVE"},
-    {"FM TONE", "FM DRUM", "KICK FM", "SNARE FM", "METAL FM", "DONK FM", "BELL FM", "COMB FM", "SWARM FM"},
+    {"FM TONE", "FM PERC", "FM KICK", "FM SNARE", "FM METAL", "FM DONK", "FM BELL", "FM COMB", "FM SWARM"},
     {{20, 45, 50, 22}, 0, {0, 40, 60, 30}, {0, 55, 0, 0}, {18, 3, 20, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.26f,
     urchin_block, urchin_note, urchin_render, urchin_post, urchin_draw,

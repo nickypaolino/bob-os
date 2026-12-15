@@ -37,7 +37,7 @@ wait 200
 said URCHIN. FM TONE
 turn ALGO 1
 wait 200
-said URCHIN. FM DRUM
+said URCHIN. FM PERC
 turn K1 3
 wait 600
 said RATIO
@@ -65,7 +65,7 @@ tap HOME
 wait 50
 turn ALGO 1
 wait 200
-said URCHIN. KICK FM
+said URCHIN. FM KICK
 # live recording: REC held and PLAY; a key played goes into the pattern, REC ends the recording
 press REC
 wait 50
@@ -102,7 +102,7 @@ reboot
 wait 600
 where
 wait 100
-said h1. BONK. BOOM
+said h1. BONK. 808 DOOM
 reboot
 wait 600
 # dismiss Welcome A1 and Cartridge Bay C into PLAY mode

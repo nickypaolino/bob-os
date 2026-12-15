@@ -1010,7 +1010,7 @@ const InstDef inst_lava = {
     "LAVA",
     {255, 72, 168},
     {"FOLD", "HEAT", "LEAN", "SUB"},
-    {"MOLTEN", "ACID", "SQUARE", "GROWL", "REED", "HOLLOW", "SHRED", "WOBBLE", "HOOVER"},
+    {"MOLTEN SUB", "FOLD ACID", "CRUSH SQR", "BASS GROWL", "BUZZ REED", "HOLLOW SUB", "SHRED BASS", "WOBBLE SUB", "HOOVER 666"},
     {{35, 50, 0, 30}, 0, {0, 55, 80, 30}, {0, 55, 0, 0}, {0, 3, 10, 50}, {0, 3, 1, 60}, {0, 0, 0}},
     0.3f,
     lava_block, lava_note, lava_render, lava_post, lava_draw,
