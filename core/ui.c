@@ -999,8 +999,8 @@ static SMALL void ui_button(int btn, int down)
             slots_open();
         }
         if (btn == H1_BTN_EDIT && now - btn_ms[H1_BTN_EDIT] < 400u) {
-            if (st.inst == 15 && (page == PG_ENV || page == PG_LFO || page == PG_FX)) {
-                /* BUSH wavetable EDIT tap chain: ENV 1 -> ENV 2 (MOD) -> LFO 1 -> LFO 2 -> LFO CFG -> FX -> HOME */
+            if (st.inst == 15) {
+                /* BUSH wavetable EDIT tap chain: ENV 1 -> ENV 2 (MOD) -> LFO 1 -> LFO 2 -> LFO CFG -> FX -> MIX P1 -> P2 -> P3 -> HOME */
                 if (page == PG_ENV && !env_sub) {
                     env_sub = 1;
                     sync_col_springs(PG_ENV);
@@ -1008,15 +1008,22 @@ static SMALL void ui_button(int btn, int down)
                     open_page(PG_LFO);
                     lfo_sub = 0; lfo_cfg_pin = 0;
                 } else if (page == PG_LFO && !lfo_cfg_pin && !lfo_sub) {
-                    lfo_sub = 1;
+                    lfo_sub = 1; lfo_cfg_pin = 0;
                     sync_col_springs(PG_LFO);
                 } else if (page == PG_LFO && !lfo_cfg_pin) {
                     lfo_sub = 0; lfo_cfg_pin = 1;
                     sync_col_springs(PG_LFO);
                 } else if (page == PG_LFO) {
                     open_page(PG_FX);
+                    lfo_cfg_pin = 0;
+                } else if (page == PG_FX) {
+                    page = PG_HOME;
+                    env_sub = lfo_sub = lfo_cfg_pin = 0;
+                    mix_trk_page = 0;
+                    mix_enter(1, 0);
                 } else {
-                    open_page(PG_HOME);
+                    open_page(PG_ENV);
+                    env_sub = 0;
                 }
             } else {
                 page = PG_HOME;

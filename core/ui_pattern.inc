@@ -2936,10 +2936,6 @@ static SMALL int mix_button(int btn, int down)
             if (mix_open == 1) {
                 if (mix_trk_page < 2) {
                     mix_trk_page++;               /* EDIT tap cycle: P1 (MIX) -> P2 (DRIVE/FILT) -> P3 (PATTERN) */
-                } else if (st.inst == 15) {
-                    mix_trk_page = 0;             /* BUSH: flow seamlessly from Track Mix P3 -> ENV 1 -> ENV 2 -> LFO 1 -> LFO 2 -> LFO CFG -> FX -> HOME */
-                    mix_enter(0, 0);
-                    open_page(PG_ENV);
                 } else {
                     mix_trk_page = 0;             /* 4th EDIT tap -> back to Instrument */
                     mix_enter(0, 0);
