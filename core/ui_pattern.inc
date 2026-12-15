@@ -2124,9 +2124,9 @@ static SMALL void pat_draw_play_status(void)
             g_disc(164.0f, 54.0f, 1.0f, fractf(tsec * 2.0f + 0.35f) < 0.7f ? 0.75f : 0.25f);
             /* Forearm silhouette */
             g_poly(ARM_BODY, 8, 0, 1.3f, 0.92f);
-            /* Clawed hand (thumb + 4 fingers) on right */
-            g_line(214.0f, 33.0f, 220.0f, 26.0f, 1.3f, 0.92f);  /* thumb */
-            g_line(220.0f, 26.0f, 224.0f, 28.0f, 1.2f, 0.85f);
+            /* Clawed hand (thumb + 4 fingers) on right, staying below y=30 draw_hud() knockout */
+            g_line(214.0f, 35.0f, 220.0f, 31.0f, 1.3f, 0.92f);  /* thumb */
+            g_line(220.0f, 31.0f, 224.0f, 32.0f, 1.2f, 0.85f);
             g_line(218.0f, 34.0f, 233.0f, 31.0f, 1.2f, 0.92f);  /* index */
             g_line(218.0f, 37.5f, 235.0f, 36.5f, 1.2f, 0.95f);  /* middle */
             g_line(218.0f, 41.0f, 234.0f, 42.0f, 1.2f, 0.92f);  /* ring */
@@ -2190,7 +2190,7 @@ static SMALL void pat_draw_play_status(void)
                 put_i(d, reps);
             }
             {
-                f32 sy = sqi.live ? 50.0f : 32.0f;
+                f32 sy = (sqi.live || pt_badge_t < 2.4f) ? 50.0f : 32.0f;
                 g_rect(144.0f, sy, 84.0f, 16.0f, 1.0f);
                 g_mode(G_PAINT);
                 fit_text(186.0f, sy + 3.0f, sb, 9.0f, 78.0f, 0.0f);
@@ -2541,7 +2541,7 @@ static SMALL APART void draw_song(void)
         fit_text(120.0f, 108.0f, "W1 OR BK5: +ADD", 10.0f, 208.0f, 0.68f);
         fit_text(120.0f, 128.0f, "BK1-4: PAT P1-P4", 10.0f, 208.0f, 0.48f);
     } else {
-        int focus = (sqi.playing && sg->mode == SQ_SONG_PLAY) ? prow : (int)sg->cur;
+        int focus = (int)sg->cur;
         if (sg->len > 4) {
             top = focus - 1;
             if (top < 0) top = 0;

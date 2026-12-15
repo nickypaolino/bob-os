@@ -496,6 +496,7 @@ f32  bush_flt_ui_mag(int flt_type, f32 u_freq, f32 cut01, f32 res01, f32 morph01
 void bush_state_pack(uint8_t *dst);
 void bush_state_unpack(const uint8_t *src);
 void eng_bush_release_held(void);
+uint32_t eng_voice_lock_mask(int vi);
 static inline int  fx_echo_lofi_get(void) { return (int)(st.ip[0].mix[1] & 1u); }
 static inline void fx_echo_lofi_set(int on) { st.ip[0].mix[1] = (uint8_t)((st.ip[0].mix[1] & ~1u) | (on ? 1u : 0u)); }
 void eng_trk_fx_set(int trk, int drive, int filt);

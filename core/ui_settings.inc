@@ -2,10 +2,8 @@
  * Opened/closed from anywhere via EDIT + GLO (leaving NPAGE == 11 and tests/v031.c untouched).
  * Included by ui.c right after ui_welcome.inc. */
 
-static int set_open;
 static int set_tab;                               /* 0=I/O, 1=STUDIO, 2=DSP, 3=PLAY, 4=SYS */
 static int set_col;                               /* last touched knob 0..3 */
-static f32 set_rx_t = 9.0f;                       /* seconds since last incoming MIDI message */
 static uint32_t set_rst_ms;                       /* 2-step arm timestamp for SYS ALT RESET */
 
 SMALL int h1_settings_open(void) { return set_open; }
@@ -154,10 +152,17 @@ static SMALL int set_encoder(int enc, int d)
                 if (turn > 0) {
                     if (set_rst_ms && now - set_rst_ms < 3000u) {
                         int alg = st.ip[st.inst].algo, k;
+                        uint8_t keep_lofi = st.ip[0].mix[1] & 1u;
                         set_rst_ms = 0;
                         st.ip[st.inst] = insts[st.inst]->def;
+                        if (st.inst == 0)
+                            st.ip[0].mix[1] = keep_lofi;
                         knobs_default(st.inst, -1);
                         inst_mod_default(st.inst);
+                        if (st.inst == 7)
+                            urchin_load_preset(st.ip[7].algo);
+                        else if (st.inst == 15)
+                            bush_load_init();
                         vis.algo_prev = alg;
                         vis.algo = st.ip[st.inst].algo;
                         vis.algo_t = 0.0f;

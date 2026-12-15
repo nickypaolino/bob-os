@@ -78,3 +78,10 @@ ASAN_OPTIONS=detect_leaks=0 build/h1v040
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
     core/gfx.c tests/lines.c -o build/h1lines -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1lines
+# Settings Hub & 4-Slot Cartridge Bay + Flash Trash Undo
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -Icore -w \
+    core/*.c tests/settings.c -o build/h1settings -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1settings
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -Icore -w \
+    core/*.c tests/slots.c -o build/h1slots -lm
+ASAN_OPTIONS=detect_leaks=0 build/h1slots

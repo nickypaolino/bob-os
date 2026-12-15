@@ -141,7 +141,7 @@ int main(void)
     blob = (uint8_t *)malloc(sz);
     assert(blob != NULL);
     h1_bank_read(0, blob, sz);
-    assert(blob[4] == 5);
+    assert(blob[4] == 6);
 
     h1_bank_clear();
     assert(sq_song()->len == 0 && sq_song()->mode == SQ_SONG_OFF);

@@ -23,6 +23,7 @@ static SMALL void slots_open(void)
     slot_save_hold = 0;
     page = PG_HOME;
     mix_open = 0;
+    set_open = 0;
     pt_drop_holds();
 }
 
@@ -432,7 +433,7 @@ static SMALL APART void draw_welcome_a1(void)
         g_rect(6.0f, 10.0f, 228.0f, 46.0f, 0.0f);
         g_mode(G_MAX);
         fit_text(120.0f, 14.0f, "WELCOME TO HELL", 20.0f, 222.0f, 1.0f);
-        fit_text(120.0f, 40.0f, "BOB-OS V1.0", 11.0f, 180.0f, 0.80f);
+        fit_text(120.0f, 40.0f, "BOB-OS V3", 11.0f, 180.0f, 0.80f);
     }
 }
 
@@ -529,7 +530,7 @@ static SMALL APART void draw_cartridge_bay(void)
         d = buf;
         if (cur_m.bpm) { d = put_i(d, cur_m.bpm); d = put_s(d, " BPM  "); }
         d = put_i(d, wlc_pop4(cur_m.pat_mask) ? wlc_pop4(cur_m.pat_mask) : 1);
-        put_s(d, " PATS  32K");
+        put_s(d, opt[OPT_LAYOUT] ? " PATS  6T" : " PATS  8T");
         g_text(12.0f, 178.0f, buf, 8.5f, 1.1f, 0.60f, 0);
         g_text(228.0f, 178.0f, busy ? "SAVING" : trash >= 0 ? "UNDO OK" : "4 SLOTS",
                8.5f, 1.15f, trash >= 0 ? 0.88f : 0.45f, 2);

@@ -11,6 +11,7 @@
  *   K4 SUB     0-50% -1/-2 oct sub + body, 50-100% HYPER/DIM, noise & OTT-Lite (0% bypass)
  */
 #include "internal.h"
+#include "seq.h"
 #include "dsp.h"
 #include "gfx.h"
 #include "inst_shrub_wt.inc"
@@ -476,7 +477,7 @@ static struct {
     f32 lfo_val[2];
     f32 lfo_rnd[2];
     uint32_t lfo_rng;
-    f32 sh_env2, sh_env2_t;
+    f32 sh_env2, sh_env2_lin, sh_env2_t;
     uint8_t sh_env2_stg, sh_was_held;
     f32 ch[4];
     f32 ui_env_x[2];
@@ -827,8 +828,17 @@ static APART f32 bush_env_step(const BushEnv *e, int gate, f32 age, f32 dt_blk,
     f32 sus = e->sus == 0 ? 0.0f : sh_exp2fx(((f32)e->sus - 100.0f) * 0.06f);
     f32 out;
 
-    if (!gate && stg != 0 && stg != 4)
+    if (!gate && stg != 0 && stg != 4) {
+        if (stg == 1)
+            lin = bush_curve_shape(lin, e->a_crv);
+        else if (stg == 5)
+            lin = 1.0f;
+        else if (stg == 2)
+            lin = lerpf(sus, 1.0f, bush_curve_shape(lin, (int8_t)(-e->d_crv)));
+        else if (stg == 3)
+            lin = sus;
         stg = 4;
+    }
 
     if (stg == 1) {
         f32 ta = bush_env_sec(e->atk);
@@ -977,15 +987,13 @@ static void shrub_block(const Blk *b)
         /* V2.21 Shared Paraphonic ENV 2: ONLY enters Release when held_bush drops to 0! */
         if (held_bush > 0 && !SB.sh_was_held) {
             SB.sh_env2_stg = 1;
+            SB.sh_env2_lin = 0.0f;
             SB.sh_env2_t   = 0.0f;
         }
         SB.sh_was_held = (uint8_t)(held_bush > 0);
         if (SB.sh_env2_stg)
             SB.sh_env2_t += b->step;
-        {
-            f32 lin = SB.sh_env2;
-            SB.sh_env2 = bush_env_step(&BP.env[1], held_bush > 0, SB.sh_env2_t, b->step, &SB.sh_env2_stg, &lin);
-        }
+        SB.sh_env2 = bush_env_step(&BP.env[1], held_bush > 0, SB.sh_env2_t, b->step, &SB.sh_env2_stg, &SB.sh_env2_lin);
 
         if (!SB.lfo_rng) SB.lfo_rng = 0x9E3779B9u;
         for (i = 0; i < 2; i++) {
@@ -1128,7 +1136,7 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
     };
     static const f32 UNI_OFF[8] = {-1.0f, 1.0f, -0.45f, 0.45f, -0.74f, 0.74f, -0.20f, 0.20f};
 
-    int algo_a = (uint32_t)b->algo < NALGO ? b->algo : 0;
+    int algo_a = BP.osc[0].bank < NALGO ? (int)BP.osc[0].bank : ((uint32_t)b->algo < NALGO ? b->algo : 0);
     int algo_b = BP.osc[1].bank < NALGO ? (int)BP.osc[1].bank : 0;
     f32 dt_blk = (f32)n * b->isr;
     f32 inv_n  = 1.0f / (f32)n;
@@ -1151,17 +1159,19 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
     lfo_p16[0] = (uint16_t)(v->u[1] & 0xFFFFu);
     lfo_p16[1] = (uint16_t)(v->u[1] >> 16);
 
-    if (BP.env[0].hold > 0 || BP.env[0].a_crv != 0 || BP.env[0].d_crv != -50 || BP.env[0].r_crv != -50) {
-        f32 e1_prev = v->env;
-        env1_val = bush_env_step(&BP.env[0], v->gate, v->age, dt_blk, &env1_stg, &env1_lin);
-        v->env_prev = e1_prev;
-        v->env = env1_val;
-        if (!v->gate && env1_stg == 0)
-            v->env = 0.0f;
-        else if (v->gate && env1_val < 0.0005f && env1_stg != 0)
-            v->env = 0.0005f;
-    } else {
-        env1_val = v->env;
+    {
+        uint32_t env_lk = eng_voice_lock_mask(v->idx) & ((1u << SQP_ATK) | (1u << SQP_DEC) | (1u << SQP_SUS) | (1u << SQP_REL));
+        if (!env_lk && (BP.env[0].hold > 0 || BP.env[0].a_crv != 0 || BP.env[0].d_crv != -50 || BP.env[0].r_crv != -50)) {
+            /* Keep v->env_prev untouched: voice_block_job() already saved previous block's true v->env */
+            env1_val = bush_env_step(&BP.env[0], v->gate, v->age, dt_blk, &env1_stg, &env1_lin);
+            v->env = env1_val;
+            if (!v->gate && env1_stg == 0)
+                v->env = 0.0f;
+            else if (v->gate && env1_val < 0.0005f && env1_stg != 0)
+                v->env = 0.0005f;
+        } else {
+            env1_val = v->env;
+        }
     }
     env2_val = bush_env_step(&BP.env[1], v->gate, v->age, dt_blk, &env2_stg, &env2_lin);
 
@@ -1190,9 +1200,10 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
             ph = (f32)lfo_p16[k] * (1.0f / 65536.0f);
             if (lf->random == 1)
                 lfo_v[k] = (lf->bipolar ? sh_val : (0.5f + 0.5f * sh_val)) * ((f32)lf->depth * 0.01f);
-            else if (lf->random == 2)
-                lfo_v[k] = sh_val * ((f32)lf->depth * 0.01f);
-            else
+            else if (lf->random == 2) {
+                f32 tgt = lf->bipolar ? sh_val : (0.5f + 0.5f * sh_val);
+                lfo_v[k] = lerpf(SB.lfo_val[k], tgt, sat(hz * dt_blk * 4.0f)) * ((f32)lf->depth * 0.01f);
+            } else
                 lfo_v[k] = bush_lfo_shape_eval(lf, ph);
         }
     }
@@ -1332,7 +1343,7 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
         p_sub = v->ph[4];
         d_sub = clampf(dt_a * sh_exp2fx((f32)BP.sub_oct), 0.00005f, 0.45f);
         pb0   = v->ph[5];
-        db0   = osc_b_on ? dt_b : clampf(dt_a * (algo_a == SH_OXIDE ? (1.0f + (f32)(int)(m1 * 5.0f)) : 1.0f), 0.0001f, 0.45f);
+        db0   = osc_b_on ? dt_b : clampf(dt_a * (algo_a == SH_OXIDE ? (1.0f + m1 * 4.0f) : 1.0f), 0.0001f, 0.45f);
 
         if (flt_type >= 4 && flt_type <= 7) {
             f32 x0 = clampf(fc0 * b->isr, 0.0002f, 0.38f);
@@ -1392,11 +1403,12 @@ static SMALL void shrub_render(Voice *v, const Blk *b, f32 *out, int n)
             }
 
             if (osc_b_on) {
+                f32 blend_b = (f32)BP.osc[1].blend * 0.01f;
                 for (k = 0; k < n_uni_b; k++) {
                     f32 pb = (f32)(qa[k] >> 8) * (1.0f / 16777216.0f);
                     f32 win_b, pwb = bush_warp_eval(wmode_b, pb, b_warp, dt_b, sh_tsin(pa[0]), sub_raw, noise_st, vel_fm, &win_b);
                     f32 s_b = (algo_b == SH_RAVE) ? saw_bl(pwb, dt_b) : wt_read_128(wf_b0, pwb);
-                    osc_b_sig += s_b * win_b * (k == 0 ? 1.0f : 0.75f);
+                    osc_b_sig += s_b * win_b * (k == 0 ? 1.0f : blend_b);
                 }
                 osc_b_sig *= uni_norm_b * b_lvl;
                 mod_osc_sig = osc_b_sig;
@@ -1655,12 +1667,28 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
         sh_svf_set(&post_ott_hi, 2800.0f, 0.5f, b->isr);
     }
 
-    if (algo != post_algo) {
-        shrub_post_clear();
-        post_algo = algo;
-        post_idle = 0u;
-        post_dl_p = (algo == SH_COMB) ? 350.0f : (algo == SH_CELL ? 120.0f : 320.0f);
-        post_dr_p = post_dl_p * 1.012f;
+    {
+        int post_mode = (algo << 1) | (BP.flt_type == 11 ? 1 : 0);
+        if (post_mode != post_algo) {
+            shrub_post_clear();
+            post_algo = post_mode;
+            post_idle = 0u;
+            post_dl_p = (algo == SH_COMB || BP.flt_type == 11) ? 350.0f : (algo == SH_CELL ? 120.0f : 320.0f);
+            post_dr_p = post_dl_p * 1.012f;
+        }
+    }
+    /* Apply OSC A/B pan & stereo width/flt_stereo tilt cleanly on stereo bus */
+    if (BP.osc[0].pan != 0 || BP.osc[0].width != 0 || BP.flt_stereo > 0) {
+        f32 p = clampf((f32)BP.osc[0].pan * 0.02f, -1.0f, 1.0f);
+        f32 gl = p > 0.0f ? (1.0f - 0.5f * p) : 1.0f;
+        f32 gr = p < 0.0f ? (1.0f + 0.5f * p) : 1.0f;
+        f32 w_sc = clampf(1.0f + (f32)BP.osc[0].width * 0.005f + (f32)BP.flt_stereo * 0.003f, 0.25f, 1.65f);
+        for (i = 0; i < n; i++) {
+            f32 mid = 0.5f * (l[i] + r[i]);
+            f32 side = 0.5f * (l[i] - r[i]) * w_sc;
+            l[i] = (mid + side) * gl;
+            r[i] = (mid - side) * gr;
+        }
     }
 
     for (i = 0; i < n; i++) {
@@ -2477,7 +2505,7 @@ static SMALL void shrub_draw(const Vis *vis)
 
         if ((y & 7) == 0) G_POLL();
 
-        for (x = 0; x < FB_W; x++) {
+        for (x = 0; x < FB_W; x += 2) {
             f32 fx = (f32)x;
             f32 wave_ph = wz * 0.44f - u * 2.0f + 0.22f * sin_turns(fx * (1.0f / 115.0f) + u);
             f32 dx_rip = (0.65f + 2.6f * u_y + 1.4f * sub) * sin_turns(wave_ph);
@@ -2520,6 +2548,7 @@ static SMALL void shrub_draw(const Vis *vis)
                 v = v4_sample_fb_bilinear(g_fb, FB_W, HZ_I, fx + dx_rip, src_y);
             q = (int)(sat(v * ripple_band * refl_fade * shock_boost + ring_add * g_get_dim()) * 255.0f + 0.5f);
             g_fb[y * FB_W + x] = (uint8_t)iclamp(q, 0, 255);
+            g_fb[y * FB_W + x + 1] = g_fb[y * FB_W + x];
         }
     }
 

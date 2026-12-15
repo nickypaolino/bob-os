@@ -35,7 +35,7 @@ SMALL const uint8_t *h1_knob_default(int inst, int algo)
         if (algo == 6) return K_BUSH_SPEC;
         if (algo == 7) return K_BUSH_COMB;
         if (algo == 8) return K_BUSH_RAVE;
-    } else if (inst == 14 && algo == 7)          /* SLAB TINE m7 */
+    } else if (inst == 14 && algo == 3)          /* STAB SHIV [M7] */
         return K_SLAB_TINE;
     else if (inst == 1 && algo == 8)             /* ORBIT SHUTTER */
         return K_ORBIT_SHUT;
@@ -138,7 +138,6 @@ SMALL void opt_unpack(void)
         if (opt[i] > OPT_MAX[i])
             opt[i] = i == OPT_TRANS ? TRANS_MID : 0;
     urchin_state_unpack(&st.opt_v11[6], st.ip[7].algo);
-    bush_state_unpack((const uint8_t *)&st.layer[0]);
     opt_pack();
 }
 
@@ -156,7 +155,6 @@ SMALL void opt_pack(void)
     st.opt_v11[4] = opt[OPT_MACRO];
     st.opt_v11[5] = opt[OPT_LAYOUT];
     urchin_state_pack(&st.opt_v11[6]);
-    bush_state_pack((uint8_t *)&st.layer[0]);
 }
 
 SMALL void h1_init(uint32_t sample_rate)
@@ -210,7 +208,6 @@ static SMALL void bytes(void *to, const uint8_t *from, uint32_t n)
  * (sq_import_old) */
 SMALL static void seq_tidy(void)
 {
-    uint32_t n;
     int i, j;
     st.seq[0] = SEQ_STEP;
     if (st.seq[1] > 7) st.seq[1] = 1;
@@ -225,8 +222,6 @@ SMALL static void seq_tidy(void)
             if (!part_ok(st.step_part[i][j])) st.step_part[i][j] = 0;
             st.step_lay[i][j] = 0;
         }
-    for (n = 0; n < sizeof st.layer; n++)
-        ((uint8_t *)st.layer)[n] = 0;
 }
 
 SMALL int h1_state_load(const void *blob, uint32_t size)
@@ -325,6 +320,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         st.ip[0].mix[1] &= 1u;
     }
     opt_unpack();                                /* (0.3.0 and before kept zeros there: every setting as it was) */
+    bush_state_unpack((const uint8_t *)&st.layer[0]);
     st.ninst = NINST;
     st.version = H1_VERSION;
     if (st.inst >= NINST) st.inst = 0;

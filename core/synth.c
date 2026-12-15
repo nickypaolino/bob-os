@@ -151,6 +151,10 @@ void eng_bush_release_held(void)
 {
     eng_post(EV_RELEASE_MIDI + 1, 0);
 }
+uint32_t eng_voice_lock_mask(int vi)
+{
+    return ((unsigned)vi < NVOICE && voices[vi].seq) ? sq_voice[vi].mask : 0u;
+}
 
 /* SHRUB-aligned GM Drum Map (35..59 <-> BONK/TILT lanes 0..11) */
 static const uint8_t GM_DRUM_IN[25] = {
@@ -2275,8 +2279,8 @@ static void block(f32 *L, f32 *R)
             }
             /* Per-track analog overdrive + bipolar DJ filter (smoothed, click-free; 0% CPU when bypassed) */
             {
-                static f32 td_sm[NINST], tf_sm[NINST];
-                static uint8_t tf_inited[NINST];
+                static f32 td_sm[SQ_TRACKS], tf_sm[SQ_TRACKS];
+                static uint8_t tf_inited[SQ_TRACKS];
                 const SqPattern *sp = sq_pattern();
                 int trk_hit = -1, ti, sel = sq_sel();
                 if (sel >= 0 && sel < SQ_TRACKS && PART_INST(sp->trk[sel].part) == inst)
@@ -2287,15 +2291,15 @@ static void block(f32 *L, f32 *R)
                 if (trk_hit >= 0) {
                     f32 tgt_td = (f32)trk_drive[trk_hit];
                     f32 tgt_tf = (f32)trk_filt[trk_hit];
-                    f32 d0 = td_sm[inst], d1 = d0 + (tgt_td - d0) * 0.18f;
+                    f32 d0 = td_sm[trk_hit], d1 = d0 + (tgt_td - d0) * 0.18f;
                     f32 f0, f1;
-                    if (!tf_inited[inst]) { tf_sm[inst] = 50.0f; tf_inited[inst] = 1; }
-                    f0 = tf_sm[inst];
+                    if (!tf_inited[trk_hit]) { tf_sm[trk_hit] = 50.0f; tf_inited[trk_hit] = 1; }
+                    f0 = tf_sm[trk_hit];
                     f1 = f0 + (tgt_tf - f0) * 0.18f;
                     if (absf(tgt_td - d1) < 0.05f) d1 = tgt_td;
                     if (absf(tgt_tf - f1) < 0.05f) f1 = tgt_tf;
-                    td_sm[inst] = d1;
-                    tf_sm[inst] = f1;
+                    td_sm[trk_hit] = d1;
+                    tf_sm[trk_hit] = f1;
                     if (d0 > 0.05f || d1 > 0.05f) {
                         f32 d = d0, dd = (d1 - d0) * (1.0f / (f32)CTRL);
                         for (n = 0; n < CTRL; n++, d += dd) {

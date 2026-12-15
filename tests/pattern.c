@@ -350,7 +350,7 @@ int main(void)
         sq_handle(SQ_PASTE, SQC_PATTERN, 3, 0);
         CHECK(sq_pattern_used(3), "a full pattern pastes over a full one");
         size = h1_bank_size();
-        CHECK(size == 16 + SQ_PATTERNS * sizeof(SqPattern) + sizeof(SqSong) && size <= 32768 - 256, "the whole bank fits a slot");
+        CHECK(size == 16 + SQ_PATTERNS * sizeof(SqPattern) + sizeof(SqSong) + sizeof(BushPatch) + 8 && size <= 32768 - 256, "the whole bank fits a slot");
         h1_bank_read(0, blob, size);
         sq_reset();
         CHECK(h1_bank_load(blob, size) == 0, "and loads");

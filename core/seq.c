@@ -324,8 +324,13 @@ SMALL void sq_midi_set_part(int trk, int inst, int algo)
             lock_del_where(PAT, t, 0, SQ_STEPS, lp);
     }
     tk->part = (uint8_t)np;
-    if (t == bank.sel)
+    if (t == bank.sel) {
         panel_load(t);
+        if (ni == 7)
+            urchin_load_preset(na);
+        else if (ni == 15)
+            bush_on_algo_change(na);
+    }
     changed();
 }
 SMALL void sq_midi_set_knob(int trk, int k, int val)
@@ -338,6 +343,13 @@ SMALL void sq_midi_set_knob(int trk, int k, int val)
     if (t == bank.sel) {
         KNOBS_NOW(st.inst)[k] = PAT->trk[t].knob[k];
         st.ip[st.inst].knob0[k] = PAT->trk[t].knob[k];
+        if (st.inst == 15) {
+            BushPatch *bp = bush_patch();
+            if (k == 0) bp->osc[0].pos = PAT->trk[t].knob[k];
+            else if (k == 1) bp->osc[0].warp_amt = PAT->trk[t].knob[k];
+            else if (k == 2) bp->flt_cut = PAT->trk[t].knob[k];
+            else if (k == 3) bp->sub_lvl = PAT->trk[t].knob[k];
+        }
     }
     changed();
 }
@@ -840,10 +852,13 @@ static APART void fire_ex(int t, int k, int aud, f32 overshot)
     sv.mask = mask & ((1u << SQP_VOICE) - 1u);
     for (i = 0; i < SQP_VOICE; i++)
         sv.val[i] = sv.mask >> i & 1u ? val[i] : 0;
-    if (PART_INST(track_part(t)) == 7) {
-        sv.urch_mask = (uint8_t)((mask >> SQP_RATCHET0) & 63u);
-        for (i = 0; i < 6; i++)
-            sv.urch[i] = (sv.urch_mask >> i & 1u) ? val[SQP_RATCHET0 + i] : 0;
+    {
+        int rpart = (sv.mask >> SQP_SOUND & 1u && part_ok(sv.val[SQP_SOUND])) ? sv.val[SQP_SOUND] : track_part(t);
+        if (PART_INST(rpart) == 7) {
+            sv.urch_mask = (uint8_t)((mask >> SQP_RATCHET0) & 63u);
+            for (i = 0; i < 6; i++)
+                sv.urch[i] = (sv.urch_mask >> i & 1u) ? val[SQP_RATCHET0 + i] : 0;
+        }
     }
     if (s->flags & SQF_SLIDE) {                             /* towards the next trig's locks, over the gap */
         uint8_t nv[SQP_N];
@@ -869,7 +884,7 @@ static APART void fire_ex(int t, int k, int aud, f32 overshot)
         }
         sv.dur = (f32)(gap * SQ_STEP_TICKS);
     }
-    if (sv.mask) {
+    if (sv.mask || sv.urch_mask) {
         serial = serial >= 250 ? 32 : (uint8_t)(serial + 1);
         sv.grp = serial;
     } else
@@ -1825,7 +1840,7 @@ SMALL void sq_handle(int op, int a, int b, int c)
                         st_i->flags |= SQF_SLIDE;
                     pidx++;
                 } else
-                    clear_range(PAT, et, i, i + 1);
+                    clear_step(st_i);
             }
         }
         changed();
@@ -1941,7 +1956,10 @@ SMALL void sq_handle(int op, int a, int b, int c)
             break;
         case SQG_PASTE:
             if (sg->len > 0 && song_clip_ok) {
-                sg->row[iclamp(sg->cur, 0, sg->len - 1)] = song_clip;
+                int r = iclamp(sg->cur, 0, sg->len - 1);
+                sg->row[r] = song_clip;
+                if (playing && song_active() && r == song_row)
+                    song_active_mute = sg->row[r].mute;
                 changed();
             }
             break;
@@ -2184,28 +2202,34 @@ static SMALL uint32_t size_of_mask(uint32_t m)
     return n;
 }
 
+#define SQ_EXTRA_SIZE ((uint32_t)sizeof(BushPatch) + 8u)
 static uint8_t head[BANK_HEAD];
+static uint8_t bank_extra[SQ_EXTRA_SIZE];
 
 SMALL uint32_t sq_bank_size(void)                      /* (and the header is settled for the reads that follow) */
 {
     uint32_t m = used_mask(), i;
+    uint32_t trl = (uint32_t)sizeof(SqSong) + SQ_EXTRA_SIZE;
     for (i = 0; i < BANK_HEAD; i++)
         head[i] = 0;
     head[0] = 'H'; head[1] = '1'; head[2] = 'S'; head[3] = 'Q';
-    head[4] = 5;                                 /* (4: sends & comp; 5: + 68-byte SqSong playlist) */
+    head[4] = 6;                                 /* (5: + SqSong; 6: + 156 B per-slot BushPatch/URCHIN/LOFI trailer) */
     head[5] = bank.cur;
     head[6] = bank.sel;
     head[7] = (uint8_t)m;
     head[8] = (uint8_t)sizeof(SqPattern);
     head[9] = (uint8_t)(sizeof(SqPattern) >> 8);
-    head[10] = (uint8_t)sizeof(SqSong);
-    head[11] = (uint8_t)(sizeof(SqSong) >> 8);
-    return size_of_mask(m) + (uint32_t)sizeof(SqSong);
+    head[10] = (uint8_t)trl;
+    head[11] = (uint8_t)(trl >> 8);
+    bush_state_pack(&bank_extra[0]);
+    urchin_state_pack(&bank_extra[sizeof(BushPatch)]);
+    bank_extra[sizeof(BushPatch) + 7u] = (uint8_t)fx_echo_lofi_get();
+    return size_of_mask(m) + trl;
 }
 
 SMALL void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n)
 {
-    uint32_t m = head[7], pat_end = size_of_mask(m);
+    uint32_t m = head[7], pat_end = size_of_mask(m), song_end = pat_end + (uint32_t)sizeof(SqSong);
     while (n--) {
         uint8_t v = 0;
         if (off < BANK_HEAD)
@@ -2219,8 +2243,10 @@ SMALL void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n)
                         break;
                     }
                 }
-        } else if (off - pat_end < (uint32_t)sizeof(SqSong)) {
+        } else if (off < song_end) {
             v = ((const uint8_t *)&bank.song)[off - pat_end];
+        } else if (off - song_end < SQ_EXTRA_SIZE) {
+            v = bank_extra[off - song_end];
         }
         *dst++ = v;
         off++;
@@ -2306,7 +2332,13 @@ SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
     m = b[7];
     if (m >> SQ_PATTERNS)
         return -1;
-    if (ver == 5) {
+    if (ver == 6) {
+        uint32_t trl = (uint32_t)sizeof(SqSong) + SQ_EXTRA_SIZE;
+        if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPattern) ||
+            (b[10] | (uint32_t)b[11] << 8) != trl ||
+            n != size_of_mask(m) + trl)
+            return -1;
+    } else if (ver == 5) {
         if ((b[8] | (uint32_t)b[9] << 8) != sizeof(SqPattern) ||
             (b[10] | (uint32_t)b[11] << 8) != sizeof(SqSong) ||
             n != size_of_mask(m) + (uint32_t)sizeof(SqSong))
@@ -2368,7 +2400,13 @@ SMALL int sq_bank_load(const uint8_t *b, uint32_t n)
     {
         uint8_t *sb = (uint8_t *)&bank.song;
         for (k = 0; k < sizeof(SqSong); k++)
-            sb[k] = (ver == 5 && at + k < n) ? b[at + k] : 0;
+            sb[k] = (ver >= 5 && at + k < n) ? b[at + k] : 0;
+        if (ver == 6 && at + (uint32_t)sizeof(SqSong) + SQ_EXTRA_SIZE <= n) {
+            uint32_t ex = at + (uint32_t)sizeof(SqSong);
+            bush_state_unpack(&b[ex]);
+            urchin_state_unpack(&b[ex + (uint32_t)sizeof(BushPatch)], st.ip[7].algo);
+            fx_echo_lofi_set(b[ex + (uint32_t)sizeof(BushPatch) + 7u] & 1u);
+        }
         if (bank.song.mode > 2) bank.song.mode = 0;
         if (bank.song.len > SQ_SONG_ROWS) bank.song.len = 0;
         if (bank.song.len == 0) { bank.song.cur = 0; bank.song.mode = 0; }

@@ -122,6 +122,8 @@ static const uint8_t LFO_SYNC_ORDER[LFO_NSYNC] = {101, 102, 103, 104, 108, 105, 
 static uint8_t env_sub, lfo_sub, lfo_cfg_pin, urch_fm_page;
 static uint8_t bush_edit_tab, bush_edit_dot[4], bush_env_tab, bush_env_dot[2];
 static uint8_t bush_lfo_tab, bush_lfo_dot[2], bush_mat_dot, bush_mat_slot, bush_mat_top, bush_fx_tab;
+static int set_open;
+static f32 set_rx_t = 9.0f;
 static uint32_t bush_algo_ms;
 static int8_t bush_algo_pend = -1;
 
@@ -394,6 +396,7 @@ static APART void set_instrument(int i)
     lfo_cfg_pin = 0;
     urch_fm_page = 0;
     bush_edit_tab = 0;
+    bush_algo_pend = -1;
     midi_sub = 0;
     play_sub = 0;
     toast_t = 9.0f;
@@ -497,6 +500,7 @@ static SMALL void ui_midi(uint8_t status, uint8_t d1, uint8_t d2)
         h1_midi_clock(status, 0u);
         return;
     }
+    set_rx_t = 0.0f;
     if (opt[OPT_MIDI_MODE]) {
         /* MULTI mode: Ch 1..sq_tracks_active() -> Tracks 0..N-1; AUTO_CH -> active track (15) */
         if (opt[OPT_AUTO_CH] && ch == (int)opt[OPT_AUTO_CH] - 1)
@@ -547,6 +551,13 @@ static SMALL void ui_midi(uint8_t status, uint8_t d1, uint8_t d2)
             if (!pat_midi_cc(ki, kv)) {
                 int j;
                 KNOBS_NOW(st.inst)[ki] = (uint8_t)kv;
+                if (st.inst == 15) {
+                    BushPatch *bp = bush_patch();
+                    if (ki == 0) bp->osc[0].pos = (uint8_t)kv;
+                    else if (ki == 1) bp->osc[0].warp_amt = (uint8_t)kv;
+                    else if (ki == 2) bp->flt_cut = (uint8_t)kv;
+                    else if (ki == 3) bp->sub_lvl = (uint8_t)kv;
+                }
                 hud_active_k = ki;
                 for (j = 0; j < 4; j++)
                     knob_touch[j] = 0.0f;
@@ -957,23 +968,6 @@ static SMALL void ui_button(int btn, int down)
         btn_fired[btn] = 3;
         btn_fired[H1_BTN_EDIT] = 2;              /* swallow EDIT release so it never advances FM 1/2/MIX */
         pat_cancel_erase();
-        if (btn == H1_BTN_OCTDN && page == PG_HOME && st.inst == 7 && urch_fm_page > 0 && !mix_open) {
-            urchin_load_init();
-            KNOBS_NOW(7)[0] = 20;                /* RATIO 1.00 */
-            KNOBS_NOW(7)[1] = 0;                 /* MOD 0 */
-            KNOBS_NOW(7)[2] = 50;                /* TONE 0 (neutral) */
-            KNOBS_NOW(7)[3] = 0;                 /* DRIVE 0 */
-            toast("INIT SINE", 0, 0, 0, -1);
-            mark_dirty();
-            return;
-        }
-        if (btn == H1_BTN_OCTDN && st.inst == 15 && !mix_open && !pt_held &&
-            ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX)) {
-            bush_load_init();
-            toast("INIT BUSH", 0, 0, 0, -1);
-            mark_dirty();
-            return;
-        }
         pt_do_undo(btn == H1_BTN_OCTUP);
         return;
     }
@@ -1034,24 +1028,28 @@ static SMALL void ui_button(int btn, int down)
         if (btn_fired[btn])
             return;
         if (btn == H1_BTN_ENV && st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT))) {
-            /* V2.19 short-release section advance on BUSH ENV: [ENV 1] -> [ENV 2] -> [MATRIX] */
+            /* V2.19 short-release section advance on BUSH ENV: [ENV 1] -> [ENV 2] -> [MATRIX] -> HOME */
             bush_edit_tab = 0;
             if (page != PG_ENV) {
                 open_page(PG_ENV);
                 bush_env_tab = 0;
+            } else if (bush_env_tab < 2) {
+                bush_env_tab++;
             } else {
-                bush_env_tab = (uint8_t)((bush_env_tab + 1) % 3);
+                open_page(PG_ENV);
             }
             return;
         }
         if (btn == H1_BTN_LFO && st.inst == 15 && !pt_held && !mix_open && !(btn_held & (1u << H1_BTN_EDIT))) {
-            /* V2.19 short-release section advance on BUSH LFO: [LFO 1] -> [LFO 2] -> [CHAOS] -> [MATRIX] */
+            /* V2.19 short-release section advance on BUSH LFO: [LFO 1] -> [LFO 2] -> [CHAOS] -> [MATRIX] -> HOME */
             bush_edit_tab = 0;
             if (page != PG_LFO) {
                 open_page(PG_LFO);
                 bush_lfo_tab = 0;
+            } else if (bush_lfo_tab < 3) {
+                bush_lfo_tab++;
             } else {
-                bush_lfo_tab = (uint8_t)((bush_lfo_tab + 1) % 4);
+                open_page(PG_LFO);
             }
             return;
         }
@@ -1623,13 +1621,19 @@ static SMALL void ui_encoder(int enc, int d)
                     if (i == 0) {
                         int nv = iclamp((int)o->pos + step, 0, 100);
                         o->pos = (uint8_t)nv;
-                        if (oi == 0) set_knob(0, nv);
+                        if (oi == 0) {
+                            set_knob(0, nv);
+                            sq_post(SQ_AUTO, SQP_K1, nv, 0);
+                        }
                     } else if (i == 1) {
                         o->warp_mode = (uint8_t)(((int)o->warp_mode + step1 + 18) % 18);
                     } else if (i == 2) {
                         int nv = iclamp((int)o->warp_amt + step, 0, 100);
                         o->warp_amt = (uint8_t)nv;
-                        if (oi == 0) set_knob(1, nv);
+                        if (oi == 0) {
+                            set_knob(1, nv);
+                            sq_post(SQ_AUTO, SQP_K2, nv, 0);
+                        }
                     } else {
                         o->level = (uint8_t)iclamp((int)o->level + step, 0, 100);
                     }
@@ -1659,6 +1663,7 @@ static SMALL void ui_encoder(int enc, int d)
                         int nv = iclamp((int)bp->sub_lvl + step, 0, 100);
                         bp->sub_lvl = (uint8_t)nv;
                         set_knob(3, nv);
+                        sq_post(SQ_AUTO, SQP_K4, nv, 0);
                     }
                 } else {
                     if (i == 0) bp->noise_col = (uint8_t)(((int)bp->noise_col + step1 + 7) % 7);
@@ -1673,6 +1678,7 @@ static SMALL void ui_encoder(int enc, int d)
                         int nv = iclamp((int)bp->flt_cut + step, 0, 100);
                         bp->flt_cut = (uint8_t)nv;
                         set_knob(2, nv);
+                        sq_post(SQ_AUTO, SQP_K3, nv, 0);
                     } else if (i == 1) bp->flt_res = (uint8_t)iclamp((int)bp->flt_res + step, 0, 100);
                     else if (i == 2) bp->flt_drv = (uint8_t)iclamp((int)bp->flt_drv + step, 0, 100);
                     else bp->flt_mix = (uint8_t)iclamp((int)bp->flt_mix + step, 0, 100);
@@ -1705,6 +1711,7 @@ static SMALL void ui_encoder(int enc, int d)
                         st.ip[15].env[1] = ev->dec;
                         st.ip[15].env[2] = ev->sus;
                         st.ip[15].env[3] = ev->rel;
+                        sq_post(SQ_AUTO, SQP_ATK + i, st.ip[15].env[i], 0);
                     }
                 } else {
                     if (i == 0) ev->hold = (uint8_t)iclamp((int)ev->hold + step, 0, 100);
@@ -1808,14 +1815,14 @@ static SMALL void ui_encoder(int enc, int d)
                 uint8_t *fx = (uint8_t *)sq_pattern()->fx;
                 sq_info(&sqi);
                 if ((bush_fx_tab & 1u) == 0) {
-                    if (i == 0) { fx[0] = (uint8_t)iclamp((int)fx[0] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
-                    else if (i == 1) { fx[1] = (uint8_t)iclamp((int)fx[1] + step1, 0, 7); sq_post(SQ_TOUCH, 0, 0, 0); }
-                    else if (i == 2) { fx[3] = (uint8_t)iclamp((int)fx[3] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    if (i == 0) { fx[0] = (uint8_t)iclamp((int)fx[0] + step, 0, 100); sq_post(SQ_AUTO, SQP_ECHO, fx[0], 0); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 1) { fx[1] = (uint8_t)iclamp((int)fx[1] + step1, 0, 7); sq_post(SQ_AUTO, SQP_TIME, fx[1], 0); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 2) { fx[3] = (uint8_t)iclamp((int)fx[3] + step, 0, 100); sq_post(SQ_AUTO, SQP_TONE, fx[3], 0); sq_post(SQ_TOUCH, 0, 0, 0); }
                     else fx_echo_lofi_set(step1 > 0 ? 1 : 0);
                 } else {
                     const SqTrack *tk = &sq_pattern()->trk[sqi.sel];
-                    if (i == 0) { fx[2] = (uint8_t)iclamp((int)fx[2] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
-                    else if (i == 1) { fx[3] = (uint8_t)iclamp((int)fx[3] + step, 0, 100); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    if (i == 0) { fx[2] = (uint8_t)iclamp((int)fx[2] + step, 0, 100); sq_post(SQ_AUTO, SQP_SPACE, fx[2], 0); sq_post(SQ_TOUCH, 0, 0, 0); }
+                    else if (i == 1) { fx[3] = (uint8_t)iclamp((int)fx[3] + step, 0, 100); sq_post(SQ_AUTO, SQP_TONE, fx[3], 0); sq_post(SQ_TOUCH, 0, 0, 0); }
                     else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp((int)tk->send_space + step, 0, 100));
                     else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp((int)tk->send_echo + step, 0, 100));
                 }
@@ -1879,10 +1886,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         sq_info(&sqi);
         switch (enc) {
         case H1_ENC_PRESET:
-            if (mix_open == 1) {
-                v = st.inst; b = NINST - 1; nm = "PRESETS";
-                tx = insts[st.inst]->name;
-            } else if (mix_tab == 1 || mix_tab == 2) {
+            if (mix_open == 1 || mix_tab == 1 || mix_tab == 2) {
                 v = sqi.sel; b = SQ_TRACKS - 1; nm = "TRACK";
                 tx = insts[PART_INST(p->trk[v].part)]->name;
             } else {
@@ -2437,6 +2441,9 @@ static SMALL void draw_urch_op(f32 x, f32 y, f32 bw, f32 bh, const char *num, in
     }
 }
 
+static SMALL void draw_bush_knob(int col, const char *lbl, const char *val, f32 fr,
+                                 int bipolar, int nticks, f32 mod_d);
+
 static SMALL void draw_urchin_fm_page(void)
 {
     static const char *const N1[4] = {"HARM", "MOD", "SNAP", "TONE"};
@@ -2616,8 +2623,8 @@ static SMALL void draw_urchin_fm_page(void)
         g_poly(pts, 49, 0, 1.6f, 0.98f);
         /* Exact symmetric X — Y bar bound 1:1 to MIX (fp[2]: 0=left, 50=center, 100=right) */
         xy_pos = sat((f32)fp[2] * 0.01f);
-        g_text(x0, y0 + h + 4.5f, "X", 7.5f, 1.0f, urch_fm_page == 2 ? 1.0f : 0.58f, 0);
-        g_text(x0 + w, y0 + h + 4.5f, "Y", 7.5f, 1.0f, urch_fm_page == 2 ? 1.0f : 0.58f, 2);
+        g_text(x0, y0 + h + 4.0f, "X", 8.5f, 1.1f, urch_fm_page == 2 ? 1.0f : 0.58f, 0);
+        g_text(x0 + w, y0 + h + 4.0f, "Y", 8.5f, 1.1f, urch_fm_page == 2 ? 1.0f : 0.58f, 2);
         g_line(x0 + 12.0f, y0 + h + 8.0f, x0 + w - 12.0f, y0 + h + 8.0f, 1.4f, urch_fm_page == 2 ? 0.36f : 0.22f);
         {
             f32 px = lerpf(x0 + 12.0f, x0 + w - 12.0f, xy_pos);
@@ -2626,7 +2633,7 @@ static SMALL void draw_urchin_fm_page(void)
         }
     }
 
-    /* Bottom horizontal pat_draw_hcol() row: FM 1 = HARM/MOD/SNAP/TONE, FM 2 = MIX/DETN/RATIO/RES */
+    /* Unified BOB OS horizontal knob row with true bipolar center-origin fill for HARM/TONE/DETN */
     g_line(12.0f, 166.0f, 228.0f, 166.0f, 1.0f, 0.20f);
     for (i = 0; i < 4; i++) {
         char vb[12];
@@ -2644,10 +2651,8 @@ static SMALL void draw_urchin_fm_page(void)
         }
         if (bip && v > 0) { vb[0] = '+'; put_i(vb + 1, v); }
         else put_i(vb, v);
-        pat_draw_hcol(i, urch_fm_page == 1 ? N1[i] : N2[i], vb,
-                      bip ? (f32)(v + 50) * 0.01f : (f32)v * 0.01f, 0, 0,
-                      175.0f, 197.0f, 211.0f, 229.0f, 14.0f, 8.8f, i == active_col,
-                      i == active_col ? 1.0f : 0.65f);
+        draw_bush_knob(i, urch_fm_page == 1 ? N1[i] : N2[i], vb,
+                       bip ? (f32)(v + 50) * 0.01f : (f32)v * 0.01f, bip, 0, 0.0f);
     }
 }
 
@@ -3549,7 +3554,7 @@ static SMALL void draw_page(void)
             g_disc(cx, top - 6.0f, 2.5f, 1.0f);
         fit_text(cx, 176.0f + lift, buf, 16.0f, 46.0f, 1.0f);
         fit_text(cx, 199.0f + lift, p->name, 10.0f, 46.0f, 0.75f);
-        g_line(cx - 6.0f, 216.0f, cx + 6.0f, 216.0f, 2.0f, i == active_col ? 1.0f : 0.32f);
+        g_line(cx - 7.0f, 229.0f, cx + 7.0f, 229.0f, 2.0f, i == active_col ? 1.0f : 0.32f);
         g_dim(1.0f);
     }
 }
@@ -3939,7 +3944,7 @@ SMALL uint32_t h1_button_leds(void)
         if (song_mute_edit && blink)
             m |= 1u << H1_BTN_EDIT;
     }
-    if (pt_erase || (pt_mode == PM_GRID && pt_drums() && pt_latch >= 0))
+    if (pt_erase || (pt_mode == PM_GRID && pt_latch >= 0))
         m = (m & ~(1u << H1_BTN_EDIT)) | (blink ? (1u << H1_BTN_EDIT) : 0u);
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
     if (pt_mode == PM_NOTES) m = (m & ~(1u << H1_BTN_SEL)) | (blink ? (1u << H1_BTN_SEL) : 0u);
