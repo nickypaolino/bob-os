@@ -364,8 +364,11 @@ static void voice_on_part(int note, int part, int seq, int vel)
     for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
-    /* Soft drum voice-steal guard: when a melodic track needs a voice and all vcap slots are full,
-     * prefer reclaiming an oldest let-go drum voice before cutting into held melodic chords. */
+    /* Taken over when none is free: reclaim the same track's oldest let-go voice FIRST so melodic chords
+     * eat their own tails before stealing releasing drum cymbals/open-hats; then soft drum-steal guard;
+     * then oldest let-go anywhere; then oldest held of same track; then global held (protecting Kick). */
+    if (!v && g < vcap)
+        v = voice_oldest(0, 1);
     if (!v && !sq_part_is_drum(part)) {
         uint32_t old = ~0u;
         for (i = 0; i < NVOICE; i++)
@@ -374,12 +377,6 @@ static void voice_on_part(int note, int part, int seq, int vel)
                 v = &voices[i];
             }
     }
-    /* Taken over when none is free: the oldest let-go voice of the same track, then the oldest
-     * let-go voice anywhere, then the oldest held one of the same track, then the oldest held one overall.
-     * A busy track eats its own tails before it cuts into another track's (with as many held as the cap,
-     * the let-go ones are skipped, as before). */
-    if (!v && g < vcap)
-        v = voice_oldest(0, 1);
     if (!v && g < vcap)
         v = voice_oldest(0, 0);
     if (!v)
@@ -2241,52 +2238,68 @@ static void block(f32 *L, f32 *R)
                     g += dg;
                 }
             }
-            /* Per-track analog overdrive + bipolar DJ filter (0% CPU when bypassed at drive=0, filt=50) */
+            /* Per-track analog overdrive + bipolar DJ filter (smoothed, click-free; 0% CPU when bypassed) */
             {
+                static f32 td_sm[NINST], tf_sm[NINST];
+                static uint8_t tf_inited[NINST];
                 const SqPattern *sp = sq_pattern();
-                int trk_hit = -1, ti;
-                for (ti = 0; ti < SQ_TRACKS; ti++)
-                    if (PART_INST(sp->trk[ti].part) == inst) { trk_hit = ti; break; }
+                int trk_hit = -1, ti, sel = sq_sel();
+                if (sel >= 0 && sel < SQ_TRACKS && PART_INST(sp->trk[sel].part) == inst)
+                    trk_hit = sel;
+                else
+                    for (ti = 0; ti < SQ_TRACKS; ti++)
+                        if (PART_INST(sp->trk[ti].part) == inst) { trk_hit = ti; break; }
                 if (trk_hit >= 0) {
-                    uint8_t td = trk_drive[trk_hit], tf = trk_filt[trk_hit];
-                    if (td > 0) {
-                        f32 drv = 1.0f + (f32)td * 0.055f;
-                        f32 inv = 1.0f / (1.0f + (f32)td * 0.024f);
-                        for (n = 0; n < CTRL; n++) {
+                    f32 tgt_td = (f32)trk_drive[trk_hit];
+                    f32 tgt_tf = (f32)trk_filt[trk_hit];
+                    f32 d0 = td_sm[inst], d1 = d0 + (tgt_td - d0) * 0.18f;
+                    f32 f0, f1;
+                    if (!tf_inited[inst]) { tf_sm[inst] = 50.0f; tf_inited[inst] = 1; }
+                    f0 = tf_sm[inst];
+                    f1 = f0 + (tgt_tf - f0) * 0.18f;
+                    if (absf(tgt_td - d1) < 0.05f) d1 = tgt_td;
+                    if (absf(tgt_tf - f1) < 0.05f) f1 = tgt_tf;
+                    td_sm[inst] = d1;
+                    tf_sm[inst] = f1;
+                    if (d0 > 0.05f || d1 > 0.05f) {
+                        f32 d = d0, dd = (d1 - d0) * (1.0f / (f32)CTRL);
+                        for (n = 0; n < CTRL; n++, d += dd) {
+                            f32 drv = 1.0f + d * 0.055f;
+                            f32 inv = 1.0f / (1.0f + d * 0.024f);
                             bl[n] = softclip(bl[n] * drv) * inv;
                             br[n] = softclip(br[n] * drv) * inv;
                         }
                     }
-                    if (tf < 48 || tf > 52) {
-                        static uint8_t tf_was[NINST];
-                        static f32 tf_sr_was[NINST], tf_fk[NINST];
-                        f32 fk;
-                        if (tf != tf_was[inst] || SR != tf_sr_was[inst]) {
-                            tf_was[inst] = tf;
-                            tf_sr_was[inst] = SR;
-                            f32 fc = tf < 48 ? 140.0f * exp2fx(((f32)tf / 48.0f) * 6.9f)
-                                             : 40.0f * exp2fx(((f32)(tf - 52) / 48.0f) * 7.2f);
-                            tf_fk[inst] = onepole_k(1.0f / (H1_TAU * fc), SR);
-                        }
-                        fk = tf_fk[inst];
-                        if (tf < 48) {
-                            for (n = 0; n < CTRL; n++) {
-                                trk_filt_s[inst][0][0] += (bl[n] - trk_filt_s[inst][0][0]) * fk;
-                                trk_filt_s[inst][0][1] += (trk_filt_s[inst][0][0] - trk_filt_s[inst][0][1]) * fk;
-                                trk_filt_s[inst][1][0] += (br[n] - trk_filt_s[inst][1][0]) * fk;
-                                trk_filt_s[inst][1][1] += (trk_filt_s[inst][1][0] - trk_filt_s[inst][1][1]) * fk;
-                                bl[n] = trk_filt_s[inst][0][1];
-                                br[n] = trk_filt_s[inst][1][1];
+                    {
+                        f32 dist = absf(f1 - 50.0f);
+                        f32 fwet = sat((dist - 1.5f) * 0.25f);
+                        if (fwet > 0.001f) {
+                            f32 fc = f1 < 50.0f ? 140.0f * exp2fx((clampf(f1, 0.0f, 48.0f) / 48.0f) * 6.9f)
+                                                : 40.0f * exp2fx((clampf(f1 - 52.0f, 0.0f, 48.0f) / 48.0f) * 7.2f);
+                            f32 fk = onepole_k(1.0f / (H1_TAU * fc), SR);
+                            if (f1 < 50.0f) {
+                                for (n = 0; n < CTRL; n++) {
+                                    trk_filt_s[inst][0][0] += (bl[n] - trk_filt_s[inst][0][0]) * fk;
+                                    trk_filt_s[inst][0][1] += (trk_filt_s[inst][0][0] - trk_filt_s[inst][0][1]) * fk;
+                                    trk_filt_s[inst][1][0] += (br[n] - trk_filt_s[inst][1][0]) * fk;
+                                    trk_filt_s[inst][1][1] += (trk_filt_s[inst][1][0] - trk_filt_s[inst][1][1]) * fk;
+                                    bl[n] += (trk_filt_s[inst][0][1] - bl[n]) * fwet;
+                                    br[n] += (trk_filt_s[inst][1][1] - br[n]) * fwet;
+                                }
+                            } else {
+                                for (n = 0; n < CTRL; n++) {
+                                    trk_filt_s[inst][0][0] += (bl[n] - trk_filt_s[inst][0][0]) * fk;
+                                    trk_filt_s[inst][0][1] += (trk_filt_s[inst][0][0] - trk_filt_s[inst][0][1]) * fk;
+                                    trk_filt_s[inst][1][0] += (br[n] - trk_filt_s[inst][1][0]) * fk;
+                                    trk_filt_s[inst][1][1] += (trk_filt_s[inst][1][0] - trk_filt_s[inst][1][1]) * fk;
+                                    bl[n] -= trk_filt_s[inst][0][1] * fwet;
+                                    br[n] -= trk_filt_s[inst][1][1] * fwet;
+                                }
                             }
                         } else {
-                            for (n = 0; n < CTRL; n++) {
-                                trk_filt_s[inst][0][0] += (bl[n] - trk_filt_s[inst][0][0]) * fk;
-                                trk_filt_s[inst][0][1] += (trk_filt_s[inst][0][0] - trk_filt_s[inst][0][1]) * fk;
-                                trk_filt_s[inst][1][0] += (br[n] - trk_filt_s[inst][1][0]) * fk;
-                                trk_filt_s[inst][1][1] += (trk_filt_s[inst][1][0] - trk_filt_s[inst][1][1]) * fk;
-                                bl[n] -= trk_filt_s[inst][0][1];
-                                br[n] -= trk_filt_s[inst][1][1];
-                            }
+                            /* Keep filter state softly tracking signal at bypass so sweeping out never pops */
+                            trk_filt_s[inst][0][0] = trk_filt_s[inst][0][1] = bl[CTRL - 1];
+                            trk_filt_s[inst][1][0] = trk_filt_s[inst][1][1] = br[CTRL - 1];
                         }
                     }
                 }
@@ -2457,20 +2470,28 @@ static void block(f32 *L, f32 *R)
         }
     }
 
-    /* Master Bus GLUE (analog saturation) & WIDTH (M/S stereo width; 0% CPU when at defaults 0 / 100) */
+    /* Master Bus GLUE (analog saturation) & WIDTH (M/S stereo width; smoothed, 0% CPU at defaults 0 / 100) */
     {
-        uint8_t mg = master_glue, mw = master_width;
-        if (mg > 0) {
-            f32 drv = 1.0f + (f32)mg * 0.032f;
-            f32 inv = 1.0f / (1.0f + (f32)mg * 0.015f);
-            for (n = 0; n < CTRL; n++) {
+        static f32 mg_sm = 0.0f, mw_sm = 100.0f;
+        f32 tgt_mg = (f32)master_glue, tgt_mw = (f32)master_width;
+        f32 g0 = mg_sm, g1 = g0 + (tgt_mg - g0) * 0.18f;
+        f32 w0 = mw_sm, w1 = w0 + (tgt_mw - w0) * 0.18f;
+        if (absf(tgt_mg - g1) < 0.05f) g1 = tgt_mg;
+        if (absf(tgt_mw - w1) < 0.05f) w1 = tgt_mw;
+        mg_sm = g1;
+        mw_sm = w1;
+        if (g0 > 0.05f || g1 > 0.05f) {
+            f32 g = g0, dg = (g1 - g0) * (1.0f / (f32)CTRL);
+            for (n = 0; n < CTRL; n++, g += dg) {
+                f32 drv = 1.0f + g * 0.032f;
+                f32 inv = 1.0f / (1.0f + g * 0.015f);
                 L[n] = softclip(L[n] * drv) * inv;
                 R[n] = softclip(R[n] * drv) * inv;
             }
         }
-        if (mw < 100) {
-            f32 ws = (f32)mw * 0.01f;
-            for (n = 0; n < CTRL; n++) {
+        if (w0 < 99.95f || w1 < 99.95f) {
+            f32 ws = w0 * 0.01f, dws = (w1 - w0) * (0.01f / (f32)CTRL);
+            for (n = 0; n < CTRL; n++, ws += dws) {
                 f32 mid = (L[n] + R[n]) * 0.5f;
                 f32 side = (L[n] - R[n]) * 0.5f * ws;
                 L[n] = mid + side;

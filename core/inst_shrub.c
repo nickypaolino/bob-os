@@ -858,8 +858,8 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
         return;
     }
 
-    /* Hoisted 140 Hz LR2 mono-sub crossover; 0%-mix bypass exits immediately when K4 <= 0.005f */
-    if (k4 <= 0.005f) {
+    /* Hoisted 140 Hz LR2 mono-sub crossover; 0..50% = clean dry mono sub, 50..100% = chorus/flanger/OTT */
+    if (k4 <= 0.50f) {
         for (i = 0; i < n; i++) {
             f32 xl = l[i], xr = r[i], lo_l, bp_l, lo_r, bp_r, sub, hi_l, hi_r;
             lo_l = sh_svf_tick(&post_xo_sub, post_xo_l, xl, &bp_l);
@@ -878,25 +878,26 @@ static SMALL void shrub_post(const Blk *b, f32 *l, f32 *r, int n)
     }
 
     {
+        f32 kw = (k4 - 0.50f) * 2.0f;
         f32 wet, dry, rate, base_dly, depth, fb_amt = 0.0f;
         f32 dl_tgt, dr_tgt, dl, dr_, ddl, ddr;
         int is_flange = (algo == SH_CELL);
         int is_ott = (algo == SH_GROWL || algo == SH_RAVE);
-        f32 ott_wet = (algo == SH_RAVE ? 0.58f : 0.45f) * sat(k4 * 1.15f);
+        f32 ott_wet = (algo == SH_RAVE ? 0.58f : 0.45f) * sat(kw * 1.15f);
 
         if (is_flange) {
             rate = 0.34f; base_dly = 96.0f; depth = 64.0f;
-            wet = 0.36f * k4; dry = 1.0f - 0.25f * wet;
-            fb_amt = (k2 < 0.50f ? -1.0f : 1.0f) * (0.25f + 0.35f * k4);
+            wet = 0.36f * kw; dry = 1.0f - 0.25f * wet;
+            fb_amt = (k2 < 0.50f ? -1.0f : 1.0f) * (0.25f + 0.35f * kw);
         } else if (algo == SH_OXIDE) {
             rate = 0.55f; base_dly = 280.0f; depth = 88.0f;
-            wet = 0.44f * k4; dry = 1.0f - 0.25f * wet;
+            wet = 0.44f * kw; dry = 1.0f - 0.25f * wet;
         } else if (algo == SH_SYNC || algo == SH_SPEC) {
             rate = 0.32f; base_dly = 420.0f; depth = 24.0f;
-            wet = (algo == SH_SPEC ? 0.52f : 0.38f) * k4; dry = 1.0f - 0.22f * wet;
+            wet = (algo == SH_SPEC ? 0.52f : 0.38f) * kw; dry = 1.0f - 0.22f * wet;
         } else {
             rate = 0.48f; base_dly = 340.0f; depth = 95.0f;
-            wet = (algo == SH_REESE || algo == SH_RAVE ? 0.50f : 0.36f) * k4;
+            wet = (algo == SH_REESE || algo == SH_RAVE ? 0.50f : 0.36f) * kw;
             dry = 1.0f - 0.25f * wet;
         }
 

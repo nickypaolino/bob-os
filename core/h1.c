@@ -2,13 +2,39 @@
 #include "internal.h"
 #include "seq.h"
 
+SMALL const uint8_t *h1_knob_default(int inst, int algo)
+{
+    /* Targeted sweet-spot overrides for specialized algorithms where def.knob0 lands on a boundary */
+    static const uint8_t K_URCHIN_KICK[4]  = {18, 55, 45, 25};
+    static const uint8_t K_URCHIN_COMB[4]  = {25, 42, 28, 30};
+    static const uint8_t K_URCHIN_SWARM[4] = {30, 48, 45, 28};
+    static const uint8_t K_BUSH_COMB[4]    = {35, 55, 65, 35};
+    static const uint8_t K_BUSH_RAVE[4]    = {42, 62, 72, 40};
+    static const uint8_t K_SLAB_TINE[4]    = {68, 22, 48, 28};
+    static const uint8_t K_ORBIT_SHUT[4]   = {52, 58, 45, 35};
+    if (inst == 7) {                             /* URCHIN */
+        if (algo == 2) return K_URCHIN_KICK;
+        if (algo == 7) return K_URCHIN_COMB;
+        if (algo == 8) return K_URCHIN_SWARM;
+    } else if (inst == 15) {                     /* BUSH */
+        if (algo == 6) return K_BUSH_COMB;
+        if (algo == 8) return K_BUSH_RAVE;
+    } else if (inst == 14 && algo == 7)          /* SLAB TINE m7 */
+        return K_SLAB_TINE;
+    else if (inst == 1 && algo == 8)             /* ORBIT SHUTTER */
+        return K_ORBIT_SHUT;
+    return insts[inst]->def.knob0;
+}
+
 SMALL void knobs_default(int inst, int algo)
 {
     int a, k;
     for (a = 0; a < NALGO; a++)
-        if (algo < 0 || a == algo)
+        if (algo < 0 || a == algo) {
+            const uint8_t *d = h1_knob_default(inst, a);
             for (k = 0; k < 4; k++)
-                KNOBS(inst, a)[k] = insts[inst]->def.knob0[k];
+                KNOBS(inst, a)[k] = d[k];
+        }
 }
 
 SMALL void inst_mod_default(int i)

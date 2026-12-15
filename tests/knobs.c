@@ -50,7 +50,7 @@ static void set4(int a, int b, int c, int d)
 static int are(int a, int b, int c, int d) { return knob(0) == a && knob(1) == b && knob(2) == c && knob(3) == d; }
 static int as_new(void)                          /* the algorithm in hand has the knobs its instrument starts with */
 {
-    const uint8_t *d = insts[h1_instrument()]->def.knob0;
+    const uint8_t *d = h1_knob_default(h1_instrument(), h1_algorithm());
     return are(d[0], d[1], d[2], d[3]);
 }
 static void to(int inst, int algo)
@@ -200,7 +200,7 @@ int main(void)
             ok &= st.ip[i].algo == 0 && st.ink[i][0] == insts[i]->ink[0];
             for (a = 0; a < NALGO; a++)
                 for (k = 0; k < 4; k++)
-                    ok &= st.knob[i][a][k] == insts[i]->def.knob0[k];
+                    ok &= st.knob[i][a][k] == h1_knob_default(i, a)[k];
         }
         CHECK(ok, "TILT and SLAB come up as new");
         CHECK(h1_state_load(blob6 + 1, 1879u) != 0, "a version 6 state of the wrong size is refused");

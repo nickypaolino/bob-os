@@ -31,7 +31,7 @@ static int16_t pfx_buf[PFX_N] H1_POOL;
 static uint32_t pfx_w;
 static volatile uint16_t pfx_mask;
 static uint16_t pfx_prev;
-static f32 pfx_wet, pfx_pos, pfx_spd, pfx_ph, pfx_swp;
+static f32 pfx_wet, pfx_pos, pfx_spd, pfx_ph, pfx_swp, pfx_gg = 1.0f;
 static f32 pfx_lp[2][2], pfx_hp[2][2], pfx_hl, pfx_hr;
 static int pfx_hc;
 static uint32_t pfx_loop_start, pfx_loop_len;
@@ -84,7 +84,7 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm, uint16_t pm)
         if (act >= 0 && act <= 3) {
             uint32_t ll = (uint32_t)(beat_s * RPT_BEATS[act]);
             if (ll < 128u) ll = 128u;
-            if (ll > PFX_N - 32u) ll = PFX_N - 32u;
+            while (ll > PFX_N - 32u) ll >>= 1;   /* keep RPT 1/4 tempo-locked at slow BPMs without extra RAM */
             pfx_loop_len = ll;
             pfx_loop_start = (pfx_w - ll) & (PFX_N - 1u);
             pfx_pos = 0.0f;
@@ -130,8 +130,11 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm, uint16_t pm)
         dw = (w1 - w0) * (1.0f / (f32)CTRL);
         for (n = 0, w = w0; n < CTRL; n++, w += dw) {
             f32 dl = l[n], dr = r[n], wl = dl, wr = dr;
-            if (act >= 0 && act <= 3) {          /* Beat Repeat 1/4 .. 1/32 */
+            if (act >= 0 && act <= 3) {          /* Beat Repeat 1/4 .. 1/32 (4ms edge window prevents wrap clicks) */
+                f32 edge = minf(pfx_pos, (f32)pfx_loop_len - pfx_pos);
+                f32 env = edge < 88.0f ? edge * (1.0f / 88.0f) : 1.0f;
                 pfx_read((f32)pfx_loop_start + pfx_pos, &wl, &wr);
+                wl *= env; wr *= env;
                 pfx_pos += 0.5f;
                 if (pfx_pos >= (f32)pfx_loop_len) pfx_pos -= (f32)pfx_loop_len;
             } else if (act == 4) {               /* TAPE STOP */
@@ -145,13 +148,17 @@ static void pfx_process(f32 *l, f32 *r, f32 bpm, uint16_t pm)
                 pfx_read(pfx_pos, &wl, &wr);
                 pfx_pos += 0.25f;
                 if (pfx_pos >= (f32)PFX_N) pfx_pos -= (f32)PFX_N;
-            } else if (act == 6) {               /* REVERSE */
+            } else if (act == 6) {               /* REVERSE (4ms edge window prevents wrap clicks) */
+                f32 edge = minf(pfx_pos, (f32)pfx_loop_len - pfx_pos);
+                f32 env = edge < 88.0f ? edge * (1.0f / 88.0f) : 1.0f;
                 pfx_read((f32)pfx_loop_start + pfx_pos, &wl, &wr);
+                wl *= env; wr *= env;
                 pfx_pos -= 0.5f;
                 if (pfx_pos < 0.0f) pfx_pos += (f32)pfx_loop_len;
-            } else if (act == 7) {               /* GATE 1/16 */
-                f32 g = pfx_ph < 0.45f ? 1.0f : 0.05f;
-                wl = dl * g; wr = dr * g;
+            } else if (act == 7) {               /* GATE 1/16 (~2ms slew prevents hard-edge clicks) */
+                f32 tgt_g = pfx_ph < 0.45f ? 1.0f : 0.05f;
+                pfx_gg += (tgt_g - pfx_gg) * 0.012f;
+                wl = dl * pfx_gg; wr = dr * pfx_gg;
                 pfx_ph = fractf(pfx_ph + step_hz / SRf);
             } else if (act == 8) {               /* LPF SWP */
                 pfx_lp[0][0] += (dl - pfx_lp[0][0]) * swp_k;
