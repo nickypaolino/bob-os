@@ -163,6 +163,7 @@ static SMALL int set_encoder(int enc, int d)
                             urchin_load_preset(st.ip[7].algo);
                         else if (st.inst == 15)
                             bush_load_init();
+                        sq_touch();
                         vis.algo_prev = alg;
                         vis.algo = st.ip[st.inst].algo;
                         vis.algo_t = 0.0f;
@@ -406,7 +407,11 @@ static SMALL APART void draw_settings_hub(void)
         g_line(120.0f, 94.0f, 120.0f, 123.0f, 1.0f, 0.16f);
         d = put_s(buf, "CLK "); put_s(d, O_MCLK[opt[OPT_CLK] & 3]);
         fit_text(63.0f, 96.0f, buf, 9.0f, 94.0f, 0.88f);
-        d = put_i(buf, st.glo[0]); put_s(d, " BPM");
+        {
+            int bpm_v = ((opt[OPT_CLK] == 1 || opt[OPT_CLK] == 3) && eng_ext_bpm() > 1.0f)
+                      ? (int)(eng_ext_bpm() + 0.5f) : (int)st.glo[0];
+            d = put_i(buf, bpm_v); put_s(d, " BPM");
+        }
         fit_text(63.0f, 111.0f, buf, 7.5f, 94.0f, 0.52f);
         fit_text(177.0f, 96.0f, opt[OPT_MAP] ? "GM DRUM 35-59" : "CHROM MAP", 9.0f, 100.0f, 0.88f);
         fit_text(177.0f, 111.0f, multi ? "CH 1-8 PER TRK" : "SINGLE CHANNEL", 7.5f, 106.0f, 0.52f);

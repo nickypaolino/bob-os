@@ -1472,12 +1472,17 @@ static void bush_mat_scroll_sync(void)
 static SMALL void ui_encoder(int enc, int d)
 {
     int step1 = d > 0 ? 1 : -1;
-    int bush_dom = st.inst == 15 && !mix_open && !set_open && !pt_held && pt_latch < 0 && !pt_erase &&
-                   !pat_grid_shown() &&
-                   ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX);
-    int sub_edit = !mix_open && !set_open && !pt_held && pt_latch < 0 && !pt_erase &&
-                   ((bush_dom && enc != H1_ENC_PRESET) ||
-                    (enc >= H1_ENC_K1 &&
+    int bush_dom_raw = st.inst == 15 && !mix_open && !set_open && !pt_held && pt_latch < 0 &&
+                       !pat_grid_shown() &&
+                       ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX);
+    int bush_dom = bush_dom_raw && !pt_erase;
+    int urch_fm_k = page == PG_HOME && st.inst == 7 && urch_fm_page > 0 &&
+                    !mix_open && !set_open && !pt_held && pt_latch < 0 && !pat_grid_shown() &&
+                    enc >= H1_ENC_K1;
+    int sub_edit = !mix_open && !set_open && !pt_held && pt_latch < 0 &&
+                   ((bush_dom_raw && enc != H1_ENC_PRESET) ||
+                    urch_fm_k ||
+                    (!pt_erase && enc >= H1_ENC_K1 &&
                      ((page == PG_LFO && (lfo_sub || lfo_cfg_pin || (btn_held & (1u << H1_BTN_EDIT)))) ||
                       (page == PG_MIDI && ui_midi2_active()) ||
                       (page == PG_PLAY && ui_prefs2_active()) ||
@@ -1509,6 +1514,7 @@ static SMALL void ui_encoder(int enc, int d)
                 int nb = ((int)bp->osc[1].bank + step1 + NALGO) % NALGO;
                 bp->osc[1].bank = (uint8_t)nb;
                 toast(insts[15]->algo[nb], 0, 0, 0, nb);
+                sq_touch();
                 mark_dirty();
                 break;
             }
@@ -1522,6 +1528,7 @@ static SMALL void ui_encoder(int enc, int d)
                     bp->noise_col = (uint8_t)nn;
                     toast(BUSH_NOISE_NAMES[nn], 0, 0, 0, -1);
                 }
+                sq_touch();
                 mark_dirty();
                 break;
             }
@@ -1529,6 +1536,7 @@ static SMALL void ui_encoder(int enc, int d)
                 int nf = ((int)bp->flt_type + step1 + 14) % 14;
                 bp->flt_type = (uint8_t)nf;
                 toast(BUSH_FLT_NAMES[nf], 0, 0, 0, -1);
+                sq_touch();
                 mark_dirty();
                 break;
             }
@@ -1536,6 +1544,7 @@ static SMALL void ui_encoder(int enc, int d)
                 int nm = ((int)bp->lfo[bush_lfo_tab].mode + step1 + 3) % 3;
                 bp->lfo[bush_lfo_tab].mode = (uint8_t)nm;
                 toast(BUSH_LFO_MODES[nm], 0, 0, 0, -1);
+                sq_touch();
                 mark_dirty();
                 break;
             }
@@ -1544,12 +1553,6 @@ static SMALL void ui_encoder(int enc, int d)
         break;
     case H1_ENC_SELECT:
         if (bush_dom) {
-            if ((btn_held & (1u << H1_BTN_EDIT)) && page == PG_HOME && bush_edit_tab > 0) {
-                btn_fired[H1_BTN_EDIT] = 2;
-                bush_edit_tab = (uint8_t)((((int)bush_edit_tab - 1 + step1) % 4 + 4) % 4 + 1);
-                mark_dirty();
-                break;
-            }
             if ((btn_held & (1u << H1_BTN_ENV)) && page == PG_ENV) {
                 btn_fired[H1_BTN_ENV] = 2;
                 bush_env_tab = (uint8_t)((((int)bush_env_tab + step1) % 3 + 3) % 3);
@@ -1826,13 +1829,38 @@ static SMALL void ui_encoder(int enc, int d)
                     else if (i == 2) sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_SPACE, iclamp((int)tk->send_space + step, 0, 100));
                     else sq_post(SQ_TRACK_SET, sqi.sel, SQT_SEND_ECHO, iclamp((int)tk->send_echo + step, 0, 100));
                 }
+                sq_touch();
                 mark_dirty();
             }
+        } else if (bush_dom_raw && pt_erase) {
+            /* Exact per-tab Live Erase on BUSH EDIT/ENV/LFO/FX (never mis-erase wrong SQP_*) */
+            int ep = -1;
+            if (page == PG_HOME && bush_edit_tab == 1 && (bush_edit_dot[0] & 3) == 0) {
+                if (i == 0) ep = SQP_K1;
+                else if (i == 2) ep = SQP_K2;
+            } else if (page == PG_HOME && bush_edit_tab == 3 && (bush_edit_dot[2] & 1) == 0 && i == 2) {
+                ep = SQP_K4;
+            } else if (page == PG_HOME && bush_edit_tab == 4 && (bush_edit_dot[3] & 3) == 0 && i == 0) {
+                ep = SQP_K3;
+            } else if (page == PG_ENV && bush_env_tab == 0 && (bush_env_dot[0] & 1) == 0) {
+                ep = SQP_ATK + i;
+            } else if (page == PG_FX) {
+                if (bush_fx_tab == 0)
+                    ep = (i == 0) ? SQP_ECHO : (i == 1) ? SQP_TIME : (i == 2) ? SQP_TONE : -1;
+                else
+                    ep = (i == 0) ? SQP_SPACE : (i == 1) ? SQP_TONE : -1;
+            }
+            if (ep >= 0)
+                sq_post(SQ_ERASE, ep, 0, 0);
         } else if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
             uint8_t fp[5];
             urchin_fm_get(fp);
             active_col = i;
-            if (urch_fm_page == 1) {
+            if (pt_erase) {
+                static const int FM1_P[4] = {SQP_URCH_HARM, SQP_K2, SQP_URCH_SNAP, SQP_K3};
+                static const int FM2_P[4] = {SQP_URCH_MIX, SQP_URCH_DETN, SQP_K1, SQP_URCH_RES};
+                sq_post(SQ_ERASE, urch_fm_page == 1 ? FM1_P[i] : FM2_P[i], 0, 0);
+            } else if (urch_fm_page == 1) {
                 /* FM 1: HARM, MOD, SNAP, TONE */
                 if (i == 0) { int nv = iclamp((int)fp[0] + accel(enc, d), 0, 100); urchin_fm_set(0, nv); sq_post(SQ_AUTO, SQP_URCH_HARM, nv, 0); mark_dirty(); }
                 else if (i == 1) { int nv = iclamp((int)KNOBS_NOW(7)[1] + accel(enc, d), 0, 100); set_knob(1, nv); sq_post(SQ_AUTO, SQP_K2, nv, 0); }
@@ -1880,6 +1908,24 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     d = buf[enc];
     d[0] = 0;
     tx = d;
+    if (boot_stage == BOOT_SLOTS && enc == H1_ENC_SELECT) {
+        v = slot_cur; b = 3; nm = "SLOT";
+        d[0] = 'S'; d[1] = (char)('1' + (slot_cur & 3)); d[2] = 0;
+        if (lo) *lo = a;
+        if (hi) *hi = b;
+        if (name) *name = nm;
+        if (text) *text = tx;
+        return v;
+    }
+    if (set_open && enc == H1_ENC_SELECT) {
+        static const char *const STAB[4] = {"MIDI", "STUDIO", "DSP", "SYS"};
+        v = set_tab; b = 3; nm = "SETTINGS"; tx = STAB[set_tab & 3];
+        if (lo) *lo = a;
+        if (hi) *hi = b;
+        if (name) *name = nm;
+        if (text) *text = tx;
+        return v;
+    }
     if (mix_open) {
         const SqPattern *p = sq_pattern();
         static const char *const TKN[8] = {"T1 LVL", "T2 LVL", "T3 LVL", "T4 LVL", "T5 LVL", "T6 LVL", "T7 LVL", "T8 LVL"};
@@ -1971,6 +2017,124 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         if (text) *text = tx;
         return v;
     }
+    if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
+        uint8_t fp[5];
+        urchin_fm_get(fp);
+        if (enc == H1_ENC_SELECT) {
+            if (urch_fm_page == 1) {
+                v = st.ip[7].algo; b = NALGOS(7) - 1; nm = "PRESET"; tx = insts[7]->algo[v];
+            } else {
+                v = urchin_algo_get(); a = 1; b = 8; nm = "ALGO"; put_i(d, v);
+            }
+        } else if (enc >= H1_ENC_K1) {
+            int i = enc - H1_ENC_K1;
+            b = 100;
+            if (urch_fm_page == 1) {
+                static const char *const N1[4] = {"HARM", "MOD", "SNAP", "TONE"};
+                nm = N1[i];
+                v = i == 0 ? fp[0] : i == 1 ? KNOBS_NOW(7)[1] : i == 2 ? fp[1] : KNOBS_NOW(7)[2];
+                put_i(d, (i == 0 || i == 3) ? v - 50 : v);
+            } else {
+                static const char *const N2[4] = {"MIX", "DETN", "RATIO", "RES"};
+                nm = N2[i];
+                v = i == 0 ? fp[2] : i == 1 ? fp[3] : i == 2 ? KNOBS_NOW(7)[0] : fp[4];
+                put_i(d, i == 1 ? v - 50 : v);
+            }
+        } else if (enc == H1_ENC_PRESET) {
+            v = st.inst; b = NINST - 1; nm = "PRESETS"; tx = insts[st.inst]->name;
+        } else {
+            v = st.ip[7].algo; b = NALGOS(7) - 1; nm = "ALGORITHM"; tx = insts[7]->algo[v];
+        }
+        if (lo) *lo = a;
+        if (hi) *hi = b;
+        if (name) *name = nm;
+        if (text) *text = tx;
+        return v;
+    }
+    if (st.inst == 15 && !pat_grid_shown() &&
+        ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX)) {
+        const BushPatch *bp = bush_patch();
+        if (enc == H1_ENC_SELECT) {
+            if (page == PG_HOME) {
+                int ti = (int)bush_edit_tab - 1;
+                v = bush_edit_dot[ti]; b = ti == 2 ? 1 : 3; nm = "PAGE"; put_i(d, v + 1);
+            } else if (page == PG_ENV) {
+                v = bush_env_tab < 2 ? bush_env_dot[bush_env_tab] : bush_mat_dot;
+                b = bush_env_tab < 2 ? 1 : 2; nm = "PAGE"; put_i(d, v + 1);
+            } else if (page == PG_LFO) {
+                v = bush_lfo_tab < 2 ? bush_lfo_dot[bush_lfo_tab] : bush_mat_dot;
+                b = bush_lfo_tab < 2 ? 3 : 2; nm = "PAGE"; put_i(d, v + 1);
+            } else {
+                v = bush_fx_tab; b = 1; nm = "FX TAB"; tx = v ? "REVERB" : "DELAY";
+            }
+        } else if (enc >= H1_ENC_K1) {
+            int i = enc - H1_ENC_K1;
+            b = 100;
+            if (page == PG_HOME && bush_edit_tab == 1) {
+                static const char *const NA[4] = {"WT POS", "WARP", "AMT", "LEVEL"};
+                nm = NA[i];
+                v = i == 0 ? bp->osc[0].pos : i == 1 ? bp->osc[0].warp_mode : i == 2 ? bp->osc[0].warp_amt : bp->osc[0].level;
+                if (i == 1) { b = 7; tx = BUSH_WARP_NAMES[v < 8 ? v : 0]; } else put_i(d, v);
+            } else if (page == PG_HOME && bush_edit_tab == 2) {
+                static const char *const NB_[4] = {"B POS", "B WARP", "B AMT", "B LVL"};
+                nm = NB_[i];
+                v = i == 0 ? bp->osc[1].pos : i == 1 ? bp->osc[1].warp_mode : i == 2 ? bp->osc[1].warp_amt : bp->osc[1].level;
+                if (i == 1) { b = 7; tx = BUSH_WARP_NAMES[v < 8 ? v : 0]; } else put_i(d, v);
+            } else if (page == PG_HOME && bush_edit_tab == 3) {
+                static const char *const NS[4] = {"SHAPE", "OCT", "SUB LVL", "BUS"};
+                nm = NS[i];
+                if (i == 0) { v = bp->sub_shape; b = 5; tx = BUSH_SUB_NAMES[v < 6 ? v : 0]; }
+                else if (i == 1) { v = bp->sub_oct; a = -2; b = 2; put_i(d, v); }
+                else if (i == 2) { v = bp->sub_lvl; put_i(d, v); }
+                else { static const char *const BUSN[3] = {"FILT", "FX", "DRY"}; v = bp->sub_bus; b = 2; tx = BUSN[v < 3 ? v : 0]; }
+            } else if (page == PG_HOME && bush_edit_tab == 4) {
+                static const char *const NF[4] = {"CUTOFF", "RES", "DRIVE", "MIX"};
+                nm = NF[i];
+                v = i == 0 ? bp->flt_cut : i == 1 ? bp->flt_res : i == 2 ? bp->flt_drv : bp->flt_mix;
+                put_i(d, v);
+            } else if (page == PG_ENV && bush_env_tab < 2) {
+                const BushEnv *e = &bp->env[bush_env_tab];
+                static const char *const NE[4] = {"ATTACK", "DECAY", "SUSTAIN", "RELEASE"};
+                nm = NE[i];
+                v = i == 0 ? e->atk : i == 1 ? e->dec : i == 2 ? e->sus : e->rel;
+                put_i(d, v);
+            } else if (page == PG_LFO && bush_lfo_tab < 2) {
+                const BushLfo *l = &bp->lfo[bush_lfo_tab];
+                static const char *const NL[4] = {"RATE", "SKEW", "MODE", "DEPTH"};
+                nm = NL[i];
+                if (i == 0) { v = l->rate; put_i(d, v); }
+                else if (i == 1) { v = l->skew; put_i(d, v); }
+                else if (i == 2) { v = l->mode; b = 2; tx = BUSH_LFO_MODES[v < 3 ? v : 0]; }
+                else { v = l->depth; put_i(d, v); }
+            } else if (page == PG_FX) {
+                const uint8_t *fx = sq_pattern()->fx;
+                if (bush_fx_tab == 0) {
+                    static const char *const NX[4] = {"ECHO", "TIME", "TONE", "LOFI"};
+                    nm = NX[i];
+                    if (i == 0) { v = fx[0]; put_i(d, v); }
+                    else if (i == 1) { v = fx[1] < 8 ? fx[1] : 0; b = 7; tx = O_TIME[v]; }
+                    else if (i == 2) { v = fx[3]; put_i(d, v - 50); }
+                    else { v = fx_echo_lofi_get(); b = 1; tx = v ? "1/2 SR" : "HI-FI"; }
+                } else {
+                    static const char *const NR[4] = {"SPACE", "TONE", "RVB SND", "DLY SND"};
+                    nm = NR[i];
+                    v = i == 0 ? fx[2] : i == 1 ? fx[3] : i == 2 ? sq_pattern()->trk[sqi.sel].send_space : sq_pattern()->trk[sqi.sel].send_echo;
+                    put_i(d, i == 1 ? v - 50 : v);
+                }
+            } else {
+                nm = "MATRIX"; tx = "";
+            }
+        } else if (enc == H1_ENC_PRESET) {
+            v = st.inst; b = NINST - 1; nm = "PRESETS"; tx = insts[st.inst]->name;
+        } else {
+            v = st.ip[15].algo; b = NALGOS(15) - 1; nm = "ALGORITHM"; tx = insts[15]->algo[v];
+        }
+        if (lo) *lo = a;
+        if (hi) *hi = b;
+        if (name) *name = nm;
+        if (text) *text = tx;
+        return v;
+    }
     switch (enc) {
     case H1_ENC_PRESET:
         v = st.inst; b = NINST - 1; nm = "PRESETS"; tx = insts[st.inst]->name;
@@ -2018,6 +2182,16 @@ SMALL void h1_control_set(int enc, int v)
     if (enc < 0 || enc >= H1_NENC)
         return;
     sq_panel_sync();                             /* (the panel first shows the track in hand) */
+    if (boot_stage == BOOT_SLOTS) {
+        if (enc == H1_ENC_SELECT)
+            slot_cur = iclamp(v, 0, 3);
+        return;
+    }
+    if (set_open) {
+        if (enc == H1_ENC_SELECT)
+            set_tab = iclamp(v, 0, 3);
+        return;
+    }
     if (mix_open) {
         int i = enc - H1_ENC_K1;
         sq_info(&sqi);
@@ -2075,6 +2249,83 @@ SMALL void h1_control_set(int enc, int v)
     }
     if (pat_control_set(enc, v))
         return;
+    if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
+        if (enc == H1_ENC_SELECT) {
+            if (urch_fm_page == 1) set_algo(iclamp(v, 0, NALGOS(7) - 1));
+            else { urchin_algo_set(iclamp(v, 1, 8)); mark_dirty(); }
+        } else if (enc >= H1_ENC_K1) {
+            int i = enc - H1_ENC_K1, nv = iclamp(v, 0, 100);
+            if (urch_fm_page == 1) {
+                if (i == 0) { urchin_fm_set(0, nv); mark_dirty(); }
+                else if (i == 1) set_knob(1, nv);
+                else if (i == 2) { urchin_fm_set(1, nv); mark_dirty(); }
+                else set_knob(2, nv);
+            } else {
+                if (i == 0) { urchin_fm_set(2, nv); mark_dirty(); }
+                else if (i == 1) { urchin_fm_set(3, nv); mark_dirty(); }
+                else if (i == 2) set_knob(0, nv);
+                else { urchin_fm_set(4, nv); mark_dirty(); }
+            }
+        }
+        return;
+    }
+    if (st.inst == 15 && !pat_grid_shown() &&
+        ((page == PG_HOME && bush_edit_tab > 0) || page == PG_ENV || page == PG_LFO || page == PG_FX)) {
+        BushPatch *bp = bush_patch();
+        if (enc == H1_ENC_SELECT) {
+            if (page == PG_HOME) {
+                int ti = (int)bush_edit_tab - 1;
+                bush_edit_dot[ti] = (uint8_t)iclamp(v, 0, ti == 2 ? 1 : 3);
+            } else if (page == PG_ENV) {
+                if (bush_env_tab < 2) bush_env_dot[bush_env_tab] = (uint8_t)iclamp(v, 0, 1);
+                else bush_mat_dot = (uint8_t)iclamp(v, 0, 2);
+            } else if (page == PG_LFO) {
+                if (bush_lfo_tab < 2) bush_lfo_dot[bush_lfo_tab] = (uint8_t)iclamp(v, 0, 3);
+                else bush_mat_dot = (uint8_t)iclamp(v, 0, 2);
+            } else {
+                bush_fx_tab = (uint8_t)iclamp(v, 0, 1);
+            }
+        } else if (enc >= H1_ENC_K1) {
+            int i = enc - H1_ENC_K1;
+            if (page == PG_HOME && bush_edit_tab == 1) {
+                if (i == 0) { bp->osc[0].pos = (uint8_t)iclamp(v, 0, 100); set_knob(0, bp->osc[0].pos); }
+                else if (i == 1) bp->osc[0].warp_mode = (uint8_t)iclamp(v, 0, 7);
+                else if (i == 2) { bp->osc[0].warp_amt = (uint8_t)iclamp(v, 0, 100); set_knob(1, bp->osc[0].warp_amt); }
+                else bp->osc[0].level = (uint8_t)iclamp(v, 0, 100);
+            } else if (page == PG_HOME && bush_edit_tab == 2) {
+                if (i == 0) bp->osc[1].pos = (uint8_t)iclamp(v, 0, 100);
+                else if (i == 1) bp->osc[1].warp_mode = (uint8_t)iclamp(v, 0, 7);
+                else if (i == 2) bp->osc[1].warp_amt = (uint8_t)iclamp(v, 0, 100);
+                else bp->osc[1].level = (uint8_t)iclamp(v, 0, 100);
+            } else if (page == PG_HOME && bush_edit_tab == 3) {
+                if (i == 0) bp->sub_shape = (uint8_t)iclamp(v, 0, 5);
+                else if (i == 1) bp->sub_oct = (int8_t)iclamp(v, -2, 2);
+                else if (i == 2) { bp->sub_lvl = (uint8_t)iclamp(v, 0, 100); set_knob(3, bp->sub_lvl); }
+                else bp->sub_bus = (uint8_t)iclamp(v, 0, 2);
+            } else if (page == PG_HOME && bush_edit_tab == 4) {
+                if (i == 0) { bp->flt_cut = (uint8_t)iclamp(v, 0, 100); set_knob(2, bp->flt_cut); }
+                else if (i == 1) bp->flt_res = (uint8_t)iclamp(v, 0, 100);
+                else if (i == 2) bp->flt_drv = (uint8_t)iclamp(v, 0, 100);
+                else bp->flt_mix = (uint8_t)iclamp(v, 0, 100);
+            } else if (page == PG_ENV && bush_env_tab < 2) {
+                BushEnv *e = &bp->env[bush_env_tab];
+                uint8_t nv = (uint8_t)iclamp(v, 0, 100);
+                if (i == 0) e->atk = nv; else if (i == 1) e->dec = nv; else if (i == 2) e->sus = nv; else e->rel = nv;
+                if (bush_env_tab == 0) st.ip[15].env[i] = nv;
+            } else if (page == PG_LFO && bush_lfo_tab < 2) {
+                BushLfo *l = &bp->lfo[bush_lfo_tab];
+                if (i == 0) l->rate = (uint8_t)iclamp(v, 0, 100);
+                else if (i == 1) l->skew = (uint8_t)iclamp(v, 0, 100);
+                else if (i == 2) l->mode = (uint8_t)iclamp(v, 0, 2);
+                else l->depth = (uint8_t)iclamp(v, 0, 100);
+            } else if (page == PG_FX && bush_fx_tab == 0 && i == 3) {
+                fx_echo_lofi_set(v ? 1 : 0);
+            }
+            sq_touch();
+        }
+        mark_dirty();
+        return;
+    }
     switch (enc) {
     case H1_ENC_PRESET:
         v = iclamp(v, 0, NINST - 1);

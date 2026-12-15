@@ -2191,6 +2191,7 @@ static SMALL uint32_t used_mask(void)
 }
 
 SMALL uint32_t sq_gen(void) { return gen; }
+SMALL void sq_touch(void) { gen++; }
 
 static SMALL uint32_t size_of_mask(uint32_t m)
 {
@@ -2434,6 +2435,9 @@ SMALL uint32_t h1_bank_gen(void) { return sq_gen(); }
 SMALL void h1_bank_clear(void)
 {
     sq_reset();
+    bush_load_init();
+    urchin_load_preset(0);
+    fx_echo_lofi_set(0);
     if (st.seq[0] == SEQ_STEP)
         sq_enter();
 }
@@ -2448,6 +2452,9 @@ SMALL void h1_bank_clear_slot(int slot)
     };
     int s = slot & 3, p, t;
     sq_reset();
+    bush_load_init();
+    urchin_load_preset(0);
+    fx_echo_lofi_set(0);
     for (p = 0; p < SQ_PATTERNS; p++)
         for (t = 0; t < SQ_TRACKS; t++)
             bank.pat[p].trk[t].part = (uint8_t)(KIT[s][t] * NALGO);

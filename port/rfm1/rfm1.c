@@ -179,6 +179,59 @@ static int c_flash_sync(void)
     return 1;
 }
 
+/* ---- 4-slot RAM Cartridge Bay (H1SlotOps) for .rfm1 hosts ---------------------------------- */
+#define RFM1_SLOTS 4
+#define RFM1_SLOT_CAP 32768u
+static uint8_t  rfm1_slot_buf[RFM1_SLOTS][RFM1_SLOT_CAP];
+static uint32_t rfm1_slot_len[RFM1_SLOTS];
+static H1SlotMeta rfm1_slot_meta[RFM1_SLOTS];
+static int rfm1_slot_act = 0;
+
+static int rfm1_s_active(void) { return rfm1_slot_act; }
+static int rfm1_s_meta(int s, H1SlotMeta *m)
+{
+    if ((uint32_t)s >= RFM1_SLOTS || !m) return -1;
+    *m = rfm1_slot_meta[s];
+    return 0;
+}
+static int rfm1_s_save(int s)
+{
+    uint32_t sz;
+    if ((uint32_t)s >= RFM1_SLOTS) return -1;
+    sz = h1_bank_size();
+    if (sz > RFM1_SLOT_CAP) return -1;
+    h1_bank_read(0, rfm1_slot_buf[s], sz);
+    rfm1_slot_len[s] = sz;
+    rfm1_slot_meta[s].used = 1;
+    h1_bank_meta(&rfm1_slot_meta[s].bpm, &rfm1_slot_meta[s].pat_mask, &rfm1_slot_meta[s].trk_cnt);
+    rfm1_slot_act = s;
+    return 0;
+}
+static int rfm1_s_load(int s)
+{
+    if ((uint32_t)s >= RFM1_SLOTS) return -1;
+    rfm1_slot_act = s;
+    if (rfm1_slot_meta[s].used && rfm1_slot_len[s])
+        return h1_bank_load(rfm1_slot_buf[s], rfm1_slot_len[s]);
+    h1_bank_clear_slot(s);
+    return 0;
+}
+static int rfm1_s_del(int s)
+{
+    if ((uint32_t)s >= RFM1_SLOTS) return -1;
+    rfm1_slot_len[s] = 0;
+    memset(&rfm1_slot_meta[s], 0, sizeof rfm1_slot_meta[s]);
+    if (s == rfm1_slot_act)
+        h1_bank_clear();
+    return 0;
+}
+static int rfm1_s_trash(void) { return -1; }
+static int rfm1_s_busy(void) { return 0; }
+static int rfm1_s_undo(void) { return -1; }
+static const H1SlotOps rfm1_slot_ops = {
+    rfm1_s_active, rfm1_s_meta, rfm1_s_trash, rfm1_s_busy, rfm1_s_load, rfm1_s_save, rfm1_s_del, rfm1_s_undo
+};
+
 /* ---- the panel ------------------------------------------------------------------------------ */
 static uint32_t keys_was, btn_was;
 static uint32_t gain_q12 = 2560;         /* MASTER's gain, 4096 = unity */
@@ -280,6 +333,7 @@ static void c_init(int demo)
     if (!panel.master)
         panel.master = 820;
     h1_init(44100);
+    h1_slot_ops(&rfm1_slot_ops);
     state_in();
     keys_was = btn_was = 0;
     ms_now = 0;

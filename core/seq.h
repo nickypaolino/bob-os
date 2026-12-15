@@ -253,3 +253,4 @@ uint32_t sq_bank_size(void);
 void sq_bank_read(uint32_t off, uint8_t *dst, uint32_t n);
 int sq_bank_load(const uint8_t *b, uint32_t n);
 uint32_t sq_gen(void);                    /* moves whenever a pattern changes */
+void sq_touch(void);                      /* bump gen on per-slot synth/FX edits */

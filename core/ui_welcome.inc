@@ -153,7 +153,7 @@ static SMALL int boot_button(int btn, int down)
             int act = (slot_ops && slot_ops->active) ? slot_ops->active() : -1;
             H1SlotMeta m;
             int occ = (slot_ops && slot_ops->meta && slot_ops->meta(slot_cur, &m) == 0 && m.used);
-            if ((btn_held >> H1_BTN_EDIT & 1u) || slot_cur == act || !occ) {
+            if (slot_cur == act || !occ) {
                 slots_do_save(slot_cur);
             } else {
                 slot_save_hold = 1;

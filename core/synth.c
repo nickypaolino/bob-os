@@ -271,6 +271,7 @@ static const Blk *part_set(int part);
 volatile f32 eng_bend, eng_wheel;
 static f32 midi_at_tgt, midi_at_s;
 static f32 clk_ext_bpm, clk_ext_phase, clk_tx_acc;
+f32 eng_ext_bpm(void) { return clk_ext_bpm; }
 static uint32_t clk_ext_age;
 static int clk_tx_was_playing;
 static f32 att_tab[101], kd_tab[101], kr_tab[101], matt_tab[101], mdec_tab[101];

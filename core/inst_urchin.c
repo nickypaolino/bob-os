@@ -8,6 +8,7 @@
  *   K4 DRIVE   0-65% zero-DC asymmetric overdrive + drum snap, 65-100% hot sat + SRR/bitcrush
  */
 #include "internal.h"
+#include "seq.h"
 #include "dsp.h"
 #include "seq.h"
 
@@ -94,8 +95,10 @@ SMALL void urchin_fm_get(uint8_t out[5])
 }
 SMALL void urchin_fm_set(int idx, int val)
 {
-    if ((uint32_t)idx < 5u)
+    if ((uint32_t)idx < 5u) {
         urch_fm_p[idx] = (uint8_t)iclamp(val, 0, 100);
+        sq_touch();
+    }
 }
 SMALL int urchin_algo_get(void)
 {
@@ -104,6 +107,7 @@ SMALL int urchin_algo_get(void)
 SMALL void urchin_algo_set(int algo1_8)
 {
     urch_algo_id = (uint8_t)iclamp(algo1_8, 1, 8);
+    sq_touch();
 }
 SMALL void urchin_load_preset(int preset)
 {
@@ -123,6 +127,7 @@ SMALL void urchin_load_init(void)
     urch_fm_p[3] = 50;           /* DETN 0 */
     urch_fm_p[4] = 0;            /* RES 0 */
     urch_init_on = 1;
+    sq_touch();
 }
 SMALL int urchin_is_init(void)
 {
