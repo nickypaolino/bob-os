@@ -1373,19 +1373,19 @@ static SMALL void ui_encoder(int enc, int d)
     default: {
         int i = enc - H1_ENC_K1;
         if (page == PG_HOME && st.inst == 7 && urch_fm_page > 0) {
-            uint8_t fp[4];
+            uint8_t fp[5];
             urchin_fm_get(fp);
             active_col = i;
             if (urch_fm_page == 1) {
                 if (i == 0) urchin_fm_set(0, (int)fp[0] + accel(enc, d));               /* HARM */
-                else if (i == 1) set_knob(1, KNOBS_NOW(7)[1] + accel(enc, d));        /* MOD (DEPTH) */
-                else if (i == 2) urchin_fm_set(1, (int)fp[1] + accel(enc, d));        /* SNAP */
-                else set_knob(2, KNOBS_NOW(7)[2] + accel(enc, d));                    /* TONE (BASE-W) */
+                else if (i == 1) urchin_fm_set(2, (int)fp[2] + accel(enc, d));        /* MIX (X/Y) */
+                else if (i == 2) set_knob(1, KNOBS_NOW(7)[1] + accel(enc, d));        /* MOD (DEPTH) */
+                else urchin_fm_set(3, (int)fp[3] + accel(enc, d));                    /* DETN */
             } else {
-                if (i == 0) urchin_fm_set(2, (int)fp[2] + accel(enc, d));             /* MIX (X/Y) */
-                else if (i == 1) urchin_fm_set(3, (int)fp[3] + accel(enc, d));        /* DETN */
-                else if (i == 2) set_knob(0, KNOBS_NOW(7)[0] + accel(enc, d));        /* RATIO */
-                else set_knob(3, KNOBS_NOW(7)[3] + accel(enc, d));                    /* DRIVE */
+                if (i == 0) urchin_fm_set(1, (int)fp[1] + accel(enc, d));             /* SNAP */
+                else if (i == 1) set_knob(0, KNOBS_NOW(7)[0] + accel(enc, d));        /* RATIO */
+                else if (i == 2) set_knob(2, KNOBS_NOW(7)[2] + accel(enc, d));        /* TONE (BASE-W) */
+                else urchin_fm_set(4, (int)fp[4] + accel(enc, d));                    /* RES */
             }
         } else if (page == PG_HOME)
             set_knob(i, KNOBS_NOW(st.inst)[i] + accel(enc, d));
@@ -1970,13 +1970,13 @@ static SMALL void draw_page_graphic(int pg, f32 intro)
     g_dim(1.0f);
 }
 
-/* ELEKTRIK URCHIN Option 1 Split Matrix FM Edit Page (FM 1: HARM/MOD/SNAP/TONE, FM 2: MIX/DETN/RATIO/DRIVE) */
+/* ELEKTRIK URCHIN Option 1 Split Matrix FM Edit Page (FM 1: HARM/MIX/MOD/DETN, FM 2: SNAP/RATIO/TONE/RES) */
 static SMALL void draw_urchin_fm_page(void)
 {
-    static const char *const N1[4] = {"HARM", "MOD", "SNAP", "TONE"};
-    static const char *const N2[4] = {"MIX", "DETN", "RATIO", "DRIVE"};
+    static const char *const N1[4] = {"HARM", "MIX", "MOD", "DETN"};
+    static const char *const N2[4] = {"SNAP", "RATIO", "TONE", "RES"};
     static const char *const RAT_LBL[9] = {"1:2:4", "0.5:2", "MIN7", "1:2:3", "1:2:2", "3:7:1", "1.4:3.5", "COMB", "4X UN"};
-    uint8_t fp[4];
+    uint8_t fp[5];
     int algo = st.ip[7].algo < NALGO ? st.ip[7].algo : 0;
     const uint8_t *kn = KNOBS_NOW(7);
     const char *title = inst_urchin.algo[algo];
@@ -2084,15 +2084,15 @@ static SMALL void draw_urchin_fm_page(void)
         char vb[12];
         int v, bip = 0;
         if (urch_fm_page == 1) {
-            if (i == 0) { v = (int)fp[0] - 50; bip = 1; }
-            else if (i == 1) v = kn[1];
-            else if (i == 2) v = fp[1];
-            else { v = (int)kn[2] - 50; bip = 1; }
+            if (i == 0) { v = (int)fp[0] - 50; bip = 1; }      /* HARM */
+            else if (i == 1) v = fp[2];                        /* MIX */
+            else if (i == 2) v = kn[1];                        /* MOD */
+            else { v = (int)fp[3] - 50; bip = 1; }             /* DETN */
         } else {
-            if (i == 0) v = fp[2];
-            else if (i == 1) { v = (int)fp[3] - 50; bip = 1; }
-            else if (i == 2) v = kn[0];
-            else v = kn[3];
+            if (i == 0) v = fp[1];                             /* SNAP */
+            else if (i == 1) v = kn[0];                        /* RATIO */
+            else if (i == 2) { v = (int)kn[2] - 50; bip = 1; } /* TONE */
+            else v = fp[4];                                    /* RES */
         }
         if (bip && v > 0) { vb[0] = '+'; put_i(vb + 1, v); }
         else put_i(vb, v);

@@ -366,7 +366,7 @@ uint32_t eng_voices(void);
 void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI out, on MIDI's CHAN */
 void eng_mix_meters(f32 trk[8], f32 *comp_gr);
 void eng_trk_fx_get(int trk, uint8_t *drive, uint8_t *filt);
-void urchin_fm_get(uint8_t out[4]);
+void urchin_fm_get(uint8_t out[5]);
 void urchin_fm_set(int idx, int val);
 void eng_trk_fx_set(int trk, int drive, int filt);
 void eng_master_fx_get(uint8_t *glue, uint8_t *width);

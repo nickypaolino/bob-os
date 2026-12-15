@@ -58,19 +58,19 @@ static struct {
     f32 ratio, depth, basew, drive;
     f32 ra, rb, wb, rb1, rb2;    /* operator ratio slots */
     f32 idx, scream, fb;
-    f32 harm_off, snap_mul, mix_off, detn_off;
+    f32 harm_off, snap_mul, mix_off, detn_off, res_add;
 } B;
 
-static uint8_t urch_fm_p[4] = {50, 50, 50, 50}; /* 0=HARM(-50..+50), 1=SNAP(0..100), 2=MIX(0..100), 3=DETN(-50..+50) */
+static uint8_t urch_fm_p[5] = {50, 50, 50, 50, 35}; /* 0=HARM, 1=SNAP, 2=MIX, 3=DETN, 4=RES */
 
-SMALL void urchin_fm_get(uint8_t out[4])
+SMALL void urchin_fm_get(uint8_t out[5])
 {
     int i;
-    for (i = 0; i < 4; i++) out[i] = urch_fm_p[i];
+    for (i = 0; i < 5; i++) out[i] = urch_fm_p[i];
 }
 SMALL void urchin_fm_set(int idx, int val)
 {
-    if ((uint32_t)idx < 4u)
+    if ((uint32_t)idx < 5u)
         urch_fm_p[idx] = (uint8_t)iclamp(val, 0, 100);
 }
 
@@ -127,6 +127,7 @@ static void urchin_block(const Blk *b)
     B.snap_mul = (f32)urch_fm_p[1] * 0.02f;
     B.mix_off  = ((f32)urch_fm_p[2] - 50.0f) * 0.02f;
     B.detn_off = ((f32)urch_fm_p[3] - 50.0f) * 0.02f;
+    B.res_add  = ((f32)urch_fm_p[4] - 35.0f) * (2.6f / 65.0f);
 }
 
 static void urchin_note(Voice *v, const Blk *b)
@@ -257,11 +258,11 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
     if (use_lp) {
         bw_u = sat(bw * (1.0f / 0.45f));
         bw_mix = sat((0.45f - bw) * (1.0f / 0.04f));
-        svf_set(&bwf, 140.0f * exp2fx(bw_u * 6.8365f), lerpf(1.55f, 0.75f, bw_u * bw_u), b->isr);
+        svf_set(&bwf, 140.0f * exp2fx(bw_u * 6.8365f), clampf(lerpf(1.55f, 0.75f, bw_u * bw_u) + B.res_add, 0.65f, 4.5f), b->isr);
     } else if (use_hp) {
         bw_u = sat((bw - 0.55f) * (1.0f / 0.45f));
         bw_mix = sat((bw - 0.55f) * (1.0f / 0.04f));
-        svf_set(&bwf, 30.0f * exp2fx(bw_u * 6.3219f), 0.78f + 1.15f * bw_u, b->isr);
+        svf_set(&bwf, 30.0f * exp2fx(bw_u * 6.3219f), clampf(0.78f + 1.15f * bw_u + B.res_add, 0.65f, 4.5f), b->isr);
     }
 
     for (i = 0; i < n; i++) {
