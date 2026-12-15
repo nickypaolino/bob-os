@@ -2328,67 +2328,42 @@ static SMALL void draw_bush_pill_header(const char *title, const char *const *pi
     g_line(10.0f, 166.0f, 230.0f, 166.0f, 1.0f, 0.20f);
 }
 
-static SMALL void draw_bush_grid_bg(void)
+/* Shared BUSH V4 Mirrored Wavetable Canyon live canvas (y=40..162, +0 B static SRAM) */
+static SMALL void draw_bush_canyon_bg(int dim_k256)
 {
-    int i;
-    for (i = 1; i < 6; i++)
-        g_line(14.0f + (f32)i * 35.0f, 44.0f, 14.0f + (f32)i * 35.0f, 158.0f, 1.0f, 0.10f);
-    for (i = 1; i < 4; i++)
-        g_line(14.0f, 44.0f + (f32)i * 28.5f, 226.0f, 44.0f + (f32)i * 28.5f, 1.0f, 0.10f);
-}
-
-/* SHRUB-exact 3D Isometric Sliding WT POS Stack (8 dim background slices + blazing active slice at z=pos01) */
-static SMALL void draw_bush_3d_wt(int algo, const char *bank_lbl, int pos_pct, int warp_mode, int amt_pct)
-{
-    static const char *const WM[6] = {"OFF", "BEND", "SYNC", "PWM", "FM", "FOLD"};
-    f32 pos01 = sat((f32)pos_pct * 0.01f), warp01 = sat((f32)amt_pct * 0.01f);
-    f32 pts[2 * 41];
-    char cnt[16];
-    int s, i, frame64 = 1 + (pos_pct * 63) / 100;
-
-    g_text(12.0f, 43.0f, bank_lbl, 8.5f, 1.15f, 0.78f, 0);
-    /* Diagonal 3/4 isometric side rails (receding back-right, exact SHRUB geometry) */
-    g_line(18.0f, 148.0f, 74.0f, 68.0f, 1.0f, 0.22f);
-    g_line(166.0f, 148.0f, 222.0f, 68.0f, 1.0f, 0.22f);
-
-    /* 9 dim background isometric wavetable slices drawn back-to-front */
-    for (s = 8; s >= 0; s--) {
-        f32 z = (f32)s / 8.0f;
-        f32 x0 = lerpf(18.0f, 74.0f, z), y0 = lerpf(146.0f, 76.0f, z);
-        f32 a = lerpf(0.46f, 0.18f, z);
-        for (i = 0; i <= 40; i++) {
-            f32 u = (f32)i * (1.0f / 40.0f);
-            f32 w = bush_wt_eval(algo, u, z, warp01 * 0.7f);
-            pts[2 * i] = x0 + u * 148.0f;
-            pts[2 * i + 1] = clampf(y0 - w * 18.0f, 44.0f, 160.0f);
-        }
-        g_poly(pts, 41, 0, 1.0f, a);
+    int y, x;
+    if (opt[OPT_ANIM])
+        return;
+    insts[15]->draw(&vis);
+    /* In-place vertical rescale of rows 16..221 -> 40..162 (split at y=76) */
+    for (y = 75; y >= 40; y--) {
+        int sy = 16 + ((y - 40) * 205) / 122;
+        f32 env = y < 48 ? (f32)(y - 40) * (1.0f / 8.0f) : 1.0f;
+        int k256 = (int)(env * (f32)dim_k256);
+        uint8_t *dst = &g_fb[y * FB_W];
+        const uint8_t *src = &g_fb[sy * FB_W];
+        for (x = 0; x < FB_W; x++)
+            dst[x] = (uint8_t)((src[x] * k256) >> 8);
     }
-
-    /* Blazing active WT POS slice sliding smoothly at exact depth z = pos01 + luminous under-glow */
-    {
-        f32 x0 = lerpf(18.0f, 74.0f, pos01), y0 = lerpf(146.0f, 76.0f, pos01);
-        for (i = 0; i <= 40; i++) {
-            f32 u = (f32)i * (1.0f / 40.0f);
-            f32 w = bush_wt_eval(algo, u, pos01, warp01);
-            pts[2 * i] = x0 + u * 148.0f;
-            pts[2 * i + 1] = clampf(y0 - w * 22.0f, 44.0f, 160.0f);
-        }
-        g_mode(G_ADD);
-        for (i = 0; i < 40; i++) {
-            f32 py = pts[2 * i + 1], by = minf(y0 + 10.0f, 160.0f);
-            if (by > py + 1.0f)
-                g_rect(pts[2 * i], py, 3.8f, by - py, 0.18f);
-        }
-        g_poly(pts, 41, 0, 3.8f, 0.34f);
-        g_mode(G_MAX);
-        g_poly(pts, 41, 0, 2.0f, 1.0f);
+    for (y = 76; y <= 162; y++) {
+        int sy = 16 + ((y - 40) * 205) / 122;
+        f32 env = y > 154 ? (f32)(162 - y) * (1.0f / 8.0f) : 1.0f;
+        int k256 = (int)(env * (f32)dim_k256);
+        uint8_t *dst = &g_fb[y * FB_W];
+        const uint8_t *src = &g_fb[sy * FB_W];
+        for (x = 0; x < FB_W; x++)
+            dst[x] = (uint8_t)((src[x] * k256) >> 8);
     }
-
-    /* Bottom-right WARP mode + XX / 64 readout */
-    g_text(226.0f, 138.0f, WM[iclamp(warp_mode, 0, 5)], 8.5f, 1.2f, 0.90f, 2);
-    put_s(put_i(cnt, frame64), " / 64");
-    g_text(226.0f, 151.0f, cnt, 8.2f, 1.1f, 0.72f, 2);
+    for (y = 0; y < 40; y++) {
+        uint8_t *dst = &g_fb[y * FB_W];
+        for (x = 0; x < FB_W; x++) dst[x] = 0;
+    }
+    for (y = 163; y < FB_H; y++) {
+        uint8_t *dst = &g_fb[y * FB_W];
+        for (x = 0; x < FB_W; x++) dst[x] = 0;
+    }
+    g_mode(G_MAX);
+    g_dim(1.0f);
 }
 
 static SMALL void draw_bush_matrix_canvas(void)
@@ -2407,13 +2382,13 @@ static SMALL void draw_bush_matrix_canvas(void)
         bush_mat_get(r, m);
         amt = ((f32)m[2] - 50.0f) * 0.02f;
         if (r == (int)bush_mat_slot)
-            g_rect(10.0f, y - 3.0f, 220.0f, 20.0f, 0.16f);
+            g_rect(10.0f, y - 3.0f, 220.0f, 20.0f, 0.22f);
         row[0] = (char)('1' + r); row[1] = ' ';
         put_s(put_s(put_s(row + 2, SRC_N[m[0] % 6]), " > "), DST_N[m[1] % 8]);
-        g_text(14.0f, y + 2.0f, row, 9.0f, 1.2f, r == (int)bush_mat_slot ? 1.0f : 0.65f, 0);
-        g_line(164.0f, y + 7.0f, 224.0f, y + 7.0f, 1.4f, 0.24f);
-        g_line(194.0f, y + 4.0f, 194.0f, y + 10.0f, 1.0f, 0.45f);
-        g_line(194.0f, y + 7.0f, 194.0f + amt * 30.0f, y + 7.0f, 3.0f, r == (int)bush_mat_slot ? 1.0f : 0.72f);
+        g_text(14.0f, y + 2.0f, row, 9.0f, 1.2f, r == (int)bush_mat_slot ? 1.0f : 0.72f, 0);
+        g_line(164.0f, y + 7.0f, 224.0f, y + 7.0f, 1.4f, 0.28f);
+        g_line(194.0f, y + 4.0f, 194.0f, y + 10.0f, 1.0f, 0.50f);
+        g_line(194.0f, y + 7.0f, 194.0f + amt * 30.0f, y + 7.0f, 3.0f, r == (int)bush_mat_slot ? 1.0f : 0.78f);
     }
     bush_mat_get(bush_mat_slot, cur);
     for (i = 0; i < 4; i++) {
@@ -2443,14 +2418,12 @@ static SMALL void draw_bush_edit_page(void)
     static const char *const OCT[3] = {"-2", "-1", "0"};
     const uint8_t *kn = KNOBS_NOW(15);
     int tab = iclamp((int)bush_edit_tab - 1, 0, 3), i;
-    int algo = st.ip[15].algo < NALGO ? st.ip[15].algo : 0;
 
+    draw_bush_canyon_bg(236);
     draw_bush_pill_header(ET[tab], EP, 4, tab);
 
     if (tab == 0) {
-        /* OSC A: 3D Sliding WT POS Stack + WT POS, WARP, AMOUNT, LEVEL */
         static const char *const KN[4] = {"WT POS", "WARP", "AMOUNT", "LEVEL"};
-        draw_bush_3d_wt(algo, inst_shrub.algo[algo], kn[0], bush_p_get(0), kn[1]);
         for (i = 0; i < 4; i++) {
             char vb[12]; f32 fr; int is_e = (i == 1);
             if (i == 0) { put_i(vb, 1 + (kn[0] * 63) / 100); fr = (f32)kn[0] * 0.01f; }
@@ -2461,10 +2434,8 @@ static SMALL void draw_bush_edit_page(void)
                           13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
         }
     } else if (tab == 1) {
-        /* OSC B: 3D Sliding WT POS Stack + WT POS, WARP, AMOUNT, LEVEL (0% = gated off!) */
         static const char *const KN[4] = {"WT POS", "WARP", "AMOUNT", "LEVEL"};
         int bp = bush_p_get(2), bw = bush_p_get(3), ba = bush_p_get(4), bl = bush_p_get(5);
-        draw_bush_3d_wt(0, "DEFAULT", bp, bw, ba);
         for (i = 0; i < 4; i++) {
             char vb[12]; f32 fr; int is_e = (i == 1);
             if (i == 0) { put_i(vb, 1 + (bp * 63) / 100); fr = (f32)bp * 0.01f; }
@@ -2475,23 +2446,8 @@ static SMALL void draw_bush_edit_page(void)
                           13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
         }
     } else if (tab == 2) {
-        /* SUB/NOISE: Clean 2D oscilloscope grid + live sub wave + SHAPE, OCT, NOISE, SUB */
         static const char *const KN[4] = {"SHAPE", "OCT", "NOISE", "SUB"};
         int sh = bush_p_get(6), oc = bush_p_get(7), nz = bush_p_get(8), sb = kn[3];
-        f32 pts[2 * 49];
-        draw_bush_grid_bg();
-        g_text(12.0f, 43.0f, SHP[sh & 3], 8.5f, 1.15f, 0.80f, 0);
-        for (i = 0; i <= 48; i++) {
-            f32 u = (f32)i * (1.0f / 48.0f), w;
-            if (sh == 0) w = sin_turns(u);
-            else if (sh == 1) w = 1.0f - 4.0f * absf(fractf(u + 0.25f) - 0.5f);
-            else if (sh == 2) w = 1.0f - 2.0f * u;
-            else w = u < 0.5f ? 0.85f : -0.85f;
-            pts[2 * i] = 14.0f + u * 212.0f;
-            pts[2 * i + 1] = 104.0f - w * (12.0f + 24.0f * ((f32)sb * 0.01f));
-        }
-        g_mode(G_ADD); g_poly(pts, 49, 0, 3.6f, 0.28f); g_mode(G_MAX);
-        g_poly(pts, 49, 0, 1.8f, 0.98f);
         for (i = 0; i < 4; i++) {
             char vb[12]; f32 fr; int is_e = (i < 2);
             if (i == 0) { put_s(vb, SHP[sh & 3]); fr = (f32)sh * (1.0f / 3.0f); }
@@ -2502,32 +2458,12 @@ static SMALL void draw_bush_edit_page(void)
                           13.5f, 8.5f, i == active_col, i == active_col ? 1.0f : 0.65f);
         }
     } else {
-        /* FILTER: Live LP/HP frequency-response curve + resonant peak + CUTOFF, RES, DRIVE, MIX */
         static const char *const KN[4] = {"CUTOFF", "RES", "DRIVE", "MIX"};
         int ct = kn[2], rs = bush_p_get(9), dr = bush_p_get(10), mx = bush_p_get(11);
-        f32 cf = sat((f32)ct * 0.01f), rf = sat((f32)rs * 0.01f);
-        f32 pts[2 * 49];
-        draw_bush_grid_bg();
-        g_text(12.0f, 43.0f, "MG LOW 24", 8.5f, 1.15f, 0.80f, 0);
-        for (i = 0; i <= 48; i++) {
-            f32 u = (f32)i * (1.0f / 48.0f);
-            f32 d = u - (0.12f + 0.76f * cf);
-            f32 mag = d < 0.0f ? 0.62f : maxf(0.0f, 0.62f - d * 2.6f);
-            f32 pk = rf * 0.36f * exp2fx(-d * d * 180.0f);
-            f32 y = 152.0f - clampf(mag + pk, 0.0f, 1.0f) * 92.0f;
-            pts[2 * i] = 14.0f + u * 212.0f;
-            pts[2 * i + 1] = y;
-        }
-        g_mode(G_ADD);
-        for (i = 0; i < 48; i++)
-            g_rect(pts[2 * i], pts[2 * i + 1], 4.6f, 152.0f - pts[2 * i + 1], 0.14f);
-        g_poly(pts, 49, 0, 3.6f, 0.30f);
-        g_mode(G_MAX);
-        g_poly(pts, 49, 0, 1.8f, 1.0f);
         for (i = 0; i < 4; i++) {
             char vb[12]; f32 fr;
-            if (i == 0) { put_i(vb, ct); fr = cf; }
-            else if (i == 1) { put_s(put_i(vb, rs), "%"); fr = rf; }
+            if (i == 0) { put_i(vb, ct); fr = (f32)ct * 0.01f; }
+            else if (i == 1) { put_s(put_i(vb, rs), "%"); fr = (f32)rs * 0.01f; }
             else if (i == 2) { put_s(put_i(vb, dr), "%"); fr = (f32)dr * 0.01f; }
             else { put_s(put_i(vb, mx), "%"); fr = (f32)mx * 0.01f; }
             pat_draw_hcol(i, KN[i], vb, fr, 0, 0, 175.0f, 197.0f, 211.0f, 229.0f,
@@ -2543,78 +2479,28 @@ static SMALL void draw_page(void)
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
     int has_gfx = (page == PG_ENV || page == PG_LFO);
-    if (st.inst == 15 && (page == PG_ENV || page == PG_LFO) && !pt_held) {
-        /* BUSH SHRUB-exact ENV ([ENV 1][ENV 2][MATRIX]) & LFO ([LFO 1][LFO 2][CHAOS][MATRIX]) pill-tab screens */
+    if (st.inst == 15 && (page == PG_ENV || page == PG_LFO || page == PG_FX) && !pt_held) {
+        /* Previous BUSH V4 Mirrored Wavetable Canyon design wrapped with SHRUB pill-tab navigation! */
         if (page == PG_ENV) {
             static const char *const EP[3] = {"ENV 1", "ENV 2", "MATRIX"};
             int et = bush_env_tab % 3;
+            draw_bush_canyon_bg(et == 2 ? 72 : 236);
             draw_bush_pill_header(EP[et], EP, 3, et);
             if (et == 2) {
                 draw_bush_matrix_canvas();
                 return;
             }
-            /* Full-width exponential ADSR / Mod-Env curve on 2D grid + translucent shaded fill */
-            draw_bush_grid_bg();
-            {
-                f32 a = (f32)ui_val_get(PG_ENV, 0) * 0.01f, dc = (f32)ui_val_get(PG_ENV, 1) * 0.01f;
-                f32 su = et == 0 ? (f32)ui_val_get(PG_ENV, 2) * 0.01f : 0.0f;
-                f32 rl = et == 0 ? (f32)ui_val_get(PG_ENV, 3) * 0.01f : 0.15f;
-                f32 xa = 16.0f + a * 52.0f, xd = xa + 24.0f + dc * 76.0f, xs = et == 0 ? 182.0f : xd, xr = minf(224.0f, xs + 10.0f + rl * 34.0f);
-                f32 yt = 52.0f, yb = 154.0f, ys = yb - su * (yb - yt);
-                f32 pts[2 * 41];
-                for (i = 0; i <= 40; i++) {
-                    f32 x = lerpf(16.0f, 224.0f, (f32)i * (1.0f / 40.0f)), y;
-                    if (x <= xa) y = lerpf(yb, yt, (xa > 16.0f) ? (x - 16.0f) / (xa - 16.0f) : 1.0f);
-                    else if (x <= xd) {
-                        f32 u = (x - xa) / maxf(xd - xa, 1.0f);
-                        y = ys + (yt - ys) * exp2fx(-u * 3.8f);
-                    } else if (x <= xs) y = ys;
-                    else if (x <= xr) {
-                        f32 u = (x - xs) / maxf(xr - xs, 1.0f);
-                        y = yb + (ys - yb) * exp2fx(-u * 3.8f);
-                    } else y = yb;
-                    pts[2 * i] = x; pts[2 * i + 1] = y;
-                }
-                g_mode(G_ADD);
-                for (i = 0; i < 40; i++)
-                    g_rect(pts[2 * i], pts[2 * i + 1], 5.4f, yb - pts[2 * i + 1], 0.14f);
-                g_poly(pts, 41, 0, 3.6f, 0.28f);
-                g_mode(G_MAX);
-                g_poly(pts, 41, 0, 1.8f, 1.0f);
-                g_disc(16.0f, pts[1], 2.5f, 1.0f);
-                g_disc(224.0f, pts[81], 2.5f, 1.0f);
-            }
-        } else {
+        } else if (page == PG_LFO) {
             static const char *const LP[4] = {"LFO 1", "LFO 2", "CHAOS", "MATRIX"};
             int lt = bush_lfo_tab % 4;
+            draw_bush_canyon_bg(lt == 3 ? 72 : 236);
             draw_bush_pill_header(LP[lt], LP, 4, lt);
             if (lt == 3) {
                 draw_bush_matrix_canvas();
                 return;
             }
             if (lt == 2) {
-                /* CHAOS: Dual side-by-side LORENZ & ROSSLER attractor phase-space boxes */
                 static const char *const KN[4] = {"CHAOS 1", "BPM", "CHAOS 2", "BPM"};
-                f32 ch[4], pts[2 * 33];
-                bush_chaos_state(ch);
-                wlc_box(12.0f, 46.0f, 104.0f, 94.0f, 1.0f, 0.26f);
-                wlc_box(124.0f, 46.0f, 104.0f, 94.0f, 1.0f, 0.26f);
-                g_text(18.0f, 50.0f, "LORENZ", 8.5f, 1.15f, 0.78f, 0);
-                g_text(130.0f, 50.0f, "ROSSLER", 8.5f, 1.15f, 0.78f, 0);
-                for (i = 0; i <= 32; i++) {
-                    f32 u = (f32)i * (1.0f / 32.0f);
-                    pts[2 * i] = 64.0f + 36.0f * sin_turns(u + vis.t * 0.25f);
-                    pts[2 * i + 1] = 98.0f + 22.0f * sin_turns(u * 2.0f + ch[0] * 0.3f);
-                }
-                g_poly(pts, 33, 0, 1.2f, 0.65f);
-                g_disc(64.0f + ch[0] * 34.0f, 98.0f + ch[1] * 22.0f, 2.6f, 1.0f);
-                for (i = 0; i <= 32; i++) {
-                    f32 u = (f32)i * (1.0f / 32.0f), rad = 10.0f + u * 26.0f;
-                    pts[2 * i] = 176.0f + rad * cos_turns(u * 2.5f + vis.t * 0.2f);
-                    pts[2 * i + 1] = 98.0f + rad * 0.65f * sin_turns(u * 2.5f + vis.t * 0.2f);
-                }
-                g_poly(pts, 33, 0, 1.2f, 0.65f);
-                g_disc(176.0f + ch[2] * 32.0f, 98.0f + ch[3] * 20.0f, 2.6f, 1.0f);
                 for (i = 0; i < 4; i++) {
                     char vb[12]; f32 fr; int is_e = (i == 1 || i == 3);
                     int v = bush_p_get(12 + i);
@@ -2625,35 +2511,12 @@ static SMALL void draw_page(void)
                 }
                 return;
             }
-            /* LFO 1 / LFO 2: Full-width live LFO waveform + shaded fill + moving playhead line & dot */
-            draw_bush_grid_bg();
-            {
-                int sh = ui_val_get(PG_LFO, 0);
-                f32 ph = fractf(vis.t * (0.25f + 0.02f * (f32)ui_val_get(PG_LFO, 1)));
-                f32 pts[2 * 49], py_cur;
-                g_text(224.0f, 43.0f, "RETRIG", 8.2f, 1.1f, 0.72f, 2);
-                for (i = 0; i <= 48; i++) {
-                    f32 u = (f32)i * (1.0f / 48.0f), w;
-                    if (sh == 0) w = 0.5f + 0.5f * sin_turns(u);
-                    else if (sh == 1) w = 1.0f - absf(2.0f * u - 1.0f);
-                    else if (sh == 2) w = 1.0f - u;
-                    else if (sh == 3) w = u;
-                    else w = u < 0.5f ? 1.0f : 0.0f;
-                    pts[2 * i] = 14.0f + u * 212.0f;
-                    pts[2 * i + 1] = 152.0f - w * 94.0f;
-                }
-                g_mode(G_ADD);
-                for (i = 0; i < 48; i++)
-                    g_rect(pts[2 * i], pts[2 * i + 1], 4.6f, 152.0f - pts[2 * i + 1], 0.14f);
-                g_poly(pts, 49, 0, 3.6f, 0.28f);
-                g_mode(G_MAX);
-                g_poly(pts, 49, 0, 1.8f, 1.0f);
-                py_cur = pts[2 * iclamp((int)(ph * 48.0f), 0, 48) + 1];
-                g_line(14.0f + ph * 212.0f, 52.0f, 14.0f + ph * 212.0f, 152.0f, 1.1f, 0.55f);
-                g_disc(14.0f + ph * 212.0f, py_cur, 3.0f, 1.0f);
-            }
+        } else {
+            static const char *const FP[1] = {"PATTERN FX"};
+            draw_bush_canyon_bg(236);
+            draw_bush_pill_header("FX", FP, 1, 0);
         }
-        /* Shared bottom pat_draw_hcol() knob row for ENV 1/2 and LFO 1/2 */
+        pat_draw_page_lock(page);
         for (i = 0; i < 4; i++) {
             const ParamDef *p = ui_param_cur(page, i);
             int locked = 0, raw_v = ui_val_get(page, i);
@@ -2667,23 +2530,6 @@ static SMALL void draw_page(void)
                           (i == active_col ? 1.0f : 0.65f) * intro);
             if (locked)
                 g_disc(30.0f + (f32)i * 60.0f, 170.0f, 2.2f, 1.0f);
-        }
-        return;
-    }
-    if (st.inst == 15 && page == PG_FX) {
-        static const char *const FP[1] = {"PATTERN FX"};
-        draw_bush_pill_header("FX", FP, 1, 0);
-        draw_bush_grid_bg();
-        g_text(120.0f, 96.0f, "ECHO // SPACE", 11.0f, 1.5f, 0.55f, 1);
-        for (i = 0; i < 4; i++) {
-            const ParamDef *p = ui_param_cur(page, i);
-            int locked = 0, v = pat_shown(page, i, ui_val_get(page, i), &locked);
-            f32 tgt = ui_col_frac(page, i, v);
-            spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
-            ui_val_text(page, i, v, buf);
-            pat_draw_hcol(i, p->name, buf, col_v[i], p->kind == PK_ENUM, p->kind == PK_ENUM ? p->max + 1 : 0,
-                          175.0f, 197.0f, 211.0f, 229.0f, 13.5f, 8.5f, i == active_col,
-                          (i == active_col ? 1.0f : 0.65f) * intro);
         }
         return;
     }
