@@ -207,8 +207,14 @@ SMALL void sq_capture(void)
     tk = &PAT->trk[bank.sel];
     pchg = tk->part != (uint8_t)part;
     if (pchg) {
-        if (PART_INST(tk->part) != inst)
+        if (PART_INST(tk->part) != inst) {
             tk->own = 0;
+            if (sq_part_is_drum(tk->part) || PART_INST(tk->part) == 7 || sq_part_is_drum(part) || inst == 7) {
+                int lp;
+                for (lp = SQP_RATCHET0; lp < SQP_N; lp++)
+                    lock_del_where(PAT, bank.sel, 0, SQ_STEPS, lp);
+            }
+        }
         tk->part = (uint8_t)part;
     }
     track_sound(tk, inst, algo, bk, be, bl);
@@ -310,7 +316,14 @@ SMALL void sq_midi_set_part(int trk, int inst, int algo)
     int cur_p = track_part(t);
     int ni = inst >= 0 && inst < NINST ? inst : PART_INST(cur_p);
     int na = algo >= 0 && algo < NALGOS(ni) ? algo : (PART_ALGO(cur_p) < NALGOS(ni) ? PART_ALGO(cur_p) : 0);
-    tk->part = (uint8_t)PART(ni, na);
+    int np = PART(ni, na);
+    if (PART_INST(cur_p) != ni &&
+        (sq_part_is_drum(cur_p) || PART_INST(cur_p) == 7 || sq_part_is_drum(np) || ni == 7)) {
+        int lp;
+        for (lp = SQP_RATCHET0; lp < SQP_N; lp++)
+            lock_del_where(PAT, t, 0, SQ_STEPS, lp);
+    }
+    tk->part = (uint8_t)np;
     if (t == bank.sel)
         panel_load(t);
     changed();
@@ -827,7 +840,7 @@ static APART void fire_ex(int t, int k, int aud, f32 overshot)
     sv.mask = mask & ((1u << SQP_VOICE) - 1u);
     for (i = 0; i < SQP_VOICE; i++)
         sv.val[i] = sv.mask >> i & 1u ? val[i] : 0;
-    if (!sq_part_is_drum(track_part(t))) {
+    if (PART_INST(track_part(t)) == 7) {
         sv.urch_mask = (uint8_t)((mask >> SQP_RATCHET0) & 63u);
         for (i = 0; i < 6; i++)
             sv.urch[i] = (sv.urch_mask >> i & 1u) ? val[SQP_RATCHET0 + i] : 0;

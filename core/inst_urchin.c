@@ -533,7 +533,7 @@ static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
             f32 lo, bp;
             SVF_TICK(bwf, &v->s[9], o, lo, bp);
             (void)lo;
-            o = clampf(o + (0.42f * v_res) * bp, -1.5f, 1.5f);
+            o = softclip((o + (0.36f * v_res) * bp) * (1.0f / (1.0f + 0.28f * v_res)));
         }
 
         /* Zero-DC asymmetric overdrive (0-65%) + hot saturation (65-100%) */
