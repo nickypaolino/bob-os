@@ -2265,19 +2265,31 @@ static SMALL void draw_page(void)
                     g_mode(G_MAX);
                     g_dim(1.0f);
                 }
-                if (g_text_w(title, 22.0f) > 130.0f)
-                    fit_text(75.0f, 8.0f, title, 22.0f, 130.0f, 1.0f);
-                else
-                    g_text(10.0f, 8.0f, title, 22.0f, 3.0f, 1.0f, 0);
-                if (has_gfx)
-                    draw_page_graphic(page, intro);
+                {
+                    const char *btitle = (page == PG_ENV) ? ((env_sub && !pt_held) ? "ENV 2" : "ENV 1") : title;
+                    int bidx = (page == PG_ENV) ? (env_sub ? 1 : 0)
+                             : (page == PG_LFO) ? (ui_lfo_cfg_active() ? 4 : (lfo_sub ? 3 : 2))
+                             : 5;                /* PG_FX = 5; MIX P1..P3 = 6..8 */
+                    char btag[8];
+                    f32 bw_pill;
+                    f32 max_tw = (has_gfx && !ui_lfo_cfg_active()) ? 92.0f : 138.0f;
+                    btag[0] = (char)('1' + bidx); btag[1] = '/'; btag[2] = '9'; btag[3] = 0;
+                    bw_pill = g_text_w(btag, 8.5f) + 10.0f;
+                    if (g_text_w(btitle, 22.0f) > max_tw)
+                        fit_text(10.0f + max_tw * 0.5f, 8.0f, btitle, 22.0f, max_tw, 1.0f);
+                    else
+                        g_text(10.0f, 8.0f, btitle, 22.0f, 3.0f, 1.0f, 0);
+                    if (has_gfx && !ui_lfo_cfg_active())
+                        draw_page_graphic(page, intro);
+                    wlc_box(228.0f - bw_pill, 9.0f, bw_pill, 14.0f, 1.2f, 0.80f);
+                    g_text(228.0f - bw_pill * 0.5f, 12.0f, btag, 8.5f, 1.2f, 0.92f, 1);
+                    for (i = 0; i < 9; i++)
+                        g_disc(224.0f - (f32)(8 - i) * 7.5f, 30.0f, i == bidx ? 2.4f : 1.3f,
+                               i == bidx ? 1.0f : 0.35f);
+                }
                 g_line(12.0f, 36.0f, 228.0f, 36.0f, 1.0f, 0.18f);
                 g_line(12.0f, 166.0f, 228.0f, 166.0f, 1.0f, 0.20f);
                 pat_draw_page_lock(page);
-                for (i = 1; i < PG_BUTTONS; i++)
-                    rsquare(154.0f + (f32)PAGE_AT[i][0] * 11.0f, 8.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
-                for (i = PG_BUTTONS; i < NPAGE; i++)
-                    g_disc(226.0f, 10.0f + (f32)(i - PG_BUTTONS) * 6.0f, i == page ? 2.2f : 1.3f, i == page ? 1.0f : 0.32f);
                 for (i = 0; i < 4; i++) {
                     const ParamDef *p = ui_param_cur(page, i);
                     int locked = 0, raw_v = ui_val_get(page, i);
