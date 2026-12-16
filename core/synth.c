@@ -219,6 +219,9 @@ SMALL int eng_active_voices(void)
     return nv;
 }
 static int voice_key(const Voice *v);
+static uint8_t trk_of[NINST];                    /* the track each instrument was last put on; VT_NONE = none (the
+                                                  * sends take it as T1; the sidechain does not hear it) */
+static int8_t note_trk = -1;                     /* the track the note being started or let go belongs to, -1 none */
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
 /* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT, PLUNK) have their own
@@ -244,8 +247,9 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     int lo = pool_lo(inst), hi = pool_hi(inst), pcap = pool_cap(inst);
     if (note < 0 || note > 127)
         return;
+    uint8_t vt = note_trk >= 0 ? (uint8_t)(VT_SEQ | note_trk) : trk_of[inst];
     for (i = lo; i < hi && !v; i++)
-        if (voices[i].stage && voices[i].gate && voices[i].note == note && voices[i].part == part)
+        if (voices[i].stage && voices[i].gate && voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
             v = &voices[i];
     for (i = lo, j = g = 0; i < hi; i++) {
         j += voices[i].stage != 0;
@@ -291,6 +295,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     sq_gate[v->idx] = 0u;                        /* a stolen slot does not inherit the old note's gate */
     v->seq = (uint8_t)seq;
     v->lay = (uint8_t)lay;
+    v->trk = vt;
     vel_set(v, vel);
     v->target = (f32)note;
     if (inst == cur_i) {
@@ -326,7 +331,7 @@ static void voice_off_part(int note, int part, int lay)   /* the sequencer lets 
     int i;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage && voices[i].gate && voices[i].seq && voices[i].note == note && voices[i].part == part &&
-            voices[i].lay == lay) {
+            voices[i].lay == lay && (note_trk < 0 || voices[i].trk == (uint8_t)(VT_SEQ | note_trk))) {
             voices[i].gate = 0;
             voices[i].stage = 4;
         }
@@ -1425,20 +1430,27 @@ static APART void clear_layer(int lay)
     }
 }
 
-SMALL void eng_post_sq(int on, int part, int note, int vel)
+SMALL void eng_post_sq(int on, int part, int trk, int note, int vel)
 {
-    post(((uint32_t)part & 255u) << 24 | ((uint32_t)vel & 127u) << 16 |
+    post(((uint32_t)part & 255u) << 24 | ((uint32_t)vel & 127u) << 16 | ((uint32_t)trk & 7u) << 13 |
          (uint32_t)(on ? EV_SQ_ON : EV_SQ_OFF) << 8 | ((uint32_t)note & 127u));
 }
 
 static void handle(uint32_t e)
 {
-    int type = (int)(e >> 8 & 255u), a = (int)(e & 255u), vel = (int)(e >> 16 & 127u), midi = (int)(e >> 23 & 1u);
+    int type = (int)(e >> 8 & 31u), a = (int)(e & 255u), vel = (int)(e >> 16 & 127u), midi = (int)(e >> 23 & 1u);
     switch (type) {
     case EV_NOTE_ON: live_note(a & 127, 1, vel ? vel : 127, midi); break;
     case EV_NOTE_OFF: live_note(a & 127, 0, 0, midi); break;
-    case EV_SQ_ON: voice_on_part(a & 127, (int)(e >> 24), V_SEQ, 0, vel ? vel : 127); break;
-    case EV_SQ_OFF: voice_off_part(a & 127, (int)(e >> 24), 0); break;
+    case EV_SQ_ON:
+    case EV_SQ_OFF:
+        note_trk = (int8_t)(e >> 13 & 7u);
+        if (type == EV_SQ_ON)
+            voice_on_part(a & 127, (int)(e >> 24), V_SEQ, 0, vel ? vel : 127);
+        else
+            voice_off_part(a & 127, (int)(e >> 24), 0);
+        note_trk = -1;
+        break;
     case EV_PANIC: panic(a & 1); cue_p = 0; break;
     case EV_CUE: cue_start(a); break;
     case EV_SUSTAIN: sustain(a & 1); break;
@@ -1824,11 +1836,11 @@ static const Blk *lay_set(int part, int lay)
  * its own buffer and nothing else, so the voices of a part can be made in any order, or half of them
  * on a second core at the same time. They are mixed afterwards, in voice order, so the sound is the
  * same to the bit whichever core made which. */
-/* Track buses (Digitakt-style mixer): each instrument's finished output goes onto the bus of the track it plays on,
- * and the buses are summed into the mix. Until the sequencer assigns instruments to tracks (Phase 3) every
- * instrument is on track 0, which is exactly stock's single mix. Per-track sends and gain come on this. */
-static f32 bus[NTRK][2][CTRL];
-static uint8_t trk_of[NINST];
+/* Tracks (Digitakt-style mixer): a voice carries its track (Voice.trk). Its level and pan go in where it is mixed. A
+ * track's sends take the instrument's finished output, as long as that is all one track's; two tracks sounding one
+ * instrument take each voice as it is mixed (before the instrument's post), so neither gets the other's send. */
+static f32 sck[CTRL];                            /* what the sidechain hears: the source track's voices */
+static uint8_t view_pat;                         /* the pattern whose tracks a hand's notes take, while stopped */
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
 static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
@@ -1853,10 +1865,13 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     if (any_solo ? !tr->solo : tr->mute)
         return;
     eng_inst_track(tr->inst, ev->trk);
+    note_trk = (int8_t)ev->trk;
     eng_track_send(ev->trk, 0, (f32)tr->rev_send * 0.01f);
     eng_track_send(ev->trk, 1, (f32)tr->del_send * 0.01f);
-    if (!(ev->st->flags & SQF_NOTE))
+    if (!(ev->st->flags & SQF_NOTE)) {
+        note_trk = -1;
         return;
+    }
     part = PART(tr->inst, tr->algo);
     skip = seq_skip_get(ev->trk, ev->step, ev->master_tick);   /* (just recorded live: heard already) */
     /* Gate length: st->len in 1/4-steps (4 = one 16th step) */
@@ -1870,7 +1885,8 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 int note = 60 + i;                  /* (C4 octave: as the keys play it at OCT 0) */
                 voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = NSYN; t < NVOICE; t++)
-                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part)
+                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part &&
+                        voices[t].trk == (uint8_t)(VT_SEQ | ev->trk))
                         sq_gate[t] = gframes;
             }
         }
@@ -1882,7 +1898,8 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 int note = (int)nv - 1;
                 voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = 0; t < NSYN; t++)
-                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part) {
+                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part &&
+                        voices[t].trk == (uint8_t)(VT_SEQ | ev->trk)) {
                         if (ev->slide && sq_prev_note[ev->trk])
                             voices[t].pitch = (f32)(sq_prev_note[ev->trk] - 1);
                         sq_gate[t] = gframes;
@@ -1892,6 +1909,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             }
         }
     }
+    note_trk = -1;
 }
 void eng_inst_track(int inst, int trk)
 {
@@ -1913,6 +1931,8 @@ SMALL void eng_sc_set(const ScParams *p)
     sc.release_ms = clampf(p->release_ms, 10.0f, 1000.0f);
     sc.mix = sat(p->mix);
 }
+void eng_view_pat(int pat) { view_pat = (uint8_t)pat; }
+static const SeqPat *trk_pat(void) { return seq_live_pat(seq_playing() ? seq_cur_pat() : view_pat); }
 SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
@@ -2111,7 +2131,7 @@ static void block(f32 *L, f32 *R)
                 }
             }
             for (i = 0; i < NINST; i++)
-                trk_of[i] = 0;
+                trk_of[i] = VT_NONE;
         }
         sq_was = (uint8_t)sq_now;
         if (sq_now) {
@@ -2133,7 +2153,21 @@ static void block(f32 *L, f32 *R)
     }
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
-    uint8_t bus_used = 0;
+    int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0;
+    const f32 sc_on = sc.mix;
+    const SeqPat *tp = trk_pat();
+    for (i = 0; i < 2; i++)
+        if (sq_ring[i]) sq_ring[i]--;
+    for (i = 0; i < NTRK; i++) {
+        any_r |= trk_send[i][0] != 0.0f;
+        any_d |= trk_send[i][1] != 0.0f;
+    }
+    if (any_r || any_d)
+        for (n = 0; n < CTRL; n++)
+            sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
+    if (sc_on > 0.0f)
+        for (n = 0; n < CTRL; n++)
+            sck[n] = 0.0f;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage)
             imask |= 1u << PART_INST(voices[i].part);
@@ -2155,7 +2189,8 @@ static void block(f32 *L, f32 *R)
         const InstDef *def = insts[inst];
         uint16_t parts[NVOICE + 1];
         f32 fade = 1.0f, kr;
-        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0;
+        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, has_trk = 0;
+        uint32_t tmask = 0;                      /* the tracks its voices are on (bit NTRK: none) */
         if (imask >> inst & 1u)
             r->linger = LINGER;
         else if (!in_hand) {
@@ -2170,7 +2205,10 @@ static void block(f32 *L, f32 *R)
             int pt = voices[i].part, key;
             if (!voices[i].stage || PART_INST(pt) != inst)
                 continue;
+            j = voices[i].trk & 0x7F;
+            tmask |= 1u << (j < NTRK ? j : 0);  /* (on no track: the sends are T1's, as they were) */
             key = voice_key(&voices[i]);
+            has_trk |= key >> 8 >= 32;
             if (in_hand && key == live) {
                 has_live = 1;
                 continue;
@@ -2188,10 +2226,10 @@ static void block(f32 *L, f32 *R)
         for (p = 0; p < np; p++) {
             uint32_t mine = 0, other = 0;
             int nv = 0, gl_lay = parts[p] >> 8;
-            const Mod *m = gl_lay ? &lrun[(gl_lay - 1) & (NLAYER - 1)].m : &r->m;
+            const Mod *m = gl_lay && gl_lay < 32 ? &lrun[(gl_lay - 1) & (NLAYER - 1)].m : &r->m;
             f32 lg = 1.0f;
             b = gl_lay ? lay_set(parts[p] & 255, gl_lay) : part_set(parts[p]);
-            if (gl_lay) {                        /* the layer's own volume, eased (~5 ms) */
+            if (gl_lay && gl_lay < 32) {                        /* the layer's own volume, eased (~5 ms) */
                 LRun *lr = &lrun[(gl_lay - 1) & (NLAYER - 1)];
                 f32 t = lay_gain(gl_lay);
                 lr->g += (t - lr->g) * 0.15f;
@@ -2235,6 +2273,13 @@ static void block(f32 *L, f32 *R)
                 pan = clampf(v->pan + m->panmod, -1.0f, 1.0f);
                 pl = 1.0f - maxf(0.0f, pan) * 0.8f;
                 pr = 1.0f + minf(0.0f, pan) * 0.8f;
+                if (v->trk & VT_SEQ) {           /* a sequencer track's note: the track's level and pan */
+                    const SeqTrack *st_ = &tp->trk[v->trk & 7];
+                    f32 tpan = (f32)st_->pan * (1.0f / 50.0f);
+                    g *= (f32)st_->level * 0.01f;
+                    pl *= 1.0f - maxf(0.0f, tpan);
+                    pr *= 1.0f + minf(0.0f, tpan);
+                }
                 gl = g * pl;
                 gr = g * pr;
                 de = (e1 - e0) * (1.0f / (f32)CTRL);
@@ -2278,13 +2323,33 @@ static void block(f32 *L, f32 *R)
                     v->tail = tail;
                 }
                 v->last = s * g + tail;
+                {                                /* what the sidechain and a shared instrument's sends take of it */
+                    int t = v->trk & 0x7F;
+                    f32 rv = 0.0f, dl = 0.0f, key = 0.0f;
+                    if (tmask & (tmask - 1u)) {
+                        rv = trk_send[t < NTRK ? t : 0][0] * r->ig;
+                        dl = trk_send[t < NTRK ? t : 0][1] * r->ig;
+                    }
+                    if (sc_on > 0.0f && t == sc.src)
+                        key = g * r->ig;
+                    if (rv != 0.0f || dl != 0.0f || key != 0.0f) {
+                        f32 ev = v->env_prev;
+                        for (n = 0; n < CTRL; n++) {
+                            f32 x = tmp[n] * ev;
+                            ev += de;
+                            if (rv != 0.0f && any_r) { srl[n] += x * gl * rv; srr[n] += x * gr * rv; }
+                            if (dl != 0.0f && any_d) { sdl[n] += x * gl * dl; sdr[n] += x * gr * dl; }
+                            if (key != 0.0f) sck[n] += x * key;
+                        }
+                    }
+                }
                 if (v->stage == 4 && v->env <= 0.0f) {
                     v->stage = 0;
                     v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
                 }
             }
         }
-        if (in_hand && !has_live)
+        if (in_hand && !has_live && !has_trk)
             b = part_set(live);
         if (def->post)
             def->post(b, bl, br, CTRL);
@@ -2305,19 +2370,29 @@ static void block(f32 *L, f32 *R)
                     g += dg;
                 }
             }
-            {
-                uint8_t tk = trk_of[inst];
-                if (!(bus_used & (1u << tk))) {
-                    bus_used |= (uint8_t)(1u << tk);
-                    for (n = 0; n < CTRL; n++) {
-                        bus[tk][0][n] = bl[n];
-                        bus[tk][1][n] = br[n];
-                    }
-                } else {
-                    for (n = 0; n < CTRL; n++) {
-                        bus[tk][0][n] += bl[n];
-                        bus[tk][1][n] += br[n];
-                    }
+            for (n = 0; n < CTRL; n++) {
+                L[n] += bl[n];
+                R[n] += br[n];
+            }
+            if (!(tmask & (tmask - 1u))) {       /* one track's (or its tail): that track's sends take it whole */
+                int t = trk_of[inst];
+                if (tmask)
+                    for (t = 0; !(tmask >> t & 1u); t++)
+                        ;
+                if (t >= NTRK)
+                    t = 0;
+                {
+                    f32 rv = trk_send[t][0], dl = trk_send[t][1];
+                    if (rv != 0.0f && any_r)
+                        for (n = 0; n < CTRL; n++) {
+                            srl[n] += bl[n] * rv;
+                            srr[n] += br[n] * rv;
+                        }
+                    if (dl != 0.0f && any_d)
+                        for (n = 0; n < CTRL; n++) {
+                            sdl[n] += bl[n] * dl;
+                            sdr[n] += br[n] * dl;
+                        }
                 }
             }
             if (stem_on) {                       /* and into its stem (USB audio) */
@@ -2329,13 +2404,6 @@ static void block(f32 *L, f32 *R)
             }
         }
     }
-
-    for (i = 0; i < NTRK; i++)                   /* only sum active track buses (saves 7/8ths of bus traffic when idle) */
-        if (bus_used & (1u << i))
-            for (n = 0; n < CTRL; n++) {
-                L[n] += bus[i][0][n];
-                R[n] += bus[i][1][n];
-            }
 
     /* Nothing below hearing goes on from here: an offset or a rumble is not a sound, but it is level, and it
      * would lean on the limiter at the end. */
@@ -2366,36 +2434,10 @@ static void block(f32 *L, f32 *R)
         level_out = lv;
     }
 
-    {
-        int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0, t;
-        for (t = 0; t < 2; t++)
-            if (sq_ring[t]) sq_ring[t]--;
-        for (t = 0; t < NTRK; t++) {
-            any_r |= trk_send[t][0] != 0.0f;
-            any_d |= trk_send[t][1] != 0.0f;
-        }
-        if (any_r || any_d) {
-            for (n = 0; n < CTRL; n++)
-                sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
-            for (t = 0; t < NTRK; t++) {
-                f32 rv, dl;
-                if (!(bus_used & (1u << t))) continue;
-                rv = trk_send[t][0]; dl = trk_send[t][1];
-                if (rv != 0.0f)
-                    for (n = 0; n < CTRL; n++) {
-                        srl[n] += bus[t][0][n] * rv;
-                        srr[n] += bus[t][1][n] * rv;
-                    }
-                if (dl != 0.0f)
-                    for (n = 0; n < CTRL; n++) {
-                        sdl[n] += bus[t][0][n] * dl;
-                        sdr[n] += bus[t][1][n] * dl;
-                    }
-            }
-            fx_set_sends(any_d ? sdl : 0, any_d ? sdr : 0, any_r ? srl : 0, any_r ? srr : 0);
-        } else
-            fx_set_sends(0, 0, 0, 0);
-    }
+    if (any_r || any_d)
+        fx_set_sends(any_d ? sdl : 0, any_d ? sdr : 0, any_r ? srl : 0, any_r ? srr : 0);
+    else
+        fx_set_sends(0, 0, 0, 0);
     if ((layers() && nlev > 0) || seq_playing()) {
         int k, turned = 0;
         for (k = 0; k < 4; k++) {
@@ -2416,13 +2458,9 @@ static void block(f32 *L, f32 *R)
         lay_fx_on = 0;
         fx_block(L, R, &st.ip[cur_i], bpm);
     }
-    if (sc.mix > 0.0f) {
-        int s = sc.src;
-        if (s >= 0 && s < NTRK && !(bus_used & (1u << s)))
-            for (n = 0; n < CTRL; n++) bus[s][0][n] = bus[s][1][n] = 0.0f;
-        const f32 *sl = (s >= 0 && s < NTRK) ? bus[s][0] : L;
-        const f32 *sr = (s >= 0 && s < NTRK) ? bus[s][1] : R;
-        fx_sc_block(L, R, sl, sr, &sc);
+    if (sc_on > 0.0f) {
+        const int keyed = sc.src >= 0 && sc.src < NTRK;
+        fx_sc_block(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
     }
     if (punch_mask || fx_punch_active())
         fx_punch_block(L, R, punch_mask, bpm);
@@ -2601,7 +2639,9 @@ SMALL void eng_init(uint32_t sample_rate)
         trk_send[i][0] = trk_send[i][1] = 0.0f;
     sq_ring[0] = sq_ring[1] = 0;
     for (i = 0; i < NINST; i++)
-        trk_of[i] = 0;
+        trk_of[i] = VT_NONE;
+    note_trk = -1;
+    view_pat = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     punch_mask = 0;
     lay_fx_on = 0;

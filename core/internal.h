@@ -34,6 +34,8 @@ typedef struct SmpR {            /* where a voice is in a recording (smp.h) */
     f32 w[4];                    /* the last four taken up */
 } SmpR;
 
+#define VT_NONE 0x7Fu            /* Voice.trk: on no track */
+#define VT_SEQ  0x80u            /* Voice.trk: a sequencer track's own note */
 typedef struct Voice {
     uint8_t stage;               /* 0 off, 1 attack, 2 decay, 3 sustain, 4 release */
     uint8_t gate;
@@ -44,6 +46,8 @@ typedef struct Voice {
     uint8_t lay;                 /* the recorded layer it sounds as (1..NLAYER, with its own settings), 0 = none */
     uint8_t vel;                 /* the note's velocity, 1..127 (the panel's keys: 127) */
     uint8_t declick;             /* 1: it was taken over while it still sounded (voice_on_part) */
+    uint8_t trk;                 /* the track it plays on: VT_SEQ | T for a sequencer track's note (its level, pan, sound);
+                                  * else the track the instrument was last assigned to, VT_NONE = none */
     uint32_t serial;             /* counts note-ons: the picture sees a new note when it changes */
     uint32_t stamp;              /* allocation order */
     f32 pitch;                   /* MIDI note, gliding, before bends */
@@ -376,11 +380,12 @@ typedef struct ScParams {
 
 enum { PUNCH_LP = 1 << 0, PUNCH_HP = 1 << 1, PUNCH_REPEAT = 1 << 2, PUNCH_CRUSH = 1 << 3 };
 void eng_inst_track(int inst, int trk);
+void eng_view_pat(int pat);      /* the pattern a hand's track notes take their mixer and sound from while stopped */
 void eng_track_send(int trk, int which, f32 level);   /* per-track send to the shared reverb (0) or delay (1), 0..1 */
 void eng_sc_set(const ScParams *p);
 f32 eng_sc_gr(void);
 void eng_punch_set(uint8_t mask);                /* hold-to-engage master punch-in FX bitmask (0 = off) */
-void eng_post_sq(int on, int part, int note, int vel);   /* a note on a sequencer track's part, not the hand's */
+void eng_post_sq(int on, int part, int trk, int note, int vel);   /* a note on a sequencer track's part, not the hand's */
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];

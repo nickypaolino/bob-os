@@ -518,6 +518,7 @@ SMALL void ui_seq_draw_active(void)
         page_picked = 0;
         uisq.play_step = 0xFFu;
     }
+    eng_view_pat(uisq.pat);
     ui_seq_draw(&uisq);
 }
 
@@ -748,7 +749,7 @@ SMALL static uint8_t live_write(uint8_t p, int note, int vel, uint8_t *fresh)
 /* a held live note ends: its note off, and on a synth track its length into the step */
 SMALL static void live_release(int h)
 {
-    eng_post_sq(0, sq_held[h].part, sq_held[h].note, 0);
+    eng_post_sq(0, sq_held[h].part, sq_held[h].trk, sq_held[h].note, 0);
     sq_held[h].key = 0;
     if (sq_held[h].step != 0xFFu && seq_playing()) {
         SeqPat *pat = seq_edit_pat(sq_held[h].pat);
@@ -774,6 +775,7 @@ SMALL static int hand_note(int key, uint8_t p, int note, int vel)
     if (h == SQ_NHELD)
         return -1;
     eng_inst_track(tr->inst, uisq.trk);
+    eng_view_pat(p);
     if (seq_playing()) {                             /* (stopped, the sends stay off: they would stay on the hand) */
         eng_track_send(uisq.trk, 0, (f32)tr->rev_send * 0.01f);
         eng_track_send(uisq.trk, 1, (f32)tr->del_send * 0.01f);
@@ -785,7 +787,7 @@ SMALL static int hand_note(int key, uint8_t p, int note, int vel)
     sq_held[h].trk = uisq.trk;
     sq_held[h].tick = seq_master_tick();
     sq_held[h].step = 0xFFu;
-    eng_post_sq(1, sq_held[h].part, note, vel);
+    eng_post_sq(1, sq_held[h].part, uisq.trk, note, vel);
     return h;
 }
 
