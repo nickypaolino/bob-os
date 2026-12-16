@@ -415,7 +415,8 @@ static void pages_from_seq(void)
     tap_b(H1_BTN_ENV); tap_b(H1_BTN_SEQ);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_returns_from_a_page", "mode", ui_seq_mode());
     tap_b(H1_BTN_LFO); tap_b(H1_BTN_HOME);
-    gate_result(!ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "home_from_a_page_leaves_the_seq", "mode", ui_seq_mode());
+    gate_result(ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_GRID, "ui_seq", "home_from_a_page_goes_to_the_grid", "mode", ui_seq_mode());
+    tap_b(H1_BTN_HOME);                           /* (and from the grid, out) */
 
     enter_seq();
     press(H1_BTN_FX); key_tap(0); rel(H1_BTN_FX);

@@ -119,7 +119,16 @@ SMALL static void draw_strip4(const char *l0, const char *v0,
 
 static uint8_t armed;          /* LIVE REC waits: the first key starts the sequencer */
 static uint8_t fill_down;      /* ARP is down: FILL */
-static uint8_t rec_down;       /* REC went down in here: 1, 2 held (letting go clears), 3 held longer (more) */
+static uint8_t live_knobs, live_ttl, live_step, live_val[4];
+static uint16_t hint_t;        /* frames on this screen: its help lines take turns, 3 s each */
+static uint8_t hint_was;
+
+APART static const char *take_turns(const char *const *lines, int n)
+{
+    return lines[hint_t / 180u % (unsigned)n];
+}
+static uint8_t rec_down;       /* REC went down in here: 1, 2 held (letting go clears), 3 held longer (more),
+                                * 4 used for undo (EDIT again redoes; letting go does nothing) */
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
 {
@@ -234,34 +243,48 @@ SMALL static void draw_grid(const UiSeqView *v)
         if (play)   g_rect(x + 3.0f, y + 50.0f, 18.0f, 3.0f, 1.0f);
     }
 
-    if (v->hold_step != 0xFFu) {                 /* a step held: the knobs are its locks */
-        const InstDef *def = insts[tr->inst];
-        uint8_t k[4], lk;
-        char num[4][8], nm[24];
-        sound_knobs(pat, v->trk, v->lane, k);
-        for (i = 0; i < 4; i++) {
-            if (seq_lock_get(pat, v->trk, v->hold_step, (uint8_t)i, &lk)) {
-                k[i] = lk;
-                g_rect(4.0f + (f32)i * 60.0f, 197.0f, 52.0f, 36.0f, 0.28f);
-                draw_box(4.0f + (f32)i * 60.0f, 197.0f, 52.0f, 36.0f, 1.6f, 1.0f);
-            }
-            u_puti(num[i], k[i]);
-        }
-        p = u_puts(nm, "STEP "); p = u_puti(p, (int)v->hold_step + 1); u_puts(p, ": TURN TO LOCK");
-        g_text(120.0f, 176.0f, nm, 8.0f, 1.3f, 1.0f, 1);
-        g_text(120.0f, 187.0f, "OCT-: COPY  OCT+: PASTE", 6.0f, 0.9f, 0.7f, 1);
-        draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
-        return;
-    }
-    if (rec_down > 1) {
+    if (rec_down & 2) {
         char w[8], msg[32];
         rec_what(w, tr, v->trk, v->lane);
         u_puts(u_puts(msg, "LET GO: CLEAR "), w);
         g_text(120.0f, 183.0f, msg, 9.0f, 1.5f, 1.0f, 1);
-    } else
-        g_text(120.0f, 184.0f, v->rec_mode == 1 ? "TAP: STEP  HOLD+KNOB: LOCK" :
-               !v->rec_mode ? "KEYS PLAY  TAP REC: WRITE" : armed ? "PLAY A KEY TO START" : "LIVE  PLAY: STOP",
+    } else if (v->hold_step == 0xFFu) {
+        static const char *const HELP[] = {0, "EDIT: SOUND  EDIT+STEP: TRIG", "REC+PLAY: LIVE  HOLD ARP: FILL",
+                                           "HOLD REC: CLEAR  REC+EDIT: UNDO", "SEL: TRACKS  GLO 4 TAPS: TEMPO"};
+        static const char *const LIVE[] = {"LIVE  K1-K4 RECORD THE SOUND", "PLAY: STOP  REC+EDIT: UNDO"};
+        const char *t = v->rec_mode == 2 ? armed ? "PLAY A KEY TO START" : take_turns(LIVE, 2) : take_turns(HELP, 5);
+        g_text(120.0f, 184.0f, t ? t : v->rec_mode ? "TAP: STEP  HOLD+KNOB: LOCK" : "KEYS PLAY  TAP REC: WRITE",
                7.0f, 1.0f, 0.55f, 1);
+    }
+
+    if (v->hold_step != 0xFFu || v->rec_mode == 2) { /* a step held, or LIVE REC: the knobs are the sound */
+        const InstDef *def = insts[tr->inst];
+        const int held = v->hold_step != 0xFFu;
+        const uint8_t at = held ? v->hold_step : v->play_step;
+        uint8_t k[4], lk;
+        char num[4][8], nm[24];
+        sound_knobs(pat, v->trk, v->lane, k);
+        for (i = 0; i < 4; i++) {
+            if (at != 0xFFu && seq_lock_get(pat, v->trk, at, (uint8_t)i, &lk)) {
+                k[i] = lk;
+                if (held) {
+                    g_rect(4.0f + (f32)i * 60.0f, 197.0f, 52.0f, 36.0f, 0.28f);
+                    draw_box(4.0f + (f32)i * 60.0f, 197.0f, 52.0f, 36.0f, 1.6f, 1.0f);
+                }
+            }
+            if (!held && (live_knobs >> i & 1u))
+                k[i] = live_val[i];
+            u_puti(num[i], k[i]);
+        }
+        if (held) {
+            static const char *const HELD[] = {"OCT-: COPY  OCT+: PASTE", "EDIT: TAKE OFF ITS LOCKS"};
+            p = u_puts(nm, "STEP "); p = u_puti(p, (int)v->hold_step + 1); u_puts(p, ": TURN TO LOCK");
+            g_text(120.0f, 176.0f, nm, 8.0f, 1.3f, 1.0f, 1);
+            g_text(120.0f, 187.0f, take_turns(HELD, 2), 6.0f, 0.9f, 0.7f, 1);
+        }
+        draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
+        return;
+    }
     u_puti(s0, tr->len);
     u_puts(s1, SPD_NM[tr->speed < SQ_NSPEED ? tr->speed : SQ_SPD_1]);
     p = u_puti(s2, pat->swing); u_puts(p, "%");
@@ -277,9 +300,11 @@ SMALL static void draw_tracks(const UiSeqView *v)
     char s0[10], s1[10], s2[10], s3[10];
     int t, drum = sel->is_drum;                  /* a drum track picked: the cards shrink, its lanes under them */
     f32 h = drum ? 54.0f : 62.0f;
-    draw_header(v, "TRACKS", drum ? "OCT-/+: COPY  EDIT+KEY: SOLO" : "KEY: PICK  AGAIN: MUTE");
-    if (!drum)
-        g_text(120.0f, 186.0f, "EDIT TAP: SIDECHAIN  OCT: COPY", 7.0f, 1.0f, 0.55f, 1);
+    {
+        static const char *const HELP[] = {"KEY: PICK  AGAIN: MUTE", "EDIT+KEY: SOLO  OCT: COPY", "EDIT TAP: SIDECHAIN",
+                                           "BLACK KEY AGAIN: MUTE LANE"};
+        draw_header(v, "TRACKS", take_turns(HELP, drum ? 4 : 3));
+    }
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 10.0f + (f32)(t & 3) * 56.0f;
@@ -441,13 +466,15 @@ SMALL static void draw_sound(const UiSeqView *v)
     }
     g_text(120.0f, 148.0f, own ? "ITS OWN SOUND" : "AS THE INSTRUMENT", 9.0f, 1.3f, own ? 1.0f : 0.6f, 1);
     g_text(120.0f, 166.0f, tr->is_drum ? "BLACK KEY: DRUM  HOME: BACK" : "KEYS PLAY IT  HOME: BACK", 7.0f, 1.0f, 0.55f, 1);
-    if (rec_down > 1) {
+    if (rec_down & 2) {
         char w[8], msg[32];
         rec_what(w, tr, v->trk, v->lane);
         u_puts(u_puts(msg, "LET GO: RESET "), w);
         g_text(120.0f, 180.0f, msg, 9.0f, 1.5f, 1.0f, 1);
-    } else
-        g_text(120.0f, 180.0f, "HOLD REC: RESET", 7.0f, 1.0f, 0.42f, 1);
+    } else {
+        static const char *const HELP[] = {"HOLD REC: RESET", "REC+EDIT: UNDO"};
+        g_text(120.0f, 180.0f, take_turns(HELP, 2), 7.0f, 1.0f, 0.42f, 1);
+    }
     draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
 }
 
@@ -630,7 +657,6 @@ static uint8_t hold_page, hold_trk, hold_pat;
 static uint32_t held_ms[16];
 #define STEP_TAP_MS 600u       /* held longer than this, it is a look at the step: nothing is taken out */
 /* LIVE REC: knobs being turned are written into the steps as they pass, a little while after the last turn */
-static uint8_t live_knobs, live_ttl, live_step, live_val[4];
 #define LIVE_TTL 30u           /* frames */
 static int held_here(void);
 static void undo_mark(uint32_t tag);
@@ -761,7 +787,7 @@ SMALL void ui_seq_open_chain(void)
         uisq.mode = UISQ_CHAIN;
     want_chain = 0;
 }
-SMALL void ui_seq_leave(void) { away = 1; }
+SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; }
 SMALL void ui_seq_return(void) { away = 0; }
 SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
 {
@@ -818,6 +844,11 @@ SMALL void ui_seq_draw_active(void)
                 uisq.hold_step = (uint8_t)(hold_page * 16u + (uint8_t)i);
     }
     eng_view_pat(uisq.pat);
+    {
+        uint8_t now = (uint8_t)(uisq.mode << 3 | uisq.rec_mode | (uisq.hold_step != 0xFFu) << 2);
+        hint_t = now == hint_was ? (uint16_t)(hint_t + 1u) : 0u;
+        hint_was = now;
+    }
     ui_seq_draw(&uisq);
 }
 
@@ -1043,8 +1074,14 @@ SMALL static void rec_clear(void)
     h1_toast(b);
 }
 
+static void held_drop(void)    /* a step key down while the screen goes: its key-up never comes back here */
+{
+    held_keys = held_fresh = held_used = 0;
+}
+
 SMALL void ui_seq_toggle(void)
 {
+    held_drop();
     uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
     uisq.rec_mode = 0;                           /* keys only play until REC is tapped */
     armed = rec_down = fill_down = 0;
@@ -1057,7 +1094,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
 {
     if (down && btn != H1_BTN_EDIT && edit_down)
         edit_down = 2;
-    if (down && btn != H1_BTN_REC && btn != H1_BTN_PLAY && rec_down > 1)
+    if (down && btn != H1_BTN_REC && btn != H1_BTN_PLAY && btn != H1_BTN_EDIT && (rec_down & 2))
         rec_down = 0;                            /* another button while REC is held: nothing is cleared */
     if (btn == H1_BTN_SEQ) {
         if (down) chain_keys = 0, want_chain = uisq.mode != UISQ_CHAIN;
@@ -1085,7 +1122,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (!down && btn == H1_BTN_REC && rec_down) {    /* on the way up: a tap, or a held REC's clear */
         if (rec_down == 1 && uisq.mode != UISQ_NONE)
             uisq.rec_mode = (uisq.rec_mode == 1) ? 0 : 1, armed = 0;
-        else if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_SOUND)
+        else if (rec_down < 4 && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_SOUND))
             rec_clear();
         rec_down = 0;
     }
@@ -1107,8 +1144,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         }
         return 1;
     }
-    if (btn == H1_BTN_EDIT && rec_down) {            /* REC held, EDIT: undo */
-        rec_down = 0;
+    if (btn == H1_BTN_EDIT && rec_down) {            /* REC held, EDIT: undo, and again: redo */
+        rec_down = 4;
         undo();
         return 1;
     }
@@ -1119,12 +1156,13 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (away) {                                      /* on a page: the transport stays the sequencer's */
         if (btn == H1_BTN_SEQ || btn == H1_BTN_SEL) {
             away = 0;
+            want_chain = 0;                          /* (back to where it was, not on to PATTERNS) */
             if (btn == H1_BTN_SEL) uisq.mode = UISQ_TRACKS;
             return 1;
         }
         if (btn == H1_BTN_PLAY) { seq_play(!seq_playing()); return 1; }
         if (btn == H1_BTN_REC) return 1;
-        if (btn == H1_BTN_HOME) { away = 0; uisq.mode = UISQ_NONE; }
+        if (btn == H1_BTN_HOME) { away = 0; uisq.mode = UISQ_GRID; return 1; }
         return 0;
     }
     if (btn == H1_BTN_SAVE) {
@@ -1146,6 +1184,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (uisq.mode == UISQ_EUCLID && uisq.euc_confirm) { uisq.euc_confirm = 0; return 1; }
         if (uisq.mode != UISQ_GRID) { uisq.mode = UISQ_GRID; return 1; }   /* back to the grid */
         uisq.mode = UISQ_NONE;                       /* (from the grid: out) */
+        held_drop();
         fill_down = 0;
         seq_set_fill(0);
         uisq.rec_mode = armed = rec_down = 0;
@@ -1153,7 +1192,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if (btn == H1_BTN_PLAY) {
         if (btn_held & (1u << H1_BTN_REC)) {
-            if (rec_down > 1)
+            if (rec_down & 2)
                 h1_toast("NOT CLEARED");             /* (held long on the way to PLAY: nothing goes) */
             rec_down = 0;
             uisq.rec_mode = (uisq.rec_mode == 2) ? 0 : 2;
@@ -1619,6 +1658,7 @@ SMALL int ui_seq_encoder(int enc, int d)
         int na = NALGOS(tr->inst);
         int al = ((int)tr->algo + d) % na;
         if (al < 0) al += na;
+        undo_mark(UNDO_TAG(U_INST, uisq.trk, 1));
         seq_track_set_inst(pat, uisq.trk, tr->inst, (uint8_t)al);
     } else if (uisq.mode == UISQ_SOUND && enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
         uint8_t k[4], *s;

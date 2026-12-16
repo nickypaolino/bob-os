@@ -221,7 +221,7 @@ static void sounds(void)
         seq_commit_pat(0);
     }
     render_play();
-    gate_result(differs(L, ref, 0, N / 4) > 100, "step3", "a_synth_tracks_sound_is_heard", "diff_x1000", differs(L, ref, 0, N / 4));
+    gate_result(differs(L, ref, 0, N / 4) > 700, "step3", "a_synth_tracks_sound_is_heard", "diff_x1000", differs(L, ref, 0, N / 4));
 
     fresh();                                      /* the pool says when it is full */
     {
@@ -231,7 +231,7 @@ static void sounds(void)
             seq_sound_mut(w, (uint8_t)(i / 12), (uint8_t)(i % 12), k);
         gate_result(seq_sound_mut(w, 7, 5, k) == NULL, "step3", "sounds_full_is_said", "used", SQ_NSOUND);
         seq_track_set_inst(w, 0, w->trk[0].inst, 1);
-        gate_result(seq_sound_get(w, 0, 0) == NULL, "step3", "another_algorithm_drops_the_tracks_sounds", "has", seq_sound_get(w, 0, 0) != 0);
+        gate_result(seq_sound_get(w, 0, 0) != NULL, "step3", "another_algorithm_keeps_the_tracks_sounds", "has", seq_sound_get(w, 0, 0) != 0);
     }
 }
 
@@ -499,7 +499,7 @@ static void master_fx(void)
         st.ip[seq_live_pat(0)->trk[3].inst].fx[2] = 80;
         tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
         pick(pass ? 3 : 0);
-        st.ip[seq_live_pat(0)->trk[0].inst].fx[2] = 80;
+        st.ip[seq_live_pat(0)->trk[0].inst].fx[2] = 0;    /* (T1's own is dry, T4's is wet) */
         m = eng_master_fx();
         if (m)
             m[2] = 80;
@@ -569,9 +569,9 @@ static void home_and_words(void)
 /* ---- 3.2 again: two tracks on one instrument, each its own sound, at once ------------------ */
 static void two_sounds(int trk_a, int note, const char *name)
 {
-    static float a[N], ar[N], b[N], br[N];
+    static float a[N], ar[N], b[N], br[N], plain[N];
     int pass;
-    for (pass = 0; pass < 3; pass++) {            /* A alone with its sound, B alone plain, both */
+    for (pass = 0; pass < 4; pass++) {            /* A alone with its sound, B alone plain, both, A alone plain */
         SeqPat *w;
         uint8_t k[4] = {90, 70, 40, 20};
         fresh();
@@ -579,17 +579,19 @@ static void two_sounds(int trk_a, int note, const char *name)
         seq_track_set_inst(w, (uint8_t)(trk_a + 1), w->trk[trk_a].inst, w->trk[trk_a].algo);
         seq_commit_pat(0);
         if (pass != 1) hit(trk_a, 0, note);
-        if (pass != 0) hit(trk_a + 1, 0, note);
+        if (pass != 0 && pass != 3) hit(trk_a + 1, 0, note);
         w = seq_edit_pat(0);
         w->trk[trk_a].pan = -50;
         w->trk[trk_a + 1].pan = 50;
         if (pass != 1) seq_step_get_mut(w, (uint8_t)trk_a, 0)->len = 12;
-        if (pass != 0) seq_step_get_mut(w, (uint8_t)(trk_a + 1), 0)->len = 12;
-        seq_sound_mut(w, (uint8_t)trk_a, trk_a < 3 ? 0 : SQ_SOUND_TRACK, k);
+        if (pass != 0 && pass != 3) seq_step_get_mut(w, (uint8_t)(trk_a + 1), 0)->len = 12;
+        if (pass != 3)
+            seq_sound_mut(w, (uint8_t)trk_a, trk_a < 3 ? 0 : SQ_SOUND_TRACK, k);
         seq_commit_pat(0);
         render_play();
         if (pass == 0) memcpy(a, L, sizeof L);
         if (pass == 1) memcpy(b, R, sizeof R);
+        if (pass == 3) memcpy(plain, L, sizeof L);
         if (pass == 2) { memcpy(ar, L, sizeof L); memcpy(br, R, sizeof R); }
     }
     pass = crossings(ar, N / 100, N / 4) - crossings(a, N / 100, N / 4);
@@ -599,6 +601,7 @@ static void two_sounds(int trk_a, int note, const char *name)
     gate_result(abs(pass) <= 2 + crossings(b, N / 100, N / 4) / 20 && energy(br, 0, N / 4) > energy(b, 0, N / 4) * 0.7 &&
                 energy(br, 0, N / 4) < energy(b, 0, N / 4) * 1.4 &&
                 differs(a, b, 0, N / 4) > 50, "step3", name, "second_track_off", pass);
+    gate_result(differs(a, plain, 0, N / 4) > 500, "step3", name, "its_sound_does_nothing_x1000", differs(a, plain, 0, N / 4));
 }
 
 static void same_instrument_two_sounds(void)
@@ -832,6 +835,205 @@ static void songs(void)
     gate_result(seq_live_pat(0)->step_used == 1, "step3", "a_start_loads_the_newest_song", "used", seq_live_pat(0)->step_used);
 }
 
+/* ---- the third review ------------------------------------------------------------------- */
+static void words_ok(const char *name)
+{
+    gate_result(!text_bad, "step3", name, "bad", text_bad);
+    if (text_bad)
+        printf("INFO step3:first_bad %s\n", text_first);
+}
+static void rec_edit_late(int taps)               /* REC held well past the clear's 0.7 s, then EDIT */
+{
+    press(H1_BTN_REC); go(160);
+    while (taps--)
+        tap_b(H1_BTN_EDIT);
+    rel(H1_BTN_REC); go(3);
+}
+static void undo_late(void)
+{
+    fresh();
+    enter_seq();
+    key_tap(0); key_tap(4);
+    rec_edit_late(1);
+    gate_result(seq_live_pat(0)->step_used == 1 && ui_seq_mode() == UISQ_GRID, "step3", "undo_works_after_a_long_hold", "used", seq_live_pat(0)->step_used);
+    rec_edit_late(2);                             /* redo, undo: as it was */
+    gate_result(seq_live_pat(0)->step_used == 1 && ui_seq_mode() == UISQ_GRID, "step3", "edit_again_redoes", "used", seq_live_pat(0)->step_used);
+    rec_edit_late(3);
+    gate_result(seq_live_pat(0)->step_used == 2 && ui_seq_rec() == 1, "step3", "letting_go_after_undo_clears_nothing", "used", seq_live_pat(0)->step_used);
+}
+static void held_key_left(void)
+{
+    int away_;
+    for (away_ = 0; away_ < 2; away_++) {
+        fresh();
+        enter_seq();
+        key_tap(0);
+        h1_key(0, 1); go(3);
+        tap_b(away_ ? H1_BTN_FX : H1_BTN_HOME);
+        h1_key(0, 0); go(3);
+        if (away_)
+            tap_b(H1_BTN_FX);
+        else
+            enter_seq();
+        h1_encoder(H1_ENC_K1, 3);
+        gate_result(seq_live_pat(0)->lock_used == 0 && seq_live_pat(0)->trk[0].len == 19, "step3",
+                    away_ ? "a_step_key_does_not_stay_held_past_a_page" : "a_step_key_does_not_stay_held_past_leaving", "locks", seq_live_pat(0)->lock_used);
+    }
+}
+static void sidechain_leak(void)
+{
+    double e[2];
+    int pass, playing;
+    for (playing = 0; playing < 2; playing++) {
+        for (pass = 0; pass < 2; pass++) {        /* T1's kit played by hand in there, then left: nothing ducks */
+            SeqChain *ch;
+            fresh();
+            ch = seq_chain_work();
+            ch->sc[0] = 0; ch->sc[1] = 20; ch->sc[2] = 100; ch->sc[3] = pass ? 100 : 0;
+            seq_chain_commit();
+            tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+            if (playing)
+                tap_b(H1_BTN_PLAY);
+            h1_key(0, 1); go(10); h1_key(0, 0); go(10);
+            tap_b(H1_BTN_HOME);
+            go(2000);                                 /* (the compressor lets go over seconds) */
+            h1_key(0, 1); go(2);
+            gate_render(L, R, N / 4);
+            e[pass] = energy(L, 0, N / 4);
+            h1_key(0, 0);
+        }
+        gate_result(e[0] > 1e-6 && e[1] > e[0] * 0.8 && e[1] < e[0] * 1.25, "step3",
+                    playing ? "the_hand_does_not_duck_while_it_plays" : "the_hand_does_not_duck_after_leaving", "ratio_x1000", e[1] / (e[0] + 1e-30) * 1000);
+    }
+}
+static void live_strip(void)
+{
+    fresh();
+    enter_seq();
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    h1_encoder(H1_ENC_K1, -4);
+    gate_result(ui_seq_rec() >= 2 && shown("TUNE") && !shown("LEN|"), "step3", "live_rec_shows_the_sound_knobs", "rec", ui_seq_rec());
+    words_ok("the_live_words_fit");
+}
+static void stop_tail(void)
+{
+    double e[3];
+    int pass;
+    for (pass = 0; pass < 3; pass++) {            /* stopped in there; stopped at HOME; stopped and at once left */
+        uint8_t *m;
+        fresh();
+        hit(3, 0, 60);
+        {
+            SeqPat *w = seq_edit_pat(0);
+            seq_step_get_mut(w, 3, 0)->len = 8;
+            seq_commit_pat(0);
+        }
+        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        m = eng_master_fx();
+        if (m)
+            m[0] = 0, m[2] = 80;
+        {
+            int i;
+            for (i = 0; i < NINST; i++)
+                st.ip[i].fx[0] = st.ip[i].fx[2] = 0;   /* (the hand's own set: dry) */
+        }
+        seq_play(1);
+        gate_render(L, R, SRATE / 2);
+        if (pass == 1)
+            tap_b(H1_BTN_HOME);
+        seq_play(0);
+        go(2);
+        if (pass == 2)
+            tap_b(H1_BTN_HOME);
+        go(2);
+        gate_render(L, R, SRATE);
+        e[pass] = energy(L, SRATE / 2, SRATE);
+    }
+    gate_result(e[0] > 1e-9 && e[1] > e[0] * 0.7 && e[1] < e[0] * 1.4, "step3", "the_tail_rings_on_after_a_stop_at_home", "ratio_x1000", e[1] / (e[0] + 1e-30) * 1000);
+    gate_result(e[0] > 1e-9 && e[2] > e[0] * 0.7 && e[2] < e[0] * 1.4, "step3", "the_tail_rings_on_after_leaving", "ratio_x1000", e[2] / (e[0] + 1e-30) * 1000);
+}
+static void glo_is_not_a_tap(void)
+{
+    fresh();
+    go(400);
+    tap_b(H1_BTN_GLO); go(190); tap_b(H1_BTN_GLO); go(190); tap_b(H1_BTN_GLO);
+    gate_result(st.glo[0] == 120, "step3", "three_looks_at_glo_leave_the_tempo", "tempo", st.glo[0]);
+    fresh();
+    go(400);
+    tap_b(H1_BTN_GLO); go(60); tap_b(H1_BTN_GLO); go(170); tap_b(H1_BTN_GLO); go(60); tap_b(H1_BTN_GLO);
+    gate_result(st.glo[0] == 120, "step3", "uneven_looks_at_glo_leave_the_tempo", "tempo", st.glo[0]);
+}
+static void back_from_a_page(void)
+{
+    fresh();
+    enter_seq();
+    tap_b(H1_BTN_FX); tap_b(H1_BTN_SEQ);
+    go(120);
+    gate_result(ui_seq_mode() == UISQ_GRID, "step3", "seq_comes_back_to_the_grid_not_the_patterns", "mode", ui_seq_mode());
+}
+static void algo_and_instrument(void)
+{
+    SeqPat *w;
+    uint8_t k[4] = {11, 22, 33, 44}, v = 0;
+    fresh();
+    enter_seq();
+    key_tap(0);
+    w = seq_edit_pat(0);
+    seq_sound_mut(w, 0, 0, k);
+    seq_lock_set(w, 0, 0, 1, 77);
+    seq_commit_pat(0);
+    h1_encoder(H1_ENC_ALGO, 1); go(3); h1_encoder(H1_ENC_ALGO, -1); go(3);
+    gate_result(seq_sound_get(seq_live_pat(0), 0, 0) != NULL && seq_lock_get(seq_live_pat(0), 0, 0, 1, &v) && v == 77,
+                "step3", "an_algo_turn_keeps_sounds_and_locks", "val", v);
+    w = seq_edit_pat(0);
+    seq_track_set_inst(w, 0, 0, 0);
+    gate_result(w->lock_used == 0 && seq_sound_get(w, 0, 0) == NULL && seq_step_get(w, 0, 0) != NULL,
+                "step3", "another_instrument_drops_its_locks_not_its_notes", "locks", w->lock_used);
+}
+static void help_lines(void)
+{
+    static const char *const WANT[] = {"EDIT: SOUND", "REC+PLAY: LIVE  HOLD ARP: FILL", "HOLD REC: CLEAR  REC+EDIT: UNDO",
+                                       "GLO 4 TAPS: TEMPO", "TAP REC: WRITE"};
+    static const char *const WANT_T[] = {"KEY: PICK  AGAIN: MUTE", "EDIT+KEY: SOLO", "EDIT TAP: SIDECHAIN", "BLACK KEY AGAIN: MUTE LANE"};
+    int seen = 0, i, n;
+    fresh();
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    for (n = 0; n < 40; n++) {
+        for (i = 0; i < 5; i++)
+            if (shown(WANT[i]))
+                seen |= 1 << i;
+        go(40);
+    }
+    gate_result(seen == 31, "step3", "the_grid_tells_the_gestures", "seen", seen);
+    tap_b(H1_BTN_SEL);
+    for (n = 0, seen = 0; n < 40; n++) {
+        for (i = 0; i < 4; i++)
+            if (shown(WANT_T[i]))
+                seen |= 1 << i;
+        go(40);
+    }
+    gate_result(seen == 15, "step3", "tracks_tells_mute_solo_and_sidechain", "seen", seen);
+    tap_b(H1_BTN_HOME);
+    tap_b(H1_BTN_REC);
+    h1_key(0, 1); go(3); h1_key(0, 0); go(3);
+    h1_key(0, 1); go(3);
+    for (n = 0, seen = 0; n < 20; n++) {
+        if (shown("OCT-: COPY")) seen |= 1;
+        if (shown("EDIT: TAKE OFF ITS LOCKS")) seen |= 2;
+        go(40);
+    }
+    h1_key(0, 0); go(3);
+    gate_result(seen == 3, "step3", "a_held_step_tells_copy_and_unlock", "seen", seen);
+    tap_b(H1_BTN_EDIT);
+    for (n = 0, seen = 0; n < 20; n++) {
+        if (shown("HOLD REC: RESET")) seen |= 1;
+        if (shown("REC+EDIT: UNDO")) seen |= 2;
+        go(40);
+    }
+    gate_result(seen == 3, "step3", "sound_tells_reset_and_undo", "seen", seen);
+    words_ok("every_help_line_fits");
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -865,5 +1067,14 @@ int main(void)
     run(sidechain, "sidechain");
     run(tap_tempo, "tap_tempo");
     run(songs, "songs");
+    run(undo_late, "undo_late");
+    run(held_key_left, "held_key_left");
+    run(sidechain_leak, "sidechain_leak");
+    run(live_strip, "live_strip");
+    run(stop_tail, "stop_tail");
+    run(glo_is_not_a_tap, "glo_is_not_a_tap");
+    run(back_from_a_page, "back_from_a_page");
+    run(algo_and_instrument, "algo_and_instrument");
+    run(help_lines, "help_lines");
     return 0;
 }
