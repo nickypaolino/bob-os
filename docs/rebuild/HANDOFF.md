@@ -304,7 +304,7 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 
 31. **Turn 31: crackle cause found, Easter eggs removed. Overrides every "crackle is stock / cause unknown" line above.** Owner test on device: SETUP ANIM OFF removes the KOI-chord crackle; SETUP EGGS OFF removes the TILT rumble (path: tap SEQ, turn SELECT clockwise to SETUP; K1 ANIM, K2 EGGS). Cause: the eggs' sound cues, fired from the picture code (KOI frog at 5+ held notes; TILT buzzer when hammered). Host renders were clean because they never draw. **Fix:** `EGGS_ON` is `0` (core/internal.h); the SETUP EGGS entry stays only to keep the saved-state layout; `tests/eggs.c` now checks that no cue starts. Gates 2900+32 PASS / 0 NEW-FAIL, C tests pass (eggs, lines, cores 1==2 included). The build with eggs removed is [HW-UNPROVEN]. Still untested by the owner: LOOP FULL fix (`578911d`).
 
-32. **Turn 32: owner hardware result on the egg-free build (`19a60c8`): both crackles (KOI chord, TILT hits) are gone.** Closed. LOOP FULL fix (`578911d`) not yet reported.
+32. **Turn 32: owner hardware result on the egg-free build (`19a60c8`): both crackles (KOI chord, TILT hits) are gone.** Closed. LOOP FULL fix (`578911d`) also confirmed on device: a COZY chord plays over a BONK loop with no LOOP FULL. Next: STATUS_AND_PLAN section 10, commit 5 onward (FX isolation first).
 
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
