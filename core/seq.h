@@ -129,6 +129,8 @@ typedef struct SeqChain {
     uint8_t chain[SQ_NCHAIN];  /* pattern indices 0..SQ_NPAT-1 */
     uint8_t chain_len;         /* 0 = loop start_pat; 1..SQ_NCHAIN = play chain in order */
     uint8_t start_pat;         /* initial pattern 0..SQ_NPAT-1 */
+    uint8_t sc[4];             /* sidechain (T1 ducks the mix): threshold 0..40 = -40..0 dB, ratio 1..20,
+                                * release in 10 ms 1..100, mix 0..100 (0: off) */
 } SeqChain;
 
 #define SEQ_LMUTE(tr)  ((unsigned)(tr)->lmute[0] | (unsigned)(tr)->lmute[1] << 8)

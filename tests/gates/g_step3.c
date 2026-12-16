@@ -705,6 +705,46 @@ static void undo_and_copy(void)
     gate_result(seq_live_pat(0)->trk[0].len == i, "step3", "a_run_of_turns_is_one_undo", "len", seq_live_pat(0)->trk[0].len);
 }
 
+/* ---- 3.7: the sidechain screen ------------------------------------------------------------ */
+static double pad_after_kick(void)               /* T4's chord, right after T1's kick */
+{
+    render_play();
+    return energy(L, N / 100 * 12, N / 100 * 22);
+}
+static void sidechain(void)
+{
+    double plain = 0, ducked;
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+        SeqPat *w;
+        fresh();
+        hit(0, 0, 0);
+        hit(3, 0, 60);
+        w = seq_edit_pat(0);
+        seq_step_get_mut(w, 3, 0)->len = 16;
+        seq_commit_pat(0);
+        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEL);
+        tap_b(H1_BTN_EDIT);
+        if (pass) {
+            gate_result(ui_seq_mode() == UISQ_SIDE, "step3", "edit_tap_on_tracks_opens_the_sidechain", "mode", ui_seq_mode());
+            h1_encoder(H1_ENC_K1, -10);           /* -34 dB */
+            h1_encoder(H1_ENC_K2, 16);            /* 20:1 */
+            h1_encoder(H1_ENC_K3, 30);            /* 420 ms */
+            h1_encoder(H1_ENC_K4, 60);            /* 100 % */
+            gate_result(shown("-34DB") && shown("100%") && shown("20:1"), "step3", "the_sidechain_screen_shows_its_numbers", "mix", seq_chain_work()->sc[3]);
+        }
+        tap_b(H1_BTN_EDIT);
+        if (pass)
+            gate_result(ui_seq_mode() == UISQ_TRACKS, "step3", "edit_tap_goes_back_to_tracks", "mode", ui_seq_mode());
+        render_play();
+        ducked = energy(L, N / 100 * 12, N / 100 * 22);
+        if (!pass)
+            plain = ducked;
+    }
+    gate_result(ducked < plain * 0.6, "step3", "the_kick_ducks_the_mix", "ratio_x1000", ducked / (plain + 1e-30) * 1000);
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -735,5 +775,6 @@ int main(void)
     run(same_instrument_two_sounds, "same_instrument_two_sounds");
     run(fill, "fill");
     run(undo_and_copy, "undo_and_copy");
+    run(sidechain, "sidechain");
     return 0;
 }

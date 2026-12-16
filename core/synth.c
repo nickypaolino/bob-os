@@ -222,6 +222,7 @@ static int voice_key(const Voice *v);
 static const Blk *trk_set(int part, int code);
 static uint8_t view_pat;                         /* the pattern whose tracks a hand's notes take, while stopped */
 static void locks_off(void);
+static void sc_take(void);
 static const SeqPat *trk_pat(void);
 static uint8_t trk_of[NINST];                    /* the track each instrument was last put on; VT_NONE = none (the
                                                   * sends take it as T1; the sidechain does not hear it) */
@@ -1896,6 +1897,8 @@ static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, 
 static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
+static uint32_t sc_seen;                         /* the sequencer's four sidechain numbers as last taken up */
+#define SC_SEEN_DEF (16u | 4u << 8 | 12u << 16)
 static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 static InstParams lay_fx;                        /* master FX held while a loop or the sequencer plays (no preset-switch FX bleed/bleep) */
@@ -1990,6 +1993,23 @@ SMALL void eng_sc_set(const ScParams *p)
     sc.mix = sat(p->mix);
 }
 void eng_view_pat(int pat) { view_pat = (uint8_t)pat; }
+/* the SIDECHAIN screen's numbers, when they have changed */
+static APART void sc_take(void)
+{
+    const uint8_t *c = seq_chain_work()->sc;
+    uint32_t n = (uint32_t)c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16 | (uint32_t)c[3] << 24;
+    ScParams p;
+    if (n == sc_seen)
+        return;
+    sc_seen = n;
+    p.src = 0;                                   /* T1 */
+    p.thresh = exp2fx(((f32)c[0] - 40.0f) * 0.1661f);   /* dB to linear */
+    p.ratio = (f32)c[1];
+    p.attack_ms = 2.0f;
+    p.release_ms = (f32)c[2] * 10.0f;
+    p.mix = (f32)c[3] * 0.01f;
+    eng_sc_set(&p);
+}
 SMALL void eng_trk_lock(int trk, int k, int val)
 {
     if (trk >= 0 && trk < SQ_NTRK && k >= 0 && k < 4)
@@ -2237,6 +2257,7 @@ static void block(f32 *L, f32 *R)
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
     int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0;
+    sc_take();
     const f32 sc_on = sc.mix;
     const SeqPat *tp = trk_pat();
     for (i = 0; i < 2; i++)
@@ -2733,6 +2754,7 @@ SMALL void eng_init(uint32_t sample_rate)
     note_trk = -1;
     locks_off();
     view_pat = 0;
+    sc_seen = SC_SEEN_DEF;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     punch_mask = 0;
     lay_fx_on = mfx_set = mfx_open = 0;

@@ -167,6 +167,10 @@ SMALL static void chain_sanitize(SeqChain *ch)
     for (i = 0; i < SQ_NCHAIN; i++)
         if (ch->chain[i] >= SQ_NPAT) ch->chain[i] = 0;
     if (ch->start_pat >= SQ_NPAT) ch->start_pat = 0;
+    if (ch->sc[0] > 40u) ch->sc[0] = 40u;
+    if (ch->sc[1] < 1u || ch->sc[1] > 20u) ch->sc[1] = 4u;
+    if (ch->sc[2] < 1u || ch->sc[2] > 100u) ch->sc[2] = 12u;
+    if (ch->sc[3] > 100u) ch->sc[3] = 100u;
 }
 
 static inline void sync_snapshots(void)
@@ -207,6 +211,9 @@ SMALL void seq_init(void)
             }
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
+    chain_work.sc[0] = 16u;                      /* -24 dB, 4:1, 120 ms, off */
+    chain_work.sc[1] = 4u;
+    chain_work.sc[2] = 12u;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
     copy_bytes(&chain_buf[1], &chain_work, (uint32_t)sizeof(chain_work));
     chain_active = 0;

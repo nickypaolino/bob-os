@@ -279,7 +279,7 @@ SMALL static void draw_tracks(const UiSeqView *v)
     f32 h = drum ? 54.0f : 62.0f;
     draw_header(v, "TRACKS", drum ? "OCT-/+: COPY  EDIT+KEY: SOLO" : "KEY: PICK  AGAIN: MUTE");
     if (!drum)
-        g_text(120.0f, 186.0f, "EDIT+KEY: SOLO  OCT-/+: COPY", 7.0f, 1.0f, 0.55f, 1);
+        g_text(120.0f, 186.0f, "EDIT TAP: SIDECHAIN  OCT: COPY", 7.0f, 1.0f, 0.55f, 1);
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 10.0f + (f32)(t & 3) * 56.0f;
@@ -451,6 +451,26 @@ SMALL static void draw_sound(const UiSeqView *v)
     draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
 }
 
+/* ---- Screen 7: SIDECHAIN (T1 ducks the mix) --------------------------------------------- */
+SMALL static void draw_side(const UiSeqView *v)
+{
+    const uint8_t *c = seq_chain_work()->sc;
+    char s0[10], s1[10], s2[10], s3[10], *p;
+    f32 gr = clampf(eng_sc_gr(), 0.0f, 1.0f);    /* the gain it leaves: 1 = nothing taken */
+    draw_header(v, "SIDECHAIN", "T1 DUCKS THE WHOLE MIX");
+    g_text(14.0f, 64.0f, "DUCKING NOW", 8.0f, 1.1f, 0.6f, 0);
+    draw_box(14.0f, 80.0f, 212.0f, 30.0f, 1.0f, 0.5f);
+    if (gr < 0.995f)
+        g_rect(16.0f, 82.0f, 208.0f * clampf((1.0f - gr) * 1.6f, 0.0f, 1.0f), 26.0f, 0.9f);
+    g_text(120.0f, 134.0f, c[3] ? "ON" : "OFF: TURN K4 UP", 11.0f, 1.6f, 1.0f, 1);
+    g_text(120.0f, 172.0f, "EDIT: TRACKS  HOME: GRID", 7.0f, 1.0f, 0.55f, 1);
+    p = u_puti(s0, (int)c[0] - 40); u_puts(p, "DB");
+    p = u_puti(s1, c[1]); u_puts(p, ":1");
+    u_puti(s2, (int)c[2] * 10);
+    p = u_puti(s3, c[3]); u_puts(p, "%");
+    draw_strip4("THRESH", s0, "RATIO", s1, "REL MS", s2, "MIX", s3);
+}
+
 /* ---- Screen 5: PATTERN SELECT & CHAINING ----------------------------------------------- */
 SMALL static void draw_chain(const UiSeqView *v)
 {
@@ -502,6 +522,7 @@ SMALL void ui_seq_draw(const UiSeqView *v)
     case UISQ_TRIG:   draw_trig(v);   break;
     case UISQ_CHAIN:  draw_chain(v);  break;
     case UISQ_SOUND:  draw_sound(v);  break;
+    case UISQ_SIDE:   draw_side(v);   break;
     default: break;
     }
 }
@@ -971,6 +992,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             if (edit_down == 1 && !away) {
                 if (uisq.mode == UISQ_GRID) uisq.mode = UISQ_SOUND;
                 else if (uisq.mode == UISQ_SOUND) uisq.mode = UISQ_GRID;
+                else if (uisq.mode == UISQ_TRACKS) uisq.mode = UISQ_SIDE;
+                else if (uisq.mode == UISQ_SIDE) uisq.mode = UISQ_TRACKS;
             }
             edit_down = 0;
         }
@@ -1517,6 +1540,13 @@ SMALL int ui_seq_encoder(int enc, int d)
         else if (enc == H1_ENC_K4) {
             pat->mlen = (uint8_t)iclamp((int)pat->mlen + d, 1, SQ_NSTEP);
         } else commit = 0;
+    } else if (uisq.mode == UISQ_SIDE && enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
+        static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
+        SeqChain *ch = seq_chain_work();
+        int k = enc - H1_ENC_K1;
+        ch->sc[k] = (uint8_t)iclamp((int)ch->sc[k] + (k == 3 ? d * 2 : d), LO[k], HI[k]);
+        seq_chain_commit();
+        commit = 0;
     } else if (uisq.mode == UISQ_TRACKS) {
         if (enc >= H1_ENC_K1 && enc <= H1_ENC_K4)
             undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 16 + enc));
