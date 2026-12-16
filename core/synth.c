@@ -1815,6 +1815,8 @@ static ScParams sc;
 static volatile uint8_t punch_mask;
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices */
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
+static InstParams lay_fx;                        /* master FX locked while LAYERS is ON (no preset-switch FX bleed/bleep) */
+static uint8_t  lay_fx_on;
 void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
 
 static void seq_on_fire(const SeqFire *ev, void *ctx)
@@ -2327,7 +2329,19 @@ static void block(f32 *L, f32 *R)
         } else
             fx_set_sends(0, 0, 0, 0);
     }
-    fx_block(L, R, &st.ip[cur_i], bpm);
+    if (layers()) {
+        if (!lay_fx_on) {
+            lay_fx = st.ip[cur_i];
+            lay_fx_on = 1;
+        } else if (ui_page() == PG_FX) {
+            int k;
+            for (k = 0; k < 4; k++) lay_fx.fx[k] = st.ip[cur_i].fx[k];
+        }
+        fx_block(L, R, &lay_fx, bpm);
+    } else {
+        lay_fx_on = 0;
+        fx_block(L, R, &st.ip[cur_i], bpm);
+    }
     if (sc.mix > 0.0f) {
         int s = sc.src;
         const f32 *sl = (s >= 0 && s < NTRK) ? bus[s][0] : L;
@@ -2513,6 +2527,7 @@ SMALL void eng_init(uint32_t sample_rate)
         trk_of[i] = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     punch_mask = 0;
+    lay_fx_on = 0;
     for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
     seq_init();

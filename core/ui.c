@@ -134,6 +134,12 @@ static int edit_at = -1;                         /* the knob when EDIT went down
 /* The volume ring: MASTER's (GLOBAL) or that of the instrument in hand (INSTRUMENT), whichever moved last. */
 enum { RING_GLOBAL = 1, RING_INST };
 static int ring_kind;
+static uint8_t perf_on, perf_fps, perf_aud, perf_amax, perf_c2;
+
+SMALL void h1_perf_set(uint8_t fps, uint8_t aud_avg, uint8_t aud_max, uint8_t cpu2)
+{
+    perf_fps = fps; perf_aud = aud_avg; perf_amax = aud_max; perf_c2 = cpu2;
+}
 static f32 ring_t = 9.0f, ring_x, ring_v;        /* seconds since it was last touched, and where it shows */
 static f32 ring_up = 9.0f;                       /* seconds since it came up */
 #define RING_STAYS 0.9f                          /* seconds it stays after the last touch, then 0.4 s to go */
@@ -718,6 +724,13 @@ SMALL void h1_button(int btn, int down)
     btn_held |= 1u << btn;
     btn_ms[btn] = now;
     btn_fired[btn] = 0;
+    if (btn == H1_BTN_EDIT && (btn_held & (1u << H1_BTN_GLO))) {
+        perf_on ^= 1;
+        btn_fired[H1_BTN_GLO] = 1;
+        btn_fired[H1_BTN_EDIT] = 1;
+        toast(perf_on ? "PERF ON" : "PERF OFF", 0, 0, 0, -1);
+        return;
+    }
     if (clear_all) {                             /* asked "TAP REC: CLEAR ALL": REC clears, anything else is a no */
         clear_all = 0;
         if (btn == H1_BTN_REC) {
@@ -1437,6 +1450,22 @@ SMALL static void draw_page(void)
     }
 }
 
+SMALL static void draw_perf_hud(void)
+{
+    char b[44], *p;
+    int i, nv = 0;
+    for (i = 0; i < NVOICE; i++)
+        if (vis.v[i].on) nv++;
+    p = put_s(b, "F"); p = put_i(p, perf_fps);
+    p = put_s(p, " A"); p = put_i(p, perf_aud); p = put_s(p, "/"); p = put_i(p, perf_amax);
+    p = put_s(p, "% V"); p = put_i(p, nv);
+    p = put_s(p, perf_c2 ? " C2" : " C1");
+    g_mode(G_PAINT);
+    g_rect(0.0f, 0.0f, 240.0f, 15.0f, 0.0f);
+    g_mode(G_MAX);
+    g_text(6.0f, 3.0f, b, 8.5f, 1.2f, 1.0f, 0);
+}
+
 SMALL void ui_frame(uint32_t now_ms)
 {
     f32 dt;
@@ -1516,6 +1545,8 @@ SMALL void ui_frame(uint32_t now_ms)
     if (layview_on())
         draw_layview();
     draw_volume(dt);
+    if (perf_on)
+        draw_perf_hud();
     vis.fresh = 0;
     vis.enter += dt;
 }

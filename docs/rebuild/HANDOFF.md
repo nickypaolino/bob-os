@@ -209,3 +209,13 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
     - **Result (`1c6a8bc`, pushed):** Provided 4-step button-by-button Step 1.12 hardware test checklist. Wired `core/seq.c` into `core/synth.c` (`seq_on_fire`, `sq_gate[NVOICE]`, `tick_frac = 1.0f` for zero-latency beat 1, `#ifdef H1_DEVICE NLEV 128` to keep device SRAM net +192 B), added `g_seq_audio` (3/3 PASS: multi-track groove, bit-identical live-vs-Phase-3-seq parity, bit-identical audio-level Euclid isolation). Full suite: 2922 PASS.
 19. **Turn 19 — Real 240×240 visual mocks + full chat history in HANDOFF:** Owner demanded real 240×240 visual mocks matching stock UI canon + complete chat history appended to `HANDOFF.md`, and said GO.
     - **Result (this commit):** Built `core/ui_seq.h` + `core/ui_seq.c` (strict ISO C99, `SMALL`), rendered 6 pixel-exact 240×240 PNGs in `docs/rebuild/ui_mocks/` (36–115 µs host draw times), created interactive visual carousel artifact `phase3_ui_mocks.md`, and appended this full chat history to `HANDOFF.md`.
+20. **Turn 20 — Step 1.12 Hardware Test Results (1-core build) + On-screen PERF HUD + LAYERS FX lock:**
+    - Owner reported on `h1-dev-build-one-core`:
+      - Test 1 (Basic Sound & UI Feel): **PASS** (smooth 60 fps, instant keys, zero double-triggers/freezes, stock sound quality).
+      - Test 2 (Voice Pools): **PASS** (drums never drop out or get stolen when mashing 8 synth keys).
+      - Test 4 (Idle Silence): **PASS** (dead silent).
+      - **Hardware failures found on 1-core:** (a) 14 voices on 1 core (BONK + HAUNT + TIDE + CLICK) overloads CPU → crackle, clipping, stutter, and screen lag; (b) switching `PRESETS` with `LAYERS ON` floods BONK with HAUNT's cavern reverb and causes echo-time Doppler "bleep" (caused by stock `fx_block(L, R, &st.ip[cur_i], bpm)` tying master FX to `PRESETS`); (c) no on-screen `PERF` page in stock (was MIDI CC 119 screen-reader only).
+    - **Fixes landed & pushed (this commit):**
+      1. Added live on-screen **PERF HUD** (`core/h1.h`, `core/ui.c`, `app/app.c`): **Hold `GLO` + tap `EDIT`** toggles top bar `F<fps> A<avg>/<max>% V<voices> C1|C2` on any screen (no computer needed).
+      2. Locked master FX (`lay_fx`) in `core/synth.c` whenever `LAYERS` is ON — switching `PRESETS` never floods drums with HAUNT reverb or causes Doppler bleeps (only editing on `PG_FX` updates master FX; single-instrument mode stays 100% bit-exact stock).
+      3. Follow-up hardware test targets **`h1-dev-build` (2-core, stock's race-free `voices_job` split)** with the on-screen `PERF` HUD turned ON to measure exact `FPS` and `AUDIO %` under BONK + HAUNT + TIDE + CLICK.

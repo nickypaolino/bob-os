@@ -124,6 +124,7 @@ int h1_loop_room(void);                          /* notes that still fit in the 
 void h1_usb_host_fn(void (*fn)(int on));
 int h1_usb_host(void);
 void h1_toast(const char *text);                 /* a word from the port, shown as a toast (upper case, 16 at most) */
+void h1_perf_set(uint8_t fps, uint8_t aud_avg, uint8_t aud_max, uint8_t cpu2); /* live perf HUD (Hold GLO + EDIT) */
 
 /* introspection for the simulator and tests */
 int h1_instrument(void);

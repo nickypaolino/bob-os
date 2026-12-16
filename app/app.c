@@ -94,6 +94,8 @@ static void send_rest(void)
 #define US(t) ((t) / PLAT_TICKS_PER_US)
 static struct { uint32_t frames, draw, draw_max, send, send_max, since_ms; } pf;
 static volatile uint32_t pf_blocks, pf_audio, pf_audio_max, pf_block_us = 5805u;
+static volatile uint32_t hud_blocks, hud_au, hud_am;
+static uint32_t hud_frames, hud_ms;
 static uint8_t pf_ask;
 
 /* ---- the panel ------------------------------------------------------------------------------ */
@@ -561,6 +563,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     pf_blocks++;
     if (us > pf_audio_max)
         pf_audio_max = us;
+    hud_au += us;
+    hud_blocks++;
+    if (us > hud_am)
+        hud_am = us;
     pf_block_us = n * 1000000u / 44100u;
 }
 
@@ -666,6 +672,24 @@ void app_frame(void)
     sent.bytes += h1_present_bytes();
     sent.rects += (uint32_t)h1_present_rects();
     pf.frames++;
+    hud_frames++;
+    if (plat_ms() - hud_ms >= 500u) {
+        uint32_t fl = plat_lock(), hb = hud_blocks, ha = hud_au, hm = hud_am, dms = plat_ms() - hud_ms;
+        uint32_t fps, aavg, amax;
+        uint8_t c2 = 0;
+        hud_blocks = hud_au = hud_am = 0;
+        plat_unlock(fl);
+        fps = dms ? (hud_frames * 1000u + dms / 2u) / dms : 0u;
+        aavg = hb ? (ha / hb) * 100u / pf_block_us : 0u;
+        amax = hm * 100u / pf_block_us;
+#if TWO_CORES
+        c2 = plat_cpu2_on() ? 1u : 0u;
+#endif
+        h1_perf_set((uint8_t)(fps > 255u ? 255u : fps), (uint8_t)(aavg > 255u ? 255u : aavg),
+                    (uint8_t)(amax > 255u ? 255u : amax), c2);
+        hud_frames = 0;
+        hud_ms = plat_ms();
+    }
     pf.draw += US(t1 - t0);
     pf.send += US(t2 - t1);
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
