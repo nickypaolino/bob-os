@@ -249,6 +249,22 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
       - `core/ui_seq.c` (**−47 B `__TEXT` + −272 B `__DATA,__const` = −319 B**): fixed-width `char` tables (`NOTE_NM`, `SPD_NM`, `LANE_NM`, `RAT_NM`, zero pointer relocations), `APART` helpers (`u_puts`, `u_puti`, `fmt_trk`, `draw_box`, `draw_header`), single `seq_commit_pat` exit in `ui_seq_encoder`.
       - `core/inst_knot.c` (**−3,964 B**), `core/inst_lava.c` (**−1,326 B**), `core/inst_tide.c` (**−9,312 B**): `SMALL` on cold `_draw` / draw-only helpers (`knot_draw`; `lava_draw`; `tide_draw`, `sky`, `whirl`, `star`, `cloud_x`, `rain_drop`, `ell_arc`, `key_x`) — `_block`, `_note`, `_render` 100% untouched at `-O2`.
     - **Verification (this commit):** `0` `-Wall -Wextra` warnings on all 8 modified `.c` files; `core/seq.c` & `core/ui_seq.c` `-std=c99 -Wall -Wextra -Werror` clean; `tests/run_gates.sh --only golden,draw,ui_seq,seq_clock,seq_locks,seq_euclid,seq_isolation,seq_chain,seq_persist,seq_audio` **849 PASS, 0 FAIL, 0 REGRESSION** (`g_draw` 32/32 PASS, `TIDE`/`LAVA`/`KNOT` within +6–11% of baseline); `stack` gate **528 B PASS**; all 5 `h1_host` simulator tests (`basic.txt`, `usbhost.txt`, `looppower.txt`, `export.txt` + `h1_loop_mid.py`, `stems.txt` + `h1_stems.py --check`) compiled with `-DH1_DEVICE=1 -DPLAT_HOST` **PASS**.
+24. **Turn 24 — Hardware Test 2 (`fb375ba`, 2-core `h1-dev-build`) Results & 4 Root-Cause Fixes:**
+    - Owner reported on `fb375ba`:
+      - Test 1 (Basic Sound & UI + FX isolation on preset switch): **PASS** ("moving to next track doesn't trail the FX like before").
+      - Test 4 (Idle Silence): **PASS**.
+      - Drum pool isolation: **PASS** ("drums stick no matter what you do").
+      - **Hardware failures reported:**
+        1. `LOOP FULL` after half a bar of fast BONK drums / KNOT notes → caused by device `NLEV = 128` (only 64 notes total).
+        2. `PERF` CPU/FPS: `COZY` at rest with drums `F36 A39/42% V0 C2`, `HAUNT` `F59 A35/39% V0 C2`, `ORBIT` big chord over drums `F19 A64/74-78% V8 C2`; `KOI` crackles heavily under polyphony.
+        3. `TILT` clips when smashing multiple drums fast simultaneously (pre-limiter peaks up to `2.76×` full scale on 6-voice drum pool).
+    - **Fixes landed & pushed (this commit):**
+      1. **Restore looper capacity (`LOOP FULL` fix):** Raised device `NLEV: 128 → 512` (256 notes = 4× capacity, `H1_LOOP_MAX = 4108u`) in `core/internal.h` + `core/h1.h`; trimmed `SQ_NACTIVE: 96 → 64` and `SQ_NLOCKS: 160 → 96` in `core/seq.h` (`−3,648 B` SRAM vs `+3,072 B` → **net −576 B SRAM**, ~10.2 KB free).
+      2. **Eliminate wasted mixer bus CPU (`bus_used` bitmask):** In `core/synth.c` `block()`, only zero and sum track buses that actually received audio in that 32-sample block (eliminates 7/8ths of `bus[8][2][32]` traffic ≈ 1.2M float ops/sec saved on Core 1).
+      3. **Faster, tighter CPU guard (`KOI`/`ORBIT` crackle & FPS protection):** Tightened `eng_load()` in `core/synth.c` from `88% / 60% / 48 blocks` to `72% / 52% / 24 blocks` (~140 ms response) so heavy synths (`KOI`/`ORBIT`) over 6-voice drums trim `vcap` before audio overruns/crackles or tanks UI FPS.
+      4. **Multi-hit drum headroom knee (`TILT` fast-smash clip fix):** In `core/synth.c`, when `is_drum(inst)` has `>= 3` simultaneous voices active, apply a soft knee above `0.85f` on the drum bus (single/double hits remain 100% bit-exact stock).
+      5. **Accurate `PERF` HUD voice count:** Added `eng_active_voices()` in `core/synth.c` and wired `draw_perf_hud()` in `core/ui.c` so `V<n>` reports total active voices across ALL instruments & drums (instead of showing `V0` when BONK drums are running in the background).
+    - **Verification:** `v031` (73/73), `layers` (33/33), `looper` (27/27), all 5 `h1_host` simulator tests (`stems: 11%`), and `1596 PASS, 0 FAIL` across `golden,poly,poly_pre,pools,sends,sidechain,punch,ui_seq,seq_locks,seq_audio`.
 
 ### Complete Document Index (Everything Lives in This Repo)
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).

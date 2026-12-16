@@ -15,7 +15,7 @@
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* recorded layers, each with its own settings */
 #if defined(H1_DEVICE) && !defined(PLAT_HOST)
-#define NLEV 128                 /* stock looper retired on device in favour of Phase 3 Digitakt seq (core/seq.c) */
+#define NLEV 512                 /* 256 notes in stock looper on device (fits alongside Phase 3 pat_pool) */
 #else
 #define NLEV 2048                /* the loop's events, a note-on and a note-off a note, across every layer */
 #endif
@@ -364,6 +364,7 @@ void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);   /* MIDI out, on MIDI's
 int eng_silent(void);
 void eng_load(int pct);
 int eng_vcap(void);
+int eng_active_voices(void);
 extern volatile f32 eng_bend, eng_wheel;         /* MIDI in: the pitch bend in semitones, the mod wheel 0..1 */
 #define NTRK 8                   /* Digitakt-style mixer tracks */
 typedef struct ScParams {

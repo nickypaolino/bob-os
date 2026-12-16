@@ -201,16 +201,23 @@ static f32 load_s;
 static uint32_t load_t;
 void eng_load(int pct)
 {
-    load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.05f;
-    if (++load_t < 48u)
+    load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.08f;
+    if (++load_t < 24u)
         return;
     load_t = 0;
-    if (load_s > 88.0f && vcap > 3)
+    if (load_s > 72.0f && vcap > 3)
         vcap--;
-    else if (load_s < 60.0f && vcap < NVOICE)
+    else if (load_s < 52.0f && vcap < NVOICE)
         vcap++;
 }
 int eng_vcap(void) { return vcap; }
+SMALL int eng_active_voices(void)
+{
+    int i, nv = 0;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage) nv++;
+    return nv;
+}
 static int voice_key(const Voice *v);
 /* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT, PLUNK) have their own
  * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
@@ -2080,9 +2087,7 @@ static void block(f32 *L, f32 *R)
     }
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
-    for (i = 0; i < NTRK; i++)
-        for (n = 0; n < CTRL; n++)
-            bus[i][0][n] = bus[i][1][n] = 0.0f;
+    uint8_t bus_used = 0;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage)
             imask |= 1u << PART_INST(voices[i].part);
@@ -2104,7 +2109,7 @@ static void block(f32 *L, f32 *R)
         const InstDef *def = insts[inst];
         uint16_t parts[NVOICE + 1];
         f32 fade = 1.0f, kr;
-        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0;
+        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, nv_inst = 0;
         if (imask >> inst & 1u)
             r->linger = LINGER;
         else if (!in_hand) {
@@ -2119,6 +2124,7 @@ static void block(f32 *L, f32 *R)
             int pt = voices[i].part, key;
             if (!voices[i].stage || PART_INST(pt) != inst)
                 continue;
+            nv_inst++;
             key = voice_key(&voices[i]);
             if (in_hand && key == live) {
                 has_live = 1;
@@ -2237,6 +2243,13 @@ static void block(f32 *L, f32 *R)
             b = part_set(live);
         if (def->post)
             def->post(b, bl, br, CTRL);
+        if (is_drum(inst) && nv_inst >= 3) {     /* multi-hit drum headroom knee (TILT/BONK 3-6 simultaneous hits) */
+            for (n = 0; n < CTRL; n++) {
+                f32 xl = bl[n], xr = br[n], al = absf(xl), ar = absf(xr);
+                if (al > 0.85f) bl[n] = (xl > 0.0f ? 1.0f : -1.0f) * (0.85f + (al - 0.85f) / (1.0f + (al - 0.85f) * 2.5f));
+                if (ar > 0.85f) br[n] = (xr > 0.0f ? 1.0f : -1.0f) * (0.85f + (ar - 0.85f) / (1.0f + (ar - 0.85f) * 2.5f));
+            }
+        }
         {
             /* Into the mix at the instrument's own volume, after its post: turned down it is the same
              * sound, quieter. The gain eases (about 10 ms) and ramps across the block, so a turn of the
@@ -2254,9 +2267,20 @@ static void block(f32 *L, f32 *R)
                     g += dg;
                 }
             }
-            for (n = 0; n < CTRL; n++) {
-                bus[trk_of[inst]][0][n] += bl[n];
-                bus[trk_of[inst]][1][n] += br[n];
+            {
+                uint8_t tk = trk_of[inst];
+                if (!(bus_used & (1u << tk))) {
+                    bus_used |= (uint8_t)(1u << tk);
+                    for (n = 0; n < CTRL; n++) {
+                        bus[tk][0][n] = bl[n];
+                        bus[tk][1][n] = br[n];
+                    }
+                } else {
+                    for (n = 0; n < CTRL; n++) {
+                        bus[tk][0][n] += bl[n];
+                        bus[tk][1][n] += br[n];
+                    }
+                }
             }
             if (stem_on) {                       /* and into its stem (USB audio) */
                 f32 *sl = stem_b[stem_w][stem_of[inst]][0], *sr = stem_b[stem_w][stem_of[inst]][1];
@@ -2268,11 +2292,12 @@ static void block(f32 *L, f32 *R)
         }
     }
 
-    for (i = 0; i < NTRK; i++)                   /* the track buses into the mix, track 0 first (every instrument is on it for now) */
-        for (n = 0; n < CTRL; n++) {
-            L[n] += bus[i][0][n];
-            R[n] += bus[i][1][n];
-        }
+    for (i = 0; i < NTRK; i++)                   /* only sum active track buses (saves 7/8ths of bus traffic when idle) */
+        if (bus_used & (1u << i))
+            for (n = 0; n < CTRL; n++) {
+                L[n] += bus[i][0][n];
+                R[n] += bus[i][1][n];
+            }
 
     /* Nothing below hearing goes on from here: an offset or a rumble is not a sound, but it is level, and it
      * would lean on the limiter at the end. */
@@ -2313,7 +2338,9 @@ static void block(f32 *L, f32 *R)
             for (n = 0; n < CTRL; n++)
                 sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
             for (t = 0; t < NTRK; t++) {
-                f32 rv = trk_send[t][0], dl = trk_send[t][1];
+                f32 rv, dl;
+                if (!(bus_used & (1u << t))) continue;
+                rv = trk_send[t][0]; dl = trk_send[t][1];
                 if (rv != 0.0f)
                     for (n = 0; n < CTRL; n++) {
                         srl[n] += bus[t][0][n] * rv;
@@ -2348,6 +2375,8 @@ static void block(f32 *L, f32 *R)
     }
     if (sc.mix > 0.0f) {
         int s = sc.src;
+        if (s >= 0 && s < NTRK && !(bus_used & (1u << s)))
+            for (n = 0; n < CTRL; n++) bus[s][0][n] = bus[s][1][n] = 0.0f;
         const f32 *sl = (s >= 0 && s < NTRK) ? bus[s][0] : L;
         const f32 *sr = (s >= 0 && s < NTRK) ? bus[s][1] : R;
         fx_sc_block(L, R, sl, sr, &sc);

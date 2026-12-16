@@ -1464,9 +1464,7 @@ SMALL static void draw_page(void)
 SMALL static void draw_perf_hud(void)
 {
     char b[44], *p;
-    int i, nv = 0;
-    for (i = 0; i < NVOICE; i++)
-        if (vis.v[i].on) nv++;
+    int nv = eng_active_voices();
     p = put_s(b, "F"); p = put_i(p, perf_fps);
     p = put_s(p, " A"); p = put_i(p, perf_aud); p = put_s(p, "/"); p = put_i(p, perf_amax);
     p = put_s(p, "% V"); p = put_i(p, nv);

@@ -105,7 +105,7 @@ const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N]);
 int h1_loop_quiet(void);                         /* 1: the loop is stopped (or empty), no take going */
 void h1_loop_saved(void);
 #if defined(H1_DEVICE) && !defined(PLAT_HOST)
-#define H1_LOOP_MAX 1036u                        /* 12 + 8 x 128 (retired stock looper; Phase 3 uses H1S7) */
+#define H1_LOOP_MAX 4108u                        /* 12 + 8 x 512 (256 notes on device alongside Phase 3 H1S7) */
 #else
 #define H1_LOOP_MAX 16396u                       /* 12 + 8 x 2048 */
 #endif
