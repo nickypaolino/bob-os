@@ -296,7 +296,8 @@ enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH, EV_REC, EV_PL
        EV_SEQ_MODE,              /* loop <-> step: stop whichever was running */
        EV_CUE,                   /* a: one of the cues below */
        EV_SUSTAIN,               /* MIDI's sustain pedal: a = 1 down, 0 up */
-       EV_CLEAR_LAY };           /* a = 1..NLAYER: what that layer holds, and the layer */
+       EV_CLEAR_LAY,             /* a = 1..NLAYER: what that layer holds, and the layer */
+       EV_SQ_ON, EV_SQ_OFF };    /* a sequencer track's note, played by hand (eng_post_sq) */
 enum { LOOP_EMPTY, LOOP_IDLE, LOOP_ARMED, LOOP_REC, LOOP_PLAY, LOOP_DUB };
 enum { SEQ_LOOP, SEQ_STEP };
 enum { CLICK_REC, CLICK_ON, CLICK_OFF };       /* the metronome: while recording, always, never */
@@ -379,6 +380,10 @@ void eng_track_send(int trk, int which, f32 level);   /* per-track send to the s
 void eng_sc_set(const ScParams *p);
 f32 eng_sc_gr(void);
 void eng_punch_set(uint8_t mask);                /* hold-to-engage master punch-in FX bitmask (0 = off) */
+void eng_post_sq(int on, int part, int note, int vel);   /* a note on a sequencer track's part, not the hand's */
+/* LIVE REC: do not fire these lanes (drum) or note slots (synth) of a step until master tick `until`: the hit
+ * just written there was already heard when it was played */
+void eng_sq_skip(int trk, int step, unsigned bits, uint32_t until);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];

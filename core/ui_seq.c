@@ -86,6 +86,8 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
     }
     if (v->rec_mode)
         g_disc(180.0f, 16.0f, 4.0f, v->rec_mode == 2 ? 1.0f : 0.8f);
+    if (v->rec_mode == 2)
+        g_text(172.0f, 12.0f, "LIVE", 8.0f, 1.3f, 1.0f, 2);
     g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
 }
 
@@ -365,11 +367,23 @@ SMALL static void load_euc_preview(void)
     uisq.euc_confirm = 0;
 }
 
+#define SQ_NHELD 8                      /* live notes held at once that get a length */
+static struct {
+    uint32_t tick;                      /* master tick when it went down */
+    uint8_t key;                        /* panel key + 1; 0 = free */
+    uint8_t part, note, pat, trk;
+    uint8_t step;                       /* 0xFF = not recorded */
+    uint8_t fresh;                      /* the step held no note before this one */
+} sq_held[SQ_NHELD];
+
 static uint8_t chain_tap;      /* SEQ went down on the chain screen and no key has been used since */
 static uint8_t chain_keys;     /* keys tapped in this hold of SEQ: the first starts the chain again */
 
 SMALL void ui_seq_init(void)
 {
+    int i;
+    for (i = 0; i < SQ_NHELD; i++)
+        sq_held[i].key = 0;
     chain_tap = chain_keys = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
@@ -403,6 +417,8 @@ SMALL void ui_seq_draw_active(void)
         uint32_t tpos = seq_pat_pos_ticks() % (tr->len * stt);
         uisq.pat = seq_cur_pat();
         uisq.play_step = (uint8_t)(tpos / stt);
+        if (uisq.rec_mode == 2)
+            uisq.page = uisq.play_step >> 4;     /* (the grid follows what is being recorded) */
     } else {
         uisq.play_step = 0xFFu;
     }
@@ -445,6 +461,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (btn == H1_BTN_PLAY) {
         if (btn_held & (1u << H1_BTN_REC)) {
             uisq.rec_mode = (uisq.rec_mode == 2) ? 0 : 2;
+            if (uisq.rec_mode == 2) {
+                uisq.mode = UISQ_GRID;
+                seq_undo_push(uisq.pat);             /* (the whole take is one undo) */
+            }
             if (!seq_playing()) seq_play(1);
         } else {
             seq_play(!seq_playing());
@@ -475,9 +495,129 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         else uisq.mode = UISQ_CHAIN;
         return 1;
     }
+    if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && uisq.mode == UISQ_GRID && uisq.rec_mode == 2)
+        return 0;                                    /* LIVE REC: the octave of what is played */
     if (btn == H1_BTN_OCTDN && uisq.page > 0) { uisq.page--; return 1; }
     if (btn == H1_BTN_OCTUP && uisq.page < 3) { uisq.page++; return 1; }
     if (btn == H1_BTN_EDIT && uisq.mode == UISQ_TRIG) { uisq.trig_page ^= 1; return 1; }
+    return 1;
+}
+
+/* The step whose time is nearest the playhead, on the selected track of the playing pattern; *ahead: it has
+ * yet to fire on this pass */
+SMALL static uint8_t nearest_step(const SeqPat *pat, uint8_t trk, int *ahead)
+{
+    const SeqTrack *tr = &pat->trk[trk];
+    int32_t stt = (int32_t)seq_speed_ticks(tr->speed), len = tr->len, loop = len * stt;
+    int32_t pos = (int32_t)(seq_pat_pos_ticks() % (uint32_t)loop), best = loop, at = 0;
+    int i;
+    for (i = -1; i <= 1; i++) {
+        int32_t s = (pos / stt + i + len) % len;
+        int32_t ft = s * stt + ((s & 1) ? ((int32_t)(pat->swing - 50u) * 2 * stt + 50) / 100 : 0);
+        int32_t d = (ft - pos + 2 * loop + loop / 2) % loop - loop / 2;
+        if ((d < 0 ? -d : d) < (best < 0 ? -best : best)) {
+            best = d;
+            at = s;
+        }
+    }
+    *ahead = best >= 0;
+    return (uint8_t)at;
+}
+
+/* Write a hit into the playing pattern. Returns the step, 0xFF when it could not be written */
+SMALL static uint8_t live_write(uint8_t p, int note, int vel, uint8_t *fresh)
+{
+    SeqPat *pat = seq_edit_pat(p);
+    const SeqTrack *tr = &pat->trk[uisq.trk];
+    int ahead, i, at = -1;
+    uint8_t s = nearest_step(pat, uisq.trk, &ahead);
+    SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
+    unsigned bits;
+    if (!stp) {
+        h1_toast("STEPS FULL");
+        return 0xFFu;
+    }
+    *fresh = !(stp->flags & SQF_NOTE);
+    if (tr->is_drum) {
+        bits = 1u << (note % 12);
+        stp->d.lane_mask |= (uint16_t)bits;
+    } else {
+        for (i = SQ_NPOLY - 1; i >= 0; i--)          /* the same note again, else a free slot, else the last */
+            if (!stp->d.notes[i])
+                at = i;
+        for (i = 0; i < SQ_NPOLY; i++)
+            if (stp->d.notes[i] == note + 1)
+                at = i;
+        if (at < 0)
+            at = SQ_NPOLY - 1;
+        stp->d.notes[at] = (uint8_t)(note + 1);
+        bits = 1u << at;
+    }
+    stp->flags |= SQF_NOTE;
+    stp->vel = (uint8_t)iclamp(vel, 1, 127);
+    if (ahead)                                       /* (before the pattern is published: never twice) */
+        eng_sq_skip(uisq.trk, s, bits, seq_master_tick() + seq_speed_ticks(tr->speed));
+    seq_commit_pat(p);
+    return s;
+}
+
+/* a held live note ends: its note off, and on a synth track its length into the step */
+SMALL static void live_release(int h)
+{
+    eng_post_sq(0, sq_held[h].part, sq_held[h].note, 0);
+    sq_held[h].key = 0;
+    if (sq_held[h].step != 0xFFu && seq_playing()) {
+        SeqPat *pat = seq_edit_pat(sq_held[h].pat);
+        uint8_t trk = sq_held[h].trk;
+        if (!pat->trk[trk].is_drum && seq_step_get(pat, trk, sq_held[h].step)) {
+            SeqStep *stp = seq_step_get_mut(pat, trk, sq_held[h].step);
+            int len = iclamp((int)((seq_master_tick() - sq_held[h].tick + 3u) / 6u), 1, 64);
+            if (sq_held[h].fresh || len > stp->len) {
+                stp->len = (uint8_t)len;
+                seq_commit_pat(sq_held[h].pat);
+            }
+        }
+    }
+}
+
+SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
+{
+    const SeqTrack *tr;
+    uint8_t p;
+    int h;
+    for (h = 0; h < SQ_NHELD; h++)
+        if (sq_held[h].key == key + 1) {
+            if (!down)
+                live_release(h);
+            return 1;
+        }
+    if (!down || uisq.mode != UISQ_GRID || uisq.rec_mode != 2 || (btn_held & (1u << H1_BTN_FX)))
+        return 0;
+    for (h = 0; h < SQ_NHELD && sq_held[h].key; h++)
+        ;
+    if (h == SQ_NHELD)
+        return 1;
+    p = seq_playing() ? seq_cur_pat() : uisq.pat;
+    tr = &seq_live_pat(p)->trk[uisq.trk];
+    if (tr->is_drum) {
+        note = 60 + note % 12;                       /* (the pitch the pattern will play it at) */
+        uisq.lane = (uint8_t)(note % 12);
+    } else {
+        sq_last_note = (uint8_t)note;
+    }
+    eng_inst_track(tr->inst, uisq.trk);
+    eng_track_send(uisq.trk, 0, (f32)tr->rev_send * 0.01f);
+    eng_track_send(uisq.trk, 1, (f32)tr->del_send * 0.01f);
+    sq_held[h].key = (uint8_t)(key + 1);
+    sq_held[h].part = (uint8_t)PART(tr->inst, tr->algo);
+    sq_held[h].note = (uint8_t)note;
+    sq_held[h].pat = p;
+    sq_held[h].trk = uisq.trk;
+    sq_held[h].tick = seq_master_tick();
+    sq_held[h].step = 0xFFu;
+    eng_post_sq(1, sq_held[h].part, note, vel);
+    if (seq_playing())
+        sq_held[h].step = live_write(p, note, vel, &sq_held[h].fresh);
     return 1;
 }
 

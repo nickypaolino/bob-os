@@ -1424,12 +1424,38 @@ static APART void clear_layer(int lay)
     }
 }
 
+SMALL void eng_post_sq(int on, int part, int note, int vel)
+{
+    post(((uint32_t)part & 255u) << 24 | ((uint32_t)vel & 127u) << 16 |
+         (uint32_t)(on ? EV_SQ_ON : EV_SQ_OFF) << 8 | ((uint32_t)note & 127u));
+}
+
+static struct {                                  /* (written by the main loop, read by the sequencer's clock) */
+    volatile uint32_t until;
+    volatile uint16_t bits;
+    volatile uint8_t step;
+} sq_skip[SQ_NTRK];
+
+SMALL void eng_sq_skip(int trk, int step, unsigned bits, uint32_t until)
+{
+    if (trk < 0 || trk >= SQ_NTRK)
+        return;
+    if (sq_skip[trk].step == step && (int32_t)(sq_skip[trk].until - seq_master_tick()) > 0)
+        bits |= sq_skip[trk].bits;               /* (a second hit on the same step) */
+    sq_skip[trk].bits = 0;
+    sq_skip[trk].step = (uint8_t)step;
+    sq_skip[trk].until = until;
+    sq_skip[trk].bits = (uint16_t)bits;
+}
+
 static void handle(uint32_t e)
 {
     int type = (int)(e >> 8 & 255u), a = (int)(e & 255u), vel = (int)(e >> 16 & 127u), midi = (int)(e >> 23 & 1u);
     switch (type) {
     case EV_NOTE_ON: live_note(a & 127, 1, vel ? vel : 127, midi); break;
     case EV_NOTE_OFF: live_note(a & 127, 0, 0, midi); break;
+    case EV_SQ_ON: voice_on_part(a & 127, (int)(e >> 24), 1, 0, vel ? vel : 127); break;
+    case EV_SQ_OFF: voice_off_part(a & 127, (int)(e >> 24), 0); break;
     case EV_PANIC: panic(a & 1); cue_p = 0; break;
     case EV_CUE: cue_start(a); break;
     case EV_SUSTAIN: sustain(a & 1); break;
@@ -1834,6 +1860,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     const SeqPat *pat = seq_live_pat(ev->pat);
     const SeqTrack *tr = &pat->trk[ev->trk];
     int any_solo = 0, t, part, i;
+    unsigned skip = 0;
     uint32_t gframes;
     (void)ctx;
     for (t = 0; t < SQ_NTRK; t++)
@@ -1846,15 +1873,17 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     if (!(ev->st->flags & SQF_NOTE))
         return;
     part = PART(tr->inst, tr->algo);
+    if (sq_skip[ev->trk].step == ev->step && (int32_t)(sq_skip[ev->trk].until - ev->master_tick) > 0)
+        skip = sq_skip[ev->trk].bits;            /* (just recorded live: heard already) */
     /* Gate length: st->len in 1/4-steps (4 = one 16th step) */
     gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *
                          (60.0f / (f32)pat->bpm * 0.25f) * SR);
     if (gframes < CTRL) gframes = CTRL;
     if (tr->is_drum) {
-        uint16_t m = ev->st->d.lane_mask;
+        unsigned m = ev->st->d.lane_mask & ~skip;
         for (i = 0; i < SQ_NLANE; i++) {
             if (m & (1u << i)) {
-                int note = 36 + i;
+                int note = 60 + i;                  /* (C4 octave: as the keys play it at OCT 0) */
                 voice_on_part(note, part, 1, 0, ev->st->vel);
                 for (t = NSYN; t < NVOICE; t++)
                     if (voices[t].stage && voices[t].gate && voices[t].seq && voices[t].note == note && voices[t].part == part)
@@ -1864,7 +1893,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     } else {
         for (i = 0; i < SQ_NPOLY; i++) {
             uint8_t nv = ev->st->d.notes[i];
-            if (!nv) continue;
+            if (!nv || (skip >> i & 1u)) continue;
             {
                 int note = (int)nv - 1;
                 voice_on_part(note, part, 1, 0, ev->st->vel);
@@ -2568,6 +2597,7 @@ SMALL void eng_init(uint32_t sample_rate)
     for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
     sq_was = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
+    for (i = 0; i < SQ_NTRK; i++) sq_skip[i].bits = 0, sq_skip[i].until = 0u;
     seq_init();
     {
         uint8_t *p = (uint8_t *)ir;

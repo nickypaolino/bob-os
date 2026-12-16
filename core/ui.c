@@ -538,6 +538,9 @@ SMALL void h1_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
+    if (ui_seq_live(key, down, down ? iclamp(scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID, 0, 127) : 0,
+                    KEYVEL[opt[OPT_KEYVEL]], btn_held))
+        return;
     if (ui_seq_key(key, down, btn_held)) {
         if (fx_opened && ui_seq_punching()) {    /* FX was held for a punch-in, not for its page */
             page = fx_from;
@@ -1574,6 +1577,7 @@ void ui_frame(uint32_t now_ms)
     g_origin(0.0f, 0.0f);
     if (ui_seq_active()) {
         ui_seq_draw_active();
+        draw_toast();
     } else if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));

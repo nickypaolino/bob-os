@@ -61,6 +61,68 @@ static void buttons(void)
     gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_tap_leaves_the_chain_screen", "mode", ui_seq_mode());
 }
 
+static uint32_t triggers(void)                  /* note starts so far, all voices */
+{
+    uint32_t n = 0;
+    int i;
+    for (i = 0; i < NVOICE; i++) n += voices[i].serial;
+    return n;
+}
+
+static void at_phase(int ph)                      /* sound on until the playhead is this far into a step */
+{
+    int i;
+    for (i = 0; i < 2000 && (int)(seq_pat_pos_ticks() % 24u) != ph; i++) go(1);
+}
+
+static void live_rec(void)                        /* hold REC + PLAY in the sequencer */
+{
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+}
+
+/* LIVE REC: keys play the track and are written to the nearest step, once */
+static void live(void)
+{
+    const SeqStep *stp;
+    uint32_t n0;
+    int s, found, i;
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    live_rec();
+    at_phase(17);                                 /* late in a step: the hit rounds forward */
+    s = (int)(seq_pat_pos_ticks() / 24u + 1u) % 16;
+    n0 = triggers();
+    h1_key(7, 1); go(3); h1_key(7, 0); go(30);    /* key 7 is C4: the kick */
+    stp = seq_step_get(seq_live_pat(0), 0, (uint8_t)s);
+    gate_result(stp && (stp->d.lane_mask & 1u), "ui_seq", "live_drum_hit_written_to_nearest_step", "step", s);
+    gate_result(triggers() - n0 == 1u, "ui_seq", "live_hit_sounds_once_on_the_pass_that_records_it", "starts", triggers() - n0);
+    n0 = triggers();
+    go(345);                                      /* one bar at 120 */
+    gate_result(triggers() - n0 == 1u, "ui_seq", "live_hit_plays_back", "starts", triggers() - n0);
+
+    /* a synth track: note, velocity and length */
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4 */
+    live_rec();
+    at_phase(4);
+    s = (int)(seq_pat_pos_ticks() / 24u) % 16;
+    h1_key(7, 1); go(86);                                  /* half a second: about four steps */
+    h1_key(7, 0); go(3);
+    stp = seq_step_get(seq_live_pat(0), 3, (uint8_t)s);
+    found = stp && (stp->flags & SQF_NOTE) && stp->d.notes[0] == 61 && stp->vel == 127;
+    gate_result(found, "ui_seq", "live_synth_note_written", "step", s);
+    i = stp ? stp->len : 0;
+    gate_result(i >= 13 && i <= 19, "ui_seq", "live_synth_note_length", "len", i);
+    go(600);
+    n0 = triggers();
+    go(345);
+    gate_result(triggers() - n0 == 1u, "ui_seq", "live_synth_note_plays_back", "starts", triggers() - n0);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -114,5 +176,6 @@ int main(void)
     h1_frame(1020);
     gate_result(1, "ui_seq", "perf_hud_draws_cleanly", "ok", 1);
     buttons();
+    live();
     return 0;
 }

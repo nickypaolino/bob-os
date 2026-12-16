@@ -38,6 +38,8 @@ uint8_t  ui_seq_mode(void);
 void     ui_seq_draw_active(void);
 int      ui_seq_button(int btn, int down, uint32_t btn_held);
 int      ui_seq_key(int key, int down, uint32_t btn_held);
+/* LIVE REC: the key plays the selected track and is written into the pattern; 1 when taken (down or up) */
+int      ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held);
 int      ui_seq_encoder(int enc, int d);
 uint32_t ui_seq_key_leds(void);
 int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */
