@@ -292,5 +292,16 @@ int main(void)
     seq_init();
     gate_result(k == 0 && biggest <= SQ_PART_MAX && seq_song_load(0) == 0 && seq_live_pat(3)->step_used == i && i > 50 &&
                 seq_live_pat(3)->lock_used == n, "seq_persist", "a_full_song_fits", "bytes", biggest);
+
+    wipe(); fresh_ram();                          /* echo and reverb out of range in a damaged song */
+    compose(1);
+    seq_song_save(0);
+    for (i = 0; i < SQ_STORE_OBJS; i += 2)        /* (part 0: flag, ECHO TIME SPACE TONE from byte 17) */
+        if (olen[i] > 22) {
+            memset(obj[i] + 18, 255, 4);
+            reseal((uint32_t)i);
+        }
+    { uint8_t m[5] = {0}; k = seq_song_load(0); eng_master_get(m);
+      gate_result(k == 0 && m[1] == 100 && m[2] == 7 && m[3] == 100 && m[4] == 100, "seq_persist", "loaded_fx_levels_are_in_range", "echo", m[1]); }
     return 0;
 }

@@ -1469,7 +1469,7 @@ SMALL void eng_master_put(const uint8_t v[5])
     int k;
     mfx_set = v[0] != 0;
     for (k = 0; k < 4; k++)
-        mfx[k] = v[k + 1];
+        mfx[k] = (uint8_t)(v[k + 1] > (k == 1 ? 7 : 100) ? (k == 1 ? 7 : 100) : v[k + 1]);   /* (a damaged song: in range) */
 }
 SMALL uint8_t *eng_master_fx(void)
 {
