@@ -387,6 +387,8 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 
     Build notes: the old 8.5 KB save format was replaced (it never fitted the store). Songs live at flash 0x98000..0xA7FFF, above the app (ends below 0x93000) and below the loop ring (0xC8000); the update loader writes only the app area, but another firmware could overwrite them. Gate changes made on purpose: sequencer checks now tap REC on entry (N5), tap HOME twice where one used to leave (N6), release REC before looking at a clear (N2), expect the sequencer's own echo value (N4); `g_seq_persist.c` rewritten for the new format.
 
+40. **Turn 40 (2026-12-16, automated Opus run, branch `rebuild/film` only; [HW-UNPROVEN]): FilM replaces TILT.** Review, DSP maths and plan in [FILM_PLAN.md](FILM_PLAN.md) (`efa813f`); seq drum flag fix (`e1463e8`); FilM in slot 14, TILT removed (`0cea50d`). Gates PASS 3199, NEW-FAIL 0; C tests pass. Not merged: the owner merges after testing 942422f. Device test steps: FILM_PLAN.md section 4.
+
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).
