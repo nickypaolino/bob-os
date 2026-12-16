@@ -96,6 +96,7 @@ typedef struct SeqTrack {
     uint8_t solo;              /* 0/1 */
     uint8_t rev_send;          /* 0..100 */
     uint8_t del_send;          /* 0..100 */
+    uint8_t lmute[2];          /* drum lanes muted: lanes 0..7, 8..11 (bytes: no padding) */
     uint8_t step_idx[SQ_NSTEP];/* SQ_STEP_NONE or 0..SQ_NACTIVE-1 into pat->steps[] */
 } SeqTrack;
 
@@ -119,6 +120,8 @@ typedef struct SeqChain {
     uint8_t chain_len;         /* 0 = loop start_pat; 1..SQ_NCHAIN = play chain in order */
     uint8_t start_pat;         /* initial pattern 0..SQ_NPAT-1 */
 } SeqChain;
+
+#define SEQ_LMUTE(tr)  ((unsigned)(tr)->lmute[0] | (unsigned)(tr)->lmute[1] << 8)
 
 /* Event emitted by seq_step_ticks() for a fired step (used by synth.c & host gates) */
 typedef struct SeqFire {

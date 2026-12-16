@@ -125,6 +125,7 @@ SMALL static void pat_sanitize(SeqPat *pat)
         if (tr->pan > 50) tr->pan = 50;
         if (tr->rev_send > 100) tr->rev_send = 100;
         if (tr->del_send > 100) tr->del_send = 100;
+        tr->lmute[1] &= 0x0Fu;
         for (s = 0; s < SQ_NSTEP; s++)
             if (tr->step_idx[s] != SQ_STEP_NONE && tr->step_idx[s] >= SQ_NACTIVE)
                 tr->step_idx[s] = SQ_STEP_NONE;
@@ -303,6 +304,8 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
     SeqTrack *tr;
     if (!pat || trk >= SQ_NTRK || inst >= NINST) return;
     tr = &pat->trk[trk];
+    if (tr->inst != inst)
+        tr->lmute[0] = tr->lmute[1] = 0;
     tr->inst = inst;
     tr->algo = algo < NALGOS(inst) ? algo : 0;
     tr->is_drum = (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk) ? 1u : 0u;

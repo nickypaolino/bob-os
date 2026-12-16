@@ -91,6 +91,11 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
     g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
 }
 
+/* The eleven black keys and the drum lane each picks. Lane 5 (the middle tom) has none: eleven keys, twelve
+ * lanes, and on every kit it is the one whose sound another lane already has (docs/rebuild/DRUM_LANES.md) */
+static const uint8_t BK_KEY[11]  = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
+static const uint8_t BK_LANE[11] = {0, 2, 3, 6, 10, 4, 7, 1, 8, 9, 11};
+
 /* ---- Screen 1: SEQ GRID (Synth & Drum views) ------------------------------------------- */
 SMALL static void draw_grid(const UiSeqView *v)
 {
@@ -101,7 +106,9 @@ SMALL static void draw_grid(const UiSeqView *v)
     fmt_trk(title, v->trk, tr->inst);
     if (tr->is_drum) {
         p = u_puts(sub, "LANE "); p = u_puti(p, (int)v->lane + 1); p = u_puts(p, " ");
-        u_puts(p, LANE_NM[v->lane < SQ_NLANE ? v->lane : 0]);
+        p = u_puts(p, LANE_NM[v->lane < SQ_NLANE ? v->lane : 0]);
+        if (SEQ_LMUTE(tr) >> v->lane & 1u)
+            u_puts(p, " MUTE");
     } else {
         p = u_puts(sub, "LOCKS "); p = u_puti(p, pat->lock_used); p = u_puts(p, "/"); u_puti(p, SQ_NLOCKS);
     }
@@ -157,25 +164,34 @@ SMALL static void draw_tracks(const UiSeqView *v)
     const SeqPat *pat = seq_live_pat(v->pat);
     const SeqTrack *sel = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     char s0[10], s1[10], s2[10], s3[10];
-    int t;
-    draw_header(v, "TRACKS", "KEYS 1-8 PICK · AGAIN MUTES");
+    int t, drum = sel->is_drum;                  /* a drum track picked: the cards shrink, its lanes under them */
+    f32 h = drum ? 54.0f : 62.0f;
+    draw_header(v, "TRACKS", drum ? "BLACK KEYS · AGAIN MUTES" : "KEYS 1-8 PICK · AGAIN MUTES");
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 10.0f + (f32)(t & 3) * 56.0f;
-        f32 y = (t < 4 ? 52.0f : 122.0f);
+        f32 y = drum ? (t < 4 ? 46.0f : 103.0f) : (t < 4 ? 52.0f : 122.0f);
         int cur = (t == (int)v->trk);
         char nb[12], *p;
-        if (cur) g_rect(x, y, 52.0f, 62.0f, 0.14f);
-        draw_box(x, y, 52.0f, 62.0f, cur ? 2.0f : 1.0f, cur ? 1.0f : (tr->mute ? 0.22f : 0.45f));
+        if (cur) g_rect(x, y, 52.0f, h, 0.14f);
+        draw_box(x, y, 52.0f, h, cur ? 2.0f : 1.0f, cur ? 1.0f : (tr->mute ? 0.22f : 0.45f));
         p = u_puts(nb, "T"); u_puti(p, t + 1);
         g_text(x + 5.0f, y + 5.0f, nb, 8.0f, 1.2f, cur ? 1.0f : 0.65f, 0);
         g_text(x + 47.0f, y + 5.0f, tr->is_drum ? "D" : "S", 7.0f, 1.0f, 0.45f, 2);
-        g_text(x + 26.0f, y + 20.0f, insts[tr->inst]->name, 8.5f, 1.2f, tr->mute ? 0.3f : 0.95f, 1);
+        g_text(x + 26.0f, y + 19.0f, insts[tr->inst]->name, 8.5f, 1.2f, tr->mute ? 0.3f : 0.95f, 1);
         /* Level bar */
-        g_line(x + 6.0f, y + 40.0f, x + 46.0f, y + 40.0f, 2.0f, 0.2f);
-        g_line(x + 6.0f, y + 40.0f, x + 6.0f + 40.0f * ((f32)tr->level * 0.01f), y + 40.0f, 3.5f, tr->mute ? 0.25f : 0.9f);
-        if (tr->solo) g_text(x + 26.0f, y + 48.0f, "SOLO", 7.0f, 1.2f, 1.0f, 1);
-        else if (tr->mute) g_text(x + 26.0f, y + 48.0f, "MUTE", 7.0f, 1.0f, 0.55f, 1);
+        g_line(x + 6.0f, y + h - 22.0f, x + 46.0f, y + h - 22.0f, 2.0f, 0.2f);
+        g_line(x + 6.0f, y + h - 22.0f, x + 6.0f + 40.0f * ((f32)tr->level * 0.01f), y + h - 22.0f, 3.5f, tr->mute ? 0.25f : 0.9f);
+        if (tr->solo) g_text(x + 26.0f, y + h - 14.0f, "SOLO", 7.0f, 1.2f, 1.0f, 1);
+        else if (tr->mute) g_text(x + 26.0f, y + h - 14.0f, "MUTE", 7.0f, 1.0f, 0.55f, 1);
+    }
+    for (t = 0; drum && t < 11; t++) {           /* the lanes in the black keys' order */
+        int ln = BK_LANE[t], cur = ln == (int)v->lane, mute = (int)(SEQ_LMUTE(sel) >> ln & 1u);
+        f32 x = 10.0f + (f32)t * 20.0f;
+        if (cur) g_rect(x, 164.0f, 19.0f, 24.0f, 0.18f);
+        draw_box(x, 164.0f, 19.0f, 24.0f, cur ? 1.8f : 1.0f, cur ? 1.0f : (mute ? 0.22f : 0.5f));
+        g_text(x + 9.5f, 169.0f, LANE_NM[ln], 5.5f, 0.9f, mute ? 0.3f : 0.95f, 1);
+        if (mute) g_text(x + 9.5f, 179.0f, "M", 6.0f, 1.0f, 0.7f, 1);
     }
     u_puti(s0, sel->level);
     if (sel->pan == 0) u_puts(s1, "C"); else u_puti(s1, sel->pan);
@@ -350,6 +366,14 @@ SMALL static int white_idx(int key)
     int i;
     for (i = 0; i < 16; i++)
         if (SQ_WKEY[i] == key) return i;
+    return -1;
+}
+
+SMALL static int black_idx(int key)
+{
+    int i;
+    for (i = 0; i < 11; i++)
+        if (BK_KEY[i] == key) return i;
     return -1;
 }
 
@@ -632,6 +656,17 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held)
         return 1;
     }
     if (uisq.mode == UISQ_NONE) return 0;
+    if (down && uisq.mode == UISQ_TRACKS && black_idx(key) >= 0 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
+        uint8_t ln = BK_LANE[black_idx(key)];
+        if (uisq.lane == ln) {
+            SeqPat *pat = seq_edit_pat(uisq.pat);
+            pat->trk[uisq.trk].lmute[ln >> 3] ^= (uint8_t)(1u << (ln & 7u));
+            seq_commit_pat(uisq.pat);
+        } else {
+            uisq.lane = ln;
+        }
+        return 1;
+    }
     if (!down || wi < 0) return 1;
 
     if (uisq.mode == UISQ_TRACKS && wi < SQ_NTRK) {
@@ -778,6 +813,8 @@ SMALL uint32_t ui_seq_key_leds(void)
     if (uisq.mode == UISQ_TRACKS) {
         for (i = 0; i < SQ_NTRK; i++)
             if (!pat->trk[i].mute) m |= 1u << SQ_WKEY[i];
+        for (i = 0; tr->is_drum && i < 11; i++)
+            if (!(SEQ_LMUTE(tr) >> BK_LANE[i] & 1u)) m |= 1u << BK_KEY[i];
         return m;
     }
     if (uisq.mode == UISQ_CHAIN) {

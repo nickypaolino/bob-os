@@ -149,6 +149,34 @@ static void drum_pitch(void)
     gate_result(seq_c == live_c, "ui_seq", "sequenced_drum_pitch_is_the_played_one", "semitones_off", seq_c - live_c);
 }
 
+/* TRACKS with a drum track: a black key picks a lane, the same key again mutes it */
+static void lane_mute(void)
+{
+    uint32_t n0;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    key_tap(0);                                   /* step 1: the kick (lane 1) */
+    tap_b(H1_BTN_SEL);
+    key_tap(3); key_tap(3);                       /* black key 2 is the snare: pick it, mute it */
+    tap_b(H1_BTN_SEL);
+    key_tap(0);                                   /* step 1: the snare too */
+    tap_b(H1_BTN_PLAY);
+    n0 = triggers();
+    go(340);
+    tap_b(H1_BTN_PLAY);
+    gate_result(triggers() - n0 == 1u, "ui_seq", "muted_lane_is_silent_the_other_plays", "starts", triggers() - n0);
+    tap_b(H1_BTN_SEL);
+    gate_result(!(ui_seq_key_leds() >> 3 & 1u) && (ui_seq_key_leds() >> 1 & 1u), "ui_seq", "muted_lane_is_shown_on_its_key", "leds",
+                (double)ui_seq_key_leds());
+    key_tap(3);                                   /* again: unmuted */
+    tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_PLAY);
+    n0 = triggers();
+    go(340);
+    gate_result(triggers() - n0 == 2u, "ui_seq", "unmuted_lane_plays_again", "starts", triggers() - n0);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -204,5 +232,6 @@ int main(void)
     buttons();
     live();
     drum_pitch();
+    lane_mute();
     return 0;
 }

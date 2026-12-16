@@ -1880,7 +1880,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                          (60.0f / (f32)pat->bpm * 0.25f) * SR);
     if (gframes < CTRL) gframes = CTRL;
     if (tr->is_drum) {
-        unsigned m = ev->st->d.lane_mask & ~skip;
+        unsigned m = ev->st->d.lane_mask & ~(skip | SEQ_LMUTE(tr));
         for (i = 0; i < SQ_NLANE; i++) {
             if (m & (1u << i)) {
                 int note = 60 + i;                  /* (C4 octave: as the keys play it at OCT 0) */
