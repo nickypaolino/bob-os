@@ -9,6 +9,8 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include "../core/h1.h"
+#include "../core/internal.h"
+#include "../core/seq.h"
 
 /* ---- the second core: one job at a time, waited for ---- */
 static void (*job_fn)(uint32_t);
@@ -73,6 +75,55 @@ static void mark(void)
     h = 1469598103934665603ull;
 }
 static void tap(int b) { h1_button(b, 1); run(6); h1_button(b, 0); run(6); }
+
+/* The new sequencer with both voice pools full: six drum lanes and eight synth notes a step, a key held over it */
+static int most_voices;
+static void seq_section(void)
+{
+    static const uint8_t INST[5] = {6, 9, 0, 1, 2};      /* BONK on the drums; LAVA, COZY, ORBIT, KOI */
+    SeqPat *p;
+    int t, s, n, i;
+    h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); run(6);       /* the loop stops */
+    eng_post(EV_CLEAR, 0);
+    eng_post(EV_PANIC, 0);
+    run(200);
+    p = seq_edit_pat(0);
+    p->mlen = 16;
+    p->bpm = 140;
+    for (t = 0; t < 5; t++) {
+        SeqTrack *tr = &p->trk[t];
+        seq_track_set_inst(p, (uint8_t)t, INST[t], 0);
+        tr->len = 16;
+        tr->rev_send = (uint8_t)(t * 15);
+        tr->del_send = (uint8_t)(t * 10);
+        for (s = t ? t - 1 : 0; s < 16; s += 4) {
+            SeqStep *stp = seq_step_get_mut(p, (uint8_t)t, (uint8_t)s);
+            stp->flags = SQF_NOTE;
+            stp->vel = 110;
+            stp->len = 16;
+            if (t)
+                for (n = 0; n < 2; n++)
+                    stp->d.notes[n] = (uint8_t)(49 + 3 * t + 7 * n);
+            else
+                stp->d.lane_mask = 0x3Fu;
+        }
+    }
+    seq_commit_pat(0);
+    seq_play(1);
+    h1_key(10, 1);
+    for (i = 0; i < 12; i++) {
+        for (n = 0; n < 50; n++) {
+            run(3);
+            if (eng_active_voices() > most_voices)
+                most_voices = eng_active_voices();
+        }
+        mark();
+    }
+    h1_key(10, 0);
+    seq_play(0);
+    run(300);
+    mark();
+}
 
 static void play(void)
 {
@@ -142,6 +193,7 @@ static void play(void)
     h1_key(10, 0);
     run(200);
     mark();
+    seq_section();
 }
 
 int main(int argc, char **argv)
@@ -160,6 +212,10 @@ int main(int argc, char **argv)
             printf("FAIL: nothing went to the second core\n");
             return 1;
         }
+    }
+    if (most_voices < 12) {
+        printf("FAIL: the sequencer section reached only %d voices\n", most_voices);
+        return 1;
     }
     for (i = 0; i < nsec; i++)
         printf("%3d %016llx\n", i, (unsigned long long)sec[i]);
