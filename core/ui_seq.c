@@ -118,6 +118,7 @@ SMALL static void draw_strip4(const char *l0, const char *v0,
 }
 
 static uint8_t armed;          /* LIVE REC waits: the first key starts the sequencer */
+static uint8_t fill_down;      /* ARP is down: FILL */
 static uint8_t rec_down;       /* REC went down in here: 1, 2 held (letting go clears), 3 held longer (more) */
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
@@ -139,8 +140,12 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
         g_disc(180.0f, 16.0f, 4.0f, v->rec_mode == 2 ? 1.0f : 0.8f);
     if (v->rec_mode == 2)
         g_text(172.0f, 12.0f, armed ? "ARMED" : "LIVE", 8.0f, 1.3f, 1.0f, 2);
-    else if (!v->rec_mode && v->mode == UISQ_GRID)
+    else if (!v->rec_mode && v->mode == UISQ_GRID && !fill_down)
         g_text(172.0f, 12.0f, "KEYS", 8.0f, 1.3f, 0.6f, 2);
+    if (fill_down) {                             /* (over everything else up there) */
+        g_rect(116.0f, 8.0f, 34.0f, 16.0f, 0.3f);
+        g_text(133.0f, 12.0f, "FILL", 8.0f, 1.6f, 1.0f, 1);
+    }
     g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
 }
 
@@ -784,7 +789,8 @@ SMALL void ui_seq_toggle(void)
 {
     uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
     uisq.rec_mode = 0;                           /* keys only play until REC is tapped */
-    armed = rec_down = 0;
+    armed = rec_down = fill_down = 0;
+    seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
 }
@@ -808,6 +814,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         uisq.mode = (uisq.mode == UISQ_EUCLID) ? UISQ_GRID : UISQ_EUCLID;
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();
         return 1;
+    }
+    /* FILL: ARP held, in the sequencer (a tap of it still opens the ARP page: ui.c tells them apart) */
+    if (btn == H1_BTN_ARP && (!down || (uisq.mode != UISQ_NONE && !(btn_held & (1u << H1_BTN_SEQ))))) {
+        fill_down = (uint8_t)down;
+        seq_set_fill(down);
     }
     if (!down && btn == H1_BTN_FX && sq_punch_held) {
         sq_punch_held = 0;
@@ -855,6 +866,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (uisq.mode == UISQ_EUCLID && uisq.euc_confirm) { uisq.euc_confirm = 0; return 1; }
         if (uisq.mode != UISQ_GRID) { uisq.mode = UISQ_GRID; return 1; }   /* back to the grid */
         uisq.mode = UISQ_NONE;                       /* (from the grid: out) */
+        fill_down = 0;
+        seq_set_fill(0);
         uisq.rec_mode = armed = rec_down = 0;
         return 1;
     }

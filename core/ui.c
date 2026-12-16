@@ -748,13 +748,16 @@ static APART void octave(int d)
     mark_dirty();
 }
 
+#define FILL_HOLD_MS 350u
 SMALL void h1_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)
         return;
     if (!down) {
         btn_held &= ~(1u << btn);
-        if (ui_seq_button(btn, 0, btn_held) == 2 && btn_fired[btn] == 4)   /* (4: not spent on the PERF HUD) */
+        /* (4: not spent on the PERF HUD. ARP held was FILL, not the way to its page) */
+        if (ui_seq_button(btn, 0, btn_held) == 2 && btn_fired[btn] == 4 &&
+            !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS))
             seq_page(btn);
         if (btn == H1_BTN_FX)
             fx_opened = 0;

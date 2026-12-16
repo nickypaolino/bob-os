@@ -607,6 +607,44 @@ static void same_instrument_two_sounds(void)
     two_sounds(3, 48, "two_synth_tracks_one_instrument_each_its_own_sound");
 }
 
+/* ---- 3.5: FILL --------------------------------------------------------------------------- */
+static int snare_sounds(void)                     /* a bar from the top: is step 13 (1.5 s) there */
+{
+    double e;
+    seq_play(1);
+    gate_render(L, R, SRATE * 7 / 4);
+    e = energy(L, SRATE * 3 / 2, SRATE * 7 / 4);
+    seq_play(0);
+    go(10);
+    gate_render(L, R, SRATE * 2);                 /* (the tails out) */
+    return e > 10.0;                              /* (the kick's tail there is under 1) */
+}
+static void fill(void)
+{
+    int plain, held, i;
+    fresh();
+    hit(0, 0, 0);
+    hit(0, 12, 2);
+    {
+        SeqPat *w = seq_edit_pat(0);
+        seq_step_get_mut(w, 0, 12)->cond = SQC_FILL;
+        seq_commit_pat(0);
+    }
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    plain = snare_sounds();
+    press(H1_BTN_ARP);
+    gate_result(shown("FILL"), "step3", "the_screen_says_fill", "shown", 0);
+    held = snare_sounds();
+    go(100);
+    rel(H1_BTN_ARP);
+    gate_result(!plain && held, "step3", "arp_held_plays_the_fill_steps", "hits", held * 10 + plain);
+    gate_result(ui_page() != PG_ARP && ui_seq_active(), "step3", "a_held_arp_does_not_open_its_page", "page", ui_page());
+    i = snare_sounds();
+    gate_result(!i, "step3", "let_go_and_the_fill_is_over", "hits", i);
+    tap_b(H1_BTN_ARP);
+    gate_result(ui_page() == PG_ARP && ui_seq_away(), "step3", "a_tap_of_arp_still_opens_its_page", "page", ui_page());
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -635,5 +673,6 @@ int main(void)
     run(master_fx, "master_fx");
     run(home_and_words, "home_and_words");
     run(same_instrument_two_sounds, "same_instrument_two_sounds");
+    run(fill, "fill");
     return 0;
 }
