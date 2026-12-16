@@ -1,5 +1,7 @@
 /* Gate: the small sequencer defects of docs/rebuild/REVIEW_OPUS.md section 1 (D2, D3, D5, D8, D10).
  * Each check starts from h1_init. */
+#include <sys/wait.h>
+#include <unistd.h>
 #include "gate_common.h"
 #include "../../core/seq.h"
 
@@ -132,10 +134,92 @@ static void edit_hold(void)
     gate_result(locked, "quick", "edit_hold_locks_an_empty_step", "wrong", !locked);
 }
 
+/* D8: stopped, the sequencer's track sends are off what the hand plays; the next start puts them back.
+ * Each run is a fresh process (fx.c keeps its buffers in statics). */
+enum { R_HAND, R_AGAIN, R_KNOB };
+static double energy_of(uint32_t n)
+{
+    static float L[SRATE], R[SRATE];
+    double e = 0;
+    uint32_t i;
+    gate_render(L, R, n);
+    for (i = 0; i < n; i++) e += L[i] * L[i] + R[i] * R[i];
+    return e;
+}
+static double hand_tail(void)                    /* a short note by hand, then what rings on after it */
+{
+    st.ip[0].fx[0] = st.ip[0].fx[2] = 0;
+    eng_post_note(1, 60, 127, 0);
+    frames(SRATE / 5);
+    eng_post_note(0, 60, 0, 0);
+    frames(SRATE / 2);
+    return energy_of(SRATE);
+}
+static double sends_run(int what, int send)
+{
+    int fd[2], i;
+    double e = -1.0;
+    pid_t pid;
+    fflush(stdout);
+    if (pipe(fd)) return e;
+    pid = fork();
+    if (pid == 0) {
+        gate_select(0, 0);                       /* COZY, the instrument of T5 */
+        eng_rng = 0x2F6E2B1u;
+        if (what == R_KNOB) {                    /* TRACKS, REV turned with the sequencer stopped (T1: the hand's bus) */
+            panel(50);
+            enter_seq();
+            tap_b(H1_BTN_SEL);
+            if (send) h1_encoder(H1_ENC_K3, 40);
+            panel(10);
+            tap_b(H1_BTN_HOME);
+            panel(10);
+            e = hand_tail();
+        } else {
+            SeqPat *p = seq_edit_pat(0);
+            SeqStep *s = seq_step_get_mut(p, 4, 0);
+            p->trk[4].rev_send = (uint8_t)send;
+            s->flags = SQF_NOTE; s->d.notes[0] = 61; s->len = 4;
+            seq_commit_pat(0);
+            seq_play(1);
+            frames(SRATE / 2);
+            seq_play(0);
+            for (i = 0; i < 12; i++) frames(SRATE);
+            if (what == R_HAND)
+                e = hand_tail();
+            else {                               /* started again: the note carries its send */
+                seq_play(1);
+                frames(SRATE / 2);
+                seq_play(0);
+                e = energy_of(SRATE);
+            }
+        }
+        if (write(fd[1], &e, sizeof e) != (ssize_t)sizeof e) _exit(1);
+        _exit(0);
+    }
+    close(fd[1]);
+    if (read(fd[0], &e, sizeof e) != (ssize_t)sizeof e) e = -1.0;
+    close(fd[0]);
+    waitpid(pid, NULL, 0);
+    return e;
+}
+
+static void sends(void)
+{
+    double h0 = sends_run(R_HAND, 0), h8 = sends_run(R_HAND, 80);
+    double a0 = sends_run(R_AGAIN, 0), a8 = sends_run(R_AGAIN, 80);
+    double k0 = sends_run(R_KNOB, 0), k8 = sends_run(R_KNOB, 1);
+    double hand = fabs(h8 - h0) / (h0 + 1e-9), knob = fabs(k8 - k0) / (k0 + 1e-9);
+    gate_result(h0 >= 0 && h8 >= 0 && hand < 0.02, "quick", "stop_takes_sends_off_the_hand", "change_x1000", hand * 1000);
+    gate_result(a0 >= 0 && a8 > a0 * 1.05 + 1e-6, "quick", "next_start_puts_sends_back", "missing", !(a8 > a0 * 1.05 + 1e-6));
+    gate_result(k0 >= 0 && k8 >= 0 && knob < 0.02, "quick", "knob_while_stopped_leaves_the_hand_dry", "change_x1000", knob * 1000);
+}
+
 int main(void)
 {
     tempo();
     lengths();
     edit_hold();
+    sends();
     return 0;
 }

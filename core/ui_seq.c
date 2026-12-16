@@ -699,8 +699,10 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         sq_last_note = (uint8_t)note;
     }
     eng_inst_track(tr->inst, uisq.trk);
-    eng_track_send(uisq.trk, 0, (f32)tr->rev_send * 0.01f);
-    eng_track_send(uisq.trk, 1, (f32)tr->del_send * 0.01f);
+    if (seq_playing()) {                             /* (stopped, the sends stay off: they would stay on the hand) */
+        eng_track_send(uisq.trk, 0, (f32)tr->rev_send * 0.01f);
+        eng_track_send(uisq.trk, 1, (f32)tr->del_send * 0.01f);
+    }
     sq_held[h].key = (uint8_t)(key + 1);
     sq_held[h].part = (uint8_t)PART(tr->inst, tr->algo);
     sq_held[h].note = (uint8_t)note;
@@ -887,8 +889,8 @@ SMALL int ui_seq_encoder(int enc, int d)
     } else if (uisq.mode == UISQ_TRACKS) {
         if (enc == H1_ENC_K1) tr->level = (uint8_t)iclamp((int)tr->level + d * 2, 0, 100);
         else if (enc == H1_ENC_K2) tr->pan = (int8_t)iclamp((int)tr->pan + d * 2, -50, 50);
-        else if (enc == H1_ENC_K3) { tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + d * 2, 0, 100); eng_track_send(uisq.trk, 0, tr->rev_send * 0.01f); }
-        else if (enc == H1_ENC_K4) { tr->del_send = (uint8_t)iclamp((int)tr->del_send + d * 2, 0, 100); eng_track_send(uisq.trk, 1, tr->del_send * 0.01f); }
+        else if (enc == H1_ENC_K3) { tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + d * 2, 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 0, tr->rev_send * 0.01f); }
+        else if (enc == H1_ENC_K4) { tr->del_send = (uint8_t)iclamp((int)tr->del_send + d * 2, 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 1, tr->del_send * 0.01f); }
         else commit = 0;
     } else if (uisq.mode == UISQ_EUCLID) {
         commit = 0;

@@ -1847,6 +1847,7 @@ static const Blk *lay_set(int part, int lay)
 static f32 bus[NTRK][2][CTRL];
 static uint8_t trk_of[NINST];
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
+static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static volatile uint8_t punch_mask;
@@ -2111,6 +2112,15 @@ static void block(f32 *L, f32 *R)
                     voices[i].stage = 4;
                 }
             }
+            for (i = 0; i < NTRK; i++) {         /* and the tracks' sends and routing come off what the hand plays */
+                for (n = 0; n < 2; n++) {
+                    if (trk_send[i][n] != 0.0f)
+                        sq_ring[n] = (uint16_t)(5.0f * SR / (f32)CTRL);   /* (their tails ring out) */
+                    trk_send[i][n] = 0.0f;       /* (the next start's notes put them back) */
+                }
+            }
+            for (i = 0; i < NINST; i++)
+                trk_of[i] = 0;
         }
         sq_was = (uint8_t)sq_now;
         if (sq_now) {
@@ -2366,7 +2376,9 @@ static void block(f32 *L, f32 *R)
     }
 
     {
-        int any_r = 0, any_d = 0, t;
+        int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0, t;
+        for (t = 0; t < 2; t++)
+            if (sq_ring[t]) sq_ring[t]--;
         for (t = 0; t < NTRK; t++) {
             any_r |= trk_send[t][0] != 0.0f;
             any_d |= trk_send[t][1] != 0.0f;
@@ -2589,6 +2601,7 @@ SMALL void eng_init(uint32_t sample_rate)
     fx_init(SR);
     for (i = 0; i < NTRK; i++)
         trk_send[i][0] = trk_send[i][1] = 0.0f;
+    sq_ring[0] = sq_ring[1] = 0;
     for (i = 0; i < NINST; i++)
         trk_of[i] = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
