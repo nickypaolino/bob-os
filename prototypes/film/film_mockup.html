@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>FilM mock-up</title>
+<style>
+body{background:#14130f;color:#e9e4d6;font:15px/1.55 system-ui,sans-serif;margin:24px auto;max-width:860px;padding:0 16px}
+h1,h2{font-weight:600;margin:24px 0 8px}#g{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:16px}
+figure{margin:0}svg{width:100%;background:#000;border-radius:10px;font:10px ui-monospace,monospace;fill:#e9e4d6}
+figcaption{font-size:13px;color:#b7b09c}td{padding:3px 12px 3px 0;vertical-align:top;border-top:1px solid #333}
+</style>
+<h1>FilM <small>4-operator FM · replaces one drum machine · screens are a sketch, not final art</small></h1>
+<div id="g"></div>
+<h2>How it works</h2>
+<p>PRESETS picks FilM like any instrument. <b>ALGO picks one of 8 sounds</b>; each sound is a fixed set of four FM operators. The <b>four knobs bend that sound</b>. Everything else (keys, FX, ENV, LFO, sequencer, saving) is the same as other synth instruments.</p>
+<table>
+<tr><td>K1 RATIO</td><td>Which overtones the modulators add: hollow → bright → metallic. 8 steps.</td></tr>
+<tr><td>K2 DEPTH</td><td>How hard they modulate: soft → snarling. Middle is the sound as designed.</td></tr>
+<tr><td>K3 FEEDBK</td><td>Grit, towards noise. Middle is as designed.</td></tr>
+<tr><td>K4 DECAY</td><td>Short and snappy → long and ringing (¼× to 4×).</td></tr>
+<tr><td>8 sounds</td><td>EPIANO, BELL, BASS, PAD, LEAD, BRASS, PLUCK, DRUM (one drum, not a kit).</td></tr>
+<tr><td>In the sequencer</td><td>Each track has its own four values. Hold a step and turn a knob to lock it for that step only. Turn knobs in LIVE REC to record the moves.</td></tr>
+<tr><td>Voices</td><td>Planned limit 4, to stay inside the CPU. The thickening second oscillator drops out when more than 2 notes play. Not measured on the FM-1.</td></tr>
+</table>
+<h2>Which drum machine makes room</h2>
+<p><b>Recommended: retire TILT.</b> Its lanes have the same names as BONK's, so you lose the least. PLUNK has its own sample kits. FilM takes TILT's slot, so anything saved with TILT would play FilM instead.</p>
+<h2>Reel-to-reel, for the design round</h2>
+<p>Reels spin at TEMPO and lurch on each note · tape between them wiggles as the actual FM wave · RATIO changes the reel spokes · DEPTH stretches and kinks the tape · FEEDBK makes it spill and snarl · DECAY sets how long the reels coast · hard chords snap the tape, which whips round and re-threads.</p>
+<script>
+const A='#ffb030',D='#6b5a38',g=document.getElementById('g');
+const T=(x,y,s,c='#e9e4d6',z=10,a='start')=>`<text x="${x}" y="${y}" fill="${c}" font-size="${z}" text-anchor="${a}">${s}</text>`;
+const R=(x,y,w,h,s=D,f='none')=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3" stroke="${s}" fill="${f}"/>`;
+const head=(t,r='')=>T(10,20,t,A,14)+T(230,20,r,'#e9e4d6',10,'end');
+const strip=(n,v)=>n.map((k,i)=>T(32+i*59,214,k,D,9,'middle')+T(32+i*59,229,v[i],A,11,'middle')).join('');
+const reel=(x,y,r,a)=>`<g stroke="${A}" fill="none"><circle cx="${x}" cy="${y}" r="${r}"/><circle cx="${x}" cy="${y}" r="7"/>`+[0,120,240].map(d=>`<circle cx="${x+r*.55*Math.cos((d+a)*.01745)}" cy="${y+r*.55*Math.sin((d+a)*.01745)}" r="${r*.2}"/>`).join('')+'</g>';
+const tape=y=>{let p='';for(let x=62;x<=178;x+=2)p+=(p?'L':'M')+x+' '+(y+9*Math.sin(x/9+2*Math.sin(x/17)));return `<path d="${p}" stroke="#e9e4d6" fill="none"/>`};
+const machine=reel(62,92,40,10)+reel(178,92,40,70)+tape(152);
+const K=['RATIO','DEPTH','FEEDBK','DECAY'];
+function screen(body,cap){g.innerHTML+=`<figure><svg viewBox="0 0 240 240">${body}</svg><figcaption>${cap}</figcaption></figure>`}
+screen(head('FilM','EPIANO')+machine+strip(K,['1x','50','50','50']),'<b>Play (home).</b> ALGO changes the sound, K1–K4 shape it.');
+screen(head('FilM','ALGO 3/8')+['EPIANO','BELL','BASS','PAD','LEAD','BRASS','PLUCK','DRUM'].map((n,i)=>R(14+(i%2)*110,38+(i>>1)*40,102,30,i==2?A:D)+T(65+(i%2)*110,57+(i>>1)*40,n,i==2?A:'#e9e4d6',12,'middle')).join('')+strip(K,['1x','60','40','30']),'<b>Turning ALGO.</b> A short list shows where you are, then fades back to the reels.');
+let c='';for(let i=0;i<16;i++){const x=10+(i%8)*28,y=52+(i>>3)*68,on=[0,3,6,8,11,14].includes(i);c+=T(x+12,y,i+1,D,8,'middle')+R(x+1,y+6,23,32,on?A:D)+(on?T(x+12,y+26,['C2','C2','G2','C2','A#1','G1'][[0,3,6,8,11,14].indexOf(i)],A,9,'middle'):'')+(i==6?`<circle cx="${x+12}" cy="${y+46}" r="2.5" fill="${A}"/><rect x="${x+2}" y="${y+52}" width="21" height="3" fill="#fff"/>`:'')}
+screen(head('T2 FilM','BASS  ●REC')+c+strip(['LEN','SPD','SWG','PAT'],['16','1x','50%','16']),'<b>Sequencer grid.</b> White keys place notes. The dot marks a locked step, the bar is the playhead.');
+screen(head('T2 SOUND','BASS')+reel(70,100,34,30)+reel(170,100,34,100)+tape(150)+T(120,178,'HOLD A STEP + TURN = LOCK',D,9,'middle')+strip(K,['.5x','72','35','22']),'<b>SOUND page (tap EDIT).</b> This track’s own four values, with smaller reels.');
+screen(head('STEP 7','LOCKED')+R(20,48,200,120,A)+T(120,92,'DEPTH 50 → 96',A,16,'middle')+T(120,122,'FEEDBK 35 → 70',A,16,'middle')+T(120,154,'only this step',D,10,'middle')+strip(K,['.5x','96','70','22']),'<b>Holding a step and turning.</b> Shows what changes for that step.');
+screen(head('TRACKS','')+['BONK','FilM','FilM','PIP','—','—','—','—'].map((n,i)=>R(10+(i%4)*56,44+(i>>2)*72,50,62,i==1?A:D)+T(35+(i%4)*56,62+(i>>2)*72,'T'+(i+1),D,9,'middle')+T(35+(i%4)*56,88+(i>>2)*72,n,i==1?A:'#e9e4d6',11,'middle')).join('')+strip(['LEVEL','PAN','REV','DEL'],['100','0','20','10']),'<b>TRACKS.</b> FilM can sit on several tracks with different sounds.');
+</script>
