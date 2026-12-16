@@ -173,7 +173,7 @@ static f32 key_x(f32 pitch) { return 22.0f + clampf((pitch - 41.0f) / 50.0f, 0.0
  * that eight apparitions cost the frame about what three do. lines is how much of the folds and
  * the hood's rim is drawn over the cloth (0: cloth alone, for what stands behind). cloth 0: no
  * cloth, only its outline. */
-static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 shiver, uint32_t id, int dir, int style, f32 bend, f32 bx, f32 by, f32 fine, f32 lines, int cloth)
+static SMALL void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 shiver, uint32_t id, int dir, int style, f32 bend, f32 bx, f32 by, f32 fine, f32 lines, int cloth)
 {
     int k, j, step;
     uint32_t js = jitter_seed + id * 7919u;
@@ -272,7 +272,7 @@ static void shroud(f32 x, f32 top, f32 len, f32 hw, f32 a, f32 t, f32 sway, f32 
 }
 
 /* a pointed arch: two jambs up from the row gy to the springing at sy, half the opening hw wide */
-static void lancet(f32 cx, f32 gy, f32 sy, f32 hw, f32 w, f32 a)
+static SMALL void lancet(f32 cx, f32 gy, f32 sy, f32 hw, f32 w, f32 a)
 {
     g_line(cx - hw, gy, cx - hw, sy, w, a);
     g_line(cx + hw, gy, cx + hw, sy, w, a);
@@ -282,7 +282,7 @@ static void lancet(f32 cx, f32 gy, f32 sy, f32 hw, f32 w, f32 a)
 
 /* CHOIR's cathedral, standing in the water at gy. It is drawn faint: the choir is in front of it. Its
  * windows have light behind them when there is singing, and something goes round the spires. */
-static void minster(f32 gy, f32 t, f32 lev, f32 dim)
+static SMALL void minster(f32 gy, f32 t, f32 lev, f32 dim)
 {
     f32 a = (0.2f + 0.06f * sin_turns(t * 0.05f)) * dim, lit = (0.1f + 0.6f * lev) * dim, ry = gy - 112.0f;
     int i, k;

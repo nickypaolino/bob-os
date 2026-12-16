@@ -220,7 +220,7 @@ static uint32_t run_seen;
 
 static uint32_t hash2(int x, int y) { uint32_t h = (uint32_t)x * 374761393u + (uint32_t)y * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return h ^ (h >> 16); }
 
-static void sprite(int algo, uint8_t m[12][12], const Vis *vis, int mouth_w, int open, int blinking, int look, int up, int face)
+static SMALL void sprite(int algo, uint8_t m[12][12], const Vis *vis, int mouth_w, int open, int blinking, int look, int up, int face)
 {
     int x, y, mx0, ey;
     for (y = 0; y < 12; y++) {

@@ -195,7 +195,7 @@ static f32 fish_w(f32 u)
     return 1.0f - 0.82f * t * (0.55f + 0.45f * t);
 }
 
-static void fish_place(Fish *f, int i, f32 seg)
+static SMALL void fish_place(Fish *f, int i, f32 seg)
 {
     int j;
     f32 x = 30.0f + 180.0f * hsh((uint32_t)i + 11u), y = 30.0f + 180.0f * hsh((uint32_t)i + 31u), s = (i & 1) ? -1.0f : 1.0f;
@@ -394,7 +394,7 @@ static void fish_draw(const Fish *f, int i, f32 R, f32 dim, f32 linger)
     }
 }
 
-static void strike_at(f32 pitch, f32 hard, int algo, int nfish)
+static SMALL void strike_at(f32 pitch, f32 hard, int algo, int nfish)
 {
     int pc = ((int)(pitch + 0.5f) % 12 + 12) % 12, i, best = -1, second = -1;
     f32 x = 30.0f + sat((pitch - 53.0f) * (1.0f / 26.0f)) * 180.0f, y = 36.0f + (f32)((pc * 7) % 12) * (168.0f / 11.0f), bd = 1e9f, sd = 1e9f;
@@ -419,7 +419,7 @@ static void strike_at(f32 pitch, f32 hard, int algo, int nfish)
         }
 }
 
-static void pad_draw(int i, f32 t, f32 ripple)
+static SMALL void pad_draw(int i, f32 t, f32 ripple)
 {
     f32 x = PAD[i][0], y = PAD[i][1], r = PAD[i][2] * (1.0f + 0.05f * pad_kick[i] * sin_turns(t * 2.2f + (f32)i)), no = PAD[i][3] + 0.015f * sin_turns(t * 0.05f + (f32)i * 0.3f), tri[6];
     int j;
@@ -441,7 +441,7 @@ static void pad_draw(int i, f32 t, f32 ripple)
     }
 }
 
-static void petal(f32 cx, f32 cy, f32 an, f32 r0, f32 L, f32 w, f32 fill, f32 edge)
+static SMALL void petal(f32 cx, f32 cy, f32 an, f32 r0, f32 L, f32 w, f32 fill, f32 edge)
 {
     f32 c = cos_turns(an), s = sin_turns(an), q[8];
     q[0] = cx + c * r0; q[1] = cy + s * r0;
@@ -454,7 +454,7 @@ static void petal(f32 cx, f32 cy, f32 an, f32 r0, f32 L, f32 w, f32 fill, f32 ed
     g_poly(q, 4, 1, 1.0f, edge);
 }
 
-static void stone(const f32 *xy, int n, f32 cx, f32 cy)
+static SMALL void stone(const f32 *xy, int n, f32 cx, f32 cy)
 {
     static const f32 LV[6] = {0.07f, 0.15f, 0.1f, 0.2f, 0.08f, 0.13f};
     int i;

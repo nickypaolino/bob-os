@@ -142,7 +142,7 @@ static f32 road_cx(f32 y) { f32 u = (250.0f - y) * (1.0f / DEP); return 120.0f +
 static f32 road_hw(f32 y) { return 2.0f + (y - HZ) * 0.8f; }
 
 /* something beside the road: its foot at (x, y), s = 1 when it is right beside you */
-static void thing(int kind, f32 x, f32 y, f32 s, f32 a, f32 seed, f32 t, int lit)
+static SMALL void thing(int kind, f32 x, f32 y, f32 s, f32 a, f32 seed, f32 t, int lit)
 {
     f32 h = 118.0f * s, w = 1.0f + 2.2f * s;
     int i;

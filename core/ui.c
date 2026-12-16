@@ -331,7 +331,7 @@ SMALL static int seq_running(void)
     return seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_DUB || seq.loop_state == LOOP_REC;
 }
 
-static uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there and heard */
+static SMALL uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there and heard */
 {
     uint32_t solo = 0, mute = 0, have = 0;
     int i;
@@ -346,7 +346,7 @@ static uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there 
     return solo ? solo : have & ~mute;
 }
 
-static uint32_t layview_leds(void)
+static SMALL uint32_t layview_leds(void)
 {
     uint32_t m = 0, heard = lay_heard();
     int i;
@@ -1323,7 +1323,7 @@ static APART void build_palette(void)
 }
 
 /* ---- drawing ---------------------------------------------------------------------------- */
-static void draw_name(void)
+static SMALL void draw_name(void)
 {
     const char *name = insts[st.inst]->name;
     f32 t = name_t, size, w, a, y, scale;
@@ -1358,7 +1358,7 @@ static APART void draw_still(void)
     fit_text(120.0f, 146.0f, insts[st.inst]->algo[st.ip[st.inst].algo], 14.0f, 200.0f, 0.5f);
 }
 
-static void draw_hud(void)
+static SMALL void draw_hud(void)
 {
     const InstDef *in = insts[st.inst];
     int i;
@@ -1378,7 +1378,7 @@ static void draw_hud(void)
     }
 }
 
-static void draw_toast(void)
+static SMALL void draw_toast(void)
 {
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
     int i;
@@ -1425,7 +1425,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
  * from seven o'clock round to five, with the number inside it and whose volume it is under that:
  * GLOBAL (MASTER) or INSTRUMENT (the one in hand: EDIT held, and SELECT or MASTER). It stays up while EDIT is
  * held. The picture behind it sits back while it is up. */
-static void draw_volume(f32 dt)
+static SMALL void draw_volume(f32 dt)
 {
     const char *label = ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL";
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
@@ -1479,7 +1479,7 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
-static void draw_seq_mark(void)
+static SMALL void draw_seq_mark(void)
 {
     int s = seq.loop_state, i, n, pb, show;
     f32 gap, pitch, w, x;
@@ -1537,7 +1537,7 @@ static void draw_seq_mark(void)
     }
 }
 
-static void draw_page(void)
+static SMALL void draw_page(void)
 {
     const PageDef *pd = &pages[page];
     char buf[28];
@@ -1618,7 +1618,7 @@ static void draw_page(void)
     }
 }
 
-static char *put_tenths(char *d, int v10)
+static SMALL char *put_tenths(char *d, int v10)
 {
     d = put_i(d, v10 / 10);
     *d++ = '.';
@@ -1628,7 +1628,7 @@ static char *put_tenths(char *d, int v10)
 /* Not SMALL: it only runs with the HUD on, and a measuring tool should not itself be slow code. Two lines:
  *   F fps  A audio avg/max %  O overran blocks  V voices sounding/cap  C cores
  *   D draw ms  S send ms  W core-2 wait us a block  K core-2 stack free  B KB a frame */
-static void draw_perf_hud(void)
+static SMALL void draw_perf_hud(void)
 {
     char b[48], *p;
     p = put_s(b, "F"); p = put_i(p, perf.fps);
