@@ -17,7 +17,7 @@ void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm);
 f32 sin_tab[SIN_N + 1];
 H1State st;
 Voice voices[NVOICE];
-f32 ks_line[NSYN][2][KS_LEN] H1_POOL;   /* (only the synth pool: the string engines are not drums) */
+f32 ks_line[NKS][2][KS_LEN] H1_POOL;   /* (only the synth pool: the string engines are not drums) */
 uint32_t eng_rng = 0x2F6E2B1u;
 
 const InstDef *const insts[NINST] = {&inst_cozy, &inst_orbit, &inst_koi, &inst_haunt, &inst_tide,
@@ -226,7 +226,8 @@ static uint8_t  sq_was;                          /* the sequencer ran in the las
  * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
 static int is_drum(int inst) { return insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk; }
 static int pool_lo(int inst) { return is_drum(inst) ? NSYN : 0; }
-static int pool_hi(int inst) { return is_drum(inst) ? NVOICE : NSYN; }
+static int is_string(int inst) { return insts[inst] == &inst_twang || insts[inst] == &inst_bard; }
+static int pool_hi(int inst) { return is_drum(inst) ? NVOICE : is_string(inst) ? NKS : NSYN; }
 static int pool_cap(int inst)
 {
     int size = pool_hi(inst) - pool_lo(inst), c = (vcap * size + NVOICE - 1) / NVOICE;
@@ -279,7 +280,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             p[j] = 0;
         v->serial = serial;
         v->idx = idx;
-        if (idx < NSYN)
+        if (idx < NKS)
             for (j = 0; j < KS_LEN; j++)
                 ks_line[idx][0][j] = ks_line[idx][1][j] = 0.0f;
     }
@@ -1660,7 +1661,7 @@ static void switch_instrument(int i)
             p[j] = 0;
         voices[v].serial = serial;
         voices[v].idx = (uint8_t)v;
-        if (v < NSYN)
+        if (v < NKS)
             for (j = 0; j < KS_LEN; j++)
                 ks_line[v][0][j] = ks_line[v][1][j] = 0.0f;
     }

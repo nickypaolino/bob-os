@@ -335,7 +335,7 @@ int main(void)
         int j, n = 0, most = 0;
         h1_init(44100);
         go(100);
-        h1_control_set(H1_ENC_PRESET, 8);        /* TWANG: plucked, every note its own voice */
+        h1_control_set(H1_ENC_PRESET, 2);        /* KOI: struck, every note its own voice (was TWANG; its string voices are now 4: NKS) */
         hold(H1_BTN_SEQ, 700);                   /* the sequencer to STEP */
         tap(H1_BTN_REC);                         /* step-write */
         for (j = 0; j < 9; j++) {                /* nine keys down together on the first step */

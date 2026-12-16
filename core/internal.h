@@ -6,6 +6,7 @@
 #include "gfx.h"
 
 #define NSYN 8                   /* the synth pool: slots 0..NSYN-1 (the string engines TWANG and BARD live here) */
+#define NKS 4                    /* string voices (TWANG, BARD): each needs two 4 KB delay lines, so they play 4 notes at once (stock: 8) and the SRAM goes to the loop */
 #define NDRM 6                   /* the drum pool (BONK, TILT, PLUNK): slots NSYN.., never steals from the synths */
 #define NVOICE (NSYN + NDRM)
 #define VSLOT(v) ((v)->idx % NSYN)     /* a voice's slot as stock numbered it (drum slots 8.. reuse 0..): per-voice noise seeds stay bit-identical */
@@ -14,11 +15,7 @@
 #define NINST 16
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* recorded layers, each with its own settings */
-#if defined(H1_DEVICE) && !defined(PLAT_HOST)
-#define NLEV 512                 /* 256 notes in stock looper on device (fits alongside Phase 3 pat_pool) */
-#else
-#define NLEV 2048                /* the loop's events, a note-on and a note-off a note, across every layer */
-#endif
+#define NLEV 2048                /* the loop's events, a note-on and a note-off a note, across every layer (as stock: device and host alike) */
 #define CTRL 32                  /* frames per control block: envelopes, LFO, coefficients */
 #define KS_LEN 1024              /* a string's delay line: down to 43 Hz at 44.1 kHz */
 #define SCOPE_N 512
@@ -385,7 +382,7 @@ void eng_punch_set(uint8_t mask);                /* hold-to-engage master punch-
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];
-extern f32 ks_line[NSYN][2][KS_LEN];
+extern f32 ks_line[NKS][2][KS_LEN];
 extern uint32_t eng_rng;
 
 /* scale helper shared by UI and engine */
