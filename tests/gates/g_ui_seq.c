@@ -80,6 +80,72 @@ static void at_phase(int ph)                      /* sound on until the playhead
 static void live_rec(void)                        /* hold REC + PLAY in the sequencer */
 {
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    if (!seq_playing())
+        tap_b(H1_BTN_PLAY);                       /* (armed: these checks want it running) */
+}
+
+/* What the owner asked after the first test of live record */
+static void rec_states(void)
+{
+    const SeqPat *p;
+    int i;
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    go(200);
+    gate_result(!seq_playing(), "ui_seq", "live_rec_waits_for_the_first_note", "playing", seq_playing());
+    key_tap(7);
+    gate_result(seq_playing() && seq_step_get(seq_live_pat(0), 0, 0), "ui_seq", "the_first_note_is_step_1", "used", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_PLAY); key_tap(7);
+    gate_result(!seq_playing(), "ui_seq", "stop_ends_live_rec", "playing", seq_playing());
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_REC);                            /* REC off */
+    key_tap(0); key_tap(7); key_tap(4);
+    gate_result(seq_live_pat(0)->step_used == 0, "ui_seq", "rec_off_keys_write_nothing", "used", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_REC);
+    key_tap(0);
+    gate_result(seq_live_pat(0)->step_used == 1, "ui_seq", "rec_on_keys_write_steps", "used", seq_live_pat(0)->step_used);
+    press(H1_BTN_EDIT); tap_b(H1_BTN_HOME); rel(H1_BTN_EDIT);
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* two quick taps: out, and the patterns screen never shows */
+    gate_result(!ui_seq_active(), "ui_seq", "double_tap_leaves", "mode", ui_seq_mode());
+    enter_seq();
+    press(H1_BTN_SEQ); rel(H1_BTN_SEQ);
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "first_tap_does_not_flash_the_patterns_screen", "mode", ui_seq_mode());
+    go(80);
+    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "one_tap_opens_the_patterns_screen", "mode", ui_seq_mode());
+
+    key_tap(0);                                   /* A */
+    tap_b(H1_BTN_SEQ); go(80);
+    key_tap(0);                                   /* a step in A, on the grid */
+    tap_b(H1_BTN_SEQ); go(80);
+    press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT);
+    gate_result(seq_step_get(seq_live_pat(1), 0, 0) != 0, "ui_seq", "edit_key_copies_the_pattern", "used", seq_live_pat(1)->step_used);
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL);
+    press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT);
+    p = seq_live_pat(0);
+    gate_result(p->trk[1].solo == 1, "ui_seq", "edit_key_solos_a_track", "solo", p->trk[1].solo);
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    h1_encoder(H1_ENC_K1, 16);                    /* 32 steps */
+    tap_b(H1_BTN_PLAY);
+    for (i = 0; i < 3000 && seq_pat_pos_ticks() < 24u * 18u; i++) go(1);
+    gate_result(ui_seq_key_leds() >> 4 & 1u,     /* step 19: the third white key */ "ui_seq", "lights_follow_the_playhead_to_page_2", "leds", ui_seq_key_leds());
+    gate_result(ui_seq_key_leds_mid() & 1u, "ui_seq", "beats_are_marked", "leds", ui_seq_key_leds_mid());
 }
 
 /* LIVE REC: keys play the track and are written to the nearest step, once */
@@ -601,6 +667,7 @@ int main(void)
     h1_frame(1020);
     gate_result(1, "ui_seq", "perf_hud_draws_cleanly", "ok", 1);
     buttons();
+    rec_states();
     live();
     drum_pitch();
     lane_mute();

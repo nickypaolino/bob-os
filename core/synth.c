@@ -2087,6 +2087,14 @@ static void block(f32 *L, f32 *R)
 
     {
         int sq_now = seq_playing();
+        if (!sq_was && sq_now) {                 /* one player at a time: the old loop and steps stop for this one */
+            if (step_playing)
+                step_stop();
+            if (loop_state == LOOP_ARMED)
+                loop_state = nlev ? LOOP_IDLE : LOOP_EMPTY;
+            else if (loop_state != LOOP_EMPTY && loop_state != LOOP_IDLE)
+                loop_stop();
+        }
         if (sq_was && !sq_now) {                 /* stopped: every note it holds lets go (here, in the audio side, which owns voices[]) */
             for (i = 0; i < NVOICE; i++) {
                 sq_gate[i] = 0u;

@@ -93,6 +93,8 @@ SMALL static void draw_strip4(const char *l0, const char *v0,
     }
 }
 
+static uint8_t armed;          /* LIVE REC waits: the first key starts the sequencer */
+
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
 {
     char pbuf[4];
@@ -111,7 +113,9 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
     if (v->rec_mode)
         g_disc(180.0f, 16.0f, 4.0f, v->rec_mode == 2 ? 1.0f : 0.8f);
     if (v->rec_mode == 2)
-        g_text(172.0f, 12.0f, "LIVE", 8.0f, 1.3f, 1.0f, 2);
+        g_text(172.0f, 12.0f, armed ? "ARMED" : "LIVE", 8.0f, 1.3f, 1.0f, 2);
+    else if (!v->rec_mode && v->mode == UISQ_GRID)
+        g_text(172.0f, 12.0f, "KEYS", 8.0f, 1.3f, 0.6f, 2);
     g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
 }
 
@@ -189,7 +193,7 @@ SMALL static void draw_tracks(const UiSeqView *v)
     char s0[10], s1[10], s2[10], s3[10];
     int t, drum = sel->is_drum;                  /* a drum track picked: the cards shrink, its lanes under them */
     f32 h = drum ? 54.0f : 62.0f;
-    draw_header(v, "TRACKS", drum ? "BLACK KEYS · AGAIN MUTES" : "KEYS 1-8 PICK · AGAIN MUTES");
+    draw_header(v, "TRACKS", drum ? "BLACK KEYS · AGAIN MUTES" : "KEY PICKS · AGAIN MUTES · EDIT SOLOS");
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 10.0f + (f32)(t & 3) * 56.0f;
@@ -336,7 +340,7 @@ SMALL static void draw_chain(const UiSeqView *v)
     const SeqChain *ch = seq_chain_live();
     int i;
     int playing_pat = seq_playing() ? (int)seq_cur_pat() : (int)v->pat, next = seq_playing() ? (int)seq_queued() : -1;
-    draw_header(v, "PATTERNS", "HOLD SEQ + KEYS 1-4 TO CHAIN");
+    draw_header(v, "PATTERNS", "PICK A, THEN EDIT+KEY 2 COPIES TO B");
     for (i = 0; i < SQ_NPAT; i++) {
         f32 x = 14.0f + (f32)i * 55.0f;
         int cur = (i == (int)v->pat);
@@ -361,7 +365,7 @@ SMALL static void draw_chain(const UiSeqView *v)
             g_text(x + 10.0f, 156.0f, nb, 10.0f, 1.4f, 0.95f, 1);
         }
     }
-    draw_strip4("CLR", "EDIT", "COPY", "E+SV", "PASTE", "E+RC", "UNCH", "HOME");
+    draw_strip4("KEY", "PICK", "SEQ+KEY", "CHAIN", "EDIT+KEY", "COPY TO", "HOME", "EXIT");
 }
 
 SMALL void ui_seq_draw(const UiSeqView *v)
@@ -440,8 +444,12 @@ static uint8_t page_down;               /* a page button is down: btn + 1. It op
 static uint8_t chain_tap;      /* SEQ went down on the chain screen and no key has been used since */
 static uint8_t chain_keys;     /* keys tapped in this hold of SEQ: the first starts the chain again */
 
+static uint8_t want_chain;     /* SEQ went down off the patterns screen: a single tap goes there */
+static uint8_t page_picked;    /* OCT- / OCT+ chose the page while playing: it stays put */
+
 SMALL void ui_seq_init(void)
 {
+    armed = page_picked = 0;
     int i;
     for (i = 0; i < SQ_NHELD; i++)
         sq_held[i].key = 0;
@@ -469,6 +477,12 @@ SMALL void ui_seq_init(void)
 
 SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE && !away; }
 SMALL int ui_seq_away(void) { return away; }
+SMALL void ui_seq_open_chain(void)
+{
+    if (want_chain && uisq.mode != UISQ_NONE && !away)
+        uisq.mode = UISQ_CHAIN;
+    want_chain = 0;
+}
 SMALL void ui_seq_leave(void) { away = 1; }
 SMALL void ui_seq_return(void) { away = 0; }
 SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
@@ -497,10 +511,11 @@ SMALL void ui_seq_draw_active(void)
         else if (uisq.pat == seq_cur_pat())
             picked = 0;
         uisq.play_step = uisq.pat == seq_cur_pat() ? (uint8_t)(tpos / stt) : 0xFFu;
-        if (uisq.rec_mode == 2 && !picked)
-            uisq.page = uisq.play_step >> 4;     /* (the grid follows what is being recorded) */
+        if (uisq.mode == UISQ_GRID && uisq.play_step != 0xFFu && !page_picked)
+            uisq.page = uisq.play_step >> 4;     /* (the grid and the keys' lights follow the playhead) */
     } else {
         picked = 0;
+        page_picked = 0;
         uisq.play_step = 0xFFu;
     }
     ui_seq_draw(&uisq);
@@ -573,7 +588,7 @@ SMALL void ui_seq_toggle(void)
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
 {
     if (btn == H1_BTN_SEQ) {
-        if (down) chain_keys = 0;
+        if (down) chain_keys = 0, want_chain = uisq.mode != UISQ_CHAIN;
         else if (chain_tap) {                    /* a tap of SEQ on the chain screen goes back; a hold with keys does not */
             chain_tap = 0;
             if (uisq.mode == UISQ_CHAIN) uisq.mode = UISQ_GRID;
@@ -592,7 +607,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if (!down && btn == H1_BTN_REC && rec_down) {    /* a tap of REC: on the way up, if it cleared nothing */
         if (rec_down == 1 && uisq.mode != UISQ_NONE)
-            uisq.rec_mode = (uisq.rec_mode == 1) ? 0 : 1;
+            uisq.rec_mode = (uisq.rec_mode == 1) ? 0 : 1, armed = 0;
         rec_down = 0;
     }
     if (uisq.mode == UISQ_NONE) return 0;
@@ -627,15 +642,18 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (btn == H1_BTN_PLAY) {
         if (btn_held & (1u << H1_BTN_REC)) {
             if (rec_down > 1)
-                seq_undo_pop(uisq.pat);              /* (held long on the way to PLAY: nothing is cleared) */
+                seq_undo_pop(uisq.pat), h1_toast("NOT CLEARED");   /* (held long on the way to PLAY) */
             rec_down = 0;
             uisq.rec_mode = (uisq.rec_mode == 2) ? 0 : 2;
             if (uisq.rec_mode == 2) {
                 uisq.mode = UISQ_GRID;
                 seq_undo_push(uisq.pat);             /* (the whole take is one undo) */
             }
-            if (!seq_playing()) seq_play(1);
+            armed = uisq.rec_mode == 2 && !seq_playing();
         } else {
+            if (seq_playing() && uisq.rec_mode == 2)
+                uisq.rec_mode = 1;
+            armed = 0;
             seq_play(!seq_playing());
         }
         return 1;
@@ -661,13 +679,12 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (btn == H1_BTN_SEL)  { uisq.mode = (uisq.mode == UISQ_TRACKS) ? UISQ_GRID : UISQ_TRACKS; return 1; }
     if (btn == H1_BTN_SEQ) {
         if (uisq.mode == UISQ_CHAIN) chain_tap = 1;      /* (leaves on the way up, if no key is used) */
-        else uisq.mode = UISQ_CHAIN;
-        return 1;
+        return 1;                                        /* (else ui_seq_open_chain, or a key: the screen) */
     }
-    if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && uisq.mode == UISQ_GRID && uisq.rec_mode == 2)
+    if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && uisq.mode == UISQ_GRID && uisq.rec_mode != 1)
         return 0;                                    /* LIVE REC: the octave of what is played */
-    if (btn == H1_BTN_OCTDN && uisq.page > 0) { uisq.page--; return 1; }
-    if (btn == H1_BTN_OCTUP && uisq.page < 3) { uisq.page++; return 1; }
+    if (btn == H1_BTN_OCTDN && uisq.page > 0) { uisq.page--; page_picked = 1; return 1; }
+    if (btn == H1_BTN_OCTUP && uisq.page < 3) { uisq.page++; page_picked = 1; return 1; }
     if (btn == H1_BTN_EDIT && uisq.mode == UISQ_TRIG) { uisq.trig_page ^= 1; return 1; }
     return 1;
 }
@@ -783,18 +800,24 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
                 live_release(h);
             return 1;
         }
-    if (!down || away || uisq.mode != UISQ_GRID || uisq.rec_mode != 2 || (btn_held & (1u << H1_BTN_FX)))
+    if (!down || away || uisq.mode != UISQ_GRID || uisq.rec_mode == 1 ||
+        (btn_held & (1u << H1_BTN_FX | 1u << H1_BTN_EDIT | 1u << H1_BTN_SEQ)))
         return 0;
+    if (armed) {                                     /* the take starts on this note: it is step 1 */
+        armed = 0;
+        seq_play(1);
+    }
     p = seq_playing() ? seq_cur_pat() : uisq.pat;
     tr = &seq_live_pat(p)->trk[uisq.trk];
     if (tr->is_drum) {
         note = 60 + note % 12;                       /* (the pitch the pattern will play it at) */
-        uisq.lane = (uint8_t)(note % 12);
+        if (uisq.rec_mode == 2)
+            uisq.lane = (uint8_t)(note % 12);
     } else {
         sq_last_note = (uint8_t)note;
     }
     h = hand_note(key, p, note, vel);
-    if (h >= 0 && seq_playing())
+    if (h >= 0 && uisq.rec_mode == 2 && seq_playing())
         sq_held[h].step = live_write(p, note, vel, &sq_held[h].fresh);
     return 1;
 }
@@ -811,6 +834,8 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (uisq.mode == UISQ_NONE || away) return 0;
+    if (down && wi >= 0 && (btn_held & (1u << H1_BTN_SEQ)))
+        uisq.mode = UISQ_CHAIN;
     if (down && uisq.mode == UISQ_TRACKS && black_idx(key) >= 0 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
         uint8_t ln = BK_LANE[black_idx(key)];
         if (uisq.lane == ln) {
@@ -836,7 +861,12 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (!down || wi < 0) return 1;
 
     if (uisq.mode == UISQ_TRACKS && wi < SQ_NTRK) {
-        if (uisq.trk == (uint8_t)wi) {
+        if (btn_held & (1u << H1_BTN_EDIT)) {            /* EDIT + key: solo */
+            SeqPat *pat = seq_edit_pat(uisq.pat);
+            pat->trk[wi].solo ^= 1;
+            seq_commit_pat(uisq.pat);
+            uisq.trk = (uint8_t)wi;
+        } else if (uisq.trk == (uint8_t)wi) {
             SeqPat *pat = seq_edit_pat(uisq.pat);
             pat->trk[wi].mute ^= 1;
             seq_commit_pat(uisq.pat);
@@ -848,6 +878,17 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (uisq.mode == UISQ_CHAIN && wi < SQ_NPAT) {
         SeqChain *ch = seq_chain_work();
         chain_tap = 0;
+        if (btn_held & (1u << H1_BTN_EDIT)) {            /* EDIT + key: the picked pattern, copied there */
+            if ((uint8_t)wi != uisq.pat) {
+                char b[16] = "A COPIED TO A";
+                b[0] = (char)('A' + uisq.pat);
+                b[12] = (char)('A' + wi);
+                seq_copy_pat(seq_edit_pat((uint8_t)wi), seq_live_pat(uisq.pat));
+                seq_commit_pat((uint8_t)wi);
+                h1_toast(b);
+            }
+            return 1;
+        }
         if (btn_held & (1u << H1_BTN_SEQ)) {
             if (!chain_keys++) seq_chain_clear(ch, (uint8_t)wi);
             seq_chain_push(ch, (uint8_t)wi);
@@ -1045,8 +1086,11 @@ SMALL uint32_t ui_seq_key_leds(void)
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int i;
     if (uisq.mode == UISQ_TRACKS) {
+        int any = 0;
         for (i = 0; i < SQ_NTRK; i++)
-            if (!pat->trk[i].mute) m |= 1u << SQ_WKEY[i];
+            any |= pat->trk[i].solo;
+        for (i = 0; i < SQ_NTRK; i++)
+            if (any ? pat->trk[i].solo : !pat->trk[i].mute) m |= 1u << SQ_WKEY[i];
         for (i = 0; tr->is_drum && i < 11; i++)
             if (!(SEQ_LMUTE(tr) >> BK_LANE[i] & 1u)) m |= 1u << BK_KEY[i];
         return m;
@@ -1068,4 +1112,28 @@ SMALL uint32_t ui_seq_key_leds(void)
     for (i = 0; tr->is_drum && i < 11; i++)
         if (BK_LANE[i] == uisq.lane) m |= 1u << BK_KEY[i];
     return m;
+}
+
+/* Half-lit: the beats (steps 1, 5, 9, 13), to find one's place in the dark, and on a drum track the black keys
+ * of the lanes that hold something */
+SMALL uint32_t ui_seq_key_leds_mid(void)
+{
+    const SeqPat *pat;
+    uint32_t m = 0, lanes = 0;
+    int i;
+    if (!ui_seq_active() || uisq.mode != UISQ_GRID)
+        return 0;
+    pat = seq_live_pat(uisq.pat);
+    for (i = 0; i < 16; i += 4)
+        m |= 1u << SQ_WKEY[i];
+    if (pat->trk[uisq.trk].is_drum) {
+        for (i = 0; i < SQ_NSTEP; i++) {
+            const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)i);
+            if (stp && (stp->flags & SQF_NOTE))
+                lanes |= stp->d.lane_mask;
+        }
+        for (i = 0; i < 11; i++)
+            if (lanes >> BK_LANE[i] & 1u) m |= 1u << BK_KEY[i];
+    }
+    return m & ~ui_seq_key_leds();
 }

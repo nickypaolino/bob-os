@@ -4,6 +4,8 @@ This is the one plan. It merges [REVIEW_OPUS.md](REVIEW_OPUS.md) and [DRUM_LANES
 
 **Status:** Steps 0, 1 and 2 are built and merged, awaiting the hardware test (HANDOFF Turn 37). Not done: 1.6 (chain screen lag, needs HUD `D`/`B` readings) and the assert half of 1.5. MIDI keyboard notes are not live-recorded yet.
 
+**After the first hardware test (HANDOFF Turn 38):** 1.6 is closed (lag gone). Track solo and pattern copy are in. Added: **one player at a time** (the new sequencer stops the old loop). Added to Step 3.2: change a drum\'s tone (kick) from the sequencer. Added to Step 6: repeated drum hits sound slightly different (look into, optional).
+
 ## The rule that removes the confusion
 
 **The old LAYERS loop is being retired** (owner: yes). The new sequencer replaces it, in this order:

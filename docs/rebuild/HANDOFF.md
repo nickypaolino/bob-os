@@ -348,6 +348,11 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
     17. Hold SEQ + tap white keys 1, 2, 3: chain still builds. Hold SEQ + tap ARP: Euclid. On a synth track, a lock-only step (hold EDIT + key) survives a Euclid apply.
     18. Watch HUD (hold GLO + tap EDIT) on the patterns screen while tapping: note `D` and `B` for the lag.
 
+38. **Turn 38: owner tested `bcf639a`.** PASS: double-tap (flashed the patterns screen), SEQ tap/hold, SELECT, drum entry, black keys, live record, page buttons, punch-in, STEPS FULL, chain, lane mute, preset keeps notes, 32 steps, EDIT+step. Chain-screen lag no longer happens (MASTER_PLAN 1.6 closed).
+    - **Fixed after that test [HW-UNPROVEN]:** keys write steps only with the REC dot on (REC off = keys play; this is the likely cause of "old notes coming back": a grid key press adds a step with the last played note); LIVE REC from stopped waits for the first note; STOP ends LIVE REC; starting the new sequencer stops the old loop / step player; a double tap no longer flashes the patterns screen; grid and key lights follow the playhead page (until OCT is used); beats 1/5/9/13 and drum lanes with data half-lit; EDIT+key solos a track (TRACKS) or copies the picked pattern (PATTERNS); the chain screen's bottom line no longer advertises gestures that do not exist; a REC+PLAY that undoes a clear now says NOT CLEARED.
+    - **Not reproduced on the host:** live-record notes all landing on step 1 (PLUNK); notes on one PLUNK lane appearing on the next; COZY reverb dropping out at random during a sequence. Watch for these.
+    - **To look into later (owner, not urgent):** repeated drum hits differ in tone (host: BONK closed hat keeps its level but its brightness varies hit to hit; likely the drum's own noise, not compared with live); tone of the kick editable from the sequencer (= MASTER_PLAN 3.2).
+
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).

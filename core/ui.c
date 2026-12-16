@@ -544,7 +544,9 @@ static APART void seq_tap_flush(void)
     if (!seq_tapped)
         return;
     seq_tapped = 0;
-    if (ui_seq_mode() == UISQ_NONE && page != PG_SEQ)
+    if (ui_seq_active())
+        ui_seq_open_chain();
+    else if (ui_seq_mode() == UISQ_NONE && page != PG_SEQ)
         open_page(PG_SEQ);
 }
 
@@ -768,7 +770,8 @@ SMALL void h1_button(int btn, int down)
                     seq_tapped = 1;
                     seq_tap_ms = now;
                 }
-            }
+            } else if (!seq_used && btn_fired[btn] == 4)
+                ui_seq_open_chain();             /* (held a while and let go: no second tap to wait for) */
             return;
         }
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
@@ -1848,6 +1851,8 @@ SMALL const uint8_t *h1_framebuffer(void) { return g_fb; }
 SMALL const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
+uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
+
 uint32_t h1_key_leds(void)
 {
     uint32_t m;

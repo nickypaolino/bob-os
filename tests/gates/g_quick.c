@@ -240,7 +240,7 @@ static void loop_survives(void)
     mine = gated(72);
     seq_play(0);
     panel(5);
-    gate_result(held && gated(60) == held, "quick", "stop_keeps_the_loop_note", "cut", held - gated(60) + !held);
+    gate_result(!held && !gated(60), "quick", "start_stops_the_old_loop", "held", held);   /* one player at a time */
     gate_result(mine && !gated(72), "quick", "stop_releases_the_sequencer_note", "held", gated(72) + !mine);
 }
 

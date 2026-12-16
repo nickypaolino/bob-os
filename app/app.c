@@ -727,6 +727,7 @@ void app_frame(void)
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
     plat_glow(1);
     plat_leds(h1_button_leds(), h1_key_leds());
+    plat_lights_mid(0, h1_key_leds_mid());
     speak();
     /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The
      * loop goes into its ring a page a frame, playing or not (ring_step). */
