@@ -168,6 +168,7 @@ static void lane_mute(void)
 {
     uint32_t n0;
     h1_init(SRATE);
+    st.glo[0] = 120;                              /* (a bar of 2 s: what the waits below count on) */
     go(100);
     enter_seq();
     key_tap(0);                                   /* step 1: the kick (lane 1) */

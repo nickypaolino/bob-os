@@ -40,7 +40,7 @@ typedef struct Voice {
     uint8_t note;
     uint8_t idx;
     uint8_t part;                /* the instrument and algorithm it sounds with (PART), 0 = never used */
-    uint8_t seq;                 /* 1: the sequencer started it (LAYERS), and the sequencer lets it go */
+    uint8_t seq;                 /* 1: the loop or the steps started it (LAYERS), 2: a sequencer track (V_SEQ); 0: a hand */
     uint8_t lay;                 /* the recorded layer it sounds as (1..NLAYER, with its own settings), 0 = none */
     uint8_t vel;                 /* the note's velocity, 1..127 (the panel's keys: 127) */
     uint8_t declick;             /* 1: it was taken over while it still sounded (voice_on_part) */

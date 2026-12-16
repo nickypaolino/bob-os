@@ -2,6 +2,8 @@
 
 This is the one plan. It merges [REVIEW_OPUS.md](REVIEW_OPUS.md) and [DRUM_LANES.md](DRUM_LANES.md), with duplicates removed. Where it disagrees with STATUS_AND_PLAN.md or older "DONE" notes, follow this.
 
+**Status:** Steps 0, 1 and 2 are built and merged, awaiting the hardware test (HANDOFF Turn 37). Not done: 1.6 (chain screen lag, needs HUD `D`/`B` readings) and the assert half of 1.5. MIDI keyboard notes are not live-recorded yet.
+
 ## The rule that removes the confusion
 
 **The old LAYERS loop is being retired** (owner: yes). The new sequencer replaces it, in this order:

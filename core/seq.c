@@ -921,11 +921,27 @@ static void emit_step(uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_
     cb(&ev, ctx);
 }
 
+/* The pattern runs as long as its longest track with a step on it, and never less than mlen; shorter tracks wrap
+ * inside it, and a chain moves on at its end */
+static uint32_t pat_ticks(const SeqPat *pat)
+{
+    uint32_t n = (uint32_t)pat->mlen * SQ_PPQ16;
+    int t, s;
+    for (t = 0; t < SQ_NTRK; t++) {
+        const SeqTrack *tr = &pat->trk[t];
+        uint32_t l = (uint32_t)tr->len * SPEED_TICKS[tr->speed];
+        for (s = 0; l > n && s < SQ_NSTEP; s++)
+            if (tr->step_idx[s] != SQ_STEP_NONE)
+                n = l;
+    }
+    return n;
+}
+
 static void tick_one(seq_fire_fn cb, void *ctx)
 {
     const SeqPat *pat = seq_live_pat(cur_pat);
     const SeqChain *ch = seq_chain_live();
-    uint32_t mlen_ticks = (uint32_t)pat->mlen * SQ_PPQ16;
+    uint32_t mlen_ticks = pat_ticks(pat);
     uint32_t rem;
     uint8_t next_pat = queued;
     int switching;
@@ -1047,13 +1063,11 @@ void seq_step_ticks(uint32_t nticks, seq_fire_fn cb, void *ctx)
 
 void seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx)
 {
-    const SeqPat *pat;
     f32 tps;
     uint32_t whole;
     if (!playing || sr <= 0.0f) return;
     sync_snapshots();
-    pat = seq_live_pat(cur_pat);
-    tps = (f32)pat->bpm * ((f32)SQ_PPQ16 * 4.0f / 60.0f);
+    tps = (f32)iclamp(st.glo[0], 40, 240) * ((f32)SQ_PPQ16 * 4.0f / 60.0f);   /* (TEMPO, as the loop and the click) */
     tick_frac += (f32)nframes * (tps / sr);
     whole = (uint32_t)tick_frac;
     if (whole > 0u) {

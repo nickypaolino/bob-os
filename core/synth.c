@@ -234,6 +234,7 @@ static int pool_cap(int inst)
     return c < 2 ? 2 : c > size ? size : c;
 }
 
+#define V_SEQ 2                                  /* Voice.seq of a sequencer track's note: the loop's and the steps' are 1 */
 static void voice_on_part(int note, int part, int seq, int lay, int vel)
 {
     Voice *v = 0;
@@ -1436,7 +1437,7 @@ static void handle(uint32_t e)
     switch (type) {
     case EV_NOTE_ON: live_note(a & 127, 1, vel ? vel : 127, midi); break;
     case EV_NOTE_OFF: live_note(a & 127, 0, 0, midi); break;
-    case EV_SQ_ON: voice_on_part(a & 127, (int)(e >> 24), 1, 0, vel ? vel : 127); break;
+    case EV_SQ_ON: voice_on_part(a & 127, (int)(e >> 24), V_SEQ, 0, vel ? vel : 127); break;
     case EV_SQ_OFF: voice_off_part(a & 127, (int)(e >> 24), 0); break;
     case EV_PANIC: panic(a & 1); cue_p = 0; break;
     case EV_CUE: cue_start(a); break;
@@ -1829,6 +1830,7 @@ static const Blk *lay_set(int part, int lay)
 static f32 bus[NTRK][2][CTRL];
 static uint8_t trk_of[NINST];
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
+static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static volatile uint8_t punch_mask;
@@ -1859,16 +1861,16 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     skip = seq_skip_get(ev->trk, ev->step, ev->master_tick);   /* (just recorded live: heard already) */
     /* Gate length: st->len in 1/4-steps (4 = one 16th step) */
     gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *
-                         (60.0f / (f32)pat->bpm * 0.25f) * SR);
+                         (60.0f / (f32)iclamp(st.glo[0], 40, 240) * 0.25f) * SR);
     if (gframes < CTRL) gframes = CTRL;
     if (tr->is_drum) {
         unsigned m = ev->st->d.lane_mask & ~(skip | SEQ_LMUTE(tr));
         for (i = 0; i < SQ_NLANE; i++) {
             if (m & (1u << i)) {
                 int note = 60 + i;                  /* (C4 octave: as the keys play it at OCT 0) */
-                voice_on_part(note, part, 1, 0, ev->st->vel);
+                voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = NSYN; t < NVOICE; t++)
-                    if (voices[t].stage && voices[t].gate && voices[t].seq && voices[t].note == note && voices[t].part == part)
+                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part)
                         sq_gate[t] = gframes;
             }
         }
@@ -1878,9 +1880,9 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             if (!nv || (skip >> i & 1u)) continue;
             {
                 int note = (int)nv - 1;
-                voice_on_part(note, part, 1, 0, ev->st->vel);
+                voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = 0; t < NSYN; t++)
-                    if (voices[t].stage && voices[t].gate && voices[t].seq && voices[t].note == note && voices[t].part == part) {
+                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part) {
                         if (ev->slide && sq_prev_note[ev->trk])
                             voices[t].pitch = (f32)(sq_prev_note[ev->trk] - 1);
                         sq_gate[t] = gframes;
@@ -2088,11 +2090,20 @@ static void block(f32 *L, f32 *R)
         if (sq_was && !sq_now) {                 /* stopped: every note it holds lets go (here, in the audio side, which owns voices[]) */
             for (i = 0; i < NVOICE; i++) {
                 sq_gate[i] = 0u;
-                if (voices[i].stage && voices[i].gate && voices[i].seq) {
+                if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {   /* (not the loop's) */
                     voices[i].gate = 0;
                     voices[i].stage = 4;
                 }
             }
+            for (i = 0; i < NTRK; i++) {         /* and the tracks' sends and routing come off what the hand plays */
+                for (n = 0; n < 2; n++) {
+                    if (trk_send[i][n] != 0.0f)
+                        sq_ring[n] = (uint16_t)(5.0f * SR / (f32)CTRL);   /* (their tails ring out) */
+                    trk_send[i][n] = 0.0f;       /* (the next start's notes put them back) */
+                }
+            }
+            for (i = 0; i < NINST; i++)
+                trk_of[i] = 0;
         }
         sq_was = (uint8_t)sq_now;
         if (sq_now) {
@@ -2100,7 +2111,7 @@ static void block(f32 *L, f32 *R)
                 if (sq_gate[i] > 0u) {
                     if (sq_gate[i] <= CTRL) {
                         sq_gate[i] = 0u;
-                        if (voices[i].stage && voices[i].gate && voices[i].seq) {
+                        if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
                             voices[i].gate = 0;
                             voices[i].stage = 4;
                         }
@@ -2348,7 +2359,9 @@ static void block(f32 *L, f32 *R)
     }
 
     {
-        int any_r = 0, any_d = 0, t;
+        int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0, t;
+        for (t = 0; t < 2; t++)
+            if (sq_ring[t]) sq_ring[t]--;
         for (t = 0; t < NTRK; t++) {
             any_r |= trk_send[t][0] != 0.0f;
             any_d |= trk_send[t][1] != 0.0f;
@@ -2578,6 +2591,7 @@ SMALL void eng_init(uint32_t sample_rate)
     fx_init(SR);
     for (i = 0; i < NTRK; i++)
         trk_send[i][0] = trk_send[i][1] = 0.0f;
+    sq_ring[0] = sq_ring[1] = 0;
     for (i = 0; i < NINST; i++)
         trk_of[i] = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
