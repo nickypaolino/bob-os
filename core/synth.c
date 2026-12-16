@@ -2109,7 +2109,7 @@ static void block(f32 *L, f32 *R)
         const InstDef *def = insts[inst];
         uint16_t parts[NVOICE + 1];
         f32 fade = 1.0f, kr;
-        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, nv_inst = 0;
+        int np = 0, p, j, in_hand = inst == cur_i, has_live = 0;
         if (imask >> inst & 1u)
             r->linger = LINGER;
         else if (!in_hand) {
@@ -2124,7 +2124,6 @@ static void block(f32 *L, f32 *R)
             int pt = voices[i].part, key;
             if (!voices[i].stage || PART_INST(pt) != inst)
                 continue;
-            nv_inst++;
             key = voice_key(&voices[i]);
             if (in_hand && key == live) {
                 has_live = 1;
@@ -2243,13 +2242,6 @@ static void block(f32 *L, f32 *R)
             b = part_set(live);
         if (def->post)
             def->post(b, bl, br, CTRL);
-        if (is_drum(inst) && nv_inst >= 3) {     /* multi-hit drum headroom knee (TILT/BONK 3-6 simultaneous hits) */
-            for (n = 0; n < CTRL; n++) {
-                f32 xl = bl[n], xr = br[n], al = absf(xl), ar = absf(xr);
-                if (al > 0.85f) bl[n] = (xl > 0.0f ? 1.0f : -1.0f) * (0.85f + (al - 0.85f) / (1.0f + (al - 0.85f) * 2.5f));
-                if (ar > 0.85f) br[n] = (xr > 0.0f ? 1.0f : -1.0f) * (0.85f + (ar - 0.85f) / (1.0f + (ar - 0.85f) * 2.5f));
-            }
-        }
         {
             /* Into the mix at the instrument's own volume, after its post: turned down it is the same
              * sound, quieter. The gain eases (about 10 ms) and ramps across the block, so a turn of the
