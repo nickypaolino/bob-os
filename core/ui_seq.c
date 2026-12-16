@@ -806,7 +806,7 @@ SMALL static void paste_step_clip(void)
         h1_toast("WRONG KIND");              /* (a drum step's lanes are not a synth's notes) */
         return;
     }
-    if (held_keys != held_fresh || (held_keys & (held_keys - 1u)) || (held_used & held_keys))
+    if ((held_keys & ~held_fresh) || (held_keys & (held_keys - 1u)) || (held_used & held_keys))
         undo_mark(0);                        /* (one step put in by this very hold: the copy from before it serves) */
     for (i = 0; i < 16; i++)
         if (held_keys >> i & 1u) {
