@@ -1798,6 +1798,12 @@ static const Blk *lay_set(int part, int lay)
  * its own buffer and nothing else, so the voices of a part can be made in any order, or half of them
  * on a second core at the same time. They are mixed afterwards, in voice order, so the sound is the
  * same to the bit whichever core made which. */
+/* Track buses (Digitakt-style mixer): each instrument's finished output goes onto the bus of the track it plays on,
+ * and the buses are summed into the mix. Until the sequencer assigns instruments to tracks (Phase 3) every
+ * instrument is on track 0, which is exactly stock's single mix. Per-track sends and gain come on this. */
+#define NTRK 8
+static f32 bus[NTRK][2][CTRL];
+static uint8_t trk_of[NINST];
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
     const InstDef *def;
@@ -1971,6 +1977,9 @@ static void block(f32 *L, f32 *R)
 
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
+    for (i = 0; i < NTRK; i++)
+        for (n = 0; n < CTRL; n++)
+            bus[i][0][n] = bus[i][1][n] = 0.0f;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage)
             imask |= 1u << PART_INST(voices[i].part);
@@ -2143,8 +2152,8 @@ static void block(f32 *L, f32 *R)
                 }
             }
             for (n = 0; n < CTRL; n++) {
-                L[n] += bl[n];
-                R[n] += br[n];
+                bus[trk_of[inst]][0][n] += bl[n];
+                bus[trk_of[inst]][1][n] += br[n];
             }
             if (stem_on) {                       /* and into its stem (USB audio) */
                 f32 *sl = stem_b[stem_w][stem_of[inst]][0], *sr = stem_b[stem_w][stem_of[inst]][1];
@@ -2155,6 +2164,12 @@ static void block(f32 *L, f32 *R)
             }
         }
     }
+
+    for (i = 0; i < NTRK; i++)                   /* the track buses into the mix, track 0 first (every instrument is on it for now) */
+        for (n = 0; n < CTRL; n++) {
+            L[n] += bus[i][0][n];
+            R[n] += bus[i][1][n];
+        }
 
     /* Nothing below hearing goes on from here: an offset or a rumble is not a sound, but it is level, and it
      * would lean on the limiter at the end. */
