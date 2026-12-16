@@ -1,0 +1,132 @@
+# h1 master plan
+
+This is the one plan. It merges [REVIEW_OPUS.md](REVIEW_OPUS.md) and [DRUM_LANES.md](DRUM_LANES.md), with duplicates removed. Where it disagrees with STATUS_AND_PLAN.md or older "DONE" notes, follow this.
+
+## The rule that removes the confusion
+
+**The old LAYERS loop is being retired** (owner: yes). The new sequencer replaces it, in this order:
+
+1. Live record into the new sequencer works.
+2. The new sequencer can **save** (today only the old loop survives power-off, so the loop cannot go first).
+3. The owner plays with both for a while and agrees.
+4. The old loop and old step sequencer are deleted.
+
+So: **build nothing new for the old loop.** Fix it only if it breaks, or if it breaks the new sequencer while both exist.
+
+## Step 0: in progress now
+
+| What | Source | Who |
+|---|---|---|
+| Live record (Hold REC + PLAY) | owner | builder agent |
+| Drum lane mute on TRACKS (black keys, same as track mute) | owner, review 3.1 | builder |
+| PRESETS never carries notes to another instrument | owner, D4, design (b) | builder |
+| Hold REC clears lane or track | owner, review 3.3 | builder |
+| Drum pitch: lane plays at 60 + lane, not 36 + lane | D1 | builder |
+| FX, ENV, LFO, GLO, ARP open from the sequencer | owner, D11 | builder |
+| Black keys select lanes, quick second press previews | owner, review 3.4 | builder |
+| Correct drum lane names | owner, DRUM_LANES | builder |
+| Follow the device TEMPO (stuck at 120) | D2 | quick-fix agent |
+| 32+ step tracks and slow tracks play in full | D3 | quick-fix agent |
+| EDIT + step no longer deletes the note | D5 | quick-fix agent |
+| Track sends stop with the sequencer | D8 | quick-fix agent |
+| Stopping the sequencer leaves the loop's held notes alone | D10 (only matters until Step 5) | quick-fix agent |
+
+**Finish Step 0:** merge `rebuild/quick-wins` into `rebuild/main`, run all gates and tests, push, then one hardware test covering everything above.
+
+## Step 1: make the sequencer trustworthy
+
+| # | Change | Source | Done when |
+|---|---|---|---|
+| 1.1 | Queue the next pattern while playing: tap = plays at pattern end. The screen stops snapping back to the playing one. | D7 | B plays, tap C, C follows |
+| 1.2 | Show "STEPS FULL" instead of doing nothing (64 used steps per pattern, all tracks together). | D9 | toast on the 65th |
+| 1.3 | Undo commits its result. Euclid keeps lock-only steps and steps beyond its length. Fix the SRAM comment in seq.c (real: 11.9 KB). | D12 | gates |
+| 1.4 | Add the missing checks: drum live = sequenced sound; LEN 32 fires step 17; instrument change keeps data; EDIT-hold keeps the note; tempo follows; sends reset; pattern commits between every audio block while playing. | review 3.12, D1 gap | all in `run_gates.sh` |
+| 1.5 | One-line comment and an assert: pattern publishing assumes audio and UI share core 1. | review "Races" | in code |
+| 1.6 | Chain screen key lag: read HUD `D` and `B` on that screen first, then fix. Each knob notch also rebuilds a 1.7 KB pattern copy. | owner, D12 | measured, then fixed |
+
+**Races:** the Opus review found no live bug (audio and UI share core 1; core 2 never touches the sequencer). This replaces the older "real race" claim. 1.4 and 1.5 keep it that way.
+
+## Step 2: getting around
+
+| # | Change | Source |
+|---|---|---|
+| 2.1 | (owner approved) **Double-tap SEQ** enters and leaves the new sequencer, replacing Hold SEL + SEQ. A single tap still opens the old SEQ page (it waits about 300 ms), hold still switches LOOP/STEP. | owner, design (c) |
+| 2.2 | SELECT knob picks the track (T1-T8) inside the sequencer. | design (c) |
+| 2.3 | The instrument you play follows the selected track, so keys preview its sound. | design (b) |
+| 2.4 | Hold SEQ + ARP currently opens Euclid from anywhere: check stock does not use it, else limit it to the sequencer. | D11 |
+
+## Step 3: finish the Digitakt core
+
+Order matters: 3.1 before 3.2, 3.2 before 3.3.
+
+| # | Change | Source | Cost / risk |
+|---|---|---|---|
+| 3.1 | Each voice knows its track, so level and pan work and two tracks on one instrument stop sharing sends. | D8 long-term, STATUS plan | medium |
+| 3.2 | A sound per track (4 knobs), edited on a SOUND page (EDIT toggles GRID / SOUND). | review 3.2, D11 | 1 day, medium |
+| 3.3 | P-locks: hold a step, turn a knob; also captured in live record. "LOCKS FULL" message. | owner brief | medium |
+| 3.4 | Slides that audibly glide; trig conditions editing; microtiming and swing checked by ear. | owner brief | medium |
+| 3.5 | FILL input, usable while the track plays. Proposed: hold ARP inside the sequencer (tap still opens the ARP page); waiting for the owner. PLAY rejected as risky. If ARP is taken, the Mutate gesture in Step 6 needs another button. | review 3.6 | tiny |
+| 3.6 | Copy, paste, undo gestures (suggested undo: hold REC + tap EDIT). | owner brief, review 3.3 | small |
+| 3.7 | **Sidechain screen**: threshold, ratio, release, mix, source T1. The sound engine already exists. | owner MUST, review 3.5 | half day, low |
+| 3.8 | Tap tempo (tap GLO 3-4 times), after D2. | review 3.7 | tiny |
+
+## Step 4: saving
+
+| # | Change | Source |
+|---|---|---|
+| 4.1 | Compact save format: one record per used step and lock (about 1-2 KB), Euclid rebuilt or saved only where edited. Today's format is 8,466 B, over the 8,192 B limit. | D6 |
+| 4.2 | SAVE writes two song slots, only while stopped, never from the audio side, with a checksum and a power-cut-safe second copy. Load from the Cartridge Bay. | D6, owner brief |
+
+Until this is done, **sequencer patterns are lost at power-off.**
+
+## Step 5: retire the old loop
+
+| # | Change |
+|---|---|
+| 5.1 | Owner confirms live record and saving work well enough. |
+| 5.2 | Move the tests that use the old loop, then delete the loop and old step sequencer. Frees about 6.9 KB SRAM and 8-12 KB Flash. |
+| 5.3 | A single SEQ tap now enters the sequencer; the old SEQ page (tempo, meter, click) becomes its settings screen. |
+| 5.4 | The loop's mute/solo/level live on the TRACKS screen. |
+
+**Dropped by this step, kept here for the record:**
+- Re-voicing a recorded loop layer with ALGO (design (a); owner's earlier follow-up). In the new sequencer it comes free: ALGO changes the track's sound and the notes stay. Build the loop version (hold the layer key + turn ALGO, about 30 lines) only if the loop is kept after all.
+- Running loop and sequencer from one clock and starting on the loop's bar line (design (d)): the clock part is D2; bar-line start only if both live on long.
+
+## Step 6: once memory is freed
+
+| Item | Source | Note |
+|---|---|---|
+| 96-128 steps per pattern (about 2.5 KB per +32) | D9 | |
+| Beat-repeat punch on white keys 5-8 with FX held (about 11 KB audio buffer) | review 3.9 | SRAM risk |
+| Mutate: hold ARP + K1 flips a few drum steps each loop | review 3.8 | low risk |
+| Accent: a per-step louder/softer toggle for 303-style lines | review 3.10 | small |
+| Note entry for synth tracks is live record; K1 for fine edits | review 3.11 | no work |
+
+## Step 7: instruments and release
+
+ACID, then SLAB, URCHIN, BUSH, one at a time, each passing checks and a hardware test. Before them: reclaim memory (reverb buffer, string buffers, TWANG sample compression). Then rebuild the web emulator and tag a beta.
+
+## Next review round
+
+- **Loud click when powering off**, even at low volume (owner, minor). Look at the power-off and audio-stop path in `app/app.c`; compare with stock first, and say if it is hardware.
+- Review the builder's and quick-fix agent's changes.
+
+## Budgets to watch
+
+About 2.6 KB SRAM is spendable until Step 5. Flash sits near the 556,988 B limit; drum names (275 B) fit, little else does. CPU risk is voice load, not the sequencer.
+
+## Reference: drum lanes
+
+Lane number = drum type for every kit. Labels before the fix were wrong on 9 of 12 lanes. Lane 5 (mid tom) is dropped from the 11 black keys on all kits: it is the least distinct, and on PLUNK it is always a re-pitched copy of a neighbour, so no unique sound is lost. "TM1" was the closed hat, so it stays. If you want three toms back, the alternative on BONK/TILT is to drop the shaker.
+
+| Black key | F#3 | G#3 | A#3 | C#4 | D#4 | F#4 | G#4 | A#4 | C#5 | D#5 | F#5 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Lane | 0 | 2 | 3 | 6 | 10 | 4 | 7 | 1 | 8 | 9 | 11 |
+| BONK / TILT | KICK | SNR | CLAP | CHH | OHH | LTOM | HTOM | RIM | SHKR | COW | CRSH |
+| PLUNK WORLD, TAPE | DUM | FRAM | ZILL | SHKR | BEL2 | LOG | BAL2 | TEK | BELL | AGGO | GONG |
+| PLUNK HANDS, TINY | TMBA | QNTO | CLAP | CABS | CAJN | TMB2 | BNG2 | CLAV | SHKR | COW | TAMB |
+| PLUNK HALL | BASS | SNR | SLAP | TRI | TRIO | TIM1 | TIM3 | STIK | WOOD | CHIM | CYM |
+| PLUNK SHOP | CAJN | BRAK | SLAP | CHH | ANV3 | BRK2 | ANV2 | WOOD | CABS | COW | BRK3 |
+| PLUNK CHIME | MBR1 | MBRA | ZILL | TRI | BELL | CHM1 | CHM3 | GLK1 | GLK2 | GLK3 | GONG |
+
+PLUNK DICE plays a random sample on every hit: show `RND`. Code evidence, pitch maths and the per-lane descriptions are in [DRUM_LANES.md](DRUM_LANES.md). Sounds were judged from the code, not by ear.
