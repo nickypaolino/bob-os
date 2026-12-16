@@ -14,7 +14,11 @@
 #define NINST 16
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* recorded layers, each with its own settings */
+#ifdef H1_DEVICE
+#define NLEV 128                 /* stock looper retired on device in favour of Phase 3 Digitakt seq (core/seq.c) */
+#else
 #define NLEV 2048                /* the loop's events, a note-on and a note-off a note, across every layer */
+#endif
 #define CTRL 32                  /* frames per control block: envelopes, LFO, coefficients */
 #define KS_LEN 1024              /* a string's delay line: down to 43 Hz at 44.1 kHz */
 #define SCOPE_N 512

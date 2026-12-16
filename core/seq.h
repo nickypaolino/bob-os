@@ -15,8 +15,8 @@
 #define SQ_NSTEP        64    /* max steps per track (4 pages of 16) */
 #define SQ_NLANE        12    /* drum lanes per drum track (BONK/TILT/PLUNK) */
 #define SQ_NPOLY        4     /* polyphonic notes per synth step */
-#define SQ_NACTIVE      128   /* active non-empty step slots per pattern (0xFF = empty) */
-#define SQ_NLOCKS       192   /* p-lock pool entries per pattern (0xFF = none) */
+#define SQ_NACTIVE      96    /* active non-empty step slots per pattern (0xFF = empty) */
+#define SQ_NLOCKS       160   /* p-lock pool entries per pattern (0xFF = none) */
 #define SQ_NCHAIN       16    /* max queued pattern chain length */
 #define SQ_PPQ16        24    /* master ticks per 16th-note step (96 PPQN) */
 #define SQ_STEP_NONE    0xFFu

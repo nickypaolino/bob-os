@@ -4,6 +4,7 @@
  * small lock-free queue (eng_post) and reads back plain floats for the picture. */
 #include "internal.h"
 #include "dsp.h"
+#include "seq.h"
 
 void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
@@ -1812,7 +1813,61 @@ static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, 
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static volatile uint8_t punch_mask;
+static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices */
+static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
+
+static void seq_on_fire(const SeqFire *ev, void *ctx)
+{
+    const SeqPat *pat = seq_live_pat(ev->pat);
+    const SeqTrack *tr = &pat->trk[ev->trk];
+    int any_solo = 0, t, part, i;
+    uint32_t gframes;
+    (void)ctx;
+    for (t = 0; t < SQ_NTRK; t++)
+        if (pat->trk[t].solo) { any_solo = 1; break; }
+    if (any_solo ? !tr->solo : tr->mute)
+        return;
+    eng_inst_track(tr->inst, ev->trk);
+    eng_track_send(ev->trk, 0, (f32)tr->rev_send * 0.01f);
+    eng_track_send(ev->trk, 1, (f32)tr->del_send * 0.01f);
+    if (!(ev->st->flags & SQF_NOTE))
+        return;
+    part = PART(tr->inst, tr->algo);
+    /* Gate length: st->len in 1/4-steps (4 = one 16th step) */
+    gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *
+                         (60.0f / (f32)pat->bpm * 0.25f) * SR);
+    if (gframes < CTRL) gframes = CTRL;
+    if (tr->is_drum) {
+        uint16_t m = ev->st->d.lane_mask;
+        for (i = 0; i < SQ_NLANE; i++) {
+            if (m & (1u << i)) {
+                int note = 36 + i;
+                voice_on_part(note, part, 1, 0, ev->st->vel);
+                for (t = NSYN; t < NVOICE; t++)
+                    if (voices[t].stage && voices[t].gate && voices[t].seq && voices[t].note == note && voices[t].part == part)
+                        sq_gate[t] = gframes;
+            }
+        }
+    } else {
+        for (i = 0; i < SQ_NPOLY; i++) {
+            uint8_t nv = ev->st->d.notes[i];
+            if (!nv) continue;
+            {
+                int note = (int)nv - 1;
+                voice_on_part(note, part, 1, 0, ev->st->vel);
+                for (t = 0; t < NSYN; t++)
+                    if (voices[t].stage && voices[t].gate && voices[t].seq && voices[t].note == note && voices[t].part == part) {
+                        if (ev->slide && sq_prev_note[ev->trk])
+                            voices[t].pitch = (f32)(sq_prev_note[ev->trk] - 1);
+                        sq_gate[t] = gframes;
+                    }
+                if (i == 0)
+                    sq_prev_note[ev->trk] = nv;
+            }
+        }
+    }
+}
 void eng_inst_track(int inst, int trk)
 {
     if (inst >= 0 && inst < NINST && trk >= 0 && trk < NTRK)
@@ -2005,6 +2060,22 @@ static void block(f32 *L, f32 *R)
         fast_rel = n > vcap;
     }
 
+    if (seq_playing()) {
+        for (i = 0; i < NVOICE; i++) {
+            if (sq_gate[i] > 0u) {
+                if (sq_gate[i] <= CTRL) {
+                    sq_gate[i] = 0u;
+                    if (voices[i].stage && voices[i].gate && voices[i].seq) {
+                        voices[i].gate = 0;
+                        voices[i].stage = 4;
+                    }
+                } else {
+                    sq_gate[i] -= CTRL;
+                }
+            }
+        }
+        seq_advance_frames(CTRL, SR, seq_on_fire, 0);
+    }
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
     for (i = 0; i < NTRK; i++)
@@ -2442,6 +2513,9 @@ SMALL void eng_init(uint32_t sample_rate)
         trk_of[i] = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     punch_mask = 0;
+    for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
+    for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
+    seq_init();
     {
         uint8_t *p = (uint8_t *)ir;
         uint32_t k;

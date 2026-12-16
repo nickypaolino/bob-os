@@ -164,7 +164,7 @@ static inline void sync_snapshots(void)
     }
 }
 
-void seq_init(void)
+SMALL void seq_init(void)
 {
     int p, t, l;
     for (p = 0; p < SQ_NPAT; p++) {
@@ -449,7 +449,7 @@ const SeqEuc *seq_euclid_state(uint8_t pat_idx, uint8_t trk, uint8_t lane)
     return &euc_ui[pat_idx][trk][lane];
 }
 
-void seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t lane,
+SMALL void seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t lane,
                       uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
                       uint8_t note)
 {
@@ -531,7 +531,7 @@ int seq_chain_push(SeqChain *ch, uint8_t pat_idx)
     return 0;
 }
 
-int seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
+SMALL int seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
                   const SeqPat *src_pat, uint8_t src_trk, uint8_t src_step)
 {
     const SeqStep *sstp;
@@ -563,7 +563,7 @@ int seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
     return rc;
 }
 
-int seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
+SMALL int seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
                   const SeqPat *src_pat, uint8_t src_trk, uint8_t src_page)
 {
     int i, rc = 0;
@@ -576,7 +576,7 @@ int seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
     return rc;
 }
 
-int seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
+SMALL int seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
                    const SeqPat *src_pat, uint8_t src_trk)
 {
     SeqTrack *dtr;
@@ -709,7 +709,7 @@ static void pat_repair_pools(SeqPat *pat)
     }
 }
 
-uint32_t seq_save_blob(uint8_t *out, uint32_t cap)
+SMALL uint32_t seq_save_blob(uint8_t *out, uint32_t cap)
 {
     uint32_t psz = (uint32_t)SQ_BLOB_PAYLOAD;
     uint8_t *dst;
@@ -733,7 +733,7 @@ uint32_t seq_save_blob(uint8_t *out, uint32_t cap)
     return SQ_BLOB_HDR_SIZE + psz;
 }
 
-int seq_load_blob(const uint8_t *blob, uint32_t size)
+SMALL int seq_load_blob(const uint8_t *blob, uint32_t size)
 {
     uint32_t psz = (uint32_t)SQ_BLOB_PAYLOAD;
     uint32_t magic, ver, len, want_crc, got_crc;
@@ -780,7 +780,7 @@ void seq_play(int on)
         prefired_next = 0;
         zero_bytes(prev_cond_ok, (uint32_t)sizeof(prev_cond_ok));
         zero_bytes(rat_st, (uint32_t)sizeof(rat_st));
-        tick_frac = 0.0f;
+        tick_frac = 1.0f; /* fire beat 1 (tick 0) immediately on the first audio block */
     } else {
         playing = 0;
         zero_bytes(rat_st, (uint32_t)sizeof(rat_st));

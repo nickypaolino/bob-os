@@ -104,7 +104,11 @@ int h1_loop_dirty(void);
 const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N]);
 int h1_loop_quiet(void);                         /* 1: the loop is stopped (or empty), no take going */
 void h1_loop_saved(void);
+#ifdef H1_DEVICE
+#define H1_LOOP_MAX 1036u                        /* 12 + 8 x 128 (retired stock looper; Phase 3 uses H1S7) */
+#else
 #define H1_LOOP_MAX 16396u                       /* 12 + 8 x 2048 */
+#endif
 /* The song (0.3.3): the sequencer's settings, the steps and the layers, as a blob to save right after the loop's
  * in the same record, so they keep while the loop plays (the state waits for silence). h1_loop_load takes the two
  * together and the loop's alone; dirty() moves with the song too, and h1_song is called with h1_loop for a save. */
