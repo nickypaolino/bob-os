@@ -326,6 +326,28 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
     - **Track mute reported not working / boxes changing:** mute flags and the screen render correctly on the host, stopped and playing. It mutes sequencer tracks only, never the LAYERS loop. First press of a key picks a track, the next press mutes it. The "HOLD SOLO" label was false (no hold-solo exists) and is now "AGAIN MUTES". Not reproduced: the random on/off changes; ask for a video if it recurs with the sequencer's own tracks playing.
     - **SAVE does not store the new sequencer** (`seq_save_blob` has no caller); patterns are lost at power-off. A SAVE tap inside the sequencer is swallowed, so "SAVED" is the stock save outside it.
 
+37. **Turn 37: owner's sequencer feedback plus MASTER_PLAN Steps 1 and 2 built (commits `4228ebb`..`13aecd8`, not pushed). All [HW-UNPROVEN].** Gates 2982 PASS / 0 NEW-FAIL, draw, stock C tests, five sim scripts and stems pass. Decisions: in LIVE REC every key plays and records (black keys pick a lane only in the grid); sequenced drums now play at the C4 octave (60 + lane, was 36 + lane); lane 5 (mid tom) has no black key; 2.4 unchanged (stock has no SEQ+ARP pair). Not done: 1.6 chain-screen lag (needs HUD `D` and `B` from the device), the assert half of 1.5 (plat.h gives no core number), FILL. 1.4's LEN 32, EDIT-hold, tempo and sends checks belong to `rebuild/quick-wins` (D2, D3, D5, D8). MIDI-keyboard notes are not live-recorded. There is no undo button yet. Flash/SRAM not measured (no toolchain): check CI.
+
+    Test, in order. "Black key n" counts the black keys from the left (1 = F#3); "white key n" likewise.
+    1. From HOME, double-tap SEQ: the grid opens (T1 BONK). Double-tap SEQ: back to HOME.
+    2. Tap SEQ once: the old SEQ page opens after a moment. Hold SEQ: still switches LOOP / STEP. Hold SEL + SEQ no longer enters.
+    3. Double-tap SEQ. Turn SELECT: the track changes, T1..T8. Leave with HOME: the instrument in hand is the last track's.
+    4. In the grid on T1: tap white keys 1, 5, 9, 13, then PLAY. Kick on each beat.
+    5. Tap black key 4: silent, the header says CHH. Tap white keys 3, 7: closed hats. Tap black key 4 twice quickly: you hear it, nothing is added.
+    6. Black keys 1..11 are KIK SNR CLP CHH OHH LTM HTM RIM SHK COW CRS; check each sounds like its name (double-tap it).
+    7. Turn PRESETS until PLUNK has its own track selected (SELECT to T3): the names change with the kit (ALGO).
+    8. LIVE REC: SELECT to T1, hold REC, tap PLAY, release both. "LIVE" shows. Play keys: each drum appears on the grid, is heard once, and comes back next bar. (C4 kick, C#4 rim, D4 snare, D#4 clap, F#4 closed hat, A#4 open hat.)
+    9. SELECT to T5, play a short and a long note: both play back with their lengths. OCT- / OCT+ change the octave here. Tap REC to go back to step entry.
+    10. Hold REC about 1 s on T1: the picked lane clears ("... CLEARED"). Keep holding past 2 s: the whole drum track. On a synth track 1 s clears the track. A short tap of REC clears nothing.
+    11. Tap SEL (TRACKS) on T1: press black key 2 twice: the snare lane mutes (M) while playing; twice again brings it back. White keys still pick and mute tracks.
+    12. PRESETS: put notes on T6 ORBIT, turn PRESETS one left (COZY): it jumps to T5, ORBIT keeps its notes. Turn to an instrument no track has: an empty track takes it. With notes on all 8: "TRACKS FULL".
+    13. While playing, on T5: tap FX. The FX page opens, the sequencer plays on, the sound does not jump. Tap FX again (or SEQ) to return. Same for ENV, LFO, GLO, ARP. HOME leaves.
+    14. In the grid, hold FX + white keys 1-4: punch-in, still in the sequencer.
+    15. Fill 64 steps (all tracks together), add one more: "STEPS FULL".
+    16. Stop. Tap SEQ (patterns), white key 2, tap SEQ. PLAY: B plays. Tap SEQ, white key 3: C shows NEXT and starts when B ends. Tap SEQ to edit C before it does.
+    17. Hold SEQ + tap white keys 1, 2, 3: chain still builds. Hold SEQ + tap ARP: Euclid. On a synth track, a lock-only step (hold EDIT + key) survives a Euclid apply.
+    18. Watch HUD (hold GLO + tap EDIT) on the patterns screen while tapping: note `D` and `B` for the lag.
+
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).
