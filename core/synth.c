@@ -230,6 +230,9 @@ static uint8_t trk_lk[SQ_NTRK][4];               /* each track's knobs as its la
 /* The sequencer's echo and reverb: one set, whatever track is picked, and they stay through a stop. Taken from
  * the instrument in hand the first time, turned on the FX page from then on */
 static uint8_t  mfx[4], mfx_set, mfx_open;
+static uint16_t mfx_tail;                        /* blocks the set still rules after a stop or leaving, so its tail
+                                                  * rings out as it was; the hand playing ends it */
+#define MFX_TAIL ((uint16_t)(5.0f * SR / (f32)CTRL))
 static int8_t note_trk = -1;                     /* the track the note being started or let go belongs to, -1 none */
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
@@ -257,6 +260,8 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     if (note < 0 || note > 127)
         return;
     uint8_t vt = note_trk >= 0 ? (uint8_t)(VT_SEQ | note_trk) : trk_of[inst];
+    if (note_trk < 0)
+        mfx_tail = 0;
     for (i = lo; i < hi && !v; i++)
         if (voices[i].stage && voices[i].gate && voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
             v = &voices[i];
@@ -1441,7 +1446,17 @@ static APART void clear_layer(int lay)
     }
 }
 
-SMALL void eng_master_open(int on) { mfx_open = (uint8_t)on; }
+SMALL void eng_master_open(int on)
+{
+    if (mfx_open && !on) {
+        int i;
+        if (mfx_set)
+            mfx_tail = MFX_TAIL;
+        for (i = 0; i < NINST; i++)              /* (and what the hand plays is on no track: T1's does not duck the mix) */
+            trk_of[i] = VT_NONE;
+    }
+    mfx_open = (uint8_t)on;
+}
 SMALL void eng_master_get(uint8_t v[5])
 {
     int k;
@@ -2233,6 +2248,8 @@ static void block(f32 *L, f32 *R)
                 loop_stop();
         }
         if (sq_was && !sq_now) {                 /* stopped: every note it holds lets go (here, in the audio side, which owns voices[]) */
+            if (mfx_set)
+                mfx_tail = MFX_TAIL;
             for (i = 0; i < NVOICE; i++) {
                 sq_gate[i] = 0u;
                 if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {   /* (not the loop's) */
@@ -2557,7 +2574,9 @@ static void block(f32 *L, f32 *R)
         fx_set_sends(any_d ? sdl : 0, any_d ? sdr : 0, any_r ? srl : 0, any_r ? srr : 0);
     else
         fx_set_sends(0, 0, 0, 0);
-    if (eng_master_fx()) {
+    if (mfx_tail)
+        mfx_tail--;
+    if (eng_master_fx() || mfx_tail) {
         int k;
         for (k = 0; k < 4; k++)
             lay_fx.fx[k] = mfx[k];
@@ -2772,6 +2791,7 @@ SMALL void eng_init(uint32_t sample_rate)
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     punch_mask = 0;
     lay_fx_on = mfx_set = mfx_open = 0;
+    mfx_tail = 0;
     for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
     sq_was = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
