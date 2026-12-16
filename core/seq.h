@@ -203,6 +203,10 @@ void     seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx)
 
 /* Read-only transport telemetry for UI */
 uint8_t  seq_cur_pat(void);
+/* While playing: the pattern to move to at the end of this one. The playing one (or SQ_NPAT) queues nothing;
+ * seq_play forgets it. */
+void     seq_queue(uint8_t pat_idx);
+uint8_t  seq_queued(void);             /* SQ_NPAT or more: none */
 uint8_t  seq_cur_chain_idx(void);
 uint32_t seq_master_tick(void);
 uint32_t seq_pat_pos_ticks(void);

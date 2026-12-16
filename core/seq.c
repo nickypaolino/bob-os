@@ -38,6 +38,7 @@ static uint8_t  undo_idx, undo_valid;
 /* Audio-side transport state */
 static volatile int playing;
 static volatile int fill_held;
+static volatile uint8_t queued = SQ_NPAT;    /* the pattern to move to at the end; SQ_NPAT: none */
 static uint8_t  cur_pat;
 static uint8_t  cur_chain_idx;
 static uint32_t master_tick;
@@ -810,6 +811,7 @@ void seq_play(int on)
     int i;
     for (i = 0; i < SQ_NTRK; i++)
         skip_st[i].bits = 0;
+    queued = SQ_NPAT;
     sync_snapshots();
     if (on) {
         const SeqChain *ch = seq_chain_live();
@@ -833,6 +835,8 @@ void seq_play(int on)
 }
 
 int seq_playing(void) { return playing; }
+SMALL void seq_queue(uint8_t pat_idx) { queued = pat_idx < SQ_NPAT && pat_idx != cur_pat ? pat_idx : SQ_NPAT; }
+uint8_t seq_queued(void) { return queued; }
 void seq_set_fill(int held) { fill_held = held ? 1 : 0; }
 uint8_t seq_cur_pat(void) { return cur_pat; }
 uint8_t seq_cur_chain_idx(void) { return cur_chain_idx; }
@@ -919,10 +923,13 @@ static void tick_one(seq_fire_fn cb, void *ctx)
     const SeqChain *ch = seq_chain_live();
     uint32_t mlen_ticks = (uint32_t)pat->mlen * SQ_PPQ16;
     uint32_t rem;
-    uint8_t next_pat = next_pattern_of(ch);
-    int switching = (next_pat != cur_pat);
+    uint8_t next_pat = queued;
+    int switching;
     uint8_t t;
 
+    if (next_pat >= SQ_NPAT)
+        next_pat = next_pattern_of(ch);
+    switching = (next_pat != cur_pat);
     if (mlen_ticks == 0u) mlen_ticks = SQ_PPQ16;
     if (mpos >= mlen_ticks) mpos %= mlen_ticks;
     rem = mlen_ticks - mpos;
@@ -1009,8 +1016,10 @@ static void tick_one(seq_fire_fn cb, void *ctx)
     if (mpos >= mlen_ticks) {
         mpos = 0u;
         if (switching) {
-            cur_chain_idx = (uint8_t)((cur_chain_idx + 1u) % ch->chain_len);
-            cur_pat = ch->chain[cur_chain_idx];
+            cur_chain_idx = ch->chain_len > 0 ? (uint8_t)((cur_chain_idx + 1u) % ch->chain_len) : 0u;
+            cur_pat = next_pat;
+            if (queued == next_pat)
+                queued = SQ_NPAT;
             pat_loop = 0u;
         } else {
             if (ch->chain_len > 0)

@@ -335,6 +335,7 @@ SMALL static void draw_chain(const UiSeqView *v)
 {
     const SeqChain *ch = seq_chain_live();
     int i;
+    int playing_pat = seq_playing() ? (int)seq_cur_pat() : (int)v->pat, next = seq_playing() ? (int)seq_queued() : -1;
     draw_header(v, "PATTERNS", "HOLD SEQ + KEYS 1-4 TO CHAIN");
     for (i = 0; i < SQ_NPAT; i++) {
         f32 x = 14.0f + (f32)i * 55.0f;
@@ -344,7 +345,8 @@ SMALL static void draw_chain(const UiSeqView *v)
         if (cur) g_rect(x, 60.0f, 46.0f, 54.0f, 0.18f);
         draw_box(x, 60.0f, 46.0f, 54.0f, cur ? 2.2f : 1.0f, cur ? 1.0f : 0.4f);
         g_text(x + 23.0f, 74.0f, nb, 18.0f, 2.5f, cur ? 1.0f : 0.6f, 1);
-        if (cur) g_text(x + 23.0f, 100.0f, "PLAY", 6.5f, 1.0f, 0.9f, 1);
+        if (i == playing_pat) g_text(x + 23.0f, 100.0f, "PLAY", 6.5f, 1.0f, 0.9f, 1);
+        else if (i == next) g_text(x + 23.0f, 100.0f, "NEXT", 6.5f, 1.0f, 0.9f, 1);
     }
     g_text(14.0f, 134.0f, "CHAIN QUEUE", 8.0f, 1.0f, 0.5f, 0);
     if (ch->chain_len == 0) {
@@ -428,6 +430,7 @@ static struct {
 static uint8_t rec_down;                /* REC went down in here: 1, and 2 + the clears done since */
 
 #define BK_AGAIN_MS 400u                /* a black key twice within this: the drum is heard */
+static uint8_t picked;                  /* a pattern other than the playing one was tapped: it stays shown */
 static uint8_t full_seen;               /* seq_full_count() last said */
 static uint8_t bk_key;                  /* the black key pressed last, + 1 */
 static uint32_t bk_ms;
@@ -489,11 +492,15 @@ SMALL void ui_seq_draw_active(void)
         const SeqTrack *tr = &pat->trk[uisq.trk];
         uint32_t stt = seq_speed_ticks(tr->speed);
         uint32_t tpos = seq_pat_pos_ticks() % (tr->len * stt);
-        uisq.pat = seq_cur_pat();
-        uisq.play_step = (uint8_t)(tpos / stt);
-        if (uisq.rec_mode == 2)
+        if (!picked)
+            uisq.pat = seq_cur_pat();
+        else if (uisq.pat == seq_cur_pat())
+            picked = 0;
+        uisq.play_step = uisq.pat == seq_cur_pat() ? (uint8_t)(tpos / stt) : 0xFFu;
+        if (uisq.rec_mode == 2 && !picked)
             uisq.page = uisq.play_step >> 4;     /* (the grid follows what is being recorded) */
     } else {
+        picked = 0;
         uisq.play_step = 0xFFu;
     }
     ui_seq_draw(&uisq);
@@ -840,9 +847,14 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         if (btn_held & (1u << H1_BTN_SEQ)) {
             if (!chain_keys++) seq_chain_clear(ch, (uint8_t)wi);
             seq_chain_push(ch, (uint8_t)wi);
+            seq_queue(SQ_NPAT);
         } else {
             seq_chain_clear(ch, (uint8_t)wi);
             uisq.pat = (uint8_t)wi;
+            if (seq_playing()) {                     /* it plays at the end of this one */
+                seq_queue((uint8_t)wi);
+                picked = (uint8_t)wi != seq_cur_pat();
+            }
         }
         seq_chain_commit();
         return 1;

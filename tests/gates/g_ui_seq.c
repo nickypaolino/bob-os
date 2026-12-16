@@ -446,6 +446,27 @@ static void steps_full(void)
     gate_result(!strcmp(h1_toast_now(), "STEPS FULL"), "ui_seq", "a_full_pattern_says_so_for_locks", "used", seq_live_pat(0)->step_used);
 }
 
+/* While playing, a tap on the chain screen queues that pattern: it starts at the pattern's end, and can be
+ * edited meanwhile */
+static void queue_pattern(void)
+{
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEQ); key_tap(2); tap_b(H1_BTN_SEQ);     /* stopped: B */
+    tap_b(H1_BTN_PLAY); go(30);
+    gate_result(seq_cur_pat() == 1, "ui_seq", "play_starts_the_picked_pattern", "pat", seq_cur_pat());
+    tap_b(H1_BTN_SEQ); key_tap(4); tap_b(H1_BTN_SEQ);     /* C */
+    gate_result(seq_cur_pat() == 1, "ui_seq", "a_queued_pattern_waits_for_the_end", "pat", seq_cur_pat());
+    key_tap(0);                                   /* edited before it plays */
+    gate_result(seq_step_get(seq_live_pat(2), 0, 0) && !seq_step_get(seq_live_pat(1), 0, 0), "ui_seq", "the_queued_pattern_is_the_one_edited", "c_used", seq_live_pat(2)->step_used);
+    go(360);
+    gate_result(seq_playing() && seq_cur_pat() == 2, "ui_seq", "the_queued_pattern_follows", "pat", seq_cur_pat());
+    tap_b(H1_BTN_SEQ); key_tap(0); key_tap(4); tap_b(H1_BTN_SEQ);   /* A, then C again: nothing queued */
+    go(360);
+    gate_result(seq_cur_pat() == 2, "ui_seq", "tapping_the_playing_pattern_unqueues", "pat", seq_cur_pat());
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -510,5 +531,6 @@ int main(void)
     pages_from_seq();
     black_keys();
     steps_full();
+    queue_pattern();
     return 0;
 }
