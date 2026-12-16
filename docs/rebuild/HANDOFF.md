@@ -266,7 +266,10 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
       5. **Accurate `PERF` HUD voice count:** Added `eng_active_voices()` in `core/synth.c` and wired `draw_perf_hud()` in `core/ui.c` so `V<n>` reports total active voices across ALL instruments & drums (instead of showing `V0` when BONK drums are running in the background).
     - **Verification:** `v031` (73/73), `layers` (33/33), `looper` (27/27), all 5 `h1_host` simulator tests (`stems: 11%`), and `1596 PASS, 0 FAIL` across `golden,poly,poly_pre,pools,sends,sidechain,punch,ui_seq,seq_locks,seq_audio`.
 
+25. **Turn 25 — Full independent review (3 code reviewers + Opus-level review), status correction, new plan:** Owner asked for everything to be re-read and a complete plan. Result: [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) is now the **authoritative status and plan** and **overrides any "DONE" claim above where they conflict** (notably Phase 3.6b-d is PARTIAL; `seq_save_blob` is never called; track level/pan/p-locks are not applied; live record is a stub; hot UI code wrongly marked `SMALL`; `h1_load()` never called; drum knee and `lay_fx` zeroing are hacks to revert/redo). Next: the 10-commit order in STATUS_AND_PLAN.md section 10, starting with the instrumented PERF HUD.
+
 ### Complete Document Index (Everything Lives in This Repo)
+- [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).
 - [COMPLETE_ARCHIVE_CLAUDE_AUDIT.md](COMPLETE_ARCHIVE_CLAUDE_AUDIT.md) — Full archive of original Claude Desktop + Stage 1–3 audit & owner answers.
 - [audit_reports/](audit_reports/) — Raw `Subagent_7.md`, `Subagent_8.md`, `Subagent_9.md`, `Subagent_10.md` per-instrument reports.
