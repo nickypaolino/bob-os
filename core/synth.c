@@ -234,6 +234,7 @@ static int pool_cap(int inst)
     return c < 2 ? 2 : c > size ? size : c;
 }
 
+#define V_SEQ 2                                  /* Voice.seq of a sequencer track's note: the loop's and the steps' are 1 */
 static void voice_on_part(int note, int part, int seq, int lay, int vel)
 {
     Voice *v = 0;
@@ -1454,7 +1455,7 @@ static void handle(uint32_t e)
     switch (type) {
     case EV_NOTE_ON: live_note(a & 127, 1, vel ? vel : 127, midi); break;
     case EV_NOTE_OFF: live_note(a & 127, 0, 0, midi); break;
-    case EV_SQ_ON: voice_on_part(a & 127, (int)(e >> 24), 1, 0, vel ? vel : 127); break;
+    case EV_SQ_ON: voice_on_part(a & 127, (int)(e >> 24), V_SEQ, 0, vel ? vel : 127); break;
     case EV_SQ_OFF: voice_off_part(a & 127, (int)(e >> 24), 0); break;
     case EV_PANIC: panic(a & 1); cue_p = 0; break;
     case EV_CUE: cue_start(a); break;
@@ -1885,9 +1886,9 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         for (i = 0; i < SQ_NLANE; i++) {
             if (m & (1u << i)) {
                 int note = 60 + i;                  /* (C4 octave: as the keys play it at OCT 0) */
-                voice_on_part(note, part, 1, 0, ev->st->vel);
+                voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = NSYN; t < NVOICE; t++)
-                    if (voices[t].stage && voices[t].gate && voices[t].seq && voices[t].note == note && voices[t].part == part)
+                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part)
                         sq_gate[t] = gframes;
             }
         }
@@ -1897,9 +1898,9 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             if (!nv || (skip >> i & 1u)) continue;
             {
                 int note = (int)nv - 1;
-                voice_on_part(note, part, 1, 0, ev->st->vel);
+                voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = 0; t < NSYN; t++)
-                    if (voices[t].stage && voices[t].gate && voices[t].seq && voices[t].note == note && voices[t].part == part) {
+                    if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part) {
                         if (ev->slide && sq_prev_note[ev->trk])
                             voices[t].pitch = (f32)(sq_prev_note[ev->trk] - 1);
                         sq_gate[t] = gframes;
@@ -2107,7 +2108,7 @@ static void block(f32 *L, f32 *R)
         if (sq_was && !sq_now) {                 /* stopped: every note it holds lets go (here, in the audio side, which owns voices[]) */
             for (i = 0; i < NVOICE; i++) {
                 sq_gate[i] = 0u;
-                if (voices[i].stage && voices[i].gate && voices[i].seq) {
+                if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {   /* (not the loop's) */
                     voices[i].gate = 0;
                     voices[i].stage = 4;
                 }
@@ -2128,7 +2129,7 @@ static void block(f32 *L, f32 *R)
                 if (sq_gate[i] > 0u) {
                     if (sq_gate[i] <= CTRL) {
                         sq_gate[i] = 0u;
-                        if (voices[i].stage && voices[i].gate && voices[i].seq) {
+                        if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
                             voices[i].gate = 0;
                             voices[i].stage = 4;
                         }
