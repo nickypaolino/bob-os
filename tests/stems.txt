@@ -1,6 +1,13 @@
 # Stems (USB audio's channels 3..10): three layers on three instruments, then a fourth played over them by hand;
 # tools/h1_stems.py checks that each is on its own pair and that the stems add up to the master
 wait 600
+# COZY's own reverb down: the master's effects stay on a loop as the player set them, and are on no stem
+tap FX
+wait 100
+turn K3 -100
+wait 100
+tap HOME
+wait 100
 tap REC
 wait 100
 key 12 down

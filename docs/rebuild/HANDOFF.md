@@ -306,6 +306,8 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 
 32. **Turn 32: owner hardware result on the egg-free build (`19a60c8`): both crackles (KOI chord, TILT hits) are gone.** Closed. LOOP FULL fix (`578911d`) also confirmed on device: a COZY chord plays over a BONK loop with no LOOP FULL. Next: STATUS_AND_PLAN section 10, commit 5 onward (FX isolation first).
 
+33. **Turn 33: FX isolation (STATUS_AND_PLAN section 10, commit 5).** New gate `g_fx_switch` failed on 3 of 4 checks before the fix. (a) A loop no longer zeroes the player's echo/reverb/tone: they are latched at the first loop note; (b) the same latch now applies while the new sequencer plays, so PRESETS does not change the master FX (FX page edits still do); (c) a track reverb send was cut to 0.3% when the hand instrument's SPACE was 5: it now returns at 0.5 minimum, room 0.85 minimum (longer knob reverb while sends are active). The "dry mix leaks into reverb with sends on" claim was NOT a real defect (already excluded at SPACE 0). `tests/stems.txt` now turns COZY SPACE to 0 before recording (kept reverb made 22% > 20% limit; limit unchanged; now 14%). All gates and C tests pass. [HW-UNPROVEN]
+
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).

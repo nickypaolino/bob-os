@@ -1825,7 +1825,7 @@ static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
-static InstParams lay_fx;                        /* master FX locked while LAYERS is ON (no preset-switch FX bleed/bleep) */
+static InstParams lay_fx;                        /* master FX held while a loop or the sequencer plays (no preset-switch FX bleed/bleep) */
 static uint8_t  lay_fx_on;
 SMALL void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
 
@@ -2364,13 +2364,9 @@ static void block(f32 *L, f32 *R)
         } else
             fx_set_sends(0, 0, 0, 0);
     }
-    if (layers() && nlev > 0) {
-        if (!lay_fx_on) {
+    if ((layers() && nlev > 0) || seq_playing()) {
+        if (!lay_fx_on) {                        /* keep the echo and reverb as the player has them now */
             lay_fx = st.ip[cur_i];
-            lay_fx.fx[0] = 0;  /* ECHO off */
-            lay_fx.fx[1] = 2;  /* TIME stable (no preset-switch Doppler bleep) */
-            lay_fx.fx[2] = 0;  /* SPACE/reverb dry until set on FX page */
-            lay_fx.fx[3] = 50; /* TONE flat/neutral */
             lay_fx_on = 1;
         } else if (ui_page() == PG_FX) {
             int k;

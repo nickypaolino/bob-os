@@ -247,7 +247,7 @@ void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr)
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
-    f32 x, send, fb, tgt, wet, room, t;
+    f32 x, send, fb, tgt, wet, room, dry, t;
     int n, c, i;
 
     /* TONE */
@@ -314,15 +314,24 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 
     /* SPACE */
     x = (f32)ip->fx[2] * 0.01f;
-    wet = x > 0.0f ? x * (0.25f + 0.55f * x) : (sx_rl ? 0.5f : 0.0f);
-    room = x > 0.0f ? 0.74f + 0.235f * x : (sx_rl ? 0.85f : 0.74f);
+    wet = x > 0.0f ? x * (0.25f + 0.55f * x) : 0.0f;
+    room = x > 0.0f ? 0.74f + 0.235f * x : 0.74f;
+    dry = 1.0f;
+    if (sx_rl) {                                 /* a track send comes back at its own level whatever the knob says, */
+        if (wet < 0.5f) {                        /* and the knob still sets how much of the whole mix goes in */
+            dry = wet * 2.0f;
+            wet = 0.5f;
+        }
+        if (room < 0.85f)
+            room = 0.85f;
+    }
     if (x <= 0.0f && wet_s < 0.0005f && !sx_rl)
         return;
     for (n = 0; n < CTRL; n++) {
         f32 in, o[2];
         wet_s += (wet - wet_s) * 0.002f;
         room_s += (room - room_s) * 0.002f;
-        in = (x > 0.0f || !sx_rl ? (l[n] + r[n]) : 0.0f) * 0.03f + 1e-18f;
+        in = (l[n] + r[n]) * dry * 0.03f + 1e-18f;
         if (sx_rl)
             in += (sx_rl[n] + sx_rr[n]) * 0.03f;
         for (c = 0; c < 2; c++) {
