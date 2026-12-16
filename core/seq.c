@@ -712,6 +712,8 @@ SMALL void seq_undo_push(uint8_t pat_idx)
     undo_valid = 1;
 }
 
+SMALL int seq_undo_pat(void) { return undo_valid ? (int)undo_idx : -1; }
+
 SMALL int seq_undo_pop(uint8_t pat_idx)
 {
     SeqPat *cur;

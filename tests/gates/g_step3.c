@@ -645,6 +645,66 @@ static void fill(void)
     gate_result(ui_page() == PG_ARP && ui_seq_away(), "step3", "a_tap_of_arp_still_opens_its_page", "page", ui_page());
 }
 
+/* ---- 3.6: undo, copy and paste ------------------------------------------------------------ */
+static void rec_edit(void) { press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); }
+static const SeqStep *stp_at(int t, int s) { return seq_step_get(seq_live_pat(0), (uint8_t)t, (uint8_t)s); }
+
+static void undo_and_copy(void)
+{
+    const SeqPat *p;
+    uint8_t v = 0;
+    int i;
+    fresh();
+    enter_seq();
+    key_tap(0);
+    key_tap(4);
+    rec_edit();
+    gate_result(stp_at(0, 0) && !stp_at(0, 2) && ui_seq_rec() == 1 && ui_seq_mode() == UISQ_GRID, "step3", "undo_takes_the_last_step_back", "rec", ui_seq_rec());
+    rec_edit();
+    gate_result(stp_at(0, 2) != NULL, "step3", "undo_again_puts_it_back", "there", stp_at(0, 2) != NULL);
+
+    h1_key(0, 1); go(3);                          /* a held step's locks are one undo, however many turns */
+    h1_encoder(H1_ENC_K1, 3);
+    h1_encoder(H1_ENC_K2, 3);
+    h1_encoder(H1_ENC_K1, 3);
+    h1_key(0, 0); go(3);
+    rec_edit();
+    gate_result(!seq_lock_get(seq_live_pat(0), 0, 0, 0, &v) && !seq_lock_get(seq_live_pat(0), 0, 0, 1, &v) && stp_at(0, 0),
+                "step3", "a_holds_locks_are_one_undo", "used", seq_live_pat(0)->lock_used);
+    rec_edit();
+
+    h1_key(0, 1); go(3);                          /* copy step 1 (its locks with it), paste on step 9 */
+    tap_b(H1_BTN_OCTDN);
+    h1_key(0, 0); go(3);
+    h1_key(14, 1); go(3);
+    tap_b(H1_BTN_OCTUP);
+    h1_key(14, 0); go(3);
+    p = seq_live_pat(0);
+    gate_result(stp_at(0, 0) && stp_at(0, 8) && stp_at(0, 8)->d.lane_mask == stp_at(0, 0)->d.lane_mask &&
+                seq_lock_get(p, 0, 8, 0, &v) && seq_lock_get(p, 0, 8, 1, &v), "step3", "a_step_copies_with_its_locks", "locks", p->lock_used);
+    rec_edit();
+    gate_result(!stp_at(0, 8), "step3", "a_paste_can_be_undone", "there", stp_at(0, 8) != NULL);
+
+    tap_b(H1_BTN_SEL);                            /* T1's track onto T7: two BONK tracks */
+    tap_b(H1_BTN_OCTDN);
+    key_tap(WK[6]);
+    tap_b(H1_BTN_OCTUP);
+    p = seq_live_pat(0);
+    gate_result(p->trk[6].inst == p->trk[0].inst && p->trk[6].is_drum && stp_at(6, 0) && stp_at(6, 2) && seq_lock_get(p, 6, 0, 0, &v),
+                "step3", "a_track_copies_to_another", "inst", p->trk[6].inst);
+    rec_edit();
+    gate_result(!stp_at(6, 0), "step3", "a_track_paste_can_be_undone", "there", stp_at(6, 0) != NULL);
+    tap_b(H1_BTN_HOME);
+
+    key_tap(WK[0]);                               /* a run of turns on LEN is one undo (track back to T1 first) */
+    tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_SEL);
+    i = seq_live_pat(0)->trk[0].len;
+    for (v = 0; v < 5; v++)
+        h1_encoder(H1_ENC_K1, -1);
+    rec_edit();
+    gate_result(seq_live_pat(0)->trk[0].len == i, "step3", "a_run_of_turns_is_one_undo", "len", seq_live_pat(0)->trk[0].len);
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -674,5 +734,6 @@ int main(void)
     run(home_and_words, "home_and_words");
     run(same_instrument_two_sounds, "same_instrument_two_sounds");
     run(fill, "fill");
+    run(undo_and_copy, "undo_and_copy");
     return 0;
 }

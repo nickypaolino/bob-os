@@ -194,6 +194,7 @@ int  seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
 void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat);
 void seq_undo_push(uint8_t pat_idx);
 int  seq_undo_pop(uint8_t pat_idx);
+int  seq_undo_pat(void);                        /* the pattern the undo copy is of; -1: there is none */
 
 /* Atomic H1SQ v7 persistence (Step 3.5): 2 song slots, CRC32 over frozen live snapshots */
 #define SQ_PERSIST_MAGIC   0x37533148u                 /* "H1S7" */
