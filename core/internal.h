@@ -267,7 +267,7 @@ extern const uint8_t KEYVEL[];   /* OPT_KEYVEL: the velocity the panel's keys pl
 extern uint8_t opt[NOPT];
 void opt_unpack(void);
 void opt_pack(void);
-#define EGGS_ON (!opt[OPT_EGGS])
+#define EGGS_ON 0                       /* the Easter eggs are gone (their sound cues were the KOI chord crackle and the TILT rumble); the SETUP EGGS entry stays only so saved states keep their layout */
 enum { PK_PCT, PK_ENUM, PK_INT };
 
 typedef struct ParamDef {
