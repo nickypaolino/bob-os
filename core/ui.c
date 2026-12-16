@@ -23,6 +23,7 @@
  *   OCT- OCT+  octave; both, back to the middle
  */
 #include "internal.h"
+#include "ui_seq.h"
 
 /* ---- pages ------------------------------------------------------------------------------ */
 static const char *const O_ARPMODE[] = {"OFF", "UP", "DOWN", "UPDN", "RAND", "ORDER", "CHORD"};
@@ -537,6 +538,8 @@ SMALL void h1_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
+    if (ui_seq_key(key, down, btn_held))
+        return;
     if ((down || !key_down[key]) && layview_key(key, down))
         return;
     if (down) {
@@ -729,6 +732,12 @@ SMALL void h1_button(int btn, int down)
         btn_fired[H1_BTN_GLO] = 1;
         btn_fired[H1_BTN_EDIT] = 1;
         toast(perf_on ? "PERF ON" : "PERF OFF", 0, 0, 0, -1);
+        return;
+    }
+    if (ui_seq_button(btn, down, btn_held)) {
+        btn_fired[btn] = 1;
+        if (btn_held & (1u << H1_BTN_SEL)) btn_fired[H1_BTN_SEL] = 1;
+        if (btn_held & (1u << H1_BTN_SEQ)) btn_fired[H1_BTN_SEQ] = 1;
         return;
     }
     if (clear_all) {                             /* asked "TAP REC: CLEAR ALL": REC clears, anything else is a no */
@@ -1008,6 +1017,8 @@ SMALL void h1_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC)
         return;
+    if (ui_seq_encoder(enc, d))
+        return;
     switch (enc) {
     case H1_ENC_PRESET:
         set_instrument(((st.inst + d) % NINST + NINST) % NINST);
@@ -1078,7 +1089,9 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (page == PG_HOME) {
+        if (ui_seq_active()) {
+        ui_seq_draw_active();
+    } else if (page == PG_HOME) {
             v = KNOBS_NOW(st.inst)[i]; b = 100; nm = insts[st.inst]->knob[i];
             put_i(d, v);
         } else {
@@ -1125,7 +1138,9 @@ SMALL void h1_control_set(int enc, int v)
             goto_page(iclamp(v, 1, NPAGE - 1));
         break;
     default:
-        if (page == PG_HOME) {
+        if (ui_seq_active()) {
+        ui_seq_draw_active();
+    } else if (page == PG_HOME) {
             if (iclamp(v, 0, 100) != KNOBS_NOW(st.inst)[enc - H1_ENC_K1])
                 set_knob(enc - H1_ENC_K1, v);
         } else
@@ -1523,7 +1538,9 @@ SMALL void ui_frame(uint32_t now_ms)
     g_mode(G_MAX);
     g_dim(1.0f);
     g_origin(0.0f, 0.0f);
-    if (page == PG_HOME) {
+    if (ui_seq_active()) {
+        ui_seq_draw_active();
+    } else if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
         if (opt[OPT_ANIM])                       /* SETUP ANIM OFF: no picture, the name and the algorithm still */
@@ -1569,6 +1586,7 @@ SMALL void ui_init(void)
     glob_held = -1;
     master_raw = -1;
     ring_t = 9.0f;
+    ui_seq_init();
 }
 
 /* ---- presenting: only what changed goes to the panel -----------------------------------------
@@ -1704,6 +1722,8 @@ const uint16_t *h1_palette(void) { return pal; }
 SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
+    if (ui_seq_active())
+        return ui_seq_key_leds();
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
     if (layview_on())

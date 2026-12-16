@@ -154,12 +154,12 @@ static inline void sync_snapshots(void)
     uint8_t pp = pending_pat;
     uint8_t cp = chain_pending;
     if (pp < SQ_NPAT) {
-        __sync_synchronize();
+        __asm__ volatile ("" ::: "memory");
         pat_slot[pp] = pending_slot;
         pending_pat = 0xFFu;
     }
     if (cp != chain_active) {
-        __sync_synchronize();
+        __asm__ volatile ("" ::: "memory");
         chain_active = cp;
     }
 }
@@ -228,14 +228,14 @@ void seq_commit_pat(uint8_t pat_idx)
     pat_sanitize(&pat_pool[work_slot]);
     old_slot = pat_slot[pat_idx];
     if (!playing) {
-        __sync_synchronize();
+        __asm__ volatile ("" ::: "memory");
         pat_slot[pat_idx] = work_slot;
         work_slot = old_slot;
         copy_bytes(&pat_pool[work_slot], &pat_pool[pat_slot[pat_idx]], (uint32_t)sizeof(SeqPat));
         work_pat = pat_idx;
     } else {
         pending_slot = work_slot;
-        __sync_synchronize();
+        __asm__ volatile ("" ::: "memory");
         pending_pat = pat_idx;
         /* In host/single-threaded or immediate swap, sync now if ISR hasn't */
         sync_snapshots();
@@ -258,7 +258,7 @@ void seq_chain_commit(void)
     uint8_t next = (uint8_t)(chain_active ^ 1u);
     chain_sanitize(&chain_work);
     copy_bytes(&chain_buf[next], &chain_work, (uint32_t)sizeof(chain_work));
-    __sync_synchronize();
+    __asm__ volatile ("" ::: "memory");
     chain_pending = next;
     if (!playing) sync_snapshots();
 }

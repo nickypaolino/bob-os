@@ -31,4 +31,12 @@ typedef struct UiSeqView {
     uint8_t play_step;    /* current playhead step 0..63 (0xFF = stopped) */
 } UiSeqView;
 
-void ui_seq_draw(const UiSeqView *v);
+void     ui_seq_draw(const UiSeqView *v);
+void     ui_seq_init(void);
+int      ui_seq_active(void);
+uint8_t  ui_seq_mode(void);
+void     ui_seq_draw_active(void);
+int      ui_seq_button(int btn, int down, uint32_t btn_held);
+int      ui_seq_key(int key, int down, uint32_t btn_held);
+int      ui_seq_encoder(int enc, int d);
+uint32_t ui_seq_key_leds(void);

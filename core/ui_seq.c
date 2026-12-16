@@ -330,3 +330,311 @@ SMALL void ui_seq_draw(const UiSeqView *v)
     default: break;
     }
 }
+
+/* ---- Live FM-1 Panel Input Router (Step 3.6d) ------------------------------------------ */
+static const uint8_t SQ_WKEY[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
+static UiSeqView uisq;
+static uint8_t sq_punch_held;
+static uint8_t sq_last_note = 48;
+
+SMALL static int white_idx(int key)
+{
+    int i;
+    for (i = 0; i < 16; i++)
+        if (SQ_WKEY[i] == key) return i;
+    return -1;
+}
+
+SMALL static void load_euc_preview(void)
+{
+    const SeqPat *pat = seq_live_pat(uisq.pat);
+    uint8_t ln = pat->trk[uisq.trk].is_drum ? uisq.lane : 0;
+    const SeqEuc *e = seq_euclid_state(uisq.pat, uisq.trk, ln);
+    if (e) {
+        uisq.euc_pulses = e->pulses;
+        uisq.euc_steps = e->steps ? e->steps : 16;
+        uisq.euc_rot = e->rot;
+        uisq.euc_prob = e->prob;
+    }
+    uisq.euc_confirm = 0;
+}
+
+SMALL void ui_seq_init(void)
+{
+    uisq.mode = UISQ_NONE;
+    uisq.pat = 0;
+    uisq.trk = 0;
+    uisq.page = 0;
+    uisq.lane = 0;
+    uisq.step = 0;
+    uisq.trig_page = 0;
+    uisq.rec_mode = 0;
+    uisq.euc_pulses = 4;
+    uisq.euc_steps = 16;
+    uisq.euc_rot = 0;
+    uisq.euc_prob = 100;
+    uisq.euc_confirm = 0;
+    uisq.play_step = 0xFFu;
+    sq_punch_held = 0;
+    sq_last_note = 48;
+}
+
+int ui_seq_active(void) { return uisq.mode != UISQ_NONE; }
+uint8_t ui_seq_mode(void) { return uisq.mode; }
+
+SMALL void ui_seq_draw_active(void)
+{
+    if (uisq.mode == UISQ_NONE) return;
+    if (seq_playing()) {
+        const SeqPat *pat = seq_live_pat(seq_cur_pat());
+        const SeqTrack *tr = &pat->trk[uisq.trk];
+        uint32_t stt = seq_speed_ticks(tr->speed);
+        uint32_t tpos = seq_pat_pos_ticks() % (tr->len * stt);
+        uisq.pat = seq_cur_pat();
+        uisq.play_step = (uint8_t)(tpos / stt);
+    } else {
+        uisq.play_step = 0xFFu;
+    }
+    ui_seq_draw(&uisq);
+}
+
+SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
+{
+    /* Global entry combos (active from ANY screen without disturbing stock single-button taps) */
+    if (down && btn == H1_BTN_SEQ && (btn_held & (1u << H1_BTN_SEL))) {
+        uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
+        uisq.rec_mode = (uisq.mode == UISQ_GRID) ? 1 : 0;
+        return 1;
+    }
+    if (down && btn == H1_BTN_ARP && (btn_held & (1u << H1_BTN_SEQ))) {
+        uisq.mode = (uisq.mode == UISQ_EUCLID) ? UISQ_GRID : UISQ_EUCLID;
+        if (uisq.mode == UISQ_EUCLID) load_euc_preview();
+        return 1;
+    }
+    if (!down && btn == H1_BTN_FX && sq_punch_held) {
+        sq_punch_held = 0;
+        eng_punch_set(0);
+    }
+    if (uisq.mode == UISQ_NONE) return 0;
+
+    if (!down) return 1;
+    if (btn == H1_BTN_HOME) {
+        if (uisq.mode == UISQ_EUCLID && uisq.euc_confirm) { uisq.euc_confirm = 0; return 1; }
+        uisq.mode = UISQ_NONE;
+        return 1;
+    }
+    if (btn == H1_BTN_PLAY) {
+        if (btn_held & (1u << H1_BTN_REC)) {
+            uisq.rec_mode = (uisq.rec_mode == 2) ? 0 : 2;
+            if (!seq_playing()) seq_play(1);
+        } else {
+            seq_play(!seq_playing());
+        }
+        return 1;
+    }
+    if (btn == H1_BTN_REC) {
+        if (uisq.mode == UISQ_EUCLID) {
+            SeqPat *pat = seq_edit_pat(uisq.pat);
+            if (!uisq.euc_confirm && seq_euclid_has_existing(pat, uisq.trk, uisq.lane)) {
+                uisq.euc_confirm = 1;
+            } else {
+                seq_undo_push(uisq.pat);
+                seq_euclid_apply(pat, uisq.pat, uisq.trk, uisq.lane,
+                                 uisq.euc_pulses, uisq.euc_steps, uisq.euc_rot, uisq.euc_prob, sq_last_note);
+                seq_commit_pat(uisq.pat);
+                uisq.euc_confirm = 0;
+                uisq.mode = UISQ_GRID;
+            }
+        } else {
+            uisq.rec_mode = (uisq.rec_mode == 1) ? 0 : 1;
+        }
+        return 1;
+    }
+    if (btn == H1_BTN_SEL)  { uisq.mode = (uisq.mode == UISQ_TRACKS) ? UISQ_GRID : UISQ_TRACKS; return 1; }
+    if (btn == H1_BTN_SEQ)  { uisq.mode = (uisq.mode == UISQ_CHAIN) ? UISQ_GRID : UISQ_CHAIN; return 1; }
+    if (btn == H1_BTN_OCTDN && uisq.page > 0) { uisq.page--; return 1; }
+    if (btn == H1_BTN_OCTUP && uisq.page < 3) { uisq.page++; return 1; }
+    if (btn == H1_BTN_EDIT && uisq.mode == UISQ_TRIG) { uisq.trig_page ^= 1; return 1; }
+    return 1;
+}
+
+SMALL int ui_seq_key(int key, int down, uint32_t btn_held)
+{
+    int wi = white_idx(key);
+    /* Hold FX + white keys 1-4: live master Punch-In FX on ANY screen */
+    if (wi >= 0 && wi < 4 && (btn_held & (1u << H1_BTN_FX))) {
+        if (down) sq_punch_held |= (uint8_t)(1u << wi);
+        else      sq_punch_held &= (uint8_t)~(1u << wi);
+        eng_punch_set(sq_punch_held);
+        return 1;
+    }
+    if (uisq.mode == UISQ_NONE) return 0;
+    if (!down || wi < 0) return 1;
+
+    if (uisq.mode == UISQ_TRACKS && wi < SQ_NTRK) {
+        if (uisq.trk == (uint8_t)wi) {
+            SeqPat *pat = seq_edit_pat(uisq.pat);
+            pat->trk[wi].mute ^= 1;
+            seq_commit_pat(uisq.pat);
+        } else {
+            uisq.trk = (uint8_t)wi;
+        }
+        return 1;
+    }
+    if (uisq.mode == UISQ_CHAIN && wi < SQ_NPAT) {
+        SeqChain *ch = seq_chain_work();
+        if (btn_held & (1u << H1_BTN_SEQ)) {
+            seq_chain_push(ch, (uint8_t)wi);
+        } else {
+            seq_chain_clear(ch, (uint8_t)wi);
+            uisq.pat = (uint8_t)wi;
+        }
+        seq_chain_commit();
+        return 1;
+    }
+    if (uisq.mode == UISQ_GRID) {
+        uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)wi);
+        SeqPat *pat = seq_edit_pat(uisq.pat);
+        const SeqTrack *tr = &pat->trk[uisq.trk];
+        if (btn_held & (1u << H1_BTN_EDIT)) {
+            /* Lock-only trig */
+            SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
+            if (stp) { stp->flags = SQF_LOCK; seq_commit_pat(uisq.pat); }
+            uisq.step = s;
+            uisq.mode = UISQ_TRIG;
+            return 1;
+        }
+        if (tr->is_drum) {
+            uint16_t bit = (uint16_t)(1u << uisq.lane);
+            const SeqStep *cur = seq_step_get(pat, uisq.trk, s);
+            if (cur && (cur->flags & SQF_NOTE) && (cur->d.lane_mask & bit)) {
+                SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
+                if (stp) {
+                    stp->d.lane_mask &= (uint16_t)~bit;
+                    if (!stp->d.lane_mask) seq_step_clear(pat, uisq.trk, s);
+                }
+            } else {
+                SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
+                if (stp) { stp->flags |= SQF_NOTE; stp->d.lane_mask |= bit; }
+            }
+        } else {
+            const SeqStep *cur = seq_step_get(pat, uisq.trk, s);
+            if (cur && (cur->flags & SQF_NOTE)) {
+                seq_step_clear(pat, uisq.trk, s);
+            } else {
+                SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
+                if (stp) { stp->flags = SQF_NOTE; stp->d.notes[0] = (uint8_t)(sq_last_note + 1u); stp->vel = 127; stp->len = 4; }
+            }
+        }
+        seq_commit_pat(uisq.pat);
+        return 1;
+    }
+    return 1;
+}
+
+SMALL int ui_seq_encoder(int enc, int d)
+{
+    SeqPat *pat;
+    SeqTrack *tr;
+    if (uisq.mode == UISQ_NONE || d == 0) return 0;
+    pat = seq_edit_pat(uisq.pat);
+    tr = &pat->trk[uisq.trk];
+
+    if (enc == H1_ENC_PRESET) {
+        int ni = ((int)tr->inst + d) % NINST;
+        if (ni < 0) ni += NINST;
+        seq_track_set_inst(pat, uisq.trk, (uint8_t)ni, 0);
+        seq_commit_pat(uisq.pat);
+        return 1;
+    }
+    if (enc == H1_ENC_ALGO) {
+        int na = NALGOS(tr->inst);
+        int al = ((int)tr->algo + d) % na;
+        if (al < 0) al += na;
+        seq_track_set_inst(pat, uisq.trk, tr->inst, (uint8_t)al);
+        seq_commit_pat(uisq.pat);
+        return 1;
+    }
+    if (uisq.mode == UISQ_GRID) {
+        if (enc == H1_ENC_K1) { tr->len = (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP); seq_commit_pat(uisq.pat); }
+        else if (enc == H1_ENC_K2) { tr->speed = (uint8_t)iclamp((int)tr->speed + d, 0, SQ_NSPEED - 1); seq_commit_pat(uisq.pat); }
+        else if (enc == H1_ENC_K3) { pat->swing = (uint8_t)iclamp((int)pat->swing + d, 50, 80); seq_commit_pat(uisq.pat); }
+        else if (enc == H1_ENC_K4) {
+            if (tr->is_drum) uisq.lane = (uint8_t)iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1);
+            else { pat->mlen = (uint8_t)iclamp((int)pat->mlen + d, 1, SQ_NSTEP); seq_commit_pat(uisq.pat); }
+        }
+        return 1;
+    }
+    if (uisq.mode == UISQ_TRACKS) {
+        if (enc == H1_ENC_K1) tr->level = (uint8_t)iclamp((int)tr->level + d * 2, 0, 100);
+        else if (enc == H1_ENC_K2) tr->pan = (int8_t)iclamp((int)tr->pan + d * 2, -50, 50);
+        else if (enc == H1_ENC_K3) { tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + d * 2, 0, 100); eng_track_send(uisq.trk, 0, tr->rev_send * 0.01f); }
+        else if (enc == H1_ENC_K4) { tr->del_send = (uint8_t)iclamp((int)tr->del_send + d * 2, 0, 100); eng_track_send(uisq.trk, 1, tr->del_send * 0.01f); }
+        seq_commit_pat(uisq.pat);
+        return 1;
+    }
+    if (uisq.mode == UISQ_EUCLID) {
+        if (enc == H1_ENC_K1) uisq.euc_pulses = (uint8_t)iclamp((int)uisq.euc_pulses + d, 0, uisq.euc_steps);
+        else if (enc == H1_ENC_K2) {
+            uisq.euc_steps = (uint8_t)iclamp((int)uisq.euc_steps + d, 1, SQ_NSTEP);
+            if (uisq.euc_pulses > uisq.euc_steps) uisq.euc_pulses = uisq.euc_steps;
+        } else if (enc == H1_ENC_K3) {
+            int r = ((int)uisq.euc_rot + d) % (int)uisq.euc_steps;
+            if (r < 0) r += (int)uisq.euc_steps;
+            uisq.euc_rot = (uint8_t)r;
+        } else if (enc == H1_ENC_K4) {
+            if (tr->is_drum) { uisq.lane = (uint8_t)iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1); load_euc_preview(); }
+            else uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + d * 5, 0, 100);
+        }
+        return 1;
+    }
+    if (uisq.mode == UISQ_TRIG) {
+        SeqStep *stp = seq_step_get_mut(pat, uisq.trk, uisq.step);
+        if (!stp) return 1;
+        if (uisq.trig_page == 0) {
+            if (enc == H1_ENC_K1 && !tr->is_drum) {
+                int nv = stp->d.notes[0] ? (int)stp->d.notes[0] - 1 : (int)sq_last_note;
+                nv = iclamp(nv + d, 12, 108);
+                stp->d.notes[0] = (uint8_t)(nv + 1);
+                sq_last_note = (uint8_t)nv;
+            } else if (enc == H1_ENC_K2) stp->vel = (uint8_t)iclamp((int)stp->vel + d * 4, 1, 127);
+            else if (enc == H1_ENC_K3) stp->len = (uint8_t)iclamp((int)stp->len + d, 1, 64);
+            else if (enc == H1_ENC_K4) stp->micro = (int8_t)iclamp((int)stp->micro + d, -23, 23);
+        } else {
+            if (enc == H1_ENC_K2) stp->flags ^= SQF_SLIDE;
+            else if (enc == H1_ENC_K3) stp->ratchet = (uint8_t)iclamp((int)stp->ratchet + d, 1, 8);
+            else if (enc == H1_ENC_K4) stp->rat_rate = (uint8_t)iclamp((int)stp->rat_rate + d, 0, 2);
+        }
+        seq_commit_pat(uisq.pat);
+        return 1;
+    }
+    return 1;
+}
+
+SMALL uint32_t ui_seq_key_leds(void)
+{
+    uint32_t m = 0;
+    const SeqPat *pat = seq_live_pat(uisq.pat);
+    const SeqTrack *tr = &pat->trk[uisq.trk];
+    int i;
+    if (uisq.mode == UISQ_TRACKS) {
+        for (i = 0; i < SQ_NTRK; i++)
+            if (!pat->trk[i].mute) m |= 1u << SQ_WKEY[i];
+        return m;
+    }
+    if (uisq.mode == UISQ_CHAIN) {
+        m |= 1u << SQ_WKEY[uisq.pat & 3u];
+        return m;
+    }
+    for (i = 0; i < 16; i++) {
+        uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)i);
+        const SeqStep *stp = seq_step_get(pat, uisq.trk, s);
+        if (stp && (stp->flags & (SQF_NOTE | SQF_LOCK))) {
+            if (!tr->is_drum || (stp->d.lane_mask & (1u << uisq.lane)))
+                m |= 1u << SQ_WKEY[i];
+        }
+        if (uisq.play_step == s)
+            m ^= 1u << SQ_WKEY[i];
+    }
+    return m;
+}

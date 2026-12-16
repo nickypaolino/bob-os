@@ -219,3 +219,24 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
       1. Added live on-screen **PERF HUD** (`core/h1.h`, `core/ui.c`, `app/app.c`): **Hold `GLO` + tap `EDIT`** toggles top bar `F<fps> A<avg>/<max>% V<voices> C1|C2` on any screen (no computer needed).
       2. Locked master FX (`lay_fx`) in `core/synth.c` whenever `LAYERS` is ON — switching `PRESETS` never floods drums with HAUNT reverb or causes Doppler bleeps (only editing on `PG_FX` updates master FX; single-instrument mode stays 100% bit-exact stock).
       3. Follow-up hardware test targets **`h1-dev-build` (2-core, stock's race-free `voices_job` split)** with the on-screen `PERF` HUD turned ON to measure exact `FPS` and `AUDIO %` under BONK + HAUNT + TIDE + CLICK.
+21. **Turn 21 — Complete Audit Archival + `pi32v2` `__sync_synchronize` Fix + Step 3.6d Panel Wiring:**
+    - Owner approved all 6 UI mocks ("UI mocks look fantastic go with all of this"), pasted the original Claude Desktop audit conversation for permanent archival, and reported CI `pi32v2/bin/ld` link error `undefined reference to '__sync_synchronize'` in `core/seq.c`.
+    - **Fixes & Deliverables landed & pushed (this commit):**
+      1. Replaced `__sync_synchronize()` in `core/seq.c` with `__asm__ volatile ("" ::: "memory")` (standard `pi32v2` compiler barrier; zero libgcc dependency).
+      2. Wired physical FM-1 buttons/keys/encoders in `core/ui.c` + `core/ui_seq.c` (**Step 3.6d**):
+         - `Hold SEL + tap SEQ` → opens Digitakt **SEQ GRID** (`UISQ_GRID`).
+         - `Hold SEQ + tap ARP` → opens **EUCLID** (`UISQ_EUCLID`, per-track & per-12-drum-lanes, non-destructive preview + 2-tap `REC` overwrite confirm).
+         - `SEL` (in Digitakt view) → **TRACKS / MIX / MUTE** (`UISQ_TRACKS`); `PRESETS` encoder reassigns active track's instrument immediately; `SEQ` → **PATTERNS & CHAIN** (`UISQ_CHAIN`); `Hold EDIT + white key` → **TRIG / P-LOCK OVERLAY** (`UISQ_TRIG`); `OCT-`/`OCT+` → pages P1–P4; `HOME` → back to stock art.
+         - `Hold FX + white keys 1–4` → live master **Punch-In FX** (`LP`, `HP`, `REPEAT`, `CRUSH`) on any screen.
+         - `Hold GLO + tap EDIT` → live on-screen **PERF HUD** (`F<fps> A<avg>/<max>% V<voices> C1|C2`).
+      3. Added gate `tests/gates/g_ui_seq.c` (**9/9 PASS**); verified `ui_seq`, `seq_*`, `draw`, `golden` (**849 PASS, 0 FAIL**).
+      4. Permanently archived the entire original Claude Desktop + Antigravity audit into `docs/rebuild/COMPLETE_ARCHIVE_CLAUDE_AUDIT.md` and copied all 4 raw per-instrument subagent reports into `docs/rebuild/audit_reports/Subagent_{7,8,9,10}.md`.
+
+### Complete Document Index (Everything Lives in This Repo)
+- [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).
+- [COMPLETE_ARCHIVE_CLAUDE_AUDIT.md](COMPLETE_ARCHIVE_CLAUDE_AUDIT.md) — Full archive of original Claude Desktop + Stage 1–3 audit & owner answers.
+- [audit_reports/](audit_reports/) — Raw `Subagent_7.md`, `Subagent_8.md`, `Subagent_9.md`, `Subagent_10.md` per-instrument reports.
+- [stage3_rebuild_blueprint.md](stage3_rebuild_blueprint.md) & [instrument_roster_audit.md](instrument_roster_audit.md) — Original Stage 3 blueprint & roster table.
+- [PLAN_PHASE1.md](PLAN_PHASE1.md) — Phase 1 step-by-step plan (1.1–1.11 DONE; 1.12 follow-up HW test on 2-core pending; 1.13 held).
+- [PHASE3_SEQUENCER_SPEC.md](PHASE3_SEQUENCER_SPEC.md) & [ui_mocks/](ui_mocks/) — Phase 3 Digitakt sequencer spec (3.1–3.6d DONE) + 6 real 240×240 PNG renders.
+- [../../tests/baseline.md](../../tests/baseline.md) — Phase 0 stock gate baseline & reference numbers.
