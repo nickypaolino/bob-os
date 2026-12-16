@@ -2,6 +2,7 @@
  * the sound of a track and of a drum lane, p-locks, slides, trig conditions, swing and microtiming, FILL,
  * sidechain, tap tempo, undo, copy and paste. Each check fails on the tree before its feature. */
 #include "gate_common.h"
+#include "../../core/gfx.h"
 #include "../../core/seq.h"
 #include "../../core/ui_seq.h"
 #include <sys/wait.h>
@@ -140,7 +141,8 @@ static void press(int b) { h1_button(b, 1); go(3); }
 static void rel(int b) { h1_button(b, 0); go(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
-static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); }
+/* (into the sequencer and grid REC on: it opens with REC off, and these write steps) */
+static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 static const int WK[8] = {0, 2, 4, 6, 7, 9, 11, 12};
 static void pick(int t) { tap_b(H1_BTN_SEL); key_tap(WK[t]); tap_b(H1_BTN_SEL); }
 static int differs(const float *a, const float *b, int from, int to)   /* a's difference from b, in thousandths of b */
@@ -390,6 +392,221 @@ static void slides_and_time(void)
     gate_result(ui_seq_mode() == UISQ_GRID, "step3", "home_leaves_the_trig_screen", "mode", ui_seq_mode());
 }
 
+/* The sequencer's screens draw their words through here (run_gates.sh builds ui_seq.c so) */
+static int text_bad, text_n;
+static char text_first[80], text_all[2048];
+f32 gate_text(f32 x, f32 y, const char *s, f32 size, f32 w, f32 a, int align);
+f32 gate_text(f32 x, f32 y, const char *s, f32 size, f32 w, f32 a, int align)
+{
+    f32 tw = g_text_w(s, size), x0 = align == 1 ? x - tw * 0.5f : align == 2 ? x - tw : x;
+    const char *q;
+    int bad = x0 < 1.0f || x0 + tw > 239.0f || (align == 0 && y >= 24.0f && y <= 36.0f && x0 + tw > 189.0f);
+    for (q = s; *q; q++)                          /* what the stroke font has */
+        if (!((*q >= 'A' && *q <= 'Z') || (*q >= 'a' && *q <= 'z') || (*q >= '0' && *q <= '9') ||
+              strchr(" -+./:%!?<>_=#", *q)))
+            bad = 1;
+    if (bad && !text_bad++)
+        snprintf(text_first, sizeof text_first, "%s (%d..%d)", s, (int)x0, (int)(x0 + tw));
+    text_n++;
+    if (strlen(text_all) + strlen(s) + 2 < sizeof text_all) {
+        strcat(text_all, s);
+        strcat(text_all, "|");
+    }
+    return g_text(x, y, s, size, w, a, align);
+}
+static int shown(const char *s)
+{
+    text_all[0] = 0;
+    go(2);
+    return strstr(text_all, s) != NULL;
+}
+
+/* ---- the second review: one transport, hold REC, the echo and reverb, HOME, the words ------ */
+static void transport(void)
+{
+    int i, n = 0;
+    fresh();
+    enter_seq();
+    key_tap(0);
+    tap_b(H1_BTN_PLAY);
+    tap_b(H1_BTN_HOME);                           /* out, and it plays on */
+    tap_b(H1_BTN_REC);
+    gate_result(!strcmp(h1_toast_now(), "SEQ PLAYING"), "step3", "rec_at_home_says_the_sequencer_is_playing", "on", seq_playing());
+    key_tap(12);
+    go(300);
+    {
+        SeqInfo si;
+        eng_seq_info(&si);
+        gate_result(si.loop_state == LOOP_EMPTY && h1_loop_quiet(), "step3", "and_the_old_loop_does_not_record", "state", si.loop_state);
+    }
+    gate_result(seq_playing() && (h1_button_leds() >> H1_BTN_PLAY & 1u), "step3", "play_is_lit_at_home_while_it_plays", "leds", h1_button_leds());
+    tap_b(H1_BTN_PLAY);
+    go(5);
+    gate_result(!seq_playing() && h1_loop_quiet(), "step3", "play_at_home_stops_the_sequencer", "playing", seq_playing());
+
+    fresh();                                      /* the lights: what REC means */
+    enter_seq();
+    tap_b(H1_BTN_REC);                            /* (the helper had it on: off again) */
+    for (i = 0; i < 60; i++) { go(1); n += h1_button_leds() >> H1_BTN_REC & 1u; }
+    gate_result(n == 0, "step3", "keys_only_rec_is_dark", "frames_lit", n);
+    tap_b(H1_BTN_REC);
+    for (i = 0, n = 0; i < 60; i++) { go(1); n += h1_button_leds() >> H1_BTN_REC & 1u; }
+    gate_result(n == 60, "step3", "grid_rec_is_solid", "frames_lit", n);
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    for (i = 0, n = 0; i < 120; i++) { go(1); n += h1_button_leds() >> H1_BTN_REC & 1u; }
+    gate_result(n > 30 && n < 90, "step3", "armed_and_live_blink", "frames_lit", n);
+}
+
+static void hold_rec(void)
+{
+    const SeqPat *p;
+    int i, before;
+    fresh();
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* as it comes: REC off */
+    gate_result(ui_seq_rec() == 0, "step3", "it_opens_with_rec_off", "rec", ui_seq_rec());
+    key_tap(0); key_tap(4); key_tap(9);
+    gate_result(seq_live_pat(0)->step_used == 0, "step3", "keys_play_and_write_nothing", "steps", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_REC);
+    for (i = 0; i < 4; i++)
+        key_tap(i * 2 < 3 ? i * 2 : i * 2);
+    before = seq_live_pat(0)->step_used;
+    press(H1_BTN_REC);
+    go(160);                                      /* about a second */
+    gate_result(seq_live_pat(0)->step_used == before && shown("LET GO: CLEAR KIK"), "step3", "held_rec_clears_nothing_yet", "steps", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_PLAY);
+    rel(H1_BTN_REC);
+    gate_result(before == 4 && seq_live_pat(0)->step_used == before && ui_seq_rec() >= 2, "step3", "play_during_the_hold_keeps_the_notes", "steps", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_REC);                            /* LIVE off again */
+    press(H1_BTN_REC); go(160); rel(H1_BTN_REC);
+    gate_result(seq_live_pat(0)->step_used == 0, "step3", "letting_go_clears", "steps", seq_live_pat(0)->step_used);
+    (void)p;
+}
+
+static void master_fx(void)
+{
+    static float a[N], b[N];
+    uint8_t *m;
+    int i, pass;
+    double e[2];
+    for (pass = 0; pass < 2; pass++) {            /* a COZY chord, stopped with T1 or T4 picked: the same tail */
+        fresh();
+        hit(3, 0, 60);
+        {
+            SeqPat *w = seq_edit_pat(0);
+            seq_step_get_mut(w, 3, 0)->len = 8;
+            seq_commit_pat(0);
+        }
+        st.ip[seq_live_pat(0)->trk[3].inst].fx[2] = 80;
+        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        pick(pass ? 3 : 0);
+        st.ip[seq_live_pat(0)->trk[0].inst].fx[2] = 80;
+        m = eng_master_fx();
+        if (m)
+            m[2] = 80;
+        seq_play(1);
+        gate_render(L, R, SRATE / 2);
+        seq_play(0);
+        go(2);
+        gate_render(L, R, SRATE);
+        e[pass] = energy(L, SRATE / 2, SRATE);
+    }
+    (void)a; (void)b; (void)i;
+    gate_result(e[0] > 1e-9 && e[0] > e[1] * 0.8 && e[0] < e[1] * 1.25, "step3", "the_tail_after_stop_does_not_depend_on_the_track", "ratio_x1000", e[0] / (e[1] + 1e-30) * 1000);
+
+    fresh();
+    enter_seq();
+    go(3);
+    m = eng_master_fx();
+    gate_result(m != NULL, "step3", "the_sequencer_has_its_own_echo_and_reverb", "on", m != NULL);
+    tap_b(H1_BTN_FX);
+    h1_encoder(H1_ENC_K3, 7);
+    i = m ? m[2] : -1;
+    gate_result(m && i != st.ip[st.inst].fx[2], "step3", "the_fx_page_turns_that_set_not_the_instruments", "space", i);
+    tap_b(H1_BTN_SEQ);
+    pick(4);
+    go(3);
+    gate_result(eng_master_fx() && eng_master_fx()[2] == i, "step3", "another_track_leaves_it", "space", eng_master_fx() ? eng_master_fx()[2] : -1);
+}
+
+static void home_and_words(void)
+{
+    static const char *const SCR[] = {"grid", "tracks", "sound", "trig", "euclid", "patterns"};
+    int i, was, t;
+    fresh();
+    for (t = 0; t < 2; t++) {                     /* a drum track, then a synth track */
+        fresh();
+        enter_seq();
+        if (t)
+            pick(3);
+        for (i = 1; i < 6; i++) {
+            if (i == 1) tap_b(H1_BTN_SEL);
+            else if (i == 2) tap_b(H1_BTN_EDIT);
+            else if (i == 3) { press(H1_BTN_EDIT); key_tap(0); rel(H1_BTN_EDIT); }
+            else if (i == 4) { press(H1_BTN_SEQ); tap_b(H1_BTN_ARP); rel(H1_BTN_SEQ); }
+            else { tap_b(H1_BTN_SEQ); go(80); }
+            go(3);
+            was = ui_seq_mode();
+            tap_b(H1_BTN_HOME);
+            gate_result(was != UISQ_GRID && ui_seq_mode() == UISQ_GRID, "step3", "home_goes_back_to_the_grid", SCR[i], ui_seq_mode());
+            if (i == 3) {                         /* and the trig screen's own two pages, a step key back */
+                press(H1_BTN_EDIT); key_tap(0); rel(H1_BTN_EDIT);
+                tap_b(H1_BTN_EDIT);
+                go(3);
+                key_tap(2);
+                gate_result(ui_seq_mode() == UISQ_GRID, "step3", "a_step_key_leaves_the_trig_screen", "mode", ui_seq_mode());
+            }
+        }
+        go(3);
+        h1_key(0, 1); go(3); h1_key(0, 0); go(3);
+        tap_b(H1_BTN_HOME);
+        gate_result(ui_seq_mode() == UISQ_NONE, "step3", "home_on_the_grid_leaves", "mode", ui_seq_mode());
+    }
+    gate_result(text_n > 100 && !text_bad, "step3", "every_word_fits_and_has_its_letters", "bad", text_bad);
+    if (text_bad)
+        printf("INFO step3:first_bad_text %s\n", text_first);
+}
+
+/* ---- 3.2 again: two tracks on one instrument, each its own sound, at once ------------------ */
+static void two_sounds(int trk_a, int note, const char *name)
+{
+    static float a[N], ar[N], b[N], br[N];
+    int pass;
+    for (pass = 0; pass < 3; pass++) {            /* A alone with its sound, B alone plain, both */
+        SeqPat *w;
+        uint8_t k[4] = {90, 70, 40, 20};
+        fresh();
+        w = seq_edit_pat(0);
+        seq_track_set_inst(w, (uint8_t)(trk_a + 1), w->trk[trk_a].inst, w->trk[trk_a].algo);
+        seq_commit_pat(0);
+        if (pass != 1) hit(trk_a, 0, note);
+        if (pass != 0) hit(trk_a + 1, 0, note);
+        w = seq_edit_pat(0);
+        w->trk[trk_a].pan = -50;
+        w->trk[trk_a + 1].pan = 50;
+        if (pass != 1) seq_step_get_mut(w, (uint8_t)trk_a, 0)->len = 12;
+        if (pass != 0) seq_step_get_mut(w, (uint8_t)(trk_a + 1), 0)->len = 12;
+        seq_sound_mut(w, (uint8_t)trk_a, trk_a < 3 ? 0 : SQ_SOUND_TRACK, k);
+        seq_commit_pat(0);
+        render_play();
+        if (pass == 0) memcpy(a, L, sizeof L);
+        if (pass == 1) memcpy(b, R, sizeof R);
+        if (pass == 2) { memcpy(ar, L, sizeof L); memcpy(br, R, sizeof R); }
+    }
+    pass = crossings(ar, N / 100, N / 4) - crossings(a, N / 100, N / 4);
+    gate_result(abs(pass) <= 2 + crossings(a, N / 100, N / 4) / 20 && energy(ar, 0, N / 4) > energy(a, 0, N / 4) * 0.7 &&
+                energy(ar, 0, N / 4) < energy(a, 0, N / 4) * 1.4, "step3", name, "first_track_off", pass);
+    pass = crossings(br, N / 100, N / 4) - crossings(b, N / 100, N / 4);
+    gate_result(abs(pass) <= 2 + crossings(b, N / 100, N / 4) / 20 && energy(br, 0, N / 4) > energy(b, 0, N / 4) * 0.7 &&
+                energy(br, 0, N / 4) < energy(b, 0, N / 4) * 1.4 &&
+                differs(a, b, 0, N / 4) > 50, "step3", name, "second_track_off", pass);
+}
+
+static void same_instrument_two_sounds(void)
+{
+    two_sounds(0, 0, "two_drum_tracks_one_kit_each_its_own_kick");
+    two_sounds(3, 48, "two_synth_tracks_one_instrument_each_its_own_sound");
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -413,5 +630,10 @@ int main(void)
     run(sounds, "sounds");
     run(locks, "locks");
     run(slides_and_time, "slides_and_time");
+    run(transport, "transport");
+    run(hold_rec, "hold_rec");
+    run(master_fx, "master_fx");
+    run(home_and_words, "home_and_words");
+    run(same_instrument_two_sounds, "same_instrument_two_sounds");
     return 0;
 }

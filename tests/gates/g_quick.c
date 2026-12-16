@@ -108,7 +108,8 @@ static void press(int b) { h1_button(b, 1); panel(3); }
 static void rel(int b) { h1_button(b, 0); panel(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); panel(3); h1_key(k, 0); panel(3); }
-static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); }
+/* (into the sequencer and grid REC on: it opens with REC off, and these write steps) */
+static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 
 static void edit_hold(void)
 {

@@ -50,7 +50,12 @@ if [ $need_core = 1 ]; then
     wait
 fi
 link() { $CC $CF -I tests/gates "$B"/obj/*.o "tests/gates/$1.c" -o "$B/$1" -lm; }
-for g in silence fuzz parity draw golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_audio ui_seq fx_switch quick step3; do want $g && link "g_$g"; done
+for g in silence fuzz parity draw golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_audio ui_seq fx_switch quick; do want $g && link "g_$g"; done
+if want step3; then
+    # the same build, but the sequencer's screens draw their words through the gate (it measures them)
+    $CC $CF -Dg_text=gate_text -c core/ui_seq.c -o "$B/pre/ui_seq_txt.o"
+    $CC $CF -I tests/gates $(ls "$B"/obj/*.o | grep -v '/ui_seq.o') "$B/pre/ui_seq_txt.o" tests/gates/g_step3.c -o "$B/g_step3" -lm
+fi
 want poly && link g_poly
 if want poly; then
     # the same engine with the limiter and soft clip patched out of a COPY of synth.c (the source is untouched)

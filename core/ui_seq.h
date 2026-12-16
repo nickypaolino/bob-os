@@ -43,6 +43,7 @@ void     ui_seq_leave(void);              /* for a page */
 void     ui_seq_return(void);             /* from it */
 void     ui_seq_track(uint8_t *inst, uint8_t *algo);   /* the picked track's */
 uint8_t  ui_seq_mode(void);
+int      ui_seq_rec(void);                /* 0 keys only, 1 writing steps, 2 LIVE, 3 LIVE armed (waits for a key) */
 void     ui_seq_draw_active(void);
 int      ui_seq_button(int btn, int down, uint32_t btn_held);   /* 2, on the way up: open btn's page */
 int      ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms);

@@ -226,6 +226,9 @@ static const SeqPat *trk_pat(void);
 static uint8_t trk_of[NINST];                    /* the track each instrument was last put on; VT_NONE = none (the
                                                   * sends take it as T1; the sidechain does not hear it) */
 static uint8_t trk_lk[SQ_NTRK][4];               /* each track's knobs as its last trig locked them; 0xFF: not */
+/* The sequencer's echo and reverb: one set, whatever track is picked, and they stay through a stop. Taken from
+ * the instrument in hand the first time, turned on the FX page from then on */
+static uint8_t  mfx[4], mfx_set, mfx_open;
 static int8_t note_trk = -1;                     /* the track the note being started or let go belongs to, -1 none */
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
@@ -1437,6 +1440,20 @@ static APART void clear_layer(int lay)
     }
 }
 
+SMALL void eng_master_open(int on) { mfx_open = (uint8_t)on; }
+SMALL uint8_t *eng_master_fx(void)
+{
+    int k;
+    if (!mfx_open && !seq_playing())
+        return 0;
+    if (!mfx_set) {
+        for (k = 0; k < 4; k++)
+            mfx[k] = st.ip[cur_i].fx[k];
+        mfx_set = 1;
+    }
+    return mfx;
+}
+
 SMALL void eng_post_sq(int on, int part, int trk, int note, int vel)
 {
     post(((uint32_t)part & 255u) << 24 | ((uint32_t)vel & 127u) << 16 | ((uint32_t)trk & 7u) << 13 |
@@ -1510,6 +1527,8 @@ static void handle(uint32_t e)
         }
         break;
     case EV_REC:
+        if (seq_playing())                       /* one transport: the old loop waits for the sequencer to stop */
+            break;
         if (st.seq[0] == SEQ_STEP) {
             step_write = !step_write;
             step_gesture = 0;
@@ -1535,6 +1554,8 @@ static void handle(uint32_t e)
         }
         break;
     case EV_PLAY:
+        if (seq_playing())
+            break;
         if (st.seq[0] == SEQ_STEP) {
             if (step_playing)
                 step_stop();
@@ -2169,7 +2190,7 @@ static void block(f32 *L, f32 *R)
         int sq_now = seq_playing();
         if (sq_was != sq_now)
             locks_off();
-        if (!sq_was && sq_now) {                 /* one player at a time: the old loop and steps stop for this one */
+        if (sq_now) {                            /* one player at a time: the old loop and steps stop for this one */
             if (step_playing)
                 step_stop();
             if (loop_state == LOOP_ARMED)
@@ -2501,7 +2522,13 @@ static void block(f32 *L, f32 *R)
         fx_set_sends(any_d ? sdl : 0, any_d ? sdr : 0, any_r ? srl : 0, any_r ? srr : 0);
     else
         fx_set_sends(0, 0, 0, 0);
-    if ((layers() && nlev > 0) || seq_playing()) {
+    if (eng_master_fx()) {
+        int k;
+        for (k = 0; k < 4; k++)
+            lay_fx.fx[k] = mfx[k];
+        lay_fx_on = 0;
+        fx_block(L, R, &lay_fx, bpm);
+    } else if (layers() && nlev > 0) {
         int k, turned = 0;
         for (k = 0; k < 4; k++) {
             turned |= fx_seen[k] != st.ip[cur_i].fx[k];
@@ -2708,7 +2735,7 @@ SMALL void eng_init(uint32_t sample_rate)
     view_pat = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     punch_mask = 0;
-    lay_fx_on = 0;
+    lay_fx_on = mfx_set = mfx_open = 0;
     for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
     sq_was = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;

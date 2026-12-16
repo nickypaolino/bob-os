@@ -20,7 +20,8 @@ static void press(int b) { h1_button(b, 1); go(3); }
 static void rel(int b) { h1_button(b, 0); go(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
-static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); }
+/* (into the sequencer and grid REC on: it opens with REC off, and these write steps) */
+static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 
 /* The buttons: nothing stuck and nothing carried from one screen into another */
 static void buttons(void)
@@ -324,11 +325,10 @@ static void rec_clear(void)
     tap_b(H1_BTN_REC);
     go(100);
     gate_result(lane_steps(0, 0) == 2 && lane_steps(0, 2) == 2, "ui_seq", "rec_tap_clears_nothing", "steps", lane_steps(0, -1));
-    press(H1_BTN_REC); go(50);                    /* about 0.9 s */
+    press(H1_BTN_REC); go(50); rel(H1_BTN_REC);   /* about 0.9 s; the clear is on the way up */
     gate_result(lane_steps(0, 2) == 0 && lane_steps(0, 0) == 2, "ui_seq", "hold_rec_clears_the_lane", "left", lane_steps(0, 2));
-    go(90);                                       /* about 2.4 s */
+    press(H1_BTN_REC); go(140); rel(H1_BTN_REC);  /* about 2.4 s */
     gate_result(lane_steps(0, -1) == 0, "ui_seq", "hold_rec_longer_clears_the_track", "left", lane_steps(0, -1));
-    rel(H1_BTN_REC);
 
     two_lanes();
     press(H1_BTN_REC); go(60); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);   /* slow on the way to LIVE REC */
@@ -366,7 +366,7 @@ static uint64_t page_sound(int btn, int turn)
         go(100);
         tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
         tap_b(btn);
-        if (turn) h1_encoder(H1_ENC_K1, -5);
+        if (turn) h1_encoder(H1_ENC_K1, 5);   /* (the sequencer's own set, taken from BONK: echo 0, so up) */
         for (i = 0; i < 700; i++) {
             h1_render(b, 256);
             for (k = 0; k < 512; k++) h = (h ^ (uint32_t)b[k]) * 1099511628211ull;
@@ -624,6 +624,7 @@ int main(void)
     gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "double_tap_seq_opens_grid", "mode", ui_seq_mode());
 
     /* 2. Tap white key 0 (F3) toggles step 0 on active drum track T1 BONK lane 0 */
+    h1_button(H1_BTN_REC, 1); h1_button(H1_BTN_REC, 0);   /* (it opens with REC off) */
     h1_key(0, 1); h1_key(0, 0);
     gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "key_toggles_step", "has_step", 1);
 
@@ -652,7 +653,8 @@ int main(void)
 
     /* 5. Draw all screens via h1_frame() cleanly + HOME exits */
     h1_frame(1000);
-    h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);
+    h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);   /* to the grid */
+    h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);   /* and out */
     gate_result(!ui_seq_active(), "ui_seq", "home_exits_to_stock", "active", ui_seq_active());
 
     /* 6. Hold GLO + tap EDIT toggles PERF HUD cleanly */

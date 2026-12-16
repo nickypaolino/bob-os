@@ -95,7 +95,10 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_ARP: return &ip->arp[i];
     case PG_LFO: return &ip->lfo[i];
     case PG_ENV: return &ip->env[i];
-    case PG_FX: return &ip->fx[i];
+    case PG_FX: {                            /* in the sequencer: its own one set, not an instrument's */
+        uint8_t *m = eng_master_fx();
+        return m ? &m[i] : &ip->fx[i];
+    }
     case PG_KEYS: return &st.keys[i];
     case PG_GLO: return &st.glo[i];
     case PG_SEQ: return &st.seq[i == 3 && st.seq[0] == SEQ_STEP ? 4 : i];
@@ -777,8 +780,12 @@ SMALL void h1_button(int btn, int down)
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
         if (btn_fired[btn])
             return;
-        if (btn == H1_BTN_REC)
-            eng_post(EV_REC, 0);
+        if (btn == H1_BTN_REC) {
+            if (seq_playing())
+                toast("SEQ PLAYING", 0, 0, 0, -1);
+            else
+                eng_post(EV_REC, 0);
+        }
         if (btn == H1_BTN_GLO)
             open_page(PG_GLO);
         if (btn == H1_BTN_HOME) {
@@ -859,6 +866,11 @@ SMALL void h1_button(int btn, int down)
             return;
         }
     }
+    if (btn == H1_BTN_PLAY && seq_playing()) {  /* one transport: PLAY anywhere stops the sequencer */
+        seq_play(0);
+        btn_fired[btn] = 4;
+        return;
+    }
     if (layview_button(btn))
         return;
     /* SEQ and REC together: LAYERS. Whichever lands second makes the pair, and neither then does what
@@ -935,6 +947,7 @@ SMALL void h1_toast(const char *text)
 
 static APART void holds(void)
 {
+    eng_master_open(ui_seq_mode() != UISQ_NONE);
     layview_hold();
     hand_to_track();                             /* (the track picked, or its instrument, however it changed) */
     if (seq_tapped && !(btn_held & (1u << H1_BTN_SEQ)) && now - seq_tap_ms > SEQ_DOUBLE_MS)
@@ -1110,7 +1123,7 @@ static APART void set_param(int i, int v)
     *q = (uint8_t)v;
     if (page == PG_KEYS && i == 3 && v != 1)
         eng_post(EV_UNLATCH, 0);
-    if (page == PG_FX && opt[OPT_FX])            /* FX ALL: every instrument's FX the same, so a change of */
+    if (page == PG_FX && opt[OPT_FX] && !eng_master_fx())   /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
     if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
         opt_pack();
@@ -1892,6 +1905,14 @@ uint32_t h1_button_leds(void)
     if (seq.mode == SEQ_STEP) {
         if (seq.playing) m |= 1u << H1_BTN_PLAY;
         if (seq.write) m |= 1u << H1_BTN_REC;
+    }
+    if (seq_playing())                           /* the sequencer is the transport; the old loop cannot record */
+        m = (m | 1u << H1_BTN_PLAY) & ~(1u << H1_BTN_REC);
+    if (ui_seq_mode() != UISQ_NONE) {            /* REC: lit = writing steps, blinking = LIVE, slowly = ARMED */
+        int r = ui_seq_rec();
+        m &= ~(1u << H1_BTN_REC);
+        if (r == 1 || (r == 2 && blink) || (r == 3 && fractf(tsec * 0.8f) < 0.5f))
+            m |= 1u << H1_BTN_REC;
     }
     if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
     if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
