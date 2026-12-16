@@ -23,3 +23,5 @@ Known-stock failures are recorded with their stock value in `known_stock.txt` (c
 - Silence "step" metric uses the final 2 s of the 10 s idle; thresholds are the blueprint's.
 - Not covered (no stock equivalent): algorithm level match vs stock reference (needs Phase 2a), per-voice CPU cap and the 70 % budget (needs device calibration), sequencer-specific checks (Phase 3). Draw gate numbers are host-only.
 - Update known-stock only on stock: `tests/run_gates.sh --record-known` / `--record-draw`.
+
+> Handoff for the next agent (status, findings, next steps, gotchas): [docs/rebuild/HANDOFF.md](../docs/rebuild/HANDOFF.md)

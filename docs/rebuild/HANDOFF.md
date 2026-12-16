@@ -1,0 +1,70 @@
+# Rebuild handoff (read this first)
+
+Written 2026-12-15 at the end of Phase 0, for whichever agent continues (Gemini / Antigravity / Claude). Everything you need is in this repo; nothing depends on the old chat.
+
+## 1. What this project is
+Firmware "h1" for the M-VAVE FM-1 groovebox (JieLi AC79 chip, two cores, fm1-base SDK). The previous branch `claude/changes` (repo `/Users/nickpaolino/Documents/bob-os`, **reference only, never modify**) became unusable: freezes, endless crackle, key lag, double triggers. Decision: rebuild from stock and add features one at a time, each gated by automated checks.
+
+- Working tree: `/Users/nickpaolino/Documents/bob-os-rebuild`, branch `rebuild/main`, based on stock `144e131` (H1 v0.4.0). Phase 0 commits: `85d0195`, `bf95fbe`. Not pushed. Do not push unless the owner asks.
+- Plan and decisions: [stage3_rebuild_blueprint.md](stage3_rebuild_blueprint.md) (§0 decisions locked, §4 sequencer spec, §5 instruments, §6 gates, §10 roadmap). Evidence: [instrument_roster_audit.md](instrument_roster_audit.md). Gate results: [../../tests/baseline.md](../../tests/baseline.md).
+
+## 2. Current status
+**Phase 0 DONE** (gates built, stock baseline recorded). **Phase 1 not started.** The owner has not yet answered blueprint §8 questions in full (see §6 below); §0 decisions 1-7 are locked.
+
+## 3. How to run things
+```
+tests/run_gates.sh                    # everything (~50 s). Exit 1 = NEW failure or REGRESSION vs stock
+tests/run_gates.sh --only parity,fuzz # subset: silence poly fuzz parity stack persist draw emu
+tests/run_gates.sh --record-known     # ONLY on stock: rewrite tests/known_stock.txt
+tests/run_gates.sh --record-draw      # ONLY on stock: rewrite tests/draw_baseline.txt
+./build.sh --host                     # fm1-base host sim; needs the `base/` submodule (EMPTY in this checkout, no network in the sandbox)
+tools/build_host.sh                   # builds build/h1host (plain clang)
+tests/run_tests.sh                    # stock's own tests (also run these; they need base/ for part of them)
+```
+Gate files: `tests/gates/` (`g_*.c` programs, `gate_common.h` helpers, `stack_gate.py`, `emu_parity.mjs` + `emu_ref.c` + `emu_song.h`). Output lines are `PASS|FAIL|INFO|SKIP gate:item metric=value`. `tests/known_stock.txt` = failures stock already has, with stock's value as a ceiling (+2%). **Never add to it to make a new failure go away.** Only re-record on stock.
+
+## 4. Environment gotchas
+- **Git inside the agent sandbox fails** ("not a git repository: (null)"). Run git commands with sandbox bypass. Commits need the user's approval path.
+- `/Users/nickpaolino/.gemini/.../brain/...` is not readable from shell in the sandbox (use read_file, or the copies in this folder).
+- No ARM/JieLi toolchain, no `wasm-ld`, `base/` submodule empty: so no device build, no fresh `.rfm1`, flash gate skipped. Mac, Apple clang 21, node 24 available.
+- The engine is `core/` (portable C; `synth.c` engine+mixer+limiter+sequencer, `inst_*.c` instruments, `ui.c`, `gfx.c`). `app/app.c` is the device port; `port/host` and `port/rfm1` are the host and web-emu ports.
+
+## 5. New findings during Phase 0 (not in the blueprint)
+1. **COZY is not silent in stock**: all 8 algorithms still ring at −49…−68 dBFS 9 s after release (fails the §6 silence gate). Cause not investigated (long release/sustained tail or FX); decide whether the gate or COZY should change. Hypothesis only.
+2. **Stock relies on its output limiter for polyphony**: pre-limiter 8-voice chords peak at up to 2.78 FS on 124/129 algorithms. The §6 "peak ≤ 0.99 pre-limiter" gate cannot be met by stock; Phase 1 needs a decision: relax the gate to post-limiter plus "limiter reduction < X dB", or re-gain instruments. Current handling: known-stock with ceilings.
+3. **`h1_init()` does not fully reset engine statics** (osc/LFO/FX/limiter state). Same inputs in one process after re-init give different PCM. Matters for the Phase 1 "double-buffered params / per-voice state" work and for any test comparing runs; gates use fork-per-run.
+4. **Stock already has a sequencer and a loop recorder** (step sequencer `st.steps`, `EV_PLAY`, `SEQ_STEP`, loop `LOOP_*`; 8 voices `NVOICE 8`, `CTRL 32` frames per control block, limiter ceiling 0.9 FS = 7,549,747). The blueprint's "live vs seq" gate was implemented against this stock step sequencer (and passes bit-exact). Blueprint §5's "8 synth + 6 drum voices" means raising NVOICE from 8: a real engine change.
+5. **Voice allocator and FX come from the instrument in stock** (the reference for blueprint defect "FX from pattern instead of instrument"); keep stock behaviour when adding per-track sends.
+6. `URCHIN` draw has a one-off ~14 ms worst frame in the draw gate (first-frame init spike; mean 111 µs). Watch it when URCHIN is rebuilt; draw gate compares means.
+7. `dist/h1.rfm1` (committed web-emu build) matches the host build bit for bit today, but any core change makes it stale until rebuilt with `tools/build_rfm1.sh` (needs wasm-ld). The emu gate will then FAIL on purpose, so rebuild and commit `dist/h1.rfm1` in the same commit as core changes (or install LLVM with wasm-ld).
+8. The flash gate assumes the image is `app/build/h1*.bin|.fwsc`; unverified. First real device build must confirm the size measured is what the 581,564 B slot limit applies to.
+9. Host stack numbers (528 B) are arm64 proxies; the blueprint's concern (BUSH ≈ 3,000 B on the device) must be re-measured with the JieLi compiler.
+
+## 6. Next steps
+**Phase 1 (engine)**, per blueprint §10. Suggested order, one commit each, `tests/run_gates.sh` green (no NEW-FAIL/REGRESSION) before moving on:
+1. Get the owner's answers on §8: 20 instrument slots vs 16, per-track FX sends (blueprint recommends shared FX, Digitakt style), sidechain, number of song slots, single-core first (recommended) vs two cores.
+2. Decide the pre-limiter headroom policy (finding 2) and the COZY silence question (finding 1); update the gate, not the baseline.
+3. Voice pools 8 synth + 6 drum (raise voice counts, re-run poly/fuzz/stack/draw gates).
+4. Velocity/level parity between live and sequencer (already identical on stock: keep the parity gate green).
+5. Master-bus sidechain compressor with selectable source track (default the kick), threshold/ratio/attack/release/mix.
+6. Per-track reverb/delay sends to shared FX.
+7. Only if two cores are kept: per-voice knob copy + double-buffered parameter snapshot; core-2 stack gate stays < 2,000 B.
+8. Hardware test (owner): 8-voice synth chord + 6 drum voices for 10 minutes, no crackle. The gates are host-only: **nothing here has run on the device**. Optional USB audio clip (blueprint §9).
+
+Then Phase 2a (restore all 16 instruments bit-identical to `144e131`; add a gate hashing PCM against stock reference renders), Phase 3 (Elektron-style sequencer + new persistence), Phase 2b (ACID, URCHIN, SLAB, BUSH), Phase 4 (UI, draw budget), Phase 5 (emu parity, beta). Gates still missing and to be added when their feature exists: algorithm level match (±1.5 dB), per-voice CPU cap and 70 % block budget (needs device calibration), sequencer checks, save-during-playback snapshot, v-old→v-new migration round trip.
+
+## 7. Rules of engagement
+- Never modify `/Users/nickpaolino/Documents/bob-os`. Never merge code from `claude/changes`.
+- One feature per commit; run the gates; clear commit messages; do not push.
+- Do not "fix" a stock failure inside a gate phase; document it. Do not edit `known_stock.txt`/`draw_baseline.txt` except by re-recording on stock.
+- Mark anything not proven on hardware as `[HW-UNPROVEN]`.
+- Owner's preferences: concise answers, minimal scope, stop at the end of each phase and report, ask before ambiguous or large architectural changes. Stop and report after two failed attempts at the same thing.
+
+## 8. Using Antigravity/Gemini to carry on: risks
+- **Context loss is the main risk.** This file, the blueprint and `tests/baseline.md` are the memory. Keep them updated in the repo, not in chat.
+- **Gate gaming**: a weaker agent may "make red green" by editing thresholds, `known_stock.txt`, or the gate code. Review any diff touching `tests/` separately from `core/`. Consider a rule: commits touching both are rejected.
+- **Real-time C mistakes** (shared state between cores, static state, ISR-unsafe code, unbounded loops) pass host tests easily; the gates only catch some. Insist on the blueprint design rules (immutable snapshot read by audio; double-buffered params).
+- **No device in the loop**: agents cannot run hardware tests; the owner must. Do not claim a hardware property as fixed.
+- **Sandbox quirks** (§4): git needs bypass; wasm/ARM toolchain absent; an agent may waste cycles or fake a build. Insist on honest SKIPs.
+- **Analysis quality**: the original audit was Claude's reading of the code plus host measurements; treat its line-number claims as leads and re-verify before acting. Several blueprint assumptions already needed correction (§5 above).
+- Prefer small, reviewable phases with the owner checking each; use a strong model for Phase 1 engine/threading work and a cheap one for mechanical tasks.
