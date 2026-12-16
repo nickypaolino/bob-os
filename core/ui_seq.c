@@ -7,8 +7,8 @@
 
 static const char NOTE_NM[12][3] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
 static const char SPD_NM[SQ_NSPEED][4] = {"1/8","1/4","1/2","3/4","X1","3/2","X2"};
-/* Drum lanes are the drum types, lane = note % 12, the same enum in BONK, TILT and PLUNK. Three letters a lane:
- * BONK and TILT, then PLUNK's five kits of recordings (docs/rebuild/DRUM_LANES.md) */
+/* Drum lanes are the drum types, lane = note % 12, the same enum in BONK and PLUNK. Three letters a lane:
+ * BONK, then PLUNK's five kits of recordings (docs/rebuild/DRUM_LANES.md) */
 static const char LANE_NM[6][SQ_NLANE * 3 + 1] = {
     "KIKRIMSNRCLPLTMMTMCHHHTMSHKCOWOHHCRS",
     "DUMTEKFRMZILLOGBA1SHKBA2BELAGOBE2GNG",      /* WORLD (and TAPE) */

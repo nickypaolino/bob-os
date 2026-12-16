@@ -7,7 +7,7 @@
 
 #define NSYN 8                   /* the synth pool: slots 0..NSYN-1 (the string engines TWANG and BARD live here) */
 #define NKS 4                    /* string voices (TWANG, BARD): each needs two 4 KB delay lines, so they play 4 notes at once (stock: 8) and the SRAM goes to the loop */
-#define NDRM 6                   /* the drum pool (BONK, TILT, PLUNK): slots NSYN.., never steals from the synths */
+#define NDRM 6                   /* the drum pool (BONK, PLUNK): slots NSYN.., never steals from the synths */
 #define NVOICE (NSYN + NDRM)
 #define VSLOT(v) ((v)->idx % NSYN)     /* a voice's slot as stock numbered it (drum slots 8.. reuse 0..): per-voice noise seeds stay bit-identical */
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
@@ -252,7 +252,7 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef inst_pip, inst_bonk, inst_urchin, inst_twang, inst_lava, inst_knot, inst_ink, inst_tide, inst_haunt,
-                     inst_bard, inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_tilt, inst_plunk;
+                     inst_bard, inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_film, inst_plunk;
 extern const InstDef *const insts[NINST];
 /* how many algorithms an instrument has: eight, or nine where it names a ninth */
 #define NALGOS(i) (insts[i]->algo[NALGO - 1] ? NALGO : NALGO - 1)
@@ -336,7 +336,7 @@ int seq_accent(int tick_in_bar);                 /* 2 the bar's first beat, 1 an
  * Only what is played counts (the keys, MIDI in, the arpeggiator): a loop or a pattern going round sets
  * nothing off. And each goes off once, and is ready again when the playing has stopped for a moment or
  * the keys are let go, so the arpeggiator does not set it off every time round either. */
-enum { CUE_TILT, CUE_PIP, CUE_TURBO, CUE_ORBIT, CUE_COZY, CUE_KOI, CUE_HAUNT, NCUE };
+enum { CUE_TILT /* (TILT is gone: unused, kept for the order) */, CUE_PIP, CUE_TURBO, CUE_ORBIT, CUE_COZY, CUE_KOI, CUE_HAUNT, NCUE };
 #define eng_cue(i) eng_post(EV_CUE, (i))
 uint32_t eng_cues(void);                         /* cues started so far (tests/eggs.c) */
 

@@ -4,7 +4,7 @@
  *                while the ARP runs
  *   layer view   PLAY held with LAYERS: a white key mutes its layer, held it solos it, with SELECT its
  *                volume, with REC it is cleared (#55 #63); a quick tap of PLAY still stops
- *   layers       a layer's note starts on the layer's own knobs (TILT's BOUNCE, #52)
+ *   layers       a layer's note starts on the layer's own knobs (FilM's DECAY, taken at the note; was TILT's BOUNCE, #52)
  *   MIDI page    CHAN, BEND, WHEEL, PEDAL: off as before until set
  *   SETUP page   saved in the state's spare bytes: a 0.3.0 state reads as every setting off, a damaged one too
  *   CPU guard    reported over its limit, fewer voices; back under, all of them
@@ -69,7 +69,7 @@ static uint32_t heard(int msec)
     }
     return m;
 }
-enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, TWANG, LAVA, KNOT, INK, BARD, TURBO, TILT, PLUNK };
+enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, TWANG, LAVA, KNOT, INK, BARD, TURBO, FILM, PLUNK };
 static const int WHITE[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 
 int main(void)
@@ -321,12 +321,13 @@ int main(void)
         CHECK(again != lit, "the SEQ page shows the loop on the keys, home shows what sounds");
     }
 
-    /* ---- a layer's note starts on the layer's knobs: TILT's BOUNCE (#52) ---- */
+    /* ---- a layer's note starts on the layer's knobs: FilM's DECAY, which a note takes as it starts (s[6]: 1/4x at
+     * 0, 4x at 100), as TILT's BOUNCE was (#52) ---- */
     hold(H1_BTN_REC, 3200);
     tap(H1_BTN_REC);
     go(300);
-    inst(TILT);
-    KNOBS_NOW(TILT)[2] = 0;                      /* BOUNCE all the way down */
+    inst(FILM);
+    KNOBS_NOW(FILM)[3] = 0;                      /* DECAY all the way down */
     go(200);
     tap(H1_BTN_REC);
     note(0, 100);
@@ -334,7 +335,7 @@ int main(void)
     go(2600);
     tap(H1_BTN_REC);
     go(200);
-    KNOBS_NOW(TILT)[2] = 100;                    /* and up, after the take */
+    KNOBS_NOW(FILM)[3] = 100;                    /* and up, after the take */
     {
         static int32_t out[512];
         f32 most = 0.0f;
@@ -350,7 +351,7 @@ int main(void)
                 }
         }
         CHECK(seqd, "the layer plays");
-        CHECK(most < 0.01f, "BOUNCE turned up after the take leaves the layer's drums as they were (#52)");
+        CHECK(most > 0.0f && most < 0.3f, "DECAY turned up after the take leaves the layer's notes as they were (#52)");
     }
     h1_key(0, 1);
     go(10);
@@ -359,7 +360,7 @@ int main(void)
         f32 most = 0.0f;
         for (v = 0; v < NVOICE; v++)
             if (voices[v].stage && !voices[v].seq && voices[v].s[6] > most) most = voices[v].s[6];
-        CHECK(most > 0.5f, "and a drum played now bounces");
+        CHECK(most > 3.0f, "and a note played now rings long");
     }
     h1_key(0, 0);
 

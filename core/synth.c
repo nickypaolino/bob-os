@@ -22,7 +22,7 @@ uint32_t eng_rng = 0x2F6E2B1u;
 
 const InstDef *const insts[NINST] = {&inst_cozy, &inst_orbit, &inst_koi, &inst_haunt, &inst_tide,
                                      &inst_pip, &inst_bonk, &inst_urchin, &inst_twang, &inst_lava,
-                                     &inst_knot, &inst_ink, &inst_bard, &inst_turbo, &inst_tilt, &inst_plunk};
+                                     &inst_knot, &inst_ink, &inst_bard, &inst_turbo, &inst_film, &inst_plunk};
 
 /* Each algorithm against the rest, so that turning the encoder through the instruments is not a ride on
  * the volume: measured on the same phrase played on every one of them (the order is insts[]'s). */
@@ -41,7 +41,7 @@ static const f32 algo_gain[NINST][NALGO] = {           /* (0: an algorithm the i
     /* INK    */ {1.122f, 0.750f, 1.000f, 1.000f, 1.000f, 1.000f, 1.000f, 0.841f, 0.000f},
     /* BARD   */ {1.000f, 1.000f, 1.000f, 1.000f, 1.189f, 1.122f, 1.334f, 1.189f, 0.000f},
     /* TURBO  */ {1.189f, 1.000f, 1.000f, 1.189f, 1.585f, 1.000f, 1.259f, 1.000f, 0.000f},
-    /* TILT   */ {0.750f, 0.668f, 0.750f, 0.750f, 1.059f, 1.000f, 1.189f, 0.447f, 0.000f},
+    /* FILM   */ {1.236f, 1.051f, 1.240f, 1.287f, 0.977f, 1.019f, 1.048f, 0.779f, 0.000f},   /* (tests/gates/g_film.c: the loudest 50 ms of four 1 s notes) */
     /* PLUNK  */ {1.000f, 1.189f, 1.000f, 1.122f, 1.000f, 0.891f, 1.334f, 1.122f, 0.000f},
 };
 
@@ -236,7 +236,7 @@ static uint16_t mfx_tail;                        /* blocks the set still rules a
 static int8_t note_trk = -1;                     /* the track the note being started or let go belongs to, -1 none */
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
-/* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT, PLUNK) have their own
+/* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, PLUNK) have their own
  * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
  * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
 static int is_drum(int inst) { return seq_inst_is_drum(inst); }
@@ -328,7 +328,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->r1 = rng_f(&eng_rng);
     v->r2 = rng_f(&eng_rng);
     /* (a closed layer's note starts on the layer's own settings, as it then sounds: an instrument that reads
-     * its knobs at the note, as TILT's BOUNCE does, would take the hand's otherwise, #52) */
+     * its knobs at the note, as FilM's DECAY does, would take the hand's otherwise, #52) */
     i = voice_key(v) >> 8;
     b = i >= 32 ? trk_set(part, i - 32) : i ? lay_set(part, lay) : part_set(part);
     insts[inst]->note(v, b);

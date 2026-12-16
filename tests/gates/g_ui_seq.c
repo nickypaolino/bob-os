@@ -282,7 +282,8 @@ static void presets_keep_data(void)
     p = seq_live_pat(0);
     for (t = 0, ok = -1; t < 8; t++)
         if (p->trk[t].inst == 2 && seq_step_get(p, (uint8_t)t, 2)) ok = t;
-    gate_result(ok >= 3 && ok != 4 && ok != 5 && p->trk[4].inst == 0, "ui_seq", "presets_takes_an_empty_track", "track", ok + 1);
+    /* (an empty synth track: T2 is FilM's since TILT went, T1 and T3 are drum machines') */
+    gate_result(ok >= 1 && ok != 2 && ok != 4 && ok != 5 && p->trk[4].inst == 0, "ui_seq", "presets_takes_an_empty_track", "track", ok + 1);
 
     h1_init(SRATE);                               /* every track with a note: nothing to give */
     go(100);

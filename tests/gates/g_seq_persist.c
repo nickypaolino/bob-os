@@ -274,6 +274,7 @@ int main(void)
     for (i = 0; i < SQ_NPAT; i++) {
         SeqPat *w = seq_edit_pat((uint8_t)i);
         uint8_t kn[4] = {1, 2, 3, 4};
+        seq_track_set_inst(w, 1, 6, 0);           /* T2 a drum machine, as the template had it before FilM: three drum tracks */
         for (n = 0; n < SQ_NACTIVE; n++) {
             SeqStep *s = seq_step_get_mut(w, (uint8_t)(n / 8), (uint8_t)(n % 8));
             s->flags = SQF_NOTE; s->d.notes[0] = 60; s->d.notes[1] = 64; s->d.notes[2] = 67; s->d.notes[3] = 71;

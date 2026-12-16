@@ -29,3 +29,7 @@ Known-stock failures are recorded with their stock value in `known_stock.txt` (c
 Golden gate: `g_golden` (774 items, tests/golden_stock.txt, `--record-golden` on stock only). Verified deterministic across runs and that a 0.01% gain change fails all 774.
 
 Per-instrument pre-limiter baseline: tests/poly_pre_baseline.txt (peak per instrument/algo on stock; fail if >5% above). Re-record with `tests/run_gates.sh --only poly --record-draw` on stock (the draw flag also re-records the baseline).
+
+**2026-12-16 (rebuild/film):** TILT was removed and FilM (`FILM`) took slot 14. On purpose, and only these lines:
+`golden_stock.txt` 48 TILT -> 48 FILM, `poly_pre_baseline.txt` 8 TILT -> 8 FILM, `draw_baseline.txt` 1 TILT -> 1 FILM.
+TILT's numbers in the rows above are history. New gate `g_film` (docs/rebuild/FILM_PLAN.md section 3b).

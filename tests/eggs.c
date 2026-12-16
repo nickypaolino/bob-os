@@ -32,7 +32,7 @@ static void go(int msec)                         /* the sound and the frames, as
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void key(int k, int down_ms, int up_ms) { h1_key(k, 1); go(down_ms); h1_key(k, 0); go(up_ms); }
 static void inst(int i) { h1_encoder(H1_ENC_PRESET, i - h1_instrument()); go(600); }
-enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, TWANG, LAVA, KNOT, INK, BARD, TURBO, TILT, PLUNK };
+enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK, URCHIN, TWANG, LAVA, KNOT, INK, BARD, TURBO, FILM, PLUNK };
 
 static void run_up(void)                         /* eight notes, each higher than the last */
 {
@@ -57,7 +57,7 @@ int main(void)
     go(300);
     inst(HAUNT);                                  /* a tritone held */
     h1_key(0, 1); h1_key(6, 1); go(3000); h1_key(0, 0); h1_key(6, 0); go(300);
-    inst(TILT);                                   /* hammered */
+    inst(FILM);                                   /* hammered (TILT, whose table tilted, is gone) */
     for (i = 0; i < 40; i++) {
         h1_key(7, 1); h1_key(9, 1); h1_key(11, 1); h1_key(0, 1); go(30);
         h1_key(7, 0); h1_key(9, 0); h1_key(11, 0); h1_key(0, 0); go(20);

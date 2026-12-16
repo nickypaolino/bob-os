@@ -13,7 +13,7 @@
 #define SQ_NPAT         4     /* patterns per bank: A, B, C, D */
 #define SQ_NTRK         8     /* tracks per pattern: T1..T8 */
 #define SQ_NSTEP        64    /* max steps per track (4 pages of 16) */
-#define SQ_NLANE        12    /* drum lanes per drum track (BONK/TILT/PLUNK) */
+#define SQ_NLANE        12    /* drum lanes per drum track (BONK/PLUNK) */
 #define SQ_NPOLY        4     /* polyphonic notes per synth step */
 #define SQ_NACTIVE      64    /* active non-empty step slots per pattern (0xFF = empty) */
 #define SQ_NLOCKS       96    /* p-lock pool entries per pattern (0xFF = none) */
@@ -90,7 +90,7 @@ typedef struct SeqStep {
 typedef struct SeqTrack {
     uint8_t inst;              /* 0..NINST-1 (reassignable via PRESETS) */
     uint8_t algo;              /* 0..NALGO-1 */
-    uint8_t is_drum;           /* 1 for BONK/TILT/PLUNK, 0 for synth */
+    uint8_t is_drum;           /* 1 for BONK/PLUNK, 0 for synth */
     uint8_t len;               /* 1..64 steps */
     uint8_t speed;             /* SQ_SPD_* */
     uint8_t level;             /* 0..100 */
@@ -168,7 +168,7 @@ int            seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_
 int            seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param);
 void           seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
 void           seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
-int            seq_inst_is_drum(int inst);                                 /* BONK, PLUNK (and TILT): steps are lanes */
+int            seq_inst_is_drum(int inst);                                 /* BONK, PLUNK: steps are lanes */
 void           seq_seed_rng(uint32_t seed);
 
 /* Track and lane sounds: get is NULL when it has none (it follows the instrument's knobs); mut makes one, from
