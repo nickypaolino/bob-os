@@ -239,7 +239,7 @@ static uint8_t  sq_was;                          /* the sequencer ran in the las
 /* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT, PLUNK) have their own
  * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
  * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
-static int is_drum(int inst) { return insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk; }
+static int is_drum(int inst) { return seq_inst_is_drum(inst); }
 static int pool_lo(int inst) { return is_drum(inst) ? NSYN : 0; }
 static int is_string(int inst) { return insts[inst] == &inst_twang || insts[inst] == &inst_bard; }
 static int pool_hi(int inst) { return is_drum(inst) ? NVOICE : is_string(inst) ? NKS : NSYN; }

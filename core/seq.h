@@ -168,6 +168,7 @@ int            seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_
 int            seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param);
 void           seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
 void           seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
+int            seq_inst_is_drum(int inst);                                 /* BONK, PLUNK (and TILT): steps are lanes */
 void           seq_seed_rng(uint32_t seed);
 
 /* Track and lane sounds: get is NULL when it has none (it follows the instrument's knobs); mut makes one, from
