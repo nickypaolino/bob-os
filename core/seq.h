@@ -193,6 +193,10 @@ int      seq_load_blob(const uint8_t *blob, uint32_t size);
 void     seq_play(int on);
 int      seq_playing(void);
 void     seq_set_fill(int held);
+/* LIVE REC: these lanes (drum) or note slots (synth) of a step were heard as they were played: not to fire again
+ * on this pass (the next `ticks` master ticks). seq_play forgets them. */
+void     seq_skip_set(uint8_t trk, uint8_t step, unsigned bits, uint32_t ticks);
+unsigned seq_skip_get(uint8_t trk, uint8_t step, uint32_t tick);
 void     seq_step_ticks(uint32_t nticks, seq_fire_fn cb, void *ctx);
 void     seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx);
 

@@ -381,9 +381,6 @@ void eng_sc_set(const ScParams *p);
 f32 eng_sc_gr(void);
 void eng_punch_set(uint8_t mask);                /* hold-to-engage master punch-in FX bitmask (0 = off) */
 void eng_post_sq(int on, int part, int note, int vel);   /* a note on a sequencer track's part, not the hand's */
-/* LIVE REC: do not fire these lanes (drum) or note slots (synth) of a step until master tick `until`: the hit
- * just written there was already heard when it was played */
-void eng_sq_skip(int trk, int step, unsigned bits, uint32_t until);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];

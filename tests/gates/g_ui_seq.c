@@ -104,6 +104,18 @@ static void live(void)
     go(345);                                      /* one bar at 120 */
     gate_result(triggers() - n0 == 1u, "ui_seq", "live_hit_plays_back", "starts", triggers() - n0);
 
+    h1_init(SRATE);                               /* recorded, then stopped and started at once */
+    go(100);
+    enter_seq();
+    live_rec();
+    at_phase(17);
+    h1_key(7, 1); go(1); h1_key(7, 0);
+    h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); go(1);
+    h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
+    n0 = triggers();
+    go(200);
+    gate_result(triggers() - n0 == 1u, "ui_seq", "live_hit_plays_after_a_restart", "starts", triggers() - n0);
+
     /* a synth track: note, velocity and length */
     h1_init(SRATE);
     go(100);
@@ -342,6 +354,14 @@ static void pages_from_seq(void)
     press(H1_BTN_GLO); tap_b(H1_BTN_EDIT); rel(H1_BTN_GLO);
     gate_result(ui_seq_active(), "ui_seq", "perf_hud_stays_in_the_seq", "page", ui_page());
     press(H1_BTN_GLO); tap_b(H1_BTN_EDIT); rel(H1_BTN_GLO);
+
+    h1_init(SRATE);                               /* PRESETS on a page: the sequencer's rule, the page stays */
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_ENV);
+    h1_encoder(H1_ENC_PRESET, 1);
+    gate_result(ui_page() == PG_ENV && h1_instrument() == 10 && seq_live_pat(0)->trk[3].inst == 10, "ui_seq", "presets_on_a_page_moves_the_track_and_keeps_the_page", "inst", h1_instrument());
 
     h1_init(SRATE);                               /* a sounding note of another track goes on */
     st.seq[6] = 0;                                /* (LAYERS off too) */

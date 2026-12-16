@@ -57,6 +57,11 @@ typedef struct RatState {
     uint32_t next_tick;
 } RatState;
 static RatState rat_st[SQ_NTRK];
+static struct {                                  /* (written by the main loop, read by the clock) */
+    volatile uint32_t until;
+    volatile uint16_t bits;
+    volatile uint8_t step;
+} skip_st[SQ_NTRK];
 static const uint8_t RAT_TICKS[3] = {24, 12, 6};
 
 APART static void zero_bytes(void *dst, uint32_t n)
@@ -768,8 +773,27 @@ SMALL int seq_load_blob(const uint8_t *blob, uint32_t size)
     return 0;
 }
 
+SMALL void seq_skip_set(uint8_t trk, uint8_t step, unsigned bits, uint32_t ticks)
+{
+    if (trk >= SQ_NTRK)
+        return;
+    bits |= seq_skip_get(trk, step, master_tick);    /* (a second hit on the same step) */
+    skip_st[trk].bits = 0;
+    skip_st[trk].step = step;
+    skip_st[trk].until = master_tick + ticks;
+    skip_st[trk].bits = (uint16_t)bits;
+}
+
+unsigned seq_skip_get(uint8_t trk, uint8_t step, uint32_t tick)
+{
+    return trk < SQ_NTRK && skip_st[trk].step == step && (int32_t)(skip_st[trk].until - tick) > 0 ? skip_st[trk].bits : 0u;
+}
+
 void seq_play(int on)
 {
+    int i;
+    for (i = 0; i < SQ_NTRK; i++)
+        skip_st[i].bits = 0;
     sync_snapshots();
     if (on) {
         const SeqChain *ch = seq_chain_live();

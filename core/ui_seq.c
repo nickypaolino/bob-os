@@ -711,7 +711,7 @@ SMALL static uint8_t live_write(uint8_t p, int note, int vel, uint8_t *fresh)
     stp->flags |= SQF_NOTE;
     stp->vel = (uint8_t)iclamp(vel, 1, 127);
     if (ahead)                                       /* (before the pattern is published: never twice) */
-        eng_sq_skip(uisq.trk, s, bits, seq_master_tick() + seq_speed_ticks(tr->speed));
+        seq_skip_set(uisq.trk, s, bits, seq_speed_ticks(tr->speed));
     seq_commit_pat(p);
     return s;
 }

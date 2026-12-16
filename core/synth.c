@@ -1430,24 +1430,6 @@ SMALL void eng_post_sq(int on, int part, int note, int vel)
          (uint32_t)(on ? EV_SQ_ON : EV_SQ_OFF) << 8 | ((uint32_t)note & 127u));
 }
 
-static struct {                                  /* (written by the main loop, read by the sequencer's clock) */
-    volatile uint32_t until;
-    volatile uint16_t bits;
-    volatile uint8_t step;
-} sq_skip[SQ_NTRK];
-
-SMALL void eng_sq_skip(int trk, int step, unsigned bits, uint32_t until)
-{
-    if (trk < 0 || trk >= SQ_NTRK)
-        return;
-    if (sq_skip[trk].step == step && (int32_t)(sq_skip[trk].until - seq_master_tick()) > 0)
-        bits |= sq_skip[trk].bits;               /* (a second hit on the same step) */
-    sq_skip[trk].bits = 0;
-    sq_skip[trk].step = (uint8_t)step;
-    sq_skip[trk].until = until;
-    sq_skip[trk].bits = (uint16_t)bits;
-}
-
 static void handle(uint32_t e)
 {
     int type = (int)(e >> 8 & 255u), a = (int)(e & 255u), vel = (int)(e >> 16 & 127u), midi = (int)(e >> 23 & 1u);
@@ -1861,7 +1843,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     const SeqPat *pat = seq_live_pat(ev->pat);
     const SeqTrack *tr = &pat->trk[ev->trk];
     int any_solo = 0, t, part, i;
-    unsigned skip = 0;
+    unsigned skip;
     uint32_t gframes;
     (void)ctx;
     for (t = 0; t < SQ_NTRK; t++)
@@ -1874,8 +1856,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     if (!(ev->st->flags & SQF_NOTE))
         return;
     part = PART(tr->inst, tr->algo);
-    if (sq_skip[ev->trk].step == ev->step && (int32_t)(sq_skip[ev->trk].until - ev->master_tick) > 0)
-        skip = sq_skip[ev->trk].bits;            /* (just recorded live: heard already) */
+    skip = seq_skip_get(ev->trk, ev->step, ev->master_tick);   /* (just recorded live: heard already) */
     /* Gate length: st->len in 1/4-steps (4 = one 16th step) */
     gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *
                          (60.0f / (f32)pat->bpm * 0.25f) * SR);
@@ -2605,7 +2586,6 @@ SMALL void eng_init(uint32_t sample_rate)
     for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
     sq_was = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
-    for (i = 0; i < SQ_NTRK; i++) sq_skip[i].bits = 0, sq_skip[i].until = 0u;
     seq_init();
     {
         uint8_t *p = (uint8_t *)ir;
