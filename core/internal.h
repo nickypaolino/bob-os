@@ -361,7 +361,20 @@ int eng_silent(void);
 void eng_load(int pct);
 int eng_vcap(void);
 extern volatile f32 eng_bend, eng_wheel;         /* MIDI in: the pitch bend in semitones, the mod wheel 0..1 */
+#define NTRK 8                   /* Digitakt-style mixer tracks */
+typedef struct ScParams {
+    int8_t src;                  /* sidechain source track 0..NTRK-1, or -1 = master bus (self) */
+    f32 thresh;                  /* linear threshold 0.01..1.0 */
+    f32 ratio;                   /* 1.0..20.0 */
+    f32 attack_ms;               /* 0.5..100.0 ms */
+    f32 release_ms;              /* 10.0..1000.0 ms */
+    f32 mix;                     /* 0.0..1.0; 0.0 = bit-exact bypass */
+} ScParams;
+
+void eng_inst_track(int inst, int trk);
 void eng_track_send(int trk, int which, f32 level);   /* per-track send to the shared reverb (0) or delay (1), 0..1 */
+void eng_sc_set(const ScParams *p);
+f32 eng_sc_gr(void);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];

@@ -94,3 +94,9 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 - **1.8**: `eng_track_send(trk, which, level)` (0=reverb, 1=delay; default 0, reset in `eng_init`) sums scaled track buses into `srl/srr` and `sdl/sdr` and passes non-NULL pointers to `fx_set_sends()` in `core/fx.c` only when sends are active. When sends are 0, `fx_block` runs the exact stock path. When sends are active and the instrument's own ECHO/SPACE knob is 0, shared FX uses a default return (`fb=0.45` for delay; `wet=0.5, room=0.85` for reverb) without feeding un-sent dry mix into the reverb. Verified by `tests/gates/g_sends.c` (reverb send adds tail, delay send adds tail, finite, empty-track send adds nothing) + full gate suite.
 - **1.9**: `g_parity` (516/516) remains bit-identical with pools + track buses + sends in place.
 - Next: step **1.10** (Elektron-style master-bus sidechain compressor).
+
+## 13. Step 1.10 DONE: Elektron-style master-bus sidechain compressor
+- `core/internal.h`: `NTRK 8`, `ScParams` (`src`, `thresh`, `ratio`, `attack_ms`, `release_ms`, `mix`), `eng_inst_track`, `eng_sc_set`, `eng_sc_gr`.
+- `core/fx.c`: `fx_sc_block()` + `log2fx()` (no libm); smooth peak envelope (`onepole_k`), power-law gain reduction, wet/dry parallel mix; sits on the master bus after `fx_block()` and before `lim_block()` (and before metronome click). When `mix == 0`, completely bypassed (zero CPU, golden stock PCM 774/774 bit-identical).
+- `tests/gates/g_sidechain.c`: PIP on track 0 + BONK kick on track 1; verifies kick triggers 13.2 dB GR, mix ducks 12.8 dB, recovers to 1.0000 (0.000 dB diff) after release, max sample step 0.06, 0 NaN.
+- Next: step **1.11** (punch-in FX).

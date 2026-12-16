@@ -8,6 +8,8 @@
 void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
 void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr);
+void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p);
+f32 fx_sc_gr(void);
 
 f32 sin_tab[SIN_N + 1];
 H1State st;
@@ -1802,16 +1804,32 @@ static const Blk *lay_set(int part, int lay)
 /* Track buses (Digitakt-style mixer): each instrument's finished output goes onto the bus of the track it plays on,
  * and the buses are summed into the mix. Until the sequencer assigns instruments to tracks (Phase 3) every
  * instrument is on track 0, which is exactly stock's single mix. Per-track sends and gain come on this. */
-#define NTRK 8
 static f32 bus[NTRK][2][CTRL];
 static uint8_t trk_of[NINST];
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
+static ScParams sc;
+void eng_inst_track(int inst, int trk)
+{
+    if (inst >= 0 && inst < NINST && trk >= 0 && trk < NTRK)
+        trk_of[inst] = (uint8_t)trk;
+}
 void eng_track_send(int trk, int which, f32 level)
 {
     if (trk >= 0 && trk < NTRK && (which == 0 || which == 1))
         trk_send[trk][which] = level < 0.0f ? 0.0f : level > 1.0f ? 1.0f : level;
 }
+void eng_sc_set(const ScParams *p)
+{
+    if (!p) return;
+    sc.src = p->src < -1 ? -1 : p->src >= NTRK ? (int8_t)(NTRK - 1) : p->src;
+    sc.thresh = clampf(p->thresh, 0.01f, 1.0f);
+    sc.ratio = clampf(p->ratio, 1.0f, 20.0f);
+    sc.attack_ms = clampf(p->attack_ms, 0.5f, 100.0f);
+    sc.release_ms = clampf(p->release_ms, 10.0f, 1000.0f);
+    sc.mix = sat(p->mix);
+}
+f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
     const InstDef *def;
@@ -2235,6 +2253,12 @@ static void block(f32 *L, f32 *R)
             fx_set_sends(0, 0, 0, 0);
     }
     fx_block(L, R, &st.ip[cur_i], bpm);
+    if (sc.mix > 0.0f) {
+        int s = sc.src;
+        const f32 *sl = (s >= 0 && s < NTRK) ? bus[s][0] : L;
+        const f32 *sr = (s >= 0 && s < NTRK) ? bus[s][1] : R;
+        fx_sc_block(L, R, sl, sr, &sc);
+    }
 
     if (cue_p)
         cue_block(L, R);
@@ -2408,6 +2432,9 @@ SMALL void eng_init(uint32_t sample_rate)
     fx_init(SR);
     for (i = 0; i < NTRK; i++)
         trk_send[i][0] = trk_send[i][1] = 0.0f;
+    for (i = 0; i < NINST; i++)
+        trk_of[i] = 0;
+    sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     {
         uint8_t *p = (uint8_t *)ir;
         uint32_t k;
