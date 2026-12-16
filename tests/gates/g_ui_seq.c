@@ -123,6 +123,32 @@ static void live(void)
     gate_result(triggers() - n0 == 1u, "ui_seq", "live_synth_note_plays_back", "starts", triggers() - n0);
 }
 
+static int newest_note(void)                     /* the note of the voice that started last */
+{
+    uint32_t best = 0;
+    int i, n = -1;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && voices[i].stamp >= best) { best = voices[i].stamp; n = voices[i].note; }
+    return n;
+}
+
+/* A sequenced drum lane sounds as the same drum played on the keys */
+static void drum_pitch(void)
+{
+    int live_c, seq_c;
+    h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, 6);             /* BONK, the instrument of T1 */
+    go(100);
+    h1_key(7, 1); go(2);                          /* key 7 is C4: the kick */
+    live_c = newest_note();
+    h1_key(7, 0); go(300);
+    enter_seq();
+    h1_key(0, 1); h1_key(0, 0);                   /* step 1, lane 1: the kick */
+    tap_b(H1_BTN_PLAY); go(2);
+    seq_c = newest_note();
+    gate_result(seq_c == live_c, "ui_seq", "sequenced_drum_pitch_is_the_played_one", "semitones_off", seq_c - live_c);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -177,5 +203,6 @@ int main(void)
     gate_result(1, "ui_seq", "perf_hud_draws_cleanly", "ok", 1);
     buttons();
     live();
+    drum_pitch();
     return 0;
 }
