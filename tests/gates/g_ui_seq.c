@@ -4,6 +4,63 @@
 #include "../../core/seq.h"
 #include "../../core/ui_seq.h"
 
+static void go(int frames)                       /* sound and frames, so that holds are timed */
+{
+    static uint32_t ms = 5000;
+    static int32_t out[512];
+    int i;
+    for (i = 0; i < frames; i++) {
+        h1_render(out, 256);
+        h1_frame(ms += 17);
+    }
+}
+static void press(int b) { h1_button(b, 1); go(3); }
+static void rel(int b) { h1_button(b, 0); go(3); }
+static void tap_b(int b) { press(b); rel(b); }
+static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
+static void enter_seq(void) { press(H1_BTN_SEL); tap_b(H1_BTN_SEQ); rel(H1_BTN_SEL); }
+
+/* The buttons: nothing stuck and nothing carried from one screen into another */
+static void buttons(void)
+{
+    const SeqChain *ch;
+    int ok;
+    h1_init(SRATE);
+    go(100);
+    tap_b(H1_BTN_HOME);
+
+    press(H1_BTN_FX); h1_key(0, 1); go(3);
+    ok = ui_seq_punching() != 0;
+    rel(H1_BTN_FX); h1_key(0, 0); go(3);
+    gate_result(ok && !ui_seq_punching(), "ui_seq", "punch_released_fx_first", "held", ui_seq_punching());
+    gate_result(ui_page() == PG_HOME, "ui_seq", "punch_leaves_the_page_alone", "page", ui_page());
+    tap_b(H1_BTN_HOME);
+
+    enter_seq();
+    tap_b(H1_BTN_HOME);
+    gate_result(ui_page() == PG_HOME, "ui_seq", "leaving_seq_is_home", "page", ui_page());
+
+    h1_key(7, 1); go(20);
+    enter_seq();
+    h1_key(7, 0); go(600);
+    gate_result(eng_active_voices() == 0, "ui_seq", "note_held_into_seq_releases", "voices", eng_active_voices());
+
+    st.ip[h1_instrument()].fx[0] = 77;
+    press(H1_BTN_SAVE); go(1500); rel(H1_BTN_SAVE);
+    gate_result(st.ip[h1_instrument()].fx[0] == 77, "ui_seq", "save_held_in_seq_resets_nothing", "echo", st.ip[h1_instrument()].fx[0]);
+
+    tap_b(H1_BTN_SEQ);                            /* the chain screen */
+    press(H1_BTN_SEQ);
+    key_tap(0); key_tap(2); key_tap(4);
+    go(100);
+    rel(H1_BTN_SEQ);
+    ch = seq_chain_live();
+    ok = ch->chain_len == 3 && ch->chain[0] == 0 && ch->chain[1] == 1 && ch->chain[2] == 2;
+    gate_result(ok && ui_seq_mode() == UISQ_CHAIN, "ui_seq", "hold_seq_and_keys_builds_a_chain", "len", ch->chain_len);
+    tap_b(H1_BTN_SEQ);
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_tap_leaves_the_chain_screen", "mode", ui_seq_mode());
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -56,5 +113,6 @@ int main(void)
     h1_button(H1_BTN_GLO, 0);
     h1_frame(1020);
     gate_result(1, "ui_seq", "perf_hud_draws_cleanly", "ok", 1);
+    buttons();
     return 0;
 }

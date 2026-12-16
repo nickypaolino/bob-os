@@ -315,6 +315,11 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 - **To decide:** should a recorded layer (and later a sequencer track) follow ALGO changes, and how does the player ask for it?
 - **Lead (from the code, not traced end to end):** each layer stores its own part, instrument plus algorithm (`st.layer[i].part`, core/synth.c). The new sequencer likewise stores `inst` and `algo` per track (`SeqTrack`, core/seq.h).
 
+35. **Turn 35: two-core sequencer test and the button bugs.**
+    - `tests/cores.c` now runs the new sequencer with 12+ voices (6 drum lanes, 8 synth notes, a key held): 1 core == 2 cores bit-exact; ThreadSanitizer reports only the known `sounding` flags (COZY, BARD). This does NOT cover main-loop edits racing the audio interrupt (`seq_commit_pat` slot reuse, transport from the UI): still open.
+    - Fixed, each with a gate check in `g_ui_seq` that failed before: punch-in stuck on when FX is released before the key; FX+key punch leaving you on the FX page; leaving the sequencer landing on the KEYS page; a note held while entering the sequencer never getting its note off; holding SAVE in the sequencer resetting the instrument; the chain gesture (hold SEQ, tap keys 1-4; first key starts a new chain, a tap of SEQ leaves the screen).
+    - Still open: black keys do nothing in the sequencer, drum<->synth track change reinterprets step data, the EDIT-hold overlay report (not reproduced or checked). All [HW-UNPROVEN].
+
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).

@@ -532,12 +532,20 @@ static APART void draw_layview(void)
     }
 }
 
+static uint8_t fx_from, fx_opened;   /* the page FX was pressed on: punching in goes back to it */
+
 SMALL void h1_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
-    if (ui_seq_key(key, down, btn_held))
-        return;
+    if (ui_seq_key(key, down, btn_held)) {
+        if (fx_opened && ui_seq_punching()) {    /* FX was held for a punch-in, not for its page */
+            page = fx_from;
+            fx_opened = 0;
+        }
+        if (down || !key_down[key])              /* (a key that went down as a note still gets its note off) */
+            return;
+    }
     if ((down || !key_down[key]) && layview_key(key, down))
         return;
     if (down) {
@@ -681,6 +689,9 @@ SMALL void h1_button(int btn, int down)
         return;
     if (!down) {
         btn_held &= ~(1u << btn);
+        ui_seq_button(btn, 0, btn_held);
+        if (btn == H1_BTN_FX)
+            fx_opened = 0;
         if (btn == H1_BTN_PLAY) {
             if (lv_defer && !lv_used && now - btn_ms[btn] < 600u)
                 eng_post(EV_PLAY, 0);
@@ -741,11 +752,17 @@ SMALL void h1_button(int btn, int down)
             toast("PERF OFF", 0, 0, 0, -1);
         return;
     }
-    if (ui_seq_button(btn, down, btn_held)) {
-        btn_fired[btn] = 1;
-        if (btn_held & (1u << H1_BTN_SEL)) btn_fired[H1_BTN_SEL] = 1;
-        if (btn_held & (1u << H1_BTN_SEQ)) btn_fired[H1_BTN_SEQ] = 1;
-        return;
+    {
+        int was = ui_seq_active();
+        if (ui_seq_button(btn, down, btn_held)) {
+            /* 4: taken by the sequencer. No tap on the way up, and none of the holds (1 and 2 are steps of those) */
+            btn_fired[btn] = 4;
+            if (btn_held & (1u << H1_BTN_SEL)) btn_fired[H1_BTN_SEL] = 4;
+            if (btn_held & (1u << H1_BTN_SEQ)) btn_fired[H1_BTN_SEQ] = 4;
+            if (!was && ui_seq_active())
+                page = PG_HOME;                  /* (SEL, held on the way in, had opened its page) */
+            return;
+        }
     }
     if (clear_all) {                             /* asked "TAP REC: CLEAR ALL": REC clears, anything else is a no */
         clear_all = 0;
@@ -773,7 +790,7 @@ SMALL void h1_button(int btn, int down)
         }
     }
     switch (btn) {
-    case H1_BTN_FX: open_page(PG_FX); break;
+    case H1_BTN_FX: fx_from = (uint8_t)page; fx_opened = 1; open_page(PG_FX); break;
     case H1_BTN_SEL: open_page(PG_KEYS); break;
     case H1_BTN_ENV: open_page(PG_ENV); break;
     case H1_BTN_LFO: open_page(PG_LFO); break;

@@ -40,3 +40,4 @@ int      ui_seq_button(int btn, int down, uint32_t btn_held);
 int      ui_seq_key(int key, int down, uint32_t btn_held);
 int      ui_seq_encoder(int enc, int d);
 uint32_t ui_seq_key_leds(void);
+int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */

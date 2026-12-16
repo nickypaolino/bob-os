@@ -365,8 +365,12 @@ SMALL static void load_euc_preview(void)
     uisq.euc_confirm = 0;
 }
 
+static uint8_t chain_tap;      /* SEQ went down on the chain screen and no key has been used since */
+static uint8_t chain_keys;     /* keys tapped in this hold of SEQ: the first starts the chain again */
+
 SMALL void ui_seq_init(void)
 {
+    chain_tap = chain_keys = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -386,6 +390,7 @@ SMALL void ui_seq_init(void)
 }
 
 SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE; }
+SMALL int ui_seq_punching(void) { return sq_punch_held; }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 
 SMALL void ui_seq_draw_active(void)
@@ -406,6 +411,14 @@ SMALL void ui_seq_draw_active(void)
 
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
 {
+    if (btn == H1_BTN_SEQ) {
+        if (down) chain_keys = 0;
+        else if (chain_tap) {                    /* a tap of SEQ on the chain screen goes back; a hold with keys does not */
+            chain_tap = 0;
+            if (uisq.mode == UISQ_CHAIN) uisq.mode = UISQ_GRID;
+            return 1;
+        }
+    }
     /* Global entry combos (active from ANY screen without disturbing stock single-button taps) */
     if (down && btn == H1_BTN_SEQ && (btn_held & (1u << H1_BTN_SEL))) {
         uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
@@ -457,7 +470,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         return 1;
     }
     if (btn == H1_BTN_SEL)  { uisq.mode = (uisq.mode == UISQ_TRACKS) ? UISQ_GRID : UISQ_TRACKS; return 1; }
-    if (btn == H1_BTN_SEQ)  { uisq.mode = (uisq.mode == UISQ_CHAIN) ? UISQ_GRID : UISQ_CHAIN; return 1; }
+    if (btn == H1_BTN_SEQ) {
+        if (uisq.mode == UISQ_CHAIN) chain_tap = 1;      /* (leaves on the way up, if no key is used) */
+        else uisq.mode = UISQ_CHAIN;
+        return 1;
+    }
     if (btn == H1_BTN_OCTDN && uisq.page > 0) { uisq.page--; return 1; }
     if (btn == H1_BTN_OCTUP && uisq.page < 3) { uisq.page++; return 1; }
     if (btn == H1_BTN_EDIT && uisq.mode == UISQ_TRIG) { uisq.trig_page ^= 1; return 1; }
@@ -468,7 +485,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held)
 {
     int wi = white_idx(key);
     /* Hold FX + white keys 1-4: live master Punch-In FX on ANY screen */
-    if (wi >= 0 && wi < 4 && (btn_held & (1u << H1_BTN_FX))) {
+    if (wi >= 0 && wi < 4 && ((btn_held & (1u << H1_BTN_FX)) || (!down && (sq_punch_held >> wi & 1u)))) {
         if (down) sq_punch_held |= (uint8_t)(1u << wi);
         else      sq_punch_held &= (uint8_t)~(1u << wi);
         eng_punch_set(sq_punch_held);
@@ -489,7 +506,9 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held)
     }
     if (uisq.mode == UISQ_CHAIN && wi < SQ_NPAT) {
         SeqChain *ch = seq_chain_work();
+        chain_tap = 0;
         if (btn_held & (1u << H1_BTN_SEQ)) {
+            if (!chain_keys++) seq_chain_clear(ch, (uint8_t)wi);
             seq_chain_push(ch, (uint8_t)wi);
         } else {
             seq_chain_clear(ch, (uint8_t)wi);
