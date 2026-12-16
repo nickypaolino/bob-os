@@ -1,6 +1,6 @@
 /* h1 - Phase 3 Elektron Digitakt-style 4x8x64 sequencer (built from scratch).
  *
- * SRAM-budgeted 5-slot atomic pointer-swap architecture (~18.6 KB total SRAM):
+ * SRAM-budgeted 5-slot atomic pointer-swap architecture (12,000 B of SRAM):
  *   pat_pool[5] holds 4 immutable patterns (A/B/C/D, indexed by pat_slot[0..3])
  *   plus 1 UI edit slot (work_slot). The audio ISR ONLY reads pat_pool[pat_slot[p]].
  *   The UI edits pat_pool[work_slot] via seq_edit_pat(p), then calls seq_commit_pat(p)

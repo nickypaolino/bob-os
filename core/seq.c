@@ -1,5 +1,6 @@
 /* h1 - Phase 3 Elektron Digitakt-style 4x8x64 sequencer (SRAM-budgeted 5-slot
- * atomic pointer-swap pat_pool[5]: ~18.6 KB total SRAM, zero race conditions). */
+ * atomic pointer-swap pat_pool[5]). SRAM: 12,000 B (6 x 1,744 B of patterns with the undo copy, and 1,536 B
+ * of Euclid settings). */
 #include "seq.h"
 #include "internal.h"
 
@@ -96,6 +97,8 @@ SMALL static void pat_init_defaults(SeqPat *p)
         for (s = 0; s < SQ_NSTEP; s++)
             tr->step_idx[s] = SQ_STEP_NONE;
     }
+    for (s = 0; s < SQ_NACTIVE; s++)
+        p->steps[s].ratchet = 1;                 /* (as a sanitized pattern has it: publishing changes nothing) */
     for (s = 0; s < SQ_NACTIVE - 1; s++)
         p->step_next[s] = (uint8_t)(s + 1);
     p->step_next[SQ_NACTIVE - 1] = SQ_STEP_NONE;
@@ -511,16 +514,23 @@ SMALL void seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t l
             }
         }
     } else {
+        /* What the last Euclid laid here and this one covers goes; lock-only steps stay, and so does anything
+         * entered past both lengths */
+        int own = euc_ui[pat_idx][trk][0].pulses ? euc_ui[pat_idx][trk][0].steps : 0;
+        if (steps > own) own = steps;
         euc_ui[pat_idx][trk][0].pulses = pulses;
         euc_ui[pat_idx][trk][0].steps = steps;
         euc_ui[pat_idx][trk][0].rot = rot;
         euc_ui[pat_idx][trk][0].prob = prob;
-        for (s = 0; s < SQ_NSTEP; s++) {
-            seq_step_clear(pat, trk, (uint8_t)s);
+        for (s = 0; s < own; s++) {
+            const SeqStep *cur = seq_step_get(pat, trk, (uint8_t)s);
+            if (!cur || (cur->flags & SQF_NOTE) || !(cur->flags & SQF_LOCK))
+                seq_step_clear(pat, trk, (uint8_t)s);
             if (s < steps && (((mask >> s) & 1ull) != 0ull)) {
                 SeqStep *stp = seq_step_get_mut(pat, trk, (uint8_t)s);
                 if (!stp) continue;
                 stp->flags = SQF_NOTE;
+                stp->d.notes[1] = stp->d.notes[2] = stp->d.notes[3] = 0;
                 stp->d.notes[0] = (uint8_t)((note < 128u ? note : 60u) + 1u);
                 stp->vel = 127;
                 stp->len = 4;
@@ -645,6 +655,7 @@ SMALL int seq_undo_pop(uint8_t pat_idx)
         a[i] = b[i];
         b[i] = t;
     }
+    seq_commit_pat(pat_idx);                     /* (what is restored is what plays) */
     return 1;
 }
 

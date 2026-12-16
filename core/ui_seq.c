@@ -617,8 +617,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if (btn == H1_BTN_PLAY) {
         if (btn_held & (1u << H1_BTN_REC)) {
-            if (rec_down > 1 && seq_undo_pop(uisq.pat))
-                seq_commit_pat(uisq.pat);            /* (held long on the way to PLAY: nothing is cleared) */
+            if (rec_down > 1)
+                seq_undo_pop(uisq.pat);              /* (held long on the way to PLAY: nothing is cleared) */
             rec_down = 0;
             uisq.rec_mode = (uisq.rec_mode == 2) ? 0 : 2;
             if (uisq.rec_mode == 2) {

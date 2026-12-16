@@ -99,6 +99,27 @@ int main(void)
         gate_result(pat->lock_used == 0, "seq_euclid", "zero_orphans_on_overwrite", "orphans", pat->lock_used);
     }
 
+    /* 3b. A synth Euclid keeps lock-only steps, and what was entered past its own length */
+    {
+        SeqPat *pat;
+        SeqStep *stp;
+        uint8_t v = 0;
+        int ok;
+        seq_init();
+        pat = seq_edit_pat(0);
+        stp = seq_step_get_mut(pat, 3, 1);              /* lock-only, inside */
+        stp->flags = SQF_LOCK; seq_lock_set(pat, 3, 1, 0, 70);
+        stp = seq_step_get_mut(pat, 3, 12);             /* a note, past the Euclid's 8 */
+        stp->flags = SQF_NOTE; stp->d.notes[0] = 49;
+        seq_euclid_apply(pat, 0, 3, 0, 2, 8, 0, 100, 48);
+        ok = seq_step_get(pat, 3, 1) && seq_lock_get(pat, 3, 1, 0, &v) && v == 70;
+        gate_result(ok, "seq_euclid", "lock_only_step_kept", "val", v);
+        gate_result(seq_step_get(pat, 3, 12) != NULL, "seq_euclid", "steps_past_its_length_kept", "has", seq_step_get(pat, 3, 12) != NULL);
+        seq_euclid_apply(pat, 0, 3, 0, 1, 4, 0, 100, 48);   /* shorter: its own old trigs go */
+        ok = seq_step_get(pat, 3, 4) == NULL && seq_step_get(pat, 3, 12) != NULL;
+        gate_result(ok, "seq_euclid", "shorter_euclid_leaves_none_of_its_own", "ok", ok);
+    }
+
     /* 4. Strict track & lane isolation (g_seq_isolation) */
     {
         SeqPat *pat;

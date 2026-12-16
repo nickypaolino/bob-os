@@ -99,6 +99,17 @@ int main(void)
         ok = (seq_undo_pop(0) == 1 && memcmp(seq_edit_pat(0), &before, sizeof(SeqPat)) == 0);
         ok = ok && (seq_undo_pop(0) == 1 && memcmp(seq_edit_pat(0), &after, sizeof(SeqPat)) == 0);
         gate_result(ok, "seq_chain", "undo_and_redo_exact", "ok", ok);
+
+        seq_init();                                  /* and what it restores is what plays */
+        pat0 = seq_edit_pat(0);
+        seq_euclid_apply(pat0, 0, 3, 0, 4, 16, 0, 100, 48);
+        seq_commit_pat(0);
+        seq_undo_push(0);
+        pat0 = seq_edit_pat(0);
+        seq_euclid_apply(pat0, 0, 3, 0, 9, 16, 2, 100, 60);
+        seq_commit_pat(0);
+        ok = seq_undo_pop(0) == 1 && seq_step_get(seq_live_pat(0), 3, 0) && !seq_step_get(seq_live_pat(0), 3, 2);
+        gate_result(ok, "seq_chain", "undo_is_what_plays", "ok", ok);
     }
 
     return 0;
