@@ -5,7 +5,10 @@
 #include "mathx.h"
 #include "gfx.h"
 
-#define NVOICE 8
+#define NSYN 8                   /* the synth pool: slots 0..NSYN-1 (the string engines TWANG and BARD live here) */
+#define NDRM 6                   /* the drum pool (BONK, TILT, PLUNK): slots NSYN.., never steals from the synths */
+#define NVOICE (NSYN + NDRM)
+#define VSLOT(v) ((v)->idx % NSYN)     /* a voice's slot as stock numbered it (drum slots 8.. reuse 0..): per-voice noise seeds stay bit-identical */
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
 #define NINST 16
@@ -361,7 +364,7 @@ extern volatile f32 eng_bend, eng_wheel;         /* MIDI in: the pitch bend in s
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];
-extern f32 ks_line[NVOICE][2][KS_LEN];
+extern f32 ks_line[NSYN][2][KS_LEN];
 extern uint32_t eng_rng;
 
 /* scale helper shared by UI and engine */

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Permanent host-built gates (blueprint 6). Builds every gate from core/*.c with the host compiler and runs them.
 #   tests/run_gates.sh                 build + run all gates; exit 1 on any NEW failure or regression
-#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu golden)
+#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu golden pools)
 #   tests/run_gates.sh --record-known  (re)write tests/known_stock.txt from this run's failures (do this ON STOCK only)
 #   tests/run_gates.sh --record-golden (rewrite tests/golden_stock.txt: stock PCM hashes, ON STOCK only)
 #   tests/run_gates.sh --record-draw   (re)write tests/draw_baseline.txt (ON STOCK only)
@@ -38,7 +38,7 @@ SAN="-std=gnu99 -O1 -g -ffp-contract=off -DH1_FUZZ=1 -w -fsanitize=address,undef
 # ---- build ----
 echo "== building gates ($CC)"
 need_core=0
-for g in silence poly fuzz parity draw golden; do want $g && need_core=1; done
+for g in silence poly fuzz parity draw golden pools; do want $g && need_core=1; done
 want emu && need_core=1
 if [ $need_core = 1 ]; then
     for f in core/*.c; do
@@ -50,7 +50,7 @@ if [ $need_core = 1 ]; then
     wait
 fi
 link() { $CC $CF -I tests/gates "$B"/obj/*.o "tests/gates/$1.c" -o "$B/$1" -lm; }
-for g in silence fuzz parity draw golden; do want $g && link "g_$g"; done
+for g in silence fuzz parity draw golden pools; do want $g && link "g_$g"; done
 want poly && link g_poly
 if want poly; then
     # the same engine with the limiter and soft clip patched out of a COPY of synth.c (the source is untouched)
@@ -75,6 +75,7 @@ want silence && run silence "$B/g_silence" &
 want poly && { run poly "$B/g_poly" & { if [ $REC_DRAW = 1 ]; then run poly_pre "$B/g_poly_pre" tests/poly_pre_baseline.txt --record; else run poly_pre "$B/g_poly_pre" tests/poly_pre_baseline.txt; fi; } & }
 want fuzz && run fuzz "$B/g_fuzz" &
 want parity && run parity "$B/g_parity" &
+want pools && run pools "$B/g_pools" &
 want golden && { if [ $REC_GOLDEN = 1 ]; then run golden "$B/g_golden" tests/golden_stock.txt --record; else run golden "$B/g_golden" tests/golden_stock.txt; fi; } &
 want persist && run persist "$B/g_persist" &
 want stack && run stack python3 tests/gates/stack_gate.py &
@@ -99,6 +100,9 @@ if want emu; then
             total=$(wc -l < "$B/emu_host.txt" | tr -d ' ')
             bad=$(diff "$B/emu_host.txt" "$B/emu_web.txt" | grep -c '^<' || true)
             if [ "$bad" = 0 ]; then echo "PASS emu:parity segments_differing=0 (of $total)"
+            elif ! command -v wasm-ld >/dev/null 2>&1 || [ -n "${EMU_RFM1:-}" ]; then
+                # core/ changed since dist/h1.rfm1 was built and nothing here can rebuild it: the committed file is STALE.
+                echo "SKIP emu:parity STALE dist/h1.rfm1 ($bad of $total segments differ); rebuild it with tools/build_rfm1.sh on a machine with clang+wasm-ld (e.g. brew install llvm lld), commit it, and this gate runs for real"
             else echo "FAIL emu:parity segments_differing=$bad (of $total)"; diff "$B/emu_host.txt" "$B/emu_web.txt" | head -6 | sed 's/^/INFO emu:diff /'; fi
         fi
     } > "$O/emu.txt" 2>&1

@@ -80,7 +80,7 @@ static void plunk_note(Voice *v, const Blk *b)
     uint32_t zone = sl->zone;
     f32 semis = (f32)sl->semis5 * 0.2f;
     (void)b;
-    if (!v->u[0]) v->u[0] = 0x71BE0DEu + v->idx * 977u;
+    if (!v->u[0]) v->u[0] = 0x71BE0DEu + VSLOT(v) * 977u;
     if (K.algo == 7) {                           /* DICE: any hit of them all, and where it lands is its own business */
         zone = (rng_next(&dice) >> 8) % VZ_N;
         semis = (f32)((int)((rng_next(&dice) >> 8) % 15u) - 7);

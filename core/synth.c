@@ -11,7 +11,7 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
 f32 sin_tab[SIN_N + 1];
 H1State st;
 Voice voices[NVOICE];
-f32 ks_line[NVOICE][2][KS_LEN] H1_POOL;
+f32 ks_line[NSYN][2][KS_LEN] H1_POOL;   /* (only the synth pool: the string engines are not drums) */
 uint32_t eng_rng = 0x2F6E2B1u;
 
 const InstDef *const insts[NINST] = {&inst_cozy, &inst_orbit, &inst_koi, &inst_haunt, &inst_tide,
@@ -206,27 +206,40 @@ void eng_load(int pct)
 }
 int eng_vcap(void) { return vcap; }
 static int voice_key(const Voice *v);
+/* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT, PLUNK) have their own
+ * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
+ * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
+static int is_drum(int inst) { return insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk; }
+static int pool_lo(int inst) { return is_drum(inst) ? NSYN : 0; }
+static int pool_hi(int inst) { return is_drum(inst) ? NVOICE : NSYN; }
+static int pool_cap(int inst)
+{
+    int size = pool_hi(inst) - pool_lo(inst), c = (vcap * size + NVOICE - 1) / NVOICE;
+    return c < 2 ? 2 : c > size ? size : c;
+}
+
 static void voice_on_part(int note, int part, int seq, int lay, int vel)
 {
     Voice *v = 0;
     const Blk *b;
     f32 was;
     int i, j, g, inst = PART_INST(part);
+    int lo = pool_lo(inst), hi = pool_hi(inst), pcap = pool_cap(inst);
     if (note < 0 || note > 127)
         return;
-    for (i = 0; i < NVOICE && !v; i++)
+    for (i = lo; i < hi && !v; i++)
         if (voices[i].stage && voices[i].gate && voices[i].note == note && voices[i].part == part)
             v = &voices[i];
-    for (i = j = g = 0; i < NVOICE; i++) {
+    for (i = lo, j = g = 0; i < hi; i++) {
         j += voices[i].stage != 0;
         g += voices[i].stage && voices[i].gate;
     }
-    for (i = 0; i < NVOICE && !v && j < vcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
+    for (i = lo; i < hi && !v && j < pcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
-    if (!v && g < vcap) {                        /* (and with as many held as the cap, the oldest held one) */
+    if (!v && g < pcap) {                        /* (and with as many held as the cap, the oldest held one) */
         uint32_t best = 0xFFFFFFFFu;
-        for (i = 0; i < NVOICE; i++)
+        for (i = lo; i < hi; i++)
             if (voices[i].stage && !voices[i].gate && voices[i].stamp < best) {
                 best = voices[i].stamp;
                 v = &voices[i];
@@ -234,7 +247,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     }
     if (!v) {
         uint32_t best = 0xFFFFFFFFu;
-        for (i = 0; i < NVOICE; i++)
+        for (i = lo; i < hi; i++)
             if (voices[i].stage && voices[i].stamp < best) {
                 best = voices[i].stamp;
                 v = &voices[i];
@@ -251,8 +264,9 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             p[j] = 0;
         v->serial = serial;
         v->idx = idx;
-        for (j = 0; j < KS_LEN; j++)
-            ks_line[idx][0][j] = ks_line[idx][1][j] = 0.0f;
+        if (idx < NSYN)
+            for (j = 0; j < KS_LEN; j++)
+                ks_line[idx][0][j] = ks_line[idx][1][j] = 0.0f;
     }
     v->last = was;
     v->declick = was != 0.0f;
@@ -1630,8 +1644,9 @@ static void switch_instrument(int i)
             p[j] = 0;
         voices[v].serial = serial;
         voices[v].idx = (uint8_t)v;
-        for (j = 0; j < KS_LEN; j++)
-            ks_line[v][0][j] = ks_line[v][1][j] = 0.0f;
+        if (v < NSYN)
+            for (j = 0; j < KS_LEN; j++)
+                ks_line[v][0][j] = ks_line[v][1][j] = 0.0f;
     }
     ir[i].at = blkno - 2u;                       /* (its knobs are taken as they stand, not eased from where they were) */
     for (j = 0; j < NINST; j++)

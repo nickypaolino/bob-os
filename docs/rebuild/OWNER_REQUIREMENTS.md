@@ -53,3 +53,4 @@ P0: second-core stack overflow (BUSH ≈3,000 B vs 2,816 B default, `cpu2_stack`
 - **Drum-pool instruments (6-voice pool): BONK and TILT** (owner), **plus PLUNK** (added by the agent as percussion; owner allowed it). Everything else is a synth track on the 8-voice pool. TWANG stays synth.
 - **Euclid edits change the WHOLE mix on hardware** (on the AG branch). Not reproduced on host. Phase 3 needs a track-isolation gate and an owner hardware check.
 - Owner's budget is tight: prefer small steps, minimal chatter, no re-asking.
+- **COZY's DUST noise bed: keep as COZY's character** (owner, 2026-12-15). Do not change cozy_post.

@@ -79,7 +79,7 @@ static void bonk_note(Voice *v, const Blk *b)
 {
     int type = v->note % 12, i;
     (void)b;
-    if (!v->u[0]) v->u[0] = 0xB0A7C0DEu + v->idx * 977u;
+    if (!v->u[0]) v->u[0] = 0xB0A7C0DEu + VSLOT(v) * 977u;
     v->s[8] = (f32)type;
     v->s[4] = v->s[5] = v->s[6] = v->s[7] = 1.0f;
     v->s[0] = v->s[1] = v->s[2] = v->s[3] = 0.0f;
