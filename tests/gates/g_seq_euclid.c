@@ -22,7 +22,7 @@ static void on_iso(const SeqFire *ev, void *ctx)
 {
     IsoCtx *ic = (IsoCtx *)ctx;
     uint32_t rec[4];
-    uint16_t lm = ev->st->lane_mask;
+    uint16_t lm = ev->st->d.lane_mask;
     if (ev->trk == ic->skip_trk) {
         if (ic->skip_lane_bit == 0u) return;
         lm &= (uint16_t)~ic->skip_lane_bit;
@@ -30,7 +30,10 @@ static void on_iso(const SeqFire *ev, void *ctx)
     }
     rec[0] = ev->master_tick;
     rec[1] = ((uint32_t)ev->pat << 16) | ((uint32_t)ev->trk << 8) | ev->step;
-    rec[2] = ((uint32_t)lm << 16) | ((uint32_t)ev->st->notes[0] << 8) | ev->st->vel;
+    if (ev->trk == ic->skip_trk && ic->skip_lane_bit != 0u)
+        rec[2] = ((uint32_t)lm << 16) | ev->st->vel;
+    else
+        rec[2] = ((uint32_t)lm << 16) | ((uint32_t)ev->st->d.notes[0] << 8) | ev->st->vel;
     rec[3] = ev->st->flags;
     ic->hash = fnv(rec, sizeof rec, ic->hash);
     ic->events++;
@@ -67,9 +70,9 @@ int main(void)
         /* Now shorten SNARE to 3/4: must clear steps 4..15 on SNARE only, keep KICK & CRASH & tr->len=16 */
         seq_euclid_apply(pat, 0, 1, 3, 4, 0, 100, 0);
         for (s = 0; s < 16; s++) {
-            if (pat->trk[0].steps[s].lane_mask & (1u << 0))  kick_hits++;
-            if (pat->trk[0].steps[s].lane_mask & (1u << 11)) crash_hits++;
-            if (s >= 4 && (pat->trk[0].steps[s].lane_mask & (1u << 1))) snare_stale++;
+            if (pat->trk[0].steps[s].d.lane_mask & (1u << 0))  kick_hits++;
+            if (pat->trk[0].steps[s].d.lane_mask & (1u << 11)) crash_hits++;
+            if (s >= 4 && (pat->trk[0].steps[s].d.lane_mask & (1u << 1))) snare_stale++;
         }
         ok = (kick_hits == 5 && crash_hits == 2 && snare_stale == 0 &&
               pat->trk[0].len == 16 &&
@@ -86,7 +89,7 @@ int main(void)
         pat = &seq_work()->pat[0];
         for (s = 0; s < 16; s++) {
             pat->trk[3].steps[s].flags = SQF_NOTE;
-            pat->trk[3].steps[s].notes[0] = 49;
+            pat->trk[3].steps[s].d.notes[0] = 49;
             seq_lock_set(pat, 3, (uint8_t)s, 0, 80);
             seq_lock_set(pat, 3, (uint8_t)s, 1, 40);
         }

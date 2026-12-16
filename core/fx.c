@@ -26,12 +26,13 @@ static int tone_mode;
 static f32 SRf = 44100.0f;
 static f32 sc_env, sc_gr = 1.0f;
 
-/* Punch-in master performance FX (step 1.11): hold-to-engage, off by default (bit-exact bypass). */
-#define PUNCH_BUF_N 8192u
+/* Punch-in master performance FX (step 1.11): hold-to-engage, off by default (bit-exact bypass).
+ * Repeat runs at half rate (22.05 kHz, matching echo_buf) so 185 ms fits in 16 KB of .pool SRAM. */
+#define PUNCH_BUF_N 4096u
 static int16_t punch_buf[PUNCH_BUF_N][2] H1_POOL;
-static f32 punch_env[4], punch_lp_s[2][2], punch_hp_s[2][2], punch_sh[2];
+static f32 punch_env[4], punch_lp_s[2][2], punch_hp_s[2][2], punch_sh[2], punch_rep_ol, punch_rep_or;
 static uint32_t punch_rep_len, punch_rep_pos, punch_rep_cap, punch_sh_cnt;
-static uint8_t punch_rep_was;
+static uint8_t punch_rep_was, punch_rep_tog;
 
 void fx_punch_init(void)
 {
@@ -40,8 +41,10 @@ void fx_punch_init(void)
     punch_lp_s[0][0] = punch_lp_s[0][1] = punch_lp_s[1][0] = punch_lp_s[1][1] = 0.0f;
     punch_hp_s[0][0] = punch_hp_s[0][1] = punch_hp_s[1][0] = punch_hp_s[1][1] = 0.0f;
     punch_sh[0] = punch_sh[1] = 0.0f;
+    punch_rep_ol = punch_rep_or = 0.0f;
     punch_rep_len = punch_rep_pos = punch_rep_cap = punch_sh_cnt = 0u;
     punch_rep_was = 0;
+    punch_rep_tog = 0;
 }
 
 int fx_punch_active(void)
@@ -55,11 +58,12 @@ void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
     int n, i;
     Svf lpf, hpf;
     if ((mask & PUNCH_REPEAT) && !punch_rep_was) {
-        f32 s16 = (60.0f / (bpm > 30.0f ? bpm : 120.0f)) * 0.25f * SRf;
-        uint32_t len = (uint32_t)clampf(s16, 256.0f, (f32)PUNCH_BUF_N);
+        f32 s16 = (60.0f / (bpm > 30.0f ? bpm : 120.0f)) * 0.25f * (SRf * 0.5f);
+        uint32_t len = (uint32_t)clampf(s16, 128.0f, (f32)PUNCH_BUF_N);
         punch_rep_len = len;
         punch_rep_pos = 0u;
         punch_rep_cap = 0u;
+        punch_rep_tog = 0u;
     }
     punch_rep_was = (uint8_t)((mask & PUNCH_REPEAT) != 0);
     svf_set(&lpf, 350.0f, 2.2f, 1.0f / SRf);
@@ -72,25 +76,36 @@ void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
             if (tgt == 0.0f && punch_env[i] < 1.0e-4f)
                 punch_env[i] = 0.0f;
         }
-        /* 1. Beat repeat / stutter */
+        /* 1. Beat repeat / stutter (half-rate, linearly interpolated) */
         if (punch_env[2] > 0.0f && punch_rep_len > 0u) {
+            punch_rep_tog ^= 1u;
             if (punch_rep_cap < punch_rep_len) {
-                punch_buf[punch_rep_cap][0] = (int16_t)(softclip(xl) * 32767.0f);
-                punch_buf[punch_rep_cap][1] = (int16_t)(softclip(xr) * 32767.0f);
-                punch_rep_cap++;
+                if (punch_rep_tog) {
+                    punch_buf[punch_rep_cap][0] = (int16_t)(softclip(xl) * 32767.0f);
+                    punch_buf[punch_rep_cap][1] = (int16_t)(softclip(xr) * 32767.0f);
+                    punch_rep_cap++;
+                }
             } else {
                 f32 rl = (f32)punch_buf[punch_rep_pos][0] * (1.0f / 32768.0f);
                 f32 rr = (f32)punch_buf[punch_rep_pos][1] * (1.0f / 32768.0f);
-                if (punch_rep_pos < 32u) {       /* crossfade seam */
-                    f32 t = (f32)punch_rep_pos * (1.0f / 32.0f);
-                    uint32_t prev = punch_rep_len - 32u + punch_rep_pos;
+                if (punch_rep_pos < 16u) {       /* crossfade seam */
+                    f32 t = (f32)punch_rep_pos * (1.0f / 16.0f);
+                    uint32_t prev = punch_rep_len - 16u + punch_rep_pos;
                     rl = lerpf((f32)punch_buf[prev][0] * (1.0f / 32768.0f), rl, t);
                     rr = lerpf((f32)punch_buf[prev][1] * (1.0f / 32768.0f), rr, t);
                 }
-                if (++punch_rep_pos >= punch_rep_len)
-                    punch_rep_pos = 0u;
-                xl = lerpf(xl, rl, punch_env[2]);
-                xr = lerpf(xr, rr, punch_env[2]);
+                if (punch_rep_tog) {
+                    f32 ml = (punch_rep_ol + rl) * 0.5f, mr = (punch_rep_or + rr) * 0.5f;
+                    xl = lerpf(xl, ml, punch_env[2]);
+                    xr = lerpf(xr, mr, punch_env[2]);
+                } else {
+                    punch_rep_ol = rl;
+                    punch_rep_or = rr;
+                    if (++punch_rep_pos >= punch_rep_len)
+                        punch_rep_pos = 0u;
+                    xl = lerpf(xl, rl, punch_env[2]);
+                    xr = lerpf(xr, rr, punch_env[2]);
+                }
             }
         }
         /* 2. Resonant LP sweep */

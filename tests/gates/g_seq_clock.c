@@ -21,7 +21,7 @@ static void on_fire(const SeqFire *ev, void *ctx)
         lg->ticks[lg->n] = ev->master_tick;
         lg->pats[lg->n] = ev->pat;
         lg->steps[lg->n] = ev->step;
-        lg->notes[lg->n] = ev->st->notes[0];
+        lg->notes[lg->n] = ev->st->d.notes[0];
         lg->n++;
     }
 }
@@ -58,7 +58,7 @@ int main(void)
             w->pat[0].trk[t].len = 1;
             w->pat[0].trk[t].speed = (uint8_t)t;
             w->pat[0].trk[t].steps[0].flags = SQF_NOTE;
-            w->pat[0].trk[t].steps[0].notes[0] = (uint8_t)(60 + t + 1);
+            w->pat[0].trk[t].steps[0].d.notes[0] = (uint8_t)(60 + t + 1);
         }
         seq_commit();
         seq_play(1);
@@ -81,7 +81,7 @@ int main(void)
         w->pat[0].mlen = 16;                     /* 384 ticks */
         w->pat[0].trk[0].len = 16;
         w->pat[0].trk[0].steps[0].flags = SQF_NOTE;
-        w->pat[0].trk[0].steps[0].notes[0] = 61;
+        w->pat[0].trk[0].steps[0].d.notes[0] = 61;
         w->pat[0].trk[0].steps[0].micro = -12;
         seq_commit();
         seq_play(1);
@@ -102,11 +102,11 @@ int main(void)
         w->chain[0] = 0; w->chain[1] = 1;
         w->pat[0].mlen = 16; w->pat[0].trk[0].len = 16;
         w->pat[0].trk[0].steps[0].flags = SQF_NOTE;
-        w->pat[0].trk[0].steps[0].notes[0] = 61; /* pat A = note 60 */
+        w->pat[0].trk[0].steps[0].d.notes[0] = 61; /* pat A = note 60 */
         w->pat[0].trk[0].steps[0].micro = -10;
         w->pat[1].mlen = 16; w->pat[1].trk[0].len = 16;
         w->pat[1].trk[0].steps[0].flags = SQF_NOTE;
-        w->pat[1].trk[0].steps[0].notes[0] = 73; /* pat B = note 72 */
+        w->pat[1].trk[0].steps[0].d.notes[0] = 73; /* pat B = note 72 */
         w->pat[1].trk[0].steps[0].micro = -12;
         seq_commit();
         seq_play(1);
@@ -130,9 +130,9 @@ int main(void)
         w->pat[0].mlen = 4;
         w->pat[0].swing = 75;
         w->pat[0].trk[0].len = 4;
-        w->pat[0].trk[0].steps[0].flags = SQF_NOTE; w->pat[0].trk[0].steps[0].notes[0] = 61;
-        w->pat[0].trk[0].steps[1].flags = SQF_NOTE; w->pat[0].trk[0].steps[1].notes[0] = 63;
-        w->pat[0].trk[0].steps[2].flags = SQF_NOTE; w->pat[0].trk[0].steps[2].notes[0] = 65;
+        w->pat[0].trk[0].steps[0].flags = SQF_NOTE; w->pat[0].trk[0].steps[0].d.notes[0] = 61;
+        w->pat[0].trk[0].steps[1].flags = SQF_NOTE; w->pat[0].trk[0].steps[1].d.notes[0] = 63;
+        w->pat[0].trk[0].steps[2].flags = SQF_NOTE; w->pat[0].trk[0].steps[2].d.notes[0] = 65;
         seq_commit();
         seq_play(1);
         seq_step_ticks(96, on_fire, &lg);

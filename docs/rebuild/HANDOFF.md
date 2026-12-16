@@ -116,3 +116,12 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 - **Step 3.1 (`3728e71`)**: `core/seq.h`, `core/seq.c` (4×8×64, double-buffered `SeqSnap`, rational zero-drift clock, wrap-safe negative microtiming, zero ghost notes) + `g_seq_clock` (5/5 PASS).
 - **Step 3.2**: O(1) free-list p-lock pool (`seq_lock_set/get/del`, `seq_step_clear_locks`, `seq_step_clear`, `-1` on pool full, 0 orphans), Elektron trig conditions (`FIRST/!FIRST`, `A:B`, `FILL/!FILL`, `PRE/!PRE`, `%`), slide flag, drum ratchets (`1–8` @ `1/16, 1/32, 1/64`), and `seq_track_set_inst()` (auto-updates drum/synth pool flag) + `g_seq_locks` (7/7 PASS).
 - **Next:** Step **3.3** (Euclid engine per-track AND per-12-drum-lanes, non-destructive preview/apply, strict track-isolation gate `g_seq_isolation`).
+
+## 17. Phase 3 Step 3.3 DONE + SRAM overflow fixed (-44 KB) + CI auto-push
+- **Step 3.3 (`c0e5fff`)**: Euclid engine (`seq_euclid_mask`, `seq_euclid_has_existing`, `seq_euclid_apply`) per-track AND per-12-drum-lanes, non-destructive preview/apply, orphan-free p-lock cleanup, strict track/lane isolation (`g_seq_euclid` + `g_seq_isolation` 7/7 PASS).
+- **CI SRAM fix (26,072 B overflow resolved → ~18 KB spare SRAM):**
+  - Compacted `SeqStep` (16→12 B via ISO C99 named union `d.notes`/`d.lane_mask` + `uint8_t` lock indices) and `SeqLock` (4→3 B, `SQ_NLOCKS=255`): **−27,684 B** across the 3 `SeqSnap` buffers (keeping the zero-race 3-buffer design!).
+  - `punch_buf` in `core/fx.c` moved to half-rate 22.05 kHz (`4096` stereo `int16_t` = 16 KB, matching `echo_buf`, same 185 ms repeat window): **−16,384 B**.
+  - Total SRAM saved: **−44,068 B** (zero feature loss, strict ISO C99 clean).
+- Auto-push enabled on `rebuild/main` per owner instruction after each green commit.
+- **Next:** Step **3.4** (pattern chaining helpers, copy/paste/undo + `g_seq_chain` gate).

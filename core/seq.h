@@ -15,10 +15,10 @@
 #define SQ_NSTEP  64   /* max steps per track (4 pages of 16) */
 #define SQ_NLANE  12   /* drum lanes per drum track (BONK/TILT/PLUNK) */
 #define SQ_NPOLY  4    /* polyphonic notes per synth step */
-#define SQ_NLOCKS 256  /* p-lock pool entries per pattern */
+#define SQ_NLOCKS 255  /* p-lock pool entries per pattern (uint8_t indices; 0xFF = none) */
 #define SQ_NCHAIN 16   /* max queued pattern chain length */
 #define SQ_PPQ16  24   /* master ticks per 16th-note step (96 PPQN) */
-#define SQ_LOCK_NONE 0xFFFFu
+#define SQ_LOCK_NONE 0xFFu
 
 /* Per-track rational speeds against master clock (all divide SQ_PPQ16=24 exactly) */
 enum {
@@ -57,7 +57,7 @@ enum {
 typedef struct SeqLock {
     uint8_t  param;       /* parameter ID (synth K1..K4, ENV, LFO, FX, track sends, etc.) */
     uint8_t  val;         /* 0..127 */
-    uint16_t next;        /* next lock index in pool, or SQ_LOCK_NONE */
+    uint8_t  next;        /* next lock index in pool, or SQ_LOCK_NONE */
 } SeqLock;
 
 typedef struct SeqEuc {
@@ -68,8 +68,10 @@ typedef struct SeqEuc {
 } SeqEuc;
 
 typedef struct SeqStep {
-    uint8_t  notes[SQ_NPOLY];  /* synth: 0=empty, 1..128=MIDI+1; drum: unused (use lane_mask) */
-    uint16_t lane_mask;        /* drum: bit 0..11 = lane hit */
+    union {
+        uint8_t  notes[SQ_NPOLY];  /* synth: 0=empty, 1..128=MIDI+1 */
+        uint16_t lane_mask;        /* drum: bit 0..11 = lane hit */
+    } d;
     uint8_t  vel;              /* 1..127 (default 127 = matches live key parity) */
     uint8_t  len;              /* gate length in 1/4 steps (4 = 1 full step) */
     int8_t   micro;            /* microtiming -23..+23 ticks */
@@ -77,7 +79,7 @@ typedef struct SeqStep {
     uint8_t  flags;            /* SQF_* */
     uint8_t  ratchet;          /* drum retrig count 1..8 (1 = normal) */
     uint8_t  rat_rate;         /* 0=1/16, 1=1/32, 2=1/64 */
-    uint16_t lock_head;        /* index into pat->locks[], or SQ_LOCK_NONE */
+    uint8_t  lock_head;        /* index into pat->locks[], or SQ_LOCK_NONE */
 } SeqStep;
 
 typedef struct SeqTrack {
@@ -103,8 +105,8 @@ typedef struct SeqPat {
     uint8_t  pad;
     SeqTrack trk[SQ_NTRK];
     SeqLock  locks[SQ_NLOCKS];
-    uint16_t lock_free;        /* free-list head, or SQ_LOCK_NONE */
-    uint16_t lock_used;        /* count of allocated locks (0..SQ_NLOCKS) */
+    uint8_t  lock_free;        /* free-list head, or SQ_LOCK_NONE */
+    uint8_t  lock_used;        /* count of allocated locks (0..SQ_NLOCKS) */
 } SeqPat;
 
 typedef struct SeqSnap {

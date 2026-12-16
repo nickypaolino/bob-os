@@ -131,13 +131,13 @@ int main(void)
         /* Track 0 is BONK (drum): 4x ratchet at 1/64 (rate 2 => 6 ticks) */
         pat->trk[0].len = 4;
         pat->trk[0].steps[0].flags = SQF_NOTE;
-        pat->trk[0].steps[0].lane_mask = 1u;
+        pat->trk[0].steps[0].d.lane_mask = 1u;
         pat->trk[0].steps[0].ratchet = 4;
         pat->trk[0].steps[0].rat_rate = 2;
         /* Track 3 is LAVA (synth): slide flag set, ratchet=4 ignored because synth */
         pat->trk[3].len = 4;
         pat->trk[3].steps[1].flags = SQF_NOTE | SQF_SLIDE;
-        pat->trk[3].steps[1].notes[0] = 49;
+        pat->trk[3].steps[1].d.notes[0] = 49;
         pat->trk[3].steps[1].ratchet = 4;
         seq_commit();
         seq_play(1);

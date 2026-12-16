@@ -104,7 +104,7 @@ static void pat_init_defaults(SeqPat *p)
     }
     /* Initialize free-list for p-lock pool */
     for (s = 0; s < SQ_NLOCKS - 1; s++)
-        p->locks[s].next = (uint16_t)(s + 1);
+        p->locks[s].next = (uint8_t)(s + 1);
     p->locks[SQ_NLOCKS - 1].next = SQ_LOCK_NONE;
     p->lock_free = 0;
     p->lock_used = 0;
@@ -197,7 +197,7 @@ void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
 int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val)
 {
     SeqStep *stp;
-    uint16_t cur, idx;
+    uint8_t cur, idx;
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return -1;
     stp = &pat->trk[trk].steps[step];
     for (cur = stp->lock_head; cur != SQ_LOCK_NONE && cur < SQ_NLOCKS; cur = pat->locks[cur].next) {
@@ -220,7 +220,7 @@ int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t 
 
 int seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val)
 {
-    uint16_t cur;
+    uint8_t cur;
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return 0;
     for (cur = pat->trk[trk].steps[step].lock_head; cur != SQ_LOCK_NONE && cur < SQ_NLOCKS; cur = pat->locks[cur].next) {
         if (pat->locks[cur].param == param) {
@@ -234,7 +234,7 @@ int seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, ui
 int seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param)
 {
     SeqStep *stp;
-    uint16_t cur, prev = SQ_LOCK_NONE;
+    uint8_t cur, prev = SQ_LOCK_NONE;
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return 0;
     stp = &pat->trk[trk].steps[step];
     for (cur = stp->lock_head; cur != SQ_LOCK_NONE && cur < SQ_NLOCKS; prev = cur, cur = pat->locks[cur].next) {
@@ -253,7 +253,7 @@ int seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param)
 void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step)
 {
     SeqStep *stp;
-    uint16_t cur, nxt;
+    uint8_t cur, nxt;
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return;
     stp = &pat->trk[trk].steps[step];
     cur = stp->lock_head;
@@ -274,8 +274,8 @@ void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return;
     seq_step_clear_locks(pat, trk, step);
     stp = &pat->trk[trk].steps[step];
-    for (i = 0; i < SQ_NPOLY; i++) stp->notes[i] = 0;
-    stp->lane_mask = 0;
+    for (i = 0; i < SQ_NPOLY; i++) stp->d.notes[i] = 0;
+    stp->d.lane_mask = 0;
     stp->vel = 127;
     stp->len = 4;
     stp->micro = 0;
@@ -314,7 +314,7 @@ int seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane)
         if (lane >= SQ_NLANE) return 0;
         bit = (uint16_t)(1u << lane);
         for (s = 0; s < SQ_NSTEP; s++)
-            if ((tr->steps[s].flags & SQF_NOTE) && (tr->steps[s].lane_mask & bit))
+            if ((tr->steps[s].flags & SQF_NOTE) && (tr->steps[s].d.lane_mask & bit))
                 return 1;
         return 0;
     }
@@ -353,14 +353,14 @@ void seq_euclid_apply(SeqPat *pat, uint8_t trk, uint8_t lane,
             SeqStep *stp = &tr->steps[s];
             int hit = (s < steps) && (((mask >> s) & 1ull) != 0ull);
             if (hit) {
-                uint16_t had_other = (uint16_t)(stp->lane_mask & (uint16_t)~bit);
-                stp->lane_mask |= bit;
+                uint16_t had_other = (uint16_t)(stp->d.lane_mask & (uint16_t)~bit);
+                stp->d.lane_mask |= bit;
                 stp->flags |= SQF_NOTE;
                 if (!had_other)
                     stp->cond = prob < 100u ? SQC_PROB(prob) : SQC_ALWAYS;
             } else {
-                stp->lane_mask &= (uint16_t)~bit;
-                if (stp->lane_mask == 0u) {
+                stp->d.lane_mask &= (uint16_t)~bit;
+                if (stp->d.lane_mask == 0u) {
                     stp->flags &= (uint8_t)~SQF_NOTE;
                     if (!(stp->flags & SQF_LOCK))
                         seq_step_clear_locks(pat, trk, (uint8_t)s);
@@ -377,7 +377,7 @@ void seq_euclid_apply(SeqPat *pat, uint8_t trk, uint8_t lane,
             seq_step_clear(pat, trk, (uint8_t)s);
             if (s < steps && (((mask >> s) & 1ull) != 0ull)) {
                 stp->flags = SQF_NOTE;
-                stp->notes[0] = (uint8_t)((note < 128u ? note : 60u) + 1u);
+                stp->d.notes[0] = (uint8_t)((note < 128u ? note : 60u) + 1u);
                 stp->vel = 127;
                 stp->len = 4;
                 stp->cond = prob < 100u ? SQC_PROB(prob) : SQC_ALWAYS;
