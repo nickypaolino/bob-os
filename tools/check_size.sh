@@ -25,6 +25,8 @@ if [ -z "$img" ] || [ ! -f "$img" ]; then
 fi
 size=$(wc -c < "$img" | tr -d ' ')
 echo "flash size: $img = $size B (limit $LIMIT = $SLOT - $HEADROOM reserved; $((LIMIT - size)) B spare)"
+# (on CI also as an annotation: readable through the public API, which the logs are not)
+[ -n "${GITHUB_ACTIONS:-}" ] && echo "::notice title=flash size::$size B, $((LIMIT - size)) B spare under $LIMIT"
 if [ "$size" -ge "$LIMIT" ]; then
     echo "flash size: FAIL, over the limit by $((size - LIMIT)) B" >&2
     exit 1
