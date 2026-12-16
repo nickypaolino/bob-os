@@ -17,9 +17,9 @@ New owner report (2026-12-15): **editing Euclid on one track changes the WHOLE m
 |---|---|---|
 | 1.5 DONE | Read `synth.c` voice alloc/steal (`voice_on_part`, ~l.209-303) and write a 20-line design note: where a `pool` field goes. No code. | note in HANDOFF |
 | 1.6 DONE | **Voice pools**: add `pool` (synth/drum) to Voice; NVOICE 8 → 8 synth + 6 drum; steal only within a pool. Drum pool empty = stock behaviour. | golden gate unchanged; poly/fuzz/stack/draw gates green; new gate: 8 synth voices + 6 drum voices all sound, a 9th synth note never steals a drum |
-| 1.7 | **Mixer buses**: 8 track buses summed before master; the instrument in hand plays on track 0, gain 1.0. | golden unchanged |
-| 1.8 | **Per-track send levels** (reverb, delay), default 0, into the existing shared reverb/delay (stock FX stays per-instrument for the instrument in hand until sends are set). | golden unchanged; new gate: send 0 == no change; send > 0 adds energy only to the FX path |
-| 1.9 | **Parity of live vs sequencer path** kept bit-exact when sends/pools exist (already a gate). | parity PASS |
+| 1.7 DONE | **Mixer buses**: 8 track buses summed before master; the instrument in hand plays on track 0, gain 1.0. | golden unchanged |
+| 1.8 DONE | **Per-track send levels** (reverb, delay), default 0, into the existing shared reverb/delay (stock FX stays per-instrument for the instrument in hand until sends are set). | golden unchanged; new gate: send 0 == no change; send > 0 adds energy only to the FX path |
+| 1.9 DONE | **Parity of live vs sequencer path** kept bit-exact when sends/pools exist (already a gate). | parity PASS |
 | 1.10 | **Sidechain compressor** on the master bus (Elektron-style): source track select (default kick track), threshold, ratio, attack, release, mix; mix 0 = bypass. | golden unchanged with mix 0; new gate: a kick-triggered duck of >= X dB on other tracks, recovers within release time, no clicks (max sample step), no NaN |
 | 1.11 | **Punch-in FX** (hold-to-engage master effects, e.g. filter sweep, repeat, reverb throw, bit crush), off by default. | golden unchanged when off; fuzz/silence gates still green |
 | 1.12 | **Owner hardware test**: 8 synth + 6 drum voices, 10 min, no crackle [HW-UNPROVEN until done]. Requires a device build; no toolchain on the agent side, the owner builds/flashes. | owner reports |

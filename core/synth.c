@@ -7,6 +7,7 @@
 
 void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
+void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr);
 
 f32 sin_tab[SIN_N + 1];
 H1State st;
@@ -1804,6 +1805,13 @@ static const Blk *lay_set(int part, int lay)
 #define NTRK 8
 static f32 bus[NTRK][2][CTRL];
 static uint8_t trk_of[NINST];
+static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
+static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
+void eng_track_send(int trk, int which, f32 level)
+{
+    if (trk >= 0 && trk < NTRK && (which == 0 || which == 1))
+        trk_send[trk][which] = level < 0.0f ? 0.0f : level > 1.0f ? 1.0f : level;
+}
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
     const InstDef *def;
@@ -2200,6 +2208,32 @@ static void block(f32 *L, f32 *R)
         level_out = lv;
     }
 
+    {
+        int any_r = 0, any_d = 0, t;
+        for (t = 0; t < NTRK; t++) {
+            any_r |= trk_send[t][0] != 0.0f;
+            any_d |= trk_send[t][1] != 0.0f;
+        }
+        if (any_r || any_d) {
+            for (n = 0; n < CTRL; n++)
+                sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
+            for (t = 0; t < NTRK; t++) {
+                f32 rv = trk_send[t][0], dl = trk_send[t][1];
+                if (rv != 0.0f)
+                    for (n = 0; n < CTRL; n++) {
+                        srl[n] += bus[t][0][n] * rv;
+                        srr[n] += bus[t][1][n] * rv;
+                    }
+                if (dl != 0.0f)
+                    for (n = 0; n < CTRL; n++) {
+                        sdl[n] += bus[t][0][n] * dl;
+                        sdr[n] += bus[t][1][n] * dl;
+                    }
+            }
+            fx_set_sends(any_d ? sdl : 0, any_d ? sdr : 0, any_r ? srl : 0, any_r ? srr : 0);
+        } else
+            fx_set_sends(0, 0, 0, 0);
+    }
     fx_block(L, R, &st.ip[cur_i], bpm);
 
     if (cue_p)
@@ -2372,6 +2406,8 @@ SMALL void eng_init(uint32_t sample_rate)
     }
     dsp_init();
     fx_init(SR);
+    for (i = 0; i < NTRK; i++)
+        trk_send[i][0] = trk_send[i][1] = 0.0f;
     {
         uint8_t *p = (uint8_t *)ir;
         uint32_t k;

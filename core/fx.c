@@ -57,6 +57,15 @@ static inline f32 echo_read(f32 delay)
     return (a + (b - a) * fr) * (1.0f / 32768.0f);
 }
 
+/* Per-track sends (Digitakt style): the synth hands in, for one block, the tracks' sum scaled by each track's
+ * send level, for the shared echo and the shared reverb. They add to the effects' INPUT only (the dry mix is already
+ * in l/r), so with every send at 0 (NULL) nothing changes, bit for bit. */
+static const f32 *sx_dl, *sx_dr, *sx_rl, *sx_rr;
+void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr)
+{
+    sx_dl = dl; sx_dr = dr; sx_rl = rl; sx_rr = rr;
+}
+
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
@@ -95,7 +104,7 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
     /* ECHO */
     x = (f32)ip->fx[0] * 0.01f;
     send = x * 0.85f;
-    fb = x > 0.0f ? 0.22f + 0.56f * x : 0.0f;
+    fb = x > 0.0f ? 0.22f + 0.56f * x : (sx_dl ? 0.45f : 0.0f);
     tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * 0.5f;
     while (tgt > 15800.0f)
         tgt *= 0.5f;
@@ -107,6 +116,8 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         fb_s += (fb - fb_s) * 0.02f;
         echo_t += (tgt - echo_t) * 0.0012f;
         in = (l[n] + r[n] + l[n + 1] + r[n + 1]) * 0.25f * send_s;
+        if (sx_dl)
+            in += (sx_dl[n] + sx_dr[n] + sx_dl[n + 1] + sx_dr[n + 1]) * 0.25f;
         tl = echo_read(echo_t);
         tr = echo_read(echo_t * 2.0f);
         echo_lp += (tr * fb_s - echo_lp) * 0.42f;
@@ -123,15 +134,17 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 
     /* SPACE */
     x = (f32)ip->fx[2] * 0.01f;
-    wet = x * (0.25f + 0.55f * x);
-    room = 0.74f + 0.235f * x;
-    if (x <= 0.0f && wet_s < 0.0005f)
+    wet = x > 0.0f ? x * (0.25f + 0.55f * x) : (sx_rl ? 0.5f : 0.0f);
+    room = x > 0.0f ? 0.74f + 0.235f * x : (sx_rl ? 0.85f : 0.74f);
+    if (x <= 0.0f && wet_s < 0.0005f && !sx_rl)
         return;
     for (n = 0; n < CTRL; n++) {
         f32 in, o[2];
         wet_s += (wet - wet_s) * 0.002f;
         room_s += (room - room_s) * 0.002f;
-        in = (l[n] + r[n]) * 0.03f + 1e-18f;
+        in = (x > 0.0f || !sx_rl ? (l[n] + r[n]) : 0.0f) * 0.03f + 1e-18f;
+        if (sx_rl)
+            in += (sx_rl[n] + sx_rr[n]) * 0.03f;
         for (c = 0; c < 2; c++) {
             f32 acc = 0.0f;
             for (i = 0; i < NCOMB; i++) {
