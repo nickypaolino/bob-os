@@ -106,3 +106,7 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 - `core/fx.c`: `fx_punch_block()` after sidechain and before limiter/click: resonant LP sweep (350 Hz), DJ HP sweep (1.4 kHz), tempo-synced 1/16 stereo stutter repeat (`punch_buf[8192][2]` = 32 KB `H1_POOL`, 32-sample crossfade at wrap), and 6× decimate/bit-crush. Smooth 8 ms engage/release envelope; when `mask == 0` and released, completely bypassed (zero CPU, golden 774/774 bit-identical).
 - `tests/gates/g_punch.c`: tests all 4 modes + all combined; alters audio, finite, ≤ ceiling, returns to −300 dBFS silence on release.
 - **Next:** Step **1.12** — **Owner hardware test** (8 synth + 6 drum voices, 10 min, no crackle; `[HW-UNPROVEN]` until owner builds/flashes with AC79 toolchain). Step **1.13** (second core double-buffered params) waits until 1.12 is clean on one core.
+
+## 15. Phase 3.0 Spec DONE (1.12 hardware test pending; 1.13 held)
+- Full Elektron Digitakt-style sequencer spec & 240×240 FM-1 UI mockups (Screens 1–9, exact button/encoder/key mappings, double-buffered `SeqSnap` architecture, Euclid per-12-drum-lane rebuild, `H1SQ` v7 atomic persistence, steps 3.1–3.6 & gates): [PHASE3_SEQUENCER_SPEC.md](PHASE3_SEQUENCER_SPEC.md).
+- **1.13 is HELD** per owner until 1.12 hardware test completes.
