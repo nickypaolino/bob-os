@@ -221,9 +221,11 @@ SMALL int eng_active_voices(void)
 static int voice_key(const Voice *v);
 static const Blk *trk_set(int part, int code);
 static uint8_t view_pat;                         /* the pattern whose tracks a hand's notes take, while stopped */
+static void locks_off(void);
 static const SeqPat *trk_pat(void);
 static uint8_t trk_of[NINST];                    /* the track each instrument was last put on; VT_NONE = none (the
                                                   * sends take it as T1; the sidechain does not hear it) */
+static uint8_t trk_lk[SQ_NTRK][4];               /* each track's knobs as its last trig locked them; 0xFF: not */
 static int8_t note_trk = -1;                     /* the track the note being started or let go belongs to, -1 none */
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
@@ -1846,8 +1848,10 @@ static const Blk *trk_set(int part, int code)
     const uint8_t *snd = seq_sound_get(trk_pat(), (uint8_t)(code / 13), (uint8_t)(code % 13));
     inst_touch(i);
     r->b.algo = PART_ALGO(part);
-    for (k = 0; k < 4; k++)
-        r->b.k[k] = snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
+    for (k = 0; k < 4; k++) {
+        int lk = trk_lk[code / 13][k];
+        r->b.k[k] = lk != 0xFF ? (f32)lk * 0.01f : snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
+    }
     if (r->m.kmod_k >= 0)
         r->b.k[r->m.kmod_k] = sat(r->b.k[r->m.kmod_k] + r->m.kmod);
     r->b.step = r->adv == blkno ? 0.0f : (f32)CTRL * ISR;
@@ -1891,6 +1895,11 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         return;
     eng_inst_track(tr->inst, ev->trk);
     note_trk = (int8_t)ev->trk;
+    for (i = 0; i < 4; i++)                      /* a trig's locks, until the track's next one (before its notes) */
+        trk_lk[ev->trk][i] = 0xFFu;
+    for (i = ev->st->lock_head; i < SQ_NLOCKS; i = pat->locks[i].next)
+        if (pat->locks[i].param < 4u)
+            trk_lk[ev->trk][pat->locks[i].param] = pat->locks[i].val > 100 ? 100 : pat->locks[i].val;
     eng_track_send(ev->trk, 0, (f32)tr->rev_send * 0.01f);
     eng_track_send(ev->trk, 1, (f32)tr->del_send * 0.01f);
     if (!(ev->st->flags & SQF_NOTE)) {
@@ -1957,6 +1966,18 @@ SMALL void eng_sc_set(const ScParams *p)
     sc.mix = sat(p->mix);
 }
 void eng_view_pat(int pat) { view_pat = (uint8_t)pat; }
+SMALL void eng_trk_lock(int trk, int k, int val)
+{
+    if (trk >= 0 && trk < SQ_NTRK && k >= 0 && k < 4)
+        trk_lk[trk][k] = (uint8_t)iclamp(val, 0, 100);
+}
+static void locks_off(void)
+{
+    int t, k;
+    for (t = 0; t < SQ_NTRK; t++)
+        for (k = 0; k < 4; k++)
+            trk_lk[t][k] = 0xFFu;
+}
 SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
@@ -2011,6 +2032,11 @@ static void voices_job(uint32_t mask)            /* (this is what the second cor
 
 /* the group a voice sounds in: its part, and above it its layer while that is closed (a layer still being
  * recorded sounds as the instrument does) */
+static int trk_locked(int t)
+{
+    return (trk_lk[t][0] & trk_lk[t][1] & trk_lk[t][2] & trk_lk[t][3]) != 0xFF;
+}
+
 static int voice_key(const Voice *v)
 {
     int l = v->lay;
@@ -2018,7 +2044,7 @@ static int voice_key(const Voice *v)
         int t = v->trk & 7, inst = PART_INST(v->part);
         unsigned lane = is_drum(inst) ? v->note % 12u : SQ_SOUND_TRACK;
         const SeqPat *p = trk_pat();
-        if (p->trk[t].inst == inst && seq_sound_get(p, (uint8_t)t, (uint8_t)lane))
+        if (p->trk[t].inst == inst && (seq_sound_get(p, (uint8_t)t, (uint8_t)lane) || trk_locked(t)))
             return v->part | (32 + t * 13 + (int)lane) << 8;
     }
     if (l && l <= NLAYER && !st.layer[l - 1].open && st.layer[l - 1].part == v->part)
@@ -2138,6 +2164,8 @@ static void block(f32 *L, f32 *R)
 
     {
         int sq_now = seq_playing();
+        if (sq_was != sq_now)
+            locks_off();
         if (!sq_was && sq_now) {                 /* one player at a time: the old loop and steps stop for this one */
             if (step_playing)
                 step_stop();
@@ -2672,6 +2700,7 @@ SMALL void eng_init(uint32_t sample_rate)
     for (i = 0; i < NINST; i++)
         trk_of[i] = VT_NONE;
     note_trk = -1;
+    locks_off();
     view_pat = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
     punch_mask = 0;

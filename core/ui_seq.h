@@ -30,6 +30,7 @@ typedef struct UiSeqView {
     uint8_t euc_prob;
     uint8_t euc_confirm;  /* 1 = show OVERWRITE? prompt */
     uint8_t play_step;    /* current playhead step 0..63 (0xFF = stopped) */
+    uint8_t hold_step;    /* a step key held on the grid: its step 0..63, for the p-lock view; 0xFF = none */
 } UiSeqView;
 
 void     ui_seq_draw(const UiSeqView *v);

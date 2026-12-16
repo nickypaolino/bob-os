@@ -233,6 +233,81 @@ static void sounds(void)
     }
 }
 
+/* ---- 3.3: locks -------------------------------------------------------------------------- */
+static void locks(void)
+{
+    static float ref[N];
+    const SeqPat *p;
+    uint8_t v = 0;
+    int i, n;
+
+    fresh();                                      /* two kicks; the second locked in pitch */
+    hit(0, 0, 0);
+    hit(0, 4, 0);
+    render_play();
+    memcpy(ref, L, sizeof L);
+    fresh();
+    hit(0, 0, 0);
+    hit(0, 4, 0);
+    {
+        SeqPat *w = seq_edit_pat(0);
+        seq_lock_set(w, 0, 4, 0, 100);
+        seq_commit_pat(0);
+    }
+    render_play();
+    gate_result(crossings(L, N / 2 + N / 50, N * 3 / 4) > crossings(ref, N / 2 + N / 50, N * 3 / 4) * 6 / 5, "step3",
+                "a_lock_changes_its_step", "crossings", crossings(L, N / 2 + N / 50, N * 3 / 4));
+    {
+        int was = crossings(ref, N / 50, N / 4), is = crossings(L, N / 50, N / 4);
+        gate_result(is >= was - 2 && is <= was + 2, "step3", "and_not_the_step_before", "crossings_off", is - was);
+    }
+
+    fresh();                                      /* hold a step, turn a knob */
+    enter_seq();
+    key_tap(0);                                   /* step 1: the kick */
+    h1_key(0, 1); go(3);
+    h1_encoder(H1_ENC_K1, 10);
+    h1_key(0, 0); go(3);
+    p = seq_live_pat(0);
+    gate_result(seq_lock_get(p, 0, 0, 0, &v) && v == KNOBS(p->trk[0].inst, 0)[0] + 20 && p->trk[0].len == 16 &&
+                seq_step_get(p, 0, 0) && (seq_step_get(p, 0, 0)->flags & SQF_NOTE), "step3", "hold_step_turn_knob_locks_it", "val", v);
+    key_tap(4);                                   /* step 3 put in, and tapped out again */
+    key_tap(4);
+    gate_result(seq_step_get(seq_live_pat(0), 0, 2) == NULL, "step3", "a_tap_still_takes_a_step_out", "used", seq_live_pat(0)->step_used);
+    h1_key(0, 1); go(150); h1_key(0, 0); go(3);   /* held a second and let go: a look */
+    gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "step3", "a_held_step_is_not_taken_out", "used", seq_live_pat(0)->step_used);
+    h1_key(0, 1); go(3);
+    tap_b(H1_BTN_EDIT);
+    h1_key(0, 0); go(3);
+    p = seq_live_pat(0);
+    gate_result(!seq_lock_get(p, 0, 0, 0, &v) && seq_step_get(p, 0, 0) && p->lock_used == 0 && ui_seq_mode() == UISQ_GRID,
+                "step3", "edit_on_a_held_step_clears_its_locks", "used", p->lock_used);
+
+    h1_key(0, 1); go(3);                          /* the pool runs out: said */
+    for (i = 0; i < SQ_NLOCKS; i++) {
+        SeqPat *w = seq_edit_pat(0);
+        seq_lock_set(w, 3, (uint8_t)(i / 4), (uint8_t)(i % 4), 1);
+        seq_commit_pat(0);
+    }
+    h1_encoder(H1_ENC_K2, 1);
+    h1_key(0, 0); go(3);
+    gate_result(!strcmp(h1_toast_now(), "LOCKS FULL"), "step3", "locks_full_is_said", "used", seq_live_pat(0)->lock_used);
+
+    fresh();                                      /* LIVE REC: the knob is written as the steps pass */
+    enter_seq();
+    tap_b(H1_BTN_PLAY);
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    go(40);
+    h1_encoder(H1_ENC_K3, 5);
+    for (i = 0; i < 30; i++)
+        go(1);
+    go(100);
+    p = seq_live_pat(0);
+    for (i = 0, n = 0; i < 16; i++)
+        n += seq_lock_get(p, 0, (uint8_t)i, 2, &v);
+    gate_result(n >= 1 && n <= 4 && p->trk[0].len == 16 && seq_sound_get(p, 0, 0) == NULL, "step3", "live_rec_captures_a_knob", "steps", n);
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -254,5 +329,6 @@ int main(void)
     run(mixer, "mixer");
     run(shared_instrument, "shared_instrument");
     run(sounds, "sounds");
+    run(locks, "locks");
     return 0;
 }

@@ -124,6 +124,19 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
 static const uint8_t BK_KEY[11]  = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 static const uint8_t BK_LANE[11] = {0, 2, 3, 6, 10, 4, 7, 1, 8, 9, 11};
 
+static uint8_t sound_lane(const SeqTrack *tr, uint8_t lane) { return tr->is_drum ? lane : SQ_SOUND_TRACK; }
+
+/* the four knobs the picked track (or lane) plays on: its own, else the instrument's; 1 when its own */
+SMALL static int sound_knobs(const SeqPat *pat, uint8_t trk, uint8_t lane, uint8_t k[4])
+{
+    const SeqTrack *tr = &pat->trk[trk];
+    const uint8_t *s = seq_sound_get(pat, trk, sound_lane(tr, lane));
+    int i;
+    for (i = 0; i < 4; i++)
+        k[i] = s ? s[i] : KNOBS(tr->inst, tr->algo)[i];
+    return s != 0;
+}
+
 /* ---- Screen 1: SEQ GRID (Synth & Drum views) ------------------------------------------- */
 SMALL static void draw_grid(const UiSeqView *v)
 {
@@ -178,6 +191,24 @@ SMALL static void draw_grid(const UiSeqView *v)
         if (play)   g_rect(x + 3.0f, y + 50.0f, 18.0f, 3.0f, 1.0f);
     }
 
+    if (v->hold_step != 0xFFu) {                 /* a step held: the knobs are its locks */
+        const InstDef *def = insts[tr->inst];
+        uint8_t k[4], lk;
+        char num[4][8], nm[24];
+        sound_knobs(pat, v->trk, v->lane, k);
+        for (i = 0; i < 4; i++) {
+            if (seq_lock_get(pat, v->trk, v->hold_step, (uint8_t)i, &lk)) {
+                k[i] = lk;
+                g_rect(4.0f + (f32)i * 60.0f, 197.0f, 52.0f, 36.0f, 0.28f);
+                draw_box(4.0f + (f32)i * 60.0f, 197.0f, 52.0f, 36.0f, 1.6f, 1.0f);
+            }
+            u_puti(num[i], k[i]);
+        }
+        p = u_puts(nm, "STEP "); p = u_puti(p, (int)v->hold_step + 1); u_puts(p, ": TURN TO LOCK");
+        g_text(120.0f, 184.0f, nm, 8.0f, 1.3f, 1.0f, 1);
+        draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
+        return;
+    }
     u_puti(s0, tr->len);
     u_puts(s1, SPD_NM[tr->speed < SQ_NSPEED ? tr->speed : SQ_SPD_1]);
     p = u_puti(s2, pat->swing); u_puts(p, "%");
@@ -316,7 +347,7 @@ SMALL static void draw_trig(const UiSeqView *v)
     /* Lock summary */
     p = u_puts(sub, "POOL "); p = u_puti(p, pat->lock_used); p = u_puts(p, "/"); u_puti(p, SQ_NLOCKS);
     g_text(14.0f, 140.0f, sub, 8.5f, 1.1f, 0.65f, 0);
-    g_text(14.0f, 158.0f, "TURN K1-K4 TO P-LOCK", 7.5f, 1.0f, 0.42f, 0);
+    g_text(14.0f, 158.0f, "HOLD IT ON THE GRID TO LOCK", 7.5f, 1.0f, 0.42f, 0);
 
     if (v->trig_page == 0) {
         if (stp && !tr->is_drum && stp->d.notes[0]) fmt_note(s0, (uint8_t)(stp->d.notes[0] - 1u));
@@ -335,19 +366,6 @@ SMALL static void draw_trig(const UiSeqView *v)
 }
 
 /* ---- Screen 6: SOUND (a synth track's, or one drum lane's, own four knobs) -------------- */
-static uint8_t sound_lane(const SeqTrack *tr, uint8_t lane) { return tr->is_drum ? lane : SQ_SOUND_TRACK; }
-
-/* the four knobs the picked track (or lane) plays on: its own, else the instrument's; 1 when its own */
-SMALL static int sound_knobs(const SeqPat *pat, uint8_t trk, uint8_t lane, uint8_t k[4])
-{
-    const SeqTrack *tr = &pat->trk[trk];
-    const uint8_t *s = seq_sound_get(pat, trk, sound_lane(tr, lane));
-    int i;
-    for (i = 0; i < 4; i++)
-        k[i] = s ? s[i] : KNOBS(tr->inst, tr->algo)[i];
-    return s != 0;
-}
-
 SMALL static void draw_sound(const UiSeqView *v)
 {
     const SeqPat *pat = seq_live_pat(v->pat);
@@ -487,9 +505,24 @@ static uint8_t want_chain;     /* SEQ went down off the patterns screen: a singl
 static uint8_t page_picked;    /* OCT- / OCT+ chose the page while playing: it stays put */
 static uint8_t edit_down;      /* EDIT: 1 down with nothing else since (a tap on the way up), 2 used */
 
+/* Step keys held on the grid (a bit a white key, the steps of hold_page on hold_trk). A held step takes the knobs as
+ * locks; a tap of one that was there takes it out, on the way up */
+static uint16_t held_keys, held_fresh, held_used;
+static uint8_t hold_page, hold_trk, hold_pat;
+static uint32_t held_ms[16];
+#define STEP_TAP_MS 600u       /* held longer than this, it is a look at the step: nothing is taken out */
+/* LIVE REC: knobs being turned are written into the steps as they pass, a little while after the last turn */
+static uint8_t live_knobs, live_ttl, live_step, live_val[4];
+#define LIVE_TTL 30u           /* frames */
+static int held_here(void);
+static void live_locks(void);
+
 SMALL void ui_seq_init(void)
 {
     armed = page_picked = edit_down = 0;
+    held_keys = held_fresh = held_used = 0;
+    live_knobs = live_ttl = 0;
+    uisq.hold_step = 0xFFu;
     int i;
     for (i = 0; i < SQ_NHELD; i++)
         sq_held[i].key = 0;
@@ -558,8 +591,73 @@ SMALL void ui_seq_draw_active(void)
         page_picked = 0;
         uisq.play_step = 0xFFu;
     }
+    if (live_ttl) {
+        if (uisq.rec_mode != 2 || !seq_playing())
+            live_ttl = 0;
+        else {
+            if (live_step != uisq.play_step)
+                live_locks();
+            live_ttl--;
+        }
+        if (!live_ttl)
+            live_knobs = 0;
+    }
+    uisq.hold_step = 0xFFu;
+    if (held_here()) {
+        int i;
+        for (i = 15; i >= 0; i--)
+            if (held_keys >> i & 1u)
+                uisq.hold_step = (uint8_t)(hold_page * 16u + (uint8_t)i);
+    }
     eng_view_pat(uisq.pat);
     ui_seq_draw(&uisq);
+}
+
+static int held_here(void)
+{
+    return held_keys && uisq.mode == UISQ_GRID && uisq.trk == hold_trk && uisq.pat == hold_pat;
+}
+
+/* a knob locked on a step (an empty step becomes lock-only). Returns 0 when there was no room */
+SMALL static int put_lock(SeqPat *pat, uint8_t trk, uint8_t s, int k, int val)
+{
+    SeqStep *stp = seq_step_get_mut(pat, trk, s);
+    if (!stp)
+        return 0;
+    if (seq_lock_set(pat, trk, s, (uint8_t)k, (uint8_t)val)) {
+        if (stp->lock_head == SQ_LOCK_NONE && !(stp->flags & SQF_NOTE))
+            seq_step_clear(pat, trk, s);
+        h1_toast("LOCKS FULL");
+        return 0;
+    }
+    if (!(stp->flags & SQF_NOTE))
+        stp->flags |= SQF_LOCK;
+    return 1;
+}
+
+/* what a step's knob stands at: its lock, else the track's (lane's) sound */
+SMALL static int step_knob(const SeqPat *pat, uint8_t s, int k)
+{
+    uint8_t v[4], lk;
+    sound_knobs(pat, uisq.trk, uisq.lane, v);
+    return seq_lock_get(pat, uisq.trk, s, (uint8_t)k, &lk) ? lk : v[k];
+}
+
+/* LIVE REC: the turned knobs into the step the playhead is on */
+SMALL static void live_locks(void)
+{
+    SeqPat *pat;
+    int k;
+    if (uisq.play_step == 0xFFu)
+        return;
+    pat = seq_edit_pat(uisq.pat);
+    for (k = 0; k < 4; k++)
+        if (live_knobs >> k & 1u) {
+            put_lock(pat, uisq.trk, uisq.play_step, k, live_val[k]);
+            eng_trk_lock(uisq.trk, k, live_val[k]);
+        }
+    live_step = uisq.play_step;
+    seq_commit_pat(uisq.pat);
 }
 
 /* lane 0..11 of a drum track, or (-1) everything on a track */
@@ -748,10 +846,25 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && uisq.mode == UISQ_GRID && uisq.rec_mode != 1)
         return 0;                                    /* LIVE REC: the octave of what is played */
+    if ((btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) && held_here()) return 1;
     if (btn == H1_BTN_OCTDN && uisq.page > 0) { uisq.page--; page_picked = 1; return 1; }
     if (btn == H1_BTN_OCTUP && uisq.page < 3) { uisq.page++; page_picked = 1; return 1; }
     if (btn == H1_BTN_EDIT) {
-        if (uisq.mode == UISQ_TRIG) uisq.trig_page ^= 1;
+        if (held_here()) {                           /* held steps: their locks come off */
+            SeqPat *pat = seq_edit_pat(uisq.pat);
+            int i;
+            for (i = 0; i < 16; i++)
+                if (held_keys >> i & 1u) {
+                    uint8_t s = (uint8_t)(hold_page * 16u + (uint8_t)i);
+                    const SeqStep *stp = seq_step_get(pat, uisq.trk, s);
+                    seq_step_clear_locks(pat, uisq.trk, s);
+                    if (stp && !(stp->flags & SQF_NOTE))
+                        seq_step_clear(pat, uisq.trk, s);
+                }
+            held_used |= held_keys;
+            seq_commit_pat(uisq.pat);
+            h1_toast("LOCKS CLEARED");
+        } else if (uisq.mode == UISQ_TRIG) uisq.trig_page ^= 1;
         else edit_down = 1;
     }
     return 1;
@@ -897,6 +1010,31 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
     return 1;
 }
 
+/* A trig on the grid's picked lane (a synth: the note) put in, or taken out */
+SMALL static void step_toggle(uint8_t s)
+{
+    SeqPat *pat = seq_edit_pat(uisq.pat);
+    const SeqStep *cur = seq_step_get(pat, uisq.trk, s);
+    SeqStep *stp;
+    if (pat->trk[uisq.trk].is_drum) {
+        uint16_t bit = (uint16_t)(1u << uisq.lane);
+        if (cur && (cur->flags & SQF_NOTE) && (cur->d.lane_mask & bit)) {
+            stp = seq_step_get_mut(pat, uisq.trk, s);
+            stp->d.lane_mask &= (uint16_t)~bit;
+            if (!stp->d.lane_mask) seq_step_clear(pat, uisq.trk, s);
+        } else {
+            stp = seq_step_get_mut(pat, uisq.trk, s);
+            if (stp) { stp->flags |= SQF_NOTE; stp->d.lane_mask |= bit; }
+        }
+    } else if (cur && (cur->flags & SQF_NOTE)) {
+        seq_step_clear(pat, uisq.trk, s);
+    } else {
+        stp = seq_step_get_mut(pat, uisq.trk, s);
+        if (stp) { stp->flags = SQF_NOTE; stp->d.notes[0] = (uint8_t)(sq_last_note + 1u); stp->vel = 127; stp->len = 4; }
+    }
+    seq_commit_pat(uisq.pat);
+}
+
 SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
 {
     int wi = white_idx(key);
@@ -931,6 +1069,13 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         bk_ms = ms;
         if (uisq.mode == UISQ_EUCLID)
             load_euc_preview();
+        return 1;
+    }
+    if (!down && wi >= 0 && (held_keys >> wi & 1u)) {  /* a step key let go */
+        uint16_t bit = (uint16_t)(1u << wi);
+        if (held_here() && !((held_fresh | held_used) & bit) && ms - held_ms[wi] < STEP_TAP_MS)
+            step_toggle((uint8_t)(hold_page * 16u + (uint8_t)wi));
+        held_keys &= (uint16_t)~bit;
         return 1;
     }
     if (!down || wi < 0) return 1;
@@ -991,29 +1136,25 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             uisq.mode = UISQ_TRIG;
             return 1;
         }
-        if (tr->is_drum) {
-            uint16_t bit = (uint16_t)(1u << uisq.lane);
+        /* a step that is there stays until the key comes up (ui_seq: a tap takes it out; held, it takes locks) */
+        if (!held_here())
+            held_keys = 0;
+        hold_page = uisq.page;
+        hold_trk = uisq.trk;
+        hold_pat = uisq.pat;
+        held_keys |= (uint16_t)(1u << wi);
+        held_fresh &= (uint16_t)~(1u << wi);
+        held_used &= (uint16_t)~(1u << wi);
+        held_ms[wi] = ms;
+        {
             const SeqStep *cur = seq_step_get(pat, uisq.trk, s);
-            if (cur && (cur->flags & SQF_NOTE) && (cur->d.lane_mask & bit)) {
-                SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
-                if (stp) {
-                    stp->d.lane_mask &= (uint16_t)~bit;
-                    if (!stp->d.lane_mask) seq_step_clear(pat, uisq.trk, s);
-                }
-            } else {
-                SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
-                if (stp) { stp->flags |= SQF_NOTE; stp->d.lane_mask |= bit; }
-            }
-        } else {
-            const SeqStep *cur = seq_step_get(pat, uisq.trk, s);
-            if (cur && (cur->flags & SQF_NOTE)) {
-                seq_step_clear(pat, uisq.trk, s);
-            } else {
-                SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
-                if (stp) { stp->flags = SQF_NOTE; stp->d.notes[0] = (uint8_t)(sq_last_note + 1u); stp->vel = 127; stp->len = 4; }
+            int there = cur && ((cur->flags & SQF_NOTE) ? !tr->is_drum || (cur->d.lane_mask >> uisq.lane & 1u)
+                                                       : cur->lock_head != SQ_LOCK_NONE);
+            if (!there) {
+                held_fresh |= (uint16_t)(1u << wi);
+                step_toggle(s);
             }
         }
-        seq_commit_pat(uisq.pat);
         return 1;
     }
     return 1;
@@ -1111,6 +1252,28 @@ SMALL int ui_seq_encoder(int enc, int d)
             s[enc - H1_ENC_K1] = (uint8_t)iclamp((int)s[enc - H1_ENC_K1] + d * 2, 0, 100);
         else
             h1_toast("SOUNDS FULL"), commit = 0;
+    } else if (uisq.mode == UISQ_GRID && enc >= H1_ENC_K1 && enc <= H1_ENC_K4 && held_here()) {
+        int k = enc - H1_ENC_K1, i;                  /* p-locks on the held steps */
+        for (i = 0; i < 16; i++)
+            if (held_keys >> i & 1u) {
+                uint8_t s = (uint8_t)(hold_page * 16u + (uint8_t)i);
+                if (put_lock(pat, uisq.trk, s, k, iclamp(step_knob(pat, s, k) + d * 2, 0, 100)))
+                    held_used |= (uint16_t)(1u << i);
+            }
+    } else if (uisq.mode == UISQ_GRID && uisq.rec_mode == 2 && enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
+        int k = enc - H1_ENC_K1;                     /* LIVE REC: the sound, written as it passes */
+        uint8_t v[4], *s_;
+        sound_knobs(pat, uisq.trk, uisq.lane, v);
+        if (seq_playing() && uisq.play_step != 0xFFu) {
+            if (!(live_knobs >> k & 1u))
+                live_val[k] = (uint8_t)step_knob(pat, uisq.play_step, k);
+            live_val[k] = (uint8_t)iclamp((int)live_val[k] + d * 2, 0, 100);
+            live_knobs |= (uint8_t)(1u << k);
+            live_ttl = LIVE_TTL;
+            live_locks();                            /* (commits) */
+            commit = 0;
+        } else if ((s_ = seq_sound_mut(pat, uisq.trk, sound_lane(tr, uisq.lane), v)) != 0)
+            s_[k] = (uint8_t)iclamp((int)s_[k] + d * 2, 0, 100);
     } else if (uisq.mode == UISQ_GRID) {
         if (enc == H1_ENC_K1) tr->len = (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP);
         else if (enc == H1_ENC_K2) tr->speed = (uint8_t)iclamp((int)tr->speed + d, 0, SQ_NSPEED - 1);

@@ -380,6 +380,7 @@ typedef struct ScParams {
 
 enum { PUNCH_LP = 1 << 0, PUNCH_HP = 1 << 1, PUNCH_REPEAT = 1 << 2, PUNCH_CRUSH = 1 << 3 };
 void eng_inst_track(int inst, int trk);
+void eng_trk_lock(int trk, int k, int val);   /* a knob of a track as locked from now to its next trig (LIVE REC) */
 void eng_view_pat(int pat);      /* the pattern a hand's track notes take their mixer and sound from while stopped */
 void eng_track_send(int trk, int which, f32 level);   /* per-track send to the shared reverb (0) or delay (1), 0..1 */
 void eng_sc_set(const ScParams *p);
