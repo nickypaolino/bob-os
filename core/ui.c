@@ -1087,17 +1087,19 @@ SMALL static void set_tempo(int bpm)
 
 /* Tap tempo: GLO tapped three times or more, each within 1.5 s of the one before (40 BPM and up). The first
  * two taps do what they always did (the GLO page, and back), and from the third the page stays up */
-#define TAP_GAP_MS 1500u
+#define TAP_GAP_MS 1200u
 static uint32_t tap_first, tap_last;
 static uint8_t tap_n;
 SMALL static int glo_tap(void)                    /* 1: this tap set the tempo */
 {
-    if (!tap_n || now - tap_last > TAP_GAP_MS || tap_n > 16u) {
+    uint32_t d = now - tap_last, g = tap_n > 1u ? (tap_last - tap_first) / (tap_n - 1u) : d;
+    /* four even taps: opening and closing the GLO page is not tapping */
+    if (!tap_n || d > TAP_GAP_MS || tap_n > 16u || d * 4u > g * 5u || d * 4u < g * 3u) {
         tap_n = 0;
         tap_first = now;
     }
     tap_last = now;
-    if (++tap_n < 3u || now == tap_first)
+    if (++tap_n < 4u || now == tap_first)
         return 0;
     set_tempo((int)((60000u * (uint32_t)(tap_n - 1u) + (now - tap_first) / 2u) / (now - tap_first)));
     return 1;
