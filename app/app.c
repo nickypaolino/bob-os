@@ -2,6 +2,7 @@
  * passes the panel in, and the sound, the lights and the changed parts of the picture out. */
 #include "app.h"
 #include "../core/h1.h"
+#include "../core/seq.h"
 
 /* ---- the screen: 8-bit ink through the palette into RGB565, band by band -------------------- */
 #define BAND_ROWS 20                     /* the core never asks for a taller rectangle */
@@ -278,6 +279,9 @@ static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
 typedef char loop_fits_a_slot[H1_LOOP_MAX + H1_SONG_MAX <= RING_SLOT_BYTES - RING_BODY ? 1 : -1];
 typedef char ring_in_the_data_area[RING_BASE >= PLAT_DATA_LO ? 1 : -1];
 typedef char songs_in_the_data_area_under_the_ring[SEQ_STORE_LO >= PLAT_DATA_LO && SEQ_STORE_HI <= RING_BASE ? 1 : -1];
+
+typedef char a_store_object_each[SEQ_STORE_N == SQ_STORE_OBJS ? 1 : -1];
+typedef char a_song_part_fits_the_buffer[PLAT_STORE_MAX / 4 * 4 >= SQ_PART_MAX ? 1 : -1];
 
 static uint32_t blob[PLAT_STORE_MAX / 4];   /* words: the store fills it, the core reads it. At the start the state and
                                              * the loop; after that the songs' (main loop only) */
