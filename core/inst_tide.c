@@ -101,7 +101,7 @@ static void tide_render(Voice *v, const Blk *b, f32 *out, int n)
 #define NLINE 9
 #define NPT 44
 #define NBG 12
-static f32 swell[NVOICE], swx[NVOICE], lev, sea_ph[3], bolt_t, bolt_x, comet_u, comet_v, eye_x, eye_xv, eye_o, hz_y = 128.0f, hz_v;
+static f32 swell[NSYN], swx[NSYN], lev, sea_ph[3], bolt_t, bolt_x, comet_u, comet_v, eye_x, eye_xv, eye_o, hz_y = 128.0f, hz_v;
 static f32 gyre, hole_ey, hole_tw;
 static uint32_t seen, bolt_seed;
 static f32 bg[NBG][2];
@@ -273,7 +273,7 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
 static void tide_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, glow = vis->k[0], drift = vis->k[2], surge = vis->k[3], mt = smooth01(vis->algo_t);
-    f32 H, mx = 152.0f, my, big, ab, want[NVOICE] = {0};
+    f32 H, mx = 152.0f, my, big, ab, want[NSYN] = {0};
     int i, j, k;
 
     if (!bg_ready) {
@@ -290,7 +290,7 @@ static void tide_draw(const Vis *vis)
         bolt_t = 0.0f;
         hz_y = vis->algo == 7 ? 56.0f : 128.0f;
         hz_v = 0.0f;
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < NSYN; i++)
             swell[i] = 0.0f;
     }
     lev += (minf(1.0f, vis->level * 3.5f) - lev) * minf(1.0f, dt * 6.0f);
@@ -307,7 +307,7 @@ static void tide_draw(const Vis *vis)
     bolt_t = maxf(0.0f, bolt_t - dt);
     comet_v -= comet_v * minf(1.0f, dt * 2.5f);
     comet_u = fractf(comet_u + dt * (0.012f + comet_v));
-    for (i = 0; i < NVOICE; i++) {
+    for (i = 0; i < NSYN; i++) {
         if (vis->v[i].on) {
             want[i] = vis->v[i].env;
             swx[i] = key_x(vis->v[i].pitch);
@@ -327,7 +327,7 @@ static void tide_draw(const Vis *vis)
     if (mt < 1.0f)
         sky(vis->algo_prev, 1.0f - mt, vis, mx, my, H);
     sky(vis->algo, mt, vis, mx, my, H);
-    for (i = 0; i < NVOICE; i++)                 /* a star for every sounding note, above its swell */
+    for (i = 0; i < NSYN; i++)                 /* a star for every sounding note, above its swell */
         if (swell[i] > 0.02f) {
             f32 sy = 14.0f + fractf((f32)i * 0.618f + 0.1f) * (H - 50.0f);
             star(swx[i], sy, (3.0f + 6.0f * swell[i]) * (0.85f + 0.15f * sin_turns(t * 1.3f + (f32)i * 0.2f)), sat(swell[i] * 3.0f));
@@ -357,7 +357,7 @@ static void tide_draw(const Vis *vis)
             y = amp * (sin_turns(x * wl + dir * sea_ph[0] + u * 1.7f) + 0.5f * sin_turns(x * wl * 1.9f - dir * sea_ph[1] + u * 0.6f));
             if (drift > 0.01f)
                 y += amp * drift * (0.45f * sin_turns(x * wl * 2.7f + sea_ph[2] * 3.0f + u * 2.0f) + 0.3f * sin_turns(x * wl * 4.1f - sea_ph[1] * 4.0f + u));
-            for (i = 0; i < NVOICE; i++)
+            for (i = 0; i < NSYN; i++)
                 if (swell[i] > 0.01f) {
                     f32 d = (x - swx[i]) / (16.0f + 22.0f * u);
                     if (d > -2.0f && d < 2.0f) {

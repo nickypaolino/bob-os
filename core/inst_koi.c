@@ -171,7 +171,7 @@ typedef struct Rip { f32 x, y, age, hard; } Rip;
 static Fish fish[NFISH];
 static Rip rip[NRIP];
 static struct { f32 x, y, age; } drop[NDROP];
-static uint32_t vser[NVOICE];
+static uint32_t vser[NSYN];
 static f32 kR, bloom, drop_acc, pad_kick[5];
 static int rip_i, drop_i;
 
@@ -482,7 +482,7 @@ static APART void frog_run(const Vis *vis)
     int i;
     {
         int held = 0;
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < NSYN; i++)
             held += vis->v[i].on && vis->v[i].gate && !vis->v[i].seq;
         if (held < 2)
             frog_done = 0;
@@ -533,13 +533,13 @@ static SMALL void koi_draw(const Vis *vis)
         for (i = 0; i < NFISH; i++) fish_place(&fish[i], i, kR * 0.8f);
         for (i = 0; i < NRIP; i++) rip[i].age = 1e3f;
         for (i = 0; i < NDROP; i++) drop[i].age = 1.0f;
-        for (i = 0; i < NVOICE; i++) vser[i] = vis->v[i].serial;
+        for (i = 0; i < NSYN; i++) vser[i] = vis->v[i].serial;
         for (i = 0; i < 5; i++) pad_kick[i] = 0.0f;
         bloom = mallet;
         frog = 0.0f;
     }
     kR += (FK[algo].R - kR) * minf(1.0f, dt * 2.5f);
-    for (i = 0; i < NVOICE; i++)
+    for (i = 0; i < NSYN; i++)
         if (vis->v[i].serial != vser[i]) {
             vser[i] = vis->v[i].serial;
             if (vis->v[i].on)

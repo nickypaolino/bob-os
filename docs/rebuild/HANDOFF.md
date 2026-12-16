@@ -125,3 +125,13 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
   - Total SRAM saved: **−44,068 B** (zero feature loss, strict ISO C99 clean).
 - Auto-push enabled on `rebuild/main` per owner instruction after each green commit.
 - **Next:** Step **3.4** (pattern chaining helpers, copy/paste/undo + `g_seq_chain` gate).
+
+## 18. Phase 3 Step 3.4 DONE + Linked SRAM Fixed (-19,944 B → CI GREEN) + Step 3.6 SRAM Plan
+- **Step 3.4**: `seq_chain_clear/push`, `seq_copy_step/page/track/pat` (deep-copies p-locks, reports `-1` if pool full), `seq_undo_push/pop` (in-place swap undo/redo, 0 extra SRAM) + `g_seq_chain` (6/6 PASS).
+- **Linked SRAM fix (−19,944 B recovered → clears 9,688 B overflow + 8,192 B `pool_spare` with +2,064 B margin):**
+  - `core/fx.c`: `PUNCH_REPEAT` borrows `echo_buf` ahead of `echo_w` (0 B extra SRAM; −16,384 B; clears borrowed slots on release; bit-exact when off).
+  - `core/inst_{ink,haunt,lava,tide,bard,koi}.c`: synth-only visualizers use `NSYN` (8) instead of `NVOICE` (14) (−3,560 B; `inst_ink.c` `hist[124]` alone −2,976 B).
+- **Step 3.6 SRAM architecture note (when `core/seq.c` links into `synth.c`):**
+  - Stock `loop_mem` (16,396 B) + `lrun` (1,792 B) retire when Phase 3 replaces stock looper → ~20.2 KB SRAM budget for `seq.c` (or ~42.3 KB if `rev_buf` converts `f32 → int16_t`).
+  - Switch `core/seq.c` from `snap[2] + work` (12 `SeqPat`s) to a **5-slot atomic pointer-swap `pat_pool[5]`** (4 immutable active patterns + 1 UI edit slot) + UI-only `euc[4][8][12]`, so 4×8×64 fits cleanly in SRAM!
+- **Next:** Step **3.5** (`H1SQ` v7 atomic persistence for 2 song slots + CRC32 + fuzz gate).

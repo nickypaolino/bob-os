@@ -276,7 +276,7 @@ static Neume nm[NNM];
 static int nm_w, cur_staff;
 static f32 cur_x, last_t, last_y, ears, pagel, drone_vis;
 static f32 bud[12];
-static uint32_t seen_s[NVOICE];
+static uint32_t seen_s[NSYN];
 static const char *const INITIAL[NALGO] = {"L", "H", "P", "G", "R", "S", "B", "O"};
 static const f32 STAFF[3][3] = {{92.0f, 228.0f, 26.0f}, {28.0f, 228.0f, 98.0f}, {28.0f, 228.0f, 146.0f}};   /* x0, x1, top line */
 #define SGAP 7.0f
@@ -573,7 +573,7 @@ static SMALL void bard_draw(const Vis *vis)
                 }
             nm_w = k % NNM;
         }
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < NSYN; i++)
             seen_s[i] = vis->v[i].serial;
         for (i = 0; i < 12; i++)
             bud[i] = 0.0f;
@@ -588,7 +588,7 @@ static SMALL void bard_draw(const Vis *vis)
     drone_vis += ((lev > 0.02f ? drone : drone * 0.45f) - drone_vis) * minf(1.0f, dt * 3.0f);
 
     /* the scribe: a new note is a new neume */
-    for (i = 0; i < NVOICE; i++) {
+    for (i = 0; i < NSYN; i++) {
         const VVoice *v = &vis->v[i];
         if (v->on) {
             int pc = ((int)(v->pitch + 0.5f) % 12 + 12) % 12;

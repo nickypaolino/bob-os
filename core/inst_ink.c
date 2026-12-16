@@ -17,7 +17,7 @@ static struct {
     f32 kslide, shake, press, dry;
 } I;
 static f32 ink_last = 60.0f;
-static volatile f32 ink_pitch[NVOICE];
+static volatile f32 ink_pitch[NSYN];
 
 static void ink_block(const Blk *b)
 {
@@ -110,14 +110,14 @@ static void ink_render(Voice *v, const Blk *b, f32 *out, int n)
 /* ---- picture ---------------------------------------------------------------------------- */
 #define HN 124                                   /* columns of the scroll, 2 pixels apart */
 #define PEN 196.0f
-typedef struct Col { int16_t y[NVOICE]; uint8_t w[NVOICE]; uint8_t id[NVOICE]; } Col;
+typedef struct Col { int16_t y[NSYN]; uint8_t w[NSYN]; uint8_t id[NSYN]; } Col;
 static Col hist[HN] H1_POOL;
 static int head;                                 /* the newest column */
 static uint32_t col_n;                           /* columns laid down so far */
 static f32 scroll, pen_y = 120.0f, pen_v, beat_x, splay;
-static f32 cur_y[NVOICE], cur_w[NVOICE];
-static uint8_t cur_id[NVOICE];
-static uint32_t seen_i[NVOICE];
+static f32 cur_y[NSYN], cur_w[NSYN];
+static uint8_t cur_id[NSYN];
+static uint32_t seen_i[NSYN];
 
 static f32 hs(uint32_t i)
 {
@@ -197,9 +197,9 @@ static SMALL void ink_draw(const Vis *vis)
 
     if (vis->fresh) {
         for (c = 0; c < HN; c++)
-            for (i = 0; i < NVOICE; i++)
+            for (i = 0; i < NSYN; i++)
                 hist[c].w[i] = 0;
-        for (i = 0; i < NVOICE; i++) {
+        for (i = 0; i < NSYN; i++) {
             seen_i[i] = vis->v[i].serial;
             cur_w[i] = 0.0f;
             cur_id[i] = 0;
@@ -208,7 +208,7 @@ static SMALL void ink_draw(const Vis *vis)
     }
 
     /* what the brush is doing now */
-    for (i = 0; i < NVOICE; i++) {
+    for (i = 0; i < NSYN; i++) {
         const VVoice *v = &vis->v[i];
         f32 w = 0.0f, y;
         if (v->serial != seen_i[i]) {
@@ -236,7 +236,7 @@ static SMALL void ink_draw(const Vis *vis)
         scroll -= 2.0f;
         head = (head + 1) % HN;
         col_n++;
-        for (i = 0; i < NVOICE; i++) {
+        for (i = 0; i < NSYN; i++) {
             hist[head].y[i] = (int16_t)(cur_y[i] * 64.0f);
             hist[head].w[i] = (uint8_t)clampf(cur_w[i] * 8.0f, 0.0f, 255.0f);
             hist[head].id[i] = cur_id[i];
@@ -252,7 +252,7 @@ static SMALL void ink_draw(const Vis *vis)
     }
 
     /* the strokes, newest first */
-    for (i = 0; i < NVOICE; i++) {
+    for (i = 0; i < NSYN; i++) {
         f32 y1 = cur_y[i], w1 = cur_w[i], x1 = PEN;
         uint8_t id1 = cur_id[i];
         for (c = 0; c < HN; c++) {

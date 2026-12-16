@@ -116,10 +116,10 @@ static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
 #define CELL 6
 #define GN (240 / CELL + 1)
 #define NRES 4
-#define NBLOB (NVOICE + NRES + 1)
+#define NBLOB (NSYN + NRES + 1)
 static f32 field[GN * GN] H1_POOL;
 static struct { f32 x, y, vy, r, s, pop, popv; } bl[NBLOB];
-static uint32_t seen_s[NVOICE];
+static uint32_t seen_s[NSYN];
 static f32 boil, lev_s, lean_s, hoov_turn;         /* (HOOVER: the vortex's turn, in turns) */
 
 static f32 key_x(f32 pitch) { return 26.0f + clampf((pitch - 41.0f) / 50.0f, 0.0f, 1.0f) * 188.0f; }
@@ -195,7 +195,7 @@ static void lava_draw(const Vis *vis)
             bl[i].vy = bl[i].s = bl[i].pop = bl[i].popv = 0.0f;
             bl[i].r = 22.0f;
         }
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < NSYN; i++)
             seen_s[i] = vis->v[i].serial;
         lev_s = 0.0f;
         lean_s = lean;
@@ -206,7 +206,7 @@ static void lava_draw(const Vis *vis)
     hoov_turn = fractf(hoov_turn + dt * (0.05f + 0.3f * fold + 0.5f * lev_s));
 
     /* the notes: each rises to its own height, higher notes higher, and sinks when it is let go */
-    for (i = 0; i < NVOICE; i++) {
+    for (i = 0; i < NSYN; i++) {
         const VVoice *v = &vis->v[i];
         f32 want = 0.0f, ty = 232.0f;
         if (v->serial != seen_s[i]) {
@@ -230,13 +230,13 @@ static void lava_draw(const Vis *vis)
     }
     /* the lamp's own blobs, always going up and down, so it is never still */
     for (i = 0; i < NRES; i++) {
-        b = NVOICE + i;
+        b = NSYN + i;
         bl[b].x = 40.0f + (f32)i * 54.0f + 22.0f * sin_turns(boil * 0.031f + (f32)i * 0.4f);
         bl[b].y = 150.0f + 76.0f * sin_turns(boil * (0.021f + 0.006f * (f32)i) + (f32)i * 0.29f);
         bl[b].s = 0.55f;
         bl[b].r = 13.0f + 4.0f * (f32)(i & 1);
     }
-    b = NVOICE + NRES;                           /* SUB: the big one in the deep */
+    b = NSYN + NRES;                           /* SUB: the big one in the deep */
     bl[b].x = 120.0f + 40.0f * sin_turns(boil * 0.017f);
     bl[b].y = 196.0f - 22.0f * sub + 8.0f * sin_turns(boil * 0.05f);
     bl[b].s = sub * (0.6f + 0.6f * lev_s);
@@ -294,7 +294,7 @@ static void lava_draw(const Vis *vis)
             contour(level + 3.0f / nlev, 1.2f, 0.4f * a * dim);
     }
     /* an ember at the heart of every note */
-    for (i = 0; i < NVOICE; i++)
+    for (i = 0; i < NSYN; i++)
         if (bl[i].s > 0.05f) {
             f32 ex = bl[i].x, ey = bl[i].y;
             if (swirl > 0.0f) {                  /* (where the whirl put it: the field's turn, undone) */

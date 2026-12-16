@@ -151,8 +151,8 @@ static void haunt_render(Voice *v, const Blk *b, f32 *out, int n)
 #define NTH 11
 #define NSEG 7
 typedef struct Ghost { f32 x, y, home, grow, a, fray, toll; } Ghost;
-static Ghost gh[NVOICE];
-static uint32_t seen_g[NVOICE];
+static Ghost gh[NSYN];
+static uint32_t seen_g[NSYN];
 static f32 lev_h, wisp_x = 60.0f, wisp_y = 150.0f, flick;
 static f32 thin;                                 /* 0 alone .. 1 a crowd: every other thread is let go */
 static f32 twist;                                /* VOID: how far round the hole a hem is carried, in turns */
@@ -354,7 +354,7 @@ static APART void eyes_run(const Vis *vis)
     int i;
     {
         int held = 0, n0 = 0, n1 = 0;
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < NSYN; i++)
             if (vis->v[i].on && vis->v[i].gate && !vis->v[i].seq) {
                 n1 = n0;
                 n0 = vis->v[i].note;
@@ -396,7 +396,7 @@ static SMALL void haunt_draw(const Vis *vis)
     int i, j, algo = mt < 0.5f ? vis->algo_prev : vis->algo, dir = 1, style = 0;
 
     if (vis->fresh) {
-        for (i = 0; i < NVOICE; i++) {
+        for (i = 0; i < NSYN; i++) {
             gh[i].a = gh[i].grow = gh[i].fray = gh[i].toll = 0.0f;
             gh[i].x = 120.0f;
             gh[i].y = gh[i].home = 60.0f;
@@ -502,12 +502,12 @@ static SMALL void haunt_draw(const Vis *vis)
     /* the apparitions: alone, each has all its threads; from the third on they thin out */
     {
         f32 crowd = 0.0f;
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < NSYN; i++)
             crowd += sat(gh[i].a * 5.0f);
         thin += (sat((crowd - 2.0f) * 0.5f) - thin) * minf(1.0f, dt * 3.0f);
         fine = 1.0f - thin;
     }
-    for (i = 0; i < NVOICE; i++) {
+    for (i = 0; i < NSYN; i++) {
         const VVoice *v = &vis->v[i];
         Ghost *g = &gh[i];
         f32 want = 0.0f, top, len, hw;
@@ -561,7 +561,7 @@ static SMALL void haunt_draw(const Vis *vis)
 
     if (algo == 7) {                             /* VOID: everything hangs toward it, is carried round it, and goes out */
         f32 toll = 0.0f, R, xy[2 * 24], spin = t * 0.11f;
-        for (i = 0; i < NVOICE; i++)
+        for (i = 0; i < NSYN; i++)
             toll = maxf(toll, gh[i].toll * sat(gh[i].a * 8.0f + 0.2f));
         R = 25.0f + 5.0f * lev_h + 3.0f * toll * toll;
         g_mode(G_PAINT);                         /* light does not get away from near it */
@@ -615,7 +615,7 @@ static SMALL void haunt_draw(const Vis *vis)
             if (y < 238.0f)
                 g_beam(120.0f - w + 2.0f * sin_turns(t * 0.3f + (f32)j), y, 120.0f + w + 2.0f * sin_turns(t * 0.3f + (f32)j), y, 2.0f, 2.0f, (0.5f - 0.08f * (f32)j) * (0.7f + 0.5f * lev_h) * dim, (0.5f - 0.08f * (f32)j) * (0.7f + 0.5f * lev_h) * dim, 0.6f);
         }
-    for (i = 0; i < NVOICE; i++)                 /* each apparition's light on the water */
+    for (i = 0; i < NSYN; i++)                 /* each apparition's light on the water */
         if (gh[i].a > 0.03f)
             for (j = 0; j < 4; j++) {
                 f32 y = water + 4.0f + (f32)j * 6.0f, w = (10.0f + 6.0f * (f32)j) * (0.7f + 0.3f * sin_turns(t * 0.6f + (f32)j * 0.3f + (f32)i));
