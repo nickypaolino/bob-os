@@ -19,24 +19,26 @@ int main(void)
 {
     /* 1. Pattern chain A -> A -> B -> C -> loop (5 bars => A, A, B, C, A) */
     {
-        SeqSnap *w;
+        SeqChain *ch;
         CLog lg;
         int p, ok;
         memset(&lg, 0, sizeof lg);
         seq_init();
-        w = seq_work();
-        seq_chain_clear(w, 0);
-        seq_chain_push(w, 0);
-        seq_chain_push(w, 0);
-        seq_chain_push(w, 1);
-        seq_chain_push(w, 2);
+        ch = seq_chain_work();
+        seq_chain_clear(ch, 0);
+        seq_chain_push(ch, 0);
+        seq_chain_push(ch, 0);
+        seq_chain_push(ch, 1);
+        seq_chain_push(ch, 2);
+        seq_chain_commit();
         for (p = 0; p < 3; p++) {
-            w->pat[p].mlen = 4;
-            w->pat[p].trk[0].len = 4;
-            w->pat[p].trk[0].steps[0].flags = SQF_NOTE;
-            w->pat[p].trk[0].steps[0].d.lane_mask = 1u;
+            SeqPat *pat = seq_edit_pat((uint8_t)p);
+            SeqStep *stp;
+            pat->mlen = 4; pat->trk[0].len = 4;
+            stp = seq_step_get_mut(pat, 0, 0);
+            stp->flags = SQF_NOTE; stp->d.lane_mask = 1u;
+            seq_commit_pat((uint8_t)p);
         }
-        seq_commit();
         seq_play(1);
         seq_step_ticks(4 * 24 * 5, on_fire, &lg);
         ok = (lg.n == 5 && lg.pats[0] == 0 && lg.pats[1] == 0 &&
@@ -46,57 +48,56 @@ int main(void)
 
     /* 2. Copy/paste: step (with p-locks), page, track, pattern */
     {
-        SeqSnap *w;
+        SeqPat *pat0, *pat1;
+        SeqStep *stp;
+        const SeqStep *cstp;
         uint8_t v = 0;
         int ok;
         seq_init();
-        w = seq_work();
-        /* Put note + 2 p-locks on pat 0 trk 3 step 2 */
-        w->pat[0].trk[3].steps[2].flags = SQF_NOTE | SQF_SLIDE;
-        w->pat[0].trk[3].steps[2].d.notes[0] = 61;
-        seq_lock_set(&w->pat[0], 3, 2, 1, 99);
-        seq_lock_set(&w->pat[0], 3, 2, 2, 44);
+        pat0 = seq_edit_pat(0);
+        stp = seq_step_get_mut(pat0, 3, 2);
+        stp->flags = SQF_NOTE | SQF_SLIDE; stp->d.notes[0] = 61;
+        seq_lock_set(pat0, 3, 2, 1, 99);
+        seq_lock_set(pat0, 3, 2, 2, 44);
 
-        /* Step copy to step 10 */
-        ok = (seq_copy_step(&w->pat[0], 3, 10, &w->pat[0], 3, 2) == 0 &&
-              w->pat[0].trk[3].steps[10].d.notes[0] == 61 &&
-              seq_lock_get(&w->pat[0], 3, 10, 1, &v) && v == 99 &&
-              w->pat[0].lock_used == 4);
-        gate_result(ok, "seq_chain", "copy_step_with_locks", "locks_used", w->pat[0].lock_used);
+        ok = (seq_copy_step(pat0, 3, 10, pat0, 3, 2) == 0 &&
+              (cstp = seq_step_get(pat0, 3, 10)) != NULL && cstp->d.notes[0] == 61 &&
+              seq_lock_get(pat0, 3, 10, 1, &v) && v == 99 &&
+              pat0->lock_used == 4);
+        gate_result(ok, "seq_chain", "copy_step_with_locks", "locks_used", pat0->lock_used);
 
-        /* Page copy P0 -> P1 (copies step 2 -> 18 and step 10 -> 26, adding 4 more locks = 8 total) */
-        ok = (seq_copy_page(&w->pat[0], 3, 1, &w->pat[0], 3, 0) == 0 &&
-              w->pat[0].trk[3].steps[18].d.notes[0] == 61 &&
-              w->pat[0].trk[3].steps[26].d.notes[0] == 61 &&
-              w->pat[0].lock_used == 8);
-        gate_result(ok, "seq_chain", "copy_page_with_locks", "locks_used", w->pat[0].lock_used);
+        ok = (seq_copy_page(pat0, 3, 1, pat0, 3, 0) == 0 &&
+              (cstp = seq_step_get(pat0, 3, 18)) != NULL && cstp->d.notes[0] == 61 &&
+              (cstp = seq_step_get(pat0, 3, 26)) != NULL && cstp->d.notes[0] == 61 &&
+              pat0->lock_used == 8);
+        gate_result(ok, "seq_chain", "copy_page_with_locks", "locks_used", pat0->lock_used);
 
-        /* Track copy T4 -> T5 (adds 8 more locks = 16 total) */
-        ok = (seq_copy_track(&w->pat[0], 4, &w->pat[0], 3) == 0 &&
-              w->pat[0].trk[4].steps[26].d.notes[0] == 61 &&
-              w->pat[0].lock_used == 16);
-        gate_result(ok, "seq_chain", "copy_track_with_locks", "locks_used", w->pat[0].lock_used);
+        ok = (seq_copy_track(pat0, 4, pat0, 3) == 0 &&
+              (cstp = seq_step_get(pat0, 4, 26)) != NULL && cstp->d.notes[0] == 61 &&
+              pat0->lock_used == 16);
+        gate_result(ok, "seq_chain", "copy_track_with_locks", "locks_used", pat0->lock_used);
 
-        /* Pattern copy Pat 0 -> Pat 1 (exact byte match) */
-        seq_copy_pat(&w->pat[1], &w->pat[0]);
-        ok = (memcmp(&w->pat[1], &w->pat[0], sizeof(SeqPat)) == 0);
+        seq_commit_pat(0);
+        pat1 = seq_edit_pat(1);
+        seq_copy_pat(pat1, seq_live_pat(0));
+        seq_commit_pat(1);
+        ok = (memcmp(seq_live_pat(1), seq_live_pat(0), sizeof(SeqPat)) == 0);
         gate_result(ok, "seq_chain", "copy_pat_exact", "diff", ok ? 0 : 1);
     }
 
     /* 3. Undo & Redo (in-place swap, 0 extra SRAM) */
     {
-        SeqSnap *w;
-        SeqPat before, after;
+        SeqPat *pat0, before, after;
         int ok;
         seq_init();
-        w = seq_work();
-        seq_euclid_apply(&w->pat[0], 3, 0, 4, 16, 0, 100, 48);
-        before = w->pat[0];
+        pat0 = seq_edit_pat(0);
+        seq_euclid_apply(pat0, 0, 3, 0, 4, 16, 0, 100, 48);
+        before = *pat0;
         seq_undo_push(0);
-        seq_euclid_apply(&w->pat[0], 3, 0, 9, 16, 2, 100, 60);
-        after = w->pat[0];
-        ok = (seq_undo_pop() == 1 && memcmp(&w->pat[0], &before, sizeof(SeqPat)) == 0);
-        ok = ok && (seq_undo_pop() == 1 && memcmp(&w->pat[0], &after, sizeof(SeqPat)) == 0);
+        seq_euclid_apply(pat0, 0, 3, 0, 9, 16, 2, 100, 60);
+        after = *pat0;
+        ok = (seq_undo_pop(0) == 1 && memcmp(seq_edit_pat(0), &before, sizeof(SeqPat)) == 0);
+        ok = ok && (seq_undo_pop(0) == 1 && memcmp(seq_edit_pat(0), &after, sizeof(SeqPat)) == 0);
         gate_result(ok, "seq_chain", "undo_and_redo_exact", "ok", ok);
     }
 

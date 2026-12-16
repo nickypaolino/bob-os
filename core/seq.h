@@ -1,24 +1,26 @@
 /* h1 - Phase 3 Elektron Digitakt-style 4x8x64 sequencer (built from scratch).
  *
- * Design rule (kills the mlen=0 hang and torn-save defects at the root):
- *   The audio interrupt ONLY reads the immutable snapshot seq_live().
- *   The UI edits seq_work() freely, then calls seq_commit() which enforces all
- *   invariants (mlen >= 1, trk.len >= 1, valid pool indices) into the inactive
- *   snapshot buffer and publishes it via an atomic index flip. The audio side
- *   picks up the new snapshot cleanly at block/tick boundaries. */
+ * SRAM-budgeted 5-slot atomic pointer-swap architecture (~18.6 KB total SRAM):
+ *   pat_pool[5] holds 4 immutable patterns (A/B/C/D, indexed by pat_slot[0..3])
+ *   plus 1 UI edit slot (work_slot). The audio ISR ONLY reads pat_pool[pat_slot[p]].
+ *   The UI edits pat_pool[work_slot] via seq_edit_pat(p), then calls seq_commit_pat(p)
+ *   which enforces all invariants (mlen >= 1, trk.len >= 1, valid pool indices) and
+ *   atomically swaps pat_slot[p] at the next tick/block boundary. */
 #pragma once
 #include <stdint.h>
 #include "mathx.h"
 
-#define SQ_NPAT   4    /* patterns per bank: A, B, C, D */
-#define SQ_NTRK   8    /* tracks per pattern: T1..T8 */
-#define SQ_NSTEP  64   /* max steps per track (4 pages of 16) */
-#define SQ_NLANE  12   /* drum lanes per drum track (BONK/TILT/PLUNK) */
-#define SQ_NPOLY  4    /* polyphonic notes per synth step */
-#define SQ_NLOCKS 255  /* p-lock pool entries per pattern (uint8_t indices; 0xFF = none) */
-#define SQ_NCHAIN 16   /* max queued pattern chain length */
-#define SQ_PPQ16  24   /* master ticks per 16th-note step (96 PPQN) */
-#define SQ_LOCK_NONE 0xFFu
+#define SQ_NPAT         4     /* patterns per bank: A, B, C, D */
+#define SQ_NTRK         8     /* tracks per pattern: T1..T8 */
+#define SQ_NSTEP        64    /* max steps per track (4 pages of 16) */
+#define SQ_NLANE        12    /* drum lanes per drum track (BONK/TILT/PLUNK) */
+#define SQ_NPOLY        4     /* polyphonic notes per synth step */
+#define SQ_NACTIVE      128   /* active non-empty step slots per pattern (0xFF = empty) */
+#define SQ_NLOCKS       192   /* p-lock pool entries per pattern (0xFF = none) */
+#define SQ_NCHAIN       16    /* max queued pattern chain length */
+#define SQ_PPQ16        24    /* master ticks per 16th-note step (96 PPQN) */
+#define SQ_STEP_NONE    0xFFu
+#define SQ_LOCK_NONE    0xFFu
 
 /* Per-track rational speeds against master clock (all divide SQ_PPQ16=24 exactly) */
 enum {
@@ -94,8 +96,7 @@ typedef struct SeqTrack {
     uint8_t solo;              /* 0/1 */
     uint8_t rev_send;          /* 0..100 */
     uint8_t del_send;          /* 0..100 */
-    SeqEuc  euc[SQ_NLANE];     /* [0] for synth track; [0..11] per drum lane */
-    SeqStep steps[SQ_NSTEP];
+    uint8_t step_idx[SQ_NSTEP];/* SQ_STEP_NONE or 0..SQ_NACTIVE-1 into pat->steps[] */
 } SeqTrack;
 
 typedef struct SeqPat {
@@ -104,19 +105,22 @@ typedef struct SeqPat {
     uint8_t  bpm;              /* 30..240 */
     uint8_t  pad;
     SeqTrack trk[SQ_NTRK];
+    SeqStep  steps[SQ_NACTIVE];
+    uint8_t  step_next[SQ_NACTIVE]; /* free-list for active steps */
     SeqLock  locks[SQ_NLOCKS];
     uint8_t  lock_free;        /* free-list head, or SQ_LOCK_NONE */
     uint8_t  lock_used;        /* count of allocated locks (0..SQ_NLOCKS) */
+    uint8_t  step_free;        /* free-list head, or SQ_STEP_NONE */
+    uint8_t  step_used;        /* count of allocated steps (0..SQ_NACTIVE) */
 } SeqPat;
 
-typedef struct SeqSnap {
-    SeqPat  pat[SQ_NPAT];
+typedef struct SeqChain {
     uint8_t chain[SQ_NCHAIN];  /* pattern indices 0..SQ_NPAT-1 */
-    uint8_t chain_len;         /* 0 = loop cur_pat; 1..SQ_NCHAIN = play chain in order */
+    uint8_t chain_len;         /* 0 = loop start_pat; 1..SQ_NCHAIN = play chain in order */
     uint8_t start_pat;         /* initial pattern 0..SQ_NPAT-1 */
-} SeqSnap;
+} SeqChain;
 
-/* Event emitted by seq_tick() for a fired step (used by synth.c & host gates) */
+/* Event emitted by seq_step_ticks() for a fired step (used by synth.c & host gates) */
 typedef struct SeqFire {
     uint8_t  pat;
     uint8_t  trk;
@@ -130,33 +134,37 @@ typedef struct SeqFire {
 
 typedef void (*seq_fire_fn)(const SeqFire *ev, void *ctx);
 
-/* Lifecycle & double-buffered snapshot API */
-void seq_init(void);
-SeqSnap *seq_work(void);                 /* UI thread: mutable working copy */
-void seq_commit(void);                   /* UI thread: validate invariants + publish atomically */
-const SeqSnap *seq_live(void);           /* Audio ISR: immutable active snapshot */
+/* Lifecycle & 5-slot atomic snapshot API */
+void          seq_init(void);
+SeqPat       *seq_edit_pat(uint8_t pat_idx);       /* UI: mutable edit slot for pat_idx */
+void          seq_commit_pat(uint8_t pat_idx);     /* UI: sanitize + publish atomically */
+const SeqPat *seq_live_pat(uint8_t pat_idx);       /* Audio ISR / read-only: immutable active pat */
+SeqChain     *seq_chain_work(void);
+void          seq_chain_commit(void);
+const SeqChain *seq_chain_live(void);
 
-/* UI-side editing helpers (operate on seq_work() before seq_commit()) */
-void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo);
-int  seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val); /* 0=ok, -1=LOCKS FULL */
-int  seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val);
-int  seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param);
-void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
-void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
-void seq_seed_rng(uint32_t seed);
+/* Step & p-lock pool helpers (operate on a SeqPat before seq_commit_pat) */
+const SeqStep *seq_step_get(const SeqPat *pat, uint8_t trk, uint8_t step); /* NULL if empty */
+SeqStep       *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step);   /* allocates if empty; NULL=STEPS FULL */
+void           seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo);
+int            seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val); /* 0=ok, -1=FULL */
+int            seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val);
+int            seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param);
+void           seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
+void           seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
+void           seq_seed_rng(uint32_t seed);
 
-/* Euclid generator (Step 3.3): per-track AND per-12-drum-lanes, non-destructive preview/apply */
-uint64_t seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot); /* bit s = hit on step s (0..steps-1) */
-int      seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane); /* 1 if lane/track has trigs */
-void     seq_euclid_apply(SeqPat *pat, uint8_t trk, uint8_t lane,
-                          uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
-                          uint8_t note); /* note used for synth tracks only; drum uses lane */
+/* Euclid generator (Step 3.3): UI-only per-track & per-12-drum-lanes state */
+uint64_t       seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot);
+int            seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane);
+const SeqEuc  *seq_euclid_state(uint8_t pat_idx, uint8_t trk, uint8_t lane);
+void           seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t lane,
+                                uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
+                                uint8_t note);
 
 /* Pattern chaining, copy/paste, and undo (Step 3.4) */
-void seq_chain_clear(SeqSnap *sn, uint8_t pat_idx);
-int  seq_chain_push(SeqSnap *sn, uint8_t pat_idx);     /* 0=ok, -1=chain full (SQ_NCHAIN) */
-
-/* Copy/paste (returns 0 on ok, -1 if destination pattern p-lock pool is full) */
+void seq_chain_clear(SeqChain *ch, uint8_t pat_idx);
+int  seq_chain_push(SeqChain *ch, uint8_t pat_idx);
 int  seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
                    const SeqPat *src_pat, uint8_t src_trk, uint8_t src_step);
 int  seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
@@ -164,29 +172,26 @@ int  seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
 int  seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
                     const SeqPat *src_pat, uint8_t src_trk);
 void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat);
-
-/* Single-level pattern undo (saves one pattern, ~7 KB, not a full 4-pattern bank) */
 void seq_undo_push(uint8_t pat_idx);
-int  seq_undo_pop(void);                               /* 1=restored, 0=nothing to undo */
+int  seq_undo_pop(uint8_t pat_idx);
 
-/* Atomic H1SQ v7 persistence (Step 3.5): 2 song slots in Cartridge Bay, CRC32 over frozen snapshot.
- * Save serializes from a frozen copy (never tears live audio RAM); load verifies magic/version/size/CRC32
- * BEFORE touching work or publishing via seq_commit() (rejected blobs never corrupt RAM). */
+/* Atomic H1SQ v7 persistence (Step 3.5): 2 song slots, CRC32 over frozen live snapshots */
 #define SQ_PERSIST_MAGIC   0x37533148u                 /* "H1S7" */
 #define SQ_PERSIST_VERSION 7u
 #define SQ_NSLOTS          2u
-#define SQ_BLOB_HDR_SIZE   16u                         /* magic(4) + ver(4) + payload_size(4) + crc32(4) */
-#define SQ_BLOB_MAX        (SQ_BLOB_HDR_SIZE + sizeof(SeqSnap))
+#define SQ_BLOB_HDR_SIZE   16u
+#define SQ_BLOB_PAYLOAD    (SQ_NPAT * sizeof(SeqPat) + sizeof(SeqChain) + SQ_NPAT * SQ_NTRK * SQ_NLANE * sizeof(SeqEuc))
+#define SQ_BLOB_MAX        (SQ_BLOB_HDR_SIZE + SQ_BLOB_PAYLOAD)
 
-uint32_t seq_save_blob(uint8_t *out, uint32_t cap);    /* writes H1S7 blob from frozen snapshot; 0 on error */
-int      seq_load_blob(const uint8_t *blob, uint32_t size); /* 0=loaded+committed, -1=rejected (RAM untouched) */
+uint32_t seq_save_blob(uint8_t *out, uint32_t cap);
+int      seq_load_blob(const uint8_t *blob, uint32_t size);
 
 /* Transport & audio-side clock (called from audio ISR or host test) */
-void seq_play(int on);
-int  seq_playing(void);
-void seq_set_fill(int held);
-void seq_step_ticks(uint32_t nticks, seq_fire_fn cb, void *ctx);
-void seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx);
+void     seq_play(int on);
+int      seq_playing(void);
+void     seq_set_fill(int held);
+void     seq_step_ticks(uint32_t nticks, seq_fire_fn cb, void *ctx);
+void     seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx);
 
 /* Read-only transport telemetry for UI */
 uint8_t  seq_cur_pat(void);

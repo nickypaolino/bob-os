@@ -144,3 +144,11 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
   - Annotated 11 cold UI functions in `core/ui.c` and 5 cold init/save/load functions in `core/h1.c` with `SMALL` (~5.3 KB saved; zero hot DSP touched, `g_draw` 32/32 PASS).
   - Note: ~17.5 KB additional Flash reserve (`APP_SYS_TEXT` using h1's stroke font instead of `felucca_font.h`) is documented and ready for Phase 3.6 / Phase 2b.
 - **Next:** Step **3.6** (wire `core/seq.c` into `core/synth.c` + FM-1 UI screens + 5-slot SRAM `pat_pool[5]`).
+
+## 20. CI `firmware` GREEN + CI `host` Fixed + Phase 3.6a (`pat_pool[5]` 96 KB → 18.6 KB SRAM)
+- **CI `firmware` job passed completely green on `39624a9`** (`h1.fwsc` ready to download & flash for Step 1.12!).
+- **CI `host` (`tests/run_tests.sh`) fixed:**
+  - `tests/layers.c:57`: loop hardcoded `v < 8` instead of `v < NVOICE`, missing drum-pool BONK voices in slots `8..13` → fixed (`33/33` PASS).
+  - `tests/v031.c:371,381`: CPU-guard loop ran `400` calls (enough to drop `vcap` from `8 → 3`, not `14 → 3`) → bumped to `700` (`73/73` PASS). All 15 stock C tests pass.
+- **Phase 3.6a DONE:** Refactored `core/seq.h` / `core/seq.c` from `snap[2] + work` (96,202 B) to the **5-slot atomic `pat_pool[5]`** + per-pattern active-step pool (`SQ_NACTIVE=128`, `SQ_NLOCKS=192`) + UI-only `euc_ui[4][8][12]` + `undo_pat`: **~18.6 KB total SRAM** (~77.6 KB saved!) and **~12.9 KB per H1S7 song slot**. Strict ISO C99 clean, all 31 `seq_*` gate checks PASS.
+- **Next:** Step **3.6b** (wire `core/seq.c` into `core/synth.c` + FM-1 UI screens from `PHASE3_SEQUENCER_SPEC.md`).
