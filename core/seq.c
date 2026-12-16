@@ -994,13 +994,11 @@ void seq_step_ticks(uint32_t nticks, seq_fire_fn cb, void *ctx)
 
 void seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx)
 {
-    const SeqPat *pat;
     f32 tps;
     uint32_t whole;
     if (!playing || sr <= 0.0f) return;
     sync_snapshots();
-    pat = seq_live_pat(cur_pat);
-    tps = (f32)pat->bpm * ((f32)SQ_PPQ16 * 4.0f / 60.0f);
+    tps = (f32)iclamp(st.glo[0], 40, 240) * ((f32)SQ_PPQ16 * 4.0f / 60.0f);   /* (TEMPO, as the loop and the click) */
     tick_frac += (f32)nframes * (tps / sr);
     whole = (uint32_t)tick_frac;
     if (whole > 0u) {

@@ -103,7 +103,7 @@ typedef struct SeqTrack {
 typedef struct SeqPat {
     uint8_t  mlen;             /* master pattern length in 16th steps (1..64, NEVER 0) */
     uint8_t  swing;            /* 50..80 (%) */
-    uint8_t  bpm;              /* 30..240 */
+    uint8_t  bpm;              /* 30..240; not read: the clock follows TEMPO (st.glo[0]) */
     uint8_t  pad;
     SeqTrack trk[SQ_NTRK];
     SeqStep  steps[SQ_NACTIVE];
