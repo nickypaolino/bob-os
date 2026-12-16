@@ -770,7 +770,7 @@ void seq_play(int on)
     sync_snapshots();
     if (on) {
         const SeqChain *ch = seq_chain_live();
-        playing = 1;
+        playing = 0;                              /* (running state is set up first, the audio side sees 'playing' last) */
         master_tick = 0;
         mpos = 0;
         pat_loop = 0;
@@ -781,6 +781,8 @@ void seq_play(int on)
         zero_bytes(prev_cond_ok, (uint32_t)sizeof(prev_cond_ok));
         zero_bytes(rat_st, (uint32_t)sizeof(rat_st));
         tick_frac = 1.0f; /* fire beat 1 (tick 0) immediately on the first audio block */
+        __asm__ volatile ("" ::: "memory");
+        playing = 1;
     } else {
         playing = 0;
         zero_bytes(rat_st, (uint32_t)sizeof(rat_st));

@@ -219,6 +219,8 @@ SMALL int eng_active_voices(void)
     return nv;
 }
 static int voice_key(const Voice *v);
+static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
+static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
 /* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT, PLUNK) have their own
  * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
  * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
@@ -284,6 +286,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->last = was;
     v->declick = was != 0.0f;
     v->part = (uint8_t)part;
+    sq_gate[v->idx] = 0u;                        /* a stolen slot does not inherit the old note's gate */
     v->seq = (uint8_t)seq;
     v->lay = (uint8_t)lay;
     vel_set(v, vel);
@@ -1820,7 +1823,6 @@ static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, 
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static volatile uint8_t punch_mask;
-static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices */
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 static InstParams lay_fx;                        /* master FX locked while LAYERS is ON (no preset-switch FX bleed/bleep) */
 static uint8_t  lay_fx_on;
@@ -2069,21 +2071,34 @@ static void block(f32 *L, f32 *R)
         fast_rel = n > vcap;
     }
 
-    if (seq_playing()) {
-        for (i = 0; i < NVOICE; i++) {
-            if (sq_gate[i] > 0u) {
-                if (sq_gate[i] <= CTRL) {
-                    sq_gate[i] = 0u;
-                    if (voices[i].stage && voices[i].gate && voices[i].seq) {
-                        voices[i].gate = 0;
-                        voices[i].stage = 4;
-                    }
-                } else {
-                    sq_gate[i] -= CTRL;
+    {
+        int sq_now = seq_playing();
+        if (sq_was && !sq_now) {                 /* stopped: every note it holds lets go (here, in the audio side, which owns voices[]) */
+            for (i = 0; i < NVOICE; i++) {
+                sq_gate[i] = 0u;
+                if (voices[i].stage && voices[i].gate && voices[i].seq) {
+                    voices[i].gate = 0;
+                    voices[i].stage = 4;
                 }
             }
         }
-        seq_advance_frames(CTRL, SR, seq_on_fire, 0);
+        sq_was = (uint8_t)sq_now;
+        if (sq_now) {
+            for (i = 0; i < NVOICE; i++) {
+                if (sq_gate[i] > 0u) {
+                    if (sq_gate[i] <= CTRL) {
+                        sq_gate[i] = 0u;
+                        if (voices[i].stage && voices[i].gate && voices[i].seq) {
+                            voices[i].gate = 0;
+                            voices[i].stage = 4;
+                        }
+                    } else {
+                        sq_gate[i] -= CTRL;
+                    }
+                }
+            }
+            seq_advance_frames(CTRL, SR, seq_on_fire, 0);
+        }
     }
     for (n = 0; n < CTRL; n++)
         L[n] = R[n] = 0.0f;
@@ -2554,6 +2569,7 @@ SMALL void eng_init(uint32_t sample_rate)
     punch_mask = 0;
     lay_fx_on = 0;
     for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
+    sq_was = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
     seq_init();
     {

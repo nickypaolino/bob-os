@@ -130,5 +130,48 @@ int main(void)
         gate_result(a != 0 && a == b, "seq_audio", "euclid_audio_track_isolation", "mismatch", a == b ? 0 : 1);
     }
 
+    /* 4. Stop mid-note: a held sequencer note lets go when the sequencer stops (no stuck voice). Compared with the
+     * same note played and released by hand at the same moment: LAVA's own release tail is long, a stuck note never
+     * decays, so after 3 s the stopped sequencer note must be no louder than the hand-released one (plus a margin). */
+    {
+        double tail[2];
+        int mode, i;
+        for (mode = 0; mode < 2; mode++) {
+            SeqPat *p;
+            SeqStep *stp;
+            double t = 0.0;
+            h1_init(SRATE);
+            h1_control_set(H1_ENC_PRESET, 9);
+            h1_control_set(H1_ENC_ALGO, 0);
+            eng_rng = 0x2F6E2B1u;
+            if (mode == 0) {
+                p = seq_edit_pat(0);
+                p->mlen = 16; p->bpm = 120;
+                p->trk[3].len = 16; p->trk[3].inst = 9; p->trk[3].algo = 0;
+                stp = seq_step_get_mut(p, 3, 0);
+                stp->flags = SQF_NOTE; stp->d.notes[0] = 49; stp->vel = 127; stp->len = 64;   /* a 2 s gate */
+                seq_commit_pat(0);
+                seq_play(1);
+                gate_render(L, R, SRATE / 4);     /* 0.25 s in: the note is held */
+                seq_play(0);                      /* stop mid-note */
+            } else {
+                eng_post_note(1, 48, 127, 0);
+                gate_render(L, R, SRATE / 4);
+                eng_post_note(0, 48, 0, 0);
+            }
+            gate_render(L, R, N);
+            gate_render(L, R, N);
+            gate_render(L, R, N);                 /* 3 s after the stop */
+            for (i = N - SRATE / 4; i < N; i++) {
+                double a = fabs(L[i]), b = fabs(R[i]);
+                if (a > t) t = a;
+                if (b > t) t = b;
+            }
+            tail[mode] = t;
+        }
+        gate_result(tail[0] <= tail[1] * 1.5 + 1e-4, "seq_audio", "stop_mid_note_releases", "tail_peak", tail[0]);
+        printf("INFO seq_audio:stop_mid_note_control hand_released_tail=%g\n", tail[1]);
+    }
+
     return 0;
 }
