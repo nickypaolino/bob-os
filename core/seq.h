@@ -51,6 +51,8 @@ enum {
     SQC_PROB_BASE = 16,   /* 16..115 => 1%..100% probability (16 + pct - 1) */
     SQC_RATIO_BASE = 128  /* 128 + (A-1)*8 + (B-1) for A:B (1<=A<=B<=8) */
 };
+#define SQC_PROB(pct)     ((uint8_t)(SQC_PROB_BASE + ((pct) < 1 ? 0 : (pct) > 100 ? 99 : (pct) - 1)))
+#define SQC_RATIO(a, b)   ((uint8_t)(SQC_RATIO_BASE + ((a) - 1) * 8 + ((b) - 1)))
 
 typedef struct SeqLock {
     uint8_t  param;       /* parameter ID (synth K1..K4, ENV, LFO, FX, track sends, etc.) */
@@ -118,6 +120,8 @@ typedef struct SeqFire {
     uint8_t  trk;
     uint8_t  step;
     uint8_t  prefired;         /* 1 if fired early across pattern/loop wrap */
+    uint8_t  slide;            /* 1 if SQF_SLIDE set on this step */
+    uint8_t  ratchet_idx;      /* 0 = primary trig, 1..7 = drum ratchet retrig */
     uint32_t master_tick;
     const SeqStep *st;
 } SeqFire;
@@ -129,6 +133,15 @@ void seq_init(void);
 SeqSnap *seq_work(void);                 /* UI thread: mutable working copy */
 void seq_commit(void);                   /* UI thread: validate invariants + publish atomically */
 const SeqSnap *seq_live(void);           /* Audio ISR: immutable active snapshot */
+
+/* UI-side editing helpers (operate on seq_work() before seq_commit()) */
+void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo);
+int  seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val); /* 0=ok, -1=LOCKS FULL */
+int  seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val);
+int  seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param);
+void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
+void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
+void seq_seed_rng(uint32_t seed);
 
 /* Transport & audio-side clock (called from audio ISR or host test) */
 void seq_play(int on);

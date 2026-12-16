@@ -110,3 +110,9 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 ## 15. Phase 3.0 Spec DONE (1.12 hardware test pending; 1.13 held)
 - Full Elektron Digitakt-style sequencer spec & 240×240 FM-1 UI mockups (Screens 1–9, exact button/encoder/key mappings, double-buffered `SeqSnap` architecture, Euclid per-12-drum-lane rebuild, `H1SQ` v7 atomic persistence, steps 3.1–3.6 & gates): [PHASE3_SEQUENCER_SPEC.md](PHASE3_SEQUENCER_SPEC.md).
 - **1.13 is HELD** per owner until 1.12 hardware test completes.
+
+## 16. Phase 3 Steps 3.1–3.2 DONE + CI pushed
+- `.github/workflows/ci.yml`: added `rebuild/main` to `push.branches` and pushed `rebuild/main` to `origin` so GitHub Actions builds `h1.fwsc` (both `h1-dev-build` and `h1-dev-build-one-core` for Step 1.12).
+- **Step 3.1 (`3728e71`)**: `core/seq.h`, `core/seq.c` (4×8×64, double-buffered `SeqSnap`, rational zero-drift clock, wrap-safe negative microtiming, zero ghost notes) + `g_seq_clock` (5/5 PASS).
+- **Step 3.2**: O(1) free-list p-lock pool (`seq_lock_set/get/del`, `seq_step_clear_locks`, `seq_step_clear`, `-1` on pool full, 0 orphans), Elektron trig conditions (`FIRST/!FIRST`, `A:B`, `FILL/!FILL`, `PRE/!PRE`, `%`), slide flag, drum ratchets (`1–8` @ `1/16, 1/32, 1/64`), and `seq_track_set_inst()` (auto-updates drum/synth pool flag) + `g_seq_locks` (7/7 PASS).
+- **Next:** Step **3.3** (Euclid engine per-track AND per-12-drum-lanes, non-destructive preview/apply, strict track-isolation gate `g_seq_isolation`).

@@ -44,7 +44,21 @@ static uint32_t mpos;              /* tick within current pattern: 0 .. mlen*24 
 static uint32_t pat_loop;          /* how many times current pattern has looped */
 static uint8_t  prefired;          /* bitmask of tracks whose step 0 already fired early */
 static uint8_t  prefired_next;     /* bitmask queued for next pattern's step 0 */
+static uint8_t  prev_cond_ok[SQ_NTRK]; /* PRE / !PRE condition memory per track */
+static uint32_t seq_rng = 0x5EED1234u;
 static f32      tick_frac;         /* fractional ticks from sample frames */
+
+/* Per-track drum ratchet scheduler (zero dynamic allocation) */
+typedef struct RatState {
+    uint8_t  rem;                  /* remaining retrigs to fire */
+    uint8_t  idx;                  /* next ratchet_idx (1..7) */
+    uint8_t  pat;
+    uint8_t  step;
+    uint32_t period;               /* ticks between retrigs: 24 (1/16), 12 (1/32), 6 (1/64) */
+    uint32_t next_tick;            /* master_tick of next retrig */
+} RatState;
+static RatState rat_st[SQ_NTRK];
+static const uint8_t RAT_TICKS[3] = {24, 12, 6};
 
 static void zero_bytes(void *dst, uint32_t n)
 {
@@ -162,7 +176,113 @@ void seq_init(void)
     pat_loop = 0;
     prefired = 0;
     prefired_next = 0;
+    zero_bytes(prev_cond_ok, (uint32_t)sizeof(prev_cond_ok));
+    zero_bytes(rat_st, (uint32_t)sizeof(rat_st));
+    seq_rng = 0x5EED1234u;
     tick_frac = 0.0f;
+}
+
+void seq_seed_rng(uint32_t seed) { seq_rng = seed ? seed : 0x5EED1234u; }
+
+void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
+{
+    SeqTrack *tr;
+    if (!pat || trk >= SQ_NTRK || inst >= NINST) return;
+    tr = &pat->trk[trk];
+    tr->inst = inst;
+    tr->algo = algo < NALGOS(inst) ? algo : 0;
+    tr->is_drum = (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk) ? 1u : 0u;
+}
+
+int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val)
+{
+    SeqStep *stp;
+    uint16_t cur, idx;
+    if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return -1;
+    stp = &pat->trk[trk].steps[step];
+    for (cur = stp->lock_head; cur != SQ_LOCK_NONE && cur < SQ_NLOCKS; cur = pat->locks[cur].next) {
+        if (pat->locks[cur].param == param) {
+            pat->locks[cur].val = val > 127 ? 127 : val;
+            return 0;
+        }
+    }
+    if (pat->lock_free == SQ_LOCK_NONE || pat->lock_free >= SQ_NLOCKS)
+        return -1; /* LOCKS FULL: caller shows visible toast */
+    idx = pat->lock_free;
+    pat->lock_free = pat->locks[idx].next;
+    pat->locks[idx].param = param;
+    pat->locks[idx].val = val > 127 ? 127 : val;
+    pat->locks[idx].next = stp->lock_head;
+    stp->lock_head = idx;
+    pat->lock_used++;
+    return 0;
+}
+
+int seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val)
+{
+    uint16_t cur;
+    if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return 0;
+    for (cur = pat->trk[trk].steps[step].lock_head; cur != SQ_LOCK_NONE && cur < SQ_NLOCKS; cur = pat->locks[cur].next) {
+        if (pat->locks[cur].param == param) {
+            if (out_val) *out_val = pat->locks[cur].val;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param)
+{
+    SeqStep *stp;
+    uint16_t cur, prev = SQ_LOCK_NONE;
+    if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return 0;
+    stp = &pat->trk[trk].steps[step];
+    for (cur = stp->lock_head; cur != SQ_LOCK_NONE && cur < SQ_NLOCKS; prev = cur, cur = pat->locks[cur].next) {
+        if (pat->locks[cur].param == param) {
+            if (prev == SQ_LOCK_NONE) stp->lock_head = pat->locks[cur].next;
+            else pat->locks[prev].next = pat->locks[cur].next;
+            pat->locks[cur].next = pat->lock_free;
+            pat->lock_free = cur;
+            if (pat->lock_used > 0) pat->lock_used--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step)
+{
+    SeqStep *stp;
+    uint16_t cur, nxt;
+    if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return;
+    stp = &pat->trk[trk].steps[step];
+    cur = stp->lock_head;
+    while (cur != SQ_LOCK_NONE && cur < SQ_NLOCKS) {
+        nxt = pat->locks[cur].next;
+        pat->locks[cur].next = pat->lock_free;
+        pat->lock_free = cur;
+        if (pat->lock_used > 0) pat->lock_used--;
+        cur = nxt;
+    }
+    stp->lock_head = SQ_LOCK_NONE;
+}
+
+void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
+{
+    SeqStep *stp;
+    int i;
+    if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return;
+    seq_step_clear_locks(pat, trk, step);
+    stp = &pat->trk[trk].steps[step];
+    for (i = 0; i < SQ_NPOLY; i++) stp->notes[i] = 0;
+    stp->lane_mask = 0;
+    stp->vel = 127;
+    stp->len = 4;
+    stp->micro = 0;
+    stp->cond = SQC_ALWAYS;
+    stp->flags = 0;
+    stp->ratchet = 1;
+    stp->rat_rate = 0;
 }
 
 SeqSnap *seq_work(void) { return &work; }
@@ -203,9 +323,12 @@ void seq_play(int on)
         cur_pat = sn->chain_len > 0 ? sn->chain[0] : sn->start_pat;
         prefired = 0;
         prefired_next = 0;
+        zero_bytes(prev_cond_ok, (uint32_t)sizeof(prev_cond_ok));
+        zero_bytes(rat_st, (uint32_t)sizeof(rat_st));
         tick_frac = 0.0f;
     } else {
         playing = 0;
+        zero_bytes(rat_st, (uint32_t)sizeof(rat_st));
     }
 }
 
@@ -238,15 +361,62 @@ static uint8_t next_pattern_of(const SeqSnap *sn)
     return cur_pat;
 }
 
-static void emit_step(uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_t pre,
-                      const SeqStep *stp, seq_fire_fn cb, void *ctx)
+static int eval_cond(uint8_t cond, uint8_t trk_idx, uint32_t loop_n)
+{
+    int ok = 1;
+    if (cond == SQC_ALWAYS)
+        return 1;
+    if (cond == SQC_FILL)
+        ok = fill_held != 0;
+    else if (cond == SQC_NOT_FILL)
+        ok = fill_held == 0;
+    else if (cond == SQC_PRE)
+        return prev_cond_ok[trk_idx] != 0;
+    else if (cond == SQC_NOT_PRE)
+        return prev_cond_ok[trk_idx] == 0;
+    else if (cond == SQC_FIRST)
+        ok = (loop_n == 0u);
+    else if (cond == SQC_NOT_FIRST)
+        ok = (loop_n > 0u);
+    else if (cond >= SQC_PROB_BASE && cond < SQC_PROB_BASE + 100) {
+        uint32_t pct = (uint32_t)(cond - SQC_PROB_BASE + 1);
+        ok = ((rng_next(&seq_rng) % 100u) < pct);
+    } else if (cond >= SQC_RATIO_BASE) {
+        uint32_t code = (uint32_t)(cond - SQC_RATIO_BASE);
+        uint32_t a = (code >> 3) + 1u;
+        uint32_t b = (code & 7u) + 1u;
+        ok = ((loop_n % b) == (a - 1u));
+    }
+    prev_cond_ok[trk_idx] = (uint8_t)ok;
+    return ok;
+}
+
+static void emit_step(const SeqSnap *sn, uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_t pre,
+                      uint32_t loop_n, const SeqStep *stp, seq_fire_fn cb, void *ctx)
 {
     SeqFire ev;
+    const SeqTrack *tr = &sn->pat[pat_idx].trk[trk_idx];
+    if (!eval_cond(stp->cond, trk_idx, loop_n))
+        return;
+    /* Drum ratchets: schedule remaining (ratchet - 1) retrigs on drum tracks */
+    if (tr->is_drum && (stp->flags & SQF_NOTE) && stp->ratchet > 1u) {
+        uint32_t per = RAT_TICKS[stp->rat_rate < 3u ? stp->rat_rate : 0u];
+        rat_st[trk_idx].rem = (uint8_t)(stp->ratchet - 1u);
+        rat_st[trk_idx].idx = 1u;
+        rat_st[trk_idx].pat = pat_idx;
+        rat_st[trk_idx].step = step_idx;
+        rat_st[trk_idx].period = per;
+        rat_st[trk_idx].next_tick = master_tick + per;
+    } else {
+        rat_st[trk_idx].rem = 0u;
+    }
     if (!cb) return;
     ev.pat = pat_idx;
     ev.trk = trk_idx;
     ev.step = step_idx;
     ev.prefired = pre;
+    ev.slide = (uint8_t)((stp->flags & SQF_SLIDE) != 0);
+    ev.ratchet_idx = 0u;
     ev.master_tick = master_tick;
     ev.st = stp;
     cb(&ev, ctx);
@@ -283,6 +453,26 @@ static void tick_one(const SeqSnap *sn, seq_fire_fn cb, void *ctx)
                 cands[nc++] = (s_cur + 1u) % len;
         }
 
+        /* Fire any pending drum ratchet retrig due on this tick */
+        if (rat_st[t].rem > 0u && rat_st[t].next_tick == master_tick) {
+            RatState *rs = &rat_st[t];
+            if (cb) {
+                SeqFire rev;
+                rev.pat = rs->pat;
+                rev.trk = t;
+                rev.step = rs->step;
+                rev.prefired = 0u;
+                rev.slide = 0u;
+                rev.ratchet_idx = rs->idx;
+                rev.master_tick = master_tick;
+                rev.st = &sn->pat[rs->pat].trk[t].steps[rs->step];
+                cb(&rev, ctx);
+            }
+            rs->rem--;
+            rs->idx++;
+            rs->next_tick += rs->period;
+        }
+
         for (ci = 0; ci < nc; ci++) {
             uint32_t s = cands[ci];
             const SeqStep *stp = &tr->steps[s];
@@ -295,7 +485,7 @@ static void tick_one(const SeqSnap *sn, seq_fire_fn cb, void *ctx)
             ft = step_fire_tick(pat, tr, s, st_ticks);
             /* On very first tick of playback (master_tick == 0), a negative-micro step 0 fires immediately */
             if (s == 0u && master_tick == 0u && ft < 0) {
-                emit_step(cur_pat, t, 0u, 0u, stp, cb, ctx);
+                emit_step(sn, cur_pat, t, 0u, 0u, pat_loop, stp, cb, ctx);
                 prefired |= (uint8_t)(1u << t);
                 continue;
             }
@@ -308,7 +498,8 @@ static void tick_one(const SeqSnap *sn, seq_fire_fn cb, void *ctx)
             else if (wrapped >= (int32_t)l_ticks) wrapped -= (int32_t)l_ticks;
             if ((uint32_t)wrapped == tpos) {
                 uint8_t pre = (s == 0u && ft < 0) ? 1u : 0u;
-                emit_step(cur_pat, t, (uint8_t)s, pre, stp, cb, ctx);
+                uint32_t ln = pre ? (pat_loop + 1u) : pat_loop;
+                emit_step(sn, cur_pat, t, (uint8_t)s, pre, ln, stp, cb, ctx);
                 if (pre)
                     prefired_next |= (uint8_t)(1u << t);
             }
@@ -323,7 +514,7 @@ static void tick_one(const SeqSnap *sn, seq_fire_fn cb, void *ctx)
                 uint32_t nst_ticks = SPEED_TICKS[ntr->speed];
                 int32_t nft = step_fire_tick(npat, ntr, 0u, nst_ticks);
                 if (nft < 0 && (uint32_t)(-nft) == rem) {
-                    emit_step(next_pat, t, 0u, 1u, nst, cb, ctx);
+                    emit_step(sn, next_pat, t, 0u, 1u, 0u, nst, cb, ctx);
                     prefired_next |= (uint8_t)(1u << t);
                 }
             }
