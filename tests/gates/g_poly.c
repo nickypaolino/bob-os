@@ -13,10 +13,26 @@
 static float L[N], R[N];
 extern uint32_t h1_fuzz_nan;
 
-int main(void)
+static char bname[256][48];
+static double bpk[256];
+static int nb;
+static FILE *rec;
+
+int main(int argc, char **argv)
 {
     static const int chord[8] = {48, 52, 55, 59, 62, 65, 69, 72};
     int inst, algo, k;
+#ifdef PRELIM
+    if (argc > 1) {
+        char ln[96];
+        FILE *f;
+        if (argc > 2 && !strcmp(argv[2], "--record")) rec = fopen(argv[1], "w");
+        else if ((f = fopen(argv[1], "r"))) {
+            while (fgets(ln, sizeof ln, f) && nb < 256) if (sscanf(ln, "%47s %lf", bname[nb], &bpk[nb]) == 2) nb++;
+            fclose(f);
+        }
+    }
+#endif
     for (inst = 0; inst < NINST; inst++)
         for (algo = 0; algo < algos_of(inst); algo++) {
             char it[48];
@@ -36,10 +52,18 @@ int main(void)
             }
             nan += (int)h1_fuzz_nan;
 #ifdef PRELIM
-            /* Stock relies on its output limiter (LIM_T 0.7 FS): chords peak at up to ~2.8 FS pre-limiter. The gate is how
-             * hard the limiter must work, not the raw peak: <= 12.5 dB reduction (stock's worst is ~12 dB). */
+            /* Stock relies on its output limiter (LIM_T 0.7 FS): chords peak at up to ~2.8 FS pre-limiter. Two checks:
+             * the limiter must not have to work harder than 12.5 dB, and no instrument/algorithm may peak more than 5%
+             * above its own stock figure in tests/poly_pre_baseline.txt (recorded on stock with --record). */
+            double red = 20 * log10(pk > 0.7 ? pk / 0.7 : 1.0), base = -1;
+            int q;
             printf("INFO poly_pre:%s peak_FS=%.3f\n", it, pk);
-            gate_result(20 * log10(pk > 0.7 ? pk / 0.7 : 1.0) <= 12.5, G "_limiter", it, "reduction_dB", 20 * log10(pk > 0.7 ? pk / 0.7 : 1.0));
+            gate_result(red <= 12.5, G "_limiter", it, "reduction_dB", red);
+            if (rec) { fprintf(rec, "%s %.5f\n", it, pk); }
+            else {
+                for (q = 0; q < nb; q++) if (!strcmp(bname[q], it)) base = bpk[q];
+                if (nb) gate_result(base < 0 || pk <= base * 1.05, G "_vs_stock", it, "peak_FS", pk);
+            }
 #else
             gate_result(pk <= CEIL + 1e-6, G, it, "peak_FS", pk);
 #endif
@@ -48,5 +72,7 @@ int main(void)
             gate_result(wrap == 0, G "_wrap", it, "jumps", wrap);
 #endif
         }
+    if (rec) fclose(rec);
+    (void)argc; (void)argv;
     return 0;
 }

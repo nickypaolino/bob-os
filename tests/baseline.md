@@ -27,3 +27,5 @@ Known-stock failures are recorded with their stock value in `known_stock.txt` (c
 > Handoff for the next agent (status, findings, next steps, gotchas): [docs/rebuild/HANDOFF.md](../docs/rebuild/HANDOFF.md)
 
 Golden gate: `g_golden` (774 items, tests/golden_stock.txt, `--record-golden` on stock only). Verified deterministic across runs and that a 0.01% gain change fails all 774.
+
+Per-instrument pre-limiter baseline: tests/poly_pre_baseline.txt (peak per instrument/algo on stock; fail if >5% above). Re-record with `tests/run_gates.sh --only poly --record-draw` on stock (the draw flag also re-records the baseline).

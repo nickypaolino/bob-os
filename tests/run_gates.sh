@@ -72,7 +72,7 @@ run() { # name, command...
 }
 export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
 want silence && run silence "$B/g_silence" &
-want poly && { run poly "$B/g_poly" & run poly_pre "$B/g_poly_pre" & }
+want poly && { run poly "$B/g_poly" & { if [ $REC_DRAW = 1 ]; then run poly_pre "$B/g_poly_pre" tests/poly_pre_baseline.txt --record; else run poly_pre "$B/g_poly_pre" tests/poly_pre_baseline.txt; fi; } & }
 want fuzz && run fuzz "$B/g_fuzz" &
 want parity && run parity "$B/g_parity" &
 want golden && { if [ $REC_GOLDEN = 1 ]; then run golden "$B/g_golden" tests/golden_stock.txt --record; else run golden "$B/g_golden" tests/golden_stock.txt; fi; } &
