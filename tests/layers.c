@@ -54,7 +54,7 @@ static int listen(int msec)
         h1_render(out, 256);
         if (i % 3 == 0)
             h1_frame(ms += 17);
-        for (v = 0; v < 8; v++) {
+        for (v = 0; v < NVOICE; v++) {
             const Voice *vc = &voices[v];         /* a note held down now (its tail, once let go, is nobody's) */
             int part = PART_INST(vc->part) * 8 + PART_ALGO(vc->part);
             if (!vc->stage || !vc->gate)

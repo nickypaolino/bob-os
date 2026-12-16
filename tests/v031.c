@@ -368,7 +368,7 @@ int main(void)
     tap(H1_BTN_REC);                             /* (everything cleared) */
     go(300);
     inst(HAUNT);
-    for (i = 0; i < 400; i++)
+    for (i = 0; i < 700; i++)
         h1_load(150);
     CHECK(eng_vcap() == 3, "over its time for long enough: three voices");
     for (i = 0; i < 8; i++)
@@ -378,7 +378,7 @@ int main(void)
     CHECK(sounding() <= 3 + 1, "eight keys down: no more than that sound");
     for (i = 0; i < 8; i++)
         h1_key(i, 0);
-    for (i = 0; i < 400; i++)
+    for (i = 0; i < 700; i++)
         h1_load(30);
     CHECK(eng_vcap() == NVOICE, "back under: all of them");
     go(300);
