@@ -7,6 +7,9 @@
 #define APP_SPLASH                       /* no paper splash: the screen stays the bezel's black until the */
 void app_splash(void);                   /* instrument comes up */
 #define APP_SPLASH_RGB RGB(0, 0, 0)
+#ifndef PLAT_HOST
+#define APP_SYS_TEXT                     /* own compact 3x5 system font for boot/crash/update: saves ~17.5 KB Flash */
+#endif
 /* the platform's own canvas (its update, crash and safe-mode screens draw text a strip at a time): a strip of
  * 48 rows is enough, and the pool needs the rest for the framebuffer and the delay lines */
 #define APP_CANVAS_PX (240u * 48u)

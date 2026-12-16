@@ -231,6 +231,14 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
          - `Hold GLO + tap EDIT` → live on-screen **PERF HUD** (`F<fps> A<avg>/<max>% V<voices> C1|C2`).
       3. Added gate `tests/gates/g_ui_seq.c` (**9/9 PASS**); verified `ui_seq`, `seq_*`, `draw`, `golden` (**849 PASS, 0 FAIL**).
       4. Permanently archived the entire original Claude Desktop + Antigravity audit into `docs/rebuild/COMPLETE_ARCHIVE_CLAUDE_AUDIT.md` and copied all 4 raw per-instrument subagent reports into `docs/rebuild/audit_reports/Subagent_{7,8,9,10}.md`.
+22. **Turn 22 — CI `host` + `firmware` Root-Cause Fixes (`h1_host` stems/H1_DEVICE/ui.c + 17.5 KB Flash `APP_SYS_TEXT`):**
+    - Owner reported both `host` and `firmware` CI jobs failed on `50e818b`.
+    - **Root causes reproduced locally & fixed:**
+      1. **`host` failure #1 (`stems.txt` / `h1_stems.py`):** `lay_fx` in `core/synth.c` locked COZY's default reverb (22) across all stems in `tests/stems.txt` → 22% residual > 20% limit. Fixed to engage `lay_fx` only when `layers() && nlev > 0` with dry echo/reverb + neutral tone (`fx = {0, 2, 0, 50}`), updated when editing `PG_FX`. Verified `stems: four pairs heard, 11% of the master is not on them`.
+      2. **`host` failure #2 (`o2_cflags = ["-DH1_DEVICE=1"]` leaking into `--host`):** Guarded `NLEV 128`, `H1_LOOP_MAX 1036u`, and `.pool` section attributes in `core/internal.h`, `core/h1.h`, and `core/gfx.c` with `#if defined(H1_DEVICE) && !defined(PLAT_HOST)`.
+      3. **`core/ui.c` multi-match typo:** Removed accidental `ui_seq_active()` / `ui_seq_draw_active()` calls from `h1_control()` and `h1_control_set()` (kept only in `ui_frame()`).
+      4. **`firmware` Flash size failure (~10 KB from `core/ui_seq.c`):** Enabled `#define APP_SYS_TEXT` (device-only) in `app/app.h` and implemented a compact 3×5 system font (`app_sys_h`/`w`/`text`, ~320 B Flash) in `app/app.c`, dead-stripping 17,519 B of `BarlowSemiCondensed` bitmaps from `felucca_font.h` (~+17.2 KB Flash headroom).
+    - **Verification:** Compiled and ran all 5 `h1_host` simulator tests locally (`basic.txt`, `usbhost.txt`, `looppower.txt`, `export.txt` + `h1_loop_mid.py`, `stems.txt` + `h1_stems.py --check`), all 15 standalone C tests, `APP_SYS_TEXT` `-std=c99 -Wall -Wextra -Werror`, and 815 targeted host gates — **0 failures**.
 
 ### Complete Document Index (Everything Lives in This Repo)
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).

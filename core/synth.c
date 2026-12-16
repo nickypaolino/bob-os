@@ -2329,9 +2329,13 @@ static void block(f32 *L, f32 *R)
         } else
             fx_set_sends(0, 0, 0, 0);
     }
-    if (layers()) {
+    if (layers() && nlev > 0) {
         if (!lay_fx_on) {
             lay_fx = st.ip[cur_i];
+            lay_fx.fx[0] = 0;  /* ECHO off */
+            lay_fx.fx[1] = 2;  /* TIME stable (no preset-switch Doppler bleep) */
+            lay_fx.fx[2] = 0;  /* SPACE/reverb dry until set on FX page */
+            lay_fx.fx[3] = 50; /* TONE flat/neutral */
             lay_fx_on = 1;
         } else if (ui_page() == PG_FX) {
             int k;

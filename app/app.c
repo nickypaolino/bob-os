@@ -947,3 +947,45 @@ void app_say(const char *a, const char *b)
     if (ann_on())
         ann_say(a, b, ANN_NOW | ANN_KEEP);
 }
+
+#ifdef APP_SYS_TEXT
+/* Compact 3x5 uppercase/digit bitmap font for fm1-base system screens (boot/crash/safe/update).
+ * Replaces 17.5 KB of BarlowSemiCondensed bitmaps in felucca_font.h (~320 B total in Flash). */
+static const uint16_t SYS_G35[36] = {
+    0x7B6Fu, 0x2627u, 0x73E7u, 0x73CFu, 0x5BE9u, 0x79CFu, 0x79EFu, 0x7249u, 0x7BEFu, 0x7BCFu, /* 0-9 */
+    0x2BEAu, 0x6BE6u, 0x7927u, 0x6B6Eu, 0x79E7u, 0x79E4u, 0x79AFu, 0x5BEAu, 0x7497u, 0x726Cu, /* A-J */
+    0x5B6Au, 0x4927u, 0x5FEAu, 0x5FEBu, 0x7B6Fu, 0x6BE4u, 0x7B6Du, 0x6BEAu, 0x79CFu, 0x7492u, /* K-T */
+    0x5B6Fu, 0x5B6Au, 0x5BFAu, 0x5AAAu, 0x5AA2u, 0x7247u                                      /* U-Z */
+};
+static int32_t sys_sc(int face) { return face == SYS_BIG ? 4 : 2; }
+static int32_t app_sys_h(int face) { return sys_sc(face) * 6 + 2; }
+static int32_t app_sys_w(int face, const char *s)
+{
+    int32_t n = 0;
+    while (s && *s++) n++;
+    return n * sys_sc(face) * 4;
+}
+static void app_sys_text(int32_t x, int32_t y, int face, const char *s, uint16_t c)
+{
+    int32_t sc = sys_sc(face);
+    if (!s) return;
+    for (; *s; s++, x += sc * 4) {
+        unsigned ch = (unsigned char)*s;
+        uint16_t bits = 0;
+        if (ch >= 'a' && ch <= 'z') ch -= 32u;
+        if (ch >= '0' && ch <= '9') bits = SYS_G35[ch - '0'];
+        else if (ch >= 'A' && ch <= 'Z') bits = SYS_G35[10u + (ch - 'A')];
+        else if (ch == '.') bits = 0x0002u;
+        else if (ch == ':') bits = 0x0402u;
+        else if (ch == '-') bits = 0x01C0u;
+        else if (ch == '/') bits = 0x1248u;
+        if (bits) {
+            int r, col;
+            for (r = 0; r < 5; r++)
+                for (col = 0; col < 3; col++)
+                    if (bits & (1u << (14 - (r * 3 + col))))
+                        cv_rect(x + col * sc, y + r * sc, sc, sc, c);
+        }
+    }
+}
+#endif

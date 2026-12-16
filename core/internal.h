@@ -14,7 +14,7 @@
 #define NINST 16
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* recorded layers, each with its own settings */
-#ifdef H1_DEVICE
+#if defined(H1_DEVICE) && !defined(PLAT_HOST)
 #define NLEV 128                 /* stock looper retired on device in favour of Phase 3 Digitakt seq (core/seq.c) */
 #else
 #define NLEV 2048                /* the loop's events, a note-on and a note-off a note, across every layer */
@@ -24,7 +24,7 @@
 #define SCOPE_N 512
 
 /* big zeroed buffers: the device puts them in its .pool RAM (fm1-base PLAT_POOL) */
-#ifdef H1_DEVICE
+#if defined(H1_DEVICE) && !defined(PLAT_HOST)
 #define H1_POOL __attribute__((section(".pool")))
 #else
 #define H1_POOL

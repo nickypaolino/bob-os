@@ -1089,9 +1089,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         break;
     default: {
         int i = enc - H1_ENC_K1;
-        if (ui_seq_active()) {
-        ui_seq_draw_active();
-    } else if (page == PG_HOME) {
+        if (page == PG_HOME) {
             v = KNOBS_NOW(st.inst)[i]; b = 100; nm = insts[st.inst]->knob[i];
             put_i(d, v);
         } else {
@@ -1138,9 +1136,7 @@ SMALL void h1_control_set(int enc, int v)
             goto_page(iclamp(v, 1, NPAGE - 1));
         break;
     default:
-        if (ui_seq_active()) {
-        ui_seq_draw_active();
-    } else if (page == PG_HOME) {
+        if (page == PG_HOME) {
             if (iclamp(v, 0, 100) != KNOBS_NOW(st.inst)[enc - H1_ENC_K1])
                 set_knob(enc - H1_ENC_K1, v);
         } else
