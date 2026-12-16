@@ -70,3 +70,5 @@ Then Phase 2a (restore all 16 instruments bit-identical to `144e131`; add a gate
 - **Sandbox quirks** (§4): git needs bypass; wasm/ARM toolchain absent; an agent may waste cycles or fake a build. Insist on honest SKIPs.
 - **Analysis quality**: the original audit was Claude's reading of the code plus host measurements; treat its line-number claims as leads and re-verify before acting. Several blueprint assumptions already needed correction (§5 above).
 - Prefer small, reviewable phases with the owner checking each; use a strong model for Phase 1 engine/threading work and a cheap one for mechanical tasks.
+
+> Next steps: [PLAN_PHASE1.md](PLAN_PHASE1.md) (small numbered steps; start at 1.1).
