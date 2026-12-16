@@ -745,6 +745,37 @@ static void sidechain(void)
     gate_result(ducked < plain * 0.6, "step3", "the_kick_ducks_the_mix", "ratio_x1000", ducked / (plain + 1e-30) * 1000);
 }
 
+/* ---- 3.8: tap tempo ----------------------------------------------------------------------- */
+static void taps(int n, int ms)                   /* n taps of GLO, ms apart */
+{
+    int i;
+    for (i = 0; i < n; i++) {
+        press(H1_BTN_GLO);
+        rel(H1_BTN_GLO);
+        go(ms / 6 - 6);
+    }
+}
+static void tap_tempo(void)
+{
+    int in_seq;
+    for (in_seq = 0; in_seq < 2; in_seq++) {
+        fresh();
+        if (in_seq) {
+            tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        }
+        go(400);                                  /* (not in step with the taps before) */
+        taps(2, 600);
+        gate_result(st.glo[0] == 120 && ui_page() == PG_HOME, "step3", "two_taps_of_glo_open_and_shut_as_before", "tempo", st.glo[0]);
+        go(400);
+        taps(4, 600);
+        gate_result(abs((int)st.glo[0] - 100) <= 3 && ui_page() == PG_GLO, "step3", "tapping_glo_sets_the_tempo", "tempo", st.glo[0]);
+        go(400);
+        st.glo[0] = 120;
+        taps(1, 600); go(400); taps(1, 600); go(400); taps(1, 600);
+        gate_result(st.glo[0] == 120, "step3", "slow_taps_leave_the_tempo", "tempo", st.glo[0]);
+    }
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -776,5 +807,6 @@ int main(void)
     run(fill, "fill");
     run(undo_and_copy, "undo_and_copy");
     run(sidechain, "sidechain");
+    run(tap_tempo, "tap_tempo");
     return 0;
 }

@@ -748,6 +748,7 @@ static APART void octave(int d)
     mark_dirty();
 }
 
+SMALL static int glo_tap(void);
 #define FILL_HOLD_MS 350u
 SMALL void h1_button(int btn, int down)
 {
@@ -757,8 +758,10 @@ SMALL void h1_button(int btn, int down)
         btn_held &= ~(1u << btn);
         /* (4: not spent on the PERF HUD. ARP held was FILL, not the way to its page) */
         if (ui_seq_button(btn, 0, btn_held) == 2 && btn_fired[btn] == 4 &&
-            !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS))
-            seq_page(btn);
+            !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
+            if (btn != H1_BTN_GLO || !glo_tap() || page != PG_GLO)
+                seq_page(btn);
+        }
         if (btn == H1_BTN_FX)
             fx_opened = 0;
         if (btn == H1_BTN_PLAY) {
@@ -789,7 +792,7 @@ SMALL void h1_button(int btn, int down)
             else
                 eng_post(EV_REC, 0);
         }
-        if (btn == H1_BTN_GLO)
+        if (btn == H1_BTN_GLO && (!glo_tap() || page != PG_GLO))
             open_page(PG_GLO);
         if (btn == H1_BTN_HOME) {
             if (page == PG_HOME)
@@ -1080,6 +1083,24 @@ SMALL static void set_tempo(int bpm)
     st.glo[0] = (uint8_t)iclamp(bpm, 40, 240);
     toast(0, st.glo[0], 1, " BPM", -1);
     mark_dirty();
+}
+
+/* Tap tempo: GLO tapped three times or more, each within 1.5 s of the one before (40 BPM and up). The first
+ * two taps do what they always did (the GLO page, and back), and from the third the page stays up */
+#define TAP_GAP_MS 1500u
+static uint32_t tap_first, tap_last;
+static uint8_t tap_n;
+SMALL static int glo_tap(void)                    /* 1: this tap set the tempo */
+{
+    if (!tap_n || now - tap_last > TAP_GAP_MS || tap_n > 16u) {
+        tap_n = 0;
+        tap_first = now;
+    }
+    tap_last = now;
+    if (++tap_n < 3u || now == tap_first)
+        return 0;
+    set_tempo((int)((60000u * (uint32_t)(tap_n - 1u) + (now - tap_first) / 2u) / (now - tap_first)));
+    return 1;
 }
 
 SMALL static void goto_page(int pg)
