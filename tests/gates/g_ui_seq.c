@@ -467,6 +467,31 @@ static void queue_pattern(void)
     gate_result(seq_cur_pat() == 2, "ui_seq", "tapping_the_playing_pattern_unqueues", "pat", seq_cur_pat());
 }
 
+/* Edits published between every audio block while it plays: nothing is dropped or fired twice */
+static void commits_while_playing(void)
+{
+    static int32_t b[512];
+    SeqPat *p;
+    uint32_t n0;
+    int i;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    key_tap(0);                                   /* T1: the kick on step 1 */
+    n0 = triggers();
+    tap_b(H1_BTN_PLAY);
+    for (i = 0; i < 1378; i++) {                  /* 8 s at 112 or 120: 14 to 16 bars */
+        p = seq_edit_pat(0);
+        p->trk[3].level = (uint8_t)(50 + (i & 31));
+        if (i & 1) { SeqStep *s = seq_step_get_mut(p, 7, (uint8_t)(i % 16)); if (s) s->flags = SQF_LOCK; }
+        else seq_step_clear(p, 7, (uint8_t)((i - 1) % 16));
+        seq_commit_pat(0);
+        h1_render(b, 256);
+    }
+    i = (int)((seq_master_tick() - 1u) / (16u * 24u)) + 1;
+    gate_result((int)(triggers() - n0) == i, "ui_seq", "commits_while_playing_lose_nothing", "starts_minus_bars", (int)(triggers() - n0) - i);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -532,5 +557,6 @@ int main(void)
     black_keys();
     steps_full();
     queue_pattern();
+    commits_while_playing();
     return 0;
 }
