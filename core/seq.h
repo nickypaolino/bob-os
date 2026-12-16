@@ -198,16 +198,22 @@ void seq_undo_push(uint8_t pat_idx);
 int  seq_undo_pop(uint8_t pat_idx);
 int  seq_undo_pat(void);                        /* the pattern the undo copy is of; -1: there is none */
 
-/* Atomic H1SQ v7 persistence (Step 3.5): 2 song slots, CRC32 over frozen live snapshots */
-#define SQ_PERSIST_MAGIC   0x37533148u                 /* "H1S7" */
-#define SQ_PERSIST_VERSION 7u
-#define SQ_NSLOTS          2u
-#define SQ_BLOB_HDR_SIZE   16u
-#define SQ_BLOB_PAYLOAD    (SQ_NPAT * sizeof(SeqPat) + sizeof(SeqChain) + SQ_NPAT * SQ_NTRK * SQ_NLANE * sizeof(SeqEuc))
-#define SQ_BLOB_MAX        (SQ_BLOB_HDR_SIZE + SQ_BLOB_PAYLOAD)
-
-uint32_t seq_save_blob(uint8_t *out, uint32_t cap);
-int      seq_load_blob(const uint8_t *blob, uint32_t size);
+/* Saved songs (plan 4.1, 4.2). A song is the four patterns, the chain and its sidechain, TEMPO and the sequencer's
+ * echo and reverb, packed (only the steps and locks in use) into two parts of at most SQ_PART_MAX bytes, one store
+ * object each. Each slot has two banks: a save goes to the bank that does not hold the slot's song, and a bank
+ * counts only when both parts are whole and carry one generation, so a power cut anywhere leaves the save before.
+ * The port gives the store (h1_song_io); main loop only, never the audio side. */
+#define SQ_NSLOTS       2u
+#define SQ_STORE_OBJS   8u                             /* objects: slot * 4 + bank * 2 + part */
+#define SQ_PART_MAX     3584u                          /* (leaves a sector's bytes 0xF00 up erased) */
+#define SQ_SONG_MAGIC   0x38533148u                    /* "H1S8" */
+typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);    /* bytes read, < 0: none */
+typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);   /* 0: written */
+void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf /* SQ_PART_MAX at least */);
+int      seq_song_save(int slot);                      /* 0: saved */
+int      seq_song_load(int slot);                      /* 0: loaded; -1: nothing good there, nothing changed */
+uint32_t seq_song_gen(int slot);                       /* 0: the slot holds nothing */
+int      seq_song_boot(void);                          /* the newest song of all, loaded: its slot, or -1 */
 
 /* Transport & audio-side clock (called from audio ISR or host test) */
 void     seq_play(int on);

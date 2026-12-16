@@ -176,6 +176,7 @@ static void input(void)
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../core/seq.h"
 static void ring_dump(void);
 static int host_bad_start;                                  /* the tests' "badstart": the next start is one */
 int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, const char *d)
@@ -189,6 +190,15 @@ int app_host_cmd(const char *cmd, const char *a, const char *b, const char *c, c
             exit(1);
         }
         printf("  ok loop_size == %u\n", (unsigned)size);
+        return 1;
+    }
+    if (!strcmp(cmd, "expect") && !strcmp(a, "song_steps")) {   /* expect song_steps N: trigs in pattern A */
+        int n = seq_live_pat(0)->step_used;
+        if (n != (int)strtoul(b, 0, 0)) {
+            printf("FAIL expect song_steps == %s, got %d\n", b, n);
+            exit(1);
+        }
+        printf("  ok song_steps == %d\n", n);
         return 1;
     }
     if (!strcmp(cmd, "ring")) {                  /* ring: where the loop's record is, and each slot's fill */
@@ -267,6 +277,18 @@ static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
 #define RING_FULL RING_SLOT_BYTES        /* (a slot's fill: no more records go in until it is erased) */
 typedef char loop_fits_a_slot[H1_LOOP_MAX + H1_SONG_MAX <= RING_SLOT_BYTES - RING_BODY ? 1 : -1];
 typedef char ring_in_the_data_area[RING_BASE >= PLAT_DATA_LO ? 1 : -1];
+typedef char songs_in_the_data_area_under_the_ring[SEQ_STORE_LO >= PLAT_DATA_LO && SEQ_STORE_HI <= RING_BASE ? 1 : -1];
+
+static uint32_t blob[PLAT_STORE_MAX / 4];   /* words: the store fills it, the core reads it. At the start the state and
+                                             * the loop; after that the songs' (main loop only) */
+static int song_read(uint32_t o, void *dst, uint32_t max)
+{
+    return o < SEQ_STORE_N ? plat_store_load(OBJ_SEQ + o, dst, max) : -1;
+}
+static int song_write(uint32_t o, const void *src, uint32_t len)
+{
+    return o < SEQ_STORE_N ? plat_store_save(OBJ_SEQ + o, src, len) : -1;
+}
 
 static struct {
     int cur;                             /* the slot that holds the loop, -1 none */
@@ -496,7 +518,6 @@ static void ring_dump(void)
 
 void app_init(void)
 {
-    static uint32_t blob[PLAT_STORE_MAX / 4];               /* words: the store fills it, the core reads it */
     uint32_t size;
     int n;
     h1_init(44100);
@@ -510,6 +531,7 @@ void app_init(void)
 #if PLAT_USB_CH >= 8
     h1_stems(plat_usb_ch, PLAT_USB_CH_STRIDE);              /* USB audio's channels 3..10: four stereo stems */
 #endif
+    h1_song_io(song_read, song_write, (uint8_t *)blob);     /* (SONGS saves and loads even after a bad start) */
     if (last_start_failed())
         return;
     h1_state(&size);
@@ -528,6 +550,7 @@ void app_init(void)
             ring_force = 1;
         }
     }
+    h1_song_boot();                                         /* the newest song (its TEMPO over the state's) */
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
@@ -733,6 +756,7 @@ void app_frame(void)
      * loop goes into its ring a page a frame, playing or not (ring_step). */
     /* (and not while an echo or a reverb still rings, either: the stall cuts its tail, #58. With no note
      * sounding for half a minute, a tail that never ends does not keep a change from being saved.) */
+    h1_song_poll(h1_silent() && !h1_voices_active());
     if (!h1_state_dirty() || h1_voices_active())
         dirty_wait = 0;
     else if (!dirty_wait) {

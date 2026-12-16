@@ -741,132 +741,332 @@ SMALL int seq_undo_pop(uint8_t pat_idx)
 
 SMALL static void put_u32(uint8_t *p, uint32_t v)
 {
-    p[0] = (uint8_t)(v & 0xFFu);
-    p[1] = (uint8_t)((v >> 8) & 0xFFu);
-    p[2] = (uint8_t)((v >> 16) & 0xFFu);
-    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
 }
 
 SMALL static uint32_t get_u32(const uint8_t *p)
 {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-SMALL static uint32_t seq_crc32(const uint8_t *p, uint32_t n)
+SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)   /* c: ~0 to start, ~ of it at the end */
 {
-    uint32_t c = 0xFFFFFFFFu;
     while (n--) {
         int b;
         c ^= *p++;
         for (b = 0; b < 8; b++)
             c = (c >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(c & 1u)));
     }
-    return c ^ 0xFFFFFFFFu;
+    return c;
 }
 
-SMALL static void pat_repair_pools(SeqPat *pat)
+/* ---- saved songs (seq.h) -----------------------------------------------------------------
+ * A part: magic, version 8, the part's number, the payload's length, the generation, the CRC-32 of those twelve
+ * bytes and the payload; then the payload. Part 0: TEMPO, echo/reverb (5), chain length, start, chain, sidechain,
+ * patterns A and B. Part 1: patterns C and D. A pattern: mlen, swing, eight tracks of 13 bytes; its sounds (a count,
+ * 5 bytes each); its Euclid generators with pulses (a count, 5 each, 16 at most); its steps (a count; each the
+ * track, the step, 11 bytes of the step and its locks: a count, 2 bytes each). The worst case of a part is checked
+ * below to fit. */
+#define SONG_HDR 16u
+#define SONG_EUC 16
+#define SONG_TRK 13
+#define SONG_STEP 14
+#define SONG_PAT_MAX (2 + SQ_NTRK * SONG_TRK + 1 + SQ_NSOUND * 5 + 1 + SONG_EUC * 5 + 1 + SQ_NACTIVE * SONG_STEP + SQ_NLOCKS * 2)
+#define SONG_TOP 28
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + 2 * SONG_PAT_MAX <= SQ_PART_MAX ? 1 : -1];
+
+static seq_read_fn song_rd;
+static seq_write_fn song_wr;
+static uint8_t *song_buf;
+
+void seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf)
 {
-    uint8_t s_used[SQ_NACTIVE], l_used[SQ_NLOCKS];
-    int t, s, i;
-    zero_bytes(s_used, (uint32_t)sizeof(s_used));
-    zero_bytes(l_used, (uint32_t)sizeof(l_used));
-    pat->step_used = 0;
-    pat->lock_used = 0;
+    song_rd = rd;
+    song_wr = wr;
+    song_buf = buf;
+}
+
+SMALL static uint8_t *enc_pat(uint8_t *d, int p)
+{
+    const SeqPat *pat = seq_live_pat((uint8_t)p);
+    uint8_t *count;
+    int t, s, i, n;
+    *d++ = pat->mlen;
+    *d++ = pat->swing;
     for (t = 0; t < SQ_NTRK; t++) {
-        for (s = 0; s < SQ_NSTEP; s++) {
-            uint8_t si = pat->trk[t].step_idx[s];
-            uint8_t *link;
-            if (si == SQ_STEP_NONE) continue;
-            if (si >= SQ_NACTIVE || s_used[si]) {
-                pat->trk[t].step_idx[s] = SQ_STEP_NONE;
-                continue;
-            }
-            s_used[si] = 1;
-            pat->step_used++;
-            link = &pat->steps[si].lock_head;
-            while (*link != SQ_LOCK_NONE) {
-                uint8_t li = *link;
-                if (li >= SQ_NLOCKS || l_used[li]) {
-                    *link = SQ_LOCK_NONE;
-                    break;
-                }
-                l_used[li] = 1;
-                if (pat->locks[li].val > 127) pat->locks[li].val = 127;
-                pat->lock_used++;
-                link = &pat->locks[li].next;
-            }
+        const SeqTrack *tr = &pat->trk[t];
+        *d++ = tr->inst;      *d++ = tr->algo;     *d++ = tr->is_drum;  *d++ = tr->len;
+        *d++ = tr->speed;     *d++ = tr->level;    *d++ = (uint8_t)tr->pan;
+        *d++ = tr->mute;      *d++ = tr->solo;     *d++ = tr->rev_send; *d++ = tr->del_send;
+        *d++ = tr->lmute[0];  *d++ = tr->lmute[1];
+    }
+    count = d++;
+    for (i = 0, n = 0; i < SQ_NSOUND; i++)
+        if (pat->snd[i].key != SQ_SOUND_FREE) {
+            *d++ = pat->snd[i].key;
+            for (s = 0; s < 4; s++)
+                *d++ = pat->snd[i].knob[s];
+            n++;
+        }
+    *count = (uint8_t)n;
+    count = d++;
+    for (i = 0, n = 0; i < SQ_NTRK * SQ_NLANE && n < SONG_EUC; i++) {
+        const SeqEuc *e = &euc_ui[p][i / SQ_NLANE][i % SQ_NLANE];
+        if (e->pulses) {
+            *d++ = (uint8_t)((i / SQ_NLANE) << 4 | (i % SQ_NLANE));
+            *d++ = e->pulses;  *d++ = e->steps;  *d++ = e->rot;  *d++ = e->prob;
+            n++;
         }
     }
-    pat->step_free = SQ_STEP_NONE;
-    for (i = SQ_NACTIVE - 1; i >= 0; i--) {
-        if (!s_used[i]) {
-            pat->step_next[i] = pat->step_free;
-            pat->step_free = (uint8_t)i;
+    *count = (uint8_t)n;
+    count = d++;
+    for (i = 0, n = 0; i < SQ_NTRK * SQ_NSTEP; i++) {
+        const SeqStep *stp = seq_step_get(pat, (uint8_t)(i / SQ_NSTEP), (uint8_t)(i % SQ_NSTEP));
+        uint8_t *nl, l;
+        if (!stp)
+            continue;
+        *d++ = (uint8_t)(i / SQ_NSTEP);
+        *d++ = (uint8_t)(i % SQ_NSTEP);
+        *d++ = stp->flags;
+        for (s = 0; s < SQ_NPOLY; s++)
+            *d++ = stp->d.notes[s];
+        *d++ = stp->vel;   *d++ = stp->len;      *d++ = (uint8_t)stp->micro;
+        *d++ = stp->cond;  *d++ = stp->ratchet;  *d++ = stp->rat_rate;
+        nl = d++;
+        *nl = 0;
+        for (l = stp->lock_head; l < SQ_NLOCKS && *nl < SQ_NLOCKS; l = pat->locks[l].next) {
+            *d++ = pat->locks[l].param;
+            *d++ = pat->locks[l].val;
+            ++*nl;
         }
+        n++;
     }
-    pat->lock_free = SQ_LOCK_NONE;
-    for (i = SQ_NLOCKS - 1; i >= 0; i--) {
-        if (!l_used[i]) {
-            pat->locks[i].next = pat->lock_free;
-            pat->lock_free = (uint8_t)i;
-        }
-    }
+    *count = (uint8_t)n;
+    return d;
 }
 
-SMALL uint32_t seq_save_blob(uint8_t *out, uint32_t cap)
+/* One pattern read from d (not past end): checked, and with apply also built. NULL: not a pattern */
+SMALL static const uint8_t *dec_pat(const uint8_t *d, const uint8_t *end, int p, int apply)
 {
-    uint32_t psz = (uint32_t)SQ_BLOB_PAYLOAD;
-    uint8_t *dst;
-    uint32_t crc;
-    int p;
-    if (!out || cap < SQ_BLOB_HDR_SIZE + psz)
-        return 0u;
-    dst = out + SQ_BLOB_HDR_SIZE;
-    for (p = 0; p < SQ_NPAT; p++) {
-        copy_bytes(dst, seq_live_pat((uint8_t)p), (uint32_t)sizeof(SeqPat));
-        dst += sizeof(SeqPat);
+    SeqPat *pat = 0;
+    int t, i, n, k, locks = 0;
+    if (end - d < 2 + SQ_NTRK * SONG_TRK + 1)
+        return 0;
+    if (apply) {
+        pat = seq_edit_pat((uint8_t)p);
+        pat_init_defaults(pat);
+        pat->mlen = d[0];
+        pat->swing = d[1];
+        for (i = 0; i < SQ_NTRK * SQ_NLANE; i++) {
+            SeqEuc *e = &euc_ui[p][i / SQ_NLANE][i % SQ_NLANE];
+            e->pulses = 0;  e->steps = 16;  e->rot = 0;  e->prob = 100;
+        }
     }
-    copy_bytes(dst, seq_chain_live(), (uint32_t)sizeof(SeqChain));
-    dst += sizeof(SeqChain);
-    copy_bytes(dst, euc_ui, (uint32_t)sizeof(euc_ui));
-    crc = seq_crc32(out + SQ_BLOB_HDR_SIZE, psz);
-    put_u32(out + 0, SQ_PERSIST_MAGIC);
-    put_u32(out + 4, SQ_PERSIST_VERSION);
-    put_u32(out + 8, psz);
-    put_u32(out + 12, crc);
-    return SQ_BLOB_HDR_SIZE + psz;
-}
-
-SMALL int seq_load_blob(const uint8_t *blob, uint32_t size)
-{
-    uint32_t psz = (uint32_t)SQ_BLOB_PAYLOAD;
-    uint32_t magic, ver, len, want_crc, got_crc;
-    const uint8_t *src;
-    int p;
-    if (!blob || size != SQ_BLOB_HDR_SIZE + psz)
-        return -1;
-    magic    = get_u32(blob + 0);
-    ver      = get_u32(blob + 4);
-    len      = get_u32(blob + 8);
-    want_crc = get_u32(blob + 12);
-    if (magic != SQ_PERSIST_MAGIC || ver != SQ_PERSIST_VERSION || len != psz)
-        return -1;
-    got_crc = seq_crc32(blob + SQ_BLOB_HDR_SIZE, psz);
-    if (got_crc != want_crc)
-        return -1;
-    src = blob + SQ_BLOB_HDR_SIZE;
-    for (p = 0; p < SQ_NPAT; p++) {
-        SeqPat *ep = seq_edit_pat((uint8_t)p);
-        copy_bytes(ep, src, (uint32_t)sizeof(SeqPat));
-        src += sizeof(SeqPat);
-        pat_repair_pools(ep);
+    d += 2;
+    for (t = 0; t < SQ_NTRK; t++, d += SONG_TRK) {
+        SeqTrack *tr;
+        if (!apply)
+            continue;
+        tr = &pat->trk[t];                       /* (out of range: put right by seq_commit_pat) */
+        tr->inst = d[0];      tr->algo = d[1];     tr->is_drum = d[2] != 0;   tr->len = d[3];
+        tr->speed = d[4];     tr->level = d[5];    tr->pan = (int8_t)d[6];
+        tr->mute = d[7] != 0; tr->solo = d[8] != 0; tr->rev_send = d[9];      tr->del_send = d[10];
+        tr->lmute[0] = d[11]; tr->lmute[1] = d[12];
+    }
+    n = *d++;
+    if (n > SQ_NSOUND || end - d < n * 5 + 1)
+        return 0;
+    for (i = 0; i < n; i++, d += 5) {
+        if ((d[0] >> 4) >= SQ_NTRK || (d[0] & 15u) > SQ_SOUND_TRACK)
+            return 0;
+        if (apply) {
+            pat->snd[i].key = d[0];
+            for (k = 0; k < 4; k++)
+                pat->snd[i].knob[k] = d[k + 1];
+        }
+    }
+    n = *d++;
+    if (n > SONG_EUC || end - d < n * 5 + 1)
+        return 0;
+    for (i = 0; i < n; i++, d += 5) {
+        if ((d[0] >> 4) >= SQ_NTRK || (d[0] & 15u) >= SQ_NLANE || d[1] > SQ_NSTEP || d[2] < 1 || d[2] > SQ_NSTEP ||
+            d[3] >= SQ_NSTEP || d[4] > 100)
+            return 0;
+        if (apply) {
+            SeqEuc *e = &euc_ui[p][d[0] >> 4][d[0] & 15u];
+            e->pulses = d[1];  e->steps = d[2];  e->rot = d[3];  e->prob = d[4];
+        }
+    }
+    n = *d++;
+    if (n > SQ_NACTIVE)
+        return 0;
+    for (i = 0; i < n; i++) {
+        int nl;
+        if (end - d < SONG_STEP || d[0] >= SQ_NTRK || d[1] >= SQ_NSTEP)
+            return 0;
+        nl = d[13];
+        locks += nl;
+        if (locks > SQ_NLOCKS || end - d < SONG_STEP + nl * 2)
+            return 0;
+        if (apply) {
+            SeqStep *stp = seq_step_get_mut(pat, d[0], d[1]);
+            if (!stp)
+                return 0;
+            stp->flags = d[2] & (SQF_NOTE | SQF_LOCK | SQF_SLIDE);
+            for (k = 0; k < SQ_NPOLY; k++)
+                stp->d.notes[k] = d[3 + k];
+            stp->vel = d[7];
+            stp->len = (uint8_t)iclamp(d[8], 1, 64);
+            stp->micro = (int8_t)d[9];
+            stp->cond = d[10];
+            stp->ratchet = d[11];
+            stp->rat_rate = d[12];
+            for (k = 0; k < nl; k++)
+                seq_lock_set(pat, d[0], d[1], d[SONG_STEP + k * 2], d[SONG_STEP + k * 2 + 1]);
+        }
+        d += SONG_STEP + nl * 2;
+    }
+    if (apply)
         seq_commit_pat((uint8_t)p);
+    return d;
+}
+
+/* The part in song_buf (len bytes of it): 1 when all of it is good. With apply, taken */
+SMALL static int song_part(int len, int part, int apply)
+{
+    const uint8_t *b = song_buf, *d, *end;
+    uint32_t n;
+    int i;
+    if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC || b[4] != 8 || b[5] != part)
+        return 0;
+    n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
+    if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
+        return 0;
+    d = b + SONG_HDR;
+    end = d + n;
+    if (part == 0) {
+        if (end - d < SONG_TOP || d[6] > SQ_NCHAIN)
+            return 0;
+        if (apply) {
+            st.glo[0] = (uint8_t)iclamp(d[0], 40, 240);
+            eng_master_put(d + 1);
+            chain_work.chain_len = d[6];
+            chain_work.start_pat = d[7];
+            for (i = 0; i < SQ_NCHAIN; i++)
+                chain_work.chain[i] = d[8 + i];
+            for (i = 0; i < 4; i++)
+                chain_work.sc[i] = d[24 + i];
+            seq_chain_commit();
+        }
+        d += SONG_TOP;
     }
-    copy_bytes(&chain_work, src, (uint32_t)sizeof(SeqChain));
-    src += sizeof(SeqChain);
-    seq_chain_commit();
-    copy_bytes(euc_ui, src, (uint32_t)sizeof(euc_ui));
+    for (i = 0; i < 2; i++)
+        if (!(d = dec_pat(d, end, part * 2 + i, apply)))
+            return 0;
+    return d == end;
+}
+
+SMALL static int song_read(int slot, int bank, int part)
+{
+    return song_rd ? song_rd((uint32_t)(slot * 4 + bank * 2 + part), song_buf, SQ_PART_MAX) : -1;
+}
+
+/* a bank's generation when both its parts are good and of one save; else 0 */
+SMALL static uint32_t song_bank(int slot, int bank)
+{
+    uint32_t gen = 0;
+    int part;
+    for (part = 0; part < 2; part++) {
+        if (!song_part(song_read(slot, bank, part), part, 0) || (part && get_u32(song_buf + 8) != gen))
+            return 0;
+        gen = get_u32(song_buf + 8);
+    }
+    return gen;
+}
+
+SMALL static int song_best(int slot, uint32_t *gen)     /* the bank that holds the slot's song, -1 none */
+{
+    uint32_t a = song_bank(slot, 0), b = song_bank(slot, 1);
+    *gen = b > a ? b : a;
+    return !*gen ? -1 : b > a;
+}
+
+SMALL uint32_t seq_song_gen(int slot)
+{
+    uint32_t gen;
+    song_best(slot, &gen);
+    return gen;
+}
+
+SMALL int seq_song_save(int slot)
+{
+    uint32_t gen = 0, g;
+    int i, bank, part;
+    if (!song_wr || slot < 0 || slot >= (int)SQ_NSLOTS || playing)
+        return -1;
+    bank = song_best(slot, &g) == 0;             /* not the bank the slot's song is in */
+    for (i = 0; i < (int)SQ_STORE_OBJS; i++)     /* one past every generation there is, whole or not */
+        if (song_rd((uint32_t)i, song_buf, SQ_PART_MAX) >= (int)SONG_HDR && get_u32(song_buf) == SQ_SONG_MAGIC &&
+            get_u32(song_buf + 8) > gen)
+            gen = get_u32(song_buf + 8);
+    gen++;
+    for (part = 0; part < 2; part++) {
+        uint8_t *d = song_buf + SONG_HDR;
+        uint32_t n;
+        if (part == 0) {
+            const SeqChain *ch = seq_chain_live();
+            *d++ = st.glo[0];
+            eng_master_get(d);
+            d += 5;
+            *d++ = ch->chain_len;
+            *d++ = ch->start_pat;
+            for (i = 0; i < SQ_NCHAIN; i++)
+                *d++ = ch->chain[i];
+            for (i = 0; i < 4; i++)
+                *d++ = chain_work.sc[i];
+        }
+        for (i = 0; i < 2; i++)
+            d = enc_pat(d, part * 2 + i);
+        n = (uint32_t)(d - song_buf) - SONG_HDR;
+        put_u32(song_buf, SQ_SONG_MAGIC);
+        song_buf[4] = 8;
+        song_buf[5] = (uint8_t)part;
+        song_buf[6] = (uint8_t)n;
+        song_buf[7] = (uint8_t)(n >> 8);
+        put_u32(song_buf + 8, gen);
+        put_u32(song_buf + 12, ~seq_crc32(seq_crc32(~0u, song_buf, 12), song_buf + SONG_HDR, n));
+        if (song_wr((uint32_t)(slot * 4 + bank * 2 + part), song_buf, SONG_HDR + n) != 0)
+            return -1;
+    }
     return 0;
+}
+
+SMALL int seq_song_load(int slot)
+{
+    uint32_t gen;
+    int bank, part;
+    if (slot < 0 || slot >= (int)SQ_NSLOTS || playing || (bank = song_best(slot, &gen)) < 0)
+        return -1;
+    for (part = 0; part < 2; part++)             /* (both were just checked whole) */
+        if (!song_part(song_read(slot, bank, part), part, 1))
+            return -1;
+    undo_valid = 0;
+    return 0;
+}
+
+SMALL int seq_song_boot(void)
+{
+    uint32_t best = 0;
+    int slot, at = -1;
+    for (slot = 0; slot < (int)SQ_NSLOTS; slot++) {
+        uint32_t g = seq_song_gen(slot);
+        if (g > best)
+            best = g, at = slot;
+    }
+    return at >= 0 && seq_song_load(at) == 0 ? at : -1;
 }
 
 SMALL void seq_skip_set(uint8_t trk, uint8_t step, unsigned bits, uint32_t ticks)

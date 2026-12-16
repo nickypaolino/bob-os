@@ -120,6 +120,13 @@ int h1_loop_room(void);                          /* notes that still fit in the 
  * fn the hold says NO USB HOST. h1_usb_host: 1 while the core has asked for host. */
 void h1_usb_host_fn(void (*fn)(int on));
 int h1_usb_host(void);
+/* The sequencer's saved songs: the port's store (objects 0..7, at most 3584 bytes each) and a buffer of 3840 for
+ * it. h1_song_boot loads the newest one at start; h1_song_poll, from the main loop, writes a save that was asked
+ * for on the SONGS screen (quiet: nothing sounds or rings, so the flash can stop the sound for a moment). */
+void h1_song_io(int (*rd)(uint32_t obj, void *dst, uint32_t max), int (*wr)(uint32_t obj, const void *src, uint32_t len),
+                uint8_t *buf);
+void h1_song_boot(void);
+void h1_song_poll(int quiet);
 void h1_toast(const char *text);                 /* a word from the port, shown as a toast (upper case, 16 at most) */
 typedef struct H1Perf {                          /* live perf HUD numbers (Hold GLO + EDIT), filled by the port every 0.5 s */
     uint8_t  fps, aud_avg, aud_max, cpu2;        /* frames/s; audio % of block time (average, worst); 1 = second core on */

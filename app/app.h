@@ -22,8 +22,16 @@ void app_splash(void);                   /* instrument comes up */
  * UC25HQ80). The loop's pair, 0xDE000..0xDFFFF, is the top of the data area the platform gives apps
  * (0x97000..0xDFFFF): nowhere near the boot loader, the app, the panel's calibration (0xDC000) or the
  * update's staging (0xE0000 up). The numbers are written in the records: never renumber them. */
-enum { OBJ_STATE, OBJ_PANEL, OBJ_LOOP, OBJ_NOBJ };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u}
+/* The sequencer's songs (core/seq.h): eight objects (two slots, two banks, two parts), a pair each, at
+ * 0x98000..0xA7FFF. That is in the data area, clear of the app (below 0x93000), the loop's ring (0xC8000 up), the
+ * panel's calibration and the loop. The app's own build has no resources or samples there. [HW-UNPROVEN that no other
+ * firmware the unit is given keeps something there: another one may also overwrite the songs.] */
+#define SEQ_STORE_LO 0x98000u
+#define SEQ_STORE_N 8u
+#define SEQ_STORE_HI (SEQ_STORE_LO + SEQ_STORE_N * 0x2000u)
+enum { OBJ_STATE, OBJ_PANEL, OBJ_LOOP, OBJ_SEQ, OBJ_NOBJ = OBJ_SEQ + SEQ_STORE_N };
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0x98000u, 0x9A000u, 0x9C000u, 0x9E000u, 0xA0000u, \
+                       0xA2000u, 0xA4000u, 0xA6000u}
 
 #ifdef PLAT_HOST                         /* the host simulator's script: "badstart" (app.c) */
 #define APP_HOST_CMD

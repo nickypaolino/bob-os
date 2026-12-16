@@ -1442,6 +1442,20 @@ static APART void clear_layer(int lay)
 }
 
 SMALL void eng_master_open(int on) { mfx_open = (uint8_t)on; }
+SMALL void eng_master_get(uint8_t v[5])
+{
+    int k;
+    v[0] = mfx_set;
+    for (k = 0; k < 4; k++)
+        v[k + 1] = mfx[k];
+}
+SMALL void eng_master_put(const uint8_t v[5])
+{
+    int k;
+    mfx_set = v[0] != 0;
+    for (k = 0; k < 4; k++)
+        mfx[k] = v[k + 1];
+}
 SMALL uint8_t *eng_master_fx(void)
 {
     int k;

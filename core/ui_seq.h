@@ -13,7 +13,8 @@ enum {
     UISQ_TRIG,       /* held-step trig & p-lock overlay */
     UISQ_CHAIN,      /* 4-pattern A/B/C/D selector & chain queue */
     UISQ_SOUND,      /* EDIT tapped on the grid: the track's (a drum: the picked lane's) own four knobs */
-    UISQ_SIDE        /* EDIT tapped on TRACKS: the sidechain (T1 ducks the mix) */
+    UISQ_SIDE,       /* EDIT tapped on TRACKS: the sidechain (T1 ducks the mix) */
+    UISQ_SONG        /* SAVE tapped: the two song slots, save and load */
 };
 
 typedef struct UiSeqView {

@@ -776,6 +776,62 @@ static void tap_tempo(void)
     }
 }
 
+/* ---- 4: the SONGS screen ------------------------------------------------------------------ */
+static uint8_t st_obj[SQ_STORE_OBJS][3840];
+static int st_len[SQ_STORE_OBJS], st_writes;
+static int st_rd(uint32_t o, void *dst, uint32_t max)
+{
+    int n = st_len[o] > (int)max ? (int)max : st_len[o];
+    if (n <= 0)
+        return -1;
+    memcpy(dst, st_obj[o], (size_t)n);
+    return n;
+}
+static int st_wr(uint32_t o, const void *src, uint32_t n)
+{
+    memcpy(st_obj[o], src, n);
+    st_len[o] = (int)n;
+    st_writes++;
+    return 0;
+}
+static void songs(void)
+{
+    static uint32_t buf[960];
+    int i;
+    fresh();
+    h1_song_io(st_rd, st_wr, (uint8_t *)buf);
+    enter_seq();
+    key_tap(0);
+    tap_b(H1_BTN_SAVE);
+    gate_result(ui_seq_mode() == UISQ_SONG && shown("EMPTY"), "step3", "save_opens_the_songs_screen", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SAVE);
+    for (i = 0; i < 200; i++) { go(1); h1_song_poll(1); }
+    gate_result(st_writes == 2 && shown("SAVED"), "step3", "save_writes_the_slot", "writes", st_writes);
+    tap_b(H1_BTN_SAVE);
+    h1_song_poll(1);
+    gate_result(st_writes == 2 && shown("SAVE AGAIN: REPLACE"), "step3", "a_full_slot_asks_first", "writes", st_writes);
+    tap_b(H1_BTN_HOME);
+    key_tap(0);                                   /* step 1 out again */
+    gate_result(seq_live_pat(0)->step_used == 0, "step3", "the_step_is_out", "used", seq_live_pat(0)->step_used);
+    st.glo[0] = 150;
+    tap_b(H1_BTN_SAVE);
+    tap_b(H1_BTN_EDIT);
+    gate_result(seq_live_pat(0)->step_used == 0 && shown("EDIT AGAIN: LOAD"), "step3", "load_asks_first", "used", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_EDIT);
+    gate_result(seq_live_pat(0)->step_used == 1 && st.glo[0] == 120, "step3", "edit_loads_the_song_and_its_tempo", "used", seq_live_pat(0)->step_used);
+    key_tap(2);                                   /* slot 2: nothing in it */
+    tap_b(H1_BTN_EDIT);
+    gate_result(!strcmp(h1_toast_now(), "EMPTY SLOT"), "step3", "an_empty_slot_loads_nothing", "used", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_PLAY);
+    tap_b(H1_BTN_SAVE);
+    h1_song_poll(1);
+    gate_result(st_writes == 2 && !strcmp(h1_toast_now(), "STOP FIRST"), "step3", "nothing_is_written_while_playing", "writes", st_writes);
+    tap_b(H1_BTN_PLAY);
+    fresh();                                      /* a start: the newest song comes back */
+    h1_song_boot();
+    gate_result(seq_live_pat(0)->step_used == 1, "step3", "a_start_loads_the_newest_song", "used", seq_live_pat(0)->step_used);
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -808,5 +864,6 @@ int main(void)
     run(undo_and_copy, "undo_and_copy");
     run(sidechain, "sidechain");
     run(tap_tempo, "tap_tempo");
+    run(songs, "songs");
     return 0;
 }

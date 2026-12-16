@@ -19,6 +19,8 @@ rm -f "$out/export.syx"
 python3 tools/h1_loop_mid.py "$out/export.syx" "$out/export.mid" > "$out/export.txt"
 cat "$out/export.txt"
 grep -q "h1 loop: 51 notes, 3 tracks" "$out/export.txt"
+# a song saved from the sequencer comes back after a power cut
+"$out/h1_host" tests/songs.txt "$out"
 # stems (USB audio's channels 3..10): three layers and the instrument in hand, each on its own pair, adding up to the master
 "$out/h1_host" tests/stems.txt "$out"
 python3 tools/h1_stems.py "$out/stems.wav" --check

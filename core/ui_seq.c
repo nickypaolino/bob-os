@@ -451,6 +451,38 @@ SMALL static void draw_sound(const UiSeqView *v)
     draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
 }
 
+/* ---- Screen 8: SONGS (two slots, saved to the flash) ------------------------------------ */
+static uint8_t song_slot, song_ask, song_want, song_full, song_wait;  /* (ask: 1 SAVE again, 2 EDIT again) */
+
+static void song_look(void)                       /* which slots hold something */
+{
+    int i;
+    for (i = 0, song_full = 0; i < (int)SQ_NSLOTS; i++)
+        if (seq_song_gen(i))
+            song_full |= (uint8_t)(1u << i);
+}
+
+SMALL static void draw_song(const UiSeqView *v)
+{
+    char nb[2] = "1";
+    int i;
+    draw_header(v, "SONGS", "KEY 1-2: PICK A SLOT");
+    for (i = 0; i < (int)SQ_NSLOTS; i++) {
+        f32 x = 34.0f + (f32)i * 104.0f;
+        int cur = i == (int)song_slot;
+        if (cur) g_rect(x, 58.0f, 68.0f, 64.0f, 0.18f);
+        draw_box(x, 58.0f, 68.0f, 64.0f, cur ? 2.2f : 1.0f, cur ? 1.0f : 0.4f);
+        nb[0] = (char)('1' + i);
+        g_text(x + 34.0f, 68.0f, nb, 22.0f, 2.8f, cur ? 1.0f : 0.6f, 1);
+        g_text(x + 34.0f, 104.0f, song_full >> i & 1u ? "SAVED" : "EMPTY", 8.0f, 1.2f, 0.9f, 1);
+    }
+    g_text(120.0f, 142.0f, song_want ? "SAVING..." : song_ask == 1 ? "SAVE AGAIN: REPLACE" :
+           song_ask == 2 ? "EDIT AGAIN: LOAD" : "SAVE: KEEP IT HERE", 10.0f, 1.5f, 1.0f, 1);
+    g_text(120.0f, 162.0f, song_ask == 2 ? "WHAT IS NOT SAVED IS LOST" : "EDIT: LOAD IT", 8.0f, 1.2f, 0.8f, 1);
+    g_text(120.0f, 186.0f, "STOP FIRST  HOME: BACK", 7.0f, 1.0f, 0.55f, 1);
+    draw_strip4("KEY 1-2", "SLOT", "SAVE", "SAVE", "EDIT", "LOAD", "HOME", "BACK");
+}
+
 /* ---- Screen 7: SIDECHAIN (T1 ducks the mix) --------------------------------------------- */
 SMALL static void draw_side(const UiSeqView *v)
 {
@@ -523,6 +555,7 @@ SMALL void ui_seq_draw(const UiSeqView *v)
     case UISQ_CHAIN:  draw_chain(v);  break;
     case UISQ_SOUND:  draw_sound(v);  break;
     case UISQ_SIDE:   draw_side(v);   break;
+    case UISQ_SONG:   draw_song(v);   break;
     default: break;
     }
 }
@@ -622,6 +655,7 @@ SMALL void ui_seq_init(void)
     held_keys = held_fresh = held_used = 0;
     undo_tag = 0;
     clip.kind = 0;
+    song_slot = song_ask = song_want = 0;
     live_knobs = live_ttl = 0;
     uisq.hold_step = 0xFFu;
     int i;
@@ -647,6 +681,76 @@ SMALL void ui_seq_init(void)
     uisq.play_step = 0xFFu;
     sq_punch_held = 0;
     sq_last_note = 48;
+}
+
+/* SAVE or EDIT on the SONGS screen */
+SMALL static void song_do(int save)
+{
+    char b[16] = "LOADED SONG 1";
+    int full = song_full >> song_slot & 1u;
+    if (seq_playing() || !h1_loop_quiet()) {
+        h1_toast("STOP FIRST");
+        return;
+    }
+    if (save) {
+        if (full && song_ask != 1) {
+            song_ask = 1;
+            return;
+        }
+        song_ask = 0;
+        song_want = 1;                           /* (written by h1_song_poll, once it is quiet) */
+        song_wait = 0;
+        return;
+    }
+    if (!full) {
+        h1_toast("EMPTY SLOT");
+        return;
+    }
+    if (song_ask != 2) {
+        song_ask = 2;
+        return;
+    }
+    song_ask = 0;
+    if (seq_song_load(song_slot)) {
+        h1_toast("LOAD FAILED");
+        return;
+    }
+    b[12] = (char)('1' + song_slot);
+    h1_toast(b);
+    uisq.pat = seq_chain_live()->start_pat;
+    undo_tag = 0;
+}
+
+void h1_song_io(int (*rd)(uint32_t, void *, uint32_t), int (*wr)(uint32_t, const void *, uint32_t), uint8_t *buf)
+{
+    seq_store_io(rd, wr, buf);
+}
+
+SMALL void h1_song_boot(void)
+{
+    int slot = seq_song_boot();
+    if (slot >= 0) {
+        song_slot = (uint8_t)slot;
+        uisq.pat = seq_chain_live()->start_pat;
+    }
+}
+
+SMALL void h1_song_poll(int quiet)
+{
+    char b[16] = "SAVED SONG 1";
+    if (!song_want)
+        return;
+    if (seq_playing() || !h1_loop_quiet()) {
+        song_want = 0;
+        h1_toast("NOT SAVED");
+        return;
+    }
+    if (!quiet && ++song_wait < 120u)            /* (a tail still ringing: 2 s at most) */
+        return;
+    song_want = 0;
+    b[11] = (char)('1' + song_slot);
+    h1_toast(seq_song_save(song_slot) ? "SAVE FAILED" : b);
+    song_look();
 }
 
 SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE && !away; }
@@ -1023,6 +1127,21 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (btn == H1_BTN_HOME) { away = 0; uisq.mode = UISQ_NONE; }
         return 0;
     }
+    if (btn == H1_BTN_SAVE) {
+        if (uisq.mode == UISQ_SONG)
+            song_do(1);
+        else {
+            uisq.mode = UISQ_SONG;
+            song_ask = 0;
+            rec_down = 0;
+            song_look();
+        }
+        return 1;
+    }
+    if (btn == H1_BTN_EDIT && uisq.mode == UISQ_SONG) {
+        song_do(0);
+        return 1;
+    }
     if (btn == H1_BTN_HOME) {
         if (uisq.mode == UISQ_EUCLID && uisq.euc_confirm) { uisq.euc_confirm = 0; return 1; }
         if (uisq.mode != UISQ_GRID) { uisq.mode = UISQ_GRID; return 1; }   /* back to the grid */
@@ -1367,6 +1486,11 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             }
         }
         seq_chain_commit();
+        return 1;
+    }
+    if (uisq.mode == UISQ_SONG) {
+        if (wi < (int)SQ_NSLOTS)
+            song_slot = (uint8_t)wi, song_ask = 0;
         return 1;
     }
     if (uisq.mode == UISQ_TRIG && !(btn_held & (1u << H1_BTN_EDIT))) {   /* a step key: back to the grid */

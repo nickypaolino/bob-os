@@ -1,0 +1,17 @@
+# A song saved on the SONGS screen comes back after a power cut, through the app's own store (plan 4.2)
+wait 600
+tap SEQ
+tap SEQ
+wait 100
+# REC, then a step
+tap REC
+tapkey 0
+tapkey 4
+expect song_steps 2
+# SAVE opens SONGS, SAVE again writes slot 1
+tap SAVE
+tap SAVE
+wait 3000
+power
+wait 600
+expect song_steps 2
