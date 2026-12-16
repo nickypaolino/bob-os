@@ -562,6 +562,14 @@ SMALL void ui_seq_hold(uint32_t ms)
     h1_toast(b);
 }
 
+SMALL void ui_seq_toggle(void)
+{
+    uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
+    uisq.rec_mode = (uisq.mode == UISQ_GRID) ? 1 : 0;
+    away = page_down = 0;
+    chain_tap = 0;
+}
+
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
 {
     if (btn == H1_BTN_SEQ) {
@@ -572,13 +580,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             return 1;
         }
     }
-    /* Global entry combos (active from ANY screen without disturbing stock single-button taps) */
-    if (down && btn == H1_BTN_SEQ && (btn_held & (1u << H1_BTN_SEL))) {
-        uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
-        uisq.rec_mode = (uisq.mode == UISQ_GRID) ? 1 : 0;
-        away = 0;
-        return 1;
-    }
+    /* Global entry combo (active from ANY screen; the way in and out is a double tap of SEQ: ui_seq_toggle) */
     if (down && btn == H1_BTN_ARP && (btn_held & (1u << H1_BTN_SEQ))) {
         uisq.mode = (uisq.mode == UISQ_EUCLID) ? UISQ_GRID : UISQ_EUCLID;
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();

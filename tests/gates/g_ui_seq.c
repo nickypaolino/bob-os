@@ -20,7 +20,7 @@ static void press(int b) { h1_button(b, 1); go(3); }
 static void rel(int b) { h1_button(b, 0); go(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
-static void enter_seq(void) { press(H1_BTN_SEL); tap_b(H1_BTN_SEQ); rel(H1_BTN_SEL); }
+static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); }
 
 /* The buttons: nothing stuck and nothing carried from one screen into another */
 static void buttons(void)
@@ -492,17 +492,45 @@ static void commits_while_playing(void)
     gate_result((int)(triggers() - n0) == i, "ui_seq", "commits_while_playing_lose_nothing", "starts_minus_bars", (int)(triggers() - n0) - i);
 }
 
+/* SEQ: a double tap enters and leaves; one tap is still the SEQ page, a hold still LOOP / STEP */
+static void seq_taps(void)
+{
+    int mode;
+    h1_init(SRATE);
+    go(100);
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    gate_result(ui_seq_mode() == UISQ_GRID && ui_page() == PG_HOME, "ui_seq", "double_tap_enters", "mode", ui_seq_mode());
+    go(100);
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    go(30);
+    gate_result(ui_seq_mode() == UISQ_NONE && ui_page() == PG_HOME, "ui_seq", "double_tap_leaves", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);
+    gate_result(ui_page() == PG_HOME, "ui_seq", "one_tap_waits_for_a_second", "page", ui_page());
+    go(30);                                       /* half a second */
+    gate_result(ui_page() == PG_SEQ && ui_seq_mode() == UISQ_NONE, "ui_seq", "one_tap_is_still_the_seq_page", "page", ui_page());
+    tap_b(H1_BTN_HOME);
+    tap_b(H1_BTN_SEQ); h1_encoder(H1_ENC_SELECT, 1);
+    gate_result(ui_page() == PG_MIDI, "ui_seq", "select_right_after_a_tap_turns_on_from_seq", "page", ui_page());
+    tap_b(H1_BTN_HOME);
+    mode = st.seq[0];
+    press(H1_BTN_SEQ); go(50); rel(H1_BTN_SEQ);
+    go(30);
+    gate_result(st.seq[0] != mode && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "hold_seq_still_switches_loop_step", "mode", st.seq[0]);
+    press(H1_BTN_SEL); tap_b(H1_BTN_SEQ); rel(H1_BTN_SEL);
+    gate_result(ui_seq_mode() == UISQ_NONE, "ui_seq", "sel_seq_no_longer_enters", "mode", ui_seq_mode());
+}
+
 int main(void)
 {
     h1_init(SRATE);
     gate_result(!ui_seq_active(), "ui_seq", "starts_inactive_stock_home", "active", ui_seq_active());
 
-    /* 1. Hold SEL + tap SEQ -> opens UISQ_GRID */
-    h1_button(H1_BTN_SEL, 1);
+    /* 1. Double-tap SEQ -> opens UISQ_GRID */
     h1_button(H1_BTN_SEQ, 1);
     h1_button(H1_BTN_SEQ, 0);
-    h1_button(H1_BTN_SEL, 0);
-    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "sel_seq_opens_grid", "mode", ui_seq_mode());
+    h1_button(H1_BTN_SEQ, 1);
+    h1_button(H1_BTN_SEQ, 0);
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "double_tap_seq_opens_grid", "mode", ui_seq_mode());
 
     /* 2. Tap white key 0 (F3) toggles step 0 on active drum track T1 BONK lane 0 */
     h1_key(0, 1); h1_key(0, 0);
@@ -558,5 +586,6 @@ int main(void)
     steps_full();
     queue_pattern();
     commits_while_playing();
+    seq_taps();
     return 0;
 }

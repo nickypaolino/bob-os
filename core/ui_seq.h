@@ -34,6 +34,7 @@ typedef struct UiSeqView {
 void     ui_seq_draw(const UiSeqView *v);
 void     ui_seq_init(void);
 const char *ui_seq_lane_name(int inst, int algo, int lane);   /* a drum lane, as the screens name it */
+void     ui_seq_toggle(void);             /* into the sequencer's grid, or out of it (double-tap SEQ) */
 int      ui_seq_active(void);             /* its screen is up (not while away on a page) */
 int      ui_seq_away(void);               /* on a normal page, opened from the sequencer: it plays on */
 void     ui_seq_leave(void);              /* for a page */
