@@ -216,6 +216,52 @@ static void presets_keep_data(void)
     gate_result(ok && p->trk[7].inst == 5 && !strcmp(h1_toast_now(), "TRACKS FULL"), "ui_seq", "presets_says_tracks_full", "t8_inst", p->trk[7].inst);
 }
 
+static int lane_steps(int trk, int lane)         /* steps with a hit on a lane; lane -1: steps at all */
+{
+    int s, n = 0;
+    for (s = 0; s < 64; s++) {
+        const SeqStep *stp = seq_step_get(seq_live_pat(0), (uint8_t)trk, (uint8_t)s);
+        if (stp && (lane < 0 || (stp->d.lane_mask >> lane & 1u))) n++;
+    }
+    return n;
+}
+
+static void two_lanes(void)                       /* T1: kick on steps 1 and 3, snare on steps 1 and 2 */
+{
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    key_tap(0); key_tap(4);
+    tap_b(H1_BTN_SEL); key_tap(3); tap_b(H1_BTN_SEL);   /* black key 2 on TRACKS: the snare */
+    key_tap(0); key_tap(2);
+}
+
+/* Hold REC clears what is picked; a tap of REC clears nothing */
+static void rec_clear(void)
+{
+    two_lanes();
+    tap_b(H1_BTN_REC);
+    go(100);
+    gate_result(lane_steps(0, 0) == 2 && lane_steps(0, 2) == 2, "ui_seq", "rec_tap_clears_nothing", "steps", lane_steps(0, -1));
+    press(H1_BTN_REC); go(50);                    /* about 0.9 s */
+    gate_result(lane_steps(0, 2) == 0 && lane_steps(0, 0) == 2, "ui_seq", "hold_rec_clears_the_lane", "left", lane_steps(0, 2));
+    go(90);                                       /* about 2.4 s */
+    gate_result(lane_steps(0, -1) == 0, "ui_seq", "hold_rec_longer_clears_the_track", "left", lane_steps(0, -1));
+    rel(H1_BTN_REC);
+
+    two_lanes();
+    press(H1_BTN_REC); go(60); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);   /* slow on the way to LIVE REC */
+    gate_result(lane_steps(0, 0) == 2 && lane_steps(0, 2) == 2, "ui_seq", "slow_rec_play_loses_nothing", "steps", lane_steps(0, -1));
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4, a synth */
+    key_tap(0); key_tap(2);
+    press(H1_BTN_REC); go(50); rel(H1_BTN_REC);
+    gate_result(lane_steps(3, -1) == 0, "ui_seq", "hold_rec_clears_a_synth_track", "left", lane_steps(3, -1));
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -276,5 +322,6 @@ int main(void)
     drum_pitch();
     lane_mute();
     presets_keep_data();
+    rec_clear();
     return 0;
 }

@@ -41,5 +41,6 @@ int      ui_seq_key(int key, int down, uint32_t btn_held);
 /* LIVE REC: the key plays the selected track and is written into the pattern; 1 when taken (down or up) */
 int      ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held);
 int      ui_seq_encoder(int enc, int d);
+void     ui_seq_hold(uint32_t rec_ms);      /* REC is down, for this long: each frame (ui.c holds) */
 uint32_t ui_seq_key_leds(void);
 int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */
