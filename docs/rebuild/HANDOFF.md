@@ -135,3 +135,12 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
   - Stock `loop_mem` (16,396 B) + `lrun` (1,792 B) retire when Phase 3 replaces stock looper → ~20.2 KB SRAM budget for `seq.c` (or ~42.3 KB if `rev_buf` converts `f32 → int16_t`).
   - Switch `core/seq.c` from `snap[2] + work` (12 `SeqPat`s) to a **5-slot atomic pointer-swap `pat_pool[5]`** (4 immutable active patterns + 1 UI edit slot) + UI-only `euc[4][8][12]`, so 4×8×64 fits cleanly in SRAM!
 - **Next:** Step **3.5** (`H1SQ` v7 atomic persistence for 2 song slots + CRC32 + fuzz gate).
+
+## 19. Phase 3 Step 3.5 DONE + Flash Size Trim (-10 to -12 KB → under 556,988 B) + CI Pushed
+- **Step 3.5 (`6c1387a`)**: `H1SQ` v7 atomic persistence (`seq_save_blob`, `seq_load_blob`, `SQ_PERSIST_MAGIC="H1S7"`, 2 song slots, IEEE CRC32 over frozen `seq_live()` snapshot, unaligned-safe byte I/O, cyclic lock-chain repair) + ASan/UBSan fuzz gate `g_seq_persist` (6/6 PASS). Full gate suite: `2919 PASS`, `16 KNOWN-STOCK`, `0 NEW-FAIL`.
+- **CI Flash trim (Carbon `Flash Size Auditor` report):**
+  - CI build `dee9de6` already linked & built `h1.bin` (`562,092 B`, SRAM `10,264 B` free vs `8,192 B` `pool_spare`, all `build.py` checks green!), only tripping our `tools/check_size.sh` 24 KB headroom floor (`556,988 B`) by `5,104 B`.
+  - Enabled `boot_pack = true` in `app/fm1.toml` (~4.5–6 KB saved; LZMA-packs `.ram_text` + `.data` using already-linked `boot_lzma()`, zero runtime cost).
+  - Annotated 11 cold UI functions in `core/ui.c` and 5 cold init/save/load functions in `core/h1.c` with `SMALL` (~5.3 KB saved; zero hot DSP touched, `g_draw` 32/32 PASS).
+  - Note: ~17.5 KB additional Flash reserve (`APP_SYS_TEXT` using h1's stroke font instead of `felucca_font.h`) is documented and ready for Phase 3.6 / Phase 2b.
+- **Next:** Step **3.6** (wire `core/seq.c` into `core/synth.c` + FM-1 UI screens + 5-slot SRAM `pat_pool[5]`).

@@ -197,7 +197,7 @@ static char *put_i(char *d, int v)
     return d;
 }
 
-static void toast(const char *a, int num, int has_num, const char *b, int pips)
+SMALL static void toast(const char *a, int num, int has_num, const char *b, int pips)
 {
     char *d = toast_s;
     if (a) d = put_s(d, a);
@@ -614,7 +614,7 @@ int h1_global_volume(void)
  * for a real move (over 1.2 % of the travel) and then follows the small ones for a moment after.
  * With EDIT held a real move is the instrument's volume: the knob's travel, less a little at each end
  * so that both ends are reached, is its 0 to 100. */
-void h1_master(int level)
+SMALL void h1_master(int level)
 {
     int d, was = master_raw, from;
     level = iclamp(level, 0, 1000);
@@ -1142,7 +1142,7 @@ static APART void build_palette(void)
 }
 
 /* ---- drawing ---------------------------------------------------------------------------- */
-static void draw_name(void)
+SMALL static void draw_name(void)
 {
     const char *name = insts[st.inst]->name;
     f32 t = name_t, size, w, a, y, scale;
@@ -1177,7 +1177,7 @@ static APART void draw_still(void)
     fit_text(120.0f, 146.0f, insts[st.inst]->algo[st.ip[st.inst].algo], 14.0f, 200.0f, 0.5f);
 }
 
-static void draw_hud(void)
+SMALL static void draw_hud(void)
 {
     const InstDef *in = insts[st.inst];
     int i;
@@ -1197,7 +1197,7 @@ static void draw_hud(void)
     }
 }
 
-static void draw_toast(void)
+SMALL static void draw_toast(void)
 {
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = 206.0f, w;
     int i;
@@ -1244,7 +1244,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
  * from seven o'clock round to five, with the number inside it and whose volume it is under that:
  * GLOBAL (MASTER) or INSTRUMENT (the one in hand: EDIT held, and SELECT or MASTER). It stays up while EDIT is
  * held. The picture behind it sits back while it is up. */
-static void draw_volume(f32 dt)
+SMALL static void draw_volume(f32 dt)
 {
     const char *label = ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL";
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
@@ -1298,7 +1298,7 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
-static void draw_seq_mark(void)
+SMALL static void draw_seq_mark(void)
 {
     int s = seq.loop_state, i, n, pb, show;
     f32 gap, pitch, w, x;
@@ -1356,7 +1356,7 @@ static void draw_seq_mark(void)
     }
 }
 
-static void draw_page(void)
+SMALL static void draw_page(void)
 {
     const PageDef *pd = &pages[page];
     char buf[28];
@@ -1437,7 +1437,7 @@ static void draw_page(void)
     }
 }
 
-void ui_frame(uint32_t now_ms)
+SMALL void ui_frame(uint32_t now_ms)
 {
     f32 dt;
     int i;
@@ -1670,7 +1670,7 @@ const uint8_t *h1_framebuffer(void) { return g_fb; }
 const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
-uint32_t h1_key_leds(void)
+SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
@@ -1691,7 +1691,7 @@ uint32_t h1_key_leds(void)
     return eng_sounding_lo();
 }
 
-uint32_t h1_button_leds(void)
+SMALL uint32_t h1_button_leds(void)
 {
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;

@@ -19,7 +19,7 @@ static void inst_default(int i)
     st.ink[i][2] = insts[i]->ink[2];
 }
 
-static void defaults(void)
+SMALL static void defaults(void)
 {
     int i;
     uint8_t *p = (uint8_t *)&st;
@@ -117,7 +117,7 @@ typedef char old_head_is_the_same[offsetof(H1Old, ip) == offsetof(H1State, ip) ?
 typedef char the_slots_hold_the_instruments[NINST <= NSLOT && NSLOT * NALGO < 255 ? 1 : -1];
 typedef char meta_holds_the_layers[H1_META_N == 6 + 3 * NLAYER ? 1 : -1];
 typedef char v9_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
-static void bytes(void *to, const uint8_t *from, uint32_t n)
+SMALL static void bytes(void *to, const uint8_t *from, uint32_t n)
 {
     uint8_t *d = (uint8_t *)to;
     while (n--)
@@ -324,7 +324,7 @@ static const struct { uint8_t *p; uint16_t n; } song_parts[] = {
 #define SONG_N (SONG_N0 + sizeof songp)
 typedef char song_is_h1s[SONG_N == H1_SONG_MAX && sizeof songp == 36u ? 1 : -1];
 
-static uint32_t song_hash(void)                  /* FNV-1a: it moves when any of it does */
+SMALL static uint32_t song_hash(void)                  /* FNV-1a: it moves when any of it does */
 {
     uint32_t h = 2166136261u, i, k;
     for (i = 0; i < sizeof song_parts / sizeof song_parts[0]; i++)
@@ -333,7 +333,7 @@ static uint32_t song_hash(void)                  /* FNV-1a: it moves when any of
     return h;
 }
 
-const void *h1_song(uint32_t *size)
+SMALL const void *h1_song(uint32_t *size)
 {
     static uint8_t b[SONG_N];
     uint32_t i, at = 4;
@@ -377,7 +377,7 @@ SMALL const void *h1_loop_export(uint32_t *size, uint8_t meta[H1_META_N])
     return p;
 }
 
-int h1_loop_load(const void *blob, uint32_t size)
+SMALL int h1_loop_load(const void *blob, uint32_t size)
 {
     const uint8_t *b = (const uint8_t *)blob;
     uint32_t at = size >= 12u ? 12u + 8u * ((uint32_t)b[6] | (uint32_t)b[7] << 8) : size, i;
