@@ -2,6 +2,8 @@
 
 Written 2026-12-15 at the end of Phase 0, for whichever agent continues (Gemini / Antigravity / Claude). Everything you need is in this repo; nothing depends on the old chat.
 
+> **READ [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) FIRST.** It holds the owner's actual answers, product goals, sequencer brief (Digitakt-style, from scratch) and the history. It overrides this file and the blueprint on any conflict. The owner is frustrated by repeated questions: do not re-ask anything answered there. Finding 1 below is corrected there (§7): COZY's ring-out is stock behaviour, not an AG regression.
+
 ## 1. What this project is
 Firmware "h1" for the M-VAVE FM-1 groovebox (JieLi AC79 chip, two cores, fm1-base SDK). The previous branch `claude/changes` (repo `/Users/nickpaolino/Documents/bob-os`, **reference only, never modify**) became unusable: freezes, endless crackle, key lag, double triggers. Decision: rebuild from stock and add features one at a time, each gated by automated checks.
 
