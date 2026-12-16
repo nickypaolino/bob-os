@@ -320,6 +320,12 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
     - Fixed, each with a gate check in `g_ui_seq` that failed before: punch-in stuck on when FX is released before the key; FX+key punch leaving you on the FX page; leaving the sequencer landing on the KEYS page; a note held while entering the sequencer never getting its note off; holding SAVE in the sequencer resetting the instrument; the chain gesture (hold SEQ, tap keys 1-4; first key starts a new chain, a tap of SEQ leaves the screen).
     - Still open: black keys do nothing in the sequencer, drum<->synth track change reinterprets step data, the EDIT-hold overlay report (not reproduced or checked). All [HW-UNPROVEN].
 
+36. **Turn 36: owner hardware test of `0304ed3`.** Punch-in: PASS ("sounds so good"). Exit to HOME: PASS. Chain gesture: PASS but **laggy while tapping keys** (cause not measured; read HUD `D`/`B` on the chain screen). Held-note check: inconclusive on device (host gate passes). SAVE held in sequencer: resets nothing.
+    - **Sequencer entry is bad ergonomically** (Hold SEL + tap SEQ is a three-finger move): needs a better gesture.
+    - **Loop notes do not appear in the new sequencer grid:** the stock LAYERS loop and the new sequencer are separate; not built (live record is a stub).
+    - **Track mute reported not working / boxes changing:** mute flags and the screen render correctly on the host, stopped and playing. It mutes sequencer tracks only, never the LAYERS loop. First press of a key picks a track, the next press mutes it. The "HOLD SOLO" label was false (no hold-solo exists) and is now "AGAIN MUTES". Not reproduced: the random on/off changes; ask for a video if it recurs with the sequencer's own tracks playing.
+    - **SAVE does not store the new sequencer** (`seq_save_blob` has no caller); patterns are lost at power-off. A SAVE tap inside the sequencer is swallowed, so "SAVED" is the stock save outside it.
+
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).

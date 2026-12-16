@@ -156,7 +156,7 @@ SMALL static void draw_tracks(const UiSeqView *v)
     const SeqTrack *sel = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     char s0[10], s1[10], s2[10], s3[10];
     int t;
-    draw_header(v, "TRACKS", "KEYS 1-8 MUTE · HOLD SOLO");
+    draw_header(v, "TRACKS", "KEYS 1-8 PICK · AGAIN MUTES");
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 10.0f + (f32)(t & 3) * 56.0f;
