@@ -169,6 +169,18 @@ void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat);
 void seq_undo_push(uint8_t pat_idx);
 int  seq_undo_pop(void);                               /* 1=restored, 0=nothing to undo */
 
+/* Atomic H1SQ v7 persistence (Step 3.5): 2 song slots in Cartridge Bay, CRC32 over frozen snapshot.
+ * Save serializes from a frozen copy (never tears live audio RAM); load verifies magic/version/size/CRC32
+ * BEFORE touching work or publishing via seq_commit() (rejected blobs never corrupt RAM). */
+#define SQ_PERSIST_MAGIC   0x37533148u                 /* "H1S7" */
+#define SQ_PERSIST_VERSION 7u
+#define SQ_NSLOTS          2u
+#define SQ_BLOB_HDR_SIZE   16u                         /* magic(4) + ver(4) + payload_size(4) + crc32(4) */
+#define SQ_BLOB_MAX        (SQ_BLOB_HDR_SIZE + sizeof(SeqSnap))
+
+uint32_t seq_save_blob(uint8_t *out, uint32_t cap);    /* writes H1S7 blob from frozen snapshot; 0 on error */
+int      seq_load_blob(const uint8_t *blob, uint32_t size); /* 0=loaded+committed, -1=rejected (RAM untouched) */
+
 /* Transport & audio-side clock (called from audio ISR or host test) */
 void seq_play(int on);
 int  seq_playing(void);

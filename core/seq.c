@@ -504,6 +504,104 @@ int seq_undo_pop(void)
     return 1;
 }
 
+static void put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static uint32_t get_u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint32_t seq_crc32(const uint8_t *p, uint32_t n)
+{
+    uint32_t c = 0xFFFFFFFFu;
+    while (n--) {
+        int b;
+        c ^= *p++;
+        for (b = 0; b < 8; b++)
+            c = (c >> 1) ^ (0xEDB88320u & (uint32_t)(-(int32_t)(c & 1u)));
+    }
+    return c ^ 0xFFFFFFFFu;
+}
+
+/* Rebuild lock free-list & break any malformed/cyclic lock chains in a loaded pattern */
+static void pat_repair_locks(SeqPat *pat)
+{
+    uint8_t used[SQ_NLOCKS];
+    int t, s, i;
+    zero_bytes(used, (uint32_t)sizeof(used));
+    pat->lock_used = 0;
+    for (t = 0; t < SQ_NTRK; t++) {
+        for (s = 0; s < SQ_NSTEP; s++) {
+            uint8_t *link = &pat->trk[t].steps[s].lock_head;
+            while (*link != SQ_LOCK_NONE) {
+                uint8_t idx = *link;
+                if (idx >= SQ_NLOCKS || used[idx]) {
+                    *link = SQ_LOCK_NONE;
+                    break;
+                }
+                used[idx] = 1;
+                if (pat->locks[idx].val > 127) pat->locks[idx].val = 127;
+                pat->lock_used++;
+                link = &pat->locks[idx].next;
+            }
+        }
+    }
+    pat->lock_free = SQ_LOCK_NONE;
+    for (i = SQ_NLOCKS - 1; i >= 0; i--) {
+        if (!used[i]) {
+            pat->locks[i].next = pat->lock_free;
+            pat->lock_free = (uint8_t)i;
+        }
+    }
+}
+
+uint32_t seq_save_blob(uint8_t *out, uint32_t cap)
+{
+    const SeqSnap *src;
+    uint32_t psz = (uint32_t)sizeof(SeqSnap);
+    uint32_t crc;
+    if (!out || cap < SQ_BLOB_HDR_SIZE + psz)
+        return 0u;
+    /* Serialize from the immutable active snapshot: never tears live RAM during playback */
+    src = seq_live();
+    copy_bytes(out + SQ_BLOB_HDR_SIZE, src, psz);
+    crc = seq_crc32(out + SQ_BLOB_HDR_SIZE, psz);
+    put_u32(out + 0, SQ_PERSIST_MAGIC);
+    put_u32(out + 4, SQ_PERSIST_VERSION);
+    put_u32(out + 8, psz);
+    put_u32(out + 12, crc);
+    return SQ_BLOB_HDR_SIZE + psz;
+}
+
+int seq_load_blob(const uint8_t *blob, uint32_t size)
+{
+    uint32_t psz = (uint32_t)sizeof(SeqSnap);
+    uint32_t magic, ver, len, want_crc, got_crc;
+    int p;
+    if (!blob || size != SQ_BLOB_HDR_SIZE + psz)
+        return -1;
+    magic    = get_u32(blob + 0);
+    ver      = get_u32(blob + 4);
+    len      = get_u32(blob + 8);
+    want_crc = get_u32(blob + 12);
+    if (magic != SQ_PERSIST_MAGIC || ver != SQ_PERSIST_VERSION || len != psz)
+        return -1;
+    got_crc = seq_crc32(blob + SQ_BLOB_HDR_SIZE, psz);
+    if (got_crc != want_crc)
+        return -1;
+    copy_bytes(&work, blob + SQ_BLOB_HDR_SIZE, psz);
+    for (p = 0; p < SQ_NPAT; p++)
+        pat_repair_locks(&work.pat[p]);
+    seq_commit();
+    return 0;
+}
+
 SeqSnap *seq_work(void) { return &work; }
 
 void seq_commit(void)

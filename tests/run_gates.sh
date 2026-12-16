@@ -1,7 +1,7 @@
 #!/bin/sh
 # Permanent host-built gates (blueprint 6). Builds every gate from core/*.c with the host compiler and runs them.
 #   tests/run_gates.sh                 build + run all gates; exit 1 on any NEW failure or regression
-#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain)
+#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_persist)
 #   tests/run_gates.sh --record-known  (re)write tests/known_stock.txt from this run's failures (do this ON STOCK only)
 #   tests/run_gates.sh --record-golden (rewrite tests/golden_stock.txt: stock PCM hashes, ON STOCK only)
 #   tests/run_gates.sh --record-draw   (re)write tests/draw_baseline.txt (ON STOCK only)
@@ -62,6 +62,7 @@ if want poly; then
     $CC $CF -DPRELIM -I core -I tests/gates $(ls core/*.c | grep -v '/synth.c') "$B/pre/synth.c" tests/gates/g_poly.c -o "$B/g_poly_pre" -lm
 fi
 want persist && $CC $SAN core/*.c tests/gates/g_persist.c -o "$B/g_persist" -lm
+want seq_persist && $CC $SAN core/*.c tests/gates/g_seq_persist.c -o "$B/g_seq_persist" -lm
 want emu && $CC $CF -I tests/gates "$B"/obj/*.o tests/gates/emu_ref.c -o "$B/emu_ref" -lm
 
 # ---- run (everything but draw in parallel; draw is a timing gate and runs alone) ----
@@ -83,6 +84,7 @@ want seq_clock && run seq_clock "$B/g_seq_clock" &
 want seq_locks && run seq_locks "$B/g_seq_locks" &
 want seq_euclid && run seq_euclid "$B/g_seq_euclid" &
 want seq_chain && run seq_chain "$B/g_seq_chain" &
+want seq_persist && run seq_persist "$B/g_seq_persist" &
 want golden && { if [ $REC_GOLDEN = 1 ]; then run golden "$B/g_golden" tests/golden_stock.txt --record; else run golden "$B/g_golden" tests/golden_stock.txt; fi; } &
 want persist && run persist "$B/g_persist" &
 want stack && run stack python3 tests/gates/stack_gate.py &
