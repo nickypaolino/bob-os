@@ -4,6 +4,14 @@ This is the one plan. It merges [REVIEW_OPUS.md](REVIEW_OPUS.md) and [DRUM_LANES
 
 **Status:** Steps 0, 1 and 2 are built and merged, awaiting the hardware test (HANDOFF Turn 37). Not done: 1.6 (chain screen lag, needs HUD `D`/`B` readings) and the assert half of 1.5. MIDI keyboard notes are not live-recorded yet.
 
+**2026-12-16 (HANDOFF Turn 39):** Step 2.5 (second review fixes), Step 3 (3.1-3.8) and Step 4 (4.1, 4.2) are built, host-checked and pushed; **none of it is hardware-tested**. Steps 0-2 are built; the second review ([REVIEW_OPUS_2.md](REVIEW_OPUS_2.md)) found N1-N9 in them afterwards. Next: the owner's big test.
+
+The third review ([REVIEW_OPUS_3.md](REVIEW_OPUS_3.md)): R1 (flash) fits; R2-R9 and R12 (weak gates) fixed the same day; R10 and R11 are open.
+
+**Open from review 3:** R10 (a trig's locks apply to every sounding voice of its track until the next trig; needs the lock captured per voice). R11 (CPU per block up about 17-28 % on the host; check the PERF HUD on a dense pattern). Smaller: FILL is on from ARP down, so a tap for the ARP page is a short FILL; Euclid PROB writes conditions the COND knob does not list; the first slide after a restart glides from the last run's note; a track paste takes the source as it is at paste time; "NOT ALL FIT" replaces the paste toast; "UNDONE" does not say which pattern; LIVE knob recording uses step slots (64 a pattern) on empty steps it passes; a shared instrument's sends are taken before its post.
+
+**Open (not built, or waiting for the owner):** N9 (the CPU guard is dead on the device: nothing calls `h1_load`); N10 (drum stealing policy); N3 (shared drum-step attributes); N8 (black keys differ in KEYS and LIVE); **PRESETS on a track with notes: swap the instrument in place (OWNER_REQUIREMENTS §8.1) or hand off to another track (what is built now)?** — ask once, record the answer in §8.1.
+
 **After the first hardware test (HANDOFF Turn 38):** 1.6 is closed (lag gone). Track solo and pattern copy are in. Added: **one player at a time** (the new sequencer stops the old loop). Added to Step 3.2: change a drum\'s tone (kick) from the sequencer. Added to Step 6: repeated drum hits sound slightly different (look into, optional).
 
 ## The rule that removes the confusion
@@ -59,29 +67,49 @@ So: **build nothing new for the old loop.** Fix it only if it breaks, or if it b
 | 2.3 | The instrument you play follows the selected track, so keys preview its sound. | design (b) |
 | 2.4 | Hold SEQ + ARP currently opens Euclid from anywhere: check stock does not use it, else limit it to the sequencer. | D11 |
 
-## Step 3: finish the Digitakt core
+## Step 2.5: second review fixes (built 2026-12-16, not hardware-tested)
+
+| # | Change | State |
+|---|---|---|
+| N1 | One transport: PLAY anywhere stops the new sequencer; the old loop's record and play are refused ("SEQ PLAYING"); PLAY and REC LEDs follow the sequencer (REC solid = writing steps, blinking = LIVE, slow blink = ARMED). | built |
+| N2 | A held REC clears only on release; PLAY or another button keeps everything. | built |
+| N4 | One echo and reverb set for the sequencer, whatever track is picked, playing or stopped. | built |
+| N5 | **Decided (owner): the sequencer opens with REC off** (KEYS; keys only play until REC is tapped). | built |
+| N6 | HOME goes back to the grid from TRIG, EUCLID, TRACKS, PATTERNS, SOUND, SIDECHAIN, SONGS; HOME on the grid leaves. | built |
+| N7 | Help lines name only real gestures, fit the screen, use only the font's glyphs (checked by a gate). | built |
+| N9 | Call `h1_load` so the CPU guard works on the device. | **open** |
+
+## How tracks work
+
+Eight tracks. A new pattern starts with T1 BONK, T2 TILT, T3 PLUNK (drum tracks) and T4 LAVA, T5 COZY, T6 ORBIT, T7 TIDE, T8 PIP. PRESETS changes the instrument (on a track with notes it moves to another track instead of overwriting them: see the open question above); ALGORITHM changes that track's kit or algorithm. BONK, TILT and PLUNK share 6 drum voices; all other instruments share 8 synth voices. Each track has its own level, pan, sends and four sound knobs, and each drum lane can have its own four (16 such own sounds a pattern). Envelope, LFO and ARP are still per instrument, not per track. Echo and reverb are one set for the whole sequencer.
+
+## Step 3: finish the Digitakt core (3.1-3.8 built 2026-12-16, not hardware-tested)
 
 Order matters: 3.1 before 3.2, 3.2 before 3.3.
 
 | # | Change | Source | Cost / risk |
 |---|---|---|---|
 | 3.1 | Each voice knows its track, so level and pan work and two tracks on one instrument stop sharing sends. | D8 long-term, STATUS plan | medium |
-| 3.2 | A sound per track (4 knobs), edited on a SOUND page (EDIT toggles GRID / SOUND). | review 3.2, D11 | 1 day, medium |
+| 3.2 | A sound per track (4 knobs), edited on a SOUND page (EDIT toggles GRID / SOUND). Built as voices grouped by track, with per-drum-lane knobs as well (change the kick alone). Envelope and LFO per track: not built (needs Step 5's freed layer slots). | review 3.2, D11 | built |
+| 3.2b | Per-lane tune as an octave offset: not built; a lane's own four knobs cover the kick's tone. Revisit if TUNE's range is not enough. | review 2 item 5 | open |
 | 3.3 | P-locks: hold a step, turn a knob; also captured in live record. "LOCKS FULL" message. | owner brief | medium |
 | 3.4 | Slides that audibly glide; trig conditions editing; microtiming and swing checked by ear. | owner brief | medium |
-| 3.5 | FILL input, usable while the track plays. Proposed: hold ARP inside the sequencer (tap still opens the ARP page); waiting for the owner. PLAY rejected as risky. If ARP is taken, the Mutate gesture in Step 6 needs another button. | review 3.6 | tiny |
-| 3.6 | Copy, paste, undo gestures (suggested undo: hold REC + tap EDIT). | owner brief, review 3.3 | small |
+| 3.5 | FILL: hold ARP inside the sequencer (tap still opens the ARP page). The Mutate gesture in Step 6 needs another button. | review 3.6 | built |
+| 3.6 | Undo / redo: hold REC + tap EDIT. Copy / paste: hold a step, OCT- / OCT+; on TRACKS, OCT- / OCT+ for a whole track. | owner brief, review 3.3 | built |
 | 3.7 | **Sidechain screen**: threshold, ratio, release, mix, source T1. The sound engine already exists. | owner MUST, review 3.5 | half day, low |
-| 3.8 | Tap tempo (tap GLO 3-4 times), after D2. | review 3.7 | tiny |
+| 3.8 | Tap tempo (tap GLO 3-4 times), after D2. | review 3.7 | built |
+| 3.9 | Drum stealing policy (N10): protect the kick while loud, closed hat chokes open, steal the quietest. | review 2 | open |
+| 3.10 | "SHARED" badge on drum steps with more than one lane (N3, until per-lane steps). | review 2 | open |
+| 3.11 | Live Erase (hold REC + hold EDIT) and live record from a MIDI keyboard. Note: hold REC + **tap** EDIT is now undo. | spec, review 2 | open |
 
-## Step 4: saving
+## Step 4: saving (built 2026-12-16, flash writes not yet proven on hardware)
 
 | # | Change | Source |
 |---|---|---|
-| 4.1 | Compact save format: one record per used step and lock (about 1-2 KB), Euclid rebuilt or saved only where edited. Today's format is 8,466 B, over the 8,192 B limit. | D6 |
-| 4.2 | SAVE writes two song slots, only while stopped, never from the audio side, with a checksum and a power-cut-safe second copy. Load from the Cartridge Bay. | D6, owner brief |
+| 4.1 | Packed save format (H1S8): one record per used step, lock, own sound and edited Euclid lane. A full song fits two 3,584 B parts. The old raw format (about 8,530 B) never fitted a store object and was never written. | D6 |
+| 4.2 | SAVE inside the sequencer opens SONGS: two slots, each two banks with CRC, written only when asked and stopped, from the main loop; the newest song loads at start. Store objects at 0x98000..0xA7FFF. | D6, owner brief |
 
-Until this is done, **sequencer patterns are lost at power-off.**
+Only what was saved to a slot survives power-off. Loading from the Cartridge Bay is not built (the SONGS screen does it).
 
 ## Step 5: retire the old loop
 
@@ -101,6 +129,7 @@ Until this is done, **sequencer patterns are lost at power-off.**
 | Item | Source | Note |
 |---|---|---|
 | 96-128 steps per pattern (about 2.5 KB per +32) | D9 | |
+| Per-lane drum steps (N3 proper: each lane its own velocity, length, condition) | review 2 | after Step 5 |
 | Beat-repeat punch on white keys 5-8 with FX held (about 11 KB audio buffer) | review 3.9 | SRAM risk |
 | Mutate: hold ARP + K1 flips a few drum steps each loop | review 3.8 | low risk |
 | Accent: a per-step louder/softer toggle for 303-style lines | review 3.10 | small |
@@ -110,14 +139,21 @@ Until this is done, **sequencer patterns are lost at power-off.**
 
 ACID, then SLAB, URCHIN, BUSH, one at a time, each passing checks and a hardware test. Before them: reclaim memory (reverb buffer, string buffers, TWANG sample compression). Then rebuild the web emulator and tag a beta.
 
+## Later list
+
+- Settings hub (owner MUST, design together).
+- Punch-in effects 8-10.
+- Owner check still open: do Euclid edits change the whole mix?
+- Rebuild the web emulator earlier than Step 7 (it is the owner's beta tool; `dist/h1.rfm1` is stale).
+
 ## Next review round
 
-- **Loud click when powering off**, even at low volume (owner, minor). Look at the power-off and audio-stop path in `app/app.c`; compare with stock first, and say if it is hardware.
+- **Loud click when powering off**, even at low volume (owner, minor). Compare with stock (stock-ab) first: review 2 found no firmware path.
 - Review the builder's and quick-fix agent's changes.
 
 ## Budgets to watch
 
-About 2.6 KB SRAM is spendable until Step 5. Flash sits near the 556,988 B limit; drum names (275 B) fit, little else does. CPU risk is voice load, not the sequencer.
+About 2.6 KB SRAM is spendable until Step 5 (the sequencer itself holds about 12,000 B). Flash sits near the 556,988 B limit: Steps 3 and 4 only fit after the pictures' helper drawing code was built small (942422f: 549,548 B, 7,440 B spare). CPU risk is voice load, not the sequencer.
 
 ## Reference: drum lanes
 
