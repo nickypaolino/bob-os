@@ -2171,7 +2171,7 @@ static void block(f32 *L, f32 *R)
             kr = pending_i >= 0 ? 0.3f : m->kr;
             for (i = 0; i < NVOICE; i++)         /* every other voice of the part to the second core, if there is one */
                 if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
-                    if (c2_run && (nv & 1))
+                    if (c2_run && nv % 3 != 0)       /* two voices in three to the second core: core 1 also has the mix, the effects and the screen */
                         other |= 1u << i;
                     else
                         mine |= 1u << i;
