@@ -301,6 +301,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->seq = (uint8_t)seq;
     v->lay = (uint8_t)lay;
     v->trk = vt;
+    v->glide = 0;
     vel_set(v, vel);
     v->target = (f32)note;
     if (inst == cur_i) {
@@ -1934,8 +1935,10 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 for (t = 0; t < NSYN; t++)
                     if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part &&
                         voices[t].trk == (uint8_t)(VT_SEQ | ev->trk)) {
-                        if (ev->slide && sq_prev_note[ev->trk])
+                        if (ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
                             voices[t].pitch = (f32)(sq_prev_note[ev->trk] - 1);
+                            voices[t].glide = 1;   /* (with GLIDE off it would be there at once) */
+                        }
                         sq_gate[t] = gframes;
                     }
                 if (i == 0)
@@ -1983,7 +1986,7 @@ static f32 vt[NVOICE][CTRL];                     /* each voice's block before it
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
     const InstDef *def;
     const Blk *b;
-    f32 att, kd, sus, kr, kg, dt;
+    f32 att, kd, sus, kr, kg, kslide, dt;
 } vj;
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
 static int (*c2_wait)(void);
@@ -2017,7 +2020,7 @@ static void voice_block(int i)
         break;
     }
     v->env_prev = e0;
-    v->pitch += (v->target - v->pitch) * vj.kg;
+    v->pitch += (v->target - v->pitch) * (v->glide ? vj.kslide : vj.kg);
     vj.def->render(v, vj.b, vt[i], CTRL);
     v->age += vj.dt;
 }
@@ -2312,6 +2315,7 @@ static void block(f32 *L, f32 *R)
             vj.sus = m->sus;
             vj.kr = kr;
             vj.kg = kg;
+            vj.kslide = onepole_k(5.0f / bpm, SR / (f32)CTRL);   /* a third of a 16th: there within the step */
             vj.dt = dt;
             if (other) {
                 int on2 = c2_run(voices_job, other);

@@ -308,6 +308,88 @@ static void locks(void)
     gate_result(n >= 1 && n <= 4 && p->trk[0].len == 16 && seq_sound_get(p, 0, 0) == NULL, "step3", "live_rec_captures_a_knob", "steps", n);
 }
 
+/* ---- 3.4: slides, conditions, swing and microtiming ---------------------------------------- */
+static int onset(int swing, int micro, int step)
+{
+    SeqPat *w;
+    int i;
+    fresh();
+    hit(0, (uint8_t)step, 6);
+    w = seq_edit_pat(0);
+    w->swing = (uint8_t)swing;
+    seq_step_get_mut(w, 0, (uint8_t)step)->micro = (int8_t)micro;
+    seq_commit_pat(0);
+    seq_play(1);
+    for (i = 0; i < N; i += 32) {                 /* the block the note starts in */
+        int v;
+        gate_render(L, R, 32);
+        for (v = 0; v < NVOICE; v++)
+            if (voices[v].serial) {
+                seq_play(0);
+                return i;
+            }
+    }
+    return -1;
+}
+
+static void slides_and_time(void)
+{
+    f32 first = 0.0f, later = 0.0f;
+    int i, t, on, swung, early, late, tick = SRATE * 60 / 120 / 96;
+
+    for (on = 0; on < 2; on++) {
+        SeqPat *w;
+        fresh();
+        hit(3, 0, 36);
+        hit(3, 1, 60);
+        w = seq_edit_pat(0);
+        if (on)
+            seq_step_get_mut(w, 3, 1)->flags |= SQF_SLIDE;
+        seq_commit_pat(0);
+        st.keys[2] = 0;                           /* GLIDE off, as it comes */
+        seq_play(1);
+        gate_render(L, R, SRATE / 8 + SRATE / 100);   /* 10 ms into step 2 */
+        for (t = -1, i = 0; i < NVOICE; i++)
+            if (voices[i].stage && voices[i].note == 60)
+                t = i;
+        if (on) {
+            first = t >= 0 ? voices[t].pitch : 0.0f;
+            gate_render(L, R, SRATE / 8);
+            later = t >= 0 ? voices[t].pitch : 0.0f;
+        } else
+            gate_result(t >= 0 && voices[t].pitch == 60.0f, "step3", "no_slide_starts_on_its_note", "pitch", t >= 0 ? voices[t].pitch : -1);
+        seq_play(0);
+    }
+    gate_result(first > 36.0f && first < 55.0f, "step3", "a_slide_is_still_on_its_way_10ms_in", "pitch", first);
+    gate_result(later > 58.0f, "step3", "and_there_by_the_end_of_the_step", "pitch", later);
+
+    on = onset(50, 0, 1);
+    swung = onset(66, 0, 1);
+    early = onset(50, -12, 1);
+    late = onset(50, 12, 1);
+    printf("INFO step3:onsets plain=%d swung=%d early=%d late=%d\n", on, swung, early, late);
+    gate_result(abs(swung - on - 8 * tick) < tick, "step3", "swing_66_delays_the_off_step_a_third", "frames", swung - on);
+    gate_result(abs(on - early - 12 * tick) < tick, "step3", "microtiming_minus_12_is_half_a_step_early", "frames", on - early);
+    gate_result(abs(late - on - 12 * tick) < tick, "step3", "microtiming_plus_12_is_half_a_step_late", "frames", late - on);
+
+    fresh();                                      /* conditions, from the trig screen */
+    enter_seq();
+    key_tap(0);
+    press(H1_BTN_EDIT); key_tap(0); rel(H1_BTN_EDIT);
+    tap_b(H1_BTN_EDIT);                           /* its second page */
+    h1_encoder(H1_ENC_K1, 1);
+    gate_result(seq_step_get(seq_live_pat(0), 0, 0)->cond == SQC_FILL, "step3", "k1_sets_the_condition", "cond",
+                seq_step_get(seq_live_pat(0), 0, 0)->cond);
+    h1_encoder(H1_ENC_K1, 40);
+    gate_result(seq_step_get(seq_live_pat(0), 0, 0)->cond == SQC_RATIO(8, 8), "step3", "the_list_ends_at_8_of_8", "cond",
+                seq_step_get(seq_live_pat(0), 0, 0)->cond);
+    h1_encoder(H1_ENC_K2, 1);
+    gate_result(seq_step_get(seq_live_pat(0), 0, 0)->flags & SQF_SLIDE, "step3", "k2_sets_slide", "flags",
+                seq_step_get(seq_live_pat(0), 0, 0)->flags);
+    tap_b(H1_BTN_HOME);
+    gate_result(ui_seq_mode() == UISQ_GRID, "step3", "home_leaves_the_trig_screen", "mode", ui_seq_mode());
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -330,5 +412,6 @@ int main(void)
     run(shared_instrument, "shared_instrument");
     run(sounds, "sounds");
     run(locks, "locks");
+    run(slides_and_time, "slides_and_time");
     return 0;
 }

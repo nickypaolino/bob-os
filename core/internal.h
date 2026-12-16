@@ -48,6 +48,7 @@ typedef struct Voice {
     uint8_t declick;             /* 1: it was taken over while it still sounded (voice_on_part) */
     uint8_t trk;                 /* the track it plays on: VT_SEQ | T for a sequencer track's note (its level, pan, sound);
                                   * else the track the instrument was last assigned to, VT_NONE = none */
+    uint8_t glide;               /* 1: a sequencer slide: it glides to its note whatever GLIDE is set to */
     uint32_t serial;             /* counts note-ons: the picture sees a new note when it changes */
     uint32_t stamp;              /* allocation order */
     f32 pitch;                   /* MIDI note, gliding, before bends */

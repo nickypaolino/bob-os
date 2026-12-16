@@ -19,6 +19,15 @@ static const char LANE_NM[6][SQ_NLANE * 3 + 1] = {
 };
 static const char RAT_NM[3][5] = {"1/16","1/32","1/64"};
 
+/* The trig conditions K1 steps through on the trig screen's second page */
+static const uint8_t COND_LIST[] = {
+    SQC_ALWAYS, SQC_FILL, SQC_NOT_FILL, SQC_PRE, SQC_NOT_PRE, SQC_FIRST, SQC_NOT_FIRST,
+    SQC_PROB(10), SQC_PROB(25), SQC_PROB(33), SQC_PROB(50), SQC_PROB(66), SQC_PROB(75), SQC_PROB(90),
+    SQC_RATIO(1, 2), SQC_RATIO(2, 2), SQC_RATIO(1, 3), SQC_RATIO(2, 3), SQC_RATIO(3, 3),
+    SQC_RATIO(1, 4), SQC_RATIO(2, 4), SQC_RATIO(3, 4), SQC_RATIO(4, 4), SQC_RATIO(1, 8), SQC_RATIO(8, 8),
+};
+#define NCOND ((int)sizeof(COND_LIST))
+
 APART static char *u_puts(char *d, const char *s)
 {
     while (*s) *d++ = *s++;
@@ -36,6 +45,21 @@ APART static char *u_puti(char *d, int v)
     while (n--) *d++ = t[n];
     *d = 0;
     return d;
+}
+
+APART static void cond_name(char *d, uint8_t c)
+{
+    static const char NM[7][6] = {"ALW", "FILL", "!FILL", "PRE", "!PRE", "1ST", "!1ST"};
+    if (c < 7) {
+        u_puts(d, NM[c]);
+    } else if (c >= SQC_RATIO_BASE) {
+        d = u_puti(d, ((c - SQC_RATIO_BASE) >> 3) + 1);
+        d = u_puts(d, ":");
+        u_puti(d, ((c - SQC_RATIO_BASE) & 7) + 1);
+    } else {
+        d = u_puti(d, c >= SQC_PROB_BASE ? c - SQC_PROB_BASE + 1 : c);
+        u_puts(d, "%");
+    }
 }
 
 /* (one name at a time: copy it before asking for another) */
@@ -188,6 +212,8 @@ SMALL static void draw_grid(const UiSeqView *v)
         /* Badges below card: p-lock dot, slide bar, playhead bar */
         if (locked) g_disc(x + 7.0f, y + 45.0f, 2.0f, 0.9f);
         if (slide)  g_line(x + 13.0f, y + 45.0f, x + 20.0f, y + 45.0f, 1.8f, 0.9f);
+        if (active && stp->cond != SQC_ALWAYS)
+            g_text(x + 12.0f, y + 56.0f, "IF", 5.5f, 0.9f, 0.7f, 1);
         if (play)   g_rect(x + 3.0f, y + 50.0f, 18.0f, 3.0f, 1.0f);
     }
 
@@ -357,7 +383,7 @@ SMALL static void draw_trig(const UiSeqView *v)
         u_puti(s3, micro);
         draw_strip4("NOTE", s0, "VEL", s1, "LEN", s2, "UTIME", s3);
     } else {
-        u_puti(s0, stp ? stp->cond : 0);
+        cond_name(s0, stp ? stp->cond : SQC_ALWAYS);
         u_puts(s1, (stp && (stp->flags & SQF_SLIDE)) ? "ON" : "OFF");
         p = u_puti(s2, stp ? stp->ratchet : 1); u_puts(p, "X");
         u_puts(s3, RAT_NM[(stp && stp->rat_rate < 3u) ? stp->rat_rate : 0u]);
@@ -1315,7 +1341,12 @@ SMALL int ui_seq_encoder(int enc, int d)
             else if (enc == H1_ENC_K4) stp->micro = (int8_t)iclamp((int)stp->micro + d, -23, 23);
             else commit = 0;
         } else {
-            if (enc == H1_ENC_K2) stp->flags ^= SQF_SLIDE;
+            if (enc == H1_ENC_K1) {
+                int c;
+                for (c = NCOND - 1; c > 0 && COND_LIST[c] != stp->cond; c--)
+                    ;
+                stp->cond = COND_LIST[iclamp(c + d, 0, NCOND - 1)];
+            } else if (enc == H1_ENC_K2) stp->flags = (uint8_t)(d > 0 ? stp->flags | SQF_SLIDE : stp->flags & ~SQF_SLIDE);
             else if (enc == H1_ENC_K3) stp->ratchet = (uint8_t)iclamp((int)stp->ratchet + d, 1, 8);
             else if (enc == H1_ENC_K4) stp->rat_rate = (uint8_t)iclamp((int)stp->rat_rate + d, 0, 2);
             else commit = 0;
