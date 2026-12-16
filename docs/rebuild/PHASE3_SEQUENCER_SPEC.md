@@ -359,7 +359,7 @@ Each sub-step gets its own commit and must leave `tests/run_gates.sh` 100% green
 | **3.1 DONE** | `core/seq.h` + `core/seq.c` core data model, double-buffered `SeqSnap`, master clock, rational per-track speeds, microtiming across wrap | `g_seq_clock`: no drift across 10,000 steps; negative μtime across step 0 & chain boundary; `mlen` never 0 |
 | **3.2 DONE** | P-lock pool (free-list), trig conditions (%, 1:2..8:8, FILL/!FILL, PRE/!PRE, FIRST/!FIRST), slide, drum ratchets (1–8, 1/16–1/64) | `g_seq_locks`: pool exhaustion reported, delete frees 100% of locks (0 orphans), all conditions & ratchets verified |
 | **3.3 DONE** | Euclid engine (per-track + per-12-drum-lanes), non-destructive preview/apply, strict track isolation | `g_seq_euclid` + **`g_seq_isolation`**: edit Euclid on track X / lane Y → every other track & lane renders **bit-identical PCM** |
-| **3.4** | Pattern chaining (A–D queue, boundary switch, zero flash writes), copy/paste/undo | `g_seq_chain`: chain transitions clean, undo exact |
+| **3.4 DONE** | Pattern chaining (A–D queue, boundary switch, zero flash writes), copy/paste/undo | `g_seq_chain`: chain transitions clean, undo exact |
 | **3.5** | `H1SQ` v7 atomic persistence (2 song slots, CRC32 over snapshot) + fuzz gate | `g_persist` extended: random/truncated v7 blobs never crash/corrupt; save-during-playback produces valid snapshot |
 | **3.6** | Wire `core/seq.c` into `core/synth.c` + FM-1 UI screens (Screens 1–9 above) within stock draw budget | `g_parity` (live vs seq bit-identical), `g_draw` (< 1.5× stock), `g_golden` (unchanged when seq stopped) |
 

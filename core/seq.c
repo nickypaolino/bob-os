@@ -31,6 +31,8 @@ static const uint8_t DEF_DRUM[SQ_NTRK] = {1, 1, 1, 0, 0, 0, 0, 0};
 /* Double-buffered immutable snapshots (audio reads snap[snap_active], UI edits work) */
 static SeqSnap snap[2] H1_POOL;
 static SeqSnap work H1_POOL;
+static SeqPat  undo_pat H1_POOL;
+static uint8_t undo_idx, undo_valid;
 static volatile uint32_t snap_active;
 static volatile uint32_t snap_pending;
 
@@ -167,6 +169,8 @@ void seq_init(void)
     copy_bytes(&snap[1], &work, (uint32_t)sizeof(work));
     snap_active = 0;
     snap_pending = 0;
+    undo_valid = 0;
+    undo_idx = 0;
     playing = 0;
     fill_held = 0;
     cur_pat = 0;
@@ -384,6 +388,120 @@ void seq_euclid_apply(SeqPat *pat, uint8_t trk, uint8_t lane,
             }
         }
     }
+}
+
+void seq_chain_clear(SeqSnap *sn, uint8_t pat_idx)
+{
+    if (!sn) return;
+    sn->chain_len = 0;
+    sn->start_pat = pat_idx < SQ_NPAT ? pat_idx : 0;
+}
+
+int seq_chain_push(SeqSnap *sn, uint8_t pat_idx)
+{
+    if (!sn || pat_idx >= SQ_NPAT) return -1;
+    if (sn->chain_len >= SQ_NCHAIN) return -1;
+    sn->chain[sn->chain_len++] = pat_idx;
+    return 0;
+}
+
+int seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
+                  const SeqPat *src_pat, uint8_t src_trk, uint8_t src_step)
+{
+    SeqStep tmp;
+    uint8_t cur;
+    int rc = 0;
+    if (!dst_pat || !src_pat || dst_trk >= SQ_NTRK || src_trk >= SQ_NTRK ||
+        dst_step >= SQ_NSTEP || src_step >= SQ_NSTEP)
+        return -1;
+    if (dst_pat == src_pat && dst_trk == src_trk && dst_step == src_step)
+        return 0;
+    /* Copy fields first (safe even if dst_pat == src_pat), then re-allocate p-locks in dst_pat */
+    tmp = src_pat->trk[src_trk].steps[src_step];
+    cur = tmp.lock_head;
+    seq_step_clear_locks(dst_pat, dst_trk, dst_step);
+    tmp.lock_head = SQ_LOCK_NONE;
+    dst_pat->trk[dst_trk].steps[dst_step] = tmp;
+    while (cur != SQ_LOCK_NONE && cur < SQ_NLOCKS) {
+        if (seq_lock_set(dst_pat, dst_trk, dst_step, src_pat->locks[cur].param, src_pat->locks[cur].val) != 0)
+            rc = -1;
+        cur = src_pat->locks[cur].next;
+    }
+    return rc;
+}
+
+int seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
+                  const SeqPat *src_pat, uint8_t src_trk, uint8_t src_page)
+{
+    int i, rc = 0;
+    if (dst_page >= 4u || src_page >= 4u) return -1;
+    for (i = 0; i < 16; i++) {
+        if (seq_copy_step(dst_pat, dst_trk, (uint8_t)(dst_page * 16u + (uint8_t)i),
+                          src_pat, src_trk, (uint8_t)(src_page * 16u + (uint8_t)i)) != 0)
+            rc = -1;
+    }
+    return rc;
+}
+
+int seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
+                   const SeqPat *src_pat, uint8_t src_trk)
+{
+    SeqTrack *dtr;
+    const SeqTrack *str;
+    int i, rc = 0;
+    if (!dst_pat || !src_pat || dst_trk >= SQ_NTRK || src_trk >= SQ_NTRK) return -1;
+    if (dst_pat == src_pat && dst_trk == src_trk) return 0;
+    dtr = &dst_pat->trk[dst_trk];
+    str = &src_pat->trk[src_trk];
+    dtr->inst = str->inst;
+    dtr->algo = str->algo;
+    dtr->is_drum = str->is_drum;
+    dtr->len = str->len;
+    dtr->speed = str->speed;
+    dtr->level = str->level;
+    dtr->pan = str->pan;
+    dtr->mute = str->mute;
+    dtr->solo = str->solo;
+    dtr->rev_send = str->rev_send;
+    dtr->del_send = str->del_send;
+    for (i = 0; i < SQ_NLANE; i++) dtr->euc[i] = str->euc[i];
+    for (i = 0; i < SQ_NSTEP; i++) {
+        if (seq_copy_step(dst_pat, dst_trk, (uint8_t)i, src_pat, src_trk, (uint8_t)i) != 0)
+            rc = -1;
+    }
+    return rc;
+}
+
+void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat)
+{
+    if (!dst_pat || !src_pat || dst_pat == src_pat) return;
+    copy_bytes(dst_pat, src_pat, (uint32_t)sizeof(*dst_pat));
+}
+
+void seq_undo_push(uint8_t pat_idx)
+{
+    if (pat_idx >= SQ_NPAT) return;
+    copy_bytes(&undo_pat, &work.pat[pat_idx], (uint32_t)sizeof(SeqPat));
+    undo_idx = pat_idx;
+    undo_valid = 1;
+}
+
+int seq_undo_pop(void)
+{
+    SeqPat *cur;
+    uint32_t i;
+    uint8_t *a, *b;
+    if (!undo_valid || undo_idx >= SQ_NPAT) return 0;
+    /* Swap in place so a second undo acts as redo with 0 extra SRAM */
+    cur = &work.pat[undo_idx];
+    a = (uint8_t *)cur;
+    b = (uint8_t *)&undo_pat;
+    for (i = 0; i < (uint32_t)sizeof(SeqPat); i++) {
+        uint8_t t = a[i];
+        a[i] = b[i];
+        b[i] = t;
+    }
+    return 1;
 }
 
 SeqSnap *seq_work(void) { return &work; }

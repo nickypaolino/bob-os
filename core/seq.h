@@ -152,6 +152,23 @@ void     seq_euclid_apply(SeqPat *pat, uint8_t trk, uint8_t lane,
                           uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
                           uint8_t note); /* note used for synth tracks only; drum uses lane */
 
+/* Pattern chaining, copy/paste, and undo (Step 3.4) */
+void seq_chain_clear(SeqSnap *sn, uint8_t pat_idx);
+int  seq_chain_push(SeqSnap *sn, uint8_t pat_idx);     /* 0=ok, -1=chain full (SQ_NCHAIN) */
+
+/* Copy/paste (returns 0 on ok, -1 if destination pattern p-lock pool is full) */
+int  seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
+                   const SeqPat *src_pat, uint8_t src_trk, uint8_t src_step);
+int  seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
+                   const SeqPat *src_pat, uint8_t src_trk, uint8_t src_page);
+int  seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
+                    const SeqPat *src_pat, uint8_t src_trk);
+void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat);
+
+/* Single-level pattern undo (saves one pattern, ~7 KB, not a full 4-pattern bank) */
+void seq_undo_push(uint8_t pat_idx);
+int  seq_undo_pop(void);                               /* 1=restored, 0=nothing to undo */
+
 /* Transport & audio-side clock (called from audio ISR or host test) */
 void seq_play(int on);
 int  seq_playing(void);
