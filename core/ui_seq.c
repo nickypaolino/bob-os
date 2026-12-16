@@ -472,7 +472,7 @@ SMALL static void draw_sound(const UiSeqView *v)
         u_puts(u_puts(msg, "LET GO: RESET "), w);
         g_text(120.0f, 180.0f, msg, 9.0f, 1.5f, 1.0f, 1);
     } else {
-        static const char *const HELP[] = {"HOLD REC: RESET", "REC+EDIT: UNDO"};
+        static const char *const HELP[] = {"HOLD REC: RESET", "REC+EDIT: UNDO  AGAIN: REDO"};
         g_text(120.0f, 180.0f, take_turns(HELP, 2), 7.0f, 1.0f, 0.42f, 1);
     }
     draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
