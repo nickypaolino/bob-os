@@ -965,6 +965,12 @@ SMALL int ui_seq_encoder(int enc, int d)
     int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;
+    if (enc == H1_ENC_SELECT) {                      /* the track, T1..T8 */
+        uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
+        if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
+        if (uisq.mode == UISQ_EUCLID) load_euc_preview();
+        return 1;
+    }
     if (enc == H1_ENC_PRESET) {
         preset_turn(d);
         return 1;
