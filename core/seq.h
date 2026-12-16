@@ -143,6 +143,13 @@ void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
 void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
 void seq_seed_rng(uint32_t seed);
 
+/* Euclid generator (Step 3.3): per-track AND per-12-drum-lanes, non-destructive preview/apply */
+uint64_t seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot); /* bit s = hit on step s (0..steps-1) */
+int      seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane); /* 1 if lane/track has trigs */
+void     seq_euclid_apply(SeqPat *pat, uint8_t trk, uint8_t lane,
+                          uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
+                          uint8_t note); /* note used for synth tracks only; drum uses lane */
+
 /* Transport & audio-side clock (called from audio ISR or host test) */
 void seq_play(int on);
 int  seq_playing(void);

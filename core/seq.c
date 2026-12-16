@@ -285,6 +285,107 @@ void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
     stp->rat_rate = 0;
 }
 
+uint64_t seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot)
+{
+    uint64_t m = 0ull;
+    uint32_t i;
+    if (steps < 1u) steps = 1u;
+    if (steps > SQ_NSTEP) steps = SQ_NSTEP;
+    if (pulses > steps) pulses = steps;
+    if (pulses == 0u) return 0ull;
+    rot = (uint8_t)(rot % steps);
+    for (i = 0u; i < steps; i++) {
+        if (((i * pulses) % steps) < pulses) {
+            uint32_t pos = (i + rot) % steps;
+            m |= (1ull << pos);
+        }
+    }
+    return m;
+}
+
+int seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane)
+{
+    const SeqTrack *tr;
+    uint16_t bit;
+    int s;
+    if (!pat || trk >= SQ_NTRK) return 0;
+    tr = &pat->trk[trk];
+    if (tr->is_drum) {
+        if (lane >= SQ_NLANE) return 0;
+        bit = (uint16_t)(1u << lane);
+        for (s = 0; s < SQ_NSTEP; s++)
+            if ((tr->steps[s].flags & SQF_NOTE) && (tr->steps[s].lane_mask & bit))
+                return 1;
+        return 0;
+    }
+    for (s = 0; s < SQ_NSTEP; s++)
+        if (tr->steps[s].flags & SQF_NOTE)
+            return 1;
+    return 0;
+}
+
+void seq_euclid_apply(SeqPat *pat, uint8_t trk, uint8_t lane,
+                      uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
+                      uint8_t note)
+{
+    SeqTrack *tr;
+    uint64_t mask;
+    int s;
+    if (!pat || trk >= SQ_NTRK) return;
+    tr = &pat->trk[trk];
+    if (steps < 1u) steps = 1u;
+    if (steps > SQ_NSTEP) steps = SQ_NSTEP;
+    if (pulses > steps) pulses = steps;
+    rot = (uint8_t)(rot % steps);
+    if (prob > 100u) prob = 100u;
+    mask = seq_euclid_mask(pulses, steps, rot);
+
+    if (tr->is_drum) {
+        uint16_t bit;
+        if (lane >= SQ_NLANE) return;
+        bit = (uint16_t)(1u << lane);
+        tr->euc[lane].pulses = pulses;
+        tr->euc[lane].steps = steps;
+        tr->euc[lane].rot = rot;
+        tr->euc[lane].prob = prob;
+        /* Strictly isolated to this drum lane: never alters tr->len or other lanes */
+        for (s = 0; s < SQ_NSTEP; s++) {
+            SeqStep *stp = &tr->steps[s];
+            int hit = (s < steps) && (((mask >> s) & 1ull) != 0ull);
+            if (hit) {
+                uint16_t had_other = (uint16_t)(stp->lane_mask & (uint16_t)~bit);
+                stp->lane_mask |= bit;
+                stp->flags |= SQF_NOTE;
+                if (!had_other)
+                    stp->cond = prob < 100u ? SQC_PROB(prob) : SQC_ALWAYS;
+            } else {
+                stp->lane_mask &= (uint16_t)~bit;
+                if (stp->lane_mask == 0u) {
+                    stp->flags &= (uint8_t)~SQF_NOTE;
+                    if (!(stp->flags & SQF_LOCK))
+                        seq_step_clear_locks(pat, trk, (uint8_t)s);
+                }
+            }
+        }
+    } else {
+        tr->euc[0].pulses = pulses;
+        tr->euc[0].steps = steps;
+        tr->euc[0].rot = rot;
+        tr->euc[0].prob = prob;
+        for (s = 0; s < SQ_NSTEP; s++) {
+            SeqStep *stp = &tr->steps[s];
+            seq_step_clear(pat, trk, (uint8_t)s);
+            if (s < steps && (((mask >> s) & 1ull) != 0ull)) {
+                stp->flags = SQF_NOTE;
+                stp->notes[0] = (uint8_t)((note < 128u ? note : 60u) + 1u);
+                stp->vel = 127;
+                stp->len = 4;
+                stp->cond = prob < 100u ? SQC_PROB(prob) : SQC_ALWAYS;
+            }
+        }
+    }
+}
+
 SeqSnap *seq_work(void) { return &work; }
 
 void seq_commit(void)
