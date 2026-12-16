@@ -3,6 +3,8 @@
 #include "gate_common.h"
 #include "../../core/seq.h"
 #include "../../core/ui_seq.h"
+#include <sys/wait.h>
+#include <unistd.h>
 
 static void go(int frames)                       /* sound and frames, so that holds are timed */
 {
@@ -262,6 +264,108 @@ static void rec_clear(void)
     gate_result(lane_steps(3, -1) == 0, "ui_seq", "hold_rec_clears_a_synth_track", "left", lane_steps(3, -1));
 }
 
+/* The sound of a sequenced note while a page is opened from the sequencer (in a child: one state each) */
+static uint64_t page_sound(int btn, int turn)
+{
+    static int32_t b[512];
+    uint64_t h = 0;
+    int fd[2], i, k;
+    pid_t pid;
+    fflush(stdout);
+    if (pipe(fd)) return 0;
+    pid = fork();
+    if (pid == 0) {
+        h = 14695981039346656037ull;
+        h1_init(SRATE);
+        st.ip[9].fx[0] = 90; st.ip[9].fx[2] = 100;    /* LAVA (T4): much echo and reverb; the hand has none of it */
+        go(100);
+        enter_seq();
+        tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
+        key_tap(0);
+        tap_b(H1_BTN_PLAY);
+        go(100);
+        tap_b(btn);
+        if (turn) h1_encoder(H1_ENC_K1, -5);
+        for (i = 0; i < 700; i++) {
+            h1_render(b, 256);
+            for (k = 0; k < 512; k++) h = (h ^ (uint32_t)b[k]) * 1099511628211ull;
+        }
+        if (write(fd[1], &h, sizeof h) != (ssize_t)sizeof h) _exit(1);
+        _exit(0);
+    }
+    close(fd[1]);
+    if (read(fd[0], &h, sizeof h) != (ssize_t)sizeof h) h = 0;
+    close(fd[0]);
+    waitpid(pid, NULL, 0);
+    return h;
+}
+
+static int seq_voice_held(int note)
+{
+    int i;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && voices[i].gate && voices[i].seq && voices[i].note == note) return 1;
+    return 0;
+}
+
+/* FX, ENV, LFO, GLO and ARP open their page straight from the sequencer, on the track's instrument */
+static void pages_from_seq(void)
+{
+    static const int BTN[5] = {H1_BTN_FX, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP};
+    static const int PG[5] = {PG_FX, PG_ENV, PG_LFO, PG_GLO, PG_ARP};
+    static const char *const NM[5] = {"fx", "env", "lfo", "glo", "arp"};
+    char item[48];
+    SeqPat *p;
+    int i;
+
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4 LAVA */
+    h1_encoder(H1_ENC_ALGO, 2);
+    for (i = 0; i < 5; i++) {
+        tap_b(BTN[i]);
+        snprintf(item, sizeof item, "%s_opens_its_page", NM[i]);
+        gate_result(!ui_seq_active() && ui_page() == PG[i] && h1_instrument() == 9 && h1_algorithm() == 2, "ui_seq", item, "page", ui_page());
+        tap_b(BTN[i]);
+        snprintf(item, sizeof item, "%s_again_goes_back", NM[i]);
+        gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ui_seq", item, "mode", ui_seq_mode());
+    }
+    tap_b(H1_BTN_ENV); tap_b(H1_BTN_SEQ);
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_returns_from_a_page", "mode", ui_seq_mode());
+    tap_b(H1_BTN_LFO); tap_b(H1_BTN_HOME);
+    gate_result(!ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "home_from_a_page_leaves_the_seq", "mode", ui_seq_mode());
+
+    enter_seq();
+    press(H1_BTN_FX); key_tap(0); rel(H1_BTN_FX);
+    gate_result(ui_seq_active() && !ui_seq_punching(), "ui_seq", "punch_in_stays_in_the_seq", "page", ui_page());
+    press(H1_BTN_GLO); tap_b(H1_BTN_EDIT); rel(H1_BTN_GLO);
+    gate_result(ui_seq_active(), "ui_seq", "perf_hud_stays_in_the_seq", "page", ui_page());
+    press(H1_BTN_GLO); tap_b(H1_BTN_EDIT); rel(H1_BTN_GLO);
+
+    h1_init(SRATE);                               /* a sounding note of another track goes on */
+    st.seq[6] = 0;                                /* (LAYERS off too) */
+    go(100);
+    enter_seq();
+    p = seq_edit_pat(0);
+    { SeqStep *s = seq_step_get_mut(p, 5, 0); s->flags = SQF_NOTE; s->d.notes[0] = 61; s->len = 64; }
+    seq_commit_pat(0);
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_PLAY);
+    go(60);
+    tap_b(H1_BTN_FX);
+    go(60);
+    gate_result(seq_playing() && h1_instrument() == 9 && seq_voice_held(60), "ui_seq", "page_change_keeps_the_seq_sounding", "held", seq_voice_held(60));
+    tap_b(H1_BTN_PLAY);
+    gate_result(!seq_playing(), "ui_seq", "play_on_a_page_is_the_seqs", "playing", seq_playing());
+
+    {
+        uint64_t a = page_sound(H1_BTN_ENV, 0), c = page_sound(H1_BTN_FX, 0), k = page_sound(H1_BTN_FX, 1);
+        gate_result(a && a == c, "ui_seq", "opening_fx_does_not_change_the_sound", "differs", a != c);
+        gate_result(k && k != c, "ui_seq", "a_knob_on_that_fx_page_is_heard", "same", k == c);
+    }
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -323,5 +427,6 @@ int main(void)
     lane_mute();
     presets_keep_data();
     rec_clear();
+    pages_from_seq();
     return 0;
 }

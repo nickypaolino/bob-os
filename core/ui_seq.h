@@ -33,10 +33,14 @@ typedef struct UiSeqView {
 
 void     ui_seq_draw(const UiSeqView *v);
 void     ui_seq_init(void);
-int      ui_seq_active(void);
+int      ui_seq_active(void);             /* its screen is up (not while away on a page) */
+int      ui_seq_away(void);               /* on a normal page, opened from the sequencer: it plays on */
+void     ui_seq_leave(void);              /* for a page */
+void     ui_seq_return(void);             /* from it */
+void     ui_seq_track(uint8_t *inst, uint8_t *algo);   /* the picked track's */
 uint8_t  ui_seq_mode(void);
 void     ui_seq_draw_active(void);
-int      ui_seq_button(int btn, int down, uint32_t btn_held);
+int      ui_seq_button(int btn, int down, uint32_t btn_held);   /* 2, on the way up: open btn's page */
 int      ui_seq_key(int key, int down, uint32_t btn_held);
 /* LIVE REC: the key plays the selected track and is written into the pattern; 1 when taken (down or up) */
 int      ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held);

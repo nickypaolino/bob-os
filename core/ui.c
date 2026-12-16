@@ -534,6 +534,40 @@ static APART void draw_layview(void)
 
 static uint8_t fx_from, fx_opened;   /* the page FX was pressed on: punching in goes back to it */
 
+SMALL static void set_algo(int a);
+
+/* Away from the sequencer on a page: the hand takes the picked track's instrument and algorithm, so the page
+ * edits what the track plays. The page stays. */
+static APART void hand_to_track(void)
+{
+    uint8_t inst, algo;
+    int pg = page;
+    ui_seq_track(&inst, &algo);
+    if (inst != st.inst)
+        set_instrument(inst);
+    set_algo(algo);
+    if (page != pg) {
+        page = PG_HOME;
+        open_page(pg);
+    }
+}
+
+/* FX, ENV, LFO, GLO or ARP tapped in the sequencer, or on a page opened from it; the same again goes back */
+static APART void seq_page(int btn)
+{
+    int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_ENV : btn == H1_BTN_LFO ? PG_LFO :
+             btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
+    if (ui_seq_away() && page == pg) {
+        ui_seq_return();
+        page = PG_HOME;
+        return;
+    }
+    ui_seq_leave();
+    hand_to_track();
+    page = PG_HOME;                              /* (so that open_page does not read it as a toggle) */
+    open_page(pg);
+}
+
 SMALL void h1_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
@@ -692,7 +726,8 @@ SMALL void h1_button(int btn, int down)
         return;
     if (!down) {
         btn_held &= ~(1u << btn);
-        ui_seq_button(btn, 0, btn_held);
+        if (ui_seq_button(btn, 0, btn_held) == 2 && btn_fired[btn] == 4)   /* (4: not spent on the PERF HUD) */
+            seq_page(btn);
         if (btn == H1_BTN_FX)
             fx_opened = 0;
         if (btn == H1_BTN_PLAY) {
@@ -1046,8 +1081,11 @@ SMALL void h1_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC)
         return;
-    if (ui_seq_encoder(enc, d))
+    if (ui_seq_encoder(enc, d)) {
+        if (ui_seq_away())
+            hand_to_track();
         return;
+    }
     switch (enc) {
     case H1_ENC_PRESET:
         set_instrument(((st.inst + d) % NINST + NINST) % NINST);

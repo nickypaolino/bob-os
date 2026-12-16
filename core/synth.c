@@ -1467,7 +1467,7 @@ static void handle(uint32_t e)
             nheld = 0;
             arp_release();
             layers_close();                      /* (what is played on the next instrument is a layer of its own) */
-            if (layers()) {                      /* at once: what sounds keeps its own instrument, and a take goes on */
+            if (layers() || seq_playing()) {     /* at once: what sounds keeps its own instrument, and a take goes on */
                 int i;
                 for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage && voices[i].gate && !voices[i].seq) {
@@ -1853,6 +1853,7 @@ static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 static InstParams lay_fx;                        /* master FX held while a loop or the sequencer plays (no preset-switch FX bleed/bleep) */
 static uint8_t  lay_fx_on;
+static uint8_t  fx_seen[4], fx_seen_i;           /* the hand's echo and reverb a block ago: an edit, not a look, takes */
 SMALL void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
 
 static void seq_on_fire(const SeqFire *ev, void *ctx)
@@ -2394,11 +2395,18 @@ static void block(f32 *L, f32 *R)
             fx_set_sends(0, 0, 0, 0);
     }
     if ((layers() && nlev > 0) || seq_playing()) {
+        int k, turned = 0;
+        for (k = 0; k < 4; k++) {
+            turned |= fx_seen[k] != st.ip[cur_i].fx[k];
+            fx_seen[k] = st.ip[cur_i].fx[k];
+        }
+        if (fx_seen_i != cur_i)                  /* (another instrument in hand: nothing was turned) */
+            turned = 0;
+        fx_seen_i = (uint8_t)cur_i;
         if (!lay_fx_on) {                        /* keep the echo and reverb as the player has them now */
             lay_fx = st.ip[cur_i];
             lay_fx_on = 1;
-        } else if (ui_page() == PG_FX) {
-            int k;
+        } else if (turned && ui_page() == PG_FX) {
             for (k = 0; k < 4; k++) lay_fx.fx[k] = st.ip[cur_i].fx[k];
         }
         fx_block(L, R, &lay_fx, bpm);

@@ -404,6 +404,9 @@ static struct {
 #define HOLD_CLEAR_ALL_MS 2000u         /* held on: the whole drum track */
 static uint8_t rec_down;                /* REC went down in here: 1, and 2 + the clears done since */
 
+static uint8_t away;                    /* on a page */
+static uint8_t page_down;               /* a page button is down: btn + 1. It opens on the way up (FX: unless it punched) */
+
 static uint8_t chain_tap;      /* SEQ went down on the chain screen and no key has been used since */
 static uint8_t chain_keys;     /* keys tapped in this hold of SEQ: the first starts the chain again */
 
@@ -414,6 +417,7 @@ SMALL void ui_seq_init(void)
         sq_held[i].key = 0;
     chain_tap = chain_keys = 0;
     rec_down = 0;
+    away = page_down = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -432,7 +436,16 @@ SMALL void ui_seq_init(void)
     sq_last_note = 48;
 }
 
-SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE; }
+SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE && !away; }
+SMALL int ui_seq_away(void) { return away; }
+SMALL void ui_seq_leave(void) { away = 1; }
+SMALL void ui_seq_return(void) { away = 0; }
+SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
+{
+    const SeqTrack *tr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+    *inst = tr->inst;
+    *algo = tr->algo;
+}
 SMALL int ui_seq_punching(void) { return sq_punch_held; }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 
@@ -524,6 +537,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (down && btn == H1_BTN_SEQ && (btn_held & (1u << H1_BTN_SEL))) {
         uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
         uisq.rec_mode = (uisq.mode == UISQ_GRID) ? 1 : 0;
+        away = 0;
         return 1;
     }
     if (down && btn == H1_BTN_ARP && (btn_held & (1u << H1_BTN_SEQ))) {
@@ -542,7 +556,28 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if (uisq.mode == UISQ_NONE) return 0;
 
-    if (!down) return 1;
+    if (!down) {
+        if (page_down == (uint8_t)(btn + 1)) {
+            page_down = 0;
+            return 2;
+        }
+        return 1;
+    }
+    if (btn == H1_BTN_FX || btn == H1_BTN_ENV || btn == H1_BTN_LFO || btn == H1_BTN_GLO || btn == H1_BTN_ARP) {
+        page_down = (uint8_t)(btn + 1);
+        return 1;
+    }
+    if (away) {                                      /* on a page: the transport stays the sequencer's */
+        if (btn == H1_BTN_SEQ || btn == H1_BTN_SEL) {
+            away = 0;
+            if (btn == H1_BTN_SEL) uisq.mode = UISQ_TRACKS;
+            return 1;
+        }
+        if (btn == H1_BTN_PLAY) { seq_play(!seq_playing()); return 1; }
+        if (btn == H1_BTN_REC) return 1;
+        if (btn == H1_BTN_HOME) { away = 0; uisq.mode = UISQ_NONE; }
+        return 0;
+    }
     if (btn == H1_BTN_HOME) {
         if (uisq.mode == UISQ_EUCLID && uisq.euc_confirm) { uisq.euc_confirm = 0; return 1; }
         uisq.mode = UISQ_NONE;
@@ -684,7 +719,7 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
                 live_release(h);
             return 1;
         }
-    if (!down || uisq.mode != UISQ_GRID || uisq.rec_mode != 2 || (btn_held & (1u << H1_BTN_FX)))
+    if (!down || away || uisq.mode != UISQ_GRID || uisq.rec_mode != 2 || (btn_held & (1u << H1_BTN_FX)))
         return 0;
     for (h = 0; h < SQ_NHELD && sq_held[h].key; h++)
         ;
@@ -719,12 +754,13 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held)
     int wi = white_idx(key);
     /* Hold FX + white keys 1-4: live master Punch-In FX on ANY screen */
     if (wi >= 0 && wi < 4 && ((btn_held & (1u << H1_BTN_FX)) || (!down && (sq_punch_held >> wi & 1u)))) {
+        if (down && page_down == H1_BTN_FX + 1) page_down = 0;   /* (held for the punch, not the page) */
         if (down) sq_punch_held |= (uint8_t)(1u << wi);
         else      sq_punch_held &= (uint8_t)~(1u << wi);
         eng_punch_set(sq_punch_held);
         return 1;
     }
-    if (uisq.mode == UISQ_NONE) return 0;
+    if (uisq.mode == UISQ_NONE || away) return 0;
     if (down && uisq.mode == UISQ_TRACKS && black_idx(key) >= 0 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
         uint8_t ln = BK_LANE[black_idx(key)];
         if (uisq.lane == ln) {
@@ -864,6 +900,7 @@ SMALL int ui_seq_encoder(int enc, int d)
     SeqTrack *tr;
     int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;
     if (enc == H1_ENC_PRESET) {
         preset_turn(d);
         return 1;
