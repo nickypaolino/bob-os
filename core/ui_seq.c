@@ -428,6 +428,7 @@ static struct {
 static uint8_t rec_down;                /* REC went down in here: 1, and 2 + the clears done since */
 
 #define BK_AGAIN_MS 400u                /* a black key twice within this: the drum is heard */
+static uint8_t full_seen;               /* seq_full_count() last said */
 static uint8_t bk_key;                  /* the black key pressed last, + 1 */
 static uint32_t bk_ms;
 static uint8_t away;                    /* on a page */
@@ -479,6 +480,10 @@ SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 SMALL void ui_seq_draw_active(void)
 {
     if (uisq.mode == UISQ_NONE) return;
+    if (full_seen != seq_full_count()) {         /* a step was turned away: say so, whatever asked for it */
+        full_seen = seq_full_count();
+        h1_toast("STEPS FULL");
+    }
     if (seq_playing()) {
         const SeqPat *pat = seq_live_pat(seq_cur_pat());
         const SeqTrack *tr = &pat->trk[uisq.trk];
@@ -688,10 +693,8 @@ SMALL static uint8_t live_write(uint8_t p, int note, int vel, uint8_t *fresh)
     uint8_t s = nearest_step(pat, uisq.trk, &ahead);
     SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
     unsigned bits;
-    if (!stp) {
-        h1_toast("STEPS FULL");
+    if (!stp)
         return 0xFFu;
-    }
     *fresh = !(stp->flags & SQF_NOTE);
     if (tr->is_drum) {
         bits = 1u << (note % 12);

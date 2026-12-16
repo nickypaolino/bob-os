@@ -148,6 +148,7 @@ const SeqChain *seq_chain_live(void);
 
 /* Step & p-lock pool helpers (operate on a SeqPat before seq_commit_pat) */
 const SeqStep *seq_step_get(const SeqPat *pat, uint8_t trk, uint8_t step); /* NULL if empty */
+uint8_t        seq_full_count(void);   /* moves each time a full pattern turns a step away (the UI says so) */
 SeqStep       *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step);   /* allocates if empty; NULL=STEPS FULL */
 void           seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo);
 int            seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val); /* 0=ok, -1=FULL */

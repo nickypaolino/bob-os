@@ -280,6 +280,9 @@ const SeqStep *seq_step_get(const SeqPat *pat, uint8_t trk, uint8_t step)
     return &pat->steps[idx];
 }
 
+static uint8_t full_count;
+SMALL uint8_t seq_full_count(void) { return full_count; }
+
 SMALL SeqStep *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step)
 {
     uint8_t idx;
@@ -288,8 +291,10 @@ SMALL SeqStep *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step)
     idx = pat->trk[trk].step_idx[step];
     if (idx != SQ_STEP_NONE && idx < SQ_NACTIVE)
         return &pat->steps[idx];
-    if (pat->step_free == SQ_STEP_NONE || pat->step_free >= SQ_NACTIVE)
+    if (pat->step_free == SQ_STEP_NONE || pat->step_free >= SQ_NACTIVE) {
+        full_count++;
         return 0; /* STEPS FULL */
+    }
     idx = pat->step_free;
     pat->step_free = pat->step_next[idx];
     pat->step_next[idx] = SQ_STEP_NONE;

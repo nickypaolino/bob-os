@@ -424,6 +424,28 @@ static void black_keys(void)
                 !strcmp(ui_seq_lane_name(15, 7, 3), "RND"), "ui_seq", "plunk_names_follow_the_kit", "ok", 0);
 }
 
+/* 64 used steps a pattern: the 65th says so, whatever asked for it */
+static void steps_full(void)
+{
+    SeqPat *p;
+    int i;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    p = seq_edit_pat(0);
+    for (i = 0; i < 64; i++) {
+        SeqStep *s = seq_step_get_mut(p, (uint8_t)(1 + i / 16), (uint8_t)(i % 16));
+        s->flags = SQF_NOTE;
+    }
+    seq_commit_pat(0);
+    go(60);
+    key_tap(0);                                   /* a 65th, on the grid */
+    gate_result(!strcmp(h1_toast_now(), "STEPS FULL"), "ui_seq", "a_full_pattern_says_so", "used", seq_live_pat(0)->step_used);
+    go(100);
+    press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT);     /* and a lock-only one */
+    gate_result(!strcmp(h1_toast_now(), "STEPS FULL"), "ui_seq", "a_full_pattern_says_so_for_locks", "used", seq_live_pat(0)->step_used);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -487,5 +509,6 @@ int main(void)
     rec_clear();
     pages_from_seq();
     black_keys();
+    steps_full();
     return 0;
 }
