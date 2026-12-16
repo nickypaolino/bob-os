@@ -714,6 +714,8 @@ SMALL static void song_do(int save)
 {
     char b[16] = "LOADED SONG 1";
     int full = song_full >> song_slot & 1u;
+    if (song_want)                                   /* a save is waiting: nothing else until it is written */
+        return;
     if (seq_playing() || !h1_loop_quiet()) {
         h1_toast("STOP FIRST");
         return;
@@ -1528,7 +1530,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (uisq.mode == UISQ_SONG) {
-        if (wi < (int)SQ_NSLOTS)
+        if (wi < (int)SQ_NSLOTS && !song_want)        /* (the slot a waiting save was asked for stays) */
             song_slot = (uint8_t)wi, song_ask = 0;
         return 1;
     }

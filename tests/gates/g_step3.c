@@ -835,6 +835,22 @@ static void songs(void)
     gate_result(seq_live_pat(0)->step_used == 1, "step3", "a_start_loads_the_newest_song", "used", seq_live_pat(0)->step_used);
 }
 
+/* While "SAVING..." waits for a tail, the slot it was asked for stays */
+static void save_keeps_its_slot(void)
+{
+    static uint32_t buf[960];
+    fresh();
+    memset(st_len, 0, sizeof st_len);
+    h1_song_io(st_rd, st_wr, (uint8_t *)buf);
+    enter_seq();
+    key_tap(0);
+    tap_b(H1_BTN_SAVE);
+    tap_b(H1_BTN_SAVE);                           /* slot 1, not written yet */
+    key_tap(2);                                   /* white 2: too late to change it */
+    h1_song_poll(1);
+    gate_result(!strcmp(h1_toast_now(), "SAVED SONG 1"), "step3", "the_save_keeps_its_slot", "slot", shown("SAVED"));
+}
+
 /* ---- the third review ------------------------------------------------------------------- */
 static void words_ok(const char *name)
 {
@@ -1067,6 +1083,7 @@ int main(void)
     run(sidechain, "sidechain");
     run(tap_tempo, "tap_tempo");
     run(songs, "songs");
+    run(save_keeps_its_slot, "save_slot");
     run(undo_late, "undo_late");
     run(held_key_left, "held_key_left");
     run(sidechain_leak, "sidechain_leak");
