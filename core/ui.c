@@ -575,7 +575,7 @@ SMALL void h1_key(int key, int down)
     if (ui_seq_live(key, down, down ? iclamp(scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID, 0, 127) : 0,
                     KEYVEL[opt[OPT_KEYVEL]], btn_held))
         return;
-    if (ui_seq_key(key, down, btn_held)) {
+    if (ui_seq_key(key, down, btn_held, now)) {
         if (fx_opened && ui_seq_punching()) {    /* FX was held for a punch-in, not for its page */
             page = fx_from;
             fx_opened = 0;
