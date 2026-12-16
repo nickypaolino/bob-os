@@ -123,6 +123,7 @@ static void edit_hold(void)
     rel(H1_BTN_EDIT);
     a = seq_step_get(seq_live_pat(0), 0, 0);
     kept = a && (a->flags & SQF_NOTE) && (a->d.lane_mask & 1u);
+    tap_b(H1_BTN_HOME);                           /* (from the trig screen HOME goes back to the grid) */
     tap_b(H1_BTN_HOME);
     enter_seq();
     press(H1_BTN_EDIT);

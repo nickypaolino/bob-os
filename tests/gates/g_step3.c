@@ -34,6 +34,7 @@ static void fresh(void)
 {
     h1_init(SRATE);
     st.glo[0] = 120;
+    go(20);                                       /* (frames: a tap is timed by them) */
 }
 
 static void hit(uint8_t trk, uint8_t step, int lane_or_note)   /* one trig, straight into pattern A */
@@ -135,6 +136,103 @@ static void shared_instrument(void)
     }
 }
 
+static void press(int b) { h1_button(b, 1); go(3); }
+static void rel(int b) { h1_button(b, 0); go(3); }
+static void tap_b(int b) { press(b); rel(b); }
+static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
+static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); }
+static const int WK[8] = {0, 2, 4, 6, 7, 9, 11, 12};
+static void pick(int t) { tap_b(H1_BTN_SEL); key_tap(WK[t]); tap_b(H1_BTN_SEL); }
+static int differs(const float *a, const float *b, int from, int to)   /* a's difference from b, in thousandths of b */
+{
+    double d = 0.0, e = 0.0;
+    int i;
+    for (i = from; i < to; i++) {
+        d += (double)(a[i] - b[i]) * (a[i] - b[i]);
+        e += (double)b[i] * b[i];
+    }
+    return (int)(d / (e + 1e-30) * 1000.0);
+}
+
+static int crossings(const float *x, int from, int to)   /* a low note's pitch: how often it changes sign */
+{
+    float lp = 0.0f, was = 0.0f;
+    int i, n = 0;
+    for (i = 0; i < to; i++) {
+        lp += (x[i] - lp) * 0.04f;
+        if (i >= from && ((lp > 0.0f) != (was > 0.0f)))
+            n++;
+        was = lp;
+    }
+    return n;
+}
+
+/* ---- 3.2: a track's sound, a drum lane's sound ------------------------------------------- */
+static void sounds(void)
+{
+    static float ref[N], kick_ref[N];
+    const SeqPat *p;
+    uint8_t before;
+    int i;
+
+    fresh();
+    hit(0, 0, 0);                                 /* T1 kick, step 1 */
+    hit(0, 7, 2);                                 /* T1 snare, step 8: 0.875 s */
+    render_play();
+    memcpy(ref, L, sizeof L);
+
+    fresh();                                      /* the kick's tone, from the SOUND page */
+    hit(0, 0, 0);
+    hit(0, 7, 2);
+    enter_seq();
+    before = KNOBS(seq_live_pat(0)->trk[0].inst, 0)[0];
+    tap_b(H1_BTN_EDIT);
+    gate_result(ui_seq_mode() == UISQ_SOUND, "step3", "edit_tap_opens_the_sound_page", "mode", ui_seq_mode());
+    h1_encoder(H1_ENC_K1, 15);                    /* TUNE */
+    p = seq_live_pat(0);
+    gate_result(seq_sound_get(p, 0, 0) != NULL && KNOBS(p->trk[0].inst, 0)[0] == before, "step3",
+                "the_sound_is_the_lanes_not_the_instruments", "tune", seq_sound_get(p, 0, 0) ? seq_sound_get(p, 0, 0)[0] : -1);
+    tap_b(H1_BTN_EDIT);
+    gate_result(ui_seq_mode() == UISQ_GRID, "step3", "edit_tap_goes_back_to_the_grid", "mode", ui_seq_mode());
+    tap_b(H1_BTN_HOME);
+    go(400);
+    render_play();
+    memcpy(kick_ref, L, sizeof L);
+    gate_result(crossings(kick_ref, N / 50, N / 4) > crossings(ref, N / 50, N / 4) * 6 / 5, "step3", "the_kicks_tone_changes",
+                "crossings", crossings(kick_ref, N / 50, N / 4));
+    {                                             /* (noise: compared by level, not sample by sample) */
+        double r_ = energy(kick_ref, N * 7 / 8, N) / (energy(ref, N * 7 / 8, N) + 1e-30);
+        gate_result(r_ > 0.8 && r_ < 1.25, "step3", "the_snare_keeps_its_tone", "ratio_x1000", r_ * 1000);
+    }
+
+    fresh();                                      /* a synth track: its own knobs, the hand's untouched */
+    hit(3, 0, 48);
+    render_play();
+    memcpy(ref, L, sizeof L);
+    fresh();
+    hit(3, 0, 48);
+    {
+        SeqPat *w = seq_edit_pat(0);
+        uint8_t k[4] = {100, 100, 0, 100}, i2;
+        for (i2 = 0; i2 < 4; i2++) k[i2] = (uint8_t)(100 - KNOBS(w->trk[3].inst, 0)[i2]);
+        seq_sound_mut(w, 3, SQ_SOUND_TRACK, k);
+        seq_commit_pat(0);
+    }
+    render_play();
+    gate_result(differs(L, ref, 0, N / 4) > 100, "step3", "a_synth_tracks_sound_is_heard", "diff_x1000", differs(L, ref, 0, N / 4));
+
+    fresh();                                      /* the pool says when it is full */
+    {
+        SeqPat *w = seq_edit_pat(0);
+        uint8_t k[4] = {1, 2, 3, 4};
+        for (i = 0; i < SQ_NSOUND; i++)
+            seq_sound_mut(w, (uint8_t)(i / 12), (uint8_t)(i % 12), k);
+        gate_result(seq_sound_mut(w, 7, 5, k) == NULL, "step3", "sounds_full_is_said", "used", SQ_NSOUND);
+        seq_track_set_inst(w, 0, w->trk[0].inst, 1);
+        gate_result(seq_sound_get(w, 0, 0) == NULL, "step3", "another_algorithm_drops_the_tracks_sounds", "has", seq_sound_get(w, 0, 0) != 0);
+    }
+}
+
 static void run(void (*fn)(void), const char *name)  /* each group in its own process: static state starts clean */
 {
     pid_t pid;
@@ -153,8 +251,8 @@ static void run(void (*fn)(void), const char *name)  /* each group in its own pr
 
 int main(void)
 {
-    (void)go;
     run(mixer, "mixer");
     run(shared_instrument, "shared_instrument");
+    run(sounds, "sounds");
     return 0;
 }

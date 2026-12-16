@@ -1,5 +1,5 @@
 /* h1 - Phase 3 Elektron Digitakt-style 4x8x64 sequencer (SRAM-budgeted 5-slot
- * atomic pointer-swap pat_pool[5]). SRAM: 12,000 B (6 x 1,744 B of patterns with the undo copy, and 1,536 B
+ * atomic pointer-swap pat_pool[5]). SRAM: 12.5 KB (6 x 1,824 B of patterns with the undo copy, and 1,536 B
  * of Euclid settings). */
 #include "seq.h"
 #include "internal.h"
@@ -106,6 +106,9 @@ SMALL static void pat_init_defaults(SeqPat *p)
     p->step_free = 0;
     p->step_used = 0;
 
+    for (s = 0; s < SQ_NSOUND; s++)
+        p->snd[s].key = SQ_SOUND_FREE;
+
     for (s = 0; s < SQ_NLOCKS - 1; s++)
         p->locks[s].next = (uint8_t)(s + 1);
     p->locks[SQ_NLOCKS - 1].next = SQ_LOCK_NONE;
@@ -138,6 +141,13 @@ SMALL static void pat_sanitize(SeqPat *pat)
         for (s = 0; s < SQ_NSTEP; s++)
             if (tr->step_idx[s] != SQ_STEP_NONE && tr->step_idx[s] >= SQ_NACTIVE)
                 tr->step_idx[s] = SQ_STEP_NONE;
+    }
+    for (s = 0; s < SQ_NSOUND; s++) {
+        SeqSound *sn = &pat->snd[s];
+        if (sn->key != SQ_SOUND_FREE && ((sn->key >> 4) >= SQ_NTRK || (sn->key & 15u) > SQ_SOUND_TRACK))
+            sn->key = SQ_SOUND_FREE;
+        for (t = 0; t < 4; t++)
+            if (sn->knob[t] > 100) sn->knob[t] = 100;
     }
     for (s = 0; s < SQ_NACTIVE; s++) {
         SeqStep *stp = &pat->steps[s];
@@ -324,9 +334,54 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
     tr = &pat->trk[trk];
     if (tr->inst != inst)
         tr->lmute[0] = tr->lmute[1] = 0;
+    if (tr->inst != inst || tr->algo != (algo < NALGOS(inst) ? algo : 0))
+        seq_sound_clear(pat, trk, -1);           /* (another instrument's knobs are not these) */
     tr->inst = inst;
     tr->algo = algo < NALGOS(inst) ? algo : 0;
     tr->is_drum = (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk) ? 1u : 0u;
+}
+
+static SeqSound *sound_find(const SeqPat *pat, unsigned key)
+{
+    int i;
+    for (i = 0; i < SQ_NSOUND; i++)
+        if (pat->snd[i].key == key)
+            return (SeqSound *)&pat->snd[i];
+    return 0;
+}
+
+const uint8_t *seq_sound_get(const SeqPat *pat, uint8_t trk, uint8_t lane)
+{
+    const SeqSound *s = pat && trk < SQ_NTRK ? sound_find(pat, (unsigned)trk << 4 | lane) : 0;
+    return s ? s->knob : 0;
+}
+
+SMALL uint8_t *seq_sound_mut(SeqPat *pat, uint8_t trk, uint8_t lane, const uint8_t init[4])
+{
+    unsigned key = (unsigned)trk << 4 | lane;
+    SeqSound *s;
+    int i;
+    if (!pat || trk >= SQ_NTRK || lane > SQ_SOUND_TRACK)
+        return 0;
+    s = sound_find(pat, key);
+    if (!s) {
+        s = sound_find(pat, SQ_SOUND_FREE);
+        if (!s)
+            return 0;
+        s->key = (uint8_t)key;
+        for (i = 0; i < 4; i++)
+            s->knob[i] = init[i];
+    }
+    return s->knob;
+}
+
+SMALL void seq_sound_clear(SeqPat *pat, uint8_t trk, int lane)
+{
+    int i;
+    for (i = 0; pat && i < SQ_NSOUND; i++)
+        if (pat->snd[i].key != SQ_SOUND_FREE && (pat->snd[i].key >> 4) == trk &&
+            (lane < 0 || (pat->snd[i].key & 15) == lane))
+            pat->snd[i].key = SQ_SOUND_FREE;
 }
 
 SMALL int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val)
@@ -625,6 +680,17 @@ SMALL int seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
     dtr->solo = str->solo;
     dtr->rev_send = str->rev_send;
     dtr->del_send = str->del_send;
+    dtr->lmute[0] = str->lmute[0];
+    dtr->lmute[1] = str->lmute[1];
+    seq_sound_clear(dst_pat, dst_trk, -1);
+    for (i = 0; i < SQ_NSOUND; i++) {
+        const SeqSound *s = &src_pat->snd[i];
+        if (s->key != SQ_SOUND_FREE && (s->key >> 4) == src_trk) {
+            uint8_t *k = seq_sound_mut(dst_pat, dst_trk, (uint8_t)(s->key & 15u), s->knob);
+            if (!k)
+                rc = -1;
+        }
+    }
     for (i = 0; i < SQ_NSTEP; i++) {
         if (seq_copy_step(dst_pat, dst_trk, (uint8_t)i, src_pat, src_trk, (uint8_t)i) != 0)
             rc = -1;

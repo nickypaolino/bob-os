@@ -11,7 +11,8 @@ enum {
     UISQ_TRACKS,     /* 8-track select / mix / mute / solo */
     UISQ_EUCLID,     /* per-track / per-12-drum-lane Euclidean ring + preview */
     UISQ_TRIG,       /* held-step trig & p-lock overlay */
-    UISQ_CHAIN       /* 4-pattern A/B/C/D selector & chain queue */
+    UISQ_CHAIN,      /* 4-pattern A/B/C/D selector & chain queue */
+    UISQ_SOUND       /* EDIT tapped on the grid: the track's (a drum: the picked lane's) own four knobs */
 };
 
 typedef struct UiSeqView {

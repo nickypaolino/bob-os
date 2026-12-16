@@ -219,6 +219,9 @@ SMALL int eng_active_voices(void)
     return nv;
 }
 static int voice_key(const Voice *v);
+static const Blk *trk_set(int part, int code);
+static uint8_t view_pat;                         /* the pattern whose tracks a hand's notes take, while stopped */
+static const SeqPat *trk_pat(void);
 static uint8_t trk_of[NINST];                    /* the track each instrument was last put on; VT_NONE = none (the
                                                   * sends take it as T1; the sidechain does not hear it) */
 static int8_t note_trk = -1;                     /* the track the note being started or let go belongs to, -1 none */
@@ -314,7 +317,8 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->r2 = rng_f(&eng_rng);
     /* (a closed layer's note starts on the layer's own settings, as it then sounds: an instrument that reads
      * its knobs at the note, as TILT's BOUNCE does, would take the hand's otherwise, #52) */
-    b = voice_key(v) >> 8 ? lay_set(part, lay) : part_set(part);
+    i = voice_key(v) >> 8;
+    b = i >= 32 ? trk_set(part, i - 32) : i ? lay_set(part, lay) : part_set(part);
     insts[inst]->note(v, b);
     v->serial++;
     if (inst == cur_i) {
@@ -1831,6 +1835,28 @@ static const Blk *lay_set(int part, int lay)
 }
 
 
+static const SeqPat *trk_pat(void) { return seq_live_pat(seq_playing() ? seq_cur_pat() : view_pat); }
+
+/* The instrument's block() for a track's (or a drum lane's) sound: code = track * 13 + lane. As part_set, on the
+ * knobs the pattern holds for it instead of the instrument's. */
+static const Blk *trk_set(int part, int code)
+{
+    int i = PART_INST(part), k;
+    IRun *r = &ir[i];
+    const uint8_t *snd = seq_sound_get(trk_pat(), (uint8_t)(code / 13), (uint8_t)(code % 13));
+    inst_touch(i);
+    r->b.algo = PART_ALGO(part);
+    for (k = 0; k < 4; k++)
+        r->b.k[k] = snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
+    if (r->m.kmod_k >= 0)
+        r->b.k[r->m.kmod_k] = sat(r->b.k[r->m.kmod_k] + r->m.kmod);
+    r->b.step = r->adv == blkno ? 0.0f : (f32)CTRL * ISR;
+    r->adv = blkno;
+    r->owner = 0;                                /* (what the instrument holds is no part's now) */
+    insts[i]->block(&r->b);
+    return &r->b;
+}
+
 /* ---- a part's voices, on one core or two ------------------------------------------------------
  * A voice's control block (its envelope, its glide, the instrument's render) touches the voice and
  * its own buffer and nothing else, so the voices of a part can be made in any order, or half of them
@@ -1840,7 +1866,6 @@ static const Blk *lay_set(int part, int lay)
  * track's sends take the instrument's finished output, as long as that is all one track's; two tracks sounding one
  * instrument take each voice as it is mixed (before the instrument's post), so neither gets the other's send. */
 static f32 sck[CTRL];                            /* what the sidechain hears: the source track's voices */
-static uint8_t view_pat;                         /* the pattern whose tracks a hand's notes take, while stopped */
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
 static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
@@ -1932,7 +1957,6 @@ SMALL void eng_sc_set(const ScParams *p)
     sc.mix = sat(p->mix);
 }
 void eng_view_pat(int pat) { view_pat = (uint8_t)pat; }
-static const SeqPat *trk_pat(void) { return seq_live_pat(seq_playing() ? seq_cur_pat() : view_pat); }
 SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
@@ -1990,6 +2014,13 @@ static void voices_job(uint32_t mask)            /* (this is what the second cor
 static int voice_key(const Voice *v)
 {
     int l = v->lay;
+    if (v->trk & VT_SEQ) {                       /* a sequencer track's note, on a sound of its own: a group apart */
+        int t = v->trk & 7, inst = PART_INST(v->part);
+        unsigned lane = is_drum(inst) ? v->note % 12u : SQ_SOUND_TRACK;
+        const SeqPat *p = trk_pat();
+        if (p->trk[t].inst == inst && seq_sound_get(p, (uint8_t)t, (uint8_t)lane))
+            return v->part | (32 + t * 13 + (int)lane) << 8;
+    }
     if (l && l <= NLAYER && !st.layer[l - 1].open && st.layer[l - 1].part == v->part)
         return v->part | l << 8;
     return v->part;
@@ -2228,7 +2259,7 @@ static void block(f32 *L, f32 *R)
             int nv = 0, gl_lay = parts[p] >> 8;
             const Mod *m = gl_lay && gl_lay < 32 ? &lrun[(gl_lay - 1) & (NLAYER - 1)].m : &r->m;
             f32 lg = 1.0f;
-            b = gl_lay ? lay_set(parts[p] & 255, gl_lay) : part_set(parts[p]);
+            b = gl_lay >= 32 ? trk_set(parts[p] & 255, gl_lay - 32) : gl_lay ? lay_set(parts[p] & 255, gl_lay) : part_set(parts[p]);
             if (gl_lay && gl_lay < 32) {                        /* the layer's own volume, eased (~5 ms) */
                 LRun *lr = &lrun[(gl_lay - 1) & (NLAYER - 1)];
                 f32 t = lay_gain(gl_lay);

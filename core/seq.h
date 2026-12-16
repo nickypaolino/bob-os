@@ -18,6 +18,9 @@
 #define SQ_NACTIVE      64    /* active non-empty step slots per pattern (0xFF = empty) */
 #define SQ_NLOCKS       96    /* p-lock pool entries per pattern (0xFF = none) */
 #define SQ_NCHAIN       16    /* max queued pattern chain length */
+#define SQ_NSOUND       16    /* sounds of their own per pattern: a synth track's, or one drum lane's */
+#define SQ_SOUND_TRACK  12u   /* a sound's lane: the whole track (synths) */
+#define SQ_SOUND_FREE   0xFFu
 #define SQ_PPQ16        24    /* master ticks per 16th-note step (96 PPQN) */
 #define SQ_STEP_NONE    0xFFu
 #define SQ_LOCK_NONE    0xFFu
@@ -100,12 +103,19 @@ typedef struct SeqTrack {
     uint8_t step_idx[SQ_NSTEP];/* SQ_STEP_NONE or 0..SQ_NACTIVE-1 into pat->steps[] */
 } SeqTrack;
 
+/* The four knobs a track (or a drum lane) plays on, in place of the instrument's own */
+typedef struct SeqSound {
+    uint8_t key;               /* track << 4 | lane (SQ_SOUND_TRACK: all of it); SQ_SOUND_FREE: unused */
+    uint8_t knob[4];           /* 0..100 */
+} SeqSound;
+
 typedef struct SeqPat {
     uint8_t  mlen;             /* shortest the pattern may run, in 16th steps (1..64); a longer track stretches it */
     uint8_t  swing;            /* 50..80 (%) */
     uint8_t  bpm;              /* 30..240; not read: the clock follows TEMPO (st.glo[0]) */
     uint8_t  pad;
     SeqTrack trk[SQ_NTRK];
+    SeqSound snd[SQ_NSOUND];
     SeqStep  steps[SQ_NACTIVE];
     uint8_t  step_next[SQ_NACTIVE]; /* free-list for active steps */
     SeqLock  locks[SQ_NLOCKS];
@@ -157,6 +167,12 @@ int            seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t para
 void           seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
 void           seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
 void           seq_seed_rng(uint32_t seed);
+
+/* Track and lane sounds: get is NULL when it has none (it follows the instrument's knobs); mut makes one, from
+ * init, and is NULL when the pattern holds SQ_NSOUND already; clear drops a lane's, or with lane < 0 the track's */
+const uint8_t *seq_sound_get(const SeqPat *pat, uint8_t trk, uint8_t lane);
+uint8_t       *seq_sound_mut(SeqPat *pat, uint8_t trk, uint8_t lane, const uint8_t init[4]);
+void           seq_sound_clear(SeqPat *pat, uint8_t trk, int lane);
 
 /* Euclid generator (Step 3.3): UI-only per-track & per-12-drum-lanes state */
 uint64_t       seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot);
