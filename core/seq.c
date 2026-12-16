@@ -231,6 +231,10 @@ SMALL SeqPat *seq_edit_pat(uint8_t pat_idx)
     return &pat_pool[work_slot];
 }
 
+/* Publishing assumes the main loop and the audio interrupt share core 1: the interrupt cannot be preempted and
+ * keeps no pointer into a pattern between blocks, so the old slot is free the moment the slot number is swapped.
+ * The second core only renders voices and must never call into the sequencer (there is no core number to assert
+ * on in plat.h). */
 SMALL void seq_commit_pat(uint8_t pat_idx)
 {
     uint8_t old_slot;
