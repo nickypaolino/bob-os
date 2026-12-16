@@ -116,6 +116,48 @@ SMALL static void pat_init_defaults(SeqPat *p)
     p->lock_used = 0;
 }
 
+/* The drum machines: their tracks' steps are lanes (lane_mask), every other instrument's are notes */
+int seq_inst_is_drum(int inst)
+{
+    return inst >= 0 && inst < NINST && (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk);
+}
+
+/* A track goes from drum to synth or back: its steps keep their rhythm. A lane becomes the note the drum track
+ * played it as (60 + lane, the first SQ_NPOLY lanes of a step), a note the lane of its pitch class. Without this
+ * the step's bytes would be read the other way (lane bit 0 as MIDI note 0). The lanes' own sounds go. */
+SMALL static void steps_convert(SeqPat *pat, int trk, int drum)
+{
+    SeqTrack *tr = &pat->trk[trk];
+    int s, k, n;
+    seq_sound_clear(pat, (uint8_t)trk, -1);
+    tr->lmute[0] = tr->lmute[1] = 0;
+    for (s = 0; s < SQ_NSTEP; s++) {
+        SeqStep *stp;
+        uint16_t m = 0;
+        if (tr->step_idx[s] == SQ_STEP_NONE || tr->step_idx[s] >= SQ_NACTIVE)
+            continue;
+        stp = &pat->steps[tr->step_idx[s]];
+        if (drum) {
+            for (k = 0; k < SQ_NPOLY; k++)
+                if (stp->d.notes[k])
+                    m |= (uint16_t)(1u << ((stp->d.notes[k] - 1u) % 12u));
+            for (k = 0; k < SQ_NPOLY; k++)
+                stp->d.notes[k] = 0;
+            stp->d.lane_mask = m;
+        } else {
+            m = stp->d.lane_mask;
+            for (k = 0; k < SQ_NPOLY; k++)
+                stp->d.notes[k] = 0;
+            for (k = 0, n = 0; k < SQ_NLANE && n < SQ_NPOLY; k++)
+                if (m >> k & 1u)
+                    stp->d.notes[n++] = (uint8_t)(60 + k + 1);
+            m = stp->d.notes[0];
+        }
+        if (!m)
+            stp->flags &= (uint8_t)~SQF_NOTE;
+    }
+}
+
 SMALL static void pat_sanitize(SeqPat *pat)
 {
     int t, s;
@@ -129,6 +171,14 @@ SMALL static void pat_sanitize(SeqPat *pat)
         SeqTrack *tr = &pat->trk[t];
         if (tr->inst >= NINST) tr->inst = 0;
         if (tr->algo >= NALGO) tr->algo = 0;
+        if (tr->is_drum != (uint8_t)seq_inst_is_drum(tr->inst)) {   /* (a song saved when the instrument in this slot
+                                                                         * was another: TILT, a drum machine, is FilM now) */
+            for (s = 0; s < SQ_NSTEP; s++)
+                if (tr->step_idx[s] != SQ_STEP_NONE && tr->step_idx[s] >= SQ_NACTIVE)
+                    tr->step_idx[s] = SQ_STEP_NONE;
+            tr->is_drum = (uint8_t)seq_inst_is_drum(tr->inst);
+            steps_convert(pat, t, tr->is_drum);
+        }
         if (tr->len < 1) tr->len = 1;
         if (tr->len > SQ_NSTEP) tr->len = SQ_NSTEP;
         if (tr->speed >= SQ_NSPEED) tr->speed = SQ_SPD_1;
@@ -352,9 +402,11 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
             }
         }
     }
+    if (tr->is_drum != (uint8_t)seq_inst_is_drum(inst))
+        steps_convert(pat, trk, seq_inst_is_drum(inst));
     tr->inst = inst;
     tr->algo = algo < NALGOS(inst) ? algo : 0;
-    tr->is_drum = (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk) ? 1u : 0u;
+    tr->is_drum = (uint8_t)seq_inst_is_drum(inst);
 }
 
 static SeqSound *sound_find(const SeqPat *pat, unsigned key)

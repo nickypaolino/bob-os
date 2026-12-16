@@ -1593,7 +1593,7 @@ SMALL static void preset_turn(int d)
     if (ni < 0) ni += NINST;
     if (ni == pat->trk[cur].inst)
         return;
-    drum = insts[ni] == &inst_bonk || insts[ni] == &inst_tilt || insts[ni] == &inst_plunk;
+    drum = seq_inst_is_drum(ni);
     for (t = SQ_NTRK - 1; t >= 0; t--) {
         if (t == cur)
             continue;

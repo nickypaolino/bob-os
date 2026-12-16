@@ -292,5 +292,39 @@ int main(void)
     seq_init();
     gate_result(k == 0 && biggest <= SQ_PART_MAX && seq_song_load(0) == 0 && seq_live_pat(3)->step_used == i && i > 50 &&
                 seq_live_pat(3)->lock_used == n, "seq_persist", "a_full_song_fits", "bytes", biggest);
+
+    /* A track that changes between a drum machine and a synth keeps its rhythm: lanes become the notes the drum
+     * track played them as (60 + lane), notes the lanes of their pitch class. And a song saved when its slot held
+     * another kind of instrument (TILT, a drum machine, became FilM) is read the same way, not as raw bytes. */
+    {
+        SeqPat *w;
+        SeqStep *x;
+        const SeqStep *y;
+        int ok;
+        fresh_ram();
+        w = seq_edit_pat(0);
+        seq_track_set_inst(w, 0, 6, 0);                       /* T1 BONK */
+        x = seq_step_get_mut(w, 0, 4);
+        x->flags |= SQF_NOTE; x->d.lane_mask = (1u << 0) | (1u << 4);
+        seq_track_set_inst(w, 0, 9, 0);                       /* to LAVA */
+        y = seq_step_get(w, 0, 4);
+        ok = !w->trk[0].is_drum && y && (y->flags & SQF_NOTE) && y->d.notes[0] == 61 && y->d.notes[1] == 65 && !y->d.notes[2];
+        seq_track_set_inst(w, 0, 15, 0);                      /* and to PLUNK */
+        y = seq_step_get(w, 0, 4);
+        ok &= w->trk[0].is_drum && y && y->d.lane_mask == ((1u << 0) | (1u << 4)) && !y->d.notes[2] && !y->d.notes[3];
+        gate_result(ok, "seq_persist", "drum_synth_reassign_keeps_the_rhythm", "ok", ok);
+
+        w = seq_edit_pat(0);
+        w->trk[3].is_drum = 1;                                /* T4 (LAVA) as a song from another build has it */
+        x = seq_step_get_mut(w, 3, 2);
+        memset(&x->d, 0, sizeof x->d);
+        x->flags |= SQF_NOTE; x->d.lane_mask = 1u << 2;
+        seq_commit_pat(0);
+        k = seq_song_save(0);
+        seq_init();
+        y = seq_song_load(0) == 0 ? seq_step_get(seq_live_pat(0), 3, 2) : 0;
+        ok = k == 0 && !seq_live_pat(0)->trk[3].is_drum && y && (y->flags & SQF_NOTE) && y->d.notes[0] == 63 && !y->d.notes[1];
+        gate_result(ok, "seq_persist", "a_saved_drum_flag_follows_the_instrument", "ok", ok);
+    }
     return 0;
 }
