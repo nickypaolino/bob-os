@@ -26,6 +26,107 @@ static int tone_mode;
 static f32 SRf = 44100.0f;
 static f32 sc_env, sc_gr = 1.0f;
 
+/* Punch-in master performance FX (step 1.11): hold-to-engage, off by default (bit-exact bypass). */
+#define PUNCH_BUF_N 8192u
+static int16_t punch_buf[PUNCH_BUF_N][2] H1_POOL;
+static f32 punch_env[4], punch_lp_s[2][2], punch_hp_s[2][2], punch_sh[2];
+static uint32_t punch_rep_len, punch_rep_pos, punch_rep_cap, punch_sh_cnt;
+static uint8_t punch_rep_was;
+
+void fx_punch_init(void)
+{
+    int i;
+    for (i = 0; i < 4; i++) punch_env[i] = 0.0f;
+    punch_lp_s[0][0] = punch_lp_s[0][1] = punch_lp_s[1][0] = punch_lp_s[1][1] = 0.0f;
+    punch_hp_s[0][0] = punch_hp_s[0][1] = punch_hp_s[1][0] = punch_hp_s[1][1] = 0.0f;
+    punch_sh[0] = punch_sh[1] = 0.0f;
+    punch_rep_len = punch_rep_pos = punch_rep_cap = punch_sh_cnt = 0u;
+    punch_rep_was = 0;
+}
+
+int fx_punch_active(void)
+{
+    return punch_env[0] > 0.0f || punch_env[1] > 0.0f || punch_env[2] > 0.0f || punch_env[3] > 0.0f;
+}
+
+void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
+{
+    f32 k = onepole_k(0.008f, SRf);
+    int n, i;
+    Svf lpf, hpf;
+    if ((mask & PUNCH_REPEAT) && !punch_rep_was) {
+        f32 s16 = (60.0f / (bpm > 30.0f ? bpm : 120.0f)) * 0.25f * SRf;
+        uint32_t len = (uint32_t)clampf(s16, 256.0f, (f32)PUNCH_BUF_N);
+        punch_rep_len = len;
+        punch_rep_pos = 0u;
+        punch_rep_cap = 0u;
+    }
+    punch_rep_was = (uint8_t)((mask & PUNCH_REPEAT) != 0);
+    svf_set(&lpf, 350.0f, 2.2f, 1.0f / SRf);
+    svf_set(&hpf, 1400.0f, 1.8f, 1.0f / SRf);
+    for (n = 0; n < CTRL; n++) {
+        f32 xl = l[n], xr = r[n];
+        for (i = 0; i < 4; i++) {
+            f32 tgt = (mask >> i & 1u) ? 1.0f : 0.0f;
+            punch_env[i] += (tgt - punch_env[i]) * k;
+            if (tgt == 0.0f && punch_env[i] < 1.0e-4f)
+                punch_env[i] = 0.0f;
+        }
+        /* 1. Beat repeat / stutter */
+        if (punch_env[2] > 0.0f && punch_rep_len > 0u) {
+            if (punch_rep_cap < punch_rep_len) {
+                punch_buf[punch_rep_cap][0] = (int16_t)(softclip(xl) * 32767.0f);
+                punch_buf[punch_rep_cap][1] = (int16_t)(softclip(xr) * 32767.0f);
+                punch_rep_cap++;
+            } else {
+                f32 rl = (f32)punch_buf[punch_rep_pos][0] * (1.0f / 32768.0f);
+                f32 rr = (f32)punch_buf[punch_rep_pos][1] * (1.0f / 32768.0f);
+                if (punch_rep_pos < 32u) {       /* crossfade seam */
+                    f32 t = (f32)punch_rep_pos * (1.0f / 32.0f);
+                    uint32_t prev = punch_rep_len - 32u + punch_rep_pos;
+                    rl = lerpf((f32)punch_buf[prev][0] * (1.0f / 32768.0f), rl, t);
+                    rr = lerpf((f32)punch_buf[prev][1] * (1.0f / 32768.0f), rr, t);
+                }
+                if (++punch_rep_pos >= punch_rep_len)
+                    punch_rep_pos = 0u;
+                xl = lerpf(xl, rl, punch_env[2]);
+                xr = lerpf(xr, rr, punch_env[2]);
+            }
+        }
+        /* 2. Resonant LP sweep */
+        if (punch_env[0] > 0.0f) {
+            f32 lp, bp;
+            SVF_TICK(lpf, punch_lp_s[0], xl, lp, bp);
+            xl = lerpf(xl, lp, punch_env[0]);
+            SVF_TICK(lpf, punch_lp_s[1], xr, lp, bp);
+            xr = lerpf(xr, lp, punch_env[0]);
+            (void)bp;
+        }
+        /* 3. DJ HP sweep */
+        if (punch_env[1] > 0.0f) {
+            f32 lp, bp, hp;
+            SVF_TICK(hpf, punch_hp_s[0], xl, lp, bp);
+            hp = xl - lp - hpf.k * bp;
+            xl = lerpf(xl, hp, punch_env[1]);
+            SVF_TICK(hpf, punch_hp_s[1], xr, lp, bp);
+            hp = xr - lp - hpf.k * bp;
+            xr = lerpf(xr, hp, punch_env[1]);
+        }
+        /* 4. Bit-crush + sample-rate decimate */
+        if (punch_env[3] > 0.0f) {
+            if (++punch_sh_cnt >= 6u) {
+                punch_sh_cnt = 0u;
+                punch_sh[0] = (f32)ifloor(xl * 24.0f + 0.5f) * (1.0f / 24.0f);
+                punch_sh[1] = (f32)ifloor(xr * 24.0f + 0.5f) * (1.0f / 24.0f);
+            }
+            xl = lerpf(xl, punch_sh[0], punch_env[3]);
+            xr = lerpf(xr, punch_sh[1], punch_env[3]);
+        }
+        l[n] = xl;
+        r[n] = xr;
+    }
+}
+
 static inline f32 log2fx(f32 x)
 {
     union { f32 f; uint32_t u; } v;
@@ -78,6 +179,7 @@ void fx_init(f32 sr)
     int c, i;
     SRf = sr;
     fx_sc_init();
+    fx_punch_init();
     for (c = 0; c < 2; c++) {
         for (i = 0; i < NCOMB; i++) {
             comb_b[c][i] = p;

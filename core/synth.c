@@ -10,6 +10,8 @@ void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
 void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr);
 void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p);
 f32 fx_sc_gr(void);
+int fx_punch_active(void);
+void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm);
 
 f32 sin_tab[SIN_N + 1];
 H1State st;
@@ -1809,6 +1811,8 @@ static uint8_t trk_of[NINST];
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
+static volatile uint8_t punch_mask;
+void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
 void eng_inst_track(int inst, int trk)
 {
     if (inst >= 0 && inst < NINST && trk >= 0 && trk < NTRK)
@@ -2259,6 +2263,8 @@ static void block(f32 *L, f32 *R)
         const f32 *sr = (s >= 0 && s < NTRK) ? bus[s][1] : R;
         fx_sc_block(L, R, sl, sr, &sc);
     }
+    if (punch_mask || fx_punch_active())
+        fx_punch_block(L, R, punch_mask, bpm);
 
     if (cue_p)
         cue_block(L, R);
@@ -2435,6 +2441,7 @@ SMALL void eng_init(uint32_t sample_rate)
     for (i = 0; i < NINST; i++)
         trk_of[i] = 0;
     sc.src = 0; sc.thresh = 0.15f; sc.ratio = 4.0f; sc.attack_ms = 2.0f; sc.release_ms = 120.0f; sc.mix = 0.0f;
+    punch_mask = 0;
     {
         uint8_t *p = (uint8_t *)ir;
         uint32_t k;

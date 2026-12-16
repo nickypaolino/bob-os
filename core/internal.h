@@ -371,10 +371,12 @@ typedef struct ScParams {
     f32 mix;                     /* 0.0..1.0; 0.0 = bit-exact bypass */
 } ScParams;
 
+enum { PUNCH_LP = 1 << 0, PUNCH_HP = 1 << 1, PUNCH_REPEAT = 1 << 2, PUNCH_CRUSH = 1 << 3 };
 void eng_inst_track(int inst, int trk);
 void eng_track_send(int trk, int which, f32 level);   /* per-track send to the shared reverb (0) or delay (1), 0..1 */
 void eng_sc_set(const ScParams *p);
 f32 eng_sc_gr(void);
+void eng_punch_set(uint8_t mask);                /* hold-to-engage master punch-in FX bitmask (0 = off) */
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 int eng_seq_has(int inst);                       /* main loop: something recorded was played on this instrument */
 extern Voice voices[NVOICE];

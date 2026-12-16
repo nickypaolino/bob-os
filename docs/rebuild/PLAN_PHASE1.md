@@ -21,7 +21,7 @@ New owner report (2026-12-15): **editing Euclid on one track changes the WHOLE m
 | 1.8 DONE | **Per-track send levels** (reverb, delay), default 0, into the existing shared reverb/delay (stock FX stays per-instrument for the instrument in hand until sends are set). | golden unchanged; new gate: send 0 == no change; send > 0 adds energy only to the FX path |
 | 1.9 DONE | **Parity of live vs sequencer path** kept bit-exact when sends/pools exist (already a gate). | parity PASS |
 | 1.10 DONE | **Sidechain compressor** on the master bus (Elektron-style): source track select (default kick track), threshold, ratio, attack, release, mix; mix 0 = bypass. | golden unchanged with mix 0; new gate: a kick-triggered duck of >= X dB on other tracks, recovers within release time, no clicks (max sample step), no NaN |
-| 1.11 | **Punch-in FX** (hold-to-engage master effects, e.g. filter sweep, repeat, reverb throw, bit crush), off by default. | golden unchanged when off; fuzz/silence gates still green |
+| 1.11 DONE | **Punch-in FX** (hold-to-engage master effects, e.g. filter sweep, repeat, reverb throw, bit crush), off by default. | golden unchanged when off; fuzz/silence gates still green |
 | 1.12 | **Owner hardware test**: 8 synth + 6 drum voices, 10 min, no crackle [HW-UNPROVEN until done]. Requires a device build; no toolchain on the agent side, the owner builds/flashes. | owner reports |
 | 1.13 | Two cores (only if 1.12 is clean on one core): per-voice knob copy + double-buffered parameter snapshot; core-2 stack gate < 2,000 B. | cores.c-style bit-exact 1-core vs 2-core gate |
 

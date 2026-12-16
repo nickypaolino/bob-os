@@ -100,3 +100,9 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 - `core/fx.c`: `fx_sc_block()` + `log2fx()` (no libm); smooth peak envelope (`onepole_k`), power-law gain reduction, wet/dry parallel mix; sits on the master bus after `fx_block()` and before `lim_block()` (and before metronome click). When `mix == 0`, completely bypassed (zero CPU, golden stock PCM 774/774 bit-identical).
 - `tests/gates/g_sidechain.c`: PIP on track 0 + BONK kick on track 1; verifies kick triggers 13.2 dB GR, mix ducks 12.8 dB, recovers to 1.0000 (0.000 dB diff) after release, max sample step 0.06, 0 NaN.
 - Next: step **1.11** (punch-in FX).
+
+## 14. Step 1.11 DONE: master punch-in FX
+- `core/internal.h`: `PUNCH_LP`, `PUNCH_HP`, `PUNCH_REPEAT`, `PUNCH_CRUSH`, `eng_punch_set(mask)` (default 0).
+- `core/fx.c`: `fx_punch_block()` after sidechain and before limiter/click: resonant LP sweep (350 Hz), DJ HP sweep (1.4 kHz), tempo-synced 1/16 stereo stutter repeat (`punch_buf[8192][2]` = 32 KB `H1_POOL`, 32-sample crossfade at wrap), and 6× decimate/bit-crush. Smooth 8 ms engage/release envelope; when `mask == 0` and released, completely bypassed (zero CPU, golden 774/774 bit-identical).
+- `tests/gates/g_punch.c`: tests all 4 modes + all combined; alters audio, finite, ≤ ceiling, returns to −300 dBFS silence on release.
+- **Next:** Step **1.12** — **Owner hardware test** (8 synth + 6 drum voices, 10 min, no crackle; `[HW-UNPROVEN]` until owner builds/flashes with AC79 toolchain). Step **1.13** (second core double-buffered params) waits until 1.12 is clean on one core.
