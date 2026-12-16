@@ -5,19 +5,19 @@
 #include "internal.h"
 #include "gfx.h"
 
-static const char *const NOTE_NM[12] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-static const char *const SPD_NM[SQ_NSPEED] = {"1/8","1/4","1/2","3/4","X1","3/2","X2"};
-static const char *const LANE_NM[SQ_NLANE] = {"KCK","SNR","CLP","CHH","OHH","RIM","TM1","TM2","RDE","COW","SHK","CRS"};
-static const char *const RAT_NM[3] = {"1/16","1/32","1/64"};
+static const char NOTE_NM[12][3] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+static const char SPD_NM[SQ_NSPEED][4] = {"1/8","1/4","1/2","3/4","X1","3/2","X2"};
+static const char LANE_NM[SQ_NLANE][4] = {"KCK","SNR","CLP","CHH","OHH","RIM","TM1","TM2","RDE","COW","SHK","CRS"};
+static const char RAT_NM[3][5] = {"1/16","1/32","1/64"};
 
-SMALL static char *u_puts(char *d, const char *s)
+APART static char *u_puts(char *d, const char *s)
 {
     while (*s) *d++ = *s++;
     *d = 0;
     return d;
 }
 
-SMALL static char *u_puti(char *d, int v)
+APART static char *u_puti(char *d, int v)
 {
     char t[12];
     int n = 0;
@@ -29,6 +29,14 @@ SMALL static char *u_puti(char *d, int v)
     return d;
 }
 
+APART static char *fmt_trk(char *d, uint8_t trk, uint8_t inst)
+{
+    d = u_puts(d, "T");
+    d = u_puti(d, (int)trk + 1);
+    d = u_puts(d, " ");
+    return u_puts(d, insts[inst]->name);
+}
+
 SMALL static void fmt_note(char *buf, uint8_t midi)
 {
     int oct = (int)(midi / 12u) - 1;
@@ -36,7 +44,7 @@ SMALL static void fmt_note(char *buf, uint8_t midi)
     u_puti(p, oct);
 }
 
-SMALL static void draw_box(f32 x, f32 y, f32 w, f32 h, f32 sw, f32 a)
+APART static void draw_box(f32 x, f32 y, f32 w, f32 h, f32 sw, f32 a)
 {
     g_line(x, y, x + w, y, sw, a);
     g_line(x + w, y, x + w, y + h, sw, a);
@@ -61,23 +69,23 @@ SMALL static void draw_strip4(const char *l0, const char *v0,
     }
 }
 
-SMALL static void draw_header(const char *title, const char *sub, uint8_t pat, uint8_t page, uint8_t rec_mode)
+APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
 {
-    char pbuf[8];
+    char pbuf[4];
     int i;
     g_text(10.0f, 10.0f, title, 16.0f, 2.4f, 1.0f, 0);
     if (sub && sub[0])
         g_text(10.0f, 30.0f, sub, 7.5f, 1.0f, 0.55f, 0);
     /* Top-right: Pattern letter + 4 page pips + REC dot */
-    pbuf[0] = 'P'; pbuf[1] = (char)('A' + (pat & 3u)); pbuf[2] = 0;
+    pbuf[0] = 'P'; pbuf[1] = (char)('A' + (v->pat & 3u)); pbuf[2] = 0;
     g_text(228.0f, 10.0f, pbuf, 11.0f, 1.6f, 0.85f, 2);
     for (i = 0; i < 4; i++) {
         f32 px = 194.0f + (f32)i * 10.0f;
-        if (i == (int)page) g_disc(px, 31.0f, 3.0f, 1.0f);
+        if (i == (int)v->page) g_disc(px, 31.0f, 3.0f, 1.0f);
         else g_ring(px, 31.0f, 2.8f, 1.0f, 0.38f);
     }
-    if (rec_mode)
-        g_disc(180.0f, 16.0f, 4.0f, rec_mode == 2 ? 1.0f : 0.8f);
+    if (v->rec_mode)
+        g_disc(180.0f, 16.0f, 4.0f, v->rec_mode == 2 ? 1.0f : 0.8f);
     g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
 }
 
@@ -88,15 +96,14 @@ SMALL static void draw_grid(const UiSeqView *v)
     const SeqTrack *tr = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     char title[24], sub[32], s0[10], s1[10], s2[10], s3[10], *p;
     int i;
-    p = u_puts(title, "T"); p = u_puti(p, (int)v->trk + 1); p = u_puts(p, " ");
-    u_puts(p, insts[tr->inst]->name);
+    fmt_trk(title, v->trk, tr->inst);
     if (tr->is_drum) {
         p = u_puts(sub, "LANE "); p = u_puti(p, (int)v->lane + 1); p = u_puts(p, " ");
         u_puts(p, LANE_NM[v->lane < SQ_NLANE ? v->lane : 0]);
     } else {
         p = u_puts(sub, "LOCKS "); p = u_puti(p, pat->lock_used); p = u_puts(p, "/"); u_puti(p, SQ_NLOCKS);
     }
-    draw_header(title, sub, v->pat, v->page, v->rec_mode);
+    draw_header(v, title, sub);
 
     /* 16 steps: 2 rows of 8 cards (x=10..230, y=50..182) */
     for (i = 0; i < 16; i++) {
@@ -149,7 +156,7 @@ SMALL static void draw_tracks(const UiSeqView *v)
     const SeqTrack *sel = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     char s0[10], s1[10], s2[10], s3[10];
     int t;
-    draw_header("TRACKS", "KEYS 1-8 MUTE · HOLD SOLO", v->pat, v->page, v->rec_mode);
+    draw_header(v, "TRACKS", "KEYS 1-8 MUTE · HOLD SOLO");
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 10.0f + (f32)(t & 3) * 56.0f;
@@ -187,10 +194,9 @@ SMALL static void draw_euclid(const UiSeqView *v)
     f32 poly[SQ_NSTEP * 2];
     int i, np = 0;
 
-    p = u_puts(sub, "T"); p = u_puti(p, (int)v->trk + 1); p = u_puts(p, " ");
-    p = u_puts(p, insts[tr->inst]->name);
+    p = fmt_trk(sub, v->trk, tr->inst);
     if (tr->is_drum) { p = u_puts(p, " · "); u_puts(p, LANE_NM[v->lane < SQ_NLANE ? v->lane : 0]); }
-    draw_header("EUCLID", sub, v->pat, v->page, v->rec_mode);
+    draw_header(v, "EUCLID", sub);
 
     /* Geometric Euclidean ring */
     g_ring(cx, cy, rad, 1.2f, 0.3f);
@@ -247,8 +253,8 @@ SMALL static void draw_trig(const UiSeqView *v)
     f32 mx = 120.0f + ((f32)micro / 23.0f) * 86.0f;
 
     p = u_puts(title, "STEP "); u_puti(p, (int)v->step + 1);
-    p = u_puts(sub, "T"); p = u_puti(p, (int)v->trk + 1); p = u_puts(p, " "); u_puts(p, insts[tr->inst]->name);
-    draw_header(title, sub, v->pat, v->page, v->rec_mode);
+    fmt_trk(sub, v->trk, tr->inst);
+    draw_header(v, title, sub);
 
     /* Trig type & active chord/note */
     g_text(14.0f, 56.0f, (stp && (stp->flags & SQF_LOCK) && !(stp->flags & SQF_NOTE)) ? "LOCK-ONLY" : "NOTE TRIG",
@@ -288,7 +294,7 @@ SMALL static void draw_chain(const UiSeqView *v)
 {
     const SeqChain *ch = seq_chain_live();
     int i;
-    draw_header("PATTERNS", "HOLD SEQ + KEYS 1-4 TO CHAIN", v->pat, v->page, v->rec_mode);
+    draw_header(v, "PATTERNS", "HOLD SEQ + KEYS 1-4 TO CHAIN");
     for (i = 0; i < SQ_NPAT; i++) {
         f32 x = 14.0f + (f32)i * 55.0f;
         int cur = (i == (int)v->pat);
@@ -379,8 +385,8 @@ SMALL void ui_seq_init(void)
     sq_last_note = 48;
 }
 
-int ui_seq_active(void) { return uisq.mode != UISQ_NONE; }
-uint8_t ui_seq_mode(void) { return uisq.mode; }
+SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE; }
+SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 
 SMALL void ui_seq_draw_active(void)
 {
@@ -536,6 +542,7 @@ SMALL int ui_seq_encoder(int enc, int d)
 {
     SeqPat *pat;
     SeqTrack *tr;
+    int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     pat = seq_edit_pat(uisq.pat);
     tr = &pat->trk[uisq.trk];
@@ -544,36 +551,27 @@ SMALL int ui_seq_encoder(int enc, int d)
         int ni = ((int)tr->inst + d) % NINST;
         if (ni < 0) ni += NINST;
         seq_track_set_inst(pat, uisq.trk, (uint8_t)ni, 0);
-        seq_commit_pat(uisq.pat);
-        return 1;
-    }
-    if (enc == H1_ENC_ALGO) {
+    } else if (enc == H1_ENC_ALGO) {
         int na = NALGOS(tr->inst);
         int al = ((int)tr->algo + d) % na;
         if (al < 0) al += na;
         seq_track_set_inst(pat, uisq.trk, tr->inst, (uint8_t)al);
-        seq_commit_pat(uisq.pat);
-        return 1;
-    }
-    if (uisq.mode == UISQ_GRID) {
-        if (enc == H1_ENC_K1) { tr->len = (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP); seq_commit_pat(uisq.pat); }
-        else if (enc == H1_ENC_K2) { tr->speed = (uint8_t)iclamp((int)tr->speed + d, 0, SQ_NSPEED - 1); seq_commit_pat(uisq.pat); }
-        else if (enc == H1_ENC_K3) { pat->swing = (uint8_t)iclamp((int)pat->swing + d, 50, 80); seq_commit_pat(uisq.pat); }
+    } else if (uisq.mode == UISQ_GRID) {
+        if (enc == H1_ENC_K1) tr->len = (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP);
+        else if (enc == H1_ENC_K2) tr->speed = (uint8_t)iclamp((int)tr->speed + d, 0, SQ_NSPEED - 1);
+        else if (enc == H1_ENC_K3) pat->swing = (uint8_t)iclamp((int)pat->swing + d, 50, 80);
         else if (enc == H1_ENC_K4) {
-            if (tr->is_drum) uisq.lane = (uint8_t)iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1);
-            else { pat->mlen = (uint8_t)iclamp((int)pat->mlen + d, 1, SQ_NSTEP); seq_commit_pat(uisq.pat); }
-        }
-        return 1;
-    }
-    if (uisq.mode == UISQ_TRACKS) {
+            if (tr->is_drum) { uisq.lane = (uint8_t)iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1); commit = 0; }
+            else pat->mlen = (uint8_t)iclamp((int)pat->mlen + d, 1, SQ_NSTEP);
+        } else commit = 0;
+    } else if (uisq.mode == UISQ_TRACKS) {
         if (enc == H1_ENC_K1) tr->level = (uint8_t)iclamp((int)tr->level + d * 2, 0, 100);
         else if (enc == H1_ENC_K2) tr->pan = (int8_t)iclamp((int)tr->pan + d * 2, -50, 50);
         else if (enc == H1_ENC_K3) { tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + d * 2, 0, 100); eng_track_send(uisq.trk, 0, tr->rev_send * 0.01f); }
         else if (enc == H1_ENC_K4) { tr->del_send = (uint8_t)iclamp((int)tr->del_send + d * 2, 0, 100); eng_track_send(uisq.trk, 1, tr->del_send * 0.01f); }
-        seq_commit_pat(uisq.pat);
-        return 1;
-    }
-    if (uisq.mode == UISQ_EUCLID) {
+        else commit = 0;
+    } else if (uisq.mode == UISQ_EUCLID) {
+        commit = 0;
         if (enc == H1_ENC_K1) uisq.euc_pulses = (uint8_t)iclamp((int)uisq.euc_pulses + d, 0, uisq.euc_steps);
         else if (enc == H1_ENC_K2) {
             uisq.euc_steps = (uint8_t)iclamp((int)uisq.euc_steps + d, 1, SQ_NSTEP);
@@ -586,9 +584,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             if (tr->is_drum) { uisq.lane = (uint8_t)iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1); load_euc_preview(); }
             else uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + d * 5, 0, 100);
         }
-        return 1;
-    }
-    if (uisq.mode == UISQ_TRIG) {
+    } else if (uisq.mode == UISQ_TRIG) {
         SeqStep *stp = seq_step_get_mut(pat, uisq.trk, uisq.step);
         if (!stp) return 1;
         if (uisq.trig_page == 0) {
@@ -600,14 +596,17 @@ SMALL int ui_seq_encoder(int enc, int d)
             } else if (enc == H1_ENC_K2) stp->vel = (uint8_t)iclamp((int)stp->vel + d * 4, 1, 127);
             else if (enc == H1_ENC_K3) stp->len = (uint8_t)iclamp((int)stp->len + d, 1, 64);
             else if (enc == H1_ENC_K4) stp->micro = (int8_t)iclamp((int)stp->micro + d, -23, 23);
+            else commit = 0;
         } else {
             if (enc == H1_ENC_K2) stp->flags ^= SQF_SLIDE;
             else if (enc == H1_ENC_K3) stp->ratchet = (uint8_t)iclamp((int)stp->ratchet + d, 1, 8);
             else if (enc == H1_ENC_K4) stp->rat_rate = (uint8_t)iclamp((int)stp->rat_rate + d, 0, 2);
+            else commit = 0;
         }
-        seq_commit_pat(uisq.pat);
-        return 1;
+    } else {
+        commit = 0;
     }
+    if (commit) seq_commit_pat(uisq.pat);
     return 1;
 }
 

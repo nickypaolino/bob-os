@@ -59,20 +59,20 @@ typedef struct RatState {
 static RatState rat_st[SQ_NTRK];
 static const uint8_t RAT_TICKS[3] = {24, 12, 6};
 
-static void zero_bytes(void *dst, uint32_t n)
+APART static void zero_bytes(void *dst, uint32_t n)
 {
     uint8_t *p = (uint8_t *)dst;
     while (n--) *p++ = 0;
 }
 
-static void copy_bytes(void *dst, const void *src, uint32_t n)
+APART static void copy_bytes(void *dst, const void *src, uint32_t n)
 {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
     while (n--) *d++ = *s++;
 }
 
-static void pat_init_defaults(SeqPat *p)
+SMALL static void pat_init_defaults(SeqPat *p)
 {
     int t, s;
     zero_bytes(p, (uint32_t)sizeof(*p));
@@ -104,7 +104,7 @@ static void pat_init_defaults(SeqPat *p)
     p->lock_used = 0;
 }
 
-static void pat_sanitize(SeqPat *pat)
+SMALL static void pat_sanitize(SeqPat *pat)
 {
     int t, s;
     if (pat->mlen < 1) pat->mlen = 1;
@@ -140,7 +140,7 @@ static void pat_sanitize(SeqPat *pat)
     }
 }
 
-static void chain_sanitize(SeqChain *ch)
+SMALL static void chain_sanitize(SeqChain *ch)
 {
     int i;
     if (ch->chain_len > SQ_NCHAIN) ch->chain_len = SQ_NCHAIN;
@@ -209,9 +209,9 @@ SMALL void seq_init(void)
     tick_frac = 0.0f;
 }
 
-void seq_seed_rng(uint32_t seed) { seq_rng = seed ? seed : 0x5EED1234u; }
+SMALL void seq_seed_rng(uint32_t seed) { seq_rng = seed ? seed : 0x5EED1234u; }
 
-SeqPat *seq_edit_pat(uint8_t pat_idx)
+SMALL SeqPat *seq_edit_pat(uint8_t pat_idx)
 {
     if (pat_idx >= SQ_NPAT) pat_idx = 0;
     if (work_pat != pat_idx) {
@@ -221,7 +221,7 @@ SeqPat *seq_edit_pat(uint8_t pat_idx)
     return &pat_pool[work_slot];
 }
 
-void seq_commit_pat(uint8_t pat_idx)
+SMALL void seq_commit_pat(uint8_t pat_idx)
 {
     uint8_t old_slot;
     if (pat_idx >= SQ_NPAT) return;
@@ -251,9 +251,9 @@ const SeqPat *seq_live_pat(uint8_t pat_idx)
     return &pat_pool[pat_slot[pat_idx]];
 }
 
-SeqChain *seq_chain_work(void) { return &chain_work; }
+SMALL SeqChain *seq_chain_work(void) { return &chain_work; }
 
-void seq_chain_commit(void)
+SMALL void seq_chain_commit(void)
 {
     uint8_t next = (uint8_t)(chain_active ^ 1u);
     chain_sanitize(&chain_work);
@@ -274,7 +274,7 @@ const SeqStep *seq_step_get(const SeqPat *pat, uint8_t trk, uint8_t step)
     return &pat->steps[idx];
 }
 
-SeqStep *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step)
+SMALL SeqStep *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step)
 {
     uint8_t idx;
     SeqStep *stp;
@@ -298,7 +298,7 @@ SeqStep *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step)
     return stp;
 }
 
-void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
+SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
 {
     SeqTrack *tr;
     if (!pat || trk >= SQ_NTRK || inst >= NINST) return;
@@ -308,7 +308,7 @@ void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
     tr->is_drum = (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk) ? 1u : 0u;
 }
 
-int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val)
+SMALL int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val)
 {
     SeqStep *stp;
     uint8_t cur, idx;
@@ -333,7 +333,7 @@ int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t 
     return 0;
 }
 
-int seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val)
+SMALL int seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val)
 {
     const SeqStep *stp = seq_step_get(pat, trk, step);
     uint8_t cur;
@@ -347,7 +347,7 @@ int seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, ui
     return 0;
 }
 
-int seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param)
+SMALL int seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param)
 {
     uint8_t sidx, cur, prev = SQ_LOCK_NONE;
     SeqStep *stp;
@@ -368,7 +368,7 @@ int seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param)
     return 0;
 }
 
-void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step)
+SMALL void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step)
 {
     uint8_t sidx, cur, nxt;
     SeqStep *stp;
@@ -387,7 +387,7 @@ void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step)
     stp->lock_head = SQ_LOCK_NONE;
 }
 
-void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
+SMALL void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
 {
     uint8_t sidx;
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return;
@@ -400,7 +400,7 @@ void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
     if (pat->step_used > 0) pat->step_used--;
 }
 
-uint64_t seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot)
+SMALL uint64_t seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot)
 {
     uint64_t m = 0ull;
     uint32_t i;
@@ -418,7 +418,7 @@ uint64_t seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot)
     return m;
 }
 
-int seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane)
+SMALL int seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane)
 {
     const SeqTrack *tr;
     uint16_t bit;
@@ -443,7 +443,7 @@ int seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane)
     return 0;
 }
 
-const SeqEuc *seq_euclid_state(uint8_t pat_idx, uint8_t trk, uint8_t lane)
+SMALL const SeqEuc *seq_euclid_state(uint8_t pat_idx, uint8_t trk, uint8_t lane)
 {
     if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK || lane >= SQ_NLANE) return 0;
     return &euc_ui[pat_idx][trk][lane];
@@ -517,14 +517,14 @@ SMALL void seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t l
     }
 }
 
-void seq_chain_clear(SeqChain *ch, uint8_t pat_idx)
+SMALL void seq_chain_clear(SeqChain *ch, uint8_t pat_idx)
 {
     if (!ch) return;
     ch->chain_len = 0;
     ch->start_pat = pat_idx < SQ_NPAT ? pat_idx : 0;
 }
 
-int seq_chain_push(SeqChain *ch, uint8_t pat_idx)
+SMALL int seq_chain_push(SeqChain *ch, uint8_t pat_idx)
 {
     if (!ch || pat_idx >= SQ_NPAT || ch->chain_len >= SQ_NCHAIN) return -1;
     ch->chain[ch->chain_len++] = pat_idx;
@@ -604,13 +604,13 @@ SMALL int seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
     return rc;
 }
 
-void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat)
+SMALL void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat)
 {
     if (!dst_pat || !src_pat || dst_pat == src_pat) return;
     copy_bytes(dst_pat, src_pat, (uint32_t)sizeof(*dst_pat));
 }
 
-void seq_undo_push(uint8_t pat_idx)
+SMALL void seq_undo_push(uint8_t pat_idx)
 {
     SeqPat *p = seq_edit_pat(pat_idx);
     copy_bytes(&undo_pat, p, (uint32_t)sizeof(SeqPat));
@@ -618,7 +618,7 @@ void seq_undo_push(uint8_t pat_idx)
     undo_valid = 1;
 }
 
-int seq_undo_pop(uint8_t pat_idx)
+SMALL int seq_undo_pop(uint8_t pat_idx)
 {
     SeqPat *cur;
     uint32_t i;
@@ -635,7 +635,7 @@ int seq_undo_pop(uint8_t pat_idx)
     return 1;
 }
 
-static void put_u32(uint8_t *p, uint32_t v)
+SMALL static void put_u32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v & 0xFFu);
     p[1] = (uint8_t)((v >> 8) & 0xFFu);
@@ -643,12 +643,12 @@ static void put_u32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)((v >> 24) & 0xFFu);
 }
 
-static uint32_t get_u32(const uint8_t *p)
+SMALL static uint32_t get_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static uint32_t seq_crc32(const uint8_t *p, uint32_t n)
+SMALL static uint32_t seq_crc32(const uint8_t *p, uint32_t n)
 {
     uint32_t c = 0xFFFFFFFFu;
     while (n--) {
@@ -660,7 +660,7 @@ static uint32_t seq_crc32(const uint8_t *p, uint32_t n)
     return c ^ 0xFFFFFFFFu;
 }
 
-static void pat_repair_pools(SeqPat *pat)
+SMALL static void pat_repair_pools(SeqPat *pat)
 {
     uint8_t s_used[SQ_NACTIVE], l_used[SQ_NLOCKS];
     int t, s, i;

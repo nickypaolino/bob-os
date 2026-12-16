@@ -107,10 +107,10 @@ static uint32_t seen, bolt_seed;
 static f32 bg[NBG][2];
 static int bg_ready;
 
-static f32 key_x(f32 pitch) { return 16.0f + clampf((pitch - 41.0f) / 50.0f, 0.0f, 1.0f) * 208.0f; }
+static SMALL f32 key_x(f32 pitch) { return 16.0f + clampf((pitch - 41.0f) / 50.0f, 0.0f, 1.0f) * 208.0f; }
 
 /* ABYSS: the water near the hole is carried round it and drawn in. Works on a point of a wave. */
-static void whirl(f32 *x, f32 *y)
+static SMALL void whirl(f32 *x, f32 *y)
 {
     f32 nx = (*x - 120.0f) * (1.0f / 112.0f), ny = (*y - hole_ey) * (1.0f / 60.0f), d2 = nx * nx + ny * ny, w, c, s, k;
     if (d2 >= 1.0f)
@@ -123,20 +123,20 @@ static void whirl(f32 *x, f32 *y)
     *y = hole_ey + (ny * c + nx * s) * k * 60.0f;
 }
 
-static void star(f32 x, f32 y, f32 s, f32 a)
+static SMALL void star(f32 x, f32 y, f32 s, f32 a)
 {
     g_line(x - s, y, x + s, y, 1.6f, a);
     g_line(x, y - s, x, y + s, 1.6f, a);
     g_disc(x, y, s * 0.36f, a);
 }
 
-static f32 cloud_x(f32 mx, f32 t) { return (f32)ifloor(mx - 14.0f + 8.0f * sin_turns(t * 0.05f)); }
+static SMALL f32 cloud_x(f32 mx, f32 t) { return (f32)ifloor(mx - 14.0f + 8.0f * sin_turns(t * 0.05f)); }
 
 /* STORM's near rain: where drop i is across the sky (before the wind leans it) and how far down, 0..1 */
 #define NFAR 18
 #define NNEAR 12
 static f32 rain_lean;
-static void rain_drop(int i, f32 t, f32 cx, f32 *x, f32 *u)
+static SMALL void rain_drop(int i, f32 t, f32 cx, f32 *x, f32 *u)
 {
     f32 h = fractf((f32)i * 0.618f + 0.27f);
     *u = fractf(h * 5.0f + t * (0.8f + 0.5f * h));
@@ -144,7 +144,7 @@ static void rain_drop(int i, f32 t, f32 cx, f32 *x, f32 *u)
 }
 
 /* part of an ellipse as a polyline: angles in turns */
-static void ell_arc(f32 cx, f32 cy, f32 rx, f32 ry, f32 t0, f32 t1, f32 w, f32 a)
+static SMALL void ell_arc(f32 cx, f32 cy, f32 rx, f32 ry, f32 t0, f32 t1, f32 w, f32 a)
 {
     f32 xy[2 * 16];
     int i, n = iclamp((int)((t1 - t0) * 40.0f) + 3, 3, 16);
@@ -158,7 +158,7 @@ static void ell_arc(f32 cx, f32 cy, f32 rx, f32 ry, f32 t0, f32 t1, f32 w, f32 a
     g_poly(xy, n, 0, w, a);
 }
 
-static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
+static SMALL void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
 {
     f32 glow = vis->k[0], halo = vis->k[1], t = vis->t, r = 29.0f + 4.0f * lev;
     int i, j;
@@ -270,7 +270,7 @@ static void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
     }
 }
 
-static void tide_draw(const Vis *vis)
+static SMALL void tide_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, glow = vis->k[0], drift = vis->k[2], surge = vis->k[3], mt = smooth01(vis->algo_t);
     f32 H, mx = 152.0f, my, big, ab, want[NSYN] = {0};

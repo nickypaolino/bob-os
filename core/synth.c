@@ -130,7 +130,7 @@ static void mout(int on, int note, int vel)
         eng_mout3(on ? 0x90u : 0x80u, (uint8_t)note, (uint8_t)(on ? iclamp(vel, 1, 127) : 0));
 }
 
-void dsp_init(void)
+SMALL void dsp_init(void)
 {
     int i;
     for (i = 0; i <= SIN_N; i++)
@@ -639,7 +639,7 @@ static void song_drop(int i)
         songp.mask[j] &= (uint16_t)~(1u << i);
 }
 
-static void layers_tidy(void)
+static APART void layers_tidy(void)
 {
     uint8_t used[NLAYER];
     int i, j;
@@ -697,7 +697,7 @@ static int layer_of(int lay, int part)
 static uint32_t lay_hushed;                      /* bit l - 1: layer l is not heard, as of this block */
 SongParts songp;
 static int song_cur;                             /* the part playing (not saved: a song starts at its first) */
-int eng_song_part(void) { return songp.n ? song_cur % songp.n : 0; }
+SMALL int eng_song_part(void) { return songp.n ? song_cur % songp.n : 0; }
 static void lay_hush_set(void);
 static void song_next(void)
 {
@@ -1193,7 +1193,7 @@ static void step_put(int i, int note, int vel)
     st.step_lay[i][j] = (uint8_t)(layers() ? layer_take() : 0);
 }
 
-static void step_clear(int i)
+static APART void step_clear(int i)
 {
     int j;
     for (j = 0; j < NSNOTE; j++)
@@ -1204,7 +1204,7 @@ static void step_clear(int i)
 static int tag_inst(int part) { return part_ok((uint32_t)part) ? PART_INST(part) : cur_i; }
 
 /* only the notes of one instrument out of a step: the others close up */
-static void step_clear_inst(int i, int inst)
+static APART void step_clear_inst(int i, int inst)
 {
     int j, k = 0;
     for (j = 0; j < NSNOTE; j++)
@@ -1574,7 +1574,7 @@ static void handle(uint32_t e)
     }
 }
 
-void eng_seq_info(SeqInfo *si)
+SMALL void eng_seq_info(SeqInfo *si)
 {
     si->mode = st.seq[0] == SEQ_STEP ? SEQ_STEP : SEQ_LOOP;
     si->loop_state = loop_state;
@@ -1593,7 +1593,7 @@ void eng_seq_info(SeqInfo *si)
  * is lit where its steps hold notes, and the one being played is turned over (a lit one goes dark, a dark
  * one lights), so the place runs across the keyboard. The loop is shown the same way, in sixteenths.
  * Returns 0 when the keys are not the sequencer's (then they show what is sounding). */
-int eng_seq_leds(uint32_t *out, int page_open, int blink)
+SMALL int eng_seq_leds(uint32_t *out, int page_open, int blink)
 {
     static const uint8_t WHITE[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
     uint32_t m = 0;
@@ -1817,7 +1817,7 @@ static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Ph
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 static InstParams lay_fx;                        /* master FX locked while LAYERS is ON (no preset-switch FX bleed/bleep) */
 static uint8_t  lay_fx_on;
-void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
+SMALL void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
 
 static void seq_on_fire(const SeqFire *ev, void *ctx)
 {
@@ -1880,7 +1880,7 @@ void eng_track_send(int trk, int which, f32 level)
     if (trk >= 0 && trk < NTRK && (which == 0 || which == 1))
         trk_send[trk][which] = level < 0.0f ? 0.0f : level > 1.0f ? 1.0f : level;
 }
-void eng_sc_set(const ScParams *p)
+SMALL void eng_sc_set(const ScParams *p)
 {
     if (!p) return;
     sc.src = p->src < -1 ? -1 : p->src >= NTRK ? (int8_t)(NTRK - 1) : p->src;
@@ -1890,7 +1890,7 @@ void eng_sc_set(const ScParams *p)
     sc.release_ms = clampf(p->release_ms, 10.0f, 1000.0f);
     sc.mix = sat(p->mix);
 }
-f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
+SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 static struct {                                  /* what a voice's block needs: set before any job is handed over */
     const InstDef *def;
@@ -1900,7 +1900,7 @@ static struct {                                  /* what a voice's block needs: 
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
 static int (*c2_wait)(void);
 
-void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void))
+SMALL void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void))
 {
     c2_run = run;
     c2_wait = wait;
@@ -2454,7 +2454,7 @@ static void lim_block(f32 *L, f32 *R)
  * second, or no voice for six (COZY's crackle never stops, and a long echo at the top of ECHO hangs on faintly:
  * by then a stall in it is lost in it). */
 static volatile uint32_t quiet_n, novoice_n;     /* control blocks in a row: the output silent, no voice sounding */
-int eng_silent(void)
+SMALL int eng_silent(void)
 {
     return !eng_voices() && (quiet_n > (uint32_t)(SR * 0.5f) / CTRL || novoice_n > (uint32_t)(SR * 6.0f) / CTRL);
 }
@@ -2586,7 +2586,7 @@ SMALL void eng_init(uint32_t sample_rate)
 }
 
 /* ---- for the main loop ------------------------------------------------------------------ */
-void eng_snapshot(Vis *vis)
+SMALL void eng_snapshot(Vis *vis)
 {
     int i;
     for (i = 0; i < NVOICE; i++) {
@@ -2618,7 +2618,7 @@ void eng_snapshot(Vis *vis)
     vis->scope_pos = (int)(scope_w & (SCOPE_N - 1));
 }
 
-uint32_t eng_sounding_lo(void)
+SMALL uint32_t eng_sounding_lo(void)
 {
     uint32_t m = 0;
     int i, base = 53 + 12 * st.octave + opt[OPT_TRANS] - TRANS_MID;   /* (TRANSPOSE: still on the key played) */
@@ -2632,7 +2632,7 @@ uint32_t eng_sounding_lo(void)
 }
 
 /* main loop: is anything recorded that was played on this instrument (LAYERS: what holding REC would clear) */
-int eng_seq_has(int inst)
+SMALL int eng_seq_has(int inst)
 {
     int i, j, ne = nlev;
     if (st.seq[0] == SEQ_STEP) {
@@ -2663,15 +2663,15 @@ uint32_t eng_voices(void)
 #define LOOP_MAGIC 0x504C3148u                   /* "H1LP" */
 #define LOOP_HEAD 12u
 
-static void put16(uint8_t *d, uint32_t v) { d[0] = (uint8_t)v; d[1] = (uint8_t)(v >> 8); }
-static uint32_t get16(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8; }
+SMALL static void put16(uint8_t *d, uint32_t v) { d[0] = (uint8_t)v; d[1] = (uint8_t)(v >> 8); }
+SMALL static uint32_t get16(const uint8_t *b) { return (uint32_t)b[0] | (uint32_t)b[1] << 8; }
 
 /* The loop as it is saved: the header, then the events as they lie in RAM, so no copy of 16 KB is kept for
  * it. An event's bytes are tick (little-endian), note, on, part, layer, velocity, 0; bit 7 of on (played
  * this pass) is left as it is, since eng_loop_load masks it.
  * Main loop only. The events change only while a take records; bit 7 of on may still drop at the next
  * round after one, which a load ignores. */
-const uint8_t *eng_loop_blob(uint32_t *size)
+SMALL const uint8_t *eng_loop_blob(uint32_t *size)
 {
     int ne = nlev, i;
     uint8_t *h = loop_mem.head;
@@ -2690,7 +2690,7 @@ const uint8_t *eng_loop_blob(uint32_t *size)
 
 /* After the state (h1_state_load), before the audio starts. Anything that does not read as a loop is refused
  * and the loop stays empty; every value is brought into range. */
-int eng_loop_load(const uint8_t *b, uint32_t n)
+SMALL int eng_loop_load(const uint8_t *b, uint32_t n)
 {
     uint32_t ne, len, i, k = 0;
     if (!b || n < LOOP_HEAD || get16(b) != (LOOP_MAGIC & 0xFFFFu) || get16(b + 2) != (LOOP_MAGIC >> 16) || b[4] < 1 || b[4] > 2)
@@ -2733,22 +2733,22 @@ int eng_loop_load(const uint8_t *b, uint32_t n)
     return 0;
 }
 
-uint32_t eng_loop_gen(void) { return loop_gen; }
+SMALL uint32_t eng_loop_gen(void) { return loop_gen; }
 
-int eng_loop_taking(void)
+SMALL int eng_loop_taking(void)
 {
     int s = loop_state;
     return s == LOOP_REC || s == LOOP_DUB;
 }
 
-int eng_loop_quiet(void)
+SMALL int eng_loop_quiet(void)
 {
     int s = loop_state;
     return s == LOOP_EMPTY || s == LOOP_IDLE;
 }
 
 /* main loop: the layers notes are on (in the loop or the steps, whichever is showing) */
-int eng_layer_count(void)
+SMALL int eng_layer_count(void)
 {
     uint8_t used[NLAYER];
     uint32_t mask = 0;
@@ -2773,7 +2773,7 @@ int eng_layer_count(void)
 }
 
 /* main loop: is a take going into a layer now (1..NLAYER), 0 if not */
-int eng_layer_rec(void)
+SMALL int eng_layer_rec(void)
 {
     int i;
     for (i = 0; i < NLAYER; i++)
@@ -2781,5 +2781,5 @@ int eng_layer_rec(void)
             return i + 1;
     return 0;
 }
-int eng_loop_used(void) { return nlev; }
-uint32_t eng_loop_full(void) { return loop_full; }
+SMALL int eng_loop_used(void) { return nlev; }
+SMALL uint32_t eng_loop_full(void) { return loop_full; }
