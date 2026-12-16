@@ -54,3 +54,7 @@ P0: second-core stack overflow (BUSH ≈3,000 B vs 2,816 B default, `cpu2_stack`
 - **Euclid edits change the WHOLE mix on hardware** (on the AG branch). Not reproduced on host. Phase 3 needs a track-isolation gate and an owner hardware check.
 - Owner's budget is tight: prefer small steps, minimal chatter, no re-asking.
 - **COZY's DUST noise bed: keep as COZY's character** (owner, 2026-12-15). Do not change cozy_post.
+- **Phase 3 defaults confirmed (owner, 2026-12-15):**
+  1. Default 8-track template (`T1 BONK`, `T2 TILT`, `T3 PLUNK`, `T4 LAVA`, `T5 COZY`, `T6 ORBIT`, `T7 TIDE`, `T8 PIP`) approved; **track instrument reassignment via `PRESETS` must be dead-simple** (select track via `Hold SEL + white key 1–8` → turn `PRESETS` encoder to swap instrument on that track immediately, `ALGORITHM` for its algorithm, pool `SYN`/`DRM` updates automatically).
+  2. Punch-in FX trigger (`Hold FX + white keys 1–4`) approved for now; **expand to 8–10 punch-in FX in a later round** if Flash/RAM fits (white keys 1–10 ready).
+- **CI / Flashing workflow:** Owner flashes by downloading `h1.fwsc` built by GitHub Actions (`.github/workflows/ci.yml`), which currently only triggers on `main`. Ask before modifying `ci.yml` / pushing `rebuild/main`.
