@@ -339,10 +339,19 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
     SeqTrack *tr;
     if (!pat || trk >= SQ_NTRK || inst >= NINST) return;
     tr = &pat->trk[trk];
-    if (tr->inst != inst)
+    if (tr->inst != inst) {                      /* another instrument's knobs are not these: its own sounds and */
+        int s;                                   /* locks go (another algorithm keeps the same knobs, and both) */
         tr->lmute[0] = tr->lmute[1] = 0;
-    if (tr->inst != inst || tr->algo != (algo < NALGOS(inst) ? algo : 0))
-        seq_sound_clear(pat, trk, -1);           /* (another instrument's knobs are not these) */
+        seq_sound_clear(pat, trk, -1);
+        for (s = 0; s < SQ_NSTEP; s++) {
+            const SeqStep *stp = seq_step_get(pat, trk, (uint8_t)s);
+            if (stp) {
+                seq_step_clear_locks(pat, trk, (uint8_t)s);
+                if (!(stp->flags & SQF_NOTE))
+                    seq_step_clear(pat, trk, (uint8_t)s);
+            }
+        }
+    }
     tr->inst = inst;
     tr->algo = algo < NALGOS(inst) ? algo : 0;
     tr->is_drum = (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk) ? 1u : 0u;
