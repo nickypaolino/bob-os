@@ -766,9 +766,9 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held)
         SeqPat *pat = seq_edit_pat(uisq.pat);
         const SeqTrack *tr = &pat->trk[uisq.trk];
         if (btn_held & (1u << H1_BTN_EDIT)) {
-            /* Lock-only trig */
+            /* Lock-only trig; a step with a note keeps it */
             SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
-            if (stp) { stp->flags = SQF_LOCK; seq_commit_pat(uisq.pat); }
+            if (stp && !(stp->flags & SQF_NOTE)) { stp->flags |= SQF_LOCK; seq_commit_pat(uisq.pat); }
             uisq.step = s;
             uisq.mode = UISQ_TRIG;
             return 1;

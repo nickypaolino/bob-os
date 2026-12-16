@@ -91,9 +91,51 @@ static void lengths(void)
     gate_result(first_b == 32 * 24, "quick", "chain_waits_for_the_longest_track", "b_starts_at_tick", first_b);
 }
 
+/* D5: EDIT held + a step key keeps the note on the step; only an empty step becomes lock-only */
+static void panel(int frames_n)                  /* sound and frames, so that the panel is read */
+{
+    static uint32_t ms = 5000;
+    static int32_t out[512];
+    int i;
+    for (i = 0; i < frames_n; i++) {
+        h1_render(out, 256);
+        h1_frame(ms += 17);
+    }
+}
+static void press(int b) { h1_button(b, 1); panel(3); }
+static void rel(int b) { h1_button(b, 0); panel(3); }
+static void tap_b(int b) { press(b); rel(b); }
+static void key_tap(int k) { h1_key(k, 1); panel(3); h1_key(k, 0); panel(3); }
+static void enter_seq(void) { press(H1_BTN_SEL); tap_b(H1_BTN_SEQ); rel(H1_BTN_SEL); }
+
+static void edit_hold(void)
+{
+    const SeqStep *a, *b;
+    int kept, locked;
+    h1_init(SRATE);
+    panel(50);
+    enter_seq();
+    key_tap(0);                                   /* step 1: the kick */
+    press(H1_BTN_EDIT);
+    key_tap(0);
+    rel(H1_BTN_EDIT);
+    a = seq_step_get(seq_live_pat(0), 0, 0);
+    kept = a && (a->flags & SQF_NOTE) && (a->d.lane_mask & 1u);
+    tap_b(H1_BTN_HOME);
+    enter_seq();
+    press(H1_BTN_EDIT);
+    key_tap(2);                                   /* step 2, empty */
+    rel(H1_BTN_EDIT);
+    b = seq_step_get(seq_live_pat(0), 0, 1);
+    locked = b && b->flags == SQF_LOCK;
+    gate_result(kept, "quick", "edit_hold_keeps_the_note", "lost", !kept);
+    gate_result(locked, "quick", "edit_hold_locks_an_empty_step", "wrong", !locked);
+}
+
 int main(void)
 {
     tempo();
     lengths();
+    edit_hold();
     return 0;
 }
