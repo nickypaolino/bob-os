@@ -732,20 +732,77 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held)
     return 1;
 }
 
+SMALL static int trk_has_data(const SeqPat *pat, int t)
+{
+    int s;
+    for (s = 0; s < SQ_NSTEP; s++)
+        if (pat->trk[t].step_idx[s] != SQ_STEP_NONE)
+            return 1;
+    return 0;
+}
+
+/* PRESETS: notes stay with their instrument. Turning to one another track holds goes to that track; a track
+ * with nothing on it takes the new instrument where it is; a track with notes hands over to an empty one. */
+SMALL static void preset_turn(int d)
+{
+    SeqPat *pat = seq_edit_pat(uisq.pat);
+    int cur = uisq.trk, has = trk_has_data(pat, cur), held = -1, empty = -1, to, t, drum;
+    int ni = ((int)pat->trk[cur].inst + d) % NINST;
+    if (ni < 0) ni += NINST;
+    if (ni == pat->trk[cur].inst)
+        return;
+    drum = insts[ni] == &inst_bonk || insts[ni] == &inst_tilt || insts[ni] == &inst_plunk;
+    for (t = SQ_NTRK - 1; t >= 0; t--) {
+        if (t == cur)
+            continue;
+        if (pat->trk[t].inst == ni && (held < 0 || trk_has_data(pat, t) || !trk_has_data(pat, held)))
+            held = t;
+        if (!trk_has_data(pat, t) && (empty < 0 || pat->trk[t].is_drum == drum || pat->trk[empty].is_drum != drum))
+            empty = t;                           /* (a drum machine takes a drum track first, a synth a synth) */
+    }
+    if (held >= 0 && (has || trk_has_data(pat, held)))
+        to = held;
+    else if (!has)
+        to = cur;
+    else if (empty >= 0)
+        to = empty;
+    else {
+        h1_toast("TRACKS FULL");
+        return;
+    }
+    if (pat->trk[to].inst != ni) {
+        seq_track_set_inst(pat, (uint8_t)to, (uint8_t)ni, 0);
+        seq_commit_pat(uisq.pat);
+    }
+    if (to != cur) {
+        char b[16], *p;
+        p = u_puts(b, "T");
+        p = u_puti(p, to + 1);
+        p = u_puts(p, " ");
+        u_puts(p, insts[ni]->name);
+        h1_toast(b);
+        uisq.trk = (uint8_t)to;
+        if (uisq.mode == UISQ_TRIG)
+            uisq.mode = UISQ_GRID;
+    }
+    if (uisq.mode == UISQ_EUCLID)
+        load_euc_preview();
+}
+
 SMALL int ui_seq_encoder(int enc, int d)
 {
     SeqPat *pat;
     SeqTrack *tr;
     int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
+    if (enc == H1_ENC_PRESET) {
+        preset_turn(d);
+        return 1;
+    }
     pat = seq_edit_pat(uisq.pat);
     tr = &pat->trk[uisq.trk];
 
-    if (enc == H1_ENC_PRESET) {
-        int ni = ((int)tr->inst + d) % NINST;
-        if (ni < 0) ni += NINST;
-        seq_track_set_inst(pat, uisq.trk, (uint8_t)ni, 0);
-    } else if (enc == H1_ENC_ALGO) {
+    if (enc == H1_ENC_ALGO) {
         int na = NALGOS(tr->inst);
         int al = ((int)tr->algo + d) % na;
         if (al < 0) al += na;

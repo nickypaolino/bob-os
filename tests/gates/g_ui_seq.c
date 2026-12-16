@@ -177,6 +177,45 @@ static void lane_mute(void)
     gate_result(triggers() - n0 == 2u, "ui_seq", "unmuted_lane_plays_again", "starts", triggers() - n0);
 }
 
+/* PRESETS never carries a track's notes to another instrument */
+static void presets_keep_data(void)
+{
+    static const int W[8] = {0, 2, 4, 6, 7, 9, 11, 12};
+    const SeqPat *p;
+    int t, ok;
+
+    h1_init(SRATE);                               /* T5 COZY, T6 ORBIT */
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL); key_tap(W[5]); tap_b(H1_BTN_SEL);
+    key_tap(0);                                   /* a note on ORBIT */
+    h1_encoder(H1_ENC_PRESET, -1);                /* COZY: T5 has it */
+    p = seq_live_pat(0);
+    gate_result(p->trk[5].inst == 1 && seq_step_get(p, 5, 0) != NULL, "ui_seq", "presets_keeps_the_notes_on_their_instrument", "t6_inst", p->trk[5].inst);
+    key_tap(2);                                   /* (goes to whichever track is picked now) */
+    p = seq_live_pat(0);
+    gate_result(seq_step_get(p, 4, 1) != NULL && seq_step_get(p, 5, 1) == NULL, "ui_seq", "presets_jumps_to_the_track_that_has_it", "t5", seq_step_get(p, 4, 1) != NULL);
+    h1_encoder(H1_ENC_PRESET, 2);                 /* KOI: no track has it, so an empty one takes it */
+    key_tap(4);
+    p = seq_live_pat(0);
+    for (t = 0, ok = -1; t < 8; t++)
+        if (p->trk[t].inst == 2 && seq_step_get(p, (uint8_t)t, 2)) ok = t;
+    gate_result(ok >= 3 && ok != 4 && ok != 5 && p->trk[4].inst == 0, "ui_seq", "presets_takes_an_empty_track", "track", ok + 1);
+
+    h1_init(SRATE);                               /* every track with a note: nothing to give */
+    go(100);
+    enter_seq();
+    for (t = 0; t < 8; t++) {
+        tap_b(H1_BTN_SEL); if (t) key_tap(W[t]); tap_b(H1_BTN_SEL);
+        key_tap(0);
+    }
+    h1_encoder(H1_ENC_PRESET, -3);                /* from T8 PIP to KOI, which no track holds */
+    p = seq_live_pat(0);
+    for (t = 0, ok = 1; t < 8; t++)
+        if (p->trk[t].inst == 2) ok = 0;
+    gate_result(ok && p->trk[7].inst == 5 && !strcmp(h1_toast_now(), "TRACKS FULL"), "ui_seq", "presets_says_tracks_full", "t8_inst", p->trk[7].inst);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -208,9 +247,12 @@ int main(void)
     h1_button(H1_BTN_SEL, 1); h1_button(H1_BTN_SEL, 0);
     gate_result(ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_opens_tracks", "mode", ui_seq_mode());
     {
-        uint8_t was = seq_live_pat(0)->trk[0].inst;
+        uint8_t was = seq_live_pat(0)->trk[0].inst;   /* (T1 has notes: they stay, another track takes the new one) */
+        int t, moved = 0;
         h1_encoder(H1_ENC_PRESET, 1);
-        gate_result(seq_live_pat(0)->trk[0].inst != was, "ui_seq", "presets_reassigns_track", "inst", seq_live_pat(0)->trk[0].inst);
+        for (t = 1; t < 8; t++)
+            moved |= seq_live_pat(0)->trk[t].inst == was + 1;
+        gate_result(moved && seq_live_pat(0)->trk[0].inst == was, "ui_seq", "presets_leaves_a_track_with_notes", "inst", seq_live_pat(0)->trk[0].inst);
     }
 
     /* 5. Draw all screens via h1_frame() cleanly + HOME exits */
@@ -233,5 +275,6 @@ int main(void)
     live();
     drum_pitch();
     lane_mute();
+    presets_keep_data();
     return 0;
 }
