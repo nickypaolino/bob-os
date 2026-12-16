@@ -1010,6 +1010,8 @@ SMALL uint32_t seq_song_gen(int slot)
     return gen;
 }
 
+typedef char a_slot_has_its_objects[SQ_STORE_OBJS == SQ_NSLOTS * 4u ? 1 : -1];
+
 SMALL int seq_song_save(int slot)
 {
     uint32_t gen = 0, g;
@@ -1017,9 +1019,8 @@ SMALL int seq_song_save(int slot)
     if (!song_wr || slot < 0 || slot >= (int)SQ_NSLOTS || playing)
         return -1;
     bank = song_best(slot, &g) == 0;             /* not the bank the slot's song is in */
-    for (i = 0; i < (int)SQ_STORE_OBJS; i++)     /* one past every generation there is, whole or not */
-        if (song_rd((uint32_t)i, song_buf, SQ_PART_MAX) >= (int)SONG_HDR && get_u32(song_buf) == SQ_SONG_MAGIC &&
-            get_u32(song_buf + 8) > gen)
+    for (i = 0; i < (int)SQ_STORE_OBJS; i++)     /* one past every part that checks out (junk is not counted) */
+        if (song_part(song_rd((uint32_t)i, song_buf, SQ_PART_MAX), i & 1, 0) && get_u32(song_buf + 8) > gen)
             gen = get_u32(song_buf + 8);
     gen++;
     for (part = 0; part < 2; part++) {

@@ -303,5 +303,13 @@ int main(void)
         }
     { uint8_t m[5] = {0}; k = seq_song_load(0); eng_master_get(m);
       gate_result(k == 0 && m[1] == 100 && m[2] == 7 && m[3] == 100 && m[4] == 100, "seq_persist", "loaded_fx_levels_are_in_range", "echo", m[1]); }
+
+    wipe(); fresh_ram();                          /* junk with the magic and the highest generation there is */
+    memcpy(obj[7], "\0\0\0\0\0\0\0\0\xff\xff\xff\xff\0\0\0\0", 16);
+    { uint32_t magic = SQ_SONG_MAGIC; memcpy(obj[7], &magic, 4); }
+    olen[7] = 16;
+    compose(2);
+    k = seq_song_save(0);
+    gate_result(k == 0 && seq_song_load(0) == 0, "seq_persist", "junk_does_not_stop_a_later_save_loading", "gen", (int)seq_song_gen(0));
     return 0;
 }
