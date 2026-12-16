@@ -46,7 +46,10 @@ int main(void)
     gate_result(!ui_seq_active(), "ui_seq", "home_exits_to_stock", "active", ui_seq_active());
 
     /* 6. Hold GLO + tap EDIT toggles PERF HUD cleanly */
-    h1_perf_set(62, 38, 45, 1);
+    {
+        H1Perf hp = {62, 38, 45, 1, 14, 83, 21, 0, 3, 210, 1800, 21, 0xC72D73D2u};
+        h1_perf_set(&hp);
+    }
     h1_button(H1_BTN_GLO, 1);
     h1_button(H1_BTN_EDIT, 1);
     h1_button(H1_BTN_EDIT, 0);

@@ -94,8 +94,8 @@ static void send_rest(void)
 #define US(t) ((t) / PLAT_TICKS_PER_US)
 static struct { uint32_t frames, draw, draw_max, send, send_max, since_ms; } pf;
 static volatile uint32_t pf_blocks, pf_audio, pf_audio_max, pf_block_us = 5805u;
-static volatile uint32_t hud_blocks, hud_au, hud_am;
-static uint32_t hud_frames, hud_ms;
+static volatile uint32_t hud_blocks, hud_au, hud_am, hud_ovr, hud_wait;
+static uint32_t hud_frames, hud_ms, hud_draw, hud_send, hud_bytes;
 static uint8_t pf_ask;
 
 /* ---- the panel ------------------------------------------------------------------------------ */
@@ -219,7 +219,13 @@ static int last_start_failed(void) { return bootguard.failed != 0; }
 #define TWO_CORES FM1B_CPU2
 #if TWO_CORES
 static int core2_run(void (*fn)(uint32_t), uint32_t arg) { return plat_cpu2_on() && plat_cpu2_run(fn, arg); }
-static int core2_wait(void) { return plat_cpu2_wait(); }
+static int core2_wait(void)
+{
+    uint32_t t = plat_ticks24();
+    int r = plat_cpu2_wait();
+    hud_wait += US(plat_ticks24() - t);                     /* time waiting for the second core: part of AUDIO % on core 1 */
+    return r;
+}
 #endif
 
 /* MIDI out, to the computer over USB (the FM-1's TRS jack is an input only): the core's notes from the render,
@@ -565,6 +571,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         pf_audio_max = us;
     hud_au += us;
     hud_blocks++;
+    if (us >= n * 1000000u / 44100u)
+        hud_ovr++;                                          /* the block took all of its time: the next may arrive late */
     if (us > hud_am)
         hud_am = us;
     pf_block_us = n * 1000000u / 44100u;
@@ -673,21 +681,44 @@ void app_frame(void)
     sent.rects += (uint32_t)h1_present_rects();
     pf.frames++;
     hud_frames++;
+    hud_draw += US(t1 - t0);
+    hud_send += US(t2 - t1);
+    hud_bytes += h1_present_bytes();
     if (plat_ms() - hud_ms >= 500u) {
-        uint32_t fl = plat_lock(), hb = hud_blocks, ha = hud_au, hm = hud_am, dms = plat_ms() - hud_ms;
-        uint32_t fps, aavg, amax;
-        uint8_t c2 = 0;
-        hud_blocks = hud_au = hud_am = 0;
+        uint32_t fl = plat_lock(), hb = hud_blocks, ha = hud_au, hm = hud_am, ov = hud_ovr, hw = hud_wait, dms = plat_ms() - hud_ms;
+        uint32_t fps, aavg, amax, nf = hud_frames ? hud_frames : 1u;
+        H1Perf hp;
+        hud_blocks = hud_au = hud_am = hud_wait = 0;
         plat_unlock(fl);
         fps = dms ? (hud_frames * 1000u + dms / 2u) / dms : 0u;
         aavg = hb ? (ha / hb) * 100u / pf_block_us : 0u;
         amax = hm * 100u / pf_block_us;
+        hp.cpu2 = 0;
+        hp.stk = 0;
 #if TWO_CORES
-        c2 = plat_cpu2_on() ? 1u : 0u;
+        hp.cpu2 = plat_cpu2_on() ? 1u : 0u;
+        if (hp.cpu2) {
+            uint32_t k = plat_cpu2_stack();
+            hp.stk = (uint16_t)(k > 65535u ? 65535u : k);
+        }
 #endif
-        h1_perf_set((uint8_t)(fps > 255u ? 255u : fps), (uint8_t)(aavg > 255u ? 255u : aavg),
-                    (uint8_t)(amax > 255u ? 255u : amax), c2);
-        hud_frames = 0;
+        hp.fps = (uint8_t)(fps > 255u ? 255u : fps);
+        hp.aud_avg = (uint8_t)(aavg > 255u ? 255u : aavg);
+        hp.aud_max = (uint8_t)(amax > 255u ? 255u : amax);
+        hp.vcap = (uint8_t)eng_vcap();
+        hp.draw10 = (uint8_t)(hud_draw / (nf * 100u) > 255u ? 255u : hud_draw / (nf * 100u));
+        hp.send10 = (uint8_t)(hud_send / (nf * 100u) > 255u ? 255u : hud_send / (nf * 100u));
+        hp.pad = 0;
+        hp.ovr = (uint16_t)(ov > 65535u ? 65535u : ov);
+        hp.wait_us = (uint16_t)(hb ? (hw / hb > 65535u ? 65535u : hw / hb) : 0u);
+        hp.kb = (uint16_t)(hud_bytes / nf / 1024u);
+#ifdef FM1B_BUILD
+        hp.build = (uint32_t)FM1B_BUILD;
+#else
+        hp.build = 0;
+#endif
+        h1_perf_set(&hp);
+        hud_frames = hud_draw = hud_send = hud_bytes = 0;
         hud_ms = plat_ms();
     }
     pf.draw += US(t1 - t0);

@@ -135,12 +135,10 @@ static int edit_at = -1;                         /* the knob when EDIT went down
 /* The volume ring: MASTER's (GLOBAL) or that of the instrument in hand (INSTRUMENT), whichever moved last. */
 enum { RING_GLOBAL = 1, RING_INST };
 static int ring_kind;
-static uint8_t perf_on, perf_fps, perf_aud, perf_amax, perf_c2;
+static uint8_t perf_on;
+static H1Perf perf;
 
-SMALL void h1_perf_set(uint8_t fps, uint8_t aud_avg, uint8_t aud_max, uint8_t cpu2)
-{
-    perf_fps = fps; perf_aud = aud_avg; perf_amax = aud_max; perf_c2 = cpu2;
-}
+SMALL void h1_perf_set(const H1Perf *p) { perf = *p; }
 static f32 ring_t = 9.0f, ring_x, ring_v;        /* seconds since it was last touched, and where it shows */
 static f32 ring_up = 9.0f;                       /* seconds since it came up */
 #define RING_STAYS 0.9f                          /* seconds it stays after the last touch, then 0.4 s to go */
@@ -731,7 +729,16 @@ SMALL void h1_button(int btn, int down)
         perf_on ^= 1;
         btn_fired[H1_BTN_GLO] = 1;
         btn_fired[H1_BTN_EDIT] = 1;
-        toast(perf_on ? "PERF ON" : "PERF OFF", 0, 0, 0, -1);
+        if (perf_on) {                           /* "PERF" and the build id: it names the CI build this unit runs */
+            static char pb[16];
+            char *q = put_s(pb, "PERF ");
+            int sh;
+            for (sh = 28; sh >= 0; sh -= 4)
+                *q++ = "0123456789ABCDEF"[(perf.build >> sh) & 15u];
+            *q = 0;
+            toast(pb, 0, 0, 0, -1);
+        } else
+            toast("PERF OFF", 0, 0, 0, -1);
         return;
     }
     if (ui_seq_button(btn, down, btn_held)) {
@@ -1461,18 +1468,34 @@ SMALL static void draw_page(void)
     }
 }
 
-SMALL static void draw_perf_hud(void)
+static char *put_tenths(char *d, int v10)
 {
-    char b[44], *p;
-    int nv = eng_active_voices();
-    p = put_s(b, "F"); p = put_i(p, perf_fps);
-    p = put_s(p, " A"); p = put_i(p, perf_aud); p = put_s(p, "/"); p = put_i(p, perf_amax);
-    p = put_s(p, "% V"); p = put_i(p, nv);
-    p = put_s(p, perf_c2 ? " C2" : " C1");
+    d = put_i(d, v10 / 10);
+    *d++ = '.';
+    return put_i(d, v10 % 10);
+}
+
+/* Not SMALL: it only runs with the HUD on, and a measuring tool should not itself be slow code. Two lines:
+ *   F fps  A audio avg/max %  O overran blocks  V voices sounding/cap  C cores
+ *   D draw ms  S send ms  W core-2 wait us a block  K core-2 stack free  B KB a frame */
+static void draw_perf_hud(void)
+{
+    char b[48], *p;
+    p = put_s(b, "F"); p = put_i(p, perf.fps);
+    p = put_s(p, " A"); p = put_i(p, perf.aud_avg); p = put_s(p, "/"); p = put_i(p, perf.aud_max);
+    p = put_s(p, "% O"); p = put_i(p, perf.ovr);
+    p = put_s(p, " V"); p = put_i(p, eng_active_voices()); p = put_s(p, "/"); p = put_i(p, perf.vcap);
+    p = put_s(p, perf.cpu2 ? " C2" : " C1");
     g_mode(G_PAINT);
-    g_rect(0.0f, 0.0f, 240.0f, 15.0f, 0.0f);
+    g_rect(0.0f, 0.0f, 240.0f, 26.0f, 0.0f);
     g_mode(G_MAX);
-    g_text(6.0f, 3.0f, b, 8.5f, 1.2f, 1.0f, 0);
+    g_text(6.0f, 2.0f, b, 8.0f, 1.1f, 1.0f, 0);
+    p = put_s(b, "D"); p = put_tenths(p, perf.draw10);
+    p = put_s(p, " S"); p = put_tenths(p, perf.send10);
+    p = put_s(p, " W"); p = put_i(p, perf.wait_us);
+    p = put_s(p, " K"); p = put_i(p, perf.stk);
+    p = put_s(p, " B"); p = put_i(p, perf.kb);
+    g_text(6.0f, 14.0f, b, 8.0f, 1.1f, 0.85f, 0);
 }
 
 SMALL void ui_frame(uint32_t now_ms)

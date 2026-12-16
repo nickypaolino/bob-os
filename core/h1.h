@@ -124,7 +124,15 @@ int h1_loop_room(void);                          /* notes that still fit in the 
 void h1_usb_host_fn(void (*fn)(int on));
 int h1_usb_host(void);
 void h1_toast(const char *text);                 /* a word from the port, shown as a toast (upper case, 16 at most) */
-void h1_perf_set(uint8_t fps, uint8_t aud_avg, uint8_t aud_max, uint8_t cpu2); /* live perf HUD (Hold GLO + EDIT) */
+typedef struct H1Perf {                          /* live perf HUD numbers (Hold GLO + EDIT), filled by the port every 0.5 s */
+    uint8_t  fps, aud_avg, aud_max, cpu2;        /* frames/s; audio % of block time (average, worst); 1 = second core on */
+    uint8_t  vcap, draw10, send10, pad;          /* voice cap; draw and send ms per frame, in tenths */
+    uint16_t ovr, wait_us;                       /* audio blocks that overran (saturating); core-2 wait us per block */
+    uint16_t stk, kb;                            /* core-2 stack bytes never used; KB sent to the panel per frame */
+    uint32_t build;                              /* FM1B_BUILD: the id CI prints, so a flashed unit maps to one CI build */
+} H1Perf;
+int eng_vcap(void);                              /* the CPU guard's voice cap */
+void h1_perf_set(const H1Perf *p);               /* live perf HUD (Hold GLO + EDIT) */
 
 /* introspection for the simulator and tests */
 int h1_instrument(void);
