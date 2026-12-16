@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (rebuild/film)
+
+- **FilM** (shown as FILM), a four-operator FM instrument, takes TILT's place (the 15th instrument). ALGO picks
+  one of eight sounds (EPIANO, BELL, BASS, PAD, LEAD, BRASS, PLUCK, DRUM); RATIO, DEPTH, FEEDBK and DECAY bend
+  it. DECAY is taken as a note starts. A state, loop or song saved with TILT plays FilM in its place.
+- TILT is gone. The sequencer's default T2 is FilM, a synth track.
+- A sequencer track moved between a drum machine and a synth keeps its rhythm (lanes become notes 60 + lane, notes
+  the lane of their pitch class), and a saved song's drum flag follows the instrument now in that slot.
+
 ## 0.4.0
 
 Identity `FM-1_481000400`. What the GitHub issues and Reddit asked for most, USB audio stems, and the

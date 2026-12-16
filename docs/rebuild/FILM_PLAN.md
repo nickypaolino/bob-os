@@ -15,7 +15,7 @@ Checked against `core/` and `tests/`:
 | R3 | (not mentioned) | Pre-existing: `seq_track_set_inst()` keeps note steps when a track changes between drum and synth instrument, so `lane_mask` bits are read as MIDI notes (bit 0 -> note 0, 8 Hz) and the other way round. | Same conversion helper used there. Small, separate commit. |
 | R4 | Saved state (`H1State`) "stores the instrument index" | True: knob table `st.knob[14][algo][4]`, `st.ip[14]` (ENV, LFO, FX), layers' `part` and loop events all keep index 14. There is no instrument identity in the state, so a state saved with TILT cannot be told apart. | Accepted: a TILT preset's knobs, ENV and loop notes come back on FilM. Documented for the owner, tested (loads, does not crash, plays). |
 | R5 | Prototype has its own per-sound release (`rel`) and a "click" de-click | The engine already owns the amplitude envelope (ENV page A/D/S/R, `voice_block`) and the take-over de-click (`Voice.declick`/`tail`). | FilM keeps its per-sound release inside `render` (it is part of each sound), and sets its ENV defaults so the ENV page is transparent (S 100, R long); ENV R can still shorten it. The prototype's click code is dropped. |
-| R6 | Prototype unison: doubles the whole 4-op stack (8 operators a voice) | Twice the cost for every detuned sound; the brief's fix "unison only for 1-2 notes" would switch cost and level in the middle of a chord. | One detuned copy of the main carrier only (5 operators a voice, fixed cost). Sounds slightly different (constant-Hz beating instead of proportional); compared by ear and by numbers in step 3. |
+| R6 | Prototype unison: doubles the whole 4-op stack (8 operators a voice) | Twice the cost for every detuned sound; the brief's fix "unison only for 1-2 notes" would switch cost and level in the middle of a chord. | **Kept as the prototype: a second, detuned 4-operator stack** for the six detuned sounds (fixed cost, no switching). This plan's first idea, a detuned copy of operator 1 only, was wrong and was dropped while building: the copy shares operator 1's modulation, so the two sum to sin(a) + sin(a + 2 pi df t) = a 100 %-deep tremolo at df (measured: 2-5 dB per 20 ms frame off the prototype). The full stack measures within 0.02 dB of the prototype and still costs 0.86x URCHIN (host). |
 | R7 | "About 150+ cycles per voice-sample as written" | Too low. Per sample the prototype calls `expf` 5 times, `powf` once, `floorf` 8 times and 8 interpolated sines. Estimate 500-700 cycles [estimate]. | Envelopes, pitch drop, aliasing fades and knob maths move to the 32-frame control block. |
 | R8 | Velocity | The prototype ignores it; the engine gives every voice `vel` and URCHIN scales its FM index by `VEL_FM` (0.3..1). | FilM does the same; at velocity 127 (the panel keys, sequencer default) it equals the prototype. |
 | R9 | Prototype level table ("-9.0 dB" for every sound) | `loud()` reads only the first 0.2 s, so PAD (0.45 s attack) reads -24 dB in its attack, and the gains were tuned to that. | Levels are set by the engine's own per-algorithm table (`algo_gain`) measured over a 1 s phrase in the firmware render, and gated. |
@@ -39,7 +39,7 @@ the set heard (8 wirings, as the prototype). Evaluated op 4 first:
     pm_4 += z * F * B                                     (feedback)
     y_i   = sin(2*pi*(phi_i + pm_i)) * e_i
     z     = (z + y_4) / 2                                 (one-pole average: tames feedback, as the prototype)
-    out   = G * sum_{c in CAR} y_c * L_c   [+ the detuned copy of op 1]
+    out   = G * sum_{c in CAR} y_c * L_c   [+ the same for a second stack at f*(1+d), the first at f*(1-d), G halved]
 
 L = operator level (turns of modulation for modulators, volume for carriers), D = DEPTH factor * velocity factor,
 B = brightness scale, F = feedback, e = operator envelope, G = per-sound gain.
@@ -82,7 +82,7 @@ checks the note-on for clicks.
 
 ### 2.5 Voice gain
 
-G = preset gain / (sqrt(carriers) * 1.2 when more than one carrier) / (1 + detune copy), as the prototype, then
+G = preset gain / (sqrt(carriers) * 1.2 when more than one carrier) / (2 for a detuned sound), as the prototype, then
 the engine's `inst.gain * algo_gain[FILM][algo]` levels the eight sounds against each other and against the other
 instruments; `algo_gain` is measured over a 1 s phrase in the real engine (section 3, step 3).
 
@@ -91,10 +91,11 @@ instruments; `algo_gain` is measured over a 1 s phrase in the real engine (secti
 **AC79 estimate** [estimate, HW-UNPROVEN]: 360 MHz, two cores; 8,163 cycles per output sample per core at 44.1 kHz.
 Per operator per sample, assuming a single-issue core with a hardware FPU (the whole engine is float):
 phase add 1, modulation multiply+convert 3, index/fraction 5, two table loads 3, interpolate 2, envelope ramp and
-multiply 2, modulation sum 2 = ~20 cycles. 5 operators + feedback + output + loop = **~110 cycles per
-voice-sample**; block-rate work (4 `exp2fx`, increments, Carson) ~400 cycles per block = ~12 a sample.
-8 voices = ~1,000 cycles a sample = **~12 % of one core**, ~6 % of each with two cores, before the engine's own
-per-voice mixing (shared by all instruments).
+multiply 2, modulation sum 2 = ~20 cycles. 4 operators + feedback + output + loop = **~95 cycles per
+voice-sample**, **~180 for the six detuned sounds** (two stacks); block-rate work (4 `exp2fx`, increments, Carson) ~400 cycles per block = ~12 a sample.
+8 voices of a detuned sound = ~1,550 cycles a sample = **~19 % of one core**, ~10 % of each with two cores, before
+the engine's own per-voice mixing (shared by all instruments). On the host FilM costs less than URCHIN, which
+already plays 8 voices on the FM-1.
 
 Prototype as written, same model: ~600 cycles per voice-sample (R7) = 5x more.
 
@@ -123,6 +124,29 @@ host code goes; FilM's is expected at ~6-10 KB host. CI's firmware map gives the
 | 4 | Docs: README instrument line, CHANGELOG, ARCHITECTURE mention, HANDOFF turn. | - |
 | 5 | Push `rebuild/film`; CI's firmware build gives flash/SRAM. | CI host job and firmware job green; flash gate in CI. |
 | 6 | Owner device test (below), then the reel-to-reel design round. | [HW-UNPROVEN] until done. |
+
+## 3b. What the build measured (host, 2026-12-16)
+
+* Gates: `tests/run_gates.sh` PASS 3199, KNOWN-STOCK 16 (COZY's stock silence items, unchanged), NEW-FAIL 0,
+  REGRESSION 0, SKIP 2 (emu: `dist/h1.rfm1` stale, no wasm-ld here; flash: no AC79 toolchain here). The 15 core-alone
+  C tests of `run_tests.sh` pass. `g_fuzz`, `g_film`, `g_poly` pass under ASan/UBSan with float-cast-overflow.
+* `g_film`: pitch within 1.4 cents (6 pitched sounds x 3 octaves); every sound's level within 0.6 dB of the eight's
+  mean after `algo_gain`, the mean 0.8 dB under URCHIN's; no click at note start or end (largest step <= the sound's
+  own); every let-go note frees its voice within 2.9 s (BELL) or less; CPU 0.86x URCHIN's dearest sound.
+* Against the prototype (each sound, one note, knobs at the middle, voice DSP alone): level within 0.01 dB, 20 ms
+  envelope within 0.04 dB, spectral centroid the same.
+* Core-2 stack: FILM_render's frame 336 B (worst path unchanged at 528 B, limit 2,000).
+* Host object: FilM 7.5 KB code, TILT was 26.4 KB: about 19 KB less on the host; AC79 flash from CI.
+* References changed on purpose, nothing else in them: `golden_stock.txt` the 48 TILT lines -> 48 FILM lines (new
+  sound); `poly_pre_baseline.txt` 8 TILT -> 8 FILM; `draw_baseline.txt` 1 TILT -> 1 FILM (new picture).
+  `known_stock.txt` untouched. (Recording the whole poly_pre file would also have moved BONK, already different from
+  its stock line on HEAD before this work, and PLUNK/0 by 0.07 %, because the instrument before it uses the random
+  numbers differently; both left as they were, both still pass.)
+* Tests that named TILT, moved to FilM: `tests/knobs.c` (names), `tests/eggs.c` (hammers FilM), `tests/v031.c` #52
+  (a layer's note starts on the layer's knobs: now FilM's DECAY). Two gates assumed T2 is a drum track:
+  `g_ui_seq` presets_takes_an_empty_track (T2 is now an empty synth track it may take) and `g_seq_persist`
+  a_full_song_fits (sets T2 to a drum machine itself to stay "as full as it gets").
+* The name shows as FILM: the panel's font has capitals only.
 
 ## 4. Owner device test (button by button)
 
