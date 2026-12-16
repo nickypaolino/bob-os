@@ -550,21 +550,23 @@ static APART void seq_tap_flush(void)
 
 static uint8_t fx_from, fx_opened;   /* the page FX was pressed on: punching in goes back to it */
 
-SMALL static void set_algo(int a);
-
-/* Away from the sequencer on a page: the hand takes the picked track's instrument and algorithm, so the page
- * edits what the track plays. The page stays. */
+/* In the sequencer (and on a page opened from it) the hand has the picked track's instrument and algorithm, so
+ * the keys sound like the track and the pages edit what it plays. Quietly: no toast, no page change. */
 static APART void hand_to_track(void)
 {
     uint8_t inst, algo;
-    int pg = page;
+    if (ui_seq_mode() == UISQ_NONE)
+        return;
     ui_seq_track(&inst, &algo);
-    if (inst != st.inst)
-        set_instrument(inst);
-    set_algo(algo);
-    if (page != pg) {
-        page = PG_HOME;
-        open_page(pg);
+    if (inst != st.inst) {
+        st.inst = inst;
+        eng_post(EV_INST, inst);
+        vis.fresh = 1;
+        mark_dirty();
+    }
+    if (st.ip[inst].algo != algo) {
+        st.ip[inst].algo = algo;
+        mark_dirty();
     }
 }
 
@@ -931,6 +933,7 @@ SMALL void h1_toast(const char *text)
 static APART void holds(void)
 {
     layview_hold();
+    hand_to_track();                             /* (the track picked, or its instrument, however it changed) */
     if (seq_tapped && !(btn_held & (1u << H1_BTN_SEQ)) && now - seq_tap_ms > SEQ_DOUBLE_MS)
         seq_tap_flush();
     if (ui_seq_active() && (btn_held & (1u << H1_BTN_REC)))
@@ -1130,8 +1133,7 @@ SMALL void h1_encoder(int enc, int d)
         seq_used = 1;
     seq_tap_flush();                             /* (a turn after a tap is meant for the SEQ page) */
     if (ui_seq_encoder(enc, d)) {
-        if (ui_seq_away())
-            hand_to_track();
+        hand_to_track();
         return;
     }
     switch (enc) {

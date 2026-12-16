@@ -44,7 +44,7 @@ static void buttons(void)
 
     h1_key(7, 1); go(20);
     enter_seq();
-    h1_key(7, 0); go(600);
+    h1_key(7, 0); go(1500);
     gate_result(eng_active_voices() == 0, "ui_seq", "note_held_into_seq_releases", "voices", eng_active_voices());
 
     st.ip[h1_instrument()].fx[0] = 77;
@@ -294,8 +294,10 @@ static uint64_t page_sound(int btn, int turn)
         enter_seq();
         tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
         key_tap(0);
+        tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_SEL);     /* BONK in hand as it starts */
         tap_b(H1_BTN_PLAY);
         go(100);
+        tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
         tap_b(btn);
         if (turn) h1_encoder(H1_ENC_K1, -5);
         for (i = 0; i < 700; i++) {
@@ -520,6 +522,28 @@ static void seq_taps(void)
     gate_result(ui_seq_mode() == UISQ_NONE, "ui_seq", "sel_seq_no_longer_enters", "mode", ui_seq_mode());
 }
 
+/* SELECT picks the track; the instrument in hand is that track's */
+static void select_track(void)
+{
+    int i;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    gate_result(h1_instrument() == 6, "ui_seq", "entering_takes_the_tracks_instrument", "inst", h1_instrument());
+    h1_encoder(H1_ENC_SELECT, 1); h1_encoder(H1_ENC_SELECT, 1); h1_encoder(H1_ENC_SELECT, 1);   /* T4 LAVA */
+    key_tap(0);
+    gate_result(seq_step_get(seq_live_pat(0), 3, 0) != NULL, "ui_seq", "select_knob_picks_the_track", "t4", seq_step_get(seq_live_pat(0), 3, 0) != NULL);
+    go(10);
+    gate_result(h1_instrument() == 9 && !strcmp(h1_toast_now(), ""), "ui_seq", "the_hand_follows_the_track", "inst", h1_instrument());
+    for (i = 0; i < 12; i++) h1_encoder(H1_ENC_SELECT, -1);
+    key_tap(2);
+    go(10);
+    gate_result(seq_step_get(seq_live_pat(0), 0, 1) && h1_instrument() == 6, "ui_seq", "select_stops_at_the_first_track", "inst", h1_instrument());
+    tap_b(H1_BTN_SEL); key_tap(6);                /* and picked on TRACKS */
+    go(10);
+    gate_result(h1_instrument() == 9, "ui_seq", "the_hand_follows_a_tracks_pick", "inst", h1_instrument());
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -587,5 +611,6 @@ int main(void)
     queue_pattern();
     commits_while_playing();
     seq_taps();
+    select_track();
     return 0;
 }
