@@ -48,3 +48,8 @@ P0: second-core stack overflow (BUSH ≈3,000 B vs 2,816 B default, `cpu2_stack`
 - **Pre-limiter peaks >1.0 are how stock works** (a limiter at the output handles chords). Changing instrument gains to "fix" it would change the sound the owner loves. Recommended: keep stock gains and limiter; change the *gate* (post-limiter + limiter-reduction metric). Owner to confirm.
 - **Restoring stock** is Phase 2a/early; in practice the rebuild branch already *is* stock, so "restore" mostly means: do not lose stock behaviour while adding the engine changes (gates enforce bit-identical stock PCM).
 - The "stock already has a sequencer" finding only means the parity gate used stock's simple step sequencer as its baseline. **It does not change the plan: the Digitakt-style sequencer (Phase 3) is built from scratch.**
+
+## 8. Answers added 2026-12-15 (late)
+- **Drum-pool instruments (6-voice pool): BONK and TILT** (owner), **plus PLUNK** (added by the agent as percussion; owner allowed it). Everything else is a synth track on the 8-voice pool. TWANG stays synth.
+- **Euclid edits change the WHOLE mix on hardware** (on the AG branch). Not reproduced on host. Phase 3 needs a track-isolation gate and an owner hardware check.
+- Owner's budget is tight: prefer small steps, minimal chatter, no re-asking.

@@ -25,3 +25,5 @@ Known-stock failures are recorded with their stock value in `known_stock.txt` (c
 - Update known-stock only on stock: `tests/run_gates.sh --record-known` / `--record-draw`.
 
 > Handoff for the next agent (status, findings, next steps, gotchas): [docs/rebuild/HANDOFF.md](../docs/rebuild/HANDOFF.md)
+
+Golden gate: `g_golden` (774 items, tests/golden_stock.txt, `--record-golden` on stock only). Verified deterministic across runs and that a 0.01% gain change fails all 774.

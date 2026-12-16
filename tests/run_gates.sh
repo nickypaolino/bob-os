@@ -1,8 +1,9 @@
 #!/bin/sh
 # Permanent host-built gates (blueprint 6). Builds every gate from core/*.c with the host compiler and runs them.
 #   tests/run_gates.sh                 build + run all gates; exit 1 on any NEW failure or regression
-#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu)
+#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu golden)
 #   tests/run_gates.sh --record-known  (re)write tests/known_stock.txt from this run's failures (do this ON STOCK only)
+#   tests/run_gates.sh --record-golden (rewrite tests/golden_stock.txt: stock PCM hashes, ON STOCK only)
 #   tests/run_gates.sh --record-draw   (re)write tests/draw_baseline.txt (ON STOCK only)
 # Result lines (see tests/gates/gate_common.h): PASS / FAIL / INFO / SKIP. A FAIL that tests/known_stock.txt lists
 # with a ceiling the number has not moved past is reported as KNOWN-STOCK, not as a failure: stock itself has it,
@@ -16,11 +17,13 @@ O=$B/out
 ONLY=""
 REC_KNOWN=0
 REC_DRAW=0
+REC_GOLDEN=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --only) ONLY=",$2,"; shift ;;
         --record-known) REC_KNOWN=1 ;;
         --record-draw) REC_DRAW=1 ;;
+        --record-golden) REC_GOLDEN=1 ;;
         *) echo "unknown option $1" >&2; exit 2 ;;
     esac
     shift
@@ -35,7 +38,7 @@ SAN="-std=gnu99 -O1 -g -ffp-contract=off -DH1_FUZZ=1 -w -fsanitize=address,undef
 # ---- build ----
 echo "== building gates ($CC)"
 need_core=0
-for g in silence poly fuzz parity draw; do want $g && need_core=1; done
+for g in silence poly fuzz parity draw golden; do want $g && need_core=1; done
 want emu && need_core=1
 if [ $need_core = 1 ]; then
     for f in core/*.c; do
@@ -47,7 +50,7 @@ if [ $need_core = 1 ]; then
     wait
 fi
 link() { $CC $CF -I tests/gates "$B"/obj/*.o "tests/gates/$1.c" -o "$B/$1" -lm; }
-for g in silence fuzz parity draw; do want $g && link "g_$g"; done
+for g in silence fuzz parity draw golden; do want $g && link "g_$g"; done
 want poly && link g_poly
 if want poly; then
     # the same engine with the limiter and soft clip patched out of a COPY of synth.c (the source is untouched)
@@ -72,6 +75,7 @@ want silence && run silence "$B/g_silence" &
 want poly && { run poly "$B/g_poly" & run poly_pre "$B/g_poly_pre" & }
 want fuzz && run fuzz "$B/g_fuzz" &
 want parity && run parity "$B/g_parity" &
+want golden && { if [ $REC_GOLDEN = 1 ]; then run golden "$B/g_golden" tests/golden_stock.txt --record; else run golden "$B/g_golden" tests/golden_stock.txt; fi; } &
 want persist && run persist "$B/g_persist" &
 want stack && run stack python3 tests/gates/stack_gate.py &
 wait
