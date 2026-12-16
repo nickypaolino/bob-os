@@ -308,6 +308,13 @@ After the note is released and `eng_voices()==0`, COZY keeps putting out a **ste
 
 33. **Turn 33: FX isolation (STATUS_AND_PLAN section 10, commit 5).** New gate `g_fx_switch` failed on 3 of 4 checks before the fix. (a) A loop no longer zeroes the player's echo/reverb/tone: they are latched at the first loop note; (b) the same latch now applies while the new sequencer plays, so PRESETS does not change the master FX (FX page edits still do); (c) a track reverb send was cut to 0.3% when the hand instrument's SPACE was 5: it now returns at 0.5 minimum, room 0.85 minimum (longer knob reverb while sends are active). The "dry mix leaks into reverb with sends on" claim was NOT a real defect (already excluded at SPACE 0). `tests/stems.txt` now turns COZY SPACE to 0 before recording (kept reverb made 22% > 20% limit; limit unchanged; now 14%). All gates and C tests pass. [HW-UNPROVEN]
 
+34. **Turn 34: owner hardware test of `72a768e` (FX isolation): PASS.**
+
+### OPEN FOLLOW-UP for the SEQ work (owner: plan the approach with Opus; change nothing until then)
+- **Observed:** loop recorded on layer 1 with TWANG / SITAR. After recording, turning ALGO does not move the recorded notes to the newly chosen algorithm; they keep playing as SITAR.
+- **To decide:** should a recorded layer (and later a sequencer track) follow ALGO changes, and how does the player ask for it?
+- **Lead (from the code, not traced end to end):** each layer stores its own part, instrument plus algorithm (`st.layer[i].part`, core/synth.c). The new sequencer likewise stores `inst` and `algo` per track (`SeqTrack`, core/seq.h).
+
 ### Complete Document Index (Everything Lives in This Repo)
 - [STATUS_AND_PLAN.md](STATUS_AND_PLAN.md) — **Current verified status, defects and the step-by-step plan (read this right after OWNER_REQUIREMENTS).**
 - [OWNER_REQUIREMENTS.md](OWNER_REQUIREMENTS.md) — Owner's locked decisions & requirements (source of truth).
