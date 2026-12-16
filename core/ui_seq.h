@@ -1,0 +1,34 @@
+/* h1 - Phase 3 Digitakt-style sequencer UI screens (Step 3.6c).
+ * Drawn with core/gfx.c vector primitives in stock H1's 240x240 monochrome + ink-ramp canon.
+ * Every screen uses the 4-column bottom strip at cx = 30, 90, 150, 210 aligned under K1..K4. */
+#pragma once
+#include <stdint.h>
+#include "seq.h"
+
+enum {
+    UISQ_NONE = 0,
+    UISQ_GRID,       /* 16-step grid (synth or drum lane view) */
+    UISQ_TRACKS,     /* 8-track select / mix / mute / solo */
+    UISQ_EUCLID,     /* per-track / per-12-drum-lane Euclidean ring + preview */
+    UISQ_TRIG,       /* held-step trig & p-lock overlay */
+    UISQ_CHAIN       /* 4-pattern A/B/C/D selector & chain queue */
+};
+
+typedef struct UiSeqView {
+    uint8_t mode;         /* UISQ_* */
+    uint8_t pat;          /* 0..3 (A..D) */
+    uint8_t trk;          /* 0..7 (T1..T8) */
+    uint8_t page;         /* 0..3 (steps 1-16..49-64) */
+    uint8_t lane;         /* 0..11 (drum lane when track is drum) */
+    uint8_t step;         /* held/selected step 0..63 (for UISQ_TRIG) */
+    uint8_t trig_page;    /* 0 = NOTE/VEL/LEN/uT, 1 = CND/SLD/RAT/RTE */
+    uint8_t rec_mode;     /* 0 = off, 1 = GRID REC, 2 = LIVE REC */
+    uint8_t euc_pulses;   /* preview values (non-destructive) */
+    uint8_t euc_steps;
+    uint8_t euc_rot;
+    uint8_t euc_prob;
+    uint8_t euc_confirm;  /* 1 = show OVERWRITE? prompt */
+    uint8_t play_step;    /* current playhead step 0..63 (0xFF = stopped) */
+} UiSeqView;
+
+void ui_seq_draw(const UiSeqView *v);
