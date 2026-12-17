@@ -768,6 +768,8 @@ static void tap_tempo(void)
         }
         go(400);                                  /* (not in step with the taps before) */
         taps(2, 600);
+        if (in_seq)
+            go(200);                              /* (in the sequencer the second tap shuts the page once a third is overdue) */
         gate_result(st.glo[0] == 120 && ui_page() == PG_HOME, "step3", "two_taps_of_glo_open_and_shut_as_before", "tempo", st.glo[0]);
         go(400);
         taps(4, 600);

@@ -407,6 +407,7 @@ static void pages_from_seq(void)
         snprintf(item, sizeof item, "%s_opens_its_page", NM[i]);
         gate_result(!ui_seq_active() && ui_page() == PG[i] && h1_instrument() == 9 && h1_algorithm() == 2, "ui_seq", item, "page", ui_page());
         tap_b(BTN[i]);
+        if (BTN[i] == H1_BTN_GLO) go(100);        /* (a quick second tap of GLO shuts its page once a third is overdue) */
         snprintf(item, sizeof item, "%s_again_goes_back", NM[i]);
         gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ui_seq", item, "mode", ui_seq_mode());
     }
