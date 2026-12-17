@@ -252,7 +252,7 @@ static APART void value_text(int pg, int i, char *out)
 }
 
 /* ---- input ------------------------------------------------------------------------------ */
-static int accel(int enc, int d)
+int h1_ui_accel(int enc, int d)
 {
     uint32_t gap = now - enc_ms[enc];
     int m = 1, ad = d < 0 ? -d : d;
@@ -263,6 +263,7 @@ static int accel(int enc, int d)
     enc_ms[enc] = now;
     return d * m;
 }
+#define accel h1_ui_accel
 
 static APART void set_instrument(int i)
 {

@@ -123,6 +123,8 @@ static uint8_t trk_hold_used;
 #define BK_PREVIEW_MS 450u     /* quick second tap of a black key previews the drum; first tap silently picks */
 static uint8_t  bk_last_lane = 0xFFu;
 static uint32_t bk_last_ms;
+static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
+static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
 {
@@ -1746,20 +1748,20 @@ SMALL int ui_seq_encoder(int enc, int d)
         sound_knobs(pat, uisq.trk, uisq.lane, k);
         s = seq_sound_mut(pat, uisq.trk, sound_lane(tr, uisq.lane), k);
         if (s)
-            s[enc - H1_ENC_K1] = (uint8_t)iclamp((int)s[enc - H1_ENC_K1] + d * 2, 0, 100);
+            s[enc - H1_ENC_K1] = (uint8_t)iclamp((int)s[enc - H1_ENC_K1] + seq_accel(enc, d), 0, 100);
         else
             h1_toast("SOUNDS FULL"), commit = 0;
     } else if (uisq.mode == UISQ_GRID && enc >= H1_ENC_K1 && enc <= H1_ENC_K4 && held_here()) {
-        int k = enc - H1_ENC_K1, i;                  /* p-locks on the held steps */
+        int k = enc - H1_ENC_K1, i, step = seq_accel(enc, d);   /* p-locks on the held steps */
         undo_mark(UNDO_TAG(U_LOCK, uisq.trk, hold_n));
         for (i = 0; i < 16; i++)
             if (held_keys >> i & 1u) {
                 uint8_t s = (uint8_t)(hold_page * 16u + (uint8_t)i);
-                if (put_lock(pat, uisq.trk, s, k, iclamp(step_knob(pat, s, k) + d * 2, 0, 100)))
+                if (put_lock(pat, uisq.trk, s, k, iclamp(step_knob(pat, s, k) + step, 0, 100)))
                     held_used |= (uint16_t)(1u << i);
             }
     } else if (uisq.mode == UISQ_GRID && uisq.rec_mode == 2 && enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
-        int k = enc - H1_ENC_K1;                     /* LIVE REC: the sound, written as it passes */
+        int k = enc - H1_ENC_K1, step = seq_accel(enc, d);      /* LIVE REC: the sound, written as it passes */
         uint8_t v[4], *s_;
         sound_knobs(pat, uisq.trk, uisq.lane, v);
         if (seq_playing() && uisq.play_step != 0xFFu) {
@@ -1767,7 +1769,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                 live_step = uisq.play_step;          /* (a new take of the knobs starts here) */
             if (!(live_knobs >> k & 1u))
                 live_val[k] = (uint8_t)step_knob(pat, uisq.play_step, k);
-            live_val[k] = (uint8_t)iclamp((int)live_val[k] + d * 2, 0, 100);
+            live_val[k] = (uint8_t)iclamp((int)live_val[k] + step, 0, 100);
             live_knobs |= (uint8_t)(1u << k);
             live_ttl = LIVE_TTL;
             live_locks();                            /* (commits) */
@@ -1775,7 +1777,7 @@ SMALL int ui_seq_encoder(int enc, int d)
         } else {
             undo_mark(UNDO_TAG(U_SOUND, uisq.trk, sound_lane(tr, uisq.lane)));
             if ((s_ = seq_sound_mut(pat, uisq.trk, sound_lane(tr, uisq.lane), v)) != 0)
-                s_[k] = (uint8_t)iclamp((int)s_[k] + d * 2, 0, 100);
+                s_[k] = (uint8_t)iclamp((int)s_[k] + step, 0, 100);
         }
     } else if (uisq.mode == UISQ_GRID) {
         if (enc >= H1_ENC_K1 && enc <= H1_ENC_K4)
@@ -1790,16 +1792,16 @@ SMALL int ui_seq_encoder(int enc, int d)
         static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
         SeqChain *ch = seq_chain_work();
         int k = enc - H1_ENC_K1;
-        ch->sc[k] = (uint8_t)iclamp((int)ch->sc[k] + (k == 3 ? d * 2 : d), LO[k], HI[k]);
+        ch->sc[k] = (uint8_t)iclamp((int)ch->sc[k] + (k == 3 ? seq_accel(enc, d) : d), LO[k], HI[k]);
         seq_chain_commit();
         commit = 0;
     } else if (uisq.mode == UISQ_TRACKS) {
         if (enc >= H1_ENC_K1 && enc <= H1_ENC_K4)
             undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 16 + enc));
-        if (enc == H1_ENC_K1) tr->level = (uint8_t)iclamp((int)tr->level + d * 2, 0, 100);
-        else if (enc == H1_ENC_K2) tr->pan = (int8_t)iclamp((int)tr->pan + d * 2, -50, 50);
-        else if (enc == H1_ENC_K3) { tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + d * 2, 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 0, tr->rev_send * 0.01f); }
-        else if (enc == H1_ENC_K4) { tr->del_send = (uint8_t)iclamp((int)tr->del_send + d * 2, 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 1, tr->del_send * 0.01f); }
+        if (enc == H1_ENC_K1) tr->level = (uint8_t)iclamp((int)tr->level + seq_accel(enc, d), 0, 100);
+        else if (enc == H1_ENC_K2) tr->pan = (int8_t)iclamp((int)tr->pan + seq_accel(enc, d), -50, 50);
+        else if (enc == H1_ENC_K3) { tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + seq_accel(enc, d), 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 0, tr->rev_send * 0.01f); }
+        else if (enc == H1_ENC_K4) { tr->del_send = (uint8_t)iclamp((int)tr->del_send + seq_accel(enc, d), 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 1, tr->del_send * 0.01f); }
         else commit = 0;
     } else if (uisq.mode == UISQ_EUCLID) {
         commit = 0;
@@ -1950,6 +1952,7 @@ SMALL int ui_seq_control_set(int enc, int want)
         return 0;
     want = iclamp(want, lo, hi);
     dir = want > cur ? 1 : -1;
+    ctl_no_accel = 1;
     for (n = 0; n < 130 && cur != want; n++) {
         ui_seq_encoder(enc, dir);
         ui_seq_control(enc, &nv, 0, 0, 0, 0);
@@ -1957,6 +1960,7 @@ SMALL int ui_seq_control_set(int enc, int want)
             break;
         cur = nv;
     }
+    ctl_no_accel = 0;
     return 1;
 }
 

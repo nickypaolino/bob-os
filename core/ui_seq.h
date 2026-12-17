@@ -57,6 +57,7 @@ int      ui_seq_encoder(int enc, int d);
 int      ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, const char **text);   /* 1 if the sequencer owns the knob */
 int      ui_seq_control_set(int enc, int v);
 void     ui_seq_hold(uint32_t rec_ms);      /* REC is down, for this long: each frame (ui.c holds) */
+int      h1_ui_accel(int enc, int d);       /* shared knob velocity acceleration (core/ui.c) */
 uint32_t ui_seq_key_leds(void);
 void     ui_seq_open_chain(void);        /* SEQ was tapped once: the patterns screen */
 uint32_t ui_seq_key_leds_mid(void);      /* the keys lit at half */

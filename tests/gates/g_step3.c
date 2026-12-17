@@ -270,11 +270,18 @@ static void locks(void)
     enter_seq();
     key_tap(0);                                   /* step 1: the kick */
     h1_key(0, 1); go(3);
-    h1_encoder(H1_ENC_K1, 10);
+    h1_encoder(H1_ENC_K1, 10);                    /* fast turn (ad>=3 -> 4x accel: +40) */
     h1_key(0, 0); go(3);
     p = seq_live_pat(0);
-    gate_result(seq_lock_get(p, 0, 0, 0, &v) && v == KNOBS(p->trk[0].inst, 0)[0] + 20 && p->trk[0].len == 16 &&
+    gate_result(seq_lock_get(p, 0, 0, 0, &v) && v == KNOBS(p->trk[0].inst, 0)[0] + 40 && p->trk[0].len == 16 &&
                 seq_step_get(p, 0, 0) && (seq_step_get(p, 0, 0)->flags & SQF_NOTE), "step3", "hold_step_turn_knob_locks_it", "val", v);
+    go(20);                                       /* >90 ms later: slow single click moves by 1 unit (not 2) */
+    h1_key(0, 1); go(3);
+    h1_encoder(H1_ENC_K1, 1);
+    h1_key(0, 0); go(3);
+    p = seq_live_pat(0);
+    gate_result(seq_lock_get(p, 0, 0, 0, &v) && v == KNOBS(p->trk[0].inst, 0)[0] + 41,
+                "step3", "slow_knob_click_moves_by_one", "val", v);
     key_tap(4);                                   /* step 3 put in, and tapped out again */
     key_tap(4);
     gate_result(seq_step_get(seq_live_pat(0), 0, 2) == NULL, "step3", "a_tap_still_takes_a_step_out", "used", seq_live_pat(0)->step_used);
