@@ -1433,7 +1433,7 @@ static SMALL void draw_volume(f32 dt)
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
-    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] && name_t >= 1.05f) {
+    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 1 && name_t >= 1.05f) {   /* (1: a fired hold; 4: the sequencer took the key) */
         /* EDIT is held: the instrument's ring stays, and comes back once another volume's ring or a
          * new instrument's name has had its moment */
         if (ring_t >= RING_STAYS + 0.4f)

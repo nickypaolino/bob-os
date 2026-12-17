@@ -146,10 +146,42 @@ static void preset_and_algo(void)
     gate_result(p->trk[4].inst == inst && i1 == inst && seq_step_get(p, 4, 0) != NULL && p->trk[4].algo == (NALGOS(inst) > 1 ? 1 : 0), "controls", "algo_changes_only_the_algorithm", "algo", p->trk[4].algo);
 }
 
+/* 4. EDIT tapped or held in the sequencer does not bring up the volume ring; outside it, SELECT with EDIT held does */
+static void edit_overlay(void)
+{
+    int i, worst = 0;
+    h1_init(SRATE);
+    go(100);
+    enter_plain();
+    for (i = 0; i < 3; i++) {
+        if (i == 1) tap_b(H1_BTN_SEL);            /* TRACKS */
+        if (i == 2) { tap_b(H1_BTN_SEL); press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT); }   /* the trig screen */
+        press(H1_BTN_EDIT);
+        go(120);                                  /* held about 2 s */
+        if (h1_volume_ring() > worst) worst = h1_volume_ring();
+        rel(H1_BTN_EDIT);
+        go(5);
+        if (h1_volume_ring() > worst) worst = h1_volume_ring();
+        tap_b(H1_BTN_EDIT);                       /* a plain tap (flips SOUND / TRIG pages, TRACKS / SIDECHAIN) */
+        go(5);
+        if (h1_volume_ring() > worst) worst = h1_volume_ring();
+    }
+    gate_result(worst == 0, "controls", "edit_in_the_sequencer_shows_no_volume_ring", "ring", worst);
+
+    h1_init(SRATE);
+    go(100);
+    press(H1_BTN_EDIT);
+    h1_encoder(H1_ENC_SELECT, 2);
+    go(5);
+    gate_result(h1_volume_ring() == 2, "controls", "edit_and_select_outside_still_shows_the_instrument_volume", "ring", h1_volume_ring());
+    rel(H1_BTN_EDIT);
+}
+
 int main(void)
 {
     keys_without_rec();
     select_everywhere();
     preset_and_algo();
+    edit_overlay();
     return 0;
 }
