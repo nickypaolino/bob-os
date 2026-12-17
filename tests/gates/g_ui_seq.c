@@ -24,6 +24,28 @@ static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
 /* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
 static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 
+/* HOME gets back the instrument it had: TWANG in hand, into the sequencer (T1 holds something else), PRESETS turned
+ * there, out again: TWANG still, with its algorithm */
+static void home_round_trip(void)
+{
+    int i, tw = -1, t, algo, ok = 1;
+    for (i = 0; i < h1_instrument_count(); i++)
+        if (!strcmp(h1_instrument_name(i), "TWANG")) tw = i;
+    h1_init(SRATE);
+    go(100);
+    tap_b(H1_BTN_HOME);
+    h1_control_set(H1_ENC_PRESET, tw);
+    algo = h1_control(H1_ENC_ALGO, 0, 0, 0, 0);
+    for (t = 0; t < 3; t++) {
+        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        h1_encoder(H1_ENC_PRESET, 1 + t);
+        h1_encoder(H1_ENC_ALGO, 1);
+        tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
+        if (ui_seq_mode() || h1_instrument() != tw || h1_control(H1_ENC_ALGO, 0, 0, 0, 0) != algo) ok = 0;
+    }
+    gate_result(tw >= 0 && ok, "ui_seq", "home_gets_its_instrument_back", "inst", h1_instrument());
+}
+
 /* The buttons: nothing stuck and nothing carried from one screen into another */
 static void buttons(void)
 {
@@ -793,6 +815,7 @@ int main(void)
     h1_frame(1020);
     gate_result(1, "ui_seq", "perf_hud_draws_cleanly", "ok", 1);
     buttons();
+    home_round_trip();
     rec_states();
     live();
     drum_pitch();
