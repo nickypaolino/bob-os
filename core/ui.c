@@ -749,6 +749,7 @@ static APART void octave(int d)
 }
 
 SMALL static int glo_tap(void);
+SMALL static int glo_tapping(void);               /* a second or later tap of a run */
 #define FILL_HOLD_MS 350u
 SMALL void h1_button(int btn, int down)
 {
@@ -759,7 +760,9 @@ SMALL void h1_button(int btn, int down)
         /* (4: not spent on the PERF HUD. ARP held was FILL, not the way to its page) */
         if (ui_seq_button(btn, 0, btn_held) == 2 && btn_fired[btn] == 4 &&
             !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
-            if (btn != H1_BTN_GLO || !glo_tap() || page != PG_GLO)
+            /* (GLO: the first tap opens its page, and the taps of a run after it only count: the screen does not
+             * change on each press) */
+            if (btn != H1_BTN_GLO || (glo_tap(), !glo_tapping()))
                 seq_page(btn);
         }
         if (btn == H1_BTN_FX)
@@ -1104,6 +1107,8 @@ SMALL static int glo_tap(void)                    /* 1: this tap set the tempo *
     set_tempo((int)((60000u * (uint32_t)(tap_n - 1u) + (now - tap_first) / 2u) / (now - tap_first)));
     return 1;
 }
+
+SMALL static int glo_tapping(void) { return tap_n >= 2u; }
 
 SMALL static void goto_page(int pg)
 {

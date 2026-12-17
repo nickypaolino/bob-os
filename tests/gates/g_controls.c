@@ -177,11 +177,37 @@ static void edit_overlay(void)
     rel(H1_BTN_EDIT);
 }
 
+/* 5. four GLO taps for the tempo inside the sequencer: the screen changes at most once, and the tempo is set */
+static void glo_taps(void)
+{
+    int i, changes = 0, last;
+    h1_init(SRATE);
+    go(100);
+    enter_plain();
+    st.glo[0] = 100;
+    last = ui_page();
+    for (i = 0; i < 4; i++) {
+        tap_b(H1_BTN_GLO);
+        if (ui_page() != last) changes++;
+        last = ui_page();
+        go(12);
+    }
+    gate_result(changes <= 1, "controls", "glo_taps_do_not_change_the_screen_each_press", "changes", changes);
+    gate_result(st.glo[0] > 150 && st.glo[0] < 250, "controls", "glo_taps_set_the_tempo_in_the_seq", "bpm", st.glo[0]);
+    go(100);                                      /* a slow tap closes the page, the next opens it */
+    tap_b(H1_BTN_GLO);
+    gate_result(ui_seq_active() && ui_page() == PG_HOME, "controls", "a_slow_glo_tap_closes_the_page", "page", ui_page());
+    go(100);
+    tap_b(H1_BTN_GLO);
+    gate_result(!ui_seq_active() && ui_page() == PG_GLO, "controls", "a_slow_glo_tap_opens_the_page", "page", ui_page());
+}
+
 int main(void)
 {
     keys_without_rec();
     select_everywhere();
     preset_and_algo();
     edit_overlay();
+    glo_taps();
     return 0;
 }
