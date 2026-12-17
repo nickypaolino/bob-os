@@ -119,9 +119,37 @@ static void select_everywhere(void)
     }
 }
 
+/* 3. PRESETS swaps the instrument on the picked track, in place; ALGO changes only the algorithm */
+static void preset_and_algo(void)
+{
+    const SeqPat *p;
+    uint8_t i0, a0, i1, a1;
+    int inst;
+
+    h1_init(SRATE);
+    go(100);
+    enter_plain();
+    to_track(4);                                  /* T5 */
+    h1_key(0, 1); go(3); h1_key(0, 0); go(3);
+    tap_b(H1_BTN_REC);                            /* REC on: a note on step 1 */
+    key_tap(0);
+    ui_seq_track(&i0, &a0);
+    h1_encoder(H1_ENC_PRESET, 3); go(3);
+    p = seq_live_pat(0);
+    ui_seq_track(&i1, &a1);
+    inst = p->trk[4].inst;
+    gate_result(inst == (i0 + 3) % NINST && i1 == inst && seq_step_get(p, 4, 0) != NULL, "controls", "presets_swaps_in_place_on_a_track_with_notes", "inst", inst);
+    gate_result(p->trk[3].inst == 9 && p->trk[5].inst == 1, "controls", "presets_leaves_the_other_tracks_alone", "t4", p->trk[3].inst);
+    h1_encoder(H1_ENC_ALGO, 1); go(3);
+    p = seq_live_pat(0);
+    ui_seq_track(&i1, &a1);
+    gate_result(p->trk[4].inst == inst && i1 == inst && seq_step_get(p, 4, 0) != NULL && p->trk[4].algo == (NALGOS(inst) > 1 ? 1 : 0), "controls", "algo_changes_only_the_algorithm", "algo", p->trk[4].algo);
+}
+
 int main(void)
 {
     keys_without_rec();
     select_everywhere();
+    preset_and_algo();
     return 0;
 }

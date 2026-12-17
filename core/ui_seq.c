@@ -1593,60 +1593,24 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     return 1;
 }
 
-SMALL static int trk_has_data(const SeqPat *pat, int t)
-{
-    int s;
-    for (s = 0; s < SQ_NSTEP; s++)
-        if (pat->trk[t].step_idx[s] != SQ_STEP_NONE)
-            return 1;
-    return 0;
-}
-
-/* PRESETS: notes stay with their instrument. Turning to one another track holds goes to that track; a track
- * with nothing on it takes the new instrument where it is; a track with notes hands over to an empty one. */
+/* PRESETS: the picked track takes the new instrument where it is. Its steps stay (a drum's lanes and a synth's
+ * notes change into one another: seq_track_set_inst) */
 SMALL static void preset_turn(int d)
 {
     SeqPat *pat = seq_edit_pat(uisq.pat);
-    int cur = uisq.trk, has = trk_has_data(pat, cur), held = -1, empty = -1, to, t, drum;
-    int ni = ((int)pat->trk[cur].inst + d) % NINST;
+    int ni = ((int)pat->trk[uisq.trk].inst + d) % NINST;
+    char b[16], *p;
     if (ni < 0) ni += NINST;
-    if (ni == pat->trk[cur].inst)
+    if (ni == pat->trk[uisq.trk].inst)
         return;
-    drum = seq_inst_is_drum(ni);
-    for (t = SQ_NTRK - 1; t >= 0; t--) {
-        if (t == cur)
-            continue;
-        if (pat->trk[t].inst == ni && (held < 0 || trk_has_data(pat, t) || !trk_has_data(pat, held)))
-            held = t;
-        if (!trk_has_data(pat, t) && (empty < 0 || pat->trk[t].is_drum == drum || pat->trk[empty].is_drum != drum))
-            empty = t;                           /* (a drum machine takes a drum track first, a synth a synth) */
-    }
-    if (held >= 0 && (has || trk_has_data(pat, held)))
-        to = held;
-    else if (!has)
-        to = cur;
-    else if (empty >= 0)
-        to = empty;
-    else {
-        h1_toast("TRACKS FULL");
-        return;
-    }
-    if (pat->trk[to].inst != ni) {
-        undo_mark(UNDO_TAG(U_INST, to, 0));
-        seq_track_set_inst(pat, (uint8_t)to, (uint8_t)ni, 0);
-        seq_commit_pat(uisq.pat);
-    }
-    if (to != cur) {
-        char b[16], *p;
-        p = u_puts(b, "T");
-        p = u_puti(p, to + 1);
-        p = u_puts(p, " ");
-        u_puts(p, insts[ni]->name);
-        h1_toast(b);
-        uisq.trk = (uint8_t)to;
-        if (uisq.mode == UISQ_TRIG)
-            uisq.mode = UISQ_GRID;
-    }
+    undo_mark(UNDO_TAG(U_INST, uisq.trk, 0));
+    seq_track_set_inst(pat, uisq.trk, (uint8_t)ni, 0);
+    seq_commit_pat(uisq.pat);
+    p = u_puts(b, "T");
+    p = u_puti(p, (int)uisq.trk + 1);
+    p = u_puts(p, " ");
+    u_puts(p, insts[ni]->name);
+    h1_toast(b);
     if (uisq.mode == UISQ_EUCLID)
         load_euc_preview();
 }
