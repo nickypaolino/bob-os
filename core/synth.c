@@ -190,10 +190,11 @@ static void vel_set(Voice *v, int vel)
  * instrument is emptied first: what an instrument keeps in a voice means nothing to the next. */
 static const Blk *part_set(int part);
 static const Blk *lay_set(int part, int lay);
-/* The CPU guard: the port says how much of each block's time the sound took (h1_load). Kept over ~88 % for
+/* The CPU guard: the port says how much of each block's time the sound took (h1_load). Kept over ~72 % for
  * a moment, fewer voices may sound at once (a new note takes over the oldest, and what is letting go dies
- * away quicker); back under 60 %, they come back one at a time. Four instruments layered on a loop could
- * take more than the block and crackle (#66). Without a port that tells it, it never steps in. */
+ * away quicker); back under 52 %, they come back one at a time (a smoothed share, a step every 24 blocks).
+ * Four instruments layered on a loop could take more than the block and crackle (#66). Without a port that
+ * tells it, it never steps in. */
 volatile f32 eng_bend, eng_wheel;
 static volatile int vcap = NVOICE;
 static int fast_rel;

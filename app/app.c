@@ -603,6 +603,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (us > hud_am)
         hud_am = us;
     pf_block_us = n * 1000000u / 44100u;
+    h1_load((int)(us * 100u / (pf_block_us ? pf_block_us : 1u)));   /* the CPU guard: this block's share of its time */
 }
 
 void app_panic(void) { h1_midi(0xB0, 123, 0); }

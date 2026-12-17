@@ -403,11 +403,141 @@ static void bars(void)
                 "sound_path", "undo_brings_back_the_same_loudness", "rms_after_undo", BR[2]);
 }
 
+/* ---- 4. a busy 8-track pattern at full density: level, clipping, and time per block against the budget ---- */
+#define NB (SRATE * 4)
+static float XL[NB], XR[NB];
+static double blk_ms[4];                          /* [0] mean, [1] worst, [2] budget, [3] blocks over the budget */
+static void busy_in(int kind, float *L, float *R)
+{
+    SeqPat *p;
+    int t, i, n = 0;
+    double sum = 0, worst = 0, over = 0;
+    static int32_t o[512];
+    h1_init(SRATE);
+    if (kind == 0 || kind == 3) quiet_fx();                    /* 0: dry; 1: the effects as the instruments ship; 2: echo and reverb well up */
+    if (kind == 2) { int q; for (q = 0; q < NINST; q++) st.ip[q].fx[0] = st.ip[q].fx[2] = 80; }
+    st.glo[0] = 240;
+    p = seq_edit_pat(0);
+    p->mlen = 8;
+    for (t = 0; t < 8; t++) {
+        p->trk[t].len = 8;              /* (a pattern holds 64 steps in all: eight tracks of eight) */
+        p->trk[t].speed = SQ_SPD_2;               /* the fastest a track runs */
+        for (i = 0; i < 8; i++) {
+            SeqStep *stp = seq_step_get_mut(p, t, (uint8_t)i);
+            if (!stp) continue;
+            stp->flags = SQF_NOTE;
+            stp->vel = 127;
+            stp->len = 8;
+            if (p->trk[t].is_drum) stp->d.lane_mask = 0x0FFF;
+            else { stp->d.notes[0] = (uint8_t)(48 + t * 3 + 1); stp->d.notes[1] = (uint8_t)(52 + t * 3 + 1);
+                   stp->d.notes[2] = (uint8_t)(55 + t * 3 + 1); stp->d.notes[3] = (uint8_t)(60 + t * 3 + 1); }
+        }
+    }
+    seq_commit_pat(0);
+    seq_play(1);
+    for (i = 0; i < NB; i += 256) {
+        double t0 = now_ns(), ms;
+        int j;
+        h1_render(o, 256);
+        ms = (now_ns() - t0) * 1e-6;
+        if (kind == 3) h1_load(150);                  /* a port that says the blocks take one and a half times their time */
+        sum += ms; n++;
+        if (ms > worst) worst = ms;
+        if (ms > 256.0 * 1000.0 / SRATE) over++;
+        for (j = 0; j < 256; j++) { L[i + j] = (float)(o[2 * j] / FS24); R[i + j] = (float)(o[2 * j + 1] / FS24); }
+        h1_frame(3000000u + 6u * (uint32_t)i);
+    }
+    if (kind == 3) L[0] = (float)eng_vcap();                    /* (for kind 3: where the guard left the voice cap, in the first sample) */
+    blk_ms[0] = sum / n; blk_ms[1] = worst; blk_ms[2] = 256.0 * 1000.0 / SRATE; blk_ms[3] = over;
+    printf("INFO sound_path:busy_cpu kind=%d mean_ms=%.3f worst_ms=%.3f budget_ms=%.3f blocks_over=%.0f voices=%d vcap=%d\n",
+           kind, blk_ms[0], blk_ms[1], blk_ms[2], blk_ms[3], eng_active_voices(), eng_vcap());
+}
+static void busy(void)
+{
+    static const char *const FXN[3] = {"dry", "default_fx", "fx_up"};
+    int k;
+    for (k = 0; k < 3; k++) {
+        Meas m;
+        int i, nan = 0, near = 0;
+        char nm[64];
+        forked(k, XL, XR, NB, busy_in);
+        m = measure(XL, XR, NB);
+        for (i = 0; i < NB; i++) {
+            if (!isfinite(XL[i]) || !isfinite(XR[i])) nan++;
+            if (fabs(XL[i]) > 0.8 * CEIL || fabs(XR[i]) > 0.8 * CEIL) near++;
+        }
+        printf("INFO sound_path:busy_level_%s peak=%.4f ceiling=%.4f rms=%.4f clipped=%u above_80pct_of_ceiling=%d max_step=%.4f\n", FXN[k], m.peak,
+               CEIL, m.rms, (unsigned)m.clip, near, m.jump);
+        snprintf(nm, sizeof nm, "busy_pattern_%s_is_finite_and_under_the_ceiling", FXN[k]);
+        gate_result(nan == 0 && m.peak > 0.05 && m.peak <= CEIL + 1e-5, "sound_path", nm, "peak", m.peak);
+        snprintf(nm, sizeof nm, "busy_pattern_%s_clipped_samples", FXN[k]);
+        gate_result(m.clip == 0, "sound_path", nm, "clipped", m.clip);
+    }
+}
+
+/* ---- 5. several drums struck together by hand, in the sequencer and at home ---- */
+static void hands_in(int kind, float *L, float *R)
+{
+    static const int KEYS[10] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+    int i;
+    h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, IN_BONK);
+    go(30);
+    if (kind) { into_seq(); go(30); }
+    eng_rng = 0x2F6E2B1u;
+    for (i = 0; i < 10; i++) h1_key(KEYS[i], 1);
+    gate_render(L, R, NR);
+    for (i = 0; i < 10; i++) h1_key(KEYS[i], 0);
+}
+static void hands(void)
+{
+    int k;
+    for (k = 0; k < 2; k++) {
+        Meas m;
+        char nm[64];
+        forked(k, HL, HR, NR, hands_in);
+        m = measure(HL, HR, NR);
+        printf("INFO sound_path:ten_drum_keys_%s peak=%.4f rms=%.4f clipped=%u\n", k ? "in_seq" : "at_home", m.peak, m.rms, (unsigned)m.clip);
+        snprintf(nm, sizeof nm, "ten_drum_keys_%s_do_not_clip", k ? "in_seq" : "at_home");
+        gate_result(m.peak > 0.02 && m.clip == 0, "sound_path", nm, "clipped", m.clip);
+    }
+}
+
+/* The port must tell the guard how long its blocks take. app.c measures each block (the PERF HUD's numbers): the
+ * call is one line there; the host cannot run the device's timer, so the gate reads the source. */
+static void guard_wired(void)
+{
+    FILE *f = fopen("app/app.c", "r");
+    char line[512];
+    int calls = 0;
+    if (f) {
+        while (fgets(line, sizeof line, f))
+            if (strstr(line, "h1_load(") && !strstr(line, "//") && !strstr(line, "/* h1_load")) calls++;
+        fclose(f);
+    }
+    gate_result(f && calls >= 1, "sound_path", "app_tells_the_cpu_guard_the_block_load", "calls", calls);
+}
+static void guard_acts(void)
+{
+    Meas m;
+    int vc;
+    forked(3, XL, XR, NB, busy_in);
+    vc = (int)XL[0];
+    XL[0] = XL[1];
+    m = measure(XL, XR, NB);
+    printf("INFO sound_path:guard_at_150pct vcap=%d of %d peak=%.4f\n", vc, NVOICE, m.peak);
+    gate_result(vc < NVOICE && vc >= 3 && m.peak <= CEIL + 1e-5, "sound_path", "cpu_guard_cuts_voices_when_told_the_blocks_run_long", "vcap", vc);
+}
+
 int main(void)
 {
+    guard_wired();
+    guard_acts();
     entry();
     tones();
     disturbed();
     bars();
+    busy();
+    hands();
     return g_fail ? 0 : 0;
 }
