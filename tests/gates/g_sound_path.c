@@ -201,7 +201,11 @@ static void tone_in(int inst, int trk, int kv, float *L, float *R, int in_seq)
     h1_control_set(H1_ENC_ALGO, 0);
     dry_and_knobs(inst, 0, kv);
     go(30);
-    if (in_seq) { into_seq(); go(30); }
+    if (in_seq) {
+        into_seq(); go(30);
+        /* (a drum track's grid writes steps for white keys and plays nothing: the drum sounds through LIVE REC) */
+        if (trk < 0 && inst == IN_BONK) { press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10); }
+    }
     else go(42);                                 /* (the same time on the clock: a few instruments drift) */
     eng_rng = 0x2F6E2B1u;
     h1_key(12, 1);
@@ -490,7 +494,10 @@ static void hands_in(int kind, float *L, float *R)
     h1_init(SRATE);
     h1_control_set(H1_ENC_PRESET, IN_BONK);
     go(30);
-    if (kind) { into_seq(); go(30); }
+    if (kind) {
+        into_seq(); go(30);
+        press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10);   /* (LIVE REC: a drum grid's white keys write steps and play nothing) */
+    }
     eng_rng = 0x2F6E2B1u;
     for (i = 0; i < 10; i++) h1_key(KEYS[i], 1);
     gate_render(L, R, NR);
