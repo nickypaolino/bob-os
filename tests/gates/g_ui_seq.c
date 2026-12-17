@@ -683,6 +683,24 @@ static void knob_origin(void)
     gate_result(k1 == k0, "ui_seq", "sound_tick_stays_where_it_was", "orig", k1);
 }
 
+/* X1: hold REC on SOUND resets the sound; REC+EDIT brings it back */
+static void sound_reset_undo(void)
+{
+    const uint8_t *k;
+    int i;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_EDIT); go(3);                    /* SOUND (T1, a drum: its first lane) */
+    for (i = 0; i < 4; i++) { h1_encoder(H1_ENC_K1, -1); go(2); }
+    k = seq_sound_get(seq_live_pat(0), 0, 0);
+    gate_result(k != 0, "ui_seq", "sound_page_makes_its_own_sound", "own", k != 0);
+    press(H1_BTN_REC); go(50); rel(H1_BTN_REC);
+    gate_result(seq_sound_get(seq_live_pat(0), 0, 0) == 0, "ui_seq", "hold_rec_resets_the_sound", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
+    press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC);
+    gate_result(seq_sound_get(seq_live_pat(0), 0, 0) != 0, "ui_seq", "sound_reset_can_be_undone", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -756,5 +774,6 @@ int main(void)
     select_track();
     track_activity();
     knob_origin();
+    sound_reset_undo();
     return 0;
 }

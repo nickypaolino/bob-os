@@ -1108,7 +1108,8 @@ SMALL static void rec_clear(void)
     int all = !tr->is_drum || rec_down == 3;
     char b[24], w[8];
     rec_what(w, tr, uisq.trk, uisq.lane);
-    if (uisq.mode == UISQ_SOUND) {               /* back to the instrument's sound */
+    if (uisq.mode == UISQ_SOUND) {               /* back to the instrument's sound (REC+EDIT brings it back) */
+        undo_mark(0);
         seq_sound_clear(pat, uisq.trk, all ? -1 : uisq.lane);
         u_puts(u_puts(b, w), " SOUND RESET");
     } else {
