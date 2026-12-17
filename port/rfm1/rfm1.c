@@ -54,6 +54,7 @@ void *memmove(void *d, const void *s, size_t_ n)
 #define NB 14                            /* button labels: FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+ */
 #define NE 8                             /* knob roles: SELECT ALGORITHM PRESETS K1..K4, then MASTER */
 #define FLASH_SIZE 0x100000u
+#define RF_LED_MID 96                    /* a half-lit key, as base/host/rfm1.c lights one */
 #define LOOP_AT 0x8000u                  /* (the state from 0, the loop from here) */
 #define ABI 6u
 
@@ -141,6 +142,44 @@ static uint32_t crc32(const uint8_t *p, uint32_t n)
 }
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 static uint32_t get32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+
+/* the sequencer's songs: objects 0..7 (SEQ_STORE_N), each in a 0x1000 cell from SONG_AT, framed as the state is
+ * (magic, length, CRC) so an erased or blank image reads as an empty slot; never written by the state or the loop */
+#define SONG_AT 0x10000u
+#define SONG_CELL 0x1000u
+#define SONG_N 8u
+#define SONG_MAX 3584u                   /* (the core's SQ_PART_MAX; the frame is 12 more, inside the cell) */
+#define SONG_MAGIC (MAGIC ^ 0x474E4F53u)
+static uint8_t song_buf[3840];           /* the core's work buffer (h1_song_io) */
+static int song_read(uint32_t o, void *dst, uint32_t max)
+{
+    const uint8_t *c;
+    uint32_t n, i;
+    if (o >= SONG_N)
+        return -1;
+    c = image + SONG_AT + o * SONG_CELL;
+    n = get32(c + 4);
+    if (get32(c) != SONG_MAGIC || n == 0 || n > SONG_MAX || n > max || get32(c + 8 + n) != crc32(c, 8 + n))
+        return -1;
+    for (i = 0; i < n; i++)
+        ((uint8_t *)dst)[i] = c[8 + i];
+    return (int)n;
+}
+static int song_write(uint32_t o, const void *src, uint32_t len)
+{
+    uint8_t *c;
+    uint32_t i;
+    if (o >= SONG_N || len == 0 || len > SONG_MAX)
+        return -1;
+    c = image + SONG_AT + o * SONG_CELL;
+    put32(c, SONG_MAGIC);
+    put32(c + 4, len);
+    for (i = 0; i < len; i++)
+        c[8 + i] = ((const uint8_t *)src)[i];
+    put32(c + 8 + len, crc32(c, 8 + len));
+    flash_writes++;                      /* (the page keeps the image when this moves) */
+    return 0;
+}
 
 static void state_out(void)
 {
@@ -249,13 +288,16 @@ static void input(void)
 
 static void lights(void)
 {
-    uint32_t b = h1_button_leds(), kl = h1_key_leds(), i;
+    uint32_t b = h1_button_leds(), kl = h1_key_leds(), km = h1_key_leds_mid(), i;
     memset(panel.led, 0, sizeof panel.led);
     for (i = 0; i < NB + NKEY; i++) {
         uint8_t q = led_pos[i];
         int on = i < NB ? (int)(b >> i & 1u) : (int)(kl >> (i - NB) & 1u);
+        int mid = i >= NB && (int)(km >> (i - NB) & 1u);     /* the sequencer's beat marks, at half */
         if (q != 0xFF && on)
             panel.led[q >> 2][q & 3u] = 255;
+        else if (q != 0xFF && mid)
+            panel.led[q >> 2][q & 3u] = RF_LED_MID;
     }
 }
 
@@ -306,7 +348,9 @@ static void c_init(int demo)
     if (!panel.master)
         panel.master = 820;
     h1_init(44100);
+    h1_song_io(song_read, song_write, song_buf);
     state_in();
+    h1_song_boot();                      /* the newest song, its TEMPO over the state's */
     keys_was = btn_was = 0;
     ms_now = 0;
     booted = 1;
@@ -333,6 +377,7 @@ static void c_idle(void)
         state_out();                     /* the device would write its store now */
     else if (h1_loop_dirty())
         loop_out();
+    h1_song_poll(h1_silent() && !h1_voices_active());   /* (the device's quiet test, app/app.c) */
 }
 #define CHUNK 512u
 static int32_t abuf[CHUNK * 2];
