@@ -1681,19 +1681,13 @@ SMALL static void preset_turn(int d)
 {
     SeqPat *pat = seq_edit_pat(uisq.pat);
     int ni = pat->trk[uisq.trk].inst, kind = seq_inst_is_drum(ni), n = d < 0 ? -d : d, dir = d < 0 ? NINST - 1 : 1;
-    char b[24], *p;
     while (n-- > 0)
         do ni = (ni + dir) % NINST; while (seq_inst_is_drum(ni) != kind);
     if (ni == pat->trk[uisq.trk].inst)
         return;
     undo_mark(UNDO_TAG(U_INST, uisq.trk, 0));
     seq_track_set_inst(pat, uisq.trk, (uint8_t)ni, 0);
-    seq_commit_pat(uisq.pat);
-    p = u_puts(b, "T");
-    p = u_puti(p, (int)uisq.trk + 1);
-    p = u_puts(p, " INST ");
-    u_puts(p, insts[ni]->name);
-    h1_toast(b);
+    seq_commit_pat(uisq.pat);                          /* (no pop-up: the track's own name changes on screen) */
     if (uisq.mode == UISQ_EUCLID)
         load_euc_preview();
 }

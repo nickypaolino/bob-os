@@ -825,7 +825,7 @@ int main(void)
         uint8_t was = seq_live_pat(0)->trk[0].inst;   /* (T1 has notes: they stay, and it takes the new instrument) */
         h1_encoder(H1_ENC_SELECT, 1);
         gate_result(seq_live_pat(0)->trk[0].inst != was && seq_inst_is_drum(seq_live_pat(0)->trk[0].inst), "ui_seq", "select_swaps_a_track_with_notes", "inst", seq_live_pat(0)->trk[0].inst);
-        gate_result(!strncmp(h1_toast_now(), "T1 INST ", 8), "ui_seq", "select_toast_says_inst", "toast", h1_toast_now()[3]);
+        gate_result(strncmp(h1_toast_now(), "T1 INST ", 8) != 0, "ui_seq", "select_swap_has_no_popup", "toast", h1_toast_now()[3]);
         h1_encoder(H1_ENC_SELECT, 1); h1_encoder(H1_ENC_SELECT, 1);   /* three drum machines: back round to the first */
         gate_result(seq_live_pat(0)->trk[0].inst == was, "ui_seq", "select_drum_cycles_only_drums", "inst", seq_live_pat(0)->trk[0].inst);
         h1_encoder(H1_ENC_SELECT, -1);
