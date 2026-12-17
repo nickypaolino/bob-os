@@ -10,6 +10,8 @@
 #include "gate_common.h"
 #include "../../core/seq.h"
 #include "../../core/ui_seq.h"
+#include <sys/wait.h>
+#include <unistd.h>
 
 #define IN_COZY 0
 #define IN_BONK 6
@@ -98,8 +100,314 @@ static void entry(void)
     gate_result(ok_in && h1_instrument() == IN_COZY, "sound_path", "second_visit_picks_again", "inst", picked_inst());
 }
 
+/* ---- 2. the same note, at home and in the sequencer ---- */
+#define NR 22050
+static float HL[NR], HR[NR], SL[NR], SR[NR];
+
+typedef struct Meas { double peak, rms, jump; uint32_t clip; } Meas;
+static Meas measure(const float *L, const float *R, int n)
+{
+    Meas m = {0, 0, 0, 0};
+    double s = 0;
+    int i;
+    for (i = 0; i < n; i++) {
+        double a = fabs(L[i]), b = fabs(R[i]);
+        if (a > m.peak) m.peak = a;
+        if (b > m.peak) m.peak = b;
+        if (a >= CEIL - 1e-4) m.clip++;
+        if (b >= CEIL - 1e-4) m.clip++;
+        s += L[i] * (double)L[i] + R[i] * (double)R[i];
+        if (i) {
+            double j = fabs(L[i] - L[i - 1]);
+            if (j > m.jump) m.jump = j;
+        }
+    }
+    m.rms = sqrt(s / (2.0 * n));
+    return m;
+}
+
+/* How far two renders of the same notes are apart in loudness over time: windows of 512 frames, their RMS compared.
+ * (Free-running motion inside an instrument moves the waveform from run to run; a lost, doubled or silent note moves
+ * the envelope.) 0 = the same, 1 = as far as silence from the signal. */
+static double env_diff(const float *aL, const float *aR, const float *bL, const float *bR, int n)
+{
+    double d = 0, ref = 0;
+    int w, i;
+    for (w = 0; w + 512 <= n; w += 512) {
+        double ea = 0, eb = 0;
+        for (i = w; i < w + 512; i++) {
+            ea += aL[i] * (double)aL[i] + aR[i] * (double)aR[i];
+            eb += bL[i] * (double)bL[i] + bR[i] * (double)bR[i];
+        }
+        d += fabs(sqrt(ea / 1024) - sqrt(eb / 1024));
+        ref += sqrt(eb / 1024);
+    }
+    return ref > 0 ? d / ref : 9;
+}
+
+static void dry_and_knobs(int inst, int a, int kv)
+{
+    int k;
+    for (k = 0; k < 4; k++) {
+        st.ip[inst].fx[k] = 0;
+        KNOBS(inst, a)[k] = (uint8_t)(kv + k * 7);
+    }
+}
+
+/* h1_init does not reset every static, so each scenario runs in a child process of its own and hands back its audio */
+static void forked(int kind, float *L, float *R, int n, void (*fn)(int, float *, float *))
+{
+    int fd[2];
+    pid_t pid;
+    size_t want = 2 * (size_t)n * sizeof(float);
+    int got = 0;
+    float *buf;
+    fflush(stdout);
+    if (pipe(fd)) return;
+    pid = fork();
+    if (pid == 0) {
+        fn(kind, L, R);
+        fflush(stdout);
+        if (write(fd[1], L, (size_t)n * sizeof(float)) < 0 || write(fd[1], R, (size_t)n * sizeof(float)) < 0) _exit(1);
+        _exit(0);
+    }
+    close(fd[1]);
+    buf = malloc(want);
+    while ((size_t)got < want) {
+        ssize_t r = read(fd[0], (char *)buf + got, want - (size_t)got);
+        if (r <= 0) break;
+        got += (int)r;
+    }
+    if ((size_t)got == want) { memcpy(L, buf, (size_t)n * 4); memcpy(R, buf + n, (size_t)n * 4); }
+    else memset(L, 0, (size_t)n * 4), memset(R, 0, (size_t)n * 4);
+    free(buf);
+    close(fd[0]);
+    waitpid(pid, NULL, 0);
+}
+
+static struct { int inst, trk, kv, in_seq; } TP;
+static void tone_in(int inst, int trk, int kv, float *L, float *R, int in_seq)
+{
+    h1_init(SRATE);
+    if (trk >= 0) on_track(trk, inst);
+    h1_control_set(H1_ENC_PRESET, inst);
+    h1_control_set(H1_ENC_ALGO, 0);
+    dry_and_knobs(inst, 0, kv);
+    go(30);
+    if (in_seq) { into_seq(); go(30); }
+    else go(42);                                 /* (the same time on the clock: a few instruments drift) */
+    eng_rng = 0x2F6E2B1u;
+    h1_key(12, 1);
+    gate_render(L, R, NR);
+    h1_key(12, 0);
+}
+
+static void tone_run(int unused, float *L, float *R) { (void)unused; tone_in(TP.inst, TP.trk, TP.kv, L, R, TP.in_seq); }
+static void tone(int inst, int trk, int kv, float *L, float *R, int in_seq)
+{
+    TP.inst = inst, TP.trk = trk, TP.kv = kv, TP.in_seq = in_seq;
+    forked(0, L, R, NR, tone_run);
+}
+
+static void tones(void)
+{
+    static const struct { int inst, trk; const char *name; } C[3] = {{IN_TWANG, 2, "twang"}, {IN_COZY, -1, "cozy"}, {IN_BONK, -1, "bonk"}};
+    static const int KV[2] = {50, 85};
+    int c, v;
+    for (c = 0; c < 3; c++)
+        for (v = 0; v < 2; v++) {
+            Meas a, b;
+            double d = 0, ref = 0;
+            int i;
+            char nm[48];
+            tone(C[c].inst, C[c].trk, KV[v], HL, HR, 0);
+            tone(C[c].inst, C[c].trk, KV[v], SL, SR, 1);
+            a = measure(HL, HR, NR);
+            b = measure(SL, SR, NR);
+            for (i = 0; i < NR; i++) {
+                d += fabs(HL[i] - SL[i]);
+                ref += fabs(HL[i]);
+            }
+            printf("INFO sound_path:tone_%s_k%d home_rms=%.5f seq_rms=%.5f home_peak=%.4f seq_peak=%.4f diff_ratio=%.4f\n",
+                   C[c].name, KV[v], a.rms, b.rms, a.peak, b.peak, ref > 0 ? d / ref : -1.0);
+            snprintf(nm, sizeof nm, "same_tone_%s_knobs_%d", C[c].name, KV[v]);
+            gate_result(a.rms > 0.001 && fabs(b.rms - a.rms) <= 0.02 * a.rms && ref > 0 && d / ref < 0.05, "sound_path", nm, "diff_ratio", ref > 0 ? d / ref : 9);
+        }
+}
+
+/* ---- 3. disturbed, then the same pattern from the top: what is heard must be what a fresh start makes ---- */
+static void hit(SeqPat *p, int trk, int step, int what)   /* a drum lane or a note on a step */
+{
+    SeqStep *stp = seq_step_get_mut(p, (uint8_t)trk, (uint8_t)step);
+    stp->flags = SQF_NOTE;
+    stp->vel = 110;
+    stp->len = 4;
+    if (p->trk[trk].is_drum) stp->d.lane_mask = (uint16_t)(1u << what);
+    else stp->d.notes[0] = (uint8_t)(what + 1);
+}
+
+static void pattern(void)
+{
+    SeqPat *p = seq_edit_pat(0);
+    int i;
+    p->mlen = 16;
+    for (i = 0; i < 16; i += 4) hit(p, 0, i, 0);          /* T1 BONK kick */
+    for (i = 2; i < 16; i += 4) hit(p, 0, i, 2);          /* and snare/hat */
+    for (i = 0; i < 16; i += 2) hit(p, 1, i, 1);          /* T2 TILT */
+    for (i = 0; i < 16; i += 4) hit(p, 3, i, 36 + (i & 7)); /* T4 LAVA */
+    for (i = 0; i < 16; i += 8) hit(p, 4, i, 60);         /* T5 COZY */
+    seq_commit_pat(0);
+}
+
+static void quiet_fx(void)
+{
+    int i, k;
+    for (i = 0; i < NINST; i++)
+        for (k = 0; k < 4; k++) st.ip[i].fx[k] = 0;
+}
+
+enum { D_NONE, D_PRESETS, D_CLEAR_UNDO2, D_TRACKS, D_SWAP, D_ALL };
+
+static void rec_hold_clear(void) { press(H1_BTN_REC); go(70); rel(H1_BTN_REC); }
+static void rec_undo(void) { press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); }
+
+static void disturb(int kind)
+{
+    int i;
+    if (kind == D_PRESETS || kind == D_ALL) {
+        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_PRESET, 1); go(20); key_tap(7); }
+        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_PRESET, -1); go(20); key_tap(7); }
+    }
+    if (kind == D_CLEAR_UNDO2 || kind == D_ALL) {
+        rec_hold_clear();
+        go(120);
+        rec_undo(); go(60);                              /* (undo: back) */
+        rec_undo(); go(60);                              /* (undo again: and forth) */
+        rec_undo(); go(60);                              /* (and back) */
+    }
+    if (kind == D_TRACKS || kind == D_ALL) {
+        for (i = 0; i < 12; i++) { h1_encoder(H1_ENC_SELECT, i < 6 ? 1 : -1); key_tap(7); go(10); }
+    }
+    if (kind == D_SWAP || kind == D_ALL) {                 /* an instrument change on a track, and back, while playing */
+        SeqPat *p = seq_edit_pat(0);
+        seq_track_set_inst(p, 4, IN_TWANG, 0); seq_commit_pat(0); go(60);
+        seq_track_set_inst(p, 4, IN_COZY, 0); seq_commit_pat(0); go(60);
+    }
+}
+
+#define ND (2 * NR)
+static float DL[ND], DR[ND], EL[ND], ER[ND];
+
+/* what is heard: first the pattern from the top (NR frames), then one key at home (NR frames) */
+static void disturbed_in(int kind, float *L, float *R)
+{
+    h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, IN_BONK);
+    quiet_fx();
+    st.glo[0] = 120;
+    pattern();
+    go(30);
+    into_seq();
+    go(10);
+    tap_b(H1_BTN_PLAY);
+    go(100);
+    disturb(kind);
+    tap_b(H1_BTN_PLAY);                                  /* stop */
+    go(20);
+    out_of_seq();
+    go(600);                                             /* silence, tails gone */
+    eng_rng = 0x2F6E2B1u;
+    seq_play(1);
+    gate_render(L, R, NR);
+    seq_play(0);
+    gate_render(L + NR, R + NR, NR / 4);                 /* (the pattern's tail) */
+    eng_rng = 0x2F6E2B1u;
+    h1_key(12, 1);                                       /* and the hand, at home */
+    gate_render(L + NR + NR / 4, R + NR + NR / 4, NR - NR / 4);
+    h1_key(12, 0);
+}
+
+static void disturbed(void)
+{
+    static const char *const NAME[] = {"none", "presets_while_playing", "clear_undo_twice", "track_changes", "instrument_swap", "all"};
+    int k;
+    forked(D_NONE, DL, DR, ND, disturbed_in);
+    printf("INFO sound_path:fresh_pattern rms=%.5f peak=%.4f\n", measure(DL, DR, NR).rms, measure(DL, DR, NR).peak);
+    for (k = 1; k <= D_ALL; k++) {
+        double e1, e2, r1, r2;
+        char nm[64];
+        forked(k, EL, ER, ND, disturbed_in);
+        e1 = env_diff(EL, ER, DL, DR, NR);                         /* the pattern */
+        e2 = env_diff(EL + NR, ER + NR, DL + NR, DR + NR, NR);      /* the key at home */
+        r1 = measure(EL, ER, NR).rms, r2 = measure(EL + NR, ER + NR, NR).rms;
+        printf("INFO sound_path:after_%s pattern_env_diff=%.4f home_env_diff=%.4f pattern_rms=%.5f home_rms=%.5f\n", NAME[k], e1, e2, r1, r2);
+        snprintf(nm, sizeof nm, "after_%s_sounds_as_a_fresh_start", NAME[k]);
+        gate_result(measure(DL, DR, NR).rms > 0.001 && e1 < 0.03 && e2 < 0.03, "sound_path", nm, "env_diff", e1 > e2 ? e1 : e2);
+    }
+}
+
+/* ---- while playing: clear, undo, undo, undo: the notes and the loudness bar by bar (a lost or doubled note shows) ---- */
+#define BAR 88200
+static float BL[8], BR[8];
+static uint32_t triggers(void)                   /* note starts so far, all voices */
+{
+    uint32_t n = 0;
+    int i;
+    for (i = 0; i < NVOICE; i++) n += voices[i].serial;
+    return n;
+}
+static void bar(float *L, float *R, int i)       /* one 2 s bar at 120 bpm: starts into L[i], rms into R[i] */
+{
+    static int32_t o[512];
+    uint32_t t0 = triggers(), f, j, n = 0;
+    double s = 0;
+    for (f = 0; f < BAR; f += 256) {
+        h1_render(o, 256);
+        h1_frame(2000000u + 17u * (f / 256) + 100000u * (uint32_t)i);
+        for (j = 0; j < 512; j++) { double v = o[j] / FS24; s += v * v; n++; }
+    }
+    L[i] = (float)(triggers() - t0);
+    R[i] = (float)sqrt(s / n);
+}
+static void bars_in(int kind, float *L, float *R)
+{
+    h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, IN_BONK);
+    quiet_fx();
+    st.glo[0] = 120;
+    pattern();
+    go(30);
+    into_seq(); go(10);
+    if (kind) { tap_b(H1_BTN_PLAY); go(30); }
+    else seq_play(1);
+    bar(L, R, 0);
+    rec_hold_clear();
+    bar(L, R, 1);
+    rec_undo();
+    bar(L, R, 2);
+    rec_undo();
+    bar(L, R, 3);
+    rec_undo();
+    bar(L, R, 4);
+}
+static void bars(void)
+{
+    int i, ok = 1;
+    forked(1, BL, BR, 8, bars_in);
+    printf("INFO sound_path:undo_bars starts=%g,%g,%g,%g,%g rms=%.4f,%.4f,%.4f,%.4f,%.4f\n", BL[0], BL[1], BL[2], BL[3], BL[4],
+           BR[0], BR[1], BR[2], BR[3], BR[4]);
+    for (i = 0; i < 5; i++)                       /* playing, cleared, undone, redone (cleared again), undone */
+        if (BL[i] != ((i == 1 || i == 3) ? BL[1] : BL[0])) ok = 0;
+    gate_result(ok && BL[0] > BL[1] && BL[1] > 0, "sound_path", "clear_and_undo_fire_each_note_once", "starts_bar1", BL[0]);
+    gate_result(fabs(BR[2] - BR[0]) < 0.15 * BR[0] && fabs(BR[4] - BR[0]) < 0.15 * BR[0] && BR[1] < 0.8 * BR[0] && BR[3] < 0.8 * BR[0],
+                "sound_path", "undo_brings_back_the_same_loudness", "rms_after_undo", BR[2]);
+}
+
 int main(void)
 {
     entry();
+    tones();
+    disturbed();
+    bars();
     return g_fail ? 0 : 0;
 }
