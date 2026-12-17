@@ -7,12 +7,12 @@
 
 #define NSYN 8                   /* the synth pool: slots 0..NSYN-1 (the string engines TWANG and BARD live here) */
 #define NKS 4                    /* string voices (TWANG, BARD): each needs two 4 KB delay lines, so they play 4 notes at once (stock: 8) and the SRAM goes to the loop */
-#define NDRM 6                   /* the drum pool (BONK, TILT, PLUNK): slots NSYN.., never steals from the synths */
+#define NDRM 6                   /* the drum pool (BONK, TILT): slots NSYN.., never steals from the synths */
 #define NVOICE (NSYN + NDRM)
 #define VSLOT(v) ((v)->idx % NSYN)     /* a voice's slot as stock numbered it (drum slots 8.. reuse 0..): per-voice noise seeds stay bit-identical */
 #define NSTEP 64                 /* the step sequencer's pattern, at most */
 #define NSNOTE 8                 /* notes a step holds, at most */
-#define NINST 16
+#define NINST 15
 #define NALGO 9                  /* algorithms an instrument may have: eight each, and LAVA a ninth (HOOVER) */
 #define NLAYER 16                /* recorded layers, each with its own settings */
 #define NLEV 2048                /* the loop's events, a note-on and a note-off a note, across every layer (as stock: device and host alike) */
@@ -252,7 +252,7 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef inst_pip, inst_bonk, inst_urchin, inst_twang, inst_lava, inst_knot, inst_ink, inst_tide, inst_haunt,
-                     inst_bard, inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_tilt, inst_plunk;
+                     inst_bard, inst_turbo, inst_orbit, inst_cozy, inst_koi, inst_tilt;
 extern const InstDef *const insts[NINST];
 /* how many algorithms an instrument has: eight, or nine where it names a ninth */
 #define NALGOS(i) (insts[i]->algo[NALGO - 1] ? NALGO : NALGO - 1)

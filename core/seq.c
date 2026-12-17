@@ -14,10 +14,10 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* Default 8-track template (owner-approved): T1 BONK, T2 TILT, T3 PLUNK (drums),
- * T4 LAVA, T5 COZY, T6 ORBIT, T7 TIDE, T8 PIP (synths). All freely reassignable via PRESETS. */
-static const uint8_t DEF_INST[SQ_NTRK] = {6, 14, 15, 9, 0, 1, 4, 5};
-static const uint8_t DEF_DRUM[SQ_NTRK] = {1, 1, 1, 0, 0, 0, 0, 0};
+/* Default 8-track template (owner-approved): T1 BONK, T2 TILT (drums),
+ * T3 KNOT, T4 LAVA, T5 COZY, T6 ORBIT, T7 TIDE, T8 PIP (synths). */
+static const uint8_t DEF_INST[SQ_NTRK] = {6, 14, 10, 9, 0, 1, 4, 5};
+static const uint8_t DEF_DRUM[SQ_NTRK] = {1, 1, 0, 0, 0, 0, 0, 0};
 
 /* 5-slot atomic pattern pool: 4 immutable active patterns + 1 UI edit slot */
 static SeqPat   pat_pool[SQ_NPAT + 1] H1_POOL;
@@ -119,7 +119,7 @@ SMALL static void pat_init_defaults(SeqPat *p)
 /* The drum machines: their tracks' steps are lanes (lane_mask), every other instrument's are notes */
 int seq_inst_is_drum(int inst)
 {
-    return inst >= 0 && inst < NINST && (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt || insts[inst] == &inst_plunk);
+    return inst >= 0 && inst < NINST && (insts[inst] == &inst_bonk || insts[inst] == &inst_tilt);
 }
 
 /* A track goes from drum to synth or back: its steps keep their rhythm. A lane becomes the note the drum track
@@ -169,7 +169,7 @@ SMALL static void pat_sanitize(SeqPat *pat)
     if (pat->bpm > 240) pat->bpm = 240;
     for (t = 0; t < SQ_NTRK; t++) {
         SeqTrack *tr = &pat->trk[t];
-        if (tr->inst >= NINST) tr->inst = 0;
+        if (tr->inst >= NINST) tr->inst = DEF_INST[t];
         if (tr->algo >= NALGO) tr->algo = 0;
         if (tr->is_drum != (uint8_t)seq_inst_is_drum(tr->inst)) {   /* (a song saved when the instrument in this slot
                                                                          * was another: TILT, a drum machine, is FilM now) */

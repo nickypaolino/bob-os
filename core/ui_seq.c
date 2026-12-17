@@ -7,16 +7,8 @@
 
 static const char NOTE_NM[12][3] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
 static const char SPD_NM[SQ_NSPEED][4] = {"1/8","1/4","1/2","3/4","X1","3/2","X2"};
-/* Drum lanes are the drum types, lane = note % 12, the same enum in BONK, TILT and PLUNK. Three letters a lane:
- * BONK and TILT, then PLUNK's five kits of recordings (docs/rebuild/DRUM_LANES.md) */
-static const char LANE_NM[6][SQ_NLANE * 3 + 1] = {
-    "KIKRIMSNRCLPLTMMTMCHHHTMSHKCOWOHHCRS",
-    "DUMTEKFRMZILLOGBA1SHKBA2BELAGOBE2GNG",      /* WORLD (and TAPE) */
-    "TUMCLVQNTCLPTU2BG1CABBG2SHKCOWCAJTMB",      /* HANDS (and TINY) */
-    "BASSTKSNRSLPTM1TM2TR1TM3WODCHMTRICYM",      /* HALL */
-    "CAJWODBRKSLPBR2AN1HATAN2CABCOWAN3BR3",      /* SHOP */
-    "MB1GL1MB2ZILCH1CH2TRICH3GL2GL3BELGNG",      /* CHIME */
-};
+/* Drum lanes are the drum types, lane = note % 12, the same enum in BONK and TILT. Three letters a lane. */
+static const char LANE_NM[SQ_NLANE * 3 + 1] = "KIKRIMSNRCLPLTMMTMCHHHTMSHKCOWOHHCRS";
 static const char RAT_NM[3][5] = {"1/16","1/32","1/64"};
 
 /* The trig conditions K1 steps through on the trig screen's second page */
@@ -66,14 +58,11 @@ APART static void cond_name(char *d, uint8_t c)
 APART const char *ui_seq_lane_name(int inst, int algo, int lane)
 {
     static char nm[4];
-    int set = 0, i;
-    if (insts[inst] == &inst_plunk) {
-        if (algo == 7)                           /* DICE: any hit of them all */
-            return "RND";
-        set = algo < 5 ? algo + 1 : algo == 5 ? 1 : 2;
-    }
+    int i;
+    (void)inst;
+    (void)algo;
     for (i = 0; i < 3; i++)
-        nm[i] = LANE_NM[set][(lane < SQ_NLANE ? lane : 0) * 3 + i];
+        nm[i] = LANE_NM[(lane < SQ_NLANE ? lane : 0) * 3 + i];
     return nm;
 }
 

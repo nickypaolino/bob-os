@@ -63,7 +63,7 @@ static int enter_on(const char *name, int algo, uint8_t *tk, uint8_t *ti, uint8_
 }
 static void enter_lands(void)
 {
-    static const char *nm[8] = { "BONK", "TILT", "PLUNK", "LAVA", "COZY", "ORBIT", "TIDE", "PIP" };
+    static const char *nm[8] = { "BONK", "TILT", "KNOT", "LAVA", "COZY", "ORBIT", "TIDE", "PIP" };
     int t, ok = 1, id, tw, ok2, ok3, algo;
     uint8_t tk, ti, ta;
     SeqPat *p;
@@ -83,24 +83,25 @@ static void enter_lands(void)
     gate_result(ui_seq_mode() && tk == 3 && ti == id && algo == (int)seq_live_pat(0)->trk[3].algo, "ui_seq", "lava_with_another_algorithm_lands_on_t4", "trk", tk);
     tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
     gate_result(h1_instrument() == id && h1_control(H1_ENC_ALGO, 0, 0, 0, 0) == 2, "ui_seq", "lava_algorithm_comes_back_on_home", "algo", h1_control(H1_ENC_ALGO, 0, 0, 0, 0));
-    /* nobody holds TWANG (a synth): the last picked track (T1) is a drum, so the first synth track, T4 */
+    /* nobody holds TWANG (a synth): the last picked track (T1) is a drum, so the first synth track, T3 */
     h1_init(SRATE);
     go(100);
     id = enter_on("TWANG", -1, &tk, &ti, &ta);
     tw = id;
     ok2 = ui_seq_mode() && ti == tw && h1_instrument() == tw && !seq_inst_is_drum(ti) && seq_live_pat(0)->trk[tk].inst == tw;
     gate_result(ok2, "ui_seq", "unheld_synth_goes_onto_a_synth_track", "trk", tk);
-    gate_result(tk == 3 && seq_live_pat(0)->trk[0].inst == 6 && seq_live_pat(0)->trk[2].inst == 15, "ui_seq", "unheld_synth_takes_the_first_synth_track_t4_leaving_the_drums", "trk", tk);
+    gate_result(tk == 2 && seq_live_pat(0)->trk[0].inst == 6 && seq_live_pat(0)->trk[1].inst == 14 && !seq_live_pat(0)->trk[2].is_drum,
+                "ui_seq", "unheld_synth_takes_the_first_synth_track_t3_leaving_the_drums", "trk", tk);
     tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
     gate_result(ui_seq_mode() == 0 && h1_instrument() == tw, "ui_seq", "unheld_synth_home_round_trip", "inst", h1_instrument());
-    /* a drum machine nobody holds (T3 PLUNK made a synth first), HOME = PLUNK: the last picked track, T1, is a drum:
-     * PLUNK goes onto T1 */
+    /* a drum machine nobody holds (T2 TILT made a synth first), HOME = TILT: the last picked track, T1, is a drum:
+     * TILT goes onto T1 */
     h1_init(SRATE);
     go(100);
     p = seq_edit_pat(0);
-    seq_track_set_inst(p, 2, (uint8_t)0, 0);
+    seq_track_set_inst(p, 1, (uint8_t)0, 0);
     seq_commit_pat(0);
-    id = enter_on("PLUNK", -1, &tk, &ti, &ta);
+    id = enter_on("TILT", -1, &tk, &ti, &ta);
     ok3 = ui_seq_mode() && ti == id && tk == 0 && h1_instrument() == id && seq_inst_is_drum(ti);
     tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
     ok3 = ok3 && h1_instrument() == id && !ui_seq_mode();
@@ -573,8 +574,6 @@ static void black_keys(void)
     gate_result(!strcmp(ui_seq_lane_name(6, 0, 4), "LTM") && !strcmp(ui_seq_lane_name(6, 0, 6), "CHH") &&
                 !strcmp(ui_seq_lane_name(14, 3, 10), "OHH") && !strcmp(ui_seq_lane_name(14, 3, 1), "RIM"),
                 "ui_seq", "drum_names_are_the_drums", "ok", 0);
-    gate_result(!strcmp(ui_seq_lane_name(15, 2, 6), "TR1") && !strcmp(ui_seq_lane_name(15, 5, 0), "DUM") &&
-                !strcmp(ui_seq_lane_name(15, 7, 3), "RND"), "ui_seq", "plunk_names_follow_the_kit", "ok", 0);
 }
 
 /* 64 used steps a pattern: the 65th says so, whatever asked for it */

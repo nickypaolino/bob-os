@@ -283,7 +283,7 @@ int main(void)
         for (n = 0; n < SQ_NSOUND; n++)
             seq_sound_mut(w, (uint8_t)(n / 12), (uint8_t)(n % 12), kn);
         for (n = 0; n < 40; n++)
-            seq_euclid_apply(w, (uint8_t)i, (uint8_t)(n / 12), (uint8_t)(n % 12), 1, 16, 0, 100, 60);
+            seq_euclid_apply(w, (uint8_t)i, (uint8_t)(n / 12), (uint8_t)(n % 12), 8, 16, 0, 100, 60);
         seq_commit_pat((uint8_t)i);
     }
     k = seq_song_save(0);
@@ -328,7 +328,7 @@ int main(void)
         seq_track_set_inst(w, 0, 9, 0);                       /* to LAVA */
         y = seq_step_get(w, 0, 4);
         ok = !w->trk[0].is_drum && y && (y->flags & SQF_NOTE) && y->d.notes[0] == 61 && y->d.notes[1] == 65 && !y->d.notes[2];
-        seq_track_set_inst(w, 0, 15, 0);                      /* and to PLUNK */
+        seq_track_set_inst(w, 0, 14, 0);                      /* and to TILT */
         y = seq_step_get(w, 0, 4);
         ok &= w->trk[0].is_drum && y && y->d.lane_mask == ((1u << 0) | (1u << 4)) && !y->d.notes[2] && !y->d.notes[3];
         gate_result(ok, "seq_persist", "drum_synth_reassign_keeps_the_rhythm", "ok", ok);
@@ -344,6 +344,20 @@ int main(void)
         y = seq_song_load(0) == 0 ? seq_step_get(seq_live_pat(0), 3, 2) : 0;
         ok = k == 0 && !seq_live_pat(0)->trk[3].is_drum && y && (y->flags & SQF_NOTE) && y->d.notes[0] == 63 && !y->d.notes[1];
         gate_result(ok, "seq_persist", "a_saved_drum_flag_follows_the_instrument", "ok", ok);
+
+        /* An old saved song that had PLUNK (inst 15, drum) on T3 migrates cleanly to T3 KNOT (synth, inst 10) */
+        w = seq_edit_pat(0);
+        w->trk[2].inst = 15; w->trk[2].is_drum = 1;
+        x = seq_step_get_mut(w, 2, 1);
+        memset(&x->d, 0, sizeof x->d);
+        x->flags |= SQF_NOTE; x->d.lane_mask = 1u << 0;
+        seq_commit_pat(0);
+        k = seq_song_save(0);
+        seq_init();
+        y = seq_song_load(0) == 0 ? seq_step_get(seq_live_pat(0), 2, 1) : 0;
+        ok = k == 0 && seq_live_pat(0)->trk[2].inst == 10 && !seq_live_pat(0)->trk[2].is_drum &&
+             y && (y->flags & SQF_NOTE) && y->d.notes[0] == 61 && !y->d.notes[1];
+        gate_result(ok, "seq_persist", "saved_song_with_removed_plunk_migrates_t3_to_synth", "ok", ok);
     }
     return 0;
 }
