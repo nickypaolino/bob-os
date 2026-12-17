@@ -1,4 +1,4 @@
-/* Gate: a drum track's black key is the same drum whether REC is off (picked, then played by a second tap) or LIVE REC
+/* Gate: a drum track's black key is the same drum whether REC is off (picked AND played on the first press: GRID, EUCLID, TRACKS) or LIVE REC
  * is on (played, written), and it is the drum the key picks: lane BK_LANE[k] of the grid, note 60 + lane. (Owner, fix 1:
  * "black key with REC off plays a weird version of the drum sound; right only with REC on".) Per black key on each
  * drum track: the lane that sounds (voice note - 60) with REC off, with LIVE REC, and the lane a written step of the
@@ -38,9 +38,54 @@ static int heard_note(void)                          /* the note of the sequence
 }
 static void fresh(int trk) { h1_init(SRATE); go(100); enter_plain(); if (trk) to_track(trk); cn = 0; capon = 0; }
 
+static void to_mode(int m)                           /* from the grid: 1 EUCLID (SEQ + ARP), 2 TRACKS (SEL) */
+{
+    if (m == 1) { press(H1_BTN_SEQ); tap_b(H1_BTN_ARP); rel(H1_BTN_SEQ); }
+    else if (m == 2) tap_b(H1_BTN_SEL);
+    go(10);
+}
+/* The FIRST press of a black key, REC off, in GRID / EUCLID / TRACKS: its energy and peak, its voice note, vs the lane played live. */
+static void first_press(int trk, int k, int m, int *note, double *en, double *pk)
+{
+    int i;
+    fresh(trk);
+    to_mode(m);
+    eng_rng = 0x2F6E2B1u;
+    h1_key(BKK[k], 1); go(2); *note = heard_note(); capon = 1; go(60); h1_key(BKK[k], 0);
+    *en = 0; *pk = 0;
+    for (i = 0; i < cn; i++) { *en += cl[i] * (double)cl[i]; if (fabs(cl[i]) > *pk) *pk = fabs(cl[i]); }
+}
+
 int main(void)
 {
-    int trk, k;
+    int trk, k, m;
+    static const char *const MN[3] = {"grid", "euclid", "tracks"};
+    for (m = 0; m < 3; m++)
+        for (trk = 0; trk < 3; trk++) {
+            int bad_note = 0, bad_pcm = 0, n_drum = 0;
+            char nm[80];
+            for (k = 0; k < 11; k++) {
+                int note, nl; double e, pk, el, pl; int i;
+                fresh(trk);
+                if (!seq_live_pat(0)->trk[trk].is_drum) break;
+                n_drum = 1;
+                if (m == 2 && BKL[k] == 0) continue;     /* (TRACKS: the already-picked lane, 0, is the mute toggle: a second tap) */
+                first_press(trk, k, m, &note, &e, &pk);
+                fresh(trk);                          /* the same key played live (LIVE REC) */
+                press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10);
+                eng_rng = 0x2F6E2B1u;
+                h1_key(BKK[k], 1); go(2); nl = heard_note(); capon = 1; go(60); h1_key(BKK[k], 0);
+                el = 0; pl = 0;
+                for (i = 0; i < cn; i++) { el += cl[i] * (double)cl[i]; if (fabs(cl[i]) > pl) pl = fabs(cl[i]); }
+                if (note != 60 + BKL[k] || nl != note) bad_note++;
+                if (!(e > 0 && el > 0 && fabs(e / el - 1.0) < 0.05 && fabs(pk / pl - 1.0) < 0.10)) bad_pcm++;
+            }
+            if (!n_drum) continue;
+            snprintf(nm, sizeof nm, "t%d_%s_first_black_press_sounds_its_lane", trk + 1, MN[m]);
+            gate_result(bad_note == 0, "blackkey", nm, "silent_or_wrong_keys", bad_note);
+            snprintf(nm, sizeof nm, "t%d_%s_first_black_press_is_the_live_drum", trk + 1, MN[m]);
+            gate_result(bad_pcm == 0, "blackkey", nm, "differing_keys", bad_pcm);
+        }
     for (trk = 0; trk < 3; trk++) {
         int bad_off = 0, bad_on = 0, bad_step = 0, bad_pcm = 0, n_drum = 0;
         char nm[64];
@@ -51,7 +96,7 @@ int main(void)
             fresh(trk);
             if (!seq_live_pat(0)->trk[trk].is_drum) break;
             n_drum = 1;
-            key_tap(BKK[k]);                         /* REC off: the first tap picks, the second is heard */
+                                                     /* REC off: the first press picks and plays (it used to take a second tap) */
             eng_rng = 0x2F6E2B1u;
             h1_key(BKK[k], 1); go(2); n_off = heard_note(); capon = 1; go(60); h1_key(BKK[k], 0);
             memcpy(offl, cl, sizeof offl); offn = cn;

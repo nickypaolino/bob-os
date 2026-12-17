@@ -679,11 +679,8 @@ static struct {
 #define HOLD_CLEAR_MS 700u              /* REC held: the lane (a synth: the track) is cleared */
 #define HOLD_CLEAR_ALL_MS 2000u         /* held on: the whole drum track */
 
-#define BK_AGAIN_MS 400u                /* a black key twice within this: the drum is heard */
 static uint8_t picked;                  /* a pattern other than the playing one was tapped: it stays shown */
 static uint8_t full_seen;               /* seq_full_count() last said */
-static uint8_t bk_key;                  /* the black key pressed last, + 1 */
-static uint32_t bk_ms;
 static uint8_t away;                    /* on a page */
 static uint8_t page_down;               /* a page button is down: btn + 1. It opens on the way up (FX: unless it punched) */
 
@@ -735,7 +732,6 @@ SMALL void ui_seq_init(void)
     chain_tap = chain_keys = 0;
     rec_down = 0;
     away = page_down = 0;
-    bk_key = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -1551,17 +1547,15 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             pat->trk[uisq.trk].lmute[ln >> 3] ^= (uint8_t)(1u << (ln & 7u));
             seq_commit_pat(uisq.pat);
         } else {
-            uisq.lane = ln;
+            uisq.lane = ln;                              /* the first press picks the drum and plays it once */
+            hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + ln, KEYVEL[opt[OPT_KEYVEL]]);
         }
         return 1;
     }
     if (down && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_EUCLID) && black_idx(key) >= 0 &&
         seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
         uisq.lane = BK_LANE[black_idx(key)];
-        if (bk_key == key + 1 && ms - bk_ms < BK_AGAIN_MS)    /* the first press picks, silently */
-            hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + uisq.lane, 127);
-        bk_key = (uint8_t)(key + 1);
-        bk_ms = ms;
+        hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + uisq.lane, KEYVEL[opt[OPT_KEYVEL]]);   /* picks AND plays, first press */
         if (uisq.mode == UISQ_EUCLID)
             load_euc_preview();
         return 1;

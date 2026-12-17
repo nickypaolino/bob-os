@@ -473,7 +473,7 @@ static void pages_from_seq(void)
     }
 }
 
-/* Drum grid: the black keys pick the lane, silently; the same one again quickly also plays it */
+/* Drum grid: the black keys pick the lane, and plays it, from the first press (no second tap, no 400 ms gate) */
 static void black_keys(void)
 {
     uint32_t n0;
@@ -484,16 +484,16 @@ static void black_keys(void)
     enter_seq();
     n0 = triggers();
     key_tap(5); go(10);                           /* black key 3 (A#3): the clap */
-    gate_result(triggers() == n0, "ui_seq", "black_key_picks_silently", "starts", triggers() - n0);
+    gate_result(triggers() - n0 == 1u && newest_note() == 63, "ui_seq", "black_key_picks_and_plays_on_the_first_press", "starts", triggers() - n0);
     key_tap(0);
     stp = seq_step_get(seq_live_pat(0), 0, 0);
     gate_result(stp && stp->d.lane_mask == 1u << 3, "ui_seq", "black_key_picks_the_lane", "mask", stp ? stp->d.lane_mask : 0);
     go(40);                                       /* more than 400 ms after */
     n0 = triggers();
     key_tap(5); go(5);
-    gate_result(triggers() == n0, "ui_seq", "a_slow_second_press_is_silent", "starts", triggers() - n0);
+    gate_result(triggers() - n0 == 1u && newest_note() == 63, "ui_seq", "a_slow_second_press_is_heard_too", "starts", triggers() - n0);
     key_tap(5); go(5);
-    gate_result(triggers() - n0 == 1u && newest_note() == 63, "ui_seq", "a_quick_second_press_is_heard", "starts", triggers() - n0);
+    gate_result(triggers() - n0 == 2u && newest_note() == 63, "ui_seq", "a_quick_second_press_is_heard_too", "starts", triggers() - n0);
     gate_result(lane_steps(0, -1) == 1 && seq_step_get(seq_live_pat(0), 0, 0)->d.lane_mask == 1u << 3, "ui_seq", "the_audition_is_not_written", "steps", lane_steps(0, -1));
 
     h1_init(SRATE);                               /* LIVE REC: every key plays and records, black ones too */
