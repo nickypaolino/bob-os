@@ -928,19 +928,29 @@ SMALL static int step_knob(const SeqPat *pat, uint8_t s, int k)
     return seq_lock_get(pat, uisq.trk, s, (uint8_t)k, &lk) ? lk : v[k];
 }
 
-/* LIVE REC: the turned knobs into the step the playhead is on */
+/* LIVE REC: the turned knobs into the step the playhead is on, and into any step it went past since the last look
+ * (a slow frame, or a fast track, can pass several: a held knob leaves no gap) */
 SMALL static void live_locks(void)
 {
     SeqPat *pat;
-    int k;
+    int k, n;
+    uint8_t s, len;
     if (uisq.play_step == 0xFFu)
         return;
     pat = seq_edit_pat(uisq.pat);
+    len = pat->trk[uisq.trk].len;
+    s = live_step < len && live_step != uisq.play_step ? (uint8_t)((live_step + 1u) % len) : uisq.play_step;
+    for (n = 0; n < SQ_NSTEP; n++) {
+        for (k = 0; k < 4; k++)
+            if (live_knobs >> k & 1u)
+                put_lock(pat, uisq.trk, s, k, live_val[k]);
+        if (s == uisq.play_step)
+            break;
+        s = (uint8_t)((s + 1u) % len);
+    }
     for (k = 0; k < 4; k++)
-        if (live_knobs >> k & 1u) {
-            put_lock(pat, uisq.trk, uisq.play_step, k, live_val[k]);
+        if (live_knobs >> k & 1u)
             eng_trk_lock(uisq.trk, k, live_val[k]);
-        }
     live_step = uisq.play_step;
     seq_commit_pat(uisq.pat);
 }
@@ -1731,6 +1741,8 @@ SMALL int ui_seq_encoder(int enc, int d)
         uint8_t v[4], *s_;
         sound_knobs(pat, uisq.trk, uisq.lane, v);
         if (seq_playing() && uisq.play_step != 0xFFu) {
+            if (!live_knobs)
+                live_step = uisq.play_step;          /* (a new take of the knobs starts here) */
             if (!(live_knobs >> k & 1u))
                 live_val[k] = (uint8_t)step_knob(pat, uisq.play_step, k);
             live_val[k] = (uint8_t)iclamp((int)live_val[k] + d * 2, 0, 100);

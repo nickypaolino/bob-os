@@ -701,6 +701,27 @@ static void sound_reset_undo(void)
     gate_result(seq_sound_get(seq_live_pat(0), 0, 0) != 0, "ui_seq", "sound_reset_can_be_undone", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
 }
 
+/* T: a knob held through steps the screen was too slow to see still writes a lock on every one of them */
+static void live_gap(void)
+{
+    int32_t out[512];
+    uint8_t lk;
+    int i, n = 0;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    live_rec();
+    key_tap(7);                                   /* the first note starts it */
+    go(1);
+    h1_encoder(H1_ENC_K1, 1);                     /* a lock on the step it is on */
+    go(1);
+    for (i = 0; i < 64; i++) h1_render(out, 256); /* about three steps pass with no frame */
+    h1_frame(70000);
+    for (i = 0; i < 16; i++)
+        if (seq_lock_get(seq_live_pat(0), 0, (uint8_t)i, 0, &lk)) n++;
+    gate_result(n >= 4, "ui_seq", "live_knob_locks_every_step_it_passes", "locks", n);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -775,5 +796,6 @@ int main(void)
     track_activity();
     knob_origin();
     sound_reset_undo();
+    live_gap();
     return 0;
 }
