@@ -595,13 +595,13 @@ SMALL static void draw_chain(const UiSeqView *v)
     if (ch->chain_len == 0) {
         g_text(14.0f, 152.0f, "SINGLE LOOP", 10.0f, 1.3f, 0.8f, 0);
     } else {
-        for (i = 0; i < (int)ch->chain_len && i < 8; i++) {
+        for (i = 0; i < (int)ch->chain_len && i < SQ_NCHAIN; i++) {     /* all of it: two rows of eight */
             char nb[4];
-            f32 x = 18.0f + (f32)i * 26.0f;
+            f32 x = 18.0f + (f32)(i & 7) * 26.0f, y = i < 8 ? 144.0f : 168.0f;
             nb[0] = (char)('A' + ch->chain[i]); nb[1] = 0;
-            draw_box(x, 150.0f, 20.0f, 22.0f, i == (int)seq_cur_chain_idx() ? 2.0f : 1.0f,
+            draw_box(x, y, 20.0f, 21.0f, i == (int)seq_cur_chain_idx() ? 2.0f : 1.0f,
                      i == (int)seq_cur_chain_idx() ? 1.0f : 0.5f);
-            g_text(x + 10.0f, 156.0f, nb, 10.0f, 1.4f, 0.95f, 1);
+            g_text(x + 10.0f, y + 6.0f, nb, 10.0f, 1.4f, 0.95f, 1);
         }
     }
     draw_strip4("KEY", "PICK", "SEQ+KEY", "CHAIN", "EDIT+KEY", "COPY", "HOME", "BACK");
