@@ -1478,8 +1478,11 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
             if (black_idx(key) >= 0)
                 uisq.lane = BK_LANE[black_idx(key)];
             note = 60 + uisq.lane;
-        } else if (uisq.rec_mode == 2)
+        } else if (uisq.rec_mode == 2) {
+            if (black_idx(key) >= 0)                 /* (a black key is the drum it picks, as it is with REC off) */
+                note = 60 + BK_LANE[black_idx(key)];
             uisq.lane = (uint8_t)(note % 12);
+        }
     } else {
         sq_last_note = (uint8_t)note;
     }
