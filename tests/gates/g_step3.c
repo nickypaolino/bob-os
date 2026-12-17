@@ -735,11 +735,11 @@ static void sidechain(void)
         tap_b(H1_BTN_EDIT);
         if (pass) {
             gate_result(ui_seq_mode() == UISQ_SIDE, "step3", "edit_tap_on_tracks_opens_the_sidechain", "mode", ui_seq_mode());
-            h1_encoder(H1_ENC_K1, -10);           /* -34 dB */
+            h1_encoder(H1_ENC_K1, -10);           /* -40 dB (from -30 dB default) */
             h1_encoder(H1_ENC_K2, 16);            /* 20:1 */
             h1_encoder(H1_ENC_K3, 30);            /* 420 ms */
             h1_encoder(H1_ENC_K4, 60);            /* 100 % */
-            gate_result(shown("-34DB") && shown("100%") && shown("20:1"), "step3", "the_sidechain_screen_shows_its_numbers", "mix", seq_chain_work()->sc[3]);
+            gate_result(shown("-40DB") && shown("100%") && shown("20:1"), "step3", "the_sidechain_screen_shows_its_numbers", "mix", seq_chain_work()->sc[3]);
         }
         tap_b(H1_BTN_EDIT);
         if (pass)
@@ -1137,6 +1137,33 @@ static void per_voice_locks(void)
         press(H1_BTN_REC); go(140); rel(H1_BTN_REC); go(5);
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) == NULL && seq_live_pat(0)->lock_used == 0,
                     "step3", "clearing_drum_lane_clears_orphan_locks", "locks", seq_live_pat(0)->lock_used);
+    }
+
+    /* 4C regression: T1 drum pattern + T5 synth LIVE REC with K1 knob sweep + stop/play/stop + undo:
+     * T1 drums must remain audible afterward. */
+    {
+        double e_before, e_after;
+        int i;
+        fresh();
+        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        hit(0, 0, 0); hit(0, 4, 0); hit(0, 8, 0); hit(0, 12, 0);
+        hit(0, 4, 2); hit(0, 12, 2);
+        render_play();
+        e_before = energy(L, 0, N);
+        /* Switch to T5 COZY (4 clicks of PRESETS from T1) */
+        for (i = 0; i < 4; i++) { h1_encoder(H1_ENC_PRESET, 1); go(2); }
+        press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(5);
+        h1_key(12, 1); go(10); h1_key(12, 0); go(5);
+        for (i = 0; i < 16; i++) { h1_encoder(H1_ENC_K1, (i < 8) ? 2 : -2); go(8); }
+        tap_b(H1_BTN_PLAY); go(10);              /* stop */
+        tap_b(H1_BTN_PLAY); go(30);              /* play back */
+        tap_b(H1_BTN_PLAY); go(10);              /* stop */
+        press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);   /* undo take */
+        for (i = 0; i < 4; i++) { h1_encoder(H1_ENC_PRESET, -1); go(2); }
+        render_play();
+        e_after = energy(L, 0, N);
+        gate_result(e_before > 0.0 && e_after > e_before * 0.5,
+                    "step3", "live_rec_knob_undo_keeps_drums_audible", "ratio", e_before > 0 ? e_after / e_before : 0.0);
     }
 }
 

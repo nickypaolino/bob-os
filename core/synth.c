@@ -202,10 +202,17 @@ static uint32_t load_t;
 void eng_load(int pct)
 {
     load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.08f;
+    if (pct >= 92 && vcap > 3) {
+        if (++load_t >= 4u) {
+            load_t = 0;
+            vcap--;
+        }
+        return;
+    }
     if (++load_t < 24u)
         return;
     load_t = 0;
-    if (load_s > 72.0f && vcap > 3)
+    if (load_s > 68.0f && vcap > 3)
         vcap--;
     else if (load_s < 52.0f && vcap < NVOICE)
         vcap++;
@@ -1939,7 +1946,7 @@ static uint16_t sq_ring[2];                      /* blocks the reverb and delay 
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static uint32_t sc_seen;                         /* the sequencer's four sidechain numbers as last taken up */
-#define SC_SEEN_DEF (16u | 4u << 8 | 12u << 16)
+#define SC_SEEN_DEF (10u | 8u << 8 | 12u << 16)
 static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 static InstParams lay_fx;                        /* master FX held while a loop or the sequencer plays (no preset-switch FX bleed/bleep) */
@@ -2106,11 +2113,12 @@ static void locks_off(void)
 }
 SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
-static struct {                                  /* what a voice's block needs: set before any job is handed over */
+typedef struct VJob {                            /* per-voice block job: allows cross-instrument dual-core batching */
     const InstDef *def;
     const Blk *b;
     f32 att, kd, sus, kr, kg, kslide, dt;
-} vj;
+} VJob;
+static VJob vj_tab[NVOICE];
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
 static int (*c2_wait)(void);
 
@@ -2123,10 +2131,11 @@ SMALL void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*w
 static void voice_block(int i)
 {
     Voice *v = &voices[i];
+    const VJob *j = &vj_tab[i];
     f32 e0 = v->env;
     switch (v->stage) {
     case 1:
-        v->env += vj.att;
+        v->env += j->att;
         if (v->env >= 1.0f) {
             v->env = 1.0f;
             v->stage = 2;
@@ -2134,18 +2143,18 @@ static void voice_block(int i)
         break;
     case 2:
     case 3:
-        v->env += (vj.sus - v->env) * vj.kd;
+        v->env += (j->sus - v->env) * j->kd;
         break;
     default:
-        v->env -= v->env * (fast_rel ? maxf(vj.kr, 0.3f) : vj.kr) + 0.00002f;
+        v->env -= v->env * (fast_rel ? maxf(j->kr, 0.3f) : j->kr) + 0.00002f;
         if (v->env <= 0.0003f)
             v->env = 0.0f;
         break;
     }
     v->env_prev = e0;
-    v->pitch += (v->target - v->pitch) * (v->glide ? vj.kslide : vj.kg);
-    vj.def->render(v, vj.b, vt[i], CTRL);
-    v->age += vj.dt;
+    v->pitch += (v->target - v->pitch) * (v->glide ? j->kslide : j->kg);
+    j->def->render(v, j->b, vt[i], CTRL);
+    v->age += j->dt;
 }
 
 static void voices_job(uint32_t mask)            /* (this is what the second core is handed) */
@@ -2371,6 +2380,71 @@ static void block(f32 *L, f32 *R)
             z[n] = 0.0f;
     }
 
+    /* Cross-instrument dual-core voice batch: single-part instruments (e.g. monophonic sequencer tracks) share
+     * zero static K state with each other, so we prepare their block() once on Core 0 and dispatch all their
+     * voices together in ONE c2_run() call (keeping Core 2 busy on multi-track patterns instead of idle). */
+    {
+        uint32_t batched_inst = 0, batched_all = 0, batched_vmask[NINST];
+        f32 kslide = onepole_k(5.0f / bpm, SR / (f32)CTRL);
+        for (inst = 0; inst < NINST; inst++) {
+            int key0 = -1, multi = 0;
+            uint32_t vm = 0;
+            batched_vmask[inst] = 0;
+            if (!(imask >> inst & 1u))
+                continue;
+            for (i = 0; i < NVOICE; i++) {
+                int key;
+                if (!voices[i].stage || PART_INST(voices[i].part) != inst)
+                    continue;
+                key = voice_key(&voices[i]);
+                if (key >> 8 > 0 && key >> 8 < 32) { multi = 1; break; }   /* legacy closed layers stay on per-part path */
+                if (key0 < 0) key0 = key;
+                else if (key != key0) { multi = 1; break; }
+                vm |= 1u << i;
+            }
+            if (!multi && vm && key0 >= 0) {
+                int gl_lay = key0 >> 8;
+                const Mod *m = &ir[inst].m;
+                const Blk *bb = gl_lay >= 32 ? trk_set(key0 & 255, gl_lay - 32) : part_set(key0);
+                f32 kr0 = pending_i >= 0 ? 0.3f : m->kr;
+                for (i = 0; i < NVOICE; i++)
+                    if (vm >> i & 1u) {
+                        vj_tab[i].def = insts[inst];
+                        vj_tab[i].b = bb;
+                        vj_tab[i].att = m->att;
+                        vj_tab[i].kd = m->kd;
+                        vj_tab[i].sus = m->sus;
+                        vj_tab[i].kr = kr0;
+                        vj_tab[i].kg = kg;
+                        vj_tab[i].kslide = kslide;
+                        vj_tab[i].dt = dt;
+                    }
+                batched_inst |= 1u << inst;
+                batched_vmask[inst] = vm;
+                batched_all |= vm;
+            }
+        }
+        if (batched_all) {
+            uint32_t mine = 0, other = 0;
+            int nv = 0;
+            for (i = 0; i < NVOICE; i++)
+                if (batched_all >> i & 1u) {
+                    if (c2_run && (batched_all & (batched_all - 1u)) && nv % 3 != 2)
+                        other |= 1u << i;
+                    else
+                        mine |= 1u << i;
+                    nv++;
+                }
+            if (other) {
+                int on2 = c2_run(voices_job, other);
+                voices_job(mine);
+                if (!on2 || c2_wait() != 0)
+                    voices_job(other);
+            } else {
+                voices_job(mine);
+            }
+        }
+
     /* Instrument by instrument: each part's voices into the instrument's own pair of buffers, then the
      * instrument's post over the lot. An instrument holds one part's numbers at a time, so its block()
      * runs again before each part, and the part in hand goes last: its numbers are what the post and
@@ -2382,6 +2456,7 @@ static void block(f32 *L, f32 *R)
         uint16_t parts[NVOICE + 1];
         f32 fade = 1.0f, kr;
         int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, has_trk = 0;
+        int is_batched = (int)(batched_inst >> inst & 1u);
         uint32_t tmask = 0;                      /* the tracks its voices are on (bit NTRK: none) */
         if (imask >> inst & 1u)
             r->linger = LINGER;
@@ -2420,40 +2495,44 @@ static void block(f32 *L, f32 *R)
             int nv = 0, gl_lay = parts[p] >> 8;
             const Mod *m = gl_lay && gl_lay < 32 ? &lrun[(gl_lay - 1) & (NLAYER - 1)].m : &r->m;
             f32 lg = 1.0f;
-            b = gl_lay >= 32 ? trk_set(parts[p] & 255, gl_lay - 32) : gl_lay ? lay_set(parts[p] & 255, gl_lay) : part_set(parts[p]);
-            if (gl_lay && gl_lay < 32) {                        /* the layer's own volume, eased (~5 ms) */
-                LRun *lr = &lrun[(gl_lay - 1) & (NLAYER - 1)];
-                f32 t = lay_gain(gl_lay);
-                lr->g += (t - lr->g) * 0.15f;
-                if (absf(t - lr->g) < 0.0005f)
-                    lr->g = t;
-                lg = lr->g;
-            }
-            kr = pending_i >= 0 ? 0.3f : m->kr;
-            for (i = 0; i < NVOICE; i++)         /* every other voice of the part to the second core, if there is one */
-                if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
-                    if (c2_run && nv % 3 != 0)       /* two voices in three to the second core: core 1 also has the mix, the effects and the screen */
-                        other |= 1u << i;
-                    else
-                        mine |= 1u << i;
-                    nv++;
+            if (is_batched) {
+                mine = batched_vmask[inst];
+            } else {
+                b = gl_lay >= 32 ? trk_set(parts[p] & 255, gl_lay - 32) : gl_lay ? lay_set(parts[p] & 255, gl_lay) : part_set(parts[p]);
+                if (gl_lay && gl_lay < 32) {                    /* the layer's own volume, eased (~5 ms) */
+                    LRun *lr = &lrun[(gl_lay - 1) & (NLAYER - 1)];
+                    f32 t = lay_gain(gl_lay);
+                    lr->g += (t - lr->g) * 0.15f;
+                    if (absf(t - lr->g) < 0.0005f)
+                        lr->g = t;
+                    lg = lr->g;
                 }
-            vj.def = def;
-            vj.b = b;
-            vj.att = m->att;
-            vj.kd = m->kd;
-            vj.sus = m->sus;
-            vj.kr = kr;
-            vj.kg = kg;
-            vj.kslide = onepole_k(5.0f / bpm, SR / (f32)CTRL);   /* a third of a 16th: there within the step */
-            vj.dt = dt;
-            if (other) {
-                int on2 = c2_run(voices_job, other);
-                voices_job(mine);
-                if (!on2 || c2_wait() != 0)      /* it did not take them, or it dropped them: here, then */
-                    voices_job(other);
-            } else
-                voices_job(mine);
+                kr = pending_i >= 0 ? 0.3f : m->kr;
+                for (i = 0; i < NVOICE; i++)     /* every other voice of the part to the second core, if there is one */
+                    if (voices[i].stage && voice_key(&voices[i]) == parts[p]) {
+                        vj_tab[i].def = def;
+                        vj_tab[i].b = b;
+                        vj_tab[i].att = m->att;
+                        vj_tab[i].kd = m->kd;
+                        vj_tab[i].sus = m->sus;
+                        vj_tab[i].kr = kr;
+                        vj_tab[i].kg = kg;
+                        vj_tab[i].kslide = kslide;
+                        vj_tab[i].dt = dt;
+                        if (c2_run && nv % 3 != 0)
+                            other |= 1u << i;
+                        else
+                            mine |= 1u << i;
+                        nv++;
+                    }
+                if (other) {
+                    int on2 = c2_run(voices_job, other);
+                    voices_job(mine);
+                    if (!on2 || c2_wait() != 0)  /* it did not take them, or it dropped them: here, then */
+                        voices_job(other);
+                } else
+                    voices_job(mine);
+            }
             for (i = 0; i < NVOICE; i++) {
                 Voice *v = &voices[i];
                 const f32 *tmp = vt[i];
@@ -2596,6 +2675,7 @@ static void block(f32 *L, f32 *R)
                 }
             }
         }
+    }
     }
 
     /* Nothing below hearing goes on from here: an offset or a rumble is not a sound, but it is level, and it
