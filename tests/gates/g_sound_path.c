@@ -279,6 +279,13 @@ static void quiet_fx(void)
 
 enum { D_NONE, D_PRESETS, D_CLEAR_UNDO2, D_TRACKS, D_SWAP, D_ALL };
 
+/* a key tapped in the sequencer: a drum track's white key writes a step (and plays nothing), so it is tapped twice, on an
+ * empty step, to write it and take it out again and leave the pattern as it was; a synth track just plays it */
+static void play_key(void)
+{
+    if (picked_inst() == IN_BONK) { key_tap(2); key_tap(2); }   /* (step 2 is empty: written, then taken out) */
+    else key_tap(7);
+}
 static void rec_hold_clear(void) { press(H1_BTN_REC); go(70); rel(H1_BTN_REC); }
 static void rec_undo(void) { press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); }
 
@@ -286,8 +293,8 @@ static void disturb(int kind)
 {
     int i;
     if (kind == D_PRESETS || kind == D_ALL) {
-        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_PRESET, 1); go(20); key_tap(7); }
-        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_PRESET, -1); go(20); key_tap(7); }
+        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_PRESET, 1); go(20); play_key(); }
+        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_PRESET, -1); go(20); play_key(); }
     }
     if (kind == D_CLEAR_UNDO2 || kind == D_ALL) {
         rec_hold_clear();
@@ -297,7 +304,7 @@ static void disturb(int kind)
         rec_undo(); go(60);                              /* (and back) */
     }
     if (kind == D_TRACKS || kind == D_ALL) {
-        for (i = 0; i < 12; i++) { h1_encoder(H1_ENC_SELECT, i < 6 ? 1 : -1); key_tap(7); go(10); }
+        for (i = 0; i < 12; i++) { h1_encoder(H1_ENC_SELECT, i < 6 ? 1 : -1); play_key(); go(10); }
     }
     if (kind == D_SWAP || kind == D_ALL) {                 /* an instrument change on a track, and back, while playing */
         SeqPat *p = seq_edit_pat(0);
