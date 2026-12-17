@@ -655,6 +655,34 @@ static void track_activity(void)
     gate_result(on1 == 0, "ui_seq", "tracks_muted_track_stays_dark", "lit_frames", on1);
 }
 
+/* SOUND and TRACKS remember where the knobs stood when the page opened (a tick is drawn there) */
+static void knob_origin(void)
+{
+    int l0, l1, k0, k1, i;
+    uint8_t o;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL);                            /* TRACKS */
+    go(3);
+    l0 = seq_live_pat(0)->trk[0].level;
+    o = ui_seq_orig(0);
+    for (i = 0; i < 6; i++) { h1_encoder(H1_ENC_K1, -1); go(2); }
+    l1 = seq_live_pat(0)->trk[0].level;
+    gate_result(l1 != l0 && ui_seq_orig(0) == (uint8_t)l0 && o == (uint8_t)l0, "ui_seq", "tracks_tick_stays_where_it_was", "orig", ui_seq_orig(0));
+    tap_b(H1_BTN_HOME); tap_b(H1_BTN_SEL); go(3);
+    gate_result(ui_seq_orig(0) == (uint8_t)l1, "ui_seq", "tracks_tick_retaken_on_reopen", "orig", ui_seq_orig(0));
+    tap_b(H1_BTN_HOME);
+    tap_b(H1_BTN_EDIT);                           /* SOUND */
+    go(3);
+    gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "sound_page_up", "mode", ui_seq_mode());
+    k0 = ui_seq_orig(1);
+    for (i = 0; i < 6; i++) { h1_encoder(H1_ENC_K2, 1); go(2); }
+    go(3);
+    k1 = ui_seq_orig(1);
+    gate_result(k1 == k0, "ui_seq", "sound_tick_stays_where_it_was", "orig", k1);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -727,5 +755,6 @@ int main(void)
     seq_taps();
     select_track();
     track_activity();
+    knob_origin();
     return 0;
 }

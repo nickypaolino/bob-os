@@ -293,6 +293,18 @@ SMALL static void draw_grid(const UiSeqView *v)
 }
 
 /* ---- Screen 2: TRACK SELECT / MIX / MUTE ----------------------------------------------- */
+/* Where the knobs stood when SOUND or TRACKS was opened (or the track / lane it shows changed): a tick on each value,
+ * so the old sound can be found again. orig_key says what the four numbers are of. */
+static uint8_t orig_val[4], orig_key[3], orig_fresh = 1;
+static uint8_t orig_trk_all[SQ_NTRK][4];
+uint8_t ui_seq_orig(int i) { return i >= 0 && i < 4 ? orig_val[i] : 0u; }
+APART static void draw_orig_bar(f32 cx, f32 now, f32 was)         /* TRACKS: a thin gauge under a knob's number */
+{
+    g_line(cx - 20.0f, 231.0f, cx + 20.0f, 231.0f, 2.0f, 0.2f);
+    g_line(cx - 20.0f, 231.0f, cx - 20.0f + 40.0f * now * 0.01f, 231.0f, 2.0f, 0.75f);
+    g_line(cx - 20.0f + 40.0f * was * 0.01f, 227.0f, cx - 20.0f + 40.0f * was * 0.01f, 235.0f, 1.5f, 1.0f);
+}
+
 static uint8_t act_seen[SQ_NTRK], act_ttl[SQ_NTRK];   /* TRACKS: a track played a note since the last look: its mark glows, then fades */
 #define ACT_FRAMES 9u
 uint8_t ui_seq_act(int trk) { return trk >= 0 && trk < SQ_NTRK ? act_ttl[trk] : 0u; }
@@ -303,6 +315,15 @@ SMALL static void draw_tracks(const UiSeqView *v)
     const SeqTrack *sel = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     char s0[10], s1[10], s2[10], s3[10];
     int t, drum = sel->is_drum;                  /* a drum track picked: the cards shrink, its lanes under them */
+    if (orig_fresh) {
+        for (t = 0; t < SQ_NTRK; t++) {
+            const SeqTrack *o = &pat->trk[t];
+            orig_trk_all[t][0] = o->level; orig_trk_all[t][1] = (uint8_t)(o->pan + 50);
+            orig_trk_all[t][2] = o->rev_send; orig_trk_all[t][3] = o->del_send;
+        }
+        orig_fresh = 0;
+    }
+    for (t = 0; t < 4; t++) orig_val[t] = orig_trk_all[v->trk < SQ_NTRK ? v->trk : 0][t];
     f32 h = drum ? 54.0f : 62.0f;
     {
         static const char *const HELP[] = {"KEY: PICK  AGAIN: MUTE", "EDIT+KEY: SOLO  OCT: COPY", "EDIT TAP: SIDECHAIN",
@@ -344,6 +365,10 @@ SMALL static void draw_tracks(const UiSeqView *v)
     u_puti(s2, sel->rev_send);
     u_puti(s3, sel->del_send);
     draw_strip4("LVL", s0, "PAN", s1, "REV", s2, "DEL", s3);
+    draw_orig_bar(30.0f, (f32)sel->level, (f32)orig_val[0]);
+    draw_orig_bar(90.0f, (f32)(sel->pan + 50), (f32)orig_val[1]);
+    draw_orig_bar(150.0f, (f32)sel->rev_send, (f32)orig_val[2]);
+    draw_orig_bar(210.0f, (f32)sel->del_send, (f32)orig_val[3]);
 }
 
 /* ---- Screen 3: EUCLID GENERATOR (Non-destructive ring preview) ------------------------- */
@@ -462,6 +487,11 @@ SMALL static void draw_sound(const UiSeqView *v)
     char title[24], sub[32], num[4][8], *p;
     uint8_t k[4];
     int i, own = sound_knobs(pat, v->trk, v->lane, k);
+    if (orig_fresh || orig_key[0] != v->pat || orig_key[1] != v->trk || orig_key[2] != (tr->is_drum ? v->lane : SQ_SOUND_TRACK)) {
+        for (i = 0; i < 4; i++) orig_val[i] = k[i];
+        orig_key[0] = v->pat; orig_key[1] = v->trk; orig_key[2] = tr->is_drum ? v->lane : SQ_SOUND_TRACK;
+        orig_fresh = 0;
+    }
     fmt_trk(title, v->trk, tr->inst);
     p = u_puts(sub, "SOUND: ");
     u_puts(p, tr->is_drum ? ui_seq_lane_name(tr->inst, tr->algo, v->lane) : def->algo[tr->algo]);
@@ -471,6 +501,7 @@ SMALL static void draw_sound(const UiSeqView *v)
         u_puti(num[i], k[i]);
         g_line(x, 64.0f, x, 134.0f, 6.0f, 0.16f);
         g_line(x, 134.0f, x, 134.0f - 70.0f * (f32)k[i] * 0.01f, 6.0f, own ? 1.0f : 0.5f);
+        g_line(x - 8.0f, 134.0f - 70.0f * (f32)orig_val[i] * 0.01f, x + 8.0f, 134.0f - 70.0f * (f32)orig_val[i] * 0.01f, 1.5f, 1.0f);
     }
     g_text(120.0f, 148.0f, own ? "ITS OWN SOUND" : "AS THE INSTRUMENT", 9.0f, 1.3f, own ? 1.0f : 0.6f, 1);
     g_text(120.0f, 166.0f, tr->is_drum ? "BLACK KEY: DRUM  HOME: BACK" : "KEYS PLAY IT  HOME: BACK", 7.0f, 1.0f, 0.55f, 1);
@@ -578,7 +609,12 @@ SMALL static void draw_chain(const UiSeqView *v)
 
 SMALL void ui_seq_draw(const UiSeqView *v)
 {
-    if (!v || v->mode == UISQ_NONE) return;
+    static uint8_t last_mode;
+    if (!v || v->mode == UISQ_NONE) { last_mode = UISQ_NONE; return; }
+    if (v->mode != last_mode) {                   /* a page opened: its knobs' old values are taken afresh */
+        orig_fresh = 1;
+        last_mode = v->mode;
+    }
     g_clear();
     g_mode(G_MAX);
     g_dim(1.0f);
