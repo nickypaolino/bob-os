@@ -831,12 +831,11 @@ static void songs(void)
     gate_result(seq_live_pat(0)->step_used == 0, "step3", "the_step_is_out", "used", seq_live_pat(0)->step_used);
     st.glo[0] = 150;
     tap_b(H1_BTN_SAVE);
-    tap_b(H1_BTN_EDIT);
-    gate_result(seq_live_pat(0)->step_used == 0 && shown("EDIT AGAIN: LOAD"), "step3", "load_asks_first", "used", seq_live_pat(0)->step_used);
-    tap_b(H1_BTN_EDIT);
-    gate_result(seq_live_pat(0)->step_used == 1 && st.glo[0] == 120, "step3", "edit_loads_the_song_and_its_tempo", "used", seq_live_pat(0)->step_used);
-    key_tap(2);                                   /* slot 2: nothing in it */
-    tap_b(H1_BTN_EDIT);
+    key_tap(0);                                   /* short tap picks slot 1, never loads */
+    gate_result(seq_live_pat(0)->step_used == 0 && st.glo[0] == 150, "step3", "a_short_slot_tap_never_loads", "used", seq_live_pat(0)->step_used);
+    h1_key(0, 1); go(180); h1_key(0, 0); go(3);   /* hold slot 1 >= 1 s (>1000 ms at 6 ms/frame): loads */
+    gate_result(seq_live_pat(0)->step_used == 1 && st.glo[0] == 120, "step3", "hold_slot_1s_loads_the_song_and_its_tempo", "used", seq_live_pat(0)->step_used);
+    h1_key(2, 1); go(180); h1_key(2, 0); go(3);   /* hold empty slot 2 >= 1 s: EMPTY SLOT, loads nothing */
     gate_result(!strcmp(h1_toast_now(), "EMPTY SLOT"), "step3", "an_empty_slot_loads_nothing", "used", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_PLAY);
     tap_b(H1_BTN_SAVE);

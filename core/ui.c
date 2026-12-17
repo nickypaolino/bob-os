@@ -980,8 +980,11 @@ static APART void holds(void)
     }
     if (seq_tapped && !(btn_held & (1u << H1_BTN_SEQ)) && now - seq_tap_ms > SEQ_DOUBLE_MS)
         seq_tap_flush();
-    if (ui_seq_active() && (btn_held & (1u << H1_BTN_REC)))
-        ui_seq_hold(now - btn_ms[H1_BTN_REC]);
+    if (ui_seq_active()) {
+        ui_seq_tick(now);
+        if (btn_held & (1u << H1_BTN_REC))
+            ui_seq_hold(now - btn_ms[H1_BTN_REC]);
+    }
     /* hold EDIT: the ring comes up with the volume of the instrument in hand, for SELECT to turn. (A
      * turn of SELECT before that does the same at once: h1_encoder.) */
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
