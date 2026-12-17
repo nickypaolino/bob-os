@@ -150,6 +150,16 @@ static void usb_news(void)
         h1_midi(0xB0, 123, 0);
 }
 
+/* input() hands the platform's control numbers to h1 as they are: the orders must be the same (a swap makes
+ * the knob labelled ALGO turn PRESETS). base/include/plat.h: B_* and EN_*; core/h1.h: H1_BTN_* and H1_ENC_*. */
+_Static_assert(B_FX == H1_BTN_FX && B_SEL == H1_BTN_SEL && B_ENV == H1_BTN_ENV && B_LFO == H1_BTN_LFO &&
+               B_EDIT == H1_BTN_EDIT && B_GLO == H1_BTN_GLO && B_HOME == H1_BTN_HOME && B_SAVE == H1_BTN_SAVE &&
+               B_ARP == H1_BTN_ARP && B_SEQ == H1_BTN_SEQ && B_PLAY == H1_BTN_PLAY && B_REC == H1_BTN_REC &&
+               B_OCTDN == H1_BTN_OCTDN && B_OCTUP == H1_BTN_OCTUP && NB == H1_NBTN, "B_* and H1_BTN_* differ");
+_Static_assert(EN_SELECT == H1_ENC_SELECT && EN_ALGO == H1_ENC_ALGO && EN_PRESET == H1_ENC_PRESET &&
+               EN_K1 == H1_ENC_K1 && EN_K2 == H1_ENC_K2 && EN_K3 == H1_ENC_K3 && EN_K4 == H1_ENC_K4 &&
+               NE == H1_NENC, "EN_* and H1_ENC_* differ");
+
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k;

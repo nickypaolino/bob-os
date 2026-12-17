@@ -663,6 +663,7 @@ static void undo_mark(uint32_t tag);
 /* One gesture, one undo: a run of turns (or a held step's locks) carries one tag, and pushes the copy once */
 static uint32_t undo_tag;
 static uint8_t undo_ttl, hold_n;
+static uint8_t take_undone;    /* REC + EDIT came in a LIVE take: its next note pushes an undo of its own */
 #define UNDO_RUN 90u           /* frames (about 1.5 s) without a turn end a run */
 #define UNDO_TAG(kind, a, b) ((uint32_t)(kind) << 24 | (uint32_t)uisq.pat << 16 | (uint32_t)(a) << 8 | (uint32_t)(b))
 enum { U_KNOB = 1, U_SOUND, U_TRIG, U_LOCK, U_INST };
@@ -677,7 +678,7 @@ static struct {
 
 SMALL void ui_seq_init(void)
 {
-    armed = page_picked = edit_down = 0;
+    armed = page_picked = edit_down = take_undone = 0;
     held_keys = held_fresh = held_used = 0;
     undo_tag = 0;
     clip.kind = 0;
@@ -924,6 +925,7 @@ SMALL static void undo(void)
 {
     int p = seq_undo_pat();
     undo_tag = 0;
+    take_undone = uisq.rec_mode == 2;
     if (p < 0 || !seq_undo_pop((uint8_t)p)) {
         h1_toast("NOTHING TO UNDO");
         return;
@@ -1096,7 +1098,7 @@ SMALL void ui_seq_toggle(void)
     held_drop();
     uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
     uisq.rec_mode = 0;                           /* keys only play until REC is tapped */
-    armed = rec_down = fill_down = 0;
+    armed = rec_down = fill_down = take_undone = 0;
     seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
@@ -1211,12 +1213,13 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             if (uisq.rec_mode == 2) {
                 uisq.mode = UISQ_GRID;
                 seq_undo_push(uisq.pat);             /* (the whole take is one undo) */
+                take_undone = 0;
             }
             armed = uisq.rec_mode == 2 && !seq_playing();
         } else {
             if (seq_playing() && uisq.rec_mode == 2)
-                uisq.rec_mode = 1;
-            armed = 0;
+                uisq.rec_mode = 0;                   /* (stopping a take ends it: REC is off, not left writing steps) */
+            armed = live_knobs = live_ttl = 0;
             seq_play(!seq_playing());
         }
         return 1;
@@ -1307,8 +1310,13 @@ SMALL static uint8_t live_write(uint8_t p, int note, int vel, uint8_t *fresh)
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int ahead, i, at = -1;
     uint8_t s = nearest_step(pat, uisq.trk, &ahead);
-    SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
+    SeqStep *stp;
     unsigned bits;
+    if (take_undone) {                               /* (an undo came in the take: what follows can be undone again) */
+        take_undone = 0;
+        seq_undo_push(p);
+    }
+    stp = seq_step_get_mut(pat, uisq.trk, s);
     if (!stp)
         return 0xFFu;
     *fresh = !(stp->flags & SQF_NOTE);
@@ -1389,8 +1397,12 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         edit_down = 2;
     for (h = 0; h < SQ_NHELD; h++)
         if (sq_held[h].key == key + 1) {
-            if (!down)
+            if (!down) {
+                int w = white_idx(key);
                 live_release(h);
+                if (w >= 0)
+                    held_keys &= (uint16_t)~(1u << w);   /* (a note played on a synth grid held its step: let go) */
+            }
             return 1;
         }
     if (!down || away || (uisq.mode != UISQ_SOUND && (uisq.mode != UISQ_GRID || uisq.rec_mode == 1)) ||
@@ -1402,6 +1414,8 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
     }
     p = seq_playing() ? seq_cur_pat() : uisq.pat;
     tr = &seq_live_pat(p)->trk[uisq.trk];
+    if (uisq.mode == UISQ_GRID && uisq.rec_mode != 2 && tr->is_drum)
+        return 0;                                    /* a drum grid: black keys pick a lane, white keys write steps (no REC) */
     if (tr->is_drum) {
         note = 60 + note % 12;                       /* (the pitch the pattern will play it at) */
         if (uisq.mode == UISQ_SOUND) {               /* the black keys pick the drum, any key plays it */
@@ -1414,6 +1428,17 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         sq_last_note = (uint8_t)note;
     }
     h = hand_note(key, p, note, vel);
+    if (h >= 0 && uisq.mode == UISQ_GRID && uisq.rec_mode == 0 && white_idx(key) >= 0) {
+        /* a synth grid with REC off: the key plays; held, it is also that step, for a knob's lock */
+        if (!held_here())
+            held_keys = 0, hold_n++;
+        hold_page = uisq.page;
+        hold_trk = uisq.trk;
+        hold_pat = uisq.pat;
+        held_keys |= (uint16_t)(1u << white_idx(key));
+        held_fresh &= (uint16_t)~(1u << white_idx(key));
+        held_used &= (uint16_t)~(1u << white_idx(key));
+    }
     if (h >= 0 && uisq.mode == UISQ_GRID && uisq.rec_mode == 2 && seq_playing())
         sq_held[h].step = live_write(p, note, vel, &sq_held[h].fresh);
     return 1;
@@ -1586,60 +1611,24 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     return 1;
 }
 
-SMALL static int trk_has_data(const SeqPat *pat, int t)
-{
-    int s;
-    for (s = 0; s < SQ_NSTEP; s++)
-        if (pat->trk[t].step_idx[s] != SQ_STEP_NONE)
-            return 1;
-    return 0;
-}
-
-/* PRESETS: notes stay with their instrument. Turning to one another track holds goes to that track; a track
- * with nothing on it takes the new instrument where it is; a track with notes hands over to an empty one. */
+/* PRESETS: the picked track takes the new instrument where it is. Its steps stay (a drum's lanes and a synth's
+ * notes change into one another: seq_track_set_inst) */
 SMALL static void preset_turn(int d)
 {
     SeqPat *pat = seq_edit_pat(uisq.pat);
-    int cur = uisq.trk, has = trk_has_data(pat, cur), held = -1, empty = -1, to, t, drum;
-    int ni = ((int)pat->trk[cur].inst + d) % NINST;
+    int ni = ((int)pat->trk[uisq.trk].inst + d) % NINST;
+    char b[16], *p;
     if (ni < 0) ni += NINST;
-    if (ni == pat->trk[cur].inst)
+    if (ni == pat->trk[uisq.trk].inst)
         return;
-    drum = seq_inst_is_drum(ni);
-    for (t = SQ_NTRK - 1; t >= 0; t--) {
-        if (t == cur)
-            continue;
-        if (pat->trk[t].inst == ni && (held < 0 || trk_has_data(pat, t) || !trk_has_data(pat, held)))
-            held = t;
-        if (!trk_has_data(pat, t) && (empty < 0 || pat->trk[t].is_drum == drum || pat->trk[empty].is_drum != drum))
-            empty = t;                           /* (a drum machine takes a drum track first, a synth a synth) */
-    }
-    if (held >= 0 && (has || trk_has_data(pat, held)))
-        to = held;
-    else if (!has)
-        to = cur;
-    else if (empty >= 0)
-        to = empty;
-    else {
-        h1_toast("TRACKS FULL");
-        return;
-    }
-    if (pat->trk[to].inst != ni) {
-        undo_mark(UNDO_TAG(U_INST, to, 0));
-        seq_track_set_inst(pat, (uint8_t)to, (uint8_t)ni, 0);
-        seq_commit_pat(uisq.pat);
-    }
-    if (to != cur) {
-        char b[16], *p;
-        p = u_puts(b, "T");
-        p = u_puti(p, to + 1);
-        p = u_puts(p, " ");
-        u_puts(p, insts[ni]->name);
-        h1_toast(b);
-        uisq.trk = (uint8_t)to;
-        if (uisq.mode == UISQ_TRIG)
-            uisq.mode = UISQ_GRID;
-    }
+    undo_mark(UNDO_TAG(U_INST, uisq.trk, 0));
+    seq_track_set_inst(pat, uisq.trk, (uint8_t)ni, 0);
+    seq_commit_pat(uisq.pat);
+    p = u_puts(b, "T");
+    p = u_puti(p, (int)uisq.trk + 1);
+    p = u_puts(p, " ");
+    u_puts(p, insts[ni]->name);
+    h1_toast(b);
     if (uisq.mode == UISQ_EUCLID)
         load_euc_preview();
 }
@@ -1652,7 +1641,7 @@ SMALL int ui_seq_encoder(int enc, int d)
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     if (edit_down)
         edit_down = 2;
-    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT) return 0;   /* (SELECT picks the track on a page too) */
     if (enc == H1_ENC_SELECT) {                      /* the track, T1..T8 */
         uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
         if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
@@ -1799,6 +1788,10 @@ SMALL uint32_t ui_seq_key_leds(void)
         m |= 1u << SQ_WKEY[uisq.pat & 3u];
         return m;
     }
+    if (uisq.mode == UISQ_SONG)                      /* the two slot keys: the picked one */
+        return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
+    if (uisq.mode == UISQ_SIDE)                      /* (no key does anything here) */
+        return 0;
     if (uisq.mode == UISQ_SOUND) {
         for (i = 0; tr->is_drum && i < 11; i++)
             if (BK_LANE[i] == uisq.lane) m |= 1u << BK_KEY[i];
@@ -1807,7 +1800,7 @@ SMALL uint32_t ui_seq_key_leds(void)
     for (i = 0; i < 16; i++) {
         uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)i);
         const SeqStep *stp = seq_step_get(pat, uisq.trk, s);
-        if (stp && (stp->flags & (SQF_NOTE | SQF_LOCK))) {
+        if (stp && (stp->flags & SQF_NOTE)) {        /* (a lock-only step, and a drum step of another lane, are half-lit) */
             if (!tr->is_drum || (stp->d.lane_mask & (1u << uisq.lane)))
                 m |= 1u << SQ_WKEY[i];
         }
@@ -1826,11 +1819,24 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     const SeqPat *pat;
     uint32_t m = 0, lanes = 0;
     int i;
-    if (!ui_seq_active() || uisq.mode != UISQ_GRID)
+    if (!ui_seq_active())
+        return 0;
+    if (uisq.mode == UISQ_SONG) {                    /* the other slot, when it holds a song */
+        for (i = 0; i < (int)SQ_NSLOTS; i++)
+            if (i != song_slot && (song_full >> i & 1u))
+                m |= 1u << SQ_WKEY[i];
+        return m;
+    }
+    if (uisq.mode != UISQ_GRID)
         return 0;
     pat = seq_live_pat(uisq.pat);
     for (i = 0; i < 16; i += 4)
         m |= 1u << SQ_WKEY[i];
+    for (i = 0; i < 16; i++) {                       /* a step that is only locks, or has a hit on another lane */
+        const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)(uisq.page * 16u + (uint8_t)i));
+        if (stp && (stp->flags & (SQF_NOTE | SQF_LOCK)))
+            m |= 1u << SQ_WKEY[i];
+    }
     if (pat->trk[uisq.trk].is_drum) {
         for (i = 0; i < SQ_NSTEP; i++) {
             const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)i);

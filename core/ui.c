@@ -768,6 +768,9 @@ static APART void octave(int d)
 }
 
 SMALL static int glo_tap(void);
+SMALL static void glo_seq_tap(void);
+static uint8_t glo_wait;                         /* GLO's second tap shuts its page once the third is overdue (glo_seq_tap) */
+static uint32_t glo_wait_at;
 #define FILL_HOLD_MS 350u
 SMALL void h1_button(int btn, int down)
 {
@@ -778,8 +781,10 @@ SMALL void h1_button(int btn, int down)
         /* (4: not spent on the PERF HUD. ARP held was FILL, not the way to its page) */
         if (ui_seq_button(btn, 0, btn_held) == 2 && btn_fired[btn] == 4 &&
             !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
-            if (btn != H1_BTN_GLO || !glo_tap() || page != PG_GLO)
+            if (btn != H1_BTN_GLO)
                 seq_page(btn);
+            else
+                glo_seq_tap();
         }
         if (btn == H1_BTN_FX)
             fx_opened = 0;
@@ -975,6 +980,11 @@ static APART void holds(void)
     eng_master_open(ui_seq_mode() != UISQ_NONE);
     layview_hold();
     hand_to_track();                             /* (the track picked, or its instrument, however it changed) */
+    if (glo_wait && (int32_t)(now - glo_wait_at) >= 0) {   /* the next tap of a run is overdue: that was the page shutting */
+        glo_wait = 0;
+        if (ui_seq_away() && page == PG_GLO)
+            seq_page(H1_BTN_GLO);
+    }
     if (seq_tapped && !(btn_held & (1u << H1_BTN_SEQ)) && now - seq_tap_ms > SEQ_DOUBLE_MS)
         seq_tap_flush();
     if (ui_seq_active() && (btn_held & (1u << H1_BTN_REC)))
@@ -1123,6 +1133,26 @@ SMALL static int glo_tap(void)                    /* 1: this tap set the tempo *
     set_tempo((int)((60000u * (uint32_t)(tap_n - 1u) + (now - tap_first) / 2u) / (now - tap_first)));
     return 1;
 }
+
+/* GLO tapped in the sequencer. The first tap opens its page. The second, if it could be the second of a run
+ * of tempo taps, shuts it only once the next tap is overdue; a third tap leaves the page as it is. So four taps
+ * for the tempo change the screen once, not at each press. A slow second tap shuts the page at once. */
+SMALL static void glo_seq_tap(void)
+{
+    uint8_t closing = ui_seq_away() && page == PG_GLO;
+    uint32_t d = now - tap_last;
+    glo_tap();
+    if (closing && tap_n == 2u) {
+        glo_wait = 1;
+        glo_wait_at = now + d * 5u / 4u + 40u;
+    } else if (closing && tap_n > 2u) {
+        glo_wait = 0;
+    } else {
+        glo_wait = 0;
+        seq_page(H1_BTN_GLO);
+    }
+}
+
 
 SMALL static void goto_page(int pg)
 {
@@ -1452,7 +1482,7 @@ static SMALL void draw_volume(f32 dt)
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
-    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] && name_t >= 1.05f) {
+    if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT] == 1 && name_t >= 1.05f) {   /* (1: a fired hold; 4: the sequencer took the key) */
         /* EDIT is held: the instrument's ring stays, and comes back once another volume's ring or a
          * new instrument's name has had its moment */
         if (ring_t >= RING_STAYS + 0.4f)

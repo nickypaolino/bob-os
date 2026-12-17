@@ -466,8 +466,10 @@ static void hold_rec(void)
     fresh();
     tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* as it comes: REC off */
     gate_result(ui_seq_rec() == 0, "step3", "it_opens_with_rec_off", "rec", ui_seq_rec());
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4, a synth: a drum track writes steps without REC */
     key_tap(0); key_tap(4); key_tap(9);
     gate_result(seq_live_pat(0)->step_used == 0, "step3", "keys_play_and_write_nothing", "steps", seq_live_pat(0)->step_used);
+    tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_SEL);      /* back to T1 */
     tap_b(H1_BTN_REC);
     for (i = 0; i < 4; i++)
         key_tap(i * 2 < 3 ? i * 2 : i * 2);
@@ -770,6 +772,8 @@ static void tap_tempo(void)
         }
         go(400);                                  /* (not in step with the taps before) */
         taps(2, 600);
+        if (in_seq)
+            go(200);                              /* (in the sequencer the second tap shuts the page once a third is overdue) */
         gate_result(st.glo[0] == 120 && ui_page() == PG_HOME, "step3", "two_taps_of_glo_open_and_shut_as_before", "tempo", st.glo[0]);
         go(400);
         taps(4, 600);
@@ -912,7 +916,8 @@ static void sidechain_leak(void)
             tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
             if (playing)
                 tap_b(H1_BTN_PLAY);
-            h1_key(0, 1); go(10); h1_key(0, 0); go(10);
+            h1_key(1, 1); go(2); h1_key(1, 0); go(2);     /* (a black key twice: the drum is heard) */
+            h1_key(1, 1); go(10); h1_key(1, 0); go(10);
             tap_b(H1_BTN_HOME);
             go(2000);                                 /* (the compressor lets go over seconds) */
             h1_key(0, 1); go(2);
