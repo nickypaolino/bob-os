@@ -311,7 +311,7 @@ APART static void draw_orig_bar(f32 cx, f32 now, f32 was)         /* TRACKS: a t
 }
 
 static uint8_t act_seen[SQ_NTRK], act_ttl[SQ_NTRK];   /* TRACKS: a track played a note since the last look: its mark glows, then fades */
-#define ACT_FRAMES 9u
+#define ACT_FRAMES 12u
 uint8_t ui_seq_act(int trk) { return trk >= 0 && trk < SQ_NTRK ? act_ttl[trk] : 0u; }
 
 SMALL static void draw_tracks(const UiSeqView *v)
@@ -357,13 +357,25 @@ SMALL static void draw_tracks(const UiSeqView *v)
         if (tr->solo) g_text(x + 26.0f, y + h - 14.0f, "SOLO", 7.0f, 1.2f, 1.0f, 1);
         else if (tr->mute) g_text(x + 26.0f, y + h - 14.0f, "MUTE", 7.0f, 1.0f, 0.55f, 1);
     }
-    for (t = 0; drum && t < 11; t++) {           /* the lanes in the black keys' order */
-        int ln = BK_LANE[t], cur = ln == (int)v->lane, mute = (int)(SEQ_LMUTE(sel) >> ln & 1u);
-        f32 x = 10.0f + (f32)t * 20.0f;
-        if (cur) g_rect(x, 164.0f, 19.0f, 24.0f, 0.18f);
-        draw_box(x, 164.0f, 19.0f, 24.0f, cur ? 1.8f : 1.0f, cur ? 1.0f : (mute ? 0.22f : 0.5f));
-        g_text(x + 9.5f, 169.0f, ui_seq_lane_name(sel->inst, sel->algo, ln), 5.5f, 0.9f, mute ? 0.3f : 0.95f, 1);
-        if (mute) g_text(x + 9.5f, 179.0f, "M", 6.0f, 1.0f, 0.7f, 1);
+    {
+        uint16_t lane_used = 0;
+        if (drum) {
+            int s;
+            for (s = 0; s < (int)sel->len; s++) {
+                const SeqStep *stp = seq_step_get(pat, v->trk, (uint8_t)s);
+                if (stp && (stp->flags & SQF_NOTE))
+                    lane_used |= stp->d.lane_mask;
+            }
+        }
+        for (t = 0; drum && t < 11; t++) {       /* the lanes in the black keys' order */
+            int ln = BK_LANE[t], cur = ln == (int)v->lane, mute = (int)(SEQ_LMUTE(sel) >> ln & 1u);
+            f32 x = 10.0f + (f32)t * 20.0f;
+            if (cur) g_rect(x, 164.0f, 19.0f, 24.0f, 0.18f);
+            draw_box(x, 164.0f, 19.0f, 24.0f, cur ? 1.8f : 1.0f, cur ? 1.0f : (mute ? 0.22f : 0.5f));
+            g_text(x + 9.5f, 169.0f, ui_seq_lane_name(sel->inst, sel->algo, ln), 5.5f, 0.9f, mute ? 0.3f : 0.95f, 1);
+            if (mute) g_text(x + 9.5f, 179.0f, "M", 6.0f, 1.0f, 0.7f, 1);
+            else if (lane_used >> ln & 1u) g_disc(x + 9.5f, 182.5f, 2.0f, 0.9f);
+        }
     }
     u_puti(s0, sel->level);
     if (sel->pan == 0) u_puts(s1, "C"); else u_puti(s1, sel->pan);

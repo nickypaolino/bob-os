@@ -1603,6 +1603,14 @@ static SMALL void draw_page(void)
     if (page == PG_GLO) {                        /* what holding this page's button does */
         put_s(put_s(buf, "HOLD GLO: "), O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0]);
         g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
+    } else if (ui_seq_away() && page != PG_SEQ) {
+        uint8_t ti, ta;
+        char *p = put_s(buf, "T");
+        ui_seq_track(&ti, &ta);
+        p = put_i(p, (int)ui_seq_trk() + 1);
+        p = put_s(p, " ");
+        put_s(p, insts[ti]->name);
+        g_text(13.0f, 43.0f, buf, 9.0f, 1.2f, 0.78f * intro, 0);
     }
     if (page == PG_SEQ) {
         /* The sequencer's buttons do three things held or paired, more than the line holds: they go by
