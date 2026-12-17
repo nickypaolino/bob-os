@@ -202,6 +202,23 @@ static void live(void)
     n0 = triggers();
     go(345);
     gate_result(triggers() - n0 == 1u, "ui_seq", "live_synth_note_plays_back", "starts", triggers() - n0);
+
+    /* the same note on a track at half speed: it was held for 2 of its steps, so about 8 quarter-steps (not 16) */
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4 */
+    { SeqPat *p = seq_edit_pat(0); p->trk[3].speed = SQ_SPD_1_2; seq_commit_pat(0); }
+    go(10);
+    live_rec();
+    at_phase(4);
+    s = (int)(seq_pat_pos_ticks() / 48u) % 16;
+    h1_key(7, 1); go(86);
+    h1_key(7, 0); go(3);
+    stp = 0;
+    for (found = 0; found < 16 && !stp; found++) stp = seq_step_get(seq_live_pat(0), 3, (uint8_t)found);
+    i = stp ? stp->len : 0;
+    gate_result(i >= 6 && i <= 10, "ui_seq", "live_synth_length_follows_track_speed", "len", i);
 }
 
 static int newest_note(void)                     /* the note of the voice that started last */

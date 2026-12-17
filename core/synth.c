@@ -1965,6 +1965,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     /* Gate length: st->len in 1/4-steps (4 = one 16th step) */
     gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *
                          (60.0f / (f32)iclamp(st.glo[0], 40, 240) * 0.25f) * SR);
+    gframes = gframes * seq_speed_ticks(tr->speed) / (uint32_t)SQ_PPQ16;   /* (a step is as long as its track's speed makes it) */
     if (gframes < CTRL) gframes = CTRL;
     if (tr->is_drum) {
         unsigned m = ev->st->d.lane_mask & ~(skip | SEQ_LMUTE(tr));

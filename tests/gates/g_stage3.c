@@ -107,6 +107,6 @@ int main(void)
 {
     swing_default();
     c3();
-    // c4();
+    c4();
     return 0;
 }

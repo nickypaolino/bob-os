@@ -1335,7 +1335,8 @@ SMALL static void live_release(int h)
         uint8_t trk = sq_held[h].trk;
         if (!pat->trk[trk].is_drum && seq_step_get(pat, trk, sq_held[h].step)) {
             SeqStep *stp = seq_step_get_mut(pat, trk, sq_held[h].step);
-            int len = iclamp((int)((seq_master_tick() - sq_held[h].tick + 3u) / 6u), 1, 64);
+            uint32_t q = seq_speed_ticks(pat->trk[trk].speed) / 4u;      /* a quarter step, in ticks, at this track's speed */
+            int len = iclamp((int)((seq_master_tick() - sq_held[h].tick + q / 2u) / q), 1, 64);
             if (sq_held[h].fresh || len > stp->len) {
                 stp->len = (uint8_t)len;
                 seq_commit_pat(sq_held[h].pat);
