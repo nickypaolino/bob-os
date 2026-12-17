@@ -34,6 +34,7 @@ static double energy(const float *x, int from, int to)
 static void fresh(void)
 {
     h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, 6);             /* (a player on T1's instrument: entering picks the track that holds it) */
     st.glo[0] = 120;
     go(20);                                       /* (frames: a tap is timed by them) */
 }
@@ -142,7 +143,8 @@ static void rel(int b) { h1_button(b, 0); go(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
 /* (into the sequencer and grid REC on: it opens with REC off, and these write steps) */
-static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
+/* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
+static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 static const int WK[8] = {0, 2, 4, 6, 7, 9, 11, 12};
 static void pick(int t) { tap_b(H1_BTN_SEL); key_tap(WK[t]); tap_b(H1_BTN_SEL); }
 static int differs(const float *a, const float *b, int from, int to)   /* a's difference from b, in thousandths of b */

@@ -797,6 +797,16 @@ SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
     *inst = tr->inst;
     *algo = tr->algo;
 }
+/* Entering the sequencer: the lowest track that plays this instrument (the one the player was on), else T1 */
+SMALL void ui_seq_pick(uint8_t inst)
+{
+    const SeqPat *pat = seq_live_pat(uisq.pat);
+    uint8_t t;
+    for (t = 0; t < SQ_NTRK; t++)
+        if (pat->trk[t].inst == inst)
+            break;
+    uisq.trk = t < SQ_NTRK ? t : 0;
+}
 SMALL int ui_seq_punching(void) { return sq_punch_held; }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 SMALL int ui_seq_rec(void) { return uisq.rec_mode == 2 && armed && !seq_playing() ? 3 : uisq.rec_mode; }

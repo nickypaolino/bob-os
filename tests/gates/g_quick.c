@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include "gate_common.h"
 #include "../../core/seq.h"
+#include "../../core/ui_seq.h"
 
 static void frames(uint32_t n)                   /* sound, no panel */
 {
@@ -109,7 +110,8 @@ static void rel(int b) { h1_button(b, 0); panel(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); panel(3); h1_key(k, 0); panel(3); }
 /* (into the sequencer and grid REC on: it opens with REC off, and these write steps) */
-static void enter_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
+/* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
+static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 
 static void edit_hold(void)
 {
