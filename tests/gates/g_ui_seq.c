@@ -204,6 +204,23 @@ static void live(void)
     n0 = triggers();
     go(345);
     gate_result(triggers() - n0 == 1u, "ui_seq", "live_synth_note_plays_back", "starts", triggers() - n0);
+
+    /* the same note on a track at half speed: it was held for 2 of its steps, so about 8 quarter-steps (not 16) */
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4 */
+    { SeqPat *p = seq_edit_pat(0); p->trk[3].speed = SQ_SPD_1_2; seq_commit_pat(0); }
+    go(10);
+    live_rec();
+    at_phase(4);
+    s = (int)(seq_pat_pos_ticks() / 48u) % 16;
+    h1_key(7, 1); go(86);
+    h1_key(7, 0); go(3);
+    stp = 0;
+    for (found = 0; found < 16 && !stp; found++) stp = seq_step_get(seq_live_pat(0), 3, (uint8_t)found);
+    i = stp ? stp->len : 0;
+    gate_result(i >= 6 && i <= 10, "ui_seq", "live_synth_length_follows_track_speed", "len", i);
 }
 
 static int newest_note(void)                     /* the note of the voice that started last */
@@ -612,6 +629,99 @@ static void select_track(void)
     gate_result(h1_instrument() == 9, "ui_seq", "the_hand_follows_a_tracks_pick", "inst", h1_instrument());
 }
 
+/* TRACKS shows which tracks are sounding: a mark glows when a track plays a note and fades, a muted track stays dark */
+static void track_activity(void)
+{
+    SeqPat *p;
+    SeqStep *stp;
+    int i, on0 = 0, off0 = 0, on1 = 0;
+    h1_init(SRATE);
+    go(100);
+    p = seq_edit_pat(0);
+    stp = seq_step_get_mut(p, 0, 0); stp->flags = SQF_NOTE; stp->d.lane_mask = 1; stp->vel = 100;
+    stp = seq_step_get_mut(p, 1, 8); stp->flags = SQF_NOTE; stp->d.lane_mask = 1; stp->vel = 100;
+    p->trk[1].mute = 1;
+    seq_commit_pat(0);
+    enter_seq();
+    tap_b(H1_BTN_SEL);                            /* TRACKS */
+    gate_result(ui_seq_mode() == UISQ_TRACKS, "ui_seq", "tracks_screen_up", "mode", ui_seq_mode());
+    tap_b(H1_BTN_PLAY);
+    for (i = 0; i < 400; i++) {
+        go(1);
+        if (ui_seq_act(0)) on0++; else off0++;
+        if (ui_seq_act(1)) on1++;
+    }
+    gate_result(on0 > 0 && off0 > 0, "ui_seq", "tracks_mark_glows_then_fades", "lit_frames", on0);
+    gate_result(on1 == 0, "ui_seq", "tracks_muted_track_stays_dark", "lit_frames", on1);
+}
+
+/* SOUND and TRACKS remember where the knobs stood when the page opened (a tick is drawn there) */
+static void knob_origin(void)
+{
+    int l0, l1, k0, k1, i;
+    uint8_t o;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_SEL);                            /* TRACKS */
+    go(3);
+    l0 = seq_live_pat(0)->trk[0].level;
+    o = ui_seq_orig(0);
+    for (i = 0; i < 6; i++) { h1_encoder(H1_ENC_K1, -1); go(2); }
+    l1 = seq_live_pat(0)->trk[0].level;
+    gate_result(l1 != l0 && ui_seq_orig(0) == (uint8_t)l0 && o == (uint8_t)l0, "ui_seq", "tracks_tick_stays_where_it_was", "orig", ui_seq_orig(0));
+    tap_b(H1_BTN_HOME); tap_b(H1_BTN_SEL); go(3);
+    gate_result(ui_seq_orig(0) == (uint8_t)l1, "ui_seq", "tracks_tick_retaken_on_reopen", "orig", ui_seq_orig(0));
+    tap_b(H1_BTN_HOME);
+    tap_b(H1_BTN_EDIT);                           /* SOUND */
+    go(3);
+    gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "sound_page_up", "mode", ui_seq_mode());
+    k0 = ui_seq_orig(1);
+    for (i = 0; i < 6; i++) { h1_encoder(H1_ENC_K2, 1); go(2); }
+    go(3);
+    k1 = ui_seq_orig(1);
+    gate_result(k1 == k0, "ui_seq", "sound_tick_stays_where_it_was", "orig", k1);
+}
+
+/* X1: hold REC on SOUND resets the sound; REC+EDIT brings it back */
+static void sound_reset_undo(void)
+{
+    const uint8_t *k;
+    int i;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    tap_b(H1_BTN_EDIT); go(3);                    /* SOUND (T1, a drum: its first lane) */
+    for (i = 0; i < 4; i++) { h1_encoder(H1_ENC_K1, -1); go(2); }
+    k = seq_sound_get(seq_live_pat(0), 0, 0);
+    gate_result(k != 0, "ui_seq", "sound_page_makes_its_own_sound", "own", k != 0);
+    press(H1_BTN_REC); go(50); rel(H1_BTN_REC);
+    gate_result(seq_sound_get(seq_live_pat(0), 0, 0) == 0, "ui_seq", "hold_rec_resets_the_sound", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
+    press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC);
+    gate_result(seq_sound_get(seq_live_pat(0), 0, 0) != 0, "ui_seq", "sound_reset_can_be_undone", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
+}
+
+/* T: a knob held through steps the screen was too slow to see still writes a lock on every one of them */
+static void live_gap(void)
+{
+    int32_t out[512];
+    uint8_t lk;
+    int i, n = 0;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    live_rec();
+    key_tap(7);                                   /* the first note starts it */
+    go(1);
+    h1_encoder(H1_ENC_K1, 1);                     /* a lock on the step it is on */
+    go(1);
+    for (i = 0; i < 64; i++) h1_render(out, 256); /* about three steps pass with no frame */
+    h1_frame(70000);
+    for (i = 0; i < 16; i++)
+        if (seq_lock_get(seq_live_pat(0), 0, (uint8_t)i, 0, &lk)) n++;
+    gate_result(n >= 4, "ui_seq", "live_knob_locks_every_step_it_passes", "locks", n);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -681,5 +791,9 @@ int main(void)
     commits_while_playing();
     seq_taps();
     select_track();
+    track_activity();
+    knob_origin();
+    sound_reset_undo();
+    live_gap();
     return 0;
 }

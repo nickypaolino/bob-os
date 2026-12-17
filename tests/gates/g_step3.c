@@ -1073,6 +1073,26 @@ static void run(void (*fn)(void), const char *name)  /* each group in its own pr
         gate_result(0, "step3", name, "crashed", 1);
 }
 
+/* U5: the patterns screen shows every slot of a full chain (16), not the first 8 */
+static void chain_sixteen(void)
+{
+    SeqChain *ch;
+    const char *q;
+    int i, n = 0;
+    fresh();
+    enter_seq();
+    ch = seq_chain_work();
+    seq_chain_clear(ch, 0);
+    for (i = 0; i < SQ_NCHAIN; i++) seq_chain_push(ch, 3);
+    seq_chain_commit();
+    ui_seq_open_chain();                          /* the patterns screen */
+    text_all[0] = 0;
+    go(1);                                        /* one frame */
+    for (q = text_all; (q = strstr(q, "D|")) != NULL; q += 2)
+        if (q == text_all || q[-1] == '|') n++;
+    gate_result(ui_seq_mode() == UISQ_CHAIN && n >= 17, "step3", "chain_screen_draws_all_sixteen_slots", "d_letters", n);
+}
+
 int main(void)
 {
     run(mixer, "mixer");
@@ -1100,5 +1120,6 @@ int main(void)
     run(back_from_a_page, "back_from_a_page");
     run(algo_and_instrument, "algo_and_instrument");
     run(help_lines, "help_lines");
+    run(chain_sixteen, "chain_sixteen");
     return 0;
 }

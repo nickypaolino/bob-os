@@ -1,7 +1,7 @@
 #!/bin/sh
 # Permanent host-built gates (blueprint 6). Builds every gate from core/*.c with the host compiler and runs them.
 #   tests/run_gates.sh                 build + run all gates; exit 1 on any NEW failure or regression
-#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_persist seq_audio ui_seq controls fx_switch quick step3 sound_path)
+#   tests/run_gates.sh --only a,b      only these gates (silence poly fuzz parity stack persist draw emu golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_persist seq_audio ui_seq controls fx_switch quick step3 sound_path stage3)
 #   tests/run_gates.sh --record-known  (re)write tests/known_stock.txt from this run's failures (do this ON STOCK only)
 #   tests/run_gates.sh --record-golden (rewrite tests/golden_stock.txt: stock PCM hashes, ON STOCK only)
 #   tests/run_gates.sh --record-draw   (re)write tests/draw_baseline.txt (ON STOCK only)
@@ -38,7 +38,7 @@ SAN="-std=gnu99 -O1 -g -ffp-contract=off -DH1_FUZZ=1 -w -fsanitize=address,undef
 # ---- build ----
 echo "== building gates ($CC)"
 need_core=0
-for g in silence poly fuzz parity draw golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_audio ui_seq controls fx_switch quick step3 sound_path; do want $g && need_core=1; done
+for g in silence poly fuzz parity draw golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_audio ui_seq controls fx_switch quick step3 sound_path stage3; do want $g && need_core=1; done
 want emu && need_core=1
 if [ $need_core = 1 ]; then
     for f in core/*.c; do
@@ -50,7 +50,7 @@ if [ $need_core = 1 ]; then
     wait
 fi
 link() { $CC $CF -I tests/gates "$B"/obj/*.o "tests/gates/$1.c" -o "$B/$1" -lm; }
-for g in silence fuzz parity draw golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_audio ui_seq controls fx_switch quick sound_path; do want $g && link "g_$g"; done
+for g in silence fuzz parity draw golden pools sends sidechain punch seq_clock seq_locks seq_euclid seq_chain seq_audio ui_seq controls fx_switch quick sound_path stage3; do want $g && link "g_$g"; done
 if want step3; then
     # the same build, but the sequencer's screens draw their words through the gate (it measures them)
     $CC $CF -Dg_text=gate_text -c core/ui_seq.c -o "$B/pre/ui_seq_txt.o"
@@ -96,6 +96,7 @@ want quick && run quick "$B/g_quick" &
 want sound_path && run sound_path "$B/g_sound_path" &
 want ui_seq && run ui_seq "$B/g_ui_seq" &
 want controls && run controls "$B/g_controls" &
+want stage3 && run stage3 "$B/g_stage3" &
 want step3 && run step3 "$B/g_step3" &
 want golden && { if [ $REC_GOLDEN = 1 ]; then run golden "$B/g_golden" tests/golden_stock.txt --record; else run golden "$B/g_golden" tests/golden_stock.txt; fi; } &
 want persist && run persist "$B/g_persist" &
