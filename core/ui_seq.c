@@ -1119,10 +1119,7 @@ SMALL static void clear_notes(SeqPat *pat, uint8_t trk, int lane)
         stp->d.lane_mask &= (uint16_t)~(1u << lane);
         if (stp->d.lane_mask)
             continue;
-        if (stp->lock_head == SQ_LOCK_NONE)
-            seq_step_clear(pat, trk, (uint8_t)s);
-        else
-            stp->flags = SQF_LOCK;                   /* (its locks stay) */
+        seq_step_clear(pat, trk, (uint8_t)s);        /* no drum lanes left: clear orphan locks too (5A) */
     }
 }
 

@@ -227,6 +227,7 @@ static const SeqPat *trk_pat(void);
 static uint8_t trk_of[NINST];                    /* the track each instrument was last put on; VT_NONE = none (the
                                                   * sends take it as T1; the sidechain does not hear it) */
 static uint8_t trk_lk[SQ_NTRK][4];               /* each track's knobs as its last trig locked them; 0xFF: not */
+static uint8_t voice_lk[NVOICE][4];              /* per-voice latched p-locks (G12): ringing voices keep their own */
 /* The sequencer's echo and reverb: one set, whatever track is picked, and they stay through a stop. Taken from
  * the instrument in hand the first time, turned on the FX page from then on */
 static uint8_t  mfx[4], mfx_set, mfx_open;
@@ -310,6 +311,8 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->seq = (uint8_t)seq;
     v->lay = (uint8_t)lay;
     v->trk = vt;
+    for (j = 0; j < 4; j++)
+        voice_lk[v->idx][j] = (vt & VT_SEQ) ? trk_lk[vt & 7][j] : 0xFFu;
     v->glide = 0;
     vel_set(v, vel);
     v->target = (f32)note;
@@ -1891,17 +1894,26 @@ static const Blk *lay_set(int part, int lay)
 
 static const SeqPat *trk_pat(void) { return seq_live_pat(seq_playing() ? seq_cur_pat() : view_pat); }
 
-/* The instrument's block() for a track's (or a drum lane's) sound: code = track * 13 + lane. As part_set, on the
- * knobs the pattern holds for it instead of the instrument's. */
+/* The instrument's block() for a track's (or a drum lane's, or a locked voice's) sound:
+ * code < SQ_NTRK*13: track*13 + lane (unlocked custom sound); code >= SQ_NTRK*13: per-voice locked voice index. */
 static const Blk *trk_set(int part, int code)
 {
-    int i = PART_INST(part), k;
+    int i = PART_INST(part), k, trk, lane, vi = -1;
     IRun *r = &ir[i];
-    const uint8_t *snd = seq_sound_get(trk_pat(), (uint8_t)(code / 13), (uint8_t)(code % 13));
+    const uint8_t *snd;
+    if (code >= SQ_NTRK * 13) {
+        vi = code - SQ_NTRK * 13;
+        trk = voices[vi].trk & 7;
+        lane = is_drum(i) ? (int)(voices[vi].note % 12u) : (int)SQ_SOUND_TRACK;
+    } else {
+        trk = code / 13;
+        lane = code % 13;
+    }
+    snd = seq_sound_get(trk_pat(), (uint8_t)trk, (uint8_t)lane);
     inst_touch(i);
     r->b.algo = PART_ALGO(part);
     for (k = 0; k < 4; k++) {
-        int lk = trk_lk[code / 13][k];
+        int lk = vi >= 0 ? voice_lk[vi][k] : 0xFF;
         r->b.k[k] = lk != 0xFF ? (f32)lk * 0.01f : snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
     }
     if (r->m.kmod_k >= 0)
@@ -1960,6 +1972,12 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     eng_track_send(ev->trk, 0, (f32)tr->rev_send * 0.01f);
     eng_track_send(ev->trk, 1, (f32)tr->del_send * 0.01f);
     if (!(ev->st->flags & SQF_NOTE)) {
+        /* Lock-only trig: modulate currently sounding sequencer voices on this track */
+        for (t = 0; t < NVOICE; t++)
+            if (voices[t].stage && voices[t].seq == V_SEQ && voices[t].trk == (uint8_t)(VT_SEQ | ev->trk))
+                for (i = 0; i < 4; i++)
+                    if (trk_lk[ev->trk][i] != 0xFFu)
+                        voice_lk[t][i] = trk_lk[ev->trk][i];
         note_trk = -1;
         return;
     }
@@ -2067,8 +2085,14 @@ static APART void sc_take(void)
 }
 SMALL void eng_trk_lock(int trk, int k, int val)
 {
-    if (trk >= 0 && trk < SQ_NTRK && k >= 0 && k < 4)
-        trk_lk[trk][k] = (uint8_t)iclamp(val, 0, 100);
+    int i;
+    if (trk >= 0 && trk < SQ_NTRK && k >= 0 && k < 4) {
+        uint8_t lv = (uint8_t)iclamp(val, 0, 100);
+        trk_lk[trk][k] = lv;
+        for (i = 0; i < NVOICE; i++)
+            if (voices[i].stage && voices[i].seq == V_SEQ && voices[i].trk == (uint8_t)(VT_SEQ | trk))
+                voice_lk[i][k] = lv;
+    }
 }
 static void locks_off(void)
 {
@@ -2076,6 +2100,9 @@ static void locks_off(void)
     for (t = 0; t < SQ_NTRK; t++)
         for (k = 0; k < 4; k++)
             trk_lk[t][k] = 0xFFu;
+    for (t = 0; t < NVOICE; t++)
+        for (k = 0; k < 4; k++)
+            voice_lk[t][k] = 0xFFu;
 }
 SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
@@ -2131,20 +2158,24 @@ static void voices_job(uint32_t mask)            /* (this is what the second cor
 
 /* the group a voice sounds in: its part, and above it its layer while that is closed (a layer still being
  * recorded sounds as the instrument does) */
-static int trk_locked(int t)
+static int voice_locked(int idx)
 {
-    return (trk_lk[t][0] & trk_lk[t][1] & trk_lk[t][2] & trk_lk[t][3]) != 0xFF;
+    return (voice_lk[idx][0] & voice_lk[idx][1] & voice_lk[idx][2] & voice_lk[idx][3]) != 0xFF;
 }
 
 static int voice_key(const Voice *v)
 {
     int l = v->lay;
-    if (v->trk & VT_SEQ) {                       /* a sequencer track's note, on a sound of its own: a group apart */
+    if (v->trk & VT_SEQ) {                       /* a sequencer track's note, on a sound or p-lock of its own */
         int t = v->trk & 7, inst = PART_INST(v->part);
         unsigned lane = is_drum(inst) ? v->note % 12u : SQ_SOUND_TRACK;
         const SeqPat *p = trk_pat();
-        if (p->trk[t].inst == inst && (seq_sound_get(p, (uint8_t)t, (uint8_t)lane) || trk_locked(t)))
-            return v->part | (32 + t * 13 + (int)lane) << 8;
+        if (p->trk[t].inst == inst) {
+            if (voice_locked(v->idx))
+                return v->part | (32 + SQ_NTRK * 13 + v->idx) << 8;
+            if (seq_sound_get(p, (uint8_t)t, (uint8_t)lane))
+                return v->part | (32 + t * 13 + (int)lane) << 8;
+        }
     }
     if (l && l <= NLAYER && !st.layer[l - 1].open && st.layer[l - 1].part == v->part)
         return v->part | l << 8;

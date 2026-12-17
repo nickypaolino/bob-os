@@ -1093,6 +1093,53 @@ static void chain_sixteen(void)
     gate_result(ui_seq_mode() == UISQ_CHAIN && n >= 17, "step3", "chain_screen_draws_all_sixteen_slots", "d_letters", n);
 }
 
+/* G12: per-voice p-locks keep a ringing drum voice (OHH) untouched when a later step locks KIK;
+ * clearing a drum lane clears orphan locks when no other lane remains on that step (5A). */
+static void per_voice_locks(void)
+{
+    double e0 = 0, e1 = 0;
+    int run_i;
+    for (run_i = 0; run_i < 2; run_i++) {
+        SeqPat *w;
+        SeqStep *s0, *s1;
+        fresh();
+        w = seq_edit_pat(0);
+        w->trk[0].len = 16;
+        s0 = seq_step_get_mut(w, 0, 0);
+        s0->flags = SQF_NOTE; s0->d.lane_mask = (uint16_t)(1u << 10); s0->vel = 127; s0->len = 8;   /* OHH unlocked */
+        s1 = seq_step_get_mut(w, 0, 1);
+        s1->flags = SQF_NOTE; s1->d.lane_mask = (uint16_t)(1u << 1); s1->vel = 1; s1->len = 1;      /* quiet short RIM */
+        if (run_i == 1) {
+            seq_lock_set(w, 0, 1, 0, 100);       /* TUNE max */
+            seq_lock_set(w, 0, 1, 1, 0);         /* DECAY min */
+            seq_lock_set(w, 0, 1, 3, 100);       /* DIRT max */
+        }
+        seq_commit_pat(0);
+        eng_rng = 0x2F6E2B1u;
+        render_play();
+        if (run_i == 0) e0 = energy(L, 12000, 22000);
+        else            e1 = energy(L, 12000, 22000);
+    }
+    gate_result(e0 > 0.0 && fabs(e1 - e0) / (e0 + 1e-12) < 0.02,
+                "step3", "per_voice_locks_do_not_bleed_into_ringing_voice", "ratio", e0 > 0 ? e1 / e0 : 0.0);
+
+    /* Clearing a drum lane removes orphan locks when no other lane hits that step */
+    {
+        SeqPat *w;
+        SeqStep *s0;
+        fresh();
+        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        w = seq_edit_pat(0);
+        s0 = seq_step_get_mut(w, 0, 0);
+        s0->flags = SQF_NOTE; s0->d.lane_mask = 1u;
+        seq_lock_set(w, 0, 0, 0, 80);
+        seq_commit_pat(0);
+        press(H1_BTN_REC); go(140); rel(H1_BTN_REC); go(5);
+        gate_result(seq_step_get(seq_live_pat(0), 0, 0) == NULL && seq_live_pat(0)->lock_used == 0,
+                    "step3", "clearing_drum_lane_clears_orphan_locks", "locks", seq_live_pat(0)->lock_used);
+    }
+}
+
 int main(void)
 {
     run(mixer, "mixer");
@@ -1121,5 +1168,6 @@ int main(void)
     run(algo_and_instrument, "algo_and_instrument");
     run(help_lines, "help_lines");
     run(chain_sixteen, "chain_sixteen");
+    run(per_voice_locks, "per_voice_locks");
     return 0;
 }
