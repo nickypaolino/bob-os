@@ -1,5 +1,7 @@
 # Drum lanes: what each lane really plays (BONK, TILT, PLUNK)
 
+> Stale: fixed in `4228ebb`; drums fire 60 + i, `core/synth.c:1979`.
+
 Source: snapshot fb70480. "V" = verified in code, "I" = inference (sound judged from DSP parameters, not heard).
 
 ## How a lane becomes a sound (V)
