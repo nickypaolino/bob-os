@@ -1354,6 +1354,18 @@ static void tick_one(seq_fire_fn cb, void *ctx)
             }
         }
 
+        if (!switching && rem < st_ticks) {              /* the bar wraps and this track restarts: step 1's early fire */
+            const SeqStep *s0 = seq_step_get(pat, t, 0u);
+            if (s0 && (s0->flags & (SQF_NOTE | SQF_LOCK))) {
+                int32_t ft0 = step_fire_tick(pat, s0, 0u, st_ticks);
+                /* (a track that divides the pattern reaches it by itself, at l_ticks + ft0) */
+                if (ft0 < 0 && (uint32_t)(-ft0) == rem && tpos != (uint32_t)((int32_t)l_ticks + ft0)) {
+                    emit_step(cur_pat, t, 0u, 1u, pat_loop + 1u, s0, cb, ctx);
+                    prefired_next |= (uint8_t)(1u << t);
+                }
+            }
+        }
+
         if (switching && rem <= 23u) {
             const SeqPat *npat = seq_live_pat(next_pat);
             const SeqStep *nst = seq_step_get(npat, t, 0u);
