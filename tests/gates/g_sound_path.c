@@ -83,16 +83,16 @@ static void entry(void)
     gate_result(ok_hand, "sound_path", "keys_in_seq_play_the_home_instrument", "inst", h1_instrument());
     gate_result(ok_out, "sound_path", "leaving_restores_home_instrument_and_algo", "inst", h1_instrument());
 
-    /* an instrument no track holds: T1, as before; and still given back */
+    /* an instrument no track holds (a synth): it goes onto the first synth track (T1 is a drum), and is given back */
     h1_init(SRATE);
     h1_control_set(H1_ENC_PRESET, IN_URCHIN);
     go(50);
     into_seq();
     go(20);
-    ok_in = picked_inst() == 6;                  /* T1 BONK */
+    ok_in = picked_inst() == IN_URCHIN;          /* on a track of its own */
     out_of_seq();
     go(20);
-    gate_result(ok_in && h1_instrument() == IN_URCHIN, "sound_path", "no_track_has_it_t1_and_home_is_given_back", "inst", h1_instrument());
+    gate_result(ok_in && h1_instrument() == IN_URCHIN, "sound_path", "no_track_has_it_it_takes_a_synth_track_and_home_is_given_back", "inst", h1_instrument());
 
     /* a second visit picks again (not the track left on last time) */
     h1_init(SRATE);

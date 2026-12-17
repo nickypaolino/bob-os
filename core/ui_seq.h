@@ -44,7 +44,8 @@ int      ui_seq_away(void);               /* on a normal page, opened from the s
 void     ui_seq_leave(void);              /* for a page */
 void     ui_seq_return(void);             /* from it */
 void     ui_seq_track(uint8_t *inst, uint8_t *algo);   /* the picked track's */
-void     ui_seq_pick(uint8_t inst);       /* on the way in: the lowest track with this instrument, else T1 */
+uint8_t  ui_seq_trk(void);                  /* the picked track */
+void     ui_seq_pick(uint8_t inst);       /* on the way in: the lowest track holding it, else it goes onto a track of its kind */
 uint8_t  ui_seq_mode(void);
 int      ui_seq_rec(void);                /* 0 keys only, 1 writing steps, 2 LIVE, 3 LIVE armed (waits for a key) */
 void     ui_seq_draw_active(void);

@@ -834,29 +834,37 @@ SMALL void ui_seq_open_chain(void)
 }
 SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; }
 SMALL void ui_seq_return(void) { away = 0; }
+SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
 SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
 {
     const SeqTrack *tr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
     *inst = tr->inst;
     *algo = tr->algo;
 }
-/* Entering the sequencer: the lowest track that plays this instrument (the one the player was on), else T1 */
+/* Entering the sequencer lands on the track of the instrument the player was on (the instrument only, not its
+ * algorithm): the lowest track holding it. If none does, the instrument goes onto a track of its own kind (drum
+ * or synth): the track last picked if it is of that kind, else the first of that kind. Steps stay; no pop-up. */
 SMALL void ui_seq_pick(uint8_t inst)
 {
     const SeqPat *pat = seq_live_pat(uisq.pat);
     uint8_t t;
+    int kind = seq_inst_is_drum(inst);
     for (t = 0; t < SQ_NTRK; t++)
-        if (pat->trk[t].inst == inst)
-            break;
-    uisq.trk = t < SQ_NTRK ? t : 0;
-    if (t == SQ_NTRK && !seq_inst_is_drum(pat->trk[0].inst)) {   /* nobody holds it: T1, and T1 is a drum machine (an old song's synth goes back to BONK, steps kept) */
-        int b;
-        for (b = 0; b < NINST && insts[b] != &inst_bonk; b++) ;
-        if (b < NINST) {
-            SeqPat *ep = seq_edit_pat(uisq.pat);
-            seq_track_set_inst(ep, 0, (uint8_t)b, 0);
-            seq_commit_pat(uisq.pat);
+        if (pat->trk[t].inst == inst) {
+            uisq.trk = t;
+            return;
         }
+    if (seq_inst_is_drum(pat->trk[uisq.trk].inst) != kind) {
+        for (t = 0; t < SQ_NTRK && seq_inst_is_drum(pat->trk[t].inst) != kind; t++) ;
+        if (t == SQ_NTRK)
+            return;                              /* (no track of its kind at all: the hand takes the picked track's) */
+        uisq.trk = t;
+    }
+    {
+        SeqPat *ep = seq_edit_pat(uisq.pat);
+        undo_mark(UNDO_TAG(U_INST, uisq.trk, 0));
+        seq_track_set_inst(ep, uisq.trk, inst, 0);
+        seq_commit_pat(uisq.pat);
     }
 }
 SMALL int ui_seq_punching(void) { return sq_punch_held; }
