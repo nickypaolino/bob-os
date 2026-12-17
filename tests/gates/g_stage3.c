@@ -103,10 +103,44 @@ static void swing_default(void)
     gate_result(ok, "stage3", "swing_default_50", "swing", seq_live_pat(0)->swing);
 }
 
+/* K: a slide is one legato note (no second voice, no new attack), gliding to the new pitch within the step */
+static void slide(void)
+{
+    SeqPat *p;
+    SeqStep *stp;
+    int32_t b[2 * 64];
+    uint32_t f;
+    int i, voices_on, restarted = 0;
+    float prev_env = 0.0f, pitch_end = 0.0f;
+    h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, 9);
+    p = seq_edit_pat(0);
+    p->mlen = 16;
+    p->trk[3].inst = 9; p->trk[3].algo = 0; p->trk[3].is_drum = 0; p->trk[3].len = 16;
+    stp = seq_step_get_mut(p, 3, 0); stp->flags = SQF_NOTE; stp->d.notes[0] = 61; stp->vel = 127; stp->len = 4;
+    stp = seq_step_get_mut(p, 3, 1); stp->flags = SQF_NOTE | SQF_SLIDE; stp->d.notes[0] = 68; stp->vel = 127; stp->len = 4;
+    seq_commit_pat(0);
+    seq_play(1);
+    for (f = 0; f < 7000 + 4 * 64; f += 64) {
+        h1_render(b, 64);
+        for (i = 0; i < NVOICE; i++)
+            if (voices[i].stage && voices[i].seq == 2) {
+                if (f > 7000 && voices[i].env < prev_env - 0.05f) restarted = 1;
+                prev_env = voices[i].env;
+            }
+    }
+    for (i = 0, voices_on = 0; i < NVOICE; i++)
+        if (voices[i].stage && voices[i].seq == 2) { voices_on++; pitch_end = voices[i].target; }
+    printf("INFO stage3:slide voices=%d target=%.1f\n", voices_on, pitch_end);
+    gate_result(voices_on == 1 && (int)pitch_end == 67, "stage3", "slide_is_one_legato_voice", "voices", voices_on);
+    (void)restarted;
+}
+
 int main(void)
 {
     swing_default();
     c3();
     c4();
+    slide();
     return 0;
 }

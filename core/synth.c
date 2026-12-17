@@ -1989,6 +1989,27 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             if (!nv || (skip >> i & 1u)) continue;
             {
                 int note = (int)nv - 1;
+                if (i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
+                    /* a slide is one legato note: the voice still holding (or just letting go of) the last one
+                     * glides to this pitch, with no new attack and no second voice ringing out beside it */
+                    for (t = 0; t < NSYN; t++) {
+                        Voice *pv = &voices[t];
+                        if (pv->stage && pv->seq == V_SEQ && pv->trk == (uint8_t)(VT_SEQ | ev->trk) && pv->part == part &&
+                            pv->note == sq_prev_note[ev->trk] - 1 && pv->env > 0.002f) {
+                            pv->target = (f32)note;
+                            pv->glide = 1;
+                            pv->note = (uint8_t)note;
+                            pv->gate = 1;
+                            if (pv->stage == 4) pv->stage = 3;
+                            sq_gate[t] = gframes;
+                            pv->serial++;
+                            sq_prev_note[ev->trk] = nv;
+                            break;
+                        }
+                    }
+                    if (t < NSYN)
+                        continue;
+                }
                 voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = 0; t < NSYN; t++)
                     if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part &&
