@@ -123,6 +123,17 @@ int main(void)
             if (strstr(T[i].s, "STOP FIRST")) { found = 1; bottom = T[i].y1; }
         gate_result(found && bottom <= 194.0f - 5.0f, "layout", "songs_prompt_keeps_5px_above_the_hairline", "bottom", bottom);
     }
+    /* (4) the grid with REC off says how to record live, clear of every other word and of the hairline */
+    fresh();
+    frame();
+    {
+        int a = -1, clash = 0;
+        for (i = 0; i < nt; i++)
+            if (strstr(T[i].s, "REC+PLAY: LIVE")) a = i;
+        for (i = 0; a >= 0 && i < nt; i++)
+            if (i != a && hit(a, i)) clash++;
+        gate_result(a >= 0 && clash == 0 && T[a].y1 <= 194.0f - 3.0f, "layout", "grid_hint_says_rec_play_live_clear_of_all", "clashes", a < 0 ? -1 : clash);
+    }
     gate_result(text_bad == 0, "layout", "every_word_is_in_the_font_and_in_bounds", "bad", text_bad);
     return 0;
 }
