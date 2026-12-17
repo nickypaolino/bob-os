@@ -1,0 +1,90 @@
+/* Gate: controls and gestures of the sequencer (stage 2 of fix round 1): black keys and white keys without REC,
+ * SELECT on every screen, PRESETS and ALGO, the EDIT overlay, GLO taps, LEDs and REC state, undo of a take. */
+#include "gate_common.h"
+#include "../../core/seq.h"
+#include "../../core/ui_seq.h"
+
+static void go(int frames)
+{
+    static uint32_t ms = 5000;
+    static int32_t out[512];
+    int i;
+    for (i = 0; i < frames; i++) {
+        h1_render(out, 256);
+        h1_frame(ms += 17);
+    }
+}
+static void press(int b) { h1_button(b, 1); go(3); }
+static void rel(int b) { h1_button(b, 0); go(3); }
+static void tap_b(int b) { press(b); rel(b); }
+static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
+static void enter_plain(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); go(20); }   /* REC off */
+static void to_track(int t)                         /* T1..T8 by SEL and a white key, back to the grid */
+{
+    static const int W[8] = {0, 2, 4, 6, 7, 9, 11, 12};
+    tap_b(H1_BTN_SEL); key_tap(W[t]); tap_b(H1_BTN_SEL);
+}
+static uint32_t triggers(void)
+{
+    uint32_t n = 0;
+    int i;
+    for (i = 0; i < NVOICE; i++) n += voices[i].serial;
+    return n;
+}
+static uint16_t lanes_at(int trk, int s)
+{
+    const SeqStep *stp = seq_step_get(seq_live_pat(0), (uint8_t)trk, (uint8_t)s);
+    return stp && (stp->flags & SQF_NOTE) ? stp->d.lane_mask : 0;
+}
+static int pick_inst(void) { uint8_t i, a; ui_seq_track(&i, &a); return i; }
+
+/* 1. black keys pick a lane and white keys write steps on a drum track, REC off; a synth track plays, and a held key locks */
+static void keys_without_rec(void)
+{
+    uint32_t n0;
+    const SeqStep *stp;
+
+    h1_init(SRATE);
+    go(100);
+    enter_plain();
+    n0 = triggers();
+    key_tap(5);                                   /* black key 3: the clap (lane 3) */
+    key_tap(0);                                   /* step 1 */
+    gate_result(lanes_at(0, 0) == 1u << 3, "controls", "drum_black_key_picks_with_rec_off", "mask", lanes_at(0, 0));
+    key_tap(3);                                   /* black key 2: the snare (lane 2) */
+    key_tap(2);                                   /* step 2 */
+    gate_result(lanes_at(0, 1) == 1u << 2, "controls", "drum_white_key_writes_with_rec_off", "mask", lanes_at(0, 1));
+
+    h1_init(SRATE);                               /* and while it plays */
+    go(100);
+    enter_plain();
+    tap_b(H1_BTN_PLAY);
+    go(30);
+    key_tap(8);                                   /* black key 4 (lane 6) */
+    key_tap(4);                                   /* step 3 */
+    gate_result(lanes_at(0, 2) == 1u << 6, "controls", "drum_black_key_picks_while_playing", "mask", lanes_at(0, 2));
+    tap_b(H1_BTN_PLAY);
+
+    h1_init(SRATE);                               /* a synth track: a tap plays the note, writes nothing */
+    go(100);
+    enter_plain();
+    to_track(4);
+    n0 = triggers();
+    key_tap(0);
+    gate_result(triggers() - n0 == 1u && seq_live_pat(0)->step_used == 0, "controls", "synth_tap_plays_and_writes_nothing", "used", seq_live_pat(0)->step_used);
+    h1_key(0, 1); go(3);                          /* held, with a knob: a lock on that step */
+    h1_encoder(H1_ENC_K3, 5); go(3);
+    h1_key(0, 0); go(3);
+    stp = seq_step_get(seq_live_pat(0), 4, 0);
+    gate_result(stp && stp->lock_head != SQ_LOCK_NONE, "controls", "synth_held_key_and_knob_locks_with_rec_off", "step", stp != NULL);
+    n0 = triggers();
+    key_tap(2);
+    key_tap(2);
+    gate_result(triggers() - n0 == 2u && !seq_step_get(seq_live_pat(0), 4, 1), "controls", "synth_taps_after_a_hold_still_play_only", "starts", triggers() - n0);
+}
+
+int main(void)
+{
+    keys_without_rec();
+    return 0;
+}

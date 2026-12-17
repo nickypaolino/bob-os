@@ -106,6 +106,7 @@ static void rec_states(void)
     go(100);
     enter_seq();
     tap_b(H1_BTN_REC);                            /* REC off */
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4, a synth (a drum track writes steps without REC) */
     key_tap(0); key_tap(7); key_tap(4);
     gate_result(seq_live_pat(0)->step_used == 0, "ui_seq", "rec_off_keys_write_nothing", "used", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_REC);

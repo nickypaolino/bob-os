@@ -1379,8 +1379,12 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         edit_down = 2;
     for (h = 0; h < SQ_NHELD; h++)
         if (sq_held[h].key == key + 1) {
-            if (!down)
+            if (!down) {
+                int w = white_idx(key);
                 live_release(h);
+                if (w >= 0)
+                    held_keys &= (uint16_t)~(1u << w);   /* (a note played on a synth grid held its step: let go) */
+            }
             return 1;
         }
     if (!down || away || (uisq.mode != UISQ_SOUND && (uisq.mode != UISQ_GRID || uisq.rec_mode == 1)) ||
@@ -1392,6 +1396,8 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
     }
     p = seq_playing() ? seq_cur_pat() : uisq.pat;
     tr = &seq_live_pat(p)->trk[uisq.trk];
+    if (uisq.mode == UISQ_GRID && uisq.rec_mode != 2 && tr->is_drum)
+        return 0;                                    /* a drum grid: black keys pick a lane, white keys write steps (no REC) */
     if (tr->is_drum) {
         note = 60 + note % 12;                       /* (the pitch the pattern will play it at) */
         if (uisq.mode == UISQ_SOUND) {               /* the black keys pick the drum, any key plays it */
@@ -1404,6 +1410,17 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         sq_last_note = (uint8_t)note;
     }
     h = hand_note(key, p, note, vel);
+    if (h >= 0 && uisq.mode == UISQ_GRID && uisq.rec_mode == 0 && white_idx(key) >= 0) {
+        /* a synth grid with REC off: the key plays; held, it is also that step, for a knob's lock */
+        if (!held_here())
+            held_keys = 0, hold_n++;
+        hold_page = uisq.page;
+        hold_trk = uisq.trk;
+        hold_pat = uisq.pat;
+        held_keys |= (uint16_t)(1u << white_idx(key));
+        held_fresh &= (uint16_t)~(1u << white_idx(key));
+        held_used &= (uint16_t)~(1u << white_idx(key));
+    }
     if (h >= 0 && uisq.mode == UISQ_GRID && uisq.rec_mode == 2 && seq_playing())
         sq_held[h].step = live_write(p, note, vel, &sq_held[h].fresh);
     return 1;
