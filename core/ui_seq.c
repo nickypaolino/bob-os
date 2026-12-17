@@ -1829,6 +1829,115 @@ SMALL int ui_seq_encoder(int enc, int d)
     return 1;
 }
 
+/* ---- every knob as a number, for the simulator's sliders and the screen reader (h1_control): what the sequencer's
+ * encoders are tied to right now, as ui_seq_encoder takes them. Returns 0 when the sequencer does not own the knob
+ * (not open; or away, where only SELECT, PRESET and ALGO are its). ---------------------------------------- */
+SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, const char **text)
+{
+    static char buf[H1_NENC][20];
+    const SeqPat *pat;
+    const SeqTrack *tr;
+    const InstDef *def;
+    char *d = buf[enc < 0 || enc >= H1_NENC ? 0 : enc];
+    int val = 0, a = 0, b = 0, k = enc - H1_ENC_K1;
+    const char *nm = "", *tx = d;
+    if (uisq.mode == UISQ_NONE || enc < 0 || enc >= H1_NENC)
+        return 0;
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT)
+        return 0;
+    d[0] = 0;
+    pat = seq_live_pat(uisq.pat);
+    tr = &pat->trk[uisq.trk];
+    def = insts[tr->inst];
+    if (enc == H1_ENC_SELECT) {
+        val = (int)uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK";
+        u_puti(u_puts(d, "T"), val);
+    } else if (enc == H1_ENC_PRESET) {
+        val = tr->inst; b = NINST - 1; nm = "PRESETS"; tx = def->name;
+    } else if (enc == H1_ENC_ALGO) {
+        val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = def->algo[tr->algo];
+    } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2))) {
+        uint8_t kn[4];                               /* the sound (a held step's lock, else the track's) */
+        sound_knobs(pat, uisq.trk, uisq.lane, kn);
+        val = uisq.mode == UISQ_GRID && held_here() ? step_knob(pat, uisq.hold_step != 0xFFu ? uisq.hold_step : (uint8_t)(hold_page * 16u), k) : kn[k];
+        b = 100; nm = def->knob[k];
+        u_puti(d, val);
+    } else if (uisq.mode == UISQ_GRID) {
+        static const char *const N[4] = {"LEN", "SPEED", "SWING", "PATTERN LEN"};
+        nm = N[k];
+        if (k == 0) { val = tr->len; a = 1; b = SQ_NSTEP; u_puti(d, val); }
+        else if (k == 1) { val = tr->speed; b = SQ_NSPEED - 1; tx = SPD_NM[tr->speed < SQ_NSPEED ? tr->speed : SQ_SPD_1]; }
+        else if (k == 2) { val = pat->swing; a = 50; b = 80; u_puts(u_puti(d, val), "%"); }
+        else { val = pat->mlen; a = 1; b = SQ_NSTEP; u_puti(d, val); }
+    } else if (uisq.mode == UISQ_TRACKS) {
+        static const char *const N[4] = {"LEVEL", "PAN", "REVERB SEND", "DELAY SEND"};
+        nm = N[k]; b = 100;
+        val = k == 0 ? tr->level : k == 1 ? tr->pan : k == 2 ? tr->rev_send : tr->del_send;
+        if (k == 1) { a = -50; b = 50; }
+        u_puti(d, val);
+    } else if (uisq.mode == UISQ_EUCLID) {
+        static const char *const N[4] = {"PULSES", "STEPS", "ROTATION", "PROBABILITY"};
+        nm = N[k];
+        if (k == 0) { val = uisq.euc_pulses; b = uisq.euc_steps; }
+        else if (k == 1) { val = uisq.euc_steps; a = 1; b = SQ_NSTEP; }
+        else if (k == 2) { val = uisq.euc_rot; b = uisq.euc_steps - 1; }
+        else if (tr->is_drum) { val = uisq.lane + 1; a = 1; b = SQ_NLANE; nm = "LANE"; }
+        else { val = uisq.euc_prob; b = 100; }
+        u_puti(d, val);
+    } else if (uisq.mode == UISQ_TRIG) {
+        const SeqStep *stp = seq_step_get(pat, uisq.trk, uisq.step);
+        static const char *const N0[4] = {"NOTE", "VELOCITY", "LENGTH", "MICROTIMING"};
+        static const char *const N1[4] = {"CONDITION", "SLIDE", "RATCHETS", "RATCHET RATE"};
+        nm = uisq.trig_page ? N1[k] : N0[k];
+        if (stp && !uisq.trig_page) {
+            if (k == 0) { val = stp->d.notes[0] ? stp->d.notes[0] - 1 : sq_last_note; a = 12; b = 108; }
+            else if (k == 1) { val = stp->vel; a = 1; b = 127; }
+            else if (k == 2) { val = stp->len; a = 1; b = 64; }
+            else { val = stp->micro; a = -23; b = 23; }
+            u_puti(d, val);
+        } else if (stp) {
+            if (k == 0) {
+                for (val = NCOND - 1; val > 0 && COND_LIST[val] != stp->cond; val--)
+                    ;
+                b = NCOND - 1; cond_name(d, stp->cond);
+            } else if (k == 1) { val = (stp->flags & SQF_SLIDE) != 0; b = 1; tx = val ? "ON" : "OFF"; }
+            else if (k == 2) { val = stp->ratchet; a = 1; b = 8; u_puti(d, val); }
+            else { val = stp->rat_rate; b = 2; u_puti(d, val); }
+        }
+    } else if (uisq.mode == UISQ_SIDE) {
+        static const char *const N[4] = {"THRESHOLD", "RATIO", "RELEASE", "MIX"};
+        static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
+        val = seq_chain_live()->sc[k]; a = LO[k]; b = HI[k]; nm = N[k];
+        u_puti(d, val);
+    }
+    if (v) *v = val;
+    if (lo) *lo = a;
+    if (hi) *hi = b;
+    if (name) *name = nm;
+    if (text) *text = tx;
+    return 1;
+}
+
+/* a slider's value: turned there one detent at a time by ui_seq_encoder itself, so the undo mark, the clamps and
+ * the toasts are a real turn's. Stops at the value, at its nearest (a knob that moves by 2), or when a turn
+ * changes nothing. */
+SMALL int ui_seq_control_set(int enc, int want)
+{
+    int cur, lo, hi, n, dir, nv;
+    if (!ui_seq_control(enc, &cur, &lo, &hi, 0, 0))
+        return 0;
+    want = iclamp(want, lo, hi);
+    dir = want > cur ? 1 : -1;
+    for (n = 0; n < 130 && cur != want; n++) {
+        ui_seq_encoder(enc, dir);
+        ui_seq_control(enc, &nv, 0, 0, 0, 0);
+        if (nv == cur || (nv - want) * dir > 0)
+            break;
+        cur = nv;
+    }
+    return 1;
+}
+
 SMALL uint32_t ui_seq_key_leds(void)
 {
     uint32_t m = 0;

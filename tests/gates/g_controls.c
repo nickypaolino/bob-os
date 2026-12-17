@@ -275,6 +275,35 @@ static void leds_and_rec(void)
     gate_result(n >= 1 && steps_on(0) == 0, "controls", "rec_edit_undoes_the_notes_after_an_undo_in_a_take", "steps", steps_on(0));
 }
 
+/* 7. the sequencer's knobs as numbers (the simulator's sliders, the screen reader): SELECT is the track, K1-K4 what the
+ * strip shows, and a set is a turn's (its undo mark) */
+static int trk_len(int t) { return seq_live_pat(0)->trk[t].len; }
+static void sequencer_controls_report(void)
+{
+    int lo, hi, v;
+    const char *nm, *tx;
+    h1_init(SRATE);
+    go(100);
+    enter_plain();
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(nm && !strcmp(nm, "TRACK") && v == 1 && lo == 1 && hi == 8, "controls", "seq_select_reports_the_track", "v", v);
+    v = h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
+    gate_result(nm && !strcmp(nm, "LEN") && v == trk_len(0) && lo == 1 && hi == 64, "controls", "seq_k1_reports_len_on_the_grid", "v", v);
+    h1_control_set(H1_ENC_K1, 8);
+    gate_result(trk_len(0) == 8 && h1_control(H1_ENC_K1, 0, 0, 0, 0) == 8, "controls", "seq_slider_sets_len", "len", trk_len(0));
+    press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);
+    gate_result(trk_len(0) != 8, "controls", "seq_slider_set_takes_the_undo_mark", "len", trk_len(0));
+    h1_control_set(H1_ENC_SELECT, 3);
+    v = h1_control(H1_ENC_SELECT, 0, 0, 0, &tx);
+    gate_result(v == 3 && tx && !strcmp(tx, "T3"), "controls", "seq_slider_picks_the_track", "v", v);
+    h1_control(H1_ENC_K1, 0, 0, &nm, 0);
+    tap_b(H1_BTN_SEL); go(5);                    /* the tracks screen: K1 is the level */
+    h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
+    gate_result(nm && !strcmp(nm, "LEVEL") && hi == 100, "controls", "seq_tracks_k1_reports_level", "hi", hi);
+    h1_control_set(H1_ENC_K1, 40);
+    gate_result(h1_control(H1_ENC_K1, 0, 0, 0, 0) == 40, "controls", "seq_slider_sets_level", "v", h1_control(H1_ENC_K1, 0, 0, 0, 0));
+}
+
 int main(void)
 {
     keys_without_rec();
@@ -283,5 +312,6 @@ int main(void)
     edit_overlay();
     glo_taps();
     leds_and_rec();
+    sequencer_controls_report();
     return 0;
 }

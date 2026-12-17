@@ -53,6 +53,8 @@ int      ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms);
 /* LIVE REC: the key plays the selected track and is written into the pattern; 1 when taken (down or up) */
 int      ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held);
 int      ui_seq_encoder(int enc, int d);
+int      ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, const char **text);   /* 1 if the sequencer owns the knob */
+int      ui_seq_control_set(int enc, int v);
 void     ui_seq_hold(uint32_t rec_ms);      /* REC is down, for this long: each frame (ui.c holds) */
 uint32_t ui_seq_key_leds(void);
 void     ui_seq_open_chain(void);        /* SEQ was tapped once: the patterns screen */

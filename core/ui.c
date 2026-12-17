@@ -1271,6 +1271,13 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     char *d;
     if (enc < 0 || enc >= H1_NENC)
         return 0;
+    if (ui_seq_control(enc, &v, &a, &b, &nm, &tx)) {     /* (the sequencer's: what ui_seq_encoder turns) */
+        if (lo) *lo = a;
+        if (hi) *hi = b;
+        if (name) *name = nm;
+        if (text) *text = tx;
+        return v;
+    }
     d = buf[enc];
     d[0] = 0;
     tx = d;
@@ -1319,6 +1326,12 @@ SMALL void h1_control_set(int enc, int v)
 {
     if (enc < 0 || enc >= H1_NENC)
         return;
+    if (ui_seq_control(enc, 0, 0, 0, 0, 0)) {    /* the sequencer's knob: a turn's way, as h1_encoder takes it */
+        seq_tap_flush();
+        ui_seq_control_set(enc, v);
+        hand_to_track();
+        return;
+    }
     switch (enc) {
     case H1_ENC_PRESET:
         v = iclamp(v, 0, NINST - 1);
