@@ -83,8 +83,45 @@ static void keys_without_rec(void)
     gate_result(triggers() - n0 == 2u && !seq_step_get(seq_live_pat(0), 4, 1), "controls", "synth_taps_after_a_hold_still_play_only", "starts", triggers() - n0);
 }
 
+/* 2. SELECT changes the track on every screen, and on a page opened from the sequencer */
+static void select_everywhere(void)
+{
+    static const int PGB[5] = {H1_BTN_FX, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP};
+    static const char *const SCR[8] = {"grid", "tracks", "sound", "side", "chain", "euclid", "trig", "song"};
+    char item[48];
+    int i, was;
+
+    for (i = 0; i < 8; i++) {
+        h1_init(SRATE);
+        go(100);
+        enter_plain();
+        if (i == 1) tap_b(H1_BTN_SEL);
+        if (i == 2) tap_b(H1_BTN_EDIT);
+        if (i == 3) { tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); }
+        if (i == 4) { tap_b(H1_BTN_SEQ); go(80); }
+        if (i == 5) { press(H1_BTN_SEQ); tap_b(H1_BTN_ARP); rel(H1_BTN_SEQ); }
+        if (i == 6) { press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT); }
+        if (i == 7) tap_b(H1_BTN_SAVE);
+        was = pick_inst();
+        h1_encoder(H1_ENC_SELECT, 1); go(3);
+        snprintf(item, sizeof item, "select_changes_the_track_on_%s", SCR[i]);
+        gate_result(pick_inst() != was, "controls", item, "inst", pick_inst());
+    }
+    for (i = 0; i < 5; i++) {
+        h1_init(SRATE);
+        go(100);
+        enter_plain();
+        tap_b(PGB[i]); go(3);
+        was = pick_inst();
+        h1_encoder(H1_ENC_SELECT, 1); go(3);
+        snprintf(item, sizeof item, "select_changes_the_track_on_page_%d", i);
+        gate_result(pick_inst() != was && ui_seq_away(), "controls", item, "inst", pick_inst());
+    }
+}
+
 int main(void)
 {
     keys_without_rec();
+    select_everywhere();
     return 0;
 }

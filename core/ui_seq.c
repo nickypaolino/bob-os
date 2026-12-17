@@ -1659,7 +1659,7 @@ SMALL int ui_seq_encoder(int enc, int d)
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     if (edit_down)
         edit_down = 2;
-    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT) return 0;   /* (SELECT picks the track on a page too) */
     if (enc == H1_ENC_SELECT) {                      /* the track, T1..T8 */
         uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
         if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
