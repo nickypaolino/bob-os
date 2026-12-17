@@ -112,3 +112,18 @@ Within 2 to 5 % of stock. Render plus frame with eight sequencer tracks playing 
 ### Left for others
 - Stage 2: step LEDs vanishing on stop (K), REC LED stuck, whole LED bar in a live take.
 - Not done: N2 (swing plus late micro on a last step), the T1-ducks-itself change.
+
+## Merge reconciliation (stages 1, 2 and 3 on rebuild/fix1)
+
+After the merge `sh tests/run_gates.sh` showed 12 NEW-FAIL. All 12 were stale gate setups; no firmware bug was found and
+no firmware was changed. No gate was weakened: each repaired gate still asserts its original claim, and each fails
+again if its repair is reverted (checked by reverting). No golden, baseline or `known_stock.txt` was edited.
+
+| Failures | Cause | Fix | Kind |
+|---|---|---|---|
+| controls: `drum_black_key_picks_with_rec_off`, `drum_white_key_writes_with_rec_off`, `drum_black_key_picks_while_playing`, `a_drum_step_of_another_lane_is_half_lit`, `a_stopped_take_keeps_its_steps_shown`, `rec_edit_undoes_the_notes_after_an_undo_in_a_take` | Stage 2 assumed entering the sequencer opens T1 (a drum track). Stage 1 now picks the track holding the home instrument; the default home instrument COZY opens T5, a synth, where keys play and write nothing | `enter_plain()` in `g_controls.c` starts on T1's instrument (BONK) as stage 1 did for the older gates | stale gate |
+| sound_path: `same_tone_bonk_knobs_50`, `same_tone_bonk_knobs_85`, `ten_drum_keys_in_seq_do_not_clip` | Stage 2: on a drum grid white keys write steps and play nothing (by design), so the "key played in the sequencer" was silent | In the sequencer these cases play through LIVE REC (REC + PLAY), where drum keys sound. BONK at home and in the sequencer is bit-identical (diff ratio 0); ten drum keys peak 0.6219, no clip | stale gate |
+| sound_path: `after_presets_while_playing_`, `after_track_changes_`, `after_all_sounds_as_a_fresh_start` | The disturbance tapped key 7 on T1 (BONK) to play it; that now writes or removes the kick on step 5, and re-adding it gives a default velocity and length, so the pattern and its tail differ from a fresh start | New `play_key()`: on a drum track it taps an empty step twice (written, then taken out); on a synth track it plays as before. Home loudness is back within 0.3 to 1 % of a fresh start | stale gate |
+
+Side note, not changed: on a drum track, tapping a white key on a step that holds a note removes it, and tapping it again puts
+it back with default velocity and length, not the old values (stage 2 behaviour). Owner to decide if that matters.
