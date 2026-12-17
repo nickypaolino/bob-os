@@ -145,15 +145,16 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
         if (i == (int)v->page) g_disc(px, 31.0f, 3.0f, 1.0f);
         else g_ring(px, 31.0f, 2.8f, 1.0f, 0.38f);
     }
-    if (v->rec_mode)
-        g_disc(180.0f, 16.0f, 4.0f, v->rec_mode == 2 ? 1.0f : 0.8f);
-    if (v->rec_mode == 2)
-        g_text(172.0f, 12.0f, armed ? "ARMED" : "LIVE", 8.0f, 1.3f, 1.0f, 2);
-    else if (!v->rec_mode && v->mode == UISQ_GRID && !fill_down)
-        g_text(172.0f, 12.0f, "KEYS", 8.0f, 1.3f, 0.6f, 2);
-    if (fill_down) {                             /* (over everything else up there) */
-        g_rect(116.0f, 8.0f, 34.0f, 16.0f, 0.3f);
-        g_text(133.0f, 12.0f, "FILL", 8.0f, 1.6f, 1.0f, 1);
+    if (fill_down) {                             /* FILL takes the right status slot (the REC dot and its word give way) */
+        g_rect(176.0f, 8.0f, 34.0f, 16.0f, 0.3f);
+        g_text(193.0f, 12.0f, "FILL", 8.0f, 1.6f, 1.0f, 1);
+    } else {
+        if (v->rec_mode)
+            g_disc(180.0f, 16.0f, 4.0f, v->rec_mode == 2 ? 1.0f : 0.8f);
+        if (v->rec_mode == 2)
+            g_text(172.0f, 12.0f, armed ? "ARMED" : "LIVE", 8.0f, 1.3f, 1.0f, 2);
+        else if (!v->rec_mode && v->mode == UISQ_GRID)
+            g_text(172.0f, 12.0f, "KEYS", 8.0f, 1.3f, 0.6f, 2);
     }
     g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
 }
@@ -239,7 +240,7 @@ SMALL static void draw_grid(const UiSeqView *v)
         if (locked) g_disc(x + 7.0f, y + 45.0f, 2.0f, 0.9f);
         if (slide)  g_line(x + 13.0f, y + 45.0f, x + 20.0f, y + 45.0f, 1.8f, 0.9f);
         if (active && stp->cond != SQC_ALWAYS)
-            g_text(x + 12.0f, y + 56.0f, "IF", 5.5f, 0.9f, 0.7f, 1);
+            g_text(x + 12.0f, y + 31.0f, "IF", 5.5f, 0.9f, 0.7f, 1);
         if (play)   g_rect(x + 3.0f, y + 50.0f, 18.0f, 3.0f, 1.0f);
     }
 
@@ -545,7 +546,7 @@ SMALL static void draw_song(const UiSeqView *v)
     g_text(120.0f, 142.0f, song_want ? "SAVING..." : song_ask == 1 ? "SAVE AGAIN: REPLACE" :
            song_ask == 2 ? "EDIT AGAIN: LOAD" : "SAVE: KEEP IT HERE", 10.0f, 1.5f, 1.0f, 1);
     g_text(120.0f, 162.0f, song_ask == 2 ? "WHAT IS NOT SAVED IS LOST" : "EDIT: LOAD IT", 8.0f, 1.2f, 0.8f, 1);
-    g_text(120.0f, 186.0f, "STOP FIRST  HOME: BACK", 7.0f, 1.0f, 0.55f, 1);
+    g_text(120.0f, 178.0f, "STOP FIRST  HOME: BACK", 7.0f, 1.0f, 0.55f, 1);
     draw_strip4("KEY 1-2", "SLOT", "SAVE", "SAVE", "EDIT", "LOAD", "HOME", "BACK");
 }
 
