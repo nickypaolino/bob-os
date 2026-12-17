@@ -46,6 +46,42 @@ static void home_round_trip(void)
     gate_result(tw >= 0 && ok, "ui_seq", "home_gets_its_instrument_back", "inst", h1_instrument());
 }
 
+/* Entering never lands on a leftover odd instrument: no track holds HOME's instrument -> T1, and T1 is a drum machine;
+ * a track that holds it -> that track */
+static void enter_lands(void)
+{
+    int tw = -1, co = -1, i, ok1, ok2;
+    SeqPat *p;
+    uint8_t a, b;
+    for (i = 0; i < h1_instrument_count(); i++) {
+        if (!strcmp(h1_instrument_name(i), "TWANG")) tw = i;
+        if (!strcmp(h1_instrument_name(i), "COZY")) co = i;
+    }
+    h1_init(SRATE);
+    go(100);
+    p = seq_edit_pat(0);
+    seq_track_set_inst(p, 0, (uint8_t)co, 0);    /* T1 left on a synth */
+    seq_commit_pat(0);
+    tap_b(H1_BTN_HOME);
+    h1_control_set(H1_ENC_PRESET, tw);
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    ui_seq_track(&a, &b);
+    ok1 = ui_seq_mode() && seq_inst_is_drum(a) && seq_inst_is_drum(h1_instrument());
+    gate_result(tw >= 0 && co >= 0 && ok1, "ui_seq", "enter_with_no_holder_lands_on_a_drum_t1", "inst", a);
+    tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
+    h1_init(SRATE);
+    go(100);
+    p = seq_edit_pat(0);
+    seq_track_set_inst(p, 4, (uint8_t)co, 0);    /* T5 holds the home instrument */
+    seq_commit_pat(0);
+    tap_b(H1_BTN_HOME);
+    h1_control_set(H1_ENC_PRESET, co);
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    ui_seq_track(&a, &b);
+    ok2 = ui_seq_mode() && a == co && h1_instrument() == co;
+    gate_result(ok2, "ui_seq", "enter_lands_on_the_track_that_holds_home_t5", "inst", a);
+}
+
 /* The buttons: nothing stuck and nothing carried from one screen into another */
 static void buttons(void)
 {
@@ -816,6 +852,7 @@ int main(void)
     gate_result(1, "ui_seq", "perf_hud_draws_cleanly", "ok", 1);
     buttons();
     home_round_trip();
+    enter_lands();
     rec_states();
     live();
     drum_pitch();

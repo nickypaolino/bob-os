@@ -849,6 +849,15 @@ SMALL void ui_seq_pick(uint8_t inst)
         if (pat->trk[t].inst == inst)
             break;
     uisq.trk = t < SQ_NTRK ? t : 0;
+    if (t == SQ_NTRK && !seq_inst_is_drum(pat->trk[0].inst)) {   /* nobody holds it: T1, and T1 is a drum machine (an old song's synth goes back to BONK, steps kept) */
+        int b;
+        for (b = 0; b < NINST && insts[b] != &inst_bonk; b++) ;
+        if (b < NINST) {
+            SeqPat *ep = seq_edit_pat(uisq.pat);
+            seq_track_set_inst(ep, 0, (uint8_t)b, 0);
+            seq_commit_pat(uisq.pat);
+        }
+    }
 }
 SMALL int ui_seq_punching(void) { return sq_punch_held; }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
