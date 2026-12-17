@@ -251,7 +251,7 @@ SMALL static void draw_grid(const UiSeqView *v)
         g_text(120.0f, 183.0f, msg, 9.0f, 1.5f, 1.0f, 1);
     } else if (v->hold_step == 0xFFu) {
         static const char *const HELP[] = {0, "EDIT: SOUND  EDIT+STEP: TRIG", "REC+PLAY: LIVE  HOLD ARP: FILL",
-                                           "HOLD REC: CLEAR  REC+EDIT: UNDO", "SEL: TRACKS  GLO 4 TAPS: TEMPO"};
+                                           "HOLD REC: CLEAR  REC+EDIT: UNDO", "M3: TRACK  GLO 4 TAPS: TEMPO"};
         static const char *const LIVE[] = {"LIVE  K1-K4 RECORD THE SOUND", "PLAY: STOP  REC+EDIT: UNDO"};
         const char *t = v->rec_mode == 2 ? armed ? "PLAY A KEY TO START" : take_turns(LIVE, 2) : take_turns(HELP, 5);
         g_text(120.0f, 184.0f, t ? t : v->rec_mode ? "TAP: STEP  HOLD+KNOB: LOCK" : "TAP REC: WRITE  REC+PLAY: LIVE",
@@ -1706,14 +1706,14 @@ SMALL int ui_seq_encoder(int enc, int d)
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     if (edit_down)
         edit_down = 2;
-    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT) return 0;   /* (SELECT picks the track on a page too) */
-    if (enc == H1_ENC_SELECT) {                      /* the track, T1..T8 */
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT) return 0;   /* (PRESETS picks the track on a page too) */
+    if (enc == H1_ENC_PRESET) {                      /* the track, T1..T8 (the instrument, to the owner) */
         uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
         if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();
         return 1;
     }
-    if (enc == H1_ENC_PRESET) {
+    if (enc == H1_ENC_SELECT) {                      /* SELECT swaps the picked track's instrument */
         preset_turn(d);
         return 1;
     }
@@ -1859,11 +1859,11 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     pat = seq_live_pat(uisq.pat);
     tr = &pat->trk[uisq.trk];
     def = insts[tr->inst];
-    if (enc == H1_ENC_SELECT) {
+    if (enc == H1_ENC_PRESET) {
         val = (int)uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK";
         u_puti(u_puts(d, "T"), val);
-    } else if (enc == H1_ENC_PRESET) {
-        val = tr->inst; b = NINST - 1; nm = "PRESETS"; tx = def->name;
+    } else if (enc == H1_ENC_SELECT) {
+        val = tr->inst; b = NINST - 1; nm = "INST"; tx = def->name;
     } else if (enc == H1_ENC_ALGO) {
         val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = def->algo[tr->algo];
     } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2))) {

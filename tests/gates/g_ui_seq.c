@@ -38,7 +38,7 @@ static void home_round_trip(void)
     algo = h1_control(H1_ENC_ALGO, 0, 0, 0, 0);
     for (t = 0; t < 3; t++) {
         tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
-        h1_encoder(H1_ENC_PRESET, 1 + t);
+        h1_encoder(H1_ENC_SELECT, 1 + t);
         h1_encoder(H1_ENC_ALGO, 1);
         tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
         if (ui_seq_mode() || h1_instrument() != tw || h1_control(H1_ENC_ALGO, 0, 0, 0, 0) != algo) ok = 0;
@@ -348,23 +348,23 @@ static void presets_keep_data(void)
     enter_seq();
     tap_b(H1_BTN_SEL); key_tap(W[5]); tap_b(H1_BTN_SEL);
     key_tap(0);                                   /* a note on ORBIT */
-    h1_encoder(H1_ENC_PRESET, -1);                /* COZY, on T6 itself */
+    h1_encoder(H1_ENC_SELECT, -1);                /* COZY, on T6 itself */
     p = seq_live_pat(0);
-    gate_result(p->trk[5].inst == 0 && seq_step_get(p, 5, 0) != NULL && p->trk[4].inst == 0, "ui_seq", "presets_swaps_the_instrument_in_place", "t6_inst", p->trk[5].inst);
+    gate_result(p->trk[5].inst == 0 && seq_step_get(p, 5, 0) != NULL && p->trk[4].inst == 0, "ui_seq", "select_swaps_the_instrument_in_place", "t6_inst", p->trk[5].inst);
     key_tap(2);                                   /* (still on T6) */
     p = seq_live_pat(0);
-    gate_result(seq_step_get(p, 5, 1) != NULL && seq_step_get(p, 4, 1) == NULL, "ui_seq", "presets_does_not_change_the_track", "t6", seq_step_get(p, 5, 1) != NULL);
-    h1_encoder(H1_ENC_PRESET, 2);                 /* KOI */
+    gate_result(seq_step_get(p, 5, 1) != NULL && seq_step_get(p, 4, 1) == NULL, "ui_seq", "select_does_not_change_the_track", "t6", seq_step_get(p, 5, 1) != NULL);
+    h1_encoder(H1_ENC_SELECT, 2);                 /* KOI */
     p = seq_live_pat(0);
-    gate_result(p->trk[5].inst == 2 && seq_step_get(p, 5, 0) && seq_step_get(p, 5, 1), "ui_seq", "presets_again_keeps_both_notes", "t6_inst", p->trk[5].inst);
+    gate_result(p->trk[5].inst == 2 && seq_step_get(p, 5, 0) && seq_step_get(p, 5, 1), "ui_seq", "select_again_keeps_both_notes", "t6_inst", p->trk[5].inst);
 
     {   int k, bad = 0;                           /* a synth track never becomes a drum track */
         for (k = 0; k < 20; k++) {
-            h1_encoder(H1_ENC_PRESET, k & 1 ? -1 : 1);
+            h1_encoder(H1_ENC_SELECT, k & 1 ? -1 : 1);
             if (seq_inst_is_drum(seq_live_pat(0)->trk[5].inst)) bad++;
         }
-        h1_encoder(H1_ENC_PRESET, 7); h1_encoder(H1_ENC_PRESET, -9);
-        gate_result(!bad && !seq_inst_is_drum(seq_live_pat(0)->trk[5].inst) && seq_step_get(seq_live_pat(0), 5, 0), "ui_seq", "presets_synth_never_becomes_a_drum", "bad", bad);
+        h1_encoder(H1_ENC_SELECT, 7); h1_encoder(H1_ENC_SELECT, -9);
+        gate_result(!bad && !seq_inst_is_drum(seq_live_pat(0)->trk[5].inst) && seq_step_get(seq_live_pat(0), 5, 0), "ui_seq", "select_synth_never_becomes_a_drum", "bad", bad);
     }
 
     h1_init(SRATE);                               /* every track with a note: the same */
@@ -374,7 +374,7 @@ static void presets_keep_data(void)
         tap_b(H1_BTN_SEL); if (t) key_tap(W[t]); tap_b(H1_BTN_SEL);
         key_tap(0);
     }
-    h1_encoder(H1_ENC_PRESET, -3);                /* from T8 PIP to KOI */
+    h1_encoder(H1_ENC_SELECT, -3);                /* from T8 PIP to KOI */
     p = seq_live_pat(0);
     for (t = 0, ok = 1; t < 7; t++)
         if (p->trk[t].inst == 2) ok = 0;
@@ -514,8 +514,8 @@ static void pages_from_seq(void)
     enter_seq();
     tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
     tap_b(H1_BTN_ENV);
-    h1_encoder(H1_ENC_PRESET, 1);
-    gate_result(ui_page() == PG_ENV && h1_instrument() == 10 && seq_live_pat(0)->trk[3].inst == 10, "ui_seq", "presets_on_a_page_moves_the_track_and_keeps_the_page", "inst", h1_instrument());
+    h1_encoder(H1_ENC_SELECT, 1);
+    gate_result(ui_page() == PG_ENV && h1_instrument() == 10 && seq_live_pat(0)->trk[3].inst == 10, "ui_seq", "select_on_a_page_swaps_the_instrument_and_keeps_the_page", "inst", h1_instrument());
 
     h1_init(SRATE);                               /* a sounding note of another track goes on */
     st.seq[6] = 0;                                /* (LAYERS off too) */
@@ -682,12 +682,12 @@ static void select_track(void)
     go(100);
     enter_seq();
     gate_result(h1_instrument() == 6, "ui_seq", "entering_takes_the_tracks_instrument", "inst", h1_instrument());
-    h1_encoder(H1_ENC_SELECT, 1); h1_encoder(H1_ENC_SELECT, 1); h1_encoder(H1_ENC_SELECT, 1);   /* T4 LAVA */
+    h1_encoder(H1_ENC_PRESET, 1); h1_encoder(H1_ENC_PRESET, 1); h1_encoder(H1_ENC_PRESET, 1);   /* T4 LAVA */
     key_tap(0);
-    gate_result(seq_step_get(seq_live_pat(0), 3, 0) != NULL, "ui_seq", "select_knob_picks_the_track", "t4", seq_step_get(seq_live_pat(0), 3, 0) != NULL);
+    gate_result(seq_step_get(seq_live_pat(0), 3, 0) != NULL, "ui_seq", "presets_knob_picks_the_track", "t4", seq_step_get(seq_live_pat(0), 3, 0) != NULL);
     go(10);
     gate_result(h1_instrument() == 9 && !strcmp(h1_toast_now(), ""), "ui_seq", "the_hand_follows_the_track", "inst", h1_instrument());
-    for (i = 0; i < 12; i++) h1_encoder(H1_ENC_SELECT, -1);
+    for (i = 0; i < 12; i++) h1_encoder(H1_ENC_PRESET, -1);
     key_tap(2);
     go(10);
     gate_result(seq_step_get(seq_live_pat(0), 0, 1) && h1_instrument() == 6, "ui_seq", "select_stops_at_the_first_track", "inst", h1_instrument());
@@ -823,14 +823,14 @@ int main(void)
     gate_result(ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_opens_tracks", "mode", ui_seq_mode());
     {
         uint8_t was = seq_live_pat(0)->trk[0].inst;   /* (T1 has notes: they stay, and it takes the new instrument) */
-        h1_encoder(H1_ENC_PRESET, 1);
-        gate_result(seq_live_pat(0)->trk[0].inst != was && seq_inst_is_drum(seq_live_pat(0)->trk[0].inst), "ui_seq", "presets_swaps_a_track_with_notes", "inst", seq_live_pat(0)->trk[0].inst);
-        gate_result(!strncmp(h1_toast_now(), "T1 INST ", 8), "ui_seq", "presets_toast_says_inst", "toast", h1_toast_now()[3]);
-        h1_encoder(H1_ENC_PRESET, 1); h1_encoder(H1_ENC_PRESET, 1);   /* three drum machines: back round to the first */
-        gate_result(seq_live_pat(0)->trk[0].inst == was, "ui_seq", "presets_drum_cycles_only_drums", "inst", seq_live_pat(0)->trk[0].inst);
-        h1_encoder(H1_ENC_PRESET, -1);
-        gate_result(seq_inst_is_drum(seq_live_pat(0)->trk[0].inst) && seq_live_pat(0)->trk[0].inst != was, "ui_seq", "presets_drum_cycles_down_in_drums", "inst", seq_live_pat(0)->trk[0].inst);
-        h1_encoder(H1_ENC_PRESET, 1);
+        h1_encoder(H1_ENC_SELECT, 1);
+        gate_result(seq_live_pat(0)->trk[0].inst != was && seq_inst_is_drum(seq_live_pat(0)->trk[0].inst), "ui_seq", "select_swaps_a_track_with_notes", "inst", seq_live_pat(0)->trk[0].inst);
+        gate_result(!strncmp(h1_toast_now(), "T1 INST ", 8), "ui_seq", "select_toast_says_inst", "toast", h1_toast_now()[3]);
+        h1_encoder(H1_ENC_SELECT, 1); h1_encoder(H1_ENC_SELECT, 1);   /* three drum machines: back round to the first */
+        gate_result(seq_live_pat(0)->trk[0].inst == was, "ui_seq", "select_drum_cycles_only_drums", "inst", seq_live_pat(0)->trk[0].inst);
+        h1_encoder(H1_ENC_SELECT, -1);
+        gate_result(seq_inst_is_drum(seq_live_pat(0)->trk[0].inst) && seq_live_pat(0)->trk[0].inst != was, "ui_seq", "select_drum_cycles_down_in_drums", "inst", seq_live_pat(0)->trk[0].inst);
+        h1_encoder(H1_ENC_SELECT, 1);
     }
 
     /* 5. Draw all screens via h1_frame() cleanly + HOME exits */
