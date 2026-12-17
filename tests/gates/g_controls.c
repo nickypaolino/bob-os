@@ -120,13 +120,13 @@ static void select_everywhere(void)
     }
 }
 
-/* 2b. M3 (PRESETS) picks the TRACK and M2 (SELECT) swaps that track's INSTRUMENT, on every sequencer screen and on a page
+/* 2b. M3 (PRESETS) picks the TRACK and M2 (SELECT) does nothing (the pill tabs' knob), on every sequencer screen and on a page
  * opened from it; HOME is unchanged: SELECT = tempo, PRESETS = instrument */
-static void presets_track_select_instrument(void)
+static void presets_track_select_inert(void)
 {
     static const char *const SC[4] = {"grid", "tracks", "sound", "fx_page"};
     char item[64];
-    int i, t0, t1, i0, i1, t2;
+    int i, t0, t1, i0, i1, t2, tmp;
     for (i = 0; i < 4; i++) {
         h1_init(SRATE);
         go(100);
@@ -141,10 +141,11 @@ static void presets_track_select_instrument(void)
         snprintf(item, sizeof item, "presets_picks_the_track_and_leaves_instruments_on_%s", SC[i]);
         gate_result(t1 == t0 + 1 && seq_live_pat(0)->trk[t0 - 1].inst == i0, "controls", item, "track", t1);
         i1 = pick_inst();
-        h1_encoder(H1_ENC_SELECT, 1); go(3);
+        tmp = st.glo[0];
+        h1_encoder(H1_ENC_SELECT, 1); h1_encoder(H1_ENC_SELECT, -3); go(3);
         t2 = h1_control(H1_ENC_PRESET, 0, 0, 0, 0);
-        snprintf(item, sizeof item, "select_swaps_the_instrument_not_the_track_on_%s", SC[i]);
-        gate_result(t2 == t1 && pick_inst() != i1 && seq_live_pat(0)->trk[t1 - 1].inst == pick_inst() && seq_inst_is_drum(pick_inst()) == seq_inst_is_drum(i1), "controls", item, "inst", pick_inst());
+        snprintf(item, sizeof item, "select_does_nothing_in_the_sequencer_on_%s", SC[i]);
+        gate_result(t2 == t1 && pick_inst() == i1 && seq_live_pat(0)->trk[t1 - 1].inst == i1 && st.glo[0] == tmp, "controls", item, "inst", pick_inst());
     }
     h1_init(SRATE);
     go(100);
@@ -156,7 +157,7 @@ static void presets_track_select_instrument(void)
     }
 }
 
-/* 3. SELECT (M2) swaps the instrument on the picked track, in place; ALGO changes only the algorithm */
+/* 3. ALGO changes only the algorithm of the picked track; SELECT (M2) is not a way to its instrument */
 static void preset_and_algo(void)
 {
     const SeqPat *p;
@@ -175,7 +176,7 @@ static void preset_and_algo(void)
     p = seq_live_pat(0);
     ui_seq_track(&i1, &a1);
     inst = p->trk[4].inst;
-    gate_result(inst == (i0 + 3) % NINST && i1 == inst && seq_step_get(p, 4, 0) != NULL, "controls", "select_swaps_in_place_on_a_track_with_notes", "inst", inst);
+    gate_result(inst == i0 && i1 == i0 && a1 == a0 && seq_step_get(p, 4, 0) != NULL, "controls", "select_leaves_a_track_with_notes_alone", "inst", inst);
     gate_result(p->trk[3].inst == 9 && p->trk[5].inst == 1, "controls", "select_leaves_the_other_tracks_alone", "t4", p->trk[3].inst);
     h1_encoder(H1_ENC_ALGO, 1); go(3);
     p = seq_live_pat(0);
@@ -311,7 +312,7 @@ static void leds_and_rec(void)
     gate_result(n >= 1 && steps_on(0) == 0, "controls", "rec_edit_undoes_the_notes_after_an_undo_in_a_take", "steps", steps_on(0));
 }
 
-/* 7. the sequencer's knobs as numbers (the simulator's sliders, the screen reader): SELECT is the track, K1-K4 what the
+/* 7. the sequencer's knobs as numbers (the simulator's sliders, the screen reader): PRESETS is the track (SELECT reports nothing), K1-K4 what the
  * strip shows, and a set is a turn's (its undo mark) */
 static int trk_len(int t) { return seq_live_pat(0)->trk[t].len; }
 static void sequencer_controls_report(void)
@@ -323,6 +324,8 @@ static void sequencer_controls_report(void)
     enter_plain();
     v = h1_control(H1_ENC_PRESET, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "TRACK") && v == 1 && lo == 1 && hi == 8, "controls", "seq_presets_reports_the_track", "v", v);
+    nm = "x"; h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(!nm[0] && lo == hi, "controls", "seq_select_is_not_reported", "lo", lo);
     v = h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LEN") && v == trk_len(0) && lo == 1 && hi == 64, "controls", "seq_k1_reports_len_on_the_grid", "v", v);
     h1_control_set(H1_ENC_K1, 8);
@@ -344,7 +347,7 @@ int main(void)
 {
     keys_without_rec();
     select_everywhere();
-    presets_track_select_instrument();
+    presets_track_select_inert();
     preset_and_algo();
     edit_overlay();
     glo_taps();

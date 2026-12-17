@@ -251,7 +251,7 @@ SMALL static void draw_grid(const UiSeqView *v)
         g_text(120.0f, 183.0f, msg, 9.0f, 1.5f, 1.0f, 1);
     } else if (v->hold_step == 0xFFu) {
         static const char *const HELP[] = {0, "EDIT: SOUND  EDIT+STEP: TRIG", "REC+PLAY: LIVE  HOLD ARP: FILL",
-                                           "HOLD REC: CLEAR  REC+EDIT: UNDO", "M3: TRACK  GLO 4 TAPS: TEMPO"};
+                                           "HOLD REC: CLEAR  REC+EDIT: UNDO", "PRESETS: TRACK  GLO 4 TAPS: TEMPO"};
         static const char *const LIVE[] = {"LIVE  K1-K4 RECORD THE SOUND", "PLAY: STOP  REC+EDIT: UNDO"};
         const char *t = v->rec_mode == 2 ? armed ? "PLAY A KEY TO START" : take_turns(LIVE, 2) : take_turns(HELP, 5);
         g_text(120.0f, 184.0f, t ? t : v->rec_mode ? "TAP: STEP  HOLD+KNOB: LOCK" : "TAP REC: WRITE  REC+PLAY: LIVE",
@@ -1683,40 +1683,20 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     return 1;
 }
 
-/* PRESETS: the picked track takes the next instrument of its own kind, where it is: a drum machine cycles the drum
- * machines, a synth the synths (so a synth never becomes a drum track, and no lanes turn into notes). Steps stay. */
-SMALL static void preset_turn(int d)
-{
-    SeqPat *pat = seq_edit_pat(uisq.pat);
-    int ni = pat->trk[uisq.trk].inst, kind = seq_inst_is_drum(ni), n = d < 0 ? -d : d, dir = d < 0 ? NINST - 1 : 1;
-    while (n-- > 0)
-        do ni = (ni + dir) % NINST; while (seq_inst_is_drum(ni) != kind);
-    if (ni == pat->trk[uisq.trk].inst)
-        return;
-    undo_mark(UNDO_TAG(U_INST, uisq.trk, 0));
-    seq_track_set_inst(pat, uisq.trk, (uint8_t)ni, 0);
-    seq_commit_pat(uisq.pat);                          /* (no pop-up: the track's own name changes on screen) */
-    if (uisq.mode == UISQ_EUCLID)
-        load_euc_preview();
-}
-
 SMALL int ui_seq_encoder(int enc, int d)
 {
     SeqPat *pat;
     SeqTrack *tr;
     int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
+    if (enc == H1_ENC_SELECT) return 1;              /* SELECT is the future pill tabs' (page turning): nothing until then, and not tempo */
     if (edit_down)
         edit_down = 2;
-    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT) return 0;   /* (PRESETS picks the track on a page too) */
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;   /* (PRESETS picks the track on a page too) */
     if (enc == H1_ENC_PRESET) {                      /* the track, T1..T8 (the instrument, to the owner) */
         uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
         if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();
-        return 1;
-    }
-    if (enc == H1_ENC_SELECT) {                      /* SELECT swaps the picked track's instrument */
-        preset_turn(d);
         return 1;
     }
     pat = seq_edit_pat(uisq.pat);
@@ -1843,7 +1823,7 @@ SMALL int ui_seq_encoder(int enc, int d)
 
 /* ---- every knob as a number, for the simulator's sliders and the screen reader (h1_control): what the sequencer's
  * encoders are tied to right now, as ui_seq_encoder takes them. Returns 0 when the sequencer does not own the knob
- * (not open; or away, where only SELECT, PRESET and ALGO are its). ---------------------------------------- */
+ * (not open; or away, where only PRESET and ALGO are its; SELECT is held inert). ---------------------------------------- */
 SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, const char **text)
 {
     static char buf[H1_NENC][20];
@@ -1855,7 +1835,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     const char *nm = "", *tx = d;
     if (uisq.mode == UISQ_NONE || enc < 0 || enc >= H1_NENC)
         return 0;
-    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT)
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO)
         return 0;
     d[0] = 0;
     pat = seq_live_pat(uisq.pat);
@@ -1864,8 +1844,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     if (enc == H1_ENC_PRESET) {
         val = (int)uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK";
         u_puti(u_puts(d, "T"), val);
-    } else if (enc == H1_ENC_SELECT) {
-        val = tr->inst; b = NINST - 1; nm = "INST"; tx = def->name;
+    } else if (enc == H1_ENC_SELECT) {               /* (owned, but it does nothing here: not tempo, no name) */
     } else if (enc == H1_ENC_ALGO) {
         val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = def->algo[tr->algo];
     } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2))) {
