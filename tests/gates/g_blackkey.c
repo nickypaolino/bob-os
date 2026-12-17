@@ -44,16 +44,20 @@ static void to_mode(int m)                           /* from the grid: 1 EUCLID 
     else if (m == 2) tap_b(H1_BTN_SEL);
     go(10);
 }
-/* The FIRST press of a black key, REC off, in GRID / EUCLID / TRACKS: its energy and peak, its voice note, vs the lane played live. */
-static void first_press(int trk, int k, int m, int *note, double *en, double *pk)
+/* First press of a black key is SILENT (GRID/EUCLID/TRACKS); on GRID/EUCLID a quick double-tap previews its lane. */
+static void bk_check(int trk, int k, int m, int *first_silent, int *note, double *en, double *pk)
 {
     int i;
     fresh(trk);
     to_mode(m);
     eng_rng = 0x2F6E2B1u;
-    h1_key(BKK[k], 1); go(2); *note = heard_note(); capon = 1; go(60); h1_key(BKK[k], 0);
-    *en = 0; *pk = 0;
-    for (i = 0; i < cn; i++) { *en += cl[i] * (double)cl[i]; if (fabs(cl[i]) > *pk) *pk = fabs(cl[i]); }
+    h1_key(BKK[k], 1); go(2); *first_silent = (heard_note() < 0); h1_key(BKK[k], 0); go(2);
+    *note = -1; *en = 0; *pk = 0;
+    if (m < 2) {
+        eng_rng = 0x2F6E2B1u;
+        h1_key(BKK[k], 1); go(2); *note = heard_note(); capon = 1; go(60); h1_key(BKK[k], 0);
+        for (i = 0; i < cn; i++) { *en += cl[i] * (double)cl[i]; if (fabs(cl[i]) > *pk) *pk = fabs(cl[i]); }
+    }
 }
 
 int main(void)
@@ -62,15 +66,17 @@ int main(void)
     static const char *const MN[3] = {"grid", "euclid", "tracks"};
     for (m = 0; m < 3; m++)
         for (trk = 0; trk < 3; trk++) {
-            int bad_note = 0, bad_pcm = 0, n_drum = 0;
+            int bad_silent = 0, bad_note = 0, bad_pcm = 0, n_drum = 0;
             char nm[80];
             for (k = 0; k < 11; k++) {
-                int note, nl; double e, pk, el, pl; int i;
+                int silent, note, nl; double e, pk, el, pl; int i;
                 fresh(trk);
                 if (!seq_live_pat(0)->trk[trk].is_drum) break;
                 n_drum = 1;
-                if (m == 2 && BKL[k] == 0) continue;     /* (TRACKS: the already-picked lane, 0, is the mute toggle: a second tap) */
-                first_press(trk, k, m, &note, &e, &pk);
+                if (m == 2 && BKL[k] == 0) continue;     /* (TRACKS: the already-picked lane, 0, is the mute toggle) */
+                bk_check(trk, k, m, &silent, &note, &e, &pk);
+                if (!silent) bad_silent++;
+                if (m == 2) continue;
                 fresh(trk);                          /* the same key played live (LIVE REC) */
                 press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10);
                 eng_rng = 0x2F6E2B1u;
@@ -81,10 +87,14 @@ int main(void)
                 if (!(e > 0 && el > 0 && fabs(e / el - 1.0) < 0.05 && fabs(pk / pl - 1.0) < 0.10)) bad_pcm++;
             }
             if (!n_drum) continue;
-            snprintf(nm, sizeof nm, "t%d_%s_first_black_press_sounds_its_lane", trk + 1, MN[m]);
-            gate_result(bad_note == 0, "blackkey", nm, "silent_or_wrong_keys", bad_note);
-            snprintf(nm, sizeof nm, "t%d_%s_first_black_press_is_the_live_drum", trk + 1, MN[m]);
-            gate_result(bad_pcm == 0, "blackkey", nm, "differing_keys", bad_pcm);
+            snprintf(nm, sizeof nm, "t%d_%s_first_black_press_is_silent", trk + 1, MN[m]);
+            gate_result(bad_silent == 0, "blackkey", nm, "audible_keys", bad_silent);
+            if (m < 2) {
+                snprintf(nm, sizeof nm, "t%d_%s_double_tap_sounds_its_lane", trk + 1, MN[m]);
+                gate_result(bad_note == 0, "blackkey", nm, "silent_or_wrong_keys", bad_note);
+                snprintf(nm, sizeof nm, "t%d_%s_double_tap_is_the_live_drum", trk + 1, MN[m]);
+                gate_result(bad_pcm == 0, "blackkey", nm, "differing_keys", bad_pcm);
+            }
         }
     for (trk = 0; trk < 3; trk++) {
         int bad_off = 0, bad_on = 0, bad_step = 0, bad_pcm = 0, n_drum = 0;
@@ -96,7 +106,8 @@ int main(void)
             fresh(trk);
             if (!seq_live_pat(0)->trk[trk].is_drum) break;
             n_drum = 1;
-                                                     /* REC off: the first press picks and plays (it used to take a second tap) */
+                                                     /* REC off: quick double-tap previews the drum */
+            key_tap(BKK[k]); go(2);
             eng_rng = 0x2F6E2B1u;
             h1_key(BKK[k], 1); go(2); n_off = heard_note(); capon = 1; go(60); h1_key(BKK[k], 0);
             memcpy(offl, cl, sizeof offl); offn = cn;

@@ -120,6 +120,9 @@ static uint8_t rec_down;       /* REC went down in here: 1, 2 held (letting go c
                                 * 4 used for undo (EDIT again redoes; letting go does nothing) */
 static int8_t  trk_hold = -1;  /* TRACKS: bottom key W1..W8 currently held for instrument swap */
 static uint8_t trk_hold_used;
+#define BK_PREVIEW_MS 450u     /* quick second tap of a black key previews the drum; first tap silently picks */
+static uint8_t  bk_last_lane = 0xFFu;
+static uint32_t bk_last_ms;
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
 {
@@ -735,6 +738,7 @@ SMALL void ui_seq_init(void)
     chain_tap = chain_keys = 0;
     rec_down = 0;
     trk_hold = -1; trk_hold_used = 0;
+    bk_last_lane = 0xFFu; bk_last_ms = 0;
     away = page_down = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
@@ -1554,15 +1558,19 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             pat->trk[uisq.trk].lmute[ln >> 3] ^= (uint8_t)(1u << (ln & 7u));
             seq_commit_pat(uisq.pat);
         } else {
-            uisq.lane = ln;                              /* the first press picks the drum and plays it once */
-            hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + ln, KEYVEL[opt[OPT_KEYVEL]]);
+            uisq.lane = ln;                              /* mixer page: silent select (never fires drum audio) */
         }
         return 1;
     }
     if (down && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_EUCLID) && black_idx(key) >= 0 &&
         seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
-        uisq.lane = BK_LANE[black_idx(key)];
-        hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + uisq.lane, KEYVEL[opt[OPT_KEYVEL]]);   /* picks AND plays, first press */
+        uint8_t ln = BK_LANE[black_idx(key)];
+        int preview = (ln == bk_last_lane && (ms - bk_last_ms) <= BK_PREVIEW_MS);
+        uisq.lane = ln;
+        bk_last_lane = ln;
+        bk_last_ms = ms;
+        if (preview)
+            hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + uisq.lane, KEYVEL[opt[OPT_KEYVEL]]);
         if (uisq.mode == UISQ_EUCLID)
             load_euc_preview();
         return 1;
