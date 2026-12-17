@@ -663,6 +663,7 @@ static void undo_mark(uint32_t tag);
 /* One gesture, one undo: a run of turns (or a held step's locks) carries one tag, and pushes the copy once */
 static uint32_t undo_tag;
 static uint8_t undo_ttl, hold_n;
+static uint8_t take_undone;    /* REC + EDIT came in a LIVE take: its next note pushes an undo of its own */
 #define UNDO_RUN 90u           /* frames (about 1.5 s) without a turn end a run */
 #define UNDO_TAG(kind, a, b) ((uint32_t)(kind) << 24 | (uint32_t)uisq.pat << 16 | (uint32_t)(a) << 8 | (uint32_t)(b))
 enum { U_KNOB = 1, U_SOUND, U_TRIG, U_LOCK, U_INST };
@@ -677,7 +678,7 @@ static struct {
 
 SMALL void ui_seq_init(void)
 {
-    armed = page_picked = edit_down = 0;
+    armed = page_picked = edit_down = take_undone = 0;
     held_keys = held_fresh = held_used = 0;
     undo_tag = 0;
     clip.kind = 0;
@@ -914,6 +915,7 @@ SMALL static void undo(void)
 {
     int p = seq_undo_pat();
     undo_tag = 0;
+    take_undone = uisq.rec_mode == 2;
     if (p < 0 || !seq_undo_pop((uint8_t)p)) {
         h1_toast("NOTHING TO UNDO");
         return;
@@ -1086,7 +1088,7 @@ SMALL void ui_seq_toggle(void)
     held_drop();
     uisq.mode = (uisq.mode == UISQ_NONE) ? UISQ_GRID : UISQ_NONE;
     uisq.rec_mode = 0;                           /* keys only play until REC is tapped */
-    armed = rec_down = fill_down = 0;
+    armed = rec_down = fill_down = take_undone = 0;
     seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
@@ -1201,12 +1203,13 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             if (uisq.rec_mode == 2) {
                 uisq.mode = UISQ_GRID;
                 seq_undo_push(uisq.pat);             /* (the whole take is one undo) */
+                take_undone = 0;
             }
             armed = uisq.rec_mode == 2 && !seq_playing();
         } else {
             if (seq_playing() && uisq.rec_mode == 2)
-                uisq.rec_mode = 1;
-            armed = 0;
+                uisq.rec_mode = 0;                   /* (stopping a take ends it: REC is off, not left writing steps) */
+            armed = live_knobs = live_ttl = 0;
             seq_play(!seq_playing());
         }
         return 1;
@@ -1297,8 +1300,13 @@ SMALL static uint8_t live_write(uint8_t p, int note, int vel, uint8_t *fresh)
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int ahead, i, at = -1;
     uint8_t s = nearest_step(pat, uisq.trk, &ahead);
-    SeqStep *stp = seq_step_get_mut(pat, uisq.trk, s);
+    SeqStep *stp;
     unsigned bits;
+    if (take_undone) {                               /* (an undo came in the take: what follows can be undone again) */
+        take_undone = 0;
+        seq_undo_push(p);
+    }
+    stp = seq_step_get_mut(pat, uisq.trk, s);
     if (!stp)
         return 0xFFu;
     *fresh = !(stp->flags & SQF_NOTE);
@@ -1770,6 +1778,10 @@ SMALL uint32_t ui_seq_key_leds(void)
         m |= 1u << SQ_WKEY[uisq.pat & 3u];
         return m;
     }
+    if (uisq.mode == UISQ_SONG)                      /* the two slot keys: the picked one */
+        return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
+    if (uisq.mode == UISQ_SIDE)                      /* (no key does anything here) */
+        return 0;
     if (uisq.mode == UISQ_SOUND) {
         for (i = 0; tr->is_drum && i < 11; i++)
             if (BK_LANE[i] == uisq.lane) m |= 1u << BK_KEY[i];
@@ -1778,7 +1790,7 @@ SMALL uint32_t ui_seq_key_leds(void)
     for (i = 0; i < 16; i++) {
         uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)i);
         const SeqStep *stp = seq_step_get(pat, uisq.trk, s);
-        if (stp && (stp->flags & (SQF_NOTE | SQF_LOCK))) {
+        if (stp && (stp->flags & SQF_NOTE)) {        /* (a lock-only step, and a drum step of another lane, are half-lit) */
             if (!tr->is_drum || (stp->d.lane_mask & (1u << uisq.lane)))
                 m |= 1u << SQ_WKEY[i];
         }
@@ -1797,11 +1809,24 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     const SeqPat *pat;
     uint32_t m = 0, lanes = 0;
     int i;
-    if (!ui_seq_active() || uisq.mode != UISQ_GRID)
+    if (!ui_seq_active())
+        return 0;
+    if (uisq.mode == UISQ_SONG) {                    /* the other slot, when it holds a song */
+        for (i = 0; i < (int)SQ_NSLOTS; i++)
+            if (i != song_slot && (song_full >> i & 1u))
+                m |= 1u << SQ_WKEY[i];
+        return m;
+    }
+    if (uisq.mode != UISQ_GRID)
         return 0;
     pat = seq_live_pat(uisq.pat);
     for (i = 0; i < 16; i += 4)
         m |= 1u << SQ_WKEY[i];
+    for (i = 0; i < 16; i++) {                       /* a step that is only locks, or has a hit on another lane */
+        const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)(uisq.page * 16u + (uint8_t)i));
+        if (stp && (stp->flags & (SQF_NOTE | SQF_LOCK)))
+            m |= 1u << SQ_WKEY[i];
+    }
     if (pat->trk[uisq.trk].is_drum) {
         for (i = 0; i < SQ_NSTEP; i++) {
             const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)i);

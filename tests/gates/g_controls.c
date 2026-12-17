@@ -202,6 +202,78 @@ static void glo_taps(void)
     gate_result(!ui_seq_active() && ui_page() == PG_GLO, "controls", "a_slow_glo_tap_opens_the_page", "page", ui_page());
 }
 
+static int steps_on(int trk)
+{
+    int s, n = 0;
+    for (s = 0; s < 64; s++)
+        if (seq_step_get(seq_live_pat(0), (uint8_t)trk, (uint8_t)s)) n++;
+    return n;
+}
+
+/* 6. LEDs and REC */
+static void leds_and_rec(void)
+{
+    uint32_t m, mid, w1 = 1u << 0, w2 = 1u << 2;
+    int n;
+
+    h1_init(SRATE);                               /* SONGS: the slot keys, nothing else */
+    go(100);
+    enter_plain();
+    tap_b(H1_BTN_REC); key_tap(0); key_tap(2); key_tap(4); key_tap(6); key_tap(7); tap_b(H1_BTN_REC);
+    tap_b(H1_BTN_SAVE); go(5);
+    m = ui_seq_key_leds(); mid = ui_seq_key_leds_mid();
+    gate_result(ui_seq_mode() == UISQ_SONG && (m | mid) != 0 && ((m | mid) & ~(w1 | w2)) == 0 && (m & w1), "controls", "songs_screen_lights_only_the_slot_keys", "leds", (double)(m | mid));
+    key_tap(2); go(3);
+    gate_result((ui_seq_key_leds() & w2) && !(ui_seq_key_leds() & w1), "controls", "songs_screen_lights_the_picked_slot", "leds", (double)ui_seq_key_leds());
+    tap_b(H1_BTN_HOME);
+
+    tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); go(5);   /* SIDECHAIN: no key does anything, none is lit */
+    gate_result(ui_seq_mode() == UISQ_SIDE && ui_seq_key_leds() == 0 && ui_seq_key_leds_mid() == 0, "controls", "sidechain_screen_lights_no_keys", "leds", (double)ui_seq_key_leds());
+    tap_b(H1_BTN_HOME);
+
+    h1_init(SRATE);                               /* a synth step with only a lock is half-lit, a note step is lit */
+    go(100);
+    enter_plain();
+    to_track(4);
+    h1_key(2, 1); go(3); h1_encoder(H1_ENC_K3, 5); go(3); h1_key(2, 0); go(3);   /* white 2: a lock */
+    tap_b(H1_BTN_REC); key_tap(4); tap_b(H1_BTN_REC);                            /* white 3: a note */
+    m = ui_seq_key_leds(); mid = ui_seq_key_leds_mid();
+    gate_result(!(m & 1u << 2) && (mid & 1u << 2) && (m & 1u << 4), "controls", "a_lock_only_step_is_half_lit_a_note_is_lit", "leds", (double)m);
+
+    h1_init(SRATE);                               /* a drum hit on another lane is half-lit */
+    go(100);
+    enter_plain();
+    key_tap(2);                                   /* white 2, the first lane */
+    key_tap(5);                                   /* a black key: another lane */
+    m = ui_seq_key_leds(); mid = ui_seq_key_leds_mid();
+    gate_result(!(m & 1u << 2) && (mid & 1u << 2), "controls", "a_drum_step_of_another_lane_is_half_lit", "leds", (double)m);
+
+    h1_init(SRATE);                               /* a live take: stopping it leaves REC off, the steps lit */
+    go(100);
+    enter_plain();
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    go(10);
+    key_tap(7); go(30); key_tap(9); go(40);
+    tap_b(H1_BTN_PLAY); go(5);
+    gate_result(!seq_playing() && ui_seq_rec() == 0 && !(h1_button_leds() >> H1_BTN_REC & 1u), "controls", "stopping_a_take_leaves_rec_off", "rec", ui_seq_rec());
+    gate_result(steps_on(0) == 2 && (ui_seq_key_leds() | ui_seq_key_leds_mid()) != 0, "controls", "a_stopped_take_keeps_its_steps_shown", "steps", steps_on(0));
+    press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);
+    gate_result(steps_on(0) == 0, "controls", "rec_edit_undoes_a_stopped_take", "steps", steps_on(0));
+
+    h1_init(SRATE);                               /* REC + EDIT during a take, and again after more notes */
+    go(100);
+    enter_plain();
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    go(10);
+    key_tap(7); go(30); key_tap(9); go(40);
+    press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);
+    gate_result(steps_on(0) == 0, "controls", "rec_edit_undoes_the_take_during_it", "steps", steps_on(0));
+    key_tap(11); go(30); key_tap(7); go(40);
+    n = steps_on(0);
+    press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);
+    gate_result(n >= 1 && steps_on(0) == 0, "controls", "rec_edit_undoes_the_notes_after_an_undo_in_a_take", "steps", steps_on(0));
+}
+
 int main(void)
 {
     keys_without_rec();
@@ -209,5 +281,6 @@ int main(void)
     preset_and_algo();
     edit_overlay();
     glo_taps();
+    leds_and_rec();
     return 0;
 }
