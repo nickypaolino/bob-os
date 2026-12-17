@@ -2429,7 +2429,7 @@ static void block(f32 *L, f32 *R)
             int nv = 0;
             for (i = 0; i < NVOICE; i++)
                 if (batched_all >> i & 1u) {
-                    if (c2_run && (batched_all & (batched_all - 1u)) && nv % 3 != 2)
+                    if (c2_run && (batched_all & (batched_all - 1u)) && (nv & 1))
                         other |= 1u << i;
                     else
                         mine |= 1u << i;
