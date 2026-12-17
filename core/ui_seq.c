@@ -114,7 +114,7 @@ static uint8_t hint_was;
 
 APART static const char *take_turns(const char *const *lines, int n)
 {
-    return lines[hint_t / 180u % (unsigned)n];
+    return lines[hint_t / 300u % (unsigned)n];
 }
 static uint8_t rec_down;       /* REC went down in here: 1, 2 held (letting go clears), 3 held longer (more),
                                 * 4 used for undo (EDIT again redoes; letting go does nothing) */
@@ -135,8 +135,8 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
         else g_ring(px, 31.0f, 2.8f, 1.0f, 0.38f);
     }
     if (fill_down) {                             /* FILL takes the right status slot (the REC dot and its word give way) */
-        g_rect(176.0f, 8.0f, 34.0f, 16.0f, 0.3f);
-        g_text(193.0f, 12.0f, "FILL", 8.0f, 1.6f, 1.0f, 1);
+        g_rect(166.0f, 8.0f, 34.0f, 16.0f, 0.3f);
+        g_text(183.0f, 12.0f, "FILL", 8.0f, 1.6f, 1.0f, 1);
     } else {
         if (v->rec_mode)
             g_disc(180.0f, 16.0f, 4.0f, v->rec_mode == 2 ? 1.0f : 0.8f);
@@ -152,6 +152,14 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
  * lanes, and on every kit it is the one whose sound another lane already has (docs/rebuild/DRUM_LANES.md) */
 static const uint8_t BK_KEY[11]  = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 static const uint8_t BK_LANE[11] = {0, 2, 3, 6, 10, 4, 7, 1, 8, 9, 11};
+
+static int bk_of_lane(uint8_t ln)
+{
+    int i;
+    for (i = 0; i < 11; i++)
+        if (BK_LANE[i] == ln) return i;
+    return 0;
+}
 
 static uint8_t sound_lane(const SeqTrack *tr, uint8_t lane) { return tr->is_drum ? lane : SQ_SOUND_TRACK; }
 
@@ -186,8 +194,10 @@ SMALL static void draw_grid(const UiSeqView *v)
     int i;
     fmt_trk(title, v->trk, tr->inst);
     if (tr->is_drum) {
-        p = u_puts(sub, "LANE "); p = u_puti(p, (int)v->lane + 1); p = u_puts(p, " ");
+        p = u_puts(sub, "LANE "); p = u_puti(p, bk_of_lane(v->lane) + 1); p = u_puts(p, " ");
         p = u_puts(p, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
+        p = u_puts(p, " ");
+        p = u_puts(p, insts[tr->inst]->algo[tr->algo]);
         if (SEQ_LMUTE(tr) >> v->lane & 1u)
             u_puts(p, " MUTE");
     } else {
@@ -1645,6 +1655,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             stp = seq_step_get_mut(pat, uisq.trk, s);
             if (stp && !(stp->flags & SQF_NOTE)) { stp->flags |= SQF_LOCK; seq_commit_pat(uisq.pat); }
             uisq.step = s;
+            uisq.trig_page = 0;
             uisq.mode = UISQ_TRIG;
             return 1;
         }
@@ -1770,9 +1781,8 @@ SMALL int ui_seq_encoder(int enc, int d)
             uisq.euc_rot = (uint8_t)r;
         } else if (enc == H1_ENC_K4) {
             if (tr->is_drum) {
-                int l = iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1);
-                if (l == 5) l = d < 0 ? 4 : 6;          /* (lane 5 is not a drum: there are 11 lanes, no black key reaches it) */
-                uisq.lane = (uint8_t)l; load_euc_preview();
+                int bi = iclamp(bk_of_lane(uisq.lane) + d, 0, 10);
+                uisq.lane = BK_LANE[bi]; load_euc_preview();
             }
             else uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + d * 5, 0, 100);
         }
@@ -1861,7 +1871,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         if (k == 0) { val = uisq.euc_pulses; b = uisq.euc_steps; }
         else if (k == 1) { val = uisq.euc_steps; a = 1; b = SQ_NSTEP; }
         else if (k == 2) { val = uisq.euc_rot; b = uisq.euc_steps - 1; }
-        else if (tr->is_drum) { val = uisq.lane + 1; a = 1; b = SQ_NLANE; nm = "LANE"; }
+        else if (tr->is_drum) { val = bk_of_lane(uisq.lane) + 1; a = 1; b = 11; nm = "LANE"; }
         else { val = uisq.euc_prob; b = 100; }
         u_puti(d, val);
     } else if (uisq.mode == UISQ_TRIG) {

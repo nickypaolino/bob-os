@@ -126,13 +126,13 @@ int main(void)
         snprintf(nm, sizeof nm, "t%d_rec_off_and_live_rec_are_the_same_sound", trk + 1);
         gate_result(bad_pcm == 0, "blackkey", nm, "differing_keys", bad_pcm);
     }
-    /* EUCLID K4 steps a drum lane through the 11 real lanes: 0..4 then 6..11 (lane 5 is no drum; no black key reaches it) */
+    /* EUCLID K4 steps a drum lane in physical top-key order (BK_LANE[0..10]), never visiting dropped lane 5 */
     {
         unsigned mask = 0;
         int i, s2, nst = 0;
         fresh(0);
         to_mode(1);
-        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_K4, 1); go(3); }   /* 0 -> 1 -> 2 -> 3 -> 4 -> (skips 5) 6 */
+        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_K4, 1); go(3); }   /* BK1(0)->BK2(2)->BK3(3)->BK4(6)->BK5(10)->BK6(4) */
         h1_encoder(H1_ENC_K1, 4); go(3);                                /* 4 pulses (after K4: a lane change reloads the lane's own state) */
         tap_b(H1_BTN_REC);
         if (ui_seq_mode() == UISQ_EUCLID) tap_b(H1_BTN_REC);            /* (the overwrite prompt, if there were steps) */
@@ -141,9 +141,9 @@ int main(void)
             const SeqStep *st = seq_step_get(seq_live_pat(0), 0, (uint8_t)s2);
             if (st) { mask |= st->d.lane_mask; nst++; }
         }
-        gate_result((mask & (1u << 5)) == 0 && (mask & (1u << 6)) != 0, "blackkey", "euclid_k4_skips_the_dropped_lane_5", "lane_mask", (int)mask);
+        gate_result((mask & (1u << 5)) == 0 && (mask & (1u << 4)) != 0, "blackkey", "euclid_k4_steps_in_bk_order_and_skips_lane_5", "lane_mask", (int)mask);
         gate_result(nst > 0, "blackkey", "euclid_apply_wrote_steps", "steps", nst);
-        /* and back down: from lane 6, K4 -1 lands on 4 */
+        /* and back down: from BK6 (lane 4), K4 -1 lands on BK5 (lane 10, OHH) */
         fresh(0);
         to_mode(1);
         for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_K4, 1); go(3); }
@@ -156,7 +156,7 @@ int main(void)
             const SeqStep *st = seq_step_get(seq_live_pat(0), 0, (uint8_t)s2);
             if (st) mask |= st->d.lane_mask;
         }
-        gate_result(mask == (1u << 4), "blackkey", "euclid_k4_down_from_6_lands_on_4", "lane_mask", (int)mask);
+        gate_result(mask == (1u << 10), "blackkey", "euclid_k4_down_from_bk6_lands_on_bk5", "lane_mask", (int)mask);
     }
     return 0;
 }
