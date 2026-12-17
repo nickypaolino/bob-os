@@ -126,5 +126,37 @@ int main(void)
         snprintf(nm, sizeof nm, "t%d_rec_off_and_live_rec_are_the_same_sound", trk + 1);
         gate_result(bad_pcm == 0, "blackkey", nm, "differing_keys", bad_pcm);
     }
+    /* EUCLID K4 steps a drum lane through the 11 real lanes: 0..4 then 6..11 (lane 5 is no drum; no black key reaches it) */
+    {
+        unsigned mask = 0;
+        int i, s2, nst = 0;
+        fresh(0);
+        to_mode(1);
+        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_K4, 1); go(3); }   /* 0 -> 1 -> 2 -> 3 -> 4 -> (skips 5) 6 */
+        h1_encoder(H1_ENC_K1, 4); go(3);                                /* 4 pulses (after K4: a lane change reloads the lane's own state) */
+        tap_b(H1_BTN_REC);
+        if (ui_seq_mode() == UISQ_EUCLID) tap_b(H1_BTN_REC);            /* (the overwrite prompt, if there were steps) */
+        go(20);
+        for (s2 = 0; s2 < 64; s2++) {
+            const SeqStep *st = seq_step_get(seq_live_pat(0), 0, (uint8_t)s2);
+            if (st) { mask |= st->d.lane_mask; nst++; }
+        }
+        gate_result((mask & (1u << 5)) == 0 && (mask & (1u << 6)) != 0, "blackkey", "euclid_k4_skips_the_dropped_lane_5", "lane_mask", (int)mask);
+        gate_result(nst > 0, "blackkey", "euclid_apply_wrote_steps", "steps", nst);
+        /* and back down: from lane 6, K4 -1 lands on 4 */
+        fresh(0);
+        to_mode(1);
+        for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_K4, 1); go(3); }
+        h1_encoder(H1_ENC_K4, -1); go(3);
+        h1_encoder(H1_ENC_K1, 4); go(3);
+        tap_b(H1_BTN_REC);
+        if (ui_seq_mode() == UISQ_EUCLID) tap_b(H1_BTN_REC);
+        go(20);
+        for (mask = 0, s2 = 0; s2 < 64; s2++) {
+            const SeqStep *st = seq_step_get(seq_live_pat(0), 0, (uint8_t)s2);
+            if (st) mask |= st->d.lane_mask;
+        }
+        gate_result(mask == (1u << 4), "blackkey", "euclid_k4_down_from_6_lands_on_4", "lane_mask", (int)mask);
+    }
     return 0;
 }

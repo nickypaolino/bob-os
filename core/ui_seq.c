@@ -656,6 +656,7 @@ SMALL static int black_idx(int key)
 
 SMALL static void load_euc_preview(void)
 {
+    if (uisq.lane == 5 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) uisq.lane = 4;   /* (a stale lane 5: it is no drum) */
     const SeqPat *pat = seq_live_pat(uisq.pat);
     uint8_t ln = pat->trk[uisq.trk].is_drum ? uisq.lane : 0;
     const SeqEuc *e = seq_euclid_state(uisq.pat, uisq.trk, ln);
@@ -1787,7 +1788,11 @@ SMALL int ui_seq_encoder(int enc, int d)
             if (r < 0) r += (int)uisq.euc_steps;
             uisq.euc_rot = (uint8_t)r;
         } else if (enc == H1_ENC_K4) {
-            if (tr->is_drum) { uisq.lane = (uint8_t)iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1); load_euc_preview(); }
+            if (tr->is_drum) {
+                int l = iclamp((int)uisq.lane + d, 0, SQ_NLANE - 1);
+                if (l == 5) l = d < 0 ? 4 : 6;          /* (lane 5 is not a drum: there are 11 lanes, no black key reaches it) */
+                uisq.lane = (uint8_t)l; load_euc_preview();
+            }
             else uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + d * 5, 0, 100);
         }
     } else if (uisq.mode == UISQ_TRIG) {
