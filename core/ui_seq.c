@@ -118,6 +118,8 @@ APART static const char *take_turns(const char *const *lines, int n)
 }
 static uint8_t rec_down;       /* REC went down in here: 1, 2 held (letting go clears), 3 held longer (more),
                                 * 4 used for undo (EDIT again redoes; letting go does nothing) */
+static int8_t  trk_hold = -1;  /* TRACKS: bottom key W1..W8 currently held for instrument swap */
+static uint8_t trk_hold_used;
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
 {
@@ -732,6 +734,7 @@ SMALL void ui_seq_init(void)
         sq_held[i].key = 0;
     chain_tap = chain_keys = 0;
     rec_down = 0;
+    trk_hold = -1; trk_hold_used = 0;
     away = page_down = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
@@ -831,7 +834,7 @@ SMALL void ui_seq_open_chain(void)
         uisq.mode = UISQ_CHAIN;
     want_chain = 0;
 }
-SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; }
+SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; trk_hold = -1; trk_hold_used = 0; }
 SMALL void ui_seq_return(void) { away = 0; }
 SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
 SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
@@ -840,31 +843,17 @@ SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
     *inst = tr->inst;
     *algo = tr->algo;
 }
-/* Entering the sequencer lands on the track of the instrument the player was on (the instrument only, not its
- * algorithm): the lowest track holding it. If none does, the instrument goes onto a track of its own kind (drum
- * or synth): the track last picked if it is of that kind, else the first of that kind. Steps stay; no pop-up. */
+/* Entering the sequencer lands on the track holding HOME's instrument. If no track holds it, stay on the
+ * last-picked track without overwriting any track's instrument (instruments are changed only on TRACKS). */
 SMALL void ui_seq_pick(uint8_t inst)
 {
     const SeqPat *pat = seq_live_pat(uisq.pat);
     uint8_t t;
-    int kind = seq_inst_is_drum(inst);
     for (t = 0; t < SQ_NTRK; t++)
         if (pat->trk[t].inst == inst) {
             uisq.trk = t;
             return;
         }
-    if (seq_inst_is_drum(pat->trk[uisq.trk].inst) != kind) {
-        for (t = 0; t < SQ_NTRK && seq_inst_is_drum(pat->trk[t].inst) != kind; t++) ;
-        if (t == SQ_NTRK)
-            return;                              /* (no track of its kind at all: the hand takes the picked track's) */
-        uisq.trk = t;
-    }
-    {
-        SeqPat *ep = seq_edit_pat(uisq.pat);
-        undo_mark(UNDO_TAG(U_INST, uisq.trk, 0));
-        seq_track_set_inst(ep, uisq.trk, inst, 0);
-        seq_commit_pat(uisq.pat);
-    }
 }
 SMALL int ui_seq_punching(void) { return sq_punch_held; }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
@@ -1585,6 +1574,17 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         held_keys &= (uint16_t)~bit;
         return 1;
     }
+    if (!down && wi >= 0 && uisq.mode == UISQ_TRACKS && trk_hold == wi) {
+        if (!trk_hold_used && wi < SQ_NTRK) {
+            SeqPat *pat = seq_edit_pat(uisq.pat);
+            undo_mark(0);
+            pat->trk[wi].mute ^= 1;
+            seq_commit_pat(uisq.pat);
+        }
+        trk_hold = -1;
+        trk_hold_used = 0;
+        return 1;
+    }
     if (!down || wi < 0) return 1;
 
     if (uisq.mode == UISQ_TRACKS && wi < SQ_NTRK) {
@@ -1594,13 +1594,13 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             pat->trk[wi].solo ^= 1;
             seq_commit_pat(uisq.pat);
             uisq.trk = (uint8_t)wi;
-        } else if (uisq.trk == (uint8_t)wi) {
-            SeqPat *pat = seq_edit_pat(uisq.pat);
-            undo_mark(0);
-            pat->trk[wi].mute ^= 1;
-            seq_commit_pat(uisq.pat);
+        } else if (uisq.trk == (uint8_t)wi) {            /* hold + PRESETS swaps inst; quick tap mutes on release */
+            trk_hold = (int8_t)wi;
+            trk_hold_used = 0;
         } else {
             uisq.trk = (uint8_t)wi;
+            trk_hold = (int8_t)wi;
+            trk_hold_used = 1;                           /* picking a new track: release will not mute */
         }
         return 1;
     }
@@ -1693,7 +1693,22 @@ SMALL int ui_seq_encoder(int enc, int d)
     if (edit_down)
         edit_down = 2;
     if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;   /* (PRESETS picks the track on a page too) */
-    if (enc == H1_ENC_PRESET) {                      /* the track, T1..T8 (the instrument, to the owner) */
+    if (enc == H1_ENC_PRESET) {                      /* the track, T1..T8; or on TRACKS with W1..W8 held: swap its instrument */
+        if (uisq.mode == UISQ_TRACKS && !away && trk_hold >= 0 && trk_hold < SQ_NTRK) {
+            SeqPat *ep = seq_edit_pat(uisq.pat);
+            uint8_t t = (uint8_t)trk_hold;
+            int ni = ep->trk[t].inst, kind = seq_inst_is_drum(ni);
+            int n = d < 0 ? -d : d, dir = d < 0 ? NINST - 1 : 1;
+            while (n-- > 0)
+                do ni = (ni + dir) % NINST; while (seq_inst_is_drum(ni) != kind);
+            if (ni != ep->trk[t].inst) {
+                undo_mark(UNDO_TAG(U_INST, t, 0));
+                seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+                seq_commit_pat(uisq.pat);
+            }
+            trk_hold_used = 1;
+            return 1;
+        }
         uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
         if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();

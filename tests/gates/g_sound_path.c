@@ -77,22 +77,22 @@ static void entry(void)
         if (h1_instrument() != homes[i]) ok_hand = 0;
         out_of_seq();
         go(20);
-        if (!(h1_instrument() == homes[i] && h1_algorithm() == 3)) ok_out = 0;
+        if (!(h1_instrument() == homes[i] && h1_algorithm() == 0)) ok_out = 0;
     }
     gate_result(ok_in, "sound_path", "entry_picks_the_playing_instruments_track", "picked_inst", bad);
     gate_result(ok_hand, "sound_path", "keys_in_seq_play_the_home_instrument", "inst", h1_instrument());
-    gate_result(ok_out, "sound_path", "leaving_restores_home_instrument_and_algo", "inst", h1_instrument());
+    gate_result(ok_out, "sound_path", "leaving_keeps_the_picked_tracks_instrument_and_algo", "inst", h1_instrument());
 
-    /* an instrument no track holds (a synth): it goes onto the first synth track (T1 is a drum), and is given back */
+    /* an instrument no track holds: entering SEQ never overwrites any track (stays on T1 BONK) */
     h1_init(SRATE);
     h1_control_set(H1_ENC_PRESET, IN_URCHIN);
     go(50);
     into_seq();
     go(20);
-    ok_in = picked_inst() == IN_URCHIN;          /* on a track of its own */
+    ok_in = picked_inst() == 6;                  /* T1 BONK untouched */
     out_of_seq();
     go(20);
-    gate_result(ok_in && h1_instrument() == IN_URCHIN, "sound_path", "no_track_has_it_it_takes_a_synth_track_and_home_is_given_back", "inst", h1_instrument());
+    gate_result(ok_in && h1_instrument() == 6, "sound_path", "no_track_has_it_never_overwrites_tracks", "inst", h1_instrument());
 
     /* a second visit picks again (not the track left on last time) */
     h1_init(SRATE);

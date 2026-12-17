@@ -557,29 +557,21 @@ static uint8_t fx_from, fx_opened;   /* the page FX was pressed on: punching in 
 
 /* In the sequencer (and on a page opened from it) the hand has the picked track's instrument and algorithm, so
  * the keys sound like the track and the pages edit what it plays. Quietly: no toast, no page change. */
-static uint8_t seq_in, home_inst, home_algo;     /* in the sequencer; and what the hand had on the way in */
+static uint8_t seq_in;                           /* in the sequencer */
 
 static APART void hand_to_track(void)
 {
     uint8_t inst, algo;
     if (ui_seq_mode() == UISQ_NONE) {
-        if (seq_in) {                            /* out: the hand has its own instrument and algorithm back */
+        if (seq_in) {                            /* out: HOME stays on the track/instrument you were just working on */
             seq_in = 0;
-            st.ip[home_inst].algo = home_algo;
-            if (st.inst != home_inst) {
-                st.inst = home_inst;
-                eng_post(EV_INST, home_inst);
-                vis.fresh = 1;
-            }
             mark_dirty();
         }
         return;
     }
-    if (!seq_in) {                               /* in: the track that holds what was being played */
+    if (!seq_in) {                               /* in: land on the track holding this instrument (never overwrite) */
         seq_in = 1;
-        home_inst = st.inst;
-        home_algo = st.ip[st.inst].algo;
-        ui_seq_pick(home_inst);
+        ui_seq_pick(st.inst);
     }
     ui_seq_track(&inst, &algo);
     if (inst != st.inst) {

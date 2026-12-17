@@ -24,30 +24,29 @@ static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
 /* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
 static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 
-/* HOME gets back the instrument it had: TWANG in hand, into the sequencer (T1 holds something else), PRESETS turned
- * there, out again: TWANG still, with its algorithm */
+/* HOME follows the track you leave on: entering SEQ, picking another track with PRESETS, then tapping HOME
+ * leaves HOME on that picked track's instrument and algorithm (no snap-back). */
 static void home_round_trip(void)
 {
-    int i, tw = -1, t, algo, ok = 1;
-    for (i = 0; i < h1_instrument_count(); i++)
-        if (!strcmp(h1_instrument_name(i), "TWANG")) tw = i;
+    uint8_t ti, ta;
+    int ok = 1, t;
     h1_init(SRATE);
     go(100);
     tap_b(H1_BTN_HOME);
-    h1_control_set(H1_ENC_PRESET, tw);
-    algo = h1_control(H1_ENC_ALGO, 0, 0, 0, 0);
+    h1_control_set(H1_ENC_PRESET, 6);
     for (t = 0; t < 3; t++) {
         tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
         h1_encoder(H1_ENC_PRESET, 1 + t);
         h1_encoder(H1_ENC_ALGO, 1);
+        ui_seq_track(&ti, &ta);
         tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
-        if (ui_seq_mode() || h1_instrument() != tw || h1_control(H1_ENC_ALGO, 0, 0, 0, 0) != algo) ok = 0;
+        if (ui_seq_mode() || h1_instrument() != ti || h1_control(H1_ENC_ALGO, 0, 0, 0, 0) != ta) ok = 0;
     }
-    gate_result(tw >= 0 && ok, "ui_seq", "home_gets_its_instrument_back", "inst", h1_instrument());
+    gate_result(ok, "ui_seq", "home_stays_on_picked_track_on_exit", "inst", h1_instrument());
 }
 
-/* A track is the instrument: entering from HOME lands on the track holding HOME's instrument (algorithm ignored);
- * with no holder the instrument goes onto a track of its kind (the last picked if it is that kind, else the first) */
+/* Entering from HOME lands on the track holding HOME's instrument; if no track holds it, nothing is overwritten
+ * (stays on the last-picked track). Changing a track's instrument happens ONLY on TRACKS via hold W1..W8 + PRESETS. */
 static int enter_on(const char *name, int algo, uint8_t *tk, uint8_t *ti, uint8_t *ta)
 {
     int id = -1, i;
@@ -64,9 +63,8 @@ static int enter_on(const char *name, int algo, uint8_t *tk, uint8_t *ti, uint8_
 static void enter_lands(void)
 {
     static const char *nm[8] = { "BONK", "TILT", "KNOT", "LAVA", "COZY", "ORBIT", "TIDE", "PIP" };
-    int t, ok = 1, id, tw, ok2, ok3, algo;
-    uint8_t tk, ti, ta;
-    SeqPat *p;
+    int t, ok = 1, id, ok2, ok3, algo;
+    uint8_t tk, ti, ta, prev;
     for (t = 0; t < 8; t++) {
         h1_init(SRATE);
         go(100);
@@ -82,30 +80,25 @@ static void enter_lands(void)
     algo = h1_control(H1_ENC_ALGO, 0, 0, 0, 0);
     gate_result(ui_seq_mode() && tk == 3 && ti == id && algo == (int)seq_live_pat(0)->trk[3].algo, "ui_seq", "lava_with_another_algorithm_lands_on_t4", "trk", tk);
     tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
-    gate_result(h1_instrument() == id && h1_control(H1_ENC_ALGO, 0, 0, 0, 0) == 2, "ui_seq", "lava_algorithm_comes_back_on_home", "algo", h1_control(H1_ENC_ALGO, 0, 0, 0, 0));
-    /* nobody holds TWANG (a synth): the last picked track (T1) is a drum, so the first synth track, T3 */
+    gate_result(h1_instrument() == id && h1_control(H1_ENC_ALGO, 0, 0, 0, 0) == ta, "ui_seq", "lava_exit_keeps_track_algorithm", "algo", h1_control(H1_ENC_ALGO, 0, 0, 0, 0));
+    /* nobody holds TWANG: entering SEQ never overwrites any track (stays on T1 BONK) */
     h1_init(SRATE);
     go(100);
-    id = enter_on("TWANG", -1, &tk, &ti, &ta);
-    tw = id;
-    ok2 = ui_seq_mode() && ti == tw && h1_instrument() == tw && !seq_inst_is_drum(ti) && seq_live_pat(0)->trk[tk].inst == tw;
-    gate_result(ok2, "ui_seq", "unheld_synth_goes_onto_a_synth_track", "trk", tk);
-    gate_result(tk == 2 && seq_live_pat(0)->trk[0].inst == 6 && seq_live_pat(0)->trk[1].inst == 14 && !seq_live_pat(0)->trk[2].is_drum,
-                "ui_seq", "unheld_synth_takes_the_first_synth_track_t3_leaving_the_drums", "trk", tk);
-    tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
-    gate_result(ui_seq_mode() == 0 && h1_instrument() == tw, "ui_seq", "unheld_synth_home_round_trip", "inst", h1_instrument());
-    /* a drum machine nobody holds (T2 TILT made a synth first), HOME = TILT: the last picked track, T1, is a drum:
-     * TILT goes onto T1 */
-    h1_init(SRATE);
-    go(100);
-    p = seq_edit_pat(0);
-    seq_track_set_inst(p, 1, (uint8_t)0, 0);
-    seq_commit_pat(0);
-    id = enter_on("TILT", -1, &tk, &ti, &ta);
-    ok3 = ui_seq_mode() && ti == id && tk == 0 && h1_instrument() == id && seq_inst_is_drum(ti);
-    tap_b(H1_BTN_HOME); tap_b(H1_BTN_HOME);
-    ok3 = ok3 && h1_instrument() == id && !ui_seq_mode();
-    gate_result(ok3, "ui_seq", "unheld_drum_goes_onto_a_drum_track_and_home_round_trips", "inst", id);
+    enter_on("TWANG", -1, &tk, &ti, &ta);
+    ok2 = ui_seq_mode() && tk == 0 && ti == 6 && seq_live_pat(0)->trk[0].inst == 6 && seq_live_pat(0)->trk[2].inst == 10;
+    gate_result(ok2, "ui_seq", "unheld_instrument_never_overwrites_a_track", "trk", tk);
+    /* TRACKS: hold W3 + PRESETS swaps T3's synth instrument without muting T3; hold W1 + PRESETS swaps drum only */
+    tap_b(H1_BTN_SEL);
+    prev = seq_live_pat(0)->trk[2].inst;
+    h1_key(4, 1); go(3);
+    h1_encoder(H1_ENC_PRESET, 1); go(3);
+    h1_key(4, 0); go(3);
+    ok3 = seq_live_pat(0)->trk[2].inst != prev && !seq_inst_is_drum(seq_live_pat(0)->trk[2].inst) && !seq_live_pat(0)->trk[2].mute;
+    h1_key(0, 1); go(3);
+    h1_encoder(H1_ENC_PRESET, 1); go(3);
+    h1_key(0, 0); go(3);
+    ok3 = ok3 && seq_live_pat(0)->trk[0].inst == 14 && seq_inst_is_drum(seq_live_pat(0)->trk[0].inst) && !seq_live_pat(0)->trk[0].mute;
+    gate_result(ok3, "ui_seq", "tracks_hold_key_presets_changes_instrument_without_muting", "inst", seq_live_pat(0)->trk[2].inst);
 }
 
 /* The buttons: nothing stuck and nothing carried from one screen into another */
