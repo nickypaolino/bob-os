@@ -20,6 +20,8 @@
 #define IN_KNOT 10
 #define IN_URCHIN 7
 
+static float *cap_l, *cap_r;                     /* while set, go() keeps what it renders here (cap_n frames so far) */
+static int cap_n, cap_max;
 static void go(int frames)                       /* sound and frames, so that holds are timed */
 {
     static uint32_t ms = 5000;
@@ -27,6 +29,11 @@ static void go(int frames)                       /* sound and frames, so that ho
     int i;
     for (i = 0; i < frames; i++) {
         h1_render(out, 256);
+        if (cap_l && cap_n + 256 <= cap_max) {
+            int j;
+            for (j = 0; j < 256; j++) { cap_l[cap_n + j] = (float)(out[2 * j] / FS24); cap_r[cap_n + j] = (float)(out[2 * j + 1] / FS24); }
+            cap_n += 256;
+        }
         h1_frame(ms += 17);
     }
 }
@@ -529,8 +536,63 @@ static void guard_acts(void)
     gate_result(vc < NVOICE && vc >= 3 && m.peak <= CEIL + 1e-5, "sound_path", "cpu_guard_cuts_voices_when_told_the_blocks_run_long", "vcap", vc);
 }
 
+/* ---- 6. no click when the track moves under a playing note, or when the sequencer opens under one ---- */
+#define NK (SRATE)
+static float KL[NK], KR[NK];
+static double worst_step(const float *L, const float *R, int from, int to)
+{
+    double w = 0;
+    int i;
+    for (i = from + 1; i < to; i++) {
+        double a = fabs(L[i] - L[i - 1]), b = fabs(R[i] - R[i - 1]);
+        if (a > w) w = a;
+        if (b > w) w = b;
+    }
+    return w;
+}
+static void click_in(int kind, float *L, float *R)
+{
+    int i;
+    h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, IN_LAVA);
+    st.glo[0] = 120;
+    if (kind != 1) pattern();
+    go(30);
+    if (kind == 2 || kind == 3) { into_seq(); go(20); out_of_seq(); go(1500); if (kind == 2) { st.ip[IN_LAVA].fx[0] = 80; st.ip[IN_LAVA].fx[2] = 70; } go(5); }
+    else if (kind) { into_seq(); go(20); tap_b(H1_BTN_PLAY); go(100); }
+    eng_rng = 0x2F6E2B1u;
+    cap_l = L, cap_r = R, cap_n = 0, cap_max = NK;   /* from here every block is kept, the frames of the taps too */
+    h1_key(7, 1);
+    go(40);
+    if (kind == 1) h1_encoder(H1_ENC_SELECT, 1);     /* T4 LAVA -> T5 COZY under the held note, the sequence playing */
+    if (kind >= 2) into_seq();
+    go(60);
+    h1_key(7, 0);
+    cap_l = 0;
+    for (i = cap_n; i < NK; i++) L[i] = R[i] = 0;
+}
+static void clicks(void)
+{
+    static const char *const N[4] = {"idle", "track_moves_under_a_held_note", "sequencer_opens_under_a_held_note", "sequencer_opens_under_a_held_note_same_fx"};
+    int k;
+    double base[4];
+    for (k = 0; k < 4; k++) {
+        double w, w0;
+        char nm[64];
+        forked(k, KL, KR, NK, click_in);
+        w = worst_step(KL, KR, 10240 - 64, 10240 + 6000);
+        w0 = worst_step(KL, KR, 1000, 10240 - 64);
+        base[k] = w;
+        printf("INFO sound_path:click_%s step_at_the_moment=%.5f step_before=%.5f\n", N[k], w, w0);
+        snprintf(nm, sizeof nm, "no_click_%s", N[k]);
+        gate_result(w <= 3.0 * w0 + 0.01, "sound_path", nm, "step_at_the_moment", w);
+    }
+    (void)base;
+}
+
 int main(void)
 {
+    clicks();
     guard_wired();
     guard_acts();
     entry();
