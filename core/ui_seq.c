@@ -1666,14 +1666,15 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     return 1;
 }
 
-/* PRESETS: the picked track takes the new instrument where it is. Its steps stay (a drum's lanes and a synth's
- * notes change into one another: seq_track_set_inst) */
+/* PRESETS: the picked track takes the next instrument of its own kind, where it is: a drum machine cycles the drum
+ * machines, a synth the synths (so a synth never becomes a drum track, and no lanes turn into notes). Steps stay. */
 SMALL static void preset_turn(int d)
 {
     SeqPat *pat = seq_edit_pat(uisq.pat);
-    int ni = ((int)pat->trk[uisq.trk].inst + d) % NINST;
-    char b[16], *p;
-    if (ni < 0) ni += NINST;
+    int ni = pat->trk[uisq.trk].inst, kind = seq_inst_is_drum(ni), n = d < 0 ? -d : d, dir = d < 0 ? NINST - 1 : 1;
+    char b[24], *p;
+    while (n-- > 0)
+        do ni = (ni + dir) % NINST; while (seq_inst_is_drum(ni) != kind);
     if (ni == pat->trk[uisq.trk].inst)
         return;
     undo_mark(UNDO_TAG(U_INST, uisq.trk, 0));
@@ -1681,7 +1682,7 @@ SMALL static void preset_turn(int d)
     seq_commit_pat(uisq.pat);
     p = u_puts(b, "T");
     p = u_puti(p, (int)uisq.trk + 1);
-    p = u_puts(p, " ");
+    p = u_puts(p, " INST ");
     u_puts(p, insts[ni]->name);
     h1_toast(b);
     if (uisq.mode == UISQ_EUCLID)

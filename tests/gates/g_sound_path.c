@@ -283,7 +283,7 @@ enum { D_NONE, D_PRESETS, D_CLEAR_UNDO2, D_TRACKS, D_SWAP, D_ALL };
  * empty step, to write it and take it out again and leave the pattern as it was; a synth track just plays it */
 static void play_key(void)
 {
-    if (picked_inst() == IN_BONK) { key_tap(2); key_tap(2); }   /* (step 2 is empty: written, then taken out) */
+    if (seq_inst_is_drum(picked_inst())) { key_tap(2); key_tap(2); }   /* (a drum machine, as PRESETS cycles them; step 2 is empty: written, then taken out) */
     else key_tap(7);
 }
 static void rec_hold_clear(void) { press(H1_BTN_REC); go(70); rel(H1_BTN_REC); }

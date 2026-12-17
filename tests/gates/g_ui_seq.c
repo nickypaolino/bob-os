@@ -300,6 +300,15 @@ static void presets_keep_data(void)
     p = seq_live_pat(0);
     gate_result(p->trk[5].inst == 2 && seq_step_get(p, 5, 0) && seq_step_get(p, 5, 1), "ui_seq", "presets_again_keeps_both_notes", "t6_inst", p->trk[5].inst);
 
+    {   int k, bad = 0;                           /* a synth track never becomes a drum track */
+        for (k = 0; k < 20; k++) {
+            h1_encoder(H1_ENC_PRESET, k & 1 ? -1 : 1);
+            if (seq_inst_is_drum(seq_live_pat(0)->trk[5].inst)) bad++;
+        }
+        h1_encoder(H1_ENC_PRESET, 7); h1_encoder(H1_ENC_PRESET, -9);
+        gate_result(!bad && !seq_inst_is_drum(seq_live_pat(0)->trk[5].inst) && seq_step_get(seq_live_pat(0), 5, 0), "ui_seq", "presets_synth_never_becomes_a_drum", "bad", bad);
+    }
+
     h1_init(SRATE);                               /* every track with a note: the same */
     go(100);
     enter_seq();
@@ -757,7 +766,13 @@ int main(void)
     {
         uint8_t was = seq_live_pat(0)->trk[0].inst;   /* (T1 has notes: they stay, and it takes the new instrument) */
         h1_encoder(H1_ENC_PRESET, 1);
-        gate_result(seq_live_pat(0)->trk[0].inst == was + 1, "ui_seq", "presets_swaps_a_track_with_notes", "inst", seq_live_pat(0)->trk[0].inst);
+        gate_result(seq_live_pat(0)->trk[0].inst != was && seq_inst_is_drum(seq_live_pat(0)->trk[0].inst), "ui_seq", "presets_swaps_a_track_with_notes", "inst", seq_live_pat(0)->trk[0].inst);
+        gate_result(!strncmp(h1_toast_now(), "T1 INST ", 8), "ui_seq", "presets_toast_says_inst", "toast", h1_toast_now()[3]);
+        h1_encoder(H1_ENC_PRESET, 1); h1_encoder(H1_ENC_PRESET, 1);   /* three drum machines: back round to the first */
+        gate_result(seq_live_pat(0)->trk[0].inst == was, "ui_seq", "presets_drum_cycles_only_drums", "inst", seq_live_pat(0)->trk[0].inst);
+        h1_encoder(H1_ENC_PRESET, -1);
+        gate_result(seq_inst_is_drum(seq_live_pat(0)->trk[0].inst) && seq_live_pat(0)->trk[0].inst != was, "ui_seq", "presets_drum_cycles_down_in_drums", "inst", seq_live_pat(0)->trk[0].inst);
+        h1_encoder(H1_ENC_PRESET, 1);
     }
 
     /* 5. Draw all screens via h1_frame() cleanly + HOME exits */
