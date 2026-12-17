@@ -1935,6 +1935,9 @@ static uint8_t  lay_fx_on;
 static uint8_t  fx_seen[4], fx_seen_i;           /* the hand's echo and reverb a block ago: an edit, not a look, takes */
 SMALL void eng_punch_set(uint8_t mask) { punch_mask = (uint8_t)(mask & 0x0Fu); }
 
+static volatile uint8_t trk_fires[SQ_NTRK];       /* notes the sequencer has played per track (for the TRACKS screen) */
+uint8_t eng_trk_fires(int trk) { return trk >= 0 && trk < SQ_NTRK ? trk_fires[trk] : 0u; }
+
 static void seq_on_fire(const SeqFire *ev, void *ctx)
 {
     const SeqPat *pat = seq_live_pat(ev->pat);
@@ -1961,6 +1964,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         return;
     }
     part = PART(tr->inst, tr->algo);
+    trk_fires[ev->trk]++;
     skip = seq_skip_get(ev->trk, ev->step, ev->master_tick);   /* (just recorded live: heard already) */
     /* Gate length: st->len in 1/4-steps (4 = one 16th step) */
     gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *

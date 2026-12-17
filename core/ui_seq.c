@@ -293,6 +293,10 @@ SMALL static void draw_grid(const UiSeqView *v)
 }
 
 /* ---- Screen 2: TRACK SELECT / MIX / MUTE ----------------------------------------------- */
+static uint8_t act_seen[SQ_NTRK], act_ttl[SQ_NTRK];   /* TRACKS: a track played a note since the last look: its mark glows, then fades */
+#define ACT_FRAMES 9u
+uint8_t ui_seq_act(int trk) { return trk >= 0 && trk < SQ_NTRK ? act_ttl[trk] : 0u; }
+
 SMALL static void draw_tracks(const UiSeqView *v)
 {
     const SeqPat *pat = seq_live_pat(v->pat);
@@ -311,8 +315,12 @@ SMALL static void draw_tracks(const UiSeqView *v)
         f32 y = drum ? (t < 4 ? 46.0f : 103.0f) : (t < 4 ? 52.0f : 122.0f);
         int cur = (t == (int)v->trk);
         char nb[12], *p;
+        uint8_t nf = eng_trk_fires(t);
+        if (nf != act_seen[t]) { act_seen[t] = nf; act_ttl[t] = ACT_FRAMES; }
+        else if (act_ttl[t]) act_ttl[t]--;
         if (cur) g_rect(x, y, 52.0f, h, 0.14f);
         draw_box(x, y, 52.0f, h, cur ? 2.0f : 1.0f, cur ? 1.0f : (tr->mute ? 0.22f : 0.45f));
+        if (act_ttl[t]) g_disc(x + 32.0f, y + 9.0f, 3.2f, 0.25f + 0.75f * (f32)act_ttl[t] / (f32)ACT_FRAMES);
         p = u_puts(nb, "T"); u_puti(p, t + 1);
         g_text(x + 5.0f, y + 5.0f, nb, 8.0f, 1.2f, cur ? 1.0f : 0.65f, 0);
         g_text(x + 47.0f, y + 5.0f, tr->is_drum ? "D" : "S", 7.0f, 1.0f, 0.45f, 2);

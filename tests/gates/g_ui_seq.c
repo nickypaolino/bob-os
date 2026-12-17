@@ -629,6 +629,32 @@ static void select_track(void)
     gate_result(h1_instrument() == 9, "ui_seq", "the_hand_follows_a_tracks_pick", "inst", h1_instrument());
 }
 
+/* TRACKS shows which tracks are sounding: a mark glows when a track plays a note and fades, a muted track stays dark */
+static void track_activity(void)
+{
+    SeqPat *p;
+    SeqStep *stp;
+    int i, on0 = 0, off0 = 0, on1 = 0;
+    h1_init(SRATE);
+    go(100);
+    p = seq_edit_pat(0);
+    stp = seq_step_get_mut(p, 0, 0); stp->flags = SQF_NOTE; stp->d.lane_mask = 1; stp->vel = 100;
+    stp = seq_step_get_mut(p, 1, 8); stp->flags = SQF_NOTE; stp->d.lane_mask = 1; stp->vel = 100;
+    p->trk[1].mute = 1;
+    seq_commit_pat(0);
+    enter_seq();
+    tap_b(H1_BTN_SEL);                            /* TRACKS */
+    gate_result(ui_seq_mode() == UISQ_TRACKS, "ui_seq", "tracks_screen_up", "mode", ui_seq_mode());
+    tap_b(H1_BTN_PLAY);
+    for (i = 0; i < 400; i++) {
+        go(1);
+        if (ui_seq_act(0)) on0++; else off0++;
+        if (ui_seq_act(1)) on1++;
+    }
+    gate_result(on0 > 0 && off0 > 0, "ui_seq", "tracks_mark_glows_then_fades", "lit_frames", on0);
+    gate_result(on1 == 0, "ui_seq", "tracks_muted_track_stays_dark", "lit_frames", on1);
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -700,5 +726,6 @@ int main(void)
     commits_while_playing();
     seq_taps();
     select_track();
+    track_activity();
     return 0;
 }

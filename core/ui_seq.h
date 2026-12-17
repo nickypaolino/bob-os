@@ -56,4 +56,5 @@ void     ui_seq_hold(uint32_t rec_ms);      /* REC is down, for this long: each 
 uint32_t ui_seq_key_leds(void);
 void     ui_seq_open_chain(void);        /* SEQ was tapped once: the patterns screen */
 uint32_t ui_seq_key_leds_mid(void);      /* the keys lit at half */
+uint8_t  ui_seq_act(int trk);              /* TRACKS: how brightly track trk's activity mark glows now (0 off .. 9) */
 int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */

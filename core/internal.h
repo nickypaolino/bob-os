@@ -383,6 +383,7 @@ enum { PUNCH_LP = 1 << 0, PUNCH_HP = 1 << 1, PUNCH_REPEAT = 1 << 2, PUNCH_CRUSH 
 void eng_inst_track(int inst, int trk);
 void eng_trk_lock(int trk, int k, int val);   /* a knob of a track as locked from now to its next trig (LIVE REC) */
 void eng_view_pat(int pat);
+uint8_t eng_trk_fires(int trk);                   /* how many notes the sequencer has played on this track (wraps; the screens show it) */
 void eng_master_get(uint8_t v[5]);       /* for a saved song: set or not, then the four */
 void eng_master_put(const uint8_t v[5]);
 void eng_master_open(int on);            /* the sequencer's screens are up (or a page opened from them) */
