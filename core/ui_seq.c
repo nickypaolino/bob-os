@@ -126,6 +126,7 @@ static uint32_t bk_last_ms;
 static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
 static uint8_t  side_from_home;                  /* 1 when SIDECHAIN was opened by FX, FX from HOME */
 static uint8_t  tracks_from_home;                /* 1 when TRACKS was opened by SEL from HOME */
+static uint8_t  step_cursor;                     /* 1 when M2 (SELECT) step cursor is shown on GRID */
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
@@ -233,6 +234,7 @@ SMALL static void draw_grid(const UiSeqView *v)
         f32 x = 9.0f + (f32)(i & 7) * 28.0f;
         f32 y = (i < 8 ? 54.0f : 114.0f);
         int active = 0, locked = 0, slide = 0, play = (v->play_step == s);
+        int cur_s = (step_cursor && v->step == s);
         char nb[8];
         if (stp) {
             locked = (stp->lock_head != SQ_LOCK_NONE) || ((stp->flags & SQF_LOCK) != 0);
@@ -242,10 +244,11 @@ SMALL static void draw_grid(const UiSeqView *v)
         }
         /* Step number above card */
         u_puti(nb, (int)s + 1);
-        g_text(x + 12.5f, y, nb, 6.0f, 0.9f, play ? 1.0f : 0.35f, 1);
+        g_text(x + 12.5f, y, nb, 6.0f, 0.9f, (play || cur_s) ? 1.0f : 0.35f, 1);
         /* Step card (25 x 36 px) */
         if (active) g_rect(x, y + 8.0f, 25.0f, 36.0f, play ? 0.35f : 0.16f);
-        draw_box(x, y + 8.0f, 25.0f, 36.0f, play ? 2.0f : 1.0f, active ? 0.95f : (play ? 0.85f : 0.28f));
+        draw_box(x, y + 8.0f, 25.0f, 36.0f, (play || cur_s) ? 2.0f : 1.0f, (active || cur_s) ? 0.95f : (play ? 0.85f : 0.28f));
+        if (cur_s) g_rect(x + 2.0f, y + 6.0f, 21.0f, 2.0f, 1.0f);
         if (active) {
             if (tr->is_drum) {
                 g_disc(x + 12.5f, y + 26.0f, 5.0f, 1.0f);
@@ -792,7 +795,7 @@ SMALL void ui_seq_init(void)
     trk_hold = -1; trk_hold_used = 0;
     bk_last_lane = 0xFFu; bk_last_ms = 0;
     away = page_down = 0;
-    side_from_home = tracks_from_home = 0;
+    side_from_home = tracks_from_home = step_cursor = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -1254,7 +1257,7 @@ SMALL void ui_seq_toggle(void)
     seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
-    side_from_home = tracks_from_home = 0;
+    side_from_home = tracks_from_home = step_cursor = 0;
 }
 
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
@@ -1845,7 +1848,27 @@ SMALL int ui_seq_encoder(int enc, int d)
     SeqTrack *tr;
     int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
-    if (enc == H1_ENC_SELECT) return 1;              /* SELECT is the future pill tabs' (page turning): nothing until then, and not tempo */
+    if (enc == H1_ENC_SELECT) {
+        if (away) return 1;
+        {
+            const SeqTrack *lt = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+            if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG) {
+                int len = lt->len > 0 ? (int)lt->len : 16;
+                int ns = ((int)uisq.step + d) % len;
+                if (ns < 0) ns += len;
+                uisq.step = (uint8_t)ns;
+                uisq.page = uisq.step >> 4;
+                if (lt->len > 16u) page_picked = 1;
+                step_cursor = 1;
+            } else if (lt->is_drum && (uisq.mode == UISQ_SOUND || uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRACKS)) {
+                int bi = (bk_of_lane(uisq.lane) + d) % 11;
+                if (bi < 0) bi += 11;
+                uisq.lane = BK_LANE[bi];
+                if (uisq.mode == UISQ_EUCLID) load_euc_preview();
+            }
+        }
+        return 1;
+    }
     if (edit_down)
         edit_down = 2;
     if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;   /* (PRESETS picks the track on a page too) */
@@ -1866,6 +1889,10 @@ SMALL int ui_seq_encoder(int enc, int d)
             return 1;
         }
         uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
+        {
+            uint8_t tl = seq_live_pat(uisq.pat)->trk[uisq.trk].len;
+            if (tl > 0u && uisq.step >= tl) uisq.step = (uint8_t)(tl - 1u);
+        }
         if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();
         return 1;
@@ -2014,7 +2041,14 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     if (enc == H1_ENC_PRESET) {
         val = (int)uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK";
         u_puti(u_puts(d, "T"), val);
-    } else if (enc == H1_ENC_SELECT) {               /* (owned, but it does nothing here: not tempo, no name) */
+    } else if (enc == H1_ENC_SELECT) {               /* GRID/TRIG: step cursor; drum SOUND/EUCLID/TRACKS: drum lane */
+        if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG) {
+            val = (int)uisq.step + 1; a = 1; b = tr->len > 0 ? tr->len : 16; nm = "STEP";
+            u_puti(u_puts(d, "S"), val);
+        } else if (tr->is_drum && (uisq.mode == UISQ_SOUND || uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRACKS)) {
+            val = bk_of_lane(uisq.lane) + 1; a = 1; b = 11; nm = "LANE";
+            tx = ui_seq_lane_name(tr->inst, tr->algo, uisq.lane);
+        }
     } else if (enc == H1_ENC_ALGO) {
         val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = def->algo[tr->algo];
     } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2))) {
