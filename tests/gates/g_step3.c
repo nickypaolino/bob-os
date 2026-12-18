@@ -759,36 +759,41 @@ static void sidechain(void)
     gate_result(ducked < plain * 0.6, "step3", "the_kick_ducks_the_mix", "ratio_x1000", ducked / (plain + 1e-30) * 1000);
 }
 
-/* ---- 3.8: tap tempo ----------------------------------------------------------------------- */
-static void taps(int n, int ms)                   /* n taps of GLO, ms apart */
+/* ---- 3.8: tap tempo (B6 / L10: hold GLO + tap any key; hold GLO alone = nothing) ---------- */
+static void taps(int n, int ms)                   /* hold GLO, n key taps ms apart */
 {
     int i;
+    press(H1_BTN_GLO);
     for (i = 0; i < n; i++) {
-        press(H1_BTN_GLO);
-        rel(H1_BTN_GLO);
-        go(ms / 6 - 6);
+        h1_key(0, 1); go(1); h1_key(0, 0);
+        if (i + 1 < n)
+            go(ms / 6 - 1);
     }
+    rel(H1_BTN_GLO);
 }
 static void tap_tempo(void)
 {
     int in_seq;
     for (in_seq = 0; in_seq < 2; in_seq++) {
+        uint8_t click_before;
         fresh();
-        if (in_seq) {
-            tap_b(H1_BTN_SEQ);
-        }
-        go(400);                                  /* (not in step with the taps before) */
-        taps(2, 600);
         if (in_seq)
-            go(200);                              /* (in the sequencer the second tap shuts the page once a third is overdue) */
+            tap_b(H1_BTN_SEQ);
+        go(400);
+        tap_b(H1_BTN_GLO); go(10); tap_b(H1_BTN_GLO);
         gate_result(st.glo[0] == 120 && ui_page() == PG_HOME, "step3", "two_taps_of_glo_open_and_shut_as_before", "tempo", st.glo[0]);
         go(400);
         taps(4, 600);
-        gate_result(abs((int)st.glo[0] - 100) <= 3 && ui_page() == PG_GLO, "step3", "tapping_glo_sets_the_tempo", "tempo", st.glo[0]);
+        gate_result(abs((int)st.glo[0] - 100) <= 3 && ui_page() == PG_HOME, "step3", "tapping_glo_sets_the_tempo", "tempo", st.glo[0]);
+        gate_result(!seq_step_get(seq_live_pat(0), 0, 0), "step3", "hold_glo_key_taps_write_no_step", "step0", seq_step_get(seq_live_pat(0), 0, 0) != NULL);
         go(400);
         st.glo[0] = 120;
         taps(1, 600); go(400); taps(1, 600); go(400); taps(1, 600);
         gate_result(st.glo[0] == 120, "step3", "slow_taps_leave_the_tempo", "tempo", st.glo[0]);
+        /* hold GLO alone for 2 s: does not toggle CLICK and does not open GLO */
+        click_before = st.seq[5];
+        press(H1_BTN_GLO); go(340); rel(H1_BTN_GLO);
+        gate_result(st.seq[5] == click_before && ui_page() == PG_HOME, "step3", "hold_glo_alone_does_nothing", "click", st.seq[5]);
     }
 }
 
@@ -1022,7 +1027,7 @@ static void algo_and_instrument(void)
 static void help_lines(void)
 {
     static const char *const WANT[] = {"EDIT: SOUND", "REC+PLAY: LIVE  HOLD ARP: FILL", "HOLD REC: CLEAR  REC+EDIT: UNDO",
-                                       "GLO 4 TAPS: TEMPO", "TAP REC: WRITE"};
+                                       "GLO+KEY: TEMPO", "TAP REC: WRITE"};
     static const char *const WANT_T[] = {"KEY: PICK  AGAIN: MUTE", "EDIT+KEY: SOLO", "EDIT TAP: SIDECHAIN", "BLACK KEY AGAIN: MUTE LANE"};
     int seen = 0, i, n;
     fresh();

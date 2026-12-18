@@ -594,10 +594,22 @@ static APART void seq_page(int btn)
     open_page(pg);
 }
 
+SMALL static int glo_tap(void);
+static uint8_t tap_n;
+
 SMALL void h1_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
+    if (btn_held & (1u << H1_BTN_GLO)) {         /* hold GLO + tap keys: tap tempo, silent */
+        if (down) {
+            btn_fired[H1_BTN_GLO] = 1;
+            glo_tap();
+            return;
+        }
+        if (!key_down[key])
+            return;
+    }
     if (down) {
         if (btn_held & (1u << H1_BTN_SEQ))
             seq_used = 1;
@@ -750,10 +762,6 @@ static APART void octave(int d)
     mark_dirty();
 }
 
-SMALL static int glo_tap(void);
-SMALL static void glo_seq_tap(void);
-static uint8_t glo_wait;                         /* GLO's second tap shuts its page once the third is overdue (glo_seq_tap) */
-static uint32_t glo_wait_at;
 #define FILL_HOLD_MS 350u
 SMALL void h1_button(int btn, int down)
 {
@@ -769,10 +777,7 @@ SMALL void h1_button(int btn, int down)
                 open_page(PG_FX);
             } else if (r == 2 && btn_fired[btn] == 4 &&
                 !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
-                if (btn != H1_BTN_GLO)
-                    seq_page(btn);
-                else
-                    glo_seq_tap();
+                seq_page(btn);
             }
         }
         if (btn == H1_BTN_FX)
@@ -803,7 +808,7 @@ SMALL void h1_button(int btn, int down)
             else
                 eng_post(EV_REC, 0);
         }
-        if (btn == H1_BTN_GLO && (!glo_tap() || page != PG_GLO))
+        if (btn == H1_BTN_GLO)
             open_page(PG_GLO);
         if (btn == H1_BTN_HOME) {
             if (page == PG_HOME)
@@ -837,6 +842,8 @@ SMALL void h1_button(int btn, int down)
     }
     if (btn == H1_BTN_EDIT)
         edit_at = master_raw;
+    if (btn == H1_BTN_GLO)
+        tap_n = 0;
     btn_held |= 1u << btn;
     btn_ms[btn] = now;
     btn_fired[btn] = 0;
@@ -970,11 +977,6 @@ static APART void holds(void)
     eng_master_open(ui_seq_mode() != UISQ_NONE);
     layview_hold();
     hand_to_track();                             /* (the track picked, or its instrument, however it changed) */
-    if (glo_wait && (int32_t)(now - glo_wait_at) >= 0) {   /* the next tap of a run is overdue: that was the page shutting */
-        glo_wait = 0;
-        if (ui_seq_away() && page == PG_GLO)
-            seq_page(H1_BTN_GLO);
-    }
     if (ui_seq_active()) {
         ui_seq_tick(now);
         if (btn_held & (1u << H1_BTN_REC))
@@ -1016,12 +1018,8 @@ static APART void holds(void)
         set_seq_mode(st.seq[0] == SEQ_STEP ? SEQ_LOOP : SEQ_STEP);
         toast(O_SEQMODE[st.seq[0]], 0, 0, 0, -1);
     }
-    if ((btn_held & (1u << H1_BTN_GLO)) && !btn_fired[H1_BTN_GLO] && now - btn_ms[H1_BTN_GLO] > 550u) {
-        btn_fired[H1_BTN_GLO] = 1;
-        st.seq[5] = (uint8_t)((st.seq[5] + 1u) % 3u);
-        toast(O_CLICK[st.seq[5]], 0, 0, 0, -1);
-        mark_dirty();
-    }
+    if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
+        btn_fired[H1_BTN_GLO] = 1;               /* hold GLO alone does nothing (L10) */
     /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
      * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
     if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
@@ -1105,15 +1103,12 @@ SMALL static void set_tempo(int bpm)
     mark_dirty();
 }
 
-/* Tap tempo: GLO tapped three times or more, each within 1.5 s of the one before (40 BPM and up). The first
- * two taps do what they always did (the GLO page, and back), and from the third the page stays up */
+/* Tap tempo: hold GLO + tap any key four times or more, each within 1.2 s of the one before (L10). */
 #define TAP_GAP_MS 1200u
 static uint32_t tap_first, tap_last;
-static uint8_t tap_n;
 SMALL static int glo_tap(void)                    /* 1: this tap set the tempo */
 {
     uint32_t d = now - tap_last, g = tap_n > 1u ? (tap_last - tap_first) / (tap_n - 1u) : d;
-    /* four even taps: opening and closing the GLO page is not tapping */
     if (!tap_n || d > TAP_GAP_MS || tap_n > 16u || d * 4u > g * 5u || d * 4u < g * 3u) {
         tap_n = 0;
         tap_first = now;
@@ -1123,25 +1118,6 @@ SMALL static int glo_tap(void)                    /* 1: this tap set the tempo *
         return 0;
     set_tempo((int)((60000u * (uint32_t)(tap_n - 1u) + (now - tap_first) / 2u) / (now - tap_first)));
     return 1;
-}
-
-/* GLO tapped in the sequencer. The first tap opens its page. The second, if it could be the second of a run
- * of tempo taps, shuts it only once the next tap is overdue; a third tap leaves the page as it is. So four taps
- * for the tempo change the screen once, not at each press. A slow second tap shuts the page at once. */
-SMALL static void glo_seq_tap(void)
-{
-    uint8_t closing = ui_seq_away() && page == PG_GLO;
-    uint32_t d = now - tap_last;
-    glo_tap();
-    if (closing && tap_n == 2u) {
-        glo_wait = 1;
-        glo_wait_at = now + d * 5u / 4u + 40u;
-    } else if (closing && tap_n > 2u) {
-        glo_wait = 0;
-    } else {
-        glo_wait = 0;
-        seq_page(H1_BTN_GLO);
-    }
 }
 
 

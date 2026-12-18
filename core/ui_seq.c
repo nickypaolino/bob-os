@@ -258,7 +258,7 @@ SMALL static void draw_grid(const UiSeqView *v)
         g_text(120.0f, 183.0f, msg, 9.0f, 1.5f, 1.0f, 1);
     } else if (v->hold_step == 0xFFu) {
         static const char *const HELP[] = {0, "EDIT: SOUND  EDIT+STEP: TRIG", "REC+PLAY: LIVE  HOLD ARP: FILL",
-                                           "HOLD REC: CLEAR  REC+EDIT: UNDO", "PRESETS: TRACK  GLO 4 TAPS: TEMPO"};
+                                           "HOLD REC: CLEAR  REC+EDIT: UNDO", "PRESETS: TRACK  GLO+KEY: TEMPO"};
         static const char *const LIVE[] = {"LIVE  K1-K4 RECORD THE SOUND", "PLAY: STOP  REC+EDIT: UNDO"};
         const char *t = v->rec_mode == 2 ? armed ? "PLAY A KEY TO START" : take_turns(LIVE, 2) : take_turns(HELP, 5);
         g_text(120.0f, 184.0f, t ? t : v->rec_mode ? "TAP: STEP  HOLD+KNOB: LOCK" : "TAP REC: WRITE  REC+PLAY: LIVE",
