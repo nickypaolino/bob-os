@@ -18,6 +18,7 @@ static const uint8_t COND_LIST[] = {
     SQC_RATIO(1, 2), SQC_RATIO(2, 2), SQC_RATIO(1, 3), SQC_RATIO(2, 3), SQC_RATIO(3, 3),
     SQC_RATIO(1, 4), SQC_RATIO(2, 4), SQC_RATIO(3, 4), SQC_RATIO(4, 4), SQC_RATIO(1, 8), SQC_RATIO(8, 8),
 };
+static const uint8_t EUC_PROBS[8] = {10, 25, 33, 50, 66, 75, 90, 100};
 #define NCOND ((int)sizeof(COND_LIST))
 
 APART static char *u_puts(char *d, const char *s)
@@ -136,18 +137,23 @@ SMALL static void draw_sliders4(const char *const lbl[4], const char *const val[
 }
 
 static uint8_t armed;          /* LIVE REC waits: the first key starts the sequencer */
-static uint8_t fill_down;      /* ARP is down: FILL */
+static uint8_t fill_down;      /* ARP held >= 180 ms: FILL active */
+static uint8_t arp_down;       /* ARP currently held in sequencer */
+static uint32_t arp_down_ms;   /* timestamp when ARP went down */
+static uint32_t seq_now_ms;    /* latest frame timestamp from ui_seq_tick */
 static uint8_t live_knobs, live_ttl, live_step, live_val[4];
 static uint8_t rec_down;       /* REC went down in here: 1, 2 held (letting go clears), 3 held longer (more),
                                 * 4 used for undo (EDIT again redoes; letting go does nothing) */
 static int8_t  trk_hold = -1;  /* TRACKS: bottom key W1..W8 currently held for instrument swap */
 static uint8_t trk_hold_used;
 #define BK_PREVIEW_MS 450u     /* quick second tap of a black key previews the drum; first tap silently picks */
+#define FILL_GATE_MS  180u     /* ARP hold threshold before FILL fires (stops tap-to-ARP fill glitch) */
 static uint8_t  bk_last_lane = 0xFFu;
 static uint32_t bk_last_ms;
 static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
 static uint8_t  side_from_home;                  /* 1 when SIDECHAIN was opened by FX, FX from HOME */
 static uint8_t  tracks_from_home;                /* 1 when TRACKS was opened by SEL from HOME */
+static uint8_t  keys_away;                       /* 1 when away specifically on PG_KEYS via SEQ SEL re-tap */
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
@@ -591,7 +597,7 @@ SMALL static void draw_song(const UiSeqView *v)
     draw_fit(120.0f, 138.0f, song_want ? "SAVING..." : song_ask == 1 ? "SAVE AGAIN: REPLACE" :
              song_hold >= 0 ? "HOLD 2S TO LOAD" : "SAVE OR HOLD 2S", 11.5f, 224.0f, 1.0f, 1);
     g_text(120.0f, 160.0f, "STOP FIRST", 9.5f, 1.35f, 0.60f, 1);
-    if (song_hold >= 0 && song_hold_frac > 0.02f)
+    if (song_hold >= 0 && song_hold_frac > 0.075f) /* >= 150 ms gate so quick slot taps never flicker bar */
         draw_hold_bar(song_hold_frac);
     draw_strip4("SLOT", "W1-2", "SAVE", "SAVE", "LOAD", "2S", "EXIT", "HOME");
 }
@@ -747,6 +753,7 @@ static uint32_t held_ms[16];
 /* LIVE REC: knobs being turned are written into the steps as they pass, a little while after the last turn */
 #define LIVE_TTL 30u           /* frames */
 static int held_here(void);
+static void held_drop(void);
 static void undo_mark(uint32_t tag);
 /* One gesture, one undo: a run of turns (or a held step's locks) carries one tag, and pushes the copy once */
 static uint32_t undo_tag;
@@ -782,7 +789,7 @@ SMALL void ui_seq_init(void)
     trk_hold = -1; trk_hold_used = 0;
     bk_last_lane = 0xFFu; bk_last_ms = 0;
     away = page_down = 0;
-    side_from_home = tracks_from_home = 0;
+    side_from_home = tracks_from_home = keys_away = arp_down = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -839,6 +846,11 @@ SMALL static void song_do(int save)
 
 SMALL void ui_seq_tick(uint32_t now_ms)
 {
+    seq_now_ms = now_ms;
+    if (arp_down && !fill_down && now_ms - arp_down_ms >= FILL_GATE_MS) {
+        fill_down = 1;
+        seq_set_fill(1);
+    }
     if (uisq.mode != UISQ_SONG || away) {
         song_hold = -1;
         song_hold_done = 0;
@@ -897,6 +909,7 @@ SMALL void ui_seq_open_chain(void)
         return;
     }
     want_chain = 0;
+    held_drop();
     if (uisq.mode == UISQ_GRID) {
         uisq.mode = UISQ_EUCLID;
         load_euc_preview();
@@ -910,6 +923,8 @@ SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0
 SMALL void ui_seq_open_side(int from_home)
 {
     away = 0;
+    keys_away = 0;
+    held_drop();
     uisq.mode = UISQ_SIDE;
     side_from_home = (uint8_t)(from_home ? 1 : 0);
     tracks_from_home = 0;
@@ -917,11 +932,13 @@ SMALL void ui_seq_open_side(int from_home)
 SMALL void ui_seq_open_tracks(int from_home)
 {
     away = 0;
+    keys_away = 0;
+    held_drop();
     uisq.mode = UISQ_TRACKS;
     tracks_from_home = (uint8_t)(from_home ? 1 : 0);
     side_from_home = 0;
 }
-SMALL void ui_seq_return(void) { away = 0; }
+SMALL void ui_seq_return(void) { away = 0; keys_away = 0; }
 SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
 SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
 {
@@ -1036,9 +1053,12 @@ SMALL static void live_locks(void)
     len = pat->trk[uisq.trk].len;
     s = live_step < len && live_step != uisq.play_step ? (uint8_t)((live_step + 1u) % len) : uisq.play_step;
     for (n = 0; n < SQ_NSTEP; n++) {
-        for (k = 0; k < 4; k++)
-            if (live_knobs >> k & 1u)
-                put_lock(pat, uisq.trk, s, k, live_val[k]);
+        int exists = seq_step_get(pat, uisq.trk, s) != 0;
+        if (exists || (pat->step_used < SQ_NACTIVE - 8u && pat->lock_used < SQ_NLOCKS - 12u)) {
+            for (k = 0; k < 4; k++)
+                if (live_knobs >> k & 1u)
+                    put_lock(pat, uisq.trk, s, k, live_val[k]);
+        }
         if (s == uisq.play_step)
             break;
         s = (uint8_t)((s + 1u) % len);
@@ -1068,7 +1088,12 @@ SMALL static void undo(void)
         h1_toast("NOTHING TO UNDO");
         return;
     }
-    h1_toast("UNDONE");
+    {
+        char b[16];
+        u_puts(b, "UNDONE PAT A");
+        b[11] = (char)('A' + (p & 3));
+        h1_toast(b);
+    }
 }
 
 /* the first of the held steps; 0xFF none */
@@ -1198,7 +1223,7 @@ SMALL void ui_seq_hold(uint32_t ms)
                seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum;
     if (uisq.mode != UISQ_GRID && uisq.mode != UISQ_SOUND && uisq.mode != UISQ_CHAIN)
         return;
-    if (rec_down == 1 && ms > HOLD_CLEAR_MS)
+    if (rec_down == 1 && ms > (uisq.mode == UISQ_CHAIN ? HOLD_CLEAR_ALL_MS : HOLD_CLEAR_MS))
         rec_down = 2;
     else if (rec_down == 2 && more && ms > HOLD_CLEAR_ALL_MS)
         rec_down = 3;
@@ -1253,7 +1278,7 @@ SMALL void ui_seq_toggle(void)
     seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
-    side_from_home = tracks_from_home = 0;
+    side_from_home = tracks_from_home = keys_away = arp_down = 0;
 }
 
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
@@ -1271,10 +1296,18 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();
         return 1;
     }
-    /* FILL: ARP held, in the sequencer (a tap of it still opens the ARP page: ui.c tells them apart) */
-    if (btn == H1_BTN_ARP && (!down || (uisq.mode != UISQ_NONE && !(btn_held & (1u << H1_BTN_SEQ))))) {
-        fill_down = (uint8_t)down;
-        seq_set_fill(down);
+    /* FILL: ARP held >= 180 ms in the sequencer (quick tap opens ARP page cleanly without a FILL glitch) */
+    if (btn == H1_BTN_ARP) {
+        if (!down) {
+            arp_down = 0;
+            if (fill_down) {
+                fill_down = 0;
+                seq_set_fill(0);
+            }
+        } else if (uisq.mode != UISQ_NONE && !(btn_held & (1u << H1_BTN_SEQ))) {
+            arp_down = 1;
+            arp_down_ms = seq_now_ms;
+        }
     }
     if (!down && btn == H1_BTN_FX && sq_punch_held) {
         sq_punch_held = 0;
@@ -1292,6 +1325,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (!down) {
         if (btn == H1_BTN_EDIT) {
             if (edit_down == 1 && !away) {
+                held_drop();
                 if (uisq.mode == UISQ_GRID) {
                     uisq.mode = UISQ_SOUND;
                 } else if (uisq.mode == UISQ_SOUND) {
@@ -1333,6 +1367,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (away) {                                      /* on a page: the transport stays the sequencer's */
         if (btn == H1_BTN_SEQ) {
             away = 0;
+            keys_away = 0;
             want_chain = 0;                          /* (back to GRID, not on to PATTERNS) */
             uisq.mode = UISQ_GRID;
             return 1;
@@ -1340,12 +1375,17 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (btn == H1_BTN_SEL) {
             away = 0;
             want_chain = 0;
-            uisq.mode = UISQ_TRACKS;
+            if (keys_away) {                         /* 3-state SEL loop: GRID -> TRACKS -> KEYS -> GRID */
+                keys_away = 0;
+                uisq.mode = UISQ_GRID;
+            } else {                                 /* from FX/ENV/LFO/ARP/GLO: SEL still opens TRACKS */
+                uisq.mode = UISQ_TRACKS;
+            }
             return 1;
         }
         if (btn == H1_BTN_PLAY) { seq_play(!seq_playing()); return 1; }
         if (btn == H1_BTN_REC) return 1;
-        if (btn == H1_BTN_HOME) { away = 0; uisq.mode = UISQ_GRID; return 1; }
+        if (btn == H1_BTN_HOME) { away = 0; keys_away = 0; uisq.mode = UISQ_GRID; return 1; }
         return 0;
     }
     if (btn == H1_BTN_SAVE) {
@@ -1353,6 +1393,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             song_do(1);
         else {
             uisq.mode = UISQ_SONG;
+            held_drop();
             song_ask = 0;
             rec_down = 0;
             song_look();
@@ -1372,10 +1413,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             uisq.mode = UISQ_NONE;
             return 1;
         }
-        if (uisq.mode != UISQ_GRID) { uisq.mode = UISQ_GRID; return 1; }   /* back to the grid */
+        if (uisq.mode != UISQ_GRID) { held_drop(); uisq.mode = UISQ_GRID; return 1; }   /* back to the grid */
         uisq.mode = UISQ_NONE;                       /* (from the grid: out) */
         held_drop();
-        fill_down = 0;
+        arp_down = fill_down = 0;
         seq_set_fill(0);
         uisq.rec_mode = armed = rec_down = 0;
         return 1;
@@ -1427,7 +1468,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 uisq.mode = UISQ_NONE;
                 return 4;                        /* HOME SEL re-tap -> PG_KEYS (4C-2) */
             }
-            return 5;                            /* SEQ SEL re-tap -> PG_KEYS away (4C-2) */
+            keys_away = 1;
+            return 5;                            /* SEQ SEL re-tap -> PG_KEYS away (loops back to GRID on next SEL) */
         }
         uisq.mode = UISQ_TRACKS;
         return 1;
@@ -1814,6 +1856,8 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             uisq.mode = UISQ_TRIG;
             return 1;
         }
+        if (uisq.mode == UISQ_TRIG)              /* TRIG/COND: white key selects step ONLY; never sets held_keys */
+            return 1;
         /* a step that is there stays until the key comes up (a tap toggles; held >= 600 ms aims/locks without toggling) */
         if (!held_here())
             held_keys = 0, hold_n++;                 /* (a new hold: its locks are their own undo) */
@@ -1889,7 +1933,6 @@ SMALL int ui_seq_encoder(int enc, int d)
             uint8_t tl = seq_live_pat(uisq.pat)->trk[uisq.trk].len;
             if (tl > 0u && uisq.step >= tl) uisq.step = (uint8_t)(tl - 1u);
         }
-        if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
         if (uisq.mode == UISQ_EUCLID) load_euc_preview();
         return 1;
     }
@@ -1974,12 +2017,18 @@ SMALL int ui_seq_encoder(int enc, int d)
             if (r < 0) r += (int)uisq.euc_steps;
             uisq.euc_rot = (uint8_t)r;
         } else if (enc == H1_ENC_K4) {
-            uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + d * 5, 0, 100);
+            int bi = 7, i;
+            for (i = 0; i < 8; i++)
+                if (uisq.euc_prob <= EUC_PROBS[i]) { bi = i; break; }
+            uisq.euc_prob = EUC_PROBS[iclamp(bi + d, 0, 7)];
         }
     } else if (uisq.mode == UISQ_TRIG) {
         SeqStep *stp;
-        if (enc >= H1_ENC_K1 && enc <= H1_ENC_K4 && !(tr->is_drum && enc == H1_ENC_K1 && !uisq.trig_page))
-            undo_mark(UNDO_TAG(U_TRIG, uisq.trk, uisq.step));
+        if (enc < H1_ENC_K1 || enc > H1_ENC_K4 || (tr->is_drum && enc == H1_ENC_K1 && !uisq.trig_page))
+            return 1;
+        if (!seq_step_get(pat, uisq.trk, uisq.step)) /* empty step: never allocate a zombie slot in 64-step pool */
+            return 1;
+        undo_mark(UNDO_TAG(U_TRIG, uisq.trk, uisq.step));
         stp = seq_step_get_mut(pat, uisq.trk, uisq.step);
         if (!stp) return 1;
         if (uisq.trig_page == 0) {

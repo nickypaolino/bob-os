@@ -1258,8 +1258,8 @@ static void emit_step(uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_
     cb(&ev, ctx);
 }
 
-/* The pattern runs as long as its longest track with a step on it, and never less than mlen; shorter tracks wrap
- * inside it, and a chain moves on at its end */
+/* The pattern runs as long as its longest track with a step (or custom length/speed), and never less than mlen;
+ * shorter tracks wrap inside it, and a chain moves on at its end */
 static uint32_t pat_ticks(const SeqPat *pat)
 {
     uint32_t n = (uint32_t)pat->mlen * SQ_PPQ16;
@@ -1267,9 +1267,13 @@ static uint32_t pat_ticks(const SeqPat *pat)
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         uint32_t l = (uint32_t)tr->len * SPEED_TICKS[tr->speed];
-        for (s = 0; l > n && s < SQ_NSTEP; s++)
-            if (tr->step_idx[s] != SQ_STEP_NONE)
-                n = l;
+        if (l <= n) continue;
+        if (tr->len != 16u || tr->speed != SQ_SPD_1) {
+            n = l;
+            continue;
+        }
+        for (s = 0; s < SQ_NSTEP; s++)
+            if (tr->step_idx[s] != SQ_STEP_NONE) { n = l; break; }
     }
     return n;
 }

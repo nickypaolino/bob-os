@@ -146,13 +146,13 @@ int main(void)
         to_mode(1);
         for (i = 0; i < 5; i++) { h1_encoder(H1_ENC_SELECT, 1); go(3); } /* BK1(0)->BK2(2)->BK3(3)->BK4(6)->BK5(10)->BK6(4) */
         h1_encoder(H1_ENC_K1, 4); go(3);                                 /* 4 pulses */
-        h1_encoder(H1_ENC_K4, -6); go(3);                                /* 70% probability */
+        h1_encoder(H1_ENC_K4, -2); go(3);                                /* 100 -> 90 -> 75% (exact COND_LIST match) */
         tap_b(H1_BTN_REC);
         if (ui_seq_mode() == UISQ_EUCLID) tap_b(H1_BTN_REC);             /* (the overwrite prompt, if there were steps) */
         go(20);
         for (s2 = 0; s2 < 64; s2++) {
             const SeqStep *st = seq_step_get(seq_live_pat(0), 0, (uint8_t)s2);
-            if (st) { mask |= st->d.lane_mask; nst++; if (st->cond == SQC_PROB(70)) got_prob = 1; }
+            if (st) { mask |= st->d.lane_mask; nst++; if (st->cond == SQC_PROB(75)) got_prob = 1; }
         }
         gate_result((mask & (1u << 5)) == 0 && (mask & (1u << 4)) != 0, "blackkey", "euclid_m2_steps_in_bk_order_and_skips_lane_5", "lane_mask", (int)mask);
         gate_result(nst > 0 && got_prob, "blackkey", "euclid_drum_k4_applies_probability", "steps", nst);

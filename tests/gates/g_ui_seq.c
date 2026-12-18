@@ -878,12 +878,11 @@ static void hold_sel_mute_solo(void)
     tap_b(H1_BTN_FX);
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS && ui_page() == PG_HOME, "ui_seq", "sel_tap_from_away_opens_tracks", "mode", ui_seq_mode());
-    /* B10a (4C-2): SEL cycles [TRACKS] > [KEYS] > [TRACKS] in SEQ and on HOME */
+    /* B10a (4C-2) + 3-state loop: SEL cycles [TRACKS] > [KEYS] > [GRID] in SEQ (and [TRACKS] > [KEYS] on HOME) */
     tap_b(H1_BTN_SEL);
     gate_result(!ui_seq_active() && ui_page() == PG_KEYS, "ui_seq", "sel_retap_in_seq_opens_keys", "page", ui_page());
     tap_b(H1_BTN_SEL);
-    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_third_tap_in_seq_is_tracks", "mode", ui_seq_mode());
-    tap_b(H1_BTN_HOME);                           /* GRID */
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_GRID, "ui_seq", "sel_third_tap_in_seq_returns_to_grid", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);                           /* HOME */
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_from_home_opens_tracks", "mode", ui_seq_mode());
@@ -925,10 +924,26 @@ static void hold_sel_mute_solo(void)
         gate_result(ui_seq_mode() == UISQ_TRIG && seq_step_get(seq_live_pat(0), 0, 1) == NULL, "ui_seq", "trig_hold_aims_without_toggling", "mode", ui_seq_mode());
         key_tap(WK[4]);                          /* tap active step 5 on TRIG: MUST NOT delete it */
         gate_result(ui_seq_mode() == UISQ_TRIG && seq_step_get(seq_live_pat(0), 0, 4) != NULL, "ui_seq", "trig_tap_selects_without_deleting", "mode", ui_seq_mode());
-        tap_b(H1_BTN_EDIT);                       /* COND */
-        gate_result(ui_seq_mode() == UISQ_TRIG, "ui_seq", "edit_3_is_cond", "mode", ui_seq_mode());
-        tap_b(H1_BTN_EDIT);                       /* back to GRID */
-        gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "edit_4_returns_to_grid", "mode", ui_seq_mode());
+        /* Empty step on TRIG: turning K1-K4 must NOT allocate zombie pool slots */
+        {
+            uint8_t used0 = seq_live_pat(0)->step_used;
+            key_tap(WK[1]);                      /* aim empty step 2 */
+            h1_encoder(H1_ENC_K1, 2); h1_encoder(H1_ENC_K2, -4); h1_encoder(H1_ENC_K3, 2); h1_encoder(H1_ENC_K4, 2);
+            go(2);
+            gate_result(seq_live_pat(0)->step_used == used0 && seq_step_get(seq_live_pat(0), 0, 1) == NULL,
+                        "ui_seq", "trig_knobs_on_empty_step_never_leak_pool", "used", seq_live_pat(0)->step_used);
+        }
+        /* M3 (PRESETS) on TRIG stays on TRIG without kicking out to GRID */
+        h1_encoder(H1_ENC_PRESET, 1); go(2);
+        gate_result(ui_seq_mode() == UISQ_TRIG, "ui_seq", "m3_on_trig_stays_on_trig", "mode", ui_seq_mode());
+        h1_encoder(H1_ENC_PRESET, -1); go(2);
+        /* Holding W5 on TRIG while tapping EDIT to GRID and releasing must NOT delete step 5 */
+        h1_key(WK[4], 1); go(2);
+        tap_b(H1_BTN_EDIT);                      /* COND */
+        tap_b(H1_BTN_EDIT);                      /* back to GRID */
+        h1_key(WK[4], 0); go(2);
+        gate_result(ui_seq_mode() == UISQ_GRID && seq_step_get(seq_live_pat(0), 0, 4) != NULL,
+                    "ui_seq", "trig_held_key_edit_exit_never_deletes_step", "mode", ui_seq_mode());
         /* Drum lane clear clears lock-only orphan steps too */
         h1_key(WK[2], 1); go(3); h1_encoder(H1_ENC_K1, 4); go(3); h1_key(WK[2], 0); go(2);
         key_tap(WK[2]);                          /* toggle off note on step 3 if fresh, leaving or clearing; create explicit lock-only */
@@ -940,12 +955,14 @@ static void hold_sel_mute_solo(void)
         }
         h1_button(H1_BTN_REC, 1); go(60); h1_button(H1_BTN_REC, 0); go(2);
         gate_result(seq_step_get(seq_live_pat(0), 0, 2) == NULL, "ui_seq", "drum_lane_clear_removes_orphan_lock_step", "mode", ui_seq_mode());
-        /* PATTERNS: Hold REC clears selected pattern and REC+EDIT undoes */
+        /* PATTERNS: Hold REC 2.0 s clears selected pattern (0.7 s does NOT) and REC+EDIT undoes */
         key_tap(WK[0]);
         tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);    /* GRID -> EUCLID -> PATTERNS */
         gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_twice_from_grid_opens_patterns", "mode", ui_seq_mode());
-        h1_button(H1_BTN_REC, 1); go(60); h1_button(H1_BTN_REC, 0); go(2);
-        gate_result(seq_step_get(seq_live_pat(0), 0, 0) == NULL, "ui_seq", "patterns_hold_rec_clears_pattern", "mode", ui_seq_mode());
+        h1_button(H1_BTN_REC, 1); go(50); h1_button(H1_BTN_REC, 0); go(2); /* ~850 ms: too short (< 2 s) */
+        gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "patterns_short_hold_rec_does_not_clear", "mode", ui_seq_mode());
+        h1_button(H1_BTN_REC, 1); go(135); h1_button(H1_BTN_REC, 0); go(2); /* ~2.3 s: clears */
+        gate_result(seq_step_get(seq_live_pat(0), 0, 0) == NULL, "ui_seq", "patterns_hold_rec_2s_clears_pattern", "mode", ui_seq_mode());
         h1_button(H1_BTN_REC, 1); tap_b(H1_BTN_EDIT); h1_button(H1_BTN_REC, 0); go(2);
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "patterns_rec_edit_undoes_clear", "mode", ui_seq_mode());
     }

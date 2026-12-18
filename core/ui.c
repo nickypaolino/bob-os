@@ -840,7 +840,7 @@ static APART void do_reset(int mode)
     }
 }
 
-#define FILL_HOLD_MS 350u
+#define FILL_HOLD_MS 180u
 SMALL void h1_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN)

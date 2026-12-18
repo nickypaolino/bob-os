@@ -650,7 +650,9 @@ static void fill(void)
     }
     tap_b(H1_BTN_SEQ);
     plain = snare_sounds();
-    press(H1_BTN_ARP);
+    press(H1_BTN_ARP);                           /* quick tap (< 180 ms) must NOT fire FILL */
+    gate_result(!shown("FILL"), "step3", "arp_quick_tap_never_triggers_fill", "shown", shown("FILL"));
+    go(35);                                      /* hold >= 180 ms engages FILL */
     gate_result(shown("FILL"), "step3", "the_screen_says_fill", "shown", 0);
     held = snare_sounds();
     go(100);

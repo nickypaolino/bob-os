@@ -43,6 +43,7 @@ static int fill_clash(void)
 {
     int i, f = -1, n = 0;
     press(H1_BTN_ARP);
+    go(35);                                      /* >= 180 ms FILL hold gate */
     frame();
     for (i = 0; i < nt; i++) if (!strcmp(T[i].s, "FILL")) f = i;
     if (f < 0) { rel(H1_BTN_ARP); return 99; }
