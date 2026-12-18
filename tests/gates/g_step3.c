@@ -1029,47 +1029,23 @@ static void algo_and_instrument(void)
     gate_result(w->lock_used == 0 && seq_sound_get(w, 0, 0) == NULL && seq_step_get(w, 0, 0) != NULL,
                 "step3", "another_instrument_drops_its_locks_not_its_notes", "locks", w->lock_used);
 }
+/* Proposal B (owner 2026-12-18): all unreadable micro-hints removed; verify clean screens & text bounds */
 static void help_lines(void)
 {
-    static const char *const WANT[] = {"EDIT: SOUND", "REC+PLAY: LIVE  HOLD ARP: FILL", "HOLD REC: CLEAR  REC+EDIT: UNDO",
-                                       "GLO+KEY: TEMPO", "TAP REC: WRITE"};
-    static const char *const WANT_T[] = {"KEY: PICK  AGAIN: MUTE", "EDIT+KEY: SOLO", "EDIT TAP: SIDECHAIN", "BLACK KEY AGAIN: MUTE LANE"};
-    int seen = 0, i, n;
     fresh();
     tap_b(H1_BTN_SEQ);
-    for (n = 0; n < 40; n++) {
-        for (i = 0; i < 5; i++)
-            if (shown(WANT[i]))
-                seen |= 1 << i;
-        go(40);
-    }
-    gate_result(seen == 31, "step3", "the_grid_tells_the_gestures", "seen", seen);
+    go(10);
+    gate_result(!shown("EDIT: SOUND") && !shown("TAP REC: WRITE"), "step3", "proposal_b_grid_removes_micro_hints", "n", text_n);
     tap_b(H1_BTN_SEL);
-    for (n = 0, seen = 0; n < 40; n++) {
-        for (i = 0; i < 4; i++)
-            if (shown(WANT_T[i]))
-                seen |= 1 << i;
-        go(40);
-    }
-    gate_result(seen == 15, "step3", "tracks_tells_mute_solo_and_sidechain", "seen", seen);
+    go(10);
+    gate_result(!shown("KEY: PICK") && !shown("EDIT TAP: SIDECHAIN"), "step3", "proposal_b_tracks_removes_micro_hints", "n", text_n);
     tap_b(H1_BTN_HOME);
-    tap_b(H1_BTN_REC);
-    h1_key(0, 1); go(3); h1_key(0, 0); go(3);
-    h1_key(0, 1); go(3);
-    for (n = 0, seen = 0; n < 20; n++) {
-        if (shown("OCT-: COPY")) seen |= 1;
-        if (shown("EDIT: TAKE OFF ITS LOCKS")) seen |= 2;
-        go(40);
-    }
-    h1_key(0, 0); go(3);
-    gate_result(seen == 3, "step3", "a_held_step_tells_copy_and_unlock", "seen", seen);
     tap_b(H1_BTN_EDIT);
-    for (n = 0, seen = 0; n < 20; n++) {
-        if (shown("HOLD REC: RESET")) seen |= 1;
-        if (shown("REC+EDIT: UNDO")) seen |= 2;
-        go(40);
-    }
-    gate_result(seen == 3, "step3", "sound_tells_reset_and_undo", "seen", seen);
+    go(10);
+    gate_result(!shown("HOLD REC: RESET"), "step3", "proposal_b_sound_removes_micro_hints", "n", text_n);
+    tap_b(H1_BTN_EDIT);
+    go(10);
+    gate_result(shown("STEP 01") && !shown("MICROTIMING"), "step3", "proposal_b_trig_shows_clean_step_sliders", "n", text_n);
     words_ok("every_help_line_fits");
 }
 

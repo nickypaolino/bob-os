@@ -105,8 +105,8 @@ int main(void)
             float top;
             if (strcmp(T[i].s, "IF")) continue;
             n_if++;
-            top = T[i].y0 < 105.0f ? 56.0f : 112.0f;
-            if (T[i].y0 >= top + 30.0f && T[i].y1 <= top + 40.0f) inside++;      /* lower band of 34 px card (y+8..y+42) */
+            top = T[i].y0 < 105.0f ? 50.0f : 114.0f;
+            if (T[i].y0 >= top + 36.0f && T[i].y1 <= top + 48.0f) inside++;      /* lower band of Proposal B 38 px card (y+10..y+48) */
             for (j = 0; j < nt; j++) if (j != i && hit(i, j)) clash++;
         }
         gate_result(n_if > 0 && inside == n_if, "layout", "if_marker_inside_its_step_card", "outside", n_if - inside);
@@ -123,26 +123,22 @@ int main(void)
             if (strstr(T[i].s, "STOP FIRST")) { found = 1; bottom = T[i].y1; }
         gate_result(found && bottom <= 194.0f - 5.0f, "layout", "songs_prompt_keeps_5px_above_the_hairline", "bottom", bottom);
     }
-    /* (4) the grid with REC off says how to record live, clear of every other word and of the hairline */
+    /* (4) Proposal B (owner 2026-12-18): micro-hints removed from GRID & TRACKS */
     fresh();
     frame();
     {
-        int a = -1, clash = 0;
+        int found_hint = 0;
         for (i = 0; i < nt; i++)
-            if (strstr(T[i].s, "REC+PLAY: LIVE")) a = i;
-        for (i = 0; a >= 0 && i < nt; i++)
-            if (i != a && hit(a, i)) clash++;
-        gate_result(a >= 0 && clash == 0 && T[a].y1 <= 194.0f - 3.0f, "layout", "grid_hint_says_rec_play_live_clear_of_all", "clashes", a < 0 ? -1 : clash);
+            if (strstr(T[i].s, "REC+PLAY") || strstr(T[i].s, "PRESETS:")) found_hint = 1;
+        gate_result(!found_hint, "layout", "proposal_b_grid_has_no_micro_hints", "found", found_hint);
     }
-    {   int a = -1, clash = 0, n;               /* the turn of the hint that names the track knob says PRESETS (the printed name) */
-        for (n = 0; n < 20 && a < 0; n++) {
-            go(60); frame();
-            for (i = 0; i < nt; i++)
-                if (strstr(T[i].s, "PRESETS")) a = i;
-        }
-        for (i = 0; a >= 0 && i < nt; i++)
-            if (i != a && hit(a, i)) clash++;
-        gate_result(a >= 0 && clash == 0 && T[a].y1 <= 194.0f - 3.0f && !strstr(T[a].s, "M3"), "layout", "grid_hint_names_presets_for_the_track_clear_of_all", "clashes", a < 0 ? -1 : clash);
+    tap_b(H1_BTN_SEL);
+    frame();
+    {
+        int found_hint = 0;
+        for (i = 0; i < nt; i++)
+            if (strstr(T[i].s, "KEY: PICK") || strstr(T[i].s, "EDIT TAP:")) found_hint = 1;
+        gate_result(!found_hint, "layout", "proposal_b_tracks_has_no_flashing_hints", "found", found_hint);
     }
     gate_result(text_bad == 0, "layout", "every_word_is_in_the_font_and_in_bounds", "bad", text_bad);
     return 0;
