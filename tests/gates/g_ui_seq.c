@@ -829,71 +829,53 @@ static void live_gap(void)
     gate_result(n >= 4, "ui_seq", "live_knob_locks_every_step_it_passes", "locks", n);
 }
 
-/* B9 (4C-1 / Q12 / L5): hold SEL + W1-8 mute, W9-16 solo on every sequencer screen (and silent on synth GRID) */
+/* TRACKS live mixer overhaul (owner 2026-12-18, replaces B9/L5): W1-8 pick/mute, W9-16 solo, slow-pulse note LEDs, OCT 16-step fix */
 static void hold_sel_mute_solo(void)
 {
     static const uint8_t WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
-    int silent_ok = 1;
     h1_init(SRATE);
     go(100);
     enter_seq();
-    /* 1. Drum GRID: hold SEL + W1 mutes T1, W9 solos T1, releasing SEL stays on GRID */
-    press(H1_BTN_SEL);
+    /* Write a note on T1 so T1 has note data while T2 is empty */
     key_tap(WK[0]);
-    key_tap(WK[8]);
-    rel(H1_BTN_SEL);
-    gate_result(ui_seq_mode() == UISQ_GRID && seq_live_pat(0)->trk[0].mute == 1 && seq_live_pat(0)->trk[0].solo == 1,
-                "ui_seq", "hold_sel_drum_grid_mute_solo", "mode", ui_seq_mode());
-    /* 2. Synth GRID with REC off: hold SEL + W2 mutes T2, W10 solos T2, NO note sounds */
-    h1_encoder(H1_ENC_PRESET, 2);                /* T3 KNOT (synth), REC off */
-    go(30);
-    press(H1_BTN_SEL);
-    h1_key(WK[1], 1); go(2);
-    if (eng_voices() != 0) silent_ok = 0;
-    h1_key(WK[1], 0); go(2);
-    key_tap(WK[9]);
-    rel(H1_BTN_SEL);
-    gate_result(silent_ok && ui_seq_mode() == UISQ_GRID && seq_live_pat(0)->trk[1].mute == 1 && seq_live_pat(0)->trk[1].solo == 1,
-                "ui_seq", "hold_sel_synth_grid_silent_mute_solo", "voices", eng_voices());
-    /* 3. TRACKS, SOUND, EUCLID, CHAIN: hold SEL + W3 mutes T3 cleanly without switching screens */
-    tap_b(H1_BTN_SEL);                           /* TRACKS */
-    press(H1_BTN_SEL); key_tap(WK[2]); rel(H1_BTN_SEL);
-    gate_result(ui_seq_mode() == UISQ_TRACKS && seq_live_pat(0)->trk[2].mute == 1, "ui_seq", "hold_sel_on_tracks", "mute", seq_live_pat(0)->trk[2].mute);
-    tap_b(H1_BTN_HOME);                          /* GRID */
-    tap_b(H1_BTN_EDIT);                          /* SOUND */
-    press(H1_BTN_SEL); key_tap(WK[2]); rel(H1_BTN_SEL);
-    gate_result(ui_seq_mode() == UISQ_SOUND && seq_live_pat(0)->trk[2].mute == 0, "ui_seq", "hold_sel_on_sound", "mute", seq_live_pat(0)->trk[2].mute);
-    tap_b(H1_BTN_HOME);                          /* GRID */
-    tap_b(H1_BTN_SEQ);                           /* EUCLID */
-    press(H1_BTN_SEL); key_tap(WK[3]); rel(H1_BTN_SEL);
-    gate_result(ui_seq_mode() == UISQ_EUCLID && seq_live_pat(0)->trk[3].mute == 1, "ui_seq", "hold_sel_on_euclid", "mute", seq_live_pat(0)->trk[3].mute);
-    tap_b(H1_BTN_SEQ);                           /* PATTERNS / CHAIN */
-    press(H1_BTN_SEL); key_tap(WK[3]); rel(H1_BTN_SEL);
-    gate_result(ui_seq_mode() == UISQ_CHAIN && seq_live_pat(0)->trk[3].mute == 0, "ui_seq", "hold_sel_on_chain", "mute", seq_live_pat(0)->trk[3].mute);
-    /* 4. Away on FX page from SEQ: hold SEL shows live track LEDs, W4 mutes T4, W9 solos T1 (dims W2-W8) */
+    /* 1. 16-step synth track with REC on: OCT+ shifts octave, does NOT jump to empty step page 2 */
+    h1_encoder(H1_ENC_PRESET, 2);                /* T3 KNOT (synth, LEN=16) */
+    tap_b(H1_BTN_REC);                           /* step-write REC on */
     {
-        SeqPat *ep = seq_edit_pat(0);
-        ep->trk[0].mute = ep->trk[1].mute = ep->trk[0].solo = ep->trk[1].solo = 0;
-        seq_commit_pat(0);
+        int oct0 = st.octave;
+        tap_b(H1_BTN_OCTUP);
+        gate_result(st.octave == oct0 + 1, "ui_seq", "oct_up_on_16_step_synth_rec_shifts_octave", "oct", st.octave);
+        tap_b(H1_BTN_OCTDN);
     }
-    tap_b(H1_BTN_FX);
-    press(H1_BTN_SEL);
+    tap_b(H1_BTN_REC);
+    h1_encoder(H1_ENC_PRESET, -2);               /* back to T1 */
+    /* 2. SEL opens TRACKS immediately; W9-W16 toggle Solo T1-T8 cleanly */
+    tap_b(H1_BTN_SEL);
+    gate_result(ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_opens_tracks_immediately", "mode", ui_seq_mode());
+    key_tap(WK[8]);                              /* W9 solos T1 */
     {
-        uint32_t led_before = h1_key_leds();
-        key_tap(WK[4]);
-        key_tap(WK[8]);                          /* solo T1 */
-        {
-            uint32_t led_solo = h1_key_leds(), led_mid = h1_key_leds_mid();
-            gate_result((led_before >> WK[0] & 1u) && (led_solo >> WK[0] & 1u) && (led_solo >> WK[8] & 1u) &&
-                        !(led_solo >> WK[2] & 1u) && !(led_mid >> WK[8] & 1u) && (led_mid >> WK[9] & 1u) &&
-                        !(led_mid >> WK[0] & 1u),
-                        "ui_seq", "hold_sel_away_page_shows_heard_and_solo_leds", "leds", (double)led_solo);
+        uint32_t leds = h1_key_leds(), mid = h1_key_leds_mid();
+        gate_result(seq_live_pat(0)->trk[0].solo == 1 && (leds >> WK[8] & 1u) &&
+                    !((leds | mid) >> WK[1] & 1u),
+                    "ui_seq", "tracks_w9_16_solos_and_dims_other_tracks", "leds", (double)leds);
+    }
+    key_tap(WK[8]);                              /* unsolo T1 */
+    /* 3. Slow-pulse note LEDs on TRACKS: T1 (has notes) pulses bright <-> mid, T2 (empty) stays steady mid */
+    {
+        int saw_t1_hi = 0, saw_t1_mid = 0, t2_always_mid = 1, k;
+        for (k = 0; k < 200; k++) {
+            uint32_t hi, md;
+            go(1);
+            hi = h1_key_leds(); md = h1_key_leds_mid();
+            if (hi >> WK[0] & 1u) saw_t1_hi = 1;
+            if (md >> WK[0] & 1u) saw_t1_mid = 1;
+            if ((hi >> WK[1] & 1u) || !(md >> WK[1] & 1u)) t2_always_mid = 0;
         }
-        key_tap(WK[8]);                          /* unsolo T1 */
+        gate_result(saw_t1_hi && saw_t1_mid && t2_always_mid,
+                    "ui_seq", "tracks_note_leds_pulse_slowly_while_empty_stays_mid", "hi", saw_t1_hi);
     }
-    rel(H1_BTN_SEL);
-    gate_result(!ui_seq_active() && ui_page() == PG_FX && seq_live_pat(0)->trk[4].mute == 1, "ui_seq", "hold_sel_on_away_page", "mute", seq_live_pat(0)->trk[4].mute);
-    /* Plain SEL tap from FX away returns to TRACKS */
+    /* 4. Plain SEL tap from FX away returns to TRACKS */
+    tap_b(H1_BTN_FX);
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS && ui_page() == PG_HOME, "ui_seq", "sel_tap_from_away_opens_tracks", "mode", ui_seq_mode());
     /* B10a (4C-2): SEL cycles [TRACKS] > [KEYS] > [TRACKS] in SEQ and on HOME */

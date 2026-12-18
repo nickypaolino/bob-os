@@ -851,14 +851,6 @@ SMALL void h1_button(int btn, int down)
             if (r == 3 && btn == H1_BTN_FX) {
                 page = PG_HOME;
                 open_page(PG_FX);
-            } else if (r == 4 && btn == H1_BTN_SEL) {
-                page = PG_HOME;
-                open_page(PG_KEYS);
-            } else if (r == 5 && btn == H1_BTN_SEL) {
-                ui_seq_leave();
-                hand_to_track();
-                page = PG_HOME;
-                open_page(PG_KEYS);
             } else if (r == 2 && btn_fired[btn] == 4 &&
                 !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
                 seq_page(btn);
@@ -942,13 +934,22 @@ SMALL void h1_button(int btn, int down)
     btn_fired[btn] = 0;
     {
         int was = ui_seq_active();
-        if (ui_seq_button(btn, down, btn_held)) {
+        int r = ui_seq_button(btn, down, btn_held);
+        if (r) {
             /* 4: taken by the sequencer. No tap on the way up, and none of the holds (1 and 2 are steps of those) */
             btn_fired[btn] = 4;
-            if (btn_held & (1u << H1_BTN_SEL)) btn_fired[H1_BTN_SEL] = 4;
             if (btn_held & (1u << H1_BTN_SEQ)) btn_fired[H1_BTN_SEQ] = 4;
-            if (!was && ui_seq_active())
-                page = PG_HOME;                  /* (SEL, held on the way in, had opened its page) */
+            if (r == 4 && btn == H1_BTN_SEL) {
+                page = PG_HOME;
+                open_page(PG_KEYS);
+            } else if (r == 5 && btn == H1_BTN_SEL) {
+                ui_seq_leave();
+                hand_to_track();
+                page = PG_HOME;
+                open_page(PG_KEYS);
+            } else if (!was && ui_seq_active()) {
+                page = PG_HOME;
+            }
             return;
         }
     }
@@ -2050,7 +2051,7 @@ uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
 uint32_t h1_key_leds(void)
 {
     uint32_t m;
-    if (ui_seq_active() || ui_seq_sel_held())
+    if (ui_seq_active())
         return ui_seq_key_leds();
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */

@@ -67,4 +67,3 @@ uint32_t ui_seq_key_leds_mid(void);      /* the keys lit at half */
 uint8_t  ui_seq_orig(int knob);            /* SOUND / TRACKS: where knob 0..3 stood when the page (or its track) opened */
 uint8_t  ui_seq_act(int trk);              /* TRACKS: how brightly track trk's activity mark glows now (0 off .. 9) */
 int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */
-int      ui_seq_sel_held(void);          /* 1 while SEL is held in the sequencer (even on away pages) */
