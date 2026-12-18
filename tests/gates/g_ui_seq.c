@@ -905,6 +905,30 @@ static void hold_sel_mute_solo(void)
         tap_b(H1_BTN_HOME);
         gate_result(ok && st.glo[0] == t0, "ui_seq", "home_select_visits_every_page_in_order", "page", ui_page());
     }
+    /* B11 (4E): EDIT x4 cycles GRID > SOUND > TRIG > COND > GRID on last-touched step */
+    {
+        uint8_t v0, v1;
+        h1_init(SRATE);
+        go(100);
+        enter_seq();
+        key_tap(WK[4]);                           /* touch step 5 (index 4) on GRID */
+        tap_b(H1_BTN_EDIT);                       /* SOUND */
+        gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "edit_1_is_sound", "mode", ui_seq_mode());
+        tap_b(H1_BTN_EDIT);                       /* TRIG S05 */
+        v0 = seq_step_get(seq_live_pat(0), 0, 4) ? seq_step_get(seq_live_pat(0), 0, 4)->vel : 0;
+        h1_encoder(H1_ENC_K2, -5);                /* change step 5 velocity */
+        v1 = seq_step_get(seq_live_pat(0), 0, 4) ? seq_step_get(seq_live_pat(0), 0, 4)->vel : 0;
+        gate_result(ui_seq_mode() == UISQ_TRIG && v1 < v0, "ui_seq", "edit_2_is_trig_on_last_touched_step", "vel", v1);
+        /* Hold W2 >= 600 ms on TRIG aims step 2 without toggling it; quick tap toggles */
+        h1_key(WK[1], 1); go(120); h1_key(WK[1], 0); go(2);
+        gate_result(ui_seq_mode() == UISQ_TRIG && seq_step_get(seq_live_pat(0), 0, 1) == NULL, "ui_seq", "trig_hold_aims_without_toggling", "mode", ui_seq_mode());
+        key_tap(WK[1]);
+        gate_result(ui_seq_mode() == UISQ_TRIG && seq_step_get(seq_live_pat(0), 0, 1) != NULL, "ui_seq", "trig_tap_toggles_step_stays_on_trig", "mode", ui_seq_mode());
+        tap_b(H1_BTN_EDIT);                       /* COND */
+        gate_result(ui_seq_mode() == UISQ_TRIG, "ui_seq", "edit_3_is_cond", "mode", ui_seq_mode());
+        tap_b(H1_BTN_EDIT);                       /* back to GRID */
+        gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "edit_4_returns_to_grid", "mode", ui_seq_mode());
+    }
 }
 
 int main(void)

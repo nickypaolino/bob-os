@@ -197,6 +197,9 @@ static void sounds(void)
     gate_result(seq_sound_get(p, 0, 0) != NULL && KNOBS(p->trk[0].inst, 0)[0] == before, "step3",
                 "the_sound_is_the_lanes_not_the_instruments", "tune", seq_sound_get(p, 0, 0) ? seq_sound_get(p, 0, 0)[0] : -1);
     tap_b(H1_BTN_EDIT);
+    gate_result(ui_seq_mode() == UISQ_TRIG, "step3", "edit_tap_from_sound_opens_trig", "mode", ui_seq_mode());
+    tap_b(H1_BTN_EDIT);                           /* COND */
+    tap_b(H1_BTN_EDIT);                           /* back to GRID */
     gate_result(ui_seq_mode() == UISQ_GRID, "step3", "edit_tap_goes_back_to_the_grid", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
     go(400);
@@ -559,12 +562,13 @@ static void home_and_words(void)
             was = ui_seq_mode();
             tap_b(H1_BTN_HOME);
             gate_result(was != UISQ_GRID && ui_seq_mode() == UISQ_GRID, "step3", "home_goes_back_to_the_grid", SCR[i], ui_seq_mode());
-            if (i == 3) {                         /* and the trig screen's own two pages, a step key back */
+            if (i == 3) {                         /* B11 (4E / L14): on TRIG/COND a step key toggles and stays; EDIT returns to GRID */
                 press(H1_BTN_EDIT); key_tap(0); rel(H1_BTN_EDIT);
-                tap_b(H1_BTN_EDIT);
+                tap_b(H1_BTN_EDIT);               /* COND */
                 go(3);
                 key_tap(2);
-                gate_result(ui_seq_mode() == UISQ_GRID, "step3", "a_step_key_leaves_the_trig_screen", "mode", ui_seq_mode());
+                gate_result(ui_seq_mode() == UISQ_TRIG, "step3", "a_step_key_stays_on_the_trig_screen", "mode", ui_seq_mode());
+                tap_b(H1_BTN_EDIT);               /* back to GRID */
             }
         }
         go(3);

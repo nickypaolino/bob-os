@@ -462,7 +462,9 @@ SMALL static void draw_trig(const UiSeqView *v)
     int micro = stp ? stp->micro : 0;
     f32 mx = 120.0f + ((f32)micro / 23.0f) * 86.0f;
 
-    p = u_puts(title, "STEP "); u_puti(p, (int)v->step + 1);
+    p = u_puts(title, v->trig_page ? "COND S" : "TRIG S");
+    if (v->step + 1u < 10u) *p++ = '0';
+    u_puti(p, (int)v->step + 1);
     fmt_trk(sub, v->trk, tr->inst);
     draw_header(v, title, sub);
 
@@ -1275,10 +1277,21 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (!down) {
         if (btn == H1_BTN_EDIT) {
             if (edit_down == 1 && !away) {
-                if (uisq.mode == UISQ_GRID) uisq.mode = UISQ_SOUND;
-                else if (uisq.mode == UISQ_SOUND) uisq.mode = UISQ_GRID;
-                else if (uisq.mode == UISQ_TRACKS) uisq.mode = UISQ_SIDE;
-                else if (uisq.mode == UISQ_SIDE) uisq.mode = UISQ_TRACKS;
+                if (uisq.mode == UISQ_GRID) {
+                    uisq.mode = UISQ_SOUND;
+                } else if (uisq.mode == UISQ_SOUND) {
+                    uisq.mode = UISQ_TRIG;
+                    uisq.trig_page = 0;
+                } else if (uisq.mode == UISQ_TRIG && uisq.trig_page == 0) {
+                    uisq.trig_page = 1;
+                } else if (uisq.mode == UISQ_TRIG) {
+                    uisq.trig_page = 0;
+                    uisq.mode = UISQ_GRID;
+                } else if (uisq.mode == UISQ_TRACKS) {
+                    uisq.mode = UISQ_SIDE;
+                } else if (uisq.mode == UISQ_SIDE) {
+                    uisq.mode = UISQ_TRACKS;
+                }
             }
             edit_down = 0;
         }
@@ -1439,8 +1452,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             held_used |= held_keys;
             seq_commit_pat(uisq.pat);
             h1_toast("LOCKS CLEARED");
-        } else if (uisq.mode == UISQ_TRIG) uisq.trig_page ^= 1;
-        else edit_down = 1;
+        } else edit_down = 1;
     }
     return 1;
 }
@@ -1602,6 +1614,7 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         hold_page = uisq.page;
         hold_trk = uisq.trk;
         hold_pat = uisq.pat;
+        uisq.step = (uint8_t)(uisq.page * 16u + (uint8_t)white_idx(key));
         held_keys |= (uint16_t)(1u << white_idx(key));
         held_fresh &= (uint16_t)~(1u << white_idx(key));
         held_used &= (uint16_t)~(1u << white_idx(key));
@@ -1692,7 +1705,8 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     }
     if (!down && wi >= 0 && (held_keys >> wi & 1u)) {  /* a step key let go */
         uint16_t bit = (uint16_t)(1u << wi);
-        if (held_here() && !((held_fresh | held_used) & bit) && ms - held_ms[wi] < STEP_TAP_MS)
+        if ((held_here() || (uisq.mode == UISQ_TRIG && uisq.trk == hold_trk && uisq.pat == hold_pat)) &&
+            !((held_fresh | held_used) & bit) && ms - held_ms[wi] < STEP_TAP_MS)
             step_toggle((uint8_t)(hold_page * 16u + (uint8_t)wi));
         held_keys &= (uint16_t)~bit;
         return 1;
@@ -1775,26 +1789,22 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         }
         return 1;
     }
-    if (uisq.mode == UISQ_TRIG && !(btn_held & (1u << H1_BTN_EDIT))) {   /* a step key: back to the grid */
-        uisq.mode = UISQ_GRID;
-        return 1;
-    }
-    if (uisq.mode == UISQ_GRID) {
+    if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG) {
         uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)wi);
         SeqPat *pat = seq_edit_pat(uisq.pat);
         const SeqTrack *tr = &pat->trk[uisq.trk];
+        uisq.step = s;
         if (btn_held & (1u << H1_BTN_EDIT)) {
-            /* Lock-only trig; a step with a note keeps it */
+            /* Lock-only trig alias; a step with a note keeps it */
             SeqStep *stp;
             undo_mark(0);
             stp = seq_step_get_mut(pat, uisq.trk, s);
             if (stp && !(stp->flags & SQF_NOTE)) { stp->flags |= SQF_LOCK; seq_commit_pat(uisq.pat); }
-            uisq.step = s;
             uisq.trig_page = 0;
             uisq.mode = UISQ_TRIG;
             return 1;
         }
-        /* a step that is there stays until the key comes up (ui_seq: a tap takes it out; held, it takes locks) */
+        /* a step that is there stays until the key comes up (a tap toggles; held >= 600 ms aims/locks without toggling) */
         if (!held_here())
             held_keys = 0, hold_n++;                 /* (a new hold: its locks are their own undo) */
         hold_page = uisq.page;
@@ -1804,7 +1814,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         held_fresh &= (uint16_t)~(1u << wi);
         held_used &= (uint16_t)~(1u << wi);
         held_ms[wi] = ms;
-        {
+        if (uisq.mode == UISQ_GRID) {
             const SeqStep *cur = seq_step_get(pat, uisq.trk, s);
             int there = cur && ((cur->flags & SQF_NOTE) ? !tr->is_drum || (cur->d.lane_mask >> uisq.lane & 1u)
                                                        : cur->lock_head != SQ_LOCK_NONE);
