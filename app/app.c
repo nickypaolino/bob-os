@@ -580,9 +580,15 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float m = (held < 0 ? (float)master_q12 * (1.0f / 4096.0f) : p * p) * c * c;
     float gain = m * m;                                     /* and the square of that: MASTER's curve on the FM-1 */
     uint32_t i, t0 = plat_ticks24(), us;
+#ifndef PLAT_HOST
+    int usb_rec = 0;
+#endif
 #if PLAT_USB_CH >= 8
     uint32_t run = 0;
     int16_t *u = plat_usb_ch(0, &run);                      /* the stems, at MASTER too (NULL: nobody records) */
+#ifndef PLAT_HOST
+    usb_rec = (u != 0);
+#endif
 #endif
     h1_render(lr, n);                                       /* 24-bit, already limited */
     for (i = 0; i < n; i++) {
@@ -591,7 +597,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         sl = (int32_t)((float)lr[2 * i] * gain_now);
         sr = (int32_t)((float)lr[2 * i + 1] * gain_now);
 #ifndef PLAT_HOST
-        if (!plat_headphones()) {                           /* built-in speaker is wired to Left only: sum L+R to mono */
+        if (plat_headphones() == 0 && !usb_rec) {           /* built-in speaker is wired to Left only: sum L+R to mono (preserve stereo while USB records) */
             int32_t mono = (sl >> 1) + (sr >> 1);
             sl = sr = mono;
         }

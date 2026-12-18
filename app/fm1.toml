@@ -45,6 +45,8 @@ usb_serial = true
 # newer FM-1s (the FM-1/M-VAVE logo under the screen) show washed-out colours, no reds or a blank screen without
 # them. app.c then sends M-VAVE's own sequence once more, in its order, and slows the panel's clock on those units.
 lcd_panel = true
+# Headphone jack detect (PB5): plat_headphones() returns 1 (headphones) / 0 (speaker) so app_render() folds L+R to mono on the built-in speaker.
+headphones = true
 # firmware.json, for firmware hubs (base/docs/FIRMWARE-JSON.md): the build writes it from these
 # the name people see on a listing; name above stays "h1" (file names, id, USB names)
 title = "handy-1 (h1)"
