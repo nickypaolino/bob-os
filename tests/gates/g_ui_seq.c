@@ -870,9 +870,27 @@ static void hold_sel_mute_solo(void)
     tap_b(H1_BTN_SEQ);                           /* PATTERNS / CHAIN */
     press(H1_BTN_SEL); key_tap(WK[3]); rel(H1_BTN_SEL);
     gate_result(ui_seq_mode() == UISQ_CHAIN && seq_live_pat(0)->trk[3].mute == 0, "ui_seq", "hold_sel_on_chain", "mute", seq_live_pat(0)->trk[3].mute);
-    /* 4. Away on FX page from SEQ: hold SEL + W4 mutes T4 and stays on FX */
+    /* 4. Away on FX page from SEQ: hold SEL shows live track LEDs, W4 mutes T4, W9 solos T1 (dims W2-W8) */
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        ep->trk[0].mute = ep->trk[1].mute = ep->trk[0].solo = ep->trk[1].solo = 0;
+        seq_commit_pat(0);
+    }
     tap_b(H1_BTN_FX);
-    press(H1_BTN_SEL); key_tap(WK[4]); rel(H1_BTN_SEL);
+    press(H1_BTN_SEL);
+    {
+        uint32_t led_before = h1_key_leds();
+        key_tap(WK[4]);
+        key_tap(WK[8]);                          /* solo T1 */
+        {
+            uint32_t led_solo = h1_key_leds();
+            gate_result((led_before >> WK[0] & 1u) && (led_solo >> WK[0] & 1u) && (led_solo >> WK[8] & 1u) &&
+                        !(led_solo >> WK[2] & 1u) && h1_key_leds_mid() == 0u,
+                        "ui_seq", "hold_sel_away_page_shows_heard_and_solo_leds", "leds", (double)led_solo);
+        }
+        key_tap(WK[8]);                          /* unsolo T1 */
+    }
+    rel(H1_BTN_SEL);
     gate_result(!ui_seq_active() && ui_page() == PG_FX && seq_live_pat(0)->trk[4].mute == 1, "ui_seq", "hold_sel_on_away_page", "mute", seq_live_pat(0)->trk[4].mute);
     /* Plain SEL tap from FX away returns to TRACKS */
     tap_b(H1_BTN_SEL);

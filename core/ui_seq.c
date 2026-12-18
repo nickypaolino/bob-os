@@ -935,6 +935,7 @@ SMALL void ui_seq_pick(uint8_t inst)
         }
 }
 SMALL int ui_seq_punching(void) { return sq_punch_held; }
+SMALL int ui_seq_sel_held(void) { return sel_down != 0; }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 SMALL int ui_seq_rec(void) { return uisq.rec_mode == 2 && armed && !seq_playing() ? 3 : uisq.rec_mode; }
 
@@ -2096,9 +2097,12 @@ SMALL uint32_t ui_seq_key_leds(void)
     const SeqPat *pat = seq_live_pat(uisq.pat);
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int i;
-    if (sel_down) {                                  /* holding SEL: W1-8 = unmuted tracks, W9-16 = soloed tracks */
+    if (sel_down) {                                  /* holding SEL: W1-8 = heard tracks, W9-16 = soloed tracks */
+        int any = 0;
+        for (i = 0; i < SQ_NTRK; i++)
+            any |= pat->trk[i].solo;
         for (i = 0; i < SQ_NTRK; i++) {
-            if (!pat->trk[i].mute) m |= 1u << SQ_WKEY[i];
+            if (any ? pat->trk[i].solo : !pat->trk[i].mute) m |= 1u << SQ_WKEY[i];
             if (pat->trk[i].solo)  m |= 1u << SQ_WKEY[SQ_NTRK + i];
         }
         return m;

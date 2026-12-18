@@ -2335,7 +2335,19 @@ static void block(f32 *L, f32 *R)
         }
         sq_was = (uint8_t)sq_now;
         if (sq_now) {
+            const SeqPat *sp = seq_live_pat(seq_cur_pat());
+            int any_solo = 0, t;
+            for (t = 0; t < SQ_NTRK; t++)
+                if (sp->trk[t].solo) { any_solo = 1; break; }
             for (i = 0; i < NVOICE; i++) {
+                if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
+                    int vt = voices[i].trk & 7;
+                    if (any_solo ? !sp->trk[vt].solo : sp->trk[vt].mute) {
+                        sq_gate[i] = 0u;
+                        voices[i].gate = 0;
+                        voices[i].stage = 4;
+                    }
+                }
                 if (sq_gate[i] > 0u) {
                     if (sq_gate[i] <= CTRL) {
                         sq_gate[i] = 0u;

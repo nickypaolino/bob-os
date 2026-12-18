@@ -1959,12 +1959,12 @@ SMALL const uint8_t *h1_framebuffer(void) { return g_fb; }
 SMALL const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
-uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
+uint32_t h1_key_leds_mid(void) { return ui_seq_sel_held() ? 0u : ui_seq_key_leds_mid(); }
 
 uint32_t h1_key_leds(void)
 {
     uint32_t m;
-    if (ui_seq_active())
+    if (ui_seq_active() || ui_seq_sel_held())
         return ui_seq_key_leds();
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
