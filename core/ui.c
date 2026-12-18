@@ -1440,10 +1440,10 @@ static SMALL void draw_hud(void)
     }
 }
 
-/* Stage 3 (B2 / L8 / L22): shared stroke-font pill-tab bar across x = 8..232, height 12 px */
+/* Stage 3 (B2 / L8 / L22): shared stroke-font pill-tab bar across x = 8..232, height 13 px */
 SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
-    const f32 gap = 4.0f, h = 12.0f;
+    const f32 gap = 4.0f, h = 13.0f;
     f32 pw = (224.0f - (f32)(n - 1) * gap) / (f32)n;
     int i;
     for (i = 0; i < n; i++) {
@@ -1453,42 +1453,76 @@ SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
             g_mode(G_MAX);
             g_rect(x, y, pw, h, 0.92f);
             g_mode(G_PAINT);
-            fit_text(cx, y + 2.5f, tabs[i], 7.0f, pw - 4.0f, 0.0f);
+            fit_text(cx, y + 3.0f, tabs[i], 7.0f, pw - 4.0f, 0.0f);
             g_mode(G_MAX);
         } else {
             g_line(x, y, x + pw, y, 1.0f, 0.35f);
             g_line(x, y + h, x + pw, y + h, 1.0f, 0.35f);
             g_line(x, y, x, y + h, 1.0f, 0.35f);
             g_line(x + pw, y, x + pw, y + h, 1.0f, 0.35f);
-            fit_text(cx, y + 2.5f, tabs[i], 7.0f, pw - 4.0f, 0.55f);
+            fit_text(cx, y + 3.0f, tabs[i], 7.0f, pw - 4.0f, 0.55f);
         }
     }
 }
 
-static SMALL void draw_toast(void)
+static SMALL void draw_toast(int at_home)
 {
-    /* Zone 4 dedicated hint & toast band (y = 171..193): strictly above the y = 194 K1-K4 strip */
-    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), y = toast_pips >= 0 ? 173.0f : 176.0f, w;
-    int i;
-    if (a <= 0.01f || !toast_s[0])
-        return;
-    w = g_text_w(toast_s, 11.0f);
-    if (toast_pips >= 0) {
-        f32 pw = (f32)NALGOS(st.inst) * 10.0f;
-        if (pw > w) w = pw;
-    }
-    g_mode(G_PAINT);
-    g_rect(120.0f - w * 0.5f - 10.0f, 171.0f, w + 20.0f, 22.0f, 0.0f);
-    g_mode(G_MAX);
-    g_dim(a);
-    fit_text(120.0f, y, toast_s, 11.0f, 220.0f, 1.0f);
-    if (toast_pips >= 0)
-        for (i = 0; i < NALGOS(st.inst); i++) {
-            f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 10.0f;
-            if (i == toast_pips) g_disc(x, 189.0f, 2.4f, 1.0f);
-            else g_disc(x, 189.0f, 1.1f, 0.55f);
+    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), w;
+    char gbuf[24];
+    const char *txt = toast_s;
+    int pips = toast_pips, i;
+    if (a <= 0.01f || !txt[0]) {
+        /* Hold GLO tap-tempo indicator: live visual cue while GLO is held without mutating toast_s (L10) */
+        if ((btn_held & (1u << H1_BTN_GLO)) && now - btn_ms[H1_BTN_GLO] >= 180u) {
+            if (tap_n > 0u && tap_n < 4u && now - tap_last <= TAP_GAP_MS) {
+                char *p = put_s(gbuf, "TAP TEMPO ");
+                p = put_i(p, (int)tap_n);
+                put_s(p, "/4");
+                txt = gbuf;
+            } else {
+                txt = "TAP TEMPO: KEY 4X";
+            }
+            a = 1.0f;
+            pips = -1;
+        } else {
+            return;
         }
-    g_dim(1.0f);
+    }
+    if (at_home) {
+        /* Classic bottom HOME toast (y = 206): sits cleanly below the instrument animation */
+        f32 y = 206.0f;
+        w = g_text_w(txt, 15.0f);
+        if (w > 216.0f) w = 216.0f;
+        g_mode(G_PAINT);
+        g_rect(120.0f - w * 0.5f - 10.0f, y - 8.0f, w + 20.0f, pips >= 0 ? 42.0f : 31.0f, 0.0f);
+        g_mode(G_MAX);
+        g_dim(a);
+        fit_text(120.0f, y, txt, 15.0f, 216.0f, 1.0f);
+        if (pips >= 0)
+            for (i = 0; i < NALGOS(st.inst); i++) {
+                f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 11.0f;
+                if (i == pips) g_disc(x, y + 26.0f, 3.2f, 1.0f);
+                else g_disc(x, y + 26.0f, 1.4f, 0.55f);
+            }
+        g_dim(1.0f);
+        return;
+    }
+    /* Zone 4 dedicated hint & toast band (y = 171..193): full-width wipe so idle hints never peek out */
+    {
+        f32 y = pips >= 0 ? 173.0f : 176.0f;
+        g_mode(G_PAINT);
+        g_rect(6.0f, 171.0f, 228.0f, 22.0f, 0.0f);
+        g_mode(G_MAX);
+        g_dim(a);
+        fit_text(120.0f, y, txt, 11.0f, 216.0f, 1.0f);
+        if (pips >= 0)
+            for (i = 0; i < NALGOS(st.inst); i++) {
+                f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 10.0f;
+                if (i == pips) g_disc(x, 189.0f, 2.4f, 1.0f);
+                else g_disc(x, 189.0f, 1.1f, 0.55f);
+            }
+        g_dim(1.0f);
+    }
 }
 
 /* Everything drawn so far inside a disc, taken down to k (0..1): what is in front of it stands clear. */
@@ -1635,9 +1669,10 @@ static SMALL void draw_page(void)
     static const char *const GLO_TABS[5] = {"GLOBAL", "PLAY", "MIDI", "SETUP", "RESET"};
     const PageDef *pd = &pages[page];
     char buf[28];
-    int i, j, has_pills = (page == PG_FX || is_glo_tab(page));
+    int i, j;
     f32 intro = ease_out(page_t / 0.22f);
-    g_text(12.0f, has_pills ? 8.0f : 14.0f, pd->title, has_pills ? 18.0f : 22.0f, has_pills ? 2.5f : 3.0f, 1.0f, 0);
+    /* Zone 1: Header (y = 6..24), consistent across every page */
+    g_text(12.0f, 7.0f, pd->title, 15.0f, 2.2f, 1.0f, 0);
     if (page == PG_FX) {
         if (ui_seq_away()) {
             uint8_t ti, ta;
@@ -1646,14 +1681,13 @@ static SMALL void draw_page(void)
             p = put_i(p, (int)ui_seq_trk() + 1);
             p = put_s(p, " ");
             put_s(p, insts[ti]->name);
-            g_text(56.0f, 14.0f, buf, 9.0f, 1.2f, 0.78f * intro, 0);
+            g_text(48.0f, 11.0f, buf, 8.5f, 1.15f, 0.78f * intro, 0);
         }
-        ui_draw_pills(34.0f, FX_TABS, 2, 0);
+        /* Zone 2: Pill bar (y = 30..43) */
+        ui_draw_pills(30.0f, FX_TABS, 2, 0);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
-        ui_draw_pills(34.0f, GLO_TABS, 5, gt);
-        if (page == PG_RESET && reset_pick)
-            g_text(13.0f, 49.0f, "SAVE: CONFIRM", 7.5f, 1.0f, 0.85f * intro, 0);
+        ui_draw_pills(30.0f, GLO_TABS, 5, gt);
     } else if (ui_seq_away() && (page == PG_ENV || page == PG_LFO || page == PG_ARP)) {
         uint8_t ti, ta;
         char *p = put_s(buf, "T");
@@ -1661,7 +1695,7 @@ static SMALL void draw_page(void)
         p = put_i(p, (int)ui_seq_trk() + 1);
         p = put_s(p, " ");
         put_s(p, insts[ti]->name);
-        g_text(13.0f, 43.0f, buf, 9.0f, 1.2f, 0.78f * intro, 0);
+        g_text(12.0f, 32.0f, buf, 9.0f, 1.2f, 0.78f * intro, 0);
     }
     if (page == PG_SEQ) {
         /* The sequencer's buttons do three things held or paired, more than the line holds: they go by
@@ -1679,29 +1713,32 @@ static SMALL void draw_page(void)
         }
         off = maxf(0.0f, page_t - 1.4f) * 26.0f;
         off -= total * (f32)ifloor(off / total);
-        x = 13.0f - off;
+        x = 12.0f - off;
         for (j = 0; j < 2 * nh; j++) {           /* twice round: the line never shows its end */
             i = j % nh;
             if (x + wd[i] > 0.0f && x < 240.0f) {
-                g_text(x, 43.0f, hint[i], 8.0f, 1.0f, 0.5f * intro, 0);
-                g_disc(x + wd[i] - 11.0f, 47.0f, 1.2f, 0.35f * intro);
+                g_text(x, 32.0f, hint[i], 8.0f, 1.0f, 0.5f * intro, 0);
+                g_disc(x + wd[i] - 11.0f, 36.0f, 1.2f, 0.35f * intro);
             }
             x += wd[i];
         }
         g_mode(G_PAINT);                         /* a margin each side, as the page's other text keeps */
-        g_rect(0.0f, 40.0f, 11.0f, 14.0f, 0.0f);
-        g_rect(229.0f, 40.0f, 11.0f, 14.0f, 0.0f);
+        g_rect(0.0f, 29.0f, 11.0f, 14.0f, 0.0f);
+        g_rect(229.0f, 29.0f, 11.0f, 14.0f, 0.0f);
         g_mode(G_MAX);
     }
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
-        rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f,
+        rsquare(168.0f + (f32)PAGE_AT[i][0] * 10.0f, 7.0f + (f32)PAGE_AT[i][1] * 10.0f, 7.0f,
                 i == (is_glo_tab(page) ? PG_GLO : page) ? 1.0f : 0.3f);
+    /* Zone 5 hairline (y = 194): matches sequencer draw_strip4 across the entire UI */
+    g_line(8.0f, 194.0f, 232.0f, 194.0f, 1.0f, 0.25f);
+    /* Zone 3: 4 centered sliders + values (y = 60..165); Zone 5: K1-K4 labels (y = 203..226) */
     for (i = 0; i < 4; i++) {
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 26.0f;
+        f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 22.0f;
         f32 a = (i == active_col ? 1.0f : 0.62f) * intro;
-        f32 top = 58.0f + lift, bot = 138.0f + lift, h = bot - top;
+        f32 top = 60.0f + lift, bot = 142.0f + lift, h = bot - top;
         int v = *page_value(page, i);
         f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
@@ -1727,11 +1764,14 @@ static SMALL void draw_page(void)
             g_line(cx - 13.0f, y, cx + 13.0f, y, 3.0f, 1.0f);
         }
         value_text(page, i, buf);
-        fit_text(cx, 148.0f + lift, buf, 16.0f, 50.0f, 1.0f);
-        fit_text(cx, 200.0f + lift, p->name, 10.0f, 48.0f, 0.75f);
-        g_line(cx - 3.0f, 220.0f, cx + 3.0f, 220.0f, 2.0f, i == active_col ? 1.0f : 0.35f);
+        fit_text(cx, 150.0f + lift, buf, 15.0f, 50.0f, 1.0f);
+        fit_text(cx, 203.0f + lift, p->name, 11.5f, 48.0f, 0.85f);
+        g_line(cx - 12.0f, 224.0f, cx + 12.0f, 224.0f, 2.5f, i == active_col ? 1.0f : 0.25f);
         g_dim(1.0f);
     }
+    /* Zone 4 confirm prompt on RESET (y = 177): keeps Zone 2 pills & Zone 3 sliders uncluttered */
+    if (page == PG_RESET && reset_pick)
+        fit_text(120.0f, 177.0f, "SAVE: CONFIRM", 9.0f, 216.0f, 0.9f * intro);
 }
 
 static SMALL char *put_tenths(char *d, int v10)
@@ -1823,7 +1863,7 @@ void ui_frame(uint32_t now_ms)
     g_origin(0.0f, 0.0f);
     if (ui_seq_active()) {
         ui_seq_draw_active();
-        draw_toast();
+        draw_toast(0);
     } else if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
@@ -1836,12 +1876,12 @@ void ui_frame(uint32_t now_ms)
         g_origin(0.0f, 0.0f);
         draw_hud();
         draw_seq_mark();
-        draw_toast();
+        draw_toast(1);
         draw_name();
     } else {
         draw_page();
         draw_seq_mark();
-        draw_toast();
+        draw_toast(0);
     }
     if (layview_on())
         draw_layview();
@@ -2005,7 +2045,7 @@ SMALL const uint8_t *h1_framebuffer(void) { return g_fb; }
 SMALL const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
-uint32_t h1_key_leds_mid(void) { return ui_seq_sel_held() ? 0u : ui_seq_key_leds_mid(); }
+uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
 
 uint32_t h1_key_leds(void)
 {

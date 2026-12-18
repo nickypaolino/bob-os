@@ -883,9 +883,10 @@ static void hold_sel_mute_solo(void)
         key_tap(WK[4]);
         key_tap(WK[8]);                          /* solo T1 */
         {
-            uint32_t led_solo = h1_key_leds();
+            uint32_t led_solo = h1_key_leds(), led_mid = h1_key_leds_mid();
             gate_result((led_before >> WK[0] & 1u) && (led_solo >> WK[0] & 1u) && (led_solo >> WK[8] & 1u) &&
-                        !(led_solo >> WK[2] & 1u) && h1_key_leds_mid() == 0u,
+                        !(led_solo >> WK[2] & 1u) && !(led_mid >> WK[8] & 1u) && (led_mid >> WK[9] & 1u) &&
+                        !(led_mid >> WK[0] & 1u),
                         "ui_seq", "hold_sel_away_page_shows_heard_and_solo_leds", "leds", (double)led_solo);
         }
         key_tap(WK[8]);                          /* unsolo T1 */

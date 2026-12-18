@@ -105,8 +105,8 @@ int main(void)
             float top;
             if (strcmp(T[i].s, "IF")) continue;
             n_if++;
-            top = T[i].y0 < 100.0f ? 52.0f : 120.0f;
-            if (T[i].y0 >= top + 9.0f && T[i].y1 <= top + 38.0f) inside++;     /* the card is y+9 .. y+39 */
+            top = T[i].y0 < 105.0f ? 54.0f : 114.0f;
+            if (T[i].y0 >= top + 32.0f && T[i].y1 <= top + 44.0f) inside++;      /* lower band of 36 px card (y+8..y+44) */
             for (j = 0; j < nt; j++) if (j != i && hit(i, j)) clash++;
         }
         gate_result(n_if > 0 && inside == n_if, "layout", "if_marker_inside_its_step_card", "outside", n_if - inside);
