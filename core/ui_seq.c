@@ -131,17 +131,17 @@ static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
 {
     char pbuf[4];
-    int i;
-    g_text(10.0f, 10.0f, title, 16.0f, 2.4f, 1.0f, 0);
+    int i, pill_scr = (v->mode == UISQ_GRID || v->mode == UISQ_SIDE);
+    g_text(10.0f, pill_scr ? 6.0f : 10.0f, title, pill_scr ? 14.0f : 16.0f, pill_scr ? 2.1f : 2.4f, 1.0f, 0);
     if (sub && sub[0])
-        g_text(10.0f, 30.0f, sub, 7.5f, 1.0f, 0.55f, 0);
+        g_text(10.0f, pill_scr ? 24.0f : 30.0f, sub, pill_scr ? 7.0f : 7.5f, 1.0f, 0.55f, 0);
     /* Top-right: Pattern letter + 4 page pips + REC dot */
     pbuf[0] = 'P'; pbuf[1] = (char)('A' + (v->pat & 3u)); pbuf[2] = 0;
-    g_text(228.0f, 10.0f, pbuf, 11.0f, 1.6f, 0.85f, 2);
+    g_text(228.0f, pill_scr ? 8.0f : 10.0f, pbuf, 11.0f, 1.6f, 0.85f, 2);
     for (i = 0; i < 4; i++) {
         f32 px = 194.0f + (f32)i * 10.0f;
-        if (i == (int)v->page) g_disc(px, 31.0f, 3.0f, 1.0f);
-        else g_ring(px, 31.0f, 2.8f, 1.0f, 0.38f);
+        if (i == (int)v->page) g_disc(px, pill_scr ? 28.0f : 31.0f, 3.0f, 1.0f);
+        else g_ring(px, pill_scr ? 28.0f : 31.0f, 2.8f, 1.0f, 0.38f);
     }
     if (fill_down) {                             /* FILL takes the right status slot (the REC dot and its word give way) */
         g_rect(166.0f, 8.0f, 34.0f, 16.0f, 0.3f);
@@ -154,7 +154,8 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
         else if (!v->rec_mode && v->mode == UISQ_GRID)
             g_text(172.0f, 12.0f, "KEYS", 8.0f, 1.3f, 0.6f, 2);
     }
-    g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
+    if (!pill_scr)
+        g_line(8.0f, 42.0f, 232.0f, 42.0f, 1.0f, 0.25f);
 }
 
 /* The eleven black keys and the drum lane each picks. Lane 5 (the middle tom) has none: eleven keys, twelve
@@ -213,6 +214,10 @@ SMALL static void draw_grid(const UiSeqView *v)
         u_puts(sub, insts[tr->inst]->algo[tr->algo]);
     }
     draw_header(v, title, sub);
+    {
+        static const char *const SEQ_TABS[3] = {"GRID", "EUCLID", "PATTERNS"};
+        ui_draw_pills(36.0f, SEQ_TABS, 3, 0);
+    }
 
     /* 16 steps: 2 rows of 8 cards (x=10..230, y=50..182) */
     for (i = 0; i < 16; i++) {
@@ -594,6 +599,10 @@ SMALL static void draw_side(const UiSeqView *v)
     char s0[10], s1[10], s2[10], s3[10], *p;
     f32 gr = clampf(eng_sc_gr(), 0.0f, 1.0f);    /* the gain it leaves: 1 = nothing taken */
     draw_header(v, "SIDECHAIN", "T1 DUCKS THE WHOLE MIX");
+    {
+        static const char *const FX_TABS[2] = {"FX", "SIDECHAIN"};
+        ui_draw_pills(36.0f, FX_TABS, 2, 1);
+    }
     g_text(14.0f, 64.0f, "DUCKING NOW", 8.0f, 1.1f, 0.6f, 0);
     draw_box(14.0f, 80.0f, 212.0f, 30.0f, 1.0f, 0.5f);
     if (gr < 0.995f)
