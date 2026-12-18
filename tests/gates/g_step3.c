@@ -900,7 +900,7 @@ static void held_key_left(void)
         tap_b(away_ ? H1_BTN_FX : H1_BTN_HOME);
         h1_key(0, 0); go(3);
         if (away_)
-            tap_b(H1_BTN_FX);
+            tap_b(H1_BTN_HOME);
         else
             enter_seq();
         h1_encoder(H1_ENC_K1, 3);

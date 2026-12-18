@@ -487,6 +487,14 @@ static void pages_from_seq(void)
         snprintf(item, sizeof item, "%s_opens_its_page", NM[i]);
         gate_result(!ui_seq_active() && ui_page() == PG[i] && h1_instrument() == 9 && h1_algorithm() == 2, "ui_seq", item, "page", ui_page());
         tap_b(BTN[i]);
+        if (BTN[i] == H1_BTN_FX) {
+            gate_result(ui_seq_active() && ui_seq_mode() == UISQ_SIDE, "ui_seq", "fx_twice_opens_sidechain", "mode", ui_seq_mode());
+            tap_b(H1_BTN_FX);
+            gate_result(!ui_seq_active() && ui_page() == PG_FX, "ui_seq", "fx_three_times_is_fx", "page", ui_page());
+            tap_b(H1_BTN_HOME);
+            gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ui_seq", "fx_home_returns_to_grid", "mode", ui_seq_mode());
+            continue;
+        }
         if (BTN[i] == H1_BTN_GLO) go(100);        /* (a quick second tap of GLO shuts its page once a third is overdue) */
         snprintf(item, sizeof item, "%s_again_goes_back", NM[i]);
         gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ui_seq", item, "mode", ui_seq_mode());
@@ -496,6 +504,13 @@ static void pages_from_seq(void)
     tap_b(H1_BTN_LFO); tap_b(H1_BTN_HOME);
     gate_result(ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_GRID, "ui_seq", "home_from_a_page_goes_to_the_grid", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);                           /* (and from the grid, out) */
+    tap_b(H1_BTN_FX);
+    tap_b(H1_BTN_FX);
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_SIDE, "ui_seq", "fx_twice_from_home_opens_sidechain", "mode", ui_seq_mode());
+    tap_b(H1_BTN_FX);
+    gate_result(!ui_seq_active() && ui_page() == PG_FX, "ui_seq", "fx_three_times_from_home_is_fx", "page", ui_page());
+    tap_b(H1_BTN_FX); tap_b(H1_BTN_HOME);
+    gate_result(!ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "home_from_home_sidechain_returns_home", "mode", ui_seq_mode());
 
     enter_seq();
     press(H1_BTN_FX); key_tap(0); rel(H1_BTN_FX);

@@ -579,6 +579,11 @@ static APART void seq_page(int btn)
     int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_ENV : btn == H1_BTN_LFO ? PG_LFO :
              btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
     if (ui_seq_away() && page == pg) {
+        if (btn == H1_BTN_FX) {
+            ui_seq_open_side(0);                 /* FX re-tap opens SIDECHAIN (Q13 / L9) */
+            page = PG_HOME;
+            return;
+        }
         ui_seq_return();
         page = PG_HOME;
         return;
@@ -757,12 +762,18 @@ SMALL void h1_button(int btn, int down)
     if (!down) {
         btn_held &= ~(1u << btn);
         /* (4: not spent on the PERF HUD. ARP held was FILL, not the way to its page) */
-        if (ui_seq_button(btn, 0, btn_held) == 2 && btn_fired[btn] == 4 &&
-            !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
-            if (btn != H1_BTN_GLO)
-                seq_page(btn);
-            else
-                glo_seq_tap();
+        {
+            int r = ui_seq_button(btn, 0, btn_held);
+            if (r == 3 && btn == H1_BTN_FX) {
+                page = PG_HOME;
+                open_page(PG_FX);
+            } else if (r == 2 && btn_fired[btn] == 4 &&
+                !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
+                if (btn != H1_BTN_GLO)
+                    seq_page(btn);
+                else
+                    glo_seq_tap();
+            }
         }
         if (btn == H1_BTN_FX)
             fx_opened = 0;
@@ -888,7 +899,16 @@ SMALL void h1_button(int btn, int down)
         }
     }
     switch (btn) {
-    case H1_BTN_FX: fx_from = (uint8_t)page; fx_opened = 1; open_page(PG_FX); break;
+    case H1_BTN_FX:
+        if (page == PG_FX && ui_seq_mode() == UISQ_NONE) {
+            fx_from = PG_FX; fx_opened = 1;
+            ui_seq_open_side(1);
+            page = PG_HOME;
+        } else {
+            fx_from = (uint8_t)page; fx_opened = 1;
+            open_page(PG_FX);
+        }
+        break;
     case H1_BTN_SEL: open_page(PG_KEYS); break;
     case H1_BTN_ENV: open_page(PG_ENV); break;
     case H1_BTN_LFO: open_page(PG_LFO); break;

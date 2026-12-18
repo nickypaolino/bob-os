@@ -124,6 +124,7 @@ static uint8_t trk_hold_used;
 static uint8_t  bk_last_lane = 0xFFu;
 static uint32_t bk_last_ms;
 static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
+static uint8_t  side_from_home;                  /* 1 when SIDECHAIN was opened by FX, FX from HOME */
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
@@ -595,7 +596,7 @@ SMALL static void draw_side(const UiSeqView *v)
     if (gr < 0.995f)
         g_rect(16.0f, 82.0f, 208.0f * clampf((1.0f - gr) * 1.6f, 0.0f, 1.0f), 26.0f, 0.9f);
     g_text(120.0f, 134.0f, c[3] ? "ON" : "OFF: TURN K4 UP", 11.0f, 1.6f, 1.0f, 1);
-    g_text(120.0f, 172.0f, "EDIT: TRACKS  HOME: GRID", 7.0f, 1.0f, 0.55f, 1);
+    g_text(120.0f, 172.0f, "FX: FX  EDIT: TRACKS  HOME: BACK", 7.0f, 1.0f, 0.55f, 1);
     p = u_puti(s0, (int)c[0] - 40); u_puts(p, "DB");
     p = u_puti(s1, c[1]); u_puts(p, ":1");
     u_puti(s2, (int)c[2] * 10);
@@ -770,6 +771,7 @@ SMALL void ui_seq_init(void)
     trk_hold = -1; trk_hold_used = 0;
     bk_last_lane = 0xFFu; bk_last_ms = 0;
     away = page_down = 0;
+    side_from_home = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -894,6 +896,12 @@ SMALL void ui_seq_open_chain(void)
     }
 }
 SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; trk_hold = -1; trk_hold_used = 0; song_hold = -1; song_hold_frac = 0.0f; }
+SMALL void ui_seq_open_side(int from_home)
+{
+    away = 0;
+    uisq.mode = UISQ_SIDE;
+    side_from_home = (uint8_t)(from_home ? 1 : 0);
+}
 SMALL void ui_seq_return(void) { away = 0; }
 SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
 SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
@@ -1216,6 +1224,7 @@ SMALL void ui_seq_toggle(void)
     seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
+    side_from_home = 0;
 }
 
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
@@ -1263,6 +1272,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         }
         if (page_down == (uint8_t)(btn + 1)) {
             page_down = 0;
+            if (btn == H1_BTN_FX && uisq.mode == UISQ_SIDE && side_from_home) {
+                uisq.mode = UISQ_NONE;
+                side_from_home = 0;
+                return 3;                        /* back to HOME's PG_FX */
+            }
             return 2;
         }
         return 1;
@@ -1302,6 +1316,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (btn == H1_BTN_HOME) {
         if (uisq.mode == UISQ_EUCLID && uisq.euc_confirm) { uisq.euc_confirm = 0; return 1; }
         song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f;
+        if (uisq.mode == UISQ_SIDE && side_from_home) {
+            side_from_home = 0;
+            uisq.mode = UISQ_NONE;
+            return 1;
+        }
         if (uisq.mode != UISQ_GRID) { uisq.mode = UISQ_GRID; return 1; }   /* back to the grid */
         uisq.mode = UISQ_NONE;                       /* (from the grid: out) */
         held_drop();

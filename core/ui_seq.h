@@ -60,7 +60,8 @@ void     ui_seq_hold(uint32_t rec_ms);      /* REC is down, for this long: each 
 void     ui_seq_tick(uint32_t now_ms);      /* per-frame hold timers (SONGS 1 s slot hold, etc.) */
 int      h1_ui_accel(int enc, int d);       /* shared knob velocity acceleration (core/ui.c) */
 uint32_t ui_seq_key_leds(void);
-void     ui_seq_open_chain(void);        /* SEQ was tapped once: the patterns screen */
+void     ui_seq_open_chain(void);        /* SEQ re-tap: GRID -> PATTERNS -> EUCLID -> GRID */
+void     ui_seq_open_side(int from_home);/* FX re-tap: open SIDECHAIN (tab 2 of FX) */
 uint32_t ui_seq_key_leds_mid(void);      /* the keys lit at half */
 uint8_t  ui_seq_orig(int knob);            /* SOUND / TRACKS: where knob 0..3 stood when the page (or its track) opened */
 uint8_t  ui_seq_act(int trk);              /* TRACKS: how brightly track trk's activity mark glows now (0 off .. 9) */
