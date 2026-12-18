@@ -833,9 +833,9 @@ static void songs(void)
     tap_b(H1_BTN_SAVE);
     key_tap(0);                                   /* short tap picks slot 1, never loads */
     gate_result(seq_live_pat(0)->step_used == 0 && st.glo[0] == 150, "step3", "a_short_slot_tap_never_loads", "used", seq_live_pat(0)->step_used);
-    h1_key(0, 1); go(180); h1_key(0, 0); go(3);   /* hold slot 1 >= 1 s (>1000 ms at 6 ms/frame): loads */
-    gate_result(seq_live_pat(0)->step_used == 1 && st.glo[0] == 120, "step3", "hold_slot_1s_loads_the_song_and_its_tempo", "used", seq_live_pat(0)->step_used);
-    h1_key(2, 1); go(180); h1_key(2, 0); go(3);   /* hold empty slot 2 >= 1 s: EMPTY SLOT, loads nothing */
+    h1_key(0, 1); go(360); h1_key(0, 0); go(3);   /* hold slot 1 >= 2 s (>2000 ms at 6 ms/frame): loads */
+    gate_result(seq_live_pat(0)->step_used == 1 && st.glo[0] == 120, "step3", "hold_slot_2s_loads_the_song_and_its_tempo", "used", seq_live_pat(0)->step_used);
+    h1_key(2, 1); go(360); h1_key(2, 0); go(3);   /* hold empty slot 2 >= 2 s: EMPTY SLOT, loads nothing */
     gate_result(!strcmp(h1_toast_now(), "EMPTY SLOT"), "step3", "an_empty_slot_loads_nothing", "used", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_PLAY);
     tap_b(H1_BTN_SAVE);
@@ -1091,7 +1091,7 @@ static void chain_sixteen(void)
     seq_chain_clear(ch, 0);
     for (i = 0; i < SQ_NCHAIN; i++) seq_chain_push(ch, 3);
     seq_chain_commit();
-    ui_seq_open_chain();                          /* the patterns screen */
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);         /* GRID -> EUCLID -> PATTERNS */
     text_all[0] = 0;
     go(1);                                        /* one frame */
     for (q = text_all; (q = strstr(q, "D|")) != NULL; q += 2)

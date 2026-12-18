@@ -538,7 +538,7 @@ SMALL static void draw_sound(const UiSeqView *v)
 }
 
 /* ---- Screen 8: SONGS (two slots, saved to the flash) ------------------------------------ */
-#define SONG_LOAD_MS 1000u
+#define SONG_LOAD_MS 2000u
 static uint8_t  song_slot, song_ask, song_want, song_full, song_wait;  /* (ask: 1 SAVE again) */
 static int8_t   song_hold = -1;                   /* slot key W1..W2 held for 1 s load */
 static uint32_t song_hold_ms;
@@ -576,12 +576,12 @@ SMALL static void draw_song(const UiSeqView *v)
         g_text(x + 34.0f, 104.0f, song_full >> i & 1u ? "SAVED" : "EMPTY", 8.0f, 1.2f, 0.9f, 1);
     }
     g_text(120.0f, 140.0f, song_want ? "SAVING..." : song_ask == 1 ? "SAVE AGAIN: REPLACE" :
-           song_hold >= 0 ? "HOLD 1S TO LOAD" : "SAVE: KEEP IT HERE", 10.0f, 1.5f, 1.0f, 1);
-    g_text(120.0f, 158.0f, "HOLD KEY 1S: LOAD", 8.0f, 1.2f, 0.8f, 1);
+           song_hold >= 0 ? "HOLD 2S TO LOAD" : "SAVE: KEEP IT HERE", 10.0f, 1.5f, 1.0f, 1);
+    g_text(120.0f, 158.0f, "HOLD KEY 2S: LOAD", 8.0f, 1.2f, 0.8f, 1);
     g_text(120.0f, 173.0f, "STOP FIRST  HOME: BACK", 7.0f, 1.0f, 0.55f, 1);
     if (song_hold >= 0 && song_hold_frac > 0.02f)
         draw_hold_bar(song_hold_frac);
-    draw_strip4("KEY 1-2", "SLOT", "SAVE", "SAVE", "HOLD 1S", "LOAD", "HOME", "BACK");
+    draw_strip4("KEY 1-2", "SLOT", "SAVE", "SAVE", "HOLD 2S", "LOAD", "HOME", "BACK");
 }
 
 /* ---- Screen 7: SIDECHAIN (T1 ducks the mix) --------------------------------------------- */
@@ -887,10 +887,10 @@ SMALL void ui_seq_open_chain(void)
     }
     want_chain = 0;
     if (uisq.mode == UISQ_GRID) {
-        uisq.mode = UISQ_CHAIN;
-    } else if (uisq.mode == UISQ_CHAIN) {
         uisq.mode = UISQ_EUCLID;
         load_euc_preview();
+    } else if (uisq.mode == UISQ_EUCLID) {
+        uisq.mode = UISQ_CHAIN;
     } else {
         uisq.mode = UISQ_GRID;
     }

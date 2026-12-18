@@ -130,7 +130,8 @@ static void buttons(void)
     press(H1_BTN_SAVE); go(1500); rel(H1_BTN_SAVE);
     gate_result(st.ip[h1_instrument()].fx[0] == 77, "ui_seq", "save_held_in_seq_resets_nothing", "echo", st.ip[h1_instrument()].fx[0]);
 
-    tap_b(H1_BTN_SEQ);                            /* the chain screen */
+    tap_b(H1_BTN_SEQ);                             /* GRID -> EUCLID -> PATTERNS */
+    tap_b(H1_BTN_SEQ);
     press(H1_BTN_SEQ);
     key_tap(0); key_tap(2); key_tap(4);
     go(100);
@@ -139,9 +140,7 @@ static void buttons(void)
     ok = ch->chain_len == 3 && ch->chain[0] == 0 && ch->chain[1] == 1 && ch->chain[2] == 2;
     gate_result(ok && ui_seq_mode() == UISQ_CHAIN, "ui_seq", "hold_seq_and_keys_builds_a_chain", "len", ch->chain_len);
     tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_tap_on_chain_advances_to_euclid", "mode", ui_seq_mode());
-    tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_tap_on_euclid_returns_to_grid", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_tap_on_chain_returns_to_grid", "mode", ui_seq_mode());
 }
 
 static uint32_t triggers(void)                  /* note starts so far, all voices */
@@ -197,18 +196,18 @@ static void rec_states(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEQ);                             /* GRID -> PATTERNS */
-    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_retap_opens_patterns_immediately", "mode", ui_seq_mode());
-    tap_b(H1_BTN_SEQ);                             /* PATTERNS -> EUCLID */
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_retap_cycles_to_euclid", "mode", ui_seq_mode());
-    tap_b(H1_BTN_SEQ);                             /* EUCLID -> GRID */
+    tap_b(H1_BTN_SEQ);                             /* GRID -> EUCLID */
+    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_retap_opens_euclid_immediately", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);                             /* EUCLID -> PATTERNS */
+    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_retap_cycles_to_patterns", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);                             /* PATTERNS -> GRID */
     gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_retap_returns_to_grid", "mode", ui_seq_mode());
 
-    tap_b(H1_BTN_SEQ);                             /* PATTERNS */
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* PATTERNS */
     key_tap(0);                                   /* A */
     tap_b(H1_BTN_HOME);                            /* back to GRID */
     key_tap(0);                                   /* a step in A, on the grid */
-    tap_b(H1_BTN_SEQ);                             /* PATTERNS */
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* PATTERNS */
     press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT);
     gate_result(seq_step_get(seq_live_pat(1), 0, 0) != 0, "ui_seq", "edit_key_copies_the_pattern", "used", seq_live_pat(1)->step_used);
 
@@ -615,16 +614,16 @@ static void queue_pattern(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEQ); key_tap(2); tap_b(H1_BTN_HOME);     /* stopped: B */
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); key_tap(2); tap_b(H1_BTN_HOME);     /* stopped: B */
     tap_b(H1_BTN_PLAY); go(30);
     gate_result(seq_cur_pat() == 1, "ui_seq", "play_starts_the_picked_pattern", "pat", seq_cur_pat());
-    tap_b(H1_BTN_SEQ); key_tap(4); tap_b(H1_BTN_HOME);     /* C */
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); key_tap(4); tap_b(H1_BTN_HOME);     /* C */
     gate_result(seq_cur_pat() == 1, "ui_seq", "a_queued_pattern_waits_for_the_end", "pat", seq_cur_pat());
     key_tap(0);                                   /* edited before it plays */
     gate_result(seq_step_get(seq_live_pat(2), 0, 0) && !seq_step_get(seq_live_pat(1), 0, 0), "ui_seq", "the_queued_pattern_is_the_one_edited", "c_used", seq_live_pat(2)->step_used);
     go(360);
     gate_result(seq_playing() && seq_cur_pat() == 2, "ui_seq", "the_queued_pattern_follows", "pat", seq_cur_pat());
-    tap_b(H1_BTN_SEQ); key_tap(0); key_tap(4); tap_b(H1_BTN_HOME);   /* A, then C again: nothing queued */
+    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); key_tap(0); key_tap(4); tap_b(H1_BTN_HOME);   /* A, then C again: nothing queued */
     go(360);
     gate_result(seq_cur_pat() == 2, "ui_seq", "tapping_the_playing_pattern_unqueues", "pat", seq_cur_pat());
 }
@@ -664,11 +663,11 @@ static void seq_taps(void)
     tap_b(H1_BTN_SEQ);
     gate_result(ui_seq_mode() == UISQ_GRID && ui_page() == PG_HOME, "ui_seq", "one_tap_seq_enters_grid_immediately", "mode", ui_seq_mode());
     tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_second_tap_opens_patterns", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_second_tap_opens_euclid", "mode", ui_seq_mode());
     tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_third_tap_opens_euclid", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_third_tap_opens_patterns", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
-    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "home_from_euclid_returns_to_grid", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "home_from_patterns_returns_to_grid", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
     gate_result(ui_seq_mode() == UISQ_NONE && ui_page() == PG_HOME, "ui_seq", "home_from_grid_leaves", "mode", ui_seq_mode());
     tap_b(H1_BTN_ARP); h1_encoder(H1_ENC_SELECT, 1);
