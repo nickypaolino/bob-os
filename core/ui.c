@@ -590,14 +590,19 @@ static APART void hand_to_track(void)
         ui_seq_pick(st.inst);
     }
     ui_seq_track(&inst, &algo);
+    if (algo >= NALGOS(inst)) algo = 0;
     if (inst != st.inst) {
         st.inst = inst;
         eng_post(EV_INST, inst);
         vis.fresh = 1;
+        vis.algo = vis.algo_prev = algo;
+        vis.algo_t = 1.0f;
         mark_dirty();
     }
     if (st.ip[inst].algo != algo) {
         st.ip[inst].algo = algo;
+        vis.algo = vis.algo_prev = algo;
+        vis.algo_t = 1.0f;
         mark_dirty();
     }
 }
