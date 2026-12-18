@@ -8,6 +8,7 @@
 
 void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
+void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3);
 void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr);
 void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p);
 f32 fx_sc_gr(void);
@@ -180,6 +181,16 @@ static void vel_set(Voice *v, int vel)
         return;
     }
     x = (f32)vel * (1.0f / 127.0f);
+    if (v->trk & VT_SEQ) {                       /* sequencer steps: musical x^1.5 curve & crisp drum ghost-notes (stock MIDI stays golden bit-exact) */
+        v->vamp = 0.18f + 0.82f * x * sqrtfx(x);
+        if (seq_inst_is_drum(PART_INST(v->part))) {
+            v->vk = 1.0f;                        /* drums keep full transient snap at ghost-note velocities */
+        } else {
+            fc = 14000.0f * exp2fx((x - 1.0f) * 3.0f);
+            v->vk = 1.0f - exp2fx(-H1_TAU * fc * ISR * 1.442695f);
+        }
+        return;
+    }
     v->vamp = 0.1f + 0.9f * x * x;
     fc = 12000.0f * exp2fx((x - 1.0f) * 5.0f);
     v->vk = 1.0f - exp2fx(-H1_TAU * fc * ISR * 1.442695f);
@@ -1943,6 +1954,7 @@ static const Blk *trk_set(int part, int code)
 static f32 sck[CTRL];                            /* what the sidechain hears: T1/T2 kick (or keyed source) */
 static f32 sc_dl[CTRL], sc_dr[CTRL];             /* un-ducked dry drum bus (T1+T2) added back after fx_sc_block */
 static f32 sc_sub_l, sc_sub_r;                   /* DC blocker for sc_dl/sc_dr matching sub_l/sub_r */
+static f32 sc_tone_s[2][2];                      /* 2-pole TONE filter state for sc_dl/sc_dr matching fx_block */
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
 static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
@@ -2737,11 +2749,24 @@ static void block(f32 *L, f32 *R)
         L[n] = x - sub_l;
         R[n] = y - sub_r;
     }
+    if (sc_on > 0.0f && sc.src >= 0 && sc.src < NTRK) {
+        for (n = 0; n < CTRL; n++) {
+            f32 x = sc_dl[n], y = sc_dr[n];
+            sc_sub_l += SUB_K * (x - sc_sub_l);
+            sc_sub_r += SUB_K * (y - sc_sub_r);
+            if (absf(sc_sub_l) < 1.0e-12f) sc_sub_l = 0.0f;
+            if (absf(sc_sub_r) < 1.0e-12f) sc_sub_r = 0.0f;
+            sc_dl[n] = x - sc_sub_l;
+            sc_dr[n] = y - sc_sub_r;
+        }
+    }
 
     {
         uint32_t w = scope_w;
+        const int add_sc = sc_on > 0.0f && sc.src >= 0 && sc.src < NTRK;
         for (n = 0; n < CTRL; n++) {
-            f32 m = (L[n] + R[n]) * 0.5f, am = absf(m);
+            f32 xl = L[n] + (add_sc ? sc_dl[n] : 0.0f), xr = R[n] + (add_sc ? sc_dr[n] : 0.0f);
+            f32 m = (xl + xr) * 0.5f, am = absf(m);
             scope[w & (SCOPE_N - 1)] = m;
             w++;
             if (am > peak)
@@ -2761,45 +2786,48 @@ static void block(f32 *L, f32 *R)
         fx_set_sends(0, 0, 0, 0);
     if (mfx_tail)
         mfx_tail--;
-    if (eng_master_fx() || mfx_tail) {
-        int k;
-        for (k = 0; k < 4; k++)
-            lay_fx.fx[k] = mfx[k];
-        lay_fx_on = 0;
-        H1_FAR(fx_block)(L, R, &lay_fx, bpm);
-    } else if (layers() && nlev > 0) {
-        int k, turned = 0;
-        for (k = 0; k < 4; k++) {
-            turned |= fx_seen[k] != st.ip[cur_i].fx[k];
-            fx_seen[k] = st.ip[cur_i].fx[k];
-        }
-        if (fx_seen_i != cur_i)                  /* (another instrument in hand: nothing was turned) */
-            turned = 0;
-        fx_seen_i = (uint8_t)cur_i;
-        if (!lay_fx_on) {                        /* keep the echo and reverb as the player has them now */
-            lay_fx = st.ip[cur_i];
-            lay_fx_on = 1;
-        } else if (turned && ui_page() == PG_FX) {
-            for (k = 0; k < 4; k++) lay_fx.fx[k] = st.ip[cur_i].fx[k];
-        }
-        H1_FAR(fx_block)(L, R, &lay_fx, bpm);
-    } else {
-        lay_fx_on = 0;
-        H1_FAR(fx_block)(L, R, &st.ip[cur_i], bpm);
-    }
-    if (sc_on > 0.0f) {
-        const int keyed = sc.src >= 0 && sc.src < NTRK;
-        H1_FAR(fx_sc_block)(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
-        if (keyed) {
-            for (n = 0; n < CTRL; n++) {
-                f32 x = sc_dl[n], y = sc_dr[n];
-                sc_sub_l += SUB_K * (x - sc_sub_l);
-                sc_sub_r += SUB_K * (y - sc_sub_r);
-                if (absf(sc_sub_l) < 1.0e-12f) sc_sub_l = 0.0f;
-                if (absf(sc_sub_r) < 1.0e-12f) sc_sub_r = 0.0f;
-                L[n] += x - sc_sub_l;
-                R[n] += y - sc_sub_r;
+    {
+        uint8_t tone_fx3 = st.ip[cur_i].fx[3];
+        if (eng_master_fx() || mfx_tail) {
+            int k;
+            for (k = 0; k < 4; k++)
+                lay_fx.fx[k] = mfx[k];
+            lay_fx_on = 0;
+            tone_fx3 = lay_fx.fx[3];
+            H1_FAR(fx_block)(L, R, &lay_fx, bpm);
+        } else if (layers() && nlev > 0) {
+            int k, turned = 0;
+            for (k = 0; k < 4; k++) {
+                turned |= fx_seen[k] != st.ip[cur_i].fx[k];
+                fx_seen[k] = st.ip[cur_i].fx[k];
             }
+            if (fx_seen_i != cur_i)              /* (another instrument in hand: nothing was turned) */
+                turned = 0;
+            fx_seen_i = (uint8_t)cur_i;
+            if (!lay_fx_on) {                    /* keep the echo and reverb as the player has them now */
+                lay_fx = st.ip[cur_i];
+                lay_fx_on = 1;
+            } else if (turned && ui_page() == PG_FX) {
+                for (k = 0; k < 4; k++) lay_fx.fx[k] = st.ip[cur_i].fx[k];
+            }
+            tone_fx3 = lay_fx.fx[3];
+            H1_FAR(fx_block)(L, R, &lay_fx, bpm);
+        } else {
+            lay_fx_on = 0;
+            H1_FAR(fx_block)(L, R, &st.ip[cur_i], bpm);
+        }
+        if (sc_on > 0.0f) {
+            const int keyed = sc.src >= 0 && sc.src < NTRK;
+            H1_FAR(fx_sc_block)(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
+            if (keyed) {
+                H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, tone_fx3);
+                for (n = 0; n < CTRL; n++) {
+                    L[n] += sc_dl[n];
+                    R[n] += sc_dr[n];
+                }
+            }
+        } else {
+            sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
         }
     }
     if (punch_mask || fx_punch_active())

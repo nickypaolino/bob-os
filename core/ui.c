@@ -2031,6 +2031,11 @@ SMALL const uint16_t *h1_palette(void) { return pal; }
 /* ---- lights ----------------------------------------------------------------------------- */
 uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
 uint32_t h1_key_leds_hi(void)  { return ui_seq_active() ? ui_seq_key_leds_hi() : 0u; }
+int      h1_play_red(void)
+{
+    int r = ui_seq_mode() != UISQ_NONE ? ui_seq_rec() : 0;
+    return r == 2 || (r == 3 && fractf(tsec * 0.8f) < 0.5f);
+}
 
 uint32_t h1_key_leds(void)
 {

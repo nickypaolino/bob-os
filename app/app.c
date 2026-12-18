@@ -586,9 +586,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
     h1_render(lr, n);                                       /* 24-bit, already limited */
     for (i = 0; i < n; i++) {
+        int32_t sl, sr;
         gain_now += (gain - gain_now) * 0.004f;             /* ~5 ms: turning MASTER does not click */
-        lr[2 * i] = (int32_t)((float)lr[2 * i] * gain_now);
-        lr[2 * i + 1] = (int32_t)((float)lr[2 * i + 1] * gain_now);
+        sl = (int32_t)((float)lr[2 * i] * gain_now);
+        sr = (int32_t)((float)lr[2 * i + 1] * gain_now);
+#ifndef PLAT_HOST
+        if (!plat_headphones()) {                           /* built-in speaker is wired to Left only: sum L+R to mono */
+            int32_t mono = (sl >> 1) + (sr >> 1);
+            sl = sr = mono;
+        }
+#endif
+        lr[2 * i] = sl;
+        lr[2 * i + 1] = sr;
 #if PLAT_USB_CH >= 8
         if (u) {
             int32_t g = (int32_t)(gain_now * 32768.0f), k;
@@ -763,14 +772,15 @@ void app_frame(void)
     pf.send += US(t2 - t1);
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
-    {                                            /* calm 3-tier LEDs: bright = playhead/solo/PLAY green, mid = normal ON, dim = guides (glow 1) */
+    {                                            /* calm 3-tier LEDs: bright = playhead/solo/PLAY (red in LIVE/ARMED, green normal), mid = normal ON, dim = guides (glow 2 for daylight 1/5/9/13) */
         uint32_t btn = h1_button_leds(), play = 1u << B_PLAY;
-        uint32_t b_hi = (btn & play) ? LED_PLAY_GREEN : 0u;
+        int red = h1_play_red();
+        uint32_t b_hi = red ? play : ((btn & play) ? LED_PLAY_GREEN : 0u);
         uint32_t b_mid = btn & ~play;
-        uint32_t b_dim = ((1u << NB) - 1u) & ~btn;
+        uint32_t b_dim = ((1u << NB) - 1u) & ~(btn | (red ? play : 0u));
         uint32_t k_all = h1_key_leds(), k_hi = h1_key_leds_hi(), k_dim = h1_key_leds_mid();
         b_dim = (b_dim & ~play) | ((b_dim & play) ? LED_PLAY_GREEN : 0u);
-        plat_lights(b_hi, k_hi, b_dim, k_dim, 1);
+        plat_lights(b_hi, k_hi, b_dim, k_dim, 2);
         plat_lights_mid(b_mid, k_all & ~k_hi);
     }
     speak();

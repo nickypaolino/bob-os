@@ -244,6 +244,34 @@ void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr)
     sx_dl = dl; sx_dr = dr; sx_rl = rl; sx_rr = rr;
 }
 
+/* Shared 2-pole master TONE tilt (used by synth.c's un-ducked drum bus for MIX 0%->1% parity) */
+H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
+{
+    f32 t = (f32)fx3 * 0.01f;
+    int mode = 0, n;
+    f32 k = 0.0f;
+    if (t < 0.47f) {
+        mode = 1;
+        k = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
+    } else if (t > 0.53f) {
+        mode = 2;
+        k = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
+    }
+    if (mode) {
+        for (n = 0; n < CTRL; n++) {
+            f32 a = l[n], b = r[n];
+            s[0][0] += (a - s[0][0]) * k;
+            s[0][1] += (s[0][0] - s[0][1]) * k;
+            s[1][0] += (b - s[1][0]) * k;
+            s[1][1] += (s[1][0] - s[1][1]) * k;
+            if (mode == 1) { l[n] = s[0][1]; r[n] = s[1][1]; }
+            else { l[n] = a - s[0][1]; r[n] = b - s[1][1]; }
+        }
+    } else {
+        s[0][0] = s[0][1] = s[1][0] = s[1][1] = 0.0f;
+    }
+}
+
 H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */

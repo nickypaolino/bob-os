@@ -45,7 +45,7 @@ static void render_case(int drum_trk, const char *drum_name, int with_synth, flo
     }
     h1_control_set(H1_ENC_PRESET, drm);
     h1_control_set(H1_ENC_ALGO, 0);
-    st.ip[drm].fx[0] = 0; st.ip[drm].fx[2] = 0; st.ip[drm].fx[3] = 50;
+    st.ip[drm].fx[0] = 0; st.ip[drm].fx[2] = 0; st.ip[drm].fx[3] = 25; /* non-neutral dark TONE tests drum bus EQ parity */
     h1_midi(0x90, 60, 127);                      /* lane 0 = KIK */
     for (i = SRATE / 2; i < TOT; i += 64) {
         int k = (TOT - i) < 64 ? (TOT - i) : 64;

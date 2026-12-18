@@ -82,6 +82,7 @@ uint32_t h1_key_leds(void);                      /* bit k = key k (normal ON -> 
 uint32_t h1_key_leds_mid(void);                  /* secondary guides (beats, empty tracks -> dim tier) */
 uint32_t h1_key_leds_hi(void);                   /* bright accents ONLY (playhead, solo -> bright tier) */
 uint32_t h1_button_leds(void);                   /* bit b = H1_BTN_b */
+int      h1_play_red(void);                      /* 1 when PLAY LED should show red (LIVE REC / ARMED) */
 
 /* saved state: one blob. dirty() says it changed and may be written (then call saved()). */
 const void *h1_state(uint32_t *size);
