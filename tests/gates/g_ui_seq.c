@@ -494,7 +494,28 @@ static void pages_from_seq(void)
             gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ui_seq", "fx_home_returns_to_grid", "mode", ui_seq_mode());
             continue;
         }
-        if (BTN[i] == H1_BTN_GLO) go(100);        /* (a quick second tap of GLO shuts its page once a third is overdue) */
+        if (BTN[i] == H1_BTN_GLO) {
+            static const int GTAB[5] = {PG_PLAY, PG_MIDI, PG_SETUP, PG_RESET, PG_GLO};
+            int t, ok = 1, leds = 1;
+            for (t = 0; t < 5; t++) {
+                if (t > 0) tap_b(H1_BTN_GLO);
+                if (ui_page() != GTAB[t]) ok = 0;
+                if (!(h1_button_leds() & (1u << H1_BTN_GLO))) leds = 0;
+            }
+            gate_result(ok && leds, "ui_seq", "glo_x5_cycles_tabs_with_led", "page", ui_page());
+            /* GLOBAL K4 = CLICK writes st.seq[5] */
+            st.seq[5] = 0;
+            h1_encoder(H1_ENC_K4, 1);
+            gate_result(st.seq[5] == 1, "ui_seq", "global_k4_writes_click", "click", st.seq[5]);
+            /* SETUP K4 = BRIGHT writes st.glo[3] */
+            tap_b(H1_BTN_GLO); tap_b(H1_BTN_GLO); tap_b(H1_BTN_GLO);
+            st.glo[3] = 80;
+            h1_encoder(H1_ENC_K4, -1);
+            gate_result(ui_page() == PG_SETUP && st.glo[3] < 80, "ui_seq", "setup_k4_writes_bright", "bright", st.glo[3]);
+            tap_b(H1_BTN_HOME);
+            gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ui_seq", "glo_home_returns_to_grid", "mode", ui_seq_mode());
+            continue;
+        }
         snprintf(item, sizeof item, "%s_again_goes_back", NM[i]);
         gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ui_seq", item, "mode", ui_seq_mode());
     }

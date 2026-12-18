@@ -239,6 +239,8 @@ static void glo_taps(void)
     gate_result(!ui_seq_active() && ui_page() == PG_GLO, "controls", "a_slow_glo_tap_opens_the_page", "page", ui_page());
     go(100);
     tap_b(H1_BTN_GLO);
+    gate_result(!ui_seq_active() && ui_page() == PG_PLAY, "controls", "glo_retap_cycles_to_play", "page", ui_page());
+    tap_b(H1_BTN_HOME);
     gate_result(ui_seq_active() && ui_page() == PG_HOME, "controls", "a_slow_glo_tap_closes_the_page", "page", ui_page());
 }
 

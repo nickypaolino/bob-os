@@ -39,7 +39,8 @@ static const char *const O_QUANT[] = {"FREE", "1/16", "1/8"};
 static const char *const O_SEQMODE[] = {"LOOP", "STEP"};
 static const char *const O_METER[] = {"4/4", "3/4", "5/4", "6/8", "7/8"};
 static const char *const O_GRID[] = {"1/8", "1/16", "1/32"};
-static const char *const O_CLICK[] = {"CLICK REC", "CLICK ON", "CLICK OFF"};
+static const char *const O_CLICK[] = {"REC", "ON", "OFF"};
+static const char *const O_RESET[] = {"OFF", "ALGO", "INST", "ALL"};
 static const char *const O_HOLD[] = {"OFF", "ON", "ARP"};
 static const char *const O_CHAN[] = {"ALL", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"};
 static const char *const O_BEND[] = {"OFF", "2", "12"};
@@ -62,20 +63,23 @@ const PageDef pages[NPAGE] = {
     {"LFO", {{"SHAPE", PK_ENUM, 5, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100, 0, 0, 0},
              {"DEPTH", PK_PCT, 100, 0, 0, 0}, {"TO", PK_ENUM, 6, 0, 0, O_TARGET}}},
     {"GLOBAL", {{"TEMPO", PK_INT, 240, 40, 0, 0}, {"SWING", PK_PCT, 100, 0, 0, 0},
-                {"TUNE", PK_PCT, 100, 0, -50, 0}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
+                {"TUNE", PK_PCT, 100, 0, -50, 0}, {"CLICK", PK_ENUM, 2, 0, 0, O_CLICK}}},
     {"ARP", {{"MODE", PK_ENUM, 6, 0, 0, O_ARPMODE}, {"RATE", PK_ENUM, 5, 0, 0, O_RATE},
              {"RANGE", PK_INT, 4, 1, 0, 0}, {"GATE", PK_PCT, 100, 5, 0, 0}}},
     {"SEQ", {{"MODE", PK_ENUM, 1, 0, 0, O_SEQMODE}, {"BARS", PK_ENUM, 7, 0, 0, O_BARS},
              {"METER", PK_ENUM, 4, 0, 0, O_METER}, {"SNAP", PK_ENUM, 2, 0, 0, O_QUANT}}},
-    /* no buttons: SELECT turns on to them from SEQ (0.3.1). Every one is off, or as before, until set. */
+    /* no buttons: GLO re-tap cycles GLOBAL > PLAY > MIDI > SETUP > RESET (B7 / retort 4.6) */
     {"MIDI", {{"CHAN", PK_ENUM, 16, 0, 0, O_CHAN}, {"BEND", PK_ENUM, 2, 0, 0, O_BEND},
               {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
-    {"SETUP", {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"EGGS", PK_ENUM, 1, 0, 0, O_ONOFF_R},
-               {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN}, {"LEDS", PK_ENUM, 2, 0, 0, O_LEDS}}},
+    {"SETUP", {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN},
+               {"LEDS", PK_ENUM, 2, 0, 0, O_LEDS}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
     /* 0.4.0: FX for every instrument at once, a cap on the volume, the panel keys' velocity, a transpose */
     {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
               {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
+    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"EGGS", PK_ENUM, 1, 0, 0, O_ONOFF_R},
+               {"BUILD", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
+static uint8_t reset_pick, build_dummy, perf_on;
 static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
 
 /* where each page's button sits on the panel: column 0..5, row 0..1 */
@@ -100,11 +104,12 @@ SMALL uint8_t *page_value(int pg, int i)
         return m ? &m[i] : &ip->fx[i];
     }
     case PG_KEYS: return &st.keys[i];
-    case PG_GLO: return &st.glo[i];
+    case PG_GLO: return i == 3 ? &st.seq[5] : &st.glo[i];
     case PG_SEQ: return &st.seq[i == 3 && st.seq[0] == SEQ_STEP ? 4 : i];
     case PG_MIDI: return &opt[i];
-    case PG_SETUP: return &opt[4 + i];
+    case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
     case PG_PLAY: return &opt[8 + i];
+    case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_EGGS] : i == 2 ? &build_dummy : &perf_on;
     default: return &KNOBS_NOW(st.inst)[i];
     }
 }
@@ -138,7 +143,6 @@ static int edit_at = -1;                         /* the knob when EDIT went down
 /* The volume ring: MASTER's (GLOBAL) or that of the instrument in hand (INSTRUMENT), whichever moved last. */
 enum { RING_GLOBAL = 1, RING_INST };
 static int ring_kind;
-static uint8_t perf_on;
 static H1Perf perf;
 
 SMALL void h1_perf_set(const H1Perf *p) { perf = *p; }
@@ -290,6 +294,8 @@ static APART void open_page(int pg)
     int i;
     if (page == pg)
         pg = PG_HOME;
+    if (page == PG_RESET || pg == PG_RESET)
+        reset_pick = 0;
     page = pg;
     page_t = 0.0f;
     if (pg != PG_HOME)
@@ -298,6 +304,22 @@ static APART void open_page(int pg)
             col_v[i] = p->max > p->min ? (f32)(*page_value(pg, i) - p->min) / (f32)(p->max - p->min) : 0.0f;
             col_vv[i] = 0.0f;
         }
+}
+
+static int is_glo_tab(int pg)
+{
+    return pg == PG_GLO || pg == PG_PLAY || pg == PG_MIDI || pg == PG_SETUP || pg == PG_RESET;
+}
+
+static int glo_tab_next(int pg)
+{
+    switch (pg) {
+    case PG_GLO:   return PG_PLAY;
+    case PG_PLAY:  return PG_MIDI;
+    case PG_MIDI:  return PG_SETUP;
+    case PG_SETUP: return PG_RESET;
+    default:       return PG_GLO;
+    }
 }
 
 static APART void set_seq_mode(int m)
@@ -578,6 +600,12 @@ static APART void seq_page(int btn)
 {
     int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_ENV : btn == H1_BTN_LFO ? PG_LFO :
              btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
+    if (ui_seq_away() && btn == H1_BTN_GLO && is_glo_tab(page)) {
+        int next = glo_tab_next(page);
+        page = PG_HOME;
+        open_page(next);
+        return;
+    }
     if (ui_seq_away() && page == pg) {
         if (btn == H1_BTN_FX) {
             ui_seq_open_side(0);                 /* FX re-tap opens SIDECHAIN (Q13 / L9) */
@@ -808,8 +836,11 @@ SMALL void h1_button(int btn, int down)
             else
                 eng_post(EV_REC, 0);
         }
-        if (btn == H1_BTN_GLO)
-            open_page(PG_GLO);
+        if (btn == H1_BTN_GLO) {
+            int next = is_glo_tab(page) ? glo_tab_next(page) : PG_GLO;
+            page = PG_HOME;
+            open_page(next);
+        }
         if (btn == H1_BTN_HOME) {
             if (page == PG_HOME)
                 name_t = 0.0f;
@@ -1163,11 +1194,13 @@ static APART void set_param(int i, int v)
     if (page == PG_MIDI && i == OPT_CHAN)
         eng_mout3(0xB0u, 123u, 0u);              /* (what was sent on the old channel is let go there) */
     *q = (uint8_t)v;
+    if (page == PG_RESET && i != 1)              /* RESET, BUILD, PERF are RAM-only (never saved) */
+        return;
     if (page == PG_KEYS && i == 3 && v != 1)
         eng_post(EV_UNLATCH, 0);
     if (page == PG_FX && opt[OPT_FX] && !eng_master_fx())   /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
-    if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
+    if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY || page == PG_RESET) {
         opt_pack();
         if (page == PG_PLAY && i == 0 && v)
             fx_all();
@@ -1573,10 +1606,7 @@ static SMALL void draw_page(void)
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
     g_text(12.0f, 14.0f, pd->title, 22.0f, 3.0f, 1.0f, 0);
-    if (page == PG_GLO) {                        /* what holding this page's button does */
-        put_s(put_s(buf, "HOLD GLO: "), O_CLICK[st.seq[5] < 3 ? st.seq[5] : 0]);
-        g_text(13.0f, 43.0f, buf, 8.0f, 1.0f, 0.5f * intro, 0);
-    } else if (ui_seq_away() && page != PG_SEQ) {
+    if (ui_seq_away() && (page == PG_FX || page == PG_ENV || page == PG_LFO || page == PG_ARP)) {
         uint8_t ti, ta;
         char *p = put_s(buf, "T");
         ui_seq_track(&ti, &ta);
@@ -1616,7 +1646,8 @@ static SMALL void draw_page(void)
         g_mode(G_MAX);
     }
     for (i = 1; i < PG_BUTTONS; i++)             /* the panel's two rows of six: a square where a button has a page */
-        rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f, i == page ? 1.0f : 0.3f);
+        rsquare(165.0f + (f32)PAGE_AT[i][0] * 11.0f, 12.0f + (f32)PAGE_AT[i][1] * 11.0f, 8.0f,
+                i == (is_glo_tab(page) ? PG_GLO : page) ? 1.0f : 0.3f);
     for (i = 0; i < 4; i++) {
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
@@ -1793,6 +1824,7 @@ SMALL void ui_init(void)
     ring_t = 9.0f;
     ui_seq_init();
     seq_used = 0;
+    reset_pick = 0;
 }
 
 /* ---- presenting: only what changed goes to the panel -----------------------------------------
@@ -1957,6 +1989,8 @@ uint32_t h1_button_leds(void)
     int s = seq.mode == SEQ_LOOP ? seq.loop_state : LOOP_EMPTY, blink = fractf(tsec * 2.5f) < 0.5f;
     if (page != PG_HOME && page < PG_BUTTONS)
         m |= 1u << PAGE_BTN[page];
+    if (is_glo_tab(page))
+        m |= 1u << H1_BTN_GLO;
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f))
         m |= 1u << H1_BTN_ARP;
     if (st.hud) m |= 1u << H1_BTN_EDIT;

@@ -781,7 +781,8 @@ static void tap_tempo(void)
             tap_b(H1_BTN_SEQ);
         go(400);
         tap_b(H1_BTN_GLO); go(10); tap_b(H1_BTN_GLO);
-        gate_result(st.glo[0] == 120 && ui_page() == PG_HOME, "step3", "two_taps_of_glo_open_and_shut_as_before", "tempo", st.glo[0]);
+        gate_result(st.glo[0] == 120 && ui_page() == PG_PLAY, "step3", "two_taps_of_glo_cycle_to_play", "page", ui_page());
+        tap_b(H1_BTN_HOME);
         go(400);
         taps(4, 600);
         gate_result(abs((int)st.glo[0] - 100) <= 3 && ui_page() == PG_HOME, "step3", "tapping_glo_sets_the_tempo", "tempo", st.glo[0]);

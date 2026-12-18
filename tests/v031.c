@@ -223,7 +223,9 @@ int main(void)
     h1_encoder(H1_ENC_SELECT, 1);
     CHECK(h1_page() == PG_PLAY, "past SETUP: PLAY (0.4.0)");
     h1_encoder(H1_ENC_SELECT, 1);
-    CHECK(h1_page() == PG_FX, "past PLAY: round to FX");
+    CHECK(h1_page() == PG_RESET, "past PLAY: RESET (B7)");
+    h1_encoder(H1_ENC_SELECT, 1);
+    CHECK(h1_page() == PG_FX, "past RESET: round to FX");
     tap(H1_BTN_HOME);
     go(300);
 
