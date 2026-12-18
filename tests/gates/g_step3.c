@@ -756,7 +756,7 @@ static void sidechain(void)
         if (pass)
             gate_result(ui_seq_mode() == UISQ_TRACKS, "step3", "edit_tap_goes_back_to_tracks", "mode", ui_seq_mode());
         render_play();
-        ducked = energy(L, N / 100 * 12, N / 100 * 22);
+        ducked = energy(L, N / 100 * 35, N / 100 * 55); /* 0.35..0.55 s: T1 kick tail settled while 420 ms release still ducks T4 */
         if (!pass)
             plain = ducked;
     }

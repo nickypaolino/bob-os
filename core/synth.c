@@ -1940,7 +1940,9 @@ static const Blk *trk_set(int part, int code)
 /* Tracks (Digitakt-style mixer): a voice carries its track (Voice.trk). Its level and pan go in where it is mixed. A
  * track's sends take the instrument's finished output, as long as that is all one track's; two tracks sounding one
  * instrument take each voice as it is mixed (before the instrument's post), so neither gets the other's send. */
-static f32 sck[CTRL];                            /* what the sidechain hears: the source track's kick (or synth) */
+static f32 sck[CTRL];                            /* what the sidechain hears: T1/T2 kick (or keyed source) */
+static f32 sc_dl[CTRL], sc_dr[CTRL];             /* un-ducked dry drum bus (T1+T2) added back after fx_sc_block */
+static f32 sc_sub_l, sc_sub_r;                   /* DC blocker for sc_dl/sc_dr matching sub_l/sub_r */
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
 static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
@@ -2380,7 +2382,7 @@ static void block(f32 *L, f32 *R)
             sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
     if (sc_on > 0.0f)
         for (n = 0; n < CTRL; n++)
-            sck[n] = 0.0f;
+            sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage)
             imask |= 1u << PART_INST(voices[i].part);
@@ -2640,8 +2642,9 @@ static void block(f32 *L, f32 *R)
                         rv = trk_send[t < NTRK ? t : 0][0] * r->ig;
                         dl = trk_send[t < NTRK ? t : 0][1] * r->ig;
                     }
-                    if (sc_on > 0.0f && t == sc.src && (!is_drum(inst) || (v->note % 12) == 0))
-                        key = g * r->ig;         /* drum source: ONLY KIK (lane 0) triggers pump (hi-hats never muffle mix) */
+                    if (sc_on > 0.0f && (t == sc.src || (sc.src == 0 && is_drum(inst))) &&
+                        (!is_drum(inst) || (v->note % 12) == 0))
+                        key = g * r->ig;         /* drum source: T1 & T2 KIK (lane 0) trigger pump; hats/snares never muffle */
                     if (rv != 0.0f || dl != 0.0f || key != 0.0f) {
                         f32 ev = v->env_prev;
                         for (n = 0; n < CTRL; n++) {
@@ -2680,9 +2683,16 @@ static void block(f32 *L, f32 *R)
                     g += dg;
                 }
             }
-            for (n = 0; n < CTRL; n++) {
-                L[n] += bl[n];
-                R[n] += br[n];
+            if (sc_on > 0.0f && sc.src >= 0 && is_drum(inst)) {
+                for (n = 0; n < CTRL; n++) {     /* T1+T2 dry drums bypass sidechain so kicks/hats stay 100% punchy */
+                    sc_dl[n] += bl[n];
+                    sc_dr[n] += br[n];
+                }
+            } else {
+                for (n = 0; n < CTRL; n++) {
+                    L[n] += bl[n];
+                    R[n] += br[n];
+                }
             }
             if (!(tmask & (tmask - 1u))) {       /* one track's (or its tail): that track's sends take it whole */
                 int t = trk_of[inst];
@@ -2780,6 +2790,17 @@ static void block(f32 *L, f32 *R)
     if (sc_on > 0.0f) {
         const int keyed = sc.src >= 0 && sc.src < NTRK;
         H1_FAR(fx_sc_block)(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
+        if (keyed) {
+            for (n = 0; n < CTRL; n++) {
+                f32 x = sc_dl[n], y = sc_dr[n];
+                sc_sub_l += SUB_K * (x - sc_sub_l);
+                sc_sub_r += SUB_K * (y - sc_sub_r);
+                if (absf(sc_sub_l) < 1.0e-12f) sc_sub_l = 0.0f;
+                if (absf(sc_sub_r) < 1.0e-12f) sc_sub_r = 0.0f;
+                L[n] += x - sc_sub_l;
+                R[n] += y - sc_sub_r;
+            }
+        }
     }
     if (punch_mask || fx_punch_active())
         fx_punch_block(L, R, punch_mask, bpm);
