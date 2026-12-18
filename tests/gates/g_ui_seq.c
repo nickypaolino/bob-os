@@ -22,7 +22,7 @@ static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
 /* (into the sequencer and grid REC on: it opens with REC off, and these write steps) */
 /* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
-static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
+static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 
 /* HOME follows the track you leave on: entering SEQ, picking another track with PRESETS, then tapping HOME
  * leaves HOME on that picked track's instrument and algorithm (no snap-back). */
@@ -35,7 +35,7 @@ static void home_round_trip(void)
     tap_b(H1_BTN_HOME);
     h1_control_set(H1_ENC_PRESET, 6);
     for (t = 0; t < 3; t++) {
-        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEQ);
         h1_encoder(H1_ENC_PRESET, 1 + t);
         h1_encoder(H1_ENC_ALGO, 1);
         ui_seq_track(&ti, &ta);
@@ -55,7 +55,7 @@ static int enter_on(const char *name, int algo, uint8_t *tk, uint8_t *ti, uint8_
     tap_b(H1_BTN_HOME);
     h1_control_set(H1_ENC_PRESET, id);
     if (algo >= 0) h1_control_set(H1_ENC_ALGO, algo);
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    tap_b(H1_BTN_SEQ);
     *tk = ui_seq_trk();
     ui_seq_track(ti, ta);
     return id;
@@ -139,7 +139,9 @@ static void buttons(void)
     ok = ch->chain_len == 3 && ch->chain[0] == 0 && ch->chain[1] == 1 && ch->chain[2] == 2;
     gate_result(ok && ui_seq_mode() == UISQ_CHAIN, "ui_seq", "hold_seq_and_keys_builds_a_chain", "len", ch->chain_len);
     tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_tap_leaves_the_chain_screen", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_tap_on_chain_advances_to_euclid", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_tap_on_euclid_returns_to_grid", "mode", ui_seq_mode());
 }
 
 static uint32_t triggers(void)                  /* note starts so far, all voices */
@@ -195,18 +197,18 @@ static void rec_states(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* two quick taps: out, and the patterns screen never shows */
-    gate_result(!ui_seq_active(), "ui_seq", "double_tap_leaves", "mode", ui_seq_mode());
-    enter_seq();
-    press(H1_BTN_SEQ); rel(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "first_tap_does_not_flash_the_patterns_screen", "mode", ui_seq_mode());
-    go(80);
-    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "one_tap_opens_the_patterns_screen", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);                             /* GRID -> PATTERNS */
+    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_retap_opens_patterns_immediately", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);                             /* PATTERNS -> EUCLID */
+    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_retap_cycles_to_euclid", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);                             /* EUCLID -> GRID */
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_retap_returns_to_grid", "mode", ui_seq_mode());
 
+    tap_b(H1_BTN_SEQ);                             /* PATTERNS */
     key_tap(0);                                   /* A */
-    tap_b(H1_BTN_SEQ); go(80);
+    tap_b(H1_BTN_HOME);                            /* back to GRID */
     key_tap(0);                                   /* a step in A, on the grid */
-    tap_b(H1_BTN_SEQ); go(80);
+    tap_b(H1_BTN_SEQ);                             /* PATTERNS */
     press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT);
     gate_result(seq_step_get(seq_live_pat(1), 0, 0) != 0, "ui_seq", "edit_key_copies_the_pattern", "used", seq_live_pat(1)->step_used);
 
@@ -598,16 +600,16 @@ static void queue_pattern(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEQ); key_tap(2); tap_b(H1_BTN_SEQ);     /* stopped: B */
+    tap_b(H1_BTN_SEQ); key_tap(2); tap_b(H1_BTN_HOME);     /* stopped: B */
     tap_b(H1_BTN_PLAY); go(30);
     gate_result(seq_cur_pat() == 1, "ui_seq", "play_starts_the_picked_pattern", "pat", seq_cur_pat());
-    tap_b(H1_BTN_SEQ); key_tap(4); tap_b(H1_BTN_SEQ);     /* C */
+    tap_b(H1_BTN_SEQ); key_tap(4); tap_b(H1_BTN_HOME);     /* C */
     gate_result(seq_cur_pat() == 1, "ui_seq", "a_queued_pattern_waits_for_the_end", "pat", seq_cur_pat());
     key_tap(0);                                   /* edited before it plays */
     gate_result(seq_step_get(seq_live_pat(2), 0, 0) && !seq_step_get(seq_live_pat(1), 0, 0), "ui_seq", "the_queued_pattern_is_the_one_edited", "c_used", seq_live_pat(2)->step_used);
     go(360);
     gate_result(seq_playing() && seq_cur_pat() == 2, "ui_seq", "the_queued_pattern_follows", "pat", seq_cur_pat());
-    tap_b(H1_BTN_SEQ); key_tap(0); key_tap(4); tap_b(H1_BTN_SEQ);   /* A, then C again: nothing queued */
+    tap_b(H1_BTN_SEQ); key_tap(0); key_tap(4); tap_b(H1_BTN_HOME);   /* A, then C again: nothing queued */
     go(360);
     gate_result(seq_cur_pat() == 2, "ui_seq", "tapping_the_playing_pattern_unqueues", "pat", seq_cur_pat());
 }
@@ -637,25 +639,25 @@ static void commits_while_playing(void)
     gate_result((int)(triggers() - n0) == i, "ui_seq", "commits_while_playing_lose_nothing", "starts_minus_bars", (int)(triggers() - n0) - i);
 }
 
-/* SEQ: a double tap enters and leaves; one tap is still the SEQ page, a hold still LOOP / STEP */
+/* SEQ: one tap enters immediately (Q10); re-tap cycles [GRID] > [PATTERNS] > [EUCLID]; HOME exits;
+ * hold SEQ >= 550 ms still toggles LOOP / STEP; old PG_SEQ still reachable via ARP + SELECT (L2). */
 static void seq_taps(void)
 {
     int mode;
     h1_init(SRATE);
     go(100);
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_GRID && ui_page() == PG_HOME, "ui_seq", "double_tap_enters", "mode", ui_seq_mode());
-    go(100);
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
-    go(30);
-    gate_result(ui_seq_mode() == UISQ_NONE && ui_page() == PG_HOME, "ui_seq", "double_tap_leaves", "mode", ui_seq_mode());
     tap_b(H1_BTN_SEQ);
-    gate_result(ui_page() == PG_HOME, "ui_seq", "one_tap_waits_for_a_second", "page", ui_page());
-    go(30);                                       /* half a second */
-    gate_result(ui_page() == PG_SEQ && ui_seq_mode() == UISQ_NONE, "ui_seq", "one_tap_is_still_the_seq_page", "page", ui_page());
+    gate_result(ui_seq_mode() == UISQ_GRID && ui_page() == PG_HOME, "ui_seq", "one_tap_seq_enters_grid_immediately", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);
+    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_second_tap_opens_patterns", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEQ);
+    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_third_tap_opens_euclid", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
-    tap_b(H1_BTN_SEQ); h1_encoder(H1_ENC_SELECT, 1);
-    gate_result(ui_page() == PG_MIDI, "ui_seq", "select_right_after_a_tap_turns_on_from_seq", "page", ui_page());
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "home_from_euclid_returns_to_grid", "mode", ui_seq_mode());
+    tap_b(H1_BTN_HOME);
+    gate_result(ui_seq_mode() == UISQ_NONE && ui_page() == PG_HOME, "ui_seq", "home_from_grid_leaves", "mode", ui_seq_mode());
+    tap_b(H1_BTN_ARP); h1_encoder(H1_ENC_SELECT, 1);
+    gate_result(ui_page() == PG_SEQ && ui_seq_mode() == UISQ_NONE, "ui_seq", "old_seq_page_still_reachable_via_select", "page", ui_page());
     tap_b(H1_BTN_HOME);
     mode = st.seq[0];
     press(H1_BTN_SEQ); go(50); rel(H1_BTN_SEQ);
@@ -786,12 +788,10 @@ int main(void)
     h1_control_set(H1_ENC_PRESET, 6);             /* (a player on T1's instrument: entering picks the track that holds it) */
     gate_result(!ui_seq_active(), "ui_seq", "starts_inactive_stock_home", "active", ui_seq_active());
 
-    /* 1. Double-tap SEQ -> opens UISQ_GRID */
+    /* 1. Single-tap SEQ -> opens UISQ_GRID immediately (Q10) */
     h1_button(H1_BTN_SEQ, 1);
     h1_button(H1_BTN_SEQ, 0);
-    h1_button(H1_BTN_SEQ, 1);
-    h1_button(H1_BTN_SEQ, 0);
-    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "double_tap_seq_opens_grid", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "one_tap_seq_opens_grid", "mode", ui_seq_mode());
 
     /* 2. Tap white key 0 (F3) toggles step 0 on active drum track T1 BONK lane 0 */
     h1_button(H1_BTN_REC, 1); h1_button(H1_BTN_REC, 0);   /* (it opens with REC off) */

@@ -19,7 +19,7 @@ static void rel(int b) { h1_button(b, 0); go(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
 /* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
-static void enter_plain(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); go(20); }   /* REC off */
+static void enter_plain(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); go(20); }   /* REC off */
 static void to_track(int t)                         /* T1..T8 by SEL and a white key, back to the grid */
 {
     static const int W[8] = {0, 2, 4, 6, 7, 9, 11, 12};

@@ -112,7 +112,8 @@ int main(void)
     tap(H1_BTN_PLAY);
     go(200);
     tap(H1_BTN_HOME);
-    tap(H1_BTN_SEQ);
+    tap(H1_BTN_ARP);
+    h1_encoder(H1_ENC_SELECT, 1);                /* old SEQ page (L2) */
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_SELECT, 1);

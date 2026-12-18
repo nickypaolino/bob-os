@@ -879,9 +879,19 @@ SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE && !away; }
 SMALL int ui_seq_away(void) { return away; }
 SMALL void ui_seq_open_chain(void)
 {
-    if (want_chain && uisq.mode != UISQ_NONE && !away)
-        uisq.mode = UISQ_CHAIN;
+    if (!want_chain || uisq.mode == UISQ_NONE || away) {
+        want_chain = 0;
+        return;
+    }
     want_chain = 0;
+    if (uisq.mode == UISQ_GRID) {
+        uisq.mode = UISQ_CHAIN;
+    } else if (uisq.mode == UISQ_CHAIN) {
+        uisq.mode = UISQ_EUCLID;
+        load_euc_preview();
+    } else {
+        uisq.mode = UISQ_GRID;
+    }
 }
 SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; trk_hold = -1; trk_hold_used = 0; song_hold = -1; song_hold_frac = 0.0f; }
 SMALL void ui_seq_return(void) { away = 0; }
@@ -1215,12 +1225,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (down && btn != H1_BTN_REC && btn != H1_BTN_PLAY && btn != H1_BTN_EDIT && (rec_down & 2))
         rec_down = 0;                            /* another button while REC is held: nothing is cleared */
     if (btn == H1_BTN_SEQ) {
-        if (down) chain_keys = 0, want_chain = uisq.mode != UISQ_CHAIN;
-        else if (chain_tap) {                    /* a tap of SEQ on the chain screen goes back; a hold with keys does not */
-            chain_tap = 0;
-            if (uisq.mode == UISQ_CHAIN) uisq.mode = UISQ_GRID;
-            return 1;
-        }
+        if (down) chain_keys = 0, want_chain = !away;
     }
     /* Global entry combo (active from ANY screen; the way in and out is a double tap of SEQ: ui_seq_toggle) */
     if (down && btn == H1_BTN_ARP && (btn_held & (1u << H1_BTN_SEQ))) {
@@ -1274,8 +1279,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (away) {                                      /* on a page: the transport stays the sequencer's */
         if (btn == H1_BTN_SEQ || btn == H1_BTN_SEL) {
             away = 0;
-            want_chain = 0;                          /* (back to where it was, not on to PATTERNS) */
-            if (btn == H1_BTN_SEL) uisq.mode = UISQ_TRACKS;
+            want_chain = 0;                          /* (back to GRID, not on to PATTERNS) */
+            uisq.mode = (btn == H1_BTN_SEL) ? UISQ_TRACKS : UISQ_GRID;
             return 1;
         }
         if (btn == H1_BTN_PLAY) { seq_play(!seq_playing()); return 1; }

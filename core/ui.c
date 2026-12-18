@@ -536,23 +536,9 @@ static APART void draw_layview(void)
     }
 }
 
-/* SEQ tapped twice (the second within SEQ_DOUBLE_MS of the first coming up) enters or leaves the new
- * sequencer. Outside it, one tap still opens the SEQ page: after that wait, or at once when anything else
- * is pressed or turned. A SEQ used for something else (held, or with a key or button) is no tap. */
-#define SEQ_DOUBLE_MS 300u
-static uint8_t seq_tapped, seq_second, seq_used;
-static uint32_t seq_tap_ms;
-
-static APART void seq_tap_flush(void)
-{
-    if (!seq_tapped)
-        return;
-    seq_tapped = 0;
-    if (ui_seq_active())
-        ui_seq_open_chain();
-    else if (ui_seq_mode() == UISQ_NONE && page != PG_SEQ)
-        open_page(PG_SEQ);
-}
+/* One tap of SEQ enters the sequencer immediately (Q10); re-tapping SEQ cycles [GRID] > [PATTERNS] > [EUCLID].
+ * A SEQ used for something else (held >= 550 ms for STEP/LOOP, or paired with a key/button) is not a tap. */
+static uint8_t seq_used;
 
 static uint8_t fx_from, fx_opened;   /* the page FX was pressed on: punching in goes back to it */
 
@@ -607,8 +593,7 @@ SMALL void h1_key(int key, int down)
 {
     if (key < 0 || key >= H1_NKEYS)
         return;
-    if (down) {                                  /* (a key between two taps of SEQ: they are not a pair) */
-        seq_tap_flush();
+    if (down) {
         if (btn_held & (1u << H1_BTN_SEQ))
             seq_used = 1;
     }
@@ -789,15 +774,13 @@ SMALL void h1_button(int btn, int down)
         }
         if (btn == H1_BTN_SEQ) {                 /* (4: taken by the sequencer, a tap all the same) */
             if (!seq_used && now - btn_ms[btn] < 550u && (btn_fired[btn] == 0 || btn_fired[btn] == 4)) {
-                if (seq_second) {
+                if (ui_seq_mode() == UISQ_NONE) {
                     ui_seq_toggle();
                     page = PG_HOME;
-                } else {
-                    seq_tapped = 1;
-                    seq_tap_ms = now;
+                } else if (ui_seq_active()) {
+                    ui_seq_open_chain();
                 }
-            } else if (!seq_used && btn_fired[btn] == 4)
-                ui_seq_open_chain();             /* (held a while and let go: no second tap to wait for) */
+            }
             return;
         }
         /* a button with a hold does its tap on the way up, and only if the hold never fired */
@@ -836,14 +819,8 @@ SMALL void h1_button(int btn, int down)
         return;
     }
     if (btn == H1_BTN_SEQ) {
-        seq_second = seq_tapped && now - seq_tap_ms <= SEQ_DOUBLE_MS;
         seq_used = btn_held != 0;
-        if (seq_second)
-            seq_tapped = 0;
-        else
-            seq_tap_flush();
     } else {
-        seq_tap_flush();
         if (btn_held & (1u << H1_BTN_SEQ))
             seq_used = 1;
     }
@@ -978,8 +955,6 @@ static APART void holds(void)
         if (ui_seq_away() && page == PG_GLO)
             seq_page(H1_BTN_GLO);
     }
-    if (seq_tapped && !(btn_held & (1u << H1_BTN_SEQ)) && now - seq_tap_ms > SEQ_DOUBLE_MS)
-        seq_tap_flush();
     if (ui_seq_active()) {
         ui_seq_tick(now);
         if (btn_held & (1u << H1_BTN_REC))
@@ -1218,7 +1193,6 @@ SMALL void h1_encoder(int enc, int d)
         return;
     if (btn_held & (1u << H1_BTN_SEQ))
         seq_used = 1;
-    seq_tap_flush();                             /* (a turn after a tap is meant for the SEQ page) */
     if (ui_seq_encoder(enc, d)) {
         hand_to_track();
         return;
@@ -1323,7 +1297,6 @@ SMALL void h1_control_set(int enc, int v)
     if (enc < 0 || enc >= H1_NENC)
         return;
     if (ui_seq_control(enc, 0, 0, 0, 0, 0)) {    /* the sequencer's knob: a turn's way, as h1_encoder takes it */
-        seq_tap_flush();
         ui_seq_control_set(enc, v);
         hand_to_track();
         return;
@@ -1823,7 +1796,7 @@ SMALL void ui_init(void)
     master_raw = -1;
     ring_t = 9.0f;
     ui_seq_init();
-    seq_tapped = seq_second = seq_used = 0;
+    seq_used = 0;
 }
 
 /* ---- presenting: only what changed goes to the panel -----------------------------------------

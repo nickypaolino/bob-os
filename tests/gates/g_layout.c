@@ -13,7 +13,7 @@ static void press(int b) { h1_button(b, 1); go(3); }
 static void rel(int b) { h1_button(b, 0); go(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
-static void fresh(void) { h1_init(SRATE); h1_control_set(H1_ENC_PRESET, 6); st.glo[0] = 120; go(20); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); go(20); }
+static void fresh(void) { h1_init(SRATE); h1_control_set(H1_ENC_PRESET, 6); st.glo[0] = 120; go(20); tap_b(H1_BTN_SEQ); go(20); }
 
 #define MAXT 64
 static struct { float x0, x1, y0, y1; char s[40]; } T[MAXT];

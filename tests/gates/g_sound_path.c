@@ -41,7 +41,7 @@ static void press(int b) { h1_button(b, 1); go(3); }
 static void rel(int b) { h1_button(b, 0); go(3); }
 static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
-static void into_seq(void) { tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); }
+static void into_seq(void) { tap_b(H1_BTN_SEQ); }
 static void out_of_seq(void) { tap_b(H1_BTN_HOME); }
 
 static int picked_inst(void)
@@ -206,7 +206,7 @@ static void tone_in(int inst, int trk, int kv, float *L, float *R, int in_seq)
         /* (a drum track's grid writes steps for white keys and plays nothing: the drum sounds through LIVE REC) */
         if (trk < 0 && inst == IN_BONK) { press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10); }
     }
-    else go(42);                                 /* (the same time on the clock: a few instruments drift) */
+    else go(36);                                 /* (the same time on the clock: into_seq() is 6 frames + 30) */
     eng_rng = 0x2F6E2B1u;
     h1_key(12, 1);
     gate_render(L, R, NR);

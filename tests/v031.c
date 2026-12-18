@@ -202,7 +202,8 @@ int main(void)
     CHECK(st.hud == 0, "EDIT at home: as before, the strip down");
 
     /* ---- SELECT goes on from SEQ to MIDI and SETUP ---- */
-    tap(H1_BTN_SEQ);
+    tap(H1_BTN_ARP);
+    h1_encoder(H1_ENC_SELECT, 1);                /* ARP + 1 -> old SEQ page (L2) */
     h1_encoder(H1_ENC_SELECT, 1);
     CHECK(h1_page() == PG_MIDI, "SELECT from SEQ: MIDI");
     h1_encoder(H1_ENC_SELECT, 1);
@@ -213,7 +214,8 @@ int main(void)
     tap(H1_BTN_HOME);
     go(300);
     h1_encoder(H1_ENC_K1, -1);                   /* (home: a knob of the instrument's) */
-    tap(H1_BTN_SEQ);
+    tap(H1_BTN_ARP);
+    h1_encoder(H1_ENC_SELECT, 1);                /* ARP + 1 -> old SEQ page (L2) */
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_SELECT, 1);
     h1_encoder(H1_ENC_K1, -1);
@@ -312,7 +314,8 @@ int main(void)
             go(30);
             lit |= h1_key_leds();
         }
-        tap(H1_BTN_SEQ);
+        tap(H1_BTN_ARP);
+        h1_encoder(H1_ENC_SELECT, 1);
         for (i = 0; i < 100; i++) {
             go(30);
             again |= h1_key_leds();

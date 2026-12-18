@@ -144,7 +144,7 @@ static void tap_b(int b) { press(b); rel(b); }
 static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
 /* (into the sequencer and grid REC on: it opens with REC off, and these write steps) */
 /* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
-static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
+static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 static const int WK[8] = {0, 2, 4, 6, 7, 9, 11, 12};
 static void pick(int t) { tap_b(H1_BTN_SEL); key_tap(WK[t]); tap_b(H1_BTN_SEL); }
 static int differs(const float *a, const float *b, int from, int to)   /* a's difference from b, in thousandths of b */
@@ -471,7 +471,7 @@ static void hold_rec(void)
     const SeqPat *p;
     int i, before;
     fresh();
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* as it comes: REC off */
+    tap_b(H1_BTN_SEQ);          /* as it comes: REC off */
     gate_result(ui_seq_rec() == 0, "step3", "it_opens_with_rec_off", "rec", ui_seq_rec());
     tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4, a synth: a drum track writes steps without REC */
     key_tap(0); key_tap(4); key_tap(9);
@@ -508,7 +508,7 @@ static void master_fx(void)
             seq_commit_pat(0);
         }
         st.ip[seq_live_pat(0)->trk[3].inst].fx[2] = 80;
-        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEQ);
         pick(pass ? 3 : 0);
         st.ip[seq_live_pat(0)->trk[0].inst].fx[2] = 0;    /* (T1's own is dry, T4's is wet) */
         m = eng_master_fx();
@@ -644,7 +644,7 @@ static void fill(void)
         seq_step_get_mut(w, 0, 12)->cond = SQC_FILL;
         seq_commit_pat(0);
     }
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    tap_b(H1_BTN_SEQ);
     plain = snare_sounds();
     press(H1_BTN_ARP);
     gate_result(shown("FILL"), "step3", "the_screen_says_fill", "shown", 0);
@@ -737,7 +737,7 @@ static void sidechain(void)
         w = seq_edit_pat(0);
         seq_step_get_mut(w, 3, 0)->len = 16;
         seq_commit_pat(0);
-        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEQ);
         tap_b(H1_BTN_SEL);
         tap_b(H1_BTN_EDIT);
         if (pass) {
@@ -775,7 +775,7 @@ static void tap_tempo(void)
     for (in_seq = 0; in_seq < 2; in_seq++) {
         fresh();
         if (in_seq) {
-            tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+            tap_b(H1_BTN_SEQ);
         }
         go(400);                                  /* (not in step with the taps before) */
         taps(2, 600);
@@ -919,7 +919,7 @@ static void sidechain_leak(void)
             ch = seq_chain_work();
             ch->sc[0] = 0; ch->sc[1] = 20; ch->sc[2] = 100; ch->sc[3] = pass ? 100 : 0;
             seq_chain_commit();
-            tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+            tap_b(H1_BTN_SEQ);
             if (playing)
                 tap_b(H1_BTN_PLAY);
             h1_key(1, 1); go(2); h1_key(1, 0); go(2);     /* (a black key twice: the drum is heard) */
@@ -957,7 +957,7 @@ static void stop_tail(void)
             seq_step_get_mut(w, 3, 0)->len = 8;
             seq_commit_pat(0);
         }
-        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEQ);
         m = eng_master_fx();
         if (m)
             m[0] = 0, m[2] = 80;
@@ -1026,7 +1026,7 @@ static void help_lines(void)
     static const char *const WANT_T[] = {"KEY: PICK  AGAIN: MUTE", "EDIT+KEY: SOLO", "EDIT TAP: SIDECHAIN", "BLACK KEY AGAIN: MUTE LANE"};
     int seen = 0, i, n;
     fresh();
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+    tap_b(H1_BTN_SEQ);
     for (n = 0; n < 40; n++) {
         for (i = 0; i < 5; i++)
             if (shown(WANT[i]))
@@ -1134,7 +1134,7 @@ static void per_voice_locks(void)
         SeqPat *w;
         SeqStep *s0;
         fresh();
-        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEQ);
         w = seq_edit_pat(0);
         s0 = seq_step_get_mut(w, 0, 0);
         s0->flags = SQF_NOTE; s0->d.lane_mask = 1u;
@@ -1151,7 +1151,7 @@ static void per_voice_locks(void)
         double e_before, e_after;
         int i;
         fresh();
-        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEQ);
         hit(0, 0, 0); hit(0, 4, 0); hit(0, 8, 0); hit(0, 12, 0);
         hit(0, 4, 2); hit(0, 12, 2);
         render_play();
