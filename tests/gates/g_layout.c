@@ -88,7 +88,7 @@ int main(void)
         bad += fill_clash() != 0;
     }
     gate_result(bad == 0, "layout", "fill_badge_clear_of_every_track_title", "tracks", bad);
-    /* (2) the IF marker */
+    /* (2) the IF marker (Proposal B v3: geometric diamond inside top-right corner of pad, replacing 6.5 px "IF") */
     fresh();
     {
         SeqPat *p = seq_edit_pat(0);
@@ -101,16 +101,25 @@ int main(void)
     go(5);
     frame();
     {
-        int n_if = 0, inside = 0, clash = 0, j;
-        for (i = 0; i < nt; i++) {
-            float top;
-            if (strcmp(T[i].s, "IF")) continue;
+        const uint8_t *fb = h1_framebuffer();
+        int n_if = 0, inside = 0, clash = 0, literal_if = 0, j, px, py;
+        for (i = 0; i < nt; i++)
+            if (!strcmp(T[i].s, "IF")) literal_if++;
+        for (i = 0; i < 16; i += 3) {
+            int cx = (int)(3.5f + (float)(i & 7) * 29.5f + 21.5f);
+            int cy = (int)((i < 8 ? 67.0f : 134.0f) + 5.0f);
+            int lit = 0;
             n_if++;
-            top = T[i].y0 < 110.0f ? 48.0f : 117.0f;
-            if (T[i].y0 >= top + 40.0f && T[i].y1 <= top + 56.0f) inside++;      /* lower band of Proposal B v2 46 px pad (y+10..y+56) */
-            for (j = 0; j < nt; j++) if (j != i && hit(i, j)) clash++;
+            for (py = cy - 2; py <= cy + 2; py++)
+                for (px = cx - 2; px <= cx + 2; px++)
+                    if (fb[py * H1_W + px] >= 180u) lit++;
+            if (lit >= 4) inside++;
+            for (j = 0; j < nt; j++)
+                if (T[j].x0 < (float)(cx + 3) && (float)(cx - 3) < T[j].x1 &&
+                    T[j].y0 < (float)(cy + 3) && (float)(cy - 3) < T[j].y1)
+                    clash++;
         }
-        gate_result(n_if > 0 && inside == n_if, "layout", "if_marker_inside_its_step_card", "outside", n_if - inside);
+        gate_result(n_if > 0 && inside == n_if && literal_if == 0, "layout", "if_marker_inside_its_step_card", "outside", n_if - inside);
         gate_result(n_if > 0 && clash == 0, "layout", "if_marker_touches_no_other_word", "clashes", clash);
     }
     /* (3) SONGS */

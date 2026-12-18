@@ -85,6 +85,14 @@ APART static void draw_box(f32 x, f32 y, f32 w, f32 h, f32 sw, f32 a)
     g_line(x, y + h, x, y, sw, a);
 }
 
+APART static void draw_diamond(f32 cx, f32 cy, f32 r, f32 a)
+{
+    g_line(cx, cy - r, cx + r, cy, 1.35f, a);
+    g_line(cx + r, cy, cx, cy + r, 1.35f, a);
+    g_line(cx, cy + r, cx - r, cy, 1.35f, a);
+    g_line(cx - r, cy, cx, cy - r, 1.35f, a);
+}
+
 /* Proposal B v3 (owner-approved 2026-12-18): unified 10.5 px labels (y=193.5) + 14.5 px values (y=215) */
 APART static void draw_fit(f32 cx, f32 y, const char *s, f32 sz, f32 mw, f32 a, int align)
 {
@@ -93,6 +101,13 @@ APART static void draw_fit(f32 cx, f32 y, const char *s, f32 sz, f32 mw, f32 a, 
     g_text(cx, y, s, sz, maxf(1.25f, sz * 0.142f), a, align);
 }
 
+
+/* Zone 2 transient text banner (replaces tab labels + active bar while keeping y = 42 rule) */
+APART static void draw_tab_msg(const char *msg)
+{
+    g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+    draw_fit(120.0f, 28.0f, msg, 10.5f, 224.0f, 1.0f, 1);
+}
 SMALL static void draw_strip4_w(const char *l0, const char *v0,
                                 const char *l1, const char *v1,
                                 const char *l2, const char *v2,
@@ -232,17 +247,33 @@ SMALL static void draw_grid(const UiSeqView *v)
         u_puts(sub, insts[tr->inst]->algo[tr->algo]);
     }
     draw_header(v, title, sub);
-    {
+    if (rec_down & 2) {
+        char w[8], msg[32];
+        rec_what(w, tr, v->trk, v->lane);
+        u_puts(u_puts(msg, "LET GO: CLEAR "), w);
+        draw_tab_msg(msg);
+    } else if (v->hold_step != 0xFFu) {
+        char nm[24];
+        p = u_puts(nm, "S"); if (v->hold_step + 1u < 10u) *p++ = '0';
+        p = u_puti(p, (int)v->hold_step + 1); u_puts(p, " LOCKS");
+        draw_tab_msg(nm);
+    } else if (v->rec_mode == 2 && armed) {
+        draw_tab_msg("PLAY KEY TO START");
+    } else {
         static const char *const SEQ_TABS[3] = {"GRID", "EUCLID", "PAT"};
         ui_draw_pills(27.0f, SEQ_TABS, 3, 0);
     }
 
-    /* Proposal B v2: 16 full-width tall step pads (27x46 px, edge-to-edge x=3.5..237, Row 1 y=48, Row 2 y=117) */
+    /* Proposal B v3: 16 step pads (27x41 px, Row 1 y=67..108, Row 2 y=134..175, 12 px air above & below) */
     for (i = 0; i < 16; i++) {
         uint8_t s = (uint8_t)(v->page * 16u + (uint8_t)i);
         const SeqStep *stp = seq_step_get(pat, v->trk, s);
-        f32 x = 3.5f + (f32)(i & 7) * 29.5f;
-        f32 y = (i < 8 ? 48.0f : 117.0f);
+        f32 x      = 3.5f + (f32)(i & 7) * 29.5f;
+        f32 num_y  = (i < 8 ? 55.0f  : 122.0f);
+        f32 pad_y  = (i < 8 ? 67.0f  : 134.0f);
+        f32 pad_h  = 41.0f;
+        f32 lock_y = (i < 8 ? 111.5f : 178.5f);
+        f32 play_y = (i < 8 ? 115.5f : 182.5f);
         int active = 0, locked = 0, lock_only = 0, slide = 0, play = (v->play_step == s);
         char nb[8];
         if (stp) {
@@ -252,37 +283,30 @@ SMALL static void draw_grid(const UiSeqView *v)
             if (tr->is_drum) active = ((stp->flags & SQF_NOTE) && (stp->d.lane_mask & (1u << v->lane)));
             else active = ((stp->flags & SQF_NOTE) != 0);
         }
-        /* Step number above pad (8 px crisp) */
+        /* Step number above pad (8 px crisp, 3 px gap to pad) */
         u_puti(nb, (int)s + 1);
-        g_text(x + 13.5f, y, nb, 8.0f, 1.2f, play ? 1.0f : 0.48f, 1);
-        /* Full-size step pad (27 x 46 px) */
-        if (active) g_rect(x, y + 10.0f, 27.0f, 46.0f, play ? 0.34f : 0.16f);
-        draw_box(x, y + 10.0f, 27.0f, 46.0f, play ? 2.2f : 1.0f, active ? 0.98f : (play ? 0.88f : 0.32f));
+        g_text(x + 13.5f, num_y, nb, 8.0f, 1.2f, play ? 1.0f : 0.48f, 1);
+        /* Step pad (27 x 41 px) */
+        if (active) g_rect(x, pad_y, 27.0f, pad_h, play ? 0.34f : 0.16f);
+        draw_box(x, pad_y, 27.0f, pad_h, play ? 2.2f : 1.0f, active ? 0.98f : (play ? 0.88f : 0.32f));
         if (active) {
             if (tr->is_drum) {
-                g_disc(x + 13.5f, y + 33.0f, 6.2f, 1.0f);
+                g_disc(x + 13.5f, pad_y + pad_h * 0.5f, 5.5f, 1.0f);
             } else if (stp->d.notes[0]) {
                 fmt_note(nb, (uint8_t)(stp->d.notes[0] - 1u));
-                draw_fit(x + 13.5f, y + 26.0f, nb, 9.5f, 24.0f, 1.0f, 1);
+                draw_fit(x + 13.5f, pad_y + 16.0f, nb, 9.5f, 24.0f, 1.0f, 1);
             }
         } else if (lock_only) {
-            g_ring(x + 13.5f, y + 33.0f, 5.2f, 1.4f, 0.85f);
+            g_ring(x + 13.5f, pad_y + pad_h * 0.5f, 5.0f, 1.4f, 0.85f);
         }
-        /* Badges below pad: p-lock dot (only on active/lock-only steps of this lane), slide bar, playhead bar */
-        if ((active && locked) || lock_only) g_disc(x + 7.5f, y + 60.5f, 2.3f, 0.95f);
-        if (slide)  g_line(x + 13.5f, y + 60.5f, x + 22.5f, y + 60.5f, 2.0f, 0.95f);
+        /* IF diamond inside top-right corner of pad */
         if (active && stp->cond != SQC_ALWAYS)
-            g_text(x + 13.5f, y + 46.0f, "IF", 6.5f, 1.0f, 0.85f, 1);
-        if (play)   g_rect(x + 3.0f, y + 59.5f, 21.0f, 3.0f, 1.0f);
-    }
-
-    if (rec_down & 2) {
-        char w[8], msg[32];
-        rec_what(w, tr, v->trk, v->lane);
-        u_puts(u_puts(msg, "LET GO: CLEAR "), w);
-        g_text(120.0f, 173.0f, msg, 10.0f, 1.6f, 1.0f, 1);
-    } else if (v->rec_mode == 2 && armed) {
-        g_text(120.0f, 173.0f, "PLAY KEY TO START", 9.5f, 1.5f, 1.0f, 1);
+            draw_diamond(x + 21.5f, pad_y + 5.0f, 2.3f, 0.98f);
+        /* Dedicated lock + slide badge lane below pad */
+        if ((active && locked) || lock_only) g_disc(x + 8.0f, lock_y, 1.8f, 0.95f);
+        if (slide)  g_line(x + 13.5f, lock_y, x + 21.0f, lock_y, 1.8f, 0.95f);
+        /* Dedicated playhead bar */
+        if (play)   g_rect(x + 3.0f, play_y, 21.0f, 3.0f, 1.0f);
     }
 
     if (v->hold_step != 0xFFu || v->rec_mode == 2) { /* held step or LIVE REC: sound locks */
@@ -290,14 +314,11 @@ SMALL static void draw_grid(const UiSeqView *v)
         const int held = (v->hold_step != 0xFFu);
         const uint8_t at = held ? v->hold_step : v->play_step;
         uint8_t k[4], lk;
-        char num[4][8], nm[24];
+        char num[4][8];
         sound_knobs(pat, v->trk, v->lane, k);
         if (held) {
             g_rect(4.0f, 188.0f, 232.0f, 50.0f, 0.14f);
             draw_box(4.0f, 188.0f, 232.0f, 50.0f, 1.4f, 0.72f);
-            p = u_puts(nm, "S"); if (at + 1u < 10u) *p++ = '0'; p = u_puti(p, (int)at + 1); u_puts(p, " LOCKS");
-            g_rect(8.0f, 173.0f, 88.0f, 13.0f, 0.92f);
-            g_mode(G_PAINT); g_text(52.0f, 176.0f, nm, 8.0f, 1.3f, 0.0f, 1); g_mode(G_MAX);
         }
         for (i = 0; i < 4; i++) {
             if (at != 0xFFu && seq_lock_get(pat, v->trk, at, (uint8_t)i, &lk)) {
@@ -316,7 +337,7 @@ SMALL static void draw_grid(const UiSeqView *v)
     u_puts(s1, SPD_NM[tr->speed < SQ_NSPEED ? tr->speed : SQ_SPD_1]);
     p = u_puti(s2, pat->swing); u_puts(p, "%");
     u_puti(s3, pat->mlen);
-    draw_strip4("LEN", s0, "SPD", s1, "SWG", s2, "PAT", s3);
+    draw_strip4("LEN", s0, "SPEED", s1, "SWING", s2, "MLEN", s3);
 }
 
 /* ---- Screen 2: TRACK SELECT / MIX / MUTE ----------------------------------------------- */
