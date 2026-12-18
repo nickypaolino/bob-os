@@ -278,10 +278,12 @@ int h1_ui_accel(int enc, int d)
 
 static APART void set_instrument(int i)
 {
-    int hint = seq.mode == SEQ_LOOP && (seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_IDLE);
+    int hint = seq.mode == SEQ_LOOP && (seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_IDLE), j;
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
     name_t = 0.0f;
+    for (j = 0; j < 4; j++)
+        knob_touch[j] = 0.0f;                    /* 1-shot K1-K4 HUD fade-out on instrument load */
     page = PG_HOME;
     vis.fresh = 1;
     vis.enter = 0.0f;
@@ -1421,14 +1423,7 @@ static SMALL void draw_name(void)
     a = t < 0.6f ? 1.0f : 1.0f - smooth01((t - 0.6f) / 0.45f);
     size *= scale;
     y = 120.0f - size * 0.5f;
-    if (t < 0.075f) {                            /* the flash: a white band, the name cut out of it */
-        g_mode(G_PAINT);
-        g_rect(0.0f, y - 16.0f, 240.0f, size + 32.0f, 1.0f);
-        g_text(120.0f, y, name, size, maxf(3.0f, size * 0.13f), 0.0f, 1);
-        g_mode(G_MAX);
-        return;
-    }
-    g_mode(G_PAINT);                             /* a soft black halo keeps the letters clear of the art */
+    g_mode(G_PAINT);                             /* a soft black halo keeps the letters clear of the art (no white strobe box) */
     g_text(120.0f, y, name, size, maxf(3.0f, size * 0.13f) + 7.0f, 0.0f, 1);
     g_mode(G_MAX);
     g_dim(a);
@@ -1870,10 +1865,13 @@ void ui_frame(uint32_t now_ms)
 
 SMALL void ui_init(void)
 {
+    int i;
     vis.fresh = 1;
     vis.algo = vis.algo_prev = st.ip[st.inst].algo;
     vis.algo_t = 1.0f;
     name_t = 0.0f;
+    for (i = 0; i < 4; i++)
+        knob_touch[i] = 0.0f;                    /* 1-shot K1-K4 HUD fade-out on boot */
     force_full = 1;
     rq_n = rq_i = 0;                             /* (nothing queued for the panel) */
     pal_key[4] = 0;

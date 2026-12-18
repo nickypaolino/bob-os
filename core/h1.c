@@ -249,7 +249,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     st.version = H1_VERSION;
     if (st.inst >= NINST) st.inst = 0;
     st.octave = (int8_t)iclamp(st.octave, -2, 2);
-    st.hud &= 1;
+    st.hud = 0;                                  /* default clean HOME art (EDIT tap still toggles st.hud) */
     for (i = 0; i < NINST; i++) {
         uint8_t keep = st.inst;
         st.inst = (uint8_t)i;
