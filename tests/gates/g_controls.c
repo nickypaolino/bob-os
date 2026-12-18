@@ -23,7 +23,7 @@ static void enter_plain(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_c
 static void to_track(int t)                         /* T1..T8 by SEL and a white key, back to the grid */
 {
     static const int W[8] = {0, 2, 4, 6, 7, 9, 11, 12};
-    tap_b(H1_BTN_SEL); key_tap(W[t]); tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_SEL); key_tap(W[t]); tap_b(H1_BTN_HOME);
 }
 static uint32_t triggers(void)
 {
@@ -193,7 +193,7 @@ static void edit_overlay(void)
     enter_plain();
     for (i = 0; i < 3; i++) {
         if (i == 1) tap_b(H1_BTN_SEL);            /* TRACKS */
-        if (i == 2) { tap_b(H1_BTN_SEL); press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT); }   /* the trig screen */
+        if (i == 2) { tap_b(H1_BTN_HOME); press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT); }   /* the trig screen */
         press(H1_BTN_EDIT);
         go(120);                                  /* held about 2 s */
         if (h1_volume_ring() > worst) worst = h1_volume_ring();

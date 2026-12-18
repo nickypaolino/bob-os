@@ -73,7 +73,7 @@ int main(void)
         case 4: tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); break;
         case 5: tap_b(H1_BTN_SAVE); break;
         case 6: press(H1_BTN_SEQ); key_tap(0); rel(H1_BTN_SEQ); break;
-        case 7: tap_b(H1_BTN_SEL); key_tap(W[7]); tap_b(H1_BTN_SEL); press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10); break;
+        case 7: tap_b(H1_BTN_SEL); key_tap(W[7]); tap_b(H1_BTN_HOME); press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10); break;
         }
         go(5);
         n = fill_clash();
@@ -82,7 +82,7 @@ int main(void)
     }
     for (t = 0, bad = 0; t < 8; t++) {               /* every track's title (T8 URCHIN, a drum kit, ...) */
         fresh();
-        tap_b(H1_BTN_SEL); key_tap(W[t]); tap_b(H1_BTN_SEL);
+        tap_b(H1_BTN_SEL); key_tap(W[t]); tap_b(H1_BTN_HOME);
         go(5);
         bad += fill_clash() != 0;
     }

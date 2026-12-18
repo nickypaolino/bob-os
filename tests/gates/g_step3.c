@@ -146,7 +146,7 @@ static void key_tap(int k) { h1_key(k, 1); go(3); h1_key(k, 0); go(3); }
 /* (a player who starts on T1's instrument: entering picks the track holding the instrument in hand) */
 static void enter_seq(void) { if (h1_instrument() == 0 && !ui_seq_mode()) h1_control_set(H1_ENC_PRESET, 6); tap_b(H1_BTN_SEQ); tap_b(H1_BTN_REC); }
 static const int WK[8] = {0, 2, 4, 6, 7, 9, 11, 12};
-static void pick(int t) { tap_b(H1_BTN_SEL); key_tap(WK[t]); tap_b(H1_BTN_SEL); }
+static void pick(int t) { tap_b(H1_BTN_SEL); key_tap(WK[t]); tap_b(H1_BTN_HOME); }
 static int differs(const float *a, const float *b, int from, int to)   /* a's difference from b, in thousandths of b */
 {
     double d = 0.0, e = 0.0;
@@ -473,10 +473,10 @@ static void hold_rec(void)
     fresh();
     tap_b(H1_BTN_SEQ);          /* as it comes: REC off */
     gate_result(ui_seq_rec() == 0, "step3", "it_opens_with_rec_off", "rec", ui_seq_rec());
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4, a synth: a drum track writes steps without REC */
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);     /* T4, a synth: a drum track writes steps without REC */
     key_tap(0); key_tap(4); key_tap(9);
     gate_result(seq_live_pat(0)->step_used == 0, "step3", "keys_play_and_write_nothing", "steps", seq_live_pat(0)->step_used);
-    tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_SEL);      /* back to T1 */
+    tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_HOME);      /* back to T1 */
     tap_b(H1_BTN_REC);
     for (i = 0; i < 4; i++)
         key_tap(i * 2 < 3 ? i * 2 : i * 2);
@@ -711,7 +711,7 @@ static void undo_and_copy(void)
     tap_b(H1_BTN_HOME);
 
     key_tap(WK[0]);                               /* a run of turns on LEN is one undo (track back to T1 first) */
-    tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_HOME);
     i = seq_live_pat(0)->trk[0].len;
     for (v = 0; v < 5; v++)
         h1_encoder(H1_ENC_K1, -1);

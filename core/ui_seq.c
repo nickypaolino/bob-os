@@ -125,6 +125,7 @@ static uint8_t  bk_last_lane = 0xFFu;
 static uint32_t bk_last_ms;
 static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
 static uint8_t  side_from_home;                  /* 1 when SIDECHAIN was opened by FX, FX from HOME */
+static uint8_t  tracks_from_home;                /* 1 when TRACKS was opened by SEL from HOME */
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *sub)
@@ -772,7 +773,7 @@ SMALL void ui_seq_init(void)
     trk_hold = -1; trk_hold_used = 0;
     bk_last_lane = 0xFFu; bk_last_ms = 0;
     away = page_down = sel_down = 0;
-    side_from_home = 0;
+    side_from_home = tracks_from_home = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -902,6 +903,14 @@ SMALL void ui_seq_open_side(int from_home)
     away = 0;
     uisq.mode = UISQ_SIDE;
     side_from_home = (uint8_t)(from_home ? 1 : 0);
+    tracks_from_home = 0;
+}
+SMALL void ui_seq_open_tracks(int from_home)
+{
+    away = 0;
+    uisq.mode = UISQ_TRACKS;
+    tracks_from_home = (uint8_t)(from_home ? 1 : 0);
+    side_from_home = 0;
 }
 SMALL void ui_seq_return(void) { away = 0; }
 SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
@@ -1225,7 +1234,7 @@ SMALL void ui_seq_toggle(void)
     seq_set_fill(0);
     away = page_down = sel_down = 0;
     chain_tap = 0;
-    side_from_home = 0;
+    side_from_home = tracks_from_home = 0;
 }
 
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
@@ -1275,12 +1284,20 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         }
         if (btn == H1_BTN_SEL) {
             if (sel_down == 1) {
+                sel_down = 0;
                 if (away) {
                     away = 0;
                     want_chain = 0;
                     uisq.mode = UISQ_TRACKS;
+                } else if (uisq.mode == UISQ_TRACKS) {
+                    if (tracks_from_home) {
+                        tracks_from_home = 0;
+                        uisq.mode = UISQ_NONE;
+                        return 4;                /* HOME SEL re-tap -> PG_KEYS (4C-2) */
+                    }
+                    return 5;                    /* SEQ SEL re-tap -> PG_KEYS away (4C-2) */
                 } else {
-                    uisq.mode = (uisq.mode == UISQ_TRACKS) ? UISQ_GRID : UISQ_TRACKS;
+                    uisq.mode = UISQ_TRACKS;
                 }
             }
             sel_down = 0;
@@ -1334,6 +1351,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f;
         if (uisq.mode == UISQ_SIDE && side_from_home) {
             side_from_home = 0;
+            uisq.mode = UISQ_NONE;
+            return 1;
+        }
+        if (uisq.mode == UISQ_TRACKS && tracks_from_home) {
+            tracks_from_home = 0;
             uisq.mode = UISQ_NONE;
             return 1;
         }

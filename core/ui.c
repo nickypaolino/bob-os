@@ -851,6 +851,14 @@ SMALL void h1_button(int btn, int down)
             if (r == 3 && btn == H1_BTN_FX) {
                 page = PG_HOME;
                 open_page(PG_FX);
+            } else if (r == 4 && btn == H1_BTN_SEL) {
+                page = PG_HOME;
+                open_page(PG_KEYS);
+            } else if (r == 5 && btn == H1_BTN_SEL) {
+                ui_seq_leave();
+                hand_to_track();
+                page = PG_HOME;
+                open_page(PG_KEYS);
             } else if (r == 2 && btn_fired[btn] == 4 &&
                 !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
                 seq_page(btn);
@@ -985,7 +993,10 @@ SMALL void h1_button(int btn, int down)
             open_page(PG_FX);
         }
         break;
-    case H1_BTN_SEL: open_page(PG_KEYS); break;
+    case H1_BTN_SEL:
+        ui_seq_open_tracks(1);
+        page = PG_HOME;
+        break;
     case H1_BTN_ENV: open_page(PG_ENV); break;
     case H1_BTN_LFO: open_page(PG_LFO); break;
     case H1_BTN_ARP: open_page(PG_ARP); break;

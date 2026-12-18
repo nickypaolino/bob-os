@@ -185,7 +185,7 @@ static void rec_states(void)
     go(100);
     enter_seq();
     tap_b(H1_BTN_REC);                            /* REC off */
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4, a synth (a drum track writes steps without REC) */
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);      /* T4, a synth (a drum track writes steps without REC) */
     key_tap(0); key_tap(7); key_tap(4);
     gate_result(seq_live_pat(0)->step_used == 0, "ui_seq", "rec_off_keys_write_nothing", "used", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_REC);
@@ -267,7 +267,7 @@ static void live(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4 */
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);      /* T4 */
     live_rec();
     at_phase(4);
     s = (int)(seq_pat_pos_ticks() / 24u) % 16;
@@ -287,7 +287,7 @@ static void live(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4 */
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);      /* T4 */
     { SeqPat *p = seq_edit_pat(0); p->trk[3].speed = SQ_SPD_1_2; seq_commit_pat(0); }
     go(10);
     live_rec();
@@ -338,7 +338,7 @@ static void lane_mute(void)
     key_tap(0);                                   /* step 1: the kick (lane 1) */
     tap_b(H1_BTN_SEL);
     key_tap(3); key_tap(3);                       /* black key 2 is the snare: pick it, mute it */
-    tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_HOME);
     key_tap(0);                                   /* step 1: the snare too */
     tap_b(H1_BTN_PLAY);
     n0 = triggers();
@@ -349,7 +349,7 @@ static void lane_mute(void)
     gate_result(!(ui_seq_key_leds() >> 3 & 1u) && (ui_seq_key_leds() >> 1 & 1u), "ui_seq", "muted_lane_is_shown_on_its_key", "leds",
                 (double)ui_seq_key_leds());
     key_tap(3);                                   /* again: unmuted */
-    tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_HOME);
     tap_b(H1_BTN_PLAY);
     n0 = triggers();
     go(340);
@@ -365,7 +365,7 @@ static void presets_keep_data(void)
     h1_init(SRATE);                               /* T5 COZY, T6 ORBIT */
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEL); key_tap(W[5]); tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_SEL); key_tap(W[5]); tap_b(H1_BTN_HOME);
     key_tap(0);                                   /* a note on ORBIT */
     {   uint8_t i5 = seq_live_pat(0)->trk[5].inst, al = seq_live_pat(0)->trk[5].algo;
         int k, tmp = st.glo[0], tr = h1_control(H1_ENC_PRESET, 0, 0, 0, 0);
@@ -391,7 +391,7 @@ static void two_lanes(void)                       /* T1: kick on steps 1 and 3, 
     go(100);
     enter_seq();
     key_tap(0); key_tap(4);
-    tap_b(H1_BTN_SEL); key_tap(3); tap_b(H1_BTN_SEL);   /* black key 2 on TRACKS: the snare */
+    tap_b(H1_BTN_SEL); key_tap(3); tap_b(H1_BTN_HOME);   /* black key 2 on TRACKS: the snare */
     key_tap(0); key_tap(2);
 }
 
@@ -414,7 +414,7 @@ static void rec_clear(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4, a synth */
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);      /* T4, a synth */
     key_tap(0); key_tap(2);
     press(H1_BTN_REC); go(50); rel(H1_BTN_REC);
     gate_result(lane_steps(3, -1) == 0, "ui_seq", "hold_rec_clears_a_synth_track", "left", lane_steps(3, -1));
@@ -436,12 +436,12 @@ static uint64_t page_sound(int btn, int turn)
         st.ip[9].fx[0] = 90; st.ip[9].fx[2] = 100;    /* LAVA (T4): much echo and reverb; the hand has none of it */
         go(100);
         enter_seq();
-        tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
+        tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);
         key_tap(0);
-        tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_SEL);     /* BONK in hand as it starts */
+        tap_b(H1_BTN_SEL); key_tap(0); tap_b(H1_BTN_HOME);     /* BONK in hand as it starts */
         tap_b(H1_BTN_PLAY);
         go(100);
-        tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
+        tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);
         tap_b(btn);
         if (turn) h1_encoder(H1_ENC_K1, 5);   /* (the sequencer's own set, taken from BONK: echo 0, so up) */
         for (i = 0; i < 700; i++) {
@@ -479,7 +479,7 @@ static void pages_from_seq(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);      /* T4 LAVA */
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);      /* T4 LAVA */
     h1_encoder(H1_ENC_ALGO, 2);
     for (i = 0; i < 5; i++) {
         tap_b(BTN[i]);
@@ -554,7 +554,7 @@ static void pages_from_seq(void)
     h1_init(SRATE);                               /* PRESETS on a page: the sequencer's rule, the page stays */
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);
     tap_b(H1_BTN_ENV);
     h1_encoder(H1_ENC_SELECT, 1);
     gate_result(ui_page() == PG_ENV && h1_instrument() == 9 && seq_live_pat(0)->trk[3].inst == 9 && h1_control(H1_ENC_PRESET, 0, 0, 0, 0) == 4, "ui_seq", "select_on_a_page_does_nothing", "inst", h1_instrument());
@@ -566,7 +566,7 @@ static void pages_from_seq(void)
     p = seq_edit_pat(0);
     { SeqStep *s = seq_step_get_mut(p, 5, 0); s->flags = SQF_NOTE; s->d.notes[0] = 61; s->len = 64; }
     seq_commit_pat(0);
-    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_SEL);
+    tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);
     tap_b(H1_BTN_PLAY);
     go(60);
     tap_b(H1_BTN_FX);
@@ -711,7 +711,7 @@ static void seq_taps(void)
     go(30);
     gate_result(st.seq[0] != mode && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "hold_seq_still_switches_loop_step", "mode", st.seq[0]);
     press(H1_BTN_SEL); tap_b(H1_BTN_SEQ); rel(H1_BTN_SEL);
-    gate_result(ui_seq_mode() == UISQ_NONE, "ui_seq", "sel_seq_no_longer_enters", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_seq_no_longer_enters", "mode", ui_seq_mode());
 }
 
 /* SELECT picks the track; the instrument in hand is that track's */
@@ -877,6 +877,21 @@ static void hold_sel_mute_solo(void)
     /* Plain SEL tap from FX away returns to TRACKS */
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS && ui_page() == PG_HOME, "ui_seq", "sel_tap_from_away_opens_tracks", "mode", ui_seq_mode());
+    /* B10a (4C-2): SEL cycles [TRACKS] > [KEYS] > [TRACKS] in SEQ and on HOME */
+    tap_b(H1_BTN_SEL);
+    gate_result(!ui_seq_active() && ui_page() == PG_KEYS, "ui_seq", "sel_retap_in_seq_opens_keys", "page", ui_page());
+    tap_b(H1_BTN_SEL);
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_third_tap_in_seq_is_tracks", "mode", ui_seq_mode());
+    tap_b(H1_BTN_HOME);                           /* GRID */
+    tap_b(H1_BTN_HOME);                           /* HOME */
+    tap_b(H1_BTN_SEL);
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_from_home_opens_tracks", "mode", ui_seq_mode());
+    tap_b(H1_BTN_SEL);
+    gate_result(!ui_seq_active() && ui_page() == PG_KEYS && ui_seq_mode() == UISQ_NONE, "ui_seq", "sel_retap_from_home_opens_keys", "page", ui_page());
+    tap_b(H1_BTN_SEL);
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_third_tap_from_home_is_tracks", "mode", ui_seq_mode());
+    tap_b(H1_BTN_HOME);
+    gate_result(!ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "home_from_home_tracks_returns_home", "mode", ui_seq_mode());
 }
 
 int main(void)
