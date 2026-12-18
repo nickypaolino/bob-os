@@ -308,7 +308,8 @@ int main(void)
     CHECK(vol() == 93 && st.hud == hud0, "EDIT + SELECT at once: the volume, and no tap");
     h1_encoder(H1_ENC_SELECT, 1);
     go(40);
-    CHECK(vol() == 93 && tempo() != t0, "SELECT alone is still the tempo");
+    CHECK(vol() == 93 && h1_page() == PG_FX && tempo() == t0, "SELECT alone turns pages, leaves volume and tempo alone (4D)");
+    tap(H1_BTN_HOME);
     h1_button(H1_BTN_EDIT, 1);
     for (i = 0; i < 60; i++) {
         h1_encoder(H1_ENC_SELECT, -3);
@@ -327,7 +328,7 @@ int main(void)
     h1_button(H1_BTN_EDIT, 0);
     go(40);
     h1_control(H1_ENC_SELECT, &lo, &hi, &name, 0);
-    CHECK(name && !strcmp(name, "TEMPO"), "EDIT let go: SELECT is the tempo again");
+    CHECK(name && !strcmp(name, "PAGE"), "EDIT let go: SELECT is PAGE again (4D)");
 
     /* ---- each instrument its own ---- */
     for (i = 0; i < NINST; i++)

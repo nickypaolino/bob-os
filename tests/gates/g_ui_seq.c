@@ -892,6 +892,19 @@ static void hold_sel_mute_solo(void)
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_third_tap_from_home_is_tracks", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
     gate_result(!ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "home_from_home_tracks_returns_home", "mode", ui_seq_mode());
+    /* B10b (4D): HOME SELECT steps every page 1..NPAGE-1 in order, leaves tempo alone */
+    {
+        uint8_t t0 = st.glo[0];
+        int pg, ok = 1;
+        for (pg = 1; pg < NPAGE; pg++) {
+            h1_encoder(H1_ENC_SELECT, 1);
+            if (ui_page() != pg) ok = 0;
+        }
+        h1_encoder(H1_ENC_SELECT, 1);
+        if (ui_page() != 1) ok = 0;
+        tap_b(H1_BTN_HOME);
+        gate_result(ok && st.glo[0] == t0, "ui_seq", "home_select_visits_every_page_in_order", "page", ui_page());
+    }
 }
 
 int main(void)

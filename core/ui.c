@@ -1245,7 +1245,7 @@ SMALL void h1_encoder(int enc, int d)
         } else if (step_cursor_live())
             eng_post(EV_STEP_MOVE, iclamp(d, -100, 100) + 128);
         else if (page == PG_HOME)
-            set_tempo(st.glo[0] + accel(enc, d));
+            goto_page(d > 0 ? 1 : NPAGE - 1);
         else
             goto_page(page + (d > 0 ? 1 : -1));
         break;
@@ -1297,11 +1297,8 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         } else if (step_cursor_live()) {
             v = seq.cursor + 1; a = 1; b = seq.nsteps; nm = "STEP";
             put_i(d, v);
-        } else if (page == PG_HOME) {
-            v = st.glo[0]; a = 40; b = 240; nm = "TEMPO";
-            put_s(put_i(d, v), " BPM");
         } else {
-            v = page; a = 1; b = NPAGE - 1; nm = "PAGE"; tx = pages[page].title;
+            v = page; a = 0; b = NPAGE - 1; nm = "PAGE"; tx = pages[page].title;
         }
         break;
     default: {
@@ -1351,11 +1348,11 @@ SMALL void h1_control_set(int enc, int v)
                 eng_post(EV_STEP_MOVE, dlt + 128);
                 seq.cursor += dlt;               /* (until the engine says so itself) */
             }
-        } else if (page == PG_HOME) {
-            if (iclamp(v, 40, 240) != st.glo[0])
-                set_tempo(v);
-        } else
-            goto_page(iclamp(v, 1, NPAGE - 1));
+        } else {
+            v = iclamp(v, 0, NPAGE - 1);
+            if (v == PG_HOME) page = PG_HOME;
+            else goto_page(v);
+        }
         break;
     default:
         if (page == PG_HOME) {
