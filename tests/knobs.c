@@ -298,10 +298,17 @@ int main(void)
     tap(H1_BTN_HOME);
     tap(H1_BTN_SAVE);
     CHECK(are(5, 6, 7, 8), "a tap of SAVE resets nothing");
-    hold(H1_BTN_SAVE, 600);
-    CHECK(are(5, 6, 7, 8), "nor does a short hold");
-    hold(H1_BTN_SAVE, 1300);
-    CHECK(as_new() && h1_algorithm() == 6, "hold SAVE: the algorithm in hand's knobs are as new");
+    hold(H1_BTN_SAVE, 5000);
+    CHECK(are(5, 6, 7, 8), "holding SAVE 5 s resets nothing (B8 / L11)");
+    /* B8 (retort 4.6 / Q15 / L11): resets live on GLO -> RESET, confirmed with SAVE */
+    {
+        int g;
+        for (g = 0; g < 5; g++) tap(H1_BTN_GLO); /* GLOBAL -> PLAY -> MIDI -> SETUP -> RESET */
+        h1_encoder(H1_ENC_K1, 1);                /* ALGO */
+        tap(H1_BTN_SAVE);
+        tap(H1_BTN_HOME);
+    }
+    CHECK(as_new() && h1_algorithm() == 6, "RESET ALGO + SAVE: the algorithm in hand's knobs are as new");
     to(4, 2);
     CHECK(are(1, 2, 3, 4), "and the instrument's other algorithms are left alone");
     tap(H1_BTN_FX);
@@ -309,8 +316,14 @@ int main(void)
     tap(H1_BTN_HOME);
     to(4, 6);
     set4(5, 6, 7, 8);
-    hold(H1_BTN_SAVE, 2800);
-    CHECK(h1_instrument() == 4 && all_as_new(4), "held on: every algorithm of the instrument is as new");
+    {
+        int g;
+        for (g = 0; g < 5; g++) tap(H1_BTN_GLO);
+        h1_encoder(H1_ENC_K1, 2);                /* INST */
+        tap(H1_BTN_SAVE);
+        tap(H1_BTN_HOME);
+    }
+    CHECK(h1_instrument() == 4 && all_as_new(4), "RESET INST + SAVE: every algorithm of the instrument is as new");
     tap(H1_BTN_FX);
     CHECK(knob(0) == insts[4]->def.fx[0], "and its pages");
     tap(H1_BTN_HOME);
@@ -318,9 +331,15 @@ int main(void)
     CHECK(are(9, 9, 9, 9), "and another instrument is left alone");
     to(4, 6);
     set4(5, 6, 7, 8);
-    hold(H1_BTN_SAVE, 4600);
+    {
+        int g;
+        for (g = 0; g < 5; g++) tap(H1_BTN_GLO);
+        h1_encoder(H1_ENC_K1, 3);                /* ALL */
+        tap(H1_BTN_SAVE);
+        tap(H1_BTN_HOME);
+    }
     for (i = 0; i < NINST; i++)
-        CHECK(all_as_new(i), "held four seconds: every instrument is as new");
+        CHECK(all_as_new(i), "RESET ALL + SAVE: every instrument is as new");
 
     /* (a reset says the algorithm's or the instrument's name and " RESET": it must fit the toast) */
     for (i = 0; i < NINST; i++) {

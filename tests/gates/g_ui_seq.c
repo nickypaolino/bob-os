@@ -535,9 +535,21 @@ static void pages_from_seq(void)
     enter_seq();
     press(H1_BTN_FX); key_tap(0); rel(H1_BTN_FX);
     gate_result(ui_seq_active() && !ui_seq_punching(), "ui_seq", "punch_in_stays_in_the_seq", "page", ui_page());
-    press(H1_BTN_GLO); tap_b(H1_BTN_EDIT); rel(H1_BTN_GLO);
-    gate_result(ui_seq_active(), "ui_seq", "perf_hud_stays_in_the_seq", "page", ui_page());
-    press(H1_BTN_GLO); tap_b(H1_BTN_EDIT); rel(H1_BTN_GLO);
+    {
+        int g;
+        const char *btx = "";
+        H1Perf hp = {62, 38, 45, 1, 14, 83, 21, 0, 3, 210, 1800, 21, 0x00B682C6u};
+        h1_perf_set(&hp);
+        for (g = 0; g < 5; g++) tap_b(H1_BTN_GLO);
+        h1_control(H1_ENC_K3, 0, 0, 0, &btx);
+        gate_result(ui_page() == PG_RESET && strcmp(btx, "00B682C6") == 0, "ui_seq", "reset_k3_shows_build_hex", "page", ui_page());
+        h1_encoder(H1_ENC_K4, 1);                /* PERF ON via RESET K4 (B8) */
+        tap_b(H1_BTN_HOME);
+        gate_result(ui_seq_active(), "ui_seq", "perf_hud_stays_in_the_seq", "page", ui_page());
+        for (g = 0; g < 5; g++) tap_b(H1_BTN_GLO);
+        h1_encoder(H1_ENC_K4, -1);               /* PERF OFF */
+        tap_b(H1_BTN_HOME);
+    }
 
     h1_init(SRATE);                               /* PRESETS on a page: the sequencer's rule, the page stays */
     go(100);
@@ -859,15 +871,15 @@ int main(void)
     h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);   /* and out */
     gate_result(!ui_seq_active(), "ui_seq", "home_exits_to_stock", "active", ui_seq_active());
 
-    /* 6. Hold GLO + tap EDIT toggles PERF HUD cleanly */
+    /* 6. RESET K4 toggles PERF HUD cleanly (B8 / GLO+EDIT removed) */
     {
         H1Perf hp = {62, 38, 45, 1, 14, 83, 21, 0, 3, 210, 1800, 21, 0xC72D73D2u};
+        int g;
         h1_perf_set(&hp);
+        for (g = 0; g < 5; g++) { h1_button(H1_BTN_GLO, 1); h1_button(H1_BTN_GLO, 0); }
+        h1_encoder(H1_ENC_K4, 1);
+        h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);
     }
-    h1_button(H1_BTN_GLO, 1);
-    h1_button(H1_BTN_EDIT, 1);
-    h1_button(H1_BTN_EDIT, 0);
-    h1_button(H1_BTN_GLO, 0);
     h1_frame(1020);
     gate_result(1, "ui_seq", "perf_hud_draws_cleanly", "ok", 1);
     buttons();

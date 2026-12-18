@@ -235,6 +235,13 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
+    if (pg == PG_RESET && i == 2) {              /* K3 on RESET: read-only CI build hex ID */
+        int sh;
+        for (sh = 28; sh >= 0; sh -= 4)
+            *out++ = "0123456789ABCDEF"[(perf.build >> sh) & 15u];
+        *out = 0;
+        return;
+    }
     if (pg == PG_SEQ && i == 1 && st.seq[0] == SEQ_STEP) {
         SeqInfo si;                              /* a pattern holds 64 steps: long bars of small steps get fewer bars */
         eng_seq_info(&si);
@@ -790,6 +797,44 @@ static APART void octave(int d)
     mark_dirty();
 }
 
+static APART void do_reset(int mode)
+{
+    int i;
+    if (mode == 1) {                             /* ALGO: current algorithm's four knobs */
+        knobs_default(st.inst, st.ip[st.inst].algo);
+        for (i = 0; i < 4; i++)
+            knob_touch[i] = 0.0f;
+        toast(insts[st.inst]->algo[st.ip[st.inst].algo], 0, 0, " RESET", -1);
+        mark_dirty();
+    } else if (mode == 2) {                      /* INST: every algorithm's knobs and pages of this instrument */
+        int alg = st.ip[st.inst].algo;
+        st.ip[st.inst] = insts[st.inst]->def;
+        knobs_default(st.inst, -1);
+        vis.algo_prev = alg;
+        vis.algo = st.ip[st.inst].algo;
+        vis.algo_t = 0.0f;
+        for (i = 0; i < 4; i++)
+            knob_touch[i] = 0.0f;
+        toast(insts[st.inst]->name, 0, 0, " RESET", -1);
+        mark_dirty();
+    } else if (mode == 3) {                      /* ALL: everything back to factory defaults */
+        for (i = 0; i < NINST; i++) {
+            st.ip[i] = insts[i]->def;
+            knobs_default(i, -1);
+        }
+        st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
+        st.glo[0] = 112;
+        st.glo[1] = 0;
+        st.glo[2] = 50;
+        st.glo[3] = 100;
+        st.octave = 0;
+        st.hud = 0;
+        eng_post(EV_UNLATCH, 0);
+        toast("ALL RESET", 0, 0, 0, -1);
+        mark_dirty();
+    }
+}
+
 #define FILL_HOLD_MS 350u
 SMALL void h1_button(int btn, int down)
 {
@@ -847,9 +892,15 @@ SMALL void h1_button(int btn, int down)
             page = PG_HOME;
         }
         if (btn == H1_BTN_SAVE) {
-            dirty = save_asked = 1;
-            dirty_ms = now - 5000u;
-            toast("SAVED", 0, 0, 0, -1);
+            if (page == PG_RESET && reset_pick) {
+                do_reset(reset_pick);
+                reset_pick = 0;
+                col_v[0] = col_vv[0] = 0.0f;
+            } else {
+                dirty = save_asked = 1;
+                dirty_ms = now - 5000u;
+                toast("SAVED", 0, 0, 0, -1);
+            }
         }
         if (btn == H1_BTN_EDIT) {
             if (seq.mode == SEQ_STEP && seq.write && page == PG_HOME)
@@ -878,22 +929,6 @@ SMALL void h1_button(int btn, int down)
     btn_held |= 1u << btn;
     btn_ms[btn] = now;
     btn_fired[btn] = 0;
-    if (btn == H1_BTN_EDIT && (btn_held & (1u << H1_BTN_GLO))) {
-        perf_on ^= 1;
-        btn_fired[H1_BTN_GLO] = 1;
-        btn_fired[H1_BTN_EDIT] = 1;
-        if (perf_on) {                           /* "PERF" and the build id: it names the CI build this unit runs */
-            static char pb[16];
-            char *q = put_s(pb, "PERF ");
-            int sh;
-            for (sh = 28; sh >= 0; sh -= 4)
-                *q++ = "0123456789ABCDEF"[(perf.build >> sh) & 15u];
-            *q = 0;
-            toast(pb, 0, 0, 0, -1);
-        } else
-            toast("PERF OFF", 0, 0, 0, -1);
-        return;
-    }
     {
         int was = ui_seq_active();
         if (ui_seq_button(btn, down, btn_held)) {
@@ -969,10 +1004,6 @@ SMALL void h1_button(int btn, int down)
     }
 }
 
-/* how long SAVE is held for each reset, in milliseconds */
-#define HOLD_RESET_ALGO 900u
-#define HOLD_RESET_INST 2200u
-#define HOLD_RESET_ALL 4000u
 #define HOLD_EDIT 350u                           /* EDIT held this long shows the instrument's volume, and is not a tap */
 #define HOLD_USB 1000u                           /* OCT- and OCT+ held this long: USB host, or back to the computer */
 
@@ -1051,48 +1082,6 @@ static APART void holds(void)
     }
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
         btn_fired[H1_BTN_GLO] = 1;               /* hold GLO alone does nothing (L10) */
-    /* hold SAVE: back to how it came, a step further the longer it stays down. First the algorithm in
-     * hand (its four knobs), then the instrument (every algorithm's knobs and its pages), then the lot. */
-    if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALGO) {
-        int i;
-        btn_fired[H1_BTN_SAVE] = 1;
-        knobs_default(st.inst, st.ip[st.inst].algo);
-        for (i = 0; i < 4; i++)
-            knob_touch[i] = 0.0f;                /* (the strip shows where they went) */
-        toast(insts[st.inst]->algo[st.ip[st.inst].algo], 0, 0, " RESET", -1);
-        mark_dirty();
-    }
-    if ((btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] == 1 && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_INST) {
-        int alg = st.ip[st.inst].algo, i;
-        btn_fired[H1_BTN_SAVE] = 2;
-        st.ip[st.inst] = insts[st.inst]->def;
-        knobs_default(st.inst, -1);
-        vis.algo_prev = alg;
-        vis.algo = st.ip[st.inst].algo;
-        vis.algo_t = 0.0f;
-        for (i = 0; i < 4; i++)
-            knob_touch[i] = 0.0f;
-        toast(insts[st.inst]->name, 0, 0, " RESET", -1);
-        mark_dirty();
-    }
-    if ((btn_held & (1u << H1_BTN_SAVE)) && btn_fired[H1_BTN_SAVE] == 2 && now - btn_ms[H1_BTN_SAVE] > HOLD_RESET_ALL) {
-        int i;                                   /* still held: everything, as it was the first time it was switched on */
-        btn_fired[H1_BTN_SAVE] = 3;
-        for (i = 0; i < NINST; i++) {
-            st.ip[i] = insts[i]->def;
-            knobs_default(i, -1);
-        }
-        st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
-        st.glo[0] = 112;
-        st.glo[1] = 0;
-        st.glo[2] = 50;
-        st.glo[3] = 100;
-        st.octave = 0;
-        st.hud = 0;
-        eng_post(EV_UNLATCH, 0);
-        toast("ALL RESET", 0, 0, 0, -1);
-        mark_dirty();
-    }
     if ((btn_held & (1u << H1_BTN_HOME)) && !btn_fired[H1_BTN_HOME] && now - btn_ms[H1_BTN_HOME] > 700u) {
         btn_fired[H1_BTN_HOME] = 1;
         eng_post(EV_PANIC, 0);
@@ -1606,7 +1595,9 @@ static SMALL void draw_page(void)
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
     g_text(12.0f, 14.0f, pd->title, 22.0f, 3.0f, 1.0f, 0);
-    if (ui_seq_away() && (page == PG_FX || page == PG_ENV || page == PG_LFO || page == PG_ARP)) {
+    if (page == PG_RESET && reset_pick) {
+        g_text(13.0f, 43.0f, "SAVE: CONFIRM", 8.0f, 1.0f, 0.78f * intro, 0);
+    } else if (ui_seq_away() && (page == PG_FX || page == PG_ENV || page == PG_LFO || page == PG_ARP)) {
         uint8_t ti, ta;
         char *p = put_s(buf, "T");
         ui_seq_track(&ti, &ta);
@@ -1667,7 +1658,7 @@ static SMALL void draw_page(void)
                 g_line(cx - 5.0f, y, cx + 5.0f, y, 2.0f, 0.4f);
             }
             g_line(cx - 15.0f, sel, cx + 15.0f, sel, 5.0f, 1.0f);
-        } else {                                 /* a column that fills */
+        } else if (p->max > p->min) {            /* a column that fills (read-only BUILD has max == min) */
             f32 y = bot - col_v[i] * h;
             g_line(cx, top, cx, bot, 2.0f, 0.3f);
             if (p->show_off < 0) {               /* bipolar: grows from the middle */

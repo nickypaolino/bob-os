@@ -396,14 +396,32 @@ int main(void)
     inst(5);
     set_vol(60);
     inst(2);
-    hold(H1_BTN_SAVE, 1300);
-    CHECK(vol() == 30, "SAVE held to the algorithm's reset: the volume is the instrument's, and stays");
-    hold(H1_BTN_SAVE, 2800);
-    CHECK(vol() == 100 && h1_instrument_volume(5) == 60, "SAVE held to the instrument's reset: it is at full, the others as they were");
+    {
+        int g;
+        for (g = 0; g < 5; g++) tap(H1_BTN_GLO);
+        h1_encoder(H1_ENC_K1, 1);                /* ALGO */
+        tap(H1_BTN_SAVE);
+        tap(H1_BTN_HOME);
+    }
+    CHECK(vol() == 30, "RESET ALGO + SAVE: the volume is the instrument's, and stays");
+    {
+        int g;
+        for (g = 0; g < 5; g++) tap(H1_BTN_GLO);
+        h1_encoder(H1_ENC_K1, 2);                /* INST */
+        tap(H1_BTN_SAVE);
+        tap(H1_BTN_HOME);
+    }
+    CHECK(vol() == 100 && h1_instrument_volume(5) == 60, "RESET INST + SAVE: it is at full, the others as they were");
     set_vol(45);
-    hold(H1_BTN_SAVE, 4600);
+    {
+        int g;
+        for (g = 0; g < 5; g++) tap(H1_BTN_GLO);
+        h1_encoder(H1_ENC_K1, 3);                /* ALL */
+        tap(H1_BTN_SAVE);
+        tap(H1_BTN_HOME);
+    }
     for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == 100, "SAVE held to the end: every instrument at full");
+        CHECK(h1_instrument_volume(i) == 100, "RESET ALL + SAVE: every instrument at full");
 
     /* ---- MASTER after it has been the instrument's: everything's volume waits for the knob ---- */
     h1_init(44100);
