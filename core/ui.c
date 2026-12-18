@@ -844,7 +844,10 @@ SMALL void h1_button(int btn, int down)
         btn_held &= ~(1u << btn);
         /* (4: not spent on the PERF HUD. ARP held was FILL, not the way to its page) */
         {
+            int was = ui_seq_active();
             int r = ui_seq_button(btn, 0, btn_held);
+            if (!was && ui_seq_active())
+                page = PG_HOME;
             if (r == 3 && btn == H1_BTN_FX) {
                 page = PG_HOME;
                 open_page(PG_FX);

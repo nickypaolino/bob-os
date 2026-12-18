@@ -829,6 +829,56 @@ static void live_gap(void)
     gate_result(n >= 4, "ui_seq", "live_knob_locks_every_step_it_passes", "locks", n);
 }
 
+/* B9 (4C-1 / Q12 / L5): hold SEL + W1-8 mute, W9-16 solo on every sequencer screen (and silent on synth GRID) */
+static void hold_sel_mute_solo(void)
+{
+    static const uint8_t WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
+    int silent_ok = 1;
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    /* 1. Drum GRID: hold SEL + W1 mutes T1, W9 solos T1, releasing SEL stays on GRID */
+    press(H1_BTN_SEL);
+    key_tap(WK[0]);
+    key_tap(WK[8]);
+    rel(H1_BTN_SEL);
+    gate_result(ui_seq_mode() == UISQ_GRID && seq_live_pat(0)->trk[0].mute == 1 && seq_live_pat(0)->trk[0].solo == 1,
+                "ui_seq", "hold_sel_drum_grid_mute_solo", "mode", ui_seq_mode());
+    /* 2. Synth GRID with REC off: hold SEL + W2 mutes T2, W10 solos T2, NO note sounds */
+    h1_encoder(H1_ENC_PRESET, 2);                /* T3 KNOT (synth), REC off */
+    go(30);
+    press(H1_BTN_SEL);
+    h1_key(WK[1], 1); go(2);
+    if (eng_voices() != 0) silent_ok = 0;
+    h1_key(WK[1], 0); go(2);
+    key_tap(WK[9]);
+    rel(H1_BTN_SEL);
+    gate_result(silent_ok && ui_seq_mode() == UISQ_GRID && seq_live_pat(0)->trk[1].mute == 1 && seq_live_pat(0)->trk[1].solo == 1,
+                "ui_seq", "hold_sel_synth_grid_silent_mute_solo", "voices", eng_voices());
+    /* 3. TRACKS, SOUND, EUCLID, CHAIN: hold SEL + W3 mutes T3 cleanly without switching screens */
+    tap_b(H1_BTN_SEL);                           /* TRACKS */
+    press(H1_BTN_SEL); key_tap(WK[2]); rel(H1_BTN_SEL);
+    gate_result(ui_seq_mode() == UISQ_TRACKS && seq_live_pat(0)->trk[2].mute == 1, "ui_seq", "hold_sel_on_tracks", "mute", seq_live_pat(0)->trk[2].mute);
+    tap_b(H1_BTN_HOME);                          /* GRID */
+    tap_b(H1_BTN_EDIT);                          /* SOUND */
+    press(H1_BTN_SEL); key_tap(WK[2]); rel(H1_BTN_SEL);
+    gate_result(ui_seq_mode() == UISQ_SOUND && seq_live_pat(0)->trk[2].mute == 0, "ui_seq", "hold_sel_on_sound", "mute", seq_live_pat(0)->trk[2].mute);
+    tap_b(H1_BTN_HOME);                          /* GRID */
+    tap_b(H1_BTN_SEQ);                           /* EUCLID */
+    press(H1_BTN_SEL); key_tap(WK[3]); rel(H1_BTN_SEL);
+    gate_result(ui_seq_mode() == UISQ_EUCLID && seq_live_pat(0)->trk[3].mute == 1, "ui_seq", "hold_sel_on_euclid", "mute", seq_live_pat(0)->trk[3].mute);
+    tap_b(H1_BTN_SEQ);                           /* PATTERNS / CHAIN */
+    press(H1_BTN_SEL); key_tap(WK[3]); rel(H1_BTN_SEL);
+    gate_result(ui_seq_mode() == UISQ_CHAIN && seq_live_pat(0)->trk[3].mute == 0, "ui_seq", "hold_sel_on_chain", "mute", seq_live_pat(0)->trk[3].mute);
+    /* 4. Away on FX page from SEQ: hold SEL + W4 mutes T4 and stays on FX */
+    tap_b(H1_BTN_FX);
+    press(H1_BTN_SEL); key_tap(WK[4]); rel(H1_BTN_SEL);
+    gate_result(!ui_seq_active() && ui_page() == PG_FX && seq_live_pat(0)->trk[4].mute == 1, "ui_seq", "hold_sel_on_away_page", "mute", seq_live_pat(0)->trk[4].mute);
+    /* Plain SEL tap from FX away returns to TRACKS */
+    tap_b(H1_BTN_SEL);
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS && ui_page() == PG_HOME, "ui_seq", "sel_tap_from_away_opens_tracks", "mode", ui_seq_mode());
+}
+
 int main(void)
 {
     h1_init(SRATE);
@@ -902,5 +952,6 @@ int main(void)
     knob_origin();
     sound_reset_undo();
     live_gap();
+    hold_sel_mute_solo();
     return 0;
 }
