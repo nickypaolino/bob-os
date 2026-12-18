@@ -1138,20 +1138,36 @@ SMALL static void set_tempo(int bpm)
     mark_dirty();
 }
 
-/* Tap tempo: hold GLO + tap any key four times or more, each within 1.2 s of the one before (L10). */
-#define TAP_GAP_MS 1200u
-static uint32_t tap_first, tap_last;
+/* Tap tempo: hold GLO + tap any key 4+ times, each within 1.5 s of the one before (L10).
+ * Uses a rolling window with +-50% jitter tolerance so 25-30 fps busy frames never drop taps after tap 2. */
+#define TAP_GAP_MS 1500u
+static uint32_t tap_ts[8], tap_last;
 SMALL static int glo_tap(void)                    /* 1: this tap set the tempo */
 {
-    uint32_t d = now - tap_last, g = tap_n > 1u ? (tap_last - tap_first) / (tap_n - 1u) : d;
-    if (!tap_n || d > TAP_GAP_MS || tap_n > 16u || d * 4u > g * 5u || d * 4u < g * 3u) {
-        tap_n = 0;
-        tap_first = now;
-    }
-    tap_last = now;
-    if (++tap_n < 4u || now == tap_first)
+    uint32_t d = now - tap_last;
+    if (tap_n && d < 180u)                       /* ignore double-trigger key bounce */
         return 0;
-    set_tempo((int)((60000u * (uint32_t)(tap_n - 1u) + (now - tap_first) / 2u) / (now - tap_first)));
+    if (!tap_n || d > TAP_GAP_MS) {
+        tap_n = 0;
+    } else if (tap_n >= 2u) {
+        uint32_t span = tap_ts[(tap_n - 1u) & 7u] - tap_ts[tap_n > 4u ? (tap_n - 4u) & 7u : 0u];
+        uint32_t cnt = tap_n > 4u ? 3u : (uint32_t)(tap_n - 1u);
+        uint32_t g = cnt ? span / cnt : d;
+        if (d * 2u > g * 3u || d * 2u < g)       /* > +-50% tempo jump: start fresh sequence */
+            tap_n = 0;
+    }
+    tap_ts[tap_n & 7u] = now;
+    tap_last = now;
+    if (++tap_n < 4u)
+        return 0;
+    {
+        uint32_t win = tap_n > 4u ? 4u : (uint32_t)tap_n;
+        uint32_t t0 = tap_ts[(tap_n - win) & 7u];
+        uint32_t span = now - t0;
+        if (!span)
+            return 0;
+        set_tempo((int)((60000u * (win - 1u) + span / 2u) / span));
+    }
     return 1;
 }
 

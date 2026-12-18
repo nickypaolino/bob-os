@@ -466,9 +466,8 @@ SMALL static void draw_euclid(const UiSeqView *v)
     u_puti(s0, v->euc_pulses);
     u_puti(s1, steps);
     u_puti(s2, v->euc_rot);
-    if (tr->is_drum) u_puts(s3, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
-    else { p = u_puti(s3, v->euc_prob); u_puts(p, "%"); }
-    draw_strip4("PULSES", s0, "STEPS", s1, "ROT", s2, tr->is_drum ? "LANE" : "PROB", s3);
+    p = u_puti(s3, v->euc_prob); u_puts(p, "%");
+    draw_strip4("PULSES", s0, "STEPS", s1, "ROT", s2, "PROB", s3);
 }
 
 /* ---- Screen 4: TRIG & P-LOCK OVERLAY --------------------------------------------------- */
@@ -1427,6 +1426,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 seq_euclid_apply(pat, uisq.pat, uisq.trk, uisq.lane,
                                  uisq.euc_pulses, uisq.euc_steps, uisq.euc_rot, uisq.euc_prob, sq_last_note);
                 seq_commit_pat(uisq.pat);
+                h1_toast("EUCLID APPLIED");
                 uisq.euc_confirm = 0;
                 uisq.mode = UISQ_GRID;
             }
@@ -1991,11 +1991,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             if (r < 0) r += (int)uisq.euc_steps;
             uisq.euc_rot = (uint8_t)r;
         } else if (enc == H1_ENC_K4) {
-            if (tr->is_drum) {
-                int bi = iclamp(bk_of_lane(uisq.lane) + d, 0, 10);
-                uisq.lane = BK_LANE[bi]; load_euc_preview();
-            }
-            else uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + d * 5, 0, 100);
+            uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + d * 5, 0, 100);
         }
     } else if (uisq.mode == UISQ_TRIG) {
         SeqStep *stp;
@@ -2089,7 +2085,6 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         if (k == 0) { val = uisq.euc_pulses; b = uisq.euc_steps; }
         else if (k == 1) { val = uisq.euc_steps; a = 1; b = SQ_NSTEP; }
         else if (k == 2) { val = uisq.euc_rot; b = uisq.euc_steps - 1; }
-        else if (tr->is_drum) { val = bk_of_lane(uisq.lane) + 1; a = 1; b = 11; nm = "LANE"; }
         else { val = uisq.euc_prob; b = 100; }
         u_puti(d, val);
     } else if (uisq.mode == UISQ_TRIG) {
@@ -2176,8 +2171,11 @@ SMALL uint32_t ui_seq_key_leds(void)
             if (pat->trk[i].solo)
                 m |= 1u << SQ_WKEY[SQ_NTRK + i];     /* W9-16 bright: soloed track */
         }
-        for (i = 0; tr->is_drum && i < 11; i++)
-            if (!(SEQ_LMUTE(tr) >> BK_LANE[i] & 1u)) m |= 1u << BK_KEY[i];
+        for (i = 0; tr->is_drum && i < 11; i++) {
+            int ln = BK_LANE[i], unmuted = !(SEQ_LMUTE(tr) >> ln & 1u);
+            if (unmuted && (ln != (int)uisq.lane || pulse_hi))
+                m |= 1u << BK_KEY[i];
+        }
         return m;
     }
     if (uisq.mode == UISQ_CHAIN) {
@@ -2219,12 +2217,25 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
         return 0;
     if (uisq.mode == UISQ_TRACKS) {                  /* heard tracks sit steady dim (notes pulse bright over this) */
         int any = 0;
+        const SeqTrack *sel;
         pat = seq_live_pat(uisq.pat);
+        sel = &pat->trk[uisq.trk];
         for (i = 0; i < SQ_NTRK; i++)
             any |= pat->trk[i].solo;
         for (i = 0; i < SQ_NTRK; i++)
             if (any ? pat->trk[i].solo : !pat->trk[i].mute)
                 m |= 1u << SQ_WKEY[i];
+        if (sel->is_drum) {
+            int pulse_hi = ((led_ms / 450u) & 1u) == 0u;
+            for (i = 0; i < 11; i++) {
+                int ln = BK_LANE[i];
+                if (ln == (int)uisq.lane) {
+                    int unmuted = !(SEQ_LMUTE(sel) >> ln & 1u);
+                    if (unmuted || pulse_hi)         /* unmuted: bright<->mid; muted: mid<->off */
+                        m |= 1u << BK_KEY[i];
+                }
+            }
+        }
         return m & ~ui_seq_key_leds();
     }
     if (uisq.mode == UISQ_SONG) {                    /* the other slot, when it holds a song */

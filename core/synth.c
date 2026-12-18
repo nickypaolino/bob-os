@@ -1940,7 +1940,7 @@ static const Blk *trk_set(int part, int code)
 /* Tracks (Digitakt-style mixer): a voice carries its track (Voice.trk). Its level and pan go in where it is mixed. A
  * track's sends take the instrument's finished output, as long as that is all one track's; two tracks sounding one
  * instrument take each voice as it is mixed (before the instrument's post), so neither gets the other's send. */
-static f32 sck[CTRL];                            /* what the sidechain hears: the source track's voices */
+static f32 sck[CTRL];                            /* what the sidechain hears: the source track's kick (or synth) */
 static volatile f32 trk_send[NTRK][2];           /* per track: [0] reverb send, [1] delay send, 0..1 (default 0) */
 static uint16_t sq_ring[2];                      /* blocks the reverb and delay stay fed (with silence) after a stop */
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
@@ -2341,8 +2341,8 @@ static void block(f32 *L, f32 *R)
                 if (sp->trk[t].solo) { any_solo = 1; break; }
             for (i = 0; i < NVOICE; i++) {
                 if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
-                    int vt = voices[i].trk & 7;
-                    if (any_solo ? !sp->trk[vt].solo : sp->trk[vt].mute) {
+                    int trk = voices[i].trk & 7;
+                    if (any_solo ? !sp->trk[trk].solo : sp->trk[trk].mute) {
                         sq_gate[i] = 0u;
                         voices[i].gate = 0;
                         voices[i].stage = 4;
@@ -2640,8 +2640,8 @@ static void block(f32 *L, f32 *R)
                         rv = trk_send[t < NTRK ? t : 0][0] * r->ig;
                         dl = trk_send[t < NTRK ? t : 0][1] * r->ig;
                     }
-                    if (sc_on > 0.0f && t == sc.src)
-                        key = g * r->ig;
+                    if (sc_on > 0.0f && t == sc.src && (!is_drum(inst) || (v->note % 12) == 0))
+                        key = g * r->ig;         /* drum source: ONLY KIK (lane 0) triggers pump (hi-hats never muffle mix) */
                     if (rv != 0.0f || dl != 0.0f || key != 0.0f) {
                         f32 ev = v->env_prev;
                         for (n = 0; n < CTRL; n++) {
