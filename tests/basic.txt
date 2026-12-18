@@ -37,7 +37,7 @@ said SWEEP
 tap FX
 wait 100
 said PAGE
-tap FX
+tap HOME
 wait 100
 said HOME
 # CC 119 from the computer: the reader is told how long frames and sound take
@@ -90,7 +90,8 @@ wait 1500
 peakreset
 wait 4500
 expect peak_db_min -50
-tap SEQ
+tap ARP
+turn SELECT 1
 wait 2500
 shot layers.png
 tap HOME
