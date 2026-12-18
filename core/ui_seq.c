@@ -90,18 +90,18 @@ APART static void draw_box(f32 x, f32 y, f32 w, f32 h, f32 sw, f32 a)
     g_line(x, y + h, x, y, sw, a);
 }
 
-/* Proposal B (owner-approved 2026-12-18): bold 10 px labels + 16 px values across y = 188..238 */
+/* Proposal B v3 (owner-approved 2026-12-18): unified 10.5 px labels (y=193.5) + 14.5 px values (y=215) */
 APART static void draw_fit(f32 cx, f32 y, const char *s, f32 sz, f32 mw, f32 a, int align)
 {
     f32 w = g_text_w(s, sz);
     if (w > mw) { f32 ns = sz * mw / w; y += (sz - ns) * 0.5f; sz = ns; }
-    g_text(cx, y, s, sz, maxf(1.2f, sz * 0.145f), a, align);
+    g_text(cx, y, s, sz, maxf(1.25f, sz * 0.142f), a, align);
 }
 
-SMALL static void draw_strip4(const char *l0, const char *v0,
-                              const char *l1, const char *v1,
-                              const char *l2, const char *v2,
-                              const char *l3, const char *v3)
+SMALL static void draw_strip4_w(const char *l0, const char *v0,
+                                const char *l1, const char *v1,
+                                const char *l2, const char *v2,
+                                const char *l3, const char *v3, f32 val_mw)
 {
     const char *lbl[4], *val[4];
     int i;
@@ -110,30 +110,43 @@ SMALL static void draw_strip4(const char *l0, const char *v0,
     g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
     for (i = 0; i < 4; i++) {
         f32 cx = 30.0f + (f32)i * 60.0f;
-        draw_fit(cx, 195.0f, lbl[i], 10.0f, 54.0f, 0.68f, 1);
-        draw_fit(cx, 212.0f, val[i], 15.0f, 54.0f, 1.0f, 1);
+        draw_fit(cx, 193.5f, lbl[i], 10.5f, 52.0f, 0.65f, 1);
+        draw_fit(cx, 215.0f, val[i], 14.5f, val_mw, 1.0f, 1);
     }
 }
 
-/* Shared 4-slider renderer for TRIG / COND / SOUND (matches draw_page FX/GLOBAL Proposal B v2 geometry) */
+SMALL static void draw_strip4(const char *l0, const char *v0,
+                              const char *l1, const char *v1,
+                              const char *l2, const char *v2,
+                              const char *l3, const char *v3)
+{
+    draw_strip4_w(l0, v0, l1, v1, l2, v2, l3, v3, 48.0f);
+}
+
+/* Shared 4-slider renderer for TRIG / COND / SOUND (matches draw_page Proposal B v3 geometry y=60..166) */
 SMALL static void draw_sliders4(const char *const lbl[4], const char *const val[4], const f32 frac[4], const f32 orig[4])
 {
     int i;
-    g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
     for (i = 0; i < 4; i++) {
         f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 top = 52.0f, bot = 148.0f, h = bot - top;
-        f32 y = bot - clampf(frac[i], 0.0f, 1.0f) * h;
-        g_line(cx, top, cx, bot, 2.5f, 0.28f);
-        g_line(cx, bot, cx, y, 10.0f, 0.95f);
-        g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
-        if (orig) {
-            f32 oy = bot - clampf(orig[i], 0.0f, 1.0f) * h;
-            g_line(cx - 10.0f, oy, cx + 10.0f, oy, 1.5f, 0.7f);
+        f32 top = 60.0f, bot = 166.0f, h = bot - top;
+        if (frac[i] < 0.0f) {                    /* read-only column: honest boxed badge, no fake fader */
+            draw_box(cx - 18.0f, 100.0f, 36.0f, 30.0f, 1.1f, 0.36f);
+            draw_fit(cx, 108.0f, val[i], 13.5f, 30.0f, 0.78f, 1);
+            continue;
         }
-        draw_fit(cx, 162.0f, val[i], 14.5f, 54.0f, 1.0f, 1);
-        draw_fit(cx, 198.0f, lbl[i], 10.5f, 54.0f, 0.88f, 1);
+        {
+            f32 y = bot - clampf(frac[i], 0.0f, 1.0f) * h;
+            g_line(cx, top, cx, bot, 2.5f, 0.30f);
+            g_line(cx, bot, cx, y, 10.0f, 0.96f);
+            g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
+            if (orig) {
+                f32 oy = bot - clampf(orig[i], 0.0f, 1.0f) * h;
+                g_line(cx - 10.0f, oy, cx + 10.0f, oy, 1.5f, 0.7f);
+            }
+        }
     }
+    draw_strip4(lbl[0], val[0], lbl[1], val[1], lbl[2], val[2], lbl[3], val[3]);
 }
 
 static uint8_t armed;          /* LIVE REC waits: the first key starts the sequencer */

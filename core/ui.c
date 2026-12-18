@@ -1390,7 +1390,7 @@ SMALL void h1_control_set(int enc, int v)
 static APART void build_palette(void)
 {
     const uint8_t *ink = st.ink[st.inst];
-    f32 bright = (f32)st.glo[3] * 0.01f;
+    f32 bright = maxf(0.28f, (f32)st.glo[3] * 0.01f); /* keep pal[0] = 0x0000 pure black; floor ink at 28% */
     int i;
     if (pal_key[0] == ink[0] && pal_key[1] == ink[1] && pal_key[2] == ink[2] && pal_key[3] == st.glo[3] && pal_key[4])
         return;
@@ -1462,15 +1462,15 @@ static SMALL void draw_hud(void)
     }
 }
 
-/* Stage 3 Proposal B (owner-approved 2026-12-18): bold 10 px underline tabs for max eyesight legibility */
+/* Stage 3 Proposal B v3: bold 10 px underline tabs (x = 4..236, 0.52 inactive alpha) */
 SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
-    f32 pw = 228.0f / (f32)n;
+    f32 pw = 232.0f / (f32)n;
     int i;
-    g_line(6.0f, y + 15.0f, 234.0f, y + 15.0f, 1.0f, 0.22f);
+    g_line(4.0f, y + 15.0f, 236.0f, y + 15.0f, 1.0f, 0.26f);
     for (i = 0; i < n; i++) {
-        f32 x = 6.0f + (f32)i * pw, cx = x + pw * 0.5f;
-        fit_text(cx, y, tabs[i], 10.0f, pw - 4.0f, i == cur ? 1.0f : 0.45f);
+        f32 x = 4.0f + (f32)i * pw, cx = x + pw * 0.5f;
+        fit_text(cx, y, tabs[i], 10.0f, pw - 4.0f, i == cur ? 1.0f : 0.52f);
         if (i == cur)
             g_rect(x + 3.0f, y + 13.0f, pw - 6.0f, 3.0f, 1.0f);
     }
@@ -1518,22 +1518,14 @@ static SMALL void draw_toast(int at_home)
         g_dim(1.0f);
         return;
     }
-    /* Transient Zone 4 overlay (y = 164..186): full-width wipe strictly above the y = 188 K1-K4 strip */
-    {
-        f32 y = pips >= 0 ? 166.0f : 169.0f;
-        g_mode(G_PAINT);
-        g_rect(4.0f, 164.0f, 232.0f, 22.0f, 0.0f);
-        g_mode(G_MAX);
-        g_dim(a);
-        fit_text(120.0f, y, txt, 11.5f, 220.0f, 1.0f);
-        if (pips >= 0)
-            for (i = 0; i < NALGOS(st.inst); i++) {
-                f32 x = 120.0f + ((f32)i - 0.5f * (f32)(NALGOS(st.inst) - 1)) * 10.0f;
-                if (i == pips) g_disc(x, 182.0f, 2.4f, 1.0f);
-                else g_disc(x, 182.0f, 1.1f, 0.55f);
-            }
-        g_dim(1.0f);
-    }
+    /* Zone 2 tab-row pop-up (y = 27..40): hides tab labels + active bar while keeping y = 42 rule */
+    g_mode(G_PAINT);
+    g_rect(0.0f, 25.0f, 240.0f, 19.0f, 0.0f);
+    g_mode(G_MAX);
+    g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+    g_dim(a);
+    fit_text(120.0f, 28.0f, txt, 11.5f, 220.0f, 1.0f);
+    g_dim(1.0f);
 }
 
 /* Everything drawn so far inside a disc, taken down to k (0..1): what is in front of it stands clear. */
@@ -1718,14 +1710,14 @@ static SMALL void draw_page(void)
                     i == page ? 1.0f : 0.3f);
     /* Shared Proposal B v2 hairline (y = 188) matching every sequencer screen */
     g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
-    /* Full-height centered sliders (y = 52..148) + 14.5 px values (y = 162) + 10.5 px labels (y = 198).
-     * Text fades in cleanly with ZERO vertical lift so it NEVER crosses the y = 188 hairline during transitions. */
+    /* Proposal B v3 unified sliders (y = 60..166, ink 59..171) + bottom strip (labels y=193.5, values y=215).
+     * Active column dimming (1.0 vs 0.74) shows last-touched knob without bottom underline bars. */
     for (i = 0; i < 4; i++) {
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.22f)) * 8.0f;
         f32 a = (i == active_col ? 1.0f : 0.74f) * intro;
-        f32 top = 52.0f + lift, bot = 148.0f + lift, h = bot - top;
+        f32 top = 60.0f + lift, bot = 166.0f + lift, h = bot - top;
         int v = *page_value(page, i);
         f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
@@ -1741,19 +1733,19 @@ static SMALL void draw_page(void)
             g_line(cx - 15.0f, sel, cx + 15.0f, sel, 5.0f, 1.0f);
         } else if (p->max > p->min) {            /* a column that fills (read-only BUILD has max == min) */
             f32 y = bot - col_v[i] * h;
-            g_line(cx, top, cx, bot, 2.5f, 0.3f);
+            g_line(cx, top, cx, bot, 2.5f, 0.30f);
             if (p->show_off < 0) {               /* bipolar: grows from the middle */
                 f32 mid = (top + bot) * 0.5f;
                 g_line(cx - 9.0f, mid, cx + 9.0f, mid, 2.0f, 0.5f);
-                g_line(cx, mid, cx, y, 10.0f, 1.0f);
+                g_line(cx, mid, cx, y, 10.0f, 0.96f);
             } else
-                g_line(cx, bot, cx, y, 10.0f, 1.0f);
+                g_line(cx, bot, cx, y, 10.0f, 0.96f);
             g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
         }
+        g_dim(intro);
         value_text(page, i, buf);
-        fit_text(cx, 162.0f, buf, 14.5f, 54.0f, 1.0f);
-        fit_text(cx, 198.0f, p->name, 10.5f, 54.0f, 0.88f);
-        g_line(cx - 14.0f, 228.0f, cx + 14.0f, 228.0f, 3.0f, i == active_col ? 1.0f : 0.25f);
+        fit_text(cx, 193.5f, p->name, 10.5f, 52.0f, 0.65f);
+        fit_text(cx, 215.0f, buf, 14.5f, 48.0f, 1.0f);
         g_dim(1.0f);
     }
 }
