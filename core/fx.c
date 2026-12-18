@@ -155,7 +155,7 @@ void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
     }
 }
 
-static inline f32 log2fx(f32 x)
+H1_INL f32 log2fx(f32 x)
 {
     union { f32 f; uint32_t u; } v;
     f32 m, e;
@@ -175,7 +175,7 @@ void fx_sc_init(void)
 
 f32 fx_sc_gr(void) { return sc_gr; }
 
-void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p)
+H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p)
 {
     f32 thresh = clampf(p->thresh, 0.01f, 1.0f);
     f32 ratio = clampf(p->ratio, 1.0f, 20.0f);
@@ -225,7 +225,7 @@ void fx_init(f32 sr)
 /* The read position is worked out in whole samples first and only the fraction is a float:
  * echo_w counts up for as long as the unit is on, and (f32)echo_w - delay lost the fraction
  * after about 13 minutes, then whole samples, so the echo went grainy until a restart. */
-static inline f32 echo_read(f32 delay)
+H1_INL f32 echo_read(f32 delay)
 {
     int32_t d = ifloor(delay);
     f32 fr = 1.0f - (delay - (f32)d), a, b;
@@ -244,7 +244,7 @@ void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr)
     sx_dl = dl; sx_dr = dr; sx_rl = rl; sx_rr = rr;
 }
 
-void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
+H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
     f32 x, send, fb, tgt, wet, room, dry, t;

@@ -8,22 +8,28 @@ typedef float f32;
 #define H1_PI 3.14159265f
 #define H1_TAU 6.28318531f
 
-static inline f32 clampf(f32 x, f32 lo, f32 hi) { return x < lo ? lo : (x > hi ? hi : x); }
-static inline f32 sat(f32 x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
-static inline f32 lerpf(f32 a, f32 b, f32 t) { return a + (b - a) * t; }
-static inline f32 absf(f32 x) { return x < 0.0f ? -x : x; }
-static inline f32 minf(f32 a, f32 b) { return a < b ? a : b; }
-static inline f32 maxf(f32 a, f32 b) { return a > b ? a : b; }
-static inline int32_t imin(int32_t a, int32_t b) { return a < b ? a : b; }
-static inline int32_t imax(int32_t a, int32_t b) { return a > b ? a : b; }
-static inline int32_t iclamp(int32_t x, int32_t lo, int32_t hi) { return x < lo ? lo : (x > hi ? hi : x); }
+#if defined(H1_DEVICE) && !defined(PLAT_HOST)
+#define H1_INL static inline __attribute__((always_inline))
+#else
+#define H1_INL static inline
+#endif
 
-static inline int32_t ifloor(f32 x)
+H1_INL f32 clampf(f32 x, f32 lo, f32 hi) { return x < lo ? lo : (x > hi ? hi : x); }
+H1_INL f32 sat(f32 x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); }
+H1_INL f32 lerpf(f32 a, f32 b, f32 t) { return a + (b - a) * t; }
+H1_INL f32 absf(f32 x) { return x < 0.0f ? -x : x; }
+H1_INL f32 minf(f32 a, f32 b) { return a < b ? a : b; }
+H1_INL f32 maxf(f32 a, f32 b) { return a > b ? a : b; }
+H1_INL int32_t imin(int32_t a, int32_t b) { return a < b ? a : b; }
+H1_INL int32_t imax(int32_t a, int32_t b) { return a > b ? a : b; }
+H1_INL int32_t iclamp(int32_t x, int32_t lo, int32_t hi) { return x < lo ? lo : (x > hi ? hi : x); }
+
+H1_INL int32_t ifloor(f32 x)
 {
     int32_t i = (int32_t)x;
     return (f32)i > x ? i - 1 : i;
 }
-static inline f32 fractf(f32 x) { return x - (f32)ifloor(x); }
+H1_INL f32 fractf(f32 x) { return x - (f32)ifloor(x); }
 
 /* 1/sqrt(x), x > 0: the bit trick and two Newton steps (rel. error ~5e-6) */
 static inline f32 rsqrtf(f32 x)
@@ -62,7 +68,7 @@ static inline f32 cos_turns(f32 t) { return sin_turns(t + 0.25f); }
  * Any x: below 2^-126 it is 0, above 2^126 it stays there, and not-a-number is 0. (It used to
  * trust x to be small: a decay written as exp2fx(-age * 30) wrapped the exponent bits four
  * seconds into a held note and came back as an enormous number.) */
-static inline f32 exp2fx(f32 x)
+H1_INL f32 exp2fx(f32 x)
 {
     union { f32 f; int32_t i; } v;
     int32_t n;
@@ -83,14 +89,14 @@ static inline f32 exp2fx(f32 x)
 }
 
 /* tan(x) for 0 <= x < ~1.3 (filter prewarp): Pade [3/2] */
-static inline f32 tanfx(f32 x)
+H1_INL f32 tanfx(f32 x)
 {
     f32 x2 = x * x;
     return x * (15.0f - x2) / (15.0f - 6.0f * x2);
 }
 
 /* soft clip, monotone, |y| < 1 */
-static inline f32 softclip(f32 x)
+H1_INL f32 softclip(f32 x)
 {
     if (x > 3.0f) return 1.0f;
     if (x < -3.0f) return -1.0f;
@@ -99,7 +105,7 @@ static inline f32 softclip(f32 x)
 }
 
 /* xorshift32 */
-static inline uint32_t rng_next(uint32_t *s)
+H1_INL uint32_t rng_next(uint32_t *s)
 {
     uint32_t x = *s;
     x ^= x << 13;
@@ -107,8 +113,8 @@ static inline uint32_t rng_next(uint32_t *s)
     x ^= x << 5;
     return *s = x;
 }
-static inline f32 rng_f(uint32_t *s) { return (f32)(rng_next(s) >> 8) * (1.0f / 16777216.0f); }   /* 0..1 */
-static inline f32 rng_s(uint32_t *s) { return rng_f(s) * 2.0f - 1.0f; }                            /* -1..1 */
+H1_INL f32 rng_f(uint32_t *s) { return (f32)(rng_next(s) >> 8) * (1.0f / 16777216.0f); }   /* 0..1 */
+H1_INL f32 rng_s(uint32_t *s) { return rng_f(s) * 2.0f - 1.0f; }                            /* -1..1 */
 
 /* a critically damped spring: x chases target, v is its velocity */
 static inline void spring(f32 *x, f32 *v, f32 target, f32 omega, f32 dt)

@@ -48,10 +48,10 @@ static void lava_note(Voice *v, const Blk *b)
     }
 }
 
-static inline f32 fold_sin(f32 x) { return tsin(x * 0.25f); }
-static inline f32 fold_tri(f32 x) { return 4.0f * absf(fractf(x * 0.25f + 0.25f) - 0.5f) - 1.0f; }
+H1_INL f32 fold_sin(f32 x) { return tsin(x * 0.25f); }
+H1_INL f32 fold_tri(f32 x) { return 4.0f * absf(fractf(x * 0.25f + 0.25f) - 0.5f) - 1.0f; }
 
-static void lava_render(Voice *v, const Blk *b, f32 *out, int n)
+static H1_RAM_DSP void lava_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     Svf f;
     int algo = V.algo, i;

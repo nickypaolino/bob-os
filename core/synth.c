@@ -2128,7 +2128,7 @@ SMALL void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*w
     c2_wait = wait;
 }
 
-static void voice_block(int i)
+static H1_RAM_DSP void voice_block(int i)
 {
     Voice *v = &voices[i];
     const VJob *j = &vj_tab[i];
@@ -2157,7 +2157,7 @@ static void voice_block(int i)
     v->age += j->dt;
 }
 
-static void voices_job(uint32_t mask)            /* (this is what the second core is handed) */
+static H1_RAM_DSP void voices_job(uint32_t mask)            /* (this is what the second core is handed) */
 {
     int i;
     for (i = 0; i < NVOICE; i++)
@@ -2381,12 +2381,15 @@ static void block(f32 *L, f32 *R)
     }
 
     /* Cross-instrument dual-core voice batch: single-part instruments (e.g. monophonic sequencer tracks) share
-     * zero static K state with each other, so we prepare their block() once on Core 0 and dispatch all their
-     * voices together in ONE c2_run() call (keeping Core 2 busy on multi-track patterns instead of idle). */
+     * zero static K state with each other, so we prepare their block() once on Core 0 and balance ALL batched
+     * voices across Core 0 (~45%) and Core 2 (~55%) using measured per-instrument cost weights (LPT). */
     {
+        static const uint8_t INST_COST[NINST] = {
+            5, 5, 3, 5, 4, 2, 9, 7, 6, 5, 5, 4, 5, 3, 3  /* COZY..TILT (BONK=9, URCHIN=7, TWANG=6, synths=4-5) */
+        };
         uint32_t batched_inst = 0, batched_all = 0, batched_vmask[NINST];
         uint32_t c2_other = 0;
-        int c2_pending = 0, c2_on2 = 0, split_inst = NINST, n_binst = 0, total_bv = 0;
+        int total_bv = 0;
         f32 kslide = onepole_k(5.0f / bpm, SR / (f32)CTRL);
         for (inst = 0; inst < NINST; inst++) {
             int key0 = -1, multi = 0, cnt = 0;
@@ -2425,57 +2428,46 @@ static void block(f32 *L, f32 *R)
                 batched_inst |= 1u << inst;
                 batched_vmask[inst] = vm;
                 batched_all |= vm;
-                n_binst++;
                 total_bv += cnt;
             }
         }
         if (batched_all) {
             uint32_t mine = 0;
-            if (c2_run && n_binst >= 2) {
-                /* Split by instrument in 0..NINST-1 order: Core 0 renders+mixes+posts 0..split-1
-                 * (~1/3 of voices + post/sends) IN PARALLEL while Core 2 renders split..NINST-1 (~2/3). */
-                int want0 = total_bv / 3;        /* target Core 0 voices; rest go to Core 2 */
-                int cum = 0;
-                if (want0 < 1) want0 = 1;
-                for (inst = 0; inst < NINST; inst++) {
-                    uint32_t vm = batched_vmask[inst];
-                    int cnt = 0;
-                    if (!vm) continue;
-                    for (i = 0; i < NVOICE; i++) if (vm >> i & 1u) cnt++;
-                    if (split_inst == NINST && (cum + cnt <= want0 || cum == 0)) {
-                        mine |= vm;
-                        cum += cnt;
-                    } else {
-                        if (split_inst == NINST) split_inst = inst;
-                        c2_other |= vm;
-                    }
-                }
-                if (c2_other) {
-                    c2_on2 = c2_run(voices_job, c2_other);
-                    c2_pending = 1;
-                    voices_job(mine);            /* do NOT wait yet: mix & post 0..split-1 first! */
-                } else {
-                    voices_job(mine);
-                }
-            } else if (c2_run && total_bv >= 2) {
-                /* Single batched instrument (e.g. poly chord): 2/3 to Core 2, wait before mixing */
-                int nv = 0;
-                for (i = 0; i < NVOICE; i++)
+            if (c2_run && total_bv >= 2) {
+                uint8_t vidx[NVOICE], vcost[NVOICE];
+                int nv = 0, k, w0 = 0, w2 = 0, on2;
+                for (i = 0; i < NVOICE; i++) {
                     if (batched_all >> i & 1u) {
-                        if (nv % 3 != 0) c2_other |= 1u << i;
-                        else mine |= 1u << i;
+                        uint8_t c = INST_COST[PART_INST(voices[i].part)];
+                        for (k = nv; k > 0 && vcost[k - 1] < c; k--) {
+                            vidx[k] = vidx[k - 1];
+                            vcost[k] = vcost[k - 1];
+                        }
+                        vidx[k] = (uint8_t)i;
+                        vcost[k] = c;
                         nv++;
                     }
+                }
+                /* LPT greedy balance: ~55% of voice weight to Core 2, ~45% to Core 0 (Core 0 also mixes + runs FX) */
+                for (k = 0; k < nv; k++) {
+                    if (w2 * 9 <= w0 * 11) {
+                        c2_other |= 1u << vidx[k];
+                        w2 += vcost[k];
+                    } else {
+                        mine |= 1u << vidx[k];
+                        w0 += vcost[k];
+                    }
+                }
                 if (c2_other) {
-                    c2_on2 = c2_run(voices_job, c2_other);
-                    voices_job(mine);
-                    if (!c2_on2 || c2_wait() != 0)
-                        voices_job(c2_other);
+                    on2 = c2_run(voices_job, c2_other);
+                    H1_FAR(voices_job)(mine);
+                    if (!on2 || c2_wait() != 0)
+                        H1_FAR(voices_job)(c2_other);
                 } else {
-                    voices_job(mine);
+                    H1_FAR(voices_job)(mine);
                 }
             } else {
-                voices_job(batched_all);
+                H1_FAR(voices_job)(batched_all);
             }
         }
 
@@ -2492,11 +2484,6 @@ static void block(f32 *L, f32 *R)
         int np = 0, p, j, in_hand = inst == cur_i, has_live = 0, has_trk = 0;
         int is_batched = (int)(batched_inst >> inst & 1u);
         uint32_t tmask = 0;                      /* the tracks its voices are on (bit NTRK: none) */
-        if (c2_pending && (inst >= split_inst || (!is_batched && (imask >> inst & 1u)))) {
-            c2_pending = 0;
-            if (!c2_on2 || c2_wait() != 0)
-                voices_job(c2_other);
-        }
         if (imask >> inst & 1u)
             r->linger = LINGER;
         else if (!in_hand) {
@@ -2566,11 +2553,11 @@ static void block(f32 *L, f32 *R)
                     }
                 if (other) {
                     int on2 = c2_run(voices_job, other);
-                    voices_job(mine);
+                    H1_FAR(voices_job)(mine);
                     if (!on2 || c2_wait() != 0)  /* it did not take them, or it dropped them: here, then */
-                        voices_job(other);
+                        H1_FAR(voices_job)(other);
                 } else
-                    voices_job(mine);
+                    H1_FAR(voices_job)(mine);
             }
             for (i = 0; i < NVOICE; i++) {
                 Voice *v = &voices[i];
@@ -2715,11 +2702,6 @@ static void block(f32 *L, f32 *R)
             }
         }
     }
-    if (c2_pending) {
-        c2_pending = 0;
-        if (!c2_on2 || c2_wait() != 0)
-            voices_job(c2_other);
-    }
     }
 
     /* Nothing below hearing goes on from here: an offset or a rumble is not a sound, but it is level, and it
@@ -2762,7 +2744,7 @@ static void block(f32 *L, f32 *R)
         for (k = 0; k < 4; k++)
             lay_fx.fx[k] = mfx[k];
         lay_fx_on = 0;
-        fx_block(L, R, &lay_fx, bpm);
+        H1_FAR(fx_block)(L, R, &lay_fx, bpm);
     } else if (layers() && nlev > 0) {
         int k, turned = 0;
         for (k = 0; k < 4; k++) {
@@ -2778,14 +2760,14 @@ static void block(f32 *L, f32 *R)
         } else if (turned && ui_page() == PG_FX) {
             for (k = 0; k < 4; k++) lay_fx.fx[k] = st.ip[cur_i].fx[k];
         }
-        fx_block(L, R, &lay_fx, bpm);
+        H1_FAR(fx_block)(L, R, &lay_fx, bpm);
     } else {
         lay_fx_on = 0;
-        fx_block(L, R, &st.ip[cur_i], bpm);
+        H1_FAR(fx_block)(L, R, &st.ip[cur_i], bpm);
     }
     if (sc_on > 0.0f) {
         const int keyed = sc.src >= 0 && sc.src < NTRK;
-        fx_sc_block(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
+        H1_FAR(fx_sc_block)(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
     }
     if (punch_mask || fx_punch_active())
         fx_punch_block(L, R, punch_mask, bpm);

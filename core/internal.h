@@ -23,8 +23,16 @@
 /* big zeroed buffers: the device puts them in its .pool RAM (fm1-base PLAT_POOL) */
 #if defined(H1_DEVICE) && !defined(PLAT_HOST)
 #define H1_POOL __attribute__((section(".pool")))
+#define H1_RAM_DSP __attribute__((section(".c1_text")))
+static inline __attribute__((always_inline)) void *h1_far_ptr(void *fn) {
+    void *volatile p = fn;
+    return p;
+}
+#define H1_FAR(fn) ((__typeof__(&(fn)))h1_far_ptr((void *)&(fn)))
 #else
 #define H1_POOL
+#define H1_RAM_DSP
+#define H1_FAR(fn) (&(fn))
 #endif
 
 /* ---- voices --------------------------------------------------------------------------- */
