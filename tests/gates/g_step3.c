@@ -486,7 +486,7 @@ static void hold_rec(void)
     before = seq_live_pat(0)->step_used;
     press(H1_BTN_REC);
     go(160);                                      /* about a second */
-    gate_result(seq_live_pat(0)->step_used == before && shown("LET GO: CLEAR KIK"), "step3", "held_rec_clears_nothing_yet", "steps", seq_live_pat(0)->step_used);
+    gate_result(seq_live_pat(0)->step_used == before && shown("LET GO: CLEAR BD"), "step3", "held_rec_clears_nothing_yet", "steps", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_PLAY);
     rel(H1_BTN_REC);
     gate_result(before == 4 && seq_live_pat(0)->step_used == before && ui_seq_rec() >= 2, "step3", "play_during_the_hold_keeps_the_notes", "steps", seq_live_pat(0)->step_used);

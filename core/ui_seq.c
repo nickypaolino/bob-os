@@ -7,8 +7,8 @@
 
 static const char NOTE_NM[12][3] = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
 static const char SPD_NM[SQ_NSPEED][4] = {"1/8","1/4","1/2","3/4","X1","3/2","X2"};
-/* Drum lanes are the drum types, lane = note % 12, the same enum in BONK and TILT. Three letters a lane. */
-static const char LANE_NM[SQ_NLANE * 3 + 1] = "KIKRIMSNRCLPLTMMTMCHHHTMSHKCOWOHHCRS";
+/* Drum lanes are the drum types, lane = note % 12, the same enum in BONK and TILT (2-char standard names). */
+static const char LANE_NM[SQ_NLANE][3] = {"BD","RM","SD","CP","LT","MT","CH","HT","SH","CB","OH","CR"};
 static const char RAT_NM[3][5] = {"1/16","1/32","1/64"};
 
 /* The trig conditions K1 steps through on the trig screen's second page */
@@ -55,16 +55,11 @@ APART static void cond_name(char *d, uint8_t c)
     }
 }
 
-/* (one name at a time: copy it before asking for another) */
 APART const char *ui_seq_lane_name(int inst, int algo, int lane)
 {
-    static char nm[4];
-    int i;
     (void)inst;
     (void)algo;
-    for (i = 0; i < 3; i++)
-        nm[i] = LANE_NM[(lane < SQ_NLANE ? lane : 0) * 3 + i];
-    return nm;
+    return LANE_NM[lane >= 0 && lane < SQ_NLANE ? lane : 0];
 }
 
 APART static char *fmt_trk(char *d, uint8_t trk, uint8_t inst)
@@ -176,7 +171,7 @@ APART static void draw_header(const UiSeqView *v, const char *title, const char 
         g_rect(196.0f, 5.0f, 38.0f, 16.0f, 0.30f);
         g_text(215.0f, 9.0f, "FILL", 8.0f, 1.6f, 1.0f, 1);
     } else if (ctx && ctx[0]) {
-        draw_fit(234.0f, 8.0f, ctx, 12.0f, 112.0f, 0.84f, 2);
+        draw_fit(234.0f, 8.0f, ctx, 12.0f, 114.0f, 0.85f, 2);
     }
     if (!fill_down && v->mode == UISQ_GRID && v->rec_mode == 2)
         g_disc(122.0f, 13.0f, 3.8f, 1.0f);       /* LIVE REC dot cleanly in header center gap */
@@ -228,13 +223,11 @@ SMALL static void draw_grid(const UiSeqView *v)
     int i;
     fmt_trk(title, v->trk, tr->inst);
     if (tr->is_drum) {
-        p = u_puts(sub, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
+        p = u_puts(sub, insts[tr->inst]->algo[tr->algo]);
+        p = u_puts(p, " ");
+        p = u_puts(p, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
         if (SEQ_LMUTE(tr) >> v->lane & 1u)
             u_puts(p, " M");
-        else {
-            p = u_puts(p, " ");
-            u_puts(p, insts[tr->inst]->algo[tr->algo]);
-        }
     } else {
         u_puts(sub, insts[tr->inst]->algo[tr->algo]);
     }
@@ -421,9 +414,9 @@ SMALL static void draw_euclid(const UiSeqView *v)
 
     fmt_trk(title, v->trk, tr->inst);
     if (tr->is_drum) {
-        p = u_puts(sub, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
+        p = u_puts(sub, insts[tr->inst]->algo[tr->algo]);
         p = u_puts(p, " ");
-        u_puts(p, insts[tr->inst]->algo[tr->algo]);
+        u_puts(p, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
     } else {
         u_puts(sub, insts[tr->inst]->algo[tr->algo]);
     }
@@ -481,7 +474,7 @@ SMALL static void draw_trig(const UiSeqView *v)
     const SeqTrack *tr = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     const SeqStep *stp = seq_step_get(pat, v->trk, v->step);
     static const char *const EDIT_TABS[3] = {"SOUND", "TRIG", "COND"};
-    char title[16], sub[20], s0[10], s1[10], s2[10], s3[10], *p;
+    char title[16], sub[32], s0[10], s1[10], s2[10], s3[10], *p;
     int micro = stp ? stp->micro : 0;
     const char *lbl[4], *val[4];
     f32 frac[4];
@@ -490,7 +483,13 @@ SMALL static void draw_trig(const UiSeqView *v)
     if (v->step + 1u < 10u) *p++ = '0';
     u_puti(p, (int)v->step + 1);
     p = u_puts(sub, "T"); p = u_puti(p, (int)v->trk + 1); p = u_puts(p, " ");
-    u_puts(p, tr->is_drum ? ui_seq_lane_name(tr->inst, tr->algo, v->lane) : insts[tr->inst]->name);
+    if (tr->is_drum) {
+        p = u_puts(p, insts[tr->inst]->algo[tr->algo]);
+        p = u_puts(p, " ");
+        u_puts(p, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
+    } else {
+        u_puts(p, insts[tr->inst]->name);
+    }
     draw_header(v, title, sub);
     ui_draw_pills(27.0f, EDIT_TABS, 3, v->trig_page ? 2 : 1);
 
@@ -548,7 +547,11 @@ SMALL static void draw_sound(const UiSeqView *v)
         orig_fresh = 0;
     }
     fmt_trk(title, v->trk, tr->inst);
-    draw_header(v, title, tr->is_drum ? ui_seq_lane_name(tr->inst, tr->algo, v->lane) : def->algo[tr->algo]);
+    {
+        char sub[32], *sp = u_puts(sub, def->algo[tr->algo]);
+        if (tr->is_drum) { sp = u_puts(sp, " "); u_puts(sp, ui_seq_lane_name(tr->inst, tr->algo, v->lane)); }
+        draw_header(v, title, sub);
+    }
     ui_draw_pills(27.0f, EDIT_TABS, 3, 0);
     for (i = 0; i < 4; i++) {
         u_puti(num[i], k[i]);

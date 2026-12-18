@@ -613,8 +613,8 @@ static void black_keys(void)
     key_tap(13);                                  /* F#4: a black key is the drum it picks (BK_LANE: lane 4, the low tom), as with REC off */
     gate_result(lane_steps(0, 4) == 1, "ui_seq", "live_rec_records_a_black_key", "steps", lane_steps(0, 4));
 
-    gate_result(!strcmp(ui_seq_lane_name(6, 0, 4), "LTM") && !strcmp(ui_seq_lane_name(6, 0, 6), "CHH") &&
-                !strcmp(ui_seq_lane_name(14, 3, 10), "OHH") && !strcmp(ui_seq_lane_name(14, 3, 1), "RIM"),
+    gate_result(!strcmp(ui_seq_lane_name(6, 0, 4), "LT") && !strcmp(ui_seq_lane_name(6, 0, 6), "CH") &&
+                !strcmp(ui_seq_lane_name(14, 3, 10), "OH") && !strcmp(ui_seq_lane_name(14, 3, 1), "RM"),
                 "ui_seq", "drum_names_are_the_drums", "ok", 0);
 }
 
