@@ -290,12 +290,17 @@ static void input(void)
 static void lights(void)
 {
     uint32_t b = h1_button_leds(), kl = h1_key_leds(), kh = h1_key_leds_hi(), km = h1_key_leds_mid(), i;
+    int red = h1_play_red();
     memset(panel.led, 0, sizeof panel.led);
     for (i = 0; i < NB + NKEY; i++) {
         uint8_t q = led_pos[i];
         if (q == 0xFF) continue;
         if (i < NB) {
-            if (b >> i & 1u) panel.led[q >> 2][q & 3u] = (i == H1_BTN_PLAY) ? 255 : RF_LED_MID;
+            if (i == H1_BTN_PLAY) {
+                if (red) panel.led[q >> 2][q & 3u] = 255;
+            } else if (b >> i & 1u) {
+                panel.led[q >> 2][q & 3u] = RF_LED_MID;
+            }
         } else {
             uint32_t bit = 1u << (i - NB);
             if (kh & bit) panel.led[q >> 2][q & 3u] = 255;
@@ -303,6 +308,7 @@ static void lights(void)
             else if (km & bit) panel.led[q >> 2][q & 3u] = RF_LED_DIM;
         }
     }
+    panel.led_play_green = (!red && (b >> H1_BTN_PLAY & 1u)) ? 255 : 0;
 }
 
 /* the core's palette into RGB565 as the panel is sent it, high byte first */
