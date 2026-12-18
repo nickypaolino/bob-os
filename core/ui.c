@@ -1678,8 +1678,8 @@ static SMALL void draw_page(void)
     char buf[28];
     int i, j, has_pills = (page == PG_FX || page == PG_KEYS || is_glo_tab(page));
     f32 intro = ease_out(page_t / 0.22f);
-    /* Proposal B Header (y = 5..22): bold 17 px title + 10 px underline tabs at y = 28 */
-    g_text(8.0f, 5.0f, pd->title, 17.0f, 2.4f, 1.0f, 0);
+    /* Proposal B v2 Header (y = 5..21): bold 16 px title + 10 px underline tabs at y = 27 */
+    g_text(6.0f, 5.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
     if (page == PG_FX) {
         if (ui_seq_away()) {
             uint8_t ti, ta;
@@ -1688,16 +1688,16 @@ static SMALL void draw_page(void)
             p = put_i(p, (int)ui_seq_trk() + 1);
             p = put_s(p, " ");
             put_s(p, insts[ti]->name);
-            g_text(232.0f, 9.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
+            g_text(234.0f, 8.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
         }
-        ui_draw_pills(28.0f, FX_TABS, 2, 0);
+        ui_draw_pills(27.0f, FX_TABS, 2, 0);
     } else if (page == PG_KEYS) {
-        ui_draw_pills(28.0f, SEL_TABS, 2, 1);
+        ui_draw_pills(27.0f, SEL_TABS, 2, 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
         if (page == PG_RESET && reset_pick)
-            g_text(232.0f, 8.0f, "SAVE: OK", 11.5f, 1.65f, 1.0f * intro, 2);
-        ui_draw_pills(28.0f, GLO_TABS, 5, gt);
+            g_text(234.0f, 8.0f, "SAVE: OK", 11.5f, 1.65f, 1.0f * intro, 2);
+        ui_draw_pills(27.0f, GLO_TABS, 5, gt);
     } else if (ui_seq_away() && (page == PG_ENV || page == PG_LFO || page == PG_ARP)) {
         uint8_t ti, ta;
         char *p = put_s(buf, "T");
@@ -1705,21 +1705,22 @@ static SMALL void draw_page(void)
         p = put_i(p, (int)ui_seq_trk() + 1);
         p = put_s(p, " ");
         put_s(p, insts[ti]->name);
-        g_text(232.0f, 9.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
+        g_text(234.0f, 8.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
     }
     if (!has_pills && !(ui_seq_away() && (page == PG_ENV || page == PG_LFO || page == PG_ARP)))
         for (i = 1; i < PG_BUTTONS; i++)         /* panel map only on standalone HOME pages */
             rsquare(168.0f + (f32)PAGE_AT[i][0] * 10.0f, 7.0f + (f32)PAGE_AT[i][1] * 10.0f, 7.0f,
                     i == page ? 1.0f : 0.3f);
-    /* Shared Proposal B hairline (y = 188) matching every sequencer screen */
-    g_line(6.0f, 188.0f, 234.0f, 188.0f, 1.2f, 0.30f);
-    /* Full-height centered sliders (y = 54..146) + 17.5 px values (y = 156) + 12.5 px labels (y = 196) */
+    /* Shared Proposal B v2 hairline (y = 188) matching every sequencer screen */
+    g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
+    /* Full-height centered sliders (y = 52..148) + 14.5 px values (y = 162) + 10.5 px labels (y = 198).
+     * Text fades in cleanly with ZERO vertical lift so it NEVER crosses the y = 188 hairline during transitions. */
     for (i = 0; i < 4; i++) {
         const ParamDef *p = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.24f)) * 22.0f;
-        f32 a = (i == active_col ? 1.0f : 0.72f) * intro;
-        f32 top = 54.0f + lift, bot = 146.0f + lift, h = bot - top;
+        f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.22f)) * 8.0f;
+        f32 a = (i == active_col ? 1.0f : 0.74f) * intro;
+        f32 top = 52.0f + lift, bot = 148.0f + lift, h = bot - top;
         int v = *page_value(page, i);
         f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
@@ -1745,9 +1746,9 @@ static SMALL void draw_page(void)
             g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
         }
         value_text(page, i, buf);
-        fit_text(cx, 156.0f + lift, buf, 17.5f, 54.0f, 1.0f);
-        fit_text(cx, 196.0f + lift, p->name, 12.5f, 52.0f, 0.90f);
-        g_line(cx - 14.0f, 231.0f, cx + 14.0f, 231.0f, 3.0f, i == active_col ? 1.0f : 0.25f);
+        fit_text(cx, 162.0f, buf, 14.5f, 54.0f, 1.0f);
+        fit_text(cx, 198.0f, p->name, 10.5f, 54.0f, 0.88f);
+        g_line(cx - 14.0f, 228.0f, cx + 14.0f, 228.0f, 3.0f, i == active_col ? 1.0f : 0.25f);
         g_dim(1.0f);
     }
 }
@@ -2024,6 +2025,7 @@ SMALL const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
 uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
+uint32_t h1_key_leds_hi(void)  { return ui_seq_active() ? ui_seq_key_leds_hi() : 0u; }
 
 uint32_t h1_key_leds(void)
 {

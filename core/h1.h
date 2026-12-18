@@ -78,8 +78,9 @@ const uint8_t *h1_panel(void);                   /* the picture as the panel has
 void h1_while_drawing(void (*fn)(void));
 
 /* lights */
-uint32_t h1_key_leds(void);                      /* bit k = key k */
-uint32_t h1_key_leds_mid(void);                  /* keys lit at half (the sequencer's beat marks) */
+uint32_t h1_key_leds(void);                      /* bit k = key k (normal ON -> mid tier on hardware) */
+uint32_t h1_key_leds_mid(void);                  /* secondary guides (beats, empty tracks -> dim tier) */
+uint32_t h1_key_leds_hi(void);                   /* bright accents ONLY (playhead, solo -> bright tier) */
 uint32_t h1_button_leds(void);                   /* bit b = H1_BTN_b */
 
 /* saved state: one blob. dirty() says it changed and may be written (then call saved()). */

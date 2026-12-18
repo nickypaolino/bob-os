@@ -763,9 +763,16 @@ void app_frame(void)
     pf.send += US(t2 - t1);
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
-    plat_glow(1);
-    plat_leds(h1_button_leds(), h1_key_leds());
-    plat_lights_mid(0, h1_key_leds_mid());
+    {                                            /* calm 3-tier LEDs: bright = playhead/solo/PLAY green, mid = normal ON, dim = guides (glow 1) */
+        uint32_t btn = h1_button_leds(), play = 1u << B_PLAY;
+        uint32_t b_hi = (btn & play) ? LED_PLAY_GREEN : 0u;
+        uint32_t b_mid = btn & ~play;
+        uint32_t b_dim = ((1u << NB) - 1u) & ~btn;
+        uint32_t k_all = h1_key_leds(), k_hi = h1_key_leds_hi(), k_dim = h1_key_leds_mid();
+        b_dim = (b_dim & ~play) | ((b_dim & play) ? LED_PLAY_GREEN : 0u);
+        plat_lights(b_hi, k_hi, b_dim, k_dim, 1);
+        plat_lights_mid(b_mid, k_all & ~k_hi);
+    }
     speak();
     /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The
      * loop goes into its ring a page a frame, playing or not (ring_step). */

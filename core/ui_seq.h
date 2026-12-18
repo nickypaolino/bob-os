@@ -63,7 +63,8 @@ uint32_t ui_seq_key_leds(void);
 void     ui_seq_open_chain(void);        /* SEQ re-tap: GRID -> PATTERNS -> EUCLID -> GRID */
 void     ui_seq_open_side(int from_home);/* FX re-tap: open SIDECHAIN (tab 2 of FX) */
 void     ui_seq_open_tracks(int from_home); /* SEL: open TRACKS (tab 1 of SEL) */
-uint32_t ui_seq_key_leds_mid(void);      /* the keys lit at half */
+uint32_t ui_seq_key_leds_mid(void);      /* secondary guides (beats, other lanes, empty tracks) */
+uint32_t ui_seq_key_leds_hi(void);       /* bright accents ONLY (moving playhead, soloed tracks) */
 uint8_t  ui_seq_orig(int knob);            /* SOUND / TRACKS: where knob 0..3 stood when the page (or its track) opened */
 uint8_t  ui_seq_act(int trk);              /* TRACKS: how brightly track trk's activity mark glows now (0 off .. 9) */
 int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */

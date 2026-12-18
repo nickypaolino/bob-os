@@ -54,7 +54,8 @@ void *memmove(void *d, const void *s, size_t_ n)
 #define NB 14                            /* button labels: FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+ */
 #define NE 8                             /* knob roles: SELECT ALGORITHM PRESETS K1..K4, then MASTER */
 #define FLASH_SIZE 0x100000u
-#define RF_LED_MID 96                    /* a half-lit key, as base/host/rfm1.c lights one */
+#define RF_LED_DIM 40                    /* dim guide tier (beats, empty heard tracks) */
+#define RF_LED_MID 96                    /* calm normal ON tier (steps, heard tracks, unmuted lanes) */
 #define LOOP_AT 0x8000u                  /* (the state from 0, the loop from here) */
 #define ABI 6u
 
@@ -288,16 +289,19 @@ static void input(void)
 
 static void lights(void)
 {
-    uint32_t b = h1_button_leds(), kl = h1_key_leds(), km = h1_key_leds_mid(), i;
+    uint32_t b = h1_button_leds(), kl = h1_key_leds(), kh = h1_key_leds_hi(), km = h1_key_leds_mid(), i;
     memset(panel.led, 0, sizeof panel.led);
     for (i = 0; i < NB + NKEY; i++) {
         uint8_t q = led_pos[i];
-        int on = i < NB ? (int)(b >> i & 1u) : (int)(kl >> (i - NB) & 1u);
-        int mid = i >= NB && (int)(km >> (i - NB) & 1u);     /* the sequencer's beat marks, at half */
-        if (q != 0xFF && on)
-            panel.led[q >> 2][q & 3u] = 255;
-        else if (q != 0xFF && mid)
-            panel.led[q >> 2][q & 3u] = RF_LED_MID;
+        if (q == 0xFF) continue;
+        if (i < NB) {
+            if (b >> i & 1u) panel.led[q >> 2][q & 3u] = (i == H1_BTN_PLAY) ? 255 : RF_LED_MID;
+        } else {
+            uint32_t bit = 1u << (i - NB);
+            if (kh & bit) panel.led[q >> 2][q & 3u] = 255;
+            else if (kl & bit) panel.led[q >> 2][q & 3u] = RF_LED_MID;
+            else if (km & bit) panel.led[q >> 2][q & 3u] = RF_LED_DIM;
+        }
     }
 }
 
