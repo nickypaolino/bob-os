@@ -278,10 +278,10 @@ SMALL static void draw_grid(const UiSeqView *v)
                7.0f, 1.0f, 0.55f, 1);
     }
 
-    if (v->hold_step != 0xFFu || v->rec_mode == 2) { /* a step held, or LIVE REC: the knobs are the sound */
+    if (v->hold_step != 0xFFu || v->rec_mode == 2 || step_cursor) { /* held step, M2 cursor (Option 1), or LIVE REC: sound locks */
         const InstDef *def = insts[tr->inst];
-        const int held = v->hold_step != 0xFFu;
-        const uint8_t at = held ? v->hold_step : v->play_step;
+        const int held = (v->hold_step != 0xFFu) || (step_cursor && v->rec_mode != 2);
+        const uint8_t at = v->hold_step != 0xFFu ? v->hold_step : (step_cursor && v->rec_mode != 2) ? v->step : v->play_step;
         uint8_t k[4], lk;
         char num[4][8], nm[24];
         sound_knobs(pat, v->trk, v->lane, k);
@@ -297,11 +297,15 @@ SMALL static void draw_grid(const UiSeqView *v)
                 k[i] = live_val[i];
             u_puti(num[i], k[i]);
         }
-        if (held) {
+        if (v->hold_step != 0xFFu) {
             static const char *const HELD[] = {"OCT-: COPY  OCT+: PASTE", "EDIT: TAKE OFF ITS LOCKS"};
             p = u_puts(nm, "STEP "); p = u_puti(p, (int)v->hold_step + 1); u_puts(p, ": TURN TO LOCK");
             g_text(120.0f, 174.0f, nm, 8.0f, 1.3f, 1.0f, 1);
             g_text(120.0f, 185.0f, take_turns(HELD, 2), 6.0f, 0.9f, 0.7f, 1);
+        } else if (held) {
+            p = u_puts(nm, "S"); if (at + 1u < 10u) *p++ = '0'; p = u_puti(p, (int)at + 1); u_puts(p, " LOCKS");
+            g_rect(8.0f, 176.0f, 82.0f, 13.0f, 0.92f);
+            g_mode(G_PAINT); g_text(49.0f, 179.0f, nm, 7.5f, 1.2f, 0.0f, 1); g_mode(G_MAX);
         }
         draw_strip4(def->knob[0], num[0], def->knob[1], num[1], def->knob[2], num[2], def->knob[3], num[3]);
         return;
@@ -1388,7 +1392,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             uisq.mode = UISQ_NONE;
             return 1;
         }
-        if (uisq.mode != UISQ_GRID) { uisq.mode = UISQ_GRID; return 1; }   /* back to the grid */
+        if (uisq.mode != UISQ_GRID) { uisq.mode = UISQ_GRID; step_cursor = 0; return 1; }   /* back to the grid */
+        if (step_cursor) { step_cursor = 0; return 1; } /* HOME dismisses M2 auto-lock cursor back to LEN/SPD/SWG/PAT */
         uisq.mode = UISQ_NONE;                       /* (from the grid: out) */
         held_drop();
         fill_down = 0;
@@ -1902,6 +1907,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             return 1;
         }
         uisq.trk = (uint8_t)iclamp((int)uisq.trk + (d > 0 ? 1 : -1), 0, SQ_NTRK - 1);
+        step_cursor = 0;
         {
             uint8_t tl = seq_live_pat(uisq.pat)->trk[uisq.trk].len;
             if (tl > 0u && uisq.step >= tl) uisq.step = (uint8_t)(tl - 1u);
@@ -1937,6 +1943,10 @@ SMALL int ui_seq_encoder(int enc, int d)
                 if (put_lock(pat, uisq.trk, s, k, iclamp(step_knob(pat, s, k) + step, 0, 100)))
                     held_used |= (uint16_t)(1u << i);
             }
+    } else if (uisq.mode == UISQ_GRID && enc >= H1_ENC_K1 && enc <= H1_ENC_K4 && step_cursor && uisq.rec_mode != 2) {
+        int k = enc - H1_ENC_K1, step = seq_accel(enc, d);      /* Option 1: M2 cursor auto-lock aimed step on K1-K4 */
+        undo_mark(UNDO_TAG(U_LOCK, uisq.trk, 128u + uisq.step));
+        put_lock(pat, uisq.trk, uisq.step, k, iclamp(step_knob(pat, uisq.step, k) + step, 0, 100));
     } else if (uisq.mode == UISQ_GRID && uisq.rec_mode == 2 && enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
         int k = enc - H1_ENC_K1, step = seq_accel(enc, d);      /* LIVE REC: the sound, written as it passes */
         uint8_t v[4], *s_;
@@ -2060,10 +2070,11 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         }
     } else if (enc == H1_ENC_ALGO) {
         val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = def->algo[tr->algo];
-    } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2))) {
-        uint8_t kn[4];                               /* the sound (a held step's lock, else the track's) */
+    } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || step_cursor || uisq.rec_mode == 2))) {
+        uint8_t kn[4];                               /* the sound (held step or M2 cursor lock, else track sound) */
+        uint8_t at = held_here() ? (uisq.hold_step != 0xFFu ? uisq.hold_step : (uint8_t)(hold_page * 16u)) : uisq.step;
         sound_knobs(pat, uisq.trk, uisq.lane, kn);
-        val = uisq.mode == UISQ_GRID && held_here() ? step_knob(pat, uisq.hold_step != 0xFFu ? uisq.hold_step : (uint8_t)(hold_page * 16u), k) : kn[k];
+        val = uisq.mode == UISQ_GRID && (held_here() || (step_cursor && uisq.rec_mode != 2)) ? step_knob(pat, at, k) : kn[k];
         b = 100; nm = def->knob[k];
         u_puti(d, val);
     } else if (uisq.mode == UISQ_GRID) {

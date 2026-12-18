@@ -328,12 +328,24 @@ static void sequencer_controls_report(void)
     enter_plain();
     v = h1_control(H1_ENC_PRESET, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "TRACK") && v == 1 && lo == 1 && hi == 8, "controls", "seq_presets_reports_the_track", "v", v);
-    /* M2 (SELECT) in SEQ: STEP cursor on GRID/TRIG, drum LANE on drum SOUND/EUCLID/TRACKS */
+    /* M2 (SELECT) in SEQ: STEP cursor on GRID/TRIG (Option 1: K1-K4 immediately lock aimed step; HOME dismisses),
+     * drum LANE on drum SOUND/EUCLID/TRACKS. */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "STEP") && v == 1 && lo == 1 && hi == trk_len(0), "controls", "seq_select_reports_step_cursor_on_grid", "v", v);
     h1_encoder(H1_ENC_SELECT, 4); go(3);
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(v == 5 && tx && !strcmp(tx, "S5"), "controls", "seq_select_moves_step_cursor", "v", v);
+    {
+        uint8_t lk = 0;
+        int k0 = h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
+        h1_encoder(H1_ENC_K1, 5); go(3);
+        gate_result(nm && strcmp(nm, "LEN") != 0 && seq_lock_get(seq_live_pat(0), 0, 4, 0, &lk) && lk != (uint8_t)k0,
+                    "controls", "m2_cursor_k1_locks_aimed_step", "lk", lk);
+        tap_b(H1_BTN_HOME); go(3);               /* HOME dismisses M2 cursor back to LEN/SPD/SWG/PAT */
+        h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
+        gate_result(ui_seq_mode() == UISQ_GRID && nm && !strcmp(nm, "LEN"),
+                    "controls", "home_dismisses_m2_cursor_back_to_len", "mode", ui_seq_mode());
+    }
     tap_b(H1_BTN_EDIT); go(3);                   /* SOUND on drum T1: M2 picks drum lane */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LANE") && lo == 1 && hi == 11 && v == 1, "controls", "seq_select_reports_drum_lane_on_sound", "v", v);
