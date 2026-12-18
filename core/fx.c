@@ -268,7 +268,8 @@ H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
             else { l[n] = a - s[0][1]; r[n] = b - s[1][1]; }
         }
     } else {
-        s[0][0] = s[0][1] = s[1][0] = s[1][1] = 0.0f;
+        s[0][0] = s[0][1] = l[CTRL - 1];
+        s[1][0] = s[1][1] = r[CTRL - 1];
     }
 }
 
