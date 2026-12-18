@@ -153,7 +153,6 @@ static uint32_t bk_last_ms;
 static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
 static uint8_t  side_from_home;                  /* 1 when SIDECHAIN was opened by FX, FX from HOME */
 static uint8_t  tracks_from_home;                /* 1 when TRACKS was opened by SEL from HOME */
-static uint8_t  keys_away;                       /* 1 when away specifically on PG_KEYS via SEQ SEL re-tap */
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
@@ -789,7 +788,7 @@ SMALL void ui_seq_init(void)
     trk_hold = -1; trk_hold_used = 0;
     bk_last_lane = 0xFFu; bk_last_ms = 0;
     away = page_down = 0;
-    side_from_home = tracks_from_home = keys_away = arp_down = 0;
+    side_from_home = tracks_from_home = arp_down = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -923,7 +922,6 @@ SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0
 SMALL void ui_seq_open_side(int from_home)
 {
     away = 0;
-    keys_away = 0;
     held_drop();
     uisq.mode = UISQ_SIDE;
     side_from_home = (uint8_t)(from_home ? 1 : 0);
@@ -932,13 +930,12 @@ SMALL void ui_seq_open_side(int from_home)
 SMALL void ui_seq_open_tracks(int from_home)
 {
     away = 0;
-    keys_away = 0;
     held_drop();
     uisq.mode = UISQ_TRACKS;
     tracks_from_home = (uint8_t)(from_home ? 1 : 0);
     side_from_home = 0;
 }
-SMALL void ui_seq_return(void) { away = 0; keys_away = 0; }
+SMALL void ui_seq_return(void) { away = 0; }
 SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
 SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
 {
@@ -1278,7 +1275,7 @@ SMALL void ui_seq_toggle(void)
     seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
-    side_from_home = tracks_from_home = keys_away = arp_down = 0;
+    side_from_home = tracks_from_home = arp_down = 0;
 }
 
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
@@ -1367,7 +1364,6 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (away) {                                      /* on a page: the transport stays the sequencer's */
         if (btn == H1_BTN_SEQ) {
             away = 0;
-            keys_away = 0;
             want_chain = 0;                          /* (back to GRID, not on to PATTERNS) */
             uisq.mode = UISQ_GRID;
             return 1;
@@ -1375,17 +1371,15 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (btn == H1_BTN_SEL) {
             away = 0;
             want_chain = 0;
-            if (keys_away) {                         /* 3-state SEL loop: GRID -> TRACKS -> KEYS -> GRID */
-                keys_away = 0;
+            if (ui_page() == PG_KEYS)                /* 3-state SEL loop: GRID -> TRACKS -> KEYS -> GRID */
                 uisq.mode = UISQ_GRID;
-            } else {                                 /* from FX/ENV/LFO/ARP/GLO: SEL still opens TRACKS */
+            else                                     /* from FX/ENV/LFO/ARP/GLO: SEL still opens TRACKS */
                 uisq.mode = UISQ_TRACKS;
-            }
             return 1;
         }
         if (btn == H1_BTN_PLAY) { seq_play(!seq_playing()); return 1; }
         if (btn == H1_BTN_REC) return 1;
-        if (btn == H1_BTN_HOME) { away = 0; keys_away = 0; uisq.mode = UISQ_GRID; return 1; }
+        if (btn == H1_BTN_HOME) { away = 0; uisq.mode = UISQ_GRID; return 1; }
         return 0;
     }
     if (btn == H1_BTN_SAVE) {
@@ -1468,7 +1462,6 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 uisq.mode = UISQ_NONE;
                 return 4;                        /* HOME SEL re-tap -> PG_KEYS (4C-2) */
             }
-            keys_away = 1;
             return 5;                            /* SEQ SEL re-tap -> PG_KEYS away (loops back to GRID on next SEL) */
         }
         uisq.mode = UISQ_TRACKS;

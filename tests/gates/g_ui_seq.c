@@ -883,6 +883,14 @@ static void hold_sel_mute_solo(void)
     gate_result(!ui_seq_active() && ui_page() == PG_KEYS, "ui_seq", "sel_retap_in_seq_opens_keys", "page", ui_page());
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_GRID, "ui_seq", "sel_third_tap_in_seq_returns_to_grid", "mode", ui_seq_mode());
+    /* Regression: GRID -> SEL (TRACKS) -> SEL (KEYS) -> FX -> SEL must open TRACKS (no stale keys_away) */
+    tap_b(H1_BTN_SEL);                            /* TRACKS */
+    tap_b(H1_BTN_SEL);                            /* KEYS (away) */
+    tap_b(H1_BTN_FX);                             /* FX (still away, leaves PG_KEYS) */
+    tap_b(H1_BTN_SEL);                            /* must open TRACKS, not GRID */
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS && ui_page() == PG_HOME,
+                "ui_seq", "sel_from_fx_after_keys_opens_tracks", "mode", ui_seq_mode());
+    tap_b(H1_BTN_HOME);                           /* TRACKS -> GRID */
     tap_b(H1_BTN_HOME);                           /* HOME */
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_from_home_opens_tracks", "mode", ui_seq_mode());
