@@ -76,7 +76,7 @@ const PageDef pages[NPAGE] = {
     /* 0.4.0: FX for every instrument at once, a cap on the volume, the panel keys' velocity, a transpose */
     {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
               {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
-    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"EGGS", PK_ENUM, 1, 0, 0, O_ONOFF_R},
+    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"EGGS", PK_ENUM, 1, 0, 0, O_ONOFF},
                {"BUILD", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
 static uint8_t reset_pick, build_dummy, perf_on;
@@ -656,30 +656,35 @@ SMALL void h1_key(int key, int down)
         if (btn_held & (1u << H1_BTN_SEQ))
             seq_used = 1;
     }
-    if (ui_seq_live(key, down, down ? iclamp(scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID, 0, 127) : 0,
-                    KEYVEL[opt[OPT_KEYVEL]], btn_held))
-        return;
-    if (ui_seq_key(key, down, btn_held, now)) {
-        if (fx_opened && ui_seq_punching()) {    /* FX was held for a punch-in, not for its page */
-            page = fx_from;
-            fx_opened = 0;
-        }
-        if (down || !key_down[key])              /* (a key that went down as a note still gets its note off) */
+    {
+        int drum = seq_inst_is_drum(st.inst);
+        int raw_note = 53 + key + 12 * st.octave;
+        int play_note = drum ? iclamp(raw_note, 0, 127)
+                             : iclamp(scale_snap(raw_note) + opt[OPT_TRANS] - TRANS_MID, 0, 127);
+        if (ui_seq_live(key, down, down ? play_note : 0, KEYVEL[opt[OPT_KEYVEL]], btn_held))
             return;
-    }
-    if ((down || !key_down[key]) && layview_key(key, down))
-        return;
-    if (down) {
-        int note = scale_snap(53 + key + 12 * st.octave) + opt[OPT_TRANS] - TRANS_MID;
+        if (ui_seq_key(key, down, btn_held, now)) {
+            if (fx_opened && ui_seq_punching()) {    /* FX was held for a punch-in, not for its page */
+                page = fx_from;
+                fx_opened = 0;
+            }
+            if (down || !key_down[key])              /* (a key that went down as a note still gets its note off) */
+                return;
+        }
+        if ((down || !key_down[key]) && layview_key(key, down))
+            return;
+        if (down) {
+            int note = play_note;
         if (key_down[key])
             return;
         note = iclamp(note, 0, 127);
         key_down[key] = 1;
         key_note[key] = (uint8_t)note;
-        eng_post_note(1, note, KEYVEL[opt[OPT_KEYVEL]], 0);   /* (PLAY's KEY VEL: 127 unless set) */
-    } else if (key_down[key]) {
-        key_down[key] = 0;
-        eng_post(EV_NOTE_OFF, key_note[key]);
+            eng_post_note(1, note, KEYVEL[opt[OPT_KEYVEL]], 0);   /* (PLAY's KEY VEL: 127 unless set) */
+        } else if (key_down[key]) {
+            key_down[key] = 0;
+            eng_post(EV_NOTE_OFF, key_note[key]);
+        }
     }
 }
 
@@ -836,6 +841,7 @@ static APART void do_reset(int mode)
         st.glo[3] = 100;
         st.octave = 0;
         st.hud = 0;
+        seq_init();
         eng_post(EV_UNLATCH, 0);
         toast("ALL RESET", 0, 0, 0, -1);
         mark_dirty();
@@ -1191,8 +1197,39 @@ SMALL static void goto_page(int pg)
 SMALL static void set_knob(int i, int v)
 {
     uint8_t *k = &KNOBS_NOW(st.inst)[i], was = *k;
+    int delta;
     *k = (uint8_t)iclamp(v, 0, 100);
+    delta = (int)*k - (int)was;
     knob_touch[i] = 0.0f;
+    if (delta != 0) {
+        uint8_t p = seq_cur_pat();
+        const SeqPat *lp = seq_live_pat(p);
+        int s, t, need_commit = 0;
+        uint16_t algo_done = (uint16_t)(1u << st.ip[st.inst].algo);
+        for (s = 0; s < SQ_NSOUND; s++)
+            if (lp->snd[s].key != SQ_SOUND_FREE && (lp->snd[s].key >> 4) < SQ_NTRK &&
+                lp->trk[lp->snd[s].key >> 4].inst == st.inst) {
+                need_commit = 1;
+                break;
+            }
+        if (need_commit) {
+            SeqPat *ep = seq_edit_pat(p);
+            for (s = 0; s < SQ_NSOUND; s++)
+                if (ep->snd[s].key != SQ_SOUND_FREE && (ep->snd[s].key >> 4) < SQ_NTRK &&
+                    ep->trk[ep->snd[s].key >> 4].inst == st.inst)
+                    ep->snd[s].knob[i] = (uint8_t)iclamp((int)ep->snd[s].knob[i] + delta, 0, 100);
+            seq_commit_pat(p);
+        }
+        for (t = 0; t < SQ_NTRK; t++)
+            if (lp->trk[t].inst == st.inst && lp->trk[t].algo < NALGOS(st.inst)) {
+                uint8_t a = lp->trk[t].algo;
+                if (!(algo_done & (1u << a))) {
+                    uint8_t *ak = &KNOBS(st.inst, a)[i];
+                    *ak = (uint8_t)iclamp((int)*ak + delta, 0, 100);
+                    algo_done |= (uint16_t)(1u << a);
+                }
+            }
+    }
     mark_dirty();
     if (*k != was && eng_midi_fn)                /* out as CC 20-23, as they come in */
         eng_mout3(0xB0u, (uint8_t)(20 + i), (uint8_t)((*k * 127 + 50) / 100));
@@ -1755,7 +1792,7 @@ static SMALL char *put_tenths(char *d, int v10)
 /* Not SMALL: it only runs with the HUD on, and a measuring tool should not itself be slow code. Two lines:
  *   F fps  A audio avg/max %  O overran blocks  V voices sounding/cap  C cores
  *   D draw ms  S send ms  W core-2 wait us a block  K core-2 stack free  B KB a frame */
-static SMALL void draw_perf_hud(void)
+static void draw_perf_hud(void)
 {
     char b[48], *p;
     p = put_s(b, "F"); p = put_i(p, perf.fps);
@@ -2038,7 +2075,7 @@ uint32_t h1_key_leds(void)
         return layview_leds();
     if ((page == PG_SEQ || seq.write || opt[OPT_LEDS] == 1) && eng_seq_leds(&m, page == PG_SEQ, fractf(tsec * 2.2f) < 0.6f))
         return m;
-    if (opt[OPT_LEDS] == 2) {                    /* LEDS SCALE (0.4.0): the keys in the scale lit, a played one dark */
+    if (opt[OPT_LEDS] == 2 && !seq_inst_is_drum(st.inst)) { /* LEDS SCALE (0.4.0): bypassed on drum engines (#97) */
         int k, n;
         for (m = 0, k = 0; k < H1_NKEYS; k++) {
             n = 53 + k + 12 * st.octave;
@@ -2049,6 +2086,8 @@ uint32_t h1_key_leds(void)
     }
     return eng_sounding_lo();
 }
+
+int h1_seq_playing(void) { return seq_playing(); }
 
 uint32_t h1_button_leds(void)
 {

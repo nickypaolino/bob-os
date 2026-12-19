@@ -754,7 +754,7 @@ static void sidechain(void)
         tap_b(H1_BTN_EDIT);
         if (pass) {
             gate_result(ui_seq_mode() == UISQ_SIDE, "step3", "edit_tap_on_tracks_opens_the_sidechain", "mode", ui_seq_mode());
-            h1_encoder(H1_ENC_K1, -10);           /* -40 dB (from -30 dB default) */
+            h1_encoder(H1_ENC_K1, -20);           /* -40 dB (from -20 dB default) */
             h1_encoder(H1_ENC_K2, 16);            /* 20:1 */
             h1_encoder(H1_ENC_K3, 30);            /* 420 ms */
             h1_encoder(H1_ENC_K4, 60);            /* 100 % */

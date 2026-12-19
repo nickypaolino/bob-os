@@ -29,12 +29,20 @@ void smp_fit(const SmpZone *z, f32 pitch, f32 *g, f32 *t60)
     *t60 = z->t60 * exp2fx(-up * (1.0f / 24.0f));
 }
 
-void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n, int add)
+static f32 smp_mu_ram[256] H1_POOL;
+static uint8_t smp_mu_ready;
+
+H1_RAM_DSP void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n, int add)
 {
     const uint8_t *d = smp_data + z->off;
     uint32_t len = z->len, loop = z->loop, frac = r->frac & 0xFFFFu, idx = r->idx;
     f32 a = r->w[0], b = r->w[1], c = r->w[2], e = r->w[3], pre = z->pre;
     int i;
+    if (!smp_mu_ready) {
+        for (i = 0; i < 256; i++)
+            smp_mu_ram[i] = smp_mu[i];
+        smp_mu_ready = 1;
+    }
     if (inc > (8u << 16))                        /* (no zone is played that fast) */
         inc = 8u << 16;
     if (!(absf(a) < 64.0f && absf(b) < 64.0f && absf(c) < 64.0f && absf(e) < 64.0f))
@@ -50,7 +58,7 @@ void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n
             if (idx >= len)
                 idx = loop;
             if (idx < len)
-                e = smp_mu[d[idx++]] + pre * e;
+                e = smp_mu_ram[d[idx++]] + pre * e;
             else {                               /* past a plucked zone's end */
                 e *= pre;
                 if (absf(e) < 1.0e-6f)

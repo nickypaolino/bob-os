@@ -24,7 +24,7 @@ static f32 comb_f[2][NCOMB];
 static f32 tone_s[2][2], tone_k = 1.0f;
 static int tone_mode;
 static f32 SRf = 44100.0f;
-static f32 sc_env, sc_gr = 1.0f;
+static f32 sc_env, sc_gs = 1.0f, sc_gr = 1.0f;
 
 /* Punch-in master performance FX (step 1.11): hold-to-engage, off by default (bit-exact bypass).
  * Repeat runs at half rate (22.05 kHz) and borrows echo_buf ahead of echo_w (0 B extra SRAM;
@@ -170,6 +170,7 @@ H1_INL f32 log2fx(f32 x)
 void fx_sc_init(void)
 {
     sc_env = 0.0f;
+    sc_gs = 1.0f;
     sc_gr = 1.0f;
 }
 
@@ -182,8 +183,9 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 mix = sat(p->mix);
     f32 ka = onepole_k(clampf(p->attack_ms, 0.25f, 100.0f) * 0.001f, SRf);
     f32 kr = onepole_k(clampf(p->release_ms, 10.0f, 1000.0f) * 0.001f, SRf);
+    f32 kg = onepole_k(0.0045f, SRf);            /* 4.5 ms linear gain smoother: zero click/rip on synths */
     f32 slope = 1.0f - 1.0f / ratio;
-    f32 env = sc_env, last_g = 1.0f;
+    f32 env = sc_env, gs = sc_gs;
     int n;
     for (n = 0; n < CTRL; n++) {
         f32 d = maxf(absf(sl[n]), absf(sr[n])), g = 1.0f, wg;
@@ -192,13 +194,14 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
             env = 0.0f;
         if (env > thresh && slope > 0.0f)
             g = exp2fx(-slope * log2fx(env / thresh));
-        wg = 1.0f - mix + mix * g;
+        gs += (g - gs) * kg;
+        wg = 1.0f - mix + mix * gs;
         l[n] *= wg;
         r[n] *= wg;
-        last_g = g;
     }
     sc_env = env;
-    sc_gr = last_g;
+    sc_gs = gs;
+    sc_gr = gs;
 }
 
 void fx_init(f32 sr)

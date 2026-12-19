@@ -155,6 +155,7 @@ const char *h1_algo_name(int inst, int a);       /* eight per instrument, LAVA n
 void h1_ink(int inst, uint8_t rgb[3]);
 void h1_set_ink(int inst, uint8_t r, uint8_t g, uint8_t b);
 uint32_t h1_voices_active(void);
+int h1_seq_playing(void);                        /* 1 while the step sequencer is running (flash erases must wait) */
 int h1_state_asked(void);                         /* SAVE was pressed: save at once, silent or not */
 int h1_silent(void);                             /* no voice, and the output silent for half a second: flash may stall the sound */
 void h1_load(int pct);                           /* the port: the share of the block's time the last render took, for the CPU guard */

@@ -326,8 +326,8 @@ static int ring_force;                   /* a loop from OBJ_LOOP: into the ring,
 
 static uint32_t ring_off(int slot) { return RING_BASE + (uint32_t)slot * RING_SLOT_BYTES; }
 static uint32_t ring_pages(uint32_t n) { return (n + RING_PAGE - 1u) & ~(RING_PAGE - 1u); }
-static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
+static uint32_t ring_rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static void ring_wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24); }
 
 static uint32_t crc32_run(uint32_t c, const uint8_t *p, uint32_t n)   /* c: ~0 to start, ~ of it at the end */
 {
@@ -360,17 +360,17 @@ static uint32_t ring_scan(int slot, uint32_t *at, uint32_t *len, uint32_t *seq)
         return RING_FULL;
     while (o + RING_BODY <= RING_SLOT_BYTES) {
         const uint8_t *h = s + o;
-        m = rd32(h);
+        m = ring_rd32(h);
         if (m == 0xFFFFFFFFu)                        /* no header: the rest erased is room; else a cut-off save */
             return ring_blank(h, RING_SLOT_BYTES - o) ? o : RING_FULL;
-        n = rd32(h + 8);
+        n = ring_rd32(h + 8);
         if ((m != RING_MAGIC && m != RING_DEAD) || n > RING_MAX || o + RING_BODY + ring_pages(n) > RING_SLOT_BYTES)
             return RING_FULL;
-        if (m == RING_MAGIC && n >= 12u && crc32_of(h + RING_BODY, n) == rd32(h + 12)
-            && (*len == 0 || (int32_t)(rd32(h + 4) - *seq) > 0)) {
+        if (m == RING_MAGIC && n >= 12u && crc32_of(h + RING_BODY, n) == ring_rd32(h + 12)
+            && (*len == 0 || (int32_t)(ring_rd32(h + 4) - *seq) > 0)) {
             *at = o;
             *len = n;
-            *seq = rd32(h + 4);
+            *seq = ring_rd32(h + 4);
         }
         o += RING_BODY + ring_pages(n);
     }
@@ -417,10 +417,10 @@ static void ring_drop(void)
 {
     static uint8_t head[16];
     uint32_t used = RING_BODY + ring_pages(ring.at);
-    wr32(head, RING_DEAD);
-    wr32(head + 4, 0);
-    wr32(head + 8, ring.at);
-    wr32(head + 12, 0);
+    ring_wr32(head, RING_DEAD);
+    ring_wr32(head + 4, 0);
+    ring_wr32(head + 8, ring.at);
+    ring_wr32(head + 12, 0);
     ring.fill[ring.to] = plat_data_write(ring_off(ring.to) + ring.to_at, head, sizeof head) == 0
         ? ring.to_at + used : RING_FULL;
     ring.to = -1;
@@ -454,15 +454,15 @@ static void ring_step(void)
                 ring_drop();                     /* (a take moved the events under it: given up, tried anew) */
         } else {
             static uint8_t head[16];
-            wr32(head, RING_MAGIC);
-            wr32(head + 4, ring.seq + 1u);
-            wr32(head + 8, ring.len);
-            wr32(head + 12, ~ring.crc);
+            ring_wr32(head, RING_MAGIC);
+            ring_wr32(head + 4, ring.seq + 1u);
+            ring_wr32(head + 8, ring.len);
+            ring_wr32(head + 12, ~ring.crc);
             ring.fill[ring.to] = ring.to_at + RING_BODY + ring_pages(ring.len);
             if (plat_data_write(off, head, sizeof head) == 0) {
                 const uint8_t *h = plat_data(off);
-                if (h && rd32(h) == RING_MAGIC && rd32(h + 8) == ring.len
-                    && crc32_of(h + RING_BODY, ring.len) == rd32(h + 12)) {
+                if (h && ring_rd32(h) == RING_MAGIC && ring_rd32(h + 8) == ring.len
+                    && crc32_of(h + RING_BODY, ring.len) == ring_rd32(h + 12)) {
                     ring.cur = ring.to;
                     ring.cur_at = ring.to_at;
                     ring.seq++;
@@ -502,7 +502,7 @@ static void ring_step(void)
     /* stopped and silent: a slot back to erased, one 4 KiB sector a frame (each one stalls the sound for
      * ~17 ms: five in a row were a cut long enough to hear, and to see in the LEDs, #58 #64). A slot part
      * erased is full until it is done, so no save goes into it; a power-off part way leaves it to ring_start. */
-    if (h1_loop_quiet() && h1_silent()) {
+    if (h1_loop_quiet() && h1_silent() && !h1_seq_playing()) {
         if (er_slot < 0)
             for (i = 0; i < (int)RING_SLOTS; i++)
                 if (ring.fill[i] != 0 && i != ring.cur && i != ring.to) {
@@ -779,10 +779,10 @@ void app_frame(void)
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
     {                                            /* calm 3-tier LEDs: bright = playhead/solo/PLAY (red in LIVE/ARMED, green normal), mid = normal ON, dim = guides (glow 2 for daylight 1/5/9/13) */
-        uint32_t btn = h1_button_leds(), play = 1u << B_PLAY;
+        uint32_t btn = h1_button_leds(), play = 1u << B_PLAY, rec_hi = btn & (1u << B_REC);
         int red = h1_play_red();
-        uint32_t b_hi = red ? play : ((btn & play) ? LED_PLAY_GREEN : 0u);
-        uint32_t b_mid = btn & ~play;
+        uint32_t b_hi = (red ? play : ((btn & play) ? LED_PLAY_GREEN : 0u)) | rec_hi;
+        uint32_t b_mid = btn & ~(play | rec_hi);
         uint32_t b_dim = ((1u << NB) - 1u) & ~(btn | (red ? play : 0u));
         uint32_t k_all = h1_key_leds(), k_hi = h1_key_leds_hi(), k_dim = h1_key_leds_mid();
         b_dim = (b_dim & ~play) | ((b_dim & play) ? LED_PLAY_GREEN : 0u);
@@ -794,8 +794,8 @@ void app_frame(void)
      * loop goes into its ring a page a frame, playing or not (ring_step). */
     /* (and not while an echo or a reverb still rings, either: the stall cuts its tail, #58. With no note
      * sounding for half a minute, a tail that never ends does not keep a change from being saved.) */
-    h1_song_poll(h1_silent() && !h1_voices_active());
-    if (!h1_state_dirty() || h1_voices_active())
+    h1_song_poll(h1_silent() && !h1_voices_active() && !h1_seq_playing());
+    if (!h1_state_dirty() || h1_voices_active() || h1_seq_playing())
         dirty_wait = 0;
     else if (!dirty_wait) {
         dirty_wait = 1;
@@ -892,7 +892,7 @@ static void ex_step(void)
     if (ex.state == 1) {
         for (k = 0; k < H1_META_N; k++)
             b[k] = ex.meta[k];
-        wr32(b + H1_META_N, ex.n);
+        ring_wr32(b + H1_META_N, ex.n);
         ex.state = 2;
         ex_send('H', 0, 0, b, sizeof b);
     } else if (ex.state == 2) {
@@ -907,7 +907,7 @@ static void ex_step(void)
             ex.state = 3;
         ex_send('D', no, 2, ex.p + ex.at - k, k);
     } else {
-        wr32(b, ~ex.crc);
+        ring_wr32(b, ~ex.crc);
         ex.state = 0;
         ex_send('E', 0, 0, b, 4);
         h1_toast("LOOP SENT");

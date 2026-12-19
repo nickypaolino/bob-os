@@ -186,8 +186,9 @@ static uint32_t rec_hold_ms;   /* current double-tap-hold REC duration in ms for
 #define REC_DTAP_MS       450u /* window between 1st REC release and 2nd REC press to arm clear hold */
 #define HOLD_CLEAR_ALL_MS 2000u/* full 2.0 s hold required to clear lane / track / pattern */
 #define REC_BAR_GATE_MS   150u /* hide progress bar on quick taps (< 150 ms) */
-static int8_t  trk_hold = -1;  /* TRACKS: bottom key W1..W8 currently held for instrument swap */
-static uint8_t trk_hold_used;
+static int8_t   trk_hold = -1; /* TRACKS: bottom key W1..W8 currently held for instrument swap */
+static uint8_t  trk_hold_used;
+static uint32_t trk_hold_ms;
 #define BK_PREVIEW_MS 450u     /* quick second tap of a black key previews the drum; first tap silently picks */
 #define FILL_GATE_MS  180u     /* ARP hold threshold before FILL fires (stops tap-to-ARP fill glitch) */
 static uint8_t  bk_last_lane = 0xFFu;
@@ -406,6 +407,8 @@ SMALL static void draw_tracks(const UiSeqView *v)
             rec_what(w, sel, v->trk, v->lane, 1);
             u_puts(u_puts(msg, "CLEAR "), w);
             draw_hold_tab(msg, (f32)rec_hold_ms / (f32)HOLD_CLEAR_ALL_MS);
+        } else if (trk_hold >= 0) {
+            draw_tab_msg("TURN PRESETS: SWAP");
         } else {
             ui_draw_pills(27.0f, SEL_TABS, 2, 0);
         }
@@ -534,7 +537,14 @@ SMALL static void draw_trig(const UiSeqView *v)
         u_puts(p, insts[tr->inst]->name);
     }
     draw_header(v, title, sub);
-    ui_draw_pills(27.0f, EDIT_TABS, 3, v->trig_page ? 1 : 0);
+    if (rec_clear_arm && rec_down == 1 && rec_hold_ms >= REC_BAR_GATE_MS) {
+        char w[8], msg[24];
+        rec_what(w, tr, v->trk, v->lane, 0);
+        u_puts(u_puts(msg, "CLEAR "), w);
+        draw_hold_tab(msg, (f32)rec_hold_ms / (f32)HOLD_CLEAR_ALL_MS);
+    } else {
+        ui_draw_pills(27.0f, EDIT_TABS, 3, v->trig_page ? 1 : 0);
+    }
 
     if (v->trig_page == 0) {
         int note_v = (stp && !tr->is_drum && stp->d.notes[0]) ? (int)(stp->d.notes[0] - 1u) : 48;
@@ -636,7 +646,11 @@ SMALL static void draw_song(const UiSeqView *v)
     draw_header(v, "SONGS", 0);
     if (song_want) {
         if (song_drawn < 255u) song_drawn++;
-        draw_hold_tab("SAVING...", 0.15f + 0.85f * clampf((f32)song_wait / 120.0f, 0.0f, 1.0f));
+        u_puts(msg, "SAVING SONG 1");
+        msg[12] = (char)('1' + (song_slot & 1));
+        draw_hold_tab(msg, 0.15f + 0.85f * clampf((f32)song_wait / 120.0f, 0.0f, 1.0f));
+    } else if (rec_clear_arm && rec_down == 1 && rec_hold_ms >= REC_BAR_GATE_MS) {
+        draw_hold_tab("NEW SONG", (f32)rec_hold_ms / (f32)HOLD_CLEAR_ALL_MS);
     } else if (song_hold >= 0 && song_hold_frac > 0.075f) { /* >= 150 ms gate so quick slot taps never flicker bar */
         u_puts(msg, "LOAD SONG 1");
         msg[10] = (char)('1' + (song_hold & 1));
@@ -662,7 +676,7 @@ SMALL static void draw_song(const UiSeqView *v)
                  song_hold >= 0 ? "HOLD 2S TO LOAD" : "SAVE OR HOLD 2S", 11.5f, 224.0f, 1.0f, 1);
     }
     g_text(120.0f, 165.0f, "STOP FIRST", 9.5f, 1.35f, 0.55f, 1);
-    draw_strip4("SLOT", "W1-2", "SAVE", "SAVE", "LOAD", "2S", "EXIT", "HOME");
+    draw_strip4("SLOT", "1-2", "SAVE", "SAVE", "LOAD", "2S", "NEW", "REC 2S");
 }
 
 /* ---- Screen 7: SIDECHAIN (Proposal B: KICK PUMP + clean THR/RAT/REL/MIX strip) ---------- */
@@ -1302,7 +1316,8 @@ SMALL void ui_seq_hold(uint32_t ms)
 {
     if (!rec_clear_arm || rec_down != 1)
         return;
-    if (uisq.mode != UISQ_GRID && uisq.mode != UISQ_SOUND && uisq.mode != UISQ_TRACKS && uisq.mode != UISQ_CHAIN)
+    if (uisq.mode != UISQ_GRID && uisq.mode != UISQ_TRIG && uisq.mode != UISQ_SOUND &&
+        uisq.mode != UISQ_TRACKS && uisq.mode != UISQ_CHAIN && uisq.mode != UISQ_SONG)
         return;
     rec_hold_ms = ms;
     if (ms >= REC_BAR_GATE_MS && !rec_clear_restored) {
@@ -1325,6 +1340,12 @@ SMALL static void rec_clear(void)
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int all = !tr->is_drum || uisq.mode == UISQ_TRACKS;
     char b[24], w[8];
+    if (uisq.mode == UISQ_SONG) {                /* SONGS: 2s REC hold resets sequencer to a fresh song (#39/#71) */
+        seq_init();
+        song_ask = 0;
+        h1_toast("NEW SONG");
+        return;
+    }
     if (uisq.mode == UISQ_CHAIN) {               /* PATTERNS: clear all 8 tracks of picked pattern (REC+EDIT undoes) */
         int t;
         seq_undo_push(uisq.pat);
@@ -1549,8 +1570,13 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 uisq.euc_confirm = 0;
                 uisq.mode = UISQ_GRID;
             }
+        } else if (uisq.mode == UISQ_SONG) {
+            rec_down = 1;
+            rec_clear_arm = 1;
+            rec_clear_restored = 1;
+            rec_hold_ms = 0;
         } else {
-            int clearable = (uisq.mode == UISQ_GRID || uisq.mode == UISQ_SOUND ||
+            int clearable = (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_SOUND ||
                              uisq.mode == UISQ_TRACKS || uisq.mode == UISQ_CHAIN);
             rec_down = 1;
             rec_clear_arm = (uint8_t)(clearable && rec_tapped && (seq_now_ms - rec_tap_ms) <= REC_DTAP_MS);
@@ -1863,7 +1889,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (!down && wi >= 0 && uisq.mode == UISQ_TRACKS && trk_hold == wi) {
-        if (!trk_hold_used && wi < SQ_NTRK) {
+        if (!trk_hold_used && wi < SQ_NTRK && (seq_now_ms - trk_hold_ms) < 400u) {
             SeqPat *pat = seq_edit_pat(uisq.pat);
             undo_mark(0);
             pat->trk[wi].mute ^= 1;
@@ -1889,13 +1915,15 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             pat->trk[wi].solo ^= 1;
             seq_commit_pat(uisq.pat);
             uisq.trk = (uint8_t)wi;
-        } else if (uisq.trk == (uint8_t)wi) {            /* hold + PRESETS swaps inst; quick tap mutes on release */
+        } else if (uisq.trk == (uint8_t)wi) {            /* hold + PRESETS swaps inst; quick tap (<400 ms) mutes on release */
             trk_hold = (int8_t)wi;
             trk_hold_used = 0;
+            trk_hold_ms = seq_now_ms;
         } else {
             uisq.trk = (uint8_t)wi;
             trk_hold = (int8_t)wi;
             trk_hold_used = 1;                           /* picking a new track: release will not mute */
+            trk_hold_ms = seq_now_ms;
         }
         return 1;
     }

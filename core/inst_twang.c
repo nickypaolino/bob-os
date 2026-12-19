@@ -101,7 +101,7 @@ static void bow_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
     int i;
     v->ph[2] = fractf(v->ph[2] + 5.3f * (f32)n * b->isr);
     pitch += 0.14f * tsin(v->ph[2]) * sat(v->age * 2.0f - 0.7f);
-    smp_read(z, &v->r[0], smp_inc(z, pitch, b->isr), z->gain * T_BOW, out, n, 0);
+    H1_FAR(smp_read)(z, &v->r[0], smp_inc(z, pitch, b->isr), z->gain * T_BOW, out, n, 0);
     for (i = 0; i < n; i++) {
         f32 x = out[i];
         hp += kh * (x - hp);
@@ -145,7 +145,7 @@ static void twang_render(Voice *v, const Blk *b, f32 *out, int n)
     amp = z->gain;
     fed = !smp_done(z, &v->r[0]);
     if (fed) {
-        smp_read(z, &v->r[0], v->q[3], amp, e, n, 0);
+        H1_FAR(smp_read)(z, &v->r[0], v->q[3], amp, e, n, 0);
         for (i = 0; i < n; i++) {
             tl += 0.16f * (e[i] - tl);
             e[i] = tl + ta * (e[i] - tl);

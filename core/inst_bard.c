@@ -250,7 +250,7 @@ static void bard_post(const Blk *b, f32 *l, f32 *r, int n)
     for (j = 0; j < 3; j++) {
         f32 p = root + a->doff[j];
         const SmpZone *z = &smp_zones[smp_pick(a->dbank[j], p)];
-        smp_read(z, &drone_r[j], smp_inc(z, p, b->isr), z->gain * a->dlev[j], d, n, j > 0);
+        H1_FAR(smp_read)(z, &drone_r[j], smp_inc(z, p, b->isr), z->gain * a->dlev[j], d, n, j > 0);
     }
     for (i = 0; i < n; i++) {
         f32 x;
@@ -292,7 +292,7 @@ static f32 pitch_dy(f32 pitch)
 }
 
 /* a leaf: a sharp little almond, from the stem at (x, y) pointing along (dx, dy) */
-static SMALL void leaf(f32 x, f32 y, f32 dx, f32 dy, f32 len, f32 a)
+static void leaf(f32 x, f32 y, f32 dx, f32 dy, f32 len, f32 a)
 {
     f32 xy[8], px = -dy, py = dx, w = len * 0.32f;
     xy[0] = x; xy[1] = y;
@@ -304,7 +304,7 @@ static SMALL void leaf(f32 x, f32 y, f32 dx, f32 dy, f32 len, f32 a)
 }
 
 /* one margin's vine, from (x, y0) down to (x, y1). side = which way the first leaf leans. */
-static SMALL void vine(f32 x, f32 y0, f32 y1, int first_bud, const Vis *vis, f32 course, f32 bite, f32 shake)
+static void vine(f32 x, f32 y0, f32 y1, int first_bud, const Vis *vis, f32 course, f32 bite, f32 shake)
 {
     f32 xy[2 * 34], t = vis->t, len = y1 - y0;
     int i, n = 33, twin;
@@ -354,7 +354,7 @@ static struct {
 #define CR_XMIN 46.0f
 #define CR_XMAX 160.0f
 
-static SMALL void cr_go(int kind, uint32_t *rng)
+static void cr_go(int kind, uint32_t *rng)
 {
     cr.state = CR_GO;
     cr.t = 0.0f;
@@ -367,7 +367,7 @@ static SMALL void cr_go(int kind, uint32_t *rng)
         cr.dur = kind == 0 ? 2.5f + 5.0f * rng_f(rng) : 1.2f + 2.8f * rng_f(rng);
 }
 
-static SMALL void cr_rest(int kind, uint32_t *rng)
+static void cr_rest(int kind, uint32_t *rng)
 {
     uint32_t r = rng_next(rng) >> 8;
     cr.state = CR_REST;
@@ -376,7 +376,7 @@ static SMALL void cr_rest(int kind, uint32_t *rng)
     cr.pose = (uint8_t)(r % 5u < 2u ? 0 : (r % 5u < 4u ? 1 : 2));     /* just sitting; looking about; busy with something */
 }
 
-static SMALL void cr_update(int kind, const Vis *vis, int note)
+static void cr_update(int kind, const Vis *vis, int note)
 {
     f32 dt = vis->dt, want_tilt = 0.0f, want_head = 0.0f, want_amp = 1.0f, want_rear = 0.0f;
     uint32_t *rng = vis->rng;
@@ -468,7 +468,7 @@ static SMALL void cr_update(int kind, const Vis *vis, int note)
     cr.rear += (want_rear - cr.rear) * minf(1.0f, dt * 3.5f);
 }
 
-static SMALL void creature(int kind, f32 gy, const Vis *vis, f32 lev)
+static void creature(int kind, f32 gy, const Vis *vis, f32 lev)
 {
     f32 t = vis->t, x = cr.x, f = cr.dir;
     int i;
@@ -551,7 +551,7 @@ static SMALL void creature(int kind, f32 gy, const Vis *vis, f32 lev)
     }
 }
 
-static SMALL void bard_draw(const Vis *vis)
+static void bard_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, drone = vis->k[0], course = vis->k[1], bite = vis->k[2], age = vis->k[3], mt = smooth01(vis->algo_t);
     f32 lev, nib = 4.0f + 3.4f * bite, shake = age * age, want[12] = {0}, gy = 221.0f;
