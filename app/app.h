@@ -9,6 +9,8 @@ void app_splash(void);                   /* instrument comes up */
 #define APP_SPLASH_RGB RGB(0, 0, 0)
 #ifndef PLAT_HOST
 #define APP_SYS_TEXT                     /* own compact 3x5 system font for boot/crash/update: saves ~17.5 KB Flash */
+#define APP_TICK                         /* 1 kHz TIMER5 sigma-delta button LED brightness shaping */
+void app_tick(void);
 #endif
 /* the platform's own canvas (its update, crash and safe-mode screens draw text a strip at a time): a strip of
  * 48 rows is enough, and the pool needs the rest for the framebuffer and the delay lines */

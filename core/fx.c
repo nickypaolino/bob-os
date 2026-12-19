@@ -183,9 +183,9 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 mix = sat(p->mix);
     f32 ka = onepole_k(clampf(p->attack_ms, 0.25f, 100.0f) * 0.001f, SRf);
     f32 kr = onepole_k(clampf(p->release_ms, 10.0f, 1000.0f) * 0.001f, SRf);
-    f32 kg = onepole_k(0.0045f, SRf);            /* 4.5 ms linear gain smoother: zero click/rip on synths */
+    f32 kg = onepole_k(0.0055f, SRf);            /* 5.5 ms linear gain smoother: zero click/rip on pads & verb */
     f32 slope = 1.0f - 1.0f / ratio;
-    f32 env = sc_env, gs = sc_gs;
+    f32 env = sc_env, gs = sc_gs, last_wg = 1.0f;
     int n;
     for (n = 0; n < CTRL; n++) {
         f32 d = maxf(absf(sl[n]), absf(sr[n])), g = 1.0f, wg;
@@ -198,10 +198,11 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
         wg = 1.0f - mix + mix * gs;
         l[n] *= wg;
         r[n] *= wg;
+        last_wg = wg;
     }
     sc_env = env;
     sc_gs = gs;
-    sc_gr = gs;
+    sc_gr = last_wg;
 }
 
 void fx_init(f32 sr)

@@ -306,8 +306,8 @@ static void leaf(f32 x, f32 y, f32 dx, f32 dy, f32 len, f32 a)
 /* one margin's vine, from (x, y0) down to (x, y1). side = which way the first leaf leans. */
 static void vine(f32 x, f32 y0, f32 y1, int first_bud, const Vis *vis, f32 course, f32 bite, f32 shake)
 {
-    f32 xy[2 * 34], t = vis->t, len = y1 - y0;
-    int i, n = 33, twin;
+    f32 xy[2 * 22], t = vis->t, len = y1 - y0;
+    int i, n = 20, twin;
     for (twin = 0; twin < 2; twin++) {
         f32 sgn = twin ? -1.0f : 1.0f, a = twin ? course : 1.0f;
         if (a < 0.03f)

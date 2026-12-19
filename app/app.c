@@ -715,6 +715,61 @@ static void ex_step(void);
 static uint32_t dirty_ms;                   /* when the state was first waiting to be saved, with no note sounding */
 static int dirty_wait;
 
+#ifndef PLAT_HOST
+static volatile uint8_t  led_sd_rec, led_sd_pred, led_sd_pgrn, led_sd_mask;
+static volatile uint16_t led_sd_bmid;
+
+static void led_sd_paint(uint8_t msk)
+{
+    uint32_t i;
+    uint16_t bm = led_sd_bmid;
+    if (led_sd_rec) {
+        uint8_t q = led_pos[panel.btn[B_REC]], m = (uint8_t)(1u << (q & 7u));
+        if (msk & 1u) fm1_led[q >> 3] |= m;
+        else          fm1_led[q >> 3] &= (uint8_t)~m;
+    }
+    if (led_sd_pred) {
+        uint8_t q = led_pos[panel.btn[B_PLAY]], m = (uint8_t)(1u << (q & 7u));
+        if (msk & 2u) fm1_led[q >> 3] |= m;
+        else          fm1_led[q >> 3] &= (uint8_t)~m;
+    }
+    if (led_sd_pgrn) {
+        if (msk & 4u) fm1_led[8] |= 1u << 1;
+        else          fm1_led[8] &= (uint8_t)~(1u << 1);
+    }
+    if (bm) {
+        int on = (msk & 8u) != 0u;
+        for (i = 0; i < NB; i++)
+            if (bm >> i & 1u) {
+                uint8_t q = led_pos[panel.btn[i]];
+                if (q != 0xFFu) {
+                    uint8_t m = (uint8_t)(1u << (q & 7u));
+                    if (on) fm1_led[q >> 3] |= m;
+                    else    fm1_led[q >> 3] &= (uint8_t)~m;
+                }
+            }
+    }
+}
+
+/* 1 kHz TIMER5 sigma-delta button LED dimmer:
+ *   - REC & PLAY green: 54/64 (~84%, backed off 15% from full)
+ *   - PLAY red (LIVE REC / ARMED): 45/64 (perceptually matched 1:1 to REC at -15%)
+ *   - Active mode/page buttons (SEQ, SEL, EDIT, SAVE, GLO...): 26/64 (~41%, unmistakable over 3% idle glow) */
+void app_tick(void)
+{
+    static uint8_t acc_rec, acc_pred, acc_pgrn, acc_bmid;
+    uint8_t msk = 0;
+    if (fm1_led_anim_on())
+        return;
+    acc_rec  += 54u; if (acc_rec  >= 64u) { acc_rec  -= 64u; msk |= 1u; }
+    acc_pred += 45u; if (acc_pred >= 64u) { acc_pred -= 64u; msk |= 2u; }
+    acc_pgrn += 54u; if (acc_pgrn >= 64u) { acc_pgrn -= 64u; msk |= 4u; }
+    acc_bmid += 26u; if (acc_bmid >= 64u) { acc_bmid -= 64u; msk |= 8u; }
+    led_sd_mask = msk;
+    led_sd_paint(msk);
+}
+#endif
+
 void app_frame(void)
 {
     uint32_t t0, t1, t2;
@@ -778,7 +833,7 @@ void app_frame(void)
     pf.send += US(t2 - t1);
     if (US(t1 - t0) > pf.draw_max) pf.draw_max = US(t1 - t0);
     if (US(t2 - t1) > pf.send_max) pf.send_max = US(t2 - t1);
-    {                                            /* calm 3-tier LEDs: bright = playhead/solo/PLAY (red in LIVE/ARMED, green normal), mid = normal ON, dim = guides (glow 2 for daylight 1/5/9/13) */
+    {                                            /* calibrated button & key LEDs: REC/PLAY -15% & matched, active mode buttons crisp 40% */
         uint32_t btn = h1_button_leds(), play = 1u << B_PLAY, rec_hi = btn & (1u << B_REC);
         int red = h1_play_red();
         uint32_t b_hi = (red ? play : ((btn & play) ? LED_PLAY_GREEN : 0u)) | rec_hi;
@@ -786,8 +841,19 @@ void app_frame(void)
         uint32_t b_dim = ((1u << NB) - 1u) & ~(btn | (red ? play : 0u));
         uint32_t k_all = h1_key_leds(), k_hi = h1_key_leds_hi(), k_dim = h1_key_leds_mid();
         b_dim = (b_dim & ~play) | ((b_dim & play) ? LED_PLAY_GREEN : 0u);
+#ifdef PLAT_HOST
         plat_lights(b_hi, k_hi, b_dim, k_dim, 2);
         plat_lights_mid(b_mid, k_all & ~k_hi);
+#else
+        led_sd_rec  = (uint8_t)(rec_hi != 0u);
+        led_sd_pred = (uint8_t)(red != 0);
+        led_sd_pgrn = (uint8_t)(!red && (btn & play) != 0u);
+        led_sd_bmid = (uint16_t)b_mid;
+        plat_lights(b_hi, k_hi, b_dim, k_dim, 2);
+        plat_lights_mid(0u, k_all & ~k_hi);
+        if (!fm1_led_anim_on())
+            led_sd_paint(led_sd_mask);
+#endif
     }
     speak();
     /* the state's save erases flash, which stalls the sound for a moment: only when nothing is sounding. The

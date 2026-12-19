@@ -419,7 +419,7 @@ static SMALL void strike_at(f32 pitch, f32 hard, int algo, int nfish)
         }
 }
 
-static SMALL void pad_draw(int i, f32 t, f32 ripple)
+static  void pad_draw(int i, f32 t, f32 ripple)
 {
     f32 x = PAD[i][0], y = PAD[i][1], r = PAD[i][2] * (1.0f + 0.05f * pad_kick[i] * sin_turns(t * 2.2f + (f32)i)), no = PAD[i][3] + 0.015f * sin_turns(t * 0.05f + (f32)i * 0.3f), tri[6];
     int j;
@@ -522,7 +522,7 @@ static APART void frog_run(const Vis *vis)
     }
 }
 
-static SMALL void koi_draw(const Vis *vis)
+static  void koi_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, mallet = vis->k[0], ripple = vis->k[1], linger = vis->k[2], sink = vis->k[3], mt = smooth01(vis->algo_t);
     f32 lev = sat(vis->level * 3.0f), life = 1.2f + 3.2f * linger, dim = 1.0f - 0.58f * sink, Rv;

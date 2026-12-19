@@ -653,7 +653,7 @@ SMALL static void box(f32 x, f32 y, f32 r, f32 h, f32 e, f32 shade, int wire)
 }
 
 /* a drum standing on the table, in its kit's shape. e: its head's light. rim: its hoop's */
-SMALL static void draw_drum(int i, int algo, f32 size, f32 e, f32 rim, f32 pulse, f32 t)
+ static void draw_drum(int i, int algo, f32 size, f32 e, f32 rim, f32 pulse, f32 t)
 {
     f32 r = (f32)DRUM_AT[i][2] * 0.5f * size, sr = (f32)FORM[algo][0] * (1.0f / 16.0f), X, Yb, Yt, rx, ry, k;
     f32 h = (f32)(DRUM_AT[i][3] * FORM[algo][1]) * (1.0f / 16.0f) * (1.0f - 0.22f * M.s[POP + i]);
@@ -725,7 +725,7 @@ SMALL static void lamp(f32 x, f32 y, f32 r, f32 e)
     oval(PX, PY, rx, rx * PS * SQ, 1.0f, 0.3f);
 }
 
-SMALL static void draw_ball(Ball *b, f32 rad, int tails, int algo, f32 t)
+ static void draw_ball(Ball *b, f32 rad, int tails, int algo, f32 t)
 {
     f32 r;
     int g;
@@ -955,7 +955,7 @@ SMALL static const uint8_t *walls(const uint8_t *wp, int keep)
     return wp + 1;
 }
 
-SMALL static void tilt_draw(const Vis *vis)
+ static void tilt_draw(const Vis *vis)
 {
     f32 dt = vis->dt, tune = vis->k[0], decay = vis->k[1], bounce = vis->k[2], bits = vis->k[3];
     f32 size = 1.25f - 0.5f * tune, rad = 2.9f - 1.1f * tune, glow_k = 1.0f / (0.1f + 0.8f * decay * decay);

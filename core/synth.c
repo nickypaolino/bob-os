@@ -294,15 +294,68 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     if (note < 0 || note > 127)
         return;
     uint8_t vt = note_trk >= 0 ? (uint8_t)(VT_SEQ | note_trk) : trk_of[inst];
+    static uint8_t unison_dup;
+    int vmode = (!is_drum(inst) && !unison_dup) ? opt[OPT_VOICE] : VOICE_POLY;
+    int legato_fresh = 0;
     if (note_trk < 0)
         mfx_tail = 0;
+    if (vmode == VOICE_LEGATO) {
+        /* Fingered legato: if a note on this (part, track) is still held, slide to the new pitch
+         * without retriggering the envelope. Otherwise start fresh with no glide from an old phrase. */
+        int best_leg = -1;
+        uint32_t best_st = 0;
+        for (i = lo; i < hi; i++)
+            if (voices[i].stage && voices[i].gate && voices[i].part == part && voices[i].trk == vt &&
+                voices[i].env > 0.002f && voices[i].stamp >= best_st) {
+                best_st = voices[i].stamp;
+                best_leg = i;
+            }
+        if (best_leg >= 0) {
+            Voice *pv = &voices[best_leg];
+            pv->target = (f32)note;
+            pv->note = (uint8_t)note;
+            pv->gate = 1;
+            vel_set(pv, vel);
+            ir[inst].last_pitch = (f32)note;
+            pv->serial++;
+            if (inst == cur_i) {
+                last_pitch = (f32)note;
+                note_count++;
+                if (!seq) { hand_pitch = (f32)note; hand_count++; }
+            }
+            return;
+        }
+        legato_fresh = 1;
+    }
+    if (vmode == VOICE_MONO || vmode == VOICE_LEGATO) {
+        /* Mono/detached-legato: reuse the active voice on this (part, track) and release any extras. */
+        int best_m = -1;
+        uint32_t best_st = 0;
+        for (i = lo; i < hi; i++)
+            if (voices[i].stage && voices[i].part == part && voices[i].trk == vt) {
+                if (best_m < 0 || (voices[i].gate && !voices[best_m].gate) ||
+                    (voices[i].gate == voices[best_m].gate && voices[i].stamp >= best_st)) {
+                    best_st = voices[i].stamp;
+                    best_m = i;
+                }
+            }
+        if (best_m >= 0) {
+            v = &voices[best_m];
+            for (i = lo; i < hi; i++)
+                if (i != best_m && voices[i].stage && voices[i].part == part && voices[i].trk == vt) {
+                    voices[i].gate = 0;
+                    voices[i].stage = 4;
+                }
+        }
+    }
     /* Same-note / same-lane choke: on sequencer drums (VT_SEQ), a re-hit on the same lane chokes its
      * own ringing tail (stage != 0, gated or releasing) so 16th hi-hats never eat 4 slots and steal BD.
      * Stock MIDI notes keep exact gated-only reuse so g_golden and g_pools stay bit-exact. */
-    for (i = lo; i < hi && !v; i++)
-        if (voices[i].stage && (voices[i].gate || (is_drum(inst) && (vt & VT_SEQ))) &&
-            voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
-            v = &voices[i];
+    if (!unison_dup)
+        for (i = lo; i < hi && !v; i++)
+            if (voices[i].stage && (voices[i].gate || (is_drum(inst) && (vt & VT_SEQ))) &&
+                voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
+                v = &voices[i];
     for (i = lo, j = g = 0; i < hi; i++) {
         j += voices[i].stage != 0;
         g += voices[i].stage && voices[i].gate;
@@ -429,7 +482,10 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->glide = 0;
     vel_set(v, vel);
     v->target = (f32)note;
-    if (inst == cur_i) {
+    if (legato_fresh) {
+        v->pitch = (f32)note;
+        if (inst == cur_i) last_pitch = (f32)note;
+    } else if (inst == cur_i) {
         v->pitch = st.keys[2] ? last_pitch : (f32)note;
         last_pitch = (f32)note;
     } else                                       /* (a glide is from the instrument's own last note) */
@@ -454,6 +510,26 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
         if (!seq) {
             hand_pitch = (f32)note;
             hand_count++;
+        }
+    }
+    if (vmode == VOICE_UNISON && !unison_dup) {
+        /* Stack a second slightly detuned voice if a free slot is available below pcap (never steals). */
+        int active = 0, free_slot = -1;
+        for (i = lo; i < hi; i++) {
+            if (voices[i].stage) active++;
+            else if (free_slot < 0) free_slot = i;
+        }
+        if (free_slot >= 0 && active < pcap && !is_string(inst)) {
+            v->pan = clampf(v->pan - 0.18f, -0.45f, 0.45f);
+            unison_dup = 1;
+            voice_on_part(note, part, seq, lay, vel);
+            unison_dup = 0;
+            if (voices[free_slot].stage && voices[free_slot].part == part &&
+                voices[free_slot].note == note && voices[free_slot].trk == vt) {
+                voices[free_slot].target = (f32)note + 0.12f;
+                voices[free_slot].pitch += 0.12f;
+                voices[free_slot].pan = clampf(v->pan + 0.36f, -0.45f, 0.45f);
+            }
         }
     }
 }
@@ -2055,7 +2131,7 @@ static uint16_t sq_ring[2];                      /* blocks the reverb and delay 
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static uint32_t sc_seen;                         /* the sequencer's four sidechain numbers as last taken up */
-#define SC_SEEN_DEF (20u | 4u << 8 | 18u << 16)
+#define SC_SEEN_DEF (20u | 4u << 8 | 11u << 16)
 static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 static InstParams lay_fx;                        /* master FX held while a loop or the sequencer plays (no preset-switch FX bleed/bleep) */
@@ -3137,7 +3213,7 @@ SMALL void eng_init(uint32_t sample_rate)
     locks_off();
     view_pat = 0;
     sc_seen = SC_SEEN_DEF;
-    sc.src = 0; sc.thresh = exp2fx((20.0f - 40.0f) * 0.1661f); sc.ratio = 4.0f; sc.attack_ms = 0.8f; sc.release_ms = 180.0f; sc.mix = 0.0f;
+    sc.src = 0; sc.thresh = exp2fx((20.0f - 40.0f) * 0.1661f); sc.ratio = 4.0f; sc.attack_ms = 0.8f; sc.release_ms = 110.0f; sc.mix = 0.0f;
     punch_mask = 0;
     lay_fx_on = mfx_set = mfx_open = 0;
     mfx_tail = 0;

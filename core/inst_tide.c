@@ -270,7 +270,7 @@ static SMALL void sky(int algo, f32 a, const Vis *vis, f32 mx, f32 my, f32 H)
     }
 }
 
-static SMALL void tide_draw(const Vis *vis)
+static  void tide_draw(const Vis *vis)
 {
     f32 dt = vis->dt, t = vis->t, glow = vis->k[0], drift = vis->k[2], surge = vis->k[3], mt = smooth01(vis->algo_t);
     f32 H, mx = 152.0f, my, big, ab, want[NSYN] = {0};

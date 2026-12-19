@@ -274,7 +274,11 @@ enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_SEQ, PG_MIDI,
 /* The MIDI and SETUP pages' settings (0.3.1): each 0 as it was before them. Saved packed in H1State.rsv, so
  * the state stays version 9 and a 0.3.0 reads it (and leaves them off). */
 enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_EGGS, OPT_SCREEN, OPT_LEDS,
-       OPT_FX, OPT_MAXVOL, OPT_KEYVEL, OPT_TRANS, NOPT };   /* (0.4.0: the PLAY page, from OPT_FX; LEDS 2 = SCALE) */
+       OPT_FX, OPT_MAXVOL, OPT_KEYVEL, OPT_TRANS, OPT_VOICE, NOPT }; /* (0.4.0: PLAY page from OPT_FX; LEDS 2 = SCALE; 0.5: OPT_VOICE) */
+#define VOICE_POLY   0
+#define VOICE_MONO   1
+#define VOICE_LEGATO 2
+#define VOICE_UNISON 3
 #define TRANS_MID 12             /* OPT_TRANS: semitones + 12 (12: none) */
 extern const uint8_t KEYVEL[];   /* OPT_KEYVEL: the velocity the panel's keys play at */
 extern uint8_t opt[NOPT];

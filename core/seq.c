@@ -219,7 +219,7 @@ SMALL static void chain_sanitize(SeqChain *ch)
     if (ch->start_pat >= SQ_NPAT) ch->start_pat = 0;
     if (ch->sc[0] > 40u) ch->sc[0] = 40u;
     if (ch->sc[1] < 1u || ch->sc[1] > 20u) ch->sc[1] = 4u;
-    if (ch->sc[2] < 1u || ch->sc[2] > 100u) ch->sc[2] = 18u;
+    if (ch->sc[2] < 1u || ch->sc[2] > 100u) ch->sc[2] = 11u;
     if (ch->sc[3] > 100u) ch->sc[3] = 100u;
 }
 
@@ -261,9 +261,9 @@ SMALL void seq_init(void)
             }
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
-    chain_work.sc[0] = 20u;                      /* -20 dB, 4:1, 180 ms, off */
+    chain_work.sc[0] = 20u;                      /* -20 dB, 4:1, 110 ms (swells back on 120 BPM offbeat), off */
     chain_work.sc[1] = 4u;
-    chain_work.sc[2] = 18u;
+    chain_work.sc[2] = 11u;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
     copy_bytes(&chain_buf[1], &chain_work, (uint32_t)sizeof(chain_work));
     chain_active = 0;

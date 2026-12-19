@@ -484,21 +484,20 @@ static void hold_rec(void)
     for (i = 0; i < 4; i++)
         key_tap(i * 2 < 3 ? i * 2 : i * 2);
     before = seq_live_pat(0)->step_used;
-    /* Single REC hold does nothing (zero conflict with REC+PLAY live record) */
+    /* Sub-2s REC hold cancelled by PLAY enters LIVE REC without clearing */
     press(H1_BTN_REC);
     go(160);
-    gate_result(seq_live_pat(0)->step_used == before && !shown("CLEAR BD"), "step3", "single_rec_hold_never_clears", "steps", seq_live_pat(0)->step_used);
+    gate_result(seq_live_pat(0)->step_used == before, "step3", "short_rec_hold_never_clears", "steps", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_PLAY);
     rel(H1_BTN_REC);
     gate_result(before == 4 && seq_live_pat(0)->step_used == before && ui_seq_rec() >= 2, "step3", "play_during_the_hold_keeps_the_notes", "steps", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_REC);                            /* LIVE off again */
-    go(40);                                       /* expire double-tap window */
-    /* Double-tap & hold REC for 2.0 s shows CLEAR BD bar and clears at 2.0 s */
-    tap_b(H1_BTN_REC);
+    go(40);
+    /* Single hold REC for 2.0 s shows CLEAR BD bar and clears at 2.0 s */
     press(H1_BTN_REC); go(60);                    /* ~360 ms: bar shown, not yet cleared */
-    gate_result(seq_live_pat(0)->step_used == before && shown("CLEAR BD"), "step3", "double_tap_hold_shows_clear_bar", "steps", seq_live_pat(0)->step_used);
+    gate_result(seq_live_pat(0)->step_used == before && shown("CLEAR BD"), "step3", "single_hold_shows_clear_bar", "steps", seq_live_pat(0)->step_used);
     go(300); rel(H1_BTN_REC);                     /* past 2.0 s (360*6 = 2160 ms): cleared */
-    gate_result(seq_live_pat(0)->step_used == 0, "step3", "double_tap_hold_2s_clears", "steps", seq_live_pat(0)->step_used);
+    gate_result(seq_live_pat(0)->step_used == 0, "step3", "single_hold_2s_clears", "steps", seq_live_pat(0)->step_used);
     (void)p;
 }
 

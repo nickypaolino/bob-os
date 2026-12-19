@@ -51,8 +51,6 @@ headphones = true
 audio_aside = true
 # 1-half-ahead audio buffer (requires fm1-base >= 8b6b43b): absorbs isolated 5.8 ms spikes without dropping DMA halves.
 audio_ahead = true
-# 5 kHz GPIO scan rate (halves Core 0 scan ISR overhead from ~7.5% to ~3.7% with zero perceptible latency).
-input_hz = 5000
 # firmware.json, for firmware hubs (base/docs/FIRMWARE-JSON.md): the build writes it from these
 # the name people see on a listing; name above stays "h1" (file names, id, USB names)
 title = "handy-1 (h1)"

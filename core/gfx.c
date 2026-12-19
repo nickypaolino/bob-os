@@ -27,9 +27,16 @@ void g_clear(void)
 
 void g_fade(int mul256)
 {
-    uint32_t i;
-    for (i = 0; i < FB_W * FB_H; i++)
-        g_fb[i] = (uint8_t)((g_fb[i] * mul256) >> 8);
+    uint32_t *w = g_fb_w, i;
+    for (i = 0; i < FB_W * FB_H / 4u; i++) {
+        uint32_t v = w[i];
+        if (!v) continue;
+        uint8_t *b = (uint8_t *)&w[i];
+        b[0] = (uint8_t)((b[0] * mul256) >> 8);
+        b[1] = (uint8_t)((b[1] * mul256) >> 8);
+        b[2] = (uint8_t)((b[2] * mul256) >> 8);
+        b[3] = (uint8_t)((b[3] * mul256) >> 8);
+    }
 }
 
 static inline void set_level(f32 a)
@@ -80,8 +87,20 @@ static void hspan(int y, f32 xa, f32 xb, int cy)
         return;
     }
     put(x0, y, (cov_of((f32)x0 + 0.5f - xa) * cy) >> 8);
-    for (x = x0 + 1; x < x1; x++)
-        put(x, y, cy);
+    if (x0 + 1 < x1) {
+        int ca = imax(0, x0 + 1), cb = imin(FB_W, x1);
+        int c = cy > 256 ? 256 : cy;
+        uint8_t *p = &g_fb[y * FB_W + ca];
+        if (gm == G_MAX) {
+            uint8_t v = (uint8_t)((c * glevel) >> 8);
+            for (x = ca; x < cb; x++, p++) if (v > *p) *p = v;
+        } else if (gm == G_ADD) {
+            int dv = (c * glevel) >> 8;
+            for (x = ca; x < cb; x++, p++) { int v = *p + dv; *p = (uint8_t)(v > 255 ? 255 : v); }
+        } else {
+            for (x = ca; x < cb; x++, p++) *p = (uint8_t)(*p + ((glevel - *p) * c) / 256);
+        }
+    }
     put(x1, y, (cov_of(xb - ((f32)x1 - 0.5f)) * cy) >> 8);
 }
 

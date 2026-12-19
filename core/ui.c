@@ -50,6 +50,7 @@ static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE"};
 static const char *const O_FXALL[] = {"EACH", "ALL"};
 static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%"};
 static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32"};
+static const char *const O_VOICE[] = {"POLY", "MONO", "LEGATO", "UNISON"};
 
 /* in the order of the buttons that open them, reading the panel's two rows left to right */
 const PageDef pages[NPAGE] = {
@@ -57,7 +58,7 @@ const PageDef pages[NPAGE] = {
     {"FX", {{"ECHO", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME},
             {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TONE", PK_PCT, 100, 0, -50, 0}}},
     {"KEYS", {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 7, 0, 0, O_SCALE},
-              {"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD}}},
+              {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}, {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}}},
     {"ENV", {{"ATTACK", PK_PCT, 100, 0, 0, 0}, {"DECAY", PK_PCT, 100, 0, 0, 0},
              {"SUSTAIN", PK_PCT, 100, 0, 0, 0}, {"RELEASE", PK_PCT, 100, 0, 0, 0}}},
     {"LFO", {{"SHAPE", PK_ENUM, 5, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100, 0, 0, 0},
@@ -73,11 +74,11 @@ const PageDef pages[NPAGE] = {
               {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"SETUP", {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN},
                {"LEDS", PK_ENUM, 2, 0, 0, O_LEDS}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
-    /* 0.4.0: FX for every instrument at once, a cap on the volume, the panel keys' velocity, a transpose */
-    {"PLAY", {{"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
-              {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}, {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}}},
-    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"EGGS", PK_ENUM, 1, 0, 0, O_ONOFF},
-               {"BUILD", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
+    /* 0.5: VOICE mode (POLY / MONO / LEGATO / UNISON) completes GLIDE and HOLD on PLAY */
+    {"PLAY", {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
+              {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 3, 0, 0, O_VOICE}}},
+    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
+               {"VER", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
 static uint8_t reset_pick, build_dummy, perf_on;
 static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
@@ -103,13 +104,13 @@ SMALL uint8_t *page_value(int pg, int i)
         uint8_t *m = eng_master_fx();
         return m ? &m[i] : &ip->fx[i];
     }
-    case PG_KEYS: return &st.keys[i];
+    case PG_KEYS: return i == 0 ? &st.keys[0] : i == 1 ? &st.keys[1] : i == 2 ? &opt[OPT_TRANS] : &opt[OPT_KEYVEL];
     case PG_GLO: return i == 3 ? &st.seq[5] : &st.glo[i];
     case PG_SEQ: return &st.seq[i == 3 && st.seq[0] == SEQ_STEP ? 4 : i];
     case PG_MIDI: return &opt[i];
     case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
-    case PG_PLAY: return &opt[8 + i];
-    case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_EGGS] : i == 2 ? &build_dummy : &perf_on;
+    case PG_PLAY: return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &opt[OPT_FX] : &opt[OPT_VOICE];
+    case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_MAXVOL] : i == 3 ? &perf_on : &build_dummy;
     default: return &KNOBS_NOW(st.inst)[i];
     }
 }
@@ -235,11 +236,8 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
-    if (pg == PG_RESET && i == 2) {              /* K3 on RESET: read-only CI build hex ID */
-        int sh;
-        for (sh = 28; sh >= 0; sh -= 4)
-            *out++ = "0123456789ABCDEF"[(perf.build >> sh) & 15u];
-        *out = 0;
+    if (pg == PG_RESET && i == 2) {              /* K3 on RESET: read-only firmware version */
+        put_s(out, "0.5B1");
         return;
     }
     if (pg == PG_SEQ && i == 1 && st.seq[0] == SEQ_STEP) {
@@ -842,6 +840,7 @@ static APART void do_reset(int mode)
         st.octave = 0;
         st.hud = 0;
         seq_init();
+        ui_seq_init();
         eng_post(EV_UNLATCH, 0);
         toast("ALL RESET", 0, 0, 0, -1);
         mark_dirty();
@@ -908,7 +907,9 @@ SMALL void h1_button(int btn, int down)
             page = PG_HOME;
         }
         if (btn == H1_BTN_SAVE) {
-            if (page == PG_RESET && reset_pick) {
+            if (page == PG_RESET && reset_pick == 3) {
+                toast("HOLD SAVE 5S", 0, 0, 0, -1);
+            } else if (page == PG_RESET && reset_pick) {
                 do_reset(reset_pick);
                 reset_pick = 0;
                 col_v[0] = col_vv[0] = 0.0f;
@@ -1069,8 +1070,15 @@ static APART void holds(void)
     hand_to_track();                             /* (the track picked, or its instrument, however it changed) */
     if (ui_seq_active()) {
         ui_seq_tick(now);
-        if (btn_held & (1u << H1_BTN_REC))
+        if ((btn_held & (1u << H1_BTN_REC)) && now >= btn_ms[H1_BTN_REC])
             ui_seq_hold(now - btn_ms[H1_BTN_REC]);
+    }
+    if (page == PG_RESET && reset_pick == 3 && (btn_held & (1u << H1_BTN_SAVE)) &&
+        !btn_fired[H1_BTN_SAVE] && now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 5000u) {
+        btn_fired[H1_BTN_SAVE] = 1;
+        do_reset(3);
+        reset_pick = 0;
+        col_v[0] = col_vv[0] = 0.0f;
     }
     /* hold EDIT: the ring comes up with the volume of the instrument in hand, for SELECT to turn. (A
      * turn of SELECT before that does the same at once: h1_encoder.) */
@@ -1258,15 +1266,20 @@ static APART void set_param(int i, int v)
     if (page == PG_MIDI && i == OPT_CHAN)
         eng_mout3(0xB0u, 123u, 0u);              /* (what was sent on the old channel is let go there) */
     *q = (uint8_t)v;
-    if (page == PG_RESET && i != 1)              /* RESET, BUILD, PERF are RAM-only (never saved) */
+    if (page == PG_RESET && i != 1)              /* RESET, VER, PERF are RAM-only; K2 MAX VOL saves below */
         return;
-    if (page == PG_KEYS && i == 3 && v != 1)
+    if (page == PG_RESET && i == 1) {
+        opt_pack();
+        mark_dirty();
+        return;
+    }
+    if (page == PG_PLAY && i == 1 && v != 1)
         eng_post(EV_UNLATCH, 0);
     if (page == PG_FX && opt[OPT_FX] && !eng_master_fx())   /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
-    if (page == PG_MIDI || page == PG_SETUP || page == PG_PLAY || page == PG_RESET) {
+    if (page == PG_KEYS || page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
         opt_pack();
-        if (page == PG_PLAY && i == 0 && v)
+        if (page == PG_PLAY && i == 2 && v)
             fx_all();
         if (page == PG_MIDI && i == OPT_PEDAL && !v)
             eng_post(EV_SUSTAIN, 0);             /* (a pedal down when it was switched off lets go) */
@@ -1446,7 +1459,7 @@ static APART void build_palette(void)
 }
 
 /* ---- drawing ---------------------------------------------------------------------------- */
-static SMALL void draw_name(void)
+static void draw_name(void)
 {
     const char *name = insts[st.inst]->name;
     f32 t = name_t, size, w, a, y, scale;
@@ -1474,7 +1487,7 @@ static APART void draw_still(void)
     fit_text(120.0f, 146.0f, insts[st.inst]->algo[st.ip[st.inst].algo], 14.0f, 200.0f, 0.5f);
 }
 
-static SMALL void draw_hud(void)
+static void draw_hud(void)
 {
     const InstDef *in = insts[st.inst];
     int i;
@@ -1495,7 +1508,7 @@ static SMALL void draw_hud(void)
 }
 
 /* Stage 3 Proposal B v3: bold 10 px underline tabs (x = 4..236, 0.52 inactive alpha) */
-SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
+void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
     f32 pw = 232.0f / (f32)n;
     int i;
@@ -1508,7 +1521,7 @@ SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
     }
 }
 
-static SMALL void draw_toast(int at_home)
+static void draw_toast(int at_home)
 {
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), w;
     char gbuf[24];
@@ -1586,7 +1599,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
  * from seven o'clock round to five, with the number inside it and whose volume it is under that:
  * GLOBAL (MASTER) or INSTRUMENT (the one in hand: EDIT held, and SELECT or MASTER). It stays up while EDIT is
  * held. The picture behind it sits back while it is up. */
-static SMALL void draw_volume(f32 dt)
+static void draw_volume(f32 dt)
 {
     const char *label = ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL";
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
@@ -1640,7 +1653,7 @@ static void rsquare(f32 x, f32 y, f32 sz, f32 a)
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
-static SMALL void draw_seq_mark(void)
+static void draw_seq_mark(void)
 {
     int s = seq.loop_state, i, n, pb, show;
     f32 gap, pitch, w, x;
@@ -1698,7 +1711,7 @@ static SMALL void draw_seq_mark(void)
     }
 }
 
-static SMALL void draw_page(void)
+static void draw_page(void)
 {
     static const char *const FX_TABS[2] = {"FX", "SIDECHAIN"};
     static const char *const SEL_TABS[2] = {"TRACKS", "KEYS"};
@@ -1724,9 +1737,25 @@ static SMALL void draw_page(void)
         ui_draw_pills(27.0f, SEL_TABS, 2, 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
-        if (page == PG_RESET && reset_pick)
-            g_text(234.0f, 8.0f, "SAVE: OK", 11.5f, 1.65f, 1.0f * intro, 2);
-        ui_draw_pills(27.0f, GLO_TABS, 5, gt);
+        if (page == PG_RESET && reset_pick == 3) {
+            g_text(234.0f, 8.0f, "HOLD SAVE 5S", 11.5f, 1.65f, 1.0f * intro, 2);
+            if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE]) {
+                f32 rf = clampf((f32)(now - btn_ms[H1_BTN_SAVE]) * (1.0f / 5000.0f), 0.0f, 1.0f);
+                g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+                g_text(10.0f, 28.0f, "RESET ALL", 9.5f, 1.35f, 1.0f, 0);
+                g_line(122.0f, 28.0f, 232.0f, 28.0f, 1.2f, 0.75f);
+                g_line(232.0f, 28.0f, 232.0f, 39.0f, 1.2f, 0.75f);
+                g_line(232.0f, 39.0f, 122.0f, 39.0f, 1.2f, 0.75f);
+                g_line(122.0f, 39.0f, 122.0f, 28.0f, 1.2f, 0.75f);
+                if (rf > 0.005f) g_rect(124.0f, 30.0f, 106.0f * rf, 7.0f, 0.95f);
+            } else {
+                ui_draw_pills(27.0f, GLO_TABS, 5, gt);
+            }
+        } else {
+            if (page == PG_RESET && reset_pick)
+                g_text(234.0f, 8.0f, "SAVE: OK", 11.5f, 1.65f, 1.0f * intro, 2);
+            ui_draw_pills(27.0f, GLO_TABS, 5, gt);
+        }
     } else if (ui_seq_away() && (page == PG_ENV || page == PG_LFO || page == PG_ARP)) {
         uint8_t ti, ta;
         char *p = put_s(buf, "T");
@@ -1774,10 +1803,19 @@ static SMALL void draw_page(void)
                 g_line(cx, bot, cx, y, 10.0f, 0.96f);
             g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
         }
+        if (page == PG_PLAY && i == 3) continue;
         g_dim(intro);
         value_text(page, i, buf);
         fit_text(cx, 193.5f, p->name, 10.5f, 52.0f, 0.65f);
         fit_text(cx, 215.0f, buf, 14.5f, 48.0f, 1.0f);
+        if (page == PG_RESET && i == 2) {        /* show CI build hex neatly above VER */
+            int sh;
+            char hb[10];
+            for (sh = 28; sh >= 0; sh -= 4)
+                hb[(28 - sh) >> 2] = "0123456789ABCDEF"[(perf.build >> sh) & 15u];
+            hb[8] = 0;
+            fit_text(cx, 174.0f, hb, 8.0f, 52.0f, 0.45f);
+        }
         g_dim(1.0f);
     }
 }
@@ -1816,6 +1854,9 @@ void ui_frame(uint32_t now_ms)
 {
     f32 dt;
     int i;
+    if (now_ms < now)
+        for (i = 0; i < H1_NBTN; i++)
+            if (btn_ms[i] > now_ms) btn_ms[i] = now_ms;
     now = now_ms;
     dt = clampf((f32)(now - last_ms) * 0.001f, 0.001f, 0.05f);
     if (!frame_n)
@@ -2094,7 +2135,15 @@ uint32_t h1_button_leds(void)
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;
     int s = seq.mode == SEQ_LOOP ? seq.loop_state : LOOP_EMPTY, blink = fractf(tsec * 2.5f) < 0.5f;
-    if (page != PG_HOME && page < PG_BUTTONS)
+    if (ui_seq_active()) {
+        switch (ui_seq_mode()) {
+        case UISQ_GRID: case UISQ_EUCLID: case UISQ_CHAIN: m |= 1u << H1_BTN_SEQ; break;
+        case UISQ_TRACKS: m |= 1u << H1_BTN_SEL; break;
+        case UISQ_TRIG: case UISQ_SOUND: case UISQ_SIDE: m |= 1u << H1_BTN_EDIT; break;
+        case UISQ_SONG: m |= 1u << H1_BTN_SAVE; break;
+        default: break;
+        }
+    } else if (page != PG_HOME && page < PG_BUTTONS)
         m |= 1u << PAGE_BTN[page];
     if (is_glo_tab(page))
         m |= 1u << H1_BTN_GLO;
