@@ -2662,12 +2662,18 @@ static void block(f32 *L, f32 *R)
                 pan = clampf(v->pan + m->panmod, -1.0f, 1.0f);
                 pl = 1.0f - maxf(0.0f, pan) * 0.8f;
                 pr = 1.0f + minf(0.0f, pan) * 0.8f;
-                if (v->trk & VT_SEQ) {           /* a sequencer track's note: the track's level and pan */
+                if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at center, constant-power pan off-center */
                     const SeqTrack *st_ = &tp->trk[v->trk & 7];
-                    f32 tpan = (f32)st_->pan * (1.0f / 50.0f);
                     g *= (f32)st_->level * 0.01f;
-                    pl *= 1.0f - maxf(0.0f, tpan);
-                    pr *= 1.0f + minf(0.0f, tpan);
+                    if (st_->pan != 0) {
+                        f32 tpan = (f32)st_->pan * (1.0f / 50.0f);
+                        f32 at = absf(tpan);
+                        f32 ang = (tpan + 1.0f) * 0.125f;
+                        f32 cpl = tsin(0.25f - ang) * 1.41421356f;
+                        f32 cpr = tsin(ang) * 1.41421356f;
+                        pl = pl * (1.0f - at) + cpl * at;
+                        pr = pr * (1.0f - at) + cpr * at;
+                    }
                 }
                 gl = g * pl;
                 gr = g * pr;
