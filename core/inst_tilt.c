@@ -955,7 +955,7 @@ SMALL static const uint8_t *walls(const uint8_t *wp, int keep)
     return wp + 1;
 }
 
- static void tilt_draw(const Vis *vis)
+static SMALL void tilt_draw(const Vis *vis)
 {
     f32 dt = vis->dt, tune = vis->k[0], decay = vis->k[1], bounce = vis->k[2], bits = vis->k[3];
     f32 size = 1.25f - 0.5f * tune, rad = 2.9f - 1.1f * tune, glow_k = 1.0f / (0.1f + 0.8f * decay * decay);
