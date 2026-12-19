@@ -213,8 +213,8 @@ static uint32_t load_t;
 void eng_load(int pct)
 {
     load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.08f;
-    if (pct >= 92 && vcap > 3) {
-        if (++load_t >= 4u) {
+    if (pct >= 98 && vcap > 3) {
+        if (++load_t >= 8u) {
             load_t = 0;
             vcap--;
         }
@@ -223,9 +223,9 @@ void eng_load(int pct)
     if (++load_t < 24u)
         return;
     load_t = 0;
-    if (load_s > 68.0f && vcap > 3)
+    if (load_s > 78.0f && vcap > 3)
         vcap--;
-    else if (load_s < 52.0f && vcap < NVOICE)
+    else if (load_s < 62.0f && vcap < NVOICE)
         vcap++;
 }
 int eng_vcap(void) { return vcap; }
@@ -265,7 +265,16 @@ static int pool_hi(int inst) { return is_drum(inst) ? NVOICE : is_string(inst) ?
 static int pool_cap(int inst)
 {
     int size = pool_hi(inst) - pool_lo(inst), c = (vcap * size + NVOICE - 1) / NVOICE;
-    return c < 2 ? 2 : c > size ? size : c;
+    int floor_v = is_drum(inst) ? (vcap >= 8 ? 4 : 3) : 2;
+    return c < floor_v ? floor_v : c > size ? size : c;
+}
+
+static int drum_steal_prio(const Voice *v)
+{
+    int lane = (int)(v->note % 12u);
+    if (lane == 0) return 2;                     /* BD (kick): stolen dead last */
+    if (lane == 2) return 1;                     /* SD (snare): protected over hats/toms/perc */
+    return 0;
 }
 
 #define V_SEQ 2                                  /* Voice.seq of a sequencer track's note: the loop's and the steps' are 1 */
@@ -281,8 +290,12 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     uint8_t vt = note_trk >= 0 ? (uint8_t)(VT_SEQ | note_trk) : trk_of[inst];
     if (note_trk < 0)
         mfx_tail = 0;
+    /* Same-note / same-lane choke: on sequencer drums (VT_SEQ), a re-hit on the same lane chokes its
+     * own ringing tail (stage != 0, gated or releasing) so 16th hi-hats never eat 4 slots and steal BD.
+     * Stock MIDI notes keep exact gated-only reuse so g_golden and g_pools stay bit-exact. */
     for (i = lo; i < hi && !v; i++)
-        if (voices[i].stage && voices[i].gate && voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
+        if (voices[i].stage && (voices[i].gate || (is_drum(inst) && (vt & VT_SEQ))) &&
+            voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
             v = &voices[i];
     for (i = lo, j = g = 0; i < hi; i++) {
         j += voices[i].stage != 0;
@@ -291,6 +304,58 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     for (i = lo; i < hi && !v && j < pcap; i++)     /* (past the CPU guard's cap: one is taken over instead) */
         if (!voices[i].stage)
             v = &voices[i];
+    if (!v && is_drum(inst) && (vt & VT_SEQ)) {
+        /* Sequencer drum stealing priority: lower lane priority (hats/toms/perc < SD < BD), releasing before held, oldest stamp */
+        int best_key = 999;
+        uint32_t best_st = 0xFFFFFFFFu;
+        for (i = lo; i < hi; i++) {
+            int key;
+            if (!voices[i].stage) continue;
+            key = drum_steal_prio(&voices[i]) * 2 + (voices[i].gate ? 1 : 0);
+            if (key < best_key || (key == best_key && voices[i].stamp < best_st)) {
+                best_key = key;
+                best_st = voices[i].stamp;
+                v = &voices[i];
+            }
+        }
+    }
+    if (!v && !is_drum(inst)) {
+        /* Fair per-track synth stealing: count active voices per sequencer track so an excess voice
+         * from a polyphonic/chord track is always stolen before another track's sole sounding voice. */
+        uint8_t tcnt[SQ_NTRK] = {0};
+        int any_seq = (vt & VT_SEQ) != 0;
+        for (i = lo; i < hi; i++)
+            if (voices[i].stage && (voices[i].trk & VT_SEQ)) {
+                tcnt[voices[i].trk & 7]++;
+                any_seq = 1;
+            }
+        if (any_seq) {
+            /* Rank (lower = stolen first):
+             *   0: releasing voice on a track holding >= 2 voices
+             *   1: releasing voice on any track
+             *   2: held voice on a track holding >= 2 voices (steal from busiest track first)
+             *   3: held voice on any track (last resort) */
+            int best_rank = 99, best_cnt = -1;
+            uint32_t best_st = 0xFFFFFFFFu;
+            for (i = lo; i < hi; i++) {
+                int c, rank;
+                if (!voices[i].stage) continue;
+                c = (voices[i].trk & VT_SEQ) ? (int)tcnt[voices[i].trk & 7] : 2;
+                if (!voices[i].gate)
+                    rank = (c >= 2) ? 0 : 1;
+                else
+                    rank = (c >= 2) ? 2 : 3;
+                if (rank < best_rank ||
+                    (rank == best_rank && rank == 2 && c > best_cnt) ||
+                    (rank == best_rank && (rank != 2 || c == best_cnt) && voices[i].stamp < best_st)) {
+                    best_rank = rank;
+                    best_cnt = c;
+                    best_st = voices[i].stamp;
+                    v = &voices[i];
+                }
+            }
+        }
+    }
     if (!v && g < pcap) {                        /* (and with as many held as the cap, the oldest held one) */
         uint32_t best = 0xFFFFFFFFu;
         for (i = lo; i < hi; i++)
