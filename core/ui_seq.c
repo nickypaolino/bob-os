@@ -416,13 +416,21 @@ SMALL static void draw_tracks(const UiSeqView *v)
         f32 y = t < 4 ? 49.0f : 118.0f;
         const f32 h = 63.0f;
         int cur = (t == (int)v->trk);
+        int has_data = 0, si;
         char nb[12], *p;
         uint8_t nf = eng_trk_fires(t);
+        for (si = 0; si < SQ_NSTEP; si++)
+            if (seq_step_get(pat, (uint8_t)t, (uint8_t)si)) { has_data = 1; break; }
         if (nf != act_seen[t]) { act_seen[t] = nf; act_ttl[t] = ACT_FRAMES; }
         else if (act_ttl[t]) act_ttl[t]--;
         if (cur) g_rect(x, y, 55.0f, h, 0.16f);
         draw_box(x, y, 55.0f, h, cur ? 2.2f : 1.0f, cur ? 1.0f : (tr->mute ? 0.25f : 0.50f));
-        if (act_ttl[t]) g_disc(x + 34.0f, y + 9.0f, 3.2f, 0.25f + 0.75f * (f32)act_ttl[t] / (f32)ACT_FRAMES);
+        if (act_ttl[t]) {
+            f32 pf = (f32)act_ttl[t] / (f32)ACT_FRAMES;
+            g_disc(x + 34.0f, y + 9.0f, 2.4f + 1.2f * pf, 0.58f + 0.42f * pf);
+        } else if (has_data) {
+            g_disc(x + 34.0f, y + 9.0f, 2.3f, tr->mute ? 0.52f : 0.62f);
+        }
         p = u_puts(nb, "T"); u_puti(p, t + 1);
         g_text(x + 5.0f, y + 5.0f, nb, 9.5f, 1.45f, cur ? 1.0f : 0.72f, 0);
         g_text(x + 50.0f, y + 5.0f, tr->is_drum ? "D" : "S", 8.5f, 1.2f, 0.52f, 2);
@@ -607,19 +615,11 @@ SMALL static void draw_sound(const UiSeqView *v)
 
 /* ---- Screen 8: SONGS (two slots, saved to the flash) ------------------------------------ */
 #define SONG_LOAD_MS 2000u
-static uint8_t  song_slot, song_ask, song_want, song_full, song_wait;  /* (ask: 1 SAVE again) */
+static uint8_t  song_slot, song_ask, song_want, song_full, song_wait, song_drawn; /* (ask: 1 SAVE again) */
 static int8_t   song_hold = -1;                   /* slot key W1..W2 held for 2 s load */
 static uint32_t song_hold_ms;
 static uint8_t  song_hold_done;
 static f32      song_hold_frac;
-
-APART static void draw_hold_bar(f32 frac)         /* shared hold-progress bar above the bottom strip */
-{
-    f32 f = clampf(frac, 0.0f, 1.0f);
-    draw_box(18.0f, 178.0f, 204.0f, 7.0f, 1.2f, 0.55f);
-    if (f > 0.01f)
-        g_rect(19.0f, 179.0f, 202.0f * f, 5.0f, 0.95f);
-}
 
 static void song_look(void)                       /* which slots hold something */
 {
@@ -631,24 +631,37 @@ static void song_look(void)                       /* which slots hold something 
 
 SMALL static void draw_song(const UiSeqView *v)
 {
-    char nb[2] = "1";
+    char nb[2] = "1", msg[20];
     int i;
     draw_header(v, "SONGS", 0);
-    g_line(6.0f, 34.0f, 234.0f, 34.0f, 1.0f, 0.22f);
+    if (song_want) {
+        if (song_drawn < 255u) song_drawn++;
+        draw_hold_tab("SAVING...", 0.15f + 0.85f * clampf((f32)song_wait / 120.0f, 0.0f, 1.0f));
+    } else if (song_hold >= 0 && song_hold_frac > 0.075f) { /* >= 150 ms gate so quick slot taps never flicker bar */
+        u_puts(msg, "LOAD SONG 1");
+        msg[10] = (char)('1' + (song_hold & 1));
+        draw_hold_tab(msg, song_hold_frac);
+    } else {
+        g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+    }
     for (i = 0; i < (int)SQ_NSLOTS; i++) {
         f32 x = 28.0f + (f32)i * 108.0f;
         int cur = i == (int)song_slot;
-        if (cur) g_rect(x, 48.0f, 76.0f, 72.0f, 0.18f);
-        draw_box(x, 48.0f, 76.0f, 72.0f, cur ? 2.4f : 1.0f, cur ? 1.0f : 0.45f);
+        if (cur) g_rect(x, 54.0f, 76.0f, 74.0f, 0.18f);
+        draw_box(x, 54.0f, 76.0f, 74.0f, cur ? 2.4f : 1.0f, cur ? 1.0f : 0.45f);
         nb[0] = (char)('1' + i);
-        g_text(x + 38.0f, 58.0f, nb, 26.0f, 3.2f, cur ? 1.0f : 0.65f, 1);
-        g_text(x + 38.0f, 98.0f, song_full >> i & 1u ? "SAVED" : "EMPTY", 10.0f, 1.45f, 0.95f, 1);
+        g_text(x + 38.0f, 64.0f, nb, 26.0f, 3.2f, cur ? 1.0f : 0.65f, 1);
+        g_text(x + 38.0f, 104.0f, song_full >> i & 1u ? "SAVED" : "EMPTY", 10.0f, 1.45f, 0.95f, 1);
     }
-    draw_fit(120.0f, 138.0f, song_want ? "SAVING..." : song_ask == 1 ? "SAVE AGAIN: REPLACE" :
-             song_hold >= 0 ? "HOLD 2S TO LOAD" : "SAVE OR HOLD 2S", 11.5f, 224.0f, 1.0f, 1);
-    g_text(120.0f, 160.0f, "STOP FIRST", 9.5f, 1.35f, 0.60f, 1);
-    if (song_hold >= 0 && song_hold_frac > 0.075f) /* >= 150 ms gate so quick slot taps never flicker bar */
-        draw_hold_bar(song_hold_frac);
+    if (song_want) {
+        u_puts(msg, "SAVING SONG 1");
+        msg[12] = (char)('1' + (song_slot & 1));
+        draw_fit(120.0f, 144.0f, msg, 11.5f, 224.0f, 0.95f, 1);
+    } else {
+        draw_fit(120.0f, 144.0f, song_ask == 1 ? "SAVE AGAIN: REPLACE" :
+                 song_hold >= 0 ? "HOLD 2S TO LOAD" : "SAVE OR HOLD 2S", 11.5f, 224.0f, 1.0f, 1);
+    }
+    g_text(120.0f, 165.0f, "STOP FIRST", 9.5f, 1.35f, 0.55f, 1);
     draw_strip4("SLOT", "W1-2", "SAVE", "SAVE", "LOAD", "2S", "EXIT", "HOME");
 }
 
@@ -893,6 +906,7 @@ SMALL static void song_do(int save)
         song_ask = 0;
         song_want = 1;                           /* (written by h1_song_poll, once it is quiet) */
         song_wait = 0;
+        song_drawn = 0;
         return;
     }
     if (!full) {
@@ -958,6 +972,8 @@ SMALL void h1_song_poll(int quiet)
         h1_toast("NOT SAVED");
         return;
     }
+    if (song_drawn < 2u && ++song_wait < 4u)     /* ensure Zone 2 SAVING... progress bar paints onto LCD first */
+        return;
     if (!quiet && ++song_wait < 120u)            /* (a tail still ringing: 2 s at most) */
         return;
     song_want = 0;
