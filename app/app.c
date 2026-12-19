@@ -752,8 +752,8 @@ static void led_sd_paint(uint8_t msk)
 }
 
 /* 1 kHz TIMER5 sigma-delta button LED dimmer:
- *   - REC & PLAY green: 38/64 (~59%, pulled down toward SEQ)
- *   - PLAY red (LIVE REC / ARMED): 32/64 (perceptually matched 1:1 to REC)
+ *   - REC & PLAY red: 32/64 (50%, pulled down ~15% from 59% to sit closer to SEQ & match 1:1)
+ *   - PLAY green: 32/64 (50%)
  *   - Active mode/page buttons (SEQ, SEL, EDIT, SAVE, GLO...): 26/64 (~41%, unmistakable over 3% idle glow) */
 void app_tick(void)
 {
@@ -761,9 +761,9 @@ void app_tick(void)
     uint8_t msk = 0;
     if (fm1_led_anim_on())
         return;
-    acc_rec  += 38u; if (acc_rec  >= 64u) { acc_rec  -= 64u; msk |= 1u; }
+    acc_rec  += 32u; if (acc_rec  >= 64u) { acc_rec  -= 64u; msk |= 1u; }
     acc_pred += 32u; if (acc_pred >= 64u) { acc_pred -= 64u; msk |= 2u; }
-    acc_pgrn += 38u; if (acc_pgrn >= 64u) { acc_pgrn -= 64u; msk |= 4u; }
+    acc_pgrn += 32u; if (acc_pgrn >= 64u) { acc_pgrn -= 64u; msk |= 4u; }
     acc_bmid += 26u; if (acc_bmid >= 64u) { acc_bmid -= 64u; msk |= 8u; }
     led_sd_mask = msk;
     led_sd_paint(msk);
@@ -845,14 +845,18 @@ void app_frame(void)
         plat_lights(b_hi, k_hi, b_dim, k_dim, 2);
         plat_lights_mid(b_mid, k_all & ~k_hi);
 #else
-        led_sd_rec  = (uint8_t)(rec_hi != 0u);
-        led_sd_pred = (uint8_t)(red != 0);
-        led_sd_pgrn = (uint8_t)(!red && (btn & play) != 0u);
-        led_sd_bmid = (uint16_t)b_mid;
-        plat_lights(b_hi, k_hi, b_dim, k_dim, 2);
-        plat_lights_mid(0u, k_all & ~k_hi);
-        if (!fm1_led_anim_on())
-            led_sd_paint(led_sd_mask);
+        {
+            uint32_t fl = plat_lock();
+            led_sd_rec  = (uint8_t)(rec_hi != 0u);
+            led_sd_pred = (uint8_t)(red != 0);
+            led_sd_pgrn = (uint8_t)(!red && (btn & play) != 0u);
+            led_sd_bmid = (uint16_t)b_mid;
+            plat_lights(b_hi, k_hi, b_dim, k_dim, 2);
+            plat_lights_mid(0u, k_all & ~k_hi);
+            if (!fm1_led_anim_on())
+                led_sd_paint(led_sd_mask);
+            plat_unlock(fl);
+        }
 #endif
     }
     speak();
