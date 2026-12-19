@@ -47,6 +47,8 @@ usb_serial = true
 lcd_panel = true
 # Headphone jack detect (PB5): plat_headphones() returns 1 (headphones) / 0 (speaker) so app_render() folds L+R to mono on the built-in speaker.
 headphones = true
+# Render each audio DMA half aside and copy only when the half is free (2 KiB SRAM, prevents mid-half DMA tear on rare late blocks).
+audio_aside = true
 # firmware.json, for firmware hubs (base/docs/FIRMWARE-JSON.md): the build writes it from these
 # the name people see on a listing; name above stays "h1" (file names, id, USB names)
 title = "handy-1 (h1)"
