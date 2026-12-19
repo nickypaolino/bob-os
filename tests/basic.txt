@@ -68,25 +68,4 @@ wait 600
 where
 wait 100
 said h1. ORBIT
-# the loop survives a power-off: record one, stop it with PLAY, let the tails go (it is written then), cut
-# the power, and PLAY after the start plays it (held REC clears what any earlier part of this left first)
-press REC
-wait 2500
-release REC
-wait 300
-tap REC
-wait 100
-key 9 down
-wait 300
-key 9 up
-wait 5000
-tap PLAY
-wait 3000
-reboot
-wait 600
-tap PLAY
-wait 200
-peakreset
-wait 4500
-expect peak_db_min -50
-tap PLAY
+# old HOME loop power-off check retired (D1); sequencer song persistence is tested by tests/songs.txt
