@@ -127,8 +127,8 @@ static H1_RAM_DSP void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32
     uint32_t w = v->u[0] & STR_MASK, w2 = v->u[1] & STR_MASK, kill = v->q[2];
     int i, two = c > 0.01f;
 
-    str_set(&s1, mtof(pitch), g, t60, b->sr);
-    str_set(&s2, mtof(pitch + beside(pitch)), g, t60 * 0.85f, b->sr);
+    H1_FAR(str_set)(&s1, mtof(pitch), g, t60, b->sr);
+    H1_FAR(str_set)(&s2, mtof(pitch + beside(pitch)), g, t60 * 0.85f, b->sr);
     if (!smp_done(z, &v->r[0])) {                /* the recorded pluck at the note's speed, and BITE: what with */
         H1_FAR(smp_read)(z, &v->r[0], v->q[0], z->gain, e, n, 0);
         for (i = 0; i < n; i++) {

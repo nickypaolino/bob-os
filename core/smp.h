@@ -47,7 +47,7 @@ const SmpZone *smp_zone(int bank, uint32_t zone, f32 pitch);
 void smp_fit(const SmpZone *z, f32 pitch, f32 *g, f32 *t60);
 
 /* How far a zone moves on per engine sample to sound at `pitch`, in 1/65536 of a stored sample. */
-static inline uint32_t smp_inc(const SmpZone *z, f32 pitch, f32 isr)
+H1_INL uint32_t smp_inc(const SmpZone *z, f32 pitch, f32 isr)
 {
     f32 r = exp2fx(clampf((pitch - z->key) * (1.0f / 12.0f), -5.0f, 2.9f)) * SMP_RATE * isr;
     return (uint32_t)(r * 65536.0f);
@@ -61,7 +61,7 @@ static inline void smp_start(SmpR *r)
 }
 
 /* A plucked zone that has been read to its end. */
-static inline int smp_done(const SmpZone *z, const SmpR *r)
+H1_INL int smp_done(const SmpZone *z, const SmpR *r)
 {
     return z->loop >= z->len && r->idx >= z->len && r->w[0] == 0.0f && r->w[1] == 0.0f && r->w[2] == 0.0f && r->w[3] == 0.0f;
 }

@@ -28,7 +28,7 @@ typedef struct Str {
 } Str;
 
 /* atan(y / x) for x > 0, y >= 0, in radians */
-static inline f32 str_atan(f32 y, f32 x)
+H1_INL f32 str_atan(f32 y, f32 x)
 {
     f32 r, r2, a;
     int flip = y > x;
@@ -64,7 +64,7 @@ static inline void str_set(Str *s, f32 hz, f32 g, f32 t60, f32 sr)
 
 /* What comes back round the loop for the sample about to be written at line[w]. mem: two floats of the
  * string's own (the lowpass and the slow average). */
-static inline f32 str_back(const f32 *line, uint32_t w, const Str *s, f32 *mem)
+H1_INL f32 str_back(const f32 *line, uint32_t w, const Str *s, f32 *mem)
 {
     uint32_t i = w - s->n;
     f32 y = s->h[0] * line[i & STR_MASK] + s->h[1] * line[(i - 1u) & STR_MASK]
