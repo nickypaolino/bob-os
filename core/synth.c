@@ -513,14 +513,22 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
         }
     }
     if (vmode == VOICE_UNISON && !unison_dup) {
-        /* Stack a second slightly detuned voice if a free slot is available below pcap (never steals). */
+        /* Stack a second slightly detuned voice if a free slot is available below pcap (never steals).
+         * Release any stale detuned duplicate of this same note first so repeated taps stay at 2 voices. */
         int active = 0, free_slot = -1;
+        for (i = lo; i < hi; i++)
+            if (&voices[i] != v && voices[i].stage && voices[i].part == part &&
+                voices[i].note == note && voices[i].trk == vt) {
+                voices[i].gate = 0;
+                voices[i].stage = 4;
+            }
         for (i = lo; i < hi; i++) {
             if (voices[i].stage) active++;
             else if (free_slot < 0) free_slot = i;
         }
         if (free_slot >= 0 && active < pcap && !is_string(inst)) {
-            v->pan = clampf(v->pan - 0.18f, -0.45f, 0.45f);
+            f32 base_pan = v->pan;
+            v->pan = clampf(base_pan - 0.18f, -0.45f, 0.45f);
             unison_dup = 1;
             voice_on_part(note, part, seq, lay, vel);
             unison_dup = 0;
@@ -528,7 +536,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
                 voices[free_slot].note == note && voices[free_slot].trk == vt) {
                 voices[free_slot].target = (f32)note + 0.12f;
                 voices[free_slot].pitch += 0.12f;
-                voices[free_slot].pan = clampf(v->pan + 0.36f, -0.45f, 0.45f);
+                voices[free_slot].pan = clampf(base_pan + 0.18f, -0.45f, 0.45f);
             }
         }
     }
