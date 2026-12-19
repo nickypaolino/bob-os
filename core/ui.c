@@ -1805,19 +1805,10 @@ static void draw_page(void)
                 g_line(cx, bot, cx, y, 10.0f, 0.96f);
             g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
         }
-        if (page == PG_PLAY && i == 3) continue;
         g_dim(intro);
         value_text(page, i, buf);
         fit_text(cx, 193.5f, p->name, 10.5f, 52.0f, 0.65f);
         fit_text(cx, 215.0f, buf, 14.5f, 48.0f, 1.0f);
-        if (page == PG_RESET && i == 2) {        /* show CI build hex neatly above VER */
-            int sh;
-            char hb[10];
-            for (sh = 28; sh >= 0; sh -= 4)
-                hb[(28 - sh) >> 2] = "0123456789ABCDEF"[(perf.build >> sh) & 15u];
-            hb[8] = 0;
-            fit_text(cx, 174.0f, hb, 8.0f, 52.0f, 0.45f);
-        }
         g_dim(1.0f);
     }
 }

@@ -420,11 +420,13 @@ int main(void)
         h1_encoder(H1_ENC_K1, 3);                /* ALL */
         tap(H1_BTN_SAVE);                        /* quick tap must NOT wipe ALL */
         CHECK(h1_instrument_volume(4) != 100 || vol() == 45, "RESET ALL: a quick SAVE tap is blocked");
-        h1_button(H1_BTN_SAVE, 1); go(5200); h1_button(H1_BTN_SAVE, 0); go(60);
+        h1_button(H1_BTN_SAVE, 1); go(2000); h1_button(H1_BTN_SAVE, 0); go(60);
+        CHECK(h1_instrument_volume(4) != 100 || vol() == 45, "RESET ALL: 2s SAVE hold is blocked");
+        h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(60);
         tap(H1_BTN_HOME);
     }
     for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == 100, "RESET ALL + 5s SAVE hold: every instrument at full");
+        CHECK(h1_instrument_volume(i) == 100, "RESET ALL + 3s SAVE hold: every instrument at full");
 
     /* ---- MASTER after it has been the instrument's: everything's volume waits for the knob ---- */
     h1_init(44100);

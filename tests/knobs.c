@@ -337,11 +337,13 @@ int main(void)
         h1_encoder(H1_ENC_K1, 3);                /* ALL */
         tap(H1_BTN_SAVE);                        /* quick tap must NOT wipe ALL */
         CHECK(!all_as_new(4), "RESET ALL: a quick SAVE tap is blocked");
-        h1_button(H1_BTN_SAVE, 1); go(5200); h1_button(H1_BTN_SAVE, 0); go(60);
+        h1_button(H1_BTN_SAVE, 1); go(2000); h1_button(H1_BTN_SAVE, 0); go(60);
+        CHECK(!all_as_new(4), "RESET ALL: 2s SAVE hold is blocked");
+        h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(60);
         tap(H1_BTN_HOME);
     }
     for (i = 0; i < NINST; i++)
-        CHECK(all_as_new(i), "RESET ALL + 5s SAVE hold: every instrument is as new");
+        CHECK(all_as_new(i), "RESET ALL + 3s SAVE hold: every instrument is as new");
 
     /* (a reset says the algorithm's or the instrument's name and " RESET": it must fit the toast) */
     for (i = 0; i < NINST; i++) {
