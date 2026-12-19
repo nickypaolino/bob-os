@@ -254,6 +254,7 @@ static uint16_t mfx_tail;                        /* blocks the set still rules a
 #define MFX_TAIL ((uint16_t)(5.0f * SR / (f32)CTRL))
 static int8_t note_trk = -1;                     /* the track the note being started or let go belongs to, -1 none */
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
+static uint8_t  sq_drum_cut[NVOICE];             /* 1: sequencer drum step with LEN < 4 fast-releases on gate-off */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
 /* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT) have their own
  * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
@@ -391,6 +392,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->declick = was != 0.0f;
     v->part = (uint8_t)part;
     sq_gate[v->idx] = 0u;                        /* a stolen slot does not inherit the old note's gate */
+    sq_drum_cut[v->idx] = 0u;
     v->seq = (uint8_t)seq;
     v->lay = (uint8_t)lay;
     v->trk = vt;
@@ -2083,8 +2085,10 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 voice_on_part(note, part, V_SEQ, 0, ev->st->vel);
                 for (t = NSYN; t < NVOICE; t++)
                     if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && voices[t].note == note && voices[t].part == part &&
-                        voices[t].trk == (uint8_t)(VT_SEQ | ev->trk))
+                        voices[t].trk == (uint8_t)(VT_SEQ | ev->trk)) {
                         sq_gate[t] = gframes;
+                        sq_drum_cut[t] = (ev->st->len > 0u && ev->st->len < 4u) ? 1u : 0u;
+                    }
             }
         }
     } else {
@@ -2225,7 +2229,7 @@ static H1_RAM_DSP void voice_block(int i)
         v->env += (j->sus - v->env) * j->kd;
         break;
     default:
-        v->env -= v->env * (fast_rel ? maxf(j->kr, 0.3f) : j->kr) + 0.00002f;
+        v->env -= v->env * ((fast_rel || sq_drum_cut[i]) ? maxf(j->kr, 0.25f) : j->kr) + 0.00002f;
         if (v->env <= 0.0003f)
             v->env = 0.0f;
         break;
@@ -3087,7 +3091,7 @@ SMALL void eng_init(uint32_t sample_rate)
     punch_mask = 0;
     lay_fx_on = mfx_set = mfx_open = 0;
     mfx_tail = 0;
-    for (i = 0; i < NVOICE; i++) sq_gate[i] = 0u;
+    for (i = 0; i < NVOICE; i++) { sq_gate[i] = 0u; sq_drum_cut[i] = 0u; }
     sq_was = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
     seq_init();

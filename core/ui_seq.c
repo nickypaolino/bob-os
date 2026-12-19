@@ -1788,7 +1788,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         }
         return 1;
     }
-    if (down && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_EUCLID) && black_idx(key) >= 0 &&
+    if (down && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG) && black_idx(key) >= 0 &&
         seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
         uint8_t ln = BK_LANE[black_idx(key)];
         int preview = (ln == bk_last_lane && (ms - bk_last_ms) <= BK_PREVIEW_MS);
@@ -2089,7 +2089,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                 nv = iclamp(nv + d, 12, 108);
                 stp->d.notes[0] = (uint8_t)(nv + 1);
                 sq_last_note = (uint8_t)nv;
-            } else if (enc == H1_ENC_K2) stp->vel = (uint8_t)iclamp((int)stp->vel + d * 4, 1, 127);
+            } else if (enc == H1_ENC_K2) stp->vel = (uint8_t)iclamp((int)stp->vel + seq_accel(enc, d), 1, 127);
             else if (enc == H1_ENC_K3) stp->len = (uint8_t)iclamp((int)stp->len + d, 1, 64);
             else if (enc == H1_ENC_K4) stp->micro = (int8_t)iclamp((int)stp->micro + d, -23, 23);
             else commit = 0;
