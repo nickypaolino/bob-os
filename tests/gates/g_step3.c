@@ -190,15 +190,15 @@ static void sounds(void)
     hit(0, 7, 2);
     enter_seq();
     before = KNOBS(seq_live_pat(0)->trk[0].inst, 0)[0];
-    tap_b(H1_BTN_EDIT);
+    tap_b(H1_BTN_EDIT);                           /* TRIG */
+    gate_result(ui_seq_mode() == UISQ_TRIG, "step3", "edit_tap_opens_trig", "mode", ui_seq_mode());
+    tap_b(H1_BTN_EDIT);                           /* COND */
+    tap_b(H1_BTN_EDIT);                           /* SOUND */
     gate_result(ui_seq_mode() == UISQ_SOUND, "step3", "edit_tap_opens_the_sound_page", "mode", ui_seq_mode());
     h1_encoder(H1_ENC_K1, 15);                    /* TUNE */
     p = seq_live_pat(0);
     gate_result(seq_sound_get(p, 0, 0) != NULL && KNOBS(p->trk[0].inst, 0)[0] == before, "step3",
                 "the_sound_is_the_lanes_not_the_instruments", "tune", seq_sound_get(p, 0, 0) ? seq_sound_get(p, 0, 0)[0] : -1);
-    tap_b(H1_BTN_EDIT);
-    gate_result(ui_seq_mode() == UISQ_TRIG, "step3", "edit_tap_from_sound_opens_trig", "mode", ui_seq_mode());
-    tap_b(H1_BTN_EDIT);                           /* COND */
     tap_b(H1_BTN_EDIT);                           /* back to GRID */
     gate_result(ui_seq_mode() == UISQ_GRID, "step3", "edit_tap_goes_back_to_the_grid", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
@@ -484,15 +484,21 @@ static void hold_rec(void)
     for (i = 0; i < 4; i++)
         key_tap(i * 2 < 3 ? i * 2 : i * 2);
     before = seq_live_pat(0)->step_used;
+    /* Single REC hold does nothing (zero conflict with REC+PLAY live record) */
     press(H1_BTN_REC);
-    go(160);                                      /* about a second */
-    gate_result(seq_live_pat(0)->step_used == before && shown("CLEAR BD"), "step3", "held_rec_clears_nothing_yet", "steps", seq_live_pat(0)->step_used);
+    go(160);
+    gate_result(seq_live_pat(0)->step_used == before && !shown("CLEAR BD"), "step3", "single_rec_hold_never_clears", "steps", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_PLAY);
     rel(H1_BTN_REC);
     gate_result(before == 4 && seq_live_pat(0)->step_used == before && ui_seq_rec() >= 2, "step3", "play_during_the_hold_keeps_the_notes", "steps", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_REC);                            /* LIVE off again */
-    press(H1_BTN_REC); go(160); rel(H1_BTN_REC);
-    gate_result(seq_live_pat(0)->step_used == 0, "step3", "letting_go_clears", "steps", seq_live_pat(0)->step_used);
+    go(40);                                       /* expire double-tap window */
+    /* Double-tap & hold REC for 2.0 s shows CLEAR BD bar and clears at 2.0 s */
+    tap_b(H1_BTN_REC);
+    press(H1_BTN_REC); go(60);                    /* ~360 ms: bar shown, not yet cleared */
+    gate_result(seq_live_pat(0)->step_used == before && shown("CLEAR BD"), "step3", "double_tap_hold_shows_clear_bar", "steps", seq_live_pat(0)->step_used);
+    go(300); rel(H1_BTN_REC);                     /* past 2.0 s (360*6 = 2160 ms): cleared */
+    gate_result(seq_live_pat(0)->step_used == 0, "step3", "double_tap_hold_2s_clears", "steps", seq_live_pat(0)->step_used);
     (void)p;
 }
 
@@ -1128,7 +1134,7 @@ static void per_voice_locks(void)
         s0->flags = SQF_NOTE; s0->d.lane_mask = 1u;
         seq_lock_set(w, 0, 0, 0, 80);
         seq_commit_pat(0);
-        press(H1_BTN_REC); go(140); rel(H1_BTN_REC); go(5);
+        tap_b(H1_BTN_REC); press(H1_BTN_REC); go(360); rel(H1_BTN_REC); go(5);
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) == NULL && seq_live_pat(0)->lock_used == 0,
                     "step3", "clearing_drum_lane_clears_orphan_locks", "locks", seq_live_pat(0)->lock_used);
     }

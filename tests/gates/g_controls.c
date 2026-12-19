@@ -338,18 +338,18 @@ static void sequencer_controls_report(void)
     h1_encoder(H1_ENC_SELECT, -2); go(3);
     h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
     gate_result(nm && !strcmp(nm, "LEN"), "controls", "grid_k1_stays_len_after_m2_turn", "v", v);
-    tap_b(H1_BTN_EDIT); go(3);                   /* SOUND on drum T1: M2 picks drum lane */
-    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(nm && !strcmp(nm, "LANE") && lo == 1 && hi == 11 && v == 1, "controls", "seq_select_reports_drum_lane_on_sound", "v", v);
-    h1_encoder(H1_ENC_SELECT, 1); go(3);
-    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(v == 2, "controls", "seq_select_steps_drum_lane_on_sound", "v", v);
-    tap_b(H1_BTN_EDIT); go(3);                   /* TRIG: M2 selects step S01..S<len> */
+    tap_b(H1_BTN_EDIT); go(3);                   /* TRIG (1st EDIT tap): M2 selects step S01..S<len> */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "STEP") && lo == 1 && hi == trk_len(0), "controls", "seq_select_reports_step_on_trig", "v", v);
     h1_encoder(H1_ENC_SELECT, 4); go(3);
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(v == 5 && tx && !strcmp(tx, "S5"), "controls", "seq_select_moves_step_on_trig", "v", v);
+    tap_b(H1_BTN_EDIT); tap_b(H1_BTN_EDIT); go(3); /* COND -> SOUND on drum T1: M2 picks drum lane */
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(nm && !strcmp(nm, "LANE") && lo == 1 && hi == 11 && v == 1, "controls", "seq_select_reports_drum_lane_on_sound", "v", v);
+    h1_encoder(H1_ENC_SELECT, 1); go(3);
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(v == 2, "controls", "seq_select_steps_drum_lane_on_sound", "v", v);
     tap_b(H1_BTN_HOME); go(3);                   /* back to GRID */
     v = h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LEN") && v == trk_len(0) && lo == 1 && hi == 64, "controls", "seq_k1_reports_len_on_the_grid", "v", v);

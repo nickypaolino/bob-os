@@ -286,7 +286,7 @@ static void play_key(void)
     if (seq_inst_is_drum(picked_inst())) { key_tap(2); key_tap(2); }   /* (a drum machine, as PRESETS cycles them; step 2 is empty: written, then taken out) */
     else key_tap(7);
 }
-static void rec_hold_clear(void) { press(H1_BTN_REC); go(70); rel(H1_BTN_REC); }
+static void rec_hold_clear(void) { tap_b(H1_BTN_REC); press(H1_BTN_REC); go(140); rel(H1_BTN_REC); }
 static void rec_undo(void) { press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); }
 
 static void disturb(int kind)
