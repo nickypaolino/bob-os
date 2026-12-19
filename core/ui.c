@@ -78,7 +78,7 @@ const PageDef pages[NPAGE] = {
     {"PLAY", {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
               {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 3, 0, 0, O_VOICE}}},
     {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
-               {"VER", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
+               {"", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
 static uint8_t reset_pick, build_dummy, perf_on;
 static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
@@ -236,8 +236,8 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
-    if (pg == PG_RESET && i == 2) {              /* K3 on RESET: read-only firmware version */
-        put_s(out, "0.5B1");
+    if (pg == PG_RESET && i == 2) {              /* K3 on RESET: blank (0.5B1 moved to top-right header) */
+        out[0] = 0;
         return;
     }
     if (pg == PG_SEQ && i == 1 && st.seq[0] == SEQ_STEP) {
@@ -908,7 +908,7 @@ SMALL void h1_button(int btn, int down)
         }
         if (btn == H1_BTN_SAVE) {
             if (page == PG_RESET && reset_pick == 3) {
-                toast("HOLD SAVE 5S", 0, 0, 0, -1);
+                toast("HOLD SAVE 3S", 0, 0, 0, -1);
             } else if (page == PG_RESET && reset_pick) {
                 do_reset(reset_pick);
                 reset_pick = 0;
@@ -1074,7 +1074,7 @@ static APART void holds(void)
             ui_seq_hold(now - btn_ms[H1_BTN_REC]);
     }
     if (page == PG_RESET && reset_pick == 3 && (btn_held & (1u << H1_BTN_SAVE)) &&
-        !btn_fired[H1_BTN_SAVE] && now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 5000u) {
+        !btn_fired[H1_BTN_SAVE] && now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 3000u) {
         btn_fired[H1_BTN_SAVE] = 1;
         do_reset(3);
         reset_pick = 0;
@@ -1738,9 +1738,9 @@ static void draw_page(void)
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
         if (page == PG_RESET && reset_pick == 3) {
-            g_text(234.0f, 8.0f, "HOLD SAVE 5S", 11.5f, 1.65f, 1.0f * intro, 2);
+            g_text(234.0f, 8.0f, "HOLD SAVE 3S", 11.5f, 1.65f, 1.0f * intro, 2);
             if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE]) {
-                f32 rf = clampf((f32)(now - btn_ms[H1_BTN_SAVE]) * (1.0f / 5000.0f), 0.0f, 1.0f);
+                f32 rf = clampf((f32)(now - btn_ms[H1_BTN_SAVE]) * (1.0f / 3000.0f), 0.0f, 1.0f);
                 g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
                 g_text(10.0f, 28.0f, "RESET ALL", 9.5f, 1.35f, 1.0f, 0);
                 g_line(122.0f, 28.0f, 232.0f, 28.0f, 1.2f, 0.75f);
@@ -1754,6 +1754,8 @@ static void draw_page(void)
         } else {
             if (page == PG_RESET && reset_pick)
                 g_text(234.0f, 8.0f, "SAVE: OK", 11.5f, 1.65f, 1.0f * intro, 2);
+            else if (page == PG_RESET)
+                g_text(234.0f, 8.0f, "0.5B1", 11.5f, 1.65f, 0.72f * intro, 2);
             ui_draw_pills(27.0f, GLO_TABS, 5, gt);
         }
     } else if (ui_seq_away() && (page == PG_ENV || page == PG_LFO || page == PG_ARP)) {

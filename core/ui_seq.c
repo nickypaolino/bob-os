@@ -184,7 +184,7 @@ static uint8_t rec_tapped;     /* 1 after a clean 1st REC tap release */
 static uint32_t rec_tap_ms;    /* timestamp of 1st REC tap release */
 static uint32_t rec_hold_ms;   /* current single-hold REC duration in ms for Zone 2 progress bar */
 #define HOLD_CLEAR_ALL_MS 2000u/* full 2.0 s hold required to clear lane / track / pattern */
-#define REC_BAR_GATE_MS   250u /* hide progress bar on quick taps (< 250 ms) */
+#define REC_BAR_GATE_MS   650u /* hide delete bar during quick REC+PLAY combos (< 650 ms) */
 static int8_t   trk_hold = -1; /* TRACKS: bottom key W1..W8 currently held for instrument swap */
 static uint8_t  trk_hold_used;
 static uint32_t trk_hold_ms;
@@ -1579,7 +1579,9 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 seq_undo_push(uisq.pat);             /* (the whole take is one undo) */
                 take_undone = 0;
             }
-            armed = uisq.rec_mode == 2 && !seq_playing();
+            armed = 0;
+            if (uisq.rec_mode == 2 && !seq_playing())
+                seq_play(1);
         } else {
             if (seq_playing() && uisq.rec_mode == 2)
                 uisq.rec_mode = 0;                   /* (stopping a take ends it: REC is off, not left writing steps) */

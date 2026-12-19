@@ -752,8 +752,8 @@ static void led_sd_paint(uint8_t msk)
 }
 
 /* 1 kHz TIMER5 sigma-delta button LED dimmer:
- *   - REC & PLAY green: 54/64 (~84%, backed off 15% from full)
- *   - PLAY red (LIVE REC / ARMED): 45/64 (perceptually matched 1:1 to REC at -15%)
+ *   - REC & PLAY green: 38/64 (~59%, pulled down toward SEQ)
+ *   - PLAY red (LIVE REC / ARMED): 32/64 (perceptually matched 1:1 to REC)
  *   - Active mode/page buttons (SEQ, SEL, EDIT, SAVE, GLO...): 26/64 (~41%, unmistakable over 3% idle glow) */
 void app_tick(void)
 {
@@ -761,9 +761,9 @@ void app_tick(void)
     uint8_t msk = 0;
     if (fm1_led_anim_on())
         return;
-    acc_rec  += 54u; if (acc_rec  >= 64u) { acc_rec  -= 64u; msk |= 1u; }
-    acc_pred += 45u; if (acc_pred >= 64u) { acc_pred -= 64u; msk |= 2u; }
-    acc_pgrn += 54u; if (acc_pgrn >= 64u) { acc_pgrn -= 64u; msk |= 4u; }
+    acc_rec  += 38u; if (acc_rec  >= 64u) { acc_rec  -= 64u; msk |= 1u; }
+    acc_pred += 32u; if (acc_pred >= 64u) { acc_pred -= 64u; msk |= 2u; }
+    acc_pgrn += 38u; if (acc_pgrn >= 64u) { acc_pgrn -= 64u; msk |= 4u; }
     acc_bmid += 26u; if (acc_bmid >= 64u) { acc_bmid -= 64u; msk |= 8u; }
     led_sd_mask = msk;
     led_sd_paint(msk);
