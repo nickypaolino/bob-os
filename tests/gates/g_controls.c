@@ -294,8 +294,9 @@ static void leds_and_rec(void)
     go(100);
     enter_plain();
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    gate_result(!seq_playing() && ui_seq_rec() == 3, "controls", "live_rec_from_stopped_arms", "rec", ui_seq_rec());
     go(10);
-    key_tap(1); go(30); key_tap(3); go(40);       /* drum LIVE REC: BK1 (BD) + BK2 (SD) */
+    key_tap(1); go(30); key_tap(3); go(40);       /* drum LIVE REC: BK1 starts + records BD (step 0), BK2 records SD */
     tap_b(H1_BTN_PLAY); go(5);
     gate_result(!seq_playing() && ui_seq_rec() == 0 && !(h1_button_leds() >> H1_BTN_REC & 1u), "controls", "stopping_a_take_leaves_rec_off", "rec", ui_seq_rec());
     gate_result(steps_on(0) == 2 && (ui_seq_key_leds() | ui_seq_key_leds_mid()) != 0, "controls", "a_stopped_take_keeps_its_steps_shown", "steps", steps_on(0));
@@ -361,8 +362,18 @@ static void sequencer_controls_report(void)
     h1_control_set(H1_ENC_PRESET, 3);
     v = h1_control(H1_ENC_PRESET, 0, 0, 0, &tx);
     gate_result(v == 3 && tx && !strcmp(tx, "T3"), "controls", "seq_slider_picks_the_track", "v", v);
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(nm && !strcmp(nm, "TRACK VOL") && lo == 0 && hi == 100, "controls", "seq_select_reports_track_vol_on_synth_grid", "v", v);
     h1_control(H1_ENC_K1, 0, 0, &nm, 0);
-    tap_b(H1_BTN_SEL); go(5);                    /* the tracks screen: K1 is the level */
+    tap_b(H1_BTN_SEL); go(5);                    /* the tracks screen: SELECT is standardized TRACK VOL on all 8 tracks */
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(nm && !strcmp(nm, "TRACK VOL") && lo == 0 && hi == 100, "controls", "seq_select_reports_track_vol_on_synth_tracks", "v", v);
+    h1_control_set(H1_ENC_PRESET, 1);
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(nm && !strcmp(nm, "TRACK VOL") && lo == 0 && hi == 100, "controls", "seq_select_reports_track_vol_on_drum_tracks", "v", v);
+    h1_encoder(H1_ENC_SELECT, -5); go(3);
+    gate_result(h1_control(H1_ENC_SELECT, 0, 0, 0, 0) < v, "controls", "seq_select_adjusts_track_vol_on_drum_tracks", "v", h1_control(H1_ENC_SELECT, 0, 0, 0, 0));
+    h1_control_set(H1_ENC_PRESET, 3);
     h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
     gate_result(nm && !strcmp(nm, "LEVEL") && hi == 100, "controls", "seq_tracks_k1_reports_level", "hi", hi);
     h1_control_set(H1_ENC_K1, 40);

@@ -175,15 +175,20 @@ static void rec_states(void)
     enter_seq();
     key_tap(0);                                   /* BD step 1 on GRID */
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
-    gate_result(seq_playing() && ui_seq_rec() == 2, "ui_seq", "live_rec_starts_playing_immediately", "playing", seq_playing());
-    /* Drum W7 in LIVE REC toggles step 7 on BD without switching lanes or hiding step 1 */
+    gate_result(!seq_playing() && ui_seq_rec() == 3, "ui_seq", "live_rec_from_paused_arms_first_note", "rec", ui_seq_rec());
+    /* Drum W7 while armed toggles step 7 on BD without starting playback */
     key_tap(11);                                  /* W7 (key 11, wi 6) */
-    gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL && seq_step_get(seq_live_pat(0), 0, 6) != NULL &&
+    gate_result(!seq_playing() && seq_step_get(seq_live_pat(0), 0, 0) != NULL && seq_step_get(seq_live_pat(0), 0, 6) != NULL &&
                 (seq_step_get(seq_live_pat(0), 0, 6)->d.lane_mask & 1u) != 0,
                 "ui_seq", "drum_w7_in_live_rec_writes_step7_on_current_lane", "used", seq_live_pat(0)->step_used);
-    /* Drum BK1 in LIVE REC live-records BD onto the running pattern */
+    /* Drum BK1 while armed starts playback immediately and live-records BD */
     key_tap(1);                                   /* BK1 = BD (lane 0) */
-    gate_result(seq_live_pat(0)->step_used >= 2, "ui_seq", "drum_bk_in_live_rec_records_hit", "used", seq_live_pat(0)->step_used);
+    gate_result(seq_playing() && ui_seq_rec() == 2 && seq_live_pat(0)->step_used >= 2,
+                "ui_seq", "drum_bk_in_live_rec_starts_and_records_hit", "used", seq_live_pat(0)->step_used);
+    /* Re-entering LIVE REC while already playing continues playback without pausing */
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
+    gate_result(seq_playing() && ui_seq_rec() == 2, "ui_seq", "live_rec_while_running_continues_playing", "playing", seq_playing());
     tap_b(H1_BTN_PLAY); key_tap(7);
     gate_result(!seq_playing(), "ui_seq", "stop_ends_live_rec", "playing", seq_playing());
 
@@ -343,7 +348,7 @@ static void lane_mute(void)
     enter_seq();
     key_tap(0);                                   /* step 1: the kick (lane 1) */
     tap_b(H1_BTN_SEL);
-    key_tap(3); key_tap(3);                       /* black key 2 is the snare: pick it, mute it */
+    key_tap(3);                                   /* black key 2 is the snare: 1st press picks + mutes it */
     tap_b(H1_BTN_HOME);
     key_tap(0);                                   /* step 1: the snare too */
     tap_b(H1_BTN_PLAY);
@@ -904,9 +909,11 @@ static void hold_sel_mute_solo(void)
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_from_home_opens_tracks", "mode", ui_seq_mode());
     tap_b(H1_BTN_SEL);
     gate_result(!ui_seq_active() && ui_page() == PG_KEYS && ui_seq_mode() == UISQ_NONE, "ui_seq", "sel_retap_from_home_opens_keys", "page", ui_page());
-    /* D8: PRESETS on KEYS keeps KEYS page open (never kicks to HOME) */
-    h1_encoder(H1_ENC_PRESET, 1);
-    gate_result(ui_page() == PG_KEYS, "ui_seq", "presets_on_keys_stays_on_keys", "page", ui_page());
+    /* D8 + S2-2 #2: PRESETS on KEYS keeps KEYS open and clamps cleanly at T1 BONK .. T8 TILT */
+    h1_encoder(H1_ENC_PRESET, -10);
+    gate_result(ui_page() == PG_KEYS && h1_instrument() == 6, "ui_seq", "presets_on_keys_clamps_at_t1", "inst", h1_instrument());
+    h1_encoder(H1_ENC_PRESET, 10);
+    gate_result(ui_page() == PG_KEYS && h1_instrument() == 14, "ui_seq", "presets_on_keys_clamps_at_t8", "inst", h1_instrument());
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_third_tap_from_home_is_tracks", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);

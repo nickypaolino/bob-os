@@ -414,8 +414,9 @@ extern uint32_t eng_rng;
 /* scale helper shared by UI and engine */
 int scale_snap(int note);
 
-/* ui.c */
+/* ui.c / ui_seq.c */
 void ui_init(void);
 void ui_frame(uint32_t now_ms);
 int ui_page(void);
 void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur);
+int ui_seq_note_held(int trk, int note);

@@ -213,7 +213,7 @@ static uint32_t load_t;
 void eng_load(int pct)
 {
     load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.12f;
-    if (pct >= 95 && vcap > 3) {
+    if (pct >= 98 && vcap > 3) {
         if (++load_t >= 2u) {
             load_t = 0;
             vcap--;
@@ -221,12 +221,12 @@ void eng_load(int pct)
         return;
     }
     ++load_t;
-    if (load_t >= 12u && load_s > 68.0f && vcap > 3) {
+    if (load_t >= 12u && load_s > 92.0f && vcap > 3) {
         load_t = 0;
         vcap--;
     } else if (load_t >= 24u) {
         load_t = 0;
-        if (load_s < 52.0f && vcap < NVOICE)
+        if (load_s < 80.0f && vcap < NVOICE)
             vcap++;
     }
 }
@@ -352,12 +352,12 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
                 }
         }
     }
-    /* Same-note / same-lane choke: on sequencer drums (VT_SEQ), a re-hit on the same lane chokes its
-     * own ringing tail (stage != 0, gated or releasing) so 16th hi-hats never eat 4 slots and steal BD.
-     * Stock MIDI notes keep exact gated-only reuse so g_golden and g_pools stay bit-exact. */
+    /* Same-note / same-lane choke: on sequencer tracks (VT_SEQ), a re-hit on the same note/lane reuses
+     * its own releasing slot smoothly (v->declick) so looping chords and 16th hats never double-stack.
+     * Stock MIDI/HOME notes keep exact gated-only reuse so g_golden and g_pools stay bit-exact. */
     if (!unison_dup)
         for (i = lo; i < hi && !v; i++)
-            if (voices[i].stage && (voices[i].gate || (is_drum(inst) && (vt & VT_SEQ))) &&
+            if (voices[i].stage && (voices[i].gate || (vt & VT_SEQ)) &&
                 voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
                 v = &voices[i];
     for (i = lo, j = g = 0; i < hi; i++) {
@@ -533,7 +533,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             slot2 = free_slot;
         if (slot2 >= 0) {
             f32 base_pan = v->pan;
-            v->vel *= 0.7071f;                   /* equal-power -3 dB per voice */
+            v->vamp *= 0.7071f;                  /* equal-power -3 dB per voice */
             v->pan = clampf(base_pan - 0.18f, -0.45f, 0.45f);
             v->target = (f32)note - 0.05f;
             v->pitch -= 0.05f;
@@ -544,7 +544,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             unison_dup = 0;
             if (voices[slot2].stage && voices[slot2].part == part &&
                 voices[slot2].note == note && voices[slot2].trk == vt) {
-                voices[slot2].vel *= 0.7071f;
+                voices[slot2].vamp *= 0.7071f;
                 voices[slot2].target = (f32)note + 0.07f;
                 voices[slot2].pitch += 0.07f;
                 voices[slot2].pan = clampf(base_pan + 0.18f, -0.45f, 0.45f);
@@ -2220,6 +2220,8 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             if (!nv || (skip >> i & 1u)) continue;
             {
                 int note = (int)nv - 1;
+                if (ui_seq_note_held(ev->trk, note))
+                    continue;                    /* finger still holding live-recorded note: do not chop or retrigger */
                 if (i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
                     /* a slide is one legato note: the voice still holding (or just letting go of) the last one
                      * glides to this pitch, with no new attack and no second voice ringing out beside it */
@@ -2501,20 +2503,35 @@ static void block(f32 *L, f32 *R)
                 mout(0, voices[i].note, 0);
             }
     fast_rel = 0;
-    if (vcap < NVOICE) {                         /* the CPU guard is in: shed excess voices and fast-release */
-        int gated = 0;
+    if (vcap < NVOICE) {                         /* the CPU guard is in: shed excess voices per pool (drums never steal synths) */
+        int sg = 0, dg = 0, scap = synth_cap(), dcap = drum_cap();
         for (i = n = 0; i < NVOICE; i++) {
             n += voices[i].stage != 0;
-            gated += voices[i].stage && voices[i].gate;
+            if (voices[i].stage && voices[i].gate) {
+                if (i < NSYN) sg++;
+                else dg++;
+            }
         }
         fast_rel = n > vcap;
-        while (gated > vcap) {
+        while (sg > scap) {
+            int vic = -1;
+            uint32_t best_st = 0xFFFFFFFFu;
+            for (i = 0; i < NSYN; i++)
+                if (voices[i].stage && voices[i].gate && voices[i].stamp < best_st) {
+                    best_st = voices[i].stamp; vic = i;
+                }
+            if (vic < 0) break;
+            voices[vic].gate = 0;
+            voices[vic].stage = 4;
+            sg--;
+        }
+        while (dg > dcap) {
             int vic = -1, best_prio = 99;
             uint32_t best_st = 0xFFFFFFFFu;
-            for (i = 0; i < NVOICE; i++) {
+            for (i = NSYN; i < NVOICE; i++) {
                 int prio;
                 if (!voices[i].stage || !voices[i].gate) continue;
-                prio = is_drum(PART_INST(voices[i].part)) ? drum_steal_prio(&voices[i]) : 0;
+                prio = drum_steal_prio(&voices[i]);
                 if (prio < best_prio || (prio == best_prio && voices[i].stamp < best_st)) {
                     best_prio = prio; best_st = voices[i].stamp; vic = i;
                 }
@@ -2522,7 +2539,7 @@ static void block(f32 *L, f32 *R)
             if (vic < 0) break;
             voices[vic].gate = 0;
             voices[vic].stage = 4;
-            gated--;
+            dg--;
         }
     }
 
@@ -2574,7 +2591,10 @@ static void block(f32 *L, f32 *R)
                     }
                 }
                 if (sq_gate[i] > 0u) {
-                    if (sq_gate[i] <= CTRL) {
+                    if (i < NSYN && voices[i].stage && voices[i].gate &&
+                        ui_seq_note_held(voices[i].trk & 7, voices[i].note)) {
+                        sq_gate[i] = 0u;         /* live key still held: let key-up control release */
+                    } else if (sq_gate[i] <= CTRL) {
                         sq_gate[i] = 0u;
                         if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
                             voices[i].gate = 0;

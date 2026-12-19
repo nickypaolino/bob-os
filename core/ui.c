@@ -48,8 +48,8 @@ static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[] = {"AUTO", "FAST", "SAFE"};
 static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE"};
 static const char *const O_FXALL[] = {"EACH", "ALL"};
-static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%"};
-static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32"};
+static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%"};
+static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[] = {"POLY", "MONO", "LEGATO", "UNISON"};
 
 /* in the order of the buttons that open them, reading the panel's two rows left to right */
@@ -58,7 +58,7 @@ const PageDef pages[NPAGE] = {
     {"FX", {{"ECHO", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME},
             {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TONE", PK_PCT, 100, 0, -50, 0}}},
     {"KEYS", {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 7, 0, 0, O_SCALE},
-              {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}, {"KEY VEL", PK_ENUM, 6, 0, 0, O_KEYVEL}}},
+              {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}, {"KEY VEL", PK_ENUM, 7, 0, 0, O_KEYVEL}}},
     {"ENV", {{"ATTACK", PK_PCT, 100, 0, 0, 0}, {"DECAY", PK_PCT, 100, 0, 0, 0},
              {"SUSTAIN", PK_PCT, 100, 0, 0, 0}, {"RELEASE", PK_PCT, 100, 0, 0, 0}}},
     {"LFO", {{"SHAPE", PK_ENUM, 5, 0, 0, O_SHAPE}, {"RATE", PK_PCT, 100, 0, 0, 0},
@@ -77,7 +77,7 @@ const PageDef pages[NPAGE] = {
     /* 0.5: VOICE mode (POLY / MONO / LEGATO / UNISON) completes GLIDE and HOLD on PLAY */
     {"PLAY", {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
               {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 3, 0, 0, O_VOICE}}},
-    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 8, 0, 0, O_MAXVOL},
+    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 9, 0, 0, O_MAXVOL},
                {"", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
 static uint8_t reset_pick, build_dummy, perf_on;
@@ -231,12 +231,28 @@ static void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f32 a)
     g_text(cx, y, s, size, maxf(1.3f, size * 0.13f), a, 1);
 }
 
+static f32 col_target(int pg, int i)
+{
+    const ParamDef *p = page_param(pg, i);
+    f32 tgt;
+    if (pg == PG_KEYS && i == 3 && seq_inst_is_drum(st.inst))
+        return 1.0f;                             /* drums always bypass KEY VEL at 127 (top of bar) */
+    tgt = p->max > p->min ? (f32)(*page_value(pg, i) - p->min) / (f32)(p->max - p->min) : 0.0f;
+    if ((pg == PG_RESET && i == 1) || (pg == PG_KEYS && i == 3))
+        tgt = 1.0f - tgt;                        /* MAX VOL & KEY VEL: 100%/127 at top, 10%/16 at bottom */
+    return tgt;
+}
+
 static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
     if (pg == PG_RESET && i == 2) {              /* K3 on RESET: blank (0.5B1 moved to top-right header) */
         out[0] = 0;
+        return;
+    }
+    if (pg == PG_KEYS && i == 3 && seq_inst_is_drum(st.inst)) {
+        put_s(out, "127");
         return;
     }
     if (pg == PG_SEQ && i == 1 && st.seq[0] == SEQ_STEP) {
@@ -286,8 +302,7 @@ static APART void set_instrument(int i)
     else {
         int pi;
         for (pi = 0; pi < 4; pi++) {
-            const ParamDef *pp = page_param(page, pi);
-            col_v[pi] = pp->max > pp->min ? (f32)(*page_value(page, pi) - pp->min) / (f32)(pp->max - pp->min) : 0.0f;
+            col_v[pi] = col_target(page, pi);
             col_vv[pi] = 0.0f;
         }
     }
@@ -309,12 +324,13 @@ static APART void open_page(int pg)
         pg = PG_HOME;
     if (page == PG_RESET || pg == PG_RESET)
         reset_pick = 0;
+    if (pg == PG_KEYS && !ui_seq_away())
+        ui_seq_pick(st.inst);
     page = pg;
     page_t = 0.0f;
     if (pg != PG_HOME)
         for (i = 0; i < 4; i++) {
-            const ParamDef *p = page_param(pg, i);
-            col_v[i] = p->max > p->min ? (f32)(*page_value(pg, i) - p->min) / (f32)(p->max - p->min) : 0.0f;
+            col_v[i] = col_target(pg, i);
             col_vv[i] = 0.0f;
         }
 }
@@ -1198,6 +1214,23 @@ SMALL void h1_encoder(int enc, int d)
     }
     switch (enc) {
     case H1_ENC_PRESET:
+        if (page == PG_KEYS) {
+            uint8_t ti, ta;
+            int pi;
+            ui_seq_step_track(d);
+            ui_seq_track(&ti, &ta);
+            if (ta < NALGOS(ti) && st.ip[ti].algo != ta) {
+                st.ip[ti].algo = ta;
+                mark_dirty();
+            }
+            if (ti != st.inst)
+                set_instrument(ti);
+            for (pi = 0; pi < 4; pi++) {
+                col_v[pi] = col_target(page, pi);
+                col_vv[pi] = 0.0f;
+            }
+            break;
+        }
         set_instrument(((st.inst + d) % NINST + NINST) % NINST);
         break;
     case H1_ENC_ALGO:
@@ -1226,7 +1259,13 @@ SMALL void h1_encoder(int enc, int d)
         else {
             const ParamDef *p = page_param(page, i);
             int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16) ? d : accel(enc, d);
-            if (page == PG_RESET && i == 1) step = -step;      /* MAX VOL stored 0=100%..8=20%: right = louder */
+            if (page == PG_KEYS && i == 3 && seq_inst_is_drum(st.inst)) {
+                active_col = 3;
+                toast("DRUM VEL 127", 0, 0, 0, -1);
+                break;
+            }
+            if ((page == PG_RESET && i == 1) || (page == PG_KEYS && i == 3))
+                step = -step;                    /* MAX VOL & KEY VEL: 0=top (100%/127), right = up */
             set_param(i, *page_value(page, i) + step);
         }
         break;
@@ -1632,12 +1671,24 @@ static void draw_page(void)
         }
         ui_draw_pills(27.0f, FX_TABS, 2, 0);
     } else if (page == PG_KEYS) {
+        uint8_t ti, ta;
+        ui_seq_track(&ti, &ta);
+        if (ti == st.inst) {
+            char *p = put_s(buf, "T");
+            p = put_i(p, (int)ui_seq_trk() + 1);
+            p = put_s(p, " ");
+            put_s(p, insts[ti]->name);
+            g_text(234.0f, 8.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
+        } else {
+            g_text(234.0f, 8.0f, insts[st.inst]->name, 11.5f, 1.65f, 0.78f * intro, 2);
+        }
         ui_draw_pills(27.0f, SEL_TABS, 2, 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
         if (page == PG_RESET && reset_pick == 3) {
             g_text(234.0f, 8.0f, "HOLD SAVE 3S", 11.5f, 1.65f, 1.0f * intro, 2);
-            if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE]) {
+            if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] &&
+                now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 150u) {
                 f32 rf = clampf((f32)(now - btn_ms[H1_BTN_SAVE]) * (1.0f / 3000.0f), 0.0f, 1.0f);
                 g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
                 g_text(10.0f, 28.0f, "RESET ALL", 9.5f, 1.35f, 1.0f, 0);
@@ -1679,9 +1730,7 @@ static void draw_page(void)
         f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.22f)) * 8.0f;
         f32 a = (i == active_col ? 1.0f : 0.74f) * intro;
         f32 top = 60.0f + lift, bot = 166.0f + lift, h = bot - top;
-        int v = *page_value(page, i);
-        f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
-        if (page == PG_RESET && i == 1) tgt = 1.0f - tgt; /* MAX VOL: 100% at top, 20% at bottom */
+        f32 tgt = col_target(page, i);
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
         g_dim(a);
         if (p->kind == PK_ENUM) {                /* one dash per option, the chosen one wide */
@@ -1793,6 +1842,8 @@ void ui_frame(uint32_t now_ms)
     name_t += dt;
     page_t += dt;
     toast_t += dt;
+    if (ui_seq_saving())
+        toast_t = 0.0f;
     vol_t += dt;
     ring_t += dt;
     ring_up += dt;
@@ -1804,7 +1855,8 @@ void ui_frame(uint32_t now_ms)
     g_origin(0.0f, 0.0f);
     if (ui_seq_active()) {
         ui_seq_draw_active();
-        draw_toast(0);
+        if (!ui_seq_saving())
+            draw_toast(0);
     } else if (page == PG_HOME) {
         /* the art sits back while the name is up, then comes forward */
         g_dim(name_t < 0.55f ? 0.3f : 0.3f + 0.7f * smooth01((name_t - 0.55f) / 0.4f));
