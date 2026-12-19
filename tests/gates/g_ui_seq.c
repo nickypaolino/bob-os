@@ -173,11 +173,17 @@ static void rec_states(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
+    key_tap(0);                                   /* BD step 1 on GRID */
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
-    go(200);
-    gate_result(!seq_playing(), "ui_seq", "live_rec_waits_for_the_first_note", "playing", seq_playing());
-    key_tap(7);
-    gate_result(seq_playing() && seq_step_get(seq_live_pat(0), 0, 0), "ui_seq", "the_first_note_is_step_1", "used", seq_live_pat(0)->step_used);
+    gate_result(seq_playing() && ui_seq_rec() == 2, "ui_seq", "live_rec_starts_playing_immediately", "playing", seq_playing());
+    /* Drum W7 in LIVE REC toggles step 7 on BD without switching lanes or hiding step 1 */
+    key_tap(11);                                  /* W7 (key 11, wi 6) */
+    gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL && seq_step_get(seq_live_pat(0), 0, 6) != NULL &&
+                (seq_step_get(seq_live_pat(0), 0, 6)->d.lane_mask & 1u) != 0,
+                "ui_seq", "drum_w7_in_live_rec_writes_step7_on_current_lane", "used", seq_live_pat(0)->step_used);
+    /* Drum BK1 in LIVE REC live-records BD onto the running pattern */
+    key_tap(1);                                   /* BK1 = BD (lane 0) */
+    gate_result(seq_live_pat(0)->step_used >= 2, "ui_seq", "drum_bk_in_live_rec_records_hit", "used", seq_live_pat(0)->step_used);
     tap_b(H1_BTN_PLAY); key_tap(7);
     gate_result(!seq_playing(), "ui_seq", "stop_ends_live_rec", "playing", seq_playing());
 
@@ -243,7 +249,7 @@ static void live(void)
     at_phase(17);                                 /* late in a step: the hit rounds forward */
     s = (int)(seq_pat_pos_ticks() / 24u + 1u) % 16;
     n0 = triggers();
-    h1_key(7, 1); go(3); h1_key(7, 0); go(30);    /* key 7 is C4: the kick */
+    h1_key(1, 1); go(3); h1_key(1, 0); go(30);    /* BK1 (key 1) is BD: the kick */
     stp = seq_step_get(seq_live_pat(0), 0, (uint8_t)s);
     gate_result(stp && (stp->d.lane_mask & 1u), "ui_seq", "live_drum_hit_written_to_nearest_step", "step", s);
     gate_result(triggers() - n0 == 1u, "ui_seq", "live_hit_sounds_once_on_the_pass_that_records_it", "starts", triggers() - n0);
@@ -256,7 +262,7 @@ static void live(void)
     enter_seq();
     live_rec();
     at_phase(17);
-    h1_key(7, 1); go(1); h1_key(7, 0);
+    h1_key(1, 1); go(1); h1_key(1, 0);
     h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); go(1);
     h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0);
     n0 = triggers();
@@ -402,13 +408,13 @@ static void rec_clear(void)
     tap_b(H1_BTN_REC);
     go(100);
     gate_result(lane_steps(0, 0) == 2 && lane_steps(0, 2) == 2, "ui_seq", "rec_tap_clears_nothing", "steps", lane_steps(0, -1));
-    press(H1_BTN_REC); go(50); rel(H1_BTN_REC);   /* short hold (<2.0 s) cancels without clearing */
-    gate_result(lane_steps(0, 2) == 2 && lane_steps(0, 0) == 2, "ui_seq", "short_hold_rec_clears_nothing", "left", lane_steps(0, 2));
-    go(20);
-    press(H1_BTN_REC); go(140); rel(H1_BTN_REC);  /* single hold 2.0 s on GRID clears lane only */
+    press(H1_BTN_REC); go(140); rel(H1_BTN_REC);  /* single hold NEVER clears (zero conflict with REC+PLAY) */
+    gate_result(lane_steps(0, 2) == 2 && lane_steps(0, 0) == 2, "ui_seq", "single_hold_rec_clears_nothing", "left", lane_steps(0, 2));
+    go(40);
+    tap_b(H1_BTN_REC); press(H1_BTN_REC); go(140); rel(H1_BTN_REC); /* double-tap & hold 2.0 s on GRID clears lane only */
     gate_result(lane_steps(0, 2) == 0 && lane_steps(0, 0) == 2, "ui_seq", "hold_rec_clears_the_lane", "left", lane_steps(0, 2));
-    tap_b(H1_BTN_SEL);                            /* TRACKS: single hold 2.0 s clears full drum track */
-    press(H1_BTN_REC); go(140); rel(H1_BTN_REC);
+    tap_b(H1_BTN_SEL);                            /* TRACKS: double-tap & hold 2.0 s clears full drum track */
+    tap_b(H1_BTN_REC); press(H1_BTN_REC); go(140); rel(H1_BTN_REC);
     gate_result(lane_steps(0, -1) == 0, "ui_seq", "hold_rec_on_tracks_clears_the_track", "left", lane_steps(0, -1));
 
     two_lanes();
@@ -420,7 +426,7 @@ static void rec_clear(void)
     enter_seq();
     tap_b(H1_BTN_SEL); key_tap(6); tap_b(H1_BTN_HOME);      /* T4, a synth */
     key_tap(0); key_tap(2);
-    press(H1_BTN_REC); go(140); rel(H1_BTN_REC);
+    tap_b(H1_BTN_REC); press(H1_BTN_REC); go(140); rel(H1_BTN_REC);
     gate_result(lane_steps(3, -1) == 0, "ui_seq", "hold_rec_clears_a_synth_track", "left", lane_steps(3, -1));
 }
 
@@ -546,7 +552,7 @@ static void pages_from_seq(void)
         h1_perf_set(&hp);
         for (g = 0; g < 5; g++) tap_b(H1_BTN_GLO);
         h1_control(H1_ENC_K3, 0, 0, 0, &btx);
-        gate_result(ui_page() == PG_RESET && strcmp(btx, "00B682C6") == 0, "ui_seq", "reset_k3_shows_build_hex", "page", ui_page());
+        gate_result(ui_page() == PG_RESET && strcmp(btx, "") == 0, "ui_seq", "reset_k3_is_cleanly_blank", "page", ui_page());
         h1_encoder(H1_ENC_K4, 1);                /* PERF ON via RESET K4 (B8) */
         tap_b(H1_BTN_HOME);
         gate_result(ui_seq_active(), "ui_seq", "perf_hud_stays_in_the_seq", "page", ui_page());
@@ -784,7 +790,7 @@ static void knob_origin(void)
     tap_b(H1_BTN_HOME); tap_b(H1_BTN_SEL); go(3);
     gate_result(ui_seq_orig(0) == (uint8_t)l1, "ui_seq", "tracks_tick_retaken_on_reopen", "orig", ui_seq_orig(0));
     tap_b(H1_BTN_HOME);
-    tap_b(H1_BTN_EDIT); tap_b(H1_BTN_EDIT); tap_b(H1_BTN_EDIT); /* GRID -> TRIG -> COND -> SOUND */
+    tap_b(H1_BTN_EDIT);                           /* GRID -> SOUND (1st EDIT tap) */
     go(3);
     gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "sound_page_up", "mode", ui_seq_mode());
     k0 = ui_seq_orig(1);
@@ -802,11 +808,11 @@ static void sound_reset_undo(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_EDIT); tap_b(H1_BTN_EDIT); tap_b(H1_BTN_EDIT); go(3); /* SOUND (T1, a drum: its first lane) */
+    tap_b(H1_BTN_EDIT); go(3);                    /* SOUND (T1, a drum: its first lane) */
     for (i = 0; i < 4; i++) { h1_encoder(H1_ENC_K1, -1); go(2); }
     k = seq_sound_get(seq_live_pat(0), 0, 0);
     gate_result(k != 0, "ui_seq", "sound_page_makes_its_own_sound", "own", k != 0);
-    press(H1_BTN_REC); go(140); rel(H1_BTN_REC);  /* single hold 2.0 s resets sound */
+    tap_b(H1_BTN_REC); press(H1_BTN_REC); go(140); rel(H1_BTN_REC); /* double-tap & hold 2.0 s resets sound */
     gate_result(seq_sound_get(seq_live_pat(0), 0, 0) == 0, "ui_seq", "hold_rec_resets_the_sound", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
     press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC);
     gate_result(seq_sound_get(seq_live_pat(0), 0, 0) != 0, "ui_seq", "sound_reset_can_be_undone", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
@@ -918,18 +924,20 @@ static void hold_sel_mute_solo(void)
         tap_b(H1_BTN_HOME);
         gate_result(ok && st.glo[0] == t0, "ui_seq", "home_select_visits_every_page_in_order", "page", ui_page());
     }
-    /* B11 (4E) + Set C: EDIT x4 cycles GRID > TRIG > COND > SOUND > GRID on last-touched step */
+    /* B11 (4E) + Sprint E: EDIT x4 cycles GRID > SOUND > TRIG > COND > GRID; EDIT from EUC jumps to SOUND */
     {
         uint8_t v0, v1;
         h1_init(SRATE);
         go(100);
         enter_seq();
         key_tap(WK[4]);                           /* touch step 5 (index 4) on GRID */
-        tap_b(H1_BTN_EDIT);                       /* TRIG S05 (1st EDIT tap!) */
+        tap_b(H1_BTN_EDIT);                       /* SOUND (1st EDIT tap!) */
+        gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "edit_1_is_sound", "mode", ui_seq_mode());
+        tap_b(H1_BTN_EDIT);                       /* TRIG S05 (2nd EDIT tap!) */
         v0 = seq_step_get(seq_live_pat(0), 0, 4) ? seq_step_get(seq_live_pat(0), 0, 4)->vel : 0;
         h1_encoder(H1_ENC_K2, -1);                /* 1-tick precision: 127 -> 126 (can hit exact 60) */
         v1 = seq_step_get(seq_live_pat(0), 0, 4) ? seq_step_get(seq_live_pat(0), 0, 4)->vel : 0;
-        gate_result(ui_seq_mode() == UISQ_TRIG && v1 == v0 - 1, "ui_seq", "edit_1_is_trig_and_vel_steps_by_1", "vel", v1);
+        gate_result(ui_seq_mode() == UISQ_TRIG && v1 == v0 - 1, "ui_seq", "edit_2_is_trig_and_vel_steps_by_1", "vel", v1);
         /* Drum TRIG K1 + black keys scroll/select drum lane */
         h1_encoder(H1_ENC_K1, 1); go(2);          /* BD -> SD */
         key_tap(1); go(2);                        /* black key 1 -> back to BD (lane 0) */
@@ -952,15 +960,18 @@ static void hold_sel_mute_solo(void)
         h1_encoder(H1_ENC_PRESET, 1); go(2);
         gate_result(ui_seq_mode() == UISQ_TRIG, "ui_seq", "m3_on_trig_stays_on_trig", "mode", ui_seq_mode());
         h1_encoder(H1_ENC_PRESET, -1); go(2);
-        /* Holding W5 on TRIG while tapping EDIT through COND -> SOUND -> GRID and releasing must NOT delete step 5 */
+        /* Holding W5 on TRIG while tapping EDIT through COND -> GRID and releasing must NOT delete step 5 */
         h1_key(WK[4], 1); go(2);
         tap_b(H1_BTN_EDIT);                      /* COND */
-        tap_b(H1_BTN_EDIT);                      /* SOUND */
-        gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "edit_3_is_sound", "mode", ui_seq_mode());
         tap_b(H1_BTN_EDIT);                      /* back to GRID */
         h1_key(WK[4], 0); go(2);
         gate_result(ui_seq_mode() == UISQ_GRID && seq_step_get(seq_live_pat(0), 0, 4) != NULL,
                     "ui_seq", "trig_held_key_edit_exit_never_deletes_step", "mode", ui_seq_mode());
+        /* EDIT from EUCLID jumps directly to SOUND */
+        tap_b(H1_BTN_SEQ);                       /* GRID -> EUCLID */
+        tap_b(H1_BTN_EDIT);                      /* EUCLID -> SOUND */
+        gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "edit_from_euclid_opens_sound", "mode", ui_seq_mode());
+        tap_b(H1_BTN_HOME);                      /* back to GRID */
         /* Drum lane clear (double-tap & hold REC 2.0 s) clears lock-only orphan steps too */
         h1_key(WK[2], 1); go(3); h1_encoder(H1_ENC_K1, 4); go(3); h1_key(WK[2], 0); go(2);
         key_tap(WK[2]);
@@ -970,24 +981,27 @@ static void hold_sel_mute_solo(void)
             if (st3) { st3->flags = SQF_LOCK; st3->d.lane_mask = 0; seq_lock_set(ep, 0, 2, 0, 77); }
             seq_commit_pat(0);
         }
-        h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2);
+        tap_b(H1_BTN_REC); h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2);
         gate_result(seq_step_get(seq_live_pat(0), 0, 2) == NULL, "ui_seq", "drum_lane_clear_removes_orphan_lock_step", "mode", ui_seq_mode());
-        /* TRACKS: single hold REC 2.0 s clears full drum track (all lanes) */
+        /* TRACKS: double-tap & hold REC 2.0 s clears full drum track (all lanes) */
         key_tap(WK[0]);                          /* BD step 1 */
         key_tap(3); key_tap(WK[1]);              /* SD step 2 */
         tap_b(H1_BTN_SEL);                       /* TRACKS */
-        h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2);
+        tap_b(H1_BTN_REC); h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2);
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) == NULL && seq_step_get(seq_live_pat(0), 0, 1) == NULL,
                     "ui_seq", "tracks_hold_rec_clears_full_track", "used", seq_live_pat(0)->step_used);
         tap_b(H1_BTN_HOME);                      /* back to GRID */
-        /* PATTERNS: single hold REC 2.0 s clears selected pattern (short hold < 2 s does NOT) and REC+EDIT undoes */
+        /* PATTERNS: single hold NEVER clears; double-tap & hold REC 2.0 s clears selected pattern and REC+EDIT undoes */
         key_tap(WK[0]);
         tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);    /* GRID -> EUCLID -> PATTERNS */
         gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_twice_from_grid_opens_patterns", "mode", ui_seq_mode());
-        h1_button(H1_BTN_REC, 1); go(50); h1_button(H1_BTN_REC, 0); go(2); /* ~850 ms: too short (< 2 s) */
+        h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2); /* single hold: must NOT clear */
+        gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "patterns_single_hold_rec_does_not_clear", "mode", ui_seq_mode());
+        go(40);
+        tap_b(H1_BTN_REC); h1_button(H1_BTN_REC, 1); go(50); h1_button(H1_BTN_REC, 0); go(2); /* ~850 ms: too short (< 2 s) */
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "patterns_short_hold_rec_does_not_clear", "mode", ui_seq_mode());
         go(40);
-        h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2); /* ~2.3 s: clears */
+        tap_b(H1_BTN_REC); h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2); /* ~2.3 s: clears */
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) == NULL, "ui_seq", "patterns_hold_rec_2s_clears_pattern", "mode", ui_seq_mode());
         h1_button(H1_BTN_REC, 1); tap_b(H1_BTN_EDIT); h1_button(H1_BTN_REC, 0); go(2);
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "patterns_rec_edit_undoes_clear", "mode", ui_seq_mode());

@@ -295,7 +295,7 @@ static void leds_and_rec(void)
     enter_plain();
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
     go(10);
-    key_tap(7); go(30); key_tap(9); go(40);
+    key_tap(1); go(30); key_tap(3); go(40);       /* drum LIVE REC: BK1 (BD) + BK2 (SD) */
     tap_b(H1_BTN_PLAY); go(5);
     gate_result(!seq_playing() && ui_seq_rec() == 0 && !(h1_button_leds() >> H1_BTN_REC & 1u), "controls", "stopping_a_take_leaves_rec_off", "rec", ui_seq_rec());
     gate_result(steps_on(0) == 2 && (ui_seq_key_leds() | ui_seq_key_leds_mid()) != 0, "controls", "a_stopped_take_keeps_its_steps_shown", "steps", steps_on(0));
@@ -307,10 +307,10 @@ static void leds_and_rec(void)
     enter_plain();
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
     go(10);
-    key_tap(7); go(30); key_tap(9); go(40);
+    key_tap(1); go(30); key_tap(3); go(40);       /* drum LIVE REC: BK1 (BD) + BK2 (SD) */
     press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);
     gate_result(steps_on(0) == 0, "controls", "rec_edit_undoes_the_take_during_it", "steps", steps_on(0));
-    key_tap(11); go(30); key_tap(7); go(40);
+    key_tap(5); go(30); key_tap(1); go(40);       /* drum LIVE REC: BK3 (CP) + BK1 (BD) */
     n = steps_on(0);
     press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);
     gate_result(n >= 1 && steps_on(0) == 0, "controls", "rec_edit_undoes_the_notes_after_an_undo_in_a_take", "steps", steps_on(0));
@@ -338,18 +338,18 @@ static void sequencer_controls_report(void)
     h1_encoder(H1_ENC_SELECT, -2); go(3);
     h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
     gate_result(nm && !strcmp(nm, "LEN"), "controls", "grid_k1_stays_len_after_m2_turn", "v", v);
-    tap_b(H1_BTN_EDIT); go(3);                   /* TRIG (1st EDIT tap): M2 selects step S01..S<len> */
-    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(nm && !strcmp(nm, "STEP") && lo == 1 && hi == trk_len(0), "controls", "seq_select_reports_step_on_trig", "v", v);
-    h1_encoder(H1_ENC_SELECT, 4); go(3);
-    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(v == 5 && tx && !strcmp(tx, "S5"), "controls", "seq_select_moves_step_on_trig", "v", v);
-    tap_b(H1_BTN_EDIT); tap_b(H1_BTN_EDIT); go(3); /* COND -> SOUND on drum T1: M2 picks drum lane */
+    tap_b(H1_BTN_EDIT); go(3);                   /* SOUND (1st EDIT tap): M2 picks drum lane */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LANE") && lo == 1 && hi == 11 && v == 1, "controls", "seq_select_reports_drum_lane_on_sound", "v", v);
     h1_encoder(H1_ENC_SELECT, 1); go(3);
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(v == 2, "controls", "seq_select_steps_drum_lane_on_sound", "v", v);
+    tap_b(H1_BTN_EDIT); go(3);                   /* TRIG (2nd EDIT tap): M2 selects step S01..S<len> */
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(nm && !strcmp(nm, "STEP") && lo == 1 && hi == trk_len(0), "controls", "seq_select_reports_step_on_trig", "v", v);
+    h1_encoder(H1_ENC_SELECT, 4); go(3);
+    v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
+    gate_result(v == 5 && tx && !strcmp(tx, "S5"), "controls", "seq_select_moves_step_on_trig", "v", v);
     tap_b(H1_BTN_HOME); go(3);                   /* back to GRID */
     v = h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LEN") && v == trk_len(0) && lo == 1 && hi == 64, "controls", "seq_k1_reports_len_on_the_grid", "v", v);

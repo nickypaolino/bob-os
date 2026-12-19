@@ -182,9 +182,10 @@ static uint8_t rec_clear_restored; /* 1 once a clear hold restored rec_mode back
 static uint8_t rec_prev_mode;  /* uisq.rec_mode before 1st REC tap so double-tap-hold never leaves step-rec on */
 static uint8_t rec_tapped;     /* 1 after a clean 1st REC tap release */
 static uint32_t rec_tap_ms;    /* timestamp of 1st REC tap release */
-static uint32_t rec_hold_ms;   /* current single-hold REC duration in ms for Zone 2 progress bar */
+static uint32_t rec_hold_ms;   /* current double-tap-hold REC duration in ms for Zone 2 progress bar */
+#define REC_DTAP_MS       450u /* window between 1st REC release and 2nd REC press to arm clear hold */
 #define HOLD_CLEAR_ALL_MS 2000u/* full 2.0 s hold required to clear lane / track / pattern */
-#define REC_BAR_GATE_MS   650u /* hide delete bar during quick REC+PLAY combos (< 650 ms) */
+#define REC_BAR_GATE_MS   150u /* hide progress bar on quick taps (< 150 ms) */
 static int8_t   trk_hold = -1; /* TRACKS: bottom key W1..W8 currently held for instrument swap */
 static uint8_t  trk_hold_used;
 static uint32_t trk_hold_ms;
@@ -528,7 +529,7 @@ SMALL static void draw_trig(const UiSeqView *v)
     const SeqPat *pat = seq_live_pat(v->pat);
     const SeqTrack *tr = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     const SeqStep *stp = seq_step_get(pat, v->trk, v->step);
-    static const char *const EDIT_TABS[3] = {"TRIG", "COND", "SOUND"};
+    static const char *const EDIT_TABS[3] = {"SOUND", "TRIG", "COND"};
     char title[16], sub[32], s0[10], s1[10], s2[10], s3[10], *p;
     int micro = stp ? stp->micro : 0;
     const char *lbl[4], *val[4];
@@ -552,7 +553,7 @@ SMALL static void draw_trig(const UiSeqView *v)
         u_puts(u_puts(msg, "CLEAR "), w);
         draw_hold_tab(msg, (f32)rec_hold_ms / (f32)HOLD_CLEAR_ALL_MS);
     } else {
-        ui_draw_pills(27.0f, EDIT_TABS, 3, v->trig_page ? 1 : 0);
+        ui_draw_pills(27.0f, EDIT_TABS, 3, v->trig_page ? 2 : 1);
     }
 
     if (v->trig_page == 0) {
@@ -596,7 +597,7 @@ SMALL static void draw_sound(const UiSeqView *v)
     const SeqPat *pat = seq_live_pat(v->pat);
     const SeqTrack *tr = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     const InstDef *def = insts[tr->inst];
-    static const char *const EDIT_TABS[3] = {"TRIG", "COND", "SOUND"};
+    static const char *const EDIT_TABS[3] = {"SOUND", "TRIG", "COND"};
     char title[24], num[4][8];
     const char *lbl[4], *val[4];
     f32 frac[4], orig[4];
@@ -620,7 +621,7 @@ SMALL static void draw_sound(const UiSeqView *v)
         u_puts(u_puts(msg, "RESET "), w);
         draw_hold_tab(msg, (f32)rec_hold_ms / (f32)HOLD_CLEAR_ALL_MS);
     } else {
-        ui_draw_pills(27.0f, EDIT_TABS, 3, 2);
+        ui_draw_pills(27.0f, EDIT_TABS, 3, 0);
     }
     for (i = 0; i < 4; i++) {
         u_puti(num[i], k[i]);
@@ -1458,11 +1459,15 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         sq_punch_held = 0;
         eng_punch_set(0);
     }
-    if (!down && btn == H1_BTN_REC && rec_down) {    /* on the way up: clean tap (<250 ms), or cancelled/completed clear */
+    if (!down && btn == H1_BTN_REC && rec_down) {    /* on the way up: clean tap, or cancelled/completed clear */
         if (rec_down == 1 && !rec_clear_restored && uisq.mode != UISQ_NONE) {
             rec_prev_mode = uisq.rec_mode;
             uisq.rec_mode = uisq.rec_mode ? 0 : 1;   /* any REC mode (STEP or LIVE) turns OFF on a single REC tap */
             armed = live_knobs = live_ttl = 0;
+            rec_tapped = 1;
+            rec_tap_ms = seq_now_ms;
+        } else {
+            rec_tapped = 0;
         }
         rec_down = 0; rec_clear_arm = rec_clear_restored = 0; rec_hold_ms = 0;
     }
@@ -1613,10 +1618,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             int clearable = (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_SOUND ||
                              uisq.mode == UISQ_TRACKS || uisq.mode == UISQ_CHAIN);
             rec_down = 1;
-            rec_prev_mode = uisq.rec_mode;
-            rec_clear_arm = (uint8_t)clearable;
+            rec_clear_arm = (uint8_t)(clearable && rec_tapped && (seq_now_ms - rec_tap_ms) <= REC_DTAP_MS);
             rec_clear_restored = 0;
             rec_hold_ms = 0;
+            if (rec_clear_arm) rec_tapped = 0;
         }
         return 1;
     }
@@ -1809,8 +1814,8 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
     }
     p = seq_playing() ? seq_cur_pat() : uisq.pat;
     tr = &seq_live_pat(p)->trk[uisq.trk];
-    if (uisq.mode == UISQ_GRID && uisq.rec_mode != 2 && tr->is_drum)
-        return 0;                                    /* a drum grid: black keys pick a lane, white keys write steps (no REC) */
+    if (uisq.mode == UISQ_GRID && tr->is_drum && (uisq.rec_mode != 2 || white_idx(key) >= 0))
+        return 0;                                    /* drum GRID: W1-16 ALWAYS toggle steps (even in LIVE REC); BK1-11 live-record drums in LIVE REC */
     if (tr->is_drum) {
         note = 60 + note % 12;                       /* (the pitch the pattern will play it at) */
         if (uisq.mode == UISQ_SOUND) {               /* the black keys pick the drum, any key plays it */

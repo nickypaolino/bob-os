@@ -208,9 +208,12 @@ static void tone_in(int inst, int trk, int kv, float *L, float *R, int in_seq)
     }
     else go(36);                                 /* (the same time on the clock: into_seq() is 6 frames + 30) */
     eng_rng = 0x2F6E2B1u;
-    h1_key(12, 1);
-    gate_render(L, R, NR);
-    h1_key(12, 0);
+    {
+        int k = (in_seq && trk < 0 && inst == IN_BONK) ? 1 : (trk < 0 && inst == IN_BONK ? 7 : 12); /* BK1 = BD (60) in drum LIVE REC, C4 (60) on HOME */
+        h1_key(k, 1);
+        gate_render(L, R, NR);
+        h1_key(k, 0);
+    }
 }
 
 static void tone_run(int unused, float *L, float *R) { (void)unused; tone_in(TP.inst, TP.trk, TP.kv, L, R, TP.in_seq); }
@@ -286,7 +289,7 @@ static void play_key(void)
     if (seq_inst_is_drum(picked_inst())) { key_tap(2); key_tap(2); }   /* (a drum machine, as PRESETS cycles them; step 2 is empty: written, then taken out) */
     else key_tap(7);
 }
-static void rec_hold_clear(void) { press(H1_BTN_REC); go(140); rel(H1_BTN_REC); }
+static void rec_hold_clear(void) { tap_b(H1_BTN_REC); press(H1_BTN_REC); go(140); rel(H1_BTN_REC); }
 static void rec_undo(void) { press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); }
 
 static void disturb(int kind)
