@@ -180,7 +180,7 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 thresh = clampf(p->thresh, 0.01f, 1.0f);
     f32 ratio = clampf(p->ratio, 1.0f, 20.0f);
     f32 mix = sat(p->mix);
-    f32 ka = onepole_k(clampf(p->attack_ms, 0.5f, 100.0f) * 0.001f, SRf);
+    f32 ka = onepole_k(clampf(p->attack_ms, 0.25f, 100.0f) * 0.001f, SRf);
     f32 kr = onepole_k(clampf(p->release_ms, 10.0f, 1000.0f) * 0.001f, SRf);
     f32 slope = 1.0f - 1.0f / ratio;
     f32 env = sc_env, last_g = 1.0f;

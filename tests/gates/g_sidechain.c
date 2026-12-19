@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "gate_common.h"
+#include "../../core/seq.h"
 
 #define TOT (SRATE * 2)
 static float L[TOT], R[TOT], DL[TOT], DR[TOT];
@@ -121,5 +122,33 @@ int main(void)
     gate_result(drum_diff <= 0.5, "sidechain", "drums_stay_unducked", "drum_diff_dB", drum_diff);
     gate_result(wet.end_gr >= 0.95 && rec_diff <= 0.5, "sidechain", "recovers_after_release", "rec_diff_dB", rec_diff);
     gate_result(wet.max_step < 0.35, "sidechain", "no_click", "max_step", wet.max_step);
+
+    /* Sequencer default sc (-30 dB, 8:1, 120 ms, MIX 100%) with BONK JUNK (algo 7) BD vel=100 + sustained COZY */
+    {
+        SeqPat *pat;
+        SeqStep *s;
+        SeqChain *ch;
+        double min_gr = 1.0, junk_db;
+        int k;
+        h1_init(SRATE);
+        seq_init();
+        pat = seq_edit_pat(0);
+        pat->trk[0].algo = 7; /* JUNK */
+        s = seq_step_get_mut(pat, 0, 0); s->flags = SQF_NOTE; s->d.lane_mask = 1u; s->vel = 100; s->len = 4;
+        s = seq_step_get_mut(pat, 4, 0); s->flags = SQF_NOTE; s->d.notes[0] = 61; s->vel = 100; s->len = 16;
+        seq_commit_pat(0);
+        ch = seq_chain_work();
+        ch->sc[3] = 100; /* MIX 100% with default THR=-30dB, RAT=8:1, REL=120ms */
+        seq_chain_commit();
+        seq_play(1);
+        for (k = 0; k < 200; k++) {
+            gate_render(L, R, 64);
+            if (eng_sc_gr() < min_gr) min_gr = eng_sc_gr();
+        }
+        seq_play(0);
+        junk_db = -20.0 * log10(min_gr > 1e-6 ? min_gr : 1e-6);
+        printf("INFO sidechain:seq_junk_bd_gr_dB=%.2f\n", junk_db);
+        gate_result(junk_db >= 6.0, "sidechain", "seq_default_junk_bd_ducks_strongly", "gr_dB", junk_db);
+    }
     return 0;
 }

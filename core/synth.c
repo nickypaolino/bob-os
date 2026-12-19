@@ -2164,7 +2164,7 @@ static APART void sc_take(void)
     p.src = 0;                                   /* T1 */
     p.thresh = exp2fx(((f32)c[0] - 40.0f) * 0.1661f);   /* dB to linear */
     p.ratio = (f32)c[1];
-    p.attack_ms = 2.0f;
+    p.attack_ms = 0.5f;                          /* fast peak catch for short percussive kicks (incl. JUNK BD) */
     p.release_ms = (f32)c[2] * 10.0f;
     p.mix = (f32)c[3] * 0.01f;
     eng_sc_set(&p);
@@ -2727,7 +2727,7 @@ static void block(f32 *L, f32 *R)
                     }
                     if (sc_on > 0.0f && (t == sc.src || (sc.src == 0 && is_drum(inst))) &&
                         (!is_drum(inst) || (v->note % 12) == 0))
-                        key = g * r->ig;         /* drum source: T1 & T2 KIK (lane 0) trigger pump; hats/snares never muffle */
+                        key = g * r->ig * 2.5f;  /* drum source: T1 & T2 KIK (lane 0) calibrated for strong pump even on JUNK BD */
                     if (rv != 0.0f || dl != 0.0f || key != 0.0f) {
                         f32 ev = v->env_prev;
                         for (n = 0; n < CTRL; n++) {
