@@ -258,6 +258,7 @@ static int8_t note_trk = -1;                     /* the track the note being sta
 static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Phase 3 seq voices (cleared when a slot is taken) */
 static uint8_t  sq_drum_cut[NVOICE];             /* 1: sequencer drum step with LEN < 4 fast-releases on gate-off */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
+static uint8_t  sq_paused;                       /* 1 after stopping sequencer playback until next live note or restart */
 /* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT) have their own
  * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
  * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
@@ -293,6 +294,8 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     int lo = pool_lo(inst), hi = pool_hi(inst), pcap = pool_cap(inst);
     if (note < 0 || note > 127)
         return;
+    if (seq != V_SEQ && sq_paused)
+        sq_paused = 0;
     uint8_t vt = note_trk >= 0 ? (uint8_t)(VT_SEQ | note_trk) : trk_of[inst];
     static uint8_t unison_dup;
     static int unison_slot = -1;
@@ -533,7 +536,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             slot2 = free_slot;
         if (slot2 >= 0) {
             f32 base_pan = v->pan;
-            v->vamp *= 0.7071f;                  /* equal-power -3 dB per voice */
+            v->vamp *= 0.62f;                    /* de-correlated unison pair: keeps Beat-1 peak off master limiter */
             v->pan = clampf(base_pan - 0.18f, -0.45f, 0.45f);
             v->target = (f32)note - 0.05f;
             v->pitch -= 0.05f;
@@ -544,10 +547,14 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             unison_dup = 0;
             if (voices[slot2].stage && voices[slot2].part == part &&
                 voices[slot2].note == note && voices[slot2].trk == vt) {
-                voices[slot2].vamp *= 0.7071f;
+                voices[slot2].vamp *= 0.62f;
                 voices[slot2].target = (f32)note + 0.07f;
                 voices[slot2].pitch += 0.07f;
                 voices[slot2].pan = clampf(base_pan + 0.18f, -0.45f, 0.45f);
+                voices[slot2].ph[0] = fractf(voices[slot2].ph[0] + 0.25f);
+                voices[slot2].ph[1] = fractf(voices[slot2].ph[1] + 0.50f);
+                voices[slot2].ph[2] = fractf(voices[slot2].ph[2] + 0.75f);
+                voices[slot2].ph[3] = fractf(voices[slot2].ph[3] + 0.125f);
             }
         }
     }
@@ -2037,6 +2044,7 @@ static void inst_touch(int i)
     r->b.lfo = r->m.lfo;
     r->b.time = blk_time;
     r->b.bpm = (f32)iclamp(st.glo[0], 40, 240);
+    r->b.post_g = 1.0f;
 }
 
 /* The instrument's block() for a part, if what the instrument holds is another part's numbers or its
@@ -2092,6 +2100,7 @@ static const Blk *lay_set(int part, int lay)
     l->b.lfo = l->m.lfo;
     l->b.time = blk_time;
     l->b.bpm = (f32)iclamp(st.glo[0], 40, 240);
+    l->b.post_g = 1.0f;
     l->b.step = r->adv == blkno ? 0.0f : (f32)CTRL * ISR;
     r->adv = blkno;
     r->owner = 0;                                /* (what the instrument holds is no part's now) */
@@ -2548,6 +2557,7 @@ static void block(f32 *L, f32 *R)
         if (sq_was != sq_now)
             locks_off();
         if (sq_now) {                            /* one player at a time: the old loop and steps stop for this one */
+            sq_paused = 0;
             if (step_playing)
                 step_stop();
             if (loop_state == LOOP_ARMED)
@@ -2555,7 +2565,8 @@ static void block(f32 *L, f32 *R)
             else if (loop_state != LOOP_EMPTY && loop_state != LOOP_IDLE)
                 loop_stop();
         }
-        if (sq_was && !sq_now) {                 /* stopped: every note it holds lets go (here, in the audio side, which owns voices[]) */
+        if (sq_was && !sq_now) {                 /* stopped: every note it holds lets go, and idle post noise stops */
+            sq_paused = 1;
             if (mfx_set)
                 mfx_tail = MFX_TAIL;
             for (i = 0; i < NVOICE; i++) {
@@ -2572,8 +2583,11 @@ static void block(f32 *L, f32 *R)
                     trk_send[i][n] = 0.0f;       /* (the next start's notes put them back) */
                 }
             }
-            for (i = 0; i < NINST; i++)
+            for (i = 0; i < NINST; i++) {
                 trk_of[i] = VT_NONE;
+                if (ir[i].linger > 32)
+                    ir[i].linger = 32;
+            }
         }
         sq_was = (uint8_t)sq_now;
         if (sq_now) {
@@ -2743,7 +2757,7 @@ static void block(f32 *L, f32 *R)
         uint32_t tmask = 0;                      /* the tracks its voices are on (bit NTRK: none) */
         if (imask >> inst & 1u)
             r->linger = LINGER;
-        else if (!in_hand) {
+        else if (!in_hand || sq_paused) {
             if (!r->linger) {
                 r->ig = inst_gain(inst);         /* (silent: its volume is where it stands when it next sounds) */
                 continue;
@@ -2833,7 +2847,7 @@ static void block(f32 *L, f32 *R)
                     g *= (f32)st_->level * 0.01f;
                     if (st_->is_drum) {
                         uint8_t lv = SEQ_LVOL_GET(st_, v->note % 12u);
-                        if (lv < 15u) g *= (f32)lv * (1.0f / 15.0f);
+                        if (lv < 15u) g *= (f32)seq_lvol_pct(lv) * 0.01f;
                     }
                     if (st_->pan != 0) {
                         f32 tpan = (f32)st_->pan * (1.0f / 50.0f);
@@ -2920,8 +2934,30 @@ static void block(f32 *L, f32 *R)
         }
         if (in_hand && !has_live && !has_trk)
             b = part_set(live);
-        if (def->post)
+        if (def->post) {
+            if (mfx_open || seq_playing()) {
+                f32 pg = 0.0f;
+                int any_solo = 0, ti;
+                for (ti = 0; ti < SQ_NTRK; ti++)
+                    any_solo |= tp->trk[ti].solo;
+                for (ti = 0; ti < SQ_NTRK; ti++) {
+                    int match = tmask ? (int)(tmask >> ti & 1u) : (tp->trk[ti].inst == inst);
+                    int heard = any_solo ? tp->trk[ti].solo : !tp->trk[ti].mute;
+                    if (match && heard) {
+                        f32 lv = (f32)tp->trk[ti].level * 0.01f;
+                        if (lv > pg) pg = lv;
+                    }
+                }
+                if (tmask >> NTRK & 1u)
+                    pg = maxf(pg, 0.80f);
+                if (sq_paused)
+                    pg = 0.0f;
+                r->b.post_g = pg;
+            } else {
+                r->b.post_g = 1.0f;
+            }
             def->post(b, bl, br, CTRL);
+        }
         {
             /* Into the mix at the instrument's own volume, after its post: turned down it is the same
              * sound, quieter. The gain eases (about 10 ms) and ramps across the block, so a turn of the
@@ -3261,7 +3297,7 @@ SMALL void eng_init(uint32_t sample_rate)
     lay_fx_on = mfx_set = mfx_open = 0;
     mfx_tail = 0;
     for (i = 0; i < NVOICE; i++) { sq_gate[i] = 0u; sq_drum_cut[i] = 0u; }
-    sq_was = 0;
+    sq_was = sq_paused = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
     seq_init();
     {

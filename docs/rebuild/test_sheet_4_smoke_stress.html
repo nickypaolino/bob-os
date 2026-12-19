@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bobOS Sheet 4 — Full Groove Sidechain Smoke & Song v9 Save Round-Trip</title>
+<style>
+  :root {
+    --bg:#0e1116; --card:#161b22; --card2:#1c222b; --border:#2b3240;
+    --text:#f0f3f8; --muted:#9aa4b5; --accent:#60a5fa;
+    --ok:#22c55e; --ok-bg:rgba(34,197,94,.14);
+    --fail:#ef4444; --fail-bg:rgba(239,68,68,.15);
+    --skip:#f59e0b; --skip-bg:rgba(245,158,11,.15);
+    --expect-bg:rgba(96,165,250,.09); --expect-bd:rgba(96,165,250,.32);
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:26px 18px 96px;
+    background:var(--bg); color:var(--text);
+    font:16px/1.55 "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    max-width:860px; margin-inline:auto;
+  }
+  .top { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+  .badge { display:inline-block; font:700 12px/1 inherit; letter-spacing:.05em; text-transform:uppercase;
+    color:var(--accent); background:rgba(96,165,250,.14); padding:5px 10px; border-radius:999px; margin-bottom:8px; }
+  h1 { margin:0 0 4px; font-size:24px; letter-spacing:-.02em; }
+  .sub { margin:0; color:var(--muted); font-size:14.5px; }
+  .nav { display:flex; gap:8px; flex-wrap:wrap; margin:0 0 22px; }
+  .pill {
+    color:var(--muted); background:var(--card); border:1px solid var(--border);
+    padding:7px 12px; border-radius:10px; font:600 13px inherit;
+  }
+  .pill.cur { color:var(--text); border-color:var(--accent); background:rgba(96,165,250,.14); }
+  .card {
+    background:var(--card); border:1px solid var(--border); border-radius:16px;
+    padding:20px 22px; margin-bottom:18px; transition:border-color .15s;
+  }
+  .card.PASS { border-color:rgba(34,197,94,.6); }
+  .card.FAIL { border-color:rgba(239,68,68,.65); }
+  .card.SKIP { border-color:rgba(245,158,11,.6); }
+  .chead { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  .tid { font:700 12px/1 inherit; color:var(--accent); background:rgba(96,165,250,.14); padding:4px 9px; border-radius:999px; margin-right:8px; }
+  h2 { margin:0; font-size:18px; line-height:1.35; display:inline; }
+  .meta { color:var(--muted); font-size:13px; margin-top:4px; }
+  .btns { display:flex; gap:7px; }
+  button.st {
+    appearance:none; border:1px solid var(--border); background:var(--card2); color:var(--text);
+    font:700 13px inherit; padding:8px 13px; border-radius:9px; cursor:pointer;
+  }
+  button.st.on-PASS { background:var(--ok-bg); border-color:var(--ok); color:#86efac; }
+  button.st.on-FAIL { background:var(--fail-bg); border-color:var(--fail); color:#fca5a5; }
+  button.st.on-SKIP { background:var(--skip-bg); border-color:var(--skip); color:#fcd34d; }
+  .step {
+    display:flex; gap:12px; align-items:flex-start; padding:12px 14px;
+    background:var(--card2); border:1px solid #262d3a; border-radius:12px; margin-bottom:10px;
+    cursor:pointer;
+  }
+  .step.done { opacity:.72; }
+  .step input { width:20px; height:20px; margin-top:2px; accent-color:var(--ok); flex:none; cursor:pointer; }
+  .sbody { flex:1; }
+  .sact { font-size:15.5px; color:var(--text); }
+  .sact kbd {
+    display:inline-block; background:#0f131a; border:1px solid #3a4354; border-radius:6px;
+    padding:1px 6px; font:700 13px ui-monospace, SFMono-Regular, Menlo, monospace; color:#e2e8f0;
+  }
+  .sexp {
+    margin-top:7px; padding:7px 10px; border-radius:8px;
+    background:var(--expect-bg); border-left:3px solid var(--expect-bd);
+    font-size:14px; color:#cbd5e1;
+  }
+  .sexp b { color:#93c5fd; }
+  textarea {
+    width:100%; margin-top:6px; padding:11px 13px; border-radius:10px;
+    border:1px solid var(--border); background:#0f131a; color:var(--text);
+    font:15px/1.45 inherit; min-height:48px; resize:vertical;
+  }
+  textarea:focus { outline:none; border-color:var(--accent); }
+  .bar {
+    position:fixed; left:0; right:0; bottom:0;
+    background:rgba(14,17,22,.94); backdrop-filter:blur(10px);
+    border-top:1px solid var(--border); padding:13px 18px;
+  }
+  .bar-in { max-width:860px; margin:0 auto; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  .prog { font-size:14px; color:var(--muted); }
+  .prog b { color:var(--text); }
+  button.primary {
+    background:#2563eb; color:#fff; border:none; font:700 15px inherit;
+    padding:11px 20px; border-radius:10px; cursor:pointer;
+  }
+  button.primary:hover { background:#1d4ed8; }
+</style>
+</head>
+<body>
+<div class="top"><div><div class="badge">Sheet 4 of 4 &middot; ~2.5 min &middot; rebuild/ux1-pill r3</div><h1>bobOS Sheet 4 — Full Groove Sidechain Smoke & Song v9 Save Round-Trip</h1><p class="sub">Quick end-to-end groove & flash save smoke test across T1 BONK + T4 COZY (32 steps, UNISON) + T8 TILT + Sidechain + SONGS persistence.</p></div></div>
+<div class="nav"><span class="pill">Sheet 1 · SELECT Vol &amp; Reset</span><span class="pill">Sheet 2 · PLAY UNISON &amp; Tie</span><span class="pill">Sheet 3 · COZY Tail, Bar 1/2 &amp; Mute</span><span class="pill cur">Sheet 4 · Sidechain &amp; Song Save</span></div>
+<div id="root"></div>
+<div class="bar"><div class="bar-in"><div class="prog" id="prog">0 / 0 graded</div><button class="primary" id="copyBtn" onclick="copyReport()">Copy sheet report</button></div></div>
+<script>
+const SHEET_NAME = "bobOS Sheet 4 \u2014 Full Groove Sidechain Smoke & Song v9 Save Round-Trip";
+const BUILD_TAG = "ux1-pill-r3";
+const TESTS = [
+  {
+    "id": "S4-1",
+    "title": "T1 + T8 Drums + 32-Step UNISON COZY + Sidechain + SELECT Volume Muscle Memory",
+    "steps": [
+      [
+        "Add a few percussion steps on <b>T8 TILT</b> alongside <b>T1 BONK</b> kick and 32-step <b>T4 COZY</b> (<b>UNISON</b>), press <kbd>PLAY/STOP</kbd>, tap <kbd>FX</kbd> twice to open <b>SIDECHAIN</b>, and raise <kbd>K4</kbd> (<b>MIX</b>) to ~60%.",
+        "COZY pumps cleanly against the kick with zero distortion or kick-tone loss."
+      ],
+      [
+        "While on <b>SIDECHAIN</b> (and then on <b>FX</b>), turn <kbd>SELECT</kbd> slightly down and back up.",
+        "<kbd>SELECT</kbd> adjusts active track volume consistently on every screen."
+      ]
+    ]
+  },
+  {
+    "id": "S4-2",
+    "title": "SONGS Save & Reload Round-Trip (32-Step Bar-2 Notes + Clean Lane Vol %)",
+    "steps": [
+      [
+        "Press <kbd>PLAY/STOP</kbd> to pause (notice COZY settles quickly to dead silence so flash save is ready right away). Tap <kbd>SAVE</kbd> to open <b>SONGS</b>, tap <kbd>W1</kbd> (Slot 1), and tap <kbd>SAVE</kbd> again.",
+        "Zone-2 bar shows <b>SAVING...</b> for a full readable 0.6 s and completes with <b>SONG 1 SAVED</b>."
+      ],
+      [
+        "Tap <kbd>HOME</kbd> back to GRID, change T4 LEN or mute a lane, then tap <kbd>SAVE</kbd> and <b>hold <kbd>W1</kbd> for 1 s</b> to reload Slot 1.",
+        "<b>LOADING...</b> reloads your 32-step Bar-2 COZY notes, custom drum lane volume %, and T1/T8 groove intact."
+      ]
+    ]
+  }
+];
+const state = {};
+TESTS.forEach(t => state[t.id] = { status:"", checks:t.steps.map(()=>false), note:"" });
+function render() {
+  document.getElementById("root").innerHTML = TESTS.map(t => {
+    const s = state[t.id];
+    const doneN = s.checks.filter(Boolean).length;
+    return `<section class="card ${s.status}">
+      <div class="chead">
+        <div>
+          <span class="tid">${t.id}</span><h2>${t.title}</h2>
+          <div class="meta">${doneN} / ${t.steps.length} steps checked</div>
+        </div>
+        <div class="btns">
+          ${["PASS","FAIL","SKIP"].map(v => `<button class="st ${s.status===v?'on-'+v:''}" onclick="setSt('${t.id}','${v}')">${v}</button>`).join("")}
+        </div>
+      </div>
+      ${t.steps.map((st, idx) => `<label class="step ${s.checks[idx]?'done':''}">
+        <input type="checkbox" ${s.checks[idx]?'checked':''} onchange="tog('${t.id}',${idx},this.checked)">
+        <div class="sbody">
+          <div class="sact">${idx+1}. ${st[0]}</div>
+          <div class="sexp"><b>See / hear:</b> ${st[1]}</div>
+        </div>
+      </label>`).join("")}
+      <textarea placeholder="Notes or issues for ${t.id}..." oninput="state['${t.id}'].note=this.value">${s.note}</textarea>
+    </section>`;
+  }).join("");
+  const graded = TESTS.filter(t => state[t.id].status).length;
+  document.getElementById("prog").innerHTML = `<b>${graded} / ${TESTS.length}</b> tests graded`;
+}
+function setSt(id, v) { state[id].status = state[id].status === v ? "" : v; render(); }
+function tog(id, i, c) { state[id].checks[i] = c; render(); }
+function copyText(txt) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(txt).catch(() => fallbackCopy(txt));
+  }
+  return Promise.resolve(fallbackCopy(txt));
+}
+function fallbackCopy(txt) {
+  const ta = document.createElement("textarea");
+  ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  document.body.removeChild(ta);
+}
+function copyReport() {
+  const lines = [`=== ${SHEET_NAME} (${BUILD_TAG}) ===`];
+  TESTS.forEach(t => {
+    const s = state[t.id];
+    const doneN = s.checks.filter(Boolean).length;
+    const un = s.checks.map((c,i)=>c?null:`S${i+1}`).filter(Boolean);
+    let l = `${t.id} [${s.status || "UNGRADED"}] (${doneN}/${t.steps.length}${un.length ? ", unchecked: " + un.join(",") : ""}) ${t.title}`;
+    if (s.note && s.note.trim()) l += ` — ${s.note.trim().replace(/\s+/g, " ")}`;
+    lines.push(l);
+  });
+  const btn = document.getElementById("copyBtn");
+  copyText(lines.join("\n")).then(() => {
+    btn.textContent = "Copied! Paste into chat";
+    setTimeout(() => { btn.textContent = "Copy sheet report"; }, 2200);
+  });
+}
+render();
+</script>
+</body>
+</html>

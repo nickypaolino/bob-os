@@ -243,6 +243,9 @@ static inline void sync_snapshots(void)
 SMALL void seq_init(void)
 {
     int p, t, l;
+    playing = 0;
+    fill_held = 0;
+    __asm__ volatile ("" ::: "memory");
     for (p = 0; p < SQ_NPAT; p++) {
         pat_init_defaults(&pat_pool[p]);
         pat_slot[p] = (uint8_t)p;
@@ -1271,7 +1274,8 @@ static void emit_step(uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_
  * shorter tracks wrap inside it, and a chain moves on at its end */
 static uint32_t pat_ticks(const SeqPat *pat)
 {
-    uint32_t n = (uint32_t)pat->mlen * SQ_PPQ16;
+    const uint32_t bar = 16u * (uint32_t)SQ_PPQ16;
+    uint32_t m = (uint32_t)pat->mlen * SQ_PPQ16, n = m;
     int t, s;
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
@@ -1284,6 +1288,10 @@ static uint32_t pat_ticks(const SeqPat *pat)
         for (s = 0; s < SQ_NSTEP; s++)
             if (tr->step_idx[s] != SQ_STEP_NONE) { n = l; break; }
     }
+    /* Keep bar-aligned master patterns aligned to whole 16-step bars when a track stretches past mlen
+     * (e.g. LEN=33 -> 48 steps) so 16-step drum tracks never wrap mid-bar and double-hit step 1. */
+    if (n > m && (pat->mlen & 15u) == 0u && (n % bar) != 0u)
+        n += bar - (n % bar);
     return n;
 }
 

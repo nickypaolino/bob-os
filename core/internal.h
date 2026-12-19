@@ -214,6 +214,7 @@ typedef struct Blk {
     f32 bpm;
     f32 step;                    /* seconds the instrument's own clocks move on in this call: a control block's, or
                                   * 0 when its block() is called again in the same block for another part */
+    f32 post_g;                  /* 0..1 track level scale for instrument post() ambient noise in sequencer */
 } Blk;
 
 /* ---- what an instrument's picture gets every frame ------------------------------------ */

@@ -338,7 +338,7 @@ static void drum_pitch(void)
     gate_result(seq_c == live_c, "ui_seq", "sequenced_drum_pitch_is_the_played_one", "semitones_off", seq_c - live_c);
 }
 
-/* TRACKS with a drum track: a black key picks a lane, the same key again mutes it */
+/* TRACKS with a drum track: quick black-key brush picks lane without muting; >=180 ms press mutes/unmutes */
 static void lane_mute(void)
 {
     uint32_t n0;
@@ -348,7 +348,10 @@ static void lane_mute(void)
     enter_seq();
     key_tap(0);                                   /* step 1: the kick (lane 1) */
     tap_b(H1_BTN_SEL);
-    key_tap(3);                                   /* black key 2 is the snare: 1st press picks + mutes it */
+    key_tap(3);                                   /* quick <180 ms brush picks snare without accidental mute */
+    gate_result((SEQ_LMUTE(&seq_live_pat(0)->trk[0]) >> 2 & 1u) == 0u,
+                "ui_seq", "quick_bk_brush_on_tracks_does_not_mute", "lmute", SEQ_LMUTE(&seq_live_pat(0)->trk[0]));
+    h1_key(3, 1); go(12); h1_key(3, 0); go(3);    /* >=180 ms intentional press mutes snare */
     tap_b(H1_BTN_HOME);
     key_tap(0);                                   /* step 1: the snare too */
     tap_b(H1_BTN_PLAY);
@@ -360,7 +363,7 @@ static void lane_mute(void)
     gate_result(!((ui_seq_key_leds() | ui_seq_key_leds_mid()) >> 3 & 1u) &&
                 ((ui_seq_key_leds() | ui_seq_key_leds_mid()) >> 1 & 1u),
                 "ui_seq", "muted_lane_is_shown_on_its_key", "leds", (double)(ui_seq_key_leds() | ui_seq_key_leds_mid()));
-    key_tap(3);                                   /* again: unmuted */
+    h1_key(3, 1); go(12); h1_key(3, 0); go(3);    /* >=180 ms press again: unmuted */
     tap_b(H1_BTN_HOME);
     tap_b(H1_BTN_PLAY);
     n0 = triggers();
@@ -918,24 +921,27 @@ static void hold_sel_mute_solo(void)
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_third_tap_from_home_is_tracks", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
     gate_result(!ui_seq_active() && ui_page() == PG_HOME && ui_seq_mode() == UISQ_NONE, "ui_seq", "home_from_home_tracks_returns_home", "mode", ui_seq_mode());
-    /* D4: HOME SELECT adjusts instrument volume directly; on an open page SELECT visits every page in order */
+    /* D4 + R3: SELECT is dedicated to volume everywhere (HOME and open pages alike; never scrolls pages) */
     {
         uint8_t t0 = st.glo[0];
-        int pg, ok = 1, v0 = h1_instrument_volume(h1_instrument());
+        int ok = 1, v0 = h1_instrument_volume(h1_instrument()), v1;
         h1_encoder(H1_ENC_SELECT, -3);
         gate_result(ui_page() == PG_HOME && h1_instrument_volume(h1_instrument()) < v0,
                     "ui_seq", "home_select_adjusts_instrument_volume", "vol", h1_instrument_volume(h1_instrument()));
         h1_encoder(H1_ENC_SELECT, 10);            /* back to 100 */
-        tap_b(H1_BTN_FX);                         /* open PG_FX (1): SELECT steps pages 2..NPAGE-1 (skipping retired PG_SEQ) -> 1 */
-        for (pg = 2; pg < NPAGE; pg++) {
-            if (pg == PG_SEQ) continue;
-            h1_encoder(H1_ENC_SELECT, 1);
-            if (ui_page() != pg) ok = 0;
-        }
-        h1_encoder(H1_ENC_SELECT, 1);
-        if (ui_page() != 1) ok = 0;
+        tap_b(H1_BTN_FX);                         /* open PG_FX: SELECT adjusts volume, never scrolls pages */
+        v0 = h1_instrument_volume(h1_instrument());
+        go(40);
+        h1_encoder(H1_ENC_SELECT, -4);
+        v1 = h1_instrument_volume(h1_instrument());
+        if (ui_page() != PG_FX || v1 >= v0) ok = 0;
+        tap_b(H1_BTN_GLO);                        /* open PG_GLO: SELECT still adjusts volume, never drops to ARP */
+        go(40);
+        h1_encoder(H1_ENC_SELECT, -4);
+        if (ui_page() != PG_GLO || h1_instrument_volume(h1_instrument()) >= v1) ok = 0;
+        h1_encoder(H1_ENC_SELECT, 20);            /* restore 100 */
         tap_b(H1_BTN_HOME);
-        gate_result(ok && st.glo[0] == t0, "ui_seq", "page_select_visits_every_page_in_order", "page", ui_page());
+        gate_result(ok && st.glo[0] == t0, "ui_seq", "page_select_adjusts_volume_without_changing_page", "page", ui_page());
     }
     /* D6: Synth step-mode gate-tie (Hold W1 + tap W5 -> LEN = 20 = 5 steps) */
     {

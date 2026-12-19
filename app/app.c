@@ -577,8 +577,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
      * everything louder: #38.) */
     float c = (float)h1_volume_cap() * 0.001f;              /* PLAY's MAX VOL (0.4.0): MASTER all the way up gives
                                                              * what it gives at that place, and less below */
-    float m = (held < 0 ? (float)master_q12 * (1.0f / 4096.0f) : p * p) * c * c;
-    float gain = m * m;                                     /* and the square of that: MASTER's curve on the FM-1 */
+    float m = (held < 0 ? (float)master_q12 * (1.0f / 4096.0f) : p * p);
+    float gain = m * m * c * c;                             /* MASTER's curve on the FM-1, scaled by MAX VOL^2 */
     uint32_t i, t0 = plat_ticks24(), us;
 #ifndef PLAT_HOST
     int usb_rec = 0;

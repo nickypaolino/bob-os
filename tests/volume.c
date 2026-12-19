@@ -303,7 +303,7 @@ int main(void)
     CHECK(vol() == 94 && h1_page() == PG_HOME && tempo() == t0, "HOME SELECT adjusts instrument volume directly (D4)");
     tap(H1_BTN_FX); go(10);
     h1_control(H1_ENC_SELECT, &lo, &hi, &name, 0);
-    CHECK(name && !strcmp(name, "PAGE"), "on a page: SELECT is PAGE");
+    CHECK(name && !strcmp(name, "VOLUME"), "on a page: SELECT is always VOLUME");
     tap(H1_BTN_HOME);
     h1_button(H1_BTN_EDIT, 1);
     for (i = 0; i < 60; i++) {

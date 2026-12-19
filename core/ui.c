@@ -83,9 +83,6 @@ const PageDef pages[NPAGE] = {
 static uint8_t reset_pick, build_dummy, perf_on;
 static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
 
-/* where each page's button sits on the panel: column 0..5, row 0..1 */
-static const uint8_t PAGE_AT[PG_BUTTONS][2] = {{0, 1}, {0, 0}, {1, 0}, {2, 0}, {3, 0}, {5, 0}, {2, 1}, {3, 1}};
-
 SMALL const ParamDef *page_param(int pg, int i)
 {
     if (pg == PG_SEQ && i == 3 && st.seq[0] == SEQ_STEP)
@@ -328,6 +325,7 @@ static APART void open_page(int pg)
         ui_seq_pick(st.inst);
     page = pg;
     page_t = 0.0f;
+    toast_t = 9.0f;
     if (pg != PG_HOME)
         for (i = 0; i < 4; i++) {
             col_v[i] = col_target(pg, i);
@@ -790,6 +788,7 @@ static APART void do_reset(int mode)
         toast(insts[st.inst]->name, 0, 0, " RESET", -1);
         mark_dirty();
     } else if (mode == 3) {                      /* ALL: everything back to factory defaults */
+        seq_play(0);
         for (i = 0; i < NINST; i++) {
             st.ip[i] = insts[i]->def;
             knobs_default(i, -1);
@@ -806,7 +805,7 @@ static APART void do_reset(int mode)
         opt_pack();
         seq_init();
         ui_seq_init();
-        eng_post(EV_UNLATCH, 0);
+        eng_post(EV_PANIC, 0);
         toast("ALL RESET", 0, 0, 0, -1);
         mark_dirty();
     }
@@ -986,7 +985,7 @@ SMALL void h1_toast(const char *text)
     for (; text && *text && i < 16; text++) {
         char c = *text;
         if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.'))
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == '/' || c == '%' || c == ':'))
             c = ' ';
         if (c == ' ' && (i == 0 || toast_s[i - 1] == ' '))
             continue;
@@ -1099,15 +1098,6 @@ SMALL static int glo_tap(void)                    /* 1: this tap set the tempo *
     return 1;
 }
 
-
-SMALL static void goto_page(int pg)
-{
-    pg = ((pg - 1) % (NPAGE - 1) + (NPAGE - 1)) % (NPAGE - 1) + 1;
-    if (pg == page)
-        return;
-    page = PG_HOME;                              /* (so open_page does not read it as a toggle) */
-    open_page(pg);
-}
 
 SMALL static void set_knob(int i, int v)
 {
@@ -1239,17 +1229,12 @@ SMALL void h1_encoder(int enc, int d)
     case H1_ENC_SELECT:
         if (lv_play && lv_key >= 0)              /* the layer view, a layer's key held: its volume */
             layview_volume(accel(enc, d));
-        else if (btn_held & (1u << H1_BTN_EDIT)) {    /* EDIT held: the instrument's volume, on any page */
-            btn_fired[H1_BTN_EDIT] = 1;
-            set_inst_vol(INST_VOL(st.inst) + accel(enc, d));
-        } else if (step_cursor_live())
+        else if (step_cursor_live() && !(btn_held & (1u << H1_BTN_EDIT)))
             eng_post(EV_STEP_MOVE, iclamp(d, -100, 100) + 128);
-        else if (page == PG_HOME)
-            set_inst_vol(INST_VOL(st.inst) + accel(enc, d));   /* HOME M2 (SELECT): direct instrument volume */
         else {
-            int np = page + (d > 0 ? 1 : -1);
-            if (np == PG_SEQ) np += (d > 0 ? 1 : -1);          /* skip retired old PG_SEQ (D1) */
-            goto_page(np);
+            if (btn_held & (1u << H1_BTN_EDIT))
+                btn_fired[H1_BTN_EDIT] = 1;
+            set_inst_vol(INST_VOL(st.inst) + accel(enc, d));   /* SELECT is always volume on HOME and every standalone page */
         }
         break;
     default: {
@@ -1301,15 +1286,12 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM"; tx = insts[st.inst]->algo[v];
         break;
     case H1_ENC_SELECT:
-        if (((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT]) ||
-            (page == PG_HOME && !step_cursor_live())) {
-            v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
-            put_i(d, v);
-        } else if (step_cursor_live()) {
+        if (step_cursor_live() && !((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT])) {
             v = seq.cursor + 1; a = 1; b = seq.nsteps; nm = "STEP";
             put_i(d, v);
         } else {
-            v = page; a = 0; b = NPAGE - 1; nm = "PAGE"; tx = pages[page].title;
+            v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
+            put_i(d, v);
         }
         break;
     default: {
@@ -1349,20 +1331,16 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: set_algo(iclamp(v, 0, NALGOS(st.inst) - 1)); break;
     case H1_ENC_SELECT:
-        if ((btn_held & (1u << H1_BTN_EDIT)) || (page == PG_HOME && !step_cursor_live())) {
-            if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
-            if (iclamp(v, 0, 100) != INST_VOL(st.inst))
-                set_inst_vol(v);
-        } else if (step_cursor_live()) {
+        if (step_cursor_live() && !(btn_held & (1u << H1_BTN_EDIT))) {
             int dlt = iclamp(v, 1, seq.nsteps) - 1 - seq.cursor;
             if (dlt) {
                 eng_post(EV_STEP_MOVE, dlt + 128);
                 seq.cursor += dlt;               /* (until the engine says so itself) */
             }
         } else {
-            v = iclamp(v, 0, NPAGE - 1);
-            if (v == PG_HOME) page = PG_HOME;
-            else goto_page(v);
+            if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
+            if (iclamp(v, 0, 100) != INST_VOL(st.inst))
+                set_inst_vol(v);
         }
         break;
     default:
@@ -1580,13 +1558,6 @@ static void draw_volume(f32 dt)
     g_dim(1.0f);
 }
 
-/* a tiny rounded square: the settings pages' map of the panel's buttons */
-static void rsquare(f32 x, f32 y, f32 sz, f32 a)
-{
-    g_rect(x + 1.0f, y, sz - 2.0f, sz, a);
-    g_rect(x, y + 1.0f, sz, sz - 2.0f, a);
-}
-
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
@@ -1655,33 +1626,36 @@ static void draw_page(void)
     static const char *const GLO_TABS[5] = {"GLO", "PLAY", "MIDI", "SET", "RST"};
     const PageDef *pd = &pages[page];
     char buf[28];
-    int i, j, has_pills = (page == PG_FX || page == PG_KEYS || is_glo_tab(page));
+    int i, j;
     f32 intro = ease_out(page_t / 0.22f);
-    /* Proposal B v2 Header (y = 5..21): bold 16 px title + 10 px underline tabs at y = 27 */
+    /* Proposal B v2 Header (y = 5..21): bold 16 px title + consistent top-right T1..T8 <INST> context */
     g_text(6.0f, 5.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
-    if (page == PG_FX) {
-        if (ui_seq_away()) {
-            uint8_t ti, ta;
-            char *p = put_s(buf, "T");
-            ui_seq_track(&ti, &ta);
-            p = put_i(p, (int)ui_seq_trk() + 1);
-            p = put_s(p, " ");
-            put_s(p, insts[ti]->name);
-            g_text(234.0f, 8.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
-        }
-        ui_draw_pills(27.0f, FX_TABS, 2, 0);
-    } else if (page == PG_KEYS) {
+    if (page != PG_RESET) {
         uint8_t ti, ta;
+        int trk = -1;
         ui_seq_track(&ti, &ta);
-        if (ti == st.inst) {
+        if (ui_seq_away() || (page == PG_KEYS && ti == st.inst)) {
+            trk = (int)ui_seq_trk();
+        } else {
+            const SeqPat *lp = seq_live_pat(seq_playing() ? seq_cur_pat() : 0);
+            int k;
+            ti = st.inst;
+            for (k = 0; k < SQ_NTRK; k++)
+                if (lp->trk[k].inst == st.inst) { trk = k; break; }
+        }
+        if (trk >= 0) {
             char *p = put_s(buf, "T");
-            p = put_i(p, (int)ui_seq_trk() + 1);
+            p = put_i(p, trk + 1);
             p = put_s(p, " ");
             put_s(p, insts[ti]->name);
             g_text(234.0f, 8.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
         } else {
             g_text(234.0f, 8.0f, insts[st.inst]->name, 11.5f, 1.65f, 0.78f * intro, 2);
         }
+    }
+    if (page == PG_FX) {
+        ui_draw_pills(27.0f, FX_TABS, 2, 0);
+    } else if (page == PG_KEYS) {
         ui_draw_pills(27.0f, SEL_TABS, 2, 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
@@ -1707,19 +1681,9 @@ static void draw_page(void)
                 g_text(234.0f, 8.0f, "0.5B1", 11.5f, 1.65f, 0.72f * intro, 2);
             ui_draw_pills(27.0f, GLO_TABS, 5, gt);
         }
-    } else if (ui_seq_away() && (page == PG_ENV || page == PG_LFO || page == PG_ARP)) {
-        uint8_t ti, ta;
-        char *p = put_s(buf, "T");
-        ui_seq_track(&ti, &ta);
-        p = put_i(p, (int)ui_seq_trk() + 1);
-        p = put_s(p, " ");
-        put_s(p, insts[ti]->name);
-        g_text(234.0f, 8.0f, buf, 11.5f, 1.65f, 0.78f * intro, 2);
+    } else {
+        g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
     }
-    if (!has_pills && !(ui_seq_away() && (page == PG_ENV || page == PG_LFO || page == PG_ARP)))
-        for (i = 1; i < PG_BUTTONS; i++)         /* panel map only on standalone HOME pages */
-            rsquare(168.0f + (f32)PAGE_AT[i][0] * 10.0f, 7.0f + (f32)PAGE_AT[i][1] * 10.0f, 7.0f,
-                    i == page ? 1.0f : 0.3f);
     /* Shared Proposal B v2 hairline (y = 188) matching every sequencer screen */
     g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
     /* Proposal B v3 unified sliders (y = 60..166, ink 59..171) + bottom strip (labels y=193.5, values y=215).

@@ -191,13 +191,40 @@ static int8_t   trk_hold = -1; /* TRACKS: bottom key W1..W8 currently held for i
 static uint8_t  trk_hold_used;
 static uint32_t trk_hold_ms;
 #define BK_PREVIEW_MS 450u     /* quick second tap of a black key previews the drum; first tap silently picks */
+#define BK_MUTE_MS    180u     /* TRACKS black-key hold threshold to toggle drum lane mute (prevents brush mutes) */
 #define FILL_GATE_MS  180u     /* ARP hold threshold before FILL fires (stops tap-to-ARP fill glitch) */
+#define LEN_SNAP_MS   380u     /* brief sticky detent pause at standard bar lengths 16, 32, 48, 64 */
 static uint8_t  bk_last_lane = 0xFFu;
 static uint32_t bk_last_ms;
+static int8_t   bk_mute_idx = -1;
+static uint8_t  bk_mute_fired;
+static uint32_t bk_mute_ms;
+static uint8_t  len_hold_enc, len_hold_cnt;
+static uint32_t len_hold_ms;
 static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
 static uint8_t  side_from_home;                  /* 1 when SIDECHAIN was opened by FX, FX from HOME */
 static uint8_t  tracks_from_home;                /* 1 when TRACKS was opened by SEL from HOME */
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
+static int len_snap_step(int enc, int cur, int d)
+{
+    if (ctl_no_accel || d == 0) return d;
+    if ((cur == 16 || cur == 32 || cur == 48 || cur == 64) && (d == 1 || d == -1)) {
+        if (len_hold_enc == (uint8_t)enc && seq_now_ms - len_hold_ms < LEN_SNAP_MS) {
+            if (++len_hold_cnt < 3u) {
+                len_hold_ms = seq_now_ms;
+                return 0;
+            }
+            len_hold_cnt = 0;
+            return d;
+        }
+        len_hold_enc = (uint8_t)enc;
+        len_hold_cnt = 1u;
+        len_hold_ms = seq_now_ms;
+        return 0;
+    }
+    len_hold_cnt = 0;
+    return d;
+}
 
 APART static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
 {
@@ -272,25 +299,29 @@ SMALL static void draw_grid(const UiSeqView *v)
         u_puts(sub, insts[tr->inst]->algo[tr->algo]);
     }
     draw_header(v, title, sub);
-    /* Option 1 Bar indicator: unboxed rounded capsule for active bar + crisp pips for other bars */
+    /* Proposal B v3 Bar indicator: crisp "1/2" readout + sharp underline bar segments matching tab rail */
     if (tr->len > 16u && !fill_down) {
         int npg = iclamp(((int)tr->len + 15) >> 4, 2, 4), bi;
         int cur_pg = iclamp((int)(v->page & 3u), 0, npg - 1);
-        f32 tot_w = 12.0f + (f32)(npg - 1) * 8.2f;
-        f32 cx = v->rec_mode == 2 ? 128.5f : 122.0f;
-        f32 px = cx - tot_w * 0.5f, cy = 13.0f;
+        char btxt[6];
+        f32 cx = v->rec_mode == 2 ? 126.5f : 122.0f;
+        f32 seg_w = npg == 2 ? 12.0f : (npg == 3 ? 8.0f : 6.0f);
+        f32 gap = 2.0f;
+        f32 tot_w = (f32)npg * seg_w + (f32)(npg - 1) * gap;
+        f32 sx = cx - tot_w * 0.5f;
+        btxt[0] = (char)('1' + cur_pg);
+        btxt[1] = '/';
+        btxt[2] = (char)('0' + npg);
+        btxt[3] = 0;
         if (v->rec_mode == 2)
-            g_disc(px - 7.5f, cy, 3.2f, 1.0f);
+            g_disc(sx - 7.0f, 11.5f, 3.0f, 1.0f);
+        g_text(cx, 5.5f, btxt, 8.5f, 1.35f, 0.92f, 1);
         for (bi = 0; bi < npg; bi++) {
-            if (bi == cur_pg) {
-                g_disc(px + 2.1f, cy, 2.1f, 1.0f);
-                g_rect(px + 2.1f, cy - 2.1f, 7.8f, 4.2f, 1.0f);
-                g_disc(px + 9.9f, cy, 2.1f, 1.0f);
-                px += 16.0f;
-            } else {
-                g_disc(px + 2.1f, cy, 2.0f, 0.38f);
-                px += 8.2f;
-            }
+            f32 bx = sx + (f32)bi * (seg_w + gap);
+            if (bi == cur_pg)
+                g_rect(bx, 16.5f, seg_w, 2.4f, 1.0f);
+            else
+                g_rect(bx, 17.1f, seg_w, 1.2f, 0.32f);
         }
     }
     if (rec_clear_arm && rec_down == 1 && rec_hold_ms >= REC_BAR_GATE_MS) {
@@ -925,6 +956,8 @@ SMALL void ui_seq_init(void)
     rec_clear_arm = rec_clear_restored = rec_tapped = 0; rec_tap_ms = 0;
     trk_hold = -1; trk_hold_used = 0;
     bk_last_lane = 0xFFu; bk_last_ms = 0;
+    bk_mute_idx = -1; bk_mute_fired = 0; bk_mute_ms = 0;
+    len_hold_enc = len_hold_cnt = 0; len_hold_ms = 0;
     away = page_down = 0;
     side_from_home = tracks_from_home = arp_down = 0;
     uisq.mode = UISQ_NONE;
@@ -990,6 +1023,24 @@ SMALL void ui_seq_tick(uint32_t now_ms)
     if (arp_down && !fill_down && now_ms - arp_down_ms >= FILL_GATE_MS) {
         fill_down = 1;
         seq_set_fill(1);
+    }
+    if (uisq.mode != UISQ_TRACKS || away) {
+        bk_mute_idx = -1;
+        bk_mute_fired = 0;
+    } else if (bk_mute_idx >= 0 && !bk_mute_fired && now_ms - bk_mute_ms >= BK_MUTE_MS &&
+               seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
+        uint8_t ln = BK_LANE[bk_mute_idx];
+        SeqPat *pat = seq_edit_pat(uisq.pat);
+        char mb[20], *mp;
+        int muted;
+        bk_mute_fired = 1;
+        undo_mark(0);
+        pat->trk[uisq.trk].lmute[ln >> 3] ^= (uint8_t)(1u << (ln & 7u));
+        muted = (SEQ_LMUTE(&pat->trk[uisq.trk]) >> ln & 1u) != 0;
+        seq_commit_pat(uisq.pat);
+        mp = u_puts(mb, ui_seq_lane_name(pat->trk[uisq.trk].inst, pat->trk[uisq.trk].algo, ln));
+        u_puts(mp, muted ? " MUTED" : " ON");
+        h1_toast(mb);
     }
     if (uisq.mode != UISQ_SONG || away) {
         song_hold = -1;
@@ -1073,7 +1124,7 @@ SMALL void ui_seq_open_chain(void)
         uisq.mode = UISQ_GRID;
     }
 }
-SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; trk_hold = -1; trk_hold_used = 0; song_hold = -1; song_hold_frac = 0.0f; }
+SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; trk_hold = -1; trk_hold_used = 0; bk_mute_idx = -1; bk_mute_fired = 0; len_hold_cnt = 0; song_hold = -1; song_hold_frac = 0.0f; }
 SMALL void ui_seq_open_side(int from_home)
 {
     away = 0;
@@ -1171,10 +1222,12 @@ SMALL void ui_seq_draw_active(void)
         if (uisq.mode == UISQ_GRID && uisq.play_step != 0xFFu && !page_picked)
             uisq.page = uisq.play_step >> 4;     /* (the grid and the keys' lights follow the playhead) */
     } else {
-        if (uisq.play_step != 0xFFu && !page_picked)
-            uisq.page = 0;                       /* stopped: return cleanly to bar 1 instead of stranding on page 2 */
+        if (uisq.play_step != 0xFFu) {
+            if (!page_picked)
+                uisq.page = 0;                   /* stopped edge: return cleanly to bar 1 instead of stranding on page 2 */
+            page_picked = 0;
+        }
         picked = 0;
-        page_picked = 0;
         uisq.play_step = 0xFFu;
     }
     {
@@ -1746,14 +1799,30 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         const SeqTrack *tr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
         uint8_t max_pg = (uint8_t)((tr->len > 0u ? tr->len - 1u : 0u) >> 4);
         int seq_held = (btn_held & (1u << H1_BTN_SEQ)) != 0u;
+        int can_page = tr->is_drum || seq_held || uisq.rec_mode == 1 || (uisq.rec_mode == 2 && !seq_playing());
         if (seq_held) want_chain = 0;
-        if (max_pg == 0u)
-            return seq_held ? 1 : 0;             /* <=16 steps: bare OCT shifts octave; SEQ+OCT stops cleanly */
-        if (uisq.mode == UISQ_GRID && !tr->is_drum && uisq.rec_mode != 1 && !seq_held)
-            return 0;                            /* synth GRID: bare OCT shifts octave; SEQ+OCT or STEP REC pages bars */
-        if (btn == H1_BTN_OCTDN && uisq.page > 0) { uisq.page--; page_picked = 1; return 1; }
-        if (btn == H1_BTN_OCTUP && uisq.page < max_pg) { uisq.page++; page_picked = 1; return 1; }
-        return (tr->is_drum || seq_held || uisq.rec_mode == 1) ? 1 : 0;
+        if (max_pg == 0u) {
+            if (seq_held || (uisq.mode == UISQ_GRID && tr->is_drum)) {
+                h1_toast("LEN 16 - TURN K1");
+                return 1;
+            }
+            return 0;                            /* <=16 steps synth: bare OCT shifts octave */
+        }
+        if (uisq.mode == UISQ_GRID && !can_page)
+            return 0;                            /* synth GRID live play: bare OCT shifts octave; paused REC or SEQ+OCT pages bars */
+        if (btn == H1_BTN_OCTDN && uisq.page > 0) uisq.page--;
+        else if (btn == H1_BTN_OCTUP && uisq.page < max_pg) uisq.page++;
+        page_picked = 1;
+        {
+            char bb[12];
+            bb[0] = 'B'; bb[1] = 'A'; bb[2] = 'R'; bb[3] = ' ';
+            bb[4] = (char)('1' + uisq.page);
+            bb[5] = '/';
+            bb[6] = (char)('1' + max_pg);
+            bb[7] = 0;
+            h1_toast(bb);
+        }
+        return 1;
     }
     if (btn == H1_BTN_EDIT) {
         if (held_here()) {                           /* held steps: their locks come off */
@@ -1987,13 +2056,18 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (uisq.mode == UISQ_NONE || away) return 0;
     if (down && wi >= 0 && (btn_held & (1u << H1_BTN_SEQ)))
         uisq.mode = UISQ_CHAIN;
+    if (!down && black_idx(key) >= 0) {
+        bk_mute_idx = -1;
+        bk_mute_fired = 0;
+        if (uisq.mode == UISQ_TRACKS)
+            return 1;
+    }
     if (down && uisq.mode == UISQ_TRACKS && black_idx(key) >= 0 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
-        uint8_t ln = BK_LANE[black_idx(key)];
-        SeqPat *pat = seq_edit_pat(uisq.pat);
-        uisq.lane = ln;
-        undo_mark(0);
-        pat->trk[uisq.trk].lmute[ln >> 3] ^= (uint8_t)(1u << (ln & 7u));
-        seq_commit_pat(uisq.pat);
+        int bi = black_idx(key);
+        uisq.lane = BK_LANE[bi];
+        bk_mute_idx = (int8_t)bi;
+        bk_mute_ms = ms;
+        bk_mute_fired = 0;
         return 1;
     }
     if (down && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG) && black_idx(key) >= 0 &&
@@ -2175,49 +2249,45 @@ SMALL int ui_seq_encoder(int enc, int d)
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     rec_tapped = 0;
     if (enc == H1_ENC_SELECT) {
-        if (away) return 1;
-        {
-            const SeqTrack *lt = &seq_live_pat(uisq.pat)->trk[uisq.trk];
-            if (uisq.mode == UISQ_TRIG) {            /* TRIG / COND: SELECT scrolls step S01..S<len> */
-                int len = lt->len > 0 ? (int)lt->len : 16;
-                int ns = ((int)uisq.step + d) % len;
-                if (ns < 0) ns += len;
-                uisq.step = (uint8_t)ns;
-                uisq.page = uisq.step >> 4;
-                if (lt->len > 16u) page_picked = 1;
-            } else if (lt->is_drum && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_SOUND)) {
-                /* Drum GRID / SOUND: SELECT adjusts active drum lane volume (0..15 -> 0..100%) */
-                SeqPat *ep = seq_edit_pat(uisq.pat);
-                SeqTrack *etr = &ep->trk[uisq.trk];
-                int lv = iclamp((int)SEQ_LVOL_GET(etr, uisq.lane) + d, 0, 15);
-                char vb[20], *vp;
-                undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 20 + uisq.lane));
-                SEQ_LVOL_SET(etr, uisq.lane, lv);
-                seq_commit_pat(uisq.pat);
-                vp = u_puts(vb, ui_seq_lane_name(etr->inst, etr->algo, uisq.lane));
-                vp = u_puts(vp, " VOL ");
-                vp = u_puti(vp, (lv * 100 + 7) / 15);
-                u_puts(vp, "%");
-                h1_toast(vb);
-            } else if (lt->is_drum && uisq.mode == UISQ_EUCLID) {
-                int bi = (bk_of_lane(uisq.lane) + d) % 11;
-                if (bi < 0) bi += 11;
-                uisq.lane = BK_LANE[bi];
-                load_euc_preview();
-            } else if (uisq.mode == UISQ_TRACKS || uisq.mode == UISQ_GRID ||
-                       uisq.mode == UISQ_SOUND  || uisq.mode == UISQ_EUCLID) {
-                /* Standardized track volume: TRACKS (all 8 tracks) and synth GRID/SOUND/EUCLID */
-                SeqPat *ep = seq_edit_pat(uisq.pat);
-                SeqTrack *etr = &ep->trk[uisq.trk];
-                char vb[20], *vp;
-                undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 16));
-                etr->level = (uint8_t)iclamp((int)etr->level + seq_accel(enc, d), 0, 100);
-                seq_commit_pat(uisq.pat);
-                vp = u_puts(vb, "T"); vp = u_puti(vp, (int)uisq.trk + 1);
-                vp = u_puts(vp, " VOL "); vp = u_puti(vp, etr->level);
-                u_puts(vp, "%");
-                h1_toast(vb);
-            }
+        const SeqTrack *lt = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+        if (!away && uisq.mode == UISQ_TRIG) {       /* TRIG / COND: SELECT scrolls step S01..S<len> */
+            int len = lt->len > 0 ? (int)lt->len : 16;
+            int ns = ((int)uisq.step + d) % len;
+            if (ns < 0) ns += len;
+            uisq.step = (uint8_t)ns;
+            uisq.page = uisq.step >> 4;
+            if (lt->len > 16u) page_picked = 1;
+        } else if (!away && lt->is_drum && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_SOUND)) {
+            /* Drum GRID / SOUND: SELECT adjusts active drum lane volume (0..15 -> clean 5/10% steps) */
+            SeqPat *ep = seq_edit_pat(uisq.pat);
+            SeqTrack *etr = &ep->trk[uisq.trk];
+            int lv = iclamp((int)SEQ_LVOL_GET(etr, uisq.lane) + d, 0, 15);
+            char vb[20], *vp;
+            undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 20 + uisq.lane));
+            SEQ_LVOL_SET(etr, uisq.lane, lv);
+            seq_commit_pat(uisq.pat);
+            vp = u_puts(vb, ui_seq_lane_name(etr->inst, etr->algo, uisq.lane));
+            vp = u_puts(vp, " VOL ");
+            vp = u_puti(vp, seq_lvol_pct((uint8_t)lv));
+            u_puts(vp, "%");
+            h1_toast(vb);
+        } else if (!away && lt->is_drum && uisq.mode == UISQ_EUCLID) {
+            int bi = (bk_of_lane(uisq.lane) + d) % 11;
+            if (bi < 0) bi += 11;
+            uisq.lane = BK_LANE[bi];
+            load_euc_preview();
+        } else {
+            /* SELECT is volume everywhere else in SEQ & on every page opened from SEQ (PLAY/GLO/FX/KEYS/ENV/LFO/ARP) */
+            SeqPat *ep = seq_edit_pat(uisq.pat);
+            SeqTrack *etr = &ep->trk[uisq.trk];
+            char vb[20], *vp;
+            undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 16));
+            etr->level = (uint8_t)iclamp((int)etr->level + seq_accel(enc, d), 0, 100);
+            seq_commit_pat(uisq.pat);
+            vp = u_puts(vb, "T"); vp = u_puti(vp, (int)uisq.trk + 1);
+            vp = u_puts(vp, " VOL "); vp = u_puti(vp, etr->level);
+            u_puts(vp, "%");
+            h1_toast(vb);
         }
         return 1;
     }
@@ -2292,11 +2362,17 @@ SMALL int ui_seq_encoder(int enc, int d)
     } else if (uisq.mode == UISQ_GRID) {
         if (enc >= H1_ENC_K1 && enc <= H1_ENC_K4)
             undo_mark(UNDO_TAG(U_KNOB, uisq.trk, enc));
-        if (enc == H1_ENC_K1) tr->len = (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP);
+        if (enc == H1_ENC_K1) {
+            int sd = len_snap_step(enc, tr->len, d);
+            if (sd) tr->len = (uint8_t)iclamp((int)tr->len + sd, 1, SQ_NSTEP);
+            else commit = 0;
+        }
         else if (enc == H1_ENC_K2) tr->speed = (uint8_t)iclamp((int)tr->speed + d, 0, SQ_NSPEED - 1);
         else if (enc == H1_ENC_K3) pat->swing = (uint8_t)iclamp((int)pat->swing + d, 50, 80);
         else if (enc == H1_ENC_K4) {
-            pat->mlen = (uint8_t)iclamp((int)pat->mlen + d, 1, SQ_NSTEP);
+            int sd = len_snap_step(enc, pat->mlen, d);
+            if (sd) pat->mlen = (uint8_t)iclamp((int)pat->mlen + sd, 1, SQ_NSTEP);
+            else commit = 0;
         } else commit = 0;
     } else if (uisq.mode == UISQ_SIDE && enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
         static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
@@ -2385,7 +2461,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     const char *nm = "", *tx = d;
     if (uisq.mode == UISQ_NONE || enc < 0 || enc >= H1_NENC)
         return 0;
-    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO)
+    if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO && enc != H1_ENC_SELECT)
         return 0;
     d[0] = 0;
     pat = seq_live_pat(uisq.pat);
@@ -2394,18 +2470,17 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     if (enc == H1_ENC_PRESET) {
         val = (int)uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK";
         u_puti(u_puts(d, "T"), val);
-    } else if (enc == H1_ENC_SELECT) {               /* TRIG/COND: step; drum GRID/SOUND: lane vol; TRACKS/synth/EUCLID: track vol */
-        if (uisq.mode == UISQ_TRIG) {
+    } else if (enc == H1_ENC_SELECT) {               /* TRIG/COND: step; drum GRID/SOUND: lane vol; everything else & away: track vol */
+        if (!away && uisq.mode == UISQ_TRIG) {
             val = (int)uisq.step + 1; a = 1; b = tr->len > 0 ? tr->len : 16; nm = "STEP";
             u_puti(u_puts(d, "S"), val);
-        } else if (tr->is_drum && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_SOUND)) {
+        } else if (!away && tr->is_drum && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_SOUND)) {
             val = (int)SEQ_LVOL_GET(tr, uisq.lane); a = 0; b = 15; nm = "LANE VOL";
-            u_puts(u_puti(d, (val * 100 + 7) / 15), "%");
-        } else if (tr->is_drum && uisq.mode == UISQ_EUCLID) {
+            u_puts(u_puti(d, seq_lvol_pct((uint8_t)val)), "%");
+        } else if (!away && tr->is_drum && uisq.mode == UISQ_EUCLID) {
             val = bk_of_lane(uisq.lane) + 1; a = 1; b = 11; nm = "LANE";
             tx = ui_seq_lane_name(tr->inst, tr->algo, uisq.lane);
-        } else if (uisq.mode == UISQ_TRACKS || uisq.mode == UISQ_GRID ||
-                   uisq.mode == UISQ_SOUND  || uisq.mode == UISQ_EUCLID) {
+        } else {
             val = tr->level; a = 0; b = 100; nm = "TRACK VOL";
             u_puts(u_puti(d, val), "%");
         }

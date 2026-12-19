@@ -110,6 +110,12 @@ typedef struct SeqTrack {
     (tr)->lvol[_li] = (uint8_t)(((tr)->lvol[_li] & ~(15u << _sh)) | (((uint8_t)(v) & 15u) << _sh)); \
 } while (0)
 
+static inline uint8_t seq_lvol_pct(uint8_t lv)
+{
+    static const uint8_t P[16] = {0, 5, 10, 20, 30, 40, 50, 55, 60, 65, 70, 75, 80, 85, 90, 100};
+    return P[lv & 15u];
+}
+
 /* The four knobs a track (or a drum lane) plays on, in place of the instrument's own */
 typedef struct SeqSound {
     uint8_t key;               /* track << 4 | lane (SQ_SOUND_TRACK: all of it); SQ_SOUND_FREE: unused */
