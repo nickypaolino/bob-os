@@ -116,7 +116,7 @@ static void bard_note(Voice *v, const Blk *b)
         v->s[0] = v->s[1] = v->s[4] = v->s[5] = 0.0f;
 }
 
-static void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
+static H1_RAM_DSP void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
 {
     const BAlgo *a = &BA[B.algo];
     const SmpZone *z = smp_zone(a->bank, v->q[1], pitch);
@@ -161,7 +161,7 @@ static void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
     v->s[12] = tl;
 }
 
-static void held_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
+static H1_RAM_DSP void held_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
 {
     const BAlgo *a = &BA[B.algo];
     const SmpZone *z = smp_zone(a->bank, v->q[1], pitch), *z2;
@@ -209,7 +209,7 @@ static void held_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
     v->s[8] = atk * (1.0f - onepole_k(0.09f, b->sr / (f32)n));
 }
 
-static void bard_render(Voice *v, const Blk *b, f32 *out, int n)
+static H1_RAM_DSP void bard_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     f32 pitch = v->pitch + b->bend;
     if (n > CTRL) n = CTRL;

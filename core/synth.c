@@ -2476,7 +2476,7 @@ static void block(f32 *L, f32 *R)
      * voices across Core 0 (~45%) and Core 2 (~55%) using measured per-instrument cost weights (LPT). */
     {
         static const uint8_t INST_COST[NINST] = {
-            5, 5, 3, 5, 4, 2, 9, 7, 6, 5, 5, 4, 5, 3, 3  /* COZY..TILT (BONK=9, URCHIN=7, TWANG=6, synths=4-5) */
+            5, 5, 3, 5, 4, 2, 9, 7, 8, 5, 5, 4, 11, 3, 5  /* COZY..TILT (BARD=11, BONK=9, TWANG=8, URCHIN=7, TILT=5) */
         };
         uint32_t batched_inst = 0, batched_all = 0, batched_vmask[NINST];
         uint32_t c2_other = 0;
