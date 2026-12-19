@@ -79,7 +79,7 @@ static void bard_block(const Blk *b)
 }
 
 /* where a second string, pipe or reed sits against the first */
-static f32 beside(f32 pitch)
+H1_INL f32 beside(f32 pitch)
 {
     if (B.algo == 7 || (B.algo == 0 && pitch < 57.0f))           /* the organ's 4-foot rank; a lute's low courses */
         return 12.0f + 0.04f;
@@ -119,7 +119,7 @@ static void bard_note(Voice *v, const Blk *b)
 static H1_RAM_DSP void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
 {
     const BAlgo *a = &BA[B.algo];
-    const SmpZone *z = smp_zone(a->bank, v->q[1], pitch);
+    const SmpZone *z = H1_FAR(smp_zone)(a->bank, v->q[1], pitch);
     f32 *line = ks_line[v->idx][0], *line2 = ks_line[v->idx][1];
     f32 e[CTRL], tl = v->s[12], c = B.course * 0.9f, hiss = B.age * B.age * 0.004f, lev = a->level * B_PLUCK;
     f32 g = clampf(v->ph[4] * B.gs, 0.05f, 0.985f), t60 = clampf(v->ph[5], 0.05f, 20.0f) * B.ts;
@@ -130,7 +130,7 @@ static H1_RAM_DSP void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32
     str_set(&s1, mtof(pitch), g, t60, b->sr);
     str_set(&s2, mtof(pitch + beside(pitch)), g, t60 * 0.85f, b->sr);
     if (!smp_done(z, &v->r[0])) {                /* the recorded pluck at the note's speed, and BITE: what with */
-        smp_read(z, &v->r[0], v->q[0], z->gain, e, n, 0);
+        H1_FAR(smp_read)(z, &v->r[0], v->q[0], z->gain, e, n, 0);
         for (i = 0; i < n; i++) {
             tl += 0.16f * (e[i] - tl);
             e[i] = tl + B.tilt * (e[i] - tl);
@@ -164,7 +164,7 @@ static H1_RAM_DSP void pluck_render(Voice *v, const Blk *b, f32 *out, int n, f32
 static H1_RAM_DSP void held_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
 {
     const BAlgo *a = &BA[B.algo];
-    const SmpZone *z = smp_zone(a->bank, v->q[1], pitch), *z2;
+    const SmpZone *z = H1_FAR(smp_zone)(a->bank, v->q[1], pitch), *z2;
     f32 dt = (f32)n * b->isr, atk = v->s[8], lp = v->s[4], hp = v->s[5], fade = v->ph[3], lev = a->level * B_HELD, p2;
     f32 kh = onepole_k(1.0f / (H1_TAU * 900.0f), b->sr), amp = 1.0f, buzz = 0.0f, nose = 0.0f, lo, bp;
     int i;
@@ -182,11 +182,11 @@ static H1_RAM_DSP void held_render(Voice *v, const Blk *b, f32 *out, int n, f32 
     }
     if (B.algo == 5 || B.algo == 6)              /* the reeds: blown harder, they rasp */
         buzz = maxf(0.0f, B.bite - 0.5f) * 1.2f;
-    smp_read(z, &v->r[0], smp_inc(z, pitch, b->isr), z->gain, out, n, 0);
+    H1_FAR(smp_read)(z, &v->r[0], smp_inc(z, pitch, b->isr), z->gain, out, n, 0);
     if (B.course > 0.01f) {
         p2 = pitch + beside(pitch);
-        z2 = smp_zone(a->bank, v->q[3], p2);
-        smp_read(z2, &v->r[1], smp_inc(z2, p2, b->isr), z2->gain * B.course * (B.algo == 7 ? 0.6f : 0.8f), out, n, 1);
+        z2 = H1_FAR(smp_zone)(a->bank, v->q[3], p2);
+        H1_FAR(smp_read)(z2, &v->r[1], smp_inc(z2, p2, b->isr), z2->gain * B.course * (B.algo == 7 ? 0.6f : 0.8f), out, n, 1);
     }
     for (i = 0; i < n; i++) {
         f32 x = out[i] * amp;
