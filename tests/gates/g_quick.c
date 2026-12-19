@@ -219,32 +219,29 @@ static void sends(void)
     gate_result(k0 >= 0 && k8 >= 0 && knob < 0.02, "quick", "knob_while_stopped_leaves_the_hand_dry", "change_x1000", knob * 1000);
 }
 
-/* D10: stopping the sequencer releases its own notes, not the ones the LAYERS loop is holding */
+/* D1: old HOME LOOP/LAYERS retired — REC on HOME never starts a loop; PLAY on HOME toggles the new sequencer */
 static void tap_rec(void) { h1_button(H1_BTN_REC, 1); panel(8); h1_button(H1_BTN_REC, 0); panel(8); }
 
 static void loop_survives(void)
 {
     SeqPat *p;
     SeqStep *s;
-    int i, held, mine;
+    int held, mine;
     h1_init(SRATE);
     panel(50);
+    tap_rec();                                             /* must NOT arm/record old loop */
+    h1_key(7, 1); panel(100); h1_key(7, 0); panel(8);
     tap_rec();
-    h1_key(7, 1); panel(300); h1_key(7, 0); panel(8);      /* C4 held 1.7 s of a 2-bar loop */
-    tap_rec();
-    for (i = 0; i < 2000 && !gated(60); i++) panel(1);     /* the loop comes round to it */
     panel(20);
     p = seq_edit_pat(0);
     s = seq_step_get_mut(p, 3, 0);
     s->flags = SQF_NOTE; s->d.notes[0] = 73; s->len = 64;  /* a long C5 of the sequencer's own */
     seq_commit_pat(0);
-    seq_play(1);
-    panel(20);
+    h1_button(H1_BTN_PLAY, 1); panel(8); h1_button(H1_BTN_PLAY, 0); panel(20); /* PLAY on HOME starts new seq */
     held = gated(60);
     mine = gated(72);
-    seq_play(0);
-    panel(5);
-    gate_result(!held && !gated(60), "quick", "start_stops_the_old_loop", "held", held);   /* one player at a time */
+    h1_button(H1_BTN_PLAY, 1); panel(8); h1_button(H1_BTN_PLAY, 0); panel(5);  /* PLAY on HOME stops new seq */
+    gate_result(!held && !gated(60), "quick", "start_stops_the_old_loop", "held", held);
     gate_result(mine && !gated(72), "quick", "stop_releases_the_sequencer_note", "held", gated(72) + !mine);
 }
 

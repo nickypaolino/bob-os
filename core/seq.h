@@ -100,8 +100,15 @@ typedef struct SeqTrack {
     uint8_t rev_send;          /* 0..100 */
     uint8_t del_send;          /* 0..100 */
     uint8_t lmute[2];          /* drum lanes muted: lanes 0..7, 8..11 (bytes: no padding) */
+    uint8_t lvol[6];           /* 4-bit packed drum lane volumes: 12 lanes x 0..15 (default 0xFF = 15 = 100%) */
     uint8_t step_idx[SQ_NSTEP];/* SQ_STEP_NONE or 0..SQ_NACTIVE-1 into pat->steps[] */
 } SeqTrack;
+
+#define SEQ_LVOL_GET(tr, ln) (((tr)->lvol[((uint8_t)(ln)) >> 1] >> ((((uint8_t)(ln)) & 1u) * 4u)) & 15u)
+#define SEQ_LVOL_SET(tr, ln, v) do { \
+    uint8_t _li = ((uint8_t)(ln)) >> 1, _sh = (uint8_t)((((uint8_t)(ln)) & 1u) * 4u); \
+    (tr)->lvol[_li] = (uint8_t)(((tr)->lvol[_li] & ~(15u << _sh)) | (((uint8_t)(v) & 15u) << _sh)); \
+} while (0)
 
 /* The four knobs a track (or a drum lane) plays on, in place of the instrument's own */
 typedef struct SeqSound {

@@ -52,60 +52,9 @@ wait 600
 turn ALGO 1
 wait 200
 said ORBIT. PULSAR
-# the sequencer has the white keys while it runs: REC arms the loop, a key starts the take
-tap REC
-wait 100
-key 12 down
-wait 150
-key 12 up
-wait 300
-leds
-shot loop.png
-tap PLAY
-wait 100
-# SEQ and REC together: LAYERS, and the reader says so (on from the start since 0.2.2: off, then on
-# again). With it on, what was recorded keeps its instrument: the loop sounds on with another instrument
-# in hand and no key down
-press SEQ
-press REC
-release REC
-release SEQ
-wait 200
-said LAYERS OFF
-press SEQ
-press REC
-release REC
-release SEQ
-wait 200
-said LAYERS ON
-tap REC
-wait 100
-key 14 down
-wait 150
-key 14 up
-wait 300
-tap REC
-turn PRESET 3
-wait 1500
-peakreset
-wait 4500
-expect peak_db_min -50
-tap ARP
-turn SELECT 1
-wait 2500
-shot layers.png
-tap HOME
-tap PLAY
-turn PRESET -3
-press SEQ
-press REC
-release REC
-release SEQ
-wait 200
-said LAYERS OFF
-# (the settings are written once nothing sounds: the last notes' tails first)
+# old HOME LOOP / LAYERS retired (D1); SAVE persists state across reboot
 tap SAVE
-wait 4000
+wait 200
 # a start that failed (a crash or a hang in its first 30 seconds): the next one leaves the saved
 # state alone and comes up as new, and the start after that has the saved state again
 badstart

@@ -14,10 +14,10 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* Default 8-track template (owner-approved): T1 BONK, T2 TILT (drums),
- * T3 KNOT, T4 LAVA, T5 COZY, T6 ORBIT, T7 TIDE, T8 PIP (synths). */
-static const uint8_t DEF_INST[SQ_NTRK] = {6, 14, 10, 9, 0, 1, 4, 5};
-static const uint8_t DEF_DRUM[SQ_NTRK] = {1, 1, 0, 0, 0, 0, 0, 0};
+/* Default 8-track template (D3 owner-approved): T1 BONK (drum),
+ * T2 KNOT, T3 LAVA, T4 COZY, T5 ORBIT, T6 TIDE, T7 PIP (6 synths), T8 TILT (drum). */
+static const uint8_t DEF_INST[SQ_NTRK] = {6, 10, 9, 0, 1, 4, 5, 14};
+static const uint8_t DEF_DRUM[SQ_NTRK] = {1, 0, 0, 0, 0, 0, 0, 1};
 
 /* 5-slot atomic pattern pool: 4 immutable active patterns + 1 UI edit slot */
 static SeqPat   pat_pool[SQ_NPAT + 1] H1_POOL;
@@ -95,6 +95,8 @@ SMALL static void pat_init_defaults(SeqPat *p)
         tr->speed = SQ_SPD_1;
         tr->level = 100;
         tr->pan = 0;
+        for (s = 0; s < 6; s++)
+            tr->lvol[s] = 0xFFu;                 /* all 12 drum lanes default to 15 (100%) */
         for (s = 0; s < SQ_NSTEP; s++)
             tr->step_idx[s] = SQ_STEP_NONE;
     }
@@ -750,6 +752,8 @@ SMALL int seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
     dtr->del_send = str->del_send;
     dtr->lmute[0] = str->lmute[0];
     dtr->lmute[1] = str->lmute[1];
+    for (i = 0; i < 6; i++)
+        dtr->lvol[i] = str->lvol[i];
     seq_sound_clear(dst_pat, dst_trk, -1);
     for (i = 0; i < SQ_NSOUND; i++) {
         const SeqSound *s = &src_pat->snd[i];
@@ -833,7 +837,8 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)   /* c
  * below to fit. */
 #define SONG_HDR 16u
 #define SONG_EUC 16
-#define SONG_TRK 13
+#define SONG_TRK_V8 13
+#define SONG_TRK 19                              /* v9: 13 base bytes + 6 bytes packed lvol[6] */
 #define SONG_STEP 14
 #define SONG_PAT_MAX (2 + SQ_NTRK * SONG_TRK + 1 + SQ_NSOUND * 5 + 1 + SONG_EUC * 5 + 1 + SQ_NACTIVE * SONG_STEP + SQ_NLOCKS * 2)
 #define SONG_TOP 28
@@ -863,6 +868,8 @@ SMALL static uint8_t *enc_pat(uint8_t *d, int p)
         *d++ = tr->speed;     *d++ = tr->level;    *d++ = (uint8_t)tr->pan;
         *d++ = tr->mute;      *d++ = tr->solo;     *d++ = tr->rev_send; *d++ = tr->del_send;
         *d++ = tr->lmute[0];  *d++ = tr->lmute[1];
+        for (s = 0; s < 6; s++)
+            *d++ = tr->lvol[s];
     }
     count = d++;
     for (i = 0, n = 0; i < SQ_NSOUND; i++)
@@ -910,11 +917,11 @@ SMALL static uint8_t *enc_pat(uint8_t *d, int p)
 }
 
 /* One pattern read from d (not past end): checked, and with apply also built. NULL: not a pattern */
-SMALL static const uint8_t *dec_pat(const uint8_t *d, const uint8_t *end, int p, int apply)
+SMALL static const uint8_t *dec_pat(const uint8_t *d, const uint8_t *end, int p, int apply, int ver)
 {
     SeqPat *pat = 0;
-    int t, i, n, k, locks = 0;
-    if (end - d < 2 + SQ_NTRK * SONG_TRK + 1)
+    int t, i, n, k, locks = 0, trk_sz = ver >= 9 ? SONG_TRK : SONG_TRK_V8;
+    if (end - d < 2 + SQ_NTRK * trk_sz + 1)
         return 0;
     if (apply) {
         pat = seq_edit_pat((uint8_t)p);
@@ -927,7 +934,7 @@ SMALL static const uint8_t *dec_pat(const uint8_t *d, const uint8_t *end, int p,
         }
     }
     d += 2;
-    for (t = 0; t < SQ_NTRK; t++, d += SONG_TRK) {
+    for (t = 0; t < SQ_NTRK; t++, d += trk_sz) {
         SeqTrack *tr;
         if (!apply)
             continue;
@@ -936,6 +943,8 @@ SMALL static const uint8_t *dec_pat(const uint8_t *d, const uint8_t *end, int p,
         tr->speed = d[4];     tr->level = d[5];    tr->pan = (int8_t)d[6];
         tr->mute = d[7] != 0; tr->solo = d[8] != 0; tr->rev_send = d[9];      tr->del_send = d[10];
         tr->lmute[0] = d[11]; tr->lmute[1] = d[12];
+        if (ver >= 9)
+            for (k = 0; k < 6; k++) tr->lvol[k] = d[13 + k];
     }
     n = *d++;
     if (n > SQ_NSOUND || end - d < n * 5 + 1)
@@ -1001,7 +1010,7 @@ SMALL static int song_part(int len, int part, int apply)
     const uint8_t *b = song_buf, *d, *end;
     uint32_t n;
     int i;
-    if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC || b[4] != 8 || b[5] != part)
+    if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC || (b[4] != 8 && b[4] != 9) || b[5] != part)
         return 0;
     n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
     if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
@@ -1025,7 +1034,7 @@ SMALL static int song_part(int len, int part, int apply)
         d += SONG_TOP;
     }
     for (i = 0; i < 2; i++)
-        if (!(d = dec_pat(d, end, part * 2 + i, apply)))
+        if (!(d = dec_pat(d, end, part * 2 + i, apply, b[4])))
             return 0;
     return d == end;
 }
@@ -1094,7 +1103,7 @@ SMALL int seq_song_save(int slot)
             d = enc_pat(d, part * 2 + i);
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);
-        song_buf[4] = 8;
+        song_buf[4] = 9;
         song_buf[5] = (uint8_t)part;
         song_buf[6] = (uint8_t)n;
         song_buf[7] = (uint8_t)(n >> 8);
@@ -1266,7 +1275,7 @@ static uint32_t pat_ticks(const SeqPat *pat)
     int t, s;
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
-        uint32_t l = (uint32_t)tr->len * SPEED_TICKS[tr->speed];
+        uint32_t l = (uint32_t)(tr->len ? tr->len : 16u) * seq_speed_ticks(tr->speed);
         if (l <= n) continue;
         if (tr->len != 16u || tr->speed != SQ_SPD_1) {
             n = l;
@@ -1297,8 +1306,8 @@ static void tick_one(seq_fire_fn cb, void *ctx)
 
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
-        uint32_t st_ticks = SPEED_TICKS[tr->speed];
-        uint32_t len = tr->len;
+        uint32_t st_ticks = seq_speed_ticks(tr->speed);
+        uint32_t len = tr->len ? tr->len : 16u;
         uint32_t l_ticks = len * st_ticks;
         uint32_t tpos = mpos % l_ticks;
         uint32_t s_cur = tpos / st_ticks;
@@ -1374,7 +1383,7 @@ static void tick_one(seq_fire_fn cb, void *ctx)
             const SeqPat *npat = seq_live_pat(next_pat);
             const SeqStep *nst = seq_step_get(npat, t, 0u);
             if (nst && (nst->flags & (SQF_NOTE | SQF_LOCK))) {
-                uint32_t nst_ticks = SPEED_TICKS[npat->trk[t].speed];
+                uint32_t nst_ticks = seq_speed_ticks(npat->trk[t].speed);
                 int32_t nft = step_fire_tick(npat, nst, 0u, nst_ticks);
                 if (nft < 0 && (uint32_t)(-nft) == rem) {
                     emit_step(next_pat, t, 0u, 1u, 0u, nst, cb, ctx);

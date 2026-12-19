@@ -177,7 +177,7 @@ static void preset_and_algo(void)
     ui_seq_track(&i1, &a1);
     inst = p->trk[4].inst;
     gate_result(inst == i0 && i1 == i0 && a1 == a0 && seq_step_get(p, 4, 0) != NULL, "controls", "select_leaves_a_track_with_notes_alone", "inst", inst);
-    gate_result(p->trk[3].inst == 9 && p->trk[5].inst == 1, "controls", "select_leaves_the_other_tracks_alone", "t4", p->trk[3].inst);
+    gate_result(p->trk[2].inst == 9 && p->trk[4].inst == 1, "controls", "select_leaves_the_other_tracks_alone", "t3", p->trk[2].inst);
     h1_encoder(H1_ENC_ALGO, 1); go(3);
     p = seq_live_pat(0);
     ui_seq_track(&i1, &a1);
@@ -328,22 +328,23 @@ static void sequencer_controls_report(void)
     enter_plain();
     v = h1_control(H1_ENC_PRESET, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "TRACK") && v == 1 && lo == 1 && hi == 8, "controls", "seq_presets_reports_the_track", "v", v);
-    /* M2 (SELECT) in SEQ: drum LANE on all drum screens (GRID/SOUND/EUCLID/TRACKS); STEP select ONLY on TRIG/COND.
-     * K1-K4 on GRID always stay LEN/SPD/SWG/PAT unless a physical step key is held. */
+    /* M2 (SELECT) in SEQ (D2): LANE VOL (0..15) on drum GRID/SOUND; STEP select on TRIG/COND.
+     * K1-K4 on GRID always stay LEN/SPD/SWG/MLEN unless a physical step key is held. */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(nm && !strcmp(nm, "LANE") && v == 1 && lo == 1 && hi == 11, "controls", "seq_select_reports_drum_lane_on_grid", "v", v);
-    h1_encoder(H1_ENC_SELECT, 2); go(3);
+    gate_result(nm && !strcmp(nm, "LANE VOL") && v == 15 && lo == 0 && hi == 15, "controls", "seq_select_reports_drum_lane_vol_on_grid", "v", v);
+    h1_encoder(H1_ENC_SELECT, -3); go(3);
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(v == 3, "controls", "seq_select_steps_drum_lane_on_grid", "v", v);
-    h1_encoder(H1_ENC_SELECT, -2); go(3);
+    gate_result(v == 12, "controls", "seq_select_steps_drum_lane_vol_on_grid", "v", v);
+    h1_encoder(H1_ENC_SELECT, 3); go(3);
     h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
     gate_result(nm && !strcmp(nm, "LEN"), "controls", "grid_k1_stays_len_after_m2_turn", "v", v);
-    tap_b(H1_BTN_EDIT); go(3);                   /* SOUND (1st EDIT tap): M2 picks drum lane */
+    tap_b(H1_BTN_EDIT); go(3);                   /* SOUND (1st EDIT tap): M2 adjusts drum lane volume */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(nm && !strcmp(nm, "LANE") && lo == 1 && hi == 11 && v == 1, "controls", "seq_select_reports_drum_lane_on_sound", "v", v);
-    h1_encoder(H1_ENC_SELECT, 1); go(3);
+    gate_result(nm && !strcmp(nm, "LANE VOL") && lo == 0 && hi == 15 && v == 15, "controls", "seq_select_reports_drum_lane_vol_on_sound", "v", v);
+    h1_encoder(H1_ENC_SELECT, -2); go(3);
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
-    gate_result(v == 2, "controls", "seq_select_steps_drum_lane_on_sound", "v", v);
+    gate_result(v == 13, "controls", "seq_select_steps_drum_lane_vol_on_sound", "v", v);
+    h1_encoder(H1_ENC_SELECT, 2); go(3);
     tap_b(H1_BTN_EDIT); go(3);                   /* TRIG (2nd EDIT tap): M2 selects step S01..S<len> */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "STEP") && lo == 1 && hi == trk_len(0), "controls", "seq_select_reports_step_on_trig", "v", v);

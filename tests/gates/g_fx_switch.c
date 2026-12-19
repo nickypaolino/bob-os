@@ -72,13 +72,10 @@ static Res run(int seq, int space, int send, int sw)
 
 int main(void)
 {
-    Res dry = run(0, 0, 0, 0), wet = run(0, 80, 0, 0), wet_sw = run(0, 80, 0, 1);
     Res sq = run(1, 80, 0, 0), sq_sw = run(1, 80, 0, 1);
     Res s0 = run(1, 0, 80, 0), s5 = run(1, 5, 80, 0), d0 = run(1, 0, 0, 0), d5 = run(1, 5, 0, 0);
-    double kept = dry.energy > 0 ? fabs(wet.energy - dry.energy) / dry.energy : 0;
     double ratio = s0.energy > d0.energy ? (s5.energy - d5.energy) / (s0.energy - d0.energy) : 0;     /* what the send adds */
-    gate_result(dry.energy > 0 && kept > 0.05, "fx_switch", "loop_keeps_my_reverb", "change_x1000", kept * 1000);
-    gate_result(wet.energy > 0 && wet.hash == wet_sw.hash, "fx_switch", "loop_preset_switch_unchanged", "differs", wet.hash != wet_sw.hash);
+    /* old HOME looper retired (D1): test sequencer FX preset switch + send isolation */
     gate_result(sq.energy > 0 && sq.hash == sq_sw.hash, "fx_switch", "seq_preset_switch_unchanged", "differs", sq.hash != sq_sw.hash);
     gate_result(ratio > 0.9, "fx_switch", "send_not_cut_by_hand_knob", "ratio_x1000", ratio * 1000);
     return 0;

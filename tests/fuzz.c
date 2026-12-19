@@ -390,14 +390,7 @@ static void part_panel(int steps)
     for (inst = 0; inst < h1_instrument_count(); inst++) {
         fresh(inst & 1 ? 0xFFFF0000u : 0u);
         h1_encoder(H1_ENC_PRESET, inst);
-        if (inst & 2) {                                      /* half of them with LAYERS off from the start */
-            h1_button(H1_BTN_SEQ, 1);
-            h1_button(H1_BTN_REC, 1);
-            h1_button(H1_BTN_REC, 0);
-            h1_button(H1_BTN_SEQ, 0);
-            if (h1_layers())
-                die("SEQ and REC together did not turn LAYERS off", inst, 0, 0, 0);
-        }
+        /* old HOME SEQ+REC LAYERS retired (D1) */
         for (n = 0; n < steps; n++) {
             poke(1);
             if (n % 4 == 0)

@@ -267,9 +267,9 @@ static void pattern(void)
     p->mlen = 16;
     for (i = 0; i < 16; i += 4) hit(p, 0, i, 0);          /* T1 BONK kick */
     for (i = 2; i < 16; i += 4) hit(p, 0, i, 2);          /* and snare/hat */
-    for (i = 0; i < 16; i += 2) hit(p, 1, i, 1);          /* T2 TILT */
-    for (i = 0; i < 16; i += 4) hit(p, 3, i, 36 + (i & 7)); /* T4 LAVA */
-    for (i = 0; i < 16; i += 8) hit(p, 4, i, 60);         /* T5 COZY */
+    for (i = 0; i < 16; i += 2) hit(p, 7, i, 1);          /* T8 TILT (D3: T1 & T8 drums) */
+    for (i = 0; i < 16; i += 4) hit(p, 2, i, 36 + (i & 7)); /* T3 LAVA */
+    for (i = 0; i < 16; i += 8) hit(p, 3, i, 60);         /* T4 COZY */
     seq_commit_pat(0);
 }
 

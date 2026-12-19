@@ -151,8 +151,7 @@ static f32 ring_t = 9.0f, ring_x, ring_v;        /* seconds since it was last to
 static f32 ring_up = 9.0f;                       /* seconds since it came up */
 #define RING_STAYS 0.9f                          /* seconds it stays after the last touch, then 0.4 s to go */
 static int toast_pips = -1;
-static uint32_t clear_all_ms;                    /* REC held three seconds: when it asked to be pressed again */
-static int clear_all;
+/* old REC-hold clear_all removed (D1) */
 
 static SeqInfo seq;                              /* the sequencer, as of this frame */
 static int seq_write_was;
@@ -282,7 +281,16 @@ static APART void set_instrument(int i)
     name_t = 0.0f;
     for (j = 0; j < 4; j++)
         knob_touch[j] = 0.0f;                    /* 1-shot K1-K4 HUD fade-out on instrument load */
-    page = PG_HOME;
+    if (page == PG_HOME || page == PG_RESET)
+        page = PG_HOME;
+    else {
+        int pi;
+        for (pi = 0; pi < 4; pi++) {
+            const ParamDef *pp = page_param(page, pi);
+            col_v[pi] = pp->max > pp->min ? (f32)(*page_value(page, pi) - pp->min) / (f32)(pp->max - pp->min) : 0.0f;
+            col_vv[pi] = 0.0f;
+        }
+    }
     vis.fresh = 1;
     vis.enter = 0.0f;
     vis.algo = vis.algo_prev = st.ip[i].algo;
@@ -290,9 +298,7 @@ static APART void set_instrument(int i)
     toast_t = 9.0f;
     if (ring_kind == RING_INST)
         ring_t = 9.0f;                           /* (that was the last instrument's volume: the name first) */
-    /* a loop is there: say how to play this instrument over it (under the name, where the toasts go) */
-    if (hint)
-        toast(st.seq[6] ? "REC: NEW LAYER" : "SEQ + REC: LAYERS", 0, 0, 0, -1);
+    (void)hint;                                  /* old LOOP/LAYERS retired (D1) */
     mark_dirty();
 }
 
@@ -352,7 +358,7 @@ static const uint8_t WHITE_KEY[NLAYER] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 
 static int lv_play, lv_used, lv_defer, lv_key = -1, lv_key_fired;
 static uint32_t lv_key_ms;
 
-SMALL static int layview_on(void) { return lv_play && (lv_used || now - btn_ms[H1_BTN_PLAY] > 250u); }
+SMALL static int layview_on(void) { return 0; }  /* old LAYERS view retired (D1) */
 
 SMALL static int seq_running(void)
 {
@@ -403,68 +409,7 @@ static APART void lv_key_up(int k)
     mark_dirty();
 }
 
-/* SONG (0.4.0), with PLAY held and no layer key: OCT+ makes a part of the layers heard now, OCT- takes the
- * last part off, EDIT turns the song on and off */
-static APART int song_button(int btn)
-{
-    uint32_t have = 0;
-    int i;
-    if (btn != H1_BTN_OCTUP && btn != H1_BTN_OCTDN && btn != H1_BTN_EDIT)
-        return 0;
-    lv_used = 1;
-    btn_fired[btn] = 3;
-    for (i = 0; i < NLAYER; i++)
-        if (st.layer[i].part)
-            have |= 1u << i;
-    if (btn == H1_BTN_OCTUP) {
-        if (!have)
-            toast("NO LAYERS", 0, 0, 0, -1);
-        else if (songp.n >= NSONG)
-            toast("SONG FULL", 0, 0, 0, -1);
-        else {
-            songp.mask[songp.n] = (uint16_t)lay_heard();
-            songp.known |= (uint16_t)have;
-            songp.n++;
-            toast("PART ", songp.n, 1, " ADDED", -1);
-        }
-    } else if (btn == H1_BTN_OCTDN) {
-        if (!songp.n)
-            toast("NO PARTS", 0, 0, 0, -1);
-        else {
-            songp.n--;
-            toast("PART ", songp.n + 1, 1, " REMOVED", -1);
-            if (!songp.n)
-                songp.on = 0;
-        }
-    } else if (!songp.n)
-        toast("NO PARTS: OCT+ ADDS", 0, 0, 0, -1);
-    else {
-        songp.on ^= 1;
-        if (songp.on)
-            toast("SONG ON: ", songp.n, 1, " PARTS", -1);
-        else
-            toast("SONG OFF", 0, 0, 0, -1);
-    }
-    return 1;
-}
-
-/* a button pressed while PLAY is held: REC on a layer key clears that layer */
-static APART int layview_button(int btn)
-{
-    if (lv_play && lv_key < 0)
-        return song_button(btn);
-    if (!lv_play || btn != H1_BTN_REC || lv_key < 0)
-        return 0;
-    lv_used = lv_key_fired = 1;
-    btn_fired[btn] = 3;
-    if (st.layer[lv_key].part) {
-        eng_post(EV_CLEAR_LAY, lv_key + 1);
-        lv_toast(lv_key, " CLEARED");
-        mark_dirty();
-    } else
-        lv_toast(lv_key, " EMPTY");
-    return 1;
-}
+/* song_button & layview_button retired with old LOOP/LAYERS (D1) */
 
 /* a key while PLAY is held: 1 when the layer view took it */
 static APART int layview_key(int key, int down)
@@ -659,7 +604,8 @@ SMALL void h1_key(int key, int down)
         int raw_note = 53 + key + 12 * st.octave;
         int play_note = drum ? iclamp(raw_note, 0, 127)
                              : iclamp(scale_snap(raw_note) + opt[OPT_TRANS] - TRANS_MID, 0, 127);
-        if (ui_seq_live(key, down, down ? play_note : 0, KEYVEL[opt[OPT_KEYVEL]], btn_held))
+        int key_vel = drum ? 127 : KEYVEL[opt[OPT_KEYVEL]];
+        if (ui_seq_live(key, down, down ? play_note : 0, key_vel, btn_held))
             return;
         if (ui_seq_key(key, down, btn_held, now)) {
             if (fx_opened && ui_seq_punching()) {    /* FX was held for a punch-in, not for its page */
@@ -678,7 +624,7 @@ SMALL void h1_key(int key, int down)
         note = iclamp(note, 0, 127);
         key_down[key] = 1;
         key_note[key] = (uint8_t)note;
-            eng_post_note(1, note, KEYVEL[opt[OPT_KEYVEL]], 0);   /* (PLAY's KEY VEL: 127 unless set) */
+            eng_post_note(1, note, key_vel, 0);      /* (KEYS' KEY VEL: 127 unless set; drums stay 127) */
         } else if (key_down[key]) {
             key_down[key] = 0;
             eng_post(EV_NOTE_OFF, key_note[key]);
@@ -839,6 +785,9 @@ static APART void do_reset(int mode)
         st.glo[3] = 100;
         st.octave = 0;
         st.hud = 0;
+        for (i = 0; i < NOPT; i++)
+            opt[i] = i == OPT_TRANS ? TRANS_MID : 0;
+        opt_pack();
         seq_init();
         ui_seq_init();
         eng_post(EV_UNLATCH, 0);
@@ -891,10 +840,7 @@ SMALL void h1_button(int btn, int down)
         if (btn_fired[btn])
             return;
         if (btn == H1_BTN_REC) {
-            if (seq_playing())
-                toast("SEQ PLAYING", 0, 0, 0, -1);
-            else
-                eng_post(EV_REC, 0);
+            /* old HOME LOOP/LAYERS recorder retired (D1): REC is sequencer-only */
         }
         if (btn == H1_BTN_GLO) {
             int next = is_glo_tab(page) ? glo_tab_next(page) : PG_GLO;
@@ -920,9 +866,7 @@ SMALL void h1_button(int btn, int down)
             }
         }
         if (btn == H1_BTN_EDIT) {
-            if (seq.mode == SEQ_STEP && seq.write && page == PG_HOME)
-                eng_post(EV_STEP_REST, 0);       /* writing steps: a rest */
-            else if (page != PG_HOME) {          /* on a page: home, with the knob strip up (#49) */
+            if (page != PG_HOME) {               /* on a page: home, with the knob strip up (#49) */
                 page = PG_HOME;
                 st.hud = 1;
                 mark_dirty();
@@ -967,35 +911,11 @@ SMALL void h1_button(int btn, int down)
             return;
         }
     }
-    if (clear_all) {                             /* asked "TAP REC: CLEAR ALL": REC clears, anything else is a no */
-        clear_all = 0;
-        if (btn == H1_BTN_REC) {
-            btn_fired[btn] = 3;
-            eng_post(EV_CLEAR, 0);
-            toast("ALL CLEARED", 0, 0, 0, -1);
-            return;
-        }
-    }
-    if (btn == H1_BTN_PLAY && seq_playing()) {  /* one transport: PLAY anywhere stops the sequencer */
-        seq_play(0);
+    /* old clear_all confirmation removed (D1) */
+    if (btn == H1_BTN_PLAY) {                    /* D1: one transport — PLAY anywhere starts/stops the sequencer */
+        seq_play(!seq_playing());
         btn_fired[btn] = 4;
         return;
-    }
-    if (layview_button(btn))
-        return;
-    /* SEQ and REC together: LAYERS. Whichever lands second makes the pair, and neither then does what
-     * it does alone (a pair made after one of them has already done its hold does nothing). */
-    if (btn == H1_BTN_SEQ || btn == H1_BTN_REC) {
-        int other = btn == H1_BTN_SEQ ? H1_BTN_REC : H1_BTN_SEQ;
-        if (btn_held & (1u << other)) {
-            if (!btn_fired[other]) {
-                st.seq[6] ^= 1;
-                toast(st.seq[6] ? "LAYERS ON" : "LAYERS OFF", 0, 0, 0, -1);
-                mark_dirty();
-            }
-            btn_fired[btn] = btn_fired[other] = 3;
-            return;
-        }
     }
     switch (btn) {
     case H1_BTN_FX:
@@ -1086,36 +1006,7 @@ static APART void holds(void)
         btn_fired[H1_BTN_EDIT] = 1;
         ring_show(RING_INST);
     }
-    /* hold REC: clear. With LAYERS on, first what was recorded on the instrument in hand, and held on to
-     * three seconds, the lot (as SAVE resets a step further the longer it is held). */
-    if ((btn_held & (1u << H1_BTN_REC)) && !btn_fired[H1_BTN_REC] && now - btn_ms[H1_BTN_REC] > 700u) {
-        btn_fired[H1_BTN_REC] = 1;
-        if (st.seq[6] && eng_seq_has(st.inst)) {
-            eng_post(EV_CLEAR, 1 + st.inst);
-            toast(insts[st.inst]->name, 0, 0, " CLEARED", -1);
-            btn_fired[H1_BTN_REC] = 2;           /* (and the lot, if it stays down) */
-        } else if (st.seq[6]) {
-            toast(insts[st.inst]->name, 0, 0, " EMPTY", -1);   /* nothing of this instrument's to clear */
-            btn_fired[H1_BTN_REC] = 2;
-        } else {
-            eng_post(EV_CLEAR, 0);
-            toast(st.seq[0] == SEQ_STEP ? "STEPS CLEARED" : "LOOP CLEARED", 0, 0, 0, -1);
-        }
-    }
-    if ((btn_held & (1u << H1_BTN_REC)) && btn_fired[H1_BTN_REC] == 2 && now - btn_ms[H1_BTN_REC] > 3000u) {
-        btn_fired[H1_BTN_REC] = 1;               /* the lot only once REC is pressed again: no clearing it all by
-                                                  * holding a moment too long (#49) */
-        clear_all_ms = now;
-        clear_all = 1;
-        toast("TAP REC: CLEAR ALL", 0, 0, 0, -1);
-    }
-    if (clear_all && now - clear_all_ms > 3000u)
-        clear_all = 0;
-    if ((btn_held & (1u << H1_BTN_SEQ)) && !btn_fired[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] > 550u) {
-        btn_fired[H1_BTN_SEQ] = 1;
-        set_seq_mode(st.seq[0] == SEQ_STEP ? SEQ_LOOP : SEQ_STEP);
-        toast(O_SEQMODE[st.seq[0]], 0, 0, 0, -1);
-    }
+    /* old HOME REC-hold clear, LAYERS, and SEQ-hold loop/step toggle retired (D1) */
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
         btn_fired[H1_BTN_GLO] = 1;               /* hold GLO alone does nothing (L10) */
     if ((btn_held & (1u << H1_BTN_HOME)) && !btn_fired[H1_BTN_HOME] && now - btn_ms[H1_BTN_HOME] > 700u) {
@@ -1281,6 +1172,8 @@ static APART void set_param(int i, int v)
         opt_pack();
         if (page == PG_PLAY && i == 2 && v)
             fx_all();
+        if (page == PG_PLAY && i == 3)
+            eng_post(EV_UNLATCH, 0);             /* VOICE mode switch: cleanly release ringing voices */
         if (page == PG_MIDI && i == OPT_PEDAL && !v)
             eng_post(EV_SUSTAIN, 0);             /* (a pedal down when it was switched off lets go) */
         if (page == PG_MIDI && i == OPT_BEND && !v)
@@ -1319,9 +1212,12 @@ SMALL void h1_encoder(int enc, int d)
         } else if (step_cursor_live())
             eng_post(EV_STEP_MOVE, iclamp(d, -100, 100) + 128);
         else if (page == PG_HOME)
-            goto_page(d > 0 ? 1 : NPAGE - 1);
-        else
-            goto_page(page + (d > 0 ? 1 : -1));
+            set_inst_vol(INST_VOL(st.inst) + accel(enc, d));   /* HOME M2 (SELECT): direct instrument volume */
+        else {
+            int np = page + (d > 0 ? 1 : -1);
+            if (np == PG_SEQ) np += (d > 0 ? 1 : -1);          /* skip retired old PG_SEQ (D1) */
+            goto_page(np);
+        }
         break;
     default: {
         int i = enc - H1_ENC_K1;
@@ -1330,6 +1226,7 @@ SMALL void h1_encoder(int enc, int d)
         else {
             const ParamDef *p = page_param(page, i);
             int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16) ? d : accel(enc, d);
+            if (page == PG_RESET && i == 1) step = -step;      /* MAX VOL stored 0=100%..8=20%: right = louder */
             set_param(i, *page_value(page, i) + step);
         }
         break;
@@ -1365,7 +1262,8 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM"; tx = insts[st.inst]->algo[v];
         break;
     case H1_ENC_SELECT:
-        if ((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT]) {     /* (held, not on its way to a tap) */
+        if (((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT]) ||
+            (page == PG_HOME && !step_cursor_live())) {
             v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
             put_i(d, v);
         } else if (step_cursor_live()) {
@@ -1412,8 +1310,8 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: set_algo(iclamp(v, 0, NALGOS(st.inst) - 1)); break;
     case H1_ENC_SELECT:
-        if (btn_held & (1u << H1_BTN_EDIT)) {
-            btn_fired[H1_BTN_EDIT] = 1;
+        if ((btn_held & (1u << H1_BTN_EDIT)) || (page == PG_HOME && !step_cursor_live())) {
+            if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
             if (iclamp(v, 0, 100) != INST_VOL(st.inst))
                 set_inst_vol(v);
         } else if (step_cursor_live()) {
@@ -1528,8 +1426,8 @@ static void draw_toast(int at_home)
     const char *txt = toast_s;
     int pips = toast_pips, i;
     if (a <= 0.01f || !txt[0]) {
-        /* Hold GLO tap-tempo indicator: live visual cue while GLO is held without mutating toast_s (L10) */
-        if ((btn_held & (1u << H1_BTN_GLO)) && now - btn_ms[H1_BTN_GLO] >= 180u) {
+        /* Hold GLO tap-tempo indicator: 450 ms gate so normal GLO tab taps never flash it (L10) */
+        if ((btn_held & (1u << H1_BTN_GLO)) && now - btn_ms[H1_BTN_GLO] >= 450u) {
             if (tap_n > 0u && tap_n < 4u && now - tap_last <= TAP_GAP_MS) {
                 char *p = put_s(gbuf, "TAP TEMPO ");
                 p = put_i(p, (int)tap_n);
@@ -1783,6 +1681,7 @@ static void draw_page(void)
         f32 top = 60.0f + lift, bot = 166.0f + lift, h = bot - top;
         int v = *page_value(page, i);
         f32 tgt = p->max > p->min ? (f32)(v - p->min) / (f32)(p->max - p->min) : 0.0f;
+        if (page == PG_RESET && i == 1) tgt = 1.0f - tgt; /* MAX VOL: 100% at top, 20% at bottom */
         spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
         g_dim(a);
         if (p->kind == PK_ENUM) {                /* one dash per option, the chosen one wide */
@@ -1951,7 +1850,6 @@ SMALL void ui_init(void)
     ring_kind = 0;
     lv_play = lv_defer = 0;
     lv_key = -1;
-    clear_all = 0;
     glob_held = -1;
     master_raw = -1;
     ring_t = 9.0f;

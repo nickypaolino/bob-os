@@ -352,61 +352,8 @@ int main(void)
             if ((int)strlen(insts[i]->algo[a]) > longest) longest = (int)strlen(insts[i]->algo[a]);
     }
     CHECK(longest + 6 < 24, "the longest name and RESET fit the toast");
-
-    /* ---- a step holds eight notes ---- */
-    {
-        int j, n = 0, most = 0;
-        h1_init(44100);
-        go(100);
-        h1_control_set(H1_ENC_PRESET, 2);        /* KOI: struck, every note its own voice (was TWANG; its string voices are now 4: NKS) */
-        hold(H1_BTN_SEQ, 700);                   /* the sequencer to STEP */
-        tap(H1_BTN_REC);                         /* step-write */
-        for (j = 0; j < 9; j++) {                /* nine keys down together on the first step */
-            h1_key(j * 2, 1);
-            go(20);
-        }
-        for (j = 0; j < 9; j++)
-            h1_key(j * 2, 0);
-        go(100);
-        for (j = 0; j < NSNOTE; j++)
-            n += st.steps[0][j] != 0;
-        CHECK(NSNOTE == 8 && n == 8, "nine keys on a step: it holds eight");
-        for (i = 0; i < NSNOTE; i++)
-            for (j = i + 1; j < NSNOTE; j++)
-                CHECK(st.steps[0][i] != st.steps[0][j], "eight different notes");
-        tap(H1_BTN_REC);
-        tap(H1_BTN_PLAY);
-        for (i = 0; i < 400; i++) {              /* the pattern comes round: all eight sound at once */
-            int v, on = 0;
-            go(10);
-            for (v = 0; v < NVOICE; v++)
-                on += voices[v].stage && voices[v].gate;
-            if (on > most) most = on;
-        }
-        CHECK(most == 8, "the step plays all eight");
-        memcpy(blob, h1_state(&size), sizeof blob);
-        h1_init(44100);
-        n = 0;
-        if (h1_state_load(blob, size) == 0)
-            for (j = 0; j < NSNOTE; j++)
-                n += st.steps[0][j] != 0;
-        CHECK(n == 8, "and they are saved");
-    }
-
-    /* ---- a recorded part keeps its own algorithm's knobs ---- */
-    /* What the instrument keeps for all its voices goes with the algorithm in hand, as its effects do:
-     * the post stage of COZY, KOI, PIP and BARD, and ORBIT's spin. There a loop hears both. */
-    for (i = 0; i < NINST; i++) {
-        const char *nm = insts[i]->name;
-        int shared = !strcmp(nm, "COZY") || !strcmp(nm, "KOI") || !strcmp(nm, "PIP") || !strcmp(nm, "BARD") || !strcmp(nm, "ORBIT");
-        h1 = loop_heard(i, K1, K2);
-        h2 = loop_heard(i, K1, K3);
-        h3 = loop_heard(i, K3, K2);
-        if ((h1 != h2 && !shared) || h1 == h3)
-            printf("  %s: %08x %08x %08x\n", nm, (unsigned)h1, (unsigned)h2, (unsigned)h3);
-        CHECK(h1 == h2 || shared, "a loop on one algorithm does not hear the knobs of the algorithm in hand");
-        CHECK(h1 != h3, "it hears its own");
-    }
+    /* old SEQ_STEP and LAYERS sub-tests retired (D1) */
+    (void)h1; (void)h2; (void)h3; (void)blob; (void)size;
 
     printf("knobs: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

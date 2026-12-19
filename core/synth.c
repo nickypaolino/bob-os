@@ -295,8 +295,11 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
         return;
     uint8_t vt = note_trk >= 0 ? (uint8_t)(VT_SEQ | note_trk) : trk_of[inst];
     static uint8_t unison_dup;
+    static int unison_slot = -1;
     int vmode = (!is_drum(inst) && !unison_dup) ? opt[OPT_VOICE] : VOICE_POLY;
     int legato_fresh = 0;
+    if (unison_dup && unison_slot >= 0)
+        v = &voices[unison_slot];
     if (note_trk < 0)
         mfx_tail = 0;
     if (vmode == VOICE_LEGATO) {
@@ -341,6 +344,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             }
         if (best_m >= 0) {
             v = &voices[best_m];
+            v->env = 0.0f;                       /* clean attack from 0 while v->declick smooths v->last */
             for (i = lo; i < hi; i++)
                 if (i != best_m && voices[i].stage && voices[i].part == part && voices[i].trk == vt) {
                     voices[i].gate = 0;
@@ -512,31 +516,38 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             hand_count++;
         }
     }
-    if (vmode == VOICE_UNISON && !unison_dup) {
-        /* Stack a second slightly detuned voice if a free slot is available below pcap (never steals).
-         * Release any stale detuned duplicate of this same note first so repeated taps stay at 2 voices. */
-        int active = 0, free_slot = -1;
-        for (i = lo; i < hi; i++)
+    if (vmode == VOICE_UNISON && !unison_dup && !is_string(inst)) {
+        /* Stack a second slightly detuned equal-power voice (-3 dB each, zero +6 dB clipping).
+         * Reuse any existing duplicate slot of this same note so rapid taps never exhaust pcap. */
+        int active = 0, slot2 = -1, free_slot = -1;
+        for (i = lo; i < hi; i++) {
             if (&voices[i] != v && voices[i].stage && voices[i].part == part &&
                 voices[i].note == note && voices[i].trk == vt) {
-                voices[i].gate = 0;
-                voices[i].stage = 4;
+                if (slot2 < 0) slot2 = i;
+                else { voices[i].gate = 0; voices[i].stage = 4; }
             }
-        for (i = lo; i < hi; i++) {
             if (voices[i].stage) active++;
             else if (free_slot < 0) free_slot = i;
         }
-        if (free_slot >= 0 && active < pcap && !is_string(inst)) {
+        if (slot2 < 0 && free_slot >= 0 && active < pcap)
+            slot2 = free_slot;
+        if (slot2 >= 0) {
             f32 base_pan = v->pan;
+            v->vel *= 0.7071f;                   /* equal-power -3 dB per voice */
             v->pan = clampf(base_pan - 0.18f, -0.45f, 0.45f);
+            v->target = (f32)note - 0.05f;
+            v->pitch -= 0.05f;
             unison_dup = 1;
+            unison_slot = slot2;
             voice_on_part(note, part, seq, lay, vel);
+            unison_slot = -1;
             unison_dup = 0;
-            if (voices[free_slot].stage && voices[free_slot].part == part &&
-                voices[free_slot].note == note && voices[free_slot].trk == vt) {
-                voices[free_slot].target = (f32)note + 0.12f;
-                voices[free_slot].pitch += 0.12f;
-                voices[free_slot].pan = clampf(base_pan + 0.18f, -0.45f, 0.45f);
+            if (voices[slot2].stage && voices[slot2].part == part &&
+                voices[slot2].note == note && voices[slot2].trk == vt) {
+                voices[slot2].vel *= 0.7071f;
+                voices[slot2].target = (f32)note + 0.07f;
+                voices[slot2].pitch += 0.07f;
+                voices[slot2].pan = clampf(base_pan + 0.18f, -0.45f, 0.45f);
             }
         }
     }
@@ -2800,6 +2811,10 @@ static void block(f32 *L, f32 *R)
                 if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at center, constant-power pan off-center */
                     const SeqTrack *st_ = &tp->trk[v->trk & 7];
                     g *= (f32)st_->level * 0.01f;
+                    if (st_->is_drum) {
+                        uint8_t lv = SEQ_LVOL_GET(st_, v->note % 12u);
+                        if (lv < 15u) g *= (f32)lv * (1.0f / 15.0f);
+                    }
                     if (st_->pan != 0) {
                         f32 tpan = (f32)st_->pan * (1.0f / 50.0f);
                         f32 at = absf(tpan);

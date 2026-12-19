@@ -266,7 +266,7 @@ int main(void)
     fresh_ram();
     k = seq_song_load(0);
     compose(1); seq_song_save(0);
-    obj[0][4] = 9; reseal(0);
+    obj[0][4] = 10; reseal(0);                   /* unknown future format version (v8 and v9 are valid) */
     gate_result(k == -1 && loads(0) == -1 && song() == empty, "seq_persist", "another_format_is_left_alone", "rc", k);
 
     wipe();                                       /* as full as the patterns get */
@@ -355,7 +355,7 @@ int main(void)
         k = seq_song_save(0);
         seq_init();
         y = seq_song_load(0) == 0 ? seq_step_get(seq_live_pat(0), 2, 1) : 0;
-        ok = k == 0 && seq_live_pat(0)->trk[2].inst == 10 && !seq_live_pat(0)->trk[2].is_drum &&
+        ok = k == 0 && seq_live_pat(0)->trk[2].inst == 9 && !seq_live_pat(0)->trk[2].is_drum &&
              y && (y->flags & SQF_NOTE) && y->d.notes[0] == 61 && !y->d.notes[1];
         gate_result(ok, "seq_persist", "saved_song_with_removed_plunk_migrates_t3_to_synth", "ok", ok);
     }

@@ -443,7 +443,7 @@ static void transport(void)
     tap_b(H1_BTN_PLAY);
     tap_b(H1_BTN_HOME);                           /* out, and it plays on */
     tap_b(H1_BTN_REC);
-    gate_result(!strcmp(h1_toast_now(), "SEQ PLAYING"), "step3", "rec_at_home_says_the_sequencer_is_playing", "on", seq_playing());
+    gate_result(h1_toast_now()[0] == 0 && seq_playing(), "step3", "rec_at_home_is_silent_noop", "on", seq_playing());
     key_tap(12);
     go(300);
     {

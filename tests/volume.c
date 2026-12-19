@@ -202,16 +202,7 @@ int main(void)
         quiet += cut.energy < steady.energy;
     }
     CHECK(quiet == NINST, "and turned down under the hand, every instrument is quieter");
-    for (i = 0; i < NINST; i += 3) {
-        /* LAYERS: the loop was played on one instrument and another is in hand. The loop follows its own
-         * instrument's volume, and what the hand plays on the other is as loud as ever. */
-        Heard full = taken(T_LAYER, i, 100), half = taken(T_LAYER, i, 50), none = taken(T_LAYER, i, 0);
-        Heard live = taken(T_LAYER_LIVE, i, 0);
-        CHECK(full.peak > 20000, "LAYERS: the loop sounds under another instrument");
-        CHECK(half.energy < full.energy * 0.2 && half.energy > 0.0, "LAYERS: its instrument at 50, the loop is quieter");
-        CHECK(none.peak == 0, "LAYERS: its instrument at nothing, the loop is silent");
-        CHECK(live.peak > 20000, "LAYERS: and the instrument in hand is heard over it");
-    }
+    /* old LAYERS sub-test retired (D1) */
 
     h1_init(44100);
     go(100);
@@ -306,9 +297,13 @@ int main(void)
     h1_button(H1_BTN_EDIT, 0);
     go(40);
     CHECK(vol() == 93 && st.hud == hud0, "EDIT + SELECT at once: the volume, and no tap");
+    go(120);
     h1_encoder(H1_ENC_SELECT, 1);
     go(40);
-    CHECK(vol() == 93 && h1_page() == PG_FX && tempo() == t0, "SELECT alone turns pages, leaves volume and tempo alone (4D)");
+    CHECK(vol() == 94 && h1_page() == PG_HOME && tempo() == t0, "HOME SELECT adjusts instrument volume directly (D4)");
+    tap(H1_BTN_FX); go(10);
+    h1_control(H1_ENC_SELECT, &lo, &hi, &name, 0);
+    CHECK(name && !strcmp(name, "PAGE"), "on a page: SELECT is PAGE");
     tap(H1_BTN_HOME);
     h1_button(H1_BTN_EDIT, 1);
     for (i = 0; i < 60; i++) {
@@ -328,7 +323,7 @@ int main(void)
     h1_button(H1_BTN_EDIT, 0);
     go(40);
     h1_control(H1_ENC_SELECT, &lo, &hi, &name, 0);
-    CHECK(name && !strcmp(name, "PAGE"), "EDIT let go: SELECT is PAGE again (4D)");
+    CHECK(name && !strcmp(name, "VOLUME"), "on HOME: SELECT is VOLUME (D4)");
 
     /* ---- each instrument its own ---- */
     for (i = 0; i < NINST; i++)
@@ -347,24 +342,9 @@ int main(void)
     CHECK(vol() == 30 && h1_page() == i, "on a page: EDIT + SELECT is the volume, and the page stays");
     tap(H1_BTN_HOME);
 
-    /* ---- writing steps: EDIT tapped is a rest, EDIT + SELECT is still the volume ---- */
-    hold(H1_BTN_SEQ, 700);
-    tap(H1_BTN_REC);
-    go(100);
-    eng_seq_info(&si);
-    CHECK(si.mode == SEQ_STEP && si.write && si.cursor == 0, "step-write, at the first step");
-    hud0 = st.hud;
-    tap(H1_BTN_EDIT);
-    go(100);
-    eng_seq_info(&si);
-    CHECK(si.cursor == 1 && st.hud == hud0, "EDIT tapped while writing: a rest, and the strip is left alone");
     turn(-5);
-    go(100);
-    eng_seq_info(&si);
-    CHECK(vol() == 25 && si.cursor == 1, "EDIT + SELECT while writing: the volume, no rest, the cursor stays");
-    tap(H1_BTN_REC);
-    hold(H1_BTN_SEQ, 700);
-    go(100);
+    CHECK(vol() == 25, "EDIT + SELECT adjusted volume to 25 before save");
+    /* old SEQ_STEP sub-test retired (D1) */
 
     /* ---- saved, and loaded ---- */
     inst(0);
