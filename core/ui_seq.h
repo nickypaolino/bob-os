@@ -73,3 +73,4 @@ uint32_t ui_seq_key_leds_hi(void);       /* bright accents ONLY (moving playhead
 uint8_t  ui_seq_orig(int knob);            /* SOUND / TRACKS: where knob 0..3 stood when the page (or its track) opened */
 uint8_t  ui_seq_act(int trk);              /* TRACKS: how brightly track trk's activity mark glows now (0 off .. 9) */
 int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */
+void     ui_seq_edit_used(void);         /* mark held EDIT consumed (e.g. EDIT+MASTER in ui.c) */

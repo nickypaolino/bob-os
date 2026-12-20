@@ -735,14 +735,16 @@ SMALL void h1_master(int level)
         if (glob_held < 0)
             glob_held = edit_at >= 0 ? edit_at : was;   /* everything stays as loud as it was when EDIT went down */
         btn_fired[H1_BTN_EDIT] = 1;
+        ui_seq_edit_used();
         set_inst_vol(((level - 15) * 100 + 485) / 970);
         return;
     }
     if (glob_held >= 0) {
         int near = level > glob_held ? level - glob_held : glob_held - level;
-        if (near <= 12 || (from <= glob_held && level >= glob_held) || (from >= glob_held && level <= glob_held))
+        if (near <= 12 || (from <= glob_held && level >= glob_held) || (from >= glob_held && level <= glob_held)) {
             glob_held = -1;
-    edit_at = -1;                      /* the knob has come back through it: it follows again */
+            edit_at = -1;                      /* the knob has come back through it: it follows again */
+        }
     }
     ring_show(RING_GLOBAL);
 }

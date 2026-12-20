@@ -342,7 +342,7 @@ SMALL static void draw_grid(const UiSeqView *v)
         p = u_puti(p, (int)v->hold_step + 1); u_puts(p, " LOCKS");
         draw_tab_msg(nm);
     } else if (!away && edit_down && v->rec_mode != 2 &&
-               (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 120u)) {
+               (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 200u)) {
         char nm[24];
         p = u_puts(nm, "SOUND: ");
         u_puts(p, tr->is_drum ? ui_seq_lane_name(tr->inst, tr->algo, v->lane) : insts[tr->inst]->name);
@@ -398,12 +398,10 @@ SMALL static void draw_grid(const UiSeqView *v)
     }
 
     if (!away && edit_down && v->hold_step == 0xFFu && v->rec_mode != 2 &&
-        (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 120u)) {
+        (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 200u)) {
         const InstDef *sdef = insts[tr->inst];
         uint8_t k[4];
         char num[4][8];
-        g_rect(4.0f, 188.0f, 232.0f, 50.0f, 0.14f);
-        draw_box(4.0f, 188.0f, 232.0f, 50.0f, 1.4f, 0.72f);
         sound_knobs(pat, v->trk, v->lane, k);
         for (i = 0; i < 4; i++)
             u_puti(num[i], k[i]);
@@ -718,7 +716,7 @@ SMALL static void draw_sound(const UiSeqView *v)
 
 /* ---- Screen 8: SONGS (two slots, saved to the flash) ------------------------------------ */
 #define SONG_LOAD_MS 2000u
-#define SONG_LOAD_GATE_MS 350u
+#define SONG_LOAD_GATE_MS 120u
 #define SONG_SAVE_VIS_MS  650u
 static uint8_t  song_slot, song_ask, song_want, song_full, song_wait, song_drawn; /* (ask: 1 SAVE again) */
 static uint8_t  song_saving_vis;
@@ -752,7 +750,7 @@ SMALL static void draw_song(const UiSeqView *v)
         draw_hold_tab(msg, sf);
     } else if (rec_clear_arm && rec_down == 1 && rec_hold_ms >= REC_BAR_GATE_MS) {
         draw_hold_tab("NEW SONG", (f32)(rec_hold_ms - REC_BAR_GATE_MS) / (f32)(HOLD_CLEAR_ALL_MS - REC_BAR_GATE_MS));
-    } else if (song_hold >= 0 && song_hold_frac > 0.0f) { /* >= 350 ms gate: quick W1/W2 taps never flicker */
+    } else if (song_hold >= 0 && song_hold_frac > 0.0f) { /* >= 120 ms gate: quick W1/W2 taps never flicker */
         u_puts(msg, "LOAD SONG 1");
         msg[10] = (char)('1' + (song_hold & 1));
         draw_hold_tab(msg, song_hold_frac);
@@ -1052,9 +1050,17 @@ SMALL static void algo_preview_stop(void)
     }
 }
 
+SMALL void ui_seq_edit_used(void)
+{
+    if (edit_down) edit_down = 2;
+}
+
 SMALL void ui_seq_tick(uint32_t now_ms)
 {
     seq_now_ms = now_ms;
+    if (edit_down == 1 && !away && uisq.mode == UISQ_GRID && !held_here() && uisq.rec_mode != 2 &&
+        (uint32_t)(now_ms - edit_down_ms) >= 200u)
+        edit_down = 2;
     if (algo_prev_on && now_ms - algo_prev_ms >= 70u)
         algo_preview_stop();
     if (arp_down && !fill_down && now_ms - arp_down_ms >= FILL_GATE_MS) {
@@ -2415,6 +2421,8 @@ SMALL int ui_seq_encoder(int enc, int d)
     int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     rec_tapped = 0;
+    if (edit_down)
+        edit_down = 2;
     if (enc == H1_ENC_SELECT) {
         const SeqTrack *lt = &seq_live_pat(uisq.pat)->trk[uisq.trk];
         if (!away && uisq.mode == UISQ_TRIG) {       /* TRIG / COND: SELECT scrolls step S01..S<len> */
@@ -2458,8 +2466,6 @@ SMALL int ui_seq_encoder(int enc, int d)
         }
         return 1;
     }
-    if (edit_down)
-        edit_down = 2;
     if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;   /* (PRESETS picks the track on a page too) */
     if (enc == H1_ENC_PRESET) {                      /* the track, T1..T8; or on TRACKS with W1..W8 held: swap its instrument */
         if (uisq.mode == UISQ_TRACKS && !away && trk_hold >= 0 && trk_hold < SQ_NTRK) {
@@ -2785,19 +2791,6 @@ SMALL uint32_t ui_seq_key_leds(void)
             if (pat->trk[i].solo)
                 m |= 1u << SQ_WKEY[SQ_NTRK + i];     /* W9-16 bright accent: soloed track */
         }
-        if (tr->is_drum) {
-            uint16_t lanes = 0;
-            int pulse = ((seq_now_ms / 850u) & 1u) != 0; /* gentle ~0.6 Hz calm pulse (mid <-> dim, never bright strobe) */
-            for (i = 0; i < SQ_NSTEP; i++) {
-                const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)i);
-                if (stp && (stp->flags & SQF_NOTE)) lanes |= stp->d.lane_mask;
-            }
-            for (i = 0; i < 11; i++) {
-                int ln = BK_LANE[i], unmuted = !(SEQ_LMUTE(tr) >> ln & 1u), has = (lanes >> ln & 1u) != 0;
-                if (unmuted && has && pulse)
-                    m |= 1u << BK_KEY[i];                /* active drum lane with notes: gentle slow pulse mid <-> dim */
-            }
-        }
         return m;
     }
     if (uisq.mode == UISQ_CHAIN) {
@@ -2808,50 +2801,37 @@ SMALL uint32_t ui_seq_key_leds(void)
         return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
     if (uisq.mode == UISQ_SIDE)                      /* (no key does anything here) */
         return 0;
-    if (uisq.mode == UISQ_SOUND) {
-        for (i = 0; tr->is_drum && i < 11; i++)
-            if (BK_LANE[i] == uisq.lane) m |= 1u << BK_KEY[i];
-        return m;
-    }
+    if (uisq.mode == UISQ_SOUND)
+        return 0;
     for (i = 0; i < 16; i++) {
         uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)i);
         const SeqStep *stp = seq_step_get(pat, uisq.trk, s);
-        if (stp && (stp->flags & SQF_NOTE)) {        /* (a lock-only step, and a drum step of another lane, are half-lit) */
+        if (stp && (stp->flags & SQF_NOTE)) {        /* (a lock-only step is half-lit; other drum lanes stay unlit) */
             if (!tr->is_drum || (stp->d.lane_mask & (1u << uisq.lane)))
                 m |= 1u << SQ_WKEY[i];
         }
         if (uisq.play_step == s)
             m ^= 1u << SQ_WKEY[i];
     }
-    for (i = 0; tr->is_drum && i < 11; i++)
-        if (BK_LANE[i] == uisq.lane) m |= 1u << BK_KEY[i];
     return m;
 }
 
-/* Half-lit: the beats (steps 1, 5, 9, 13), to find one's place in the dark, and on a drum track the black keys
- * of the lanes that hold something */
+/* Half-lit: the beats (steps 1, 5, 9, 13), to find one's place in the dark, and lock-only steps */
 SMALL uint32_t ui_seq_key_leds_mid(void)
 {
     const SeqPat *pat;
-    uint32_t m = 0, lanes = 0;
+    uint32_t m = 0;
     int i;
     if (!ui_seq_active())
         return 0;
-    if (uisq.mode == UISQ_TRACKS) {                  /* empty heard tracks + unmuted drum lanes sit steady dim */
+    if (uisq.mode == UISQ_TRACKS) {                  /* empty heard tracks sit steady dim; drum BK LEDs stay off */
         int any = 0;
-        const SeqTrack *tr;
         pat = seq_live_pat(uisq.pat);
-        tr = &pat->trk[uisq.trk];
         for (i = 0; i < SQ_NTRK; i++)
             any |= pat->trk[i].solo;
         for (i = 0; i < SQ_NTRK; i++)
             if (any ? pat->trk[i].solo : !pat->trk[i].mute)
                 m |= 1u << SQ_WKEY[i];
-        for (i = 0; tr->is_drum && i < 11; i++) {
-            int ln = BK_LANE[i];
-            if (!(SEQ_LMUTE(tr) >> ln & 1u))
-                m |= 1u << BK_KEY[i];                /* unmuted drum lane stays gently visible (dim baseline for 0.6 Hz pulse) */
-        }
         return m & ~ui_seq_key_leds();
     }
     if (uisq.mode == UISQ_SONG) {                    /* the other slot, when it holds a song */
@@ -2865,32 +2845,19 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     pat = seq_live_pat(uisq.pat);
     for (i = 0; i < 16; i += 4)
         m |= 1u << SQ_WKEY[i];
-    for (i = 0; i < 16; i++) {                       /* a step that is only locks, or has a hit on another lane */
+    for (i = 0; i < 16; i++) {                       /* lock-only steps (drum tracks hide other lanes' notes for step contrast) */
         const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)(uisq.page * 16u + (uint8_t)i));
-        if (stp && (stp->flags & (SQF_NOTE | SQF_LOCK)))
+        uint8_t need = pat->trk[uisq.trk].is_drum ? SQF_LOCK : (SQF_NOTE | SQF_LOCK);
+        if (stp && (stp->flags & need))
             m |= 1u << SQ_WKEY[i];
-    }
-    if (pat->trk[uisq.trk].is_drum) {
-        (void)lanes;                             /* drum GRID BK1..BK11 use steady ultra-dim k_ulow + selected k_mid */
     }
     return m & ~ui_seq_key_leds();
 }
 
-/* Ultra-dim steady tier (lighter than 1/5/9/13 white beat guides): all unselected BK1..BK11 drum lanes on GRID */
+/* Ultra-dim steady tier: currently unused (all drum BK LEDs off for crisp white-key contrast) */
 SMALL uint32_t ui_seq_key_leds_ulow(void)
 {
-    uint32_t m = 0;
-    const SeqPat *pat;
-    int i;
-    if (!ui_seq_active() || uisq.mode != UISQ_GRID)
-        return 0;
-    pat = seq_live_pat(uisq.pat);
-    if (!pat->trk[uisq.trk].is_drum)
-        return 0;
-    for (i = 0; i < 11; i++)
-        if (BK_LANE[i] != uisq.lane)
-            m |= 1u << BK_KEY[i];
-    return m;
+    return 0;
 }
 
 /* Bright accent tier ONLY: single moving playhead on GRID/TRIG/EUCLID, or soloed keys on TRACKS.
