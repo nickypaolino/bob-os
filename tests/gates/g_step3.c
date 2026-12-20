@@ -921,7 +921,9 @@ static void held_key_left(void)
             tap_b(H1_BTN_HOME);
         else
             enter_seq();
+        h1_button(H1_BTN_EDIT, 1); go(3);        /* HW #3: hold EDIT on GRID for LEN */
         h1_encoder(H1_ENC_K1, 3);
+        h1_button(H1_BTN_EDIT, 0); go(3);
         gate_result(seq_live_pat(0)->lock_used == 0 && seq_live_pat(0)->trk[0].len == 19, "step3",
                     away_ ? "a_step_key_does_not_stay_held_past_a_page" : "a_step_key_does_not_stay_held_past_leaving", "locks", seq_live_pat(0)->lock_used);
     }

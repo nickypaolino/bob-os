@@ -219,6 +219,7 @@ static uint8_t  chain_rnd_valid, chain_rnd_len, chain_rnd_on;
 static uint8_t  chain_rnd_pat[SQ_NCHAIN], chain_rnd_rep[SQ_NCHAIN];
 static uint8_t  pat_clip_valid, pat_clip_src;
 static uint8_t  fx_sync_pat = 0xFFu, fx_base_valid, fx_redo_valid;
+static uint8_t  fx_save_undo, fx_save_had;       /* 1 right after OCT+ save so REC+EDIT truly reverts pat_mfx */
 static uint8_t  fx_base[4], fx_redo[4];
 static uint8_t  fx_song[4];                     /* shared master FX across unsaved patterns */
 static uint8_t  fx_prev[4], fx_mark[4];         /* last-frame knob value; per-pass baseline tick */
@@ -1075,7 +1076,7 @@ SMALL void ui_seq_init(void)
         sq_held[i].key = 0;
     chain_tap = chain_keys = 0;
     chain_cur = chain_clr_arm = chain_rnd_valid = pat_clip_valid = 0;
-    fx_sync_pat = 0xFFu; fx_base_valid = fx_redo_valid = 0;
+    fx_sync_pat = 0xFFu; fx_base_valid = fx_redo_valid = fx_save_undo = fx_save_had = 0;
     rec_down = 0; rec_hold_ms = 0;
     rec_clear_arm = rec_clear_restored = rec_tapped = 0; rec_tap_ms = 0;
     trk_hold = -1; trk_hold_used = 0;
@@ -1146,7 +1147,7 @@ SMALL static void song_do(int save)
     h1_toast(b);
     uisq.pat = seq_chain_live()->start_pat;
     undo_tag = 0;
-    fx_sync_pat = 0xFFu; fx_base_valid = fx_redo_valid = 0;
+    fx_sync_pat = 0xFFu; fx_base_valid = fx_redo_valid = fx_save_undo = fx_save_had = 0;
     chain_cur = chain_clr_arm = chain_rnd_valid = pat_clip_valid = 0;
 }
 
@@ -1184,7 +1185,7 @@ SMALL void ui_seq_pat_fx_sync(void)
             for (i = 0; i < 4; i++)
                 fx_song[i] = m[i];
         fx_sync_pat = p;
-        fx_redo_valid = 0;
+        fx_redo_valid = fx_save_undo = fx_save_had = 0;
         if (ch->pat_mfx_set >> p & 1u) {
             for (i = 0; i < 4; i++)
                 m[i] = fx_base[i] = ch->pat_mfx[p][i];
@@ -1242,7 +1243,27 @@ SMALL void ui_seq_pat_fx_reload(void)
             fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;
         }
         fx_redo_valid = 1;
+        fx_save_undo = 0;
         h1_toast("FX RELOADED");
+    } else if (fx_redo_valid && fx_save_undo) {
+        uint8_t p = ui_seq_pat();
+        SeqChain *ch = seq_chain_work();
+        if (fx_save_had) {
+            for (i = 0; i < 4; i++) {
+                ch->pat_mfx[p][i] = m[i] = fx_base[i] = fx_mark[i] = fx_prev[i] = fx_redo[i];
+                fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;
+            }
+            ch->pat_mfx_set |= (uint8_t)(1u << p);
+        } else {
+            ch->pat_mfx_set &= (uint8_t)~(1u << p);
+            for (i = 0; i < 4; i++) {
+                fx_song[i] = m[i] = fx_base[i] = fx_mark[i] = fx_prev[i] = fx_redo[i];
+                fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;
+            }
+        }
+        seq_chain_commit();
+        fx_redo_valid = fx_save_undo = fx_save_had = 0;
+        h1_toast("FX SAVE UNDONE");
     } else if (fx_redo_valid) {
         for (i = 0; i < 4; i++) {
             m[i] = fx_redo[i];
@@ -1267,13 +1288,11 @@ SMALL void ui_seq_pat_fx_save(void)
     p = ui_seq_pat();
     ch = seq_chain_work();
     had = (ch->pat_mfx_set >> p & 1u) != 0;
-    if (had) {                                   /* stash overwritten snapshot so immediate undo can recover it */
-        for (i = 0; i < 4; i++)
-            fx_redo[i] = ch->pat_mfx[p][i];
-        fx_redo_valid = 1;
-    } else {
-        fx_redo_valid = 0;
-    }
+    for (i = 0; i < 4; i++)
+        fx_redo[i] = had ? ch->pat_mfx[p][i] : fx_song[i]; /* stash prior saved snapshot or unsaved default */
+    fx_save_had = (uint8_t)had;
+    fx_save_undo = 1;
+    fx_redo_valid = 1;
     for (i = 0; i < 4; i++) {
         ch->pat_mfx[p][i] = fx_base[i] = fx_mark[i] = fx_prev[i] = m[i];
         fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;

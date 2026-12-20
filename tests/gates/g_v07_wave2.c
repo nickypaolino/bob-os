@@ -868,14 +868,23 @@ static void test_hw_fixes_and_opus_triage(void)
     mfx[0] = 80;
     step_ms(51);   /* second turn moves tick to 55 */
     gate_result(ui_seq_pat_fx_base(0) == 55, "v07_w2", "hw4_fx_tick_pass2", "base", ui_seq_pat_fx_base(0));
-    /* Save Pat A = 80, overwrite with 40 -> REC+EDIT recovers prior 80 (S4) */
+    /* First save Pat A = 80 -> REC+EDIT truly undoes first save (clears pat_mfx_set bit + toast FX SAVE UNDONE) */
     btn_tap(H1_BTN_OCTUP);
-    mfx[0] = 40;
-    step_ms(51);
+    gate_result((seq_chain_live()->pat_mfx_set & 1u) != 0u, "v07_w2", "s4_fx_first_save_sets_bit",
+                "set", seq_chain_live()->pat_mfx_set);
+    h1_button(H1_BTN_REC, 1); step_ms(51); btn_tap(H1_BTN_EDIT); h1_button(H1_BTN_REC, 0); step_ms(51);
+    gate_result((seq_chain_live()->pat_mfx_set & 1u) == 0u && strcmp(h1_toast_now(), "FX SAVE UNDONE") == 0,
+                "v07_w2", "s4_fx_first_save_undoable", "set", seq_chain_live()->pat_mfx_set);
+    /* Save Pat A = 80, overwrite with 40 -> REC+EDIT truly reverts pat_mfx[0][0] back to 80 (S4) */
+    mfx[0] = 80; step_ms(51);
+    btn_tap(H1_BTN_OCTUP);
+    mfx[0] = 40; step_ms(51);
     btn_tap(H1_BTN_OCTUP);
     h1_button(H1_BTN_REC, 1); step_ms(51); btn_tap(H1_BTN_EDIT); h1_button(H1_BTN_REC, 0); step_ms(51);
-    gate_result(mfx[0] == 80u, "v07_w2", "s4_fx_overwrite_undoable", "echo", mfx[0]);
-    /* M2: Switch to unsaved Pat B (set 33), jump to saved Pat A (loads 40), return to Pat B -> restores 33 */
+    gate_result(mfx[0] == 80u && seq_chain_live()->pat_mfx[0][0] == 80u &&
+                strcmp(h1_toast_now(), "FX SAVE UNDONE") == 0,
+                "v07_w2", "s4_fx_overwrite_undoable", "echo", seq_chain_live()->pat_mfx[0][0]);
+    /* M2: Switch to unsaved Pat B (set 33), jump to saved Pat A (loads 80), return to Pat B -> restores 33 */
     btn_tap(H1_BTN_HOME); /* GRID */
     btn_tap(H1_BTN_SEQ);  /* EUCLID */
     btn_tap(H1_BTN_SEQ);  /* PATTERNS */
@@ -886,12 +895,12 @@ static void test_hw_fixes_and_opus_triage(void)
     btn_tap(H1_BTN_HOME); /* exit PG_FX -> GRID */
     btn_tap(H1_BTN_SEQ);  /* EUCLID */
     btn_tap(H1_BTN_SEQ);  /* PATTERNS */
-    key_tap(0);           /* pick Pat A (saved = 40) */
+    key_tap(0);           /* pick Pat A (saved = 80) */
     step_ms(51);
     v0 = mfx[0];
     key_tap(2);           /* return to Pat B (unsaved) -> restores 33 */
     step_ms(51);
-    gate_result(v0 == 40 && mfx[0] == 33u, "v07_w2", "m2_unsaved_pat_fx_restored", "echo", mfx[0]);
+    gate_result(v0 == 80 && mfx[0] == 33u, "v07_w2", "m2_unsaved_pat_fx_restored", "echo", mfx[0]);
 
     /* M4 + S5 + S6 + S7 + L1: Chain mid-play entry, K4->SNGL start_pat, K2 queue, W7 RND guards, playing slot hi */
     h1_init(SRATE);
