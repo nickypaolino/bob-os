@@ -7,7 +7,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main, rebuild/main, rebuild/fix1, rebuild/ux1, rebuild/ux1-pill]
+    branches: [main, rebuild/main, rebuild/fix1, rebuild/ux1, rebuild/ux1-pill, rebuild/ux1-pill-v07]
 
 permissions:
   contents: read

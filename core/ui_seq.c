@@ -208,6 +208,7 @@ static uint8_t  songs_from_home;                 /* 1 when SONGS was opened by S
 static uint8_t  away, edit_down;
 static uint32_t edit_down_ms;                    /* timestamp when EDIT went down for >=120ms GRID SOUND preview */
 static uint8_t  rec_clr_valid, rec_clr_kind, rec_clr_pat, rec_clr_target;
+static uint32_t rec_clr_gen;
 static uint8_t  algo_prev_on, algo_prev_part, algo_prev_trk, algo_prev_note;
 static uint32_t algo_prev_ms;
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
@@ -776,7 +777,7 @@ SMALL static void draw_song(const UiSeqView *v)
                  song_hold >= 0 ? "HOLD 2S TO LOAD" : "SAVE OR HOLD 2S", 11.5f, 224.0f, 1.0f, 1);
     }
     g_text(120.0f, 165.0f, "STOP FIRST", 9.5f, 1.35f, 0.55f, 1);
-    draw_strip4("SLOT", "1-2", "SAVE", "SAVE", "LOAD", "2S", "NEW", "REC 2S");
+    draw_strip4("SLOT", "1-2", "SAVE", "SAVE", "LOAD", "2S", "NEW", "REC X2");
 }
 
 /* ---- Screen 7: SIDECHAIN (Proposal B: KICK PUMP + clean THR/RAT/REL/MIX strip) ---------- */
@@ -1224,11 +1225,12 @@ SMALL void ui_seq_pick(uint8_t inst)
             return;
         }
 }
-int ui_seq_note_held(int trk, int note)
+int ui_seq_note_held(int part, int trk, int note)
 {
     int h;
     for (h = 0; h < SQ_NHELD; h++)
-        if (sq_held[h].key && sq_held[h].trk == (uint8_t)trk && sq_held[h].note == (uint8_t)note)
+        if (sq_held[h].key && sq_held[h].part == (uint8_t)part &&
+            sq_held[h].trk == (uint8_t)trk && sq_held[h].note == (uint8_t)note)
             return 1;
     return 0;
 }
@@ -1550,11 +1552,16 @@ SMALL static void rec_clear(void)
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int all = !tr->is_drum || uisq.mode == UISQ_TRACKS;
     char b[24], w[8];
-    if (uisq.mode == UISQ_SONG) {                /* SONGS: 2s REC hold resets sequencer + cursor to T1 (#39/#71) */
+    if (uisq.mode == UISQ_SONG) {                /* SONGS: 2x tap+hold 2s REC resets sequencer + cursor to T1 (#39/#71, V07 P0-2/P2-9) */
+        uint8_t from_home = songs_from_home;
+        eng_post(EV_PANIC, 0);
+        seq_play(0);
         seq_init();
         ui_seq_init();
         uisq.mode = UISQ_SONG;
+        songs_from_home = from_home;
         song_ask = 0;
+        song_look();
         h1_toast("NEW SONG");
         return;
     }
@@ -1644,16 +1651,22 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (!down && btn == H1_BTN_REC && rec_down) {    /* on the way up: clean quick tap (<350 ms), or cancelled/completed clear */
         if (rec_down == 1 && !rec_clear_restored && uisq.mode != UISQ_NONE &&
             (seq_now_ms < rec_down_ms || (uint32_t)(seq_now_ms - rec_down_ms) < 350u)) {
-            rec_prev_mode = uisq.rec_mode;
-            uisq.rec_mode = uisq.rec_mode ? 0 : 1;   /* any REC mode (STEP or LIVE) turns OFF on a single REC tap */
-            armed = live_knobs = live_ttl = 0;
-            rec_tapped = 1;
-            rec_tap_ms = seq_now_ms;
+            if (uisq.mode == UISQ_SONG) {
+                rec_tapped = 1;
+                rec_tap_ms = seq_now_ms;
+            } else {
+                rec_prev_mode = uisq.rec_mode;
+                uisq.rec_mode = uisq.rec_mode ? 0 : 1;   /* any REC mode (STEP or LIVE) turns OFF on a single REC tap */
+                armed = live_knobs = live_ttl = 0;
+                rec_tapped = 1;
+                rec_tap_ms = seq_now_ms;
+            }
         } else {
             rec_tapped = 0;
         }
         rec_down = 0; rec_clear_arm = rec_clear_restored = 0; rec_hold_ms = 0;
     }
+    if (!down && btn == H1_BTN_EDIT && uisq.mode == UISQ_NONE) edit_down = 0;
     if (uisq.mode == UISQ_NONE) return 0;
 
     if (!down) {
@@ -1831,9 +1844,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         } else if (uisq.mode == UISQ_SONG) {
             rec_down = 1;
             rec_down_ms = seq_now_ms;
-            rec_clear_arm = 1;
-            rec_clear_restored = 1;
+            rec_clear_arm = (uint8_t)(rec_tapped && (seq_now_ms - rec_tap_ms) <= REC_DTAP_MS);
+            rec_clear_restored = rec_clear_arm;
             rec_hold_ms = 0;
+            if (rec_clear_arm) rec_tapped = 0;
         } else {
             int clearable = (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_SOUND ||
                              uisq.mode == UISQ_TRACKS || uisq.mode == UISQ_CHAIN);
@@ -2137,6 +2151,10 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (uisq.mode == UISQ_NONE || away) return 0;
+    if (down && uisq.mode == UISQ_SONG && rec_down == 1) {
+        rec_down = 4; rec_clear_arm = rec_clear_restored = 0; rec_hold_ms = 0; rec_tapped = 0;
+        return 1;
+    }
     if (down && wi >= 0 && (btn_held & (1u << H1_BTN_SEQ)))
         uisq.mode = UISQ_CHAIN;
     if (!down && black_idx(key) >= 0) {
@@ -2159,6 +2177,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         bk_mute_idx = -1; bk_mute_fired = 0;
         uisq.lane = ln;
         if (rec_clr_valid && rec_clr_pat == uisq.pat && rec_clr_kind == kind && rec_clr_target == tgt &&
+            rec_clr_gen == seq_edit_gen() &&
             seq_undo_pat() == (int)uisq.pat && seq_undo_pop(uisq.pat)) {
             undo_tag = 0;
             rec_clr_valid = 0;
@@ -2172,6 +2191,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             else clear_notes(pat, uisq.trk, ln);
             seq_commit_pat(uisq.pat);
             rec_clr_valid = 1; rec_clr_pat = uisq.pat; rec_clr_kind = kind; rec_clr_target = tgt;
+            rec_clr_gen = seq_edit_gen();
             cp = u_puts(cb, ui_seq_lane_name(tr->inst, tr->algo, ln));
             u_puts(cp, kind == 3u ? " SOUND RESET" : " CLEARED");
             h1_toast(cb);
@@ -2186,6 +2206,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         trk_hold = -1; trk_hold_used = 0;
         uisq.trk = (uint8_t)wi;
         if (rec_clr_valid && rec_clr_pat == uisq.pat && rec_clr_kind == 1u && rec_clr_target == (uint8_t)wi &&
+            rec_clr_gen == seq_edit_gen() &&
             seq_undo_pat() == (int)uisq.pat && seq_undo_pop(uisq.pat)) {
             undo_tag = 0;
             rec_clr_valid = 0;
@@ -2197,6 +2218,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             clear_notes(pat, (uint8_t)wi, -1);
             seq_commit_pat(uisq.pat);
             rec_clr_valid = 1; rec_clr_pat = uisq.pat; rec_clr_kind = 1u; rec_clr_target = (uint8_t)wi;
+            rec_clr_gen = seq_edit_gen();
             cp = u_puts(cb, "T"); cp = u_puti(cp, wi + 1); u_puts(cp, " CLEARED");
             h1_toast(cb);
         }
@@ -2295,8 +2317,13 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             if (!chain_keys++) seq_chain_clear(ch, (uint8_t)wi);
             seq_chain_push(ch, (uint8_t)wi);
             seq_queue(SQ_NPAT);
-        } else {
+        } else if (ch->chain_len > 0 && uisq.pat == (uint8_t)wi) {
             seq_chain_clear(ch, (uint8_t)wi);
+            seq_queue(SQ_NPAT);
+            h1_toast("CHAIN OFF");
+        } else {
+            if (!ch->chain_len)
+                seq_chain_clear(ch, (uint8_t)wi);
             uisq.pat = (uint8_t)wi;
             if (seq_playing()) {                     /* it plays at the end of this one */
                 seq_queue((uint8_t)wi);

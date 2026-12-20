@@ -34,6 +34,7 @@ static volatile uint8_t pending_slot;       /* slot to swap into pat_slot[pendin
 static volatile uint8_t chain_active;
 static volatile uint8_t chain_pending;
 static uint8_t  undo_idx, undo_valid;
+static uint32_t edit_gen;
 
 /* Audio-side transport state */
 static volatile int playing;
@@ -279,6 +280,7 @@ SMALL void seq_init(void)
     playing = 0;
     fill_held = 0;
     cur_pat = 0;
+    queued = SQ_NPAT;
     cur_chain_idx = 0;
     master_tick = 0;
     mpos = 0;
@@ -287,8 +289,10 @@ SMALL void seq_init(void)
     prefired_next = 0;
     zero_bytes(prev_cond_ok, (uint32_t)sizeof(prev_cond_ok));
     zero_bytes(rat_st, (uint32_t)sizeof(rat_st));
+    zero_bytes(skip_st, (uint32_t)sizeof(skip_st));
     seq_rng = 0x5EED1234u;
     tick_frac = 0.0f;
+    edit_gen++;
 }
 
 SMALL void seq_seed_rng(uint32_t seed) { seq_rng = seed ? seed : 0x5EED1234u; }
@@ -311,6 +315,7 @@ SMALL void seq_commit_pat(uint8_t pat_idx)
 {
     uint8_t old_slot;
     if (pat_idx >= SQ_NPAT) return;
+    edit_gen++;
     pat_sanitize(&pat_pool[work_slot]);
     old_slot = pat_slot[pat_idx];
     if (!playing) {
@@ -788,6 +793,7 @@ SMALL void seq_undo_push(uint8_t pat_idx)
 }
 
 SMALL int seq_undo_pat(void) { return undo_valid ? (int)undo_idx : -1; }
+SMALL uint32_t seq_edit_gen(void) { return edit_gen; }
 
 SMALL int seq_undo_pop(uint8_t pat_idx)
 {

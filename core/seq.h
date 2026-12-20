@@ -211,6 +211,7 @@ void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat);
 void seq_undo_push(uint8_t pat_idx);
 int  seq_undo_pop(uint8_t pat_idx);
 int  seq_undo_pat(void);                        /* the pattern the undo copy is of; -1: there is none */
+uint32_t seq_edit_gen(void);                    /* monotonic counter incremented on every pattern/song mutation */
 
 /* Saved songs (plan 4.1, 4.2). A song is the four patterns, the chain and its sidechain, TEMPO and the sequencer's
  * echo and reverb, packed (only the steps and locks in use) into two parts of at most SQ_PART_MAX bytes, one store

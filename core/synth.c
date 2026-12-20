@@ -2250,7 +2250,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             if (!nv || (skip >> i & 1u)) continue;
             {
                 int note = (int)nv - 1;
-                if (ui_seq_note_held(ev->trk, note))
+                if (ui_seq_note_held(part, ev->trk, note))
                     continue;                    /* finger still holding live-recorded note: do not chop or retrigger */
                 if (i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
                     /* a slide is one legato note: the voice still holding (or just letting go of) the last one
@@ -2627,7 +2627,7 @@ static void block(f32 *L, f32 *R)
                 }
                 if (sq_gate[i] > 0u) {
                     if (i < NSYN && voices[i].stage && voices[i].gate &&
-                        ui_seq_note_held(voices[i].trk & 7, voices[i].note)) {
+                        ui_seq_note_held(voices[i].part, voices[i].trk & 7, voices[i].note)) {
                         sq_gate[i] = 0u;         /* live key still held: let key-up control release */
                     } else if (sq_gate[i] <= CTRL) {
                         sq_gate[i] = 0u;

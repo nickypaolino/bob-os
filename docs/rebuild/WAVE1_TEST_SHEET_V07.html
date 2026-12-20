@@ -1,0 +1,979 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bobOS V07 — Wave 1 Hardware Test Sheet (FM-1)</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171b22;
+    --panel-2: #1e242e;
+    --border: #2c3442;
+    --text: #e8edf5;
+    --muted: #98a4b8;
+    --accent: #63b3ed;
+    --pass: #2ecc71;
+    --pass-bg: rgba(46, 204, 113, 0.14);
+    --fail: #ff5c5c;
+    --fail-bg: rgba(255, 92, 92, 0.15);
+    --skip: #f5b041;
+    --skip-bg: rgba(245, 176, 65, 0.14);
+    --kbd-bg: #252c38;
+    --kbd-border: #3d485c;
+    --oled-bg: #050607;
+    --oled-ink: #f4f7fb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 0 0 64px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    line-height: 1.5;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(15, 17, 21, 0.94);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 20px;
+  }
+  .wrap {
+    max-width: 960px;
+    margin: 0 auto;
+  }
+  .header-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 1.2rem;
+    letter-spacing: 0.01em;
+  }
+  .subtitle {
+    color: var(--muted);
+    font-size: 0.85rem;
+    margin-top: 2px;
+  }
+  .stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    border: 1px solid var(--border);
+    background: var(--panel);
+  }
+  .pill.pass { color: var(--pass); border-color: rgba(46,204,113,0.4); background: var(--pass-bg); }
+  .pill.fail { color: var(--fail); border-color: rgba(255,92,92,0.4); background: var(--fail-bg); }
+  .pill.skip { color: var(--skip); border-color: rgba(245,176,65,0.4); background: var(--skip-bg); }
+  .progress-track {
+    margin-top: 10px;
+    height: 7px;
+    border-radius: 999px;
+    background: var(--panel-2);
+    overflow: hidden;
+    display: flex;
+  }
+  .prog-pass { background: var(--pass); transition: width 0.2s; }
+  .prog-fail { background: var(--fail); transition: width 0.2s; }
+  .prog-skip { background: var(--skip); transition: width 0.2s; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+  button {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary {
+    background: #1f5f99;
+    border-color: #3a86cc;
+    color: #fff;
+  }
+  button.primary:hover { background: #2670b3; }
+  button.danger {
+    border-color: rgba(255,92,92,0.45);
+    color: #ff9c9c;
+  }
+  main {
+    padding: 20px;
+  }
+  .meta-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    margin-bottom: 18px;
+  }
+  .meta-bar label {
+    display: block;
+    font-size: 0.74rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .meta-bar input {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 7px 9px;
+    border-radius: 6px;
+    font-size: 0.88rem;
+  }
+  .legend {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 12px 14px;
+    margin-bottom: 20px;
+    font-size: 0.88rem;
+    color: var(--muted);
+  }
+  .legend strong { color: var(--text); }
+  kbd {
+    display: inline-block;
+    padding: 1px 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.82em;
+    font-weight: 700;
+    color: #fff;
+    background: var(--kbd-bg);
+    border: 1px solid var(--kbd-border);
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+  .oled {
+    display: inline-block;
+    padding: 1px 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.82em;
+    font-weight: 700;
+    color: var(--oled-ink);
+    background: var(--oled-bg);
+    border: 1px solid #444d5c;
+    border-radius: 4px;
+    letter-spacing: 0.03em;
+  }
+  section.segment {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 20px;
+    overflow: hidden;
+  }
+  .seg-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 14px 16px;
+    background: var(--panel-2);
+    border-bottom: 1px solid var(--border);
+  }
+  .seg-title {
+    font-size: 1.02rem;
+    font-weight: 700;
+    margin: 0;
+  }
+  .seg-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .time-badge {
+    background: rgba(99, 179, 237, 0.14);
+    color: var(--accent);
+    border: 1px solid rgba(99, 179, 237, 0.35);
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-weight: 600;
+  }
+  .seg-body {
+    padding: 14px 16px;
+  }
+  .step-card {
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 13px 14px;
+    margin-bottom: 12px;
+    background: rgba(15, 17, 21, 0.45);
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .step-card.status-PASS { border-color: rgba(46, 204, 113, 0.55); background: rgba(46, 204, 113, 0.05); }
+  .step-card.status-FAIL { border-color: rgba(255, 92, 92, 0.65); background: rgba(255, 92, 92, 0.06); }
+  .step-card.status-SKIP { border-color: rgba(245, 176, 65, 0.55); background: rgba(245, 176, 65, 0.05); }
+  .step-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 8px;
+  }
+  .step-name {
+    font-weight: 700;
+    font-size: 0.95rem;
+  }
+  .step-id {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--accent);
+    margin-right: 6px;
+  }
+  .tag {
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    padding: 1px 7px;
+    border-radius: 4px;
+    margin-left: 6px;
+  }
+  .radios {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .radio-pill {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .radio-pill input {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+  .radio-pill span {
+    cursor: pointer;
+    user-select: none;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+    color: var(--muted);
+    transition: all 0.12s;
+  }
+  .radio-pill input:checked + span.r-pass { background: var(--pass-bg); color: var(--pass); border-color: var(--pass); }
+  .radio-pill input:checked + span.r-fail { background: var(--fail-bg); color: var(--fail); border-color: var(--fail); }
+  .radio-pill input:checked + span.r-skip { background: var(--skip-bg); color: var(--skip); border-color: var(--skip); }
+  .clear-btn {
+    padding: 3px 7px;
+    font-size: 0.72rem;
+    color: var(--muted);
+    background: transparent;
+  }
+  .step-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-bottom: 10px;
+  }
+  @media (max-width: 720px) {
+    .step-grid { grid-template-columns: 1fr; }
+  }
+  .box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 9px 11px;
+    font-size: 0.88rem;
+  }
+  .box-label {
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .box ol, .box ul {
+    margin: 0;
+    padding-left: 18px;
+  }
+  .box li { margin-bottom: 4px; }
+  .box li:last-child { margin-bottom: 0; }
+  .note-input {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 7px 10px;
+    border-radius: 6px;
+    font-size: 0.84rem;
+  }
+  .seg-notes {
+    margin-top: 12px;
+  }
+  .seg-notes label {
+    display: block;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin-bottom: 5px;
+  }
+  .seg-notes textarea, #export-box {
+    width: 100%;
+    min-height: 68px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 9px 11px;
+    border-radius: 7px;
+    font-family: inherit;
+    font-size: 0.86rem;
+    resize: vertical;
+  }
+  .export-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    margin-top: 24px;
+  }
+  .export-panel h2 {
+    margin: 0 0 6px;
+    font-size: 1.05rem;
+  }
+  .export-panel p {
+    margin: 0 0 12px;
+    font-size: 0.86rem;
+    color: var(--muted);
+  }
+  #export-box {
+    min-height: 240px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.8rem;
+    line-height: 1.45;
+  }
+  .copy-status {
+    display: inline-block;
+    margin-left: 10px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    color: var(--pass);
+  }
+  .link-inline {
+    color: var(--accent);
+    text-decoration: underline;
+    word-break: break-all;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="header-row">
+      <div>
+        <h1>bobOS V07 — Wave 1 Hardware Test Sheet</h1>
+        <div class="subtitle">Branch <code>rebuild/ux1-pill-v07</code> · P0 Data-Safety, Multi-Part Hold Isolation, EDIT &amp; PATTERNS Chain · 5 segments (&lt; 5 min each)</div>
+      </div>
+      <div class="stats">
+        <span class="pill pass" id="stat-pass">PASS: 0</span>
+        <span class="pill fail" id="stat-fail">FAIL: 0</span>
+        <span class="pill skip" id="stat-skip">SKIP: 0</span>
+        <span class="pill" id="stat-rem">LEFT: 0</span>
+      </div>
+    </div>
+    <div class="progress-track">
+      <div class="prog-pass" id="prog-pass" style="width:0%"></div>
+      <div class="prog-fail" id="prog-fail" style="width:0%"></div>
+      <div class="prog-skip" id="prog-skip" style="width:0%"></div>
+    </div>
+    <div class="toolbar">
+      <button class="primary" type="button" onclick="copyReport()">Copy Results (Markdown)</button>
+      <button type="button" onclick="downloadReport()">Download .md Report</button>
+      <button type="button" onclick="document.getElementById('export-section').scrollIntoView({behavior:'smooth'})">Jump to Report Box</button>
+      <button class="danger" type="button" onclick="resetAll()">Reset All</button>
+      <span class="copy-status" id="header-copy-status"></span>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <div class="meta-bar">
+    <div>
+      <label for="meta-tester">Tester</label>
+      <input id="meta-tester" type="text" placeholder="Nick" oninput="saveMeta()">
+    </div>
+    <div>
+      <label for="meta-build">CI Run / Build Info</label>
+      <input id="meta-build" type="text" placeholder="CI h1-dev-build (rebuild/ux1-pill-v07)" oninput="saveMeta()">
+    </div>
+    <div>
+      <label for="meta-date">Date</label>
+      <input id="meta-date" type="text" oninput="saveMeta()">
+    </div>
+  </div>
+
+  <div class="legend">
+    <strong>FM-1 Silkscreen Key Map:</strong>
+    Buttons use exact FM-1 panel labels: <kbd>HOME</kbd> <kbd>SEQ</kbd> <kbd>REC</kbd> <kbd>PLAY</kbd> <kbd>EDIT</kbd> <kbd>SEL</kbd> <kbd>SAVE</kbd> <kbd>ARP</kbd> <kbd>GLO</kbd>.
+    Knob <kbd>SELECT</kbd> = left preset/value encoder.
+    White keys left-to-right = <kbd>W1</kbd>…<kbd>W16</kbd> (<kbd>W1</kbd> = leftmost white key).
+    Black keys left-to-right = <kbd>BK1</kbd>…<kbd>BK10</kbd> (<kbd>BK1</kbd> = leftmost black key <code>C#</code> / drum lane 1 BD).
+    All checkboxes &amp; notes auto-save locally in your browser. <strong>Wave 2 stays paused until you sign off on this sheet.</strong>
+  </div>
+
+  <div id="segments-root"></div>
+
+  <section class="export-panel" id="export-section">
+    <h2>Test Results Export (Markdown)</h2>
+    <p>Updates automatically after every click or note. Use <strong>Copy Results</strong>, <strong>Download .md</strong>, or click <strong>Select All Text</strong> below and press <kbd>Cmd+C</kbd> to paste back into chat.</p>
+    <div class="toolbar" style="margin-bottom:10px;margin-top:0">
+      <button class="primary" type="button" onclick="copyReport()">Copy Results (Markdown)</button>
+      <button type="button" onclick="selectExportBox()">Select All Text</button>
+      <button type="button" onclick="downloadReport()">Download .md Report</button>
+      <span class="copy-status" id="footer-copy-status"></span>
+    </div>
+    <textarea id="export-box" readonly spellcheck="false"></textarea>
+  </section>
+
+</main>
+
+<script>
+const STORAGE_KEY = "bobos_v07_wave1_sheet_v1";
+
+const SEGMENTS = [
+  {
+    id: "S1",
+    title: "Segment 1 — Download CI Build, Flash FM-1 & Boot Sanity",
+    time: "~3 min",
+    steps: [
+      {
+        id: "1.1",
+        tag: "CI Artifact",
+        title: "Download Wave 1 firmware package from GitHub Actions",
+        actions: [
+          "On your Mac, open <code>https://github.com/nickypaolino/bob-os/actions</code>.",
+          "Open the latest green <strong>CI</strong> workflow run on branch <code>rebuild/ux1-pill-v07</code>.",
+          "Scroll to <strong>Artifacts</strong> at the bottom and download <code>h1-dev-build</code> (unzip it to get the <code>.rfm1</code> image)."
+        ],
+        expect: [
+          "Both <strong>host</strong> and <strong>firmware</strong> CI jobs show green checkmarks.",
+          "Unzipped folder contains the dev <code>.rfm1</code> firmware file ready to flash."
+        ]
+      },
+      {
+        id: "1.2",
+        tag: "Flash & Boot",
+        title: "Install .rfm1 on FM-1 and confirm clean monochrome boot",
+        actions: [
+          "Copy/flash the downloaded <code>.rfm1</code> onto your FM-1 from your Mac using your normal update procedure.",
+          "Power on / reboot FM-1 to the <span class='oled'>HOME</span> screen.",
+          "Tap <kbd>W1</kbd>, <kbd>W3</kbd>, <kbd>W5</kbd> to play a quick chord/notes."
+        ],
+        expect: [
+          "Clean monochrome OLED boot to <span class='oled'>HOME</span> with crisp single-ink text and no freezes or visual glitches.",
+          "Keyboard plays clean audio immediately."
+        ]
+      }
+    ]
+  },
+  {
+    id: "S2",
+    title: "Segment 2 — REC Clear, Immediate Restore & Stale-Restore Guard (P0-1)",
+    time: "~3 min",
+    steps: [
+      {
+        id: "2.1",
+        tag: "V07-1 / P0-1",
+        title: "Drum lane REC + BK1 clear & immediate restore on GRID",
+        actions: [
+          "On <span class='oled'>HOME</span>, turn <kbd>SELECT</kbd> to a Drum track (e.g. <span class='oled'>BONK</span> / any kit track).",
+          "Tap <kbd>SEQ</kbd> once to open <span class='oled'>GRID</span>.",
+          "Tap <kbd>W1</kbd> (1st white key) so Step 1 lights up on lane 1 (BD).",
+          "Hold <kbd>REC</kbd> and tap <kbd>BK1</kbd> (1st black key) to clear lane 1; release <kbd>REC</kbd>.",
+          "Immediately hold <kbd>REC</kbd> and tap <kbd>BK1</kbd> a second time; release <kbd>REC</kbd>."
+        ],
+        expect: [
+          "First <kbd>REC</kbd>+<kbd>BK1</kbd> clears Step 1 from lane 1 (step dot disappears).",
+          "Second immediate <kbd>REC</kbd>+<kbd>BK1</kbd> <strong>restores</strong> Step 1 on lane 1."
+        ]
+      },
+      {
+        id: "2.2",
+        tag: "V07-1 / P0-1",
+        title: "Drum lane stale-restore guard after an intervening edit",
+        actions: [
+          "Still on Drum <span class='oled'>GRID</span> with Step 1 lit: hold <kbd>REC</kbd> and tap <kbd>BK1</kbd> to clear lane 1; release <kbd>REC</kbd>.",
+          "Now make an intervening edit: tap <kbd>W2</kbd> to add Step 2, then tap <kbd>W2</kbd> again to remove Step 2 (lane 1 is now empty).",
+          "Hold <kbd>REC</kbd> and tap <kbd>BK1</kbd> again; release <kbd>REC</kbd>."
+        ],
+        expect: [
+          "Step 1 does <strong>NOT</strong> resurrect! Lane 1 stays completely empty.",
+          "The intervening edit invalidated the old clear buffer cleanly."
+        ]
+      },
+      {
+        id: "2.3",
+        tag: "V07-1 / P0-1",
+        title: "Whole-track REC + W1 clear, immediate restore & stale guard on TRACKS",
+        actions: [
+          "On <span class='oled'>GRID</span>, tap <kbd>W1</kbd> so Track 1 has Step 1 lit.",
+          "Tap <kbd>SEL</kbd> to open <span class='oled'>TRACKS</span>.",
+          "Hold <kbd>REC</kbd> and tap <kbd>W1</kbd> (Track 1) to clear; release <kbd>REC</kbd>. Then hold <kbd>REC</kbd> + tap <kbd>W1</kbd> again to restore; release <kbd>REC</kbd>.",
+          "Confirm restore (tap <kbd>SEL</kbd> to peek at <span class='oled'>GRID</span> — Step 1 is back — then tap <kbd>SEL</kbd> back to <span class='oled'>TRACKS</span>).",
+          "Hold <kbd>REC</kbd> + tap <kbd>W1</kbd> to clear Track 1 again; release <kbd>REC</kbd>.",
+          "Tap <kbd>SEL</kbd> -> on <span class='oled'>GRID</span> tap <kbd>W3</kbd> on and <kbd>W3</kbd> off -> tap <kbd>SEL</kbd> back to <span class='oled'>TRACKS</span>.",
+          "Hold <kbd>REC</kbd> + tap <kbd>W1</kbd> again, then tap <kbd>SEL</kbd> to inspect <span class='oled'>GRID</span>."
+        ],
+        expect: [
+          "Immediate second <kbd>REC</kbd>+<kbd>W1</kbd> restores Track 1's Step 1.",
+          "After the intervening edit on <kbd>W3</kbd>, <kbd>REC</kbd>+<kbd>W1</kbd> does <strong>NOT</strong> resurrect old Step 1 (Track 1 stays empty)."
+        ]
+      }
+    ]
+  },
+  {
+    id: "S3",
+    title: "Segment 3 — SONGS Safe Double-Tap REC X2 Clear & Clean Reset (P0-2 + P2-9)",
+    time: "~3 min",
+    steps: [
+      {
+        id: "3.1",
+        tag: "V07-2 / P0-2",
+        title: "SONGS footer shows REC X2 and single REC hold is safe",
+        actions: [
+          "On <span class='oled'>GRID</span>, place audible steps on <kbd>W1</kbd> and <kbd>W5</kbd>, then press <kbd>PLAY</kbd> so the beat is playing.",
+          "Tap <kbd>HOME</kbd> to return to <span class='oled'>HOME</span>.",
+          "Tap <kbd>SAVE</kbd> to enter <span class='oled'>SONGS</span> from <span class='oled'>HOME</span>.",
+          "Read the bottom hint strip on the OLED.",
+          "Press and hold <kbd>REC</kbd> ONCE for <strong>3 seconds</strong>, then release."
+        ],
+        expect: [
+          "Footer strip reads <span class='oled'>REC X2</span> (NOT <span class='oled'>REC 2S</span>).",
+          "Holding <kbd>REC</kbd> once does <strong>NOT</strong> clear your song, does <strong>NOT</strong> toggle record mode, and playback/pattern stays intact."
+        ]
+      },
+      {
+        id: "3.2",
+        tag: "V07-2 / P0-2",
+        title: "Pressing a key during double-tap hold cancels clear; short double-tap is safe",
+        actions: [
+          "Still on <span class='oled'>SONGS</span> with your beat playing: quickly tap <kbd>REC</kbd>, then press and hold <kbd>REC</kbd> a second time — while holding <kbd>REC</kbd>, tap <kbd>W1</kbd>, keep holding <kbd>REC</kbd> for 2.5 s, then release.",
+          "Next, quickly tap <kbd>REC</kbd> then hold <kbd>REC</kbd> for only <strong>~1 second</strong> (less than 2 s) and release."
+        ],
+        expect: [
+          "Both tests leave your song completely untouched (no <span class='oled'>NEW SONG</span> toast, beat keeps playing)."
+        ]
+      },
+      {
+        id: "3.3",
+        tag: "V07-2 / P0-2 + P2-9",
+        title: "Clean double-tap-and-hold REC (2 s) fires NEW SONG & resets playback cleanly",
+        actions: [
+          "Still on <span class='oled'>SONGS</span> with the beat playing: quickly tap <kbd>REC</kbd> once, then immediately press and hold <kbd>REC</kbd> for <strong>&gt; 2 seconds</strong> without touching any keys.",
+          "Watch the OLED toast and listen to the audio.",
+          "After <span class='oled'>NEW SONG</span> fires, tap <kbd>HOME</kbd> (or exit <span class='oled'>SONGS</span>) and check <span class='oled'>GRID</span> (<kbd>SEQ</kbd>)."
+        ],
+        expect: [
+          "OLED shows toast <span class='oled'>NEW SONG</span> and stays on the <span class='oled'>SONGS</span> screen.",
+          "Audio stops cleanly (no hanging notes, playback stops, queued pattern/skip state cleared).",
+          "Navigation remembers you entered <span class='oled'>SONGS</span> from <span class='oled'>HOME</span> (no corrupted back-navigation), and <span class='oled'>GRID</span> is completely blank."
+        ]
+      }
+    ]
+  },
+  {
+    id: "S4",
+    title: "Segment 4 — Multi-Part Live Note Hold Isolation (P0-3 / P1-1)",
+    time: "~3 min",
+    steps: [
+      {
+        id: "4.1",
+        tag: "V07-3 / P0-3",
+        title: "Sequenced track notes never steal or cut off a held live synth note",
+        actions: [
+          "Pick Track 1 (Synth, e.g. boot default synth preset) and place a repeating step on <kbd>W1</kbd> and <kbd>W5</kbd> in <span class='oled'>GRID</span> (or record/enter a note on Synth Track 1).",
+          "Switch to a second Synth track (via <kbd>SEL</kbd> -> tap <kbd>W2</kbd>, or turn <kbd>SELECT</kbd> to another synth track) and go to <span class='oled'>GRID</span> with <kbd>REC</kbd> <strong>OFF</strong>.",
+          "Press <kbd>PLAY</kbd> so Track 1 is cycling.",
+          "Press and <strong>hold</strong> <kbd>W1</kbd> (same note pitch as Track 1) for 2–3 full bars, then release <kbd>W1</kbd>."
+        ],
+        expect: [
+          "Your held live note on the active synth track sustains smoothly across multiple bars without being prematurely cut off by Track 1's note-offs.",
+          "When you release <kbd>W1</kbd>, the live note releases cleanly with zero stuck/hanging voice."
+        ]
+      },
+      {
+        id: "4.2",
+        tag: "V07-3 / P0-3",
+        title: "Holding a live synth note does not cause other tracks to hang",
+        actions: [
+          "Keep Track 1 playing in the background (<kbd>PLAY</kbd> running).",
+          "On Track 2 (<span class='oled'>GRID</span>, <kbd>REC</kbd> OFF), hold <kbd>W1</kbd> and <kbd>W5</kbd> for a bar, release them, then press <kbd>PLAY</kbd> to stop the sequencer."
+        ],
+        expect: [
+          "Track 1's sequenced notes articulate normally while you hold Track 2 keys (no drone/stuck notes on Track 1).",
+          "Stopping <kbd>PLAY</kbd> goes cleanly silent."
+        ]
+      }
+    ]
+  },
+  {
+    id: "S5",
+    title: "Segment 5 — EDIT Release on HOME (P0-4) & PATTERNS Chain Toggle (P0-5)",
+    time: "~3 min",
+    steps: [
+      {
+        id: "5.1",
+        tag: "V07-3 / P0-4",
+        title: "Releasing EDIT while on HOME never leaves EDIT stuck",
+        actions: [
+          "Tap <kbd>SEQ</kbd> to enter <span class='oled'>GRID</span>.",
+          "Press and <strong>hold</strong> <kbd>EDIT</kbd>.",
+          "While still holding <kbd>EDIT</kbd>, tap <kbd>HOME</kbd> (screen returns to <span class='oled'>HOME</span>).",
+          "Now release <kbd>EDIT</kbd> while on <span class='oled'>HOME</span>.",
+          "Tap <kbd>SEQ</kbd> to return to <span class='oled'>GRID</span>, then single-tap <kbd>EDIT</kbd>."
+        ],
+        expect: [
+          "Single-tapping <kbd>EDIT</kbd> immediately opens <span class='oled'>SOUND</span> cleanly.",
+          "No stuck-button state, no ignored press, no ghost hold behavior."
+        ]
+      },
+      {
+        id: "5.2",
+        tag: "V07-3 / P0-5",
+        title: "PATTERNS tap switches pattern while preserving chain; re-tapping current clears chain",
+        actions: [
+          "From <span class='oled'>HOME</span>, tap <kbd>SEQ</kbd> <strong>3 times</strong> (<span class='oled'>GRID</span> -> <span class='oled'>EUCLID</span> -> <span class='oled'>PATTERNS</span>).",
+          "Build a 2-pattern chain (e.g. hold <kbd>W1</kbd> and tap <kbd>W2</kbd>, or use your normal chain-add gesture so the chain indicator shows length &ge; 2, e.g. <code>1-2</code>).",
+          "Single-tap a <strong>different</strong> pattern key (e.g. <kbd>W2</kbd> if currently on Pattern 1).",
+          "Observe whether the chain stays active.",
+          "Now single-tap the <strong>currently selected</strong> pattern key again (re-tap <kbd>W2</kbd>)."
+        ],
+        expect: [
+          "Tapping a different pattern key selects that pattern while <strong>preserving</strong> the existing chain.",
+          "Re-tapping the currently selected pattern key clears the chain and shows toast <span class='oled'>CHAIN OFF</span>."
+        ]
+      }
+    ]
+  }
+];
+
+let state = loadState();
+
+function defaultState() {
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    meta: { tester: "Nick", build: "CI h1-dev-build (rebuild/ux1-pill-v07)", date: today },
+    results: {},
+    stepNotes: {},
+    segNotes: {}
+  };
+}
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return Object.assign(defaultState(), parsed);
+    }
+  } catch (e) {}
+  return defaultState();
+}
+
+function persist() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch (e) {}
+  updateStats();
+  updateExportBox();
+}
+
+function escapeHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, c => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;"
+  }[c]));
+}
+
+function render() {
+  document.getElementById("meta-tester").value = state.meta.tester || "";
+  document.getElementById("meta-build").value = state.meta.build || "";
+  document.getElementById("meta-date").value = state.meta.date || "";
+
+  const root = document.getElementById("segments-root");
+  root.innerHTML = SEGMENTS.map(seg => {
+    const stepsHtml = seg.steps.map(st => {
+      const val = state.results[st.id] || "";
+      const note = state.stepNotes[st.id] || "";
+      const cls = val ? " status-" + val : "";
+      return `
+        <div class="step-card${cls}" id="card-${st.id}">
+          <div class="step-top">
+            <div class="step-name">
+              <span class="step-id">${st.id}</span>${st.title}<span class="tag">${st.tag}</span>
+            </div>
+            <div class="radios">
+              <label class="radio-pill">
+                <input type="radio" name="r-${st.id}" value="PASS" ${val==="PASS"?"checked":""} onchange="setResult('${st.id}','PASS')">
+                <span class="r-pass">PASS</span>
+              </label>
+              <label class="radio-pill">
+                <input type="radio" name="r-${st.id}" value="FAIL" ${val==="FAIL"?"checked":""} onchange="setResult('${st.id}','FAIL')">
+                <span class="r-fail">FAIL</span>
+              </label>
+              <label class="radio-pill">
+                <input type="radio" name="r-${st.id}" value="SKIP" ${val==="SKIP"?"checked":""} onchange="setResult('${st.id}','SKIP')">
+                <span class="r-skip">SKIP</span>
+              </label>
+              <button class="clear-btn" type="button" title="Clear status" onclick="setResult('${st.id}','')">✕</button>
+            </div>
+          </div>
+          <div class="step-grid">
+            <div class="box">
+              <div class="box-label">Do (FM-1 Silkscreen)</div>
+              <ol>${st.actions.map(a => `<li>${a}</li>`).join("")}</ol>
+            </div>
+            <div class="box">
+              <div class="box-label">Expect (OLED / LED / Audio / Toast)</div>
+              <ul>${st.expect.map(e => `<li>${e}</li>`).join("")}</ul>
+            </div>
+          </div>
+          <input class="note-input" type="text" placeholder="Step ${st.id} notes (optional — observations, glitches, timings)..." value="${escapeHtml(note)}" oninput="setStepNote('${st.id}', this.value)">
+        </div>
+      `;
+    }).join("");
+
+    return `
+      <section class="segment" id="seg-${seg.id}">
+        <div class="seg-head">
+          <h2 class="seg-title">${seg.title}</h2>
+          <div class="seg-meta">
+            <span class="time-badge">${seg.time}</span>
+            <span id="seg-stat-${seg.id}">0 / ${seg.steps.length} done</span>
+          </div>
+        </div>
+        <div class="seg-body">
+          ${stepsHtml}
+          <div class="seg-notes">
+            <label for="segnote-${seg.id}">${seg.id} Segment Notes</label>
+            <textarea id="segnote-${seg.id}" placeholder="Overall notes for ${seg.title}..." oninput="setSegNote('${seg.id}', this.value)">${escapeHtml(state.segNotes[seg.id] || "")}</textarea>
+          </div>
+        </div>
+      </section>
+    `;
+  }).join("");
+
+  updateStats();
+  updateExportBox();
+}
+
+function setResult(stepId, val) {
+  if (val) state.results[stepId] = val;
+  else delete state.results[stepId];
+
+  const card = document.getElementById("card-" + stepId);
+  if (card) {
+    card.className = "step-card" + (val ? " status-" + val : "");
+  }
+  const radios = document.querySelectorAll(`input[name="r-${stepId}"]`);
+  radios.forEach(r => { r.checked = (r.value === val); });
+  persist();
+}
+
+function setStepNote(stepId, val) {
+  state.stepNotes[stepId] = val;
+  persist();
+}
+
+function setSegNote(segId, val) {
+  state.segNotes[segId] = val;
+  persist();
+}
+
+function saveMeta() {
+  state.meta.tester = document.getElementById("meta-tester").value;
+  state.meta.build = document.getElementById("meta-build").value;
+  state.meta.date = document.getElementById("meta-date").value;
+  persist();
+}
+
+function updateStats() {
+  let total = 0, pass = 0, fail = 0, skip = 0;
+  SEGMENTS.forEach(seg => {
+    let segDone = 0, segFail = 0;
+    seg.steps.forEach(st => {
+      total++;
+      const v = state.results[st.id];
+      if (v === "PASS") { pass++; segDone++; }
+      else if (v === "FAIL") { fail++; segDone++; segFail++; }
+      else if (v === "SKIP") { skip++; segDone++; }
+    });
+    const el = document.getElementById("seg-stat-" + seg.id);
+    if (el) {
+      el.textContent = `${segDone} / ${seg.steps.length} done` + (segFail ? ` (${segFail} FAIL)` : "");
+    }
+  });
+  const rem = total - (pass + fail + skip);
+  document.getElementById("stat-pass").textContent = `PASS: ${pass}`;
+  document.getElementById("stat-fail").textContent = `FAIL: ${fail}`;
+  document.getElementById("stat-skip").textContent = `SKIP: ${skip}`;
+  document.getElementById("stat-rem").textContent = `LEFT: ${rem}`;
+  document.getElementById("prog-pass").style.width = total ? ((pass / total) * 100) + "%" : "0%";
+  document.getElementById("prog-fail").style.width = total ? ((fail / total) * 100) + "%" : "0%";
+  document.getElementById("prog-skip").style.width = total ? ((skip / total) * 100) + "%" : "0%";
+}
+
+function buildMarkdown() {
+  let total = 0, pass = 0, fail = 0, skip = 0;
+  SEGMENTS.forEach(seg => seg.steps.forEach(st => {
+    total++;
+    const v = state.results[st.id];
+    if (v === "PASS") pass++;
+    else if (v === "FAIL") fail++;
+    else if (v === "SKIP") skip++;
+  }));
+  const rem = total - (pass + fail + skip);
+  const verdict = fail > 0 ? "BLOCKED (FAILURES PRESENT)" : (rem === 0 ? "SIGNED OFF — READY FOR WAVE 2" : "IN PROGRESS");
+
+  const lines = [
+    "# bobOS V07 — Wave 1 Hardware Test Report",
+    "",
+    `- **Tester:** ${state.meta.tester || "(unset)"}`,
+    `- **Build:** ${state.meta.build || "(unset)"}`,
+    `- **Date:** ${state.meta.date || "(unset)"}`,
+    `- **Summary:** ${pass} PASS / ${fail} FAIL / ${skip} SKIP / ${rem} UNTESTED (Total: ${total})`,
+    `- **Verdict:** ${verdict}`,
+    ""
+  ];
+
+  SEGMENTS.forEach(seg => {
+    lines.push(`## ${seg.title} (${seg.time})`);
+    seg.steps.forEach(st => {
+      const v = state.results[st.id] || "UNTESTED";
+      const note = (state.stepNotes[st.id] || "").trim();
+      lines.push(`- **[${v}] ${st.id} — ${st.title}** (${st.tag})${note ? ` — _Note: ${note}_` : ""}`);
+    });
+    const sn = (state.segNotes[seg.id] || "").trim();
+    if (sn) {
+      lines.push(`- **${seg.id} Notes:** ${sn}`);
+    }
+    lines.push("");
+  });
+
+  return lines.join("\n");
+}
+
+function updateExportBox() {
+  const box = document.getElementById("export-box");
+  if (box) box.value = buildMarkdown();
+}
+
+function flashCopyMsg(msg) {
+  ["header-copy-status", "footer-copy-status"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.textContent = msg;
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.textContent = ""; }, 3000);
+    }
+  });
+}
+
+function copyReport() {
+  const text = buildMarkdown();
+  const box = document.getElementById("export-box");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      flashCopyMsg("Copied Markdown to clipboard!");
+    }).catch(() => fallbackCopy(box));
+  } else {
+    fallbackCopy(box);
+  }
+}
+
+function fallbackCopy(box) {
+  try {
+    box.focus();
+    box.select();
+    box.setSelectionRange(0, box.value.length);
+    const ok = document.execCommand("copy");
+    flashCopyMsg(ok ? "Copied Markdown (fallback)!" : "Selected text below — press Cmd+C");
+  } catch (e) {
+    flashCopyMsg("Select text in box below and press Cmd+C");
+  }
+}
+
+function selectExportBox() {
+  const box = document.getElementById("export-box");
+  box.scrollIntoView({ behavior: "smooth", block: "center" });
+  box.focus();
+  box.select();
+  box.setSelectionRange(0, box.value.length);
+  flashCopyMsg("Text selected — press Cmd+C to copy");
+}
+
+function downloadReport() {
+  const md = buildMarkdown();
+  const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  const datePart = (state.meta.date || new Date().toISOString().slice(0, 10)).replace(/[^0-9-]/g, "");
+  a.href = url;
+  a.download = `bobos-v07-wave1-report-${datePart || "run"}.md`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 200);
+  flashCopyMsg("Downloaded .md report!");
+}
+
+function resetAll() {
+  if (!confirm("Reset all PASS/FAIL/SKIP selections and notes on this Wave 1 sheet?")) return;
+  state = defaultState();
+  persist();
+  render();
+}
+
+render();
+</script>
+</body>
+</html>
