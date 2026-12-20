@@ -1,6 +1,6 @@
 # The recordings in h1
 
-BARD, TWANG and PLUNK are built on recordings of real instruments. Every one of them is CC0: the people
+TWANG and PLUNK are built on recordings of real instruments. Every one of them is CC0: the people
 who made them gave them to the public domain, so they can be used in anything, sold or not, with no
 credit owed. They are credited here all the same.
 
@@ -8,17 +8,14 @@ This file is written by `tools/samples/build.py` from `tools/samples/sources.py`
 `core/smp_data.c`. To change a recording, change the sources and run it again. (PLUNK's hits are
 at the end, and `tools/samples/drums.py` cuts those.)
 
-In the firmware BARD's and TWANG's come to 162,048 bytes: 56 cuts, 8-bit mu-law at 22.05 kHz.
+In the firmware TWANG's banks come to 81,676 bytes: 31 cuts, 8-bit mu-law at 22.05 kHz.
 
 ## Libraries
 
 | Library | By | Licence |
 |---|---|---|
-| [Cithara Barbarica](https://github.com/sfzinstruments/cithara-barbarica) | Karoryfer Samples / sfzinstruments | CC0 1.0 |
 | [Versilian Community Sample Library (VCSL)](https://github.com/sgossner/VCSL) | Versilian Studios LLC (Sam Gossner and contributors) | CC0 1.0 |
-| [Squidpipes](https://github.com/sfzinstruments/karoryfer.squidpipes) | Karoryfer Samples (Karoryfer Lecolds) | CC0 1.0 |
 | [Discord SFZ GM Bank: 105 Sitar and 112 Shanai](https://github.com/sfzinstruments/Discord-SFZ-GM-Bank) | Dr. Narayan Bhagawan Raikar (the recordings), the Discord SFZ GM Bank contributors | CC0 (stated in each instrument's .sfz) |
-| [AliExpress Erhu](https://github.com/sfzinstruments/aliexpress-erhu) | Karoryfer Samples / sfzinstruments | CC0 1.0 |
 | [Karoryfer x bigcat Cello](https://github.com/sfzinstruments/karoryfer-bigcat.cello) | Karoryfer Samples and bigcat Instruments | CC0 1.0 |
 | [Meatbass](https://github.com/sfzinstruments/karoryfer.meatbass) | Karoryfer Samples | CC0 1.0 |
 | [Shinyguitar](https://github.com/sfzinstruments/karoryfer.shinyguitar) | Karoryfer Samples | CC0 1.0 |
@@ -30,80 +27,7 @@ A plucked bank keeps only the first tenth of a second of each note, with the str
 of it: the pluck and the instrument's body. The firmware's own string model plays it back, tuned
 to the recording's decay. A held bank keeps a note's start and a short stretch that repeats.
 
-### BARD LUTE: a gut-strung lyre, strung here in pairs
-
-`SMP_LUTE`, plucked, 6,615 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 63.9 | [cithara_e4_finger_rr1.wav](https://raw.githubusercontent.com/sfzinstruments/cithara-barbarica/main/Samples/finger/cithara_e4_finger_rr1.wav) | Cithara Barbarica |
-| 71.0 | [cithara_b4_finger_rr1.wav](https://raw.githubusercontent.com/sfzinstruments/cithara-barbarica/main/Samples/finger/cithara_b4_finger_rr1.wav) | Cithara Barbarica |
-| 79.8 | [cithara_ab5_finger_rr1.wav](https://raw.githubusercontent.com/sfzinstruments/cithara-barbarica/main/Samples/finger/cithara_ab5_finger_rr1.wav) | Cithara Barbarica |
-
-### BARD HARP: a lever harp
-
-`SMP_FOLKHARP`, plucked, 8,820 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 48.0 | [EWHarp_Normal_C2_v3_RR1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Composite%20Chordophones/Folk%20Harp/EWHarp_Normal_C2_v3_RR1.wav) | Versilian Community Sample Library (VCSL) |
-| 60.0 | [EWHarp_Normal_C3_v3_RR1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Composite%20Chordophones/Folk%20Harp/EWHarp_Normal_C3_v3_RR1.wav) | Versilian Community Sample Library (VCSL) |
-| 72.0 | [EWHarp_Normal_C4_v3_RR1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Composite%20Chordophones/Folk%20Harp/EWHarp_Normal_C4_v3_RR1.wav) | Versilian Community Sample Library (VCSL) |
-| 80.0 | [EWHarp_Normal_G#4_v3_RR1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Composite%20Chordophones/Folk%20Harp/EWHarp_Normal_G%234_v3_RR1.wav) | Versilian Community Sample Library (VCSL) |
-
-### BARD PSALTERY: a psaltery, plucked
-
-`SMP_PSALTERY`, plucked, 6,615 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 70.1 | [BowedPsaltery_A#3_Main_Pluck_rr1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Zithers/Psaltery%2C%20Bowed%20and%20Plucked/Pluck/BowedPsaltery_A%233_Main_Pluck_rr1.wav) | Versilian Community Sample Library (VCSL) |
-| 76.0 | [BowedPsaltery_E4_Main_Pluck_rr2.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Zithers/Psaltery%2C%20Bowed%20and%20Plucked/Pluck/BowedPsaltery_E4_Main_Pluck_rr2.wav) | Versilian Community Sample Library (VCSL) |
-| 84.0 | [BowedPsaltery_C5_Main_Pluck_rr1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Chordophones/Zithers/Psaltery%2C%20Bowed%20and%20Plucked/Pluck/BowedPsaltery_C5_Main_Pluck_rr1.wav) | Versilian Community Sample Library (VCSL) |
-
-### BARD ORGAN: a Renaissance organ's 8-foot pipes
-
-`SMP_ORGAN`, held, 12,045 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 48.0 | [RenOrgan_8foot_Room_C2_rr1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Aerophones/Edge-blown%20Aerophones/Renaissance%20Organ/8%27/RenOrgan_8foot_Room_C2_rr1.wav) | Versilian Community Sample Library (VCSL) |
-| 60.0 | [RenOrgan_8foot_Room_C3_rr1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Aerophones/Edge-blown%20Aerophones/Renaissance%20Organ/8%27/RenOrgan_8foot_Room_C3_rr1.wav) | Versilian Community Sample Library (VCSL) |
-| 72.0 | [RenOrgan_8foot_Room_C4_rr1.wav](https://raw.githubusercontent.com/sgossner/VCSL/master/Aerophones/Edge-blown%20Aerophones/Renaissance%20Organ/8%27/RenOrgan_8foot_Room_C4_rr1.wav) | Versilian Community Sample Library (VCSL) |
-
-### BARD BAGPIPE, and its drones
-
-`SMP_PIPES`, held, 9,513 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 54.9 | [g4_long_clean.wav](https://raw.githubusercontent.com/sfzinstruments/karoryfer.squidpipes/master/Samples/long_clean/g4_long_clean.wav) | Squidpipes |
-| 67.1 | [g5_long_clean.wav](https://raw.githubusercontent.com/sfzinstruments/karoryfer.squidpipes/master/Samples/long_clean/g5_long_clean.wav) | Squidpipes |
-| 78.9 | [g6_long_clean.wav](https://raw.githubusercontent.com/sfzinstruments/karoryfer.squidpipes/master/Samples/long_clean/g6_long_clean.wav) | Squidpipes |
-
-### BARD SHAWM: a shehnai, the shawm's Indian sister
-
-`SMP_SHAWM`, held, 15,816 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 48.2 | [Shn01.flac](https://raw.githubusercontent.com/sfzinstruments/Discord-SFZ-GM-Bank/master/Discord%20GM/Melodic/112-Shanai/Shn01.flac) | Discord SFZ GM Bank: 105 Sitar and 112 Shanai |
-| 60.1 | [Shn08.flac](https://raw.githubusercontent.com/sfzinstruments/Discord-SFZ-GM-Bank/master/Discord%20GM/Melodic/112-Shanai/Shn08.flac) | Discord SFZ GM Bank: 105 Sitar and 112 Shanai |
-| 67.1 | [Shn12.flac](https://raw.githubusercontent.com/sfzinstruments/Discord-SFZ-GM-Bank/master/Discord%20GM/Melodic/112-Shanai/Shn12.flac) | Discord SFZ GM Bank: 105 Sitar and 112 Shanai |
-| 72.2 | [Shn15.flac](https://raw.githubusercontent.com/sfzinstruments/Discord-SFZ-GM-Bank/master/Discord%20GM/Melodic/112-Shanai/Shn15.flac) | Discord SFZ GM Bank: 105 Sitar and 112 Shanai |
-
-### BARD REBEC: an erhu, a two-string spike fiddle
-
-`SMP_FIDDLE`, held, 18,428 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 62.0 | [erhu_d5_sus_rr1.wav](https://raw.githubusercontent.com/sfzinstruments/aliexpress-erhu/main/Samples/sus/erhu_d5_sus_rr1.wav) | AliExpress Erhu |
-| 69.1 | [erhu_a5_sus_rr1.wav](https://raw.githubusercontent.com/sfzinstruments/aliexpress-erhu/main/Samples/sus/erhu_a5_sus_rr1.wav) | AliExpress Erhu |
-| 74.4 | [erhu_d6_sus_rr1.wav](https://raw.githubusercontent.com/sfzinstruments/aliexpress-erhu/main/Samples/sus/erhu_d6_sus_rr1.wav) | AliExpress Erhu |
-| 81.4 | [erhu_a6_sus_rr1.wav](https://raw.githubusercontent.com/sfzinstruments/aliexpress-erhu/main/Samples/sus/erhu_a6_sus_rr1.wav) | AliExpress Erhu |
-
-### BARD GURDY, TWANG BOW and BARD's drone under the strings: a cello
+### TWANG BOW: a cello
 
 `SMP_CELLO`, held, 23,177 bytes.
 
@@ -114,14 +38,6 @@ to the recording's decay. A held bank keeps a note's start and a short stretch t
 | 60.0 | [C3_mf_d.wav](https://raw.githubusercontent.com/sfzinstruments/karoryfer-bigcat.cello/master/Samples/sus/C3_mf_d.wav) | Karoryfer x bigcat Cello |
 | 69.0 | [A3_mf_d.wav](https://raw.githubusercontent.com/sfzinstruments/karoryfer-bigcat.cello/master/Samples/sus/A3_mf_d.wav) | Karoryfer x bigcat Cello |
 | 72.0 | [C4_mf_d.wav](https://raw.githubusercontent.com/sfzinstruments/karoryfer-bigcat.cello/master/Samples/sus/C4_mf_d.wav) | Karoryfer x bigcat Cello |
-
-### BARD's low drone: a double bass, bowed
-
-`SMP_BASSBOW`, held, 2,461 bytes.
-
-| Note | Recording | Library |
-|---|---|---|
-| 48.0 | [c2_vl2_down.wav](https://raw.githubusercontent.com/sfzinstruments/karoryfer.meatbass/master/Samples/arco_looped/c2_vl2_down.wav) | Meatbass |
 
 ### TWANG HARP: a concert harp
 

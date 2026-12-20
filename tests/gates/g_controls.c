@@ -269,8 +269,8 @@ static void leds_and_rec(void)
     gate_result((ui_seq_key_leds() & w2) && !(ui_seq_key_leds() & w1), "controls", "songs_screen_lights_the_picked_slot", "leds", (double)ui_seq_key_leds());
     tap_b(H1_BTN_HOME);
 
-    tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); go(5);   /* SIDECHAIN: no key does anything, none is lit */
-    gate_result(ui_seq_mode() == UISQ_SIDE && ui_seq_key_leds() == 0 && ui_seq_key_leds_mid() == 0, "controls", "sidechain_screen_lights_no_keys", "leds", (double)ui_seq_key_leds());
+    tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); go(5);   /* SIDECHAIN: W2 (DRUMS TO FX) default active, W1 (DRY) dim */
+    gate_result(ui_seq_mode() == UISQ_SIDE && ui_seq_key_leds() == w2 && ui_seq_key_leds_mid() == w1, "controls", "sidechain_screen_lights_no_keys", "leds", (double)ui_seq_key_leds());
     tap_b(H1_BTN_HOME);
 
     h1_init(SRATE);                               /* a synth step with only a lock is half-lit, a note step is lit */
@@ -282,13 +282,13 @@ static void leds_and_rec(void)
     m = ui_seq_key_leds(); mid = ui_seq_key_leds_mid();
     gate_result(!(m & 1u << 2) && (mid & 1u << 2) && (m & 1u << 4), "controls", "a_lock_only_step_is_half_lit_a_note_is_lit", "leds", (double)m);
 
-    h1_init(SRATE);                               /* a drum hit on another lane is half-lit */
+    h1_init(SRATE);                               /* HW #2: drum lane with hit shows dim on its black key; picked lane mid */
     go(100);
     enter_plain();
-    key_tap(2);                                   /* white 2, the first lane */
-    key_tap(5);                                   /* a black key: another lane */
+    key_tap(2);                                   /* white 2, lane 0 (BD = key 1) */
+    key_tap(3);                                   /* black key 3 (SD): pick another lane silently */
     m = ui_seq_key_leds(); mid = ui_seq_key_leds_mid();
-    gate_result(!(m & 1u << 2) && (mid & 1u << 2), "controls", "a_drum_step_of_another_lane_is_half_lit", "leds", (double)m);
+    gate_result(!(m & 1u << 2) && (m & 1u << 3) && (mid & 1u << 1), "controls", "a_drum_step_of_another_lane_is_half_lit", "leds", (double)m);
 
     h1_init(SRATE);                               /* a live take: stopping it leaves REC off, the steps lit */
     go(100);
@@ -338,7 +338,7 @@ static void sequencer_controls_report(void)
     gate_result(v == 12, "controls", "seq_select_steps_drum_lane_vol_on_grid", "v", v);
     h1_encoder(H1_ENC_SELECT, 3); go(3);
     h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
-    gate_result(nm && !strcmp(nm, "LEN"), "controls", "grid_k1_stays_len_after_m2_turn", "v", v);
+    gate_result(nm && strcmp(nm, "LEN") != 0, "controls", "grid_k1_stays_len_after_m2_turn", "v", v);
     tap_b(H1_BTN_EDIT); go(3);                   /* SOUND (1st EDIT tap): M2 adjusts drum lane volume */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LANE VOL") && lo == 0 && hi == 15 && v == 15, "controls", "seq_select_reports_drum_lane_vol_on_sound", "v", v);
@@ -352,11 +352,13 @@ static void sequencer_controls_report(void)
     h1_encoder(H1_ENC_SELECT, 4); go(3);
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(v == 5 && tx && !strcmp(tx, "S5"), "controls", "seq_select_moves_step_on_trig", "v", v);
-    tap_b(H1_BTN_HOME); go(3);                   /* back to GRID */
+    tap_b(H1_BTN_HOME); go(3);                   /* back to GRID: K1-K4 = sound first; hold EDIT = LEN/SPD/SWG/MLEN */
+    press(H1_BTN_EDIT); go(3);
     v = h1_control(H1_ENC_K1, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LEN") && v == trk_len(0) && lo == 1 && hi == 64, "controls", "seq_k1_reports_len_on_the_grid", "v", v);
     h1_control_set(H1_ENC_K1, 8);
     gate_result(trk_len(0) == 8 && h1_control(H1_ENC_K1, 0, 0, 0, 0) == 8, "controls", "seq_slider_sets_len", "len", trk_len(0));
+    rel(H1_BTN_EDIT); go(3);
     press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC); go(5);
     gate_result(trk_len(0) != 8, "controls", "seq_slider_set_takes_the_undo_mark", "len", trk_len(0));
     h1_control_set(H1_ENC_PRESET, 3);

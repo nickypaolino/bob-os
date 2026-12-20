@@ -195,6 +195,7 @@ static uint32_t trk_hold_ms;
 #define FILL_GATE_MS  180u     /* ARP hold threshold before FILL fires (stops tap-to-ARP fill glitch) */
 #define LEN_SNAP_MS   380u     /* brief sticky detent pause at standard bar lengths 16, 32, 48, 64 */
 static uint8_t  bk_last_lane = 0xFFu;
+static uint8_t  bk_last_trk  = 0xFFu;
 static uint32_t bk_last_ms;
 static int8_t   bk_mute_idx = -1;
 static uint8_t  bk_mute_fired;
@@ -219,6 +220,10 @@ static uint8_t  chain_rnd_pat[SQ_NCHAIN], chain_rnd_rep[SQ_NCHAIN];
 static uint8_t  pat_clip_valid, pat_clip_src;
 static uint8_t  fx_sync_pat = 0xFFu, fx_base_valid, fx_redo_valid;
 static uint8_t  fx_base[4], fx_redo[4];
+static uint8_t  fx_song[4];                     /* shared master FX across unsaved patterns */
+static uint8_t  fx_prev[4], fx_mark[4];         /* last-frame knob value; per-pass baseline tick */
+static uint32_t fx_turn_ms[4];
+#define FX_PASS_MS 1200u                        /* knob idle this long -> next turn snaps tick to pre-turn value */
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 static int len_snap_step(int enc, int cur, int d)
 {
@@ -308,13 +313,22 @@ SMALL static void draw_grid(const UiSeqView *v)
         const SeqChain *ch = seq_chain_live();
         if (ch->chain_on && ch->chain_len > 0) {
             uint8_t idx = seq_cur_chain_idx();
+            uint8_t ppat = seq_playing() ? seq_cur_pat() : v->pat;
             if (idx >= ch->chain_len) idx = 0;
+            if (tr->is_drum) {
+                char *tp = u_puts(title, "T");
+                tp = u_puti(tp, (int)v->trk + 1);
+                tp = u_puts(tp, " ");
+                tp = u_puts(tp, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
+                if (SEQ_LMUTE(tr) >> v->lane & 1u)
+                    u_puts(tp, " M");
+            }
             p = u_puts(sub, "CHN ");
             p = u_puti(p, (int)idx + 1);
             p = u_puts(p, "/");
             p = u_puti(p, (int)ch->chain_len);
             p = u_puts(p, " ");
-            *p++ = (char)('A' + (v->pat & 3u));
+            *p++ = (char)('A' + (ppat & 3u));
             *p = 0;
         } else if (tr->is_drum) {
             p = u_puts(sub, insts[tr->inst]->algo[tr->algo]);
@@ -364,10 +378,7 @@ SMALL static void draw_grid(const UiSeqView *v)
         draw_tab_msg(nm);
     } else if (!away && edit_down && v->rec_mode != 2 &&
                (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 200u)) {
-        char nm[24];
-        p = u_puts(nm, "SOUND: ");
-        u_puts(p, tr->is_drum ? ui_seq_lane_name(tr->inst, tr->algo, v->lane) : insts[tr->inst]->name);
-        draw_tab_msg(nm);
+        draw_tab_msg("LENGTH + SPEED");
     } else if (v->rec_mode == 2 && armed) {
         draw_tab_msg("PLAY KEY TO START");
     } else {
@@ -418,8 +429,8 @@ SMALL static void draw_grid(const UiSeqView *v)
         if (play)   g_rect(x + 3.0f, play_y, 21.0f, 3.0f, 1.0f);
     }
 
-    if (!away && edit_down && v->hold_step == 0xFFu && v->rec_mode != 2 &&
-        (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 200u)) {
+    if (v->hold_step == 0xFFu && v->rec_mode != 2 &&     /* GRID K1-K4 = sound first; hold EDIT = LEN/SPEED/SWING/MLEN */
+        (away || !edit_down || (edit_down == 1 && (uint32_t)(seq_now_ms - edit_down_ms) < 200u))) {
         const InstDef *sdef = insts[tr->inst];
         uint8_t k[4];
         char num[4][8];
@@ -813,7 +824,7 @@ SMALL static void draw_song(const UiSeqView *v)
                  (song_load_arm == (int8_t)song_slot && seq_song_dirty()) ? "UNSAVED: HOLD 1S" :
                  song_hold >= 0 ? "HOLD 2S TO LOAD" : "SAVE 3S OR HOLD 2S", 11.5f, 224.0f, 1.0f, 1);
     }
-    g_text(120.0f, 165.0f, "STOP FIRST", 9.5f, 1.35f, 0.55f, 1);
+    g_text(120.0f, 165.0f, song_save_down == 1 ? "RELEASE TO CANCEL" : "STOP FIRST", 9.5f, 1.35f, 0.55f, 1);
     draw_strip4("SLOT", "1-2", "SAVE", "3S", "LOAD", "2S", "NEW", "REC X2");
 }
 
@@ -831,7 +842,13 @@ SMALL static void draw_side(const UiSeqView *v)
     if (gr < 0.995f)
         g_rect(17.0f, 87.0f, 206.0f * clampf((1.0f - gr) * 1.6f, 0.0f, 1.0f), 36.0f, 0.90f);
     g_text(120.0f, 142.0f, c[3] ? "ACTIVE" : "TURN K4 UP", 14.5f, 2.0f, 1.0f, 1);
-    g_text(120.0f, 164.0f, eng_sc_drum_fx() ? "W1 DRY   [W2 DRUM FX]" : "[W1 DRY]   W2 DRUM FX", 9.0f, 1.3f, 0.78f, 1);
+    {
+        int dfx = eng_sc_drum_fx();
+        g_text(60.0f, 162.0f, "W1 DRY", 9.0f, 1.3f, dfx ? 0.45f : 1.0f, 1);
+        g_text(168.0f, 162.0f, "W2 DRUMS TO FX", 9.0f, 1.3f, dfx ? 1.0f : 0.45f, 1);
+        if (!dfx) g_rect(36.0f, 173.5f, 48.0f, 2.0f, 0.95f);
+        else      g_rect(120.0f, 173.5f, 96.0f, 2.0f, 0.95f);
+    }
     p = u_puti(s0, (int)c[0] - 40); u_puts(p, "DB");
     p = u_puti(s1, c[1]); u_puts(p, ":1");
     u_puti(s2, (int)c[2] * 10);
@@ -871,7 +888,7 @@ SMALL static void draw_chain(const UiSeqView *v)
         if (cur) g_rect(x, 54.0f, 49.0f, 64.0f, 0.18f);
         draw_box(x, 54.0f, 49.0f, 64.0f, cur ? 2.4f : 1.0f, cur ? 1.0f : 0.45f);
         if (ch->pat_mfx_set >> i & 1u)
-            g_text(x + 44.0f, 57.0f, "FX*", 7.5f, 1.15f, 0.90f, 2);
+            g_text(x + 44.0f, 57.0f, "FX+", 7.5f, 1.15f, 0.90f, 2);
         g_text(x + 24.5f, 70.0f, nb, 20.0f, 2.8f, cur ? 1.0f : 0.65f, 1);
         if (i == playing_pat) g_text(x + 24.5f, 99.0f, "PLAY", 8.5f, 1.3f, 0.95f, 1);
         else if (i == next) g_text(x + 24.5f, 99.0f, "NEXT", 8.5f, 1.3f, 0.95f, 1);
@@ -1062,7 +1079,7 @@ SMALL void ui_seq_init(void)
     rec_down = 0; rec_hold_ms = 0;
     rec_clear_arm = rec_clear_restored = rec_tapped = 0; rec_tap_ms = 0;
     trk_hold = -1; trk_hold_used = 0;
-    bk_last_lane = 0xFFu; bk_last_ms = 0;
+    bk_last_lane = 0xFFu; bk_last_trk = 0xFFu; bk_last_ms = 0;
     bk_mute_idx = -1; bk_mute_fired = 0; bk_mute_ms = 0;
     len_hold_enc = len_hold_cnt = 0; len_hold_ms = 0;
     away = page_down = 0;
@@ -1129,6 +1146,8 @@ SMALL static void song_do(int save)
     h1_toast(b);
     uisq.pat = seq_chain_live()->start_pat;
     undo_tag = 0;
+    fx_sync_pat = 0xFFu; fx_base_valid = fx_redo_valid = 0;
+    chain_cur = chain_clr_arm = chain_rnd_valid = pat_clip_valid = 0;
 }
 
 SMALL static void algo_preview_stop(void)
@@ -1158,6 +1177,12 @@ SMALL void ui_seq_pat_fx_sync(void)
     p = ui_seq_pat();
     if (p != fx_sync_pat || !fx_base_valid) {
         const SeqChain *ch = seq_chain_live();
+        if (fx_base_valid && fx_sync_pat < SQ_NPAT && !(ch->pat_mfx_set >> fx_sync_pat & 1u))
+            for (i = 0; i < 4; i++)
+                fx_song[i] = m[i];               /* preserve unsaved pattern's live FX across switches */
+        else if (!fx_base_valid)
+            for (i = 0; i < 4; i++)
+                fx_song[i] = m[i];
         fx_sync_pat = p;
         fx_redo_valid = 0;
         if (ch->pat_mfx_set >> p & 1u) {
@@ -1165,16 +1190,32 @@ SMALL void ui_seq_pat_fx_sync(void)
                 m[i] = fx_base[i] = ch->pat_mfx[p][i];
         } else {
             for (i = 0; i < 4; i++)
-                fx_base[i] = m[i];
+                m[i] = fx_base[i] = fx_song[i];
+        }
+        for (i = 0; i < 4; i++) {
+            fx_mark[i] = fx_prev[i] = m[i];
+            fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;
         }
         fx_base_valid = 1;
+        return;
+    }
+    for (i = 0; i < 4; i++) {                    /* every new knob turn moves its tick to where it stood before */
+        if (m[i] == fx_prev[i])
+            continue;
+        if ((uint32_t)(seq_now_ms - fx_turn_ms[i]) >= FX_PASS_MS) {
+            fx_mark[i] = fx_prev[i];
+            if (!(seq_chain_live()->pat_mfx_set >> p & 1u))
+                fx_base[i] = fx_prev[i];         /* unsaved pattern: undo snaps back to the tick */
+        }
+        fx_turn_ms[i] = seq_now_ms;
+        fx_prev[i] = m[i];
     }
 }
 
 SMALL int ui_seq_pat_fx_base(int k)
 {
     if (!fx_base_valid || k < 0 || k >= 4) return -1;
-    return (int)fx_base[k];
+    return (int)fx_mark[k];
 }
 
 SMALL int ui_seq_pat_fx_dirty(void)
@@ -1197,12 +1238,17 @@ SMALL void ui_seq_pat_fx_reload(void)
         for (i = 0; i < 4; i++) {
             fx_redo[i] = m[i];
             m[i] = fx_base[i];
+            fx_mark[i] = fx_prev[i] = m[i];
+            fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;
         }
         fx_redo_valid = 1;
         h1_toast("FX RELOADED");
     } else if (fx_redo_valid) {
-        for (i = 0; i < 4; i++)
+        for (i = 0; i < 4; i++) {
             m[i] = fx_redo[i];
+            fx_mark[i] = fx_prev[i] = m[i];
+            fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;
+        }
         fx_redo_valid = 0;
         h1_toast("FX REDONE");
     } else {
@@ -1216,15 +1262,24 @@ SMALL void ui_seq_pat_fx_save(void)
     SeqChain *ch;
     uint8_t p;
     char tb[16];
-    int i;
+    int i, had;
     if (!m) return;
     p = ui_seq_pat();
     ch = seq_chain_work();
-    for (i = 0; i < 4; i++)
-        ch->pat_mfx[p][i] = fx_base[i] = m[i];
+    had = (ch->pat_mfx_set >> p & 1u) != 0;
+    if (had) {                                   /* stash overwritten snapshot so immediate undo can recover it */
+        for (i = 0; i < 4; i++)
+            fx_redo[i] = ch->pat_mfx[p][i];
+        fx_redo_valid = 1;
+    } else {
+        fx_redo_valid = 0;
+    }
+    for (i = 0; i < 4; i++) {
+        ch->pat_mfx[p][i] = fx_base[i] = fx_mark[i] = fx_prev[i] = m[i];
+        fx_turn_ms[i] = seq_now_ms - FX_PASS_MS;
+    }
     ch->pat_mfx_set |= (uint8_t)(1u << p);
     fx_base_valid = 1;
-    fx_redo_valid = 0;
     seq_chain_commit();
     u_puts(tb, "PAT A FX SAVED");
     tb[4] = (char)('A' + (p & 3u));
@@ -1881,7 +1936,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 uisq.mode = UISQ_GRID;
             }
             rec_tapped = 0;
-        } else if (rec_down == 1 && !rec_clear_restored && uisq.mode != UISQ_NONE &&
+        } else if (rec_down == 1 && !rec_clear_restored && uisq.mode != UISQ_NONE && !away &&
             (seq_now_ms < rec_down_ms || (uint32_t)(seq_now_ms - rec_down_ms) < 350u)) {
             if (uisq.mode == UISQ_SONG) {
                 rec_tapped = 1;
@@ -2348,6 +2403,8 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
     tr = &seq_live_pat(p)->trk[uisq.trk];
     if (uisq.mode == UISQ_GRID && tr->is_drum && (uisq.rec_mode != 2 || white_idx(key) >= 0))
         return 0;                                    /* drum GRID: W1-16 ALWAYS toggle steps (even while armed); BK1-11 live-record drums */
+    if (uisq.mode == UISQ_SOUND && tr->is_drum && black_idx(key) >= 0)
+        return 0;                                    /* black keys go through lane_tap(): 1st tap silent, 2nd tap preview */
     if (armed) {                                     /* the take starts on this note: it is step 1 */
         armed = 0;
         seq_play(1);
@@ -2356,9 +2413,7 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
     }
     if (tr->is_drum) {
         note = 60 + note % 12;                       /* (the pitch the pattern will play it at) */
-        if (uisq.mode == UISQ_SOUND) {               /* the black keys pick the drum, any key plays it */
-            if (black_idx(key) >= 0)
-                uisq.lane = BK_LANE[black_idx(key)];
+        if (uisq.mode == UISQ_SOUND) {               /* white keys play the drum the black keys picked */
             note = 60 + uisq.lane;
         } else if (uisq.rec_mode == 2) {
             if (black_idx(key) >= 0)                 /* (a black key is the drum it picks, as it is with REC off) */
@@ -2414,6 +2469,29 @@ SMALL static void step_toggle(uint8_t s)
     seq_commit_pat(uisq.pat);
 }
 
+/* Drum track black key: 1st tap picks silently, quick 2nd tap previews. Returns 0 if not a drum track. */
+SMALL static int lane_tap(int key, uint32_t ms)
+{
+    const SeqTrack *tr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+    uint8_t ln;
+    int preview;
+    if (!tr->is_drum)
+        return 0;
+    ln = BK_LANE[black_idx(key)];
+    preview = (uisq.trk == bk_last_trk && ln == bk_last_lane && (ms - bk_last_ms) <= BK_PREVIEW_MS);
+    uisq.lane = ln;
+    bk_last_trk = uisq.trk;
+    bk_last_lane = ln;
+    bk_last_ms = ms;
+    if (preview)
+        hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + uisq.lane, KEYVEL[opt[OPT_KEYVEL]]);
+    else if (away)
+        h1_toast(ui_seq_lane_name(tr->inst, tr->algo, ln));
+    if (uisq.mode == UISQ_EUCLID)
+        load_euc_preview();
+    return 1;
+}
+
 SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
 {
     int wi = white_idx(key);
@@ -2426,7 +2504,9 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         eng_punch_set(sq_punch_held);
         return 1;
     }
-    if (uisq.mode == UISQ_NONE || away) return 0;
+    if (uisq.mode == UISQ_NONE) return 0;
+    if (away)                                        /* overlay page over SEQ (e.g. PG_FX): drum black keys pick lane silently */
+        return down && black_idx(key) >= 0 && !(btn_held & (1u << H1_BTN_REC)) && lane_tap(key, ms);
     if (down && uisq.mode == UISQ_SONG && rec_down == 1) {
         rec_down = 4; rec_clear_arm = rec_clear_restored = 0; rec_hold_ms = 0; rec_tapped = 0;
         return 1;
@@ -2513,19 +2593,9 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         bk_mute_fired = 0;
         return 1;
     }
-    if (down && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG) && black_idx(key) >= 0 &&
-        seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
-        uint8_t ln = BK_LANE[black_idx(key)];
-        int preview = (ln == bk_last_lane && (ms - bk_last_ms) <= BK_PREVIEW_MS);
-        uisq.lane = ln;
-        bk_last_lane = ln;
-        bk_last_ms = ms;
-        if (preview)
-            hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + uisq.lane, KEYVEL[opt[OPT_KEYVEL]]);
-        if (uisq.mode == UISQ_EUCLID)
-            load_euc_preview();
+    if (down && (uisq.mode == UISQ_GRID || uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_SOUND) &&
+        black_idx(key) >= 0 && lane_tap(key, ms))
         return 1;
-    }
     if (!down && wi >= 0 && (held_keys >> wi & 1u)) {  /* a step key let go (GRID toggles; TRIG/COND only selects step) */
         uint16_t bit = (uint16_t)(1u << wi);
         if (held_here() && !((held_fresh | held_used) & bit) && ms - held_ms[wi] < STEP_TAP_MS)
@@ -2666,25 +2736,37 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             uint8_t avail[SQ_NPAT];
             int na = 0, j;
             chain_clr_arm = 0;
-            chain_rnd_len = ch->chain_len;
-            chain_rnd_on = ch->chain_on;
-            for (j = 0; j < SQ_NCHAIN; j++) {
-                chain_rnd_pat[j] = ch->chain[j];
-                chain_rnd_rep[j] = ch->chain_rep[j];
-            }
-            chain_rnd_valid = 1;
             for (j = 0; j < SQ_NPAT; j++)
                 if (seq_pat_has_notes((uint8_t)j))
                     avail[na++] = (uint8_t)j;
-            if (na == 0) { avail[0] = 0; avail[1] = 1; na = 2; }
-            else if (na == 1) { avail[1] = (uint8_t)((avail[0] + 1u) % SQ_NPAT); na = 2; }
+            if (na == 0) {
+                h1_toast("EMPTY PATTERNS");
+                return 1;
+            }
+            for (j = 1; j < na; j++) {                       /* anchor currently active pattern at avail[0] */
+                if (avail[j] == uisq.pat) {
+                    uint8_t tmp = avail[0];
+                    avail[0] = avail[j];
+                    avail[j] = tmp;
+                    break;
+                }
+            }
+            if (!chain_rnd_valid) {                          /* preserve original pre-RND chain across repeated re-rolls */
+                chain_rnd_len = ch->chain_len;
+                chain_rnd_on = ch->chain_on;
+                for (j = 0; j < SQ_NCHAIN; j++) {
+                    chain_rnd_pat[j] = ch->chain[j];
+                    chain_rnd_rep[j] = ch->chain_rep[j];
+                }
+                chain_rnd_valid = 1;
+            }
             ch->chain_len = 8;
             ch->chain_on = 1;
             ch->chain[0] = avail[0];
             ch->chain_rep[0] = 1;
             for (j = 1; j < 8; j++) {
                 uint32_t r = rng_next(&eng_rng);
-                ch->chain[j] = (j == 1 || ((j & 1) == 0 && (r & 1u))) ? avail[0] : avail[r % (uint32_t)na];
+                ch->chain[j] = (na == 1 || j == 1 || ((j & 1) == 0 && (r & 1u))) ? avail[0] : avail[r % (uint32_t)na];
                 ch->chain_rep[j] = 1;
             }
             chain_cur = 0;
@@ -2888,7 +2970,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             algo_prev_on   = 1;
             eng_post_sq(1, algo_prev_part, algo_prev_trk, algo_prev_note, 127);
         }
-    } else if ((uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && !away && edit_down && !held_here() && uisq.rec_mode != 2)) &&
+    } else if ((uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && !edit_down && !held_here() && uisq.rec_mode != 2)) &&
                enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
         uint8_t k[4], *s;
         undo_mark(UNDO_TAG(U_SOUND, uisq.trk, sound_lane(tr, uisq.lane)));
@@ -2975,10 +3057,13 @@ SMALL int ui_seq_encoder(int enc, int d)
                 int np = iclamp((int)ch->chain[sl] + d, 0, SQ_NPAT - 1);
                 ch->chain[sl] = (uint8_t)np;
                 uisq.pat = (uint8_t)np;
+                chain_rnd_valid = 0;
             } else {
                 int np = iclamp((int)uisq.pat + d, 0, SQ_NPAT - 1);
                 uisq.pat = (uint8_t)np;
                 ch->start_pat = (uint8_t)np;
+                if (seq_playing())
+                    seq_queue((uint8_t)np);
             }
             seq_chain_commit();
         } else if (enc == H1_ENC_K3 && ch->chain_len > 0) {  /* REP 1X / 2X / 4X / 8X */
@@ -2987,6 +3072,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             for (j = 0; j < 4; j++)
                 if (REPS[j] == ch->chain_rep[sl]) { ri = j; break; }
             ch->chain_rep[sl] = REPS[iclamp(ri + d, 0, 3)];
+            chain_rnd_valid = 0;
             seq_chain_commit();
         } else if (enc == H1_ENC_K4) {                       /* MODE: non-destructive SINGLE <-> CHAIN */
             uint8_t nxt = d > 0 ? 1u : 0u;
@@ -2994,6 +3080,8 @@ SMALL int ui_seq_encoder(int enc, int d)
                 ch->chain_on = nxt;
                 if (nxt && ch->chain_len > 0 && chain_cur >= ch->chain_len)
                     chain_cur = (uint8_t)(ch->chain_len - 1u);
+                if (!nxt)
+                    ch->start_pat = uisq.pat;
                 seq_queue(SQ_NPAT);
                 seq_chain_commit();
                 h1_toast(nxt ? "CHAIN ON" : "SINGLE LOOP");
@@ -3096,7 +3184,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         }
     } else if (enc == H1_ENC_ALGO) {
         val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = def->algo[tr->algo];
-    } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2 || (!away && edit_down)))) {
+    } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2 || !edit_down))) {
         uint8_t kn[4];                               /* the sound (held step lock, else track sound) */
         uint8_t at = held_here() ? (uisq.hold_step != 0xFFu ? uisq.hold_step : (uint8_t)(hold_page * 16u)) : uisq.step;
         sound_knobs(pat, uisq.trk, uisq.lane, kn);
@@ -3205,9 +3293,55 @@ static int trk_has_notes(const SeqPat *pat, int t)
     return 0;
 }
 
+/* Drum track black-key lane ladder: *pick = picked lane (calm mid), return = lanes with hits in pattern (dim).
+ * When skip_muted != 0 (TRACKS), muted lanes stay dark. */
+SMALL static uint32_t lane_leds(uint32_t *pick, int skip_muted)
+{
+    const SeqPat *pat = seq_live_pat(uisq.pat);
+    const SeqTrack *tr = &pat->trk[uisq.trk];
+    uint32_t m = 0, hit = 0, mute = 0;
+    int i;
+    *pick = 0;
+    if (!tr->is_drum)
+        return 0;
+    if (skip_muted)
+        mute = SEQ_LMUTE(tr);
+    for (i = 0; i < (int)tr->len; i++) {
+        const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)i);
+        if (stp && (stp->flags & SQF_NOTE))
+            hit |= stp->d.lane_mask;
+    }
+    hit &= ~mute;
+    for (i = 0; i < 11; i++) {
+        if (hit >> BK_LANE[i] & 1u)
+            m |= 1u << BK_KEY[i];
+        if (BK_LANE[i] == uisq.lane && !(mute >> BK_LANE[i] & 1u))
+            *pick = 1u << BK_KEY[i];
+    }
+    return m;
+}
+
+SMALL uint32_t ui_seq_away_lane_leds(uint32_t *hits, uint32_t *bk_mask)
+{
+    uint32_t pick = 0, m = 0, bkm = 0;
+    int i;
+    if (hits) *hits = 0;
+    if (bk_mask) *bk_mask = 0;
+    if (uisq.mode == UISQ_NONE || !away)
+        return 0;
+    if (!seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum)
+        return 0;
+    for (i = 0; i < 11; i++)
+        bkm |= 1u << BK_KEY[i];
+    m = lane_leds(&pick, 0);
+    if (hits) *hits = m;
+    if (bk_mask) *bk_mask = bkm;
+    return pick;
+}
+
 SMALL uint32_t ui_seq_key_leds(void)
 {
-    uint32_t m = 0;
+    uint32_t m = 0, pick = 0;
     const SeqPat *pat = seq_live_pat(uisq.pat);
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int i;
@@ -3222,24 +3356,30 @@ SMALL uint32_t ui_seq_key_leds(void)
             if (pat->trk[i].solo)
                 m |= 1u << SQ_WKEY[SQ_NTRK + i];     /* W9-16 bright accent: soloed track */
         }
-        return m;
+        lane_leds(&pick, 1);
+        return m | pick;
     }
     if (uisq.mode == UISQ_CHAIN) {
         const SeqChain *ch = seq_chain_live();
         m |= 1u << SQ_WKEY[uisq.pat & 3u];
         if (ch->chain_on && ch->chain_len > 0) {
-            uint8_t hi_slot = seq_playing() ? seq_cur_chain_idx() : chain_cur;
-            if (hi_slot < 8u && hi_slot < ch->chain_len)
-                m |= 1u << SQ_WKEY[8u + hi_slot];
+            if (chain_cur < 8u && chain_cur < ch->chain_len)
+                m |= 1u << SQ_WKEY[8u + chain_cur];
+            if (seq_playing()) {
+                uint8_t ps = seq_cur_chain_idx();
+                if (ps < 8u && ps < ch->chain_len)
+                    m |= 1u << SQ_WKEY[8u + ps];
+            }
         }
         return m;
     }
     if (uisq.mode == UISQ_SONG)                      /* the two slot keys: the picked one */
         return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
-    if (uisq.mode == UISQ_SIDE)                      /* W1 = DRUMS DRY (Opt C), W2 = DRUMS -> FX (Opt B) */
+    if (uisq.mode == UISQ_SIDE)                      /* W1 = DRUMS DRY, W2 = DRUMS TO FX */
         return 1u << SQ_WKEY[eng_sc_drum_fx() ? 1 : 0];
+    lane_leds(&m, 0);
     if (uisq.mode == UISQ_SOUND)
-        return 0;
+        return m;
     for (i = 0; i < 16; i++) {
         uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)i);
         const SeqStep *stp = seq_step_get(pat, uisq.trk, s);
@@ -3257,11 +3397,11 @@ SMALL uint32_t ui_seq_key_leds(void)
 SMALL uint32_t ui_seq_key_leds_mid(void)
 {
     const SeqPat *pat;
-    uint32_t m = 0;
+    uint32_t m = 0, pick = 0;
     int i;
     if (!ui_seq_active())
         return 0;
-    if (uisq.mode == UISQ_TRACKS) {                  /* empty heard tracks sit steady dim; drum BK LEDs stay off */
+    if (uisq.mode == UISQ_TRACKS) {                  /* empty heard tracks sit steady dim; unmuted drum hit lanes dim */
         int any = 0;
         pat = seq_live_pat(uisq.pat);
         for (i = 0; i < SQ_NTRK; i++)
@@ -3269,6 +3409,7 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
         for (i = 0; i < SQ_NTRK; i++)
             if (any ? pat->trk[i].solo : !pat->trk[i].mute)
                 m |= 1u << SQ_WKEY[i];
+        m |= lane_leds(&pick, 1);
         return m & ~ui_seq_key_leds();
     }
     if (uisq.mode == UISQ_CHAIN) {                   /* Gentle dim guide: W1-4 A..D, plus W5-7 & W9-16 in CHAIN */
@@ -3292,8 +3433,11 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
                 m |= 1u << SQ_WKEY[i];
         return m;
     }
+    if (uisq.mode == UISQ_SIDE)                      /* dim unselected W1/W2 option so both choices are visible */
+        return 1u << SQ_WKEY[eng_sc_drum_fx() ? 0 : 1];
+    m = lane_leds(&pick, 0);
     if (uisq.mode != UISQ_GRID)
-        return 0;
+        return m & ~ui_seq_key_leds();
     pat = seq_live_pat(uisq.pat);
     if (opt[OPT_LEDS] != 3)                          /* NO BEAT (3): hide constant 1/5/9/13 dim guides for pure step contrast */
         for (i = 0; i < 16; i += 4)
@@ -3307,13 +3451,13 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     return m & ~ui_seq_key_leds();
 }
 
-/* Ultra-dim steady tier: currently unused (all drum BK LEDs off for crisp white-key contrast) */
+/* Ultra-dim steady tier: currently unused (drum lanes use mid/dim ladder for reliable FM-1 visibility) */
 SMALL uint32_t ui_seq_key_leds_ulow(void)
 {
     return 0;
 }
 
-/* Bright accent tier ONLY: single moving playhead on GRID/TRIG/EUCLID, or soloed keys on TRACKS.
+/* Bright accent tier ONLY: single moving playhead on GRID/TRIG/EUCLID, soloed keys on TRACKS, playing slot on PATTERNS.
  * All other active keys use the calm mid tier (~8%) on hardware to eliminate glare. */
 SMALL uint32_t ui_seq_key_leds_hi(void)
 {
@@ -3327,6 +3471,15 @@ SMALL uint32_t ui_seq_key_leds_hi(void)
             if (pat->trk[i].solo)
                 m |= 1u << SQ_WKEY[SQ_NTRK + i];
         return m;
+    }
+    if (uisq.mode == UISQ_CHAIN) {
+        const SeqChain *ch = seq_chain_live();
+        if (ch->chain_on && seq_playing()) {
+            uint8_t ps = seq_cur_chain_idx();
+            if (ps < 8u && ps < ch->chain_len)
+                return 1u << SQ_WKEY[8u + ps];
+        }
+        return 0;
     }
     if ((uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_EUCLID) &&
         uisq.play_step != 0xFFu && (uisq.play_step >> 4) == uisq.page) {

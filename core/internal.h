@@ -406,7 +406,9 @@ void eng_sc_set(const ScParams *p);
 f32 eng_sc_gr(void);
 void eng_sc_drum_fx_set(int on);                 /* Post-FX sidechain routing: 0 = Option C (dry drums clean), 1 = Option B (dry drums feed master FX) */
 int eng_sc_drum_fx(void);
-void fx_set_dry_tap(const f32 *l, const f32 *r); /* optional dry-drum tap into master ECHO/SPACE (Post-FX Option B) */
+f32 fx_sc_mix(void);                             /* smoothed MIX; 0 when sidechain has faded out */
+void fx_tone_fold(f32 s[2][2]);                  /* fold split drum TONE state back into main bus on merge */
+void fx_set_dry_tap(const f32 *m);               /* optional high-passed mono dry-drum tap into master ECHO/SPACE */
 void eng_punch_set(uint8_t mask);                /* hold-to-engage master punch-in FX bitmask (0 = off) */
 void eng_post_sq(int on, int part, int trk, int note, int vel);   /* a note on a sequencer track's part, not the hand's */
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));

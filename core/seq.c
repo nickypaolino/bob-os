@@ -43,6 +43,7 @@ static volatile uint8_t queued = SQ_NPAT;    /* the pattern to move to at the en
 static uint8_t  cur_pat;
 static uint8_t  cur_chain_idx;
 static uint8_t  cur_chain_rep;
+static uint8_t  chain_entered;
 static uint32_t master_tick;
 static uint32_t mpos;
 static uint32_t pat_loop;
@@ -298,6 +299,7 @@ SMALL void seq_init(void)
     queued = SQ_NPAT;
     cur_chain_idx = 0;
     cur_chain_rep = 0;
+    chain_entered = 0;
     master_tick = 0;
     mpos = 0;
     pat_loop = 0;
@@ -898,7 +900,8 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)   /* c
 #define SONG_STEP 14
 #define SONG_PAT_MAX (2 + SQ_NTRK * SONG_TRK + 1 + SQ_NSOUND * 5 + 1 + SONG_EUC * 5 + 1 + SQ_NACTIVE * SONG_STEP + SQ_NLOCKS * 2)
 #define SONG_TOP 28
-typedef char a_song_part_fits[SONG_HDR + SONG_TOP + 2 * SONG_PAT_MAX <= SQ_PART_MAX ? 1 : -1];
+#define SONG_TOP_V10_EXTRA 34                    /* chain_on(1) + chain_rep[16] + pat_mfx_set(1) + pat_mfx[4][4] */
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2 * SONG_PAT_MAX <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
 static seq_write_fn song_wr;
@@ -1261,7 +1264,8 @@ void seq_play(int on)
         pat_loop = 0;
         cur_chain_idx = 0;
         cur_chain_rep = 0;
-        cur_pat = (ch->chain_on && ch->chain_len > 0) ? ch->chain[0] : ch->start_pat;
+        chain_entered = (uint8_t)(ch->chain_on && ch->chain_len > 0);
+        cur_pat = chain_entered ? ch->chain[0] : ch->start_pat;
         prefired = 0;
         prefired_next = 0;
         zero_bytes(prev_cond_ok, (uint32_t)sizeof(prev_cond_ok));
@@ -1300,6 +1304,8 @@ static int32_t step_fire_tick(const SeqPat *pat, const SeqStep *stp, uint32_t s,
 static uint8_t next_pattern_of(const SeqChain *ch)
 {
     if (ch->chain_on && ch->chain_len > 0) {
+        if (!chain_entered)
+            return ch->chain[0];
         uint8_t idx = cur_chain_idx < ch->chain_len ? cur_chain_idx : 0u;
         uint8_t want = ch->chain_rep[idx] ? ch->chain_rep[idx] : 1u;
         if (cur_chain_rep + 1u < want)
@@ -1503,15 +1509,23 @@ static void tick_one(seq_fire_fn cb, void *ctx)
             cur_chain_rep = 0u;
             pat_loop = 0u;
         } else if (ch->chain_on && ch->chain_len > 0) {
-            uint8_t idx = cur_chain_idx < ch->chain_len ? cur_chain_idx : 0u;
-            uint8_t want = ch->chain_rep[idx] ? ch->chain_rep[idx] : 1u;
-            if (++cur_chain_rep >= want) {
+            if (!chain_entered) {
+                cur_chain_idx = 0u;
                 cur_chain_rep = 0u;
-                cur_chain_idx = (uint8_t)((idx + 1u) % ch->chain_len);
-                cur_pat = ch->chain[cur_chain_idx];
+                cur_pat = ch->chain[0];
+                chain_entered = 1u;
+            } else {
+                uint8_t idx = cur_chain_idx < ch->chain_len ? cur_chain_idx : 0u;
+                uint8_t want = ch->chain_rep[idx] ? ch->chain_rep[idx] : 1u;
+                if (++cur_chain_rep >= want) {
+                    cur_chain_rep = 0u;
+                    cur_chain_idx = (uint8_t)((idx + 1u) % ch->chain_len);
+                    cur_pat = ch->chain[cur_chain_idx];
+                }
             }
             pat_loop = switching ? 0u : (pat_loop + 1u);
         } else {
+            chain_entered = 0u;
             cur_chain_rep = 0u;
             pat_loop++;
         }

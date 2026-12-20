@@ -2205,7 +2205,9 @@ static uint16_t sq_ring[2];                      /* blocks the reverb and delay 
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static uint32_t sc_seen;                         /* the sequencer's four sidechain numbers as last taken up */
-static uint8_t  sc_drum_fx;                      /* 0 = Option C (dry drums bypass master FX), 1 = Option B (dry drums feed master FX) */
+static f32 sc_tap[CTRL], sc_tap_lp[2], sc_tap_g; /* drums' feed to ECHO and SPACE: L+R, 180 Hz HPF, smooth crossfade */
+static uint8_t  sc_was_split;                    /* drums were on their own bus in the last block */
+static uint8_t  sc_drum_fx;                      /* 0 = W1 DRUMS DRY, 1 = W2 DRUMS TO FX (default) */
 #define SC_SEEN_DEF (20u | 4u << 8 | 11u << 16)
 static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
@@ -2675,7 +2677,21 @@ static void block(f32 *L, f32 *R)
         L[n] = R[n] = 0.0f;
     int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0;
     sc_take();
-    const f32 sc_on = sc.mix;
+    const int sc_duck = sc.mix > 0.0f || fx_sc_mix() > 0.0f;
+    /* Keep drums on their own bus while sidechain works, or under master FX when ECHO/SPACE is active
+     * so W1 (dry) and W2 (180 Hz HPF feed) behave identically at MIX=0 and MIX>0 with zero transition pop. */
+    const int sc_split = sc.src >= 0 && sc.src < NTRK &&
+                         (sc_duck || ((eng_master_fx() || mfx_tail) && (mfx[0] || mfx[2])));
+    if (sc_was_split && !sc_split) {             /* merge back into mix: fold filter states so sum never jumps */
+        sub_l += sc_sub_l;
+        sub_r += sc_sub_r;
+        sc_sub_l = sc_sub_r = 0.0f;
+        fx_tone_fold(sc_tone_s);
+        sc_tap_lp[0] = sc_tap_lp[1] = 0.0f;
+    }
+    if (!sc_was_split)
+        sc_tap_g = sc_drum_fx ? 1.0f : 0.0f;
+    sc_was_split = (uint8_t)sc_split;
     const SeqPat *tp = trk_pat();
     for (i = 0; i < 2; i++)
         if (sq_ring[i]) sq_ring[i]--;
@@ -2686,7 +2702,7 @@ static void block(f32 *L, f32 *R)
     if (any_r || any_d)
         for (n = 0; n < CTRL; n++)
             sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
-    if (sc_on > 0.0f)
+    if (sc_duck || sc_split)
         for (n = 0; n < CTRL; n++)
             sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
     for (i = 0; i < NVOICE; i++)
@@ -2991,7 +3007,7 @@ static void block(f32 *L, f32 *R)
                         rv = trk_send[st_t][0] * r->ig;
                         dl = trk_send[st_t][1] * r->ig;
                     }
-                    if (sc_on > 0.0f && (t == sc.src || (sc.src == 0 && is_drum(inst))) &&
+                    if (sc_duck && (t == sc.src || (sc.src == 0 && is_drum(inst))) &&
                         (!is_drum(inst) || (v->note % 12) == 0))
                         key = g * r->ig * 1.8f * exp2fx(-v->age * 36.07f); /* 40 ms transient key window on BD */
                     if (rv != 0.0f || dl != 0.0f || key != 0.0f) {
@@ -3054,7 +3070,7 @@ static void block(f32 *L, f32 *R)
                     g += dg;
                 }
             }
-            if (sc_on > 0.0f && sc.src >= 0 && is_drum(inst)) {
+            if (sc_split && is_drum(inst)) {
                 for (n = 0; n < CTRL; n++) {     /* T1+T2 dry drums bypass sidechain so kicks/hats stay 100% punchy */
                     sc_dl[n] += bl[n];
                     sc_dr[n] += br[n];
@@ -3108,7 +3124,7 @@ static void block(f32 *L, f32 *R)
         L[n] = x - sub_l;
         R[n] = y - sub_r;
     }
-    if (sc_on > 0.0f && sc.src >= 0 && sc.src < NTRK) {
+    if (sc_split) {
         for (n = 0; n < CTRL; n++) {
             f32 x = sc_dl[n], y = sc_dr[n];
             sc_sub_l += SUB_K * (x - sc_sub_l);
@@ -3122,7 +3138,7 @@ static void block(f32 *L, f32 *R)
 
     {
         uint32_t w = scope_w;
-        const int add_sc = sc_on > 0.0f && sc.src >= 0 && sc.src < NTRK;
+        const int add_sc = sc_split;
         for (n = 0; n < CTRL; n++) {
             f32 xl = L[n] + (add_sc ? sc_dl[n] : 0.0f), xr = R[n] + (add_sc ? sc_dr[n] : 0.0f);
             f32 m = (xl + xr) * 0.5f, am = absf(m);
@@ -3148,7 +3164,7 @@ static void block(f32 *L, f32 *R)
     {
         const InstParams *fip;
         uint8_t tone_fx3;
-        const int keyed = (sc_on > 0.0f && sc.src >= 0 && sc.src < NTRK);
+        const int keyed = sc_split;
         if (eng_master_fx() || mfx_tail) {
             int k;
             for (k = 0; k < 4; k++)
@@ -3178,22 +3194,33 @@ static void block(f32 *L, f32 *R)
         tone_fx3 = fip->fx[3];
         if (keyed) {
             H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, tone_fx3);
-            fx_set_dry_tap(sc_drum_fx ? sc_dl : 0, sc_drum_fx ? sc_dr : 0);
+            if (sc_drum_fx || sc_tap_g > 0.0005f) {
+                /* 2-pole 180 Hz HPF on W2 drum FX feed: keeps kick sub-bass out of reverb/delay mud & limiter */
+                const f32 hk = onepole_k(1.0f / (H1_TAU * 180.0f), SR), to = sc_drum_fx ? 1.0f : 0.0f;
+                for (n = 0; n < CTRL; n++) {
+                    f32 x = sc_dl[n] + sc_dr[n];
+                    sc_tap_lp[0] += (x - sc_tap_lp[0]) * hk;
+                    x -= sc_tap_lp[0];
+                    sc_tap_lp[1] += (x - sc_tap_lp[1]) * hk;
+                    sc_tap_g += (to - sc_tap_g) * 0.003f;   /* ~8 ms smooth W1/W2 crossfade */
+                    sc_tap[n] = (x - sc_tap_lp[1]) * sc_tap_g;
+                }
+                fx_set_dry_tap(sc_tap);
+            } else {
+                sc_tap_g = sc_tap_lp[0] = sc_tap_lp[1] = 0.0f;
+                fx_set_dry_tap(0);
+            }
         } else {
-            fx_set_dry_tap(0, 0);
-            if (!(sc_on > 0.0f))
-                sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
+            fx_set_dry_tap(0);
         }
         H1_FAR(fx_block)(L, R, fip, bpm);
-        if (sc_on > 0.0f) {
+        if (sc_duck)
             H1_FAR(fx_sc_block)(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
-            if (keyed) {
-                for (n = 0; n < CTRL; n++) {
-                    L[n] += sc_dl[n];
-                    R[n] += sc_dr[n];
-                }
+        if (keyed)
+            for (n = 0; n < CTRL; n++) {
+                L[n] += sc_dl[n];
+                R[n] += sc_dr[n];
             }
-        }
     }
     if (punch_mask || fx_punch_active())
         fx_punch_block(L, R, punch_mask, bpm);
@@ -3385,9 +3412,12 @@ SMALL void eng_init(uint32_t sample_rate)
     locks_off();
     view_pat = 0;
     sc_seen = SC_SEEN_DEF;
-    sc_drum_fx = 0;
+    sc_drum_fx = 1;                              /* W2 DRUMS TO FX default (180 Hz HPF'd drum feed) */
+    sc_was_split = 0;
+    sc_tap_lp[0] = sc_tap_lp[1] = sc_tap_g = 0.0f;
+    sc_sub_l = sc_sub_r = 0.0f;
     sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
-    fx_set_dry_tap(0, 0);
+    fx_set_dry_tap(0);
     sc.src = 0; sc.thresh = exp2fx((20.0f - 40.0f) * 0.1661f); sc.ratio = 4.0f; sc.attack_ms = 0.8f; sc.release_ms = 110.0f; sc.mix = 0.0f;
     punch_mask = 0;
     lay_fx_on = mfx_set = mfx_open = 0;

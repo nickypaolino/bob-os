@@ -82,3 +82,4 @@ void     ui_seq_pat_fx_save(void);       /* store live master FX onto active pat
 int      ui_seq_pat_fx_base(int k);      /* saved FX baseline 0..100 (or -1 if none) for PG_FX ticks */
 int      ui_seq_pat_fx_dirty(void);      /* 1 if live master FX differs from active pattern's baseline */
 uint8_t  ui_seq_pat(void);               /* currently viewed/active pattern 0..3 */
+uint32_t ui_seq_away_lane_leds(uint32_t *hits, uint32_t *bk_mask); /* PG_FX away-mode drum black-key ladder */

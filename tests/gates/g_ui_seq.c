@@ -360,9 +360,10 @@ static void lane_mute(void)
     tap_b(H1_BTN_PLAY);
     gate_result(triggers() - n0 == 1u, "ui_seq", "muted_lane_is_silent_the_other_plays", "starts", triggers() - n0);
     tap_b(H1_BTN_SEL);
-    /* Wave 1 LED fix: drum BK keys stay dark on TRACKS for white-key contrast; lane mute state is still active */
+    /* HW #2 + TRACKS drum ladder: muted lane (key 3 = SD) stays dark; unmuted lane with hit (key 1 = BD) is lit */
     gate_result((SEQ_LMUTE(&seq_live_pat(0)->trk[0]) >> 2 & 1u) == 1u &&
-                !((ui_seq_key_leds() | ui_seq_key_leds_mid() | ui_seq_key_leds_ulow()) & ((1u << 3) | (1u << 1))) &&
+                !((ui_seq_key_leds() | ui_seq_key_leds_mid()) & (1u << 3)) &&
+                ((ui_seq_key_leds() | ui_seq_key_leds_mid()) & (1u << 1)) != 0u &&
                 ((ui_seq_key_leds() | ui_seq_key_leds_mid()) & (1u << 0)) != 0u,
                 "ui_seq", "muted_lane_is_shown_on_its_key", "leds", (double)(ui_seq_key_leds() | ui_seq_key_leds_mid()));
     h1_key(3, 1); go(12); h1_key(3, 0); go(3);    /* >=180 ms press again: unmuted */

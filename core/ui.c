@@ -1673,7 +1673,7 @@ static SMALL void draw_page(void)
     f32 intro = ease_out(page_t / 0.22f);
     /* Proposal B v2 Header (y = 5..21): bold 16 px title + consistent top-right T1..T8 <INST> context */
     g_text(6.0f, 5.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
-    if (page != PG_RESET) {
+    if (page != PG_RESET && !(page == PG_FX && eng_master_fx())) {
         uint8_t ti, ta;
         int trk = -1;
         ui_seq_track(&ti, &ta);
@@ -1700,8 +1700,8 @@ static SMALL void draw_page(void)
         if (eng_master_fx()) {
             char fx_hdr[16];
             int dirty_fx = ui_seq_pat_fx_dirty();
-            put_s(fx_hdr, dirty_fx ? "MOD · PAT A" : "PAT A FX");
-            fx_hdr[dirty_fx ? 10 : 4] = (char)('A' + (ui_seq_pat() & 3u));
+            put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
+            fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
             g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.55f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
         }
         ui_draw_pills(27.0f, FX_TABS, 2, 0);
@@ -1736,6 +1736,8 @@ static SMALL void draw_page(void)
     }
     /* Shared Proposal B v2 hairline (y = 188) matching every sequencer screen */
     g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
+    if (page == PG_FX && eng_master_fx())
+        g_text(120.0f, 174.0f, "OCT+ SAVE  REC+EDIT UNDO", 8.5f, 1.25f, 0.55f * intro, 1);
     /* Proposal B v3 unified sliders (y = 60..166, ink 59..171) + bottom strip (labels y=193.5, values y=215).
      * Active column dimming (1.0 vs 0.74) shows last-touched knob without bottom underline bars. */
     for (i = 0; i < 4; i++) {
@@ -1793,7 +1795,7 @@ static SMALL char *put_tenths(char *d, int v10)
 /* Not SMALL: it only runs with the HUD on, and a measuring tool should not itself be slow code. Two lines:
  *   F fps  A audio avg/max %  O overran blocks  V voices sounding/cap  C cores
  *   D draw ms  S send ms  W core-2 wait us a block  K core-2 stack free  B KB a frame */
-static SMALL void draw_perf_hud(void)
+static void draw_perf_hud(void)
 {
     char b[48], *p;
     p = put_s(b, "F"); p = put_i(p, perf.fps);
@@ -2080,14 +2082,18 @@ SMALL uint32_t h1_key_leds_mid(void)
 {
     if (opt[OPT_LEDS] == 4)                      /* ALL LO: every unlit key glows softly at dim/low */
         return ALL_KEYS_MASK & ~h1_key_leds();
-    if (opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6)
+    if (!ui_seq_active() && (opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6))
         return 0u;
+    if (!ui_seq_active() && page == PG_FX && ui_seq_away()) {
+        uint32_t hits = 0, bkm = 0, pick = ui_seq_away_lane_leds(&hits, &bkm);
+        return hits & ~pick;
+    }
     return ui_seq_key_leds_mid();
 }
 SMALL uint32_t h1_key_leds_ulow(void) { return ui_seq_key_leds_ulow(); }
 SMALL uint32_t h1_key_leds_hi(void)
 {
-    if (opt[OPT_LEDS] == 6)                      /* ALL HI: all 27 keys always bright */
+    if (!ui_seq_active() && opt[OPT_LEDS] == 6)  /* ALL HI: all 27 keys always bright (non-SEQ only so grids stay legible) */
         return ALL_KEYS_MASK;
     return ui_seq_active() ? ui_seq_key_leds_hi() : 0u;
 }
@@ -2100,7 +2106,7 @@ int      h1_play_red(void)
 SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
-    if (opt[OPT_LEDS] == 5)                      /* ALL MED: all 27 keys calm medium (playhead/solo still pop via hi) */
+    if (!ui_seq_active() && opt[OPT_LEDS] == 5)  /* ALL MED: all 27 keys calm medium (non-SEQ only so grids stay legible) */
         return ALL_KEYS_MASK;
     if (ui_seq_active()) {
         if (opt[OPT_LEDS] == 2 && ui_seq_mode() == UISQ_SOUND) {
@@ -2110,6 +2116,11 @@ SMALL uint32_t h1_key_leds(void)
                 return scale_key_mask();
         }
         return ui_seq_key_leds();
+    }
+    if (page == PG_FX && ui_seq_away() && opt[OPT_LEDS] <= 3) {
+        uint32_t hits = 0, bkm = 0, pick = ui_seq_away_lane_leds(&hits, &bkm);
+        if (bkm)
+            return (eng_sounding_lo() & ~bkm) | pick;
     }
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
