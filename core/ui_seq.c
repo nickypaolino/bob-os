@@ -204,6 +204,12 @@ static uint32_t len_hold_ms;
 static uint8_t  ctl_no_accel;                    /* set during ui_seq_control_set so sliders step by 1 */
 static uint8_t  side_from_home;                  /* 1 when SIDECHAIN was opened by FX, FX from HOME */
 static uint8_t  tracks_from_home;                /* 1 when TRACKS was opened by SEL from HOME */
+static uint8_t  songs_from_home;                 /* 1 when SONGS was opened by SAVE from HOME/standalone */
+static uint8_t  away, edit_down;
+static uint32_t edit_down_ms;                    /* timestamp when EDIT went down for >=120ms GRID SOUND preview */
+static uint8_t  rec_clr_valid, rec_clr_kind, rec_clr_pat, rec_clr_target;
+static uint8_t  algo_prev_on, algo_prev_part, algo_prev_trk, algo_prev_note;
+static uint32_t algo_prev_ms;
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 static int len_snap_step(int enc, int cur, int d)
 {
@@ -334,6 +340,12 @@ SMALL static void draw_grid(const UiSeqView *v)
         p = u_puts(nm, "S"); if (v->hold_step + 1u < 10u) *p++ = '0';
         p = u_puti(p, (int)v->hold_step + 1); u_puts(p, " LOCKS");
         draw_tab_msg(nm);
+    } else if (!away && edit_down && v->rec_mode != 2 &&
+               (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 120u)) {
+        char nm[24];
+        p = u_puts(nm, "SOUND: ");
+        u_puts(p, tr->is_drum ? ui_seq_lane_name(tr->inst, tr->algo, v->lane) : insts[tr->inst]->name);
+        draw_tab_msg(nm);
     } else if (v->rec_mode == 2 && armed) {
         draw_tab_msg("PLAY KEY TO START");
     } else {
@@ -384,6 +396,19 @@ SMALL static void draw_grid(const UiSeqView *v)
         if (play)   g_rect(x + 3.0f, play_y, 21.0f, 3.0f, 1.0f);
     }
 
+    if (!away && edit_down && v->hold_step == 0xFFu && v->rec_mode != 2 &&
+        (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 120u)) {
+        const InstDef *sdef = insts[tr->inst];
+        uint8_t k[4];
+        char num[4][8];
+        g_rect(4.0f, 188.0f, 232.0f, 50.0f, 0.14f);
+        draw_box(4.0f, 188.0f, 232.0f, 50.0f, 1.4f, 0.72f);
+        sound_knobs(pat, v->trk, v->lane, k);
+        for (i = 0; i < 4; i++)
+            u_puti(num[i], k[i]);
+        draw_strip4(sdef->knob[0], num[0], sdef->knob[1], num[1], sdef->knob[2], num[2], sdef->knob[3], num[3]);
+        return;
+    }
     if (v->hold_step != 0xFFu || v->rec_mode == 2) { /* held step or LIVE REC: sound locks */
         const InstDef *def = insts[tr->inst];
         const int held = (v->hold_step != 0xFFu);
@@ -901,7 +926,7 @@ static struct {
 
 static uint8_t picked;                  /* a pattern other than the playing one was tapped: it stays shown */
 static uint8_t full_seen;               /* seq_full_count() last said */
-static uint8_t away;                    /* on a page */
+/* away declared above */
 static uint8_t page_down;               /* a page button is down: btn + 1. It opens on the way up (FX: unless it punched) */
 
 static uint8_t chain_tap;      /* SEQ went down on the chain screen and no key has been used since */
@@ -909,7 +934,7 @@ static uint8_t chain_keys;     /* keys tapped in this hold of SEQ: the first sta
 
 static uint8_t want_chain;     /* SEQ went down off the patterns screen: a single tap goes there */
 static uint8_t page_picked;    /* OCT- / OCT+ chose the page while playing: it stays put */
-static uint8_t edit_down;      /* EDIT: 1 down with nothing else since (a tap on the way up), 2 used */
+/* edit_down declared above */
 
 /* Step keys held on the grid (a bit a white key, the steps of hold_page on hold_trk). A held step takes the knobs as
  * locks; a tap of one that was there takes it out, on the way up */
@@ -959,7 +984,8 @@ SMALL void ui_seq_init(void)
     bk_mute_idx = -1; bk_mute_fired = 0; bk_mute_ms = 0;
     len_hold_enc = len_hold_cnt = 0; len_hold_ms = 0;
     away = page_down = 0;
-    side_from_home = tracks_from_home = arp_down = 0;
+    side_from_home = tracks_from_home = songs_from_home = arp_down = 0;
+    rec_clr_valid = algo_prev_on = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
     uisq.trk = 0;
@@ -1017,9 +1043,19 @@ SMALL static void song_do(int save)
     undo_tag = 0;
 }
 
+SMALL static void algo_preview_stop(void)
+{
+    if (algo_prev_on) {
+        eng_post_sq(0, algo_prev_part, algo_prev_trk, algo_prev_note, 0);
+        algo_prev_on = 0;
+    }
+}
+
 SMALL void ui_seq_tick(uint32_t now_ms)
 {
     seq_now_ms = now_ms;
+    if (algo_prev_on && now_ms - algo_prev_ms >= 70u)
+        algo_preview_stop();
     if (arp_down && !fill_down && now_ms - arp_down_ms >= FILL_GATE_MS) {
         fill_down = 1;
         seq_set_fill(1);
@@ -1131,7 +1167,7 @@ SMALL void ui_seq_open_side(int from_home)
     held_drop();
     uisq.mode = UISQ_SIDE;
     side_from_home = (uint8_t)(from_home ? 1 : 0);
-    tracks_from_home = 0;
+    tracks_from_home = songs_from_home = 0;
 }
 SMALL void ui_seq_open_tracks(int from_home)
 {
@@ -1141,8 +1177,21 @@ SMALL void ui_seq_open_tracks(int from_home)
     held_drop();
     uisq.mode = UISQ_TRACKS;
     tracks_from_home = (uint8_t)(from_home ? 1 : 0);
-    side_from_home = 0;
+    side_from_home = songs_from_home = 0;
 }
+SMALL void ui_seq_open_songs(int from_home)
+{
+    away = 0;
+    held_drop();
+    uisq.mode = UISQ_SONG;
+    song_ask = 0;
+    rec_down = 0;
+    rec_hold_ms = 0;
+    song_look();
+    songs_from_home = (uint8_t)(from_home ? 1 : 0);
+    side_from_home = tracks_from_home = 0;
+}
+SMALL int ui_seq_songs_from_home(void) { return uisq.mode == UISQ_SONG && songs_from_home; }
 SMALL void ui_seq_step_track(int d)
 {
     uint8_t tl, max_pg;
@@ -1325,6 +1374,7 @@ SMALL static void live_locks(void)
 
 SMALL static void undo_mark(uint32_t tag)
 {
+    rec_clr_valid = 0;
     if (!tag || tag != undo_tag)
         seq_undo_push(uisq.pat);
     undo_tag = tag;
@@ -1336,6 +1386,7 @@ SMALL static void undo(void)
 {
     int p = seq_undo_pat();
     undo_tag = 0;
+    rec_clr_valid = 0;
     take_undone = uisq.rec_mode == 2;
     if (p < 0 || !seq_undo_pop((uint8_t)p)) {
         h1_toast("NOTHING TO UNDO");
@@ -1548,7 +1599,9 @@ SMALL void ui_seq_toggle(void)
     seq_set_fill(0);
     away = page_down = 0;
     chain_tap = 0;
-    side_from_home = tracks_from_home = arp_down = 0;
+    side_from_home = tracks_from_home = songs_from_home = arp_down = 0;
+    rec_clr_valid = 0;
+    algo_preview_stop();
 }
 
 SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
@@ -1635,6 +1688,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 side_from_home = 0;
                 return 3;                        /* back to HOME's PG_FX */
             }
+            if (uisq.mode == UISQ_SONG && songs_from_home) {
+                uisq.mode = UISQ_NONE;
+                songs_from_home = 0;
+                return 3;                        /* opened SONGS from HOME: page buttons return to standalone pages */
+            }
             return 2;
         }
         return 1;
@@ -1678,6 +1736,21 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             }
         } else {
             if (btn == H1_BTN_REC) return 1;
+            if (btn == H1_BTN_SAVE && !ui_reset_armed()) {
+                away = 0; want_chain = 0;
+                uisq.mode = UISQ_SONG;
+                held_drop();
+                song_ask = 0;
+                rec_down = 0; rec_hold_ms = 0;
+                song_look();
+                return 1;
+            }
+            if (btn == H1_BTN_EDIT) {
+                away = 0; want_chain = 0; edit_down = 0;
+                held_drop();
+                uisq.mode = UISQ_GRID;
+                return 1;
+            }
             if (btn == H1_BTN_HOME) { away = 0; uisq.mode = UISQ_GRID; return 1; }
             return 0;
         }
@@ -1704,6 +1777,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         }
         if (uisq.mode == UISQ_TRACKS && tracks_from_home) {
             tracks_from_home = 0;
+            uisq.mode = UISQ_NONE;
+            return 1;
+        }
+        if (uisq.mode == UISQ_SONG && songs_from_home) {
+            songs_from_home = 0;
             uisq.mode = UISQ_NONE;
             return 1;
         }
@@ -1840,7 +1918,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             held_used |= held_keys;
             seq_commit_pat(uisq.pat);
             h1_toast("LOCKS CLEARED");
-        } else edit_down = 1;
+        } else {
+            edit_down = 1;
+            edit_down_ms = seq_now_ms;
+        }
     }
     return 1;
 }
@@ -1900,6 +1981,7 @@ SMALL static uint8_t live_write(uint8_t p, int note, int vel, uint8_t *fresh)
     }
     stp->flags |= SQF_NOTE;
     stp->vel = (uint8_t)iclamp(vel, 1, 127);
+    rec_clr_valid = 0;
     if (ahead)                                       /* (before the pattern is published: never twice) */
         seq_skip_set(uisq.trk, s, bits, seq_speed_ticks(tr->speed));
     seq_commit_pat(p);
@@ -2038,6 +2120,7 @@ SMALL static void step_toggle(uint8_t s)
         stp = seq_step_get_mut(pat, uisq.trk, s);
         if (stp) { stp->flags = SQF_NOTE; stp->d.notes[0] = (uint8_t)(sq_last_note + 1u); stp->vel = 127; stp->len = 4; }
     }
+    rec_clr_valid = 0;
     seq_commit_pat(uisq.pat);
 }
 
@@ -2061,6 +2144,63 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         bk_mute_fired = 0;
         if (uisq.mode == UISQ_TRACKS)
             return 1;
+    }
+    /* Hold REC + Tap BK1..BK11 on a drum track: instant clear of that drum lane, and re-tap restores it! */
+    if (down && (btn_held & (1u << H1_BTN_REC)) && black_idx(key) >= 0 &&
+        (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRACKS || uisq.mode == UISQ_SOUND || uisq.mode == UISQ_TRIG) &&
+        seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
+        SeqPat *pat = seq_edit_pat(uisq.pat);
+        const SeqTrack *tr = &pat->trk[uisq.trk];
+        uint8_t ln = BK_LANE[black_idx(key)];
+        uint8_t kind = (uisq.mode == UISQ_SOUND) ? 3u : 2u;
+        uint8_t tgt = (uint8_t)(uisq.trk * 16u + ln);
+        char cb[24], *cp;
+        rec_down = 4; rec_clear_arm = 0; rec_hold_ms = 0; rec_tapped = 0;
+        bk_mute_idx = -1; bk_mute_fired = 0;
+        uisq.lane = ln;
+        if (rec_clr_valid && rec_clr_pat == uisq.pat && rec_clr_kind == kind && rec_clr_target == tgt &&
+            seq_undo_pat() == (int)uisq.pat && seq_undo_pop(uisq.pat)) {
+            undo_tag = 0;
+            rec_clr_valid = 0;
+            cp = u_puts(cb, ui_seq_lane_name(tr->inst, tr->algo, ln));
+            u_puts(cp, " RESTORED");
+            h1_toast(cb);
+        } else {
+            seq_undo_push(uisq.pat);
+            undo_tag = 0;
+            if (kind == 3u) seq_sound_clear(pat, uisq.trk, ln);
+            else clear_notes(pat, uisq.trk, ln);
+            seq_commit_pat(uisq.pat);
+            rec_clr_valid = 1; rec_clr_pat = uisq.pat; rec_clr_kind = kind; rec_clr_target = tgt;
+            cp = u_puts(cb, ui_seq_lane_name(tr->inst, tr->algo, ln));
+            u_puts(cp, kind == 3u ? " SOUND RESET" : " CLEARED");
+            h1_toast(cb);
+        }
+        return 1;
+    }
+    /* Hold REC + Tap W1..W8 on TRACKS: instant clear of T1..T8, and re-tap restores it! */
+    if (down && (btn_held & (1u << H1_BTN_REC)) && uisq.mode == UISQ_TRACKS && wi >= 0 && wi < SQ_NTRK) {
+        SeqPat *pat = seq_edit_pat(uisq.pat);
+        char cb[24], *cp;
+        rec_down = 4; rec_clear_arm = 0; rec_hold_ms = 0; rec_tapped = 0;
+        trk_hold = -1; trk_hold_used = 0;
+        uisq.trk = (uint8_t)wi;
+        if (rec_clr_valid && rec_clr_pat == uisq.pat && rec_clr_kind == 1u && rec_clr_target == (uint8_t)wi &&
+            seq_undo_pat() == (int)uisq.pat && seq_undo_pop(uisq.pat)) {
+            undo_tag = 0;
+            rec_clr_valid = 0;
+            cp = u_puts(cb, "T"); cp = u_puti(cp, wi + 1); u_puts(cp, " RESTORED");
+            h1_toast(cb);
+        } else {
+            seq_undo_push(uisq.pat);
+            undo_tag = 0;
+            clear_notes(pat, (uint8_t)wi, -1);
+            seq_commit_pat(uisq.pat);
+            rec_clr_valid = 1; rec_clr_pat = uisq.pat; rec_clr_kind = 1u; rec_clr_target = (uint8_t)wi;
+            cp = u_puts(cb, "T"); cp = u_puti(cp, wi + 1); u_puts(cp, " CLEARED");
+            h1_toast(cb);
+        }
+        return 1;
     }
     if (down && uisq.mode == UISQ_TRACKS && black_idx(key) >= 0 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
         int bi = black_idx(key);
@@ -2310,6 +2450,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             trk_hold_used = 1;
             return 1;
         }
+        songs_from_home = 0;
         ui_seq_step_track(d);
         return 1;
     }
@@ -2322,7 +2463,21 @@ SMALL int ui_seq_encoder(int enc, int d)
         if (al < 0) al += na;
         undo_mark(UNDO_TAG(U_INST, uisq.trk, 1));
         seq_track_set_inst(pat, uisq.trk, tr->inst, (uint8_t)al);
-    } else if (uisq.mode == UISQ_SOUND && enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
+        if (tr->is_drum && !seq_playing()) {
+            seq_commit_pat(uisq.pat);
+            commit = 0;
+            algo_preview_stop();
+            eng_inst_track(tr->inst, uisq.trk);
+            eng_view_pat(uisq.pat);
+            algo_prev_part = (uint8_t)PART(tr->inst, (uint8_t)al);
+            algo_prev_trk  = uisq.trk;
+            algo_prev_note = (uint8_t)(60 + uisq.lane);
+            algo_prev_ms   = seq_now_ms;
+            algo_prev_on   = 1;
+            eng_post_sq(1, algo_prev_part, algo_prev_trk, algo_prev_note, 127);
+        }
+    } else if ((uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && !away && edit_down && !held_here() && uisq.rec_mode != 2)) &&
+               enc >= H1_ENC_K1 && enc <= H1_ENC_K4) {
         uint8_t k[4], *s;
         undo_mark(UNDO_TAG(U_SOUND, uisq.trk, sound_lane(tr, uisq.lane)));
         sound_knobs(pat, uisq.trk, uisq.lane, k);
@@ -2486,7 +2641,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         }
     } else if (enc == H1_ENC_ALGO) {
         val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = def->algo[tr->algo];
-    } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2))) {
+    } else if (uisq.mode == UISQ_SOUND || (uisq.mode == UISQ_GRID && (held_here() || uisq.rec_mode == 2 || (!away && edit_down)))) {
         uint8_t kn[4];                               /* the sound (held step lock, else track sound) */
         uint8_t at = held_here() ? (uisq.hold_step != 0xFFu ? uisq.hold_step : (uint8_t)(hold_page * 16u)) : uisq.step;
         sound_knobs(pat, uisq.trk, uisq.lane, kn);
@@ -2542,6 +2697,8 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
         val = seq_chain_live()->sc[k]; a = LO[k]; b = HI[k]; nm = N[k];
         u_puti(d, val);
+    } else {
+        return 0;
     }
     if (v) *v = val;
     if (lo) *lo = a;
@@ -2687,15 +2844,26 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
             m |= 1u << SQ_WKEY[i];
     }
     if (pat->trk[uisq.trk].is_drum) {
-        for (i = 0; i < SQ_NSTEP; i++) {
-            const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)i);
-            if (stp && (stp->flags & SQF_NOTE))
-                lanes |= stp->d.lane_mask;
-        }
-        for (i = 0; i < 11; i++)
-            if (lanes >> BK_LANE[i] & 1u) m |= 1u << BK_KEY[i];
+        (void)lanes;                             /* drum GRID BK1..BK11 use steady ultra-dim k_ulow + selected k_mid */
     }
     return m & ~ui_seq_key_leds();
+}
+
+/* Ultra-dim steady tier (lighter than 1/5/9/13 white beat guides): all unselected BK1..BK11 drum lanes on GRID */
+SMALL uint32_t ui_seq_key_leds_ulow(void)
+{
+    uint32_t m = 0;
+    const SeqPat *pat;
+    int i;
+    if (!ui_seq_active() || uisq.mode != UISQ_GRID)
+        return 0;
+    pat = seq_live_pat(uisq.pat);
+    if (!pat->trk[uisq.trk].is_drum)
+        return 0;
+    for (i = 0; i < 11; i++)
+        if (BK_LANE[i] != uisq.lane)
+            m |= 1u << BK_KEY[i];
+    return m;
 }
 
 /* Bright accent tier ONLY: single moving playhead on GRID/TRIG/EUCLID, or soloed keys on TRACKS.

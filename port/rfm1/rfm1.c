@@ -54,6 +54,7 @@ void *memmove(void *d, const void *s, size_t_ n)
 #define NB 14                            /* button labels: FX SEL ENV LFO EDIT GLO HOME SAVE ARP SEQ PLAY REC OCT- OCT+ */
 #define NE 8                             /* knob roles: SELECT ALGORITHM PRESETS K1..K4, then MASTER */
 #define FLASH_SIZE 0x100000u
+#define RF_LED_ULOW 18                   /* ultra-dim unselected drum BK1..BK11 guides on GRID */
 #define RF_LED_DIM 40                    /* dim guide tier (beats, empty heard tracks) */
 #define RF_LED_MID 96                    /* calm normal ON tier (steps, heard tracks, unmuted lanes) */
 #define LOOP_AT 0x8000u                  /* (the state from 0, the loop from here) */
@@ -289,7 +290,7 @@ static void input(void)
 
 static void lights(void)
 {
-    uint32_t b = h1_button_leds(), kl = h1_key_leds(), kh = h1_key_leds_hi(), km = h1_key_leds_mid(), i;
+    uint32_t b = h1_button_leds(), kl = h1_key_leds(), kh = h1_key_leds_hi(), km = h1_key_leds_mid(), ku = h1_key_leds_ulow(), i;
     int red = h1_play_red();
     memset(panel.led, 0, sizeof panel.led);
     for (i = 0; i < NB + NKEY; i++) {
@@ -306,6 +307,7 @@ static void lights(void)
             if (kh & bit) panel.led[q >> 2][q & 3u] = 255;
             else if (kl & bit) panel.led[q >> 2][q & 3u] = RF_LED_MID;
             else if (km & bit) panel.led[q >> 2][q & 3u] = RF_LED_DIM;
+            else if (ku & bit) panel.led[q >> 2][q & 3u] = RF_LED_ULOW;
         }
     }
     panel.led_play_green = (!red && (b >> H1_BTN_PLAY & 1u)) ? 255 : 0;

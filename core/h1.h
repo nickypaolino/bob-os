@@ -80,6 +80,7 @@ void h1_while_drawing(void (*fn)(void));
 /* lights */
 uint32_t h1_key_leds(void);                      /* bit k = key k (normal ON -> mid tier on hardware) */
 uint32_t h1_key_leds_mid(void);                  /* secondary guides (beats, empty tracks -> dim tier) */
+uint32_t h1_key_leds_ulow(void);                 /* ultra-dim drum lane map on GRID (lighter than 1/5/9/13 dim) */
 uint32_t h1_key_leds_hi(void);                   /* bright accents ONLY (playhead, solo -> bright tier) */
 uint32_t h1_button_leds(void);                   /* bit b = H1_BTN_b */
 int      h1_play_red(void);                      /* 1 when PLAY LED should show red (LIVE REC / ARMED) */

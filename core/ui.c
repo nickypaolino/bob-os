@@ -48,7 +48,7 @@ static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[] = {"AUTO", "FAST", "SAFE"};
 static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE"};
 static const char *const O_FXALL[] = {"EACH", "ALL"};
-static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%"};
+static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "OFF"};
 static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[] = {"POLY", "MONO", "LEGATO", "UNISON"};
 
@@ -77,7 +77,7 @@ const PageDef pages[NPAGE] = {
     /* 0.5: VOICE mode (POLY / MONO / LEGATO / UNISON) completes GLIDE and HOLD on PLAY */
     {"PLAY", {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
               {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 3, 0, 0, O_VOICE}}},
-    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 9, 0, 0, O_MAXVOL},
+    {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 10, 0, 0, O_MAXVOL},
                {"", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
 static uint8_t reset_pick, build_dummy, perf_on;
@@ -173,6 +173,7 @@ static int dirty, save_asked;                    /* save_asked: SAVE pressed, sa
 static uint32_t dirty_ms;
 
 SMALL int ui_page(void) { return page; }
+SMALL int ui_reset_armed(void) { return page == PG_RESET && reset_pick != 0; }
 
 SMALL static void mark_dirty(void)
 {
@@ -537,6 +538,8 @@ static uint8_t seq_in;                           /* in the sequencer */
 static APART void hand_to_track(void)
 {
     uint8_t inst, algo;
+    if (ui_seq_songs_from_home())
+        return;
     if (ui_seq_mode() == UISQ_NONE) {
         if (seq_in) {                            /* out: HOME stays on the track/instrument you were just working on */
             seq_in = 0;
@@ -744,6 +747,25 @@ SMALL void h1_master(int level)
     ring_show(RING_GLOBAL);
 }
 
+SMALL static void toast_inst_vol(int v)
+{
+    const SeqPat *lp = seq_live_pat(seq_playing() ? seq_cur_pat() : 0);
+    char b[24], *p;
+    int trk = -1, k;
+    for (k = 0; k < SQ_NTRK; k++)
+        if (lp->trk[k].inst == st.inst) { trk = k; break; }
+    if (trk >= 0) {
+        p = put_s(b, "T");
+        p = put_i(p, trk + 1);
+    } else {
+        p = put_s(b, insts[st.inst]->name);
+    }
+    p = put_s(p, " VOL ");
+    p = put_i(p, v);
+    put_s(p, "%");
+    toast(b, 0, 0, 0, -2);                       /* -2: always render in top Zone 2 bar across HOME & all pages */
+}
+
 /* the volume of the instrument in hand: saved with it, and back at full when the instrument is reset */
 SMALL static void set_inst_vol(int v)
 {
@@ -753,6 +775,7 @@ SMALL static void set_inst_vol(int v)
         mark_dirty();
     }
     ring_show(RING_INST);
+    toast_inst_vol(v);
 }
 
 static APART void octave(int d)
@@ -824,9 +847,13 @@ SMALL void h1_button(int btn, int down)
             int r = ui_seq_button(btn, 0, btn_held);
             if (!was && ui_seq_active())
                 page = PG_HOME;
-            if (r == 3 && btn == H1_BTN_FX) {
-                page = PG_HOME;
-                open_page(PG_FX);
+            if (r == 3) {
+                if (!(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
+                    int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_ENV :
+                             btn == H1_BTN_LFO ? PG_LFO : btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
+                    page = PG_HOME;
+                    open_page(pg);
+                }
             } else if (r == 2 && btn_fired[btn] == 4 &&
                 !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
                 seq_page(btn);
@@ -877,7 +904,8 @@ SMALL void h1_button(int btn, int down)
             } else {
                 dirty = save_asked = 1;
                 dirty_ms = now - 5000u;
-                toast("SAVED", 0, 0, 0, -1);
+                ui_seq_open_songs(1);
+                page = PG_HOME;
             }
         }
         if (btn == H1_BTN_EDIT) {
@@ -906,7 +934,7 @@ SMALL void h1_button(int btn, int down)
     btn_ms[btn] = now;
     btn_fired[btn] = 0;
     {
-        int was = ui_seq_active();
+        int was = ui_seq_active(), was_away = ui_seq_away();
         int r = ui_seq_button(btn, down, btn_held);
         if (r) {
             /* 4: taken by the sequencer. No tap on the way up, and none of the holds (1 and 2 are steps of those) */
@@ -920,7 +948,7 @@ SMALL void h1_button(int btn, int down)
                 hand_to_track();
                 page = PG_HOME;
                 open_page(PG_KEYS);
-            } else if (!was && ui_seq_active()) {
+            } else if ((!was || was_away) && ui_seq_active()) {
                 page = PG_HOME;
             }
             return;
@@ -1015,11 +1043,11 @@ static APART void holds(void)
         reset_pick = 0;
         col_v[0] = col_vv[0] = 0.0f;
     }
-    /* hold EDIT: the ring comes up with the volume of the instrument in hand, for SELECT to turn. (A
-     * turn of SELECT before that does the same at once: h1_encoder.) */
+    /* hold EDIT: show the instrument's volume in the unified top Zone-2 toast (ring_kind kept for h1_volume_ring API) */
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 1;
         ring_show(RING_INST);
+        toast_inst_vol(INST_VOL(st.inst));
     }
     /* old HOME REC-hold clear, LAYERS, and SEQ-hold loop/step toggle retired (D1) */
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
@@ -1459,8 +1487,8 @@ static void draw_toast(int at_home)
             return;
         }
     }
-    if (at_home) {
-        /* Classic bottom HOME toast (y = 206): sits cleanly below the instrument animation */
+    if (at_home && pips != -2) {
+        /* Classic bottom HOME toast (y = 206): sits cleanly below the instrument animation (volume uses top Zone-2 bar) */
         f32 y = 206.0f;
         w = g_text_w(txt, 15.0f);
         if (w > 216.0f) w = 216.0f;
@@ -1528,7 +1556,7 @@ static void draw_volume(f32 dt)
         else if (ring_kind == RING_INST)
             ring_t = 0.0f;
     }
-    if (!ring_kind || ring_t >= RING_STAYS + 0.4f)
+    if (ring_kind != RING_GLOBAL || ring_t >= RING_STAYS + 0.4f)
         return;
     spring(&ring_x, &ring_v, ring_value(ring_kind), 40.0f, dt);
     a = 1.0f - smooth01((ring_t - RING_STAYS) / 0.4f);
@@ -2005,6 +2033,7 @@ SMALL const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
 uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
+uint32_t h1_key_leds_ulow(void) { return ui_seq_key_leds_ulow(); }
 uint32_t h1_key_leds_hi(void)  { return ui_seq_active() ? ui_seq_key_leds_hi() : 0u; }
 int      h1_play_red(void)
 {

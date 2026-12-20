@@ -77,7 +77,9 @@ int main(void)
     tap(H1_BTN_GLO); tap(H1_BTN_GLO); tap(H1_BTN_GLO); /* RESET: RESET | MAX VOL | (blank) | PERF */
     { int k; for (k = 0; k < 9; k++) { h1_encoder(H1_ENC_K2, -1); go(150); } } /* RESET K2: MAX VOL down to 10% */
     CHECK(h1_volume_cap() == 100, "MAX VOL 10%");
-    { int k; for (k = 0; k < 4; k++) { h1_encoder(H1_ENC_K2, 1); go(150); } }  /* back up to 50% (opt == 5) */
+    h1_encoder(H1_ENC_K2, -1); go(150);                                         /* 10th step: OFF (0%) */
+    CHECK(h1_volume_cap() == 0, "MAX VOL OFF (0%)");
+    { int k; for (k = 0; k < 5; k++) { h1_encoder(H1_ENC_K2, 1); go(150); } }  /* back up to 50% (opt == 5) */
     CHECK(h1_volume_cap() == 500, "MAX VOL 50%");
     CHECK(KEYVEL[7] == 16, "KEY VEL lowest step is 16");
     tap(H1_BTN_HOME); go(100);

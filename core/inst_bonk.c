@@ -112,7 +112,10 @@ static H1_RAM_DSP void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 nlev = d->nlev * k->noise * (1.0f + 0.9f * K.dirt), tone = d->tone, mlev = d->mlev;
     f32 mf = (type == COW ? d->f0 : 320.0f) * ratio * (type == CRASH ? 1.31f : 1.0f);
     f32 drive = 1.0f + 2.5f * K.punch + 3.0f * K.dirt, click = (type == KICK || type <= TOMH) ? 0.5f * K.punch : 0.0f;
-    f32 crush = clampf(k->crush + 0.8f * K.dirt * K.dirt, 0.0f, 0.95f), hold = v->s[12], hc = v->s[13], hstep = 1.0f - crush * 0.93f;
+    f32 d_crush = 0.8f * K.dirt * K.dirt;
+    f32 crush = clampf(k->crush + d_crush, 0.0f, 0.95f), hold = v->s[12], hc = v->s[13], hstep = 1.0f - crush * 0.93f;
+    f32 cmix = sat(k->crush * 10.0f + d_crush * 3.2f);
+    f32 clev = 24.0f + (1.0f - sat(k->crush * 10.0f + d_crush * 2.5f)) * 96.0f, iclev = 1.0f / clev;
     int nmet = type == COW ? 2 : 6, clap = type == CLAP;
 
     if (type == OHAT && v->u[2] != hat_gen)      /* a closed hat chokes the open one */
@@ -165,13 +168,14 @@ static H1_RAM_DSP void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
         }
         v->u[1]++;
         x = softclip(x * drive) * (1.0f / (0.55f + 0.45f * drive));
-        if (crush > 0.01f) {                     /* fewer samples, the cheap way */
+        if (crush > 0.01f) {                     /* progressive crush: smooth wet mix & bit depth across DIRT 0..100% */
             hc += hstep;
             if (hc >= 1.0f) {
                 hc -= 1.0f;
-                hold = (f32)ifloor(x * 24.0f + 0.5f) * (1.0f / 24.0f);
+                hold = clev <= 24.0001f ? (f32)ifloor(x * 24.0f + 0.5f) * (1.0f / 24.0f)
+                                        : (f32)ifloor(x * clev + 0.5f) * iclev;
             }
-            x = hold;
+            x = cmix >= 0.9999f ? hold : x + (hold - x) * cmix;
         }
         out[i] = x;
     }

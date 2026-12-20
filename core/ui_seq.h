@@ -63,9 +63,12 @@ uint32_t ui_seq_key_leds(void);
 void     ui_seq_open_chain(void);        /* SEQ re-tap: GRID -> PATTERNS -> EUCLID -> GRID */
 void     ui_seq_open_side(int from_home);/* FX re-tap: open SIDECHAIN (tab 2 of FX) */
 void     ui_seq_open_tracks(int from_home); /* SEL: open TRACKS (tab 1 of SEL) */
+void     ui_seq_open_songs(int from_home);  /* SAVE anywhere: open SONGS */
+int      ui_seq_songs_from_home(void);
 void     ui_seq_step_track(int d);       /* step picked track T1..T8 with hard end-stops */
 int      ui_seq_saving(void);            /* 1 while SONGS save progress bar is visible */
 uint32_t ui_seq_key_leds_mid(void);      /* secondary guides (beats, other lanes, empty tracks) */
+uint32_t ui_seq_key_leds_ulow(void);     /* ultra-dim unselected drum BK1..BK11 guides on GRID */
 uint32_t ui_seq_key_leds_hi(void);       /* bright accents ONLY (moving playhead, soloed tracks) */
 uint8_t  ui_seq_orig(int knob);            /* SOUND / TRACKS: where knob 0..3 stood when the page (or its track) opened */
 uint8_t  ui_seq_act(int trk);              /* TRACKS: how brightly track trk's activity mark glows now (0 off .. 9) */

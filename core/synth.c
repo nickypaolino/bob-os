@@ -536,7 +536,8 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             slot2 = free_slot;
         if (slot2 >= 0) {
             f32 base_pan = v->pan;
-            v->vamp *= 0.62f;                    /* de-correlated unison pair: keeps Beat-1 peak off master limiter */
+            f32 ug = (inst == 0) ? 0.42f : 0.62f; /* COZY unison gets -3.4 dB extra headroom so BONK/TILT kicks cut cleanly at VOL 100% */
+            v->vamp *= ug;
             v->pan = clampf(base_pan - 0.18f, -0.45f, 0.45f);
             v->target = (f32)note - 0.05f;
             v->pitch -= 0.05f;
@@ -547,7 +548,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             unison_dup = 0;
             if (voices[slot2].stage && voices[slot2].part == part &&
                 voices[slot2].note == note && voices[slot2].trk == vt) {
-                voices[slot2].vamp *= 0.62f;
+                voices[slot2].vamp *= ug;
                 voices[slot2].target = (f32)note + 0.07f;
                 voices[slot2].pitch += 0.07f;
                 voices[slot2].pan = clampf(base_pan + 0.18f, -0.45f, 0.45f);
@@ -2113,9 +2114,14 @@ static const SeqPat *trk_pat(void) { return seq_live_pat(seq_playing() ? seq_cur
 
 /* The instrument's block() for a track's (or a drum lane's, or a locked voice's) sound:
  * code < SQ_NTRK*13: track*13 + lane (unlocked custom sound); code >= SQ_NTRK*13: per-voice locked voice index. */
+static f32 trk_ks[SQ_NTRK * 13][4];
+static uint32_t trk_kat[SQ_NTRK * 13];
+static uint16_t trk_kpart[SQ_NTRK * 13];
+static f32 cozy_ag = 1.0f;
+
 static const Blk *trk_set(int part, int code)
 {
-    int i = PART_INST(part), k, trk, lane, vi = -1;
+    int i = PART_INST(part), k, trk, lane, vi = -1, slot;
     IRun *r = &ir[i];
     const uint8_t *snd;
     if (code >= SQ_NTRK * 13) {
@@ -2126,12 +2132,27 @@ static const Blk *trk_set(int part, int code)
         trk = code / 13;
         lane = code % 13;
     }
+    slot = trk * 13 + (lane >= 0 && lane < 13 ? lane : 12);
     snd = seq_sound_get(trk_pat(), (uint8_t)trk, (uint8_t)lane);
     inst_touch(i);
     r->b.algo = PART_ALGO(part);
-    for (k = 0; k < 4; k++) {
-        int lk = vi >= 0 ? voice_lk[vi][k] : 0xFF;
-        r->b.k[k] = lk != 0xFF ? (f32)lk * 0.01f : snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
+    if (vi < 0) {
+        int fresh_k = (trk_kpart[slot] != (uint16_t)part) ||
+                      (trk_kat[slot] != blkno && trk_kat[slot] != blkno - 1u);
+        int step_k  = !fresh_k && (trk_kat[slot] == blkno - 1u);
+        for (k = 0; k < 4; k++) {
+            f32 tgt = snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
+            if (fresh_k) trk_ks[slot][k] = tgt;
+            else if (step_k) trk_ks[slot][k] += (tgt - trk_ks[slot][k]) * 0.08f;
+            r->b.k[k] = trk_ks[slot][k];
+        }
+        trk_kpart[slot] = (uint16_t)part;
+        trk_kat[slot] = blkno;
+    } else {
+        for (k = 0; k < 4; k++) {
+            int lk = voice_lk[vi][k];
+            r->b.k[k] = lk != 0xFF ? (f32)lk * 0.01f : snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
+        }
     }
     if (r->m.kmod_k >= 0)
         r->b.k[r->m.kmod_k] = sat(r->b.k[r->m.kmod_k] + r->m.kmod);
@@ -2747,6 +2768,26 @@ static void block(f32 *L, f32 *R)
      * runs again before each part, and the part in hand goes last: its numbers are what the post and
      * the next note find. A closed layer is a group of its own (key: the part, and the layer above it),
      * on its own settings. */
+    {
+        int tc[9] = {0}, max_tc = 0, total_c = 0;
+        for (i = 0; i < NSYN; i++)
+            if (voices[i].stage && PART_INST(voices[i].part) == 0) {
+                int slot_t = (voices[i].trk & VT_SEQ) ? (voices[i].trk & 7) : 8;
+                if (++tc[slot_t] > max_tc) max_tc = tc[slot_t];
+                total_c++;
+            }
+        /* Trim polyphonic chords (>=2 COZY voices on same track/hand); VOICE_UNISON already applies ug=0.42f per voice */
+        if (opt[OPT_VOICE] == VOICE_UNISON)
+            max_tc = (max_tc + 1) >> 1;
+        if (max_tc <= 1) {
+            if (total_c == 0) cozy_ag = 1.0f;
+            else cozy_ag += (1.0f - cozy_ag) * 0.08f;
+        } else {
+            f32 cag_t = 1.0f / sqrtfx((f32)max_tc);
+            if (cozy_ag >= 0.999f) cozy_ag = cag_t;
+            else cozy_ag += (cag_t - cozy_ag) * 0.12f;
+        }
+    }
     for (inst = 0; inst < NINST; inst++) {
         IRun *r = &ir[inst];
         const InstDef *def = insts[inst];
@@ -2842,6 +2883,8 @@ static void block(f32 *L, f32 *R)
                 pan = clampf(v->pan + m->panmod, -1.0f, 1.0f);
                 pl = 1.0f - maxf(0.0f, pan) * 0.8f;
                 pr = 1.0f + minf(0.0f, pan) * 0.8f;
+                if (inst == 0)
+                    g *= cozy_ag;                /* polyphonic/unison COZY chord headroom (1.0f at 1 voice -> bit-exact single-note gates) */
                 if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at center, constant-power pan off-center */
                     const SeqTrack *st_ = &tp->trk[v->trk & 7];
                     g *= (f32)st_->level * 0.01f;
@@ -3285,6 +3328,11 @@ SMALL void eng_init(uint32_t sample_rate)
     fx_init(SR);
     for (i = 0; i < NTRK; i++)
         trk_send[i][0] = trk_send[i][1] = 0.0f;
+    for (i = 0; i < SQ_NTRK * 13; i++) {
+        trk_kat[i] = 0xFFFFFFFFu;
+        trk_kpart[i] = 0xFFFFu;
+    }
+    cozy_ag = 1.0f;
     sq_ring[0] = sq_ring[1] = 0;
     for (i = 0; i < NINST; i++)
         trk_of[i] = VT_NONE;
