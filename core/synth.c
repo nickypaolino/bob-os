@@ -3486,7 +3486,7 @@ SMALL uint32_t eng_sounding_lo(void)
     uint32_t m = 0;
     int i, base = 53 + 12 * st.octave + opt[OPT_TRANS] - TRANS_MID;   /* (TRANSPOSE: still on the key played) */
     for (i = 0; i < NVOICE; i++)
-        if (voices[i].stage && voices[i].gate) {
+        if (voices[i].stage && voices[i].gate && !(voices[i].trk & VT_SEQ)) {
             int k = (int)voices[i].note - base;
             if (k >= 0 && k < H1_NKEYS)
                 m |= 1u << k;

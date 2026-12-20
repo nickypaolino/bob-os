@@ -40,7 +40,7 @@ SMALL static void defaults(void)
 }
 
 uint8_t opt[NOPT];
-static const uint8_t OPT_MAX[NOPT] = {16, 2, 1, 1, 1, 1, 2, 2, 1, 10, 7, 24, 3};
+static const uint8_t OPT_MAX[NOPT] = {16, 2, 1, 1, 1, 1, 2, 6, 1, 10, 7, 24, 3};
 const uint8_t KEYVEL[8] = {127, 112, 96, 80, 64, 48, 32, 16};
 
 /* rsv[0]: the channel (0 all, 1..16), PEDAL << 5, WHEEL << 6, LEDS << 7. rsv[1]: BEND, ANIM << 2, EGGS << 3,
@@ -55,14 +55,12 @@ SMALL void opt_unpack(void)
     opt[OPT_CHAN] = st.rsv[0] & 31u;
     opt[OPT_PEDAL] = st.rsv[0] >> 5 & 1u;
     opt[OPT_WHEEL] = st.rsv[0] >> 6 & 1u;
-    opt[OPT_LEDS] = st.rsv[0] >> 7 & 1u;
+    opt[OPT_LEDS] = (uint8_t)((st.rsv[0] >> 7 & 1u) | ((st.rsv[1] >> 7 & 1u) << 1) | ((st.rsv[3] >> 7 & 1u) << 2));
     opt[OPT_BEND] = st.rsv[1] & 3u;
     opt[OPT_ANIM] = st.rsv[1] >> 2 & 1u;
     opt[OPT_EGGS] = 0;                           /* Easter eggs permanently compiled out (EGGS_ON = 0) */
     opt[OPT_SCREEN] = st.rsv[1] >> 4 & 3u;
     opt[OPT_FX] = st.rsv[1] >> 6 & 1u;
-    if (st.rsv[1] >> 7)
-        opt[OPT_LEDS] = 2;
     opt[OPT_MAXVOL] = st.rsv[2] & 15u;
     opt[OPT_KEYVEL] = st.rsv[2] >> 4 & 15u;
     opt[OPT_TRANS] = (st.rsv[3] & 31u) ? (uint8_t)((st.rsv[3] & 31u) - 4u) : TRANS_MID;
@@ -75,11 +73,11 @@ SMALL void opt_unpack(void)
 
 SMALL void opt_pack(void)
 {
-    st.rsv[0] = (uint8_t)(opt[OPT_CHAN] | opt[OPT_PEDAL] << 5 | opt[OPT_WHEEL] << 6 | (opt[OPT_LEDS] == 1) << 7);
+    st.rsv[0] = (uint8_t)(opt[OPT_CHAN] | opt[OPT_PEDAL] << 5 | opt[OPT_WHEEL] << 6 | ((opt[OPT_LEDS] & 1u) << 7));
     st.rsv[1] = (uint8_t)(opt[OPT_BEND] | opt[OPT_ANIM] << 2 | opt[OPT_EGGS] << 3 | opt[OPT_SCREEN] << 4
-                          | opt[OPT_FX] << 6 | (opt[OPT_LEDS] == 2) << 7);
+                          | opt[OPT_FX] << 6 | (((opt[OPT_LEDS] >> 1) & 1u) << 7));
     st.rsv[2] = (uint8_t)(opt[OPT_MAXVOL] | opt[OPT_KEYVEL] << 4);
-    st.rsv[3] = (uint8_t)((opt[OPT_TRANS] + 4u) | ((opt[OPT_VOICE] & 3u) << 5));
+    st.rsv[3] = (uint8_t)((opt[OPT_TRANS] + 4u) | ((opt[OPT_VOICE] & 3u) << 5) | (((opt[OPT_LEDS] >> 2) & 1u) << 7));
 }
 
 SMALL void h1_init(uint32_t sample_rate)

@@ -106,7 +106,7 @@ static void test_folded_w1_fixes(void)
     btn_tap(H1_BTN_SEL);
     gate_result(ui_seq_mode() == UISQ_NONE, "v07_w2", "f1_home_sel_sel_keys", "mode", ui_seq_mode());
 
-    /* GRID -> SEL -> SEL -> GRID */
+    /* GRID -> SEL -> TRACKS -> SEL -> KEYS -> SEL -> GRID (3-state loop) */
     h1_control_set(H1_ENC_PRESET, 6); /* BONK drum track on T1 */
     step_ms(51);
     btn_tap(H1_BTN_SEQ);
@@ -114,7 +114,9 @@ static void test_folded_w1_fixes(void)
     btn_tap(H1_BTN_SEL);
     gate_result(ui_seq_mode() == UISQ_TRACKS, "v07_w2", "f1_grid_sel_tracks", "mode", ui_seq_mode());
     btn_tap(H1_BTN_SEL);
-    gate_result(ui_seq_mode() == UISQ_GRID, "v07_w2", "f1_grid_sel_sel_grid", "mode", ui_seq_mode());
+    gate_result(!ui_seq_active() && ui_page() == PG_KEYS, "v07_w2", "f1_grid_sel_sel_keys", "page", ui_page());
+    btn_tap(H1_BTN_SEL);
+    gate_result(ui_seq_active() && ui_seq_mode() == UISQ_GRID, "v07_w2", "f1_grid_sel_sel_sel_grid", "mode", ui_seq_mode());
 
     /* Drum-track LED separation: place steps on W1 (key 0) & W2 (key 2) -> BK dark, W1/W2 lit */
     key_tap(0);
@@ -492,6 +494,175 @@ static void test_v07_7_post_fx_sidechain_ab(void)
                 "v07_w2", "v07_7_post_fx_sc_ducks", "gr", gr_after_kick);
 }
 
+/* 6. Wave 2 Hardware UX Overhaul: SONGS 350ms/3s, HOME LED bounce, TRACKS W+K1, SETUP LEDS, PATTERNS Opt 1, Elektron FX */
+static void test_w2_ux_overhaul(void)
+{
+    uint8_t *mfx;
+    uint32_t led_mid, led_dim, led_hi;
+    int t2_inst0;
+
+    /* A. HOME LED bounce fix: background VT_SEQ drum voice must NOT light HOME keybed LEDs */
+    h1_init(SRATE);
+    step_ms(60);
+    eng_post_sq(1, PART(6, 0), 0, 60, 127);
+    (void)render_rms_ms(20, NULL, NULL);
+    gate_result(h1_key_leds() == 0u, "v07_w2", "ux_home_no_seq_led_bounce", "leds", (double)h1_key_leds());
+    eng_post_sq(0, PART(6, 0), 0, 60, 0);
+    h1_key(0, 1);
+    (void)render_rms_ms(20, NULL, NULL);
+    gate_result((h1_key_leds() & 1u) == 1u, "v07_w2", "ux_home_live_key_led_on", "leds", (double)(h1_key_leds() & 1u));
+    h1_key(0, 0);
+
+    /* B. SETUP -> LEDS expanded modes (NO BEAT, SCALE, ALL LO, ALL MED, ALL HI) */
+    h1_init(SRATE);
+    step_ms(60);
+    btn_tap(H1_BTN_SEQ);
+    opt[OPT_LEDS] = 0; /* PLAYED: 1/5/9/13 dim guides active on empty GRID */
+    gate_result((h1_key_leds_mid() & 1u) != 0u, "v07_w2", "ux_leds_played_has_beats", "mid", (double)(h1_key_leds_mid() & 1u));
+    opt[OPT_LEDS] = 3; /* NO BEAT: 1/5/9/13 dim guides OFF */
+    gate_result(h1_key_leds_mid() == 0u, "v07_w2", "ux_leds_no_beat_clean", "mid", (double)h1_key_leds_mid());
+    opt[OPT_LEDS] = 4; /* ALL LO */
+    gate_result(h1_key_leds_mid() == ((1u << H1_NKEYS) - 1u), "v07_w2", "ux_leds_all_lo", "mid", (double)h1_key_leds_mid());
+    opt[OPT_LEDS] = 5; /* ALL MED */
+    gate_result(h1_key_leds() == ((1u << H1_NKEYS) - 1u), "v07_w2", "ux_leds_all_med", "med", (double)h1_key_leds());
+    opt[OPT_LEDS] = 6; /* ALL HI */
+    gate_result(h1_key_leds_hi() == ((1u << H1_NKEYS) - 1u), "v07_w2", "ux_leds_all_hi", "hi", (double)h1_key_leds_hi());
+    opt[OPT_LEDS] = 2; /* SCALE on HOME (synth) -> calm medium */
+    btn_tap(H1_BTN_HOME);
+    gate_result(h1_key_leds() != 0u && h1_key_leds_hi() == 0u, "v07_w2", "ux_leds_scale_med_only", "med", (double)h1_key_leds());
+    opt[OPT_LEDS] = 0;
+
+    /* C. TRACKS: hold W2 (key 2 = T2 KNOT) + turn K1 swaps preset, release does NOT mute */
+    btn_tap(H1_BTN_SEQ);
+    btn_tap(H1_BTN_SEL);
+    t2_inst0 = seq_live_pat(0)->trk[1].inst;
+    h1_key(2, 1);
+    step_ms(60);
+    h1_encoder(H1_ENC_K1, 1);
+    step_ms(51);
+    h1_key(2, 0);
+    step_ms(51);
+    gate_result(seq_live_pat(0)->trk[1].inst != (uint8_t)t2_inst0 && !seq_live_pat(0)->trk[1].mute,
+                "v07_w2", "ux_tracks_hold_w_k1_swaps_preset", "inst", seq_live_pat(0)->trk[1].inst);
+
+    /* D. SONGS: 350ms gate + Tap SAVE arm -> Hold SAVE 3.0s (early release cancels) */
+    memset(g_ram_len, 0, sizeof(g_ram_len));
+    h1_song_io(ram_song_rd, ram_song_wr, g_ram_iobuf);
+    btn_tap(H1_BTN_SAVE);
+    gate_result(ui_seq_mode() == UISQ_SONG, "v07_w2", "ux_songs_open", "mode", ui_seq_mode());
+    btn_tap(H1_BTN_SAVE); /* 1st tap arms */
+    gate_result(strcmp(h1_toast_now(), "HOLD SAVE 3S") == 0, "v07_w2", "ux_songs_save_arms", "ok",
+                strcmp(h1_toast_now(), "HOLD SAVE 3S") == 0 ? 1 : 0);
+    h1_button(H1_BTN_SAVE, 1);
+    step_ms(1200); /* release early -> cancel */
+    h1_button(H1_BTN_SAVE, 0);
+    step_ms(51);
+    h1_song_poll(1);
+    gate_result(seq_song_gen(0) == 0u && strcmp(h1_toast_now(), "SAVE CANCELLED") == 0,
+                "v07_w2", "ux_songs_save_early_cancels", "gen", (double)seq_song_gen(0));
+    /* Now arm + hold full 3.1s -> saves cleanly */
+    btn_tap(H1_BTN_SAVE);
+    h1_button(H1_BTN_SAVE, 1);
+    step_ms(3100);
+    h1_button(H1_BTN_SAVE, 0);
+    step_ms(51);
+    h1_song_poll(1);
+    h1_song_poll(1);
+    h1_song_poll(1);
+    h1_song_poll(1);
+    gate_result(seq_song_gen(0) > 0u, "v07_w2", "ux_songs_save_3s_writes", "gen", (double)seq_song_gen(0));
+
+    /* E. PATTERNS Option 1: K4 MODE, W1-4 append, K1/K2/K3 REP=2X, W5 undo, W7 RND + revert, W6 x2 clear, dim->mid LEDs */
+    h1_init(SRATE);
+    memset(g_ram_len, 0, sizeof(g_ram_len));
+    h1_song_io(ram_song_rd, ram_song_wr, g_ram_iobuf);
+    step_ms(60);
+    btn_tap(H1_BTN_SEQ); /* GRID */
+    key_tap(0); /* give Pat A a note so W7 RND sees non-empty */
+    btn_tap(H1_BTN_SEQ); /* EUCLID */
+    btn_tap(H1_BTN_SEQ); /* PATTERNS */
+    gate_result(ui_seq_mode() == UISQ_CHAIN, "v07_w2", "ux_pat_enter", "mode", ui_seq_mode());
+    h1_encoder(H1_ENC_K4, 1); /* MODE -> CHN */
+    step_ms(51);
+    key_tap(0); /* +A */
+    key_tap(2); /* +B */
+    key_tap(4); /* +C */
+    gate_result(seq_chain_live()->chain_on == 1 && seq_chain_live()->chain_len == 3 &&
+                seq_chain_live()->chain[0] == 0 && seq_chain_live()->chain[1] == 1 && seq_chain_live()->chain[2] == 2,
+                "v07_w2", "ux_pat_opt1_append", "len", seq_chain_live()->chain_len);
+    /* Calm LED guide: W5(7)/W6(9)/W7(11) & W9-W11(14,16,18) dim; zero hi glare */
+    led_mid = h1_key_leds();
+    led_dim = h1_key_leds_mid();
+    led_hi  = h1_key_leds_hi();
+    gate_result(led_hi == 0u && ((led_dim | led_mid) & ((1u << 7) | (1u << 9) | (1u << 11) | (1u << 14))) ==
+                ((1u << 7) | (1u << 9) | (1u << 11) | (1u << 14)),
+                "v07_w2", "ux_pat_gentle_led_guide", "hi", (double)led_hi);
+    /* Select slot 1 (B) via K1 -1, set REP = 2X via K3 +1 */
+    h1_encoder(H1_ENC_K1, -1);
+    h1_encoder(H1_ENC_K3, 1);
+    gate_result(seq_chain_live()->chain_rep[1] == 2u, "v07_w2", "ux_pat_slot_rep_2x", "rep", seq_chain_live()->chain_rep[1]);
+    /* Verify playback respects REP = 2X on slot 1 (A -> B -> B -> C) */
+    seq_play(1);
+    seq_step_ticks(16u * SQ_PPQ16, NULL, NULL); /* bar 1 (A) -> B rep 0 */
+    gate_result(seq_cur_pat() == 1u && seq_cur_chain_idx() == 1u, "v07_w2", "ux_pat_rep_enter_b", "pat", seq_cur_pat());
+    seq_step_ticks(16u * SQ_PPQ16, NULL, NULL); /* bar 2 (B rep 0) -> B rep 1 */
+    gate_result(seq_cur_pat() == 1u && seq_cur_chain_rep() == 1u, "v07_w2", "ux_pat_rep_stays_b", "rep", seq_cur_chain_rep());
+    seq_step_ticks(16u * SQ_PPQ16, NULL, NULL); /* bar 3 (B rep 1) -> C */
+    gate_result(seq_cur_pat() == 2u && seq_cur_chain_idx() == 2u, "v07_w2", "ux_pat_rep_advances_c", "pat", seq_cur_pat());
+    seq_play(0);
+
+    /* W5 backspace removes C -> len 2; W7 RND -> len 8; W5 reverts -> len 2; W6 x2 clears -> len 0 */
+    key_tap(7);
+    gate_result(seq_chain_live()->chain_len == 2, "v07_w2", "ux_pat_w5_undo", "len", seq_chain_live()->chain_len);
+    key_tap(11);
+    gate_result(seq_chain_live()->chain_len == 8 && strcmp(h1_toast_now(), "RANDOM CHAIN") == 0,
+                "v07_w2", "ux_pat_w7_rnd", "len", seq_chain_live()->chain_len);
+    key_tap(7);
+    gate_result(seq_chain_live()->chain_len == 2 && strcmp(h1_toast_now(), "CHAIN REVERTED") == 0,
+                "v07_w2", "ux_pat_w5_reverts_rnd", "len", seq_chain_live()->chain_len);
+    key_tap(9); /* 1st W6 arm */
+    gate_result(seq_chain_live()->chain_len == 2, "v07_w2", "ux_pat_w6_first_tap_safe", "len", seq_chain_live()->chain_len);
+    key_tap(9); /* 2nd W6 clear */
+    gate_result(seq_chain_live()->chain_len == 0, "v07_w2", "ux_pat_w6_second_tap_clears", "len", seq_chain_live()->chain_len);
+    /* 1-tap SEQ from PATTERNS returns directly to GRID */
+    btn_tap(H1_BTN_SEQ);
+    gate_result(ui_seq_mode() == UISQ_GRID, "v07_w2", "ux_pat_seq_back_to_grid", "mode", ui_seq_mode());
+
+    /* F. Elektron-style Per-Pattern Master FX + REC+EDIT Reload/Redo + v10 Song Save/Load */
+    btn_tap(H1_BTN_FX); /* open PG_FX from GRID */
+    mfx = eng_master_fx();
+    mfx[0] = 88; mfx[2] = 91; mfx[3] = 12;
+    btn_tap(H1_BTN_OCTUP); /* save FX onto Pattern A */
+    gate_result((seq_chain_live()->pat_mfx_set & 1u) != 0u && seq_chain_live()->pat_mfx[0][0] == 88u,
+                "v07_w2", "ux_elektron_pat_fx_save", "echo", seq_chain_live()->pat_mfx[0][0]);
+    /* Destroy FX live, then REC+EDIT snaps back -> FX RELOADED, second REC+EDIT -> FX REDONE */
+    mfx[0] = 10; mfx[2] = 5;
+    gate_result(ui_seq_pat_fx_dirty() == 1, "v07_w2", "ux_elektron_fx_dirty", "dirty", ui_seq_pat_fx_dirty());
+    h1_button(H1_BTN_REC, 1);
+    step_ms(51);
+    btn_tap(H1_BTN_EDIT);
+    h1_button(H1_BTN_REC, 0);
+    step_ms(51);
+    gate_result(mfx[0] == 88u && mfx[2] == 91u && strcmp(h1_toast_now(), "FX RELOADED") == 0,
+                "v07_w2", "ux_elektron_rec_edit_reloads", "echo", mfx[0]);
+    h1_button(H1_BTN_REC, 1);
+    step_ms(51);
+    btn_tap(H1_BTN_EDIT);
+    h1_button(H1_BTN_REC, 0);
+    step_ms(51);
+    gate_result(mfx[0] == 10u && mfx[2] == 5u && strcmp(h1_toast_now(), "FX REDONE") == 0,
+                "v07_w2", "ux_elektron_rec_edit_redoes", "echo", mfx[0]);
+    /* v10 song save/load round-trip preserves pat_mfx & chain_rep */
+    seq_chain_push(seq_chain_work(), 0);
+    seq_chain_work()->chain_rep[0] = 4u;
+    seq_chain_commit();
+    gate_result(seq_song_save(0) == 0, "v07_w2", "ux_v10_song_save", "ok", 1);
+    seq_init();
+    gate_result(seq_song_load(0) == 0 && seq_chain_live()->chain_rep[0] == 4u &&
+                (seq_chain_live()->pat_mfx_set & 1u) != 0u && seq_chain_live()->pat_mfx[0][2] == 91u,
+                "v07_w2", "ux_v10_song_load_roundtrip", "rep", seq_chain_live()->chain_rep[0]);
+}
+
 int main(void)
 {
     test_folded_w1_fixes();
@@ -499,5 +670,6 @@ int main(void)
     test_v07_5_state_machine_fixes();
     test_v07_6_song_dirty_and_max_vol();
     test_v07_7_post_fx_sidechain_ab();
+    test_w2_ux_overhaul();
     return g_fail ? 1 : 0;
 }

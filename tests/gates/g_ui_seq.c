@@ -130,14 +130,14 @@ static void buttons(void)
     press(H1_BTN_SAVE); go(1500); rel(H1_BTN_SAVE);
     gate_result(st.ip[h1_instrument()].fx[0] == 77, "ui_seq", "save_held_in_seq_resets_nothing", "echo", st.ip[h1_instrument()].fx[0]);
 
-    tap_b(H1_BTN_SEQ);                             /* GRID -> EUCLID -> PATTERNS */
+    tap_b(H1_BTN_SEQ);                             /* SONGS -> GRID -> EUCLID -> PATTERNS */
     tap_b(H1_BTN_SEQ);
-    press(H1_BTN_SEQ);
-    key_tap(0); key_tap(2); key_tap(4);
+    tap_b(H1_BTN_SEQ);
+    h1_encoder(H1_ENC_K4, 1);                      /* Option 1: flip K4 MODE -> CHAIN */
+    key_tap(0); key_tap(2); key_tap(4);            /* zero-hold 1-tap append A, B, C */
     go(100);
-    rel(H1_BTN_SEQ);
     ch = seq_chain_live();
-    ok = ch->chain_len == 3 && ch->chain[0] == 0 && ch->chain[1] == 1 && ch->chain[2] == 2;
+    ok = ch->chain_on && ch->chain_len == 3 && ch->chain[0] == 0 && ch->chain[1] == 1 && ch->chain[2] == 2;
     gate_result(ok && ui_seq_mode() == UISQ_CHAIN, "ui_seq", "hold_seq_and_keys_builds_a_chain", "len", ch->chain_len);
     tap_b(H1_BTN_SEQ);
     gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_tap_on_chain_returns_to_grid", "mode", ui_seq_mode());
@@ -900,8 +900,9 @@ static void hold_sel_mute_solo(void)
     tap_b(H1_BTN_FX);
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS && ui_page() == PG_HOME, "ui_seq", "sel_tap_from_away_opens_tracks", "mode", ui_seq_mode());
-    /* D5: In SEQ, SEL toggles GRID <-> TRACKS directly (1 tap back to picked track's GRID).
-     * From HOME, SEL cycles TRACKS -> KEYS -> TRACKS so KEYS remains 2 taps from HOME. */
+    /* 3-state SEL loop from GRID: GRID -> TRACKS -> KEYS -> GRID */
+    tap_b(H1_BTN_SEL);
+    gate_result(!ui_seq_active() && ui_page() == PG_KEYS, "ui_seq", "sel_retap_in_seq_opens_keys", "page", ui_page());
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_GRID, "ui_seq", "sel_retap_in_seq_returns_to_grid", "mode", ui_seq_mode());
     tap_b(H1_BTN_FX);                             /* FX -> SEL still opens TRACKS */

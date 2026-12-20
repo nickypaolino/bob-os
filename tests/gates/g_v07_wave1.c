@@ -323,18 +323,23 @@ static void test_p0_5_patterns_chain_preserve_and_clear(void)
     gate_result(seq_chain_live()->chain_len == 2, "v07_w1", "p0_5_seed_chain", "len",
                 seq_chain_live()->chain_len);
 
-    /* Tap pattern B (white key 1 = D = key 2) while pat == 0 -> switches pat to 1, PRESERVES chain_len! */
+    /* Flip K4 left to SINGLE (non-destructive pause): tapping pattern B switches pat to 1, PRESERVES chain_len! */
+    h1_encoder(H1_ENC_K4, -1);
+    step_ms(51);
     key_tap(2);
-    gate_result(seq_chain_live()->chain_len == 2,
+    gate_result(seq_chain_live()->chain_len == 2 && seq_chain_live()->chain_on == 0,
                 "v07_w1", "p0_5_other_pat_preserves_chain", "len", seq_chain_live()->chain_len);
 
-    /* Re-tap currently selected pattern B (white key 1 = key 2 while uisq.pat == 1) -> clears chain + CHAIN OFF! */
-    key_tap(2);
+    /* Flip K4 right back to CHAIN -> safe 2-tap W6 (key 9) clears chain + CHAIN CLEARED! */
+    h1_encoder(H1_ENC_K4, 1);
+    step_ms(51);
+    key_tap(9);
+    key_tap(9);
     gate_result(seq_chain_live()->chain_len == 0,
                 "v07_w1", "p0_5_retap_cur_clears_chain", "len", seq_chain_live()->chain_len);
-    gate_result(strcmp(h1_toast_now(), "CHAIN OFF") == 0,
+    gate_result(strcmp(h1_toast_now(), "CHAIN CLEARED") == 0,
                 "v07_w1", "p0_5_chain_off_toast", "ok",
-                strcmp(h1_toast_now(), "CHAIN OFF") == 0 ? 1 : 0);
+                strcmp(h1_toast_now(), "CHAIN CLEARED") == 0 ? 1 : 0);
 }
 
 int main(void)

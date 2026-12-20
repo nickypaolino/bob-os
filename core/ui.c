@@ -46,7 +46,7 @@ static const char *const O_CHAN[] = {"ALL", "1", "2", "3", "4", "5", "6", "7", "
 static const char *const O_BEND[] = {"OFF", "2", "12"};
 static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[] = {"AUTO", "FAST", "SAFE"};
-static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE"};
+static const char *const O_LEDS[] = {"PLAYED", "SEQ", "SCALE", "NO BEAT", "ALL LO", "ALL MED", "ALL HI"};
 static const char *const O_FXALL[] = {"EACH", "ALL"};
 static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "OFF"};
 static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32", "16"};
@@ -73,7 +73,7 @@ const PageDef pages[NPAGE] = {
     {"MIDI", {{"CHAN", PK_ENUM, 16, 0, 0, O_CHAN}, {"BEND", PK_ENUM, 2, 0, 0, O_BEND},
               {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"SETUP", {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN},
-               {"LEDS", PK_ENUM, 2, 0, 0, O_LEDS}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
+               {"LEDS", PK_ENUM, 6, 0, 0, O_LEDS}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
     /* 0.5: VOICE mode (POLY / MONO / LEGATO / UNISON) completes GLIDE and HOLD on PLAY */
     {"PLAY", {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
               {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 3, 0, 0, O_VOICE}}},
@@ -912,6 +912,10 @@ SMALL void h1_button(int btn, int down)
             }
         }
         if (btn == H1_BTN_EDIT) {
+            if (page == PG_FX && eng_master_fx() && (btn_held & (1u << H1_BTN_REC))) {
+                ui_seq_pat_fx_reload();
+                return;
+            }
             if (page != PG_HOME) {               /* on a page: home, with the knob strip up (#49) */
                 page = PG_HOME;
                 st.hud = 1;
@@ -990,9 +994,11 @@ SMALL void h1_button(int btn, int down)
             eng_post(EV_PLAY, 0);
         break;
     case H1_BTN_OCTDN:
+        if (page == PG_FX && eng_master_fx()) { ui_seq_pat_fx_reload(); break; }
         octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1);
         break;
     case H1_BTN_OCTUP:
+        if (page == PG_FX && eng_master_fx()) { ui_seq_pat_fx_save(); break; }
         octave((btn_held & (1u << H1_BTN_OCTDN)) ? 0 : 1);
         break;
     default: break;
@@ -1691,6 +1697,13 @@ static void draw_page(void)
         }
     }
     if (page == PG_FX) {
+        if (eng_master_fx()) {
+            char fx_hdr[16];
+            int dirty_fx = ui_seq_pat_fx_dirty();
+            put_s(fx_hdr, dirty_fx ? "MOD · PAT A" : "PAT A FX");
+            fx_hdr[dirty_fx ? 10 : 4] = (char)('A' + (ui_seq_pat() & 3u));
+            g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.55f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
+        }
         ui_draw_pills(27.0f, FX_TABS, 2, 0);
     } else if (page == PG_KEYS) {
         ui_draw_pills(27.0f, SEL_TABS, 2, 1);
@@ -1753,6 +1766,14 @@ static void draw_page(void)
             } else
                 g_line(cx, bot, cx, y, 10.0f, 0.96f);
             g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
+        }
+        if (page == PG_FX && eng_master_fx()) {
+            int bv = ui_seq_pat_fx_base(i);
+            if (bv >= 0 && p->max > p->min) {
+                f32 bf = clampf((f32)(bv - p->min) / (f32)(p->max - p->min), 0.0f, 1.0f);
+                f32 by = bot - bf * h;
+                g_line(cx - 12.0f, by, cx + 12.0f, by, 1.8f, 0.92f);
+            }
         }
         g_dim(intro);
         value_text(page, i, buf);
@@ -2041,9 +2062,35 @@ SMALL const uint8_t *h1_framebuffer(void) { return g_fb; }
 SMALL const uint16_t *h1_palette(void) { return pal; }
 
 /* ---- lights ----------------------------------------------------------------------------- */
-uint32_t h1_key_leds_mid(void) { return ui_seq_key_leds_mid(); }
+#define ALL_KEYS_MASK ((1u << H1_NKEYS) - 1u)
+
+static uint32_t scale_key_mask(void)
+{
+    uint32_t m = 0;
+    int k, n;
+    for (k = 0; k < H1_NKEYS; k++) {
+        n = 53 + k + 12 * st.octave;
+        if (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12)
+            m |= 1u << k;                        /* (CHROM: every key is in it, so the roots alone) */
+    }
+    return m;
+}
+
+uint32_t h1_key_leds_mid(void)
+{
+    if (opt[OPT_LEDS] == 4)                      /* ALL LO: every unlit key glows softly at dim/low */
+        return ALL_KEYS_MASK & ~h1_key_leds();
+    if (opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6)
+        return 0u;
+    return ui_seq_key_leds_mid();
+}
 uint32_t h1_key_leds_ulow(void) { return ui_seq_key_leds_ulow(); }
-uint32_t h1_key_leds_hi(void)  { return ui_seq_active() ? ui_seq_key_leds_hi() : 0u; }
+uint32_t h1_key_leds_hi(void)
+{
+    if (opt[OPT_LEDS] == 6)                      /* ALL HI: all 27 keys always bright */
+        return ALL_KEYS_MASK;
+    return ui_seq_active() ? ui_seq_key_leds_hi() : 0u;
+}
 int      h1_play_red(void)
 {
     int r = ui_seq_mode() != UISQ_NONE ? ui_seq_rec() : 0;
@@ -2053,23 +2100,25 @@ int      h1_play_red(void)
 uint32_t h1_key_leds(void)
 {
     uint32_t m;
-    if (ui_seq_active())
+    if (opt[OPT_LEDS] == 5)                      /* ALL MED: all 27 keys calm medium (playhead/solo still pop via hi) */
+        return ALL_KEYS_MASK;
+    if (ui_seq_active()) {
+        if (opt[OPT_LEDS] == 2 && ui_seq_mode() == UISQ_SOUND) {
+            uint8_t inst, algo;
+            ui_seq_track(&inst, &algo);
+            if (!seq_inst_is_drum(inst))
+                return scale_key_mask();
+        }
         return ui_seq_key_leds();
+    }
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
     if (layview_on())
         return layview_leds();
     if ((page == PG_SEQ || seq.write || opt[OPT_LEDS] == 1) && eng_seq_leds(&m, page == PG_SEQ, fractf(tsec * 2.2f) < 0.6f))
         return m;
-    if (opt[OPT_LEDS] == 2 && !seq_inst_is_drum(st.inst)) { /* LEDS SCALE (0.4.0): bypassed on drum engines (#97) */
-        int k, n;
-        for (m = 0, k = 0; k < H1_NKEYS; k++) {
-            n = 53 + k + 12 * st.octave;
-            if (st.keys[1] ? scale_snap(n) == n : n % 12 == st.keys[0] % 12)
-                m |= 1u << k;                    /* (CHROM: every key is in it, so the roots alone) */
-        }
-        return m ^ eng_sounding_lo();
-    }
+    if (opt[OPT_LEDS] == 2 && !seq_inst_is_drum(st.inst)) /* LEDS SCALE: synth keybed notes in-scale at calm medium */
+        return scale_key_mask() ^ eng_sounding_lo();
     return eng_sounding_lo();
 }
 

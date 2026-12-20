@@ -139,11 +139,15 @@ typedef struct SeqPat {
 } SeqPat;
 
 typedef struct SeqChain {
-    uint8_t chain[SQ_NCHAIN];  /* pattern indices 0..SQ_NPAT-1 */
-    uint8_t chain_len;         /* 0 = loop start_pat; 1..SQ_NCHAIN = play chain in order */
-    uint8_t start_pat;         /* initial pattern 0..SQ_NPAT-1 */
-    uint8_t sc[4];             /* sidechain (T1 ducks the mix): threshold 0..40 = -40..0 dB, ratio 1..20,
-                                * release in 10 ms 1..100, mix 0..100 (0: off) */
+    uint8_t chain[SQ_NCHAIN];     /* pattern indices 0..SQ_NPAT-1 */
+    uint8_t chain_rep[SQ_NCHAIN]; /* repeat count per slot: 1, 2, 4, or 8 (0 treated as 1) */
+    uint8_t chain_len;            /* 0 = empty; 1..SQ_NCHAIN = slots stored in chain[] */
+    uint8_t chain_on;             /* 0 = SINGLE loop (non-destructive pause), 1 = CHAIN playback active */
+    uint8_t start_pat;            /* initial pattern 0..SQ_NPAT-1 */
+    uint8_t sc[4];                /* sidechain (T1 ducks the mix): threshold 0..40 = -40..0 dB, ratio 1..20,
+                                   * release in 10 ms 1..100, mix 0..100 (0: off) */
+    uint8_t pat_mfx[SQ_NPAT][4];  /* Elektron-style per-pattern master FX baseline (ECHO/TIME/SPACE/TONE) */
+    uint8_t pat_mfx_set;          /* bitmask (1u << pat): 1 = pattern has saved master FX snapshot */
 } SeqChain;
 
 #define SEQ_LMUTE(tr)  ((unsigned)(tr)->lmute[0] | (unsigned)(tr)->lmute[1] << 8)
@@ -201,6 +205,8 @@ void           seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8
 /* Pattern chaining, copy/paste, and undo (Step 3.4) */
 void seq_chain_clear(SeqChain *ch, uint8_t pat_idx);
 int  seq_chain_push(SeqChain *ch, uint8_t pat_idx);
+int  seq_chain_pop(SeqChain *ch);
+int  seq_pat_has_notes(uint8_t pat_idx);
 int  seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
                    const SeqPat *src_pat, uint8_t src_trk, uint8_t src_step);
 int  seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
@@ -250,6 +256,7 @@ uint8_t  seq_cur_pat(void);
 void     seq_queue(uint8_t pat_idx);
 uint8_t  seq_queued(void);             /* SQ_NPAT or more: none */
 uint8_t  seq_cur_chain_idx(void);
+uint8_t  seq_cur_chain_rep(void);
 uint32_t seq_master_tick(void);
 uint32_t seq_pat_pos_ticks(void);
 uint32_t seq_speed_ticks(uint8_t speed);

@@ -76,3 +76,9 @@ uint8_t  ui_seq_orig(int knob);            /* SOUND / TRACKS: where knob 0..3 st
 uint8_t  ui_seq_act(int trk);              /* TRACKS: how brightly track trk's activity mark glows now (0 off .. 9) */
 int      ui_seq_punching(void);          /* the punch-in effects held just now, a bit each; 0 = none */
 void     ui_seq_edit_used(void);         /* mark held EDIT consumed (e.g. EDIT+MASTER in ui.c) */
+void     ui_seq_pat_fx_sync(void);       /* apply active pattern's saved FX snapshot on transition */
+void     ui_seq_pat_fx_reload(void);     /* Elektron-style quick FX undo/redo snap-back */
+void     ui_seq_pat_fx_save(void);       /* store live master FX onto active pattern A..D */
+int      ui_seq_pat_fx_base(int k);      /* saved FX baseline 0..100 (or -1 if none) for PG_FX ticks */
+int      ui_seq_pat_fx_dirty(void);      /* 1 if live master FX differs from active pattern's baseline */
+uint8_t  ui_seq_pat(void);               /* currently viewed/active pattern 0..3 */

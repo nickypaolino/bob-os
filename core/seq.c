@@ -42,6 +42,7 @@ static volatile int fill_held;
 static volatile uint8_t queued = SQ_NPAT;    /* the pattern to move to at the end; SQ_NPAT: none */
 static uint8_t  cur_pat;
 static uint8_t  cur_chain_idx;
+static uint8_t  cur_chain_rep;
 static uint32_t master_tick;
 static uint32_t mpos;
 static uint32_t pat_loop;
@@ -215,15 +216,26 @@ SMALL static void pat_sanitize(SeqPat *pat)
 
 SMALL static void chain_sanitize(SeqChain *ch)
 {
-    int i;
+    int i, p;
     if (ch->chain_len > SQ_NCHAIN) ch->chain_len = SQ_NCHAIN;
-    for (i = 0; i < SQ_NCHAIN; i++)
+    if (ch->chain_on > 1u) ch->chain_on = 1u;
+    for (i = 0; i < SQ_NCHAIN; i++) {
+        uint8_t r = ch->chain_rep[i];
         if (ch->chain[i] >= SQ_NPAT) ch->chain[i] = 0;
+        if (r != 1u && r != 2u && r != 4u && r != 8u) ch->chain_rep[i] = 1u;
+    }
     if (ch->start_pat >= SQ_NPAT) ch->start_pat = 0;
     if (ch->sc[0] > 40u) ch->sc[0] = 40u;
     if (ch->sc[1] < 1u || ch->sc[1] > 20u) ch->sc[1] = 4u;
     if (ch->sc[2] < 1u || ch->sc[2] > 100u) ch->sc[2] = 11u;
     if (ch->sc[3] > 100u) ch->sc[3] = 100u;
+    ch->pat_mfx_set &= 0x0Fu;
+    for (p = 0; p < SQ_NPAT; p++) {
+        if (ch->pat_mfx[p][0] > 100u) ch->pat_mfx[p][0] = 100u;
+        if (ch->pat_mfx[p][1] > 7u)   ch->pat_mfx[p][1] = 7u;
+        if (ch->pat_mfx[p][2] > 100u) ch->pat_mfx[p][2] = 100u;
+        if (ch->pat_mfx[p][3] > 100u) ch->pat_mfx[p][3] = 100u;
+    }
 }
 
 static inline void sync_snapshots(void)
@@ -285,6 +297,7 @@ SMALL void seq_init(void)
     cur_pat = 0;
     queued = SQ_NPAT;
     cur_chain_idx = 0;
+    cur_chain_rep = 0;
     master_tick = 0;
     mpos = 0;
     pat_loop = 0;
@@ -685,15 +698,44 @@ SMALL void seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t l
 
 SMALL void seq_chain_clear(SeqChain *ch, uint8_t pat_idx)
 {
+    int i;
     if (!ch) return;
     ch->chain_len = 0;
+    ch->chain_on = 0;
+    for (i = 0; i < SQ_NCHAIN; i++)
+        ch->chain_rep[i] = 1u;
     ch->start_pat = pat_idx < SQ_NPAT ? pat_idx : 0;
 }
 
 SMALL int seq_chain_push(SeqChain *ch, uint8_t pat_idx)
 {
     if (!ch || pat_idx >= SQ_NPAT || ch->chain_len >= SQ_NCHAIN) return -1;
-    ch->chain[ch->chain_len++] = pat_idx;
+    ch->chain[ch->chain_len] = pat_idx;
+    ch->chain_rep[ch->chain_len] = 1u;
+    ch->chain_len++;
+    ch->chain_on = 1u;
+    return 0;
+}
+
+SMALL int seq_chain_pop(SeqChain *ch)
+{
+    if (!ch || ch->chain_len == 0) return -1;
+    ch->chain_len--;
+    ch->chain_rep[ch->chain_len] = 1u;
+    if (ch->chain_len == 0) ch->chain_on = 0;
+    return 0;
+}
+
+SMALL int seq_pat_has_notes(uint8_t pat_idx)
+{
+    const SeqPat *pat = seq_live_pat(pat_idx);
+    int t, s;
+    for (t = 0; t < SQ_NTRK; t++)
+        for (s = 0; s < SQ_NSTEP; s++) {
+            const SeqStep *stp = seq_step_get(pat, (uint8_t)t, (uint8_t)s);
+            if (stp && (stp->flags & SQF_NOTE))
+                return 1;
+        }
     return 0;
 }
 
@@ -1024,7 +1066,7 @@ SMALL static int song_part(int len, int part, int apply)
     const uint8_t *b = song_buf, *d, *end;
     uint32_t n;
     int i;
-    if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC || (b[4] != 8 && b[4] != 9) || b[5] != part)
+    if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC || (b[4] != 8 && b[4] != 9 && b[4] != 10) || b[5] != part)
         return 0;
     n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
     if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
@@ -1032,20 +1074,37 @@ SMALL static int song_part(int len, int part, int apply)
     d = b + SONG_HDR;
     end = d + n;
     if (part == 0) {
-        if (end - d < SONG_TOP || d[6] > SQ_NCHAIN)
+        int extra = (b[4] >= 10) ? (1 + SQ_NCHAIN + 1 + SQ_NPAT * 4) : 0;
+        if (end - d < SONG_TOP + extra || d[6] > SQ_NCHAIN)
             return 0;
         if (apply) {
+            int p, k;
             st.glo[0] = (uint8_t)iclamp(d[0], 40, 240);
             eng_master_put(d + 1);
             chain_work.chain_len = d[6];
             chain_work.start_pat = d[7];
-            for (i = 0; i < SQ_NCHAIN; i++)
+            for (i = 0; i < SQ_NCHAIN; i++) {
                 chain_work.chain[i] = d[8 + i];
+                chain_work.chain_rep[i] = 1u;
+            }
             for (i = 0; i < 4; i++)
                 chain_work.sc[i] = d[24 + i];
+            if (b[4] >= 10) {
+                const uint8_t *ex = d + SONG_TOP;
+                chain_work.chain_on = ex[0];
+                for (i = 0; i < SQ_NCHAIN; i++)
+                    chain_work.chain_rep[i] = ex[1 + i];
+                chain_work.pat_mfx_set = ex[1 + SQ_NCHAIN];
+                for (p = 0; p < SQ_NPAT; p++)
+                    for (k = 0; k < 4; k++)
+                        chain_work.pat_mfx[p][k] = ex[2 + SQ_NCHAIN + p * 4 + k];
+            } else {
+                chain_work.chain_on = (uint8_t)(chain_work.chain_len > 0);
+                chain_work.pat_mfx_set = 0;
+            }
             seq_chain_commit();
         }
-        d += SONG_TOP;
+        d += SONG_TOP + extra;
     }
     for (i = 0; i < 2; i++)
         if (!(d = dec_pat(d, end, part * 2 + i, apply, b[4])))
@@ -1103,6 +1162,7 @@ SMALL int seq_song_save(int slot)
         uint32_t n;
         if (part == 0) {
             const SeqChain *ch = seq_chain_live();
+            int p, k;
             *d++ = st.glo[0];
             eng_master_get(d);
             d += 5;
@@ -1112,12 +1172,19 @@ SMALL int seq_song_save(int slot)
                 *d++ = ch->chain[i];
             for (i = 0; i < 4; i++)
                 *d++ = chain_work.sc[i];
+            *d++ = ch->chain_on;
+            for (i = 0; i < SQ_NCHAIN; i++)
+                *d++ = ch->chain_rep[i] ? ch->chain_rep[i] : 1u;
+            *d++ = ch->pat_mfx_set;
+            for (p = 0; p < SQ_NPAT; p++)
+                for (k = 0; k < 4; k++)
+                    *d++ = ch->pat_mfx[p][k];
         }
         for (i = 0; i < 2; i++)
             d = enc_pat(d, part * 2 + i);
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);
-        song_buf[4] = 9;
+        song_buf[4] = 10;
         song_buf[5] = (uint8_t)part;
         song_buf[6] = (uint8_t)n;
         song_buf[7] = (uint8_t)(n >> 8);
@@ -1189,7 +1256,8 @@ void seq_play(int on)
         mpos = 0;
         pat_loop = 0;
         cur_chain_idx = 0;
-        cur_pat = ch->chain_len > 0 ? ch->chain[0] : ch->start_pat;
+        cur_chain_rep = 0;
+        cur_pat = (ch->chain_on && ch->chain_len > 0) ? ch->chain[0] : ch->start_pat;
         prefired = 0;
         prefired_next = 0;
         zero_bytes(prev_cond_ok, (uint32_t)sizeof(prev_cond_ok));
@@ -1209,6 +1277,7 @@ uint8_t seq_queued(void) { return queued; }
 void seq_set_fill(int held) { fill_held = held ? 1 : 0; }
 uint8_t seq_cur_pat(void) { return cur_pat; }
 uint8_t seq_cur_chain_idx(void) { return cur_chain_idx; }
+uint8_t seq_cur_chain_rep(void) { return cur_chain_rep; }
 uint32_t seq_master_tick(void) { return master_tick; }
 uint32_t seq_pat_pos_ticks(void) { return mpos; }
 uint32_t seq_speed_ticks(uint8_t speed) { return speed < SQ_NSPEED ? SPEED_TICKS[speed] : 24u; }
@@ -1226,9 +1295,12 @@ static int32_t step_fire_tick(const SeqPat *pat, const SeqStep *stp, uint32_t s,
 
 static uint8_t next_pattern_of(const SeqChain *ch)
 {
-    if (ch->chain_len > 0) {
-        uint8_t ni = (uint8_t)((cur_chain_idx + 1u) % ch->chain_len);
-        return ch->chain[ni];
+    if (ch->chain_on && ch->chain_len > 0) {
+        uint8_t idx = cur_chain_idx < ch->chain_len ? cur_chain_idx : 0u;
+        uint8_t want = ch->chain_rep[idx] ? ch->chain_rep[idx] : 1u;
+        if (cur_chain_rep + 1u < want)
+            return ch->chain[idx];
+        return ch->chain[(uint8_t)((idx + 1u) % ch->chain_len)];
     }
     return cur_pat;
 }
@@ -1421,15 +1493,22 @@ static void tick_one(seq_fire_fn cb, void *ctx)
     mpos++;
     if (mpos >= mlen_ticks) {
         mpos = 0u;
-        if (switching) {
-            cur_chain_idx = ch->chain_len > 0 ? (uint8_t)((cur_chain_idx + 1u) % ch->chain_len) : 0u;
+        if (queued < SQ_NPAT) {
             cur_pat = next_pat;
-            if (queued == next_pat)
-                queued = SQ_NPAT;
+            queued = SQ_NPAT;
+            cur_chain_rep = 0u;
             pat_loop = 0u;
+        } else if (ch->chain_on && ch->chain_len > 0) {
+            uint8_t idx = cur_chain_idx < ch->chain_len ? cur_chain_idx : 0u;
+            uint8_t want = ch->chain_rep[idx] ? ch->chain_rep[idx] : 1u;
+            if (++cur_chain_rep >= want) {
+                cur_chain_rep = 0u;
+                cur_chain_idx = (uint8_t)((idx + 1u) % ch->chain_len);
+                cur_pat = ch->chain[cur_chain_idx];
+            }
+            pat_loop = switching ? 0u : (pat_loop + 1u);
         } else {
-            if (ch->chain_len > 0)
-                cur_chain_idx = (uint8_t)((cur_chain_idx + 1u) % ch->chain_len);
+            cur_chain_rep = 0u;
             pat_loop++;
         }
         prefired = prefired_next;
