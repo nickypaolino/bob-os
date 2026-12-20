@@ -2113,15 +2113,19 @@ static const Blk *lay_set(int part, int lay)
 static const SeqPat *trk_pat(void) { return seq_live_pat(seq_playing() ? seq_cur_pat() : view_pat); }
 
 /* The instrument's block() for a track's (or a drum lane's, or a locked voice's) sound:
- * code < SQ_NTRK*13: track*13 + lane (unlocked custom sound); code >= SQ_NTRK*13: per-voice locked voice index. */
-static f32 trk_ks[SQ_NTRK * 13][4];
-static uint32_t trk_kat[SQ_NTRK * 13];
-static uint16_t trk_kpart[SQ_NTRK * 13];
+ * code < SQ_NTRK*13: track*13 + lane (unlocked custom sound); code >= SQ_NTRK*13: per-voice locked voice index.
+ * V07 D9/P2-10: compact active smoothing cache (28 slots vs 104 static = ~1.6 KB SRAM saved) + trk_kpat anti-glide. */
+#define TRK_KSLOTS 28
+static f32 trk_ks[TRK_KSLOTS][4];
+static uint32_t trk_kat[TRK_KSLOTS];
+static uint16_t trk_kpart[TRK_KSLOTS];
+static uint8_t trk_kkey[TRK_KSLOTS];
+static uint8_t trk_kpat[TRK_KSLOTS];
 static f32 cozy_ag = 1.0f;
 
 static const Blk *trk_set(int part, int code)
 {
-    int i = PART_INST(part), k, trk, lane, vi = -1, slot;
+    int i = PART_INST(part), k, trk, lane, vi = -1;
     IRun *r = &ir[i];
     const uint8_t *snd;
     if (code >= SQ_NTRK * 13) {
@@ -2132,14 +2136,35 @@ static const Blk *trk_set(int part, int code)
         trk = code / 13;
         lane = code % 13;
     }
-    slot = trk * 13 + (lane >= 0 && lane < 13 ? lane : 12);
     snd = seq_sound_get(trk_pat(), (uint8_t)trk, (uint8_t)lane);
     inst_touch(i);
     r->b.algo = PART_ALGO(part);
     if (vi < 0) {
-        int fresh_k = (trk_kpart[slot] != (uint16_t)part) ||
+        int lane_c = (lane >= 0 && lane < 13) ? lane : 12;
+        uint8_t key = (uint8_t)(((trk & 7) << 4) | (lane_c & 0x0F));
+        uint8_t p_idx = (uint8_t)(seq_playing() ? seq_cur_pat() : view_pat);
+        int s, slot = -1, stale = -1, oldest = 0, fresh_k, step_k;
+        uint32_t max_age = 0u;
+        for (s = 0; s < TRK_KSLOTS; s++) {
+            if (trk_kkey[s] == key) { slot = s; break; }
+            if (stale < 0 && (trk_kkey[s] == 0xFFu ||
+                              (trk_kat[s] != blkno && trk_kat[s] != blkno - 1u)))
+                stale = s;
+            if (trk_kkey[s] != 0xFFu) {
+                uint32_t age = blkno - trk_kat[s];
+                if (age >= max_age) { max_age = age; oldest = s; }
+            }
+        }
+        if (slot < 0) {
+            slot = (stale >= 0) ? stale : oldest;
+            trk_kkey[slot] = key;
+            fresh_k = 1;
+        } else {
+            fresh_k = (trk_kpart[slot] != (uint16_t)part) ||
+                      (trk_kpat[slot] != p_idx) ||
                       (trk_kat[slot] != blkno && trk_kat[slot] != blkno - 1u);
-        int step_k  = !fresh_k && (trk_kat[slot] == blkno - 1u);
+        }
+        step_k = !fresh_k && (trk_kat[slot] == blkno - 1u);
         for (k = 0; k < 4; k++) {
             f32 tgt = snd ? (f32)snd[k] * 0.01f : (f32)KNOBS(i, PART_ALGO(part))[k] * 0.01f;
             if (fresh_k) trk_ks[slot][k] = tgt;
@@ -2147,6 +2172,7 @@ static const Blk *trk_set(int part, int code)
             r->b.k[k] = trk_ks[slot][k];
         }
         trk_kpart[slot] = (uint16_t)part;
+        trk_kpat[slot] = p_idx;
         trk_kat[slot] = blkno;
     } else {
         for (k = 0; k < 4; k++) {
@@ -3328,9 +3354,11 @@ SMALL void eng_init(uint32_t sample_rate)
     fx_init(SR);
     for (i = 0; i < NTRK; i++)
         trk_send[i][0] = trk_send[i][1] = 0.0f;
-    for (i = 0; i < SQ_NTRK * 13; i++) {
+    for (i = 0; i < TRK_KSLOTS; i++) {
         trk_kat[i] = 0xFFFFFFFFu;
         trk_kpart[i] = 0xFFFFu;
+        trk_kkey[i] = 0xFFu;
+        trk_kpat[i] = 0xFFu;
     }
     cozy_ag = 1.0f;
     sq_ring[0] = sq_ring[1] = 0;
