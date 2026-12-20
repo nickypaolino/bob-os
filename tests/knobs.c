@@ -246,21 +246,24 @@ int main(void)
         st.ip[15].algo = 6;
         CHECK(H1_VERSION_6_SIZE == 1880u, "a version 6 state is 1880 bytes");
         CHECK(h1_state_load(blob6 + 1, 1880u) == 0, "a version 6 state loads, from an odd address");
-        for (i = 0; i < (int)H1_OLD_NINST; i++)
+        for (i = 0; i < (int)H1_OLD_NINST; i++) {
+            int dst = i == 12 ? -1 : i > 12 ? i - 1 : i; /* BARD (12) removed; old 13 (TURBO) -> 12 */
+            if (dst < 0) continue;
             for (a = 0; a < (int)H1_OLD_NALGO; a++)
                 for (k = 0; k < 4; k++)
-                    ok &= st.knob[i][a][k] == (uint8_t)((i * 7 + a * 3 + k) % 101);
-        CHECK(ok, "every algorithm of the fourteen has its knobs");
-        CHECK(st.ip[13].algo == 5 && st.ink[13][1] == 77 && st.steps[9][7] == 64 && st.step_part[9][7] == PART(13, 5),
-              "the last of the fourteen, its ink and a step's eighth note are where they were");
+                    ok &= st.knob[dst][a][k] == (uint8_t)((i * 7 + a * 3 + k) % 101);
+        }
+        CHECK(ok, "every surviving algorithm of the fourteen has its knobs");
+        CHECK(st.ip[12].algo == 5 && st.ink[12][1] == 77 && st.steps[9][7] == 64 && st.step_part[9][7] == PART(12, 5),
+              "old TURBO (13->12), its ink and a step's eighth note migrated cleanly");
         ok = st.version == H1_VERSION;
-        for (i = (int)H1_OLD_NINST; i < NINST; i++) {
+        for (i = (int)H1_OLD_NINST - 1; i < NINST; i++) {
             ok &= st.ip[i].algo == 0 && st.ink[i][0] == insts[i]->ink[0];
             for (a = 0; a < NALGO; a++)
                 for (k = 0; k < 4; k++)
                     ok &= st.knob[i][a][k] == insts[i]->def.knob0[k];
         }
-        CHECK(ok, "TILT and PLUNK come up as new");
+        CHECK(ok, "TILT comes up as new");
         CHECK(h1_state_load(blob6 + 1, 1879u) != 0, "a version 6 state of the wrong size is refused");
 
         /* and version 8, the same fourteen with each step note's velocity and layer and the layers after */
@@ -273,14 +276,14 @@ int main(void)
         h1_init(44100);
         CHECK(H1_VERSION_8_SIZE == 3160u, "a version 8 state is 3160 bytes");
         CHECK(h1_state_load(blob6 + 1, 3160u) == 0, "a version 8 state loads");
-        CHECK(st.step_vel[9][7] == 40 && st.step_lay[9][7] == 3 && st.layer[2].part == PART(13, 5) && st.layer[2].knob[0] == 61,
+        CHECK(st.step_vel[9][7] == 40 && st.step_lay[9][7] == 3 && st.layer[2].part == PART(12, 5) && st.layer[2].knob[0] == 61,
               "a step note's velocity and layer and a layer's settings are where they were");
-        CHECK(st.knob[13][7][3] == (uint8_t)((13 * 7 + 7 * 3 + 3) % 101) && st.ip[13].algo == 5 && st.steps[9][7] == 64,
-              "with the fourteen's knobs and steps");
+        CHECK(st.knob[12][7][3] == (uint8_t)((13 * 7 + 7 * 3 + 3) % 101) && st.ip[12].algo == 5 && st.steps[9][7] == 64,
+              "with the surviving instruments' knobs and steps");
         ok = st.version == H1_VERSION;
-        for (i = (int)H1_OLD_NINST; i < NINST; i++)
+        for (i = (int)H1_OLD_NINST - 1; i < NINST; i++)
             ok &= st.ip[i].algo == 0 && st.knob[i][3][2] == insts[i]->def.knob0[2];
-        CHECK(ok, "and TILT and PLUNK as new");
+        CHECK(ok, "and TILT as new");
     }
 
     /* ---- hold SAVE: the algorithm, then the instrument, then everything ---- */

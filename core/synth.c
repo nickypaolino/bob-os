@@ -23,7 +23,7 @@ uint32_t eng_rng = 0x2F6E2B1u;
 
 const InstDef *const insts[NINST] = {&inst_cozy, &inst_orbit, &inst_koi, &inst_haunt, &inst_tide,
                                      &inst_pip, &inst_bonk, &inst_urchin, &inst_twang, &inst_lava,
-                                     &inst_knot, &inst_ink, &inst_bard, &inst_turbo, &inst_tilt};
+                                     &inst_knot, &inst_ink, &inst_turbo, &inst_tilt};
 
 /* Each algorithm against the rest, so that turning the encoder through the instruments is not a ride on
  * the volume: measured on the same phrase played on every one of them (the order is insts[]'s). */
@@ -40,7 +40,6 @@ static const f32 algo_gain[NINST][NALGO] = {           /* (0: an algorithm the i
     /* LAVA   */ {0.841f, 0.794f, 1.000f, 0.891f, 1.000f, 0.891f, 1.496f, 1.000f, 1.426f},
     /* KNOT   */ {1.000f, 0.891f, 1.000f, 0.668f, 0.841f, 1.259f, 0.841f, 0.841f, 0.000f},
     /* INK    */ {1.122f, 0.750f, 1.000f, 1.000f, 1.000f, 1.000f, 1.000f, 0.841f, 0.000f},
-    /* BARD   */ {1.000f, 1.000f, 1.000f, 1.000f, 1.189f, 1.122f, 1.334f, 1.189f, 0.000f},
     /* TURBO  */ {1.189f, 1.000f, 1.000f, 1.189f, 1.585f, 1.000f, 1.259f, 1.000f, 0.000f},
     /* TILT   */ {0.750f, 0.668f, 0.750f, 0.750f, 1.059f, 1.000f, 1.189f, 0.447f, 0.000f},
 };
@@ -264,7 +263,7 @@ static uint8_t  sq_paused;                       /* 1 after stopping sequencer p
  * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
 static int is_drum(int inst) { return seq_inst_is_drum(inst); }
 static int pool_lo(int inst) { return is_drum(inst) ? NSYN : 0; }
-static int is_string(int inst) { return insts[inst] == &inst_twang || insts[inst] == &inst_bard; }
+static int is_string(int inst) { return insts[inst] == &inst_twang; }
 static int pool_hi(int inst) { return is_drum(inst) ? NVOICE : is_string(inst) ? NKS : NSYN; }
 static int drum_cap(void) { return vcap >= NVOICE ? NDRM : iclamp((vcap * NDRM) / NVOICE, 1, NDRM); }
 static int synth_cap(void) { return vcap >= NVOICE ? NSYN : iclamp(vcap - drum_cap(), 1, NSYN); }
@@ -2706,7 +2705,7 @@ static void block(f32 *L, f32 *R)
      * voices across Core 0 (~45%) and Core 2 (~55%) using measured per-instrument cost weights (LPT). */
     {
         static const uint8_t INST_COST[NINST] = {
-            5, 5, 3, 5, 4, 2, 9, 7, 8, 5, 5, 4, 16, 3, 5  /* COZY..TILT (BARD=16, BONK=9, TWANG=8, URCHIN=7, TILT=5) */
+            5, 5, 3, 5, 4, 2, 9, 7, 8, 5, 5, 4, 3, 5  /* COZY..TILT (BONK=9, TWANG=8, URCHIN=7, TILT=5) */
         };
         uint32_t batched_inst = 0, batched_all = 0, batched_vmask[NINST];
         uint32_t c2_other = 0;
@@ -3542,7 +3541,7 @@ SMALL const uint8_t *eng_loop_blob(uint32_t *size)
         lev[i].lay = (uint8_t)layer_of(lev[i].lay, lev[i].part);
     put16(h, LOOP_MAGIC & 0xFFFFu);
     put16(h + 2, LOOP_MAGIC >> 16);
-    h[4] = 2;                                    /* the version: 2 since parts are counted (PART), 1 before */
+    h[4] = 3;                                    /* version: 3 post-BARD (14 inst), 2 pre-BARD (15 inst), 1 PART_V8 */
     h[5] = 0;
     put16(h + 6, (uint32_t)ne);
     put16(h + 8, (uint32_t)loop_len);
@@ -3551,12 +3550,25 @@ SMALL const uint8_t *eng_loop_blob(uint32_t *size)
     return h;
 }
 
+static uint8_t loop_part_remap_15(uint8_t p)
+{
+    uint32_t idx, inst, algo;
+    if (!p) return 0u;
+    idx = (uint32_t)p - 1u;
+    inst = idx / NALGO;
+    algo = idx % NALGO;
+    if (inst >= 15u) return 0u;
+    if (inst == 12u) return PART(8, 0);          /* BARD -> TWANG algo 0 */
+    if (inst > 12u) inst--;                      /* TURBO 13->12, TILT 14->13 */
+    return PART(inst, algo);
+}
+
 /* After the state (h1_state_load), before the audio starts. Anything that does not read as a loop is refused
  * and the loop stays empty; every value is brought into range. */
 SMALL int eng_loop_load(const uint8_t *b, uint32_t n)
 {
     uint32_t ne, len, i, k = 0;
-    if (!b || n < LOOP_HEAD || get16(b) != (LOOP_MAGIC & 0xFFFFu) || get16(b + 2) != (LOOP_MAGIC >> 16) || b[4] < 1 || b[4] > 2)
+    if (!b || n < LOOP_HEAD || get16(b) != (LOOP_MAGIC & 0xFFFFu) || get16(b + 2) != (LOOP_MAGIC >> 16) || b[4] < 1 || b[4] > 3)
         return -1;
     ne = get16(b + 6);
     len = get16(b + 8);
@@ -3575,7 +3587,9 @@ SMALL int eng_loop_load(const uint8_t *b, uint32_t n)
             d->tick = (uint16_t)tick;
             d->note = e[2] & 127u;
             d->on = e[3] & 1u;
-            d->part = b[4] == 1 ? PART_V8(e[4]) : part_ok(e[4]) ? e[4] : 0u;
+            d->part = b[4] == 1 ? loop_part_remap_15(PART_V8(e[4]))
+                    : b[4] == 2 ? loop_part_remap_15(e[4])
+                    : part_ok(e[4]) ? e[4] : 0u;
             if (d->part && e[5] >= 1 && e[5] <= NLAYER && !st.layer[e[5] - 1].part) {
                 st.layer[e[5] - 1].part = d->part;  /* a layer the state lost (saved apart, before 0.3.3): back, at */
                 layer_snap(&st.layer[e[5] - 1]);    /* full and heard, on the part's settings as they are now */

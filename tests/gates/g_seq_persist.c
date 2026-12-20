@@ -266,7 +266,7 @@ int main(void)
     fresh_ram();
     k = seq_song_load(0);
     compose(1); seq_song_save(0);
-    obj[0][4] = 10; reseal(0);                   /* unknown future format version (v8 and v9 are valid) */
+    obj[0][4] = 12; reseal(0);                   /* unknown future format version (v8..v11 are valid) */
     gate_result(k == -1 && loads(0) == -1 && song() == empty, "seq_persist", "another_format_is_left_alone", "rc", k);
 
     wipe();                                       /* as full as the patterns get */
@@ -328,7 +328,7 @@ int main(void)
         seq_track_set_inst(w, 0, 9, 0);                       /* to LAVA */
         y = seq_step_get(w, 0, 4);
         ok = !w->trk[0].is_drum && y && (y->flags & SQF_NOTE) && y->d.notes[0] == 61 && y->d.notes[1] == 65 && !y->d.notes[2];
-        seq_track_set_inst(w, 0, 14, 0);                      /* and to TILT */
+        seq_track_set_inst(w, 0, 13, 0);                      /* and to TILT */
         y = seq_step_get(w, 0, 4);
         ok &= w->trk[0].is_drum && y && y->d.lane_mask == ((1u << 0) | (1u << 4)) && !y->d.notes[2] && !y->d.notes[3];
         gate_result(ok, "seq_persist", "drum_synth_reassign_keeps_the_rhythm", "ok", ok);

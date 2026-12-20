@@ -164,6 +164,24 @@ SMALL static void song_tidy(void)
     if (!songp.n) songp.on = 0;
 }
 
+/* Remap pre-v10 parts (where 12=BARD, 13=TURBO, 14=TILT) to post-BARD indices (8=TWANG, 12=TURBO, 13=TILT) */
+SMALL static uint8_t remap_part_pre_v10(uint8_t p)
+{
+    uint32_t idx, inst, algo;
+    if (!p)
+        return 0u;
+    idx = (uint32_t)p - 1u;
+    inst = idx / NALGO;
+    algo = idx % NALGO;
+    if (inst >= 15u)
+        return 0u;
+    if (inst == 12u)
+        return PART(8, 0);                       /* BARD -> TWANG algo 0 */
+    if (inst > 12u)
+        inst--;                                  /* TURBO 13->12, TILT 14->13 */
+    return PART(inst, algo);
+}
+
 SMALL int h1_state_load(const void *blob, uint32_t size)
 {
     const uint8_t *b = (const uint8_t *)blob;
@@ -172,17 +190,22 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     int i, j, pg, a, had;
     if (!blob)
         return -1;
-    was = size == sizeof st ? H1_VERSION : size == H1_VERSION_8_SIZE ? 8u : size == H1_VERSION_6_SIZE ? 6u
-        : size == H1_VERSION_5_SIZE ? 5u : size == H1_VERSION_4_SIZE ? 4u : 0u;
+    if (size == sizeof st) {
+        uint8_t bv = b[offsetof(H1State, version)];
+        was = (bv == H1_VERSION || bv == 9u) ? bv : 0u;
+    } else {
+        was = size == H1_VERSION_8_SIZE ? 8u : size == H1_VERSION_6_SIZE ? 6u
+            : size == H1_VERSION_5_SIZE ? 5u : size == H1_VERSION_4_SIZE ? 4u : 0u;
+    }
     if (!was)
         return -1;
     for (n = 0; n < 4u; n++)
         ((uint8_t *)&magic)[n] = b[n];
     if (magic != H1_MAGIC || b[offsetof(H1State, version)] != was)
         return -1;                               /* (refused: nothing has been touched) */
-    if (was == H1_VERSION) {
+    if (was >= 9u) {
         bytes(d, b, (uint32_t)sizeof st);
-        had = st.ninst < NINST ? st.ninst : NINST;
+        had = st.ninst <= NSLOT ? st.ninst : NSLOT;
     } else {
         /* An older state, of fourteen instruments of eight algorithms: each of its tables goes to the start
          * of this one's, and its parts are counted now. Before version 8 a step's notes have no velocity
@@ -226,11 +249,38 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
                 st.step_part[i][j] = PART_V8(st.step_part[i][j]);
         for (i = 0; i < NLAYER; i++)
             st.layer[i].part = PART_V8(st.layer[i].part);
-        for (i = 0; i < (int)H1_OLD_NINST && i < NINST; i++)
-            for (a = (int)H1_OLD_NALGO; a < NALGO; a++)
-                knobs_default(i, a);
-        had = (int)H1_OLD_NINST < NINST ? (int)H1_OLD_NINST : NINST;
+        had = (int)H1_OLD_NINST;
     }
+    if (was < 10u) {
+        /* Pre-v10 states had BARD at slot 12 (TURBO=13, TILT=14): drop slot 12 and shift 13.. down */
+        if (had > 12) {
+            for (i = 12; i + 1 < had && i < NINST; i++) {
+                st.ip[i] = st.ip[i + 1];
+                for (j = 0; j < 3; j++)
+                    st.ink[i][j] = st.ink[i + 1][j];
+                for (a = 0; a < NALGO; a++)
+                    for (j = 0; j < 4; j++)
+                        st.knob[i][a][j] = st.knob[i + 1][a][j];
+            }
+            had = had - 1;
+        }
+        if (st.inst == 12u)
+            st.inst = 8u;                        /* BARD -> TWANG */
+        else if (st.inst > 12u)
+            st.inst--;
+        for (i = 0; i < NSTEP; i++)
+            for (j = 0; j < NSNOTE; j++)
+                st.step_part[i][j] = remap_part_pre_v10(st.step_part[i][j]);
+        for (i = 0; i < NLAYER; i++)
+            st.layer[i].part = remap_part_pre_v10(st.layer[i].part);
+        if (was < 9u) {
+            for (i = 0; i < had && i < NINST; i++)
+                for (a = (int)H1_OLD_NALGO; a < NALGO; a++)
+                    knobs_default(i, a);
+        }
+    }
+    if (had > NINST)
+        had = NINST;
     for (i = had; i < NSLOT; i++) {              /* instruments that came after the state was saved: as new */
         uint8_t *p = (uint8_t *)&st.ip[i];
         for (n = 0; n < sizeof st.ip[i]; n++)

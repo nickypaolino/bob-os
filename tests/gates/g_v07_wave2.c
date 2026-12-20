@@ -652,7 +652,7 @@ static void test_w2_ux_overhaul(void)
     step_ms(51);
     gate_result(mfx[0] == 10u && mfx[2] == 5u && strcmp(h1_toast_now(), "FX REDONE") == 0,
                 "v07_w2", "ux_elektron_rec_edit_redoes", "echo", mfx[0]);
-    /* v10 song save/load round-trip preserves pat_mfx & chain_rep */
+    /* v11 song save/load round-trip preserves pat_mfx & chain_rep */
     seq_chain_push(seq_chain_work(), 0);
     seq_chain_work()->chain_rep[0] = 4u;
     seq_chain_commit();
@@ -663,6 +663,119 @@ static void test_w2_ux_overhaul(void)
                 "v07_w2", "ux_v10_song_load_roundtrip", "rep", seq_chain_live()->chain_rep[0]);
 }
 
+/* BARD removal migration: NINST=14, v9(15-inst) state, v10(15-inst) song, v2 loop all remap cleanly */
+static uint8_t mig_obj[SQ_STORE_OBJS][SQ_PART_MAX];
+static int mig_len[SQ_STORE_OBJS];
+static int mig_rd(uint32_t id, void *buf, uint32_t max)
+{
+    if (id >= SQ_STORE_OBJS || mig_len[id] <= 0 || (uint32_t)mig_len[id] > max) return -1;
+    memcpy(buf, mig_obj[id], (size_t)mig_len[id]);
+    return mig_len[id];
+}
+static int mig_wr(uint32_t id, const void *buf, uint32_t len)
+{
+    if (id >= SQ_STORE_OBJS || len > SQ_PART_MAX) return -1;
+    memcpy(mig_obj[id], buf, len);
+    mig_len[id] = (int)len;
+    return 0;
+}
+static uint32_t mig_crc32(uint32_t crc, const uint8_t *p, uint32_t n)
+{
+    uint32_t i;
+    int b;
+    for (i = 0; i < n; i++) {
+        crc ^= p[i];
+        for (b = 0; b < 8; b++)
+            crc = (crc >> 1) ^ (0xEDB88320u & -(crc & 1u));
+    }
+    return crc;
+}
+static void mig_reseal(uint32_t id)
+{
+    uint32_t n = (uint32_t)mig_len[id] - 16u;
+    uint32_t c = ~mig_crc32(mig_crc32(~0u, mig_obj[id], 12u), mig_obj[id] + 16u, n);
+    mig_obj[id][12] = (uint8_t)c;
+    mig_obj[id][13] = (uint8_t)(c >> 8);
+    mig_obj[id][14] = (uint8_t)(c >> 16);
+    mig_obj[id][15] = (uint8_t)(c >> 24);
+}
+
+static void test_bard_removal_migration(void)
+{
+    static H1State s9;
+    int i, has_bard = 0;
+    h1_init(SRATE);
+    for (i = 0; i < NINST; i++)
+        if (strcmp(inst_name(i), "BARD") == 0) has_bard = 1;
+    gate_result(NINST == 14 && !has_bard && strcmp(inst_name(12), "TURBO") == 0 && strcmp(inst_name(13), "TILT") == 0,
+                "v07_w2", "bard_removed_14_insts", "ninst", NINST);
+
+    /* 1. Pre-v10 (version 9, ninst=15) saved state migration */
+    memcpy(&s9, &st, sizeof s9);
+    s9.version = 9u;
+    s9.ninst = 15u;
+    s9.inst = 12u;                               /* BARD -> TWANG (8) */
+    s9.ip[13].algo = 3u;                         /* old TURBO -> 12 */
+    s9.knob[13][3][0] = 77u;
+    s9.ip[14].algo = 4u;                         /* old TILT -> 13 */
+    s9.knob[14][4][1] = 88u;
+    s9.steps[0][0] = 61u; s9.step_part[0][0] = (uint8_t)(1u + 12u * NALGO + 2u); /* BARD -> TWANG,0 */
+    s9.steps[0][1] = 65u; s9.step_part[0][1] = (uint8_t)(1u + 13u * NALGO + 3u); /* TURBO -> 12,3 */
+    s9.steps[0][2] = 68u; s9.step_part[0][2] = (uint8_t)(1u + 14u * NALGO + 4u); /* TILT -> 13,4 */
+    s9.layer[0].part = (uint8_t)(1u + 12u * NALGO + 5u);
+    s9.layer[1].part = (uint8_t)(1u + 14u * NALGO + 2u);
+    h1_init(SRATE);
+    gate_result(h1_state_load(&s9, (uint32_t)sizeof s9) == 0 && st.version == H1_VERSION && st.ninst == 14u &&
+                st.inst == 8u && st.ip[12].algo == 3u && st.knob[12][3][0] == 77u &&
+                st.ip[13].algo == 4u && st.knob[13][4][1] == 88u,
+                "v07_w2", "bard_v9_state_slots_migrate", "inst", st.inst);
+    gate_result(st.step_part[0][0] == PART(8, 0) && st.step_part[0][1] == PART(12, 3) &&
+                st.step_part[0][2] == PART(13, 4) && st.layer[0].part == PART(8, 0) &&
+                st.layer[1].part == PART(13, 2),
+                "v07_w2", "bard_v9_parts_migrate", "p0", st.step_part[0][0]);
+
+    /* 2. Pre-v11 (version 10, 15-inst) saved song migration */
+    memset(mig_len, 0, sizeof mig_len);
+    seq_store_io(mig_rd, mig_wr, g_ram_iobuf);
+    seq_init();
+    gate_result(seq_song_save(0) == 0, "v07_w2", "bard_v10_song_seed_save", "ok", 1);
+    /* Downgrade slot 0 bank 0 parts 0 & 1 to ver 10 and inject old IDs on Pat A T2(12), T3(13), T8(14) */
+    {
+        uint32_t pat_a_trk = 16u + 28u + 34u + 2u; /* SONG_HDR + SONG_TOP + v10_extra + pat_hdr */
+        mig_obj[0][4] = 10u;
+        mig_obj[0][pat_a_trk + 1u * 19u + 0u] = 12u; mig_obj[0][pat_a_trk + 1u * 19u + 1u] = 3u;
+        mig_obj[0][pat_a_trk + 2u * 19u + 0u] = 13u; mig_obj[0][pat_a_trk + 2u * 19u + 1u] = 2u;
+        mig_obj[0][pat_a_trk + 7u * 19u + 0u] = 14u; mig_obj[0][pat_a_trk + 7u * 19u + 1u] = 1u;
+        mig_reseal(0u);
+        mig_obj[1][4] = 10u;
+        mig_reseal(1u);
+    }
+    seq_init();
+    {
+        int rc = seq_song_load(0);
+        const SeqPat *pa = seq_live_pat(0);
+        gate_result(rc == 0 && pa->trk[1].inst == 8u && pa->trk[1].algo == 0u &&
+                    pa->trk[2].inst == 12u && pa->trk[2].algo == 2u &&
+                    pa->trk[7].inst == 13u && pa->trk[7].algo == 1u,
+                    "v07_w2", "bard_v10_song_insts_migrate", "t2", pa->trk[1].inst);
+    }
+
+    /* 3. Pre-v3 (version 2) loop load migration */
+    {
+        uint8_t lp[12 + 3 * 8];
+        memset(lp, 0, sizeof lp);
+        lp[0] = 'H'; lp[1] = '1'; lp[2] = 'L'; lp[3] = 'P';
+        lp[4] = 2u;                              /* v2 pre-BARD loop */
+        lp[6] = 3u;                              /* 3 events */
+        lp[8] = 0xE0u; lp[9] = 0x01u;            /* len = 480 */
+        /* ev 0: BARD (12,2); ev 1: TURBO (13,1); ev 2: TILT (14,0) */
+        lp[12 + 0 * 8 + 2] = 60u; lp[12 + 0 * 8 + 3] = 1u; lp[12 + 0 * 8 + 4] = (uint8_t)(1u + 12u * NALGO + 2u);
+        lp[12 + 1 * 8 + 2] = 64u; lp[12 + 1 * 8 + 3] = 1u; lp[12 + 1 * 8 + 4] = (uint8_t)(1u + 13u * NALGO + 1u);
+        lp[12 + 2 * 8 + 2] = 67u; lp[12 + 2 * 8 + 3] = 1u; lp[12 + 2 * 8 + 4] = (uint8_t)(1u + 14u * NALGO + 0u);
+        gate_result(h1_loop_load(lp, (uint32_t)sizeof lp) == 0, "v07_w2", "bard_v2_loop_migrates", "ok", 1);
+    }
+}
+
 int main(void)
 {
     test_folded_w1_fixes();
@@ -671,5 +784,6 @@ int main(void)
     test_v07_6_song_dirty_and_max_vol();
     test_v07_7_post_fx_sidechain_ab();
     test_w2_ux_overhaul();
+    test_bard_removal_migration();
     return g_fail ? 1 : 0;
 }

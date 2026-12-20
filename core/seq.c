@@ -16,7 +16,7 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
 
 /* Default 8-track template (D3 owner-approved): T1 BONK (drum),
  * T2 KNOT, T3 LAVA, T4 COZY, T5 ORBIT, T6 TIDE, T7 PIP (6 synths), T8 TILT (drum). */
-static const uint8_t DEF_INST[SQ_NTRK] = {6, 10, 9, 0, 1, 4, 5, 14};
+static const uint8_t DEF_INST[SQ_NTRK] = {6, 10, 9, 0, 1, 4, 5, 13};
 static const uint8_t DEF_DRUM[SQ_NTRK] = {1, 0, 0, 0, 0, 0, 0, 1};
 
 /* 5-slot atomic pattern pool: 4 immutable active patterns + 1 UI edit slot */
@@ -996,6 +996,10 @@ SMALL static const uint8_t *dec_pat(const uint8_t *d, const uint8_t *end, int p,
             continue;
         tr = &pat->trk[t];                       /* (out of range: put right by seq_commit_pat) */
         tr->inst = d[0];      tr->algo = d[1];     tr->is_drum = d[2] != 0;   tr->len = d[3];
+        if (ver <= 10) {                         /* pre-BARD-removal: 12=BARD->8(TWANG,0), 13=TURBO->12, 14=TILT->13 */
+            if (tr->inst == 12u) { tr->inst = 8u; tr->algo = 0u; }
+            else if (tr->inst > 12u) tr->inst--;
+        }
         tr->speed = d[4];     tr->level = d[5];    tr->pan = (int8_t)d[6];
         tr->mute = d[7] != 0; tr->solo = d[8] != 0; tr->rev_send = d[9];      tr->del_send = d[10];
         tr->lmute[0] = d[11]; tr->lmute[1] = d[12];
@@ -1066,7 +1070,7 @@ SMALL static int song_part(int len, int part, int apply)
     const uint8_t *b = song_buf, *d, *end;
     uint32_t n;
     int i;
-    if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC || (b[4] != 8 && b[4] != 9 && b[4] != 10) || b[5] != part)
+    if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC || (b[4] < 8 || b[4] > 11) || b[5] != part)
         return 0;
     n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
     if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
@@ -1184,7 +1188,7 @@ SMALL int seq_song_save(int slot)
             d = enc_pat(d, part * 2 + i);
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);
-        song_buf[4] = 10;
+        song_buf[4] = 11;
         song_buf[5] = (uint8_t)part;
         song_buf[6] = (uint8_t)n;
         song_buf[7] = (uint8_t)(n >> 8);

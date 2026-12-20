@@ -97,7 +97,7 @@ static void enter_lands(void)
     h1_key(0, 1); go(3);
     h1_encoder(H1_ENC_PRESET, 1); go(3);
     h1_key(0, 0); go(3);
-    ok3 = ok3 && seq_live_pat(0)->trk[0].inst == 14 && seq_inst_is_drum(seq_live_pat(0)->trk[0].inst) && !seq_live_pat(0)->trk[0].mute;
+    ok3 = ok3 && seq_live_pat(0)->trk[0].inst == 13 && seq_inst_is_drum(seq_live_pat(0)->trk[0].inst) && !seq_live_pat(0)->trk[0].mute;
     gate_result(ok3, "ui_seq", "tracks_hold_key_presets_changes_instrument_without_muting", "inst", seq_live_pat(0)->trk[2].inst);
 }
 
@@ -919,7 +919,7 @@ static void hold_sel_mute_solo(void)
     h1_encoder(H1_ENC_PRESET, -10);
     gate_result(ui_page() == PG_KEYS && h1_instrument() == 6, "ui_seq", "presets_on_keys_clamps_at_t1", "inst", h1_instrument());
     h1_encoder(H1_ENC_PRESET, 10);
-    gate_result(ui_page() == PG_KEYS && h1_instrument() == 14, "ui_seq", "presets_on_keys_clamps_at_t8", "inst", h1_instrument());
+    gate_result(ui_page() == PG_KEYS && h1_instrument() == 13, "ui_seq", "presets_on_keys_clamps_at_t8", "inst", h1_instrument());
     tap_b(H1_BTN_SEL);
     gate_result(ui_seq_active() && ui_seq_mode() == UISQ_TRACKS, "ui_seq", "sel_third_tap_from_home_is_tracks", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
