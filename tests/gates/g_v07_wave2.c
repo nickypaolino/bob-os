@@ -126,9 +126,9 @@ static void test_folded_w1_fixes(void)
     gate_result((leds & ((1u << 0) | (1u << 2))) == ((1u << 0) | (1u << 2)),
                 "v07_w2", "f1_drum_white_steps_lit", "w_bits", (double)(leds & 0x5u));
 
-    /* D3: Short EDIT tap (< 200 ms) opens UISQ_SOUND cleanly; HOME returns to GRID */
+    /* D3: Short EDIT tap (< 200 ms) opens UISQ_TRIG cleanly (SOUND page removed); HOME returns to GRID */
     btn_tap(H1_BTN_EDIT);
-    gate_result(ui_seq_mode() == UISQ_SOUND, "v07_w2", "f1_edit_short_tap_sound", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_TRIG, "v07_w2", "f1_edit_short_tap_sound", "mode", ui_seq_mode());
     btn_tap(H1_BTN_HOME);
     gate_result(ui_seq_mode() == UISQ_GRID, "v07_w2", "f1_edit_back_grid", "mode", ui_seq_mode());
 
@@ -636,11 +636,11 @@ static void test_w2_ux_overhaul(void)
     btn_tap(H1_BTN_SEQ);
     gate_result(ui_seq_mode() == UISQ_GRID, "v07_w2", "ux_pat_seq_back_to_grid", "mode", ui_seq_mode());
 
-    /* F. Elektron-style Per-Pattern Master FX + REC+EDIT Reload/Redo + v10 Song Save/Load */
+    /* F. Elektron-style Per-Pattern Master FX + Hold SAVE 2s + REC+EDIT Reload/Redo + v11 Song Save/Load */
     btn_tap(H1_BTN_FX); /* open PG_FX from GRID */
     mfx = eng_master_fx();
     mfx[0] = 88; mfx[2] = 91; mfx[3] = 12;
-    btn_tap(H1_BTN_OCTUP); /* save FX onto Pattern A */
+    h1_button(H1_BTN_SAVE, 1); step_ms(2050); h1_button(H1_BTN_SAVE, 0); step_ms(51); /* Hold SAVE 2 s saves Pat A FX */
     gate_result((seq_chain_live()->pat_mfx_set & 1u) != 0u && seq_chain_live()->pat_mfx[0][0] == 88u,
                 "v07_w2", "ux_elektron_pat_fx_save", "echo", seq_chain_live()->pat_mfx[0][0]);
     /* Destroy FX live, then REC+EDIT snaps back -> FX RELOADED, second REC+EDIT -> FX REDONE */
@@ -803,33 +803,65 @@ static void test_hw_fixes_and_opus_triage(void)
     double step_up = 0.0, step_dn = 0.0;
     ScParams sc;
 
-    /* HW #1 + HW #2: Drum black keys silent on tap 1 (SOUND & PG_FX), preview on quick tap 2,
-     * track switch resets double-tap, PG_FX away LEDs + toast, TRACKS muted-lane ladder */
+    /* HW #1 + HW #2 + Tab 1 refinements:
+     * - Stopped: 1st BK tap picks & plays immediately; Playing: 1st BK tap picks silently, quick 2nd previews
+     * - PG_FX over drum track: white keys silent, BK plays/picks with lane toast + ladder
+     * - EDIT+FX = SOUND RESET, EDIT+BK = Elektron Quick Mute on GRID, OPT_RECSTART ON PLAY practice */
     h1_init(SRATE);
     h1_control_set(H1_ENC_PRESET, 6); /* BONK drum track T1 */
     step_ms(60);
     btn_tap(H1_BTN_SEQ);              /* GRID */
     key_tap(0);                       /* BD (lane 0 = key 1) hit at step 0 */
-    btn_tap(H1_BTN_EDIT);             /* SOUND */
-    gate_result(ui_seq_mode() == UISQ_SOUND, "v07_w2", "hw1_enter_sound", "mode", ui_seq_mode());
-    /* 1st tap on SD (key 3): silent (0 active voices), picks SD (key 3 mid), BD hit stays dim (key 1) */
+    /* Stopped: 1st tap on SD (key 3) picks SD (key 3 mid, BD key 1 dim) AND plays audibly */
     h1_key(3, 1);
     (void)render_rms_ms(15, NULL, NULL);
-    gate_result(eng_active_voices() == 0, "v07_w2", "hw1_sound_tap1_silent", "voices", eng_active_voices());
+    gate_result(eng_active_voices() > 0, "v07_w2", "hw1_stopped_tap1_plays", "voices", eng_active_voices());
     gate_result((ui_seq_key_leds() & (1u << 3)) != 0u && (ui_seq_key_leds_mid() & (1u << 1)) != 0u,
-                "v07_w2", "hw2_sound_lane_leds", "leds", (double)ui_seq_key_leds());
+                "v07_w2", "hw2_grid_lane_leds", "leds", (double)ui_seq_key_leds());
     h1_key(3, 0);
+    (void)render_rms_ms(1500, NULL, NULL);
+    /* Playing: 1st tap on CP (key 5) picks silently, quick 2nd tap previews audibly */
+    seq_play(1);
     step_ms(51);
-    /* Quick 2nd tap on SD (key 3): previews audibly */
-    h1_key(3, 1);
+    v0 = eng_active_voices();
+    h1_key(5, 1);
     (void)render_rms_ms(15, NULL, NULL);
-    gate_result(eng_active_voices() > 0, "v07_w2", "hw1_sound_tap2_previews", "voices", eng_active_voices());
-    h1_key(3, 0);
-    (void)render_rms_ms(400, NULL, NULL);
-    /* Open PG_FX (away over SEQ): 1st tap on key 5 (black A# = CH) is silent + toasts lane name + lights black-key ladder */
+    gate_result(eng_active_voices() == v0, "v07_w2", "hw1_playing_tap1_silent", "voices", eng_active_voices() - v0);
+    h1_key(5, 0);
+    step_ms(51);
+    h1_key(5, 1);
+    (void)render_rms_ms(15, NULL, NULL);
+    gate_result(eng_active_voices() > v0, "v07_w2", "hw1_playing_tap2_previews", "voices", eng_active_voices() - v0);
+    h1_key(5, 0);
+    seq_play(0);
+    (void)render_rms_ms(1500, NULL, NULL);
+    /* EDIT + BK2 (SD) on GRID: Elektron Quick Mute toggles lane mute immediately & stays on GRID */
+    h1_button(H1_BTN_EDIT, 1); step_ms(51); key_tap(3); h1_button(H1_BTN_EDIT, 0); step_ms(51);
+    gate_result(ui_seq_mode() == UISQ_GRID && (SEQ_LMUTE(&seq_live_pat(0)->trk[0]) >> 2 & 1u) == 1u,
+                "v07_w2", "t1_grid_edit_bk_quick_mute", "lmute", SEQ_LMUTE(&seq_live_pat(0)->trk[0]));
+    h1_button(H1_BTN_EDIT, 1); step_ms(51); key_tap(3); h1_button(H1_BTN_EDIT, 0); step_ms(51);
+    /* EDIT + FX on GRID: SOUND RESET clears track/lane sound override & stays on GRID */
+    h1_encoder(H1_ENC_K1, 10); step_ms(51);
+    h1_button(H1_BTN_EDIT, 1); step_ms(51); btn_tap(H1_BTN_FX); h1_button(H1_BTN_EDIT, 0); step_ms(51);
+    gate_result(ui_seq_mode() == UISQ_GRID && strstr(h1_toast_now(), "SOUND RESET") != NULL,
+                "v07_w2", "t1_grid_edit_fx_sound_reset", "mode", ui_seq_mode());
+    /* OPT_RECSTART = 1 (ON PLAY): armed LIVE REC lets user practice BK without starting playback, PLAY starts take */
+    opt[OPT_RECSTART] = 1;
+    h1_button(H1_BTN_REC, 1); step_ms(51); btn_tap(H1_BTN_PLAY); h1_button(H1_BTN_REC, 0); step_ms(51);
+    key_tap(1); /* practice BD while armed -> must NOT start playback */
+    gate_result(!seq_playing() && ui_seq_rec() == 3, "v07_w2", "t1_recstart_play_allows_practice", "rec", ui_seq_rec());
+    btn_tap(H1_BTN_PLAY); /* PLAY launches LIVE REC take */
+    gate_result(seq_playing() && ui_seq_rec() == 2, "v07_w2", "t1_recstart_play_launches_rec", "rec", ui_seq_rec());
+    btn_tap(H1_BTN_PLAY); /* stop */
+    opt[OPT_RECSTART] = 0;
+    /* Open PG_FX (away over drum SEQ): white key W2 (key 2) is silent; playing BK3 (key 5) picks silently + toast + ladder */
     (void)render_rms_ms(1500, NULL, NULL);
     btn_tap(H1_BTN_FX);
     gate_result(ui_seq_away() && ui_page() == PG_FX, "v07_w2", "hw1_enter_fx_away", "page", ui_page());
+    v0 = eng_active_voices();
+    h1_key(2, 1); (void)render_rms_ms(15, NULL, NULL); h1_key(2, 0);
+    gate_result(eng_active_voices() == v0, "v07_w2", "t1_fx_away_white_key_silent", "voices", eng_active_voices() - v0);
+    seq_play(1); step_ms(51);
     v0 = eng_active_voices();
     h1_key(5, 1);
     (void)render_rms_ms(15, NULL, NULL);
@@ -838,6 +870,7 @@ static void test_hw_fixes_and_opus_triage(void)
     gate_result((h1_key_leds() & (1u << 5)) != 0u && (h1_key_leds_mid() & (1u << 1)) != 0u,
                 "v07_w2", "hw2_fx_away_lane_leds", "leds", (double)h1_key_leds());
     h1_key(5, 0);
+    seq_play(0);
     step_ms(51);
     /* S3: quick-tap REC while away on PG_FX must NOT toggle rec_mode */
     btn_tap(H1_BTN_REC);
@@ -868,18 +901,18 @@ static void test_hw_fixes_and_opus_triage(void)
     mfx[0] = 80;
     step_ms(51);   /* second turn moves tick to 55 */
     gate_result(ui_seq_pat_fx_base(0) == 55, "v07_w2", "hw4_fx_tick_pass2", "base", ui_seq_pat_fx_base(0));
-    /* First save Pat A = 80 -> REC+EDIT truly undoes first save (clears pat_mfx_set bit + toast FX SAVE UNDONE) */
-    btn_tap(H1_BTN_OCTUP);
+    /* First save Pat A = 80 via Hold SAVE 2s -> REC+EDIT truly undoes first save (clears pat_mfx_set + FX SAVE UNDONE) */
+    h1_button(H1_BTN_SAVE, 1); step_ms(2050); h1_button(H1_BTN_SAVE, 0); step_ms(51);
     gate_result((seq_chain_live()->pat_mfx_set & 1u) != 0u, "v07_w2", "s4_fx_first_save_sets_bit",
                 "set", seq_chain_live()->pat_mfx_set);
     h1_button(H1_BTN_REC, 1); step_ms(51); btn_tap(H1_BTN_EDIT); h1_button(H1_BTN_REC, 0); step_ms(51);
     gate_result((seq_chain_live()->pat_mfx_set & 1u) == 0u && strcmp(h1_toast_now(), "FX SAVE UNDONE") == 0,
                 "v07_w2", "s4_fx_first_save_undoable", "set", seq_chain_live()->pat_mfx_set);
-    /* Save Pat A = 80, overwrite with 40 -> REC+EDIT truly reverts pat_mfx[0][0] back to 80 (S4) */
+    /* Save Pat A = 80, overwrite with 40 via Hold SAVE 2s -> REC+EDIT truly reverts pat_mfx[0][0] back to 80 (S4) */
     mfx[0] = 80; step_ms(51);
-    btn_tap(H1_BTN_OCTUP);
+    h1_button(H1_BTN_SAVE, 1); step_ms(2050); h1_button(H1_BTN_SAVE, 0); step_ms(51);
     mfx[0] = 40; step_ms(51);
-    btn_tap(H1_BTN_OCTUP);
+    h1_button(H1_BTN_SAVE, 1); step_ms(2050); h1_button(H1_BTN_SAVE, 0); step_ms(51);
     h1_button(H1_BTN_REC, 1); step_ms(51); btn_tap(H1_BTN_EDIT); h1_button(H1_BTN_REC, 0); step_ms(51);
     gate_result(mfx[0] == 80u && seq_chain_live()->pat_mfx[0][0] == 80u &&
                 strcmp(h1_toast_now(), "FX SAVE UNDONE") == 0,

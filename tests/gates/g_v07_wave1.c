@@ -295,11 +295,11 @@ static void test_p0_4_edit_release_in_none(void)
     h1_button(H1_BTN_EDIT, 0);
     step_ms(51);
 
-    /* Re-enter GRID: a fresh tap of EDIT must open UISQ_SOUND cleanly, not be swallowed by stuck edit_down */
+    /* Re-enter GRID: a fresh tap of EDIT must open UISQ_TRIG cleanly, not be swallowed by stuck edit_down */
     btn_tap(H1_BTN_SEQ);
     gate_result(ui_seq_mode() == UISQ_GRID, "v07_w1", "p0_4_reenter_grid", "mode", ui_seq_mode());
     btn_tap(H1_BTN_EDIT);
-    gate_result(ui_seq_mode() == UISQ_SOUND, "v07_w1", "p0_4_edit_not_stuck", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_TRIG, "v07_w1", "p0_4_edit_not_stuck", "mode", ui_seq_mode());
 }
 
 /* P0-5: PATTERNS white-key tap preserves chain_len; re-tap on uisq.pat clears chain with CHAIN OFF */

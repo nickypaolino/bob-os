@@ -339,14 +339,14 @@ static void sequencer_controls_report(void)
     h1_encoder(H1_ENC_SELECT, 3); go(3);
     h1_control(H1_ENC_K1, &lo, &hi, &nm, 0);
     gate_result(nm && strcmp(nm, "LEN") != 0, "controls", "grid_k1_stays_len_after_m2_turn", "v", v);
-    tap_b(H1_BTN_EDIT); go(3);                   /* SOUND (1st EDIT tap): M2 adjusts drum lane volume */
+    /* UISQ_SOUND removed: GRID itself holds lane volume; 1st EDIT tap goes directly to TRIG */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "LANE VOL") && lo == 0 && hi == 15 && v == 15, "controls", "seq_select_reports_drum_lane_vol_on_sound", "v", v);
     h1_encoder(H1_ENC_SELECT, -2); go(3);
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(v == 13, "controls", "seq_select_steps_drum_lane_vol_on_sound", "v", v);
     h1_encoder(H1_ENC_SELECT, 2); go(3);
-    tap_b(H1_BTN_EDIT); go(3);                   /* TRIG (2nd EDIT tap): M2 selects step S01..S<len> */
+    tap_b(H1_BTN_EDIT); go(3);                   /* TRIG (1st EDIT tap): M2 selects step S01..S<len> */
     v = h1_control(H1_ENC_SELECT, &lo, &hi, &nm, &tx);
     gate_result(nm && !strcmp(nm, "STEP") && lo == 1 && hi == trk_len(0), "controls", "seq_select_reports_step_on_trig", "v", v);
     h1_encoder(H1_ENC_SELECT, 4); go(3);

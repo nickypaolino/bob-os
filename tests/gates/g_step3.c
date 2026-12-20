@@ -190,17 +190,15 @@ static void sounds(void)
     hit(0, 7, 2);
     enter_seq();
     before = KNOBS(seq_live_pat(0)->trk[0].inst, 0)[0];
-    tap_b(H1_BTN_EDIT);                           /* SOUND (1st EDIT tap) */
-    gate_result(ui_seq_mode() == UISQ_SOUND, "step3", "edit_tap_opens_the_sound_page", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_GRID, "step3", "grid_edits_the_lane_sound_directly", "mode", ui_seq_mode());
     h1_encoder(H1_ENC_K1, 15);                    /* TUNE */
     p = seq_live_pat(0);
     gate_result(seq_sound_get(p, 0, 0) != NULL && KNOBS(p->trk[0].inst, 0)[0] == before, "step3",
                 "the_sound_is_the_lanes_not_the_instruments", "tune", seq_sound_get(p, 0, 0) ? seq_sound_get(p, 0, 0)[0] : -1);
-    tap_b(H1_BTN_EDIT);                           /* TRIG (2nd EDIT tap) */
+    tap_b(H1_BTN_EDIT);                           /* TRIG (1st EDIT tap) */
     gate_result(ui_seq_mode() == UISQ_TRIG, "step3", "edit_tap_opens_trig", "mode", ui_seq_mode());
-    tap_b(H1_BTN_EDIT);                           /* COND */
-    tap_b(H1_BTN_EDIT);                           /* back to GRID */
-    gate_result(ui_seq_mode() == UISQ_GRID, "step3", "edit_tap_goes_back_to_the_grid", "mode", ui_seq_mode());
+    tap_b(H1_BTN_EDIT);                           /* COND (2nd EDIT tap; the SOUND page is gone) */
+    gate_result(ui_seq_mode() == UISQ_TRIG, "step3", "edit_tap_cycles_trig_cond", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
     go(400);
     render_play();
@@ -838,12 +836,15 @@ static void songs(void)
     key_tap(0);
     tap_b(H1_BTN_SAVE);
     gate_result(ui_seq_mode() == UISQ_SONG && shown("EMPTY"), "step3", "save_opens_the_songs_screen", "mode", ui_seq_mode());
-    tap_b(H1_BTN_SAVE);
+    tap_b(H1_BTN_SAVE);                           /* 1st tap: "HOLD SAVE 3S" */
+    h1_button(H1_BTN_SAVE, 1);                    /* then hold 3 s */
+    for (i = 0; i < 560; i++) { go(1); h1_song_poll(1); }
+    h1_button(H1_BTN_SAVE, 0); go(3);
     for (i = 0; i < 200; i++) { go(1); h1_song_poll(1); }
     gate_result(st_writes == 2 && shown("SAVED"), "step3", "save_writes_the_slot", "writes", st_writes);
     tap_b(H1_BTN_SAVE);
     h1_song_poll(1);
-    gate_result(st_writes == 2 && shown("SAVE AGAIN: REPLACE"), "step3", "a_full_slot_asks_first", "writes", st_writes);
+    gate_result(st_writes == 2 && shown("HOLD SAVE 3S"), "step3", "a_quick_save_tap_on_a_full_slot_writes_nothing", "writes", st_writes);
     tap_b(H1_BTN_HOME);
     key_tap(0);                                   /* step 1 out again */
     gate_result(seq_live_pat(0)->step_used == 0, "step3", "the_step_is_out", "used", seq_live_pat(0)->step_used);
@@ -851,7 +852,9 @@ static void songs(void)
     tap_b(H1_BTN_SAVE);
     key_tap(0);                                   /* short tap picks slot 1, never loads */
     gate_result(seq_live_pat(0)->step_used == 0 && st.glo[0] == 150, "step3", "a_short_slot_tap_never_loads", "used", seq_live_pat(0)->step_used);
-    h1_key(0, 1); go(360); h1_key(0, 0); go(3);   /* hold slot 1 >= 2 s (>2000 ms at 6 ms/frame): loads */
+    h1_key(0, 1); go(360); h1_key(0, 0); go(3);   /* hold slot 1 >= 2 s (>2000 ms at 6 ms/frame): the song has unsaved edits, so it asks */
+    gate_result(seq_live_pat(0)->step_used == 0 && shown("UNSAVED"), "step3", "a_dirty_song_asks_before_loading", "used", seq_live_pat(0)->step_used);
+    h1_key(0, 1); go(220); h1_key(0, 0); go(3);   /* hold again >= 1 s: loads */
     gate_result(seq_live_pat(0)->step_used == 1 && st.glo[0] == 120, "step3", "hold_slot_2s_loads_the_song_and_its_tempo", "used", seq_live_pat(0)->step_used);
     h1_key(2, 1); go(360); h1_key(2, 0); go(3);   /* hold empty slot 2 >= 2 s: EMPTY SLOT, loads nothing */
     gate_result(!strcmp(h1_toast_now(), "EMPTY SLOT"), "step3", "an_empty_slot_loads_nothing", "used", seq_live_pat(0)->step_used);
@@ -875,7 +878,8 @@ static void save_keeps_its_slot(void)
     enter_seq();
     key_tap(0);
     tap_b(H1_BTN_SAVE);
-    tap_b(H1_BTN_SAVE);                           /* slot 1, not written yet */
+    tap_b(H1_BTN_SAVE);                           /* "HOLD SAVE 3S" */
+    h1_button(H1_BTN_SAVE, 1); go(560); h1_button(H1_BTN_SAVE, 0); go(3);   /* slot 1, not written yet */
     key_tap(2);                                   /* white 2: too late to change it */
     h1_song_poll(1);
     gate_result(!strcmp(h1_toast_now(), "SAVED SONG 1"), "step3", "the_save_keeps_its_slot", "slot", shown("SAVED"));

@@ -275,7 +275,7 @@ enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_SEQ, PG_MIDI,
 /* The MIDI and SETUP pages' settings (0.3.1): each 0 as it was before them. Saved packed in H1State.rsv, so
  * the state stays version 9 and a 0.3.0 reads it (and leaves them off). */
 enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_EGGS, OPT_SCREEN, OPT_LEDS,
-       OPT_FX, OPT_MAXVOL, OPT_KEYVEL, OPT_TRANS, OPT_VOICE, NOPT }; /* (0.4.0: PLAY page from OPT_FX; LEDS 2 = SCALE; 0.5: OPT_VOICE) */
+       OPT_FX, OPT_MAXVOL, OPT_KEYVEL, OPT_TRANS, OPT_VOICE, OPT_RECSTART, NOPT }; /* (0.4.0: PLAY from OPT_FX; 0.5: OPT_VOICE; V07: OPT_RECSTART) */
 #define VOICE_POLY   0
 #define VOICE_MONO   1
 #define VOICE_LEGATO 2

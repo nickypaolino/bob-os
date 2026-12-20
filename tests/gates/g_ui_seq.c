@@ -176,14 +176,13 @@ static void rec_states(void)
     key_tap(0);                                   /* BD step 1 on GRID */
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
     gate_result(!seq_playing() && ui_seq_rec() == 3, "ui_seq", "live_rec_from_paused_arms_first_note", "rec", ui_seq_rec());
-    /* Drum W7 while armed toggles step 7 on BD without starting playback */
+    /* Drum white keys are silent in LIVE REC (Tab 1): W7 neither writes step 7 nor starts playback */
     key_tap(11);                                  /* W7 (key 11, wi 6) */
-    gate_result(!seq_playing() && seq_step_get(seq_live_pat(0), 0, 0) != NULL && seq_step_get(seq_live_pat(0), 0, 6) != NULL &&
-                (seq_step_get(seq_live_pat(0), 0, 6)->d.lane_mask & 1u) != 0,
-                "ui_seq", "drum_w7_in_live_rec_writes_step7_on_current_lane", "used", seq_live_pat(0)->step_used);
+    gate_result(!seq_playing() && seq_step_get(seq_live_pat(0), 0, 0) != NULL && seq_step_get(seq_live_pat(0), 0, 6) == NULL,
+                "ui_seq", "drum_w7_in_live_rec_is_silent_and_writes_nothing", "used", seq_live_pat(0)->step_used);
     /* Drum BK1 while armed starts playback immediately and live-records BD */
     key_tap(1);                                   /* BK1 = BD (lane 0) */
-    gate_result(seq_playing() && ui_seq_rec() == 2 && seq_live_pat(0)->step_used >= 2,
+    gate_result(seq_playing() && ui_seq_rec() == 2 && seq_live_pat(0)->step_used >= 1,
                 "ui_seq", "drum_bk_in_live_rec_starts_and_records_hit", "used", seq_live_pat(0)->step_used);
     /* Re-entering LIVE REC while already playing continues playback without pausing */
     press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC);
@@ -348,10 +347,10 @@ static void lane_mute(void)
     enter_seq();
     key_tap(0);                                   /* step 1: the kick (lane 1) */
     tap_b(H1_BTN_SEL);
-    key_tap(3);                                   /* quick <180 ms brush picks snare without accidental mute */
+    key_tap(3);                                   /* quick <500 ms brush picks snare without accidental mute */
     gate_result((SEQ_LMUTE(&seq_live_pat(0)->trk[0]) >> 2 & 1u) == 0u,
                 "ui_seq", "quick_bk_brush_on_tracks_does_not_mute", "lmute", SEQ_LMUTE(&seq_live_pat(0)->trk[0]));
-    h1_key(3, 1); go(12); h1_key(3, 0); go(3);    /* >=180 ms intentional press mutes snare */
+    h1_key(3, 1); go(40); h1_key(3, 0); go(3);    /* >=500 ms intentional press mutes snare */
     tap_b(H1_BTN_HOME);
     key_tap(0);                                   /* step 1: the snare too */
     tap_b(H1_BTN_PLAY);
@@ -366,7 +365,7 @@ static void lane_mute(void)
                 ((ui_seq_key_leds() | ui_seq_key_leds_mid()) & (1u << 1)) != 0u &&
                 ((ui_seq_key_leds() | ui_seq_key_leds_mid()) & (1u << 0)) != 0u,
                 "ui_seq", "muted_lane_is_shown_on_its_key", "leds", (double)(ui_seq_key_leds() | ui_seq_key_leds_mid()));
-    h1_key(3, 1); go(12); h1_key(3, 0); go(3);    /* >=180 ms press again: unmuted */
+    h1_key(3, 1); go(40); h1_key(3, 0); go(3);    /* >=500 ms press again: unmuted */
     tap_b(H1_BTN_HOME);
     tap_b(H1_BTN_PLAY);
     n0 = triggers();
@@ -614,18 +613,34 @@ static void black_keys(void)
     go(100);
     enter_seq();
     n0 = triggers();
-    key_tap(5); go(10);                           /* black key 3 (A#3): silently picks clap */
-    gate_result(triggers() - n0 == 0u, "ui_seq", "black_key_first_press_is_silent", "starts", triggers() - n0);
+    key_tap(5); go(10);                           /* black key 3 (A#3): picks clap, and plays it when stopped */
+    gate_result(triggers() - n0 == 1u, "ui_seq", "black_key_first_press_plays_when_stopped", "starts", triggers() - n0);
     key_tap(0);
     stp = seq_step_get(seq_live_pat(0), 0, 0);
     gate_result(stp && stp->d.lane_mask == 1u << 3, "ui_seq", "black_key_picks_the_lane", "mask", stp ? stp->d.lane_mask : 0);
-    go(40);                                       /* >450 ms later: slow press stays silent */
+    go(40);                                       /* >450 ms later: stopped, so a slow press plays too */
     n0 = triggers();
     key_tap(5); go(5);
-    gate_result(triggers() - n0 == 0u, "ui_seq", "a_slow_second_press_stays_silent", "starts", triggers() - n0);
-    key_tap(5); go(5);                            /* quick double-tap previews */
-    gate_result(triggers() - n0 == 1u && newest_note() == 63, "ui_seq", "a_quick_double_tap_previews_the_lane", "starts", triggers() - n0);
+    gate_result(triggers() - n0 == 1u, "ui_seq", "a_slow_second_press_plays_when_stopped", "starts", triggers() - n0);
+    key_tap(5); go(5);                            /* quick double-tap plays again */
+    gate_result(triggers() - n0 == 2u && newest_note() == 63, "ui_seq", "a_quick_double_tap_previews_the_lane", "starts", triggers() - n0);
     gate_result(lane_steps(0, -1) == 1 && seq_step_get(seq_live_pat(0), 0, 0)->d.lane_mask == 1u << 3, "ui_seq", "the_audition_is_not_written", "steps", lane_steps(0, -1));
+
+    /* While playing: the first press only picks the lane (silent), a slow second one stays silent, a quick one previews */
+    h1_init(SRATE);
+    go(100);
+    enter_seq();
+    seq_play(1); go(10);
+    n0 = triggers();
+    key_tap(5); go(10);
+    gate_result(triggers() - n0 == 0u, "ui_seq", "black_key_first_press_is_silent_while_playing", "starts", triggers() - n0);
+    go(80);
+    n0 = triggers();
+    key_tap(5); go(5);
+    gate_result(triggers() - n0 == 0u, "ui_seq", "a_slow_second_press_stays_silent_while_playing", "starts", triggers() - n0);
+    key_tap(5); go(5);
+    gate_result(triggers() - n0 == 1u, "ui_seq", "a_quick_double_tap_previews_while_playing", "starts", triggers() - n0);
+    seq_play(0);
 
     h1_init(SRATE);                               /* LIVE REC: every key plays and records, black ones too */
     go(100);
@@ -802,9 +817,8 @@ static void knob_origin(void)
     tap_b(H1_BTN_HOME); tap_b(H1_BTN_SEL); go(3);
     gate_result(ui_seq_orig(0) == (uint8_t)l1, "ui_seq", "tracks_tick_retaken_on_reopen", "orig", ui_seq_orig(0));
     tap_b(H1_BTN_HOME);
-    tap_b(H1_BTN_EDIT);                           /* GRID -> SOUND (1st EDIT tap) */
-    go(3);
-    gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "sound_page_up", "mode", ui_seq_mode());
+    go(3);                                        /* no SOUND page: GRID edits the lane sound directly */
+    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "grid_is_the_sound_page", "mode", ui_seq_mode());
     k0 = ui_seq_orig(1);
     for (i = 0; i < 6; i++) { h1_encoder(H1_ENC_K2, 1); go(2); }
     go(3);
@@ -820,12 +834,12 @@ static void sound_reset_undo(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_EDIT); go(3);                    /* SOUND (T1, a drum: its first lane) */
+    go(3);                                        /* GRID (T1, a drum: its first lane) */
     for (i = 0; i < 4; i++) { h1_encoder(H1_ENC_K1, -1); go(2); }
     k = seq_sound_get(seq_live_pat(0), 0, 0);
-    gate_result(k != 0, "ui_seq", "sound_page_makes_its_own_sound", "own", k != 0);
-    tap_b(H1_BTN_REC); press(H1_BTN_REC); go(140); rel(H1_BTN_REC); /* double-tap & hold 2.0 s resets sound */
-    gate_result(seq_sound_get(seq_live_pat(0), 0, 0) == 0, "ui_seq", "hold_rec_resets_the_sound", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
+    gate_result(k != 0, "ui_seq", "grid_knob_makes_its_own_sound", "own", k != 0);
+    press(H1_BTN_EDIT); tap_b(H1_BTN_FX); rel(H1_BTN_EDIT); go(3); /* EDIT+FX on GRID resets the lane sound (REC hold no longer does) */
+    gate_result(seq_sound_get(seq_live_pat(0), 0, 0) == 0, "ui_seq", "edit_fx_resets_the_sound", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
     press(H1_BTN_REC); tap_b(H1_BTN_EDIT); rel(H1_BTN_REC);
     gate_result(seq_sound_get(seq_live_pat(0), 0, 0) != 0, "ui_seq", "sound_reset_can_be_undone", "own", seq_sound_get(seq_live_pat(0), 0, 0) != 0);
 }
@@ -969,13 +983,12 @@ static void hold_sel_mute_solo(void)
         go(100);
         enter_seq();
         key_tap(WK[4]);                           /* touch step 5 (index 4) on GRID */
-        tap_b(H1_BTN_EDIT);                       /* SOUND (1st EDIT tap!) */
-        gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "edit_1_is_sound", "mode", ui_seq_mode());
-        tap_b(H1_BTN_EDIT);                       /* TRIG S05 (2nd EDIT tap!) */
+        tap_b(H1_BTN_EDIT);                       /* TRIG S05 (1st EDIT tap) */
+        gate_result(ui_seq_mode() == UISQ_TRIG, "ui_seq", "edit_1_is_trig", "mode", ui_seq_mode());
         v0 = seq_step_get(seq_live_pat(0), 0, 4) ? seq_step_get(seq_live_pat(0), 0, 4)->vel : 0;
         h1_encoder(H1_ENC_K2, -1);                /* 1-tick precision: 127 -> 126 (can hit exact 60) */
         v1 = seq_step_get(seq_live_pat(0), 0, 4) ? seq_step_get(seq_live_pat(0), 0, 4)->vel : 0;
-        gate_result(ui_seq_mode() == UISQ_TRIG && v1 == v0 - 1, "ui_seq", "edit_2_is_trig_and_vel_steps_by_1", "vel", v1);
+        gate_result(ui_seq_mode() == UISQ_TRIG && v1 == v0 - 1, "ui_seq", "edit_1_trig_vel_steps_by_1", "vel", v1);
         /* Drum TRIG K1 + black keys scroll/select drum lane */
         h1_encoder(H1_ENC_K1, 1); go(2);          /* BD -> SD */
         key_tap(1); go(2);                        /* black key 1 -> back to BD (lane 0) */
@@ -1005,11 +1018,10 @@ static void hold_sel_mute_solo(void)
         h1_key(WK[4], 0); go(2);
         gate_result(ui_seq_mode() == UISQ_GRID && seq_step_get(seq_live_pat(0), 0, 4) != NULL,
                     "ui_seq", "trig_held_key_edit_exit_never_deletes_step", "mode", ui_seq_mode());
-        /* EDIT from EUCLID jumps directly to SOUND */
+        /* EDIT from EUCLID jumps back to GRID */
         tap_b(H1_BTN_SEQ);                       /* GRID -> EUCLID */
-        tap_b(H1_BTN_EDIT);                      /* EUCLID -> SOUND */
-        gate_result(ui_seq_mode() == UISQ_SOUND, "ui_seq", "edit_from_euclid_opens_sound", "mode", ui_seq_mode());
-        tap_b(H1_BTN_HOME);                      /* back to GRID */
+        tap_b(H1_BTN_EDIT);                      /* EUCLID -> GRID */
+        gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "edit_from_euclid_opens_grid", "mode", ui_seq_mode());
         /* Drum lane clear (double-tap & hold REC 2.0 s) clears lock-only orphan steps too */
         h1_key(WK[2], 1); go(3); h1_encoder(H1_ENC_K1, 4); go(3); h1_key(WK[2], 0); go(2);
         key_tap(WK[2]);

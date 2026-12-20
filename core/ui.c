@@ -51,6 +51,7 @@ static const char *const O_FXALL[] = {"EACH", "ALL"};
 static const char *const O_MAXVOL[] = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "OFF"};
 static const char *const O_KEYVEL[] = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[] = {"POLY", "MONO", "LEGATO", "UNISON"};
+static const char *const O_RECSTART[] = {"KEY", "PLAY"};
 
 /* in the order of the buttons that open them, reading the panel's two rows left to right */
 const PageDef pages[NPAGE] = {
@@ -78,7 +79,7 @@ const PageDef pages[NPAGE] = {
     {"PLAY", {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
               {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 3, 0, 0, O_VOICE}}},
     {"RESET", {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 10, 0, 0, O_MAXVOL},
-               {"", PK_INT, 0, 0, 0, 0}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
+               {"REC START", PK_ENUM, 1, 0, 0, O_RECSTART}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
 static uint8_t reset_pick, build_dummy, perf_on;
 static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
@@ -107,7 +108,7 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_MIDI: return &opt[i];
     case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
     case PG_PLAY: return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &opt[OPT_FX] : &opt[OPT_VOICE];
-    case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_MAXVOL] : i == 3 ? &perf_on : &build_dummy;
+    case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_MAXVOL] : i == 2 ? &opt[OPT_RECSTART] : &perf_on;
     default: return &KNOBS_NOW(st.inst)[i];
     }
 }
@@ -123,6 +124,7 @@ static uint32_t vrng = 0x9E3779B9u;
 static f32 name_t = 0.0f;                        /* seconds since the instrument came up */
 static f32 page_t = 9.0f;                        /* seconds since the page opened */
 static f32 knob_touch[4] = {9.0f, 9.0f, 9.0f, 9.0f};
+static uint8_t hud_defer;                        /* delay automatic K1-K4 HUD flash until active toast fades */
 static int active_col = 0;
 static f32 col_v[4], col_vv[4];                  /* the gauges, eased */
 static char toast_s[24];
@@ -293,8 +295,15 @@ static APART void set_instrument(int i)
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
     name_t = 0.0f;
-    for (j = 0; j < 4; j++)
-        knob_touch[j] = 0.0f;                    /* 1-shot K1-K4 HUD fade-out on instrument load */
+    if (toast_t < 1.25f) {
+        hud_defer = 1;
+        for (j = 0; j < 4; j++)
+            knob_touch[j] = 9.0f;                /* wait for active toast (e.g. GLOBAL VOL) to fade before K1-K4 flash */
+    } else {
+        hud_defer = 0;
+        for (j = 0; j < 4; j++)
+            knob_touch[j] = 0.0f;                /* 1-shot K1-K4 HUD fade-out on instrument load */
+    }
     if (page == PG_HOME || page == PG_RESET)
         page = PG_HOME;
     else {
@@ -904,6 +913,9 @@ SMALL void h1_button(int btn, int down)
                 do_reset(reset_pick);
                 reset_pick = 0;
                 col_v[0] = col_vv[0] = 0.0f;
+            } else if (page == PG_FX && eng_master_fx()) {
+                ui_seq_open_songs(0);            /* quick tap SAVE on PG_FX opens SONGS; 2 s hold saves Pat FX */
+                page = PG_HOME;
             } else {
                 dirty = save_asked = 1;
                 dirty_ms = now - 5000u;
@@ -994,11 +1006,9 @@ SMALL void h1_button(int btn, int down)
             eng_post(EV_PLAY, 0);
         break;
     case H1_BTN_OCTDN:
-        if (page == PG_FX && eng_master_fx()) { ui_seq_pat_fx_reload(); break; }
         octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1);
         break;
     case H1_BTN_OCTUP:
-        if (page == PG_FX && eng_master_fx()) { ui_seq_pat_fx_save(); break; }
         octave((btn_held & (1u << H1_BTN_OCTDN)) ? 0 : 1);
         break;
     default: break;
@@ -1045,6 +1055,11 @@ static APART void holds(void)
         ui_seq_tick(now);
         if ((btn_held & (1u << H1_BTN_REC)) && now >= btn_ms[H1_BTN_REC])
             ui_seq_hold(now - btn_ms[H1_BTN_REC]);
+    }
+    if (page == PG_FX && eng_master_fx() && (btn_held & (1u << H1_BTN_SAVE)) &&
+        !btn_fired[H1_BTN_SAVE] && now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 2000u) {
+        btn_fired[H1_BTN_SAVE] = 1;
+        ui_seq_pat_fx_save();
     }
     if (page == PG_RESET && reset_pick == 3 && (btn_held & (1u << H1_BTN_SAVE)) &&
         !btn_fired[H1_BTN_SAVE] && now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 3000u) {
@@ -1703,8 +1718,25 @@ static SMALL void draw_page(void)
             put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
             fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
             g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.55f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
+            if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] &&
+                now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 150u) {
+                f32 sf = clampf((f32)(now - btn_ms[H1_BTN_SAVE] - 150u) * (1.0f / 1850.0f), 0.0f, 1.0f);
+                char smsg[16];
+                put_s(smsg, "SAVE PAT A FX");
+                smsg[9] = (char)('A' + (ui_seq_pat() & 3u));
+                g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+                g_text(10.0f, 28.0f, smsg, 9.5f, 1.35f, 1.0f, 0);
+                g_line(132.0f, 28.0f, 232.0f, 28.0f, 1.2f, 0.75f);
+                g_line(232.0f, 28.0f, 232.0f, 39.0f, 1.2f, 0.75f);
+                g_line(232.0f, 39.0f, 132.0f, 39.0f, 1.2f, 0.75f);
+                g_line(132.0f, 39.0f, 132.0f, 28.0f, 1.2f, 0.75f);
+                if (sf > 0.005f) g_rect(134.0f, 30.0f, 96.0f * sf, 7.0f, 0.95f);
+            } else {
+                ui_draw_pills(27.0f, FX_TABS, 2, 0);
+            }
+        } else {
+            ui_draw_pills(27.0f, FX_TABS, 2, 0);
         }
-        ui_draw_pills(27.0f, FX_TABS, 2, 0);
     } else if (page == PG_KEYS) {
         ui_draw_pills(27.0f, SEL_TABS, 2, 1);
     } else if (is_glo_tab(page)) {
@@ -1736,8 +1768,6 @@ static SMALL void draw_page(void)
     }
     /* Shared Proposal B v2 hairline (y = 188) matching every sequencer screen */
     g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
-    if (page == PG_FX && eng_master_fx())
-        g_text(120.0f, 174.0f, "OCT+ SAVE  REC+EDIT UNDO", 8.5f, 1.25f, 0.55f * intro, 1);
     /* Proposal B v3 unified sliders (y = 60..166, ink 59..171) + bottom strip (labels y=193.5, values y=215).
      * Active column dimming (1.0 vs 0.74) shows last-touched knob without bottom underline bars. */
     for (i = 0; i < 4; i++) {
@@ -1868,6 +1898,12 @@ SMALL void ui_frame(uint32_t now_ms)
     toast_t += dt;
     if (ui_seq_saving())
         toast_t = 0.0f;
+    if (hud_defer && toast_t >= 1.25f) {
+        int k;
+        hud_defer = 0;
+        for (k = 0; k < 4; k++)
+            knob_touch[k] = 0.0f;
+    }
     vol_t += dt;
     ring_t += dt;
     ring_up += dt;
@@ -1916,6 +1952,7 @@ SMALL void ui_init(void)
     vis.algo = vis.algo_prev = st.ip[st.inst].algo;
     vis.algo_t = 1.0f;
     name_t = 0.0f;
+    hud_defer = 0;
     for (i = 0; i < 4; i++)
         knob_touch[i] = 0.0f;                    /* 1-shot K1-K4 HUD fade-out on boot */
     force_full = 1;
@@ -2108,15 +2145,8 @@ SMALL uint32_t h1_key_leds(void)
     uint32_t m;
     if (!ui_seq_active() && opt[OPT_LEDS] == 5)  /* ALL MED: all 27 keys calm medium (non-SEQ only so grids stay legible) */
         return ALL_KEYS_MASK;
-    if (ui_seq_active()) {
-        if (opt[OPT_LEDS] == 2 && ui_seq_mode() == UISQ_SOUND) {
-            uint8_t inst, algo;
-            ui_seq_track(&inst, &algo);
-            if (!seq_inst_is_drum(inst))
-                return scale_key_mask();
-        }
+    if (ui_seq_active())
         return ui_seq_key_leds();
-    }
     if (page == PG_FX && ui_seq_away() && opt[OPT_LEDS] <= 3) {
         uint32_t hits = 0, bkm = 0, pick = ui_seq_away_lane_leds(&hits, &bkm);
         if (bkm)
@@ -2144,7 +2174,7 @@ SMALL uint32_t h1_button_leds(void)
         switch (ui_seq_mode()) {
         case UISQ_GRID: case UISQ_EUCLID: case UISQ_CHAIN: m |= 1u << H1_BTN_SEQ; break;
         case UISQ_TRACKS: m |= 1u << H1_BTN_SEL; break;
-        case UISQ_TRIG: case UISQ_SOUND: case UISQ_SIDE: m |= 1u << H1_BTN_EDIT; break;
+        case UISQ_TRIG: case UISQ_SIDE: m |= 1u << H1_BTN_EDIT; break;
         case UISQ_SONG: m |= 1u << H1_BTN_SAVE; break;
         default: break;
         }

@@ -50,12 +50,15 @@ static void bk_check(int trk, int k, int m, int *first_silent, int *note, double
     int i;
     fresh(trk);
     to_mode(m);
+    if (m < 2)
+        seq_play(1);                                 /* playing mode: 1st tap picks silently, quick 2nd tap previews */
     eng_rng = 0x2F6E2B1u;
     h1_key(BKK[k], 1); go(2); *first_silent = (heard_note() < 0); h1_key(BKK[k], 0); go(2);
     *note = -1; *en = 0; *pk = 0;
     if (m < 2) {
         eng_rng = 0x2F6E2B1u;
         h1_key(BKK[k], 1); go(2); *note = heard_note(); capon = 1; go(60); h1_key(BKK[k], 0);
+        seq_play(0);
         for (i = 0; i < cn; i++) { *en += cl[i] * (double)cl[i]; if (fabs(cl[i]) > *pk) *pk = fabs(cl[i]); }
     }
 }
