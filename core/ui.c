@@ -218,7 +218,7 @@ SMALL static void toast(const char *a, int num, int has_num, const char *b, int 
 }
 
 /* text no wider than max_w, no taller than size */
-static void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f32 a)
+static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f32 a)
 {
     f32 w = g_text_w(s, size);
     if (w > max_w) {
@@ -229,7 +229,7 @@ static void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f32 a)
     g_text(cx, y, s, size, maxf(1.3f, size * 0.13f), a, 1);
 }
 
-static f32 col_target(int pg, int i)
+static SMALL f32 col_target(int pg, int i)
 {
     const ParamDef *p = page_param(pg, i);
     f32 tgt;
@@ -682,7 +682,7 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     }
 }
 
-static f32 ring_value(int kind)
+static SMALL f32 ring_value(int kind)
 {
     int g = glob_held >= 0 ? glob_held : vol_seen;
     return kind == RING_INST ? (f32)INST_VOL(st.inst) * 0.01f : (f32)(g < 0 ? 0 : g) * 0.001f;
@@ -1417,7 +1417,7 @@ static APART void build_palette(void)
 }
 
 /* ---- drawing ---------------------------------------------------------------------------- */
-static void draw_name(void)
+static SMALL void draw_name(void)
 {
     const char *name = insts[st.inst]->name;
     f32 t = name_t, size, w, a, y, scale;
@@ -1445,7 +1445,7 @@ static APART void draw_still(void)
     fit_text(120.0f, 146.0f, insts[st.inst]->algo[st.ip[st.inst].algo], 14.0f, 200.0f, 0.5f);
 }
 
-static void draw_hud(void)
+static SMALL void draw_hud(void)
 {
     const InstDef *in = insts[st.inst];
     int i;
@@ -1466,7 +1466,7 @@ static void draw_hud(void)
 }
 
 /* Stage 3 Proposal B v3: bold 10 px underline tabs (x = 4..236, 0.52 inactive alpha) */
-void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
+SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
     f32 pw = 232.0f / (f32)n;
     int i;
@@ -1479,7 +1479,7 @@ void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
     }
 }
 
-static void draw_toast(int at_home)
+static SMALL void draw_toast(int at_home)
 {
     f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f), w;
     char gbuf[24];
@@ -1557,7 +1557,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
  * from seven o'clock round to five, with the number inside it and whose volume it is under that:
  * GLOBAL (MASTER) or INSTRUMENT (the one in hand: EDIT held, and SELECT or MASTER). It stays up while EDIT is
  * held. The picture behind it sits back while it is up. */
-static void draw_volume(f32 dt)
+static SMALL void draw_volume(f32 dt)
 {
     const char *label = ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL";
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
@@ -1604,7 +1604,7 @@ static void draw_volume(f32 dt)
 /* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
  * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
  * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
-static void draw_seq_mark(void)
+static SMALL void draw_seq_mark(void)
 {
     int s = seq.loop_state, i, n, pb, show;
     f32 gap, pitch, w, x;
@@ -1662,7 +1662,7 @@ static void draw_seq_mark(void)
     }
 }
 
-static void draw_page(void)
+static SMALL void draw_page(void)
 {
     static const char *const FX_TABS[2] = {"FX", "SIDECHAIN"};
     static const char *const SEL_TABS[2] = {"TRACKS", "KEYS"};
@@ -1793,7 +1793,7 @@ static SMALL char *put_tenths(char *d, int v10)
 /* Not SMALL: it only runs with the HUD on, and a measuring tool should not itself be slow code. Two lines:
  *   F fps  A audio avg/max %  O overran blocks  V voices sounding/cap  C cores
  *   D draw ms  S send ms  W core-2 wait us a block  K core-2 stack free  B KB a frame */
-static void draw_perf_hud(void)
+static SMALL void draw_perf_hud(void)
 {
     char b[48], *p;
     p = put_s(b, "F"); p = put_i(p, perf.fps);
@@ -1813,7 +1813,7 @@ static void draw_perf_hud(void)
     g_text(6.0f, 14.0f, b, 8.0f, 1.1f, 0.85f, 0);
 }
 
-void ui_frame(uint32_t now_ms)
+SMALL void ui_frame(uint32_t now_ms)
 {
     f32 dt;
     int i;
@@ -2064,7 +2064,7 @@ SMALL const uint16_t *h1_palette(void) { return pal; }
 /* ---- lights ----------------------------------------------------------------------------- */
 #define ALL_KEYS_MASK ((1u << H1_NKEYS) - 1u)
 
-static uint32_t scale_key_mask(void)
+static SMALL uint32_t scale_key_mask(void)
 {
     uint32_t m = 0;
     int k, n;
@@ -2076,7 +2076,7 @@ static uint32_t scale_key_mask(void)
     return m;
 }
 
-uint32_t h1_key_leds_mid(void)
+SMALL uint32_t h1_key_leds_mid(void)
 {
     if (opt[OPT_LEDS] == 4)                      /* ALL LO: every unlit key glows softly at dim/low */
         return ALL_KEYS_MASK & ~h1_key_leds();
@@ -2084,8 +2084,8 @@ uint32_t h1_key_leds_mid(void)
         return 0u;
     return ui_seq_key_leds_mid();
 }
-uint32_t h1_key_leds_ulow(void) { return ui_seq_key_leds_ulow(); }
-uint32_t h1_key_leds_hi(void)
+SMALL uint32_t h1_key_leds_ulow(void) { return ui_seq_key_leds_ulow(); }
+SMALL uint32_t h1_key_leds_hi(void)
 {
     if (opt[OPT_LEDS] == 6)                      /* ALL HI: all 27 keys always bright */
         return ALL_KEYS_MASK;
@@ -2097,7 +2097,7 @@ int      h1_play_red(void)
     return r == 2 || (r == 3 && fractf(tsec * 0.8f) < 0.5f);
 }
 
-uint32_t h1_key_leds(void)
+SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
     if (opt[OPT_LEDS] == 5)                      /* ALL MED: all 27 keys calm medium (playhead/solo still pop via hi) */
@@ -2124,7 +2124,7 @@ uint32_t h1_key_leds(void)
 
 int h1_seq_playing(void) { return seq_playing(); }
 
-uint32_t h1_button_leds(void)
+SMALL uint32_t h1_button_leds(void)
 {
     static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
     uint32_t m = 0;

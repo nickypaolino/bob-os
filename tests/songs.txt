@@ -7,9 +7,12 @@ tap REC
 tapkey 0
 tapkey 4
 expect song_steps 2
-# SAVE opens SONGS, SAVE again writes slot 1
+# SAVE opens SONGS, tap SAVE arms, hold SAVE 3s writes slot 1
 tap SAVE
 tap SAVE
+press SAVE
+wait 3200
+release SAVE
 wait 3000
 power
 wait 600

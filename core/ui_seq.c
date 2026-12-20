@@ -2788,6 +2788,18 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     return 1;
 }
 
+SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
+{
+    int ni = ep->trk[t].inst, kind = seq_inst_is_drum(ni);
+    int n = d < 0 ? -d : d, dir = d < 0 ? NINST - 1 : 1;
+    while (n-- > 0)
+        do ni = (ni + dir) % NINST; while (seq_inst_is_drum(ni) != kind);
+    if (ni == ep->trk[t].inst) return 0;
+    undo_mark(UNDO_TAG(U_INST, t, 0));
+    seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+    return 1;
+}
+
 SMALL int ui_seq_encoder(int enc, int d)
 {
     SeqPat *pat;
@@ -2845,17 +2857,8 @@ SMALL int ui_seq_encoder(int enc, int d)
     if (away && enc != H1_ENC_PRESET && enc != H1_ENC_ALGO) return 0;   /* (PRESETS picks the track on a page too) */
     if (enc == H1_ENC_PRESET) {                      /* the track, T1..T8; or on TRACKS with W1..W8 held: swap its instrument */
         if (uisq.mode == UISQ_TRACKS && !away && trk_hold >= 0 && trk_hold < SQ_NTRK) {
-            SeqPat *ep = seq_edit_pat(uisq.pat);
-            uint8_t t = (uint8_t)trk_hold;
-            int ni = ep->trk[t].inst, kind = seq_inst_is_drum(ni);
-            int n = d < 0 ? -d : d, dir = d < 0 ? NINST - 1 : 1;
-            while (n-- > 0)
-                do ni = (ni + dir) % NINST; while (seq_inst_is_drum(ni) != kind);
-            if (ni != ep->trk[t].inst) {
-                undo_mark(UNDO_TAG(U_INST, t, 0));
-                seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+            if (trk_swap_inst(seq_edit_pat(uisq.pat), (uint8_t)trk_hold, d))
                 seq_commit_pat(uisq.pat);
-            }
             trk_hold_used = 1;
             return 1;
         }
@@ -2947,17 +2950,7 @@ SMALL int ui_seq_encoder(int enc, int d)
         commit = 0;
     } else if (uisq.mode == UISQ_TRACKS) {
         if (enc == H1_ENC_K1 && !away && trk_hold >= 0 && trk_hold < SQ_NTRK) {
-            uint8_t t = (uint8_t)trk_hold;
-            int ni = pat->trk[t].inst, kind = seq_inst_is_drum(ni);
-            int n = d < 0 ? -d : d, dir = d < 0 ? NINST - 1 : 1;
-            while (n-- > 0)
-                do ni = (ni + dir) % NINST; while (seq_inst_is_drum(ni) != kind);
-            if (ni != pat->trk[t].inst) {
-                undo_mark(UNDO_TAG(U_INST, t, 0));
-                seq_track_set_inst(pat, t, (uint8_t)ni, 0);
-            } else {
-                commit = 0;
-            }
+            commit = trk_swap_inst(pat, (uint8_t)trk_hold, d);
             trk_hold_used = 1;
         } else {
             if (enc >= H1_ENC_K1 && enc <= H1_ENC_K4)
