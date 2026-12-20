@@ -246,6 +246,10 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
             inst_default(i);
     }
     opt_unpack();                                /* (0.3.0 and before kept zeros there: every setting as it was) */
+    if (opt[OPT_MAXVOL] >= 10u) {
+        opt[OPT_MAXVOL] = 9u;                    /* D9/P2-12: cold boot never starts silently at MAX VOL = OFF */
+        opt_pack();
+    }
     st.ninst = NINST;
     st.version = H1_VERSION;
     if (st.inst >= NINST) st.inst = 0;

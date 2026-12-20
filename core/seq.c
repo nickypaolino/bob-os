@@ -241,6 +241,8 @@ static inline void sync_snapshots(void)
     }
 }
 
+static uint8_t song_dirty;
+
 SMALL void seq_init(void)
 {
     int p, t, l;
@@ -276,6 +278,7 @@ SMALL void seq_init(void)
     chain_pending = 0;
     undo_valid = 0;
     undo_idx = 0;
+    song_dirty = 0;
 
     playing = 0;
     fill_held = 0;
@@ -316,6 +319,7 @@ SMALL void seq_commit_pat(uint8_t pat_idx)
     uint8_t old_slot;
     if (pat_idx >= SQ_NPAT) return;
     edit_gen++;
+    song_dirty = 1;
     pat_sanitize(&pat_pool[work_slot]);
     old_slot = pat_slot[pat_idx];
     if (!playing) {
@@ -348,6 +352,7 @@ SMALL void seq_chain_commit(void)
 {
     uint8_t next = (uint8_t)(chain_active ^ 1u);
     chain_sanitize(&chain_work);
+    song_dirty = 1;
     copy_bytes(&chain_buf[next], &chain_work, (uint32_t)sizeof(chain_work));
     __asm__ volatile ("" ::: "memory");
     chain_pending = next;
@@ -1121,6 +1126,7 @@ SMALL int seq_song_save(int slot)
         if (song_wr((uint32_t)(slot * 4 + bank * 2 + part), song_buf, SONG_HDR + n) != 0)
             return -1;
     }
+    song_dirty = 0;
     return 0;
 }
 
@@ -1134,8 +1140,12 @@ SMALL int seq_song_load(int slot)
         if (!song_part(song_read(slot, bank, part), part, 1))
             return -1;
     undo_valid = 0;
+    song_dirty = 0;
     return 0;
 }
+
+int seq_song_dirty(void) { return song_dirty != 0; }
+void seq_song_mark_dirty(void) { song_dirty = 1; }
 
 SMALL int seq_song_boot(void)
 {

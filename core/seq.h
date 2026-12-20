@@ -229,6 +229,8 @@ int      seq_song_save(int slot);                      /* 0: saved */
 int      seq_song_load(int slot);                      /* 0: loaded; -1: nothing good there, nothing changed */
 uint32_t seq_song_gen(int slot);                       /* 0: the slot holds nothing */
 int      seq_song_boot(void);                          /* the newest song of all, loaded: its slot, or -1 */
+int      seq_song_dirty(void);                         /* 1: unsaved changes in pat/chain/tempo/master-FX */
+void     seq_song_mark_dirty(void);
 
 /* Transport & audio-side clock (called from audio ISR or host test) */
 void     seq_play(int on);

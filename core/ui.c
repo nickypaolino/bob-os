@@ -1092,7 +1092,10 @@ SMALL static void set_algo(int a)
 
 SMALL static void set_tempo(int bpm)
 {
+    uint8_t was = st.glo[0];
     st.glo[0] = (uint8_t)iclamp(bpm, 40, 240);
+    if (st.glo[0] != was)
+        seq_song_mark_dirty();
     toast(0, st.glo[0], 1, " BPM", -1);
     mark_dirty();
 }
@@ -1206,6 +1209,8 @@ static APART void set_param(int i, int v)
         eng_post(EV_UNLATCH, 0);
     if (page == PG_FX && opt[OPT_FX] && !eng_master_fx())   /* FX ALL: every instrument's FX the same, so a change of */
         fx_all();                                /* instrument (or a layer of another) keeps the sound's FX */
+    if (page == PG_FX && eng_master_fx())
+        seq_song_mark_dirty();
     if (page == PG_KEYS || page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
         opt_pack();
         if (page == PG_PLAY && i == 2 && v)
