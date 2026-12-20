@@ -800,6 +800,7 @@ SMALL static void draw_side(const UiSeqView *v)
     if (gr < 0.995f)
         g_rect(17.0f, 87.0f, 206.0f * clampf((1.0f - gr) * 1.6f, 0.0f, 1.0f), 36.0f, 0.90f);
     g_text(120.0f, 142.0f, c[3] ? "ACTIVE" : "TURN K4 UP", 14.5f, 2.0f, 1.0f, 1);
+    g_text(120.0f, 164.0f, eng_sc_drum_fx() ? "W1 DRY   [W2 DRUM FX]" : "[W1 DRY]   W2 DRUM FX", 9.0f, 1.3f, 0.78f, 1);
     p = u_puti(s0, (int)c[0] - 40); u_puts(p, "DB");
     p = u_puti(s1, c[1]); u_puts(p, ":1");
     u_puti(s2, (int)c[2] * 10);
@@ -2393,6 +2394,13 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         }
         return 1;
     }
+    if (uisq.mode == UISQ_SIDE) {
+        if (wi == 0 || wi == 1) {
+            eng_sc_drum_fx_set(wi == 1);
+            h1_toast(wi == 1 ? "DRUMS -> FX" : "DRUMS DRY");
+        }
+        return 1;
+    }
     if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG) {
         uint8_t s = (uint8_t)(uisq.page * 16u + (uint8_t)wi);
         SeqPat *pat = seq_edit_pat(uisq.pat);
@@ -2844,8 +2852,8 @@ SMALL uint32_t ui_seq_key_leds(void)
     }
     if (uisq.mode == UISQ_SONG)                      /* the two slot keys: the picked one */
         return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
-    if (uisq.mode == UISQ_SIDE)                      /* (no key does anything here) */
-        return 0;
+    if (uisq.mode == UISQ_SIDE)                      /* W1 = DRUMS DRY (Opt C), W2 = DRUMS -> FX (Opt B) */
+        return 1u << SQ_WKEY[eng_sc_drum_fx() ? 1 : 0];
     if (uisq.mode == UISQ_SOUND)
         return 0;
     for (i = 0; i < 16; i++) {

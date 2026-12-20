@@ -248,6 +248,14 @@ void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr)
     sx_dl = dl; sx_dr = dr; sx_rl = rl; sx_rr = rr;
 }
 
+/* Optional dry-drum tap into master ECHO/SPACE (Post-FX sidechain Option B). Feeds master FX at the
+ * master knob send level without forcing track-send wet/room/fb floors when master knobs are low. */
+static const f32 *tap_l, *tap_r;
+void fx_set_dry_tap(const f32 *l, const f32 *r)
+{
+    tap_l = l; tap_r = r;
+}
+
 /* Shared 2-pole master TONE tilt (used by synth.c's un-ducked drum bus for MIX 0%->1% parity) */
 H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
 {
@@ -327,6 +335,8 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         fb_s += (fb - fb_s) * 0.02f;
         echo_t += (tgt - echo_t) * 0.0012f;
         in = (l[n] + r[n] + l[n + 1] + r[n + 1]) * 0.25f * send_s;
+        if (tap_l)
+            in += (tap_l[n] + tap_r[n] + tap_l[n + 1] + tap_r[n + 1]) * 0.25f * send_s;
         if (sx_dl)
             in += (sx_dl[n] + sx_dr[n] + sx_dl[n + 1] + sx_dr[n + 1]) * 0.25f;
         tl = echo_read(echo_t);
@@ -365,6 +375,8 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         wet_s += (wet - wet_s) * 0.002f;
         room_s += (room - room_s) * 0.002f;
         in = (l[n] + r[n]) * dry * 0.03f + 1e-18f;
+        if (tap_l)
+            in += (tap_l[n] + tap_r[n]) * dry * 0.03f;
         if (sx_rl)
             in += (sx_rl[n] + sx_rr[n]) * 0.03f;
         for (c = 0; c < 2; c++) {

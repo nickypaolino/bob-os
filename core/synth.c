@@ -2206,6 +2206,7 @@ static uint16_t sq_ring[2];                      /* blocks the reverb and delay 
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static uint32_t sc_seen;                         /* the sequencer's four sidechain numbers as last taken up */
+static uint8_t  sc_drum_fx;                      /* 0 = Option C (dry drums bypass master FX), 1 = Option B (dry drums feed master FX) */
 #define SC_SEEN_DEF (20u | 4u << 8 | 11u << 16)
 static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
@@ -2376,6 +2377,8 @@ static void locks_off(void)
             voice_lk[t][k] = 0xFFu;
 }
 SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
+SMALL void eng_sc_drum_fx_set(int on) { sc_drum_fx = on ? 1u : 0u; }
+SMALL int eng_sc_drum_fx(void) { return (int)sc_drum_fx; }
 static f32 vt[NVOICE][CTRL];                     /* each voice's block before it is mixed */
 typedef struct VJob {                            /* per-voice block job: allows cross-instrument dual-core batching */
     const InstDef *def;
@@ -3144,14 +3147,15 @@ static void block(f32 *L, f32 *R)
     if (mfx_tail)
         mfx_tail--;
     {
-        uint8_t tone_fx3 = st.ip[cur_i].fx[3];
+        const InstParams *fip;
+        uint8_t tone_fx3;
+        const int keyed = (sc_on > 0.0f && sc.src >= 0 && sc.src < NTRK);
         if (eng_master_fx() || mfx_tail) {
             int k;
             for (k = 0; k < 4; k++)
                 lay_fx.fx[k] = mfx[k];
             lay_fx_on = 0;
-            tone_fx3 = lay_fx.fx[3];
-            H1_FAR(fx_block)(L, R, &lay_fx, bpm);
+            fip = &lay_fx;
         } else if (layers() && nlev > 0) {
             int k, turned = 0;
             for (k = 0; k < 4; k++) {
@@ -3167,24 +3171,29 @@ static void block(f32 *L, f32 *R)
             } else if (turned && ui_page() == PG_FX) {
                 for (k = 0; k < 4; k++) lay_fx.fx[k] = st.ip[cur_i].fx[k];
             }
-            tone_fx3 = lay_fx.fx[3];
-            H1_FAR(fx_block)(L, R, &lay_fx, bpm);
+            fip = &lay_fx;
         } else {
             lay_fx_on = 0;
-            H1_FAR(fx_block)(L, R, &st.ip[cur_i], bpm);
+            fip = &st.ip[cur_i];
         }
+        tone_fx3 = fip->fx[3];
+        if (keyed) {
+            H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, tone_fx3);
+            fx_set_dry_tap(sc_drum_fx ? sc_dl : 0, sc_drum_fx ? sc_dr : 0);
+        } else {
+            fx_set_dry_tap(0, 0);
+            if (!(sc_on > 0.0f))
+                sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
+        }
+        H1_FAR(fx_block)(L, R, fip, bpm);
         if (sc_on > 0.0f) {
-            const int keyed = sc.src >= 0 && sc.src < NTRK;
             H1_FAR(fx_sc_block)(L, R, keyed ? sck : L, keyed ? sck : R, &sc);
             if (keyed) {
-                H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, tone_fx3);
                 for (n = 0; n < CTRL; n++) {
                     L[n] += sc_dl[n];
                     R[n] += sc_dr[n];
                 }
             }
-        } else {
-            sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
         }
     }
     if (punch_mask || fx_punch_active())
@@ -3377,6 +3386,9 @@ SMALL void eng_init(uint32_t sample_rate)
     locks_off();
     view_pat = 0;
     sc_seen = SC_SEEN_DEF;
+    sc_drum_fx = 0;
+    sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
+    fx_set_dry_tap(0, 0);
     sc.src = 0; sc.thresh = exp2fx((20.0f - 40.0f) * 0.1661f); sc.ratio = 4.0f; sc.attack_ms = 0.8f; sc.release_ms = 110.0f; sc.mix = 0.0f;
     punch_mask = 0;
     lay_fx_on = mfx_set = mfx_open = 0;
