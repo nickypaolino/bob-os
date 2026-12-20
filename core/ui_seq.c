@@ -904,8 +904,9 @@ SMALL static void load_euc_preview(void)
     uint8_t ln = pat->trk[uisq.trk].is_drum ? uisq.lane : 0;
     const SeqEuc *e = seq_euclid_state(uisq.pat, uisq.trk, ln);
     if (e) {
-        uisq.euc_pulses = e->pulses;
         uisq.euc_steps = e->steps ? e->steps : 16;
+        uisq.euc_pulses = e->pulses ? e->pulses : 1;
+        if (uisq.euc_pulses > uisq.euc_steps) uisq.euc_pulses = uisq.euc_steps;
         uisq.euc_rot = e->rot;
         uisq.euc_prob = e->prob;
     }
@@ -984,6 +985,8 @@ SMALL void ui_seq_init(void)
     len_hold_enc = len_hold_cnt = 0; len_hold_ms = 0;
     away = page_down = 0;
     side_from_home = tracks_from_home = songs_from_home = arp_down = 0;
+    if (algo_prev_on)
+        eng_post_sq(0, algo_prev_part, algo_prev_trk, algo_prev_note, 0);
     rec_clr_valid = algo_prev_on = 0;
     uisq.mode = UISQ_NONE;
     uisq.pat = 0;
@@ -1053,6 +1056,13 @@ SMALL static void algo_preview_stop(void)
 SMALL void ui_seq_edit_used(void)
 {
     if (edit_down) edit_down = 2;
+}
+
+SMALL void ui_seq_idle_tick(uint32_t now_ms)
+{
+    seq_now_ms = now_ms;
+    if (algo_prev_on && (uint32_t)(now_ms - algo_prev_ms) >= 70u)
+        algo_preview_stop();
 }
 
 SMALL void ui_seq_tick(uint32_t now_ms)
@@ -1167,7 +1177,7 @@ SMALL void ui_seq_open_chain(void)
         uisq.mode = UISQ_GRID;
     }
 }
-SMALL void ui_seq_leave(void) { away = 1; held_keys = held_fresh = held_used = 0; trk_hold = -1; trk_hold_used = 0; bk_mute_idx = -1; bk_mute_fired = 0; len_hold_cnt = 0; song_hold = -1; song_hold_frac = 0.0f; }
+SMALL void ui_seq_leave(void) { away = 1; algo_preview_stop(); held_keys = held_fresh = held_used = 0; trk_hold = -1; trk_hold_used = 0; bk_mute_idx = -1; bk_mute_fired = 0; len_hold_cnt = 0; song_hold = -1; song_hold_frac = 0.0f; }
 SMALL void ui_seq_open_side(int from_home)
 {
     away = 0;
@@ -1175,6 +1185,13 @@ SMALL void ui_seq_open_side(int from_home)
     uisq.mode = UISQ_SIDE;
     side_from_home = (uint8_t)(from_home ? 1 : 0);
     tracks_from_home = songs_from_home = 0;
+}
+SMALL void ui_seq_cancel_side_home(void)
+{
+    if (uisq.mode == UISQ_SIDE && side_from_home) {
+        uisq.mode = UISQ_NONE;
+        side_from_home = 0;
+    }
 }
 SMALL void ui_seq_open_tracks(int from_home)
 {
@@ -1189,6 +1206,7 @@ SMALL void ui_seq_open_tracks(int from_home)
 SMALL void ui_seq_open_songs(int from_home)
 {
     away = 0;
+    want_chain = 0;
     held_drop();
     uisq.mode = UISQ_SONG;
     song_ask = 0;
@@ -1623,10 +1641,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         edit_down = 2;
     if (down && btn != H1_BTN_REC)
         rec_tapped = 0;
-    if (down && btn != H1_BTN_REC && btn != H1_BTN_PLAY && btn != H1_BTN_EDIT && rec_clear_arm) {
+    if (down && btn != H1_BTN_REC && btn != H1_BTN_PLAY && btn != H1_BTN_EDIT &&
+        (rec_clear_arm || (rec_down == 1 && uisq.mode == UISQ_EUCLID))) {
         rec_down = 0;
         rec_clear_arm = rec_clear_restored = 0;
-        rec_hold_ms = 0;                         /* another button while REC is held: nothing is cleared */
+        rec_hold_ms = 0;                         /* another button while REC is held: nothing is cleared/applied */
     }
     if (btn == H1_BTN_SEQ) {
         if (down) chain_keys = 0, want_chain = !away;
@@ -1654,8 +1673,22 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         sq_punch_held = 0;
         eng_punch_set(0);
     }
-    if (!down && btn == H1_BTN_REC && rec_down) {    /* on the way up: clean quick tap (<350 ms), or cancelled/completed clear */
-        if (rec_down == 1 && !rec_clear_restored && uisq.mode != UISQ_NONE &&
+    if (!down && btn == H1_BTN_REC && rec_down) {    /* on the way up: EUCLID apply, clean quick tap (<350 ms), or cancelled/completed clear */
+        if (rec_down == 1 && uisq.mode == UISQ_EUCLID) {
+            SeqPat *pat = seq_edit_pat(uisq.pat);
+            if (!uisq.euc_confirm && seq_euclid_has_existing(pat, uisq.trk, uisq.lane)) {
+                uisq.euc_confirm = 1;
+            } else {
+                seq_undo_push(uisq.pat);
+                seq_euclid_apply(pat, uisq.pat, uisq.trk, uisq.lane,
+                                 uisq.euc_pulses, uisq.euc_steps, uisq.euc_rot, uisq.euc_prob, sq_last_note);
+                seq_commit_pat(uisq.pat);
+                h1_toast("EUCLID APPLIED");
+                uisq.euc_confirm = 0;
+                uisq.mode = UISQ_GRID;
+            }
+            rec_tapped = 0;
+        } else if (rec_down == 1 && !rec_clear_restored && uisq.mode != UISQ_NONE &&
             (seq_now_ms < rec_down_ms || (uint32_t)(seq_now_ms - rec_down_ms) < 350u)) {
             if (uisq.mode == UISQ_SONG) {
                 rec_tapped = 1;
@@ -1756,12 +1789,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         } else {
             if (btn == H1_BTN_REC) return 1;
             if (btn == H1_BTN_SAVE && !ui_reset_armed()) {
-                away = 0; want_chain = 0;
-                uisq.mode = UISQ_SONG;
-                held_drop();
-                song_ask = 0;
-                rec_down = 0; rec_hold_ms = 0;
-                song_look();
+                ui_seq_open_songs(0);
                 return 1;
             }
             if (btn == H1_BTN_EDIT) {
@@ -1777,13 +1805,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (btn == H1_BTN_SAVE) {
         if (uisq.mode == UISQ_SONG)
             song_do(1);
-        else {
-            uisq.mode = UISQ_SONG;
-            held_drop();
-            song_ask = 0;
-            rec_down = 0; rec_hold_ms = 0;
-            song_look();
-        }
+        else
+            ui_seq_open_songs(tracks_from_home || side_from_home);
         return 1;
     }
     if (btn == H1_BTN_HOME) {
@@ -1835,18 +1858,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if (btn == H1_BTN_REC) {
         if (uisq.mode == UISQ_EUCLID) {
-            SeqPat *pat = seq_edit_pat(uisq.pat);
-            if (!uisq.euc_confirm && seq_euclid_has_existing(pat, uisq.trk, uisq.lane)) {
-                uisq.euc_confirm = 1;
-            } else {
-                seq_undo_push(uisq.pat);
-                seq_euclid_apply(pat, uisq.pat, uisq.trk, uisq.lane,
-                                 uisq.euc_pulses, uisq.euc_steps, uisq.euc_rot, uisq.euc_prob, sq_last_note);
-                seq_commit_pat(uisq.pat);
-                h1_toast("EUCLID APPLIED");
-                uisq.euc_confirm = 0;
-                uisq.mode = UISQ_GRID;
-            }
+            rec_down = 1;
+            rec_down_ms = seq_now_ms;
+            rec_clear_arm = rec_clear_restored = 0;
+            rec_hold_ms = 0;
         } else if (uisq.mode == UISQ_SONG) {
             rec_down = 1;
             rec_down_ms = seq_now_ms;
@@ -2072,7 +2087,7 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
             return 1;
         }
     if (!down || away || (uisq.mode != UISQ_SOUND && (uisq.mode != UISQ_GRID || uisq.rec_mode == 1)) ||
-        (btn_held & (1u << H1_BTN_FX | 1u << H1_BTN_EDIT | 1u << H1_BTN_SEQ)))
+        (btn_held & (1u << H1_BTN_FX | 1u << H1_BTN_EDIT | 1u << H1_BTN_SEQ | 1u << H1_BTN_REC)))
         return 0;
     p = seq_playing() ? seq_cur_pat() : uisq.pat;
     tr = &seq_live_pat(p)->trk[uisq.trk];
@@ -2228,6 +2243,13 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             cp = u_puts(cb, "T"); cp = u_puti(cp, wi + 1); u_puts(cp, " CLEARED");
             h1_toast(cb);
         }
+        return 1;
+    }
+    if (down && (btn_held & (1u << H1_BTN_REC))) {
+        rec_down = 4;
+        rec_clear_arm = rec_clear_restored = 0;
+        rec_hold_ms = 0;
+        rec_tapped = 0;
         return 1;
     }
     if (down && uisq.mode == UISQ_TRACKS && black_idx(key) >= 0 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
@@ -2421,6 +2443,8 @@ SMALL int ui_seq_encoder(int enc, int d)
     int commit = 1;
     if (uisq.mode == UISQ_NONE || d == 0) return 0;
     rec_tapped = 0;
+    if (uisq.mode == UISQ_EUCLID && rec_down == 1)
+        rec_down = 4;
     if (edit_down)
         edit_down = 2;
     if (enc == H1_ENC_SELECT) {
@@ -2579,7 +2603,7 @@ SMALL int ui_seq_encoder(int enc, int d)
         else commit = 0;
     } else if (uisq.mode == UISQ_EUCLID) {
         commit = 0;
-        if (enc == H1_ENC_K1) uisq.euc_pulses = (uint8_t)iclamp((int)uisq.euc_pulses + d, 0, uisq.euc_steps);
+        if (enc == H1_ENC_K1) uisq.euc_pulses = (uint8_t)iclamp((int)uisq.euc_pulses + d, 1, uisq.euc_steps);
         else if (enc == H1_ENC_K2) {
             uisq.euc_steps = (uint8_t)iclamp((int)uisq.euc_steps + d, 1, SQ_NSTEP);
             if (uisq.euc_pulses > uisq.euc_steps) uisq.euc_pulses = uisq.euc_steps;
@@ -2697,7 +2721,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     } else if (uisq.mode == UISQ_EUCLID) {
         static const char *const N[4] = {"PULSES", "STEPS", "ROTATION", "PROBABILITY"};
         nm = N[k];
-        if (k == 0) { val = uisq.euc_pulses; b = uisq.euc_steps; }
+        if (k == 0) { val = uisq.euc_pulses; a = 1; b = uisq.euc_steps; }
         else if (k == 1) { val = uisq.euc_steps; a = 1; b = SQ_NSTEP; }
         else if (k == 2) { val = uisq.euc_rot; b = uisq.euc_steps - 1; }
         else { val = uisq.euc_prob; b = 100; }

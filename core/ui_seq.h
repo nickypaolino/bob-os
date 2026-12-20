@@ -58,10 +58,12 @@ int      ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, co
 int      ui_seq_control_set(int enc, int v);
 void     ui_seq_hold(uint32_t rec_ms);      /* REC is down, for this long: each frame (ui.c holds) */
 void     ui_seq_tick(uint32_t now_ms);      /* per-frame hold timers (SONGS 1 s slot hold, etc.) */
+void     ui_seq_idle_tick(uint32_t now_ms); /* per-frame preview timeout & clock update even when not on seq screen */
 int      h1_ui_accel(int enc, int d);       /* shared knob velocity acceleration (core/ui.c) */
 uint32_t ui_seq_key_leds(void);
 void     ui_seq_open_chain(void);        /* SEQ re-tap: GRID -> PATTERNS -> EUCLID -> GRID */
 void     ui_seq_open_side(int from_home);/* FX re-tap: open SIDECHAIN (tab 2 of FX) */
+void     ui_seq_cancel_side_home(void);  /* FX+W1..W4 punch: clear pending SIDECHAIN return-to-HOME */
 void     ui_seq_open_tracks(int from_home); /* SEL: open TRACKS (tab 1 of SEL) */
 void     ui_seq_open_songs(int from_home);  /* SAVE anywhere: open SONGS */
 int      ui_seq_songs_from_home(void);

@@ -626,6 +626,7 @@ SMALL void h1_key(int key, int down)
             return;
         if (ui_seq_key(key, down, btn_held, now)) {
             if (fx_opened && ui_seq_punching()) {    /* FX was held for a punch-in, not for its page */
+                ui_seq_cancel_side_home();
                 page = fx_from;
                 fx_opened = 0;
             }
@@ -1030,9 +1031,10 @@ SMALL void h1_toast(const char *text)
 
 static APART void holds(void)
 {
-    eng_master_open(ui_seq_mode() != UISQ_NONE);
+    eng_master_open(ui_seq_mode() != UISQ_NONE || ui_seq_punching());
     layview_hold();
     hand_to_track();                             /* (the track picked, or its instrument, however it changed) */
+    ui_seq_idle_tick(now);
     if (ui_seq_active()) {
         ui_seq_tick(now);
         if ((btn_held & (1u << H1_BTN_REC)) && now >= btn_ms[H1_BTN_REC])
@@ -1054,7 +1056,7 @@ static APART void holds(void)
     /* old HOME REC-hold clear, LAYERS, and SEQ-hold loop/step toggle retired (D1) */
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
         btn_fired[H1_BTN_GLO] = 1;               /* hold GLO alone does nothing (L10) */
-    if ((btn_held & (1u << H1_BTN_HOME)) && !btn_fired[H1_BTN_HOME] && now - btn_ms[H1_BTN_HOME] > 700u) {
+    if ((btn_held & (1u << H1_BTN_HOME)) && btn_fired[H1_BTN_HOME] != 1 && now - btn_ms[H1_BTN_HOME] > 700u) {
         btn_fired[H1_BTN_HOME] = 1;
         eng_post(EV_PANIC, 0);
         toast("HUSH", 0, 0, 0, -1);
