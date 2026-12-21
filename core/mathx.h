@@ -32,7 +32,7 @@ H1_INL int32_t ifloor(f32 x)
 H1_INL f32 fractf(f32 x) { return x - (f32)ifloor(x); }
 
 /* 1/sqrt(x), x > 0: the bit trick and two Newton steps (rel. error ~5e-6) */
-static inline f32 rsqrtf(f32 x)
+H1_INL f32 rsqrtf(f32 x)
 {
     union { f32 f; uint32_t u; } v;
     f32 y;
@@ -43,7 +43,7 @@ static inline f32 rsqrtf(f32 x)
     y = y * (1.5f - 0.5f * x * y * y);
     return y;
 }
-static inline f32 sqrtfx(f32 x) { return x <= 1e-12f ? 0.0f : x * rsqrtf(x); }
+H1_INL f32 sqrtfx(f32 x) { return x <= 1e-12f ? 0.0f : x * rsqrtf(x); }
 
 /* smooth curves */
 static inline f32 smooth01(f32 t) { t = sat(t); return t * t * (3.0f - 2.0f * t); }
