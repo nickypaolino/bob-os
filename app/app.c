@@ -864,11 +864,11 @@ void app_frame(void)
 #else
         {
             uint32_t all_k = (1u << NKEYS) - 1u;
-            if (k_hi == 0u && k_all == 0u && k_dim == all_k)
-                glow = 1;                            /* ALL LO: hardware 1.6 us pulse (soft low, 910 Hz steady) */
-            else if (k_hi == 0u && k_all == all_k) {
+            if (k_hi == 0u && k_all == all_k) {
                 k_dim |= all_k;                      /* ALL MED: hardware 3.2 us pulse (calm med, 910 Hz steady, zero 114 Hz shimmer) */
                 k_all = 0u;
+            } else if (k_hi == 0u && (k_all | k_dim) == all_k) {
+                glow = 1;                            /* ALL LO: hardware 1.6 us pulse even while keys are played (zero glow jump) */
             }
         }
         {

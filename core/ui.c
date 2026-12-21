@@ -912,10 +912,10 @@ SMALL void h1_button(int btn, int down)
                 reset_pick = 0;
                 col_v[0] = col_vv[0] = 0.0f;
             } else if (page == PG_FX && eng_master_fx()) {
-                if (now >= btn_ms[H1_BTN_SAVE] && (now - btn_ms[H1_BTN_SAVE]) >= 150u) {
-                    toast("FX SAVE CANCELLED", 0, 0, 0, -1);   /* released early after progress bar started: stay on FX */
+                if (now >= btn_ms[H1_BTN_SAVE] && (now - btn_ms[H1_BTN_SAVE]) >= 300u) {
+                    toast("FX SAVE CANCELLED", 0, 0, 0, -1);   /* released early after hold bar started: stay on FX */
                 } else {
-                    ui_seq_open_songs(0);        /* quick tap SAVE on PG_FX opens SONGS; 2 s hold saves Pat FX */
+                    ui_seq_open_songs(0);        /* quick tap (<300 ms) SAVE on PG_FX opens SONGS; 2 s hold saves Pat FX */
                     page = PG_HOME;
                 }
             } else {

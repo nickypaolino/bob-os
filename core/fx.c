@@ -214,6 +214,7 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
 
 static f32 tone_k_s, tone_w_s;
 static f32 sc_tk_s, sc_tw_s;
+static uint8_t tone_m_s, sc_tm_s;
 
 void fx_init(f32 sr)
 {
@@ -221,6 +222,7 @@ void fx_init(f32 sr)
     int c, i;
     SRf = sr;
     tone_k_s = tone_w_s = sc_tk_s = sc_tw_s = 0.0f;
+    tone_m_s = sc_tm_s = 0u;
     fx_sc_init();
     fx_punch_init();
     for (c = 0; c < 2; c++) {
@@ -279,48 +281,67 @@ void fx_tone_fold(f32 s[2][2])
  * Smooths cutoff across detents and crossfades smoothly into/out of the 47..53 center deadband
  * (never latching instantaneous waveform into HPF state, which caused a pop crossing 53->54). */
 
-static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *ks, f32 *ws)
+static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *ks, f32 *ws, uint8_t *ms)
 {
     f32 t = (f32)fx3 * 0.01f;
-    int mode = 0, n;
+    uint8_t mode = 0u, cur = *ms;
+    int n;
     f32 kt = 0.0f, wt = 0.0f, kc = *ks, wc = *ws;
     if (t < 0.47f) {
-        mode = 1;
+        mode = 1u;
         kt = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
         wt = clampf((0.47f - t) * (1.0f / 0.04f), 0.0f, 1.0f);
     } else if (t > 0.53f) {
-        mode = 2;
+        mode = 2u;
         kt = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
         wt = clampf((t - 0.53f) * (1.0f / 0.04f), 0.0f, 1.0f);
     }
-    if (mode == 0 && wc < 0.0005f) {
-        *ws = 0.0f;
-        *ks = 0.0f;
+    if (cur == 0u) {
+        if (mode == 0u) {
+            *ws = 0.0f; *ks = 0.0f;
+            s[0][0] = s[0][1] = s[1][0] = s[1][1] = 0.0f;
+            return;
+        }
+        cur = mode;
+        kc = kt;
+        wc = 0.0f;
         s[0][0] = s[0][1] = s[1][0] = s[1][1] = 0.0f;
-        return;
     }
     if (kc <= 0.0f) kc = kt;
     for (n = 0; n < CTRL; n++) {
         f32 a = l[n], b = r[n], yl, yr;
-        if (mode) kc += (kt - kc) * 0.03f;
-        wc += (wt - wc) * 0.02f;
+        if (cur != mode) {                       /* fade wet to 0 before changing LP/HP/bypass mode */
+            wc += (0.0f - wc) * 0.04f;
+            if (wc < 0.005f) {
+                wc = 0.0f;
+                cur = mode;
+                kc = kt;
+                s[0][0] = s[0][1] = s[1][0] = s[1][1] = 0.0f;
+                if (cur == 0u)
+                    continue;
+            }
+        } else {
+            kc += (kt - kc) * 0.03f;
+            wc += (wt - wc) * 0.02f;
+        }
         s[0][0] += (a - s[0][0]) * kc;
         s[0][1] += (s[0][0] - s[0][1]) * kc;
         s[1][0] += (b - s[1][0]) * kc;
         s[1][1] += (s[1][0] - s[1][1]) * kc;
-        if (mode == 1) { yl = s[0][1]; yr = s[1][1]; }
+        if (cur == 1u) { yl = s[0][1]; yr = s[1][1]; }
         else           { yl = a - s[0][1]; yr = b - s[1][1]; }
         l[n] = a + (yl - a) * wc;
         r[n] = b + (yr - b) * wc;
     }
-    *ks = kc;
-    *ws = (wt <= 0.0f && wc < 0.0005f) ? 0.0f : wc;
+    *ms = cur;
+    *ks = cur ? kc : 0.0f;
+    *ws = (cur == 0u || (cur == mode && wt <= 0.0f && wc < 0.0005f)) ? 0.0f : wc;
 }
 
 /* Shared 2-pole master TONE tilt (used by synth.c's un-ducked drum bus for MIX 0%->1% parity) */
 H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
 {
-    tone_run(l, r, s, fx3, &sc_tk_s, &sc_tw_s);
+    tone_run(l, r, s, fx3, &sc_tk_s, &sc_tw_s, &sc_tm_s);
 }
 
 H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
@@ -330,7 +351,7 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
     int n, c, i;
 
     /* TONE (click-free smoothed filter + center crossfade) */
-    tone_run(l, r, tone_s, ip->fx[3], &tone_k_s, &tone_w_s);
+    tone_run(l, r, tone_s, ip->fx[3], &tone_k_s, &tone_w_s, &tone_m_s);
 
     /* ECHO */
     x = (f32)ip->fx[0] * 0.01f;
