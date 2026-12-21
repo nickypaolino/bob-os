@@ -1,0 +1,461 @@
+/* BOB-OS V08 — M0: DT-SMP (Digitakt 4-bit IMA ADPCM + 256-sample int16_t SCW Sampler).
+ *
+ * Silicon Laws enforced:
+ *  - Core 0 prefetches <= 48 B of ADPCM nibbles into VJob.adpcm[] (or caches the 256-sample SCW in
+ *    SRAM scw_cache[]) BEFORE c2_run(). Core 2 performs ZERO XIP Flash reads.
+ *  - IMA step/index tables live in SRAM (adpcm_steps_ram / adpcm_index_ram), never XIP .rodata.
+ *  - dtsmp_render() is H1_RAM_DSP (.c1_text), uses strictly H1_INL mathx.h/dsp.h, zero bare <math.h>,
+ *    and OVERWRITES out[i] = sig (never +=).
+ *  - srr_phase is primed to 1.0f on trigger (zero 12-sample stale transient click).
+ *  - SCW loops wrap via pos_q16 -= (256u << 16) preserving exact fractional pitch. */
+#include "internal.h"
+#include "dsp.h"
+
+/* SRAM copies of IMA DVI ADPCM tables (186 B total) so Core 2 never touches XIP .rodata */
+static int16_t adpcm_steps_ram[89];
+static int8_t  adpcm_index_ram[8];
+static uint8_t adpcm_ram_ready;
+
+/* 8-slot SRAM SCW cache (4,096 B in .pool) so Core 2 reads SCWs strictly from SRAM */
+#define SCW_CACHE_SLOTS 8u
+static int16_t scw_cache[SCW_CACHE_SLOTS][SCW_LEN] H1_POOL;
+static uint8_t scw_cache_id[SCW_CACHE_SLOTS];
+
+static const int16_t IMA_STEPS_INIT[89] = {
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
+    50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230,
+    253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724, 796, 876, 963,
+    1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327,
+    3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442,
+    11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794,
+    32767
+};
+static const int8_t IMA_INDEX_INIT[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+
+SMALL void dtsmp_dsp_init(void)
+{
+    uint32_t i;
+    for (i = 0; i < 89u; i++)
+        adpcm_steps_ram[i] = IMA_STEPS_INIT[i];
+    for (i = 0; i < 8u; i++)
+        adpcm_index_ram[i] = IMA_INDEX_INIT[i];
+    for (i = 0; i < SCW_CACHE_SLOTS; i++)
+        scw_cache_id[i] = 0xFFu;
+    adpcm_ram_ready = 1u;
+}
+
+SMALL const char *dtsmp_sample_name(int sample_id)
+{
+    if (sample_id < 0 || sample_id >= (int)SMP_COUNT)
+        return "909 PUNCH";
+    if (sample_id < (int)ADPCM_COUNT)
+        return adpcm_rom_tab[sample_id].name;
+    return scw_rom_tab[sample_id - (int)ADPCM_COUNT].name;
+}
+
+SMALL uint8_t dtsmp_sample_cat(int sample_id)
+{
+    if (sample_id < 0 || sample_id >= (int)SMP_COUNT)
+        return SMP_CAT_BD;
+    if (sample_id < (int)ADPCM_COUNT)
+        return adpcm_rom_tab[sample_id].cat;
+    return SMP_CAT_SCW;
+}
+
+SMALL const uint8_t *dtsmp_sample_wave(int sample_id)
+{
+    if (sample_id < 0 || sample_id >= (int)SMP_COUNT)
+        return adpcm_rom_tab[0].wave;
+    if (sample_id < (int)ADPCM_COUNT)
+        return adpcm_rom_tab[sample_id].wave;
+    return scw_rom_tab[sample_id - (int)ADPCM_COUNT].wave;
+}
+
+SMALL int dtsmp_sample_is_scw(int sample_id)
+{
+    return sample_id >= (int)ADPCM_COUNT && sample_id < (int)SMP_COUNT;
+}
+
+SMALL float dtsmp_voice_progress(const Voice *v)
+{
+    if (!v || !v->stage)
+        return 0.0f;
+    if (v->flags & VF_IS_SCW)
+        return (f32)(v->q[0] >> 16) * (1.0f / (f32)SCW_LEN);
+    if (v->sample < ADPCM_COUNT) {
+        uint32_t len = adpcm_rom_tab[v->sample].len;
+        if (len > 0u)
+            return clampf((f32)v->q[0] / (f32)len, 0.0f, 1.0f);
+    }
+    return 0.0f;
+}
+
+/* Inline IMA DVI 4-bit nibble step (runs on Core 0 for seek AND on Core 2 from SRAM tables) */
+H1_INL f32 ima_step_sram(uint8_t nib, int32_t *pred, int32_t *idx)
+{
+    int32_t step = adpcm_steps_ram[*idx];
+    int32_t q = step >> 3;
+    int32_t p = *pred;
+    int32_t ix = *idx;
+    if (nib & 4u) q += step;
+    if (nib & 2u) q += step >> 1;
+    if (nib & 1u) q += step >> 2;
+    p = (nib & 8u) ? (p - q) : (p + q);
+    if (p > 32767) p = 32767;
+    else if (p < -32768) p = -32768;
+    ix += adpcm_index_ram[nib & 7u];
+    if (ix < 0) ix = 0;
+    else if (ix > 88) ix = 88;
+    *pred = p;
+    *idx = ix;
+    return (f32)p * (1.0f / 32768.0f);
+}
+
+/* Core-0 helper: fetch one nibble at sample index `pos` from XIP ROM */
+static inline uint8_t rom_nibble(const AdpcmEntry *e, uint32_t pos)
+{
+    uint8_t b = adpcm_rom_data[e->off + (pos >> 1)];
+    return (pos & 1u) ? (uint8_t)((b >> 4) & 0x0Fu) : (uint8_t)(b & 0x0Fu);
+}
+
+/* Core-0 helper: compute tuning offset with exact 0-semitone center detent at K1 = 0.50 */
+H1_INL f32 dtsmp_tune_st(f32 k0)
+{
+    f32 d = k0 - 0.5f;
+    if (absf(d) < 0.006f)
+        return 0.0f;
+    return d * 48.0f;                            /* -24 .. +24 semitones */
+}
+
+static void dtsmp_block(const Blk *b)
+{
+    (void)b;
+}
+
+/* Runs strictly on Core 0 inside voice_on_part(): seeks ADPCM via checkpoints & primes srr_phase = 1.0f */
+static void dtsmp_note(Voice *v, const Blk *b)
+{
+    int sid = (b->algo >= 0 && b->algo < (int)SMP_COUNT) ? b->algo : 0;
+    if (!adpcm_ram_ready)
+        dtsmp_dsp_init();
+    v->sample = (uint8_t)sid;
+    v->flags &= (uint8_t)~(VF_IS_SCW | VF_LOOP);
+    v->s[2] = 1.0f;                              /* CRITICAL: prime srr_phase = 1.0f so sample 0 grabs fresh transient */
+    v->s[3] = 0.0f;
+    v->s[4] = 1.0f;                              /* LEN decay gate gain */
+
+    if (sid >= (int)ADPCM_COUNT) {
+        /* 256-sample bandlimited int16_t Single-Cycle Waveform */
+        uint32_t start_s = (uint32_t)(clampf(b->k[1], 0.0f, 0.99f) * (f32)SCW_LEN);
+        v->flags |= (VF_IS_SCW | VF_LOOP);
+        v->flags &= (uint8_t)~VF_DRUM_BUS;       /* SCWs behave melodically unless overridden */
+        v->q[0] = (start_s & (SCW_LEN - 1u)) << 16;
+        v->q[1] = 0u;
+        v->q[2] = SCW_LEN;
+        v->q[3] = 0u;
+        v->s[0] = v->s[1] = 0.0f;
+        v->u[0] = v->u[1] = v->u[2] = 0u;
+        return;
+    }
+
+    /* 4-bit IMA ADPCM sample */
+    {
+        const AdpcmEntry *e = &adpcm_rom_tab[sid];
+        uint32_t len = e->len;
+        uint32_t start = (b->k[1] < 0.01f) ? 0u : (uint32_t)(clampf(b->k[1], 0.0f, 0.95f) * (f32)len);
+        uint32_t end_i = len;
+        int32_t pred = 0, idx = (int32_t)e->idx0;
+        uint32_t pos = 0u;
+        f32 s0 = 0.0f, s1 = 0.0f;
+        if (start + 4u > len)
+            start = len > 4u ? len - 4u : 0u;
+        if (b->k[2] >= 0.91f) {
+            v->flags |= VF_LOOP;
+            end_i = len;
+        } else if (b->k[2] < 0.89f) {
+            /* Shorten playback length smoothly from 5% .. 100% of remaining sample */
+            f32 frac = 0.05f + 0.95f * (b->k[2] * (1.0f / 0.89f));
+            uint32_t rem = len - start;
+            uint32_t span = (uint32_t)((f32)rem * frac);
+            if (span < 32u) span = 32u;
+            end_i = start + span;
+            if (end_i > len) end_i = len;
+        }
+        if (start > 0u) {
+            /* Fast checkpoint seek on Core 0 (decodes at most len/8 nibbles once on note-on) */
+            uint32_t best_c = (start * SMP_SEEK_PTS) / len;
+            if (best_c >= SMP_SEEK_PTS) best_c = SMP_SEEK_PTS - 1u;
+            pos = (best_c * len) / SMP_SEEK_PTS;
+            pred = e->ck_pred[best_c];
+            idx = e->ck_idx[best_c];
+            while (pos < start) {
+                (void)ima_step_sram(rom_nibble(e, pos), &pred, &idx);
+                pos++;
+            }
+        }
+        if (pos < end_i) {
+            s0 = ima_step_sram(rom_nibble(e, pos), &pred, &idx);
+            pos++;
+        }
+        if (pos < end_i) {
+            s1 = ima_step_sram(rom_nibble(e, pos), &pred, &idx);
+            pos++;
+        }
+        v->q[0] = pos;                           /* next ROM sample index to decode */
+        v->q[1] = 0u;                            /* frac_q16 */
+        v->q[2] = end_i;
+        v->q[3] = e->loop_pt < end_i ? e->loop_pt : 0u;
+        v->u[0] = (uint32_t)pred;
+        v->u[1] = (uint32_t)idx;
+        v->u[2] = len;
+        v->s[0] = s0;
+        v->s[1] = s1;
+        v->s[3] = s0;                            /* srr_hold primed to sample 0 */
+    }
+}
+
+/* Core-0 per-CTRL-block prefetch (runs BEFORE c2_run()): populates VJob SRAM buffers so Core 2
+ * never touches XIP Flash! */
+void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
+{
+    int sid = (v->sample < SMP_COUNT) ? (int)v->sample : 0;
+    f32 tune = dtsmp_tune_st(b->k[0]);
+    if (!adpcm_ram_ready)
+        dtsmp_dsp_init();
+    j->scw = 0;
+    j->adpcm_avail = 0u;
+    j->adpcm_loop_at = 0xFFu;
+    j->adpcm_loop_pred = 0;
+    j->adpcm_loop_idx = 0u;
+
+    if (v->flags & VF_IS_SCW) {
+        int scw_i = sid >= (int)ADPCM_COUNT ? sid - (int)ADPCM_COUNT : 0;
+        uint32_t cache_s = (uint32_t)slot & (SCW_CACHE_SLOTS - 1u);
+        uint32_t ci;
+        f32 freq = mtof(v->pitch + tune + b->bend);
+        /* 256 samples/cycle * 65536 Q16 = 16777216.0f */
+        f32 inc_f = clampf(freq * b->isr * 16777216.0f, 1024.0f, 128.0f * 65536.0f);
+        /* Match existing cached SCW first so Sound-Locked voices never collide on SRAM cache */
+        for (ci = 0; ci < SCW_CACHE_SLOTS; ci++) {
+            if (scw_cache_id[ci] == (uint8_t)scw_i) { cache_s = ci; break; }
+        }
+        if (scw_cache_id[cache_s] != (uint8_t)scw_i) {
+            uint32_t k;
+            const int16_t *src = scw_rom_pcm[scw_i];
+            int16_t *dst = scw_cache[cache_s];
+            for (k = 0; k < SCW_LEN; k++)
+                dst[k] = src[k];
+            scw_cache_id[cache_s] = (uint8_t)scw_i;
+        }
+        j->scw = scw_cache[cache_s];
+        j->adpcm_inc = (uint32_t)inc_f;
+        return;
+    }
+
+    {
+        const AdpcmEntry *e = &adpcm_rom_tab[sid];
+        f32 st_off = (v->pitch - 60.0f) + tune + b->bend;
+        f32 ratio = exp2fx(clampf(st_off * (1.0f / 12.0f), -4.0f, 2.0f));
+        uint32_t inc_q16 = (uint32_t)((f32)e->base_inc_q16 * ratio);
+        uint32_t max_nibs = ADPCM_PREFETCH_BYTES * 2u;
+        uint32_t need;
+        uint32_t pos = v->q[0];
+        uint32_t end_i = v->q[2];
+        int loop_on = (b->k[2] >= 0.91f) || ((v->flags & VF_LOOP) != 0u);
+        uint32_t loop_pt = v->q[3];
+        uint32_t k;
+
+        if (inc_q16 < 256u) inc_q16 = 256u;
+        if (inc_q16 > 190000u) inc_q16 = 190000u; /* <= 93 nibbles per CTRL=32 block (fits in 48 B!) */
+        need = ((v->q[1] + inc_q16 * (uint32_t)CTRL) >> 16) + 1u;
+        if (need > max_nibs) need = max_nibs;
+
+        j->adpcm_inc = inc_q16;
+        if (loop_on) {
+            v->flags |= VF_LOOP;
+            end_i = e->len;
+            v->q[2] = end_i;
+        } else {
+            v->flags &= (uint8_t)~VF_LOOP;
+        }
+
+        for (k = 0; k < need; k++) {
+            uint8_t nib;
+            if (pos >= end_i) {
+                if (loop_on && end_i > loop_pt + 2u) {
+                    pos = loop_pt;
+                    if (j->adpcm_loop_at == 0xFFu) {
+                        j->adpcm_loop_at = (uint8_t)k;
+                        j->adpcm_loop_pred = e->loop_pred;
+                        j->adpcm_loop_idx = e->loop_idx;
+                    }
+                } else {
+                    break;
+                }
+            }
+            nib = rom_nibble(e, pos);
+            pos++;
+            if ((k & 1u) == 0u)
+                j->adpcm[k >> 1] = nib;
+            else
+                j->adpcm[k >> 1] |= (uint8_t)(nib << 4);
+        }
+        j->adpcm_avail = (uint8_t)k;
+    }
+}
+
+/* Core-2-safe .c1_text DSP renderer: strictly SRAM + H1_INL mathx/dsp, overwrites out[i] = sig */
+static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
+{
+    const VJob *j = &vj_tab[v->idx];
+    uint32_t inc = j->adpcm_inc;
+    f32 bit_k = b->k[3];
+    int use_crush = bit_k > 0.01f;
+    f32 srr_inc = 1.0f;
+    f32 q_steps = 4096.0f, iq_steps = 1.0f / 4096.0f;
+    f32 srr_ph = v->s[2];
+    f32 srr_hold = v->s[3];
+    int i;
+
+    if (use_crush) {
+        /* K4 BIT/SRR: 1..100% -> 12-bit down to 3-bit quantization + smooth SRR decimation */
+        f32 bits = 12.0f - bit_k * 8.5f;
+        q_steps = exp2fx(bits);
+        iq_steps = 1.0f / q_steps;
+        srr_inc = exp2fx(-bit_k * 4.5f);         /* 1.0 down to ~0.044x sample rate */
+    }
+
+    if (v->flags & VF_IS_SCW) {
+        const int16_t *tbl = j->scw;
+        uint32_t pos = v->q[0];
+        if (!tbl) {
+            for (i = 0; i < n; i++) out[i] = 0.0f;
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            uint32_t i0 = (pos >> 16) & (SCW_LEN - 1u);
+            uint32_t i1 = (i0 + 1u) & (SCW_LEN - 1u);
+            f32 fr = (f32)(pos & 0xFFFFu) * (1.0f / 65536.0f);
+            f32 a = (f32)tbl[i0] * (1.0f / 32768.0f);
+            f32 c = (f32)tbl[i1] * (1.0f / 32768.0f);
+            f32 sig = a + (c - a) * fr;
+            pos += inc;
+            while (pos >= (SCW_LEN << 16))
+                pos -= (SCW_LEN << 16);          /* exact fractional wrap */
+            if (use_crush) {
+                srr_ph += srr_inc;
+                if (srr_ph >= 1.0f) {
+                    srr_ph -= (f32)ifloor(srr_ph);
+                    srr_hold = (f32)ifloor(sig * q_steps + 0.5f) * iq_steps;
+                }
+                sig = srr_hold;
+            }
+            out[i] = sig;                        /* overwrite vt[i], never += */
+        }
+        v->q[0] = pos;
+        v->s[2] = srr_ph;
+        v->s[3] = srr_hold;
+        return;
+    }
+
+    /* 4-bit IMA ADPCM decode strictly from SRAM VJob.adpcm[] */
+    {
+        uint32_t pos = v->q[0];
+        uint32_t frac = v->q[1];
+        uint32_t end_i = v->q[2];
+        uint32_t loop_pt = v->q[3];
+        int32_t pred = (int32_t)v->u[0];
+        int32_t idx = (int32_t)v->u[1];
+        f32 s0 = v->s[0], s1 = v->s[1], len_g = v->s[4];
+        uint32_t avail = j->adpcm_avail;
+        uint32_t loop_at = j->adpcm_loop_at;
+        uint32_t rd = 0u;
+        int loop_on = (v->flags & VF_LOOP) != 0u;
+
+        for (i = 0; i < n; i++) {
+            f32 fr = (f32)(frac & 0xFFFFu) * (1.0f / 65536.0f);
+            f32 sig = (s0 + (s1 - s0) * fr) * len_g;
+            frac += inc;
+            while (frac >= 65536u) {
+                frac -= 65536u;
+                s0 = s1;
+                if (rd < avail) {
+                    uint8_t byte = j->adpcm[rd >> 1];
+                    uint8_t nib = (rd & 1u) ? (uint8_t)((byte >> 4) & 0x0Fu) : (uint8_t)(byte & 0x0Fu);
+                    if (rd == loop_at) {
+                        pred = j->adpcm_loop_pred;
+                        idx = j->adpcm_loop_idx;
+                        pos = loop_pt;
+                    }
+                    s1 = ima_step_sram(nib, &pred, &idx);
+                    rd++;
+                    pos++;
+                    if (pos >= end_i && loop_on && end_i > loop_pt + 2u)
+                        pos = loop_pt;
+                } else {
+                    s1 = 0.0f;
+                    len_g *= 0.94f;
+                    if (len_g < 1e-4f) {
+                        len_g = 0.0f;
+                        s0 = 0.0f;
+                    }
+                }
+            }
+            /* Short fade at end of truncated non-looping sample */
+            if (!loop_on && pos + 64u >= end_i && end_i > 64u) {
+                len_g *= 0.96f;
+                if (len_g < 1e-4f) len_g = 0.0f;
+            }
+            if (use_crush) {
+                srr_ph += srr_inc;
+                if (srr_ph >= 1.0f) {
+                    srr_ph -= (f32)ifloor(srr_ph);
+                    srr_hold = (f32)ifloor(sig * q_steps + 0.5f) * iq_steps;
+                }
+                sig = srr_hold;
+            }
+            out[i] = sig;                        /* overwrite vt[i], never += */
+        }
+        v->q[0] = pos;
+        v->q[1] = frac;
+        v->u[0] = (uint32_t)pred;
+        v->u[1] = (uint32_t)idx;
+        v->s[0] = s0;
+        v->s[1] = s1;
+        v->s[2] = srr_ph;
+        v->s[3] = srr_hold;
+        v->s[4] = len_g;
+        if (!loop_on && rd >= avail && len_g == 0.0f && s0 == 0.0f && s1 == 0.0f) {
+            v->gate = 0;
+            v->stage = 4;
+            v->env = 0.0f;
+        }
+    }
+}
+
+static void dtsmp_draw(const Vis *vis)
+{
+    ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic);
+}
+
+const InstDef mach_dt_smp = {
+    "DT-SMP",
+    {240, 240, 240},
+    {"TUNE", "START", "LEN", "BIT"},
+    {"BD", "SD", "CP", "CH", "OH", "CYM", "PERC", "SCW"},
+    {
+        {50, 0, 90, 0},       /* knob0: TUNE=0st, START=0, LEN=90% (one-shot full), BIT=0% clean */
+        0,                    /* algo: sample 0 = 909 PUNCH */
+        {0, 95, 22, 0},       /* env: ATK=0, DEC=95(full), REL=22, DRIVE=0 */
+        {0, 40, 50, 0},       /* lfo: SINE, SPEED=40, DEPTH=50(0), DEST=CUTOFF */
+        {0, 3, 0, 50},        /* fx */
+        {0, 3, 1, 75},        /* arp */
+        {0, 0, 0}             /* mix: 100% vol */
+    },
+    1.15f,
+    dtsmp_block,
+    dtsmp_note,
+    dtsmp_render,
+    0,
+    dtsmp_draw
+};

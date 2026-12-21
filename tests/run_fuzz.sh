@@ -9,9 +9,10 @@ mkdir -p build
 $CC -std=c99 -O1 -g -fno-omit-frame-pointer -ffp-contract=off \
     -fsanitize=address,undefined,float-cast-overflow,float-divide-by-zero -fno-sanitize-recover=all \
     -DH1_FUZZ=1 -w \
-    core/*.c tests/fuzz.c -o build/h1fuzz -lpthread
+    core/*.c tests/fuzz.c -o build/h1fuzz -lm -lpthread
 n="${1:-4}"
 first="${2:-1}"
+jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 export UBSAN_OPTIONS=print_stacktrace=1 ASAN_OPTIONS=detect_leaks=0
-seq "$first" "$((first + n - 1))" | xargs -P "$(nproc)" -I{} build/h1fuzz 1 {}
+seq "$first" "$((first + n - 1))" | xargs -P "$jobs" -I{} build/h1fuzz 1 {}
 echo "fuzz: $n seeds from $first, nothing found"

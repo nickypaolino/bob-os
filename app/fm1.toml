@@ -3,8 +3,9 @@ name = "h1"                    # names the build's files: app/build/h1.fwsc, h1-
 id_prefix = "FM-1_481"         # h1's own package identity: dev builds FM-1_48100, releases FM-1_481XXYYZZ
 usb_manufacturer = "h1"
 usb_product = "h1 FM-1"
-# the core is the DSP and the drawing: separate units at -O2
+# the core is the DSP and the drawing: separate units at -O2; UI & gfx compiled at -Os for Flash headroom
 o2 = ["../core/*.c"]
+os = ["../core/ui*.c", "../core/gfx.c"]
 o2_cflags = ["-DH1_DEVICE=1"]
 words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the

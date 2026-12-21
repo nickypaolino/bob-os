@@ -76,11 +76,16 @@ static void mark(void)
 }
 static void tap(int b) { h1_button(b, 1); run(6); h1_button(b, 0); run(6); }
 
-/* The new sequencer with both voice pools full: six drum lanes and eight synth notes a step, a key held over it */
+/* The V08 8-track sequencer with ADPCM, SCW, and synth machines filling the 14-voice pool */
 static int most_voices;
 static void seq_section(void)
 {
-    static const uint8_t INST[5] = {6, 9, 0, 1, 2};      /* BONK on the drums; LAVA, COZY, ORBIT, KOI */
+    static const uint8_t INST[8] = {
+        MACH_DT_SMP, MACH_DT_SMP, MACH_BD_ANALOG, MACH_VA_POLY,
+        MACH_DUB_CHORD, MACH_FM_4OP, MACH_DT_SMP, MACH_WAVE_SCW
+    };
+    static const uint8_t ALGO[8] = {0, 91, 0, 0, 0, 0, 18, 0};
+    static const uint8_t CHORD[8] = {1, 3, 1, 4, 4, 3, 1, 3};
     SeqPat *p;
     int t, s, n, i;
     h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); run(6);
@@ -89,22 +94,19 @@ static void seq_section(void)
     p = seq_edit_pat(0);
     p->mlen = 16;
     p->bpm = 140;
-    for (t = 0; t < 5; t++) {
+    for (t = 0; t < 8; t++) {
         SeqTrack *tr = &p->trk[t];
-        seq_track_set_inst(p, (uint8_t)t, INST[t], 0);
+        seq_track_set_inst(p, (uint8_t)t, INST[t], ALGO[t]);
         tr->len = 16;
-        tr->rev_send = (uint8_t)(t * 15);
-        tr->del_send = (uint8_t)(t * 10);
-        for (s = t ? t - 1 : 0; s < 16; s += 4) {
+        tr->rev_send = (uint8_t)(t * 10);
+        tr->del_send = (uint8_t)(t * 8);
+        for (s = (t & 3); s < 16; s += 4) {
             SeqStep *stp = seq_step_get_mut(p, (uint8_t)t, (uint8_t)s);
             stp->flags = SQF_NOTE;
             stp->vel = 110;
             stp->len = 16;
-            if (t)
-                for (n = 0; n < 2; n++)
-                    stp->d.notes[n] = (uint8_t)(49 + 3 * t + 7 * n);
-            else
-                stp->d.lane_mask = 0x3Fu;
+            for (n = 0; n < (int)CHORD[t]; n++)
+                stp->notes[n] = (uint8_t)(46 + 2 * t + 5 * n);
         }
     }
     seq_commit_pat(0);

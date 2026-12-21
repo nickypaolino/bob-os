@@ -24,14 +24,13 @@
  * with are in range, and a frame sent the way the device sends it (in pieces, while the next one is
  * drawn) leaves the panel showing exactly that frame. */
 #include <pthread.h>
-#include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../core/h1.h"
 
-/* how many algorithms an instrument has (eight, LAVA nine): the names it gives */
-static int nalgos(int inst) { int a = 0; while (a < 16 && *h1_algo_name(inst, a)) a++; return a; }
+/* how many algorithms/samples an instrument has (DT-SMP 117, M1..M8 eight): the names it gives */
+static int nalgos(int inst) { int a = 0; while (a < 128 && *h1_algo_name(inst, a)) a++; return a; }
 
 static uint32_t rng_s = 1;
 static uint32_t rnd(void)
@@ -232,30 +231,48 @@ static void poke(int with_sound)
     }
 }
 
-/* a second core, as a thread: it sleeps until it is handed a job, and the sound waits for it */
-static sem_t job_go, job_done;
+/* a second core, as a thread: portable POSIX mutex+cond (macOS sem_init returns ENOSYS) */
+static pthread_mutex_t job_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t job_cv = PTHREAD_COND_INITIALIZER;
+static int job_ready;
 static void (*job_fn)(uint32_t);
 static uint32_t job_arg;
 static void *core_two(void *x)
 {
     (void)x;
     for (;;) {
-        sem_wait(&job_go);
-        job_fn(job_arg);
-        sem_post(&job_done);
+        void (*fn)(uint32_t);
+        uint32_t arg;
+        pthread_mutex_lock(&job_mu);
+        while (!job_ready)
+            pthread_cond_wait(&job_cv, &job_mu);
+        fn = job_fn;
+        arg = job_arg;
+        pthread_mutex_unlock(&job_mu);
+        fn(arg);
+        pthread_mutex_lock(&job_mu);
+        job_ready = 0;
+        pthread_cond_signal(&job_cv);
+        pthread_mutex_unlock(&job_mu);
     }
     return 0;
 }
 static int run_two(void (*fn)(uint32_t), uint32_t arg)
 {
+    pthread_mutex_lock(&job_mu);
     job_fn = fn;
     job_arg = arg;
-    sem_post(&job_go);
+    job_ready = 1;
+    pthread_cond_signal(&job_cv);
+    pthread_mutex_unlock(&job_mu);
     return 1;
 }
 static int wait_two(void)
 {
-    sem_wait(&job_done);
+    pthread_mutex_lock(&job_mu);
+    while (job_ready)
+        pthread_cond_wait(&job_cv, &job_mu);
+    pthread_mutex_unlock(&job_mu);
     return 0;
 }
 static int no_two(void (*fn)(uint32_t), uint32_t arg) { (void)fn; (void)arg; return 0; }   /* (it takes nothing) */
@@ -266,8 +283,6 @@ static void fresh(uint32_t t0)
     static pthread_t th;
     if (!started) {
         started = 1;
-        sem_init(&job_go, 0, 0);
-        sem_init(&job_done, 0, 0);
         if (pthread_create(&th, 0, core_two, 0))
             die("no thread for the second core", 0, 0, 0, 0);
     }
@@ -319,26 +334,30 @@ static void part_state(int rounds)
             for (i = 5; i < 3344u; i++) odd[1 + i] = (uint8_t)rnd();
         else
             for (k = 0; k < 40; k++) odd[1 + 5 + below((int)size - 5)] = (uint8_t)rnd();
-        if (n % 6 == 4) {
+        if (n % 7 == 4) {
             odd[1 + 4] = 4;
             if (h1_state_load(odd + 1, 664u) != 0)
                 die("a version 4 state was refused", n, 0, 0, 0);
-        } else if (n % 6 == 2) {
+        } else if (n % 7 == 2) {
             odd[1 + 4] = 5;
             if (h1_state_load(odd + 1, 920u) != 0)
                 die("a version 5 state was refused", n, 0, 0, 0);
-        } else if (n % 6 == 1) {
+        } else if (n % 7 == 1) {
             odd[1 + 4] = 6;
             if (h1_state_load(odd + 1, 1880u) != 0)
                 die("a version 6 state was refused", n, 0, 0, 0);
-        } else if (n % 6 == 3) {
+        } else if (n % 7 == 3) {
             odd[1 + 4] = 8;
             if (h1_state_load(odd + 1, 3160u) != 0)
                 die("a version 8 state was refused", n, 0, 0, 0);
-        } else if (n % 6 == 5) {
+        } else if (n % 7 == 5) {
             odd[1 + 4] = 10;
             if (h1_state_load(odd + 1, 3344u) != 0)
                 die("a version 10 state was refused", n, 0, 0, 0);
+        } else if (n % 7 == 6) {
+            odd[1 + 4] = 11;
+            if (h1_state_load(odd + 1, 1040u) != 0)
+                die("a version 11 state was refused", n, 0, 0, 0);
         } else if (h1_state_load(odd + 1, size) != 0)
             die("a state with the right magic and version was refused", n, 0, 0, 0);
         for (k = 0; k < 6; k++)
@@ -379,7 +398,8 @@ static void part_long(void)
     part = "long notes";
     fresh(0);
     for (inst = 0; inst < h1_instrument_count(); inst++) {
-        for (algo = 0; algo < nalgos(inst); algo++) {
+        int na = nalgos(inst), step = na > 16 ? 13 : 1;
+        for (algo = 0; algo < na; algo += step) {
             for (k = 0; k < 4; k++)                          /* the knobs at their ends, mostly */
                 h1_midi(0xB0, (uint8_t)(20 + k), below(4) ? EDGE[below(6)] : (uint8_t)below(128));
             for (k = 0; k < 3; k++)
@@ -394,7 +414,7 @@ static void part_long(void)
             for (n = 0; n < 40; n++)                         /* and the tails */
                 sound(1024);
             frame(16, 1);
-            h1_encoder(H1_ENC_ALGO, 1);
+            h1_encoder(H1_ENC_ALGO, step);
         }
         h1_encoder(H1_ENC_PRESET, 1);
         frame(16, 1);

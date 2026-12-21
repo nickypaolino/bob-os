@@ -1,0 +1,80 @@
+#!/bin/sh
+# BOB-OS V08 Deterministic Gate Runner (Milestone 1+)
+# Leaves legacy tests/known_stock.txt, golden_stock.txt, draw_baseline.txt, poly_pre_baseline.txt untouched.
+set -eu
+cd "$(dirname "$0")/.."
+
+CC="${CC:-clang}"
+B=build/v08_gates
+PNG_DIR=build/v08_png
+mkdir -p "$B" "$PNG_DIR"
+
+CF="-std=c99 -O2 -ffp-contract=off -Wall -Wextra -Wdouble-promotion -Wshadow -Wno-unused-parameter -Wcast-align -Werror=cast-align"
+SAN="-std=c99 -O1 -g -fno-omit-frame-pointer -ffp-contract=off -fsanitize=address,undefined,float-cast-overflow,float-divide-by-zero -fno-sanitize-recover=all -DH1_FUZZ=1 -w"
+
+echo "== [1/6] Silicon & Silkscreen Static Audits =="
+if grep -rnE '#include\s*<math\.h>|\b(tanf|expf|powf|sinf|cosf|floorf|fabsf|sqrtf|logf|log2f)\s*\(' core/; then
+    echo "FAIL: bare <math.h> or libm call detected in core/" >&2
+    exit 1
+fi
+if grep -rnE '"[^"]*[\[\]\*][^"]*"' core/ui.c core/ui_seq.c core/ui_oled.c; then
+    echo "FAIL: unsupported stroke-font glyph ([ ] *) detected in UI strings" >&2
+    exit 1
+fi
+echo "PASS: zero bare <math.h>/libm calls in core/, zero unsupported UI glyphs"
+
+echo "== [2/6] Strict Host Build (-Wall -Wextra -Wdouble-promotion -Wshadow -Werror=cast-align) =="
+tools/build_host.sh
+
+echo "== [3/6] V08 Unit Gates (ASan + UBSan): v08_dtsmp, v08_migrate, v08_ux =="
+export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
+$CC $SAN core/*.c tests/v08_dtsmp.c   -o "$B/v08_dtsmp"   -lm
+$CC $SAN core/*.c tests/v08_migrate.c -o "$B/v08_migrate" -lm
+$CC $SAN core/*.c tests/v08_ux.c      -o "$B/v08_ux"      -lm
+"$B/v08_dtsmp"
+"$B/v08_migrate"
+"$B/v08_ux" "$PNG_DIR"
+
+echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
+python3 - "$PNG_DIR" <<'PY'
+import glob, os, struct, sys, zlib
+def ppm_to_png(ppm_path, png_path):
+    with open(ppm_path, "rb") as f:
+        hdr = f.readline().strip()
+        assert hdr == b"P6"
+        dims = f.readline().strip().split()
+        w, h = int(dims[0]), int(dims[1])
+        assert f.readline().strip() == b"255"
+        raw = f.read(w * h * 3)
+    rows = b"".join(b"\x00" + raw[y * w * 3:(y + 1) * w * 3] for y in range(h))
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(rows, 6))
+           + chunk(b"IEND", b""))
+    with open(png_path, "wb") as f:
+        f.write(png)
+d = sys.argv[1]
+for p in sorted(glob.glob(os.path.join(d, "*.ppm"))):
+    out = p[:-4] + ".png"
+    ppm_to_png(p, out)
+    print("  PNG:", out)
+PY
+
+echo "== [5/6] 1-Core vs 2-Core Bit-Exactness (tests/cores.c) =="
+$CC -std=c11 -O2 -ffp-contract=off -w core/*.c tests/cores.c -o "$B/h1cores" -lm -lpthread
+"$B/h1cores"   > "$B/cores1.txt"
+"$B/h1cores" 2 > "$B/cores2.txt"
+if cmp -s "$B/cores1.txt" "$B/cores2.txt"; then
+    echo "PASS cores: $(wc -l < "$B/cores1.txt" | tr -d ' ') sections, bit-identical on 1 core and 2 cores"
+else
+    echo "FAIL cores: 1-core vs 2-core mismatch!" >&2
+    diff "$B/cores1.txt" "$B/cores2.txt" | head -n 20 >&2
+    exit 1
+fi
+
+echo "== [6/6] ASan + UBSan Crash Hunt (tests/run_fuzz.sh ${V08_FUZZ_SEEDS:-4}) =="
+sh tests/run_fuzz.sh "${V08_FUZZ_SEEDS:-4}"
+
+echo "== ALL V08 GATES PASSED =="

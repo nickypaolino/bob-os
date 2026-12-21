@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bobOS V08 Milestone 1 — Hardware Test Sheet (rebuild/v08-digitakt)</title>
+<style>
+  :root {
+    --bg:#16191f; --card:#1f242d; --card2:#262c37; --line:#323946;
+    --fg:#e2e6ee; --dim:#98a2b3; --acc:#8ab4f8;
+    --ok:#6cb889; --ok-bg:rgba(108,184,137,.16);
+    --bad:#e07a7a; --bad-bg:rgba(224,122,122,.16);
+    --skip:#94a3b8; --skip-bg:rgba(148,163,184,.16);
+    --warn-bg:#2a261e; --warn-line:#6e5e3f; --warn-fg:#e6cf9f;
+    --kbd-bg:#2b313e; --kbd-line:#465063; --step-bg:#1b2028;
+  }
+  [data-theme="light"] {
+    --bg:#f4f3ef; --card:#ffffff; --card2:#f2f4f8; --line:#dcdfe6;
+    --fg:#232830; --dim:#5f6877; --acc:#2b5d9a;
+    --ok:#2f855a; --ok-bg:rgba(47,133,90,.12);
+    --bad:#c04848; --bad-bg:rgba(192,72,72,.12);
+    --skip:#64748b; --skip-bg:rgba(100,116,139,.12);
+    --warn-bg:#fbf7ee; --warn-line:#d8c7a3; --warn-fg:#6e5628;
+    --kbd-bg:#eef0f4; --kbd-line:#cbd2dc; --step-bg:#f8f9fb;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
+  header { padding:20px 28px 12px; border-bottom:1px solid var(--line); }
+  .top-row { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  h1 { margin:0 0 4px; font-size:20px; font-weight:650; }
+  .meta { color:var(--dim); font-size:13px; }
+  .meta code { color:var(--fg); background:var(--card2); padding:1px 5px; border-radius:4px; font-size:12.5px; }
+  .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
+  .prog { flex:1; min-width:180px; height:7px; background:var(--line); border-radius:99px; overflow:hidden; }
+  .prog i { display:block; height:100%; width:0; background:var(--ok); transition:width .2s; }
+  button { font:inherit; cursor:pointer; }
+  .tool { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:5px 11px; font-size:13px; font-weight:500; }
+  .tool:hover { border-color:var(--acc); }
+  .tool.pri { background:var(--acc); color:#111; border-color:var(--acc); font-weight:600; }
+  nav { display:flex; gap:2px; padding:8px 28px 0; flex-wrap:wrap; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; }
+  nav button { background:none; border:0; border-bottom:2px solid transparent; color:var(--dim); padding:8px 11px; font-size:13.5px; font-weight:500; }
+  nav button.on { color:var(--fg); border-bottom-color:var(--acc); }
+  nav button .n { font-size:11px; color:var(--dim); margin-left:4px; }
+  main { padding:20px 28px 64px; max-width:960px; }
+  section { display:none; }
+  section.on { display:block; }
+  main.show-all section { display:block; margin-bottom:28px; }
+  main.show-all section::before { content:attr(data-tab); display:block; font-size:15.5px; font-weight:650; color:var(--acc); padding:0 0 6px; margin:0 0 12px; border-bottom:1px solid var(--line); }
+  .warn { border:1px solid var(--warn-line); background:var(--warn-bg); color:var(--warn-fg); border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:13.5px; }
+  .cheat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin-bottom:16px; font-size:13px; color:var(--dim); display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:4px 16px; }
+  .cheat b { color:var(--fg); }
+  .t { background:var(--card); border:1px solid var(--line); border-left:3px solid var(--line); border-radius:9px; padding:14px 16px; margin-bottom:14px; }
+  .t.pass { border-left-color:var(--ok); }
+  .t.fail { border-left-color:var(--bad); }
+  .t.skip { border-left-color:var(--skip); }
+  .th { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+  .tid { font-weight:700; font-size:14.5px; }
+  .tag { font-size:11.5px; padding:2px 7px; border-radius:99px; background:var(--card2); color:var(--dim); margin-left:6px; font-weight:600; }
+  .btns { display:flex; gap:5px; }
+  .btns button { border:1px solid var(--line); background:var(--card2); color:var(--dim); border-radius:6px; padding:3px 9px; font-size:12px; font-weight:600; }
+  .btns button.on.p { background:var(--ok-bg); color:var(--ok); border-color:var(--ok); }
+  .btns button.on.f { background:var(--bad-bg); color:var(--bad); border-color:var(--bad); }
+  .btns button.on.s { background:var(--skip-bg); color:var(--skip); border-color:var(--skip); }
+  ol.steps { margin:0; padding:0; list-style:none; }
+  ol.steps li { background:var(--step-bg); border:1px solid var(--line); border-radius:7px; padding:8px 10px; margin-bottom:7px; }
+  .srow { display:flex; align-items:flex-start; justify-content:space-between; gap:10px; }
+  .act { font-size:13.8px; }
+  .exp { font-size:13px; color:var(--dim); margin-top:3px; }
+  .exp b { color:var(--fg); }
+  kbd { display:inline-block; background:var(--kbd-bg); border:1px solid var(--kbd-line); border-radius:4px; padding:0 5px; font:600 12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--fg); }
+  .res { margin-top:8px; display:flex; gap:8px; }
+  .res input, .snote { width:100%; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:5px 8px; font:13px/1.4 inherit; }
+  .snote { margin-top:6px; display:none; }
+  .snote.open { display:block; }
+  .toast { position:fixed; bottom:18px; right:18px; background:var(--card2); color:var(--fg); border:1px solid var(--acc); border-radius:8px; padding:8px 14px; font-size:13px; opacity:0; pointer-events:none; transition:opacity .2s; z-index:50; }
+  .toast.on { opacity:1; }
+</style>
+</head>
+<body>
+<header>
+  <div class="top-row">
+    <div>
+      <h1>bobOS V08 Milestone 1 — Hardware Test Sheet</h1>
+      <div class="meta">Branch: <code>rebuild/v08-digitakt</code> &middot; Base: <code>69ef0ea</code> (V07 untouched) &middot; Scope: <code>M1.1 Teardown/v12</code> + <code>M1.2 DT-SMP/Strip</code> + <code>M1.3 Digitakt UX/OLED</code></div>
+    </div>
+    <button id="theme" class="tool" type="button">Light theme</button>
+  </div>
+  <div class="bar">
+    <div class="prog"><i id="pbar"></i></div>
+    <span id="stat" class="meta">0 / 0</span>
+    <button id="all" class="tool" type="button">Show all tabs</button>
+    <button id="copy" class="tool pri" type="button">Copy Report</button>
+    <button id="dl" class="tool" type="button">Download .txt</button>
+    <button id="reset" class="tool" type="button">Reset</button>
+  </div>
+</header>
+<nav id="tabs"></nav>
+<main id="main">
+  <section data-tab="1. Boot & Migration (M1.1)">
+    <div class="warn"><b>Flash Note:</b> Push <code>rebuild/v08-digitakt</code> to trigger the AC7911B CI build, then flash the <code>h1-dev-build</code> artifact's <code>h1.fwsc</code>. V07 (<code>69ef0ea</code>) remains 100% untouched.</div>
+    <div class="cheat">
+      <div><b>BK1..BK8</b> (GRID): Select &amp; Audition Track T1..T8</div>
+      <div><b>Hold EDIT + BK1..BK8</b>: Mute / Unmute Track</div>
+      <div><b>Hold EDIT + BK1..BK8 (1s)</b>: Clear Track + Undo</div>
+      <div><b>BK11</b> (GRID): Toggle 27-key CHROMATIC mode</div>
+      <div><b>ENV</b>: 2-pill FLTR &harr; AMP &rarr; HOME</div>
+      <div><b>LFO</b>: Open LFO; tap again cycles FREE / TRIG / ONE</div>
+    </div>
+
+    <div class="t" data-id="M1-BOOT-01">
+      <div class="th"><div><span class="tid">M1-BOOT-01</span><span class="tag">Cold Boot &amp; v11 &rarr; v12 Migration</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. Flash V08 M1 <code>h1.fwsc</code> over an existing V07 unit (with State v11 + Song v11 saved in Flash) and power on.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Clean boot straight to pure black monochrome Elektron OLED HOME (<code>T1 DT-SMP</code>, <code>120 BPM</code>, <code>PAT A</code>). No crash, no safe-mode screen, no audio stall, and MAX VOL never boots silent (clamped to &ge;10% if previously OFF).</div></li>
+        <li><div class="srow"><div class="act">2. Open <kbd>GLO</kbd>+<kbd>EDIT</kbd> (PERF HUD) and play a 6-note chord on Track 5 (<code>SCW 303SW</code>) while sequencer plays.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> HUD shows <code>C2</code> (Core 2 active), <code>OVR 0</code>, DRAW &le; 2.5 ms, AUDIO &lt; 55%, zero glitches or reboot.</div></li>
+        <li><div class="srow"><div class="act">3. Change a knob (e.g., <code>K1 TUNE</code>), wait for silence so state saves, power cycle FM-1, and check value.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> State v12 reloads cleanly with the edited TrackStrip and selected track/machine intact.</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes (e.g. PERF numbers: FPS / DRAW / AUDIO / C2)..."></div>
+    </div>
+
+    <div class="t" data-id="M1-BOOT-02">
+      <div class="th"><div><span class="tid">M1-BOOT-02</span><span class="tag">10-Channel USB Audio &amp; Speaker Fold</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. Connect USB-C to macOS / DAW and inspect audio input device channel count.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> FM-1 enumerates as 10-channel 44.1 kHz USB audio input (Ch 1-2 Master + Ch 3-10 4 stereo stems) alongside USB MIDI.</div></li>
+        <li><div class="srow"><div class="act">2. Unplug headphones, pan Track 1 hard left and Track 2 hard right, and listen on built-in speaker; then plug headphones back in.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Both tracks audible on internal speaker (mono fold active); full stereo separation restored on headphones.</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes..."></div>
+    </div>
+  </section>
+
+  <section data-tab="2. DT-SMP & Channel Strip (M1.2)">
+    <div class="t" data-id="M1-SMP-01">
+      <div class="th"><div><span class="tid">M1-SMP-01</span><span class="tag">85 IMA ADPCM Hits + 32 SCW Bank</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. On Track 1 (<code>T1 DT-SMP</code>), turn <kbd>ALGO</kbd> across all 85 ADPCM categories (<code>BD</code>, <code>SD</code>, <code>CP</code>, <code>CH</code>, <code>OH</code>, <code>CYM</code>, <code>PERC</code>, <code>STAB</code>, <code>BRK</code>) and trigger via keys.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Punchy kicks/snares, crisp 29.4 kHz hats/cymbals, zero clicks/DC thumps on tails, waveform silhouette updates immediately on OLED.</div></li>
+        <li><div class="srow"><div class="act">2. Turn <kbd>ALGO</kbd> to sample <code>086..117</code> (32 SCW single-cycle waveforms, e.g. <code>092 SCW 303SW</code>) and play 4-note chords across 2 octaves.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Header reads <code>SCW LOOP</code>, bottom reads <code>LEN LOOP</code>, polyphonic chromatic tracking is alias-free and smooth with zero zipper or wrap clicks.</div></li>
+        <li><div class="srow"><div class="act">3. On an ADPCM hit (<code>001 909 PUNCH</code>), sweep <kbd>K1 TUNE</kbd> (-24..+24), <kbd>K2 START</kbd> (0..95), <kbd>K3 LEN</kbd> (1..90 &amp; LOOP at 91..100), and <kbd>K4 BIT</kbd> (0..100).</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Vertical START/LEN brackets move smoothly over waveform; live playhead tick traverses active slice; BIT adds crisp retro sample-rate &amp; bit reduction without NaN or DC offset.</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes (favorite samples, any clicks/noise?)..."></div>
+    </div>
+
+    <div class="t" data-id="M1-STRIP-01">
+      <div class="th"><div><span class="tid">M1-STRIP-01</span><span class="tag">Unified FLTR | AMP (ENV 2-Pill)</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. Press <kbd>ENV</kbd> once to open <code>FLTR</code>. Sweep <kbd>K1 CUT</kbd>, <kbd>K2 RESO</kbd>, <kbd>K3 F.ENV</kbd>, and cycle <kbd>K4 TYPE</kbd> through <code>LP2</code>, <code>LP4</code>, <code>BP</code>, <code>HP2</code>, <code>DJ</code>.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Live frequency-response curve updates smoothly; <code>DJ</code> filter sweeps cleanly through center (50) with zero pop/click; <code>LP4</code> has warm 24 dB/oct punch.</div></li>
+        <li><div class="srow"><div class="act">2. Press <kbd>ENV</kbd> a second time to flip to <code>AMP</code>. Sweep <kbd>K1 ATK</kbd>, <kbd>K2 DEC</kbd> (check <code>INF</code> at 95..100), <kbd>K3 REL</kbd>, and <kbd>K4 DRV</kbd>.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Live ADSR curve + Drive saturation bar update; Drive adds warm punchy saturation without huge volume jump (gain-compensated). Third tap of <kbd>ENV</kbd> returns to HOME.</div></li>
+        <li><div class="srow"><div class="act">3. Hold <kbd>EDIT</kbd> + press <kbd>ENV</kbd>.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Toast reads <code>FLTR AMP RESET</code> and restores active track's filter/amp defaults.</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes..."></div>
+    </div>
+
+    <div class="t" data-id="M1-LFO-01">
+      <div class="th"><div><span class="tid">M1-LFO-01</span><span class="tag">Per-Track BPM-Synced LFO</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. Press <kbd>LFO</kbd>, set <code>DEST = CUTOFF</code>, <code>DEPTH = 80</code>, <code>SPD = 50</code>, and hold a note on Track 5 (<code>SCW 303SW</code>).</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Live LFO waveform graph and moving phase dot animate cleanly; filter sweeps smoothly in sync with BPM.</div></li>
+        <li><div class="srow"><div class="act">2. Tap <kbd>LFO</kbd> repeatedly while already on the LFO page.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Cycles <code>LFO FREE</code> &rarr; <code>LFO TRIG</code> &rarr; <code>LFO ONE</code> with Zone-2 toast feedback; <code>ONE</code> fires a single one-shot modulation sweep per trigger.</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes..."></div>
+    </div>
+  </section>
+
+  <section data-tab="3. Digitakt UX, LEDs & OLED (M1.3)">
+    <div class="t" data-id="M1-UX-01">
+      <div class="th"><div><span class="tid">M1-UX-01</span><span class="tag">BK1..BK8 Track Select / Audition / Mute / Clear</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. Press <kbd>SEQ</kbd> to enter <code>GRID</code>. Tap black keys <kbd>BK1</kbd>..<kbd>BK8</kbd> one by one.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Instant track switch (T1..T8) + immediate audible audition of each track's default Digitakt kit hit (T1 909 Kick, T2 909 Snare, T3 909 CH, T4 909 OH, T5 SCW 303SW, T6 SCW SAW, T7 DUB MIN7, T8 SCW ORGAN).</div></li>
+        <li><div class="srow"><div class="act">2. Press <kbd>PLAY</kbd>, program trigs on W1/W5/W9/W13 of T1, then hold <kbd>EDIT</kbd> + tap <kbd>BK1</kbd>.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> T1 mutes immediately (BK1 LED goes DARK, header shows <code>MUTED</code>); hold <kbd>EDIT</kbd> + tap <kbd>BK1</kbd> again unmutes it.</div></li>
+        <li><div class="srow"><div class="act">3. Hold <kbd>EDIT</kbd> + hold <kbd>BK1</kbd> for 1.0 second; then hold <kbd>EDIT</kbd> + tap <kbd>BK1</kbd> (or repeat) to confirm Undo.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Toast reads <code>T1 CLEARED</code> and wipes T1 steps; immediate re-trigger restores via undo (<code>T1 RESTORED</code>).</div></li>
+        <li><div class="srow"><div class="act">4. Trigger T4 (<code>909 OH</code>) then immediately trigger T3 (<code>909 CH</code>).</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> T3 Closed Hat cleanly chokes T4 Open Hat with zero pop/click.</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes..."></div>
+    </div>
+
+    <div class="t" data-id="M1-UX-02">
+      <div class="th"><div><span class="tid">M1-UX-02</span><span class="tag">BK11 CHROMATIC &amp; Step P-Lock / Sound Lock</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. On Track 5 (<code>SCW 303SW</code>) in <code>GRID</code>, tap <kbd>BK11</kbd> to enable 27-key <code>CHROMATIC</code> mode. Play melodies across W1..W16 &amp; BK1..BK10; tap <kbd>BK11</kbd> again to exit.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Toast shows <code>CHROMATIC ON</code>, BK11 LED goes bright, all 27 keys play pitched notes live (and live-record if REC is armed). Tapping BK11 again restores GRID + BK1..BK8 track bar.</div></li>
+        <li><div class="srow"><div class="act">2. In <code>GRID</code> on T1, hold step <kbd>W5</kbd> and turn <kbd>ALGO</kbd> (Sample Lock) and <kbd>K1 TUNE</kbd> (P-Lock), then press <kbd>PLAY</kbd>.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Step 5 shows lock dot, plays the locked sample/pitch only on step 5, while steps 1/9/13 play the track's base kick!</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes..."></div>
+    </div>
+
+    <div class="t" data-id="M1-UX-03">
+      <div class="th"><div><span class="tid">M1-UX-03</span><span class="tag">4-Tier Additive LEDs &amp; Monochrome OLED Audit</span></div><div class="btns"></div></div>
+      <ol class="steps">
+        <li><div class="srow"><div class="act">1. In <code>GRID</code> with sequencer playing, observe W1..W16 and BK1..BK11 LED tiers.</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Playhead is ALWAYS bright (never XOR-blanks an active step!); active steps are calm mid; beat guides 1/5/9/13 are dim; selected BK1..BK8 is bright; muted BK is DARK; BK9..BK11 are ultra-dim.</div></li>
+        <li><div class="srow"><div class="act">2. Inspect OLED across HOME, FLTR, AMP, LFO, GRID, TRACKS (<kbd>SEL</kbd>), and ARP/KEYS (<kbd>ARP</kbd>).</div><div class="sbtns"></div></div><div class="exp"><b>Expected:</b> Pure black background, crisp monochrome single-ink Elektron typography, zero stray/corrupted glyphs, zero color artifacts, and <kbd>HOME</kbd> returns from SEQ in 0 ms (holding 700 ms triggers HUSH).</div></li>
+      </ol>
+      <div class="res"><input placeholder="Notes..."></div>
+    </div>
+  </section>
+</main>
+<div id="toast" class="toast"></div>
+<script>
+(function () {
+  var KEY = 'bobos-v08-m1-sheet-v1';
+  var secs = Array.prototype.slice.call(document.querySelectorAll('main > section'));
+  var tabs = document.getElementById('tabs');
+  var main = document.getElementById('main');
+  var pbar = document.getElementById('pbar');
+  var stat = document.getElementById('stat');
+  var toastEl = document.getElementById('toast');
+  var toastTimer = null;
+  var data = {};
+  try { data = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { data = {}; }
+
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
+    update();
+  }
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('on');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('on'); }, 1800);
+  }
+  function ensure(id) {
+    if (!data[id]) data[id] = { s: '', n: '', steps: {} };
+    if (!data[id].steps) data[id].steps = {};
+    return data[id];
+  }
+  function paintCard(card) {
+    var id = card.getAttribute('data-id');
+    var d = ensure(id);
+    card.classList.remove('pass', 'fail', 'skip');
+    if (d.s) card.classList.add(d.s);
+    var btns = card.querySelectorAll('.th .btns button');
+    btns.forEach(function (b) {
+      var st = b.getAttribute('data-st');
+      b.className = (d.s === st ? 'on ' + st.charAt(0) : '');
+    });
+    var lis = card.querySelectorAll('ol.steps > li');
+    lis.forEach(function (li, idx) {
+      var sn = idx + 1;
+      var sd = d.steps[sn] || {};
+      li.querySelectorAll('.sbtns button').forEach(function (b) {
+        var st = b.getAttribute('data-st');
+        b.className = (sd.s === st ? 'on ' + st.charAt(0) : '');
+      });
+    });
+  }
+
+  document.querySelectorAll('.t').forEach(function (card) {
+    var id = card.getAttribute('data-id');
+    var d = ensure(id);
+    var wrap = card.querySelector('.th .btns');
+    [['pass', 'PASS'], ['fail', 'FAIL'], ['skip', 'SKIP']].forEach(function (pair) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = pair[1];
+      b.setAttribute('data-st', pair[0]);
+      b.onclick = function () {
+        d.s = (d.s === pair[0]) ? '' : pair[0];
+        paintCard(card);
+        save();
+      };
+      wrap.appendChild(b);
+    });
+    var noteIn = card.querySelector('.res input');
+    noteIn.value = d.n || '';
+    noteIn.oninput = function () { d.n = noteIn.value; save(); };
+
+    card.querySelectorAll('ol.steps > li').forEach(function (li, idx) {
+      var sn = idx + 1;
+      var sw = li.querySelector('.sbtns');
+      sw.className = 'btns sbtns';
+      [['pass', 'OK'], ['fail', 'NO']].forEach(function (pair) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = pair[1];
+        b.setAttribute('data-st', pair[0]);
+        b.onclick = function () {
+          if (!d.steps[sn]) d.steps[sn] = {};
+          d.steps[sn].s = (d.steps[sn].s === pair[0]) ? '' : pair[0];
+          paintCard(card);
+          save();
+        };
+        sw.appendChild(b);
+      });
+    });
+    paintCard(card);
+  });
+
+  var curTab = 0;
+  function show(idx) {
+    curTab = idx;
+    var all = idx < 0;
+    main.classList.toggle('show-all', all);
+    secs.forEach(function (s, i) { s.classList.toggle('on', !all && i === idx); });
+    tabs.querySelectorAll('button').forEach(function (b, i) { b.classList.toggle('on', !all && i === idx); });
+    document.getElementById('all').textContent = all ? 'Tabbed view' : 'Show all tabs';
+    try { localStorage.setItem(KEY + '-tab', String(idx)); } catch (e) {}
+  }
+
+  secs.forEach(function (s, i) {
+    var b = document.createElement('button');
+    b.type = 'button';
+    b.innerHTML = s.getAttribute('data-tab') + '<span class="n"></span>';
+    b.onclick = function () { show(i); };
+    tabs.appendChild(b);
+  });
+
+  function update() {
+    var total = 0, done = 0;
+    secs.forEach(function (s, i) {
+      var cards = s.querySelectorAll('.t');
+      var st = cards.length, sd = 0;
+      cards.forEach(function (c) {
+        var d = ensure(c.getAttribute('data-id'));
+        if (d.s) sd++;
+      });
+      total += st; done += sd;
+      var sp = tabs.children[i] && tabs.children[i].querySelector('.n');
+      if (sp) sp.textContent = sd + '/' + st;
+    });
+    pbar.style.width = (total ? Math.round(done * 100 / total) : 0) + '%';
+    stat.textContent = done + ' / ' + total + ' checked';
+  }
+
+  function buildReport() {
+    var out = ['bobOS V08 Milestone 1 Hardware Test Report (rebuild/v08-digitakt)', ''];
+    var p = 0, f = 0, sk = 0, td = 0;
+    secs.forEach(function (s) {
+      out.push('== ' + s.getAttribute('data-tab') + ' ==');
+      s.querySelectorAll('.t').forEach(function (c) {
+        var id = c.getAttribute('data-id');
+        var d = ensure(id);
+        var st = d.s ? d.s.toUpperCase() : 'TODO';
+        if (st === 'PASS') p++; else if (st === 'FAIL') f++; else if (st === 'SKIP') sk++; else td++;
+        out.push('[' + st + '] ' + id + (d.n ? ' — ' + d.n : ''));
+      });
+      out.push('');
+    });
+    out.push('Summary: ' + p + ' PASS, ' + f + ' FAIL, ' + sk + ' SKIP, ' + td + ' TODO (of ' + (p + f + sk + td) + ')');
+    return out.join('\n');
+  }
+
+  document.getElementById('all').onclick = function () { show(curTab < 0 ? 0 : -1); };
+  document.getElementById('theme').onclick = function () {
+    var lt = document.documentElement.getAttribute('data-theme') === 'light';
+    document.documentElement.setAttribute('data-theme', lt ? '' : 'light');
+    this.textContent = lt ? 'Light theme' : 'Dark theme';
+  };
+  document.getElementById('copy').onclick = function () {
+    var txt = buildReport();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () { toast('Copied report'); }, function () { toast('Use Download .txt'); });
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast('Copied report'); } catch (e) { toast('Use Download .txt'); }
+      document.body.removeChild(ta);
+    }
+  };
+  document.getElementById('dl').onclick = function () {
+    var blob = new Blob([buildReport()], { type: 'text/plain;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = 'bobos-v08-m1-report.txt';
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast('Downloaded bobos-v08-m1-report.txt');
+  };
+  document.getElementById('reset').onclick = function () {
+    if (confirm('Clear all V08 Milestone 1 checks and notes?')) {
+      data = {};
+      document.querySelectorAll('.t').forEach(function (c) {
+        c.querySelector('.res input').value = '';
+        paintCard(c);
+      });
+      save();
+      toast('Cleared');
+    }
+  };
+  show(0);
+  update();
+})();
+</script>
+</body>
+</html>

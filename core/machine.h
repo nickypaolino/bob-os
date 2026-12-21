@@ -1,0 +1,88 @@
+/* BOB-OS V08 — Unified 9-Machine Vtable & Voice Metadata.
+ * Any of T1..T8 can load any of M0..M8; all .c1_text DSP renderers overwrite out[n] = sig
+ * and use strictly H1_INL mathx.h/dsp.h primitives with zero bare <math.h> and zero Core-2 XIP reads. */
+#pragma once
+#include <stdint.h>
+
+typedef enum MachineId {
+    MACH_DT_SMP = 0,   /* M0: Digitakt 4-bit IMA ADPCM + 16-bit SCW Sampler */
+    MACH_BD_ANALOG,    /* M1: Dual-Slope 909/Syntakt Rumble & Punch Kick */
+    MACH_SD_CLAP,      /* M2: Dual-Modal Snare / Rim / 4-Tap Handclap */
+    MACH_HH_METAL,     /* M3: 6-Osc Schmitt Metallic / Wrapped 2-Op EFM Perc */
+    MACH_BASS_303,     /* M4: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
+    MACH_FM_4OP,       /* M5: Digitone-Style 8-Algo 4-Operator FM */
+    MACH_VA_POLY,      /* M6: Dual PolyBLEP Saw/PWM Poly + Stereo Dimension Chorus */
+    MACH_DUB_CHORD,    /* M7: 1-Slot 4-Note Paraphonic Dub/House Chord Generator */
+    MACH_WAVE_SCW,     /* M8: Linearly Interpolated 2D Wavetable + Pitch-Tapered Folder */
+    MACH_COUNT         /* 9 */
+} MachineId;
+
+typedef enum VMode {
+    VMODE_MONO = 0,
+    VMODE_MONO_LEGATO,
+    VMODE_CHORD1,
+    VMODE_POLY
+} VMode;
+
+/* Voice.flags bitmask */
+#define VF_PROTECT  (1u << 0)   /* active attack protected from voice stealing (BD/SD/303) */
+#define VF_DRUM_BUS (1u << 1)   /* routes to un-ducked dry drum bus sc_dl/sc_dr */
+#define VF_IS_SCW   (1u << 2)   /* DT-SMP playing 256-sample int16_t SCW */
+#define VF_LOOP     (1u << 3)   /* DT-SMP forward loop active */
+
+/* Filter types (FLTR K4) */
+enum {
+    FLT_LP2 = 0,
+    FLT_LP4,
+    FLT_BP,
+    FLT_HP2,
+    FLT_DJ,
+    FLT_NTYPES
+};
+
+/* LFO trigger modes */
+enum {
+    LFO_FREE = 0,
+    LFO_TRIG,
+    LFO_ONE,
+    LFO_NMODES
+};
+
+/* LFO destinations (LFO K4) */
+enum {
+    LFOD_CUTOFF = 0,
+    LFOD_PITCH,
+    LFOD_K1,
+    LFOD_K2,
+    LFOD_K3,
+    LFOD_K4,
+    LFOD_AMP,
+    LFOD_PAN,
+    LFOD_COUNT
+};
+
+typedef struct MachineMeta {
+    uint8_t def_vmode;          /* VMODE_* */
+    uint8_t def_drum_bus;       /* 1 = M0..M3 default dry drum bus */
+    uint8_t protect;            /* 1 = VF_PROTECT on active attack */
+    uint8_t cost;               /* Core 2 LPT weight */
+    uint8_t def_flt[4];         /* cutoff, reso, fenv (50=0), type */
+    uint8_t def_amp[4];         /* atk, dec, rel, drive */
+} MachineMeta;
+
+extern const MachineMeta mach_meta[MACH_COUNT];
+
+/* Core-0 ADPCM/SCW prefetch payload inside VJob (100% SRAM, zero Core-2 XIP reads) */
+#define ADPCM_PREFETCH_BYTES 48u   /* up to 96 nibbles >= max 32*2.70 + 2 per CTRL block */
+
+struct Voice;
+struct Blk;
+struct VJob;
+
+void dtsmp_dsp_init(void);
+void dtsmp_prefetch(struct Voice *v, const struct Blk *b, struct VJob *j, int slot);
+const char *dtsmp_sample_name(int sample_id);
+uint8_t dtsmp_sample_cat(int sample_id);
+const uint8_t *dtsmp_sample_wave(int sample_id);
+int dtsmp_sample_is_scw(int sample_id);
+float dtsmp_voice_progress(const struct Voice *v);
