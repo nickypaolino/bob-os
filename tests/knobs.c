@@ -328,7 +328,7 @@ int main(void)
     }
     CHECK(h1_instrument() == 4 && all_as_new(4), "RESET INST + SAVE: every algorithm of the instrument is as new");
     tap(H1_BTN_FX);
-    CHECK(knob(0) == insts[4]->def.fx[0], "and its pages");
+    CHECK(knob(0) == insts[4]->def.fx[3], "and its pages");   /* PG_FX K1 = TONE (fx[3]) */
     tap(H1_BTN_HOME);
     to(7, 3);
     CHECK(are(9, 9, 9, 9), "and another instrument is left alone");
