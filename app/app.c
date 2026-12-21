@@ -718,11 +718,11 @@ static int dirty_wait;
 #ifndef PLAT_HOST
 static volatile uint8_t  led_sd_rec, led_sd_pred, led_sd_pgrn, led_sd_mask;
 static volatile uint16_t led_sd_bmid;
-static volatile uint32_t led_sd_kulow;
+static volatile uint32_t led_sd_kulow, led_sd_kmed, led_sd_khi;
 
 static void led_sd_paint(uint8_t msk)
 {
-    uint32_t i, ku = led_sd_kulow;
+    uint32_t i, ku = led_sd_kulow, km = led_sd_kmed, kh = led_sd_khi;
     uint16_t bm = led_sd_bmid;
     if (led_sd_rec) {
         uint8_t q = led_pos[panel.btn[B_REC]], m = (uint8_t)(1u << (q & 7u));
@@ -762,16 +762,41 @@ static void led_sd_paint(uint8_t msk)
                 }
             }
     }
+    if (km) {                                    /* ALL MED: 11/64 (~172 Hz, flicker-free) over 3.2 us floor (+15% over dim) */
+        int on = (msk & 32u) != 0u;
+        for (i = 0; i < NKEYS; i++)
+            if (km >> i & 1u) {
+                uint8_t q = led_pos[14u + i];
+                if (q != 0xFFu) {
+                    uint8_t m = (uint8_t)(1u << (q & 7u));
+                    if (on) fm1_led[q >> 3] |= m;
+                    else    fm1_led[q >> 3] &= (uint8_t)~m;
+                }
+            }
+    }
+    if (kh) {                                    /* ALL HI: 54/64 (~84.4%, -15% softer than full 100%, 1 kHz steady) */
+        int on = (msk & 64u) != 0u;
+        for (i = 0; i < NKEYS; i++)
+            if (kh >> i & 1u) {
+                uint8_t q = led_pos[14u + i];
+                if (q != 0xFFu) {
+                    uint8_t m = (uint8_t)(1u << (q & 7u));
+                    if (on) fm1_led[q >> 3] |= m;
+                    else    fm1_led[q >> 3] &= (uint8_t)~m;
+                }
+            }
+    }
 }
 
 /* 1 kHz TIMER5 sigma-delta LED dimmer:
  *   - REC & PLAY red: 32/64 (50%, pulled down ~15% from 59% to sit closer to SEQ & match 1:1)
  *   - PLAY green: 32/64 (50%)
  *   - Active mode/page buttons (SEQ, SEL, EDIT, SAVE, GLO...): 26/64 (~41%, unmistakable over 3% idle glow)
- *   - Ultra-dim unselected drum BK1..BK11 on GRID: 24/64 of fm1_led_dim (~37.5% of white 1/5/9/13 dim, 375 Hz steady) */
+ *   - Ultra-dim unselected drum BK1..BK11 on GRID: 24/64 of fm1_led_dim (~37.5% of white 1/5/9/13 dim, 375 Hz steady)
+ *   - ALL MED keys: 11/64 (~172 Hz) over 3.2 us floor; ALL HI keys: 54/64 (-15% softer) */
 void app_tick(void)
 {
-    static uint8_t acc_rec, acc_pred, acc_pgrn, acc_bmid, acc_kulow;
+    static uint8_t acc_rec, acc_pred, acc_pgrn, acc_bmid, acc_kulow, acc_kmed, acc_khi;
     uint8_t msk = 0;
     if (fm1_led_anim_on())
         return;
@@ -780,6 +805,8 @@ void app_tick(void)
     acc_pgrn  += 32u; if (acc_pgrn  >= 64u) { acc_pgrn  -= 64u; msk |= 4u; }
     acc_bmid  += 26u; if (acc_bmid  >= 64u) { acc_bmid  -= 64u; msk |= 8u; }
     acc_kulow += 24u; if (acc_kulow >= 64u) { acc_kulow -= 64u; msk |= 16u; }
+    acc_kmed  += 11u; if (acc_kmed  >= 64u) { acc_kmed  -= 64u; msk |= 32u; }
+    acc_khi   += 54u; if (acc_khi   >= 64u) { acc_khi   -= 64u; msk |= 64u; }
     led_sd_mask = msk;
     led_sd_paint(msk);
 }
@@ -864,25 +891,33 @@ void app_frame(void)
 #else
         {
             uint32_t all_k = (1u << NKEYS) - 1u;
-            if (k_hi == 0u && k_all == all_k) {
-                k_dim |= all_k;                      /* ALL MED: hardware 3.2 us pulse (calm med, 910 Hz steady, zero 114 Hz shimmer) */
+            uint32_t km = 0u, kh = 0u;
+            if (k_hi == all_k) {
+                kh = all_k;                          /* ALL HI: 54/64 (~84.4%, -15% softer, zero flicker) */
+                k_dim |= all_k;
+                k_hi = 0u;
+            } else if (k_all == all_k) {
+                km = all_k & ~k_hi;                  /* ALL MED: 3.2 us floor + 11/64 (~172 Hz); preserve away playhead k_hi */
+                k_dim |= km;
                 k_all = 0u;
-            } else if (k_hi == 0u && (k_all | k_dim) == all_k) {
-                glow = 1;                            /* ALL LO: hardware 1.6 us pulse even while keys are played (zero glow jump) */
+            } else if ((k_all | k_dim | k_hi) == all_k) {
+                glow = 1;                            /* ALL LO: hardware 1.6 us pulse even with played notes or away playhead */
             }
-        }
-        {
-            uint32_t fl = plat_lock();
-            led_sd_rec   = (uint8_t)(rec_hi != 0u);
-            led_sd_pred  = (uint8_t)(red != 0);
-            led_sd_pgrn  = (uint8_t)(!red && (btn & play) != 0u);
-            led_sd_bmid  = (uint16_t)b_mid;
-            led_sd_kulow = k_ulow;
-            plat_lights(b_hi, k_hi, b_dim, k_dim | k_ulow, glow);
-            plat_lights_mid(0u, k_all & ~k_hi);
-            if (!fm1_led_anim_on())
-                led_sd_paint(led_sd_mask);
-            plat_unlock(fl);
+            {
+                uint32_t fl = plat_lock();
+                led_sd_rec   = (uint8_t)(rec_hi != 0u);
+                led_sd_pred  = (uint8_t)(red != 0);
+                led_sd_pgrn  = (uint8_t)(!red && (btn & play) != 0u);
+                led_sd_bmid  = (uint16_t)b_mid;
+                led_sd_kulow = k_ulow;
+                led_sd_kmed  = km;
+                led_sd_khi   = kh;
+                plat_lights(b_hi, k_hi, b_dim, k_dim | k_ulow, glow);
+                plat_lights_mid(0u, k_all & ~k_hi);
+                if (!fm1_led_anim_on())
+                    led_sd_paint(led_sd_mask);
+                plat_unlock(fl);
+            }
         }
 #endif
     }

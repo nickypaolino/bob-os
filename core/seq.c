@@ -98,8 +98,18 @@ SMALL static void pat_init_defaults(SeqPat *p)
         tr->speed = SQ_SPD_1;
         tr->level = 100;
         tr->pan = 0;
+        /* Balanced default drum lane volumes (BD=15/100%, SD/toms/rim=13/85%, CP=12/80%, SH/CB=11/70%, CH/OH=10/65%, CR=9/60%):
+         * keeps hats/cymbals from choking BD out of the box while remaining 100% adjustable up to 100% via SELECT. */
+        static const uint8_t DEF_LVOL[6] = {
+            (uint8_t)(15u | (13u << 4)),         /* 0: BD=15 (100%), 1: RM=13 (85%) */
+            (uint8_t)(13u | (12u << 4)),         /* 2: SD=13 (85%),  3: CP=12 (80%) */
+            (uint8_t)(13u | (13u << 4)),         /* 4: LT=13 (85%),  5: MT=13 (85%) */
+            (uint8_t)(10u | (13u << 4)),         /* 6: CH=10 (65%),  7: HT=13 (85%) */
+            (uint8_t)(11u | (11u << 4)),         /* 8: SH=11 (70%),  9: CB=11 (70%) */
+            (uint8_t)(10u | ( 9u << 4)),         /* 10: OH=10 (65%), 11: CR=9 (60%) */
+        };
         for (s = 0; s < 6; s++)
-            tr->lvol[s] = 0xFFu;                 /* all 12 drum lanes default to 15 (100%) */
+            tr->lvol[s] = tr->is_drum ? DEF_LVOL[s] : 0xFFu;
         for (s = 0; s < SQ_NSTEP; s++)
             tr->step_idx[s] = SQ_STEP_NONE;
     }
@@ -1286,6 +1296,7 @@ void seq_set_fill(int held) { fill_held = held ? 1 : 0; }
 uint8_t seq_cur_pat(void) { return cur_pat; }
 uint8_t seq_cur_chain_idx(void) { return cur_chain_idx; }
 uint8_t seq_cur_chain_rep(void) { return cur_chain_rep; }
+uint8_t seq_chain_entered(void) { return chain_entered; }
 uint32_t seq_master_tick(void) { return master_tick; }
 uint32_t seq_pat_pos_ticks(void) { return mpos; }
 uint32_t seq_speed_ticks(uint8_t speed) { return speed < SQ_NSPEED ? SPEED_TICKS[speed] : 24u; }

@@ -38,6 +38,9 @@ typedef struct UiSeqView {
 void     ui_seq_draw(const UiSeqView *v);
 void     ui_seq_init(void);
 const char *ui_seq_lane_name(int inst, int algo, int lane);   /* a drum lane, as the screens name it */
+const char *ui_seq_lane_full(int lane);                       /* full drum lane name for FX header & mute toasts */
+uint8_t     ui_seq_lane(void);                                /* active drum lane 0..11 */
+void        h1_vol_ring(const char *label, int pct);          /* circular volume ring overlay (GLOBAL-style) */
 void     ui_seq_toggle(void);             /* into the sequencer's grid, or out of it (double-tap SEQ) */
 int      ui_seq_active(void);             /* its screen is up (not while away on a page) */
 int      ui_seq_away(void);               /* on a normal page, opened from the sequencer: it plays on */

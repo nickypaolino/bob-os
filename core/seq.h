@@ -257,6 +257,7 @@ void     seq_queue(uint8_t pat_idx);
 uint8_t  seq_queued(void);             /* SQ_NPAT or more: none */
 uint8_t  seq_cur_chain_idx(void);
 uint8_t  seq_cur_chain_rep(void);
+uint8_t  seq_chain_entered(void);
 uint32_t seq_master_tick(void);
 uint32_t seq_pat_pos_ticks(void);
 uint32_t seq_speed_ticks(uint8_t speed);

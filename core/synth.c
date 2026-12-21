@@ -20,6 +20,7 @@ H1State st;
 Voice voices[NVOICE];
 static f32 v_gain[NVOICE];                       /* per-voice smoothed mix gain (eliminates level/lvol step clicks) */
 static uint8_t v_gain_ok[NVOICE];
+static f32 syn_hg = 1.0f;                        /* smooth multi-track synth bus headroom (1.0 for 0-1 synth tracks -> bit-exact parity) */
 f32 ks_line[NKS][2][KS_LEN] H1_POOL;   /* (only the synth pool: the string engines are not drums) */
 uint32_t eng_rng = 0x2F6E2B1u;
 
@@ -214,20 +215,20 @@ static uint32_t load_t;
 void eng_load(int pct)
 {
     load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.12f;
-    if (pct >= 88 && vcap > 3) {
-        if (++load_t >= 2u) {
+    if (pct >= 98 && vcap > 6) {                 /* emergency overrun valve down to 6 only at genuine >=98% peak */
+        if (++load_t >= 3u) {
             load_t = 0;
             vcap--;
         }
         return;
     }
     ++load_t;
-    if (load_t >= 10u && load_s > 72.0f && vcap > 3) {
+    if (load_t >= 12u && load_s > 86.0f && vcap > 8) {
         load_t = 0;
         vcap--;
-    } else if (load_t >= 24u) {
+    } else if (load_t >= 20u) {
         load_t = 0;
-        if (load_s < 56.0f && vcap < NVOICE)
+        if (load_s < 72.0f && vcap < NVOICE)
             vcap++;
     }
 }
@@ -2587,7 +2588,7 @@ static void block(f32 *L, f32 *R)
                 else dg++;
             }
         }
-        fast_rel = n > vcap || load_s > 76.0f;
+        fast_rel = n > vcap || load_s > 86.0f;
         while (sg > scap) {
             int vic = -1;
             uint32_t best_st = 0xFFFFFFFFu;
@@ -2852,6 +2853,24 @@ static void block(f32 *L, f32 *R)
                 cozy_ag[s] += (cag_t - cozy_ag[s]) * coeff;
             }
         }
+        /* Smooth multi-track synth-bus headroom: 1.0f for 0-2 synth tracks (bit-exact 1 & 2-track linearity),
+         * scaling smoothly by 1/sqrt(N-1) for 3..6 concurrent synth tracks so stacked jams never slam LIM_T and bury drums. */
+        {
+            uint8_t sm = 0u;
+            int ns = 0;
+            for (i = 0; i < NSYN; i++)
+                if (voices[i].stage && (voices[i].trk & VT_SEQ))
+                    sm |= (uint8_t)(1u << (voices[i].trk & 7));
+            for (s = 0; s < SQ_NTRK; s++)
+                if (sm >> s & 1u) ns++;
+            if (ns <= 2) {
+                syn_hg += (1.0f - syn_hg) * 0.04f;
+                if (syn_hg > 0.9995f) syn_hg = 1.0f;
+            } else {
+                f32 tgt = 1.0f / sqrtfx((f32)(ns - 1));
+                syn_hg += (tgt - syn_hg) * (tgt < syn_hg ? 0.12f : 0.04f);
+            }
+        }
     }
     for (inst = 0; inst < NINST; inst++) {
         IRun *r = &ir[inst];
@@ -2952,7 +2971,7 @@ static void block(f32 *L, f32 *R)
                     int slot_t = (v->trk & VT_SEQ) ? (v->trk & 7) : SQ_NTRK;
                     g *= cozy_ag[slot_t];        /* per-track + hand COZY chord headroom (1.0f at 1 voice -> bit-exact single-note gates) */
                 }
-                if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at 100% & center, musical taper below */
+                if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at 100% solo, smooth multi-track synth headroom */
                     const SeqTrack *st_ = &tp->trk[v->trk & 7];
                     f32 tf = (f32)st_->level * 0.01f;
                     g *= tf * (0.35f + 0.65f * tf); /* smooth audio taper (1.0 at 100%, -9 dB at 50%, clean low end) */
@@ -2962,6 +2981,10 @@ static void block(f32 *L, f32 *R)
                             f32 lf = (f32)seq_lvol_pct(lv) * 0.01f;
                             g *= lf * lf;        /* audio taper: smooth low-end control on hats/drums, 1.0 at 100% */
                         }
+                    } else {
+                        g *= syn_hg;             /* 1.0f for 1 synth track; 1/sqrt(N) for 2+ so drums never get crushed by LIM_T */
+                        if (is_string(inst))
+                            g *= 0.56f;          /* tame TWANG (-5 dB) in sequencer mix to match other synths */
                     }
                     if (st_->pan != 0) {
                         f32 tpan = (f32)st_->pan * (1.0f / 50.0f);

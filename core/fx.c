@@ -9,6 +9,8 @@ static int16_t echo_buf[ECHO_N] H1_POOL;
 static uint32_t echo_w;
 static f32 echo_t = 4000.0f, echo_lp, echo_ol, echo_or;
 static f32 send_s, fb_s, wet_s, room_s;
+static uint16_t rev_clr_pos;                     /* incremental zeroing of rev_buf once SPACE hits 0 */
+static uint8_t  rev_dirty;
 
 #define NCOMB 4
 #define NAP 2
@@ -223,6 +225,8 @@ void fx_init(f32 sr)
     SRf = sr;
     tone_k_s = tone_w_s = sc_tk_s = sc_tw_s = 0.0f;
     tone_m_s = sc_tm_s = 0u;
+    rev_dirty = 0u;
+    rev_clr_pos = 0u;
     fx_sc_init();
     fx_punch_init();
     for (c = 0; c < 2; c++) {
@@ -366,7 +370,12 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         f32 in, tl, tr, w;
         send_s += (send - send_s) * 0.02f;
         fb_s += (fb - fb_s) * 0.02f;
-        echo_t += (tgt - echo_t) * 0.0012f;
+        if (send <= 0.0f && send_s < 0.0005f && fb <= 0.0f && fb_s < 0.0005f && !sx_dl) {
+            send_s = fb_s = 0.0f;
+            echo_t = tgt;                        /* silent ECHO: snap delay time so TIME/mode switch never BLOOPs */
+        } else {
+            echo_t += (tgt - echo_t) * 0.0012f;
+        }
         in = (l[n] + r[n] + l[n + 1] + r[n + 1]) * 0.25f * send_s;
         if (tap_m)
             in += (tap_m[n] + tap_m[n + 1]) * 0.25f * send_s;
@@ -401,8 +410,32 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         if (room < 0.85f)
             room = 0.85f;
     }
-    if (x <= 0.0f && wet_s < 0.0005f && !sx_rl)
+    if (x <= 0.0f && wet_s < 0.0005f && !sx_rl) {
+        wet_s = 0.0f;
+        if (rev_dirty) {                         /* scrub stale reverb energy incrementally (~6 blocks) so bringing SPACE back up never bursts */
+            uint16_t end = rev_clr_pos + 1024u;
+            if (end > (uint16_t)REV_TOTAL) end = (uint16_t)REV_TOTAL;
+            for (; rev_clr_pos < end; rev_clr_pos++)
+                rev_buf[rev_clr_pos] = 0.0f;
+            if (rev_clr_pos >= (uint16_t)REV_TOTAL) {
+                for (c = 0; c < 2; c++)
+                    for (i = 0; i < NCOMB; i++)
+                        comb_f[c][i] = 0.0f;
+                rev_clr_pos = 0u;
+                rev_dirty = 0u;
+            }
+        }
         return;
+    }
+    if (rev_clr_pos > 0u) {                      /* SPACE turned back up mid-scrub: finish zeroing remaining tail cleanly */
+        for (; rev_clr_pos < (uint16_t)REV_TOTAL; rev_clr_pos++)
+            rev_buf[rev_clr_pos] = 0.0f;
+        for (c = 0; c < 2; c++)
+            for (i = 0; i < NCOMB; i++)
+                comb_f[c][i] = 0.0f;
+        rev_clr_pos = 0u;
+    }
+    rev_dirty = 1u;
     for (n = 0; n < CTRL; n++) {
         f32 in, o[2];
         wet_s += (wet - wet_s) * 0.002f;

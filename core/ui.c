@@ -56,8 +56,8 @@ static const char *const O_RECSTART[] = {"KEY", "PLAY"};
 /* in the order of the buttons that open them, reading the panel's two rows left to right */
 const PageDef pages[NPAGE] = {
     {"HOME", {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
-    {"FX", {{"ECHO", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME},
-            {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TONE", PK_PCT, 100, 0, -50, 0}}},
+    {"FX", {{"TONE", PK_PCT, 100, 0, -50, 0}, {"ECHO", PK_PCT, 100, 0, 0, 0},
+            {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME}}},
     {"KEYS", {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 7, 0, 0, O_SCALE},
               {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}, {"KEY VEL", PK_ENUM, 7, 0, 0, O_KEYVEL}}},
     {"ENV", {{"ATTACK", PK_PCT, 100, 0, 0, 0}, {"DECAY", PK_PCT, 100, 0, 0, 0},
@@ -91,6 +91,8 @@ SMALL const ParamDef *page_param(int pg, int i)
     return &pages[pg].p[i];
 }
 
+static const uint8_t FX_SLOT[4] = {3, 0, 2, 1};  /* PG_FX visual order: TONE, ECHO, SPACE, TIME -> storage fx[3,0,2,1] */
+
 SMALL uint8_t *page_value(int pg, int i)
 {
     InstParams *ip = &st.ip[st.inst];
@@ -100,7 +102,8 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_ENV: return &ip->env[i];
     case PG_FX: {                            /* in the sequencer: its own one set, not an instrument's */
         uint8_t *m = eng_master_fx();
-        return m ? &m[i] : &ip->fx[i];
+        uint8_t s = FX_SLOT[i & 3];
+        return m ? &m[s] : &ip->fx[s];
     }
     case PG_KEYS: return i == 0 ? &st.keys[0] : i == 1 ? &st.keys[1] : i == 2 ? &opt[OPT_TRANS] : &opt[OPT_KEYVEL];
     case PG_GLO: return i == 3 ? &st.seq[5] : &st.glo[i];
@@ -140,9 +143,11 @@ static int glob_held = -1;
 static int master_raw = -1;                      /* the knob at the last reading */
 static int edit_at = -1;                         /* the knob when EDIT went down: everything stays there while EDIT is
                                                   * held, so a turn too small to count yet does not move it (#38) */
-/* The volume ring: MASTER's (GLOBAL) or that of the instrument in hand (INSTRUMENT), whichever moved last. */
-enum { RING_GLOBAL = 1, RING_INST };
+/* The volume ring: MASTER's (GLOBAL), instrument in hand (INSTRUMENT), or SEQ track/lane (CUSTOM). */
+enum { RING_GLOBAL = 1, RING_INST, RING_CUSTOM };
 static int ring_kind;
+static char ring_lbl[16];
+static int ring_pct;
 static H1Perf perf;
 
 SMALL void h1_perf_set(const H1Perf *p) { perf = *p; }
@@ -291,10 +296,10 @@ static APART void set_instrument(int i)
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
     name_t = 0.0f;
-    if (toast_t < 1.25f) {
+    if (toast_t < 1.25f || ring_t < RING_STAYS + 0.4f) {
         hud_defer = 1;
         for (j = 0; j < 4; j++)
-            knob_touch[j] = 9.0f;                /* wait for active toast (e.g. GLOBAL VOL) to fade before K1-K4 flash */
+            knob_touch[j] = 9.0f;                /* wait for active toast/volume ring to fade before K1-K4 flash */
     } else {
         hud_defer = 0;
         for (j = 0; j < 4; j++)
@@ -690,6 +695,7 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
 static SMALL f32 ring_value(int kind)
 {
     int g = glob_held >= 0 ? glob_held : vol_seen;
+    if (kind == RING_CUSTOM) return (f32)iclamp(ring_pct, 0, 100) * 0.01f;
     return kind == RING_INST ? (f32)INST_VOL(st.inst) * 0.01f : (f32)(g < 0 ? 0 : g) * 0.001f;
 }
 
@@ -704,6 +710,16 @@ SMALL static void ring_show(int kind)
     ring_kind = kind;
     ring_t = 0.0f;
     name_t = maxf(name_t, 1.05f);                /* (the instrument's name, if it is still up, makes way) */
+}
+
+SMALL void h1_vol_ring(const char *label, int pct)
+{
+    int i = 0;
+    ring_pct = iclamp(pct, 0, 100);
+    if (label)
+        for (; i < 15 && label[i]; i++) ring_lbl[i] = label[i];
+    ring_lbl[i] = 0;
+    ring_show(RING_CUSTOM);
 }
 
 SMALL int h1_volume_ring(void) { return ring_t < RING_STAYS + 0.4f ? ring_kind : 0; }
@@ -755,25 +771,6 @@ SMALL void h1_master(int level)
     ring_show(RING_GLOBAL);
 }
 
-SMALL static void toast_inst_vol(int v)
-{
-    const SeqPat *lp = seq_live_pat(seq_playing() ? seq_cur_pat() : 0);
-    char b[24], *p;
-    int trk = -1, k;
-    for (k = 0; k < SQ_NTRK; k++)
-        if (lp->trk[k].inst == st.inst) { trk = k; break; }
-    if (trk >= 0) {
-        p = put_s(b, "T");
-        p = put_i(p, trk + 1);
-    } else {
-        p = put_s(b, insts[st.inst]->name);
-    }
-    p = put_s(p, " VOL ");
-    p = put_i(p, v);
-    put_s(p, "%");
-    toast(b, 0, 0, 0, -2);                       /* -2: always render in top Zone 2 bar across HOME & all pages */
-}
-
 /* the volume of the instrument in hand: saved with it, and back at full when the instrument is reset */
 SMALL static void set_inst_vol(int v)
 {
@@ -783,7 +780,6 @@ SMALL static void set_inst_vol(int v)
         mark_dirty();
     }
     ring_show(RING_INST);
-    toast_inst_vol(v);
 }
 
 static APART void octave(int d)
@@ -850,8 +846,8 @@ SMALL void h1_button(int btn, int down)
     if (!down) {
         btn_held &= ~(1u << btn);
         /* (4: not spent on the PERF HUD. ARP held was FILL, not the way to its page) */
+        int was = ui_seq_active();
         {
-            int was = ui_seq_active();
             int r = ui_seq_button(btn, 0, btn_held);
             if (!was && ui_seq_active())
                 page = PG_HOME;
@@ -880,7 +876,7 @@ SMALL void h1_button(int btn, int down)
                 if (ui_seq_mode() == UISQ_NONE) {
                     ui_seq_toggle();
                     page = PG_HOME;
-                } else if (ui_seq_active()) {
+                } else if (was && ui_seq_active()) {
                     ui_seq_open_chain();
                 }
             }
@@ -1073,11 +1069,10 @@ static APART void holds(void)
         reset_pick = 0;
         col_v[0] = col_vv[0] = 0.0f;
     }
-    /* hold EDIT: show the instrument's volume in the unified top Zone-2 toast (ring_kind kept for h1_volume_ring API) */
+    /* hold EDIT: show the instrument's volume ring */
     if ((btn_held & (1u << H1_BTN_EDIT)) && !btn_fired[H1_BTN_EDIT] && now - btn_ms[H1_BTN_EDIT] > HOLD_EDIT) {
         btn_fired[H1_BTN_EDIT] = 1;
         ring_show(RING_INST);
-        toast_inst_vol(INST_VOL(st.inst));
     }
     /* old HOME REC-hold clear, LAYERS, and SEQ-hold loop/step toggle retired (D1) */
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
@@ -1587,7 +1582,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
  * held. The picture behind it sits back while it is up. */
 static SMALL void draw_volume(f32 dt)
 {
-    const char *label = ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL";
+    const char *label = ring_kind == RING_CUSTOM ? ring_lbl : (ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL");
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
@@ -1599,7 +1594,7 @@ static SMALL void draw_volume(f32 dt)
         else if (ring_kind == RING_INST)
             ring_t = 0.0f;
     }
-    if (ring_kind != RING_GLOBAL || ring_t >= RING_STAYS + 0.4f)
+    if (!ring_kind || ring_t >= RING_STAYS + 0.4f)
         return;
     spring(&ring_x, &ring_v, ring_value(ring_kind), 40.0f, dt);
     a = 1.0f - smooth01((ring_t - RING_STAYS) / 0.4f);
@@ -1730,12 +1725,14 @@ static SMALL void draw_page(void)
             int dirty_fx = ui_seq_pat_fx_dirty();
             if (ui_seq_away()) {
                 uint8_t ti, ta;
+                const SeqPat *lp = seq_live_pat(ui_seq_pat());
+                const SeqTrack *ltr = &lp->trk[ui_seq_trk() < SQ_NTRK ? ui_seq_trk() : 0];
                 char *tp = put_s(tb, "T");
                 ui_seq_track(&ti, &ta);
                 tp = put_i(tp, (int)ui_seq_trk() + 1);
                 tp = put_s(tp, " ");
-                put_s(tp, insts[ti]->name);
-                g_text(44.0f, 8.0f, tb, 10.5f, 1.45f, 0.62f * intro, 0);
+                put_s(tp, ltr->is_drum ? ui_seq_lane_full(ui_seq_lane()) : insts[ti]->name);
+                g_text(44.0f, 8.0f, tb, 10.0f, 1.40f, 0.72f * intro, 0);
             }
             put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
             fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
@@ -1743,16 +1740,16 @@ static SMALL void draw_page(void)
             if ((btn_held & (1u << H1_BTN_SAVE)) && !btn_fired[H1_BTN_SAVE] &&
                 now >= btn_ms[H1_BTN_SAVE] && now - btn_ms[H1_BTN_SAVE] >= 150u) {
                 f32 sf = clampf((f32)(now - btn_ms[H1_BTN_SAVE] - 150u) * (1.0f / 1850.0f), 0.0f, 1.0f);
-                char smsg[16];
-                put_s(smsg, "SAVE PAT A FX");
-                smsg[9] = (char)('A' + (ui_seq_pat() & 3u));
+                char smsg[18];
+                put_s(smsg, "SAVE PATTERN A");
+                smsg[13] = (char)('A' + (ui_seq_pat() & 3u));
                 g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
-                g_text(10.0f, 28.0f, smsg, 9.5f, 1.35f, 1.0f, 0);
-                g_line(132.0f, 28.0f, 232.0f, 28.0f, 1.2f, 0.75f);
+                g_text(10.0f, 28.0f, smsg, 9.0f, 1.30f, 1.0f, 0);
+                g_line(136.0f, 28.0f, 232.0f, 28.0f, 1.2f, 0.75f);
                 g_line(232.0f, 28.0f, 232.0f, 39.0f, 1.2f, 0.75f);
-                g_line(232.0f, 39.0f, 132.0f, 39.0f, 1.2f, 0.75f);
-                g_line(132.0f, 39.0f, 132.0f, 28.0f, 1.2f, 0.75f);
-                if (sf > 0.005f) g_rect(134.0f, 30.0f, 96.0f * sf, 7.0f, 0.95f);
+                g_line(232.0f, 39.0f, 136.0f, 39.0f, 1.2f, 0.75f);
+                g_line(136.0f, 39.0f, 136.0f, 28.0f, 1.2f, 0.75f);
+                if (sf > 0.005f) g_rect(138.0f, 30.0f, 92.0f * sf, 7.0f, 0.95f);
             } else {
                 ui_draw_pills(27.0f, FX_TABS, 2, 0);
             }
@@ -1822,7 +1819,7 @@ static SMALL void draw_page(void)
             g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
         }
         if (page == PG_FX && eng_master_fx()) {
-            int bv = ui_seq_pat_fx_base(i);
+            int bv = ui_seq_pat_fx_base(FX_SLOT[i]);
             if (bv >= 0 && p->max > p->min) {
                 f32 bf = clampf((f32)(bv - p->min) / (f32)(p->max - p->min), 0.0f, 1.0f);
                 f32 by = bot - bf * h;
@@ -1920,7 +1917,7 @@ SMALL void ui_frame(uint32_t now_ms)
     toast_t += dt;
     if (ui_seq_saving())
         toast_t = 0.0f;
-    if (hud_defer && toast_t >= 1.25f) {
+    if (hud_defer && toast_t >= 1.25f && ring_t >= RING_STAYS + 0.4f) {
         int k;
         hud_defer = 0;
         for (k = 0; k < 4; k++)
@@ -2139,23 +2136,23 @@ static SMALL uint32_t scale_key_mask(void)
 
 SMALL uint32_t h1_key_leds_mid(void)
 {
-    if (opt[OPT_LEDS] == 4)                      /* ALL LO: every unlit key glows softly at dim/low */
-        return ALL_KEYS_MASK & ~h1_key_leds();
-    if (!ui_seq_active() && (opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6))
-        return 0u;
     if (!ui_seq_active() && page == PG_FX && ui_seq_away()) {
         uint32_t hits = 0, bkm = 0, pick = ui_seq_away_lane_leds(&hits, &bkm);
         return hits & ~pick;
     }
+    if (opt[OPT_LEDS] == 4)                      /* ALL LO: every unlit key glows softly at dim/low */
+        return ALL_KEYS_MASK & ~h1_key_leds();
+    if (!ui_seq_active() && (opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6))
+        return 0u;
     return ui_seq_key_leds_mid();
 }
 SMALL uint32_t h1_key_leds_ulow(void) { return ui_seq_key_leds_ulow(); }
 SMALL uint32_t h1_key_leds_hi(void)
 {
-    if (!ui_seq_active() && opt[OPT_LEDS] == 6)  /* ALL HI: all 27 keys always bright (non-SEQ only so grids stay legible) */
-        return ALL_KEYS_MASK;
     if (!ui_seq_active() && ui_seq_away() && seq_playing())
         return ui_seq_key_leds_hi();             /* moving playhead LED on white keys across all pages opened over SEQ */
+    if (!ui_seq_active() && opt[OPT_LEDS] == 6)  /* ALL HI: all 27 keys always bright (non-SEQ only so grids stay legible) */
+        return ALL_KEYS_MASK;
     return ui_seq_active() ? ui_seq_key_leds_hi() : 0u;
 }
 int      h1_play_red(void)
@@ -2167,15 +2164,15 @@ int      h1_play_red(void)
 SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
-    if (!ui_seq_active() && opt[OPT_LEDS] == 5)  /* ALL MED: all 27 keys calm medium (non-SEQ only so grids stay legible) */
-        return ALL_KEYS_MASK;
     if (ui_seq_active())
         return ui_seq_key_leds();
-    if (page == PG_FX && ui_seq_away() && opt[OPT_LEDS] <= 3) {
+    if (page == PG_FX && ui_seq_away()) {
         uint32_t hits = 0, bkm = 0, pick = ui_seq_away_lane_leds(&hits, &bkm);
         if (bkm)
             return (eng_sounding_lo() & ~bkm) | pick;
     }
+    if (!ui_seq_active() && opt[OPT_LEDS] == 5)  /* ALL MED: all 27 keys calm medium (non-SEQ only so grids stay legible) */
+        return ALL_KEYS_MASK;
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
     if (layview_on())
