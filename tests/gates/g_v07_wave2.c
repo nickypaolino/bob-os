@@ -881,7 +881,7 @@ static void test_hw_fixes_and_opus_triage(void)
     v0 = eng_active_voices();
     h1_key(5, 1);
     (void)render_rms_ms(15, NULL, NULL);
-    gate_result(eng_active_voices() == v0 && h1_toast_now()[0] != 0,
+    gate_result(eng_active_voices() == v0 && ui_seq_lane() == 3 && h1_key_leds_hi() != 0u,
                 "v07_w2", "hw1_fx_away_tap1_silent_toast", "voices", eng_active_voices() - v0);
     gate_result((h1_key_leds() & (1u << 5)) != 0u && (h1_key_leds_mid() & (1u << 1)) != 0u,
                 "v07_w2", "hw2_fx_away_lane_leds", "leds", (double)h1_key_leds());

@@ -292,8 +292,8 @@ SMALL void seq_init(void)
             }
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
-    chain_work.sc[0] = 20u;                      /* -20 dB, 4:1, 110 ms (swells back on 120 BPM offbeat), off */
-    chain_work.sc[1] = 4u;
+    chain_work.sc[0] = 16u;                      /* -24 dB, 6:1, 110 ms (clear pumping at 30-60% MIX), off */
+    chain_work.sc[1] = 6u;
     chain_work.sc[2] = 11u;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
     copy_bytes(&chain_buf[1], &chain_work, (uint32_t)sizeof(chain_work));

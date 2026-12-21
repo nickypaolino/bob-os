@@ -628,7 +628,7 @@ SMALL void h1_key(int key, int down)
     }
     {
         int drum = seq_inst_is_drum(st.inst);
-        int raw_note = 53 + key + 12 * st.octave;
+        int raw_note = 53 + key + (drum ? 0 : 12 * st.octave);
         int play_note = drum ? iclamp(raw_note, 0, 127)
                              : iclamp(scale_snap(raw_note) + opt[OPT_TRANS] - TRANS_MID, 0, 127);
         int key_vel = drum ? 127 : KEYVEL[opt[OPT_KEYVEL]];
@@ -2149,10 +2149,12 @@ SMALL uint32_t h1_key_leds_mid(void)
 SMALL uint32_t h1_key_leds_ulow(void) { return ui_seq_key_leds_ulow(); }
 SMALL uint32_t h1_key_leds_hi(void)
 {
-    if (!ui_seq_active() && ui_seq_away() && seq_playing())
-        return ui_seq_key_leds_hi();             /* moving playhead LED on white keys across all pages opened over SEQ */
-    if (!ui_seq_active() && opt[OPT_LEDS] == 6)  /* ALL HI: all 27 keys always bright (non-SEQ only so grids stay legible) */
+    if (!ui_seq_active() && page == PG_FX && ui_seq_away() && seq_playing())
+        return ui_seq_key_leds_hi();             /* moving playhead LED on white keys on PG_FX over SEQ */
+    if (!ui_seq_active() && opt[OPT_LEDS] == 6)  /* ALL HI: all 27 keys steady even while playing (non-SEQ only) */
         return ALL_KEYS_MASK;
+    if (!ui_seq_active() && ui_seq_away() && seq_playing() && opt[OPT_LEDS] != 4 && opt[OPT_LEDS] != 5)
+        return ui_seq_key_leds_hi();             /* away playhead LED on non-ALL pages opened over SEQ */
     return ui_seq_active() ? ui_seq_key_leds_hi() : 0u;
 }
 int      h1_play_red(void)
@@ -2173,6 +2175,13 @@ SMALL uint32_t h1_key_leds(void)
     }
     if (!ui_seq_active() && opt[OPT_LEDS] == 5)  /* ALL MED: all 27 keys calm medium (non-SEQ only so grids stay legible) */
         return ALL_KEYS_MASK;
+    if (!ui_seq_active() && opt[OPT_LEDS] == 4) { /* ALL LO: calm low bed even while SEQ runs; hand keys still highlight */
+        uint32_t hk = 0u;
+        int k;
+        for (k = 0; k < H1_NKEYS; k++)
+            if (key_down[k]) hk |= 1u << k;
+        return hk;
+    }
     /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
      * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
     if (layview_on())
@@ -2221,8 +2230,10 @@ SMALL uint32_t h1_button_leds(void)
         if (r == 1 || (r == 2 && blink) || (r == 3 && fractf(tsec * 0.8f) < 0.5f))
             m |= 1u << H1_BTN_REC;
     }
-    if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
-    if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
+    if (!seq_inst_is_drum(st.inst)) {
+        if (st.octave < 0) m |= 1u << H1_BTN_OCTDN;
+        if (st.octave > 0) m |= 1u << H1_BTN_OCTUP;
+    }
     return m;
 }
 

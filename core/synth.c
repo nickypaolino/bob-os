@@ -2213,7 +2213,7 @@ static f32 sc_tap[CTRL], sc_tap_lp[2], sc_tap_g; /* drums' feed to ECHO and SPAC
 static f32 sc_hpf_k;                             /* cached 180 Hz HPF coeff so audio block avoids onepole_k() */
 static uint8_t  sc_was_split;                    /* drums were on their own bus in the last block */
 static uint8_t  sc_drum_fx;                      /* 0 = W1 DRUMS DRY, 1 = W2 DRUMS TO FX (default) */
-#define SC_SEEN_DEF (20u | 4u << 8 | 11u << 16)
+#define SC_SEEN_DEF (16u | 6u << 8 | 11u << 16)
 static volatile uint8_t punch_mask;
 static uint8_t  sq_prev_note[SQ_NTRK];           /* previous note per track for slide */
 static InstParams lay_fx;                        /* master FX held while a loop or the sequencer plays (no preset-switch FX bleed/bleep) */
@@ -2884,7 +2884,7 @@ static void block(f32 *L, f32 *R)
             r->linger = LINGER;
         else if (!in_hand || sq_paused) {
             if (!r->linger) {
-                r->ig = inst_gain(inst);         /* (silent: its volume is where it stands when it next sounds) */
+                r->ig = (mfx_open || seq_playing()) ? 1.0f : inst_gain(inst);
                 continue;
             }
             fade = (f32)r->linger * (1.0f / (f32)LINGER);     /* its post rings out, then it is left alone */
@@ -3058,8 +3058,10 @@ static void block(f32 *L, f32 *R)
                         dl = trk_send[st_t][1] * r->ig;
                     }
                     if (sc_duck && (t == sc.src || (sc.src == 0 && is_drum(inst))) &&
-                        (!is_drum(inst) || (v->note % 12) == 0))
-                        key = g * r->ig * 2.4f * exp2fx(-v->age * 22.0f); /* 65 ms musical BD key window */
+                        (!is_drum(inst) || (v->note % 12) == 0)) {
+                        f32 kg_sc = def->gain * algo_gain[inst][PART_ALGO(parts[p])] * v->vamp;
+                        key = kg_sc * 3.6f * exp2fx(-v->age * 16.0f); /* pre-fader ~90 ms BD key window */
+                    }
                     if (rv != 0.0f || dl != 0.0f || key != 0.0f) {
                         f32 ev = v->env_prev;
                         for (n = 0; n < CTRL; n++) {
@@ -3109,7 +3111,7 @@ static void block(f32 *L, f32 *R)
              * sound, quieter. The gain eases (about 10 ms) and ramps across the block, so a turn of the
              * knob does not zip. At full, and that is how every instrument comes, the samples go in
              * untouched. */
-            f32 tg = inst_gain(inst), g0 = r->ig, g1 = g0 + (tg - g0) * 0.07f;
+            f32 tg = (mfx_open || has_trk) ? 1.0f : inst_gain(inst), g0 = r->ig, g1 = g0 + (tg - g0) * 0.07f;
             if (absf(tg - g1) < 0.0004f)
                 g1 = tg;
             r->ig = g1;

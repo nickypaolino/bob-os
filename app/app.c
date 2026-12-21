@@ -774,7 +774,7 @@ static void led_sd_paint(uint8_t msk)
                 }
             }
     }
-    if (kh) {                                    /* ALL HI: 54/64 (~84.4%, -15% softer than full 100%, 1 kHz steady) */
+    if (kh) {                                    /* ALL HI: 44/64 (~68.8%, another -15% softer, 1 kHz steady) */
         int on = (msk & 64u) != 0u;
         for (i = 0; i < NKEYS; i++)
             if (kh >> i & 1u) {
@@ -793,7 +793,7 @@ static void led_sd_paint(uint8_t msk)
  *   - PLAY green: 32/64 (50%)
  *   - Active mode/page buttons (SEQ, SEL, EDIT, SAVE, GLO...): 26/64 (~41%, unmistakable over 3% idle glow)
  *   - Ultra-dim unselected drum BK1..BK11 on GRID: 24/64 of fm1_led_dim (~37.5% of white 1/5/9/13 dim, 375 Hz steady)
- *   - ALL MED keys: 11/64 (~172 Hz) over 3.2 us floor; ALL HI keys: 54/64 (-15% softer) */
+ *   - ALL MED keys: 11/64 (~172 Hz) over 3.2 us floor; ALL HI keys: 44/64 (~69% softer) */
 void app_tick(void)
 {
     static uint8_t acc_rec, acc_pred, acc_pgrn, acc_bmid, acc_kulow, acc_kmed, acc_khi;
@@ -806,7 +806,7 @@ void app_tick(void)
     acc_bmid  += 26u; if (acc_bmid  >= 64u) { acc_bmid  -= 64u; msk |= 8u; }
     acc_kulow += 24u; if (acc_kulow >= 64u) { acc_kulow -= 64u; msk |= 16u; }
     acc_kmed  += 11u; if (acc_kmed  >= 64u) { acc_kmed  -= 64u; msk |= 32u; }
-    acc_khi   += 54u; if (acc_khi   >= 64u) { acc_khi   -= 64u; msk |= 64u; }
+    acc_khi   += 44u; if (acc_khi   >= 64u) { acc_khi   -= 64u; msk |= 64u; }
     led_sd_mask = msk;
     led_sd_paint(msk);
 }
@@ -893,7 +893,7 @@ void app_frame(void)
             uint32_t all_k = (1u << NKEYS) - 1u;
             uint32_t km = 0u, kh = 0u;
             if (k_hi == all_k) {
-                kh = all_k;                          /* ALL HI: 54/64 (~84.4%, -15% softer, zero flicker) */
+                kh = all_k;                          /* ALL HI: 44/64 (~68.8%, softer, zero flicker) */
                 k_dim |= all_k;
                 k_hi = 0u;
             } else if (k_all == all_k) {
