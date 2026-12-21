@@ -51,7 +51,7 @@ static inline f32 ease_out(f32 t) { t = 1.0f - sat(t); return 1.0f - t * t * t; 
 
 /* sin(2*pi*t), t in turns, any value. A degree-9 odd polynomial on a quarter
  * turn: |error| < 4e-6. Used to build the lookup table and by the graphics. */
-static inline f32 sin_turns(f32 t)
+H1_INL f32 sin_turns(f32 t)
 {
     f32 x, x2;
     t -= (f32)ifloor(t);                       /* 0..1 */
@@ -62,7 +62,7 @@ static inline f32 sin_turns(f32 t)
     x2 = x * x;
     return x * (1.0f + x2 * (-0.16666667f + x2 * (0.0083333310f + x2 * (-0.00019840874f + x2 * 2.7525562e-06f))));
 }
-static inline f32 cos_turns(f32 t) { return sin_turns(t + 0.25f); }
+H1_INL f32 cos_turns(f32 t) { return sin_turns(t + 0.25f); }
 
 /* 2^x: integer part by exponent bits, fraction by a degree-5 polynomial (rel. error < 2e-6).
  * Any x: below 2^-126 it is 0, above 2^126 it stays there, and not-a-number is 0. (It used to
