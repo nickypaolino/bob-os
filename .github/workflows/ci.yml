@@ -35,6 +35,8 @@ jobs:
         run: tools/build_host.sh
       - name: The device app in fm1-base's host simulator
         run: sh tests/run_tests.sh
+      - name: V08 Milestone 1 gates (silicon audit, DT-SMP, migrate, UX, OLED PNGs)
+        run: V08_FUZZ_SEEDS=1 sh tests/run_gates_v08.sh
       # any saved state and any panel input, with the compiler's address and undefined-behaviour checkers on
       - name: The crash hunt (tests/fuzz.c)
         run: sh tests/run_fuzz.sh 8

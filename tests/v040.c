@@ -58,7 +58,7 @@ int main(void)
     CHECK(h1_volume_cap() == 500, "MAX VOL 50%");
     CHECK(KEYVEL[7] == 16, "KEY VEL lowest step is 16");
     tap(H1_BTN_HOME); go(100);
-    tap(H1_BTN_SEL); tap(H1_BTN_SEL);            /* KEYS: ROOT | SCALE | TRANSP | KEY VEL */
+    tap(H1_BTN_ARP); tap(H1_BTN_ARP);            /* KEYS: ROOT | SCALE | TRANSP | KEY VEL (ARP | KEYS 2-pill in V08) */
     {
         int k;
         for (k = 0; k < 4; k++) { h1_encoder(H1_ENC_K4, -1); go(150); }       /* KEYS K4: left lowers 127 -> 64 */
@@ -87,7 +87,7 @@ int main(void)
           "FX ALL: a change on the FX page goes to every instrument");
     tap(H1_BTN_HOME);
     go(200);
-    inst(COZY);
+    inst(MACH_VA_POLY);                          /* Melodic machine honors KEY VEL (drum-bus locks to 127) */
     {
         int v, found = 0;
         st.octave = 0;

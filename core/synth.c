@@ -1411,62 +1411,66 @@ static void block(f32 *L, f32 *R)
             {
                 f32 g0 = v_gain_ok[i] ? v_gain[i] : g;
                 f32 g1 = g0 + (g - g0) * 0.18f;
+                f32 dgl, dgr;
                 if (absf(g - g1) < 0.0005f) g1 = g;
                 v_gain[i] = g1;
                 v_gain_ok[i] = 1u;
-                g = g1;
-            }
-            gl = g * pl;
-            gr = g * pr;
-            vk = v->vk;
-            if (v->declick) {
-                f32 s0 = tmp[0] * e0;
-                if (vk < 1.0f) {
-                    f32 q = v->vlp[0] + (s0 - v->vlp[0]) * vk;
-                    s0 = v->vlp[1] + (q - v->vlp[1]) * vk;
-                }
-                v->tail = v->last - s0 * g;
-                v->declick = 0;
-            }
-            tail = v->tail;
-
-            rv = (f32)(voice_lk[i][SQLP_SEND_RV] <= 100u ? voice_lk[i][SQLP_SEND_RV] : st_->rev_send) * 0.01f;
-            dl = (f32)(voice_lk[i][SQLP_SEND_EC] <= 100u ? voice_lk[i][SQLP_SEND_EC] : st_->del_send) * 0.01f;
-            /* Pitch-independent pre-fader ghost key on sc.src track */
-            if (sc_duck && t == sc.src) {
-                f32 kg_sc = insts[inst]->gain * v->vamp;
-                key = kg_sc * 3.6f * exp2fx(-v->age * 16.0f);
-            }
-
-            {
-                f32 lp = v->vlp[0], lp2 = v->vlp[1];
-                int st_pair = t >> 1;            /* USB stems: T1+2 -> Ch3-4, T3+4 -> Ch5-6, T5+6 -> Ch7-8, T7+8 -> Ch9-10 */
-                f32 *stl = stem_on ? stem_b[stem_w][st_pair][0] : 0;
-                f32 *str = stem_on ? stem_b[stem_w][st_pair][1] : 0;
-                for (n = 0; n < CTRL; n++) {
-                    f32 sl, sr;
-                    s = tmp[n] * e0;
-                    e0 += de;
+                gl = g0 * pl;
+                gr = g0 * pr;
+                dgl = (g1 - g0) * pl * (1.0f / (f32)CTRL);
+                dgr = (g1 - g0) * pr * (1.0f / (f32)CTRL);
+                vk = v->vk;
+                if (v->declick) {
+                    f32 s0 = tmp[0] * e0;
                     if (vk < 1.0f) {
-                        lp += (s - lp) * vk;
-                        lp2 += (lp - lp2) * vk;
-                        s = lp2;
+                        f32 q = v->vlp[0] + (s0 - v->vlp[0]) * vk;
+                        s0 = v->vlp[1] + (q - v->vlp[1]) * vk;
                     }
-                    sl = s * gl + tail * pl;
-                    sr = s * gr + tail * pr;
-                    tail *= 0.985f;
-                    out_l[n] += sl;
-                    out_r[n] += sr;
-                    if (rv > 0.0f && any_r) { srl[n] += sl * rv; srr[n] += sr * rv; }
-                    if (dl > 0.0f && any_d) { sdl[n] += sl * dl; sdr[n] += sr * dl; }
-                    if (key > 0.0f) sck[n] += s * key;
-                    if (stem_on) { stl[n] += sl; str[n] += sr; }
+                    v->tail = v->last - s0 * g0;
+                    v->declick = 0;
                 }
-                v->vlp[0] = lp; v->vlp[1] = lp2;
-                if (absf(tail) < 1.0e-6f) tail = 0.0f;
-                v->tail = tail;
+                tail = v->tail;
+
+                rv = (f32)(voice_lk[i][SQLP_SEND_RV] <= 100u ? voice_lk[i][SQLP_SEND_RV] : st_->rev_send) * 0.01f;
+                dl = (f32)(voice_lk[i][SQLP_SEND_EC] <= 100u ? voice_lk[i][SQLP_SEND_EC] : st_->del_send) * 0.01f;
+                /* Pitch-independent pre-fader ghost key on sc.src track */
+                if (sc_duck && t == sc.src) {
+                    f32 kg_sc = insts[inst]->gain * v->vamp;
+                    key = kg_sc * 3.6f * exp2fx(-v->age * 16.0f);
+                }
+
+                {
+                    f32 lp = v->vlp[0], lp2 = v->vlp[1];
+                    int st_pair = t >> 1;            /* USB stems: T1+2 -> Ch3-4, T3+4 -> Ch5-6, T5+6 -> Ch7-8, T7+8 -> Ch9-10 */
+                    f32 *stl = stem_on ? stem_b[stem_w][st_pair][0] : 0;
+                    f32 *str = stem_on ? stem_b[stem_w][st_pair][1] : 0;
+                    for (n = 0; n < CTRL; n++) {
+                        f32 sl, sr;
+                        s = tmp[n] * e0;
+                        e0 += de;
+                        if (vk < 1.0f) {
+                            lp += (s - lp) * vk;
+                            lp2 += (lp - lp2) * vk;
+                            s = lp2;
+                        }
+                        sl = s * gl + tail * pl;
+                        sr = s * gr + tail * pr;
+                        gl += dgl;
+                        gr += dgr;
+                        tail *= 0.985f;
+                        out_l[n] += sl;
+                        out_r[n] += sr;
+                        if (rv > 0.0f && any_r) { srl[n] += sl * rv; srr[n] += sr * rv; }
+                        if (dl > 0.0f && any_d) { sdl[n] += sl * dl; sdr[n] += sr * dl; }
+                        if (key > 0.0f) sck[n] += s * key;
+                        if (stem_on) { stl[n] += sl; str[n] += sr; }
+                    }
+                    v->vlp[0] = lp; v->vlp[1] = lp2;
+                    if (absf(tail) < 1.0e-6f) tail = 0.0f;
+                    v->tail = tail;
+                }
+                v->last = s * g1 + tail;
             }
-            v->last = s * g + tail;
 
             if (v->stage == 4 && v->env <= 0.0f) {
                 v->stage = 0;

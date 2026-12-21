@@ -452,7 +452,7 @@ const InstDef mach_dt_smp = {
         {0, 3, 1, 75},        /* arp */
         {0, 0, 0}             /* mix: 100% vol */
     },
-    1.15f,
+    0.62f,
     dtsmp_block,
     dtsmp_note,
     dtsmp_render,

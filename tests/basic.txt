@@ -24,16 +24,16 @@ wait 200
 # a screen reader hears where it is, then each change
 listen
 wait 100
-said HOME. DUST. WOW. MUFFLE. SWAY
+said HOME. TUNE. START. LEN. BIT
 turn PRESET 1
 wait 200
-said ORBIT. NEBULA
+said BD-ANLG. 909 PUNCH
 turn ALGO 1
 wait 200
-said ORBIT. DRIFT
+said BD-ANLG. 808 LONG
 turn K1 3
 wait 600
-said SWEEP
+said TUNE
 tap FX
 wait 100
 said PAGE
@@ -51,7 +51,7 @@ reboot
 wait 600
 turn ALGO 1
 wait 200
-said ORBIT. PULSAR
+said BD-ANLG. RUMBLE
 # old HOME LOOP / LAYERS retired (D1); SAVE persists state across reboot
 tap SAVE
 wait 200
@@ -62,10 +62,10 @@ reboot
 wait 600
 where
 wait 100
-said h1. COZY. TINE
+said h1. DT-SMP. 909 PUNCH
 reboot
 wait 600
 where
 wait 100
-said h1. ORBIT
+said h1. BD-ANLG
 # old HOME loop power-off check retired (D1); sequencer song persistence is tested by tests/songs.txt

@@ -866,7 +866,21 @@ static APART void set_param(int i, int v)
     if (page == PG_RESET && i != 1 && i != 2) return;
     if (page == PG_RESET) { opt_pack(); mark_dirty(); return; }
     if (page == PG_PLAY && i == 1 && v != 1) eng_post(EV_UNLATCH, 0);
-    if (page == PG_FX && eng_master_fx()) seq_song_mark_dirty();
+    if (page == PG_PLAY && i == 2 && v == 1) {
+        int j, k;
+        for (j = 0; j < NINST; j++)
+            for (k = 0; k < 4; k++)
+                st.ip[j].fx[k] = st.ip[st.inst].fx[k];
+    }
+    if (page == PG_FX) {
+        if (eng_master_fx()) seq_song_mark_dirty();
+        else if (opt[OPT_FX]) {
+            int j;
+            uint8_t s = FX_SLOT[i & 3];
+            for (j = 0; j < NINST; j++)
+                st.ip[j].fx[s] = (uint8_t)v;
+        }
+    }
     if (page == PG_GLO && i == 0) seq_song_mark_dirty();
     if (page == PG_KEYS || page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
         opt_pack();

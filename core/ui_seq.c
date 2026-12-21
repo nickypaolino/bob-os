@@ -844,6 +844,14 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         rec_down = 0;
         return uisq.mode != UISQ_NONE && !away;
     }
+    if (!down && btn == H1_BTN_SAVE) {
+        if (uisq.mode == UISQ_SONG && song_save_prog) {
+            song_save_prog = 0;
+            h1_toast("HOLD SAVE 3S");
+            return 1;
+        }
+        return 0;
+    }
     if (!down && page_down == (uint8_t)(btn + 1)) {
         page_down = 0;
         return 2;

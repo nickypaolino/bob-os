@@ -162,7 +162,7 @@ const InstDef mach_bd_analog = {
     {"TUNE", "SWEEP", "CLICK", "DECAY"},
     {"909 PUNCH", "808 LONG", "RUMBLE", "HARD TECH", "PLASTIC", "SUB SINE", "KNOCK", "GABBER"},
     {{45, 55, 40, 50}, 0, {0, 62, 18, 15}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    1.10f, m1_noop_block, m1_kick_note, m1_kick_render, 0, m1_draw
+    0.68f, m1_noop_block, m1_kick_note, m1_kick_render, 0, m1_draw
 };
 
 const InstDef mach_sd_clap = {
@@ -170,7 +170,7 @@ const InstDef mach_sd_clap = {
     {"TUNE", "SNAP", "NOISE", "DECAY"},
     {"909 SNARE", "808 SNARE", "TIGHT RIM", "909 CLAP", "808 CLAP", "FAT CRACK", "ELECTRO", "BRUSH"},
     {{40, 45, 55, 45}, 0, {0, 52, 16, 10}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    1.00f, m1_noop_block, m1_kick_note, m1_snare_render, 0, m1_draw
+    0.66f, m1_noop_block, m1_kick_note, m1_snare_render, 0, m1_draw
 };
 
 const InstDef mach_hh_metal = {
@@ -178,7 +178,7 @@ const InstDef mach_hh_metal = {
     {"TUNE", "RATIO", "GRIT", "DECAY"},
     {"808 HAT", "606 METAL", "909ISH", "COWBELL", "CYMBAL", "EFM BELL", "EFM CLANG", "SHAKER"},
     {{50, 45, 30, 35}, 0, {0, 36, 14, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.85f, m1_noop_block, m1_kick_note, m1_hat_render, 0, m1_draw
+    0.62f, m1_noop_block, m1_kick_note, m1_hat_render, 0, m1_draw
 };
 
 const InstDef mach_bass_303 = {
@@ -186,7 +186,7 @@ const InstDef mach_bass_303 = {
     {"WAVE", "CUTOFF", "RESO", "ENV MOD"},
     {"303 SAW", "303 SQR", "303 SUB", "303 HOLLO", "MOOG SAW", "MOOG DUAL", "MOOG SUB", "REESE"},
     {{30, 50, 45, 60}, 0, {0, 58, 18, 22}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.95f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
+    0.60f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
 };
 
 const InstDef mach_fm_4op = {
@@ -194,7 +194,7 @@ const InstDef mach_fm_4op = {
     {"RATIOS", "TIMB A", "HARM B", "MOD DEC"},
     {"STACK 4", "2X2 EPNO", "BELL PLK", "3M BRASS", "DX BASS", "ORGAN 4", "GLASS PAD", "FEEDBACK"},
     {{35, 50, 40, 55}, 0, {2, 76, 36, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.92f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
+    0.44f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
 };
 
 const InstDef mach_va_poly = {
@@ -202,7 +202,7 @@ const InstDef mach_va_poly = {
     {"SHAPE", "DETUNE", "SUB", "CHORUS"},
     {"JUNO SAW", "PWM PAD", "SUPER DET", "PROPH 5TH", "SYNC LEAD", "POLY BRS", "WARM STR", "BELL SAW"},
     {{40, 35, 30, 45}, 0, {6, 96, 44, 8}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.90f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
+    0.42f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
 };
 
 const InstDef mach_dub_chord = {
@@ -210,7 +210,7 @@ const InstDef mach_dub_chord = {
     {"VOICING", "WAVE", "DETUNE", "MORPH"},
     {"MINOR 7", "MIN 9 DUB", "MAJ 7 HSE", "DOM 7", "SUS4 TECH", "5TH RAVE", "ORGAN STB", "DARK CLST"},
     {{25, 30, 35, 55}, 0, {2, 66, 38, 12}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.95f, m1_noop_block, m1_synth_note, m1_chord_render, 0, m1_draw
+    0.66f, m1_noop_block, m1_synth_note, m1_chord_render, 0, m1_draw
 };
 
 const InstDef mach_wave_scw = {
@@ -218,7 +218,7 @@ const InstDef mach_wave_scw = {
     {"POS", "FOLD", "WARP", "SUB"},
     {"BASIC", "FORMANT", "PPG DIGI", "ORG BELL", "ACID MRP", "PWM TAB", "METALLIC", "SCW BANK"},
     {{30, 25, 20, 35}, 0, {4, 96, 36, 6}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.92f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
+    0.42f, m1_noop_block, m1_synth_note, m1_synth_render, 0, m1_draw
 };
 
 const InstDef *const insts[NINST] = {

@@ -4,7 +4,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-CC="${CC:-clang}"
+CC="${CC:-cc}"
 B=build/v08_gates
 PNG_DIR=build/v08_png
 mkdir -p "$B" "$PNG_DIR"
