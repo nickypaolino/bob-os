@@ -376,14 +376,17 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
     tone_run(l, r, tone_s, ip->fx[3], &tone_k_s, &tone_w_s, &tone_m_s);
 
     /* ECHO */
-    x = (f32)ip->fx[0] * 0.01f;
-    send = x * 0.85f;
-    fb = x > 0.0f ? 0.22f + 0.56f * x : (sx_dl ? 0.45f : 0.0f);
-    tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * 0.5f;
-    while (tgt > 15800.0f)
-        tgt *= 0.5f;
-    if (tgt < 24.0f)
-        tgt = 24.0f;
+    {
+        f32 max_t = eng_master_fx() ? 31600.0f : 15800.0f; /* Master FX allows true 3/8 & 1/2 up to 1.43 s; standalone stays bit-exact */
+        x = (f32)ip->fx[0] * 0.01f;
+        send = x * 0.85f;
+        fb = x > 0.0f ? 0.22f + 0.56f * x : (sx_dl ? 0.45f : 0.0f);
+        tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * 0.5f;
+        while (tgt > max_t)
+            tgt *= 0.5f;
+        if (tgt < 24.0f)
+            tgt = 24.0f;
+    }
     for (n = 0; n < CTRL; n += 2) {
         f32 in, tl, tr, w;
         send_s += (send - send_s) * 0.02f;
@@ -400,7 +403,7 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         if (sx_dl)
             in += (sx_dl[n] + sx_dr[n] + sx_dl[n + 1] + sx_dr[n + 1]) * 0.25f;
         tl = echo_read(echo_t);
-        tr = echo_read(echo_t * 2.0f);
+        tr = echo_read(minf(echo_t * 2.0f, 31600.0f));
         echo_lp += (tr * fb_s - echo_lp) * 0.42f;
         w = softclip(in + echo_lp) * 32767.0f;
         if (punch_env[2] == 0.0f) {

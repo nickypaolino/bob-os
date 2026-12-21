@@ -73,6 +73,8 @@ static void send_some(void)
         band_send();
 }
 
+static void input(void);
+
 static void send_rest(void)
 {
     for (;;) {
@@ -81,6 +83,7 @@ static void send_rest(void)
         if (!sq_full)
             return;
         band_send();
+        input();                                 /* post-draw key/knob poll between SPI bands (reentrancy-safe) */
     }
 }
 

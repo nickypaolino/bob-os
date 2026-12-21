@@ -356,6 +356,7 @@ static APART void hand_to_track(void)
     if (ui_seq_mode() == UISQ_NONE) {
         if (seq_in) {                            /* out: HOME stays on the track/instrument you were just working on */
             seq_in = 0;
+            ui_seq_pull_inst_vols();
             mark_dirty();
         }
         return;
@@ -572,7 +573,7 @@ SMALL void h1_master(int level)
     ring_show(RING_GLOBAL);
 }
 
-/* the volume of the instrument in hand: saved with it, and back at full when the instrument is reset */
+/* the volume of the instrument in hand: saved with it, synced with matching SEQ track(s), and back at full on reset */
 SMALL static void set_inst_vol(int v)
 {
     v = iclamp(v, 0, 100);
@@ -580,6 +581,7 @@ SMALL static void set_inst_vol(int v)
         st.ip[st.inst].mix[IP_CUT] = (uint8_t)(100 - v);
         mark_dirty();
     }
+    ui_seq_sync_inst_vol(st.inst, v);
     ring_show(RING_INST);
 }
 

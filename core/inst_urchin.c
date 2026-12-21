@@ -66,7 +66,7 @@ static void urchin_note(Voice *v, const Blk *b)
     }
 }
 
-static void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
+static H1_RAM_DSP void urchin_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const UAlgo *a = &UA[B.algo];
     f32 pitch = v->pitch + b->bend, f, dc, da, db, dd;
@@ -304,26 +304,35 @@ static  void urchin_draw(const Vis *vis)
             }
         }
 
-    /* echoes travelling out to the bezel and past it */
-    for (i = 0; i < NECHO; i++) {
-        if (echo[i].life <= 0.0f)
-            continue;
-        echo[i].s += dt * (0.55f + 0.5f * echo[i].s);
-        echo[i].rot += dt * 0.03f;
-        echo[i].life -= dt / (0.3f + 2.4f * tail);
-        if (echo[i].s > 3.2f)
-            echo[i].life = 0.0f;
-        if (echo[i].life > 0.0f)
-            outline(echo[i].s, rot - echo[i].rot, 1, 2.0f, 0.75f * echo[i].life * sqrtfx(echo[i].life));
+    /* echoes travelling out to the bezel and past it (lighter step/count while seq runs to keep HOME smooth) */
+    {
+        int playing_sq = h1_seq_playing();
+        int step_v = playing_sq ? 2 : 1;
+        int max_ec = playing_sq ? 2 : NECHO;
+        int ec_drawn = 0;
+        for (i = 0; i < NECHO; i++) {
+            if (echo[i].life <= 0.0f)
+                continue;
+            echo[i].s += dt * (0.55f + 0.5f * echo[i].s);
+            echo[i].rot += dt * 0.03f;
+            echo[i].life -= dt / (0.3f + 2.4f * tail);
+            if (echo[i].s > 3.2f)
+                echo[i].life = 0.0f;
+            if (echo[i].life > 0.0f && ec_drawn < max_ec) {
+                outline(echo[i].s, rot - echo[i].rot, step_v, 2.0f, 0.75f * echo[i].life * sqrtfx(echo[i].life));
+                ec_drawn++;
+            }
+        }
+        /* TAIL: copies nested inside, each a little behind the last */
+        nest = (int)(tail * 4.0f) + 1;
+        if (playing_sq && nest > 2) nest = 2;
+        for (j = 1; j <= nest && j <= 4; j++) {
+            f32 a = sat(tail * 4.0f - (f32)(j - 1)) * (0.55f - 0.1f * (f32)j);
+            if (a > 0.02f)
+                outline(1.0f - 0.14f * (f32)j, rot - 0.012f * (f32)j * (1.0f + 2.0f * sin_turns(vis->t * 0.09f)), playing_sq ? 3 : 2, 1.6f, a);
+        }
+        outline(1.0f, rot, step_v, 3.0f, 1.0f);
     }
-    /* TAIL: copies nested inside, each a little behind the last */
-    nest = (int)(tail * 4.0f) + 1;
-    for (j = 1; j <= nest && j <= 4; j++) {
-        f32 a = sat(tail * 4.0f - (f32)(j - 1)) * (0.55f - 0.1f * (f32)j);
-        if (a > 0.02f)
-            outline(1.0f - 0.14f * (f32)j, rot - 0.012f * (f32)j * (1.0f + 2.0f * sin_turns(vis->t * 0.09f)), 2, 1.6f, a);
-    }
-    outline(1.0f, rot, 1, 3.0f, 1.0f);
 
     if (mt < 0.5f)
         eyes(EYES[vis->algo_prev], 1.0f - 2.0f * mt + 0.0f * lvl, vis);

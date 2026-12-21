@@ -377,3 +377,5 @@ int ui_page(void);
 int ui_reset_armed(void);
 void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur);
 int ui_seq_note_held(int part, int trk, int note);
+void ui_seq_sync_inst_vol(uint8_t inst, int vol);
+void ui_seq_pull_inst_vols(void);

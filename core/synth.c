@@ -255,6 +255,7 @@ static uint32_t sq_gate[NVOICE];                 /* remaining gate frames for Ph
 static uint8_t  sq_drum_cut[NVOICE];             /* 1: sequencer drum step with LEN < 4 fast-releases on gate-off */
 static uint8_t  sq_was;                          /* the sequencer ran in the last block: when it stops, its held notes let go */
 static uint8_t  sq_paused;                       /* 1 after stopping sequencer playback until next live note or restart */
+static uint8_t  per_voice_was;                   /* previous block's (mfx_open || seq_playing()) edge for clickless r->ig snap */
 /* Voice pools: the synth instruments share slots 0..NSYN-1; the drum instruments (BONK, TILT) have their own
  * NDRM, so drums never steal a synth's voice and the other way round. The CPU guard's cap (vcap, of NVOICE) is
  * shared out in proportion. With only synth notes playing this is exactly stock's allocation on 8 voices. */
@@ -280,6 +281,12 @@ static int drum_steal_prio(const Voice *v)
     return 0;
 }
 
+H1_INL f32 vol_gain(int pct)
+{
+    f32 v = (f32)iclamp(pct, 0, 100) * 0.01f;
+    return v * (0.45f + 0.55f * v);              /* smooth perceptual curve: audible at 10-15%, unity at 100% */
+}
+
 #define V_SEQ 2                                  /* Voice.seq of a sequencer track's note: the loop's and the steps' are 1 */
 static void voice_on_part(int note, int part, int seq, int lay, int vel)
 {
@@ -293,6 +300,16 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     if (seq != V_SEQ && sq_paused)
         sq_paused = 0;
     uint8_t vt = note_trk >= 0 ? (uint8_t)(VT_SEQ | note_trk) : trk_of[inst];
+    /* Silent keys/tracks must not steal sounding voices (keep SEQ pre-fader ghost-kick sidechain alive) */
+    if (!(vt & VT_SEQ)) {
+        if (INST_VOL(inst) == 0)
+            return;
+    } else {
+        const SeqTrack *st_ = &trk_pat()->trk[vt & 7];
+        int ghost_kick = (seq_chain_live()->sc[3] > 0u && is_drum(inst) && (note % 12) == 0);
+        if (!ghost_kick && (st_->level == 0 || (st_->is_drum && SEQ_LVOL_GET(st_, note % 12u) == 0)))
+            return;
+    }
     static uint8_t unison_dup;
     static int unison_slot = -1;
     int vmode = (!is_drum(inst) && !unison_dup) ? opt[OPT_VOICE] : VOICE_POLY;
@@ -351,12 +368,12 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
                 }
         }
     }
-    /* Same-note / same-lane choke: on sequencer tracks (VT_SEQ), a re-hit on the same note/lane reuses
-     * its own releasing slot smoothly (v->declick) so looping chords and 16th hats never double-stack.
-     * Stock MIDI/HOME notes keep exact gated-only reuse so g_golden and g_pools stay bit-exact. */
+    /* Same-note / same-lane choke: on sequencer tracks (VT_SEQ) and HOME drums while playing, a re-hit on the
+     * same note/lane reuses its own releasing slot smoothly (v->declick) so looping chords/hats/HOME drums never
+     * double-stack or clip. Stopped solo MIDI/HOME notes keep exact gated-only reuse for bit-exact golden gates. */
     if (!unison_dup)
         for (i = lo; i < hi && !v; i++)
-            if (voices[i].stage && (voices[i].gate || (vt & VT_SEQ)) &&
+            if (voices[i].stage && (voices[i].gate || (vt & VT_SEQ) || (is_drum(inst) && seq_playing())) &&
                 voices[i].note == note && voices[i].part == part && voices[i].trk == vt)
                 v = &voices[i];
     for (i = lo, j = g = 0; i < hi; i++) {
@@ -389,14 +406,16 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
             }
         }
     }
-    if (!v && is_drum(inst) && (vt & VT_SEQ)) {
-        /* Sequencer drum stealing priority: lower lane priority (hats/toms/perc < SD < BD), releasing before held, oldest stamp */
+    if (!v && is_drum(inst) && ((vt & VT_SEQ) || seq_playing())) {
+        /* Drum stealing priority (protects SEQ BD/SD over HOME drums & hats/perc):
+         * releasing HOME < releasing SEQ < held HOME < held SEQ, weighted by lane priority (hats < SD < BD). */
         int best_key = 999;
         uint32_t best_st = 0xFFFFFFFFu;
         for (i = lo; i < hi; i++) {
-            int key;
+            int is_sq, key;
             if (!voices[i].stage) continue;
-            key = drum_steal_prio(&voices[i]) * 2 + (voices[i].gate ? 1 : 0);
+            is_sq = (voices[i].trk & VT_SEQ) != 0;
+            key = (voices[i].gate ? 12 : 0) + (is_sq ? 6 : 0) + drum_steal_prio(&voices[i]) * 2;
             if (key < best_key || (key == best_key && voices[i].stamp < best_st)) {
                 best_key = key;
                 best_st = voices[i].stamp;
@@ -1051,11 +1070,10 @@ static void handle(uint32_t e)
 }
 
 /* ---- the block ------------------------------------------------------------------------- */
-/* An instrument's own volume as a gain: a square, as MASTER's is. */
+/* An instrument's own volume as a gain: smooth perceptual taper (audible at 10-15%, unity at 100%). */
 static f32 inst_gain(int i)
 {
-    f32 v = (f32)INST_VOL(i) * 0.01f;
-    return v * v;
+    return vol_gain(INST_VOL(i));
 }
 
 static void switch_instrument(int i)
@@ -1491,8 +1509,8 @@ static H1_RAM_DSP void voice_block(int i)
         v->env += (j->sus - v->env) * j->kd;
         break;
     default:
-        v->env -= v->env * ((fast_rel || sq_drum_cut[i]) ? maxf(j->kr, 0.25f) : j->kr) + 0.00002f;
-        if (v->env <= (fast_rel ? 0.002f : 0.0003f))
+        v->env -= v->env * ((fast_rel || sq_drum_cut[i]) ? maxf(j->kr, 0.30f) : j->kr) + 0.00002f;
+        if (v->env <= (fast_rel ? 0.004f : 0.0003f))
             v->env = 0.0f;
         break;
     }
@@ -1625,7 +1643,13 @@ static void block(f32 *L, f32 *R)
     }
 
     kg = st.keys[2] ? onepole_k(0.004f * exp2fx((f32)st.keys[2] * 0.08f), SR / (f32)CTRL) : 1.0f;
-    fast_rel = 0;
+    {
+        int active_n = 0;
+        for (i = 0; i < NVOICE; i++)
+            active_n += voices[i].stage != 0;
+        /* Reap quiet releasing tails proactively BEFORE overruns drop vcap (bit-exact 0 on solo/stopped stock play) */
+        fast_rel = (active_n > vcap) || (load_s > 78.0f);
+    }
     if (vcap < NVOICE) {                         /* the CPU guard is in: shed excess voices per pool (drums never steal synths) */
         int sg = 0, dg = 0, scap = synth_cap(), dcap = drum_cap();
         for (i = n = 0; i < NVOICE; i++) {
@@ -1635,7 +1659,7 @@ static void block(f32 *L, f32 *R)
                 else dg++;
             }
         }
-        fast_rel = n > vcap || load_s > 86.0f;
+        fast_rel |= n > vcap || load_s > 80.0f;
         while (sg > scap) {
             /* Fair shedding: trim excess HOME overplay & chord tracks first — never mute sole sequencer track voices */
             uint8_t tcnt[SQ_NTRK] = {0};
@@ -1799,7 +1823,7 @@ static void block(f32 *L, f32 *R)
      * voices across Core 0 (~45%) and Core 2 (~55%) using measured per-instrument cost weights (LPT). */
     {
         static const uint8_t INST_COST[NINST] = {
-            5, 5, 4, 5, 4, 3, 9, 7, 8, 6, 6, 4, 7, 6  /* COZY..TILT (BONK=9, TWANG=8, URCHIN=7, TURBO=7, LAVA=6, KNOT=6, TILT=6) */
+            5, 5, 4, 5, 6, 3, 9, 7, 8, 6, 6, 4, 7, 6  /* COZY..TILT (all 14 in SRAM; TIDE=6, BONK=9, TWANG=8, URCHIN/TURBO=7) */
         };
         uint32_t batched_inst = 0, batched_all = 0, batched_vmask[NINST];
         uint32_t c2_other = 0;
@@ -1867,9 +1891,9 @@ static void block(f32 *L, f32 *R)
                         nv++;
                     }
                 }
-                /* LPT greedy balance: ~55% of voice weight to Core 2, ~45% to Core 0 (Core 0 also mixes + runs FX) */
+                /* LPT greedy 50/50 balance: c2_wait() is a synchronous barrier before mix/FX, so equal weights eliminate spin-wait */
                 for (k = 0; k < nv; k++) {
-                    if (w2 * 9 <= w0 * 11) {
+                    if (w2 < w0) {
                         c2_other |= 1u << vidx[k];
                         w2 += vcost[k];
                     } else {
@@ -1934,9 +1958,20 @@ static void block(f32 *L, f32 *R)
                 syn_hg += (1.0f - syn_hg) * 0.04f;
                 if (syn_hg > 0.9995f) syn_hg = 1.0f;
             } else {
-                f32 tgt = 0.85f / sqrtfx((f32)(ns - 1));
+                f32 tgt = 0.95f / sqrtfx((f32)(ns - 1));
                 syn_hg += (tgt - syn_hg) * (tgt < syn_hg ? 0.20f : 0.04f);
             }
+        }
+    }
+    /* Synchronize per-voice vs post-fader inst_gain mode atomically on edge (no Beat-1 choke, no stop burst, no -24 dB dip) */
+    {
+        uint8_t pvi = (uint8_t)((mfx_open || seq_playing()) ? 1u : 0u);
+        if (pvi != per_voice_was) {
+            per_voice_was = pvi;
+            for (i = 0; i < NINST; i++)
+                ir[i].ig = pvi ? 1.0f : inst_gain(i);
+            for (i = 0; i < NVOICE; i++)
+                v_gain_ok[i] = 0u;
         }
     }
     for (inst = 0; inst < NINST; inst++) {
@@ -1999,7 +2034,7 @@ static void block(f32 *L, f32 *R)
                         vj_tab[i].kg = kg;
                         vj_tab[i].kslide = kslide;
                         vj_tab[i].dt = dt;
-                        if (c2_run && nv % 3 != 0)
+                        if (c2_run && (nv & 1) != 0)
                             other |= 1u << i;
                         else
                             mine |= 1u << i;
@@ -2031,18 +2066,17 @@ static void block(f32 *L, f32 *R)
                 }
                 if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at 100% solo, smooth multi-track synth headroom */
                     const SeqTrack *st_ = &tp->trk[v->trk & 7];
-                    f32 tf = (f32)st_->level * 0.01f;
-                    g *= tf * (0.35f + 0.65f * tf); /* smooth audio taper (1.0 at 100%, -9 dB at 50%, clean low end) */
+                    g *= vol_gain(st_->level);   /* unified smooth perceptual taper (1.0 at 100%, audible at 10-15%) */
                     if (st_->is_drum) {
                         uint8_t lv = SEQ_LVOL_GET(st_, v->note % 12u);
-                        if (lv < 15u) {
-                            f32 lf = (f32)seq_lvol_pct(lv) * 0.01f;
-                            g *= lf * lf;        /* audio taper: smooth low-end control on hats/drums, 1.0 at 100% */
-                        }
+                        if (lv < 15u)
+                            g *= vol_gain(seq_lvol_pct(lv));
                     } else {
-                        g *= syn_hg;             /* 1.0f for 1 synth track; 1/sqrt(N) for 2+ so drums never get crushed by LIM_T */
+                        g *= syn_hg;             /* 1.0f for 1-2 synth tracks; 0.95/sqrt(N-1) for 3+ so drums stay punchy */
                         if (is_string(inst))
                             g *= 0.56f;          /* tame TWANG (-5 dB) in sequencer mix to match other synths */
+                        else if (inst == 10)
+                            g *= 1.28f;          /* lift KNOT (+2.1 dB) in sequencer mix so it cuts through heavy drum beats */
                     }
                     if (st_->pan != 0) {
                         f32 tpan = (f32)st_->pan * (1.0f / 50.0f);
@@ -2119,7 +2153,8 @@ static void block(f32 *L, f32 *R)
                         dl = trk_send[st_t][1] * r->ig;
                     }
                     if (sc_duck && (t == sc.src || (sc.src == 0 && is_drum(inst))) &&
-                        (!is_drum(inst) || (v->note % 12) == 0)) {
+                        (!is_drum(inst) || (v->note % 12) == 0) &&
+                        ((v->trk & VT_SEQ) || INST_VOL(inst) > 0)) {
                         f32 kg_sc = def->gain * algo_gain[inst][PART_ALGO(parts[p])] * v->vamp;
                         key = kg_sc * 3.6f * exp2fx(-v->age * 16.0f); /* pre-fader ~90 ms BD key window */
                     }
@@ -2158,7 +2193,7 @@ static void block(f32 *L, f32 *R)
                     }
                 }
                 if (tmask >> NTRK & 1u)
-                    pg = maxf(pg, 0.80f);
+                    pg = maxf(pg, 0.80f * inst_gain(inst));
                 if (sq_paused)
                     pg = 0.0f;
                 r->b.post_g = pg;
@@ -2513,6 +2548,7 @@ SMALL void eng_init(uint32_t sample_rate)
     sc_seen = SC_SEEN_DEF;
     sc_drum_fx = 1;                              /* W2 DRUMS TO FX default (180 Hz HPF'd drum feed) */
     sc_was_split = 0;
+    per_voice_was = 0;
     sc_tap_lp[0] = sc_tap_lp[1] = sc_tap_g = 0.0f;
     sc_sub_l = sc_sub_r = 0.0f;
     sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;

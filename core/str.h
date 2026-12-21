@@ -39,7 +39,7 @@ H1_INL f32 str_atan(f32 y, f32 x)
 }
 
 /* A string sounding hz, its lowpass at g (0..1, 1 = none), dying in t60 seconds. */
-static inline void str_set(Str *s, f32 hz, f32 g, f32 t60, f32 sr)
+H1_INL void str_set(Str *s, f32 hz, f32 g, f32 t60, f32 sr)
 {
     f32 w, a = 1.0f - g, d, om, k;
     hz = clampf(hz, 8.0f, sr * 0.3f);

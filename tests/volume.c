@@ -164,11 +164,11 @@ int main(void)
         Heard full = taken(T_CHORD, i, 100), half = taken(T_CHORD, i, 50), none = taken(T_CHORD, i, 0);
         double ratio = full.energy > 0.0 ? half.energy / full.energy : 0.0;
         CHECK(full.peak > 20000, "an instrument at full is heard");
-        /* 50 is a quarter of the amplitude (the gain is a square, as MASTER's is): a sixteenth of the
-         * energy, give or take what the echo, the space and the output's soft clip do to a quieter sound */
-        CHECK(ratio > 0.0625 * 0.5 && ratio < 0.0625 * 1.6, "at 50 it is a quarter as loud");
+        /* 50 uses the smooth perceptual taper v*(0.45 + 0.55*v) = 0.3625 amplitude (~0.1314 energy),
+         * give or take what the echo, the space and the output's soft clip do to a quieter sound */
+        CHECK(ratio > 0.1314 * 0.5 && ratio < 0.1314 * 1.6, "at 50 it tracks the smooth volume taper");
         CHECK(none.peak == 0, "at nothing it is silent");
-        if (!(ratio > 0.0625 * 0.5 && ratio < 0.0625 * 1.6) || none.peak != 0)
+        if (!(ratio > 0.1314 * 0.5 && ratio < 0.1314 * 1.6) || none.peak != 0)
             printf("  %s: full %.3g, half %.3g (ratio %.4f), peak at nothing %d\n", insts[i]->name, full.energy, half.energy,
                    ratio, (int)none.peak);
     }
