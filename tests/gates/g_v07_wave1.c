@@ -231,13 +231,18 @@ static void test_p0_2_songs_double_tap_and_reset(void)
                 count_lane_steps(0, 0, 0));
     gate_result(strcmp(h1_toast_now(), "NEW SONG") == 0, "v07_w1", "p0_2_new_song_toast", "ok",
                 strcmp(h1_toast_now(), "NEW SONG") == 0 ? 1 : 0);
-    gate_result(ui_seq_mode() == UISQ_SONG, "v07_w1", "p0_2_stays_on_songs", "mode", ui_seq_mode());
+    /* F-5 fix: NEW SONG zeroes master FX and drops straight to fresh T1 GRID */
+    gate_result(ui_seq_mode() == UISQ_GRID && ui_seq_trk() == 0 && ui_seq_pat() == 0,
+                "v07_w1", "p0_2_drops_to_t1_grid", "mode", ui_seq_mode());
     gate_result(!seq_playing() && seq_queued() >= SQ_NPAT && seq_skip_get(0, 0, seq_master_tick()) == 0u,
                 "v07_w1", "p2_9_clears_play_queued_skip", "queued", seq_queued());
 
-    /* Verify songs_from_home was preserved across NEW SONG */
-    gate_result(ui_seq_songs_from_home() == 1, "v07_w1", "p0_2_preserves_songs_from_home", "from_home",
-                ui_seq_songs_from_home());
+    /* Verify master FX zeroed cleanly on NEW SONG (ECHO=0, SPACE=0, TONE=50) */
+    {
+        uint8_t *mfx = eng_master_fx();
+        gate_result(mfx != NULL && mfx[0] == 0 && mfx[2] == 0 && mfx[3] == 50,
+                    "v07_w1", "p0_2_new_song_zeroes_mfx", "echo", mfx ? mfx[0] : -1);
+    }
 }
 
 /* P0-3/P1-1: ui_seq_note_held(part, trk, note) checks part match */

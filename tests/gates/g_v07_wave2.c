@@ -45,6 +45,14 @@ static void key_tap(int k)
     step_ms(51);
 }
 
+static void key_hold(int k, uint32_t ms)
+{
+    h1_key(k, 1);
+    step_ms(ms);
+    h1_key(k, 0);
+    step_ms(51);
+}
+
 static int count_lane_steps(uint8_t pat_idx, uint8_t trk, uint8_t lane)
 {
     const SeqPat *p = seq_live_pat(pat_idx);
@@ -592,9 +600,12 @@ static void test_w2_ux_overhaul(void)
     gate_result(ui_seq_mode() == UISQ_CHAIN, "v07_w2", "ux_pat_enter", "mode", ui_seq_mode());
     h1_encoder(H1_ENC_K4, 1); /* MODE -> CHN */
     step_ms(51);
-    key_tap(0); /* +A */
-    key_tap(2); /* +B */
-    key_tap(4); /* +C */
+    key_tap(2); /* quick tap selects B without appending */
+    gate_result(ui_seq_pat() == 1 && seq_chain_live()->chain_len == 0,
+                "v07_w2", "ux_pat_tap_selects_no_append", "len", seq_chain_live()->chain_len);
+    key_hold(0, 2100); /* 2 s hold +A */
+    key_hold(2, 2100); /* 2 s hold +B */
+    key_hold(4, 2100); /* 2 s hold +C */
     gate_result(seq_chain_live()->chain_on == 1 && seq_chain_live()->chain_len == 3 &&
                 seq_chain_live()->chain[0] == 0 && seq_chain_live()->chain[1] == 1 && seq_chain_live()->chain[2] == 2,
                 "v07_w2", "ux_pat_opt1_append", "len", seq_chain_live()->chain_len);
@@ -822,6 +833,7 @@ static void test_hw_fixes_and_opus_triage(void)
     (void)render_rms_ms(1500, NULL, NULL);
     /* Playing: 1st tap on CP (key 5) picks silently, quick 2nd tap previews audibly */
     seq_play(1);
+    (void)render_rms_ms(260, NULL, NULL);
     step_ms(51);
     v0 = eng_active_voices();
     h1_key(5, 1);
@@ -829,6 +841,7 @@ static void test_hw_fixes_and_opus_triage(void)
     gate_result(eng_active_voices() == v0, "v07_w2", "hw1_playing_tap1_silent", "voices", eng_active_voices() - v0);
     h1_key(5, 0);
     step_ms(51);
+    v0 = eng_active_voices();
     h1_key(5, 1);
     (void)render_rms_ms(15, NULL, NULL);
     gate_result(eng_active_voices() > v0, "v07_w2", "hw1_playing_tap2_previews", "voices", eng_active_voices() - v0);
@@ -840,11 +853,14 @@ static void test_hw_fixes_and_opus_triage(void)
     gate_result(ui_seq_mode() == UISQ_GRID && (SEQ_LMUTE(&seq_live_pat(0)->trk[0]) >> 2 & 1u) == 1u,
                 "v07_w2", "t1_grid_edit_bk_quick_mute", "lmute", SEQ_LMUTE(&seq_live_pat(0)->trk[0]));
     h1_button(H1_BTN_EDIT, 1); step_ms(51); key_tap(3); h1_button(H1_BTN_EDIT, 0); step_ms(51);
-    /* EDIT + FX on GRID: SOUND RESET clears track/lane sound override & stays on GRID */
+    /* EDIT + FX on GRID: SOUND RESET clears track/lane sound override & stays on GRID; 2nd EDIT+FX restores it */
     h1_encoder(H1_ENC_K1, 10); step_ms(51);
     h1_button(H1_BTN_EDIT, 1); step_ms(51); btn_tap(H1_BTN_FX); h1_button(H1_BTN_EDIT, 0); step_ms(51);
     gate_result(ui_seq_mode() == UISQ_GRID && strstr(h1_toast_now(), "SOUND RESET") != NULL,
                 "v07_w2", "t1_grid_edit_fx_sound_reset", "mode", ui_seq_mode());
+    h1_button(H1_BTN_EDIT, 1); step_ms(51); btn_tap(H1_BTN_FX); h1_button(H1_BTN_EDIT, 0); step_ms(51);
+    gate_result(ui_seq_mode() == UISQ_GRID && strstr(h1_toast_now(), "RESTORED") != NULL,
+                "v07_w2", "t1_grid_edit_fx_undo_toggle", "mode", ui_seq_mode());
     /* OPT_RECSTART = 1 (ON PLAY): armed LIVE REC lets user practice BK without starting playback, PLAY starts take */
     opt[OPT_RECSTART] = 1;
     h1_button(H1_BTN_REC, 1); step_ms(51); btn_tap(H1_BTN_PLAY); h1_button(H1_BTN_REC, 0); step_ms(51);
@@ -953,8 +969,8 @@ static void test_hw_fixes_and_opus_triage(void)
         seq_commit_pat(0);
         seq_commit_pat(1);
     }
-    key_tap(0); /* push A */
-    key_tap(2); /* push B (uisq.pat = 1) */
+    key_hold(0, 2100); /* 2 s hold push A */
+    key_hold(2, 2100); /* 2 s hold push B (uisq.pat = 1) */
     key_tap(11); /* 1st W7 RND -> anchors Pat B at slot 0 */
     gate_result(seq_chain_live()->chain_len == 8 && seq_chain_live()->chain[0] == 1u,
                 "v07_w2", "s7_w7_rnd_anchors_active", "slot0", seq_chain_live()->chain[0]);

@@ -124,8 +124,11 @@ static H1_RAM_DSP void bonk_render(Voice *v, const Blk *b, f32 *out, int n)
         nlev += 2.6f;
         tone *= 0.3f;
     }
-    svf_set(&fn, (K.algo == 7 && d->tone > 0.0f ? f0 * 2.0f : d->nfc * k->bright * (0.7f + 0.6f * v->r2)), K.algo == 7 ? 9.0f : d->nq, b->isr);
-    svf_set(&fm, minf(5200.0f * k->bright, 15000.0f), 0.8f, b->isr);
+    {
+        f32 ntune = (K.tune == 0.0f) ? 1.0f : clampf(exp2fx(K.tune * (1.0f / 12.0f)), 0.35f, 2.8f);
+        svf_set(&fn, (K.algo == 7 && d->tone > 0.0f ? f0 * 2.0f : d->nfc * k->bright * ntune * (0.7f + 0.6f * v->r2)), K.algo == 7 ? 9.0f : d->nq, b->isr);
+        svf_set(&fm, minf(5200.0f * k->bright * ntune, 15000.0f), 0.8f, b->isr);
+    }
 
     for (i = 0; i < n; i++) {
         f32 x = 0.0f, nz, lo, bp, f;

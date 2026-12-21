@@ -247,10 +247,6 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
-    if (pg == PG_RESET && i == 2) {              /* K3 on RESET: blank (0.5B1 moved to top-right header) */
-        out[0] = 0;
-        return;
-    }
     if (pg == PG_KEYS && i == 3 && seq_inst_is_drum(st.inst)) {
         put_s(out, "127");
         return;
@@ -902,6 +898,8 @@ SMALL void h1_button(int btn, int down)
             open_page(next);
         }
         if (btn == H1_BTN_HOME) {
+            if (page == PG_RESET)
+                toast_t = 9.0f;                  /* don't carry stale ALL RESET toast onto HOME's title */
             if (page == PG_HOME)
                 name_t = 0.0f;
             page = PG_HOME;
@@ -914,8 +912,12 @@ SMALL void h1_button(int btn, int down)
                 reset_pick = 0;
                 col_v[0] = col_vv[0] = 0.0f;
             } else if (page == PG_FX && eng_master_fx()) {
-                ui_seq_open_songs(0);            /* quick tap SAVE on PG_FX opens SONGS; 2 s hold saves Pat FX */
-                page = PG_HOME;
+                if (now >= btn_ms[H1_BTN_SAVE] && (now - btn_ms[H1_BTN_SAVE]) >= 150u) {
+                    toast("FX SAVE CANCELLED", 0, 0, 0, -1);   /* released early after progress bar started: stay on FX */
+                } else {
+                    ui_seq_open_songs(0);        /* quick tap SAVE on PG_FX opens SONGS; 2 s hold saves Pat FX */
+                    page = PG_HOME;
+                }
             } else {
                 dirty = save_asked = 1;
                 dirty_ms = now - 5000u;
@@ -928,9 +930,12 @@ SMALL void h1_button(int btn, int down)
                 ui_seq_pat_fx_reload();
                 return;
             }
-            if (page != PG_HOME) {               /* on a page: home, with the knob strip up (#49) */
+            if (page != PG_HOME) {               /* on a page: return home with 1-shot knob strip (never pin EDIT LED stuck ON) */
+                int k;
                 page = PG_HOME;
-                st.hud = 1;
+                st.hud = 0;
+                for (k = 0; k < 4; k++)
+                    knob_touch[k] = 0.0f;
                 mark_dirty();
             } else {
                 st.hud ^= 1;
@@ -1219,9 +1224,9 @@ static APART void set_param(int i, int v)
     if (page == PG_MIDI && i == OPT_CHAN)
         eng_mout3(0xB0u, 123u, 0u);              /* (what was sent on the old channel is let go there) */
     *q = (uint8_t)v;
-    if (page == PG_RESET && i != 1)              /* RESET, VER, PERF are RAM-only; K2 MAX VOL saves below */
+    if (page == PG_RESET && i != 1 && i != 2)    /* RESET & PERF are RAM-only; K2 MAX VOL & K3 REC START persist */
         return;
-    if (page == PG_RESET && i == 1) {
+    if (page == PG_RESET && (i == 1 || i == 2)) {
         opt_pack();
         mark_dirty();
         return;
@@ -1713,8 +1718,17 @@ static SMALL void draw_page(void)
     }
     if (page == PG_FX) {
         if (eng_master_fx()) {
-            char fx_hdr[16];
+            char fx_hdr[16], tb[16];
             int dirty_fx = ui_seq_pat_fx_dirty();
+            if (ui_seq_away()) {
+                uint8_t ti, ta;
+                char *tp = put_s(tb, "T");
+                ui_seq_track(&ti, &ta);
+                tp = put_i(tp, (int)ui_seq_trk() + 1);
+                tp = put_s(tp, " ");
+                put_s(tp, insts[ti]->name);
+                g_text(44.0f, 8.0f, tb, 10.5f, 1.45f, 0.62f * intro, 0);
+            }
             put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
             fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
             g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.55f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
@@ -2132,6 +2146,8 @@ SMALL uint32_t h1_key_leds_hi(void)
 {
     if (!ui_seq_active() && opt[OPT_LEDS] == 6)  /* ALL HI: all 27 keys always bright (non-SEQ only so grids stay legible) */
         return ALL_KEYS_MASK;
+    if (!ui_seq_active() && ui_seq_away() && seq_playing())
+        return ui_seq_key_leds_hi();             /* moving playhead LED on white keys across all pages opened over SEQ */
     return ui_seq_active() ? ui_seq_key_leds_hi() : 0u;
 }
 int      h1_play_red(void)

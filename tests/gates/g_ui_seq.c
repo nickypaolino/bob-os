@@ -134,8 +134,12 @@ static void buttons(void)
     tap_b(H1_BTN_SEQ);
     tap_b(H1_BTN_SEQ);
     h1_encoder(H1_ENC_K4, 1);                      /* Option 1: flip K4 MODE -> CHAIN */
-    key_tap(0); key_tap(2); key_tap(4);            /* zero-hold 1-tap append A, B, C */
-    go(100);
+    key_tap(2);                                    /* quick tap in CHN selects B without appending */
+    gate_result(ui_seq_pat() == 1 && seq_chain_live()->chain_len == 0, "ui_seq", "chain_tap_selects_without_append", "len", seq_chain_live()->chain_len);
+    h1_key(0, 1); go(135); h1_key(0, 0); go(2);    /* 2 s hold appends A, B, C */
+    h1_key(2, 1); go(135); h1_key(2, 0); go(2);
+    h1_key(4, 1); go(135); h1_key(4, 0); go(2);
+    go(10);
     ch = seq_chain_live();
     ok = ch->chain_on && ch->chain_len == 3 && ch->chain[0] == 0 && ch->chain[1] == 1 && ch->chain[2] == 2;
     gate_result(ok && ui_seq_mode() == UISQ_CHAIN, "ui_seq", "hold_seq_and_keys_builds_a_chain", "len", ch->chain_len);
@@ -563,7 +567,7 @@ static void pages_from_seq(void)
         h1_perf_set(&hp);
         for (g = 0; g < 5; g++) tap_b(H1_BTN_GLO);
         h1_control(H1_ENC_K3, 0, 0, 0, &btx);
-        gate_result(ui_page() == PG_RESET && strcmp(btx, "") == 0, "ui_seq", "reset_k3_is_cleanly_blank", "page", ui_page());
+        gate_result(ui_page() == PG_RESET && strcmp(btx, "KEY") == 0, "ui_seq", "reset_k3_shows_rec_start_key", "page", ui_page());
         h1_encoder(H1_ENC_K4, 1);                /* PERF ON via RESET K4 (B8) */
         tap_b(H1_BTN_HOME);
         gate_result(ui_seq_active(), "ui_seq", "perf_hud_stays_in_the_seq", "page", ui_page());

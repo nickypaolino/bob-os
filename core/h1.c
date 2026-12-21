@@ -59,11 +59,11 @@ SMALL void opt_unpack(void)
     opt[OPT_BEND] = st.rsv[1] & 3u;
     opt[OPT_ANIM] = st.rsv[1] >> 2 & 1u;
     opt[OPT_EGGS] = 0;                           /* Easter eggs permanently compiled out (EGGS_ON = 0) */
-    opt[OPT_RECSTART] = st.rsv[1] >> 3 & 1u;     /* V07: reuse compiled-out EGGS bit (0=ON KEY, 1=ON PLAY) */
+    opt[OPT_RECSTART] = st.rsv[2] >> 7 & 1u;     /* V07: rsv[2] bit 7 (unused above KEYVEL 0..7; guaranteed 0 on old flash) */
     opt[OPT_SCREEN] = st.rsv[1] >> 4 & 3u;
     opt[OPT_FX] = st.rsv[1] >> 6 & 1u;
     opt[OPT_MAXVOL] = st.rsv[2] & 15u;
-    opt[OPT_KEYVEL] = st.rsv[2] >> 4 & 15u;
+    opt[OPT_KEYVEL] = st.rsv[2] >> 4 & 7u;
     opt[OPT_TRANS] = (st.rsv[3] & 31u) ? (uint8_t)((st.rsv[3] & 31u) - 4u) : TRANS_MID;
     opt[OPT_VOICE] = st.rsv[3] >> 5 & 3u;
     for (i = 0; i < NOPT; i++)
@@ -75,9 +75,9 @@ SMALL void opt_unpack(void)
 SMALL void opt_pack(void)
 {
     st.rsv[0] = (uint8_t)(opt[OPT_CHAN] | opt[OPT_PEDAL] << 5 | opt[OPT_WHEEL] << 6 | ((opt[OPT_LEDS] & 1u) << 7));
-    st.rsv[1] = (uint8_t)(opt[OPT_BEND] | opt[OPT_ANIM] << 2 | ((opt[OPT_RECSTART] & 1u) << 3) | opt[OPT_SCREEN] << 4
+    st.rsv[1] = (uint8_t)(opt[OPT_BEND] | opt[OPT_ANIM] << 2 | opt[OPT_SCREEN] << 4
                           | opt[OPT_FX] << 6 | (((opt[OPT_LEDS] >> 1) & 1u) << 7));
-    st.rsv[2] = (uint8_t)(opt[OPT_MAXVOL] | opt[OPT_KEYVEL] << 4);
+    st.rsv[2] = (uint8_t)(opt[OPT_MAXVOL] | ((opt[OPT_KEYVEL] & 7u) << 4) | ((opt[OPT_RECSTART] & 1u) << 7));
     st.rsv[3] = (uint8_t)((opt[OPT_TRANS] + 4u) | ((opt[OPT_VOICE] & 3u) << 5) | (((opt[OPT_LEDS] >> 2) & 1u) << 7));
 }
 

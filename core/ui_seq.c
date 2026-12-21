@@ -196,7 +196,13 @@ static uint32_t trk_hold_ms;
 #define LEN_SNAP_MS   380u     /* brief sticky detent pause at standard bar lengths 16, 32, 48, 64 */
 static uint8_t  bk_last_lane = 0xFFu;
 static uint8_t  bk_last_trk  = 0xFFu;
-static uint32_t bk_last_ms;
+static uint32_t bk_last_ms, lane_flash_ms;
+#define CHAIN_ADD_HOLD_MS 2000u
+#define CHAIN_ADD_GATE_MS 200u
+static int8_t   chain_add_key = -1;
+static uint8_t  chain_add_done;
+static uint32_t chain_add_ms;
+static f32      chain_add_frac;
 static int8_t   bk_mute_idx = -1;
 static uint8_t  bk_mute_fired;
 static uint32_t bk_mute_ms;
@@ -377,11 +383,21 @@ SMALL static void draw_grid(const UiSeqView *v)
         p = u_puts(nm, "S"); if (v->hold_step + 1u < 10u) *p++ = '0';
         p = u_puti(p, (int)v->hold_step + 1); u_puts(p, " LOCKS");
         draw_tab_msg(nm);
-    } else if (!away && edit_down && v->rec_mode != 2 &&
+    } else if (!away && (edit_down == 1 || edit_down == 2) && v->rec_mode != 2 &&
                (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 200u)) {
         draw_tab_msg("LENGTH + SPEED");
     } else if (v->rec_mode == 2 && armed) {
-        draw_tab_msg(opt[OPT_RECSTART] ? "PRESS PLAY TO REC" : "PLAY KEY TO START");
+        draw_tab_msg(opt[OPT_RECSTART] ? "PRESS PLAY TO REC" : "1ST NOTE STARTS REC");
+    } else if (tr->is_drum && lane_flash_ms && (uint32_t)(seq_now_ms - lane_flash_ms) < 650u) {
+        char lm[24], *lp = u_puts(lm, ui_seq_lane_name(tr->inst, tr->algo, v->lane));
+        if (SEQ_LMUTE(tr) >> v->lane & 1u) {
+            u_puts(lp, "  MUTED");
+        } else {
+            lp = u_puts(lp, "  VOL ");
+            lp = u_puti(lp, seq_lvol_pct(SEQ_LVOL_GET(tr, v->lane)));
+            u_puts(lp, "%");
+        }
+        draw_tab_msg(lm);
     } else {
         static const char *const SEQ_TABS[3] = {"GRID", "EUCLID", "PAT"};
         ui_draw_pills(27.0f, SEQ_TABS, 3, 0);
@@ -431,7 +447,7 @@ SMALL static void draw_grid(const UiSeqView *v)
     }
 
     if (v->hold_step == 0xFFu && v->rec_mode != 2 &&     /* GRID K1-K4 = sound first; hold EDIT = LEN/SPEED/SWING/MLEN */
-        (away || !edit_down || (edit_down == 1 && (uint32_t)(seq_now_ms - edit_down_ms) < 200u))) {
+        (away || edit_down == 0 || edit_down == 3 || (edit_down == 1 && (uint32_t)(seq_now_ms - edit_down_ms) < 200u))) {
         const InstDef *sdef = insts[tr->inst];
         uint8_t k[4];
         char num[4][8];
@@ -837,6 +853,11 @@ SMALL static void draw_chain(const UiSeqView *v)
         u_puts(msg, "CLEAR PAT A");
         msg[10] = (char)('A' + (v->pat & 3u));
         draw_hold_tab(msg, (f32)rec_hold_ms / (f32)HOLD_CLEAR_ALL_MS);
+    } else if (chain_add_key >= 0 && !chain_add_done && chain_add_frac > 0.0f) {
+        char msg[16];
+        u_puts(msg, "ADD PAT A");
+        msg[8] = (char)('A' + (chain_add_key & 3));
+        draw_hold_tab(msg, chain_add_frac);
     } else {
         ui_draw_pills(27.0f, SEQ_TABS, 3, 2);
     }
@@ -1038,7 +1059,8 @@ SMALL void ui_seq_init(void)
     rec_down = 0; rec_hold_ms = 0;
     rec_clear_arm = rec_clear_restored = rec_tapped = 0; rec_tap_ms = 0;
     trk_hold = -1; trk_hold_used = 0;
-    bk_last_lane = 0xFFu; bk_last_trk = 0xFFu; bk_last_ms = 0;
+    bk_last_lane = 0xFFu; bk_last_trk = 0xFFu; bk_last_ms = 0; lane_flash_ms = 0;
+    chain_add_key = -1; chain_add_done = 0; chain_add_ms = 0; chain_add_frac = 0.0f;
     bk_mute_idx = -1; bk_mute_fired = 0; bk_mute_ms = 0;
     len_hold_enc = len_hold_cnt = 0; len_hold_ms = 0;
     away = page_down = 0;
@@ -1301,6 +1323,34 @@ SMALL void ui_seq_tick(uint32_t now_ms)
         mp = u_puts(mb, ui_seq_lane_name(pat->trk[uisq.trk].inst, pat->trk[uisq.trk].algo, ln));
         u_puts(mp, muted ? " MUTED" : " ON");
         h1_toast(mb);
+    }
+    if (uisq.mode != UISQ_CHAIN || away) {
+        chain_add_key = -1;
+        chain_add_done = 0;
+        chain_add_frac = 0.0f;
+    } else if (chain_add_key >= 0 && !chain_add_done) {
+        uint32_t dt = now_ms >= chain_add_ms ? (now_ms - chain_add_ms) : 0u;
+        chain_add_frac = dt >= CHAIN_ADD_GATE_MS
+            ? clampf((f32)(dt - CHAIN_ADD_GATE_MS) * (1.0f / (f32)(CHAIN_ADD_HOLD_MS - CHAIN_ADD_GATE_MS)), 0.0f, 1.0f)
+            : 0.0f;
+        if (dt >= CHAIN_ADD_HOLD_MS) {
+            SeqChain *ch = seq_chain_work();
+            chain_add_done = 1;
+            chain_add_frac = 0.0f;
+            chain_rnd_valid = 0;
+            if (ch->chain_len < SQ_NCHAIN) {
+                char ab[14] = "ADDED PAT A";
+                seq_chain_push(ch, (uint8_t)chain_add_key);
+                chain_cur = (uint8_t)(ch->chain_len - 1u);
+                uisq.pat = (uint8_t)chain_add_key;
+                seq_queue(SQ_NPAT);
+                seq_chain_commit();
+                ab[10] = (char)('A' + (chain_add_key & 3));
+                h1_toast(ab);
+            } else {
+                h1_toast("CHAIN FULL");
+            }
+        }
     }
     if (uisq.mode != UISQ_SONG || away) {
         song_hold = -1;
@@ -1801,16 +1851,21 @@ SMALL static void rec_clear(void)
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int all = !tr->is_drum || uisq.mode == UISQ_TRACKS;
     char b[24], w[8];
-    if (uisq.mode == UISQ_SONG) {                /* SONGS: 2x tap+hold 2s REC resets sequencer + cursor to T1 (#39/#71, V07 P0-2/P2-9) */
-        uint8_t from_home = songs_from_home;
+    if (uisq.mode == UISQ_SONG) {                /* SONGS: 2x tap+hold 2s REC -> clean NEW SONG (mfx 0) & jump straight to T1 GRID */
         eng_post(EV_PANIC, 0);
         seq_play(0);
         seq_init();
         ui_seq_init();
-        uisq.mode = UISQ_SONG;
-        songs_from_home = from_home;
+        eng_master_open(1);
+        {
+            uint8_t *m = eng_master_fx();
+            if (m) { m[0] = 0; m[1] = 3; m[2] = 0; m[3] = 50; }
+        }
+        uisq.mode = UISQ_GRID;
+        uisq.trk = 0;
+        uisq.pat = 0;
+        songs_from_home = 0;
         song_ask = 0;
-        song_look();
         h1_toast("NEW SONG");
         return;
     }
@@ -1916,6 +1971,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 rec_prev_mode = uisq.rec_mode;
                 uisq.rec_mode = uisq.rec_mode ? 0 : 1;   /* any REC mode (STEP or LIVE) turns OFF on a single REC tap */
                 armed = live_knobs = live_ttl = 0;
+                held_drop();
                 rec_tapped = 1;
                 rec_tap_ms = seq_now_ms;
             }
@@ -1930,14 +1986,21 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (!down) {
         if (btn == H1_BTN_SAVE && uisq.mode == UISQ_SONG && !away && song_save_down) {
             int early = (song_save_down == 1);
+            uint32_t held_dt = seq_now_ms >= song_save_down_ms ? (seq_now_ms - song_save_down_ms) : 0u;
             song_save_down = 0;
             song_save_frac = 0.0f;
             if (early) {
-                song_ask = 0;
-                h1_toast("SAVE CANCELLED");
+                song_ask = held_dt < 250u ? 1u : 0u;
+                h1_toast(held_dt < 250u ? "HOLD SAVE 3S" : "SAVE CANCELLED");
             }
         }
         if (btn == H1_BTN_EDIT) {
+            if (edit_down == 1 && away && ui_page() == PG_FX) {
+                away = 0; want_chain = 0; edit_down = 0;
+                held_drop();
+                uisq.mode = UISQ_GRID;
+                return 1;
+            }
             if (edit_down == 1 && !away) {
                 held_drop();
                 if (uisq.mode == UISQ_GRID) {
@@ -1984,16 +2047,33 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             undo();
         return 1;
     }
+    if (btn == H1_BTN_FX && away && edit_down && ui_page() == PG_FX) {
+        edit_down = 3;
+        ui_seq_pat_fx_reload();                  /* EDIT + FX on PG_FX undoes/reloads Pattern FX */
+        return 1;
+    }
     if (btn == H1_BTN_FX && !away && edit_down && uisq.mode == UISQ_GRID) {
         SeqPat *pat = seq_edit_pat(uisq.pat);
         const SeqTrack *tr = &pat->trk[uisq.trk];
+        uint8_t tgt = (uint8_t)(uisq.trk * 16u + (tr->is_drum ? uisq.lane : 12u));
         char b[24], w[8];
-        edit_down = 2;
-        undo_mark(0);
-        seq_sound_clear(pat, uisq.trk, tr->is_drum ? uisq.lane : -1);
-        seq_commit_pat(uisq.pat);
+        edit_down = 3;                           /* consumed combo: never flash bottom LENGTH+SPEED strip */
         rec_what(w, tr, uisq.trk, uisq.lane, !tr->is_drum);
-        u_puts(u_puts(b, w), " SOUND RESET");
+        if (rec_clr_valid && rec_clr_pat == uisq.pat && rec_clr_kind == 3u && rec_clr_target == tgt &&
+            rec_clr_gen == seq_edit_gen() &&
+            seq_undo_pat() == (int)uisq.pat && seq_undo_pop(uisq.pat)) {
+            undo_tag = 0;
+            rec_clr_valid = 0;
+            u_puts(u_puts(b, w), " RESTORED");
+        } else {
+            seq_undo_push(uisq.pat);
+            undo_tag = 0;
+            seq_sound_clear(pat, uisq.trk, tr->is_drum ? uisq.lane : -1);
+            seq_commit_pat(uisq.pat);
+            rec_clr_valid = 1; rec_clr_pat = uisq.pat; rec_clr_kind = 3u; rec_clr_target = tgt;
+            rec_clr_gen = seq_edit_gen();
+            u_puts(u_puts(b, w), " SOUND RESET");
+        }
         h1_toast(b);
         return 1;
     }
@@ -2043,6 +2123,11 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 return 1;
             }
             if (btn == H1_BTN_EDIT) {
+                if (ui_page() == PG_FX) {
+                    edit_down = 1;               /* allow EDIT+FX undo on PG_FX; clean release returns to GRID */
+                    edit_down_ms = seq_now_ms;
+                    return 1;
+                }
                 away = 0; want_chain = 0; edit_down = 0;
                 held_drop();
                 uisq.mode = UISQ_GRID;
@@ -2057,13 +2142,9 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             if (!song_want) {
                 if (seq_playing() || !h1_loop_quiet()) {
                     h1_toast("STOP FIRST");
-                } else if (!song_ask) {
+                } else {                         /* 1-step hold SAVE 3 s directly (quick tap <250 ms reminds HOLD SAVE 3S) */
                     song_ask = 1;
                     song_load_arm = -1;
-                    song_save_down = 0;
-                    song_save_frac = 0.0f;
-                    h1_toast("HOLD SAVE 3S");
-                } else {
                     song_save_down = 1;
                     song_save_down_ms = seq_now_ms;
                     song_save_frac = 0.0f;
@@ -2460,6 +2541,8 @@ SMALL static int lane_tap(int key, uint32_t ms)
     bk_last_trk = uisq.trk;
     bk_last_lane = ln;
     bk_last_ms = ms;
+    if (!away && uisq.mode == UISQ_GRID)
+        lane_flash_ms = ms ? ms : 1u;
     if (preview)
         hand_note(key, seq_playing() ? seq_cur_pat() : uisq.pat, 60 + uisq.lane, KEYVEL[opt[OPT_KEYVEL]]);
     if (away)
@@ -2482,7 +2565,25 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (uisq.mode == UISQ_NONE) return 0;
-    if (away) {                                      /* PG_FX over drum track: white keys silent, BK plays/picks kit */
+    if (away) {                                      /* PG_FX over SEQ: SEQ+W1..W4 switches Pattern A..D directly */
+        if (down && ui_page() == PG_FX && (btn_held & (1u << H1_BTN_SEQ)) && wi >= 0 && wi < SQ_NPAT) {
+            SeqChain *ch = seq_chain_work();
+            char pb[8] = "PAT A";
+            want_chain = 0;
+            uisq.pat = (uint8_t)wi;
+            if (!ch->chain_on) {
+                ch->start_pat = (uint8_t)wi;
+                if (seq_playing()) {
+                    seq_queue((uint8_t)wi);
+                    picked = (uint8_t)wi != seq_cur_pat();
+                }
+                seq_chain_commit();
+            }
+            ui_seq_pat_fx_sync();
+            pb[4] = (char)('A' + wi);
+            h1_toast(pb);
+            return 1;
+        }
         if (ui_page() == PG_FX && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum && wi >= 0)
             return 1;
         return down && black_idx(key) >= 0 && !(btn_held & (1u << H1_BTN_REC)) && lane_tap(key, ms);
@@ -2496,7 +2597,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         SeqPat *pat = seq_edit_pat(uisq.pat);
         char mb[20], *mp;
         int muted;
-        edit_down = 2;
+        edit_down = 3;                           /* consumed combo: never flash bottom LENGTH+SPEED strip */
         undo_mark(0);
         pat->trk[uisq.trk].lmute[ln >> 3] ^= (uint8_t)(1u << (ln & 7u));
         muted = (SEQ_LMUTE(&pat->trk[uisq.trk]) >> ln & 1u) != 0;
@@ -2602,6 +2703,12 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         held_keys &= (uint16_t)~bit;
         return 1;
     }
+    if (!down && wi >= 0 && uisq.mode == UISQ_CHAIN && chain_add_key == wi) {
+        chain_add_key = -1;
+        chain_add_done = 0;
+        chain_add_frac = 0.0f;
+        return 1;
+    }
     if (!down && wi >= 0 && uisq.mode == UISQ_SONG && song_hold == wi) {
         song_hold = -1;
         song_hold_done = 0;
@@ -2665,16 +2772,12 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                 }
                 return 1;
             }
-            if (ch->chain_on) {                              /* CHAIN mode: zero-hold 1-tap append A..D */
-                chain_rnd_valid = 0;
-                if (ch->chain_len < SQ_NCHAIN) {
-                    seq_chain_push(ch, (uint8_t)wi);
-                    chain_cur = (uint8_t)(ch->chain_len - 1u);
-                    uisq.pat = (uint8_t)wi;
-                    seq_queue(SQ_NPAT);
-                } else {
-                    h1_toast("CHAIN FULL");
-                }
+            if (ch->chain_on) {                              /* CHAIN mode: tap selects A..D; hold 2 s appends to chain */
+                uisq.pat = (uint8_t)wi;
+                chain_add_key = (int8_t)wi;
+                chain_add_ms = ms;
+                chain_add_done = 0;
+                chain_add_frac = 0.0f;
             } else {                                         /* SINGLE mode: pick/queue A..D non-destructively */
                 ch->start_pat = (uint8_t)wi;
                 uisq.pat = (uint8_t)wi;

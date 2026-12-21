@@ -21,8 +21,7 @@ static f32 *comb_b[2][NCOMB], *ap_b[2][NAP];
 static uint16_t comb_n[2][NCOMB], ap_n[2][NAP], comb_i[2][NCOMB], ap_i[2][NAP];
 static f32 comb_f[2][NCOMB];
 
-static f32 tone_s[2][2], tone_k = 1.0f;
-static int tone_mode;
+static f32 tone_s[2][2];
 static f32 SRf = 44100.0f;
 static f32 sc_env, sc_gs = 1.0f, sc_gr = 1.0f;
 
@@ -187,18 +186,22 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 kr = onepole_k(clampf(p->release_ms, 10.0f, 1000.0f) * 0.001f, SRf);
     f32 kg = onepole_k(0.0055f, SRf);            /* 5.5 ms linear gain smoother: zero click/rip on pads & verb */
     f32 slope = 1.0f - 1.0f / ratio;
-    f32 env = sc_env, gs = sc_gs, last_wg = 1.0f;
+    f32 env = sc_env, gs = sc_gs, g = 1.0f, last_wg = 1.0f;
     int n;
+    /* Evaluate log2/exp2 gain curve every 8 samples (~0.18 ms) instead of every sample (8x less Core 0 DSP);
+     * gs's 5.5 ms per-sample smoother makes the step completely inaudible. */
     for (n = 0; n < CTRL; n++) {
-        f32 d = maxf(absf(sl[n]), absf(sr[n])), g = 1.0f, wg;
+        f32 d = maxf(absf(sl[n]), absf(sr[n])), wg, me;
         env += (d - env) * (d > env ? ka : kr);
         if (env < 1.0e-12f)
             env = 0.0f;
-        if (env > thresh && slope > 0.0f)
-            g = exp2fx(-slope * log2fx(env / thresh));
+        if ((n & 7) == 0)
+            g = (env > thresh && slope > 0.0f) ? exp2fx(-slope * log2fx(env / thresh)) : 1.0f;
         gs += (g - gs) * kg;
         mix += (mix_to - mix) * kg;
-        wg = 1.0f - mix + mix * gs;
+        /* Musical depth curve: clear pumping by 30-60% MIX, exact 0 at 0% and 1.0 at 100% */
+        me = mix * (1.6f - 0.6f * mix);
+        wg = 1.0f - me + me * gs;
         l[n] *= wg;
         r[n] *= wg;
         last_wg = wg;
@@ -209,11 +212,15 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     sc_gr = last_wg;
 }
 
+static f32 tone_k_s, tone_w_s;
+static f32 sc_tk_s, sc_tw_s;
+
 void fx_init(f32 sr)
 {
     f32 *p = rev_buf;
     int c, i;
     SRf = sr;
+    tone_k_s = tone_w_s = sc_tk_s = sc_tw_s = 0.0f;
     fx_sc_init();
     fx_punch_init();
     for (c = 0; c < 2; c++) {
@@ -268,69 +275,62 @@ void fx_tone_fold(f32 s[2][2])
         }
 }
 
-/* Shared 2-pole master TONE tilt (used by synth.c's un-ducked drum bus for MIX 0%->1% parity) */
-H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
+/* Shared click-free 2-pole master TONE tilt:
+ * Smooths cutoff across detents and crossfades smoothly into/out of the 47..53 center deadband
+ * (never latching instantaneous waveform into HPF state, which caused a pop crossing 53->54). */
+
+static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *ks, f32 *ws)
 {
     f32 t = (f32)fx3 * 0.01f;
     int mode = 0, n;
-    f32 k = 0.0f;
+    f32 kt = 0.0f, wt = 0.0f, kc = *ks, wc = *ws;
     if (t < 0.47f) {
         mode = 1;
-        k = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
+        kt = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
+        wt = clampf((0.47f - t) * (1.0f / 0.04f), 0.0f, 1.0f);
     } else if (t > 0.53f) {
         mode = 2;
-        k = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
+        kt = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
+        wt = clampf((t - 0.53f) * (1.0f / 0.04f), 0.0f, 1.0f);
     }
-    if (mode) {
-        for (n = 0; n < CTRL; n++) {
-            f32 a = l[n], b = r[n];
-            s[0][0] += (a - s[0][0]) * k;
-            s[0][1] += (s[0][0] - s[0][1]) * k;
-            s[1][0] += (b - s[1][0]) * k;
-            s[1][1] += (s[1][0] - s[1][1]) * k;
-            if (mode == 1) { l[n] = s[0][1]; r[n] = s[1][1]; }
-            else { l[n] = a - s[0][1]; r[n] = b - s[1][1]; }
-        }
-    } else {
-        s[0][0] = s[0][1] = l[CTRL - 1];
-        s[1][0] = s[1][1] = r[CTRL - 1];
+    if (mode == 0 && wc < 0.0005f) {
+        *ws = 0.0f;
+        *ks = 0.0f;
+        s[0][0] = s[0][1] = s[1][0] = s[1][1] = 0.0f;
+        return;
     }
+    if (kc <= 0.0f) kc = kt;
+    for (n = 0; n < CTRL; n++) {
+        f32 a = l[n], b = r[n], yl, yr;
+        if (mode) kc += (kt - kc) * 0.03f;
+        wc += (wt - wc) * 0.02f;
+        s[0][0] += (a - s[0][0]) * kc;
+        s[0][1] += (s[0][0] - s[0][1]) * kc;
+        s[1][0] += (b - s[1][0]) * kc;
+        s[1][1] += (s[1][0] - s[1][1]) * kc;
+        if (mode == 1) { yl = s[0][1]; yr = s[1][1]; }
+        else           { yl = a - s[0][1]; yr = b - s[1][1]; }
+        l[n] = a + (yl - a) * wc;
+        r[n] = b + (yr - b) * wc;
+    }
+    *ks = kc;
+    *ws = (wt <= 0.0f && wc < 0.0005f) ? 0.0f : wc;
+}
+
+/* Shared 2-pole master TONE tilt (used by synth.c's un-ducked drum bus for MIX 0%->1% parity) */
+H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
+{
+    tone_run(l, r, s, fx3, &sc_tk_s, &sc_tw_s);
 }
 
 H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 {
     static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
-    f32 x, send, fb, tgt, wet, room, dry, t;
+    f32 x, send, fb, tgt, wet, room, dry;
     int n, c, i;
 
-    /* TONE */
-    t = (f32)ip->fx[3] * 0.01f;
-    if (t < 0.47f) {
-        tone_mode = 1;
-        tone_k = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
-    } else if (t > 0.53f) {
-        tone_mode = 2;
-        tone_k = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
-    } else
-        tone_mode = 0;
-    if (tone_mode)
-        for (n = 0; n < CTRL; n++) {
-            f32 a = l[n], b = r[n];
-            tone_s[0][0] += (a - tone_s[0][0]) * tone_k;
-            tone_s[0][1] += (tone_s[0][0] - tone_s[0][1]) * tone_k;
-            tone_s[1][0] += (b - tone_s[1][0]) * tone_k;
-            tone_s[1][1] += (tone_s[1][0] - tone_s[1][1]) * tone_k;
-            if (tone_mode == 1) {
-                l[n] = tone_s[0][1];
-                r[n] = tone_s[1][1];
-            } else {
-                l[n] = a - tone_s[0][1];
-                r[n] = b - tone_s[1][1];
-            }
-        }
-    else
-        for (c = 0; c < 2; c++)
-            tone_s[c][0] = tone_s[c][1] = (c ? r[CTRL - 1] : l[CTRL - 1]);
+    /* TONE (click-free smoothed filter + center crossfade) */
+    tone_run(l, r, tone_s, ip->fx[3], &tone_k_s, &tone_w_s);
 
     /* ECHO */
     x = (f32)ip->fx[0] * 0.01f;

@@ -18,6 +18,8 @@ void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm);
 f32 sin_tab[SIN_N + 1];
 H1State st;
 Voice voices[NVOICE];
+static f32 v_gain[NVOICE];                       /* per-voice smoothed mix gain (eliminates level/lvol step clicks) */
+static uint8_t v_gain_ok[NVOICE];
 f32 ks_line[NKS][2][KS_LEN] H1_POOL;   /* (only the synth pool: the string engines are not drums) */
 uint32_t eng_rng = 0x2F6E2B1u;
 
@@ -212,7 +214,7 @@ static uint32_t load_t;
 void eng_load(int pct)
 {
     load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.12f;
-    if (pct >= 98 && vcap > 3) {
+    if (pct >= 88 && vcap > 3) {
         if (++load_t >= 2u) {
             load_t = 0;
             vcap--;
@@ -220,12 +222,12 @@ void eng_load(int pct)
         return;
     }
     ++load_t;
-    if (load_t >= 12u && load_s > 92.0f && vcap > 3) {
+    if (load_t >= 10u && load_s > 72.0f && vcap > 3) {
         load_t = 0;
         vcap--;
     } else if (load_t >= 24u) {
         load_t = 0;
-        if (load_s < 80.0f && vcap < NVOICE)
+        if (load_s < 56.0f && vcap < NVOICE)
             vcap++;
     }
 }
@@ -501,6 +503,7 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
     v->gate = 1;
     v->stage = 1;
     v->age = 0.0f;
+    v_gain_ok[v->idx] = 0u;
     v->stamp = ++stamp_ctr;
     v->pan = clampf(((f32)note - 64.0f) * (1.0f / 40.0f), -0.45f, 0.45f);
     v->r1 = rng_f(&eng_rng);
@@ -2206,6 +2209,7 @@ static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
 static uint32_t sc_seen;                         /* the sequencer's four sidechain numbers as last taken up */
 static f32 sc_tap[CTRL], sc_tap_lp[2], sc_tap_g; /* drums' feed to ECHO and SPACE: L+R, 180 Hz HPF, smooth crossfade */
+static f32 sc_hpf_k;                             /* cached 180 Hz HPF coeff so audio block avoids onepole_k() */
 static uint8_t  sc_was_split;                    /* drums were on their own bus in the last block */
 static uint8_t  sc_drum_fx;                      /* 0 = W1 DRUMS DRY, 1 = W2 DRUMS TO FX (default) */
 #define SC_SEEN_DEF (20u | 4u << 8 | 11u << 16)
@@ -2423,6 +2427,17 @@ static H1_RAM_DSP void voice_block(int i)
     v->pitch += (v->target - v->pitch) * (v->glide ? j->kslide : j->kg);
     j->def->render(v, j->b, vt[i], CTRL);
     v->age += j->dt;
+    /* Auto-free silent drum voices (BONK/TILT decay internally; don't burn DSP during silent ADSR release) */
+    if (i >= NSYN && v->stage == 4 && v->age > 0.20f) {
+        f32 pk = 0.0f;
+        int k;
+        for (k = 0; k < CTRL; k += 4) {
+            f32 a = absf(vt[i][k]);
+            if (a > pk) pk = a;
+        }
+        if (pk < 1.0e-4f)
+            v->env = 0.0f;
+    }
 }
 
 static H1_RAM_DSP void voices_job(uint32_t mask)            /* (this is what the second core is handed) */
@@ -2572,7 +2587,7 @@ static void block(f32 *L, f32 *R)
                 else dg++;
             }
         }
-        fast_rel = n > vcap;
+        fast_rel = n > vcap || load_s > 76.0f;
         while (sg > scap) {
             int vic = -1;
             uint32_t best_st = 0xFFFFFFFFu;
@@ -2937,12 +2952,16 @@ static void block(f32 *L, f32 *R)
                     int slot_t = (v->trk & VT_SEQ) ? (v->trk & 7) : SQ_NTRK;
                     g *= cozy_ag[slot_t];        /* per-track + hand COZY chord headroom (1.0f at 1 voice -> bit-exact single-note gates) */
                 }
-                if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at center, constant-power pan off-center */
+                if (v->trk & VT_SEQ) {           /* a sequencer track's note: bit-exact at 100% & center, musical taper below */
                     const SeqTrack *st_ = &tp->trk[v->trk & 7];
-                    g *= (f32)st_->level * 0.01f;
+                    f32 tf = (f32)st_->level * 0.01f;
+                    g *= tf * (0.35f + 0.65f * tf); /* smooth audio taper (1.0 at 100%, -9 dB at 50%, clean low end) */
                     if (st_->is_drum) {
                         uint8_t lv = SEQ_LVOL_GET(st_, v->note % 12u);
-                        if (lv < 15u) g *= (f32)seq_lvol_pct(lv) * 0.01f;
+                        if (lv < 15u) {
+                            f32 lf = (f32)seq_lvol_pct(lv) * 0.01f;
+                            g *= lf * lf;        /* audio taper: smooth low-end control on hats/drums, 1.0 at 100% */
+                        }
                     }
                     if (st_->pan != 0) {
                         f32 tpan = (f32)st_->pan * (1.0f / 50.0f);
@@ -2955,6 +2974,14 @@ static void block(f32 *L, f32 *R)
                     }
                 } else if (seq_playing()) {
                     g *= 0.80f;                  /* unassigned live HOME overplay headroom over running mix */
+                }
+                {
+                    f32 g0 = v_gain_ok[i] ? v_gain[i] : g;
+                    f32 g1 = g0 + (g - g0) * 0.18f;
+                    if (absf(g - g1) < 0.0005f) g1 = g;
+                    v_gain[i] = g1;
+                    v_gain_ok[i] = 1u;
+                    g = g1;
                 }
                 gl = g * pl;
                 gr = g * pr;
@@ -3009,7 +3036,7 @@ static void block(f32 *L, f32 *R)
                     }
                     if (sc_duck && (t == sc.src || (sc.src == 0 && is_drum(inst))) &&
                         (!is_drum(inst) || (v->note % 12) == 0))
-                        key = g * r->ig * 1.8f * exp2fx(-v->age * 36.07f); /* 40 ms transient key window on BD */
+                        key = g * r->ig * 2.4f * exp2fx(-v->age * 22.0f); /* 65 ms musical BD key window */
                     if (rv != 0.0f || dl != 0.0f || key != 0.0f) {
                         f32 ev = v->env_prev;
                         for (n = 0; n < CTRL; n++) {
@@ -3024,6 +3051,7 @@ static void block(f32 *L, f32 *R)
                 if (v->stage == 4 && v->env <= 0.0f) {
                     v->stage = 0;
                     v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
+                    v_gain_ok[i] = 0u;
                 }
             }
         }
@@ -3196,7 +3224,8 @@ static void block(f32 *L, f32 *R)
             H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, tone_fx3);
             if (sc_drum_fx || sc_tap_g > 0.0005f) {
                 /* 2-pole 180 Hz HPF on W2 drum FX feed: keeps kick sub-bass out of reverb/delay mud & limiter */
-                const f32 hk = onepole_k(1.0f / (H1_TAU * 180.0f), SR), to = sc_drum_fx ? 1.0f : 0.0f;
+                const f32 hk = sc_hpf_k ? sc_hpf_k : (sc_hpf_k = onepole_k(1.0f / (H1_TAU * 180.0f), SR));
+                const f32 to = sc_drum_fx ? 1.0f : 0.0f;
                 for (n = 0; n < CTRL; n++) {
                     f32 x = sc_dl[n] + sc_dr[n];
                     sc_tap_lp[0] += (x - sc_tap_lp[0]) * hk;
