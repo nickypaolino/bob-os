@@ -1258,6 +1258,9 @@ SMALL int seq_song_save(int slot)
             return -1;
     }
     song_dirty = 0;
+    st.trk_ov_mask = 0u;
+    st.trk_ov_flags = 0u;
+    h1_state_touch();
     return 0;
 }
 
@@ -1272,6 +1275,8 @@ SMALL int seq_song_load(int slot)
             return -1;
     undo_valid = 0;
     song_dirty = 0;
+    st.trk_ov_mask = 0u;
+    st.trk_ov_flags = 0u;
     return 0;
 }
 
@@ -1282,11 +1287,18 @@ SMALL int seq_song_boot(void)
 {
     uint32_t best = 0;
     int slot, at = -1;
+    uint8_t keep_ov = st.trk_ov_mask;
+    if (st.trk_ov_flags & 1u)                    /* ALL RESET requested clean V08 kit on boot */
+        return -1;
     for (slot = 0; slot < (int)SQ_NSLOTS; slot++) {
         uint32_t g = seq_song_gen(slot);
         if (g > best) best = g, at = slot;
     }
-    return at >= 0 && seq_song_load(at) == 0 ? at : -1;
+    if (at < 0 || seq_song_load(at) != 0)
+        return -1;
+    st.trk_ov_mask = keep_ov;
+    h1_state_apply_ov();                         /* preserve newer HOME/State v12 track edits over older Song */
+    return at;
 }
 
 /* ---- Transport & Audio-Side Clock ----------------------------------------------------- */

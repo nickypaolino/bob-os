@@ -86,10 +86,11 @@ static void draw_fit(f32 x, f32 y, const char *s, f32 sz, f32 maxw, f32 a, int a
 }
 static void draw_box(f32 x, f32 y, f32 w, f32 h, f32 lw, f32 a)
 {
-    g_line(x, y, x + w, y, lw, a);
-    g_line(x + w, y, x + w, y + h, lw, a);
-    g_line(x + w, y + h, x, y + h, lw, a);
-    g_line(x, y + h, x, y, lw, a);
+    f32 t = maxf(1.0f, lw);
+    g_rect(x, y, w, t, a);
+    g_rect(x, y + h - t, w, t, a);
+    g_rect(x, y, t, h, a);
+    g_rect(x + w - t, y, t, h, a);
 }
 static void draw_diamond(f32 cx, f32 cy, f32 r, f32 a)
 {
@@ -104,7 +105,7 @@ static void draw_strip4(const char *l0, const char *v0, const char *l1, const ch
     const char *lbl[4] = {l0, l1, l2, l3};
     const char *val[4] = {v0, v1, v2, v3};
     int i;
-    g_line(4.0f, 188.0f, 236.0f, 188.0f, 1.2f, 0.30f);
+    g_rect(4.0f, 188.0f, 232.0f, 1.0f, 0.30f);
     for (i = 0; i < 4; i++) {
         f32 cx = 30.0f + (f32)i * 60.0f;
         draw_fit(cx, 193.5f, lbl[i], 10.0f, 54.0f, 0.65f, 1);
@@ -113,7 +114,7 @@ static void draw_strip4(const char *l0, const char *v0, const char *l1, const ch
 }
 static void draw_tab_msg(const char *msg)
 {
-    g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+    g_rect(4.0f, 42.0f, 232.0f, 1.0f, 0.26f);
     draw_fit(120.0f, 27.5f, msg, 10.5f, 224.0f, 1.0f, 1);
 }
 
@@ -294,6 +295,15 @@ SMALL void h1_song_boot(void)
 {
     int s = seq_song_boot();
     if (s >= 0) song_slot = (uint8_t)s;
+    {
+        uint8_t t = st.active_trk & 7u;
+        const SeqTrack *tr = &seq_live_pat(0)->trk[t];
+        uisq.trk = t;
+        st.inst = tr->inst < NINST ? tr->inst : 0u;
+        st.ip[st.inst].algo = tr->algo;
+        st.trk[t] = tr->strip;
+        eng_post(EV_INST, st.inst);
+    }
     song_look();
 }
 SMALL void h1_song_poll(int quiet)
@@ -556,7 +566,7 @@ static void draw_tracks(const UiSeqView *v)
     char s0[10], s1[10], s2[10], s3[10];
     int t;
     draw_header(v, "TRACKS", h1_algo_name(sel->inst, sel->algo));
-    g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+    g_rect(4.0f, 42.0f, 232.0f, 1.0f, 0.26f);
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 5.0f + (f32)(t & 3) * 58.0f;
@@ -671,7 +681,7 @@ static void draw_song(const UiSeqView *v)
     int i;
     (void)v;
     draw_header(v, "SONGS", seq_song_dirty() ? "MODIFIED" : "SAVED");
-    g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+    g_rect(4.0f, 42.0f, 232.0f, 1.0f, 0.26f);
     for (i = 0; i < (int)SQ_NSLOTS; i++) {
         f32 x = 16.0f + (f32)i * 110.0f;
         char lb[10] = {'S', 'L', 'O', 'T', ' ', (char)('1' + i), 0};
@@ -764,6 +774,9 @@ SMALL void ui_seq_toggle(void)
         tracks_from_home = side_from_home = songs_from_home = 0;
         ui_seq_pat_fx_sync();
     } else {
+        int h;
+        for (h = 0; h < SQ_NHELD; h++)
+            if (sq_held[h].key) live_release(h);
         uisq.mode = UISQ_NONE;
         away = 0;
         edit_down = 0;

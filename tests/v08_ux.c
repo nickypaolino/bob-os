@@ -154,6 +154,10 @@ int main(int argc, char **argv)
     tap_btn(H1_BTN_ENV);
     CHECK(h1_page() == PG_ENV, "ENV tap 2 opens PG_ENV (Pill 2 AMP of FLTR | AMP)");
     if (outdir) { snprintf(path, sizeof path, "%s/v08_amp.ppm", outdir); dump_ppm(path); }
+    tap_btn(H1_BTN_ENV);
+    CHECK(h1_page() == PG_FLTR, "ENV tap 3 rotates AMP -> FLTR (HOME exits)");
+    tap_btn(H1_BTN_HOME);
+    CHECK(h1_page() == PG_HOME, "HOME exits FLTR/AMP cleanly back to HOME");
 
     tap_btn(H1_BTN_LFO);
     CHECK(h1_page() == PG_LFO, "LFO tap 1 opens PG_LFO");

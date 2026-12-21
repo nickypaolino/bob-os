@@ -165,6 +165,7 @@ static void dtsmp_note(Voice *v, const Blk *b)
         uint32_t start = (b->k[1] < 0.01f) ? 0u : (uint32_t)(clampf(b->k[1], 0.0f, 0.95f) * (f32)len);
         uint32_t end_i = len;
         int32_t pred = 0, idx = (int32_t)e->idx0;
+        int32_t start_pred = 0, start_idx = (int32_t)e->idx0;
         uint32_t pos = 0u;
         f32 s0 = 0.0f, s1 = 0.0f;
         if (start + 4u > len)
@@ -192,6 +193,8 @@ static void dtsmp_note(Voice *v, const Blk *b)
                 (void)ima_step_sram(rom_nibble(e, pos), &pred, &idx);
                 pos++;
             }
+            start_pred = pred;
+            start_idx = idx;
         }
         if (pos < end_i) {
             s0 = ima_step_sram(rom_nibble(e, pos), &pred, &idx);
@@ -204,13 +207,17 @@ static void dtsmp_note(Voice *v, const Blk *b)
         v->q[0] = pos;                           /* next ROM sample index to decode */
         v->q[1] = 0u;                            /* frac_q16 */
         v->q[2] = end_i;
-        v->q[3] = e->loop_pt < end_i ? e->loop_pt : 0u;
+        v->q[3] = start > 0u ? start : (e->loop_pt < end_i ? e->loop_pt : 0u);
         v->u[0] = (uint32_t)pred;
         v->u[1] = (uint32_t)idx;
         v->u[2] = len;
         v->s[0] = s0;
         v->s[1] = s1;
         v->s[3] = s0;                            /* srr_hold primed to sample 0 */
+        v->s[5] = (f32)start_pred;               /* IMA pred at START (for clickless [START..END] looping) */
+        v->s[6] = (f32)start_idx;                /* IMA idx at START */
+        v->s[7] = start > 0u ? 0.0f : 1.0f;      /* 2-ms anti-click fade-in when starting mid-sample */
+        v->s[8] = start > 0u ? 1.0f : 0.0f;      /* flag: loop wraps to user START instead of ROM loop_pt */
     }
 }
 
@@ -286,8 +293,13 @@ void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
                     pos = loop_pt;
                     if (j->adpcm_loop_at == 0xFFu) {
                         j->adpcm_loop_at = (uint8_t)k;
-                        j->adpcm_loop_pred = e->loop_pred;
-                        j->adpcm_loop_idx = e->loop_idx;
+                        if (v->s[8] > 0.5f) {
+                            j->adpcm_loop_pred = (int16_t)(int32_t)v->s[5];
+                            j->adpcm_loop_idx = (uint8_t)iclamp((int)v->s[6], 0, 88);
+                        } else {
+                            j->adpcm_loop_pred = e->loop_pred;
+                            j->adpcm_loop_idx = e->loop_idx;
+                        }
                     }
                 } else {
                     break;
@@ -366,7 +378,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         uint32_t loop_pt = v->q[3];
         int32_t pred = (int32_t)v->u[0];
         int32_t idx = (int32_t)v->u[1];
-        f32 s0 = v->s[0], s1 = v->s[1], len_g = v->s[4];
+        f32 s0 = v->s[0], s1 = v->s[1], len_g = v->s[4], fin = v->s[7];
         uint32_t avail = j->adpcm_avail;
         uint32_t loop_at = j->adpcm_loop_at;
         uint32_t rd = 0u;
@@ -374,7 +386,11 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
 
         for (i = 0; i < n; i++) {
             f32 fr = (f32)(frac & 0xFFFFu) * (1.0f / 65536.0f);
-            f32 sig = (s0 + (s1 - s0) * fr) * len_g;
+            f32 sig = (s0 + (s1 - s0) * fr) * len_g * fin;
+            if (fin < 1.0f) {
+                fin += 0.032f;
+                if (fin > 1.0f) fin = 1.0f;
+            }
             frac += inc;
             while (frac >= 65536u) {
                 frac -= 65536u;
@@ -425,6 +441,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         v->s[2] = srr_ph;
         v->s[3] = srr_hold;
         v->s[4] = len_g;
+        v->s[7] = fin;
         if (!loop_on && rd >= avail && len_g == 0.0f && s0 == 0.0f && s1 == 0.0f) {
             v->gate = 0;
             v->stage = 4;
@@ -452,7 +469,7 @@ const InstDef mach_dt_smp = {
         {0, 3, 1, 75},        /* arp */
         {0, 0, 0}             /* mix: 100% vol */
     },
-    0.62f,
+    0.42f,
     dtsmp_block,
     dtsmp_note,
     dtsmp_render,

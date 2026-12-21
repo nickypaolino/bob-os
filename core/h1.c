@@ -171,7 +171,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     int i, j, a;
     if (!blob)
         return -1;
-    if (size == sizeof st) {
+    if (size == sizeof st || size == H1_VERSION_12_PREV_SIZE) {
         uint8_t bv = b[offsetof(H1State, version)];
         was = bv == H1_VERSION ? bv : 0u;
     } else if (size == H1_VERSION_11_SIZE) {
@@ -192,7 +192,8 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         return -1;
 
     if (was >= 12u) {
-        bytes(d, b, (uint32_t)sizeof st);
+        defaults();
+        bytes(d, b, size < (uint32_t)sizeof st ? size : (uint32_t)sizeof st);
     } else {
         /* Migrate pre-V08 saved states (v4..v11) cleanly into State v12:
          * preserve global prefs (octave, keys, glo, seq click, rsv/options, master FX)
@@ -285,6 +286,9 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         if (ts->lfo[2] > 100u) ts->lfo[2] = 50u;
         if (ts->lfo[3] >= LFOD_COUNT) ts->lfo[3] = 0u;
         if (ts->lfo_mode >= LFO_NMODES) ts->lfo_mode = LFO_FREE;
+        if (st.trk_ov_inst[i] >= NINST) st.trk_ov_inst[i] = MACH_DT_SMP;
+        if (st.trk_ov_algo[i] >= NALGOS(st.trk_ov_inst[i])) st.trk_ov_algo[i] = 0u;
+        if (st.trk_ov_lvl[i] > 100u) st.trk_ov_lvl[i] = 100u;
     }
     eng_init(0);
     /* Sync loaded State v12 machine/algo/TrackStrips (and migrated pre-v12 instrument) into Pattern A */
@@ -296,8 +300,13 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         uint8_t al = was >= 12u ? st.ip[mi].algo : 0u;
         seq_track_set_inst(ep, at, mi, al);
         if (was >= 12u) {
-            for (t = 0; t < NTRK; t++)
+            for (t = 0; t < NTRK; t++) {
+                if (st.trk_ov_mask >> t & 1u) {
+                    seq_track_set_inst(ep, (uint8_t)t, st.trk_ov_inst[t], st.trk_ov_algo[t]);
+                    ep->trk[t].level = st.trk_ov_lvl[t];
+                }
                 ep->trk[t].strip = st.trk[t];
+            }
         } else {
             for (t = 0; t < NTRK; t++)
                 st.trk[t] = ep->trk[t].strip;
@@ -306,6 +315,22 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     }
     ui_init();
     return 0;
+}
+
+SMALL void h1_state_apply_ov(void)
+{
+    if (!st.trk_ov_mask) return;
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        int t;
+        for (t = 0; t < NTRK; t++) {
+            if (!(st.trk_ov_mask >> t & 1u)) continue;
+            seq_track_set_inst(ep, (uint8_t)t, st.trk_ov_inst[t], st.trk_ov_algo[t]);
+            ep->trk[t].level = st.trk_ov_lvl[t];
+            ep->trk[t].strip = st.trk[t];
+        }
+        seq_commit_pat(0);
+    }
 }
 
 SMALL int h1_instrument(void) { return st.inst; }

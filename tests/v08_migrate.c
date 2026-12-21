@@ -4,6 +4,7 @@
 #include "../core/h1.h"
 #include "../core/internal.h"
 #include "../core/seq.h"
+#include "../core/ui_seq.h"
 
 static int pass_n, fail_n;
 #define CHECK(cond, msg) do { \
@@ -205,6 +206,40 @@ int main(void)
                   "Legacy Song v11 BONK->BD-ANLG & LAVA->BASS-303 migrated");
             CHECK(stp && (stp->flags & SQF_NOTE) && stp->notes[0] == 61,
                   "Legacy Song v11 drum lane_mask bit 0 converted to note 60 (+1=61)");
+        }
+
+        /* 5. HOME State v12 track edits survive h1_song_boot() over an older saved Song v11! */
+        {
+            uint8_t saved_st[sizeof(H1State)];
+            uint32_t sz = 0;
+            h1_song_boot();                      /* loads legacy Song v11: T5 (idx 4) is VA-POLY */
+            CHECK(seq_live_pat(0)->trk[4].inst == MACH_VA_POLY, "Legacy Song v11 places VA-POLY on T5");
+            /* User switches T5 to DT-SMP + TUNE +12 (75) and saves State v12 (without re-saving Song) */
+            ui_seq_set_trk(4);
+            h1_control_set(H1_ENC_PRESET, MACH_DT_SMP);
+            h1_control_set(H1_ENC_ALGO, 91);     /* SCW 303SW */
+            h1_control_set(H1_ENC_K1, 75);
+            memcpy(saved_st, h1_state(&sz), sz);
+            /* Simulated cold reboot: h1_init -> h1_state_load -> h1_song_boot */
+            h1_init(44100);
+            h1_song_io(mem_rd, mem_wr, io_buf);
+            CHECK(h1_state_load(saved_st, sz) == 0, "State v12 with HOME track overlay loads");
+            h1_song_boot();
+            CHECK(seq_live_pat(0)->trk[4].inst == MACH_DT_SMP && seq_live_pat(0)->trk[4].algo == 91 &&
+                  seq_live_pat(0)->trk[4].strip.src[0] == 75,
+                  "HOME T5 edit survives h1_song_boot() without being overwritten by older Song v11");
+            CHECK(seq_step_get(seq_live_pat(0), 0, 0) != 0,
+                  "Saved Song steps remain intact alongside HOME track overlay");
+            /* Simulated ALL RESET skips old V07 songs on boot */
+            st.trk_ov_flags = 1u;
+            st.trk_ov_mask = 0u;
+            memcpy(saved_st, h1_state(&sz), sz);
+            h1_init(44100);
+            h1_song_io(mem_rd, mem_wr, io_buf);
+            CHECK(h1_state_load(saved_st, sz) == 0, "State v12 after ALL RESET loads");
+            h1_song_boot();
+            CHECK(seq_live_pat(0)->trk[4].inst == MACH_DT_SMP && seq_step_get(seq_live_pat(0), 0, 0) == 0,
+                  "ALL RESET boots straight into clean V08 Digitakt kit (skips stale V07 songs)");
         }
     }
 

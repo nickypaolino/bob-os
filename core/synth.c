@@ -247,8 +247,8 @@ static void track_touch(int t, f32 bpm)
     }
     r->at = blkno;
 
-    /* BPM-synced LFO frequency: speed 0..100 -> 1/16 beat .. 16 beats/sec scaled by BPM/120 */
-    freq = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.085f);
+    /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 */
+    freq = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.0745f);
     if (!(ts->lfo_mode == LFO_ONE && r->lf.done)) {
         r->lf.ph += freq * dt;
         if (r->lf.ph >= 1.0f) {
@@ -273,7 +273,8 @@ static void track_touch(int t, f32 bpm)
     depth = ((f32)ts->lfo[2] - 50.0f) * 0.02f;   /* bipolar -1..+1, 50 = 0 */
     if (t == (int)st.active_trk && eng_wheel > 0.0f)
         depth = clampf(depth + eng_wheel * 0.35f, -1.0f, 1.0f);
-    r->lfo_val = lfo * depth;
+    /* Smooth LFO output slightly across blocks so fast SPEED sweeps never zipper-clip filters */
+    r->lfo_val += (lfo * depth - r->lfo_val) * 0.40f;
     if (t == (int)st.active_trk) {
         lfo_out = r->lfo_val;
         lfo_ph_out = r->lf.ph;
@@ -473,7 +474,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     v->sample = (uint8_t)sample;
     v->seq = (uint8_t)seq;
     v->trk = vt;
-    v->flags = 0u;
+    v->flags = (uint8_t)(7u << VF_FTYPE_SHIFT);  /* uninitialized filter-type tag */
     if (mach_meta[inst].protect) v->flags |= VF_PROTECT;
     if (drum_bus) v->flags |= VF_DRUM_BUS;
     sq_gate[v->idx] = 0u;
@@ -502,8 +503,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         Blk nb = trun[t].b;
         nb.algo = sample;
         for (j = 0; j < 4; j++)
-            if (voice_lk[v->idx][j] != 0xFFu)
-                nb.k[j] = (f32)voice_lk[v->idx][j] * 0.01f;
+            nb.k[j] = (f32)(voice_lk[v->idx][j] != 0xFFu ? voice_lk[v->idx][j] : tr->strip.src[j]) * 0.01f;
         insts[inst]->note(v, &nb);
     }
     v->serial++;
@@ -991,16 +991,27 @@ H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
     f32 cut_n = j->flt_cut + j->flt_env_amt * v->env * 0.65f;
     f32 reso = j->flt_reso;
     f32 drv = j->drive;
-    uint8_t ftype = j->flt_type;
+    uint8_t ftype = j->flt_type < FLT_NTYPES ? j->flt_type : FLT_LP2;
+    uint8_t prev_ft = (uint8_t)((v->flags & VF_FTYPE_MASK) >> VF_FTYPE_SHIFT);
     int need_flt = 1;
     int i;
+
+    /* Click-free filter-type switch while holding notes: clear resonant integrators + declick */
+    if (prev_ft != ftype) {
+        v->flags = (uint8_t)((v->flags & (uint8_t)~VF_FTYPE_MASK) | ((ftype & 7u) << VF_FTYPE_SHIFT));
+        if (prev_ft < FLT_NTYPES) {
+            v->flt_s[0] = v->flt_s[1] = v->flt_s[2] = v->flt_s[3] = 0.0f;
+            v->declick = 1;
+        }
+    }
 
     if (ftype == FLT_LP2 && cut_n >= 0.995f && reso <= 0.01f)
         need_flt = 0;
 
     if (need_flt) {
         Svf f;
-        f32 q = 0.7071f + reso * reso * 8.5f;
+        f32 q = 0.7071f + reso * reso * 7.2f;
+        f32 rcomp = 1.0f / (1.0f + reso * 0.55f); /* tame high-Q resonant clipping */
         f32 s0 = v->flt_s[0], s1 = v->flt_s[1];
         f32 s2 = v->flt_s[2], s3 = v->flt_s[3];
 
@@ -1024,24 +1035,24 @@ H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
                 SVF_TICK(f, st0, x, lp, bp);
                 s0 = st0[0]; s1 = st0[1];
                 hp = x - f.k * bp - lp;
-                y = is_hp > 0.5f ? hp : lp;
+                y = softclip((is_hp > 0.5f ? hp : lp) * rcomp);
                 buf[i] = x + (y - x) * wet;
             }
         } else {
             f32 fc = 28.0f * exp2fx(clampf(cut_n, 0.0f, 1.0f) * 9.33f); /* 28 Hz .. 18 kHz */
             svf_set(&f, fc, q, j->b->isr);
             if (ftype == FLT_LP4) {
-                /* 24 dB/oct 2-stage cascaded ZDF SVF with gentle saturation between stages */
+                /* 24 dB/oct 2-stage cascaded ZDF SVF with warm inter-stage softclip */
                 for (i = 0; i < n; i++) {
                     f32 lp, bp, lp2, bp2;
                     f32 st0[2] = {s0, s1}, st1[2] = {s2, s3};
                     SVF_TICK(f, st0, buf[i], lp, bp);
                     s0 = st0[0]; s1 = st0[1];
-                    lp = softclip(lp * 1.15f) * (1.0f / 1.15f);
+                    lp = softclip(lp * rcomp);
                     SVF_TICK(f, st1, lp, lp2, bp2);
                     s2 = st1[0]; s3 = st1[1];
                     (void)bp; (void)bp2;
-                    buf[i] = lp2;
+                    buf[i] = softclip(lp2 * rcomp);
                 }
             } else if (ftype == FLT_BP) {
                 for (i = 0; i < n; i++) {
@@ -1050,7 +1061,7 @@ H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
                     SVF_TICK(f, st0, buf[i], lp, bp);
                     s0 = st0[0]; s1 = st0[1];
                     (void)lp;
-                    buf[i] = bp;
+                    buf[i] = softclip(bp * rcomp);
                 }
             } else if (ftype == FLT_HP2) {
                 for (i = 0; i < n; i++) {
@@ -1058,7 +1069,7 @@ H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
                     f32 st0[2] = {s0, s1};
                     SVF_TICK(f, st0, x, lp, bp);
                     s0 = st0[0]; s1 = st0[1];
-                    buf[i] = x - f.k * bp - lp;
+                    buf[i] = softclip((x - f.k * bp - lp) * rcomp);
                 }
             } else { /* FLT_LP2 */
                 for (i = 0; i < n; i++) {
@@ -1067,7 +1078,7 @@ H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
                     SVF_TICK(f, st0, buf[i], lp, bp);
                     s0 = st0[0]; s1 = st0[1];
                     (void)bp;
-                    buf[i] = lp;
+                    buf[i] = softclip(lp * rcomp);
                 }
             }
         }

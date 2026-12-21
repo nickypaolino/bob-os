@@ -120,6 +120,9 @@ typedef struct InstParams {
 #define H1_VERSION_8_SIZE  sizeof(H1Old)
 #define H1_VERSION_10_SIZE sizeof(H1V10)
 #define H1_VERSION_11_SIZE sizeof(H1V11)
+#define H1_VERSION_12_PREV_SIZE offsetof(H1State, trk_ov_mask)
+#define VF_FTYPE_SHIFT 5u
+#define VF_FTYPE_MASK  (7u << VF_FTYPE_SHIFT)
 
 typedef struct H1OldLayer {
     uint8_t part, open, knob[4], env[4], lfo[4], rsv[2];
@@ -189,7 +192,16 @@ typedef struct H1State {
     uint8_t chromatic;           /* 0/1 BK11 chromatic mode */
     uint8_t v08_pad[2];
     TrackStrip trk[NTRK];        /* per-track standalone/default strip synced with active pattern */
+    uint8_t trk_ov_mask;         /* bit t: State v12 holds newer track edit than saved Song */
+    uint8_t trk_ov_flags;        /* bit 0: skip auto-loading old Song on boot (set by ALL RESET) */
+    uint8_t trk_ov_inst[NTRK];   /* per-track machine override */
+    uint8_t trk_ov_algo[NTRK];   /* per-track sample/algo override */
+    uint8_t trk_ov_lvl[NTRK];    /* per-track level override (0..100) */
+    uint8_t trk_ov_pad[2];
 } H1State;
+
+void h1_state_apply_ov(void);    /* applies st.trk_ov_mask onto Pattern A after song boot */
+void h1_state_touch(void);       /* marks State v12 dirty for auto-save */
 
 #define KNOBS(inst, algo) (st.knob[inst][(uint32_t)(algo) < NALGO ? (uint32_t)(algo) : 0u])
 #define KNOBS_NOW(inst) KNOBS(inst, st.ip[inst].algo < NALGO ? st.ip[inst].algo : 0u)

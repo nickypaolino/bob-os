@@ -38,12 +38,14 @@ static void o_fit(f32 cx, f32 y, const char *s, f32 sz, f32 maxw, f32 a, int ali
     g_text(cx, y, s, sz, maxf(1.2f, sz * 0.13f), a, align);
 }
 
+/* Fast axis-aligned OLED box using g_rect (0 sqrtfx, ~15x faster than 4x g_line!) */
 static void o_box(f32 x, f32 y, f32 w, f32 h, f32 lw, f32 a)
 {
-    g_line(x, y, x + w, y, lw, a);
-    g_line(x + w, y, x + w, y + h, lw, a);
-    g_line(x + w, y + h, x, y + h, lw, a);
-    g_line(x, y + h, x, y, lw, a);
+    f32 t = maxf(1.0f, lw);
+    g_rect(x, y, w, t, a);
+    g_rect(x, y + h - t, w, t, a);
+    g_rect(x, y, t, h, a);
+    g_rect(x + w - t, y, t, h, a);
 }
 
 /* Inverted high-contrast Elektron pill badge (pure solid ink box + black G_PAINT cutout text) */
@@ -92,7 +94,7 @@ static void draw_dtsmp_canvas(const Vis *vis, const SeqTrack *tr, int active_trk
 
     /* Framed waveform box + centerline */
     o_box(bx, by, bw, bh, 1.0f, 0.36f);
-    g_line(bx + 2.0f, cy, bx + bw - 2.0f, cy, 1.0f, 0.18f);
+    g_rect(bx + 2.0f, cy, bw - 4.0f, 1.0f, 0.18f);
 
     /* 110 interpolated peak columns (2 px pitch) -> crisp Elektron OLED silhouette in <0.15 ms */
     for (col = 0; col < 110; col++) {
@@ -104,17 +106,17 @@ static void draw_dtsmp_canvas(const Vis *vis, const SeqTrack *tr, int active_trk
         f32 px = bx + 4.0f + (f32)col * 2.0f;
         f32 h = maxf(1.5f, amp * hh);
         int in_win = (px >= sx - 0.5f) && (px <= ex + 0.5f);
-        g_vspan((int)px, cy - h, cy + h, in_win ? 0.88f : 0.24f);
+        g_vspan((int)px, cy - h, cy + h, in_win ? 0.88f : 0.16f);
     }
 
-    /* START and LEN/LOOP vertical brackets */
-    g_line(sx, by + 3.0f, sx, by + bh - 3.0f, 1.6f, 1.0f);
-    g_line(sx, by + 3.0f, sx + 5.0f, by + 3.0f, 1.6f, 1.0f);
-    g_line(sx, by + bh - 3.0f, sx + 5.0f, by + bh - 3.0f, 1.6f, 1.0f);
+    /* START and LEN/LOOP vertical brackets (fast g_rect, zero g_line!) */
+    g_rect(sx, by + 3.0f, 2.0f, bh - 6.0f, 1.0f);
+    g_rect(sx, by + 3.0f, 6.0f, 2.0f, 1.0f);
+    g_rect(sx, by + bh - 5.0f, 6.0f, 2.0f, 1.0f);
     if (!loop_on) {
-        g_line(ex, by + 3.0f, ex, by + bh - 3.0f, 1.4f, 0.85f);
-        g_line(ex - 5.0f, by + 3.0f, ex, by + 3.0f, 1.4f, 0.85f);
-        g_line(ex - 5.0f, by + bh - 3.0f, ex, by + bh - 3.0f, 1.4f, 0.85f);
+        g_rect(ex - 1.0f, by + 3.0f, 2.0f, bh - 6.0f, 0.85f);
+        g_rect(ex - 5.0f, by + 3.0f, 6.0f, 2.0f, 0.85f);
+        g_rect(ex - 5.0f, by + bh - 5.0f, 6.0f, 2.0f, 0.85f);
     } else if (!is_scw) {
         g_mode(G_PAINT);
         g_rect(bx + bw - 36.0f, by + 3.0f, 33.0f, 13.0f, 0.0f);
@@ -122,12 +124,12 @@ static void draw_dtsmp_canvas(const Vis *vis, const SeqTrack *tr, int active_trk
         o_fit(bx + bw - 6.0f, by + 6.0f, "LOOP", 8.0f, 30.0f, 0.90f, 2);
     }
 
-    /* Live playhead tick for active track */
+    /* Live playhead tick for active track (clamped cleanly inside [sx, ex]) */
     for (i = 0; i < NVOICE; i++) {
         if (vis->v[i].on && vis->v[i].trk == (uint8_t)active_trk) {
-            f32 px = bx + 4.0f + clampf(vis->v[i].progress, 0.0f, 1.0f) * (bw - 8.0f);
-            g_line(px, by + 2.0f, px, by + bh - 2.0f, 2.2f, 1.0f);
-            g_disc(px, by + 6.0f, 2.5f, 1.0f);
+            f32 px = clampf(bx + 4.0f + clampf(vis->v[i].progress, 0.0f, 1.0f) * (bw - 8.0f), sx, ex);
+            g_rect(px - 1.0f, by + 2.0f, 2.0f, bh - 4.0f, 1.0f);
+            g_rect(px - 2.0f, by + 4.0f, 4.0f, 4.0f, 1.0f);
             break;
         }
     }
@@ -146,40 +148,46 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr)
     o_fit(8.0f, 48.0f, h1_algo_name(inst, algo), 10.5f, 154.0f, 0.96f, 0);
     o_fit(232.0f, 49.0f, tr->drum_bus ? "DRUM" : "SYNTH", 9.0f, 64.0f, 0.62f, 2);
 
-    /* Upper half: 112-pt live decimated oscilloscope trace */
+    /* Upper half: 110-pt live decimated oscilloscope via fast g_vspan (~12x faster than g_line!) */
     o_box(bx, sy, sw, sh, 1.0f, 0.34f);
-    g_line(bx + 2.0f, scy, bx + sw - 2.0f, scy, 1.0f, 0.16f);
+    g_rect(bx + 2.0f, scy, sw - 4.0f, 1.0f, 0.16f);
     if (vis->scope) {
-        f32 px = bx + 4.0f, py = scy;
+        f32 py = scy;
         for (i = 0; i < 110; i++) {
             int idx = (vis->scope_pos + i * 4) & (SCOPE_N - 1);
-            f32 x = bx + 4.0f + (f32)i * 2.0f;
+            int x = (int)(bx + 4.0f) + i * 2;
             f32 y = scy - clampf(vis->scope[idx] * 1.4f, -1.0f, 1.0f) * (sh * 0.44f);
-            if (i > 0) g_line(px, py, x, y, 1.5f, 0.92f);
-            px = x; py = y;
+            f32 ya = (i > 0 && py < y) ? py : y;
+            f32 yb = (i > 0 && py > y) ? py : y;
+            g_vspan(x, ya - 0.8f, yb + 0.8f, 0.92f);
+            g_vspan(x + 1, y - 0.6f, y + 0.6f, 0.85f);
+            py = y;
         }
     }
 
     /* Lower half: machine-specific Elektron vector glyph */
     o_box(bx, gy, sw, gh, 1.0f, 0.28f);
     if (inst == MACH_BD_ANALOG) {
-        /* Pitch sweep curve */
-        f32 px = bx + 12.0f, py = gy + 10.0f;
-        for (i = 1; i <= 24; i++) {
-            f32 u = (f32)i * (1.0f / 24.0f);
-            f32 x = bx + 12.0f + u * (sw - 24.0f);
+        /* Pitch sweep curve via fast g_vspan */
+        f32 py = gy + 10.0f;
+        for (i = 0; i < 100; i++) {
+            f32 u = (f32)i * (1.0f / 99.0f);
+            int x = (int)(bx + 14.0f) + i * 2;
             f32 y = gy + gh - 8.0f - (gh - 18.0f) * exp2fx(-u * (2.5f + vis->k[1] * 4.0f));
-            g_line(px, py, x, y, 1.8f, 0.90f);
-            px = x; py = y;
+            f32 ya = (i > 0 && py < y) ? py : y;
+            f32 yb = (i > 0 && py > y) ? py : y;
+            g_vspan(x, ya - 0.9f, yb + 0.9f, 0.90f);
+            g_vspan(x + 1, y - 0.7f, y + 0.7f, 0.85f);
+            py = y;
         }
     } else if (inst == MACH_FM_4OP) {
         /* 4-Operator FM routing boxes */
         for (i = 0; i < 4; i++) {
             f32 ox = bx + 18.0f + (f32)i * 52.0f;
             char lb[4] = {'O', 'P', (char)('1' + i), 0};
-            o_box(ox, gy + 14.0f, 36.0f, 26.0f, 1.4f, 0.85f);
+            o_box(ox, gy + 14.0f, 36.0f, 26.0f, 1.0f, 0.85f);
             o_fit(ox + 18.0f, gy + 22.0f, lb, 9.0f, 30.0f, 0.90f, 1);
-            if (i < 3) g_line(ox + 36.0f, gy + 27.0f, ox + 52.0f, gy + 27.0f, 1.4f, 0.65f);
+            if (i < 3) g_rect(ox + 36.0f, gy + 26.0f, 16.0f, 2.0f, 0.65f);
         }
     } else if (inst == MACH_DUB_CHORD) {
         /* 4-note chord voicing bars */
@@ -233,7 +241,7 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         o_box(184.0f, 3.0f, 52.0f, 17.0f, 1.2f, 0.80f);
         o_fit(210.0f, 6.5f, buf, 10.0f, 46.0f, 0.92f, 1);
     }
-    g_line(4.0f, 23.0f, 236.0f, 23.0f, 1.0f, 0.28f);
+    g_rect(4.0f, 23.0f, 232.0f, 1.0f, 0.28f);
 
     /* Zone 2 (y = 25..44): 8-Track Telemetry Boxes [1..8] + Sidechain GR Meter */
     for (i = 0; i < SQ_NTRK; i++) {
@@ -263,7 +271,7 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         if (gr_amt > 0.01f)
             g_rect(216.0f, 29.0f, 17.0f * gr_amt, 9.0f, 0.95f);
     }
-    g_line(4.0f, 44.0f, 236.0f, 44.0f, 1.0f, 0.26f);
+    g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.26f);
 
     /* Zone 3 (y = 45..182): Context-Adaptive Waveform / Machine Canvas */
     if (tr->inst == MACH_DT_SMP)
@@ -272,24 +280,26 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         draw_machine_canvas(vis, tr);
 
     /* Zone 4 (y = 183..239): 4-Encoder Elektron Strip (K1..K4) */
-    g_line(4.0f, 184.0f, 236.0f, 184.0f, 1.2f, 0.34f);
+    g_rect(4.0f, 184.0f, 232.0f, 1.0f, 0.34f);
     for (i = 0; i < 4; i++) {
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 bx0 = cx - 24.0f;
         int v = tr->strip.src[i];
         f32 frac = (f32)v * 0.01f;
-        g_line(bx0, 191.0f, bx0 + 48.0f, 191.0f, 2.2f, 0.28f);
+        g_rect(bx0, 190.0f, 48.0f, 2.0f, 0.28f);
         if (tr->inst == MACH_DT_SMP && i == 0) {
             /* Bipolar TUNE bar from center */
             f32 mid = bx0 + 24.0f;
+            f32 ex_b = bx0 + 48.0f * frac;
             int st_v = ((v - 50) * 24 + (v >= 50 ? 25 : -25)) / 50;
-            g_line(mid, 188.0f, mid, 194.0f, 1.4f, 0.65f);
-            g_line(mid, 191.0f, bx0 + 48.0f * frac, 191.0f, 4.2f, 1.0f);
+            g_rect(mid - 0.5f, 188.0f, 1.5f, 6.0f, 0.65f);
+            if (ex_b >= mid) g_rect(mid, 189.0f, maxf(1.5f, ex_b - mid), 4.0f, 1.0f);
+            else             g_rect(ex_b, 189.0f, maxf(1.5f, mid - ex_b), 4.0f, 1.0f);
             p = buf;
             if (st_v > 0) *p++ = '+';
             o_puti(p, st_v);
         } else {
-            g_line(bx0, 191.0f, bx0 + 48.0f * frac, 191.0f, 4.2f, 1.0f);
+            if (frac > 0.01f) g_rect(bx0, 189.0f, 48.0f * frac, 4.0f, 1.0f);
             if (tr->inst == MACH_DT_SMP && i == 2 && (v >= 91 || dtsmp_sample_is_scw(tr->algo)))
                 o_puts(buf, "LOOP");
             else
@@ -313,14 +323,14 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro)
     int ftype = ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2;
     int i;
 
-    /* Left: Live ZDF SVF Frequency Response Curve */
+    /* Left: Live ZDF SVF Frequency Response Curve (fast g_vspan, zero g_line!) */
     o_box(fx, fy, fw, fh, 1.0f, 0.30f * fa);
     {
-        f32 px = fx + 4.0f, py = fy + fh - 16.0f;
+        f32 py = fy + fh - 16.0f;
         f32 base_y = fy + 44.0f, floor_y = fy + fh - 8.0f;
-        for (i = 0; i <= 28; i++) {
-            f32 u = (f32)i * (1.0f / 28.0f);
-            f32 x = fx + 4.0f + u * (fw - 8.0f);
+        for (i = 0; i <= 55; i++) {
+            f32 u = (f32)i * (1.0f / 55.0f);
+            int x = (int)(fx + 4.0f) + i * 2;
             f32 resp = 0.0f, d, peak;
             if (ftype == FLT_DJ) {
                 f32 dc = cut < 0.5f ? cut * 2.0f : (cut - 0.5f) * 2.0f;
@@ -348,18 +358,22 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro)
             peak = res * 0.42f / (1.0f + d * d * 180.0f);
             {
                 f32 y = lerpf(floor_y, base_y - 26.0f, clampf(resp + peak, 0.0f, 1.0f));
-                if (i > 0) g_line(px, py, x, y, 2.0f, fa);
-                px = x; py = y;
+                f32 ya = (i > 0 && py < y) ? py : y;
+                f32 yb = (i > 0 && py > y) ? py : y;
+                g_vspan(x, ya - 1.0f, yb + 1.0f, fa);
+                g_vspan(x + 1, y - 0.8f, y + 0.8f, fa);
+                py = y;
             }
         }
         /* Cutoff vertical tick + filter env sweep bar */
         {
             f32 cx = fx + 4.0f + cut * (fw - 8.0f);
-            g_line(cx, fy + 6.0f, cx, fy + fh - 6.0f, 1.0f, 0.45f * fa);
+            g_rect(cx, fy + 6.0f, 1.0f, fh - 12.0f, 0.45f * fa);
             if (absf(fenv) > 0.04f) {
                 f32 tx = clampf(cx + fenv * 34.0f, fx + 6.0f, fx + fw - 6.0f);
-                g_line(cx, fy + 16.0f, tx, fy + 16.0f, 2.2f, fa);
-                g_disc(tx, fy + 16.0f, 2.6f, fa);
+                f32 x0 = cx < tx ? cx : tx;
+                g_rect(x0, fy + 15.0f, absf(tx - cx) + 1.0f, 2.0f, fa);
+                g_rect(tx - 2.0f, fy + 14.0f, 4.0f, 4.0f, fa);
             }
         }
     }
@@ -398,42 +412,47 @@ SMALL void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32
     f32 depth = ((f32)ts->lfo[2] - 50.0f) * 0.02f;
     int wave = ts->lfo[0];
     int mode = ts->lfo_mode < LFO_NMODES ? ts->lfo_mode : 0;
-    f32 px = bx + 6.0f, py = cy;
+    f32 py = cy;
     int i;
     (void)lfo_val;
 
     o_box(bx, by, bw, bh, 1.0f, 0.34f * intro);
-    g_line(bx + 2.0f, cy, bx + bw - 2.0f, cy, 1.0f, 0.18f * intro);
+    g_rect(bx + 2.0f, cy, bw - 4.0f, 1.0f, 0.18f * intro);
     o_inv_pill(bx + bw - 48.0f, by + 5.0f, 43.0f, 14.0f, LMODE_NM[mode], 8.5f);
 
-    for (i = 0; i <= 52; i++) {
-        f32 p = (f32)i * (1.0f / 52.0f);
+    for (i = 0; i <= 105; i++) {
+        f32 p = (f32)i * (1.0f / 105.0f);
         f32 v;
-        f32 x = bx + 6.0f + p * (bw - 12.0f), y;
+        int x = (int)(bx + 6.0f) + i * 2;
+        f32 y, ya, yb;
         switch (wave) {
         case 1: v = 4.0f * absf(p - 0.5f) - 1.0f; break;
         case 2: v = 1.0f - 2.0f * p; break;
         case 3: v = p < 0.5f ? 1.0f : -1.0f; break;
-        case 4: v = ((i / 6) & 1) ? 0.7f : -0.55f; break;
+        case 4: v = ((i / 12) & 1) ? 0.7f : -0.55f; break;
         case 5: v = sin_turns(p) * 0.6f + sin_turns(p * 2.3f + 0.2f) * 0.35f; break;
         default: v = sin_turns(p); break;
         }
         y = cy - v * (bh * 0.38f) * (absf(depth) < 0.08f ? 0.30f : clampf(depth, -1.0f, 1.0f));
-        if (i > 0) g_line(px, py, x, y, 2.0f, intro);
-        px = x; py = y;
+        ya = (i > 0 && py < y) ? py : y;
+        yb = (i > 0 && py > y) ? py : y;
+        g_vspan(x, ya - 1.0f, yb + 1.0f, intro);
+        g_vspan(x + 1, y - 0.8f, y + 0.8f, intro);
+        py = y;
     }
-    /* Moving phase dot */
+    /* Moving phase cursor */
     {
         f32 mp = clampf(lfo_ph, 0.0f, 1.0f);
         f32 dx = bx + 6.0f + mp * (bw - 12.0f);
-        g_line(dx, by + 4.0f, dx, by + bh - 4.0f, 1.0f, 0.45f * intro);
-        g_disc(dx, cy - clampf(lfo_val, -1.0f, 1.0f) * (bh * 0.38f), 4.0f, intro);
+        f32 dy = cy - clampf(lfo_val, -1.0f, 1.0f) * (bh * 0.38f);
+        g_rect(dx, by + 4.0f, 1.0f, bh - 8.0f, 0.45f * intro);
+        g_rect(dx - 3.0f, dy - 3.0f, 6.0f, 6.0f, intro);
     }
 
     /* Bipolar depth meter bar below box (y = 152..172) */
     g_text(8.0f, 157.0f, "DEPTH", 9.0f, 1.25f, 0.70f * intro, 0);
     o_box(60.0f, 155.0f, 172.0f, 14.0f, 1.0f, 0.40f * intro);
-    g_line(146.0f, 155.0f, 146.0f, 169.0f, 1.4f, 0.65f * intro);
+    g_rect(146.0f, 155.0f, 1.5f, 14.0f, 0.65f * intro);
     if (absf(depth) > 0.01f) {
         f32 w = absf(depth) * 82.0f;
         f32 sx = depth >= 0.0f ? 146.0f : 146.0f - w;

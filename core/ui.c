@@ -80,12 +80,25 @@ static TrackStrip *active_strip(void)
     return &st.trk[t];
 }
 
+static void record_trk_ov(const SeqPat *p, uint8_t t)
+{
+    const SeqTrack *tr;
+    t &= 7u;
+    tr = &p->trk[t];
+    st.trk_ov_mask |= (uint8_t)(1u << t);
+    st.trk_ov_inst[t] = tr->inst;
+    st.trk_ov_algo[t] = tr->algo;
+    st.trk_ov_lvl[t] = tr->level;
+    st.trk[t] = tr->strip;
+}
+
 static void commit_active_strip(void)
 {
     uint8_t p = ui_seq_pat();
     uint8_t t = st.active_trk & 7u;
     SeqPat *ep = seq_edit_pat(p);
     ep->trk[t].strip = st.trk[t];
+    if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
 }
 
@@ -296,7 +309,7 @@ static APART void seq_page(int btn)
     }
     if (ui_seq_away() && btn == H1_BTN_ENV) {
         if (page == PG_FLTR) { page = PG_HOME; open_page(PG_ENV); return; }
-        if (page == PG_ENV)  { ui_seq_return(); page = PG_HOME; return; }
+        if (page == PG_ENV)  { page = PG_HOME; open_page(PG_FLTR); return; }
     }
     if (ui_seq_away() && btn == H1_BTN_ARP) {
         if (page == PG_ARP)  { page = PG_HOME; open_page(PG_KEYS); return; }
@@ -463,6 +476,7 @@ SMALL static void set_active_trk_vol(int v)
     char tb[28], *d;
     v = iclamp(v, 0, 100);
     ep->trk[t].level = (uint8_t)v;
+    if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
     st.ip[ep->trk[t].inst].mix[IP_CUT] = (uint8_t)(100 - v);
     mark_dirty();
@@ -542,6 +556,9 @@ static APART void do_reset(int mode)
         st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
         st.glo[0] = 120; st.glo[1] = 0; st.glo[2] = 50; st.glo[3] = 100;
         st.octave = 0; st.hud = 0; st.active_trk = 0; st.chromatic = 0;
+        st.trk_ov_mask = 0u;
+        st.trk_ov_flags = 1u;                    /* boot clean into V08 Digitakt kit until a song is saved/loaded */
+        for (i = 0; i < H1_NKEYS; i++) key_down[i] = 0u;
         for (i = 0; i < NOPT; i++) opt[i] = i == OPT_TRANS ? TRANS_MID : 0;
         opt_pack();
         seq_init();
@@ -715,9 +732,9 @@ SMALL void h1_button(int btn, int down)
         ui_seq_open_tracks(1);
         page = PG_HOME;
         break;
-    case H1_BTN_ENV:                             /* 2-Pill FLTR | AMP toggle */
+    case H1_BTN_ENV:                             /* 2-Pill FLTR <-> AMP rotation (HOME exits) */
         if (page == PG_FLTR) { page = PG_HOME; open_page(PG_ENV); }
-        else if (page == PG_ENV) page = PG_HOME;
+        else if (page == PG_ENV) { page = PG_HOME; open_page(PG_FLTR); }
         else open_page(PG_FLTR);
         break;
     case H1_BTN_LFO:
@@ -790,7 +807,9 @@ static APART void holds(void)
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
         btn_fired[H1_BTN_GLO] = 1;
     if ((btn_held & (1u << H1_BTN_HOME)) && btn_fired[H1_BTN_HOME] != 1 && now - btn_ms[H1_BTN_HOME] > 700u) {
+        int k;
         btn_fired[H1_BTN_HOME] = 1;
+        for (k = 0; k < H1_NKEYS; k++) key_down[k] = 0u;
         eng_post(EV_PANIC, 0);
         toast("HUSH", 0, 0, 0);
     }
@@ -820,6 +839,7 @@ SMALL static void set_track_algo(int a)
         ep->trk[t].drum_bus = is_scw ? 0u : 1u;
         ep->trk[t].vmode = is_scw ? VMODE_POLY : VMODE_MONO;
     }
+    if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
     sync_hand_from_track();
     toast(h1_algo_name(inst, a), 0, 0, 0);
@@ -832,6 +852,7 @@ SMALL static void set_track_machine(int ni)
     SeqPat *ep = seq_edit_pat(p);
     ni = (ni % NINST + NINST) % NINST;
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+    if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
     sync_hand_from_track();
     toast(insts[ni]->name, 0, 0, 0);
@@ -911,8 +932,11 @@ SMALL void h1_encoder(int enc, int d)
     }
     case H1_ENC_SELECT: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
+        int step = accel(H1_ENC_SELECT, d);
+        if (step > 3) step = 3;
+        else if (step < -3) step = -3;
         if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
-        set_active_trk_vol((int)tr->level + d);
+        set_active_trk_vol((int)tr->level + step);
         break;
     }
     default: {
@@ -1029,7 +1053,7 @@ SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
     f32 pw = 232.0f / (f32)n;
     int i;
-    g_line(4.0f, y + 15.0f, 236.0f, y + 15.0f, 1.0f, 0.26f);
+    g_rect(4.0f, y + 15.0f, 232.0f, 1.0f, 0.26f);
     for (i = 0; i < n; i++) {
         f32 x = 4.0f + (f32)i * pw, cx = x + pw * 0.5f;
         fit_text(cx, y, tabs[i], 10.0f, pw - 4.0f, i == cur ? 1.0f : 0.52f);
@@ -1062,7 +1086,7 @@ static SMALL void draw_toast(void)
     g_mode(G_PAINT);
     g_rect(0.0f, 24.0f, 240.0f, 20.0f, 0.0f);
     g_mode(G_MAX);
-    g_line(4.0f, 44.0f, 236.0f, 44.0f, 1.0f, 0.30f);
+    g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.30f);
     g_dim(a);
     fit_text(120.0f, 28.0f, txt, 11.5f, 224.0f, 1.0f);
     g_dim(1.0f);
@@ -1164,7 +1188,7 @@ static SMALL void draw_page(void)
     }
 
     /* Zone 3 Canvas: Graphic Curves for FLTR | AMP and LFO; clean sliders for other pages */
-    g_line(4.0f, 184.0f, 236.0f, 184.0f, 1.2f, 0.30f);
+    g_rect(4.0f, 184.0f, 232.0f, 1.0f, 0.30f);
     if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_fltr_amp_canvas(&tr->strip, page == PG_FLTR ? 0 : 1, intro);
     } else if (page == PG_LFO) {
@@ -1217,8 +1241,8 @@ static SMALL void draw_page(void)
         f32 bx0 = cx - 24.0f;
         f32 frac = col_target(page, i);
         g_dim(intro);
-        g_line(bx0, 191.0f, bx0 + 48.0f, 191.0f, 2.0f, 0.28f);
-        g_line(bx0, 191.0f, bx0 + 48.0f * frac, 191.0f, 3.8f, i == active_col ? 1.0f : 0.78f);
+        g_rect(bx0, 190.0f, 48.0f, 2.0f, 0.28f);
+        if (frac > 0.01f) g_rect(bx0, 189.0f, 48.0f * frac, 4.0f, i == active_col ? 1.0f : 0.78f);
         value_text(page, i, buf);
         fit_text(cx, 198.5f, pm->name, 9.5f, 52.0f, 0.68f);
         fit_text(cx, 217.0f, buf, 14.0f, 50.0f, 1.0f);
