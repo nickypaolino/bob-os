@@ -211,6 +211,7 @@ int main(void)
         /* 5. HOME State v12 track edits survive h1_song_boot() over an older saved Song v11! */
         {
             uint8_t saved_st[sizeof(H1State)];
+            const void *blob;
             uint32_t sz = 0;
             h1_song_boot();                      /* loads legacy Song v11: T5 (idx 4) is VA-POLY */
             CHECK(seq_live_pat(0)->trk[4].inst == MACH_VA_POLY, "Legacy Song v11 places VA-POLY on T5");
@@ -219,7 +220,8 @@ int main(void)
             h1_control_set(H1_ENC_PRESET, MACH_DT_SMP);
             h1_control_set(H1_ENC_ALGO, 91);     /* SCW 303SW */
             h1_control_set(H1_ENC_K1, 75);
-            memcpy(saved_st, h1_state(&sz), sz);
+            blob = h1_state(&sz);
+            memcpy(saved_st, blob, sz);
             /* Simulated cold reboot: h1_init -> h1_state_load -> h1_song_boot */
             h1_init(44100);
             h1_song_io(mem_rd, mem_wr, io_buf);
@@ -230,10 +232,17 @@ int main(void)
                   "HOME T5 edit survives h1_song_boot() without being overwritten by older Song v11");
             CHECK(seq_step_get(seq_live_pat(0), 0, 0) != 0,
                   "Saved Song steps remain intact alongside HOME track overlay");
+            /* Pass 1 State v12 (1116 B, pre-trk_ov_mask) loads cleanly with zeroed overlay fields */
+            saved_st[offsetof(H1State, trk_ov_mask)] = 0xFFu;
+            saved_st[offsetof(H1State, trk_ov_flags)] = 0xFFu;
+            CHECK(h1_state_load(saved_st, H1_VERSION_12_PREV_SIZE) == 0 &&
+                  st.trk_ov_mask == 0u && st.trk_ov_flags == 0u,
+                  "Pass 1 State v12 (1116 B) migrates cleanly with zeroed overlay fields");
             /* Simulated ALL RESET skips old V07 songs on boot */
             st.trk_ov_flags = 1u;
             st.trk_ov_mask = 0u;
-            memcpy(saved_st, h1_state(&sz), sz);
+            blob = h1_state(&sz);
+            memcpy(saved_st, blob, sz);
             h1_init(44100);
             h1_song_io(mem_rd, mem_wr, io_buf);
             CHECK(h1_state_load(saved_st, sz) == 0, "State v12 after ALL RESET loads");

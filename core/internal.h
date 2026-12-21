@@ -120,7 +120,7 @@ typedef struct InstParams {
 #define H1_VERSION_8_SIZE  sizeof(H1Old)
 #define H1_VERSION_10_SIZE sizeof(H1V10)
 #define H1_VERSION_11_SIZE sizeof(H1V11)
-#define H1_VERSION_12_PREV_SIZE offsetof(H1State, trk_ov_mask)
+#define H1_VERSION_12_PREV_SIZE ((offsetof(H1State, trk_ov_mask) + 3u) & ~3u)
 #define VF_FTYPE_SHIFT 5u
 #define VF_FTYPE_MASK  (7u << VF_FTYPE_SHIFT)
 

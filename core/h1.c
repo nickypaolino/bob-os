@@ -192,8 +192,11 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         return -1;
 
     if (was >= 12u) {
+        uint32_t copy_n = size == H1_VERSION_12_PREV_SIZE
+            ? (uint32_t)offsetof(H1State, trk_ov_mask)
+            : (uint32_t)sizeof st;
         defaults();
-        bytes(d, b, size < (uint32_t)sizeof st ? size : (uint32_t)sizeof st);
+        bytes(d, b, copy_n);
     } else {
         /* Migrate pre-V08 saved states (v4..v11) cleanly into State v12:
          * preserve global prefs (octave, keys, glo, seq click, rsv/options, master FX)
