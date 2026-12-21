@@ -56,7 +56,7 @@ static const char *const O_RECSTART[] = {"KEY", "PLAY"};
 /* in the order of the buttons that open them, reading the panel's two rows left to right */
 const PageDef pages[NPAGE] = {
     {"HOME", {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
-    {"FX", {{"TONE", PK_PCT, 100, 0, -50, 0}, {"ECHO", PK_PCT, 100, 0, 0, 0},
+    {"FX", {{"FLT", PK_PCT, 100, 0, -50, 0}, {"ECHO", PK_PCT, 100, 0, 0, 0},
             {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME}}},
     {"KEYS", {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 7, 0, 0, O_SCALE},
               {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}, {"KEY VEL", PK_ENUM, 7, 0, 0, O_KEYVEL}}},
@@ -833,6 +833,11 @@ static APART void do_reset(int mode)
         opt_pack();
         seq_init();
         ui_seq_init();
+        {
+            uint8_t z[5] = {1, 0, 3, 0, 50};     /* match NEW SONG defaults: ECHO=0, TIME=1/8, SPACE=0, FLT=50, W2 DRUMS TO FX */
+            eng_master_put(z);
+        }
+        eng_sc_drum_fx_set(1);
         eng_post(EV_PANIC, 0);
         toast("ALL RESET", 0, 0, 0, -1);
         mark_dirty();
@@ -1293,7 +1298,7 @@ SMALL void h1_encoder(int enc, int d)
         else {
             if (btn_held & (1u << H1_BTN_EDIT))
                 btn_fired[H1_BTN_EDIT] = 1;
-            set_inst_vol(INST_VOL(st.inst) + accel(enc, d));   /* SELECT is always volume on HOME and every standalone page */
+            set_inst_vol(INST_VOL(st.inst) + d);               /* SELECT is fine 1% volume (0..100) on HOME & standalone pages */
         }
         break;
     default: {

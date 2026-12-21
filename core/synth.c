@@ -214,21 +214,21 @@ static f32 load_s;
 static uint32_t load_t;
 void eng_load(int pct)
 {
-    load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.12f;
-    if (pct >= 98 && vcap > 6) {                 /* emergency overrun valve down to 6 only at genuine >=98% peak */
-        if (++load_t >= 3u) {
+    load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.10f;
+    if (pct >= 100 && vcap > 5) {                /* sustained real overrun valve down to 5 protects watchdog without yo-yoing */
+        if (++load_t >= 6u) {
             load_t = 0;
             vcap--;
         }
         return;
     }
     ++load_t;
-    if (load_t >= 12u && load_s > 86.0f && vcap > 8) {
+    if (load_t >= 18u && load_s > 88.0f && vcap > 8) {
         load_t = 0;
         vcap--;
-    } else if (load_t >= 20u) {
+    } else if (load_t >= 40u) {                  /* calm hysteresis: never oscillate vcap back and forth every beat */
         load_t = 0;
-        if (load_s < 72.0f && vcap < NVOICE)
+        if (load_s < 70.0f && vcap < NVOICE)
             vcap++;
     }
 }
@@ -411,34 +411,44 @@ static void voice_on_part(int note, int part, int seq, int lay, int vel)
         }
     }
     if (!v && !is_drum(inst)) {
-        /* Fair per-track synth stealing: count active voices per sequencer track so an excess voice
-         * from a polyphonic/chord track is always stolen before another track's sole sounding voice. */
+        /* Fair per-track synth stealing: count active voices per sequencer track + HOME hand overplay so playing
+         * chords from HOME never mutes running sequencer tracks, and chord tracks trim before single-note tracks. */
         uint8_t tcnt[SQ_NTRK] = {0};
+        int home_cnt = 0;
         int any_seq = (vt & VT_SEQ) != 0;
         for (i = lo; i < hi; i++)
-            if (voices[i].stage && (voices[i].trk & VT_SEQ)) {
-                tcnt[voices[i].trk & 7]++;
-                any_seq = 1;
+            if (voices[i].stage) {
+                if (voices[i].trk & VT_SEQ) {
+                    tcnt[voices[i].trk & 7]++;
+                    any_seq = 1;
+                } else {
+                    home_cnt++;
+                }
             }
         if (any_seq) {
             /* Rank (lower = stolen first):
-             *   0: releasing voice on a track holding >= 2 voices
-             *   1: releasing voice on any track
-             *   2: held voice on a track holding >= 2 voices (steal from busiest track first)
-             *   3: held voice on any track (last resort) */
+             *   0: releasing voice on HOME or a track holding >= 2 voices
+             *   1: releasing voice on a single-voice track
+             *   2: held HOME voice when HOME already has >= 2 voices (protects running SEQ tracks from HOME chords!)
+             *   3: held voice on a track holding >= 2 voices (steal from busiest track first)
+             *   4: sole held HOME voice
+             *   5: sole held voice of a sequencer track (absolute last resort) */
             int best_rank = 99, best_cnt = -1;
             uint32_t best_st = 0xFFFFFFFFu;
             for (i = lo; i < hi; i++) {
-                int c, rank;
+                int is_sq, c, rank;
                 if (!voices[i].stage) continue;
-                c = (voices[i].trk & VT_SEQ) ? (int)tcnt[voices[i].trk & 7] : 2;
+                is_sq = (voices[i].trk & VT_SEQ) != 0;
+                c = is_sq ? (int)tcnt[voices[i].trk & 7] : home_cnt;
                 if (!voices[i].gate)
-                    rank = (c >= 2) ? 0 : 1;
+                    rank = (!is_sq || c >= 2) ? 0 : 1;
+                else if (!is_sq)
+                    rank = (c >= 2) ? 2 : 4;
                 else
-                    rank = (c >= 2) ? 2 : 3;
+                    rank = (c >= 2) ? 3 : 5;
                 if (rank < best_rank ||
-                    (rank == best_rank && rank == 2 && c > best_cnt) ||
-                    (rank == best_rank && (rank != 2 || c == best_cnt) && voices[i].stamp < best_st)) {
+                    (rank == best_rank && rank == 3 && c > best_cnt) ||
+                    (rank == best_rank && (rank != 3 || c == best_cnt) && voices[i].stamp < best_st)) {
                     best_rank = rank;
                     best_cnt = c;
                     best_st = voices[i].stamp;
@@ -2590,12 +2600,28 @@ static void block(f32 *L, f32 *R)
         }
         fast_rel = n > vcap || load_s > 86.0f;
         while (sg > scap) {
-            int vic = -1;
+            /* Fair shedding: trim excess HOME overplay & chord tracks first — never mute sole sequencer track voices */
+            uint8_t tcnt[SQ_NTRK] = {0};
+            int home_cnt = 0, vic = -1, best_rank = 99, best_cnt = -1;
             uint32_t best_st = 0xFFFFFFFFu;
             for (i = 0; i < NSYN; i++)
-                if (voices[i].stage && voices[i].gate && voices[i].stamp < best_st) {
-                    best_st = voices[i].stamp; vic = i;
+                if (voices[i].stage && voices[i].gate) {
+                    if (voices[i].trk & VT_SEQ) tcnt[voices[i].trk & 7]++;
+                    else home_cnt++;
                 }
+            for (i = 0; i < NSYN; i++) {
+                int is_sq, c, rank;
+                if (!voices[i].stage || !voices[i].gate) continue;
+                is_sq = (voices[i].trk & VT_SEQ) != 0;
+                c = is_sq ? (int)tcnt[voices[i].trk & 7] : home_cnt;
+                if (!is_sq) rank = (c >= 2) ? 0 : 2;
+                else        rank = (c >= 2) ? 1 : 3;
+                if (rank < best_rank ||
+                    (rank == best_rank && rank == 1 && c > best_cnt) ||
+                    (rank == best_rank && (rank != 1 || c == best_cnt) && voices[i].stamp < best_st)) {
+                    best_rank = rank; best_cnt = c; best_st = voices[i].stamp; vic = i;
+                }
+            }
             if (vic < 0) break;
             voices[vic].gate = 0;
             voices[vic].stage = 4;
@@ -2624,6 +2650,11 @@ static void block(f32 *L, f32 *R)
         if (sq_was != sq_now)
             locks_off();
         if (sq_now) {                            /* one player at a time: the old loop and steps stop for this one */
+            if (sq_paused) {                     /* clean resume after dry pause: flush DC blockers & idle voice gain latch */
+                sub_l = sub_r = sc_sub_l = sc_sub_r = 0.0f;
+                for (i = 0; i < NVOICE; i++)
+                    if (!voices[i].stage) v_gain_ok[i] = 0u;
+            }
             sq_paused = 0;
             if (step_playing)
                 step_stop();
@@ -2737,12 +2768,18 @@ static void block(f32 *L, f32 *R)
      * voices across Core 0 (~45%) and Core 2 (~55%) using measured per-instrument cost weights (LPT). */
     {
         static const uint8_t INST_COST[NINST] = {
-            5, 5, 3, 5, 4, 2, 9, 7, 8, 5, 5, 4, 3, 5  /* COZY..TILT (BONK=9, TWANG=8, URCHIN=7, TILT=5) */
+            5, 5, 4, 5, 4, 3, 9, 7, 8, 6, 6, 4, 7, 6  /* COZY..TILT (BONK=9, TWANG=8, URCHIN=7, TURBO=7, LAVA=6, KNOT=6, TILT=6) */
         };
         uint32_t batched_inst = 0, batched_all = 0, batched_vmask[NINST];
         uint32_t c2_other = 0;
         int total_bv = 0;
-        f32 kslide = onepole_k(5.0f / bpm, SR / (f32)CTRL);
+        static f32 kslide_c, kslide_bpm_c = -1.0f;
+        f32 kslide;
+        if (bpm != kslide_bpm_c) {
+            kslide_bpm_c = bpm;
+            kslide_c = onepole_k(5.0f / bpm, SR / (f32)CTRL);
+        }
+        kslide = kslide_c;
         for (inst = 0; inst < NINST; inst++) {
             int key0 = -1, multi = 0, cnt = 0;
             uint32_t vm = 0;
@@ -3472,7 +3509,7 @@ SMALL void eng_init(uint32_t sample_rate)
     sc_sub_l = sc_sub_r = 0.0f;
     sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
     fx_set_dry_tap(0);
-    sc.src = 0; sc.thresh = exp2fx((20.0f - 40.0f) * 0.1661f); sc.ratio = 4.0f; sc.attack_ms = 0.8f; sc.release_ms = 110.0f; sc.mix = 0.0f;
+    sc.src = 0; sc.thresh = exp2fx((16.0f - 40.0f) * 0.1661f); sc.ratio = 6.0f; sc.attack_ms = 0.8f; sc.release_ms = 110.0f; sc.mix = 0.0f;
     punch_mask = 0;
     lay_fx_on = mfx_set = mfx_open = 0;
     mfx_tail = 0;

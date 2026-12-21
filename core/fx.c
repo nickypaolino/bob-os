@@ -169,11 +169,14 @@ H1_INL f32 log2fx(f32 x)
 }
 
 static f32 sc_mx;                                /* MIX as it eases to the knob: a detent must not step the sound */
+static f32 sc_ka_c, sc_kr_c, sc_kg_c, sc_att_c = -1.0f, sc_rel_c = -1.0f;
 void fx_sc_init(void)
 {
     sc_env = sc_mx = 0.0f;
     sc_gs = 1.0f;
     sc_gr = 1.0f;
+    sc_att_c = sc_rel_c = -1.0f;
+    sc_kg_c = 0.0f;
 }
 
 f32 fx_sc_gr(void) { return sc_gr; }
@@ -184,9 +187,13 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 thresh = clampf(p->thresh, 0.01f, 1.0f);
     f32 ratio = clampf(p->ratio, 1.0f, 20.0f);
     f32 mix = sc_mx, mix_to = sat(p->mix);
-    f32 ka = onepole_k(clampf(p->attack_ms, 0.25f, 100.0f) * 0.001f, SRf);
-    f32 kr = onepole_k(clampf(p->release_ms, 10.0f, 1000.0f) * 0.001f, SRf);
-    f32 kg = onepole_k(0.0055f, SRf);            /* 5.5 ms linear gain smoother: zero click/rip on pads & verb */
+    f32 att = clampf(p->attack_ms, 0.25f, 100.0f);
+    f32 rel = clampf(p->release_ms, 10.0f, 1000.0f);
+    f32 ka, kr, kg;
+    if (att != sc_att_c) { sc_att_c = att; sc_ka_c = onepole_k(att * 0.001f, SRf); }
+    if (rel != sc_rel_c) { sc_rel_c = rel; sc_kr_c = onepole_k(rel * 0.001f, SRf); }
+    if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0055f, SRf); /* 5.5 ms linear gain smoother: zero click/rip on pads & verb */
+    ka = sc_ka_c; kr = sc_kr_c; kg = sc_kg_c;
     f32 slope = 1.0f - 1.0f / ratio;
     f32 env = sc_env, gs = sc_gs, g = 1.0f, last_wg = 1.0f;
     int n;
@@ -217,6 +224,8 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
 static f32 tone_k_s, tone_w_s;
 static f32 sc_tk_s, sc_tw_s;
 static uint8_t tone_m_s, sc_tm_s;
+static uint8_t tone_fx3_c = 0xFFu, tone_mode_c;
+static f32 tone_kt_c, tone_wt_c;
 
 void fx_init(f32 sr)
 {
@@ -225,6 +234,7 @@ void fx_init(f32 sr)
     SRf = sr;
     tone_k_s = tone_w_s = sc_tk_s = sc_tw_s = 0.0f;
     tone_m_s = sc_tm_s = 0u;
+    tone_fx3_c = 0xFFu;
     rev_dirty = 0u;
     rev_clr_pos = 0u;
     fx_sc_init();
@@ -287,19 +297,27 @@ void fx_tone_fold(f32 s[2][2])
 
 static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *ks, f32 *ws, uint8_t *ms)
 {
-    f32 t = (f32)fx3 * 0.01f;
-    uint8_t mode = 0u, cur = *ms;
+    uint8_t mode, cur = *ms;
     int n;
-    f32 kt = 0.0f, wt = 0.0f, kc = *ks, wc = *ws;
-    if (t < 0.47f) {
-        mode = 1u;
-        kt = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
-        wt = clampf((0.47f - t) * (1.0f / 0.04f), 0.0f, 1.0f);
-    } else if (t > 0.53f) {
-        mode = 2u;
-        kt = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
-        wt = clampf((t - 0.53f) * (1.0f / 0.04f), 0.0f, 1.0f);
+    f32 kt, wt, kc = *ks, wc = *ws;
+    if (fx3 != tone_fx3_c) {
+        f32 t = (f32)fx3 * 0.01f;
+        tone_fx3_c = fx3;
+        if (t < 0.47f) {
+            tone_mode_c = 1u;
+            tone_kt_c = onepole_k(1.0f / (H1_TAU * 180.0f * exp2fx(t / 0.47f * 6.7f)), SRf);
+            tone_wt_c = clampf((0.47f - t) * (1.0f / 0.04f), 0.0f, 1.0f);
+        } else if (t > 0.53f) {
+            tone_mode_c = 2u;
+            tone_kt_c = onepole_k(1.0f / (H1_TAU * 20.0f * exp2fx((t - 0.53f) / 0.47f * 7.2f)), SRf);
+            tone_wt_c = clampf((t - 0.53f) * (1.0f / 0.04f), 0.0f, 1.0f);
+        } else {
+            tone_mode_c = 0u;
+            tone_kt_c = 0.0f;
+            tone_wt_c = 0.0f;
+        }
     }
+    mode = tone_mode_c; kt = tone_kt_c; wt = tone_wt_c;
     if (cur == 0u) {
         if (mode == 0u) {
             *ws = 0.0f; *ks = 0.0f;
@@ -436,39 +454,56 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         rev_clr_pos = 0u;
     }
     rev_dirty = 1u;
-    for (n = 0; n < CTRL; n++) {
-        f32 in, o[2];
-        wet_s += (wet - wet_s) * 0.002f;
-        room_s += (room - room_s) * 0.002f;
-        in = (l[n] + r[n]) * dry * 0.03f + 1e-18f;
-        if (tap_m)
-            in += tap_m[n] * dry * 0.03f;
-        if (sx_rl)
-            in += (sx_rl[n] + sx_rr[n]) * 0.03f;
+    {
+        /* Register-cached per-comb/per-allpass loops: bit-exact math with 4x fewer SRAM pointer reloads on Core 0 */
+        f32 rev_in[CTRL], rev_rm[CTRL], rev_wt[CTRL], acc[CTRL];
+        f32 ws = wet_s, rs = room_s;
+        for (n = 0; n < CTRL; n++) {
+            f32 in;
+            ws += (wet - ws) * 0.002f;
+            rs += (room - rs) * 0.002f;
+            in = (l[n] + r[n]) * dry * 0.03f + 1e-18f;
+            if (tap_m)
+                in += tap_m[n] * dry * 0.03f;
+            if (sx_rl)
+                in += (sx_rl[n] + sx_rr[n]) * 0.03f;
+            rev_in[n] = in;
+            rev_rm[n] = rs;
+            rev_wt[n] = ws;
+        }
+        wet_s = ws;
+        room_s = rs;
         for (c = 0; c < 2; c++) {
-            f32 acc = 0.0f;
+            f32 *out = c == 0 ? l : r;
+            for (n = 0; n < CTRL; n++)
+                acc[n] = 0.0f;
             for (i = 0; i < NCOMB; i++) {
                 f32 *b = comb_b[c][i];
-                uint16_t k = comb_i[c][i];
-                f32 y = b[k];
-                comb_f[c][i] = y * 0.68f + comb_f[c][i] * 0.32f;
-                b[k] = in + comb_f[c][i] * room_s;
-                if (++k >= comb_n[c][i]) k = 0;
+                uint16_t k = comb_i[c][i], len = comb_n[c][i];
+                f32 f = comb_f[c][i];
+                for (n = 0; n < CTRL; n++) {
+                    f32 y = b[k];
+                    f = y * 0.68f + f * 0.32f;
+                    b[k] = rev_in[n] + f * rev_rm[n];
+                    if (++k >= len) k = 0;
+                    acc[n] += y;
+                }
                 comb_i[c][i] = k;
-                acc += y;
+                comb_f[c][i] = f;
             }
             for (i = 0; i < NAP; i++) {
                 f32 *b = ap_b[c][i];
-                uint16_t k = ap_i[c][i];
-                f32 y = b[k];
-                b[k] = acc + y * 0.5f;
-                acc = y - acc;
-                if (++k >= ap_n[c][i]) k = 0;
+                uint16_t k = ap_i[c][i], len = ap_n[c][i];
+                for (n = 0; n < CTRL; n++) {
+                    f32 y = b[k], a = acc[n];
+                    b[k] = a + y * 0.5f;
+                    acc[n] = y - a;
+                    if (++k >= len) k = 0;
+                }
                 ap_i[c][i] = k;
             }
-            o[c] = acc;
+            for (n = 0; n < CTRL; n++)
+                out[n] += acc[n] * rev_wt[n] * 2.2f;
         }
-        l[n] += o[0] * wet_s * 2.2f;
-        r[n] += o[1] * wet_s * 2.2f;
     }
 }

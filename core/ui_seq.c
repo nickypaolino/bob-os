@@ -1866,6 +1866,7 @@ SMALL static void rec_clear(void)
             uint8_t *m = eng_master_fx();
             if (m) { m[0] = 0; m[1] = 3; m[2] = 0; m[3] = 50; }
         }
+        eng_sc_drum_fx_set(1);
         uisq.mode = UISQ_GRID;
         uisq.trk = 0;
         uisq.pat = 0;
@@ -3065,7 +3066,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             SeqTrack *etr = &ep->trk[uisq.trk];
             char vb[20], *vp;
             undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 16));
-            etr->level = (uint8_t)iclamp((int)etr->level + seq_accel(enc, d), 0, 100);
+            etr->level = (uint8_t)iclamp((int)etr->level + d, 0, 100);
             seq_commit_pat(uisq.pat);
             vp = u_puts(vb, "T"); vp = u_puti(vp, (int)uisq.trk + 1);
             vp = u_puts(vp, " "); u_puts(vp, insts[etr->inst]->name);
@@ -3174,7 +3175,7 @@ SMALL int ui_seq_encoder(int enc, int d)
         } else {
             if (enc >= H1_ENC_K1 && enc <= H1_ENC_K4)
                 undo_mark(UNDO_TAG(U_KNOB, uisq.trk, 16 + enc));
-            if (enc == H1_ENC_K1) tr->level = (uint8_t)iclamp((int)tr->level + seq_accel(enc, d), 0, 100);
+            if (enc == H1_ENC_K1) tr->level = (uint8_t)iclamp((int)tr->level + d, 0, 100);
             else if (enc == H1_ENC_K2) tr->pan = (int8_t)iclamp((int)tr->pan + seq_accel(enc, d), -50, 50);
             else if (enc == H1_ENC_K3) { tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + seq_accel(enc, d), 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 0, tr->rev_send * 0.01f); }
             else if (enc == H1_ENC_K4) { tr->del_send = (uint8_t)iclamp((int)tr->del_send + seq_accel(enc, d), 0, 100); if (seq_playing()) eng_track_send(uisq.trk, 1, tr->del_send * 0.01f); }
