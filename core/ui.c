@@ -34,11 +34,6 @@ static const char *const O_TIME[] = {"1/32", "1/16", "1/8T", "1/8", "3/16", "1/4
 static const char *const O_ROOT[] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
 static const char *const O_SCALE[] = {"CHROM", "MAJOR", "MINOR", "PENTA", "MPENT", "BLUES", "DORIAN", "WHOLE"};
 static const char *const O_ONOFF[] = {"OFF", "ON"};
-static const char *const O_BARS[] = {"1", "2", "4", "8", "16", "32", "64", "128"};
-static const char *const O_QUANT[] = {"FREE", "1/16", "1/8"};
-static const char *const O_SEQMODE[] = {"LOOP", "STEP"};
-static const char *const O_METER[] = {"4/4", "3/4", "5/4", "6/8", "7/8"};
-static const char *const O_GRID[] = {"1/8", "1/16", "1/32"};
 static const char *const O_CLICK[] = {"REC", "ON", "OFF"};
 static const char *const O_RESET[] = {"OFF", "ALGO", "INST", "ALL"};
 static const char *const O_HOLD[] = {"OFF", "ON", "ARP"};
@@ -68,8 +63,6 @@ const PageDef pages[NPAGE] = {
                 {"TUNE", PK_PCT, 100, 0, -50, 0}, {"CLICK", PK_ENUM, 2, 0, 0, O_CLICK}}},
     {"ARP", {{"MODE", PK_ENUM, 6, 0, 0, O_ARPMODE}, {"RATE", PK_ENUM, 5, 0, 0, O_RATE},
              {"RANGE", PK_INT, 4, 1, 0, 0}, {"GATE", PK_PCT, 100, 5, 0, 0}}},
-    {"SEQ", {{"MODE", PK_ENUM, 1, 0, 0, O_SEQMODE}, {"BARS", PK_ENUM, 7, 0, 0, O_BARS},
-             {"METER", PK_ENUM, 4, 0, 0, O_METER}, {"SNAP", PK_ENUM, 2, 0, 0, O_QUANT}}},
     /* no buttons: GLO re-tap cycles GLOBAL > PLAY > MIDI > SETUP > RESET (B7 / retort 4.6) */
     {"MIDI", {{"CHAN", PK_ENUM, 16, 0, 0, O_CHAN}, {"BEND", PK_ENUM, 2, 0, 0, O_BEND},
               {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
@@ -82,12 +75,9 @@ const PageDef pages[NPAGE] = {
                {"REC START", PK_ENUM, 1, 0, 0, O_RECSTART}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
 };
 static uint8_t reset_pick, build_dummy, perf_on;
-static const ParamDef P_GRID = {"GRID", PK_ENUM, 2, 0, 0, O_GRID};
 
 SMALL const ParamDef *page_param(int pg, int i)
 {
-    if (pg == PG_SEQ && i == 3 && st.seq[0] == SEQ_STEP)
-        return &P_GRID;
     return &pages[pg].p[i];
 }
 
@@ -107,7 +97,6 @@ SMALL uint8_t *page_value(int pg, int i)
     }
     case PG_KEYS: return i == 0 ? &st.keys[0] : i == 1 ? &st.keys[1] : i == 2 ? &opt[OPT_TRANS] : &opt[OPT_KEYVEL];
     case PG_GLO: return i == 3 ? &st.seq[5] : &st.glo[i];
-    case PG_SEQ: return &st.seq[i == 3 && st.seq[0] == SEQ_STEP ? 4 : i];
     case PG_MIDI: return &opt[i];
     case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
     case PG_PLAY: return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &opt[OPT_FX] : &opt[OPT_VOICE];
@@ -131,7 +120,6 @@ static uint8_t hud_defer;                        /* delay automatic K1-K4 HUD fl
 static int active_col = 0;
 static f32 col_v[4], col_vv[4];                  /* the gauges, eased */
 static char toast_s[24];
-static uint32_t loop_full_was;
 static f32 toast_t = 9.0f;
 static f32 vol_t = 9.0f;                         /* seconds since MASTER last moved */
 static int vol_seen = -1;
@@ -157,9 +145,6 @@ static f32 ring_up = 9.0f;                       /* seconds since it came up */
 static int toast_pips = -1;
 /* old REC-hold clear_all removed (D1) */
 
-static SeqInfo seq;                              /* the sequencer, as of this frame */
-static int seq_write_was;
-static int layer_rec_was, layers_n;              /* a take going into a layer, and how many layers there are */
 static uint32_t enc_ms[H1_NENC];
 static uint8_t key_note[H1_NKEYS];
 static uint8_t key_down[H1_NKEYS];
@@ -257,12 +242,6 @@ static APART void value_text(int pg, int i, char *out)
         put_s(out, "127");
         return;
     }
-    if (pg == PG_SEQ && i == 1 && st.seq[0] == SEQ_STEP) {
-        SeqInfo si;                              /* a pattern holds 64 steps: long bars of small steps get fewer bars */
-        eng_seq_info(&si);
-        put_i(out, si.bars);
-        return;
-    }
     if (p->kind == PK_ENUM) {
         if (pg == PG_LFO && i == 3 && v >= 1 && v <= 4)
             put_s(out, insts[st.inst]->knob[v - 1]);
@@ -293,7 +272,7 @@ int h1_ui_accel(int enc, int d)
 
 static APART void set_instrument(int i)
 {
-    int hint = seq.mode == SEQ_LOOP && (seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_IDLE), j;
+    int j;
     st.inst = (uint8_t)i;
     eng_post(EV_INST, i);
     name_t = 0.0f;
@@ -322,7 +301,6 @@ static APART void set_instrument(int i)
     toast_t = 9.0f;
     if (ring_kind == RING_INST)
         ring_t = 9.0f;                           /* (that was the last instrument's volume: the name first) */
-    (void)hint;                                  /* old LOOP/LAYERS retired (D1) */
     mark_dirty();
 }
 
@@ -361,183 +339,7 @@ static int glo_tab_next(int pg)
     }
 }
 
-static APART void set_seq_mode(int m)
-{
-    if (m == st.seq[0])
-        return;
-    st.seq[0] = (uint8_t)m;
-    eng_post(EV_SEQ_MODE, 0);
-    if (page == PG_SEQ) {                        /* the last column is a different setting now */
-        const ParamDef *p = page_param(PG_SEQ, 3);
-        col_v[0] = (f32)m;
-        col_v[3] = (f32)(*page_value(PG_SEQ, 3) - p->min) / (f32)(p->max - p->min);
-    }
-    mark_dirty();
-}
-
-/* ---- the layer view (0.3.1, #55 #63): PLAY held with LAYERS on ---------------------------------
- * The sixteen white keys are the sixteen layers. A tap mutes or unmutes one; held a moment, it is the
- * only one heard (solo), and again, all are. Held with SELECT turned, its volume; held with REC, it is
- * cleared. While the sequencer runs, PLAY stops it only on a quick tap with nothing else touched. */
-static const uint8_t WHITE_KEY[NLAYER] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
-#define LV_SOLO_MS 800u
-static int lv_play, lv_used, lv_defer, lv_key = -1, lv_key_fired;
-static uint32_t lv_key_ms;
-
-SMALL static int layview_on(void) { return 0; }  /* old LAYERS view retired (D1) */
-
-SMALL static int seq_running(void)
-{
-    if (seq.mode == SEQ_STEP)
-        return seq.playing;
-    return seq.loop_state == LOOP_PLAY || seq.loop_state == LOOP_DUB || seq.loop_state == LOOP_REC;
-}
-
-static SMALL uint32_t lay_heard(void)                  /* bit k: layer k + 1 is there and heard */
-{
-    uint32_t solo = 0, mute = 0, have = 0;
-    int i;
-    for (i = 0; i < NLAYER; i++)
-        if (st.layer[i].part) {
-            have |= 1u << i;
-            if (st.layer[i].rsv[1] & LAY_SOLO) solo |= 1u << i;
-            if (st.layer[i].rsv[1] & LAY_MUTE) mute |= 1u << i;
-        }
-    if (songp.on && songp.n && !solo)            /* SONG: the part playing says (as the engine has it) */
-        mute = songp.known & ~songp.mask[eng_song_part()];
-    return solo ? solo : have & ~mute;
-}
-
-static SMALL uint32_t layview_leds(void)
-{
-    uint32_t m = 0, heard = lay_heard();
-    int i;
-    for (i = 0; i < NLAYER; i++)
-        if ((heard >> i & 1u) && (!(st.layer[i].rsv[1] & LAY_SOLO) || fractf(tsec * 2.5f) < 0.6f))
-            m |= 1u << WHITE_KEY[i];
-    return m;
-}
-
-static APART void lv_toast(int k, const char *what)
-{
-    toast("LAYER ", k + 1, 1, what, -1);
-}
-
-static APART void lv_key_up(int k)
-{
-    Layer *l = &st.layer[k];
-    if (!l->part) {
-        lv_toast(k, " EMPTY");
-        return;
-    }
-    l->rsv[1] ^= LAY_MUTE;
-    lv_toast(k, l->rsv[1] & LAY_MUTE ? " MUTED" : " ON");
-    mark_dirty();
-}
-
-/* song_button & layview_button retired with old LOOP/LAYERS (D1) */
-
-/* a key while PLAY is held: 1 when the layer view took it */
-static APART int layview_key(int key, int down)
-{
-    int k;
-    if (!lv_play)
-        return 0;
-    for (k = 0; k < NLAYER && WHITE_KEY[k] != key; k++)
-        ;
-    lv_used = 1;
-    if (down) {
-        if (k < NLAYER) {
-            lv_key = k;
-            lv_key_ms = now;
-            lv_key_fired = 0;
-        }
-    } else if (k < NLAYER && k == lv_key) {
-        if (!lv_key_fired)
-            lv_key_up(k);
-        lv_key = -1;
-    }
-    return 1;
-}
-
-static APART void layview_hold(void)
-{
-    Layer *l;
-    if (lv_key < 0 || lv_key_fired || now - lv_key_ms <= LV_SOLO_MS)
-        return;
-    lv_key_fired = 1;
-    l = &st.layer[lv_key];
-    if (!l->part) {
-        lv_toast(lv_key, " EMPTY");
-        return;
-    }
-    if (l->rsv[1] & LAY_SOLO) {
-        l->rsv[1] &= ~LAY_SOLO;
-        lv_toast(lv_key, " SOLO OFF");
-    } else {
-        int i;
-        for (i = 0; i < NLAYER; i++)             /* one at a time: the one held is the one heard */
-            st.layer[i].rsv[1] &= ~LAY_SOLO;
-        l->rsv[1] = (uint8_t)((l->rsv[1] | LAY_SOLO) & ~LAY_MUTE);
-        lv_toast(lv_key, " SOLO");
-    }
-    mark_dirty();
-}
-
-static APART void layview_volume(int d)
-{
-    Layer *l = &st.layer[lv_key];
-    int v;
-    lv_key_fired = 1;
-    if (!l->part) {
-        lv_toast(lv_key, " EMPTY");
-        return;
-    }
-    v = iclamp(100 - l->rsv[0] + d, 0, 100);
-    l->rsv[0] = (uint8_t)(100 - v);
-    toast("LAYER ", lv_key + 1, 1, 0, -1);
-    put_i(put_s(toast_s + 7 + (lv_key >= 9), " VOL "), v);
-    mark_dirty();
-}
-
-/* the view: a card for each layer, four by four, the white keys' order */
-static APART void draw_layview(void)
-{
-    uint32_t heard = lay_heard();
-    int i;
-    char b[4], b2[16];
-    g_mode(G_PAINT);
-    g_rect(4.0f, 30.0f, 232.0f, 178.0f, 0.0f);
-    g_mode(G_MAX);
-    if (songp.n) {                               /* SONG: "SONG 2/4" playing, "SONG 4 PARTS" off */
-        char *d = put_s(b2, "SONG ");
-        if (songp.on)
-            d = put_s(put_i(d, eng_song_part() + 1), "/");
-        put_s(put_i(d, songp.n), songp.on ? "" : " PARTS");
-        g_text(120.0f, 34.0f, b2, 12.0f, 1.6f, 1.0f, 1);
-    } else
-        g_text(120.0f, 34.0f, "LAYERS", 12.0f, 1.6f, 1.0f, 1);
-    for (i = 0; i < NLAYER; i++) {
-        const Layer *l = &st.layer[i];
-        f32 x = 10.0f + (f32)(i & 3) * 56.0f, y = 54.0f + (f32)(i >> 2) * 37.0f, a;
-        int on = (int)(heard >> i & 1u);
-        a = !l->part ? 0.2f : (on ? 1.0f : 0.4f);
-        g_line(x, y, x + 50.0f, y, i == lv_key ? 3.0f : 1.4f, a);
-        put_i(b, i + 1);
-        g_text(x, y + 4.0f, b, 9.0f, 1.2f, a, 0);
-        if (!l->part)
-            continue;
-        if (l->rsv[1] & LAY_SOLO)
-            g_disc(x + 46.0f, y + 8.0f, 3.0f, 1.0f);
-        else if (l->rsv[1] & LAY_MUTE)
-            g_text(x + 50.0f, y + 4.0f, "M", 9.0f, 1.2f, 0.7f, 2);
-        fit_text(x + 25.0f, y + 16.0f, insts[PART_INST(l->part)]->name, 8.0f, 50.0f, a);
-        g_line(x, y + 30.0f, x + 50.0f * (f32)(100 - l->rsv[0]) * 0.01f, y + 30.0f, 2.0f, a * 0.8f);
-    }
-}
-
-/* One tap of SEQ enters the sequencer immediately (Q10); re-tapping SEQ cycles [GRID] > [PATTERNS] > [EUCLID].
- * A SEQ used for something else (held >= 550 ms for STEP/LOOP, or paired with a key/button) is not a tap. */
+/* One tap of SEQ enters the sequencer immediately (Q10); re-tapping SEQ cycles [GRID] > [PATTERNS] > [EUCLID]. */
 static uint8_t seq_used;
 
 static uint8_t fx_from, fx_opened;   /* the page FX was pressed on: punching in goes back to it */
@@ -644,8 +446,6 @@ SMALL void h1_key(int key, int down)
             if (down || !key_down[key])              /* (a key that went down as a note still gets its note off) */
                 return;
         }
-        if ((down || !key_down[key]) && layview_key(key, down))
-            return;
         if (down) {
             int note = play_note;
         if (key_down[key])
@@ -871,12 +671,6 @@ SMALL void h1_button(int btn, int down)
         }
         if (btn == H1_BTN_FX)
             fx_opened = 0;
-        if (btn == H1_BTN_PLAY) {
-            if (lv_defer && !lv_used && now - btn_ms[btn] < 600u)
-                eng_post(EV_PLAY, 0);
-            lv_play = lv_defer = 0;
-            lv_key = -1;
-        }
         if (btn == H1_BTN_SEQ) {                 /* (4: taken by the sequencer, a tap all the same) */
             if (!seq_used && now - btn_ms[btn] < 550u && (btn_fired[btn] == 0 || btn_fired[btn] == 4)) {
                 if (ui_seq_mode() == UISQ_NONE) {
@@ -1004,14 +798,6 @@ SMALL void h1_button(int btn, int down)
     case H1_BTN_ENV: open_page(PG_ENV); break;
     case H1_BTN_LFO: open_page(PG_LFO); break;
     case H1_BTN_ARP: open_page(PG_ARP); break;
-    case H1_BTN_PLAY:
-        lv_used = 0;
-        lv_key = -1;
-        lv_play = st.seq[6];                     /* LAYERS: held, the layer view */
-        lv_defer = lv_play && seq_running();     /* (running: it stops on the way up, if PLAY was only tapped) */
-        if (!lv_defer)
-            eng_post(EV_PLAY, 0);
-        break;
     case H1_BTN_OCTDN:
         octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1);
         break;
@@ -1055,7 +841,6 @@ SMALL void h1_toast(const char *text)
 static APART void holds(void)
 {
     eng_master_open(ui_seq_mode() != UISQ_NONE || ui_seq_punching());
-    layview_hold();
     hand_to_track();                             /* (the track picked, or its instrument, however it changed) */
     ui_seq_idle_tick(now);
     if (ui_seq_active()) {
@@ -1218,10 +1003,6 @@ static APART void set_param(int i, int v)
     active_col = i;
     if (v == *q)
         return;
-    if (page == PG_SEQ && i == 0) {
-        set_seq_mode(v);
-        return;
-    }
     if (page == PG_MIDI && i == OPT_CHAN)
         eng_mout3(0xB0u, 123u, 0u);              /* (what was sent on the old channel is let go there) */
     *q = (uint8_t)v;
@@ -1253,8 +1034,6 @@ static APART void set_param(int i, int v)
     }
     mark_dirty();
 }
-
-SMALL static int step_cursor_live(void) { return page == PG_HOME && seq.mode == SEQ_STEP && seq.write; }
 
 SMALL void h1_encoder(int enc, int d)
 {
@@ -1291,15 +1070,9 @@ SMALL void h1_encoder(int enc, int d)
         set_algo(st.ip[st.inst].algo + d);
         break;
     case H1_ENC_SELECT:
-        if (lv_play && lv_key >= 0)              /* the layer view, a layer's key held: its volume */
-            layview_volume(accel(enc, d));
-        else if (step_cursor_live() && !(btn_held & (1u << H1_BTN_EDIT)))
-            eng_post(EV_STEP_MOVE, iclamp(d, -100, 100) + 128);
-        else {
-            if (btn_held & (1u << H1_BTN_EDIT))
-                btn_fired[H1_BTN_EDIT] = 1;
-            set_inst_vol(INST_VOL(st.inst) + d);               /* SELECT is fine 1% volume (0..100) on HOME & standalone pages */
-        }
+        if (btn_held & (1u << H1_BTN_EDIT))
+            btn_fired[H1_BTN_EDIT] = 1;
+        set_inst_vol(INST_VOL(st.inst) + d);                   /* SELECT is fine 1% volume (0..100) on HOME & standalone pages */
         break;
     default: {
         int i = enc - H1_ENC_K1;
@@ -1350,13 +1123,8 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         v = st.ip[st.inst].algo; b = NALGOS(st.inst) - 1; nm = "ALGORITHM"; tx = insts[st.inst]->algo[v];
         break;
     case H1_ENC_SELECT:
-        if (step_cursor_live() && !((btn_held & (1u << H1_BTN_EDIT)) && btn_fired[H1_BTN_EDIT])) {
-            v = seq.cursor + 1; a = 1; b = seq.nsteps; nm = "STEP";
-            put_i(d, v);
-        } else {
-            v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
-            put_i(d, v);
-        }
+        v = INST_VOL(st.inst); b = 100; nm = "VOLUME";
+        put_i(d, v);
         break;
     default: {
         int i = enc - H1_ENC_K1;
@@ -1395,17 +1163,9 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: set_algo(iclamp(v, 0, NALGOS(st.inst) - 1)); break;
     case H1_ENC_SELECT:
-        if (step_cursor_live() && !(btn_held & (1u << H1_BTN_EDIT))) {
-            int dlt = iclamp(v, 1, seq.nsteps) - 1 - seq.cursor;
-            if (dlt) {
-                eng_post(EV_STEP_MOVE, dlt + 128);
-                seq.cursor += dlt;               /* (until the engine says so itself) */
-            }
-        } else {
-            if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
-            if (iclamp(v, 0, 100) != INST_VOL(st.inst))
-                set_inst_vol(v);
-        }
+        if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
+        if (iclamp(v, 0, 100) != INST_VOL(st.inst))
+            set_inst_vol(v);
         break;
     default:
         if (page == PG_HOME) {
@@ -1630,67 +1390,6 @@ static SMALL void draw_volume(f32 dt)
     g_dim(1.0f);
 }
 
-/* The sequencer's mark, along the very bottom. Loop: a line that fills as the loop goes round.
- * Step: one notch a step, split into bars, a little taller on the beats; a step that holds notes
- * stands up, the one sounding is brightest, and the write cursor blinks under a dot. */
-static SMALL void draw_seq_mark(void)
-{
-    int s = seq.loop_state, i, n, pb, show;
-    f32 gap, pitch, w, x;
-    if (seq.mode == SEQ_LOOP) {
-        if (s == LOOP_EMPTY || s == LOOP_IDLE)
-            return;
-        if (s == LOOP_ARMED) {
-            if (fractf(tsec * 2.0f) < 0.5f)
-                g_disc(228.0f, 228.0f, 4.0f, 1.0f);
-            return;
-        }
-        g_line(0.0f, 238.5f, 240.0f * seq.loop_pos, 238.5f, 2.0f, s == LOOP_PLAY ? 0.6f : 1.0f);
-        if (s != LOOP_PLAY)
-            g_disc(228.0f, 228.0f, 4.0f, 1.0f);
-        if (st.seq[6])                           /* LAYERS: a dot a layer, the one being recorded blinking */
-            for (i = 0; i < layers_n && i < NLAYER; i++) {
-                int rec = layer_rec_was && i == layers_n - 1;
-                g_disc(8.0f + (f32)i * 7.0f, 230.0f, 2.2f, rec ? (fractf(tsec * 2.0f) < 0.5f ? 1.0f : 0.3f) : 0.75f);
-            }
-        return;
-    }
-    n = seq.nsteps;
-    pb = seq.per_bar;
-    show = seq.playing || seq.write || page == PG_SEQ;
-    for (i = 0; i < n && !show; i++)
-        show = st.steps[i][0] != 0;
-    if (!show || n < 1)
-        return;
-    gap = seq.bars > 1 ? 5.0f : 0.0f;
-    pitch = (232.0f - gap * (f32)(seq.bars - 1)) / (f32)n;
-    w = clampf((f32)ifloor(pitch - 1.0f), 1.0f, 3.0f);
-    for (i = 0; i < n; i++) {
-        int acc = seq_accent((i % pb) * seq_grid_ticks()), full = st.steps[i][0] != 0;
-        int at = seq.playing && i == seq.at, cur = seq.write && !seq.playing && i == seq.cursor;
-        f32 h = full ? 7.0f : (acc == 2 ? 4.0f : (acc ? 3.0f : 2.0f)), a = full ? 0.85f : (acc ? 0.5f : 0.3f);
-        x = 4.0f + (f32)i * pitch + gap * (f32)(i / pb) + (pitch - w) * 0.5f;
-        x = (f32)ifloor(x + 0.5f);
-        if (at) {
-            h = full ? 10.0f : 5.0f;
-            a = 1.0f;
-        }
-        if (cur) {
-            f32 bl = 0.45f + 0.55f * (fractf(tsec * 2.2f) < 0.6f ? 1.0f : 0.0f);
-            h = maxf(h, 4.0f);
-            a = maxf(a, bl);
-            g_mode(G_PAINT);
-            g_disc(x + w * 0.5f - 0.5f, 224.0f, 3.0f, 0.0f);
-            g_mode(G_MAX);
-            g_disc(x + w * 0.5f - 0.5f, 224.0f, 1.6f, 1.0f);
-        }
-        g_mode(G_PAINT);                         /* a hair of black round each notch keeps it clear of the art */
-        g_rect(x - 1.0f, 238.0f - h, w + 2.0f, h + 2.0f, 0.0f);
-        g_mode(G_MAX);
-        g_rect(x, 239.0f - h, w, h, a);
-    }
-}
-
 static SMALL void draw_page(void)
 {
     static const char *const FX_TABS[2] = {"FX", "SIDECHAIN"};
@@ -1887,23 +1586,6 @@ SMALL void ui_frame(uint32_t now_ms)
     holds();
 
     eng_snapshot(&vis);
-    eng_seq_info(&seq);
-    if (seq.write != seq_write_was) {
-        seq_write_was = seq.write;
-        toast(seq.write ? "WRITE" : "WRITE OFF", 0, 0, 0, -1);
-    }
-    if (st.seq[6] && ((frame_n & 7u) == 0 || layer_rec_was != eng_layer_rec()))
-        layers_n = eng_layer_count();
-    {
-        int lr = st.seq[6] ? eng_layer_rec() : 0;   /* LAYERS: a take has begun on a new layer */
-        if (lr && !layer_rec_was)
-            toast("LAYER ", layers_n, 1, 0, -1);
-        layer_rec_was = lr;
-    }
-    if (eng_loop_full() != loop_full_was) {          /* the loop has no room for another note: say so, every */
-        loop_full_was = eng_loop_full();             /* time one is turned away, rather than lose it quietly */
-        toast("LOOP FULL", 0, 0, 0, -1);
-    }
     for (i = 0; i < 4; i++) {
         if (vis.fresh) {
             vk[i] = vis.k[i];
@@ -1953,16 +1635,12 @@ SMALL void ui_frame(uint32_t now_ms)
         g_mode(G_MAX);
         g_origin(0.0f, 0.0f);
         draw_hud();
-        draw_seq_mark();
         draw_toast(1);
         draw_name();
     } else {
         draw_page();
-        draw_seq_mark();
         draw_toast(0);
     }
-    if (layview_on())
-        draw_layview();
     draw_volume(dt);
     if (perf_on)
         draw_perf_hud();
@@ -1986,8 +1664,6 @@ SMALL void ui_init(void)
     dirty = 0;                                   /* what is in RAM is what was loaded: nothing to save */
     btn_held = 0;                                /* (and no button is down) */
     ring_kind = 0;
-    lv_play = lv_defer = 0;
-    lv_key = -1;
     glob_held = -1;
     master_raw = -1;
     ring_t = 9.0f;
@@ -2171,7 +1847,6 @@ int      h1_play_red(void)
 
 SMALL uint32_t h1_key_leds(void)
 {
-    uint32_t m;
     if (ui_seq_active())
         return ui_seq_key_leds();
     if (page == PG_FX && ui_seq_away()) {
@@ -2188,12 +1863,6 @@ SMALL uint32_t h1_key_leds(void)
             if (key_down[k]) hk |= 1u << k;
         return hk;
     }
-    /* The sequencer has the keys on the SEQ page and while steps are written; elsewhere they show what
-     * sounds, as they do while playing alone (#49). SETUP's LEDS SEQ: the sequencer has them while it runs. */
-    if (layview_on())
-        return layview_leds();
-    if ((page == PG_SEQ || seq.write || opt[OPT_LEDS] == 1) && eng_seq_leds(&m, page == PG_SEQ, fractf(tsec * 2.2f) < 0.6f))
-        return m;
     if (opt[OPT_LEDS] == 2 && !seq_inst_is_drum(st.inst)) /* LEDS SCALE: synth keybed notes in-scale at calm medium */
         return scale_key_mask() ^ eng_sounding_lo();
     return eng_sounding_lo();
@@ -2203,9 +1872,9 @@ int h1_seq_playing(void) { return seq_playing(); }
 
 SMALL uint32_t h1_button_leds(void)
 {
-    static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEQ};
+    static const int8_t PAGE_BTN[PG_BUTTONS] = {H1_BTN_HOME, H1_BTN_FX, H1_BTN_SEL, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP};
     uint32_t m = 0;
-    int s = seq.mode == SEQ_LOOP ? seq.loop_state : LOOP_EMPTY, blink = fractf(tsec * 2.5f) < 0.5f;
+    int blink = fractf(tsec * 2.5f) < 0.5f;
     if (ui_seq_active()) {
         switch (ui_seq_mode()) {
         case UISQ_GRID: case UISQ_EUCLID: case UISQ_CHAIN: m |= 1u << H1_BTN_SEQ; break;
@@ -2222,14 +1891,8 @@ SMALL uint32_t h1_button_leds(void)
         m |= 1u << H1_BTN_ARP;
     if (st.hud) m |= 1u << H1_BTN_EDIT;
     if (st.keys[3]) m |= 1u << H1_BTN_SEL;
-    if (s == LOOP_PLAY || s == LOOP_DUB || s == LOOP_REC) m |= 1u << H1_BTN_PLAY;
-    if (s == LOOP_REC || s == LOOP_DUB || (s == LOOP_ARMED && blink)) m |= 1u << H1_BTN_REC;
-    if (seq.mode == SEQ_STEP) {
-        if (seq.playing) m |= 1u << H1_BTN_PLAY;
-        if (seq.write) m |= 1u << H1_BTN_REC;
-    }
-    if (seq_playing())                           /* the sequencer is the transport; the old loop cannot record */
-        m = (m | 1u << H1_BTN_PLAY) & ~(1u << H1_BTN_REC);
+    if (seq_playing())
+        m |= 1u << H1_BTN_PLAY;
     if (ui_seq_mode() != UISQ_NONE) {            /* REC: lit = writing steps, blinking = LIVE, slowly = ARMED */
         int r = ui_seq_rec();
         m &= ~(1u << H1_BTN_REC);

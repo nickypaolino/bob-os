@@ -46,6 +46,7 @@ static uint8_t  cur_chain_rep;
 static uint8_t  chain_entered;
 static uint32_t master_tick;
 static uint32_t mpos;
+static uint32_t pat_tick;                        /* monotonic ticks in cur_pat: polymetric tracks wrap cleanly without bar chop */
 static uint32_t pat_loop;
 static uint8_t  prefired;
 static uint8_t  prefired_next;
@@ -312,6 +313,7 @@ SMALL void seq_init(void)
     chain_entered = 0;
     master_tick = 0;
     mpos = 0;
+    pat_tick = 0;
     pat_loop = 0;
     prefired = 0;
     prefired_next = 0;
@@ -1271,6 +1273,7 @@ void seq_play(int on)
         playing = 0;                              /* (running state is set up first, the audio side sees 'playing' last) */
         master_tick = 0;
         mpos = 0;
+        pat_tick = 0;
         pat_loop = 0;
         cur_chain_idx = 0;
         cur_chain_rep = 0;
@@ -1299,6 +1302,7 @@ uint8_t seq_cur_chain_rep(void) { return cur_chain_rep; }
 uint8_t seq_chain_entered(void) { return chain_entered; }
 uint32_t seq_master_tick(void) { return master_tick; }
 uint32_t seq_pat_pos_ticks(void) { return mpos; }
+uint32_t seq_pat_tick(void) { return pat_tick; }
 uint32_t seq_speed_ticks(uint8_t speed) { return speed < SQ_NSPEED ? SPEED_TICKS[speed] : 24u; }
 
 static int32_t step_fire_tick(const SeqPat *pat, const SeqStep *stp, uint32_t s, uint32_t st_ticks)
@@ -1426,7 +1430,7 @@ static void tick_one(seq_fire_fn cb, void *ctx)
         uint32_t st_ticks = seq_speed_ticks(tr->speed);
         uint32_t len = tr->len ? tr->len : 16u;
         uint32_t l_ticks = len * st_ticks;
-        uint32_t tpos = mpos % l_ticks;
+        uint32_t tpos = pat_tick % l_ticks;
         uint32_t s_cur = tpos / st_ticks;
         uint32_t cands[3];
         int nc = 0, ci;
@@ -1463,7 +1467,7 @@ static void tick_one(seq_fire_fn cb, void *ctx)
             int32_t ft, wrapped;
             if (!stp || !(stp->flags & (SQF_NOTE | SQF_LOCK)))
                 continue;
-            if (s == 0u && mpos < st_ticks && (prefired & (1u << t)))
+            if (s == 0u && pat_tick < st_ticks && (prefired & (1u << t)))
                 continue;
             ft = step_fire_tick(pat, stp, s, st_ticks);
             if (s == 0u && master_tick == 0u && ft < 0) {
@@ -1484,18 +1488,6 @@ static void tick_one(seq_fire_fn cb, void *ctx)
             }
         }
 
-        if (!switching && rem < st_ticks) {              /* the bar wraps and this track restarts: step 1's early fire */
-            const SeqStep *s0 = seq_step_get(pat, t, 0u);
-            if (s0 && (s0->flags & (SQF_NOTE | SQF_LOCK))) {
-                int32_t ft0 = step_fire_tick(pat, s0, 0u, st_ticks);
-                /* (a track that divides the pattern reaches it by itself, at l_ticks + ft0) */
-                if (ft0 < 0 && (uint32_t)(-ft0) == rem && tpos != (uint32_t)((int32_t)l_ticks + ft0)) {
-                    emit_step(cur_pat, t, 0u, 1u, pat_loop + 1u, s0, cb, ctx);
-                    prefired_next |= (uint8_t)(1u << t);
-                }
-            }
-        }
-
         if (switching && rem <= 23u) {
             const SeqPat *npat = seq_live_pat(next_pat);
             const SeqStep *nst = seq_step_get(npat, t, 0u);
@@ -1511,8 +1503,10 @@ static void tick_one(seq_fire_fn cb, void *ctx)
     }
 
     master_tick++;
+    pat_tick++;
     mpos++;
     if (mpos >= mlen_ticks) {
+        uint8_t prev_pat = cur_pat;
         mpos = 0u;
         if (queued < SQ_NPAT) {
             cur_pat = next_pat;
@@ -1540,6 +1534,8 @@ static void tick_one(seq_fire_fn cb, void *ctx)
             cur_chain_rep = 0u;
             pat_loop++;
         }
+        if (cur_pat != prev_pat)
+            pat_tick = 0u;
         prefired = prefired_next;
         prefired_next = 0u;
     }

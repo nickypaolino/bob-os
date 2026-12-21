@@ -124,25 +124,6 @@ static Heard take(int kind, int i, int v)
             set_vol_now(v);
         go(600);
         h1_key(5, 0); h1_key(9, 0); h1_key(12, 0);
-    } else {                                     /* LAYERS: a loop on instrument i at volume v, then another in hand */
-        int other = (i + 5) % NINST < 2 ? 4 : (i + 5) % NINST;   /* (one that is silent with no key down) */
-        if (!h1_layers())                    /* (on from the start since 0.2.2) */
-            pair();
-        tap(H1_BTN_REC);
-        note(5, 200);
-        go(300);
-        note(12, 200);
-        go(5000);                                /* the take runs out its two bars and plays */
-        inst(other);
-        go(1500);
-        listen();
-        if (kind == T_LAYER_LIVE) {
-            h1_key(7, 1);
-            go(1500);
-            h1_key(7, 0);
-            go(2500);
-        } else
-            go(4000);
     }
     return heard;
 }
@@ -176,7 +157,6 @@ int main(void)
     H1State *s = (H1State *)(void *)blob;
     uint32_t size = 0;
     const char *name = 0;
-    SeqInfo si;
     int i, lo = -1, hi = -1, t0, hud0, quiet = 0;
 
     /* ---- listening (first: see take) ---- */

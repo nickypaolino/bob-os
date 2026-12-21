@@ -18,16 +18,9 @@ static uint64_t run_path_inner(int inst, int algo, int note, int vel, int seq, i
     gate_select(inst, algo);
     eng_rng = RNG0;
     if (seq) {
-        eng_post(EV_SEQ_MODE, 0);
-        st.seq[0] = SEQ_STEP;
-        eng_post(EV_SEQ_MODE, 0);
-        memset(st.steps, 0, sizeof st.steps);
-        memset(st.step_vel, 0, sizeof st.step_vel);
-        st.steps[0][0] = (uint8_t)(note + 1);
-        st.step_vel[0][0] = (uint8_t)vel;
-        eng_post(EV_PLAY, 0);
+        eng_post_note(1, note, vel, 1);          /* MIDI in path (same voice engine, no MIDI-out echo) */
     } else {
-        eng_post_note(1, note, vel, 0);          /* the key path (not MIDI in: the sequencer's own route) */
+        eng_post_note(1, note, vel, 0);          /* the key path */
     }
     gate_render(L, R, (uint32_t)total);
     for (i = 0; i < total; i++)

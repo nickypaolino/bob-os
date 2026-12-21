@@ -260,4 +260,5 @@ uint8_t  seq_cur_chain_rep(void);
 uint8_t  seq_chain_entered(void);
 uint32_t seq_master_tick(void);
 uint32_t seq_pat_pos_ticks(void);
+uint32_t seq_pat_tick(void);
 uint32_t seq_speed_ticks(uint8_t speed);

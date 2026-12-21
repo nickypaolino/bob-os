@@ -83,8 +83,7 @@ static void seq_section(void)
     static const uint8_t INST[5] = {6, 9, 0, 1, 2};      /* BONK on the drums; LAVA, COZY, ORBIT, KOI */
     SeqPat *p;
     int t, s, n, i;
-    h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); run(6);       /* the loop stops */
-    eng_post(EV_CLEAR, 0);
+    h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); run(6);
     eng_post(EV_PANIC, 0);
     run(200);
     p = seq_edit_pat(0);

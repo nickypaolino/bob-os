@@ -1083,7 +1083,7 @@ SMALL static void song_do(int save)
     int full = song_full >> song_slot & 1u;
     if (song_want)                                   /* a save is waiting: nothing else until it is written */
         return;
-    if (seq_playing() || !h1_loop_quiet()) {
+    if (seq_playing()) {
         h1_toast("STOP FIRST");
         return;
     }
@@ -1281,7 +1281,7 @@ SMALL static void update_play_step(void)
     if (seq_playing()) {
         const SeqTrack *tr = &pat->trk[uisq.trk];
         uint32_t stt = seq_speed_ticks(tr->speed);
-        uint32_t tpos = seq_pat_pos_ticks() % (tr->len * stt);
+        uint32_t tpos = seq_pat_tick() % (tr->len * stt);
         if (!picked)
             uisq.pat = seq_cur_pat();
         else if (uisq.pat == seq_cur_pat())
@@ -1423,7 +1423,7 @@ SMALL void h1_song_poll(int quiet)
     int rc;
     if (!song_want)
         return;
-    if (seq_playing() || !h1_loop_quiet()) {
+    if (seq_playing()) {
         song_want = song_saving_vis = 0;
         h1_toast("NOT SAVED");
         return;
@@ -2161,7 +2161,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (btn == H1_BTN_SAVE) {
         if (uisq.mode == UISQ_SONG) {
             if (!song_want) {
-                if (seq_playing() || !h1_loop_quiet()) {
+                if (seq_playing()) {
                     h1_toast("STOP FIRST");
                 } else {                         /* 1-step hold SAVE 3 s directly (quick tap <250 ms reminds HOLD SAVE 3S) */
                     song_ask = 1;
@@ -2362,7 +2362,7 @@ SMALL static uint8_t nearest_step(const SeqPat *pat, uint8_t trk, int *ahead)
 {
     const SeqTrack *tr = &pat->trk[trk];
     int32_t stt = (int32_t)seq_speed_ticks(tr->speed), len = tr->len, loop = len * stt;
-    int32_t pos = (int32_t)(seq_pat_pos_ticks() % (uint32_t)loop), best = loop, at = 0;
+    int32_t pos = (int32_t)(seq_pat_tick() % (uint32_t)loop), best = loop, at = 0;
     int i;
     for (i = -1; i <= 1; i++) {
         int32_t s = (pos / stt + i + len) % len;

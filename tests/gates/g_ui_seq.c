@@ -745,7 +745,7 @@ static void seq_taps(void)
     tap_b(H1_BTN_HOME);
     gate_result(ui_seq_mode() == UISQ_NONE && ui_page() == PG_HOME, "ui_seq", "home_from_grid_leaves", "mode", ui_seq_mode());
     tap_b(H1_BTN_ARP); h1_encoder(H1_ENC_SELECT, 1);
-    gate_result(ui_page() != PG_SEQ && ui_seq_mode() == UISQ_NONE, "ui_seq", "old_seq_page_skipped_via_select", "page", ui_page());
+    gate_result(ui_page() == PG_ARP && ui_seq_mode() == UISQ_NONE, "ui_seq", "old_seq_page_skipped_via_select", "page", ui_page());
     tap_b(H1_BTN_HOME);
     mode = st.seq[0];
     press(H1_BTN_SEQ); go(50); rel(H1_BTN_SEQ);

@@ -147,5 +147,27 @@ int main(void)
         gate_result(ok, "seq_clock", "swing_75pct", "step1_tick", lg.n >= 2 ? lg.ticks[1] : 0);
     }
 
+    /* 6. Polymetric track LEN=10 inside mlen=16: wraps cleanly 0..9, 0..9, 0..9 (never chops to 6 at bar boundary) */
+    {
+        SeqPat *p;
+        SeqStep *stp;
+        Log lg;
+        int ok = 1, k;
+        memset(&lg, 0, sizeof lg);
+        seq_init();
+        p = seq_edit_pat(0);
+        p->mlen = 16;
+        p->trk[2].len = 10;
+        stp = seq_step_get_mut(p, 2, 0);
+        stp->flags = SQF_NOTE; stp->d.notes[0] = 61;
+        seq_commit_pat(0);
+        seq_play(1);
+        seq_step_ticks(960, on_fire, &lg);
+        if (lg.n != 4) ok = 0;
+        for (k = 0; k < 4 && k < lg.n; k++)
+            if (lg.ticks[k] != (uint32_t)(k * 240)) ok = 0;
+        gate_result(ok, "seq_clock", "polymetric_len10_no_bar_chop", "fires", lg.n);
+    }
+
     return 0;
 }

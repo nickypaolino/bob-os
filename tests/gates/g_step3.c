@@ -444,15 +444,10 @@ static void transport(void)
     gate_result(h1_toast_now()[0] == 0 && seq_playing(), "step3", "rec_at_home_is_silent_noop", "on", seq_playing());
     key_tap(12);
     go(300);
-    {
-        SeqInfo si;
-        eng_seq_info(&si);
-        gate_result(si.loop_state == LOOP_EMPTY && h1_loop_quiet(), "step3", "and_the_old_loop_does_not_record", "state", si.loop_state);
-    }
     gate_result(seq_playing() && (h1_button_leds() >> H1_BTN_PLAY & 1u), "step3", "play_is_lit_at_home_while_it_plays", "leds", h1_button_leds());
     tap_b(H1_BTN_PLAY);
     go(5);
-    gate_result(!seq_playing() && h1_loop_quiet(), "step3", "play_at_home_stops_the_sequencer", "playing", seq_playing());
+    gate_result(!seq_playing(), "step3", "play_at_home_stops_the_sequencer", "playing", seq_playing());
 
     fresh();                                      /* the lights: what REC means */
     enter_seq();

@@ -197,35 +197,11 @@ static void state_out(void)
     h1_state_saved();
     flash_writes++;
 }
-/* the loop recorder's loop, as the device keeps it in a store object of its own: here at LOOP_AT */
-static void loop_out(void)
-{
-    uint32_t n, sn, i;
-    const uint8_t *s = (const uint8_t *)h1_loop(&n);
-    const uint8_t *g = (const uint8_t *)h1_song(&sn);   /* (the steps and the layers after it, as the device's ring) */
-    if (!n || n + sn > 0x8000u - 16u)
-        return;
-    for (i = 0; i < sn; i++)
-        image[LOOP_AT + 8 + n + i] = g[i];
-    for (i = 0; i < n; i++)
-        image[LOOP_AT + 8 + i] = s[i];
-    n += sn;
-    put32(image + LOOP_AT, MAGIC ^ 0x4C4F4F50u);
-    put32(image + LOOP_AT + 4, n);
-    put32(image + LOOP_AT + 8 + n, crc32(image + LOOP_AT, 8 + n));
-    h1_loop_saved();
-    flash_writes++;
-}
 static void state_in(void)
 {
     uint32_t n = get32(image + 4);
     if (get32(image) == MAGIC && n <= LOOP_AT - 16u && get32(image + 8 + n) == crc32(image, 8 + n))
         h1_state_load(image + 8, n);     /* refused by the core unless it is this version's or an older one it knows */
-    n = get32(image + LOOP_AT + 4);      /* then the loop, which the state's load empties (and kept with no state
-                                          * written: a loop recorded before any setting changed) */
-    if (get32(image + LOOP_AT) == (MAGIC ^ 0x4C4F4F50u) && n <= 0x8000u - 16u &&
-        get32(image + LOOP_AT + 8 + n) == crc32(image + LOOP_AT, 8 + n))
-        h1_loop_load(image + LOOP_AT + 8, n);
 }
 
 static int c_flash_stage(const uint8_t *bytes, uint32_t n)
@@ -241,8 +217,6 @@ static int c_flash_sync(void)
 {
     if (booted && h1_state_dirty())
         state_out();
-    if (booted && h1_loop_dirty())
-        loop_out();
     return 1;
 }
 
@@ -387,8 +361,6 @@ static void c_idle(void)
     if (!booted) return;
     if (h1_state_dirty())
         state_out();                     /* the device would write its store now */
-    else if (h1_loop_dirty())
-        loop_out();
     h1_song_poll(h1_silent() && !h1_voices_active());   /* (the device's quiet test, app/app.c) */
 }
 #define CHUNK 512u
@@ -428,7 +400,6 @@ static void c_ui_info(char *buf, uint32_t n) { put_str(buf, n, booted ? h1_instr
 static void c_shutdown(void)
 {
     if (booted && h1_state_dirty()) state_out();
-    if (booted && h1_loop_dirty()) loop_out();
 }
 static int c_halted(void) { return 0; }
 

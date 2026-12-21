@@ -28,31 +28,6 @@ static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
 static void inst(int i) { h1_encoder(H1_ENC_PRESET, i - h1_instrument()); go(600); }
 
-/* the loop's length in ticks, and its note-ons on layer lay (0: all), as h1_loop gives them */
-static uint32_t loop_ticks(void)
-{
-    uint32_t n;
-    const uint8_t *p = (const uint8_t *)h1_loop(&n);
-    return (uint32_t)p[8] | (uint32_t)p[9] << 8;
-}
-static int ons(int lay, uint32_t *first, uint32_t *last)
-{
-    uint32_t n, i, ne, c = 0;
-    const uint8_t *p = (const uint8_t *)h1_loop(&n);
-    ne = (uint32_t)p[6] | (uint32_t)p[7] << 8;
-    if (first) *first = 0xFFFFu;
-    if (last) *last = 0;
-    for (i = 0; i < ne; i++) {
-        const uint8_t *e = p + 12 + i * 8;
-        uint32_t t = (uint32_t)e[0] | (uint32_t)e[1] << 8;
-        if ((e[3] & 1) && (!lay || e[5] == lay)) {
-            c++;
-            if (first && t < *first) *first = t;
-            if (last && t > *last) *last = t;
-        }
-    }
-    return (int)c;
-}
 enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK };
 
 int main(void)

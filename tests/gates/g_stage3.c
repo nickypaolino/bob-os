@@ -20,20 +20,20 @@ static void c3(void)
     SeqStep *stp;
     Log lg;
     int ok, i;
-    static const uint32_t want[] = {0, 116, 236, 356, 380, 500, 620, 740, 764};
+    static const uint32_t want[] = {0, 116, 236, 356, 476, 596, 716};
     memset(&lg, 0, sizeof lg);
     lg.trk_filter = 1;
     seq_init();
     p = seq_edit_pat(0);
     p->mlen = 16;                                   /* 384 ticks */
-    p->trk[1].len = 5;                              /* 120 ticks: does not divide 384 */
+    p->trk[1].len = 5;                              /* 120 ticks: true polymeter (never chops at bar wrap) */
     stp = seq_step_get_mut(p, 1, 0);
     stp->flags = SQF_NOTE; stp->d.notes[0] = 61; stp->micro = -4;
     seq_commit_pat(0);
     seq_play(1);
     seq_step_ticks(768, on_fire, &lg);
-    ok = lg.n >= 9;
-    for (i = 0; ok && i < 9; i++)
+    ok = lg.n == 7;
+    for (i = 0; ok && i < 7; i++)
         if (lg.ticks[i] != want[i]) ok = 0;
     for (i = 0; i < lg.n; i++) printf("INFO stage3:c3_fire %u\n", lg.ticks[i]);
     gate_result(ok, "stage3", "c3_short_track_downbeat", "fires", lg.n);

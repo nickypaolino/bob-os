@@ -721,7 +721,7 @@ static void mig_reseal(uint32_t id)
 
 static void test_bard_removal_migration(void)
 {
-    static H1State s9;
+    static H1V10 s9;
     int i, has_bard = 0;
     h1_init(SRATE);
     for (i = 0; i < NINST; i++)
@@ -729,8 +729,10 @@ static void test_bard_removal_migration(void)
     gate_result(NINST == 14 && !has_bard && strcmp(inst_name(12), "TURBO") == 0 && strcmp(inst_name(13), "TILT") == 0,
                 "v07_w2", "bard_removed_14_insts", "ninst", NINST);
 
-    /* 1. Pre-v10 (version 9, ninst=15) saved state migration */
-    memcpy(&s9, &st, sizeof s9);
+    /* 1. Pre-v10 (version 9, ninst=15) saved state migration into compact v11 */
+    memset(&s9, 0, sizeof s9);
+    memcpy(&s9, &st, offsetof(H1V10, steps));
+    memcpy(s9.knob, st.knob, sizeof st.knob);
     s9.version = 9u;
     s9.ninst = 15u;
     s9.inst = 12u;                               /* BARD -> TWANG (8) */
@@ -738,20 +740,11 @@ static void test_bard_removal_migration(void)
     s9.knob[13][3][0] = 77u;
     s9.ip[14].algo = 4u;                         /* old TILT -> 13 */
     s9.knob[14][4][1] = 88u;
-    s9.steps[0][0] = 61u; s9.step_part[0][0] = (uint8_t)(1u + 12u * NALGO + 2u); /* BARD -> TWANG,0 */
-    s9.steps[0][1] = 65u; s9.step_part[0][1] = (uint8_t)(1u + 13u * NALGO + 3u); /* TURBO -> 12,3 */
-    s9.steps[0][2] = 68u; s9.step_part[0][2] = (uint8_t)(1u + 14u * NALGO + 4u); /* TILT -> 13,4 */
-    s9.layer[0].part = (uint8_t)(1u + 12u * NALGO + 5u);
-    s9.layer[1].part = (uint8_t)(1u + 14u * NALGO + 2u);
     h1_init(SRATE);
     gate_result(h1_state_load(&s9, (uint32_t)sizeof s9) == 0 && st.version == H1_VERSION && st.ninst == 14u &&
                 st.inst == 8u && st.ip[12].algo == 3u && st.knob[12][3][0] == 77u &&
                 st.ip[13].algo == 4u && st.knob[13][4][1] == 88u,
                 "v07_w2", "bard_v9_state_slots_migrate", "inst", st.inst);
-    gate_result(st.step_part[0][0] == PART(8, 0) && st.step_part[0][1] == PART(12, 3) &&
-                st.step_part[0][2] == PART(13, 4) && st.layer[0].part == PART(8, 0) &&
-                st.layer[1].part == PART(13, 2),
-                "v07_w2", "bard_v9_parts_migrate", "p0", st.step_part[0][0]);
 
     /* 2. Pre-v11 (version 10, 15-inst) saved song migration */
     memset(mig_len, 0, sizeof mig_len);
@@ -777,31 +770,6 @@ static void test_bard_removal_migration(void)
                     pa->trk[2].inst == 12u && pa->trk[2].algo == 2u &&
                     pa->trk[7].inst == 13u && pa->trk[7].algo == 1u,
                     "v07_w2", "bard_v10_song_insts_migrate", "t2", pa->trk[1].inst);
-    }
-
-    /* 3. Pre-v3 (version 2) loop load migration — verify remapped parts via h1_loop_export() */
-    {
-        uint8_t lp[12 + 3 * 8];
-        uint8_t meta[H1_META_N];
-        const uint8_t *exp;
-        uint32_t exp_n = 0;
-        memset(lp, 0, sizeof lp);
-        memset(meta, 0, sizeof meta);
-        lp[0] = 'H'; lp[1] = '1'; lp[2] = 'L'; lp[3] = 'P';
-        lp[4] = 2u;                              /* v2 pre-BARD loop */
-        lp[6] = 3u;                              /* 3 events */
-        lp[8] = 0xE0u; lp[9] = 0x01u;            /* len = 480 */
-        /* ev 0: BARD (12,2) -> TWANG (8,0); ev 1: TURBO (13,1) -> (12,1); ev 2: TILT (14,0) -> (13,0) */
-        lp[12 + 0 * 8 + 2] = 60u; lp[12 + 0 * 8 + 3] = 1u; lp[12 + 0 * 8 + 4] = (uint8_t)(1u + 12u * NALGO + 2u);
-        lp[12 + 1 * 8 + 2] = 64u; lp[12 + 1 * 8 + 3] = 1u; lp[12 + 1 * 8 + 4] = (uint8_t)(1u + 13u * NALGO + 1u);
-        lp[12 + 2 * 8 + 2] = 67u; lp[12 + 2 * 8 + 3] = 1u; lp[12 + 2 * 8 + 4] = (uint8_t)(1u + 14u * NALGO + 0u);
-        gate_result(h1_loop_load(lp, (uint32_t)sizeof lp) == 0, "v07_w2", "bard_v2_loop_migrates", "ok", 1);
-        exp = (const uint8_t *)h1_loop_export(&exp_n, meta);
-        gate_result(exp != NULL && exp_n == (uint32_t)sizeof lp && exp[4] == 3u &&
-                    exp[12 + 0 * 8 + 4] == PART(8, 0) &&
-                    exp[12 + 1 * 8 + 4] == PART(12, 1) &&
-                    exp[12 + 2 * 8 + 4] == PART(13, 0),
-                    "v07_w2", "bard_v2_loop_parts_remapped", "p0", exp ? exp[12 + 0 * 8 + 4] : -1);
     }
 }
 
