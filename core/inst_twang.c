@@ -92,7 +92,7 @@ static void twang_note(Voice *v, const Blk *b)
 }
 
 /* BOW: a cello, as long as the key is down. */
-static H1_RAM_DSP void bow_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
+static void bow_render(Voice *v, const Blk *b, f32 *out, int n, f32 pitch)
 {
     const SmpZone *z = smp_zone(SMP_CELLO, v->q[1], pitch);
     f32 lp = v->s[6], hp = v->s[7], fade = v->s[10];
@@ -115,7 +115,7 @@ static H1_RAM_DSP void bow_render(Voice *v, const Blk *b, f32 *out, int n, f32 p
     v->s[10] = fade;
 }
 
-static H1_RAM_DSP void twang_render(Voice *v, const Blk *b, f32 *out, int n)
+static void twang_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const TAlgo *a = &TA[T.algo];
     const SmpZone *z;
