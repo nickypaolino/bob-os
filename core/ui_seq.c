@@ -763,11 +763,10 @@ SMALL static void draw_song(const UiSeqView *v)
         msg[12] = (char)('1' + (song_slot & 1));
         draw_hold_tab(msg, song_save_frac);
     } else if (song_want || song_saving_vis) {
-        f32 sf = song_saving_vis ? clampf((f32)sv_dt / (f32)SONG_SAVE_VIS_MS, 0.10f, 1.0f) : 0.5f;
         if (song_drawn < 255u) song_drawn++;
         u_puts(msg, "SAVING SONG 1");
         msg[12] = (char)('1' + (song_slot & 1));
-        draw_hold_tab(msg, sf);
+        draw_hold_tab(msg, 1.0f);
     } else if (rec_clear_arm && rec_down == 1 && rec_hold_ms >= REC_BAR_GATE_MS) {
         draw_hold_tab("NEW SONG", (f32)(rec_hold_ms - REC_BAR_GATE_MS) / (f32)(HOLD_CLEAR_ALL_MS - REC_BAR_GATE_MS));
     } else if (song_hold >= 0 && song_hold_frac > 0.0f) { /* >= 350 ms gate: quick W1/W2 taps never flicker */
@@ -1418,7 +1417,7 @@ SMALL void h1_song_poll(int quiet)
     song_want = 0;
     b[11] = (char)('1' + song_slot);
     rc = seq_song_save(song_slot);
-    if (rc) song_saving_vis = 0;
+    song_saving_vis = 0;
     h1_toast(rc ? "SAVE FAILED" : b);
     song_look();
 }
@@ -2612,10 +2611,14 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (!down && black_idx(key) >= 0) {
+        int was = bk_mute_idx, fired = bk_mute_fired;
         bk_mute_idx = -1;
         bk_mute_fired = 0;
-        if (uisq.mode == UISQ_TRACKS)
+        if (uisq.mode == UISQ_TRACKS) {
+            if (!fired && was == black_idx(key) && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum)
+                uisq.lane = BK_LANE[was];
             return 1;
+        }
     }
     /* Hold REC + Tap BK1..BK11 on a drum track: instant clear of that drum lane, and re-tap restores it! */
     if (down && (btn_held & (1u << H1_BTN_REC)) && black_idx(key) >= 0 &&
@@ -2687,7 +2690,6 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     }
     if (down && uisq.mode == UISQ_TRACKS && black_idx(key) >= 0 && seq_live_pat(uisq.pat)->trk[uisq.trk].is_drum) {
         int bi = black_idx(key);
-        uisq.lane = BK_LANE[bi];
         bk_mute_idx = (int8_t)bi;
         bk_mute_ms = ms;
         bk_mute_fired = 0;
@@ -3458,7 +3460,7 @@ SMALL uint32_t ui_seq_key_leds(void)
             if (pat->trk[i].solo)
                 m |= 1u << SQ_WKEY[SQ_NTRK + i];     /* W9-16 bright accent: soloed track */
         }
-        lane_leds(&pick, 1);
+        m |= lane_leds(&pick, 1);
         return m | pick;
     }
     if (uisq.mode == UISQ_CHAIN) {

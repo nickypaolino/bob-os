@@ -856,11 +856,21 @@ void app_frame(void)
         uint32_t b_dim = ((1u << NB) - 1u) & ~(btn | (red ? play : 0u));
         uint32_t k_all = h1_key_leds(), k_hi = h1_key_leds_hi(), k_dim = h1_key_leds_mid();
         uint32_t k_ulow = h1_key_leds_ulow() & ~(k_hi | k_all | k_dim);
+        int glow = 2;
         b_dim = (b_dim & ~play) | ((b_dim & play) ? LED_PLAY_GREEN : 0u);
 #ifdef PLAT_HOST
-        plat_lights(b_hi, k_hi, b_dim, k_dim | k_ulow, 2);
+        plat_lights(b_hi, k_hi, b_dim, k_dim | k_ulow, glow);
         plat_lights_mid(b_mid, k_all & ~k_hi);
 #else
+        {
+            uint32_t all_k = (1u << NKEYS) - 1u;
+            if (k_hi == 0u && k_all == 0u && k_dim == all_k)
+                glow = 1;                            /* ALL LO: hardware 1.6 us pulse (soft low, 910 Hz steady) */
+            else if (k_hi == 0u && k_all == all_k) {
+                k_dim |= all_k;                      /* ALL MED: hardware 3.2 us pulse (calm med, 910 Hz steady, zero 114 Hz shimmer) */
+                k_all = 0u;
+            }
+        }
         {
             uint32_t fl = plat_lock();
             led_sd_rec   = (uint8_t)(rec_hi != 0u);
@@ -868,7 +878,7 @@ void app_frame(void)
             led_sd_pgrn  = (uint8_t)(!red && (btn & play) != 0u);
             led_sd_bmid  = (uint16_t)b_mid;
             led_sd_kulow = k_ulow;
-            plat_lights(b_hi, k_hi, b_dim, k_dim | k_ulow, 2);
+            plat_lights(b_hi, k_hi, b_dim, k_dim | k_ulow, glow);
             plat_lights_mid(0u, k_all & ~k_hi);
             if (!fm1_led_anim_on())
                 led_sd_paint(led_sd_mask);

@@ -1541,6 +1541,14 @@ static SMALL void draw_toast(int at_home)
         g_dim(1.0f);
         return;
     }
+    if (at_home && pips == -2) {
+        /* Floating HOME volume toast: sits cleanly below K1-K4 HUD (y = 0..30) with no black box or rule */
+        g_mode(G_MAX);
+        g_dim(a);
+        fit_text(120.0f, 32.0f, txt, 11.5f, 220.0f, 1.0f);
+        g_dim(1.0f);
+        return;
+    }
     /* Zone 2 tab-row pop-up (y = 27..40): hides tab labels + active bar while keeping y = 42 rule */
     g_mode(G_PAINT);
     g_rect(0.0f, 25.0f, 240.0f, 19.0f, 0.0f);

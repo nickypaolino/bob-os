@@ -584,7 +584,7 @@ static void test_w2_ux_overhaul(void)
     h1_song_poll(1);
     h1_song_poll(1);
     h1_song_poll(1);
-    gate_result(seq_song_gen(0) > 0u, "v07_w2", "ux_songs_save_3s_writes", "gen", (double)seq_song_gen(0));
+    gate_result(seq_song_gen(0) > 0u && !ui_seq_saving(), "v07_w2", "ux_songs_save_3s_writes", "gen", (double)seq_song_gen(0));
 
     /* E. PATTERNS Option 1: K4 MODE, W1-4 append, K1/K2/K3 REP=2X, W5 undo, W7 RND + revert, W6 x2 clear, dim->mid LEDs */
     h1_init(SRATE);
@@ -1017,6 +1017,24 @@ static void test_hw_fixes_and_opus_triage(void)
     eng_post_sq(0, PART(1, 0), 1, 60, 0);
     gate_result(step_up < 0.25 && step_dn < 0.25, "v07_w2", "hw5_sc_mix_0_1_no_pop",
                 "max_step", step_up > step_dn ? step_up : step_dn);
+
+    /* L-2: TRACKS drum lane ladder lights unmuted hit lanes & hides muted lane without stealing lane on 0.5 s hold */
+    h1_init(SRATE);
+    h1_control_set(H1_ENC_PRESET, 6); /* T1 BONK */
+    step_ms(60);
+    btn_tap(H1_BTN_SEQ);
+    key_tap(0); /* BD (BK1 = key 1) hit */
+    key_tap(3); /* pick SD (BK2 = key 3) */
+    key_tap(4); /* SD hit */
+    key_tap(1); /* pick BD back */
+    btn_tap(H1_BTN_SEL); /* open TRACKS */
+    gate_result((ui_seq_key_leds() & ((1u << 1) | (1u << 3))) == ((1u << 1) | (1u << 3)),
+                "v07_w2", "l2_tracks_both_unmuted_lanes_lit", "leds", (double)ui_seq_key_leds());
+    key_hold(3, 550); /* hold BK2 >= 500 ms -> mutes SD without switching lane or lighting SD */
+    gate_result((SEQ_LMUTE(&seq_live_pat(0)->trk[0]) >> 2 & 1u) == 1u &&
+                ((ui_seq_key_leds() | ui_seq_key_leds_mid()) & (1u << 3)) == 0u &&
+                (ui_seq_key_leds() & (1u << 1)) != 0u,
+                "v07_w2", "l2_tracks_muted_sd_dark_bd_lit", "leds", (double)(ui_seq_key_leds() | ui_seq_key_leds_mid()));
 }
 
 int main(void)
