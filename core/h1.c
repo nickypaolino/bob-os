@@ -67,6 +67,27 @@ SMALL static void inst_default(int i)
     st.ink[i][2] = insts[i]->ink[2];
 }
 
+static uint32_t cur_fw_stamp;
+
+SMALL void h1_set_fw_stamp(uint32_t stamp)
+{
+    cur_fw_stamp = stamp;
+    st.fw_stamp = stamp;
+}
+
+SMALL int h1_state_matches_stamp(const void *blob, uint32_t size, uint32_t stamp)
+{
+    const uint8_t *b = (const uint8_t *)blob;
+    uint32_t magic = 0u, got = 0u, n;
+    if (!blob || !stamp || size != (uint32_t)sizeof(H1State))
+        return 0;
+    for (n = 0; n < 4u; n++) {
+        ((uint8_t *)&magic)[n] = b[n];
+        ((uint8_t *)&got)[n] = b[offsetof(H1State, fw_stamp) + n];
+    }
+    return magic == H1_MAGIC && b[offsetof(H1State, version)] == H1_VERSION && got == stamp;
+}
+
 SMALL static void defaults(void)
 {
     int i;
@@ -75,6 +96,7 @@ SMALL static void defaults(void)
         p[i] = 0;
     st.magic = H1_MAGIC;
     st.version = H1_VERSION;
+    st.fw_stamp = cur_fw_stamp;
     st.glo[0] = 120;                             /* Digitakt default 120 BPM */
     st.glo[2] = 50;                              /* tune: centre */
     st.glo[3] = 100;                             /* bright */

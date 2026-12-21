@@ -266,11 +266,39 @@ static int song_write(uint32_t o, const void *src, uint32_t len)
     return o < SEQ_STORE_N ? plat_store_save(OBJ_SEQ + o, src, len) : -1;
 }
 
+#ifndef PLAT_HOST
+static uint32_t fnv1a_str(uint32_t h, const char *s)
+{
+    while (s && *s) {
+        h ^= (uint8_t)*s++;
+        h *= 16777619u;
+    }
+    return h;
+}
+#endif
+
+static uint32_t app_fw_stamp(void)
+{
+    uint32_t h = 2166136261u;
+    h ^= (uint32_t)H1_FW_REV;
+    h *= 16777619u;
+#ifdef FM1B_BUILD
+    h ^= (uint32_t)FM1B_BUILD;
+    h *= 16777619u;
+#endif
+#ifndef PLAT_HOST
+    h = fnv1a_str(h, __DATE__);
+    h = fnv1a_str(h, __TIME__);
+#endif
+    return h ? h : 1u;
+}
+
 void app_init(void)
 {
-    uint32_t size;
+    uint32_t size, stamp = app_fw_stamp();
     int n;
     h1_init(44100);
+    h1_set_fw_stamp(stamp);
     h1_while_drawing(send_some);
     h1_midi_out(midi_send);
     h1_usb_host_fn(usb_host);
@@ -286,9 +314,22 @@ void app_init(void)
         return;
     h1_state(&size);
     n = size <= sizeof blob ? plat_store_load(OBJ_STATE, blob, sizeof blob) : -1;
-    if (n > 0)
-        h1_state_load(blob, (uint32_t)n);                   /* refused unless it is this version's, or one it knows */
-    h1_song_boot();                                         /* the newest song (its TEMPO over the state's) */
+    if (n > 0 && h1_state_matches_stamp(blob, (uint32_t)n, stamp)) {
+        h1_state_load(blob, (uint32_t)n);                   /* same firmware build rebooting: restore state & song */
+        h1_song_boot();
+    } else {
+        /* Fresh flash of a new firmware commit (or blank/older NVS):
+         * wipe stale pre-flash songs and persist the clean FIRST-OPEN factory state stamped with this build. */
+        uint32_t o, zero = 0u;
+        const void *p;
+        for (o = 0; o < SEQ_STORE_N; o++) {
+            if (plat_store_load(OBJ_SEQ + o, blob, sizeof blob) > 0)
+                plat_store_save(OBJ_SEQ + o, &zero, sizeof zero);
+        }
+        p = h1_state(&size);
+        plat_store_save(OBJ_STATE, p, size);
+        h1_song_boot();
+    }
 }
 
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)

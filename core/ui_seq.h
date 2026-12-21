@@ -41,6 +41,7 @@ uint8_t     ui_seq_lane(void);
 void        h1_vol_ring(const char *label, int pct);
 void        h1_state_touch(void);
 void        ui_seq_toggle(void);
+void        ui_seq_enter_grid(void);
 int         ui_seq_active(void);
 int         ui_seq_away(void);
 void        ui_seq_leave(void);

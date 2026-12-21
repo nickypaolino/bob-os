@@ -185,6 +185,62 @@ int main(int argc, char **argv)
     tap_btn(H1_BTN_SEL);
     CHECK(ui_seq_mode() == UISQ_NONE, "SEL tap 2 returns cleanly to HOME (no 3-state KEYS detour)");
 
+    /* 8. Ironclad UI Law: returning to SEQ from EVERY page ALWAYS lands on UISQ_GRID! */
+    /* 8a. From FLTR opened while on HOME */
+    tap_btn(H1_BTN_ENV);
+    CHECK(h1_page() == PG_FLTR && ui_seq_mode() == UISQ_NONE, "ENV from HOME opens FLTR");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active() && h1_page() == PG_HOME,
+          "SEQ from HOME->FLTR lands on GRID");
+    /* 8b. From FLTR opened while on SEQ GRID (must NOT double-fire into EUCLID!) */
+    tap_btn(H1_BTN_ENV);
+    CHECK(h1_page() == PG_FLTR && ui_seq_away(), "ENV from SEQ GRID opens FLTR away");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active() && h1_page() == PG_HOME,
+          "SEQ from SEQ->FLTR lands on GRID (never EUCLID)");
+    /* 8c. From AMP opened while on EUCLID */
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_EUCLID, "SEQ tap while on GRID enters EUCLID");
+    tap_btn(H1_BTN_ENV); tap_btn(H1_BTN_ENV);
+    CHECK(h1_page() == PG_ENV && ui_seq_away(), "ENVx2 from EUCLID opens AMP away");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active() && h1_page() == PG_HOME,
+          "SEQ from EUCLID->AMP resets cleanly to GRID");
+    /* 8d. From LFO opened while on CHAIN (Patterns) */
+    tap_btn(H1_BTN_SEQ); tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQx2 while on GRID enters CHAIN/Patterns");
+    tap_btn(H1_BTN_LFO);
+    CHECK(h1_page() == PG_LFO && ui_seq_away(), "LFO from CHAIN opens LFO away");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active() && h1_page() == PG_HOME,
+          "SEQ from CHAIN->LFO resets cleanly to GRID");
+    /* 8e. From FX, GLO, ARP, TRACKS, SONGS, SIDE, TRIG, and CHROMATIC->TRACKS */
+    tap_btn(H1_BTN_FX); tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from FX lands on GRID");
+    tap_btn(H1_BTN_GLO); tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from GLO lands on GRID");
+    tap_btn(H1_BTN_ARP); tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from ARP lands on GRID");
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_seq_mode() == UISQ_TRACKS, "SEL opens TRACKS");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from TRACKS lands on GRID");
+    tap_btn(H1_BTN_SAVE);
+    CHECK(ui_seq_mode() == UISQ_SONG, "SAVE opens SONGS");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from SONGS lands on GRID");
+    tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx2 opens SIDE");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from SIDE lands on GRID");
+    tap_btn(H1_BTN_EDIT);
+    CHECK(ui_seq_mode() == UISQ_TRIG, "Short EDIT opens TRIG");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from TRIG lands on GRID");
+    tap_key(BK[10]); tap_btn(H1_BTN_SEL); tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_chromatic() && ui_seq_active(),
+          "SEQ from CHROMATIC->TRACKS returns cleanly to GRID step mode");
+
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;
 }

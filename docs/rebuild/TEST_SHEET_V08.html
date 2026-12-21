@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bobOS V08 Milestone 1 — Hardware Test Sheet (Pass 2: Hardware Polish)</title>
+<title>bobOS V08 Milestone 1 — Hardware Test Sheet (Pass 2.1: Fresh-Flash Reset &amp; SEQ Law)</title>
 <style>
   :root {
     --bg:#13161c; --card:#1c212b; --card2:#252c39; --line:#323b4b;
@@ -55,6 +55,11 @@
   .ref-body { margin-top:12px; }
   .kbd-wrap { overflow-x:auto; background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:10px 10px 8px; margin-bottom:12px; }
   .kbd-svg { display:block; width:100%; min-width:740px; height:auto; }
+  .mknobs { display:grid; grid-template-columns:repeat(4,minmax(150px,1fr)); gap:8px; margin-bottom:12px; }
+  .mknob { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:12.8px; }
+  .mknob .mk-id { display:inline-block; background:var(--acc-bg); color:var(--acc); font:750 12px/1.3 ui-monospace,Menlo,monospace; padding:1px 6px; border-radius:5px; margin-right:6px; }
+  .mknob .mk-name { font-weight:750; color:var(--fg); }
+  .mknob .mk-desc { display:block; color:var(--dim); font-size:12px; margin-top:2px; }
   .howto-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:10px; }
   .howto-box { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:13.2px; }
   .howto-box h3 { margin:0 0 6px; font-size:13.5px; color:var(--fg); }
@@ -127,8 +132,8 @@
 <header>
   <div class="top-row">
     <div>
-      <h1>bobOS V08 Milestone 1 — Hardware Test Sheet (Pass 2)</h1>
-      <div class="meta">Branch: <code>rebuild/v08-digitakt</code> &middot; Every single micro-action has its own <b>Done / Fail</b> radio, <b>What should happen</b> tag, and <b>Notes</b> box.</div>
+      <h1>bobOS V08 Milestone 1 — Hardware Test Sheet (Pass 2.1)</h1>
+      <div class="meta">Branch: <code>rebuild/v08-digitakt</code> &middot; Auto fresh-flash clean reset + Ironclad <code>SEQ &rarr; GRID</code> law + <code>M1..M4</code> knob labels on every step.</div>
     </div>
     <button id="theme" class="tool" type="button">Light theme</button>
   </div>
@@ -150,6 +155,12 @@
       <span class="hint">Click to collapse / expand</span>
     </summary>
     <div class="ref-body">
+      <div class="mknobs">
+        <div class="mknob"><span class="mk-id">M1</span><span class="mk-name">MASTER</span><span class="mk-desc">Global Master Volume (Hold EDIT + M1 = Track Vol)</span></div>
+        <div class="mknob"><span class="mk-id">M2</span><span class="mk-name">SELECT</span><span class="mk-desc">Active Track Volume everywhere (TRIG: Step cursor)</span></div>
+        <div class="mknob"><span class="mk-id">M3</span><span class="mk-name">PRESETS</span><span class="mk-desc">HOME: Track Machine &middot; SEQ/TRACKS: Track T1..T8</span></div>
+        <div class="mknob"><span class="mk-id">M4</span><span class="mk-name">ALGORITHM</span><span class="mk-desc">Sample (001..117) or Synth Sub-Algo (1..8)</span></div>
+      </div>
       <div class="kbd-wrap">
         <!-- 27-Key FM-1 Keybed SVG (F3 to G5: 16 white keys W1..W16, 11 black keys BK1..BK11) -->
         <svg class="kbd-svg" viewBox="0 0 800 136" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FM-1 27-key layout">
@@ -223,17 +234,16 @@
           <h3>How to Switch Tracks (T1..T8) — 3 Exact Ways</h3>
           <ul>
             <li><b>In GRID (fastest):</b> Press <kbd>SEQ</kbd> &rarr; tap black key <kbd>BK1</kbd>..<kbd>BK8</kbd> (e.g., <kbd>BK6</kbd> = 6th black key from left = <b>Track 6 POLY</b>). Press <kbd>HOME</kbd> if you want the 27-key dashboard on that track.</li>
-            <li><b>In GRID (encoder):</b> Turn the <kbd>PRESET</kbd> knob to step <code>T1</code>..<code>T8</code>.</li>
+            <li><b>In GRID (encoder):</b> Turn <kbd>M3 (PRESETS)</kbd> to step <code>T1</code>..<code>T8</code>.</li>
             <li><b>TRACKS Mixer:</b> Press <kbd>SEL</kbd> (opens <code>TRACKS</code> with <code>LEVEL / PAN / SPACE / ECHO</code>) &rarr; tap white key <kbd>W1</kbd>..<kbd>W8</kbd> &rarr; press <kbd>HOME</kbd>.</li>
           </ul>
         </div>
         <div class="howto-box">
-          <h3>What's Fixed in This Pass 2 Build</h3>
+          <h3>What's Fixed in This Pass 2.1 Build</h3>
           <ul>
-            <li><b>OLED Draw Speed:</b> Replaced 170+ floating-point <code>g_line()</code> calls (boxes, dividers, oscilloscope, FLTR/LFO curves) with fast <code>g_rect()</code>/<code>g_vspan()</code> (slashes <code>D</code> from 13–25 ms down to ~2–3 ms).</li>
-            <li><b>Reboot Persistence:</b> HOME track edits now overlay cleanly over older saved Songs on boot; <code>ALL RESET</code> boots straight into the clean V08 Digitakt kit!</li>
-            <li><b>Headphone Gain &amp; Zero-Clip DSP:</b> Calibrated all 9 machines to V07 headroom (playable at 80–100% vol), added clickless <code>K4 TYPE</code> filter switching, resonance headroom comp, smooth LFO rate cap, and clickless <code>START..END</code> sample looping.</li>
-            <li><b>ENV Rotation:</b> <kbd>ENV</kbd> now rotates <code>FLTR &harr; AMP</code> endlessly; press <kbd>HOME</kbd> to exit!</li>
+            <li><b>Auto Fresh-Flash First-Open Reset:</b> Every new commit build carries a unique firmware stamp — flashing automatically clears stale NVS tracks/settings/songs and boots straight into the pristine V08 Digitakt 8-track kit (no manual reset needed!). Same-build reboots still save/restore normally.</li>
+            <li><b>Ironclad <code>SEQ &rarr; GRID</code> Law:</b> Pressing <kbd>SEQ</kbd> from ANY other page (<code>HOME</code>, <code>FLTR</code>, <code>AMP</code>, <code>LFO</code>, <code>FX</code>, <code>GLO</code>, <code>ARP</code>, <code>TRACKS</code>, <code>SONGS</code>, <code>SIDE</code>, <code>TRIG</code>) ALWAYS lands on <code>STEP GRID</code> — never accidentally jumps into <code>EUCLID</code> or <code>PATTERN</code>!</li>
+            <li><b>OLED Draw Speed &amp; Audio Polish:</b> Fast <code>g_rect()</code>/<code>g_vspan()</code> drawing (~2–3 ms), calibrated V07 headphone gain, clickless <code>K4 TYPE</code> filter switching, smooth LFO cap, clickless <code>START..END</code> sample loop, and endless <code>ENV</code> <code>FLTR &harr; AMP</code> rotation.</li>
           </ul>
         </div>
       </div>
@@ -241,46 +251,38 @@
   </details>
 
   <!-- TAB 1 -->
-  <section data-tab="1. Boot, PERF &amp; Persistence (Re-Test)">
-    <div class="warn"><b>Flash Pass 2 CI Build First:</b> Push the latest commit on <code>rebuild/v08-digitakt</code>, download <code>h1-dev-build/h1.fwsc</code>, and flash your FM-1. Note: if you had an old V07 Song saved in Flash, Step 1 shows it migrating cleanly — then Steps 2–5 reset to the clean V08 Digitakt 8-track kit so every track matches the diagram above!</div>
+  <section data-tab="1. Boot, SEQ Law &amp; PERF (Re-Test)">
+    <div class="warn"><b>Flash Pass 2.1 CI Build First:</b> Push the latest commit on <code>rebuild/v08-digitakt</code>, download <code>h1-dev-build/h1.fwsc</code>, and flash your FM-1. On first boot after flashing, the FM-1 will <b>automatically reset EVERYTHING</b> (all 8 tracks, settings, options, patterns, and old test songs) to the ideal FIRST-OPEN V08 Digitakt baseline!</div>
 
     <div class="t" data-id="M1-BOOT-01">
       <div class="th">
         <div>
           <span class="tid">M1-BOOT-01</span>
-          <span class="tag">Factory V08 Kit, Core 2 PERF Draw Speed &amp; Reboot Persistence</span>
-          <span class="badge-fix">RE-TEST FIXES</span>
+          <span class="tag">Auto Fresh-Flash Clean Baseline, Core 2 PERF &amp; Same-Build Reboot Persistence</span>
+          <span class="badge-fix">NEW + RE-TEST</span>
           <span class="scount"></span>
         </div>
         <div class="t-radios"></div>
       </div>
       <ol class="steps">
         <li>
-          <div class="act">Flash the new Pass 2 <code>h1.fwsc</code> and power on the FM-1.</div>
-          <div class="exp"><b>What should happen:</b> Clean boot straight to the pure-black monochrome OLED HOME screen with zero crash or safe-mode banner. (If you still have a V07 Song saved in Flash, your old V07 tracks/notes migrate cleanly here.)</div>
+          <div class="act">Flash the new Pass 2.1 <code>h1.fwsc</code> and power on the FM-1 (do <b>NOT</b> run any manual reset!).</div>
+          <div class="exp"><b>What should happen:</b> Automatically boots straight into the pristine FIRST-OPEN pure-black monochrome OLED <code>HOME</code> screen: <code>T1 DT-SMP</code>, <code>001 909 PUNCH</code>, <code>120 BPM</code>, <code>PAT A</code>, zero leftover steps/songs/settings from previous testing!</div>
         </li>
         <li>
-          <div class="act">Reset to the clean <b>factory V08 Digitakt 8-Track Kit</b>: tap <kbd>GLO</kbd> <b>5 times</b> until the right-most pill tab says <code>RST</code>.</div>
-          <div class="exp"><b>What should happen:</b> Screen header reads <code>RST</code> with 5 pills <code>SYS | PLAY | MIDI | SET | RST</code> and <code>K1</code> reads <code>RESET OFF</code>.</div>
-        </li>
-        <li>
-          <div class="act">Turn <kbd>K1</kbd> clockwise 3 clicks until it reads <code>ALL</code>, then <b>press and HOLD <kbd>SAVE</kbd> for 3 full seconds</b> until the toast flashes <code>ALL RESET</code>, then tap <kbd>HOME</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> Top-right says <code>HOLD SAVE 3S</code> while armed. After 3 s, toast flashes <code>ALL RESET</code>, and tapping <kbd>HOME</kbd> lands on <code>T1 DT-SMP</code> with <code>001 909 PUNCH</code>, <code>120 BPM</code>, <code>PAT A</code>, and empty steps.</div>
+          <div class="act">Confirm all 8 tracks booted to the ideal factory V08 Digitakt kit: press <kbd>SEQ</kbd> and tap <kbd>BK1</kbd>..<kbd>BK8</kbd> left to right, then tap <kbd>BK1</kbd> to return to Track 1.</div>
+          <div class="exp"><b>What should happen:</b> All 8 tracks match the diagram above with empty step grids: <b>T1</b>=<code>909 PUNCH</code>, <b>T2</b>=<code>909 SNARE</code>, <b>T3</b>=<code>909 CH</code>, <b>T4</b>=<code>909 OH</code>, <b>T5</b>=<code>092 SCW 303SW</code>, <b>T6</b>=<code>088 SCW SAW</code>, <b>T7</b>=<code>068 DUB MIN7</code>, <b>T8</b>=<code>100 SCW ORGAN</code>.</div>
         </li>
         <li>
           <div class="act">Turn on the <b>PERF HUD</b>: <b>hold <kbd>GLO</kbd> first</b>, then tap <kbd>EDIT</kbd>, then release both.</div>
-          <div class="exp"><b>What should happen:</b> Toast says <code>PERF ON</code> and top-left shows 2 telemetry lines: <code>F&lt;fps&gt; A&lt;avg&gt;/&lt;max&gt;% O0 V&lt;n&gt;/14 C2</code> and <code>D&lt;ms&gt; S&lt;ms&gt; W&lt;us&gt; ...</code>. Check that <code>C2</code> is shown and resting <code>D</code> is dramatically lower than 13.2 ms (target &le; 4 ms).</div>
+          <div class="exp"><b>What should happen:</b> Toast says <code>PERF ON</code> and top-left shows 2 telemetry lines: <code>F&lt;fps&gt; A&lt;avg&gt;/&lt;max&gt;% O0 V&lt;n&gt;/14 C2</code> and <code>D&lt;ms&gt; S&lt;ms&gt; W&lt;us&gt; ...</code>. Confirm <code>C2</code> is active and resting <code>D</code> is dramatically lower than 13.2 ms (target &le; 4 ms).</div>
         </li>
         <li>
-          <div class="act">Press <kbd>SEQ</kbd> to open the <code>GRID</code> screen on Track 1 (<code>909 PUNCH</code> kick).</div>
-          <div class="exp"><b>What should happen:</b> OLED shows the 16-step grid for <code>T1 DT-SMP</code>, and <kbd>BK1</kbd> (1st black key) is bright.</div>
-        </li>
-        <li>
-          <div class="act">Program a 4-on-the-floor kick on Track 1: tap white keys <kbd>W1</kbd> (F), <kbd>W5</kbd> (C), <kbd>W9</kbd> (G), and <kbd>W13</kbd> (D).</div>
+          <div class="act">Still in <code>GRID</code> on Track 1 (<code>909 PUNCH</code> kick), program a 4-on-the-floor kick: tap white keys <kbd>W1</kbd> (F), <kbd>W5</kbd> (C), <kbd>W9</kbd> (G), and <kbd>W13</kbd> (D).</div>
           <div class="exp"><b>What should happen:</b> Steps 1, 5, 9, and 13 light up on both the white key LEDs and the OLED grid.</div>
         </li>
         <li>
-          <div class="act">Switch to <b>Track 6 (<code>088 SCW SAW</code> — POLYPHONIC)</b>: tap black key <kbd>BK6</kbd> (the <b>6th black key from the left</b> — the leftmost key of the second 3-black-key group, highlighted blue in the diagram above).</div>
+          <div class="act">Switch to <b>Track 6 (<code>088 SCW SAW</code> — POLYPHONIC)</b>: tap black key <kbd>BK6</kbd> (the <b>6th black key from the left</b> — highlighted blue in the diagram above).</div>
           <div class="exp"><b>What should happen:</b> Track switches to <code>T6 DT-SMP</code> (<code>088 SCW SAW</code>) and auditions a bright saw tone.</div>
         </li>
         <li>
@@ -289,22 +291,57 @@
         </li>
         <li>
           <div class="act">Press <kbd>PLAY</kbd> to start the Track 1 kick beat, then hold down <b>6 white keys at once</b> on Track 6 for 3 seconds while watching the PERF HUD.</div>
-          <div class="exp"><b>What should happen:</b> Smooth 6-voice polyphonic saw chord plays cleanly over the kick beat (no ear-splitting volume, no crackling). PERF HUD shows <code>C2</code>, <code>O0</code> (zero overruns), much faster <code>D</code> (draw ms) and higher <code>F</code> (FPS) than before! Jot your <code>F / A / O / D / S</code> numbers in the note box below.</div>
+          <div class="exp"><b>What should happen:</b> Smooth 6-voice polyphonic saw chord plays cleanly over the kick beat (comfortable volume, zero crackling). PERF HUD shows <code>C2</code>, <code>O0</code> (zero overruns), much faster <code>D</code> and higher <code>F</code> than before! Jot your <code>F / A / O / D / S</code> numbers in the note box below.</div>
         </li>
         <li>
-          <div class="act">Also test the <b>Oscilloscope draw speed</b> on a synth machine: turn <kbd>PRESET</kbd> to <code>VA-POLY</code> on Track 6, hold 6 white keys for 2 seconds, and note <code>F</code> and <code>D</code> in the PERF HUD. Then press <kbd>PLAY</kbd> to stop and <b>hold <kbd>GLO</kbd> + tap <kbd>EDIT</kbd></b> to hide the PERF HUD.</div>
-          <div class="exp"><b>What should happen:</b> Live oscilloscope + spectrum bars animate smoothly with <code>D</code> slashed way down from 25.5 ms (should stay smooth near 50–60 FPS with <code>O0</code>!).</div>
+          <div class="act">Test the <b>Oscilloscope draw speed</b> on a synth machine: turn <kbd>M3 (PRESETS)</kbd> to <code>VA-POLY</code> on Track 6, hold 6 white keys for 2 seconds, and note <code>F</code> and <code>D</code> in the PERF HUD. Then press <kbd>PLAY</kbd> to stop and <b>hold <kbd>GLO</kbd> + tap <kbd>EDIT</kbd></b> to hide the PERF HUD.</div>
+          <div class="exp"><b>What should happen:</b> Live oscilloscope + spectrum bars animate smoothly with <code>D</code> slashed way down from 25.5 ms (near 50–60 FPS with <code>O0</code>!).</div>
         </li>
         <li>
-          <div class="act">Test <b>State v12 Reboot Persistence</b>: still on Track 6 <code>HOME</code>, turn <kbd>PRESET</kbd> back to <code>DT-SMP</code>, turn <kbd>ALGO</kbd> to <code>088 SCW SAW</code>, and turn <kbd>K1</kbd> (<code>TUNE</code>) up to <code>+12</code>.</div>
+          <div class="act">Test <b>Same-Build Reboot Persistence</b>: still on Track 6 <code>HOME</code>, turn <kbd>M3 (PRESETS)</kbd> back to <code>DT-SMP</code>, turn <kbd>M4 (ALGORITHM)</kbd> to <code>088 SCW SAW</code>, and turn <kbd>K1</kbd> (<code>TUNE</code>) up to <code>+12</code>.</div>
           <div class="exp"><b>What should happen:</b> Top-left pill reads <code>T6 DT-SMP</code>, header reads <code>088 SCW SAW</code>, and bottom-left <code>TUNE</code> reads <code>+12</code>.</div>
         </li>
         <li>
           <div class="act">Wait <b>3 full seconds with NO sound playing</b> (so State v12 auto-saves cleanly to Flash), then power the FM-1 <b>OFF</b>, wait 2 seconds, and power it back <b>ON</b>.</div>
-          <div class="exp"><b>What should happen:</b> FM-1 boots straight back onto <code>T6 DT-SMP</code>, <code>088 SCW SAW</code>, <code>TUNE +12</code> — it does <b>NOT</b> revert to <code>VA-POLY</code> and does <b>NOT</b> resurrect old V07 notes! (Turn <kbd>K1</kbd> back to <code>0</code> afterward.)</div>
+          <div class="exp"><b>What should happen:</b> Because you are rebooting the <b>same</b> flashed build, FM-1 boots straight back onto <code>T6 DT-SMP</code>, <code>088 SCW SAW</code>, <code>TUNE +12</code> — it does <b>NOT</b> revert to <code>VA-POLY</code> and does <b>NOT</b> resurrect old notes! (Turn <kbd>K1</kbd> back to <code>0</code> afterward.)</div>
         </li>
       </ol>
       <div class="res"><input placeholder="Overall M1-BOOT-01 summary note..."></div>
+    </div>
+
+    <div class="t" data-id="M1-NAV-01">
+      <div class="th">
+        <div>
+          <span class="tid">M1-NAV-01</span>
+          <span class="tag">Ironclad SEQ &rarr; STEP GRID Law Across Every Single Page</span>
+          <span class="badge-fix">NEW FIX</span>
+          <span class="scount"></span>
+        </div>
+        <div class="t-radios"></div>
+      </div>
+      <ol class="steps">
+        <li>
+          <div class="act">From <code>HOME</code>, tap <kbd>ENV</kbd> (opens <code>FLTR</code>), then tap <kbd>SEQ</kbd>.</div>
+          <div class="exp"><b>What should happen:</b> Lands straight on <code>STEP GRID</code> (16-step grid), never <code>EUCLID</code> or <code>PATTERN</code>.</div>
+        </li>
+        <li>
+          <div class="act">Now from <code>STEP GRID</code>, tap <kbd>ENV</kbd> (opens <code>FLTR</code>), then immediately tap <kbd>SEQ</kbd>.</div>
+          <div class="exp"><b>What should happen:</b> Returns cleanly to <code>STEP GRID</code> (does <b>NOT</b> double-fire into <code>EUCLID</code>!).</div>
+        </li>
+        <li>
+          <div class="act">From <code>STEP GRID</code>, tap <kbd>SEQ</kbd> once to enter <code>EUCLID</code>, then tap <kbd>ENV</kbd> twice to open <code>AMP</code>, then tap <kbd>SEQ</kbd>.</div>
+          <div class="exp"><b>What should happen:</b> Resets straight back to <code>STEP GRID</code> (never drops you back into <code>EUCLID</code> or <code>PATTERN</code>!).</div>
+        </li>
+        <li>
+          <div class="act">From <code>STEP GRID</code>, tap <kbd>SEQ</kbd> twice to enter <code>PATTERN / CHAIN</code>, then tap <kbd>LFO</kbd>, then tap <kbd>SEQ</kbd>.</div>
+          <div class="exp"><b>What should happen:</b> Resets straight back to <code>STEP GRID</code>!</div>
+        </li>
+        <li>
+          <div class="act">From <code>STEP GRID</code>, test jumping away and back via <kbd>FX</kbd> &rarr; <kbd>SEQ</kbd>, <kbd>GLO</kbd> &rarr; <kbd>SEQ</kbd>, <kbd>SEL</kbd> (<code>TRACKS</code>) &rarr; <kbd>SEQ</kbd>, and <kbd>SAVE</kbd> (<code>SONGS</code>) &rarr; <kbd>SEQ</kbd>.</div>
+          <div class="exp"><b>What should happen:</b> Every single one lands 100% reliably on <code>STEP GRID</code>.</div>
+        </li>
+      </ol>
+      <div class="res"><input placeholder="Overall M1-NAV-01 note..."></div>
     </div>
 
     <div class="t" data-id="M1-BOOT-02">
@@ -361,11 +398,11 @@
           <div class="exp"><b>What should happen:</b> Top-left pill reads <code>T1 DT-SMP</code>, header reads <code>001 909 PUNCH</code>, Track Volume is 100%.</div>
         </li>
         <li>
-          <div class="act">Put headphones on at your normal MASTER volume and trigger several kicks/basses/rumble samples (turn <kbd>ALGO</kbd> across <code>001..015</code>) and SCW synths (<code>086..100</code>).</div>
+          <div class="act">Put headphones on at your normal <kbd>M1 (MASTER)</kbd> volume and trigger several kicks/basses/rumble samples (turn <kbd>M4 (ALGORITHM)</kbd> across <code>001..015</code>) and SCW synths (<code>086..100</code>).</div>
           <div class="exp"><b>What should happen:</b> Volume is now comfortable &amp; balanced at 80–100% track volume (no longer ear-splitting until 45%!), and low-end kicks/basses hit punchily without harsh digital clipping.</div>
         </li>
         <li>
-          <div class="act">Turn <kbd>ALGO</kbd> to a longer ADPCM sample like <code>068 DUB MIN7</code> or <code>077 BRK 909LP</code> (or <code>001 909 PUNCH</code>). Turn <kbd>K2</kbd> (<code>START</code>) up to <code>40</code> and tap a white key several times.</div>
+          <div class="act">Turn <kbd>M4 (ALGORITHM)</kbd> to a longer ADPCM sample like <code>068 DUB MIN7</code> or <code>077 BRK 909LP</code> (or <code>001 909 PUNCH</code>). Turn <kbd>K2</kbd> (<code>START</code>) up to <code>40</code> and tap a white key several times.</div>
           <div class="exp"><b>What should happen:</b> Audio starts immediately at 40% into the sample (skips the initial transient cleanly with zero click thanks to the 2 ms fade-in!), and the bright playhead tick starts AT the vertical START bracket (never left of it).</div>
         </li>
         <li>
@@ -373,7 +410,7 @@
           <div class="exp"><b>What should happen:</b> <code>LOOP</code> badge appears inside the waveform box, audio loops strictly inside <code>[START .. END]</code>, and the playhead wraps back to the <b>START bracket</b> (never jumps back to 0 outside START!).</div>
         </li>
         <li>
-          <div class="act">Test <kbd>K1</kbd> (<code>TUNE</code>, -24..+24) and <kbd>K4</kbd> (<code>BIT</code>, 0..80), then return <code>TUNE = 0</code>, <code>START = 0</code>, <code>LEN = 90</code>, <code>BIT = 0</code>, and <code>ALGO = 001 909 PUNCH</code>.</div>
+          <div class="act">Test <kbd>K1</kbd> (<code>TUNE</code>, -24..+24) and <kbd>K4</kbd> (<code>BIT</code>, 0..80), then return <code>TUNE = 0</code>, <code>START = 0</code>, <code>LEN = 90</code>, <code>BIT = 0</code>, and <kbd>M4 (ALGORITHM)</kbd> = <code>001 909 PUNCH</code>.</div>
           <div class="exp"><b>What should happen:</b> Smooth pitch shifting and crunchy retro bit/SRR reduction with zero DC thump or runaway noise.</div>
         </li>
       </ol>
@@ -424,8 +461,8 @@
           <div class="exp"><b>What should happen:</b> Zone-2 toast flashes <code>FLTR AMP RESET</code> and restores Track 6's default Filter &amp; Amp strip.</div>
         </li>
         <li>
-          <div class="act">Hold a 3-note chord on Track 6 and spin the <kbd>SELECT</kbd> knob quickly down to <code>0%</code> and back up to <code>82%</code>.</div>
-          <div class="exp"><b>What should happen:</b> <code>SELECT</code> now accelerates smoothly on fast spins, shows crisp Zone-2 toast <code>T6 DT-SMP VOL XX%</code>, and fades to silence and back with zero zipper clicks.</div>
+          <div class="act">Hold a 3-note chord on Track 6 and spin <kbd>M2 (SELECT)</kbd> quickly down to <code>0%</code> and back up to <code>82%</code>.</div>
+          <div class="exp"><b>What should happen:</b> <kbd>M2 (SELECT)</kbd> accelerates smoothly on fast spins, shows crisp Zone-2 toast <code>T6 DT-SMP VOL XX%</code>, and fades to silence and back with zero zipper clicks.</div>
         </li>
       </ol>
       <div class="res"><input placeholder="Overall M1-STRIP-01 note..."></div>
@@ -459,7 +496,7 @@
           <div class="exp"><b>What should happen:</b> Cycles <code>LFO FREE</code> &rarr; <code>LFO TRIG</code> &rarr; <code>LFO ONE</code> with Zone-2 toast feedback and pill update. Set <code>DEPTH</code> back to <code>0</code> and press <kbd>HOME</kbd>.</div>
         </li>
         <li>
-          <div class="act">Turn <kbd>PRESET</kbd> on <code>HOME</code> to preview the other machines (<code>BD-ANLG</code>, <code>SD-CLAP</code>, <code>HH-METL</code>, <code>BASS303</code>, <code>FM-4OP</code>, <code>VA-POLY</code>, <code>DUBCHRD</code>, <code>WAVESCW</code>) and play notes on a few. Turn <kbd>PRESET</kbd> back to <code>DT-SMP</code> afterward.</div>
+          <div class="act">Turn <kbd>M3 (PRESETS)</kbd> on <code>HOME</code> to preview the other machines (<code>BD-ANLG</code>, <code>SD-CLAP</code>, <code>HH-METL</code>, <code>BASS303</code>, <code>FM-4OP</code>, <code>VA-POLY</code>, <code>DUBCHRD</code>, <code>WAVESCW</code>) and play notes on a few. Turn <kbd>M3 (PRESETS)</kbd> back to <code>DT-SMP</code> afterward.</div>
           <div class="exp"><b>What should happen:</b> Clean balanced volume across all 9 machines, zero clipping, snappy live oscilloscope &amp; machine glyphs.</div>
         </li>
       </ol>
@@ -526,7 +563,7 @@
           <div class="exp"><b>What should happen:</b> Toast says <code>STEP GRID</code> and <kbd>BK1..BK8</kbd> / <kbd>W1..W16</kbd> return to tracks &amp; steps.</div>
         </li>
         <li>
-          <div class="act">Select <kbd>BK1</kbd>, ensure steps <kbd>W1, W5, W9, W13</kbd> are active, <b>hold <kbd>W5</kbd></b> while turning <kbd>ALGO</kbd> to a snare and <kbd>K1</kbd> to <code>+7</code>, release <kbd>W5</kbd>, and press <kbd>PLAY</kbd>.</div>
+          <div class="act">Select <kbd>BK1</kbd>, ensure steps <kbd>W1, W5, W9, W13</kbd> are active, <b>hold <kbd>W5</kbd></b> while turning <kbd>M4 (ALGORITHM)</kbd> to a snare and <kbd>K1</kbd> to <code>+7</code>, release <kbd>W5</kbd>, and press <kbd>PLAY</kbd>.</div>
           <div class="exp"><b>What should happen:</b> Step 5 plays the locked snare/pitch while Steps 1, 9, and 13 play the base kick.</div>
         </li>
       </ol>
@@ -560,7 +597,7 @@
 <div id="toast" class="toast"></div>
 <script>
 (function () {
-  var KEY = 'bobos-v08-m1-sheet-v3';
+  var KEY = 'bobos-v08-m1-sheet-v4';
   var secs = Array.prototype.slice.call(document.querySelectorAll('main > section'));
   var tabs = document.getElementById('tabs');
   var main = document.getElementById('main');
@@ -766,7 +803,7 @@
   }
 
   function buildReport() {
-    var out = ['bobOS V08 Milestone 1 Hardware Test Report — Pass 2 (rebuild/v08-digitakt)', ''];
+    var out = ['bobOS V08 Milestone 1 Hardware Test Report — Pass 2.1 (rebuild/v08-digitakt)', ''];
     var p = 0, f = 0, sk = 0, td = 0;
     secs.forEach(function (s) {
       out.push('== ' + s.getAttribute('data-tab') + ' ==');

@@ -766,13 +766,20 @@ SMALL void ui_seq_init(void)
     load_euc_preview();
 }
 
+SMALL void ui_seq_enter_grid(void)
+{
+    uisq.mode = UISQ_GRID;
+    away = 0;
+    chromatic = 0;
+    st.chromatic = 0;
+    tracks_from_home = side_from_home = songs_from_home = 0;
+    ui_seq_pat_fx_sync();
+}
+
 SMALL void ui_seq_toggle(void)
 {
     if (uisq.mode == UISQ_NONE) {
-        uisq.mode = UISQ_GRID;
-        away = 0;
-        tracks_from_home = side_from_home = songs_from_home = 0;
-        ui_seq_pat_fx_sync();
+        ui_seq_enter_grid();
     } else {
         int h;
         for (h = 0; h < SQ_NHELD; h++)
@@ -784,7 +791,7 @@ SMALL void ui_seq_toggle(void)
     }
 }
 SMALL void ui_seq_leave(void) { if (uisq.mode != UISQ_NONE) away = 1; }
-SMALL void ui_seq_return(void) { if (uisq.mode != UISQ_NONE) away = 0; }
+SMALL void ui_seq_return(void) { if (uisq.mode != UISQ_NONE) ui_seq_enter_grid(); }
 SMALL void ui_seq_open_chain(void)
 {
     if (uisq.mode == UISQ_GRID) { uisq.mode = UISQ_EUCLID; load_euc_preview(); }
@@ -877,7 +884,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             return 1;
         }
         if (btn == H1_BTN_SEL) { away = 0; uisq.mode = UISQ_TRACKS; return 1; }
-        if (btn == H1_BTN_SEQ) { away = 0; return 1; }
+        if (btn == H1_BTN_SEQ) { ui_seq_enter_grid(); return 4; }
         return 0;
     }
     if (!down) return 0;

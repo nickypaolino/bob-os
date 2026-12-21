@@ -249,6 +249,22 @@ int main(void)
             h1_song_boot();
             CHECK(seq_live_pat(0)->trk[4].inst == MACH_DT_SMP && seq_step_get(seq_live_pat(0), 0, 0) == 0,
                   "ALL RESET boots straight into clean V08 Digitakt kit (skips stale V07 songs)");
+
+            /* 6. Per-build firmware stamp check (fresh flash vs same-build reboot) from odd address */
+            {
+                static uint8_t odd_st[sizeof(H1State) + 4];
+                h1_init(44100);
+                h1_set_fw_stamp(0x11223344u);
+                blob = h1_state(&sz);
+                memcpy(odd_st + 1, blob, sz);
+                CHECK(h1_state_matches_stamp(odd_st + 1, sz, 0x11223344u) == 1,
+                      "Same-build fw_stamp matches from odd byte address");
+                CHECK(h1_state_matches_stamp(odd_st + 1, sz, 0x55667788u) == 0,
+                      "New-commit fw_stamp mismatch triggers clean first-open factory reset");
+                CHECK(h1_state_matches_stamp(odd_st + 1, H1_VERSION_12_PREV_SIZE, 0x11223344u) == 0,
+                      "Older State v12 blob size triggers clean first-open factory reset");
+                h1_set_fw_stamp(0u);
+            }
         }
     }
 

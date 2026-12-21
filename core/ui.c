@@ -607,7 +607,10 @@ SMALL void h1_button(int btn, int down)
                     ui_seq_toggle();
                     page = PG_HOME;
                 } else if (was && ui_seq_active()) {
-                    if (ui_seq_chromatic()) {
+                    int m = ui_seq_mode();
+                    if (m != UISQ_GRID && m != UISQ_EUCLID && m != UISQ_CHAIN) {
+                        ui_seq_enter_grid();
+                    } else if (m == UISQ_GRID && ui_seq_chromatic()) {
                         ui_seq_set_chromatic(0);
                         h1_toast("STEP GRID");
                     } else {
@@ -706,8 +709,9 @@ SMALL void h1_button(int btn, int down)
         int was = ui_seq_active(), was_away = ui_seq_away();
         int r = ui_seq_button(btn, down, btn_held);
         if (r) {
-            btn_fired[btn] = 4;
-            if (btn_held & (1u << H1_BTN_SEQ)) btn_fired[H1_BTN_SEQ] = 4;
+            btn_fired[btn] = r == 4 ? 1 : 4;
+            if ((btn_held & (1u << H1_BTN_SEQ)) && !(btn == H1_BTN_SEQ && r == 4))
+                btn_fired[H1_BTN_SEQ] = 4;
             if ((!was || was_away) && ui_seq_active()) page = PG_HOME;
             return;
         }

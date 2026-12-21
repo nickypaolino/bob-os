@@ -198,6 +198,7 @@ typedef struct H1State {
     uint8_t trk_ov_algo[NTRK];   /* per-track sample/algo override */
     uint8_t trk_ov_lvl[NTRK];    /* per-track level override (0..100) */
     uint8_t trk_ov_pad[2];
+    uint32_t fw_stamp;           /* build stamp: fresh flash of a new commit resets to ideal first-open state */
 } H1State;
 
 void h1_state_apply_ov(void);    /* applies st.trk_ov_mask onto Pattern A after song boot */
