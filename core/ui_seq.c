@@ -1852,11 +1852,15 @@ SMALL static void rec_clear(void)
     const SeqTrack *tr = &pat->trk[uisq.trk];
     int all = !tr->is_drum || uisq.mode == UISQ_TRACKS;
     char b[24], w[8];
-    if (uisq.mode == UISQ_SONG) {                /* SONGS: 2x tap+hold 2s REC -> clean NEW SONG (mfx 0) & jump straight to T1 GRID */
+    if (uisq.mode == UISQ_SONG) {                /* SONGS: 2x tap+hold 2s REC -> clean NEW SONG (mfx 0, all inst vols 100%) & jump straight to T1 GRID */
+        int i;
         eng_post(EV_PANIC, 0);
         seq_play(0);
         seq_init();
         ui_seq_init();
+        for (i = 0; i < NINST; i++)
+            st.ip[i].mix[IP_CUT] = 0;            /* restore all HOME instrument volumes to 100% so synths never launch silent */
+        h1_state_touch();
         eng_master_open(1);
         {
             uint8_t *m = eng_master_fx();

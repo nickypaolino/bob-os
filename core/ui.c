@@ -187,6 +187,7 @@ SMALL static void mark_dirty(void)
     dirty = 1;
     dirty_ms = now;
 }
+SMALL void h1_state_touch(void) { mark_dirty(); }
 
 /* ---- little text helpers ---------------------------------------------------------------- */
 APART static char *put_s(char *d, const char *s)
@@ -1582,7 +1583,7 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
  * held. The picture behind it sits back while it is up. */
 static SMALL void draw_volume(f32 dt)
 {
-    const char *label = ring_kind == RING_CUSTOM ? ring_lbl : (ring_kind == RING_INST ? "INSTRUMENT" : "GLOBAL");
+    const char *label = ring_kind == RING_CUSTOM ? ring_lbl : (ring_kind == RING_INST ? insts[st.inst]->name : "GLOBAL");
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f, nsz = 30.0f, nw = 3.9f;
     f32 a, r, x, te, lsz = 9.0f, lw;
     char num[8];
