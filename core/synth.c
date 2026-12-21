@@ -1823,7 +1823,7 @@ static void block(f32 *L, f32 *R)
      * voices across Core 0 (~45%) and Core 2 (~55%) using measured per-instrument cost weights (LPT). */
     {
         static const uint8_t INST_COST[NINST] = {
-            5, 5, 4, 5, 6, 3, 9, 7, 8, 6, 6, 4, 7, 6  /* COZY..TILT (all 14 in SRAM; TIDE=6, BONK=9, TWANG=8, URCHIN/TURBO=7) */
+            5, 5, 6, 7, 6, 3, 9, 7, 10, 6, 6, 6, 7, 6 /* COZY..TILT (all 8 defaults + URCHIN + TURBO in SRAM; KOI/HAUNT/TWANG/INK XIP-weighted) */
         };
         uint32_t batched_inst = 0, batched_all = 0, batched_vmask[NINST];
         uint32_t c2_other = 0;

@@ -83,4 +83,4 @@ H1_INL int smp_done(const SmpZone *z, const SmpR *r)
 
 /* The next n samples of a zone at speed inc, times gain, written to out or added to it. After a plucked
  * zone's end there is silence. (r may be anything, a reader left in another zone too: it is put right.) */
-H1_RAM_DSP void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n, int add);
+void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n, int add);

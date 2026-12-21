@@ -377,7 +377,7 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 
     /* ECHO */
     {
-        f32 max_t = eng_master_fx() ? 31600.0f : 15800.0f; /* Master FX allows true 3/8 & 1/2 up to 1.43 s; standalone stays bit-exact */
+        f32 max_t = H1_FAR(eng_master_fx)() ? 31600.0f : 15800.0f; /* Master FX allows true 3/8 & 1/2 up to 1.43 s; standalone stays bit-exact */
         x = (f32)ip->fx[0] * 0.01f;
         send = x * 0.85f;
         fb = x > 0.0f ? 0.22f + 0.56f * x : (sx_dl ? 0.45f : 0.0f);

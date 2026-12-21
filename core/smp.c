@@ -13,7 +13,7 @@ void smp_fit(const SmpZone *z, f32 pitch, f32 *g, f32 *t60)
 static f32 smp_mu_ram[256] H1_POOL;
 static uint8_t smp_mu_ready;
 
-H1_RAM_DSP void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n, int add)
+void smp_read(const SmpZone *z, SmpR *r, uint32_t inc, f32 gain, f32 *out, int n, int add)
 {
     const uint8_t *d = smp_data + z->off;
     uint32_t len = z->len, loop = z->loop, frac = r->frac & 0xFFFFu, idx = r->idx;
