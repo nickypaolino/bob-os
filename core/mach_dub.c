@@ -184,5 +184,5 @@ const InstDef mach_dub_chord = {
     {"VOICING", "WAVE", "DETUNE", "MORPH"},
     {"MINOR 7", "MIN 9", "MAJ 7", "DOM 7", "SUS4", "5TH RAVE", "ORGAN", "CLUSTER"},
     {{14, 38, 42, 48}, 0, {0, 62, 38, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.27f, dub_block, dub_note, dub_render, 0, dub_draw
+    0.27f, dub_block, dub_note, dub_render, 0, dub_draw, 0
 };

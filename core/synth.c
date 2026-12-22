@@ -347,7 +347,18 @@ static void track_touch(int t, f32 bpm)
     r->adv = blkno;
 }
 
-/* ---- Unified 14-Voice Allocator (Section 4.1) ----------------------------------------- */
+/* ---- Unified 16-Voice Allocator (Section 4.1) ----------------------------------------- */
+static int is_hat_track(const SeqTrack *tr)
+{
+    if (tr->inst == MACH_HH_METAL)
+        return tr->algo <= 2u;                   /* 808 CH, 808 OH, RING HAT */
+    if (tr->inst == MACH_DT_SMP) {
+        uint8_t cat = dtsmp_sample_cat(tr->algo);
+        return cat == SMP_CAT_CH || cat == SMP_CAT_OH;
+    }
+    return 0;
+}
+
 #define V_SEQ 2
 static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
 {
@@ -383,8 +394,8 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     else if (!drum_bus && opt[OPT_VOICE] == VOICE_LEGATO)
         vmode = VMODE_MONO_LEGATO;
 
-    /* T3 -> T4 Choke Group (Section 4.1: default ON when T3 & T4 are drum-bus) */
-    if ((pat->choke_flags & 1u) && t == 2 && tr->drum_bus && pat->trk[3].drum_bus) {
+    /* T3 -> T4 Choke Group: strictly between hats so T3 hat never chokes PERC on T4 */
+    if ((pat->choke_flags & 1u) && t == 2 && is_hat_track(tr) && is_hat_track(&pat->trk[3])) {
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && (voices[i].trk & 7u) == 3u) {
                 voices[i].gate = 0;
@@ -411,10 +422,8 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                 if (pv->stage == 4) pv->stage = 2;
                 if (pv->env < 0.40f) pv->env = 0.40f; /* keep sustained 303 slide clearly audible */
                 vel_set(pv, vel, drum_bus);
-                if (PART_INST(pv->part) == MACH_BASS_303 && vel >= 115) {
-                    pv->s[5] = 1.0f;
-                    pv->s[11] = 1.0f;
-                }
+                if (vel >= 115 && insts[PART_INST(pv->part)]->accent)
+                    insts[PART_INST(pv->part)]->accent(pv);
                 if (seq == V_SEQ) {
                     if (trk_ftype_ov[t] < FLT_NTYPES) voice_ftype_ov[pv->idx] = trk_ftype_ov[t];
                     if (trk_fenv_ov[t] <= 100u) voice_fenv_ov[pv->idx] = trk_fenv_ov[t];
@@ -1068,6 +1077,16 @@ SMALL uint8_t *eng_master_fx(void)
     }
     return mfx;
 }
+SMALL void eng_master_fx_sync(int slot, uint8_t val)
+{
+    int k;
+    if (slot < 0 || slot >= 4) return;
+    if (!mfx_set) {
+        for (k = 0; k < 4; k++) mfx[k] = st.ip[cur_i].fx[k];
+        mfx_set = 1;
+    }
+    mfx[slot] = val;
+}
 
 SMALL void eng_post_sq(int on, int part, int trk, int note, int vel)
 {
@@ -1243,10 +1262,8 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                     pv->note = (uint8_t)note;
                     pv->gate = 1;
                     vel_set(pv, fire_vel, (pv->flags & VF_DRUM_BUS) != 0u);
-                    if (PART_INST(pv->part) == MACH_BASS_303 && fire_vel >= 115u) {
-                        pv->s[5] = 1.0f;
-                        pv->s[11] = 1.0f;
-                    }
+                    if (fire_vel >= 115u && insts[PART_INST(pv->part)]->accent)
+                        insts[PART_INST(pv->part)]->accent(pv);
                     if (pv->stage == 4) pv->stage = 3;
                     if (trk_ftype_ov[ev->trk] < FLT_NTYPES) voice_ftype_ov[t] = trk_ftype_ov[ev->trk];
                     if (trk_fenv_ov[ev->trk] <= 100u) voice_fenv_ov[t] = trk_fenv_ov[ev->trk];
@@ -1524,30 +1541,42 @@ static H1_RAM_DSP void voice_block(int i)
     Voice *v = &voices[i];
     const VJob *j = &vj_tab[i];
     f32 e0 = v->env;
-    switch (v->stage) {
-    case 1:
-        v->env += j->att;
-        if (v->env >= 1.0f) { v->env = 1.0f; v->stage = 2; }
-        break;
-    case 2:
-    case 3:
-        v->env += (j->sus - v->env) * j->kd;
-        if (j->sus <= 0.0001f && v->env <= 0.0003f) {
-            v->env = 0.0f;
-            v->gate = 0;
-            v->stage = 4;
+    if (j->fast_atk) {
+        /* P2-10: one-shot drums at ATK=0 open immediately on block 0 w/ 12-sample (~0.27 ms) de-click ramp */
+        e0 = 1.0f;
+        v->env = 1.0f;
+        v->stage = 2;
+    } else {
+        switch (v->stage) {
+        case 1:
+            v->env += j->att;
+            if (v->env >= 1.0f) { v->env = 1.0f; v->stage = 2; }
+            break;
+        case 2:
+        case 3:
+            v->env += (j->sus - v->env) * j->kd;
+            if (j->sus <= 0.0001f && v->env <= 0.0003f) {
+                v->env = 0.0f;
+                v->gate = 0;
+                v->stage = 4;
+            }
+            break;
+        default:
+            v->env -= v->env * (sq_drum_cut[i] ? maxf(j->kr, 0.55f) : (fast_rel ? maxf(j->kr, 0.30f) : j->kr)) + 0.00002f;
+            if (v->env <= (fast_rel ? 0.004f : 0.0003f))
+                v->env = 0.0f;
+            break;
         }
-        break;
-    default:
-        v->env -= v->env * (sq_drum_cut[i] ? maxf(j->kr, 0.55f) : (fast_rel ? maxf(j->kr, 0.30f) : j->kr)) + 0.00002f;
-        if (v->env <= (fast_rel ? 0.004f : 0.0003f))
-            v->env = 0.0f;
-        break;
     }
     v->env_prev = e0;
     v->pitch += (v->target - v->pitch) * (v->glide ? j->kslide : j->kg);
     j->render(v, j->b, vt[i], CTRL);
     voice_channel_strip(v, j, vt[i], CTRL);
+    if (j->fast_atk) {
+        int f;
+        for (f = 0; f < 12; f++)
+            vt[i][f] *= (f32)(f + 1) * (1.0f / 12.0f);
+    }
     v->age += j->dt;
 }
 
@@ -1708,6 +1737,8 @@ static void block(f32 *L, f32 *R)
         vj_tab[i].render = insts[inst]->render;
         vj_tab[i].b = &vblk[i];
         vj_tab[i].att = r->att;
+        vj_tab[i].fast_atk = (uint8_t)((v->flags & VF_DRUM_BUS) && !(v->flags & (VF_LOOP | VF_IS_SCW)) &&
+                                       ts->amp[0] == 0u && v->stage == 1 && v->age == 0.0f);
         if (voice_lk[i][SQLP_DECAY] <= 100u) {
             uint8_t d = voice_lk[i][SQLP_DECAY];
             vj_tab[i].sus = d >= 95u ? 1.0f : 0.0f;
@@ -1850,14 +1881,18 @@ static void block(f32 *L, f32 *R)
             r = &trun[t];
             /* Route drum-bus tracks AND any selected universal ghost-key track sc.src to un-ducked sc_dl/sc_dr! */
             to_drum_bus = sc_split && (((v->flags & VF_DRUM_BUS) != 0u) || (t == sc.src));
-            to_va_ch = (!to_drum_bus && inst == MACH_VA_POLY && vblk[i].k[3] > 0.02f);
-            if (to_va_ch) {
-                if (!has_va_ch) {
-                    for (n = 0; n < CTRL; n++) va_bus_l[n] = va_bus_r[n] = 0.0f;
-                    has_va_ch = 1;
+            {
+                int ch_k = mach_meta[inst].chorus_knob;
+                f32 ch_v = (ch_k >= 0 && ch_k < 4) ? vblk[i].k[ch_k] : 0.0f;
+                to_va_ch = (!to_drum_bus && ch_v > 0.02f);
+                if (to_va_ch) {
+                    if (!has_va_ch) {
+                        for (n = 0; n < CTRL; n++) va_bus_l[n] = va_bus_r[n] = 0.0f;
+                        has_va_ch = 1;
+                    }
+                    cur_va_pairs |= (uint8_t)(1u << (t >> 1));
+                    if (ch_v > va_ch_amt) va_ch_amt = ch_v;
                 }
-                cur_va_pairs |= (uint8_t)(1u << (t >> 1));
-                if (vblk[i].k[3] > va_ch_amt) va_ch_amt = vblk[i].k[3];
             }
             out_l = to_va_ch ? va_bus_l : L;
             out_r = to_va_ch ? va_bus_r : R;

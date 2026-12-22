@@ -1,20 +1,20 @@
-/* BOB-OS V08 — Unified 9-Machine Vtable & Voice Metadata.
- * Any of T1..T8 can load any of M0..M8; all .c1_text DSP renderers overwrite out[n] = sig
+/* BOB-OS V08 — Unified 10-Machine Vtable & Voice Metadata.
+ * Any of T1..T8 can load any of M0..M9; all .c1_text DSP renderers overwrite out[n] = sig
  * and use strictly H1_INL mathx.h/dsp.h primitives with zero bare <math.h> and zero Core-2 XIP reads. */
 #pragma once
 #include <stdint.h>
 
 typedef enum MachineId {
     MACH_DT_SMP = 0,   /* M0: Digitakt 4-bit IMA ADPCM + 16-bit SCW Sampler */
-    MACH_BD_ANALOG,    /* M1: Dual-Slope 909/Syntakt Rumble & Punch Kick */
-    MACH_SD_CLAP,      /* M2: Dual-Modal Snare / Rim / 4-Tap Handclap */
-    MACH_HH_METAL,     /* M3: 6-Osc Schmitt Metallic / Wrapped 2-Op EFM Perc */
+    MACH_BD_ANALOG,    /* M1: KICK — Bridged-T 808 + Synthetic 909/Gabber + 2-Op FM Punch */
+    MACH_SD_CLAP,      /* M2: SNARE — Coupled Bridged-T Snare/Rim + Multi-Tap Clap + FM Snare */
+    MACH_HH_METAL,     /* M3: METAL — 6-Osc Schmitt Hats/Ride/Crash + Cowbell + FM Bell + Shaker */
     MACH_BASS_303,     /* M4: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
     MACH_FM_4OP,       /* M5: Digitone-Style 8-Algo 4-Operator FM */
     MACH_VA_POLY,      /* M6: Dual PolyBLEP Saw/PWM Poly + Stereo Dimension Chorus */
     MACH_DUB_CHORD,    /* M7: 1-Slot 4-Note Paraphonic Dub/House Chord Generator */
     MACH_WAVE_SCW,     /* M8: Linearly Interpolated 2D Wavetable + Pitch-Tapered Folder */
-    MACH_PERC,         /* M9: Bridged-T Toms/Congas/Tabla + Modal Wood/Clave + Zap/FM Perc */
+    MACH_PERC,         /* M9: PERC — Bridged-T Toms/Congas/Tabla + Modal Wood/Clave + Zap/FM */
     MACH_COUNT         /* 10 */
 } MachineId;
 
@@ -64,9 +64,11 @@ enum {
 
 typedef struct MachineMeta {
     uint8_t def_vmode;          /* VMODE_* */
-    uint8_t def_drum_bus;       /* 1 = M0..M3 default dry drum bus */
+    uint8_t def_drum_bus;       /* 1 = one-shot un-ducked dry drum bus (SAMPLER/KICK/SNARE/METAL/PERC) */
     uint8_t protect;            /* 1 = VF_PROTECT on active attack */
     uint8_t cost;               /* Core 2 LPT weight */
+    uint8_t has_accent;         /* 1 = Edit+Key / vel>=115 accent boost (ACID/303) */
+    int8_t  chorus_knob;        /* 0..3 = k[idx] drives shared stereo chorus, -1 = none */
     uint8_t def_flt[4];         /* cutoff, reso, fenv (50=0), type */
     uint8_t def_amp[4];         /* atk, dec, rel, drive */
 } MachineMeta;

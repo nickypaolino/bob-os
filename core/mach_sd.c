@@ -83,7 +83,7 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 f1 = clampf((92.0f + b->k[0] * 380.0f) * v->s[7] * pitch_mul, 60.0f, 4500.0f);
     f32 snap = b->k[1];
     f32 color = b->k[2];
-    f32 dec_s = (0.032f * exp2fx(b->k[3] * 4.75f)) * v->s[12];
+    f32 dec_s = (0.018f * exp2fx(b->k[3] * 5.20f)) * v->s[12];
     f32 body_mix = v->s[9];
     f32 nz_mix = v->s[10];
     f32 clap_ms = v->s[13];
@@ -95,7 +95,7 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
         ? clampf((680.0f * exp2fx(color * 1.45f)) * v->s[7] * (0.42f * exp2fx(b->k[0] * 2.45f)) * pitch_mul, 360.0f, 6800.0f)
         : clampf((460.0f * exp2fx(color * 3.35f)) * (0.72f + 0.56f * b->k[0]), 320.0f, 7800.0f);
     Svf bp;
-    f32 dnz_tail = exp2fx(-1.442695f * isr / maxf(0.026f, dec_s));
+    f32 dnz_tail = exp2fx(-1.442695f * isr / maxf(0.003f, dec_s));
     f32 dnz_burst = exp2fx(-1.442695f * isr / 0.0038f);
     uint32_t tap_n = 0u;
 
@@ -117,8 +117,10 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
 
         if (mode == SDM_ANALOG) {
             /* Path 0: Plaits AnalogSnareDrum — Dual Coupled Bridged-T Modal Resonators + Filtered Wire Noise */
-            f32 rim_q = (flags & 8u) ? 2.4f : 1.0f;
-            f32 mode_tau = maxf(0.020f, dec_s * (0.34f + 0.28f * (1.0f - snap)));
+            int is_rim = (flags & 8u) != 0u;
+            f32 rim_q = is_rim ? 2.4f : 1.0f;
+            /* P2-5: lower RIM floor to 1.5 ms so DECAY 0..30 stays fully active */
+            f32 mode_tau = maxf(is_rim ? 0.0015f : 0.010f, dec_s * (0.34f + 0.28f * (1.0f - snap)));
             f32 q1 = clampf(H1_PI * f1 * mode_tau * 0.72f * rim_q, 2.8f, 95.0f);
             f32 f2 = clampf(f1 * v->s[8], 120.0f, 9000.0f);
             f32 q2 = clampf(H1_PI * f2 * mode_tau * 0.50f * rim_q, 2.4f, 80.0f);
@@ -185,12 +187,16 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
         } else {
             /* Path 2: Plaits SyntheticSnareDrum — Pitched Electro Zap / 2-Op FM Metallic Snare */
             int is_fm = (flags & 4u) != 0u;
-            f32 dbod = exp2fx(-1.442695f * isr / maxf(0.020f, dec_s * 0.45f));
-            f32 dp   = exp2fx(-1.442695f * isr / (is_fm ? 0.011f : 0.018f));
-            f32 wire_g = (0.42f + 0.78f * color) * nz_mix;
+            f32 dbod = exp2fx(-1.442695f * isr / maxf(0.014f, dec_s * 0.45f));
+            f32 dp   = exp2fx(-1.442695f * isr / (is_fm ? 0.011f : (0.012f + 0.016f * snap)));
+            /* P2-7: widen ELECTRO SNAP range across pitch sweep, metallic overtone & crisp wire crack */
+            f32 wire_g = is_fm
+                ? ((0.42f + 0.78f * color) * nz_mix)
+                : ((0.18f + 1.15f * snap) * (0.62f + 0.58f * color) * nz_mix);
+            f32 zap_d = is_fm ? 0.55f : (0.60f + 2.45f * snap);
             for (i = 0; i < n; i++) {
                 f32 nz = noise_s(&rng), lp_o, bp_o, body, wire, sig;
-                f32 fm_f = clampf(f1 * (1.0f + (is_fm ? 0.55f : 1.85f) * penv * penv), 60.0f, 8200.0f);
+                f32 fm_f = clampf(f1 * (1.0f + zap_d * penv * penv), 60.0f, 8600.0f);
                 ph0 += fm_f * isr;
                 if (ph0 >= 1.0f) ph0 -= (f32)ifloor(ph0);
                 ph1 += fm_f * v->s[8] * isr;
@@ -201,11 +207,11 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
                 } else {
                     f32 m_a = tsin(ph0);
                     f32 m_b = tsin(ph1);
-                    body = (m_a * 0.72f + m_b * 0.28f * (0.3f + 0.7f * snap)) * benv * body_mix;
+                    body = (m_a * (0.88f - 0.35f * snap) + m_b * (0.10f + 0.58f * snap)) * benv * body_mix;
                 }
                 SVF_TICK(bp, bpt, nz, lp_o, bp_o);
                 (void)lp_o;
-                wire = (bp_o * 1.18f + (nz - lp_o) * (0.20f + 0.24f * snap)) * nenv * wire_g;
+                wire = (bp_o * 1.24f + (nz - lp_o) * (0.14f + 0.42f * snap)) * nenv * wire_g;
                 sig = drum_diode((body + wire) * 0.90f);
                 benv *= dbod;
                 nenv *= dnz_tail;
@@ -248,6 +254,6 @@ const InstDef mach_sd_clap = {
     "SNARE", {240, 240, 240},
     {"TUNE", "SNAP", "COLOR", "DECAY"},
     {"909 SD", "808 SD", "909 CLAP", "808 CLAP", "RIM", "ELECTRO", "FM SNARE", "SD+CLAP"},
-    {{42, 42, 58, 48}, 0, {0, 80, 20, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.27f, sd_block, sd_note, sd_render, 0, sd_draw
+    {{42, 42, 58, 48}, 0, {0, 96, 20, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
+    0.27f, sd_block, sd_note, sd_render, 0, sd_draw, 0
 };

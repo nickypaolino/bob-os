@@ -28,18 +28,19 @@ typedef struct BdCfg {
     f32 dec_mul;     /* body decay time scale */
     f32 drive;       /* post asymmetric/hard saturation (>= 1.0) */
     f32 dirt;        /* harmonic warmth / FM ratio / sub character */
+    f32 gain;        /* P2-3: per-ALGO level trim */
 } BdCfg;
 
 /* Unpacked ONLY on Core 0 inside bd_note() — never read from Core 2! */
 static const BdCfg BD_CFG[NALGO] = {
-    /* 0: 909       */ {BDM_SYNTH,  0, 1.00f, 1.10f, 1.05f, 0.88f, 1.32f, 0.14f},
-    /* 1: 808       */ {BDM_ANALOG, 0, 0.86f, 0.85f, 0.55f, 1.65f, 1.28f, 0.25f},
-    /* 2: 808 GLIDE */ {BDM_ANALOG, 2, 0.80f, 1.15f, 0.48f, 1.95f, 1.40f, 0.35f},
-    /* 3: HARD      */ {BDM_SYNTH,  1, 1.06f, 1.42f, 1.30f, 0.86f, 2.65f, 0.28f},
-    /* 4: FM PUNCH  */ {BDM_FM,     0, 1.08f, 1.15f, 0.85f, 0.78f, 1.45f, 1.498f},
-    /* 5: DEEP      */ {BDM_ANALOG, 0, 0.76f, 0.55f, 0.32f, 1.38f, 1.08f, 0.12f},
-    /* 6: KNOCK     */ {BDM_SYNTH,  0, 1.26f, 1.25f, 1.38f, 0.50f, 1.50f, 0.34f},
-    /* 7: GABBER    */ {BDM_SYNTH,  1, 1.12f, 1.65f, 1.45f, 1.18f, 4.60f, 0.42f}
+    /* 0: 909       */ {BDM_SYNTH,  0, 1.00f, 1.10f, 1.05f, 0.88f, 1.32f, 0.14f, 1.06f},
+    /* 1: 808       */ {BDM_ANALOG, 0, 0.86f, 0.85f, 0.55f, 1.65f, 1.28f, 0.25f, 1.00f},
+    /* 2: 808 GLIDE */ {BDM_ANALOG, 2, 0.80f, 1.15f, 0.48f, 1.95f, 1.40f, 0.35f, 1.02f},
+    /* 3: HARD      */ {BDM_SYNTH,  1, 1.06f, 1.42f, 1.30f, 0.86f, 2.65f, 0.28f, 1.12f},
+    /* 4: FM PUNCH  */ {BDM_FM,     0, 1.08f, 1.15f, 0.85f, 0.78f, 1.45f, 1.498f,1.06f},
+    /* 5: DEEP      */ {BDM_ANALOG, 0, 0.76f, 0.55f, 0.32f, 1.38f, 1.08f, 0.12f, 1.04f},
+    /* 6: KNOCK     */ {BDM_SYNTH,  0, 1.26f, 1.25f, 1.38f, 0.50f, 1.50f, 0.34f, 1.10f},
+    /* 7: GABBER    */ {BDM_SYNTH,  1, 1.12f, 1.65f, 1.45f, 1.18f, 4.60f, 0.42f, 1.12f}
 };
 
 static void bd_block(const Blk *b) { (void)b; }
@@ -65,6 +66,7 @@ static void bd_note(Voice *v, const Blk *b)
     v->s[11] = c->drive;
     v->s[12] = c->dirt;
     v->s[13] = c->click_mul;
+    v->s[14] = c->gain;
     v->u[0] = 0xA511E9B3u ^ ((uint32_t)v->idx * 2654435761u) ^ (v->serial * 2246822519u);
     v->u[1] = (uint32_t)c->mode | ((uint32_t)c->flags << 8);
     v->u[2] = (uint32_t)a;
@@ -78,11 +80,14 @@ static H1_RAM_DSP void bd_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 semi = clampf((v->pitch - 60.0f) + b->bend, -24.0f, 36.0f);
     f32 fbase = (32.0f + b->k[0] * 78.0f) * v->s[8] * exp2fx(semi * (1.0f / 12.0f));
     f32 punch = b->k[1] * v->s[9];
-    f32 clk_g = b->k[2] * v->s[13];
+    /* P2-9: progressive quadratic click curve so K3 CLICK stays expressive across 30..100 */
+    f32 k2_crv = b->k[2] * (0.28f + 0.92f * b->k[2]);
+    f32 clk_g = k2_crv * v->s[13];
     f32 dec_s = (0.045f * exp2fx(b->k[3] * 4.85f)) * v->s[10];
     f32 drv = v->s[11];
     f32 drv_comp = 1.0f / (1.0f + 0.42f * (drv - 1.0f));
     f32 dirt = v->s[12];
+    f32 out_g = v->s[14];
 
     f32 ph0 = v->ph[0], ph1 = v->ph[1], ph2 = v->ph[2];
     f32 p1 = v->s[0], p2 = v->s[1], benv = v->s[2], cenv = v->s[3];
@@ -122,13 +127,14 @@ static H1_RAM_DSP void bd_render(Voice *v, const Blk *b, f32 *out, int n)
             if (ph0 >= 1.0f) ph0 -= (f32)ifloor(ph0);
             sub_boost = tsin(ph0) * benv * (0.28f + 0.18f * dirt);
 
-            /* Crisp analog attack transient */
-            ph2 += (1050.0f + 1400.0f * p1) * isr;
+            /* Crisp analog attack transient (pre + post saturation so K3 30..100 keeps brightening) */
+            ph2 += (1050.0f + 1600.0f * b->k[2] + 1200.0f * p1) * isr;
             if (ph2 >= 1.0f) ph2 -= (f32)ifloor(ph2);
-            click = (tsin(ph2) * 0.45f + nz * 0.30f) * cenv * clk_g * 0.65f;
+            click = (tsin(ph2) * 0.45f + nz * 0.35f) * cenv * clk_g * 0.65f;
 
-            sig = res_out * 1.55f + sub_boost + click;
-            sig = drum_diode(sig * drv) * drv_comp;
+            sig = res_out * 1.55f + sub_boost + click * 0.65f;
+            sig = drum_diode(sig * drv) * drv_comp + click * 0.45f;
+            sig = tanh_fast(sig * out_g);
 
             exc *= d_exc;
             p1 *= d_fm;
@@ -159,8 +165,9 @@ static H1_RAM_DSP void bd_render(Voice *v, const Blk *b, f32 *out, int n)
             body = tsin(ph0 + mod * 0.38f) * benv;
 
             lp_s += (nz - lp_s) * 0.30f;
-            click = (nz - lp_s) * cenv * clk_g * 0.55f;
-            sig = drum_diode((body + click) * drv) * drv_comp;
+            click = (nz - lp_s) * cenv * clk_g * 0.65f;
+            sig = drum_diode((body + click * 0.60f) * drv) * drv_comp + click * 0.45f;
+            sig = tanh_fast(sig * out_g);
 
             p1 *= dp1;
             p2 *= dp2;
@@ -192,18 +199,20 @@ static H1_RAM_DSP void bd_render(Voice *v, const Blk *b, f32 *out, int n)
             /* Beater transient: pitched thwack + high-passed noise crack */
             nz = noise_s(&rng);
             lp_s += (nz - lp_s) * 0.28f;
-            ph2 += (1200.0f + 1800.0f * p1) * isr;
+            ph2 += (1100.0f + 2200.0f * b->k[2] + 1600.0f * p1) * isr;
             if (ph2 >= 1.0f) ph2 -= (f32)ifloor(ph2);
-            click = (tsin(ph2) * 0.44f + (nz - lp_s) * 0.68f) * cenv * clk_g;
+            click = (tsin(ph2) * 0.44f + (nz - lp_s) * 0.72f) * cenv * clk_g;
 
-            sig = body + click;
+            sig = body + click * 0.65f;
             if (hard_clip) {
-                /* Aggressive Berlin/Gabber asymmetric clipping w/ controlled output ceiling */
+                /* Aggressive Berlin/Gabber asymmetric clipping w/ normalized output ceiling (P2-3) */
                 f32 x = sig * drv + 0.10f * (drv - 1.0f) * sig * sig;
-                sig = clampf(x, -1.35f, 1.35f);
-                sig = tanh_fast(sig * 0.92f) * drv_comp * 1.12f;
+                sig = clampf(x, -1.65f, 1.65f);
+                sig = tanh_fast(sig * 0.90f) * 0.88f + click * 0.35f;
+                sig = tanh_fast(sig * out_g);
             } else {
-                sig = drum_diode(sig * drv) * drv_comp;
+                sig = drum_diode(sig * drv) * drv_comp + click * 0.42f;
+                sig = tanh_fast(sig * out_g);
             }
 
             p1 *= dp1;
@@ -243,6 +252,6 @@ const InstDef mach_bd_analog = {
     "KICK", {240, 240, 240},
     {"TUNE", "PUNCH", "CLICK", "DECAY"},
     {"909", "808", "808 GLIDE", "HARD", "FM PUNCH", "DEEP", "KNOCK", "GABBER"},
-    {{45, 55, 42, 54}, 0, {0, 82, 22, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.27f, bd_block, bd_note, bd_render, 0, bd_draw
+    {{45, 55, 42, 54}, 0, {0, 96, 22, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
+    0.27f, bd_block, bd_note, bd_render, 0, bd_draw, 0
 };

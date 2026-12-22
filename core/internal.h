@@ -9,7 +9,7 @@
 #include "adpcm_rom.h"
 
 #define NVOICE 16                /* unified 16-voice pool across all 8 tracks (T1..T8) w/ 8-voice per-track cap */
-#define NINST  MACH_COUNT        /* 9 universal machines: M0:DT-SMP .. M8:WAVE-SCW */
+#define NINST  MACH_COUNT        /* 10 universal machines: M0:SAMPLER .. M9:PERC */
 #define NALGO  8                 /* 8 variants per synth/drum machine (M0 DT-SMP selects 0..SMP_COUNT-1) */
 #define CTRL   32                /* frames per control block: envelopes, LFO, SVF, ADPCM prefetch */
 #define SCOPE_N 512
@@ -53,8 +53,9 @@ typedef struct Voice {
     uint8_t declick;             /* 1: taken over while sounding -> crossfade v->tail */
     uint8_t trk;                 /* VT_SEQ | T for seq track T, or T (0..7) for live track T */
     uint8_t glide;               /* 1: sequencer slide glide */
-    uint8_t flags;               /* VF_PROTECT | VF_DRUM_BUS | VF_IS_SCW | VF_LOOP */
-    uint8_t sample;              /* full sample ID (0..SMP_COUNT-1 on M0) or algo (0..7 on M1..M8) */
+    uint8_t flags;               /* VF_PROTECT | VF_DRUM_BUS | VF_IS_SCW | VF_LOOP | VF_DJ_HP | VF_FTYPE */
+    uint8_t flags2;              /* extra voice flags for Wave 3..5 engines */
+    uint8_t sample;              /* full sample ID (0..SMP_COUNT-1 on M0) or algo (0..7 on M1..M9) */
     uint32_t serial;             /* counts note-ons */
     uint32_t stamp;              /* allocation order */
     f32 pitch;                   /* MIDI note, gliding, before bends */
@@ -64,7 +65,7 @@ typedef struct Voice {
     f32 pan;                     /* -1..1 */
     f32 r1, r2;                  /* per-note random seeds */
     f32 ph[6];                   /* oscillator phases, in turns */
-    f32 s[14];                   /* machine state (DT-SMP: s0=cur, s1=next, s2=srr_ph, s3=srr_hold, s4=len_g, s9=start) */
+    f32 s[18];                   /* machine state (expanded to 18 floats for Wave 3..5 synth headroom) */
     f32 flt_s[4];                /* per-voice ZDF SVF state (stage 1 ic1/ic2, stage 2 ic1/ic2) */
     f32 flt_g, flt_k;            /* per-voice smoothed SVF coeffs (eliminates block-rate zipper stepping) */
     uint32_t u[3];               /* machine u32 state (DT-SMP: u0=(int32_t)pred, u1=step_idx, u2=len_frames) */
@@ -90,6 +91,7 @@ typedef struct VJob {
     int16_t adpcm_loop_pred;     /* IMA predictor at loop wrap */
     uint8_t dtsmp_loop_req;      /* unsmoothed integer LEN == 100 loop request (zero slew race) */
     uint8_t dtsmp_full_req;      /* unsmoothed integer LEN == 99 full one-shot request */
+    uint8_t fast_atk;            /* 1 = one-shot drum ATK==0: instant full level w/ 12-sample de-click ramp */
     uint32_t adpcm_inc;          /* Q16 sample increment for this CTRL block */
     uint8_t adpcm[ADPCM_PREFETCH_BYTES];
 } VJob;
@@ -107,9 +109,9 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 12u
-/* Version 12 (V08 Digitakt + Syntakt): 9 universal machines (M0..M8) + 8 TrackStrips.
- * h1_state_load() migrates versions 4, 5, 6, 8 (H1Old), 9, 10 (H1V10), and 11 (H1V11) cleanly. */
+#define H1_VERSION 13u
+/* Version 13 (V08 Wave 2): 10 universal machines (M0..M9) + 8 TrackStrips.
+ * Rejects older saved versions (< 13); Waves 3..5 bump version on synth rebuilds. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
 #define H1_OLD_NINST 14u
 #define H1_OLD_NALGO 8u
@@ -291,6 +293,7 @@ typedef struct InstDef {
     void (*render)(Voice *v, const Blk *b, f32 *out, int n);
     void (*post)(const Blk *b, f32 *l, f32 *r, int n);
     void (*draw)(const Vis *vis);
+    void (*accent)(Voice *v);    /* optional Core-0 accent hook on legato/slide vel>=115 (e.g. ACID/303) */
 } InstDef;
 
 extern const InstDef mach_dt_smp, mach_bd_analog, mach_sd_clap, mach_hh_metal,
@@ -311,7 +314,7 @@ enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_EGGS, OPT_SCREEN,
 #define VOICE_POLY   0
 #define VOICE_MONO   1
 #define VOICE_LEGATO 2
-#define VOICE_UNISON 3
+enum { LEDS_PLAYED = 0, LEDS_SCALE, LEDS_NOBEAT, LEDS_ALLLO, LEDS_ALLMED, LEDS_ALLHI, LEDS_COUNT };
 #define TRANS_MID 12
 extern const uint8_t KEYVEL[];
 extern uint8_t opt[NOPT];
@@ -384,6 +387,8 @@ void eng_master_get(uint8_t v[5]);
 void eng_master_put(const uint8_t v[5]);
 void eng_master_open(int on);
 uint8_t *eng_master_fx(void);
+void eng_master_fx_sync(int slot, uint8_t val);
+void ui_seq_sync_pat_from_song(uint8_t pat);
 void eng_track_send(int trk, int which, f32 level);
 void eng_sc_set(const ScParams *p);
 f32 eng_sc_gr(void);

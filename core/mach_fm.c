@@ -162,5 +162,5 @@ const InstDef mach_fm_4op = {
     {"RATIOS", "TIMBRE", "HARM FB", "MOD DEC"},
     {"STACK 4", "2X2 EPNO", "BELL PLK", "3M BRASS", "DX BASS", "ORGAN 4", "GLAS PAD", "FEEDBACK"},
     {{12, 48, 36, 46}, 1, {2, 76, 36, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.24f, fm_block, fm_note, fm_render, 0, fm_draw
+    0.24f, fm_block, fm_note, fm_render, 0, fm_draw, 0
 };

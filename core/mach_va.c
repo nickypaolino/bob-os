@@ -185,5 +185,5 @@ const InstDef mach_va_poly = {
     {"SHAPE", "DETUNE", "SUB/NZ", "CHORUS"},
     {"JUNO SAW", "PWM PAD", "SUPR DET", "PROPH 5T", "SYNC LD", "POLY BRS", "WARM STR", "BELL SAW"},
     {{32, 30, 0, 48}, 0, {4, 96, 44, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.23f, va_block, va_note, va_render, 0, va_draw
+    0.23f, va_block, va_note, va_render, 0, va_draw, 0
 };

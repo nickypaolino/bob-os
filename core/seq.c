@@ -1,10 +1,10 @@
-/* BOB-OS V08 — Universal 8-Track Digitakt + Syntakt Sequencer (Song v12).
+/* BOB-OS V08 — Universal 8-Track Digitakt + Syntakt Sequencer (Song v13).
  *
  * 5-slot atomic pointer-swap pat_pool[5]: 4 immutable active patterns (A..D) + 1 UI edit slot.
- * Every track T1..T8 is universal (any Machine M0..M8) with its own 17-byte TrackStrip and
+ * Every track T1..T8 is universal (any Machine M0..M9) with its own 17-byte TrackStrip and
  * 128-entry Digitakt Sparse Lock Pool (SeqLockEntry[SEQ_MAX_LOCKS], 12 bytes exact).
- * Song v12 serializes sparsely into 2x SQ_PART_MAX (3584 B) flash parts with compile-time
- * proof, and migrates legacy Song v8..v11 cleanly without bricking existing saves. */
+ * Song v13 serializes sparsely into 2x SQ_PART_MAX (3584 B) flash parts with compile-time
+ * proof, and refuses older (< v13) saves cleanly. */
 #include "seq.h"
 #include "internal.h"
 
@@ -18,18 +18,18 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* Milestone 3 default 8-track Digitakt + Syntakt Showcase Boot Kit (all V08 machines ready on boot!):
- *  T1: BD-ANLG (909 PUNCH)  T2: SD-CLAP (909 SNARE) T3: HH-METL (808 HAT, chokes T4) T4: DT-SMP (043 909 OH)
- *  T5: BASS303 (303 SAW)    T6: VA-POLY (JUNO SAW)  T7: DUBCHRD (MINOR 7)            T8: FM-4OP (2X2 EPNO) */
+/* Default 8-track Showcase Boot Kit (all V08 machines ready on boot!):
+ *  T1: KICK (909)      T2: SNARE (909 SD)  T3: METAL (808 CH, chokes T4) T4: SAMPLER (043 909 OH)
+ *  T5: BASS303 (303 SAW) T6: VA-POLY (JUNO SAW) T7: DUBCHRD (MINOR 7)   T8: FM-4OP (2X2 EPNO) */
 static const uint8_t DEF_INST[SQ_NTRK] = {
     MACH_BD_ANALOG, MACH_SD_CLAP, MACH_HH_METAL, MACH_DT_SMP,
     MACH_BASS_303,  MACH_VA_POLY, MACH_DUB_CHORD, MACH_FM_4OP
 };
 static const uint8_t DEF_ALGO[SQ_NTRK] = {
-    0,   /* BD-ANLG: 909 PUNCH */
-    0,   /* SD-CLAP: 909 SNARE */
-    0,   /* HH-METL: 808 HAT */
-    42,  /* DT-SMP: 043 909 OH */
+    0,   /* KICK: 909 */
+    0,   /* SNARE: 909 SD */
+    0,   /* METAL: 808 CH */
+    42,  /* SAMPLER: 043 909 OH */
     0,   /* BASS303: 303 SAW */
     0,   /* VA-POLY: JUNO SAW */
     0,   /* DUBCHRD: MINOR 7 */
@@ -1156,110 +1156,13 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
     return d;
 }
 
-/* Migrate legacy Song v8..v11 patterns cleanly into V08 Song v12! */
-SMALL static const uint8_t *dec_pat_legacy(const uint8_t *d, const uint8_t *end, int p, int apply, int ver)
-{
-    SeqPat *pat = 0;
-    uint8_t was_drum[SQ_NTRK];
-    int t, i, n, k, locks = 0, trk_sz = ver >= 9 ? SONG_TRK_V9 : SONG_TRK_V8;
-    if (end - d < 2 + SQ_NTRK * trk_sz + 1)
-        return 0;
-    if (apply) {
-        pat = seq_edit_pat((uint8_t)p);
-        pat_init_defaults(pat);
-        pat->mlen = d[0];
-        pat->swing = d[1];
-    }
-    d += 2;
-    for (t = 0; t < SQ_NTRK; t++, d += trk_sz) {
-        uint8_t old_inst = d[0];
-        was_drum[t] = d[2] != 0;
-        if (!apply) continue;
-        if (ver <= 10) {
-            if (old_inst == 12u) old_inst = 8u;
-            else if (old_inst > 12u) old_inst--;
-        }
-        {
-            SeqTrack *tr = &pat->trk[t];
-            uint8_t mi = v08_migrate_inst(old_inst);
-            tr->inst = mi;
-            tr->algo = d[1] < NALGOS(mi) ? d[1] : 0u;
-            tr->drum_bus = mach_meta[mi].def_drum_bus;
-            tr->vmode = mach_meta[mi].def_vmode;
-            strip_default(&tr->strip, mi);
-            tr->len = d[3]; tr->speed = d[4]; tr->level = d[5]; tr->pan = (int8_t)d[6];
-            tr->mute = d[7] != 0; tr->solo = d[8] != 0; tr->rev_send = d[9]; tr->del_send = d[10];
-        }
-    }
-    /* Skip legacy SeqSound[n] (5 B each), applying whole-track sounds to strip.src */
-    n = *d++;
-    if (n > 16 || end - d < n * 5 + 1) return 0;
-    for (i = 0; i < n; i++, d += 5) {
-        if ((d[0] >> 4) >= SQ_NTRK || (d[0] & 15u) > 12u) return 0;
-        if (apply && (d[0] & 15u) == 12u) {
-            for (k = 0; k < 4; k++)
-                pat->trk[d[0] >> 4].strip.src[k] = d[k + 1] > 100u ? 100u : d[k + 1];
-        }
-    }
-    /* Legacy Euclid */
-    n = *d++;
-    if (n > 16 || end - d < n * 5 + 1) return 0;
-    for (i = 0; i < n; i++, d += 5) {
-        if ((d[0] >> 4) >= SQ_NTRK || (d[0] & 15u) >= SQ_NLANE || d[1] > SQ_NSTEP || d[2] < 1 || d[2] > SQ_NSTEP ||
-            d[3] >= SQ_NSTEP || d[4] > 100) return 0;
-        if (apply && (d[0] & 15u) == 0u) {
-            euc_ui[p][d[0] >> 4].pulses = d[1]; euc_ui[p][d[0] >> 4].steps = d[2];
-            euc_ui[p][d[0] >> 4].rot = d[3]; euc_ui[p][d[0] >> 4].prob = d[4];
-        }
-    }
-    /* Legacy Steps */
-    n = *d++;
-    if (n > SQ_NACTIVE) return 0;
-    for (i = 0; i < n; i++) {
-        int nl;
-        if (end - d < SONG_STEP_V11 || d[0] >= SQ_NTRK || d[1] >= SQ_NSTEP) return 0;
-        nl = d[13];
-        locks += nl;
-        if (locks > 96 || end - d < SONG_STEP_V11 + nl * 2) return 0;
-        if (apply) {
-            SeqStep *stp = seq_step_get_mut(pat, d[0], d[1]);
-            if (!stp) return 0;
-            stp->flags = d[2] & (SQF_NOTE | SQF_LOCK | SQF_SLIDE);
-            if (was_drum[d[0]]) {
-                uint16_t lm = (uint16_t)((uint16_t)d[3] | ((uint16_t)d[4] << 8));
-                int nn = 0;
-                for (k = 0; k < SQ_NLANE && nn < SQ_NPOLY; k++)
-                    if (lm >> k & 1u) stp->notes[nn++] = (uint8_t)(60 + k + 1);
-            } else {
-                for (k = 0; k < SQ_NPOLY; k++) stp->notes[k] = d[3 + k];
-            }
-            stp->vel = d[7];
-            stp->len = (uint8_t)iclamp(d[8], 1, 64);
-            stp->micro = (int8_t)d[9];
-            stp->cond = d[10];
-            stp->ratchet = d[11];
-            stp->rat_rate = d[12];
-            for (k = 0; k < nl; k++) {
-                uint8_t lp = d[SONG_STEP_V11 + k * 2];
-                uint8_t lv = d[SONG_STEP_V11 + k * 2 + 1];
-                if (lp < 4u)
-                    seq_lock_set(pat, d[0], d[1], lp, lv);
-            }
-        }
-        d += SONG_STEP_V11 + nl * 2;
-    }
-    if (apply)
-        seq_commit_pat((uint8_t)p);
-    return d;
-}
-
 SMALL static int song_part(int len, int part, int apply)
 {
     const uint8_t *b = song_buf, *d, *end;
     uint32_t n;
     int i;
     if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC ||
-        (b[4] < 8u || b[4] > SQ_SONG_VER) || b[5] != part)
+        b[4] != SQ_SONG_VER || b[5] != part)
         return 0;
     n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
     if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
@@ -1298,8 +1201,7 @@ SMALL static int song_part(int len, int part, int apply)
         d += SONG_TOP + extra;
     }
     for (i = 0; i < 2; i++) {
-        d = (b[4] >= 12u) ? dec_pat_v12(d, end, part * 2 + i, apply)
-                          : dec_pat_legacy(d, end, part * 2 + i, apply, b[4]);
+        d = dec_pat_v12(d, end, part * 2 + i, apply);
         if (!d) return 0;
     }
     if (part == 0 && b[4] >= 12u && (end - d == 2 || end - d == 4 || end - d == 7)) {
@@ -1440,10 +1342,12 @@ SMALL int seq_song_load(int slot)
     for (part = 0; part < 2; part++)
         if (!song_part(song_read(slot, bank, part), part, 1))
             return -1;
+    cur_pat = chain_work.start_pat < SQ_NPAT ? chain_work.start_pat : 0u;
     undo_valid = 0;
     song_dirty = 0;
     st.trk_ov_mask = 0u;
     st.trk_ov_flags = 0u;
+    ui_seq_sync_pat_from_song(cur_pat);
     return 0;
 }
 

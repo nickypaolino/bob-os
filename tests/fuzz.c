@@ -340,28 +340,28 @@ static void part_state(int rounds)
             for (k = 0; k < 40; k++) odd[1 + 5 + below((int)size - 5)] = (uint8_t)rnd();
         if (n % 7 == 4) {
             odd[1 + 4] = 4;
-            if (h1_state_load(odd + 1, 664u) != 0)
-                die("a version 4 state was refused", n, 0, 0, 0);
+            if (h1_state_load(odd + 1, 664u) == 0)
+                die("a version 4 state was accepted under v13", n, 0, 0, 0);
         } else if (n % 7 == 2) {
             odd[1 + 4] = 5;
-            if (h1_state_load(odd + 1, 920u) != 0)
-                die("a version 5 state was refused", n, 0, 0, 0);
+            if (h1_state_load(odd + 1, 920u) == 0)
+                die("a version 5 state was accepted under v13", n, 0, 0, 0);
         } else if (n % 7 == 1) {
             odd[1 + 4] = 6;
-            if (h1_state_load(odd + 1, 1880u) != 0)
-                die("a version 6 state was refused", n, 0, 0, 0);
+            if (h1_state_load(odd + 1, 1880u) == 0)
+                die("a version 6 state was accepted under v13", n, 0, 0, 0);
         } else if (n % 7 == 3) {
             odd[1 + 4] = 8;
-            if (h1_state_load(odd + 1, 3160u) != 0)
-                die("a version 8 state was refused", n, 0, 0, 0);
+            if (h1_state_load(odd + 1, 3160u) == 0)
+                die("a version 8 state was accepted under v13", n, 0, 0, 0);
         } else if (n % 7 == 5) {
             odd[1 + 4] = 10;
-            if (h1_state_load(odd + 1, 3344u) != 0)
-                die("a version 10 state was refused", n, 0, 0, 0);
+            if (h1_state_load(odd + 1, 3344u) == 0)
+                die("a version 10 state was accepted under v13", n, 0, 0, 0);
         } else if (n % 7 == 6) {
-            odd[1 + 4] = 11;
-            if (h1_state_load(odd + 1, 1040u) != 0)
-                die("a version 11 state was refused", n, 0, 0, 0);
+            odd[1 + 4] = 12;
+            if (h1_state_load(odd + 1, size) == 0)
+                die("a version 12 state was accepted under v13", n, 0, 0, 0);
         } else if (h1_state_load(odd + 1, size) != 0)
             die("a state with the right magic and version was refused", n, 0, 0, 0);
         for (k = 0; k < 6; k++)

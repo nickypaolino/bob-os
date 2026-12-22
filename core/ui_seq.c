@@ -120,7 +120,8 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[NINST]= {"SM", "BD", "SD", "HH", "30", "FM", "VA", "DB", "WV", "PR"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "HH", "30", "FM", "VA", "DB", "WV", "PR"};
+_Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
 static UiSeqView uisq;
@@ -188,6 +189,7 @@ SMALL const char *ui_seq_lane_full(int lane) { (void)lane; return "TRK"; }
 SMALL uint8_t ui_seq_lane(void) { return 0u; }
 SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
 SMALL void ui_seq_set_trk(uint8_t trk) { uisq.trk = trk < SQ_NTRK ? trk : 0u; st.active_trk = uisq.trk; clamp_seq_page(); }
+SMALL void ui_seq_sync_pat_from_song(uint8_t pat) { if (pat < SQ_NPAT) { uisq.pat = pat; fx_sync_pat = 0xFFu; } }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE && !away; }
 SMALL int ui_seq_away(void) { return uisq.mode != UISQ_NONE && away; }
@@ -892,7 +894,7 @@ static void draw_pool(const UiSeqView *v)
 
 static void draw_chain(const UiSeqView *v)
 {
-    static const char *const PAT_TAG[4] = {"INIT", "RMBL", "ACID", "ELCT"};
+    static const char *const PAT_TAG[4] = {"INIT", "HARD", "ACID", "ELCT"};
     const SeqChain *ch = seq_chain_live();
     char s0[8], s1[8], s2[8], s3[8];
     int i;
@@ -1492,18 +1494,19 @@ SMALL void ui_seq_open_songs(int from_home)
 }
 SMALL void ui_seq_open_pool(int from_home)
 {
-    static const uint8_t INST_BANK[MACH_COUNT] = {
-        3u, /* DT-SMP -> PERC */
-        0u, /* BD-ANLG -> KICKS */
-        1u, /* SD-CLAP -> SNARE */
-        2u, /* HH-METL -> HATS */
+    static const uint8_t INST_BANK[] = {
+        3u, /* SAMPLER -> PERC */
+        0u, /* KICK    -> KICKS */
+        1u, /* SNARE   -> SNARE */
+        2u, /* METAL   -> HATS */
         4u, /* BASS303 -> BASS */
-        7u, /* FM-4OP -> PADS */
+        7u, /* FM-4OP  -> PADS */
         5u, /* VA-POLY -> LEADS */
         6u, /* DUBCHRD -> CHORD */
         7u, /* WAVESCW -> PADS */
         3u  /* PERC    -> PERC */
     };
+    _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();
     if (uisq.mode == UISQ_POOL && !away) {
         if (pool_from_home == 2u) { uisq.mode = UISQ_GRID; away = 1; pool_from_home = 0; }
@@ -2171,8 +2174,10 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             /* W1 = single 1-tap toggle SYNC (Pump) <-> FOLLOW (remembers last key track T1..T8) */
             SeqChain *ch = seq_chain_work();
             ch->sc_mode = ch->sc_mode ? 0u : 1u;
-            if (ch->sc_mode && ch->sc[3] == 0u)
-                ch->sc[3] = 80u;
+            if (ch->sc_mode) {
+                if (ch->sc[2] < 15u) ch->sc[2] = 15u; /* P3-3: keep stored PUMP SPAN aligned with 15% floor */
+                if (ch->sc[3] == 0u) ch->sc[3] = 80u;
+            }
             seq_chain_commit();
             side_flash_src_ms = seq_now_ms ? seq_now_ms : 1u;
         } else if (wi == 1) {
@@ -2450,13 +2455,22 @@ SMALL int ui_seq_encoder(int enc, int d)
         }
         {
             int na = NALGOS(tr->inst);
+            int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));
             int nv = ((int)tr->algo + d) % na;
             if (nv < 0) nv += na;
             tr->algo = (uint8_t)nv;
             if (tr->inst == MACH_DT_SMP) {
                 int is_scw = dtsmp_sample_is_scw(nv);
-                tr->drum_bus = is_scw ? 0u : 1u;
+                tr->drum_bus = dtsmp_sample_is_drum(nv) ? 1u : 0u;
                 tr->vmode = is_scw ? VMODE_POLY : VMODE_MONO;
+                /* P2-14: apply exact same SCW/sample defaults as HOME set_track_algo() */
+                if (is_scw && !was_scw) {
+                    tr->strip.src[1] = 24u;
+                    tr->strip.src[2] = 30u;
+                } else if (!is_scw && was_scw) {
+                    tr->strip.src[1] = 0u;
+                    tr->strip.src[2] = 99u;
+                }
             }
             seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
@@ -2609,34 +2623,49 @@ SMALL int ui_seq_encoder(int enc, int d)
             return 1;
         }
         if (uisq.mode == UISQ_TRIG) {
-            ep = seq_edit_pat(uisq.pat);
-            SeqStep *stp = seq_step_get_mut(ep, uisq.trk, uisq.step);
+            const SeqStep *cur_s;
+            SeqStep *stp;
             int tab = uisq.trig_page % 3u;
-            if (!stp) return 1;
+            ep = seq_edit_pat(uisq.pat);
+            cur_s = seq_step_get(ep, uisq.trk, uisq.step);
             if (tab == 0) {
+                stp = seq_step_get_mut(ep, uisq.trk, uisq.step);
+                if (!stp) return 1;
                 if (k == 0) {
-                    int n = stp->notes[0] ? (int)stp->notes[0] - 1 : (int)sq_last_note;
+                    int n = stp->notes[0] ? (int)stp->notes[0] - 1 : (int)(ep->trk[uisq.trk].drum_bus ? 60u : sq_last_note);
                     n = iclamp(n + d, 12, 108);
                     stp->notes[0] = (uint8_t)(n + 1);
                     stp->flags |= SQF_NOTE;
-                    sq_last_note = (uint8_t)n;
+                    if (!stp->vel) stp->vel = ep->trk[uisq.trk].drum_bus ? 127u : 100u;
+                    if (!stp->len) stp->len = 4u;
+                    if (!ep->trk[uisq.trk].drum_bus) sq_last_note = (uint8_t)n;
                 } else if (k == 1) { ensure_step_note(ep, uisq.trk, uisq.step); stp->vel = (uint8_t)iclamp((int)stp->vel + sd, 1, 127); }
                 else if (k == 2)   { ensure_step_note(ep, uisq.trk, uisq.step); stp->len = (uint8_t)iclamp((int)stp->len + d, 1, 64); }
                 else               { ensure_step_note(ep, uisq.trk, uisq.step); stp->micro = (int8_t)iclamp((int)stp->micro + d, -23, 23); }
             } else if (tab == 1) {
+                /* P3-1: never allocate an empty ghost SeqStep when clearing/turning off on an empty slot */
                 if (k == 0) {
                     int ci = 0;
-                    for (ci = NCOND - 1; ci > 0 && COND_LIST[ci] != stp->cond; ci--) ;
-                    stp->cond = COND_LIST[iclamp(ci + d, 0, NCOND - 1)];
+                    uint8_t cur_c = cur_s ? cur_s->cond : SQC_ALWAYS;
+                    uint8_t nc;
+                    for (ci = NCOND - 1; ci > 0 && COND_LIST[ci] != cur_c; ci--) ;
+                    nc = COND_LIST[iclamp(ci + d, 0, NCOND - 1)];
+                    if (!cur_s && nc == SQC_ALWAYS) return 1;
+                    stp = seq_step_get_mut(ep, uisq.trk, uisq.step);
+                    if (!stp) return 1;
+                    stp->cond = nc;
                     if (stp->cond != SQC_ALWAYS) ensure_step_note(ep, uisq.trk, uisq.step);
                 } else if (k == 1) {
+                    if (d <= 0 && !cur_s) return 1;
+                    stp = seq_step_get_mut(ep, uisq.trk, uisq.step);
+                    if (!stp) return 1;
                     if (d > 0) { ensure_step_note(ep, uisq.trk, uisq.step); stp->flags |= SQF_SLIDE; }
                     else stp->flags &= (uint8_t)~SQF_SLIDE;
                 } else {
                     uint8_t rb = 0u;
                     int rcnt, rrate, rcrv;
                     (void)seq_lock_get(ep, uisq.trk, uisq.step, SQLP_RETRIG, &rb);
-                    rcnt  = rb ? (int)(((rb >> 3) & 7u) + 1u) : (int)stp->ratchet;
+                    rcnt  = rb ? (int)(((rb >> 3) & 7u) + 1u) : (cur_s ? (int)cur_s->ratchet : 1);
                     rrate = rb ? (int)(rb & 7u) : 4;
                     rcrv  = rb ? (int)((rb >> 6) & 3u) : (int)roll_curve;
                     if (k == 2) {
@@ -2645,6 +2674,9 @@ SMALL int ui_seq_encoder(int enc, int d)
                         rrate = iclamp(rrate + d, 0, 6);
                         if (rcnt <= 1) rcnt = 2; /* P1-5: turning RATE auto-arms retrig x2 so K4 responds live */
                     }
+                    if (!cur_s && rcnt <= 1) return 1;
+                    stp = seq_step_get_mut(ep, uisq.trk, uisq.step);
+                    if (!stp) return 1;
                     stp->ratchet = (uint8_t)rcnt;
                     if (rcnt <= 1) seq_lock_del(ep, uisq.trk, uisq.step, SQLP_RETRIG);
                     else {
@@ -2760,7 +2792,9 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         } else if (uisq.mode == UISQ_MASTER) {
             val = seq_chain_live()->master_glue; nm = "GLUE"; u_puts(u_puti(d, val), "%");
         } else {
-            val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "SAMPLE"; tx = h1_algo_name(tr->inst, tr->algo);
+            val = tr->algo; b = NALGOS(tr->inst) - 1;
+            nm = (tr->inst == MACH_DT_SMP) ? "SAMPLE" : "ALGORITHM";
+            tx = h1_algo_name(tr->inst, tr->algo);
         }
     } else if (k >= 0 && k < 4) {
         if (uisq.mode == UISQ_GRID) {
@@ -2771,6 +2805,73 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             val = k == 0 ? tr->level : k == 1 ? tr->pan : k == 2 ? tr->rev_send : tr->del_send;
             if (k == 1) { a = -50; b = 50; }
             u_puti(d, val);
+        } else if (uisq.mode == UISQ_TRIG) {
+            /* P2-15: report exact TRIG tab K1..K4 labels/ranges instead of falling back to HOME machine knobs */
+            const SeqStep *stp = seq_step_get(pat, uisq.trk, uisq.step);
+            int tab = uisq.trig_page % 3u;
+            if (tab == 0) {
+                if (k == 0) {
+                    val = (stp && stp->notes[0]) ? ((int)stp->notes[0] - 1) : (tr->drum_bus ? 60 : (int)sq_last_note);
+                    a = 12; b = 108; nm = "NOTE"; u_puti(d, val);
+                } else if (k == 1) {
+                    val = (stp && stp->vel) ? (int)stp->vel : (tr->drum_bus ? 127 : 100);
+                    a = 1; b = 127; nm = "VEL"; u_puti(d, val);
+                } else if (k == 2) {
+                    val = (stp && stp->len) ? (int)stp->len : 4;
+                    a = 1; b = 64; nm = "LEN"; u_puti(d, val);
+                } else {
+                    val = stp ? (int)stp->micro : 0;
+                    a = -23; b = 23; nm = "MICRO"; u_puti(d, val);
+                }
+            } else if (tab == 1) {
+                if (k == 0) {
+                    int ci = 0;
+                    uint8_t cc = stp ? stp->cond : SQC_ALWAYS;
+                    for (ci = NCOND - 1; ci > 0 && COND_LIST[ci] != cc; ci--) ;
+                    val = ci; a = 0; b = NCOND - 1; nm = "COND"; u_puti(d, val);
+                } else if (k == 1) {
+                    val = (stp && (stp->flags & SQF_SLIDE)) ? 1 : 0;
+                    a = 0; b = 1; nm = "SLIDE"; tx = val ? "ON" : "OFF";
+                } else {
+                    uint8_t rb = 0u;
+                    int rcnt, rrate;
+                    (void)seq_lock_get(pat, uisq.trk, uisq.step, SQLP_RETRIG, &rb);
+                    rcnt = rb ? (int)(((rb >> 3) & 7u) + 1u) : (stp ? (int)stp->ratchet : 1);
+                    rrate = rb ? (int)(rb & 7u) : 4;
+                    if (k == 2) { val = rcnt; a = 1; b = 8; nm = "RETRIG"; u_puti(d, val); }
+                    else        { val = rrate; a = 0; b = 6; nm = "RATE"; tx = RETRIG_RATE_NM[rrate < 7 ? rrate : 2]; }
+                }
+            } else {
+                static const char *const LN[4] = {"CUTOFF", "RESO", "DRIVE", "DECAY"};
+                static const uint8_t LP[4] = {SQLP_CUTOFF, SQLP_RESO, SQLP_DRIVE, SQLP_DECAY};
+                uint8_t lv = 0u;
+                int has = seq_lock_get(pat, uisq.trk, uisq.step, LP[k], &lv);
+                val = has ? (int)lv
+                          : (k == 0 ? tr->strip.flt[0] : k == 1 ? tr->strip.flt[1]
+                           : k == 2 ? tr->strip.amp[3] : tr->strip.amp[1]);
+                nm = LN[k]; u_puti(d, val);
+            }
+        } else if (uisq.mode == UISQ_EUCLID) {
+            static const char *const EN[4] = {"PULSES", "STEPS", "ROT", "PROB"};
+            nm = EN[k];
+            if (k == 0)      { val = uisq.euc_pulses; a = 1; b = uisq.euc_steps ? uisq.euc_steps : 16; }
+            else if (k == 1) { val = uisq.euc_steps; a = 1; b = SQ_NSTEP; }
+            else if (k == 2) { val = uisq.euc_rot; a = 0; b = uisq.euc_steps > 0 ? uisq.euc_steps - 1 : 15; }
+            else             { val = uisq.euc_prob; a = 0; b = 100; }
+            u_puti(d, val);
+        } else if (uisq.mode == UISQ_POOL) {
+            if (k == 0)      { val = pool_cur; b = SOUND_POOL_COUNT - 1; nm = "PRESET"; tx = sound_pool[pool_cur].name; }
+            else if (k == 1) { val = pool_cur >> 3; b = 7; nm = "BANK"; u_puti(d, val + 1); }
+            else if (k == 2) { val = uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK"; u_puti(u_puts(d, "T"), val); }
+            else             { val = tr->level; b = 100; nm = "LEVEL"; u_puti(d, val); }
+        } else if (uisq.mode == UISQ_CHAIN) {
+            const SeqChain *ch = seq_chain_live();
+            if (k == 0)      { val = chain_cur; b = ch->chain_len > 0 ? ch->chain_len - 1 : 0; nm = "SLOT"; u_puti(d, val + 1); }
+            else if (k == 1) { val = (ch->chain_len > 0 && chain_cur < ch->chain_len) ? ch->chain[chain_cur] : 0; b = SQ_NPAT - 1; nm = "PAT"; d[0] = (char)('A' + val); d[1] = 0; }
+            else if (k == 2) { val = (ch->chain_len > 0 && chain_cur < ch->chain_len) ? ch->chain_rep[chain_cur] : 1; a = 1; b = 8; nm = "REPS"; u_puti(d, val); }
+            else             { val = ch->chain_on ? 1 : 0; b = 1; nm = "CHAIN"; tx = val ? "ON" : "OFF"; }
+        } else if (uisq.mode == UISQ_SONG) {
+            val = song_slot + 1; a = 1; b = (int)SQ_NSLOTS; nm = "SLOT"; u_puti(d, val);
         } else if (uisq.mode == UISQ_SIDE) {
             const SeqChain *ch = seq_chain_live();
             if (ch->sc_mode != 0u && k == 0) {
@@ -3219,7 +3320,7 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     }
     if (uisq.mode != UISQ_GRID || chromatic) return 0u;
 
-    if (opt[OPT_LEDS] != 3)
+    if (opt[OPT_LEDS] != LEDS_NOBEAT)
         for (i = 0; i < 16; i += 4) m |= 1u << SQ_WKEY[i];
     for (i = 0; i < 16; i++) {
         const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)(uisq.page * 16u + (uint8_t)i));

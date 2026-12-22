@@ -70,35 +70,43 @@ int main(void)
         CHECK(st.trk[3].flt[0] == 42 && st.trk[3].amp[3] == 77, "State v12 TrackStrip restored");
     }
 
-    /* 2. Legacy State v4, v8, v10, v11 -> v12 migration + MAX VOL = OFF -> 10% guard */
+    /* 2. Strict v13 gate: refuse pre-v13 states (v4, v8, v10, v11, v12) cleanly, and clamp MAX VOL OFF */
     {
         static H1V11 v11;
         static H1V10 v10;
         static H1Old v8;
+        static H1State v12;
+        static H1State v13_off;
         memset(&v11, 0, sizeof v11);
-        v11.magic = H1_MAGIC; v11.version = 11u; v11.inst = 9u; /* LAVA -> MACH_BASS_303 (4) */
-        v11.glo[0] = 128; v11.glo[3] = 90;
-        v11.rsv[2] = 10u; /* MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot! */
-        CHECK(h1_state_load(&v11, sizeof v11) == 0, "State v11 migrates cleanly to v12");
-        CHECK(st.version == 12u && st.inst == MACH_BASS_303, "State v11 LAVA -> MACH_BASS_303");
-        CHECK(opt[OPT_MAXVOL] == 9u && st.glo[0] == 128, "State v11 MAX VOL OFF clamped to 10% and BPM kept");
+        v11.magic = H1_MAGIC; v11.version = 11u;
+        CHECK(h1_state_load(&v11, sizeof v11) != 0, "State v11 rejected cleanly under v13");
 
         memset(&v10, 0, sizeof v10);
-        v10.magic = H1_MAGIC; v10.version = 10u; v10.inst = 6u; /* BONK -> MACH_BD_ANALOG (1) */
-        v10.glo[0] = 118;
-        CHECK(h1_state_load(&v10, sizeof v10) == 0, "State v10 migrates cleanly to v12");
-        CHECK(st.inst == MACH_BD_ANALOG && st.glo[0] == 118, "State v10 BONK -> MACH_BD_ANALOG");
+        v10.magic = H1_MAGIC; v10.version = 10u;
+        CHECK(h1_state_load(&v10, sizeof v10) != 0, "State v10 rejected cleanly under v13");
 
         memset(&v8, 0, sizeof v8);
-        v8.magic = H1_MAGIC; v8.version = 8u; v8.inst = 12u; /* pre-v10 BARD(12) -> TWANG(8) -> WAVE-SCW(8) */
-        v8.glo[0] = 105;
-        CHECK(h1_state_load(&v8, sizeof v8) == 0, "State v8 migrates cleanly to v12");
-        CHECK(st.inst == MACH_WAVE_SCW && st.glo[0] == 105, "State v8 BARD -> WAVE-SCW");
+        v8.magic = H1_MAGIC; v8.version = 8u;
+        CHECK(h1_state_load(&v8, sizeof v8) != 0, "State v8 rejected cleanly under v13");
+        v8.version = 4u;
+        CHECK(h1_state_load(&v8, H1_VERSION_4_SIZE) != 0, "State v4 rejected cleanly under v13");
 
-        /* State v4 (664 bytes) */
-        v8.version = 4u; v8.inst = 0u; /* COZY -> VA-POLY (6) */
-        CHECK(h1_state_load(&v8, H1_VERSION_4_SIZE) == 0, "State v4 (664 B) migrates cleanly to v12");
-        CHECK(st.inst == MACH_VA_POLY, "State v4 COZY -> MACH_VA_POLY");
+        h1_init(44100);
+        memcpy(&v12, h1_state(0), sizeof v12);
+        v12.version = 12u;
+        CHECK(h1_state_load(&v12, sizeof v12) != 0, "State v12 rejected cleanly under v13");
+        CHECK(h1_state_load(&v12, H1_VERSION_12_PREV_SIZE) != 0, "Truncated State v12 rejected cleanly under v13");
+
+        /* State v13 with MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot */
+        h1_init(44100);
+        opt[OPT_MAXVOL] = 10u;
+        opt_pack();
+        st.glo[0] = 128;
+        memcpy(&v13_off, h1_state(0), sizeof v13_off);
+        h1_init(44100);
+        CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v13 loads cleanly");
+        CHECK(st.version == 13u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
+              "State v13 MAX VOL OFF clamped to 10% and BPM kept");
     }
 
     /* 3. Song v12 save/load round-trip with SeqLockEntry[128] sparse locks + TrackStrip */
@@ -152,7 +160,7 @@ int main(void)
         CHECK(seq_lock_get(lp, 0, 4, SQLP_RETRIG, &lv) && lv == 0x1A, "Song v12 retrig lock restored");
     }
 
-    /* 4. Legacy Song v11 -> v12 migration (verifies old drum lane_mask & 14-inst migration) */
+    /* 4. Strict Song v13 gate: refuse pre-v13 songs (v11 & v12) cleanly! */
     {
         uint8_t part_buf[SQ_PART_MAX];
         int part;
@@ -163,30 +171,19 @@ int main(void)
             uint32_t n;
             if (part == 0) {
                 memset(d, 0, 28 + 34);
-                d[0] = 132; /* BPM */
-                d[24] = 16; d[25] = 6; d[26] = 11; /* sc */
+                d[0] = 132;
+                d[24] = 16; d[25] = 6; d[26] = 11;
                 d += 28 + 34;
             }
             for (p = 0; p < 2; p++) {
-                *d++ = 16; *d++ = 50; /* mlen, swing */
+                *d++ = 16; *d++ = 50;
                 for (t = 0; t < 8; t++) {
-                    /* T0 = BONK(6, drum=1), T1 = LAVA(9, drum=0), rest COZY(0) */
-                    uint8_t inst = (t == 0) ? 6 : (t == 1) ? 9 : 0;
-                    *d++ = inst; *d++ = 0; *d++ = (t == 0 ? 1 : 0); *d++ = 16;
+                    *d++ = 0; *d++ = 0; *d++ = 1; *d++ = 16;
                     *d++ = 4; *d++ = 95; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0; *d++ = 0;
                     *d++ = 0; *d++ = 0;
-                    memset(d, 0xFF, 6); d += 6; /* lvol[6] */
+                    memset(d, 0xFF, 6); d += 6;
                 }
-                *d++ = 0; /* 0 SeqSounds */
-                *d++ = 0; /* 0 Euclid */
-                if (part == 0 && p == 0) {
-                    *d++ = 1; /* 1 drum step on T0 step 0 with lane 0 (BD) */
-                    *d++ = 0; *d++ = 0; *d++ = SQF_NOTE;
-                    *d++ = 0x01; *d++ = 0x00; *d++ = 0; *d++ = 0; /* lane_mask = 1 */
-                    *d++ = 127; *d++ = 4; *d++ = 0; *d++ = 0; *d++ = 1; *d++ = 0; *d++ = 0;
-                } else {
-                    *d++ = 0;
-                }
+                *d++ = 0; *d++ = 0; *d++ = 0;
             }
             n = (uint32_t)(d - (part_buf + 16));
             put32(part_buf, SQ_SONG_MAGIC);
@@ -194,28 +191,58 @@ int main(void)
             part_buf[6] = (uint8_t)n; part_buf[7] = (uint8_t)(n >> 8);
             put32(part_buf + 8, 99u);
             put32(part_buf + 12, ~crc32_local(crc32_local(~0u, part_buf, 12), part_buf + 16, n));
-            mem_wr((uint32_t)(4 + part), part_buf, 16 + n); /* slot 1, bank 0 */
+            mem_wr((uint32_t)(4 + part), part_buf, 16 + n);
         }
         seq_init();
-        CHECK(seq_song_load(1) == 0, "Legacy Song v11 migrates cleanly into Song v12");
+        CHECK(seq_song_load(1) != 0, "P1-3: Legacy Song v11 refused cleanly under Song v13");
+
+        /* Save a real v13 song, downgrade version header byte to 12 + re-CRC -> MUST be refused! */
+        h1_init(44100);
+        h1_song_io(mem_rd, mem_wr, io_buf);
+        CHECK(seq_song_save(0) == 0, "Song v13 saves cleanly");
         {
-            const SeqPat *lp = seq_live_pat(0);
-            const SeqStep *stp = seq_step_get(lp, 0, 0);
-            CHECK(st.glo[0] == 132, "Legacy Song v11 tempo preserved");
-            CHECK(lp->trk[0].inst == MACH_BD_ANALOG && lp->trk[1].inst == MACH_BASS_303,
-                  "Legacy Song v11 BONK->BD-ANLG & LAVA->BASS-303 migrated");
-            CHECK(stp && (stp->flags & SQF_NOTE) && stp->notes[0] == 61,
-                  "Legacy Song v11 drum lane_mask bit 0 converted to note 60 (+1=61)");
+            int b;
+            for (b = 0; b < 4; b++) {
+                if (flash_lens[b] >= 16) {
+                    uint8_t *pb = flash_objs[b];
+                    uint32_t nb = (uint32_t)pb[6] | ((uint32_t)pb[7] << 8);
+                    pb[4] = 12u;
+                    put32(pb + 12, ~crc32_local(crc32_local(~0u, pb, 12), pb + 16, nb));
+                }
+            }
+            seq_init();
+            CHECK(seq_song_load(0) != 0, "P1-3: Pre-Wave-2 Song v12 refused cleanly under Song v13");
         }
 
-        /* 5. HOME State v12 track edits survive h1_song_boot() over an older saved Song v11! */
+        /* 5. HOME State v13 track edits survive h1_song_boot() over a saved Song v13 + P3-2 start_pat sync! */
         {
             uint8_t saved_st[sizeof(H1State)];
             const void *blob;
             uint32_t sz = 0;
-            h1_song_boot();                      /* loads legacy Song v11: T5 (idx 4) is VA-POLY */
-            CHECK(seq_live_pat(0)->trk[4].inst == MACH_VA_POLY, "Legacy Song v11 places VA-POLY on T5");
-            /* User switches T5 to DT-SMP + TUNE +12 (75) via Hold EDIT + M3 (PRESETS) */
+            SeqPat *ep;
+            SeqChain *ch;
+            memset(flash_lens, 0, sizeof flash_lens);
+            h1_init(44100);
+            h1_song_io(mem_rd, mem_wr, io_buf);
+            ep = seq_edit_pat(0);
+            {
+                SeqStep *s = seq_step_get_mut(ep, 0, 0);
+                s->flags = SQF_NOTE; s->notes[0] = 61; s->vel = 127; s->len = 4;
+            }
+            seq_commit_pat(0);
+            ch = seq_chain_work();
+            ch->start_pat = 2u;                  /* Saved on Pattern C (P3-2!) */
+            seq_chain_commit();
+            CHECK(seq_song_save(0) == 0, "Song v13 saved on Pattern C");
+
+            /* Verify P3-2: loading Song v13 saved on Pattern C immediately switches UI/cur_pat to Pattern C! */
+            h1_init(44100);
+            h1_song_io(mem_rd, mem_wr, io_buf);
+            CHECK(seq_song_load(0) == 0 && ui_seq_pat() == 2u && seq_cur_pat() == 2u,
+                  "P3-2: Song saved on Pattern C shows Pattern C immediately on load before PLAY");
+
+            /* User switches T5 to SAMPLER SCW 303SW + TUNE +12 (75) on Pattern A via Hold EDIT + M3 */
+            ui_seq_sync_pat_from_song(0u);
             ui_seq_set_trk(4);
             h1_button(H1_BTN_EDIT, 1);
             h1_control_set(H1_ENC_PRESET, MACH_DT_SMP);
@@ -227,30 +254,24 @@ int main(void)
             /* Simulated cold reboot: h1_init -> h1_state_load -> h1_song_boot */
             h1_init(44100);
             h1_song_io(mem_rd, mem_wr, io_buf);
-            CHECK(h1_state_load(saved_st, sz) == 0, "State v12 with HOME track overlay loads");
+            CHECK(h1_state_load(saved_st, sz) == 0, "State v13 with HOME track overlay loads");
             h1_song_boot();
             CHECK(seq_live_pat(0)->trk[4].inst == MACH_DT_SMP && seq_live_pat(0)->trk[4].algo == 91 &&
                   seq_live_pat(0)->trk[4].strip.src[0] == 75,
-                  "HOME T5 edit survives h1_song_boot() without being overwritten by older Song v11");
+                  "HOME T5 edit survives h1_song_boot() without being overwritten by saved Song v13");
             CHECK(seq_step_get(seq_live_pat(0), 0, 0) != 0,
                   "Saved Song steps remain intact alongside HOME track overlay");
-            /* Pass 1 State v12 (1116 B, pre-trk_ov_mask) loads cleanly with zeroed overlay fields */
-            saved_st[offsetof(H1State, trk_ov_mask)] = 0xFFu;
-            saved_st[offsetof(H1State, trk_ov_flags)] = 0xFFu;
-            CHECK(h1_state_load(saved_st, H1_VERSION_12_PREV_SIZE) == 0 &&
-                  st.trk_ov_mask == 0u && st.trk_ov_flags == 0u,
-                  "Pass 1 State v12 (1116 B) migrates cleanly with zeroed overlay fields");
-            /* Simulated ALL RESET skips old V07 songs on boot */
+            /* Simulated ALL RESET skips old songs on boot */
             st.trk_ov_flags = 1u;
             st.trk_ov_mask = 0u;
             blob = h1_state(&sz);
             memcpy(saved_st, blob, sz);
             h1_init(44100);
             h1_song_io(mem_rd, mem_wr, io_buf);
-            CHECK(h1_state_load(saved_st, sz) == 0, "State v12 after ALL RESET loads");
+            CHECK(h1_state_load(saved_st, sz) == 0, "State v13 after ALL RESET loads");
             h1_song_boot();
             CHECK(seq_live_pat(0)->trk[4].inst == MACH_DT_SMP && seq_step_get(seq_live_pat(0), 0, 0) == 0,
-                  "ALL RESET boots straight into clean V08 Digitakt kit (skips stale V07 songs)");
+                  "ALL RESET boots straight into clean V08 kit (skips saved songs)");
 
             /* 6. Per-build firmware stamp check (fresh flash vs same-build reboot) from odd address */
             {

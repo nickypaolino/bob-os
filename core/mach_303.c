@@ -202,10 +202,16 @@ static void b303_draw(const Vis *vis)
     ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic);
 }
 
+static void b303_accent(Voice *v)
+{
+    v->s[5] = 1.0f;
+    v->s[11] = 1.0f;
+}
+
 const InstDef mach_bass_303 = {
     "BASS303", {240, 240, 240},
     {"WAVE", "CUTOFF", "RESO", "ENVMOD"},
     {"303 SAW", "303 SQR", "303 SUB", "303 HLLW", "MOOG SAW", "MOOG DUL", "MOOG SUB", "REESE"},
     {{18, 36, 62, 68}, 0, {0, 68, 22, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.26f, b303_block, b303_note, b303_render, 0, b303_draw
+    0.26f, b303_block, b303_note, b303_render, 0, b303_draw, b303_accent
 };

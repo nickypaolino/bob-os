@@ -111,7 +111,7 @@ SMALL static void defaults(void)
 }
 
 uint8_t opt[NOPT];
-static const uint8_t OPT_MAX[NOPT] = {16, 2, 1, 1, 1, 1, 2, 6, 1, 10, 7, 24, 3, 1};
+static const uint8_t OPT_MAX[NOPT] = {16, 2, 1, 1, 1, 1, 2, 5, 1, 10, 7, 24, 2, 1};
 const uint8_t KEYVEL[8] = {127, 112, 96, 80, 64, 48, 32, 16};
 
 SMALL void opt_unpack(void)
@@ -189,71 +189,18 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
 {
     const uint8_t *b = (const uint8_t *)blob;
     uint8_t *d = (uint8_t *)&st;
-    uint32_t magic = 0, was = 0, n;
+    uint32_t magic = 0, n;
     int i, j, a;
-    if (!blob)
-        return -1;
-    if (size == sizeof st || size == H1_VERSION_12_PREV_SIZE) {
-        uint8_t bv = b[offsetof(H1State, version)];
-        was = bv == H1_VERSION ? bv : 0u;
-    } else if (size == H1_VERSION_11_SIZE) {
-        uint8_t bv = b[offsetof(H1V11, version)];
-        was = bv == 11u ? bv : 0u;
-    } else if (size == H1_VERSION_10_SIZE) {
-        uint8_t bv = b[offsetof(H1V10, version)];
-        was = (bv == 10u || bv == 9u) ? bv : 0u;
-    } else {
-        was = size == H1_VERSION_8_SIZE ? 8u : size == H1_VERSION_6_SIZE ? 6u
-            : size == H1_VERSION_5_SIZE ? 5u : size == H1_VERSION_4_SIZE ? 4u : 0u;
-    }
-    if (!was)
+    if (!blob || size != (uint32_t)sizeof st)
         return -1;
     for (n = 0; n < 4u; n++)
         ((uint8_t *)&magic)[n] = b[n];
-    if (magic != H1_MAGIC || b[offsetof(H1State, version)] != was)
+    /* V08 Wave 2 (v13): refuse any state older than H1_VERSION (13) cleanly */
+    if (magic != H1_MAGIC || b[offsetof(H1State, version)] != H1_VERSION)
         return -1;
 
-    if (was >= 12u) {
-        uint32_t copy_n = size == H1_VERSION_12_PREV_SIZE
-            ? (uint32_t)offsetof(H1State, trk_ov_mask)
-            : (uint32_t)sizeof st;
-        defaults();
-        bytes(d, b, copy_n);
-    } else {
-        /* Migrate pre-V08 saved states (v4..v11) cleanly into State v12:
-         * preserve global prefs (octave, keys, glo, seq click, rsv/options, master FX)
-         * and map legacy selected instrument into its V08 MachineId. */
-        uint8_t old_inst = b[offsetof(H1State, inst)];
-        uint8_t old_rsv[4];
-        uint8_t old_fx[4] = {0, 3, 0, 50};
-        defaults();
-        /* Copy head up to ip[]: magic, version, inst, octave, hud, keys[4], glo[4], seq[8] */
-        bytes(d, b, (uint32_t)offsetof(H1State, ip));
-        if (was >= 9u) {
-            bytes(old_rsv, b + offsetof(H1V11, rsv), 4u);
-        } else {
-            bytes(old_rsv, b + offsetof(H1Old, rsv), 4u);
-        }
-        for (i = 0; i < 4; i++)
-            st.rsv[i] = old_rsv[i];
-        /* Adjust pre-v10 BARD shift (slot 12 was BARD, 13 TURBO, 14 TILT) */
-        if (was < 10u) {
-            if (old_inst == 12u) old_inst = 8u;
-            else if (old_inst > 12u) old_inst--;
-        }
-        /* Preserve old selected instrument's FX settings */
-        if (old_inst < H1_OLD_NINST) {
-            InstParams oip;
-            bytes(&oip, b + offsetof(H1State, ip) + (uint32_t)old_inst * (uint32_t)sizeof(InstParams),
-                  (uint32_t)sizeof(InstParams));
-            for (i = 0; i < 4; i++)
-                old_fx[i] = oip.fx[i];
-        }
-        st.inst = v08_migrate_inst(old_inst);
-        for (i = 0; i < NINST; i++)
-            for (j = 0; j < 4; j++)
-                st.ip[i].fx[j] = old_fx[j];
-    }
+    defaults();
+    bytes(d, b, (uint32_t)sizeof st);
 
     opt_unpack();
     if (opt[OPT_MAXVOL] >= 10u) {
@@ -316,25 +263,20 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         if (st.trk_ov_lvl[i] > 100u) st.trk_ov_lvl[i] = 100u;
     }
     eng_init(0);
-    /* Sync loaded State v12 machine/algo/TrackStrips (and migrated pre-v12 instrument) into Pattern A */
+    /* Sync loaded State v13 machine/algo/TrackStrips into Pattern A */
     {
         SeqPat *ep = seq_edit_pat(0);
         int t;
         uint8_t at = st.active_trk & 7u;
         uint8_t mi = st.inst;
-        uint8_t al = was >= 12u ? st.ip[mi].algo : 0u;
+        uint8_t al = st.ip[mi].algo;
         seq_track_set_inst(ep, at, mi, al);
-        if (was >= 12u) {
-            for (t = 0; t < NTRK; t++) {
-                if (st.trk_ov_mask >> t & 1u) {
-                    seq_track_set_inst(ep, (uint8_t)t, st.trk_ov_inst[t], st.trk_ov_algo[t]);
-                    ep->trk[t].level = st.trk_ov_lvl[t];
-                }
-                ep->trk[t].strip = st.trk[t];
+        for (t = 0; t < NTRK; t++) {
+            if (st.trk_ov_mask >> t & 1u) {
+                seq_track_set_inst(ep, (uint8_t)t, st.trk_ov_inst[t], st.trk_ov_algo[t]);
+                ep->trk[t].level = st.trk_ov_lvl[t];
             }
-        } else {
-            for (t = 0; t < NTRK; t++)
-                st.trk[t] = ep->trk[t].strip;
+            ep->trk[t].strip = st.trk[t];
         }
         seq_commit_pat(0);
     }

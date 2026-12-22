@@ -301,5 +301,5 @@ const InstDef mach_wave_scw = {
     {"POS", "FOLD", "WARP", "SUB"},
     {"BASIC", "FORMANT", "PPG DIGI", "ORG BELL", "ACID WT", "PWM TBL", "METALLIC", "SCW BANK"},
     {{24, 24, 18, 12}, 0, {4, 96, 36, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.23f, wave_block, wave_note, wave_render, 0, wave_draw
+    0.23f, wave_block, wave_note, wave_render, 0, wave_draw, 0
 };

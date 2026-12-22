@@ -648,7 +648,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
         }
 
-    } else {
+    } else if (inst == MACH_WAVE_SCW) {
         /* LOCKED Elektron 3D: M8 WAVE-SCW Full 127-px 3-Slice Antialiased 3D Wavetable Horizon! */
         f32 pos = vis->k[0], fold = vis->k[1], warp = vis->k[2];
         f32 wmid = 0.50f * exp2fx(-warp * 2.55f);
@@ -673,6 +673,10 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 }
             }
         }
+    } else {
+        /* Unhandled MachineId: draw explicit error marker instead of silently faking WAVE-SCW */
+        g_line(bx + 8.0f, by + 8.0f, bx + bw - 8.0f, by + bh - 8.0f, 2.0f, 1.0f);
+        g_line(bx + bw - 8.0f, by + 8.0f, bx + 8.0f, by + bh - 8.0f, 2.0f, 1.0f);
     }
 }
 

@@ -727,6 +727,9 @@ int main(int argc, char **argv)
     h1_encoder(H1_ENC_K3, 38); step_ms(16);      /* SPACE 38% (unipolar) */
     h1_encoder(H1_ENC_K2, 0);  step_ms(16);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_fx.ppm", outdir); dump_ppm(path); }
+    /* Reset screenshot ECHO/SPACE to 0 so downstream zero-pop & dry rumble tests aren't fed stale delay tails */
+    h1_encoder(H1_ENC_K2, -100); step_ms(16);
+    h1_encoder(H1_ENC_K3, -100); step_ms(16);
     /* Reset FX back to clean 0 */
     h1_encoder(H1_ENC_K1, -18); h1_encoder(H1_ENC_K2, -52); h1_encoder(H1_ENC_K3, -38); step_ms(16);
 
@@ -814,12 +817,12 @@ int main(int argc, char **argv)
             }
         }
         CHECK(max_pop_dl < 0.08f, "Wave 1.2: Zero-pop FOLLOW<->PUMP, KEY T1<->T6, and MIX->0 switching mid-chord");
-        eng_post(EV_PANIC, 0); step_ms(800);
+        eng_post(EV_PANIC, 1); step_ms(800);
         /* Clean self-ducked RUMBLE test (even with MIX == 0%): audible sub pocket, strictly below kick energy */
         tap_btn(H1_BTN_FX);                      /* MASTER */
         tap_key(WKEY[0]);                        /* RUMBLE OFF */
         step_ms(16);
-        for (bi = 0; bi < 64; bi++) h1_render(lr, 256); /* drain rumble smoother & buffer to clean dry 0 */
+        for (bi = 0; bi < 320 && (bi < 64 || h1_voices_active()); bi++) h1_render(lr, 256); /* drain voices + rumble to clean 0 */
         eng_post_sq(1, 0, 0, 60, 120);
         for (bi = 0; bi < 20; bi++) {
             h1_render(lr, 256);
@@ -908,6 +911,73 @@ int main(int argc, char **argv)
         h1_key(WKEY[0], 0); h1_key(WKEY[2], 0); h1_key(WKEY[4], 0); h1_key(WKEY[6], 0);
         CHECK(el > 1.0e8 && (el > er ? el - er : er - el) <= 0.14 * (el > er ? el : er),
               "M4 Stereo: VA-POLY 4-note chord + Juno Chorus is stereo-balanced (zero Haas left pull!)");
+    }
+
+    /* 17. Wave 2 Audit UX Regressions (P2-14, P2-15, P2-16, P2-17, P3-1, P3-3, OLED all machines) */
+    {
+        const char *nm = 0;
+        int v = 0, lo = 0, hi = 0, mi;
+        /* P2-14: Scrolling from ADPCM sample into SCW on GRID applies DETUNE=24 / SUB=30 */
+        h1_init(44100);
+        ui_seq_enter_grid();
+        ui_seq_set_trk(3);                       /* T4: SAMPLER */
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            ep->trk[3].algo = (uint8_t)(ADPCM_COUNT - 1u);
+            ep->trk[3].strip.src[1] = 0;
+            ep->trk[3].strip.src[2] = 99;
+            seq_commit_pat(0);
+        }
+        h1_encoder(H1_ENC_ALGO, 1);              /* cross into SCW SINE on GRID */
+        CHECK(seq_live_pat(0)->trk[3].algo == ADPCM_COUNT &&
+              seq_live_pat(0)->trk[3].strip.src[1] == 24u &&
+              seq_live_pat(0)->trk[3].strip.src[2] == 30u,
+              "P2-14: GRID ALGO scroll into SCW applies DETUNE=24 and SUB=30 defaults");
+
+        /* P2-15 & P3-1: TRIG spoken labels report NOTE/VEL/LEN/MICRO and turning SLIDE OFF on empty slot creates no ghost step */
+        tap_btn(H1_BTN_EDIT);                    /* GRID -> TRIG Tab 0 */
+        CHECK(ui_seq_mode() == UISQ_TRIG, "GRID EDIT opens TRIG");
+        CHECK(h1_control(H1_ENC_K1, &lo, &hi, &nm, 0) >= 0 && nm && strcmp(nm, "NOTE") == 0,
+              "P2-15: TRIG Tab 0 K1 reports NOTE (not machine TUNE)");
+        tap_btn(H1_BTN_EDIT);                    /* TRIG Tab 1 (COND/SLIDE/RETRIG/RATE) */
+        CHECK(h1_control(H1_ENC_K2, &lo, &hi, &nm, 0) >= 0 && nm && strcmp(nm, "SLIDE") == 0,
+              "P2-15: TRIG Tab 1 K2 reports SLIDE");
+        (void)v;
+        h1_encoder(H1_ENC_K2, -1);               /* SLIDE OFF on empty step -> must NOT create ghost step */
+        CHECK(seq_step_get(seq_live_pat(0), 3, 0) == 0,
+              "P3-1: Turning SLIDE OFF on empty TRIG slot creates no empty ghost step");
+        tap_btn(H1_BTN_HOME);
+
+        /* P2-16 & P2-17: LEDS max is 5 (SEQ removed) and VOICE max is 2 (UNISON removed) */
+        CHECK(page_param(PG_SETUP, 2)->max == 5u && page_param(PG_PLAY, 3)->max == 2u,
+              "P2-16 & P2-17: Dead LEDS=SEQ and VOICE=UNISON removed cleanly");
+
+        /* P3-3: SIDE FOLLOW REL=4 -> switching to PUMP clamps stored sc[2] >= 15 */
+        tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);  /* SIDE (PUMP) */
+        tap_key(WKEY[0]);                        /* -> FOLLOW */
+        {
+            SeqChain *ch = seq_chain_work();
+            ch->sc[2] = 4u;
+            seq_chain_commit();
+        }
+        tap_key(WKEY[0]);                        /* -> PUMP */
+        CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->sc[2] == 15u,
+              "P3-3: SIDE FOLLOW->PUMP clamps stored REL/SPAN to 15%");
+        tap_btn(H1_BTN_HOME);
+
+        /* Every MachineId 0..MACH_COUNT-1 draws a valid non-blank OLED HOME frame */
+        for (mi = 0; mi < MACH_COUNT; mi++) {
+            SeqPat *ep = seq_edit_pat(0);
+            const uint8_t *fb;
+            int px, lit = 0;
+            seq_track_set_inst(ep, 0, (uint8_t)mi, 0);
+            seq_commit_pat(0);
+            ui_seq_set_trk(0);
+            step_ms(32);
+            fb = h1_framebuffer();
+            for (px = 0; px < FB_W * FB_H; px++) if (fb[px] > 40u) lit++;
+            CHECK(lit > 500, "Every MachineId renders rich OLED HOME screen");
+        }
     }
 
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);

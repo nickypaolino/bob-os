@@ -104,7 +104,7 @@ int main(void)
         h1_key(0, 0);
         go(300);
     }
-    opt[OPT_LEDS] = 2;
+    opt[OPT_LEDS] = LEDS_SCALE;
     st.keys[0] = 0;
     st.keys[1] = 1;                              /* C MAJOR */
     {

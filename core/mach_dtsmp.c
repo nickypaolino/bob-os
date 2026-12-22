@@ -523,14 +523,14 @@ static void dtsmp_draw(const Vis *vis)
 }
 
 const InstDef mach_dt_smp = {
-    "DT-SMP",
+    "SAMPLER",
     {240, 240, 240},
     {"TUNE", "START", "LEN", "BIT"},
     {"BD", "SD", "CP", "CH", "OH", "CYM", "PERC", "SCW"},
     {
         {50, 0, 99, 0},       /* knob0: TUNE=0st, START=0, LEN=99 (FULL one-shot; 100=LOOP), BIT=0% clean */
         0,                    /* algo: sample 0 = 909 PUNCH */
-        {0, 95, 22, 0},       /* env: ATK=0, DEC=95(full), REL=22, DRIVE=0 */
+        {0, 96, 22, 0},       /* env: ATK=0, DEC=96(INF), REL=22, DRIVE=0 */
         {0, 40, 50, 0},       /* lfo: SINE, SPEED=40, DEPTH=50(0), DEST=CUTOFF */
         {0, 3, 0, 50},        /* fx */
         {0, 3, 1, 75},        /* arp */
@@ -541,5 +541,6 @@ const InstDef mach_dt_smp = {
     dtsmp_note,
     dtsmp_render,
     0,
-    dtsmp_draw
+    dtsmp_draw,
+    0
 };

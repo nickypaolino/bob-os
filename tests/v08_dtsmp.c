@@ -250,9 +250,12 @@ int main(void)
         }
         CHECK(bad_drums == 0 && drum_nans == 0, "All 32 Wave 2 KICK/SNARE/METAL/PERC variants render cleanly (zero NaN)");
         CHECK(mach_meta[MACH_BD_ANALOG].def_drum_bus == 1 && mach_meta[MACH_SD_CLAP].def_drum_bus == 1 &&
-              mach_meta[MACH_HH_METAL].def_drum_bus == 1 && mach_meta[MACH_PERC].def_drum_bus == 0 &&
+              mach_meta[MACH_HH_METAL].def_drum_bus == 1 && mach_meta[MACH_PERC].def_drum_bus == 1 &&
               dtsmp_sample_is_drum(0) == 1 && dtsmp_sample_is_drum((int)ADPCM_COUNT) == 0,
-              "ENG_IS_DRUM per-sound defaults (KICK/SNARE/METAL=1, PERC=0, SAMPLER per-sample)");
+              "ENG_IS_DRUM per-sound defaults (KICK/SNARE/METAL/PERC=1, SAMPLER per-sample)");
+        CHECK(mach_meta[MACH_BD_ANALOG].def_amp[1] >= 95 && mach_meta[MACH_SD_CLAP].def_amp[1] >= 95 &&
+              mach_meta[MACH_HH_METAL].def_amp[1] >= 95 && mach_meta[MACH_PERC].def_amp[1] >= 95,
+              "P2-11: All drum machines default AMP DEC to INF (>=95)");
     }
 
     /* 7. SNARE 909 CLAP 4-tap burst verification + METAL FM BELL max-grit boundedness */
@@ -496,6 +499,238 @@ int main(void)
             CHECK(pk_late > 0.04f && nans == 0, "M2.1: SD-CLAP multi-tap burst keeps firing cleanly across live K2/K3/K4 sweep");
         }
         eng_post_note(0, 60, 0, 0);
+    }
+
+    /* 12. Wave 2 Audit Regressions (P1-1, P1-2, P2-1..P2-13):
+     *     - All 32 drum ALGOs: T-40 one-shot parity (60 ms tap vs held key), tight level spread, no dead zones
+     *     - T3->T4 hat-only choke (TOM on T4 survives T3 hat; 909 OH on T4 still chokes)
+     *     - PERC DECAY strictly responsive across 60..100
+     *     - P2-12 stopped FX edits persist on PLAY; P2-13 MASTER GLUE + SC HPF audible on factory patterns */
+    {
+        static const uint8_t W2_MACH[4] = {MACH_BD_ANALOG, MACH_SD_CLAP, MACH_HH_METAL, MACH_PERC};
+        int im, al, bad_t40 = 0, bad_lvl = 0, bad_perc_dec = 0;
+
+        /* Measure T-40 (ms) and peak for a single hit with gate_ms (<=0 means held full duration) */
+        for (im = 0; im < 4; im++) {
+            int mi = (int)W2_MACH[im];
+            for (al = 0; al < NALGO; al++) {
+                float pk_held = 0.0f, pk_tap = 0.0f;
+                int t40_held = 0, t40_tap = 0;
+                int pass;
+                for (pass = 0; pass < 2; pass++) {
+                    SeqPat *ep;
+                    int b, j, last_above = 0;
+                    float pk = 0.0f;
+                    static float env_blk[500];
+                    settle();
+                    ep = seq_edit_pat(0);
+                    seq_track_set_inst(ep, 0, (uint8_t)mi, (uint8_t)al);
+                    ep->trk[0].level = 100;
+                    seq_commit_pat(0);
+                    ui_seq_set_trk(0);
+                    eng_post_note(1, 60, 127, 0);
+                    for (b = 0; b < 450; b++) {
+                        float bpk = 0.0f;
+                        if (pass == 1 && b == 10) /* ~58 ms key tap */
+                            eng_post_note(0, 60, 0, 0);
+                        h1_render(pcm, 256);
+                        for (j = 0; j < 256; j++) {
+                            float s = fabsf((float)pcm[j * 2] / 8388608.0f);
+                            if (s > bpk) bpk = s;
+                        }
+                        env_blk[b] = bpk;
+                        if (bpk > pk) pk = bpk;
+                    }
+                    eng_post_note(0, 60, 0, 0);
+                    for (b = 0; b < 450; b++)
+                        if (env_blk[b] >= pk * 0.01f) last_above = b;
+                    if (pass == 0) { pk_held = pk; t40_held = last_above; }
+                    else           { pk_tap  = pk; t40_tap  = last_above; }
+                }
+                /* One-shot tap must never cut off shorter than held key (allow small white-noise RNG variance) */
+                if (t40_tap + 6 < t40_held || t40_tap > t40_held + 10) {
+                    fprintf(stderr, "  T40 mismatch mach=%d algo=%d (%s): held=%d tap=%d\n",
+                            mi, al, h1_algo_name(mi, al), t40_held, t40_tap);
+                    bad_t40++;
+                }
+                /* Every drum ALGO at level=100 must sit within a tight musical range [-17.5..-6 dBFS] */
+                if (pk_held < 0.135f || pk_held > 0.60f || pk_tap < 0.135f) {
+                    fprintf(stderr, "  Level out of band mach=%d algo=%d (%s): pk=%.4f (%.1f dB)\n",
+                            mi, al, h1_algo_name(mi, al), pk_held, 20.0f * log10f(pk_held + 1e-9f));
+                    bad_lvl++;
+                }
+            }
+        }
+        CHECK(bad_t40 == 0, "P1-1: All 32 drum ALGOs have identical T-40 decay on 60 ms tap vs held key");
+        CHECK(bad_lvl == 0, "P2-2..P2-4: All 32 drum ALGOs sit cleanly within tight musical level band");
+
+        /* P1-1 T3->T4 hat-only choke: TOM on T4 survives T3 808 CH, while 909 OH on T4 is choked */
+        {
+            SeqPat *ep;
+            float pk_tom_after, pk_oh_after;
+            int nans = 0;
+            settle();
+            ep = seq_edit_pat(0);
+            seq_track_set_inst(ep, 2, MACH_HH_METAL, 0); /* T3: 808 CH */
+            seq_track_set_inst(ep, 3, MACH_PERC, 0);     /* T4: TOM */
+            ep->trk[2].level = 0;                        /* mute T3 output so we measure T4 only */
+            ep->trk[3].level = 100;
+            seq_commit_pat(0);
+            eng_post_sq(1, PART(MACH_PERC, 0), 3, 60, 127);
+            render_peak_and_dc(8, 0, &nans);
+            eng_post_sq(1, PART(MACH_HH_METAL, 0), 2, 60, 127);
+            render_peak_and_dc(6, 0, &nans);
+            pk_tom_after = render_peak_and_dc(10, 0, &nans);
+
+            settle();
+            ep = seq_edit_pat(0);
+            seq_track_set_inst(ep, 2, MACH_HH_METAL, 0); /* T3: 808 CH */
+            seq_track_set_inst(ep, 3, MACH_DT_SMP, 42);  /* T4: 909 OH */
+            ep->trk[2].level = 80;
+            ep->trk[3].level = 100;
+            seq_commit_pat(0);
+            eng_post_sq(1, PART(MACH_DT_SMP, 42 & 7), 3, 60, 127);
+            render_peak_and_dc(6, 0, &nans);
+            ep = seq_edit_pat(0);
+            ep->trk[2].level = 0;                        /* trigger T3 silently via ghost or check T4 silenced */
+            seq_commit_pat(0);
+            /* Restore T3 level > 0 briefly so voice_on_part executes choke, then silence T3 */
+            ep = seq_edit_pat(0); ep->trk[2].level = 1; seq_commit_pat(0);
+            eng_post_sq(1, PART(MACH_HH_METAL, 0), 2, 60, 127);
+            render_peak_and_dc(12, 0, &nans);
+            pk_oh_after = render_peak_and_dc(8, 0, &nans);
+            CHECK(pk_tom_after > 0.04f && pk_oh_after < 0.015f,
+                  "P1-1: T3 hat does NOT choke PERC TOM on T4, but still chokes 909 OH on T4");
+        }
+
+        /* P1-2: PERC DECAY top third (65 vs 100) must produce measurably longer tail across all 8 ALGOs */
+        for (al = 0; al < NALGO; al++) {
+            float e65 = 0.0f, e100 = 0.0f;
+            int pass;
+            for (pass = 0; pass < 2; pass++) {
+                SeqPat *ep;
+                int b, j;
+                float sum = 0.0f;
+                settle();
+                ep = seq_edit_pat(0);
+                seq_track_set_inst(ep, 0, MACH_PERC, (uint8_t)al);
+                ep->trk[0].level = 100;
+                ep->trk[0].strip.src[3] = (pass == 0) ? 65u : 100u;
+                seq_commit_pat(0);
+                ui_seq_set_trk(0);
+                eng_post_note(1, 60, 127, 0);
+                for (b = 0; b < 240; b++) {
+                    h1_render(pcm, 256);
+                    if (b >= 30) {
+                        for (j = 0; j < 256; j++)
+                            sum += fabsf((float)pcm[j * 2] / 8388608.0f);
+                    }
+                }
+                eng_post_note(0, 60, 0, 0);
+                if (pass == 0) e65 = sum; else e100 = sum;
+            }
+            if (e100 <= e65 * 1.12f) {
+                fprintf(stderr, "  PERC DECAY top-third weak algo=%d (%s): e65=%.2f e100=%.2f\n",
+                        al, h1_algo_name(MACH_PERC, al), e65, e100);
+                bad_perc_dec++;
+            }
+        }
+        CHECK(bad_perc_dec == 0, "P1-2: PERC DECAY 65..100 extends tail cleanly on all 8 ALGOs");
+
+        /* P2-1, P2-5, P2-6: No dead zones on RIM DECAY 0..30, 808 CH DECAY 0..14, RING HAT GRIT 80..100 */
+        {
+            float e_a, e_b;
+            /* RIM DECAY 0 vs 30 */
+            int pass;
+            float e0 = 0.0f, e30 = 0.0f, ch0 = 0.0f, ch14 = 0.0f, rh80 = 0.0f, rh100 = 0.0f;
+            for (pass = 0; pass < 2; pass++) {
+                SeqPat *ep; int b, j; float s = 0.0f;
+                settle();
+                ep = seq_edit_pat(0);
+                seq_track_set_inst(ep, 0, MACH_SD_CLAP, 4); /* RIM */
+                ep->trk[0].level = 100;
+                ep->trk[0].strip.src[3] = pass ? 30u : 0u;
+                seq_commit_pat(0); ui_seq_set_trk(0);
+                render_peak_and_dc(16, 0, 0); /* settle knob smoother before hit */
+                eng_post_note(1, 60, 127, 0);
+                for (b = 0; b < 30; b++) { h1_render(pcm, 256); for (j = 0; j < 256; j++) s += fabsf((float)pcm[j * 2] / 8388608.0f); }
+                eng_post_note(0, 60, 0, 0);
+                if (pass) e30 = s; else e0 = s;
+            }
+            for (pass = 0; pass < 2; pass++) {
+                SeqPat *ep; int b, j; float s = 0.0f;
+                settle();
+                ep = seq_edit_pat(0);
+                seq_track_set_inst(ep, 0, MACH_HH_METAL, 0); /* 808 CH */
+                ep->trk[0].level = 100;
+                ep->trk[0].strip.src[3] = pass ? 14u : 0u;
+                seq_commit_pat(0); ui_seq_set_trk(0);
+                render_peak_and_dc(16, 0, 0);
+                eng_post_note(1, 60, 127, 0);
+                for (b = 0; b < 20; b++) { h1_render(pcm, 256); for (j = 0; j < 256; j++) s += fabsf((float)pcm[j * 2] / 8388608.0f); }
+                eng_post_note(0, 60, 0, 0);
+                if (pass) ch14 = s; else ch0 = s;
+            }
+            for (pass = 0; pass < 2; pass++) {
+                SeqPat *ep; int b, j; float s = 0.0f;
+                settle();
+                ep = seq_edit_pat(0);
+                seq_track_set_inst(ep, 0, MACH_HH_METAL, 2); /* RING HAT */
+                ep->trk[0].level = 100;
+                ep->trk[0].strip.src[2] = pass ? 100u : 80u;
+                seq_commit_pat(0); ui_seq_set_trk(0);
+                render_peak_and_dc(16, 0, 0);
+                eng_post_note(1, 60, 127, 0);
+                for (b = 0; b < 20; b++) { h1_render(pcm, 256); for (j = 0; j < 256; j++) s += fabsf((float)pcm[j * 2] / 8388608.0f); }
+                eng_post_note(0, 60, 0, 0);
+                if (pass) rh100 = s; else rh80 = s;
+            }
+            (void)e_a; (void)e_b;
+            CHECK(e30 > e0 * 1.20f, "P2-5: SNARE RIM DECAY 0..30 is live (no dead zone)");
+            CHECK(ch14 > ch0 * 1.15f, "P2-6: METAL 808 CH DECAY 0..14 is live (no dead zone)");
+            CHECK(fabsf(rh100 - rh80) > 0.5f, "P2-1: METAL RING HAT GRIT 80..100 is live (no clamp)");
+        }
+
+        /* P2-12: FX edits made while stopped survive pressing PLAY */
+        {
+            h1_init(44100);
+            seq_play(1); render_peak_and_dc(4, 0, 0);
+            seq_play(0); render_peak_and_dc(4, 0, 0);
+            h1_button(H1_BTN_FX, 1); h1_button(H1_BTN_FX, 0);
+            h1_control_set(H1_ENC_K2, 85); /* ECHO = 85 while stopped */
+            seq_play(1); render_peak_and_dc(2, 0, 0);
+            {
+                int ev = h1_control(H1_ENC_K2, 0, 0, 0, 0);
+                CHECK(ev == 85, "P2-12: FX ECHO edit while stopped persists after PLAY");
+            }
+            seq_play(0);
+        }
+
+        /* P2-13: MASTER GLUE engages on factory pattern B and SC HPF 160 Hz reduces GR vs OFF */
+        {
+            float gr_off = 1.0f, gr_160 = 1.0f;
+            int pass;
+            for (pass = 0; pass < 2; pass++) {
+                SeqChain *ch;
+                int b;
+                float min_gr = 1.0f;
+                h1_init(44100);
+                ch = seq_chain_work();
+                ch->start_pat = 1; /* PAT B */
+                ch->master_glue = 85;
+                ch->glue_hpf = pass ? 4u : 0u; /* OFF vs 160 Hz */
+                seq_chain_commit();
+                seq_play(1);
+                for (b = 0; b < 180; b++) {
+                    h1_render(pcm, 256);
+                    if (fx_glue_gr() < min_gr) min_gr = fx_glue_gr();
+                }
+                seq_play(0);
+                if (pass == 0) gr_off = min_gr; else gr_160 = min_gr;
+            }
+            CHECK(gr_off < 0.85f && gr_160 > gr_off + 0.03f,
+                  "P2-13: MASTER GLUE compresses factory pattern B and SC HPF 160 Hz measurably eases GR");
+        }
     }
 
     printf("v08_dtsmp: %d passed, %d failed\n", pass_n, fail_n);

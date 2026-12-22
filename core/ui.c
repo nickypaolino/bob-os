@@ -31,11 +31,11 @@ static const char *const O_CHAN[]    = {"ALL", "1", "2", "3", "4", "5", "6", "7"
 static const char *const O_BEND[]    = {"OFF", "2", "12"};
 static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[]  = {"AUTO", "FAST", "SAFE"};
-static const char *const O_LEDS[]    = {"PLAYED", "SEQ", "SCALE", "NO BEAT", "ALL LO", "ALL MED", "ALL HI"};
+static const char *const O_LEDS[]    = {"PLAYED", "SCALE", "NO BEAT", "ALL LO", "ALL MED", "ALL HI"};
 static const char *const O_FXALL[]   = {"EACH", "ALL"};
 static const char *const O_MAXVOL[]  = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "OFF"};
 static const char *const O_KEYVEL[]  = {"127", "112", "96", "80", "64", "48", "32", "16"};
-static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO", "UNISON"};
+static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO"};
 static const char *const O_RECSTART[]= {"KEY", "PLAY"};
 
 const PageDef pages[NPAGE] = {
@@ -55,9 +55,9 @@ const PageDef pages[NPAGE] = {
     {"MIDI",   {{"CHAN", PK_ENUM, 16, 0, 0, O_CHAN}, {"BEND", PK_ENUM, 2, 0, 0, O_BEND},
                 {"WHEEL", PK_ENUM, 1, 0, 0, O_ONOFF}, {"PEDAL", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"SET",    {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN},
-                {"LEDS", PK_ENUM, 6, 0, 0, O_LEDS}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
+                {"LEDS", PK_ENUM, 5, 0, 0, O_LEDS}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
     {"PLAY",   {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
-                {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 3, 0, 0, O_VOICE}}},
+                {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 2, 0, 0, O_VOICE}}},
     {"RST",    {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 10, 0, 0, O_MAXVOL},
                 {"REC ST", PK_ENUM, 1, 0, 0, O_RECSTART}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"FILTER", {{"CUTOFF", PK_PCT, 100, 0, 0, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},
@@ -458,8 +458,8 @@ SMALL void h1_key(int key, int down)
          * BK11 CHROMATIC still pitches drums cleanly across 27 semitones (F3..G5). */
         int play_note = snd_is_drum ? (st.chromatic ? (53 + key) : 60) : white_strip_note(key);
         int key_vel = KEYVEL[opt[OPT_KEYVEL]];
-        /* Live 303 Accent: normal keys play clean vel=100; Hold EDIT + key fires screaming vel=127 Accent! */
-        if (!tr->drum_bus && tr->inst == MACH_BASS_303) {
+        /* Live Acid/303 Accent: normal keys play clean vel=100; Hold EDIT + key fires screaming vel=127 Accent! */
+        if (!tr->drum_bus && tr->inst < NINST && mach_meta[tr->inst].has_accent) {
             if (btn_held & (1u << H1_BTN_EDIT)) {
                 key_vel = 127;
                 btn_fired[H1_BTN_EDIT] = 1;
@@ -936,7 +936,7 @@ SMALL static void set_track_algo(int a)
     ep->trk[t].algo = (uint8_t)a;
     if (inst == MACH_DT_SMP) {
         int is_scw = dtsmp_sample_is_scw(a);
-        ep->trk[t].drum_bus = is_scw ? 0u : 1u;
+        ep->trk[t].drum_bus = dtsmp_sample_is_drum(a) ? 1u : 0u;
         ep->trk[t].vmode = is_scw ? VMODE_POLY : VMODE_MONO;
         if (is_scw && !was_scw) {
             /* Entering SCW synth mode: set balanced DETUNE=24 & SUB=30 defaults! */
@@ -1004,12 +1004,22 @@ static APART void set_param(int i, int v)
                 st.ip[j].fx[k] = st.ip[st.inst].fx[k];
     }
     if (page == PG_FX) {
-        if (eng_master_fx()) seq_song_mark_dirty();
-        else if (opt[OPT_FX]) {
-            int j;
-            uint8_t s = FX_SLOT[i & 3];
-            for (j = 0; j < NINST; j++)
-                st.ip[j].fx[s] = (uint8_t)v;
+        uint8_t s = FX_SLOT[i & 3];
+        if (eng_master_fx()) {
+            st.ip[st.inst].fx[s] = (uint8_t)v;
+            if (opt[OPT_FX]) {
+                int j;
+                for (j = 0; j < NINST; j++)
+                    st.ip[j].fx[s] = (uint8_t)v;
+            }
+            seq_song_mark_dirty();
+        } else {
+            eng_master_fx_sync(s, (uint8_t)v);
+            if (opt[OPT_FX]) {
+                int j;
+                for (j = 0; j < NINST; j++)
+                    st.ip[j].fx[s] = (uint8_t)v;
+            }
         }
     }
     if (page == PG_GLO && i == 0) seq_song_mark_dirty();
@@ -1647,11 +1657,11 @@ SMALL uint32_t h1_key_leds_hi(void)
         if (seq_playing()) m |= ui_seq_playhead_led();
         return m;
     }
-    if (opt[OPT_LEDS] == 6) return ALL_KEYS_MASK;
+    if (opt[OPT_LEDS] == LEDS_ALLHI) return ALL_KEYS_MASK;
     /* Show live sequencer playhead LED on EVERY page whenever playing (including ALL LO / ALL MED)! */
     if (seq_playing())
         m |= ui_seq_playhead_led();
-    if (opt[OPT_LEDS] != 2 && opt[OPT_LEDS] != 4 && opt[OPT_LEDS] != 5)
+    if (opt[OPT_LEDS] != LEDS_SCALE && opt[OPT_LEDS] != LEDS_ALLLO && opt[OPT_LEDS] != LEDS_ALLMED)
         m |= ui_seq_global_leds_hi();
     return m;
 }
@@ -1660,14 +1670,14 @@ SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
     if (ui_seq_active()) return ui_seq_key_leds();
-    if (opt[OPT_LEDS] == 5) return ALL_KEYS_MASK;
-    if (opt[OPT_LEDS] == 4) {
+    if (opt[OPT_LEDS] == LEDS_ALLMED) return ALL_KEYS_MASK;
+    if (opt[OPT_LEDS] == LEDS_ALLLO) {
         uint32_t hk = 0u;
         int k;
         for (k = 0; k < H1_NKEYS; k++) if (key_down[k]) hk |= 1u << k;
         return hk;
     }
-    if (opt[OPT_LEDS] == 2) return scale_key_mask() ^ eng_sounding_lo();
+    if (opt[OPT_LEDS] == LEDS_SCALE) return scale_key_mask() ^ eng_sounding_lo();
     m = eng_sounding_lo();
     return m | ui_seq_global_leds();
 }
@@ -1675,15 +1685,15 @@ SMALL uint32_t h1_key_leds(void)
 SMALL uint32_t h1_key_leds_mid(void)
 {
     if (ui_seq_active()) return ui_seq_key_leds_mid();
-    if (opt[OPT_LEDS] == 4) return ALL_KEYS_MASK & ~(h1_key_leds() | h1_key_leds_hi());
-    if (opt[OPT_LEDS] == 2 || opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6) return 0u;
+    if (opt[OPT_LEDS] == LEDS_ALLLO) return ALL_KEYS_MASK & ~(h1_key_leds() | h1_key_leds_hi());
+    if (opt[OPT_LEDS] == LEDS_SCALE || opt[OPT_LEDS] == LEDS_ALLMED || opt[OPT_LEDS] == LEDS_ALLHI) return 0u;
     return ui_seq_global_leds_mid() & ~(h1_key_leds() | h1_key_leds_hi());
 }
 
 SMALL uint32_t h1_key_leds_ulow(void)
 {
     if (ui_seq_active()) return ui_seq_key_leds_ulow();
-    if (opt[OPT_LEDS] == 2 || opt[OPT_LEDS] >= 4) return 0u;
+    if (opt[OPT_LEDS] == LEDS_SCALE || opt[OPT_LEDS] >= LEDS_ALLLO) return 0u;
     return ui_seq_global_leds_ulow();
 }
 

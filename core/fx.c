@@ -5,12 +5,12 @@
  *  - ECHO:   64 KB half-rate dub tape delay (HPF + LPF + Airwindows tape sat + subtle wow + symmetric stereo)
  *  - SPACE:  22.05 kHz half-rate Clouds/Dattorro plate (~23.6 KB int16, frees ~24.4 KB SRAM vs Freeverb!)
  *            with 2-pole Butterworth AA on send & return, quadrature LFO modulation, and tank DC blockers
- *  - RUMBLE: dedicated 2 KB (1024 int16) mono path: 4-pole 200 Hz LPF -> /8 rate (5.5 kHz) ->
- *            2-stage diffuser + feedback loop -> /8 reconstruct -> diode drive -> sidechain ducked
- *  - CHORUS: shared 2 KB (2 x 512 int16 = 11.6 ms/line) Juno-106 BBD stereo chorus (I / II / I+II),
- *            2-pole 8 kHz pre-LPF, exact 0.00 ms L/R Haas center delay, 0.00 dB L/R balance
- *  - SIDECHAIN: FOLLOW (100 Hz detector HPF) + PUMP (tempo-synced Kickstart-style curve)
- *  - GLUE:   feed-forward RMS bus compressor (2:1..4:1, auto-release) + Airwindows tape warmth + master DC blocker
+ *  - RUMBLE: dedicated 2 KB (1024 int16) mono path: 4-pole 150 Hz LPF -> /8 rate (5.5 kHz) ->
+ *            2-stage diffuser + feedback loop -> /8 reconstruct -> 42..135 Hz band -> diode drive -> sidechain ducked
+ *  - CHORUS: shared 1 KB (512 int16 mono line, dual inverted L/R taps) Juno-106 BBD stereo chorus (I / II / I+II),
+ *            2-pole 8 kHz pre-LPF, exact 3.50 ms L/R center delay, 0.00 dB L/R balance
+ *  - SIDECHAIN: FOLLOW (detector HPF) + PUMP (tempo-synced Kickstart-style curve: SOFT/PUNCH/TIGHT/SNAP)
+ *  - GLUE:   feed-forward RMS bus compressor (2:1..4:1, auto-release, GR-linked makeup) + soft warmth + master DC blocker
  *
  * Pure C99 single-precision f32, zero libm, zero double promotion, zero Core-2 XIP reads.
  * Clouds/Dattorro plate topology inspired by Mutable Instruments Clouds (MIT). */
@@ -1018,19 +1018,20 @@ void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
             p = 0.5f * (dl * dl + dr * dr);
             glue_amt_s += (tgt - glue_amt_s) * 0.004f;
             /* Auto-release: loud sustained signal slows release smoothly for glue */
-            kr = rms > 0.08f ? kr_slow : kr_fast;
+            kr = rms > 0.015f ? kr_slow : kr_fast;
             rms += (p - rms) * (p > rms ? ka : kr);
             if (rms < 1.0e-12f) rms = 0.0f;
 
             if ((n & 3) == 0) {
                 env = sqrtfx(rms);
-                thr = 0.42f - 0.24f * glue_amt_s;         /* -7.5 dBFS .. -15 dBFS */
+                /* P2-13: calibrated for real mix RMS (-12.4..-26 dBFS) so GLUE & SC HPF work on factory patterns */
+                thr = 0.24f - 0.19f * glue_amt_s;
                 slope = 0.50f + 0.25f * glue_amt_s;       /* 2:1 -> 4:1 ratio */
                 g_tgt = (env > thr && thr > 0.01f) ? exp2fx(-slope * log2fx(env / thr)) : 1.0f;
                 gr += (g_tgt - gr) * 0.14f;
             }
-            /* Parallel dry/wet crossfade + monotonic soft warmth (NO hard clamp -> lim_block stays sole limiter!) */
-            mk = 1.0f + 0.28f * glue_amt_s;
+            /* Parallel dry/wet crossfade + GR-linked auto-makeup (zero blind volume boost when GR == 0 dB!) */
+            mk = 1.0f + (1.0f - gr) * (0.48f + 0.34f * glue_amt_s);
             wk = 0.07f * glue_amt_s;
             wl = xl * gr * mk;
             wr = xr * gr * mk;

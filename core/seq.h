@@ -220,12 +220,12 @@ int      seq_undo_pop(uint8_t pat_idx);
 int      seq_undo_pat(void);
 uint32_t seq_edit_gen(void);
 
-/* Saved songs (Song v12, migrates v8..v11 -> v12) */
+/* Saved songs (Song v13, refuses older < v13 saves cleanly) */
 #define SQ_NSLOTS       2u
 #define SQ_STORE_OBJS   8u
 #define SQ_PART_MAX     3584u
 #define SQ_SONG_MAGIC   0x38533148u
-#define SQ_SONG_VER     12u
+#define SQ_SONG_VER     13u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);

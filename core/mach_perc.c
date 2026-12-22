@@ -1,7 +1,7 @@
 /* BOB-OS V08 Wave 2 — M9: PERC (Bridged-T Toms/Congas/Tabla + 3-Mode Modal Wood/Clave + Zap/FM).
  *
- * Tunable synth percussion engine (melodic/tonal default: ENG_IS_DRUM = OFF so scale/octave/transpose
- * and chromatic melodic tom/tabla/conga lines play musically across the keybed!).
+ * Full drum-bus one-shot percussion engine (def_drum_bus = 1, plays note 60 by default,
+ * never ducked by sidechain; BK11 CHROMATIC and TRIG note still pitch it across 27+ semitones).
  *
  * 3 shared Core-2 code paths across 8 ALGOs (re-timed strictly to H1_SR_HZ = 44,117.65 Hz):
  *   Path 0 (PRM_MEMBRANE): Retuned bridged-T membrane resonator + curved pitch bend + slap noise
@@ -85,7 +85,7 @@ static H1_RAM_DSP void perc_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 fbase = clampf((88.0f * exp2fx(b->k[0] * 2.65f)) * v->s[6] * pitch_mul, 42.0f, 5200.0f);
     f32 bend_k = b->k[1];
     f32 tone_k = b->k[2];
-    f32 dec_s = (0.028f * exp2fx(b->k[3] * 4.75f)) * v->s[11];
+    f32 dec_s = (0.016f * exp2fx(b->k[3] * 5.20f)) * v->s[11];
 
     f32 p0 = v->ph[0], p1 = v->ph[1];
     f32 m3[2] = {v->ph[2], v->ph[3]};
@@ -98,10 +98,13 @@ static H1_RAM_DSP void perc_render(Voice *v, const Blk *b, f32 *out, int n)
     if (mode == PRM_MEMBRANE) {
         /* Path 0: Retuned Bridged-T Membrane Resonator + Curved Pitch Bend (TOM, CONGA, BONGO, TABLA) */
         int is_tabla = (flags & 1u) != 0u;
-        f32 q1 = clampf(H1_PI * fbase * dec_s * 0.90f, 4.0f, 150.0f);
+        /* Smoothly saturating Q: monotonically spans DECAY 0..100 at any TUNE with zero cliff or ZDF instability */
+        f32 q1_raw = H1_PI * fbase * dec_s * 0.85f;
+        f32 q1 = clampf(q1_raw / (1.0f + q1_raw * (1.0f / 900.0f)), 3.0f, 850.0f);
         f32 k1 = 1.0f / q1;
         f32 f2_mul = v->s[8] * (0.90f + 0.25f * tone_k);
-        f32 q2 = clampf(H1_PI * fbase * f2_mul * dec_s * 0.42f, 3.0f, 80.0f);
+        f32 q2_raw = H1_PI * fbase * f2_mul * dec_s * 0.42f;
+        f32 q2 = clampf(q2_raw / (1.0f + q2_raw * (1.0f / 550.0f)), 2.5f, 520.0f);
         f32 k2 = 1.0f / q2;
         f32 d_exc  = exp2fx(-1.442695f * isr / 0.0016f);
         f32 d_penv = exp2fx(-1.442695f * isr / (is_tabla ? (0.045f + 0.095f * bend_k) : (0.018f + 0.048f * bend_k)));
@@ -145,9 +148,12 @@ static H1_RAM_DSP void perc_render(Voice *v, const Blk *b, f32 *out, int n)
         f32 f1_c = clampf(fbase, 180.0f, 5200.0f);
         f32 f2_c = clampf(f1_c * v->s[8] * (0.92f + 0.18f * bend_k), 300.0f, 11500.0f);
         f32 f3_c = clampf(f1_c * v->s[9] * (0.92f + 0.18f * bend_k), 500.0f, 13500.0f);
-        f32 q1 = clampf(H1_PI * f1_c * dec_s * 1.15f, 8.0f, 210.0f);
-        f32 q2 = clampf(H1_PI * f2_c * dec_s * 0.70f, 6.0f, 160.0f);
-        f32 q3 = clampf(H1_PI * f3_c * dec_s * 0.42f, 5.0f, 120.0f);
+        f32 q1_raw = H1_PI * f1_c * dec_s * 1.10f;
+        f32 q2_raw = H1_PI * f2_c * dec_s * 0.65f;
+        f32 q3_raw = H1_PI * f3_c * dec_s * 0.40f;
+        f32 q1 = clampf(q1_raw / (1.0f + q1_raw * (1.0f / 950.0f)), 6.0f, 900.0f);
+        f32 q2 = clampf(q2_raw / (1.0f + q2_raw * (1.0f / 700.0f)), 5.0f, 660.0f);
+        f32 q3 = clampf(q3_raw / (1.0f + q3_raw * (1.0f / 500.0f)), 4.0f, 470.0f);
         Svf s1, s2, s3;
         f32 d_exc = exp2fx(-1.442695f * isr / 0.0009f);
         f32 m2[2] = {p0, p1};
@@ -173,7 +179,7 @@ static H1_RAM_DSP void perc_render(Voice *v, const Blk *b, f32 *out, int n)
     } else {
         /* Path 2: Electro Laser Zap (flags=0) OR 2-Op Harmonic/Inharmonic FM Perc (flags=1) */
         int is_fm = (flags & 1u) != 0u;
-        f32 d_env  = exp2fx(-1.442695f * isr / maxf(0.018f, dec_s));
+        f32 d_env  = exp2fx(-1.442695f * isr / maxf(0.015f, dec_s * 1.45f));
         f32 d_penv = exp2fx(-1.442695f * isr / (is_fm ? (0.012f + 0.045f * bend_k) : (0.015f + 0.085f * bend_k)));
         f32 d_slap = exp2fx(-1.442695f * isr / 0.005f);
         f32 mod_r  = v->s[8] * (0.60f + 1.10f * tone_k);
@@ -195,12 +201,12 @@ static H1_RAM_DSP void perc_render(Voice *v, const Blk *b, f32 *out, int n)
                 sig += nz * senv * v->s[10] * 0.45f;
                 sig = drum_diode(sig * 1.05f);
             } else {
-                /* Electro laser zap: sine-to-saw morph + steep exponential pitch dive */
+                /* Electro laser zap: sine-to-saw morph + steep exponential pitch dive (P2-4 level trimmed) */
                 f32 s0 = tsin(p0);
                 f32 sw = saw_bl(p0, clampf(f * isr, 0.0005f, 0.45f));
                 sig = (s0 * (1.0f - tone_k * 0.65f) + sw * (tone_k * 0.65f)) * env;
                 sig += nz * senv * v->s[10] * 0.35f;
-                sig = tanh_fast(sig * 1.10f);
+                sig = tanh_fast(sig * 1.30f) * 1.48f;
             }
             env *= d_env;
             penv *= d_penv;
@@ -243,6 +249,6 @@ const InstDef mach_perc = {
     "PERC", {240, 240, 240},
     {"TUNE", "BEND", "TONE", "DECAY"},
     {"TOM", "CONGA", "BONGO", "CLAVE", "WOODBLK", "TABLA", "ZAP", "FM PERC"},
-    {{46, 48, 46, 52}, 0, {0, 82, 22, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.27f, perc_block, perc_note, perc_render, 0, perc_draw
+    {{46, 48, 46, 52}, 0, {0, 96, 22, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
+    0.27f, perc_block, perc_note, perc_render, 0, perc_draw, 0
 };
