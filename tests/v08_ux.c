@@ -62,10 +62,22 @@ int main(int argc, char **argv)
     /* 0. Verify pure black background palette (pal[0] == 0x0000) */
     CHECK(h1_palette()[0] == 0x0000u, "pal[0] == 0x0000 pure OLED black");
 
-    /* Dump HOME DT-SMP ADPCM OLED proof (trigger T1 kick so playhead & telemetry flash!) */
+    /* Dump HOME M1 BD-ANLG, M2 SD-CLAP, M3 HH-METL & M0 DT-SMP OLED proofs */
     h1_key(7, 1); step_ms(32);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_bd.ppm", outdir); dump_ppm(path); }
+    h1_key(7, 0); step_ms(32);
+    /* Tap BK2 -> T2 SD-CLAP (switch to 909 CLAP to prove 4-tap OLED graphic!) */
+    tap_key(BK[1]); h1_encoder(H1_ENC_ALGO, 3); step_ms(32);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_sd.ppm", outdir); dump_ppm(path); }
+    h1_encoder(H1_ENC_ALGO, -3); step_ms(16);
+    /* Tap BK3 -> T3 HH-METL */
+    tap_key(BK[2]); step_ms(32);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_hh.ppm", outdir); dump_ppm(path); }
+    /* Tap BK4 -> T4 DT-SMP (909 OH) */
+    tap_key(BK[3]); step_ms(32);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_dtsmp.ppm", outdir); dump_ppm(path); }
-    h1_key(7, 0); step_ms(48);
+    /* Return to T1 */
+    tap_key(BK[0]); step_ms(32);
 
     /* 1. Enter SEQ GRID via SEQ tap, verify BK1..BK8 select/audition/mute/clear */
     tap_btn(H1_BTN_SEQ);
@@ -128,12 +140,15 @@ int main(int argc, char **argv)
     CHECK(ui_seq_chromatic() == 0 && ui_seq_mode() == UISQ_GRID, "SEQ tap exits CHROMATIC back to GRID");
 
     /* 4. Universal SELECT volume + SONGS no-op */
-    h1_encoder(H1_ENC_SELECT, -10); step_ms(32);
-    CHECK(seq_live_pat(0)->trk[0].level == 90, "SELECT encoder adjusts active track volume");
-    tap_btn(H1_BTN_SAVE);
-    CHECK(ui_seq_mode() == UISQ_SONG, "SAVE opens SONGS");
-    h1_encoder(H1_ENC_SELECT, -20); step_ms(32);
-    CHECK(seq_live_pat(0)->trk[0].level == 90, "SELECT is consumed no-op on SONGS");
+    {
+        uint8_t lvl0 = seq_live_pat(0)->trk[0].level;
+        h1_encoder(H1_ENC_SELECT, -10); step_ms(32);
+        CHECK(seq_live_pat(0)->trk[0].level == lvl0 - 10u, "SELECT encoder adjusts active track volume");
+        tap_btn(H1_BTN_SAVE);
+        CHECK(ui_seq_mode() == UISQ_SONG, "SAVE opens SONGS");
+        h1_encoder(H1_ENC_SELECT, -20); step_ms(32);
+        CHECK(seq_live_pat(0)->trk[0].level == lvl0 - 10u, "SELECT is consumed no-op on SONGS");
+    }
 
     /* 5. Instant 0 ms HOME exit + 700 ms hold HUSH panic */
     h1_button(H1_BTN_HOME, 1); step_ms(32);
@@ -247,7 +262,7 @@ int main(int argc, char **argv)
     step_ms(32);
     /* Bare M3 on HOME switches tracks T1 -> T6 without altering T1's machine */
     h1_encoder(H1_ENC_PRESET, 5); step_ms(32);
-    CHECK(st.active_trk == 5 && ui_seq_trk() == 5 && seq_live_pat(0)->trk[0].inst == MACH_DT_SMP,
+    CHECK(st.active_trk == 5 && ui_seq_trk() == 5 && seq_live_pat(0)->trk[0].inst == MACH_BD_ANALOG,
           "Bare M3 (PRESETS) on HOME switches T1->T6 without touching T1 machine");
     /* Bare M3 on FLTR switches T6 -> T5 */
     tap_btn(H1_BTN_ENV);
@@ -311,6 +326,154 @@ int main(int argc, char **argv)
         CHECK(ui_seq_trk() == t_before, "P1-2: Bare M3 ignored during held-step P-lock in GRID");
     }
     h1_key(WKEY[0], 0); step_ms(32);
+
+    /* 11. Milestone 2.2: BK9 Sound Pool, Inline Multi-Step Sound/P-Locks, Lock-Only Trigs & Step Copy/Paste */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEQ);
+    tap_key(BK[3]);                              /* T4: DT-SMP */
+    tap_key(BK[8]);                              /* BK9 opens UISQ_POOL */
+    CHECK(ui_seq_mode() == UISQ_POOL && ui_seq_active(), "BK9 opens UISQ_POOL Sound Pool browser");
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_pool.ppm", outdir); dump_ppm(path); }
+    tap_key(WKEY[3]);                            /* Load preset #4 (HARD TECH BD-ANLG) onto T4 */
+    CHECK(seq_live_pat(0)->trk[3].inst == MACH_BD_ANALOG && seq_live_pat(0)->trk[3].algo == 3u,
+          "Sound Pool W4 loads preset #4 (HARD TECH) onto active track");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from SOUND POOL obeys Ironclad SEQ->GRID law");
+
+    /* Multi-step P-Lock chord (hold W1 + W5 simultaneously -> K1 locks BOTH steps!) */
+    tap_key(WKEY[0]); tap_key(WKEY[4]);
+    h1_key(WKEY[0], 1); h1_key(WKEY[4], 1); step_ms(32);
+    h1_encoder(H1_ENC_K1, 10); step_ms(16);
+    {
+        uint8_t v0 = 0, v4 = 0;
+        CHECK(seq_lock_get(seq_live_pat(0), 3, 0, SQLP_SRC0, &v0) &&
+              seq_lock_get(seq_live_pat(0), 3, 4, SQLP_SRC0, &v4) && v0 == v4,
+              "Multi-step held_keys chord P-lock writes BOTH held steps");
+    }
+    /* Inline BK9 Sound Pool Lock while holding step */
+    tap_key(BK[8]);
+    {
+        uint8_t sl = 0;
+        CHECK(seq_lock_get(seq_live_pat(0), 3, 0, SQLP_SOUND, &sl) && (sl & 0x80u) != 0u,
+              "Hold Step + BK9 locks Sound Pool preset (0x80|id) onto held steps");
+    }
+    h1_key(WKEY[0], 0); h1_key(WKEY[4], 0); step_ms(32);
+
+    /* Step Copy (Hold W1 + OCT-) and Paste (Hold W9 + OCT+) preserves locks! */
+    h1_key(WKEY[0], 1); step_ms(32);
+    tap_btn(H1_BTN_OCTDN);
+    h1_key(WKEY[0], 0); step_ms(32);
+    h1_key(WKEY[8], 1); step_ms(32);
+    tap_btn(H1_BTN_OCTUP);
+    h1_key(WKEY[8], 0); step_ms(32);
+    {
+        uint8_t sl9 = 0;
+        CHECK(seq_lock_get(seq_live_pat(0), 3, 8, SQLP_SOUND, &sl9) && (sl9 & 0x80u) != 0u,
+              "Hold Step + OCT-/OCT+ copies & pastes step with Sound/P-locks intact");
+    }
+
+    /* Hold EDIT + W3 toggles Lock-Only Trig (SQF_LOCK without SQF_NOTE) */
+    h1_button(H1_BTN_EDIT, 1); step_ms(16);
+    tap_key(WKEY[2]);
+    h1_button(H1_BTN_EDIT, 0); step_ms(32);
+    {
+        const SeqStep *ls = seq_step_get(seq_live_pat(0), 3, 2);
+        CHECK(ls != 0 && (ls->flags & SQF_LOCK) && !(ls->flags & SQF_NOTE) && ui_seq_mode() == UISQ_GRID,
+              "Hold EDIT + W3 places Lock-Only Trig (SQF_LOCK without SQF_NOTE)");
+    }
+
+    /* 12. Milestone 2.2: BK10 Step-Locked Retrig Roll + Velocity Curve + Sound-Lock Mono Choking */
+    h1_key(WKEY[0], 1); step_ms(32);
+    tap_key(BK[9]);                              /* BK10 enables 1/32 x4 DN retrig on step 0 */
+    h1_key(WKEY[0], 0); step_ms(32);
+    {
+        uint8_t rb = 0;
+        CHECK(seq_lock_get(seq_live_pat(0), 3, 0, SQLP_RETRIG, &rb) && rb != 0u,
+              "Hold Step + BK10 latches step retrig roll (1/32 x4 DN)");
+    }
+    /* Single-track 909 OH (step 0) -> 909 CH (step 1) Sound-Lock mono choke test */
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        int t_i, mono_cnt = 0;
+        seq_track_set_inst(ep, 2, MACH_DT_SMP, 33); /* T3: mono DT-SMP */
+        seq_step_clear(ep, 2, 0); seq_step_clear(ep, 2, 1);
+        {
+            SeqStep *s0 = seq_step_get_mut(ep, 2, 0);
+            SeqStep *s1 = seq_step_get_mut(ep, 2, 1);
+            s0->flags = SQF_NOTE; s0->notes[0] = 61; s0->vel = 127; s0->len = 8;
+            s1->flags = SQF_NOTE; s1->notes[0] = 61; s1->vel = 127; s1->len = 4;
+            seq_lock_set(ep, 2, 0, SQLP_SOUND, 0x80u | 20u); /* 909 OH SMP */
+            seq_lock_set(ep, 2, 1, SQLP_SOUND, 0x80u | 19u); /* 909 CH SMP */
+        }
+        seq_commit_pat(0);
+        seq_play(1);
+        step_ms(220);                            /* advance past step 0 -> step 1 */
+        for (t_i = 0; t_i < NVOICE; t_i++)
+            if (voices[t_i].stage && (voices[t_i].trk & 7u) == 2u) mono_cnt++;
+        seq_play(0);
+        CHECK(mono_cnt <= 1, "Single-track Sound-Locked OH -> CH stays strictly monophonic (1 voice, natural choke)");
+    }
+
+    /* 13. Proposal B Option 1: Global Elektron Mode (BK1..BK8 + BK10 Live Roll + BK11 CHRM on HOME/FLTR) */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_ENV);                         /* Open FLTR page */
+    tap_key(BK[4]);                              /* Tap BK5 directly from FLTR! */
+    CHECK(st.active_trk == 4 && ui_seq_trk() == 4 && h1_page() == PG_FLTR,
+          "Proposal B Option 1: BK5 switches to T5 directly from FLTR without leaving page");
+    h1_button(H1_BTN_EDIT, 1); step_ms(16);
+    tap_key(BK[4]);                              /* Hold EDIT + BK5 mutes T5 from FLTR! */
+    h1_button(H1_BTN_EDIT, 0); step_ms(32);
+    CHECK(seq_live_pat(0)->trk[4].mute == 1u && h1_page() == PG_FLTR,
+          "Proposal B Option 1: Hold EDIT + BK5 mutes T5 directly from FLTR");
+    /* Live Beat-Roll from HOME via Hold BK10 + BK1 */
+    tap_btn(H1_BTN_HOME);
+    h1_key(BK[9], 1); step_ms(16);
+    h1_key(BK[0], 1); step_ms(180);
+    CHECK(h1_voices_active() > 0u, "BK10 + BK1 live beat-roll triggers cleanly from HOME");
+    h1_key(BK[0], 0); h1_key(BK[9], 0); step_ms(32);
+    /* BK11 toggles 27-Key CHRM on HOME; Hold EDIT + BK11 returns to Global Elektron Mode */
+    tap_key(BK[10]);
+    CHECK(st.chromatic == 1u && ui_seq_chromatic() == 1, "BK11 enables 27-Key CHRM on HOME");
+    /* Carbon P0-4 regression: holding a black key in CHRM, exiting via EDIT+BK11, then releasing MUST NOT stick! */
+    ui_seq_set_trk(5);                           /* T6: SCW SAW (INF sustain) */
+    step_ms(16);
+    h1_key(BK[1], 1); step_ms(48);
+    CHECK(h1_voices_active() > 0u, "P0-4: BK2 sounds in 27-key CHRM on HOME");
+    h1_button(H1_BTN_EDIT, 1); step_ms(16);
+    tap_key(BK[10]);
+    h1_button(H1_BTN_EDIT, 0); step_ms(32);
+    CHECK(st.chromatic == 0u && ui_seq_chromatic() == 0, "Hold EDIT + BK11 returns to Global Elektron Mode");
+    h1_key(BK[1], 0); step_ms(2200);
+    {
+        int vi, t6_act = 0;
+        for (vi = 0; vi < NVOICE; vi++)
+            if (voices[vi].stage && (voices[vi].trk & 7u) == 5u) t6_act++;
+        CHECK(t6_act == 0, "P0-4: Releasing black key after exiting CHRM stops T6 voice cleanly");
+    }
+
+    /* Carbon P0-3 regression: pressing BK11 while holding BK10+BK1 cancels live roll cleanly! */
+    eng_post(EV_PANIC, 0); step_ms(200);
+    h1_key(BK[9], 1); step_ms(16);
+    h1_key(BK[0], 1); step_ms(64);
+    tap_key(BK[10]);                             /* enter CHRM mid-roll! */
+    h1_key(BK[0], 0); h1_key(BK[9], 0);
+    {
+        uint32_t s_before = voices[0].serial + voices[1].serial + voices[2].serial + voices[3].serial;
+        uint32_t s_after;
+        step_ms(500);
+        s_after = voices[0].serial + voices[1].serial + voices[2].serial + voices[3].serial;
+        CHECK(s_after == s_before, "P0-3: Entering CHRM mid-roll cancels BK10 live roll cleanly (zero runaway retrig)");
+    }
+    h1_button(H1_BTN_EDIT, 1); step_ms(16); tap_key(BK[10]); h1_button(H1_BTN_EDIT, 0); step_ms(32);
+
+    /* Carbon P1-2 regression: act_ttl[] decays on HOME so 1..8 boxes never freeze inverted white! */
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_PLAY);
+    step_ms(64);
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_PLAY);
+    step_ms(400);                                /* > 12 frames on HOME */
+    CHECK(ui_seq_act(0) == 0u, "P1-2: act_ttl[] decays on HOME (1..8 track boxes never freeze white)");
 
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;

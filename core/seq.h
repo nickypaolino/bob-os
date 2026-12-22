@@ -156,6 +156,8 @@ typedef struct SeqFire {
     uint8_t  prefired;
     uint8_t  slide;
     uint8_t  ratchet_idx;
+    uint8_t  vel_ov;         /* 0 = use st->vel; 1..127 = retrig velocity curve / accent override */
+    uint8_t  pad_f;
     uint32_t master_tick;
     const SeqStep *st;
 } SeqFire;

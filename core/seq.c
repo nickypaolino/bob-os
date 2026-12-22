@@ -18,29 +18,29 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* Milestone 1 default 8-track Digitakt kit (all immediately playable on FM-1 hardware):
- *  T1: 909 PUNCH (BD)   T2: 909 SNARE (SD)  T3: 909 CH (chokes T4)  T4: 909 OH
- *  T5: SCW 303SW (Bass) T6: SCW SAW (Lead)  T7: DUB MIN7 (Stab)     T8: SCW ORGAN (Pad) */
+/* Milestone 2 default 8-track Digitakt + Syntakt hybrid kit (all 4 completed engines ready on boot!):
+ *  T1: BD-ANLG (909 PUNCH)  T2: SD-CLAP (909 SNARE) T3: HH-METL (808 HAT, chokes T4) T4: DT-SMP (043 909 OH)
+ *  T5: DT-SMP (SCW 303SW)   T6: DT-SMP (SCW SAW)    T7: DT-SMP (068 DUB MIN7)        T8: DT-SMP (SCW ORGAN) */
 static const uint8_t DEF_INST[SQ_NTRK] = {
-    MACH_DT_SMP, MACH_DT_SMP, MACH_DT_SMP, MACH_DT_SMP,
-    MACH_DT_SMP, MACH_DT_SMP, MACH_DT_SMP, MACH_DT_SMP
+    MACH_BD_ANALOG, MACH_SD_CLAP, MACH_HH_METAL, MACH_DT_SMP,
+    MACH_DT_SMP,    MACH_DT_SMP,  MACH_DT_SMP,   MACH_DT_SMP
 };
 static const uint8_t DEF_ALGO[SQ_NTRK] = {
-    0,   /* 001 909 PUNCH */
-    14,  /* 015 909 SNARE */
-    33,  /* 034 909 CH */
-    42,  /* 043 909 OH */
-    91,  /* 092 SCW 303SW */
-    87,  /* 088 SCW SAW */
-    67,  /* 068 DUB MIN7 */
-    99   /* 100 SCW ORGAN */
+    0,   /* BD-ANLG: 909 PUNCH */
+    0,   /* SD-CLAP: 909 SNARE */
+    0,   /* HH-METL: 808 HAT */
+    42,  /* DT-SMP: 043 909 OH */
+    91,  /* DT-SMP: 092 SCW 303SW */
+    87,  /* DT-SMP: 088 SCW SAW */
+    67,  /* DT-SMP: 068 DUB MIN7 */
+    99   /* DT-SMP: 100 SCW ORGAN */
 };
 static const uint8_t DEF_DRUM_BUS[SQ_NTRK] = {1, 1, 1, 1, 0, 0, 0, 0};
 static const uint8_t DEF_VMODE[SQ_NTRK] = {
     VMODE_MONO, VMODE_MONO, VMODE_MONO, VMODE_MONO,
     VMODE_MONO_LEGATO, VMODE_POLY, VMODE_MONO, VMODE_POLY
 };
-static const uint8_t DEF_LEVEL[SQ_NTRK] = {100, 90, 68, 66, 88, 82, 84, 78};
+static const uint8_t DEF_LEVEL[SQ_NTRK] = {92, 86, 72, 68, 86, 80, 82, 76};
 
 /* 5-slot atomic pattern pool + undo + Euclid (per-track: 4 * 8 * 4 = 128 B!) */
 static SeqPat   pat_pool[SQ_NPAT + 1] H1_POOL;
@@ -81,6 +81,8 @@ static f32      tick_frac;
 typedef struct RatState {
     uint8_t  rem;
     uint8_t  idx;
+    uint8_t  cnt;
+    uint8_t  vcurve;         /* 0=FLAT, 1=UP, 2=DN, 3=ACC */
     uint8_t  pat;
     uint8_t  step;
     uint32_t period;
@@ -93,6 +95,7 @@ static struct {
     volatile uint8_t step;
 } skip_st[SQ_NTRK];
 static const uint8_t RAT_TICKS[3] = {24, 12, 6};
+static const uint8_t RETRIG_TICKS[7] = {48, 32, 24, 16, 12, 8, 6}; /* 1/8, 1/12, 1/16, 1/24, 1/32, 1/48, 1/64 */
 
 APART static void zero_bytes(void *dst, uint32_t n)
 {
@@ -100,10 +103,23 @@ APART static void zero_bytes(void *dst, uint32_t n)
     while (n--) *p++ = 0;
 }
 
-APART static void copy_bytes(void *dst, const void *src, uint32_t n)
+#if defined(__clang__) || defined(__GNUC__)
+typedef uint32_t __attribute__((may_alias)) seq_u32_alias;
+#endif
+
+static void copy_bytes(void *dst, const void *src, uint32_t n)
 {
     uint8_t *d = (uint8_t *)dst;
     const uint8_t *s = (const uint8_t *)src;
+#if defined(__clang__) || defined(__GNUC__)
+    if ((((uintptr_t)d | (uintptr_t)s) & 3u) == 0u) {
+        seq_u32_alias *dw = (seq_u32_alias *)dst;
+        const seq_u32_alias *sw = (const seq_u32_alias *)src;
+        while (n >= 4u) { *dw++ = *sw++; n -= 4u; }
+        d = (uint8_t *)dw;
+        s = (const uint8_t *)sw;
+    }
+#endif
     while (n--) *d++ = *s++;
 }
 
@@ -501,6 +517,7 @@ static uint8_t *lock_field(SeqLockEntry *e, uint8_t param)
 
 SMALL int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val)
 {
+    SeqStep *stp;
     SeqLockEntry *e;
     uint8_t *f;
     if (!pat || param >= SQLP_COUNT) return -1;
@@ -509,6 +526,8 @@ SMALL int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, ui
     f = lock_field(e, param);
     if (!f) return -1;
     *f = (param == SQLP_RETRIG || param == SQLP_SOUND) ? val : (val > 100u ? 100u : val);
+    stp = seq_step_get_mut(pat, trk, step);
+    if (stp) stp->flags |= SQF_LOCK;
     return 0;
 }
 
@@ -1400,16 +1419,50 @@ static int eval_cond(uint8_t cond, uint8_t trk_idx, uint32_t loop_n)
     return ok;
 }
 
+static uint8_t retrig_vel(uint8_t base_vel, uint8_t idx, uint8_t cnt, uint8_t vcurve)
+{
+    int v = base_vel ? (int)base_vel : 127;
+    int den = cnt > 1u ? (int)(cnt - 1u) : 1;
+    if (vcurve == 1u)      v = (v * (45 + (55 * (int)idx) / den)) / 100;       /* UP ramp */
+    else if (vcurve == 2u) v = (v * (100 - (65 * (int)idx) / den)) / 100;      /* DN decay */
+    else if (vcurve == 3u) v = (idx == 0u || idx + 1u == cnt) ? imin(127, v + 18) : (v * 60) / 100; /* ACC */
+    return (uint8_t)iclamp(v, 1, 127);
+}
+
 static void emit_step(uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_t pre,
                       uint32_t loop_n, const SeqStep *stp, seq_fire_fn cb, void *ctx)
 {
+    const SeqPat *pat = seq_live_pat(pat_idx);
+    const SeqLockEntry *lk = seq_step_lock(pat, stp);
+    uint8_t base_vel = (stp->flags & SQF_ACC) ? 127u : (stp->vel ? stp->vel : 127u);
+    uint8_t vcurve = 0u, rcnt = 1u;
     SeqFire ev;
     if (!eval_cond(stp->cond, trk_idx, loop_n))
         return;
-    if ((stp->flags & SQF_NOTE) && stp->ratchet > 1u) {
+    if ((stp->flags & SQF_NOTE) && lk && lk->retrig != 0u) {
+        uint8_t rate = lk->retrig & 7u;
+        uint32_t per = RETRIG_TICKS[rate < 7u ? rate : 2u];
+        rcnt = (uint8_t)(((lk->retrig >> 3) & 7u) + 1u);
+        vcurve = (uint8_t)((lk->retrig >> 6) & 3u);
+        if (rcnt > 1u) {
+            rat_st[trk_idx].rem = (uint8_t)(rcnt - 1u);
+            rat_st[trk_idx].idx = 1u;
+            rat_st[trk_idx].cnt = rcnt;
+            rat_st[trk_idx].vcurve = vcurve;
+            rat_st[trk_idx].pat = pat_idx;
+            rat_st[trk_idx].step = step_idx;
+            rat_st[trk_idx].period = per;
+            rat_st[trk_idx].next_tick = master_tick + per;
+        } else {
+            rat_st[trk_idx].rem = 0u;
+        }
+    } else if ((stp->flags & SQF_NOTE) && stp->ratchet > 1u) {
         uint32_t per = RAT_TICKS[stp->rat_rate < 3u ? stp->rat_rate : 0u];
+        rcnt = stp->ratchet;
         rat_st[trk_idx].rem = (uint8_t)(stp->ratchet - 1u);
         rat_st[trk_idx].idx = 1u;
+        rat_st[trk_idx].cnt = rcnt;
+        rat_st[trk_idx].vcurve = 0u;
         rat_st[trk_idx].pat = pat_idx;
         rat_st[trk_idx].step = step_idx;
         rat_st[trk_idx].period = per;
@@ -1424,6 +1477,8 @@ static void emit_step(uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_
     ev.prefired = pre;
     ev.slide = (uint8_t)((stp->flags & SQF_SLIDE) != 0);
     ev.ratchet_idx = 0u;
+    ev.vel_ov = (rcnt > 1u || (stp->flags & SQF_ACC)) ? retrig_vel(base_vel, 0u, rcnt, vcurve) : 0u;
+    ev.pad_f = 0u;
     ev.master_tick = master_tick;
     ev.st = stp;
     cb(&ev, ctx);
@@ -1472,19 +1527,6 @@ static void tick_one(seq_fire_fn cb, void *ctx)
         uint32_t cands[3];
         int nc = 0, ci;
 
-        if (rat_st[t].rem > 0u && rat_st[t].next_tick == master_tick) {
-            RatState *rs = &rat_st[t];
-            const SeqStep *rstp = seq_step_get(seq_live_pat(rs->pat), t, rs->step);
-            if (cb && rstp) {
-                SeqFire rev;
-                rev.pat = rs->pat; rev.trk = t; rev.step = rs->step;
-                rev.prefired = 0u; rev.slide = 0u; rev.ratchet_idx = rs->idx;
-                rev.master_tick = master_tick; rev.st = rstp;
-                cb(&rev, ctx);
-            }
-            rs->rem--; rs->idx++; rs->next_tick += rs->period;
-        }
-
         cands[nc++] = s_cur;
         if (len > 1u) {
             cands[nc++] = (s_cur + len - 1u) % len;
@@ -1525,6 +1567,22 @@ static void tick_one(seq_fire_fn cb, void *ctx)
                 }
             }
         }
+        /* Process pending retrig AFTER new step triggers so adjacent steps cleanly cancel old rolls! */
+        if (rat_st[t].rem > 0u && rat_st[t].next_tick == master_tick) {
+            RatState *rs = &rat_st[t];
+            const SeqStep *rstp = seq_step_get(seq_live_pat(rs->pat), t, rs->step);
+            if (cb && rstp) {
+                SeqFire rev;
+                uint8_t bv = (rstp->flags & SQF_ACC) ? 127u : (rstp->vel ? rstp->vel : 127u);
+                rev.pat = rs->pat; rev.trk = t; rev.step = rs->step;
+                rev.prefired = 0u; rev.slide = 0u; rev.ratchet_idx = rs->idx;
+                rev.vel_ov = retrig_vel(bv, rs->idx, rs->cnt ? rs->cnt : 2u, rs->vcurve);
+                rev.pad_f = 0u;
+                rev.master_tick = master_tick; rev.st = rstp;
+                cb(&rev, ctx);
+            }
+            rs->rem--; rs->idx++; rs->next_tick += rs->period;
+        }
     }
 
     master_tick++; pat_tick++; mpos++;
@@ -1549,7 +1607,10 @@ static void tick_one(seq_fire_fn cb, void *ctx)
         } else {
             chain_entered = 0u; cur_chain_rep = 0u; pat_loop++;
         }
-        if (cur_pat != prev_pat) pat_tick = 0u;
+        if (cur_pat != prev_pat) {
+            pat_tick = 0u;
+            zero_bytes(rat_st, (uint32_t)sizeof(rat_st)); /* P2-3: cancel stale pattern retrigs */
+        }
         prefired = prefired_next; prefired_next = 0u;
     }
 }

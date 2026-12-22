@@ -89,19 +89,19 @@ static Heard take(int kind, int i, int v)
     go(300);
     if (kind == T_CHORD) {
         listen();
-        h1_key(5, 1); h1_key(9, 1); h1_key(12, 1);
+        h1_key(4, 1); h1_key(9, 1); h1_key(12, 1);
         go(1200);
-        h1_key(5, 0); h1_key(9, 0); h1_key(12, 0);
+        h1_key(4, 0); h1_key(9, 0); h1_key(12, 0);
         go(800);
     } else if (kind == T_TURNED) {
         /* Cut volume at 60 ms while even short drum hits (HH-METL/BD-ANLG) are still ringing */
-        h1_key(5, 1); h1_key(9, 1); h1_key(12, 1);
+        h1_key(4, 1); h1_key(9, 1); h1_key(12, 1);
         go(60);
         listen();
         if (v < 100)
             set_vol_now(v);
         go(400);
-        h1_key(5, 0); h1_key(9, 0); h1_key(12, 0);
+        h1_key(4, 0); h1_key(9, 0); h1_key(12, 0);
     }
     return heard;
 }
@@ -160,7 +160,7 @@ int main(void)
 
     /* ---- As it comes ---- */
     for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == 100, "a new h1: every machine at full");
+        CHECK(h1_instrument_volume(i) == (i == MACH_BD_ANALOG ? 92 : 100), "a new h1: every machine at factory level");
     CHECK(h1_volume_ring() == 0, "a new h1: no ring");
 
     /* ---- MASTER: the ring, GLOBAL ---- */
@@ -233,7 +233,7 @@ int main(void)
     /* ---- Clamping & slider control ---- */
     set_vol(37);
     CHECK(vol() == 37 && h1_control(H1_ENC_SELECT, 0, 0, 0, 0) == 37, "slider sets track volume cleanly");
-    CHECK(seq_live_pat(0)->trk[1].level == 90, "other tracks remain at their kit mix level");
+    CHECK(seq_live_pat(0)->trk[1].level == 86, "other tracks remain at their kit mix level");
 
     /* ---- GLO -> RST -> ALL (3s SAVE hold) restores all tracks to 100% ---- */
     {
@@ -247,7 +247,7 @@ int main(void)
         h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(60);
         tap(H1_BTN_HOME);
     }
-    CHECK(vol() == 100, "RESET ALL + 3s SAVE hold restores track volume to 100%");
+    CHECK(vol() == 92, "RESET ALL + 3s SAVE hold restores track volume to factory kit level");
 
     /* ---- MASTER pickup after EDIT + MASTER ---- */
     h1_init(44100);

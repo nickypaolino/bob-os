@@ -278,18 +278,21 @@ int main(void)
                 h1_encoder(H1_ENC_PRESET, 1);    /* swap T6 -> BD-ANLG */
                 h1_encoder(H1_ENC_PRESET, -1);   /* swap T6 back -> DT-SMP (algo=0) */
                 h1_button(H1_BTN_EDIT, 0);
-                h1_encoder(H1_ENC_ALGO, 87);     /* set T6 -> 088 SCW SAW while still in SEQ! */
-                h1_encoder(H1_ENC_SELECT, -12);  /* set T6 vol 82 -> 70% while still in SEQ! */
-                blob = h1_state(&sz);
-                memcpy(saved_st, blob, sz);
-                h1_init(44100);
-                h1_song_io(mem_rd, mem_wr, io_buf);
-                CHECK(h1_state_load(saved_st, sz) == 0, "P0-2: SEQ-edited State v12 loads");
-                h1_song_boot();
-                CHECK(seq_live_pat(0)->trk[5].inst == MACH_DT_SMP &&
-                      seq_live_pat(0)->trk[5].algo == 87 &&
-                      seq_live_pat(0)->trk[5].level == 70,
-                      "P0-2: SEQ M4/M2 edits after Hold EDIT+M3 survive reboot without reverting to algo 0");
+                {
+                    uint8_t lvl0 = seq_live_pat(0)->trk[5].level;
+                    h1_encoder(H1_ENC_ALGO, 87);     /* set T6 -> 088 SCW SAW while still in SEQ! */
+                    h1_encoder(H1_ENC_SELECT, -12);  /* drop T6 vol by 12 while still in SEQ! */
+                    blob = h1_state(&sz);
+                    memcpy(saved_st, blob, sz);
+                    h1_init(44100);
+                    h1_song_io(mem_rd, mem_wr, io_buf);
+                    CHECK(h1_state_load(saved_st, sz) == 0, "P0-2: SEQ-edited State v12 loads");
+                    h1_song_boot();
+                    CHECK(seq_live_pat(0)->trk[5].inst == MACH_DT_SMP &&
+                          seq_live_pat(0)->trk[5].algo == 87 &&
+                          seq_live_pat(0)->trk[5].level == lvl0 - 12u,
+                          "P0-2: SEQ M4/M2 edits after Hold EDIT+M3 survive reboot without reverting to algo 0");
+                }
             }
         }
     }

@@ -162,7 +162,8 @@ static void dtsmp_note(Voice *v, const Blk *b)
     {
         const AdpcmEntry *e = &adpcm_rom_tab[sid];
         uint32_t len = e->len;
-        uint32_t start = (b->k[1] < 0.01f) ? 0u : (uint32_t)(clampf(b->k[1], 0.0f, 0.95f) * (f32)len);
+        /* Linear 0..100 -> 0..95% (zero dead zone past 95%!) */
+        uint32_t start = (b->k[1] < 0.005f) ? 0u : (uint32_t)(clampf(b->k[1], 0.0f, 1.0f) * 0.95f * (f32)len);
         uint32_t end_i = len;
         int32_t pred = 0, idx = (int32_t)e->idx0;
         int32_t start_pred = 0, start_idx = (int32_t)e->idx0;
@@ -170,12 +171,12 @@ static void dtsmp_note(Voice *v, const Blk *b)
         f32 s0 = 0.0f, s1 = 0.0f;
         if (start + 4u > len)
             start = len > 4u ? len - 4u : 0u;
-        if (b->k[2] >= 0.91f) {
+        /* LEN 0..98 = 5%..99%, 99 = FULL (100% one-shot), 100 = LOOP */
+        if (b->k[2] >= 0.995f) {
             v->flags |= VF_LOOP;
             end_i = len;
-        } else if (b->k[2] < 0.89f) {
-            /* Shorten playback length smoothly from 5% .. 100% of remaining sample */
-            f32 frac = 0.05f + 0.95f * (b->k[2] * (1.0f / 0.89f));
+        } else if (b->k[2] < 0.985f) {
+            f32 frac = 0.05f + 0.95f * clampf(b->k[2] * (1.0f / 0.99f), 0.0f, 1.0f);
             uint32_t rem = len - start;
             uint32_t span = (uint32_t)((f32)rem * frac);
             if (span < 32u) span = 32u;
@@ -218,6 +219,7 @@ static void dtsmp_note(Voice *v, const Blk *b)
         v->s[6] = (f32)start_idx;                /* IMA idx at START */
         v->s[7] = start > 0u ? 0.0f : 1.0f;      /* 2-ms anti-click fade-in when starting mid-sample */
         v->s[8] = start > 0u ? 1.0f : 0.0f;      /* flag: loop wraps to user START instead of ROM loop_pt */
+        v->s[9] = (f32)start;                    /* remember trigger START for live LEN updates while held */
     }
 }
 
@@ -267,8 +269,10 @@ void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
         uint32_t max_nibs = ADPCM_PREFETCH_BYTES * 2u;
         uint32_t need;
         uint32_t pos = v->q[0];
-        uint32_t end_i = v->q[2];
-        int loop_on = (b->k[2] >= 0.91f) || ((v->flags & VF_LOOP) != 0u);
+        uint32_t start_i = (uint32_t)v->s[9];
+        uint32_t end_i = e->len;
+        /* Unsmoothed integer LEN == 100 loop flag (zero 1-pole slew race vs 99 FULL!) */
+        int loop_on = j->dtsmp_loop_req != 0u;
         uint32_t loop_pt = v->q[3];
         uint32_t k;
 
@@ -291,6 +295,18 @@ void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
             }
         } else {
             v->flags &= (uint8_t)~VF_LOOP;
+            if (start_i >= e->len) start_i = 0u;
+            if (!j->dtsmp_full_req && b->k[2] < 0.985f) {
+                f32 frac = 0.05f + 0.95f * clampf(b->k[2] * (1.0f / 0.99f), 0.0f, 1.0f);
+                uint32_t rem = e->len - start_i;
+                uint32_t span = (uint32_t)((f32)rem * frac);
+                if (span < 32u) span = 32u;
+                end_i = start_i + span;
+                if (end_i > e->len) end_i = e->len;
+            } else {
+                end_i = e->len;
+            }
+            v->q[2] = end_i;
         }
 
         for (k = 0; k < need; k++) {
@@ -455,7 +471,7 @@ const InstDef mach_dt_smp = {
     {"TUNE", "START", "LEN", "BIT"},
     {"BD", "SD", "CP", "CH", "OH", "CYM", "PERC", "SCW"},
     {
-        {50, 0, 90, 0},       /* knob0: TUNE=0st, START=0, LEN=90% (one-shot full), BIT=0% clean */
+        {50, 0, 99, 0},       /* knob0: TUNE=0st, START=0, LEN=99 (FULL one-shot; 100=LOOP), BIT=0% clean */
         0,                    /* algo: sample 0 = 909 PUNCH */
         {0, 95, 22, 0},       /* env: ATK=0, DEC=95(full), REL=22, DRIVE=0 */
         {0, 40, 50, 0},       /* lfo: SINE, SPEED=40, DEPTH=50(0), DEST=CUTOFF */
@@ -463,7 +479,7 @@ const InstDef mach_dt_smp = {
         {0, 3, 1, 75},        /* arp */
         {0, 0, 0}             /* mix: 100% vol */
     },
-    0.42f,
+    0.35f,
     dtsmp_block,
     dtsmp_note,
     dtsmp_render,

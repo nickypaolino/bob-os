@@ -5,14 +5,15 @@
 
 enum {
     UISQ_NONE = 0,
-    UISQ_GRID,       /* 16-step grid + BK1..BK8 [TRK 1..8] + BK11 CHROMATIC */
+    UISQ_GRID,       /* 16-step grid + BK1..BK8 [TRK 1..8] + BK9 POOL + BK10 RETRIG + BK11 CHRM */
     UISQ_TRACKS,     /* 8-track select / mix / mute / solo / machine assign */
     UISQ_EUCLID,     /* per-track Euclidean ring + preview */
-    UISQ_TRIG,       /* held-step trig & p-lock overlay */
+    UISQ_TRIG,       /* step trig / cond / p-locks inspector */
     UISQ_CHAIN,      /* 4-pattern A/B/C/D selector & chain queue */
     UISQ_SOUND,      /* track SRC/Machine view */
     UISQ_SIDE,       /* FX | SIDECHAIN tab 2 */
-    UISQ_SONG        /* SAVE -> SONGS */
+    UISQ_SONG,       /* SAVE -> SONGS */
+    UISQ_POOL        /* BK9 -> 32-Preset Factory Sound Pool Browser */
 };
 
 typedef struct UiSeqView {
@@ -71,6 +72,13 @@ void        ui_seq_open_side(int from_home);
 void        ui_seq_cancel_side_home(void);
 void        ui_seq_open_tracks(int from_home);
 void        ui_seq_open_songs(int from_home);
+void        ui_seq_open_pool(int from_home);
+int         ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms);
+int         ui_seq_global_encoder(int enc, int d);
+uint32_t    ui_seq_global_leds_hi(void);
+uint32_t    ui_seq_global_leds(void);
+uint32_t    ui_seq_global_leds_mid(void);
+uint32_t    ui_seq_global_leds_ulow(void);
 int         ui_seq_songs_from_home(void);
 void        ui_seq_step_track(int d);
 int         ui_seq_saving(void);

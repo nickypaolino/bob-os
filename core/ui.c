@@ -11,7 +11,7 @@
 #include "seq.h"
 #include "ui_seq.h"
 
-void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro);
+void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32 dt);
 void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32 intro);
 
 /* ---- page & parameter definitions ----------------------------------------------------- */
@@ -375,6 +375,35 @@ SMALL static int glo_tap(void)
     return 1;
 }
 
+static const uint8_t UI_WKEY[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
+static const uint16_t UI_SCALE_MASK[8] = {0xFFF, 0xAB5, 0x5AD, 0x295, 0x4A9, 0x4E9, 0x6AD, 0x555};
+
+static int white_strip_note(int key)
+{
+    int raw_note = 53 + key + 12 * st.octave;
+    if (st.chromatic || st.keys[1] == 0u)
+        return iclamp(scale_snap(raw_note) + opt[OPT_TRANS] - TRANS_MID, 0, 127);
+    /* In Global Elektron Mode with a scale active, map W1..W16 to 16 consecutive scale degrees! */
+    {
+        int wi = -1, i;
+        for (i = 0; i < 16; i++) if (UI_WKEY[i] == key) { wi = i; break; }
+        if (wi < 0)
+            return iclamp(scale_snap(raw_note) + opt[OPT_TRANS] - TRANS_MID, 0, 127);
+        {
+            uint16_t mask = UI_SCALE_MASK[st.keys[1] < 8u ? st.keys[1] : 0u];
+            int root = (int)(st.keys[0] % 12u);
+            int n = 48 + root + 12 * st.octave;
+            int cnt = 0;
+            while (cnt < wi && n < 120) {
+                n++;
+                if (mask & (1u << (((n - root) % 12 + 12) % 12)))
+                    cnt++;
+            }
+            return iclamp(n + opt[OPT_TRANS] - TRANS_MID, 0, 127);
+        }
+    }
+}
+
 /* ---- Keybed Input --------------------------------------------------------------------- */
 SMALL void h1_key(int key, int down)
 {
@@ -386,8 +415,7 @@ SMALL void h1_key(int key, int down)
     if (down && (btn_held & (1u << H1_BTN_SEQ))) seq_used = 1;
     {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
-        int raw_note = 53 + key + 12 * st.octave;
-        int play_note = iclamp(scale_snap(raw_note) + opt[OPT_TRANS] - TRANS_MID, 0, 127);
+        int play_note = white_strip_note(key);
         int key_vel = tr->drum_bus ? 127 : KEYVEL[opt[OPT_KEYVEL]];
         if (ui_seq_live(key, down, down ? play_note : 0, key_vel, btn_held))
             return;
@@ -398,6 +426,14 @@ SMALL void h1_key(int key, int down)
                 fx_opened = 0;
             }
             if (down || !key_down[key]) return;
+        }
+        /* Proposal B Option 1: Global Elektron Mode on HOME/FLTR/AMP/LFO/FX! */
+        if (!ui_seq_active() && ui_seq_global_key(key, down, btn_held, now)) {
+            if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
+            if (btn_held & (1u << H1_BTN_REC)) btn_fired[H1_BTN_REC] = 1;
+            sync_hand_from_track();
+            mark_dirty();
+            if (down || !key_down[key]) return;  /* P0-4: never swallow key-up of held CHRM keys! */
         }
         if (down) {
             if (key_down[key]) return;
@@ -853,7 +889,7 @@ SMALL static void set_track_algo(int a)
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
     sync_hand_from_track();
-    toast(h1_algo_name(inst, a), 0, 0, 0);
+    ui_oled_pulse_hdr();
     mark_dirty();
 }
 
@@ -861,15 +897,12 @@ SMALL static void set_track_machine(int ni)
 {
     uint8_t p = ui_seq_pat(), t = st.active_trk & 7u;
     SeqPat *ep = seq_edit_pat(p);
-    char tb[24], *d;
     ni = (ni % NINST + NINST) % NINST;
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
     sync_hand_from_track();
-    d = put_s(tb, "T"); d = put_i(d, (int)t + 1);
-    d = put_s(d, " "); put_s(d, insts[ni]->name);
-    toast(tb, 0, 0, 0);
+    ui_oled_pulse_hdr();
     mark_dirty();
 }
 
@@ -935,6 +968,8 @@ SMALL void h1_encoder(int enc, int d)
         sync_hand_from_track();
         return;
     }
+    if (!ui_seq_active() && ui_seq_global_encoder(enc, d))
+        return;
     switch (enc) {
     case H1_ENC_PRESET:
         if (btn_held & (1u << H1_BTN_EDIT)) {
@@ -942,18 +977,13 @@ SMALL void h1_encoder(int enc, int d)
             btn_fired[H1_BTN_EDIT] = 1;
             set_track_machine((int)st.inst + d);
         } else {
-            /* M3 (PRESETS) = Switch Active Track T1..T8 everywhere */
+            /* M3 (PRESETS) = Switch Active Track T1..T8 everywhere (header pulse, zero duplicate toast!) */
             int cur = (int)(st.active_trk & 7u);
             int nt = iclamp(cur + d, 0, NTRK - 1);
             if (nt != cur) {
-                const SeqTrack *tr;
-                char tb[24], *p;
                 ui_seq_set_trk((uint8_t)nt);
                 sync_hand_from_track();
-                tr = &seq_live_pat(ui_seq_pat())->trk[nt];
-                p = put_s(tb, "T"); p = put_i(p, nt + 1);
-                p = put_s(p, " "); put_s(p, h1_algo_name(tr->inst, tr->algo));
-                toast(tb, 0, 0, 0);
+                ui_oled_pulse_hdr();
                 mark_dirty();
             }
         }
@@ -1100,12 +1130,13 @@ SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
     f32 pw = 232.0f / (f32)n;
     int i;
-    g_rect(4.0f, y + 15.0f, 232.0f, 1.0f, 0.26f);
+    /* Unified Zone-2 divider line strictly at y = 44 (y=27 + 17) — zero jump when toasts appear! */
+    g_rect(4.0f, y + 17.0f, 232.0f, 1.0f, 0.28f);
     for (i = 0; i < n; i++) {
         f32 x = 4.0f + (f32)i * pw, cx = x + pw * 0.5f;
-        fit_text(cx, y, tabs[i], 10.0f, pw - 4.0f, i == cur ? 1.0f : 0.52f);
+        fit_text(cx, y, tabs[i], 10.5f, pw - 4.0f, i == cur ? 1.0f : 0.52f);
         if (i == cur)
-            g_rect(x + 3.0f, y + 13.0f, pw - 6.0f, 3.0f, 1.0f);
+            g_rect(x + 3.0f, y + 14.0f, pw - 6.0f, 3.0f, 1.0f);
     }
 }
 
@@ -1228,16 +1259,16 @@ static SMALL void draw_page(void)
         else if (page == PG_RESET && reset_pick)
             g_text(234.0f, 8.0f, "SAVE: OK", 10.5f, 1.5f, 1.0f * intro, 2);
         else if (page == PG_RESET)
-            g_text(234.0f, 8.0f, "V08 M1", 10.5f, 1.5f, 0.72f * intro, 2);
+            g_text(234.0f, 8.0f, "BOB V08", 10.5f, 1.5f, 0.72f * intro, 2);
         ui_draw_pills(27.0f, GLO_TABS, 5, gt);
     } else {
-        g_line(4.0f, 42.0f, 236.0f, 42.0f, 1.0f, 0.26f);
+        g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
     }
 
     /* Zone 3 Canvas: Graphic Curves for FLTR | AMP and LFO; clean sliders for other pages */
     g_rect(4.0f, 184.0f, 232.0f, 1.0f, 0.30f);
     if (page == PG_FLTR || page == PG_ENV) {
-        ui_draw_fltr_amp_canvas(&tr->strip, page == PG_FLTR ? 0 : 1, intro);
+        ui_draw_fltr_amp_canvas(&tr->strip, page == PG_FLTR ? 0 : 1, intro, vis.dt);
     } else if (page == PG_LFO) {
         ui_draw_lfo_canvas(&tr->strip, vis.lfo_ph, vis.lfo, intro);
     } else {
@@ -1285,14 +1316,14 @@ static SMALL void draw_page(void)
     for (i = 0; i < 4; i++) {
         const ParamDef *pm = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 bx0 = cx - 24.0f;
+        f32 bx0 = cx - 25.0f;
         f32 frac = col_target(page, i);
         g_dim(intro);
-        g_rect(bx0, 190.0f, 48.0f, 2.0f, 0.28f);
-        if (frac > 0.01f) g_rect(bx0, 189.0f, 48.0f * frac, 4.0f, i == active_col ? 1.0f : 0.78f);
+        g_rect(bx0, 189.0f, 50.0f, 2.0f, 0.28f);
+        if (frac > 0.01f) g_rect(bx0, 188.0f, 50.0f * frac, 4.0f, i == active_col ? 1.0f : 0.78f);
         value_text(page, i, buf);
-        fit_text(cx, 198.5f, pm->name, 9.5f, 52.0f, 0.68f);
-        fit_text(cx, 217.0f, buf, 14.0f, 50.0f, 1.0f);
+        fit_text(cx, 198.0f, pm->name, 10.5f, 54.0f, 0.72f);
+        fit_text(cx, 216.0f, buf, 15.5f, 52.0f, 1.0f);
         g_dim(1.0f);
     }
 }
@@ -1350,6 +1381,7 @@ SMALL void ui_frame(uint32_t now_ms)
     vis.algo_t = sat(vis.algo_t + dt / 0.4f);
     page_t += dt;
     toast_t += dt;
+    ui_oled_tick_pulse(dt);
     if (ui_seq_saving()) toast_t = 0.0f;
     vol_t += dt;
     ring_t += dt;
@@ -1512,15 +1544,19 @@ static SMALL uint32_t scale_key_mask(void)
 
 SMALL uint32_t h1_key_leds_hi(void)
 {
+    uint32_t m = 0u;
     if (ui_seq_active()) return ui_seq_key_leds_hi();
     if (opt[OPT_LEDS] == 6) return ALL_KEYS_MASK;
     if (ui_seq_away() && seq_playing() && opt[OPT_LEDS] != 4 && opt[OPT_LEDS] != 5)
-        return ui_seq_key_leds_hi();
-    return 0u;
+        m |= ui_seq_key_leds_hi();
+    if (opt[OPT_LEDS] != 2 && opt[OPT_LEDS] != 4 && opt[OPT_LEDS] != 5)
+        m |= ui_seq_global_leds_hi();
+    return m;
 }
 
 SMALL uint32_t h1_key_leds(void)
 {
+    uint32_t m;
     if (ui_seq_active()) return ui_seq_key_leds();
     if (opt[OPT_LEDS] == 5) return ALL_KEYS_MASK;
     if (opt[OPT_LEDS] == 4) {
@@ -1530,19 +1566,23 @@ SMALL uint32_t h1_key_leds(void)
         return hk;
     }
     if (opt[OPT_LEDS] == 2) return scale_key_mask() ^ eng_sounding_lo();
-    return eng_sounding_lo();
+    m = eng_sounding_lo();
+    return m | ui_seq_global_leds();
 }
 
 SMALL uint32_t h1_key_leds_mid(void)
 {
     if (ui_seq_active()) return ui_seq_key_leds_mid();
     if (opt[OPT_LEDS] == 4) return ALL_KEYS_MASK & ~h1_key_leds();
-    return 0u;
+    if (opt[OPT_LEDS] == 2 || opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6) return 0u;
+    return ui_seq_global_leds_mid() & ~h1_key_leds();
 }
 
 SMALL uint32_t h1_key_leds_ulow(void)
 {
-    return ui_seq_active() ? ui_seq_key_leds_ulow() : 0u;
+    if (ui_seq_active()) return ui_seq_key_leds_ulow();
+    if (opt[OPT_LEDS] == 2 || opt[OPT_LEDS] >= 4) return 0u;
+    return ui_seq_global_leds_ulow();
 }
 
 int h1_play_red(void)
@@ -1562,6 +1602,7 @@ SMALL uint32_t h1_button_leds(void)
         case UISQ_TRACKS: m |= 1u << H1_BTN_SEL; break;
         case UISQ_TRIG: case UISQ_SIDE: m |= 1u << H1_BTN_EDIT; break;
         case UISQ_SONG: m |= 1u << H1_BTN_SAVE; break;
+        case UISQ_POOL: m |= 1u << H1_BTN_SEL; break;
         default: break;
         }
     } else if (page != PG_HOME) {

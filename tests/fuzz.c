@@ -314,14 +314,16 @@ static void part_state(int rounds)
         die("the state outgrew this test", (int)size, 0, 0, 0);
     /* a good state comes back, wherever the buffer sits */
     for (k = 1; k < 4; k++) {
+        int want;
         fresh(0);
+        want = (h1_instrument() + 3 + k) % h1_instrument_count();
         h1_button(H1_BTN_EDIT, 1);
         h1_encoder(H1_ENC_PRESET, 3 + k);
         h1_button(H1_BTN_EDIT, 0);
         memcpy(odd + k, h1_state(&size), size);
         fresh(0);
-        if (h1_state_load(odd + k, size) != 0 || h1_instrument() != 3 + k)
-            die("a good state was refused at an odd address", k, h1_instrument(), 0, 0);
+        if (h1_state_load(odd + k, size) != 0 || h1_instrument() != want)
+            die("a good state was refused at an odd address", k, h1_instrument(), want, 0);
     }
     /* what is not this version's is refused and changes nothing */
     fresh(0);

@@ -126,26 +126,33 @@ int main(void)
         CHECK(nonzero_head > 0, "DT-SMP srr_phase primed to 1.0f (no stale silent transient under BIT/SRR)");
     }
 
-    /* 4. START checkpoint seek & LOOP mode */
+    /* 4. START checkpoint seek, LOOP mode (LEN=100), & LIVE exit from LOOP while held */
     {
         SeqPat *ep;
-        float pk_start, pk_loop;
+        float pk_start, pk_loop, pk_after_exit;
         int nans = 0;
         settle();
         ep = seq_edit_pat(0);
         ep->trk[0].inst = MACH_DT_SMP;
         ep->trk[0].algo = 67; /* DUB MIN7 */
         strip_default(&ep->trk[0].strip, MACH_DT_SMP);
-        ep->trk[0].strip.src[1] = 35; /* START = 35% */
-        ep->trk[0].strip.src[2] = 95; /* LOOP ON */
-        ep->trk[0].strip.amp[1] = 98; /* INF sustain */
+        ep->trk[0].strip.src[1] = 35;  /* START = 35% */
+        ep->trk[0].strip.src[2] = 100; /* LOOP ON (100 = LOOP; 99 = FULL) */
+        ep->trk[0].strip.amp[1] = 98;  /* INF sustain */
         seq_commit_pat(0);
         eng_post_note(1, 60, 127, 0);
         pk_start = render_peak_and_dc(20, 0, &nans);
-        /* Still sounding after 120 blocks (~0.7 s, way past 200 ms sample end) because LOOP is ON */
+        /* Still sounding after 100 blocks (~0.58 s, way past 200 ms sample end) because LOOP is ON */
         pk_loop = render_peak_and_dc(100, 0, &nans);
+        /* Drop LEN from 100 -> 55 WHILE NOTE STILL HELD -> must immediately exit loop and finish cleanly! */
+        ep = seq_edit_pat(0);
+        ep->trk[0].strip.src[2] = 55;
+        seq_commit_pat(0);
+        render_peak_and_dc(80, 0, &nans);
+        pk_after_exit = render_peak_and_dc(20, 0, &nans);
         eng_post_note(0, 60, 0, 0);
         CHECK(pk_start > 0.05f && pk_loop > 0.02f && nans == 0, "ADPCM START checkpoint seek + LOOP sustains cleanly");
+        CHECK(pk_after_exit < 0.005f, "Dropping LEN out of LOOP (100->55) while held exits loop immediately");
     }
 
     /* 5. Unified Per-Track FLTR (all 5 modes incl. click-free DJ sweep) + AMP Drive + LFO */
@@ -207,6 +214,125 @@ int main(void)
             eng_post_note(0, 48, 0, 0);
         }
         CHECK(max_dj_step < 0.08f && nans == 0, "DJ filter sweep across 44..56 is click-free (no deadband pop)");
+    }
+
+    /* 6. Milestone 2 Drum Synth Engines (M1: BD-ANLG, M2: SD-CLAP, M3: HH-METL) — all 24 variants */
+    {
+        int mi, al, bad_drums = 0, drum_nans = 0;
+        for (mi = MACH_BD_ANALOG; mi <= MACH_HH_METAL; mi++) {
+            for (al = 0; al < NALGO; al++) {
+                SeqPat *ep;
+                float pk;
+                int nans = 0;
+                settle();
+                ep = seq_edit_pat(0);
+                seq_track_set_inst(ep, 0, (uint8_t)mi, (uint8_t)al);
+                ep->trk[0].level = 100;
+                seq_commit_pat(0);
+                eng_post_note(1, 60, 127, 0);
+                pk = render_peak_and_dc(20, 0, &nans);
+                eng_post_note(0, 60, 0, 0);
+                render_peak_and_dc(8, 0, &nans);
+                drum_nans += nans;
+                if (pk < 0.04f || pk > 0.999f) {
+                    fprintf(stderr, "  drum mach %d algo %d (%s) peak=%.4f\n", mi, al, h1_algo_name(mi, al), pk);
+                    bad_drums++;
+                }
+            }
+        }
+        CHECK(bad_drums == 0 && drum_nans == 0, "All 24 M1/M2/M3 drum synth variants render cleanly (zero NaN)");
+    }
+
+    /* 7. M2 SD-CLAP 4-tap 11 ms clap burst verification + M3 EFM max-grit boundedness */
+    {
+        SeqPat *ep;
+        float pk_early, pk_tap3, pk_efm;
+        int nans = 0;
+        settle();
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 0, MACH_SD_CLAP, 3); /* 909 CLAP */
+        ep->trk[0].level = 100;
+        seq_commit_pat(0);
+        eng_post_note(1, 60, 127, 0);
+        pk_early = render_peak_and_dc(3, 0, &nans);  /* ~17 ms (taps 0..1) */
+        pk_tap3  = render_peak_and_dc(6, 0, &nans);  /* ~17..52 ms (taps 2..3 + bloom) */
+        eng_post_note(0, 60, 0, 0);
+        CHECK(pk_early > 0.04f && pk_tap3 > 0.04f && nans == 0, "909 CLAP 4-tap 11 ms bursts sustain across 0..52 ms");
+
+        settle();
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 0, MACH_HH_METAL, 6); /* EFM CLANG */
+        ep->trk[0].strip.src[0] = 100;
+        ep->trk[0].strip.src[1] = 100;
+        ep->trk[0].strip.src[2] = 100;               /* MAX GRIT/FEEDBACK */
+        ep->trk[0].strip.src[3] = 85;
+        seq_commit_pat(0);
+        eng_post_note(1, 72, 127, 0);
+        pk_efm = render_peak_and_dc(30, 0, &nans);
+        eng_post_note(0, 72, 0, 0);
+        CHECK(pk_efm > 0.04f && pk_efm <= 0.999f && nans == 0, "M3 EFM CLANG at max grit/feedback stays bounded (wrapped sin_turns)");
+    }
+
+    /* 8. High-speed LFO (SPEED=100, DEPTH=100) + LP4 high RESO (85%) zero-clipping smoothness */
+    {
+        SeqPat *ep;
+        float pk;
+        int nans = 0;
+        settle();
+        ep = seq_edit_pat(0);
+        ep->trk[0].inst = MACH_DT_SMP;
+        ep->trk[0].algo = (uint8_t)(ADPCM_COUNT + 2); /* SCW SAW */
+        strip_default(&ep->trk[0].strip, MACH_DT_SMP);
+        ep->trk[0].strip.flt[0] = 55;
+        ep->trk[0].strip.flt[1] = 85; /* High RESO */
+        ep->trk[0].strip.flt[3] = FLT_LP4;
+        ep->trk[0].strip.amp[1] = 98;
+        ep->trk[0].strip.lfo[0] = 3;  /* Square wave (hardest stress case!) */
+        ep->trk[0].strip.lfo[1] = 100;/* Max LFO speed */
+        ep->trk[0].strip.lfo[2] = 100;/* Max depth */
+        ep->trk[0].strip.lfo[3] = LFOD_CUTOFF;
+        seq_commit_pat(0);
+        eng_post_note(1, 48, 127, 0);
+        pk = render_peak_and_dc(40, 0, &nans);
+        eng_post_note(0, 48, 0, 0);
+        CHECK(pk > 0.03f && pk <= 0.96f && nans == 0, "LP4 high-Q + max-speed SQR LFO stays smooth & bounded");
+    }
+
+    /* 9. Carbon P0-1 & P0-2 Regressions: Natural drum decay (no 125ms chop) + auto-retire + finite Sound Pool audition */
+    {
+        SeqPat *ep;
+        float pk_tail, pk_aud;
+        int nans = 0;
+        settle();
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 0, MACH_BD_ANALOG, 1); /* 808 LONG */
+        ep->trk[0].level = 100;
+        ep->trk[0].strip.src[3] = 80; /* Long decay */
+        seq_commit_pat(0);
+        eng_post_note(1, 60, 127, 0);
+        render_peak_and_dc(8, 0, &nans);              /* ~46 ms key tap */
+        eng_post_note(0, 60, 0, 0);                   /* lift key early! */
+        render_peak_and_dc(36, 0, &nans);             /* advance to ~255 ms */
+        pk_tail = render_peak_and_dc(8, 0, &nans);    /* 255..300 ms: 808 LONG MUST still boom! */
+        CHECK(pk_tail > 0.03f && nans == 0, "P0-1: 808 LONG finishes natural decay after early key-up (no 125ms chop)");
+        /* Short tight kick auto-retires cleanly without burning 12.8 s ghost CPU */
+        settle();
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 0, MACH_BD_ANALOG, 6); /* KNOCK */
+        ep->trk[0].strip.src[3] = 10;                 /* short decay */
+        seq_commit_pat(0);
+        eng_post_note(1, 60, 127, 0);
+        render_peak_and_dc(80, 0, &nans);             /* ~460 ms */
+        eng_post_note(0, 60, 0, 0);
+        CHECK(h1_voices_active() == 0u, "P0-1: finished M1..M3 drum voice auto-retires cleanly (zero ghost DSP)");
+
+        /* P0-2: Auditioning SCW Sound Pool preset (#30 ACID 303) while stopped sounds AND auto-releases! */
+        settle();
+        eng_audition_pool(4, 29);                     /* T5, #30 ACID 303 (SCW infinite sustain) */
+        pk_aud = render_peak_and_dc(18, 0, &nans);    /* ~104 ms */
+        render_peak_and_dc(180, 0, &nans);            /* ~1.04 s total: past 300 ms gate + release */
+        CHECK(pk_aud > 0.03f && h1_voices_active() == 0u && nans == 0,
+              "P0-2: Sound Pool SCW audition plays exact preset and releases cleanly (zero infinite drone)");
     }
 
     printf("v08_dtsmp: %d passed, %d failed\n", pass_n, fail_n);

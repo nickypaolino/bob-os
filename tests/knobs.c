@@ -131,7 +131,7 @@ int main(void)
         h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(60);
         tap(H1_BTN_HOME);
     }
-    CHECK(h1_instrument() == MACH_DT_SMP && as_new(), "RESET ALL + 3s SAVE hold restores factory state");
+    CHECK(h1_instrument() == MACH_BD_ANALOG && as_new(), "RESET ALL + 3s SAVE hold restores factory state");
 
     /* Every machine name and every algorithm/sample name fits the toast */
     for (i = 0; i < NINST; i++) {

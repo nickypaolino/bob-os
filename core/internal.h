@@ -64,8 +64,9 @@ typedef struct Voice {
     f32 pan;                     /* -1..1 */
     f32 r1, r2;                  /* per-note random seeds */
     f32 ph[6];                   /* oscillator phases, in turns */
-    f32 s[14];                   /* machine state (DT-SMP: s0=cur, s1=next, s2=srr_ph, s3=srr_hold, s4=len_g) */
+    f32 s[14];                   /* machine state (DT-SMP: s0=cur, s1=next, s2=srr_ph, s3=srr_hold, s4=len_g, s9=start) */
     f32 flt_s[4];                /* per-voice ZDF SVF state (stage 1 ic1/ic2, stage 2 ic1/ic2) */
+    f32 flt_g, flt_k;            /* per-voice smoothed SVF coeffs (eliminates block-rate zipper stepping) */
     uint32_t u[3];               /* machine u32 state (DT-SMP: u0=(int32_t)pred, u1=step_idx, u2=len_frames) */
     uint32_t q[4];               /* machine q16 state (DT-SMP: q0=idx/pos_q16, q1=frac_q16, q2=end, q3=loop_pt) */
     f32 vamp, vk, vlp[2];        /* velocity gain + 2-pole brightness LP */
@@ -85,7 +86,8 @@ typedef struct VJob {
     uint8_t adpcm_loop_at;       /* nibble index where loop wraps (0xFF = none in this block) */
     uint8_t adpcm_loop_idx;      /* IMA step index at loop wrap */
     int16_t adpcm_loop_pred;     /* IMA predictor at loop wrap */
-    uint16_t pad_vj;
+    uint8_t dtsmp_loop_req;      /* unsmoothed integer LEN == 100 loop request (zero slew race) */
+    uint8_t dtsmp_full_req;      /* unsmoothed integer LEN == 99 full one-shot request */
     uint32_t adpcm_inc;          /* Q16 sample increment for this CTRL block */
     uint8_t adpcm[ADPCM_PREFETCH_BYTES];
 } VJob;
@@ -260,6 +262,7 @@ typedef struct Vis {
     int fresh;
     VVoice v[NVOICE];
     f32 level;
+    f32 trk_lvl[NTRK];           /* live per-track VU/peak level (0..1) for animated OLED 1..8 boxes */
     f32 lfo;
     f32 lfo_ph;
     f32 beat;
@@ -333,7 +336,7 @@ uint8_t *page_value(int page, int i);
 
 /* ---- engine (synth.c) ----------------------------------------------------------------- */
 enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH,
-       EV_CUE, EV_SUSTAIN, EV_SQ_ON, EV_SQ_OFF };
+       EV_CUE, EV_SUSTAIN, EV_SQ_ON, EV_SQ_OFF, EV_POOL_AUD };
 enum { CLICK_REC, CLICK_ON, CLICK_OFF };
 enum { CUE_TILT, CUE_PIP, CUE_TURBO, CUE_ORBIT, CUE_COZY, CUE_KOI, CUE_HAUNT, NCUE };
 #define eng_cue(i) eng_post(EV_CUE, (i))
@@ -383,6 +386,7 @@ void fx_tone_fold(f32 s[2][2]);
 void fx_set_dry_tap(const f32 *m);
 void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);
+void eng_audition_pool(uint8_t trk, uint8_t pid);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 extern Voice voices[NVOICE];
 extern VJob vj_tab[NVOICE];
@@ -400,3 +404,5 @@ int ui_seq_note_held(int part, int trk, int note);
 void ui_seq_sync_inst_vol(uint8_t inst, int vol);
 void ui_seq_pull_inst_vols(void);
 void ui_draw_oled_dashboard(const Vis *v, int active_trk, int chromatic);
+void ui_oled_pulse_hdr(void);
+void ui_oled_tick_pulse(f32 dt);

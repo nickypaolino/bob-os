@@ -24,23 +24,23 @@ wait 200
 # a screen reader hears where it is, then each change
 listen
 wait 100
-said HOME. TUNE. START. LEN. BIT
+said HOME. TUNE. SWEEP. CLICK. DECAY
 # Bare M3 (PRESET) switches tracks T1 -> T2 -> T1 everywhere
 turn PRESET 1
 wait 200
-said DT-SMP. 909 SNARE
+said SD-CLAP. 909 SNARE
 turn PRESET -1
 wait 200
-said DT-SMP. 909 PUNCH
+said BD-ANLG. 909 PUNCH
 # Hold EDIT + M3 (PRESET) swaps Track Machine everywhere
 press EDIT
 turn PRESET 1
 release EDIT
 wait 200
-said BD-ANLG. 909 PUNCH
+said SD-CLAP. 909 SNARE
 turn ALGO 1
 wait 200
-said BD-ANLG. 808 LONG
+said SD-CLAP. 808 SNARE
 turn K1 3
 wait 600
 said TUNE
@@ -61,7 +61,7 @@ reboot
 wait 600
 turn ALGO 1
 wait 200
-said BD-ANLG. RUMBLE
+said SD-CLAP. TIGHT RIM
 # old HOME LOOP / LAYERS retired (D1); SAVE persists state across reboot
 tap SAVE
 wait 200
@@ -72,10 +72,10 @@ reboot
 wait 600
 where
 wait 100
-said h1. DT-SMP. 909 PUNCH
+said h1. BD-ANLG. 909 PUNCH
 reboot
 wait 600
 where
 wait 100
-said h1. BD-ANLG
+said h1. SD-CLAP
 # old HOME loop power-off check retired (D1); sequencer song persistence is tested by tests/songs.txt
