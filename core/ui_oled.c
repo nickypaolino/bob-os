@@ -82,23 +82,12 @@ static void o_inv_pill(f32 x, f32 y, f32 w, f32 h, const char *txt, f32 sz)
     g_mode(G_MAX);
 }
 
-/* Smooth depth-shaded 3D tilted ellipse via 36 subpixel-antialiased g_line segments (~0.18 ms CPU!) */
-static void o_tilted_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 tilt_turns, f32 lw, f32 a_base, f32 a_depth)
+/* Fast column-wise 1px-AA curve/wave stroke (zero sqrtf, ~0.12 ms for 220 cols via g_vspan!) */
+static void o_wave_col(int x, f32 y, f32 prev_y, f32 hw, f32 a)
 {
-    f32 ct = tcos(tilt_turns), st_t = tsin(tilt_turns);
-    f32 px = 0.0f, py = 0.0f;
-    int s;
-    for (s = 0; s <= 36; s++) {
-        f32 ang = (f32)s * (1.0f / 36.0f);
-        f32 lx = tcos(ang) * rx, ly = tsin(ang) * ry;
-        f32 gx = cx + lx * ct - ly * st_t;
-        f32 gy = cy + lx * st_t + ly * ct;
-        if (s > 0) {
-            f32 d = 0.5f + 0.5f * tsin(ang);
-            g_line(px, py, gx, gy, lw, clampf(a_base + a_depth * d, 0.05f, 1.0f));
-        }
-        px = gx; py = gy;
-    }
+    f32 y0 = (y < prev_y ? y : prev_y) - hw;
+    f32 y1 = (y > prev_y ? y : prev_y) + hw;
+    g_vspan(x, y0, y1, a);
 }
 
 /* Update idle-quiescent animation clock & live hit tracker (0 KB/frame idle SPI when silent!) */
@@ -228,7 +217,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
     int inst = tr->inst < NINST ? (int)tr->inst : 0;
     int algo = tr->algo < NALGOS(inst) ? (int)tr->algo : 0;
     f32 bx = 4.0f, by = 47.0f, bw = 232.0f, bh = 127.0f;
-    f32 cx = bx + bw * 0.5f, cy = by + bh * 0.5f, flr = by + bh - 7.0f;
+    f32 cx = bx + bw * 0.5f, cy = by + bh * 0.5f;
     f32 vu = clampf(vis->trk_lvl[active_trk & 7], 0.0f, 1.0f);
     f32 live = 0.18f + 0.82f * vu;
     int i, l;
@@ -236,280 +225,155 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
     o_box(bx, by, bw, bh, 1.0f, 0.30f);
 
     if (inst == MACH_BD_ANALOG) {
-        /* LOCKED #3: 3D Seismic Bass-Drop Ribbons (5 receding horizon ribbons slamming down!) */
-        f32 swp = vis->k[1], clk = vis->k[2], dec = vis->k[3];
+        /* APPROVED M4.2 Option 1: Disciplined 3D Seismic Membrane (5 strictly separated lanes, 220-col 1px-AA!) */
+        f32 tun = vis->k[0], swp = vis->k[1], clk = vis->k[2], dec = vis->k[3];
         f32 kick_e = maxf(vu, hit_age < 0.45f ? exp2fx(-hit_age * (7.5f - 4.8f * dec)) : 0.0f);
+        int x;
         tick_anim(vis, active_trk, kick_e, 1.0f);
         for (l = 4; l >= 0; l--) {
-            f32 base_y = by + 18.0f + (f32)l * ((bh - 36.0f) * 0.25f);
-            f32 drop = (4.0f + kick_e * (16.0f + swp * 15.0f)) * (1.0f - (f32)l * 0.14f);
-            f32 alp = l == 0 ? 1.0f : (0.24f + (f32)(4 - l) * 0.14f);
-            f32 lw = l == 0 ? 2.2f : 1.2f;
-            f32 px = 0.0f, py = base_y;
-            for (i = 0; i <= 44; i++) {
-                f32 u = (f32)i * (1.0f / 44.0f);
-                f32 d = (u - 0.5f) * 3.1f;
-                f32 bell = exp2fx(-d * d * 1.44f);
-                f32 rip = tcos((u - 0.5f) * (1.6f + swp * 2.0f) - hit_age * 3.2f) * bell * drop;
-                f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                f32 gy = clampf(base_y + rip, by + 5.0f, by + bh - 5.0f);
-                if (i > 0) g_line(px, py, gx, gy, lw, alp);
-                px = gx; py = gy;
+            f32 base_y = by + 22.0f + (f32)l * 21.0f; /* strict 21px separation: zero colliding lines! */
+            f32 slam = kick_e * (22.0f - (f32)l * 3.0f) * (0.45f + 0.55f * swp);
+            f32 alp = l == 2 ? 1.0f : clampf(0.28f + (4.0f - absf((f32)l - 2.0f)) * 0.20f + kick_e * 0.24f, 0.20f, 0.96f);
+            f32 hw = l == 2 ? 1.15f : 0.65f;
+            f32 py = base_y;
+            for (x = 0; x <= 220; x++) {
+                f32 u = (f32)x * (1.0f / 220.0f);
+                f32 env = tsin(u * 0.5f);
+                f32 w = tcos((u - 0.5f) * (1.1f + tun * 1.25f) - hit_age * 2.8f) * slam * env;
+                f32 gy = clampf(base_y + slam * env * 0.52f - w * 0.42f, base_y - 9.5f, base_y + 9.5f);
+                if (x > 0) o_wave_col((int)bx + 6 + x, gy, py, hw, alp);
+                py = gy;
             }
         }
-        if (clk > 0.12f && kick_e > 0.45f)
-            g_disc(cx, by + 18.0f + kick_e * (12.0f + swp * 10.0f), 2.5f + clk * 2.5f * kick_e, kick_e);
+        if (clk > 0.14f && kick_e > 0.48f)
+            g_rect(cx - 1.0f, by + 10.0f, 2.0f, bh - 20.0f, clampf(clk * kick_e * 0.55f, 0.0f, 0.65f));
 
     } else if (inst == MACH_SD_CLAP) {
         int is_clap = (algo == 3 || algo == 4);
-        int ntaps = (algo == 4) ? 3 : 4;
-        f32 snap = vis->k[1], nz = vis->k[2], dec = vis->k[3];
-        tick_anim(vis, active_trk, vu, 1.0f);
+        f32 tun = vis->k[0], snap = vis->k[1], nz = vis->k[2], dec = vis->k[3];
+        f32 hit_e = maxf(vu, hit_age < 0.40f ? exp2fx(-hit_age * (7.0f - 4.5f * dec)) : 0.0f);
+        int x;
+        tick_anim(vis, active_trk, hit_e, 1.0f);
         if (is_clap) {
-            /* LOCKED #3: 4 Sequential 3D Clap Cards flashing 1->2->3->4 + Rippling 3D Wave Tail! */
-            f32 gap_s = 0.028f + snap * 0.036f;
-            f32 card_w = 22.0f, card_sp = 11.0f + snap * 9.0f;
-            f32 ts, tw;
-            for (i = 0; i < ntaps; i++) {
-                f32 cage = hit_age - (f32)i * gap_s;
-                f32 fl = (cage >= 0.0f && cage < 0.24f) ? exp2fx(-cage * 14.0f) : 0.0f;
-                f32 cx3 = bx + 8.0f + (f32)i * card_sp;
-                f32 cy3 = by + 14.0f + (f32)i * 5.0f - fl * 8.0f;
-                f32 ch3 = bh - 30.0f - (f32)i * 4.0f;
-                g_rect(cx3, cy3, card_w, ch3, 0.14f + fl * 0.78f);
-                o_box(cx3, cy3, card_w, ch3, fl > 0.28f ? 2.0f : 1.1f, 0.48f + fl * 0.52f);
-            }
-            ts = bx + 8.0f + (f32)(ntaps - 1) * card_sp + card_w + 4.0f;
-            tw = maxf(24.0f, (bx + bw - 8.0f) - ts);
-            for (l = 0; l < 3; l++) {
-                f32 alp = l == 1 ? (0.48f + 0.52f * live) : 0.30f;
-                f32 lw = l == 1 ? 2.0f : 1.15f;
-                f32 px = 0.0f, py = cy;
-                for (i = 0; i <= 32; i++) {
-                    f32 ut = (f32)i * (1.0f / 32.0f);
-                    f32 et = exp2fx(-ut * (7.2f - 6.4f * dec)) * (0.42f + 0.58f * live) * (0.45f + 0.55f * nz);
-                    f32 gx = ts + ut * tw;
-                    f32 gy = clampf(cy + (f32)(l - 1) * 14.0f - tsin(ut * 2.4f - anim_t * 3.8f + (f32)l * 0.22f) * (bh * 0.32f) * et,
-                                    by + 5.0f, by + bh - 5.0f);
-                    if (i > 0) g_line(px, py, gx, gy, lw, alp);
-                    px = gx; py = gy;
+            /* APPROVED M4.2 Option 3: 3D Crystalline 4-Ripple Clap Horizon (zero dead blocks, 220-col 1px-AA!) */
+            f32 gap_s = 0.018f + snap * 0.024f;
+            for (l = 0; l < 4; l++) {
+                f32 y_base = by + 25.0f + (f32)l * 25.0f;
+                f32 cage = hit_age - (f32)l * gap_s;
+                f32 b_fl = (cage >= 0.0f && cage < 0.34f) ? exp2fx(-cage * (8.5f - 5.5f * dec)) : 0.0f;
+                f32 b_lv = maxf(hit_e * 0.72f, b_fl);
+                f32 alp = clampf(0.28f + (l == 3 ? 0.72f : (f32)l * 0.16f) * (0.38f + 0.62f * b_lv), 0.20f, 1.0f);
+                f32 hw = l == 3 ? 1.05f : 0.65f;
+                f32 py = y_base;
+                for (x = 0; x <= 220; x++) {
+                    f32 u = (f32)x * (1.0f / 220.0f);
+                    f32 env = tsin(u * 0.5f);
+                    f32 burst = tsin(u * (7.0f + tun * 12.0f) + anim_t * (4.4f + (f32)l * 1.1f)) *
+                                (0.5f + 0.5f * tcos(u * (3.5f + nz * 9.0f) - anim_t * 2.2f));
+                    f32 gy = clampf(y_base - burst * (5.5f + 13.5f * b_lv * (0.5f + 0.5f * dec)) * env,
+                                    y_base - 11.5f, y_base + 11.5f);
+                    if (x > 0) o_wave_col((int)bx + 6 + x, gy, py, hw, alp);
+                    py = gy;
                 }
             }
         } else {
-            /* LOCKED #3: 3D Drum-Shell Shock Ribbons (4 cascading horizontal shock ribbons!) */
-            for (l = 0; l < 4; l++) {
-                f32 yl = by + 20.0f + (f32)l * ((bh - 40.0f) * (1.0f / 3.0f));
-                f32 alp = (l == 1 || l == 2) ? (0.45f + 0.55f * live) : 0.36f;
-                f32 lw = l == 1 ? 2.1f : 1.2f;
-                f32 px = 0.0f, py = yl;
-                for (i = 0; i <= 44; i++) {
-                    f32 u = (f32)i * (1.0f / 44.0f);
-                    f32 ev = exp2fx(-u * (6.0f - 5.1f * dec)) * (0.35f + 0.65f * live);
-                    f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                    f32 gy = clampf(yl - tsin(u * (2.6f + (f32)l * 1.1f + snap * 1.5f) - anim_t * 4.2f) * ev * (14.0f + 16.0f * nz),
-                                    by + 5.0f, by + bh - 5.0f);
-                    if (i > 0) g_line(px, py, gx, gy, lw, alp);
-                    px = gx; py = gy;
+            /* APPROVED M4.2 Option 1: Disciplined 3D Seismic Membrane (5 non-colliding snare ribbons, 220-col AA!) */
+            for (l = 4; l >= 0; l--) {
+                f32 base_y = by + 22.0f + (f32)l * 21.0f;
+                f32 alp = l == 2 ? 1.0f : clampf(0.28f + (4.0f - absf((f32)l - 2.0f)) * 0.20f + hit_e * 0.24f, 0.20f, 0.96f);
+                f32 hw = l == 2 ? 1.15f : 0.65f;
+                f32 py = base_y;
+                for (x = 0; x <= 220; x++) {
+                    f32 u = (f32)x * (1.0f / 220.0f);
+                    f32 env = tsin(u * 0.5f);
+                    f32 body = tsin(u * (4.0f + tun * 5.0f) + anim_t * 3.5f + (f32)l * 0.18f) * (4.0f + 8.0f * hit_e);
+                    f32 wire = tsin(u * 19.0f + anim_t * 8.5f + (f32)l * 0.41f) * nz * 5.0f * hit_e;
+                    f32 gy = clampf(base_y - (body + wire) * env, base_y - 9.5f, base_y + 9.5f);
+                    if (x > 0) o_wave_col((int)bx + 6 + x, gy, py, hw, alp);
+                    py = gy;
                 }
             }
         }
 
     } else if (inst == MACH_HH_METAL) {
-        /* LOCKED Concept C: Morphing Elektron Flagship across ALL 8 algos + Closed<->Open DECAY! */
-        static const f32 R6[6] = {0.06f, 0.21f, 0.34f, 0.51f, 0.70f, 0.86f};
+        /* LOCKED M4.2: Elektron 3D Crystalline 6-Wave Lattice (220-col fast 1px-AA, blooms w/ DECAY!) */
+        static const f32 R6[6] = {1.000f, 1.342f, 1.618f, 2.071f, 2.414f, 3.162f};
         f32 tune = vis->k[0], rat = vis->k[1], grit = vis->k[2], dec = vis->k[3];
-        tick_anim(vis, active_trk, vu, 0.22f + tune * 0.45f + vu * 0.35f);
+        f32 hit_e = maxf(vu, hit_age < 0.45f ? exp2fx(-hit_age * (7.5f - 5.2f * dec)) : 0.0f);
+        int x;
+        tick_anim(vis, active_trk, hit_e, 0.28f + tune * 0.55f + hit_e * 0.40f);
 
-        if (algo <= 2) {
-            /* 0: 808 HAT, 1: 606 METAL, 2: 909ISH — Closed (tight flat) <-> Open (wide 3D bloom!) */
-            f32 open_a = clampf((dec - 0.22f) * (1.0f / 0.78f), 0.0f, 1.0f);
-            f32 wsep = 5.0f + open_a * 28.0f;
-            f32 rx_t = 54.0f + open_a * 40.0f + vu * 6.0f;
-            f32 ry_t = 6.0f + open_a * 29.0f + vu * (3.0f + open_a * 8.0f);
-            f32 tilt_t = 0.012f + open_a * (0.042f + rat * 0.028f);
-
-            /* 3 Full-Width Flowing Horizon Shimmer Waves */
-            for (l = 2; l >= 0; l--) {
-                f32 yb = cy + (f32)(l - 1) * wsep;
-                f32 alp = l == 1 ? (0.45f + 0.55f * live) : (0.16f + 0.30f * open_a + 0.20f * vu);
-                f32 lw = l == 1 ? 1.85f : 1.1f;
-                f32 px = 0.0f, py = yb;
-                for (i = 0; i <= 44; i++) {
-                    f32 u = (f32)i * (1.0f / 44.0f);
-                    f32 ee = tsin(u * 0.5f);
-                    f32 amp = (4.0f + (10.0f + 18.0f * open_a) * live) * (0.45f + 0.55f * grit) * ee;
-                    f32 wv = tsin(u * ((algo == 1 ? 7.0f : 4.0f) + rat * 8.0f) + spin_ph * (0.5f + 0.16f * (f32)l) + (f32)l * 0.27f) *
-                             tcos(u * (1.5f + tune * 3.0f) - spin_ph * 0.35f);
-                    if (algo == 1) wv = clampf(wv * 1.45f, -1.0f, 1.0f);
-                    {
-                        f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                        f32 gy = clampf(yb - wv * amp, by + 5.0f, by + bh - 5.0f);
-                        if (i > 0) g_line(px, py, gx, gy, lw, alp);
-                        px = gx; py = gy;
-                    }
-                }
-            }
-            /* 2 Tilted Perspective Orbital Tracks + 6 Depth-Shaded Metallic Satellites */
-            o_tilted_ellipse(cx, cy, rx_t, ry_t,  tilt_t, 1.25f, 0.20f, 0.44f * live);
-            o_tilted_ellipse(cx, cy, rx_t, ry_t, -tilt_t, 1.25f, 0.20f, 0.44f * live);
-            for (i = 0; i < 6; i++) {
-                f32 ti = (i & 1) ? -tilt_t : tilt_t;
-                f32 ct = tcos(ti), st_t = tsin(ti);
-                f32 ang = spin_ph * ((i & 1) ? -1.12f : 1.0f) + R6[i] * (0.70f + rat * 1.30f);
-                f32 lx = tcos(ang) * rx_t, ly = tsin(ang) * ry_t;
-                f32 gx = cx + lx * ct - ly * st_t;
-                f32 gy = cy + lx * st_t + ly * ct;
-                f32 depth = 0.5f + 0.5f * tsin(ang);
-                g_line(cx, cy, gx, gy, 1.0f, (0.16f + 0.42f * depth) * live);
-                g_disc(gx, gy, 1.8f + depth * (1.6f + open_a * 1.2f) + vu * 1.0f, 0.42f + 0.58f * depth);
-            }
-            /* 909ISH / Open-Hat Rim Sizzle Sparks */
-            if (algo == 2 || open_a > 0.35f) {
-                for (i = 0; i < 10; i++) {
-                    f32 sa = (f32)i * 0.10f - spin_ph * 1.5f;
-                    g_disc(cx + tcos(sa) * (rx_t + 8.0f), cy + tsin(sa) * (ry_t + 6.0f), 1.3f, (0.25f + 0.75f * vu) * (0.35f + 0.65f * grit));
-                }
-            }
-            /* Center Bell Core */
-            {
-                f32 cr = 6.5f + open_a * 6.5f + vu * 3.0f;
-                g_mode(G_PAINT); g_disc(cx, cy, cr, 0.0f); g_mode(G_MAX);
-                g_ring(cx, cy, cr, 2.0f, 1.0f);
-                g_disc(cx, cy, 2.8f + vu * 1.8f, 0.52f + 0.48f * vu);
-            }
-        } else if (algo == 3) {
-            /* 3: COWBELL — Dual Opposing 540/800 Hz Vertical Gyro Rings + Core Bar + Opposing Waves! */
-            f32 sep_c = 28.0f + rat * 18.0f;
-            int side;
-            for (side = -1; side <= 1; side += 2) {
-                f32 sx = cx + (f32)side * sep_c;
-                f32 px = 0.0f, py = cy;
-                for (i = 0; i <= 20; i++) {
-                    f32 uw = (f32)i * (1.0f / 20.0f);
-                    f32 ew = exp2fx(-uw * (4.2f - dec * 3.0f)) * (10.0f + 22.0f * live);
-                    f32 fw = side < 0 ? 1.8f : (2.3f + rat * 1.4f);
-                    f32 gx = cx + (f32)side * (sep_c + 10.0f + uw * 58.0f);
-                    f32 gy = clampf(cy - tsin(uw * fw - anim_t * 3.8f) * ew, by + 6.0f, by + bh - 6.0f);
-                    if (i > 0) g_line(px, py, gx, gy, 1.8f, 0.45f + 0.55f * live);
-                    px = gx; py = gy;
-                }
-                g_ellipse(sx, cy, 15.0f + vu * 4.0f, 36.0f + vu * 6.0f, 1.7f, 0.68f + 0.32f * vu);
-                {
-                    f32 na = spin_ph * (side < 0 ? 1.8f : -2.65f);
-                    g_disc(sx + tcos(na) * (15.0f + vu * 4.0f), cy + tsin(na) * (36.0f + vu * 6.0f), 3.0f + vu * 1.4f, 1.0f);
-                }
-            }
-            g_rect(cx - 8.0f, cy - 26.0f, 16.0f, 52.0f, 0.24f + 0.54f * vu);
-            o_box(cx - 8.0f, cy - 26.0f, 16.0f, 52.0f, 2.0f, 1.0f);
-        } else if (algo == 4) {
-            /* 4: CYMBAL — 3 Concentric Tilted Gimbal Rings + 6 Satellites + Deep Crash Ribbons! */
-            for (l = 2; l >= 0; l--) {
-                f32 yc = cy + (f32)(l - 1) * 26.0f;
-                f32 px = 0.0f, py = yc;
-                for (i = 0; i <= 44; i++) {
-                    f32 u = (f32)i * (1.0f / 44.0f);
-                    f32 am = (10.0f + 22.0f * live) * tsin(u * 0.5f);
-                    f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                    f32 gy = clampf(yc - tsin(u * (5.0f + rat * 6.0f) + spin_ph * 0.55f + (f32)l * 0.18f) * am,
-                                    by + 5.0f, by + bh - 5.0f);
-                    if (i > 0) g_line(px, py, gx, gy, l == 1 ? 1.9f : 1.1f, l == 1 ? (0.48f + 0.52f * live) : 0.26f);
-                    px = gx; py = gy;
-                }
-            }
-            for (l = 0; l < 3; l++) {
-                f32 rxg = 46.0f + (f32)l * 24.0f + vu * 5.0f;
-                o_tilted_ellipse(cx, cy, rxg, rxg * 0.34f, ((f32)l - 1.0f) * 0.036f, l == 2 ? 1.8f : 1.1f,
-                                 0.22f + (f32)l * 0.16f, 0.36f * live);
-            }
-            for (i = 0; i < 6; i++) {
-                f32 ac = spin_ph * ((i & 1) ? -1.0f : 1.0f) + R6[i];
-                f32 rxs = 70.0f + (f32)(i % 3) * 12.0f;
-                g_disc(cx + tcos(ac) * rxs, cy + tsin(ac) * (rxs * 0.34f), 2.4f + vu * 1.4f, 0.52f + 0.48f * (0.5f + 0.5f * tsin(ac)));
-            }
-            g_disc(cx, cy, 5.5f + vu * 2.5f, 1.0f);
-        } else if (algo == 5 || algo == 6) {
-            /* 5: EFM BELL / 6: EFM CLANG — Warped FM Standing-Wave Gyro Loops + FM Horizon Wave! */
-            f32 lobes = (algo == 6 ? 7.0f : 3.0f) + (f32)(int)(rat * 5.0f);
-            f32 px = 0.0f, py = cy;
-            for (i = 0; i <= 44; i++) {
-                f32 u = (f32)i * (1.0f / 44.0f);
-                f32 md = tsin(u * lobes + spin_ph * 0.4f) * (0.16f + grit * 0.48f);
-                f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                f32 gy = clampf(cy - tsin(u * 2.0f + md) * (10.0f + 18.0f * live) * tsin(u * 0.5f),
-                                by + 5.0f, by + bh - 5.0f);
-                if (i > 0) g_line(px, py, gx, gy, 1.35f, 0.30f + 0.40f * live);
-                px = gx; py = gy;
-            }
-            for (l = 0; l < 2; l++) {
-                f32 rxf = 50.0f + (f32)l * 28.0f + vu * 6.0f, ryf = rxf * 0.45f;
-                px = 0.0f; py = cy;
-                for (i = 0; i <= 48; i++) {
-                    f32 a = (f32)i * (1.0f / 48.0f);
-                    f32 d = 0.5f + 0.5f * tsin(a);
-                    f32 wp = tsin(a * lobes + spin_ph * (l == 0 ? 0.55f : -0.72f)) * (3.0f + grit * (algo == 6 ? 15.0f : 8.5f)) * live;
-                    f32 gx = cx + tcos(a) * (rxf + wp);
-                    f32 gy = clampf(cy + tsin(a) * (ryf + wp * 0.5f), by + 5.0f, by + bh - 5.0f);
-                    if (i > 0) g_line(px, py, gx, gy, 1.05f + d * 1.3f, (0.26f + 0.74f * d) * (0.48f + 0.52f * live));
-                    px = gx; py = gy;
-                }
-            }
-            g_disc(cx, cy, 4.5f + vu * 2.8f, 1.0f);
-        } else {
-            /* 7: SHAKER — 3 Silky Horizontal Particle-Wave Streams + 24 Gliding Metallic Beads! */
+        if (algo == 7) {
+            /* Keep SHAKER (Nick liked this visual!) — upgraded to fast 220-col 1px-AA */
             for (l = 0; l < 3; l++) {
                 f32 ys = cy + (f32)(l - 1) * 28.0f;
-                f32 px = 0.0f, py = ys;
-                for (i = 0; i <= 36; i++) {
-                    f32 us = (f32)i * (1.0f / 36.0f);
-                    f32 gx = bx + 8.0f + us * (bw - 16.0f);
+                f32 py = ys;
+                for (x = 0; x <= 216; x++) {
+                    f32 us = (f32)x * (1.0f / 216.0f);
                     f32 gy = ys - tsin(us * 2.0f + anim_t * (1.4f + tune * 1.4f) + (f32)l * 0.33f) * (5.0f + 10.0f * live) * tsin(us * 0.5f);
-                    if (i > 0) g_line(px, py, gx, gy, 1.2f, 0.24f + 0.36f * live);
-                    px = gx; py = gy;
+                    if (x > 0) o_wave_col((int)bx + 8 + x, gy, py, 0.65f, 0.24f + 0.36f * live);
+                    py = gy;
                 }
                 for (i = 0; i < 8; i++) {
                     f32 ub = fractf((f32)i * 0.125f + 0.5f + tsin(anim_t * (0.9f + tune * 0.9f) + (f32)l * 0.13f) * 0.35f);
                     f32 gx = bx + 8.0f + ub * (bw - 16.0f);
                     f32 gy = ys - tsin(ub * 2.0f + anim_t * (1.4f + tune * 1.4f) + (f32)l * 0.33f) * (5.0f + 10.0f * live) * tsin(ub * 0.5f);
-                    g_disc(gx, gy, 1.8f + grit * 1.4f + vu * 1.0f, 0.45f + 0.55f * live);
+                    g_disc(gx, gy, 1.8f + grit * 1.3f + hit_e * 1.0f, 0.45f + 0.55f * live);
+                }
+            }
+        } else {
+            f32 bloom = 0.24f + 0.76f * dec;
+            g_rect(bx + 6.0f, cy, bw - 12.0f, 1.0f, 0.10f);
+            for (i = 0; i < 6; i++) {
+                f32 freq = 1.5f + R6[i] * (2.1f + rat * 5.2f) + tune * 1.6f;
+                f32 amp = (bh * 0.43f) * bloom * (0.28f + 0.72f * hit_e) * (0.62f + 0.38f * ((i & 1) ? grit : dec));
+                f32 alp = clampf(0.24f + (i == 5 ? 0.76f : (f32)i * 0.12f) * (0.45f + 0.55f * hit_e), 0.18f, 1.0f);
+                f32 hw = i >= 4 ? 0.95f : 0.55f;
+                f32 ph_t = anim_t * (0.72f + (f32)i * 0.34f) * (0.35f + grit);
+                f32 py = cy;
+                for (x = 0; x <= 220; x++) {
+                    f32 u = (f32)x * (1.0f / 220.0f);
+                    f32 envw = tsin(u * 0.5f);
+                    f32 gy = clampf(cy - tsin(u * freq + ph_t) * amp * envw, by + 5.0f, by + bh - 5.0f);
+                    if (x > 0) o_wave_col((int)bx + 6 + x, gy, py, hw, alp);
+                    py = gy;
                 }
             }
         }
 
     } else if (inst == MACH_BASS_303) {
-        /* LOCKED Studio Scope: Pro FabFilter 18 dB Diode / 24 dB Moog Analyzer + Live Spectrum! */
-        f32 cut = vis->k[1], res = vis->k[2], emod = vis->k[3];
-        f32 cut_live = clampf(cut + emod * 0.45f * vu, 0.04f, 0.95f);
-        f32 slope = (algo >= 4) ? 68.0f : 32.0f;
-        f32 px = 0.0f, py = flr;
+        /* APPROVED M4.2 Option 1: Iconic Elektron Shaded Acid Curve (220-col 1px-AA, ZERO bars, ZERO dots!) */
+        f32 k0 = vis->k[0], cut = vis->k[1], res = vis->k[2], emod = vis->k[3];
+        f32 cut_live = clampf(cut + emod * 0.38f * vu, 0.06f, 0.94f);
+        f32 slope = (algo >= 4) ? 72.0f : 38.0f;
+        f32 flr_b = by + bh - 10.0f, top_y = by + 12.0f;
+        f32 fill_a = 0.16f + vu * 0.22f;
+        f32 py = flr_b;
+        int x;
         tick_anim(vis, active_trk, vu, 1.0f);
-        /* Subtle studio grid */
-        for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, bh - 8.0f, 0.13f);
-        g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f);
-        /* Live passband spectrum bars pulsing cleanly underneath the filter curve */
-        for (i = 0; i < 28; i++) {
-            f32 ub = ((f32)i + 0.5f) * (1.0f / 28.0f);
-            f32 db = ub - cut_live;
-            f32 mag = (db <= 0.0f ? 0.62f : 0.62f / (1.0f + db * db * slope)) + res * 0.34f / (1.0f + db * db * 165.0f);
-            f32 bar_h = clampf(mag, 0.0f, 1.0f) * (0.25f + 0.75f * vu) * (0.68f + 0.32f * tsin(anim_t * 3.0f + (f32)i * 0.21f)) * (bh - 18.0f);
-            if (bar_h > 1.5f)
-                g_rect(bx + 6.0f + (f32)i * ((bw - 12.0f) * (1.0f / 28.0f)), flr - bar_h, 4.5f, bar_h, 0.24f);
-        }
-        /* Static cutoff reference line */
-        g_rect(bx + 6.0f + cut * (bw - 12.0f), by + 6.0f, 1.0f, bh - 14.0f, 0.34f);
-        /* Razor-sharp antialiased g_line filter response curve */
-        for (i = 0; i <= 54; i++) {
-            f32 u = (f32)i * (1.0f / 54.0f);
+        for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, bh - 8.0f, 0.10f);
+        g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.10f);
+        for (x = 0; x <= 220; x++) {
+            f32 u = (f32)x * (1.0f / 220.0f);
             f32 d = u - cut_live;
             f32 lp = d <= 0.0f ? 0.56f : 0.56f / (1.0f + d * d * slope);
-            f32 pk = res * 0.42f / (1.0f + d * d * 175.0f);
-            f32 gx = bx + 6.0f + u * (bw - 12.0f);
-            f32 gy = flr - clampf(lp + pk, 0.0f, 1.0f) * (bh - 18.0f);
-            if (i > 0) g_line(px, py, gx, gy, 2.3f, 1.0f);
-            px = gx; py = gy;
+            f32 pk = res * 0.44f / (1.0f + d * d * (150.0f + res * 85.0f));
+            f32 rip = (vu > 0.02f && u < cut_live + 0.08f)
+                    ? tsin(u * (7.0f + k0 * 9.0f) - anim_t * 2.2f) * 0.045f * vu * (0.4f + res * 0.6f)
+                    : 0.0f;
+            f32 h = clampf(lp + pk + rip, 0.0f, 1.0f);
+            f32 gy = lerpf(flr_b, top_y, h);
+            if (gy + 1.5f < flr_b)
+                g_vspan((int)bx + 6 + x, gy + 1.5f, flr_b, fill_a * (0.45f + 0.55f * h));
+            if (x > 0) o_wave_col((int)bx + 6 + x, gy, py, 1.15f, 1.0f);
+            py = gy;
         }
-        /* Glowing resonance peak handle */
-        g_disc(bx + 6.0f + cut_live * (bw - 12.0f), flr - clampf(0.56f + res * 0.42f, 0.0f, 1.0f) * (bh - 18.0f),
-               3.8f + vu * 1.8f, 1.0f);
+        /* Crisp glowing vertical cutoff laser (ZERO dot!) */
+        {
+            f32 peak_y = lerpf(flr_b, top_y, clampf(0.56f + res * 0.44f, 0.0f, 1.0f));
+            g_rect(bx + 5.5f + cut_live * 220.0f, peak_y, 1.5f, flr_b - peak_y,
+                   0.24f + res * 0.46f * (0.5f + 0.5f * vu));
+        }
 
     } else if (inst == MACH_FM_4OP) {
         /* Full 127-px Digitone 4-Op Routing Blueprint (all 8 topologies + live modulation glow!) */
@@ -532,28 +396,29 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             g_rect(bx + 34.0f, by + 20.0f, 162.0f, 2.5f, 0.80f);
 
     } else if (inst == MACH_VA_POLY) {
-        /* LOCKED Elektron 3D: Centered 5-Layer Full-Height Juno Supersaw Waterfall (0-KB idle SPI!) */
+        /* LOCKED M4.2 North Star: Centered 5-Layer 220-Col Fast 1px-AA Juno Supersaw Waterfall! */
         f32 shape = vis->k[0], det = vis->k[1], ch = vis->k[3];
         f32 brk = 0.08f + 0.84f * shape;
         f32 inv_a = 1.0f / brk, inv_b = 1.0f / (1.0f - brk);
+        int x;
         tick_anim(vis, active_trk, vu, 1.0f);
-        g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.14f);
+        g_rect(bx + 6.0f, cy, bw - 12.0f, 1.0f, 0.12f);
         for (l = 4; l >= 0; l--) {
             f32 nl = (f32)(l - 2);
-            f32 spy = nl * (5.0f + det * 13.0f);
-            f32 phl = nl * (0.06f + anim_t * (0.28f + ch * 1.25f));
-            f32 alp = l == 2 ? 1.0f : (0.26f + 0.48f * vu);
-            f32 lw = l == 2 ? 2.3f : 1.25f;
-            f32 ampv = bh * (0.24f + 0.18f * vu); /* HUGE reactive amplitude bloom on chords! */
-            f32 px = 0.0f, py = cy;
-            for (i = 0; i <= 48; i++) {
-                f32 u = (f32)i * (1.0f / 48.0f);
+            f32 spy = nl * (5.5f + det * 13.5f);
+            f32 phl = nl * (0.06f + anim_t * (0.35f + ch * 1.45f));
+            f32 alp = l == 2 ? 1.0f : clampf(0.24f + 0.56f * vu, 0.20f, 0.92f);
+            f32 hw = l == 2 ? 1.15f : 0.60f;
+            f32 ampv = bh * (0.21f + 0.22f * vu);
+            f32 py = cy;
+            for (x = 0; x <= 220; x++) {
+                f32 u = (f32)x * (1.0f / 220.0f);
                 f32 fr = fractf(u * 2.0f + phl);
                 f32 sw = (fr < brk) ? (fr * inv_a * 2.0f - 1.0f) : (1.0f - (fr - brk) * inv_b * 2.0f);
-                f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                f32 gy = clampf(cy + spy - sw * ampv, by + 5.0f, by + bh - 5.0f);
-                if (i > 0) g_line(px, py, gx, gy, lw, alp);
-                px = gx; py = gy;
+                f32 env = 0.35f + 0.65f * tsin(u * 0.5f);
+                f32 gy = clampf(cy + spy - sw * ampv * env, by + 5.0f, by + bh - 5.0f);
+                if (x > 0) o_wave_col((int)bx + 6 + x, gy, py, hw, alp);
+                py = gy;
             }
         }
 
@@ -635,28 +500,33 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
     char buf[28], *p;
     int i;
 
-    /* Zone 1 (y = 0..24): Big Bold Track/Machine Pill + Large BPM + PAT/CHRM Box */
+    /* APPROVED M4.2 Option 2: Inverted Full-Width Header Bar (Zone 1 y=0..23, 50+ glare-free contrast!) */
+    g_mode(G_MAX);
+    g_rect(0.0f, 0.0f, 240.0f, 23.0f, 0.96f);
+    g_mode(G_PAINT);
     p = o_puts(buf, "T");
     p = o_puti(p, t + 1);
     p = o_puts(p, " ");
     o_puts(p, def->name);
-    o_inv_pill(4.0f, 2.0f, 114.0f, 20.0f, buf, 13.0f);
+    o_fit(6.0f, 4.5f, buf, 14.0f, 114.0f, 0.0f, 0);
 
     if (seq_playing() && vis->beat < 0.25f)
-        g_disc(126.0f, 12.0f, 3.0f, 1.0f);
-    o_puti(buf, st.glo[0]);
-    o_fit(154.0f, 5.0f, buf, 14.0f, 44.0f, 0.96f, 1);
+        g_disc(124.0f, 11.5f, 3.0f, 0.0f);
+    p = o_puti(buf, st.glo[0]);
+    o_puts(p, " BPM");
+    o_fit(154.0f, 5.5f, buf, 12.0f, 56.0f, 0.0f, 1);
 
+    /* Right Pattern/Chromatic high-contrast cutout badge */
+    g_rect(188.0f, 3.0f, 48.0f, 17.0f, 0.0f);
+    g_mode(G_MAX);
     if (chromatic) {
-        o_inv_pill(182.0f, 2.0f, 54.0f, 20.0f, "CHRM", 12.5f);
+        o_fit(212.0f, 5.5f, "CHRM", 11.5f, 44.0f, 1.0f, 1);
     } else {
         p = o_puts(buf, "PAT ");
         *p++ = (char)('A' + (p_idx & 3u));
         *p = 0;
-        o_box(182.0f, 2.0f, 54.0f, 20.0f, 1.4f, 0.85f);
-        o_fit(209.0f, 5.5f, buf, 12.0f, 48.0f, 0.98f, 1);
+        o_fit(212.0f, 5.5f, buf, 11.5f, 44.0f, 1.0f, 1);
     }
-    g_rect(4.0f, 24.0f, 232.0f, 1.0f, 0.28f);
 
     /* Zone 2 (y = 25..44): Giant 14.5px Preset/Sample Name + 8 Live Track Bars + GR */
     if (tr->inst == MACH_DT_SMP) {
@@ -722,6 +592,7 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         f32 bx0 = cx - 26.0f;
         int v = tr->strip.src[i];
         f32 frac = (f32)v * 0.01f;
+        if (i > 0) g_rect((f32)i * 60.0f, 180.0f, 1.0f, 58.0f, 0.16f);
         g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
         if (tr->inst == MACH_DT_SMP && i == 0) {
             f32 mid_x = bx0 + 26.0f;
@@ -742,8 +613,8 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
             else
                 o_puti(buf, v);
         }
-        o_fit(cx, 192.0f, knm, 11.0f, 52.0f, 0.80f, 1);
-        o_fit(cx, 211.0f, buf, 18.5f, 54.0f, 1.0f, 1);
+        o_fit(cx, 192.0f, knm, 11.5f, 52.0f, 0.84f, 1);
+        o_fit(cx, 210.5f, buf, 19.5f, 54.0f, 1.0f, 1);
     }
 }
 
@@ -767,183 +638,140 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
     o_box(bx, by, bw, bh, 1.0f, 0.30f * intro);
 
     if (tab == 0) {
-        /* FULL-WIDTH 232px STUDIO SCOPE FILTER ANALYZER (Instant 1:1 knob tracking!) */
+        /* APPROVED M4.2 Option 2: Sculpted 3D 4-Plane Filter Horizon (FILLED front plane matching AMP, ZERO bars/dots!) */
         f32 cut = clampf((f32)ts->flt[0] * 0.01f, 0.0f, 1.0f);
         f32 res = clampf((f32)ts->flt[1] * 0.01f, 0.0f, 1.0f);
         f32 fenv = clampf(((f32)ts->flt[2] - 50.0f) * 0.02f, -1.0f, 1.0f);
-        f32 cut_live = sat(cut + fenv * act_env * 0.55f);
         int ftype = ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2;
-        f32 flr = by + bh - 8.0f, top_y = by + 12.0f, cy = by + bh * 0.5f;
-        f32 px = 0.0f, py = flr;
+        int l, x;
 
-        /* Subtle Studio Scope grid */
-        for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, bh - 8.0f, 0.13f * intro);
-        g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f * intro);
+        for (l = 3; l >= 0; l--) {
+            f32 depth = (f32)l * (1.0f / 3.0f);
+            f32 cut_l = clampf(cut + fenv * act_env * 0.42f * (1.0f - depth), 0.06f, 0.94f);
+            f32 res_l = res * (1.0f - depth * 0.22f);
+            f32 flr = by + bh - 10.0f - depth * 28.0f;
+            f32 top_y = by + 15.0f - depth * 4.0f;
+            int x0 = (int)(bx + 8.0f + depth * 18.0f);
+            int w_i = (int)(216.0f - depth * 36.0f);
+            f32 inv_w = 1.0f / (f32)(w_i > 1 ? w_i : 1);
+            f32 alp = (l == 0 ? 1.0f : clampf(0.22f + (1.0f - depth) * 0.46f, 0.18f, 0.78f)) * intro;
+            f32 hw = l == 0 ? 1.15f : 0.55f;
+            f32 fill_a = (0.16f + act_env * 0.22f) * intro;
+            f32 py = flr;
 
-        /* Live reacting spectrum bars underneath the filter curve! */
-        if (act_on && act_env > 0.02f) {
-            for (i = 0; i < 28; i++) {
-                f32 ub = ((f32)i + 0.5f) * (1.0f / 28.0f);
-                f32 d, resp, dc, bar_h;
+            for (x = 0; x <= w_i; x++) {
+                f32 u = (f32)x * inv_w;
+                f32 d, resp, dc, peak, h, gy;
                 if (ftype == FLT_DJ) {
-                    dc = cut_live < 0.5f ? cut_live * 2.0f : (cut_live - 0.5f) * 2.0f;
-                    d = cut_live < 0.48f ? (ub - dc) : (cut_live > 0.52f ? (dc - ub) : 0.0f);
-                    resp = d <= 0.0f ? 0.64f : 0.64f / (1.0f + d * d * 32.0f);
+                    dc = cut_l < 0.5f ? cut_l * 2.0f : (cut_l - 0.5f) * 2.0f;
+                    if (cut_l < 0.48f) {
+                        d = u - dc; resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 34.0f);
+                    } else if (cut_l > 0.52f) {
+                        d = dc - u; resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 34.0f);
+                    } else {
+                        resp = 0.60f;
+                    }
                 } else if (ftype == FLT_HP2) {
-                    dc = cut_live; d = cut_live - ub;
-                    resp = d <= 0.0f ? 0.64f : 0.64f / (1.0f + d * d * 36.0f);
+                    dc = cut_l; d = cut_l - u;
+                    resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 40.0f);
                 } else if (ftype == FLT_BP) {
-                    dc = cut_live; d = absf(ub - cut_live);
-                    resp = 0.72f / (1.0f + d * d * 52.0f);
+                    dc = cut_l; d = absf(u - cut_l);
+                    resp = 0.68f / (1.0f + d * d * 56.0f);
                 } else {
-                    f32 sl = ftype == FLT_LP4 ? 76.0f : 32.0f;
-                    dc = cut_live; d = ub - cut_live;
-                    resp = d <= 0.0f ? 0.64f : 0.64f / (1.0f + d * d * sl);
+                    f32 sl = ftype == FLT_LP4 ? 82.0f : 34.0f;
+                    dc = cut_l; d = u - cut_l;
+                    resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * sl);
                 }
-                d = absf(ub - dc);
-                resp += res * 0.34f / (1.0f + d * d * 170.0f);
-                bar_h = clampf(resp, 0.0f, 1.0f) * act_env * (bh - 20.0f);
-                if (bar_h > 1.5f)
-                    g_rect(bx + 6.0f + (f32)i * ((bw - 12.0f) * (1.0f / 28.0f)), flr - bar_h, 4.5f, bar_h, 0.24f * intro);
+                d = absf(u - dc);
+                peak = res_l * 0.40f / (1.0f + d * d * 185.0f);
+                h = clampf(resp + peak, 0.0f, 1.0f);
+                gy = lerpf(flr, top_y, h);
+                if (l == 0 && gy + 1.5f < flr)
+                    g_vspan(x0 + x, gy + 1.5f, flr, fill_a * (0.40f + 0.60f * h));
+                if (x > 0) o_wave_col(x0 + x, gy, py, hw, alp);
+                py = gy;
             }
-        }
-
-        /* Static cutoff reference vertical guide */
-        g_rect(bx + 6.0f + cut * (bw - 12.0f), by + 6.0f, 1.0f, bh - 14.0f, 0.34f * intro);
-
-        /* Blazing subpixel-antialiased g_line response curve (56 clean segments!) */
-        for (i = 0; i <= 56; i++) {
-            f32 u = (f32)i * (1.0f / 56.0f);
-            f32 d, resp, dc, peak, gx, gy;
-            if (ftype == FLT_DJ) {
-                dc = cut_live < 0.5f ? cut_live * 2.0f : (cut_live - 0.5f) * 2.0f;
-                if (cut_live < 0.48f) {
-                    d = u - dc; resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 32.0f);
-                } else if (cut_live > 0.52f) {
-                    d = dc - u; resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 32.0f);
-                } else {
-                    resp = 0.60f;
-                }
-            } else if (ftype == FLT_HP2) {
-                dc = cut_live; d = cut_live - u;
-                resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 36.0f);
-            } else if (ftype == FLT_BP) {
-                dc = cut_live; d = absf(u - cut_live);
-                resp = 0.70f / (1.0f + d * d * 52.0f);
-            } else {
-                f32 sl = ftype == FLT_LP4 ? 76.0f : 32.0f;
-                dc = cut_live; d = u - cut_live;
-                resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * sl);
-            }
-            d = absf(u - dc);
-            peak = res * 0.40f / (1.0f + d * d * 180.0f);
-            gx = bx + 6.0f + u * (bw - 12.0f);
-            gy = lerpf(flr, top_y, clampf(resp + peak, 0.0f, 1.0f));
-            if (i > 0) g_line(px, py, gx, gy, 2.3f, intro);
-            px = gx; py = gy;
-        }
-        /* Glowing peak cutoff orb */
-        {
-            f32 dc_p = (ftype == FLT_DJ) ? (cut_live < 0.5f ? cut_live * 2.0f : (cut_live - 0.5f) * 2.0f) : cut_live;
-            f32 pk_y = lerpf(flr, top_y, clampf(0.60f + res * 0.40f, 0.0f, 1.0f));
-            g_disc(bx + 6.0f + dc_p * (bw - 12.0f), pk_y, 3.8f + act_env * 1.8f, intro);
         }
         return;
     }
 
-    /* FULL-WIDTH 232px FIXED STUDIO SCOPE AMP ENVELOPE (Zero jagged left line, ZERO cliff, ALL 4 knobs live!) */
+    /* APPROVED M4.2 Option 2: Sculpted 3D Layered ADSR Horizon (Zero dots, zero jagged left edge, 220-col 1px-AA!) */
     {
         f32 atk = clampf((f32)ts->amp[0] * 0.01f, 0.0f, 1.0f);
         f32 dec = clampf((f32)ts->amp[1] * 0.01f, 0.0f, 1.0f);
         f32 rel = clampf((f32)ts->amp[2] * 0.01f, 0.0f, 1.0f);
         f32 drv = clampf((f32)ts->amp[3] * 0.01f, 0.0f, 1.0f);
         int is_inf = (ts->amp[1] >= 95u);
-        f32 xL = bx + 10.0f, xR = bx + bw - 10.0f, wIn = xR - xL;
-        f32 yTop = by + 13.0f, yBot = by + bh - 24.0f;
-        f32 aW = 5.0f + atk * (wIn * 0.28f);
-        f32 dW = is_inf ? (wIn * 0.30f) : (20.0f + dec * (wIn * 0.42f));
-        f32 rW = 14.0f + rel * (wIn * 0.26f);
-        f32 sumW = aW + dW + rW;
-        f32 aX, dX, rX, susL, px, py;
+        f32 sus_l = is_inf ? 1.0f : 0.24f;
+        int l, x;
+        f32 front_xL = bx + 10.0f, front_rX = bx + bw - 10.0f;
+        f32 front_yT = by + 14.0f, front_yB = by + bh - 18.0f;
 
-        if (sumW > wIn) {
-            f32 scf = wIn / sumW;
-            aW *= scf; dW *= scf; rW *= scf;
-        }
-        aX = xL + aW;
-        dX = aX + dW;
-        rX = dX + rW;
-        susL = is_inf ? 1.0f : 0.22f;
+        for (l = 3; l >= 0; l--) {
+            f32 d = (f32)l * (1.0f / 3.0f);
+            f32 xL = bx + 10.0f + d * 18.0f;
+            f32 xR = bx + bw - 10.0f - d * 18.0f;
+            f32 wIn = xR - xL;
+            f32 yTop = by + 14.0f - d * 3.0f;
+            f32 yBot = by + bh - 18.0f - d * 24.0f;
+            f32 aW = 6.0f + atk * (wIn * 0.28f);
+            f32 dW = is_inf ? (wIn * 0.30f) : (20.0f + dec * (wIn * 0.42f));
+            f32 rW = 14.0f + rel * (wIn * 0.26f);
+            f32 sumW = aW + dW + rW;
+            f32 aX, dX, rX, py = yBot;
+            f32 alp = (l == 0 ? 1.0f : clampf(0.22f + (1.0f - d) * 0.45f + act_env * 0.16f, 0.16f, 0.85f)) * intro;
+            f32 hw = l == 0 ? (1.05f + drv * 0.35f) : 0.55f;
+            f32 fill_a = (0.14f + drv * 0.18f + act_env * 0.12f) * intro;
+            int w_i = (int)wIn;
 
-        /* Matching Studio Scope subtle grid + A/D vertical dividers */
-        for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, yBot - by - 4.0f, 0.13f * intro);
-        g_rect(xL, (yTop + yBot) * 0.5f, wIn, 1.0f, 0.13f * intro);
-        g_rect(aX, yTop, 1.0f, yBot - yTop, 0.24f * intro);
-        g_rect(dX, yTop, 1.0f, yBot - yTop, 0.24f * intro);
+            if (sumW > wIn) {
+                f32 scf = wIn / sumW;
+                aW *= scf; dW *= scf; rW *= scf;
+            }
+            aX = xL + aW;
+            dX = aX + dW;
+            rX = dX + rW;
+            if (l == 0) {
+                front_xL = xL; front_rX = rX;
+                front_yT = yTop; front_yB = yBot;
+            }
 
-        /* Soft shaded fill under curve (clean fast vertical fills under exact continuous math) */
-        for (i = 0; i < (int)wIn; i += 2) {
-            f32 x = xL + (f32)i, ev = 0.0f;
-            if (x <= aX) ev = (aX > xL + 0.5f) ? (x - xL) / (aX - xL) : 1.0f;
-            else if (x <= dX) {
-                if (is_inf) ev = 1.0f;
-                else {
-                    f32 ud = (x - aX) / maxf(1.0f, dX - aX);
-                    f32 em = (exp2fx(-ud * 6.0f) - 0.015625f) * (1.0f / 0.984375f);
-                    ev = susL + (1.0f - susL) * clampf(em, 0.0f, 1.0f);
+            for (x = 0; x <= w_i; x++) {
+                f32 fx = xL + (f32)x, ev = 0.0f, gy;
+                if (fx <= aX) {
+                    ev = (aX > xL + 0.5f) ? (fx - xL) / (aX - xL) : 1.0f;
+                } else if (fx <= dX) {
+                    if (is_inf) ev = 1.0f;
+                    else {
+                        f32 ud = (fx - aX) / maxf(1.0f, dX - aX);
+                        f32 em = (exp2fx(-ud * 6.0f) - 0.015625f) * (1.0f / 0.984375f);
+                        ev = sus_l + (1.0f - sus_l) * clampf(em, 0.0f, 1.0f);
+                    }
+                } else if (fx <= rX) {
+                    f32 ur = (fx - dX) / maxf(1.0f, rX - dX);
+                    f32 em = (exp2fx(-ur * 6.4f) - 0.01184f) * (1.0f / 0.98816f);
+                    ev = sus_l * clampf(em, 0.0f, 1.0f);
                 }
-            } else if (x <= rX) {
-                f32 ur = (x - dX) / maxf(1.0f, rX - dX);
-                f32 em = (exp2fx(-ur * 6.4f) - 0.01184f) * (1.0f / 0.98816f);
-                ev = susL * clampf(em, 0.0f, 1.0f);
-            }
-            if (ev > 0.01f) {
-                f32 y = lerpf(yBot, yTop, ev);
-                g_vspan((int)x, y + 1.0f, yBot, (0.14f + 0.08f * act_env) * intro);
-                g_vspan((int)x + 1, y + 1.0f, yBot, (0.14f + 0.08f * act_env) * intro);
+                ev = clampf(ev, 0.0f, 1.0f);
+                gy = lerpf(yBot, yTop, ev);
+                if (l == 0 && gy + 1.5f < yBot)
+                    g_vspan((int)fx, gy + 1.5f, yBot, fill_a * (0.35f + 0.65f * ev));
+                if (x > 0) o_wave_col((int)fx, gy, py, hw, alp);
+                py = gy;
             }
         }
 
-        /* Razor-sharp subpixel-antialiased Attack -> Decay -> Release g_line stroke (ZERO jagged left edge!) */
-        g_line(xL, yBot, aX, yTop, 2.4f, intro);
-        px = aX; py = yTop;
-        for (i = 1; i <= 20; i++) {
-            f32 ud = (f32)i * (1.0f / 20.0f);
-            f32 ev = is_inf ? 1.0f : (susL + (1.0f - susL) * clampf((exp2fx(-ud * 6.0f) - 0.015625f) * (1.0f / 0.984375f), 0.0f, 1.0f));
-            f32 gx = aX + ud * (dX - aX);
-            f32 gy = lerpf(yBot, yTop, ev);
-            g_line(px, py, gx, gy, 2.4f, intro);
-            px = gx; py = gy;
-        }
-        for (i = 1; i <= 16; i++) {
-            f32 ur = (f32)i * (1.0f / 16.0f);
-            f32 ev = susL * clampf((exp2fx(-ur * 6.4f) - 0.01184f) * (1.0f / 0.98816f), 0.0f, 1.0f);
-            f32 gx = dX + ur * (rX - dX);
-            f32 gy = lerpf(yBot, yTop, ev);
-            g_line(px, py, gx, gy, 2.4f, intro);
-            px = gx; py = gy;
-        }
-        if (rX < xR - 0.5f)
-            g_line(rX, yBot, xR, yBot, 2.0f, 0.72f * intro);
-
-        /* Glowing A / D / R node discs! */
-        g_disc(aX, yTop, 3.2f, intro);
-        g_disc(dX, lerpf(yBot, yTop, susL), 2.8f, intro);
-        g_disc(rX, yBot, 2.4f, intro);
-
-        /* Live surfing playhead beam & comet riding Attack -> Decay -> Release! */
+        /* Sleek vertical live playhead beam (ZERO dots anywhere on the curve!) */
         if (act_on && act_env > 0.02f) {
-            f32 dot_x = clampf(xL + act_age * 115.0f, xL + 2.0f, rX);
-            f32 dot_y = lerpf(yBot, yTop, clampf(act_env, 0.0f, 1.0f));
-            g_rect(dot_x - 0.5f, yTop, 1.5f, yBot - yTop, 0.34f * intro);
-            g_disc(dot_x, dot_y, 4.0f, 1.0f);
+            f32 beam_x = clampf(front_xL + act_age * 115.0f, front_xL + 2.0f, front_rX);
+            g_rect(beam_x - 0.5f, front_yT, 1.5f, front_yB - front_yT, 0.52f * act_env * intro);
         }
 
-        /* Crisp full-width DRIVE meter matching Studio Scope chrome! */
-        g_text(xL, by + bh - 15.0f, "DRIVE", 10.0f, 1.4f, 0.80f * intro, 0);
-        o_box(xL + 50.0f, by + bh - 15.0f, wIn - 50.0f, 11.0f, 1.0f, 0.50f * intro);
+        /* Clean bottom DRIVE readout + slim bar */
+        g_text(bx + 10.0f, by + bh - 12.0f, "DRIVE", 9.5f, 1.35f, (0.68f + drv * 0.32f) * intro, 0);
+        o_box(bx + 54.0f, by + bh - 12.0f, bw - 64.0f, 8.0f, 1.0f, 0.44f * intro);
         if (drv > 0.01f)
-            g_rect(xL + 52.0f, by + bh - 13.0f, (wIn - 54.0f) * drv, 7.0f, intro);
+            g_rect(bx + 56.0f, by + bh - 10.0f, (bw - 68.0f) * drv, 4.0f, intro);
     }
 }
 

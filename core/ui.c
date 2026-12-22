@@ -1297,49 +1297,86 @@ static SMALL void draw_page(void)
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
 
-    /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
-    g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
-    if (page != PG_RESET && !(page == PG_FX && eng_master_fx())) {
+    /* APPROVED M4.2 Option 2: Inverted Full-Width Header Bar (Zone 1 y=0..23, 50+ glare-free contrast!) */
+    g_mode(G_MAX);
+    g_rect(0.0f, 0.0f, 240.0f, 23.0f, 0.96f);
+    g_mode(G_PAINT);
+    g_text(6.0f, 4.0f, pd->title, 15.0f, 2.15f, 0.0f, 0);
+    if (page == PG_FX && eng_master_fx()) {
+        char fx_hdr[16];
+        int dirty_fx = ui_seq_pat_fx_dirty();
+        put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
+        fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
+        g_text(234.0f, 6.0f, fx_hdr, 11.5f, 1.65f, 0.0f, 2);
+    } else if (page == PG_RESET) {
+        const char *rt = reset_pick == 3 ? "HOLD SAVE 3S" : (reset_pick ? "SAVE OK" : "BOB V08");
+        g_text(234.0f, 6.0f, rt, 11.5f, 1.65f, 0.0f, 2);
+    } else {
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");
         put_s(p, insts[tr->inst]->name);
-        g_text(234.0f, 6.5f, buf, 12.5f, 1.75f, 0.85f * intro, 2);
+        g_text(234.0f, 6.0f, buf, 12.0f, 1.75f, 0.0f, 2);
     }
+    g_mode(G_MAX);
 
-    /* Zone 2 Pill Tabs (y = 27..42) */
+    /* Zone 2 Pill Tabs (y = 26..42) */
     if (page == PG_FX) {
-        if (eng_master_fx()) {
-            char fx_hdr[16];
-            int dirty_fx = ui_seq_pat_fx_dirty();
-            put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
-            fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
-            g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.50f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
-        }
-        ui_draw_pills(27.0f, FX_TABS, 2, 0);
+        ui_draw_pills(26.0f, FX_TABS, 2, 0);
     } else if (page == PG_FLTR || page == PG_ENV) {
-        ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
+        ui_draw_pills(26.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
     } else if (page == PG_ARP || page == PG_KEYS) {
-        ui_draw_pills(27.0f, ARP_TABS, 2, page == PG_ARP ? 0 : 1);
+        ui_draw_pills(26.0f, ARP_TABS, 2, page == PG_ARP ? 0 : 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
-        if (page == PG_RESET && reset_pick == 3)
-            g_text(234.0f, 8.0f, "HOLD SAVE 3S", 10.5f, 1.5f, 1.0f * intro, 2);
-        else if (page == PG_RESET && reset_pick)
-            g_text(234.0f, 8.0f, "SAVE: OK", 10.5f, 1.5f, 1.0f * intro, 2);
-        else if (page == PG_RESET)
-            g_text(234.0f, 8.0f, "BOB V08", 10.5f, 1.5f, 0.72f * intro, 2);
-        ui_draw_pills(27.0f, GLO_TABS, 5, gt);
+        ui_draw_pills(26.0f, GLO_TABS, 5, gt);
     } else {
         g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
     }
 
-    /* Zone 3 Canvas: Full-Width Studio Scope for FLTR | AMP and LFO; clean sliders for other pages */
-    g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
+    /* Zone 3 Canvas (y = 47..174 — exact 232x127 Elektron frame!) */
+    g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.38f);
     if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_fltr_amp_canvas(&tr->strip, page == PG_FLTR ? 0 : 1, intro, vis.dt);
     } else if (page == PG_LFO) {
         ui_draw_lfo_canvas(&tr->strip, vis.lfo_ph, vis.lfo, intro);
+    } else if (is_glo_tab(page)) {
+        /* APPROVED M4.2 Option 1: Elektron Horizontal Telemetry Rows (retires old stick faders!) */
+        g_rect(4.0f, 47.0f, 232.0f, 1.0f, 0.30f * intro);
+        g_rect(4.0f, 173.0f, 232.0f, 1.0f, 0.30f * intro);
+        g_rect(4.0f, 47.0f, 1.0f, 127.0f, 0.30f * intro);
+        g_rect(235.0f, 47.0f, 1.0f, 127.0f, 0.30f * intro);
+        for (i = 0; i < 4; i++) {
+            const ParamDef *pm = page_param(page, i);
+            f32 ry = 53.0f + (f32)i * 29.0f;
+            int is_a = (i == active_col);
+            f32 ba = (is_a ? 0.94f : 0.30f) * intro;
+            f32 bw_t = is_a ? 1.5f : 1.0f;
+            f32 frac;
+            char kbuf[18];
+            spring(&col_v[i], &col_vv[i], col_target(page, i), 26.0f, vis.dt);
+            frac = clampf(col_v[i], 0.0f, 1.0f);
+            if (is_a) g_rect(9.0f, ry, 222.0f, 26.0f, 0.14f * intro);
+            g_rect(9.0f, ry, 222.0f, bw_t, ba);
+            g_rect(9.0f, ry + 26.0f - bw_t, 222.0f, bw_t, ba);
+            g_rect(9.0f, ry, bw_t, 26.0f, ba);
+            g_rect(231.0f - bw_t, ry, bw_t, 26.0f, ba);
+            kbuf[0] = 'K'; kbuf[1] = (char)('1' + i); kbuf[2] = ' ';
+            put_s(kbuf + 3, pm->name);
+            g_text(15.0f, ry + 7.5f, kbuf, 11.0f, 1.65f, (is_a ? 1.0f : 0.78f) * intro, 0);
+            /* Horizontal progress bar */
+            g_rect(110.0f, ry + 10.0f, 68.0f, 6.0f, 0.22f * intro);
+            if (pm->show_off < 0) {
+                f32 mid = 110.0f + 34.0f;
+                f32 ex = 110.0f + 68.0f * frac;
+                if (ex >= mid) g_rect(mid, ry + 10.0f, maxf(2.0f, ex - mid), 6.0f, (is_a ? 1.0f : 0.78f) * intro);
+                else           g_rect(ex, ry + 10.0f, maxf(2.0f, mid - ex), 6.0f, (is_a ? 1.0f : 0.78f) * intro);
+            } else {
+                g_rect(110.0f, ry + 10.0f, maxf(3.0f, 68.0f * frac), 6.0f, (is_a ? 1.0f : 0.78f) * intro);
+            }
+            value_text(page, i, buf);
+            g_text(225.0f, ry + 7.0f, buf, 11.5f, 1.70f, 1.0f * intro, 2);
+        }
     } else {
         for (i = 0; i < 4; i++) {
             const ParamDef *pm = page_param(page, i);
@@ -1381,18 +1418,19 @@ static SMALL void draw_page(void)
         }
     }
 
-    /* Zone 4 Bottom 4-Encoder Strip (K1..K4 — Layout A Big Bold Elektron 18.5px values!) */
+    /* Zone 4 Bottom 4-Encoder Strip (K1..K4 — M4.2 Option 2 cell dividers + 19.5px bold values!) */
     for (i = 0; i < 4; i++) {
         const ParamDef *pm = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 bx0 = cx - 26.0f;
         f32 frac = col_target(page, i);
         g_dim(intro);
+        if (i > 0) g_rect((f32)i * 60.0f, 180.0f, 1.0f, 58.0f, 0.16f);
         g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
-        if (frac > 0.01f) g_rect(bx0, 182.0f, maxf(2.0f, 52.0f * frac), 5.0f, i == active_col ? 1.0f : 0.82f);
+        if (frac > 0.01f) g_rect(bx0, 182.0f, maxf(2.0f, 52.0f * frac), 5.0f, i == active_col ? 1.0f : 0.86f);
         value_text(page, i, buf);
-        fit_text(cx, 192.0f, pm->name, 11.0f, 52.0f, 0.80f);
-        fit_text(cx, 211.0f, buf, 18.5f, 54.0f, 1.0f);
+        fit_text(cx, 192.0f, pm->name, 11.5f, 52.0f, 0.84f);
+        fit_text(cx, 210.5f, buf, 19.5f, 54.0f, 1.0f);
         g_dim(1.0f);
     }
 }
