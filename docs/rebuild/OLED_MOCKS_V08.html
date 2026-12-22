@@ -1,1058 +1,1041 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>bobOS V08 — 240×240 Elektron OLED Visual Redesign Mocks (3 Options + All 9 Engines)</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bobOS V08 — 6-Concept Drum Studio &amp; Locked Synth/FLTR/AMP 3× Clarity Preview</title>
 <style>
   :root {
-    --bg: #0b0d11;
-    --panel: #141821;
-    --card: #191f2b;
-    --border: #2a3345;
-    --text: #e9eef7;
-    --muted: #8e9bb2;
-    --accent: #67e8f9;
-    --good: #34d399;
-    --warn: #fbbf24;
+    --bg:#0c0f15; --panel:#151a24; --panel2:#1d2433; --border:#2a3447;
+    --fg:#eef3fb; --dim:#95a2ba; --acc:#67e8f9; --ok:#34d399; --warn:#fbbf24; --purp:#c084fc;
   }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; padding: 20px 24px 48px;
-    background: var(--bg); color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    line-height: 1.45;
-  }
-  .wrap { max-width: 1320px; margin: 0 auto; }
-  header {
-    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-    gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
-  }
-  h1 { margin: 0; font-size: 22px; letter-spacing: 0.2px; }
-  .sub { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
-  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 18px; }
-  .mbtn {
-    background: var(--panel); color: var(--text); border: 1px solid var(--border);
-    padding: 7px 12px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-weight: 600;
-    transition: all 0.12s;
-  }
-  .mbtn:hover { border-color: var(--accent); }
-  .mbtn.active { background: #eef6ff; color: #0b0d11; border-color: #eef6ff; }
-  .mbtn.special { border-color: #3b4b6b; color: #bae6fd; }
-  .mbtn.special.active { background: var(--accent); color: #081018; }
-  .controls {
-    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
-    padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
-    margin-bottom: 18px;
-  }
-  .knob-ctrl { flex: 1 1 150px; min-width: 140px; }
-  .knob-ctrl label {
-    display: flex; justify-content: space-between; font-size: 11.5px;
-    color: var(--muted); font-weight: 700; text-transform: uppercase; margin-bottom: 4px;
-  }
-  .knob-ctrl label span { color: var(--text); font-family: ui-monospace, Menlo, monospace; }
-  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
-  .act-btns { display: flex; gap: 8px; flex-wrap: wrap; }
-  .btn {
-    background: #232c3d; color: var(--text); border: 1px solid #394661;
-    padding: 8px 13px; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 12.5px;
-  }
-  .btn:hover { border-color: var(--accent); }
-  .btn.live { background: var(--good); color: #062118; border-color: var(--good); }
-  .grid3 {
-    display: grid; grid-template-columns: repeat(3, minmax(300px, 1fr)); gap: 18px;
-  }
-  @media (max-width: 1060px) { .grid3 { grid-template-columns: 1fr; } }
-  .opt-card {
-    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
-    padding: 16px; display: flex; flex-direction: column; align-items: center;
-  }
-  .opt-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
-  .opt-title { font-size: 16px; font-weight: 800; }
-  .badge {
-    font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px;
-    background: #253047; color: var(--accent);
-  }
-  .badge.rec { background: #0f3a2c; color: var(--good); }
-  .opt-desc { width: 100%; font-size: 12.5px; color: var(--muted); margin: 0 0 12px; min-height: 54px; }
-  .oled-bezel {
-    background: #050507; padding: 12px; border-radius: 14px;
-    border: 2px solid #2b3240; box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 0 0 1px #11151d;
-    display: inline-block;
-  }
-  canvas.oled {
-    display: block; background: #000;
-    image-rendering: pixelated;
-    image-rendering: crisp-edges;
-    width: 336px; height: 336px; /* crisp 1.4x desktop view of true 240x240 buffer */
-  }
-  .size-1x canvas.oled { width: 240px; height: 240px; }
-  .size-2x canvas.oled { width: 384px; height: 384px; }
-  .opt-notes {
-    width: 100%; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
-    font-size: 12px; color: #c5d0e4;
-  }
-  .opt-notes ul { margin: 4px 0 0; padding-left: 18px; }
-  .opt-notes li { margin-bottom: 4px; }
-  .section-box {
-    margin-top: 26px; background: var(--panel); border: 1px solid var(--border);
-    border-radius: 12px; padding: 18px 20px;
-  }
-  .section-box h2 { margin: 0 0 8px; font-size: 17px; }
-  .dub-note { color: var(--warn); font-size: 12.5px; font-weight: 600; margin-bottom: 10px; }
-  .fm1-map-wrap {
-    background: #0e1219; border: 1px solid #283144; border-radius: 10px;
-    padding: 14px; overflow-x: auto; text-align: center;
-  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:1420px; margin:0 auto; padding:18px 22px 70px; }
+  header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-end; gap:14px; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:14px; }
+  h1 { margin:0 0 4px; font-size:21px; font-weight:800; letter-spacing:-0.01em; }
+  .sub { color:var(--dim); font-size:13px; }
+  .act-btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .btn { background:var(--panel2); color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-size:12.5px; font-weight:700; cursor:pointer; }
+  .btn:hover { border-color:var(--acc); }
+  .btn.live { background:#123426; border-color:var(--ok); color:#a7f3d0; }
+
+  .locked-bar { background:rgba(52,211,153,.10); border:1px solid rgba(52,211,153,.40); border-radius:10px; padding:10px 15px; margin-bottom:14px; font-size:12.8px; color:#c8f7e2; }
+  .locked-bar b { color:#fff; }
+
+  .mode-tabs { display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap; }
+  .mtab { background:var(--panel); color:var(--dim); border:1px solid var(--border); border-radius:9px; padding:8px 15px; font-size:13.5px; font-weight:800; cursor:pointer; }
+  .mtab.on { background:var(--purp); color:#0b0f17; border-color:var(--purp); }
+  .mtab.syn.on { background:var(--acc); color:#0b0f17; border-color:var(--acc); }
+
+  .pill-row { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:12px; }
+  .pill { background:var(--panel); color:var(--dim); border:1px solid var(--border); border-radius:999px; padding:6px 13px; font-size:12.5px; font-weight:750; cursor:pointer; }
+  .pill:hover { color:var(--fg); border-color:#4d5c78; }
+  .pill.on { background:var(--warn); color:#111; border-color:var(--warn); }
+
+  .controls { display:flex; flex-wrap:wrap; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:10px 16px; margin-bottom:18px; }
+  .knob-ctrl { display:flex; flex-direction:column; gap:3px; min-width:140px; flex:1; }
+  .knob-ctrl label { font-size:11.5px; font-weight:750; color:var(--dim); display:flex; justify-content:space-between; }
+  .knob-ctrl label span { color:var(--fg); font-family:ui-monospace,Menlo,monospace; }
+  .knob-ctrl input[type="range"] { width:100%; accent-color:var(--acc); cursor:pointer; }
+
+  .sec-title { font-size:14px; font-weight:800; color:var(--acc); text-transform:uppercase; letter-spacing:.05em; margin:16px 0 10px; display:flex; align-items:center; gap:10px; }
+  .sec-title span.tag { background:rgba(192,132,252,.18); color:#e9d5ff; padding:2px 9px; border-radius:99px; font-size:11px; }
+
+  .grid3 { display:grid; grid-template-columns:repeat(3,minmax(300px,1fr)); gap:16px; margin-bottom:18px; }
+  @media (max-width:1050px) { .grid3 { grid-template-columns:1fr; } }
+  .opt-card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; align-items:center; }
+  .opt-card.newcard { border-color:#463460; background:linear-gradient(180deg,#181c29 0%,#151a24 100%); }
+  .opt-head { width:100%; display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:5px; }
+  .opt-title { font-size:14.5px; font-weight:800; color:#fff; }
+  .badge { font-size:11px; font-weight:750; padding:2px 8px; border-radius:99px; background:#1c2a3a; color:var(--acc); white-space:nowrap; }
+  .badge.newb { background:#351f4d; color:#e9d5ff; }
+  .badge.lock { background:#123828; color:var(--ok); }
+  .opt-desc { width:100%; font-size:12.4px; color:var(--dim); margin:0 0 11px; min-height:38px; }
+  .oled-bezel { background:#000; padding:10px; border-radius:12px; border:2px solid #2e384b; box-shadow:0 14px 30px rgba(0,0,0,.72), inset 0 0 0 1px #10151f; display:inline-block; }
+  canvas.oled { display:block; background:#000; width:336px; height:336px; }
+  .size-real canvas.oled { width:154px; height:154px; }
+  .size-1x canvas.oled { width:240px; height:240px; }
+  .size-2x canvas.oled { width:384px; height:384px; }
+  .opt-notes { width:100%; margin-top:10px; padding-top:8px; border-top:1px solid var(--border); font-size:12px; color:#c8d3e6; }
+  .opt-notes ul { margin:3px 0 0; padding-left:18px; }
+  .opt-notes li { margin-bottom:3px; }
+  .hidden { display:none !important; }
 </style>
 </head>
 <body>
 <div class="wrap" id="appRoot">
   <header>
     <div>
-      <h1>bobOS V08 — 240×240 Elektron OLED Redesign Mocks</h1>
-      <div class="sub">True 240×240 monochrome 1-pixel render simulation • Zero overlapping double-graphs • Compare all 3 options live across all 9 machines + DUBCHRD + FLTR|AMP</div>
+      <h1>bobOS V08 — 6-Concept Drum Studio &amp; Locked 3×-Clarity Synth / FLTR | AMP Preview</h1>
+      <div class="sub"><b>Layout A (Big Bold Elektron)</b> locked across all screens &middot; <b>3× Super-Sampled Antialiased Clarity</b> &middot; Compare <b>6 concepts per drum</b> + verify your locked Synths &amp; fixed full-width <b>FLTR | AMP</b>!</div>
     </div>
     <div class="act-btns">
-      <button class="btn live" id="btnPlay">Playing Beat (Live)</button>
-      <button class="btn" id="btnTrig">Trigger Note / Hit</button>
+      <button class="btn live" id="btnPlay">Auto-Beat: ON</button>
+      <button class="btn" id="btnTrig">Hit / Play Note</button>
       <button class="btn" id="btnZoom">Zoom: 1.4×</button>
     </div>
   </header>
 
-  <div class="pill-row" id="machTabs"></div>
-
-  <div class="controls">
-    <div class="knob-ctrl"><label id="lblK1">K1 <span id="valK1">50</span></label><input type="range" id="slK1" min="0" max="100" value="50"></div>
-    <div class="knob-ctrl"><label id="lblK2">K2 <span id="valK2">50</span></label><input type="range" id="slK2" min="0" max="100" value="50"></div>
-    <div class="knob-ctrl"><label id="lblK3">K3 <span id="valK3">50</span></label><input type="range" id="slK3" min="0" max="100" value="50"></div>
-    <div class="knob-ctrl"><label id="lblK4">K4 <span id="valK4">50</span></label><input type="range" id="slK4" min="0" max="100" value="50"></div>
-    <div class="knob-ctrl" style="max-width:190px;"><label>Preset / Algo <span id="valAlgo">0</span></label><input type="range" id="slAlgo" min="0" max="7" value="0"></div>
+  <div class="locked-bar">
+    <b>Locked Decisions Applied Here:</b>
+    &nbsp;1) <b>Layout A: Big Bold Elektron</b> (50+ readable 14px top pill, 15px preset, 8 live track bars, 19px jumbo values) &nbsp;&bull;&nbsp;
+    2) <b>SCW Synths (086–117):</b> <code>TUNE | DETUNE | SUB | BIT</code> &nbsp;&bull;&nbsp;
+    3) <b>Synths &amp; FLTR | AMP:</b> <b>Elektron 3D</b> for <code>SCW / VA-POLY / DUBCHRD / WAVESCW</code>, and <b>Studio Scope</b> for <code>BASS303 / FLTR / AMP</code> (with <code>AMP</code> mock 100% FIXED: live <code>ATK / DEC / REL / DRIVE</code>, smooth zero-cliff curve, <code>INF</code> sustain plateau, matching Studio Scope grid!)
   </div>
 
-  <div class="grid3">
-    <div class="opt-card">
-      <div class="opt-head">
-        <div class="opt-title">Option 1: Hero Live Scope + Micro Strip</div>
-        <span class="badge">Fastest (~3.5 ms)</span>
-      </div>
-      <p class="opt-desc">Full 88-px 1-pixel live oscilloscope is the star on every synth/drum. A crisp 22-px dedicated parameter strip sits cleanly below it (zero overlap!). SCWs replace the static block with the full 110-px live waveform.</p>
-      <div class="oled-bezel"><canvas class="oled" id="cv1" width="240" height="240"></canvas></div>
-      <div class="opt-notes" id="note1"></div>
-    </div>
-
-    <div class="opt-card">
-      <div class="opt-head">
-        <div class="opt-title">Option 2: Full-Height Living Instrument</div>
-        <span class="badge">Syntakt / OP-1 Vibe</span>
-      </div>
-      <p class="opt-desc">One full 110-px high-density living visual custom-built for each engine — no split boxes! Every graphic directly pulses, bends, and breathes live with audio energy and K1–K4 movement.</p>
-      <div class="oled-bezel"><canvas class="oled" id="cv2" width="240" height="240"></canvas></div>
-      <div class="opt-notes" id="note2"></div>
-    </div>
-
-    <div class="opt-card">
-      <div class="opt-head">
-        <div class="opt-title">Option 3: Live Wave Over Ghost Blueprint</div>
-        <span class="badge rec">Recommended (~4.8 ms)</span>
-      </div>
-      <p class="opt-desc">Best of both worlds: full 110-px razor-sharp live audio waveform gliding over a subtle 16%-dim instrument blueprint that brightens to 78% whenever you turn K1–K4 (zero clutter, max pixel density).</p>
-      <div class="oled-bezel"><canvas class="oled" id="cv3" width="240" height="240"></canvas></div>
-      <div class="opt-notes" id="note3"></div>
-    </div>
+  <div class="mode-tabs">
+    <button class="mtab on" id="tabDrums">1. Compare 6 Drum Concepts (Original 3 + 3 Brand-New Each!)</button>
+    <button class="mtab syn" id="tabSynths">2. Preview Locked 3×-Clarity Synths &amp; Fixed Full-Width FLTR | AMP</button>
   </div>
 
-  <div class="section-box">
-    <h2>FM-1 Complete Labeled Hardware Reference (For Beginner Test Sheets)</h2>
-    <div class="sub" style="margin-bottom:12px;">We will embed this exact interactive hardware diagram at the top of the next beginner test sheet so anyone picking up the FM-1 immediately sees M1–M4, K1–K4, all buttons, W1–W16 white keys, and BK1–BK11 black keys.</div>
-    <div class="fm1-map-wrap">
-      <svg viewBox="0 0 980 340" width="940" height="326" style="max-width:100%; height:auto;" xmlns="http://www.w3.org/2000/svg">
-        <rect x="8" y="8" width="964" height="324" rx="18" fill="#181d27" stroke="#3c485e" stroke-width="2"/>
-        <!-- Left 4 Knobs M1..M4 -->
-        <text x="86" y="34" fill="#67e8f9" font-size="12" font-weight="700" text-anchor="middle" font-family="sans-serif">LEFT KNOBS (M1–M4)</text>
-        <g font-family="sans-serif" text-anchor="middle">
-          <circle cx="48" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="48" y="78" fill="#fff" font-size="11" font-weight="700">M1</text><text x="48" y="108" fill="#cbd5e1" font-size="10">MASTER VOL</text>
-          <circle cx="124" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="124" y="78" fill="#fff" font-size="11" font-weight="700">M2</text><text x="124" y="108" fill="#cbd5e1" font-size="10">SELECT</text>
-          <circle cx="48" cy="148" r="22" fill="#232b3a" stroke="#fbbf24" stroke-width="2"/><text x="48" y="152" fill="#fff" font-size="11" font-weight="700">M3</text><text x="48" y="182" fill="#fde68a" font-size="10">PRESETS (TRK)</text>
-          <circle cx="124" cy="148" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="124" y="152" fill="#fff" font-size="11" font-weight="700">M4</text><text x="124" y="182" fill="#a7f3d0" font-size="10">ALGO / SMP</text>
-        </g>
-
-        <!-- Center OLED -->
-        <rect x="184" y="26" width="164" height="164" rx="8" fill="#000" stroke="#52607a" stroke-width="2"/>
-        <text x="266" y="104" fill="#fff" font-size="13" font-weight="700" text-anchor="middle" font-family="monospace">240×240 OLED</text>
-        <text x="266" y="122" fill="#8e9bb2" font-size="10.5" text-anchor="middle" font-family="monospace">LIVE DASHBOARD</text>
-
-        <!-- Right 4 Sound Knobs K1..K4 -->
-        <text x="530" y="34" fill="#a7f3d0" font-size="12" font-weight="700" text-anchor="middle" font-family="sans-serif">SOUND KNOBS (K1–K4 — Match Bottom 4 Labels on Screen)</text>
-        <g font-family="sans-serif" text-anchor="middle">
-          <circle cx="410" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="410" y="78" fill="#fff" font-size="12" font-weight="700">K1</text>
-          <circle cx="490" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="490" y="78" fill="#fff" font-size="12" font-weight="700">K2</text>
-          <circle cx="570" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="570" y="78" fill="#fff" font-size="12" font-weight="700">K3</text>
-          <circle cx="650" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="650" y="78" fill="#fff" font-size="12" font-weight="700">K4</text>
-        </g>
-
-        <!-- Page & Transport Buttons -->
-        <text x="665" y="120" fill="#cbd5e1" font-size="11" font-weight="700" text-anchor="middle" font-family="sans-serif">PAGE &amp; TRANSPORT BUTTONS</text>
-        <g font-family="sans-serif" font-size="10" font-weight="700" text-anchor="middle">
-          <rect x="372" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="399" y="146" fill="#fff">HOME</text>
-          <rect x="432" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="459" y="146" fill="#fff">SEQ</text>
-          <rect x="492" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="519" y="146" fill="#fff">TRACKS</text>
-          <rect x="552" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="579" y="146" fill="#fff">ENV</text>
-          <rect x="612" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="639" y="146" fill="#fff">LFO</text>
-          <rect x="672" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="699" y="146" fill="#fff">FX</text>
-          <rect x="732" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="759" y="146" fill="#fff">ARP</text>
-          <rect x="792" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="819" y="146" fill="#fff">GLO</text>
-          <rect x="852" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="879" y="146" fill="#fff">SAVE</text>
-
-          <rect x="372" y="162" width="66" height="26" rx="5" fill="#2a2235" stroke="#c084fc"/><text x="405" y="179" fill="#e9d5ff">EDIT</text>
-          <rect x="446" y="162" width="66" height="26" rx="5" fill="#133529" stroke="#34d399"/><text x="479" y="179" fill="#a7f3d0">PLAY</text>
-          <rect x="520" y="162" width="66" height="26" rx="5" fill="#3a1922" stroke="#fb7185"/><text x="553" y="179" fill="#fecdd3">REC</text>
-          <rect x="610" y="162" width="60" height="26" rx="5" fill="#242e42" stroke="#94a3b8"/><text x="640" y="179" fill="#fff">OCT-</text>
-          <rect x="678" y="162" width="60" height="26" rx="5" fill="#242e42" stroke="#94a3b8"/><text x="708" y="179" fill="#fff">OCT+</text>
-        </g>
-
-        <!-- 27-Key Keybed (W1..W16 + BK1..BK11) -->
-        <text x="490" y="212" fill="#fde68a" font-size="11.5" font-weight="700" text-anchor="middle" font-family="sans-serif">27-KEY KEYBED: WHITE KEYS (W1–W16 = Steps / Notes) • BLACK KEYS (BK1–BK8 = Tracks 1–8 • BK9 = Sound Menu • BK10 = Roll • BK11 = Piano)</text>
-        <g id="svgKeys" font-family="sans-serif" font-weight="700" text-anchor="middle"></g>
-      </svg>
+  <!-- ================= VIEW 1: 6 CONCEPTS PER DRUM ================= -->
+  <div id="viewDrums">
+    <div class="pill-row" id="drumPills"></div>
+    <div class="controls">
+      <div class="knob-ctrl"><label id="dlbl0">K1 <span id="dval0">50</span></label><input type="range" id="dsl0" min="0" max="100" value="50"></div>
+      <div class="knob-ctrl"><label id="dlbl1">K2 <span id="dval1">50</span></label><input type="range" id="dsl1" min="0" max="100" value="50"></div>
+      <div class="knob-ctrl"><label id="dlbl2">K3 <span id="dval2">50</span></label><input type="range" id="dsl2" min="0" max="100" value="50"></div>
+      <div class="knob-ctrl"><label id="dlbl3">K4 <span id="dval3">50</span></label><input type="range" id="dsl3" min="0" max="100" value="50"></div>
     </div>
+
+    <div class="sec-title">Original 3 Concepts (Upgraded to 3× Antialiased Clarity in Layout A)</div>
+    <div class="grid3" id="drumGridTop"></div>
+
+    <div class="sec-title">3 Brand-New Concepts <span class="tag">NEW IDEAS 4 · 5 · 6</span></div>
+    <div class="grid3" id="drumGridBot"></div>
+  </div>
+
+  <!-- ================= VIEW 2: LOCKED SYNTHS + FIXED FLTR / AMP ================= -->
+  <div id="viewSynths" class="hidden">
+    <div class="controls">
+      <div class="knob-ctrl"><label id="slbl0">K1 (CUT/POS/ATK) <span id="sval0">42</span></label><input type="range" id="ssl0" min="0" max="100" value="42"></div>
+      <div class="knob-ctrl"><label id="slbl1">K2 (RES/DET/DEC) <span id="sval1">64</span></label><input type="range" id="ssl1" min="0" max="100" value="64"></div>
+      <div class="knob-ctrl"><label id="slbl2">K3 (ENV/SUB/REL) <span id="sval2">52</span></label><input type="range" id="ssl2" min="0" max="100" value="52"></div>
+      <div class="knob-ctrl"><label id="slbl3">K4 (DRV/CH/MRPH) <span id="sval3">58</span></label><input type="range" id="ssl3" min="0" max="100" value="58"></div>
+    </div>
+    <div class="sec-title">Elektron 3D Horizon (Locked for SCW, VA-POLY, DUBCHRD)</div>
+    <div class="grid3" id="synGridTop"></div>
+    <div class="sec-title">Studio Scope (Locked for BASS303, Full-Width FLTR, &amp; FIXED Full-Width AMP!)</div>
+    <div class="grid3" id="synGridBot"></div>
   </div>
 </div>
 
 <script>
 (function () {
-  var MACHINES = [
+  var DRUMS = [
     {
-      id: "dtsmp_smp", tab: "M0: DT-SMP (Sample)", trk: 4, name: "DT-SMP", algoLabel: "001 909 PUNCH", tag: "BD 22K",
-      knobs: ["TUNE", "START", "LEN", "BIT"], defs: [50, 0, 99, 0], algos: ["001 909 PUNCH","018 808 SNARE","043 909 OH","065 ZAP PERC","076 SUB DROP","082 BREAK LOOP","084 CHORD STAB","085 VOX CHOP"],
-      isScw: false, isSmp: true,
-      notes: [
-        ["Clean 110-px peak silhouette with crisp START/LEN brackets & sweeping live playhead.","Identical high-contrast Digitakt workflow — zero clutter."],
-        ["Same clean 110-px trim waveform with glowing live playhead & animated amplitude flash on hit.","Turns into full 110-px locked single-cycle wave automatically on SCWs."],
-        ["Full 110-px trim waveform for one-shots; automatically switches to full 110-px live SCW scope on SCWs!","START/LEN brackets stay razor-sharp at 1-px density."]
+      id: "hh", tab: "HH-METL (808 Hat)", trk: 3, mach: "HH-METL", preset: "808 HAT",
+      knobs: ["TUNE", "RATIO", "GRIT", "DECAY"], defs: [50, 48, 38, 44],
+      styles: [
+        { title: "1. Spinning 6-Spoke Cymbal", badge: "Original · OP-1", desc: "Top-down metallic cymbal orb! 6 frequency spokes spread with RATIO, rings shimmer with GRIT, and outer halo blooms with DECAY.", notes: ["Bold iconic centerpiece filling 100% of canvas", "Instant visual recognition as a hi-hat"] },
+        { title: "2. Mirrored Hat Spectrogram", badge: "Original · Scope", desc: "Centered mirrored metallic spires + sparkling overtone cloud surging top & bottom on every hit.", notes: ["Pro analyzer precision", "Dramatic full-height transient bounce"] },
+        { title: "3. 3D Crystalline 6-Wave Lattice", badge: "Original · Elektron 3D", desc: "6 intersecting metallic standing waves weaving & sparkling like a cymbal under a strobe light.", notes: ["Matches Elektron 3D synth aesthetic", "Silky 3× antialiased interference shimmer"] },
+        { title: "4. Clashing Hi-Hat Plates", badge: "NEW · OP-1 Mechanical", isNew: true, desc: "Side-view hi-hat on a clutch rod! Tight closed click at low DECAY; top plate literally LIFTS OPEN as you raise DECAY & sprays metallic sparks!", notes: ["Super fun & playful — visually shows Closed vs Open hat!", "TUNE tilts pitch shimmer; GRIT sparks between plates"] },
+        { title: "5. Chladni Harmonic Star-Web", badge: "NEW · Geometric Art", isNew: true, desc: "Hypnotic rotating 6-point metallic star polygon (real vibrating cymbal Chladni geometry!) morphing with RATIO & shattering bright on GRIT!", notes: ["Looks unbelievable on a high-contrast monochrome OLED", "Every knob dramatically transforms the sacred geometry"] },
+        { title: "6. Polar Metallic Radar Scope", badge: "NEW · Tech Radar", isNew: true, desc: "Full-canvas circular frequency radar! 6 glowing metallic frequency blips orbit at RATIO angles & shoot razor-sharp radial spikes on every hit!", notes: ["Ultra-crisp Elektron / military-tech aesthetic", "DECAY extends the glowing radar sweep persistence trail"] }
       ]
     },
     {
-      id: "dtsmp_scw", tab: "M0: DT-SMP (SCW Organ)", trk: 4, name: "DT-SMP", algoLabel: "100 SCW ORGAN", tag: "SCW LOOP",
-      knobs: ["TUNE", "START", "LEN", "BIT"], defs: [50, 0, 100, 0], algos: ["086 SCW SINE","092 SCW SAW","096 SCW ACID","100 SCW ORGAN","104 SCW BELL","108 SCW FORMANT","112 SCW METAL","117 SCW SUB"],
-      isScw: true, isSmp: true,
-      notes: [
-        ["FIXES M3-UX-01 6B: Removes the giant static white block completely!","Full 110-px zero-crossing live oscilloscope fills the entire canvas cleanly."],
-        ["Full 110-px living single-cycle waveform that morphs & ripples live as you play and filter.","Zero static white blob behind it."],
-        ["Subtle 16%-dim SCW reference cycle behind a bright 100% live zero-crossing audio trace.","Zero visual mud — you see raw cycle vs filtered live output instantly!"]
+      id: "clap", tab: "SD-CLAP (909 Clap)", trk: 2, mach: "SD-CLAP", preset: "909 CLAP",
+      knobs: ["TUNE", "SNAP", "NOISE", "DECAY"], defs: [44, 48, 64, 58],
+      styles: [
+        { title: "1. 4-Ring Radial Clap Explosion", badge: "Original · OP-1", desc: "Fires 4 staggered expanding shock-rings (1→2→3→4 in real time!) + sparkling burst particles flying outward with DECAY.", notes: ["You literally SEE the 4 staggered 909 clap hits!", "SNAP controls spacing between the 4 shock rings"] },
+        { title: "2. Live-Playhead 4-Burst Waterfall", badge: "Original · Scope", desc: "Animated playhead sweeps left→right across 4 shimmering transient bursts + full-width sparkling noise tail.", notes: ["Pro DAW transient view brought to life", "Tail stretches cleanly across 100% width at DECAY=100"] },
+        { title: "3. 4 Sequential 3D Clap Cards", badge: "Original · Elektron 3D", desc: "4 bold 3D burst panels flash sequentially 1→2→3→4, launching a rippling 3D reverb wave to the right edge.", notes: ["Tactile hardware pad energy", "Crisp 3D perspective depth"] },
+        { title: "4. Colliding Sonic Clap Plates", badge: "NEW · OP-1 Mechanical", isNew: true, desc: "Two bold symmetric acoustic plates slam inward from Left & Right to clap together 4 rapid staggered times at center, firing a huge mirrored reverb cloud!", notes: ["Unmistakably a handclap — super playful & punchy!", "SNAP controls the 4 micro-bounce timing; DECAY blooms the cloud"] },
+        { title: "5. 4-Lane Staggered Pulse Matrix", badge: "NEW · Studio Lanes", isNew: true, desc: "4 stacked studio lanes (one per 909 clap tap!) launching blazing light comets at staggered SNAP offsets with glowing shimmering tails!", notes: ["Super clear visual explanation of how a 909 clap works!", "All 4 lanes fill the entire middle canvas evenly"] },
+        { title: "6. 4-Pulse Acoustic Reverb Prism", badge: "NEW · Geometric 3D", isNew: true, desc: "Expanding 4-layer geometric diamond bursts open in 4 micro-snaps at center, illuminating receding 3D reverb chamber walls outward!", notes: ["Razor-sharp monochrome luxury", "DECAY visibly expands the glowing 3D room chamber"] }
       ]
     },
     {
-      id: "bd", tab: "M1: BD-ANLG", trk: 1, name: "BD-ANLG", algoLabel: "909 PUNCH", tag: "DRUM",
-      knobs: ["TUNE", "SWEEP", "CLICK", "DECAY"], defs: [45, 55, 42, 54], algos: ["909 PUNCH","808 LONG","RUMBLE","HARD TECH","PLASTIC","SUB SINE","KNOCK","GABBER"],
-      notes: [
-        ["88-px live kick waveform showing real pitch-drop cycles + compact 22-px pitch-envelope strip below.","Zero double-graph confusion."],
-        ["Full 110-px living pitch-sweep + body envelope curve that fires a bright animated shockwave on every kick hit!","CLICK flashes the leading spike; DECAY stretches the tail live."],
-        ["16%-dim pitch-envelope blueprint (brightens when turning K1–K4) with 100%-bright live kick waveform riding over it.","Crystal-clear pitch drop AND real audio punch in one unified box."]
+      id: "bd", tab: "BD-ANLG (909 Kick)", trk: 1, mach: "BD-ANLG", preset: "909 PUNCH",
+      knobs: ["TUNE", "SWEEP", "CLICK", "DECAY"], defs: [45, 58, 48, 56],
+      styles: [
+        { title: "1. Pulsing Subwoofer Cone", badge: "Original · OP-1", desc: "Center dust-cap slams outward on every kick hit, blasting expanding concentric bass shockwaves across the entire screen!", notes: ["Iconic subwoofer thump", "CLICK flashes center spike; DECAY stretches shockwaves"] },
+        { title: "2. Pitch-Drop Kick Scope", badge: "Original · Scope", desc: "Real cycle-compressed kick waveform: tight pitch-drop cycles on the left smoothly open into huge full-height sub waves on the right.", notes: ["Shows exact real kick physics at 3× clarity", "SWEEP & DECAY visibly sculpt every wave cycle"] },
+        { title: "3. 3D Seismic Bass-Drop Ribbons", badge: "Original · Elektron 3D", desc: "5 stacked receding horizon ribbons slam downward like a club bass drop and ripple outward on every kick!", notes: ["Massive visual punch", "Matches Elektron 3D synth aesthetic seamlessly"] },
+        { title: "4. Kick Drum Cutaway & Beater", badge: "NEW · OP-1 Mechanical", isNew: true, desc: "Side-profile bass drum shell + animated felt beater mallet that physically STRIKES the flexing drumhead, launching rolling sub pressure arcs right!", notes: ["Pure Teenage Engineering charm!", "CLICK flashes beater impact; SWEEP deepens head flex"] },
+        { title: "5. Rolling Sub Seismograph", badge: "NEW · Studio Pulse", isNew: true, desc: "Live scrolling heartbeat/earthquake seismograph! A blazing CLICK spike erupts then trails into deep oscillating sub-bass waves scrolling across the screen.", notes: ["Ultra-crisp, hypnotic live motion at 60 FPS", "Looks incredible during a fast 4-on-the-floor techno jam"] },
+        { title: "6. 3D Gravity Sub-Funnel", badge: "NEW · Sci-Fi 3D", isNew: true, desc: "Stacked 3D perspective ellipses form a deep gravity well that plunges downward on every kick SWEEP & rebounds with a piercing CLICK laser core!", notes: ["Unbelievably sleek 3D depth on monochrome OLED", "Fills 100% of the canvas with zero clutter"] }
       ]
     },
     {
-      id: "sd", tab: "M2: SD-CLAP", trk: 2, name: "SD-CLAP", algoLabel: "909 CLAP", tag: "DRUM",
-      knobs: ["TUNE", "SNAP", "NOISE", "DECAY"], defs: [50, 48, 62, 54], algos: ["909 SNARE","808 SNARE","TIGHT RIM","909 CLAP","808 CLAP","FAT CRACK","ELECTRO","BRUSH"],
-      notes: [
-        ["88-px live snare/clap burst waveform + compact 22-px 4-tap timing ruler (909=4 ticks, 808=3 ticks).","SNAP visibly spaces the tap ticks apart."],
-        ["Full 110-px animated 4-tap burst timeline (909/808 Clap) or modal shell+wire curve (Snares) — flashes each tap live!","DECAY 0..100 spans the full width (fixes the 50% cap!)."],
-        ["Dim 4-tap / snare blueprint behind the full 110-px live transient waveform.","Turn K1–K4 to pop blueprint bright; hit pad to see real clap burst!"]
-      ]
-    },
-    {
-      id: "hh", tab: "M3: HH-METL", trk: 3, name: "HH-METL", algoLabel: "808 HAT", tag: "DRUM",
-      knobs: ["TUNE", "RATIO", "GRIT", "DECAY"], defs: [50, 46, 26, 36], algos: ["808 HAT","606 METAL","909ISH","COWBELL","CYMBAL","EFM BELL","EFM CLANG","SHAKER"],
-      notes: [
-        ["FIXES M3-SD-01 1A/3A: Completely separates live hi-hat waveform (top 88 px) from 6 metallic oscillator ticks (bottom 22 px)!","Zero overlapping bars + filter curve."],
-        ["Full 110-px 6-Oscillator Spectral Skyline: 6 crisp 1-px metallic needles that spread (RATIO), add harmonics (GRIT), and bounce LIVE on every hat hit!","No overlapping decay curve — tail shows cleanly as needle falloff."],
-        ["Dim 6-needle metallic harmonic map (pops bright when turning TUNE/RATIO/GRIT) with bright 110-px live shimmer wave sweeping across!","Super readable, zero overlapping double-graphs."]
-      ]
-    },
-    {
-      id: "b303", tab: "M4: BASS303", trk: 5, name: "BASS303", algoLabel: "303 SAW", tag: "SYNTH",
-      knobs: ["WAVE", "CUTOFF", "RESO", "ENVMOD"], defs: [18, 36, 62, 68], algos: ["303 SAW","303 SQR","303 SUB","303 HLLW","MOOG SAW","MOOG DUL","MOOG SUB","REESE"],
-      notes: [
-        ["88-px live acid squelch oscilloscope (you literally see the resonant ripples!) + clean 22-px filter cutoff/res indicator bar.","Removes the weird floating horizontal line from M3-303-01 1B!"],
-        ["Full 110-px living 18 dB Diode / 24 dB Moog Ladder Curve whose resonant peak BOUNCES live right across the screen on every note + Accent!","Cutoff & EnvMod show as a clean shaded sweep zone beneath the curve."],
-        ["Dim 18 dB/24 dB ladder response curve (pops bright when sweeping CUT/RES/ENVMOD) with 100%-bright live acid waveform gliding across!","Peak visibly squelches AND audio trace shows real harmonics."]
-      ]
-    },
-    {
-      id: "va", tab: "M6: VA-POLY", trk: 6, name: "VA-POLY", algoLabel: "JUNO SAW", tag: "SYNTH",
-      knobs: ["SHAPE", "DETUNE", "SUB/NZ", "CHORUS"], defs: [32, 26, 22, 48], algos: ["JUNO SAW","PWM PAD","SUPR DET","PROPH 5T","SYNC LD","POLY BRS","WARM STR","BELL SAW"],
-      notes: [
-        ["FIXES M3-VA-01 1B/2B: Full 88-px live poly chord waveform + sleek 22-px detune-spread & chorus-width micro-meter (no ugly side bars!).","1-px razor-sharp trace."],
-        ["Full 110-px 3-Layer Detuned Ribbon Wave: 3 living 1-px ribbons fan apart dramatically with DETUNE, reshape smoothly with SHAPE, and shimmer with CHORUS!","Zero boxy side bars — pure living analog elegance."],
-        ["Dim dual-osc detune blueprint (brightens on K1–K4) behind the full 110-px live stereo-shimmer waveform!","Instantly shows both osc structure AND real chord harmonics."]
-      ]
-    },
-    {
-      id: "dub", tab: "M7: DUBCHRD (3 New Mocks!)", trk: 7, name: "DUBCHRD", algoLabel: "MINOR 7", tag: "SYNTH",
-      knobs: ["VOICING", "WAVE", "DETUNE", "MORPH"], defs: [14, 38, 34, 42], algos: ["MINOR 7","MIN 9","MAJ 7","DOM 7","SUS4","5TH RAVE","ORGAN","CLUSTER"],
-      notes: [
-        ["DUBCHRD MOCK A (Keyboard Matrix + Hero Wave): 82-px live chord oscilloscope on top + crisp 28-px 2-octave mini-keyboard below highlighting the exact 4 active chord notes as you turn K1 VOICING!","Zero ugly bar graph — instantly musical!"],
-        ["DUBCHRD MOCK B (4-Voice Stacked Chord Ribbons): 4 stacked 1-px living ribbons spaced vertically by exact semitone intervals — literally SEE the chord open & invert as you turn VOICING, morph saw->organ on WAVE, spread on DETUNE, and glow through the LP->BP spotlight on MORPH!","Zero bar graph — looks like a boutique synth!"],
-        ["DUBCHRD MOCK C (Mini-Keyboard + Harmonic Arcs + Live Wave): Crisp 2-octave mini-keyboard at bottom lighting up the 4 active notes + subtle chord-interval arcs behind the full-height bright live chord wave!","Best clarity for beginners AND pros — shows exact notes AND live audio!"]
-      ]
-    },
-    {
-      id: "fm", tab: "M5: FM-4OP", trk: 8, name: "FM-4OP", algoLabel: "2X2 EPNO", tag: "SYNTH",
-      knobs: ["RATIOS", "TIMBRE", "HARM FB", "MOD DEC"], defs: [12, 48, 36, 46], algos: ["STACK 4","2X2 EPNO","BELL PLK","3M BRASS","DX BASS","ORGAN 4","GLAS PAD","FEEDBACK"],
-      notes: [
-        ["88-px live FM waveform (watch harmonic complexity bloom & decay live!) + crisp 22-px 4-op carrier/mod chain strip below.","Always shows which ops are carriers vs modulators."],
-        ["Full 110-px Digitone 4-Op Routing Blueprint: OP1–OP4 nodes with animated signal-flow pulses glowing in real time as TIMBRE & MOD DEC sweep!","Distinct visual topology for all 8 FM algorithms."],
-        ["Dim 4-Op Digitone routing graph (pops bright on algo/knob turns) with bright 110-px live FM oscilloscope riding smoothly in front!","Instant routing clarity + glassy live waveform."]
-      ]
-    },
-    {
-      id: "wave", tab: "M8: WAVESCW", trk: 8, name: "WAVESCW", algoLabel: "PPG DIGI", tag: "SYNTH",
-      knobs: ["POS", "FOLD", "WARP", "SUB"], defs: [24, 28, 18, 22], algos: ["BASIC","FORMANT","PPG DIGI","ORG BELL","ACID WT","PWM TBL","METALLIC","SCW BANK"],
-      notes: [
-        ["88-px live wavetable audio oscilloscope + compact 22-px 16-frame wavetable position ruler with fold/warp indicator.","Super clean & zero aliasing."],
-        ["Full 110-px 3-Slice 3D Wavetable Horizon (PPG/Serum waterfall): 3 stacked 1-px curves morphing live with POS, skewing with WARP, and folding with FOLD!","Unmistakable wavetable identity at 1-px density."],
-        ["Dim warped/folded target wavetable slice (brightens when turning POS/FOLD/WARP) behind the 100%-bright live audio trace!","Compare raw folded wavetable vs post-filter output live."]
-      ]
-    },
-    {
-      id: "fltr", tab: "ENV: FLTR | AMP", trk: 6, name: "VA-POLY", algoLabel: "FLTR | AMP", tag: "ENV",
-      knobs: ["CUTOFF", "RESO", "F ENV", "TYPE"], defs: [62, 34, 68, 0], algos: ["LP2 12DB","LP4 24DB","BP 12DB","HP2 12DB","DJ FILT","LP2 12DB","LP4 24DB","DJ FILT"],
-      isFltr: true,
-      notes: [
-        ["Full 1-px 116-col ZDF filter curve + 90-col exponential AMP curve with zero tail lag & live moving cutoff/env cursor dot.","Crisp 60 FPS on AC7911B."],
-        ["Same ultra-dense 1-px FLTR | AMP dual-canvas with live audio peak glow pulsing inside the filter passband & AMP envelope.","Instant visual feedback as you hold chords."],
-        ["Same ultra-dense 1-px FLTR | AMP dual-canvas + live moving envelope playhead dot tracing A->D->R in real time!","Fixes M3-UX-01 1B density & M2-BOOT-01 tail smoothness."]
+      id: "sd", tab: "SD-CLAP (909 Snare)", trk: 2, mach: "SD-CLAP", preset: "909 SNARE",
+      knobs: ["TUNE", "SNAP", "NOISE", "DECAY"], defs: [50, 56, 62, 48],
+      styles: [
+        { title: "1. Top-Down Snare & 8 Wires", badge: "Original · OP-1", desc: "Vibrating circular snare head with 8 taut steel snare wires strumming & shimmering wildly across the center.", notes: ["Instant top-down snare recognition", "NOISE intensifies wire buzz; SNAP tightens head"] },
+        { title: "2. Dual-Layer Shell + Wire Scope", badge: "Original · Scope", desc: "Bold pitched drum-shell sine burst overlaid with a live sparkling high-frequency wire sizzle cloud.", notes: ["Crystal-clear studio readout of tone vs noise", "Reacts aggressively on every hit"] },
+        { title: "3. 3D Drum-Shell Shock Ribbons", badge: "Original · Elektron 3D", desc: "Cascading horizontal 3D shock ribbons vibrating edge-to-edge across the entire middle canvas.", notes: ["Bold high-contrast Elektron look", "Stretches cleanly across full width"] },
+        { title: "4. Side-Cutaway Snare & Coils", badge: "NEW · OP-1 Mechanical", isNew: true, desc: "Side-view acoustic snare shell! Top head bows sharply down on hit while coiled steel snare wires underneath rattle & spark with NOISE!", notes: ["Playful mechanical companion to Kick Cutaway & Hi-Hat Clutch!", "You see shell tone AND bottom wire rattle separately"] },
+        { title: "5. Dual-Ring Shell & Spark Halo", badge: "NEW · Geometric Studio", isNew: true, desc: "Vibrating tonal drum-core ring at center surrounded by an electric outer starburst of crackling snare-wire sparks expanding with DECAY!", notes: ["Super crisp, centered, high-energy monochrome art", "SNAP bounces core; NOISE lights up outer starburst"] },
+        { title: "6. Split Dual-Modal Analyzer", badge: "NEW · Pro Analyzer", isNew: true, desc: "Left side displays a big punchy tonal shell resonance peak (TUNE/SNAP); right side blazes with a full-height shimmering wire-noise band!", notes: ["Studio-grade clarity separating body & sizzle", "Fills 100% of canvas height cleanly"] }
       ]
     }
   ];
 
-  /* Chord intervals matching core/mach_dub.c */
-  var DUB_CHORDS = [
-    [[0,3,7,10],[3,7,10,12],[7,10,12,15],[10,12,15,19],[-5,0,3,10],[-2,3,7,12],[0,7,10,15],[0,3,10,19]],
-    [[0,3,7,14],[0,3,10,14],[3,10,14,19],[7,10,14,15],[-5,0,3,14],[0,7,10,14],[3,7,14,17],[0,10,14,19]],
-    [[0,4,7,11],[4,7,11,12],[7,11,12,16],[11,12,16,19],[0,4,11,14],[4,7,11,14],[-5,0,4,11],[0,7,11,16]],
-    [[0,4,7,10],[4,7,10,12],[7,10,12,16],[10,12,16,19],[0,4,10,14],[4,10,14,19],[-5,0,4,10],[0,7,10,16]],
-    [[0,5,7,10],[0,2,7,12],[5,7,10,12],[2,7,12,17],[-5,0,5,10],[0,5,10,14],[0,7,12,17],[5,7,12,19]],
-    [[0,7,12,19],[0,7,14,19],[-5,0,7,12],[0,7,12,24],[0,5,12,19],[-12,0,7,12],[0,7,15,19],[0,7,14,24]],
-    [[0,3,7,12],[3,7,12,15],[7,12,15,19],[0,4,7,12],[0,3,7,10],[0,5,7,12],[-5,0,3,12],[0,7,12,15]],
-    [[0,1,7,10],[0,3,6,10],[0,6,7,13],[0,2,3,10],[-6,0,1,7],[0,1,6,12],[0,3,7,13],[0,6,10,13]]
+  var SYNTH_CARDS = [
+    { id: "scw",  trk: 4, mach: "DT-SMP",  preset: "100 SCW ORGAN", knobs: ["TUNE", "DETUNE", "SUB", "BIT"],      title: "1. DT-SMP SCW (Elektron 3D + DETUNE/SUB)", badge: "LOCKED · Elektron 3D", desc: "3-slice 3×-smooth SCW horizon + live pulsing -1 oct SUB wave! K2 DETUNE fans slices apart; K3 SUB lifts sub bass!" },
+    { id: "va",   trk: 6, mach: "VA-POLY", preset: "JUNO SAW",      knobs: ["SHAPE", "DETUNE", "SUB/NZ", "CHORUS"], title: "2. VA-POLY (Elektron 3D 5-Layer Waterfall)", badge: "LOCKED · Elektron 3D", desc: "Centered full-height 5-layer analog supersaw waterfall exploding with brightness & amplitude when played!" },
+    { id: "dub",  trk: 7, mach: "DUBCHRD", preset: "MINOR 7",       knobs: ["VOICING", "WAVE", "DETUNE", "MORPH"],  title: "3. DUBCHRD (Elektron 3D Auto-Centered!)",   badge: "LOCKED · Elektron 3D", desc: "4 auto-centered 3D chord ribbons + receding dub-echo trails — NEVER shoves to the top as VOICING changes!" },
+    { id: "b303", trk: 5, mach: "BASS303", preset: "303 SAW",       knobs: ["WAVE", "CUTOFF", "RESO", "ENVMOD"],    title: "4. BASS303 (Studio Scope + Live Spectrum)", badge: "LOCKED · Studio Scope", desc: "3× antialiased 18 dB Diode / 24 dB Moog analyzer with live passband spectrum bars & zero-stutter cutoff beam!" },
+    { id: "fltr", trk: 5, mach: "FILTER",  preset: "T5 BASS303",    knobs: ["CUTOFF", "RESO", "F.ENV", "TYPE"],     title: "5. ENV → FLTR (Full-Width 232px Scope!)",   badge: "LOCKED · Studio Scope", isPage: true, pageTab: 0, desc: "Full-width 232px FabFilter-style analyzer with dB/Hz grid, live reacting spectrum bars & glowing F.ENV sweep beacon!" },
+    { id: "amp",  trk: 5, mach: "AMP",     preset: "T5 BASS303",    knobs: ["ATK", "DEC", "REL", "DRIVE"],          title: "6. ENV → AMP (FIXED Full-Width 232px!)",    badge: "FIXED · Studio Scope", isPage: true, pageTab: 1, desc: "Matches FLTR seamlessly! Live ATK/DEC/REL/DRIVE, zero jagged left line, smooth INF sustain plateau, stage dividers & glowing playhead!" }
   ];
 
-  var curIdx = 7; /* Open directly on DUBCHRD or user clicks any machine! */
+  var curMode = "drums";
+  var curDrumIdx = 0;
+  var dK = [50, 48, 38, 44];
+  var sK = [42, 64, 52, 58];
   var playing = true;
   var zoomMode = 1;
-  var K = [50, 50, 50, 50];
-  var algo = 0;
-  var knobPulse = 0.0;
-  var hitEnv = 0.85;
-  var hitAge = 0.0;
-  var tSec = 0.0;
+  var tSec = 0, hitAge = 0, clapAge = 0, hitEnv = 0.9;
+  var drumCtxs = [], synCtxs = [];
+  var seisHist = [];
+  for (var sh = 0; sh < 120; sh++) seisHist.push(0);
 
-  var cvs = [document.getElementById("cv1"), document.getElementById("cv2"), document.getElementById("cv3")];
-  var ctxs = [cvs[0].getContext("2d"), cvs[1].getContext("2d"), cvs[2].getContext("2d")];
-  var sls = [document.getElementById("slK1"), document.getElementById("slK2"), document.getElementById("slK3"), document.getElementById("slK4")];
-  var slAlgo = document.getElementById("slAlgo");
+  /* High-DPI 3x-supersampled canvas setup (logical 240x240, internal 720x720 for ultra-crisp rendering!) */
+  function makeCard(parent, title, badge, desc, notes, isNew, isLock) {
+    var card = document.createElement("div");
+    card.className = "opt-card" + (isNew ? " newcard" : "");
+    var bCls = isLock ? "badge lock" : (isNew ? "badge newb" : "badge");
+    card.innerHTML =
+      '<div class="opt-head"><div class="opt-title">' + title + '</div><span class="' + bCls + '">' + badge + '</span></div>' +
+      '<p class="opt-desc">' + desc + '</p>' +
+      '<div class="oled-bezel"><canvas class="oled" width="720" height="720"></canvas></div>' +
+      (notes ? '<div class="opt-notes"><ul>' + notes.map(function (n) { return '<li>' + n + '</li>'; }).join('') + '</ul></div>' : '');
+    parent.appendChild(card);
+    var cv = card.querySelector("canvas");
+    var ctx = cv.getContext("2d");
+    ctx.setTransform(3, 0, 0, 3, 0, 0); /* 3x logical supersampling over exact 240x240 coordinates! */
+    return ctx;
+  }
 
-  /* Build SVG 27-key diagram */
-  (function buildSvgKeys() {
-    var g = document.getElementById("svgKeys");
-    if (!g) return;
-    var ns = "http://www.w3.org/2000/svg";
-    var wNames = ["W1","W2","W3","W4","W5","W6","W7","W8","W9","W10","W11","W12","W13","W14","W15","W16"];
-    var bkPos = [0,1,2, 4,5, 7,8,9, 11,12, 14]; /* F# G# A# C# D# F# G# A# C# D# F# */
-    var bkLbl = ["BK1","BK2","BK3","BK4","BK5","BK6","BK7","BK8","BK9","BK10","BK11"];
-    var bkSub = ["T1","T2","T3","T4","T5","T6","T7","T8","POOL","ROLL","PIANO"];
-    var x0 = 46, kw = 55, i;
-    for (i = 0; i < 16; i++) {
-      var r = document.createElementNS(ns, "rect");
-      r.setAttribute("x", x0 + i * kw); r.setAttribute("y", 222);
-      r.setAttribute("width", kw - 3); r.setAttribute("height", 96); r.setAttribute("rx", 4);
-      r.setAttribute("fill", "#eef2f7"); r.setAttribute("stroke", "#475569");
-      g.appendChild(r);
-      var t = document.createElementNS(ns, "text");
-      t.setAttribute("x", x0 + i * kw + (kw - 3) / 2); t.setAttribute("y", 308);
-      t.setAttribute("fill", "#0f172a"); t.setAttribute("font-size", "11");
-      t.textContent = wNames[i];
-      g.appendChild(t);
-    }
-    for (i = 0; i < 11; i++) {
-      var bx = x0 + bkPos[i] * kw + kw - 19;
-      var col = i < 8 ? "#1e293b" : (i === 8 ? "#1e3a5f" : (i === 9 ? "#4c1d95" : "#065f46"));
-      var st = i < 8 ? "#67e8f9" : (i === 8 ? "#38bdf8" : (i === 9 ? "#c084fc" : "#34d399"));
-      var r2 = document.createElementNS(ns, "rect");
-      r2.setAttribute("x", bx); r2.setAttribute("y", 222);
-      r2.setAttribute("width", 35); r2.setAttribute("height", 58); r2.setAttribute("rx", 4);
-      r2.setAttribute("fill", col); r2.setAttribute("stroke", st); r2.setAttribute("stroke-width", "1.6");
-      g.appendChild(r2);
-      var t1 = document.createElementNS(ns, "text");
-      t1.setAttribute("x", bx + 17.5); t1.setAttribute("y", 246);
-      t1.setAttribute("fill", "#fff"); t1.setAttribute("font-size", "10");
-      t1.textContent = bkLbl[i];
-      g.appendChild(t1);
-      var t2 = document.createElementNS(ns, "text");
-      t2.setAttribute("x", bx + 17.5); t2.setAttribute("y", 265);
-      t2.setAttribute("fill", st); t2.setAttribute("font-size", "8.5");
-      t2.textContent = bkSub[i];
-      g.appendChild(t2);
-    }
-  })();
+  /* Build Drum Pills */
+  var dPills = document.getElementById("drumPills");
+  DRUMS.forEach(function (d, i) {
+    var b = document.createElement("button");
+    b.className = "pill";
+    b.textContent = d.tab;
+    b.onclick = function () { selectDrum(i); };
+    dPills.appendChild(b);
+  });
 
-  function selectMachine(idx) {
-    curIdx = idx;
-    var m = MACHINES[curIdx];
-    algo = 0;
-    slAlgo.value = 0;
+  function selectDrum(idx) {
+    curDrumIdx = idx;
+    var d = DRUMS[idx];
     for (var i = 0; i < 4; i++) {
-      K[i] = m.defs[i];
-      sls[i].value = K[i];
-      document.getElementById("lblK" + (i + 1)).firstChild.textContent = "K" + (i + 1) + " " + m.knobs[i] + " ";
-      document.getElementById("valK" + (i + 1)).textContent = K[i];
+      dK[i] = d.defs[i];
+      document.getElementById("dsl" + i).value = dK[i];
+      document.getElementById("dlbl" + i).firstChild.textContent = "K" + (i + 1) + " " + d.knobs[i] + " ";
+      document.getElementById("dval" + i).textContent = dK[i];
     }
-    document.getElementById("valAlgo").textContent = m.algos[0];
-    var btns = document.querySelectorAll(".mbtn");
-    for (var b = 0; b < btns.length; b++) btns[b].classList.toggle("active", b === idx);
-    for (var o = 0; o < 3; o++) {
-      var ul = "<ul>" + m.notes[o].map(function (s) { return "<li>" + s + "</li>"; }).join("") + "</ul>";
-      document.getElementById("note" + (o + 1)).innerHTML = ul;
-    }
-    hitEnv = 1.0; hitAge = 0.0; knobPulse = 0.6;
+    Array.prototype.forEach.call(dPills.children, function (el, i) { el.classList.toggle("on", i === idx); });
+    var topG = document.getElementById("drumGridTop");
+    var botG = document.getElementById("drumGridBot");
+    topG.innerHTML = ""; botG.innerHTML = "";
+    drumCtxs = [];
+    d.styles.forEach(function (st, si) {
+      drumCtxs.push(makeCard(si < 3 ? topG : botG, st.title, st.badge, st.desc, st.notes, !!st.isNew, false));
+    });
+    hitAge = 0; clapAge = 0; hitEnv = 1.0;
   }
 
-  /* Build machine tabs */
-  (function buildTabs() {
-    var row = document.getElementById("machTabs");
-    for (var i = 0; i < MACHINES.length; i++) {
-      (function (idx) {
-        var b = document.createElement("button");
-        b.className = "mbtn" + (MACHINES[idx].id === "dub" || MACHINES[idx].id === "dtsmp_scw" ? " special" : "");
-        b.textContent = MACHINES[idx].tab;
-        b.onclick = function () { selectMachine(idx); };
-        row.appendChild(b);
-      })(i);
-    }
+  /* Build Locked Synth + FLTR / AMP Grid */
+  (function buildSynthGrid() {
+    var topS = document.getElementById("synGridTop");
+    var botS = document.getElementById("synGridBot");
+    SYNTH_CARDS.forEach(function (sc, i) {
+      synCtxs.push(makeCard(i < 3 ? topS : botS, sc.title, sc.badge, sc.desc, null, false, true));
+    });
   })();
 
-  for (var ki = 0; ki < 4; ki++) {
-    (function (idx) {
-      sls[idx].oninput = function () {
-        K[idx] = parseInt(this.value, 10);
-        document.getElementById("valK" + (idx + 1)).textContent = K[idx];
-        knobPulse = 1.0;
+  /* Wire Sliders & Tabs */
+  for (var si = 0; si < 4; si++) {
+    (function (k) {
+      document.getElementById("dsl" + k).oninput = function () {
+        dK[k] = parseInt(this.value, 10);
+        document.getElementById("dval" + k).textContent = dK[k];
       };
-    })(ki);
+      document.getElementById("ssl" + k).oninput = function () {
+        sK[k] = parseInt(this.value, 10);
+        document.getElementById("sval" + k).textContent = sK[k];
+      };
+    })(si);
   }
-  slAlgo.oninput = function () {
-    algo = parseInt(this.value, 10);
-    document.getElementById("valAlgo").textContent = MACHINES[curIdx].algos[algo];
-    knobPulse = 1.0; hitEnv = 1.0; hitAge = 0.0;
+
+  document.getElementById("tabDrums").onclick = function () {
+    curMode = "drums";
+    this.classList.add("on");
+    document.getElementById("tabSynths").classList.remove("on");
+    document.getElementById("viewDrums").classList.remove("hidden");
+    document.getElementById("viewSynths").classList.add("hidden");
+  };
+  document.getElementById("tabSynths").onclick = function () {
+    curMode = "synths";
+    this.classList.add("on");
+    document.getElementById("tabDrums").classList.remove("on");
+    document.getElementById("viewSynths").classList.remove("hidden");
+    document.getElementById("viewDrums").classList.add("hidden");
   };
   document.getElementById("btnPlay").onclick = function () {
     playing = !playing;
-    this.textContent = playing ? "Playing Beat (Live)" : "Paused (Idle / Turning Knobs)";
+    this.textContent = playing ? "Auto-Beat: ON" : "Auto-Beat: OFF (Idle)";
     this.classList.toggle("live", playing);
   };
-  document.getElementById("btnTrig").onclick = function () { hitEnv = 1.0; hitAge = 0.0; };
+  document.getElementById("btnTrig").onclick = function () { hitAge = 0; clapAge = 0; hitEnv = 1.0; };
   document.getElementById("btnZoom").onclick = function () {
-    zoomMode = (zoomMode + 1) % 3;
     var root = document.getElementById("appRoot");
-    root.classList.remove("size-1x", "size-2x");
-    if (zoomMode === 0) { root.classList.add("size-1x"); this.textContent = "Zoom: 1.0× (Actual Size)"; }
+    zoomMode = (zoomMode + 1) % 4;
+    root.classList.remove("size-real", "size-1x", "size-2x");
+    if (zoomMode === 0) { root.classList.add("size-real"); this.textContent = "Zoom: ~1.3\" Real Size"; }
     else if (zoomMode === 1) { this.textContent = "Zoom: 1.4×"; }
-    else { root.classList.add("size-2x"); this.textContent = "Zoom: 1.6× (Large)"; }
+    else if (zoomMode === 2) { root.classList.add("size-2x"); this.textContent = "Zoom: 2.0×"; }
+    else { root.classList.add("size-1x"); this.textContent = "Zoom: 1.0× (240px)"; }
   };
 
-  /* Monochrome OLED pixel helpers */
-  function pxAlpha(ctx, a) {
-    var c = Math.max(0, Math.min(255, Math.round(a * 255)));
-    ctx.fillStyle = "rgb(" + c + "," + c + "," + c + ")";
-    ctx.strokeStyle = "rgb(" + c + "," + c + "," + c + ")";
+  /* ---- SHARED LOCKED LAYOUT A: BIG BOLD ELEKTRON ---- */
+  function col(a) {
+    var v = Math.max(0, Math.min(255, Math.round(a * 255)));
+    return "rgb(" + v + "," + v + "," + v + ")";
   }
-  function box(ctx, x, y, w, h, a, lw) {
-    pxAlpha(ctx, a);
-    var t = lw || 1;
-    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), t);
-    ctx.fillRect(Math.round(x), Math.round(y + h - t), Math.round(w), t);
-    ctx.fillRect(Math.round(x), Math.round(y), t, Math.round(h));
-    ctx.fillRect(Math.round(x + w - t), Math.round(y), t, Math.round(h));
-  }
-  function vspan(ctx, x, y0, y1, a) {
-    var top = Math.min(y0, y1), bot = Math.max(y0, y1);
-    pxAlpha(ctx, a);
-    ctx.fillRect(Math.round(x), Math.round(top), 1, Math.max(1, Math.round(bot - top)));
-  }
-  function txt(ctx, x, y, s, sz, a, align) {
-    pxAlpha(ctx, a);
-    ctx.font = "700 " + sz + "px ui-monospace, Menlo, monospace";
+  function drawTxt(ctx, x, y, s, sz, a, align) {
+    ctx.fillStyle = col(a);
+    ctx.font = "800 " + sz + "px ui-monospace, Menlo, Consolas, monospace";
     ctx.textAlign = align || "left";
     ctx.textBaseline = "top";
-    ctx.fillText(s, Math.round(x), Math.round(y));
+    ctx.fillText(s, x, y);
   }
-  function invPill(ctx, x, y, w, h, s, sz) {
-    pxAlpha(ctx, 1.0);
-    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
-    ctx.fillStyle = "#000";
-    ctx.font = "700 " + sz + "px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(s, Math.round(x + w * 0.5), Math.round(y + h * 0.5 + 0.5));
+  function drawBox(ctx, x, y, w, h, a, lw) {
+    ctx.strokeStyle = col(a);
+    ctx.lineWidth = lw || 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
   }
 
-  /* Synthesize realistic zero-crossing audio waveform per machine */
-  function sampleWave(m, u, env, t) {
-    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
-    var p = u * 2.0; /* 2 full cycles locked at zero-crossing */
-    if (m.id === "dtsmp_scw") {
-      var s = Math.sin(p * Math.PI * 2) * 0.55 + Math.sin(p * Math.PI * 4) * 0.35 + Math.sin(p * Math.PI * 6) * 0.22;
-      if (k3 > 0.05) { var q = Math.max(2, 20 - k3 * 16); s = Math.round(s * q) / q; }
-      return s * env;
-    }
-    if (m.id === "bd") {
-      var ph = u * (2.2 + 6.5 * k1 * Math.exp(-u * 4.5));
-      var w = Math.sin(ph * Math.PI * 2) * Math.exp(-u * (1.2 + (1 - k3) * 3.0));
-      if (u < 0.06) w += (Math.sin(u * 180) * 0.55 * k2);
-      return Math.tanh(w * (1.2 + (algo === 7 ? 2.5 : 0))) * env;
-    }
-    if (m.id === "sd") {
-      var isClap = (algo === 3 || algo === 4);
-      var sp = 0.10 + k1 * 0.12;
-      var nz = Math.sin(u * 412 + t * 50) * Math.cos(u * 197 - t * 33);
-      if (isClap) {
-        var e = 0;
-        if (u < sp) e = Math.exp(-u * 35);
-        else if (u < sp * 2) e = Math.exp(-(u - sp) * 35);
-        else if (algo === 3 && u < sp * 3) e = Math.exp(-(u - sp * 2) * 35);
-        else e = Math.exp(-(u - (algo === 3 ? sp * 3 : sp * 2)) * (1.8 + (1 - k3) * 7));
-        return nz * e * (0.65 + 0.35 * k2) * env;
-      }
-      var body = Math.sin(u * Math.PI * 10) * Math.exp(-u * 6);
-      return (body * 0.55 + nz * Math.exp(-u * (2 + (1 - k3) * 6)) * k2) * env;
-    }
-    if (m.id === "hh") {
-      var f1 = 17 + k0 * 18, sp2 = 1 + k1 * 0.8;
-      var sig = 0;
-      var rats = [1, 1.447, 1.617, 1.926, 2.503, 2.664];
-      for (var r = 0; r < 6; r++) sig += ((Math.sin(u * f1 * rats[r] * sp2 + t * 18) > 0) ? 1 : -1) / 6;
-      sig += Math.sin(u * 319 + t * 70) * k2 * 0.45;
-      return sig * Math.exp(-u * (6.5 - 5.5 * k3)) * env;
-    }
-    if (m.id === "b303") {
-      var saw = 2 * ((p % 1 + 1) % 1) - 1;
-      var sq = ((p % 1) < (0.2 + 0.3 * k0)) ? 0.85 : -0.85;
-      var base = saw * (1 - k0 * 0.6) + sq * (k0 * 0.6);
-      var fRes = 4 + k1 * 14 + k3 * 8 * env;
-      var ring = Math.sin(u * fRes * Math.PI * 2) * k2 * 0.65 * Math.exp(-((p % 1)) * 2.4);
-      return Math.tanh((base * (0.45 + 0.55 * k1) + ring) * 1.15) * env;
-    }
-    if (m.id === "va") {
-      var det = k1 * 0.14;
-      var s0 = 2 * (((p) % 1 + 1) % 1) - 1;
-      var s1 = 2 * (((p * (1 + det) + t * 0.4) % 1 + 1) % 1) - 1;
-      var pw = (((p * (1 - det * 0.7)) % 1) < (0.15 + 0.7 * k0)) ? 0.8 : -0.8;
-      var sub = (((p * 0.5) % 1) < 0.5 ? 1 : -1) * k2 * 0.45;
-      return ((s0 * 0.45 + s1 * 0.35 + pw * 0.35) + sub) * 0.72 * env;
-    }
-    if (m.id === "dub") {
-      var inv = Math.min(7, Math.floor(k0 * 7.99));
-      var notes = DUB_CHORDS[algo][inv];
-      var sum = 0;
-      for (var n = 0; n < 4; n++) {
-        var rFreq = Math.pow(2, notes[n] / 12) * (1 + (n - 1.5) * k2 * 0.015);
-        var ph2 = u * 1.5 * rFreq + n * 0.17 + t * 0.2 * k2;
-        var sw = 2 * ((ph2 % 1 + 1) % 1) - 1;
-        var org = Math.sin(ph2 * Math.PI * 2 + 0.35 * Math.sin(ph2 * Math.PI * 4));
-        sum += (sw * (1 - k1) + org * k1) * 0.28;
-      }
-      return Math.tanh(sum * (1.0 + k3 * 0.7)) * env;
-    }
-    if (m.id === "fm") {
-      var idxA = k1 * 2.4 * (0.25 + 0.75 * env);
-      var mod = Math.sin(p * (1 + Math.floor(k0 * 5)) * Math.PI * 2 + k2 * 0.8 * Math.sin(p * 4 * Math.PI * 2));
-      return Math.sin(p * Math.PI * 2 + idxA * mod) * env;
-    }
-    /* WAVESCW */
-    var wmid = 0.50 * Math.pow(2, -k2 * 2.4);
-    var p1 = (p % 1 + 1) % 1;
-    var wp = (p1 < wmid) ? (p1 * 0.5 / wmid) : (0.5 + (p1 - wmid) * 0.5 / (1 - wmid));
-    var wv = Math.sin(wp * Math.PI * 2) * (1 - k0 * 0.5) + Math.sin(wp * (2 + k0 * 6) * Math.PI * 2) * (0.3 + k0 * 0.5);
-    if (k1 > 0.02) wv = wv * (1 - k1 * 0.65) + Math.sin(wv * (1 + k1 * 3.5) * Math.PI * 0.7) * k1 * 0.85;
-    wv += Math.sin(p * Math.PI) * k3 * 0.35;
-    return Math.tanh(wv * 0.9) * env;
-  }
-
-  function drawScope(ctx, x, y, w, h, m, env, alpha, fillAlpha) {
-    var cy = y + h * 0.5, cols = Math.floor(w - 8), py = cy;
-    for (var i = 0; i < cols; i++) {
-      var u = i / (cols - 1);
-      var v = sampleWave(m, u, env, tSec);
-      var yy = cy - Math.max(-1, Math.min(1, v)) * (h * 0.43);
-      var ya = i > 0 ? Math.min(py, yy) : yy;
-      var yb = i > 0 ? Math.max(py, yy) : yy;
-      if (fillAlpha > 0 && Math.abs(yy - cy) > 1) vspan(ctx, x + 4 + i, Math.min(yy, cy), Math.max(yy, cy), fillAlpha);
-      vspan(ctx, x + 4 + i, ya - 0.6, yb + 0.8, alpha);
-      py = yy;
-    }
-  }
-
-  function drawMiniKeyboard(ctx, x, y, w, h, notes, alpha) {
-    /* 2-octave crisp monochrome keyboard (24 semitones: -5..+19 -> 14 white keys) */
-    var isBlack = [0,1,0,1,0,0,1,0,1,0,1,0];
-    var wIdx = [0,0,1,1,2,3,3,4,4,5,5,6];
-    var whiteW = w / 14;
-    var activeSet = {};
-    for (var n = 0; n < notes.length; n++) activeSet[notes[n] + 5] = true;
-    /* Draw 14 white keys */
-    for (var wi = 0; wi < 14; wi++) {
-      var kx = x + wi * whiteW;
-      box(ctx, kx, y, whiteW + 0.5, h, alpha * 0.42, 1);
-    }
-    /* Highlight active white keys */
-    for (var s = 0; s < 24; s++) {
-      if (!activeSet[s] || isBlack[s % 12]) continue;
-      var oct = Math.floor(s / 12), pos = oct * 7 + wIdx[s % 12];
-      if (pos >= 0 && pos < 14) {
-        pxAlpha(ctx, alpha);
-        ctx.fillRect(Math.round(x + pos * whiteW + 2), Math.round(y + 2), Math.max(2, Math.round(whiteW - 4)), Math.round(h - 4));
-      }
-    }
-    /* Draw black keys + highlight active black keys */
-    for (var s2 = 0; s2 < 24; s2++) {
-      if (!isBlack[s2 % 12]) continue;
-      var oct2 = Math.floor(s2 / 12), wpos = oct2 * 7 + wIdx[s2 % 12];
-      var bkx = x + (wpos + 1) * whiteW - whiteW * 0.34;
-      var bkw = whiteW * 0.68, bkh = h * 0.58;
-      ctx.fillStyle = "#000";
-      ctx.fillRect(Math.round(bkx), Math.round(y), Math.round(bkw), Math.round(bkh));
-      if (activeSet[s2]) {
-        pxAlpha(ctx, alpha);
-        ctx.fillRect(Math.round(bkx + 1), Math.round(y + 1), Math.max(2, Math.round(bkw - 2)), Math.round(bkh - 2));
-      } else {
-        box(ctx, bkx, y, bkw, bkh, alpha * 0.55, 1);
-      }
-    }
-  }
-
-  function drawBlueprint(ctx, m, bx, by, bw, bh, alpha, liveEnv) {
-    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
-    var flr = by + bh - 5, mid = by + bh * 0.5;
-    var i;
-    if (m.id === "dtsmp_scw") {
-      var py0 = mid;
-      for (i = 0; i < 216; i++) {
-        var u0 = i / 215;
-        var s0 = Math.sin(u0 * Math.PI * 2) * 0.55 + Math.sin(u0 * Math.PI * 4) * 0.35 + Math.sin(u0 * Math.PI * 6) * 0.22;
-        var yy0 = mid - s0 * (bh * 0.38);
-        vspan(ctx, bx + 6 + i, Math.min(py0, yy0), Math.max(py0, yy0) + 1, alpha);
-        py0 = yy0;
-      }
-      return;
-    }
-    if (m.id === "bd") {
-      var py = by + 10;
-      for (i = 0; i < 216; i++) {
-        var u = i / 215;
-        var pdrop = Math.exp(-u * (1.8 + (1 - k3) * 4.0)) * (0.3 + 0.7 * k1);
-        var snap = (i < 12) ? k2 * 0.35 * (1 - i / 12) : 0;
-        var wave = Math.sin(u * (12 + k1 * 22) - tSec * 12) * 0.08 * liveEnv * pdrop;
-        var h = Math.max(0, Math.min(1, pdrop + snap + wave)) * (bh - 14);
-        var y = flr - h;
-        vspan(ctx, bx + 6 + i, y, flr, alpha * 0.22);
-        vspan(ctx, bx + 6 + i, Math.min(py, y) - 0.6, Math.max(py, y) + 0.8, alpha);
-        py = y;
-      }
-      return;
-    }
-    if (m.id === "sd") {
-      var isClap = (algo === 3 || algo === 4);
-      var nt = (algo === 4) ? 3 : 4;
-      if (isClap) {
-        var sp = 14 + k1 * 18;
-        for (i = 0; i < 216; i++) {
-          var t1 = Math.floor(sp), t2 = Math.floor(sp * 2), t3 = Math.floor(sp * 3), env = 0;
-          if (i < t1) env = Math.exp(-i * 0.16);
-          else if (i < t2) env = Math.exp(-(i - t1) * 0.16);
-          else if (nt === 4 && i < t3) env = Math.exp(-(i - t2) * 0.16);
-          else env = Math.exp(-(i - (nt === 4 ? t3 : t2)) * (0.008 + (1 - k3) * 0.055));
-          var h2 = env * (0.6 + 0.4 * k2) * (bh - 14);
-          var isPk = (i === 0 || i === t1 || i === t2 || (nt === 4 && i === t3));
-          vspan(ctx, bx + 6 + i, flr - h2, flr, isPk ? alpha : alpha * 0.58);
-        }
-      } else {
-        var py2 = flr;
-        for (i = 0; i < 216; i++) {
-          var u2 = i / 215;
-          var sh = Math.exp(-u2 * 7) * (0.75 - 0.3 * k1);
-          var wr = Math.exp(-u2 * (1.2 + (1 - k3) * 5)) * k2 * 0.85;
-          var y2 = flr - Math.min(1, sh + wr) * (bh - 14);
-          vspan(ctx, bx + 6 + i, y2, flr, alpha * 0.2);
-          vspan(ctx, bx + 6 + i, Math.min(py2, y2) - 0.6, Math.max(py2, y2) + 0.8, alpha);
-          py2 = y2;
-        }
-      }
-      return;
-    }
-    if (m.id === "hh") {
-      /* 6 crisp 1-px Spectral Needles + sideband shimmer (NO overlapping filter curve!) */
-      var r6 = [0.06, 0.21, 0.34, 0.51, 0.70, 0.86];
-      var tuneS = k0 * 0.20, spr = 0.55 + 0.45 * k1;
-      for (i = 0; i < 6; i++) {
-        var ux = Math.min(0.93, Math.max(0.05, 0.04 + tuneS + r6[i] * spr * 0.76));
-        var cx = bx + 10 + ux * (bw - 24);
-        var amp = (0.35 + 0.65 * ((i & 1) ? k2 : k3)) * (0.35 + 0.65 * liveEnv);
-        var nh = Math.max(8, (bh - 18) * amp);
-        pxAlpha(ctx, alpha);
-        ctx.fillRect(Math.round(cx), Math.round(flr - nh), 3, Math.round(nh));
-        ctx.fillRect(Math.round(cx - 2), Math.round(flr - nh - 2), 7, 2);
-        if (k2 > 0.08) {
-          var sb = nh * k2 * 0.72;
-          vspan(ctx, cx - 5, flr - sb, flr, alpha * 0.52);
-          vspan(ctx, cx + 6, flr - sb * 0.85, flr, alpha * 0.52);
-        }
-      }
-      /* Clean decay length tick on bottom edge */
-      pxAlpha(ctx, alpha * 0.55);
-      ctx.fillRect(Math.round(bx + 8), Math.round(flr + 1), Math.round((bw - 16) * (0.1 + 0.9 * k3)), 2);
-      return;
-    }
-    if (m.id === "b303") {
-      var cutEff = Math.min(0.95, k1 + k3 * 0.45 * liveEnv);
-      var slope = (algo >= 4) ? 68 : 30;
-      var py3 = flr;
-      for (i = 0; i < 216; i++) {
-        var u3 = i / 215, d = u3 - cutEff;
-        var lp = d <= 0 ? 0.54 : 0.54 / (1 + d * d * slope);
-        var pk = k2 * 0.46 / (1 + d * d * 190);
-        var y3 = flr - Math.min(1, lp + pk) * (bh - 12);
-        vspan(ctx, bx + 6 + i, y3, flr, alpha * 0.18);
-        vspan(ctx, bx + 6 + i, Math.min(py3, y3) - 0.8, Math.max(py3, y3) + 0.8, alpha);
-        py3 = y3;
-      }
-      /* Subtle shaded cutoff-to-envmod range tick along floor (no stray top line!) */
-      var c0 = bx + 6 + k1 * 214, c1 = bx + 6 + Math.min(0.98, k1 + k3 * 0.45) * 214;
-      pxAlpha(ctx, alpha * 0.65);
-      ctx.fillRect(Math.round(c0), Math.round(flr - 2), Math.max(2, Math.round(c1 - c0)), 3);
-      return;
-    }
-    if (m.id === "va") {
-      /* 3-Layer Detuned Analog Ribbons (NO side bar graphs!) */
-      var layers = [
-        { off: 0, a: alpha, ph: 0 },
-        { off: -k1 * 18, a: alpha * 0.55, ph: 0.15 + tSec * (0.3 + k3 * 1.2) },
-        { off: k1 * 18, a: alpha * 0.45, ph: -0.15 - tSec * (0.25 + k3 * 1.1) }
-      ];
-      for (var l = 0; l < 3; l++) {
-        var py4 = mid;
-        for (i = 0; i < 216; i++) {
-          var ph4 = (i / 215) * 2.5 + layers[l].ph * 0.2;
-          var w4 = ((ph4 % 1) + 1) % 1;
-          var sw4 = (w4 < (0.15 + 0.7 * k0)) ? (1 - 2 * w4) : (2 * w4 - 1);
-          var y4 = mid + layers[l].off * 0.45 - sw4 * (bh * 0.30);
-          vspan(ctx, bx + 6 + i, Math.min(py4, y4) - 0.6, Math.max(py4, y4) + 0.8, layers[l].a);
-          py4 = y4;
-        }
-      }
-      return;
-    }
-    if (m.id === "dub") {
-      /* 4-Voice Stacked Isometric Chord Ribbons spaced by EXACT chord intervals! */
-      var inv = Math.min(7, Math.floor(k0 * 7.99));
-      var notes = DUB_CHORDS[algo][inv];
-      for (var v = 0; v < 4; v++) {
-        var normNote = (notes[v] + 12) / 36; /* map -12..+24 cleanly into box height */
-        var cyv = flr - 12 - normNote * (bh - 28);
-        var pyv = cyv;
-        var vAlpha = alpha * (0.55 + 0.45 * (v === 0 ? 1 : liveEnv));
-        for (i = 0; i < 216; i++) {
-          var phv = (i / 215) * (1.8 + normNote * 2.2) + v * 0.23 + tSec * (0.4 + k2 * 1.5);
-          var frac = ((phv % 1) + 1) % 1;
-          var swv = 2 * frac - 1;
-          var orgv = Math.sin(frac * Math.PI * 2);
-          var sig = swv * (1 - k1) + orgv * k1;
-          var yv = cyv - sig * (8 + 6 * liveEnv);
-          vspan(ctx, bx + 6 + i, Math.min(pyv, yv) - 0.5, Math.max(pyv, yv) + 0.7, vAlpha);
-          pyv = yv;
-        }
-      }
-      /* Morph spotlight band along top */
-      var mx = bx + 8 + k3 * (bw - 44);
-      pxAlpha(ctx, alpha * 0.85);
-      ctx.fillRect(Math.round(mx), Math.round(by + 5), 28, 3);
-      return;
-    }
-    if (m.id === "fm") {
-      var carM = [1,5,1,1,1,15,13,3][algo];
-      var lnkM = [7,5,3,6,3,0,1,6][algo];
-      for (i = 0; i < 4; i++) {
-        var ox = bx + 14 + i * 53, oy = by + 30;
-        var isCar = (carM >> i) & 1;
-        var lv = isCar ? (0.4 + 0.6 * liveEnv) : ((i === 1 ? k1 : (i === 2 ? k2 : k3)) * (0.3 + 0.7 * liveEnv));
-        var fh = Math.max(4, lv * 40);
-        pxAlpha(ctx, alpha * (isCar ? 0.35 : 0.22));
-        ctx.fillRect(Math.round(ox + 2), Math.round(oy + 44 - fh), 34, Math.round(fh));
-        box(ctx, ox, oy, 38, 46, alpha * (isCar ? 1.0 : 0.65), isCar ? 2 : 1);
-        txt(ctx, ox + 19, oy + 18, "OP" + (i + 1), 10, alpha, "center");
-        if (i < 3 && ((lnkM >> i) & 1)) {
-          pxAlpha(ctx, alpha * 0.85);
-          ctx.fillRect(Math.round(ox + 38), Math.round(oy + 22), 15, 2);
-        }
-      }
-      if (algo === 2 || algo === 3 || algo === 4 || algo === 7) {
-        pxAlpha(ctx, alpha * 0.75);
-        ctx.fillRect(Math.round(bx + 33), Math.round(by + 18), 160, 2);
-      }
-      return;
-    }
-    /* WAVESCW: 3-Slice 3D Wavetable Horizon! */
-    var wmid = 0.50 * Math.pow(2, -k2 * 2.4);
-    for (var sl = 2; sl >= 0; sl--) {
-      var scy = mid - 18 + sl * 18;
-      var slA = sl === 0 ? alpha : (sl === 1 ? alpha * 0.48 : alpha * 0.24);
-      var posOff = Math.min(1, k0 + sl * 0.14);
-      var pys = scy;
-      for (i = 0; i < 216; i++) {
-        var ps = i / 215;
-        var wps = (ps < wmid) ? (ps * 0.5 / wmid) : (0.5 + (ps - wmid) * 0.5 / (1 - wmid));
-        var ss = Math.sin(wps * Math.PI * 2) * (1 - posOff * 0.55) + Math.sin(wps * (2 + posOff * 6) * Math.PI * 2) * (0.25 + posOff * 0.55);
-        if (k1 > 0.02) ss = ss * (1 - k1 * 0.65) + Math.sin(ss * (1 + k1 * 3.5) * Math.PI * 0.7) * k1 * 0.85;
-        var ys = scy - ss * (bh * 0.26);
-        vspan(ctx, bx + 6 + i, Math.min(pys, ys) - 0.6, Math.max(pys, ys) + 0.8, slA);
-        pys = ys;
-      }
-    }
-  }
-
-  function drawCommonFrame(ctx, m) {
+  function drawLayoutA(ctx, info, K, env) {
     ctx.fillStyle = "#000";
     ctx.fillRect(0, 0, 240, 240);
-
-    if (m.isFltr) {
-      txt(ctx, 6, 6, "T6 VA-POLY", 12, 0.95, "left");
-      txt(ctx, 234, 8, "ENV", 10, 0.65, "right");
-      invPill(ctx, 36, 26, 78, 15, "FLTR", 10);
-      box(ctx, 126, 26, 78, 15, 0.45, 1);
-      txt(ctx, 165, 29, "AMP", 10, 0.65, "center");
-      pxAlpha(ctx, 0.28); ctx.fillRect(4, 44, 232, 1);
+    var cy = 48, ch = 126;
+    if (info.isPage) {
+      drawTxt(ctx, 6, 3, info.pageTab === 0 ? "FILTER" : "AMP", 16, 1.0, "left");
+      drawTxt(ctx, 234, 5, "T" + info.trk + " BASS303", 13.5, 0.85, "right");
+      drawTxt(ctx, 60, 25, "FLTR", 13.5, info.pageTab === 0 ? 1.0 : 0.42, "center");
+      drawTxt(ctx, 180, 25, "AMP", 13.5, info.pageTab === 1 ? 1.0 : 0.42, "center");
+      ctx.fillStyle = col(0.28); ctx.fillRect(4, 42, 232, 1);
+      ctx.fillStyle = col(1.0); ctx.fillRect(info.pageTab === 0 ? 6 : 124, 40, 110, 3);
+      cy = 46; ch = 128;
     } else {
-      invPill(ctx, 4, 2, 104, 19, "T" + m.trk + " " + m.name, 11);
-      txt(ctx, 146, 6, "120 BPM", 11, 0.92, "center");
-      if (playing && (tSec % 0.5) < 0.14) { pxAlpha(ctx, 1.0); ctx.fillRect(112, 9, 5, 5); }
-      box(ctx, 184, 2, 52, 19, 0.82, 1);
-      txt(ctx, 210, 6, "PAT A", 10, 0.94, "center");
-      pxAlpha(ctx, 0.28); ctx.fillRect(4, 23, 232, 1);
+      ctx.fillStyle = col(1.0); ctx.fillRect(4, 2, 116, 21);
+      drawTxt(ctx, 62, 5, "T" + info.trk + " " + info.mach, 13.5, 0.0, "center");
+      drawTxt(ctx, 152, 5, "120", 14.5, 0.96, "center");
+      if (hitAge < 0.14 && playing) { ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(127, 12, 3.2, 0, Math.PI * 2); ctx.fill(); }
+      drawBox(ctx, 182, 2, 54, 21, 0.85, 1.4);
+      drawTxt(ctx, 209, 5, "PAT A", 12.5, 0.98, "center");
+      ctx.fillStyle = col(0.28); ctx.fillRect(4, 25, 232, 1);
+      /* Giant 15px Preset + 8 live activity bars + GR */
+      drawTxt(ctx, 6, 29, info.preset, 14.5, 1.0, "left");
+      for (var t = 0; t < 8; t++) {
+        var tx = 140 + t * 10, sel = (t + 1 === info.trk);
+        var act = sel ? env : (t === 0 && playing ? env * 0.65 : 0.14);
+        drawBox(ctx, tx, 30, 8, 13, sel ? 1.0 : 0.40, sel ? 1.5 : 1);
+        ctx.fillStyle = col(sel ? 0.98 : 0.60);
+        var fh = Math.round(act * 9);
+        if (fh > 0) ctx.fillRect(tx + 2, 41 - fh, 4, fh);
+      }
+      drawBox(ctx, 223, 30, 13, 13, 0.55, 1);
+      if (playing && env > 0.25) { ctx.fillStyle = col(0.92); ctx.fillRect(225, 32, Math.round(9 * env * 0.72), 9); }
+      ctx.fillStyle = col(0.26); ctx.fillRect(4, 46, 232, 1);
+    }
+    /* Bottom 50+ Readable Jumbo K1..K4 Strip */
+    ctx.fillStyle = col(0.38); ctx.fillRect(4, 177, 232, 1);
+    var TYPE_NM = ["LP2", "LP4", "BP", "HP2", "DJ"];
+    for (var i = 0; i < 4; i++) {
+      var kx = 30 + i * 60, v = K[i];
+      ctx.fillStyle = col(0.24); ctx.fillRect(kx - 26, 182, 52, 3);
+      ctx.fillStyle = col(1.0); ctx.fillRect(kx - 26, 181, Math.max(2, Math.round(52 * v / 100)), 5);
+      drawTxt(ctx, kx, 192, info.knobs[i], 11.2, 0.80, "center");
+      var vs = (info.id === "fltr" && i === 3) ? TYPE_NM[Math.min(4, Math.floor(v / 21))]
+             : (info.id === "amp" && i === 1 && v >= 95) ? "INF"
+             : (info.id === "scw" && i === 0) ? ((v >= 50 ? "+" : "") + Math.round((v - 50) * 24 / 50))
+             : String(v);
+      drawTxt(ctx, kx, 211, vs, 19, 1.0, "center");
+    }
+    var r = { x: 4, y: cy, w: 232, h: ch };
+    drawBox(ctx, r.x, r.y, r.w, r.h, 0.28, 1);
+    return r;
+  }
 
-      /* Zone 2: 1..8 VU boxes */
-      for (var i = 0; i < 8; i++) {
-        var tx = 4 + i * 23.5;
-        var picked = (i + 1 === m.trk);
-        var vu = picked ? hitEnv * 0.9 : (playing && i === 0 ? Math.max(0, 1 - ((tSec * 2) % 1) * 2.5) : 0.08);
-        if (vu > 0.65 && picked) {
-          pxAlpha(ctx, 0.95); ctx.fillRect(Math.round(tx), 25, 21, 17);
-          ctx.fillStyle = "#000"; ctx.font = "700 10px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "top";
-          ctx.fillText(String(i + 1), Math.round(tx + 10.5), 29);
-        } else {
-          if (vu > 0.04) {
-            var fh = 13 * vu;
-            pxAlpha(ctx, 0.42); ctx.fillRect(Math.round(tx + 2), Math.round(40 - fh), 17, Math.round(fh));
+  /* ---- RENDER 6 DRUM CONCEPTS ---- */
+  function renderDrum(ctx, id, style, r, K, env) {
+    var x0 = r.x, y0 = r.y, w = r.w, h = r.h, cx = x0 + w * 0.5, cy = y0 + h * 0.5;
+    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
+    var vu = playing ? env : 0.16;
+    var i, l, px;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+
+    if (id === "hh") {
+      var R6 = [0.06, 0.21, 0.34, 0.51, 0.70, 0.86];
+      if (style === 0) {
+        /* 1. Spinning 6-Spoke Cymbal */
+        var maxR = h * 0.45, baseR = maxR * (0.48 + 0.34 * k3 + 0.16 * vu);
+        for (l = 0; l < 3; l++) {
+          var rr = baseR * (0.55 + l * 0.24) + Math.sin(tSec * 14 + l) * (1.5 + k2 * 3.5) * vu;
+          ctx.strokeStyle = col(l === 2 ? (0.42 + 0.58 * vu) : 0.36); ctx.lineWidth = l === 2 ? 1.8 : 1.0;
+          ctx.beginPath(); ctx.arc(cx, cy, Math.max(4, rr), 0, Math.PI * 2); ctx.stroke();
+        }
+        for (i = 0; i < 6; i++) {
+          var ang = (R6[i] * (0.6 + k1 * 1.4) + tSec * (0.25 + k0 * 0.8)) * Math.PI * 2;
+          var spR = baseR * (0.72 + 0.30 * ((i & 1) ? k2 : vu));
+          ctx.strokeStyle = col(0.55 + 0.45 * vu); ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * 8, cy + Math.sin(ang) * 8);
+          ctx.lineTo(cx + Math.cos(ang) * spR, cy + Math.sin(ang) * spR); ctx.stroke();
+          ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(cx + Math.cos(ang) * spR, cy + Math.sin(ang) * spR, 2.5 + k2 * 1.8, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = col(0.95); ctx.beginPath(); ctx.arc(cx, cy, 4.5 + vu * 2.5, 0, Math.PI * 2); ctx.fill();
+      } else if (style === 1) {
+        /* 2. Mirrored Hat Spectrogram */
+        ctx.fillStyle = col(0.16); ctx.fillRect(x0 + 4, cy, w - 8, 1);
+        for (i = 0; i < 6; i++) {
+          var u = Math.min(0.94, 0.06 + k0 * 0.16 + R6[i] * (0.55 + 0.45 * k1) * 0.78);
+          var sx = x0 + 8 + u * (w - 16);
+          var spH = (h * 0.44) * (0.38 + 0.62 * vu) * (0.65 + 0.35 * ((i & 1) ? k2 : k3));
+          for (var s = -4; s <= 4; s++) {
+            var sh = spH * Math.exp(-s * s * 0.18) * (0.55 + 0.45 * Math.sin(tSec * 28 + i * 3 + s));
+            ctx.fillStyle = col(s === 0 ? 1.0 : (0.18 + 0.34 * k2));
+            ctx.fillRect(sx + s * 3 - (s === 0 ? 1.2 : 0.5), cy - sh, s === 0 ? 2.4 : 1.0, sh * 2);
           }
-          box(ctx, tx, 25, 21, 17, picked ? 1.0 : 0.42, picked ? 2 : 1);
-          txt(ctx, tx + 10.5, 29, String(i + 1), 10, picked ? 1.0 : 0.72, "center");
+        }
+      } else if (style === 2) {
+        /* 3. 3D Crystalline 6-Wave Lattice */
+        for (i = 0; i < 6; i++) {
+          var freq = 1.6 + R6[i] * (2.5 + k1 * 6.5) + k0 * 2.0;
+          var amp = (h * 0.38) * (0.32 + 0.68 * vu) * (0.55 + 0.45 * ((i & 1) ? k2 : k3));
+          ctx.strokeStyle = col(0.28 + (i === 5 ? 0.72 : (i * 0.11)) * (0.5 + 0.5 * vu)); ctx.lineWidth = i >= 4 ? 1.7 : 1.0;
+          ctx.beginPath();
+          for (px = 0; px <= w - 12; px++) {
+            var u2 = px / (w - 12), envW = Math.sin(u2 * Math.PI);
+            var y = cy - Math.sin(u2 * freq * Math.PI * 2 + tSec * (5 + i * 2.5) * (0.4 + k2)) * amp * envW;
+            if (px === 0) ctx.moveTo(x0 + 6 + px, y); else ctx.lineTo(x0 + 6 + px, y);
+          }
+          ctx.stroke();
+        }
+      } else if (style === 3) {
+        /* 4. NEW: Side-View Clashing Hi-Hat Plates on Clutch Rod! */
+        var gap = 2 + k3 * 22 * (0.55 + 0.45 * vu);
+        var tilt = Math.sin(tSec * (28 + k0 * 20)) * (2.5 + k2 * 8.0) * vu;
+        /* Center stand rod + clutch nut */
+        ctx.strokeStyle = col(0.45); ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(cx, y0 + 8); ctx.lineTo(cx, y0 + h - 8); ctx.stroke();
+        ctx.fillStyle = col(0.95); ctx.fillRect(cx - 6, cy - gap - 16, 12, 7);
+        /* Top cymbal (lifts open as DECAY rises!) */
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.moveTo(cx - 88, cy - gap + 6 + tilt);
+        ctx.quadraticCurveTo(cx - 24, cy - gap - 10, cx, cy - gap - 14);
+        ctx.quadraticCurveTo(cx + 24, cy - gap - 10, cx + 88, cy - gap + 6 - tilt);
+        ctx.stroke();
+        /* Bottom cymbal (bowed downward) */
+        ctx.strokeStyle = col(0.76); ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 86, cy + gap - 4 - tilt * 0.5);
+        ctx.quadraticCurveTo(cx, cy + gap + 14, cx + 86, cy + gap - 4 + tilt * 0.5);
+        ctx.stroke();
+        /* Metallic sizzle sparks flashing between plates! */
+        for (i = 0; i < 16; i++) {
+          var sx4 = cx + ((i - 7.5) / 7.5) * 82;
+          var sp = Math.sin(tSec * 42 + i * 2.1) * (4 + gap * 0.7) * vu;
+          var alp4 = (0.2 + 0.8 * vu) * (0.4 + 0.6 * k2);
+          ctx.fillStyle = col(alp4);
+          ctx.beginPath(); ctx.arc(sx4, cy + sp, 1.3 + k1 * 1.5, 0, Math.PI * 2); ctx.fill();
+        }
+        /* Sound wave ripples radiating off cymbal edges */
+        for (l = 1; l <= 2; l++) {
+          var radE = 88 + l * 10 + (1 - vu) * 8;
+          ctx.strokeStyle = col(vu * (0.6 / l)); ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.arc(cx, cy, radE, -0.32, 0.32); ctx.stroke();
+          ctx.beginPath(); ctx.arc(cx, cy, radE, Math.PI - 0.32, Math.PI + 0.32); ctx.stroke();
+        }
+      } else if (style === 4) {
+        /* 5. NEW: Chladni Harmonic Star-Web (Sacred Metallic Geometry!) */
+        var nPts = 6 + Math.round(k1 * 6);
+        var step = Math.max(2, Math.floor(nPts * (0.3 + k2 * 0.25)));
+        var R5 = (h * 0.44) * (0.65 + 0.35 * vu);
+        var rot = tSec * (0.4 + k0 * 1.1);
+        /* Outer shimmer ring */
+        ctx.strokeStyle = col(0.28 + 0.45 * k3 * vu); ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.arc(cx, cy, R5 * (1.0 + 0.08 * vu), 0, Math.PI * 2); ctx.stroke();
+        /* Connecting harmonic star chords */
+        for (l = 0; l < 2; l++) {
+          var rL = l === 0 ? R5 : R5 * (0.52 + 0.25 * k3);
+          ctx.strokeStyle = col(l === 0 ? (0.55 + 0.45 * vu) : 0.40); ctx.lineWidth = l === 0 ? 1.6 : 1.0;
+          ctx.beginPath();
+          for (i = 0; i < nPts; i++) {
+            var a1 = rot * (l === 0 ? 1 : -1.3) + (i / nPts) * Math.PI * 2;
+            var a2 = rot * (l === 0 ? 1 : -1.3) + (((i + step) % nPts) / nPts) * Math.PI * 2;
+            ctx.moveTo(cx + Math.cos(a1) * rL, cy + Math.sin(a1) * rL);
+            ctx.lineTo(cx + Math.cos(a2) * rL, cy + Math.sin(a2) * rL);
+          }
+          ctx.stroke();
+        }
+        /* Glowing vertex nodes */
+        for (i = 0; i < nPts; i++) {
+          var av = rot + (i / nPts) * Math.PI * 2;
+          ctx.fillStyle = col(0.65 + 0.35 * vu);
+          ctx.beginPath(); ctx.arc(cx + Math.cos(av) * R5, cy + Math.sin(av) * R5, 1.8 + k2 * 2.0 * vu, 0, Math.PI * 2); ctx.fill();
+        }
+      } else {
+        /* 6. NEW: Polar Metallic Radar Scope! */
+        var R6r = h * 0.45;
+        ctx.strokeStyle = col(0.22); ctx.lineWidth = 1.0;
+        for (l = 1; l <= 3; l++) { ctx.beginPath(); ctx.arc(cx, cy, R6r * l / 3, 0, Math.PI * 2); ctx.stroke(); }
+        ctx.beginPath(); ctx.moveTo(cx - R6r, cy); ctx.lineTo(cx + R6r, cy); ctx.moveTo(cx, cy - R6r); ctx.lineTo(cx, cy + R6r); ctx.stroke();
+        /* Sweeping radar beam */
+        var swA = tSec * (2.6 + k3 * 2.5);
+        for (l = 0; l < 10; l++) {
+          var ba = swA - l * 0.08 * (0.5 + k3);
+          ctx.strokeStyle = col((1 - l / 10) * (0.28 + 0.55 * vu)); ctx.lineWidth = l === 0 ? 2.0 : 1.2;
+          ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ba) * R6r, cy + Math.sin(ba) * R6r); ctx.stroke();
+        }
+        /* 6 Metallic Frequency Blips shooting radial spikes on hit */
+        for (i = 0; i < 6; i++) {
+          var pa = (R6[i] * (0.7 + k1 * 1.3) + k0 * 0.5) * Math.PI * 2;
+          var pr = R6r * (0.28 + 0.65 * R6[(i + 2) % 6]);
+          var bx = cx + Math.cos(pa) * pr, by = cy + Math.sin(pa) * pr;
+          ctx.strokeStyle = col(0.5 + 0.5 * vu); ctx.lineWidth = 1.6;
+          ctx.beginPath(); ctx.moveTo(cx + Math.cos(pa) * (pr - 8 * vu), cy + Math.sin(pa) * (pr - 8 * vu));
+          ctx.lineTo(cx + Math.cos(pa) * (pr + (8 + 12 * k2) * vu), cy + Math.sin(pa) * (pr + (8 + 12 * k2) * vu)); ctx.stroke();
+          ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(bx, by, 2.2 + vu * 2.2, 0, Math.PI * 2); ctx.fill();
         }
       }
-      txt(ctx, 196, 29, "GR", 8.5, 0.65, "left");
-      box(ctx, 213, 26, 22, 15, 0.45, 1);
-      if (playing) { pxAlpha(ctx, 0.92); ctx.fillRect(215, 28, Math.round(12 * hitEnv), 11); }
-      pxAlpha(ctx, 0.28); ctx.fillRect(4, 44, 232, 1);
-
-      /* Subheader y = 47..63 */
-      txt(ctx, 8, 49, m.algos[algo], 11.5, 0.98, "left");
-      txt(ctx, 232, 50, m.tag, 9.5, 0.68, "right");
+      return;
     }
 
-    /* Zone 4: K1..K4 */
-    pxAlpha(ctx, 0.36); ctx.fillRect(4, 184, 232, 1);
-    for (var k = 0; k < 4; k++) {
-      var cx = 30 + k * 60, bx0 = cx - 25, frac = K[k] / 100;
-      pxAlpha(ctx, 0.28); ctx.fillRect(bx0, 189, 50, 2);
-      if (frac > 0.01) { pxAlpha(ctx, 1.0); ctx.fillRect(bx0, 188, Math.round(50 * frac), 4); }
-      txt(ctx, cx, 198, m.knobs[k], 10, 0.72, "center");
-      var vtxt = String(K[k]);
-      if (m.isFltr && k === 3) vtxt = m.algos[algo].split(" ")[0];
-      else if (m.isSmp && k === 2 && K[k] >= 100) vtxt = "LOOP";
-      else if (m.isSmp && k === 2 && K[k] === 99) vtxt = "FULL";
-      txt(ctx, cx, 214, vtxt, 14, 1.0, "center");
+    if (id === "clap") {
+      var gap = 0.032 + k1 * 0.035;
+      if (style === 0) {
+        /* 1. 4-Ring Radial Clap Explosion */
+        for (i = 0; i < 4; i++) {
+          var age = clapAge - i * gap; if (age < 0) continue;
+          var prog = Math.min(1, age / (0.18 + k3 * 0.45));
+          ctx.strokeStyle = col(Math.max(0, (1 - prog) * (i === 3 ? 1.0 : 0.85))); ctx.lineWidth = i === 3 ? 2.4 : 1.6;
+          ctx.beginPath(); ctx.arc(cx, cy, 7 + prog * (h * 0.46), 0, Math.PI * 2); ctx.stroke();
+        }
+        var tA = Math.max(0, Math.exp(-Math.max(0, clapAge - 3 * gap) * (7.5 - k3 * 5.8)));
+        for (i = 0; i < 24; i++) {
+          var a = (i / 24) * Math.PI * 2 + k0 * 2, rr2 = (14 + ((i * 37) % 40) + clapAge * 140) % (h * 0.46);
+          ctx.fillStyle = col(tA * (0.4 + 0.6 * k2)); ctx.fillRect(cx + Math.cos(a) * rr2, cy + Math.sin(a) * rr2, 2.2, 2.2);
+        }
+        ctx.fillStyle = col(0.5 + 0.5 * vu); ctx.beginPath(); ctx.arc(cx, cy, 4 + vu * 5, 0, Math.PI * 2); ctx.fill();
+      } else if (style === 1) {
+        /* 2. Animated 4-Burst Waterfall */
+        var sp = 14 + k1 * 18, base = sp * 3, phX = Math.min(w - 12, clapAge * (380 - k3 * 160));
+        ctx.fillStyle = col(0.16); ctx.fillRect(x0 + 4, cy, w - 8, 1);
+        for (px = 0; px < w - 12; px += 2) {
+          var ev = px < sp ? Math.exp(-px * 0.16) : px < sp * 2 ? Math.exp(-(px - sp) * 0.16) : px < base ? Math.exp(-(px - sp * 2) * 0.16)
+                 : Math.exp(-((px - base) / Math.max(1, w - 12 - base)) * (6.2 - 5.4 * k3));
+          var gr = 0.58 + 0.42 * Math.sin(px * 1.9 + tSec * 36 * (0.5 + k2));
+          var lit = Math.abs(px - phX) < 18 ? 1.0 : (px <= phX ? 0.65 : 0.22);
+          var hh = ev * gr * (h * 0.44) * (0.5 + 0.5 * k2);
+          ctx.fillStyle = col(lit); ctx.fillRect(x0 + 6 + px, cy - hh, 1.6, hh * 2);
+        }
+        if (playing) { ctx.fillStyle = col(1.0); ctx.fillRect(x0 + 6 + phX, y0 + 5, 2, h - 10); }
+      } else if (style === 2) {
+        /* 3. 4 Sequential 3D Clap Cards */
+        var cardW = 24, cardSp = 12 + k1 * 10;
+        for (i = 0; i < 4; i++) {
+          var cAge = clapAge - i * gap, flash = (cAge >= 0 && cAge < 0.22) ? Math.exp(-cAge * 10) : 0;
+          var cx3 = x0 + 10 + i * cardSp, cy3 = y0 + 14 + i * 5 - flash * 8, ch3 = h - 32 - i * 4;
+          ctx.fillStyle = col(0.14 + flash * 0.80); ctx.fillRect(cx3, cy3, cardW, ch3);
+          drawBox(ctx, cx3, cy3, cardW, ch3, 0.5 + flash * 0.5, flash > 0.3 ? 2 : 1.2);
+        }
+        var ts = x0 + 10 + 3 * cardSp + cardW + 4, tw = Math.max(20, (x0 + w - 8) - ts);
+        for (l = 0; l < 3; l++) {
+          ctx.strokeStyle = col(l === 0 ? (0.55 + 0.45 * vu) : 0.34); ctx.lineWidth = l === 0 ? 2.0 : 1.1;
+          ctx.beginPath();
+          for (px = 0; px <= tw; px++) {
+            var ut = px / tw, eT = Math.exp(-ut * (5.5 - 4.8 * k3)) * (0.45 + 0.55 * vu);
+            var yy = cy + (l - 1) * 14 - Math.sin(ut * 14 - tSec * 22 + l) * (h * 0.30) * eT;
+            if (px === 0) ctx.moveTo(ts + px, yy); else ctx.lineTo(ts + px, yy);
+          }
+          ctx.stroke();
+        }
+      } else if (style === 3) {
+        /* 4. NEW: Colliding Sonic Clap Plates! */
+        var tapIdx = Math.min(3, Math.floor(clapAge / gap));
+        var subT = (clapAge - tapIdx * gap) / gap;
+        var impact = (clapAge < 4 * gap) ? Math.exp(-Math.max(0, subT) * 5) : 0;
+        var sep = (clapAge < 4 * gap) ? (2 + (1 - impact) * 26) : (6 + Math.min(1, (clapAge - 4 * gap) * 3) * 44);
+        /* Symmetric glowing reverb cloud blooming outward after collision! */
+        var cloudA = Math.max(0, Math.exp(-Math.max(0, clapAge - 3 * gap) * (6.0 - k3 * 4.8)));
+        for (px = 4; px < w * 0.46; px += 3) {
+          var un = px / (w * 0.46);
+          var chC = Math.exp(-un * (4.0 - k3 * 3.0)) * (0.5 + 0.5 * Math.sin(px * 1.4 + tSec * 38)) * (h * 0.44) * cloudA * (0.5 + 0.5 * k2);
+          ctx.fillStyle = col(0.26 + 0.55 * cloudA);
+          ctx.fillRect(cx + px, cy - chC, 1.5, chC * 2);
+          ctx.fillRect(cx - px, cy - chC, 1.5, chC * 2);
+        }
+        /* Left & Right Clapping Plates slamming together at center! */
+        ctx.fillStyle = col(0.35 + 0.65 * impact);
+        ctx.fillRect(cx - sep - 10, cy - 36, 8, 72);
+        ctx.fillRect(cx + sep + 2, cy - 36, 8, 72);
+        drawBox(ctx, cx - sep - 10, cy - 36, 8, 72, 1.0, 1.6);
+        drawBox(ctx, cx + sep + 2, cy - 36, 8, 72, 1.0, 1.6);
+        /* Bright center impact lightning bolt */
+        if (impact > 0.25) {
+          ctx.strokeStyle = col(impact); ctx.lineWidth = 2.6;
+          ctx.beginPath(); ctx.moveTo(cx, y0 + 8); ctx.lineTo(cx, y0 + h - 8); ctx.stroke();
+        }
+      } else if (style === 4) {
+        /* 5. NEW: 4-Lane Staggered Pulse Matrix! */
+        for (i = 0; i < 4; i++) {
+          var ly = y0 + 18 + i * ((h - 36) / 3);
+          var age5 = clapAge - i * gap;
+          ctx.fillStyle = col(0.20); ctx.fillRect(x0 + 8, ly, w - 16, 1);
+          if (age5 >= 0) {
+            var pos = Math.min(1.15, age5 / (0.22 + k3 * 0.38));
+            var headX = x0 + 8 + Math.min(1, pos) * (w - 16);
+            var wake = Math.max(0, 1 - pos * 0.85);
+            /* Shimmering noise wave trailing behind comet */
+            ctx.strokeStyle = col(wake * (0.55 + 0.45 * k2)); ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            for (px = 0; px <= headX - (x0 + 8); px += 2) {
+              var dH = (headX - (x0 + 8 + px)) / (w - 16);
+              var amp5 = Math.exp(-dH * (6.5 - k3 * 4.5)) * (10 + k2 * 6) * wake;
+              var y5 = ly - Math.sin(px * 0.45 + tSec * 36 + i * 2) * amp5;
+              if (px === 0) ctx.moveTo(x0 + 8 + px, y5); else ctx.lineTo(x0 + 8 + px, y5);
+            }
+            ctx.stroke();
+            if (pos <= 1.0) { ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(headX, ly, 3.6, 0, Math.PI * 2); ctx.fill(); }
+          }
+        }
+      } else {
+        /* 6. NEW: 4-Pulse Acoustic Reverb Prism! */
+        for (i = 0; i < 4; i++) {
+          var age6 = clapAge - i * gap;
+          var p6 = age6 >= 0 ? Math.min(1, age6 / (0.20 + k3 * 0.42)) : 0;
+          var rx6 = 14 + p6 * (w * 0.44), ry6 = 10 + p6 * (h * 0.44);
+          var al6 = age6 >= 0 ? Math.max(0.12, (1 - p6) * (i === 3 ? 1.0 : 0.85)) : 0.14;
+          ctx.strokeStyle = col(al6); ctx.lineWidth = i === 3 ? 2.4 : 1.5;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - ry6); ctx.lineTo(cx + rx6, cy);
+          ctx.lineTo(cx, cy + ry6); ctx.lineTo(cx - rx6, cy); ctx.closePath(); ctx.stroke();
+        }
+        /* Inner glittering clap core */
+        ctx.fillStyle = col(0.3 + 0.7 * vu);
+        ctx.beginPath(); ctx.moveTo(cx, cy - 10 * vu - 4); ctx.lineTo(cx + 14 * vu + 5, cy);
+        ctx.lineTo(cx, cy + 10 * vu + 4); ctx.lineTo(cx - 14 * vu - 5, cy); ctx.closePath(); ctx.fill();
+      }
+      return;
+    }
+
+    if (id === "bd") {
+      if (style === 0) {
+        /* 1. Pulsing Subwoofer Cone */
+        var maxR2 = h * 0.46;
+        ctx.strokeStyle = col(0.32); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(cx, cy, maxR2, 0, Math.PI * 2); ctx.stroke();
+        for (l = 0; l < 3; l++) {
+          var p = ((hitAge * (2.6 - k3 * 1.4)) + l * 0.33) % 1.0;
+          ctx.strokeStyle = col((1 - p) * (0.45 + 0.55 * vu)); ctx.lineWidth = 1.2 + (1 - p) * 2.2;
+          ctx.beginPath(); ctx.arc(cx, cy, 12 + p * (maxR2 - 10), 0, Math.PI * 2); ctx.stroke();
+        }
+        var capR = 14 + vu * (13 + k1 * 12);
+        ctx.fillStyle = col(0.20 + vu * 0.35); ctx.beginPath(); ctx.arc(cx, cy, capR, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(cx, cy, capR, 0, Math.PI * 2); ctx.stroke();
+      } else if (style === 1) {
+        /* 2. Pitch-Drop Kick Scope */
+        ctx.fillStyle = col(0.16); ctx.fillRect(x0 + 4, cy, w - 8, 1);
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.0; ctx.beginPath();
+        var phase = 0;
+        for (px = 0; px <= w - 12; px++) {
+          var u3 = px / (w - 12); phase += 0.04 + 0.36 * k1 * Math.exp(-u3 * 8.0) + k0 * 0.03;
+          var envK = Math.exp(-u3 * (4.2 - k3 * 3.4)) * (0.62 + 0.38 * vu);
+          var clk = (px < 8) ? (Math.sin(px * 1.9) * k2 * 0.45) : 0;
+          var yk = cy - Math.max(-1, Math.min(1, Math.sin(phase * Math.PI * 2) * envK + clk)) * (h * 0.44);
+          if (px === 0) ctx.moveTo(x0 + 6 + px, yk); else ctx.lineTo(x0 + 6 + px, yk);
+        }
+        ctx.stroke();
+      } else if (style === 2) {
+        /* 3. 3D Seismic Bass-Drop Ribbons */
+        for (l = 4; l >= 0; l--) {
+          var baseY = y0 + 18 + l * ((h - 36) / 4), drop = vu * (14 + k1 * 14) * (1 - l * 0.14);
+          ctx.strokeStyle = col(l === 0 ? 1.0 : (0.24 + (4 - l) * 0.14)); ctx.lineWidth = l === 0 ? 2.2 : 1.2;
+          ctx.beginPath();
+          for (px = 0; px <= w - 12; px += 2) {
+            var u4 = px / (w - 12), bell = Math.exp(-Math.pow((u4 - 0.5) * 3.2, 2));
+            var yy4 = baseY + Math.cos((u4 - 0.5) * (10 + k1 * 12) - hitAge * 16) * bell * drop;
+            if (px === 0) ctx.moveTo(x0 + 6 + px, yy4); else ctx.lineTo(x0 + 6 + px, yy4);
+          }
+          ctx.stroke();
+        }
+      } else if (style === 3) {
+        /* 4. NEW: Kick Drum Cutaway + Striking Felt Beater! */
+        var headX = x0 + 66, flex = vu * (12 + k1 * 14);
+        /* Drum shell cutaway box */
+        ctx.strokeStyle = col(0.55); ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(headX, y0 + 18); ctx.lineTo(x0 + 14, y0 + 18);
+        ctx.lineTo(x0 + 14, y0 + h - 18); ctx.lineTo(headX, y0 + h - 18); ctx.stroke();
+        /* Animated swinging pedal beater! */
+        var swing = (1 - Math.pow(vu, 1.8)) * 0.55;
+        var bPivotX = x0 + 46, bPivotY = y0 + h - 14;
+        var bx = bPivotX + Math.sin(0.28 - swing) * 52, by = bPivotY - Math.cos(0.28 - swing) * 52;
+        ctx.strokeStyle = col(0.9); ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.moveTo(bPivotX, bPivotY); ctx.lineTo(bx, by); ctx.stroke();
+        ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(bx, by, 6, 0, Math.PI * 2); ctx.fill();
+        /* Flexing front resonant drumhead! */
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(headX, y0 + 16);
+        ctx.quadraticCurveTo(headX + flex, cy, headX, y0 + h - 16); ctx.stroke();
+        /* Rolling bass pressure arcs moving right! */
+        for (l = 0; l < 4; l++) {
+          var pr4 = ((hitAge * (2.2 - k3 * 1.1)) + l * 0.25) % 1.0;
+          var ax = headX + 12 + pr4 * (w - 86);
+          ctx.strokeStyle = col((1 - pr4) * (0.45 + 0.55 * vu)); ctx.lineWidth = 2.2 - pr4 * 1.2;
+          ctx.beginPath(); ctx.arc(ax - 24, cy, 34 + pr4 * 26, -0.65, 0.65); ctx.stroke();
+        }
+      } else if (style === 4) {
+        /* 5. NEW: Rolling Sub Seismograph! */
+        ctx.fillStyle = col(0.16); ctx.fillRect(x0 + 4, cy, w - 8, 1);
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        for (px = 0; px < seisHist.length; px++) {
+          var sx5 = x0 + 6 + (px / (seisHist.length - 1)) * (w - 14);
+          var sy5 = cy - seisHist[px] * (h * 0.44);
+          if (px === 0) ctx.moveTo(sx5, sy5); else ctx.lineTo(sx5, sy5);
+        }
+        ctx.stroke();
+        ctx.fillStyle = col(1.0); ctx.beginPath();
+        ctx.arc(x0 + w - 8, cy - seisHist[seisHist.length - 1] * (h * 0.44), 3.2, 0, Math.PI * 2); ctx.fill();
+      } else {
+        /* 6. NEW: 3D Gravity Sub-Funnel! */
+        for (l = 0; l < 6; l++) {
+          var u6 = l / 5;
+          var rx = (w * 0.44) * (1 - u6 * 0.78);
+          var ry = (h * 0.17) * (1 - u6 * 0.65);
+          var ey = y0 + 22 + u6 * (h - 46) + vu * (14 + k1 * 18) * u6;
+          ctx.strokeStyle = col(0.28 + (1 - u6) * 0.72 * (0.5 + 0.5 * vu)); ctx.lineWidth = l === 0 ? 2.2 : 1.4;
+          ctx.beginPath(); ctx.ellipse(cx, ey, Math.max(4, rx), Math.max(2, ry), 0, 0, Math.PI * 2); ctx.stroke();
+        }
+        /* Center CLICK laser core */
+        if (k2 > 0.05) {
+          ctx.strokeStyle = col(0.35 + 0.65 * vu * k2); ctx.lineWidth = 1.8;
+          ctx.beginPath(); ctx.moveTo(cx, y0 + 10); ctx.lineTo(cx, y0 + h - 10); ctx.stroke();
+        }
+      }
+      return;
+    }
+
+    if (id === "sd") {
+      if (style === 0) {
+        /* 1. Top-Down Snare & 8 Wires */
+        var dr = h * 0.44;
+        ctx.strokeStyle = col(0.92); ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(cx, cy, dr, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = col(0.35 + 0.55 * vu); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.arc(cx, cy, dr * (0.65 + 0.22 * vu), 0, Math.PI * 2); ctx.stroke();
+        for (i = -3; i <= 3; i++) {
+          var wy = cy + i * 7.5, spS = Math.sqrt(Math.max(0, dr * dr - (wy - cy) * (wy - cy))) - 4;
+          ctx.strokeStyle = col(0.35 + 0.65 * k2 * vu); ctx.lineWidth = 1.3; ctx.beginPath();
+          for (var sx2 = -spS; sx2 <= spS; sx2 += 3) {
+            var jib = Math.sin(sx2 * 0.35 + tSec * 45 + i * 2) * (1.5 + 5.5 * k2 * vu);
+            if (sx2 === -spS) ctx.moveTo(cx + sx2, wy + jib); else ctx.lineTo(cx + sx2, wy + jib);
+          }
+          ctx.stroke();
+        }
+      } else if (style === 1) {
+        /* 2. Dual-Layer Shell + Wire Scope */
+        ctx.fillStyle = col(0.16); ctx.fillRect(x0 + 4, cy, w - 8, 1);
+        for (px = 0; px < w - 12; px += 2) {
+          var u5 = px / (w - 12), wEnv = Math.exp(-u5 * (5.2 - k3 * 4.2)) * k2 * (0.4 + 0.6 * vu);
+          var nz = (0.4 + 0.6 * Math.sin(px * 2.7 + tSec * 40)) * wEnv * h * 0.40;
+          ctx.fillStyle = col(0.35 + 0.45 * vu); ctx.fillRect(x0 + 6 + px, cy - nz, 1.5, nz * 2);
+        }
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.0; ctx.beginPath();
+        for (px = 0; px <= w - 12; px++) {
+          var u6 = px / (w - 12), sh = Math.exp(-u6 * (8.5 - k1 * 4.5)) * (0.55 + 0.45 * vu);
+          var ys = cy - Math.sin(u6 * (16 + k0 * 14)) * sh * h * 0.42;
+          if (px === 0) ctx.moveTo(x0 + 6 + px, ys); else ctx.lineTo(x0 + 6 + px, ys);
+        }
+        ctx.stroke();
+      } else if (style === 2) {
+        /* 3. 3D Drum-Shell Shock Ribbons */
+        for (l = 0; l < 4; l++) {
+          var yL = y0 + 20 + l * ((h - 40) / 3);
+          ctx.strokeStyle = col(l === 1 || l === 2 ? 0.96 : 0.45); ctx.lineWidth = l === 1 ? 2.1 : 1.2; ctx.beginPath();
+          for (px = 0; px <= w - 12; px += 2) {
+            var u7 = px / (w - 12), ev7 = Math.exp(-u7 * (4.6 - k3 * 3.8)) * (0.35 + 0.65 * vu);
+            var y7 = yL - Math.sin(u7 * (18 + l * 7) - tSec * 28) * ev7 * 22 * (0.4 + 0.6 * k2);
+            if (px === 0) ctx.moveTo(x0 + 6 + px, y7); else ctx.lineTo(x0 + 6 + px, y7);
+          }
+          ctx.stroke();
+        }
+      } else if (style === 3) {
+        /* 4. NEW: Side-Cutaway Snare Shell + Rattling Bottom Wires! */
+        var sw = 148, shS = 44, sxL = cx - sw * 0.5, syT = cy - shS * 0.5;
+        var bow = vu * (10 + k1 * 12);
+        /* Shell walls + lugs */
+        ctx.strokeStyle = col(0.65); ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.moveTo(sxL, syT); ctx.lineTo(sxL, syT + shS);
+        ctx.moveTo(sxL + sw, syT); ctx.lineTo(sxL + sw, syT + shS); ctx.stroke();
+        /* Top batter head flexing down! */
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(sxL - 4, syT); ctx.quadraticCurveTo(cx, syT + bow, sxL + sw + 4, syT); ctx.stroke();
+        /* Bottom resonant head flexing down! */
+        ctx.strokeStyle = col(0.75); ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.moveTo(sxL - 4, syT + shS); ctx.quadraticCurveTo(cx, syT + shS + bow * 0.6, sxL + sw + 4, syT + shS); ctx.stroke();
+        /* Coiled steel snare wires rattling wildly underneath! */
+        ctx.strokeStyle = col(0.45 + 0.55 * vu * k2); ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (px = 0; px <= sw - 20; px += 3) {
+          var jib4 = Math.sin(px * 0.9 + tSec * 48) * (3 + 12 * k2 * vu);
+          var wy4 = syT + shS + 14 + jib4;
+          if (px === 0) ctx.moveTo(sxL + 10 + px, wy4); else ctx.lineTo(sxL + 10 + px, wy4);
+        }
+        ctx.stroke();
+      } else if (style === 4) {
+        /* 5. NEW: Dual-Ring Shell & Electric Spark Halo! */
+        var coreR = 16 + vu * (10 + k1 * 8);
+        ctx.fillStyle = col(0.2 + 0.35 * vu); ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(cx, cy, coreR, 0, Math.PI * 2); ctx.stroke();
+        for (i = 0; i < 32; i++) {
+          var a5 = (i / 32) * Math.PI * 2;
+          var sp5 = (0.45 + 0.55 * Math.sin(i * 4.7 + tSec * 36)) * (12 + 28 * k2 * (0.4 + 0.6 * k3)) * vu;
+          ctx.strokeStyle = col(0.35 + 0.65 * vu); ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(cx + Math.cos(a5) * (coreR + 4), cy + Math.sin(a5) * (coreR + 4));
+          ctx.lineTo(cx + Math.cos(a5) * (coreR + 4 + sp5), cy + Math.sin(a5) * (coreR + 4 + sp5)); ctx.stroke();
+        }
+      } else {
+        /* 6. NEW: Split Dual-Modal Analyzer (Body Peak Left + Shimmering Noise Right!) */
+        var flr6 = y0 + h - 8, splitX = x0 + 82;
+        ctx.strokeStyle = col(0.24); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(splitX, y0 + 6); ctx.lineTo(splitX, flr6); ctx.stroke();
+        /* Left: Bold dual-modal shell resonance peak */
+        ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.4; ctx.beginPath();
+        for (px = 0; px <= 74; px++) {
+          var uL = px / 74, d1 = uL - (0.35 + k0 * 0.35), d2 = uL - (0.65 + k0 * 0.2);
+          var vL = (0.82 / (1 + d1 * d1 * 60) + 0.45 * k1 / (1 + d2 * d2 * 90)) * (0.45 + 0.55 * vu);
+          var y6 = flr6 - Math.min(1, vL) * (h - 22);
+          if (px === 0) ctx.moveTo(x0 + 6 + px, y6); else ctx.lineTo(x0 + 6 + px, y6);
+        }
+        ctx.stroke();
+        /* Right: High-energy shimmering wire-noise band */
+        for (px = 0; px < w - 92; px += 3) {
+          var uR = px / (w - 92);
+          var br = (0.4 + 0.6 * Math.sin(px * 1.7 + tSec * 38)) * Math.exp(-uR * (2.6 - k3 * 2.1)) * k2 * (0.45 + 0.55 * vu);
+          var bh6 = br * (h - 20);
+          ctx.fillStyle = col(0.55 + 0.45 * vu); ctx.fillRect(splitX + 6 + px, flr6 - bh6, 2, bh6);
+        }
+      }
     }
   }
 
-  function drawFltrAmp(ctx, opt) {
-    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = (K[2] - 50) / 50;
-    var fx = 6, fy = 52, fw = 124, fh = 124;
-    var ax = 136, ay = 52, aw = 98, ah = 124;
-    box(ctx, fx, fy, fw, fh, 0.38, 1);
-    var flr = fy + fh - 6, py = flr;
-    var cutLive = Math.max(0.02, Math.min(0.98, k0 + k2 * 0.35 * hitEnv));
-    for (var i = 0; i < 116; i++) {
-      var u = i / 115, d = u - (opt === 0 ? k0 : cutLive);
-      var resp = d <= 0 ? 0.66 : 0.66 / (1 + d * d * (algo === 1 ? 76 : 30));
-      var pk = k1 * 0.42 / (1 + d * d * 190);
-      var y = flr - Math.min(1, resp + pk) * (fh - 16);
-      vspan(ctx, fx + 4 + i, y + 1, flr, 0.16 + (opt === 1 ? 0.10 * hitEnv : 0));
-      vspan(ctx, fx + 4 + i, Math.min(py, y) - 0.8, Math.max(py, y) + 0.8, 1.0);
-      py = y;
-    }
-    var dotX = fx + 4 + cutLive * 116;
-    pxAlpha(ctx, 0.55); ctx.fillRect(Math.round(dotX), fy + 6, 1, fh - 12);
-    if (opt >= 1) { pxAlpha(ctx, 1.0); ctx.fillRect(Math.round(dotX - 2), Math.round(flr - 68), 5, 5); }
+  /* ---- RENDER LOCKED SYNTHS (ELEKTRON 3D) & STUDIO SCOPE (303 / FLTR / FIXED AMP!) ---- */
+  function renderSynth(ctx, sc, r, K, env) {
+    var x0 = r.x, y0 = r.y, w = r.w, h = r.h, cx = x0 + w * 0.5, cy = y0 + h * 0.5, flr = y0 + h - 8;
+    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
+    var vu = playing ? env : 0.20;
+    var i, l, px;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
 
-    box(ctx, ax, ay, aw, ah - 22, 0.38, 1);
-    var ybot = ay + ah - 27, ytop = ay + 12, x0 = ax + 5, py2 = ybot;
-    for (var j = 0; j < 88; j++) {
-      var e = j < 12 ? (j / 12) : Math.exp(-(j - 12) / 26);
-      var yy = ybot - e * (ybot - ytop);
-      vspan(ctx, x0 + j, yy + 1, ybot, 0.16);
-      vspan(ctx, x0 + j, Math.min(py2, yy) - 0.8, Math.max(py2, yy) + 0.8, 0.65);
-      py2 = yy;
-    }
-    if (opt === 2 && hitEnv > 0.05) {
-      var pxPos = Math.min(86, Math.round(hitAge * 95));
-      var pe = pxPos < 12 ? (pxPos / 12) : Math.exp(-(pxPos - 12) / 26);
-      pxAlpha(ctx, 1.0);
-      ctx.fillRect(Math.round(x0 + pxPos - 2), Math.round(ybot - pe * (ybot - ytop) - 2), 5, 5);
-    }
-    txt(ctx, ax, ay + ah - 15, "DRV", 9, 0.72, "left");
-    box(ctx, ax + 26, ay + ah - 15, aw - 26, 12, 0.45, 1);
-    pxAlpha(ctx, 0.85); ctx.fillRect(ax + 28, ay + ah - 13, 18, 8);
-  }
-
-  function drawOneShotSample(ctx) {
-    var bx = 6, by = 66, bw = 228, bh = 110, cy = by + bh * 0.5;
-    var sf = K[1] * 0.0095, ef = K[2] >= 100 ? 1.0 : Math.min(1, sf + (1 - sf) * (0.05 + 0.95 * (K[2] / 99)));
-    var sx = bx + 4 + sf * 220, ex = bx + 4 + ef * 220;
-    box(ctx, bx, by, bw, bh, 0.38, 1);
-    pxAlpha(ctx, 0.18); ctx.fillRect(bx + 2, Math.round(cy), bw - 4, 1);
-    for (var c = 0; c < 220; c++) {
-      var u = c / 219;
-      var amp = Math.exp(-u * 3.4) * (0.68 + 0.32 * Math.abs(Math.sin(u * 42)));
-      var h = Math.max(1.2, amp * 46);
-      var px = bx + 4 + c;
-      var inW = (px >= sx && px <= ex);
-      vspan(ctx, px, cy - h, cy + h, inW ? 0.88 : 0.16);
-    }
-    pxAlpha(ctx, 1.0);
-    ctx.fillRect(Math.round(sx), by + 3, 2, bh - 6);
-    ctx.fillRect(Math.round(ex - 1), by + 3, 2, bh - 6);
-    if (hitEnv > 0.05) {
-      var phx = sx + Math.min(1, hitAge * 2.2) * (ex - sx);
-      pxAlpha(ctx, 1.0);
-      ctx.fillRect(Math.round(phx), by + 2, 2, bh - 4);
-    }
-  }
-
-  function renderOption(ctx, opt) {
-    var m = MACHINES[curIdx];
-    drawCommonFrame(ctx, m);
-    if (m.isFltr) { drawFltrAmp(ctx, opt); return; }
-    if (m.id === "dtsmp_smp") { drawOneShotSample(ctx); return; }
-
-    var bx = 6, by = 66, bw = 228, bh = 110;
-
-    if (opt === 0) {
-      /* OPTION 1: HERO LIVE SCOPE (84 px) + CLEAN DEDICATED MICRO-STRIP (24 px) */
-      if (m.id === "dtsmp_scw") {
-        box(ctx, bx, by, bw, bh, 0.38, 1);
-        pxAlpha(ctx, 0.16); ctx.fillRect(bx + 2, by + bh / 2, bw - 4, 1);
-        drawScope(ctx, bx, by, bw, bh, m, Math.max(0.25, hitEnv), 1.0, 0.16);
-        return;
+    if (sc.id === "scw") {
+      /* LOCKED Elektron 3D: 3-Slice 3x-Smooth SCW Horizon + Live -1 Oct SUB Wave! */
+      function orgW(p) { return Math.sin(p * Math.PI * 2) * 0.56 + Math.sin(p * Math.PI * 4) * 0.34 + Math.sin(p * Math.PI * 6) * 0.22; }
+      ctx.fillStyle = col(0.14); ctx.fillRect(x0 + 4, cy, w - 8, 1);
+      for (l = 2; l >= 0; l--) {
+        var yOff = (l - 1) * (10 + k1 * 12);
+        var phO = l === 0 ? 0 : (l === 1 ? 0.06 + tSec * (0.3 + k1 * 1.5) : -0.06 - tSec * (0.28 + k1 * 1.4));
+        ctx.strokeStyle = col(l === 0 ? 1.0 : (l === 1 ? 0.50 : 0.26)); ctx.lineWidth = l === 0 ? 2.4 : 1.3;
+        ctx.beginPath();
+        for (px = 0; px <= w - 12; px++) {
+          var p = px / (w - 12), s = orgW(p + phO) + k2 * 0.44 * Math.sin(p * Math.PI * 2);
+          var y = cy + yOff - Math.max(-1, Math.min(1, s)) * (h * (0.28 + 0.12 * vu));
+          if (px === 0) ctx.moveTo(x0 + 6 + px, y); else ctx.lineTo(x0 + 6 + px, y);
+        }
+        ctx.stroke();
       }
-      var sh = (m.id === "dub") ? 80 : 84;
-      box(ctx, bx, by, bw, sh, 0.38, 1);
-      pxAlpha(ctx, 0.15); ctx.fillRect(bx + 2, by + sh / 2, bw - 4, 1);
-      drawScope(ctx, bx, by, bw, sh, m, Math.max(0.18, hitEnv), 0.98, 0.12);
+      return;
+    }
 
-      /* Dedicated non-overlapping bottom micro-strip */
-      var my = by + sh + 3, mh = bh - sh - 3;
-      if (m.id === "dub") {
-        var inv = Math.min(7, Math.floor((K[0] / 100) * 7.99));
-        drawMiniKeyboard(ctx, bx, my, bw, mh, DUB_CHORDS[algo][inv], 0.95);
-      } else {
-        box(ctx, bx, my, bw, mh, 0.30, 1);
-        if (m.id === "hh") {
-          var r6 = [0.06, 0.21, 0.34, 0.51, 0.70, 0.86];
-          for (var i = 0; i < 6; i++) {
-            var ux = Math.min(0.92, 0.04 + (K[0] / 100) * 0.2 + r6[i] * (0.55 + 0.45 * K[1] / 100) * 0.76);
-            pxAlpha(ctx, 0.92); ctx.fillRect(Math.round(bx + 8 + ux * 208), my + 4, 3, mh - 8);
+    if (sc.id === "va") {
+      /* LOCKED Elektron 3D: 5-Layer Full-Height Centered Juno Supersaw Waterfall! */
+      ctx.fillStyle = col(0.14); ctx.fillRect(x0 + 4, cy, w - 8, 1);
+      for (l = 4; l >= 0; l--) {
+        var nl = l - 2, spY = nl * (6 + k1 * 14), phL = nl * (0.07 + tSec * (0.4 + k3 * 1.8));
+        ctx.strokeStyle = col(l === 2 ? 1.0 : (0.26 + 0.48 * vu)); ctx.lineWidth = l === 2 ? 2.4 : 1.25;
+        ctx.beginPath();
+        for (px = 0; px <= w - 12; px++) {
+          var u = (px / (w - 12)) * 2.0 + phL, fr = u - Math.floor(u), brk = 0.08 + 0.84 * k0;
+          var sw = fr < brk ? (fr / brk * 2 - 1) : (1 - (fr - brk) / (1 - brk) * 2);
+          var y = cy + spY - sw * (h * (0.24 + 0.18 * vu));
+          if (px === 0) ctx.moveTo(x0 + 6 + px, y); else ctx.lineTo(x0 + 6 + px, y);
+        }
+        ctx.stroke();
+      }
+      return;
+    }
+
+    if (sc.id === "dub") {
+      /* LOCKED Elektron 3D: Auto-Centered 4-Voice Dub Chord Ribbons + Receding Echoes! */
+      var inv = Math.min(7, Math.floor(k0 * 7.99)), baseCh = [0, 3, 7, 10], semis = [];
+      for (i = 0; i < 4; i++) semis.push(baseCh[(i + inv) % 4] + Math.floor((i + inv) / 4) * 12);
+      var minS = Math.min.apply(null, semis), maxS = Math.max.apply(null, semis);
+      var spanS = Math.max(12, maxS - minS), meanS = (minS + maxS) * 0.5;
+      for (i = 0; i < 4; i++) {
+        var cyV = cy - ((semis[i] - meanS) / spanS) * (h - 42);
+        for (l = 1; l >= 0; l--) {
+          ctx.strokeStyle = col(l === 0 ? (0.55 + 0.45 * vu) : 0.24); ctx.lineWidth = l === 0 ? 2.1 : 1.1;
+          ctx.beginPath();
+          for (px = 0; px <= w - 12; px++) {
+            var u = px / (w - 12), ph = u * (2.0 + i * 0.65) + tSec * (0.8 + k2 * 2.2) - l * 0.25;
+            var fr = ph - Math.floor(ph), sig = (2 * fr - 1) * (1 - k1) + Math.sin(fr * Math.PI * 2) * k1;
+            var y = cyV + l * 6 - sig * (7 + 9 * vu);
+            if (px === 0) ctx.moveTo(x0 + 6 + px, y); else ctx.lineTo(x0 + 6 + px, y);
           }
-        } else if (m.id === "b303") {
-          var cx0 = bx + 6 + (K[1] / 100) * 212;
-          var cx1 = Math.min(bx + bw - 6, cx0 + (K[3] / 100) * 80);
-          pxAlpha(ctx, 0.35); ctx.fillRect(Math.round(cx0), my + 5, Math.max(2, Math.round(cx1 - cx0)), mh - 10);
-          pxAlpha(ctx, 1.0); ctx.fillRect(Math.round(cx0), my + 3, 2, mh - 6);
-          txt(ctx, bx + 10, my + 7, algo >= 4 ? "24DB MOOG" : "18DB DIODE", 8.5, 0.72, "left");
-        } else if (m.id === "fm") {
-          var carM = [1,5,1,1,1,15,13,3][algo];
-          for (var f = 0; f < 4; f++) {
-            var fx = bx + 10 + f * 54, isC = (carM >> f) & 1;
-            box(ctx, fx, my + 3, 44, mh - 6, isC ? 1.0 : 0.48, isC ? 2 : 1);
-            txt(ctx, fx + 22, my + 7, "OP" + (f + 1), 8.5, isC ? 1.0 : 0.65, "center");
-          }
-        } else {
-          /* Clean parameter summary micro-bar */
-          pxAlpha(ctx, 0.78);
-          ctx.fillRect(bx + 6, my + 8, Math.round((bw - 12) * (0.12 + 0.88 * (K[1] / 100))), 6);
+          ctx.stroke();
         }
       }
-    } else if (opt === 1) {
-      /* OPTION 2: FULL 110-PX LIVING INSTRUMENT HERO (zero split boxes!) */
-      box(ctx, bx, by, bw, bh, 0.38, 1);
-      pxAlpha(ctx, 0.14); ctx.fillRect(bx + 2, by + bh / 2, bw - 4, 1);
-      if (m.id === "dtsmp_scw") {
-        drawScope(ctx, bx, by, bw, bh, m, Math.max(0.28, hitEnv), 1.0, 0.18);
-      } else {
-        drawBlueprint(ctx, m, bx, by, bw, bh, 0.96, Math.max(0.18, hitEnv));
+      ctx.fillStyle = col(0.95); ctx.fillRect(x0 + 8 + k3 * (w - 48), y0 + h - 7, 32, 3);
+      return;
+    }
+
+    if (sc.id === "b303" || sc.id === "fltr") {
+      /* LOCKED Studio Scope: FabFilter-style Pro Frequency Analyzer + Live Spectrum! */
+      var cut = (sc.id === "b303") ? k1 : k0;
+      var res = (sc.id === "b303") ? k2 : k1;
+      var emod = (sc.id === "b303") ? k3 : (k2 - 0.5) * 2;
+      var cLive = Math.max(0.05, Math.min(0.95, cut + emod * 0.42 * vu));
+      /* Subtle studio grid */
+      ctx.fillStyle = col(0.13);
+      for (i = 1; i < 4; i++) ctx.fillRect(x0 + w * i / 4, y0 + 4, 1, h - 8);
+      ctx.fillRect(x0 + 4, cy, w - 8, 1);
+      /* Live spectrum bars pulsing cleanly underneath the filter curve! */
+      for (i = 0; i < 32; i++) {
+        var ub = (i + 0.5) / 32, db = ub - cLive;
+        var mag = (db <= 0 ? 0.64 : 0.64 / (1 + db * db * 36)) + res * 0.34 / (1 + db * db * 160);
+        var bh = mag * (0.35 + 0.65 * vu) * (0.65 + 0.35 * Math.sin(tSec * 18 + i * 1.3)) * (h - 18);
+        ctx.fillStyle = col(0.24); ctx.fillRect(x0 + 6 + i * ((w - 12) / 32), flr - bh, 4.2, bh);
       }
-    } else {
-      /* OPTION 3: FULL 110-PX LIVE WAVE OVER GHOST BLUEPRINT (recommended!) */
-      box(ctx, bx, by, bw, bh, 0.38, 1);
-      pxAlpha(ctx, 0.14); ctx.fillRect(bx + 2, by + bh / 2, bw - 4, 1);
-      var ghostA = Math.min(0.82, 0.22 + knobPulse * 0.62);
-      if (m.id === "dub") {
-        /* DUBCHRD MOCK C: 2-Octave Mini Keyboard at bottom + Interval Arcs + Bright Live Wave! */
-        var inv3 = Math.min(7, Math.floor((K[0] / 100) * 7.99));
-        var n3 = DUB_CHORDS[algo][inv3];
-        drawMiniKeyboard(ctx, bx + 4, by + bh - 26, bw - 8, 22, n3, 0.86);
-        /* Dim chord-voicing arcs connecting root to chord notes */
-        for (var a = 1; a < 4; a++) {
-          var xRoot = bx + 14 + ((n3[0] + 12) / 36) * (bw - 28);
-          var xNote = bx + 14 + ((n3[a] + 12) / 36) * (bw - 28);
-          var mxA = (xRoot + xNote) * 0.5, rxA = Math.max(6, Math.abs(xNote - xRoot) * 0.5);
-          ctx.beginPath(); pxAlpha(ctx, ghostA * 0.72); ctx.lineWidth = 1;
-          ctx.arc(mxA, by + bh - 28, rxA, Math.PI, 0); ctx.stroke();
-        }
-        drawScope(ctx, bx, by + 2, bw, bh - 28, m, Math.max(0.20, hitEnv), 1.0, 0.12);
-      } else {
-        drawBlueprint(ctx, m, bx, by, bw, bh, ghostA, Math.max(0.15, hitEnv));
-        drawScope(ctx, bx, by, bw, bh, m, Math.max(0.18, hitEnv), 1.0, 0.08);
+      /* Static cutoff reference beam */
+      ctx.fillStyle = col(0.32); ctx.fillRect(x0 + 6 + cut * (w - 12), y0 + 6, 1, h - 14);
+      /* Blazing 3x-antialiased live filter response curve */
+      ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.4; ctx.beginPath();
+      for (px = 0; px <= w - 12; px++) {
+        var u10 = px / (w - 12), d10 = u10 - cLive;
+        var r10 = (d10 <= 0 ? 0.56 : 0.56 / (1 + d10 * d10 * 36)) + res * 0.42 / (1 + d10 * d10 * 170);
+        var y10 = flr - Math.min(1, r10) * (h - 16);
+        if (px === 0) ctx.moveTo(x0 + 6 + px, y10); else ctx.lineTo(x0 + 6 + px, y10);
       }
+      ctx.stroke();
+      /* Glowing cutoff peak handle */
+      var pkY = flr - Math.min(1, 0.56 + res * 0.42) * (h - 16);
+      ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(x0 + 6 + cLive * (w - 12), pkY, 4.2 + vu * 1.6, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (sc.id === "amp") {
+      /* FIXED LOCKED Studio Scope AMP: Matching Studio Grid + ALL 4 Knobs (ATK, DEC, REL, DRIVE) Live! */
+      var xL = x0 + 10, xR = x0 + w - 10, wIn = xR - xL;
+      var yTop = y0 + 14, yBot = y0 + h - 24;
+      var isInf = (K[1] >= 95);
+      /* Proportional stage widths that ALWAYS fit cleanly inside [xL .. xR] with ZERO clipping! */
+      var aW = 6 + k0 * (wIn * 0.28);
+      var dW = isInf ? (wIn * 0.30) : (20 + k1 * (wIn * 0.42));
+      var rW = 14 + k2 * (wIn * 0.26);
+      var sumW = aW + dW + rW;
+      if (sumW > wIn) { var scF = wIn / sumW; aW *= scF; dW *= scF; rW *= scF; }
+      var aX = xL + aW, dX = aX + dW, rX = dX + rW;
+
+      /* Matching Studio Scope subtle grid + stage vertical guides! */
+      ctx.fillStyle = col(0.13);
+      for (i = 1; i < 4; i++) ctx.fillRect(x0 + w * i / 4, y0 + 4, 1, yBot - y0 - 4);
+      ctx.fillRect(xL, (yTop + yBot) * 0.5, wIn, 1);
+      ctx.fillStyle = col(0.24);
+      ctx.fillRect(aX, yTop, 1, yBot - yTop);
+      ctx.fillRect(dX, yTop, 1, yBot - yTop);
+
+      /* Build razor-sharp smooth ADSR polyline (zero jagged left edge, zero cliff!) */
+      var pts = [];
+      pts.push([xL, yBot]);
+      pts.push([aX, yTop]);
+      var susLevel = isInf ? 1.0 : 0.22; /* release starts cleanly from hold/tail handoff */
+      for (i = 1; i <= 28; i++) {
+        var uD = i / 28;
+        var eD = isInf ? 1.0 : (susLevel + (1 - susLevel) * ((Math.exp(-uD * 4.2) - Math.exp(-4.2)) / (1 - Math.exp(-4.2))));
+        pts.push([aX + uD * (dX - aX), yBot - eD * (yBot - yTop)]);
+      }
+      for (i = 1; i <= 22; i++) {
+        var uR = i / 22;
+        var eR = susLevel * ((Math.exp(-uR * 4.5) - Math.exp(-4.5)) / (1 - Math.exp(-4.5)));
+        pts.push([dX + uR * (rX - dX), yBot - eR * (yBot - yTop)]);
+      }
+      pts.push([xR, yBot]);
+
+      /* Soft studio under-curve fill */
+      ctx.fillStyle = col(0.16 + 0.08 * vu);
+      ctx.beginPath(); ctx.moveTo(xL, yBot);
+      for (i = 0; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.lineTo(xR, yBot); ctx.closePath(); ctx.fill();
+
+      /* Crisp 3x-antialiased ADSR stroke (ZERO jagged left edge!) */
+      ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (i = 0; i < pts.length; i++) {
+        if (i === 0) ctx.moveTo(pts[i][0], pts[i][1]); else ctx.lineTo(pts[i][0], pts[i][1]);
+      }
+      ctx.stroke();
+
+      /* Glowing A / D / R node handles! */
+      ctx.fillStyle = col(1.0);
+      ctx.beginPath(); ctx.arc(aX, yTop, 3.2, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(dX, yBot - susLevel * (yBot - yTop), 3.0, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(rX, yBot, 2.6, 0, Math.PI * 2); ctx.fill();
+
+      /* Live surfing playhead beam + glowing comet riding Attack -> Decay -> Release! */
+      if (playing) {
+        var idxP = Math.min(pts.length - 2, Math.floor(Math.min(1, hitAge * 1.95) * (pts.length - 2)));
+        var cp = pts[idxP];
+        ctx.fillStyle = col(0.35); ctx.fillRect(cp[0] - 0.5, yTop, 1.4, yBot - yTop);
+        ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(cp[0], cp[1], 4.2, 0, Math.PI * 2); ctx.fill();
+      }
+      /* Crisp full-width DRIVE meter matching Studio Scope chrome! */
+      drawTxt(ctx, xL, y0 + h - 15, "DRIVE", 10.5, 0.80, "left");
+      drawBox(ctx, xL + 42, y0 + h - 15, wIn - 42, 11, 0.50, 1);
+      if (k3 > 0.01) { ctx.fillStyle = col(0.95); ctx.fillRect(xL + 44, y0 + h - 13, Math.round((wIn - 46) * k3), 7); }
     }
   }
 
   var lastTs = 0;
   function tick(ts) {
     var dt = lastTs ? Math.min(0.05, (ts - lastTs) * 0.001) : 0.016;
-    lastTs = ts;
-    tSec += dt;
-    if (knobPulse > 0) knobPulse = Math.max(0, knobPulse - dt * 0.9);
+    lastTs = ts; tSec += dt;
     if (playing) {
-      hitAge += dt;
-      if (hitAge >= 0.5) { hitAge -= 0.5; hitEnv = 1.0; }
-      hitEnv = Math.max(0.18, Math.exp(-hitAge * 3.4));
+      hitAge += dt; clapAge += dt;
+      if (hitAge >= 0.56) { hitAge -= 0.56; clapAge = 0; hitEnv = 1.0; }
+      hitEnv = Math.max(0.14, Math.exp(-hitAge * 3.8));
     } else {
-      hitAge += dt;
-      hitEnv = Math.max(0.0, hitEnv * Math.exp(-dt * 4.0));
+      hitEnv = Math.max(0.0, hitEnv * Math.exp(-dt * 4.5));
     }
-    for (var o = 0; o < 3; o++) renderOption(ctxs[o], o);
+    /* Update live seismograph history */
+    var sVal = 0;
+    if (playing) {
+      if (hitAge < 0.03) sVal = (1 - hitAge / 0.03) * (0.65 + 0.35 * (dK[2] / 100));
+      else sVal = Math.sin(hitAge * (38 - (dK[1] / 100) * 18)) * Math.exp(-hitAge * (6.2 - (dK[3] / 100) * 4.8));
+    }
+    seisHist.shift(); seisHist.push(sVal);
+
+    if (curMode === "drums") {
+      var d = DRUMS[curDrumIdx];
+      for (var i = 0; i < drumCtxs.length; i++) {
+        var r = drawLayoutA(drumCtxs[i], d, dK, hitEnv);
+        renderDrum(drumCtxs[i], d.id, i, r, dK, hitEnv);
+      }
+    } else {
+      for (var j = 0; j < synCtxs.length; j++) {
+        var sc = SYNTH_CARDS[j];
+        var rs = drawLayoutA(synCtxs[j], sc, sK, hitEnv);
+        renderSynth(synCtxs[j], sc, rs, sK, hitEnv);
+      }
+    }
     requestAnimationFrame(tick);
   }
 
-  selectMachine(7); /* Default to DUBCHRD so Nick immediately sees the 3 new DUBCHRD mocks + can click all 9 engines! */
+  selectDrum(0); /* Start on HH-METL with all 6 concepts visible! */
   requestAnimationFrame(tick);
 })();
 </script>

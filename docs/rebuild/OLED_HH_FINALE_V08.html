@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bobOS V08 — HH-METL Head-to-Head: Concept A (3D Sculpted) vs Concept C (Elektron Flagship Orbital) across All 8 Algos</title>
+<style>
+  :root {
+    --bg:#0b0e14; --panel:#141923; --panel2:#1c2332; --border:#2b3549;
+    --fg:#eef3fb; --dim:#97a5be; --acc:#67e8f9; --ok:#34d399; --warn:#fbbf24; --purp:#c084fc;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+  .wrap { max-width:1380px; margin:0 auto; padding:20px 24px 60px; }
+  header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:flex-end; gap:14px; border-bottom:1px solid var(--border); padding-bottom:14px; margin-bottom:16px; }
+  h1 { margin:0 0 4px; font-size:21px; font-weight:800; }
+  .sub { color:var(--dim); font-size:13px; }
+  .act-btns { display:flex; gap:8px; flex-wrap:wrap; }
+  .btn { background:var(--panel2); color:var(--fg); border:1px solid var(--border); border-radius:8px; padding:7px 13px; font-size:12.5px; font-weight:700; cursor:pointer; }
+  .btn:hover { border-color:var(--acc); }
+  .btn.live { background:#123426; border-color:var(--ok); color:#a7f3d0; }
+
+  .algo-row { display:flex; flex-wrap:wrap; gap:7px; margin-bottom:12px; align-items:center; }
+  .algo-lbl { font-size:12px; font-weight:800; color:var(--warn); margin-right:6px; text-transform:uppercase; }
+  .apill { background:var(--panel); color:var(--dim); border:1px solid var(--border); border-radius:999px; padding:6px 12px; font-size:12.5px; font-weight:750; cursor:pointer; }
+  .apill:hover { color:#fff; border-color:#4c5d7c; }
+  .apill.on { background:var(--warn); color:#111; border-color:var(--warn); }
+
+  .controls { display:flex; flex-wrap:wrap; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:11px 16px; margin-bottom:18px; }
+  .knob-ctrl { display:flex; flex-direction:column; gap:3px; min-width:150px; flex:1; }
+  .knob-ctrl label { font-size:11.5px; font-weight:750; color:var(--dim); display:flex; justify-content:space-between; }
+  .knob-ctrl label span { color:var(--fg); font-family:ui-monospace,Menlo,monospace; }
+  .knob-ctrl input[type="range"] { width:100%; accent-color:var(--acc); cursor:pointer; }
+  .dec-hl label { color:var(--ok); }
+
+  .vs-grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-bottom:20px; }
+  @media (max-width:980px) { .vs-grid { grid-template-columns:1fr; } }
+  .card { background:linear-gradient(180deg,#171c28 0%,#131822 100%); border:1px solid #354159; border-radius:14px; padding:16px; display:flex; flex-direction:column; align-items:center; }
+  .card.heroA { border-color:var(--ok); }
+  .card.heroC { border-color:var(--acc); }
+  .head { width:100%; display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; }
+  .title { font-size:15.5px; font-weight:800; color:#fff; }
+  .badge { font-size:11px; font-weight:750; padding:2px 9px; border-radius:99px; background:#103828; color:var(--ok); white-space:nowrap; }
+  .badge.cy { background:#113240; color:var(--acc); }
+  .desc { width:100%; font-size:12.6px; color:var(--dim); margin:0 0 12px; min-height:40px; }
+  .oled-bezel { background:#000; padding:10px; border-radius:12px; border:2px solid #2e384b; box-shadow:0 16px 34px rgba(0,0,0,.75), inset 0 0 0 1px #10151f; display:inline-block; }
+  canvas.oled { display:block; background:#000; width:360px; height:360px; }
+  .size-real canvas.oled { width:154px; height:154px; }
+  .size-1x canvas.oled { width:240px; height:240px; }
+  .size-2x canvas.oled { width:400px; height:400px; }
+
+  .sec-lbl { font-size:13px; font-weight:800; color:var(--dim); text-transform:uppercase; letter-spacing:.05em; margin:4px 0 10px; }
+  .fam-grid { display:grid; grid-template-columns:repeat(3,minmax(260px,1fr)); gap:16px; }
+  @media (max-width:960px) { .fam-grid { grid-template-columns:1fr; } }
+  .fam-grid canvas.oled { width:280px; height:280px; }
+  .size-real .fam-grid canvas.oled { width:154px; height:154px; }
+</style>
+</head>
+<body>
+<div class="wrap" id="appRoot">
+  <header>
+    <div>
+      <h1>bobOS V08 — HH-METL Head-to-Head: Concept A vs Elektron Flagship (All 8 Flavors + Closed &harr; Open!)</h1>
+      <div class="sub">Compare <b>BOTH morphing 8-algo HH-METL designs</b> live side-by-side right above your 3 locked Elektron 3D drums! Try <b>Closed (DEC 18) &harr; Open (DEC 82)</b> and all <b>8 algorithms</b>!</div>
+    </div>
+    <div class="act-btns">
+      <button class="btn live" id="btnPlay">Groove: ON</button>
+      <button class="btn" id="btnClose">Closed Hat (DEC 18)</button>
+      <button class="btn" id="btnOpen">Open Hat (DEC 82)</button>
+      <button class="btn" id="btnZoom">Zoom: 1.5×</button>
+    </div>
+  </header>
+
+  <div class="algo-row" id="algoRow">
+    <span class="algo-lbl">M4 (ALGO) on HH-METL:</span>
+  </div>
+
+  <div class="controls">
+    <div class="knob-ctrl"><label>K1 TUNE <span id="v0">50</span></label><input type="range" id="s0" min="0" max="100" value="50"></div>
+    <div class="knob-ctrl"><label>K2 RATIO <span id="v1">50</span></label><input type="range" id="s1" min="0" max="100" value="50"></div>
+    <div class="knob-ctrl"><label>K3 GRIT <span id="v2">42</span></label><input type="range" id="s2" min="0" max="100" value="42"></div>
+    <div class="knob-ctrl dec-hl"><label>K4 DECAY (Closed &harr; Open!) <span id="v3">28</span></label><input type="range" id="s3" min="0" max="100" value="28"></div>
+  </div>
+
+  <div class="vs-grid">
+    <div class="card heroA">
+      <div class="head">
+        <div class="title">Concept A: 3D Sculpted Percussion</div>
+        <span class="badge">Physical 3D Objects</span>
+      </div>
+      <p class="desc" id="descA">Twin 3D tilted hi-hat cymbals clamp tight on Closed Hat and physically lift open in counter-phase wobble on Open Hat; morphs into 3D Cowbell, Crash Cymbal, FM Bell Dome &amp; Shaker Capsule!</p>
+      <div class="oled-bezel"><canvas class="oled" id="cvA" width="720" height="720"></canvas></div>
+    </div>
+
+    <div class="card heroC">
+      <div class="head">
+        <div class="title">Concept C: Elektron Flagship (Orbital &amp; Waves)</div>
+        <span class="badge cy">Abstract 3D Elektron</span>
+      </div>
+      <p class="desc" id="descC">Dual tilted orbital tracks + 3 full-width horizon shimmer waves! Clamps razor-tight on Closed Hat, blooms wide open on Open Hat; morphs into Dual-Ring Cowbell, 3-Ring Crash, FM Gyro Loops &amp; Particle Shaker!</p>
+      <div class="oled-bezel"><canvas class="oled" id="cvC" width="720" height="720"></canvas></div>
+    </div>
+  </div>
+
+  <div class="sec-lbl">Your 3 Locked Companion Drums (For Visual Cohesion Check)</div>
+  <div class="fam-grid">
+    <div class="card">
+      <div class="head"><div class="title">T1 BD-ANLG (Locked #3)</div><span class="badge">3D Seismic Ribbons</span></div>
+      <div class="oled-bezel"><canvas class="oled" id="cvBD" width="720" height="720"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="head"><div class="title">T2 909 CLAP (Locked #3)</div><span class="badge">3D Clap Cards</span></div>
+      <div class="oled-bezel"><canvas class="oled" id="cvCL" width="720" height="720"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="head"><div class="title">T2 909 SNARE (Locked #3)</div><span class="badge">3D Shock Ribbons</span></div>
+      <div class="oled-bezel"><canvas class="oled" id="cvSD" width="720" height="720"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ALGOS = [
+    { name: "808 HAT",   mode: "hat",  dec: 28,
+      a: "808 HAT: Twin 3D tilted cymbals clamp tight at low DECAY (Closed) and lift wide open in counter-phase shimmer at high DECAY (Open)!",
+      c: "808 HAT: Dual orbital tracks & 3 horizon waves clamp flat & snappy on Closed Hat, then bloom wide open in 3D space as DECAY rises!" },
+    { name: "606 METAL", mode: "hat6", dec: 34,
+      a: "606 METAL: Sharper multi-lathe twin 3D hi-hat plates with crisp metallic overtone rims opening dynamically with DECAY!",
+      c: "606 METAL: High-tension tilted orbital lattice with sharp angular metallic shimmer waves opening dramatically with DECAY!" },
+    { name: "909ISH",    mode: "hat9", dec: 44,
+      a: "909ISH: Twin 3D tilted cymbals encircled by sparkling high-frequency rim sizzle sparks blooming wide with DECAY!",
+      c: "909ISH: Orbital cymbal core + 3 full-width waves flanked by glowing high-frequency orbital sparkle particles!" },
+    { name: "COWBELL",   mode: "cow",  dec: 36,
+      a: "COWBELL: Sculpted 3D metallic 808 cowbell rocking on strike while radiating opposing 540 Hz & 800 Hz resonance arcs!",
+      c: "COWBELL: Dual opposing 540 Hz / 800 Hz vertical gyro rings orbiting a solid metallic bar core, launching twin opposing waves!" },
+    { name: "CYMBAL",    mode: "cym",  dec: 78,
+      a: "CYMBAL: Huge full-span 3D tilted crash/ride cymbal with deep lathe grooves, 6 spokes & rolling edge wobble!",
+      c: "CYMBAL: 3 expansive concentric tilted gimbal rings + 6 wide satellites driving deep rolling full-width crash ribbons!" },
+    { name: "EFM BELL",  mode: "bell", dec: 68,
+      a: "EFM BELL: Sculpted 3D elliptical bell dome whose stacked contours twist smoothly with FM RATIO & GRIT!",
+      c: "EFM BELL: Glassy 3-lobe FM-modulated standing-wave orbital loops floating over pure harmonic bell horizon waves!" },
+    { name: "EFM CLANG", mode: "clng", dec: 58,
+      a: "EFM CLANG: Aggressive industrial high-feedback 3D stacked clang rings warping sharply on every hit!",
+      c: "EFM CLANG: High-feedback jagged multi-lobe FM gyro loops firing crisp industrial shimmer shockwaves across the horizon!" },
+    { name: "SHAKER",    mode: "shk",  dec: 38,
+      a: "SHAKER: Rocking 3D tilted cylindrical shaker capsule with 24 metallic beads sloshing back & forth inside!",
+      c: "SHAKER: 3 silky sinusoidal horizontal particle-wave streams with 24 glowing shaker micro-beads gliding smoothly in rhythm!" }
+  ];
+
+  var curAlgo = 0;
+  var K = [50, 50, 42, 28];
+  var playing = true, zoomMode = 1;
+  var tSec = 0, stepT = 0, stepIdx = 0, hitEnv = 0.9, kickEnv = 0.9, clapAge = 0, spinPh = 0;
+  var R6 = [0.06, 0.21, 0.34, 0.51, 0.70, 0.86];
+
+  function getCtx(id) {
+    var c = document.getElementById(id).getContext("2d");
+    c.setTransform(3, 0, 0, 3, 0, 0);
+    return c;
+  }
+  var ctxA = getCtx("cvA"), ctxC = getCtx("cvC"), ctxBD = getCtx("cvBD"), ctxCL = getCtx("cvCL"), ctxSD = getCtx("cvSD");
+
+  var algoRow = document.getElementById("algoRow");
+  ALGOS.forEach(function (a, i) {
+    var b = document.createElement("button");
+    b.className = "apill";
+    b.textContent = (i + 1) + ". " + a.name;
+    b.onclick = function () { selectAlgo(i); };
+    algoRow.appendChild(b);
+  });
+
+  function selectAlgo(i) {
+    curAlgo = i;
+    K[3] = ALGOS[i].dec;
+    document.getElementById("s3").value = K[3];
+    document.getElementById("v3").textContent = K[3];
+    document.getElementById("descA").textContent = ALGOS[i].a;
+    document.getElementById("descC").textContent = ALGOS[i].c;
+    Array.prototype.forEach.call(algoRow.querySelectorAll(".apill"), function (el, idx) { el.classList.toggle("on", idx === i); });
+    hitEnv = 1.0; stepT = 0;
+  }
+
+  for (var i = 0; i < 4; i++) {
+    (function (k) {
+      document.getElementById("s" + k).oninput = function () {
+        K[k] = parseInt(this.value, 10);
+        document.getElementById("v" + k).textContent = K[k];
+      };
+    })(i);
+  }
+  document.getElementById("btnPlay").onclick = function () {
+    playing = !playing;
+    this.textContent = playing ? "Groove: ON" : "Groove: OFF";
+    this.classList.toggle("live", playing);
+  };
+  document.getElementById("btnClose").onclick = function () {
+    if (curAlgo > 2) selectAlgo(0);
+    K[3] = 18; document.getElementById("s3").value = 18; document.getElementById("v3").textContent = "18";
+    hitEnv = 1.0;
+  };
+  document.getElementById("btnOpen").onclick = function () {
+    if (curAlgo > 2) selectAlgo(0);
+    K[3] = 82; document.getElementById("s3").value = 82; document.getElementById("v3").textContent = "82";
+    hitEnv = 1.0;
+  };
+  document.getElementById("btnZoom").onclick = function () {
+    var root = document.getElementById("appRoot");
+    zoomMode = (zoomMode + 1) % 4;
+    root.classList.remove("size-real", "size-1x", "size-2x");
+    if (zoomMode === 0) { root.classList.add("size-real"); this.textContent = "Zoom: ~1.3\" Real Size"; }
+    else if (zoomMode === 1) { this.textContent = "Zoom: 1.5×"; }
+    else if (zoomMode === 2) { root.classList.add("size-2x"); this.textContent = "Zoom: 2.0×"; }
+    else { root.classList.add("size-1x"); this.textContent = "Zoom: 1.0× (240px)"; }
+  };
+
+  function col(a) {
+    var v = Math.max(0, Math.min(255, Math.round(a * 255)));
+    return "rgb(" + v + "," + v + "," + v + ")";
+  }
+  function drawTxt(ctx, x, y, s, sz, a, align) {
+    ctx.fillStyle = col(a); ctx.font = "800 " + sz + "px ui-monospace, Menlo, Consolas, monospace";
+    ctx.textAlign = align || "left"; ctx.textBaseline = "top"; ctx.fillText(s, x, y);
+  }
+  function drawBox(ctx, x, y, w, h, a, lw) {
+    ctx.strokeStyle = col(a); ctx.lineWidth = lw || 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  }
+
+  function drawLayoutA(ctx, trk, mach, preset, knobs, vals, env) {
+    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, 240, 240);
+    ctx.fillStyle = col(1.0); ctx.fillRect(4, 2, 116, 21);
+    drawTxt(ctx, 62, 5, "T" + trk + " " + mach, 13.5, 0.0, "center");
+    drawTxt(ctx, 152, 5, "120", 14.5, 0.96, "center");
+    if (stepT < 0.08 && playing) { ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(127, 12, 3.0, 0, Math.PI * 2); ctx.fill(); }
+    drawBox(ctx, 182, 2, 54, 21, 0.85, 1.4);
+    drawTxt(ctx, 209, 5, "PAT A", 12.5, 0.98, "center");
+    ctx.fillStyle = col(0.28); ctx.fillRect(4, 25, 232, 1);
+    drawTxt(ctx, 6, 29, preset, 14.5, 1.0, "left");
+    for (var t = 0; t < 8; t++) {
+      var tx = 140 + t * 10, sel = (t + 1 === trk);
+      var act = sel ? env : (t === 0 && playing ? kickEnv : 0.12);
+      drawBox(ctx, tx, 30, 8, 13, sel ? 1.0 : 0.40, sel ? 1.5 : 1);
+      ctx.fillStyle = col(sel ? 0.98 : 0.60);
+      var fh = Math.round(act * 9);
+      if (fh > 0) ctx.fillRect(tx + 2, 41 - fh, 4, fh);
+    }
+    drawBox(ctx, 223, 30, 13, 13, 0.55, 1);
+    ctx.fillStyle = col(0.26); ctx.fillRect(4, 46, 232, 1);
+    ctx.fillStyle = col(0.38); ctx.fillRect(4, 177, 232, 1);
+    for (var i = 0; i < 4; i++) {
+      var kx = 30 + i * 60;
+      ctx.fillStyle = col(0.24); ctx.fillRect(kx - 26, 182, 52, 3);
+      ctx.fillStyle = col(1.0); ctx.fillRect(kx - 26, 181, Math.max(2, Math.round(52 * vals[i] / 100)), 5);
+      drawTxt(ctx, kx, 192, knobs[i], 11.2, 0.80, "center");
+      drawTxt(ctx, kx, 211, String(vals[i]), 19, 1.0, "center");
+    }
+    var r = { x: 4, y: 48, w: 232, h: 126 };
+    drawBox(ctx, r.x, r.y, r.w, r.h, 0.28, 1);
+    return r;
+  }
+
+  /* ---- CONCEPT A: 3D SCULPTED PERCUSSION ---- */
+  function draw3DCymbal(ctx, cx, cy, rx, tilt, wobbleA, wobAmp, gritRip, nRings, spokes, alphaScale, isInv) {
+    var segs = 64, px = 0, py = 0;
+    for (var rg = 1; rg <= nRings; rg++) {
+      var u = rg / nRings, rrx = rx * u, rry = rrx * tilt, isRim = (rg === nRings);
+      for (var s = 0; s <= segs; s++) {
+        var ang = (s / segs) * Math.PI * 2, depth = 0.5 + 0.5 * Math.sin(ang);
+        var wZ = Math.sin(ang * 2 - wobbleA) * wobAmp * u;
+        var gZ = isRim ? (Math.sin(ang * 8 + tSec * 24) * gritRip) : 0;
+        var x = cx + Math.cos(ang) * rrx;
+        var y = cy + Math.sin(ang) * rry - (1 - u) * (isInv ? -7 : 9) + wZ + gZ;
+        if (s > 0) {
+          ctx.strokeStyle = col((isRim ? (0.34 + 0.66 * depth) : (0.14 + 0.36 * depth)) * alphaScale);
+          ctx.lineWidth = isRim ? (1.3 + depth * 1.4) : (0.85 + depth * 0.45);
+          ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke();
+        }
+        px = x; py = y;
+      }
+    }
+    if (spokes > 0) {
+      var k1 = K[1] / 100;
+      for (var i = 0; i < spokes; i++) {
+        var angS = spinPh + R6[i] * (0.65 + k1 * 1.35) * Math.PI * 2, depthS = 0.5 + 0.5 * Math.sin(angS);
+        var ex = cx + Math.cos(angS) * rx * 0.96, ey = cy + Math.sin(angS) * (rx * 0.96 * tilt) + Math.sin(angS * 2 - wobbleA) * wobAmp;
+        ctx.strokeStyle = col((0.22 + 0.78 * depthS) * alphaScale); ctx.lineWidth = 1.0 + depthS * 1.2;
+        ctx.beginPath(); ctx.moveTo(cx, cy - 9); ctx.lineTo(ex, ey); ctx.stroke();
+        ctx.fillStyle = col((0.38 + 0.62 * depthS) * alphaScale); ctx.beginPath(); ctx.arc(ex, ey, 1.5 + depthS * 1.8, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  function renderA(ctx, r, env) {
+    var cx = r.x + r.w * 0.5, cy = r.y + r.h * 0.52;
+    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
+    var vu = playing ? env : 0.18, mode = ALGOS[curAlgo].mode;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (mode === "hat" || mode === "hat6" || mode === "hat9") {
+      var openAmt = Math.max(0, (k3 - 0.22) / 0.78);
+      var sep = 2.0 + openAmt * 22.0 + vu * (2.5 + openAmt * 7.0);
+      var rx = 82 + openAmt * 14 + vu * 5, tilt = 0.30 + openAmt * 0.06;
+      var wob = (1.6 + openAmt * 6.5) * vu, gritR = (0.8 + k2 * 4.5) * vu;
+      ctx.strokeStyle = col(0.32); ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(cx, r.y + 8); ctx.lineTo(cx, r.y + r.h - 8); ctx.stroke();
+      draw3DCymbal(ctx, cx, cy + sep * 0.55, rx * 0.96, tilt, -tSec * (5 + k0 * 4), wob * 0.65, gritR * 0.5, mode === "hat6" ? 3 : 2, 0, 0.62 + 0.30 * vu, true);
+      if (openAmt > 0.10 || mode === "hat9") {
+        var nSp = mode === "hat9" ? 18 : 12;
+        for (var sp = 0; sp < nSp; sp++) {
+          var angP = (sp / nSp) * Math.PI * 2 + spinPh * 1.4, rP = rx * (0.78 + 0.24 * ((sp * 7) % 5) / 4);
+          ctx.fillStyle = col((0.25 + 0.75 * vu) * (0.35 + 0.65 * k2));
+          ctx.beginPath(); ctx.arc(cx + Math.cos(angP) * rP, cy + Math.sin(angP) * (rP * tilt) + Math.sin(tSec * 36 + sp * 2) * (sep * 0.35), 1.3 + vu * 1.2, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      draw3DCymbal(ctx, cx, cy - sep * 0.55, rx, tilt, tSec * (6 + k0 * 5), wob, gritR, mode === "hat6" ? 4 : 3, 6, 0.62 + 0.38 * vu, false);
+      ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.ellipse(cx, cy - sep * 0.55 - 10, 10, 5, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (mode === "cym") {
+      var rxC = 96 + vu * 8;
+      if (vu > 0.15) { ctx.strokeStyle = col(vu * 0.55); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.ellipse(cx, cy, rxC + (1 - vu) * 20, (rxC + (1 - vu) * 20) * 0.36, 0, 0, Math.PI * 2); ctx.stroke(); }
+      draw3DCymbal(ctx, cx, cy, rxC, 0.36, tSec * (4.5 + k0 * 4), 3.5 + 7.5 * vu, (1.0 + 5.0 * k2) * vu, 5, 6, 0.62 + 0.38 * vu, false);
+      ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.ellipse(cx, cy - 10, 14, 6.5, 0, 0, Math.PI * 2); ctx.fill();
+    } else if (mode === "cow") {
+      ctx.save(); ctx.translate(cx, cy + 4); ctx.rotate(Math.sin(tSec * 28) * 0.12 * vu);
+      ctx.fillStyle = col(0.14 + 0.24 * vu);
+      ctx.beginPath(); ctx.moveTo(-22, -36); ctx.lineTo(22, -36); ctx.lineTo(36, 28); ctx.lineTo(-36, 28); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = col(0.96); ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.strokeStyle = col(0.75); ctx.lineWidth = 1.6; ctx.beginPath(); ctx.ellipse(0, -36, 22, 7, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#000"; ctx.beginPath(); ctx.ellipse(0, 28, 36, 12, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.2; ctx.beginPath(); ctx.ellipse(0, 28, 36, 12, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col(0.5 + 0.5 * vu); ctx.beginPath(); ctx.arc(Math.sin(tSec * 36) * 8 * vu, 26, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      for (var wv = 0; wv < 3; wv++) {
+        var pr = ((tSec * (2.6 - k3 * 1.4)) + wv * 0.33) % 1.0;
+        ctx.strokeStyle = col((1 - pr) * (0.45 + 0.55 * vu)); ctx.lineWidth = 2.0 - pr;
+        ctx.beginPath(); ctx.arc(cx - 32, cy, 24 + pr * 62, Math.PI * 0.65, Math.PI * 1.35); ctx.stroke();
+        ctx.beginPath(); ctx.arc(cx + 32, cy, 24 + pr * (52 + k1 * 26), -Math.PI * 0.35, Math.PI * 0.35); ctx.stroke();
+      }
+    } else if (mode === "bell" || mode === "clng") {
+      var modF = (mode === "clng" ? 5 : 3) + Math.round(k1 * 6);
+      for (var rg = 0; rg < 6; rg++) {
+        var u = rg / 5, rxB = 22 + u * (74 + k3 * 12), ryB = rxB * 0.36, yB = r.y + 20 + u * (r.h - 42), px = 0, py = 0;
+        for (var s = 0; s <= 64; s++) {
+          var a = (s / 64) * Math.PI * 2, d = 0.5 + 0.5 * Math.sin(a);
+          var fw = Math.sin(a * modF + spinPh * (mode === "clng" ? 3.5 : 1.8) + rg) * (2.5 + k2 * (mode === "clng" ? 13 : 7)) * (0.3 + 0.7 * vu) * u;
+          var x = cx + Math.cos(a) * (rxB + fw), y = yB + Math.sin(a) * ryB + fw * 0.5;
+          if (s > 0) { ctx.strokeStyle = col((0.24 + 0.76 * d) * (0.45 + 0.55 * vu)); ctx.lineWidth = 1.0 + d * 1.3; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(x, y); ctx.stroke(); }
+          px = x; py = y;
+        }
+      }
+    } else {
+      var swX = Math.sin(tSec * (11 + k0 * 10)) * (16 + 18 * vu);
+      ctx.save(); ctx.translate(cx + swX, cy); ctx.rotate(Math.sin(tSec * (11 + k0 * 10)) * 0.24);
+      ctx.strokeStyle = col(0.88); ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.ellipse(-52, 0, 12, 28, 0, Math.PI * 0.5, Math.PI * 1.5); ctx.lineTo(52, -28);
+      ctx.ellipse(52, 0, 12, 28, 0, -Math.PI * 0.5, Math.PI * 0.5); ctx.closePath(); ctx.stroke();
+      ctx.strokeStyle = col(0.45); ctx.lineWidth = 1.4; ctx.beginPath(); ctx.ellipse(52, 0, 12, 28, 0, 0, Math.PI * 2); ctx.stroke();
+      for (var b = 0; b < 24; b++) {
+        ctx.fillStyle = col(0.42 + 0.58 * vu);
+        ctx.beginPath(); ctx.arc(Math.cos(tSec * (11 + k0 * 10)) * 28 + Math.sin(b * 3.7 + tSec * 24) * 26, Math.cos(b * 5.1 + tSec * 28) * 19, 1.8 + k2 * 1.4, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  /* ---- CONCEPT C: ELEKTRON FLAGSHIP (MORPHING 3D ORBITAL & FLOWING HORIZON WAVES!) ---- */
+  function renderC(ctx, r, env) {
+    var x0 = r.x, y0 = r.y, w = r.w, h = r.h, cx = x0 + w * 0.5, cy = y0 + h * 0.50;
+    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
+    var vu = playing ? env : 0.18, mode = ALGOS[curAlgo].mode;
+    var i, l, px;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+
+    if (mode === "hat" || mode === "hat6" || mode === "hat9") {
+      /* CLOSED <-> OPEN ELEKTRON ORBITAL + FLOWING HORIZON WAVES! */
+      var openAmt = Math.max(0, (k3 - 0.22) / 0.78); /* 0 = tight closed tick, 1 = wide open 3D bloom! */
+      /* 3 Full-Width Shimmer Waves (clamped tightly together on Closed Hat -> fanned wide on Open Hat!) */
+      var waveSep = 5 + openAmt * 28;
+      for (l = 2; l >= 0; l--) {
+        var yB = cy + (l - 1) * waveSep;
+        ctx.strokeStyle = col(l === 1 ? (0.45 + 0.55 * vu) : (0.16 + 0.34 * openAmt + 0.22 * vu));
+        ctx.lineWidth = l === 1 ? 1.9 : 1.1;
+        ctx.beginPath();
+        for (px = 0; px <= w - 12; px++) {
+          var u = px / (w - 12), envE = Math.sin(u * Math.PI);
+          var amp = (4 + (10 + 18 * openAmt) * vu) * (0.45 + 0.55 * k2) * envE;
+          var wv = Math.sin(u * ((mode === "hat6" ? 14 : 8) + k1 * 18) * Math.PI + spinPh * (3 + l) + l * 1.7) *
+                   Math.cos(u * (3 + k0 * 6) * Math.PI - spinPh * 2);
+          if (mode === "hat6") wv = Math.max(-1, Math.min(1, wv * 1.45)); /* sharper 606 metallic ridges */
+          var yy = yB - wv * amp;
+          if (px === 0) ctx.moveTo(x0 + 6 + px, yy); else ctx.lineTo(x0 + 6 + px, yy);
+        }
+        ctx.stroke();
+      }
+      /* 2 Tilted Perspective Orbital Tracks (nearly flat horizontal at Closed Hat -> tilt wide open at Open Hat!) */
+      var rxT = 56 + openAmt * 40 + vu * 6;
+      var ryT = 6 + openAmt * 30 + vu * (3 + openAmt * 8);
+      var tiltBase = 0.05 + openAmt * (0.24 + k1 * 0.16);
+      for (var trk = 0; trk < 2; trk++) {
+        var ta = (trk === 0 ? 1 : -1) * tiltBase;
+        ctx.strokeStyle = col(0.28 + 0.42 * vu); ctx.lineWidth = 1.3;
+        ctx.beginPath(); ctx.ellipse(cx, cy, rxT, ryT, ta, 0, Math.PI * 2); ctx.stroke();
+      }
+      /* 6 Orbiting Metallic Nodes + optional 909 shimmer sparks */
+      for (i = 0; i < 6; i++) {
+        var ti = i & 1, ta2 = (ti === 0 ? 1 : -1) * tiltBase;
+        var ang = spinPh * (ti === 0 ? 1.0 : -1.15) + R6[i] * (0.7 + k1 * 1.3) * Math.PI * 2;
+        var lx = Math.cos(ang) * rxT, ly = Math.sin(ang) * ryT;
+        var gx = cx + lx * Math.cos(ta2) - ly * Math.sin(ta2);
+        var gy = cy + lx * Math.sin(ta2) + ly * Math.cos(ta2);
+        var depth = 0.5 + 0.5 * Math.sin(ang);
+        ctx.strokeStyle = col((0.18 + 0.46 * depth) * (0.5 + 0.5 * vu)); ctx.lineWidth = 1.0;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(gx, gy); ctx.stroke();
+        ctx.fillStyle = col(0.45 + 0.55 * depth);
+        ctx.beginPath(); ctx.arc(gx, gy, 1.8 + depth * (1.8 + openAmt * 1.4) + vu * 1.0, 0, Math.PI * 2); ctx.fill();
+      }
+      if (mode === "hat9" || openAmt > 0.35) {
+        for (i = 0; i < 14; i++) {
+          var sa = (i / 14) * Math.PI * 2 - spinPh * 1.6;
+          ctx.fillStyle = col((0.25 + 0.75 * vu) * (0.3 + 0.7 * k2));
+          ctx.beginPath(); ctx.arc(cx + Math.cos(sa) * (rxT + 8), cy + Math.sin(sa) * (ryT + 6), 1.3, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      /* Center Bell Core (tight clamped dot on Closed -> open glowing ring on Open!) */
+      ctx.fillStyle = "#000"; ctx.beginPath(); ctx.arc(cx, cy, 7 + openAmt * 7 + vu * 3, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = col(1.0); ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(cx, cy, 7 + openAmt * 7 + vu * 3, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = col(0.5 + 0.5 * vu); ctx.beginPath(); ctx.arc(cx, cy, 3 + vu * 2, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (mode === "cym") {
+      /* CYMBAL: 3 Expansive Concentric Tilted Gimbal Rings + Deep Full-Width Crash Ribbons! */
+      for (l = 2; l >= 0; l--) {
+        var yC = cy + (l - 1) * 26;
+        ctx.strokeStyle = col(l === 1 ? (0.5 + 0.5 * vu) : 0.28); ctx.lineWidth = l === 1 ? 1.9 : 1.1; ctx.beginPath();
+        for (px = 0; px <= w - 12; px++) {
+          var uC = px / (w - 12), ampC = (12 + 22 * vu) * Math.sin(uC * Math.PI);
+          var y2 = yC - Math.sin(uC * (10 + k1 * 14) * Math.PI + spinPh * 2.5 + l) * ampC;
+          if (px === 0) ctx.moveTo(x0 + 6 + px, y2); else ctx.lineTo(x0 + 6 + px, y2);
+        }
+        ctx.stroke();
+      }
+      for (var gr = 0; gr < 3; gr++) {
+        var rxG = 48 + gr * 25 + vu * 5, ryG = rxG * 0.34;
+        ctx.strokeStyle = col((0.26 + gr * 0.22) * (0.55 + 0.45 * vu)); ctx.lineWidth = gr === 2 ? 1.8 : 1.1;
+        ctx.beginPath(); ctx.ellipse(cx, cy, rxG, ryG, (gr - 1) * 0.22, 0, Math.PI * 2); ctx.stroke();
+      }
+      for (i = 0; i < 6; i++) {
+        var aC = spinPh * (i & 1 ? -1 : 1) + R6[i] * Math.PI * 2, rxS = 73 + (i % 3) * 12;
+        ctx.fillStyle = col(0.55 + 0.45 * Math.sin(aC));
+        ctx.beginPath(); ctx.arc(cx + Math.cos(aC) * rxS, cy + Math.sin(aC) * (rxS * 0.34), 2.5 + vu * 1.5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(cx, cy, 6 + vu * 3, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    if (mode === "cow") {
+      /* COWBELL: Dual Opposing 540/800 Hz Vertical Gyro Rings + Solid Metallic Bar Core + Opposing Waves! */
+      var sepC = 28 + k1 * 20;
+      /* Dual opposing standing waves radiating outward left & right */
+      for (var side = -1; side <= 1; side += 2) {
+        ctx.strokeStyle = col(0.55 + 0.45 * vu); ctx.lineWidth = 1.9; ctx.beginPath();
+        for (px = 0; px <= 64; px++) {
+          var uW = px / 64, envW = Math.exp(-uW * (3.2 - k3 * 2.2)) * (12 + 24 * vu);
+          var fW = side < 0 ? 12 : (15 + k1 * 8);
+          var yW = cy - Math.sin(uW * fW - tSec * 24) * envW;
+          var xW = cx + side * (sepC + 8 + px);
+          if (px === 0) ctx.moveTo(xW, yW); else ctx.lineTo(xW, yW);
+        }
+        ctx.stroke();
+        /* Opposing 3D vertical gyro ring (540 Hz left, 800 Hz right!) */
+        ctx.strokeStyle = col(0.75 + 0.25 * vu); ctx.lineWidth = 1.8;
+        ctx.beginPath(); ctx.ellipse(cx + side * sepC, cy, 16 + vu * 4, 38 + vu * 6, 0, 0, Math.PI * 2); ctx.stroke();
+        var na = spinPh * (side < 0 ? 2.0 : -2.96);
+        ctx.fillStyle = col(1.0); ctx.beginPath();
+        ctx.arc(cx + side * sepC + Math.cos(na) * 16, cy + Math.sin(na) * 38, 3.2 + vu * 1.5, 0, Math.PI * 2); ctx.fill();
+      }
+      /* Bold metallic bar center core */
+      ctx.fillStyle = col(0.25 + 0.55 * vu); ctx.fillRect(cx - 8, cy - 26, 16, 52);
+      drawBox(ctx, cx - 8, cy - 26, 16, 52, 1.0, 2.0);
+      return;
+    }
+
+    if (mode === "bell" || mode === "clng") {
+      /* EFM BELL / CLANG: FM-Modulated Standing-Wave Gyro Loops + Horizon Waves! */
+      var lobes = (mode === "clng" ? 7 : 3) + Math.round(k1 * 5);
+      /* Flowing FM horizon wave behind loops */
+      ctx.strokeStyle = col(0.32 + 0.42 * vu); ctx.lineWidth = 1.4; ctx.beginPath();
+      for (px = 0; px <= w - 12; px++) {
+        var uF = px / (w - 12), mod = Math.sin(uF * lobes * Math.PI * 2 + spinPh * 2) * (1 + k2 * 3);
+        var yF = cy - Math.sin(uF * Math.PI * 4 + mod) * (10 + 18 * vu) * Math.sin(uF * Math.PI);
+        if (px === 0) ctx.moveTo(x0 + 6 + px, yF); else ctx.lineTo(x0 + 6 + px, yF);
+      }
+      ctx.stroke();
+      /* 2 Warped 3D FM Gyro Loops! */
+      for (l = 0; l < 2; l++) {
+        var rxF = 52 + l * 30 + vu * 6, ryF = rxF * 0.46, prevX = 0, prevY = 0;
+        for (var s = 0; s <= 72; s++) {
+          var a = (s / 72) * Math.PI * 2, d = 0.5 + 0.5 * Math.sin(a);
+          var warp = Math.sin(a * lobes + spinPh * (l === 0 ? 2.5 : -3.2)) * (3 + k2 * (mode === "clng" ? 16 : 9)) * (0.35 + 0.65 * vu);
+          var x = cx + Math.cos(a) * (rxF + warp), y = cy + Math.sin(a) * (ryF + warp * 0.5);
+          if (s > 0) {
+            ctx.strokeStyle = col((0.28 + 0.72 * d) * (0.55 + 0.45 * vu)); ctx.lineWidth = 1.1 + d * 1.4;
+            ctx.beginPath(); ctx.moveTo(prevX, prevY); ctx.lineTo(x, y); ctx.stroke();
+          }
+          prevX = x; prevY = y;
+        }
+      }
+      ctx.fillStyle = col(1.0); ctx.beginPath(); ctx.arc(cx, cy, 5 + vu * 3, 0, Math.PI * 2); ctx.fill();
+      return;
+    }
+
+    /* SHAKER: 3 Silky Sinusoidal Horizontal Particle-Wave Streams + 24 Gliding Beads! */
+    for (l = 0; l < 3; l++) {
+      var yS = cy + (l - 1) * 28;
+      ctx.strokeStyle = col(0.24 + 0.35 * vu); ctx.lineWidth = 1.2; ctx.beginPath();
+      for (px = 0; px <= w - 16; px++) {
+        var uS = px / (w - 16);
+        var yyS = yS - Math.sin(uS * Math.PI * 4 + tSec * (8 + k0 * 8) + l * 2) * (6 + 10 * vu) * Math.sin(uS * Math.PI);
+        if (px === 0) ctx.moveTo(x0 + 8 + px, yyS); else ctx.lineTo(x0 + 8 + px, yyS);
+      }
+      ctx.stroke();
+      for (i = 0; i < 8; i++) {
+        var uB = ((i / 8) + 0.5 + Math.sin(tSec * (5 + k0 * 5) + l * 0.8) * 0.36) % 1.0;
+        if (uB < 0) uB += 1;
+        var bx = x0 + 8 + uB * (w - 16);
+        var by = yS - Math.sin(uB * Math.PI * 4 + tSec * (8 + k0 * 8) + l * 2) * (6 + 10 * vu) * Math.sin(uB * Math.PI);
+        ctx.fillStyle = col(0.45 + 0.55 * vu);
+        ctx.beginPath(); ctx.arc(bx, by, 1.8 + k2 * 1.5 + vu * 1.0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  /* Companion Locked #3 Elektron 3D Drums */
+  function renderBD(ctx, r, env) {
+    var x0 = r.x, y0 = r.y, w = r.w, h = r.h, vu = playing ? env : 0.16;
+    for (var l = 4; l >= 0; l--) {
+      var baseY = y0 + 18 + l * ((h - 36) / 4), drop = vu * 24 * (1 - l * 0.14);
+      ctx.strokeStyle = col(l === 0 ? 1.0 : (0.24 + (4 - l) * 0.14)); ctx.lineWidth = l === 0 ? 2.2 : 1.2; ctx.beginPath();
+      for (var px = 0; px <= w - 12; px += 2) {
+        var u = px / (w - 12), bell = Math.exp(-Math.pow((u - 0.5) * 3.2, 2));
+        var y = baseY + Math.cos((u - 0.5) * 16 - stepT * 26) * bell * drop;
+        if (px === 0) ctx.moveTo(x0 + 6 + px, y); else ctx.lineTo(x0 + 6 + px, y);
+      }
+      ctx.stroke();
+    }
+  }
+  function renderCL(ctx, r, env) {
+    var x0 = r.x, y0 = r.y, w = r.w, h = r.h, cy = y0 + h * 0.5, vu = playing ? env : 0.16, gap = 0.045;
+    for (var i = 0; i < 4; i++) {
+      var cA = clapAge - i * gap, fl = (cA >= 0 && cA < 0.22) ? Math.exp(-cA * 10) : 0;
+      var cx3 = x0 + 10 + i * 17, cy3 = y0 + 14 + i * 5 - fl * 8, ch3 = h - 32 - i * 4;
+      ctx.fillStyle = col(0.14 + fl * 0.80); ctx.fillRect(cx3, cy3, 24, ch3);
+      drawBox(ctx, cx3, cy3, 24, ch3, 0.5 + fl * 0.5, fl > 0.3 ? 2 : 1.2);
+    }
+    var ts = x0 + 10 + 51 + 28, tw = Math.max(20, (x0 + w - 8) - ts);
+    for (var l = 0; l < 3; l++) {
+      ctx.strokeStyle = col(l === 0 ? (0.55 + 0.45 * vu) : 0.34); ctx.lineWidth = l === 0 ? 2.0 : 1.1; ctx.beginPath();
+      for (var px = 0; px <= tw; px++) {
+        var ut = px / tw, eT = Math.exp(-ut * 2.6) * (0.45 + 0.55 * vu);
+        var y = cy + (l - 1) * 14 - Math.sin(ut * 14 - tSec * 22 + l) * (h * 0.30) * eT;
+        if (px === 0) ctx.moveTo(ts + px, y); else ctx.lineTo(ts + px, y);
+      }
+      ctx.stroke();
+    }
+  }
+  function renderSD(ctx, r, env) {
+    var x0 = r.x, y0 = r.y, w = r.w, h = r.h, vu = playing ? env : 0.16;
+    for (var l = 0; l < 4; l++) {
+      var yL = y0 + 20 + l * ((h - 40) / 3);
+      ctx.strokeStyle = col(l === 1 || l === 2 ? 0.96 : 0.45); ctx.lineWidth = l === 1 ? 2.1 : 1.2; ctx.beginPath();
+      for (var px = 0; px <= w - 12; px += 2) {
+        var u = px / (w - 12), ev = Math.exp(-u * 2.6) * (0.35 + 0.65 * vu);
+        var y = yL - Math.sin(u * (18 + l * 7) - tSec * 28) * ev * 20;
+        if (px === 0) ctx.moveTo(x0 + 6 + px, y); else ctx.lineTo(x0 + 6 + px, y);
+      }
+      ctx.stroke();
+    }
+  }
+
+  var lastTs = 0;
+  function tick(ts) {
+    var dt = lastTs ? Math.min(0.05, (ts - lastTs) * 0.001) : 0.016;
+    lastTs = ts; tSec += dt;
+    spinPh += dt * (0.9 + (K[0] / 100) * 2.4 + hitEnv * 1.6);
+    if (playing) {
+      stepT += dt; clapAge += dt;
+      if (stepT >= 0.25) {
+        stepT -= 0.25; stepIdx++;
+        hitEnv = (stepIdx % 4 === 2) ? 1.0 : 0.72;
+        if (stepIdx % 2 === 0) kickEnv = 1.0;
+        if (stepIdx % 4 === 2) clapAge = 0;
+      }
+      hitEnv = Math.max(0.14, hitEnv * Math.exp(-dt * (7.2 - (K[3] / 100) * 5.4)));
+      kickEnv = Math.max(0.14, kickEnv * Math.exp(-dt * 4.2));
+    } else {
+      hitEnv = Math.max(0.14, hitEnv * Math.exp(-dt * 4.0));
+      kickEnv = Math.max(0.14, kickEnv * Math.exp(-dt * 4.0));
+    }
+    var rA = drawLayoutA(ctxA, 3, "HH-METL", ALGOS[curAlgo].name, ["TUNE", "RATIO", "GRIT", "DECAY"], K, hitEnv);
+    renderA(ctxA, rA, hitEnv);
+    var rC = drawLayoutA(ctxC, 3, "HH-METL", ALGOS[curAlgo].name, ["TUNE", "RATIO", "GRIT", "DECAY"], K, hitEnv);
+    renderC(ctxC, rC, hitEnv);
+    var rBD = drawLayoutA(ctxBD, 1, "BD-ANLG", "909 PUNCH", ["TUNE", "SWEEP", "CLICK", "DECAY"], [45, 58, 48, 56], kickEnv);
+    renderBD(ctxBD, rBD, kickEnv);
+    var rCL = drawLayoutA(ctxCL, 2, "SD-CLAP", "909 CLAP", ["TUNE", "SNAP", "NOISE", "DECAY"], [44, 48, 64, 58], hitEnv);
+    renderCL(ctxCL, rCL, hitEnv);
+    var rSD = drawLayoutA(ctxSD, 2, "SD-CLAP", "909 SNARE", ["TUNE", "SNAP", "NOISE", "DECAY"], [50, 56, 62, 48], hitEnv);
+    renderSD(ctxSD, rSD, hitEnv);
+    requestAnimationFrame(tick);
+  }
+  selectAlgo(0);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

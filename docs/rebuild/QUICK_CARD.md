@@ -1,6 +1,6 @@
 # BOB-OS V08 ("Digitakt + Syntakt") — Quick Reference Card
 
-**Firmware:** `bobOS V08` (`H1_FW_REV = 0x08040000`) · **Architecture:** 8 Universal Tracks (`T1..T8`), 9 Universal Machines (`M0..M8`), 16-Voice Pool (8-Voice Per-Track Cap), 64-Preset Sound Pool, 10-Channel USB Audio (Main L/R + 4 Stereo Stems).
+**Firmware:** `bobOS V08` (`H1_FW_REV = 0x08040100`) · **Architecture:** 8 Universal Tracks (`T1..T8`), 9 Universal Machines (`M0..M8`), 16-Voice Pool (8-Voice Per-Track Cap), 64-Preset Sound Pool, 10-Channel USB Audio (Main L/R + 4 Stereo Stems).
 
 ---
 
@@ -9,10 +9,10 @@
 | Knob | FM-1 Silkscreen | What It Does |
 | :--- | :--- | :--- |
 | **`M1`** | `MASTER` | Master Output Volume (Headphones / Speaker) |
-| **`M2`** | `SELECT` | Change Track's **Machine** (`M0 DT-SMP` .. `M8 WAVESCW`) on `HOME`; scroll presets in Sound Pool |
-| **`M3`** | `PRESETS` | **Unified Track Selector** — always switches active track `T1..T8` on `HOME`, `FLTR`, `AMP`, `LFO`, `SEQ GRID`, `TRACKS` |
-| **`M4`** | `ALGO` | Change **Sample** (`001..117` on `DT-SMP`) or **Algorithm/Variant** (`1..8` on `M1..M8`) on `HOME`; **Master Analog Glue (`0–100%`)** on `SIDECHAIN` |
-| **`K1–K4`** | Sound Knobs | Always control the 4 bottom OLED labels (`SRC`, `FLTR`, `AMP`, `LFO`, `TRACKS`, `FX`, `SIDECHAIN`). **Hold `EDIT` + `K1–K4`** snaps cleanly to musical stops (`0 / 25 / 50 / 75 / 100`, `0` Center Pan, `99 FULL / 100 LOOP`). |
+| **`M2`** | `SELECT` | **Active Track Volume (`0–100`)** on `HOME`/pages; scroll presets in Sound Pool |
+| **`M3`** | `PRESETS` | **Unified Track Selector** — switches active track `T1..T8` on every page; **`Hold EDIT + M3`** swaps the track's **Machine** (`M0 DT-SMP` .. `M8 WAVESCW`)! |
+| **`M4`** | `ALGO` | Change **Sample** (`001..117` on `DT-SMP`) or **Algorithm/Flavor** (`1..8` on `M1..M8`) on `HOME`; **Master Analog Glue (`0–100%`)** on `SIDECHAIN` |
+| **`K1–K4`** | Sound Knobs | Always control the 4 bottom OLED labels (`SRC`, `FLTR`, `AMP`, `LFO`, `TRACKS`, `FX`, `SIDECHAIN`). Regular turns are 100% zero-stutter continuous; **`Hold EDIT + K1–K4`** snaps cleanly to musical stops (`0 / 25 / 50 / 75 / 100`, `0` Center Pan, `99 FULL / 100 LOOP`). On `DT-SMP` SCW synths (`086..117`), `K1–K4` automatically become **`TUNE | DETUNE | SUB | BIT`**! |
 
 ---
 
@@ -27,7 +27,7 @@
 | **`BK5`** | `T5` | `M4: BASS303` (`303 SAW`) | 18 dB Diode Acid / 24 dB Moog / Reese Mono Bass (Dead-Center) |
 | **`BK6`** | `T6` | `M6: VA-POLY` (`JUNO SAW`) | 8-Voice Analog Poly + Balanced Stereo Juno-106 BBD Chorus |
 | **`BK7`** | `T7` | `M7: DUBCHRD` (`MIN 7`) | 1-Finger 4-Voice Dub Techno & House Chord Machine |
-| **`BK8`** | `T8` | `M5: FM-4OP` (`E.PIANO`) | 8-Algorithm 4-Op DX FM Synth (switch `M2` for `M8: WAVESCW` 16-Bit Wavetable!) |
+| **`BK8`** | `T8` | `M5: FM-4OP` (`E.PIANO`) | 8-Algorithm 4-Op DX FM Synth (**`Hold EDIT + M3`** to swap to `M8: WAVESCW` 16-Bit Wavetable!) |
 
 ---
 

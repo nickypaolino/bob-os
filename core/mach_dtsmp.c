@@ -145,14 +145,14 @@ static void dtsmp_note(Voice *v, const Blk *b)
     v->s[4] = 1.0f;                              /* LEN decay gate gain */
 
     if (sid >= (int)ADPCM_COUNT) {
-        /* 256-sample bandlimited int16_t Single-Cycle Waveform */
-        uint32_t start_s = (uint32_t)(clampf(b->k[1], 0.0f, 0.99f) * (f32)SCW_LEN);
+        /* 256-sample bandlimited int16_t Single-Cycle Waveform synth (TUNE | DETUNE | SUB | BIT!) */
         v->flags |= (VF_IS_SCW | VF_LOOP);
         v->flags &= (uint8_t)~VF_DRUM_BUS;       /* SCWs behave melodically unless overridden */
-        v->q[0] = (start_s & (SCW_LEN - 1u)) << 16;
-        v->q[1] = 0u;
+        v->q[0] = 0u;                            /* Osc 1 Q16 phase */
+        v->q[1] = (SCW_LEN >> 2) << 16;          /* Osc 2 detuned unison phase (90 deg offset -> zero cancel click) */
         v->q[2] = SCW_LEN;
         v->q[3] = 0u;
+        v->ph[0] = 0.0f;                         /* -1 octave pure sine sub-oscillator phase (0..1 turns) */
         v->s[0] = v->s[1] = 0.0f;
         v->u[0] = v->u[1] = v->u[2] = 0u;
         return;
@@ -348,6 +348,18 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
     if (v->flags & VF_IS_SCW) {
         const int16_t *tbl = j->scw;
         uint32_t pos = v->q[0];
+        uint32_t pos2 = v->q[1];
+        f32 sub_ph = v->ph[0];
+        f32 det_k = clampf(b->k[1], 0.0f, 1.0f); /* K2 DETUNE: 2nd unison SCW oscillator (0..+28.5 cents) */
+        f32 sub_k = clampf(b->k[2], 0.0f, 1.0f); /* K3 SUB: warm -1 octave sine sub-oscillator */
+        int use_det = det_k > 0.01f;
+        int use_sub = sub_k > 0.01f;
+        uint32_t inc2 = inc + (uint32_t)((f32)inc * (det_k * 0.0165f));
+        f32 det_w = clampf(det_k * 1.35f, 0.0f, 0.92f);
+        f32 det_norm = 1.0f / (1.0f + det_w * 0.55f);
+        f32 sub_inc = (f32)inc * (0.5f / 16777216.0f);
+        f32 sub_w = sub_k * 0.48f;
+        f32 sub_norm = 1.0f / (1.0f + sub_k * 0.28f);
         if (!tbl) {
             for (i = 0; i < n; i++) out[i] = 0.0f;
             return;
@@ -362,6 +374,22 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
             pos += inc;
             while (pos >= (SCW_LEN << 16))
                 pos -= (SCW_LEN << 16);          /* exact fractional wrap */
+            if (use_det) {
+                uint32_t j0 = (pos2 >> 16) & (SCW_LEN - 1u);
+                uint32_t j1 = (j0 + 1u) & (SCW_LEN - 1u);
+                f32 fr2 = (f32)(pos2 & 0xFFFFu) * (1.0f / 65536.0f);
+                f32 a2 = (f32)tbl[j0] * (1.0f / 32768.0f);
+                f32 c2 = (f32)tbl[j1] * (1.0f / 32768.0f);
+                sig = (sig + det_w * (a2 + (c2 - a2) * fr2)) * det_norm;
+                pos2 += inc2;
+                while (pos2 >= (SCW_LEN << 16))
+                    pos2 -= (SCW_LEN << 16);
+            }
+            if (use_sub) {
+                sub_ph += sub_inc;
+                if (sub_ph >= 1.0f) sub_ph -= 1.0f;
+                sig = (sig + sub_w * tsin(sub_ph)) * sub_norm;
+            }
             if (use_crush) {
                 srr_ph += srr_inc;
                 if (srr_ph >= 1.0f) {
@@ -373,6 +401,8 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
             out[i] = sig;                        /* overwrite vt[i], never += */
         }
         v->q[0] = pos;
+        v->q[1] = pos2;
+        v->ph[0] = sub_ph;
         v->s[2] = srr_ph;
         v->s[3] = srr_hold;
         return;

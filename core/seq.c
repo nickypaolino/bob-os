@@ -546,12 +546,22 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
         tr->vmode = mach_meta[inst].def_vmode;
         tr->drum_bus = mach_meta[inst].def_drum_bus;
     }
-    tr->inst = inst;
-    tr->algo = algo < NALGOS(inst) ? algo : 0u;
-    if (inst == MACH_DT_SMP) {
-        int is_scw = dtsmp_sample_is_scw(tr->algo);
-        tr->drum_bus = is_scw ? 0u : 1u;
-        tr->vmode = is_scw ? VMODE_POLY : VMODE_MONO;
+    {
+        int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));
+        tr->inst = inst;
+        tr->algo = algo < NALGOS(inst) ? algo : 0u;
+        if (inst == MACH_DT_SMP) {
+            int is_scw = dtsmp_sample_is_scw(tr->algo);
+            tr->drum_bus = is_scw ? 0u : 1u;
+            tr->vmode = is_scw ? VMODE_POLY : VMODE_MONO;
+            if (is_scw && !was_scw) {
+                tr->strip.src[1] = 24u;
+                tr->strip.src[2] = 30u;
+            } else if (!is_scw && was_scw) {
+                tr->strip.src[1] = 0u;
+                tr->strip.src[2] = 99u;
+            }
+        }
     }
 }
 

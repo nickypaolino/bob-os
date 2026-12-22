@@ -158,8 +158,8 @@
 <header>
   <div class="top-row">
     <div>
-      <h1>bobOS V08 Milestone 4 + Studio Audio — Hardware Test Sheet</h1>
-      <div class="meta">Branch: <code>rebuild/v08-digitakt</code> &middot; <code>H1_FW_REV = 0x08040000</code> &middot; Full labeled FM-1 diagram + bite-sized <b>Step 1A / 1B / 1C</b> radio checklist!</div>
+      <h1>bobOS V08 Milestone 4.1 — Big Bold Elektron OLED &amp; Studio Audio Test Sheet</h1>
+      <div class="meta">Branch: <code>rebuild/v08-digitakt</code> &middot; <code>H1_FW_REV = 0x08040100</code> &middot; Layout A 50+ Readable OLED, Elektron 3D Drums, Morphing 8-Algo HH-METL, Full-Width FLTR|AMP &amp; SCW DETUNE/SUB!</div>
     </div>
     <button id="theme" class="tool" type="button">Light theme</button>
   </div>
@@ -193,9 +193,9 @@
           <text x="86" y="34" fill="#67e8f9" font-size="12" font-weight="700" text-anchor="middle" font-family="sans-serif">LEFT KNOBS (M1–M4)</text>
           <g font-family="sans-serif" text-anchor="middle">
             <circle cx="48" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="48" y="78" fill="#fff" font-size="11" font-weight="700">M1</text><text x="48" y="108" fill="#cbd5e1" font-size="10">MASTER VOL</text>
-            <circle cx="124" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="124" y="78" fill="#fff" font-size="11" font-weight="700">M2</text><text x="124" y="108" fill="#cbd5e1" font-size="10">SELECT (ENG)</text>
-            <circle cx="48" cy="148" r="22" fill="#232b3a" stroke="#fbbf24" stroke-width="2"/><text x="48" y="152" fill="#fff" font-size="11" font-weight="700">M3</text><text x="48" y="182" fill="#fde68a" font-size="10">PRESETS (TRK)</text>
-            <circle cx="124" cy="148" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="124" y="152" fill="#fff" font-size="11" font-weight="700">M4</text><text x="124" y="182" fill="#a7f3d0" font-size="10">ALGO / SMP</text>
+            <circle cx="124" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="124" y="78" fill="#fff" font-size="11" font-weight="700">M2</text><text x="124" y="108" fill="#cbd5e1" font-size="10">SELECT (TRK VOL)</text>
+            <circle cx="48" cy="148" r="22" fill="#232b3a" stroke="#fbbf24" stroke-width="2"/><text x="48" y="152" fill="#fff" font-size="11" font-weight="700">M3</text><text x="48" y="182" fill="#fde68a" font-size="9.5">PRESETS (TRK/+EDIT=ENG)</text>
+            <circle cx="124" cy="148" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="124" y="152" fill="#fff" font-size="11" font-weight="700">M4</text><text x="124" y="182" fill="#a7f3d0" font-size="10">ALGO / PRESET</text>
           </g>
 
           <!-- Center OLED -->
@@ -240,9 +240,9 @@
 
       <div class="mknobs">
         <div class="mknob"><span class="mk-id">M1</span><span class="mk-name">MASTER</span><span class="mk-desc">Headphone / speaker volume (top-left knob)</span></div>
-        <div class="mknob"><span class="mk-id">M2</span><span class="mk-name">SELECT</span><span class="mk-desc">Swap a track's Synth / Drum Engine (top-2nd left)</span></div>
-        <div class="mknob"><span class="mk-id">M3</span><span class="mk-name">PRESETS</span><span class="mk-desc">Switch Track <b>T1–T8</b> on every page (bottom-left)</span></div>
-        <div class="mknob"><span class="mk-id">M4</span><span class="mk-name">ALGO</span><span class="mk-desc">Pick sound flavor / sample (or <b>Master Glue</b> on SIDECHAIN)</span></div>
+        <div class="mknob"><span class="mk-id">M2</span><span class="mk-name">SELECT</span><span class="mk-desc"><b>Active Track Volume (0–100)</b> on HOME/pages (top-2nd left)</span></div>
+        <div class="mknob"><span class="mk-id">M3</span><span class="mk-name">PRESETS</span><span class="mk-desc">Switch Track <b>T1–T8</b>; <b>Hold EDIT + M3</b> swaps the track's <b>Machine</b> (e.g. to <code>WAVESCW</code>)!</span></div>
+        <div class="mknob"><span class="mk-id">M4</span><span class="mk-name">ALGO</span><span class="mk-desc">Change <b>Preset / Flavor / Sample</b> (or <b>Master Glue</b> on SIDECHAIN)</span></div>
       </div>
 
       <div class="howto-grid">
@@ -357,95 +357,95 @@
   <!-- ====================================================================== -->
   <!-- TAB 2: OPTION 2 SYNTAKT / OP-1 OLED VISUALS                            -->
   <!-- ====================================================================== -->
-  <section data-tab="2. Syntakt OLED Visuals">
+  <section data-tab="2. Elektron 3D OLED &amp; Scope">
     <div class="warn">
-      <b>Option 2 ("Full-Height Living Instrument — Syntakt / OP-1 Vibe"):</b> Every overlapping double-graph and static white block has been replaced with one crisp, 1-pixel living visual per engine! Press <kbd>HOME</kbd> before starting.
+      <b>Brand-New Layout A (50+ Readable) + Elektron 3D Drums &amp; Synths + Full-Width Studio Scope FLTR | AMP!</b> Zero magnetic knob stutter on fast spins, subpixel antialiased curves everywhere, and SCW loops now get real <code>TUNE | DETUNE | SUB | BIT</code> synth knobs! Press <kbd>HOME</kbd> before starting.
     </div>
 
     <article class="t" data-id="M4-OLED-01">
       <div class="th">
-        <div><span class="tid">M4-OLED-01</span><span class="tag">SCW, Hats, Clap, VA &amp; DUBCHRD Visuals</span><span class="badge-new">OPTION 2 OLED</span></div>
+        <div><span class="tid">M4-OLED-01</span><span class="tag">Layout A, SCW DETUNE/SUB, Elektron 3D Drums &amp; Synths</span><span class="badge-new">NEW LAYOUT A + 3D</span></div>
         <div class="t-radios"></div>
       </div>
 
       <div class="sgroup" data-group="1">
-        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">SCW Organ crisp 1-px waveform (ZERO white block!)</span></div></div>
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Layout A 50+ Readability &amp; 3-Slice SCW with DETUNE + SUB!</span></div></div>
         <ol class="substeps">
           <li data-code="1A">
-            <div class="act">Tap <span class="bk">BK4</span> (<code>DT-SMP</code>), then turn <b>M4 (ALGO)</b> clockwise up to <code>100 SCW ORGAN</code>.</div>
-            <div class="exp"><b>What you should see:</b> A razor-sharp, full-height <b>1-pixel organ waveform</b> (zero giant white solid block!).</div>
+            <div class="act">Glance at <kbd>HOME</kbd> across the top and bottom: check the <b>Track/Machine pill</b>, <b>BPM</b>, <b>Preset name</b>, <b>8 live activity bars</b>, and <b>bottom K1–K4 numbers</b>.</div>
+            <div class="exp"><b>What you should see:</b> Big, crisp, effortless-to-read typography (giant 18.5px bottom numbers, bold 14px preset name, 8 clean vertical VU bars + GR meter) filling the whole 1.3" screen cleanly!</div>
           </li>
           <li data-code="1B">
-            <div class="act">Hold <span class="wk">W5</span> to play the organ, then turn <b>M4 (ALGO)</b> back down to <code>043 909 OH</code> when done.</div>
-            <div class="exp"><b>What you should see:</b> The full 110-px waveform comes alive smoothly as a real-time locked wave as you play, and returns cleanly to the normal sample trim view on <code>043 909 OH</code>.</div>
+            <div class="act">Tap <span class="bk">BK4</span> (<code>DT-SMP</code>), turn <b>M4 (ALGO)</b> clockwise up to <code>100 SCW ORGAN</code>, then hold <span class="wk">W5</span> while turning <kbd>K2</kbd> (<code>DETUNE</code>) and <kbd>K3</kbd> (<code>SUB</code>)!</div>
+            <div class="exp"><b>What you should hear &amp; see:</b> Bottom labels automatically swap from <code>START/LEN</code> to <b><code>TUNE | DETUNE | SUB | BIT</code></b>! Smooth antialiased 3-slice 3D organ horizon fans apart as <code>DETUNE</code> thickens into a lush unison synth and <code>SUB</code> adds deep -1 oct bass! Turn <b>M4</b> back to <code>043 909 OH</code> when done.</div>
           </li>
         </ol>
       </div>
 
       <div class="sgroup" data-group="2">
-        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Clean 1-graph drums: HH-METL needles &amp; full-width 909 CLAP</span></div></div>
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Cohesive Elektron 3D Drums: Kick, 909 Clap, Snare &amp; Morphing 8-Algo HH-METL!</span></div></div>
         <ol class="substeps">
           <li data-code="2A">
-            <div class="act">Tap <span class="bk">BK3</span> (<code>HH-METL</code>) and tap <span class="wk">W5</span> while sweeping <kbd>K1</kbd> (<code>PITCH</code>) and <kbd>K2</kbd> (<code>METAL</code>).</div>
-            <div class="exp"><b>What you should see:</b> <b>6 tall vertical spectral needles</b> sliding and flashing across the full canvas (zero overlapping bar+line clutter!).</div>
+            <div class="act">Tap <span class="bk">BK1</span> (<code>BD-ANLG</code>) and tap <span class="wk">W5</span>, then tap <span class="bk">BK2</span> (<code>SD-CLAP</code>) and tap <span class="wk">W5</span> (Snare), then turn <b>M4 (ALGO)</b> to <code>909 CLAP</code> and tap <span class="wk">W5</span>!</div>
+            <div class="exp"><b>What you should see:</b> <b>Kick:</b> 5 receding 3D seismic ribbons slamming down! <b>Snare:</b> 4 cascading 3D shock ribbons! <b>909 CLAP:</b> 4 staggered 3D clap cards flashing sequentially <code>1&rarr;2&rarr;3&rarr;4</code> &amp; launching 3 rippling 3D waves across the entire width!</div>
           </li>
           <li data-code="2B">
-            <div class="act">Tap <span class="bk">BK2</span> (<code>SD-CLAP</code>), turn <b>M4 (ALGO)</b> to <code>909 CLAP</code>, and sweep <kbd>K4</kbd> (<code>DECAY</code>) up to <code>100</code> while tapping <span class="wk">W5</span>.</div>
-            <div class="exp"><b>What you should see:</b> <b>4 clean handclap burst spikes</b> with a smooth tail that stretches across the <b>entire right side</b> at <code>DECAY = 100</code> (no bar graph hiding behind it!).</div>
+            <div class="act">Tap <span class="bk">BK3</span> (<code>HH-METL</code>). Tap <span class="wk">W5</span> while sweeping <kbd>K4</kbd> (<code>DECAY</code>) from <b>18 (Closed Hat) &rarr; 82 (Open Hat)</b>, then turn <b>M4 (ALGO)</b> through <code>COWBELL</code>, <code>CYMBAL</code>, <code>EFM BELL</code>, and <code>SHAKER</code>!</div>
+            <div class="exp"><b>What you should see:</b> Dual tilted orbital tracks + 3 full-width horizon shimmer waves clamp tight on Closed Hat and <b>bloom wide open</b> on Open Hat — then seamlessly morph into Dual-Ring <code>COWBELL</code>, 3-Ring <code>CYMBAL</code>, FM-Warped <code>EFM BELL</code>, and Gliding Bead Streams on <code>SHAKER</code>! Turn <b>M4</b> back to <code>808 HAT</code>.</div>
           </li>
         </ol>
       </div>
 
       <div class="sgroup" data-group="3">
-        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 3</span><span class="sg-title">Living VA-POLY ribbons &amp; DUBCHRD 4-voice chord ribbons</span></div></div>
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 3</span><span class="sg-title">5-Layer VA-POLY Waterfall &amp; Auto-Centered DUBCHRD Ribbons</span></div></div>
         <ol class="substeps">
           <li data-code="3A">
-            <div class="act">Tap <span class="bk">BK6</span> (<code>VA-POLY</code>), hold <span class="wk">W1</span> + <span class="wk">W5</span>, and sweep <kbd>K1</kbd> (<code>SHAPE</code>) and <kbd>K2</kbd> (<code>DETUNE</code>).</div>
-            <div class="exp"><b>What you should see:</b> <b>3 full-height stacked analog wave ribbons</b> spreading apart cleanly as you turn <code>DETUNE</code> (zero side bar graphs!).</div>
+            <div class="act">Tap <span class="bk">BK6</span> (<code>VA-POLY</code>), hold chord <span class="chord-pill"><span class="wk">W1</span> + <span class="wk">W3</span> + <span class="wk">W5</span></span>, and sweep <kbd>K1</kbd> (<code>SHAPE</code>) &amp; <kbd>K2</kbd> (<code>DETUNE</code>).</div>
+            <div class="exp"><b>What you should see:</b> Centered full-height <b>5-layer 3D supersaw waterfall</b> that surges hugely in amplitude &amp; brightness when you play and fans wide smoothly with <code>DETUNE</code>!</div>
           </li>
           <li data-code="3B">
-            <div class="act">Tap <span class="bk">BK7</span> (<code>DUBCHRD</code>), tap <span class="wk">W5</span>, and sweep <kbd>K1</kbd> (<code>INVERT</code>) from 0 to 100, then <kbd>K4</kbd> (<code>MORPH</code>).</div>
-            <div class="exp"><b>What you should see:</b> <b>4 stacked living chord wave ribbons</b> physically jumping up/down to match the real musical chord notes as you change <code>INVERT</code>, plus a bright morph bar gliding across the top!</div>
+            <div class="act">Tap <span class="bk">BK7</span> (<code>DUBCHRD</code>), tap <span class="wk">W5</span>, and sweep <kbd>K1</kbd> (<code>VOICING</code>) all the way from 0 to 100!</div>
+            <div class="exp"><b>What you should see:</b> 4 crisp 3D chord ribbons with receding echo trails that stay <b>perfectly centered vertically</b> at EVERY <code>VOICING</code> (never shoved to the top!), with a bright <code>MORPH</code> bar along the bottom!</div>
           </li>
         </ol>
       </div>
-      <div class="res"><input placeholder="Overall OLED visual impressions (optional)"></div>
+      <div class="res"><input placeholder="Overall Layout A & Elektron 3D visual impressions (optional)"></div>
     </article>
 
     <article class="t" data-id="M4-OLED-02">
       <div class="th">
-        <div><span class="tid">M4-OLED-02</span><span class="tag">303 Ladder, WAVE Horizon &amp; Snappy FLTR|AMP</span><span class="badge-new">OPTION 2 OLED</span></div>
+        <div><span class="tid">M4-OLED-02</span><span class="tag">Zero-Stutter 303 Scope, WAVESCW &amp; Full-Width FLTR | AMP</span><span class="badge-fix">ZERO STUTTER + FULL WIDTH</span></div>
         <div class="t-radios"></div>
       </div>
 
       <div class="sgroup" data-group="1">
-        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Bouncing 303 dome &amp; 3-slice WAVE-SCW horizon</span></div></div>
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Zero-stutter Studio Scope 303 &amp; Hold EDIT + M3 &rarr; WAVESCW!</span></div></div>
         <ol class="substeps">
           <li data-code="1A">
-            <div class="act">Tap <span class="bk">BK5</span> (<code>BASS303</code>), hold <span class="wk">W3</span>, and turn <kbd>K2</kbd> (<code>CUTOFF</code>) and <kbd>K3</kbd> (<code>RESO</code>).</div>
-            <div class="exp"><b>What you should see:</b> A full-height crisp resonant filter curve with a dramatic glowing peak that bounces live on every bass note (no awkward stray line at the top right!).</div>
+            <div class="act">Tap <span class="bk">BK5</span> (<code>BASS303</code>), hold <span class="wk">W3</span>, and spin <kbd>K2</kbd> (<code>CUTOFF</code>) and <kbd>K3</kbd> (<code>RESO</code>) quickly back and forth!</div>
+            <div class="exp"><b>What you should see:</b> Silky 60 FPS Studio Scope filter curve with live passband spectrum bars &amp; glowing peak orb — <b>ZERO stutter or magnetic freeze</b> even on fast spins! (Hold <kbd>EDIT</kbd> + turn knob whenever you want crisp 0/25/50/75/100 snaps!)</div>
           </li>
           <li data-code="1B">
-            <div class="act">Tap <span class="bk">BK8</span> (<code>FM-4OP</code>), turn <b>M2 (SELECT)</b> 1 click clockwise to <code>WAVESCW</code>, and sweep <kbd>K1</kbd> (<code>POS</code>) and <kbd>K2</kbd> (<code>FOLD</code>).</div>
-            <div class="exp"><b>What you should see:</b> A slick <b>3-layer 3D wavetable horizon</b> morphing and folding smoothly as you turn the knobs!</div>
+            <div class="act">Tap <span class="bk">BK8</span> (<code>FM-4OP</code>), then <b>hold <kbd>EDIT</kbd> + turn M3 (PRESETS)</b> clockwise until it switches to <code>WAVESCW</code>! Sweep <kbd>K1</kbd> (<code>POS</code>), <kbd>K2</kbd> (<code>FOLD</code>), and <kbd>K3</kbd> (<code>WARP</code>).</div>
+            <div class="exp"><b>What you should see:</b> Smooth antialiased <b>3-slice 3D wavetable horizon</b> morphing &amp; folding fluidly! (Use <b>M4 (ALGO)</b> to browse the 8 wavetable banks!)</div>
           </li>
         </ol>
       </div>
 
       <div class="sgroup" data-group="2">
-        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Snappy zero-lag FLTR | AMP curves with live playhead dot</span></div></div>
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Full-Width 232px Zero-Lag Studio Scope FLTR &amp; Fixed AMP!</span></div></div>
         <ol class="substeps">
           <li data-code="2A">
-            <div class="act">Press <kbd>ENV</kbd> to open <b>FLTR</b>, then quickly sweep <kbd>K1</kbd> (<code>CUTOFF</code>) and <kbd>K2</kbd> (<code>RESO</code>) while tapping <span class="wk">W5</span>.</div>
-            <div class="exp"><b>What you should see:</b> Silky-fast, razor-sharp 1-px filter response (zero lag!) with a bright live cutoff dot tracking your sound!</div>
+            <div class="act">Press <kbd>ENV</kbd> to open <b>FLTR</b>, hold <span class="wk">W5</span>, and spin <kbd>K1</kbd> (<code>CUTOFF</code>) and <kbd>K2</kbd> (<code>RESO</code>) fast!</div>
+            <div class="exp"><b>What you should see:</b> <b>FULL-WIDTH 232px Studio Scope</b> (twice as wide as before!) with subtle grid, live spectrum bars underneath, razor-sharp antialiased curve, and instant 1:1 tracking with zero lag!</div>
           </li>
           <li data-code="2B">
-            <div class="act">Press <kbd>ENV</kbd> once more to flip to <b>AMP</b>, sweep <kbd>K2</kbd> (<code>DEC</code>) and <kbd>K3</kbd> (<code>REL</code>) quickly while tapping <span class="wk">W5</span>, then press <kbd>HOME</kbd>.</div>
-            <div class="exp"><b>What you should see:</b> Instant snappy tail animation (zero sluggish lag!) with a live moving dot riding along the envelope curve, and pressing <kbd>ENV</kbd> cleanly toggles <code>FLTR &harr; AMP</code> while <kbd>HOME</kbd> exits!</div>
+            <div class="act">Press <kbd>ENV</kbd> again to open <b>AMP</b>! Spin <kbd>K1</kbd> (<code>ATK</code>), <kbd>K2</kbd> (<code>DEC</code> — try <code>95+</code> for <code>INF</code>!), <kbd>K3</kbd> (<code>REL</code>), and <kbd>K4</kbd> (<code>DRIVE</code>) while tapping <span class="wk">W5</span>, then press <kbd>HOME</kbd>.</div>
+            <div class="exp"><b>What you should see:</b> <b>FULL-WIDTH 232px Studio Scope AMP</b> matching FLTR seamlessly! Silky antialiased left attack line (zero jagged staircase!), smooth zero-cliff decay &amp; release curves, glowing A/D/R dots, live surfing playhead comet, and instant fast-knob response!</div>
           </li>
         </ol>
       </div>
-      <div class="res"><input placeholder="Overall 303/WAVE/FLTR|AMP visual notes (optional)"></div>
+      <div class="res"><input placeholder="Overall Studio Scope 303 & Full-Width FLTR|AMP notes (optional)"></div>
     </article>
 
     <div class="sec-foot">
@@ -540,11 +540,11 @@
         <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 3</span><span class="sg-title">Clean FM-4OP, click-free WAVE-SCW &amp; wide 909 CLAP</span></div></div>
         <ol class="substeps">
           <li data-code="3A">
-            <div class="act">Tap <span class="bk">BK8</span> (turn <b>M2</b> to <code>FM-4OP</code> if needed). Turn <kbd>K3</kbd> (<code>MOD DEC</code>) all the way down to <code>0</code> and play <span class="wk">W1</span>–<span class="wk">W8</span>.</div>
+            <div class="act">Tap <span class="bk">BK8</span> (<b>Hold <kbd>EDIT</kbd> + turn M3</b> back to <code>FM-4OP</code> if still on <code>WAVESCW</code>). Turn <kbd>K3</kbd> (<code>MOD DEC</code>) all the way down to <code>0</code> and play <span class="wk">W1</span>–<span class="wk">W8</span>.</div>
             <div class="exp"><b>What you should hear:</b> Clean, crisp, glassy FM tine/bell attack even at <code>MOD DEC = 0</code> — zero harsh clipping!</div>
           </li>
           <li data-code="3B">
-            <div class="act">Turn <b>M2 (SELECT)</b> 1 click clockwise to <code>WAVESCW</code>. Hold chord <span class="chord-pill"><span class="wk">W1</span> + <span class="wk">W3</span> + <span class="wk">W5</span></span> while sweeping <kbd>K1</kbd> (<code>POS</code>), <kbd>K2</kbd> (<code>FOLD</code>), and <kbd>K3</kbd> (<code>WARP</code>) from 0&rarr;100.</div>
+            <div class="act"><b>Hold <kbd>EDIT</kbd> + turn M3 (PRESETS)</b> clockwise to <code>WAVESCW</code>. Hold chord <span class="chord-pill"><span class="wk">W1</span> + <span class="wk">W3</span> + <span class="wk">W5</span></span> while sweeping <kbd>K1</kbd> (<code>POS</code>), <kbd>K2</kbd> (<code>FOLD</code>), and <kbd>K3</kbd> (<code>WARP</code>) from 0&rarr;100.</div>
             <div class="exp"><b>What you should hear:</b> Crystal-clear 16-bit wavetable morphing with <b>zero clicks on POS</b>, smooth harmonic bend across the whole <code>WARP</code> dial (not just at 75+), and silky, non-clipping West-Coast <code>FOLD</code>!</div>
           </li>
           <li data-code="3C">
@@ -743,7 +743,7 @@
 
 <script>
 (function () {
-  var KEY = 'bobos-v08-m4-v1';
+  var KEY = 'bobos-v08-m41-v1';
   var main = document.getElementById('main');
   var tabs = document.getElementById('tabs');
   var pbar = document.getElementById('pbar');
@@ -1043,7 +1043,7 @@
   }
 
   function buildReport() {
-    var out = ['bobOS V08 Milestone 4 + Studio Audio Hardware Test Report (rebuild/v08-digitakt)', ''];
+    var out = ['bobOS V08 Milestone 4.1 — Elektron 3D OLED & Studio Audio Hardware Test Report (rebuild/v08-digitakt)', ''];
     var p = 0, f = 0, sk = 0, td = 0;
     secs.forEach(function (s) {
       out.push('== ' + s.getAttribute('data-tab') + ' ==');

@@ -240,8 +240,6 @@ static APART void value_text(int pg, int i, char *out)
     }
 }
 
-static uint32_t detent_ms[H1_NENC];
-
 int h1_ui_edit_held(void) { return (btn_held & (1u << H1_BTN_EDIT)) != 0u; }
 
 int h1_ui_accel(int enc, int d)
@@ -256,10 +254,9 @@ int h1_ui_accel(int enc, int d)
 }
 #define accel h1_ui_accel
 
-/* Magnetic Landmarks ("Soft Detent") + Elektron-style Hold EDIT Coarse Snap:
- *  - coarse != 0 (Hold EDIT + K1..K4): jumps straight to next/prev landmark in marks[].
- *  - coarse == 0 (normal turn): slow 1-click turns keep exact 1-unit precision; fast/accelerated
- *    spins catch cleanly on landmarks and pause briefly (~140 ms) so you never overshoot 0/50/25/75/100! */
+/* Zero-Stutter Continuous Knob Acceleration + Elektron-style Hold EDIT Coarse Snap:
+ *  - coarse != 0 (Hold EDIT + K1..K4): jumps straight to next/prev musical stop in marks[].
+ *  - coarse == 0 (normal spin): 100% buttery continuous 1:1 tracking with zero 140 ms catch stutter! */
 int h1_ui_step_snap(int enc, int cur, int d, int lo, int hi, int coarse, const int *marks, int nmarks)
 {
     int i;
@@ -276,35 +273,8 @@ int h1_ui_step_snap(int enc, int cur, int d, int lo, int hi, int coarse, const i
         }
     }
     {
-        uint32_t prev_t = (enc >= 0 && enc < H1_NENC) ? enc_ms[enc] : 0u;
         int step = (enc >= 0 && enc < H1_NENC) ? h1_ui_accel(enc, d) : d;
-        int tgt = iclamp(cur + step, lo, hi);
-        int ad = d < 0 ? -d : d;
-        int astep = step < 0 ? -step : step;
-        if (marks && nmarks > 0 && enc >= 0 && enc < H1_NENC && now > 0u && prev_t > 0u) {
-            /* Brief 140 ms magnetic catch if coasting straight off a landmark after a fast spin */
-            if (detent_ms[enc] && (uint32_t)(now - detent_ms[enc]) < 140u && ad == 1) {
-                for (i = 0; i < nmarks; i++)
-                    if (cur == marks[i]) return cur;
-            }
-            if (astep > 1) {
-                if (step > 0) {
-                    for (i = 0; i < nmarks; i++)
-                        if (marks[i] > cur && marks[i] <= tgt) {
-                            detent_ms[enc] = now;
-                            return iclamp(marks[i], lo, hi);
-                        }
-                } else {
-                    for (i = nmarks - 1; i >= 0; i--)
-                        if (marks[i] < cur && marks[i] >= tgt) {
-                            detent_ms[enc] = now;
-                            return iclamp(marks[i], lo, hi);
-                        }
-                }
-            }
-            detent_ms[enc] = 0u;
-        }
-        return tgt;
+        return iclamp(cur + step, lo, hi);
     }
 }
 
@@ -948,12 +918,22 @@ SMALL static void set_track_algo(int a)
     SeqPat *ep = seq_edit_pat(p);
     int inst = ep->trk[t].inst;
     int na = NALGOS(inst);
+    int was_scw = (inst == MACH_DT_SMP && dtsmp_sample_is_scw(ep->trk[t].algo));
     a = (a % na + na) % na;
     ep->trk[t].algo = (uint8_t)a;
     if (inst == MACH_DT_SMP) {
         int is_scw = dtsmp_sample_is_scw(a);
         ep->trk[t].drum_bus = is_scw ? 0u : 1u;
         ep->trk[t].vmode = is_scw ? VMODE_POLY : VMODE_MONO;
+        if (is_scw && !was_scw) {
+            /* Entering SCW synth mode: set balanced DETUNE=24 & SUB=30 defaults! */
+            ep->trk[t].strip.src[1] = 24u;
+            ep->trk[t].strip.src[2] = 30u;
+        } else if (!is_scw && was_scw) {
+            /* Returning to one-shot sample mode: restore START=0 & LEN=99 (FULL)! */
+            ep->trk[t].strip.src[1] = 0u;
+            ep->trk[t].strip.src[2] = 99u;
+        }
     }
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
@@ -1223,7 +1203,7 @@ SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
     g_rect(4.0f, y + 17.0f, 232.0f, 1.0f, 0.28f);
     for (i = 0; i < n; i++) {
         f32 x = 4.0f + (f32)i * pw, cx = x + pw * 0.5f;
-        fit_text(cx, y, tabs[i], 10.5f, pw - 4.0f, i == cur ? 1.0f : 0.52f);
+        fit_text(cx, y - 1.5f, tabs[i], 12.5f, pw - 4.0f, i == cur ? 1.0f : 0.48f);
         if (i == cur)
             g_rect(x + 3.0f, y + 14.0f, pw - 6.0f, 3.0f, 1.0f);
     }
@@ -1249,13 +1229,13 @@ static SMALL void draw_toast(void)
             return;
         }
     }
-    /* Crisp Zone-2 full-width value toast (y = 25..44) */
+    /* Crisp Zone-2 full-width value toast (y = 25..44, bold 50+ readable text) */
     g_mode(G_PAINT);
     g_rect(0.0f, 24.0f, 240.0f, 20.0f, 0.0f);
     g_mode(G_MAX);
     g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.30f);
     g_dim(a);
-    fit_text(120.0f, 28.0f, txt, 11.5f, 224.0f, 1.0f);
+    fit_text(120.0f, 27.0f, txt, 13.0f, 224.0f, 1.0f);
     g_dim(1.0f);
 }
 
@@ -1317,14 +1297,14 @@ static SMALL void draw_page(void)
     int i, j;
     f32 intro = ease_out(page_t / 0.22f);
 
-    /* Zone 1 Header (y = 5..21) */
-    g_text(6.0f, 5.0f, pd->title, 15.0f, 2.1f, 1.0f, 0);
+    /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
+    g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
     if (page != PG_RESET && !(page == PG_FX && eng_master_fx())) {
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");
         put_s(p, insts[tr->inst]->name);
-        g_text(234.0f, 8.0f, buf, 11.0f, 1.55f, 0.80f * intro, 2);
+        g_text(234.0f, 6.5f, buf, 12.5f, 1.75f, 0.85f * intro, 2);
     }
 
     /* Zone 2 Pill Tabs (y = 27..42) */
@@ -1354,8 +1334,8 @@ static SMALL void draw_page(void)
         g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
     }
 
-    /* Zone 3 Canvas: Graphic Curves for FLTR | AMP and LFO; clean sliders for other pages */
-    g_rect(4.0f, 184.0f, 232.0f, 1.0f, 0.30f);
+    /* Zone 3 Canvas: Full-Width Studio Scope for FLTR | AMP and LFO; clean sliders for other pages */
+    g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
     if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_fltr_amp_canvas(&tr->strip, page == PG_FLTR ? 0 : 1, intro, vis.dt);
     } else if (page == PG_LFO) {
@@ -1366,7 +1346,7 @@ static SMALL void draw_page(void)
             f32 cx = 30.0f + (f32)i * 60.0f;
             f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.22f)) * 8.0f;
             f32 a = (i == active_col ? 1.0f : 0.74f) * intro;
-            f32 top = 58.0f + lift, bot = 166.0f + lift, h = bot - top;
+            f32 top = 56.0f + lift, bot = 162.0f + lift, h = bot - top;
             spring(&col_v[i], &col_vv[i], col_target(page, i), 26.0f, vis.dt);
             g_dim(a);
             if (pm->kind == PK_ENUM) {
@@ -1401,18 +1381,18 @@ static SMALL void draw_page(void)
         }
     }
 
-    /* Zone 4 Bottom 4-Encoder Strip (K1..K4) */
+    /* Zone 4 Bottom 4-Encoder Strip (K1..K4 — Layout A Big Bold Elektron 18.5px values!) */
     for (i = 0; i < 4; i++) {
         const ParamDef *pm = page_param(page, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 bx0 = cx - 25.0f;
+        f32 bx0 = cx - 26.0f;
         f32 frac = col_target(page, i);
         g_dim(intro);
-        g_rect(bx0, 189.0f, 50.0f, 2.0f, 0.28f);
-        if (frac > 0.01f) g_rect(bx0, 188.0f, 50.0f * frac, 4.0f, i == active_col ? 1.0f : 0.78f);
+        g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
+        if (frac > 0.01f) g_rect(bx0, 182.0f, maxf(2.0f, 52.0f * frac), 5.0f, i == active_col ? 1.0f : 0.82f);
         value_text(page, i, buf);
-        fit_text(cx, 198.0f, pm->name, 10.5f, 54.0f, 0.72f);
-        fit_text(cx, 216.0f, buf, 15.5f, 52.0f, 1.0f);
+        fit_text(cx, 192.0f, pm->name, 11.0f, 52.0f, 0.80f);
+        fit_text(cx, 211.0f, buf, 18.5f, 54.0f, 1.0f);
         g_dim(1.0f);
     }
 }
@@ -1458,14 +1438,11 @@ SMALL void ui_frame(uint32_t now_ms)
     holds();
 
     eng_snapshot(&vis);
+    /* Direct zero-lag 1:1 knob visual response (kills fast-sweep visual stutter completely!) */
     for (i = 0; i < 4; i++) {
-        if (vis.fresh || absf(vis.k[i] - vk[i]) < 0.004f) {
-            vk[i] = vis.k[i]; vkv[i] = 0.0f;
-        } else {
-            f32 a = minf(1.0f, dt * 42.0f);
-            vk[i] += (vis.k[i] - vk[i]) * a;
-        }
-        vis.k[i] = sat(vk[i]);
+        vk[i] = sat(vis.k[i]);
+        vkv[i] = 0.0f;
+        vis.k[i] = vk[i];
     }
     vis.t = tsec;
     vis.dt = dt;
