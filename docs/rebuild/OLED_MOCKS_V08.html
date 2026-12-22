@@ -1,0 +1,1060 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>bobOS V08 — 240×240 Elektron OLED Visual Redesign Mocks (3 Options + All 9 Engines)</title>
+<style>
+  :root {
+    --bg: #0b0d11;
+    --panel: #141821;
+    --card: #191f2b;
+    --border: #2a3345;
+    --text: #e9eef7;
+    --muted: #8e9bb2;
+    --accent: #67e8f9;
+    --good: #34d399;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 24px 48px;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1320px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 14px; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px;
+  }
+  h1 { margin: 0; font-size: 22px; letter-spacing: 0.2px; }
+  .sub { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 18px; }
+  .mbtn {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    padding: 7px 12px; border-radius: 7px; cursor: pointer; font-size: 12.5px; font-weight: 600;
+    transition: all 0.12s;
+  }
+  .mbtn:hover { border-color: var(--accent); }
+  .mbtn.active { background: #eef6ff; color: #0b0d11; border-color: #eef6ff; }
+  .mbtn.special { border-color: #3b4b6b; color: #bae6fd; }
+  .mbtn.special.active { background: var(--accent); color: #081018; }
+  .controls {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px 16px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    margin-bottom: 18px;
+  }
+  .knob-ctrl { flex: 1 1 150px; min-width: 140px; }
+  .knob-ctrl label {
+    display: flex; justify-content: space-between; font-size: 11.5px;
+    color: var(--muted); font-weight: 700; text-transform: uppercase; margin-bottom: 4px;
+  }
+  .knob-ctrl label span { color: var(--text); font-family: ui-monospace, Menlo, monospace; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+  .act-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    background: #232c3d; color: var(--text); border: 1px solid #394661;
+    padding: 8px 13px; border-radius: 7px; cursor: pointer; font-weight: 700; font-size: 12.5px;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn.live { background: var(--good); color: #062118; border-color: var(--good); }
+  .grid3 {
+    display: grid; grid-template-columns: repeat(3, minmax(300px, 1fr)); gap: 18px;
+  }
+  @media (max-width: 1060px) { .grid3 { grid-template-columns: 1fr; } }
+  .opt-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 16px; display: flex; flex-direction: column; align-items: center;
+  }
+  .opt-head { width: 100%; display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+  .opt-title { font-size: 16px; font-weight: 800; }
+  .badge {
+    font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px;
+    background: #253047; color: var(--accent);
+  }
+  .badge.rec { background: #0f3a2c; color: var(--good); }
+  .opt-desc { width: 100%; font-size: 12.5px; color: var(--muted); margin: 0 0 12px; min-height: 54px; }
+  .oled-bezel {
+    background: #050507; padding: 12px; border-radius: 14px;
+    border: 2px solid #2b3240; box-shadow: 0 12px 28px rgba(0,0,0,0.65), inset 0 0 0 1px #11151d;
+    display: inline-block;
+  }
+  canvas.oled {
+    display: block; background: #000;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    width: 336px; height: 336px; /* crisp 1.4x desktop view of true 240x240 buffer */
+  }
+  .size-1x canvas.oled { width: 240px; height: 240px; }
+  .size-2x canvas.oled { width: 384px; height: 384px; }
+  .opt-notes {
+    width: 100%; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border);
+    font-size: 12px; color: #c5d0e4;
+  }
+  .opt-notes ul { margin: 4px 0 0; padding-left: 18px; }
+  .opt-notes li { margin-bottom: 4px; }
+  .section-box {
+    margin-top: 26px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 18px 20px;
+  }
+  .section-box h2 { margin: 0 0 8px; font-size: 17px; }
+  .dub-note { color: var(--warn); font-size: 12.5px; font-weight: 600; margin-bottom: 10px; }
+  .fm1-map-wrap {
+    background: #0e1219; border: 1px solid #283144; border-radius: 10px;
+    padding: 14px; overflow-x: auto; text-align: center;
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="appRoot">
+  <header>
+    <div>
+      <h1>bobOS V08 — 240×240 Elektron OLED Redesign Mocks</h1>
+      <div class="sub">True 240×240 monochrome 1-pixel render simulation • Zero overlapping double-graphs • Compare all 3 options live across all 9 machines + DUBCHRD + FLTR|AMP</div>
+    </div>
+    <div class="act-btns">
+      <button class="btn live" id="btnPlay">Playing Beat (Live)</button>
+      <button class="btn" id="btnTrig">Trigger Note / Hit</button>
+      <button class="btn" id="btnZoom">Zoom: 1.4×</button>
+    </div>
+  </header>
+
+  <div class="pill-row" id="machTabs"></div>
+
+  <div class="controls">
+    <div class="knob-ctrl"><label id="lblK1">K1 <span id="valK1">50</span></label><input type="range" id="slK1" min="0" max="100" value="50"></div>
+    <div class="knob-ctrl"><label id="lblK2">K2 <span id="valK2">50</span></label><input type="range" id="slK2" min="0" max="100" value="50"></div>
+    <div class="knob-ctrl"><label id="lblK3">K3 <span id="valK3">50</span></label><input type="range" id="slK3" min="0" max="100" value="50"></div>
+    <div class="knob-ctrl"><label id="lblK4">K4 <span id="valK4">50</span></label><input type="range" id="slK4" min="0" max="100" value="50"></div>
+    <div class="knob-ctrl" style="max-width:190px;"><label>Preset / Algo <span id="valAlgo">0</span></label><input type="range" id="slAlgo" min="0" max="7" value="0"></div>
+  </div>
+
+  <div class="grid3">
+    <div class="opt-card">
+      <div class="opt-head">
+        <div class="opt-title">Option 1: Hero Live Scope + Micro Strip</div>
+        <span class="badge">Fastest (~3.5 ms)</span>
+      </div>
+      <p class="opt-desc">Full 88-px 1-pixel live oscilloscope is the star on every synth/drum. A crisp 22-px dedicated parameter strip sits cleanly below it (zero overlap!). SCWs replace the static block with the full 110-px live waveform.</p>
+      <div class="oled-bezel"><canvas class="oled" id="cv1" width="240" height="240"></canvas></div>
+      <div class="opt-notes" id="note1"></div>
+    </div>
+
+    <div class="opt-card">
+      <div class="opt-head">
+        <div class="opt-title">Option 2: Full-Height Living Instrument</div>
+        <span class="badge">Syntakt / OP-1 Vibe</span>
+      </div>
+      <p class="opt-desc">One full 110-px high-density living visual custom-built for each engine — no split boxes! Every graphic directly pulses, bends, and breathes live with audio energy and K1–K4 movement.</p>
+      <div class="oled-bezel"><canvas class="oled" id="cv2" width="240" height="240"></canvas></div>
+      <div class="opt-notes" id="note2"></div>
+    </div>
+
+    <div class="opt-card">
+      <div class="opt-head">
+        <div class="opt-title">Option 3: Live Wave Over Ghost Blueprint</div>
+        <span class="badge rec">Recommended (~4.8 ms)</span>
+      </div>
+      <p class="opt-desc">Best of both worlds: full 110-px razor-sharp live audio waveform gliding over a subtle 16%-dim instrument blueprint that brightens to 78% whenever you turn K1–K4 (zero clutter, max pixel density).</p>
+      <div class="oled-bezel"><canvas class="oled" id="cv3" width="240" height="240"></canvas></div>
+      <div class="opt-notes" id="note3"></div>
+    </div>
+  </div>
+
+  <div class="section-box">
+    <h2>FM-1 Complete Labeled Hardware Reference (For Beginner Test Sheets)</h2>
+    <div class="sub" style="margin-bottom:12px;">We will embed this exact interactive hardware diagram at the top of the next beginner test sheet so anyone picking up the FM-1 immediately sees M1–M4, K1–K4, all buttons, W1–W16 white keys, and BK1–BK11 black keys.</div>
+    <div class="fm1-map-wrap">
+      <svg viewBox="0 0 980 340" width="940" height="326" style="max-width:100%; height:auto;" xmlns="http://www.w3.org/2000/svg">
+        <rect x="8" y="8" width="964" height="324" rx="18" fill="#181d27" stroke="#3c485e" stroke-width="2"/>
+        <!-- Left 4 Knobs M1..M4 -->
+        <text x="86" y="34" fill="#67e8f9" font-size="12" font-weight="700" text-anchor="middle" font-family="sans-serif">LEFT KNOBS (M1–M4)</text>
+        <g font-family="sans-serif" text-anchor="middle">
+          <circle cx="48" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="48" y="78" fill="#fff" font-size="11" font-weight="700">M1</text><text x="48" y="108" fill="#cbd5e1" font-size="10">MASTER VOL</text>
+          <circle cx="124" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="124" y="78" fill="#fff" font-size="11" font-weight="700">M2</text><text x="124" y="108" fill="#cbd5e1" font-size="10">SELECT</text>
+          <circle cx="48" cy="148" r="22" fill="#232b3a" stroke="#fbbf24" stroke-width="2"/><text x="48" y="152" fill="#fff" font-size="11" font-weight="700">M3</text><text x="48" y="182" fill="#fde68a" font-size="10">PRESETS (TRK)</text>
+          <circle cx="124" cy="148" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="124" y="152" fill="#fff" font-size="11" font-weight="700">M4</text><text x="124" y="182" fill="#a7f3d0" font-size="10">ALGO / SMP</text>
+        </g>
+
+        <!-- Center OLED -->
+        <rect x="184" y="26" width="164" height="164" rx="8" fill="#000" stroke="#52607a" stroke-width="2"/>
+        <text x="266" y="104" fill="#fff" font-size="13" font-weight="700" text-anchor="middle" font-family="monospace">240×240 OLED</text>
+        <text x="266" y="122" fill="#8e9bb2" font-size="10.5" text-anchor="middle" font-family="monospace">LIVE DASHBOARD</text>
+
+        <!-- Right 4 Sound Knobs K1..K4 -->
+        <text x="530" y="34" fill="#a7f3d0" font-size="12" font-weight="700" text-anchor="middle" font-family="sans-serif">SOUND KNOBS (K1–K4 — Match Bottom 4 Labels on Screen)</text>
+        <g font-family="sans-serif" text-anchor="middle">
+          <circle cx="410" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="410" y="78" fill="#fff" font-size="12" font-weight="700">K1</text>
+          <circle cx="490" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="490" y="78" fill="#fff" font-size="12" font-weight="700">K2</text>
+          <circle cx="570" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="570" y="78" fill="#fff" font-size="12" font-weight="700">K3</text>
+          <circle cx="650" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="650" y="78" fill="#fff" font-size="12" font-weight="700">K4</text>
+        </g>
+
+        <!-- Page & Transport Buttons -->
+        <text x="665" y="120" fill="#cbd5e1" font-size="11" font-weight="700" text-anchor="middle" font-family="sans-serif">PAGE &amp; TRANSPORT BUTTONS</text>
+        <g font-family="sans-serif" font-size="10" font-weight="700" text-anchor="middle">
+          <rect x="372" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="399" y="146" fill="#fff">HOME</text>
+          <rect x="432" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="459" y="146" fill="#fff">SEQ</text>
+          <rect x="492" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="519" y="146" fill="#fff">TRACKS</text>
+          <rect x="552" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="579" y="146" fill="#fff">ENV</text>
+          <rect x="612" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="639" y="146" fill="#fff">LFO</text>
+          <rect x="672" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="699" y="146" fill="#fff">FX</text>
+          <rect x="732" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="759" y="146" fill="#fff">ARP</text>
+          <rect x="792" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="819" y="146" fill="#fff">GLO</text>
+          <rect x="852" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="879" y="146" fill="#fff">SAVE</text>
+
+          <rect x="372" y="162" width="66" height="26" rx="5" fill="#2a2235" stroke="#c084fc"/><text x="405" y="179" fill="#e9d5ff">EDIT</text>
+          <rect x="446" y="162" width="66" height="26" rx="5" fill="#133529" stroke="#34d399"/><text x="479" y="179" fill="#a7f3d0">PLAY</text>
+          <rect x="520" y="162" width="66" height="26" rx="5" fill="#3a1922" stroke="#fb7185"/><text x="553" y="179" fill="#fecdd3">REC</text>
+          <rect x="610" y="162" width="60" height="26" rx="5" fill="#242e42" stroke="#94a3b8"/><text x="640" y="179" fill="#fff">OCT-</text>
+          <rect x="678" y="162" width="60" height="26" rx="5" fill="#242e42" stroke="#94a3b8"/><text x="708" y="179" fill="#fff">OCT+</text>
+        </g>
+
+        <!-- 27-Key Keybed (W1..W16 + BK1..BK11) -->
+        <text x="490" y="212" fill="#fde68a" font-size="11.5" font-weight="700" text-anchor="middle" font-family="sans-serif">27-KEY KEYBED: WHITE KEYS (W1–W16 = Steps / Notes) • BLACK KEYS (BK1–BK8 = Tracks 1–8 • BK9 = Sound Menu • BK10 = Roll • BK11 = Piano)</text>
+        <g id="svgKeys" font-family="sans-serif" font-weight="700" text-anchor="middle"></g>
+      </svg>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  var MACHINES = [
+    {
+      id: "dtsmp_smp", tab: "M0: DT-SMP (Sample)", trk: 4, name: "DT-SMP", algoLabel: "001 909 PUNCH", tag: "BD 22K",
+      knobs: ["TUNE", "START", "LEN", "BIT"], defs: [50, 0, 99, 0], algos: ["001 909 PUNCH","018 808 SNARE","043 909 OH","065 ZAP PERC","076 SUB DROP","082 BREAK LOOP","084 CHORD STAB","085 VOX CHOP"],
+      isScw: false, isSmp: true,
+      notes: [
+        ["Clean 110-px peak silhouette with crisp START/LEN brackets & sweeping live playhead.","Identical high-contrast Digitakt workflow — zero clutter."],
+        ["Same clean 110-px trim waveform with glowing live playhead & animated amplitude flash on hit.","Turns into full 110-px locked single-cycle wave automatically on SCWs."],
+        ["Full 110-px trim waveform for one-shots; automatically switches to full 110-px live SCW scope on SCWs!","START/LEN brackets stay razor-sharp at 1-px density."]
+      ]
+    },
+    {
+      id: "dtsmp_scw", tab: "M0: DT-SMP (SCW Organ)", trk: 4, name: "DT-SMP", algoLabel: "100 SCW ORGAN", tag: "SCW LOOP",
+      knobs: ["TUNE", "START", "LEN", "BIT"], defs: [50, 0, 100, 0], algos: ["086 SCW SINE","092 SCW SAW","096 SCW ACID","100 SCW ORGAN","104 SCW BELL","108 SCW FORMANT","112 SCW METAL","117 SCW SUB"],
+      isScw: true, isSmp: true,
+      notes: [
+        ["FIXES M3-UX-01 6B: Removes the giant static white block completely!","Full 110-px zero-crossing live oscilloscope fills the entire canvas cleanly."],
+        ["Full 110-px living single-cycle waveform that morphs & ripples live as you play and filter.","Zero static white blob behind it."],
+        ["Subtle 16%-dim SCW reference cycle behind a bright 100% live zero-crossing audio trace.","Zero visual mud — you see raw cycle vs filtered live output instantly!"]
+      ]
+    },
+    {
+      id: "bd", tab: "M1: BD-ANLG", trk: 1, name: "BD-ANLG", algoLabel: "909 PUNCH", tag: "DRUM",
+      knobs: ["TUNE", "SWEEP", "CLICK", "DECAY"], defs: [45, 55, 42, 54], algos: ["909 PUNCH","808 LONG","RUMBLE","HARD TECH","PLASTIC","SUB SINE","KNOCK","GABBER"],
+      notes: [
+        ["88-px live kick waveform showing real pitch-drop cycles + compact 22-px pitch-envelope strip below.","Zero double-graph confusion."],
+        ["Full 110-px living pitch-sweep + body envelope curve that fires a bright animated shockwave on every kick hit!","CLICK flashes the leading spike; DECAY stretches the tail live."],
+        ["16%-dim pitch-envelope blueprint (brightens when turning K1–K4) with 100%-bright live kick waveform riding over it.","Crystal-clear pitch drop AND real audio punch in one unified box."]
+      ]
+    },
+    {
+      id: "sd", tab: "M2: SD-CLAP", trk: 2, name: "SD-CLAP", algoLabel: "909 CLAP", tag: "DRUM",
+      knobs: ["TUNE", "SNAP", "NOISE", "DECAY"], defs: [50, 48, 62, 54], algos: ["909 SNARE","808 SNARE","TIGHT RIM","909 CLAP","808 CLAP","FAT CRACK","ELECTRO","BRUSH"],
+      notes: [
+        ["88-px live snare/clap burst waveform + compact 22-px 4-tap timing ruler (909=4 ticks, 808=3 ticks).","SNAP visibly spaces the tap ticks apart."],
+        ["Full 110-px animated 4-tap burst timeline (909/808 Clap) or modal shell+wire curve (Snares) — flashes each tap live!","DECAY 0..100 spans the full width (fixes the 50% cap!)."],
+        ["Dim 4-tap / snare blueprint behind the full 110-px live transient waveform.","Turn K1–K4 to pop blueprint bright; hit pad to see real clap burst!"]
+      ]
+    },
+    {
+      id: "hh", tab: "M3: HH-METL", trk: 3, name: "HH-METL", algoLabel: "808 HAT", tag: "DRUM",
+      knobs: ["TUNE", "RATIO", "GRIT", "DECAY"], defs: [50, 46, 26, 36], algos: ["808 HAT","606 METAL","909ISH","COWBELL","CYMBAL","EFM BELL","EFM CLANG","SHAKER"],
+      notes: [
+        ["FIXES M3-SD-01 1A/3A: Completely separates live hi-hat waveform (top 88 px) from 6 metallic oscillator ticks (bottom 22 px)!","Zero overlapping bars + filter curve."],
+        ["Full 110-px 6-Oscillator Spectral Skyline: 6 crisp 1-px metallic needles that spread (RATIO), add harmonics (GRIT), and bounce LIVE on every hat hit!","No overlapping decay curve — tail shows cleanly as needle falloff."],
+        ["Dim 6-needle metallic harmonic map (pops bright when turning TUNE/RATIO/GRIT) with bright 110-px live shimmer wave sweeping across!","Super readable, zero overlapping double-graphs."]
+      ]
+    },
+    {
+      id: "b303", tab: "M4: BASS303", trk: 5, name: "BASS303", algoLabel: "303 SAW", tag: "SYNTH",
+      knobs: ["WAVE", "CUTOFF", "RESO", "ENVMOD"], defs: [18, 36, 62, 68], algos: ["303 SAW","303 SQR","303 SUB","303 HLLW","MOOG SAW","MOOG DUL","MOOG SUB","REESE"],
+      notes: [
+        ["88-px live acid squelch oscilloscope (you literally see the resonant ripples!) + clean 22-px filter cutoff/res indicator bar.","Removes the weird floating horizontal line from M3-303-01 1B!"],
+        ["Full 110-px living 18 dB Diode / 24 dB Moog Ladder Curve whose resonant peak BOUNCES live right across the screen on every note + Accent!","Cutoff & EnvMod show as a clean shaded sweep zone beneath the curve."],
+        ["Dim 18 dB/24 dB ladder response curve (pops bright when sweeping CUT/RES/ENVMOD) with 100%-bright live acid waveform gliding across!","Peak visibly squelches AND audio trace shows real harmonics."]
+      ]
+    },
+    {
+      id: "va", tab: "M6: VA-POLY", trk: 6, name: "VA-POLY", algoLabel: "JUNO SAW", tag: "SYNTH",
+      knobs: ["SHAPE", "DETUNE", "SUB/NZ", "CHORUS"], defs: [32, 26, 22, 48], algos: ["JUNO SAW","PWM PAD","SUPR DET","PROPH 5T","SYNC LD","POLY BRS","WARM STR","BELL SAW"],
+      notes: [
+        ["FIXES M3-VA-01 1B/2B: Full 88-px live poly chord waveform + sleek 22-px detune-spread & chorus-width micro-meter (no ugly side bars!).","1-px razor-sharp trace."],
+        ["Full 110-px 3-Layer Detuned Ribbon Wave: 3 living 1-px ribbons fan apart dramatically with DETUNE, reshape smoothly with SHAPE, and shimmer with CHORUS!","Zero boxy side bars — pure living analog elegance."],
+        ["Dim dual-osc detune blueprint (brightens on K1–K4) behind the full 110-px live stereo-shimmer waveform!","Instantly shows both osc structure AND real chord harmonics."]
+      ]
+    },
+    {
+      id: "dub", tab: "M7: DUBCHRD (3 New Mocks!)", trk: 7, name: "DUBCHRD", algoLabel: "MINOR 7", tag: "SYNTH",
+      knobs: ["VOICING", "WAVE", "DETUNE", "MORPH"], defs: [14, 38, 34, 42], algos: ["MINOR 7","MIN 9","MAJ 7","DOM 7","SUS4","5TH RAVE","ORGAN","CLUSTER"],
+      notes: [
+        ["DUBCHRD MOCK A (Keyboard Matrix + Hero Wave): 82-px live chord oscilloscope on top + crisp 28-px 2-octave mini-keyboard below highlighting the exact 4 active chord notes as you turn K1 VOICING!","Zero ugly bar graph — instantly musical!"],
+        ["DUBCHRD MOCK B (4-Voice Stacked Chord Ribbons): 4 stacked 1-px living ribbons spaced vertically by exact semitone intervals — literally SEE the chord open & invert as you turn VOICING, morph saw->organ on WAVE, spread on DETUNE, and glow through the LP->BP spotlight on MORPH!","Zero bar graph — looks like a boutique synth!"],
+        ["DUBCHRD MOCK C (Mini-Keyboard + Harmonic Arcs + Live Wave): Crisp 2-octave mini-keyboard at bottom lighting up the 4 active notes + subtle chord-interval arcs behind the full-height bright live chord wave!","Best clarity for beginners AND pros — shows exact notes AND live audio!"]
+      ]
+    },
+    {
+      id: "fm", tab: "M5: FM-4OP", trk: 8, name: "FM-4OP", algoLabel: "2X2 EPNO", tag: "SYNTH",
+      knobs: ["RATIOS", "TIMBRE", "HARM FB", "MOD DEC"], defs: [12, 48, 36, 46], algos: ["STACK 4","2X2 EPNO","BELL PLK","3M BRASS","DX BASS","ORGAN 4","GLAS PAD","FEEDBACK"],
+      notes: [
+        ["88-px live FM waveform (watch harmonic complexity bloom & decay live!) + crisp 22-px 4-op carrier/mod chain strip below.","Always shows which ops are carriers vs modulators."],
+        ["Full 110-px Digitone 4-Op Routing Blueprint: OP1–OP4 nodes with animated signal-flow pulses glowing in real time as TIMBRE & MOD DEC sweep!","Distinct visual topology for all 8 FM algorithms."],
+        ["Dim 4-Op Digitone routing graph (pops bright on algo/knob turns) with bright 110-px live FM oscilloscope riding smoothly in front!","Instant routing clarity + glassy live waveform."]
+      ]
+    },
+    {
+      id: "wave", tab: "M8: WAVESCW", trk: 8, name: "WAVESCW", algoLabel: "PPG DIGI", tag: "SYNTH",
+      knobs: ["POS", "FOLD", "WARP", "SUB"], defs: [24, 28, 18, 22], algos: ["BASIC","FORMANT","PPG DIGI","ORG BELL","ACID WT","PWM TBL","METALLIC","SCW BANK"],
+      notes: [
+        ["88-px live wavetable audio oscilloscope + compact 22-px 16-frame wavetable position ruler with fold/warp indicator.","Super clean & zero aliasing."],
+        ["Full 110-px 3-Slice 3D Wavetable Horizon (PPG/Serum waterfall): 3 stacked 1-px curves morphing live with POS, skewing with WARP, and folding with FOLD!","Unmistakable wavetable identity at 1-px density."],
+        ["Dim warped/folded target wavetable slice (brightens when turning POS/FOLD/WARP) behind the 100%-bright live audio trace!","Compare raw folded wavetable vs post-filter output live."]
+      ]
+    },
+    {
+      id: "fltr", tab: "ENV: FLTR | AMP", trk: 6, name: "VA-POLY", algoLabel: "FLTR | AMP", tag: "ENV",
+      knobs: ["CUTOFF", "RESO", "F ENV", "TYPE"], defs: [62, 34, 68, 0], algos: ["LP2 12DB","LP4 24DB","BP 12DB","HP2 12DB","DJ FILT","LP2 12DB","LP4 24DB","DJ FILT"],
+      isFltr: true,
+      notes: [
+        ["Full 1-px 116-col ZDF filter curve + 90-col exponential AMP curve with zero tail lag & live moving cutoff/env cursor dot.","Crisp 60 FPS on AC7911B."],
+        ["Same ultra-dense 1-px FLTR | AMP dual-canvas with live audio peak glow pulsing inside the filter passband & AMP envelope.","Instant visual feedback as you hold chords."],
+        ["Same ultra-dense 1-px FLTR | AMP dual-canvas + live moving envelope playhead dot tracing A->D->R in real time!","Fixes M3-UX-01 1B density & M2-BOOT-01 tail smoothness."]
+      ]
+    }
+  ];
+
+  /* Chord intervals matching core/mach_dub.c */
+  var DUB_CHORDS = [
+    [[0,3,7,10],[3,7,10,12],[7,10,12,15],[10,12,15,19],[-5,0,3,10],[-2,3,7,12],[0,7,10,15],[0,3,10,19]],
+    [[0,3,7,14],[0,3,10,14],[3,10,14,19],[7,10,14,15],[-5,0,3,14],[0,7,10,14],[3,7,14,17],[0,10,14,19]],
+    [[0,4,7,11],[4,7,11,12],[7,11,12,16],[11,12,16,19],[0,4,11,14],[4,7,11,14],[-5,0,4,11],[0,7,11,16]],
+    [[0,4,7,10],[4,7,10,12],[7,10,12,16],[10,12,16,19],[0,4,10,14],[4,10,14,19],[-5,0,4,10],[0,7,10,16]],
+    [[0,5,7,10],[0,2,7,12],[5,7,10,12],[2,7,12,17],[-5,0,5,10],[0,5,10,14],[0,7,12,17],[5,7,12,19]],
+    [[0,7,12,19],[0,7,14,19],[-5,0,7,12],[0,7,12,24],[0,5,12,19],[-12,0,7,12],[0,7,15,19],[0,7,14,24]],
+    [[0,3,7,12],[3,7,12,15],[7,12,15,19],[0,4,7,12],[0,3,7,10],[0,5,7,12],[-5,0,3,12],[0,7,12,15]],
+    [[0,1,7,10],[0,3,6,10],[0,6,7,13],[0,2,3,10],[-6,0,1,7],[0,1,6,12],[0,3,7,13],[0,6,10,13]]
+  ];
+
+  var curIdx = 7; /* Open directly on DUBCHRD or user clicks any machine! */
+  var playing = true;
+  var zoomMode = 1;
+  var K = [50, 50, 50, 50];
+  var algo = 0;
+  var knobPulse = 0.0;
+  var hitEnv = 0.85;
+  var hitAge = 0.0;
+  var tSec = 0.0;
+
+  var cvs = [document.getElementById("cv1"), document.getElementById("cv2"), document.getElementById("cv3")];
+  var ctxs = [cvs[0].getContext("2d"), cvs[1].getContext("2d"), cvs[2].getContext("2d")];
+  var sls = [document.getElementById("slK1"), document.getElementById("slK2"), document.getElementById("slK3"), document.getElementById("slK4")];
+  var slAlgo = document.getElementById("slAlgo");
+
+  /* Build SVG 27-key diagram */
+  (function buildSvgKeys() {
+    var g = document.getElementById("svgKeys");
+    if (!g) return;
+    var ns = "http://www.w3.org/2000/svg";
+    var wNames = ["W1","W2","W3","W4","W5","W6","W7","W8","W9","W10","W11","W12","W13","W14","W15","W16"];
+    var bkPos = [0,1,2, 4,5, 7,8,9, 11,12, 14]; /* F# G# A# C# D# F# G# A# C# D# F# */
+    var bkLbl = ["BK1","BK2","BK3","BK4","BK5","BK6","BK7","BK8","BK9","BK10","BK11"];
+    var bkSub = ["T1","T2","T3","T4","T5","T6","T7","T8","POOL","ROLL","PIANO"];
+    var x0 = 46, kw = 55, i;
+    for (i = 0; i < 16; i++) {
+      var r = document.createElementNS(ns, "rect");
+      r.setAttribute("x", x0 + i * kw); r.setAttribute("y", 222);
+      r.setAttribute("width", kw - 3); r.setAttribute("height", 96); r.setAttribute("rx", 4);
+      r.setAttribute("fill", "#eef2f7"); r.setAttribute("stroke", "#475569");
+      g.appendChild(r);
+      var t = document.createElementNS(ns, "text");
+      t.setAttribute("x", x0 + i * kw + (kw - 3) / 2); t.setAttribute("y", 308);
+      t.setAttribute("fill", "#0f172a"); t.setAttribute("font-size", "11");
+      t.textContent = wNames[i];
+      g.appendChild(t);
+    }
+    for (i = 0; i < 11; i++) {
+      var bx = x0 + bkPos[i] * kw + kw - 19;
+      var col = i < 8 ? "#1e293b" : (i === 8 ? "#1e3a5f" : (i === 9 ? "#4c1d95" : "#065f46"));
+      var st = i < 8 ? "#67e8f9" : (i === 8 ? "#38bdf8" : (i === 9 ? "#c084fc" : "#34d399"));
+      var r2 = document.createElementNS(ns, "rect");
+      r2.setAttribute("x", bx); r2.setAttribute("y", 222);
+      r2.setAttribute("width", 35); r2.setAttribute("height", 58); r2.setAttribute("rx", 4);
+      r2.setAttribute("fill", col); r2.setAttribute("stroke", st); r2.setAttribute("stroke-width", "1.6");
+      g.appendChild(r2);
+      var t1 = document.createElementNS(ns, "text");
+      t1.setAttribute("x", bx + 17.5); t1.setAttribute("y", 246);
+      t1.setAttribute("fill", "#fff"); t1.setAttribute("font-size", "10");
+      t1.textContent = bkLbl[i];
+      g.appendChild(t1);
+      var t2 = document.createElementNS(ns, "text");
+      t2.setAttribute("x", bx + 17.5); t2.setAttribute("y", 265);
+      t2.setAttribute("fill", st); t2.setAttribute("font-size", "8.5");
+      t2.textContent = bkSub[i];
+      g.appendChild(t2);
+    }
+  })();
+
+  function selectMachine(idx) {
+    curIdx = idx;
+    var m = MACHINES[curIdx];
+    algo = 0;
+    slAlgo.value = 0;
+    for (var i = 0; i < 4; i++) {
+      K[i] = m.defs[i];
+      sls[i].value = K[i];
+      document.getElementById("lblK" + (i + 1)).firstChild.textContent = "K" + (i + 1) + " " + m.knobs[i] + " ";
+      document.getElementById("valK" + (i + 1)).textContent = K[i];
+    }
+    document.getElementById("valAlgo").textContent = m.algos[0];
+    var btns = document.querySelectorAll(".mbtn");
+    for (var b = 0; b < btns.length; b++) btns[b].classList.toggle("active", b === idx);
+    for (var o = 0; o < 3; o++) {
+      var ul = "<ul>" + m.notes[o].map(function (s) { return "<li>" + s + "</li>"; }).join("") + "</ul>";
+      document.getElementById("note" + (o + 1)).innerHTML = ul;
+    }
+    hitEnv = 1.0; hitAge = 0.0; knobPulse = 0.6;
+  }
+
+  /* Build machine tabs */
+  (function buildTabs() {
+    var row = document.getElementById("machTabs");
+    for (var i = 0; i < MACHINES.length; i++) {
+      (function (idx) {
+        var b = document.createElement("button");
+        b.className = "mbtn" + (MACHINES[idx].id === "dub" || MACHINES[idx].id === "dtsmp_scw" ? " special" : "");
+        b.textContent = MACHINES[idx].tab;
+        b.onclick = function () { selectMachine(idx); };
+        row.appendChild(b);
+      })(i);
+    }
+  })();
+
+  for (var ki = 0; ki < 4; ki++) {
+    (function (idx) {
+      sls[idx].oninput = function () {
+        K[idx] = parseInt(this.value, 10);
+        document.getElementById("valK" + (idx + 1)).textContent = K[idx];
+        knobPulse = 1.0;
+      };
+    })(ki);
+  }
+  slAlgo.oninput = function () {
+    algo = parseInt(this.value, 10);
+    document.getElementById("valAlgo").textContent = MACHINES[curIdx].algos[algo];
+    knobPulse = 1.0; hitEnv = 1.0; hitAge = 0.0;
+  };
+  document.getElementById("btnPlay").onclick = function () {
+    playing = !playing;
+    this.textContent = playing ? "Playing Beat (Live)" : "Paused (Idle / Turning Knobs)";
+    this.classList.toggle("live", playing);
+  };
+  document.getElementById("btnTrig").onclick = function () { hitEnv = 1.0; hitAge = 0.0; };
+  document.getElementById("btnZoom").onclick = function () {
+    zoomMode = (zoomMode + 1) % 3;
+    var root = document.getElementById("appRoot");
+    root.classList.remove("size-1x", "size-2x");
+    if (zoomMode === 0) { root.classList.add("size-1x"); this.textContent = "Zoom: 1.0× (Actual Size)"; }
+    else if (zoomMode === 1) { this.textContent = "Zoom: 1.4×"; }
+    else { root.classList.add("size-2x"); this.textContent = "Zoom: 1.6× (Large)"; }
+  };
+
+  /* Monochrome OLED pixel helpers */
+  function pxAlpha(ctx, a) {
+    var c = Math.max(0, Math.min(255, Math.round(a * 255)));
+    ctx.fillStyle = "rgb(" + c + "," + c + "," + c + ")";
+    ctx.strokeStyle = "rgb(" + c + "," + c + "," + c + ")";
+  }
+  function box(ctx, x, y, w, h, a, lw) {
+    pxAlpha(ctx, a);
+    var t = lw || 1;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), t);
+    ctx.fillRect(Math.round(x), Math.round(y + h - t), Math.round(w), t);
+    ctx.fillRect(Math.round(x), Math.round(y), t, Math.round(h));
+    ctx.fillRect(Math.round(x + w - t), Math.round(y), t, Math.round(h));
+  }
+  function vspan(ctx, x, y0, y1, a) {
+    var top = Math.min(y0, y1), bot = Math.max(y0, y1);
+    pxAlpha(ctx, a);
+    ctx.fillRect(Math.round(x), Math.round(top), 1, Math.max(1, Math.round(bot - top)));
+  }
+  function txt(ctx, x, y, s, sz, a, align) {
+    pxAlpha(ctx, a);
+    ctx.font = "700 " + sz + "px ui-monospace, Menlo, monospace";
+    ctx.textAlign = align || "left";
+    ctx.textBaseline = "top";
+    ctx.fillText(s, Math.round(x), Math.round(y));
+  }
+  function invPill(ctx, x, y, w, h, s, sz) {
+    pxAlpha(ctx, 1.0);
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+    ctx.fillStyle = "#000";
+    ctx.font = "700 " + sz + "px ui-monospace, Menlo, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(s, Math.round(x + w * 0.5), Math.round(y + h * 0.5 + 0.5));
+  }
+
+  /* Synthesize realistic zero-crossing audio waveform per machine */
+  function sampleWave(m, u, env, t) {
+    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
+    var p = u * 2.0; /* 2 full cycles locked at zero-crossing */
+    if (m.id === "dtsmp_scw") {
+      var s = Math.sin(p * Math.PI * 2) * 0.55 + Math.sin(p * Math.PI * 4) * 0.35 + Math.sin(p * Math.PI * 6) * 0.22;
+      if (k3 > 0.05) { var q = Math.max(2, 20 - k3 * 16); s = Math.round(s * q) / q; }
+      return s * env;
+    }
+    if (m.id === "bd") {
+      var ph = u * (2.2 + 6.5 * k1 * Math.exp(-u * 4.5));
+      var w = Math.sin(ph * Math.PI * 2) * Math.exp(-u * (1.2 + (1 - k3) * 3.0));
+      if (u < 0.06) w += (Math.sin(u * 180) * 0.55 * k2);
+      return Math.tanh(w * (1.2 + (algo === 7 ? 2.5 : 0))) * env;
+    }
+    if (m.id === "sd") {
+      var isClap = (algo === 3 || algo === 4);
+      var sp = 0.10 + k1 * 0.12;
+      var nz = Math.sin(u * 412 + t * 50) * Math.cos(u * 197 - t * 33);
+      if (isClap) {
+        var e = 0;
+        if (u < sp) e = Math.exp(-u * 35);
+        else if (u < sp * 2) e = Math.exp(-(u - sp) * 35);
+        else if (algo === 3 && u < sp * 3) e = Math.exp(-(u - sp * 2) * 35);
+        else e = Math.exp(-(u - (algo === 3 ? sp * 3 : sp * 2)) * (1.8 + (1 - k3) * 7));
+        return nz * e * (0.65 + 0.35 * k2) * env;
+      }
+      var body = Math.sin(u * Math.PI * 10) * Math.exp(-u * 6);
+      return (body * 0.55 + nz * Math.exp(-u * (2 + (1 - k3) * 6)) * k2) * env;
+    }
+    if (m.id === "hh") {
+      var f1 = 17 + k0 * 18, sp2 = 1 + k1 * 0.8;
+      var sig = 0;
+      var rats = [1, 1.447, 1.617, 1.926, 2.503, 2.664];
+      for (var r = 0; r < 6; r++) sig += ((Math.sin(u * f1 * rats[r] * sp2 + t * 18) > 0) ? 1 : -1) / 6;
+      sig += Math.sin(u * 319 + t * 70) * k2 * 0.45;
+      return sig * Math.exp(-u * (6.5 - 5.5 * k3)) * env;
+    }
+    if (m.id === "b303") {
+      var saw = 2 * ((p % 1 + 1) % 1) - 1;
+      var sq = ((p % 1) < (0.2 + 0.3 * k0)) ? 0.85 : -0.85;
+      var base = saw * (1 - k0 * 0.6) + sq * (k0 * 0.6);
+      var fRes = 4 + k1 * 14 + k3 * 8 * env;
+      var ring = Math.sin(u * fRes * Math.PI * 2) * k2 * 0.65 * Math.exp(-((p % 1)) * 2.4);
+      return Math.tanh((base * (0.45 + 0.55 * k1) + ring) * 1.15) * env;
+    }
+    if (m.id === "va") {
+      var det = k1 * 0.14;
+      var s0 = 2 * (((p) % 1 + 1) % 1) - 1;
+      var s1 = 2 * (((p * (1 + det) + t * 0.4) % 1 + 1) % 1) - 1;
+      var pw = (((p * (1 - det * 0.7)) % 1) < (0.15 + 0.7 * k0)) ? 0.8 : -0.8;
+      var sub = (((p * 0.5) % 1) < 0.5 ? 1 : -1) * k2 * 0.45;
+      return ((s0 * 0.45 + s1 * 0.35 + pw * 0.35) + sub) * 0.72 * env;
+    }
+    if (m.id === "dub") {
+      var inv = Math.min(7, Math.floor(k0 * 7.99));
+      var notes = DUB_CHORDS[algo][inv];
+      var sum = 0;
+      for (var n = 0; n < 4; n++) {
+        var rFreq = Math.pow(2, notes[n] / 12) * (1 + (n - 1.5) * k2 * 0.015);
+        var ph2 = u * 1.5 * rFreq + n * 0.17 + t * 0.2 * k2;
+        var sw = 2 * ((ph2 % 1 + 1) % 1) - 1;
+        var org = Math.sin(ph2 * Math.PI * 2 + 0.35 * Math.sin(ph2 * Math.PI * 4));
+        sum += (sw * (1 - k1) + org * k1) * 0.28;
+      }
+      return Math.tanh(sum * (1.0 + k3 * 0.7)) * env;
+    }
+    if (m.id === "fm") {
+      var idxA = k1 * 2.4 * (0.25 + 0.75 * env);
+      var mod = Math.sin(p * (1 + Math.floor(k0 * 5)) * Math.PI * 2 + k2 * 0.8 * Math.sin(p * 4 * Math.PI * 2));
+      return Math.sin(p * Math.PI * 2 + idxA * mod) * env;
+    }
+    /* WAVESCW */
+    var wmid = 0.50 * Math.pow(2, -k2 * 2.4);
+    var p1 = (p % 1 + 1) % 1;
+    var wp = (p1 < wmid) ? (p1 * 0.5 / wmid) : (0.5 + (p1 - wmid) * 0.5 / (1 - wmid));
+    var wv = Math.sin(wp * Math.PI * 2) * (1 - k0 * 0.5) + Math.sin(wp * (2 + k0 * 6) * Math.PI * 2) * (0.3 + k0 * 0.5);
+    if (k1 > 0.02) wv = wv * (1 - k1 * 0.65) + Math.sin(wv * (1 + k1 * 3.5) * Math.PI * 0.7) * k1 * 0.85;
+    wv += Math.sin(p * Math.PI) * k3 * 0.35;
+    return Math.tanh(wv * 0.9) * env;
+  }
+
+  function drawScope(ctx, x, y, w, h, m, env, alpha, fillAlpha) {
+    var cy = y + h * 0.5, cols = Math.floor(w - 8), py = cy;
+    for (var i = 0; i < cols; i++) {
+      var u = i / (cols - 1);
+      var v = sampleWave(m, u, env, tSec);
+      var yy = cy - Math.max(-1, Math.min(1, v)) * (h * 0.43);
+      var ya = i > 0 ? Math.min(py, yy) : yy;
+      var yb = i > 0 ? Math.max(py, yy) : yy;
+      if (fillAlpha > 0 && Math.abs(yy - cy) > 1) vspan(ctx, x + 4 + i, Math.min(yy, cy), Math.max(yy, cy), fillAlpha);
+      vspan(ctx, x + 4 + i, ya - 0.6, yb + 0.8, alpha);
+      py = yy;
+    }
+  }
+
+  function drawMiniKeyboard(ctx, x, y, w, h, notes, alpha) {
+    /* 2-octave crisp monochrome keyboard (24 semitones: -5..+19 -> 14 white keys) */
+    var isBlack = [0,1,0,1,0,0,1,0,1,0,1,0];
+    var wIdx = [0,0,1,1,2,3,3,4,4,5,5,6];
+    var whiteW = w / 14;
+    var activeSet = {};
+    for (var n = 0; n < notes.length; n++) activeSet[notes[n] + 5] = true;
+    /* Draw 14 white keys */
+    for (var wi = 0; wi < 14; wi++) {
+      var kx = x + wi * whiteW;
+      box(ctx, kx, y, whiteW + 0.5, h, alpha * 0.42, 1);
+    }
+    /* Highlight active white keys */
+    for (var s = 0; s < 24; s++) {
+      if (!activeSet[s] || isBlack[s % 12]) continue;
+      var oct = Math.floor(s / 12), pos = oct * 7 + wIdx[s % 12];
+      if (pos >= 0 && pos < 14) {
+        pxAlpha(ctx, alpha);
+        ctx.fillRect(Math.round(x + pos * whiteW + 2), Math.round(y + 2), Math.max(2, Math.round(whiteW - 4)), Math.round(h - 4));
+      }
+    }
+    /* Draw black keys + highlight active black keys */
+    for (var s2 = 0; s2 < 24; s2++) {
+      if (!isBlack[s2 % 12]) continue;
+      var oct2 = Math.floor(s2 / 12), wpos = oct2 * 7 + wIdx[s2 % 12];
+      var bkx = x + (wpos + 1) * whiteW - whiteW * 0.34;
+      var bkw = whiteW * 0.68, bkh = h * 0.58;
+      ctx.fillStyle = "#000";
+      ctx.fillRect(Math.round(bkx), Math.round(y), Math.round(bkw), Math.round(bkh));
+      if (activeSet[s2]) {
+        pxAlpha(ctx, alpha);
+        ctx.fillRect(Math.round(bkx + 1), Math.round(y + 1), Math.max(2, Math.round(bkw - 2)), Math.round(bkh - 2));
+      } else {
+        box(ctx, bkx, y, bkw, bkh, alpha * 0.55, 1);
+      }
+    }
+  }
+
+  function drawBlueprint(ctx, m, bx, by, bw, bh, alpha, liveEnv) {
+    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = K[2] / 100, k3 = K[3] / 100;
+    var flr = by + bh - 5, mid = by + bh * 0.5;
+    var i;
+    if (m.id === "dtsmp_scw") {
+      var py0 = mid;
+      for (i = 0; i < 216; i++) {
+        var u0 = i / 215;
+        var s0 = Math.sin(u0 * Math.PI * 2) * 0.55 + Math.sin(u0 * Math.PI * 4) * 0.35 + Math.sin(u0 * Math.PI * 6) * 0.22;
+        var yy0 = mid - s0 * (bh * 0.38);
+        vspan(ctx, bx + 6 + i, Math.min(py0, yy0), Math.max(py0, yy0) + 1, alpha);
+        py0 = yy0;
+      }
+      return;
+    }
+    if (m.id === "bd") {
+      var py = by + 10;
+      for (i = 0; i < 216; i++) {
+        var u = i / 215;
+        var pdrop = Math.exp(-u * (1.8 + (1 - k3) * 4.0)) * (0.3 + 0.7 * k1);
+        var snap = (i < 12) ? k2 * 0.35 * (1 - i / 12) : 0;
+        var wave = Math.sin(u * (12 + k1 * 22) - tSec * 12) * 0.08 * liveEnv * pdrop;
+        var h = Math.max(0, Math.min(1, pdrop + snap + wave)) * (bh - 14);
+        var y = flr - h;
+        vspan(ctx, bx + 6 + i, y, flr, alpha * 0.22);
+        vspan(ctx, bx + 6 + i, Math.min(py, y) - 0.6, Math.max(py, y) + 0.8, alpha);
+        py = y;
+      }
+      return;
+    }
+    if (m.id === "sd") {
+      var isClap = (algo === 3 || algo === 4);
+      var nt = (algo === 4) ? 3 : 4;
+      if (isClap) {
+        var sp = 14 + k1 * 18;
+        for (i = 0; i < 216; i++) {
+          var t1 = Math.floor(sp), t2 = Math.floor(sp * 2), t3 = Math.floor(sp * 3), env = 0;
+          if (i < t1) env = Math.exp(-i * 0.16);
+          else if (i < t2) env = Math.exp(-(i - t1) * 0.16);
+          else if (nt === 4 && i < t3) env = Math.exp(-(i - t2) * 0.16);
+          else env = Math.exp(-(i - (nt === 4 ? t3 : t2)) * (0.008 + (1 - k3) * 0.055));
+          var h2 = env * (0.6 + 0.4 * k2) * (bh - 14);
+          var isPk = (i === 0 || i === t1 || i === t2 || (nt === 4 && i === t3));
+          vspan(ctx, bx + 6 + i, flr - h2, flr, isPk ? alpha : alpha * 0.58);
+        }
+      } else {
+        var py2 = flr;
+        for (i = 0; i < 216; i++) {
+          var u2 = i / 215;
+          var sh = Math.exp(-u2 * 7) * (0.75 - 0.3 * k1);
+          var wr = Math.exp(-u2 * (1.2 + (1 - k3) * 5)) * k2 * 0.85;
+          var y2 = flr - Math.min(1, sh + wr) * (bh - 14);
+          vspan(ctx, bx + 6 + i, y2, flr, alpha * 0.2);
+          vspan(ctx, bx + 6 + i, Math.min(py2, y2) - 0.6, Math.max(py2, y2) + 0.8, alpha);
+          py2 = y2;
+        }
+      }
+      return;
+    }
+    if (m.id === "hh") {
+      /* 6 crisp 1-px Spectral Needles + sideband shimmer (NO overlapping filter curve!) */
+      var r6 = [0.06, 0.21, 0.34, 0.51, 0.70, 0.86];
+      var tuneS = k0 * 0.20, spr = 0.55 + 0.45 * k1;
+      for (i = 0; i < 6; i++) {
+        var ux = Math.min(0.93, Math.max(0.05, 0.04 + tuneS + r6[i] * spr * 0.76));
+        var cx = bx + 10 + ux * (bw - 24);
+        var amp = (0.35 + 0.65 * ((i & 1) ? k2 : k3)) * (0.35 + 0.65 * liveEnv);
+        var nh = Math.max(8, (bh - 18) * amp);
+        pxAlpha(ctx, alpha);
+        ctx.fillRect(Math.round(cx), Math.round(flr - nh), 3, Math.round(nh));
+        ctx.fillRect(Math.round(cx - 2), Math.round(flr - nh - 2), 7, 2);
+        if (k2 > 0.08) {
+          var sb = nh * k2 * 0.72;
+          vspan(ctx, cx - 5, flr - sb, flr, alpha * 0.52);
+          vspan(ctx, cx + 6, flr - sb * 0.85, flr, alpha * 0.52);
+        }
+      }
+      /* Clean decay length tick on bottom edge */
+      pxAlpha(ctx, alpha * 0.55);
+      ctx.fillRect(Math.round(bx + 8), Math.round(flr + 1), Math.round((bw - 16) * (0.1 + 0.9 * k3)), 2);
+      return;
+    }
+    if (m.id === "b303") {
+      var cutEff = Math.min(0.95, k1 + k3 * 0.45 * liveEnv);
+      var slope = (algo >= 4) ? 68 : 30;
+      var py3 = flr;
+      for (i = 0; i < 216; i++) {
+        var u3 = i / 215, d = u3 - cutEff;
+        var lp = d <= 0 ? 0.54 : 0.54 / (1 + d * d * slope);
+        var pk = k2 * 0.46 / (1 + d * d * 190);
+        var y3 = flr - Math.min(1, lp + pk) * (bh - 12);
+        vspan(ctx, bx + 6 + i, y3, flr, alpha * 0.18);
+        vspan(ctx, bx + 6 + i, Math.min(py3, y3) - 0.8, Math.max(py3, y3) + 0.8, alpha);
+        py3 = y3;
+      }
+      /* Subtle shaded cutoff-to-envmod range tick along floor (no stray top line!) */
+      var c0 = bx + 6 + k1 * 214, c1 = bx + 6 + Math.min(0.98, k1 + k3 * 0.45) * 214;
+      pxAlpha(ctx, alpha * 0.65);
+      ctx.fillRect(Math.round(c0), Math.round(flr - 2), Math.max(2, Math.round(c1 - c0)), 3);
+      return;
+    }
+    if (m.id === "va") {
+      /* 3-Layer Detuned Analog Ribbons (NO side bar graphs!) */
+      var layers = [
+        { off: 0, a: alpha, ph: 0 },
+        { off: -k1 * 18, a: alpha * 0.55, ph: 0.15 + tSec * (0.3 + k3 * 1.2) },
+        { off: k1 * 18, a: alpha * 0.45, ph: -0.15 - tSec * (0.25 + k3 * 1.1) }
+      ];
+      for (var l = 0; l < 3; l++) {
+        var py4 = mid;
+        for (i = 0; i < 216; i++) {
+          var ph4 = (i / 215) * 2.5 + layers[l].ph * 0.2;
+          var w4 = ((ph4 % 1) + 1) % 1;
+          var sw4 = (w4 < (0.15 + 0.7 * k0)) ? (1 - 2 * w4) : (2 * w4 - 1);
+          var y4 = mid + layers[l].off * 0.45 - sw4 * (bh * 0.30);
+          vspan(ctx, bx + 6 + i, Math.min(py4, y4) - 0.6, Math.max(py4, y4) + 0.8, layers[l].a);
+          py4 = y4;
+        }
+      }
+      return;
+    }
+    if (m.id === "dub") {
+      /* 4-Voice Stacked Isometric Chord Ribbons spaced by EXACT chord intervals! */
+      var inv = Math.min(7, Math.floor(k0 * 7.99));
+      var notes = DUB_CHORDS[algo][inv];
+      for (var v = 0; v < 4; v++) {
+        var normNote = (notes[v] + 12) / 36; /* map -12..+24 cleanly into box height */
+        var cyv = flr - 12 - normNote * (bh - 28);
+        var pyv = cyv;
+        var vAlpha = alpha * (0.55 + 0.45 * (v === 0 ? 1 : liveEnv));
+        for (i = 0; i < 216; i++) {
+          var phv = (i / 215) * (1.8 + normNote * 2.2) + v * 0.23 + tSec * (0.4 + k2 * 1.5);
+          var frac = ((phv % 1) + 1) % 1;
+          var swv = 2 * frac - 1;
+          var orgv = Math.sin(frac * Math.PI * 2);
+          var sig = swv * (1 - k1) + orgv * k1;
+          var yv = cyv - sig * (8 + 6 * liveEnv);
+          vspan(ctx, bx + 6 + i, Math.min(pyv, yv) - 0.5, Math.max(pyv, yv) + 0.7, vAlpha);
+          pyv = yv;
+        }
+      }
+      /* Morph spotlight band along top */
+      var mx = bx + 8 + k3 * (bw - 44);
+      pxAlpha(ctx, alpha * 0.85);
+      ctx.fillRect(Math.round(mx), Math.round(by + 5), 28, 3);
+      return;
+    }
+    if (m.id === "fm") {
+      var carM = [1,5,1,1,1,15,13,3][algo];
+      var lnkM = [7,5,3,6,3,0,1,6][algo];
+      for (i = 0; i < 4; i++) {
+        var ox = bx + 14 + i * 53, oy = by + 30;
+        var isCar = (carM >> i) & 1;
+        var lv = isCar ? (0.4 + 0.6 * liveEnv) : ((i === 1 ? k1 : (i === 2 ? k2 : k3)) * (0.3 + 0.7 * liveEnv));
+        var fh = Math.max(4, lv * 40);
+        pxAlpha(ctx, alpha * (isCar ? 0.35 : 0.22));
+        ctx.fillRect(Math.round(ox + 2), Math.round(oy + 44 - fh), 34, Math.round(fh));
+        box(ctx, ox, oy, 38, 46, alpha * (isCar ? 1.0 : 0.65), isCar ? 2 : 1);
+        txt(ctx, ox + 19, oy + 18, "OP" + (i + 1), 10, alpha, "center");
+        if (i < 3 && ((lnkM >> i) & 1)) {
+          pxAlpha(ctx, alpha * 0.85);
+          ctx.fillRect(Math.round(ox + 38), Math.round(oy + 22), 15, 2);
+        }
+      }
+      if (algo === 2 || algo === 3 || algo === 4 || algo === 7) {
+        pxAlpha(ctx, alpha * 0.75);
+        ctx.fillRect(Math.round(bx + 33), Math.round(by + 18), 160, 2);
+      }
+      return;
+    }
+    /* WAVESCW: 3-Slice 3D Wavetable Horizon! */
+    var wmid = 0.50 * Math.pow(2, -k2 * 2.4);
+    for (var sl = 2; sl >= 0; sl--) {
+      var scy = mid - 18 + sl * 18;
+      var slA = sl === 0 ? alpha : (sl === 1 ? alpha * 0.48 : alpha * 0.24);
+      var posOff = Math.min(1, k0 + sl * 0.14);
+      var pys = scy;
+      for (i = 0; i < 216; i++) {
+        var ps = i / 215;
+        var wps = (ps < wmid) ? (ps * 0.5 / wmid) : (0.5 + (ps - wmid) * 0.5 / (1 - wmid));
+        var ss = Math.sin(wps * Math.PI * 2) * (1 - posOff * 0.55) + Math.sin(wps * (2 + posOff * 6) * Math.PI * 2) * (0.25 + posOff * 0.55);
+        if (k1 > 0.02) ss = ss * (1 - k1 * 0.65) + Math.sin(ss * (1 + k1 * 3.5) * Math.PI * 0.7) * k1 * 0.85;
+        var ys = scy - ss * (bh * 0.26);
+        vspan(ctx, bx + 6 + i, Math.min(pys, ys) - 0.6, Math.max(pys, ys) + 0.8, slA);
+        pys = ys;
+      }
+    }
+  }
+
+  function drawCommonFrame(ctx, m) {
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, 240, 240);
+
+    if (m.isFltr) {
+      txt(ctx, 6, 6, "T6 VA-POLY", 12, 0.95, "left");
+      txt(ctx, 234, 8, "ENV", 10, 0.65, "right");
+      invPill(ctx, 36, 26, 78, 15, "FLTR", 10);
+      box(ctx, 126, 26, 78, 15, 0.45, 1);
+      txt(ctx, 165, 29, "AMP", 10, 0.65, "center");
+      pxAlpha(ctx, 0.28); ctx.fillRect(4, 44, 232, 1);
+    } else {
+      invPill(ctx, 4, 2, 104, 19, "T" + m.trk + " " + m.name, 11);
+      txt(ctx, 146, 6, "120 BPM", 11, 0.92, "center");
+      if (playing && (tSec % 0.5) < 0.14) { pxAlpha(ctx, 1.0); ctx.fillRect(112, 9, 5, 5); }
+      box(ctx, 184, 2, 52, 19, 0.82, 1);
+      txt(ctx, 210, 6, "PAT A", 10, 0.94, "center");
+      pxAlpha(ctx, 0.28); ctx.fillRect(4, 23, 232, 1);
+
+      /* Zone 2: 1..8 VU boxes */
+      for (var i = 0; i < 8; i++) {
+        var tx = 4 + i * 23.5;
+        var picked = (i + 1 === m.trk);
+        var vu = picked ? hitEnv * 0.9 : (playing && i === 0 ? Math.max(0, 1 - ((tSec * 2) % 1) * 2.5) : 0.08);
+        if (vu > 0.65 && picked) {
+          pxAlpha(ctx, 0.95); ctx.fillRect(Math.round(tx), 25, 21, 17);
+          ctx.fillStyle = "#000"; ctx.font = "700 10px monospace"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+          ctx.fillText(String(i + 1), Math.round(tx + 10.5), 29);
+        } else {
+          if (vu > 0.04) {
+            var fh = 13 * vu;
+            pxAlpha(ctx, 0.42); ctx.fillRect(Math.round(tx + 2), Math.round(40 - fh), 17, Math.round(fh));
+          }
+          box(ctx, tx, 25, 21, 17, picked ? 1.0 : 0.42, picked ? 2 : 1);
+          txt(ctx, tx + 10.5, 29, String(i + 1), 10, picked ? 1.0 : 0.72, "center");
+        }
+      }
+      txt(ctx, 196, 29, "GR", 8.5, 0.65, "left");
+      box(ctx, 213, 26, 22, 15, 0.45, 1);
+      if (playing) { pxAlpha(ctx, 0.92); ctx.fillRect(215, 28, Math.round(12 * hitEnv), 11); }
+      pxAlpha(ctx, 0.28); ctx.fillRect(4, 44, 232, 1);
+
+      /* Subheader y = 47..63 */
+      txt(ctx, 8, 49, m.algos[algo], 11.5, 0.98, "left");
+      txt(ctx, 232, 50, m.tag, 9.5, 0.68, "right");
+    }
+
+    /* Zone 4: K1..K4 */
+    pxAlpha(ctx, 0.36); ctx.fillRect(4, 184, 232, 1);
+    for (var k = 0; k < 4; k++) {
+      var cx = 30 + k * 60, bx0 = cx - 25, frac = K[k] / 100;
+      pxAlpha(ctx, 0.28); ctx.fillRect(bx0, 189, 50, 2);
+      if (frac > 0.01) { pxAlpha(ctx, 1.0); ctx.fillRect(bx0, 188, Math.round(50 * frac), 4); }
+      txt(ctx, cx, 198, m.knobs[k], 10, 0.72, "center");
+      var vtxt = String(K[k]);
+      if (m.isFltr && k === 3) vtxt = m.algos[algo].split(" ")[0];
+      else if (m.isSmp && k === 2 && K[k] >= 100) vtxt = "LOOP";
+      else if (m.isSmp && k === 2 && K[k] === 99) vtxt = "FULL";
+      txt(ctx, cx, 214, vtxt, 14, 1.0, "center");
+    }
+  }
+
+  function drawFltrAmp(ctx, opt) {
+    var k0 = K[0] / 100, k1 = K[1] / 100, k2 = (K[2] - 50) / 50;
+    var fx = 6, fy = 52, fw = 124, fh = 124;
+    var ax = 136, ay = 52, aw = 98, ah = 124;
+    box(ctx, fx, fy, fw, fh, 0.38, 1);
+    var flr = fy + fh - 6, py = flr;
+    var cutLive = Math.max(0.02, Math.min(0.98, k0 + k2 * 0.35 * hitEnv));
+    for (var i = 0; i < 116; i++) {
+      var u = i / 115, d = u - (opt === 0 ? k0 : cutLive);
+      var resp = d <= 0 ? 0.66 : 0.66 / (1 + d * d * (algo === 1 ? 76 : 30));
+      var pk = k1 * 0.42 / (1 + d * d * 190);
+      var y = flr - Math.min(1, resp + pk) * (fh - 16);
+      vspan(ctx, fx + 4 + i, y + 1, flr, 0.16 + (opt === 1 ? 0.10 * hitEnv : 0));
+      vspan(ctx, fx + 4 + i, Math.min(py, y) - 0.8, Math.max(py, y) + 0.8, 1.0);
+      py = y;
+    }
+    var dotX = fx + 4 + cutLive * 116;
+    pxAlpha(ctx, 0.55); ctx.fillRect(Math.round(dotX), fy + 6, 1, fh - 12);
+    if (opt >= 1) { pxAlpha(ctx, 1.0); ctx.fillRect(Math.round(dotX - 2), Math.round(flr - 68), 5, 5); }
+
+    box(ctx, ax, ay, aw, ah - 22, 0.38, 1);
+    var ybot = ay + ah - 27, ytop = ay + 12, x0 = ax + 5, py2 = ybot;
+    for (var j = 0; j < 88; j++) {
+      var e = j < 12 ? (j / 12) : Math.exp(-(j - 12) / 26);
+      var yy = ybot - e * (ybot - ytop);
+      vspan(ctx, x0 + j, yy + 1, ybot, 0.16);
+      vspan(ctx, x0 + j, Math.min(py2, yy) - 0.8, Math.max(py2, yy) + 0.8, 0.65);
+      py2 = yy;
+    }
+    if (opt === 2 && hitEnv > 0.05) {
+      var pxPos = Math.min(86, Math.round(hitAge * 95));
+      var pe = pxPos < 12 ? (pxPos / 12) : Math.exp(-(pxPos - 12) / 26);
+      pxAlpha(ctx, 1.0);
+      ctx.fillRect(Math.round(x0 + pxPos - 2), Math.round(ybot - pe * (ybot - ytop) - 2), 5, 5);
+    }
+    txt(ctx, ax, ay + ah - 15, "DRV", 9, 0.72, "left");
+    box(ctx, ax + 26, ay + ah - 15, aw - 26, 12, 0.45, 1);
+    pxAlpha(ctx, 0.85); ctx.fillRect(ax + 28, ay + ah - 13, 18, 8);
+  }
+
+  function drawOneShotSample(ctx) {
+    var bx = 6, by = 66, bw = 228, bh = 110, cy = by + bh * 0.5;
+    var sf = K[1] * 0.0095, ef = K[2] >= 100 ? 1.0 : Math.min(1, sf + (1 - sf) * (0.05 + 0.95 * (K[2] / 99)));
+    var sx = bx + 4 + sf * 220, ex = bx + 4 + ef * 220;
+    box(ctx, bx, by, bw, bh, 0.38, 1);
+    pxAlpha(ctx, 0.18); ctx.fillRect(bx + 2, Math.round(cy), bw - 4, 1);
+    for (var c = 0; c < 220; c++) {
+      var u = c / 219;
+      var amp = Math.exp(-u * 3.4) * (0.68 + 0.32 * Math.abs(Math.sin(u * 42)));
+      var h = Math.max(1.2, amp * 46);
+      var px = bx + 4 + c;
+      var inW = (px >= sx && px <= ex);
+      vspan(ctx, px, cy - h, cy + h, inW ? 0.88 : 0.16);
+    }
+    pxAlpha(ctx, 1.0);
+    ctx.fillRect(Math.round(sx), by + 3, 2, bh - 6);
+    ctx.fillRect(Math.round(ex - 1), by + 3, 2, bh - 6);
+    if (hitEnv > 0.05) {
+      var phx = sx + Math.min(1, hitAge * 2.2) * (ex - sx);
+      pxAlpha(ctx, 1.0);
+      ctx.fillRect(Math.round(phx), by + 2, 2, bh - 4);
+    }
+  }
+
+  function renderOption(ctx, opt) {
+    var m = MACHINES[curIdx];
+    drawCommonFrame(ctx, m);
+    if (m.isFltr) { drawFltrAmp(ctx, opt); return; }
+    if (m.id === "dtsmp_smp") { drawOneShotSample(ctx); return; }
+
+    var bx = 6, by = 66, bw = 228, bh = 110;
+
+    if (opt === 0) {
+      /* OPTION 1: HERO LIVE SCOPE (84 px) + CLEAN DEDICATED MICRO-STRIP (24 px) */
+      if (m.id === "dtsmp_scw") {
+        box(ctx, bx, by, bw, bh, 0.38, 1);
+        pxAlpha(ctx, 0.16); ctx.fillRect(bx + 2, by + bh / 2, bw - 4, 1);
+        drawScope(ctx, bx, by, bw, bh, m, Math.max(0.25, hitEnv), 1.0, 0.16);
+        return;
+      }
+      var sh = (m.id === "dub") ? 80 : 84;
+      box(ctx, bx, by, bw, sh, 0.38, 1);
+      pxAlpha(ctx, 0.15); ctx.fillRect(bx + 2, by + sh / 2, bw - 4, 1);
+      drawScope(ctx, bx, by, bw, sh, m, Math.max(0.18, hitEnv), 0.98, 0.12);
+
+      /* Dedicated non-overlapping bottom micro-strip */
+      var my = by + sh + 3, mh = bh - sh - 3;
+      if (m.id === "dub") {
+        var inv = Math.min(7, Math.floor((K[0] / 100) * 7.99));
+        drawMiniKeyboard(ctx, bx, my, bw, mh, DUB_CHORDS[algo][inv], 0.95);
+      } else {
+        box(ctx, bx, my, bw, mh, 0.30, 1);
+        if (m.id === "hh") {
+          var r6 = [0.06, 0.21, 0.34, 0.51, 0.70, 0.86];
+          for (var i = 0; i < 6; i++) {
+            var ux = Math.min(0.92, 0.04 + (K[0] / 100) * 0.2 + r6[i] * (0.55 + 0.45 * K[1] / 100) * 0.76);
+            pxAlpha(ctx, 0.92); ctx.fillRect(Math.round(bx + 8 + ux * 208), my + 4, 3, mh - 8);
+          }
+        } else if (m.id === "b303") {
+          var cx0 = bx + 6 + (K[1] / 100) * 212;
+          var cx1 = Math.min(bx + bw - 6, cx0 + (K[3] / 100) * 80);
+          pxAlpha(ctx, 0.35); ctx.fillRect(Math.round(cx0), my + 5, Math.max(2, Math.round(cx1 - cx0)), mh - 10);
+          pxAlpha(ctx, 1.0); ctx.fillRect(Math.round(cx0), my + 3, 2, mh - 6);
+          txt(ctx, bx + 10, my + 7, algo >= 4 ? "24DB MOOG" : "18DB DIODE", 8.5, 0.72, "left");
+        } else if (m.id === "fm") {
+          var carM = [1,5,1,1,1,15,13,3][algo];
+          for (var f = 0; f < 4; f++) {
+            var fx = bx + 10 + f * 54, isC = (carM >> f) & 1;
+            box(ctx, fx, my + 3, 44, mh - 6, isC ? 1.0 : 0.48, isC ? 2 : 1);
+            txt(ctx, fx + 22, my + 7, "OP" + (f + 1), 8.5, isC ? 1.0 : 0.65, "center");
+          }
+        } else {
+          /* Clean parameter summary micro-bar */
+          pxAlpha(ctx, 0.78);
+          ctx.fillRect(bx + 6, my + 8, Math.round((bw - 12) * (0.12 + 0.88 * (K[1] / 100))), 6);
+        }
+      }
+    } else if (opt === 1) {
+      /* OPTION 2: FULL 110-PX LIVING INSTRUMENT HERO (zero split boxes!) */
+      box(ctx, bx, by, bw, bh, 0.38, 1);
+      pxAlpha(ctx, 0.14); ctx.fillRect(bx + 2, by + bh / 2, bw - 4, 1);
+      if (m.id === "dtsmp_scw") {
+        drawScope(ctx, bx, by, bw, bh, m, Math.max(0.28, hitEnv), 1.0, 0.18);
+      } else {
+        drawBlueprint(ctx, m, bx, by, bw, bh, 0.96, Math.max(0.18, hitEnv));
+      }
+    } else {
+      /* OPTION 3: FULL 110-PX LIVE WAVE OVER GHOST BLUEPRINT (recommended!) */
+      box(ctx, bx, by, bw, bh, 0.38, 1);
+      pxAlpha(ctx, 0.14); ctx.fillRect(bx + 2, by + bh / 2, bw - 4, 1);
+      var ghostA = Math.min(0.82, 0.22 + knobPulse * 0.62);
+      if (m.id === "dub") {
+        /* DUBCHRD MOCK C: 2-Octave Mini Keyboard at bottom + Interval Arcs + Bright Live Wave! */
+        var inv3 = Math.min(7, Math.floor((K[0] / 100) * 7.99));
+        var n3 = DUB_CHORDS[algo][inv3];
+        drawMiniKeyboard(ctx, bx + 4, by + bh - 26, bw - 8, 22, n3, 0.86);
+        /* Dim chord-voicing arcs connecting root to chord notes */
+        for (var a = 1; a < 4; a++) {
+          var xRoot = bx + 14 + ((n3[0] + 12) / 36) * (bw - 28);
+          var xNote = bx + 14 + ((n3[a] + 12) / 36) * (bw - 28);
+          var mxA = (xRoot + xNote) * 0.5, rxA = Math.max(6, Math.abs(xNote - xRoot) * 0.5);
+          ctx.beginPath(); pxAlpha(ctx, ghostA * 0.72); ctx.lineWidth = 1;
+          ctx.arc(mxA, by + bh - 28, rxA, Math.PI, 0); ctx.stroke();
+        }
+        drawScope(ctx, bx, by + 2, bw, bh - 28, m, Math.max(0.20, hitEnv), 1.0, 0.12);
+      } else {
+        drawBlueprint(ctx, m, bx, by, bw, bh, ghostA, Math.max(0.15, hitEnv));
+        drawScope(ctx, bx, by, bw, bh, m, Math.max(0.18, hitEnv), 1.0, 0.08);
+      }
+    }
+  }
+
+  var lastTs = 0;
+  function tick(ts) {
+    var dt = lastTs ? Math.min(0.05, (ts - lastTs) * 0.001) : 0.016;
+    lastTs = ts;
+    tSec += dt;
+    if (knobPulse > 0) knobPulse = Math.max(0, knobPulse - dt * 0.9);
+    if (playing) {
+      hitAge += dt;
+      if (hitAge >= 0.5) { hitAge -= 0.5; hitEnv = 1.0; }
+      hitEnv = Math.max(0.18, Math.exp(-hitAge * 3.4));
+    } else {
+      hitAge += dt;
+      hitEnv = Math.max(0.0, hitEnv * Math.exp(-dt * 4.0));
+    }
+    for (var o = 0; o < 3; o++) renderOption(ctxs[o], o);
+    requestAnimationFrame(tick);
+  }
+
+  selectMachine(7); /* Default to DUBCHRD so Nick immediately sees the 3 new DUBCHRD mocks + can click all 9 engines! */
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

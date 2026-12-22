@@ -75,8 +75,8 @@ extern const MachineMeta mach_meta[MACH_COUNT];
 /* Core-0 ADPCM/SCW prefetch payload inside VJob (100% SRAM, zero Core-2 XIP reads) */
 #define ADPCM_PREFETCH_BYTES 48u   /* up to 96 nibbles >= max 32*2.70 + 2 per CTRL block */
 
-/* Curated Factory Sound Pool (32 presets in XIP .rodata, lockable per step via BK9 / Sound Lock) */
-#define SOUND_POOL_COUNT 32u
+/* Curated Factory Sound Pool (64 presets in XIP .rodata, lockable per step via BK9 / Sound Lock) */
+#define SOUND_POOL_COUNT 64u
 typedef struct SoundPreset {
     char name[12];              /* fixed inline string: 100% XIP .rodata, zero .data SRAM */
     uint8_t inst;               /* MachineId (M0..M3 in M2) */

@@ -28,7 +28,7 @@ typedef struct HhCfg {
 
 /* Unpacked ONLY on Core 0 inside hh_note() — never read from Core 2! */
 static const HhCfg HH_CFG[NALGO] = {
-    /* 0: 808 HAT   */ {HHM_6OSC_HP, 0.92f, 1.00f, 0.16f, 6200.0f, 1.30f, 0.45f, 0.25f},
+    /* 0: 808 HAT   */ {HHM_6OSC_HP, 0.92f, 1.00f, 0.24f, 5600.0f, 1.35f, 0.62f, 0.28f},
     /* 1: 606 METAL */ {HHM_6OSC_HP, 1.12f, 1.18f, 0.22f, 5400.0f, 1.55f, 0.42f, 0.45f},
     /* 2: 909ISH    */ {HHM_6OSC_HP, 1.04f, 1.08f, 0.58f, 5800.0f, 1.15f, 0.52f, 0.35f},
     /* 3: COWBELL   */ {HHM_COWBELL, 1.00f, 1.481f,0.00f,  780.0f, 3.10f, 0.65f, 0.18f},
@@ -129,7 +129,7 @@ static H1_RAM_DSP void hh_render(Voice *v, const Blk *b, f32 *out, int n)
                 hp = x - flt.k * bp - lp;
                 /* Extra gentle HPF keeps hats crystal crisp without low thump */
                 hp2 += (hp - hp2) * 0.22f;
-                out[i] = softclip((hp - hp2) * (0.65f * env + 0.35f * fenv) * 0.92f);
+                out[i] = tanh_fast((hp - hp2) * (0.65f * env + 0.35f * fenv) * 0.94f);
                 env *= denv;
                 fenv *= dfast;
             }
@@ -153,7 +153,7 @@ static H1_RAM_DSP void hh_render(Voice *v, const Blk *b, f32 *out, int n)
                 SVF_TICK(flt, st0, x, lp, bp);
                 (void)lp;
                 amp = 0.55f * fenv + 0.45f * env;
-                out[i] = softclip(bp * amp * 1.10f);
+                out[i] = tanh_fast(bp * amp * 1.10f);
                 env *= denv;
                 fenv *= dfast;
             }
@@ -172,12 +172,12 @@ static H1_RAM_DSP void hh_render(Voice *v, const Blk *b, f32 *out, int n)
                 f32 mod, car, lp, bp, hp;
                 p0 += d0; if (p0 >= 1.0f) p0 -= 1.0f;
                 p1 += d1; if (p1 >= 1.0f) p1 -= 1.0f;
-                mod = sin_turns(p1 + fb_amt * last_m);
+                mod = tsin(p1 + fb_amt * last_m);
                 last_m = mod;
-                car = sin_turns(p0 + fm_idx * fenv * mod);
+                car = tsin(p0 + fm_idx * fenv * mod);
                 SVF_TICK(flt, st0, car + noise_s(&rng) * v->s[8] * fenv, lp, bp);
                 hp = car - lp * 0.55f;
-                out[i] = softclip((hp * 0.65f + bp * 0.45f) * env * 0.90f);
+                out[i] = tanh_fast((hp * 0.65f + bp * 0.45f) * env * 0.90f);
                 env *= denv;
                 fenv *= dfast;
             }
@@ -194,7 +194,7 @@ static H1_RAM_DSP void hh_render(Voice *v, const Blk *b, f32 *out, int n)
                 }
                 SVF_TICK(flt, st0, nz, lp, bp);
                 hp = nz - flt.k * bp - lp;
-                out[i] = softclip((bp * 0.72f + hp * (0.28f + 0.35f * grit)) * aenv * env * 0.95f);
+                out[i] = tanh_fast((bp * 0.72f + hp * (0.28f + 0.35f * grit)) * aenv * env * 0.95f);
                 env *= denv;
             }
         }
@@ -225,6 +225,6 @@ const InstDef mach_hh_metal = {
     "HH-METL", {240, 240, 240},
     {"TUNE", "RATIO", "GRIT", "DECAY"},
     {"808 HAT", "606 METAL", "909ISH", "COWBELL", "CYMBAL", "EFM BELL", "EFM CLANG", "SHAKER"},
-    {{50, 48, 32, 34}, 0, {0, 82, 18, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.25f, hh_block, hh_note, hh_render, 0, hh_draw
+    {{50, 48, 32, 38}, 0, {0, 82, 18, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
+    0.27f, hh_block, hh_note, hh_render, 0, hh_draw
 };

@@ -405,17 +405,22 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         tl = echo_read(echo_t);
         tr = echo_read(minf(echo_t * 2.0f, 31600.0f));
         echo_lp += (tr * fb_s - echo_lp) * 0.42f;
-        w = softclip(in + echo_lp) * 32767.0f;
+        w = tanh_fast(in + echo_lp) * 32767.0f;
         if (punch_env[2] == 0.0f) {
             echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
             echo_w++;
         }
-        l[n] += (echo_ol + tl) * 0.5f;
-        r[n] += (echo_or + tr) * 0.5f;
-        l[n + 1] += tl;
-        r[n + 1] += tr;
-        echo_ol = tl;
-        echo_or = tr;
+        /* Balanced wide stereo ping-pong cross-mix: equal L/R energy across beats (zero hard-left pull!) */
+        {
+            f32 wl = tl * 0.72f + tr * 0.42f;
+            f32 wr = tr * 0.72f + tl * 0.42f;
+            l[n] += (echo_ol + wl) * 0.5f;
+            r[n] += (echo_or + wr) * 0.5f;
+            l[n + 1] += wl;
+            r[n + 1] += wr;
+            echo_ol = wl;
+            echo_or = wr;
+        }
     }
 
     /* SPACE */

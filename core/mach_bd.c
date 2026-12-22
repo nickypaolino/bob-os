@@ -96,11 +96,11 @@ static H1_RAM_DSP void bd_render(Voice *v, const Blk *b, f32 *out, int n)
         if (ph1 >= 1.0f) ph1 -= (f32)ifloor(ph1);
 
         if (fm_wood > 0.05f) {
-            f32 mod = sin_turns(ph1) * fm_wood * (0.25f + 0.75f * p2);
-            body = sin_turns(ph0 + mod * 0.35f) * benv;
+            f32 mod = tsin(ph1) * fm_wood * (0.25f + 0.75f * p2);
+            body = tsin(ph0 + mod * 0.35f) * benv;
         } else {
-            f32 s0 = sin_turns(ph0);
-            body = (s0 + 0.08f * sin_turns(ph0 + ph0) * p2) * benv;
+            f32 s0 = tsin(ph0);
+            body = (s0 + 0.08f * tsin(ph0 + ph0) * p2) * benv;
         }
 
         /* Crisp beater click: pitched punch + high-passed noise transient */
@@ -108,23 +108,23 @@ static H1_RAM_DSP void bd_render(Voice *v, const Blk *b, f32 *out, int n)
         clp += (nz - clp) * 0.28f;
         ph2 += (1150.0f + 1600.0f * p1) * isr;
         if (ph2 >= 1.0f) ph2 -= (f32)ifloor(ph2);
-        click = (sin_turns(ph2) * 0.42f + (nz - clp) * 0.65f) * cenv * clk_g;
+        click = (tsin(ph2) * 0.42f + (nz - clp) * 0.65f) * cenv * clk_g;
 
         sig = body + click;
 
         /* Berlin Techno Rolling Sub-Rumble tail (swells smoothly behind the transient) */
         if (rumble_g > 0.01f) {
-            f32 r_in = nz * 0.95f + sin_turns(ph1) * 0.45f;
+            f32 r_in = nz * 0.95f + tsin(ph1) * 0.45f;
             rlp1 += (r_in - rlp1) * drlp;
             rlp2 += (rlp1 - rlp2) * drlp;
             renv += ((1.0f - p2) * benv - renv) * 0.0025f;
-            sig += softclip(rlp2 * 2.2f) * renv * rumble_g;
+            sig += tanh_fast(rlp2 * 2.1f) * renv * rumble_g;
         }
 
         if (drv > 1.01f)
-            sig = softclip(sig * drv + 0.06f * (drv - 1.0f) * sig * sig) * drv_comp;
+            sig = tanh_fast(sig * drv + 0.06f * (drv - 1.0f) * sig * sig) * drv_comp;
         else
-            sig = softclip(sig);
+            sig = tanh_fast(sig);
 
         p1 *= dp1;
         p2 *= dp2;

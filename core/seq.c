@@ -256,6 +256,8 @@ SMALL static void chain_sanitize(SeqChain *ch)
     if (ch->sc[1] < 1u || ch->sc[1] > 20u) ch->sc[1] = 4u;
     if (ch->sc[2] < 1u || ch->sc[2] > 100u) ch->sc[2] = 11u;
     if (ch->sc[3] > 100u) ch->sc[3] = 100u;
+    if (ch->master_glue > 100u) ch->master_glue = 100u;
+    if (ch->sc_src >= SQ_NTRK) ch->sc_src = 0u;
     ch->pat_mfx_set &= 0x0Fu;
     for (p = 0; p < SQ_NPAT; p++) {
         if (ch->pat_mfx[p][0] > 100u) ch->pat_mfx[p][0] = 100u;
@@ -280,6 +282,100 @@ static inline void sync_snapshots(void)
     }
 }
 
+/* Helper for M4.2 curated factory showcase patterns (PAT B, C, D — PAT A stays 100% clean first-open blank!) */
+SMALL static void demo_put(SeqPat *p, uint8_t trk, uint8_t step, uint8_t note, uint8_t vel, uint8_t len, uint8_t flags)
+{
+    SeqStep *s = seq_step_get_mut(p, trk, step);
+    if (!s) return;
+    s->flags = (uint8_t)(SQF_NOTE | flags);
+    s->notes[0] = (uint8_t)(note + 1u);
+    s->vel = vel;
+    s->len = len;
+}
+
+SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
+{
+    int i;
+    if (pat_idx == 1) {
+        /* PAT B: Berlin Rumble Techno (16 steps — BD Rumble + 909 Clap + Choked Hats + 303 Acid + Dub Min7!) */
+        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 2);   /* RUMBLE kick */
+        seq_track_set_inst(p, 1, MACH_SD_CLAP,   3);   /* 909 CLAP */
+        p->trk[4].strip.src[1] = 32; p->trk[4].strip.src[2] = 74; p->trk[4].strip.src[3] = 76;
+        for (i = 0; i < 16; i += 4) demo_put(p, 0, (uint8_t)i, 60, 127, 4, 0);
+        demo_put(p, 1, 4, 60, 120, 4, 0); demo_put(p, 1, 12, 60, 124, 4, 0);
+        for (i = 0; i < 16; i += 2)
+            if ((i & 3) == 0) demo_put(p, 2, (uint8_t)i, 60, 88, 4, 0);
+            else              demo_put(p, 3, (uint8_t)i, 60, 108, 4, 0);
+        demo_put(p, 2, 7, 60, 96, 4, 0); demo_put(p, 2, 15, 60, 102, 4, 0);
+        /* Acid 303 bassline with Slide + Accent */
+        demo_put(p, 4,  0, 36, 127, 4, SQF_ACC);
+        demo_put(p, 4,  3, 36,  96, 4, 0);
+        demo_put(p, 4,  6, 39, 100, 6, SQF_SLIDE);
+        demo_put(p, 4, 10, 43, 127, 4, SQF_ACC);
+        demo_put(p, 4, 14, 34, 100, 6, SQF_SLIDE);
+        /* Dub Min7 chord stabs */
+        demo_put(p, 6,  2, 60, 112, 6, 0);
+        demo_put(p, 6, 11, 58, 104, 6, 0);
+    } else if (pat_idx == 2) {
+        /* PAT C: 303 Acid & Classic House Chords (909 Kick + 808 Clap w/ Retrig + 606 Hats + 303 SQR + M1 Organ!) */
+        seq_track_set_inst(p, 1, MACH_SD_CLAP,   4);   /* 808 CLAP */
+        seq_track_set_inst(p, 2, MACH_HH_METAL,  1);   /* 606 METAL */
+        seq_track_set_inst(p, 4, MACH_BASS_303,  1);   /* 303 SQR */
+        seq_track_set_inst(p, 6, MACH_DUB_CHORD, 6);   /* M1 ORGAN */
+        p->trk[4].strip.src[1] = 28; p->trk[4].strip.src[2] = 84; p->trk[4].strip.src[3] = 80;
+        for (i = 0; i < 16; i += 4) demo_put(p, 0, (uint8_t)i, 60, 127, 4, 0);
+        demo_put(p, 1, 4, 60, 118, 4, 0); demo_put(p, 1, 12, 60, 124, 4, 0);
+        demo_put(p, 1, 15, 60, 115, 4, 0);
+        seq_lock_set(p, 1, 15, SQLP_RETRIG, (uint8_t)((2u << 6) | (1u << 3) | 2u)); /* 1/16 X2 DN */
+        for (i = 0; i < 16; i += 2) demo_put(p, 2, (uint8_t)i, 60, (i & 2) ? 112 : 76, 4, 0);
+        demo_put(p, 4,  0, 41, 127, 4, SQF_ACC);
+        demo_put(p, 4,  2, 53, 104, 6, SQF_SLIDE);
+        demo_put(p, 4,  4, 44,  96, 4, 0);
+        demo_put(p, 4,  6, 48, 127, 4, SQF_ACC);
+        demo_put(p, 4,  8, 41, 100, 4, 0);
+        demo_put(p, 4, 11, 51, 104, 6, SQF_SLIDE);
+        demo_put(p, 4, 14, 48, 127, 4, SQF_ACC);
+        /* Classic House Organ chord rhythm */
+        demo_put(p, 6,  0, 60, 114, 4, 0);
+        demo_put(p, 6,  3, 63, 110, 4, 0);
+        demo_put(p, 6,  6, 60, 108, 4, 0);
+        demo_put(p, 6, 10, 58, 112, 4, 0);
+        demo_put(p, 6, 14, 55, 106, 4, 0);
+    } else if (pat_idx == 3) {
+        /* PAT D: Electro FM & Wave Showcase (808 Long + Electro Snare + Cowbell + Juno Chords + FM/Wave Arp!) */
+        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 1);   /* 808 LONG */
+        seq_track_set_inst(p, 1, MACH_SD_CLAP,   6);   /* ELECTRO */
+        seq_track_set_inst(p, 2, MACH_HH_METAL,  3);   /* 808 COWBELL */
+        seq_track_set_inst(p, 6, MACH_WAVE_SCW,  2);   /* PPG DIGITAL */
+        seq_track_set_inst(p, 7, MACH_FM_4OP,    2);   /* FM BELL PLUCK */
+        demo_put(p, 0,  0, 60, 127, 4, 0);
+        demo_put(p, 0,  6, 60, 120, 4, 0);
+        demo_put(p, 0, 10, 60, 124, 4, 0);
+        demo_put(p, 1,  4, 60, 122, 4, 0);
+        demo_put(p, 1, 12, 60, 126, 4, 0);
+        demo_put(p, 2,  2, 60, 102, 4, 0);
+        demo_put(p, 2,  7, 60,  94, 4, 0);
+        demo_put(p, 2, 10, 60, 108, 4, 0);
+        demo_put(p, 2, 14, 60,  98, 4, 0);
+        /* Warm stereo Juno chord pads on T6 */
+        {
+            SeqStep *c0 = seq_step_get_mut(p, 5, 0);
+            SeqStep *c1 = seq_step_get_mut(p, 5, 8);
+            if (c0) { c0->flags = SQF_NOTE; c0->notes[0] = 61; c0->notes[1] = 64; c0->notes[2] = 68; c0->vel = 100; c0->len = 28; }
+            if (c1) { c1->flags = SQF_NOTE; c1->notes[0] = 59; c1->notes[1] = 63; c1->notes[2] = 66; c1->vel = 100; c1->len = 28; }
+        }
+        /* Glassy FM Bell & PPG Wave electro melody */
+        demo_put(p, 7,  0, 72, 106, 4, 0);
+        demo_put(p, 7,  3, 67,  98, 4, 0);
+        demo_put(p, 7,  6, 75, 104, 4, 0);
+        demo_put(p, 7,  8, 70, 100, 4, 0);
+        demo_put(p, 7, 11, 65,  96, 4, 0);
+        demo_put(p, 7, 14, 74, 108, 4, 0);
+        demo_put(p, 6,  0, 48,  92, 8, 0);
+        demo_put(p, 6,  8, 46,  92, 8, 0);
+    }
+}
+
 SMALL void seq_init(void)
 {
     int p, t;
@@ -288,6 +384,7 @@ SMALL void seq_init(void)
     __asm__ volatile ("" ::: "memory");
     for (p = 0; p < SQ_NPAT; p++) {
         pat_init_defaults(&pat_pool[p]);
+        if (p > 0) pat_init_showcase(&pat_pool[p], p);
         pat_slot[p] = (uint8_t)p;
     }
     copy_bytes(&pat_pool[SQ_NPAT], &pat_pool[0], (uint32_t)sizeof(SeqPat));
@@ -387,7 +484,7 @@ SMALL void seq_chain_commit(void)
     copy_bytes(&chain_buf[next], &chain_work, (uint32_t)sizeof(chain_work));
     __asm__ volatile ("" ::: "memory");
     chain_pending = next;
-    if (!playing) sync_snapshots();
+    sync_snapshots();
 }
 
 const SeqChain *seq_chain_live(void) { return &chain_buf[chain_active]; }
@@ -837,7 +934,7 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)
 #define SONG_EUC_V12 8            /* 1 Euclid per track */
 #define SONG_LOCK_BUDGET 820u     /* sparse lock payload budget per pattern */
 #define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_EUC_V12 * 5u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
-typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX <= SQ_PART_MAX ? 1 : -1];
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX + 2u <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
 static seq_write_fn song_wr;
@@ -1185,6 +1282,18 @@ SMALL static int song_part(int len, int part, int apply)
                           : dec_pat_legacy(d, end, part * 2 + i, apply, b[4]);
         if (!d) return 0;
     }
+    if (part == 0 && b[4] >= 12u && end - d == 2) {
+        if (apply) {
+            chain_work.master_glue = d[0] <= 100u ? d[0] : 0u;
+            chain_work.sc_src = d[1] < SQ_NTRK ? d[1] : 0u;
+            seq_chain_commit();
+        }
+        d += 2;
+    } else if (part == 0 && apply) {
+        chain_work.master_glue = 0u;
+        chain_work.sc_src = 0u;
+        seq_chain_commit();
+    }
     return d == end;
 }
 
@@ -1253,6 +1362,11 @@ SMALL int seq_song_save(int slot)
         }
         for (i = 0; i < 2; i++)
             d = enc_pat_v12(d, part * 2 + i);
+        if (part == 0) {
+            const SeqChain *ch2 = seq_chain_live();
+            *d++ = ch2->master_glue <= 100u ? ch2->master_glue : 0u;
+            *d++ = ch2->sc_src < SQ_NTRK ? ch2->sc_src : 0u;
+        }
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);
         song_buf[4] = SQ_SONG_VER;
@@ -1411,9 +1525,9 @@ static uint8_t retrig_vel(uint8_t base_vel, uint8_t idx, uint8_t cnt, uint8_t vc
 {
     int v = base_vel ? (int)base_vel : 127;
     int den = cnt > 1u ? (int)(cnt - 1u) : 1;
-    if (vcurve == 1u)      v = (v * (45 + (55 * (int)idx) / den)) / 100;       /* UP ramp */
-    else if (vcurve == 2u) v = (v * (100 - (65 * (int)idx) / den)) / 100;      /* DN decay */
-    else if (vcurve == 3u) v = (idx == 0u || idx + 1u == cnt) ? imin(127, v + 18) : (v * 60) / 100; /* ACC */
+    if (vcurve == 1u)      v = (v * (22 + (78 * (int)idx) / den)) / 100;       /* dramatic UP crescendo */
+    else if (vcurve == 2u) v = (v * (100 - (80 * (int)idx) / den)) / 100;      /* dramatic DN fade */
+    else if (vcurve == 3u) v = (idx == 0u || idx + 1u == cnt) ? imin(127, v + 22) : (v * 38) / 100; /* punchy ACC */
     return (uint8_t)iclamp(v, 1, 127);
 }
 

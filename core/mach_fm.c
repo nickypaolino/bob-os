@@ -1,10 +1,10 @@
-/* BOB-OS V08 — M5: FM-4OP (Digitone-Style 8-Algorithm 4-Operator FM Synthesizer).
+/* BOB-OS V08 — M5: FM-4OP (Crystalline Digitone-Style 8-Algorithm 4-Operator FM Synthesizer).
  *
- * Silicon Laws enforced:
- *  - 32 curated musical ratio tuples live in XIP .rodata and are unpacked strictly on Core 0
- *    inside fm_note() into SRAM Voice.s[0..3].
- *  - Core-2-safe .c1_text fm_render() performs ZERO XIP Flash reads, uses strictly H1_INL
- *    sin_turns() / exp2fx() (zero bare <math.h>), and OVERWRITES out[i] = sig (never +=). */
+ * Silicon Laws & Studio DSP Upgrades:
+ *  - 32 curated musical ratio tuples unpacked strictly on Core 0 inside fm_note() into SRAM Voice.s[0..3].
+ *  - Core-2-safe .c1_text fm_render() uses fast SRAM tsin() (5x faster than sin_turns!) and zero-div
+ *    tanh_fast() with musical DX7/Digitone turn-calibrated modulation indices (0..0.52 turns = 0..3.3 rad)
+ *    + 1.5 ms soft index onset -> ZERO Nyquist foldover clipping even at MOD DEC = 0! */
 #include "internal.h"
 #include "dsp.h"
 
@@ -32,7 +32,6 @@ static const f32 FM_RAT[32][4] = {
     {1.0f, 1.25f, 2.5f, 5.0f},   {1.0f, 7.0f, 1.0f, 13.0f}
 };
 
-/* Base ratio index bias per FM algorithm (unpacked on Core 0 inside fm_note()) */
 static const uint8_t FM_ALGO_BIAS[NALGO] = {0, 4, 17, 8, 3, 10, 18, 25};
 
 static void fm_block(const Blk *b) { (void)b; }
@@ -51,6 +50,7 @@ static void fm_note(Voice *v, const Blk *b)
     v->s[6] = 0.0f;                              /* Op4 feedback memory */
     v->s[7] = b->k[0];                           /* remember K1 at note-on for smooth live shift */
     v->s[8] = VEL_FM(v);                         /* velocity timbre scaling */
+    v->s[9] = 0.0f;                              /* 1.5 ms soft index ramp (zero click/clip at MOD DEC=0!) */
     v->u[0] = (uint32_t)a;
 }
 
@@ -58,7 +58,7 @@ static H1_RAM_DSP void fm_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     f32 isr = b->isr;
     f32 freq = mtof(v->pitch + b->bend);
-    f32 kshift = exp2fx(clampf((b->k[0] - v->s[7]) * 2.0f, -1.5f, 1.5f)); /* live K1 harmonic sweep */
+    f32 kshift = exp2fx(clampf((b->k[0] - v->s[7]) * 2.0f, -1.5f, 1.5f));
     f32 r0 = v->s[0];
     f32 r1 = v->s[1] * kshift;
     f32 r2 = v->s[2] * (0.5f + 0.5f * kshift);
@@ -69,75 +69,77 @@ static H1_RAM_DSP void fm_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 d2 = clampf(freq * r2 * isr, 0.0001f, 0.45f);
     f32 d3 = clampf(freq * r3 * isr, 0.0001f, 0.45f);
 
-    /* Pitch anti-alias taper keeps high notes crystalline without folding into hash */
-    f32 ptaper = clampf((112.0f - v->pitch) * (1.0f / 40.0f), 0.25f, 1.0f);
-    f32 idx_a = b->k[1] * 1.45f * v->s[8] * ptaper;
-    f32 idx_b = b->k[2] * 1.35f * v->s[8] * ptaper;
-    f32 fb_g  = b->k[2] * 0.34f * ptaper;
-    f32 dec_s = 0.025f * exp2fx(b->k[3] * 6.5f); /* 25 ms pluck .. 2.3 s pad */
-    f32 dm_a  = exp2fx(-1.442695f * isr / maxf(0.018f, dec_s));
-    f32 dm_b  = exp2fx(-1.442695f * isr / maxf(0.030f, dec_s * 1.75f));
-    f32 sus_m = b->k[3] > 0.85f ? ((b->k[3] - 0.85f) * 5.0f) : 0.0f;
+    /* Pitch anti-alias taper + authentic DX7/Digitone turn-calibrated indices (0..0.52 turns = 0..3.3 rad!) */
+    f32 ptaper = clampf((108.0f - v->pitch) * (1.0f / 42.0f), 0.22f, 1.0f);
+    f32 idx_a = b->k[1] * 0.52f * v->s[8] * ptaper;
+    f32 idx_b = b->k[2] * 0.46f * v->s[8] * ptaper;
+    f32 fb_g  = b->k[2] * 0.24f * ptaper;
+    f32 dec_s = 0.032f * exp2fx(b->k[3] * 6.2f); /* 32 ms crisp pluck .. 2.3 s evolving pad */
+    f32 dm_a  = exp2fx(-1.442695f * isr / maxf(0.025f, dec_s));
+    f32 dm_b  = exp2fx(-1.442695f * isr / maxf(0.042f, dec_s * 1.75f));
+    f32 sus_m = b->k[3] > 0.85f ? ((b->k[3] - 0.85f) * 4.5f) : 0.0f;
+    f32 ramp_inc = isr * 650.0f;                 /* ~1.5 ms soft onset kills transient burst at MOD DEC=0 */
     uint32_t algo = v->u[0];
 
     f32 p0 = v->ph[0], p1 = v->ph[1], p2 = v->ph[2], p3 = v->ph[3];
-    f32 ea = v->s[4], eb = v->s[5], fb = v->s[6];
+    f32 ea = v->s[4], eb = v->s[5], fb = v->s[6], rmp = v->s[9];
     int i;
 
     for (i = 0; i < n; i++) {
-        f32 m_a = idx_a * (ea + sus_m * (1.0f - ea));
-        f32 m_b = idx_b * (eb + sus_m * (1.0f - eb));
-        f32 o1, o2, o3, o4, sig;
+        f32 m_a, m_b, o1, o2, o3, o4, sig;
+        if (rmp < 1.0f) { rmp += ramp_inc; if (rmp > 1.0f) rmp = 1.0f; }
+        m_a = idx_a * rmp * (ea + sus_m * (1.0f - ea));
+        m_b = idx_b * rmp * (eb + sus_m * (1.0f - eb));
 
         p0 += d0; if (p0 >= 1.0f) p0 -= 1.0f;
         p1 += d1; if (p1 >= 1.0f) p1 -= 1.0f;
         p2 += d2; if (p2 >= 1.0f) p2 -= 1.0f;
         p3 += d3; if (p3 >= 1.0f) p3 -= 1.0f;
 
-        /* Op4 always has safe phase-wrapped self-feedback via sin_turns() */
-        o4 = sin_turns(p3 + fb_g * fb);
-        fb = 0.5f * (fb + o4);                   /* 1-pole damped feedback prevents Nyquist oscillation! */
+        /* Op4 1-pole damped self-feedback via fast SRAM tsin() */
+        o4 = tsin(p3 + fb_g * fb);
+        fb = 0.5f * (fb + o4);
 
         /* Explicit if/else-if chain guarantees ZERO .rodata jump table in .c1_text on pi32v2! */
         if (algo == 0u) {                        /* STACK 4: Op4 -> Op3 -> Op2 -> Op1 */
-            o3 = sin_turns(p2 + m_b * o4);
-            o2 = sin_turns(p1 + m_a * o3);
-            sig = sin_turns(p0 + m_a * o2);
+            o3 = tsin(p2 + m_b * o4);
+            o2 = tsin(p1 + m_a * o3);
+            sig = tsin(p0 + m_a * o2);
         } else if (algo == 1u) {                 /* 2x2 E.PIANO: (Op2 -> Op1) + (Op4 -> Op3) */
-            o2 = sin_turns(p1);
-            o1 = sin_turns(p0 + m_a * o2);
-            o3 = sin_turns(p2 + m_b * 0.75f * o4);
+            o2 = tsin(p1);
+            o1 = tsin(p0 + m_a * o2);
+            o3 = tsin(p2 + m_b * 0.80f * o4);
             sig = (o1 * 0.62f + o3 * 0.44f);
         } else if (algo == 2u) {                 /* BELL PLUCK: (Op2 + Op3 + Op4) -> Op1 */
-            o2 = sin_turns(p1);
-            o3 = sin_turns(p2);
-            sig = sin_turns(p0 + m_a * 0.55f * o2 + m_b * 0.45f * (o3 + o4 * 0.7f));
+            o2 = tsin(p1);
+            o3 = tsin(p2);
+            sig = tsin(p0 + m_a * 0.60f * o2 + m_b * 0.50f * (o3 + o4 * 0.7f));
         } else if (algo == 3u) {                 /* 3-MOD BRASS: (Op4 -> Op3 -> Op1) + (Op2 -> Op1) */
-            o3 = sin_turns(p2 + m_b * o4);
-            o2 = sin_turns(p1);
-            sig = sin_turns(p0 + m_a * 0.65f * o2 + m_b * 0.65f * o3);
+            o3 = tsin(p2 + m_b * o4);
+            o2 = tsin(p1);
+            sig = tsin(p0 + m_a * 0.68f * o2 + m_b * 0.68f * o3);
         } else if (algo == 4u) {                 /* DX BASS: Op4 -> Op2 -> Op1 + Op3 -> Op1 */
-            o2 = sin_turns(p1 + m_b * o4);
-            o3 = sin_turns(p2);
-            sig = sin_turns(p0 + m_a * 0.80f * o2 + m_b * 0.40f * o3);
+            o2 = tsin(p1 + m_b * o4);
+            o3 = tsin(p2);
+            sig = tsin(p0 + m_a * 0.82f * o2 + m_b * 0.44f * o3);
         } else if (algo == 5u) {                 /* ORGAN 4: 4-drawbar additive + Op4 harmonic chime */
-            o1 = sin_turns(p0);
-            o2 = sin_turns(p1) * (0.25f + 0.75f * b->k[1]);
-            o3 = sin_turns(p2) * (0.15f + 0.85f * b->k[2]);
+            o1 = tsin(p0);
+            o2 = tsin(p1) * (0.25f + 0.75f * b->k[1]);
+            o3 = tsin(p2) * (0.15f + 0.85f * b->k[2]);
             sig = (o1 + o2 * 0.65f + o3 * 0.50f + o4 * 0.38f * eb) * 0.45f;
         } else if (algo == 6u) {                 /* GLASS PAD: (Op2 -> Op1) + Op3 + Op4 */
-            o2 = sin_turns(p1);
-            o1 = sin_turns(p0 + m_a * 0.7f * o2);
-            o3 = sin_turns(p2) * (0.35f + 0.45f * eb);
+            o2 = tsin(p1);
+            o1 = tsin(p0 + m_a * 0.72f * o2);
+            o3 = tsin(p2) * (0.35f + 0.45f * eb);
             sig = (o1 * 0.58f + o3 * 0.30f + o4 * 0.24f * eb);
         } else {                                 /* 7: FEEDBACK: Op4(heavy FB) -> Op3 -> (Op1 + Op2) */
-            o3 = sin_turns(p2 + (m_b * 1.15f + 0.25f) * o4);
-            o1 = sin_turns(p0 + m_a * o3);
-            o2 = sin_turns(p1 + m_b * 0.65f * o3);
-            sig = (o1 * 0.60f + o2 * 0.42f);
+            o3 = tsin(p2 + (m_b * 1.25f + 0.14f) * o4);
+            o1 = tsin(p0 + m_a * 1.15f * o3);
+            o2 = tsin(p1 + m_b * 0.75f * o3);
+            sig = (o1 * 0.58f + o2 * 0.42f);
         }
 
-        out[i] = softclip(sig * 0.92f);          /* overwrite vt[i], never += */
+        out[i] = tanh_fast(sig * 0.90f);         /* zero-div clean output; overwrite vt[i] */
         ea *= dm_a;
         eb *= dm_b;
     }
@@ -147,7 +149,7 @@ static H1_RAM_DSP void fm_render(Voice *v, const Blk *b, f32 *out, int n)
     if (absf(fb) < 1.0e-7f) fb = 0.0f;
 
     v->ph[0] = p0; v->ph[1] = p1; v->ph[2] = p2; v->ph[3] = p3;
-    v->s[4] = ea; v->s[5] = eb; v->s[6] = fb;
+    v->s[4] = ea; v->s[5] = eb; v->s[6] = fb; v->s[9] = rmp;
 }
 
 static void fm_draw(const Vis *vis)

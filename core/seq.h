@@ -147,6 +147,8 @@ typedef struct SeqChain {
     uint8_t sc[4];                 /* thresh(0..40), ratio(1..20), rel(1..100), mix(0..100) */
     uint8_t pat_mfx[SQ_NPAT][4];
     uint8_t pat_mfx_set;
+    uint8_t master_glue;           /* M4.1: 0..100 Master Analog Glue/Drive ahead of limiter (0 = bypass) */
+    uint8_t sc_src;                /* M4.1: 0..7 universal pre-fader ghost-key track (default 0 = T1) */
 } SeqChain;
 
 typedef struct SeqFire {

@@ -3,92 +3,124 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bobOS V08 Milestone 3 — Hardware Test Sheet (M2.1 Fixes + All 5 M3 Melodic Synth Machines)</title>
+<title>bobOS V08 Milestone 4 + Studio Audio — Beginner-Friendly Hardware Test Sheet</title>
 <style>
   :root {
     --bg:#13161c; --card:#1c212b; --card2:#252c39; --line:#323b4b;
-    --fg:#e6eaf2; --dim:#9aa5b8; --acc:#8ab4f8; --acc-bg:rgba(138,180,248,.14);
+    --fg:#e8ecf4; --dim:#9aa5b8; --acc:#8ab4f8; --acc-bg:rgba(138,180,248,.14);
     --ok:#5cc98a; --ok-bg:rgba(92,201,138,.15); --ok-line:rgba(92,201,138,.55);
     --bad:#f07878; --bad-bg:rgba(240,120,120,.16); --bad-line:rgba(240,120,120,.6);
     --skip:#94a3b8; --skip-bg:rgba(148,163,184,.16);
     --warn-bg:#29241a; --warn-line:#78633d; --warn-fg:#eed6a3;
-    --kbd-bg:#2a3242; --kbd-line:#4b5870; --step-bg:#171c24;
-    --step-done:#16231d; --step-fail:#27191c;
+    --fun-bg:rgba(167,139,250,.12); --fun-line:rgba(167,139,250,.45); --fun-fg:#d8c8ff;
+    --kbd-bg:#2a3242; --kbd-line:#4b5870; --step-bg:#161b23;
+    --group-bg:#191f29; --group-done:#14211b;
+    --step-done:#16251e; --step-fail:#2a191c;
     --fix-bg:rgba(138,180,248,.16); --fix-fg:#9dc4ff;
     --new-bg:rgba(167,139,250,.18); --new-fg:#c4b5fd;
+    --wk-bg:#eef1f6; --wk-fg:#1b212c; --bk-bg:#1e293b; --bk-fg:#f1f5f9;
   }
   [data-theme="light"] {
-    --bg:#f4f3ef; --card:#ffffff; --card2:#eef1f6; --line:#d5dae3;
+    --bg:#f5f4f0; --card:#ffffff; --card2:#eef1f6; --line:#d5dae3;
     --fg:#1f242d; --dim:#586273; --acc:#245799; --acc-bg:rgba(36,87,153,.10);
     --ok:#1f7a4c; --ok-bg:rgba(31,122,76,.11); --ok-line:rgba(31,122,76,.48);
     --bad:#b93838; --bad-bg:rgba(185,56,56,.10); --bad-line:rgba(185,56,56,.52);
     --skip:#64748b; --skip-bg:rgba(100,116,139,.13);
     --warn-bg:#fcf6e8; --warn-line:#d6be8a; --warn-fg:#684f1d;
-    --kbd-bg:#edf0f5; --kbd-line:#c2cad8; --step-bg:#f8f9fc;
-    --step-done:#eef8f2; --step-fail:#fdf1f1;
+    --fun-bg:#f4f0ff; --fun-line:#c4b5fd; --fun-fg:#4c1d95;
+    --kbd-bg:#edf0f5; --kbd-line:#c2cad8; --step-bg:#f9fafd;
+    --group-bg:#f3f5fa; --group-done:#edf8f2;
+    --step-done:#eaf7f0; --step-fail:#fdf0f0;
     --fix-bg:rgba(36,87,153,.10); --fix-fg:#245799;
     --new-bg:rgba(109,40,217,.10); --new-fg:#6d28d9;
+    --wk-bg:#ffffff; --wk-fg:#1b212c; --bk-bg:#1e293b; --bk-fg:#ffffff;
   }
   * { box-sizing:border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; }
   header { padding:18px 26px 12px; border-bottom:1px solid var(--line); }
   .top-row { display:flex; align-items:baseline; justify-content:space-between; gap:12px; flex-wrap:wrap; }
-  h1 { margin:0 0 4px; font-size:20px; font-weight:700; }
+  h1 { margin:0 0 4px; font-size:20px; font-weight:750; }
   .meta { color:var(--dim); font-size:13px; }
   .meta code { color:var(--fg); background:var(--card2); padding:1px 6px; border-radius:4px; font-size:12.5px; }
   .bar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top:12px; }
-  .prog { flex:1; min-width:180px; height:8px; background:var(--line); border-radius:99px; overflow:hidden; }
-  .prog i { display:block; height:100%; width:0; background:var(--ok); transition:width .2s; }
+  .prog { flex:1; min-width:180px; height:9px; background:var(--line); border-radius:99px; overflow:hidden; }
+  .prog i { display:block; height:100%; width:0; background:var(--ok); transition:width .25s ease; }
   button { font:inherit; cursor:pointer; }
-  .tool { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:5px 11px; font-size:13px; font-weight:500; }
+  .tool { background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:7px; padding:5px 11px; font-size:13px; font-weight:550; }
   .tool:hover { border-color:var(--acc); }
-  .tool.pri { background:var(--acc); color:#111; border-color:var(--acc); font-weight:650; }
+  .tool.pri { background:var(--acc); color:#111; border-color:var(--acc); font-weight:700; }
   nav { display:flex; gap:4px; padding:8px 26px 0; flex-wrap:wrap; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:10; }
-  nav button { background:none; border:0; border-bottom:2px solid transparent; color:var(--dim); padding:8px 12px; font-size:13.5px; font-weight:600; }
+  nav button { background:none; border:0; border-bottom:2px solid transparent; color:var(--dim); padding:8px 12px; font-size:13.5px; font-weight:650; }
   nav button.on { color:var(--fg); border-bottom-color:var(--acc); }
-  nav button .n { font-size:11.5px; color:var(--dim); margin-left:5px; font-weight:500; }
-  main { padding:18px 26px 72px; max-width:1060px; }
+  nav button .n { font-size:11.5px; color:var(--dim); margin-left:6px; font-weight:600; background:var(--card2); padding:1px 6px; border-radius:99px; }
+  nav button.done .n { background:var(--ok-bg); color:var(--ok); }
+  main { padding:18px 26px 80px; max-width:1060px; }
+
+  .welcome { background:var(--fun-bg); border:1px solid var(--fun-line); color:var(--fun-fg); border-radius:10px; padding:12px 16px; margin-bottom:14px; font-size:14px; }
+  .welcome b { color:var(--fg); }
 
   details.ref { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 16px; margin-bottom:18px; }
-  details.ref summary { cursor:pointer; font-weight:700; font-size:14.5px; color:var(--acc); list-style:none; display:flex; align-items:center; justify-content:space-between; }
+  details.ref summary { cursor:pointer; font-weight:750; font-size:14.5px; color:var(--acc); list-style:none; display:flex; align-items:center; justify-content:space-between; }
   details.ref summary::-webkit-details-marker { display:none; }
   details.ref summary .hint { font-size:12px; font-weight:500; color:var(--dim); }
   .ref-body { margin-top:12px; }
-  .kbd-wrap { overflow-x:auto; background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:10px 10px 8px; margin-bottom:12px; }
-  .kbd-svg { display:block; width:100%; min-width:740px; height:auto; }
+  .fm1-map-wrap { background:#0e1219; border:1px solid var(--line); border-radius:10px; padding:12px; overflow-x:auto; text-align:center; margin-bottom:12px; }
   .mknobs { display:grid; grid-template-columns:repeat(4,minmax(150px,1fr)); gap:8px; margin-bottom:12px; }
-  .mknob { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:12.8px; }
+  .mknob { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-size:12.8px; }
   .mknob .mk-id { display:inline-block; background:var(--acc-bg); color:var(--acc); font:750 12px/1.3 ui-monospace,Menlo,monospace; padding:1px 6px; border-radius:5px; margin-right:6px; }
   .mknob .mk-name { font-weight:750; color:var(--fg); }
-  .mknob .mk-desc { display:block; color:var(--dim); font-size:12px; margin-top:2px; }
+  .mknob .mk-desc { display:block; color:var(--dim); font-size:12.2px; margin-top:3px; }
   .howto-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:10px; }
-  .howto-box { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font-size:13.2px; }
+  .howto-box { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:10px 13px; font-size:13.2px; }
   .howto-box h3 { margin:0 0 6px; font-size:13.5px; color:var(--fg); }
   .howto-box ul { margin:0; padding-left:18px; color:var(--dim); }
   .howto-box li { margin-bottom:4px; }
   .howto-box b { color:var(--fg); }
+  .chord-pill { display:inline-flex; gap:4px; flex-wrap:wrap; vertical-align:middle; margin:2px 0; }
+  .wk { display:inline-block; background:var(--wk-bg); color:var(--wk-fg); border:1px solid var(--kbd-line); border-radius:4px; padding:0 6px; font:750 12px/1.5 ui-monospace,Menlo,monospace; }
+  .bk { display:inline-block; background:var(--bk-bg); color:var(--bk-fg); border:1px solid var(--acc); border-radius:4px; padding:0 6px; font:750 12px/1.5 ui-monospace,Menlo,monospace; }
 
   section { display:none; }
   section.on { display:block; }
   main.show-all section { display:block; margin-bottom:28px; }
-  main.show-all section::before { content:attr(data-tab); display:block; font-size:16px; font-weight:700; color:var(--acc); padding:0 0 6px; margin:0 0 12px; border-bottom:1px solid var(--line); }
+  main.show-all section::before { content:attr(data-tab); display:block; font-size:16px; font-weight:750; color:var(--acc); padding:0 0 6px; margin:0 0 12px; border-bottom:1px solid var(--line); }
 
-  .warn { border:1px solid var(--warn-line); background:var(--warn-bg); color:var(--warn-fg); border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:13.5px; }
+  .warn { border:1px solid var(--warn-line); background:var(--warn-bg); color:var(--warn-fg); border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:13.6px; }
 
-  .t { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--line); border-radius:10px; padding:15px 17px; margin-bottom:16px; }
+  .t { background:var(--card); border:1px solid var(--line); border-left:4px solid var(--line); border-radius:11px; padding:15px 17px; margin-bottom:18px; }
   .t.pass { border-left-color:var(--ok); }
   .t.fail { border-left-color:var(--bad); }
   .t.skip { border-left-color:var(--skip); }
-  .th { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
-  .tid { font-weight:750; font-size:15px; }
-  .tag { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--card2); color:var(--dim); margin-left:7px; font-weight:600; }
-  .badge-fix { font-size:11.5px; padding:2px 8px; border-radius:99px; background:var(--fix-bg); color:var(--fix-fg); margin-left:6px; font-weight:700; }
-  .badge-new { font-size:11.5px; padding:2px 8px; border-radius:99px; background:var(--new-bg); color:var(--new-fg); margin-left:6px; font-weight:700; }
-  .badge-ok { font-size:11.5px; padding:2px 8px; border-radius:99px; background:var(--ok-bg); color:var(--ok); margin-left:6px; font-weight:700; }
-  .scount { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--acc-bg); color:var(--acc); margin-left:6px; font-weight:600; }
+  .th { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:12px; padding-bottom:10px; border-bottom:1px solid var(--line); }
+  .tid { font-weight:800; font-size:15.5px; }
+  .tag { font-size:12.5px; padding:2px 9px; border-radius:99px; background:var(--card2); color:var(--fg); margin-left:7px; font-weight:650; }
+  .badge-fix { font-size:11px; padding:2px 8px; border-radius:99px; background:var(--fix-bg); color:var(--fix-fg); margin-left:6px; font-weight:750; }
+  .badge-new { font-size:11px; padding:2px 8px; border-radius:99px; background:var(--new-bg); color:var(--new-fg); margin-left:6px; font-weight:750; }
+  .scount { font-size:12px; padding:2px 8px; border-radius:99px; background:var(--acc-bg); color:var(--acc); margin-left:6px; font-weight:650; }
   .t-radios { display:flex; gap:6px; align-items:center; }
 
-  .rpill { display:inline-flex; align-items:center; gap:5px; padding:4px 9px; border-radius:7px; border:1px solid var(--line); background:var(--card2); color:var(--dim); font-size:12px; font-weight:650; cursor:pointer; user-select:none; transition:all .12s; }
+  .sgroup { background:var(--group-bg); border:1px solid var(--line); border-radius:9px; padding:11px 12px 6px; margin-bottom:12px; transition:border-color .15s, background .15s; }
+  .sgroup.gdone { background:var(--group-done); border-color:var(--ok-line); }
+  .sgroup.gfail { border-color:var(--bad-line); }
+  .sg-head { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:9px; }
+  .sg-left { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .sg-badge { font:800 12px/1.3 ui-monospace,Menlo,monospace; padding:2px 8px; border-radius:6px; background:var(--acc-bg); color:var(--acc); }
+  .sgroup.gdone .sg-badge { background:var(--ok-bg); color:var(--ok); }
+  .sgroup.gfail .sg-badge { background:var(--bad-bg); color:var(--bad); }
+  .sg-title { font-size:14.5px; font-weight:750; color:var(--fg); }
+  .sg-sub { font-size:12.5px; color:var(--dim); }
+  .sg-prog { font-size:11.8px; font-weight:700; color:var(--dim); background:var(--card2); padding:2px 8px; border-radius:99px; }
+  .sgroup.gdone .sg-prog { background:var(--ok-bg); color:var(--ok); }
+  .sgroup.gfail .sg-prog { background:var(--bad-bg); color:var(--bad); }
+
+  ol.substeps { margin:0; padding:0; list-style:none; }
+  ol.substeps li { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:9px 11px; margin-bottom:7px; transition:background .15s, border-color .15s; }
+  ol.substeps li.sdone { background:var(--step-done); border-color:var(--ok-line); }
+  ol.substeps li.sfail { background:var(--step-fail); border-color:var(--bad-line); }
+  .sgrid { display:grid; grid-template-columns:82px 1fr; gap:11px; align-items:start; }
+  .sctl { display:flex; flex-direction:column; gap:5px; padding-top:1px; }
+
+  .rpill { display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:7px; border:1px solid var(--line); background:var(--card2); color:var(--dim); font-size:12px; font-weight:650; cursor:pointer; user-select:none; transition:all .12s; }
   .rpill input[type="radio"] { margin:0; width:14px; height:14px; accent-color:var(--acc); cursor:pointer; }
   .rpill.p.on { background:var(--ok-bg); color:var(--ok); border-color:var(--ok-line); }
   .rpill.p.on input { accent-color:var(--ok); }
@@ -97,31 +129,26 @@
   .rpill.s.on { background:var(--skip-bg); color:var(--skip); border-color:var(--skip); }
   .rpill.s.on input { accent-color:var(--skip); }
 
-  ol.steps { margin:0; padding:0; list-style:none; }
-  ol.steps li { background:var(--step-bg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:8px; transition:background .15s, border-color .15s; }
-  ol.steps li.sdone { background:var(--step-done); border-color:var(--ok-line); }
-  ol.steps li.sfail { background:var(--step-fail); border-color:var(--bad-line); }
-  .sgrid { display:grid; grid-template-columns:84px 1fr; gap:12px; align-items:start; }
-  .sctl { display:flex; flex-direction:column; gap:5px; padding-top:1px; }
-  .sctl .rpill { justify-content:flex-start; padding:4px 8px; font-size:12px; }
-  .snum { display:inline-block; min-width:52px; text-align:center; font-weight:750; font-size:11.5px; padding:1px 6px; border-radius:5px; background:var(--card2); color:var(--acc); margin-right:7px; vertical-align:1px; }
+  .snum { display:inline-block; min-width:56px; text-align:center; font:800 11.8px/1.4 ui-monospace,Menlo,monospace; padding:1px 6px; border-radius:5px; background:var(--card2); color:var(--acc); margin-right:7px; vertical-align:1px; }
   li.sdone .snum { background:var(--ok-bg); color:var(--ok); }
   li.sfail .snum { background:var(--bad-bg); color:var(--bad); }
   .act { font-size:14.2px; color:var(--fg); }
-  li.sdone .act { opacity:.84; }
-  .exp { font-size:13px; color:var(--dim); margin-top:5px; padding:5px 9px; background:var(--card); border-left:2px solid var(--line); border-radius:0 5px 5px 0; }
+  li.sdone .act { opacity:.86; }
+  .exp { font-size:12.9px; color:var(--dim); margin-top:5px; padding:4px 9px; background:var(--card); border-left:2px solid var(--line); border-radius:0 5px 5px 0; }
   .exp b { color:var(--fg); }
-  .snote { width:100%; margin-top:6px; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:4px 9px; font:12.8px/1.4 inherit; }
-  .snote:focus { outline:none; border-color:var(--acc); }
-  li.sfail .snote { border-color:var(--bad-line); }
+  .snote { width:100%; margin-top:6px; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:4px 9px; font:12.6px/1.4 inherit; opacity:.82; transition:opacity .15s, border-color .15s; }
+  .snote:focus, .snote:not(:placeholder-shown) { opacity:1; outline:none; border-color:var(--acc); }
+  li.sfail .snote { opacity:1; border-color:var(--bad-line); }
 
-  kbd { display:inline-block; background:var(--kbd-bg); border:1px solid var(--kbd-line); border-radius:4px; padding:0 5px; font:700 12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--fg); white-space:nowrap; }
-  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.6px; background:var(--card2); padding:1px 5px; border-radius:4px; color:var(--fg); }
-  .res { margin-top:10px; }
-  .res input { width:100%; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:13.5px/1.4 inherit; }
-  .toast { position:fixed; bottom:18px; right:18px; background:var(--card2); color:var(--fg); border:1px solid var(--acc); border-radius:8px; padding:8px 14px; font-size:13px; opacity:0; pointer-events:none; transition:opacity .2s; z-index:50; }
+  kbd { display:inline-block; background:var(--kbd-bg); border:1px solid var(--kbd-line); border-radius:4px; padding:0 5px; font:750 12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace; color:var(--fg); white-space:nowrap; }
+  code { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; background:var(--card2); padding:1px 5px; border-radius:4px; color:var(--fg); }
+  .res { margin-top:8px; }
+  .res input { width:100%; background:var(--bg); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:13.4px/1.4 inherit; }
+  .sec-foot { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:16px; padding-top:12px; border-top:1px solid var(--line); flex-wrap:wrap; }
+  .toast { position:fixed; bottom:18px; right:18px; background:var(--card2); color:var(--fg); border:1px solid var(--acc); border-radius:8px; padding:9px 15px; font-size:13.5px; font-weight:600; opacity:0; pointer-events:none; transition:opacity .2s; z-index:50; box-shadow:0 8px 24px rgba(0,0,0,.35); }
   .toast.on { opacity:1; }
-  @media (max-width:640px) {
+  @media (max-width:680px) {
+    .mknobs { grid-template-columns:repeat(2,minmax(140px,1fr)); }
     .sgrid { grid-template-columns:1fr; }
     .sctl { flex-direction:row; }
   }
@@ -131,14 +158,14 @@
 <header>
   <div class="top-row">
     <div>
-      <h1>bobOS V08 Milestone 3 + M2.1 — Hardware Test Sheet</h1>
-      <div class="meta">Branch: <code>rebuild/v08-digitakt</code> &middot; All <b>9 Universal Machines</b> live (<code>DT-SMP</code>, <code>BD-ANLG</code>, <code>SD-CLAP</code>, <code>HH-METL</code>, <code>BASS303</code>, <code>FM-4OP</code>, <code>VA-POLY</code>, <code>DUBCHRD</code>, <code>WAVESCW</code>) + M2.1 Headphone Audio, Detents, Mute LEDs, Global Playhead &amp; 1-Hand Audio-Clock <code>BK10</code> Rolls!</div>
+      <h1>bobOS V08 Milestone 4 + Studio Audio — Hardware Test Sheet</h1>
+      <div class="meta">Branch: <code>rebuild/v08-digitakt</code> &middot; <code>H1_FW_REV = 0x08040000</code> &middot; Full labeled FM-1 diagram + bite-sized <b>Step 1A / 1B / 1C</b> radio checklist!</div>
     </div>
     <button id="theme" class="tool" type="button">Light theme</button>
   </div>
   <div class="bar">
     <div class="prog"><i id="pbar"></i></div>
-    <span id="stat" class="meta">0 / 0 steps &middot; 0 / 0 tests</span>
+    <span id="stat" class="meta">0 / 0 mini-steps &middot; 0 / 0 tests</span>
     <button id="all" class="tool" type="button">Show all tabs</button>
     <button id="copy" class="tool pri" type="button">Copy Report</button>
     <button id="dl" class="tool" type="button">Download .txt</button>
@@ -146,464 +173,686 @@
   </div>
 </header>
 <nav id="tabs"></nav>
+
 <main id="main">
-  <!-- FM-1 Visual Control Map & Quick Reference -->
+  <div class="welcome">
+    <b>Welcome to the V08 Milestone 4 + Studio Audio Jam Test!</b> Every test is broken into tiny <b>1A / 1B / 1C</b> steps with its own <b>Done / Fail</b> radio button and optional note box. Just plug in headphones, glance at the labeled FM-1 picture below whenever you need to find a knob or key, and have fun making noise!
+  </div>
+
+  <!-- FULL LABELED FM-1 HARDWARE REFERENCE MAP (OPEN BY DEFAULT FOR BEGINNERS!) -->
   <details class="ref" open>
     <summary>
-      <span>FM-1 V08 Milestone 3 Visual Map — Full 8-Track Showcase Kit, Global Elektron Keys &amp; Left-Side M1..M4 Knobs</span>
-      <span class="hint">Click to collapse / expand</span>
+      <span>FM-1 Complete Labeled Hardware Map &amp; Beginner Cheat Sheet</span>
+      <span class="hint">Click to collapse / expand anytime</span>
     </summary>
     <div class="ref-body">
-      <div class="mknobs">
-        <div class="mknob"><span class="mk-id">M1</span><span class="mk-name">MASTER</span><span class="mk-desc">Global Master Volume (Hold EDIT + M1 = Track Vol)</span></div>
-        <div class="mknob"><span class="mk-id">M2</span><span class="mk-name">SELECT</span><span class="mk-desc">Active Track Volume everywhere (TRIG: Step cursor)</span></div>
-        <div class="mknob"><span class="mk-id">M3</span><span class="mk-name">PRESETS</span><span class="mk-desc">Switch Track T1..T8 EVERYWHERE &middot; Hold EDIT + M3 = Swap Machine (incl. WAVESCW!) &middot; Hold Step + M3 = Sound Lock</span></div>
-        <div class="mknob"><span class="mk-id">M4</span><span class="mk-name">ALGORITHM</span><span class="mk-desc">Variant (1..8) or Sample (001..117) &middot; Hold Step + M4 = Sample Lock</span></div>
-      </div>
-      <div class="kbd-wrap">
-        <svg class="kbd-svg" viewBox="0 0 800 136" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="FM-1 27-key layout">
-          <g stroke="#4b5870" stroke-width="1.2">
-            <rect x="1"   y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="51"  y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="101" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="151" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="201" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="251" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="301" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="351" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="401" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="451" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="501" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="551" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="601" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="651" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="701" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
-            <rect x="751" y="2" width="48" height="130" rx="4" fill="#eef1f6"/>
+      <div class="fm1-map-wrap">
+        <svg viewBox="0 0 980 340" width="940" height="326" style="max-width:100%; height:auto;" xmlns="http://www.w3.org/2000/svg">
+          <rect x="8" y="8" width="964" height="324" rx="18" fill="#181d27" stroke="#3c485e" stroke-width="2"/>
+          <!-- Left 4 Knobs M1..M4 -->
+          <text x="86" y="34" fill="#67e8f9" font-size="12" font-weight="700" text-anchor="middle" font-family="sans-serif">LEFT KNOBS (M1–M4)</text>
+          <g font-family="sans-serif" text-anchor="middle">
+            <circle cx="48" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="48" y="78" fill="#fff" font-size="11" font-weight="700">M1</text><text x="48" y="108" fill="#cbd5e1" font-size="10">MASTER VOL</text>
+            <circle cx="124" cy="74" r="22" fill="#232b3a" stroke="#67e8f9" stroke-width="2"/><text x="124" y="78" fill="#fff" font-size="11" font-weight="700">M2</text><text x="124" y="108" fill="#cbd5e1" font-size="10">SELECT (ENG)</text>
+            <circle cx="48" cy="148" r="22" fill="#232b3a" stroke="#fbbf24" stroke-width="2"/><text x="48" y="152" fill="#fff" font-size="11" font-weight="700">M3</text><text x="48" y="182" fill="#fde68a" font-size="10">PRESETS (TRK)</text>
+            <circle cx="124" cy="148" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="124" y="152" fill="#fff" font-size="11" font-weight="700">M4</text><text x="124" y="182" fill="#a7f3d0" font-size="10">ALGO / SMP</text>
           </g>
-          <g font-family="ui-monospace,Menlo,monospace" text-anchor="middle" fill="#1e2430">
-            <text x="25"  y="108" font-size="11" font-weight="700">W1</text><text x="25"  y="124" font-size="10" fill="#526075">F</text>
-            <text x="75"  y="108" font-size="11" font-weight="700">W2</text><text x="75"  y="124" font-size="10" fill="#526075">G</text>
-            <text x="125" y="108" font-size="11" font-weight="700">W3</text><text x="125" y="124" font-size="10" fill="#526075">A</text>
-            <text x="175" y="108" font-size="11" font-weight="700">W4</text><text x="175" y="124" font-size="10" fill="#526075">B</text>
-            <text x="225" y="108" font-size="11" font-weight="700">W5</text><text x="225" y="124" font-size="10" fill="#526075">C</text>
-            <text x="275" y="108" font-size="11" font-weight="700">W6</text><text x="275" y="124" font-size="10" fill="#526075">D</text>
-            <text x="325" y="108" font-size="11" font-weight="700">W7</text><text x="325" y="124" font-size="10" fill="#526075">E</text>
-            <text x="375" y="108" font-size="11" font-weight="700">W8</text><text x="375" y="124" font-size="10" fill="#526075">F</text>
-            <text x="425" y="108" font-size="11" font-weight="700">W9</text><text x="425" y="124" font-size="10" fill="#526075">G</text>
-            <text x="475" y="108" font-size="11" font-weight="700">W10</text><text x="475" y="124" font-size="10" fill="#526075">A</text>
-            <text x="525" y="108" font-size="11" font-weight="700">W11</text><text x="525" y="124" font-size="10" fill="#526075">B</text>
-            <text x="575" y="108" font-size="11" font-weight="700">W12</text><text x="575" y="124" font-size="10" fill="#526075">C</text>
-            <text x="625" y="108" font-size="11" font-weight="700">W13</text><text x="625" y="124" font-size="10" fill="#526075">D</text>
-            <text x="675" y="108" font-size="11" font-weight="700">W14</text><text x="675" y="124" font-size="10" fill="#526075">E</text>
-            <text x="725" y="108" font-size="11" font-weight="700">W15</text><text x="725" y="124" font-size="10" fill="#526075">F</text>
-            <text x="775" y="108" font-size="11" font-weight="700">W16</text><text x="775" y="124" font-size="10" fill="#526075">G</text>
+
+          <!-- Center OLED -->
+          <rect x="184" y="26" width="164" height="164" rx="8" fill="#000" stroke="#52607a" stroke-width="2"/>
+          <text x="266" y="100" fill="#fff" font-size="13" font-weight="700" text-anchor="middle" font-family="monospace">240×240 OLED</text>
+          <text x="266" y="120" fill="#8e9bb2" font-size="10.5" text-anchor="middle" font-family="monospace">SYNTAKT VISUALS</text>
+
+          <!-- Right 4 Sound Knobs K1..K4 -->
+          <text x="530" y="34" fill="#a7f3d0" font-size="12" font-weight="700" text-anchor="middle" font-family="sans-serif">SOUND KNOBS (K1–K4 — Match Bottom 4 Labels on Screen)</text>
+          <g font-family="sans-serif" text-anchor="middle">
+            <circle cx="410" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="410" y="78" fill="#fff" font-size="12" font-weight="700">K1</text>
+            <circle cx="490" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="490" y="78" fill="#fff" font-size="12" font-weight="700">K2</text>
+            <circle cx="570" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="570" y="78" fill="#fff" font-size="12" font-weight="700">K3</text>
+            <circle cx="650" cy="74" r="22" fill="#232b3a" stroke="#34d399" stroke-width="2"/><text x="650" y="78" fill="#fff" font-size="12" font-weight="700">K4</text>
           </g>
-          <g stroke="#11161f" stroke-width="1.2">
-            <rect x="32"  y="2" width="36" height="82" rx="4" fill="#4c1d95"/>
-            <rect x="82"  y="2" width="36" height="82" rx="4" fill="#4c1d95"/>
-            <rect x="132" y="2" width="36" height="82" rx="4" fill="#4c1d95"/>
-            <rect x="232" y="2" width="36" height="82" rx="4" fill="#1e293b"/>
-            <rect x="282" y="2" width="36" height="82" rx="4" fill="#1d4ed8"/>
-            <rect x="382" y="2" width="36" height="82" rx="4" fill="#1d4ed8"/>
-            <rect x="432" y="2" width="36" height="82" rx="4" fill="#1d4ed8"/>
-            <rect x="482" y="2" width="36" height="82" rx="4" fill="#1d4ed8"/>
-            <rect x="582" y="2" width="36" height="82" rx="4" fill="#9a3412"/>
-            <rect x="632" y="2" width="36" height="82" rx="4" fill="#9a3412"/>
-            <rect x="732" y="2" width="36" height="82" rx="4" fill="#0f766e"/>
+
+          <!-- Page & Transport Buttons -->
+          <text x="665" y="120" fill="#cbd5e1" font-size="11" font-weight="700" text-anchor="middle" font-family="sans-serif">PAGE &amp; TRANSPORT BUTTONS</text>
+          <g font-family="sans-serif" font-size="10" font-weight="700" text-anchor="middle">
+            <rect x="372" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="399" y="146" fill="#fff">HOME</text>
+            <rect x="432" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="459" y="146" fill="#fff">SEQ</text>
+            <rect x="492" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="519" y="146" fill="#fff">TRACKS</text>
+            <rect x="552" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="579" y="146" fill="#fff">ENV</text>
+            <rect x="612" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="639" y="146" fill="#fff">LFO</text>
+            <rect x="672" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="699" y="146" fill="#fff">FX</text>
+            <rect x="732" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="759" y="146" fill="#fff">ARP</text>
+            <rect x="792" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="819" y="146" fill="#fff">GLO</text>
+            <rect x="852" y="130" width="54" height="24" rx="5" fill="#242e42" stroke="#67e8f9"/><text x="879" y="146" fill="#fff">SAVE</text>
+
+            <rect x="372" y="162" width="66" height="26" rx="5" fill="#2a2235" stroke="#c084fc"/><text x="405" y="179" fill="#e9d5ff">EDIT</text>
+            <rect x="446" y="162" width="66" height="26" rx="5" fill="#133529" stroke="#34d399"/><text x="479" y="179" fill="#a7f3d0">PLAY</text>
+            <rect x="520" y="162" width="66" height="26" rx="5" fill="#3a1922" stroke="#fb7185"/><text x="553" y="179" fill="#fecdd3">REC</text>
+            <rect x="610" y="162" width="60" height="26" rx="5" fill="#242e42" stroke="#94a3b8"/><text x="640" y="179" fill="#fff">OCT-</text>
+            <rect x="678" y="162" width="60" height="26" rx="5" fill="#242e42" stroke="#94a3b8"/><text x="708" y="179" fill="#fff">OCT+</text>
           </g>
-          <g font-family="ui-monospace,Menlo,monospace" text-anchor="middle" fill="#f1f5f9">
-            <text x="50"  y="18" font-size="9.5" font-weight="700" fill="#ddd6fe">BK1</text><text x="50"  y="33" font-size="11" font-weight="700">T1</text><text x="50"  y="47" font-size="7.5" fill="#ede9fe">BD-AN</text><text x="50"  y="60" font-size="7.5" fill="#c4b5fd">KICK</text><text x="50"  y="75" font-size="8.5" fill="#c4b5fd">F#</text>
-            <text x="100" y="18" font-size="9.5" font-weight="700" fill="#ddd6fe">BK2</text><text x="100" y="33" font-size="11" font-weight="700">T2</text><text x="100" y="47" font-size="7.5" fill="#ede9fe">SD-CP</text><text x="100" y="60" font-size="7.5" fill="#c4b5fd">SNARE</text><text x="100" y="75" font-size="8.5" fill="#c4b5fd">G#</text>
-            <text x="150" y="18" font-size="9.5" font-weight="700" fill="#ddd6fe">BK3</text><text x="150" y="33" font-size="11" font-weight="700">T3</text><text x="150" y="47" font-size="7.5" fill="#ede9fe">HH-MT</text><text x="150" y="60" font-size="7.5" fill="#c4b5fd">CHOKE</text><text x="150" y="75" font-size="8.5" fill="#c4b5fd">A#</text>
-            <text x="250" y="18" font-size="9.5" font-weight="700" fill="#8ab4f8">BK4</text><text x="250" y="33" font-size="11" font-weight="700">T4</text><text x="250" y="47" font-size="7.5" fill="#cbd5e1">DT-SM</text><text x="250" y="60" font-size="7.5" fill="#94a3b8">909OH</text><text x="250" y="75" font-size="8.5" fill="#94a3b8">C#</text>
-            <text x="300" y="18" font-size="9.5" font-weight="700" fill="#fde68a">BK5</text><text x="300" y="33" font-size="11" font-weight="700">T5</text><text x="300" y="47" font-size="7.5" fill="#e0f2fe">303</text><text x="300" y="60" font-size="7.5" fill="#fde68a">LEGAT</text><text x="300" y="75" font-size="8.5" fill="#bfdbfe">D#</text>
-            <text x="400" y="18" font-size="9.5" font-weight="700" fill="#fde68a">BK6</text><text x="400" y="33" font-size="11" font-weight="700">T6</text><text x="400" y="47" font-size="7.5" fill="#e0f2fe">VA-PL</text><text x="400" y="60" font-size="7.5" fill="#fde68a">CHOR</text><text x="400" y="75" font-size="8.5" fill="#bfdbfe">F#</text>
-            <text x="450" y="18" font-size="9.5" font-weight="700" fill="#fde68a">BK7</text><text x="450" y="33" font-size="11" font-weight="700">T7</text><text x="450" y="47" font-size="7.5" fill="#e0f2fe">DUBCH</text><text x="450" y="60" font-size="7.5" fill="#fde68a">CHRD1</text><text x="450" y="75" font-size="8.5" fill="#bfdbfe">G#</text>
-            <text x="500" y="18" font-size="9.5" font-weight="700" fill="#fde68a">BK8</text><text x="500" y="33" font-size="11" font-weight="700">T8</text><text x="500" y="47" font-size="7.5" fill="#e0f2fe">FM4OP</text><text x="500" y="60" font-size="7.5" fill="#fde68a">EPNO</text><text x="500" y="75" font-size="8.5" fill="#bfdbfe">A#</text>
-            <text x="600" y="18" font-size="9.5" font-weight="700" fill="#fed7aa">BK9</text><text x="600" y="39" font-size="9.5" font-weight="700">POOL</text><text x="600" y="54" font-size="7.5" fill="#ffedd5">32 SND</text><text x="600" y="75" font-size="8.5" fill="#fed7aa">C#</text>
-            <text x="650" y="18" font-size="9.5" font-weight="700" fill="#fed7aa">BK10</text><text x="650" y="39" font-size="9.5" font-weight="700">RTRG</text><text x="650" y="54" font-size="7.5" fill="#ffedd5">1-HND</text><text x="650" y="75" font-size="8.5" fill="#fed7aa">D#</text>
-            <text x="750" y="18" font-size="9.5" font-weight="700" fill="#99f6e4">BK11</text><text x="750" y="39" font-size="9.5" font-weight="700">CHRM</text><text x="750" y="54" font-size="7.5" fill="#ccfbf1">27-KEY</text><text x="750" y="75" font-size="8.5" fill="#99f6e4">F#</text>
-          </g>
+
+          <!-- 27-Key Keybed (W1..W16 + BK1..BK11) rendered dynamically -->
+          <text x="490" y="212" fill="#fde68a" font-size="11.5" font-weight="700" text-anchor="middle" font-family="sans-serif">27-KEY KEYBED: WHITE KEYS (W1–W16 = Steps / Notes) • BLACK KEYS (BK1–BK8 = Tracks 1–8 • BK9 = Sound Menu • BK10 = Roll • BK11 = Piano)</text>
+          <g id="svgKeys" font-family="sans-serif" font-weight="700" text-anchor="middle"></g>
         </svg>
       </div>
+
+      <div class="mknobs">
+        <div class="mknob"><span class="mk-id">M1</span><span class="mk-name">MASTER</span><span class="mk-desc">Headphone / speaker volume (top-left knob)</span></div>
+        <div class="mknob"><span class="mk-id">M2</span><span class="mk-name">SELECT</span><span class="mk-desc">Swap a track's Synth / Drum Engine (top-2nd left)</span></div>
+        <div class="mknob"><span class="mk-id">M3</span><span class="mk-name">PRESETS</span><span class="mk-desc">Switch Track <b>T1–T8</b> on every page (bottom-left)</span></div>
+        <div class="mknob"><span class="mk-id">M4</span><span class="mk-name">ALGO</span><span class="mk-desc">Pick sound flavor / sample (or <b>Master Glue</b> on SIDECHAIN)</span></div>
+      </div>
+
       <div class="howto-grid">
         <div class="howto-box">
-          <h3>M2.1 Ergonomics &amp; Elektron Upgrades (Zero 3-Finger Combos!)</h3>
+          <h3>8 Default Tracks (Tap Black Keys <span class="bk">BK1</span>–<span class="bk">BK8</span>)</h3>
           <ul>
-            <li><b>1-Hand Live Roll:</b> Simply <b>Hold <kbd>BK10</kbd> alone</b> to roll the active track on the 44.1 kHz audio clock! Other hand is free for <kbd>K1</kbd> (Rate), <kbd>K2</kbd> (Curve), or tapping <kbd>BK1..BK8</kbd> to jump tracks mid-roll!</li>
-            <li><b>1-Finger Step Retrig:</b> Hold <kbd>W_step</kbd> + tap <kbd>BK10</kbd> once &rarr; release <kbd>BK10</kbd> while still holding <kbd>W_step</kbd> and dial <kbd>K1..K3</kbd> (<code>RATE | COUNT | CURVE</code>)!</li>
-            <li><b>Magnetic Landmarks + Coarse Snap:</b> Fast turns catch softly at <code>0 / 25 / 50 / 75 / 100</code> (and octaves/<code>FULL</code>). <b>Hold <kbd>EDIT</kbd> + turn <kbd>K1..K4</kbd></b> jumps straight between landmarks!</li>
-            <li><b>Un-stickable <code>CHRM</code> Exit:</b> Exit <code>CHRM</code> via <b>Hold <kbd>EDIT</kbd> + <kbd>BK11</kbd></b>, <b>quick double-tap <kbd>BK11</kbd></b>, tapping <kbd>HOME</kbd> on <code>HOME</code>, or tapping <kbd>SEQ</kbd>.</li>
+            <li><span class="bk">BK1</span> Kick (<code>BD-ANLG</code>) &middot; <span class="bk">BK2</span> Snare/Clap (<code>SD-CLAP</code>)</li>
+            <li><span class="bk">BK3</span> Closed Hat (<code>HH-METL</code>) &middot; <span class="bk">BK4</span> Sampler (<code>DT-SMP</code>)</li>
+            <li><span class="bk">BK5</span> Acid Bass (<code>BASS303</code>) &middot; <span class="bk">BK6</span> Synth Chords (<code>VA-POLY</code>)</li>
+            <li><span class="bk">BK7</span> 1-Finger Dub Chord (<code>DUBCHRD</code>) &middot; <span class="bk">BK8</span> FM Keys (<code>FM-4OP</code>)</li>
           </ul>
         </div>
         <div class="howto-box">
-          <h3>All 9 Universal Machines Live &amp; Verified!</h3>
+          <h3>3 Special Utility Black Keys (<span class="bk">BK9</span>–<span class="bk">BK11</span>)</h3>
           <ul>
-            <li><b>Drums &amp; Sampler (T1..T4):</b> <code>M1 BD-ANLG</code>, <code>M2 SD-CLAP</code> (distinct 909/808 claps!), <code>M3 HH-METL</code> (chokes T4), <code>M0 DT-SMP</code> (85 ADPCM + 32 SCWs).</li>
-            <li><b>New M3 Melodic Suite (T5..T8 + Swap):</b> <code>M4 BASS303</code> (T5), <code>M6 VA-POLY</code> w/ Stereo Juno Chorus (T6), <code>M7 DUBCHRD</code> 1-slot 4-note chords (T7), <code>M5 FM-4OP</code> 8-algo Digitone FM (T8), and <code>M8 WAVESCW</code> 2D wavetable + West-Coast wavefolder (1 click via <b>Hold <kbd>EDIT</kbd> + <kbd>M3</kbd></b> on T8 or <b><kbd>BK9</kbd> Sound Pool #32</b>!).</li>
+            <li><span class="bk">BK9</span> <b>Sound Pool</b> (64 curated presets — auto-opens to your track's category!)</li>
+            <li><span class="bk">BK10</span> <b>Beat Roll</b> (hold for grid-locked drum rolls!)</li>
+            <li><span class="bk">BK11</span> <b>1-Tap Piano Mode</b> (tap once ON with pulsing LED, tap again OFF!)</li>
+            <li><b>Snap Shortcut:</b> Hold <kbd>EDIT</kbd> + turn <kbd>K1</kbd>–<kbd>K4</kbd> to land cleanly on 0 / 25 / 50 / 75 / 100!</li>
           </ul>
         </div>
       </div>
     </div>
   </details>
 
-  <!-- TAB 1 -->
-  <section data-tab="1. Headphone Audio &amp; M2.1 UX/LED/OLED Fixes">
-    <div class="warn"><b>Flash Milestone 3 Build First:</b> Flashing automatically wipes stale NVS and boots straight into the <b>V08 Milestone 3 Full-Roster Showcase Kit</b> (<code>T1 BD-ANLG</code>, <code>T2 SD-CLAP</code>, <code>T3 HH-METL</code>, <code>T4 DT-SMP 909 OH</code>, <code>T5 BASS303</code>, <code>T6 VA-POLY</code>, <code>T7 DUBCHRD</code>, <code>T8 FM-4OP</code>). Test with <b>headphones plugged in</b>!</div>
-
-    <div class="t" data-id="M3-AUD-01">
-      <div class="th">
-        <div>
-          <span class="tid">M3-AUD-01</span>
-          <span class="tag">System-Wide Headphone Cleanliness, Zero Rumble &amp; Rapid OH Clarity</span>
-          <span class="badge-fix">FIXED M2.1</span>
-          <span class="scount"></span>
-        </div>
-        <div class="t-radios"></div>
-      </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Plug in headphones and tap <kbd>BK1</kbd> (<code>BD-ANLG</code>), <kbd>BK4</kbd> (<code>DT-SMP</code> &rarr; turn <kbd>M4</kbd> to <code>001 909 PUNCH</code>), <kbd>BK5</kbd> (<code>BASS303</code>), and <kbd>BK6</kbd> (<code>VA-POLY</code>) at normal &amp; lower <kbd>M2 (SELECT)</kbd> volumes.</div>
-          <div class="exp"><b>What should happen:</b> Clean, comfortable headphone headroom across <b>EVERY single engine</b> with <b>ZERO system-wide low rumble, sub-bass mud, or clipping</b> (master subsonic HPF raised to 26 Hz, ADPCM 32 Hz HPF, linear limiter knee raised to 0.72).</div>
-        </li>
-        <li>
-          <div class="act">Switch <kbd>BK4</kbd> (T4 <code>DT-SMP</code>) back to <code>043 909 OH</code> and rapidly machine-gun tap <kbd>W5</kbd> as fast as you can (6&ndash;10 quick hits in a row), then choke it with <kbd>BK3</kbd> (T3 <code>808 HAT</code>).</div>
-          <div class="exp"><b>What should happen:</b> Crystal-clean rapid open-hat retriggers with <b>ZERO low-frequency thump or clipping</b> (3.5 ms overlap crossfade + 0.4 ms declick), and instant clean choke from T3!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-AUD-01 summary note..."></div>
+  <!-- ====================================================================== -->
+  <!-- TAB 1: STEREO BALANCE, CLARITY & 1-TAP PIANO MODE                      -->
+  <!-- ====================================================================== -->
+  <section data-tab="1. Stereo Balance &amp; Piano">
+    <div class="warn">
+      <b>Before starting:</b> Flash the latest <code>h1.fwsc</code> from CI, plug in <b>stereo headphones</b>, and set <b>M1 (MASTER)</b> to a comfortable medium level (~50%). On a fresh flash, the unit boots cleanly into <b>PAT A</b> (blank starter kit) on <b>T1 BD-ANLG</b>.
     </div>
 
-    <div class="t" data-id="M3-SD-01">
+    <article class="t" data-id="M4-STEREO-01">
       <div class="th">
-        <div>
-          <span class="tid">M3-SD-01</span>
-          <span class="tag">Distinct 808 vs 909 CLAP, Live K2/3/4 Sweeps &amp; Responsive HH-METL OLED</span>
-          <span class="badge-fix">FIXED M2.1</span>
-          <span class="scount"></span>
-        </div>
+        <div><span class="tid">M4-STEREO-01</span><span class="tag">Headphone Stereo Center &amp; Width</span><span class="badge-fix">FIXED LEFT PULL</span></div>
         <div class="t-radios"></div>
       </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Tap <kbd>BK2</kbd> (T2 <code>SD-CLAP</code>) on <code>HOME</code>. Turn <kbd>M4 (ALGORITHM)</kbd> back and forth between <code>909 CLAP</code> and <code>808 CLAP</code> while tapping <kbd>W5</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> Night-and-day difference! <code>909 CLAP</code> is bright, crisp 1.8 kHz airy crack with a wide 4-tap burst; <code>808 CLAP</code> is hollow, woody 1.0 kHz high-Q with a tighter 3-tap burst and classic diffuse reverb tail!</div>
-        </li>
-        <li>
-          <div class="act">Stay on <code>909 CLAP</code> and sweep <kbd>K2</kbd> (<code>SNAP</code>), <kbd>K3</kbd> (<code>NOISE</code>), and <kbd>K4</kbd> (<code>DECAY</code>) across their full <code>0..100</code> range while tapping <kbd>W5</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> The 4-tap clap burst stays <b>100% articulated and never stops working</b> at any <kbd>K2/K3/K4</kbd> position!</div>
-        </li>
-        <li>
-          <div class="act">Tap <kbd>BK3</kbd> (T3 <code>HH-METL</code>) on <code>HOME</code>. Tap <kbd>W5</kbd> and sweep ALL 4 knobs <kbd>K1..K4</kbd> (<code>TUNE</code>, <code>RATIO</code>, <code>GRIT</code>, <code>DECAY</code>) while watching BOTH the top oscilloscope and bottom visual box.</div>
-          <div class="exp"><b>What should happen:</b> Huge, crisp auto-scaled hat waveform on the top scope, and unmistakable live animation on bottom: <kbd>K1/K2</kbd> shift/spread the 6 metallic pillars, <kbd>K3</kbd> grows ring-mod sideband bars <code>0..100%</code>, and <kbd>K4</kbd> sweeps the shaded decay tail across the entire box!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-SD-01 summary note..."></div>
-    </div>
 
-    <div class="t" data-id="M3-UX-01">
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Bass &amp; Kick sit dead-center (zero left pull!)</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Tap <span class="bk">BK1</span> (Kick) and tap white key <span class="wk">W1</span> a few times.</div>
+            <div class="exp"><b>What you should hear:</b> Punchy kick squarely in the <b>dead center</b> between both ears, with zero rumble or clipping.</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Tap <span class="bk">BK5</span> (<code>BASS303</code>) and press the lowest white key <span class="wk">W1</span>, then <span class="wk">W5</span>, then <span class="wk">W12</span>.</div>
+            <div class="exp"><b>What you should hear:</b> Even the very lowest bass note <span class="wk">W1</span> stays <b>100% dead-center</b> between left &amp; right ears (previously pulled noticeably left!).</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="sgroup" data-group="2">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Lush balanced stereo on VA-POLY Juno Chorus &amp; Echo</span></div></div>
+        <ol class="substeps">
+          <li data-code="2A">
+            <div class="act">Tap <span class="bk">BK6</span> (<code>VA-POLY</code>) and hold a 4-note chord together: <span class="chord-pill"><span class="wk">W1</span> + <span class="wk">W3</span> + <span class="wk">W5</span> + <span class="wk">W7</span></span>.</div>
+            <div class="exp"><b>What you should hear:</b> Wide, glossy stereo Juno chorus wrapping equally around <b>both ears</b> — balanced left &amp; right with zero tilt to the left side!</div>
+          </li>
+          <li data-code="2B">
+            <div class="act">Tap <span class="bk">BK7</span> (<code>DUBCHRD</code>) and tap a single white key <span class="wk">W5</span>. Listen to the echo tail!</div>
+            <div class="exp"><b>What you should hear:</b> Crisp, clear 1-finger chord sitting squarely in the stereo field, with balanced left/right stereo echo repeats (never lopsided left-only!).</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall stereo balance notes (optional)"></div>
+    </article>
+
+    <article class="t" data-id="M4-KEYS-01">
       <div class="th">
-        <div>
-          <span class="tid">M3-UX-01</span>
-          <span class="tag">Zero-Lag Curves, Zero-Cross Scope, Playhead LEDs, Mute Matrix, CHRM &amp; Detents</span>
-          <span class="badge-fix">FIXED M2.1</span>
-          <span class="scount"></span>
-        </div>
+        <div><span class="tid">M4-KEYS-01</span><span class="tag">1-Tap BK11 Piano Mode &amp; SEQ Octave</span><span class="badge-fix">FIXED STUCK MODE</span></div>
         <div class="t-radios"></div>
       </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Press <kbd>ENV</kbd> (<code>FLTR | AMP</code>) and rapidly turn <kbd>K1</kbd> (<code>CUTOFF</code>) and <kbd>K2</kbd> (<code>RESO</code>), then press <kbd>ENV</kbd> again and turn <kbd>K1</kbd> (<code>ATK</code>) and <kbd>K2</kbd> (<code>DEC</code>).</div>
-          <div class="exp"><b>What should happen:</b> Instant, silky 1:1 curve tracking with <b>ZERO lagging tails</b> after you stop turning!</div>
-        </li>
-        <li>
-          <div class="act">Try <b>Magnetic Landmarks &amp; Coarse Snap</b>: spin <kbd>K1</kbd> (<code>CUTOFF</code>) quickly across <code>50</code> (notice the soft magnetic pause at <code>0 / 25 / 50 / 75 / 100</code>!), then <b>hold <kbd>EDIT</kbd> + turn <kbd>K1</kbd></b>!</div>
-          <div class="exp"><b>What should happen:</b> Fast spins briefly catch cleanly on even landmarks (while slow 1-click turns stay 1-unit precise), and <b>Hold <kbd>EDIT</kbd> + <kbd>K1..K4</kbd></b> snaps straight <code>0 &harr; 25 &harr; 50 &harr; 75 &harr; 100</code>!</div>
-        </li>
-        <li>
-          <div class="act">Stay on <code>FLTR</code> (or <code>HOME</code>) WITHOUT entering <code>SEQ</code> first, and press <kbd>PLAY</kbd>. Watch the white key LEDs while switching between <code>HOME</code>, <code>FLTR</code>, <code>AMP</code>, <code>LFO</code>, <code>FX</code>.</div>
-          <div class="exp"><b>What should happen:</b> The running white-key playhead LED lights cleanly across <b>EVERY single menu and page</b> whenever transport is playing!</div>
-        </li>
-        <li>
-          <div class="act">Test <b>Elektron Mute LEDs &amp; Mute Matrix</b>: <b>hold <kbd>EDIT</kbd></b> and look at <kbd>BK1..BK8</kbd> (all unmuted glow bright!), tap <kbd>BK1</kbd> to mute your currently selected Track 1, then release <kbd>EDIT</kbd>. Unmute via <b>hold <kbd>EDIT</kbd> + <kbd>BK1</kbd></b>.</div>
-          <div class="exp"><b>What should happen:</b> While holding <kbd>EDIT</kbd>, <kbd>BK1..BK8</kbd> show a live Mute Matrix (ON = bright, MUTED = OFF). After releasing <kbd>EDIT</kbd>, a <b>muted SELECTED track</b> pulses a slow 2 Hz dim heartbeat (NEVER solid bright!), and peeking <kbd>EDIT</kbd> on <code>HOME</code> never latches the <kbd>EDIT</kbd> button LED on!</div>
-        </li>
-        <li>
-          <div class="act">Test <b>Un-stickable <code>CHRM</code> Exit</b>: on <code>HOME</code>, tap <kbd>BK11</kbd> to turn <code>CHRM</code> ON, then test exiting via <b>quick double-tap <kbd>BK11</kbd></b>, re-enable <kbd>BK11</kbd>, and exit via tapping <kbd>HOME</kbd> (or <b>hold <kbd>EDIT</kbd> + <kbd>BK11</kbd></b>).</div>
-          <div class="exp"><b>What should happen:</b> <b>NEVER sticks!</b> Double-tap <kbd>BK11</kbd>, <kbd>HOME</kbd>-on-HOME, <kbd>Hold EDIT + BK11</kbd>, and <kbd>SEQ</kbd> all cleanly exit back to Global Elektron Mode with zero stuck notes.</div>
-        </li>
-        <li>
-          <div class="act">Test <b>Zero-Crossing SCW Scope</b> (fixes <code>ORGAN</code> 60 Hz aliasing): tap <kbd>BK4</kbd> (<code>DT-SMP</code>), turn <kbd>M4</kbd> to <code>100 SCW ORGAN</code>, and play <kbd>W1</kbd>, <kbd>W4</kbd>, <kbd>W8</kbd>, <kbd>W12</kbd> on <code>HOME</code>.</div>
-          <div class="exp"><b>What should happen:</b> No crazy slow/fast aliased playhead bar! Instead, a crisp, rock-steady zero-crossing live oscilloscope overlays the waveform box at every pitch!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-UX-01 summary note..."></div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Dedicated 1-tap BK11 ON/OFF Piano Mode toggle</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Press <kbd>HOME</kbd>, tap <span class="bk">BK6</span> (<code>VA-POLY</code>), then tap the far-right black key <span class="bk">BK11</span> once.</div>
+            <div class="exp"><b>What you should see:</b> Screen briefly says <b>PIANO MODE</b> and the <span class="bk">BK11</span> LED starts <b>pulsing continuously</b> so you always know Piano Mode is active!</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Play both white and black keys (<span class="wk">W1</span>, <span class="bk">BK1</span>, <span class="wk">W2</span>, <span class="bk">BK2</span>) like a normal piano keyboard.</div>
+            <div class="exp"><b>What you should hear:</b> Smooth half-step chromatic notes across the full 27-key keyboard (black keys now play sharps/flats instead of switching tracks!).</div>
+          </li>
+          <li data-code="1C">
+            <div class="act">Tap <span class="bk">BK11</span> <b>just once</b> again to turn Piano Mode OFF.</div>
+            <div class="exp"><b>What you should see:</b> Instant 1-tap return to <b>ELEKTRON KEYS</b>! Pulsing stops, no stuck notes, and tapping <span class="bk">BK1</span> selects Kick again.</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="sgroup" data-group="2">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">OCT- and OCT+ work right inside 16-step SEQ GRID</span></div></div>
+        <ol class="substeps">
+          <li data-code="2A">
+            <div class="act">Press <kbd>SEQ</kbd> (opens 16-step grid), tap <span class="bk">BK5</span> (<code>BASS303</code>), and press <kbd>OCT+</kbd> once, then <kbd>OCT-</kbd> twice.</div>
+            <div class="exp"><b>What you should see:</b> Screen flashes <b>OCT +1</b>, then <b>OCT 0</b>, then <b>OCT -1</b> right inside <code>SEQ GRID</code> (never gets stuck high!). Press <kbd>OCT+</kbd> once to return to <code>OCT 0</code>.</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall Piano Mode / OCT notes (optional)"></div>
+    </article>
+
+    <div class="sec-foot">
+      <span class="meta">Tab 1 of 5 complete?</span>
+      <button class="tool pri next-tab" data-next="1" type="button">Next: 2. Option 2 Syntakt OLED Visuals &rarr;</button>
     </div>
   </section>
 
-  <!-- TAB 2 -->
-  <section data-tab="2. 1-Hand Audio-Clock BK10 Rolls, Sound Pool &amp; Locks">
-    <div class="warn"><b>Zero 3-Finger Combos &amp; Sample-Accurate Audio-Clock Timing:</b> Live rolls now lock directly to the 44.1 kHz sequencer tick clock (0.7 ms precision!), and both Live Roll and Step Retrig work effortlessly with 1 or 2 hands!</div>
-
-    <div class="t" data-id="M3-ROLL-01">
-      <div class="th">
-        <div>
-          <span class="tid">M3-ROLL-01</span>
-          <span class="tag">1-Hand Audio-Clock BK10 Live Rolls &amp; 1-Finger Step Retrig Strip</span>
-          <span class="badge-fix">FIXED M2.1</span>
-          <span class="scount"></span>
-        </div>
-        <div class="t-radios"></div>
-      </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Place a 4-on-the-floor kick on T1 (<kbd>W1/W5/W9/W13</kbd>) and press <kbd>PLAY</kbd>. Tap <kbd>BK2</kbd> (T2 Snare), then simply <b>HOLD <kbd>BK10</kbd> ALONE</b> (1 finger!).</div>
-          <div class="exp"><b>What should happen:</b> Immediately fires a rock-solid, <b>100% BPM-locked snare roll</b> with zero jitter or drift (audio-clock synced!), and stops the exact millisecond you lift <kbd>BK10</kbd>!</div>
-        </li>
-        <li>
-          <div class="act">While holding <kbd>BK10</kbd> with your right hand, use your FREE left hand to twist <kbd>K1</kbd> (<code>1/8 .. 1/64</code>) and <kbd>K2</kbd> (<code>FLAT / UP / DN / ACC</code>), AND tap <kbd>BK1</kbd> &rarr; <kbd>BK3</kbd> &rarr; <kbd>BK5</kbd> (303!) to jump tracks mid-roll, then release <kbd>BK10</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> Effortless 2-hand performance — lifting <kbd>BK1/BK3/BK5</kbd> while holding <kbd>BK10</kbd> keeps rolling smoothly, even on legato <code>T5 BASS303</code>, and releasing <kbd>BK10</kbd> leaves ZERO stuck notes!</div>
-        </li>
-        <li>
-          <div class="act">On <code>GRID</code> on T2 (Snare), place a trig on <kbd>W15</kbd>. Now <b>hold <kbd>W15</kbd></b> + <b>tap <kbd>BK10</kbd> once and RELEASE <kbd>BK10</kbd></b> (keep holding ONLY <kbd>W15</kbd>!). Watch the bottom strip and turn <kbd>K1</kbd> (<code>RATE</code>), <kbd>K2</kbd> (<code>COUNT</code>), <kbd>K3</kbd> (<code>CURVE</code>) with your free hand!</div>
-          <div class="exp"><b>What should happen:</b> Tapping <kbd>BK10</kbd> opens the inline <code>RATE | COUNT | CURVE | RETRIG</code> strip while you hold ONLY <kbd>W15</kbd>! Zero 3-finger gymnastics; tapping <kbd>BK10</kbd> again cleanly turns retrig OFF (never sticks!).</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-ROLL-01 summary note..."></div>
+  <!-- ====================================================================== -->
+  <!-- TAB 2: OPTION 2 SYNTAKT / OP-1 OLED VISUALS                            -->
+  <!-- ====================================================================== -->
+  <section data-tab="2. Syntakt OLED Visuals">
+    <div class="warn">
+      <b>Option 2 ("Full-Height Living Instrument — Syntakt / OP-1 Vibe"):</b> Every overlapping double-graph and static white block has been replaced with one crisp, 1-pixel living visual per engine! Press <kbd>HOME</kbd> before starting.
     </div>
 
-    <div class="t" data-id="M3-POOL-01">
+    <article class="t" data-id="M4-OLED-01">
       <div class="th">
-        <div>
-          <span class="tid">M3-POOL-01</span>
-          <span class="tag">Sound Pool W1..W16 Pitch Audition &amp; Note-Safe Lock-Only Trigs</span>
-          <span class="badge-fix">FIXED M2.1</span>
-          <span class="scount"></span>
-        </div>
+        <div><span class="tid">M4-OLED-01</span><span class="tag">SCW, Hats, Clap, VA &amp; DUBCHRD Visuals</span><span class="badge-new">OPTION 2 OLED</span></div>
         <div class="t-radios"></div>
       </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Tap <kbd>BK9</kbd> to open <b>SOUND POOL</b>. Tap <kbd>W9..W12</kbd> to jump across <code>KICKS | SNARE | HATS | SYNTH</code>, tap <kbd>W6</kbd> on Page 4 (<code>30 JUNO SAW</code>), then tap <kbd>W13</kbd>, <kbd>W14</kbd>, <kbd>W15</kbd>, <kbd>W16</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> <code>W13..W16</code> audition the active preset at 4 musical pitches (<code>C3 / C4 / G4 / C5</code>) and release cleanly on key-up (zero drone!) — and <b>NEVER kick you back to SEQ!</b> Tap <kbd>BK9</kbd> or <kbd>SEQ</kbd> to exit.</div>
-        </li>
-        <li>
-          <div class="act">On <code>GRID</code>, <b>hold <kbd>EDIT</kbd> + tap an ACTIVE note step</b> (e.g. <kbd>W1</kbd>), then <b>hold <kbd>EDIT</kbd> + tap an EMPTY step</b> (e.g. <kbd>W7</kbd>).</div>
-          <div class="exp"><b>What should happen:</b> Active note step <kbd>W1</kbd> is <b>PROTECTED</b> (toast says <code>CLR STEP 1ST</code>, note is NOT deleted!); empty step <kbd>W7</kbd> cleanly places a hollow-diamond <code>S07 LOCK TRIG</code>!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-POOL-01 summary note..."></div>
-    </div>
-  </section>
 
-  <!-- TAB 3 -->
-  <section data-tab="3. M3 Melodic Synth Suite (M4..M8 — All 5 New Engines!)">
-    <div class="warn"><b>All 5 Milestone 3 Dedicated `.c1_text` Melodic Engines Are Live!</b> Boot kit gives instant 1-tap access to <code>T5 BASS303</code>, <code>T6 VA-POLY</code>, <code>T7 DUBCHRD</code>, and <code>T8 FM-4OP</code>, with <code>M8 WAVESCW</code> 1 click away via <b>Hold <kbd>EDIT</kbd> + <kbd>M3</kbd></b> on T8 (or Sound Pool #32)!</div>
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">SCW Organ crisp 1-px waveform (ZERO white block!)</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Tap <span class="bk">BK4</span> (<code>DT-SMP</code>), then turn <b>M4 (ALGO)</b> clockwise up to <code>100 SCW ORGAN</code>.</div>
+            <div class="exp"><b>What you should see:</b> A razor-sharp, full-height <b>1-pixel organ waveform</b> (zero giant white solid block!).</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Hold <span class="wk">W5</span> to play the organ, then turn <b>M4 (ALGO)</b> back down to <code>043 909 OH</code> when done.</div>
+            <div class="exp"><b>What you should see:</b> The full 110-px waveform comes alive smoothly as a real-time locked wave as you play, and returns cleanly to the normal sample trim view on <code>043 909 OH</code>.</div>
+          </li>
+        </ol>
+      </div>
 
-    <div class="t" data-id="M3-303-01">
+      <div class="sgroup" data-group="2">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Clean 1-graph drums: HH-METL needles &amp; full-width 909 CLAP</span></div></div>
+        <ol class="substeps">
+          <li data-code="2A">
+            <div class="act">Tap <span class="bk">BK3</span> (<code>HH-METL</code>) and tap <span class="wk">W5</span> while sweeping <kbd>K1</kbd> (<code>PITCH</code>) and <kbd>K2</kbd> (<code>METAL</code>).</div>
+            <div class="exp"><b>What you should see:</b> <b>6 tall vertical spectral needles</b> sliding and flashing across the full canvas (zero overlapping bar+line clutter!).</div>
+          </li>
+          <li data-code="2B">
+            <div class="act">Tap <span class="bk">BK2</span> (<code>SD-CLAP</code>), turn <b>M4 (ALGO)</b> to <code>909 CLAP</code>, and sweep <kbd>K4</kbd> (<code>DECAY</code>) up to <code>100</code> while tapping <span class="wk">W5</span>.</div>
+            <div class="exp"><b>What you should see:</b> <b>4 clean handclap burst spikes</b> with a smooth tail that stretches across the <b>entire right side</b> at <code>DECAY = 100</code> (no bar graph hiding behind it!).</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="sgroup" data-group="3">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 3</span><span class="sg-title">Living VA-POLY ribbons &amp; DUBCHRD 4-voice chord ribbons</span></div></div>
+        <ol class="substeps">
+          <li data-code="3A">
+            <div class="act">Tap <span class="bk">BK6</span> (<code>VA-POLY</code>), hold <span class="wk">W1</span> + <span class="wk">W5</span>, and sweep <kbd>K1</kbd> (<code>SHAPE</code>) and <kbd>K2</kbd> (<code>DETUNE</code>).</div>
+            <div class="exp"><b>What you should see:</b> <b>3 full-height stacked analog wave ribbons</b> spreading apart cleanly as you turn <code>DETUNE</code> (zero side bar graphs!).</div>
+          </li>
+          <li data-code="3B">
+            <div class="act">Tap <span class="bk">BK7</span> (<code>DUBCHRD</code>), tap <span class="wk">W5</span>, and sweep <kbd>K1</kbd> (<code>INVERT</code>) from 0 to 100, then <kbd>K4</kbd> (<code>MORPH</code>).</div>
+            <div class="exp"><b>What you should see:</b> <b>4 stacked living chord wave ribbons</b> physically jumping up/down to match the real musical chord notes as you change <code>INVERT</code>, plus a bright morph bar gliding across the top!</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall OLED visual impressions (optional)"></div>
+    </article>
+
+    <article class="t" data-id="M4-OLED-02">
       <div class="th">
-        <div>
-          <span class="tid">M3-303-01</span>
-          <span class="tag">M4: BASS-303 — 2x Diode/Moog Ladder, 60 ms Slide &amp; Accent</span>
-          <span class="badge-new">NEW M3</span>
-          <span class="scount"></span>
-        </div>
+        <div><span class="tid">M4-OLED-02</span><span class="tag">303 Ladder, WAVE Horizon &amp; Snappy FLTR|AMP</span><span class="badge-new">OPTION 2 OLED</span></div>
         <div class="t-radios"></div>
       </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Press <kbd>HOME</kbd> and tap <kbd>BK5</kbd> (T5 <code>BASS303</code>). Turn <kbd>M4 (ALGORITHM)</kbd> through all 8 modes (<code>303 SAW/SQR/SUB/HLLW</code> = 18 dB diode; <code>MOOG SAW/DUL/SUB/REESE</code> = 24 dB Moog) while playing basslines on <kbd>W1..W16</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> Rubbery, squelchy 18 dB acid diode on modes 1&ndash;4 vs thick, bass-heavy 24 dB Moog ladder on modes 5&ndash;8! OLED ladder curve switches slope cleanly.</div>
-        </li>
-        <li>
-          <div class="act">On <code>303 SAW</code>, play overlapping legato notes (hold <kbd>W1</kbd>, press <kbd>W5</kbd> before releasing <kbd>W1</kbd>) while sweeping <kbd>K1</kbd> (<code>WAVE</code>), <kbd>K2</kbd> (<code>CUTOFF</code>), <kbd>K3</kbd> (<code>RESO</code> up to <code>90</code>), and <kbd>K4</kbd> (<code>ENVMOD</code>).</div>
-          <div class="exp"><b>What should happen:</b> Silky 60 ms acid legato slide with zero retrigger click, screaming resonant squelch with full bass weight and zero aliasing/zipper noise!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-303-01 summary note..."></div>
-    </div>
 
-    <div class="t" data-id="M3-VA-01">
-      <div class="th">
-        <div>
-          <span class="tid">M3-VA-01</span>
-          <span class="tag">M6: VA-POLY — Dual PolyBLEP &amp; Stereo Juno BBD Dimension Chorus</span>
-          <span class="badge-new">NEW M3</span>
-          <span class="scount"></span>
-        </div>
-        <div class="t-radios"></div>
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Bouncing 303 dome &amp; 3-slice WAVE-SCW horizon</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Tap <span class="bk">BK5</span> (<code>BASS303</code>), hold <span class="wk">W3</span>, and turn <kbd>K2</kbd> (<code>CUTOFF</code>) and <kbd>K3</kbd> (<code>RESO</code>).</div>
+            <div class="exp"><b>What you should see:</b> A full-height crisp resonant filter curve with a dramatic glowing peak that bounces live on every bass note (no awkward stray line at the top right!).</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Tap <span class="bk">BK8</span> (<code>FM-4OP</code>), turn <b>M2 (SELECT)</b> 1 click clockwise to <code>WAVESCW</code>, and sweep <kbd>K1</kbd> (<code>POS</code>) and <kbd>K2</kbd> (<code>FOLD</code>).</div>
+            <div class="exp"><b>What you should see:</b> A slick <b>3-layer 3D wavetable horizon</b> morphing and folding smoothly as you turn the knobs!</div>
+          </li>
+        </ol>
       </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Tap <kbd>BK6</kbd> (T6 <code>VA-POLY</code>) on <code>HOME</code>. Hold 4&ndash;6 note poly chords on <kbd>W1..W16</kbd> and step <kbd>M4 (ALGORITHM)</kbd> through all 8 modes (<code>JUNO SAW</code>, <code>PWM PAD</code>, <code>SUPR DET</code>, <code>PROPH 5T</code>, <code>SYNC LD</code>, <code>POLY BRS</code>, <code>WARM STR</code>, <code>BELL SAW</code>).</div>
-          <div class="exp"><b>What should happen:</b> Lush, genuinely distinct poly analog voicings across all 8 modes — completely different from <code>FM-4OP</code>!</div>
-        </li>
-        <li>
-          <div class="act">On <code>JUNO SAW</code> or <code>PWM PAD</code>, sweep <kbd>K4</kbd> (<code>CHORUS</code>) from <code>0</code> (mono dry) &rarr; <code>30</code> (Juno I) &rarr; <code>60</code> (Juno II) &rarr; <code>95</code> (Wide III) on headphones while sweeping <kbd>K1</kbd> (<code>SHAPE</code>), <kbd>K2</kbd> (<code>DETUNE</code>), and <kbd>K3</kbd> (<code>SUB/NZ</code>).</div>
-          <div class="exp"><b>What should happen:</b> Unmistakable wide stereo Roland Juno BBD chorus shimmer blossoming across left/right ears with zero click/pop on chord release!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-VA-01 summary note..."></div>
-    </div>
 
-    <div class="t" data-id="M3-DUB-01">
-      <div class="th">
-        <div>
-          <span class="tid">M3-DUB-01</span>
-          <span class="tag">M7: DUB-CHORD — 1-Slot 4-Note Paraphonic Dub/House Stabs</span>
-          <span class="badge-new">NEW M3</span>
-          <span class="scount"></span>
-        </div>
-        <div class="t-radios"></div>
+      <div class="sgroup" data-group="2">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Snappy zero-lag FLTR | AMP curves with live playhead dot</span></div></div>
+        <ol class="substeps">
+          <li data-code="2A">
+            <div class="act">Press <kbd>ENV</kbd> to open <b>FLTR</b>, then quickly sweep <kbd>K1</kbd> (<code>CUTOFF</code>) and <kbd>K2</kbd> (<code>RESO</code>) while tapping <span class="wk">W5</span>.</div>
+            <div class="exp"><b>What you should see:</b> Silky-fast, razor-sharp 1-px filter response (zero lag!) with a bright live cutoff dot tracking your sound!</div>
+          </li>
+          <li data-code="2B">
+            <div class="act">Press <kbd>ENV</kbd> once more to flip to <b>AMP</b>, sweep <kbd>K2</kbd> (<code>DEC</code>) and <kbd>K3</kbd> (<code>REL</code>) quickly while tapping <span class="wk">W5</span>, then press <kbd>HOME</kbd>.</div>
+            <div class="exp"><b>What you should see:</b> Instant snappy tail animation (zero sluggish lag!) with a live moving dot riding along the envelope curve, and pressing <kbd>ENV</kbd> cleanly toggles <code>FLTR &harr; AMP</code> while <kbd>HOME</kbd> exits!</div>
+          </li>
+        </ol>
       </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Tap <kbd>BK7</kbd> (T7 <code>DUBCHRD</code>) on <code>HOME</code>. Tap single white keys (<kbd>W1</kbd>, <kbd>W3</kbd>, <kbd>W5</kbd>, <kbd>W8</kbd>) and cycle <kbd>M4 (ALGORITHM)</kbd> across all 8 chord families (<code>MINOR 7</code>, <code>MIN 9</code>, <code>MAJ 7</code>, <code>DOM 7</code>, <code>SUS4</code>, <code>5TH RAVE</code>, <code>ORGAN</code>, <code>CLUSTER</code>).</div>
-          <div class="exp"><b>What should happen:</b> Every single key tap plays a rich 4-note dub/house chord stab (using only <b>1 voice slot!</b>) and all 8 chord types sound unmistakably different!</div>
-        </li>
-        <li>
-          <div class="act">Sweep all 4 knobs while tapping <kbd>W5</kbd>: <kbd>K1</kbd> (<code>VOICING</code> walks 8 inversions!), <kbd>K2</kbd> (<code>WAVE</code> Saw &harr; 2-Op Organ), <kbd>K3</kbd> (<code>DETUNE</code>), and <kbd>K4</kbd> (<code>MORPH</code> deep LP &harr; resonant mid BP).</div>
-          <div class="exp"><b>What should happen:</b> Instant Basic Channel / Detroit deep-house dub stabs with dramatic response on all 4 knobs!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-DUB-01 summary note..."></div>
-    </div>
+      <div class="res"><input placeholder="Overall 303/WAVE/FLTR|AMP visual notes (optional)"></div>
+    </article>
 
-    <div class="t" data-id="M3-FM-01">
-      <div class="th">
-        <div>
-          <span class="tid">M3-FM-01</span>
-          <span class="tag">M5: FM-4OP — Digitone-Style 8-Algo 4-Operator FM</span>
-          <span class="badge-new">NEW M3</span>
-          <span class="scount"></span>
-        </div>
-        <div class="t-radios"></div>
-      </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Tap <kbd>BK8</kbd> (T8 <code>FM-4OP</code>) on <code>HOME</code>. Cycle <kbd>M4 (ALGORITHM)</kbd> across all 8 FM algorithms (<code>STACK 4</code>, <code>2X2 EPNO</code>, <code>BELL PLK</code>, <code>3M BRASS</code>, <code>DX BASS</code>, <code>ORGAN 4</code>, <code>GLAS PAD</code>, <code>FEEDBACK</code>) while playing chords/melodies on <kbd>W1..W16</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> Authentic glassy DX7/Digitone FM tones (bell chimes, sparkling E.Piano, punchy DX bass, feedback clang) — AND the 4-Op OLED topology diagram updates per algorithm!</div>
-        </li>
-        <li>
-          <div class="act">Sweep <kbd>K1</kbd> (<code>RATIOS</code> across 32 curated ratio tuples), <kbd>K2</kbd> (<code>TIMBRE</code>), <kbd>K3</kbd> (<code>HARM FB</code> up to <code>100</code>), and <kbd>K4</kbd> (<code>MOD DEC</code> snappy pluck &harr; slow swell).</div>
-          <div class="exp"><b>What should happen:</b> Massive musical harmonic range with zero instability or harsh digital aliasing even at <code>HARM FB = 100</code>!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-FM-01 summary note..."></div>
-    </div>
-
-    <div class="t" data-id="M3-WAVE-01">
-      <div class="th">
-        <div>
-          <span class="tid">M3-WAVE-01</span>
-          <span class="tag">M8: WAVE-SCW — 2D Wavetable &amp; Pitch-Tapered West-Coast Folder</span>
-          <span class="badge-new">NEW M3</span>
-          <span class="scount"></span>
-        </div>
-        <div class="t-radios"></div>
-      </div>
-      <ol class="steps">
-        <li>
-          <div class="act">On T8, <b>hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> 1 click right to load <code>WAVESCW</code> (or press <kbd>BK9</kbd> &rarr; Page 4 &rarr; <code>32 PPG WAVE</code>). Cycle <kbd>M4 (ALGORITHM)</kbd> across all 8 banks (<code>BASIC</code>, <code>FORMANT</code>, <code>PPG DIGI</code>, <code>ORG BELL</code>, <code>ACID WT</code>, <code>PWM TBL</code>, <code>METALLIC</code>, <code>SCW BANK</code>).</div>
-          <div class="exp"><b>What should happen:</b> Rich morphing wavetable tones (vocal formants, crystalline PPG digital, metallic bells, and scanning across all 32 SCWs on <code>SCW BANK</code>)!</div>
-        </li>
-        <li>
-          <div class="act">Hold a note/chord and sweep <kbd>K1</kbd> (<code>POS</code>), <kbd>K2</kbd> (<code>FOLD</code> up to <code>100</code>), <kbd>K3</kbd> (<code>WARP</code> phase distortion), and <kbd>K4</kbd> (<code>SUB</code> -1 oct foundation) while watching the live warped/folded OLED wave!</div>
-          <div class="exp"><b>What should happen:</b> ALL 4 knobs dramatically transform both sound and OLED wave in real time — and West-Coast wavefolding stays musical and smooth even on high notes (<kbd>OCT+</kbd>) thanks to the anti-alias pitch taper!</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Overall M3-WAVE-01 summary note..."></div>
+    <div class="sec-foot">
+      <button class="tool next-tab" data-next="0" type="button">&larr; Back</button>
+      <button class="tool pri next-tab" data-next="2" type="button">Next: 3. Studio Sound Quality Audit &rarr;</button>
     </div>
   </section>
 
-  <!-- TAB 4 -->
-  <section data-tab="4. 8-Track Stress Jam &amp; PERF HUD (M3.3)">
-    <div class="warn"><b>Milestone 3 Sign-Off Stress Test:</b> Verify dual-core <code>C2</code> audio CPU, <code>O = 0</code> overruns, and <code>VF_PROTECT</code> voice protection with all 8 tracks firing together!</div>
+  <!-- ====================================================================== -->
+  <!-- TAB 3: STUDIO SOUND QUALITY AUDIT (ALL SYNTHS & DRUMS)                 -->
+  <!-- ====================================================================== -->
+  <section data-tab="3. Studio Sound Audit">
+    <div class="warn">
+      <b>Major DSP Sound Quality Overhaul:</b> Every synth &amp; drum engine was tuned from scratch for studio clarity, zero mud, distinct presets, and click-free knob sweeps. Press <kbd>HOME</kbd> before starting!
+    </div>
 
-    <div class="t" data-id="M3-PERF-01">
+    <article class="t" data-id="M4-303-01">
       <div class="th">
-        <div>
-          <span class="tid">M3-PERF-01</span>
-          <span class="tag">8-Track Full-Kit Acid/Dub/Techno Stress Jam &amp; PERF Telemetry</span>
-          <span class="badge-new">NEW M3</span>
-          <span class="scount"></span>
-        </div>
+        <div><span class="tid">M4-303-01</span><span class="tag">Acid 303, Live Accent, Moog &amp; Reese</span><span class="badge-fix">DSP OVERHAUL</span></div>
         <div class="t-radios"></div>
       </div>
-      <ol class="steps">
-        <li>
-          <div class="act">Press <kbd>SEQ</kbd> and program an active groove across T1 (Kick 1/5/9/13), T2 (Snare 5/13), T3 (Hats 16ths), T4 (OH offbeats), T5 (303 bassline), T7 (Dub chord stabs), and T8 (FM/Wave arp/notes). Press <kbd>PLAY</kbd>.</div>
-          <div class="exp"><b>What should happen:</b> Clean, punchy, musical 8-track groove on headphones with zero clipping or mud!</div>
-        </li>
-        <li>
-          <div class="act">Turn on the <b>PERF HUD</b> via <b>hold <kbd>GLO</kbd> + tap <kbd>EDIT</kbd></b>, go to <code>HOME</code> on T6 (<code>VA-POLY</code> with Chorus ON), and hold a 6-note chord on top of the running 7-track beat! Record the <code>PERF</code> numbers in the note box below.</div>
-          <div class="exp"><b>What should happen:</b> Dual-core <code>C2</code> active, <b><code>O0</code> (zero audio overruns!)</b>, <code>A max &lt; 75%</code>, smooth FPS, AND <code>VF_PROTECT</code> keeps T1 Kick, T2 Snare, and T5 303 Bass completely rock-solid (never stolen by the 6-note pad chord!).</div>
-        </li>
-      </ol>
-      <div class="res"><input placeholder="Paste PERF HUD numbers (F, A avg/max%, O, V, C2, D, S, W, K, B) + overall impression..."></div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Screaming 303 resonance, 20 ms legato glide &amp; live Accent!</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Tap <span class="bk">BK5</span> (<code>BASS303</code> on <code>303 SAW</code>). Turn <kbd>K3</kbd> (<code>RESO</code>) all the way up to <code>100</code>, then sweep <kbd>K2</kbd> (<code>CUTOFF</code>) while playing <span class="wk">W1</span>–<span class="wk">W8</span>.</div>
+            <div class="exp"><b>What you should hear:</b> Classic liquid, screaming TB-303 squelch all the way to the top of <code>RESO = 100</code>!</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Play <b>legato slide</b>: hold <span class="wk">W1</span>, and while still holding it, press <span class="wk">W8</span> (an octave up!).</div>
+            <div class="exp"><b>What you should hear:</b> Tight, snappy 20 ms Roland 303 pitch glide up to the high note (musical &amp; controlled — never overly sluggish!).</div>
+          </li>
+          <li data-code="1C">
+            <div class="act">Play <b>Live Accent</b>: tap <span class="wk">W3</span> normally, then <b>hold <kbd>EDIT</kbd> + tap <span class="wk">W3</span></b>!</div>
+            <div class="exp"><b>What you should hear:</b> Holding <kbd>EDIT</kbd> fires a punchy, snarling accented acid bite with louder volume and extra filter zap!</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="sgroup" data-group="2">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Crisp Moog Saw/Fat &amp; Wide Beating Reese</span></div></div>
+        <ol class="substeps">
+          <li data-code="2A">
+            <div class="act">Turn <b>M4 (ALGO)</b> to <code>MOOG SAW</code> (algo 5), then <code>MOOG FAT</code> (algo 6), playing <span class="wk">W1</span>–<span class="wk">W6</span>.</div>
+            <div class="exp"><b>What you should hear:</b> Rich, defined, punchy analog Moog bass with clear top harmonics — zero muddy woolliness!</div>
+          </li>
+          <li data-code="2B">
+            <div class="act">Turn <b>M4 (ALGO)</b> to <code>REESE</code> (algo 8) and hold <span class="wk">W1</span> for 2 seconds, then turn <b>M4</b> back to <code>303 SAW</code>.</div>
+            <div class="exp"><b>What you should hear:</b> Wide, slowly phasing Drum &amp; Bass Reese wobble with tight sub foundation!</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall BASS303 sound quality notes (optional)"></div>
+    </article>
+
+    <article class="t" data-id="M4-SYNTH-01">
+      <div class="th">
+        <div><span class="tid">M4-SYNTH-01</span><span class="tag">VA-POLY, DUBCHRD, FM-4OP, WAVE &amp; 909 CLAP</span><span class="badge-fix">DSP OVERHAUL</span></div>
+        <div class="t-radios"></div>
+      </div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">8 Distinct VA-POLY flavors + expressive SHAPE &amp; DETUNE</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Tap <span class="bk">BK6</span> (<code>VA-POLY</code>). Play chord <span class="chord-pill"><span class="wk">W1</span> + <span class="wk">W3</span> + <span class="wk">W5</span></span> while turning <b>M4 (ALGO)</b> through <code>JUNO SAW</code>, <code>JP SUPER</code>, <code>PROPHET 5</code>, <code>HARD SYNC</code>, and <code>BELL SAW</code>.</div>
+            <div class="exp"><b>What you should hear:</b> <b>Clearly different characters</b> on every flavor (lush Juno vs huge Supersaw vs bright 5th Prophet vs tearing Hard Sync vs metallic FM Bell Saw!) with zero muddy sub buildup.</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Hold <span class="wk">W1</span> + <span class="wk">W5</span> and sweep <kbd>K1</kbd> (<code>SHAPE</code>) 0&rarr;100, then <kbd>K2</kbd> (<code>DETUNE</code>) 0&rarr;100.</div>
+            <div class="exp"><b>What you should hear:</b> Bold, obvious timbre morph on <code>SHAPE</code> and wide chorused detune shimmer on <code>DETUNE</code>!</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="sgroup" data-group="2">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Crisp DUBCHRD voicings &amp; lush DETUNE</span></div></div>
+        <ol class="substeps">
+          <li data-code="2A">
+            <div class="act">Tap <span class="bk">BK7</span> (<code>DUBCHRD</code>). Tap <span class="wk">W5</span> while turning <b>M4 (ALGO)</b> through <code>MIN 7</code>, <code>MAJ 9</code>, <code>5TH RAVE</code>, <code>HOUSE ORG</code>, and <code>CLUSTER</code>.</div>
+            <div class="exp"><b>What you should hear:</b> Clean, sparkling, clearly distinct chords (punchy M1 House Organ, moody Minor 7, anthemic 5th Rave) with tight low end and zero mud!</div>
+          </li>
+          <li data-code="2B">
+            <div class="act">Sweep <kbd>K3</kbd> (<code>DETUNE</code>) from 0 to 100 while tapping <span class="wk">W5</span>.</div>
+            <div class="exp"><b>What you should hear:</b> Immediately noticeable wide analog detune chorus across all 4 chord voices!</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="sgroup" data-group="3">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 3</span><span class="sg-title">Clean FM-4OP, click-free WAVE-SCW &amp; wide 909 CLAP</span></div></div>
+        <ol class="substeps">
+          <li data-code="3A">
+            <div class="act">Tap <span class="bk">BK8</span> (turn <b>M2</b> to <code>FM-4OP</code> if needed). Turn <kbd>K3</kbd> (<code>MOD DEC</code>) all the way down to <code>0</code> and play <span class="wk">W1</span>–<span class="wk">W8</span>.</div>
+            <div class="exp"><b>What you should hear:</b> Clean, crisp, glassy FM tine/bell attack even at <code>MOD DEC = 0</code> — zero harsh clipping!</div>
+          </li>
+          <li data-code="3B">
+            <div class="act">Turn <b>M2 (SELECT)</b> 1 click clockwise to <code>WAVESCW</code>. Hold chord <span class="chord-pill"><span class="wk">W1</span> + <span class="wk">W3</span> + <span class="wk">W5</span></span> while sweeping <kbd>K1</kbd> (<code>POS</code>), <kbd>K2</kbd> (<code>FOLD</code>), and <kbd>K3</kbd> (<code>WARP</code>) from 0&rarr;100.</div>
+            <div class="exp"><b>What you should hear:</b> Crystal-clear 16-bit wavetable morphing with <b>zero clicks on POS</b>, smooth harmonic bend across the whole <code>WARP</code> dial (not just at 75+), and silky, non-clipping West-Coast <code>FOLD</code>!</div>
+          </li>
+          <li data-code="3C">
+            <div class="act">Tap <span class="bk">BK2</span> (<code>SD-CLAP</code>), turn <b>M4 (ALGO)</b> to <code>909 CLAP</code>, and sweep <kbd>K1</kbd> (<code>TUNE</code>) from 0 to 100 while tapping <span class="wk">W5</span>.</div>
+            <div class="exp"><b>What you should hear:</b> Huge 2.5-octave clap tone shift from deep dark warehouse clap to bright snappy electro snap!</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall sound quality impressions across all engines (optional)"></div>
+    </article>
+
+    <div class="sec-foot">
+      <button class="tool next-tab" data-next="1" type="button">&larr; Back</button>
+      <button class="tool pri next-tab" data-next="3" type="button">Next: 4. Rolls, Sound Pool &amp; Showcases &rarr;</button>
+    </div>
+  </section>
+
+  <!-- ====================================================================== -->
+  <!-- TAB 4: ROLLS, 64-PRESET SOUND POOL & BUILT-IN SHOWCASE DEMOS           -->
+  <!-- ====================================================================== -->
+  <section data-tab="4. Rolls, Pool &amp; Demos">
+    <div class="warn">
+      <b>Milestone 4 Goodies:</b> Test our zero-drift grid-locked beat-rolls, the brand-new <b>64-preset Curated Sound Pool</b> (8 banks!), and <b>3 built-in playable Showcase Patterns (PAT B, C, D)</b> + live Song Chain Builder!
+    </div>
+
+    <article class="t" data-id="M4-ROLL-01">
+      <div class="th">
+        <div><span class="tid">M4-ROLL-01</span><span class="tag">Zero-Drift Grid-Locked BK10 Rolls</span><span class="badge-fix">FIXED TIMING + BK3</span></div>
+        <div class="t-radios"></div>
+      </div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Exact kick-locked live rolls, BK3 jump &amp; dramatic curves</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Press <kbd>SEQ</kbd>, tap <span class="bk">BK1</span> (Kick), light up steps <span class="wk">W1</span>, <span class="wk">W5</span>, <span class="wk">W9</span>, <span class="wk">W13</span>, and press <kbd>PLAY</kbd>.</div>
+            <div class="exp"><b>What you should hear:</b> Steady 4-on-the-floor kick pulse.</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Tap <span class="bk">BK2</span> (Snare/Clap), then <b>hold <span class="bk">BK10</span></b> for 2 bars to roll over the kick!</div>
+            <div class="exp"><b>What you should hear:</b> Tight, zero-drift beat-locked snare roll sitting squarely on the kick groove!</div>
+          </li>
+          <li data-code="1C">
+            <div class="act">While still holding <span class="bk">BK10</span>, tap <span class="bk">BK3</span> (Hi-Hat), then turn <kbd>K1</kbd> (<code>RATE</code>) and <kbd>K2</kbd> (<code>CURVE</code> through <code>FLAT / UP / DN / ACNT</code>), then release <span class="bk">BK10</span>.</div>
+            <div class="exp"><b>What you should hear &amp; see:</b> Screen flashes <b>ROLL T3</b>, hi-hats immediately roll tightly in sync with the kick (<code>BK3</code> works!), and <code>UP / DN / ACNT</code> give bold, musical volume swells &amp; accents!</div>
+          </li>
+          <li data-code="1D">
+            <div class="act"><b>Hold step <span class="wk">W15</span></b> on Track 2 (<span class="bk">BK2</span>) + tap <span class="bk">BK10</span> once. Listen as the loop plays around step 15!</div>
+            <div class="exp"><b>What you should hear &amp; see:</b> Screen flashes <b>RETRIG 1/16 X2 DN</b> — a crisp, musical double-hit bounce on step 15 (instead of a harsh buzz!). Press <kbd>PLAY</kbd> to stop.</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall beat-roll timing & feel notes (optional)"></div>
+    </article>
+
+    <article class="t" data-id="M4-POOL-01">
+      <div class="th">
+        <div><span class="tid">M4-POOL-01</span><span class="tag">64-Preset Curated Sound Pool</span><span class="badge-new">NEW 64 PRESETS</span></div>
+        <div class="t-radios"></div>
+      </div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Auto-opens to synth bank, loads synth cleanly &amp; pulsing LEDs</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Tap <span class="bk">BK5</span> (<code>BASS303</code>), then tap <span class="bk">BK9</span> to open the <b>SOUND POOL</b>.</div>
+            <div class="exp"><b>What you should see:</b> Opens straight into <b>BASS</b> (Bank 5 of 8 — NOT Kicks!). Notice the 3 clear LED zones: <code>W1–W8</code> solid dim (presets), <code>W9–W12</code> <b>gently pulsing</b> (category pairs), <code>W13–W16</code> ultra-dim (audition keys)!</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Tap <span class="wk">W2</span> (<code>303 SQUELCH</code>), then tap <span class="wk">W13</span>, <span class="wk">W14</span>, <span class="wk">W15</span>, <span class="wk">W16</span> to play it at 4 pitches.</div>
+            <div class="exp"><b>What you should hear:</b> Loads the real <code>303 SQUELCH</code> acid bass (never swaps to a drum!), and <code>W13–W16</code> play clean notes cleanly stopping on release.</div>
+          </li>
+          <li data-code="1C">
+            <div class="act">Tap the pulsing category keys <span class="wk">W9</span>, <span class="wk">W10</span>, <span class="wk">W11</span>, <span class="wk">W12</span> to hop through all 8 banks (<code>KICKS / SNARE / HATS / PERC / BASS / LEADS / CHORD / PADS</code>), then tap <span class="bk">BK9</span> to close.</div>
+            <div class="exp"><b>What you should see:</b> Smooth browsing across all 64 presets, and tapping <span class="bk">BK9</span> returns cleanly to your previous screen!</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall 64-preset Sound Pool notes (optional)"></div>
+    </article>
+
+    <article class="t" data-id="M4-DEMO-01">
+      <div class="th">
+        <div><span class="tid">M4-DEMO-01</span><span class="tag">Built-In Showcase Demos &amp; Song Chain</span><span class="badge-new">NEW M4.2 + M4.3</span></div>
+        <div class="t-radios"></div>
+      </div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Jam through the 3 built-in Showcase Patterns (B, C, D)!</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Press <kbd>HOME</kbd>, then press <kbd>SEQ</kbd> <b>three times</b> (<code>GRID &rarr; EUCLID &rarr; PATTERNS</code>).</div>
+            <div class="exp"><b>What you should see:</b> 4 boxes on screen: <b>A (INIT)</b>, <b>B (RMBL)</b>, <b>C (ACID)</b>, <b>D (ELCT)</b>!</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Tap <span class="wk">W2</span> (<code>PAT B RMBL</code>) and press <kbd>PLAY</kbd>! Listen for 4 bars.</div>
+            <div class="exp"><b>What you should hear:</b> Full Berlin Rumble Techno groove (driving kick, off-beat hats, clap, rumbling bass &amp; dubbed minor-7 stabs)!</div>
+          </li>
+          <li data-code="1C">
+            <div class="act">While playing, tap <span class="wk">W3</span> (<code>PAT C ACID</code>), then after 4 bars tap <span class="wk">W4</span> (<code>PAT D ELCT</code>).</div>
+            <div class="exp"><b>What you should hear:</b> Seamless bar-boundary switch into a 303 Acid + Juno House groove (<code>PAT C</code>), then into an Electro FM &amp; Wavetable breakbeat (<code>PAT D</code>)!</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="sgroup" data-group="2">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 2</span><span class="sg-title">Build a live Song Chain with Hold SEQ + W1–W4!</span></div></div>
+        <ol class="substeps">
+          <li data-code="2A">
+            <div class="act">Still on <b>PATTERNS</b>: <b>hold <kbd>SEQ</kbd></b> and tap <span class="wk">W2</span>, then tap <span class="wk">W3</span>, then release <kbd>SEQ</kbd>.</div>
+            <div class="exp"><b>What you should see &amp; hear:</b> Screen shows <code>CHN: B C</code> and <code>MODE CHN</code> — the beat automatically loops <b>PAT B &rarr; PAT C &rarr; PAT B</b> hands-free!</div>
+          </li>
+          <li data-code="2B">
+            <div class="act">Turn <kbd>K1</kbd> (<code>SLOT</code>) and <kbd>K2</kbd> (<code>PAT</code>) to verify the bottom <code>PAT</code> label matches the active chain slot, then turn <kbd>K4</kbd> left to <code>SNGL</code> and press <kbd>PLAY</kbd> to stop.</div>
+            <div class="exp"><b>What you should see:</b> Turning <code>SLOT</code> and <code>PAT</code> immediately updates the active slot's letter cleanly!</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall Showcase Demos & Song Chain notes (optional)"></div>
+    </article>
+
+    <div class="sec-foot">
+      <button class="tool next-tab" data-next="2" type="button">&larr; Back</button>
+      <button class="tool pri next-tab" data-next="4" type="button">Next: 5. Master Glue, Sidechain &amp; 16-Voice Jam &rarr;</button>
+    </div>
+  </section>
+
+  <!-- ====================================================================== -->
+  <!-- TAB 5: MASTER GLUE, SIDECHAIN & 16-VOICE ZERO-DIV STRESS JAM           -->
+  <!-- ====================================================================== -->
+  <section data-tab="5. Glue, Sidechain &amp; 16-Voice Jam">
+    <div class="warn">
+      <b>Grand Finale:</b> Test M4.1 <b>Master Analog Glue</b> + <b>Universal Ghost Sidechain</b>, then play massive 6–8 note chords over a full playing beat to verify our new <b>Zero-Div 16-Voice Pool</b> runs cool with ZERO voice stealing or overruns!
+    </div>
+
+    <article class="t" data-id="M4-GLUE-01">
+      <div class="th">
+        <div><span class="tid">M4-GLUE-01</span><span class="tag">Master Analog Glue &amp; Universal Ghost Key</span><span class="badge-new">NEW M4.1</span></div>
+        <div class="t-radios"></div>
+      </div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Warm Master Analog Glue via M4 (ALGO) on SIDECHAIN</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Load <code>PAT B</code> (<code>SEQ &times;3</code> &rarr; <span class="wk">W2</span>) and press <kbd>PLAY</kbd>, then press <kbd>FX</kbd> <b>twice</b> to open <b>SIDECHAIN</b>.</div>
+            <div class="exp"><b>What you should see:</b> <b>GAIN REDUCTION</b> meter at top, <b>MASTER GLUE 0% (ALGO KNOB)</b> bar in the middle, and <b>KEY T1</b> in the top-right header.</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Slowly turn <b>M4 (ALGO)</b> clockwise from <code>0%</code> up to <code>75%</code>, then back to <code>0%</code>.</div>
+            <div class="exp"><b>What you should hear &amp; see:</b> The <code>MASTER GLUE</code> bar fills smoothly and the entire groove thickens with warm, cohesive analog bus saturation (zero harsh digital crackle!).</div>
+          </li>
+          <li data-code="1C">
+            <div class="act">Turn <kbd>K4</kbd> (<code>MIX</code>) to <code>70%</code> and <kbd>K1</kbd> (<code>THRESH</code>) left to <code>-24</code> so you see pumping on <code>GAIN REDUCTION</code>, then tap <span class="bk">BK2</span> (Clap) and <span class="bk">BK5</span> (Bass) to switch the sidechain key track!</div>
+            <div class="exp"><b>What you should hear &amp; see:</b> Top-right updates to <code>KEY T2</code> / <code>KEY T5</code>, the chosen key track's black-key LED shines bright, and the mix ducks around that track <b>without ducking the key track itself</b>! Tap <span class="bk">BK1</span> to return to <code>KEY T1</code>.</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Overall Master Glue & Sidechain notes (optional)"></div>
+    </article>
+
+    <article class="t" data-id="M4-PERF-01">
+      <div class="th">
+        <div><span class="tid">M4-PERF-01</span><span class="tag">16-Voice Zero-Div Stress Jam &amp; PERF HUD</span><span class="badge-fix">16 VOICES + ZERO-DIV</span></div>
+        <div class="t-radios"></div>
+      </div>
+
+      <div class="sgroup" data-group="1">
+        <div class="sg-head"><div class="sg-left"><span class="sg-badge">Step 1</span><span class="sg-title">Enable PERF HUD &amp; stress-test with an 8-note chord over a full jam!</span></div></div>
+        <ol class="substeps">
+          <li data-code="1A">
+            <div class="act">Switch to <code>PAT C</code> (<code>SEQ &times;3</code> &rarr; <span class="wk">W3</span>) and press <kbd>PLAY</kbd>.</div>
+            <div class="exp"><b>What you should hear:</b> Full Acid House groove playing across drums, bass &amp; synths.</div>
+          </li>
+          <li data-code="1B">
+            <div class="act">Press <kbd>GLO</kbd> repeatedly until you see <b>PERF</b>, turn <kbd>K1</kbd> clockwise to <b>ON</b>, then press <kbd>HOME</kbd> and tap <span class="bk">BK6</span> (<code>VA-POLY</code>).</div>
+            <div class="exp"><b>What you should see:</b> Tiny performance strip at the bottom showing <code>F## A##/##% O# V#/16 C2</code>! Note the numbers at rest in the box below!</div>
+          </li>
+          <li data-code="1C">
+            <div class="act">While <code>PAT C</code> keeps playing, press and hold a huge <b>6-note chord</b> (<span class="chord-pill"><span class="wk">W1</span> + <span class="wk">W3</span> + <span class="wk">W5</span> + <span class="wk">W7</span> + <span class="wk">W9</span> + <span class="wk">W11</span></span>), then add 2 more keys for an <b>8-note chord</b>!</div>
+            <div class="exp"><b>What you should hear &amp; see:</b> Smooth, lush, glitch-free Juno chords floating cleanly over the kick &amp; bass with <b>ZERO voice stealing</b>, <b>O0</b> overruns, high FPS (target <code>F45–60</code>), and <code>A max</code> well below <code>80%</code>! Please type your <code>PERF</code> numbers (rest &amp; 8-note chord) into the note box!</div>
+          </li>
+        </ol>
+      </div>
+      <div class="res"><input placeholder="Record PERF numbers here! (At rest: F__ A__/__% O__ V__/16  |  8-note chord: F__ A__/__% O__ V__/16)"></div>
+    </article>
+
+    <div class="sec-foot">
+      <button class="tool next-tab" data-next="3" type="button">&larr; Back</button>
+      <button id="copy2" class="tool pri" type="button">All Done! Copy Full Report to Send Back</button>
     </div>
   </section>
 </main>
+
 <div id="toast" class="toast"></div>
+
 <script>
 (function () {
-  var KEY = 'bobos-v08-m3-v1';
-  var data = {};
-  try { data = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { data = {}; }
-
-  var secs = Array.prototype.slice.call(document.querySelectorAll('section'));
-  var tabs = document.getElementById('tabs');
+  var KEY = 'bobos-v08-m4-v1';
   var main = document.getElementById('main');
+  var tabs = document.getElementById('tabs');
   var pbar = document.getElementById('pbar');
   var stat = document.getElementById('stat');
   var toastEl = document.getElementById('toast');
-  var toastTm = 0;
+  var secs = Array.prototype.slice.call(document.querySelectorAll('main > section'));
+  var data = {};
+  var toastTimer = null;
+
+  /* Render labeled 27-key FM-1 keybed inside top hardware SVG */
+  (function buildSvgKeys() {
+    var g = document.getElementById('svgKeys');
+    if (!g) return;
+    var ns = 'http://www.w3.org/2000/svg';
+    var wNames = ['W1','W2','W3','W4','W5','W6','W7','W8','W9','W10','W11','W12','W13','W14','W15','W16'];
+    var bkPos = [0,1,2, 4,5, 7,8,9, 11,12, 14];
+    var bkLbl = ['BK1','BK2','BK3','BK4','BK5','BK6','BK7','BK8','BK9','BK10','BK11'];
+    var bkSub = ['T1','T2','T3','T4','T5','T6','T7','T8','POOL','ROLL','PIANO'];
+    var x0 = 46, kw = 55, i;
+    for (i = 0; i < 16; i++) {
+      var r = document.createElementNS(ns, 'rect');
+      r.setAttribute('x', x0 + i * kw); r.setAttribute('y', 222);
+      r.setAttribute('width', kw - 3); r.setAttribute('height', 96); r.setAttribute('rx', 4);
+      r.setAttribute('fill', '#eef2f7'); r.setAttribute('stroke', '#475569');
+      g.appendChild(r);
+      var t = document.createElementNS(ns, 'text');
+      t.setAttribute('x', x0 + i * kw + (kw - 3) / 2); t.setAttribute('y', 308);
+      t.setAttribute('fill', '#0f172a'); t.setAttribute('font-size', '11');
+      t.textContent = wNames[i];
+      g.appendChild(t);
+    }
+    for (i = 0; i < 11; i++) {
+      var bx = x0 + bkPos[i] * kw + kw - 19;
+      var col = i < 8 ? '#1e293b' : (i === 8 ? '#1e3a5f' : (i === 9 ? '#4c1d95' : '#065f46'));
+      var st = i < 8 ? '#67e8f9' : (i === 8 ? '#38bdf8' : (i === 9 ? '#c084fc' : '#34d399'));
+      var r2 = document.createElementNS(ns, 'rect');
+      r2.setAttribute('x', bx); r2.setAttribute('y', 222);
+      r2.setAttribute('width', 35); r2.setAttribute('height', 58); r2.setAttribute('rx', 4);
+      r2.setAttribute('fill', col); r2.setAttribute('stroke', st); r2.setAttribute('stroke-width', '1.6');
+      g.appendChild(r2);
+      var t1 = document.createElementNS(ns, 'text');
+      t1.setAttribute('x', bx + 17.5); t1.setAttribute('y', 246);
+      t1.setAttribute('fill', '#fff'); t1.setAttribute('font-size', '10');
+      t1.textContent = bkLbl[i];
+      g.appendChild(t1);
+      var t2 = document.createElementNS(ns, 'text');
+      t2.setAttribute('x', bx + 17.5); t2.setAttribute('y', 265);
+      t2.setAttribute('fill', st); t2.setAttribute('font-size', '8.5');
+      t2.textContent = bkSub[i];
+      g.appendChild(t2);
+    }
+  })();
+
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+    if (saved && typeof saved === 'object') data = saved;
+  } catch (e) {}
 
   function toast(msg) {
     toastEl.textContent = msg;
     toastEl.classList.add('on');
-    clearTimeout(toastTm);
-    toastTm = setTimeout(function () { toastEl.classList.remove('on'); }, 1800);
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('on'); }, 2200);
   }
+
+  function ensure(id) {
+    if (!data[id] || typeof data[id] !== 'object') data[id] = { s: '', n: '', manual: false, steps: {} };
+    if (!data[id].steps || typeof data[id].steps !== 'object') data[id].steps = {};
+    return data[id];
+  }
+
   function save() {
     try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) {}
     update();
   }
-  function ensure(id) {
-    if (!data[id]) data[id] = { s: '', n: '', manual: false, steps: {} };
-    if (!data[id].steps) data[id].steps = {};
-    return data[id];
-  }
-  function mkRadio(name, val, label, cls, onPick) {
+
+  function makeRadio(name, value, label, cls, onPick) {
     var lab = document.createElement('label');
     lab.className = 'rpill ' + cls;
     var inp = document.createElement('input');
     inp.type = 'radio';
     inp.name = name;
-    inp.value = val;
-    var sp = document.createElement('span');
-    sp.textContent = label;
+    inp.value = value;
     lab.appendChild(inp);
-    lab.appendChild(sp);
+    lab.appendChild(document.createTextNode(label));
     lab.addEventListener('click', function (ev) {
       ev.preventDefault();
-      onPick(val);
+      onPick(value);
     });
     return lab;
   }
 
   function recomputeCardStatus(card, d) {
-    var lis = card.querySelectorAll('ol.steps > li');
-    var n = lis.length, ok = 0, bad = 0, i;
-    for (i = 1; i <= n; i++) {
-      var st = d.steps[i] ? d.steps[i].s : '';
-      if (st === 'pass') ok++;
-      else if (st === 'fail') bad++;
-    }
-    if (!d.manual) {
-      if (bad > 0) d.s = 'fail';
-      else if (n > 0 && ok === n) d.s = 'pass';
-      else if (d.s !== 'skip') d.s = '';
+    var lis = card.querySelectorAll('ol.substeps > li');
+    var total = lis.length, passed = 0, failed = 0;
+    lis.forEach(function (li) {
+      var code = li.getAttribute('data-code');
+      var sd = d.steps[code];
+      if (sd && sd.s === 'pass') passed++;
+      else if (sd && sd.s === 'fail') failed++;
+    });
+    if (failed > 0) {
+      d.s = 'fail';
+      d.manual = false;
+    } else if (total > 0 && passed === total) {
+      d.s = 'pass';
+      d.manual = false;
+    } else if (!d.manual) {
+      d.s = '';
     }
   }
 
@@ -613,92 +862,119 @@
     card.classList.remove('pass', 'fail', 'skip');
     if (d.s) card.classList.add(d.s);
 
-    var trs = card.querySelectorAll('.t-radios label.rpill');
-    trs.forEach(function (lab) {
+    card.querySelectorAll('.t-radios .rpill').forEach(function (lab) {
       var inp = lab.querySelector('input');
-      var on = (d.s === inp.value);
+      var on = d.s === inp.value;
       inp.checked = on;
       lab.classList.toggle('on', on);
     });
 
-    var lis = card.querySelectorAll('ol.steps > li');
-    var doneN = 0;
-    lis.forEach(function (li, idx) {
-      var sn = idx + 1;
-      var sd = d.steps[sn] || { s: '', n: '' };
-      if (sd.s === 'pass' || sd.s === 'fail') doneN++;
-      li.classList.toggle('sdone', sd.s === 'pass');
-      li.classList.toggle('sfail', sd.s === 'fail');
-      li.querySelectorAll('.sctl label.rpill').forEach(function (lab) {
+    var lis = card.querySelectorAll('ol.substeps > li');
+    var doneCnt = 0;
+    lis.forEach(function (li) {
+      var code = li.getAttribute('data-code');
+      var sd = d.steps[code] || { s: '', n: '' };
+      li.classList.remove('sdone', 'sfail');
+      if (sd.s === 'pass') { li.classList.add('sdone'); doneCnt++; }
+      else if (sd.s === 'fail') { li.classList.add('sfail'); doneCnt++; }
+      li.querySelectorAll('.sctl .rpill').forEach(function (lab) {
         var inp = lab.querySelector('input');
-        var on = (sd.s === inp.value);
+        var on = sd.s === inp.value;
         inp.checked = on;
         lab.classList.toggle('on', on);
       });
-      var snote = li.querySelector('.snote');
-      if (snote && snote.value !== (sd.n || '')) snote.value = sd.n || '';
+      var sn = li.querySelector('.snote');
+      if (sn && sn.value !== (sd.n || '')) sn.value = sd.n || '';
     });
+
+    card.querySelectorAll('.sgroup').forEach(function (grp) {
+      var glis = grp.querySelectorAll('ol.substeps > li');
+      var gp = 0, gf = 0;
+      glis.forEach(function (li) {
+        var sd = d.steps[li.getAttribute('data-code')];
+        if (sd && sd.s === 'pass') gp++;
+        else if (sd && sd.s === 'fail') gf++;
+      });
+      grp.classList.toggle('gdone', glis.length > 0 && gp === glis.length && gf === 0);
+      grp.classList.toggle('gfail', gf > 0);
+      var gpEl = grp.querySelector('.sg-prog');
+      if (gpEl) gpEl.textContent = (gp + gf) + ' / ' + glis.length + ' done';
+    });
+
     var sc = card.querySelector('.scount');
-    if (sc) sc.textContent = doneN + '/' + lis.length + ' steps';
+    if (sc) sc.textContent = doneCnt + ' / ' + lis.length + ' mini-steps';
   }
 
   document.querySelectorAll('.t').forEach(function (card) {
     var id = card.getAttribute('data-id');
     var d = ensure(id);
-    var wrap = card.querySelector('.t-radios');
-    [['pass', 'PASS', 'p'], ['fail', 'FAIL', 'f'], ['skip', 'SKIP', 's']].forEach(function (tri) {
-      wrap.appendChild(mkRadio('card-' + id, tri[0], tri[1], tri[2], function (val) {
-        if (d.s === val) {
-          d.s = '';
-          d.manual = false;
-        } else {
-          d.s = val;
-          d.manual = true;
-        }
+
+    var sc = document.createElement('span');
+    sc.className = 'scount';
+    card.querySelector('.th > div').appendChild(sc);
+
+    var tr = card.querySelector('.t-radios');
+    [['pass', 'PASS', 'p'], ['fail', 'FAIL', 'f'], ['skip', 'SKIP', 's']].forEach(function (spec) {
+      tr.appendChild(makeRadio('card-' + id, spec[0], spec[1], spec[2], function (val) {
+        d.s = (d.s === val) ? '' : val;
+        d.manual = d.s !== '';
         paintCard(card);
         save();
       }));
     });
 
     var noteIn = card.querySelector('.res input');
-    noteIn.value = d.n || '';
-    noteIn.oninput = function () { d.n = noteIn.value; save(); };
+    if (noteIn) {
+      noteIn.value = d.n || '';
+      noteIn.addEventListener('input', function () { d.n = noteIn.value; save(); });
+    }
 
-    card.querySelectorAll('ol.steps > li').forEach(function (li, idx) {
-      var sn = idx + 1;
+    card.querySelectorAll('.sgroup').forEach(function (grp) {
+      var head = grp.querySelector('.sg-head');
+      if (head && !head.querySelector('.sg-prog')) {
+        var sp = document.createElement('span');
+        sp.className = 'sg-prog';
+        head.appendChild(sp);
+      }
+    });
+
+    card.querySelectorAll('ol.substeps > li').forEach(function (li) {
+      var code = li.getAttribute('data-code');
+      var sd = d.steps[code] || { s: '', n: '' };
       var body = document.createElement('div');
-      body.className = 'sbody';
       while (li.firstChild) body.appendChild(li.firstChild);
 
       var act = body.querySelector('.act');
       if (act) {
         var badge = document.createElement('span');
         badge.className = 'snum';
-        badge.textContent = 'Step ' + sn;
+        badge.textContent = 'Step ' + code;
         act.insertBefore(badge, act.firstChild);
       }
 
       var snote = document.createElement('input');
+      snote.type = 'text';
       snote.className = 'snote';
-      snote.placeholder = 'Step ' + sn + ' note (optional — e.g. sound, feel, glitch)...';
-      snote.oninput = function () {
-        if (!d.steps[sn]) d.steps[sn] = { s: '', n: '' };
-        d.steps[sn].n = snote.value;
+      snote.placeholder = 'Optional note for Step ' + code + ' (what happened / sounded off?)';
+      snote.value = sd.n || '';
+      snote.addEventListener('input', function () {
+        if (!d.steps[code]) d.steps[code] = { s: '', n: '' };
+        d.steps[code].n = snote.value;
         save();
-      };
+      });
       body.appendChild(snote);
 
       var ctl = document.createElement('div');
       ctl.className = 'sctl';
-      [['pass', 'Done', 'p'], ['fail', 'Fail', 'f']].forEach(function (tri) {
-        ctl.appendChild(mkRadio('step-' + id + '-' + sn, tri[0], tri[1], tri[2], function (val) {
-          if (!d.steps[sn]) d.steps[sn] = { s: '', n: '' };
-          d.steps[sn].s = (d.steps[sn].s === val) ? '' : val;
-          if (val === 'fail' && d.steps[sn].s === 'fail') d.manual = false;
+      [['pass', 'Done', 'p'], ['fail', 'Fail', 'f']].forEach(function (spec) {
+        ctl.appendChild(makeRadio('step-' + id + '-' + code, spec[0], spec[1], spec[2], function (val) {
+          if (!d.steps[code]) d.steps[code] = { s: '', n: '' };
+          d.steps[code].s = (d.steps[code].s === val) ? '' : val;
+          if (val === 'fail' && d.steps[code].s === 'fail') d.manual = false;
           recomputeCardStatus(card, d);
           paintCard(card);
           save();
-          if (d.steps[sn].s === 'fail') snote.focus();
+          if (d.steps[code].s === 'fail') snote.focus();
         }));
       });
 
@@ -730,6 +1006,16 @@
     tabs.appendChild(b);
   });
 
+  document.querySelectorAll('.next-tab').forEach(function (btn) {
+    btn.onclick = function () {
+      var nx = parseInt(btn.getAttribute('data-next'), 10);
+      if (!isNaN(nx)) {
+        show(nx);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    };
+  });
+
   function update() {
     var totalTests = 0, doneTests = 0, totalSteps = 0, doneSteps = 0;
     secs.forEach(function (s, i) {
@@ -737,24 +1023,27 @@
       var st = 0, sd = 0;
       cards.forEach(function (c) {
         var d = ensure(c.getAttribute('data-id'));
-        var lis = c.querySelectorAll('ol.steps > li');
+        var lis = c.querySelectorAll('ol.substeps > li');
         totalTests++;
         if (d.s) doneTests++;
-        lis.forEach(function (_, idx) {
-          var sd0 = d.steps[idx + 1];
+        lis.forEach(function (li) {
+          var code = li.getAttribute('data-code');
+          var sd0 = d.steps[code];
           st++; totalSteps++;
           if (sd0 && (sd0.s === 'pass' || sd0.s === 'fail')) { sd++; doneSteps++; }
         });
       });
-      var sp = tabs.children[i] && tabs.children[i].querySelector('.n');
+      var tabBtn = tabs.children[i];
+      var sp = tabBtn && tabBtn.querySelector('.n');
       if (sp) sp.textContent = sd + '/' + st;
+      if (tabBtn) tabBtn.classList.toggle('done', st > 0 && sd === st);
     });
     pbar.style.width = (totalSteps ? Math.round(doneSteps * 100 / totalSteps) : 0) + '%';
-    stat.textContent = doneSteps + ' / ' + totalSteps + ' steps · ' + doneTests + ' / ' + totalTests + ' tests';
+    stat.textContent = doneSteps + ' / ' + totalSteps + ' mini-steps · ' + doneTests + ' / ' + totalTests + ' tests';
   }
 
   function buildReport() {
-    var out = ['bobOS V08 Milestone 3 + M2.1 Hardware Test Report (rebuild/v08-digitakt)', ''];
+    var out = ['bobOS V08 Milestone 4 + Studio Audio Hardware Test Report (rebuild/v08-digitakt)', ''];
     var p = 0, f = 0, sk = 0, td = 0;
     secs.forEach(function (s) {
       out.push('== ' + s.getAttribute('data-tab') + ' ==');
@@ -764,12 +1053,11 @@
         var st = d.s ? d.s.toUpperCase() : 'TODO';
         if (st === 'PASS') p++; else if (st === 'FAIL') f++; else if (st === 'SKIP') sk++; else td++;
         out.push('[' + st + '] ' + id + (d.n ? ' — ' + d.n : ''));
-        var lis = c.querySelectorAll('ol.steps > li');
-        lis.forEach(function (_, idx) {
-          var sn = idx + 1;
-          var sd = d.steps[sn];
+        c.querySelectorAll('ol.substeps > li').forEach(function (li) {
+          var code = li.getAttribute('data-code');
+          var sd = d.steps[code];
           if (sd && (sd.s === 'fail' || sd.n)) {
-            out.push('    Step ' + sn + ' [' + (sd.s ? sd.s.toUpperCase() : 'NOTE') + ']' + (sd.n ? ': ' + sd.n : ''));
+            out.push('    Step ' + code + ' [' + (sd.s ? sd.s.toUpperCase() : 'NOTE') + ']' + (sd.n ? ': ' + sd.n : ''));
           }
         });
       });
@@ -779,49 +1067,58 @@
     return out.join('\n');
   }
 
+  function doCopy() {
+    var txt = buildReport();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () { toast('Copied full report to clipboard!'); }, function () { toast('Use Download .txt'); });
+    } else {
+      var ta = document.createElement('textarea');
+      ta.value = txt; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); toast('Copied full report to clipboard!'); } catch (e) { toast('Use Download .txt'); }
+      document.body.removeChild(ta);
+    }
+  }
+
   document.getElementById('all').onclick = function () { show(curTab < 0 ? 0 : -1); };
   document.getElementById('theme').onclick = function () {
     var lt = document.documentElement.getAttribute('data-theme') === 'light';
     document.documentElement.setAttribute('data-theme', lt ? '' : 'light');
     this.textContent = lt ? 'Light theme' : 'Dark theme';
   };
-  document.getElementById('copy').onclick = function () {
-    var txt = buildReport();
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(txt).then(function () { toast('Copied report'); }, function () { toast('Use Download .txt'); });
-    } else {
-      var ta = document.createElement('textarea');
-      ta.value = txt; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); toast('Copied report'); } catch (e) { toast('Use Download .txt'); }
-      document.body.removeChild(ta);
-    }
-  };
+  document.getElementById('copy').onclick = doCopy;
+  var copy2 = document.getElementById('copy2');
+  if (copy2) copy2.onclick = doCopy;
+
   document.getElementById('dl').onclick = function () {
     var blob = new Blob([buildReport()], { type: 'text/plain;charset=utf-8' });
-    var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
-    a.href = url; a.download = 'bobos-v08-m3-report.txt';
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    toast('Downloaded bobos-v08-m3-report.txt');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'bobos-v08-m4-test-report.txt';
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 500);
+    toast('Downloaded report .txt');
   };
   document.getElementById('reset').onclick = function () {
-    if (confirm('Clear all V08 Milestone 3 step checks, verdicts, and notes?')) {
-      data = {};
-      document.querySelectorAll('.t').forEach(function (c) {
-        c.querySelector('.res input').value = '';
-        paintCard(c);
-      });
-      save();
-      toast('Cleared');
-    }
+    if (!confirm('Clear all test checkboxes, statuses, and notes?')) return;
+    data = {};
+    document.querySelectorAll('.t').forEach(function (card) {
+      var noteIn = card.querySelector('.res input');
+      if (noteIn) noteIn.value = '';
+      paintCard(card);
+    });
+    save();
+    toast('All steps reset');
   };
+
   var savedTab = 0;
   try {
-    var rawTab = localStorage.getItem(KEY + '-tab');
-    if (rawTab !== null && !isNaN(parseInt(rawTab, 10))) savedTab = parseInt(rawTab, 10);
+    var raw = localStorage.getItem(KEY + '-tab');
+    if (raw !== null) {
+      var parsed = parseInt(raw, 10);
+      if (!isNaN(parsed) && parsed >= -1 && parsed < secs.length) savedTab = parsed;
+    }
   } catch (e) {}
-  show(savedTab >= -1 && savedTab < secs.length ? savedTab : 0);
+  show(savedTab);
   update();
 })();
 </script>

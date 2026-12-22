@@ -475,6 +475,15 @@ SMALL void h1_key(int key, int down)
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
         int play_note = white_strip_note(key);
         int key_vel = tr->drum_bus ? 127 : KEYVEL[opt[OPT_KEYVEL]];
+        /* Live 303 Accent: normal keys play clean vel=100; Hold EDIT + key fires screaming vel=127 Accent! */
+        if (!tr->drum_bus && tr->inst == MACH_BASS_303) {
+            if (btn_held & (1u << H1_BTN_EDIT)) {
+                key_vel = 127;
+                btn_fired[H1_BTN_EDIT] = 1;
+            } else if (opt[OPT_KEYVEL] == 0) {
+                key_vel = 100;
+            }
+        }
         if (ui_seq_live(key, down, down ? play_note : 0, key_vel, btn_held))
             return;
         if (ui_seq_key(key, down, btn_held, now)) {
@@ -724,6 +733,7 @@ SMALL void h1_button(int btn, int down)
             if (page == PG_RESET) toast_t = 9.0f;
             if (page == PG_HOME && st.chromatic) {
                 ui_seq_set_chromatic(0);
+                if (st.keys[3] != 0) eng_post(EV_UNLATCH, 0);
                 toast("ELEKTRON KEYS", 0, 0, 0);
             }
             page = PG_HOME;

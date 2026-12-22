@@ -8,7 +8,7 @@
 #include "machine.h"
 #include "adpcm_rom.h"
 
-#define NVOICE 14                /* unified 14-voice pool across all 8 tracks (T1..T8) */
+#define NVOICE 16                /* unified 16-voice pool across all 8 tracks (T1..T8) w/ 8-voice per-track cap */
 #define NINST  MACH_COUNT        /* 9 universal machines: M0:DT-SMP .. M8:WAVE-SCW */
 #define NALGO  8                 /* 8 variants per synth/drum machine (M0 DT-SMP selects 0..SMP_COUNT-1) */
 #define CTRL   32                /* frames per control block: envelopes, LFO, SVF, ADPCM prefetch */
@@ -79,7 +79,7 @@ typedef struct VJob {
     void (*render)(Voice *v, const struct Blk *b, f32 *out, int n); /* SRAM copy of def->render (zero XIP on C2) */
     const struct Blk *b;
     const int16_t *scw;          /* SRAM pointer to 256-sample SCW when VF_IS_SCW */
-    const int8_t *wt0, *wt1;     /* SRAM pointers to 128-sample WAVE-SCW frames (zero XIP on C2) */
+    const int16_t *wt0, *wt1;    /* SRAM pointers to 128-sample 16-bit WAVE-SCW frames (zero XIP on C2) */
     f32 wt_frac;                 /* 2D wavetable crossfade fraction 0..1 */
     f32 att, kd, sus, kr, kg, kslide, dt;
     f32 flt_cut, flt_reso, flt_env_amt, drive;
@@ -125,6 +125,7 @@ typedef struct InstParams {
 #define H1_VERSION_10_SIZE sizeof(H1V10)
 #define H1_VERSION_11_SIZE sizeof(H1V11)
 #define H1_VERSION_12_PREV_SIZE ((offsetof(H1State, trk_ov_mask) + 3u) & ~3u)
+#define VF_DJ_HP       (1u << 4) /* FLT_DJ side tracker (0=LP, 1=HP) for zero-chirp crossing */
 #define VF_FTYPE_SHIFT 5u
 #define VF_FTYPE_MASK  (7u << VF_FTYPE_SHIFT)
 
@@ -390,7 +391,7 @@ void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);
 void eng_audition_pool(uint8_t trk, uint8_t pid);
 void eng_live_roll_set(int trk, uint8_t rate, uint8_t curve);
-void eng_live_roll_rec(int on);
+void wave_prefetch_begin(void);
 void wave_prefetch(Voice *v, const Blk *b, VJob *j, int slot);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 extern Voice voices[NVOICE];

@@ -75,10 +75,10 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
     int flam_on = (!is_clap && snap > 0.55f);
     uint32_t max_taps = is_clap ? ((flags & 8u) ? 2u : 3u) : 2u; /* 909 = 4-hit (0+3), 808 = 3-hit (0+2) */
 
-    /* Bandpass crack center frequency: on claps, f_mul separates 808 (~1.0kHz woody) vs 909 (~1.9kHz crisp)! */
+    /* Bandpass crack center frequency: on claps, K1 TUNE sweeps 2.5+ octaves dramatically! */
     f32 bp_fc = is_clap
-        ? clampf((780.0f * exp2fx(noise_k * 2.1f)) * v->s[7] * (0.72f + 0.56f * b->k[0]) * pitch_mul, 520.0f, 6800.0f)
-        : clampf((450.0f * exp2fx(noise_k * 3.4f)) * (0.78f + 0.44f * b->k[0]), 300.0f, 7500.0f);
+        ? clampf((680.0f * exp2fx(noise_k * 1.45f)) * v->s[7] * (0.42f * exp2fx(b->k[0] * 2.45f)) * pitch_mul, 360.0f, 6800.0f)
+        : clampf((450.0f * exp2fx(noise_k * 3.4f)) * (0.68f + 0.64f * b->k[0]), 300.0f, 7500.0f);
     Svf bp;
     f32 dbod = exp2fx(-1.442695f * isr / maxf(0.018f, dec_s * (0.38f + 0.25f * (1.0f - snap))));
     f32 dnz_tail = exp2fx(-1.442695f * isr / maxf(0.028f, dec_s));
@@ -102,7 +102,7 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
         f32 st0[2] = {v->s[4], v->s[5]};
         f32 hps = v->s[6];
         uint32_t rng = v->u[0], scnt = v->u[1];
-        f32 air_mix = is_clap ? v->s[8] : (0.18f + 0.25f * snap);
+        f32 air_mix = is_clap ? (v->s[8] * (0.18f + 0.82f * b->k[0])) : (0.18f + 0.25f * snap);
         f32 wire_gain = is_clap ? (0.78f + 0.35f * noise_k) : (0.45f + 0.75f * noise_k);
         int i;
 
@@ -133,11 +133,11 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
                 ph1 += fm_f * v->s[8] * isr;
                 if (ph1 >= 1.0f) ph1 -= (f32)ifloor(ph1);
                 if (flags & 1u) {
-                    f32 mod = sin_turns(ph1) * (0.45f + 1.4f * snap) * penv;
-                    body = sin_turns(ph0 + mod * 0.35f) * benv * body_mix;
+                    f32 mod = tsin(ph1) * (0.45f + 1.4f * snap) * penv;
+                    body = tsin(ph0 + mod * 0.35f) * benv * body_mix;
                 } else {
-                    f32 m1 = sin_turns(ph0);
-                    f32 m2 = sin_turns(ph1);
+                    f32 m1 = tsin(ph0);
+                    f32 m2 = tsin(ph1);
                     body = (m1 * 0.68f + m2 * 0.32f) * benv * body_mix;
                 }
             }
@@ -147,14 +147,14 @@ static H1_RAM_DSP void sd_render(Voice *v, const Blk *b, f32 *out, int n)
             hps += (nz - hps) * 0.06f;           /* strip sub-DC */
             SVF_TICK(bp, st0, nz - hps, lp_o, bp_o);
             (void)lp_o;
-            wire = (bp_o * (is_clap ? 1.30f : 1.15f) + (nz - hps) * air_mix) * nenv * nz_mix;
+            wire = (bp_o * (is_clap ? 1.38f : 1.15f) + (nz - hps) * air_mix) * nenv * nz_mix;
 
             if (flags & 2u && aenv < 1.0f) {
                 aenv += isr * 65.0f;             /* 15 ms soft brush swish attack */
                 if (aenv > 1.0f) aenv = 1.0f;
             }
 
-            sig = softclip((body + wire * wire_gain) * aenv * 0.92f);
+            sig = tanh_fast((body + wire * wire_gain) * aenv * 0.92f);
             benv *= dbod;
             nenv *= dnz;
             penv *= dp;

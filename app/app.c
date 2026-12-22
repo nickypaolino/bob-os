@@ -287,8 +287,21 @@ static uint32_t app_fw_stamp(void)
     h *= 16777619u;
 #endif
 #ifndef PLAT_HOST
+#ifdef APP_VERSION
+    /* fm1b_config.h defines APP_VERSION "DEV" on dev builds and a version tag on --release builds.
+     * Include __DATE__/__TIME__ ONLY on DEV builds so core/-only dev flashes reset cleanly while
+     * --release builds preserve user songs & settings across identical-rev flashes! */
+    {
+        const char *av = APP_VERSION;
+        if (av[0] == 'D' && av[1] == 'E' && av[2] == 'V' && av[3] == '\0') {
+            h = fnv1a_str(h, __DATE__);
+            h = fnv1a_str(h, __TIME__);
+        }
+    }
+#else
     h = fnv1a_str(h, __DATE__);
     h = fnv1a_str(h, __TIME__);
+#endif
 #endif
     return h ? h : 1u;
 }

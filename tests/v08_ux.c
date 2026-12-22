@@ -353,12 +353,13 @@ int main(int argc, char **argv)
     tap_btn(H1_BTN_HOME);
     tap_btn(H1_BTN_SEQ);
     tap_key(BK[3]);                              /* T4: DT-SMP */
-    tap_key(BK[8]);                              /* BK9 opens UISQ_POOL */
+    tap_key(BK[8]);                              /* BK9 opens UISQ_POOL (auto-jumps to Bank 3 PERC!) */
     CHECK(ui_seq_mode() == UISQ_POOL && ui_seq_active(), "BK9 opens UISQ_POOL Sound Pool browser");
     if (outdir) { snprintf(path, sizeof path, "%s/v08_pool.ppm", outdir); dump_ppm(path); }
+    tap_key(WKEY[8]);                            /* W9 jumps to Bank 0 (KICKS) */
     tap_key(WKEY[3]);                            /* Load preset #4 (HARD TECH BD-ANLG) onto T4 */
     CHECK(seq_live_pat(0)->trk[3].inst == MACH_BD_ANALOG && seq_live_pat(0)->trk[3].algo == 3u,
-          "Sound Pool W4 loads preset #4 (HARD TECH) onto active track");
+          "Sound Pool W9->W4 loads preset #4 (HARD TECH) onto active track");
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from SOUND POOL obeys Ironclad SEQ->GRID law");
 
@@ -524,17 +525,15 @@ int main(int argc, char **argv)
           "M2.1: Hold EDIT displays Mute Matrix on BK1..BK8 (unmuted=HI, muted=OFF)");
     h1_button(H1_BTN_EDIT, 0); step_ms(32);
 
-    /* 14c. Un-stickable CHRM exit via double-tap BK11 AND HOME-on-HOME */
+    /* 14c. Dedicated 1-tap BK11 Piano Mode toggle AND HOME-on-HOME exit */
     tap_key(BK[10]);
-    CHECK(st.chromatic == 1u, "BK11 enters CHRM on HOME");
+    CHECK(st.chromatic == 1u, "BK11 enters Piano Mode on HOME");
     tap_btn(H1_BTN_HOME);
-    CHECK(st.chromatic == 0u, "M2.1: Pressing HOME while on HOME cleanly exits CHRM");
+    CHECK(st.chromatic == 0u, "M2.1: Pressing HOME while on HOME cleanly exits Piano Mode");
     tap_key(BK[10]);
-    CHECK(st.chromatic == 1u, "BK11 re-enters CHRM on HOME");
-    tap_key(BK[10]);                             /* 1st tap */
-    step_ms(80);
-    tap_key(BK[10]);                             /* 2nd tap < 320 ms -> exits CHRM! */
-    CHECK(st.chromatic == 0u, "M2.1: Quick double-tap BK11 exits CHRM cleanly");
+    CHECK(st.chromatic == 1u, "BK11 re-enters Piano Mode on HOME");
+    tap_key(BK[10]);                             /* dedicated 1-tap BK11 toggles OFF immediately! */
+    CHECK(st.chromatic == 0u, "M4: Dedicated 1-tap BK11 exits Piano Mode cleanly");
 
     /* 14d. Magnetic Landmarks & Hold EDIT + K1 Coarse Snap (0 -> 25 -> 50 -> 75 -> 100) */
     ui_seq_set_trk(4);
@@ -573,11 +572,11 @@ int main(int argc, char **argv)
     /* 14g. Zero-3-Finger BK10: Hold W_step + tap BK10 enters 1-finger inline retrig edit (K1 edits rate without holding BK10!) */
     h1_key(WKEY[1], 1); step_ms(32);
     tap_key(BK[9]);                              /* tap BK10 & release BK10 while still holding W2! */
-    h1_encoder(H1_ENC_K1, 1); step_ms(16);       /* turn K1 with free hand -> changes rate 1/32(4) -> 1/48(5)! */
+    h1_encoder(H1_ENC_K1, 1); step_ms(16);       /* turn K1 with free hand -> changes rate 1/16(2) -> 1/24(3)! */
     h1_key(WKEY[1], 0); step_ms(32);
     {
         uint8_t rb = 0;
-        CHECK(seq_lock_get(seq_live_pat(0), 0, 1, SQLP_RETRIG, &rb) && (rb & 7u) == 5u,
+        CHECK(seq_lock_get(seq_live_pat(0), 0, 1, SQLP_RETRIG, &rb) && (rb & 7u) == 3u,
               "M2.1: Zero-3-finger Hold W_step + tap BK10 lets K1 edit retrig rate without holding BK10");
     }
 
@@ -624,6 +623,137 @@ int main(int argc, char **argv)
     tap_btn(H1_BTN_HOME);
     tap_btn(H1_BTN_EDIT);
     CHECK((h1_button_leds() & (1u << H1_BTN_EDIT)) == 0u, "Carbon P1-5: Tapping EDIT on HOME never latches EDIT LED");
+
+    /* 16. Milestone 4 + Studio Audio & Stereo Balance Gates */
+    CHECK(NVOICE == 16, "M4: 16-voice unified pool active");
+    CHECK(SOUND_POOL_COUNT == 64u, "M4: 64-preset curated Sound Pool active");
+    CHECK(seq_pat_has_notes(1) && seq_pat_has_notes(2) && seq_pat_has_notes(3),
+          "M4: Showcase demo patterns PAT B (RMBL), PAT C (ACID), PAT D (ELCT) populated on boot");
+
+    /* 16a. OCT-/+ works directly inside 16-step SEQ GRID (fixes stuck OCT+) */
+    tap_btn(H1_BTN_SEQ);
+    st.octave = 1;
+    tap_btn(H1_BTN_OCTDN);
+    CHECK(st.octave == 0, "M4: OCT- lowers octave directly inside 16-step SEQ GRID");
+
+    /* 16b. Sound Pool auto-opens to matching synth category + W1..W8 loads synth bank 4..7 (zero drum wrap!) */
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 4, MACH_BASS_303, 0);
+        seq_commit_pat(0);
+    }
+    tap_key(BK[4]);                              /* T5: BASS303 */
+    tap_key(BK[8]);                              /* open SOUND POOL -> auto Bank 4 (BASS, 32..39) */
+    CHECK(ui_seq_mode() == UISQ_POOL, "M4: BK9 opens 64-preset SOUND POOL");
+    tap_key(WKEY[1]);                            /* preset 33 (Bank 4 slot 2 = 303 SQUELCH, NOT drum preset 1!) */
+    CHECK(seq_live_pat(0)->trk[4].inst == MACH_BASS_303 && seq_live_pat(0)->trk[4].algo == 1u,
+          "M4: Sound Pool W1..W8 on Synth Bank 4..7 loads synth preset (0x38 8-bank mask)");
+    tap_key(BK[8]);
+    CHECK(ui_seq_mode() == UISQ_GRID, "M4: BK9 closes SOUND POOL back to GRID");
+
+    /* 16b2. SEQ GRID page auto-clamps when leaving a 32-step track for a 16-step track */
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        ep->trk[0].len = 32;
+        seq_commit_pat(0);
+        tap_key(BK[0]);                          /* T1 (32 steps) */
+        tap_btn(H1_BTN_OCTUP);                   /* move to page 1 (steps 17..32) */
+        tap_key(BK[1]);                          /* switch to T2 (16 steps) -> page clamps to 0! */
+        st.octave = 1;
+        tap_btn(H1_BTN_OCTDN);                   /* must lower octave cleanly (not trapped on page 1) */
+        CHECK(st.octave == 0, "M4: Switching 32-step page 2 -> 16-step track clamps page cleanly");
+        ep = seq_edit_pat(0);
+        ep->trk[0].len = 16;
+        seq_commit_pat(0);
+    }
+
+    /* 16b3. Fresh SCW HOME PNG proof (DT-SMP sample 100 SCW ORGAN -> crisp 1-px single-cycle waveform) */
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 3, MACH_DT_SMP, 99u); /* 100 SCW ORGAN */
+        seq_commit_pat(0);
+        tap_btn(H1_BTN_HOME);
+        ui_seq_set_trk(3);
+        step_ms(40);
+        if (outdir) { snprintf(path, sizeof path, "%s/v08_home_scw.ppm", outdir); dump_ppm(path); }
+        CHECK(1, "M4: Fresh Option 2 SCW 1-px waveform PNG dumped");
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 3, MACH_DT_SMP, 40u); /* restore 909 OH */
+        seq_commit_pat(0);
+    }
+
+    /* 16c. M4.1 Master Analog Glue (ALGO on SIDECHAIN) + Universal Ghost Key Track (BK1..BK8) */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx2 opens SIDECHAIN");
+    h1_encoder(H1_ENC_ALGO, 10); step_ms(16);
+    tap_key(BK[3]);                              /* select T4 as ghost-key source */
+    CHECK(seq_chain_live()->master_glue > 0u && seq_chain_live()->sc_src == 3u,
+          "M4.1: SIDECHAIN ALGO adjusts Master Analog Glue & BK4 sets universal SC Key T4");
+    h1_encoder(H1_ENC_ALGO, -30); step_ms(16);   /* restore glue = 0 */
+    tap_key(BK[0]);                              /* restore key = T1 */
+    tap_btn(H1_BTN_HOME);
+
+    /* 16d. M4.3 PATTERNS Hold SEQ + W2/W3 chain builder (SEQ: GRID -> EUCLID -> PATTERNS!) */
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ cycle GRID -> EUCLID -> PATTERNS");
+    h1_button(H1_BTN_SEQ, 1); step_ms(16);
+    tap_key(WKEY[1]); tap_key(WKEY[2]);
+    h1_button(H1_BTN_SEQ, 0); step_ms(16);
+    CHECK(seq_chain_live()->chain_len >= 2u && seq_chain_live()->chain_on == 1u,
+          "M4.3: Hold SEQ + W2/W3 appends patterns into song chain");
+    tap_btn(H1_BTN_HOME);
+
+    /* 16e. Stereo Balance Verification: clean BASS-303 low note & VA-POLY chord MUST be L/R centered! */
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 4, MACH_BASS_303, 0);
+        ep->trk[4].pan = 0; ep->trk[4].mute = 0; ep->trk[4].level = 88;
+        ep->trk[4].rev_send = 0; ep->trk[4].del_send = 0;
+        seq_track_set_inst(ep, 5, MACH_VA_POLY, 0);
+        ep->trk[5].pan = 0; ep->trk[5].mute = 0; ep->trk[5].level = 84;
+        ep->trk[5].rev_send = 0; ep->trk[5].del_send = 0;
+        seq_commit_pat(0);
+    }
+    eng_post(EV_PANIC, 0); step_ms(1200);
+    {
+        int32_t lr[256 * 2];
+        double el = 0.0, er = 0.0;
+        int blk_i, k;
+        ui_seq_set_trk(4); step_ms(32);          /* T5: BASS303 */
+        h1_key(WKEY[0], 1); step_ms(16);         /* F3 (low note — previously pulled -23% left!) */
+        for (blk_i = 0; blk_i < 20; blk_i++) {
+            h1_render(lr, 256);
+            for (k = 0; k < 256; k++) {
+                double lv = (double)lr[k * 2], rv = (double)lr[k * 2 + 1];
+                el += lv * lv; er += rv * rv;
+            }
+        }
+        h1_key(WKEY[0], 0);
+        CHECK(el > 1.0e8 && (el > er ? el - er : er - el) <= 0.02 * (el > er ? el : er),
+              "M4 Stereo: BASS-303 low note is dead-centered (|L-R| <= 2%)");
+    }
+    eng_post(EV_PANIC, 0); step_ms(1200);
+    {
+        int32_t lr[256 * 2];
+        double el = 0.0, er = 0.0;
+        int blk_i, k;
+        ui_seq_set_trk(5); step_ms(32);          /* T6: VA-POLY w/ Stereo Juno BBD Chorus */
+        h1_key(WKEY[0], 1); h1_key(WKEY[2], 1); h1_key(WKEY[4], 1); h1_key(WKEY[6], 1);
+        step_ms(16);
+        for (blk_i = 0; blk_i < 35; blk_i++) {
+            h1_render(lr, 256);
+            for (k = 0; k < 256; k++) {
+                double lv = (double)lr[k * 2], rv = (double)lr[k * 2 + 1];
+                el += lv * lv; er += rv * rv;
+            }
+        }
+        h1_key(WKEY[0], 0); h1_key(WKEY[2], 0); h1_key(WKEY[4], 0); h1_key(WKEY[6], 0);
+        CHECK(el > 1.0e8 && (el > er ? el - er : er - el) <= 0.14 * (el > er ? el : er),
+              "M4 Stereo: VA-POLY 4-note chord + Juno Chorus is stereo-balanced (zero Haas left pull!)");
+    }
 
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;

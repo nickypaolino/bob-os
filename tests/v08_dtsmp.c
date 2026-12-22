@@ -332,13 +332,23 @@ int main(void)
         eng_post_note(0, 60, 0, 0);
         CHECK(h1_voices_active() == 0u, "P0-1: finished M1..M3 drum voice auto-retires cleanly (zero ghost DSP)");
 
-        /* P0-2: Auditioning melodic Sound Pool preset (#29 ACID 303 / #30 JUNO SAW) while stopped sounds AND auto-releases! */
+        /* P0-2: Auditioning INF-sustain melodic Sound Pool preset (#57 PWM DREAM, idx 56) sounds AND auto-releases! */
         settle();
-        eng_audition_pool(5, 29);                     /* T6, #30 JUNO SAW (VA-POLY infinite sustain) */
+        eng_audition_pool(5, 56);                     /* T6, #57 PWM DREAM (VA-POLY amp_dec=96 infinite sustain) */
         pk_aud = render_peak_and_dc(18, 0, &nans);    /* ~104 ms */
-        render_peak_and_dc(220, 0, &nans);            /* ~1.27 s total: past 300 ms gate + release */
+        render_peak_and_dc(420, 0, &nans);            /* ~2.4 s total: past 300 ms gate + INF pad release */
         CHECK(pk_aud > 0.03f && h1_voices_active() == 0u && nans == 0,
               "P0-2: Sound Pool melodic audition plays exact preset and releases cleanly (zero infinite drone)");
+        /* M4.2: Verify all 64 Sound Pool presets have valid Machine & Algo/Sample indices */
+        {
+            uint32_t pi;
+            int bad_p = 0;
+            for (pi = 0; pi < SOUND_POOL_COUNT; pi++) {
+                if (sound_pool[pi].inst >= MACH_COUNT || sound_pool[pi].algo >= NALGOS(sound_pool[pi].inst))
+                    bad_p++;
+            }
+            CHECK(SOUND_POOL_COUNT == 64u && bad_p == 0, "M4.2: All 64 Sound Pool presets have valid machine/algo bounds");
+        }
     }
 
     /* 10. Milestone 3: ALL 5 New Melodic Synth Engines (M4..M8 = 40 variants total!) */
