@@ -801,8 +801,10 @@ SMALL void eng_live_roll_set(int trk, uint8_t rate, uint8_t curve)
         roll_eng_arm = 0u;
     } else {
         if ((int)roll_eng_trk != trk) {
+            int was_active = (roll_eng_trk >= 0);
             roll_eng_trk = (int8_t)trk;
-            roll_eng_arm = 1u;
+            /* Seamless live track swap keeps beat-grid lock with ZERO gap when playing; fires cleanly when stopped */
+            if (!was_active || !seq_playing()) roll_eng_arm = 1u;
         }
     }
 }
@@ -830,11 +832,12 @@ static void live_roll_audio_tick(f32 bpm)
         roll_eng_was_play = (uint8_t)play_now;
         if (play_now) {
             uint32_t mt = seq_master_tick();
-            uint32_t next_g = ((mt / ticks) + 1u) * ticks;
-            uint32_t rem = next_g - mt;
+            uint32_t pt = seq_pat_pos_ticks();
+            uint32_t rem = ticks - (pt % ticks);
+            uint32_t next_g = mt + rem;
             roll_eng_last_mt = mt;
-            /* Phase-lock tightly to kick/sequencer beat grid: if within 1/3 step of grid, snap dead-on! */
-            if (rem * 3u <= ticks) {
+            /* Lock strictly to pattern beat grid: fire immediately only when >= 1/2 step from next edge (no double-flam!) */
+            if (rem * 2u < ticks) {
                 roll_eng_next_tick = next_g;
                 fire = 0;
             } else {
@@ -848,14 +851,14 @@ static void live_roll_audio_tick(f32 bpm)
     } else if (play_now) {
         uint32_t mt = seq_master_tick();
         if (!roll_eng_was_play || mt < roll_eng_last_mt || rate_chg) {
-            /* Re-quantize cleanly on transport restart OR live K1 rate change (kills triplet phase drift & 47-tick stall!) */
+            uint32_t pt = seq_pat_pos_ticks();
+            uint32_t rem = ticks - (pt % ticks);
             roll_eng_was_play = 1u;
-            roll_eng_next_tick = ((mt / ticks) + 1u) * ticks;
+            roll_eng_next_tick = mt + rem;
         }
         roll_eng_last_mt = mt;
         if ((int32_t)(mt - roll_eng_next_tick) >= 0) {
             fire = 1;
-            /* Zero-drift exact subdivision advance (NEVER `mt + ticks`, which drifted off the kick!) */
             do { roll_eng_next_tick += ticks; } while ((int32_t)(mt - roll_eng_next_tick) >= 0);
         }
     } else {

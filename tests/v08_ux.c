@@ -532,8 +532,10 @@ int main(int argc, char **argv)
     CHECK(st.chromatic == 0u, "M2.1: Pressing HOME while on HOME cleanly exits Piano Mode");
     tap_key(BK[10]);
     CHECK(st.chromatic == 1u, "BK11 re-enters Piano Mode on HOME");
-    tap_key(BK[10]);                             /* dedicated 1-tap BK11 toggles OFF immediately! */
-    CHECK(st.chromatic == 0u, "M4: Dedicated 1-tap BK11 exits Piano Mode cleanly");
+    tap_key(BK[10]);                             /* M4.2 UX: short tap plays BK11 high note, stays in Piano Mode! */
+    CHECK(st.chromatic == 1u, "M4.2: Short tap BK11 plays high note without exiting Piano Mode");
+    h1_key(BK[10], 1); step_ms(1250); h1_key(BK[10], 0); step_ms(32);
+    CHECK(st.chromatic == 0u, "M4.2: Hold BK11 1.2s exits Piano Mode cleanly");
 
     /* 14d. Magnetic Landmarks & Hold EDIT + K1 Coarse Snap (0 -> 25 -> 50 -> 75 -> 100) */
     ui_seq_set_trk(4);

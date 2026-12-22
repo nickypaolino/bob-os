@@ -242,14 +242,20 @@ static APART void value_text(int pg, int i, char *out)
 
 int h1_ui_edit_held(void) { return (btn_held & (1u << H1_BTN_EDIT)) != 0u; }
 
+static int8_t enc_dir[H1_NENC];
 int h1_ui_accel(int enc, int d)
 {
-    uint32_t gap = now - enc_ms[enc];
+    uint32_t gap = now >= enc_ms[enc] ? (now - enc_ms[enc]) : 999u;
+    int8_t dir = (int8_t)(d > 0 ? 1 : (d < 0 ? -1 : 0));
     int m = 1, ad = d < 0 ? -d : d;
-    if (gap < 22u) m = 6;
-    else if (ad >= 3 || gap < 45u) m = 4;
-    else if (ad == 2 || gap < 90u) m = 2;
+    /* Accelerate ONLY on fast continuous spin in the same direction; single detent ticks & reversals
+     * always step exact +/-1 cleanly with zero overshoot or stuck jumps. */
+    if (dir != 0 && dir == enc_dir[enc]) {
+        if (ad >= 3 || (gap > 0u && gap < 22u)) m = 4;
+        else if (ad == 2 || (gap > 0u && gap < 55u)) m = 2;
+    }
     enc_ms[enc] = now;
+    enc_dir[enc] = dir;
     return d * m;
 }
 #define accel h1_ui_accel
