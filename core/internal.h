@@ -363,11 +363,14 @@ extern volatile f32 eng_bend, eng_wheel;
 
 typedef struct ScParams {
     int8_t src;
+    uint8_t mode;                /* 0 = FOLLOW (detector HPF env), 1 = PUMP (tempo-synced French-house curve) */
     f32 thresh;
     f32 ratio;
     f32 attack_ms;
     f32 release_ms;
     f32 mix;
+    f32 bpm;                     /* tempo for PUMP mode (defaults 120 if <= 0) */
+    f32 beat_phase;              /* 0..1 beat phase when seq playing, < 0 for free-running */
 } ScParams;
 
 enum { PUNCH_LP = 1 << 0, PUNCH_HP = 1 << 1, PUNCH_REPEAT = 1 << 2, PUNCH_CRUSH = 1 << 3 };
@@ -387,6 +390,12 @@ int eng_sc_drum_fx(void);
 f32 fx_sc_mix(void);
 void fx_tone_fold(f32 s[2][2]);
 void fx_set_dry_tap(const f32 *m);
+void fx_space_freeze_set(int on);
+void fx_echo_throw_set(int on);
+void fx_chorus_block(const f32 *in_l, const f32 *in_r, f32 *out_l, f32 *out_r, f32 amt);
+void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 sc_gain);
+void fx_glue_block(f32 *l, f32 *r, f32 amt);
+void eng_rumble_set(f32 amt);
 void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);
 void eng_audition_pool(uint8_t trk, uint8_t pid);

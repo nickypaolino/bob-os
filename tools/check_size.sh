@@ -31,3 +31,18 @@ if [ "$size" -ge "$LIMIT" ]; then
     echo "flash size: FAIL, over the limit by $((size - LIMIT)) B" >&2
     exit 1
 fi
+
+# Wave 0/1 Hardening #8: ELF checks (64-bit int divide/modulo prohibition + .c1_text/.pool SRAM telemetry)
+elf="app/build/h1.elf"
+objdump="$JIELI_TOOLCHAIN/common/bin/objdump"
+if [ -f "$elf" ] && [ -x "$objdump" ]; then
+    div64=$("$objdump" -t "$elf" | awk '$NF ~ /^__(u?div|u?mod)di3/ {print $NF}' | sort -u | tr '\n' ' ')
+    if [ -n "$div64" ]; then
+        echo "div64 gate: FAIL, 64-bit integer divide/modulo linked: $div64" >&2
+        exit 1
+    fi
+    echo "div64 gate: PASS (zero __udivdi3/__umoddi3/__divdi3/__moddi3)"
+    secs=$("$objdump" -h "$elf" | awk '$2 == ".text" || $2 == ".ram_text" || $2 == ".c1_text" || $2 == ".pool" {print $2, $3}' | while read -r nm hx; do printf "%s=%dB " "$nm" "0x$hx"; done)
+    echo "elf sections: $secs"
+    [ -n "${GITHUB_ACTIONS:-}" ] && echo "::notice title=elf sections::$secs"
+fi

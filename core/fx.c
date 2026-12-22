@@ -1,35 +1,107 @@
-/* h1 - the shared effects: TONE (one knob, low-pass below the middle and high-pass above),
- * ECHO (tempo-synced ping-pong, run at half rate so 1.5 s fits in 64 KB) and SPACE (a small
- * comb/all-pass reverb). The four knobs of the FX page are all there is. */
+/* bobOS V08 — Wave 1 Master Bus & Shared Effects (core/fx.c).
+ *
+ * Implements Opus's hardened Wave 1 clean-slate master bus:
+ *  - TONE:   click-free 2-pole tilt LP/HP with settled-state bypass
+ *  - ECHO:   64 KB half-rate dub tape delay (HPF + LPF + Airwindows tape sat + subtle wow + symmetric stereo)
+ *  - SPACE:  22.05 kHz half-rate Clouds/Dattorro plate (~23.6 KB int16, frees ~24.4 KB SRAM vs Freeverb!)
+ *            with 2-pole Butterworth AA on send & return, quadrature LFO modulation, and tank DC blockers
+ *  - RUMBLE: dedicated 2 KB (1024 int16) mono path: 4-pole 200 Hz LPF -> /8 rate (5.5 kHz) ->
+ *            2-stage diffuser + feedback loop -> /8 reconstruct -> diode drive -> sidechain ducked
+ *  - CHORUS: shared 2 KB (2 x 512 int16 = 11.6 ms/line) Juno-106 BBD stereo chorus (I / II / I+II),
+ *            2-pole 8 kHz pre-LPF, exact 0.00 ms L/R Haas center delay, 0.00 dB L/R balance
+ *  - SIDECHAIN: FOLLOW (100 Hz detector HPF) + PUMP (tempo-synced Kickstart-style curve)
+ *  - GLUE:   feed-forward RMS bus compressor (2:1..4:1, auto-release) + Airwindows tape warmth + master DC blocker
+ *
+ * Pure C99 single-precision f32, zero libm, zero double promotion, zero Core-2 XIP reads.
+ * Clouds/Dattorro plate topology inspired by Mutable Instruments Clouds (MIT). */
 #include "internal.h"
 #include "dsp.h"
 
+/* ---- 1. Half-Rate Dub ECHO (reuses existing 64 KB echo_buf, 0 extra SRAM) -------------- */
 #define ECHO_N 32768u
 static int16_t echo_buf[ECHO_N] H1_POOL;
 static uint32_t echo_w;
-static f32 echo_t = 4000.0f, echo_lp, echo_ol, echo_or;
+static f32 echo_t = 4000.0f, echo_lp, echo_hp, echo_ol, echo_or, echo_wow_ph;
 static f32 send_s, fb_s, wet_s, room_s;
-static uint16_t rev_clr_pos;                     /* incremental zeroing of rev_buf once SPACE hits 0 */
-static uint8_t  rev_dirty;
+static uint8_t echo_throw_on;
 
-#define NCOMB 4
-#define NAP 2
-static const uint16_t COMB_LEN[NCOMB] = {1116, 1188, 1277, 1356};
-static const uint16_t AP_LEN[NAP] = {556, 441};
-#define STEREO_SPREAD 23
-#define REV_TOTAL ((1116 + 1188 + 1277 + 1356) * 2 + NCOMB * STEREO_SPREAD + (556 + 441) * 2 + NAP * STEREO_SPREAD)
-static f32 rev_buf[REV_TOTAL] H1_POOL;
-static f32 *comb_b[2][NCOMB], *ap_b[2][NAP];
-static uint16_t comb_n[2][NCOMB], ap_n[2][NAP], comb_i[2][NCOMB], ap_i[2][NAP];
-static f32 comb_f[2][NCOMB];
+/* ---- 2. Half-Rate 22.05 kHz Clouds/Dattorro Plate SPACE (~23.6 KB int16_t H1_POOL) ---- */
+#define PL_PD  256u
+#define PL_AP0  79u
+#define PL_AP1 113u
+#define PL_AP2 167u
+#define PL_AP3 277u
+#define PL_DA1 1009u
+#define PL_DL1 1249u
+#define PL_DA2 2089u
+#define PL_DL2 1171u
+#define PL_DB1 1019u
+#define PL_DR1  991u
+#define PL_DB2 2179u
+#define PL_DR2 1213u
+#define PL_TOTAL (PL_PD + PL_AP0 + PL_AP1 + PL_AP2 + PL_AP3 + \
+                  PL_DA1 + PL_DL1 + PL_DA2 + PL_DL2 + \
+                  PL_DB1 + PL_DR1 + PL_DB2 + PL_DR2)
 
+#define PL_OFF_PD   0u
+#define PL_OFF_AP0  (PL_OFF_PD  + PL_PD)
+#define PL_OFF_AP1  (PL_OFF_AP0 + PL_AP0)
+#define PL_OFF_AP2  (PL_OFF_AP1 + PL_AP1)
+#define PL_OFF_AP3  (PL_OFF_AP2 + PL_AP2)
+#define PL_OFF_DA1  (PL_OFF_AP3 + PL_AP3)
+#define PL_OFF_DL1  (PL_OFF_DA1 + PL_DA1)
+#define PL_OFF_DA2  (PL_OFF_DL1 + PL_DL1)
+#define PL_OFF_DL2  (PL_OFF_DA2 + PL_DA2)
+#define PL_OFF_DB1  (PL_OFF_DL2 + PL_DL2)
+#define PL_OFF_DR1  (PL_OFF_DB1 + PL_DB1)
+#define PL_OFF_DB2  (PL_OFF_DR1 + PL_DR1)
+#define PL_OFF_DR2  (PL_OFF_DB2 + PL_DB2)
+
+static int16_t plate_buf[PL_TOTAL] H1_POOL;
+static uint16_t pl_i[13];
+static f32 pl_lp_a, pl_lp_b, pl_lfo_a, pl_lfo_b;
+static f32 pl_ol, pl_or;
+static DcBlock pl_dc_a, pl_dc_b;
+static Svf pl_aa_f;
+static Bq2 pl_aa_in, pl_aa_l, pl_aa_r;
+static uint16_t rev_clr_pos;
+static uint8_t  rev_dirty, rev_freeze_on;
+
+/* ---- 3. Dedicated Mono Techno RUMBLE (2 KB = 1024 int16_t H1_POOL, /8 rate 5.5 kHz) ---- */
+#define RMB_AP1  67u
+#define RMB_AP2 113u
+#define RMB_DLY 844u
+#define RMB_TOTAL (RMB_AP1 + RMB_AP2 + RMB_DLY) /* 1024 exact = 2,048 B */
+static int16_t rumble_buf[RMB_TOTAL] H1_POOL;
+static uint16_t rmb_i[3];
+static Svf rmb_lp_f, rmb_rec_f;
+static Bq2 rmb_lp1, rmb_lp2, rmb_rec;
+static DcBlock rmb_dc;
+static f32 rmb_fb_lp, rmb_prev, rmb_cur, rmb_amt_s, rmb_sc_s = 1.0f;
+static uint8_t rmb_dec, rmb_dirty;
+
+/* ---- 4. Shared Juno-106 BBD CHORUS Send (1 KB = 512 int16_t mono line, dual taps) ------ */
+#define CH_N 512u
+static int16_t chorus_buf[CH_N] H1_POOL;
+static uint16_t ch_w;
+static f32 ch_ph, ch_amt_s, ch_depth_s = 48.0f, ch_rate_s = 0.51f;
+static Svf ch_pre_f;
+static Bq2 ch_pre_l;
+static uint8_t ch_dirty;
+
+/* ---- 5. Master GLUE (RMS Comp + Monotonic Warmth, parallel wet) + Master DC Blocker ---- */
+static f32 glue_rms, glue_gr = 1.0f, glue_amt_s;
+static f32 glue_ka, glue_kr_fast, glue_kr_slow;
+static DcBlock master_dc_l, master_dc_r;
+
+/* ---- 6. TONE & Sidechain State --------------------------------------------------------- */
 static f32 tone_s[2][2];
-static f32 SRf = 44100.0f;
-static f32 sc_env, sc_gs = 1.0f, sc_gr = 1.0f;
+static f32 SRf = H1_SR_HZ;
+static f32 sc_env, sc_gs = 1.0f, sc_gr = 1.0f, sc_det_lp, sc_pump_ph;
+static f32 sc_g_blk[CTRL];
+static uint8_t sc_g_valid;
 
-/* Punch-in master performance FX (step 1.11): hold-to-engage, off by default (bit-exact bypass).
- * Repeat runs at half rate (22.05 kHz) and borrows echo_buf ahead of echo_w (0 B extra SRAM;
- * echo_buf is completely untouched when PUNCH_REPEAT is off). */
+/* ---- 7. Punch-In Performance FX (borrows echo_buf ahead of echo_w; 0 B extra SRAM) ----- */
 #define PUNCH_BUF_N 4096u
 static f32 punch_env[4], punch_lp_s[2][2], punch_hp_s[2][2], punch_sh[2], punch_rep_ol, punch_rep_or;
 static uint32_t punch_rep_len, punch_rep_pos, punch_rep_cap, punch_rep_base, punch_sh_cnt;
@@ -40,6 +112,9 @@ static inline int16_t *punch_slot(uint32_t idx, uint32_t ch)
     return &echo_buf[(punch_rep_base + (idx << 1) + ch) & (ECHO_N - 1u)];
 }
 
+void fx_space_freeze_set(int on) { rev_freeze_on = (uint8_t)(on ? 1u : 0u); }
+void fx_echo_throw_set(int on)   { echo_throw_on = (uint8_t)(on ? 1u : 0u); }
+
 void fx_punch_init(void)
 {
     int i;
@@ -49,8 +124,8 @@ void fx_punch_init(void)
     punch_sh[0] = punch_sh[1] = 0.0f;
     punch_rep_ol = punch_rep_or = 0.0f;
     punch_rep_len = punch_rep_pos = punch_rep_cap = punch_rep_base = punch_sh_cnt = 0u;
-    punch_rep_was = 0;
-    punch_rep_tog = 0;
+    punch_rep_was = 0u;
+    punch_rep_tog = 0u;
 }
 
 int fx_punch_active(void)
@@ -95,7 +170,7 @@ void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
             } else {
                 f32 rl = (f32)(*punch_slot(punch_rep_pos, 0u)) * (1.0f / 32768.0f);
                 f32 rr = (f32)(*punch_slot(punch_rep_pos, 1u)) * (1.0f / 32768.0f);
-                if (punch_rep_pos < 16u) {       /* crossfade seam */
+                if (punch_rep_pos < 16u) {
                     f32 t = (f32)punch_rep_pos * (1.0f / 16.0f);
                     uint32_t prev = punch_rep_len - 16u + punch_rep_pos;
                     rl = lerpf((f32)(*punch_slot(prev, 0u)) * (1.0f / 32768.0f), rl, t);
@@ -114,7 +189,7 @@ void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
                     xr = lerpf(xr, rr, punch_env[2]);
                 }
             }
-        } else if (punch_rep_cap > 0u) {         /* released: zero borrowed echo_buf slots */
+        } else if (punch_rep_cap > 0u) {
             uint32_t j;
             for (j = 0u; j < punch_rep_cap; j++) {
                 *punch_slot(j, 0u) = 0;
@@ -168,18 +243,23 @@ H1_INL f32 log2fx(f32 x)
     return e + m * (1.442695f - m * (0.7213475f - m * 0.2786525f));
 }
 
-static f32 sc_mx;                                /* MIX as it eases to the knob: a detent must not step the sound */
-static f32 sc_ka_c, sc_kr_c, sc_kg_c, sc_att_c = -1.0f, sc_rel_c = -1.0f;
+/* ---- Sidechain: FOLLOW (100 Hz detector HPF) + PUMP (tempo-synced French-house) -------- */
+static f32 sc_mx;
+static f32 sc_ka_c, sc_kr_c, sc_kg_c, sc_hp_k, sc_att_c = -1.0f, sc_rel_c = -1.0f;
+
 void fx_sc_init(void)
 {
-    sc_env = sc_mx = 0.0f;
+    int i;
+    sc_env = sc_mx = sc_det_lp = sc_pump_ph = 0.0f;
     sc_gs = 1.0f;
     sc_gr = 1.0f;
     sc_att_c = sc_rel_c = -1.0f;
-    sc_kg_c = 0.0f;
+    sc_kg_c = sc_hp_k = 0.0f;
+    sc_g_valid = 0u;
+    for (i = 0; i < CTRL; i++) sc_g_blk[i] = 1.0f;
 }
 
-f32 fx_sc_gr(void) { return sc_gr; }
+f32 fx_sc_gr(void)  { return sc_gr; }
 f32 fx_sc_mix(void) { return sc_mx; }
 
 H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p)
@@ -189,18 +269,65 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 mix = sc_mx, mix_to = sat(p->mix);
     f32 att = clampf(p->attack_ms, 0.25f, 100.0f);
     f32 rel = clampf(p->release_ms, 10.0f, 1000.0f);
-    f32 ka, kr, kg;
+    f32 ka, kr, kg, hpk;
+    f32 slope = 1.0f - 1.0f / ratio;
+    f32 env = sc_env, gs = sc_gs, g = 1.0f, last_wg = 1.0f, dlp = sc_det_lp;
+    int n;
+
     if (att != sc_att_c) { sc_att_c = att; sc_ka_c = onepole_k(att * 0.001f, SRf); }
     if (rel != sc_rel_c) { sc_rel_c = rel; sc_kr_c = onepole_k(rel * 0.001f, SRf); }
-    if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0055f, SRf); /* 5.5 ms linear gain smoother: zero click/rip on pads & verb */
-    ka = sc_ka_c; kr = sc_kr_c; kg = sc_kg_c;
-    f32 slope = 1.0f - 1.0f / ratio;
-    f32 env = sc_env, gs = sc_gs, g = 1.0f, last_wg = 1.0f;
-    int n;
-    /* Evaluate log2/exp2 gain curve every 8 samples (~0.18 ms) instead of every sample (8x less Core 0 DSP);
-     * gs's 5.5 ms per-sample smoother makes the step completely inaudible. */
+    if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0055f, SRf);
+    if (sc_hp_k <= 0.0f) sc_hp_k = onepole_k(1.0f / (H1_TAU * 90.0f), SRf);
+    ka = sc_ka_c; kr = sc_kr_c; kg = sc_kg_c; hpk = sc_hp_k;
+
+    if (p->mode == 1u) {
+        /* PUMP mode: tempo-synced shaped ducking curve (Kickstart / French-house style).
+         * Beat phase 0..1: [0..0.025] smooth dive -> [0.025..span] duck floor -> smooth curve to 1.0 */
+        f32 bpm = p->bpm > 30.0f ? p->bpm : 120.0f;
+        f32 dph = (bpm * (1.0f / 60.0f)) / SRf;
+        f32 ph = p->beat_phase >= 0.0f ? p->beat_phase : sc_pump_ph;
+        /* release_ms 10..1000 maps hold/recovery width cleanly from tight punch (0.24 beat) to deep swell (0.88 beat) */
+        f32 span = clampf(0.24f + (rel * (1.0f / 1000.0f)) * 0.64f, 0.24f, 0.90f);
+        f32 floor_g = clampf(1.0f - slope * 0.96f, 0.03f, 1.0f);
+        for (n = 0; n < CTRL; n++) {
+            f32 curve, wg, me;
+            if (ph < 0.025f) {
+                f32 t = ph * (1.0f / 0.025f);
+                curve = 1.0f - (1.0f - floor_g) * t;
+            } else if (ph < span) {
+                f32 t = (ph - 0.025f) / (span - 0.025f);
+                /* Musical concave-up release (steeper punch recovery out of the kick) */
+                f32 u = t * t * (2.0f - t);
+                curve = floor_g + (1.0f - floor_g) * u;
+            } else {
+                curve = 1.0f;
+            }
+            gs += (curve - gs) * kg;
+            mix += (mix_to - mix) * kg;
+            me = mix * (1.6f - 0.6f * mix);
+            wg = 1.0f - me + me * gs;
+            l[n] *= wg;
+            r[n] *= wg;
+            sc_g_blk[n] = wg;
+            last_wg = wg;
+            ph += dph;
+            if (ph >= 1.0f) ph -= 1.0f;
+        }
+        sc_g_valid = 1u;
+        sc_pump_ph = ph;
+        sc_gs = gs;
+        sc_mx = mix_to <= 0.0f && mix < 0.0005f ? 0.0f : mix;
+        sc_gr = last_wg;
+        return;
+    }
+
+    /* FOLLOW mode: envelope follower with 90 Hz detector HPF (unity sensitivity on kick punch, faster sub tail release) */
     for (n = 0; n < CTRL; n++) {
-        f32 d = maxf(absf(sl[n]), absf(sr[n])), wg, me;
+        f32 dm = 0.5f * (sl[n] + sr[n]);
+        f32 hp, d, wg, me;
+        dlp += (dm - dlp) * hpk;
+        hp = dm - dlp;
+        d = maxf(absf(hp) * 1.25f, maxf(absf(sl[n]), absf(sr[n])) * 0.85f);
         env += (d - env) * (d > env ? ka : kr);
         if (env < 1.0e-12f)
             env = 0.0f;
@@ -208,19 +335,22 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
             g = (env > thresh && slope > 0.0f) ? exp2fx(-slope * log2fx(env / thresh)) : 1.0f;
         gs += (g - gs) * kg;
         mix += (mix_to - mix) * kg;
-        /* Musical depth curve: clear pumping by 30-60% MIX, exact 0 at 0% and 1.0 at 100% */
         me = mix * (1.6f - 0.6f * mix);
         wg = 1.0f - me + me * gs;
         l[n] *= wg;
         r[n] *= wg;
+        sc_g_blk[n] = wg;
         last_wg = wg;
     }
+    sc_g_valid = 1u;
+    sc_det_lp = dlp;
     sc_env = env;
     sc_gs = gs;
     sc_mx = mix_to <= 0.0f && mix < 0.0005f ? 0.0f : mix;
     sc_gr = last_wg;
 }
 
+/* ---- Master Init ----------------------------------------------------------------------- */
 static f32 tone_k_s, tone_w_s;
 static f32 sc_tk_s, sc_tw_s;
 static uint8_t tone_m_s, sc_tm_s;
@@ -229,58 +359,95 @@ static f32 tone_kt_c, tone_wt_c;
 
 void fx_init(f32 sr)
 {
-    f32 *p = rev_buf;
-    int c, i;
-    SRf = sr;
+    uint32_t i;
+    SRf = sr > 1000.0f ? sr : H1_SR_HZ;
     tone_k_s = tone_w_s = sc_tk_s = sc_tw_s = 0.0f;
     tone_m_s = sc_tm_s = 0u;
     tone_fx3_c = 0xFFu;
+    tone_s[0][0] = tone_s[0][1] = tone_s[1][0] = tone_s[1][1] = 0.0f;
+
+    /* Echo */
+    echo_w = 0u;
+    echo_t = 4000.0f;
+    echo_lp = echo_hp = echo_ol = echo_or = echo_wow_ph = 0.0f;
+    send_s = fb_s = wet_s = room_s = 0.0f;
+    echo_throw_on = 0u;
+
+    /* Plate SPACE */
+    for (i = 0; i < PL_TOTAL; i++) plate_buf[i] = 0;
+    for (i = 0; i < 13u; i++) pl_i[i] = 0u;
+    pl_lp_a = pl_lp_b = pl_ol = pl_or = 0.0f;
+    pl_lfo_a = 0.0f;
+    pl_lfo_b = 0.25f; /* quadrature LFO phase */
+    pl_dc_a.x1 = pl_dc_a.y1 = 0.0f;
+    pl_dc_b.x1 = pl_dc_b.y1 = 0.0f;
+    pl_aa_in.s[0] = pl_aa_in.s[1] = 0.0f;
+    pl_aa_l.s[0]  = pl_aa_l.s[1]  = 0.0f;
+    pl_aa_r.s[0]  = pl_aa_r.s[1]  = 0.0f;
+    bq2_butter_set(&pl_aa_f, 8200.0f, SRf);
     rev_dirty = 0u;
     rev_clr_pos = 0u;
+    rev_freeze_on = 0u;
+
+    /* Dedicated Mono RUMBLE */
+    for (i = 0; i < RMB_TOTAL; i++) rumble_buf[i] = 0;
+    rmb_i[0] = rmb_i[1] = rmb_i[2] = 0u;
+    rmb_lp1.s[0] = rmb_lp1.s[1] = 0.0f;
+    rmb_lp2.s[0] = rmb_lp2.s[1] = 0.0f;
+    rmb_rec.s[0] = rmb_rec.s[1] = 0.0f;
+    rmb_dc.x1 = rmb_dc.y1 = 0.0f;
+    rmb_fb_lp = rmb_prev = rmb_cur = rmb_amt_s = 0.0f;
+    rmb_sc_s = 1.0f;
+    rmb_dec = 0u;
+    rmb_dirty = 0u;
+    bq2_butter_set(&rmb_lp_f, 200.0f, SRf);
+    bq2_butter_set(&rmb_rec_f, 180.0f, SRf);
+
+    /* Shared Juno BBD CHORUS (single 512-sample mono line = 1 KB, dual read taps) */
+    for (i = 0; i < CH_N; i++) chorus_buf[i] = 0;
+    ch_w = 0u;
+    ch_ph = 0.25f; /* start at exact triangle midpoint (0.0) -> identical initial L/R delay */
+    ch_amt_s = 0.0f;
+    ch_depth_s = 48.0f;
+    ch_rate_s = 0.51f;
+    ch_pre_l.s[0] = ch_pre_l.s[1] = 0.0f;
+    ch_dirty = 0u;
+    bq2_butter_set(&ch_pre_f, 8000.0f, SRf);
+
+    /* Master GLUE + Master DC blocker */
+    glue_rms = 0.0f;
+    glue_gr = 1.0f;
+    glue_amt_s = 0.0f;
+    glue_ka = onepole_k(0.012f, SRf);
+    glue_kr_fast = onepole_k(0.055f, SRf);
+    glue_kr_slow = onepole_k(0.210f, SRf);
+    master_dc_l.x1 = master_dc_l.y1 = 0.0f;
+    master_dc_r.x1 = master_dc_r.y1 = 0.0f;
+
     fx_sc_init();
     fx_punch_init();
-    for (c = 0; c < 2; c++) {
-        for (i = 0; i < NCOMB; i++) {
-            comb_b[c][i] = p;
-            comb_n[c][i] = (uint16_t)(COMB_LEN[i] + c * STEREO_SPREAD);
-            p += comb_n[c][i];
-        }
-        for (i = 0; i < NAP; i++) {
-            ap_b[c][i] = p;
-            ap_n[c][i] = (uint16_t)(AP_LEN[i] + c * STEREO_SPREAD);
-            p += ap_n[c][i];
-        }
-    }
 }
 
-/* The read position is worked out in whole samples first and only the fraction is a float:
- * echo_w counts up for as long as the unit is on, and (f32)echo_w - delay lost the fraction
- * after about 13 minutes, then whole samples, so the echo went grainy until a restart. */
+/* Integer-first echo read avoids float mantissa loss after long uptime */
 H1_INL f32 echo_read(f32 delay)
 {
     int32_t d = ifloor(delay);
     f32 fr = 1.0f - (delay - (f32)d), a, b;
-    uint32_t i = echo_w - (uint32_t)d - 1u;      /* pos = echo_w - delay = i + fr */
+    uint32_t i = echo_w - (uint32_t)d - 1u;
     a = (f32)echo_buf[i & (ECHO_N - 1u)];
     b = (f32)echo_buf[(i + 1u) & (ECHO_N - 1u)];
     return (a + (b - a) * fr) * (1.0f / 32768.0f);
 }
 
-/* Per-track sends (Digitakt style): the synth hands in, for one block, the tracks' sum scaled by each track's
- * send level, for the shared echo and the shared reverb. They add to the effects' INPUT only (the dry mix is already
- * in l/r), so with every send at 0 (NULL) nothing changes, bit for bit. */
 static const f32 *sx_dl, *sx_dr, *sx_rl, *sx_rr;
 void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr)
 {
     sx_dl = dl; sx_dr = dr; sx_rl = rl; sx_rr = rr;
 }
 
-/* Optional dry-drum tap into master ECHO/SPACE (Post-FX sidechain Option B). Feeds master FX at the
- * master knob send level without forcing track-send wet/room/fb floors when master knobs are low. */
-static const f32 *tap_m;                         /* (left + right, already high-passed and faded by the caller) */
+static const f32 *tap_m;
 void fx_set_dry_tap(const f32 *m) { tap_m = m; }
 
-/* Fold split drum bus TONE filter state back into the mix filter on merge so the sum does not pop */
 void fx_tone_fold(f32 s[2][2])
 {
     int c, i;
@@ -291,10 +458,7 @@ void fx_tone_fold(f32 s[2][2])
         }
 }
 
-/* Shared click-free 2-pole master TONE tilt:
- * Smooths cutoff across detents and crossfades smoothly into/out of the 47..53 center deadband
- * (never latching instantaneous waveform into HPF state, which caused a pop crossing 53->54). */
-
+/* ---- Shared Click-Free 2-Pole Master TONE Tilt ----------------------------------------- */
 static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *ks, f32 *ws, uint8_t *ms)
 {
     uint8_t mode, cur = *ms;
@@ -332,7 +496,7 @@ static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *k
     if (kc <= 0.0f) kc = kt;
     for (n = 0; n < CTRL; n++) {
         f32 a = l[n], b = r[n], yl, yr;
-        if (cur != mode) {                       /* fade wet to 0 before changing LP/HP/bypass mode */
+        if (cur != mode) {
             wc += (0.0f - wc) * 0.04f;
             if (wc < 0.005f) {
                 wc = 0.0f;
@@ -360,40 +524,98 @@ static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *k
     *ws = (cur == 0u || (cur == mode && wt <= 0.0f && wc < 0.0005f)) ? 0.0f : wc;
 }
 
-/* Shared 2-pole master TONE tilt (used by synth.c's un-ducked drum bus for MIX 0%->1% parity) */
 H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
 {
     tone_run(l, r, s, fx3, &sc_tk_s, &sc_tw_s, &sc_tm_s);
 }
 
+/* ---- Clouds/Dattorro Plate Helpers (int16_t scaled @ 1/32768) -------------------------- */
+H1_INL int16_t pl_pack(f32 x)
+{
+    f32 v = clampf(x, -0.9999f, 0.9999f) * 32767.0f;
+    return (int16_t)v;
+}
+
+H1_INL f32 pl_ap(int16_t *buf, uint16_t *idx, uint16_t len, f32 x, f32 g)
+{
+    uint16_t k = *idx;
+    f32 d = (f32)buf[k] * (1.0f / 32768.0f);
+    f32 v = x + g * d;
+    buf[k] = pl_pack(v);
+    if (++k >= len) k = 0u;
+    *idx = k;
+    return d - g * v;
+}
+
+H1_INL f32 pl_ap_mod(int16_t *buf, uint16_t *idx, uint16_t len, f32 x, f32 g, f32 mod_off)
+{
+    uint16_t w = *idx;
+    f32 delay = (f32)(len - 16u) + mod_off; /* mod_off in [-10..+10] -> strictly inside [1..len-2] */
+    int32_t d0 = ifloor(delay);
+    f32 fr = delay - (f32)d0;
+    int32_t p0 = (int32_t)w - d0;
+    int32_t p1 = p0 - 1;
+    f32 a, b, d, v;
+    if (p0 < 0) p0 += (int32_t)len;
+    if (p1 < 0) p1 += (int32_t)len;
+    a = (f32)buf[p0];
+    b = (f32)buf[p1];
+    d = (a + (b - a) * fr) * (1.0f / 32768.0f);
+    v = x + g * d;
+    buf[w] = pl_pack(v);
+    if (++w >= len) w = 0u;
+    *idx = w;
+    return d - g * v;
+}
+
+H1_INL f32 pl_dly(int16_t *buf, uint16_t *idx, uint16_t len, f32 x)
+{
+    uint16_t k = *idx;
+    f32 y = (f32)buf[k] * (1.0f / 32768.0f);
+    buf[k] = pl_pack(x);
+    if (++k >= len) k = 0u;
+    *idx = k;
+    return y;
+}
+
+H1_INL f32 pl_tap(const int16_t *buf, uint16_t w, uint16_t len, uint16_t ago)
+{
+    int32_t p = (int32_t)w - (int32_t)ago;
+    if (p < 0) p += (int32_t)len;
+    return (f32)buf[p] * (1.0f / 32768.0f);
+}
+
+/* ---- Main FX Block: TONE -> Dub ECHO -> 22.05 kHz Clouds/Dattorro Plate SPACE ---------- */
 H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 {
-    static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};   /* in beats */
+    static const f32 DIV[8] = {0.125f, 0.25f, 1.0f / 3.0f, 0.5f, 0.75f, 1.0f, 1.5f, 2.0f};
     f32 x, send, fb, tgt, wet, room, dry;
-    int n, c, i;
+    int n;
 
-    /* TONE (click-free smoothed filter + center crossfade) */
+    /* Clear per-block sidechain gain-curve validity before fx_sc_block runs this block */
+    sc_g_valid = 0u;
+
+    /* 1. TONE */
     tone_run(l, r, tone_s, ip->fx[3], &tone_k_s, &tone_w_s, &tone_m_s);
 
-    /* ECHO */
+    /* 2. Dub ECHO (64 KB half-rate tape delay: HPF + LPF + Airwindows tape sat + subtle wow) */
     {
-        f32 max_t = H1_FAR(eng_master_fx)() ? 31600.0f : 15800.0f; /* Master FX allows true 3/8 & 1/2 up to 1.43 s; standalone stays bit-exact */
+        f32 max_t = H1_FAR(eng_master_fx)() ? 31600.0f : 15800.0f;
+        f32 safe_bpm = bpm > 30.0f ? bpm : 120.0f;
         x = (f32)ip->fx[0] * 0.01f;
-        send = x * 0.85f;
-        fb = x > 0.0f ? 0.22f + 0.56f * x : (sx_dl ? 0.45f : 0.0f);
-        tgt = DIV[ip->fx[1] & 7] * 60.0f / bpm * SRf * 0.5f;
-        while (tgt > max_t)
-            tgt *= 0.5f;
-        if (tgt < 24.0f)
-            tgt = 24.0f;
+        send = echo_throw_on ? maxf(x * 0.85f, 0.78f) : (x * 0.85f);
+        fb = echo_throw_on ? 0.82f : (x > 0.0f ? 0.22f + 0.56f * x : (sx_dl ? 0.48f : 0.0f));
+        tgt = DIV[ip->fx[1] & 7] * 60.0f / safe_bpm * SRf * 0.5f;
+        while (tgt > max_t) tgt *= 0.5f;
+        if (tgt < 24.0f) tgt = 24.0f;
     }
     for (n = 0; n < CTRL; n += 2) {
-        f32 in, tl, tr, w;
+        f32 in, tl, tr, fbs, w, wow;
         send_s += (send - send_s) * 0.02f;
         fb_s += (fb - fb_s) * 0.02f;
         if (send <= 0.0f && send_s < 0.0005f && fb <= 0.0f && fb_s < 0.0005f && !sx_dl) {
             send_s = fb_s = 0.0f;
-            echo_t = tgt;                        /* silent ECHO: snap delay time so TIME/mode switch never BLOOPs */
+            echo_t = tgt;
         } else {
             echo_t += (tgt - echo_t) * 0.0012f;
         }
@@ -402,18 +624,28 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
             in += (tap_m[n] + tap_m[n + 1]) * 0.25f * send_s;
         if (sx_dl)
             in += (sx_dl[n] + sx_dr[n] + sx_dl[n + 1] + sx_dr[n + 1]) * 0.25f;
-        tl = echo_read(echo_t);
-        tr = echo_read(minf(echo_t * 2.0f, 31600.0f));
-        echo_lp += (tr * fb_s - echo_lp) * 0.42f;
-        w = tanh_fast(in + echo_lp) * 32767.0f;
+
+        /* Subtle tape wow (~0.43 Hz, +/- 1.1 half-rate samples) */
+        echo_wow_ph += 0.43f / (SRf * 0.5f);
+        if (echo_wow_ph >= 1.0f) echo_wow_ph -= 1.0f;
+        wow = tsin(echo_wow_ph) * 1.1f;
+
+        tl = echo_read(clampf(echo_t + wow, 16.0f, 31800.0f));
+        tr = echo_read(clampf(echo_t * 2.0f - wow, 16.0f, 31800.0f));
+
+        /* Dub feedback filter: 1-pole LP (~3.8 kHz @ 22 kHz) + 1-pole HP (~115 Hz) + warm tape sat */
+        echo_lp += (tr * fb_s - echo_lp) * 0.48f;
+        echo_hp += (echo_lp - echo_hp) * 0.032f;
+        fbs = echo_lp - echo_hp;
+        w = drv_tape(in + fbs) * 32767.0f;
         if (punch_env[2] == 0.0f) {
-            echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)w;
+            echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)clampf(w, -32767.0f, 32767.0f);
             echo_w++;
         }
-        /* Balanced wide stereo ping-pong cross-mix: equal L/R energy across beats (zero hard-left pull!) */
+        /* Symmetric stereo ping-pong cross-mix: matched L/R energy (0.00 dB L/R balance) */
         {
-            f32 wl = tl * 0.72f + tr * 0.42f;
-            f32 wr = tr * 0.72f + tl * 0.42f;
+            f32 wl = tl * 0.68f + tr * 0.44f;
+            f32 wr = tr * 0.68f + tl * 0.44f;
             l[n] += (echo_ol + wl) * 0.5f;
             r[n] += (echo_or + wr) * 0.5f;
             l[n + 1] += wl;
@@ -423,95 +655,323 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         }
     }
 
-    /* SPACE */
+    /* 3. SPACE: 22.05 kHz Half-Rate Clouds/Dattorro Plate Reverb (~23.6 KB int16_t) */
     x = (f32)ip->fx[2] * 0.01f;
-    wet = x > 0.0f ? x * (0.25f + 0.55f * x) : 0.0f;
-    room = x > 0.0f ? 0.74f + 0.235f * x : 0.74f;
+    wet = x > 0.0f ? x * (0.34f + 0.56f * x) : 0.0f;
+    room = rev_freeze_on ? 0.996f : (x > 0.0f ? 0.54f + 0.39f * x : 0.54f);
     dry = 1.0f;
-    if (sx_rl) {                                 /* a track send comes back at its own level whatever the knob says, */
-        if (wet < 0.5f) {                        /* and the knob still sets how much of the whole mix goes in */
-            dry = wet * 2.0f;
-            wet = 0.5f;
+    if (sx_rl) {
+        if (wet < 0.52f) {
+            dry = wet * (1.0f / 0.52f);
+            wet = 0.52f;
         }
-        if (room < 0.85f)
-            room = 0.85f;
+        if (room < 0.80f && !rev_freeze_on)
+            room = 0.80f;
     }
-    if (x <= 0.0f && wet_s < 0.0005f && !sx_rl) {
+    if (x <= 0.0f && wet_s < 0.0005f && !sx_rl && !rev_freeze_on) {
         wet_s = 0.0f;
-        if (rev_dirty) {                         /* scrub stale reverb energy incrementally (~6 blocks) so bringing SPACE back up never bursts */
-            uint16_t end = rev_clr_pos + 1024u;
-            if (end > (uint16_t)REV_TOTAL) end = (uint16_t)REV_TOTAL;
+        if (rev_dirty) {
+            uint16_t end = (uint16_t)(rev_clr_pos + 1024u);
+            if (end > (uint16_t)PL_TOTAL) end = (uint16_t)PL_TOTAL;
             for (; rev_clr_pos < end; rev_clr_pos++)
-                rev_buf[rev_clr_pos] = 0.0f;
-            if (rev_clr_pos >= (uint16_t)REV_TOTAL) {
-                for (c = 0; c < 2; c++)
-                    for (i = 0; i < NCOMB; i++)
-                        comb_f[c][i] = 0.0f;
+                plate_buf[rev_clr_pos] = 0;
+            if (rev_clr_pos >= (uint16_t)PL_TOTAL) {
+                pl_lp_a = pl_lp_b = pl_ol = pl_or = 0.0f;
+                pl_dc_a.x1 = pl_dc_a.y1 = pl_dc_b.x1 = pl_dc_b.y1 = 0.0f;
+                pl_aa_in.s[0] = pl_aa_in.s[1] = 0.0f;
+                pl_aa_l.s[0]  = pl_aa_l.s[1]  = 0.0f;
+                pl_aa_r.s[0]  = pl_aa_r.s[1]  = 0.0f;
                 rev_clr_pos = 0u;
                 rev_dirty = 0u;
             }
         }
         return;
     }
-    if (rev_clr_pos > 0u) {                      /* SPACE turned back up mid-scrub: finish zeroing remaining tail cleanly */
-        for (; rev_clr_pos < (uint16_t)REV_TOTAL; rev_clr_pos++)
-            rev_buf[rev_clr_pos] = 0.0f;
-        for (c = 0; c < 2; c++)
-            for (i = 0; i < NCOMB; i++)
-                comb_f[c][i] = 0.0f;
+    if (rev_clr_pos > 0u) {
+        for (; rev_clr_pos < (uint16_t)PL_TOTAL; rev_clr_pos++)
+            plate_buf[rev_clr_pos] = 0;
+        pl_lp_a = pl_lp_b = pl_ol = pl_or = 0.0f;
+        pl_dc_a.x1 = pl_dc_a.y1 = pl_dc_b.x1 = pl_dc_b.y1 = 0.0f;
         rev_clr_pos = 0u;
     }
     rev_dirty = 1u;
+
     {
-        /* Register-cached per-comb/per-allpass loops: bit-exact math with 4x fewer SRAM pointer reloads on Core 0 */
-        f32 rev_in[CTRL], rev_rm[CTRL], rev_wt[CTRL], acc[CTRL];
         f32 ws = wet_s, rs = room_s;
-        for (n = 0; n < CTRL; n++) {
-            f32 in;
-            ws += (wet - ws) * 0.002f;
-            rs += (room - rs) * 0.002f;
-            in = (l[n] + r[n]) * dry * 0.03f + 1e-18f;
-            if (tap_m)
-                in += tap_m[n] * dry * 0.03f;
-            if (sx_rl)
-                in += (sx_rl[n] + sx_rr[n]) * 0.03f;
-            rev_in[n] = in;
-            rev_rm[n] = rs;
-            rev_wt[n] = ws;
+        f32 damp = rev_freeze_on ? 0.92f : (0.72f - 0.14f * x); /* warm high-end plate decay */
+        /* Scale send down 4x (~12.5 dB extra internal int16 tank headroom), make up cleanly at return */
+        f32 in_gain = rev_freeze_on ? 0.0f : 0.10f;
+        f32 dlfo_a = 0.57f / (SRf * 0.5f);
+        f32 dlfo_b = 0.73f / (SRf * 0.5f);
+
+        for (n = 0; n < CTRL; n += 2) {
+            f32 in0, in1, aa0, aa1, mono, pd, diff, a_in, b_in, ya, yb, wl, wr;
+            f32 mod_a, mod_b, tap_l, tap_r;
+
+            ws += (wet - ws) * 0.004f;
+            rs += (room - rs) * 0.004f;
+
+            in0 = (l[n] + r[n]) * 0.5f * dry;
+            in1 = (l[n + 1] + r[n + 1]) * 0.5f * dry;
+            if (tap_m) {
+                in0 += tap_m[n] * 0.5f * dry;
+                in1 += tap_m[n + 1] * 0.5f * dry;
+            }
+            if (sx_rl) {
+                in0 += (sx_rl[n] + sx_rr[n]) * 0.5f;
+                in1 += (sx_rl[n + 1] + sx_rr[n + 1]) * 0.5f;
+            }
+            /* 2-pole Butterworth anti-alias filter BEFORE /2 decimation */
+            aa0 = bq2_lp(&pl_aa_f, &pl_aa_in, in0 * in_gain);
+            aa1 = bq2_lp(&pl_aa_f, &pl_aa_in, in1 * in_gain);
+            mono = 0.5f * (aa0 + aa1);
+
+            /* Pre-delay (~11.6 ms @ 22.05 kHz) + 4 Clouds/Dattorro input diffusers */
+            pd = pl_dly(&plate_buf[PL_OFF_PD], &pl_i[0], PL_PD, mono);
+            diff = pl_ap(&plate_buf[PL_OFF_AP0], &pl_i[1], PL_AP0, pd,   0.625f);
+            diff = pl_ap(&plate_buf[PL_OFF_AP1], &pl_i[2], PL_AP1, diff, 0.625f);
+            diff = pl_ap(&plate_buf[PL_OFF_AP2], &pl_i[3], PL_AP2, diff, 0.500f);
+            diff = pl_ap(&plate_buf[PL_OFF_AP3], &pl_i[4], PL_AP3, diff, 0.500f);
+
+            /* Quadrature LFO modulation for lush non-metallic shimmer */
+            pl_lfo_a += dlfo_a; if (pl_lfo_a >= 1.0f) pl_lfo_a -= 1.0f;
+            pl_lfo_b += dlfo_b; if (pl_lfo_b >= 1.0f) pl_lfo_b -= 1.0f;
+            mod_a = tsin(pl_lfo_a) * 8.5f;
+            mod_b = tsin(pl_lfo_b) * 8.5f;
+
+            /* Cross-coupled Tank Loop A */
+            a_in = diff + pl_tap(&plate_buf[PL_OFF_DR2], pl_i[12], PL_DR2, PL_DR2 - 1u) * rs;
+            ya = pl_ap_mod(&plate_buf[PL_OFF_DA1], &pl_i[5], PL_DA1, a_in, -0.60f, mod_a);
+            ya = pl_dly(&plate_buf[PL_OFF_DL1],    &pl_i[6], PL_DL1, ya);
+            pl_lp_a += (ya - pl_lp_a) * damp;
+            ya = dc_tick(&pl_dc_a, pl_lp_a, 0.994f);
+            ya = pl_ap(&plate_buf[PL_OFF_DA2],     &pl_i[7], PL_DA2, ya * rs, 0.50f);
+            (void)pl_dly(&plate_buf[PL_OFF_DL2],   &pl_i[8], PL_DL2, ya);
+
+            /* Cross-coupled Tank Loop B */
+            b_in = diff + pl_tap(&plate_buf[PL_OFF_DL2], pl_i[8], PL_DL2, PL_DL2 - 1u) * rs;
+            yb = pl_ap_mod(&plate_buf[PL_OFF_DB1], &pl_i[9],  PL_DB1, b_in, -0.60f, mod_b);
+            yb = pl_dly(&plate_buf[PL_OFF_DR1],    &pl_i[10], PL_DR1, yb);
+            pl_lp_b += (yb - pl_lp_b) * damp;
+            yb = dc_tick(&pl_dc_b, pl_lp_b, 0.994f);
+            yb = pl_ap(&plate_buf[PL_OFF_DB2],     &pl_i[11], PL_DB2, yb * rs, 0.50f);
+            (void)pl_dly(&plate_buf[PL_OFF_DR2],   &pl_i[12], PL_DR2, yb);
+
+            /* Symmetric Dattorro multi-tap stereo decorrelation (0.00 dB L/R balance) */
+            tap_l =  0.55f * pl_tap(&plate_buf[PL_OFF_DL1], pl_i[6],  PL_DL1, 211u)
+                   + 0.45f * pl_tap(&plate_buf[PL_OFF_DL1], pl_i[6],  PL_DL1, 877u)
+                   - 0.40f * pl_tap(&plate_buf[PL_OFF_DA2], pl_i[7],  PL_DA2, 1291u)
+                   + 0.45f * pl_tap(&plate_buf[PL_OFF_DL2], pl_i[8],  PL_DL2, 709u)
+                   - 0.35f * pl_tap(&plate_buf[PL_OFF_DR1], pl_i[10], PL_DR1, 563u)
+                   - 0.30f * pl_tap(&plate_buf[PL_OFF_DR2], pl_i[12], PL_DR2, 419u);
+
+            tap_r =  0.55f * pl_tap(&plate_buf[PL_OFF_DR1], pl_i[10], PL_DR1, 199u)
+                   + 0.45f * pl_tap(&plate_buf[PL_OFF_DR1], pl_i[10], PL_DR1, 757u)
+                   - 0.40f * pl_tap(&plate_buf[PL_OFF_DB2], pl_i[11], PL_DB2, 1327u)
+                   + 0.45f * pl_tap(&plate_buf[PL_OFF_DR2], pl_i[12], PL_DR2, 683u)
+                   - 0.35f * pl_tap(&plate_buf[PL_OFF_DL1], pl_i[6],  PL_DL1, 593u)
+                   - 0.30f * pl_tap(&plate_buf[PL_OFF_DL2], pl_i[8],  PL_DL2, 433u);
+
+            wl = tap_l * ws * 3.85f;
+            wr = tap_r * ws * 3.85f;
+
+            /* 2-pole Butterworth anti-alias reconstruction on BOTH upsampled return channels */
+            l[n]     += bq2_lp(&pl_aa_f, &pl_aa_l, 0.5f * (pl_ol + wl));
+            r[n]     += bq2_lp(&pl_aa_f, &pl_aa_r, 0.5f * (pl_or + wr));
+            l[n + 1] += bq2_lp(&pl_aa_f, &pl_aa_l, wl);
+            r[n + 1] += bq2_lp(&pl_aa_f, &pl_aa_r, wr);
+            pl_ol = wl;
+            pl_or = wr;
         }
         wet_s = ws;
         room_s = rs;
-        for (c = 0; c < 2; c++) {
-            f32 *out = c == 0 ? l : r;
-            for (n = 0; n < CTRL; n++)
-                acc[n] = 0.0f;
-            for (i = 0; i < NCOMB; i++) {
-                f32 *b = comb_b[c][i];
-                uint16_t k = comb_i[c][i], len = comb_n[c][i];
-                f32 f = comb_f[c][i];
-                for (n = 0; n < CTRL; n++) {
-                    f32 y = b[k];
-                    f = y * 0.68f + f * 0.32f;
-                    b[k] = rev_in[n] + f * rev_rm[n];
-                    if (++k >= len) k = 0;
-                    acc[n] += y;
-                }
-                comb_i[c][i] = k;
-                comb_f[c][i] = f;
-            }
-            for (i = 0; i < NAP; i++) {
-                f32 *b = ap_b[c][i];
-                uint16_t k = ap_i[c][i], len = ap_n[c][i];
-                for (n = 0; n < CTRL; n++) {
-                    f32 y = b[k], a = acc[n];
-                    b[k] = a + y * 0.5f;
-                    acc[n] = y - a;
-                    if (++k >= len) k = 0;
-                }
-                ap_i[c][i] = k;
-            }
-            for (n = 0; n < CTRL; n++)
-                out[n] += acc[n] * rev_wt[n] * 2.2f;
+    }
+}
+
+/* ---- Dedicated Mono Techno RUMBLE (2 KB, /8 rate, 4-pole 200 Hz LPF, per-sample duck) -- */
+void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 sc_gain)
+{
+    int n;
+    f32 tgt = clampf(amt, 0.0f, 1.0f);
+    if (tgt <= 0.0005f && rmb_amt_s <= 0.0005f) {
+        rmb_amt_s = 0.0f;
+        rmb_sc_s = 1.0f;
+        if (rmb_dirty) {
+            uint32_t i;
+            for (i = 0; i < RMB_TOTAL; i++) rumble_buf[i] = 0;
+            rmb_lp1.s[0] = rmb_lp1.s[1] = rmb_lp2.s[0] = rmb_lp2.s[1] = 0.0f;
+            rmb_rec.s[0] = rmb_rec.s[1] = 0.0f;
+            rmb_dc.x1 = rmb_dc.y1 = 0.0f;
+            rmb_fb_lp = rmb_prev = rmb_cur = 0.0f;
+            rmb_dirty = 0u;
         }
+        return;
+    }
+    rmb_dirty = 1u;
+    for (n = 0; n < CTRL; n++) {
+        f32 x = kick_m ? kick_m[n] : 0.0f;
+        f32 sub, interp, out, g_tgt;
+        rmb_amt_s += (tgt - rmb_amt_s) * 0.004f;
+        /* Sample-exact sidechain curve from fx_sc_block (plus smoothing -> zero zipper noise on sub!) */
+        g_tgt = sc_g_valid ? sc_g_blk[n] : sc_gain;
+        rmb_sc_s += (g_tgt - rmb_sc_s) * 0.25f;
+        /* 4-pole 200 Hz Butterworth LPF strips kick click cleanly BEFORE /8 decimation */
+        sub = bq2_lp(&rmb_lp_f, &rmb_lp1, x);
+        sub = bq2_lp(&rmb_lp_f, &rmb_lp2, sub);
+
+        if ((rmb_dec & 7u) == 0u) {
+            /* 5,515 Hz sub-rumble diffuser + 153 ms feedback loop (tail length controlled by feedback) */
+            f32 fb_g = 0.48f + 0.36f * rmb_amt_s;
+            f32 d, y;
+            d = pl_ap(&rumble_buf[0],                 &rmb_i[0], RMB_AP1, sub * 0.72f + rmb_fb_lp * fb_g, 0.58f);
+            d = pl_ap(&rumble_buf[RMB_AP1],           &rmb_i[1], RMB_AP2, d, 0.55f);
+            y = pl_dly(&rumble_buf[RMB_AP1 + RMB_AP2], &rmb_i[2], RMB_DLY, d);
+            y = dc_tick(&rmb_dc, y, 0.985f);
+            rmb_fb_lp += (y - rmb_fb_lp) * 0.42f;
+            rmb_prev = rmb_cur;
+            rmb_cur = drv_diode(rmb_fb_lp * (1.25f + 0.95f * rmb_amt_s));
+        }
+        interp = rmb_prev + (rmb_cur - rmb_prev) * ((f32)(rmb_dec & 7u) * 0.125f);
+        rmb_dec++;
+        out = bq2_lp(&rmb_rec_f, &rmb_rec, interp) * rmb_amt_s * rmb_sc_s * 0.85f;
+        l[n] += out;
+        r[n] += out;
+    }
+}
+
+/* ---- Shared Juno-106 BBD Stereo CHORUS Send (1 KB = 512 int16_t mono line, dual taps) -- */
+void fx_chorus_block(const f32 *in_l, const f32 *in_r, f32 *out_l, f32 *out_r, f32 amt)
+{
+    f32 tgt = clampf(amt, 0.0f, 1.0f);
+    int n;
+    f32 rate_tgt, depth_tgt, mix, dry_g, isr = 1.0f / SRf;
+
+    if (tgt <= 0.002f && ch_amt_s <= 0.002f) {
+        ch_amt_s = 0.0f;
+        for (n = 0; n < CTRL; n++) {
+            out_l[n] += in_l[n];
+            out_r[n] += in_r[n];
+        }
+        if (ch_dirty) {
+            uint32_t i;
+            for (i = 0; i < CH_N; i++) chorus_buf[i] = 0;
+            ch_pre_l.s[0] = ch_pre_l.s[1] = 0.0f;
+            ch_dirty = 0u;
+        }
+        return;
+    }
+    ch_dirty = 1u;
+
+    /* Juno-106 Mode I (~0.51 Hz), Mode II (~0.86 Hz), Mode I+II (~9.75 Hz narrow); smoothed per-sample -> click-free */
+    if (tgt < 0.38f) {
+        rate_tgt = 0.51f;
+        depth_tgt = 48.0f;       /* +/- 1.09 ms around 3.50 ms center */
+    } else if (tgt < 0.74f) {
+        rate_tgt = 0.86f;
+        depth_tgt = 56.0f;       /* +/- 1.27 ms around 3.50 ms center */
+    } else {
+        rate_tgt = 9.75f;
+        depth_tgt = 16.0f;       /* classic Juno I+II rotary/ensemble narrow sweep */
+    }
+
+    for (n = 0; n < CTRL; n++) {
+        f32 xl = in_l[n], xr = in_r[n];
+        f32 pm, tri, dl, dr, wl, wr;
+        int32_t i0;
+        f32 fr, a, b;
+
+        ch_amt_s   += (tgt       - ch_amt_s)   * 0.004f;
+        ch_depth_s += (depth_tgt - ch_depth_s) * 0.002f;
+        ch_rate_s  += (rate_tgt  - ch_rate_s)  * 0.002f;
+        mix = clampf(ch_amt_s * 0.55f, 0.0f, 0.50f);
+        dry_g = 1.0f / (1.0f + 0.34f * mix);
+
+        /* Authentic Juno-106 mono-summed BBD feed -> single 8 kHz pre-LPF + tape warmth -> 1x 512-sample line */
+        pm = drv_tape(bq2_lp(&ch_pre_f, &ch_pre_l, 0.5f * (xl + xr)));
+        chorus_buf[ch_w & (CH_N - 1u)] = pl_pack(pm);
+
+        /* Inverted L/R triangle LFO taps around IDENTICAL 154-sample (3.50 ms) center delay -> 0.00 dB skew */
+        ch_ph += ch_rate_s * isr;
+        if (ch_ph >= 1.0f) ch_ph -= 1.0f;
+        tri = ch_ph < 0.5f ? (4.0f * ch_ph - 1.0f) : (3.0f - 4.0f * ch_ph);
+        dl = 154.0f + ch_depth_s * tri;
+        dr = 154.0f - ch_depth_s * tri;
+
+        /* Linear-interpolated L tap */
+        i0 = ifloor(dl); fr = dl - (f32)i0;
+        a = (f32)chorus_buf[(ch_w - (uint16_t)i0) & (CH_N - 1u)];
+        b = (f32)chorus_buf[(ch_w - (uint16_t)i0 - 1u) & (CH_N - 1u)];
+        wl = (a + (b - a) * fr) * (1.0f / 32768.0f);
+
+        /* Linear-interpolated R tap */
+        i0 = ifloor(dr); fr = dr - (f32)i0;
+        a = (f32)chorus_buf[(ch_w - (uint16_t)i0) & (CH_N - 1u)];
+        b = (f32)chorus_buf[(ch_w - (uint16_t)i0 - 1u) & (CH_N - 1u)];
+        wr = (a + (b - a) * fr) * (1.0f / 32768.0f);
+
+        ch_w = (uint16_t)((ch_w + 1u) & (CH_N - 1u));
+        /* Authentic Juno-106 stereo BBD cross-blend: wide stereo image with minimal L/R comb tilt */
+        {
+            f32 cl = (wl * 0.78f - wr * 0.22f) * mix;
+            f32 cr = (wr * 0.78f - wl * 0.22f) * mix;
+            out_l[n] += xl * dry_g + cl;
+            out_r[n] += xr * dry_g + cr;
+        }
+    }
+}
+
+/* ---- Master GLUE (Parallel RMS Comp + Unclipped Monotonic Warmth) + Master DC Blocker -- */
+void fx_glue_block(f32 *l, f32 *r, f32 amt)
+{
+    f32 tgt = clampf(amt, 0.0f, 1.0f);
+    int n;
+
+    if (tgt > 0.0005f || glue_amt_s > 0.0005f) {
+        f32 ka = glue_ka > 0.0f ? glue_ka : onepole_k(0.012f, SRf);
+        f32 kr_fast = glue_kr_fast > 0.0f ? glue_kr_fast : onepole_k(0.055f, SRf);
+        f32 kr_slow = glue_kr_slow > 0.0f ? glue_kr_slow : onepole_k(0.210f, SRf);
+        f32 rms = glue_rms, gr = glue_gr;
+        for (n = 0; n < CTRL; n++) {
+            f32 xl = l[n], xr = r[n];
+            f32 p = 0.5f * (xl * xl + xr * xr);
+            f32 env, thr, slope, g_tgt, kr, mk, wl, wr, wk;
+            glue_amt_s += (tgt - glue_amt_s) * 0.004f;
+            /* Auto-release: loud sustained signal slows release smoothly for glue */
+            kr = rms > 0.08f ? kr_slow : kr_fast;
+            rms += (p - rms) * (p > rms ? ka : kr);
+            if (rms < 1.0e-12f) rms = 0.0f;
+
+            if ((n & 3) == 0) {
+                env = sqrtfx(rms);
+                thr = 0.42f - 0.24f * glue_amt_s;         /* -7.5 dBFS .. -15 dBFS */
+                slope = 0.50f + 0.25f * glue_amt_s;       /* 2:1 -> 4:1 ratio */
+                g_tgt = (env > thr && thr > 0.01f) ? exp2fx(-slope * log2fx(env / thr)) : 1.0f;
+                gr += (g_tgt - gr) * 0.14f;
+            }
+            /* Parallel dry/wet crossfade + monotonic soft warmth (NO hard clamp -> lim_block stays sole limiter!) */
+            mk = 1.0f + 0.28f * glue_amt_s;
+            wk = 0.07f * glue_amt_s;
+            wl = xl * gr * mk;
+            wr = xr * gr * mk;
+            wl = wl / (1.0f + wk * absf(wl));
+            wr = wr / (1.0f + wk * absf(wr));
+            l[n] = lerpf(xl, wl, glue_amt_s);
+            r[n] = lerpf(xr, wr, glue_amt_s);
+        }
+        glue_rms = rms;
+        glue_gr = gr;
+        if (tgt <= 0.0f && glue_amt_s < 0.0005f) {
+            glue_amt_s = 0.0f;
+            glue_gr = 1.0f;
+        }
+    } else {
+        glue_amt_s = 0.0f;
+        glue_gr = 1.0f;
+    }
+
+    /* Master DC blocker (~10 Hz, r = 0.9985) protects headphones & downstream limiter */
+    for (n = 0; n < CTRL; n++) {
+        l[n] = dc_tick(&master_dc_l, l[n], 0.9985f);
+        r[n] = dc_tick(&master_dc_r, r[n], 0.9985f);
     }
 }

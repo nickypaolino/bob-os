@@ -17,11 +17,15 @@ if grep -rnE '#include\s*<math\.h>|\b(tanf|expf|powf|sinf|cosf|floorf|fabsf|sqrt
     echo "FAIL: bare <math.h> or libm call detected in core/" >&2
     exit 1
 fi
+if grep -rnE '0x[fF][fF][cC][0-9a-fA-F]{5}\b' core/; then
+    echo "FAIL: chip-ROM alias constant (0xFFC00000..0xFFCFFFFF) detected in core/" >&2
+    exit 1
+fi
 if grep -rnE '"[^"]*[\[\]\*][^"]*"' core/ui.c core/ui_seq.c core/ui_oled.c; then
     echo "FAIL: unsupported stroke-font glyph ([ ] *) detected in UI strings" >&2
     exit 1
 fi
-echo "PASS: zero bare <math.h>/libm calls in core/, zero unsupported UI glyphs"
+echo "PASS: zero bare <math.h>/libm calls, zero ROM-alias constants, zero unsupported UI glyphs"
 
 echo "== [2/6] Strict Host Build (-Wall -Wextra -Wdouble-promotion -Wshadow -Werror=cast-align) =="
 tools/build_host.sh

@@ -73,6 +73,101 @@ H1_INL f32 noise_s(uint32_t *s) { return (f32)(int32_t)rng_next(s) * (1.0f / 214
 /* a one-pole coefficient for a time constant in seconds, used once per control block */
 H1_INL f32 onepole_k(f32 seconds, f32 rate)
 {
-    if (seconds <= 0.0f) return 1.0f;
+    if (seconds <= 0.0f || rate <= 0.0f) return 1.0f;
     return 1.0f - exp2fx(-1.442695f / (seconds * rate));
+}
+
+/* ---- Wave 1 Shared DSP Toolkit (dsp_core: single-precision, zero libm, Core-2 safe) ---- */
+#define H1_SR_HZ 44117.647f
+
+/* First-order DC blocker: y[n] = x[n] - x[n-1] + r * y[n-1] */
+typedef struct DcBlock { f32 x1, y1; } DcBlock;
+H1_INL f32 dc_tick(DcBlock *d, f32 x, f32 r)
+{
+    f32 y = x - d->x1 + r * d->y1;
+    if (absf(y) < 1.0e-12f) y = 0.0f;
+    d->x1 = x;
+    d->y1 = y;
+    return y;
+}
+
+/* 2-pole Butterworth TPT SVF wrapper (used for anti-alias send/return, 4-pole rumble LPF, BBD pre-LPF) */
+typedef struct Bq2 { f32 s[2]; } Bq2;
+H1_INL void bq2_butter_set(Svf *f, f32 fc, f32 sr)
+{
+    f32 isr = sr > 1.0f ? (1.0f / sr) : (1.0f / H1_SR_HZ);
+    svf_set(f, fc, 0.70710678f, isr);
+}
+H1_INL f32 bq2_lp(const Svf *f, Bq2 *b, f32 x)
+{
+    f32 lp, bp;
+    SVF_TICK(*f, b->s, x, lp, bp);
+    (void)bp;
+    return lp;
+}
+H1_INL f32 bq2_hp(const Svf *f, Bq2 *b, f32 x)
+{
+    f32 lp, bp;
+    SVF_TICK(*f, b->s, x, lp, bp);
+    return x - lp - f->k * bp;
+}
+
+/* Settled-state check for click-free bypass (Hardening #3) */
+H1_INL int svf_settled(const f32 s[2])
+{
+    return absf(s[0]) < 1.0e-5f && absf(s[1]) < 1.0e-5f;
+}
+
+/* Airwindows-inspired harmonic drive curves (MIT-concept, pure f32) */
+H1_INL f32 drv_soft(f32 x) { return tanh_fast(x); }
+H1_INL f32 drv_tape(f32 x)
+{
+    /* Gentle cubic density (Airwindows Density/ToTape spirit): warm odd harmonics, unity near 0 */
+    f32 c = clampf(x, -1.5f, 1.5f);
+    return c - 0.148148f * c * c * c;
+}
+H1_INL f32 drv_diode(f32 x)
+{
+    /* Asymmetric warm even+odd clipping */
+    f32 y = x >= 0.0f ? tanh_fast(x * 1.15f) * 0.90f : tanh_fast(x * 0.85f) * 1.05f;
+    return y;
+}
+H1_INL f32 drv_fold(f32 x)
+{
+    /* West-coast smooth wavefold */
+    f32 c = clampf(x, -3.0f, 3.0f);
+    return tsin(c * 0.25f);
+}
+
+/* Zero-delay 4-pole transistor ladder with tanh saturation (Zavalishin TPT, self-oscillates @ k=4) */
+H1_INL f32 zdf_ladder4(f32 s[4], f32 x, f32 g, f32 k)
+{
+    f32 G = g / (1.0f + g);
+    f32 G2 = G * G;
+    f32 G3 = G2 * G;
+    f32 G4 = G2 * G2;
+    f32 S = G3 * s[0] + G2 * s[1] + G * s[2] + s[3];
+    f32 u = (x - k * S) / (1.0f + k * G4);
+    f32 v, y;
+    u = tanh_fast(u);
+    v = (u - s[0]) * G; y = v + s[0]; s[0] = y + v;
+    v = (y - s[1]) * G; y = v + s[1]; s[1] = y + v;
+    v = (y - s[2]) * G; y = v + s[2]; s[2] = y + v;
+    v = (y - s[3]) * G; y = v + s[3]; s[3] = y + v;
+    return y;
+}
+
+/* Placeholder diode ladder (1-sample feedback delay): replace with full implicit ZDF diode solver in Wave 3 ACID */
+H1_INL f32 zdf_diode4(f32 s[4], f32 x, f32 g, f32 k)
+{
+    f32 a = g / (1.0f + g);
+    f32 b = a * 0.5f;
+    f32 fb = k * s[3];
+    f32 u = tanh_fast(x - fb);
+    f32 y0, y1, y2, y3, v;
+    v = (u + b * s[1] - s[0]) * a; y0 = v + s[0]; s[0] = y0 + v;
+    v = (y0 + b * s[2] - s[1]) * a; y1 = v + s[1]; s[1] = y1 + v;
+    v = (y1 + b * s[3] - s[2]) * a; y2 = v + s[2]; s[2] = y2 + v;
+    v = (y2 - s[3]) * a;            y3 = v + s[3]; s[3] = y3 + v;
+    return y3;
 }

@@ -32,7 +32,8 @@ static uint8_t v_gain_ok[NVOICE];
 static f32 v_lk_s[NVOICE][4];
 static uint8_t v_lk_ok[NVOICE];
 static uint8_t poly_pan_idx[NTRK];
-static f32 master_glue_s;
+static f32 sc_rumble_amt;
+void eng_rumble_set(f32 amt) { sc_rumble_amt = clampf(amt, 0.0f, 1.0f); }
 static f32 syn_hg = 1.0f;
 static f32 SR = 44100.0f, ISR = 1.0f / 44100.0f;
 static int cur_i;
@@ -574,11 +575,12 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     if (drum_bus || vmode != VMODE_POLY) {
         v->pan = 0.0f;
     } else {
-        static const f32 POLY_SPREAD[8] = {-0.18f, 0.18f, -0.30f, 0.30f, -0.12f, 0.12f, -0.24f, 0.24f};
+        /* Center-first symmetric stereo spread: 1/3/4/6/8-note chords sum to exact 0.00 center! */
+        static const f32 POLY_SPREAD[8] = {0.0f, -0.10f, 0.10f, 0.0f, -0.16f, 0.16f, -0.08f, 0.08f};
         int act_t = 0;
+        /* Count ONLY actively gated voices so mono melodies with long release tails stay 0.00 dB centered! */
         for (j = 0; j < NVOICE; j++)
-            if (voices[j].stage && (voices[j].trk & 7u) == (uint8_t)t) act_t++;
-        /* v->stage is already 1 above, so act_t == 1 means fresh chord from silence -> exact 0.0 center! */
+            if (voices[j].stage && voices[j].gate && (voices[j].trk & 7u) == (uint8_t)t) act_t++;
         if (act_t <= 1) poly_pan_idx[t] = 0u;
         v->pan = POLY_SPREAD[poly_pan_idx[t]++ & 7u];
     }
@@ -908,83 +910,41 @@ static void live_roll_audio_tick(f32 bpm)
     }
 }
 
-/* ---- M6: VA-POLY Authentic Stereo Juno-106 BBD Dimension Chorus (512-sample int16_t = 1 KB) */
-static int16_t va_bbd[512];
-static uint16_t va_bbd_w;
+/* ---- Shared Wave 1 Juno-106 BBD Stereo Chorus Wrapper (uses core/fx.c 1 KB chorus_buf) - */
 static uint8_t va_ch_tail, va_ch_pairs_mask;
-static f32 va_ch_ph1, va_ch_ph2, va_ch_lp_l, va_ch_lp_r, va_ch_last_amt;
+static f32 va_ch_last_amt;
 static f32 va_bus_l[CTRL], va_bus_r[CTRL];
 
 static void va_chorus_apply(const f32 *in_l, const f32 *in_r, f32 *out_l, f32 *out_r,
                             f32 (*stems)[2][CTRL], uint8_t stem_pairs_mask, f32 amt, int n)
 {
-    /* Authentic Roland Juno-106 stereo BBD: IDENTICAL 138-sample center delay on BOTH taps
-     * (0.00 ms L/R Haas arrival skew -> 100% centered!), counter-phase sweep, opposite-polarity
-     * (+wl / -wr) stereo widening, and energy-neutral dry trim (zero low-mid mud boost!). */
-    f32 rate1 = amt < 0.34f ? 0.51f : (amt < 0.67f ? 0.86f : 0.64f);
-    f32 rate2 = amt < 0.67f ? (rate1 * 1.03f) : 1.12f;
-    f32 depth = 18.0f + 56.0f * amt;             /* ~0.4 .. 1.7 ms sweep around 3.13 ms center */
-    f32 mix = clampf(amt * 0.54f, 0.0f, 0.50f);
-    f32 dry_g = 1.0f / (1.0f + 0.38f * mix);     /* energy-neutral dry trim */
-    f32 dp1 = rate1 * ISR, dp2 = rate2 * ISR;
-    f32 ph1 = va_ch_ph1, ph2 = va_ch_ph2;
-    f32 lpl = va_ch_lp_l, lpr = va_ch_lp_r;
-    uint16_t w = va_bbd_w;
-    int npairs = 0, single_pair = -1, p;
+    f32 ch_l[CTRL], ch_r[CTRL];
+    int i, npairs = 0, single_pair = -1, p;
     f32 wet_scale = 1.0f;
+    for (i = 0; i < n; i++) ch_l[i] = ch_r[i] = 0.0f;
+    fx_chorus_block(in_l, in_r, ch_l, ch_r, amt);
+    for (i = 0; i < n; i++) {
+        out_l[i] += ch_l[i];
+        out_r[i] += ch_r[i];
+    }
     if (stems && stem_pairs_mask) {
         for (p = 0; p < 4; p++)
             if (stem_pairs_mask >> p & 1u) { npairs++; single_pair = p; }
-        if (npairs > 1) wet_scale = 1.0f / (f32)npairs;
-    }
-    {
-        int i;
-        for (i = 0; i < n; i++) {
-            f32 mono = (in_l[i] + in_r[i]) * 0.5f;
-            f32 tri1, tri2, d1, d2, s1, s2, wl, wr;
-            int32_t qm = (int32_t)(clampf(mono, -0.99f, 0.99f) * 32000.0f);
-            va_bbd[w & 511u] = (int16_t)qm;
-            ph1 += dp1; if (ph1 >= 1.0f) ph1 -= 1.0f;
-            ph2 += dp2; if (ph2 >= 1.0f) ph2 -= 1.0f;
-            tri1 = 4.0f * absf(ph1 - 0.5f) - 1.0f;
-            tri2 = 4.0f * absf(ph2 - 0.5f) - 1.0f;
-            d1 = 138.0f + depth * tri1;
-            d2 = 138.0f - depth * tri2;
-            {
-                uint32_t i1 = (uint32_t)d1, i2 = (uint32_t)d2;
-                f32 f1 = d1 - (f32)i1, f2 = d2 - (f32)i2;
-                f32 a1 = (f32)va_bbd[(w - i1) & 511u], b1 = (f32)va_bbd[(w - i1 - 1u) & 511u];
-                f32 a2 = (f32)va_bbd[(w - i2) & 511u], b2 = (f32)va_bbd[(w - i2 - 1u) & 511u];
-                s1 = (a1 + (b1 - a1) * f1) * (1.0f / 32000.0f);
-                s2 = (a2 + (b2 - a2) * f2) * (1.0f / 32000.0f);
+        if (npairs == 1) {
+            for (i = 0; i < n; i++) {
+                stems[single_pair][0][i] += ch_l[i] - in_l[i];
+                stems[single_pair][1][i] += ch_r[i] - in_r[i];
             }
-            /* Crisp BBD analog warmth LPF (~8.5 kHz) + 100% L/R-symmetric stereo width cross-blend! */
-            lpl += (s1 - lpl) * 0.72f;
-            lpr += (s2 - lpr) * 0.72f;
-            wl = (lpl * 0.85f - lpr * 0.22f) * mix;
-            wr = (lpr * 0.85f - lpl * 0.22f) * mix;
-            out_l[i] += in_l[i] * dry_g + wl;
-            out_r[i] += in_r[i] * dry_g + wr;
-            if (npairs == 1) {
-                stems[single_pair][0][i] += in_l[i] * (dry_g - 1.0f) + wl;
-                stems[single_pair][1][i] += in_r[i] * (dry_g - 1.0f) + wr;
-            } else if (npairs > 1) {
-                /* Multi-pair VA-POLY: distribute wet chorus only (zero inverted cross-track dry bleed!) */
-                f32 swl = wl * wet_scale, swr = wr * wet_scale;
-                for (p = 0; p < 4; p++)
-                    if (stem_pairs_mask >> p & 1u) {
-                        stems[p][0][i] += swl;
-                        stems[p][1][i] += swr;
+        } else if (npairs > 1) {
+            wet_scale = 1.0f / (f32)npairs;
+            for (p = 0; p < 4; p++)
+                if (stem_pairs_mask >> p & 1u)
+                    for (i = 0; i < n; i++) {
+                        stems[p][0][i] += (ch_l[i] - in_l[i]) * wet_scale;
+                        stems[p][1][i] += (ch_r[i] - in_r[i]) * wet_scale;
                     }
-            }
-            w++;
         }
     }
-    if (absf(lpl) < 1.0e-7f) lpl = 0.0f;
-    if (absf(lpr) < 1.0e-7f) lpr = 0.0f;
-    va_bbd_w = w & 511u;
-    va_ch_ph1 = ph1; va_ch_ph2 = ph2;
-    va_ch_lp_l = lpl; va_ch_lp_r = lpr;
 }
 static uint32_t click_rng = 0x7407C0DEu;
 static int click_at = -1;
@@ -1328,6 +1288,7 @@ SMALL void eng_sc_set(const ScParams *p)
 {
     if (!p) return;
     sc.src = p->src < -1 ? -1 : p->src >= NTRK ? (int8_t)(NTRK - 1) : p->src;
+    sc.mode = p->mode ? 1u : 0u;
     sc.thresh = clampf(p->thresh, 0.01f, 1.0f);
     sc.ratio = clampf(p->ratio, 1.0f, 20.0f);
     sc.attack_ms = clampf(p->attack_ms, 0.5f, 100.0f);
@@ -1347,11 +1308,14 @@ static APART void sc_take(void)
     {
         ScParams p;
         p.src = (int8_t)src;
+        p.mode = sc.mode;
         p.thresh = exp2fx(((f32)c[0] - 40.0f) * 0.1661f);
         p.ratio = (f32)c[1];
         p.attack_ms = 0.8f;
         p.release_ms = (f32)c[2] * 10.0f;
         p.mix = (f32)c[3] * 0.01f;
+        p.bpm = 120.0f;
+        p.beat_phase = -1.0f;
         eng_sc_set(&p);
     }
 }
@@ -1826,7 +1790,7 @@ static void block(f32 *L, f32 *R)
         }
         if (any_r || any_d)
             for (n = 0; n < CTRL; n++) sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
-        if (sc_duck || sc_split)
+        if (sc_duck || sc_split || sc_rumble_amt > 0.0f)
             for (n = 0; n < CTRL; n++) sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
 
         stem_ok[stem_w] = (uint8_t)stem_on;
@@ -1925,8 +1889,8 @@ static void block(f32 *L, f32 *R)
 
                 rv = (f32)(voice_lk[i][SQLP_SEND_RV] <= 100u ? voice_lk[i][SQLP_SEND_RV] : st_->rev_send) * 0.01f;
                 dl = (f32)(voice_lk[i][SQLP_SEND_EC] <= 100u ? voice_lk[i][SQLP_SEND_EC] : st_->del_send) * 0.01f;
-                /* Pitch-independent pre-fader ghost key on sc.src track */
-                if (sc_duck && t == sc.src) {
+                /* Pitch-independent pre-fader ghost key on sc.src track (feeds FOLLOW sidechain & RUMBLE) */
+                if ((sc_duck || sc_rumble_amt > 0.0f) && t == (sc.src >= 0 ? sc.src : 0)) {
                     f32 kg_sc = insts[inst]->gain * v->vamp;
                     key = kg_sc * 3.6f * exp2fx(-v->age * 16.0f);
                 }
@@ -2067,24 +2031,20 @@ static void block(f32 *L, f32 *R)
                 fx_set_dry_tap(0);
             }
             H1_FAR(fx_block)(L, R, fip, bpm);
-            if (sc_duck)
-                H1_FAR(fx_sc_block)(L, R, sc_split ? sck : L, sc_split ? sck : R, &sc);
+            if (sc_duck) {
+                ScParams sc_run = sc;
+                sc_run.bpm = bpm;
+                sc_run.beat_phase = seq_playing()
+                    ? ((f32)(seq_pat_pos_ticks() % (SQ_PPQ16 * 4u)) * (1.0f / (f32)(SQ_PPQ16 * 4u)))
+                    : -1.0f;
+                H1_FAR(fx_sc_block)(L, R, sc_split ? sck : L, sc_split ? sck : R, &sc_run);
+            }
+            /* Dedicated 2 KB mono techno RUMBLE (sidechain-ducked per sample, never shares SPACE!) */
+            fx_rumble_block(L, R, sck, sc_rumble_amt, sc_duck ? fx_sc_gr() : 1.0f);
             if (sc_split)
                 for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
-            /* M4.1 Master Analog Glue/Drive (ahead of lim_block; bit-exact bypass when glue == 0!) */
-            {
-                f32 glue_t = (f32)seq_chain_live()->master_glue * 0.01f;
-                master_glue_s += (glue_t - master_glue_s) * 0.08f;
-                if (master_glue_s < 0.0005f && glue_t <= 0.0f) master_glue_s = 0.0f;
-                if (master_glue_s > 0.0f) {
-                    f32 g = 1.0f + master_glue_s * 1.45f;
-                    f32 comp = 1.0f / (1.0f + 0.45f * master_glue_s);
-                    for (n = 0; n < CTRL; n++) {
-                        L[n] = tanh_fast(L[n] * g) * comp;
-                        R[n] = tanh_fast(R[n] * g) * comp;
-                    }
-                }
-            }
+            /* Wave 1 Master GLUE (parallel RMS comp + monotonic warmth) + Master DC blocker */
+            fx_glue_block(L, R, (f32)seq_chain_live()->master_glue * 0.01f);
         }
     }
 
@@ -2258,7 +2218,7 @@ SMALL void eng_init(uint32_t sample_rate)
         v_lk_ok[i] = 0u;
     }
     for (i = 0; i < NTRK; i++) poly_pan_idx[i] = 0u;
-    master_glue_s = 0.0f;
+    sc_rumble_amt = 0.0f;
     sq_was = sq_paused = 0;
     for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
     seq_init();
@@ -2270,9 +2230,7 @@ SMALL void eng_init(uint32_t sample_rate)
     lim_g = lim_need = 1.0f;
     roll_eng_trk = -1; roll_eng_arm = 0u; roll_eng_was_play = 0u; roll_eng_frames = 0.0f;
     roll_eng_prev_rate = 2u; roll_eng_last_mt = 0u;
-    va_bbd_w = 0u; va_ch_tail = 0u; va_ch_pairs_mask = 0u; va_ch_last_amt = 0.0f;
-    va_ch_ph1 = 0.0f; va_ch_ph2 = 0.25f; va_ch_lp_l = va_ch_lp_r = 0.0f;
-    for (i = 0; i < 512; i++) va_bbd[i] = 0;
+    va_ch_tail = 0u; va_ch_pairs_mask = 0u; va_ch_last_amt = 0.0f;
     cur_i = st.inst < NINST ? st.inst : 0;
     latched[0] = latched[1] = latched[2] = latched[3] = 0;
     latched_midi[0] = latched_midi[1] = latched_midi[2] = latched_midi[3] = 0;
