@@ -684,7 +684,7 @@ int main(int argc, char **argv)
         seq_commit_pat(0);
     }
 
-    /* 16c. M4.1 Master Analog Glue (ALGO on SIDECHAIN) + Universal Ghost Key Track (BK1..BK8) */
+    /* 16c. M4.1 Master Analog Glue (ALGO on SIDECHAIN) + Universal Ghost Key Track (BK1..BK8) + Wave 1.1 PUMP/RUMBLE */
     tap_btn(H1_BTN_HOME);
     tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);
     CHECK(ui_seq_mode() == UISQ_SIDE, "FXx2 opens SIDECHAIN");
@@ -692,6 +692,60 @@ int main(int argc, char **argv)
     tap_key(BK[3]);                              /* select T4 as ghost-key source */
     CHECK(seq_chain_live()->master_glue > 0u && seq_chain_live()->sc_src == 3u,
           "M4.1: SIDECHAIN ALGO adjusts Master Analog Glue & BK4 sets universal SC Key T4");
+    /* Wave 1.1: W4=PUMP, W3=FOLLOW, W5=RUMBLE toggle, EDIT+ALGO & EDIT+K3=RUMBLE continuous */
+    tap_key(WKEY[3]);                            /* W4 -> PUMP */
+    tap_key(WKEY[4]);                            /* W5 -> RUMBLE ON (65%) */
+    CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->rumble == 65u,
+          "Wave 1.1: SIDECHAIN W4 activates PUMP & W5 quick-toggles RUMBLE (65%)");
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_sidechain.ppm", outdir); dump_ppm(path); }
+    h1_button(H1_BTN_EDIT, 1); step_ms(16);
+    h1_encoder(H1_ENC_ALGO, 10); step_ms(16);
+    h1_button(H1_BTN_EDIT, 0); step_ms(16);
+    CHECK(seq_chain_live()->rumble > 65u && ui_seq_mode() == UISQ_SIDE,
+          "Wave 1.1: SIDECHAIN EDIT+ALGO increases RUMBLE without exiting SIDECHAIN");
+    tap_key(WKEY[4]);                            /* W5 -> RUMBLE OFF */
+    tap_key(WKEY[2]);                            /* W3 -> FOLLOW */
+    CHECK(seq_chain_live()->sc_mode == 0u && seq_chain_live()->rumble == 0u,
+          "Wave 1.1: SIDECHAIN W5 turns RUMBLE OFF & W3 returns to FOLLOW");
+    /* Verify Wave 1.1 audio wiring: PUMP ducks & RUMBLE generates sub tail when driven via UI */
+    {
+        int32_t lr[256 * 2];
+        double e_dry = 0.0, e_rmb = 0.0;
+        f32 min_gr_pump = 1.0f;
+        int bi, i;
+        tap_key(BK[0]);                          /* key = T1 kick */
+        tap_key(WKEY[3]);                        /* PUMP */
+        h1_encoder(H1_ENC_K4, 90);               /* MIX -> 90% */
+        step_ms(16);
+        for (bi = 0; bi < 40; bi++) {
+            h1_render(lr, 256);
+            if (eng_sc_gr() < min_gr_pump) min_gr_pump = eng_sc_gr();
+        }
+        CHECK(min_gr_pump < 0.70f, "Wave 1.1: PUMP mode driven from SIDECHAIN UI actively ducks audio bus");
+        h1_encoder(H1_ENC_K4, -100);             /* MIX -> 0% */
+        tap_key(WKEY[2]);                        /* FOLLOW */
+        eng_post(EV_PANIC, 0); step_ms(800);
+        /* Measure kick tail energy at 180..360 ms without vs with RUMBLE */
+        eng_post_sq(1, 0, 0, 60, 120);
+        for (bi = 0; bi < 32; bi++) h1_render(lr, 256); /* ~185 ms */
+        for (bi = 0; bi < 32; bi++) {
+            h1_render(lr, 256);
+            for (i = 0; i < 256; i++) e_dry += (double)lr[i * 2] * (double)lr[i * 2];
+        }
+        eng_post(EV_PANIC, 0); step_ms(800);
+        tap_key(WKEY[4]);                        /* W5 -> RUMBLE ON */
+        step_ms(16);
+        eng_post_sq(1, 0, 0, 60, 120);
+        for (bi = 0; bi < 32; bi++) h1_render(lr, 256);
+        for (bi = 0; bi < 32; bi++) {
+            h1_render(lr, 256);
+            for (i = 0; i < 256; i++) e_rmb += (double)lr[i * 2] * (double)lr[i * 2];
+        }
+        CHECK(e_rmb > e_dry * 1.5 + 1.0e8,
+              "Wave 1.1: RUMBLE driven from SIDECHAIN UI generates measurable sub-bass tail from T1 kick");
+        tap_key(WKEY[4]);                        /* restore RUMBLE OFF */
+        step_ms(16);
+    }
     h1_encoder(H1_ENC_ALGO, -30); step_ms(16);   /* restore glue = 0 */
     tap_key(BK[0]);                              /* restore key = T1 */
     tap_btn(H1_BTN_HOME);

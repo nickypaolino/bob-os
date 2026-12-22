@@ -187,7 +187,7 @@ static volatile f32 trk_send[NTRK][2];
 static uint16_t sq_ring[2];
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
-static uint32_t sc_seen;
+static uint32_t sc_seen, sc_seen_ex;
 static f32 sc_tap[CTRL], sc_tap_lp[2], sc_tap_g;
 static f32 sc_hpf_k;
 static uint8_t sc_was_split, sc_drum_fx;
@@ -1306,12 +1306,16 @@ static APART void sc_take(void)
     const uint8_t *c = ch->sc;
     uint32_t n = (uint32_t)c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16 | (uint32_t)c[3] << 24;
     uint8_t src = ch->sc_src < NTRK ? ch->sc_src : 0u;
-    if (n == sc_seen && (uint8_t)sc.src == src) return;
+    uint8_t mode = ch->sc_mode ? 1u : 0u;
+    uint8_t rmb = ch->rumble <= 100u ? ch->rumble : 100u;
+    uint32_t ex = (uint32_t)src | ((uint32_t)mode << 8) | ((uint32_t)rmb << 16);
+    if (n == sc_seen && ex == sc_seen_ex) return;
     sc_seen = n;
+    sc_seen_ex = ex;
     {
         ScParams p;
         p.src = (int8_t)src;
-        p.mode = sc.mode;
+        p.mode = mode;
         p.thresh = exp2fx(((f32)c[0] - 40.0f) * 0.1661f);
         p.ratio = (f32)c[1];
         p.attack_ms = 0.8f;
@@ -1320,6 +1324,7 @@ static APART void sc_take(void)
         p.bpm = 120.0f;
         p.beat_phase = -1.0f;
         eng_sc_set(&p);
+        eng_rumble_set((f32)rmb * 0.01f);
     }
 }
 
@@ -2199,13 +2204,14 @@ SMALL void eng_init(uint32_t sample_rate)
     locks_off();
     view_pat = 0;
     sc_seen = SC_SEEN_DEF;
+    sc_seen_ex = 0u;
     sc_drum_fx = 1;
     sc_was_split = 0;
     sc_tap_lp[0] = sc_tap_lp[1] = sc_tap_g = 0.0f;
     sc_sub_l = sc_sub_r = 0.0f;
     sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
     fx_set_dry_tap(0);
-    sc.src = 0; sc.thresh = exp2fx((16.0f - 40.0f) * 0.1661f); sc.ratio = 6.0f;
+    sc.src = 0; sc.mode = 0; sc.thresh = exp2fx((16.0f - 40.0f) * 0.1661f); sc.ratio = 6.0f;
     sc.attack_ms = 0.8f; sc.release_ms = 110.0f; sc.mix = 0.0f;
     punch_mask = 0;
     mfx_set = mfx_open = 0;

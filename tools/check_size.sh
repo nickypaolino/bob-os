@@ -42,7 +42,32 @@ if [ -f "$elf" ] && [ -x "$objdump" ]; then
         exit 1
     fi
     echo "div64 gate: PASS (zero __udivdi3/__umoddi3/__divdi3/__moddi3)"
-    secs=$("$objdump" -h "$elf" | awk '$2 == ".text" || $2 == ".ram_text" || $2 == ".c1_text" || $2 == ".pool" {print $2, $3}' | while read -r nm hx; do printf "%s=%dB " "$nm" "0x$hx"; done)
-    echo "elf sections: $secs"
-    [ -n "${GITHUB_ACTIONS:-}" ] && echo "::notice title=elf sections::$secs"
+    secs=$("$objdump" -h "$elf" | awk '$2 == ".text" || $2 == ".ram_text" || $2 == ".c1_text" || $2 == ".data" || $2 == ".bss" || $2 == ".pool" {print $2, $3}' | while read -r nm hx; do printf "%s=%dB " "$nm" "0x$hx"; done)
+    sram_line=$("$objdump" -t "$elf" | awk '$NF == "_sram_start" || $NF == "_sram_end" || $NF == "_pool_end" || $NF == "_c1_start" || $NF == "_c1_end" {print $NF, $1}' | {
+        ss=0; se=0; pe=0; c1s=0; c1e=0
+        while read -r nm hx; do
+            val=$(printf "%d" "0x$hx")
+            if [ "$nm" = "_sram_start" ]; then ss=$val
+            elif [ "$nm" = "_sram_end" ]; then se=$val
+            elif [ "$nm" = "_pool_end" ]; then pe=$val
+            elif [ "$nm" = "_c1_start" ]; then c1s=$val
+            elif [ "$nm" = "_c1_end" ]; then c1e=$val
+            fi
+        done
+        out=""
+        if [ "$c1s" -gt 0 ] && [ "$c1e" -ge "$c1s" ]; then
+            out="${out}c1_text=$((c1e - c1s))B "
+        fi
+        if [ "$ss" -gt 0 ] && [ "$se" -gt "$ss" ] && [ "$pe" -ge "$ss" ]; then
+            used=$((pe - ss))
+            free=$((se - pe))
+            out="${out}sram_used=${used}B sram_free=${free}B above_8k=$((free - 8192))B"
+        elif [ "$se" -gt 0 ] && [ "$pe" -gt 0 ] && [ "$se" -ge "$pe" ]; then
+            free=$((se - pe))
+            out="${out}sram_free=${free}B above_8k=$((free - 8192))B"
+        fi
+        printf "%s" "$out"
+    })
+    echo "elf sections: div64=PASS ${secs}${sram_line}"
+    [ -n "${GITHUB_ACTIONS:-}" ] && echo "::notice title=elf sections::div64=PASS ${secs}${sram_line}"
 fi

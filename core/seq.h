@@ -149,6 +149,8 @@ typedef struct SeqChain {
     uint8_t pat_mfx_set;
     uint8_t master_glue;           /* M4.1: 0..100 Master Analog Glue/Drive ahead of limiter (0 = bypass) */
     uint8_t sc_src;                /* M4.1: 0..7 universal pre-fader ghost-key track (default 0 = T1) */
+    uint8_t sc_mode;               /* Wave 1.1: 0 = FOLLOW (detector HPF env), 1 = PUMP (tempo-synced) */
+    uint8_t rumble;                /* Wave 1.1: 0..100 dedicated 2 KB mono techno sub-rumble */
 } SeqChain;
 
 typedef struct SeqFire {

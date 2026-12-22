@@ -258,6 +258,8 @@ SMALL static void chain_sanitize(SeqChain *ch)
     if (ch->sc[3] > 100u) ch->sc[3] = 100u;
     if (ch->master_glue > 100u) ch->master_glue = 100u;
     if (ch->sc_src >= SQ_NTRK) ch->sc_src = 0u;
+    if (ch->sc_mode > 1u) ch->sc_mode = 1u;
+    if (ch->rumble > 100u) ch->rumble = 100u;
     ch->pat_mfx_set &= 0x0Fu;
     for (p = 0; p < SQ_NPAT; p++) {
         if (ch->pat_mfx[p][0] > 100u) ch->pat_mfx[p][0] = 100u;
@@ -944,7 +946,7 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)
 #define SONG_EUC_V12 8            /* 1 Euclid per track */
 #define SONG_LOCK_BUDGET 820u     /* sparse lock payload budget per pattern */
 #define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_EUC_V12 * 5u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
-typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX + 2u <= SQ_PART_MAX ? 1 : -1];
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX + 4u <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
 static seq_write_fn song_wr;
@@ -1292,16 +1294,25 @@ SMALL static int song_part(int len, int part, int apply)
                           : dec_pat_legacy(d, end, part * 2 + i, apply, b[4]);
         if (!d) return 0;
     }
-    if (part == 0 && b[4] >= 12u && end - d == 2) {
+    if (part == 0 && b[4] >= 12u && (end - d == 2 || end - d == 4)) {
         if (apply) {
             chain_work.master_glue = d[0] <= 100u ? d[0] : 0u;
             chain_work.sc_src = d[1] < SQ_NTRK ? d[1] : 0u;
+            if (end - d >= 4) {
+                chain_work.sc_mode = d[2] ? 1u : 0u;
+                chain_work.rumble = d[3] <= 100u ? d[3] : 0u;
+            } else {
+                chain_work.sc_mode = 0u;
+                chain_work.rumble = 0u;
+            }
             seq_chain_commit();
         }
-        d += 2;
+        d = end;
     } else if (part == 0 && apply) {
         chain_work.master_glue = 0u;
         chain_work.sc_src = 0u;
+        chain_work.sc_mode = 0u;
+        chain_work.rumble = 0u;
         seq_chain_commit();
     }
     return d == end;
@@ -1376,6 +1387,8 @@ SMALL int seq_song_save(int slot)
             const SeqChain *ch2 = seq_chain_live();
             *d++ = ch2->master_glue <= 100u ? ch2->master_glue : 0u;
             *d++ = ch2->sc_src < SQ_NTRK ? ch2->sc_src : 0u;
+            *d++ = ch2->sc_mode ? 1u : 0u;
+            *d++ = ch2->rumble <= 100u ? ch2->rumble : 0u;
         }
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);
