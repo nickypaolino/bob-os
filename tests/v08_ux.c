@@ -684,56 +684,88 @@ int main(int argc, char **argv)
         seq_commit_pat(0);
     }
 
-    /* 16c. M4.1 Master Analog Glue (ALGO on SIDECHAIN) + Universal Ghost Key Track (BK1..BK8) + Wave 1.1 PUMP/RUMBLE */
+    /* 16c. Wave 1.2 3-Pill FX | SIDE | MASTER Split + Zero-Pop Switching + Option A MASTER Bus Comp/Rumble */
     tap_btn(H1_BTN_HOME);
-    tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx2 opens SIDECHAIN");
-    h1_encoder(H1_ENC_ALGO, 10); step_ms(16);
+    tap_btn(H1_BTN_FX);
+    CHECK(ui_page() == PG_FX && ui_seq_mode() == UISQ_NONE, "Wave 1.2: FXx1 opens FX");
+    tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "Wave 1.2: FXx2 opens SIDE");
     tap_key(BK[3]);                              /* select T4 as ghost-key source */
-    CHECK(seq_chain_live()->master_glue > 0u && seq_chain_live()->sc_src == 3u,
-          "M4.1: SIDECHAIN ALGO adjusts Master Analog Glue & BK4 sets universal SC Key T4");
-    /* Wave 1.1: W4=PUMP, W3=FOLLOW, W5=RUMBLE toggle, EDIT+ALGO & EDIT+K3=RUMBLE continuous */
-    tap_key(WKEY[3]);                            /* W4 -> PUMP */
-    tap_key(WKEY[4]);                            /* W5 -> RUMBLE ON (65%) */
-    CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->rumble == 65u,
-          "Wave 1.1: SIDECHAIN W4 activates PUMP & W5 quick-toggles RUMBLE (65%)");
+    CHECK(seq_chain_live()->sc_src == 3u, "Wave 1.2: SIDE BK4 sets universal SC Key T4");
+    /* W2=PUMP auto-arms MIX=80% from 0%; K1 edits CURVE; W3/W4 toggle DRUMS DRY/FX */
+    tap_key(WKEY[1]);                            /* W2 -> PUMP (auto-arms MIX=80%) */
+    h1_encoder(H1_ENC_K1, 15); step_ms(16);      /* K1 -> CURVE */
+    CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->sc[3] == 80u && seq_chain_live()->sc_curve > 50u,
+          "Wave 1.2: SIDE W2 activates PUMP, auto-arms MIX=80%, and K1 adjusts CURVE");
     if (outdir) { snprintf(path, sizeof path, "%s/v08_sidechain.ppm", outdir); dump_ppm(path); }
-    h1_button(H1_BTN_EDIT, 1); step_ms(16);
-    h1_encoder(H1_ENC_ALGO, 10); step_ms(16);
-    h1_button(H1_BTN_EDIT, 0); step_ms(16);
-    CHECK(seq_chain_live()->rumble > 65u && ui_seq_mode() == UISQ_SIDE,
-          "Wave 1.1: SIDECHAIN EDIT+ALGO increases RUMBLE without exiting SIDECHAIN");
-    tap_key(WKEY[4]);                            /* W5 -> RUMBLE OFF */
-    tap_key(WKEY[2]);                            /* W3 -> FOLLOW */
-    CHECK(seq_chain_live()->sc_mode == 0u && seq_chain_live()->rumble == 0u,
-          "Wave 1.1: SIDECHAIN W5 turns RUMBLE OFF & W3 returns to FOLLOW");
-    /* Verify Wave 1.1 audio wiring: PUMP ducks & RUMBLE generates sub tail when driven via UI */
+    /* FXx3 -> MASTER (Pill 3: Option A Transfer Knee + SC HPF + SSL GR + Sub Pocket) */
+    tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_MASTER, "Wave 1.2: FXx3 cycles SIDE -> MASTER");
+    h1_encoder(H1_ENC_K1, 20); step_ms(16);      /* K1 -> GLUE */
+    h1_encoder(H1_ENC_K2, 1);  step_ms(16);      /* K2 -> SC HPF (2->3 = 120HZ) */
+    tap_key(WKEY[0]);                            /* W1 -> RUMBLE ON (55%) */
+    h1_encoder(H1_ENC_K4, 10); step_ms(16);      /* K4 -> TAIL */
+    CHECK(seq_chain_live()->master_glue > 0u && seq_chain_live()->glue_hpf == 3u &&
+          seq_chain_live()->rumble == 55u && seq_chain_live()->rumble_tail > 45u,
+          "Wave 1.2: MASTER K1 GLUE, K2 SC HPF, W1 RUMBLE (55%), K4 TAIL all active");
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_master.ppm", outdir); dump_ppm(path); }
+    /* FXx4 -> wraps cleanly back to PG_FX (Pill 1) */
+    tap_btn(H1_BTN_FX);
+    CHECK(ui_page() == PG_FX && ui_seq_mode() == UISQ_NONE, "Wave 1.2: FXx4 wraps MASTER -> FX cleanly");
+    /* Verify Wave 1.2 DSP fixes: deep PUMP ducking, zero-pop mode/key/mix switching, clean self-ducked RUMBLE */
     {
         int32_t lr[256 * 2];
-        double e_dry = 0.0, e_rmb = 0.0;
-        f32 min_gr_pump = 1.0f;
+        double e_dry = 0.0, e_rmb = 0.0, e_kick = 0.0;
+        f32 min_gr_pump = 1.0f, max_pop_dl = 0.0f;
+        int32_t prev_l = 0;
         int bi, i;
+        tap_btn(H1_BTN_FX);                      /* back to SIDE */
         tap_key(BK[0]);                          /* key = T1 kick */
-        tap_key(WKEY[3]);                        /* PUMP */
-        h1_encoder(H1_ENC_K4, 90);               /* MIX -> 90% */
+        tap_key(WKEY[1]);                        /* PUMP */
         step_ms(16);
-        for (bi = 0; bi < 40; bi++) {
+        for (bi = 0; bi < 100; bi++) {
             h1_render(lr, 256);
             if (eng_sc_gr() < min_gr_pump) min_gr_pump = eng_sc_gr();
         }
-        CHECK(min_gr_pump < 0.70f, "Wave 1.1: PUMP mode driven from SIDECHAIN UI actively ducks audio bus");
-        h1_encoder(H1_ENC_K4, -100);             /* MIX -> 0% */
-        tap_key(WKEY[2]);                        /* FOLLOW */
+        CHECK(min_gr_pump < 0.45f, "Wave 1.2: PUMP delivers crisp deep ducking (>= 7 dB)");
+        /* Zero-pop test: hold sustained T6 VA-POLY chord while toggling FOLLOW<->PUMP, KEY T1<->T6, MIX 80<->0 */
+        eng_post_sq(1, PART(MACH_VA_POLY, 0), 5, 60, 110);
+        eng_post_sq(1, PART(MACH_VA_POLY, 0), 5, 64, 110);
+        eng_post_sq(1, PART(MACH_VA_POLY, 0), 5, 67, 110);
+        for (bi = 0; bi < 20; bi++) h1_render(lr, 256);
+        prev_l = lr[255 * 2];
+        for (bi = 0; bi < 24; bi++) {
+            if (bi == 4)  tap_key(WKEY[0]);      /* PUMP -> FOLLOW mid-chord */
+            if (bi == 8)  tap_key(WKEY[1]);      /* FOLLOW -> PUMP mid-chord */
+            if (bi == 12) tap_key(BK[5]);        /* KEY T1 -> T6 mid-chord (bus crossfade!) */
+            if (bi == 16) tap_key(BK[0]);        /* KEY T6 -> T1 mid-chord */
+            if (bi == 20) h1_encoder(H1_ENC_K4, -100); /* MIX -> 0% mid-chord */
+            h1_render(lr, 256);
+            for (i = 0; i < 256; i++) {
+                f32 dl = absf((f32)(lr[i * 2] - prev_l) * (1.0f / 2147483648.0f));
+                if (dl > max_pop_dl) max_pop_dl = dl;
+                prev_l = lr[i * 2];
+            }
+        }
+        CHECK(max_pop_dl < 0.08f, "Wave 1.2: Zero-pop FOLLOW<->PUMP, KEY T1<->T6, and MIX->0 switching mid-chord");
         eng_post(EV_PANIC, 0); step_ms(800);
-        /* Measure kick tail energy at 180..360 ms without vs with RUMBLE */
+        /* Clean self-ducked RUMBLE test (even with MIX == 0%): audible sub pocket, strictly below kick energy */
+        tap_key(WKEY[0]);                        /* FOLLOW, MIX=0% */
+        tap_btn(H1_BTN_FX);                      /* MASTER */
+        tap_key(WKEY[0]);                        /* RUMBLE OFF */
+        step_ms(16);
         eng_post_sq(1, 0, 0, 60, 120);
-        for (bi = 0; bi < 32; bi++) h1_render(lr, 256); /* ~185 ms */
+        for (bi = 0; bi < 20; bi++) {
+            h1_render(lr, 256);
+            for (i = 0; i < 256; i++) e_kick += (double)lr[i * 2] * (double)lr[i * 2];
+        }
+        for (bi = 0; bi < 12; bi++) h1_render(lr, 256);
         for (bi = 0; bi < 32; bi++) {
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) e_dry += (double)lr[i * 2] * (double)lr[i * 2];
         }
         eng_post(EV_PANIC, 0); step_ms(800);
-        tap_key(WKEY[4]);                        /* W5 -> RUMBLE ON */
+        tap_key(WKEY[0]);                        /* RUMBLE ON (55%) */
         step_ms(16);
         eng_post_sq(1, 0, 0, 60, 120);
         for (bi = 0; bi < 32; bi++) h1_render(lr, 256);
@@ -741,13 +773,14 @@ int main(int argc, char **argv)
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) e_rmb += (double)lr[i * 2] * (double)lr[i * 2];
         }
-        CHECK(e_rmb > e_dry * 1.5 + 1.0e8,
-              "Wave 1.1: RUMBLE driven from SIDECHAIN UI generates measurable sub-bass tail from T1 kick");
-        tap_key(WKEY[4]);                        /* restore RUMBLE OFF */
+        CHECK(e_rmb > e_dry * 1.5 + 1.0e8 && e_rmb < e_kick * 0.85,
+              "Wave 1.2: Self-ducked RUMBLE adds clean sub pocket strictly below kick peak (no mud!)");
+        /* Restore clean defaults */
+        tap_key(WKEY[0]);                        /* RUMBLE OFF */
+        h1_encoder(H1_ENC_K1, -100);             /* GLUE -> 0 */
+        h1_encoder(H1_ENC_K2, -1);               /* SC HPF -> 90HZ */
         step_ms(16);
     }
-    h1_encoder(H1_ENC_ALGO, -30); step_ms(16);   /* restore glue = 0 */
-    tap_key(BK[0]);                              /* restore key = T1 */
     tap_btn(H1_BTN_HOME);
 
     /* 16d. M4.3 PATTERNS Hold SEQ + W2/W3 chain builder (SEQ: GRID -> EUCLID -> PATTERNS!) */

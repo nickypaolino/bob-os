@@ -11,7 +11,8 @@ enum {
     UISQ_TRIG,       /* step trig / cond / p-locks inspector */
     UISQ_CHAIN,      /* 4-pattern A/B/C/D selector & chain queue */
     UISQ_SOUND,      /* track SRC/Machine view */
-    UISQ_SIDE,       /* FX | SIDECHAIN tab 2 */
+    UISQ_SIDE,       /* FX | SIDE | MASTER tab 2: Sidechain Ducking */
+    UISQ_MASTER,     /* FX | SIDE | MASTER tab 3: Master Bus Comp + Sub Rumble */
     UISQ_SONG,       /* SAVE -> SONGS */
     UISQ_POOL        /* BK9 -> 32-Preset Factory Sound Pool Browser */
 };

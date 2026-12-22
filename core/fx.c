@@ -77,7 +77,8 @@ static uint16_t rmb_i[3];
 static Svf rmb_lp_f, rmb_rec_f;
 static Bq2 rmb_lp1, rmb_lp2, rmb_rec;
 static DcBlock rmb_dc;
-static f32 rmb_fb_lp, rmb_prev, rmb_cur, rmb_amt_s, rmb_sc_s = 1.0f;
+static f32 rmb_fb_lp, rmb_prev, rmb_cur, rmb_amt_s, rmb_tail_s = 0.45f, rmb_sc_s = 1.0f;
+static f32 rmb_hp_s, rmb_hp_k, rmb_out_lp, rmb_k_env, rmb_k_ka, rmb_k_kr, rmb_lvl;
 static uint8_t rmb_dec, rmb_dirty;
 
 /* ---- 4. Shared Juno-106 BBD CHORUS Send (1 KB = 512 int16_t mono line, dual taps) ------ */
@@ -89,15 +90,17 @@ static Svf ch_pre_f;
 static Bq2 ch_pre_l;
 static uint8_t ch_dirty;
 
-/* ---- 5. Master GLUE (RMS Comp + Monotonic Warmth, parallel wet) + Master DC Blocker ---- */
-static f32 glue_rms, glue_gr = 1.0f, glue_amt_s;
+/* ---- 5. Master GLUE (RMS Comp + SC HPF + Monotonic Warmth, parallel wet) + Master DC --- */
+static f32 glue_rms, glue_gr = 1.0f, glue_amt_s, glue_in_env;
 static f32 glue_ka, glue_kr_fast, glue_kr_slow;
+static f32 glue_hp_l, glue_hp_r, glue_hp_k;
+static uint8_t glue_hpf_c = 0xFFu;
 static DcBlock master_dc_l, master_dc_r;
 
 /* ---- 6. TONE & Sidechain State --------------------------------------------------------- */
 static f32 tone_s[2][2];
 static f32 SRf = H1_SR_HZ;
-static f32 sc_env, sc_gs = 1.0f, sc_gr = 1.0f, sc_det_lp, sc_pump_ph;
+static f32 sc_env, sc_gs = 1.0f, sc_gr = 1.0f, sc_det_lp, sc_pump_ph, sc_mode_xf;
 static f32 sc_g_blk[CTRL];
 static uint8_t sc_g_valid;
 
@@ -243,24 +246,51 @@ H1_INL f32 log2fx(f32 x)
     return e + m * (1.442695f - m * (0.7213475f - m * 0.2786525f));
 }
 
-/* ---- Sidechain: FOLLOW (100 Hz detector HPF) + PUMP (tempo-synced French-house) -------- */
+/* ---- Sidechain: FOLLOW (60 Hz detector HPF) + PUMP (sample-accurate Kickstart curve) --- */
 static f32 sc_mx;
-static f32 sc_ka_c, sc_kr_c, sc_kg_c, sc_hp_k, sc_att_c = -1.0f, sc_rel_c = -1.0f;
+static f32 sc_ka_c, sc_kr_c, sc_kg_c, sc_hp_k, sc_xf_k, sc_att_c = -1.0f, sc_rel_c = -1.0f;
 
 void fx_sc_init(void)
 {
     int i;
-    sc_env = sc_mx = sc_det_lp = sc_pump_ph = 0.0f;
+    sc_env = sc_mx = sc_det_lp = sc_pump_ph = sc_mode_xf = 0.0f;
     sc_gs = 1.0f;
     sc_gr = 1.0f;
     sc_att_c = sc_rel_c = -1.0f;
-    sc_kg_c = sc_hp_k = 0.0f;
+    sc_kg_c = sc_hp_k = sc_xf_k = 0.0f;
     sc_g_valid = 0u;
     for (i = 0; i < CTRL; i++) sc_g_blk[i] = 1.0f;
 }
 
-f32 fx_sc_gr(void)  { return sc_gr; }
-f32 fx_sc_mix(void) { return sc_mx; }
+f32 fx_sc_gr(void)      { return sc_gr; }
+f32 fx_sc_mix(void)     { return sc_mx; }
+f32 fx_sc_pump_ph(void) { return sc_pump_ph; }
+f32 fx_glue_gr(void)    { return glue_gr; }
+f32 fx_glue_in(void)    { return glue_in_env; }
+f32 fx_rumble_lvl(void) { return rmb_lvl; }
+
+f32 fx_pump_eval(f32 ph, f32 ratio, f32 rel_ms, f32 curve)
+{
+    f32 r = clampf(ratio, 1.0f, 20.0f);
+    f32 slope = 1.0f - 1.0f / r;
+    f32 floor_g = clampf(1.0f - slope * 0.96f, 0.03f, 1.0f);
+    f32 rel = clampf(rel_ms, 10.0f, 1000.0f);
+    f32 cp = clampf(curve, 0.0f, 1.0f);
+    f32 span = clampf(0.30f + (rel * (1.0f / 1000.0f)) * 0.65f, 0.30f, 0.95f);
+    f32 hold = 0.04f + cp * 0.14f;
+    if (ph >= 0.992f) {
+        f32 t0 = (ph - 0.992f) * (1.0f / 0.008f);
+        return 1.0f - (1.0f - floor_g) * t0;
+    }
+    if (ph < hold) return floor_g;
+    if (ph < span) {
+        f32 t = (ph - hold) / maxf(0.05f, span - hold);
+        f32 p = 0.65f + cp * 1.45f;
+        f32 u = t <= 0.0005f ? 0.0f : exp2fx(p * log2fx(t));
+        return floor_g + (1.0f - floor_g) * clampf(u, 0.0f, 1.0f);
+    }
+    return 1.0f;
+}
 
 H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p)
 {
@@ -269,71 +299,62 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 mix = sc_mx, mix_to = sat(p->mix);
     f32 att = clampf(p->attack_ms, 0.25f, 100.0f);
     f32 rel = clampf(p->release_ms, 10.0f, 1000.0f);
-    f32 ka, kr, kg, hpk;
+    f32 curve_p = clampf(p->curve, 0.0f, 1.0f);
+    f32 mode_tgt = p->mode ? 1.0f : 0.0f;
+    f32 ka, kr, kg, hpk, xfk;
     f32 slope = 1.0f - 1.0f / ratio;
-    f32 env = sc_env, gs = sc_gs, g = 1.0f, last_wg = 1.0f, dlp = sc_det_lp;
+    f32 env = sc_env, gs = sc_gs, g_fol = 1.0f, last_wg = 1.0f, dlp = sc_det_lp, xf = sc_mode_xf;
+    f32 bpm = p->bpm > 30.0f ? p->bpm : 120.0f;
+    f32 dph = (bpm * (1.0f / 60.0f)) / SRf;
+    f32 ph = p->beat_phase >= 0.0f ? p->beat_phase : sc_pump_ph;
+    f32 span = clampf(0.30f + (rel * (1.0f / 1000.0f)) * 0.65f, 0.30f, 0.95f);
+    f32 hold = 0.04f + curve_p * 0.14f;
+    f32 inv_span = 1.0f / maxf(0.05f, span - hold);
+    f32 pow_p = 0.65f + curve_p * 1.45f;
+    f32 floor_g = clampf(1.0f - slope * 0.96f, 0.03f, 1.0f);
     int n;
 
     if (att != sc_att_c) { sc_att_c = att; sc_ka_c = onepole_k(att * 0.001f, SRf); }
     if (rel != sc_rel_c) { sc_rel_c = rel; sc_kr_c = onepole_k(rel * 0.001f, SRf); }
-    if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0055f, SRf);
-    if (sc_hp_k <= 0.0f) sc_hp_k = onepole_k(1.0f / (H1_TAU * 90.0f), SRf);
-    ka = sc_ka_c; kr = sc_kr_c; kg = sc_kg_c; hpk = sc_hp_k;
+    if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0015f, SRf);
+    if (sc_hp_k <= 0.0f) sc_hp_k = onepole_k(1.0f / (H1_TAU * 60.0f), SRf);
+    if (sc_xf_k <= 0.0f) sc_xf_k = onepole_k(0.025f, SRf);
+    ka = sc_ka_c; kr = sc_kr_c; kg = sc_kg_c; hpk = sc_hp_k; xfk = sc_xf_k;
 
-    if (p->mode == 1u) {
-        /* PUMP mode: tempo-synced shaped ducking curve (Kickstart / French-house style).
-         * Beat phase 0..1: [0..0.025] smooth dive -> [0.025..span] duck floor -> smooth curve to 1.0 */
-        f32 bpm = p->bpm > 30.0f ? p->bpm : 120.0f;
-        f32 dph = (bpm * (1.0f / 60.0f)) / SRf;
-        f32 ph = p->beat_phase >= 0.0f ? p->beat_phase : sc_pump_ph;
-        /* release_ms 10..1000 maps hold/recovery width cleanly from tight punch (0.24 beat) to deep swell (0.88 beat) */
-        f32 span = clampf(0.24f + (rel * (1.0f / 1000.0f)) * 0.64f, 0.24f, 0.90f);
-        f32 floor_g = clampf(1.0f - slope * 0.96f, 0.03f, 1.0f);
-        for (n = 0; n < CTRL; n++) {
-            f32 curve, wg, me;
-            if (ph < 0.025f) {
-                f32 t = ph * (1.0f / 0.025f);
-                curve = 1.0f - (1.0f - floor_g) * t;
-            } else if (ph < span) {
-                f32 t = (ph - 0.025f) / (span - 0.025f);
-                /* Musical concave-up release (steeper punch recovery out of the kick) */
-                f32 u = t * t * (2.0f - t);
-                curve = floor_g + (1.0f - floor_g) * u;
-            } else {
-                curve = 1.0f;
-            }
-            gs += (curve - gs) * kg;
-            mix += (mix_to - mix) * kg;
-            me = mix * (1.6f - 0.6f * mix);
-            wg = 1.0f - me + me * gs;
-            l[n] *= wg;
-            r[n] *= wg;
-            sc_g_blk[n] = wg;
-            last_wg = wg;
-            ph += dph;
-            if (ph >= 1.0f) ph -= 1.0f;
-        }
-        sc_g_valid = 1u;
-        sc_pump_ph = ph;
-        sc_gs = gs;
-        sc_mx = mix_to <= 0.0f && mix < 0.0005f ? 0.0f : mix;
-        sc_gr = last_wg;
-        return;
-    }
-
-    /* FOLLOW mode: envelope follower with 90 Hz detector HPF (unity sensitivity on kick punch, faster sub tail release) */
+    /* Run both detectors/curves continuously + 25 ms click-free crossfade (FOLLOW <-> PUMP) */
     for (n = 0; n < CTRL; n++) {
         f32 dm = 0.5f * (sl[n] + sr[n]);
-        f32 hp, d, wg, me;
+        f32 hp, d, g_pump, g_tgt, wg, me;
+
+        /* 1. FOLLOW envelope detector (60 Hz HPF, calibrated for unity pre-fader kick) */
         dlp += (dm - dlp) * hpk;
         hp = dm - dlp;
-        d = maxf(absf(hp) * 1.25f, maxf(absf(sl[n]), absf(sr[n])) * 0.85f);
+        d = maxf(absf(hp) * 1.45f, maxf(absf(sl[n]), absf(sr[n])) * 1.15f);
         env += (d - env) * (d > env ? ka : kr);
         if (env < 1.0e-12f)
             env = 0.0f;
-        if ((n & 7) == 0)
-            g = (env > thresh && slope > 0.0f) ? exp2fx(-slope * log2fx(env / thresh)) : 1.0f;
-        gs += (g - gs) * kg;
+        if ((n & 3) == 0)
+            g_fol = (env > thresh && slope > 0.0f) ? exp2fx(-slope * log2fx(env / thresh)) : 1.0f;
+
+        /* 2. PUMP Kickstart curve: 3.8 ms pre-beat dive -> clean hold -> sculpted recovery */
+        if (ph >= 0.992f) {
+            f32 t0 = (ph - 0.992f) * (1.0f / 0.008f);
+            g_pump = 1.0f - (1.0f - floor_g) * t0;
+        } else if (ph < hold) {
+            g_pump = floor_g;
+        } else if (ph < span) {
+            f32 t = (ph - hold) * inv_span;
+            f32 u = t <= 0.0005f ? 0.0f : exp2fx(pow_p * log2fx(t));
+            g_pump = floor_g + (1.0f - floor_g) * clampf(u, 0.0f, 1.0f);
+        } else {
+            g_pump = 1.0f;
+        }
+
+        /* 3. Smooth 25 ms mode crossfade + 1.5 ms anti-zipper gain slew */
+        xf += (mode_tgt - xf) * xfk;
+        if (absf(mode_tgt - xf) < 1.0e-4f) xf = mode_tgt;
+        g_tgt = lerpf(g_fol, g_pump, xf);
+        gs += (g_tgt - gs) * kg;
         mix += (mix_to - mix) * kg;
         me = mix * (1.6f - 0.6f * mix);
         wg = 1.0f - me + me * gs;
@@ -341,10 +362,14 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
         r[n] *= wg;
         sc_g_blk[n] = wg;
         last_wg = wg;
+        ph += dph;
+        if (ph >= 1.0f) ph -= 1.0f;
     }
     sc_g_valid = 1u;
     sc_det_lp = dlp;
     sc_env = env;
+    sc_pump_ph = ph;
+    sc_mode_xf = xf;
     sc_gs = gs;
     sc_mx = mix_to <= 0.0f && mix < 0.0005f ? 0.0f : mix;
     sc_gr = last_wg;
@@ -397,11 +422,16 @@ void fx_init(f32 sr)
     rmb_rec.s[0] = rmb_rec.s[1] = 0.0f;
     rmb_dc.x1 = rmb_dc.y1 = 0.0f;
     rmb_fb_lp = rmb_prev = rmb_cur = rmb_amt_s = 0.0f;
+    rmb_tail_s = 0.45f;
     rmb_sc_s = 1.0f;
+    rmb_hp_s = rmb_out_lp = rmb_k_env = rmb_lvl = 0.0f;
+    rmb_hp_k = onepole_k(1.0f / (H1_TAU * 42.0f), SRf);
+    rmb_k_ka = onepole_k(0.0005f, SRf);
+    rmb_k_kr = onepole_k(0.085f, SRf);
     rmb_dec = 0u;
     rmb_dirty = 0u;
-    bq2_butter_set(&rmb_lp_f, 200.0f, SRf);
-    bq2_butter_set(&rmb_rec_f, 180.0f, SRf);
+    bq2_butter_set(&rmb_lp_f, 150.0f, SRf);
+    bq2_butter_set(&rmb_rec_f, 135.0f, SRf);
 
     /* Shared Juno BBD CHORUS (single 512-sample mono line = 1 KB, dual read taps) */
     for (i = 0; i < CH_N; i++) chorus_buf[i] = 0;
@@ -414,10 +444,13 @@ void fx_init(f32 sr)
     ch_dirty = 0u;
     bq2_butter_set(&ch_pre_f, 8000.0f, SRf);
 
-    /* Master GLUE + Master DC blocker */
+    /* Master GLUE + SC HPF + Master DC blocker */
     glue_rms = 0.0f;
     glue_gr = 1.0f;
     glue_amt_s = 0.0f;
+    glue_in_env = 0.0f;
+    glue_hp_l = glue_hp_r = glue_hp_k = 0.0f;
+    glue_hpf_c = 0xFFu;
     glue_ka = onepole_k(0.012f, SRf);
     glue_kr_fast = onepole_k(0.055f, SRf);
     glue_kr_slow = onepole_k(0.210f, SRf);
@@ -788,14 +821,17 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
     }
 }
 
-/* ---- Dedicated Mono Techno RUMBLE (2 KB, /8 rate, 4-pole 200 Hz LPF, per-sample duck) -- */
-void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 sc_gain)
+/* ---- Dedicated Mono Techno RUMBLE (2 KB, /8 rate, always self-ducked, 42..135 Hz) ------ */
+void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
 {
     int n;
     f32 tgt = clampf(amt, 0.0f, 1.0f);
+    f32 tail_tgt = clampf(tail, 0.0f, 1.0f);
+    f32 pk = 0.0f;
     if (tgt <= 0.0005f && rmb_amt_s <= 0.0005f) {
         rmb_amt_s = 0.0f;
         rmb_sc_s = 1.0f;
+        rmb_lvl = 0.0f;
         if (rmb_dirty) {
             uint32_t i;
             for (i = 0; i < RMB_TOTAL; i++) rumble_buf[i] = 0;
@@ -803,39 +839,64 @@ void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 sc_gain)
             rmb_rec.s[0] = rmb_rec.s[1] = 0.0f;
             rmb_dc.x1 = rmb_dc.y1 = 0.0f;
             rmb_fb_lp = rmb_prev = rmb_cur = 0.0f;
+            rmb_hp_s = rmb_out_lp = rmb_k_env = 0.0f;
             rmb_dirty = 0u;
         }
         return;
     }
     rmb_dirty = 1u;
-    for (n = 0; n < CTRL; n++) {
-        f32 x = kick_m ? kick_m[n] : 0.0f;
-        f32 sub, interp, out, g_tgt;
-        rmb_amt_s += (tgt - rmb_amt_s) * 0.004f;
-        /* Sample-exact sidechain curve from fx_sc_block (plus smoothing -> zero zipper noise on sub!) */
-        g_tgt = sc_g_valid ? sc_g_blk[n] : sc_gain;
-        rmb_sc_s += (g_tgt - rmb_sc_s) * 0.25f;
-        /* 4-pole 200 Hz Butterworth LPF strips kick click cleanly BEFORE /8 decimation */
-        sub = bq2_lp(&rmb_lp_f, &rmb_lp1, x);
-        sub = bq2_lp(&rmb_lp_f, &rmb_lp2, sub);
+    {
+        f32 out_lp_k = onepole_k(1.0f / (H1_TAU * (75.0f + 60.0f * rmb_tail_s)), SRf);
+        f32 hpk = rmb_hp_k > 0.0f ? rmb_hp_k : onepole_k(1.0f / (H1_TAU * 42.0f), SRf);
+        f32 kka = rmb_k_ka > 0.0f ? rmb_k_ka : onepole_k(0.0005f, SRf);
+        f32 kkr = rmb_k_kr > 0.0f ? rmb_k_kr : onepole_k(0.085f, SRf);
+        for (n = 0; n < CTRL; n++) {
+            f32 x = kick_m ? kick_m[n] : 0.0f;
+            f32 ax = absf(x);
+            f32 sub, interp, out, self_duck, ext_duck, g_tgt;
+            rmb_amt_s  += (tgt      - rmb_amt_s)  * 0.004f;
+            rmb_tail_s += (tail_tgt - rmb_tail_s) * 0.004f;
+            /* Always self-duck rumble under the kick transient (even when sidechain MIX == 0%!) */
+            rmb_k_env += (ax - rmb_k_env) * (ax > rmb_k_env ? kka : kkr);
+            if (rmb_k_env < 1.0e-12f) rmb_k_env = 0.0f;
+            self_duck = 1.0f / (1.0f + rmb_k_env * 6.5f);
+            ext_duck = sc_g_valid ? sc_g_blk[n] : sc_gain;
+            g_tgt = minf(self_duck, ext_duck);
+            rmb_sc_s += (g_tgt - rmb_sc_s) * 0.15f;
 
-        if ((rmb_dec & 7u) == 0u) {
-            /* 5,515 Hz sub-rumble diffuser + 153 ms feedback loop (tail length controlled by feedback) */
-            f32 fb_g = 0.48f + 0.36f * rmb_amt_s;
-            f32 d, y;
-            d = pl_ap(&rumble_buf[0],                 &rmb_i[0], RMB_AP1, sub * 0.72f + rmb_fb_lp * fb_g, 0.58f);
-            d = pl_ap(&rumble_buf[RMB_AP1],           &rmb_i[1], RMB_AP2, d, 0.55f);
-            y = pl_dly(&rumble_buf[RMB_AP1 + RMB_AP2], &rmb_i[2], RMB_DLY, d);
-            y = dc_tick(&rmb_dc, y, 0.985f);
-            rmb_fb_lp += (y - rmb_fb_lp) * 0.42f;
-            rmb_prev = rmb_cur;
-            rmb_cur = drv_diode(rmb_fb_lp * (1.25f + 0.95f * rmb_amt_s));
+            /* 4-pole 150 Hz LPF with 0.34x headroom -> 0 internal 16-bit clips in rumble_buf */
+            sub = bq2_lp(&rmb_lp_f, &rmb_lp1, x * 0.34f);
+            sub = bq2_lp(&rmb_lp_f, &rmb_lp2, sub);
+
+            if ((rmb_dec & 7u) == 0u) {
+                /* 5,515 Hz sub-rumble diffuser + tail-controlled feedback loop */
+                f32 fb_g = 0.32f + 0.44f * rmb_tail_s;
+                f32 d, y;
+                d = pl_ap(&rumble_buf[0],                  &rmb_i[0], RMB_AP1, sub * 0.80f + rmb_fb_lp * fb_g, 0.56f);
+                d = pl_ap(&rumble_buf[RMB_AP1],            &rmb_i[1], RMB_AP2, d, 0.52f);
+                y = pl_dly(&rumble_buf[RMB_AP1 + RMB_AP2], &rmb_i[2], RMB_DLY, d);
+                y = dc_tick(&rmb_dc, y, 0.985f);
+                rmb_fb_lp += (y - rmb_fb_lp) * (0.28f + 0.24f * rmb_tail_s);
+                rmb_prev = rmb_cur;
+                rmb_cur = drv_diode(rmb_fb_lp * (1.10f + 0.45f * rmb_amt_s));
+            }
+            interp = rmb_prev + (rmb_cur - rmb_prev) * ((f32)(rmb_dec & 7u) * 0.125f);
+            rmb_dec++;
+            /* Band-limit pocket cleanly between 42 Hz HPF and 75..135 Hz LPF (zero mud!) */
+            out = bq2_lp(&rmb_rec_f, &rmb_rec, interp);
+            rmb_out_lp += (out - rmb_out_lp) * out_lp_k;
+            out = rmb_out_lp;
+            rmb_hp_s += (out - rmb_hp_s) * hpk;
+            out = (out - rmb_hp_s) * rmb_amt_s * rmb_sc_s * 0.38f;
+            if (absf(out) > pk) pk = absf(out);
+            l[n] += out;
+            r[n] += out;
         }
-        interp = rmb_prev + (rmb_cur - rmb_prev) * ((f32)(rmb_dec & 7u) * 0.125f);
-        rmb_dec++;
-        out = bq2_lp(&rmb_rec_f, &rmb_rec, interp) * rmb_amt_s * rmb_sc_s * 0.85f;
-        l[n] += out;
-        r[n] += out;
+    }
+    {
+        f32 tgt_l = clampf(pk * 4.5f, 0.0f, 1.0f);
+        rmb_lvl += (tgt_l - rmb_lvl) * (tgt_l > rmb_lvl ? 0.55f : 0.12f);
+        if (rmb_lvl < 0.002f) rmb_lvl = 0.0f;
     }
 }
 
@@ -920,21 +981,37 @@ void fx_chorus_block(const f32 *in_l, const f32 *in_r, f32 *out_l, f32 *out_r, f
     }
 }
 
-/* ---- Master GLUE (Parallel RMS Comp + Unclipped Monotonic Warmth) + Master DC Blocker -- */
-void fx_glue_block(f32 *l, f32 *r, f32 amt)
+/* ---- Master GLUE (Parallel RMS Comp + SC HPF + Unclipped Warmth) + Master DC Blocker --- */
+void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
 {
+    static const f32 HPF_HZ[5] = { 0.0f, 60.0f, 90.0f, 120.0f, 160.0f };
     f32 tgt = clampf(amt, 0.0f, 1.0f);
+    f32 in_pk = 0.0f;
+    uint8_t hi = hpf_idx <= 4u ? hpf_idx : 2u;
     int n;
+
+    if (hi != glue_hpf_c) {
+        glue_hpf_c = hi;
+        glue_hp_k = hi > 0u ? onepole_k(1.0f / (H1_TAU * HPF_HZ[hi]), SRf) : 0.0f;
+    }
 
     if (tgt > 0.0005f || glue_amt_s > 0.0005f) {
         f32 ka = glue_ka > 0.0f ? glue_ka : onepole_k(0.012f, SRf);
         f32 kr_fast = glue_kr_fast > 0.0f ? glue_kr_fast : onepole_k(0.055f, SRf);
         f32 kr_slow = glue_kr_slow > 0.0f ? glue_kr_slow : onepole_k(0.210f, SRf);
         f32 rms = glue_rms, gr = glue_gr;
+        f32 hpl = glue_hp_l, hpr = glue_hp_r, hpk = glue_hp_k;
         for (n = 0; n < CTRL; n++) {
             f32 xl = l[n], xr = r[n];
-            f32 p = 0.5f * (xl * xl + xr * xr);
+            f32 dl = xl, dr = xr, p, am;
             f32 env, thr, slope, g_tgt, kr, mk, wl, wr, wk;
+            am = maxf(absf(xl), absf(xr));
+            if (am > in_pk) in_pk = am;
+            if (hi > 0u) {
+                hpl += (xl - hpl) * hpk; dl = xl - hpl;
+                hpr += (xr - hpr) * hpk; dr = xr - hpr;
+            }
+            p = 0.5f * (dl * dl + dr * dr);
             glue_amt_s += (tgt - glue_amt_s) * 0.004f;
             /* Auto-release: loud sustained signal slows release smoothly for glue */
             kr = rms > 0.08f ? kr_slow : kr_fast;
@@ -958,6 +1035,8 @@ void fx_glue_block(f32 *l, f32 *r, f32 amt)
             l[n] = lerpf(xl, wl, glue_amt_s);
             r[n] = lerpf(xr, wr, glue_amt_s);
         }
+        glue_hp_l = hpl;
+        glue_hp_r = hpr;
         glue_rms = rms;
         glue_gr = gr;
         if (tgt <= 0.0f && glue_amt_s < 0.0005f) {
@@ -965,8 +1044,17 @@ void fx_glue_block(f32 *l, f32 *r, f32 amt)
             glue_gr = 1.0f;
         }
     } else {
+        for (n = 0; n < CTRL; n++) {
+            f32 am = maxf(absf(l[n]), absf(r[n]));
+            if (am > in_pk) in_pk = am;
+        }
         glue_amt_s = 0.0f;
         glue_gr = 1.0f;
+    }
+    {
+        f32 itgt = clampf(in_pk * 1.45f, 0.0f, 1.0f);
+        glue_in_env += (itgt - glue_in_env) * (itgt > glue_in_env ? 0.55f : 0.10f);
+        if (glue_in_env < 0.002f) glue_in_env = 0.0f;
     }
 
     /* Master DC blocker (~10 Hz, r = 0.9985) protects headphones & downstream limiter */

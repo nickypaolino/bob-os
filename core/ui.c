@@ -1293,7 +1293,7 @@ static SMALL void draw_volume(f32 dt)
 
 static SMALL void draw_page(void)
 {
-    static const char *const FX_TABS[2]   = {"FX", "SIDECHAIN"};
+    static const char *const FX_TABS[3]   = {"FX", "SIDE", "MASTER"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
     static const char *const ARP_TABS[2]  = {"ARP", "KEYS"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
@@ -1322,7 +1322,7 @@ static SMALL void draw_page(void)
             fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
             g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.50f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
         }
-        ui_draw_pills(27.0f, FX_TABS, 2, 0);
+        ui_draw_pills(27.0f, FX_TABS, 3, 0);
     } else if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
     } else if (page == PG_ARP || page == PG_KEYS) {
@@ -1682,7 +1682,7 @@ SMALL uint32_t h1_button_leds(void)
         case UISQ_GRID: case UISQ_EUCLID: case UISQ_CHAIN: m |= 1u << H1_BTN_SEQ; break;
         case UISQ_TRACKS: m |= 1u << H1_BTN_SEL; break;
         case UISQ_TRIG: m |= 1u << H1_BTN_EDIT; break;
-        case UISQ_SIDE: m |= 1u << H1_BTN_FX; break;
+        case UISQ_SIDE: case UISQ_MASTER: m |= 1u << H1_BTN_FX; break;
         case UISQ_SONG: m |= 1u << H1_BTN_SAVE; break;
         case UISQ_POOL: m |= 1u << H1_BTN_SEQ; break;
         default: break;

@@ -294,7 +294,7 @@ int main(void)
                           "P0-2: SEQ M4/M2 edits after Hold EDIT+M3 survive reboot without reverting to algo 0");
                 }
             }
-            /* 8. Wave 1.1 Song v12 4-byte trailer (master_glue, sc_src, sc_mode, rumble) + legacy 2-byte v12 load */
+            /* 8. Wave 1.2 Song v12 7-byte trailer (glue, src, mode, rumble, sc_curve, glue_hpf, rumble_tail) + legacy 4-byte & 2-byte v12 load */
             {
                 SeqChain *ch;
                 h1_init(44100);
@@ -304,17 +304,51 @@ int main(void)
                 ch->sc_src = 2u;
                 ch->sc_mode = 1u;
                 ch->rumble = 73u;
+                ch->sc_curve = 81u;
+                ch->glue_hpf = 4u;
+                ch->rumble_tail = 68u;
                 seq_chain_commit();
-                CHECK(seq_song_save(0) == 0, "Wave 1.1: Song v12 saves 4-byte sidechain/rumble trailer");
+                CHECK(seq_song_save(0) == 0, "Wave 1.2: Song v12 saves 7-byte sidechain/master trailer");
                 /* Reset and load back */
                 seq_init();
                 CHECK(seq_song_load(0) == 0 &&
                       seq_chain_live()->master_glue == 42u &&
                       seq_chain_live()->sc_src == 2u &&
                       seq_chain_live()->sc_mode == 1u &&
-                      seq_chain_live()->rumble == 73u,
-                      "Wave 1.1: Song v12 round-trips glue/sc_src/sc_mode(PUMP)/rumble cleanly");
-                /* Truncate part 0 trailer from 4 bytes back to old 2 bytes and re-CRC -> must still load with defaults */
+                      seq_chain_live()->rumble == 73u &&
+                      seq_chain_live()->sc_curve == 81u &&
+                      seq_chain_live()->glue_hpf == 4u &&
+                      seq_chain_live()->rumble_tail == 68u,
+                      "Wave 1.2: Song v12 round-trips all 7 sidechain/master fields cleanly");
+                /* Truncate part 0 trailer from 7 bytes -> 4 bytes (Wave 1.1) and re-CRC -> defaults for curve/hpf/tail */
+                {
+                    int b;
+                    for (b = 0; b < 2; b++) {
+                        uint32_t obj = (uint32_t)(b * 2);
+                        if (flash_lens[obj] >= 23) {
+                            uint8_t *p0 = flash_objs[obj];
+                            uint32_t n0 = (uint32_t)p0[6] | ((uint32_t)p0[7] << 8);
+                            if (n0 >= 7u) {
+                                n0 -= 3u;
+                                p0[6] = (uint8_t)n0;
+                                p0[7] = (uint8_t)(n0 >> 8);
+                                put32(p0 + 12, ~crc32_local(crc32_local(~0u, p0, 12), p0 + 16, n0));
+                                flash_lens[obj] = (int)(16u + n0);
+                            }
+                        }
+                    }
+                    seq_init();
+                    CHECK(seq_song_load(0) == 0 &&
+                          seq_chain_live()->master_glue == 42u &&
+                          seq_chain_live()->sc_src == 2u &&
+                          seq_chain_live()->sc_mode == 1u &&
+                          seq_chain_live()->rumble == 73u &&
+                          seq_chain_live()->sc_curve == 50u &&
+                          seq_chain_live()->glue_hpf == 2u &&
+                          seq_chain_live()->rumble_tail == 45u,
+                          "Wave 1.2: Legacy 4-byte Song v12 trailer loads cleanly with curve=50/hpf=2/tail=45");
+                }
+                /* Truncate part 0 trailer from 4 bytes -> 2 bytes (M4.1) and re-CRC -> defaults for mode/rumble/curve/hpf/tail */
                 {
                     int b;
                     for (b = 0; b < 2; b++) {
@@ -336,8 +370,11 @@ int main(void)
                           seq_chain_live()->master_glue == 42u &&
                           seq_chain_live()->sc_src == 2u &&
                           seq_chain_live()->sc_mode == 0u &&
-                          seq_chain_live()->rumble == 0u,
-                          "Wave 1.1: Legacy 2-byte Song v12 trailer loads cleanly with sc_mode=0 & rumble=0");
+                          seq_chain_live()->rumble == 0u &&
+                          seq_chain_live()->sc_curve == 50u &&
+                          seq_chain_live()->glue_hpf == 2u &&
+                          seq_chain_live()->rumble_tail == 45u,
+                          "Wave 1.2: Legacy 2-byte Song v12 trailer loads cleanly with Wave 1.2 defaults");
                 }
             }
         }

@@ -190,8 +190,10 @@ static ScParams sc;
 static uint32_t sc_seen, sc_seen_ex;
 static f32 sc_tap[CTRL], sc_tap_lp[2], sc_tap_g;
 static f32 sc_hpf_k;
+static f32 v_dbus[NVOICE];                       /* Wave 1.2: per-voice smooth 0..1 dry-bus crossfade (zero teleport pops) */
 static uint8_t sc_was_split, sc_drum_fx;
 #define SC_SEEN_DEF (16u | 6u << 8 | 11u << 16)
+#define SC_SEEN_EX_DEF (50u << 24)
 static volatile uint8_t punch_mask;
 static InstParams master_fx_ip;
 
@@ -1294,9 +1296,10 @@ SMALL void eng_sc_set(const ScParams *p)
     sc.mode = p->mode ? 1u : 0u;
     sc.thresh = clampf(p->thresh, 0.01f, 1.0f);
     sc.ratio = clampf(p->ratio, 1.0f, 20.0f);
-    sc.attack_ms = clampf(p->attack_ms, 0.5f, 100.0f);
+    sc.attack_ms = clampf(p->attack_ms, 0.25f, 100.0f);
     sc.release_ms = clampf(p->release_ms, 10.0f, 1000.0f);
     sc.mix = sat(p->mix);
+    sc.curve = clampf(p->curve, 0.0f, 1.0f);
 }
 void eng_view_pat(int pat) { view_pat = (uint8_t)(pat & 3); }
 
@@ -1308,7 +1311,8 @@ static APART void sc_take(void)
     uint8_t src = ch->sc_src < NTRK ? ch->sc_src : 0u;
     uint8_t mode = ch->sc_mode ? 1u : 0u;
     uint8_t rmb = ch->rumble <= 100u ? ch->rumble : 100u;
-    uint32_t ex = (uint32_t)src | ((uint32_t)mode << 8) | ((uint32_t)rmb << 16);
+    uint8_t crv = ch->sc_curve <= 100u ? ch->sc_curve : 50u;
+    uint32_t ex = (uint32_t)src | ((uint32_t)mode << 8) | ((uint32_t)rmb << 16) | ((uint32_t)crv << 24);
     if (n == sc_seen && ex == sc_seen_ex) return;
     sc_seen = n;
     sc_seen_ex = ex;
@@ -1318,9 +1322,10 @@ static APART void sc_take(void)
         p.mode = mode;
         p.thresh = exp2fx(((f32)c[0] - 40.0f) * 0.1661f);
         p.ratio = (f32)c[1];
-        p.attack_ms = 0.8f;
+        p.attack_ms = 0.5f;
         p.release_ms = (f32)c[2] * 10.0f;
         p.mix = (f32)c[3] * 0.01f;
+        p.curve = (f32)crv * 0.01f;
         p.bpm = 120.0f;
         p.beat_phase = -1.0f;
         eng_sc_set(&p);
@@ -1778,8 +1783,8 @@ static void block(f32 *L, f32 *R)
     {
         int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0;
         const int sc_duck = sc.mix > 0.0f || fx_sc_mix() > 0.0f;
-        const int sc_split = sc.src >= 0 && sc.src < NTRK &&
-                             (sc_duck || ((eng_master_fx() || mfx_tail) && (mfx[0] || mfx[2])));
+        /* Wave 1.2: keep split dry-drum bus continuously active whenever sc.src >= 0 -> ZERO 1-sample bus teleport pops! */
+        const int sc_split = sc.src >= 0 && sc.src < NTRK;
         if (sc_was_split && !sc_split) {
             sub_l += sc_sub_l; sub_r += sc_sub_r;
             sc_sub_l = sc_sub_r = 0.0f;
@@ -1854,8 +1859,8 @@ static void block(f32 *L, f32 *R)
                 cur_va_pairs |= (uint8_t)(1u << (t >> 1));
                 if (vblk[i].k[3] > va_ch_amt) va_ch_amt = vblk[i].k[3];
             }
-            out_l = to_drum_bus ? sc_dl : (to_va_ch ? va_bus_l : L);
-            out_r = to_drum_bus ? sc_dr : (to_va_ch ? va_bus_r : R);
+            out_l = to_va_ch ? va_bus_l : L;
+            out_r = to_va_ch ? va_bus_r : R;
 
             e0 = v->env_prev;
             e1 = v->env;
@@ -1875,6 +1880,8 @@ static void block(f32 *L, f32 *R)
             {
                 f32 g0 = v_gain_ok[i] ? v_gain[i] : g;
                 f32 g1 = g0 + (g - g0) * 0.12f;
+                f32 db_tgt = to_drum_bus ? 1.0f : 0.0f;
+                f32 db = v_gain_ok[i] ? v_dbus[i] : db_tgt;
                 f32 dgl, dgr, vpk = 0.0f;
                 if (absf(g - g1) < 1.0e-5f) g1 = g;
                 v_gain[i] = g1;
@@ -1897,10 +1904,9 @@ static void block(f32 *L, f32 *R)
 
                 rv = (f32)(voice_lk[i][SQLP_SEND_RV] <= 100u ? voice_lk[i][SQLP_SEND_RV] : st_->rev_send) * 0.01f;
                 dl = (f32)(voice_lk[i][SQLP_SEND_EC] <= 100u ? voice_lk[i][SQLP_SEND_EC] : st_->del_send) * 0.01f;
-                /* Pitch-independent pre-fader ghost key on sc.src track (feeds FOLLOW sidechain & RUMBLE) */
+                /* Clean unity pre-fader ghost key on sc.src track (zero 3.6x boost / zero age-kill!) */
                 if ((sc_duck || sc_rumble_amt > 0.0f) && t == (sc.src >= 0 ? sc.src : 0)) {
-                    f32 kg_sc = insts[inst]->gain * v->vamp;
-                    key = kg_sc * 3.6f * exp2fx(-v->age * 16.0f);
+                    key = insts[inst]->gain * v->vamp;
                 }
 
                 {
@@ -1924,13 +1930,29 @@ static void block(f32 *L, f32 *R)
                         gl += dgl;
                         gr += dgr;
                         tail *= 0.945f;          /* ~0.40 ms click-only decay: zero <150 Hz mono-retrig DC thump! */
-                        out_l[n] += sl;
-                        out_r[n] += sr;
+                        if (db != db_tgt) {
+                            db += (db_tgt - db) * 0.002f;
+                            if (absf(db_tgt - db) < 0.0005f) db = db_tgt;
+                        }
+                        if (db <= 0.0005f) {
+                            out_l[n] += sl;
+                            out_r[n] += sr;
+                        } else if (db >= 0.9995f) {
+                            sc_dl[n] += sl;
+                            sc_dr[n] += sr;
+                        } else {
+                            f32 m_g = 1.0f - db;
+                            out_l[n] += sl * m_g;
+                            out_r[n] += sr * m_g;
+                            sc_dl[n] += sl * db;
+                            sc_dr[n] += sr * db;
+                        }
                         if (rv > 0.0f && any_r) { srl[n] += sl * rv; srr[n] += sr * rv; }
                         if (dl > 0.0f && any_d) { sdl[n] += sl * dl; sdr[n] += sr * dl; }
                         if (key > 0.0f) sck[n] += s * key;
                         if (stem_on) { stl[n] += sl; str[n] += sr; }
                     }
+                    v_dbus[i] = db;
                     v->vlp[0] = lp; v->vlp[1] = lp2;
                     if (absf(tail) < 1.0e-6f) tail = 0.0f;
                     v->tail = tail;
@@ -2042,17 +2064,24 @@ static void block(f32 *L, f32 *R)
             if (sc_duck) {
                 ScParams sc_run = sc;
                 sc_run.bpm = bpm;
-                sc_run.beat_phase = seq_playing()
-                    ? ((f32)(seq_pat_pos_ticks() % (SQ_PPQ16 * 4u)) * (1.0f / (f32)(SQ_PPQ16 * 4u)))
-                    : -1.0f;
+                if (seq_playing()) {
+                    f32 ph0 = seq_beat_phase() - (bpm * (1.0f / 60.0f) * ISR) * (f32)CTRL;
+                    if (ph0 < 0.0f) ph0 += 1.0f;
+                    sc_run.beat_phase = ph0;
+                } else {
+                    sc_run.beat_phase = -1.0f;
+                }
                 H1_FAR(fx_sc_block)(L, R, sc_split ? sck : L, sc_split ? sck : R, &sc_run);
             }
-            /* Dedicated 2 KB mono techno RUMBLE (sidechain-ducked per sample, never shares SPACE!) */
-            fx_rumble_block(L, R, sck, sc_rumble_amt, sc_duck ? fx_sc_gr() : 1.0f);
-            if (sc_split)
-                for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
-            /* Wave 1 Master GLUE (parallel RMS comp + monotonic warmth) + Master DC blocker */
-            fx_glue_block(L, R, (f32)seq_chain_live()->master_glue * 0.01f);
+            /* Dedicated 2 KB mono techno RUMBLE (always self-ducked under kick, band-limited 42..135 Hz) */
+            {
+                const SeqChain *chl = seq_chain_live();
+                fx_rumble_block(L, R, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
+                if (sc_split)
+                    for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
+                /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
+                fx_glue_block(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
+            }
         }
     }
 
@@ -2204,7 +2233,7 @@ SMALL void eng_init(uint32_t sample_rate)
     locks_off();
     view_pat = 0;
     sc_seen = SC_SEEN_DEF;
-    sc_seen_ex = 0u;
+    sc_seen_ex = SC_SEEN_EX_DEF;
     sc_drum_fx = 1;
     sc_was_split = 0;
     sc_tap_lp[0] = sc_tap_lp[1] = sc_tap_g = 0.0f;
@@ -2212,7 +2241,7 @@ SMALL void eng_init(uint32_t sample_rate)
     sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
     fx_set_dry_tap(0);
     sc.src = 0; sc.mode = 0; sc.thresh = exp2fx((16.0f - 40.0f) * 0.1661f); sc.ratio = 6.0f;
-    sc.attack_ms = 0.8f; sc.release_ms = 110.0f; sc.mix = 0.0f;
+    sc.attack_ms = 0.5f; sc.release_ms = 110.0f; sc.mix = 0.0f; sc.curve = 0.5f;
     punch_mask = 0;
     mfx_set = mfx_open = 0;
     mfx_tail = 0;
@@ -2225,6 +2254,7 @@ SMALL void eng_init(uint32_t sample_rate)
         sq_drum_cut[i] = 0u;
         v_gain_ok[i] = 0u;
         v_lk_ok[i] = 0u;
+        v_dbus[i] = 0.0f;
     }
     for (i = 0; i < NTRK; i++) poly_pan_idx[i] = 0u;
     sc_rumble_amt = 0.0f;

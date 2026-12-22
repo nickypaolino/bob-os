@@ -151,6 +151,9 @@ typedef struct SeqChain {
     uint8_t sc_src;                /* M4.1: 0..7 universal pre-fader ghost-key track (default 0 = T1) */
     uint8_t sc_mode;               /* Wave 1.1: 0 = FOLLOW (detector HPF env), 1 = PUMP (tempo-synced) */
     uint8_t rumble;                /* Wave 1.1: 0..100 dedicated 2 KB mono techno sub-rumble */
+    uint8_t sc_curve;              /* Wave 1.2: 0..100 PUMP curve concavity (default 50 = PUNCH) */
+    uint8_t glue_hpf;              /* Wave 1.2: 0..4 Master Bus Comp SC HPF (OFF/60/90/120/160 Hz; def 2) */
+    uint8_t rumble_tail;           /* Wave 1.2: 0..100 Sub-Rumble tail/LPF (default 45) */
 } SeqChain;
 
 typedef struct SeqFire {
@@ -253,3 +256,4 @@ uint32_t seq_master_tick(void);
 uint32_t seq_pat_pos_ticks(void);
 uint32_t seq_pat_tick(void);
 uint32_t seq_speed_ticks(uint8_t speed);
+f32      seq_beat_phase(void);

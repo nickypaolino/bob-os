@@ -131,7 +131,9 @@ static uint8_t  bk11_hold_down, pool_arm_pid = 0xFFu, pool_aud_held, pat_prev_sw
 #define BK11_EXIT_HOLD_MS 1200u
 static uint8_t  side_from_home, tracks_from_home, songs_from_home, pool_from_home;
 static uint8_t  sq_punch_held, page_down, sq_last_note = 60;
-static uint8_t  bk_last_trk = 0xFFu, rmb_last = 65u;
+static uint8_t  bk_last_trk = 0xFFu, rmb_last = 55u;
+static f32      master_gr_pk;
+static uint32_t master_pk_ms;
 static uint32_t bk_last_ms;
 #define BK_PREVIEW_MS 450u
 #define STEP_TAP_MS   550u
@@ -932,49 +934,302 @@ static void draw_chain(const UiSeqView *v)
     draw_strip4("SLOT", s0, "PAT", s1, "REP", s2, "MODE", s3);
 }
 
+static const char *const FX_PILLS[3] = {"FX", "SIDE", "MASTER"};
+static const char *const HPF_LBL[5]  = {"OFF", "60HZ", "90HZ", "120HZ", "160HZ"};
+
+static const char *sc_curve_name(uint8_t v)
+{
+    if (v < 34u) return "SOFT";
+    if (v < 68u) return "PUNCH";
+    return "TIGHT";
+}
+
+/* Fast IEEE-754 linear gain (0.03..1.0) -> tenths of dB (e.g. -64 = -6.4 dB); zero libm/double */
+static int lin_to_db10(f32 g)
+{
+    union { f32 f; uint32_t u; } v;
+    f32 e, m, lg2;
+    if (g >= 0.995f) return 0;
+    if (g < 0.03f) g = 0.03f;
+    v.f = g;
+    e = (f32)((int32_t)(v.u >> 23) - 127);
+    v.u = (v.u & 0x007FFFFFu) | 0x3F800000u;
+    m = v.f - 1.0f;
+    lg2 = e + m * (1.442695f - m * (0.7213475f - m * 0.2786525f));
+    return (int)(lg2 * 60.206f - 0.5f);
+}
+
+static void fmt_db10(char *out, int db10, int one_dec)
+{
+    char *p = out;
+    if (db10 > -2) {
+        u_puts(out, one_dec ? "0.0DB" : "0 DB");
+        return;
+    }
+    if (one_dec) {
+        int a = -db10;
+        *p++ = '-';
+        p = u_puti(p, a / 10);
+        *p++ = '.';
+        p = u_puti(p, a % 10);
+        u_puts(p, "DB");
+    } else {
+        int a = (-db10 + 5) / 10;
+        *p++ = '-';
+        p = u_puti(p, a);
+        u_puts(p, " DB");
+    }
+}
+
 static void draw_side(const UiSeqView *v)
 {
     const SeqChain *ch = seq_chain_live();
-    static const char *const FX_T[2] = {"FX", "SIDECHAIN"};
-    char ctx[16], s0[8], s1[8], s2[8], s3[8], gl[20], rb[20], *p;
-    f32 gr = clampf(1.0f - eng_sc_gr(), 0.0f, 1.0f);
+    char hdr[16], dbs[12], s0[8], s1[8], s2[8], s3[8], *p;
+    f32 gr_lin = clampf(eng_sc_gr(), 0.03f, 1.0f);
+    f32 gr_frac = clampf(1.0f - gr_lin, 0.0f, 1.0f);
+    int db10 = lin_to_db10(gr_lin);
+    int pump = ch->sc_mode != 0u;
+    int mix_pct = (int)ch->sc[3];
+    (void)v;
+
+    if (pump) {
+        p = u_puts(hdr, "SYNC ");
+        u_puti(p, iclamp(st.glo[0], 40, 240));
+    } else {
+        p = u_puts(hdr, "KEY T");
+        u_puti(p, (int)(ch->sc_src & 7u) + 1);
+    }
+    draw_header(v, "SIDECHAIN", hdr);
+    ui_draw_pills(27.0f, FX_PILLS, 3, 1);
+
+    if (pump) {
+        /* Hero: Live sculpted PUMP Kickstart curve (x=12..228, y=54..126) */
+        const f32 gx = 12.0f, gy = 54.0f, gw = 216.0f, gh = 72.0f;
+        draw_box(gx, gy, gw, gh, 1.0f, 0.36f);
+        g_rect(gx + 1.0f, gy + gh * 0.5f, gw - 2.0f, 1.0f, 0.16f);
+
+        if (mix_pct == 0) {
+            g_text(120.0f, gy + 28.0f, "MIX 0% (OFF)", 13.0f, 1.75f, 0.85f, 1);
+        } else {
+            f32 mix = (f32)mix_pct * 0.01f;
+            f32 me = mix * (1.6f - 0.6f * mix);
+            f32 ratio = (f32)ch->sc[1];
+            f32 rel_ms = (f32)ch->sc[2] * 10.0f;
+            f32 crv = (f32)ch->sc_curve * 0.01f;
+            f32 px0 = gx + 2.0f, py0 = gy + 4.0f;
+            int i;
+            /* Shaded ducked area + crisp 2 px curve matching exact DSP fx_pump_eval() */
+            for (i = 0; i <= 54; i++) {
+                f32 t = (f32)i * (1.0f / 54.0f);
+                f32 cg = 1.0f - me + me * fx_pump_eval(t, ratio, rel_ms, crv);
+                f32 px = gx + 2.0f + t * (gw - 4.0f);
+                f32 py = gy + 4.0f + (1.0f - cg) * (gh - 10.0f);
+                if (i > 0) {
+                    int x0 = (int)px0, x1 = (int)px, x;
+                    for (x = x0; x < x1; x++) {
+                        f32 u = x1 > x0 ? (f32)(x - x0) / (f32)(x1 - x0) : 0.0f;
+                        f32 yy = py0 + (py - py0) * u;
+                        g_vspan(x, gy + 2.0f, yy, 0.16f);
+                    }
+                    g_line(px0, py0, px, py, 2.0f, 1.0f);
+                }
+                px0 = px; py0 = py;
+            }
+            /* Moving beat playhead + glowing dot + live dB badge */
+            {
+                f32 ph = seq_playing() ? seq_beat_phase() : fx_sc_pump_ph();
+                f32 cg_now = 1.0f - me + me * fx_pump_eval(ph, ratio, rel_ms, crv);
+                f32 phx = gx + 2.0f + ph * (gw - 4.0f);
+                f32 phy = gy + 4.0f + (1.0f - cg_now) * (gh - 10.0f);
+                g_rect(phx, gy + 2.0f, 1.0f, gh - 4.0f, 0.45f);
+                g_disc(phx, phy, 3.6f, 1.0f);
+                fmt_db10(dbs, lin_to_db10(cg_now), 0);
+                g_text(gx + gw - 6.0f, gy + gh - 18.0f, dbs, 12.0f, 1.65f, 0.96f, 2);
+            }
+        }
+    } else {
+        /* Hero: FOLLOW tall 28 px GR meter + bold dB readout */
+        g_text(12.0f, 56.0f, "GAIN REDUCTION", 11.5f, 1.60f, 0.78f, 0);
+        if (mix_pct == 0) u_puts(dbs, "OFF");
+        else fmt_db10(dbs, db10, 0);
+        g_text(228.0f, 55.0f, dbs, 13.0f, 1.80f, 1.0f, 2);
+
+        draw_box(12.0f, 76.0f, 216.0f, 28.0f, 1.5f, 0.72f);
+        if (mix_pct == 0) {
+            g_text(120.0f, 84.0f, "TURN MIX UP", 12.0f, 1.65f, 0.65f, 1);
+        } else if (gr_frac > 0.01f) {
+            g_rect(14.0f, 78.0f, 212.0f * gr_frac, 24.0f, 0.96f);
+        }
+        g_text(14.0f,  108.0f, "0",   10.0f, 1.35f, 0.55f, 0);
+        g_text(84.0f,  108.0f, "-6",  10.0f, 1.35f, 0.55f, 1);
+        g_text(156.0f, 108.0f, "-12", 10.0f, 1.35f, 0.55f, 1);
+        g_text(228.0f, 108.0f, "-18", 10.0f, 1.35f, 0.55f, 2);
+    }
+
+    /* Two LARGE 12px toggle cards (y=142..174) — ZERO 8.5px hint clutter! */
+    if (pump) {
+        g_rect(12.0f, 142.0f, 104.0f, 32.0f, 0.95f);
+        g_mode(G_PAINT);
+        g_text(64.0f, 152.0f, "PUMP", 12.5f, 1.85f, 0.0f, 1);
+        g_mode(G_MAX);
+    } else {
+        draw_box(12.0f, 142.0f, 104.0f, 32.0f, 1.5f, 0.85f);
+        g_text(64.0f, 152.0f, "FOLLOW", 12.5f, 1.75f, 0.96f, 1);
+    }
+
+    if (eng_sc_drum_fx()) {
+        g_rect(124.0f, 142.0f, 104.0f, 32.0f, 0.22f);
+        draw_box(124.0f, 142.0f, 104.0f, 32.0f, 1.5f, 0.90f);
+        g_text(176.0f, 152.0f, "DRUMS FX", 12.0f, 1.70f, 0.98f, 1);
+    } else {
+        draw_box(124.0f, 142.0f, 104.0f, 32.0f, 1.5f, 0.62f);
+        g_text(176.0f, 152.0f, "DRUMS DRY", 12.0f, 1.65f, 0.78f, 1);
+    }
+
+    u_puts(u_puti(s3, mix_pct), "%");
+    if (pump) {
+        int dep = (int)((1.0f - 1.0f / (f32)(ch->sc[1] ? ch->sc[1] : 1u)) * 100.0f + 0.5f);
+        u_puts(u_puti(s1, dep), "%");
+        u_puts(u_puti(s2, ch->sc[2]), "%");
+        draw_strip4("CURVE", sc_curve_name(ch->sc_curve), "DEPTH", s1, "SPAN", s2, "MIX", s3);
+    } else {
+        u_puti(s0, (int)ch->sc[0] - 40);
+        u_puts(u_puti(s1, ch->sc[1]), ":1");
+        u_puti(s2, (int)ch->sc[2] * 10);
+        draw_strip4("THRESH", s0, "RATIO", s1, "REL", s2, "MIX", s3);
+    }
+}
+
+/* Pill 3: MASTER BUS — Approved Option A (Transfer Knee + SC HPF + Segmented SSL GR + Sub Pocket) */
+static void draw_master(const UiSeqView *v)
+{
+    const SeqChain *ch = seq_chain_live();
+    char s0[8], s2[8], s3[8], hpf_s[14], dbs[12];
     f32 glue = (f32)ch->master_glue * 0.01f;
     f32 rmb = (f32)ch->rumble * 0.01f;
-    int pump = ch->sc_mode != 0u;
+    f32 tail = (f32)ch->rumble_tail * 0.01f;
+    uint8_t hi = ch->glue_hpf <= 4u ? ch->glue_hpf : 2u;
+    f32 gr_lin = clampf(fx_glue_gr(), 0.25f, 1.0f);
+    int db10 = ch->master_glue > 0u ? lin_to_db10(gr_lin) : 0;
+    f32 comp_gr = ch->master_glue > 0u ? clampf((f32)(-db10) * (1.0f / 120.0f), 0.0f, 1.0f) : 0.0f;
+    f32 in_lvl = clampf(fx_glue_in(), 0.0f, 1.0f);
+    f32 rmb_lvl = clampf(fx_rumble_lvl(), 0.0f, 1.0f);
+    f32 ph = seq_playing() ? seq_beat_phase() : fx_sc_pump_ph();
     (void)v;
-    p = u_puts(ctx, "KEY T"); u_puti(p, (int)(ch->sc_src & 7u) + 1);
-    draw_header(v, "SIDECHAIN", ctx);
-    ui_draw_pills(27.0f, FX_T, 2, 1);
-    g_text(16.0f, 54.0f, "GAIN REDUCTION", 9.0f, 1.25f, 0.72f, 0);
-    g_text(224.0f, 54.0f, pump ? "MODE: PUMP" : "MODE: FOLLOW", 9.0f, 1.25f, pump ? 0.96f : 0.78f, 2);
-    draw_box(16.0f, 68.0f, 208.0f, 16.0f, 1.2f, 0.60f);
-    if (gr > 0.01f) g_rect(18.0f, 70.0f, 204.0f * gr, 12.0f, 0.96f);
 
-    p = u_puts(gl, "GLUE "); u_puts(u_puti(p, ch->master_glue), "%");
-    g_text(16.0f, 94.0f, gl, 9.0f, 1.25f, 0.88f, 0);
-    draw_box(16.0f, 108.0f, 98.0f, 14.0f, 1.2f, 0.60f);
-    if (glue > 0.01f) g_rect(18.0f, 110.0f, 94.0f * glue, 10.0f, 0.96f);
+    /* Smooth decaying peak-hold for SSL GR meter */
+    {
+        uint32_t dt_ms = seq_now_ms >= master_pk_ms ? (seq_now_ms - master_pk_ms) : 0u;
+        f32 dt = dt_ms < 250u ? (f32)dt_ms * 0.001f : 0.016f;
+        master_pk_ms = seq_now_ms;
+        master_gr_pk -= dt * 0.40f;
+        if (master_gr_pk < comp_gr) master_gr_pk = comp_gr;
+        if (master_gr_pk < 0.0f) master_gr_pk = 0.0f;
+    }
 
-    p = u_puts(rb, "RUMBLE "); u_puts(u_puti(p, ch->rumble), "%");
-    g_text(126.0f, 94.0f, rb, 9.0f, 1.25f, ch->rumble ? 0.96f : 0.72f, 0);
-    draw_box(126.0f, 108.0f, 98.0f, 14.0f, 1.2f, ch->rumble ? 0.82f : 0.60f);
-    if (rmb > 0.01f) g_rect(128.0f, 110.0f, 94.0f * rmb, 10.0f, 0.96f);
+    draw_header(v, "MASTER BUS", ch->master_glue > 0u ? "COMP ON" : "COMP OFF");
+    ui_draw_pills(27.0f, FX_PILLS, 3, 2);
 
-    g_text(16.0f, 132.0f, eng_sc_drum_fx() ? "W1/2: DRUMS FX" : "W1/2: DRUMS DRY", 8.5f, 1.2f, 0.82f, 0);
-    g_text(224.0f, 132.0f, "ALGO: GLUE", 8.5f, 1.15f, 0.58f, 2);
-    g_text(16.0f, 148.0f, pump ? "W3/4: PUMP" : "W3/4: FOLLOW", 8.5f, 1.2f, 0.88f, 0);
-    g_text(224.0f, 148.0f, "EDIT+ALGO: RMB", 8.5f, 1.15f, 0.58f, 2);
-    g_text(16.0f, 164.0f, ch->rumble ? "W5: RUMBLE ON" : "W5: RUMBLE OFF", 8.5f, 1.2f, ch->rumble ? 0.92f : 0.62f, 0);
-    g_text(224.0f, 164.0f, "BK1-8: KEY", 8.5f, 1.15f, 0.58f, 2);
+    /* 1. Left Top: Bus Comp Transfer Curve (x=12..114, y=52..134, 102x82) */
+    {
+        const f32 gx = 12.0f, gy = 52.0f, gw = 102.0f, gh = 82.0f;
+        f32 knee_t = 0.72f - glue * 0.44f;
+        f32 slope = 1.0f - glue * 0.68f;
+        f32 px0 = gx + 4.0f, py0 = gy + gh - 5.0f;
+        int d, i;
+        draw_box(gx, gy, gw, gh, 1.2f, 0.55f);
+        g_text(gx + 6.0f, gy + 4.0f, "KNEE", 10.0f, 1.35f, 0.65f, 0);
+        for (d = 6; d < 96; d += 6)
+            g_rect(gx + (f32)d, gy + gh - 4.0f - ((f32)d / gw) * (gh - 10.0f), 2.0f, 1.0f, 0.22f);
+        for (i = 0; i <= 20; i++) {
+            f32 u = (f32)i * 0.05f;
+            f32 ou = u <= knee_t ? u : (knee_t + (u - knee_t) * slope);
+            f32 px = gx + 4.0f + u * (gw - 8.0f);
+            f32 py = gy + gh - 5.0f - ou * (gh - 16.0f);
+            if (i > 0) g_line(px0, py0, px, py, 2.0f, ch->master_glue > 0u ? 1.0f : 0.45f);
+            px0 = px; py0 = py;
+        }
+        /* Live 6x6 signal dot riding input level onto the transfer knee */
+        {
+            f32 su = in_lvl;
+            f32 so = su <= knee_t ? su : (knee_t + (su - knee_t) * slope);
+            f32 sx = gx + 4.0f + su * (gw - 8.0f);
+            f32 sy = gy + gh - 5.0f - so * (gh - 16.0f);
+            g_rect(sx - 3.0f, sy - 3.0f, 6.0f, 6.0f, su > 0.02f ? 1.0f : 0.55f);
+        }
+    }
 
-    u_puti(s0, (int)ch->sc[0] - 40);
-    u_puts(u_puti(s1, ch->sc[1]), ":1");
-    u_puti(s2, (int)ch->sc[2] * 10);
-    u_puts(u_puti(s3, ch->sc[3]), "%");
-    draw_strip4("THRESH", pump ? "---" : s0,
-                pump ? "DEPTH" : "RATIO", s1,
-                pump ? "SPAN" : "REL", s2,
-                "MIX", s3);
+    /* 2. Left Bottom: SC HPF Filter Slope (x=12..114, y=140..178, 102x38) */
+    {
+        const f32 hx = 12.0f, hy = 140.0f, hw = 102.0f, hh = 38.0f;
+        f32 cut_f = hi == 0u ? 0.04f : (0.18f + (f32)hi * 0.17f);
+        f32 cx = hx + 4.0f + cut_f * (hw - 8.0f);
+        draw_box(hx, hy, hw, hh, 1.0f, 0.40f);
+        if (hi > 0u) {
+            g_rect(hx + 2.0f, hy + 2.0f, cx - (hx + 2.0f), hh - 4.0f, 0.14f);
+            g_line(hx + 4.0f, hy + 21.0f, cx - 7.0f, hy + 21.0f, 2.0f, 0.95f);
+            g_line(cx - 7.0f, hy + 21.0f, cx,        hy + 7.0f,  2.0f, 0.95f);
+            g_line(cx,        hy + 7.0f,  hx + hw - 4.0f, hy + 7.0f, 2.0f, 0.95f);
+        } else {
+            g_line(hx + 4.0f, hy + 10.0f, hx + hw - 4.0f, hy + 10.0f, 2.0f, 0.50f);
+        }
+        u_puts(u_puts(hpf_s, "HPF "), HPF_LBL[hi]);
+        g_text(109.0f, 165.0f, hpf_s, 9.5f, 1.35f, 0.92f, 2);
+    }
+
+    /* 3. Right Top: Segmented 12-LED Right-to-Left SSL GR Meter (x=122..228, y=52..106) */
+    {
+        const f32 rx = 122.0f, rw = 106.0f;
+        int lit = (int)(comp_gr * 12.0f + 0.5f);
+        int pk = (int)(master_gr_pk * 12.0f + 0.5f);
+        int s;
+        g_text(rx, 53.0f, "BUS GR", 9.5f, 1.35f, 0.78f, 0);
+        if (ch->master_glue == 0u) u_puts(dbs, "OFF");
+        else fmt_db10(dbs, db10, 1);
+        g_text(rx + rw, 52.0f, dbs, 10.5f, 1.50f, ch->master_glue > 0u ? 1.0f : 0.45f, 2);
+
+        draw_box(rx, 68.0f, rw, 24.0f, 1.2f, ch->master_glue > 0u ? 0.72f : 0.35f);
+        for (s = 0; s < 12; s++) {
+            int idx_r = 11 - s;
+            int on = idx_r < lit;
+            int is_pk = (idx_r == pk - 1 && pk > 0);
+            g_rect(rx + 3.0f + (f32)s * 8.4f, 71.0f, 6.5f, 18.0f,
+                   on ? 0.98f : (is_pk ? 0.70f : 0.14f));
+        }
+        g_text(rx,      95.0f, "-12", 9.5f, 1.30f, 0.50f, 0);
+        g_text(rx + rw, 95.0f, "0DB", 9.5f, 1.30f, 0.50f, 2);
+    }
+
+    /* 4. Right Bottom: Live Breathing Sub-Rumble Pocket Wave (x=122..228, y=114..178) */
+    {
+        const f32 rx = 122.0f, rw = 106.0f;
+        g_text(rx,      115.0f, "RUMBLE", 10.0f, 1.45f, ch->rumble > 0u ? 0.95f : 0.50f, 0);
+        g_text(rx + rw, 115.0f, ch->rumble > 0u ? "ON" : "OFF", 10.0f, 1.45f,
+               ch->rumble > 0u ? 0.92f : 0.45f, 2);
+        draw_box(rx, 130.0f, rw, 48.0f, 1.2f, ch->rumble > 0u ? 0.75f : 0.35f);
+        if (ch->rumble > 0u) {
+            const f32 mid_y = 154.0f;
+            f32 decay_k = -(2.6f - tail * 1.4f) * 1.442695f; /* exp(-k*x) = exp2(-k*1.4427*x) */
+            f32 px0 = rx + 3.0f, py0 = mid_y;
+            int w;
+            g_rect(rx + 2.0f, mid_y, rw - 4.0f, 1.0f, 0.18f);
+            for (w = 0; w <= 36; w++) {
+                f32 wt = (f32)w * (1.0f / 36.0f);
+                f32 env = wt < 0.14f ? (wt * (1.0f / 0.14f)) : exp2fx((wt - 0.14f) * decay_k);
+                f32 amp = rmb * env * 18.0f * (0.45f + 0.55f * rmb_lvl);
+                f32 wy = mid_y + sin_turns(wt * 3.0f - ph * 2.0f) * amp;
+                f32 wx = rx + 3.0f + wt * (rw - 6.0f);
+                if (w > 0) g_line(px0, py0, wx, wy, 2.0f, 0.96f);
+                px0 = wx; py0 = wy;
+            }
+            g_rect(rx + 3.0f + ph * (rw - 6.0f), 132.0f, 1.0f, 44.0f, 0.45f);
+        }
+    }
+
+    u_puts(u_puti(s0, ch->master_glue), "%");
+    u_puts(u_puti(s2, ch->rumble), "%");
+    u_puts(u_puti(s3, ch->rumble_tail), "%");
+    draw_strip4("GLUE", s0, "SC HPF", HPF_LBL[hi], "RUMBLE", s2, "TAIL", s3);
 }
 
 static void draw_song(const UiSeqView *v)
@@ -1006,6 +1261,7 @@ SMALL void ui_seq_draw(const UiSeqView *v)
     case UISQ_TRIG:   draw_trig(v); break;
     case UISQ_CHAIN:  draw_chain(v); break;
     case UISQ_SIDE:   draw_side(v); break;
+    case UISQ_MASTER: draw_master(v); break;
     case UISQ_SONG:   draw_song(v); break;
     case UISQ_POOL:   draw_pool(v); break;
     default: break;
@@ -1041,7 +1297,9 @@ SMALL void ui_seq_init(void)
     away = edit_down = fill_down = armed = picked = 0;
     chromatic = st.chromatic ? 1u : 0u;
     side_from_home = tracks_from_home = songs_from_home = pool_from_home = 0;
-    rmb_last = 65u;
+    rmb_last = 55u;
+    master_gr_pk = 0.0f;
+    master_pk_ms = 0u;
     sq_punch_held = page_down = 0;
     held_keys = held_fresh = held_used = 0;
     rec_down = rec_clr_valid = 0;
@@ -1212,6 +1470,12 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if (!down && page_down == (uint8_t)(btn + 1)) {
         page_down = 0;
+        if (btn == H1_BTN_FX && uisq.mode == UISQ_MASTER && side_from_home) {
+            uisq.mode = UISQ_NONE;
+            away = 0;
+            side_from_home = 0;
+            return 3;
+        }
         return 2;
     }
     if (uisq.mode == UISQ_NONE) return 0;
@@ -1254,6 +1518,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         fill_down = 1;
         seq_set_fill(1);
         page_down = H1_BTN_ARP + 1;
+        return 1;
+    }
+    if (btn == H1_BTN_FX && uisq.mode == UISQ_SIDE) {
+        uisq.mode = UISQ_MASTER;
         return 1;
     }
     if (btn == H1_BTN_FX || btn == H1_BTN_ENV || btn == H1_BTN_LFO || btn == H1_BTN_GLO) {
@@ -1792,29 +2060,37 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         seq_chain_commit();
         return 1;
     }
-    if (uisq.mode == UISQ_SIDE && wi >= 0 && wi <= 4) {
+    if (uisq.mode == UISQ_SIDE && wi >= 0 && wi <= 3) {
         if (wi == 0 || wi == 1) {
-            eng_sc_drum_fx_set(wi == 1);
-            h1_toast(wi == 1 ? "DRUMS TO FX" : "DRUMS DRY");
-        } else if (wi == 2 || wi == 3) {
             SeqChain *ch = seq_chain_work();
-            ch->sc_mode = (uint8_t)(wi == 3 ? 1u : 0u);
-            seq_chain_commit();
-            h1_toast(wi == 3 ? "SC: PUMP" : "SC: FOLLOW");
-        } else {
-            SeqChain *ch = seq_chain_work();
-            char rb[18];
-            if (ch->rumble > 0u) {
-                rmb_last = ch->rumble;
-                ch->rumble = 0u;
-                h1_toast("RUMBLE OFF");
+            ch->sc_mode = (uint8_t)(wi == 1 ? 1u : 0u);
+            if (wi == 1 && ch->sc[3] == 0u) {
+                ch->sc[3] = 80u;
+                seq_chain_commit();
+                h1_toast("SC: PUMP MIX 80%");
             } else {
-                ch->rumble = rmb_last ? rmb_last : 65u;
-                u_puts(u_puti(u_puts(rb, "RUMBLE "), ch->rumble), "%");
-                h1_toast(rb);
+                seq_chain_commit();
+                h1_toast(wi == 1 ? "SC: PUMP" : "SC: FOLLOW");
             }
-            seq_chain_commit();
+        } else {
+            eng_sc_drum_fx_set(wi == 3);
+            h1_toast(wi == 3 ? "DRUMS TO FX" : "DRUMS DRY");
         }
+        return 1;
+    }
+    if (uisq.mode == UISQ_MASTER && wi == 0) {
+        SeqChain *ch = seq_chain_work();
+        char rb[18];
+        if (ch->rumble > 0u) {
+            rmb_last = ch->rumble;
+            ch->rumble = 0u;
+            h1_toast("RUMBLE OFF");
+        } else {
+            ch->rumble = rmb_last ? rmb_last : 55u;
+            u_puts(u_puti(u_puts(rb, "RUMBLE "), ch->rumble), "%");
+            h1_toast(rb);
+        }
+        seq_chain_commit();
         return 1;
     }
     if (uisq.mode == UISQ_SONG && wi < (int)SQ_NSLOTS && !song_want) {
@@ -1978,21 +2254,21 @@ SMALL int ui_seq_encoder(int enc, int d)
     if (enc == H1_ENC_ALGO) {
         if (uisq.mode == UISQ_SIDE) {
             SeqChain *ch = seq_chain_work();
+            char kb[16];
+            ch->sc_src = (uint8_t)(((int)ch->sc_src + d + SQ_NTRK) % SQ_NTRK);
+            seq_chain_commit();
+            u_puti(u_puts(kb, "SC KEY T"), (int)ch->sc_src + 1);
+            h1_toast(kb);
+            return 1;
+        }
+        if (uisq.mode == UISQ_MASTER) {
+            SeqChain *ch = seq_chain_work();
             int sd_g = seq_accel(enc, d);
             char gb[18];
-            if (edit_down || h1_ui_edit_held()) {
-                edit_down = 3;
-                ch->rumble = (uint8_t)iclamp((int)ch->rumble + sd_g, 0, 100);
-                if (ch->rumble > 0u) rmb_last = ch->rumble;
-                seq_chain_commit();
-                u_puts(u_puti(u_puts(gb, "RUMBLE "), ch->rumble), "%");
-                h1_toast(gb);
-            } else {
-                ch->master_glue = (uint8_t)iclamp((int)ch->master_glue + sd_g, 0, 100);
-                seq_chain_commit();
-                u_puts(u_puti(u_puts(gb, "GLUE "), ch->master_glue), "%");
-                h1_toast(gb);
-            }
+            ch->master_glue = (uint8_t)iclamp((int)ch->master_glue + sd_g, 0, 100);
+            seq_chain_commit();
+            u_puts(u_puti(u_puts(gb, "GLUE "), ch->master_glue), "%");
+            h1_toast(gb);
             return 1;
         }
         ep = seq_edit_pat(uisq.pat);
@@ -2290,20 +2566,29 @@ SMALL int ui_seq_encoder(int enc, int d)
         }
         if (uisq.mode == UISQ_SIDE) {
             SeqChain *ch = seq_chain_work();
-            if ((edit_down || h1_ui_edit_held()) && k == 3) {
-                char gb[18];
-                edit_down = 3;
-                ch->master_glue = (uint8_t)iclamp((int)ch->master_glue + sd, 0, 100);
+            if (ch->sc_mode != 0u && k == 0) {
+                ch->sc_curve = (uint8_t)iclamp((int)ch->sc_curve + sd, 0, 100);
                 seq_chain_commit();
-                u_puts(u_puti(u_puts(gb, "GLUE "), ch->master_glue), "%");
-                h1_toast(gb);
-                return 1;
-            }
-            {
+            } else {
                 static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
                 ch->sc[k] = (uint8_t)iclamp((int)ch->sc[k] + (k == 1 ? d : sd), LO[k], HI[k]);
                 seq_chain_commit();
             }
+            return 1;
+        }
+        if (uisq.mode == UISQ_MASTER) {
+            SeqChain *ch = seq_chain_work();
+            if (k == 0) {
+                ch->master_glue = (uint8_t)iclamp((int)ch->master_glue + sd, 0, 100);
+            } else if (k == 1) {
+                ch->glue_hpf = (uint8_t)iclamp((int)ch->glue_hpf + d, 0, 4);
+            } else if (k == 2) {
+                ch->rumble = (uint8_t)iclamp((int)ch->rumble + sd, 0, 100);
+                if (ch->rumble > 0u) rmb_last = ch->rumble;
+            } else if (k == 3) {
+                ch->rumble_tail = (uint8_t)iclamp((int)ch->rumble_tail + sd, 0, 100);
+            }
+            seq_chain_commit();
             return 1;
         }
         if (uisq.mode == UISQ_CHAIN) {
@@ -2359,12 +2644,9 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         }
     } else if (enc == H1_ENC_ALGO) {
         if (uisq.mode == UISQ_SIDE) {
-            const SeqChain *ch = seq_chain_live();
-            if (edit_down || h1_ui_edit_held()) {
-                val = ch->rumble; nm = "RUMBLE"; u_puts(u_puti(d, val), "%");
-            } else {
-                val = ch->master_glue; nm = "GLUE"; u_puts(u_puti(d, val), "%");
-            }
+            val = seq_chain_live()->sc_src + 1; a = 1; b = SQ_NTRK; nm = "SC KEY"; u_puti(u_puts(d, "T"), val);
+        } else if (uisq.mode == UISQ_MASTER) {
+            val = seq_chain_live()->master_glue; nm = "GLUE"; u_puts(u_puti(d, val), "%");
         } else {
             val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "SAMPLE"; tx = h1_algo_name(tr->inst, tr->algo);
         }
@@ -2378,9 +2660,23 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             if (k == 1) { a = -50; b = 50; }
             u_puti(d, val);
         } else if (uisq.mode == UISQ_SIDE) {
-            static const char *const N[4] = {"THRESH", "RATIO", "RELEASE", "MIX"};
-            static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
-            val = seq_chain_live()->sc[k]; a = LO[k]; b = HI[k]; nm = N[k]; u_puti(d, val);
+            const SeqChain *ch = seq_chain_live();
+            if (ch->sc_mode != 0u && k == 0) {
+                val = ch->sc_curve; a = 0; b = 100; nm = "CURVE"; tx = sc_curve_name(ch->sc_curve);
+            } else {
+                static const char *const NF[4] = {"THRESH", "RATIO", "RELEASE", "MIX"};
+                static const char *const NP[4] = {"CURVE", "DEPTH", "SPAN", "MIX"};
+                static const uint8_t LO[4] = {0, 1, 1, 0}, HI[4] = {40, 20, 100, 100};
+                val = ch->sc[k]; a = LO[k]; b = HI[k];
+                nm = ch->sc_mode ? NP[k] : NF[k];
+                u_puti(d, val);
+            }
+        } else if (uisq.mode == UISQ_MASTER) {
+            const SeqChain *ch = seq_chain_live();
+            if (k == 0)      { val = ch->master_glue; nm = "GLUE"; u_puts(u_puti(d, val), "%"); }
+            else if (k == 1) { val = ch->glue_hpf; b = 4; nm = "SC HPF"; tx = HPF_LBL[val <= 4 ? val : 2]; }
+            else if (k == 2) { val = ch->rumble; nm = "RUMBLE"; u_puts(u_puti(d, val), "%"); }
+            else             { val = ch->rumble_tail; nm = "TAIL"; u_puts(u_puti(d, val), "%"); }
         } else {
             return 0;
         }
@@ -2692,6 +2988,8 @@ SMALL uint32_t ui_seq_key_leds_hi(void)
         return ui_seq_playhead_led();
     if (uisq.mode == UISQ_SIDE)
         return 1u << BK_KEY[seq_chain_live()->sc_src & 7u];
+    if (uisq.mode == UISQ_MASTER)
+        return seq_chain_live()->rumble > 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL) {
         uint32_t pm = (1u << SQ_WKEY[pool_cur & 7u]) | (1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)]) | (1u << BK_KEY[8]);
         for (i = 0; i < 4; i++)
@@ -2742,12 +3040,12 @@ SMALL uint32_t ui_seq_key_leds(void)
     if (uisq.mode == UISQ_SONG)  return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
     if (uisq.mode == UISQ_SIDE) {
         const SeqChain *ch = seq_chain_live();
-        uint32_t m_s = (1u << SQ_WKEY[eng_sc_drum_fx() ? 1 : 0])
-                     | (1u << SQ_WKEY[ch->sc_mode ? 3 : 2])
-                     | (1u << BK_KEY[ch->sc_src & 7u]);
-        if (ch->rumble > 0u) m_s |= 1u << SQ_WKEY[4];
-        return m_s;
+        return (1u << SQ_WKEY[ch->sc_mode ? 1 : 0])
+             | (1u << SQ_WKEY[eng_sc_drum_fx() ? 3 : 2])
+             | (1u << BK_KEY[ch->sc_src & 7u]);
     }
+    if (uisq.mode == UISQ_MASTER)
+        return seq_chain_live()->rumble > 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL)  return (1u << SQ_WKEY[pool_cur & 7u]) | (1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)]) | (1u << BK_KEY[8]);
     if (uisq.mode == UISQ_GRID && chromatic)
         return eng_sounding_lo() | (1u << BK_KEY[10]);
@@ -2787,12 +3085,13 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     }
     if (uisq.mode == UISQ_SIDE) {
         const SeqChain *ch = seq_chain_live();
-        uint32_t m_s = (1u << SQ_WKEY[eng_sc_drum_fx() ? 0 : 1])
-                     | (1u << SQ_WKEY[ch->sc_mode ? 2 : 3])
-                     | (1u << SQ_WKEY[4]);
+        uint32_t m_s = (1u << SQ_WKEY[ch->sc_mode ? 0 : 1])
+                     | (1u << SQ_WKEY[eng_sc_drum_fx() ? 2 : 3]);
         for (i = 0; i < SQ_NTRK; i++) m_s |= 1u << BK_KEY[i];
         return m_s & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
     }
+    if (uisq.mode == UISQ_MASTER)
+        return seq_chain_live()->rumble == 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL) {
         /* Unmistakable LED contrast: W1..W8 + W9..W12 solid DIM (active in HI); W13..W16 DARK at rest! */
         for (i = 0; i < 12; i++) m |= 1u << SQ_WKEY[i];
