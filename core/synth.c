@@ -1299,7 +1299,7 @@ SMALL void eng_sc_set(const ScParams *p)
     sc.attack_ms = clampf(p->attack_ms, 0.25f, 100.0f);
     sc.release_ms = clampf(p->release_ms, 10.0f, 1000.0f);
     sc.mix = sat(p->mix);
-    sc.curve = clampf(p->curve, 0.0f, 1.0f);
+    sc.curve = clampf(p->curve, 0.0f, 3.0f);
 }
 void eng_view_pat(int pat) { view_pat = (uint8_t)(pat & 3); }
 
@@ -1311,7 +1311,7 @@ static APART void sc_take(void)
     uint8_t src = ch->sc_src < NTRK ? ch->sc_src : 0u;
     uint8_t mode = ch->sc_mode ? 1u : 0u;
     uint8_t rmb = ch->rumble <= 100u ? ch->rumble : 100u;
-    uint8_t crv = ch->sc_curve <= 100u ? ch->sc_curve : 50u;
+    uint8_t crv = ch->sc_curve <= 3u ? ch->sc_curve : 1u;
     uint32_t ex = (uint32_t)src | ((uint32_t)mode << 8) | ((uint32_t)rmb << 16) | ((uint32_t)crv << 24);
     if (n == sc_seen && ex == sc_seen_ex) return;
     sc_seen = n;
@@ -1325,7 +1325,7 @@ static APART void sc_take(void)
         p.attack_ms = 0.5f;
         p.release_ms = (f32)c[2] * 10.0f;
         p.mix = (f32)c[3] * 0.01f;
-        p.curve = (f32)crv * 0.01f;
+        p.curve = (f32)crv;
         p.bpm = 120.0f;
         p.beat_phase = -1.0f;
         eng_sc_set(&p);
@@ -2234,7 +2234,7 @@ SMALL void eng_init(uint32_t sample_rate)
     view_pat = 0;
     sc_seen = SC_SEEN_DEF;
     sc_seen_ex = SC_SEEN_EX_DEF;
-    sc_drum_fx = 1;
+    sc_drum_fx = 0;
     sc_was_split = 0;
     sc_tap_lp[0] = sc_tap_lp[1] = sc_tap_g = 0.0f;
     sc_sub_l = sc_sub_r = 0.0f;

@@ -260,7 +260,7 @@ SMALL static void chain_sanitize(SeqChain *ch)
     if (ch->sc_src >= SQ_NTRK) ch->sc_src = 0u;
     if (ch->sc_mode > 1u) ch->sc_mode = 1u;
     if (ch->rumble > 100u) ch->rumble = 100u;
-    if (ch->sc_curve > 100u) ch->sc_curve = 50u;
+    if (ch->sc_curve > 3u) ch->sc_curve = (uint8_t)(ch->sc_curve < 34u ? 0u : ch->sc_curve < 68u ? 1u : 2u);
     if (ch->glue_hpf > 4u) ch->glue_hpf = 2u;
     if (ch->rumble_tail > 100u) ch->rumble_tail = 45u;
     ch->pat_mfx_set &= 0x0Fu;
@@ -408,9 +408,10 @@ SMALL void seq_init(void)
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
     chain_work.sc[0] = 16u;
-    chain_work.sc[1] = 6u;
-    chain_work.sc[2] = 11u;
-    chain_work.sc_curve = 50u;
+    chain_work.sc[1] = 17u;
+    chain_work.sc[2] = 45u;
+    chain_work.sc_mode = 1u;
+    chain_work.sc_curve = 1u;
     chain_work.glue_hpf = 2u;
     chain_work.rumble_tail = 45u;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
@@ -1312,11 +1313,11 @@ SMALL static int song_part(int len, int part, int apply)
                 chain_work.rumble = 0u;
             }
             if (end - d >= 7) {
-                chain_work.sc_curve = d[4] <= 100u ? d[4] : 50u;
+                chain_work.sc_curve = d[4] <= 3u ? d[4] : (uint8_t)(d[4] < 34u ? 0u : d[4] < 68u ? 1u : 2u);
                 chain_work.glue_hpf = d[5] <= 4u ? d[5] : 2u;
                 chain_work.rumble_tail = d[6] <= 100u ? d[6] : 45u;
             } else {
-                chain_work.sc_curve = 50u;
+                chain_work.sc_curve = 1u;
                 chain_work.glue_hpf = 2u;
                 chain_work.rumble_tail = 45u;
             }
@@ -1328,7 +1329,7 @@ SMALL static int song_part(int len, int part, int apply)
         chain_work.sc_src = 0u;
         chain_work.sc_mode = 0u;
         chain_work.rumble = 0u;
-        chain_work.sc_curve = 50u;
+        chain_work.sc_curve = 1u;
         chain_work.glue_hpf = 2u;
         chain_work.rumble_tail = 45u;
         seq_chain_commit();
@@ -1407,7 +1408,7 @@ SMALL int seq_song_save(int slot)
             *d++ = ch2->sc_src < SQ_NTRK ? ch2->sc_src : 0u;
             *d++ = ch2->sc_mode ? 1u : 0u;
             *d++ = ch2->rumble <= 100u ? ch2->rumble : 0u;
-            *d++ = ch2->sc_curve <= 100u ? ch2->sc_curve : 50u;
+            *d++ = ch2->sc_curve <= 3u ? ch2->sc_curve : 1u;
             *d++ = ch2->glue_hpf <= 4u ? ch2->glue_hpf : 2u;
             *d++ = ch2->rumble_tail <= 100u ? ch2->rumble_tail : 45u;
         }

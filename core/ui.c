@@ -135,6 +135,7 @@ static f32 vk[4], vkv[4];
 static uint32_t vrng = 0x9E3779B9u;
 static f32 page_t = 9.0f;
 static int active_col = 0;
+static f32 active_col_t = 0.0f;
 static f32 col_v[4], col_vv[4];
 static char toast_s[28];
 static f32 toast_t = 9.0f;
@@ -306,6 +307,7 @@ static APART void open_page(int pg)
     if (page == PG_RESET || pg == PG_RESET) reset_pick = 0;
     page = pg;
     page_t = 0.0f;
+    active_col_t = 0.0f;
     toast_t = 9.0f;
     if (pg != PG_HOME)
         for (i = 0; i < 4; i++) {
@@ -978,6 +980,7 @@ static APART void set_param(int i, int v)
     uint8_t *q = page_value(page, i);
     v = iclamp(v, p->min, p->max);
     active_col = i;
+    active_col_t = 2.0f;
     if (v == *q) return;
     if (page == PG_MIDI && i == OPT_CHAN) eng_mout3(0xB0u, 123u, 0u);
     *q = (uint8_t)v;
@@ -1300,7 +1303,9 @@ static SMALL void draw_page(void)
     const PageDef *pd = &pages[page];
     const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
     char buf[28], *p;
-    int i, j;
+    int i;
+    int is_scope = (page == PG_FLTR || page == PG_ENV || page == PG_LFO);
+    int hi_col = active_col_t > 0.0f ? active_col : -1;
     f32 intro = ease_out(page_t / 0.22f);
 
     /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
@@ -1340,65 +1345,71 @@ static SMALL void draw_page(void)
         g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
     }
 
-    /* Zone 3 Canvas: Full-Width Studio Scope for FLTR | AMP and LFO; clean sliders for other pages */
-    g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
+    /* Zone 3 Canvas: Studio Scope for FLTR | AMP and LFO; Reusable Elektron 4-Bay Console for FX / ARP / KEYS / GLO */
     if (page == PG_FLTR || page == PG_ENV) {
+        g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         ui_draw_fltr_amp_canvas(&tr->strip, page == PG_FLTR ? 0 : 1, intro, vis.dt);
     } else if (page == PG_LFO) {
+        g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         ui_draw_lfo_canvas(&tr->strip, vis.lfo_ph, vis.lfo, intro);
     } else {
+        UiParamBay bays[4];
         for (i = 0; i < 4; i++) {
             const ParamDef *pm = page_param(page, i);
-            f32 cx = 30.0f + (f32)i * 60.0f;
-            f32 lift = (1.0f - ease_out((page_t - (f32)i * 0.035f) / 0.22f)) * 8.0f;
-            f32 a = (i == active_col ? 1.0f : 0.74f) * intro;
-            f32 top = 56.0f + lift, bot = 162.0f + lift, h = bot - top;
-            spring(&col_v[i], &col_vv[i], col_target(page, i), 26.0f, vis.dt);
-            g_dim(a);
-            if (pm->kind == PK_ENUM) {
-                int n = pm->max + 1;
-                f32 gap = n > 1 ? h / (f32)(n - 1) : 0.0f, sel = bot - col_v[i] * h;
-                for (j = 0; j < n; j++) {
-                    f32 y = bot - (f32)j * gap;
-                    g_line(cx - 5.0f, y, cx + 5.0f, y, 2.0f, 0.4f);
-                }
-                g_line(cx - 15.0f, sel, cx + 15.0f, sel, 5.0f, 1.0f);
-            } else if (pm->max > pm->min) {
-                f32 y = bot - col_v[i] * h;
-                g_line(cx, top, cx, bot, 2.5f, 0.30f);
-                if (pm->show_off < 0) {
-                    f32 mid = (top + bot) * 0.5f;
-                    g_line(cx - 9.0f, mid, cx + 9.0f, mid, 2.0f, 0.5f);
-                    g_line(cx, mid, cx, y, 10.0f, 0.96f);
-                } else {
-                    g_line(cx, bot, cx, y, 10.0f, 0.96f);
-                }
-                g_line(cx - 14.0f, y, cx + 14.0f, y, 3.0f, 1.0f);
+            int raw = (int)*page_value(page, i);
+            int inv = (page == PG_RESET && i == 1) || (page == PG_KEYS && i == 3);
+            f32 tgt = col_target(page, i);
+            spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
+            bays[i].base_val = -1.0f;
+            bays[i].n_steps = 0;
+            if (pm->show_off < 0) {
+                bays[i].kind = BAY_BIPOLAR;
+                bays[i].val = clampf((tgt - 0.5f) * 2.0f, -1.0f, 1.0f);
+            } else if (pm->kind == PK_ENUM || (pm->kind == PK_INT && (pm->max - pm->min) <= 8)) {
+                int ns = (pm->max - pm->min) + 1;
+                int st_i = iclamp(raw - pm->min, 0, ns - 1);
+                if (inv) st_i = (ns - 1) - st_i;
+                bays[i].kind = BAY_STEPPED;
+                bays[i].n_steps = ns;
+                bays[i].val = (f32)st_i;
+            } else {
+                bays[i].kind = BAY_UNIPOLAR;
+                bays[i].val = clampf(tgt, 0.0f, 1.0f);
             }
             if (page == PG_FX && eng_master_fx()) {
                 int bv = ui_seq_pat_fx_base(FX_SLOT[i]);
-                if (bv >= 0 && pm->max > pm->min) {
-                    f32 bf = clampf((f32)(bv - pm->min) / (f32)(pm->max - pm->min), 0.0f, 1.0f);
-                    f32 by = bot - bf * h;
-                    g_line(cx - 12.0f, by, cx + 12.0f, by, 1.8f, 0.92f);
-                }
+                if (bv >= 0 && pm->max > pm->min)
+                    bays[i].base_val = clampf((f32)(bv - pm->min) / (f32)(pm->max - pm->min), 0.0f, 1.0f);
             }
-            g_dim(1.0f);
         }
+        ui_draw_param_bays4(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f));
     }
 
-    /* Zone 4 Bottom 4-Encoder Strip (K1..K4 — Layout A Big Bold Elektron 18.5px values!) */
-    for (i = 0; i < 4; i++) {
-        const ParamDef *pm = page_param(page, i);
-        f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 bx0 = cx - 26.0f;
-        f32 frac = col_target(page, i);
+    /* Zone 4 Bottom 4-Encoder Strip (K1..K4): locked drawStrip4 (y=188..240) on 4-Bay pages, Layout A on Scopes */
+    if (is_scope) {
+        for (i = 0; i < 4; i++) {
+            const ParamDef *pm = page_param(page, i);
+            f32 cx = 30.0f + (f32)i * 60.0f;
+            f32 bx0 = cx - 26.0f;
+            f32 frac = col_target(page, i);
+            g_dim(intro);
+            g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
+            if (frac > 0.01f) g_rect(bx0, 182.0f, maxf(2.0f, 52.0f * frac), 5.0f, i == active_col ? 1.0f : 0.82f);
+            value_text(page, i, buf);
+            fit_text(cx, 192.0f, pm->name, 11.0f, 52.0f, 0.80f);
+            fit_text(cx, 211.0f, buf, 18.5f, 54.0f, 1.0f);
+            g_dim(1.0f);
+        }
+    } else {
         g_dim(intro);
-        g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
-        if (frac > 0.01f) g_rect(bx0, 182.0f, maxf(2.0f, 52.0f * frac), 5.0f, i == active_col ? 1.0f : 0.82f);
-        value_text(page, i, buf);
-        fit_text(cx, 192.0f, pm->name, 11.0f, 52.0f, 0.80f);
-        fit_text(cx, 211.0f, buf, 18.5f, 54.0f, 1.0f);
+        g_rect(4.0f, 188.0f, 232.0f, 1.0f, 0.32f);
+        for (i = 0; i < 4; i++) {
+            const ParamDef *pm = page_param(page, i);
+            f32 cx = 30.0f + (f32)i * 60.0f;
+            value_text(page, i, buf);
+            fit_text(cx, 193.5f, pm->name, 10.5f, 54.0f, i == hi_col ? 1.0f : 0.68f);
+            fit_text(cx, 214.0f, buf, 14.0f, 54.0f, 1.0f);
+        }
         g_dim(1.0f);
     }
 }
@@ -1456,6 +1467,10 @@ SMALL void ui_frame(uint32_t now_ms)
     vis.algo = h1_algorithm();
     vis.algo_t = sat(vis.algo_t + dt / 0.4f);
     page_t += dt;
+    if (active_col_t > 0.0f) {
+        active_col_t -= dt;
+        if (active_col_t < 0.0f) active_col_t = 0.0f;
+    }
     toast_t += dt;
     ui_oled_tick_pulse(dt);
     if (ui_seq_saving()) toast_t = 0.0f;
@@ -1498,6 +1513,7 @@ SMALL void ui_init(void)
     glob_held = -1;
     master_raw = -1;
     ring_t = 9.0f;
+    active_col_t = 0.0f;
     page = PG_HOME;
     ui_seq_init();
     sync_hand_from_track();

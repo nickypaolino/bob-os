@@ -265,31 +265,47 @@ void fx_sc_init(void)
 f32 fx_sc_gr(void)      { return sc_gr; }
 f32 fx_sc_mix(void)     { return sc_mx; }
 f32 fx_sc_pump_ph(void) { return sc_pump_ph; }
+f32 fx_sc_key_env(void) { return sc_env; }
 f32 fx_glue_gr(void)    { return glue_gr; }
 f32 fx_glue_in(void)    { return glue_in_env; }
 f32 fx_rumble_lvl(void) { return rmb_lvl; }
 
+/* Exact 4-curve Kickstart PUMP evaluator: 0=SOFT (cosine), 1=PUNCH (^1.85), 2=HARD (35% hold + ^1.4), 3=FLAT (linear) */
+H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv)
+{
+    if (ph >= 0.992f)
+        return (ph - 0.992f) * (1.0f / 0.008f);
+    if (ph >= span)
+        return 0.0f;
+    {
+        f32 u = ph / span;
+        if (crv == 0)
+            return 0.5f * (1.0f + tsin(0.25f + u * 0.5f));
+        if (crv == 1) {
+            f32 w = 1.0f - u;
+            return w <= 0.0005f ? 0.0f : exp2fx(1.85f * log2fx(w));
+        }
+        if (crv == 2) {
+            if (u < 0.35f) return 1.0f;
+            {
+                f32 w = 1.0f - (u - 0.35f) * (1.0f / 0.65f);
+                return w <= 0.0005f ? 0.0f : exp2fx(1.40f * log2fx(w));
+            }
+        }
+        return 1.0f - u;
+    }
+}
+
 f32 fx_pump_eval(f32 ph, f32 ratio, f32 rel_ms, f32 curve)
 {
-    f32 r = clampf(ratio, 1.0f, 20.0f);
-    f32 slope = 1.0f - 1.0f / r;
-    f32 floor_g = clampf(1.0f - slope * 0.96f, 0.03f, 1.0f);
-    f32 rel = clampf(rel_ms, 10.0f, 1000.0f);
-    f32 cp = clampf(curve, 0.0f, 1.0f);
-    f32 span = clampf(0.30f + (rel * (1.0f / 1000.0f)) * 0.65f, 0.30f, 0.95f);
-    f32 hold = 0.04f + cp * 0.14f;
-    if (ph >= 0.992f) {
-        f32 t0 = (ph - 0.992f) * (1.0f / 0.008f);
-        return 1.0f - (1.0f - floor_g) * t0;
-    }
-    if (ph < hold) return floor_g;
-    if (ph < span) {
-        f32 t = (ph - hold) / maxf(0.05f, span - hold);
-        f32 p = 0.65f + cp * 1.45f;
-        f32 u = t <= 0.0005f ? 0.0f : exp2fx(p * log2fx(t));
-        return floor_g + (1.0f - floor_g) * clampf(u, 0.0f, 1.0f);
-    }
-    return 1.0f;
+    f32 depth = clampf((ratio - 1.0f) * (1.0f / 19.0f), 0.0f, 1.0f);
+    f32 span = clampf(rel_ms * 0.001f, 0.15f, 1.0f);
+    int crv = (int)(curve + 0.5f);
+    f32 env;
+    if (crv < 0) crv = 0;
+    if (crv > 3) crv = 3;
+    env = pump_env_eval(ph, span, crv);
+    return clampf(1.0f - env * depth * 0.97f, 0.03f, 1.0f);
 }
 
 H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p)
@@ -299,7 +315,7 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 mix = sc_mx, mix_to = sat(p->mix);
     f32 att = clampf(p->attack_ms, 0.25f, 100.0f);
     f32 rel = clampf(p->release_ms, 10.0f, 1000.0f);
-    f32 curve_p = clampf(p->curve, 0.0f, 1.0f);
+    int crv = (int)(p->curve + 0.5f);
     f32 mode_tgt = p->mode ? 1.0f : 0.0f;
     f32 ka, kr, kg, hpk, xfk;
     f32 slope = 1.0f - 1.0f / ratio;
@@ -307,13 +323,12 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
     f32 bpm = p->bpm > 30.0f ? p->bpm : 120.0f;
     f32 dph = (bpm * (1.0f / 60.0f)) / SRf;
     f32 ph = p->beat_phase >= 0.0f ? p->beat_phase : sc_pump_ph;
-    f32 span = clampf(0.30f + (rel * (1.0f / 1000.0f)) * 0.65f, 0.30f, 0.95f);
-    f32 hold = 0.04f + curve_p * 0.14f;
-    f32 inv_span = 1.0f / maxf(0.05f, span - hold);
-    f32 pow_p = 0.65f + curve_p * 1.45f;
-    f32 floor_g = clampf(1.0f - slope * 0.96f, 0.03f, 1.0f);
+    f32 span = clampf(rel * 0.001f, 0.15f, 1.0f);
+    f32 depth_g = clampf((ratio - 1.0f) * (1.0f / 19.0f), 0.0f, 1.0f) * 0.97f;
     int n;
 
+    if (crv < 0) crv = 0;
+    if (crv > 3) crv = 3;
     if (att != sc_att_c) { sc_att_c = att; sc_ka_c = onepole_k(att * 0.001f, SRf); }
     if (rel != sc_rel_c) { sc_rel_c = rel; sc_kr_c = onepole_k(rel * 0.001f, SRf); }
     if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0015f, SRf);
@@ -336,19 +351,8 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const 
         if ((n & 3) == 0)
             g_fol = (env > thresh && slope > 0.0f) ? exp2fx(-slope * log2fx(env / thresh)) : 1.0f;
 
-        /* 2. PUMP Kickstart curve: 3.8 ms pre-beat dive -> clean hold -> sculpted recovery */
-        if (ph >= 0.992f) {
-            f32 t0 = (ph - 0.992f) * (1.0f / 0.008f);
-            g_pump = 1.0f - (1.0f - floor_g) * t0;
-        } else if (ph < hold) {
-            g_pump = floor_g;
-        } else if (ph < span) {
-            f32 t = (ph - hold) * inv_span;
-            f32 u = t <= 0.0005f ? 0.0f : exp2fx(pow_p * log2fx(t));
-            g_pump = floor_g + (1.0f - floor_g) * clampf(u, 0.0f, 1.0f);
-        } else {
-            g_pump = 1.0f;
-        }
+        /* 2. PUMP Kickstart curve: 3.8 ms pre-beat dive -> exact 4-curve sculpted recovery */
+        g_pump = clampf(1.0f - pump_env_eval(ph, span, crv) * depth_g, 0.03f, 1.0f);
 
         /* 3. Smooth 25 ms mode crossfade + 1.5 ms anti-zipper gain slew */
         xf += (mode_tgt - xf) * xfk;

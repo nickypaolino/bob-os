@@ -684,26 +684,77 @@ int main(int argc, char **argv)
         seq_commit_pat(0);
     }
 
-    /* 16c. Wave 1.2 3-Pill FX | SIDE | MASTER Split + Zero-Pop Switching + Option A MASTER Bus Comp/Rumble */
+    /* 16c. Wave 1.2.1 Compacted SIDECHAIN + Reusable 4-Bay FX/ARP/KEYS/GLO + MASTER W1 Badge + Zero-Pop DSP */
     tap_btn(H1_BTN_HOME);
+    /* Dump 909 PUNCH kick frame (verifies zero dot artifact!) */
+    ui_seq_set_trk(0); step_ms(16);
+    {
+        SeqPat *ep0 = seq_edit_pat(0);
+        uint8_t prev_inst = ep0->trk[0].inst, prev_algo = ep0->trk[0].algo;
+        seq_track_set_inst(ep0, 0, MACH_BD_ANALOG, 0); /* 909 PUNCH */
+        seq_commit_pat(0);
+        eng_post_sq(1, PART(MACH_BD_ANALOG, 0), 0, 60, 127);
+        {
+            int32_t lr0[256 * 2];
+            h1_render(lr0, 256);
+        }
+        step_ms(16);
+        if (outdir) { snprintf(path, sizeof path, "%s/v08_bd_909.ppm", outdir); dump_ppm(path); }
+        eng_post(EV_PANIC, 0); step_ms(200);
+        ep0 = seq_edit_pat(0);
+        seq_track_set_inst(ep0, 0, prev_inst, prev_algo);
+        seq_commit_pat(0);
+    }
+
+    /* Pill 1: FX 4-Bay Segmented Console */
     tap_btn(H1_BTN_FX);
     CHECK(ui_page() == PG_FX && ui_seq_mode() == UISQ_NONE, "Wave 1.2: FXx1 opens FX");
+    h1_encoder(H1_ENC_K1, 18); step_ms(16);      /* TONE +18 (bipolar) */
+    h1_encoder(H1_ENC_K2, 52); step_ms(16);      /* ECHO 52% (unipolar, active focus!) */
+    h1_encoder(H1_ENC_K3, 38); step_ms(16);      /* SPACE 38% (unipolar) */
+    h1_encoder(H1_ENC_K2, 0);  step_ms(16);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_fx.ppm", outdir); dump_ppm(path); }
+    /* Reset FX back to clean 0 */
+    h1_encoder(H1_ENC_K1, -18); h1_encoder(H1_ENC_K2, -52); h1_encoder(H1_ENC_K3, -38); step_ms(16);
+
+    /* Pill 2: Compacted SIDECHAIN — lands on PUMP (SYNC), DRM defaults DRY */
     tap_btn(H1_BTN_FX);
     CHECK(ui_seq_mode() == UISQ_SIDE, "Wave 1.2: FXx2 opens SIDE");
-    tap_key(BK[3]);                              /* select T4 as ghost-key source */
-    CHECK(seq_chain_live()->sc_src == 3u, "Wave 1.2: SIDE BK4 sets universal SC Key T4");
-    /* W2=PUMP auto-arms MIX=80% from 0%; K1 edits CURVE; W3/W4 toggle DRUMS DRY/FX */
-    tap_key(WKEY[1]);                            /* W2 -> PUMP (auto-arms MIX=80%) */
-    h1_encoder(H1_ENC_K1, 15); step_ms(16);      /* K1 -> CURVE */
-    CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->sc[3] == 80u && seq_chain_live()->sc_curve > 50u,
-          "Wave 1.2: SIDE W2 activates PUMP, auto-arms MIX=80%, and K1 adjusts CURVE");
+    CHECK(seq_chain_live()->sc_mode == 1u && eng_sc_drum_fx() == 0,
+          "Wave 1.2: SIDE lands on PUMP (SYNC) with DRM: DRY default");
+    /* BK4 selects KEY T4 + switches to FOLLOW; W1 flips FOLLOW -> PUMP and auto-arms MIX=80% */
+    tap_key(BK[3]);                              /* direct KEY T4 (FOLLOW) */
+    CHECK(seq_chain_live()->sc_src == 3u && seq_chain_live()->sc_mode == 0u,
+          "Wave 1.2: SIDE BK4 selects KEY T4 and switches to FOLLOW");
+    tap_key(WKEY[0]);                            /* W1 -> flips back to SYNC (PUMP) + auto-arms MIX=80% */
+    h1_encoder(H1_ENC_K1, 1); step_ms(220);      /* K1 -> CURVE PUNCH(1) -> HARD(2); wait past 180ms flash */
+    CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->sc[3] == 80u && seq_chain_live()->sc_curve == 2u,
+          "Wave 1.2: SIDE W1 flips to PUMP, auto-arms MIX=80%, and K1 steps discrete CURVE");
+    /* W2 single toggle DRM: DRY -> TO FX -> DRY */
+    tap_key(WKEY[1]);
+    CHECK(eng_sc_drum_fx() == 1, "Wave 1.2: SIDE W2 toggles DRM DRY -> TO FX");
+    tap_key(WKEY[1]); step_ms(220);
+    CHECK(eng_sc_drum_fx() == 0, "Wave 1.2: SIDE W2 toggles DRM TO FX -> DRY");
+    /* ALGORITHM scrolls unified SYNC -> T1..T8 -> SYNC */
+    h1_encoder(H1_ENC_ALGO, 1); step_ms(16);
+    CHECK(seq_chain_live()->sc_mode == 0u && seq_chain_live()->sc_src == 0u,
+          "Wave 1.2: SIDE ALGORITHM scrolls SYNC -> KEY T1");
+    h1_encoder(H1_ENC_ALGO, -1); step_ms(220);
+    CHECK(seq_chain_live()->sc_mode == 1u, "Wave 1.2: SIDE ALGORITHM scrolls KEY T1 -> SYNC");
+    h1_encoder(H1_ENC_K1, -1); step_ms(16);      /* back to PUNCH(1) for clean PNG */
     if (outdir) { snprintf(path, sizeof path, "%s/v08_sidechain.ppm", outdir); dump_ppm(path); }
-    /* FXx3 -> MASTER (Pill 3: Option A Transfer Knee + SC HPF + SSL GR + Sub Pocket) */
+
+    /* Also dump FOLLOW mode with live kick scope */
+    tap_key(BK[0]); step_ms(220);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_sidechain_follow.ppm", outdir); dump_ppm(path); }
+    tap_key(WKEY[0]); step_ms(220);              /* back to PUMP */
+
+    /* Pill 3: MASTER BUS (Option A + W1 key badge inside RUMBLE box) */
     tap_btn(H1_BTN_FX);
     CHECK(ui_seq_mode() == UISQ_MASTER, "Wave 1.2: FXx3 cycles SIDE -> MASTER");
     h1_encoder(H1_ENC_K1, 20); step_ms(16);      /* K1 -> GLUE */
     h1_encoder(H1_ENC_K2, 1);  step_ms(16);      /* K2 -> SC HPF (2->3 = 120HZ) */
-    tap_key(WKEY[0]);                            /* W1 -> RUMBLE ON (55%) */
+    tap_key(WKEY[0]);          step_ms(220);     /* W1 -> RUMBLE ON (55%), wait past flash */
     h1_encoder(H1_ENC_K4, 10); step_ms(16);      /* K4 -> TAIL */
     CHECK(seq_chain_live()->master_glue > 0u && seq_chain_live()->glue_hpf == 3u &&
           seq_chain_live()->rumble == 55u && seq_chain_live()->rumble_tail > 45u,
@@ -712,6 +763,10 @@ int main(int argc, char **argv)
     /* FXx4 -> wraps cleanly back to PG_FX (Pill 1) */
     tap_btn(H1_BTN_FX);
     CHECK(ui_page() == PG_FX && ui_seq_mode() == UISQ_NONE, "Wave 1.2: FXx4 wraps MASTER -> FX cleanly");
+    /* Verify GLO SYS also renders cleanly with reusable 4-Bay Console */
+    tap_btn(H1_BTN_GLO); step_ms(250);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_glo.ppm", outdir); dump_ppm(path); }
+    tap_btn(H1_BTN_HOME);
     /* Verify Wave 1.2 DSP fixes: deep PUMP ducking, zero-pop mode/key/mix switching, clean self-ducked RUMBLE */
     {
         int32_t lr[256 * 2];
@@ -719,9 +774,7 @@ int main(int argc, char **argv)
         f32 min_gr_pump = 1.0f, max_pop_dl = 0.0f;
         int32_t prev_l = 0;
         int bi, i;
-        tap_btn(H1_BTN_FX);                      /* back to SIDE */
-        tap_key(BK[0]);                          /* key = T1 kick */
-        tap_key(WKEY[1]);                        /* PUMP */
+        tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);  /* back to SIDE (already PUMP, MIX=80%) */
         step_ms(16);
         for (bi = 0; bi < 100; bi++) {
             h1_render(lr, 256);
@@ -736,7 +789,7 @@ int main(int argc, char **argv)
         prev_l = lr[255 * 2];
         for (bi = 0; bi < 24; bi++) {
             if (bi == 4)  tap_key(WKEY[0]);      /* PUMP -> FOLLOW mid-chord */
-            if (bi == 8)  tap_key(WKEY[1]);      /* FOLLOW -> PUMP mid-chord */
+            if (bi == 8)  tap_key(WKEY[0]);      /* FOLLOW -> PUMP mid-chord */
             if (bi == 12) tap_key(BK[5]);        /* KEY T1 -> T6 mid-chord (bus crossfade!) */
             if (bi == 16) tap_key(BK[0]);        /* KEY T6 -> T1 mid-chord */
             if (bi == 20) h1_encoder(H1_ENC_K4, -100); /* MIX -> 0% mid-chord */
@@ -750,10 +803,10 @@ int main(int argc, char **argv)
         CHECK(max_pop_dl < 0.08f, "Wave 1.2: Zero-pop FOLLOW<->PUMP, KEY T1<->T6, and MIX->0 switching mid-chord");
         eng_post(EV_PANIC, 0); step_ms(800);
         /* Clean self-ducked RUMBLE test (even with MIX == 0%): audible sub pocket, strictly below kick energy */
-        tap_key(WKEY[0]);                        /* FOLLOW, MIX=0% */
         tap_btn(H1_BTN_FX);                      /* MASTER */
         tap_key(WKEY[0]);                        /* RUMBLE OFF */
         step_ms(16);
+        for (bi = 0; bi < 64; bi++) h1_render(lr, 256); /* drain rumble smoother & buffer to clean dry 0 */
         eng_post_sq(1, 0, 0, 60, 120);
         for (bi = 0; bi < 20; bi++) {
             h1_render(lr, 256);

@@ -237,7 +237,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
 
     if (inst == MACH_BD_ANALOG) {
         /* LOCKED #3: 3D Seismic Bass-Drop Ribbons (5 receding horizon ribbons slamming down!) */
-        f32 swp = vis->k[1], clk = vis->k[2], dec = vis->k[3];
+        f32 swp = vis->k[1], dec = vis->k[3];
         f32 kick_e = maxf(vu, hit_age < 0.45f ? exp2fx(-hit_age * (7.5f - 4.8f * dec)) : 0.0f);
         tick_anim(vis, active_trk, kick_e, 1.0f);
         for (l = 4; l >= 0; l--) {
@@ -257,8 +257,6 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 px = gx; py = gy;
             }
         }
-        if (clk > 0.12f && kick_e > 0.45f)
-            g_disc(cx, by + 18.0f + kick_e * (12.0f + swp * 10.0f), 2.5f + clk * 2.5f * kick_e, kick_e);
 
     } else if (inst == MACH_SD_CLAP) {
         int is_clap = (algo == 3 || algo == 4);
@@ -507,9 +505,6 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             if (i > 0) g_line(px, py, gx, gy, 2.3f, 1.0f);
             px = gx; py = gy;
         }
-        /* Glowing resonance peak handle */
-        g_disc(bx + 6.0f + cut_live * (bw - 12.0f), flr - clampf(0.56f + res * 0.42f, 0.0f, 1.0f) * (bh - 18.0f),
-               3.8f + vu * 1.8f, 1.0f);
 
     } else if (inst == MACH_FM_4OP) {
         /* Full 127-px Digitone 4-Op Routing Blueprint (all 8 topologies + live modulation glow!) */
@@ -842,12 +837,6 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
             if (i > 0) g_line(px, py, gx, gy, 2.3f, intro);
             px = gx; py = gy;
         }
-        /* Glowing peak cutoff orb */
-        {
-            f32 dc_p = (ftype == FLT_DJ) ? (cut_live < 0.5f ? cut_live * 2.0f : (cut_live - 0.5f) * 2.0f) : cut_live;
-            f32 pk_y = lerpf(flr, top_y, clampf(0.60f + res * 0.40f, 0.0f, 1.0f));
-            g_disc(bx + 6.0f + dc_p * (bw - 12.0f), pk_y, 3.8f + act_env * 1.8f, intro);
-        }
         return;
     }
 
@@ -926,17 +915,12 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
         if (rX < xR - 0.5f)
             g_line(rX, yBot, xR, yBot, 2.0f, 0.72f * intro);
 
-        /* Glowing A / D / R node discs! */
-        g_disc(aX, yTop, 3.2f, intro);
-        g_disc(dX, lerpf(yBot, yTop, susL), 2.8f, intro);
-        g_disc(rX, yBot, 2.4f, intro);
-
-        /* Live surfing playhead beam & comet riding Attack -> Decay -> Release! */
+        /* Live surfing playhead beam & square cursor riding Attack -> Decay -> Release! */
         if (act_on && act_env > 0.02f) {
             f32 dot_x = clampf(xL + act_age * 115.0f, xL + 2.0f, rX);
             f32 dot_y = lerpf(yBot, yTop, clampf(act_env, 0.0f, 1.0f));
             g_rect(dot_x - 0.5f, yTop, 1.5f, yBot - yTop, 0.34f * intro);
-            g_disc(dot_x, dot_y, 4.0f, 1.0f);
+            g_rect(dot_x - 3.0f, dot_y - 3.0f, 6.0f, 6.0f, 1.0f);
         }
 
         /* Crisp full-width DRIVE meter matching Studio Scope chrome! */
@@ -994,5 +978,91 @@ SMALL void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32
         f32 dw = absf(depth) * 84.0f;
         f32 x0 = depth >= 0.0f ? 148.0f : (146.0f - dw);
         g_rect(x0, 156.0f, dw, 12.0f, intro);
+    }
+}
+
+/* ---- Reusable Elektron 4-Bay Segmented Console (FX, ARP, KEYS, ALL GLO TABS) ---------- */
+SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 intro, f32 pulse)
+{
+    static const f32 BX[4] = { 8.0f, 66.0f, 124.0f, 182.0f };
+    const f32 bw = 50.0f, by = 52.0f, bh = 126.0f;
+    f32 p_l = clampf(pulse, 0.0f, 1.0f);
+    int col;
+
+    for (col = 0; col < 4; col++) {
+        const UiParamBay *sp = &specs[col];
+        f32 x = BX[col];
+        int hi = (col == active_knob);
+        o_box(x, by, bw, bh, hi ? 1.5f : 1.0f, (hi ? 0.92f : 0.42f) * intro);
+        if (hi)
+            g_rect(x + 14.0f, by + 2.0f, bw - 28.0f, 2.0f, intro);
+
+        if (sp->kind == BAY_BIPOLAR) {
+            f32 v = clampf(sp->val, -1.0f, 1.0f);
+            f32 mid_y = by + 63.0f; /* exact y = 115 */
+            int lit = (int)(absf(v) * 6.0f + 0.5f);
+            int s;
+            g_rect(x + 3.0f, mid_y, bw - 6.0f, 1.0f, 0.45f * intro);
+            for (s = 0; s < 6; s++) {
+                int up_on = (v > 0.01f) && (s < lit);
+                int dn_on = (v < -0.01f) && (s < lit);
+                g_rect(x + 7.0f, mid_y - 10.0f - (f32)s * 9.0f, bw - 14.0f, 6.0f, (up_on ? 0.96f : 0.13f) * intro);
+                g_rect(x + 7.0f, mid_y + 4.0f  + (f32)s * 9.0f, bw - 14.0f, 6.0f, (dn_on ? 0.96f : 0.13f) * intro);
+            }
+            g_text(x + bw - 3.0f, by + 2.5f,        "+", 7.0f, 1.15f, 0.45f * intro, 2);
+            g_text(x + bw - 3.0f, by + bh - 9.0f,   "-", 7.0f, 1.15f, 0.45f * intro, 2);
+        } else if (sp->kind == BAY_UNIPOLAR) {
+            f32 v = clampf(sp->val, 0.0f, 1.0f);
+            int lit = (int)(v * 12.0f + 0.5f);
+            int s;
+            for (s = 0; s < 12; s++) {
+                f32 sy = by + bh - 9.0f - (f32)s * 9.5f;
+                int on = s < lit;
+                int is_top = (s == lit - 1 && lit > 0);
+                f32 br = on ? (is_top ? 1.0f : minf(1.0f, 0.76f + (v > 0.01f ? p_l * 0.18f : 0.0f))) : 0.12f;
+                g_rect(x + 7.0f, sy, bw - 14.0f, 6.5f, br * intro);
+            }
+            if (lit == 0)
+                g_rect(x + 10.0f, by + bh - 6.0f, bw - 20.0f, 2.0f, 0.42f * intro);
+        } else {
+            int n = sp->n_steps >= 2 ? sp->n_steps : 2;
+            int idx = (int)(sp->val + 0.5f);
+            if (idx < 0) idx = 0;
+            if (idx >= n) idx = n - 1;
+            if (n <= 12) {
+                f32 pitch = n == 8 ? 14.0f : minf(18.0f, 106.0f / (f32)(n - 1));
+                f32 span_h = pitch * (f32)(n - 1);
+                f32 y_bot = n == 8 ? (by + bh - 14.0f) : (by + bh * 0.5f + span_h * 0.5f - 2.5f);
+                int st_i;
+                for (st_i = 0; st_i < n; st_i++) {
+                    f32 sy = y_bot - (f32)st_i * pitch;
+                    if (st_i == idx) {
+                        g_rect(x + 6.0f,      sy - 1.0f, bw - 12.0f, 7.0f, 1.0f * intro);
+                        g_rect(x + 2.0f,      sy + 1.0f, 3.0f,       3.0f, 0.90f * intro);
+                        g_rect(x + bw - 5.0f, sy + 1.0f, 3.0f,       3.0f, 0.90f * intro);
+                    } else {
+                        g_rect(x + 14.0f, sy + 1.0f, bw - 28.0f, 3.0f, 0.25f * intro);
+                    }
+                }
+            } else {
+                /* High-count enums (e.g. MIDI CHAN 17): 12 evenly spaced guide ticks + sliding active bar */
+                f32 u = (f32)idx / (f32)(n - 1);
+                f32 sy_a = (by + bh - 13.0f) - u * 106.0f;
+                int g;
+                for (g = 0; g < 12; g++) {
+                    f32 gy = (by + bh - 13.0f) - (f32)g * (106.0f / 11.0f);
+                    g_rect(x + 14.0f, gy + 1.0f, bw - 28.0f, 2.0f, 0.22f * intro);
+                }
+                g_rect(x + 6.0f,      sy_a - 1.0f, bw - 12.0f, 7.0f, 1.0f * intro);
+                g_rect(x + 2.0f,      sy_a + 1.0f, 3.0f,       3.0f, 0.90f * intro);
+                g_rect(x + bw - 5.0f, sy_a + 1.0f, 3.0f,       3.0f, 0.90f * intro);
+            }
+        }
+
+        /* Optional FX pattern-base marker hairline inside bay */
+        if (sp->base_val >= 0.0f && sp->base_val <= 1.0f) {
+            f32 my = (by + bh - 6.0f) - sp->base_val * (bh - 12.0f);
+            g_rect(x + 2.0f, my, bw - 4.0f, 1.5f, 0.85f * intro);
+        }
     }
 }

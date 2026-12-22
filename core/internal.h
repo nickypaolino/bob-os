@@ -400,6 +400,7 @@ f32 fx_glue_gr(void);
 f32 fx_glue_in(void);
 f32 fx_rumble_lvl(void);
 f32 fx_sc_pump_ph(void);
+f32 fx_sc_key_env(void);
 f32 fx_pump_eval(f32 ph, f32 ratio, f32 rel_ms, f32 curve);
 void eng_rumble_set(f32 amt);
 void eng_punch_set(uint8_t mask);
@@ -427,3 +428,12 @@ void ui_seq_pull_inst_vols(void);
 void ui_draw_oled_dashboard(const Vis *v, int active_trk, int chromatic);
 void ui_oled_pulse_hdr(void);
 void ui_oled_tick_pulse(f32 dt);
+
+typedef enum { BAY_UNIPOLAR = 0, BAY_BIPOLAR = 1, BAY_STEPPED = 2 } UiBayKind;
+typedef struct {
+    UiBayKind kind;
+    f32       val;      /* UNIPOLAR: 0..1; BIPOLAR: -1..+1; STEPPED: step index (0..n_steps-1) */
+    int       n_steps;  /* STEPPED: total discrete states (>= 2) */
+    f32       base_val; /* Optional FX pattern-base hairline (0..1); < 0.0f disables */
+} UiParamBay;
+void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 intro, f32 pulse);
