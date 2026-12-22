@@ -120,7 +120,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[NINST]= {"SM", "BD", "SD", "HH", "30", "FM", "VA", "DB", "WV"};
+static const char *const POOL_TAG_NM[NINST]= {"SM", "BD", "SD", "HH", "30", "FM", "VA", "DB", "WV", "PR"};
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
 static UiSeqView uisq;
@@ -1501,7 +1501,8 @@ SMALL void ui_seq_open_pool(int from_home)
         7u, /* FM-4OP -> PADS */
         5u, /* VA-POLY -> LEADS */
         6u, /* DUBCHRD -> CHORD */
-        7u  /* WAVESCW -> PADS */
+        7u, /* WAVESCW -> PADS */
+        3u  /* PERC    -> PERC */
     };
     cancel_live_roll();
     if (uisq.mode == UISQ_POOL && !away) {

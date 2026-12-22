@@ -14,7 +14,8 @@ typedef enum MachineId {
     MACH_VA_POLY,      /* M6: Dual PolyBLEP Saw/PWM Poly + Stereo Dimension Chorus */
     MACH_DUB_CHORD,    /* M7: 1-Slot 4-Note Paraphonic Dub/House Chord Generator */
     MACH_WAVE_SCW,     /* M8: Linearly Interpolated 2D Wavetable + Pitch-Tapered Folder */
-    MACH_COUNT         /* 9 */
+    MACH_PERC,         /* M9: Bridged-T Toms/Congas/Tabla + Modal Wood/Clave + Zap/FM Perc */
+    MACH_COUNT         /* 10 */
 } MachineId;
 
 typedef enum VMode {
@@ -99,4 +100,5 @@ const char *dtsmp_sample_name(int sample_id);
 uint8_t dtsmp_sample_cat(int sample_id);
 const uint8_t *dtsmp_sample_wave(int sample_id);
 int dtsmp_sample_is_scw(int sample_id);
+int dtsmp_sample_is_drum(int sample_id);
 float dtsmp_voice_progress(const struct Voice *v);

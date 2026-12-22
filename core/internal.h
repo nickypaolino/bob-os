@@ -294,7 +294,8 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef mach_dt_smp, mach_bd_analog, mach_sd_clap, mach_hh_metal,
-                     mach_bass_303, mach_fm_4op, mach_va_poly, mach_dub_chord, mach_wave_scw;
+                     mach_bass_303, mach_fm_4op, mach_va_poly, mach_dub_chord, mach_wave_scw,
+                     mach_perc;
 extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i) { return i == MACH_DT_SMP ? (int)SMP_COUNT : NALGO; }

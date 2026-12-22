@@ -357,8 +357,8 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     int inst = PART_INST(part);
     int sample = sample_ov >= 0 ? sample_ov : (int)tr->algo;
     int vmode = (seq == V_SEQ) ? (int)tr->vmode : (int)tr->vmode;
-    int is_scw_smp = (inst == MACH_DT_SMP && dtsmp_sample_is_scw(sample));
-    int drum_bus = (inst != tr->inst ? (int)mach_meta[inst].def_drum_bus : (int)tr->drum_bus) && !is_scw_smp;
+    int smp_drum = (inst == MACH_DT_SMP) ? dtsmp_sample_is_drum(sample) : 1;
+    int drum_bus = (inst != tr->inst ? (int)mach_meta[inst].def_drum_bus : (int)tr->drum_bus) && smp_drum;
     uint8_t vt = (seq == V_SEQ) ? (uint8_t)(VT_SEQ | t) : (uint8_t)t;
     Voice *v = 0;
     f32 was;

@@ -171,3 +171,49 @@ H1_INL f32 zdf_diode4(f32 s[4], f32 x, f32 g, f32 k)
     v = (y2 - s[3]) * a;            y3 = v + s[3]; s[3] = y3 + v;
     return y3;
 }
+
+/* ---- Wave 2 Shared Drum & Sampler Bricks (Plaits-grade bridged-T resonator & Hermite4) ---- */
+
+/* 4-point cubic Hermite interpolation (Catmull-Rom) for pitched SAMPLER playback */
+H1_INL f32 hermite4(f32 y0, f32 y1, f32 y2, f32 y3, f32 t)
+{
+    f32 c0 = y1;
+    f32 c1 = 0.5f * (y2 - y0);
+    f32 c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    f32 c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * t + c2) * t + c1) * t + c0;
+}
+
+/* Self-damped bridged-T / SVF bandpass resonator tick (Plaits AnalogBassDrum / AnalogSnareDrum / PERC).
+ * Retimed to H1_SR_HZ (44,117.65 Hz) via caller's `isr`.
+ * `g` = tan(pi * fc * isr), `k` = 1 / Q (damping); returns bandpass resonance output. */
+H1_INL f32 tbridge_tick(f32 s[2], f32 x, f32 g, f32 k)
+{
+    f32 a1 = 1.0f / (1.0f + g * (g + k));
+    f32 a2 = g * a1;
+    f32 a3 = g * a2;
+    f32 v3 = x - s[1];
+    f32 v1 = a1 * s[0] + a2 * v3;
+    f32 v2 = s[1] + a2 * s[0] + a3 * v3;
+    s[0] = 2.0f * v1 - s[0];
+    s[1] = 2.0f * v2 - s[1];
+    return v1;
+}
+
+/* Fast per-sample damped bridged-T tick using precomputed (a1, a2, a3) from Svf */
+H1_INL f32 tbridge_svf(const Svf *f, f32 s[2], f32 x)
+{
+    f32 v3 = x - s[1];
+    f32 v1 = f->a1 * s[0] + f->a2 * v3;
+    f32 v2 = s[1] + f->a2 * s[0] + f->a3 * v3;
+    s[0] = 2.0f * v1 - s[0];
+    s[1] = 2.0f * v2 - s[1];
+    return v1;
+}
+
+/* Asymmetric diode soft clipper for analog drum punch (Plaits Diode style) */
+H1_INL f32 drum_diode(f32 x)
+{
+    if (x >= 0.0f) return tanh_fast(x * 1.12f) * 0.92f;
+    return tanh_fast(x * 0.88f) * 1.04f;
+}

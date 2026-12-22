@@ -259,8 +259,8 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         }
 
     } else if (inst == MACH_SD_CLAP) {
-        int is_clap = (algo == 3 || algo == 4);
-        int ntaps = (algo == 4) ? 3 : 4;
+        int is_clap = (algo == 2 || algo == 3);
+        int ntaps = (algo == 3) ? 3 : 4;
         f32 snap = vis->k[1], nz = vis->k[2], dec = vis->k[3];
         tick_anim(vis, active_trk, vu, 1.0f);
         if (is_clap) {
@@ -319,8 +319,9 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         tick_anim(vis, active_trk, vu, 0.22f + tune * 0.45f + vu * 0.35f);
 
         if (algo <= 2) {
-            /* 0: 808 HAT, 1: 606 METAL, 2: 909ISH — Closed (tight flat) <-> Open (wide 3D bloom!) */
-            f32 open_a = clampf((dec - 0.22f) * (1.0f / 0.78f), 0.0f, 1.0f);
+            /* 0: 808 CH, 1: 808 OH, 2: RING HAT — Closed (tight flat) <-> Open (wide 3D bloom!) */
+            f32 dec_vis = (algo == 1) ? maxf(dec, 0.62f) : dec;
+            f32 open_a = clampf((dec_vis - 0.22f) * (1.0f / 0.78f), 0.0f, 1.0f);
             f32 wsep = 5.0f + open_a * 28.0f;
             f32 rx_t = 54.0f + open_a * 40.0f + vu * 6.0f;
             f32 ry_t = 6.0f + open_a * 29.0f + vu * (3.0f + open_a * 8.0f);
@@ -375,8 +376,8 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 g_ring(cx, cy, cr, 2.0f, 1.0f);
                 g_disc(cx, cy, 2.8f + vu * 1.8f, 0.52f + 0.48f * vu);
             }
-        } else if (algo == 3) {
-            /* 3: COWBELL — Dual Opposing 540/800 Hz Vertical Gyro Rings + Core Bar + Opposing Waves! */
+        } else if (algo == 5) {
+            /* 5: COWBELL — Dual Opposing 540/800 Hz Vertical Gyro Rings + Core Bar + Opposing Waves! */
             f32 sep_c = 28.0f + rat * 18.0f;
             int side;
             for (side = -1; side <= 1; side += 2) {
@@ -399,8 +400,8 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
             g_rect(cx - 8.0f, cy - 26.0f, 16.0f, 52.0f, 0.24f + 0.54f * vu);
             o_box(cx - 8.0f, cy - 26.0f, 16.0f, 52.0f, 2.0f, 1.0f);
-        } else if (algo == 4) {
-            /* 4: CYMBAL — 3 Concentric Tilted Gimbal Rings + 6 Satellites + Deep Crash Ribbons! */
+        } else if (algo == 3 || algo == 4) {
+            /* 3: RIDE / 4: CRASH — 3 Concentric Tilted Gimbal Rings + 6 Satellites + Deep Crash Ribbons! */
             for (l = 2; l >= 0; l--) {
                 f32 yc = cy + (f32)(l - 1) * 26.0f;
                 f32 px = 0.0f, py = yc;
@@ -425,9 +426,9 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 g_disc(cx + tcos(ac) * rxs, cy + tsin(ac) * (rxs * 0.34f), 2.4f + vu * 1.4f, 0.52f + 0.48f * (0.5f + 0.5f * tsin(ac)));
             }
             g_disc(cx, cy, 5.5f + vu * 2.5f, 1.0f);
-        } else if (algo == 5 || algo == 6) {
-            /* 5: EFM BELL / 6: EFM CLANG — Warped FM Standing-Wave Gyro Loops + FM Horizon Wave! */
-            f32 lobes = (algo == 6 ? 7.0f : 3.0f) + (f32)(int)(rat * 5.0f);
+        } else if (algo == 7) {
+            /* 7: FM BELL — Warped FM Standing-Wave Gyro Loops + FM Horizon Wave! */
+            f32 lobes = 3.0f + (f32)(int)(rat * 5.0f);
             f32 px = 0.0f, py = cy;
             for (i = 0; i <= 44; i++) {
                 f32 u = (f32)i * (1.0f / 44.0f);
@@ -444,7 +445,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 for (i = 0; i <= 48; i++) {
                     f32 a = (f32)i * (1.0f / 48.0f);
                     f32 d = 0.5f + 0.5f * tsin(a);
-                    f32 wp = tsin(a * lobes + spin_ph * (l == 0 ? 0.55f : -0.72f)) * (3.0f + grit * (algo == 6 ? 15.0f : 8.5f)) * live;
+                    f32 wp = tsin(a * lobes + spin_ph * (l == 0 ? 0.55f : -0.72f)) * (3.0f + grit * 9.5f) * live;
                     f32 gx = cx + tcos(a) * (rxf + wp);
                     f32 gy = clampf(cy + tsin(a) * (ryf + wp * 0.5f), by + 5.0f, by + bh - 5.0f);
                     if (i > 0) g_line(px, py, gx, gy, 1.05f + d * 1.3f, (0.26f + 0.74f * d) * (0.48f + 0.52f * live));
@@ -453,7 +454,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
             g_disc(cx, cy, 4.5f + vu * 2.8f, 1.0f);
         } else {
-            /* 7: SHAKER — 3 Silky Horizontal Particle-Wave Streams + 24 Gliding Metallic Beads! */
+            /* 6: SHAKER — 3 Silky Horizontal Particle-Wave Streams + 24 Gliding Metallic Beads! */
             for (l = 0; l < 3; l++) {
                 f32 ys = cy + (f32)(l - 1) * 28.0f;
                 f32 px = 0.0f, py = ys;
@@ -588,6 +589,64 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         }
         /* Crisp bottom MORPH spotlight bar */
         g_rect(bx + 8.0f + mrp * (bw - 48.0f), by + bh - 7.0f, 32.0f, 3.0f, 0.96f);
+
+    } else if (inst == MACH_PERC) {
+        /* Wave 2 M9 PERC: 3D Tuned Membrane Ripples / Modal Wood Bars / Electro Zap Vector */
+        f32 bend = vis->k[1], tone = vis->k[2], dec = vis->k[3];
+        f32 pe = maxf(vu, hit_age < 0.42f ? exp2fx(-hit_age * (7.2f - 4.5f * dec)) : 0.0f);
+        tick_anim(vis, active_trk, pe, 0.85f);
+        if (algo == 3 || algo == 4) {
+            /* CLAVE / WOODBLK: 3 Resonant Modal Bars vibrating proportionally to K3 TONE + hit energy */
+            int nb = (algo == 4) ? 3 : 2;
+            for (l = 0; l < nb; l++) {
+                f32 mw = 36.0f + (f32)(nb - 1 - l) * 14.0f;
+                f32 mh = (bh - 34.0f) * (1.0f - (f32)l * 0.22f) * (0.58f + 0.42f * pe);
+                f32 mx = cx - (f32)(nb - 1) * 34.0f + (f32)l * 68.0f - mw * 0.5f;
+                f32 my = by + bh - 12.0f - mh;
+                g_rect(mx, my, mw, mh, 0.16f + (0.35f + 0.45f * tone) * pe);
+                o_box(mx, my, mw, mh, l == 0 ? 2.0f : 1.3f, 0.55f + 0.45f * pe);
+            }
+        } else if (algo >= 6) {
+            /* ZAP / FM PERC: Steep Exponential Pitch-Dive Laser Sweep + FM Harmonic Ripples */
+            f32 px = 0.0f, py = cy;
+            for (l = 0; l < 2; l++) {
+                f32 alp = l == 0 ? 1.0f : (0.34f + 0.36f * tone);
+                f32 lw = l == 0 ? 2.2f : 1.2f;
+                for (i = 0; i <= 44; i++) {
+                    f32 u = (f32)i * (1.0f / 44.0f);
+                    f32 dive = exp2fx(-u * (2.5f + bend * 5.0f));
+                    f32 env_z = exp2fx(-u * (4.5f - dec * 3.4f));
+                    f32 gx = bx + 8.0f + u * (bw - 16.0f);
+                    f32 osc = tsin(u * (3.0f + (1.0f + bend * 5.0f) * dive) + anim_t * 3.2f + (f32)l * 0.25f);
+                    f32 gy = clampf(cy - osc * (14.0f + 26.0f * pe) * env_z - (dive - 0.35f) * 26.0f * (l == 0 ? 1.0f : 0.4f),
+                                    by + 6.0f, by + bh - 6.0f);
+                    if (i > 0) g_line(px, py, gx, gy, lw, alp);
+                    px = gx; py = gy;
+                }
+            }
+        } else {
+            /* TOM / CONGA / BONGO / TABLA: Concentric Perspective Membrane Rings + Pitch-Bend Curve */
+            for (l = 0; l < 4; l++) {
+                f32 r = 18.0f + (f32)l * 20.0f + pe * (6.0f + bend * 8.0f);
+                f32 ry = r * (0.42f + 0.14f * bend);
+                g_ellipse(cx, cy + 4.0f - pe * 6.0f * (1.0f - (f32)l * 0.2f), r, ry,
+                          l == 0 ? 2.0f : 1.15f, l == 0 ? 0.96f : (0.28f + 0.42f * pe));
+            }
+            {
+                f32 px = 0.0f, py = cy;
+                for (i = 0; i <= 36; i++) {
+                    f32 u = (f32)i * (1.0f / 36.0f);
+                    f32 curv = (algo == 5)
+                        ? (u * (1.0f - u) * 3.6f * bend)
+                        : (exp2fx(-u * 5.0f) * bend);
+                    f32 gx = bx + 10.0f + u * (bw - 20.0f);
+                    f32 gy = clampf(cy + 14.0f - curv * 34.0f - tsin(u * 4.0f - anim_t * 4.0f) * (3.0f + 9.0f * tone) * pe,
+                                    by + 6.0f, by + bh - 6.0f);
+                    if (i > 0) g_line(px, py, gx, gy, 1.8f, 0.55f + 0.45f * pe);
+                    px = gx; py = gy;
+                }
+            }
+        }
 
     } else {
         /* LOCKED Elektron 3D: M8 WAVE-SCW Full 127-px 3-Slice Antialiased 3D Wavetable Horizon! */

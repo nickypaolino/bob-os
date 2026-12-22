@@ -16,6 +16,7 @@ const MachineMeta mach_meta[MACH_COUNT] = {
     /* M6: VA-POLY   */ {VMODE_POLY,        0, 0, 6, { 82, 12, 60, FLT_LP2}, { 4,  96, 44,  0}},
     /* M7: DUB-CHORD */ {VMODE_CHORD1,      0, 0, 6, { 94,  6, 56, FLT_LP2}, { 0,  64, 38,  0}},
     /* M8: WAVE-SCW  */ {VMODE_POLY,        0, 0, 5, { 92,  8, 56, FLT_LP2}, { 4,  96, 36,  0}},
+    /* M9: PERC      */ {VMODE_MONO,        0, 0, 5, {100,  0, 50, FLT_LP2}, { 0,  82, 22,  0}},
 };
 
 /* ---- 64 Curated Factory Sound Pool Presets (100% XIP .rodata — 1,536 B exact!) --------
@@ -25,10 +26,10 @@ const MachineMeta mach_meta[MACH_COUNT] = {
 const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
     /* Bank 0 (01..08): KICKS & SUBS */
     {"909 PUNCH",   MACH_BD_ANALOG,  0, {45, 58, 46, 52}, {100,  0, 50, FLT_LP2}, 82,  0},
-    {"808 DEEP",    MACH_BD_ANALOG,  1, {34, 38, 22, 82}, { 96,  0, 50, FLT_LP2}, 90,  0},
-    {"BERLIN RMBL", MACH_BD_ANALOG,  2, {40, 60, 44, 72}, { 92, 10, 50, FLT_LP2}, 86,  6},
+    {"808 DEEP",    MACH_BD_ANALOG,  1, {34, 42, 24, 78}, { 96,  0, 50, FLT_LP2}, 90,  0},
+    {"808 GLIDE",   MACH_BD_ANALOG,  2, {38, 62, 32, 82}, { 94,  8, 50, FLT_LP2}, 90,  4},
     {"HARD TECH",   MACH_BD_ANALOG,  3, {50, 72, 62, 48}, { 96,  8, 50, FLT_LP2}, 78, 14},
-    {"ACID KNOCK",  MACH_BD_ANALOG,  6, {56, 64, 68, 36}, {100,  0, 50, FLT_LP2}, 70,  8},
+    {"FM PUNCH",    MACH_BD_ANALOG,  4, {52, 66, 58, 44}, {100,  0, 50, FLT_LP2}, 74,  6},
     {"GABBER BD",   MACH_BD_ANALOG,  7, {54, 78, 70, 62}, { 94, 12, 50, FLT_LP2}, 82, 24},
     {"SMP 909 BD",  MACH_DT_SMP,     0, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
     {"SUB DROP",    MACH_DT_SMP,    75, {50,  0, 99,  0}, { 88,  0, 50, FLT_LP2}, 95,  0},
@@ -36,30 +37,30 @@ const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
     /* Bank 1 (09..16): SNARES, RIMS & CLAPS */
     {"909 SNARE",   MACH_SD_CLAP,    0, {44, 42, 60, 48}, {100,  0, 50, FLT_LP2}, 80,  0},
     {"808 SNARE",   MACH_SD_CLAP,    1, {38, 35, 52, 42}, {100,  0, 50, FLT_LP2}, 78,  0},
-    {"TIGHT RIM",   MACH_SD_CLAP,    2, {48, 30, 35, 24}, {100,  0, 50, FLT_LP2}, 62,  0},
-    {"909 CLAP",    MACH_SD_CLAP,    3, {50, 48, 62, 54}, {100,  0, 50, FLT_LP2}, 84,  0},
-    {"808 CLAP",    MACH_SD_CLAP,    4, {46, 44, 58, 46}, {100,  0, 50, FLT_LP2}, 80,  0},
-    {"FAT CRACK",   MACH_SD_CLAP,    5, {40, 52, 70, 52}, { 96,  6, 50, FLT_LP2}, 82, 10},
-    {"ELEC SNARE",  MACH_SD_CLAP,    6, {54, 62, 56, 44}, {100,  0, 50, FLT_LP2}, 76,  6},
-    {"BRUSH SWSH",  MACH_SD_CLAP,    7, {52, 25, 68, 66}, {100,  0, 50, FLT_LP2}, 88,  0},
+    {"909 CLAP",    MACH_SD_CLAP,    2, {50, 48, 62, 54}, {100,  0, 50, FLT_LP2}, 84,  0},
+    {"808 CLAP",    MACH_SD_CLAP,    3, {46, 44, 58, 46}, {100,  0, 50, FLT_LP2}, 80,  0},
+    {"TIGHT RIM",   MACH_SD_CLAP,    4, {48, 30, 35, 24}, {100,  0, 50, FLT_LP2}, 62,  0},
+    {"ELEC SNARE",  MACH_SD_CLAP,    5, {54, 62, 56, 44}, {100,  0, 50, FLT_LP2}, 76,  6},
+    {"FM SNARE",    MACH_SD_CLAP,    6, {48, 56, 62, 48}, {100,  0, 50, FLT_LP2}, 78,  4},
+    {"SNARE+CLAP",  MACH_SD_CLAP,    7, {44, 48, 64, 56}, {100,  0, 50, FLT_LP2}, 84,  4},
 
     /* Bank 2 (17..24): HATS, COWBELL & CYMBALS */
     {"808 CH",      MACH_HH_METAL,   0, {50, 48, 32, 34}, {100,  0, 50, FLT_LP2}, 72,  0},
-    {"808 OH",      MACH_HH_METAL,   0, {50, 48, 32, 74}, {100,  0, 50, FLT_LP2}, 88,  0},
-    {"606 CH",      MACH_HH_METAL,   1, {54, 52, 38, 28}, {100,  0, 50, FLT_LP2}, 68,  0},
+    {"808 OH",      MACH_HH_METAL,   1, {50, 48, 32, 68}, {100,  0, 50, FLT_LP2}, 88,  0},
+    {"RING HAT",    MACH_HH_METAL,   2, {54, 52, 64, 32}, {100,  0, 50, FLT_LP2}, 68,  0},
     {"909 CH SMP",  MACH_DT_SMP,    33, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
     {"909 OH SMP",  MACH_DT_SMP,    42, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
-    {"808 COWBL",   MACH_HH_METAL,   3, {50, 50, 22, 48}, {100,  0, 50, FLT_LP2}, 78,  0},
-    {"EFM BELL",    MACH_HH_METAL,   5, {48, 50, 34, 68}, {100,  0, 50, FLT_LP2}, 88,  0},
-    {"CYMBAL RIDE", MACH_HH_METAL,   4, {46, 56, 32, 78}, {100,  0, 50, FLT_LP2}, 90,  0},
+    {"808 COWBL",   MACH_HH_METAL,   5, {50, 50, 22, 48}, {100,  0, 50, FLT_LP2}, 78,  0},
+    {"FM BELL",     MACH_HH_METAL,   7, {48, 50, 34, 68}, {100,  0, 50, FLT_LP2}, 88,  0},
+    {"RIDE CYM",    MACH_HH_METAL,   3, {46, 56, 32, 74}, {100,  0, 50, FLT_LP2}, 90,  0},
 
     /* Bank 3 (25..32): PERC, TOMS, BREAKS & FX */
-    {"909 LTOM",    MACH_DT_SMP,    56, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
-    {"909 MTOM",    MACH_DT_SMP,    57, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
-    {"808 CONGA",   MACH_DT_SMP,    60, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
-    {"ZAP PERC",    MACH_DT_SMP,    65, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
-    {"EFM CLANG",   MACH_HH_METAL,   6, {44, 58, 56, 54}, { 96,  8, 50, FLT_LP2}, 82,  4},
-    {"SHAKER 16",   MACH_HH_METAL,   7, {52, 44, 28, 36}, {100,  0, 50, FLT_LP2}, 72,  0},
+    {"SYNTH TOM",   MACH_PERC,       0, {42, 54, 44, 58}, {100,  0, 50, FLT_LP2}, 86,  0},
+    {"WARM CONGA",  MACH_PERC,       1, {48, 46, 52, 50}, {100,  0, 50, FLT_LP2}, 82,  0},
+    {"WOODBLOCK",   MACH_PERC,       4, {52, 36, 54, 38}, {100,  0, 50, FLT_LP2}, 74,  0},
+    {"TABLA BEND",  MACH_PERC,       5, {46, 72, 56, 62}, {100,  0, 50, FLT_LP2}, 86,  0},
+    {"LASER ZAP",   MACH_PERC,       6, {56, 78, 60, 46}, {100,  0, 50, FLT_LP2}, 78,  4},
+    {"SHAKER 16",   MACH_HH_METAL,   6, {52, 44, 28, 36}, {100,  0, 50, FLT_LP2}, 72,  0},
     {"AMEN CHOP",   MACH_DT_SMP,    80, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
     {"VOX CHANT",   MACH_DT_SMP,    84, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 95,  0},
 
@@ -113,5 +114,6 @@ const InstDef *const insts[NINST] = {
     &mach_fm_4op,
     &mach_va_poly,
     &mach_dub_chord,
-    &mach_wave_scw
+    &mach_wave_scw,
+    &mach_perc
 };

@@ -66,16 +66,29 @@ int main(int argc, char **argv)
     h1_key(7, 1); step_ms(32);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_bd.ppm", outdir); dump_ppm(path); }
     h1_key(7, 0); step_ms(32);
-    /* Tap BK2 -> T2 SD-CLAP (switch to 909 CLAP to prove 4-tap OLED graphic!) */
-    tap_key(BK[1]); h1_encoder(H1_ENC_ALGO, 3); step_ms(32);
+    /* Tap BK2 -> T2 SNARE (switch to 909 CLAP = algo 2 to prove 4-tap OLED graphic!) */
+    tap_key(BK[1]); h1_encoder(H1_ENC_ALGO, 2); step_ms(32);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_sd.ppm", outdir); dump_ppm(path); }
-    h1_encoder(H1_ENC_ALGO, -3); step_ms(16);
-    /* Tap BK3 -> T3 HH-METL */
+    h1_encoder(H1_ENC_ALGO, -2); step_ms(16);
+    /* Tap BK3 -> T3 METAL */
     tap_key(BK[2]); step_ms(32);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_hh.ppm", outdir); dump_ppm(path); }
     /* Tap BK4 -> T4 DT-SMP (909 OH) */
     tap_key(BK[3]); step_ms(32);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_dtsmp.ppm", outdir); dump_ppm(path); }
+    /* Preview Wave 2 M9 PERC OLED graphic on T4 temporarily, then restore */
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        uint8_t prev_inst = ep->trk[3].inst, prev_algo = ep->trk[3].algo;
+        seq_track_set_inst(ep, 3, MACH_PERC, 5); /* TABLA */
+        seq_commit_pat(0);
+        h1_key(7, 1); step_ms(32);
+        if (outdir) { snprintf(path, sizeof path, "%s/v08_home_perc.ppm", outdir); dump_ppm(path); }
+        h1_key(7, 0); step_ms(16);
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 3, prev_inst, prev_algo);
+        seq_commit_pat(0);
+    }
     /* Return to T1 */
     tap_key(BK[0]); step_ms(32);
 

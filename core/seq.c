@@ -302,9 +302,9 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
 {
     int i;
     if (pat_idx == 1) {
-        /* PAT B: Berlin Rumble Techno (16 steps — BD Rumble + 909 Clap + Choked Hats + 303 Acid + Dub Min7!) */
-        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 2);   /* RUMBLE kick */
-        seq_track_set_inst(p, 1, MACH_SD_CLAP,   3);   /* 909 CLAP */
+        /* PAT B: Berlin Rumble Techno (16 steps — HARD Kick + 909 Clap + Choked Hats + 303 Acid + Dub Min7!) */
+        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 3);   /* HARD techno kick */
+        seq_track_set_inst(p, 1, MACH_SD_CLAP,   2);   /* 909 CLAP */
         p->trk[4].strip.src[1] = 32; p->trk[4].strip.src[2] = 74; p->trk[4].strip.src[3] = 76;
         for (i = 0; i < 16; i += 4) demo_put(p, 0, (uint8_t)i, 60, 127, 4, 0);
         demo_put(p, 1, 4, 60, 120, 4, 0); demo_put(p, 1, 12, 60, 124, 4, 0);
@@ -322,9 +322,9 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         demo_put(p, 6,  2, 60, 112, 6, 0);
         demo_put(p, 6, 11, 58, 104, 6, 0);
     } else if (pat_idx == 2) {
-        /* PAT C: 303 Acid & Classic House Chords (909 Kick + 808 Clap w/ Retrig + 606 Hats + 303 SQR + M1 Organ!) */
-        seq_track_set_inst(p, 1, MACH_SD_CLAP,   4);   /* 808 CLAP */
-        seq_track_set_inst(p, 2, MACH_HH_METAL,  1);   /* 606 METAL */
+        /* PAT C: 303 Acid & Classic House Chords (909 Kick + 808 Clap w/ Retrig + Ring Hat + 303 SQR + M1 Organ!) */
+        seq_track_set_inst(p, 1, MACH_SD_CLAP,   3);   /* 808 CLAP */
+        seq_track_set_inst(p, 2, MACH_HH_METAL,  2);   /* RING HAT */
         seq_track_set_inst(p, 4, MACH_BASS_303,  1);   /* 303 SQR */
         seq_track_set_inst(p, 6, MACH_DUB_CHORD, 6);   /* M1 ORGAN */
         p->trk[4].strip.src[1] = 28; p->trk[4].strip.src[2] = 84; p->trk[4].strip.src[3] = 80;
@@ -347,10 +347,11 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         demo_put(p, 6, 10, 58, 112, 4, 0);
         demo_put(p, 6, 14, 55, 106, 4, 0);
     } else if (pat_idx == 3) {
-        /* PAT D: Electro FM & Wave Showcase (808 Long + Electro Snare + Cowbell + Juno Chords + FM/Wave Arp!) */
-        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 1);   /* 808 LONG */
-        seq_track_set_inst(p, 1, MACH_SD_CLAP,   6);   /* ELECTRO */
-        seq_track_set_inst(p, 2, MACH_HH_METAL,  3);   /* 808 COWBELL */
+        /* PAT D: Electro FM & Wave Showcase (808 + Electro Snare + Cowbell + PERC Tom/Zap + Juno + FM/Wave!) */
+        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 1);   /* 808 */
+        seq_track_set_inst(p, 1, MACH_SD_CLAP,   5);   /* ELECTRO */
+        seq_track_set_inst(p, 2, MACH_HH_METAL,  5);   /* 808 COWBELL */
+        seq_track_set_inst(p, 3, MACH_PERC,      6);   /* ELECTRO ZAP */
         seq_track_set_inst(p, 6, MACH_WAVE_SCW,  2);   /* PPG DIGITAL */
         seq_track_set_inst(p, 7, MACH_FM_4OP,    2);   /* FM BELL PLUCK */
         demo_put(p, 0,  0, 60, 127, 4, 0);

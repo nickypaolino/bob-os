@@ -76,6 +76,16 @@ SMALL int dtsmp_sample_is_scw(int sample_id)
     return sample_id >= (int)ADPCM_COUNT && sample_id < (int)SMP_COUNT;
 }
 
+/* Hardening #1 (ENG_IS_DRUM per sample): hits & breaks = drum; stabs & SCWs = melodic */
+SMALL int dtsmp_sample_is_drum(int sample_id)
+{
+    uint8_t cat;
+    if (sample_id < 0 || sample_id >= (int)ADPCM_COUNT)
+        return 0;
+    cat = adpcm_rom_tab[sample_id].cat;
+    return cat != SMP_CAT_STAB && cat != SMP_CAT_SCW;
+}
+
 SMALL float dtsmp_voice_progress(const Voice *v)
 {
     if (!v || !v->stage)
@@ -168,7 +178,7 @@ static void dtsmp_note(Voice *v, const Blk *b)
         int32_t pred = 0, idx = (int32_t)e->idx0;
         int32_t start_pred = 0, start_idx = (int32_t)e->idx0;
         uint32_t pos = 0u;
-        f32 s0 = 0.0f, s1 = 0.0f;
+        f32 s0 = 0.0f, s1 = 0.0f, s2 = 0.0f;
         if (start + 4u > len)
             start = len > 4u ? len - 4u : 0u;
         /* LEN 0..98 = 5%..99%, 99 = FULL (100% one-shot), 100 = LOOP */
@@ -205,6 +215,10 @@ static void dtsmp_note(Voice *v, const Blk *b)
             s1 = ima_step_sram(rom_nibble(e, pos), &pred, &idx);
             pos++;
         }
+        if (pos < end_i) {
+            s2 = ima_step_sram(rom_nibble(e, pos), &pred, &idx);
+            pos++;
+        }
         v->q[0] = pos;                           /* next ROM sample index to decode */
         v->q[1] = 0u;                            /* frac_q16 */
         v->q[2] = end_i;
@@ -212,8 +226,11 @@ static void dtsmp_note(Voice *v, const Blk *b)
         v->u[0] = (uint32_t)pred;
         v->u[1] = (uint32_t)idx;
         v->u[2] = len;
-        v->s[0] = s0;
-        v->s[1] = s1;
+        v->s[0] = s0;                            /* Hermite y1 */
+        v->s[1] = s1;                            /* Hermite y2 */
+        v->s[10] = s0;                           /* Hermite y0 (primed to y1 for zero startup transient) */
+        v->s[11] = s2;                           /* Hermite y3 (lookahead) */
+        v->s[12] = 0.0f;                         /* SP-1200 crush reconstruction LP state */
         v->s[3] = s0;                            /* srr_hold primed to sample 0 */
         v->s[5] = (f32)start_pred;               /* IMA pred at START (for clickless [START..END] looping) */
         v->s[6] = (f32)start_idx;                /* IMA idx at START */
@@ -273,7 +290,7 @@ void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
 
         if (inc_q16 < 256u) inc_q16 = 256u;
         if (inc_q16 > 190000u) inc_q16 = 190000u; /* <= 93 nibbles per CTRL=32 block (fits in 48 B!) */
-        need = ((v->q[1] + inc_q16 * (uint32_t)CTRL) >> 16) + 1u;
+        need = ((v->q[1] + inc_q16 * (uint32_t)CTRL) >> 16) + 2u;
         if (need > max_nibs) need = max_nibs;
 
         j->adpcm_inc = inc_q16;
@@ -335,14 +352,17 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 q_steps = 4096.0f, iq_steps = 1.0f / 4096.0f;
     f32 srr_ph = v->s[2];
     f32 srr_hold = v->s[3];
+    f32 srr_lp = v->s[12];
+    f32 srr_lpk = use_crush ? clampf(0.18f + 0.72f * srr_inc, 0.18f, 0.92f) : 1.0f;
     int i;
 
     if (use_crush) {
-        /* K4 BIT/SRR: 1..100% -> 12-bit down to 3-bit quantization + smooth SRR decimation */
+        /* K4 BIT/SRR: SP-1200-style 12-bit down to 3.5-bit quantization + smooth SRR decimation */
         f32 bits = 12.0f - bit_k * 8.5f;
         q_steps = exp2fx(bits);
         iq_steps = 1.0f / q_steps;
         srr_inc = exp2fx(-bit_k * 4.5f);         /* 1.0 down to ~0.044x sample rate */
+        srr_lpk = clampf(0.22f + 0.68f * srr_inc, 0.22f, 0.92f);
     }
 
     if (v->flags & VF_IS_SCW) {
@@ -366,21 +386,24 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         }
         for (i = 0; i < n; i++) {
             uint32_t i0 = (pos >> 16) & (SCW_LEN - 1u);
+            uint32_t im1 = (i0 - 1u) & (SCW_LEN - 1u);
             uint32_t i1 = (i0 + 1u) & (SCW_LEN - 1u);
+            uint32_t i2 = (i0 + 2u) & (SCW_LEN - 1u);
             f32 fr = (f32)(pos & 0xFFFFu) * (1.0f / 65536.0f);
-            f32 a = (f32)tbl[i0] * (1.0f / 32768.0f);
-            f32 c = (f32)tbl[i1] * (1.0f / 32768.0f);
-            f32 sig = a + (c - a) * fr;
+            f32 sig = hermite4((f32)tbl[im1] * (1.0f / 32768.0f), (f32)tbl[i0] * (1.0f / 32768.0f),
+                               (f32)tbl[i1] * (1.0f / 32768.0f), (f32)tbl[i2] * (1.0f / 32768.0f), fr);
             pos += inc;
             while (pos >= (SCW_LEN << 16))
                 pos -= (SCW_LEN << 16);          /* exact fractional wrap */
             if (use_det) {
                 uint32_t j0 = (pos2 >> 16) & (SCW_LEN - 1u);
+                uint32_t jm1 = (j0 - 1u) & (SCW_LEN - 1u);
                 uint32_t j1 = (j0 + 1u) & (SCW_LEN - 1u);
+                uint32_t j2 = (j0 + 2u) & (SCW_LEN - 1u);
                 f32 fr2 = (f32)(pos2 & 0xFFFFu) * (1.0f / 65536.0f);
-                f32 a2 = (f32)tbl[j0] * (1.0f / 32768.0f);
-                f32 c2 = (f32)tbl[j1] * (1.0f / 32768.0f);
-                sig = (sig + det_w * (a2 + (c2 - a2) * fr2)) * det_norm;
+                f32 s2 = hermite4((f32)tbl[jm1] * (1.0f / 32768.0f), (f32)tbl[j0] * (1.0f / 32768.0f),
+                                  (f32)tbl[j1] * (1.0f / 32768.0f), (f32)tbl[j2] * (1.0f / 32768.0f), fr2);
+                sig = (sig + det_w * s2) * det_norm;
                 pos2 += inc2;
                 while (pos2 >= (SCW_LEN << 16))
                     pos2 -= (SCW_LEN << 16);
@@ -396,7 +419,8 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                     srr_ph -= (f32)ifloor(srr_ph);
                     srr_hold = (f32)ifloor(sig * q_steps + 0.5f) * iq_steps;
                 }
-                sig = srr_hold;
+                srr_lp += (srr_hold - srr_lp) * srr_lpk;
+                sig = srr_lp;
             }
             out[i] = sig;                        /* overwrite vt[i], never += */
         }
@@ -405,10 +429,11 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         v->ph[0] = sub_ph;
         v->s[2] = srr_ph;
         v->s[3] = srr_hold;
+        v->s[12] = absf(srr_lp) < 1.0e-7f ? 0.0f : srr_lp;
         return;
     }
 
-    /* 4-bit IMA ADPCM decode strictly from SRAM VJob.adpcm[] */
+    /* 4-bit IMA ADPCM decode strictly from SRAM VJob.adpcm[] w/ 4-point Cubic Hermite interpolation */
     {
         uint32_t pos = v->q[0];
         uint32_t frac = v->q[1];
@@ -416,14 +441,15 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         uint32_t loop_pt = v->q[3];
         int32_t pred = (int32_t)v->u[0];
         int32_t idx = (int32_t)v->u[1];
-        f32 s0 = v->s[0], s1 = v->s[1], len_g = v->s[4], fin = v->s[7];
+        f32 y0 = v->s[10], y1 = v->s[0], y2 = v->s[1], y3 = v->s[11];
+        f32 len_g = v->s[4], fin = v->s[7];
         uint32_t avail = j->adpcm_avail;
         uint32_t rd = 0u;
         int loop_on = (v->flags & VF_LOOP) != 0u;
 
         for (i = 0; i < n; i++) {
             f32 fr = (f32)(frac & 0xFFFFu) * (1.0f / 65536.0f);
-            f32 sig = (s0 + (s1 - s0) * fr) * len_g * fin;
+            f32 sig = hermite4(y0, y1, y2, y3, fr) * len_g * fin;
             if (fin < 1.0f) {
                 fin += 0.032f;
                 if (fin > 1.0f) fin = 1.0f;
@@ -431,7 +457,9 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
             frac += inc;
             while (frac >= 65536u) {
                 frac -= 65536u;
-                s0 = s1;
+                y0 = y1;
+                y1 = y2;
+                y2 = y3;
                 if (rd < avail) {
                     uint8_t byte = j->adpcm[rd >> 1];
                     uint8_t nib = (rd & 1u) ? (uint8_t)((byte >> 4) & 0x0Fu) : (uint8_t)(byte & 0x0Fu);
@@ -440,15 +468,15 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                         idx = j->adpcm_loop_idx;
                         pos = loop_pt;
                     }
-                    s1 = ima_step_sram(nib, &pred, &idx);
+                    y3 = ima_step_sram(nib, &pred, &idx);
                     rd++;
                     pos++;
                 } else {
-                    s1 = 0.0f;
+                    y3 = 0.0f;
                     len_g *= 0.94f;
                     if (len_g < 1e-4f) {
                         len_g = 0.0f;
-                        s0 = 0.0f;
+                        y0 = y1 = y2 = 0.0f;
                     }
                 }
             }
@@ -463,7 +491,8 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                     srr_ph -= (f32)ifloor(srr_ph);
                     srr_hold = (f32)ifloor(sig * q_steps + 0.5f) * iq_steps;
                 }
-                sig = srr_hold;
+                srr_lp += (srr_hold - srr_lp) * srr_lpk;
+                sig = srr_lp;
             }
             out[i] = sig;                        /* overwrite vt[i], never += */
         }
@@ -471,13 +500,16 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         v->q[1] = frac;
         v->u[0] = (uint32_t)pred;
         v->u[1] = (uint32_t)idx;
-        v->s[0] = s0;
-        v->s[1] = s1;
+        v->s[10] = y0;
+        v->s[0] = y1;
+        v->s[1] = y2;
+        v->s[11] = y3;
         v->s[2] = srr_ph;
         v->s[3] = srr_hold;
         v->s[4] = len_g;
         v->s[7] = fin;
-        if (!loop_on && rd >= avail && len_g == 0.0f && s0 == 0.0f && s1 == 0.0f) {
+        v->s[12] = absf(srr_lp) < 1.0e-7f ? 0.0f : srr_lp;
+        if (!loop_on && rd >= avail && len_g == 0.0f && y1 == 0.0f && y2 == 0.0f) {
             v->gate = 0;
             v->stage = 4;
             v->env = 0.0f;

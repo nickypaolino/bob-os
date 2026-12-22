@@ -222,10 +222,12 @@ int main(void)
         CHECK(max_dj_step < 0.08f && nans == 0, "DJ filter sweep across 44..56 is click-free (no deadband pop)");
     }
 
-    /* 6. Milestone 2 Drum Synth Engines (M1: BD-ANLG, M2: SD-CLAP, M3: HH-METL) — all 24 variants */
+    /* 6. Wave 2 Drum & Perc Synth Engines (KICK, SNARE, METAL, PERC) — all 32 variants */
     {
-        int mi, al, bad_drums = 0, drum_nans = 0;
-        for (mi = MACH_BD_ANALOG; mi <= MACH_HH_METAL; mi++) {
+        static const uint8_t W2_MACH[4] = {MACH_BD_ANALOG, MACH_SD_CLAP, MACH_HH_METAL, MACH_PERC};
+        int idx_m, al, bad_drums = 0, drum_nans = 0;
+        for (idx_m = 0; idx_m < 4; idx_m++) {
+            int mi = (int)W2_MACH[idx_m];
             for (al = 0; al < NALGO; al++) {
                 SeqPat *ep;
                 float pk;
@@ -246,28 +248,32 @@ int main(void)
                 }
             }
         }
-        CHECK(bad_drums == 0 && drum_nans == 0, "All 24 M1/M2/M3 drum synth variants render cleanly (zero NaN)");
+        CHECK(bad_drums == 0 && drum_nans == 0, "All 32 Wave 2 KICK/SNARE/METAL/PERC variants render cleanly (zero NaN)");
+        CHECK(mach_meta[MACH_BD_ANALOG].def_drum_bus == 1 && mach_meta[MACH_SD_CLAP].def_drum_bus == 1 &&
+              mach_meta[MACH_HH_METAL].def_drum_bus == 1 && mach_meta[MACH_PERC].def_drum_bus == 0 &&
+              dtsmp_sample_is_drum(0) == 1 && dtsmp_sample_is_drum((int)ADPCM_COUNT) == 0,
+              "ENG_IS_DRUM per-sound defaults (KICK/SNARE/METAL=1, PERC=0, SAMPLER per-sample)");
     }
 
-    /* 7. M2 SD-CLAP 4-tap 11 ms clap burst verification + M3 EFM max-grit boundedness */
+    /* 7. SNARE 909 CLAP 4-tap burst verification + METAL FM BELL max-grit boundedness */
     {
         SeqPat *ep;
         float pk_early, pk_tap3, pk_efm;
         int nans = 0;
         settle();
         ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 0, MACH_SD_CLAP, 3); /* 909 CLAP */
+        seq_track_set_inst(ep, 0, MACH_SD_CLAP, 2); /* 909 CLAP */
         ep->trk[0].level = 100;
         seq_commit_pat(0);
         eng_post_note(1, 60, 127, 0);
         pk_early = render_peak_and_dc(3, 0, &nans);  /* ~17 ms (taps 0..1) */
         pk_tap3  = render_peak_and_dc(6, 0, &nans);  /* ~17..52 ms (taps 2..3 + bloom) */
         eng_post_note(0, 60, 0, 0);
-        CHECK(pk_early > 0.04f && pk_tap3 > 0.04f && nans == 0, "909 CLAP 4-tap 11 ms bursts sustain across 0..52 ms");
+        CHECK(pk_early > 0.04f && pk_tap3 > 0.04f && nans == 0, "909 CLAP 4-tap bursts sustain across 0..52 ms");
 
         settle();
         ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 0, MACH_HH_METAL, 6); /* EFM CLANG */
+        seq_track_set_inst(ep, 0, MACH_HH_METAL, 7); /* FM BELL */
         ep->trk[0].strip.src[0] = 100;
         ep->trk[0].strip.src[1] = 100;
         ep->trk[0].strip.src[2] = 100;               /* MAX GRIT/FEEDBACK */
@@ -276,7 +282,7 @@ int main(void)
         eng_post_note(1, 72, 127, 0);
         pk_efm = render_peak_and_dc(30, 0, &nans);
         eng_post_note(0, 72, 0, 0);
-        CHECK(pk_efm > 0.04f && pk_efm <= 0.999f && nans == 0, "M3 EFM CLANG at max grit/feedback stays bounded (wrapped sin_turns)");
+        CHECK(pk_efm > 0.04f && pk_efm <= 0.999f && nans == 0, "METAL FM BELL at max grit/feedback stays bounded (wrapped tsin)");
     }
 
     /* 8. High-speed LFO (SPEED=100, DEPTH=100) + LP4 high RESO (85%) zero-clipping smoothness */
