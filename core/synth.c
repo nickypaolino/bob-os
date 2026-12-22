@@ -538,9 +538,9 @@ static void voice_on(int note, int vel)
 
 static void voice_off(int note)
 {
-    int i, t = (int)(st.active_trk & 7u);
+    int i;
     for (i = 0; i < NVOICE; i++)
-        if (voices[i].stage && voices[i].gate && !voices[i].seq && voices[i].note == note && (voices[i].trk & 7u) == (uint8_t)t) {
+        if (voices[i].stage && voices[i].gate && !voices[i].seq && voices[i].note == note) {
             voices[i].gate = 0;
             voices[i].stage = 4;
         }

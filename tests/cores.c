@@ -161,7 +161,9 @@ static void play(void)
             h1_encoder(H1_ENC_ALGO, 1);
             run(6);
         }
+        h1_button(H1_BTN_EDIT, 1);
         h1_encoder(H1_ENC_PRESET, 1);
+        h1_button(H1_BTN_EDIT, 0);
         run(12);
     }
     /* LAYERS: a loop of four instruments, then a key held over it */
@@ -171,7 +173,9 @@ static void play(void)
     h1_button(H1_BTN_SEQ, 0);
     run(6);
     for (inst = 0; inst < 4; inst++) {
+        h1_button(H1_BTN_EDIT, 1);
         h1_encoder(H1_ENC_PRESET, 3);
+        h1_button(H1_BTN_EDIT, 0);
         h1_encoder(H1_ENC_ALGO, inst + 1);
         run(60);
         tap(H1_BTN_REC);

@@ -653,8 +653,15 @@ SMALL void h1_button(int btn, int down)
                 ui_seq_pat_fx_reload();
                 return;
             }
-            if (page != PG_HOME) { page = PG_HOME; st.hud = 0; mark_dirty(); }
-            else { st.hud ^= 1; mark_dirty(); }
+            if (page != PG_HOME) {
+                if (ui_seq_away()) ui_seq_return();
+                page = PG_HOME;
+                st.hud = 0;
+                mark_dirty();
+            } else {
+                st.hud ^= 1;
+                mark_dirty();
+            }
         }
         return;
     }
@@ -854,12 +861,15 @@ SMALL static void set_track_machine(int ni)
 {
     uint8_t p = ui_seq_pat(), t = st.active_trk & 7u;
     SeqPat *ep = seq_edit_pat(p);
+    char tb[24], *d;
     ni = (ni % NINST + NINST) % NINST;
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
     sync_hand_from_track();
-    toast(insts[ni]->name, 0, 0, 0);
+    d = put_s(tb, "T"); d = put_i(d, (int)t + 1);
+    d = put_s(d, " "); put_s(d, insts[ni]->name);
+    toast(tb, 0, 0, 0);
     mark_dirty();
 }
 
@@ -927,7 +937,26 @@ SMALL void h1_encoder(int enc, int d)
     }
     switch (enc) {
     case H1_ENC_PRESET:
-        set_track_machine((int)st.inst + d);
+        if (btn_held & (1u << H1_BTN_EDIT)) {
+            /* Hold EDIT + M3 (PRESETS) = Swap Active Track Machine everywhere */
+            btn_fired[H1_BTN_EDIT] = 1;
+            set_track_machine((int)st.inst + d);
+        } else {
+            /* M3 (PRESETS) = Switch Active Track T1..T8 everywhere */
+            int cur = (int)(st.active_trk & 7u);
+            int nt = iclamp(cur + d, 0, NTRK - 1);
+            if (nt != cur) {
+                const SeqTrack *tr;
+                char tb[24], *p;
+                ui_seq_set_trk((uint8_t)nt);
+                sync_hand_from_track();
+                tr = &seq_live_pat(ui_seq_pat())->trk[nt];
+                p = put_s(tb, "T"); p = put_i(p, nt + 1);
+                p = put_s(p, " "); put_s(p, h1_algo_name(tr->inst, tr->algo));
+                toast(tb, 0, 0, 0);
+                mark_dirty();
+            }
+        }
         break;
     case H1_ENC_ALGO: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
@@ -978,7 +1007,12 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     d = buf[enc]; d[0] = 0; tx = d;
     switch (enc) {
     case H1_ENC_PRESET:
-        v = tr->inst; b = NINST - 1; nm = "PRESETS"; tx = insts[tr->inst]->name;
+        if (btn_held & (1u << H1_BTN_EDIT)) {
+            v = tr->inst; b = NINST - 1; nm = "MACHINE"; tx = insts[tr->inst]->name;
+        } else {
+            v = (int)(st.active_trk & 7u) + 1; a = 1; b = NTRK; nm = "TRACK";
+            put_i(put_s(d, "T"), v);
+        }
         break;
     case H1_ENC_ALGO:
         v = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = h1_algo_name(tr->inst, tr->algo);
@@ -1014,7 +1048,16 @@ SMALL void h1_control_set(int enc, int v)
         return;
     }
     switch (enc) {
-    case H1_ENC_PRESET: set_track_machine(iclamp(v, 0, NINST - 1)); break;
+    case H1_ENC_PRESET:
+        if (btn_held & (1u << H1_BTN_EDIT)) {
+            btn_fired[H1_BTN_EDIT] = 1;
+            set_track_machine(iclamp(v, 0, NINST - 1));
+        } else {
+            ui_seq_set_trk((uint8_t)iclamp(v - 1, 0, NTRK - 1));
+            sync_hand_from_track();
+            mark_dirty();
+        }
+        break;
     case H1_ENC_ALGO: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
         set_track_algo(iclamp(v, 0, NALGOS(tr->inst) - 1));

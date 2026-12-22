@@ -81,7 +81,9 @@ static Heard take(int kind, int i, int v)
     h1_init(44100);
     ms = 0;
     last_l = 0;
+    h1_button(H1_BTN_EDIT, 1);
     h1_control_set(H1_ENC_PRESET, i);
+    h1_button(H1_BTN_EDIT, 0);
     if (kind != T_TURNED)
         set_vol_now(v);
     go(300);

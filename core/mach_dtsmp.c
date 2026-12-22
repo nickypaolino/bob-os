@@ -282,6 +282,13 @@ void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
             v->flags |= VF_LOOP;
             end_i = e->len;
             v->q[2] = end_i;
+            if (v->s[8] > 0.5f) {
+                j->adpcm_loop_pred = (int16_t)(int32_t)v->s[5];
+                j->adpcm_loop_idx = (uint8_t)iclamp((int)v->s[6], 0, 88);
+            } else {
+                j->adpcm_loop_pred = e->loop_pred;
+                j->adpcm_loop_idx = e->loop_idx;
+            }
         } else {
             v->flags &= (uint8_t)~VF_LOOP;
         }
@@ -291,16 +298,6 @@ void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
             if (pos >= end_i) {
                 if (loop_on && end_i > loop_pt + 2u) {
                     pos = loop_pt;
-                    if (j->adpcm_loop_at == 0xFFu) {
-                        j->adpcm_loop_at = (uint8_t)k;
-                        if (v->s[8] > 0.5f) {
-                            j->adpcm_loop_pred = (int16_t)(int32_t)v->s[5];
-                            j->adpcm_loop_idx = (uint8_t)iclamp((int)v->s[6], 0, 88);
-                        } else {
-                            j->adpcm_loop_pred = e->loop_pred;
-                            j->adpcm_loop_idx = e->loop_idx;
-                        }
-                    }
                 } else {
                     break;
                 }
@@ -380,7 +377,6 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         int32_t idx = (int32_t)v->u[1];
         f32 s0 = v->s[0], s1 = v->s[1], len_g = v->s[4], fin = v->s[7];
         uint32_t avail = j->adpcm_avail;
-        uint32_t loop_at = j->adpcm_loop_at;
         uint32_t rd = 0u;
         int loop_on = (v->flags & VF_LOOP) != 0u;
 
@@ -398,7 +394,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                 if (rd < avail) {
                     uint8_t byte = j->adpcm[rd >> 1];
                     uint8_t nib = (rd & 1u) ? (uint8_t)((byte >> 4) & 0x0Fu) : (uint8_t)(byte & 0x0Fu);
-                    if (rd == loop_at) {
+                    if (pos >= end_i && loop_on && end_i > loop_pt + 2u) {
                         pred = j->adpcm_loop_pred;
                         idx = j->adpcm_loop_idx;
                         pos = loop_pt;
@@ -406,8 +402,6 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                     s1 = ima_step_sram(nib, &pred, &idx);
                     rd++;
                     pos++;
-                    if (pos >= end_i && loop_on && end_i > loop_pt + 2u)
-                        pos = loop_pt;
                 } else {
                     s1 = 0.0f;
                     len_g *= 0.94f;

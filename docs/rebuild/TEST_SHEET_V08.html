@@ -158,7 +158,7 @@
       <div class="mknobs">
         <div class="mknob"><span class="mk-id">M1</span><span class="mk-name">MASTER</span><span class="mk-desc">Global Master Volume (Hold EDIT + M1 = Track Vol)</span></div>
         <div class="mknob"><span class="mk-id">M2</span><span class="mk-name">SELECT</span><span class="mk-desc">Active Track Volume everywhere (TRIG: Step cursor)</span></div>
-        <div class="mknob"><span class="mk-id">M3</span><span class="mk-name">PRESETS</span><span class="mk-desc">HOME: Track Machine &middot; SEQ/TRACKS: Track T1..T8</span></div>
+        <div class="mknob"><span class="mk-id">M3</span><span class="mk-name">PRESETS</span><span class="mk-desc">Switch Track T1..T8 EVERYWHERE &middot; Hold EDIT + M3 = Swap Machine</span></div>
         <div class="mknob"><span class="mk-id">M4</span><span class="mk-name">ALGORITHM</span><span class="mk-desc">Sample (001..117) or Synth Sub-Algo (1..8)</span></div>
       </div>
       <div class="kbd-wrap">
@@ -233,9 +233,9 @@
         <div class="howto-box">
           <h3>How to Switch Tracks (T1..T8) — 3 Exact Ways</h3>
           <ul>
-            <li><b>In GRID (fastest):</b> Press <kbd>SEQ</kbd> &rarr; tap black key <kbd>BK1</kbd>..<kbd>BK8</kbd> (e.g., <kbd>BK6</kbd> = 6th black key from left = <b>Track 6 POLY</b>). Press <kbd>HOME</kbd> if you want the 27-key dashboard on that track.</li>
-            <li><b>In GRID (encoder):</b> Turn <kbd>M3 (PRESETS)</kbd> to step <code>T1</code>..<code>T8</code>.</li>
-            <li><b>TRACKS Mixer:</b> Press <kbd>SEL</kbd> (opens <code>TRACKS</code> with <code>LEVEL / PAN / SPACE / ECHO</code>) &rarr; tap white key <kbd>W1</kbd>..<kbd>W8</kbd> &rarr; press <kbd>HOME</kbd>.</li>
+            <li><b>Anywhere (single-knob!):</b> Turn <kbd>M3 (PRESETS)</kbd> on <b>ANY page</b> (<code>HOME</code>, <code>FLTR</code>, <code>AMP</code>, <code>LFO</code>, <code>SEQ</code>, <code>TRACKS</code>) to step <code>T1</code>..<code>T8</code>!</li>
+            <li><b>In GRID (1-tap):</b> Press <kbd>SEQ</kbd> &rarr; tap black key <kbd>BK1</kbd>..<kbd>BK8</kbd> (e.g., <kbd>BK6</kbd> = <b>Track 6 POLY</b>).</li>
+            <li><b>Swap a Track's Machine Engine:</b> <b>Hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> on ANY page (prevents accidental swaps during a jam!).</li>
           </ul>
         </div>
         <div class="howto-box">
@@ -243,6 +243,7 @@
           <ul>
             <li><b>Auto Fresh-Flash First-Open Reset:</b> Every new commit build carries a unique firmware stamp — flashing automatically clears stale NVS tracks/settings/songs and boots straight into the pristine V08 Digitakt 8-track kit (no manual reset needed!). Same-build reboots still save/restore normally.</li>
             <li><b>Ironclad <code>SEQ &rarr; GRID</code> Law:</b> Pressing <kbd>SEQ</kbd> from ANY other page (<code>HOME</code>, <code>FLTR</code>, <code>AMP</code>, <code>LFO</code>, <code>FX</code>, <code>GLO</code>, <code>ARP</code>, <code>TRACKS</code>, <code>SONGS</code>, <code>SIDE</code>, <code>TRIG</code>) ALWAYS lands on <code>STEP GRID</code> — never accidentally jumps into <code>EUCLID</code> or <code>PATTERN</code>!</li>
+            <li><b>Option A Unified <code>M3 (PRESETS)</code> Law:</b> Bare <kbd>M3 (PRESETS)</kbd> ALWAYS switches Track <code>T1..T8</code> on every screen (safe no-op on <code>SONGS</code>); <b>Hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> swaps the track's Machine Engine (<code>DT-SMP..WAVESCW</code>) everywhere!</li>
             <li><b>OLED Draw Speed &amp; Audio Polish:</b> Fast <code>g_rect()</code>/<code>g_vspan()</code> drawing (~2–3 ms), calibrated V07 headphone gain, clickless <code>K4 TYPE</code> filter switching, smooth LFO cap, clickless <code>START..END</code> sample loop, and endless <code>ENV</code> <code>FLTR &harr; AMP</code> rotation.</li>
           </ul>
         </div>
@@ -294,11 +295,11 @@
           <div class="exp"><b>What should happen:</b> Smooth 6-voice polyphonic saw chord plays cleanly over the kick beat (comfortable volume, zero crackling). PERF HUD shows <code>C2</code>, <code>O0</code> (zero overruns), much faster <code>D</code> and higher <code>F</code> than before! Jot your <code>F / A / O / D / S</code> numbers in the note box below.</div>
         </li>
         <li>
-          <div class="act">Test the <b>Oscilloscope draw speed</b> on a synth machine: turn <kbd>M3 (PRESETS)</kbd> to <code>VA-POLY</code> on Track 6, hold 6 white keys for 2 seconds, and note <code>F</code> and <code>D</code> in the PERF HUD. Then press <kbd>PLAY</kbd> to stop and <b>hold <kbd>GLO</kbd> + tap <kbd>EDIT</kbd></b> to hide the PERF HUD.</div>
-          <div class="exp"><b>What should happen:</b> Live oscilloscope + spectrum bars animate smoothly with <code>D</code> slashed way down from 25.5 ms (near 50–60 FPS with <code>O0</code>!).</div>
+          <div class="act">Test the <b>Oscilloscope draw speed</b> on a synth machine: <b>hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> to <code>VA-POLY</code> on Track 6, hold 6 white keys for 2 seconds, and note <code>F</code> and <code>D</code> in the PERF HUD. Then press <kbd>PLAY</kbd> to stop and <b>hold <kbd>GLO</kbd> + tap <kbd>EDIT</kbd></b> to hide the PERF HUD.</div>
+          <div class="exp"><b>What should happen:</b> Toast flashes <code>T6 VA-POLY</code> (releasing <code>EDIT</code> does NOT toggle HUD!), live oscilloscope + spectrum bars animate smoothly with <code>D</code> slashed way down from 25.5 ms (near 50–60 FPS with <code>O0</code>!).</div>
         </li>
         <li>
-          <div class="act">Test <b>Same-Build Reboot Persistence</b>: still on Track 6 <code>HOME</code>, turn <kbd>M3 (PRESETS)</kbd> back to <code>DT-SMP</code>, turn <kbd>M4 (ALGORITHM)</kbd> to <code>088 SCW SAW</code>, and turn <kbd>K1</kbd> (<code>TUNE</code>) up to <code>+12</code>.</div>
+          <div class="act">Test <b>Same-Build Reboot Persistence</b>: still on Track 6 <code>HOME</code>, <b>hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> back to <code>DT-SMP</code>, turn <kbd>M4 (ALGORITHM)</kbd> to <code>088 SCW SAW</code>, and turn <kbd>K1</kbd> (<code>TUNE</code>) up to <code>+12</code>.</div>
           <div class="exp"><b>What should happen:</b> Top-left pill reads <code>T6 DT-SMP</code>, header reads <code>088 SCW SAW</code>, and bottom-left <code>TUNE</code> reads <code>+12</code>.</div>
         </li>
         <li>
@@ -339,6 +340,10 @@
         <li>
           <div class="act">From <code>STEP GRID</code>, test jumping away and back via <kbd>FX</kbd> &rarr; <kbd>SEQ</kbd>, <kbd>GLO</kbd> &rarr; <kbd>SEQ</kbd>, <kbd>SEL</kbd> (<code>TRACKS</code>) &rarr; <kbd>SEQ</kbd>, and <kbd>SAVE</kbd> (<code>SONGS</code>) &rarr; <kbd>SEQ</kbd>.</div>
           <div class="exp"><b>What should happen:</b> Every single one lands 100% reliably on <code>STEP GRID</code>.</div>
+        </li>
+        <li>
+          <div class="act">Test <b>Option A <code>M3 (PRESETS)</code> Unified Law</b>: press <kbd>HOME</kbd>, turn bare <kbd>M3 (PRESETS)</kbd> across <code>T1..T8</code>; tap <kbd>ENV</kbd> (<code>FLTR</code>) and turn bare <kbd>M3 (PRESETS)</kbd> again; then <b>hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> to swap Track 6 to <code>VA-POLY</code> and back to <code>DT-SMP</code> (set <kbd>M4 (ALGORITHM)</kbd> back to <code>088 SCW SAW</code>).</div>
+          <div class="exp"><b>What should happen:</b> Bare <kbd>M3 (PRESETS)</kbd> cleanly switches tracks <code>T1..T8</code> on <code>HOME</code>, <code>FLTR</code>, <code>AMP</code>, <code>LFO</code>, and <code>SEQ</code> with zero accidental machine swaps! <b>Hold <kbd>EDIT</kbd> + <kbd>M3 (PRESETS)</kbd></b> swaps the track's Machine cleanly on every page without exiting the page or opening <code>TRIG</code>.</div>
         </li>
       </ol>
       <div class="res"><input placeholder="Overall M1-NAV-01 note..."></div>
@@ -402,7 +407,7 @@
           <div class="exp"><b>What should happen:</b> Volume is now comfortable &amp; balanced at 80–100% track volume (no longer ear-splitting until 45%!), and low-end kicks/basses hit punchily without harsh digital clipping.</div>
         </li>
         <li>
-          <div class="act">Turn <kbd>M4 (ALGORITHM)</kbd> to a longer ADPCM sample like <code>068 DUB MIN7</code> or <code>077 BRK 909LP</code> (or <code>001 909 PUNCH</code>). Turn <kbd>K2</kbd> (<code>START</code>) up to <code>40</code> and tap a white key several times.</div>
+          <div class="act">Turn <kbd>M4 (ALGORITHM)</kbd> to a longer ADPCM sample like <code>068 DUB MIN7</code> or <code>085 PERC LOOP</code> (or <code>001 909 PUNCH</code>). Turn <kbd>K2</kbd> (<code>START</code>) up to <code>40</code> and tap a white key several times.</div>
           <div class="exp"><b>What should happen:</b> Audio starts immediately at 40% into the sample (skips the initial transient cleanly with zero click thanks to the 2 ms fade-in!), and the bright playhead tick starts AT the vertical START bracket (never left of it).</div>
         </li>
         <li>
@@ -496,7 +501,7 @@
           <div class="exp"><b>What should happen:</b> Cycles <code>LFO FREE</code> &rarr; <code>LFO TRIG</code> &rarr; <code>LFO ONE</code> with Zone-2 toast feedback and pill update. Set <code>DEPTH</code> back to <code>0</code> and press <kbd>HOME</kbd>.</div>
         </li>
         <li>
-          <div class="act">Turn <kbd>M3 (PRESETS)</kbd> on <code>HOME</code> to preview the other machines (<code>BD-ANLG</code>, <code>SD-CLAP</code>, <code>HH-METL</code>, <code>BASS303</code>, <code>FM-4OP</code>, <code>VA-POLY</code>, <code>DUBCHRD</code>, <code>WAVESCW</code>) and play notes on a few. Turn <kbd>M3 (PRESETS)</kbd> back to <code>DT-SMP</code> afterward.</div>
+          <div class="act"><b>Hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> on <code>HOME</code> to preview the other machines (<code>BD-ANLG</code>, <code>SD-CLAP</code>, <code>HH-METL</code>, <code>BASS303</code>, <code>FM-4OP</code>, <code>VA-POLY</code>, <code>DUBCHRD</code>, <code>WAVESCW</code>) and play notes on a few. <b>Hold <kbd>EDIT</kbd> + turn <kbd>M3 (PRESETS)</kbd></b> back to <code>DT-SMP</code> (and <kbd>M4 (ALGORITHM)</kbd> to <code>088 SCW SAW</code>) afterward.</div>
           <div class="exp"><b>What should happen:</b> Clean balanced volume across all 9 machines, zero clipping, snappy live oscilloscope &amp; machine glyphs.</div>
         </li>
       </ol>

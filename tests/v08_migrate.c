@@ -215,9 +215,11 @@ int main(void)
             uint32_t sz = 0;
             h1_song_boot();                      /* loads legacy Song v11: T5 (idx 4) is VA-POLY */
             CHECK(seq_live_pat(0)->trk[4].inst == MACH_VA_POLY, "Legacy Song v11 places VA-POLY on T5");
-            /* User switches T5 to DT-SMP + TUNE +12 (75) and saves State v12 (without re-saving Song) */
+            /* User switches T5 to DT-SMP + TUNE +12 (75) via Hold EDIT + M3 (PRESETS) */
             ui_seq_set_trk(4);
+            h1_button(H1_BTN_EDIT, 1);
             h1_control_set(H1_ENC_PRESET, MACH_DT_SMP);
+            h1_button(H1_BTN_EDIT, 0);
             h1_control_set(H1_ENC_ALGO, 91);     /* SCW 303SW */
             h1_control_set(H1_ENC_K1, 75);
             blob = h1_state(&sz);
@@ -264,6 +266,30 @@ int main(void)
                 CHECK(h1_state_matches_stamp(odd_st + 1, H1_VERSION_12_PREV_SIZE, 0x11223344u) == 0,
                       "Older State v12 blob size triggers clean first-open factory reset");
                 h1_set_fw_stamp(0u);
+            }
+            /* 7. Carbon Audit P0-2: SEQ M4 (ALGO) & M2 (SELECT) edits after Hold EDIT+M3 persist across reboot! */
+            {
+                h1_init(44100);
+                h1_song_io(mem_rd, mem_wr, io_buf);
+                st.trk_ov_flags = 1u;
+                ui_seq_enter_grid();
+                ui_seq_set_trk(5);               /* T6 */
+                h1_button(H1_BTN_EDIT, 1);
+                h1_encoder(H1_ENC_PRESET, 1);    /* swap T6 -> BD-ANLG */
+                h1_encoder(H1_ENC_PRESET, -1);   /* swap T6 back -> DT-SMP (algo=0) */
+                h1_button(H1_BTN_EDIT, 0);
+                h1_encoder(H1_ENC_ALGO, 87);     /* set T6 -> 088 SCW SAW while still in SEQ! */
+                h1_encoder(H1_ENC_SELECT, -12);  /* set T6 vol 82 -> 70% while still in SEQ! */
+                blob = h1_state(&sz);
+                memcpy(saved_st, blob, sz);
+                h1_init(44100);
+                h1_song_io(mem_rd, mem_wr, io_buf);
+                CHECK(h1_state_load(saved_st, sz) == 0, "P0-2: SEQ-edited State v12 loads");
+                h1_song_boot();
+                CHECK(seq_live_pat(0)->trk[5].inst == MACH_DT_SMP &&
+                      seq_live_pat(0)->trk[5].algo == 87 &&
+                      seq_live_pat(0)->trk[5].level == 70,
+                      "P0-2: SEQ M4/M2 edits after Hold EDIT+M3 survive reboot without reverting to algo 0");
             }
         }
     }

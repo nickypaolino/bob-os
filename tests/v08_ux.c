@@ -241,6 +241,77 @@ int main(int argc, char **argv)
     CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_chromatic() && ui_seq_active(),
           "SEQ from CHROMATIC->TRACKS returns cleanly to GRID step mode");
 
+    /* 9. Option A M3 (PRESETS) Consistency: bare M3 = T1..T8 everywhere; Hold EDIT + M3 = Machine everywhere */
+    tap_btn(H1_BTN_HOME);
+    ui_seq_set_trk(0);
+    step_ms(32);
+    /* Bare M3 on HOME switches tracks T1 -> T6 without altering T1's machine */
+    h1_encoder(H1_ENC_PRESET, 5); step_ms(32);
+    CHECK(st.active_trk == 5 && ui_seq_trk() == 5 && seq_live_pat(0)->trk[0].inst == MACH_DT_SMP,
+          "Bare M3 (PRESETS) on HOME switches T1->T6 without touching T1 machine");
+    /* Bare M3 on FLTR switches T6 -> T5 */
+    tap_btn(H1_BTN_ENV);
+    h1_encoder(H1_ENC_PRESET, -1); step_ms(32);
+    CHECK(st.active_trk == 4 && h1_page() == PG_FLTR, "Bare M3 (PRESETS) on FLTR switches T6->T5");
+    /* Hold EDIT + M3 on FLTR swaps T5 machine +1 without toggling HUD or leaving FLTR! */
+    {
+        uint8_t m0 = seq_live_pat(0)->trk[4].inst;
+        uint8_t m1 = (uint8_t)((m0 + 1u) % NINST);
+        h1_button(H1_BTN_EDIT, 1); step_ms(16);
+        h1_encoder(H1_ENC_PRESET, 1); step_ms(16);
+        h1_button(H1_BTN_EDIT, 0); step_ms(32);
+        CHECK(seq_live_pat(0)->trk[4].inst == m1 && h1_page() == PG_FLTR,
+              "Hold EDIT + M3 on FLTR swaps T5 machine without exiting FLTR");
+        /* Hold EDIT + M3 in SEQ GRID swaps T5 machine back without opening TRIG on release! */
+        tap_btn(H1_BTN_SEQ);
+        h1_button(H1_BTN_EDIT, 1); step_ms(16);
+        h1_encoder(H1_ENC_PRESET, -1); step_ms(16);
+        h1_button(H1_BTN_EDIT, 0); step_ms(32);
+        CHECK(seq_live_pat(0)->trk[4].inst == m0 && ui_seq_mode() == UISQ_GRID,
+              "Hold EDIT + M3 on SEQ GRID swaps T5 machine back without opening TRIG");
+    }
+    /* Bare M3 on SONGS is a safe no-op */
+    tap_btn(H1_BTN_SAVE);
+    CHECK(ui_seq_mode() == UISQ_SONG, "SAVE opens SONGS");
+    h1_encoder(H1_ENC_PRESET, 3); step_ms(32);
+    CHECK(ui_seq_trk() == 4, "Bare M3 (PRESETS) is a safe no-op on SONGS");
+
+    /* 10. Carbon Audit P0-1, P1-2, P1-4 & P2-1 Regressions */
+    /* P0-1: Holding a note on T6 (INF-sustain SCW) while twisting bare M3 -> T7 and releasing MUST NOT drone! */
+    tap_btn(H1_BTN_HOME);
+    ui_seq_set_trk(5);                           /* T6: 088 SCW SAW */
+    step_ms(32);
+    h1_key(WKEY[4], 1); step_ms(64);
+    CHECK(h1_voices_active() > 0u, "T6 live note sounding before M3 switch");
+    h1_encoder(H1_ENC_PRESET, 1); step_ms(32);   /* switch to T7 while key still held! */
+    h1_key(WKEY[4], 0); step_ms(4000);           /* release key and let ~1.4 s of audio finish amp release */
+    CHECK(h1_voices_active() == 0u, "P0-1: Releasing key after M3 track switch stops voice (zero stuck drone)");
+
+    /* P1-4: Exiting SEQ via HOME while CHROMATIC ON clears st.chromatic (no stuck CHRM pill on HOME) */
+    tap_btn(H1_BTN_SEQ);
+    tap_key(BK[10]);
+    CHECK(ui_seq_chromatic() == 1 && st.chromatic == 1u, "BK11 enables CHROMATIC");
+    tap_btn(H1_BTN_HOME);
+    CHECK(ui_seq_mode() == UISQ_NONE && !ui_seq_chromatic() && st.chromatic == 0u,
+          "P1-4: HOME exit clears CHROMATIC badge");
+
+    /* P2-1: Tapping EDIT on away sub-page returns cleanly to SEQ GRID (no zombie away==1 on HOME) */
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_ENV);
+    CHECK(h1_page() == PG_FLTR && ui_seq_away(), "FLTR opened away from SEQ");
+    tap_btn(H1_BTN_EDIT);
+    CHECK(!ui_seq_away() && ui_seq_mode() == UISQ_GRID && h1_page() == PG_HOME,
+          "P2-1: EDIT tap on away sub-page returns cleanly to GRID");
+
+    /* P1-2: Bare M3 ignored while holding step in SEQ GRID */
+    h1_key(WKEY[0], 1); step_ms(32);
+    {
+        uint8_t t_before = ui_seq_trk();
+        h1_encoder(H1_ENC_PRESET, 1); step_ms(16);
+        CHECK(ui_seq_trk() == t_before, "P1-2: Bare M3 ignored during held-step P-lock in GRID");
+    }
+    h1_key(WKEY[0], 0); step_ms(32);
+
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;
 }

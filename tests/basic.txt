@@ -25,7 +25,17 @@ wait 200
 listen
 wait 100
 said HOME. TUNE. START. LEN. BIT
+# Bare M3 (PRESET) switches tracks T1 -> T2 -> T1 everywhere
 turn PRESET 1
+wait 200
+said DT-SMP. 909 SNARE
+turn PRESET -1
+wait 200
+said DT-SMP. 909 PUNCH
+# Hold EDIT + M3 (PRESET) swaps Track Machine everywhere
+press EDIT
+turn PRESET 1
+release EDIT
 wait 200
 said BD-ANLG. 909 PUNCH
 turn ALGO 1

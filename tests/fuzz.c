@@ -315,7 +315,9 @@ static void part_state(int rounds)
     /* a good state comes back, wherever the buffer sits */
     for (k = 1; k < 4; k++) {
         fresh(0);
+        h1_button(H1_BTN_EDIT, 1);
         h1_encoder(H1_ENC_PRESET, 3 + k);
+        h1_button(H1_BTN_EDIT, 0);
         memcpy(odd + k, h1_state(&size), size);
         fresh(0);
         if (h1_state_load(odd + k, size) != 0 || h1_instrument() != 3 + k)
@@ -380,7 +382,9 @@ static void part_panel(int steps)
     part = "panel";
     for (inst = 0; inst < h1_instrument_count(); inst++) {
         fresh(inst & 1 ? 0xFFFF0000u : 0u);
+        h1_button(H1_BTN_EDIT, 1);
         h1_encoder(H1_ENC_PRESET, inst);
+        h1_button(H1_BTN_EDIT, 0);
         /* old HOME SEQ+REC LAYERS retired (D1) */
         for (n = 0; n < steps; n++) {
             poke(1);
@@ -416,7 +420,9 @@ static void part_long(void)
             frame(16, 1);
             h1_encoder(H1_ENC_ALGO, step);
         }
+        h1_button(H1_BTN_EDIT, 1);
         h1_encoder(H1_ENC_PRESET, 1);
+        h1_button(H1_BTN_EDIT, 0);
         frame(16, 1);
     }
 }

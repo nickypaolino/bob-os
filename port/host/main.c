@@ -111,7 +111,11 @@ int main(int argc, char **argv)
 #define ARG(n) (i + (n) < argc ? atoi(argv[i + (n)]) : 0)
     while (i < argc) {
         const char *w = argv[i];
-        if (!strcmp(w, "inst")) { int d = ARG(1) - h1_instrument(); h1_encoder(H1_ENC_PRESET, d); i += 2; }
+        if (!strcmp(w, "inst")) {
+            int d = ARG(1) - h1_instrument();
+            h1_button(H1_BTN_EDIT, 1); h1_encoder(H1_ENC_PRESET, d); h1_button(H1_BTN_EDIT, 0);
+            i += 2;
+        }
         else if (!strcmp(w, "enc")) { h1_encoder(ARG(1), ARG(2)); i += 3; }
         else if (!strcmp(w, "algo")) { h1_encoder(H1_ENC_ALGO, ARG(1)); i += 2; }
         else if (!strcmp(w, "knob")) { h1_midi(0xB0, (uint8_t)(20 + ARG(1)), (uint8_t)(ARG(2) * 127 / 100)); i += 3; }

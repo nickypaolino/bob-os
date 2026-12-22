@@ -424,6 +424,18 @@ static void clear_track_notes(SeqPat *pat, uint8_t trk)
 }
 
 /* Bounded machine cycle across all 9 universal V08 machines (NEVER infinite loops!) */
+SMALL static void seq_record_trk_ov(const SeqPat *ep, uint8_t t)
+{
+    uint8_t ti = t & 7u;
+    if (uisq.pat != 0u) return;
+    st.trk_ov_mask |= (uint8_t)(1u << ti);
+    st.trk_ov_inst[ti] = ep->trk[ti].inst;
+    st.trk_ov_algo[ti] = ep->trk[ti].algo;
+    st.trk_ov_lvl[ti]  = ep->trk[ti].level;
+    st.trk[ti]         = ep->trk[ti].strip;
+    h1_state_touch();
+}
+
 SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
 {
     int cur = ep->trk[t].inst;
@@ -431,6 +443,7 @@ SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
     if (ni == cur) return 0;
     seq_undo_push(uisq.pat);
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+    seq_record_trk_ov(ep, t);
     return 1;
 }
 
@@ -786,6 +799,8 @@ SMALL void ui_seq_toggle(void)
             if (sq_held[h].key) live_release(h);
         uisq.mode = UISQ_NONE;
         away = 0;
+        chromatic = 0;
+        st.chromatic = 0;
         edit_down = 0;
         held_keys = 0;
     }
@@ -1221,6 +1236,7 @@ SMALL int ui_seq_encoder(int enc, int d)
         ep = seq_edit_pat(uisq.pat);
         tr = &ep->trk[uisq.trk];
         tr->level = (uint8_t)iclamp((int)tr->level + d, 0, 100);
+        seq_record_trk_ov(ep, uisq.trk);
         seq_commit_pat(uisq.pat);
         {
             char tb[24], *p;
@@ -1233,16 +1249,47 @@ SMALL int ui_seq_encoder(int enc, int d)
     }
 
     if (enc == H1_ENC_PRESET) {
+        if (uisq.mode == UISQ_SONG) return 1;    /* safe consumed no-op on SONGS */
+        if (uisq.mode == UISQ_GRID && held_here()) return 1; /* don't switch track mid step-hold */
         if (uisq.mode == UISQ_TRACKS && trk_hold >= 0 && trk_hold < SQ_NTRK) {
             ep = seq_edit_pat(uisq.pat);
             trk_hold_used = 1;
             if (trk_swap_inst(ep, (uint8_t)trk_hold, d)) {
+                char tb[24], *p;
                 seq_commit_pat(uisq.pat);
-                h1_toast(insts[ep->trk[trk_hold].inst]->name);
+                p = u_puts(tb, "T"); p = u_puti(p, trk_hold + 1);
+                p = u_puts(p, " "); u_puts(p, insts[ep->trk[trk_hold].inst]->name);
+                h1_toast(tb);
             }
             return 1;
         }
-        ui_seq_step_track(d);
+        if (edit_down) {
+            /* Hold EDIT + M3 (PRESETS) = Swap Active Track Machine everywhere */
+            ep = seq_edit_pat(uisq.pat);
+            if (trk_swap_inst(ep, uisq.trk, d)) {
+                char tb[24], *p;
+                seq_commit_pat(uisq.pat);
+                p = u_puts(tb, "T"); p = u_puti(p, (int)uisq.trk + 1);
+                p = u_puts(p, " "); u_puts(p, insts[ep->trk[uisq.trk].inst]->name);
+                h1_toast(tb);
+            }
+            return 1;
+        }
+        {
+            uint8_t prev = uisq.trk;
+            ui_seq_step_track(d);
+            if (uisq.trk != prev) {
+                const SeqTrack *ntr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+                char tb[24], *p;
+                if (uisq.mode == UISQ_EUCLID) load_euc_preview();
+                if (uisq.mode == UISQ_TRIG && ntr->len > 0 && uisq.step >= ntr->len)
+                    uisq.step = (uint8_t)(ntr->len - 1u);
+                p = u_puts(tb, "T"); p = u_puti(p, (int)uisq.trk + 1);
+                p = u_puts(p, " "); u_puts(p, h1_algo_name(ntr->inst, ntr->algo));
+                h1_toast(tb);
+                h1_state_touch();
+            }
+        }
         return 1;
     }
 
@@ -1280,6 +1327,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                 tr->drum_bus = is_scw ? 0u : 1u;
                 tr->vmode = is_scw ? VMODE_POLY : VMODE_MONO;
             }
+            seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
             h1_toast(h1_algo_name(tr->inst, nv));
         }
@@ -1314,6 +1362,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                 return 1;
             }
             tr->strip.src[k] = (uint8_t)iclamp((int)tr->strip.src[k] + sd, 0, 100);
+            seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
             return 1;
         }
@@ -1324,6 +1373,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             else if (k == 1) tr->pan = (int8_t)iclamp((int)tr->pan + sd, -50, 50);
             else if (k == 2) tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + sd, 0, 100);
             else tr->del_send = (uint8_t)iclamp((int)tr->del_send + sd, 0, 100);
+            if (k == 0) seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
             return 1;
         }
@@ -1395,7 +1445,11 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
     def = insts[tr->inst];
     d = buf[enc]; d[0] = 0; tx = d;
     if (enc == H1_ENC_PRESET) {
-        val = uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK"; u_puti(u_puts(d, "T"), val);
+        if (edit_down) {
+            val = tr->inst; a = 0; b = NINST - 1; nm = "MACHINE"; tx = insts[tr->inst]->name;
+        } else {
+            val = uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK"; u_puti(u_puts(d, "T"), val);
+        }
     } else if (enc == H1_ENC_SELECT) {
         val = tr->level; a = 0; b = 100; nm = "TRACK VOL"; u_puts(u_puti(d, val), "%");
     } else if (enc == H1_ENC_ALGO) {

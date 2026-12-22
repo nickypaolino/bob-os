@@ -42,7 +42,9 @@ static int as_new(void)
 }
 static void to(int inst, int algo)
 {
+    h1_button(H1_BTN_EDIT, 1);
     h1_control_set(H1_ENC_PRESET, inst);
+    h1_button(H1_BTN_EDIT, 0);
     h1_control_set(H1_ENC_ALGO, algo);
 }
 

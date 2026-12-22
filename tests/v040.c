@@ -26,7 +26,7 @@ static void go(int msec)
 }
 static void tap(int b) { h1_button(b, 1); go(40); h1_button(b, 0); go(40); }
 static void note(int key, int msec) { h1_key(key, 1); go(msec); h1_key(key, 0); go(60); }
-static void inst(int i) { h1_encoder(H1_ENC_PRESET, i - h1_instrument()); go(600); }
+static void inst(int i) { h1_button(H1_BTN_EDIT, 1); h1_encoder(H1_ENC_PRESET, i - h1_instrument()); h1_button(H1_BTN_EDIT, 0); go(600); }
 
 enum { COZY, ORBIT, KOI, HAUNT, TIDE, PIP, BONK };
 
