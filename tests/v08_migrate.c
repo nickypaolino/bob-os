@@ -273,24 +273,24 @@ int main(void)
                 h1_song_io(mem_rd, mem_wr, io_buf);
                 st.trk_ov_flags = 1u;
                 ui_seq_enter_grid();
-                ui_seq_set_trk(5);               /* T6 */
+                ui_seq_set_trk(3);               /* T4: DT-SMP */
                 h1_button(H1_BTN_EDIT, 1);
-                h1_encoder(H1_ENC_PRESET, 1);    /* swap T6 -> BD-ANLG */
-                h1_encoder(H1_ENC_PRESET, -1);   /* swap T6 back -> DT-SMP (algo=0) */
+                h1_encoder(H1_ENC_PRESET, 1);    /* swap T4 -> BD-ANLG */
+                h1_encoder(H1_ENC_PRESET, -1);   /* swap T4 back -> DT-SMP (algo=0) */
                 h1_button(H1_BTN_EDIT, 0);
                 {
-                    uint8_t lvl0 = seq_live_pat(0)->trk[5].level;
-                    h1_encoder(H1_ENC_ALGO, 87);     /* set T6 -> 088 SCW SAW while still in SEQ! */
-                    h1_encoder(H1_ENC_SELECT, -12);  /* drop T6 vol by 12 while still in SEQ! */
+                    uint8_t lvl0 = seq_live_pat(0)->trk[3].level;
+                    h1_encoder(H1_ENC_ALGO, 87);     /* set T4 -> 088 SCW SAW while still in SEQ! */
+                    h1_encoder(H1_ENC_SELECT, -12);  /* drop T4 vol by 12 while still in SEQ! */
                     blob = h1_state(&sz);
                     memcpy(saved_st, blob, sz);
                     h1_init(44100);
                     h1_song_io(mem_rd, mem_wr, io_buf);
                     CHECK(h1_state_load(saved_st, sz) == 0, "P0-2: SEQ-edited State v12 loads");
                     h1_song_boot();
-                    CHECK(seq_live_pat(0)->trk[5].inst == MACH_DT_SMP &&
-                          seq_live_pat(0)->trk[5].algo == 87 &&
-                          seq_live_pat(0)->trk[5].level == lvl0 - 12u,
+                    CHECK(seq_live_pat(0)->trk[3].inst == MACH_DT_SMP &&
+                          seq_live_pat(0)->trk[3].algo == 87 &&
+                          seq_live_pat(0)->trk[3].level == lvl0 - 12u,
                           "P0-2: SEQ M4/M2 edits after Hold EDIT+M3 survive reboot without reverting to algo 0");
                 }
             }

@@ -5,6 +5,7 @@
 #include "../core/h1.h"
 #include "../core/internal.h"
 #include "../core/seq.h"
+#include "../core/ui_seq.h"
 
 static int pass_n, fail_n;
 #define CHECK(cond, msg) do { \
@@ -39,8 +40,13 @@ static float render_peak_and_dc(int blocks, float *out_dc, int *out_nan)
 
 static void settle(void)
 {
+    int n = 0;
     eng_post(EV_PANIC, 0);
-    render_peak_and_dc(40, 0, 0);
+    while (n < 240) {
+        render_peak_and_dc(10, 0, 0);
+        n += 10;
+        if (h1_voices_active() == 0u) break;
+    }
 }
 
 int main(void)
@@ -326,13 +332,154 @@ int main(void)
         eng_post_note(0, 60, 0, 0);
         CHECK(h1_voices_active() == 0u, "P0-1: finished M1..M3 drum voice auto-retires cleanly (zero ghost DSP)");
 
-        /* P0-2: Auditioning SCW Sound Pool preset (#30 ACID 303) while stopped sounds AND auto-releases! */
+        /* P0-2: Auditioning melodic Sound Pool preset (#29 ACID 303 / #30 JUNO SAW) while stopped sounds AND auto-releases! */
         settle();
-        eng_audition_pool(4, 29);                     /* T5, #30 ACID 303 (SCW infinite sustain) */
+        eng_audition_pool(5, 29);                     /* T6, #30 JUNO SAW (VA-POLY infinite sustain) */
         pk_aud = render_peak_and_dc(18, 0, &nans);    /* ~104 ms */
-        render_peak_and_dc(180, 0, &nans);            /* ~1.04 s total: past 300 ms gate + release */
+        render_peak_and_dc(220, 0, &nans);            /* ~1.27 s total: past 300 ms gate + release */
         CHECK(pk_aud > 0.03f && h1_voices_active() == 0u && nans == 0,
-              "P0-2: Sound Pool SCW audition plays exact preset and releases cleanly (zero infinite drone)");
+              "P0-2: Sound Pool melodic audition plays exact preset and releases cleanly (zero infinite drone)");
+    }
+
+    /* 10. Milestone 3: ALL 5 New Melodic Synth Engines (M4..M8 = 40 variants total!) */
+    {
+        int mi, al, bad_m3 = 0, m3_nans = 0;
+        for (mi = MACH_BASS_303; mi <= MACH_WAVE_SCW; mi++) {
+            for (al = 0; al < NALGO; al++) {
+                SeqPat *ep;
+                float pk, dc = 0.0f;
+                int nans = 0;
+                settle();
+                ep = seq_edit_pat(0);
+                seq_track_set_inst(ep, 4, (uint8_t)mi, (uint8_t)al);
+                ep->trk[4].level = 92;
+                seq_commit_pat(0);
+                ui_seq_set_trk(4);
+                eng_post_note(1, 52, 120, 0);
+                pk = render_peak_and_dc(18, &dc, &nans);
+                eng_post_note(0, 52, 0, 0);
+                render_peak_and_dc(8, 0, &nans);
+                m3_nans += nans;
+                if (pk < 0.03f || pk > 0.72f || fabsf(dc) > 0.015f) {
+                    fprintf(stderr, "  M3 mach %d algo %d (%s) pk=%.4f dc=%.5f\n",
+                            mi, al, h1_algo_name(mi, al), pk, dc);
+                    bad_m3++;
+                }
+            }
+        }
+        CHECK(bad_m3 == 0 && m3_nans == 0,
+              "All 40 M3 melodic synth variants (303/FM/VA/DUB/WAVE) render cleanly below softclip with zero NaN/DC");
+
+        /* M6: VA-POLY Stereo Juno BBD Chorus produces real L/R stereo width when K4 CHORUS > 0 */
+        settle();
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            int b, i;
+            double diff_e = 0.0;
+            seq_track_set_inst(ep, 5, MACH_VA_POLY, 0);
+            ep->trk[5].level = 92;
+            ep->trk[5].strip.src[3] = 75; /* Juno Wide Chorus */
+            ep->trk[5].pan = 0;
+            seq_commit_pat(0);
+            ui_seq_set_trk(5);
+            eng_post_note(1, 60, 110, 0);
+            for (b = 0; b < 24; b++) {
+                h1_render(pcm, 256);
+                for (i = 0; i < 256; i++) {
+                    double l = (double)pcm[i * 2] / 8388608.0;
+                    double r = (double)pcm[i * 2 + 1] / 8388608.0;
+                    diff_e += (l - r) * (l - r);
+                }
+            }
+            eng_post_note(0, 60, 0, 0);
+            CHECK(diff_e > 0.05, "M6 VA-POLY Stereo Juno BBD Chorus produces real L/R stereo shimmer");
+        }
+
+        /* M7: DUB-CHORD consumes strictly 1 Voice slot for a 4-note chord */
+        settle();
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            int nans = 0;
+            float pk;
+            seq_track_set_inst(ep, 6, MACH_DUB_CHORD, 0);
+            ep->trk[6].level = 92;
+            seq_commit_pat(0);
+            ui_seq_set_trk(6);
+            eng_post_note(1, 55, 115, 0);
+            pk = render_peak_and_dc(12, 0, &nans);
+            CHECK(h1_voices_active() == 1u && pk > 0.04f && nans == 0,
+                  "M7 DUB-CHORD renders 4-note chord in strictly 1 Voice slot");
+            eng_post_note(0, 55, 0, 0);
+        }
+
+        /* M8: WAVE-SCW high-pitch West-Coast wavefolder anti-alias stability at MIDI 96 + FOLD=100 + WARP=100 */
+        settle();
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            int nans = 0;
+            float pk;
+            seq_track_set_inst(ep, 7, MACH_WAVE_SCW, 7); /* SCW BANK */
+            ep->trk[7].level = 92;
+            ep->trk[7].strip.src[0] = 65;
+            ep->trk[7].strip.src[1] = 100; /* MAX FOLD */
+            ep->trk[7].strip.src[2] = 100; /* MAX WARP */
+            ep->trk[7].strip.src[3] = 50;  /* SUB */
+            seq_commit_pat(0);
+            ui_seq_set_trk(7);
+            eng_post_note(1, 96, 127, 0);
+            pk = render_peak_and_dc(16, 0, &nans);
+            eng_post_note(0, 96, 0, 0);
+            CHECK(pk > 0.04f && pk <= 0.72f && nans == 0,
+                  "M8 WAVE-SCW SCW BANK + max FOLD/WARP at high pitch stays clean and bounded");
+        }
+    }
+
+    /* 11. M2.1 System-Wide Audio Cleanliness: Rapid 909 OH zero-<150Hz thump + 909 vs 808 CLAP distinct + K2/K3/K4 sweep */
+    {
+        SeqPat *ep;
+        int r, i, nans = 0;
+        double max_thump = 0.0;
+        settle();
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 3, MACH_DT_SMP, 42); /* 909 OH */
+        ep->trk[3].level = 100;
+        seq_commit_pat(0);
+        ui_seq_set_trk(3);
+        for (r = 0; r < 8; r++) {
+            double lp = 0.0;
+            eng_post_note(1, 60, 127, 0);
+            for (i = 0; i < 6; i++) {
+                int j;
+                h1_render(pcm, 256);
+                for (j = 0; j < 256; j++) {
+                    double x = (double)pcm[j * 2] / 8388608.0;
+                    lp += (x - lp) * 0.02;
+                    if (fabs(lp) > max_thump) max_thump = fabs(lp);
+                }
+            }
+            eng_post_note(0, 60, 0, 0);
+        }
+        CHECK(max_thump < 0.016, "M2.1: Rapid 909 OH mono retriggers eliminate <150 Hz DC thump");
+
+        /* SD-CLAP: sweeping K2/K3/K4 mid-clap MUST still fire late burst taps cleanly */
+        settle();
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 1, MACH_SD_CLAP, 3); /* 909 CLAP */
+        ep->trk[1].level = 100;
+        seq_commit_pat(0);
+        ui_seq_set_trk(1);
+        eng_post_note(1, 60, 127, 0);
+        render_peak_and_dc(2, 0, &nans);
+        ep = seq_edit_pat(0);
+        ep->trk[1].strip.src[1] = 85; /* sweep K2 SNAP mid-hit */
+        ep->trk[1].strip.src[2] = 20; /* sweep K3 NOISE mid-hit */
+        ep->trk[1].strip.src[3] = 75; /* sweep K4 DECAY mid-hit */
+        seq_commit_pat(0);
+        {
+            float pk_late = render_peak_and_dc(10, 0, &nans);
+            CHECK(pk_late > 0.04f && nans == 0, "M2.1: SD-CLAP multi-tap burst keeps firing cleanly across live K2/K3/K4 sweep");
+        }
+        eng_post_note(0, 60, 0, 0);
     }
 
     printf("v08_dtsmp: %d passed, %d failed\n", pass_n, fail_n);

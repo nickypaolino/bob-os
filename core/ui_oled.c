@@ -14,14 +14,56 @@
 
 /* Header pulse animation (0.28 s highlight on track/sample/machine switch) */
 static f32 hdr_pulse_t = 9.0f;
-/* Spring-smoothed FLTR | AMP curve parameters for silky 60 fps animation */
-static f32 fa_cut = 1.0f, fa_cut_v;
-static f32 fa_res, fa_res_v;
-static f32 fa_fenv, fa_fenv_v;
-static f32 fa_atk, fa_atk_v;
-static f32 fa_dec = 0.8f, fa_dec_v;
-static f32 fa_rel = 0.2f, fa_rel_v;
+/* Crisp critically-damped FLTR | AMP curve states (zero sluggish tail lag!) */
+static f32 fa_cut = 1.0f, fa_res, fa_fenv;
+static f32 fa_atk, fa_dec = 0.8f, fa_rel = 0.2f;
+static f32 scope_ag = 2.4f;
 static uint8_t fa_init;
+
+static void o_track(f32 *cur, f32 tgt, f32 dt)
+{
+    f32 d = tgt - *cur;
+    if (absf(d) < 0.004f) *cur = tgt;
+    else *cur += d * minf(1.0f, dt * 44.0f);
+}
+
+/* Zero-crossing-triggered, auto-scaled live oscilloscope (kills 60 Hz SCW aliasing & shows hats clearly!) */
+static void draw_scope_zc(const Vis *vis, f32 bx, f32 sy, f32 sw, f32 sh, f32 alpha)
+{
+    f32 scy = sy + sh * 0.5f;
+    f32 pk = 0.0f, gain, py = scy;
+    int start, i, cols = (int)sw - 8;
+    if (!vis->scope || cols <= 4) return;
+    if (cols > 220) cols = 220;
+    /* Find rising zero-crossing in first half of ring buffer so periodic synths lock rock-steady! */
+    start = vis->scope_pos;
+    for (i = 0; i < 200; i++) {
+        int i0 = (vis->scope_pos + i) & (SCOPE_N - 1);
+        int i1 = (i0 + 1) & (SCOPE_N - 1);
+        f32 a = vis->scope[i0], b = vis->scope[i1];
+        if (absf(a) > pk) pk = absf(a);
+        if (start == vis->scope_pos && a <= 0.0f && b > 0.002f)
+            start = i1;
+    }
+    for (i = 0; i < cols; i++) {
+        f32 v = absf(vis->scope[(start + i) & (SCOPE_N - 1)]);
+        if (v > pk) pk = v;
+    }
+    {
+        f32 tgt_g = pk > 0.015f ? clampf(0.72f / pk, 1.6f, 4.6f) : 2.2f;
+        scope_ag += (tgt_g - scope_ag) * (tgt_g < scope_ag ? 0.35f : 0.12f);
+        gain = scope_ag;
+    }
+    for (i = 0; i < cols; i++) {
+        int idx = (start + i) & (SCOPE_N - 1);
+        int x = (int)(bx + 4.0f) + i;
+        f32 y = scy - clampf(vis->scope[idx] * gain, -1.0f, 1.0f) * (sh * 0.44f);
+        f32 ya = (i > 0 && py < y) ? py : y;
+        f32 yb = (i > 0 && py > y) ? py : y;
+        g_vspan(x, ya - 0.75f, yb + 0.75f, alpha);
+        py = y;
+    }
+}
 
 SMALL void ui_oled_pulse_hdr(void) { hdr_pulse_t = 0.0f; }
 SMALL void ui_oled_tick_pulse(f32 dt)
@@ -152,13 +194,21 @@ static void draw_dtsmp_canvas(const Vis *vis, const SeqTrack *tr, int active_trk
         o_fit(bx + bw - 6.0f, by + 6.0f, "LOOP", 8.5f, 32.0f, 0.94f, 2);
     }
 
-    /* Live playhead tick for active track (clamped inside [sx, ex]) */
-    for (i = 0; i < NVOICE; i++) {
-        if (vis->v[i].on && vis->v[i].trk == (uint8_t)active_trk) {
-            f32 px = clampf(bx + 4.0f + clampf(vis->v[i].progress, 0.0f, 1.0f) * (bw - 8.0f), sx, ex);
-            g_rect(px - 1.0f, by + 2.0f, 2.0f, bh - 4.0f, 1.0f);
-            g_rect(px - 2.0f, by + 4.0f, 4.0f, 4.0f, 1.0f);
-            break;
+    /* Live playhead tick for ADPCM samples; zero-crossing live scope overlay for SCWs (kills 60 Hz strobe aliasing!) */
+    if (is_scw) {
+        int any_on = 0;
+        for (i = 0; i < NVOICE; i++)
+            if (vis->v[i].on && vis->v[i].trk == (uint8_t)active_trk) { any_on = 1; break; }
+        if (any_on)
+            draw_scope_zc(vis, bx, by + 10.0f, bw, bh - 20.0f, 1.0f);
+    } else {
+        for (i = 0; i < NVOICE; i++) {
+            if (vis->v[i].on && vis->v[i].trk == (uint8_t)active_trk) {
+                f32 px = clampf(bx + 4.0f + clampf(vis->v[i].progress, 0.0f, 1.0f) * (bw - 8.0f), sx, ex);
+                g_rect(px - 1.0f, by + 2.0f, 2.0f, bh - 4.0f, 1.0f);
+                g_rect(px - 2.0f, by + 4.0f, 4.0f, 4.0f, 1.0f);
+                break;
+            }
         }
     }
 }
@@ -184,28 +234,15 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, f32 pulse)
     }
     o_fit(232.0f, 49.5f, tr->drum_bus ? "DRUM" : "SYNTH", 9.5f, 64.0f, 0.68f, 2);
 
-    /* Upper half: 220-col 1-px dense live oscilloscope */
+    /* Upper half: 220-col 1-px zero-crossing auto-scaled live oscilloscope */
     o_box(bx, sy, sw, sh, 1.0f, 0.36f);
     g_rect(bx + 2.0f, scy, sw - 4.0f, 1.0f, 0.16f);
-    if (vis->scope) {
-        f32 py = scy;
-        for (i = 0; i < 220; i++) {
-            int idx = (vis->scope_pos + i * 2) & (SCOPE_N - 1);
-            int x = (int)(bx + 4.0f) + i;
-            f32 y = scy - clampf(vis->scope[idx] * 1.45f, -1.0f, 1.0f) * (sh * 0.44f);
-            f32 ya = (i > 0 && py < y) ? py : y;
-            f32 yb = (i > 0 && py > y) ? py : y;
-            g_vspan(x, ya - 0.7f, yb + 0.7f, 0.94f);
-            py = y;
-        }
-    }
+    draw_scope_zc(vis, bx, sy, sw, sh, 0.96f);
 
-    /* Lower half: Milestone 2.3 fast Drum & Machine Elektron vector visuals */
+    /* Lower half: Milestone 2+3 All-9-Machine Elektron vector visuals */
     o_box(bx, gy, sw, gh, 1.0f, 0.30f);
     if (inst == MACH_BD_ANALOG) {
-        /* Dense 1-px shaded dual-slope pitch-drop curve + beater click spike */
-        f32 py = gy + 8.0f;
-        f32 flr = gy + gh - 5.0f;
+        f32 py = gy + 8.0f, flr = gy + gh - 5.0f;
         f32 swp = vis->k[1], clk = vis->k[2], dec = vis->k[3];
         for (i = 0; i < 216; i++) {
             f32 u = (f32)i * (1.0f / 215.0f);
@@ -221,22 +258,27 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, f32 pulse)
             py = y;
         }
     } else if (inst == MACH_SD_CLAP) {
-        /* 4-tap 11 ms clap burst envelope (on 909/808 CLAP or high SNAP) or dual-modal snare */
-        int is_clap = (algo == 3 || algo == 4 || vis->k[1] > 0.55f);
+        /* 4-tap 909 / 3-tap 808 handclap burst envelope (only on actual CLAP modes 3 & 4!) or dual-modal snare */
+        int is_clap = (algo == 3 || algo == 4);
+        int ntaps = (algo == 4) ? 3 : 4;
         f32 flr = gy + gh - 5.0f;
         if (is_clap) {
-            f32 sp = 14.0f + vis->k[1] * 14.0f;
+            f32 sp = 14.0f + vis->k[1] * 16.0f;
             for (i = 0; i < 216; i++) {
                 int x = (int)(bx + 6.0f) + i;
                 f32 env = 0.0f;
-                int t0 = 0, t1 = (int)sp, t2 = (int)(sp * 2.0f), t3 = (int)(sp * 3.0f);
-                if (i < t1)      env = exp2fx(-(f32)(i - t0) * 0.18f);
-                else if (i < t2) env = exp2fx(-(f32)(i - t1) * 0.18f);
-                else if (i < t3) env = exp2fx(-(f32)(i - t2) * 0.18f);
-                else             env = exp2fx(-(f32)(i - t3) * (0.015f + (1.0f - vis->k[3]) * 0.06f));
+                int t1 = (int)sp, t2 = (int)(sp * 2.0f), t3 = (int)(sp * 3.0f);
+                if (i < t1)                         env = exp2fx(-(f32)i * 0.22f);
+                else if (i < t2)                    env = exp2fx(-(f32)(i - t1) * 0.22f);
+                else if (ntaps == 4 && i < t3)      env = exp2fx(-(f32)(i - t2) * 0.22f);
+                else {
+                    int base = (ntaps == 4) ? t3 : t2;
+                    env = exp2fx(-(f32)(i - base) * (0.012f + (1.0f - vis->k[3]) * 0.065f));
+                }
                 {
                     f32 h = clampf(env * (0.65f + 0.35f * vis->k[2]), 0.0f, 1.0f) * (gh - 12.0f);
-                    g_vspan(x, flr - h, flr, (i == t0 || i == t1 || i == t2 || i == t3) ? 1.0f : 0.72f);
+                    int is_pk = (i == 0 || i == t1 || i == t2 || (ntaps == 4 && i == t3));
+                    g_vspan(x, flr - h, flr, is_pk ? 1.0f : 0.72f);
                 }
             }
         } else {
@@ -256,36 +298,136 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, f32 pulse)
             }
         }
     } else if (inst == MACH_HH_METAL) {
-        /* 6-Oscillator Schmitt metallic spectrum / EFM harmonic sidebands */
-        static const f32 R6[6] = {0.10f, 0.24f, 0.36f, 0.54f, 0.74f, 0.88f};
-        f32 sp = 0.70f + 0.50f * vis->k[1];
+        /* Fully responsive HH-METL visual: K1 TUNE + K2 RATIO move 6 pillars, K3 GRIT grows sidebands, K4 DECAY sweeps shaded tail! */
+        static const f32 R6[6] = {0.06f, 0.21f, 0.34f, 0.51f, 0.70f, 0.86f};
+        f32 flr = gy + gh - 5.0f, py = gy + 8.0f;
+        f32 tune_s = vis->k[0] * 0.22f;
+        f32 sp = 0.55f + 0.45f * vis->k[1];
+        f32 grit = vis->k[2], dec = vis->k[3];
+        /* Shaded K4 DECAY envelope behind metallic pillars */
+        for (i = 0; i < 216; i++) {
+            f32 u = (f32)i * (1.0f / 215.0f);
+            int x = (int)(bx + 6.0f) + i;
+            f32 env = exp2fx(-u * (9.5f - 8.2f * dec));
+            f32 y = flr - env * (gh - 12.0f);
+            f32 ya = (i > 0 && py < y) ? py : y;
+            f32 yb = (i > 0 && py > y) ? py : y;
+            g_vspan(x, y, flr, 0.16f);
+            g_vspan(x, ya - 0.8f, yb + 0.8f, 0.78f);
+            py = y;
+        }
+        /* 6 Metallic pillars + K3 GRIT sideband bars */
         for (i = 0; i < 6; i++) {
-            f32 u = clampf(R6[i] * sp, 0.05f, 0.95f);
-            f32 cx = bx + 14.0f + u * (sw - 34.0f);
-            f32 h = maxf(6.0f, (gh - 14.0f) * (0.45f + 0.55f * ((i & 1) ? vis->k[2] : (0.5f + 0.5f * vis->k[3]))));
-            g_rect(cx, gy + gh - 6.0f - h, 14.0f, h, 0.86f);
+            f32 u = clampf(0.04f + tune_s + R6[i] * sp * 0.74f, 0.04f, 0.92f);
+            f32 cx = bx + 8.0f + u * (sw - 28.0f);
+            f32 h = maxf(6.0f, (gh - 12.0f) * (0.28f + 0.72f * ((i & 1) ? grit : (0.35f + 0.65f * dec))));
+            g_rect(cx, flr - h, 10.0f, h, 0.94f);
+            if (grit > 0.08f) {
+                f32 sh_g = (gh - 14.0f) * grit * 0.80f;
+                g_rect(cx + 11.0f, flr - sh_g, 3.0f, sh_g, 0.62f);
+            }
+        }
+    } else if (inst == MACH_BASS_303) {
+        /* 18 dB Diode (algo 0..3) vs 24 dB Moog (algo 4..7) live ladder response + K4 ENV MOD sweep! */
+        f32 cut = vis->k[1], res = vis->k[2], emod = vis->k[3];
+        f32 slope = (algo >= 4) ? 68.0f : 32.0f;
+        f32 flr = gy + gh - 5.0f, py = flr;
+        for (i = 0; i < 216; i++) {
+            f32 u = (f32)i * (1.0f / 215.0f);
+            int x = (int)(bx + 6.0f) + i;
+            f32 d = u - cut;
+            f32 lp = d <= 0.0f ? 0.56f : 0.56f / (1.0f + d * d * slope);
+            f32 pk = res * 0.44f / (1.0f + d * d * 180.0f);
+            f32 y = flr - clampf(lp + pk, 0.0f, 1.0f) * (gh - 10.0f);
+            f32 ya = (i > 0 && py < y) ? py : y;
+            f32 yb = (i > 0 && py > y) ? py : y;
+            g_vspan(x, y, flr, 0.18f);
+            g_vspan(x, ya - 0.9f, yb + 0.9f, 0.96f);
+            py = y;
+        }
+        /* K4 ENV MOD sweep arrow from cutoff rightward */
+        {
+            f32 cx = bx + 6.0f + cut * 214.0f;
+            f32 ex = clampf(cx + emod * 92.0f, bx + 8.0f, bx + sw - 8.0f);
+            g_rect(cx, gy + 10.0f, maxf(2.0f, ex - cx), 2.0f, 0.95f);
+            g_rect(ex - 2.0f, gy + 8.0f, 4.0f, 6.0f, 1.0f);
         }
     } else if (inst == MACH_FM_4OP) {
+        /* Digitone 4-Op Routing — distinct visual carrier/modulator topology for all 8 FM algorithms! */
+        static const uint8_t CAR_M[NALGO] = {1, 5, 1, 1, 1, 15, 13, 3}; /* bit i = OP(i+1) is carrier */
+        static const uint8_t LNK_M[NALGO] = {7, 5, 3, 6, 3,  0,  1, 6}; /* bit i = horizontal link OP(i+1)-OP(i+2) */
         for (i = 0; i < 4; i++) {
-            f32 ox = bx + 18.0f + (f32)i * 52.0f;
+            f32 ox = bx + 14.0f + (f32)i * 53.0f;
             char lb[4] = {'O', 'P', (char)('1' + i), 0};
-            o_box(ox, gy + 14.0f, 36.0f, 26.0f, 1.0f, 0.85f);
-            o_fit(ox + 18.0f, gy + 22.0f, lb, 9.5f, 30.0f, 0.90f, 1);
-            if (i < 3) g_rect(ox + 36.0f, gy + 26.0f, 16.0f, 2.0f, 0.65f);
+            int is_car = (CAR_M[algo] >> i) & 1;
+            f32 fill = is_car ? 0.90f : (i == 1 ? vis->k[1] : (i == 2 ? vis->k[2] : vis->k[3]));
+            f32 fh = clampf(fill, 0.08f, 1.0f) * 28.0f;
+            g_rect(ox + 2.0f, gy + 41.0f - fh, 34.0f, fh, is_car ? 0.34f : 0.22f);
+            o_box(ox, gy + 11.0f, 38.0f, 32.0f, is_car ? 2.0f : 1.0f, is_car ? 1.0f : 0.68f);
+            o_fit(ox + 19.0f, gy + 21.0f, lb, 9.5f, 32.0f, 0.95f, 1);
+            if (i < 3 && ((LNK_M[algo] >> i) & 1))
+                g_rect(ox + 38.0f, gy + 26.0f, 15.0f, 2.0f, 0.85f);
+        }
+        /* Top feedback/branch bridge for BELL(2), 3M BRASS(3), DX BASS(4), FEEDBACK(7) */
+        if (algo == 2 || algo == 3 || algo == 4 || algo == 7)
+            g_rect(bx + 33.0f, gy + 6.0f, 160.0f, 1.5f, 0.72f);
+    } else if (inst == MACH_VA_POLY) {
+        /* Dual Saw/PWM + Detune Spread + Sub + Stereo Juno Chorus Shimmer Bars */
+        f32 flr = gy + gh - 5.0f, mid = gy + gh * 0.5f;
+        f32 det = vis->k[1] * 14.0f, ch = vis->k[3];
+        f32 py = mid;
+        for (i = 0; i < 168; i++) {
+            f32 p = (f32)i * (3.0f / 168.0f);
+            f32 w = fractf(p);
+            int x = (int)(bx + 6.0f) + i;
+            f32 sw0 = (w < (0.15f + 0.7f * vis->k[0])) ? (1.0f - 2.0f * w) : (2.0f * w - 1.0f);
+            f32 y = mid - sw0 * (gh * 0.34f);
+            f32 ya = (i > 0 && py < y) ? py : y;
+            f32 yb = (i > 0 && py > y) ? py : y;
+            g_vspan(x, ya - 0.8f, yb + 0.8f, 0.92f);
+            if (det > 1.5f) g_vspan(x, y + det * 0.3f, y + det * 0.3f + 1.2f, 0.42f);
+            py = y;
+        }
+        /* Right meters: SUB (K3) + CHORUS (K4) */
+        {
+            f32 hs = maxf(3.0f, vis->k[2] * (gh - 12.0f));
+            f32 hc = maxf(3.0f, ch * (gh - 12.0f));
+            g_rect(bx + 182.0f, flr - hs, 16.0f, hs, 0.82f);
+            g_rect(bx + 204.0f, flr - hc, 16.0f, hc, 0.96f);
         }
     } else if (inst == MACH_DUB_CHORD) {
-        static const f32 H[4] = {0.9f, 0.72f, 0.58f, 0.42f};
+        /* 4 Chord Voicing Pillars (K1 VOICING, K2 WAVE, K3 DETUNE) + K4 LP-BP Morph Indicator */
+        f32 flr = gy + gh - 5.0f;
+        f32 vshift = vis->k[0], wave = vis->k[1], det = vis->k[2], mrp = vis->k[3];
         for (i = 0; i < 4; i++) {
-            f32 cx = bx + 28.0f + (f32)i * 48.0f;
-            f32 bh = (gh - 16.0f) * H[i] * (0.5f + 0.5f * vis->k[0]);
-            g_rect(cx, gy + gh - 8.0f - bh, 26.0f, bh, 0.82f);
+            f32 cx = bx + 18.0f + (f32)i * 50.0f;
+            f32 h = maxf(8.0f, (gh - 12.0f) * clampf(0.32f + 0.55f * ((i == 0 ? 1.0f : (0.5f + 0.5f * vshift))), 0.15f, 1.0f));
+            f32 w = 22.0f + det * 12.0f;
+            g_rect(cx, flr - h, w, h, 0.30f + 0.65f * (1.0f - wave * 0.4f));
+            o_box(cx, flr - h, w, h, 1.2f, 0.94f);
         }
+        g_rect(bx + 6.0f + mrp * 204.0f, gy + 5.0f, 12.0f, 4.0f, 1.0f);
     } else {
-        for (i = 0; i < 16; i++) {
-            f32 u = (f32)i * (1.0f / 15.0f);
-            f32 mag = sat((1.0f - u * (0.85f - 0.5f * vis->k[0])) * (0.4f + 0.6f * absf(cos_turns(u * 2.5f + vis->k[1]))));
-            f32 bh = maxf(3.0f, mag * (gh - 14.0f));
-            g_rect(bx + 12.0f + (f32)i * 13.0f, gy + gh - 7.0f - bh, 8.0f, bh, 0.78f);
+        /* M8: WAVE-SCW Live Warped & West-Coast Wavefolded Single-Cycle Preview! */
+        f32 mid = gy + gh * 0.5f, py = mid;
+        f32 pos = vis->k[0], fold = vis->k[1], warp = vis->k[2], sub = vis->k[3];
+        f32 wmid = 0.50f - warp * 0.36f;
+        for (i = 0; i < 216; i++) {
+            f32 p = (f32)i * (1.0f / 215.0f);
+            f32 wp = (p < wmid) ? (p * 0.5f / wmid) : (0.5f + (p - wmid) * 0.5f / (1.0f - wmid));
+            f32 s = sin_turns(wp) * (1.0f - pos * 0.55f) + sin_turns(wp * (2.0f + pos * 5.0f)) * (0.25f + pos * 0.55f);
+            if (fold > 0.02f)
+                s = s * (1.0f - fold * 0.65f) + sin_turns(s * (1.0f + fold * 3.5f) * 0.36f) * (fold * 0.85f);
+            s += sin_turns(p * 0.5f) * sub * 0.35f;
+            {
+                int x = (int)(bx + 6.0f) + i;
+                f32 y = mid - clampf(s, -1.0f, 1.0f) * (gh * 0.42f);
+                f32 ya = (i > 0 && py < y) ? py : y;
+                f32 yb = (i > 0 && py > y) ? py : y;
+                g_vspan(x, y < mid ? y : mid, y < mid ? mid : y, 0.16f);
+                g_vspan(x, ya - 0.9f, yb + 0.9f, 0.96f);
+                py = y;
+            }
         }
     }
 }
@@ -424,12 +566,12 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
         fa_atk = t_atk; fa_dec = t_dec; fa_rel = t_rel;
         fa_init = 1u;
     } else {
-        spring(&fa_cut,  &fa_cut_v,  t_cut,  36.0f, dt);
-        spring(&fa_res,  &fa_res_v,  t_res,  36.0f, dt);
-        spring(&fa_fenv, &fa_fenv_v, t_fenv, 36.0f, dt);
-        spring(&fa_atk,  &fa_atk_v,  t_atk,  36.0f, dt);
-        spring(&fa_dec,  &fa_dec_v,  t_dec,  36.0f, dt);
-        spring(&fa_rel,  &fa_rel_v,  t_rel,  36.0f, dt);
+        o_track(&fa_cut,  t_cut,  dt);
+        o_track(&fa_res,  t_res,  dt);
+        o_track(&fa_fenv, t_fenv, dt);
+        o_track(&fa_atk,  t_atk,  dt);
+        o_track(&fa_dec,  t_dec,  dt);
+        o_track(&fa_rel,  t_rel,  dt);
     }
 
     /* Left: Dense 1-px (116 cols!) Shaded ZDF SVF Frequency-Response Curve */

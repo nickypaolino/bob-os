@@ -86,7 +86,7 @@ uint32_t h1_button_leds(void);                   /* bit b = H1_BTN_b */
 int      h1_play_red(void);                      /* 1 when PLAY LED should show red (LIVE REC / ARMED) */
 
 /* saved state: one blob. dirty() says it changed and may be written (then call saved()). */
-#define H1_FW_REV 0x08020000u                    /* bumped per V08 dev milestone/pass for clean fresh-flash baseline */
+#define H1_FW_REV 0x08030000u                    /* bumped per V08 dev milestone/pass for clean fresh-flash baseline */
 const void *h1_state(uint32_t *size);
 int h1_state_load(const void *blob, uint32_t size);   /* 0 = taken */
 void h1_set_fw_stamp(uint32_t stamp);                 /* tags this firmware build so new flashes start clean */

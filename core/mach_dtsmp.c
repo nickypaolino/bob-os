@@ -16,8 +16,8 @@ static int16_t adpcm_steps_ram[89];
 static int8_t  adpcm_index_ram[8];
 static uint8_t adpcm_ram_ready;
 
-/* 8-slot SRAM SCW cache (4,096 B in .pool) so Core 2 reads SCWs strictly from SRAM */
-#define SCW_CACHE_SLOTS 8u
+/* Per-voice 14-slot SRAM SCW cache (7,168 B in .pool) so Core 2 reads SCWs strictly from SRAM with zero slot eviction! */
+#define SCW_CACHE_SLOTS NVOICE
 static int16_t scw_cache[SCW_CACHE_SLOTS][SCW_LEN] H1_POOL;
 static uint8_t scw_cache_id[SCW_CACHE_SLOTS];
 
@@ -239,15 +239,10 @@ void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
 
     if (v->flags & VF_IS_SCW) {
         int scw_i = sid >= (int)ADPCM_COUNT ? sid - (int)ADPCM_COUNT : 0;
-        uint32_t cache_s = (uint32_t)slot & (SCW_CACHE_SLOTS - 1u);
-        uint32_t ci;
+        uint32_t cache_s = (slot >= 0 && slot < (int)SCW_CACHE_SLOTS) ? (uint32_t)slot : 0u;
         f32 freq = mtof(v->pitch + tune + b->bend);
         /* 256 samples/cycle * 65536 Q16 = 16777216.0f */
         f32 inc_f = clampf(freq * b->isr * 16777216.0f, 1024.0f, 128.0f * 65536.0f);
-        /* Match existing cached SCW first so Sound-Locked voices never collide on SRAM cache */
-        for (ci = 0; ci < SCW_CACHE_SLOTS; ci++) {
-            if (scw_cache_id[ci] == (uint8_t)scw_i) { cache_s = ci; break; }
-        }
         if (scw_cache_id[cache_s] != (uint8_t)scw_i) {
             uint32_t k;
             const int16_t *src = scw_rom_pcm[scw_i];
@@ -479,7 +474,7 @@ const InstDef mach_dt_smp = {
         {0, 3, 1, 75},        /* arp */
         {0, 0, 0}             /* mix: 100% vol */
     },
-    0.35f,
+    0.26f,
     dtsmp_block,
     dtsmp_note,
     dtsmp_render,

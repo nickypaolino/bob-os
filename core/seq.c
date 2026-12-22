@@ -18,29 +18,29 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* Milestone 2 default 8-track Digitakt + Syntakt hybrid kit (all 4 completed engines ready on boot!):
+/* Milestone 3 default 8-track Digitakt + Syntakt Showcase Boot Kit (all V08 machines ready on boot!):
  *  T1: BD-ANLG (909 PUNCH)  T2: SD-CLAP (909 SNARE) T3: HH-METL (808 HAT, chokes T4) T4: DT-SMP (043 909 OH)
- *  T5: DT-SMP (SCW 303SW)   T6: DT-SMP (SCW SAW)    T7: DT-SMP (068 DUB MIN7)        T8: DT-SMP (SCW ORGAN) */
+ *  T5: BASS303 (303 SAW)    T6: VA-POLY (JUNO SAW)  T7: DUBCHRD (MINOR 7)            T8: FM-4OP (2X2 EPNO) */
 static const uint8_t DEF_INST[SQ_NTRK] = {
     MACH_BD_ANALOG, MACH_SD_CLAP, MACH_HH_METAL, MACH_DT_SMP,
-    MACH_DT_SMP,    MACH_DT_SMP,  MACH_DT_SMP,   MACH_DT_SMP
+    MACH_BASS_303,  MACH_VA_POLY, MACH_DUB_CHORD, MACH_FM_4OP
 };
 static const uint8_t DEF_ALGO[SQ_NTRK] = {
     0,   /* BD-ANLG: 909 PUNCH */
     0,   /* SD-CLAP: 909 SNARE */
     0,   /* HH-METL: 808 HAT */
     42,  /* DT-SMP: 043 909 OH */
-    91,  /* DT-SMP: 092 SCW 303SW */
-    87,  /* DT-SMP: 088 SCW SAW */
-    67,  /* DT-SMP: 068 DUB MIN7 */
-    99   /* DT-SMP: 100 SCW ORGAN */
+    0,   /* BASS303: 303 SAW */
+    0,   /* VA-POLY: JUNO SAW */
+    0,   /* DUBCHRD: MINOR 7 */
+    1    /* FM-4OP: 2X2 EPNO */
 };
 static const uint8_t DEF_DRUM_BUS[SQ_NTRK] = {1, 1, 1, 1, 0, 0, 0, 0};
 static const uint8_t DEF_VMODE[SQ_NTRK] = {
     VMODE_MONO, VMODE_MONO, VMODE_MONO, VMODE_MONO,
-    VMODE_MONO_LEGATO, VMODE_POLY, VMODE_MONO, VMODE_POLY
+    VMODE_MONO_LEGATO, VMODE_POLY, VMODE_CHORD1, VMODE_POLY
 };
-static const uint8_t DEF_LEVEL[SQ_NTRK] = {92, 86, 72, 68, 86, 80, 82, 76};
+static const uint8_t DEF_LEVEL[SQ_NTRK] = {92, 86, 74, 70, 86, 80, 82, 78};
 
 /* 5-slot atomic pattern pool + undo + Euclid (per-track: 4 * 8 * 4 = 128 B!) */
 static SeqPat   pat_pool[SQ_NPAT + 1] H1_POOL;
@@ -159,21 +159,9 @@ SMALL static void pat_init_defaults(SeqPat *p)
         tr->level = DEF_LEVEL[t];
         tr->pan = 0;
         strip_default(&tr->strip, tr->inst);
-        /* Melodic SCW & Stab tracks get musical filter/envelope presets out of the box */
-        if (t == 4) {                            /* T5: SCW 303SW Bass */
-            tr->strip.flt[0] = 52; tr->strip.flt[1] = 36; tr->strip.flt[2] = 74; tr->strip.flt[3] = FLT_LP4;
-            tr->strip.amp[0] = 0;  tr->strip.amp[1] = 60; tr->strip.amp[2] = 18; tr->strip.amp[3] = 20;
-        } else if (t == 5) {                     /* T6: SCW SAW Lead */
-            tr->strip.flt[0] = 68; tr->strip.flt[1] = 20; tr->strip.flt[2] = 64; tr->strip.flt[3] = FLT_LP2;
-            tr->strip.amp[0] = 2;  tr->strip.amp[1] = 74; tr->strip.amp[2] = 32; tr->strip.amp[3] = 8;
-        } else if (t == 6) {                     /* T7: DUB MIN7 Stab */
-            tr->strip.flt[0] = 78; tr->strip.flt[1] = 22; tr->strip.flt[2] = 58; tr->strip.flt[3] = FLT_LP2;
-            tr->rev_send = 32; tr->del_send = 38;
-        } else if (t == 7) {                     /* T8: SCW ORGAN Pad */
-            tr->strip.flt[0] = 72; tr->strip.flt[1] = 12; tr->strip.flt[2] = 56; tr->strip.flt[3] = FLT_LP2;
-            tr->strip.amp[0] = 8;  tr->strip.amp[1] = 96; tr->strip.amp[2] = 46; tr->strip.amp[3] = 4;
-            tr->rev_send = 24;
-        }
+        /* Musical send defaults for Dub Chord & FM E.Piano (without clobbering M3 machine TrackStrips!) */
+        if (t == 6) { tr->rev_send = 32; tr->del_send = 38; }
+        else if (t == 7) { tr->rev_send = 24; }
         for (s = 0; s < SQ_NSTEP; s++)
             tr->step_idx[s] = SQ_STEP_NONE;
     }

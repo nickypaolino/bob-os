@@ -157,10 +157,32 @@ int main(int argc, char **argv)
     CHECK(strcmp(h1_toast_now(), "HUSH") == 0, "HOME hold >= 700 ms fires HUSH panic");
     h1_button(H1_BTN_HOME, 0); step_ms(32);
 
-    /* Select T5 (SCW 303SW) & dump HOME SCW + FLTR + AMP + LFO PNG proofs */
+    /* Select T5..T8 (M3 Showcase Boot Kit) & dump HOME PNG proofs for ALL 5 M3 melodic machines + FLTR/AMP/LFO */
+    ui_seq_set_trk(4); /* T5: BASS-303 */
+    step_ms(64);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_303.ppm", outdir); dump_ppm(path); }
+    ui_seq_set_trk(5); /* T6: VA-POLY */
+    step_ms(64);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_va.ppm", outdir); dump_ppm(path); }
+    ui_seq_set_trk(6); /* T7: DUB-CHORD */
+    step_ms(64);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_dub.ppm", outdir); dump_ppm(path); }
+    ui_seq_set_trk(7); /* T8: FM-4OP */
+    step_ms(64);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_fm.ppm", outdir); dump_ppm(path); }
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        uint8_t sv_i = ep->trk[7].inst, sv_a = ep->trk[7].algo;
+        seq_track_set_inst(ep, 7, MACH_WAVE_SCW, 2); /* PPG DIGI */
+        seq_commit_pat(0);
+        step_ms(64);
+        if (outdir) { snprintf(path, sizeof path, "%s/v08_home_wave.ppm", outdir); dump_ppm(path); }
+        ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 7, sv_i, sv_a);
+        seq_commit_pat(0);
+    }
     ui_seq_set_trk(4);
     step_ms(64);
-    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_scw.ppm", outdir); dump_ppm(path); }
 
     /* 6. ENV 2-Pill FLTR | AMP + LFO mode cycle */
     tap_btn(H1_BTN_ENV);
@@ -474,6 +496,134 @@ int main(int argc, char **argv)
     tap_btn(H1_BTN_PLAY);
     step_ms(400);                                /* > 12 frames on HOME */
     CHECK(ui_seq_act(0) == 0u, "P1-2: act_ttl[] decays on HOME (1..8 track boxes never freeze white)");
+
+    /* 14. Milestone 2.1 UX & LED Regressions */
+    /* 14a. Global Playhead LEDs on HOME/FLTR even when SEQ was never opened (uisq.mode == UISQ_NONE)! */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_ENV);                         /* FLTR page, uisq.mode == UISQ_NONE */
+    tap_btn(H1_BTN_PLAY);                        /* start playback directly from FLTR */
+    step_ms(64);
+    {
+        uint32_t hi = h1_key_leds_hi();
+        uint32_t wmask = 0u;
+        int wi;
+        for (wi = 0; wi < 16; wi++) wmask |= 1u << WKEY[wi];
+        CHECK((hi & wmask) != 0u, "M2.1: Playhead white-key LED lights on FLTR even when SEQ was never opened");
+    }
+    tap_btn(H1_BTN_PLAY);
+    step_ms(32);
+
+    /* 14b. Muted SELECTED track LED is NEVER solid HI; blinks DIM<->OFF; Hold EDIT shows Mute Matrix! */
+    tap_btn(H1_BTN_HOME);
+    ui_seq_set_trk(4);                           /* T5 (was muted in test 13) */
+    step_ms(32);
+    CHECK((h1_key_leds_hi() & (1u << BK[4])) == 0u,
+          "M2.1: Muted SELECTED track BK5 is NEVER solid HI");
+    h1_button(H1_BTN_EDIT, 1); step_ms(16);
+    CHECK((h1_key_leds_hi() & (1u << BK[0])) != 0u && (h1_key_leds_hi() & (1u << BK[4])) == 0u,
+          "M2.1: Hold EDIT displays Mute Matrix on BK1..BK8 (unmuted=HI, muted=OFF)");
+    h1_button(H1_BTN_EDIT, 0); step_ms(32);
+
+    /* 14c. Un-stickable CHRM exit via double-tap BK11 AND HOME-on-HOME */
+    tap_key(BK[10]);
+    CHECK(st.chromatic == 1u, "BK11 enters CHRM on HOME");
+    tap_btn(H1_BTN_HOME);
+    CHECK(st.chromatic == 0u, "M2.1: Pressing HOME while on HOME cleanly exits CHRM");
+    tap_key(BK[10]);
+    CHECK(st.chromatic == 1u, "BK11 re-enters CHRM on HOME");
+    tap_key(BK[10]);                             /* 1st tap */
+    step_ms(80);
+    tap_key(BK[10]);                             /* 2nd tap < 320 ms -> exits CHRM! */
+    CHECK(st.chromatic == 0u, "M2.1: Quick double-tap BK11 exits CHRM cleanly");
+
+    /* 14d. Magnetic Landmarks & Hold EDIT + K1 Coarse Snap (0 -> 25 -> 50 -> 75 -> 100) */
+    ui_seq_set_trk(4);
+    {
+        SeqPat *ep = seq_edit_pat(0);
+        ep->trk[4].strip.src[0] = 0;
+        seq_commit_pat(0);
+        step_ms(16);
+        h1_button(H1_BTN_EDIT, 1); step_ms(16);
+        h1_encoder(H1_ENC_K1, 1); step_ms(16);
+        CHECK(seq_live_pat(0)->trk[4].strip.src[0] == 25u, "M2.1: Hold EDIT + K1 coarse snaps 0 -> 25");
+        h1_encoder(H1_ENC_K1, 1); step_ms(16);
+        CHECK(seq_live_pat(0)->trk[4].strip.src[0] == 50u, "M2.1: Hold EDIT + K1 coarse snaps 25 -> 50");
+        h1_button(H1_BTN_EDIT, 0); step_ms(32);
+    }
+
+    /* 14e. SOUND POOL W13..W16 auditions without kicking back to SEQ */
+    tap_btn(H1_BTN_SEQ);
+    tap_key(BK[8]);
+    CHECK(ui_seq_mode() == UISQ_POOL, "BK9 opens SOUND POOL");
+    tap_key(WKEY[12]); tap_key(WKEY[15]);
+    CHECK(ui_seq_mode() == UISQ_POOL, "M2.1: W13..W16 audition inside SOUND POOL without closing it");
+    tap_btn(H1_BTN_SEQ);
+
+    /* 14f. Note-safe Lock-Only Trig: Hold EDIT + W_step on an active NOTE step does NOT delete the note! */
+    tap_key(BK[0]);                              /* T1 */
+    tap_key(WKEY[1]);                            /* place note on Step 2 */
+    CHECK(seq_step_get(seq_live_pat(0), 0, 1) != 0 && (seq_step_get(seq_live_pat(0), 0, 1)->flags & SQF_NOTE),
+          "Step 2 has active note");
+    h1_button(H1_BTN_EDIT, 1); step_ms(16);
+    tap_key(WKEY[1]);
+    h1_button(H1_BTN_EDIT, 0); step_ms(32);
+    CHECK(seq_step_get(seq_live_pat(0), 0, 1) != 0 && (seq_step_get(seq_live_pat(0), 0, 1)->flags & SQF_NOTE),
+          "M2.1: Hold EDIT + W_step protects existing NOTE step (never silently deletes it!)");
+
+    /* 14g. Zero-3-Finger BK10: Hold W_step + tap BK10 enters 1-finger inline retrig edit (K1 edits rate without holding BK10!) */
+    h1_key(WKEY[1], 1); step_ms(32);
+    tap_key(BK[9]);                              /* tap BK10 & release BK10 while still holding W2! */
+    h1_encoder(H1_ENC_K1, 1); step_ms(16);       /* turn K1 with free hand -> changes rate 1/32(4) -> 1/48(5)! */
+    h1_key(WKEY[1], 0); step_ms(32);
+    {
+        uint8_t rb = 0;
+        CHECK(seq_lock_get(seq_live_pat(0), 0, 1, SQLP_RETRIG, &rb) && (rb & 7u) == 5u,
+              "M2.1: Zero-3-finger Hold W_step + tap BK10 lets K1 edit retrig rate without holding BK10");
+    }
+
+    /* 15. Carbon M3 Audit P0 Regressions */
+    /* P0-3: SOUND POOL W13..W16 on INF-sustain VA-POLY releases cleanly (zero stuck drone!) */
+    eng_post(EV_PANIC, 0); step_ms(800);
+    tap_key(BK[5]);                              /* T6: VA-POLY (INF sustain) */
+    tap_key(BK[8]);                              /* open SOUND POOL */
+    h1_key(WKEY[12], 1); step_ms(48);
+    h1_key(WKEY[12], 0); step_ms(4000);
+    CHECK(h1_voices_active() == 0u, "Carbon P0-3: SOUND POOL W13 audition on INF-sustain VA-POLY releases cleanly");
+    tap_btn(H1_BTN_SEQ);
+
+    /* P0-4: BK10 live roll track jump from INF-sustain T6 -> T1 releases T6 AND keeps rolling T1 after BK1 lift! */
+    tap_btn(H1_BTN_HOME);
+    ui_seq_set_trk(5);                           /* T6: VA-POLY */
+    step_ms(32);
+    h1_key(BK[9], 1); step_ms(48);               /* 1-hand hold BK10 rolls T6 */
+    tap_key(BK[0]);                              /* tap & release BK1 while keeping BK10 held! */
+    step_ms(250);
+    {
+        uint8_t f0 = eng_trk_fires(0);
+        step_ms(200);
+        CHECK(eng_trk_fires(0) > f0, "Carbon P0-4: Lifting BK1 while holding BK10 keeps 1-hand live roll firing on T1");
+    }
+    h1_key(BK[9], 0); step_ms(5600);
+    {
+        int vi, t6_cnt = 0;
+        for (vi = 0; vi < NVOICE; vi++)
+            if (voices[vi].stage && (voices[vi].trk & 7u) == 5u) t6_cnt++;
+        CHECK(t6_cnt == 0 && h1_voices_active() == 0u,
+              "Carbon P0-4: Track-jump during BK10 live roll never strands INF-sustain voices");
+    }
+
+    /* P1-3: Holding W_step -> jumping away to ENV -> releasing W_step clears held_keys cleanly */
+    tap_btn(H1_BTN_SEQ);
+    h1_key(WKEY[3], 1); step_ms(32);
+    tap_btn(H1_BTN_ENV);                         /* leave SEQ while W4 held */
+    h1_key(WKEY[3], 0); step_ms(32);             /* release W4 while away */
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID, "Carbon P1-3: Releasing step while away leaves GRID clean (no stuck Sxx LOCKS)");
+
+    /* P1-5: Peeking EDIT on HOME never latches EDIT LED on */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_EDIT);
+    CHECK((h1_button_leds() & (1u << H1_BTN_EDIT)) == 0u, "Carbon P1-5: Tapping EDIT on HOME never latches EDIT LED");
 
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;

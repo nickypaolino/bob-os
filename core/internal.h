@@ -79,6 +79,8 @@ typedef struct VJob {
     void (*render)(Voice *v, const struct Blk *b, f32 *out, int n); /* SRAM copy of def->render (zero XIP on C2) */
     const struct Blk *b;
     const int16_t *scw;          /* SRAM pointer to 256-sample SCW when VF_IS_SCW */
+    const int8_t *wt0, *wt1;     /* SRAM pointers to 128-sample WAVE-SCW frames (zero XIP on C2) */
+    f32 wt_frac;                 /* 2D wavetable crossfade fraction 0..1 */
     f32 att, kd, sus, kr, kg, kslide, dt;
     f32 flt_cut, flt_reso, flt_env_amt, drive;
     uint8_t flt_type;
@@ -387,6 +389,9 @@ void fx_set_dry_tap(const f32 *m);
 void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);
 void eng_audition_pool(uint8_t trk, uint8_t pid);
+void eng_live_roll_set(int trk, uint8_t rate, uint8_t curve);
+void eng_live_roll_rec(int on);
+void wave_prefetch(Voice *v, const Blk *b, VJob *j, int slot);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 extern Voice voices[NVOICE];
 extern VJob vj_tab[NVOICE];

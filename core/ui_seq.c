@@ -119,7 +119,6 @@ static void draw_tab_msg(const char *msg)
 }
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
-static const uint8_t RETRIG_RATE_TICKS[7]  = {48, 32, 24, 16, 12, 8, 6};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
 static const char *const POOL_TAG_NM[NINST]= {"SM", "BD", "SD", "HH", "30", "FM", "VA", "DB", "WV"};
 
@@ -127,7 +126,7 @@ static const char *const POOL_TAG_NM[NINST]= {"SM", "BD", "SD", "HH", "30", "FM"
 static UiSeqView uisq;
 static uint32_t seq_now_ms;
 static uint8_t  away, edit_down, fill_down, armed, picked, chromatic;
-static uint32_t edit_down_ms;
+static uint32_t edit_down_ms, bk11_last_ms;
 static uint8_t  side_from_home, tracks_from_home, songs_from_home, pool_from_home;
 static uint8_t  sq_punch_held, page_down, sq_last_note = 60;
 static uint8_t  bk_last_trk = 0xFFu;
@@ -137,9 +136,8 @@ static uint32_t bk_last_ms;
 static uint8_t  rec_down, rec_clr_valid, rec_clr_pat, rec_clr_trk;
 static uint32_t rec_clr_gen;
 static uint8_t  pool_cur, pool_lock_arm;
-static uint8_t  bk10_down, roll_rate = 2u, roll_curve = 2u, roll_idx;
+static uint8_t  bk10_down, retrig_edit, roll_rate = 2u, roll_curve = 2u;
 static int8_t   roll_trk = -1;
-static uint32_t roll_next_ms;
 static uint8_t  clip_valid, clip_has_lk;
 static SeqStep  clip_step;
 static SeqLockEntry clip_lk;
@@ -342,6 +340,11 @@ static int hand_note(int key, uint8_t pat_idx, int note, int vel)
         if (!sq_held[h].key && slot < 0) slot = h;
     }
     if (slot < 0) slot = 0;
+    if (sq_held[slot].key) {
+        /* P0-5: cleanly release displaced held slot before reusing so no voice leaks forever! */
+        eng_post_sq(0, sq_held[slot].part, sq_held[slot].trk, sq_held[slot].note, 0);
+        sq_held[slot].key = 0;
+    }
     sq_held[slot].key = (uint8_t)(key + 1);
     sq_held[slot].part = (uint8_t)part;
     sq_held[slot].trk = uisq.trk;
@@ -420,7 +423,7 @@ static void step_toggle(uint8_t s)
         if (stp) {
             stp->flags = SQF_NOTE;
             stp->notes[0] = (uint8_t)((pat->trk[uisq.trk].drum_bus ? 60u : (uint8_t)sq_last_note) + 1u);
-            stp->vel = 127;
+            stp->vel = pat->trk[uisq.trk].drum_bus ? 127u : 100u; /* P1-1: non-accented melodic vel=100 (115+ = 303 Accent!) */
             stp->len = 4;
         }
     }
@@ -505,6 +508,16 @@ static void audition_pool_preset(uint8_t pid, uint8_t trk)
     eng_audition_pool(trk, pid);
 }
 
+static void stop_live_roll(void);
+static void start_live_roll(int t)
+{
+    if (t < 0 || t >= SQ_NTRK) return;
+    if (roll_trk >= 0 && roll_trk != t)
+        stop_live_roll();                        /* P0-4: release previous roll track before jumping so it never drones! */
+    roll_trk = (int8_t)t;
+    eng_live_roll_set(t, roll_rate, roll_curve);
+}
+
 static void stop_live_roll(void)
 {
     if (roll_trk >= 0 && roll_trk < SQ_NTRK) {
@@ -513,11 +526,13 @@ static void stop_live_roll(void)
         eng_post_sq(0, PART(tr->inst, tr->algo & 7u), (int)roll_trk, 60, 0);
     }
     roll_trk = -1;
+    eng_live_roll_set(-1, roll_rate, roll_curve);
 }
 
 static void cancel_live_roll(void)
 {
     bk10_down = 0;
+    retrig_edit = 0;
     stop_live_roll();
 }
 
@@ -534,36 +549,8 @@ static void ensure_step_note(SeqPat *ep, uint8_t trk, uint8_t s)
     }
 }
 
-static void live_roll_fire(uint32_t now_ms)
-{
-    if (roll_trk < 0 || roll_trk >= SQ_NTRK) return;
-    if (!bk10_down) { stop_live_roll(); return; }
-    if ((int32_t)(now_ms - roll_next_ms) < 0) return;
-    {
-        uint8_t p = seq_playing() ? seq_cur_pat() : uisq.pat;
-        const SeqTrack *tr = &seq_live_pat(p)->trk[roll_trk];
-        uint32_t bpm = (uint32_t)iclamp(st.glo[0], 40, 240);
-        uint32_t ticks = RETRIG_RATE_TICKS[roll_rate < 7u ? roll_rate : 2u];
-        uint32_t period_ms = (60000u * ticks) / (bpm * 96u);
-        int part = PART(tr->inst, tr->algo & 7u);
-        int v = 127;
-        uint8_t phase = roll_idx & 3u;
-        if (roll_curve == 1u) v = 56 + (int)phase * 23;
-        else if (roll_curve == 2u) v = 127 - (int)phase * 24;
-        else if (roll_curve == 3u) v = (phase == 0u || phase == 3u) ? 127 : 76;
-        if (period_ms < 22u) period_ms = 22u;
-        eng_view_pat(p);
-        eng_post_sq(1, part, (int)roll_trk, 60, iclamp(v, 1, 127));
-        if (uisq.mode == UISQ_GRID && !away && uisq.rec_mode == 2 && seq_playing()) {
-            uint8_t saved = uisq.trk;
-            uisq.trk = (uint8_t)roll_trk;
-            live_write(p, 60, iclamp(v, 1, 127), 0);
-            uisq.trk = saved;
-        }
-        roll_idx++;
-        roll_next_ms = now_ms + period_ms;
-    }
-}
+/* Audio-clock live rolls now run sample-accurately in synth.c (live_roll_audio_tick)! */
+static void live_roll_fire(uint32_t now_ms) { (void)now_ms; }
 
 /* ---- Screen Drawing (GRID / TRACKS / EUCLID / TRIG / CHAIN / SIDE / SONG / POOL) ------ */
 static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
@@ -668,8 +655,26 @@ static void draw_grid(const UiSeqView *v)
         if (play)   g_rect(x + 3.0f, play_y, 21.0f, 3.0f, 1.0f);
     }
 
-    /* Bottom Strip: SRC K1..K4 (or Held-Step P-Locks, or Hold EDIT LEN/SPEED/SWING/PAT LEN) */
-    if (!away && (edit_down == 1 || edit_down == 2) && v->hold_step == 0xFFu && v->rec_mode != 2 &&
+    /* Bottom Strip: Inline Step Retrig Editor, Live Roll strip, Hold EDIT, or SRC K1..K4 */
+    if (retrig_edit && v->hold_step != 0xFFu) {
+        uint8_t rb = 0u;
+        (void)seq_lock_get(pat, v->trk, v->hold_step, SQLP_RETRIG, &rb);
+        if (rb) {
+            u_puts(s0, RETRIG_RATE_NM[(rb & 7u) < 7u ? (rb & 7u) : 2u]);
+            u_puti(s1, (int)(((rb >> 3) & 7u) + 1u));
+            u_puts(s2, RETRIG_CRV_NM[(rb >> 6) & 3u]);
+            u_puts(s3, "ON");
+        } else {
+            u_puts(s0, "--"); u_puts(s1, "1"); u_puts(s2, "FLAT"); u_puts(s3, "OFF");
+        }
+        draw_strip4("RATE", s0, "COUNT", s1, "CURVE", s2, "RETRIG", s3);
+    } else if (bk10_down && v->hold_step == 0xFFu) {
+        u_puts(s0, RETRIG_RATE_NM[roll_rate < 7u ? roll_rate : 2u]);
+        u_puts(s1, RETRIG_CRV_NM[roll_curve & 3u]);
+        u_puti(u_puts(s2, "T"), (int)(roll_trk >= 0 ? roll_trk : v->trk) + 1);
+        u_puts(s3, "LIVE");
+        draw_strip4("RATE", s0, "CURVE", s1, "TRACK", s2, "ROLL", s3);
+    } else if (!away && (edit_down == 1 || edit_down == 2) && v->hold_step == 0xFFu && v->rec_mode != 2 &&
         (edit_down == 2 || (uint32_t)(seq_now_ms - edit_down_ms) >= 220u)) {
         u_puti(s0, tr->len);
         u_puts(s1, SPD_NM[tr->speed < SQ_NSPEED ? tr->speed : SQ_SPD_1]);
@@ -894,7 +899,7 @@ static void draw_side(const UiSeqView *v)
     g_text(16.0f, 74.0f, "GAIN REDUCTION", 10.0f, 1.35f, 0.72f, 0);
     draw_box(16.0f, 92.0f, 208.0f, 22.0f, 1.2f, 0.60f);
     if (gr > 0.01f) g_rect(18.0f, 94.0f, 204.0f * gr, 18.0f, 0.96f);
-    g_text(16.0f, 134.0f, eng_sc_drum_fx() ? "W2: DRUMS TO FX (180HZ HPF)" : "W1: DRUMS DRY", 9.5f, 1.3f, 0.85f, 0);
+    g_text(16.0f, 134.0f, eng_sc_drum_fx() ? "W2: DRUMS TO FX 180HZ HPF" : "W1: DRUMS DRY", 9.5f, 1.3f, 0.85f, 0);
     u_puti(s0, (int)ch->sc[0] - 40);
     u_puts(u_puti(s1, ch->sc[1]), ":1");
     u_puti(s2, (int)ch->sc[2] * 10);
@@ -969,7 +974,8 @@ SMALL void ui_seq_init(void)
     held_keys = held_fresh = held_used = 0;
     rec_down = rec_clr_valid = 0;
     pool_cur = 0; pool_lock_arm = 0;
-    bk10_down = 0; roll_trk = -1; roll_rate = 2u; roll_curve = 2u;
+    bk10_down = 0; retrig_edit = 0; roll_trk = -1; roll_rate = 2u; roll_curve = 2u; bk11_last_ms = 0;
+    eng_live_roll_set(-1, roll_rate, roll_curve);
     clip_valid = 0;
     trk_hold = chain_add_key = song_hold = -1;
     song_want = song_ask = song_save_prog = 0;
@@ -987,6 +993,7 @@ SMALL void ui_seq_enter_grid(void)
     away = 0;
     chromatic = 0;
     st.chromatic = 0;
+    held_keys = held_fresh = held_used = 0;
     tracks_from_home = side_from_home = songs_from_home = pool_from_home = 0;
     pool_lock_arm = 0;
     ui_seq_pat_fx_sync();
@@ -1009,7 +1016,7 @@ SMALL void ui_seq_toggle(void)
         held_keys = 0;
     }
 }
-SMALL void ui_seq_leave(void) { cancel_live_roll(); if (uisq.mode != UISQ_NONE) away = 1; }
+SMALL void ui_seq_leave(void) { cancel_live_roll(); held_keys = 0; if (uisq.mode != UISQ_NONE) away = 1; }
 SMALL void ui_seq_return(void) { if (uisq.mode != UISQ_NONE) ui_seq_enter_grid(); }
 SMALL void ui_seq_open_chain(void)
 {
@@ -1247,6 +1254,18 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         return 0;
     if (!chromatic) return 0;                    /* Step-Grid mode handled in ui_seq_key() */
 
+    /* Un-stickable CHRM exit: quick double-tap BK11 (< 320 ms) returns cleanly to STEP GRID! */
+    if (key == BK_KEY[10]) {
+        if (bk11_last_ms && (uint32_t)(seq_now_ms - bk11_last_ms) <= 320u) {
+            bk11_last_ms = 0u;
+            chromatic = 0u;
+            st.chromatic = 0u;
+            h1_toast("STEP GRID");
+            return 1;
+        }
+        bk11_last_ms = seq_now_ms ? seq_now_ms : 1u;
+    }
+
     /* 27-Key CHROMATIC mode active: play & optionally LIVE REC onto active track! */
     if (armed && !opt[OPT_RECSTART]) {
         armed = 0;
@@ -1268,10 +1287,14 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     int wi = white_idx(key);
     int bi = black_idx(key);
 
-    /* P0-3: ALWAYS process BK10 / active roll-track key-up before any mode/chromatic return! */
+    /* P0-3 & P0-4 & P1-3: ALWAYS clean up BK10, roll-track, and held_keys on key-up BEFORE any early return! */
     if (!down) {
         if (bi == 9) { bk10_down = 0; stop_live_roll(); }
-        if (bi >= 0 && bi < SQ_NTRK && roll_trk == bi) stop_live_roll();
+        if (bi >= 0 && bi < SQ_NTRK && roll_trk == bi && !bk10_down) stop_live_roll();
+        if (wi >= 0 && (held_keys >> wi & 1u) && (uisq.mode != UISQ_GRID || away)) {
+            held_keys &= (uint16_t)~(1u << wi);
+            if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; }
+        }
     }
 
     /* Hold FX + W1..W4: Master Punch-In FX on ANY screen */
@@ -1294,9 +1317,31 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
 
+    /* P1-5: Hold EDIT + BK1..BK8 mutes/unmutes tracks from ANY SEQ page (GRID/TRIG/TRACKS/EUCLID/CHAIN/POOL)! */
+    if (down && bi >= 0 && bi < SQ_NTRK && (btn_held & (1u << H1_BTN_EDIT))) {
+        SeqPat *ep = seq_edit_pat(uisq.pat);
+        char mb[20], *mp;
+        edit_down = 3;
+        seq_undo_push(uisq.pat);
+        ep->trk[bi].mute ^= 1u;
+        seq_commit_pat(uisq.pat);
+        mp = u_puts(mb, "T"); mp = u_puti(mp, bi + 1);
+        u_puts(mp, ep->trk[bi].mute ? " MUTED" : " ON");
+        h1_toast(mb);
+        return 1;
+    }
+
     /* BK1..BK11 on UISQ_POOL */
     if (uisq.mode == UISQ_POOL) {
-        if (!down) return 1;
+        static const uint8_t AUD_N[4] = {48, 60, 67, 72};
+        if (!down) {
+            if (wi >= 12) {
+                /* P0-3: cleanly release W13..W16 audition note on key-up (zero stuck INF-sustain drone!) */
+                const SeqTrack *tr_p = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+                eng_post_sq(0, PART(tr_p->inst, tr_p->algo & 7u), (int)uisq.trk, AUD_N[wi - 12], 0);
+            }
+            return 1;
+        }
         if (bi == 8) { ui_seq_open_pool(0); return 1; }
         if (bi >= 0 && bi < SQ_NTRK) {
             uisq.trk = (uint8_t)bi; st.active_trk = (uint8_t)bi;
@@ -1314,10 +1359,16 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             return 1;
         }
         if (wi >= 8 && wi < 12) {
+            static const char *const GRP_NM[4] = {"KICKS", "SNARE", "HATS", "SYNTH"};
             pool_cur = (uint8_t)(((wi - 8) << 3) | (pool_cur & 7));
+            h1_toast(GRP_NM[wi - 8]);
             return 1;
         }
-        if (wi >= 12) { ui_seq_open_pool(0); return 1; }
+        if (wi >= 12) {
+            /* W13..W16 audition current preset at C3 / C4 / G4 / C5 via hand_note (clean key-up release!) */
+            hand_note(key, uisq.pat, AUD_N[wi - 12], 110);
+            return 1;
+        }
         return 1;
     }
 
@@ -1325,20 +1376,16 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (bi >= 0 && uisq.mode == UISQ_GRID && !chromatic) {
         if (!down) {
             if (bi == 9) { bk10_down = 0; stop_live_roll(); }
-            if (bi < SQ_NTRK && roll_trk == bi) stop_live_roll();
+            if (bi < SQ_NTRK && roll_trk == bi && !bk10_down) stop_live_roll();
             return 1;
         }
         /* BK1..BK8 = Digitakt [TRK 1..8] Row! */
         if (bi < SQ_NTRK) {
-            /* Hold BK10 + BK1..BK8: Live Beat-Roll Performance! */
+            /* While holding BK10, tapping BK1..BK8 smoothly jumps the live audio-clock beat-roll to that track! */
             if (bk10_down) {
-                if (roll_trk >= 0 && roll_trk != bi) stop_live_roll(); /* P0-3: clean multi-key rollover */
                 uisq.trk = (uint8_t)bi;
                 st.active_trk = (uint8_t)bi;
-                roll_trk = (int8_t)bi;
-                roll_idx = 0u;
-                roll_next_ms = ms;
-                live_roll_fire(ms);
+                start_live_roll(bi);
                 return 1;
             }
             /* Hold EDIT + BK1..BK8: Instant 1-handed Track Mute/Unmute */
@@ -1432,16 +1479,26 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             }
             return 1;
         }
-        /* BK10 = RETRIG ROLL (Live Beat-Roll & Step-Locked Retrig) */
+        /* BK10 = RETRIG ROLL:
+         *  - Holding W_step + tap BK10: toggles step-locked retrig AND opens 1-finger inline RATE|COUNT|CURVE strip!
+         *  - Holding BK10 alone (no step held): IMMEDIATELY rolls the active track on audio clock (other hand free for K1/K2 or BK1..BK8)! */
         if (bi == 9) {
-            bk10_down = 1;
             if (held_here()) {
                 SeqPat *ep = seq_edit_pat(uisq.pat);
                 uint8_t cur_r = 0u, next_r;
                 int wi_r;
                 char rb[24];
                 (void)seq_lock_get(ep, uisq.trk, uisq.step, SQLP_RETRIG, &cur_r);
-                next_r = cur_r ? 0u : (uint8_t)((roll_curve << 6) | (3u << 3) | 4u); /* default 1/32 x4 DN */
+                if (cur_r && retrig_edit) {
+                    next_r = 0u;
+                    retrig_edit = 0u;
+                } else if (cur_r) {
+                    next_r = cur_r;
+                    retrig_edit = 1u;
+                } else {
+                    next_r = (uint8_t)((roll_curve << 6) | (3u << 3) | 4u); /* 1/32 X4 */
+                    retrig_edit = 1u;
+                }
                 for (wi_r = 0; wi_r < 16; wi_r++) {
                     if (!(held_keys >> wi_r & 1u)) continue;
                     {
@@ -1458,6 +1515,9 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                 seq_commit_pat(uisq.pat);
                 fmt_retrig_toast(rb, next_r);
                 h1_toast(rb);
+            } else {
+                bk10_down = 1;
+                start_live_roll(uisq.trk);
             }
             return 1;
         }
@@ -1466,6 +1526,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             cancel_live_roll();
             chromatic = 1u;
             st.chromatic = 1u;
+            bk11_last_ms = 0u;
             h1_toast("CHROMATIC ON");
             return 1;
         }
@@ -1478,7 +1539,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         if (held_here() && !((held_fresh | held_used) & bit) && (ms - held_ms[wi]) < STEP_TAP_MS)
             step_toggle((uint8_t)(hold_page * 16u + (uint8_t)wi));
         held_keys &= (uint16_t)~bit;
-        if (!held_keys) pool_lock_arm = 0;
+        if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; }
         return 1;
     }
     if (!down && wi >= 0 && uisq.mode == UISQ_TRACKS && trk_hold == wi) {
@@ -1556,20 +1617,23 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         SeqPat *ep = seq_edit_pat(uisq.pat);
         uisq.step = s;
         if (btn_held & (1u << H1_BTN_EDIT)) {
-            /* Section 2.2: Hold EDIT + W1..W16 toggles Lock-Only Trig (modulates without amp retrigger) */
+            /* Note-safe Lock-Only Trig: toggles on EMPTY / LOCK-ONLY steps; never deletes an active note! */
             const SeqStep *cur = seq_step_get(ep, uisq.trk, s);
             char lb[20], *lp;
             edit_down = 3;
-            seq_undo_push(uisq.pat);
             lp = u_puts(lb, "S"); if (s + 1u < 10u) *lp++ = '0'; lp = u_puti(lp, (int)s + 1);
-            if (cur && (cur->flags & SQF_LOCK) && !(cur->flags & SQF_NOTE)) {
+            if (cur && (cur->flags & SQF_NOTE)) {
+                h1_toast("CLR STEP 1ST");
+                return 1;
+            }
+            seq_undo_push(uisq.pat);
+            if (cur && (cur->flags & SQF_LOCK)) {
                 seq_step_clear(ep, uisq.trk, s);
                 u_puts(lp, " CLEARED");
             } else {
                 SeqStep *stp = seq_step_get_mut(ep, uisq.trk, s);
-                if (stp) {
-                    stp->flags = (uint8_t)((stp->flags & (uint8_t)~SQF_NOTE) | SQF_LOCK);
-                }
+                if (stp)
+                    stp->flags = SQF_LOCK;
                 u_puts(lp, " LOCK TRIG");
             }
             seq_commit_pat(uisq.pat);
@@ -1612,18 +1676,26 @@ SMALL int ui_seq_encoder(int enc, int d)
             uisq.step = (uint8_t)ns;
             return 1;
         }
-        /* Universal Track Volume everywhere else! */
-        ep = seq_edit_pat(uisq.pat);
-        tr = &ep->trk[uisq.trk];
-        tr->level = (uint8_t)iclamp((int)tr->level + d, 0, 100);
-        seq_record_trk_ov(ep, uisq.trk);
-        seq_commit_pat(uisq.pat);
+        /* Universal Track Volume everywhere else (matches HOME accel ±3 & ui_seq_pat)! */
         {
-            char tb[24], *p;
-            p = u_puts(tb, "T"); p = u_puti(p, (int)uisq.trk + 1);
-            p = u_puts(p, " "); p = u_puts(p, insts[tr->inst]->name);
-            u_puts(p, " VOL");
-            h1_vol_ring(tb, tr->level);
+            uint8_t p_v = ui_seq_pat();
+            int step = ctl_no_accel ? d : h1_ui_accel(H1_ENC_SELECT, d);
+            int cap = (d < 0 ? -d : d);
+            if (cap < 3) cap = 3;
+            if (step > cap) step = cap;
+            else if (step < -cap) step = -cap;
+            ep = seq_edit_pat(p_v);
+            tr = &ep->trk[uisq.trk];
+            tr->level = (uint8_t)iclamp((int)tr->level + step, 0, 100);
+            seq_record_trk_ov(ep, uisq.trk);
+            seq_commit_pat(p_v);
+            {
+                char tb[24], *p;
+                p = u_puts(tb, "T"); p = u_puti(p, (int)uisq.trk + 1);
+                p = u_puts(p, " "); p = u_puts(p, insts[tr->inst]->name);
+                u_puts(p, " VOL");
+                h1_vol_ring(tb, tr->level);
+            }
         }
         return 1;
     }
@@ -1804,8 +1876,8 @@ SMALL int ui_seq_encoder(int enc, int d)
         if (uisq.mode == UISQ_GRID) {
             ep = seq_edit_pat(uisq.pat);
             tr = &ep->trk[uisq.trk];
-            /* Hold BK10 + K1/K2/K3: live beat-roll rate/curve OR held-step retrig rate/count/curve! */
-            if (bk10_down) {
+            /* Inline Step-Retrig Edit (just hold W_step after tapping BK10 — zero 3-finger chord!) OR Live Roll (hold BK10 alone!) */
+            if ((retrig_edit && held_here()) || bk10_down) {
                 if (held_here()) {
                     uint8_t rb = 0u;
                     int rate, cnt, crv, wi_r;
@@ -1818,6 +1890,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                     if (k == 0)      rate = iclamp(rate + d, 0, 6);
                     else if (k == 1) cnt  = iclamp(cnt + d, 1, 8);
                     else if (k == 2) crv  = iclamp(crv + d, 0, 3);
+                    else if (k == 3) cnt  = (d < 0) ? 1 : (cnt <= 1 ? 4 : cnt);
                     rb = (cnt <= 1) ? 0u : (uint8_t)((crv << 6) | ((cnt - 1) << 3) | rate);
                     for (wi_r = 0; wi_r < 16; wi_r++) {
                         if (!(held_keys >> wi_r & 1u)) continue;
@@ -1839,10 +1912,30 @@ SMALL int ui_seq_encoder(int enc, int d)
                     char tb[24], *tp;
                     if (k == 0) roll_rate = (uint8_t)iclamp((int)roll_rate + d, 0, 6);
                     else if (k == 1) roll_curve = (uint8_t)iclamp((int)roll_curve + d, 0, 3);
+                    if (roll_trk >= 0) eng_live_roll_set(roll_trk, roll_rate, roll_curve);
                     tp = u_puts(tb, "ROLL "); tp = u_puts(tp, RETRIG_RATE_NM[roll_rate]);
                     tp = u_puts(tp, " "); u_puts(tp, RETRIG_CRV_NM[roll_curve]);
                     h1_toast(tb);
                 }
+                return 1;
+            }
+            if (held_here()) {
+                /* Multi-step P-lock chord (runs BEFORE edit_down so Hold Step + EDIT + K1..4 coarse-snaps P-locks!) */
+                static const int PCT_M[5] = {0, 25, 50, 75, 100};
+                static const int LEN_M[6] = {0, 25, 50, 75, 99, 100};
+                uint8_t cur = tr->strip.src[k], lk;
+                int nv, wi_k;
+                int coarse = edit_down != 0;
+                if (seq_lock_get(ep, uisq.trk, uisq.step, (uint8_t)k, &lk)) cur = lk;
+                nv = ctl_no_accel ? iclamp((int)cur + d, 0, 100)
+                                  : h1_ui_step_snap(enc, (int)cur, d, 0, 100, coarse,
+                                                    (tr->inst == MACH_DT_SMP && k == 2) ? LEN_M : PCT_M,
+                                                    (tr->inst == MACH_DT_SMP && k == 2) ? 6 : 5);
+                for (wi_k = 0; wi_k < 16; wi_k++)
+                    if (held_keys >> wi_k & 1u)
+                        seq_lock_set(ep, uisq.trk, (uint8_t)(hold_page * 16u + (uint8_t)wi_k), (uint8_t)k, (uint8_t)nv);
+                held_used |= held_keys;
+                seq_commit_pat(uisq.pat);
                 return 1;
             }
             if (edit_down == 1 || edit_down == 2) {
@@ -1853,31 +1946,33 @@ SMALL int ui_seq_encoder(int enc, int d)
                 seq_commit_pat(uisq.pat);
                 return 1;
             }
-            if (held_here()) {
-                /* Multi-step P-lock chord: applies to EVERY set bit in held_keys! */
-                uint8_t cur = tr->strip.src[k], lk;
-                int nv, wi_k;
-                if (seq_lock_get(ep, uisq.trk, uisq.step, (uint8_t)k, &lk)) cur = lk;
-                nv = iclamp((int)cur + sd, 0, 100);
-                for (wi_k = 0; wi_k < 16; wi_k++)
-                    if (held_keys >> wi_k & 1u)
-                        seq_lock_set(ep, uisq.trk, (uint8_t)(hold_page * 16u + (uint8_t)wi_k), (uint8_t)k, (uint8_t)nv);
-                held_used |= held_keys;
-                seq_commit_pat(uisq.pat);
-                return 1;
+            {
+                static const int PCT_M[5] = {0, 25, 50, 75, 100};
+                static const int LEN_M[6] = {0, 25, 50, 75, 99, 100};
+                int nv = ctl_no_accel ? iclamp((int)tr->strip.src[k] + d, 0, 100)
+                                      : h1_ui_step_snap(enc, (int)tr->strip.src[k], d, 0, 100, 0,
+                                                        (tr->inst == MACH_DT_SMP && k == 2) ? LEN_M : PCT_M,
+                                                        (tr->inst == MACH_DT_SMP && k == 2) ? 6 : 5);
+                tr->strip.src[k] = (uint8_t)nv;
             }
-            tr->strip.src[k] = (uint8_t)iclamp((int)tr->strip.src[k] + sd, 0, 100);
             seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
             return 1;
         }
         if (uisq.mode == UISQ_TRACKS) {
+            static const int PCT_M[5] = {0, 25, 50, 75, 100};
+            static const int PAN_M[5] = {-50, -25, 0, 25, 50};
+            int coarse = edit_down != 0;
             ep = seq_edit_pat(uisq.pat);
             tr = &ep->trk[uisq.trk];
-            if (k == 0) tr->level = (uint8_t)iclamp((int)tr->level + sd, 0, 100);
-            else if (k == 1) tr->pan = (int8_t)iclamp((int)tr->pan + sd, -50, 50);
-            else if (k == 2) tr->rev_send = (uint8_t)iclamp((int)tr->rev_send + sd, 0, 100);
-            else tr->del_send = (uint8_t)iclamp((int)tr->del_send + sd, 0, 100);
+            if (k == 0) tr->level = (uint8_t)(ctl_no_accel ? iclamp((int)tr->level + d, 0, 100)
+                                                           : h1_ui_step_snap(enc, (int)tr->level, d, 0, 100, coarse, PCT_M, 5));
+            else if (k == 1) tr->pan = (int8_t)(ctl_no_accel ? iclamp((int)tr->pan + d, -50, 50)
+                                                             : h1_ui_step_snap(enc, (int)tr->pan, d, -50, 50, coarse, PAN_M, 5));
+            else if (k == 2) tr->rev_send = (uint8_t)(ctl_no_accel ? iclamp((int)tr->rev_send + d, 0, 100)
+                                                                   : h1_ui_step_snap(enc, (int)tr->rev_send, d, 0, 100, coarse, PCT_M, 5));
+            else tr->del_send = (uint8_t)(ctl_no_accel ? iclamp((int)tr->del_send + d, 0, 100)
+                                                       : h1_ui_step_snap(enc, (int)tr->del_send, d, 0, 100, coarse, PCT_M, 5));
             if (k == 0) seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
             return 1;
@@ -1992,7 +2087,12 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             val = uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK"; u_puti(u_puts(d, "T"), val);
         }
     } else if (enc == H1_ENC_SELECT) {
-        val = tr->level; a = 0; b = 100; nm = "TRACK VOL"; u_puts(u_puti(d, val), "%");
+        if (uisq.mode == UISQ_SONG) return 0;
+        if (uisq.mode == UISQ_TRIG) {
+            val = uisq.step + 1; a = 1; b = tr->len ? tr->len : 16; nm = "STEP"; u_puti(d, val);
+        } else {
+            val = tr->level; a = 0; b = 100; nm = "TRACK VOL"; u_puts(u_puti(d, val), "%");
+        }
     } else if (enc == H1_ENC_ALGO) {
         val = tr->algo; b = NALGOS(tr->inst) - 1; nm = "SAMPLE"; tx = h1_algo_name(tr->inst, tr->algo);
     } else if (k >= 0 && k < 4) {
@@ -2052,14 +2152,21 @@ SMALL void ui_seq_tick(uint32_t now_ms)
     }
     if (uisq.mode == UISQ_SONG && song_hold >= 0 && !song_hold_done && (uint32_t)(now_ms - song_hold_ms) >= 1000u) {
         song_hold_done = 1;
-        if (seq_song_load(song_slot) == 0) {
-            h1_toast("SONG LOADED");
+        /* V07 Veto Wall: 2-step song_dirty guard prevents accidental loss of unsaved work! */
+        if (seq_song_dirty() && song_load_arm != (int8_t)song_slot) {
+            song_load_arm = (int8_t)song_slot;
+            h1_toast("UNSAVED - HOLD AGAIN");
         } else {
-            h1_toast("EMPTY SLOT");
+            song_load_arm = -1;
+            if (seq_song_load(song_slot) == 0) {
+                h1_toast("SONG LOADED");
+            } else {
+                h1_toast("EMPTY SLOT");
+            }
         }
     }
     (void)chain_add_key; (void)chain_add_done; (void)chain_add_ms; (void)chain_add_frac;
-    (void)song_hold_frac; (void)song_ask; (void)song_load_arm; (void)picked;
+    (void)song_hold_frac; (void)song_ask; (void)picked;
 }
 
 SMALL void ui_seq_idle_tick(uint32_t now_ms)
@@ -2090,21 +2197,27 @@ SMALL void ui_seq_idle_tick(uint32_t now_ms)
 SMALL int ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms)
 {
     int bi = black_idx(key);
-    /* P0-3: ALWAYS handle BK10 & roll-track release before chromatic early return! */
+    /* P0-3 & P0-4: ALWAYS handle BK10 & roll-track release (keep roll alive while bk10_down is held!) */
     if (!down) {
         if (bi == 9) { bk10_down = 0; stop_live_roll(); }
-        if (bi >= 0 && bi < SQ_NTRK && roll_trk == bi) stop_live_roll();
+        if (bi >= 0 && bi < SQ_NTRK && roll_trk == bi && !bk10_down) stop_live_roll();
     }
     if (bi < 0) return 0;                        /* white keys W1..W16 play active track via h1_key! */
 
-    /* In 27-key CHROMATIC mode, only Hold EDIT + BK11 exits back to Global Elektron Mode */
+    /* In 27-key CHROMATIC mode: Hold EDIT + BK11 OR quick double-tap BK11 (< 320 ms) exits cleanly! */
     if (st.chromatic) {
-        if (down && bi == 10 && (btn_held & (1u << H1_BTN_EDIT))) {
-            cancel_live_roll();
-            chromatic = 0;
-            st.chromatic = 0;
-            h1_toast("ELEKTRON KEYS");
-            return 1;
+        if (down && bi == 10) {
+            if ((btn_held & (1u << H1_BTN_EDIT)) ||
+                (bk11_last_ms && (uint32_t)(ms - bk11_last_ms) <= 320u)) {
+                cancel_live_roll();
+                bk11_last_ms = 0u;
+                chromatic = 0;
+                st.chromatic = 0;
+                if (st.keys[3] == 1) eng_post(EV_UNLATCH, 0); /* P0-5: clear any latched Tap-1 F#5 */
+                h1_toast("ELEKTRON KEYS");
+                return 1;
+            }
+            bk11_last_ms = ms ? ms : 1u;
         }
         return 0;
     }
@@ -2112,13 +2225,9 @@ SMALL int ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (!down) return 1;
     if (bi < SQ_NTRK) {
         if (bk10_down) {
-            if (roll_trk >= 0 && roll_trk != bi) stop_live_roll();
             uisq.trk = (uint8_t)bi;
             st.active_trk = (uint8_t)bi;
-            roll_trk = (int8_t)bi;
-            roll_idx = 0u;
-            roll_next_ms = ms;
-            live_roll_fire(ms);
+            start_live_roll(bi);
             return 1;
         }
         if (btn_held & (1u << H1_BTN_EDIT)) {
@@ -2171,14 +2280,16 @@ SMALL int ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms)
         ui_seq_open_pool(1);
         return 1;
     }
-    if (bi == 9) {                               /* BK10: Live Beat-Roll hold */
+    if (bi == 9) {                               /* BK10: 1-hand Live Beat-Roll on active track! */
         bk10_down = 1;
+        start_live_roll(st.active_trk & 7u);
         return 1;
     }
     if (bi == 10) {                              /* BK11: Toggle 27-Key CHROMATIC Piano Mode ON */
         cancel_live_roll();
         chromatic = 1u;
         st.chromatic = 1u;
+        bk11_last_ms = 0u;
         h1_toast("CHRM 27-KEY");
         return 1;
     }
@@ -2193,6 +2304,7 @@ SMALL int ui_seq_global_encoder(int enc, int d)
         char tb[24], *tp;
         if (k == 0) roll_rate = (uint8_t)iclamp((int)roll_rate + d, 0, 6);
         else        roll_curve = (uint8_t)iclamp((int)roll_curve + d, 0, 3);
+        if (roll_trk >= 0) eng_live_roll_set(roll_trk, roll_rate, roll_curve);
         tp = u_puts(tb, "ROLL "); tp = u_puts(tp, RETRIG_RATE_NM[roll_rate]);
         tp = u_puts(tp, " "); u_puts(tp, RETRIG_CRV_NM[roll_curve]);
         h1_toast(tb);
@@ -2210,10 +2322,32 @@ static int trk_has_notes(const SeqPat *pat, int t)
     return 0;
 }
 
+SMALL uint32_t ui_seq_playhead_led(void)
+{
+    if (seq_playing() && uisq.play_step != 0xFFu && (uisq.play_step >> 4) == uisq.page)
+        return 1u << SQ_WKEY[uisq.play_step & 15u];
+    return 0u;
+}
+
+/* Elektron Mute LED Rules (Global Elektron Mode):
+ *  - Hold EDIT: Live Mute Matrix (all unmuted = HI, all muted = OFF).
+ *  - Normal: Unmuted selected = HI; Muted selected = 2 Hz heartbeat DIM<->OFF (never HI!);
+ *    Unmuted others = NORMAL (populated) / DIM (empty), briefly pulsing HI on fire; Muted others = OFF. */
 SMALL uint32_t ui_seq_global_leds_hi(void)
 {
+    const SeqPat *pat = seq_live_pat(ui_seq_pat());
+    uint32_t m = 0u;
+    int i, sel = (int)(st.active_trk & 7u);
     if (st.chromatic) return 1u << BK_KEY[10];
-    return 1u << BK_KEY[st.active_trk & 7u];
+    if (h1_ui_edit_held()) {
+        for (i = 0; i < SQ_NTRK; i++)
+            if (!pat->trk[i].mute) m |= 1u << BK_KEY[i];
+        return m;
+    }
+    if (!pat->trk[sel].mute) m |= 1u << BK_KEY[sel];
+    for (i = 0; i < SQ_NTRK; i++)
+        if (!pat->trk[i].mute && act_ttl[i] > 6u) m |= 1u << BK_KEY[i];
+    return m;
 }
 
 SMALL uint32_t ui_seq_global_leds(void)
@@ -2223,6 +2357,11 @@ SMALL uint32_t ui_seq_global_leds(void)
     int i;
     if (st.chromatic) return 1u << BK_KEY[10];
     pat = seq_live_pat(ui_seq_pat());
+    if (h1_ui_edit_held()) {
+        for (i = 0; i < SQ_NTRK; i++)
+            if (!pat->trk[i].mute) m |= 1u << BK_KEY[i];
+        return m;
+    }
     for (i = 0; i < SQ_NTRK; i++)
         if (!pat->trk[i].mute && (i == (int)(st.active_trk & 7u) || trk_has_notes(pat, i)))
             m |= 1u << BK_KEY[i];
@@ -2233,11 +2372,14 @@ SMALL uint32_t ui_seq_global_leds_mid(void)
 {
     const SeqPat *pat;
     uint32_t m = 0u;
-    int i;
-    if (st.chromatic) return 0u;
+    int i, sel = (int)(st.active_trk & 7u);
+    if (st.chromatic || h1_ui_edit_held()) return 0u;
     pat = seq_live_pat(ui_seq_pat());
     for (i = 0; i < SQ_NTRK; i++)
         if (!pat->trk[i].mute) m |= 1u << BK_KEY[i];
+    /* Muted SELECTED track: slow 2 Hz heartbeat DIM<->OFF so selection + mute are both unmistakable! */
+    if (pat->trk[sel].mute && ((seq_now_ms / 250u) & 1u) != 0u)
+        m |= 1u << BK_KEY[sel];
     return m;
 }
 
@@ -2247,18 +2389,14 @@ SMALL uint32_t ui_seq_global_leds_ulow(void)
     return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (1u << BK_KEY[10]);
 }
 
-/* ---- 4-Tier Additive Hardware LED Ladder (M1.3) --------------------------------------- */
-/* Tier 1 (HI / Bright): Additive playhead (NEVER XOR-blanking steps!), active BK track, BK11 when CHROMATIC */
+/* ---- 4-Tier Additive Hardware LED Ladder (M1.3 + M2.1 Mute Matrix) -------------------- */
 SMALL uint32_t ui_seq_key_leds_hi(void)
 {
     uint32_t m = 0u;
     int i;
     if (uisq.mode == UISQ_NONE) return 0u;
-    if (away) {
-        if (seq_playing() && uisq.play_step != 0xFFu && (uisq.play_step >> 4) == uisq.page)
-            return 1u << SQ_WKEY[uisq.play_step & 15u];
-        return 0u;
-    }
+    if (away)
+        return ui_seq_playhead_led();
     if (uisq.mode == UISQ_POOL)
         return (1u << SQ_WKEY[pool_cur & 7u]) | (1u << BK_KEY[8]);
     if (uisq.mode == UISQ_TRACKS) {
@@ -2268,13 +2406,20 @@ SMALL uint32_t ui_seq_key_leds_hi(void)
         return m;
     }
     if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_EUCLID) {
-        if (uisq.play_step != 0xFFu && (uisq.play_step >> 4) == uisq.page)
-            m |= 1u << SQ_WKEY[uisq.play_step & 15u];   /* ADDITIVE playhead: always bright even over active step! */
+        const SeqPat *pat = seq_live_pat(uisq.pat);
+        m |= ui_seq_playhead_led();
         if (uisq.mode == UISQ_GRID) {
-            if (chromatic)
-                m |= 1u << BK_KEY[10];                   /* BK11 bright when 27-key CHROMATIC is ON */
-            else
-                m |= 1u << BK_KEY[uisq.trk & 7u];        /* Selected track BK1..BK8 bright */
+            if (chromatic) {
+                m |= 1u << BK_KEY[10];
+            } else if (edit_down || h1_ui_edit_held()) {
+                for (i = 0; i < SQ_NTRK; i++)
+                    if (!pat->trk[i].mute) m |= 1u << BK_KEY[i];
+            } else {
+                if (!pat->trk[uisq.trk & 7u].mute)
+                    m |= 1u << BK_KEY[uisq.trk & 7u];
+                for (i = 0; i < SQ_NTRK; i++)
+                    if (!pat->trk[i].mute && act_ttl[i] > 6u) m |= 1u << BK_KEY[i];
+            }
         }
     }
     return m;
@@ -2348,7 +2493,9 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     }
     for (i = 0; i < SQ_NTRK; i++)
         if (!pat->trk[i].mute) m |= 1u << BK_KEY[i];
-    return m & ~ui_seq_key_leds();
+    if (!edit_down && !h1_ui_edit_held() && pat->trk[uisq.trk & 7u].mute && ((seq_now_ms / 250u) & 1u) != 0u)
+        m |= 1u << BK_KEY[uisq.trk & 7u];
+    return m & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
 }
 
 /* Tier 4 (ULOW / Ultra-Dim): Utility black keys BK9..BK11 (muted BK1..BK8 stay DARK) */

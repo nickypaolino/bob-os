@@ -176,17 +176,17 @@ int main(void)
     go(60);
     CHECK(h1_volume_ring() == 0, "MASTER's own unrest does not bring the ring up");
 
-    /* ---- EDIT tap toggles HUD pin; EDIT + MASTER holds global and shows Zone-2 toast (no giant center ring!) ---- */
+    /* ---- V08: OLED dashboard always shows 4-knob strip; EDIT tap on HOME never latches dead HUD/EDIT LED ---- */
     hud0 = st.hud;
     h1_button(H1_BTN_EDIT, 1);
     go(60);
     CHECK(st.hud == hud0, "EDIT down: nothing yet");
     h1_button(H1_BTN_EDIT, 0);
     go(40);
-    CHECK(st.hud == !hud0, "EDIT tapped: the knob strip is pinned");
+    CHECK(st.hud == 0, "EDIT tapped on HOME: does not latch dead HUD or EDIT LED");
     CHECK(h1_volume_ring() == 0, "EDIT tapped: no ring");
     tap(H1_BTN_EDIT);
-    CHECK(st.hud == hud0, "EDIT tapped again: unpinned");
+    CHECK(st.hud == 0, "EDIT tapped again: stays clean");
     CHECK(h1_global_volume() == -1, "EDIT let go without MASTER turned: global follows the knob");
 
     h1_button(H1_BTN_EDIT, 1);

@@ -176,8 +176,8 @@ def soft_sat(x, drive):
 
 
 def post_condition(x, sr):
-    """DC-remove, trim trailing near-silence, apply 3 ms cosine declick tail, normalize to -0.3 dBFS."""
-    y = dc_block(x, sr, 24.0)
+    """DC-remove (32 Hz subsonic HPF), trim trailing silence, cosine declick tail, normalize to -1.2 dBFS."""
+    y = dc_block(x, sr, 32.0)
     pk = max((abs(v) for v in y), default=0.0)
     if pk < 1e-9:
         return [0.0, 0.0]
@@ -202,7 +202,7 @@ def post_condition(x, sr):
     if len(y) & 1:
         y.append(0.0)
     pk = max(abs(v) for v in y)
-    scale = 0.966 / max(pk, 1e-9)  # -0.3 dBFS
+    scale = 0.870 / max(pk, 1e-9)  # -1.2 dBFS clean headphone headroom
     return [max(-0.999, min(0.999, v * scale)) for v in y]
 
 
@@ -726,20 +726,20 @@ def build_adpcm_assets(wav_dir=None):
     """Build all 85 factory ADPCM samples (optionally overriding from --wav-dir)."""
     specs = [
         # ---- 14 BD (Kicks: clean studio headroom; heavy drive reserved for HARD/GABBER) ----
-        ("909 PUNCH",  CAT_BD, SR_STD, lambda s: synth_kick(s, 155, 48, 220, 14, 65, 0.55, 2400, 1.18, 0.12, 0.0, 101)),
-        ("909 HARD",   CAT_BD, SR_STD, lambda s: synth_kick(s, 160, 52, 290, 11, 68, 0.78, 3100, 2.05, 0.15, 0.0, 102)),
-        ("909 LONG",   CAT_BD, SR_STD, lambda s: synth_kick(s, 220, 46, 200, 16, 105, 0.45, 2100, 1.15, 0.22, 0.0, 103)),
-        ("808 DEEP",   CAT_BD, SR_STD, lambda s: synth_kick(s, 260, 42, 110, 18, 130, 0.18, 1500, 1.08, 0.35, 0.0, 104)),
-        ("808 SUB",    CAT_BD, SR_STD, lambda s: synth_kick(s, 280, 38, 85,  20, 145, 0.12, 1200, 1.05, 0.45, 0.0, 105)),
-        ("808 SHORT",  CAT_BD, SR_STD, lambda s: synth_kick(s, 125, 50, 140, 12, 52, 0.28, 1800, 1.15, 0.20, 0.0, 106)),
-        ("RUMBLE 1",   CAT_BD, SR_STD, lambda s: synth_kick(s, 230, 47, 210, 14, 96, 0.48, 2200, 1.42, 0.20, 0.52, 107)),
-        ("RUMBLE 2",   CAT_BD, SR_STD, lambda s: synth_kick(s, 235, 44, 240, 12, 98, 0.58, 2500, 1.65, 0.25, 0.68, 108)),
-        ("TECH KICK",  CAT_BD, SR_STD, lambda s: synth_kick(s, 150, 54, 260, 10, 58, 0.65, 2800, 1.55, 0.10, 0.18, 109)),
-        ("LINN BD",    CAT_BD, SR_STD, lambda s: synth_kick(s, 140, 58, 165, 13, 54, 0.62, 1950, 1.25, 0.08, 0.0, 110)),
-        ("CR78 BD",    CAT_BD, SR_STD, lambda s: synth_kick(s, 120, 64, 135, 15, 44, 0.35, 1600, 1.15, 0.0,  0.0, 111)),
-        ("KNOCK BD",   CAT_BD, SR_STD, lambda s: synth_kick(s, 120, 68, 320, 8,  42, 0.80, 3200, 1.38, 0.0,  0.0, 112)),
-        ("ACID BD",    CAT_BD, SR_STD, lambda s: synth_kick(s, 165, 49, 245, 13, 70, 0.54, 2600, 1.48, 0.18, 0.0, 113)),
-        ("GABBER BD",  CAT_BD, SR_STD, lambda s: synth_kick(s, 180, 56, 360, 11, 82, 0.90, 3400, 3.60, 0.25, 0.0, 114)),
+        ("909 PUNCH",  CAT_BD, SR_STD, lambda s: synth_kick(s, 155, 50, 220, 14, 65, 0.55, 2400, 1.12, 0.00, 0.0, 101)),
+        ("909 HARD",   CAT_BD, SR_STD, lambda s: synth_kick(s, 160, 52, 290, 11, 68, 0.78, 3100, 1.85, 0.00, 0.0, 102)),
+        ("909 LONG",   CAT_BD, SR_STD, lambda s: synth_kick(s, 220, 48, 200, 16, 105, 0.45, 2100, 1.12, 0.06, 0.0, 103)),
+        ("808 DEEP",   CAT_BD, SR_STD, lambda s: synth_kick(s, 260, 46, 110, 18, 130, 0.18, 1500, 1.06, 0.10, 0.0, 104)),
+        ("808 SUB",    CAT_BD, SR_STD, lambda s: synth_kick(s, 280, 42, 85,  20, 145, 0.12, 1200, 1.04, 0.12, 0.0, 105)),
+        ("808 SHORT",  CAT_BD, SR_STD, lambda s: synth_kick(s, 125, 52, 140, 12, 52, 0.28, 1800, 1.12, 0.00, 0.0, 106)),
+        ("RUMBLE 1",   CAT_BD, SR_STD, lambda s: synth_kick(s, 230, 48, 210, 14, 96, 0.48, 2200, 1.35, 0.06, 0.45, 107)),
+        ("RUMBLE 2",   CAT_BD, SR_STD, lambda s: synth_kick(s, 235, 46, 240, 12, 98, 0.58, 2500, 1.55, 0.08, 0.58, 108)),
+        ("TECH KICK",  CAT_BD, SR_STD, lambda s: synth_kick(s, 150, 54, 260, 10, 58, 0.65, 2800, 1.45, 0.00, 0.15, 109)),
+        ("LINN BD",    CAT_BD, SR_STD, lambda s: synth_kick(s, 140, 58, 165, 13, 54, 0.62, 1950, 1.22, 0.00, 0.0, 110)),
+        ("CR78 BD",    CAT_BD, SR_STD, lambda s: synth_kick(s, 120, 64, 135, 15, 44, 0.35, 1600, 1.12, 0.0,  0.0, 111)),
+        ("KNOCK BD",   CAT_BD, SR_STD, lambda s: synth_kick(s, 120, 68, 320, 8,  42, 0.80, 3200, 1.32, 0.0,  0.0, 112)),
+        ("ACID BD",    CAT_BD, SR_STD, lambda s: synth_kick(s, 165, 50, 245, 13, 70, 0.54, 2600, 1.40, 0.04, 0.0, 113)),
+        ("GABBER BD",  CAT_BD, SR_STD, lambda s: synth_kick(s, 180, 56, 360, 11, 82, 0.90, 3400, 3.20, 0.08, 0.0, 114)),
         # ---- 12 SD (Snares) ----
         ("909 SNARE",  CAT_SD, SR_STD, lambda s: synth_snare(s, 155, 188, 330, 0.85, 38, 0.95, 68, 2600, 1.0, 1.32, 0.0, 201)),
         ("909 TIGHT",  CAT_SD, SR_STD, lambda s: synth_snare(s, 115, 205, 355, 0.80, 25, 0.90, 44, 3000, 1.2, 1.40, 0.0, 202)),

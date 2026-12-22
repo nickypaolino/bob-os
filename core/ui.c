@@ -240,6 +240,10 @@ static APART void value_text(int pg, int i, char *out)
     }
 }
 
+static uint32_t detent_ms[H1_NENC];
+
+int h1_ui_edit_held(void) { return (btn_held & (1u << H1_BTN_EDIT)) != 0u; }
+
 int h1_ui_accel(int enc, int d)
 {
     uint32_t gap = now - enc_ms[enc];
@@ -251,6 +255,58 @@ int h1_ui_accel(int enc, int d)
     return d * m;
 }
 #define accel h1_ui_accel
+
+/* Magnetic Landmarks ("Soft Detent") + Elektron-style Hold EDIT Coarse Snap:
+ *  - coarse != 0 (Hold EDIT + K1..K4): jumps straight to next/prev landmark in marks[].
+ *  - coarse == 0 (normal turn): slow 1-click turns keep exact 1-unit precision; fast/accelerated
+ *    spins catch cleanly on landmarks and pause briefly (~140 ms) so you never overshoot 0/50/25/75/100! */
+int h1_ui_step_snap(int enc, int cur, int d, int lo, int hi, int coarse, const int *marks, int nmarks)
+{
+    int i;
+    if (d == 0) return iclamp(cur, lo, hi);
+    if (coarse && marks && nmarks > 0) {
+        if (d > 0) {
+            for (i = 0; i < nmarks; i++)
+                if (marks[i] > cur) return iclamp(marks[i], lo, hi);
+            return hi;
+        } else {
+            for (i = nmarks - 1; i >= 0; i--)
+                if (marks[i] < cur) return iclamp(marks[i], lo, hi);
+            return lo;
+        }
+    }
+    {
+        uint32_t prev_t = (enc >= 0 && enc < H1_NENC) ? enc_ms[enc] : 0u;
+        int step = (enc >= 0 && enc < H1_NENC) ? h1_ui_accel(enc, d) : d;
+        int tgt = iclamp(cur + step, lo, hi);
+        int ad = d < 0 ? -d : d;
+        int astep = step < 0 ? -step : step;
+        if (marks && nmarks > 0 && enc >= 0 && enc < H1_NENC && now > 0u && prev_t > 0u) {
+            /* Brief 140 ms magnetic catch if coasting straight off a landmark after a fast spin */
+            if (detent_ms[enc] && (uint32_t)(now - detent_ms[enc]) < 140u && ad == 1) {
+                for (i = 0; i < nmarks; i++)
+                    if (cur == marks[i]) return cur;
+            }
+            if (astep > 1) {
+                if (step > 0) {
+                    for (i = 0; i < nmarks; i++)
+                        if (marks[i] > cur && marks[i] <= tgt) {
+                            detent_ms[enc] = now;
+                            return iclamp(marks[i], lo, hi);
+                        }
+                } else {
+                    for (i = nmarks - 1; i >= 0; i--)
+                        if (marks[i] < cur && marks[i] >= tgt) {
+                            detent_ms[enc] = now;
+                            return iclamp(marks[i], lo, hi);
+                        }
+                }
+            }
+            detent_ms[enc] = 0u;
+        }
+        return tgt;
+    }
+}
 
 static void sync_hand_from_track(void)
 {
@@ -410,6 +466,8 @@ SMALL void h1_key(int key, int down)
     if (key < 0 || key >= H1_NKEYS) return;
     if (btn_held & (1u << H1_BTN_GLO)) {
         if (down) { btn_fired[H1_BTN_GLO] = 1; glo_tap(); return; }
+        /* P0-5: always release sq_held[] if a SEQ/CHRM key is lifted while holding GLO! */
+        (void)ui_seq_live(key, 0, 0, 0, btn_held);
         if (!key_down[key]) return;
     }
     if (down && (btn_held & (1u << H1_BTN_SEQ))) seq_used = 1;
@@ -664,6 +722,10 @@ SMALL void h1_button(int btn, int down)
         }
         if (btn == H1_BTN_HOME) {
             if (page == PG_RESET) toast_t = 9.0f;
+            if (page == PG_HOME && st.chromatic) {
+                ui_seq_set_chromatic(0);
+                toast("ELEKTRON KEYS", 0, 0, 0);
+            }
             page = PG_HOME;
         }
         if (btn == H1_BTN_SAVE) {
@@ -693,9 +755,6 @@ SMALL void h1_button(int btn, int down)
                 if (ui_seq_away()) ui_seq_return();
                 page = PG_HOME;
                 st.hud = 0;
-                mark_dirty();
-            } else {
-                st.hud ^= 1;
                 mark_dirty();
             }
         }
@@ -996,22 +1055,42 @@ SMALL void h1_encoder(int enc, int d)
     case H1_ENC_SELECT: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
         int step = accel(H1_ENC_SELECT, d);
-        if (step > 3) step = 3;
-        else if (step < -3) step = -3;
+        int cap = (d < 0 ? -d : d);
+        if (cap < 3) cap = 3;
+        if (step > cap) step = cap;
+        else if (step < -cap) step = -cap;
         if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
         set_active_trk_vol((int)tr->level + step);
         break;
     }
     default: {
+        static const int PCT_M[5] = {0, 25, 50, 75, 100};
+        static const int LEN_M[6] = {0, 25, 50, 75, 99, 100};
         int i = enc - H1_ENC_K1;
+        int coarse = (btn_held & (1u << H1_BTN_EDIT)) != 0u;
+        if (coarse) btn_fired[H1_BTN_EDIT] = 1;
         if (page == PG_HOME) {
             TrackStrip *ts = active_strip();
-            set_knob(i, (int)ts->src[i] + accel(enc, d));
+            const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
+            const int *marks = (tr->inst == MACH_DT_SMP && i == 2) ? LEN_M : PCT_M;
+            int nmarks = (tr->inst == MACH_DT_SMP && i == 2) ? 6 : 5;
+            set_knob(i, h1_ui_step_snap(enc, (int)ts->src[i], d, 0, 100, coarse, marks, nmarks));
         } else {
             const ParamDef *p = page_param(page, i);
-            int step = p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16) ? d : accel(enc, d);
-            if ((page == PG_RESET && i == 1) || (page == PG_KEYS && i == 3)) step = -step;
-            set_param(i, (int)*page_value(page, i) + step);
+            int cur = (int)*page_value(page, i);
+            int nv;
+            if (p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16)) {
+                int step = d;
+                if ((page == PG_RESET && i == 1) || (page == PG_KEYS && i == 3)) step = -step;
+                nv = cur + step;
+            } else {
+                int dir = ((page == PG_RESET && i == 1) || (page == PG_KEYS && i == 3)) ? -d : d;
+                if (p->min == 0 && p->max == 100)
+                    nv = h1_ui_step_snap(enc, cur, dir, 0, 100, coarse, PCT_M, 5);
+                else
+                    nv = cur + (coarse ? dir * 10 : accel(enc, dir));
+            }
+            set_param(i, nv);
         }
         break;
     }
@@ -1370,8 +1449,12 @@ SMALL void ui_frame(uint32_t now_ms)
 
     eng_snapshot(&vis);
     for (i = 0; i < 4; i++) {
-        if (vis.fresh) { vk[i] = vis.k[i]; vkv[i] = 0.0f; }
-        spring(&vk[i], &vkv[i], vis.k[i], 32.0f, dt);
+        if (vis.fresh || absf(vis.k[i] - vk[i]) < 0.004f) {
+            vk[i] = vis.k[i]; vkv[i] = 0.0f;
+        } else {
+            f32 a = minf(1.0f, dt * 42.0f);
+            vk[i] += (vis.k[i] - vk[i]) * a;
+        }
         vis.k[i] = sat(vk[i]);
     }
     vis.t = tsec;
@@ -1545,10 +1628,15 @@ static SMALL uint32_t scale_key_mask(void)
 SMALL uint32_t h1_key_leds_hi(void)
 {
     uint32_t m = 0u;
-    if (ui_seq_active()) return ui_seq_key_leds_hi();
+    if (ui_seq_active()) {
+        m = ui_seq_key_leds_hi();
+        if (seq_playing()) m |= ui_seq_playhead_led();
+        return m;
+    }
     if (opt[OPT_LEDS] == 6) return ALL_KEYS_MASK;
-    if (ui_seq_away() && seq_playing() && opt[OPT_LEDS] != 4 && opt[OPT_LEDS] != 5)
-        m |= ui_seq_key_leds_hi();
+    /* Show live sequencer playhead LED on EVERY page whenever playing (including ALL LO / ALL MED)! */
+    if (seq_playing())
+        m |= ui_seq_playhead_led();
     if (opt[OPT_LEDS] != 2 && opt[OPT_LEDS] != 4 && opt[OPT_LEDS] != 5)
         m |= ui_seq_global_leds_hi();
     return m;
@@ -1573,9 +1661,9 @@ SMALL uint32_t h1_key_leds(void)
 SMALL uint32_t h1_key_leds_mid(void)
 {
     if (ui_seq_active()) return ui_seq_key_leds_mid();
-    if (opt[OPT_LEDS] == 4) return ALL_KEYS_MASK & ~h1_key_leds();
+    if (opt[OPT_LEDS] == 4) return ALL_KEYS_MASK & ~(h1_key_leds() | h1_key_leds_hi());
     if (opt[OPT_LEDS] == 2 || opt[OPT_LEDS] == 5 || opt[OPT_LEDS] == 6) return 0u;
-    return ui_seq_global_leds_mid() & ~h1_key_leds();
+    return ui_seq_global_leds_mid() & ~(h1_key_leds() | h1_key_leds_hi());
 }
 
 SMALL uint32_t h1_key_leds_ulow(void)
@@ -1600,9 +1688,10 @@ SMALL uint32_t h1_button_leds(void)
         switch (ui_seq_mode()) {
         case UISQ_GRID: case UISQ_EUCLID: case UISQ_CHAIN: m |= 1u << H1_BTN_SEQ; break;
         case UISQ_TRACKS: m |= 1u << H1_BTN_SEL; break;
-        case UISQ_TRIG: case UISQ_SIDE: m |= 1u << H1_BTN_EDIT; break;
+        case UISQ_TRIG: m |= 1u << H1_BTN_EDIT; break;
+        case UISQ_SIDE: m |= 1u << H1_BTN_FX; break;
         case UISQ_SONG: m |= 1u << H1_BTN_SAVE; break;
-        case UISQ_POOL: m |= 1u << H1_BTN_SEL; break;
+        case UISQ_POOL: m |= 1u << H1_BTN_SEQ; break;
         default: break;
         }
     } else if (page != PG_HOME) {
@@ -1613,7 +1702,6 @@ SMALL uint32_t h1_button_leds(void)
         else if (is_glo_tab(page)) m |= 1u << H1_BTN_GLO;
     }
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f)) m |= 1u << H1_BTN_ARP;
-    if (st.hud) m |= 1u << H1_BTN_EDIT;
     if (seq_playing()) m |= 1u << H1_BTN_PLAY;
     if (ui_seq_mode() != UISQ_NONE) {
         int r = ui_seq_rec();

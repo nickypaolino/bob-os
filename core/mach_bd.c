@@ -61,7 +61,7 @@ static H1_RAM_DSP void bd_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     f32 isr = b->isr;
     f32 semi = clampf((v->pitch - 60.0f) + b->bend, -24.0f, 36.0f);
-    f32 fbase = (28.0f + b->k[0] * 82.0f) * v->s[8] * exp2fx(semi * (1.0f / 12.0f));
+    f32 fbase = (34.0f + b->k[0] * 76.0f) * v->s[8] * exp2fx(semi * (1.0f / 12.0f));
     f32 sweep = (35.0f + b->k[1] * 565.0f) * v->s[9];
     f32 clk_g = b->k[2] * ((f32)v->u[2] * (1.0f / 1024.0f));
     f32 dec_s = (0.042f * exp2fx(b->k[3] * 4.9f)) * v->s[10];
@@ -163,5 +163,5 @@ const InstDef mach_bd_analog = {
     {"TUNE", "SWEEP", "CLICK", "DECAY"},
     {"909 PUNCH", "808 LONG", "RUMBLE", "HARD TECH", "PLASTIC", "SUB SINE", "KNOCK", "GABBER"},
     {{45, 55, 42, 54}, 0, {0, 82, 22, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.36f, bd_block, bd_note, bd_render, 0, bd_draw
+    0.27f, bd_block, bd_note, bd_render, 0, bd_draw
 };

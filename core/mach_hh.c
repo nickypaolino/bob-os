@@ -226,5 +226,5 @@ const InstDef mach_hh_metal = {
     {"TUNE", "RATIO", "GRIT", "DECAY"},
     {"808 HAT", "606 METAL", "909ISH", "COWBELL", "CYMBAL", "EFM BELL", "EFM CLANG", "SHAKER"},
     {{50, 48, 32, 34}, 0, {0, 82, 18, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.34f, hh_block, hh_note, hh_render, 0, hh_draw
+    0.25f, hh_block, hh_note, hh_render, 0, hh_draw
 };
