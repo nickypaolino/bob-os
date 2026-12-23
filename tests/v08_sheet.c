@@ -104,6 +104,20 @@ int main(void)
     btn(H1_BTN_HOME); key(BK[4]); for (i = 0; i < 40; i++) turn(H1_ENC_K1, i & 1 ? -30 : 30); CHECK(seq_playing(), "still plays");
     btn(H1_BTN_HOME); btn(H1_BTN_FX); turn(H1_ENC_K2, -100); turn(H1_ENC_K3, -100); btn(H1_BTN_PLAY); btn(H1_BTN_HOME); wait_ms(6000); wait_ms(6000); wait_ms(500);
     CHECK(pk < 2e-3, "stopped and quiet (%.5f)", pk);
+    /* 9 the safety sheet: from switch-on */
+    h1_init(44118); wait_ms(500);
+    for (i = 0; i < 5; i++) btn(H1_BTN_GLO);
+    CHECK(ui_page() == PG_RESET && opt[OPT_MAXVOL] == 3, "RST says MAX VOL 70%%");
+    btn(H1_BTN_HOME); h1_button(H1_BTN_GLO, 1); wait_ms(60); btn(H1_BTN_EDIT); CHECK(!strncmp(h1_toast_now(), "PERF O", 6), "GLO + EDIT turns PERF (%s)", h1_toast_now()); h1_button(H1_BTN_GLO, 0); wait_ms(60);
+    for (i = 0; i < 8; i++) { key(BK[i]); CHECK(hit(WK[0]) > 0.005, "BK%d, W1 is heard (%.4f)", i + 1, pk); }
+    CHECK(is(MACH_JUNO, "A68 SYNTH PAD"), "BK8 is the JUNO");
+    for (i = 0; i < 4; i++) h1_key(WK[2 * i], 1);
+    wait_ms(500); { int v, n = 0; for (v = 0; v < NVOICE; v++) n += voices[v].stage && voices[v].stage != 4 && PART_INST(voices[v].part) == MACH_JUNO; CHECK(n == 4, "four notes (%d)", n); }
+    for (i = 0; i < 4; i++) h1_key(WK[2 * i], 0);
+    turn(H1_ENC_K4, -2); CHECK(tr()->strip.src[3] == 0, "CHORUS OFF"); turn(H1_ENC_K4, 1); CHECK(tr()->strip.src[3] == 50, "I"); turn(H1_ENC_K4, 1); CHECK(tr()->strip.src[3] == 100, "II");
+    key(BK[6]); h1_button(H1_BTN_EDIT, 1); wait_ms(30); turn(H1_ENC_PRESET, 4); CHECK(!strcmp(h1_toast_now(), "JUNO IS ON T8") && tr()->inst == MACH_DT_SMP, "four clicks from the ride: %s", h1_toast_now()); h1_button(H1_BTN_EDIT, 0); wait_ms(40);
+    key(BK[2]); turn(H1_ENC_K4, 60); CHECK(tr()->strip.amp[3] >= 60 && hit(WK[0]) > 0.01, "the hat's K4 is DRIVE (%d)", tr()->strip.amp[3]);
+    for (i = 1; i < 4; i++) { pattern(i); btn(H1_BTN_PLAY); wait_ms(4000); CHECK(seq_playing() && loud() > 0.02 && pk < 0.9, "demo %c (%.3f, peak %.2f)", 'A' + i, loud(), pk); btn(H1_BTN_PLAY); CHECK(!seq_playing(), "one press stops it"); }
     printf("v08_sheet: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n != 0;
 }

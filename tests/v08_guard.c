@@ -58,6 +58,23 @@ int main(void)
     CHECK(pk > 0.01, "which still sound");
     turn(3000, 40); CHECK(eng_vcap() == NVOICE, "with room again every voice is back");
     demo(3); turn(400, 80); CHECK(eng_vcap() == NVOICE, "80% is left alone");
+    /* the whole loop, with a clock: a block costs a base and so much a voice. Too heavy for its time, whatever the
+     * amount, it must settle with no turn cut short (app.c's turn_late, in the test's units: a turn is 1000) */
+    { int per;
+      for (per = 5; per <= 40; per += per < 6 ? 1 : 2) {      /* (5: just over, and steady: it stops at 80%, yet it is over) */
+          int t, cut = 0, b;
+          demo(3); late_from = 99;
+          for (t = 0; t < 1400; t++) {
+              int used = 0, cost = per == 5 ? (eng_voices() >= 4 ? 114 : 90) : 20 + per * (int)eng_voices() / 4, over = 0;
+              for (b = 1; b <= 8; b++) { used += cost; if (b < 8 && used + cost > 900) { over = 1; break; } }
+              late_from = over ? b : 99;
+              turn(1, over ? 100 : used / 10);
+              if (t >= 1000) cut += over;
+          }
+          late_from = 99;
+          if (cut > 4) { printf("  %d a voice: %d of 400 turns cut\n", per, cut); bad++; }
+      }
+      CHECK(!bad, "at every load the governor ends the cutting"); }
     /* the kick stays */
     h1_init(44118); turn(20, 10);
     eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 127); turn(1, 10);
