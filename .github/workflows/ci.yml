@@ -73,8 +73,17 @@ jobs:
           done
           test -d ~/fw-AC79_AIoT_SDK
           echo "AC79_SDK=$HOME/fw-AC79_AIoT_SDK" >> "$GITHUB_ENV"
+      # (what went wrong is told as an annotation too: a job's log needs a GitHub login, an annotation does not)
       - name: Build the firmware (a development build)
-        run: ./build.sh
+        shell: bash
+        run: |
+          set -o pipefail
+          ./build.sh 2>&1 | tee /tmp/build.log || {
+            m=$(grep -iE 'error|overflow|undefined|relocation|too big|does not fit|fail|will not fit|JUMP' /tmp/build.log | sort -u | head -25 | cut -c1-240)
+            m="$m"$'\n---\n'"$(tail -8 /tmp/build.log | cut -c1-240)"
+            m="${m//'%'/'%25'}"; m="${m//$'\r'/}"; echo "::error title=build::${m//$'\n'/'%0A'}"
+            exit 1
+          }
       # for reading a crash record: its pc and rets are addresses in this table
       - name: Hashes, and where every function is
         run: |
