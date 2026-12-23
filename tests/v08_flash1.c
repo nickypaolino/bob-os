@@ -136,15 +136,15 @@ static void sheet(void)
           h1_algo_name(pat->trk[0].inst, pat->trk[0].algo), h1_algo_name(pat->trk[1].inst, pat->trk[1].algo), h1_algo_name(pat->trk[2].inst, pat->trk[2].algo));
     /* 1D all eight sounds of the three drum tracks, and back to the first */
     for (i = 0; i < 3; i++) {
-        int k;
+        int k, nk = imin(8, NALGOS(seq_live_pat(0)->trk[i].inst));
         key(BK[i]);
-        for (k = 0; k < 8; k++) {
+        for (k = 0; k < nk; k++) {
             CHECK(seq_live_pat(0)->trk[i].algo == k, "sheet 1D: T%d sound %d (%d)", i + 1, k, seq_live_pat(0)->trk[i].algo);
             h1_key(WKEY[0], 1); a = level_now(200); h1_key(WKEY[0], 0); wait_ms(1200);
             CHECK(a > 0.0005, "sheet 1D: T%d sound %d is heard (%.5f)", i + 1, k, a);
-            if (k < 7) { h1_encoder(H1_ENC_ALGO, 1); wait_ms(50); }
+            if (k < nk - 1) { h1_encoder(H1_ENC_ALGO, 1); wait_ms(50); }
         }
-        for (k = 0; k < 7; k++) { h1_encoder(H1_ENC_ALGO, -1); wait_ms(50); }
+        for (k = 0; k < nk - 1; k++) { h1_encoder(H1_ENC_ALGO, -1); wait_ms(50); }
         CHECK(seq_live_pat(0)->trk[i].algo == 0, "sheet 1D: T%d back on the first sound", i + 1);
     }
     key(BK[0]);

@@ -63,12 +63,12 @@ int main(void)
     key(WK[2]); wait_ms(4000); CHECK(seq_cur_pat() == 2 && loud() > 0.02, "W3 while playing: pattern C (%.3f)", loud());
     btn(H1_BTN_PLAY); pattern(0); btn(H1_BTN_HOME); wait_ms(3000); CHECK(pk < 1e-3, "PLAY stops, all quiet (%.5f)", pk);
     /* 2 kicks */
-    key(BK[0]); parade(MACH_KICK, 13, "606");
+    key(BK[0]); parade(MACH_KICK, 8, "606");
     a = tr()->strip.src[0]; turn(H1_ENC_K1, 10); CHECK(tr()->strip.src[0] > a, "K1 is TUNE");
     turn(H1_ENC_ALGO, 1); turn(H1_ENC_ALGO, -1); CHECK(tr()->strip.src[0] == a, "a kick comes back on its own settings");
     /* 3 claps and snares */
-    key(BK[1]); parade(MACH_CLAP, 9, "DIGI RIM");
-    swap(-1); parade(MACH_SNARE, 12, "SIMMONS");
+    key(BK[1]); parade(MACH_CLAP, 7, "DIGI RIM");
+    swap(-1); parade(MACH_SNARE, 9, "SIMMONS");
     /* 4 hats and cymbals */
     key(BK[2]); parade(MACH_HATS, 12, "MODELLED");
     key(BK[3]); CHECK(is(MACH_HATS, "909 OPEN"), "BK4 is the open hat");
@@ -115,9 +115,17 @@ int main(void)
     wait_ms(500); { int v, n = 0; for (v = 0; v < NVOICE; v++) n += voices[v].stage && voices[v].stage != 4 && PART_INST(voices[v].part) == MACH_JUNO; CHECK(n == 4, "four notes (%d)", n); }
     for (i = 0; i < 4; i++) h1_key(WK[2 * i], 0);
     turn(H1_ENC_K4, -2); CHECK(tr()->strip.src[3] == 0, "CHORUS OFF"); turn(H1_ENC_K4, 1); CHECK(tr()->strip.src[3] == 50, "I"); turn(H1_ENC_K4, 1); CHECK(tr()->strip.src[3] == 100, "II");
-    key(BK[6]); h1_button(H1_BTN_EDIT, 1); wait_ms(30); turn(H1_ENC_PRESET, 4); CHECK(!strcmp(h1_toast_now(), "JUNO IS ON T8") && tr()->inst == MACH_DT_SMP, "four clicks from the ride: %s", h1_toast_now()); h1_button(H1_BTN_EDIT, 0); wait_ms(40);
+    key(BK[6]); h1_button(H1_BTN_EDIT, 1); wait_ms(30); turn(H1_ENC_PRESET, 9); CHECK(!strcmp(h1_toast_now(), "JUNO IS ON T8") && tr()->inst == MACH_BASS_303, "to the end of the list: %s", h1_toast_now()); turn(H1_ENC_PRESET, -20); CHECK(tr()->inst == MACH_DT_SMP, "and back to its start"); h1_button(H1_BTN_EDIT, 0); wait_ms(40);
     key(BK[2]); turn(H1_ENC_K4, 60); CHECK(tr()->strip.amp[3] >= 60 && hit(WK[0]) > 0.01, "the hat's K4 is DRIVE (%d)", tr()->strip.amp[3]);
     for (i = 1; i < 4; i++) { pattern(i); btn(H1_BTN_PLAY); wait_ms(4000); CHECK(seq_playing() && loud() > 0.02 && pk < 0.9, "demo %c (%.3f, peak %.2f)", 'A' + i, loud(), pk); btn(H1_BTN_PLAY); CHECK(!seq_playing(), "one press stops it"); }
+    /* the pattern page: the black keys are lit, and one goes to its track's HOME; on HOME they are lit and work, playing */
+    pattern(3); btn(H1_BTN_PLAY); wait_ms(1500);
+    { uint32_t all = 0; for (i = 0; i < 8; i++) all |= 1u << BK[i];
+      CHECK((h1_key_leds_hi() >> BK[st.active_trk] & 1u) && ((h1_key_leds() | h1_key_leds_hi() | h1_key_leds_mid()) & all) == all, "pattern page: BK1..BK8 lit (%x)", h1_key_leds());
+      key(BK[0]); CHECK(st.active_trk == 0 && !ui_seq_active() && seq_playing(), "BK1 there: the kick's HOME");
+      pattern(3); btn(H1_BTN_HOME); CHECK(!ui_seq_active() && ((h1_key_leds() | h1_key_leds_hi() | h1_key_leds_mid()) & all) == all, "HOME: lit");
+      for (i = 0; i < 8; i++) { key(BK[i]); CHECK(st.active_trk == i && (h1_key_leds_hi() >> BK[i] & 1u), "BK%d while D plays", i + 1); }
+      btn(H1_BTN_PLAY); }
     printf("v08_sheet: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n != 0;
 }

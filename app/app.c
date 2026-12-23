@@ -33,6 +33,7 @@ static struct { uint32_t bytes, rects; } sent;
 
 #ifndef PLAT_HOST
 #include "hw/panel.h"
+#include "turn.h"
 #endif
 
 static int panel_idle(void)
@@ -306,19 +307,12 @@ static uint32_t app_fw_stamp(void)
     return h ? h : 1u;
 }
 
-/* The sound's turn may take 90% of its time (544 ticks a frame), so the screen and the buttons always get the rest, and
- * the converter never plays an old block again for want of a new one. Asked before every 32 frames, which take about as
- * long as the 32 before them did; the first are always made. */
-static uint32_t turn_t0, turn_prev, turn_max;
-static uint8_t turn_first, turn_over;
-static void turn_begin(uint32_t n) { turn_t0 = turn_prev = plat_ticks24(); turn_max = n * 490u; turn_first = 1; turn_over = 0; }
-static int turn_late(void)
+static Turn turn;
+static int late(void)
 {
-    uint32_t t = plat_ticks24(), last = t - turn_prev;
-    if (turn_first) { turn_first = 0; return 0; }
-    turn_prev = t;
-    if (!turn_over && t - turn_t0 + last > turn_max) { turn_over = 1; hud_ovr++; }
-    return turn_over;
+    int was = turn.over, is = turn_late(&turn, plat_ticks24());
+    if (is && !was) hud_ovr++;
+    return is;
 }
 
 void app_init(void)
@@ -329,7 +323,7 @@ void app_init(void)
     h1_set_fw_stamp(stamp);
     h1_while_drawing(send_some);
 #ifndef PLAT_HOST
-    h1_late_fn(turn_late);
+    h1_late_fn(late);
 #endif
     h1_midi_out(midi_send);
     h1_usb_host_fn(usb_host);
@@ -367,14 +361,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     static float gain_now;
     int held = h1_global_volume();                          /* (the knob may be the instrument's just now) */
-    float p = (float)held * 0.001f;                         /* (held: a position, 0..1000, as h1_master was given it) */
-    /* master_q12 is already fm1-base's square of the knob's position (APP_GAIN), so a held position is squared
-     * here first: the held volume is then the one the knob gave a moment ago. (It was not, and holding made
-     * everything louder: #38.) */
-    float c = (float)h1_volume_cap() * 0.001f;              /* PLAY's MAX VOL (0.4.0): MASTER all the way up gives
-                                                             * what it gives at that place, and less below */
-    float m = (held < 0 ? (float)master_q12 * (1.0f / 4096.0f) : p * p);
-    float gain = m * m * c * c;                             /* MASTER's curve on the FM-1, scaled by MAX VOL^2 */
+    /* where MASTER stands (master_q12 is that squared, too coarse at the bottom), or stood when it was held */
+    float p = held < 0 ? (float)plat_master() * (1.0f / 4096.0f) : (float)held * 0.001f;
+    float c = (float)h1_volume_cap() * 0.001f;              /* MAX VOL: all the way up gives c squared, and less below */
+    float gain = h1_taper(p) * c * c;
     uint32_t i, t0 = plat_ticks24(), us;
 #ifndef PLAT_HOST
     int usb_rec = 0;
@@ -386,7 +376,8 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     usb_rec = (u != 0);
 #endif
 #endif
-    turn_begin(n);
+    (void)master_q12;
+    turn_begin(&turn, t0, n);
     h1_render(lr, n);                                       /* 24-bit, already limited */
     for (i = 0; i < n; i++) {
         int32_t sl, sr;
@@ -413,6 +404,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         }
 #endif
     }
+    turn_end(&turn, plat_ticks24(), n);
     us = US(plat_ticks24() - t0);
     pf_audio += us;
     pf_blocks++;
@@ -423,7 +415,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     if (us > hud_am)
         hud_am = us;
     pf_block_us = n * 1000000u / 44100u;
-    h1_load(turn_over ? 100 : (int)(us * 100u / (pf_block_us ? pf_block_us : 1u)));   /* the CPU guard: this block's share of its time (one cut short was over, however early it stopped) */
+    h1_load(turn.over ? H1_LOAD_CUT : (int)(us * 100u / (pf_block_us ? pf_block_us : 1u)));   /* the CPU guard: this block's share of its time */
 }
 
 void app_panic(void) { h1_midi(0xB0, 123, 0); }

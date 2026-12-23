@@ -25,7 +25,7 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
     {MACH_HATS,      1, 74},                     /* 909 OPEN */
     {MACH_BASS_303,  0, 82},                     /* SAW RAT */
-    {MACH_KICK,      2, 74},                     /* RUMBLE */
+    {MACH_KICK,      1, 74},                     /* 808 (a stand-in) */
     {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
     {MACH_JUNO,      0, 76},                     /* A68 SYNTH PAD */
 };
@@ -302,7 +302,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
     static const uint8_t ACID_C[16][2] = {
         {36, SQF_ACC}, {48, SQF_SLIDE}, {36, 0}, {39, SQF_ACC}, {36, 0}, {36, 0}, {51, SQF_ACC | SQF_SLIDE}, {48, SQF_SLIDE},
         {36, 0}, {0, 0}, {43, SQF_ACC}, {46, SQF_SLIDE}, {36, 0}, {34, SQF_ACC}, {46, SQF_SLIDE}, {48, SQF_ACC}};
-    if (pat_idx == 1) {                          /* B: warehouse. The switch-on kit: 909, rumble, acid */
+    if (pat_idx == 1) {                          /* B: warehouse. The switch-on kit: 909, 808, acid */
         demo_row(p, 0, "9...9...9...9...");
         demo_row(p, 1, "....8.......8...");
         demo_row(p, 2, "7.4.7.4.7.4.7.46");
@@ -328,8 +328,8 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         demo_row(p, 5, "...6..6....6....");
         demo_row(p, 6, ".......5.....5..");
     } else if (pat_idx == 3) {                   /* D: eight different sources at once */
-        seq_track_set_inst(p, 0, MACH_KICK, 4);  /* ROTTERDAM */
-        seq_track_set_inst(p, 1, MACH_SNARE, 9); /* GATED 80S */
+        seq_track_set_inst(p, 0, MACH_KICK, 2);  /* ANALOG (a stand-in) */
+        seq_track_set_inst(p, 1, MACH_SNARE, 0); /* 909 (a stand-in) */
         seq_track_set_inst(p, 2, MACH_HATS, 7);  /* RING MOD */
         seq_track_set_inst(p, 3, MACH_CYMBAL, 5);/* RIDE MODEL */
         seq_track_set_inst(p, 5, MACH_TOM, 7);   /* SIMMONS */

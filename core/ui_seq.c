@@ -477,12 +477,12 @@ SMALL static void seq_record_trk_ov(const SeqPat *ep, uint8_t t)
 SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
 {
     int cur = ep->trk[t].inst;
-    int ni = ((cur + d) % NINST + NINST) % NINST;
+    int ni = iclamp(cur + d, 0, NINST - 1);      /* (the list stops at its ends) */
     if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {
         char b[20];
         u_puti(u_puts(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
         h1_toast(b);
-        ni = (ni + (d < 0 ? NINST - 1 : 1)) % NINST;
+        ni = MACH_JUNO - 1;
     }
     if (ni == cur) return 0;
     seq_undo_push(uisq.pat);
@@ -725,8 +725,8 @@ static void draw_grid(const UiSeqView *v)
     } else {
         char num[4][10];
         for (i = 0; i < 4; i++) {
-            TrackStrip s1 = tr->strip;
-            uint8_t val = *h1_src_at(&s1, tr->inst, tr->algo, i), lk;
+            TrackStrip strip = tr->strip;
+            uint8_t val = *h1_src_at(&strip, tr->inst, tr->algo, i), lk;
             if (v->hold_step != 0xFFu && src_lock(tr, i) < SQLP_COUNT && seq_lock_get(pat, v->trk, v->hold_step, src_lock(tr, i), &lk)) {
                 val = lk;
                 draw_box(5.0f + (f32)i * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
@@ -1838,7 +1838,10 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
 
     /* BK1..BK8 pick the track on every other screen too, silently */
     if (uisq.mode != UISQ_GRID && bi >= 0 && bi < SQ_NTRK) {
-        if (down) select_track((uint8_t)bi);
+        if (down) {
+            select_track((uint8_t)bi);
+            if (uisq.mode == UISQ_CHAIN || uisq.mode == UISQ_SONG) ui_seq_leave();   /* and on to its HOME */
+        }
         return 1;
     }
 
@@ -2729,8 +2732,8 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         }
     } else if (k >= 0 && k < 4) {
         if (uisq.mode == UISQ_GRID) {
-            TrackStrip s1 = tr->strip;
-            val = *h1_src_at(&s1, tr->inst, tr->algo, k); b = 100; nm = src_knob(tr, k); u_puti(d, val);
+            TrackStrip strip = tr->strip;
+            val = *h1_src_at(&strip, tr->inst, tr->algo, k); b = 100; nm = src_knob(tr, k); u_puti(d, val);
         } else if (uisq.mode == UISQ_TRACKS) {
             static const char *const N[4] = {"LEVEL", "PAN", "SPACE", "ECHO"};
             nm = N[k];
@@ -3073,7 +3076,13 @@ SMALL uint32_t ui_seq_global_leds_ulow(void)
 }
 
 /* ---- 4-Tier Additive Hardware LED Ladder (M1.3 + M2.1 Mute Matrix) -------------------- */
-SMALL uint32_t ui_seq_key_leds_hi(void)
+/* the pages whose black keys pick the track, and are lit as on HOME */
+static int bk_page(void)
+{
+    return uisq.mode == UISQ_CHAIN || uisq.mode == UISQ_SONG || uisq.mode == UISQ_MASTER || uisq.mode == UISQ_TRACKS ||
+           uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG;
+}
+SMALL static uint32_t page_leds_hi(void)
 {
     uint32_t m = 0u;
     int i;
@@ -3118,7 +3127,8 @@ SMALL uint32_t ui_seq_key_leds_hi(void)
 }
 
 /* Tier 2 (NORMAL / Calm Mid): Active step trigs + unmuted populated tracks on BK1..BK8 */
-SMALL uint32_t ui_seq_key_leds(void)
+SMALL uint32_t ui_seq_key_leds_hi(void) { return page_leds_hi() | (bk_page() && !away ? ui_seq_global_leds_hi() : 0u); }
+SMALL static uint32_t page_leds(void)
 {
     const SeqPat *pat = seq_live_pat(uisq.pat);
     uint32_t m = 0u, held = 0u;
@@ -3160,7 +3170,8 @@ SMALL uint32_t ui_seq_key_leds(void)
 }
 
 /* Tier 3 (MID / Dim): Beat guides (1/5/9/13), lock-only steps, unmuted empty BK1..BK8 tracks */
-SMALL uint32_t ui_seq_key_leds_mid(void)
+SMALL uint32_t ui_seq_key_leds(void) { return page_leds() | (bk_page() ? ui_seq_global_leds() : 0u); }
+SMALL static uint32_t page_leds_mid(void)
 {
     const SeqPat *pat;
     uint32_t m = 0u;
@@ -3201,6 +3212,11 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     if (!edit_down && !h1_ui_edit_held() && pat->trk[uisq.trk & 7u].mute && ((seq_now_ms / 250u) & 1u) != 0u)
         m |= 1u << BK_KEY[uisq.trk & 7u];
     return m & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
+}
+
+SMALL uint32_t ui_seq_key_leds_mid(void)
+{
+    return page_leds_mid() | (bk_page() && !away ? ui_seq_global_leds_mid() & ~(ui_seq_key_leds() | ui_seq_key_leds_hi()) : 0u);
 }
 
 /* Tier 4 (ULOW / Ultra-Dim): Utility black keys BK9, BK10 (or W13..W16 audition keys on POOL!) */

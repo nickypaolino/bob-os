@@ -315,16 +315,16 @@ int main(int argc, char **argv)
     /* Hold EDIT + M3 on FLTR swaps T5 machine +1 without toggling HUD or leaving FLTR! */
     {
         uint8_t m0 = seq_live_pat(0)->trk[4].inst;
-        uint8_t m1 = (uint8_t)((m0 + 1u) % NINST);
+        uint8_t m1 = (uint8_t)(m0 - 1u);         /* (from the 303: the JUNO, next, is on T8) */
         h1_button(H1_BTN_EDIT, 1); step_ms(16);
-        h1_encoder(H1_ENC_PRESET, 1); step_ms(16);
+        h1_encoder(H1_ENC_PRESET, -1); step_ms(16);
         h1_button(H1_BTN_EDIT, 0); step_ms(32);
         CHECK(seq_live_pat(0)->trk[4].inst == m1 && h1_page() == PG_FLTR,
               "Hold EDIT + M3 on FLTR swaps T5 machine without exiting FLTR");
         /* Hold EDIT + M3 in SEQ GRID swaps T5 machine back without opening TRIG on release! */
         tap_btn(H1_BTN_SEQ);
         h1_button(H1_BTN_EDIT, 1); step_ms(16);
-        h1_encoder(H1_ENC_PRESET, -1); step_ms(16);
+        h1_encoder(H1_ENC_PRESET, 1); step_ms(16);
         h1_button(H1_BTN_EDIT, 0); step_ms(32);
         CHECK(seq_live_pat(0)->trk[4].inst == m0 && ui_seq_mode() == UISQ_GRID,
               "Hold EDIT + M3 on SEQ GRID swaps T5 machine back without opening TRIG");

@@ -530,7 +530,7 @@ D9_INLINE void d9_emit(const d9_bus_t *b, int i, float y)
  * r = 0.78, the stick BP's at 0.93: r^DR_NZ_HIST < 2e-8), so the last
  * DR_NZ_HIST samples are all that matter. `end` points one past the last
  * sample the filter should have seen; the DR_NZ_HIST before it are readable. */
-#ifndef D9_HOT                     /* bobOS: core/dr_x0x.c puts the kick and the hats in RAM; D9_FAR reaches the flash from there */
+#ifndef D9_HOT                     /* bobOS: core/dr_x0x.c puts the voices in RAM; D9_FAR reaches the flash from there */
 #define D9_HOT
 #define D9_FAR(f) f
 #endif
@@ -590,13 +590,13 @@ static D9_HOT void d9_render_bd(d9_bt_t *v, const float *nz, const d9_bus_t *bus
 
 /* Snare (er99_bt_render, two shells + ENV4 noise). Its click path is pinned
  * off (attack 0 at every trigger), so it is not computed: 0 either way. */
-static void d9_render_sd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n)
+static D9_HOT void d9_render_sd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n)
 {
     const int m = n < v->mute ? n : v->mute;
     v->mute -= m;
-    d9_env_anchor(&v->pitch);
-    d9_env_anchor(&v->amp);
-    d9_env_anchor(&v->noise_env);
+    D9_FAR(d9_env_anchor)(&v->pitch);
+    D9_FAR(d9_env_anchor)(&v->amp);
+    D9_FAR(d9_env_anchor)(&v->noise_env);
     const float ratio = v->tune > 1.0f ? v->tune2 / v->tune : 1.0f;
     const float mix2 = v->osc2_mix, inv_mix = 1.0f / (1.0f + v->osc2_mix);
     for (int i = 0; i < m; ++i) {
@@ -609,11 +609,11 @@ static void d9_render_sd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n
         float o = d9_diode20(d9_tri(v->ph));
         o += d9_diode20(d9_tri(v->ph2)) * mix2;
         o *= inv_mix;
-        float y = d9_shape(&v->shape, o, v->crush_st) * amp;
+        float y = D9_SHAPE_FAR(&v->shape, o, v->crush_st) * amp;
 
         if (v->snappy > 0.0f && !v->noise_gated) {
             if (v->noise_hold > 0 && --v->noise_hold == 0)
-                d9_env_exp(&v->noise_env, 0.00001f,
+                D9_FAR(d9_env_exp)(&v->noise_env, 0.00001f,
                            (v->noise_decay > 0.0f ? v->noise_decay : 120.0f) * 0.7f * 0.001f * D9_SR);
             float env = d9_env_tick(&v->noise_env);
             if (v->noise_hold <= 0) {
@@ -631,18 +631,18 @@ static void d9_render_sd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n
 /* Toms (er99_tom909_render): three VCOs on their own envelopes + stick noise.
  * The two upper partials and the stick are attack features (110 / 70 / 8 ms);
  * once their envelopes have run out (-100 dB) they are skipped. */
-static void d9_render_tom(d9_tom_t *t, const d9_bt_t *p, const float *nz, const d9_bus_t *bus, int n)
+static D9_HOT void d9_render_tom(d9_tom_t *t, const d9_bt_t *p, const float *nz, const d9_bus_t *bus, int n)
 {
     const int m = n < t->mute ? n : t->mute;
     t->mute -= m;
-    d9_env_anchor(&t->pitch);
-    d9_env_anchor(&t->env[0]);
-    d9_env_anchor(&t->env[1]);
-    d9_env_anchor(&t->env[2]);
-    d9_env_anchor(&t->noise_env);
+    D9_FAR(d9_env_anchor)(&t->pitch);
+    D9_FAR(d9_env_anchor)(&t->env[0]);
+    D9_FAR(d9_env_anchor)(&t->env[1]);
+    D9_FAR(d9_env_anchor)(&t->env[2]);
+    D9_FAR(d9_env_anchor)(&t->noise_env);
     const float stick_g = t->noise_level * 1.5f;
     if (t->stick_warm) {
-        d9_warm(&t->noise_bp, nz);
+        D9_FAR(d9_warm)(&t->noise_bp, nz);
         t->stick_warm = 0;
     }
     for (int i = 0; i < m; ++i) {
@@ -662,24 +662,24 @@ static void d9_render_tom(d9_tom_t *t, const d9_bt_t *p, const float *nz, const 
         float stick = 0.0f;
         if (t->noise_env.left)
             stick = d9_biquad_tick(&t->noise_bp, nz[i]) * d9_env_tick(&t->noise_env) * stick_g;
-        float y = d9_shape(&p->shape, o + stick, t->crush_st);
+        float y = D9_SHAPE_FAR(&p->shape, o + stick, t->crush_st);
         y = d9_biquad_tick(&t->dc_block, y);
         d9_emit(bus, i, y * t->out_gain);
     }
     if (!t->noise_env.left)
         t->stick_stale = 1;
     if (t->stick_stale && t->mute == 0) {
-        d9_warm(&t->noise_bp, nz + m);
+        D9_FAR(d9_warm)(&t->noise_bp, nz + m);
         t->stick_stale = 0;
     }
 }
 
 /* Rim shot (er99_rim909_render) */
-static void d9_render_rim(d9_rim_t *v, const float *nz, const d9_bus_t *bus, int n)
+static D9_HOT void d9_render_rim(d9_rim_t *v, const float *nz, const d9_bus_t *bus, int n)
 {
     const int m = n < v->mute ? n : v->mute;
     v->mute -= m;
-    d9_env_anchor(&v->amp);
+    D9_FAR(d9_env_anchor)(&v->amp);
     const float g = v->level;
     for (int i = 0; i < m; ++i) {
         float exc = 0.0f;
@@ -689,28 +689,28 @@ static void d9_render_rim(d9_rim_t *v, const float *nz, const d9_bus_t *bus, int
         }
         const float a = d9_env_tick(&v->amp);
         float y = d9_biquad_tick(&v->bp1, exc) * 60.0f + d9_biquad_tick(&v->bp2, exc) * 32.0f;
-        y = d9_shape(&v->shape, y * a, v->crush_st);
+        y = D9_SHAPE_FAR(&v->shape, y * a, v->crush_st);
         y = d9_biquad_tick(&v->hp, y);
         d9_emit(bus, i, y * g * v->accent);
     }
 }
 
 /* Hand clap (er99_clap909_render) */
-static void d9_render_clap(d9_clap_t *v, const float *nz, const d9_bus_t *bus, int n)
+static D9_HOT void d9_render_clap(d9_clap_t *v, const float *nz, const d9_bus_t *bus, int n)
 {
     static const float amp[4] = { 1.22f, 1.35f, 1.68f, 1.0f };
     const int m = n < v->mute ? n : v->mute;
     v->mute -= m;
-    d9_env_anchor(&v->burst);
-    d9_env_anchor(&v->tail);
+    D9_FAR(d9_env_anchor)(&v->burst);
+    D9_FAR(d9_env_anchor)(&v->tail);
     for (int i = 0; i < m; ++i) {
         if (v->pulse_index < 4) {
             if (v->next_pulse <= 0.0f) {
                 d9_env_set(&v->burst, amp[v->pulse_index]);
-                d9_env_exp(&v->burst, 0.00001f, v->burst_decay * D9_MS);
+                D9_FAR(d9_env_exp)(&v->burst, 0.00001f, v->burst_decay * D9_MS);
                 if (v->pulse_index == 3) {
                     d9_env_set(&v->tail, v->tail_level);
-                    d9_env_exp(&v->tail, 0.00001f, v->tail_decay * D9_MS);
+                    D9_FAR(d9_env_exp)(&v->tail, 0.00001f, v->tail_decay * D9_MS);
                 }
                 v->pulse_index++;
                 v->next_pulse = v->spread * D9_MS;
@@ -719,7 +719,7 @@ static void d9_render_clap(d9_clap_t *v, const float *nz, const d9_bus_t *bus, i
         }
         const float env = d9_env_tick(&v->burst) + d9_env_tick(&v->tail);
         float y = d9_biquad_tick(&v->bp, nz[i]) * env;
-        y = d9_shape(&v->shape, y, v->crush_st);
+        y = D9_SHAPE_FAR(&v->shape, y, v->crush_st);
         y = d9_biquad_tick(&v->hp, y);
         d9_emit(bus, i, y * v->level * v->accent);
     }
@@ -821,20 +821,20 @@ static void d9_render(drum909_t *d, float *dry, float *rev, float *dly, int n)
     }
     if (d->bt[DR_SD].mute > 0) {
         d9_bus(&bus, d, DR_SD, dry, rev, dly);
-        d9_render_sd(&d->bt[DR_SD], nz, &bus, n);
+        D9_FAR(d9_render_sd)(&d->bt[DR_SD], nz, &bus, n);
     }
     for (int t = 0; t < 3; ++t)
         if (d->tom[t].mute > 0) {
             d9_bus(&bus, d, DR_LT + t, dry, rev, dly);
-            d9_render_tom(&d->tom[t], &d->bt[DR_LT + t], nz, &bus, n);
+            D9_FAR(d9_render_tom)(&d->tom[t], &d->bt[DR_LT + t], nz, &bus, n);
         }
     if (d->rim.mute > 0) {
         d9_bus(&bus, d, DR_RS, dry, rev, dly);
-        d9_render_rim(&d->rim, nz, &bus, n);
+        D9_FAR(d9_render_rim)(&d->rim, nz, &bus, n);
     }
     if (d->clap.mute > 0) {
         d9_bus(&bus, d, DR_CP, dry, rev, dly);
-        d9_render_clap(&d->clap, nz, &bus, n);
+        D9_FAR(d9_render_clap)(&d->clap, nz, &bus, n);
     }
     static const uint8_t order[4] = { DR_OH, DR_RD, DR_CR, DR_CH };
     for (int k = 0; k < 4; ++k) {

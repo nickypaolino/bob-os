@@ -109,7 +109,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 17u
+#define H1_VERSION 18u
 /* Version 16: 12 machines (the JUNO for VA-POLY and WAVE). Any other version is refused: machine and variant numbers moved. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
 #define H1_OLD_NINST 14u
@@ -432,6 +432,7 @@ void ui_seq_pull_inst_vols(void);
 void ui_draw_oled_dashboard(const Vis *v, int active_trk, int chromatic);
 void ui_oled_pulse_hdr(void);
 void ui_oled_tick_pulse(f32 dt);
+enum { AMP_IS_STRIP = -1, AMP_IS_303 = -2 };    /* ui_draw_fltr_amp_canvas's sus: 0..100 is the JUNO's SUSTAIN */
 
 typedef enum { BAY_UNIPOLAR = 0, BAY_BIPOLAR = 1, BAY_STEPPED = 2 } UiBayKind;
 typedef struct {

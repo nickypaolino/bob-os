@@ -333,7 +333,7 @@ int main(void)
         /* Short tight kick auto-retires cleanly without burning 12.8 s ghost CPU */
         settle();
         ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 0, MACH_KICK, 8); /* SYNTHETIC */
+        seq_track_set_inst(ep, 0, MACH_KICK, 3); /* SYNTHETIC */
         ep->trk[0].strip.src[1] = 10;                 /* short decay */
         seq_commit_pat(0);
         eng_post_note(1, 60, 127, 0);

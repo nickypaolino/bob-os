@@ -985,17 +985,22 @@ SMALL static void set_track_algo(int a)
     mark_dirty();
 }
 
-SMALL static void set_track_machine(int ni, int dir)
+SMALL static void set_track_machine(int ni)
 {
     uint8_t p = ui_seq_pat(), t = st.active_trk & 7u;
     SeqPat *ep = seq_edit_pat(p);
-    ni = (ni % NINST + NINST) % NINST;
-    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {     /* it has one Juno: on past it, and say where it is */
-        char b[20];
-        put_i(put_s(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
-        toast(b, 0, 0, 0);
-        ni = (ni + (dir < 0 ? NINST - 1 : 1)) % NINST;
+    ni = iclamp(ni, 0, NINST - 1);               /* (the list stops at its ends) */
+    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {     /* the last place, and taken: say where it is, once a hold */
+        static uint32_t told = 0xFFFFFFFFu;
+        if (told != btn_ms[H1_BTN_EDIT]) {
+            char b[20];
+            told = btn_ms[H1_BTN_EDIT];
+            put_i(put_s(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
+            toast(b, 0, 0, 0);
+        }
+        ni = MACH_JUNO - 1;
     }
+    if (ni == ep->trk[t].inst) return;
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
@@ -1094,7 +1099,7 @@ SMALL void h1_encoder(int enc, int d)
         if (btn_held & (1u << H1_BTN_EDIT)) {
             /* Hold EDIT + M3 (PRESETS) = Swap Active Track Machine everywhere */
             btn_fired[H1_BTN_EDIT] = 1;
-            set_track_machine((int)st.inst + d, d);
+            set_track_machine((int)st.inst + d);
         } else {
             /* M3 (PRESETS) = Switch Active Track T1..T8 everywhere (header pulse, zero duplicate toast!) */
             int cur = (int)(st.active_trk & 7u);
@@ -1238,7 +1243,7 @@ SMALL void h1_control_set(int enc, int v)
     case H1_ENC_PRESET:
         if (btn_held & (1u << H1_BTN_EDIT)) {
             btn_fired[H1_BTN_EDIT] = 1;
-            set_track_machine(iclamp(v, 0, NINST - 1), 1);
+            set_track_machine(v);
         } else {
             ui_seq_set_trk((uint8_t)iclamp(v - 1, 0, NTRK - 1));
             sync_hand_from_track();
@@ -1439,8 +1444,8 @@ static SMALL void draw_page(void)
     if (page == PG_FLTR || page == PG_ENV) {
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         TrackStrip ts = tr->strip;               /* the envelope drawn is the one that sounds */
-        int sus = -1;
-        if (tr->inst == MACH_BASS_303) { ts.amp[0] = 0; ts.amp[1] = ts.src[3]; ts.amp[2] = 4; }
+        int sus = AMP_IS_STRIP;
+        if (tr->inst == MACH_BASS_303) sus = AMP_IS_303;
         else if (DR_IS(tr->inst)) ts.amp[2] = 20;
         else if (tr->inst == MACH_JUNO) { sus = ts.amp[2]; ts.amp[2] = ts.amp[3]; ts.flt[3] = FLT_LP4; }
         ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, sus, intro, vis.dt);

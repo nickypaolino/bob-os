@@ -371,6 +371,11 @@ SMALL void h1_load(int pct) { eng_load(pct); }
 SMALL void h1_late_fn(int (*late)(void)) { eng_late_fn(late); }
 SMALL int h1_screen(void) { return opt[OPT_SCREEN]; }
 SMALL int h1_midi_channel(void) { return opt[OPT_CHAN]; }
+SMALL float h1_taper(float pos)
+{
+    f32 p = clampf(pos, 0.0f, 1.0f), g = exp2fx((p - 1.0f) * 6.6438562f);      /* 40 dB from top to bottom */
+    return p < 0.02f ? g * p * 50.0f : g;
+}
 SMALL int h1_volume_cap(void) { return 1000 - 100 * opt[OPT_MAXVOL]; }
 
 SMALL void h1_ink(int inst, uint8_t rgb[3])

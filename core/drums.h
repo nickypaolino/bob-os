@@ -8,7 +8,7 @@
 #pragma once
 #include "internal.h"
 
-enum { DRS_X808, DRS_X909, DRS_LOAFK, DRS_LOAFP, DRS_MUT, DRS_HORT, DRS_RAV, DRS_LOOM, DRS_SLP,
+enum { DRS_X808, DRS_X909, DRS_MUT, DRS_HORT, DRS_RAV, DRS_LOOM, DRS_SLP,
        DRS_FOMA, DRS_N };
 
 #define DRF_CONT   1u            /* the source keeps its own output continuous over a hit: no de-click from the host */
@@ -64,7 +64,7 @@ typedef struct DrumTrk {
 
 extern const DrumAlgo *const dr_bank[DR_NENG];
 extern const char *const dr_dist_name[7];
-extern const DrumSrc dr_x808, dr_x909, dr_loafk, dr_loafp, dr_mut, dr_hort, dr_rav, dr_loom, dr_slp,
+extern const DrumSrc dr_x808, dr_x909, dr_mut, dr_hort, dr_rav, dr_loom, dr_slp,
                      dr_foma;
 
 const DrumAlgo *dr_algo(int inst, int algo);
@@ -94,10 +94,6 @@ void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n);   /* X0X'
 void dr_x0x_init(void);
 void dr_hort_init(void);
 void dr_hort_block(void);
-void dr_loafk_init(void);
-void dr_loafp_init(void);
-void dr_loafk_drop(const void *st);
-void dr_loafp_drop(const void *st);
 
 #define DR_AMP_TYPE 2                            /* AMP K3: a drum has no release, it has the drive stage's TYPE */
 #define DR_ID_SEMI 201                           /* a knob id for a source without a tune: semitones on the note */

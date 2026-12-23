@@ -141,8 +141,10 @@ uint32_t h1_voices_active(void);
 int h1_seq_playing(void);                        /* 1 while the step sequencer is running (flash erases must wait) */
 int h1_state_asked(void);                         /* SAVE was pressed: save at once, silent or not */
 int h1_silent(void);                             /* no voice, and the output silent for half a second: flash may stall the sound */
+#define H1_LOAD_CUT 1000                         /* (h1_load: the render ran out of its time, h1_late_fn) */
 void h1_load(int pct);                           /* the port: the share of the block's time the last render took, for the CPU guard */
 int h1_screen(void);
+float h1_taper(float pos);                       /* MASTER at pos (0..1) as a gain: 0.4 dB a hundredth, silence at 0 */
 int h1_volume_cap(void);                         /* PLAY's MAX VOL (0.4.0): a place on MASTER's travel, 200..1000 */                             /* SETUP's SCREEN: 0 AUTO, 1 FAST, 2 SAFE (the port sets the panel's clock) */
 int h1_midi_channel(void);                       /* MIDI's CHAN: 0 every channel (out on 1), else 1..16, in and out */
 

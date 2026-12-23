@@ -89,7 +89,7 @@ typedef struct {
     int32_t left;   /* ticks of ramp left (0 = constant)     */
 } d9_env_t;
 
-static inline void d9_env_set(d9_env_t *e, float v)
+static inline __attribute__((always_inline)) void d9_env_set(d9_env_t *e, float v)
 {
     e->v = v;
     e->cur = v;

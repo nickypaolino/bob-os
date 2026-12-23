@@ -8,7 +8,6 @@ The drums, the 303 and the JUNO are other people's published DSP. Their source i
 | --- | --- | --- | --- |
 | `third_party/x0x` | the 808, the 909 (with ER-99's hat and ride samples), the 303, the seven drive types | [charlesvestal/fm1-x0x](https://github.com/charlesvestal/fm1-x0x) `ce13c53c5c`, Charles Vestal | GPL-3.0-only |
 | `third_party/hortator` | FM kicks, snares, claps, cymbals and percussion | [DeadActive/hortator](https://github.com/DeadActive/hortator) `44c9ad4aa5`, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only |
-| `third_party/loaf` | the techno kicks (RUMBLE, TECHNO, ROTTERDAM, TERROR, SLIDE) and percussion | [FLEXOR-R/loaf-breaker](https://github.com/FLEXOR-R/loaf-breaker) `6ef8e77a44` | MPL-2.0 |
 | `third_party/ravel` | snares, claps and percussion | [De-Pattern/Ravel_FM1](https://github.com/De-Pattern/Ravel_FM1) `62626d9dcf` | GPL-3.0 |
 | `third_party/sloop3` | the 606 | [isod89/sloop3-fm1](https://github.com/isod89/sloop3-fm1) `c49c4b94cb` | GPL-3.0 |
 | `third_party/fomajam` | the Simmons drums and the CR-78 bongos | [konsumer/fomajam](https://github.com/konsumer/fomajam) `bf21d39510` | GPL-3.0-only |

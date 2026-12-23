@@ -108,7 +108,7 @@ int main(void)
         memcpy(&v13_off, h1_state(0), sizeof v13_off);
         h1_init(44100);
         CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v16 loads cleanly");
-        CHECK(st.version == 17u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
+        CHECK(st.version == 18u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
               "State v16 MAX VOL OFF clamped to 10% and BPM kept");
     }
 

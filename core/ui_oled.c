@@ -222,6 +222,13 @@ static void draw_dtsmp_canvas(const Vis *vis, const SeqTrack *tr, int active_trk
     }
 }
 
+/* the 303's filter as drawn at u (0..1 across), 0..1 high */
+SMALL static f32 curve_303(f32 u, f32 cut, f32 res)
+{
+    f32 d = u - cut;
+    return clampf((d <= 0.0f ? 0.56f : 0.56f / (1.0f + d * d * 32.0f)) + res * 0.42f / (1.0f + d * d * 175.0f), 0.0f, 1.0f);
+}
+
 /* ---- Zone 3: Locked Elektron 3D Flagship & Studio Scope Canvases (M1..M8) ------------- */
 static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_trk)
 {
@@ -487,32 +494,26 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
     } else if (inst == MACH_BASS_303) {
         /* LOCKED Studio Scope: Pro FabFilter 18 dB Diode / 24 dB Moog Analyzer + Live Spectrum! */
         f32 cut = vis->k[0], res = vis->k[1], emod = vis->k[2];
-        f32 cut_live = clampf(cut + emod * 0.45f * vu, 0.04f, 0.95f);
-        f32 slope = 32.0f;
+        static f32 swing;                        /* ENVMOD opens it with the note, eased: up in 40 ms, back in 150 */
+        f32 cut_live;
         f32 px = 0.0f, py = flr;
         tick_anim(vis, active_trk, vu, 1.0f);
+        swing += (vu - swing) * minf(1.0f, vis->dt * (vu > swing ? 25.0f : 6.5f));
+        cut_live = clampf(cut + emod * 0.45f * swing, 0.04f, 0.95f);
         /* Subtle studio grid */
         for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, bh - 8.0f, 0.13f);
         g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f);
         /* Live passband spectrum bars pulsing cleanly underneath the filter curve */
         for (i = 0; i < 28; i++) {
-            f32 ub = ((f32)i + 0.5f) * (1.0f / 28.0f);
-            f32 db = ub - cut_live;
-            f32 mag = (db <= 0.0f ? 0.62f : 0.62f / (1.0f + db * db * slope)) + res * 0.34f / (1.0f + db * db * 165.0f);
-            f32 bar_h = clampf(mag, 0.0f, 1.0f) * (0.25f + 0.75f * vu) * (0.68f + 0.32f * tsin(anim_t * 3.0f + (f32)i * 0.21f)) * (bh - 18.0f);
-            if (bar_h > 1.5f)
-                g_rect(bx + 6.0f + (f32)i * ((bw - 12.0f) * (1.0f / 28.0f)), flr - bar_h, 4.5f, bar_h, 0.24f);
+            f32 ub = (f32)i * (1.0f / 28.0f), h = minf(curve_303(ub, cut_live, res), curve_303(ub + 0.0205f, cut_live, res));
+            h = h * (0.25f + 0.75f * vu) * (0.68f + 0.32f * tsin(anim_t * 3.0f + (f32)i * 0.21f)) * (bh - 18.0f) - 3.0f;
+            if (h > 1.5f) g_rect(bx + 6.0f + ub * (bw - 12.0f), flr - h, 4.5f, h, 0.24f);
         }
-        /* Static cutoff reference line */
-        g_rect(bx + 6.0f + cut * (bw - 12.0f), by + 6.0f, 1.0f, bh - 14.0f, 0.34f);
         /* Razor-sharp antialiased g_line filter response curve */
         for (i = 0; i <= 54; i++) {
             f32 u = (f32)i * (1.0f / 54.0f);
-            f32 d = u - cut_live;
-            f32 lp = d <= 0.0f ? 0.56f : 0.56f / (1.0f + d * d * slope);
-            f32 pk = res * 0.42f / (1.0f + d * d * 175.0f);
             f32 gx = bx + 6.0f + u * (bw - 12.0f);
-            f32 gy = flr - clampf(lp + pk, 0.0f, 1.0f) * (bh - 18.0f);
+            f32 gy = flr - curve_303(u, cut_live, res) * (bh - 18.0f);
             if (i > 0) g_line(px, py, gx, gy, 2.3f, 1.0f);
             px = gx; py = gy;
         }
@@ -736,6 +737,52 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
 }
 
 /* ---- Zone 3 FULL-WIDTH 232-px Studio Scope for FLTR | AMP; sus: SUSTAIN 0..100, -1 = none (Zero Lag, Zero Jagged Lines!) */
+/* the filter page's curve at u (0..1 across), 0..1 high */
+SMALL static f32 flt_curve(int ftype, f32 cut, f32 res, f32 u)
+{
+    f32 dc = cut, d = u - cut, sl = 32.0f, top = 0.60f;
+    if (ftype == FLT_DJ) {
+        dc = cut < 0.5f ? cut * 2.0f : (cut - 0.5f) * 2.0f;
+        d = cut < 0.48f ? u - dc : cut > 0.52f ? dc - u : 0.0f;
+    } else if (ftype == FLT_HP2) {
+        d = cut - u; sl = 36.0f;
+    } else if (ftype == FLT_BP) {
+        d = absf(u - cut); sl = 52.0f; top = 0.70f;
+    } else if (ftype == FLT_LP4) {
+        sl = 76.0f;
+    }
+    if (d > 0.0f) top /= 1.0f + d * d * sl;
+    d = u - dc;
+    return clampf(top + res * 0.40f / (1.0f + d * d * 180.0f), 0.0f, 1.0f);
+}
+
+/* the 303's AMP page: a plain note's level (DECAY) and an accented one's (ACCENT its height, A.DEC its length), then the
+ * pitch of a slide from one note to the next (SLIDE its time) */
+SMALL static void draw_amp_303(const f32 k[4], f32 dec, f32 x0, f32 w, f32 y0, f32 y1, f32 intro)
+{
+    f32 wa = w * 0.68f, xs = x0 + w * 0.74f, ws = w * 0.26f;
+    int c, i;
+    for (c = 0; c < 2; c++) {
+        f32 top = c ? 0.55f + 0.45f * k[0] : 0.55f, rate = 9.0f - 7.8f * (c ? k[1] : dec), px = x0, py = lerpf(y1, y0, top);
+        g_line(x0, y1, px, py, c ? 2.4f : 1.3f, (c ? 1.0f : 0.45f) * intro);
+        for (i = 1; i <= 28; i++) {
+            f32 u = (f32)i * (1.0f / 28.0f), gx = x0 + u * wa, gy = lerpf(y1, y0, top * exp2fx(-u * rate));
+            g_line(px, py, gx, gy, c ? 2.4f : 1.3f, (c ? 1.0f : 0.45f) * intro);
+            px = gx; py = gy;
+        }
+    }
+    g_rect(x0 + w * 0.71f, y0, 1.0f, y1 - y0, 0.24f * intro);
+    {
+        f32 lo = lerpf(y1, y0, 0.18f), hi = lerpf(y1, y0, 0.82f), px = xs + ws * 0.22f, py = lo, tc = 1.0f / (0.02f + 0.22f * k[2]);
+        g_line(xs, lo, px, lo, 2.4f, intro);
+        for (i = 1; i <= 20; i++) {
+            f32 u = (f32)i * (1.0f / 20.0f), gx = xs + ws * (0.22f + 0.78f * u), gy = lerpf(hi, lo, exp2fx(-u * tc));
+            g_line(px, py, gx, gy, 2.4f, intro);
+            px = gx; py = gy;
+        }
+    }
+}
+
 SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 intro, f32 dt)
 {
     f32 bx = 4.0f, by = 47.0f, bw = 232.0f, bh = 127.0f;
@@ -768,31 +815,12 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, bh - 8.0f, 0.13f * intro);
         g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f * intro);
 
-        /* Live reacting spectrum bars underneath the filter curve! */
+        /* Live reacting spectrum bars, always under the filter curve: each as high as the curve's lower edge above it */
         if (act_on && act_env > 0.02f) {
             for (i = 0; i < 28; i++) {
-                f32 ub = ((f32)i + 0.5f) * (1.0f / 28.0f);
-                f32 d, resp, dc, bar_h;
-                if (ftype == FLT_DJ) {
-                    dc = cut_live < 0.5f ? cut_live * 2.0f : (cut_live - 0.5f) * 2.0f;
-                    d = cut_live < 0.48f ? (ub - dc) : (cut_live > 0.52f ? (dc - ub) : 0.0f);
-                    resp = d <= 0.0f ? 0.64f : 0.64f / (1.0f + d * d * 32.0f);
-                } else if (ftype == FLT_HP2) {
-                    dc = cut_live; d = cut_live - ub;
-                    resp = d <= 0.0f ? 0.64f : 0.64f / (1.0f + d * d * 36.0f);
-                } else if (ftype == FLT_BP) {
-                    dc = cut_live; d = absf(ub - cut_live);
-                    resp = 0.72f / (1.0f + d * d * 52.0f);
-                } else {
-                    f32 sl = ftype == FLT_LP4 ? 76.0f : 32.0f;
-                    dc = cut_live; d = ub - cut_live;
-                    resp = d <= 0.0f ? 0.64f : 0.64f / (1.0f + d * d * sl);
-                }
-                d = absf(ub - dc);
-                resp += res * 0.34f / (1.0f + d * d * 170.0f);
-                bar_h = clampf(resp, 0.0f, 1.0f) * act_env * (bh - 20.0f);
-                if (bar_h > 1.5f)
-                    g_rect(bx + 6.0f + (f32)i * ((bw - 12.0f) * (1.0f / 28.0f)), flr - bar_h, 4.5f, bar_h, 0.24f * intro);
+                f32 u = (f32)i * (1.0f / 28.0f), h = minf(flt_curve(ftype, cut_live, res, u), flt_curve(ftype, cut_live, res, u + 0.0205f));
+                h = h * minf(act_env, 1.0f) * (bh - 20.0f) - 3.0f;
+                if (h > 1.5f) g_rect(bx + 6.0f + u * (bw - 12.0f), flr - h, 4.5f, h, 0.24f * intro);
             }
         }
 
@@ -802,31 +830,7 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         /* Blazing subpixel-antialiased g_line response curve (56 clean segments!) */
         for (i = 0; i <= 56; i++) {
             f32 u = (f32)i * (1.0f / 56.0f);
-            f32 d, resp, dc, peak, gx, gy;
-            if (ftype == FLT_DJ) {
-                dc = cut_live < 0.5f ? cut_live * 2.0f : (cut_live - 0.5f) * 2.0f;
-                if (cut_live < 0.48f) {
-                    d = u - dc; resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 32.0f);
-                } else if (cut_live > 0.52f) {
-                    d = dc - u; resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 32.0f);
-                } else {
-                    resp = 0.60f;
-                }
-            } else if (ftype == FLT_HP2) {
-                dc = cut_live; d = cut_live - u;
-                resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * 36.0f);
-            } else if (ftype == FLT_BP) {
-                dc = cut_live; d = absf(u - cut_live);
-                resp = 0.70f / (1.0f + d * d * 52.0f);
-            } else {
-                f32 sl = ftype == FLT_LP4 ? 76.0f : 32.0f;
-                dc = cut_live; d = u - cut_live;
-                resp = d <= 0.0f ? 0.60f : 0.60f / (1.0f + d * d * sl);
-            }
-            d = absf(u - dc);
-            peak = res * 0.40f / (1.0f + d * d * 180.0f);
-            gx = bx + 6.0f + u * (bw - 12.0f);
-            gy = lerpf(flr, top_y, clampf(resp + peak, 0.0f, 1.0f));
+            f32 gx = bx + 6.0f + u * (bw - 12.0f), gy = lerpf(flr, top_y, flt_curve(ftype, cut_live, res, u));
             if (i > 0) g_line(px, py, gx, gy, 2.3f, intro);
             px = gx; py = gy;
         }
@@ -861,6 +865,11 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         /* Matching Studio Scope subtle grid + A/D vertical dividers */
         for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, yBot - by - 4.0f, 0.13f * intro);
         g_rect(xL, (yTop + yBot) * 0.5f, wIn, 1.0f, 0.13f * intro);
+        if (sus == AMP_IS_303) {
+            const f32 k[4] = {atk, dec, rel, drv};
+            draw_amp_303(k, clampf((f32)ts->src[3] * 0.01f, 0.0f, 1.0f), xL, wIn, yTop, yBot, intro);
+            goto meter;
+        }
         g_rect(aX, yTop, 1.0f, yBot - yTop, 0.24f * intro);
         g_rect(dX, yTop, 1.0f, yBot - yTop, 0.24f * intro);
 
@@ -909,8 +918,9 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         if (rX < xR - 0.5f)
             g_line(rX, yBot, xR, yBot, 2.0f, 0.72f * intro);
 
-        /* Live surfing playhead beam & square cursor riding Attack -> Decay -> Release! */
-        if (act_on && act_env > 0.02f) {
+        /* Live surfing playhead beam & square cursor riding Attack -> Decay -> Release! (a drum and the JUNO have envelopes
+         * of their own: it would not follow the line) */
+        if (act_on && act_env > 0.02f && sus == AMP_IS_STRIP) {
             f32 dot_x = clampf(xL + act_age * 115.0f, xL + 2.0f, rX);
             f32 dot_y = lerpf(yBot, yTop, clampf(act_env, 0.0f, 1.0f));
             g_rect(dot_x - 0.5f, yTop, 1.5f, yBot - yTop, 0.34f * intro);
@@ -918,6 +928,7 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         }
 
         /* Crisp full-width DRIVE meter matching Studio Scope chrome! */
+meter:
         g_text(xL, by + bh - 15.0f, sus >= 0 ? "SUST" : "DRIVE", 10.0f, 1.4f, 0.80f * intro, 0);
         o_box(xL + 50.0f, by + bh - 15.0f, wIn - 50.0f, 11.0f, 1.0f, 0.50f * intro);
         if (drv > 0.01f)

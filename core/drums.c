@@ -11,7 +11,6 @@
 #define P7(nm, id, mid) K(nm, id, 0, mid, 127)
 #define PM(nm, id, mid) K(nm, id, 0, mid, 1000)
 #define PC(nm, id, mid) K(nm, id, 0, mid, 100)
-#define LTUNE K("TUNE", 27, -50, 0, 50)          /* LOAF's kick TUNE */
 #define SIZE(id) K("SIZE", id, 0, 0, 2)
 #define OWN DRF_OWNDRV
 
@@ -19,11 +18,6 @@
 static const DrumAlgo KICK[] = {
     {"909", DRS_X909, 0, 8, OWN, 0, 0, 0, 0.47f, {P7("TUNE", 0, 34), P7("DECAY", 2, 90), P7("ATTACK", 1, 13), P7("SWEEP", 4, 0)}},
     {"808", DRS_X808, 0, 15, OWN, 0, 0, 1, 2.65f, {P7("TUNE", 1, 64), P7("DECAY", 2, 87), P7("TONE", 7, 42), P7("ATTACK", 8, 24)}},
-    {"RUMBLE", DRS_LOAFK, 4, 21, DRF_CONT, 0, 0, 2, 0.86f, {LTUNE, PM("DECAY", 2, 580), K("RUMBLE", 24, 0, 35, 50), K("LENGTH", 25, -50, 20, 50)}},
-    {"TECHNO", DRS_LOAFK, 1, 18, DRF_CONT, 0, 0, 3, 0.99f, {LTUNE, PM("DECAY", 2, 580), PM("PUNCH", 4, 600), PM("DRIVE", 16, 350)}},
-    {"ROTTERDAM", DRS_LOAFK, 2, 18, DRF_CONT, 0, 0, 7, 0.76f, {LTUNE, PM("DECAY", 2, 600), PM("GRIT", 8, 550), PM("DRIVE", 16, 850)}},
-    {"TERROR", DRS_LOAFK, 3, 20, DRF_CONT, 0, 0, 7, 0.84f, {LTUNE, PM("DECAY", 2, 920), K("DROP", 20, -50, 20, 50), PC("TERROR", 17, 30)}},
-    {"SLIDE", DRS_LOAFK, 5, 23, DRF_CONT, 0, 0, 5, 0.99f, {LTUNE, PM("DECAY", 2, 580), K("GLIDE", 30, 0, 120, 500), PM("DRIVE", 16, 350)}},
     {"ANALOG", DRS_MUT, 0, 8, 0, 0, 0, 5, 1.60f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 500), PM("PUNCH", 1, 250)}},
     {"SYNTHETIC", DRS_MUT, 1, 8, 0, 0, 0, 4, 1.26f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 500), PM("DIRT", 1, 250)}},
     {"FM", DRS_HORT, 0, 4, DRF_CONT, 0, 0, 6, 1.84f, {HTUNE(-13), P7("DECAY", 1, 68), P7("RAMP", 2, 10), P7("MOD", 4, 29)}},
@@ -39,17 +33,12 @@ static const DrumAlgo SNARE[] = {
     {"SYNTHETIC", DRS_MUT, 3, 9, 0, 0, 0, 0, 0.93f, {SEMI, PM("DECAY", 3, 500), PM("SNAPPY", 1, 600), PM("FM", 2, 400)}},
     {"DIGITAL", DRS_HORT, 3, 6, DRF_CONT, 0, 0, 5, 2.98f, {HTUNE(0), P7("DECAY", 1, 7), P7("SNAP", 2, 127), P7("CLIP", 6, 92)}},
     {"FM NOISE", DRS_HORT, 4, 6, DRF_CONT, 0, 0, 6, 8.00f, {HTUNE(-9), P7("DECAY", 1, 60), P7("NOISE", 2, 14), P7("N DEC", 3, 79)}},
-    {"GABBER", DRS_LOAFP, 0, 13, DRF_CORE0, 0, 0, 7, 0.46f, {PM("TUNE", 1, 550), PM("DECAY", 2, 450), PM("SNAP", 4, 750), PM("DRIVE", 5, 850)}},
-    {"SNR+CLAP", DRS_LOAFP, 1, 14, DRF_CORE0, 0, 0, 7, 0.94f, {PM("TUNE", 1, 360), PM("DECAY", 2, 500), PM("SNAP", 4, 600), PC("CLAP", 32, 70)}},
-    {"GATED 80S", DRS_LOAFP, 2, 14, DRF_CORE0, 0, 0, 6, 0.51f, {PM("TUNE", 1, 250), PC("GATE", 40, 40), PC("ROOM", 14, 70), PM("TONE", 3, 350)}},
     {"SHELL", DRS_RAV, 0, 8, 0, 0, 0, 1, 0.76f, {P7("TUNE", 0, 60), P7("DECAY", 1, 50), P7("HARD", 2, 64), P7("WIRES", 5, 80)}},
     {"SIMMONS", DRS_FOMA, 0, 6, DRF_CORE0, 0, 0, 5, 1.26f, {P7("TUNE", 0, 64), P7("DECAY", 1, 64), P7("TONE", 2, 64), P7("SNAPPY", 3, 64)}},
 };
 static const DrumAlgo CLAP[] = {
     {"909", DRS_X909, 2, 6, OWN, 24, 0, 2, 0.65f, {P7("TUNE", 0, 63), P7("TAIL", 12, 63), P7("LEVEL", 3, 122), DRV}},
     {"808", DRS_X808, 2, 7, OWN, 0, 0, 3, 1.04f, {P7("TUNE", 1, 64), P7("DECAY", 2, 64), P7("LEVEL", 0, 64), DRV}},
-    {"TIGHT", DRS_LOAFP, 4, 9, DRF_CORE0, 0, 0, 2, 0.88f, {PM("TUNE", 1, 360), PM("DECAY", 2, 480), PM("TONE", 3, 500), PM("SNAP", 4, 430)}},
-    {"BIG", DRS_LOAFP, 3, 9, DRF_CORE0, 0, 0, 3, 0.66f, {PM("TUNE", 1, 300), PM("DECAY", 2, 650), PM("TONE", 3, 350), PM("SNAP", 4, 700)}},
     {"DIGITAL", DRS_HORT, 5, 6, DRF_CONT, 0, 0, 2, 1.40f, {HTUNE(10), P7("DECAY", 1, 127), P7("CLAPS", 2, 56), P7("ROOM", 5, 56)}},
     {"FM", DRS_HORT, 6, 6, DRF_CONT, 0, 0, 3, 4.84f, {HTUNE(24), P7("DECAY", 1, 45), P7("CLAPS", 2, 91), P7("C DEC", 3, 30)}},
     {"909 RIM", DRS_X909, 3, 5, OWN, 19, 0, 4, 0.45f, {P7("TUNE", 0, 62), P7("LEVEL", 3, 103), TYP, DRV}},
@@ -117,7 +106,7 @@ const DrumAlgo *const dr_bank[DR_NENG] = {KICK, SNARE, CLAP, HATS, CYMBAL, TOM, 
 const uint8_t dr_count[DR_NENG] = {N(KICK), N(SNARE), N(CLAP), N(HATS), N(CYMBAL), N(TOM), N(PERC)};
 _Static_assert(N(PERC) <= NALGO, "a bank is NALGO at most");
 
-static const DrumSrc *const SRC[DRS_N] = {&dr_x808, &dr_x909, &dr_loafk, &dr_loafp, &dr_mut, &dr_hort, &dr_rav,
+static const DrumSrc *const SRC[DRS_N] = {&dr_x808, &dr_x909, &dr_mut, &dr_hort, &dr_rav,
                                           &dr_loom, &dr_slp, &dr_foma};
 static DrumTrk dtrk[NTRK] H1_POOL;
 
@@ -151,8 +140,6 @@ SMALL void dr_init(void)
     for (i = 0; i < sizeof dtrk; i++) p[i] = 0;
     dr_x0x_init();
     dr_hort_init();
-    dr_loafk_init();
-    dr_loafp_init();
 }
 /* after the block's notes, before its voices */
 void dr_block_begin(int n)
@@ -186,8 +173,6 @@ int dr_take(int t, const DrumAlgo *a, int ringing)
     int fresh = d->h.a != a || (d->live && !ringing);
     uint32_t i;
     if (fresh) {
-        dr_loafk_drop(&d->st);
-        dr_loafp_drop(&d->st);
         for (i = 0; i < DR_STATE_BYTES / 4u; i++) d->st.w[i] = 0u;
         d->shp_t = d->shp_d = 0u;
         for (i = 0; i < 7u; i++) d->shp[i] = 0.0f;

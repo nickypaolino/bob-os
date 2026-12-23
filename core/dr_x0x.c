@@ -303,10 +303,10 @@ static int ren9(void *vst, const DrumHit *h, f32 *out, int n)
     bus.dry = out;
     switch (st->v) {
     case DR_BD: H1_FAR(d9_render_bd)(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
-    case DR_SD: d9_render_sd(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
-    case DR_LT: case DR_MT: case DR_HT: d9_render_tom(&st->u.t.tom, &st->u.t.bt, nz_now, &bus, n); return st->u.t.tom.mute > 0;
-    case DR_RS: d9_render_rim(&st->u.rim, nz_now, &bus, n); return st->u.rim.mute > 0;
-    case DR_CP: d9_render_clap(&st->u.clap, nz_now, &bus, n); return st->u.clap.mute > 0;
+    case DR_SD: H1_FAR(d9_render_sd)(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
+    case DR_LT: case DR_MT: case DR_HT: H1_FAR(d9_render_tom)(&st->u.t.tom, &st->u.t.bt, nz_now, &bus, n); return st->u.t.tom.mute > 0;
+    case DR_RS: H1_FAR(d9_render_rim)(&st->u.rim, nz_now, &bus, n); return st->u.rim.mute > 0;
+    case DR_CP: H1_FAR(d9_render_clap)(&st->u.clap, nz_now, &bus, n); return st->u.clap.mute > 0;
     default: H1_FAR(d9_render_smp)(&st->u.smp, &bus, n); return st->u.smp.mute > 0 && st->u.smp.playing;
     }
 }

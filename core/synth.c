@@ -142,7 +142,8 @@ static uint32_t load_t;
 
 static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
-/* The voice to give up first: what is dying away, the quietest; then the oldest; a kick, a snare or the 303 last */
+/* The voice to give up first: what is dying away, the quietest; then the pattern's oldest; then what a hand plays; a kick,
+ * a snare or the 303 last */
 static APART int shed_pick(void)
 {
     int i, best = -1, br = 9;
@@ -152,24 +153,25 @@ static APART int shed_pick(void)
         int r;
         f32 k;
         if (!v->stage || sq_drum_cut[i]) continue;
-        r = v->stage == 4 ? 0 : (v->flags & VF_PROTECT) ? 2 : 1;
+        r = v->stage == 4 ? 0 : (v->flags & VF_PROTECT) ? 3 : (v->trk & VT_SEQ) ? 1 : 2;
         k = r ? -(f32)(stamp_ctr - v->stamp) : eng_voice_level(i);
         if (r < br || (r == br && k < bk)) { br = r; bk = k; best = i; }
     }
     return best;
 }
-/* After every turn of h1_render (the same interrupt): its share of its time. Over SHED_AT twice running, or at the
- * limit where h1_render stops itself (h1_late_fn), voices are let go at once, and the cap stays down until there is room. */
-#define SHED_AT 84
-#define SHED_NOW 89
+/* After every turn of h1_render (the same interrupt): its share of its time, or H1_LOAD_CUT for one that ran out of it.
+ * One long turn is nothing (the port plays a block behind): voices go when the turns are long on the average, one at a
+ * time, or two when a turn was cut; and they come back as soon as there is room. */
+#define SHED_AT 86.0f
+#define ROOM_AT 76.0f
 void eng_load(int pct)
 {
-    static uint8_t hot, rest;
-    load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.10f;
-    hot = pct >= SHED_AT ? (uint8_t)(hot < 200u ? hot + 1u : hot) : 0u;
+    static uint8_t rest;
+    const int cut = pct >= H1_LOAD_CUT;
+    load_s += ((f32)(cut ? 100 : iclamp(pct, 0, 200)) - load_s) * 0.15f;
     if (rest) rest--;
-    if (!rest && (pct >= SHED_NOW || hot >= 2u)) {
-        int n = 0, i, k = pct >= SHED_NOW ? 2 : 1;
+    if (!rest && (cut || load_s > SHED_AT)) {
+        int n = 0, i, k = cut ? 2 : 1;
         for (i = 0; i < NVOICE; i++) n += voices[i].stage != 0 && !sq_drum_cut[i];
         while (k-- && n > 2 && (i = shed_pick()) >= 0) {
             voices[i].gate = 0;
@@ -179,13 +181,13 @@ void eng_load(int pct)
             n--;
         }
         vcap = iclamp(n, 2, NVOICE);
-        rest = 3u;                               /* (until those are gone) */
+        rest = cut ? 3u : 8u;                    /* (until those are gone and the average shows it) */
         load_t = 0u;
         return;
     }
-    if (++load_t >= 64u) {
+    if (++load_t >= 24u) {                       /* 0.14 s a voice */
         load_t = 0u;
-        if (load_s < 68.0f && vcap < NVOICE) vcap++;
+        if (load_s < ROOM_AT && vcap < NVOICE) vcap++;
     }
 }
 int eng_vcap(void) { return vcap; }
@@ -1750,6 +1752,59 @@ void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride)
     stem_stride = stride;
 }
 
+/* one voice, its level and pan moving, onto the buses, the sends and the stems: the block's busiest loop, from RAM */
+typedef struct {
+    f32 e, de, vk, lp, lp2, gl, gr, dgl, dgr, tail, pl, pr, db, db_tgt, rv, dl, key, vpk, s;
+    f32 *stl, *str;
+} MixV;
+static __attribute__((noinline)) H1_RAM_DSP void mix_voice(const f32 *tmp, MixV *m, f32 *L, f32 *R)
+{
+    f32 e0 = m->e, lp = m->lp, lp2 = m->lp2, gl = m->gl, gr = m->gr, tail = m->tail, db = m->db, vpk = m->vpk, s = 0.0f;
+    const f32 de = m->de, vk = m->vk, dgl = m->dgl, dgr = m->dgr, pl = m->pl, pr = m->pr, db_tgt = m->db_tgt;
+    const f32 rv = m->rv, dl = m->dl, key = m->key;
+    f32 *stl = m->stl, *str = m->str;
+    int n;
+    for (n = 0; n < CTRL; n++) {
+        f32 sl, sr, am;
+        s = tmp[n] * e0;
+        e0 += de;
+        if (vk < 1.0f) {
+            lp += (s - lp) * vk;
+            lp2 += (lp - lp2) * vk;
+            s = lp2;
+        }
+        sl = s * gl + tail * pl;
+        sr = s * gr + tail * pr;
+        am = absf(sl) + absf(sr);
+        if (am > vpk) vpk = am;
+        gl += dgl;
+        gr += dgr;
+        tail *= 0.945f;          /* ~0.40 ms click-only decay: zero <150 Hz mono-retrig DC thump! */
+        if (db != db_tgt) {
+            db += (db_tgt - db) * 0.002f;
+            if (absf(db_tgt - db) < 0.0005f) db = db_tgt;
+        }
+        if (db <= 0.0005f) {
+            L[n] += sl;
+            R[n] += sr;
+        } else if (db >= 0.9995f) {
+            sc_dl[n] += sl;
+            sc_dr[n] += sr;
+        } else {
+            f32 m_g = 1.0f - db;
+            L[n] += sl * m_g;
+            R[n] += sr * m_g;
+            sc_dl[n] += sl * db;
+            sc_dr[n] += sr * db;
+        }
+        if (rv > 0.0f) { srl[n] += sl * rv; srr[n] += sr * rv; }
+        if (dl > 0.0f) { sdl[n] += sl * dl; sdr[n] += sr * dl; }
+        if (key > 0.0f) sck[n] += s * key;
+        if (stl) { stl[n] += sl; str[n] += sr; }
+    }
+    m->lp = lp; m->lp2 = lp2; m->tail = tail; m->db = db; m->vpk = vpk; m->s = s;
+}
+
 static uint8_t jtrim[NTRK];                      /* the patch each JUNO track last played */
 /* A JUNO track (juno_job has made its sound): its voices that ended, the track's LEVEL, PAN and sends; its peak */
 static APART f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, int any_r, int any_d, f32 *L, f32 *R)
@@ -1906,7 +1961,7 @@ static void block(f32 *L, f32 *R)
     {
         int nact = 0;
         for (i = 0; i < NVOICE; i++) nact += voices[i].stage != 0;
-        fast_rel = (nact > vcap) || (load_s > 78.0f);
+        fast_rel = (nact > vcap) || (load_s > 82.0f);
     }
 
     dr_block_begin(CTRL);
@@ -2174,43 +2229,11 @@ static void block(f32 *L, f32 *R)
                     int st_pair = t >> 1;            /* USB stems: T1+2 -> Ch3-4, T3+4 -> Ch5-6, T5+6 -> Ch7-8, T7+8 -> Ch9-10 */
                     f32 *stl = stem_on ? stem_b[stem_w][st_pair][0] : 0;
                     f32 *str = stem_on ? stem_b[stem_w][st_pair][1] : 0;
-                    for (n = 0; n < CTRL; n++) {
-                        f32 sl, sr, am;
-                        s = tmp[n] * e0;
-                        e0 += de;
-                        if (vk < 1.0f) {
-                            lp += (s - lp) * vk;
-                            lp2 += (lp - lp2) * vk;
-                            s = lp2;
-                        }
-                        sl = s * gl + tail * pl;
-                        sr = s * gr + tail * pr;
-                        am = absf(sl) + absf(sr);
-                        if (am > vpk) vpk = am;
-                        gl += dgl;
-                        gr += dgr;
-                        tail *= 0.945f;          /* ~0.40 ms click-only decay: zero <150 Hz mono-retrig DC thump! */
-                        if (db != db_tgt) {
-                            db += (db_tgt - db) * 0.002f;
-                            if (absf(db_tgt - db) < 0.0005f) db = db_tgt;
-                        }
-                        if (db <= 0.0005f) {
-                            L[n] += sl;
-                            R[n] += sr;
-                        } else if (db >= 0.9995f) {
-                            sc_dl[n] += sl;
-                            sc_dr[n] += sr;
-                        } else {
-                            f32 m_g = 1.0f - db;
-                            L[n] += sl * m_g;
-                            R[n] += sr * m_g;
-                            sc_dl[n] += sl * db;
-                            sc_dr[n] += sr * db;
-                        }
-                        if (rv > 0.0f && any_r) { srl[n] += sl * rv; srr[n] += sr * rv; }
-                        if (dl > 0.0f && any_d) { sdl[n] += sl * dl; sdr[n] += sr * dl; }
-                        if (key > 0.0f) sck[n] += s * key;
-                        if (stem_on) { stl[n] += sl; str[n] += sr; }
+                    {
+                        MixV m = {e0, de, vk, lp, lp2, gl, gr, dgl, dgr, tail, pl, pr, db, db_tgt,
+                                  any_r ? rv : 0.0f, any_d ? dl : 0.0f, key, vpk, 0.0f, stl, str};
+                        H1_FAR(mix_voice)(tmp, &m, L, R);
+                        lp = m.lp; lp2 = m.lp2; tail = m.tail; db = m.db; vpk = m.vpk; s = m.s;
                     }
                     v_dbus[i] = db;
                     v->vlp[0] = lp; v->vlp[1] = lp2;
