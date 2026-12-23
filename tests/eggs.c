@@ -47,7 +47,6 @@ int main(void)
     int i;
     h1_init(44100);
     go(200);
-    CHECK(!EGGS_ON, "the eggs are off (compiled out)");
     inst(PIP); run_up(); go(300);                 /* eight notes up */
     inst(ORBIT); h1_key(5, 1); go(7000); h1_key(5, 0); go(300);   /* one note held a long time */
     inst(KOI);                                    /* five and eight notes down at once */

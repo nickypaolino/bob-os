@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
-H1State st;
+H1State st; Voice voices[NVOICE];
 void ui_draw_oled_dashboard(const Vis *v, int a, int c) { (void)v; (void)a; (void)c; }
 void ref_init(int), ref_off(int), ref_slide(int, int, int, int), ref_run(int32_t *, int); int ref_on(int, int, int), ref_gate(int);
 const char *ref_name(int);
@@ -20,9 +20,10 @@ static void run(int p, f32 *l, f32 *r) {
     juno_keys(0, keys); juno_lfo(0);
     for (i = 0; i < 6; i++) if (sounding[i]) { setp(i, p, 0); juno_pitch(i, note_[i], 0.0f); juno_render(&V[i], 0, v, CTRL); any = 1;
         for (n = 0; n < CTRL; n++) sum[n] += v[n]; if (juno_done(i)) sounding[i] = 0; }
-    if (!juno_bus(0, any ? sum : 0, l, r)) for (n = 0; n < CTRL; n++) l[n] = r[n] = 0.0f; }
+    if ((!any && !juno_ringing(0)) || !juno_bus(0, any ? sum : 0, l, r)) for (n = 0; n < CTRL; n++) l[n] = r[n] = 0.0f; }
 int main(void) {
     int q, i, b, n, bad = 0; long total = 0; double loud = 0;
+    { extern const uint16_t *ref_g1(void); juno_init(44100.0f); n = memcmp(ref_g1(), FM106_VCF_G1, 8192) != 0; bad |= n; printf("%s the filter table, unpacked\n", n ? "FAIL" : "PASS"); }
     juno_human = 0;
     for (q = 0; q < 128; q++) {
         int p, last = -1, lastn = 0; long diff = 0; int worst = 0, late = 0; const char *nm = juno_name(q);

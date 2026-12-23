@@ -14,7 +14,9 @@
 #ifdef H1_DEVICE
 #define FM1_IRQ_TARGET 1         /* fm-106's tables that the voices read go to SRAM */
 #endif
+#define FM106_VCF_G1_RAM H1_POOL
 #include "../third_party/fm106/fm106_tables.h"
+#include "juno_g1.h"
 #undef FM106_RAM_FUNC
 #define FM106_RAM_FUNC H1_RAM_DSP
 #define FM106_CHORUS_LEN 256u
@@ -267,7 +269,7 @@ H1_RAM_DSP void juno_render(Voice *v, const Blk *b, f32 *out, int n)
 /* ---- the track: high-pass, VCA level, chorus, as fm106_audio_render has them ------------- */
 void juno_cut(int t, f32 last) { jtail[t] += last; }
 
-static __attribute__((noinline)) void bus_run(JunoTrk *j, const f32 *sum, f32 tail, f32 v0, f32 dv, f32 *l, f32 *r)
+static __attribute__((noinline)) H1_RAM_DSP void bus_run(JunoTrk *j, const f32 *sum, f32 tail, f32 v0, f32 dv, f32 *l, f32 *r)
 {
     int i;
     for (i = 0; i < CTRL; i++) {
@@ -292,20 +294,24 @@ static __attribute__((noinline)) void bus_run(JunoTrk *j, const f32 *sum, f32 ta
     }
 }
 
-APART int juno_bus(int t, const f32 *sum, f32 *l, f32 *r)
+static const uint32_t CH_INC[4] = {0u, 50098u, 84114u, 950112u};         /* as in fm106_chorus_process */
+int juno_ringing(int t)
 {
-    static const uint32_t CH_INC[4] = {0u, 50098u, 84114u, 950112u};
+    if (jquiet[t] < 12u) return 1;
+    if (jx_t == t) jx_n = 0u;
+    js_vca[t] = (f32)FM106_VCA_LAW[js[t].level & 127u] * (1.0f / 4096.0f);
+    jl_ph[t] += (uint32_t)js[t].lfo_rate * 12000u * CTRL;
+    jt[t].ch.lfo_ph += CH_INC[jt[t].ch.mode & 3u] * CTRL;
+    return 0;
+}
+
+APART H1_RAM_DSP int juno_bus(int t, const f32 *sum, f32 *l, f32 *r)
+{
     JunoTrk *j = &jt[t];
     const JunoSet *s = &js[t];
     f32 v1 = (f32)FM106_VCA_LAW[s->level > 127u ? 127u : s->level] * (1.0f / 4096.0f), dv, tail = jtail[t], pk = 0.0f;
     int i;
-    if (!sum && jquiet[t] >= 12u) {              /* silent: only its LFOs run on */
-        if (jx_t == t) jx_n = 0u;
-        jl_ph[t] += (uint32_t)s->lfo_rate * 12000u * CTRL;
-        j->ch.lfo_ph += CH_INC[j->ch.mode & 3u] * CTRL;
-        js_vca[t] = v1;
-        return 0;
-    }
+    if (!sum && jquiet[t] >= 12u) return 0;      /* (silent: juno_ringing keeps its LFOs running) */
     if (jquiet[t] >= 12u) {                      /* from silence there is nothing to fade */
         if (jx_t == t) jx_n = 0u;
         j->hpf.mode = js_hpf[t] = s->hpf;
@@ -345,9 +351,46 @@ APART int juno_bus(int t, const f32 *sum, f32 *l, f32 *r)
 
 void juno_keys(int t, int down) { jkeys[t] = (uint8_t)down; }
 
+/* Every JUNO track at once, so that the second core can do it while the first mixes the other voices */
+f32 juno_out[NTRK][2][CTRL];
+uint8_t juno_sounds[NTRK];
+static uint16_t jgiven[NTRK];
+static const f32 (*jmade)[CTRL];
+void juno_give(int t, uint32_t vmask, const f32 (*made)[CTRL]) { jgiven[t] = (uint16_t)vmask; jmade = made; }
+APART H1_RAM_DSP void juno_job(uint32_t tracks)
+{
+    int t, k, n;
+    for (t = 0; t < NTRK; t++) {
+        f32 sum[CTRL];
+        int any = 0;
+        if (!(tracks >> t & 1u)) continue;
+        for (k = 0; k < NVOICE; k++) {
+            const f32 *x = jmade[k];
+            f32 e, de;
+            if (!(jgiven[t] >> k & 1u)) continue;
+            e = voices[k].env_prev;              /* 1 but for a voice being cut */
+            de = (voices[k].env - e) * (1.0f / (f32)CTRL);
+            if (!any) for (n = 0; n < CTRL; n++) { sum[n] = x[n] * e; e += de; }
+            else for (n = 0; n < CTRL; n++) { sum[n] += x[n] * e; e += de; }
+            any = 1;
+        }
+        juno_sounds[t] = (uint8_t)juno_bus(t, any ? sum : 0, juno_out[t][0], juno_out[t][1]);
+    }
+}
+
 SMALL void juno_init(f32 sr)
 {
     int i;
+    {
+        const int8_t *odd = JUNO_G1_ODD;
+        int32_t a = JUNO_G1_FIRST, d = 0;
+        for (i = 0; i < 4096; i++) {
+            int c = (int)(JUNO_G1_DD[i >> 4] >> 2 * (i & 15) & 3u);
+            d += c == 3 ? *odd++ : c == 2 ? -1 : c;
+            a += d;
+            FM106_VCF_G1[i] = (uint16_t)a;
+        }
+    }
     jx_n = 0u;
     jtune = 44100.0f / sr;                       /* fm-106's tables are for 44,100 Hz: only the pitch needs it */
     for (i = 0; i < NVOICE; i++) {

@@ -180,6 +180,9 @@ static const int16_t FM106_TANH[257] = {
      32605,
 };
 
+#ifdef FM106_VCF_G1_RAM           /* bobOS: unpacked into RAM at power-on (core/juno_g1.h), the same 4,096 numbers */
+static uint16_t FM106_VCF_G1[4096] FM106_VCF_G1_RAM;
+#else
 static const uint16_t FM106_VCF_G1[4096] FM106_HOT_DATA = {
        13,    13,    13,    13,    14,    14,    14,    14,
        14,    14,    14,    14,    14,    14,    14,    14,
@@ -694,6 +697,7 @@ static const uint16_t FM106_VCF_G1[4096] FM106_HOT_DATA = {
     26423, 26423, 26423, 26423, 26423, 26423, 26423, 26423,
     26423, 26423, 26423, 26423, 26423, 26423, 26423, 26423,
 };
+#endif
 
 static const uint16_t FM106_RES_K[128] FM106_HOT_DATA = {
         0,   150,   303,   457,   614,   772,   932,  1093,

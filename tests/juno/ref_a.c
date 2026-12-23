@@ -25,3 +25,4 @@ void ref_run(int32_t *lr, int n) { fm106_audio_render(lr, n); }
 int ref_same(int q, const uint8_t *s, int a, int b) { const uint8_t *p = FM106_PRESETS[q].p; int i;
     for (i = 0; i < 17; i++) { static const uint8_t M[17] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}; if (p[M[i]] != s[i]) return 0; }
     return (p[23] | p[24] << 1 | p[25] << 2 | p[27] << 3 | p[28] << 4 | p[29] << 5 | p[35] << 7) == a && (p[33] | p[34] << 1) == b; }
+const uint16_t *ref_g1(void) { return FM106_VCF_G1; }
