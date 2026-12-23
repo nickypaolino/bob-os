@@ -124,7 +124,7 @@ D9_NOINLINE void d9_env_exp(d9_env_t *e, float v1, float t1)
     e->cur = v0;
 }
 
-static inline float d9_env_tick(d9_env_t *e)
+D9_INLINE float d9_env_tick(d9_env_t *e)
 {
     const float o = e->v;
     e->cur = o;
@@ -181,7 +181,7 @@ static inline void d9_biquad_set(d9_biquad_t *f, int type, float freq, float q)
 
 static inline void d9_biquad_reset(d9_biquad_t *f) { f->x1 = f->x2 = f->y1 = f->y2 = 0.0f; }
 
-static inline float d9_biquad_tick(d9_biquad_t *f, float in)
+D9_INLINE float d9_biquad_tick(d9_biquad_t *f, float in)
 {
     const float y = f->b0 * in + f->b1 * f->x1 + f->b2 * f->x2 - f->a1 * f->y1 - f->a2 * f->y2;
     f->x2 = f->x1; f->x1 = in;
@@ -192,10 +192,10 @@ static inline float d9_biquad_tick(d9_biquad_t *f, float in)
 /* ===================================================================== */
 /* Oscillator: Web Audio triangle on a uint32 phase                       */
 /* ===================================================================== */
-static inline uint32_t d9_inc(float hz) { return (uint32_t)(hz * D9_PHASE_PER_HZ); }
+D9_INLINE uint32_t d9_inc(float hz) { return (uint32_t)(hz * D9_PHASE_PER_HZ); }
 
 /* 4p - 1 rising over the first half, 3 - 4p falling over the second */
-static inline float d9_tri(uint32_t ph)
+D9_INLINE float d9_tri(uint32_t ph)
 {
     const uint32_t u = ph ^ (uint32_t)((int32_t)ph >> 31);
     return (float)(int32_t)u * (1.0f / 1073741824.0f) - 1.0f;
@@ -204,7 +204,7 @@ static inline float d9_tri(uint32_t ph)
 /* ===================================================================== */
 /* tanh from the table                                                    */
 /* ===================================================================== */
-static inline float d9_tanh(float u)
+D9_INLINE float d9_tanh(float u)
 {
     const float a = fm_fabsf(u) * X0X_TANH_SCALE;
     float t;

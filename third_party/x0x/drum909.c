@@ -19,8 +19,8 @@
 #define D9_PH_QUARTER 0x40000000u              /* 9W9 starts every hit at phase 0.25 */
 
 /* 9W9's back-to-back diode rounding at the two fixed drives the circuits use */
-static inline float d9_diode16(float x) { return d9_tanh(1.6f * x) * D9_INV_TANH_1_6; }
-static inline float d9_diode20(float x) { return d9_tanh(2.0f * x) * D9_INV_TANH_2_0; }
+D9_INLINE float d9_diode16(float x) { return d9_tanh(1.6f * x) * D9_INV_TANH_1_6; }
+D9_INLINE float d9_diode20(float x) { return d9_tanh(2.0f * x) * D9_INV_TANH_2_0; }
 
 /* ===================================================================== */
 /* Parameters                                                             */
@@ -513,7 +513,7 @@ typedef struct {
     float dpl, dpr;           /* the pans' glide per sample this block (0 settled) */
 } d9_bus_t;
 
-static inline void d9_emit(const d9_bus_t *b, int i, float y)
+D9_INLINE void d9_emit(const d9_bus_t *b, int i, float y)
 {
     if (b->dry_r) {
         b->dry[i] += y * (b->pl + b->dpl * (float)i);
@@ -547,8 +547,8 @@ static D9_HOT void d9_render_bd(d9_bt_t *v, const float *nz, const d9_bus_t *bus
 {
     const int m = n < v->mute ? n : v->mute;
     v->mute -= m;
-    d9_env_anchor(&v->amp);
-    d9_env_anchor(&v->click_env);
+    D9_FAR(d9_env_anchor)(&v->amp);
+    D9_FAR(d9_env_anchor)(&v->click_env);
     const float attack = v->attack;
     if (v->click_warm) {                 /* retriggered while its click filter was skipped */
         D9_FAR(d9_warm)(&v->click_lp, nz);
@@ -742,7 +742,7 @@ static D9_HOT void d9_render_smp(d9_smp_t *s, const d9_bus_t *bus, int n)
     if (s->pos >= len && (!drive || s->shape.type == 0 || s->shape.type == 2 || s->shape.type == 4
                           || s->shape.type == 5))
         return;
-    d9_env_anchor(&s->out);
+    D9_FAR(d9_env_anchor)(&s->out);
     const float pre = 1.0f + s->drive * 0.5f;
     const uint8_t *buf = s->buf;
     if (s->incf == 0u && s->frac == 0u && !drive) {
