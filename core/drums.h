@@ -81,6 +81,11 @@ void dr_strip_default(TrackStrip *ts, int inst, int algo);   /* the drum's own k
 void dr_x_noise(int n);                                      /* dr_x0x.c: the 909's noise, one for all */
 void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n);   /* X0X's drive stage (8W8's shaper) */
 
+#define DR_ID_SEMI 201                           /* a knob id for a source without a tune: semitones on the note */
+#define DR_ID_NONE 255
+/* the level of a hit for a source that takes no velocity (bobOS's own curve, vel_set) */
+static inline f32 dr_velgain(f32 v) { return v >= 1.0f ? 1.0f : 0.18f + 0.82f * v * sqrtfx(v); }
+
 /* knob v (0..1) as the source's value, exact at its default */
 static inline f32 dr_kmap(const DrumKnob *k, f32 v)
 {
