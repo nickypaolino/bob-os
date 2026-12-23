@@ -100,16 +100,16 @@ int main(void)
         v12.version = 13u;
         CHECK(h1_state_load(&v12, sizeof v12) != 0, "State v13 (old SIDECHAIN and drums) rejected cleanly under v14");
 
-        /* State v14 with MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot */
+        /* State v15 with MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot */
         h1_init(44100);
         opt[OPT_MAXVOL] = 10u;
         opt_pack();
         st.glo[0] = 128;
         memcpy(&v13_off, h1_state(0), sizeof v13_off);
         h1_init(44100);
-        CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v14 loads cleanly");
-        CHECK(st.version == 14u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
-              "State v14 MAX VOL OFF clamped to 10% and BPM kept");
+        CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v15 loads cleanly");
+        CHECK(st.version == 15u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
+              "State v15 MAX VOL OFF clamped to 10% and BPM kept");
     }
 
     /* 3. Song v12 save/load round-trip with SeqLockEntry[128] sparse locks + TrackStrip */
@@ -250,7 +250,7 @@ int main(void)
             h1_button(H1_BTN_EDIT, 1);
             h1_control_set(H1_ENC_PRESET, MACH_DT_SMP);
             h1_button(H1_BTN_EDIT, 0);
-            h1_control_set(H1_ENC_ALGO, 91);     /* SCW 303SW */
+            h1_control_set(H1_ENC_ALGO, 6);      /* SCW 303SW */
             h1_control_set(H1_ENC_K1, 75);
             blob = h1_state(&sz);
             memcpy(saved_st, blob, sz);
@@ -259,7 +259,7 @@ int main(void)
             h1_song_io(mem_rd, mem_wr, io_buf);
             CHECK(h1_state_load(saved_st, sz) == 0, "State v13 with HOME track overlay loads");
             h1_song_boot();
-            CHECK(seq_live_pat(0)->trk[4].inst == MACH_DT_SMP && seq_live_pat(0)->trk[4].algo == 91 &&
+            CHECK(seq_live_pat(0)->trk[4].inst == MACH_DT_SMP && seq_live_pat(0)->trk[4].algo == 6 &&
                   seq_live_pat(0)->trk[4].strip.src[0] == 75,
                   "HOME T5 edit survives h1_song_boot() without being overwritten by saved Song v13");
             CHECK(seq_step_get(seq_live_pat(0), 0, 0) != 0,
@@ -297,14 +297,15 @@ int main(void)
                 h1_song_io(mem_rd, mem_wr, io_buf);
                 st.trk_ov_flags = 1u;
                 ui_seq_enter_grid();
-                ui_seq_set_trk(3);               /* T4: DT-SMP */
+                { SeqPat *ep = seq_edit_pat(0); seq_track_set_inst(ep, 3, MACH_DT_SMP, 0); seq_commit_pat(0); }
+                ui_seq_set_trk(3);               /* T4: the sampler */
                 h1_button(H1_BTN_EDIT, 1);
                 h1_encoder(H1_ENC_PRESET, 1);    /* swap T4 -> BD-ANLG */
                 h1_encoder(H1_ENC_PRESET, -1);   /* swap T4 back -> DT-SMP (algo=0) */
                 h1_button(H1_BTN_EDIT, 0);
                 {
                     uint8_t lvl0 = seq_live_pat(0)->trk[3].level;
-                    h1_encoder(H1_ENC_ALGO, 87);     /* set T4 -> 088 SCW SAW while still in SEQ! */
+                    h1_encoder(H1_ENC_ALGO, 2);      /* set T4 -> SCW SAW while still in SEQ! */
                     h1_encoder(H1_ENC_SELECT, -12);  /* drop T4 vol by 12 while still in SEQ! */
                     blob = h1_state(&sz);
                     memcpy(saved_st, blob, sz);
@@ -313,7 +314,7 @@ int main(void)
                     CHECK(h1_state_load(saved_st, sz) == 0, "P0-2: SEQ-edited State v12 loads");
                     h1_song_boot();
                     CHECK(seq_live_pat(0)->trk[3].inst == MACH_DT_SMP &&
-                          seq_live_pat(0)->trk[3].algo == 87 &&
+                          seq_live_pat(0)->trk[3].algo == 2 &&
                           seq_live_pat(0)->trk[3].level == lvl0 - 12u,
                           "P0-2: SEQ M4/M2 edits after Hold EDIT+M3 survive reboot without reverting to algo 0");
                 }

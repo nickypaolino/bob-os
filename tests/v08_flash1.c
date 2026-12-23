@@ -130,9 +130,9 @@ static void sheet(void)
         CHECK(a < 1e-4 && st.active_trk == i, "sheet 1C: BK%d is silent (%.6f)", i + 1, a);
     }
     pat = seq_live_pat(0);
-    CHECK(!strcmp(h1_algo_name(pat->trk[0].inst, pat->trk[0].algo), "909 PUNCH") &&
-          !strcmp(h1_algo_name(pat->trk[1].inst, pat->trk[1].algo), "909 SNARE") &&
-          !strcmp(h1_algo_name(pat->trk[2].inst, pat->trk[2].algo), "808 HAT"), "sheet 1C: names %s, %s, %s",
+    CHECK(!strcmp(h1_algo_name(pat->trk[0].inst, pat->trk[0].algo), "909") &&
+          !strcmp(h1_algo_name(pat->trk[1].inst, pat->trk[1].algo), "909") &&
+          !strcmp(h1_algo_name(pat->trk[2].inst, pat->trk[2].algo), "909 CLOSED"), "sheet 1C: names %s, %s, %s",
           h1_algo_name(pat->trk[0].inst, pat->trk[0].algo), h1_algo_name(pat->trk[1].inst, pat->trk[1].algo), h1_algo_name(pat->trk[2].inst, pat->trk[2].algo));
     /* 1D all eight sounds of the three drum tracks, and back to the first */
     for (i = 0; i < 3; i++) {
@@ -203,6 +203,7 @@ static void sheet(void)
     CHECK(ui_page() == PG_PLAY, "sheet 3A: GLO twice is PLAY");
     h1_encoder(H1_ENC_K2, 1); wait_ms(50);
     CHECK(st.keys[3] == 1, "sheet 3A: HOLD ON");
+    { SeqPat *ep = seq_edit_pat(0); seq_track_set_inst(ep, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
     btn(H1_BTN_HOME); key(BK[5]); key(WKEY[4]);
     wait_ms(1500);
     CHECK(level_now(1000) > 0.002, "sheet 3A: the note keeps sounding on T6");
@@ -242,6 +243,7 @@ static void sheet(void)
     h1_key(BK[0], 1); a = level_now(200); h1_key(BK[0], 0); wait_ms(1500);
     CHECK(a > 0.001 && st.active_trk == 5, "sheet 4A: BK1 plays a note on T6");
     btn(H1_BTN_ARP); btn(H1_BTN_ARP); h1_encoder(H1_ENC_ALGO, -1); btn(H1_BTN_HOME);
+    { SeqPat *ep = seq_edit_pat(0); seq_track_set_inst(ep, 3, MACH_DT_SMP, 2); seq_commit_pat(0); }
     key(BK[3]); CHECK(st.chromatic == 0 && st.active_trk == 3, "sheet 4B: CHRM OFF, BK4 picks T4");
     key(BK[10]); CHECK(st.chromatic == 0 && st.active_trk == 3, "sheet 4B: BK11 does nothing");
     h1_encoder(H1_ENC_K3, 100); wait_ms(50);
@@ -316,7 +318,7 @@ int main(void)
             pump(p ? 100 : 0, PUMP_EIGHTH, 100, 3);
             btn(H1_BTN_PLAY);
             wait_ms(300);
-            eng_post_sq(1, PART(MACH_BD_ANALOG, 0), 0, 60, 127);
+            eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 127);
             run(0, 300);
             a[p] = rms(0, 300);
             eng_post(EV_PANIC, 0); wait_ms(500);
@@ -410,7 +412,7 @@ int main(void)
             { SeqChain *ch = seq_chain_work(); ch->rumble = i ? 80 : 0; ch->rumble_tail = 80; seq_chain_commit(); }
             pump(p ? 80 : 0, PUMP_KICK, 40, 1);
             wait_ms(100);
-            eng_post_sq(1, PART(MACH_BD_ANALOG, 0), 0, 60, 127);
+            eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 127);
             run(0, 700);
             e[i] = rms(250, 400);
         }

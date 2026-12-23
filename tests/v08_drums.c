@@ -62,7 +62,7 @@ int main(void)
                     blk1();
                     if (count_voices(0) > most) most = count_voices(0);
                     for (k = 0; k < 2 * CTRL; k++) {
-                        f32 x = (f32)lr[k] * (1.0f / 2147483648.0f);
+                        f32 x = (f32)lr[k] * (1.0f / 8388608.0f);
                         if (x != x) nan = 1;
                         if (absf(x) > (n ? pk2 : pk)) { if (n) pk2 = absf(x); else pk = absf(x); }
                     }
@@ -70,11 +70,60 @@ int main(void)
             }
             CHECK(!nan && pk > 0.004f && pk2 > 0.004f, "%s %s sounds (%.4f, %.4f)", insts[e]->name, h1_algo_name(e, a), (double)pk, (double)pk2);
             CHECK(most == 1, "%s %s keeps one voice (%d)", insts[e]->name, h1_algo_name(e, a), most);
+            {                                    /* a key let go is nothing to a drum */
+                int shut = 0;
+                eng_post_sq(1, PART(e, a), 0, 60, 127);
+                for (i = 0; i < 3; i++) blk1();
+                eng_post_sq(0, PART(e, a), 0, 60, 0);
+                for (i = 0; i < 60; i++) {
+                    Voice *v;
+                    blk1();
+                    v = own_voice(0);
+                    shut += v && (v->stage == 4 ? i < 3 : v->env < 1.0f);     /* (stage 4: it has ended by itself) */
+                }
+                CHECK(!shut, "%s %s does not care when the key is let go", insts[e]->name, h1_algo_name(e, a));
+            }
             eng_post(EV_PANIC, 0);
             for (i = 0; i < 700; i++) blk1();
             CHECK(!own_voice(0), "%s %s: HUSH silences it", insts[e]->name, h1_algo_name(e, a));
         }
     printf("  every drum sounds, on one voice, and stops\n");
+    /* every named knob does something between its ends, and DRIVE and TYPE do on every drum */
+    for (e = MACH_KICK; e <= MACH_PERC; e++)
+        for (a = 0; a < NALGOS(e); a++) {
+            int k, pass;
+            for (k = 0; k < 5; k++) {
+                static f32 buf[2][200 * CTRL];
+                double d = 0.0, ref = 0.0;
+                f32 top[2] = {0.0f, 0.0f};
+                int slide = e == MACH_KICK && !strcmp(h1_src_name(e, a, k < 4 ? k : 0), "GLIDE");   /* (from another note only) */
+                if (k < 4 && h1_src_name(e, a, k)[0] == '-') continue;
+                for (pass = 0; pass < 2; pass++) {
+                    SeqPat *p = seq_edit_pat(0);
+                    seq_track_set_inst(p, 0, (uint8_t)e, (uint8_t)a);
+                    strip_default(&p->trk[0].strip, e, a);
+                    if (k < 4) p->trk[0].strip.src[k] = pass ? 100 : 0;
+                    else p->trk[0].strip.amp[3] = pass ? 100 : 0;
+                    p->trk[0].level = 100;
+                    seq_commit_pat(0);
+                    eng_post(EV_PANIC, 0);
+                    for (i = 0; i < 60; i++) blk1();
+                    eng_post_sq(1, PART(e, a), 0, 60, 127);
+                    for (i = 0; i < 200; i++) {
+                        int j;
+                        blk1();
+                        for (j = 0; j < CTRL; j++) {
+                            f32 x = buf[pass][i * CTRL + j] = (f32)lr[2 * j] * (1.0f / 8388608.0f);
+                            top[pass] = maxf(top[pass], absf(x));
+                        }
+                    }
+                }
+                for (i = 0; i < 200 * CTRL; i++) { double x = buf[0][i] - buf[1][i]; d += x * x; ref += buf[0][i] * buf[0][i] + buf[1][i] * buf[1][i]; }
+                CHECK(slide || d > ref * 0.00002, "%s %s: %s is alive (%.5f)", insts[e]->name, h1_algo_name(e, a), k < 4 ? h1_src_name(e, a, k) : "DRIVE", d / (ref + 1e-20));
+                CHECK((top[0] > 0.001f || (k < 4 && !strcmp(h1_src_name(e, a, k), "LEVEL"))) && top[1] > 0.001f, "%s %s: %s sounds at both ends (%.4f, %.4f)", insts[e]->name, h1_algo_name(e, a),
+                      k < 4 ? h1_src_name(e, a, k) : "DRIVE", (double)top[0], (double)top[1]);
+            }
+        }
     /* knobs: an algorithm brings its own settings; DRIVE and TYPE too; a sound of the pool, and a lock */
     {
         SeqPat *p = seq_edit_pat(0);

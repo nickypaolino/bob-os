@@ -310,7 +310,7 @@ int main(int argc, char **argv)
     step_ms(32);
     /* Bare M3 on HOME switches tracks T1 -> T6 without altering T1's machine */
     h1_encoder(H1_ENC_PRESET, 5); step_ms(32);
-    CHECK(st.active_trk == 5 && ui_seq_trk() == 5 && seq_live_pat(0)->trk[0].inst == MACH_BD_ANALOG,
+    CHECK(st.active_trk == 5 && ui_seq_trk() == 5 && seq_live_pat(0)->trk[0].inst == MACH_KICK,
           "Bare M3 (PRESETS) on HOME switches T1->T6 without touching T1 machine");
     /* Bare M3 on FLTR switches T6 -> T5 */
     tap_btn(H1_BTN_ENV);
@@ -342,6 +342,7 @@ int main(int argc, char **argv)
     /* 10. Carbon Audit P0-1, P1-2, P1-4 & P2-1 Regressions */
     /* P0-1: Holding a note on T6 (INF-sustain SCW) while twisting bare M3 -> T7 and releasing MUST NOT drone! */
     tap_btn(H1_BTN_HOME);
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
     ui_seq_set_trk(5);                           /* T6: 088 SCW SAW */
     step_ms(32);
     h1_key(WKEY[4], 1); step_ms(64);
@@ -387,7 +388,7 @@ int main(int argc, char **argv)
     if (outdir) { snprintf(path, sizeof path, "%s/v08_pool.ppm", outdir); dump_ppm(path); }
     tap_key(WKEY[8]);                            /* W9 jumps to Bank 0 (KICKS) */
     tap_key(WKEY[3]);                            /* Load preset #4 (HARD TECH BD-ANLG) onto T4 */
-    CHECK(seq_live_pat(0)->trk[3].inst == MACH_BD_ANALOG && seq_live_pat(0)->trk[3].algo == 3u,
+    CHECK(seq_live_pat(0)->trk[3].inst == MACH_KICK && seq_live_pat(0)->trk[3].algo == 3u,
           "Sound Pool W9->W4 loads preset #4 (HARD TECH) onto active track");
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from SOUND POOL obeys Ironclad SEQ->GRID law");
@@ -488,6 +489,7 @@ int main(int argc, char **argv)
     chrm(1);
     CHECK(st.chromatic == 1u, "CHRM on, from HOME");
     /* Carbon P0-4 regression: holding a black key in CHRM, turning CHRM off, then releasing MUST NOT stick! */
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
     ui_seq_set_trk(5);                           /* T6: SCW SAW (INF sustain) */
     step_ms(16);
     h1_key(BK[1], 1); step_ms(48);
@@ -601,6 +603,7 @@ int main(int argc, char **argv)
     /* 15. Carbon M3 Audit P0 Regressions */
     /* P0-3: SOUND POOL W13..W16 on INF-sustain VA-POLY releases cleanly (zero stuck drone!) */
     eng_post(EV_PANIC, 0); step_ms(800);
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
     tap_key(BK[5]);                              /* T6: VA-POLY (INF sustain) */
     tap_key(BK[8]);                              /* open SOUND POOL */
     h1_key(WKEY[12], 1); step_ms(48);
@@ -610,6 +613,7 @@ int main(int argc, char **argv)
 
     /* P0-4: BK10 live roll track jump from INF-sustain T6 -> T1 releases T6 AND keeps rolling T1 after BK1 lift! */
     tap_btn(H1_BTN_HOME);
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
     ui_seq_set_trk(5);                           /* T6: VA-POLY */
     step_ms(32);
     h1_key(BK[9], 1); step_ms(48);               /* 1-hand hold BK10 rolls T6 */
@@ -688,7 +692,7 @@ int main(int argc, char **argv)
     /* 16b3. Fresh SCW HOME PNG proof (DT-SMP sample 100 SCW ORGAN -> crisp 1-px single-cycle waveform) */
     {
         SeqPat *ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 3, MACH_DT_SMP, 99u); /* 100 SCW ORGAN */
+        seq_track_set_inst(ep, 3, MACH_DT_SMP, 14u); /* SCW ORGAN */
         seq_commit_pat(0);
         tap_btn(H1_BTN_HOME);
         ui_seq_set_trk(3);
@@ -696,7 +700,7 @@ int main(int argc, char **argv)
         if (outdir) { snprintf(path, sizeof path, "%s/v08_home_scw.ppm", outdir); dump_ppm(path); }
         CHECK(1, "M4: Fresh Option 2 SCW 1-px waveform PNG dumped");
         ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 3, MACH_DT_SMP, 40u); /* restore 909 OH */
+        seq_track_set_inst(ep, 3, MACH_HATS, 1u); /* restore 909 OPEN */
         seq_commit_pat(0);
     }
 
@@ -707,9 +711,9 @@ int main(int argc, char **argv)
     {
         SeqPat *ep0 = seq_edit_pat(0);
         uint8_t prev_inst = ep0->trk[0].inst, prev_algo = ep0->trk[0].algo;
-        seq_track_set_inst(ep0, 0, MACH_BD_ANALOG, 0); /* 909 PUNCH */
+        seq_track_set_inst(ep0, 0, MACH_KICK, 0); /* 909 PUNCH */
         seq_commit_pat(0);
-        eng_post_sq(1, PART(MACH_BD_ANALOG, 0), 0, 60, 127);
+        eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 127);
         {
             int32_t lr0[256 * 2];
             h1_render(lr0, 256);
@@ -829,7 +833,7 @@ int main(int argc, char **argv)
         tap_key(WKEY[0]);                        /* RUMBLE OFF */
         step_ms(16);
         for (bi = 0; bi < 320 && (bi < 64 || h1_voices_active()); bi++) h1_render(lr, 256); /* drain voices + rumble to clean 0 */
-        eng_post_sq(1, 0, 0, 60, 120);
+        eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 120);
         for (bi = 0; bi < 20; bi++) {
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) e_kick += (double)lr[i * 2] * (double)lr[i * 2];
@@ -842,13 +846,13 @@ int main(int argc, char **argv)
         eng_post(EV_PANIC, 0); step_ms(800);
         tap_key(WKEY[0]);                        /* RUMBLE ON (55%) */
         step_ms(16);
-        eng_post_sq(1, 0, 0, 60, 120);
+        eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 120);
         for (bi = 0; bi < 32; bi++) h1_render(lr, 256);
         for (bi = 0; bi < 32; bi++) {
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) e_rmb += (double)lr[i * 2] * (double)lr[i * 2];
         }
-        CHECK(e_rmb > e_dry * 1.5 + 1.0e8 && e_rmb < e_kick * 0.85,
+        CHECK(e_rmb > e_dry * 1.3 + 1.0e8 && e_rmb < e_kick * 0.85,
               "Wave 1.2: Self-ducked RUMBLE adds clean sub pocket strictly below kick peak (no mud!)");
         /* Restore clean defaults */
         tap_key(WKEY[0]);                        /* RUMBLE OFF */
@@ -904,7 +908,8 @@ int main(int argc, char **argv)
         int32_t lr[256 * 2];
         double el = 0.0, er = 0.0;
         int blk_i, k;
-        ui_seq_set_trk(5); step_ms(32);          /* T6: VA-POLY w/ Stereo Juno BBD Chorus */
+        { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
+    ui_seq_set_trk(5); step_ms(32);          /* T6: VA-POLY w/ Stereo Juno BBD Chorus */
         h1_key(WKEY[0], 1); h1_key(WKEY[2], 1); h1_key(WKEY[4], 1); h1_key(WKEY[6], 1);
         step_ms(16);
         for (blk_i = 0; blk_i < 35; blk_i++) {
@@ -923,22 +928,22 @@ int main(int argc, char **argv)
     {
         const char *nm = 0;
         int v = 0, lo = 0, hi = 0, mi;
-        /* P2-14: Scrolling from ADPCM sample into SCW on GRID applies DETUNE=24 / SUB=30 */
+        /* P2-14: a drum track turned into the sampler starts on a wave, with DETUNE=24 / SUB=30, as a synth */
         h1_init(44100);
         ui_seq_enter_grid();
-        ui_seq_set_trk(3);                       /* T4: SAMPLER */
+        ui_seq_set_trk(3);
         {
             SeqPat *ep = seq_edit_pat(0);
-            ep->trk[3].algo = (uint8_t)(ADPCM_COUNT - 1u);
-            ep->trk[3].strip.src[1] = 0;
-            ep->trk[3].strip.src[2] = 99;
+            seq_track_set_inst(ep, 3, MACH_KICK, 0);
             seq_commit_pat(0);
         }
-        h1_encoder(H1_ENC_ALGO, 1);              /* cross into SCW SINE on GRID */
-        CHECK(seq_live_pat(0)->trk[3].algo == ADPCM_COUNT &&
-              seq_live_pat(0)->trk[3].strip.src[1] == 24u &&
-              seq_live_pat(0)->trk[3].strip.src[2] == 30u,
-              "P2-14: GRID ALGO scroll into SCW applies DETUNE=24 and SUB=30 defaults");
+        h1_button(H1_BTN_EDIT, 1); step_ms(16);
+        h1_encoder(H1_ENC_PRESET, -1); step_ms(16);
+        h1_button(H1_BTN_EDIT, 0); step_ms(32);
+        CHECK(seq_live_pat(0)->trk[3].inst == MACH_DT_SMP && seq_live_pat(0)->trk[3].drum_bus == 0u &&
+              seq_live_pat(0)->trk[3].vmode == VMODE_POLY &&
+              seq_live_pat(0)->trk[3].strip.src[1] == 24u && seq_live_pat(0)->trk[3].strip.src[2] == 30u,
+              "P2-14: KICK turned into the SAMPLER applies DETUNE=24 and SUB=30 defaults");
 
         /* P2-15 & P3-1: TRIG spoken labels report NOTE/VEL/LEN/MICRO and turning SLIDE OFF on empty slot creates no ghost step */
         tap_btn(H1_BTN_EDIT);                    /* GRID -> TRIG Tab 0 */

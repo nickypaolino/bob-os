@@ -16,7 +16,7 @@
 
 /* {name, source, its number, cost, flags, DRIVE, TYPE, picture, gain, {knobs}} */
 static const DrumAlgo KICK[] = {
-    {"909", DRS_X909, 0, 8, OWN, 0, 0, 0, 0.47f, {P7("TUNE", 0, 34), P7("DECAY", 2, 90), P7("ATTACK", 1, 13), P7("PITCH", 5, 45)}},
+    {"909", DRS_X909, 0, 8, OWN, 0, 0, 0, 0.47f, {P7("TUNE", 0, 34), P7("DECAY", 2, 90), P7("ATTACK", 1, 13), P7("SWEEP", 4, 0)}},
     {"808", DRS_X808, 0, 15, OWN, 0, 0, 1, 2.65f, {P7("TUNE", 1, 64), P7("DECAY", 2, 87), P7("TONE", 7, 42), P7("ATTACK", 8, 24)}},
     {"RUMBLE", DRS_LOAFK, 4, 21, DRF_CONT, 0, 0, 2, 0.86f, {LTUNE, PM("DECAY", 2, 580), K("RUMBLE", 24, 0, 35, 50), K("LENGTH", 25, -50, 20, 50)}},
     {"TECHNO", DRS_LOAFK, 1, 18, DRF_CONT, 0, 0, 3, 0.99f, {LTUNE, PM("DECAY", 2, 580), PM("PUNCH", 4, 600), PM("DRIVE", 16, 350)}},
@@ -96,7 +96,7 @@ static const DrumAlgo PERC[] = {
     {"808 CONGA", DRS_X808, 8, 7, OWN, 0, 0, 1, 1.75f, {P7("TUNE", 1, 64), P7("DECAY", 2, 58), SIZE(200), P7("LEVEL", 0, 64)}},
     {"DIGI CONGA", DRS_HORT, 16, 5, DRF_CONT, 0, 0, 1, 3.10f, {HTUNE(11), P7("DECAY", 1, 15), P7("RAMP", 2, 30), P7("R DEC", 3, 29)}},
     {"HAND DRUM", DRS_HORT, 15, 9, DRF_CONT, 0, 0, 5, 0.86f, {HTUNE(0), P7("DECAY", 1, 60), P7("POS", 4, 40), P7("STICK", 6, 24)}},
-    {"BONGOS", DRS_FOMA, 2, 5, DRF_CORE0, 0, 0, 2, 0.53f, {P7("TUNE", 0, 64), P7("DECAY", 1, 64), P7("TONE", 2, 64), SIZE(4)}},
+    {"BONGOS", DRS_FOMA, 2, 5, DRF_CORE0, 0, 0, 2, 0.53f, {P7("TUNE", 0, 64), P7("DECAY", 1, 64), P7("TONE", 2, 64), K("SIZE", 4, 0, 0, 1)}},
     {"808 COWBELL", DRS_X808, 9, 8, OWN, 0, 0, 13, 0.93f, {P7("TUNE", 1, 64), P7("DECAY", 2, 62), P7("LEVEL", 0, 64), NOK}},
     {"FM COWBELL", DRS_HORT, 17, 5, DRF_CONT, 0, 0, 13, 1.56f, {HTUNE(-2), P7("DECAY", 1, 61), P7("SNAP", 2, 92), P7("FB", 3, 56)}},
     {"CLAVES", DRS_X808, 10, 4, OWN, 0, 0, 3, 1.24f, {P7("TUNE", 1, 64), P7("DECAY", 2, 64), P7("LEVEL", 0, 64), NOK}},
