@@ -8,7 +8,7 @@
 #pragma once
 #include "internal.h"
 
-enum { DRS_X808, DRS_X909, DRS_LOAFK, DRS_LOAFP, DRS_MUT, DRS_HORT, DRS_RAV, DRS_STRIKE, DRS_ELX, DRS_LOOM, DRS_SLP,
+enum { DRS_X808, DRS_X909, DRS_LOAFK, DRS_LOAFP, DRS_MUT, DRS_HORT, DRS_RAV, DRS_LOOM, DRS_SLP,
        DRS_FOMA, DRS_N };
 
 #define DRF_CONT   1u            /* the source keeps its own output continuous over a hit: no de-click from the host */
@@ -62,12 +62,9 @@ typedef struct DrumTrk {
     union { f32 f; uint32_t w[DR_STATE_BYTES / 4u]; void *p; } st;
 } DrumTrk;
 
-#define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
-#define DR_IS(inst) ((uint32_t)(inst) - (uint32_t)MACH_KICK < (uint32_t)DR_NENG)
 extern const DrumAlgo *const dr_bank[DR_NENG];
-extern const uint8_t dr_count[DR_NENG];
 extern const char *const dr_dist_name[7];
-extern const DrumSrc dr_x808, dr_x909, dr_loafk, dr_loafp, dr_mut, dr_hort, dr_rav, dr_strike, dr_elx, dr_loom, dr_slp,
+extern const DrumSrc dr_x808, dr_x909, dr_loafk, dr_loafp, dr_mut, dr_hort, dr_rav, dr_loom, dr_slp,
                      dr_foma;
 
 const DrumAlgo *dr_algo(int inst, int algo);
@@ -75,12 +72,23 @@ void dr_init(void);
 void dr_block_begin(int n);                                  /* core 0, before the voices */
 void dr_note(Voice *v, const Blk *b);                        /* InstDef note / render */
 void dr_render(Voice *v, const Blk *b, f32 *out, int n);
+int dr_same(int t, int inst, int algo);                      /* the track's drum is this one: a hit lands on it */
+void dr_drive(int t, f32 drive, int type);                   /* the panel's DRIVE and TYPE, core 0, every block */
 int dr_core0(int inst, int algo);                            /* must stay on core 0 */
 int dr_cost(int inst, int algo);
 void dr_strip_default(TrackStrip *ts, int inst, int algo);   /* the drum's own knobs, DRIVE and TYPE */
 void dr_x_noise(int n);                                      /* dr_x0x.c: the 909's noise, one for all */
 void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n);   /* X0X's drive stage (8W8's shaper) */
 
+void dr_x0x_init(void);
+void dr_hort_init(void);
+void dr_hort_block(void);
+void dr_loafk_init(void);
+void dr_loafp_init(void);
+void dr_loafk_drop(const void *st);
+void dr_loafp_drop(const void *st);
+
+#define DR_AMP_TYPE 2                            /* AMP K3: a drum has no release, it has the drive stage's TYPE */
 #define DR_ID_SEMI 201                           /* a knob id for a source without a tune: semitones on the note */
 #define DR_ID_NONE 255
 /* the level of a hit for a source that takes no velocity (bobOS's own curve, vel_set) */

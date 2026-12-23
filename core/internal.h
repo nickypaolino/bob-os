@@ -9,8 +9,9 @@
 #include "adpcm_rom.h"
 
 #define NVOICE 16                /* unified 16-voice pool across all 8 tracks (T1..T8) w/ 8-voice per-track cap */
-#define NINST  MACH_COUNT        /* 10 universal machines: M0:SAMPLER .. M9:PERC */
-#define NALGO  8                 /* 8 variants per synth/drum machine (M0 DT-SMP selects 0..SMP_COUNT-1) */
+#define NINST  MACH_COUNT        /* 13 machines */
+#define NALGO  16                /* variants a machine may have: drums up to 16, synths NALGO_SYN (M0 selects 0..SMP_COUNT-1) */
+#define NALGO_SYN 8
 #define CTRL   32                /* frames per control block: envelopes, LFO, SVF, ADPCM prefetch */
 #define SCOPE_N 512
 #define NTRK   8                 /* 8 universal Digitakt/Syntakt tracks T1..T8 */
@@ -47,14 +48,14 @@ typedef struct Voice {
     uint8_t gate;
     uint8_t note;
     uint8_t idx;
-    uint8_t part;                /* PART(inst, algo_low3), 0 = never used */
+    uint8_t part;                /* PART(inst, algo), 0 = never used */
     uint8_t seq;                 /* 2: sequencer track (V_SEQ); 0: live hand/keys */
     uint8_t vel;                 /* 1..127 */
     uint8_t declick;             /* 1: taken over while sounding -> crossfade v->tail */
     uint8_t trk;                 /* VT_SEQ | T for seq track T, or T (0..7) for live track T */
     uint8_t glide;               /* 1: sequencer slide glide */
     uint8_t flags;               /* VF_PROTECT | VF_DRUM_BUS | VF_IS_SCW | VF_LOOP | VF_DJ_HP | VF_FTYPE */
-    uint8_t flags2;              /* extra voice flags for Wave 3..5 engines */
+    uint8_t flags2;              /* a drum: 1 = struck while it rings (synth.c) */
     uint8_t sample;              /* full sample ID (0..SMP_COUNT-1 on M0) or algo (0..7 on M1..M9) */
     uint32_t serial;             /* counts note-ons */
     uint32_t stamp;              /* allocation order */
@@ -92,6 +93,7 @@ typedef struct VJob {
     uint8_t dtsmp_loop_req;      /* unsmoothed integer LEN == 100 loop request (zero slew race) */
     uint8_t dtsmp_full_req;      /* unsmoothed integer LEN == 99 full one-shot request */
     uint8_t fast_atk;            /* 1 = one-shot drum ATK==0: instant full level w/ 12-sample de-click ramp */
+    uint8_t drum;                /* 1 = a drum engine: starts as its source does, no ramp */
     uint32_t adpcm_inc;          /* Q16 sample increment for this CTRL block */
     uint8_t adpcm[ADPCM_PREFETCH_BYTES];
 } VJob;
@@ -109,9 +111,8 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 14u
-/* Version 13 (V08 Wave 2): 10 universal machines (M0..M9) + 8 TrackStrips.
- * Rejects older saved versions (< 13); Waves 3..5 bump version on synth rebuilds. */
+#define H1_VERSION 15u
+/* Version 15: 13 machines, up to 16 variants each. Any other version is refused: machine and variant numbers moved. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
 #define H1_OLD_NINST 14u
 #define H1_OLD_NALGO 8u
@@ -296,12 +297,15 @@ typedef struct InstDef {
     void (*accent)(Voice *v);    /* optional Core-0 accent hook on legato/slide vel>=115 (e.g. ACID/303) */
 } InstDef;
 
-extern const InstDef mach_dt_smp, mach_bd_analog, mach_sd_clap, mach_hh_metal,
-                     mach_bass_303, mach_fm_4op, mach_va_poly, mach_dub_chord, mach_wave_scw,
-                     mach_perc;
+extern const InstDef mach_dt_smp, mach_kick, mach_snare, mach_clap, mach_hats, mach_cymbal, mach_tom, mach_perc,
+                     mach_bass_303, mach_fm_4op, mach_va_poly, mach_dub_chord, mach_wave_scw;
+extern const uint8_t dr_count[DR_NENG];
 extern const InstDef *const insts[NINST];
 
-static inline int nalgos_of(int i) { return i == MACH_DT_SMP ? (int)SMP_COUNT : NALGO; }
+static inline int nalgos_of(int i)
+{
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : NALGO_SYN;
+}
 #define NALGOS(i) nalgos_of(i)
 static inline int part_ok(uint32_t p) { return PART_SOME(p); }
 

@@ -345,8 +345,11 @@ void drum909_init(drum909_t *d)
         d9_smp_rate(s);
         d9_env_set(&s->out, 0.0f);
         d9_shape_prep(&s->shape, s->drive, s->dist_type);
+#ifndef BOBOS_NO_CRASH                                /* bobOS: the 43 KB crash recording can be left out */
         if (i == 2) { s->buf = x0x_smp_crash; s->len = X0X_SMP_CRASH_LEN; }
-        else if (i == 3) { s->buf = x0x_smp_ride; s->len = X0X_SMP_RIDE_LEN; }
+        else
+#endif
+        if (i == 3) { s->buf = x0x_smp_ride; s->len = X0X_SMP_RIDE_LEN; }
         else { s->buf = x0x_smp_hh; s->len = X0X_SMP_HH_LEN; }
     }
 

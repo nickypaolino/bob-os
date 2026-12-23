@@ -1,22 +1,28 @@
-/* BOB-OS V08 — Unified 10-Machine Vtable & Voice Metadata.
- * Any of T1..T8 can load any of M0..M9; all .c1_text DSP renderers overwrite out[n] = sig
+/* BOB-OS V08 — Unified 13-Machine Vtable & Voice Metadata.
+ * Any of T1..T8 can load any of M0..M12; all .c1_text DSP renderers overwrite out[n] = sig
  * and use strictly H1_INL mathx.h/dsp.h primitives with zero bare <math.h> and zero Core-2 XIP reads. */
 #pragma once
 #include <stdint.h>
 
 typedef enum MachineId {
-    MACH_DT_SMP = 0,   /* M0: Digitakt 4-bit IMA ADPCM + 16-bit SCW Sampler */
-    MACH_BD_ANALOG,    /* M1: KICK — Bridged-T 808 + Synthetic 909/Gabber + 2-Op FM Punch */
-    MACH_SD_CLAP,      /* M2: SNARE — Coupled Bridged-T Snare/Rim + Multi-Tap Clap + FM Snare */
-    MACH_HH_METAL,     /* M3: METAL — 6-Osc Schmitt Hats/Ride/Crash + Cowbell + FM Bell + Shaker */
-    MACH_BASS_303,     /* M4: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
-    MACH_FM_4OP,       /* M5: Digitone-Style 8-Algo 4-Operator FM */
-    MACH_VA_POLY,      /* M6: Dual PolyBLEP Saw/PWM Poly + Stereo Dimension Chorus */
-    MACH_DUB_CHORD,    /* M7: 1-Slot 4-Note Paraphonic Dub/House Chord Generator */
-    MACH_WAVE_SCW,     /* M8: Linearly Interpolated 2D Wavetable + Pitch-Tapered Folder */
-    MACH_PERC,         /* M9: PERC — Bridged-T Toms/Congas/Tabla + Modal Wood/Clave + Zap/FM */
-    MACH_COUNT         /* 10 */
+    MACH_DT_SMP = 0,   /* M0: SAMPLER (4-bit IMA ADPCM hits + 16-bit single-cycle waves) */
+    MACH_KICK,         /* M1..M7: the seven drum engines (drums.h): published drum DSP, up to NALGO drums each */
+    MACH_SNARE,
+    MACH_CLAP,         /*     claps and rims */
+    MACH_HATS,
+    MACH_CYMBAL,
+    MACH_TOM,
+    MACH_PERC,
+    MACH_BASS_303,     /* M8: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
+    MACH_FM_4OP,       /* M9: Digitone-Style 8-Algo 4-Operator FM */
+    MACH_VA_POLY,      /* M10: Dual PolyBLEP Saw/PWM Poly + Stereo Dimension Chorus */
+    MACH_DUB_CHORD,    /* M11: 1-Slot 4-Note Paraphonic Dub/House Chord Generator */
+    MACH_WAVE_SCW,     /* M12: Linearly Interpolated 2D Wavetable + Pitch-Tapered Folder */
+    MACH_COUNT         /* 13 */
 } MachineId;
+
+#define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
+#define DR_IS(inst) ((uint32_t)(inst) - (uint32_t)MACH_KICK < (uint32_t)DR_NENG)
 
 typedef enum VMode {
     VMODE_MONO = 0,
@@ -64,7 +70,7 @@ enum {
 
 typedef struct MachineMeta {
     uint8_t def_vmode;          /* VMODE_* */
-    uint8_t def_drum_bus;       /* 1 = one-shot un-ducked dry drum bus (SAMPLER/KICK/SNARE/METAL/PERC) */
+    uint8_t def_drum_bus;       /* 1 = one-shot un-ducked dry drum bus (SAMPLER and the drums) */
     uint8_t protect;            /* 1 = VF_PROTECT on active attack */
     uint8_t cost;               /* Core 2 LPT weight */
     uint8_t has_accent;         /* 1 = Edit+Key / vel>=115 accent boost (ACID/303) */
@@ -82,15 +88,16 @@ extern const MachineMeta mach_meta[MACH_COUNT];
 #define SOUND_POOL_COUNT 64u
 typedef struct SoundPreset {
     char name[12];              /* fixed inline string: 100% XIP .rodata, zero .data SRAM */
-    uint8_t inst;               /* MachineId (M0..M3 in M2) */
-    uint8_t algo;               /* Sample ID (M0) or Variant 0..7 (M1..M3) */
-    uint8_t src[4];             /* SRC K1..K4 */
+    uint8_t inst;               /* MachineId */
+    uint8_t algo;               /* Sample ID (M0) or variant */
+    uint8_t src[4];             /* SRC K1..K4 (a drum: 255, its own) */
     uint8_t flt[4];             /* FLTR cut, res, fenv, type */
     uint8_t amp_dec;            /* AMP decay */
-    uint8_t amp_drv;            /* AMP drive */
+    uint8_t amp_drv;            /* AMP drive (a drum: 255, its own) */
 } SoundPreset;
 
 extern const SoundPreset sound_pool[SOUND_POOL_COUNT];
+void sound_preset_src(const SoundPreset *sp, uint8_t src[4], uint8_t *drv);   /* its SRC K1..K4 and DRIVE */
 
 struct Voice;
 struct Blk;

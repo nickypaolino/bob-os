@@ -1,4 +1,4 @@
-/* Ravel's P-I machines and STRIKE through bobOS's adapter against Ravel's own engine (untouched source, its host build):
+/* Ravel's P-I machines through bobOS's adapter against Ravel's own engine (untouched source, its host build):
  * every sample must be the same number. Factory settings, then 24 random ones, hits on a ringing drum, notes, velocities. */
 #include "../../core/dr_rav.c"
 #include <stdio.h>
@@ -9,19 +9,19 @@ extern int ref_get(int i);
 static uint32_t SV[256];
 int main(void)
 {
-    static const char *nm[] = {"PI-SD", "PI-HH", "PI-RC", "PI-CC", "PI-MT", "PI-MA", "STRIKE"};
+    static const char *nm[] = {"PI-SD", "PI-HH", "PI-RC", "PI-CC", "PI-MT", "PI-MA"};
     static DrumAlgo a;
     int u, y, b, i, k, bad = 0;
     srand(3);
-    for (u = 0; u < 7; u++) {
-        const DrumSrc *src = u < 6 ? &dr_rav : &dr_strike;
+    for (u = 0; u < 6; u++) {
+        const DrumSrc *src = &dr_rav;
         long diff = 0, sound = 0, n = 0, defs = 0;
         for (y = 0; y < 25; y++) {
             DrumHit h = {0};
             int on = 0, s0 = (y * 4) % (u < 6 ? 8 : 12);
             memset(SV, 0, sizeof SV);
-            if (u < 6) ref_p(RM[u].m); else ref_s(EXC_METAL);
-            for (i = 0; i < (u < 6 ? 8 : 16); i++) defs += ref_get(u < 6 ? i + 1 : i) != (u < 6 ? RM[u].p[i] : KP[i]);
+            if (u < 6) ref_p(RM[u].m);
+            for (i = 0; i < (u < 6 ? 8 : 16); i++) defs += ref_get(u < 6 ? i + 1 : i) != (u < 6 ? RM[u].p[i] : 0);
             a.sub = (uint8_t)(u % 6); h.a = &a; h.fresh = 1; h.at_def = y ? 0 : 15;
             for (k = 0; k < 4; k++) {
                 int id = u < 6 ? (s0 + k) & 7 : 2 + s0 + k;
@@ -44,6 +44,6 @@ int main(void)
         printf("%-6s %ld samples, %ld different, %ld factory settings different%s\n", nm[u], n, diff, defs, sound < 100 ? " SILENT" : "");
         bad += diff != 0 || defs != 0 || sound < 100;
     }
-    printf("%s ravel: 7 drums\n", bad ? "FAIL" : "PASS");
+    printf("%s ravel: 6 drums\n", bad ? "FAIL" : "PASS");
     return bad != 0;
 }

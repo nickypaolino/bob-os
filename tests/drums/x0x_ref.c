@@ -16,6 +16,7 @@ int main(void)
     for (t = 0; t < 21; t++) {
         int is9 = t >= 12, u = is9 ? t - 12 : t;
         long diff = 0, sound = 0, n = 0;
+        if (is9 && u == 7) continue;             /* the crash: left out of bobOS */
         for (y = -1; y < 7; y++) {               /* -1: as it comes; 0..6: driven, each type */
             DrumHit h = {0};
             int on = 0;
@@ -48,6 +49,6 @@ int main(void)
         printf("%s %-3s %ld samples, %ld different%s\n", is9 ? "909" : "808", is9 ? n9[u] : n8[u], n, diff, sound < 100 ? " SILENT" : "");
         bad += diff != 0 || sound < 100;
     }
-    printf("%s x0x: 21 drums, clean and with 7 distortions (state %zu / %zu B)\n", bad ? "FAIL" : "PASS", sizeof(st8_t), sizeof(st9_t));
+    printf("%s x0x: 20 drums, clean and with 7 distortions (state %zu / %zu B)\n", bad ? "FAIL" : "PASS", sizeof(st8_t), sizeof(st9_t));
     return bad != 0;
 }

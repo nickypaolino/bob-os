@@ -2,6 +2,7 @@
  * Settings, triggers and samples are X0X's own functions. A hit runs on one kit of each (K8, K9) that is otherwise
  * kept as drum808_init / drum909_init left it: the track's voice is swapped in, set, triggered and swapped out. */
 #include "drums.h"
+#define BOBOS_NO_CRASH                           /* (sub 7, the crash, is not in the banks: it would play the hi-hat) */
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-variable"
