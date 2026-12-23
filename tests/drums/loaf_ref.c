@@ -69,7 +69,7 @@ int main(void)
 #endif
                     if (hit) { on = 1; h.fresh = 0; }
                     if (on) on = src->render(SV, &h, z, 32);
-                    for (i = 0; i < 32; i++) { r[0]++; if (!on && x[i] < 1e-30f && x[i] > -1e-30f) r[3] += x[i] != 0.0f; else r[1] += x[i] != z[i]; r[2] += x[i] > 0.01f || x[i] < -0.01f; }
+                    for (i = 0; i < 32; i++) { r[0]++; if (x[i] < 1e-30f && x[i] > -1e-30f && z[i] < 1e-30f && z[i] > -1e-30f) r[3] += x[i] != z[i]; else r[1] += x[i] != z[i]; r[2] += x[i] > 0.01f || x[i] < -0.01f; }
                 }
                 if (write(fd[1], r, sizeof r) < 0) _exit(2);
                 _exit(0);
@@ -79,7 +79,7 @@ int main(void)
             close(fd[0]); wait(0);
             tot[0] += r[0]; tot[1] += r[1]; tot[2] += r[2]; tot[3] += r[3];
         }
-        printf("%-11s %ld samples, %ld different (%ld under 1e-30 after the drum has ended)%s\n", nm[u], tot[0], tot[1], tot[3], tot[2] < 100 ? " SILENT" : "");
+        printf("%-11s %ld samples, %ld different (%ld residue under 1e-30)%s\n", nm[u], tot[0], tot[1], tot[3], tot[2] < 100 ? " SILENT" : "");
         bad += tot[1] != 0 || tot[2] < 100;
     }
     printf("%s loaf: %d drums\n", bad ? "FAIL" : "PASS", nu);
