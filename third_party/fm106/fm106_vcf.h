@@ -351,7 +351,7 @@ static inline __attribute__((always_inline)) int32_t fm106_bass_boost(fm106_hpf_
     return (int32_t)(x + y2 * (77000.0f / 32768.0f));
 }
 
-static inline int32_t fm106_hpf_process(fm106_hpf_t *h, int32_t in)
+static inline __attribute__((always_inline)) int32_t fm106_hpf_process(fm106_hpf_t *h, int32_t in)
 {
     /* Pre-HPF AC coupling capacitor (10µF / 44.9K, C38 on hardware Juno-106):
      * sits in series before the 4-position HPF switch in all modes */

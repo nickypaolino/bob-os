@@ -75,7 +75,7 @@ static inline __attribute__((always_inline)) int32_t fm106_f2i_round(float x)
 }
 
 /* g ~= 0.826078f, a1 ~= 0.351990f in single-precision floating point */
-static inline float fm106_bbd_filter_process(fm106_bbd_filter_t *f, float in)
+static inline __attribute__((always_inline)) float fm106_bbd_filter_process(fm106_bbd_filter_t *f, float in)
 {
     float v3 = in - f->ic2;
     float v1 = 0.35198975f * f->ic1 + 0.29074097f * v3;
@@ -124,7 +124,7 @@ static inline void fm106_chorus_init(fm106_chorus_t *c)
     }
 }
 
-static inline void fm106_chorus_process(fm106_chorus_t *c, int32_t mono_in, int32_t *out_l, int32_t *out_r)
+static inline __attribute__((always_inline)) void fm106_chorus_process(fm106_chorus_t *c, int32_t mono_in, int32_t *out_l, int32_t *out_r)
 {
     if (c->mode == FM106_CHORUS_OFF) {
         float mono_f = (float)fm106_soft_limit(mono_in);
