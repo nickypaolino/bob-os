@@ -3,6 +3,7 @@
  * drums stay on core 0 (DRF_CORE0), each track keeps its own noise, the room goes with the last drum that uses it. */
 #include "drums.h"
 #if defined(__clang__)
+#pragma clang diagnostic ignored "-Wcast-align"
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-variable"
 #pragma clang diagnostic ignored "-Wunused-const-variable"

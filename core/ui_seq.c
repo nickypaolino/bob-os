@@ -120,7 +120,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "HH", "30", "FM", "VA", "DB", "WV", "PR"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "30", "FM", "VA", "DB", "WV"};
 _Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
@@ -351,7 +351,7 @@ SMALL void h1_song_poll(int quiet)
 static int hand_note(int key, uint8_t pat_idx, int note, int vel)
 {
     const SeqTrack *tr = &seq_live_pat(pat_idx)->trk[uisq.trk];
-    int part = PART(tr->inst, tr->algo & 7u), h, slot = -1;
+    int part = PART(tr->inst, tr->algo), h, slot = -1;
     for (h = 0; h < SQ_NHELD; h++) {
         if (sq_held[h].key == key + 1) { slot = h; break; }
         if (!sq_held[h].key && slot < 0) slot = h;
@@ -387,7 +387,7 @@ static void live_release(int h)
         SeqPat *ep = seq_edit_pat(p);
         SeqStep *stp = seq_step_get(ep, sq_held[h].trk, sq_held[h].step)
                        ? seq_step_get_mut(ep, sq_held[h].trk, sq_held[h].step) : 0;
-        if (stp && sq_held[h].part == PART(ep->trk[sq_held[h].trk].inst, ep->trk[sq_held[h].trk].algo & 7u)) {
+        if (stp && sq_held[h].part == PART(ep->trk[sq_held[h].trk].inst, ep->trk[sq_held[h].trk].algo)) {
             stp->len = (uint8_t)qlen;
             seq_commit_pat(p);
         }
@@ -510,13 +510,10 @@ static void apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)
     tr = &ep->trk[t];
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */
-    strip_default(&tr->strip, sp->inst);
-    for (k = 0; k < 4; k++) {
-        tr->strip.src[k] = sp->src[k];
-        tr->strip.flt[k] = sp->flt[k];
-    }
+    strip_default(&tr->strip, sp->inst, sp->algo);
+    for (k = 0; k < 4; k++) tr->strip.flt[k] = sp->flt[k];
+    sound_preset_src(sp, tr->strip.src, &tr->strip.amp[3]);
     tr->strip.amp[1] = sp->amp_dec;
-    tr->strip.amp[3] = sp->amp_drv;
     seq_record_trk_ov(ep, t);
 }
 
@@ -535,7 +532,7 @@ static void start_live_roll(int t)
         /* Seamless track swap while holding BK10: release old track cleanly WITHOUT disarming roll clock! */
         uint8_t p = seq_playing() ? seq_cur_pat() : uisq.pat;
         const SeqTrack *tr = &seq_live_pat(p)->trk[roll_trk];
-        eng_post_sq(0, PART(tr->inst, tr->algo & 7u), (int)roll_trk, 60, 0);
+        eng_post_sq(0, PART(tr->inst, tr->algo), (int)roll_trk, 60, 0);
     }
     roll_trk = (int8_t)t;
     eng_live_roll_set(t, roll_rate, roll_curve);
@@ -546,7 +543,7 @@ static void stop_live_roll(void)
     if (roll_trk >= 0 && roll_trk < SQ_NTRK) {
         uint8_t p = seq_playing() ? seq_cur_pat() : uisq.pat;
         const SeqTrack *tr = &seq_live_pat(p)->trk[roll_trk];
-        eng_post_sq(0, PART(tr->inst, tr->algo & 7u), (int)roll_trk, 60, 0);
+        eng_post_sq(0, PART(tr->inst, tr->algo), (int)roll_trk, 60, 0);
     }
     roll_trk = -1;
     eng_live_roll_set(-1, roll_rate, roll_curve);
@@ -1445,16 +1442,11 @@ SMALL void ui_seq_open_songs(int from_home)
 SMALL void ui_seq_open_pool(int from_home)
 {
     static const uint8_t INST_BANK[] = {
-        3u, /* SAMPLER -> PERC */
-        0u, /* KICK    -> KICKS */
-        1u, /* SNARE   -> SNARE */
-        2u, /* METAL   -> HATS */
-        4u, /* BASS303 -> BASS */
-        7u, /* FM-4OP  -> PADS */
-        5u, /* VA-POLY -> LEADS */
-        6u, /* DUBCHRD -> CHORD */
-        7u, /* WAVESCW -> PADS */
-        3u  /* PERC    -> PERC */
+        5u,             /* SAMPLER (its waves) -> LEADS */
+        0u, 1u, 1u,     /* KICK -> KICKS, SNARE and CLAP -> SNARE */
+        2u, 2u, 3u, 3u, /* HATS and CYMBAL -> HATS, TOM and PERC -> PERC */
+        4u, 7u, 5u,     /* BASS303 -> BASS, FM-4OP -> PADS, VA-POLY -> LEADS */
+        6u, 7u          /* DUBCHRD -> CHORD, WAVESCW -> PADS */
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();
@@ -1768,7 +1760,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             if (wi >= 12) {
                 const SeqTrack *tr_p = &seq_live_pat(uisq.pat)->trk[uisq.trk];
                 pool_aud_held &= (uint8_t)~(1u << (wi - 12));
-                eng_post_sq(0, PART(tr_p->inst, tr_p->algo & 7u), (int)uisq.trk, AUD_N[wi - 12], 0);
+                eng_post_sq(0, PART(tr_p->inst, tr_p->algo), (int)uisq.trk, AUD_N[wi - 12], 0);
             }
             return 1;
         }
@@ -2372,6 +2364,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));
             int nv = ((int)tr->algo + d) % na;
             if (nv < 0) nv += na;
+            if (tr->algo != nv) strip_algo(&tr->strip, tr->inst, nv);
             tr->algo = (uint8_t)nv;
             if (tr->inst == MACH_DT_SMP) {
                 int is_scw = dtsmp_sample_is_scw(nv);

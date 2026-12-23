@@ -22,7 +22,7 @@ int main(void)
             DrumHit h = {0};
             int on = 0, s0 = (y * 2) % 8;
             ref_init(m); dr_hort_init(); memset(SV, 0, sizeof SV);
-            for (i = 0; i < 8; i++) defs += ref_get(i) != HM[u].p[i];
+            for (i = 0; i < 8; i++) { if (u >= HM_NFIRST) ref_set(i, HM[u].p[i]); defs += ref_get(i) != HM[u].p[i]; }
             a.sub = (uint8_t)u; h.a = &a; h.fresh = 1;
             for (k = 0; k < 4; k++) {
                 int lo, hi, id = (s0 + k) % 8;

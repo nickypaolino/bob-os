@@ -1,78 +1,77 @@
-/* BOB-OS V08 — Universal 10-Machine Metadata & 64-Preset Curated Sound Pool (core/machines.c).
- *
- * All 10 V08 Universal Machines are 100% live .c1_text Core-2-safe Zero-Div DSP engines.
- * Open, non-muddying track channel-strip defaults let each engine's native filter/character shine
- * while keeping FLTR | AMP fully expressive on every track. */
-#include "internal.h"
-#include "dsp.h"
+/* BOB-OS V08 — machine metadata and the 64-sound factory pool (core/machines.c). */
+#include "drums.h"
 
+#define DRUM_ROW(protect) {VMODE_MONO, 1, protect, 5, 0, -1, {100, 0, 50, FLT_LP2}, {0, 96, 0, 0}}
 const MachineMeta mach_meta[MACH_COUNT] = {
-    /* M0: SAMPLER   */ {VMODE_MONO,        1, 0, 4, 0, -1, {100,  0, 50, FLT_LP2}, { 0,  96, 20,  0}},
-    /* M1: KICK      */ {VMODE_MONO,        1, 1, 4, 0, -1, {100,  0, 50, FLT_LP2}, { 0,  96, 22,  0}},
-    /* M2: SNARE     */ {VMODE_MONO,        1, 1, 5, 0, -1, {100,  0, 50, FLT_LP2}, { 0,  96, 20,  0}},
-    /* M3: METAL     */ {VMODE_MONO,        1, 0, 5, 0, -1, {100,  0, 50, FLT_LP2}, { 0,  96, 18,  0}},
-    /* M4: BASS-303  */ {VMODE_MONO_LEGATO, 0, 1, 7, 1, -1, {100,  0, 50, FLT_LP2}, { 0,  68, 22,  0}},
-    /* M5: FM-4OP    */ {VMODE_POLY,        0, 0, 6, 0, -1, { 94,  4, 54, FLT_LP2}, { 2,  76, 36,  0}},
-    /* M6: VA-POLY   */ {VMODE_POLY,        0, 0, 6, 0,  3, { 82, 12, 60, FLT_LP2}, { 4,  96, 44,  0}},
-    /* M7: DUB-CHORD */ {VMODE_CHORD1,      0, 0, 6, 0, -1, { 94,  6, 56, FLT_LP2}, { 0,  64, 38,  0}},
-    /* M8: WAVE-SCW  */ {VMODE_POLY,        0, 0, 5, 0, -1, { 92,  8, 56, FLT_LP2}, { 4,  96, 36,  0}},
-    /* M9: PERC      */ {VMODE_MONO,        1, 0, 5, 0, -1, {100,  0, 50, FLT_LP2}, { 0,  96, 22,  0}},
+    /* M0:  SAMPLER   */ {VMODE_MONO,        1, 0, 4, 0, -1, {100,  0, 50, FLT_LP2}, { 0,  96, 20,  0}},
+    /* M1:  KICK      */ DRUM_ROW(1),
+    /* M2:  SNARE     */ DRUM_ROW(1),
+    /* M3:  CLAP      */ DRUM_ROW(0),
+    /* M4:  HATS      */ DRUM_ROW(0),
+    /* M5:  CYMBAL    */ DRUM_ROW(0),
+    /* M6:  TOM       */ DRUM_ROW(0),
+    /* M7:  PERC      */ DRUM_ROW(0),
+    /* M8:  BASS-303  (its AMP page: ACCENT, ACCENT DECAY, SLIDE, DRIVE) */
+                         {VMODE_MONO_LEGATO, 0, 1, 7, 1, -1, {100,  0, 50, FLT_LP2}, {79,   6, 17, 87}},
+    /* M9:  FM-4OP    */ {VMODE_POLY,        0, 0, 6, 0, -1, { 94,  4, 54, FLT_LP2}, { 2,  76, 36,  0}},
+    /* M10: VA-POLY   */ {VMODE_POLY,        0, 0, 6, 0,  3, { 82, 12, 60, FLT_LP2}, { 4,  96, 44,  0}},
+    /* M11: DUB-CHORD */ {VMODE_CHORD1,      0, 0, 6, 0, -1, { 94,  6, 56, FLT_LP2}, { 0,  64, 38,  0}},
+    /* M12: WAVE-SCW  */ {VMODE_POLY,        0, 0, 5, 0, -1, { 92,  8, 56, FLT_LP2}, { 4,  96, 36,  0}},
 };
 _Static_assert(sizeof(mach_meta) / sizeof(mach_meta[0]) == MACH_COUNT, "mach_meta size mismatch");
 
-/* ---- 64 Curated Factory Sound Pool Presets (100% XIP .rodata — 1,536 B exact!) --------
- * Organized into 8 musical banks of 8 presets:
- *  Bank 0 (01..08): KICKS   Bank 1 (09..16): SNARE   Bank 2 (17..24): HATS   Bank 3 (25..32): PERC
- *  Bank 4 (33..40): BASS    Bank 5 (41..48): LEADS   Bank 6 (49..56): CHORD  Bank 7 (57..64): PADS */
+/* ---- 64 factory sounds: 8 banks of 8 ---------------------------------------------------
+ *  0 KICKS  1 SNARE  2 HATS  3 PERC  4 BASS  5 LEADS  6 CHORD  7 PADS
+ * A drum's 255s are the drum's own settings (sound_preset_src). */
 const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
-    /* Bank 0 (01..08): KICKS & SUBS */
-    {"909 PUNCH",    MACH_BD_ANALOG,  0, {45, 58, 46, 52}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"808 DEEP",     MACH_BD_ANALOG,  1, {34, 38, 22, 82}, { 96,  0, 50, FLT_LP2}, 96,  0},
-    {"BERLIN RMBL",  MACH_BD_ANALOG,  2, {40, 60, 44, 72}, { 92, 10, 50, FLT_LP2}, 96,  6},
-    {"HARD TECH",    MACH_BD_ANALOG,  3, {50, 72, 62, 48}, { 96,  8, 50, FLT_LP2}, 96, 14},
-    {"ACID KNOCK",   MACH_BD_ANALOG,  6, {56, 64, 68, 36}, {100,  0, 50, FLT_LP2}, 96,  8},
-    {"GABBER BD",    MACH_BD_ANALOG,  7, {54, 78, 70, 62}, { 94, 12, 50, FLT_LP2}, 96, 24},
-    {"SMP 909 BD",   MACH_DT_SMP,     0, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"SUB DROP",     MACH_DT_SMP,    75, {50,  0, 99,  0}, { 88,  0, 50, FLT_LP2}, 96,  0},
+    /* 01..08 KICKS */
+    {"909 KICK",    MACH_KICK,       0, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 KICK",    MACH_KICK,       1, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"RUMBLE BD",   MACH_KICK,       2, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"TECHNO BD",   MACH_KICK,       3, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"ROTTERDAM",   MACH_KICK,       4, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"TERROR BD",   MACH_KICK,       5, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"FM KICK",     MACH_KICK,       9, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"606 KICK",    MACH_KICK,      12, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
 
-    /* Bank 1 (09..16): SNARES, RIMS & CLAPS */
-    {"909 SNARE",    MACH_SD_CLAP,    0, {44, 42, 60, 48}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"808 SNARE",    MACH_SD_CLAP,    1, {38, 35, 52, 42}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"909 CLAP",     MACH_SD_CLAP,    2, {50, 48, 62, 54}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"808 CLAP",     MACH_SD_CLAP,    3, {46, 44, 58, 46}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"TIGHT RIM",    MACH_SD_CLAP,    4, {48, 30, 35, 24}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"ELEC SNARE",   MACH_SD_CLAP,    5, {54, 62, 56, 44}, {100,  0, 50, FLT_LP2}, 96,  6},
-    {"BRUSH SWSH",   MACH_SD_CLAP,    6, {52, 25, 68, 66}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"FAT CRACK",    MACH_SD_CLAP,    7, {40, 52, 70, 52}, { 96,  6, 50, FLT_LP2}, 96, 10},
+    /* 09..16 SNARES AND CLAPS */
+    {"909 SNARE",   MACH_SNARE,      0, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 SNARE",   MACH_SNARE,      1, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"GABBER SD",   MACH_SNARE,      7, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"GATED 80S",   MACH_SNARE,      9, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"SIMMONS SD",  MACH_SNARE,     11, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"909 CLAP",    MACH_CLAP,       0, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 CLAP",    MACH_CLAP,       1, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"909 RIM",     MACH_CLAP,       6, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
 
-    /* Bank 2 (17..24): HATS, COWBELL & CYMBALS */
-    {"808 CH",       MACH_HH_METAL,   0, {50, 48, 32, 34}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"808 OH",       MACH_HH_METAL,   0, {50, 48, 32, 74}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"606 CH",       MACH_HH_METAL,   1, {54, 52, 38, 28}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"909 CH SMP",   MACH_DT_SMP,    33, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"909 OH SMP",   MACH_DT_SMP,    42, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"808 COWBL",    MACH_HH_METAL,   5, {50, 50, 22, 48}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"EFM BELL",     MACH_HH_METAL,   7, {48, 50, 34, 68}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"CYMBAL RIDE",  MACH_HH_METAL,   4, {46, 56, 32, 78}, {100,  0, 50, FLT_LP2}, 96,  0},
+    /* 17..24 HATS AND CYMBALS */
+    {"909 CLOSED",  MACH_HATS,       0, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"909 OPEN",    MACH_HATS,       1, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 CLOSED",  MACH_HATS,       2, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 OPEN",    MACH_HATS,       3, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"606 CLOSED",  MACH_HATS,       4, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"909 RIDE",    MACH_CYMBAL,     0, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 CYMBAL",  MACH_CYMBAL,     1, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"SIZZLE CYM",  MACH_CYMBAL,     9, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
 
-    /* Bank 3 (25..32): PERC, TOMS, BREAKS & FX */
-    {"SYNTH TOM",   MACH_PERC,       0, {42, 54, 44, 58}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"WARM CONGA",  MACH_PERC,       1, {48, 46, 52, 50}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"WOODBLK",     MACH_PERC,       4, {52, 36, 54, 38}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"TABLA BEND",  MACH_PERC,       5, {46, 72, 56, 62}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"LASER ZAP",   MACH_PERC,       6, {56, 78, 60, 46}, {100,  0, 50, FLT_LP2}, 96,  4},
-    {"SHAKER 16",   MACH_HH_METAL,   6, {52, 44, 28, 36}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"AMEN CHOP",   MACH_DT_SMP,    80, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 96,  0},
-    {"VOX CHANT",   MACH_DT_SMP,    84, {50,  0, 99,  0}, {100,  0, 50, FLT_LP2}, 96,  0},
+    /* 25..32 TOMS AND PERC */
+    {"909 TOM",     MACH_TOM,        0, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 TOM",     MACH_TOM,        1, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"SIMMONS TM",  MACH_TOM,        7, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 CONGA",   MACH_PERC,       0, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"808 COWBL",   MACH_PERC,       4, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"SHAKER",      MACH_PERC,       8, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"GONG",        MACH_PERC,      14, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
+    {"NOISE ZAP",   MACH_PERC,      15, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
 
-    /* Bank 4 (33..40): BASS (303, MOOG, REESE, FM, SUB) */
-    {"ACID 303",    MACH_BASS_303,   0, {18, 34, 72, 74}, {100,  0, 50, FLT_LP2}, 64,  0},
-    {"303 SQUELCH", MACH_BASS_303,   1, {42, 28, 86, 82}, {100,  0, 50, FLT_LP2}, 58,  0},
-    {"303 SUB",     MACH_BASS_303,   2, {55, 36, 54, 62}, {100,  0, 50, FLT_LP2}, 70,  0},
-    {"HOLLOW ACID", MACH_BASS_303,   3, {30, 32, 80, 76}, {100,  0, 50, FLT_LP2}, 62,  0},
-    {"MOOG SAW",    MACH_BASS_303,   4, {10, 42, 44, 56}, {100,  0, 50, FLT_LP2}, 72,  0},
-    {"MOOG FAT",    MACH_BASS_303,   5, {48, 38, 48, 58}, {100,  0, 50, FLT_LP2}, 76,  0},
-    {"DNB REESE",   MACH_BASS_303,   7, {64, 46, 36, 42}, {100,  0, 50, FLT_LP2}, 96,  0},
+    /* 33..40 BASS (the 303: CUTOFF RESO ENVMOD DECAY, then ACCENT DECAY and DRIVE) */
+    {"ACID 303",    MACH_BASS_303,   0, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 87},
+    {"ACID SQUARE", MACH_BASS_303,   1, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 87},
+    {"303 SCREAM",  MACH_BASS_303,   0, {56, 96, 82, 40}, {100,  0, 50, FLT_LP2},  6, 96},
+    {"303 DEEP",    MACH_BASS_303,   0, {16, 60, 44, 30}, {100,  0, 50, FLT_LP2},  6, 70},
+    {"303 SOFT",    MACH_BASS_303,   2, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 60},
+    {"303 RUBBER",  MACH_BASS_303,   3, {26, 86, 74, 64}, {100,  0, 50, FLT_LP2},  6, 50},
+    {"303 CLEAN",   MACH_BASS_303,   4, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6,  0},
     {"DX FM BASS",  MACH_FM_4OP,     4, { 6, 62, 32, 34}, { 96,  0, 50, FLT_LP2}, 62,  0},
 
     /* Bank 5 (41..48): LEADS (VA, SYNC, FM, WAVE) */
@@ -107,15 +106,16 @@ const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
 };
 
 const InstDef *const insts[NINST] = {
-    &mach_dt_smp,
-    &mach_bd_analog,
-    &mach_sd_clap,
-    &mach_hh_metal,
-    &mach_bass_303,
-    &mach_fm_4op,
-    &mach_va_poly,
-    &mach_dub_chord,
-    &mach_wave_scw,
-    &mach_perc
+    &mach_dt_smp, &mach_kick, &mach_snare, &mach_clap, &mach_hats, &mach_cymbal, &mach_tom, &mach_perc,
+    &mach_bass_303, &mach_fm_4op, &mach_va_poly, &mach_dub_chord, &mach_wave_scw
 };
 _Static_assert(sizeof(insts) / sizeof(insts[0]) == MACH_COUNT, "insts size mismatch");
+
+SMALL void sound_preset_src(const SoundPreset *sp, uint8_t src[4], uint8_t *drv)
+{
+    TrackStrip own;
+    int k, drum = DR_IS(sp->inst);
+    if (drum) dr_strip_default(&own, sp->inst, sp->algo);
+    for (k = 0; k < 4; k++) src[k] = sp->src[k] <= 100u || !drum ? sp->src[k] : own.src[k];
+    *drv = sp->amp_drv <= 100u || !drum ? sp->amp_drv : own.amp[3];
+}

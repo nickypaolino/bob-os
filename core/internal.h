@@ -55,7 +55,7 @@ typedef struct Voice {
     uint8_t trk;                 /* VT_SEQ | T for seq track T, or T (0..7) for live track T */
     uint8_t glide;               /* 1: sequencer slide glide */
     uint8_t flags;               /* VF_PROTECT | VF_DRUM_BUS | VF_IS_SCW | VF_LOOP | VF_DJ_HP | VF_FTYPE */
-    uint8_t flags2;              /* a drum: 1 = struck while it rings (synth.c) */
+    uint8_t flags2;              /* a drum or a 303: 1 = struck while it sounds */
     uint8_t sample;              /* full sample ID (0..SMP_COUNT-1 on M0) or algo (0..7 on M1..M9) */
     uint32_t serial;             /* counts note-ons */
     uint32_t stamp;              /* allocation order */
@@ -93,7 +93,7 @@ typedef struct VJob {
     uint8_t dtsmp_loop_req;      /* unsmoothed integer LEN == 100 loop request (zero slew race) */
     uint8_t dtsmp_full_req;      /* unsmoothed integer LEN == 99 full one-shot request */
     uint8_t fast_atk;            /* 1 = one-shot drum ATK==0: instant full level w/ 12-sample de-click ramp */
-    uint8_t drum;                /* 1 = a drum engine: starts as its source does, no ramp */
+    uint8_t drum;                /* 1 = a drum: starts as its source does, no ramp; 2 = the 303: its own envelope */
     uint32_t adpcm_inc;          /* Q16 sample increment for this CTRL block */
     uint8_t adpcm[ADPCM_PREFETCH_BYTES];
 } VJob;
@@ -215,7 +215,8 @@ void h1_state_touch(void);       /* marks State v12 dirty for auto-save */
 #define KNOBS(inst, algo) (st.knob[inst][(uint32_t)(algo) < NALGO ? (uint32_t)(algo) : 0u])
 #define KNOBS_NOW(inst) KNOBS(inst, st.ip[inst].algo < NALGO ? st.ip[inst].algo : 0u)
 void knobs_default(int inst, int algo);
-void strip_default(TrackStrip *ts, int inst);
+void strip_default(TrackStrip *ts, int inst, int algo);
+void strip_algo(TrackStrip *ts, int inst, int algo);   /* another algorithm on the same machine: a drum brings its own settings */
 uint8_t v08_migrate_inst(uint8_t old_inst);      /* maps legacy 14-inst index (0..13) -> V08 MachineId (0..8) */
 
 #define INST_VOL(inst) (100 - (st.ip[inst].mix[IP_CUT] <= 100 ? st.ip[inst].mix[IP_CUT] : 0))
@@ -304,9 +305,10 @@ extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i)
 {
-    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : NALGO_SYN;
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS_303 ? 6 : NALGO_SYN;
 }
 #define NALGOS(i) nalgos_of(i)
+#define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS_303)      /* its sound's state is the track's (drums.h) */
 static inline int part_ok(uint32_t p) { return PART_SOME(p); }
 
 /* ---- settings pages ------------------------------------------------------------------- */

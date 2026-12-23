@@ -883,6 +883,9 @@ def write_rom(assets, scws, max_kb):
  * Pure XIP .rodata (inline char[12] names, zero .data SRAM pointer tables). */
 #pragma once
 #include <stdint.h>
+#ifdef SMP_TEST_ROM                              /* tests/smp_rom: the old 85 generated hits, to test the player with */
+#include "../tests/smp_rom/adpcm_rom.h"
+#else
 
 #define ADPCM_COUNT   {len(assets)}u
 #define SCW_COUNT     {len(scws)}u
@@ -918,11 +921,12 @@ typedef struct ScwEntry {{
     uint8_t wave[SMP_WAVE_COLS];         /* 48-col peak envelope for OLED waveform */
 }} ScwEntry;
 
-extern const AdpcmEntry adpcm_rom_tab[ADPCM_COUNT];
-extern const uint8_t    adpcm_rom_data[{adpcm_bytes}];
+extern const AdpcmEntry adpcm_rom_tab[{max(len(assets), 1)}];
+extern const uint8_t    adpcm_rom_data[{max(adpcm_bytes, 1)}];
 extern const ScwEntry   scw_rom_tab[SCW_COUNT];
 extern const int16_t    scw_rom_pcm[SCW_COUNT][SCW_LEN];
 extern const char       smp_cat_name[SMP_CAT_COUNT][6];
+#endif
 """
 
     entries_c = []
@@ -950,12 +954,12 @@ const char smp_cat_name[SMP_CAT_COUNT][6] = {{
     "BD", "SD", "CP", "CH", "OH", "CYM", "PERC", "STAB", "BREAK", "SCW"
 }};
 
-const AdpcmEntry adpcm_rom_tab[ADPCM_COUNT] = {{
-{chr(10).join(entries_c)}
+const AdpcmEntry adpcm_rom_tab[{max(len(assets), 1)}] = {{
+{chr(10).join(entries_c) or "    {0}"}
 }};
 
-const uint8_t adpcm_rom_data[{adpcm_bytes}] = {{
-{fmt_u8_array(adpcm_blob, 24)}
+const uint8_t adpcm_rom_data[{max(adpcm_bytes, 1)}] = {{
+{fmt_u8_array(adpcm_blob or bytes(1), 24)}
 }};
 
 const ScwEntry scw_rom_tab[SCW_COUNT] = {{
@@ -967,11 +971,16 @@ const int16_t scw_rom_pcm[SCW_COUNT][SCW_LEN] = {{
 }};
 """
 
+    if not assets:                               # the test ROM's build has its own
+        c_src = c_src.replace('#include "adpcm_rom.h"\n', '#ifndef SMP_TEST_ROM\n#include "adpcm_rom.h"\n') + "#else\ntypedef int adpcm_rom_is_the_tests;\n#endif\n"
     with open(h_path, "w") as f:
         f.write(h_src)
     with open(c_path, "w") as f:
         f.write(c_src)
 
+    if not assets:
+        print(f"pack_adpcm_rom: OK, no hits + {len(scws)} SCW ({scw_bytes} B)")
+        return
     min_snr = min(a["snr"] for a in assets)
     bd_min_snr = min(a["snr"] for a in assets if a["cat"] == CAT_BD)
     avg_snr = sum(a["snr"] for a in assets) / len(assets)
@@ -997,9 +1006,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--max-kb", type=int, default=176)
     ap.add_argument("--wav-dir", type=str, default=None)
+    ap.add_argument("--hits", action="store_true", help="the 85 generated hits too (dropped from the firmware: Nick's samples come later)")
     args = ap.parse_args()
     codec_selftest()
-    assets = build_adpcm_assets(args.wav_dir)
+    assets = build_adpcm_assets(args.wav_dir) if args.hits or args.wav_dir else []
     scws = build_scws()
     write_rom(assets, scws, args.max_kb)
 

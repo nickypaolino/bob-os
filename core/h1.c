@@ -3,6 +3,7 @@
  * universal architecture with zero unaligned word reads. */
 #include "internal.h"
 #include "seq.h"
+#include "drums.h"
 
 /* Legacy 14-instrument (v10/v11, post-BARD removal) -> V08 9-machine mapping (Section 4.2):
  *  0 COZY   -> VA-POLY   | 1 ORBIT  -> VA-POLY   | 2 KOI    -> WAVE-SCW | 3 HAUNT -> DUB-CHORD
@@ -16,14 +17,14 @@ static const uint8_t LEGACY_TO_V08[H1_OLD_NINST] = {
     MACH_DUB_CHORD, /* 3: HAUNT */
     MACH_DUB_CHORD, /* 4: TIDE */
     MACH_WAVE_SCW,  /* 5: PIP */
-    MACH_BD_ANALOG, /* 6: BONK */
+    MACH_KICK,     /* 6: BONK */
     MACH_WAVE_SCW,  /* 7: URCHIN */
     MACH_WAVE_SCW,  /* 8: TWANG */
     MACH_BASS_303,  /* 9: LAVA */
     MACH_FM_4OP,    /* 10: KNOT */
     MACH_BASS_303,  /* 11: INK */
     MACH_FM_4OP,    /* 12: TURBO */
-    MACH_HH_METAL   /* 13: TILT */
+    MACH_PERC   /* 13: TILT */
 };
 
 SMALL uint8_t v08_migrate_inst(uint8_t old_inst)
@@ -31,7 +32,12 @@ SMALL uint8_t v08_migrate_inst(uint8_t old_inst)
     return old_inst < H1_OLD_NINST ? LEGACY_TO_V08[old_inst] : MACH_DT_SMP;
 }
 
-SMALL void strip_default(TrackStrip *ts, int inst)
+SMALL void strip_algo(TrackStrip *ts, int inst, int algo)
+{
+    if (DR_IS(inst)) dr_strip_default(ts, inst, algo);
+}
+
+SMALL void strip_default(TrackStrip *ts, int inst, int algo)
 {
     int i;
     const InstDef *def;
@@ -46,6 +52,7 @@ SMALL void strip_default(TrackStrip *ts, int inst)
         ts->lfo[i] = def->def.lfo[i];
     }
     ts->lfo_mode = LFO_FREE;
+    strip_algo(ts, inst, algo);
 }
 
 SMALL void knobs_default(int inst, int algo)
@@ -55,7 +62,7 @@ SMALL void knobs_default(int inst, int algo)
     for (a = 0; a < NALGO; a++)
         if (algo < 0 || a == algo)
             for (k = 0; k < 4; k++)
-                KNOBS(inst, a)[k] = insts[inst]->def.knob0[k];
+                KNOBS(inst, a)[k] = DR_IS(inst) && a < NALGOS(inst) ? dr_algo(inst, a)->k[k].def : insts[inst]->def.knob0[k];
 }
 
 SMALL static void inst_default(int i)
@@ -108,7 +115,7 @@ SMALL static void defaults(void)
     for (i = 0; i < NINST; i++)
         inst_default(i);
     for (i = 0; i < NTRK; i++)
-        strip_default(&st.trk[i], MACH_DT_SMP);
+        strip_default(&st.trk[i], MACH_DT_SMP, 0);
 }
 
 uint8_t opt[NOPT];
@@ -176,7 +183,7 @@ typedef char v8_is_3160_bytes[H1_VERSION_8_SIZE == 3160u ? 1 : -1];
 typedef char v10_is_3344_bytes[H1_VERSION_10_SIZE == 3344u ? 1 : -1];
 typedef char old_head_is_the_same[offsetof(H1Old, ip) == offsetof(H1State, ip) ? 1 : -1];
 typedef char v11_head_is_the_same[offsetof(H1V11, knob) == offsetof(H1State, knob) ? 1 : -1];
-typedef char the_slots_hold_the_instruments[NINST <= NSLOT && NSLOT * NALGO < 255 ? 1 : -1];
+typedef char the_slots_hold_the_instruments[NINST <= NSLOT && NINST * NALGO < 255 ? 1 : -1];
 typedef char v12_fits_a_store_object[sizeof(H1State) <= 3840u ? 1 : -1];
 
 SMALL static void bytes(void *to, const uint8_t *from, uint32_t n)
@@ -314,6 +321,7 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
 {
     static const char *const SCW[4] = {"TUNE", "DETUNE", "SUB", "BIT"};
     if (inst == MACH_DT_SMP && dtsmp_sample_is_scw(algo)) return SCW[k & 3];
+    if (DR_IS(inst)) return dr_knob_name(inst, algo, k);
     return insts[inst < NINST ? inst : 0]->knob[k & 3];
 }
 
@@ -323,6 +331,8 @@ SMALL const char *h1_algo_name(int inst, int a)
         return "";
     if (inst == MACH_DT_SMP)
         return dtsmp_sample_name(a);
+    if (DR_IS(inst))
+        return dr_algo(inst, a)->name;
     return insts[inst]->algo[a];
 }
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }

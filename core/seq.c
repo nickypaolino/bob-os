@@ -18,29 +18,17 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* Default 8-track Showcase Boot Kit (all V08 machines ready on boot!):
- *  T1: KICK (909)      T2: SNARE (909 SD)  T3: METAL (808 CH, chokes T4) T4: SAMPLER (043 909 OH)
- *  T5: BASS303 (303 SAW) T6: VA-POLY (JUNO SAW) T7: DUBCHRD (MINOR 7)   T8: FM-4OP (2X2 EPNO) */
-static const uint8_t DEF_INST[SQ_NTRK] = {
-    MACH_BD_ANALOG, MACH_SD_CLAP, MACH_HH_METAL, MACH_DT_SMP,
-    MACH_BASS_303,  MACH_VA_POLY, MACH_DUB_CHORD, MACH_FM_4OP
+/* The kit at switch-on: warehouse techno on X0X's 909 */
+static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
+    {MACH_KICK,      0, 92},                     /* 909 */
+    {MACH_CLAP,      0, 84},                     /* 909 */
+    {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
+    {MACH_HATS,      1, 74},                     /* 909 OPEN */
+    {MACH_BASS_303,  0, 82},                     /* SAW RAT */
+    {MACH_KICK,      2, 74},                     /* RUMBLE */
+    {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
+    {MACH_DUB_CHORD, 0, 76},                     /* MINOR 7 */
 };
-static const uint8_t DEF_ALGO[SQ_NTRK] = {
-    0,   /* KICK: 909 */
-    0,   /* SNARE: 909 SD */
-    0,   /* METAL: 808 CH */
-    42,  /* SAMPLER: 043 909 OH */
-    0,   /* BASS303: 303 SAW */
-    0,   /* VA-POLY: JUNO SAW */
-    0,   /* DUBCHRD: MINOR 7 */
-    1    /* FM-4OP: 2X2 EPNO */
-};
-static const uint8_t DEF_DRUM_BUS[SQ_NTRK] = {1, 1, 1, 1, 0, 0, 0, 0};
-static const uint8_t DEF_VMODE[SQ_NTRK] = {
-    VMODE_MONO, VMODE_MONO, VMODE_MONO, VMODE_MONO,
-    VMODE_MONO_LEGATO, VMODE_POLY, VMODE_CHORD1, VMODE_POLY
-};
-static const uint8_t DEF_LEVEL[SQ_NTRK] = {92, 86, 74, 70, 86, 80, 82, 78};
 
 /* 5-slot atomic pattern pool + undo + Euclid (per-track: 4 * 8 * 4 = 128 B!) */
 static SeqPat   pat_pool[SQ_NPAT + 1] H1_POOL;
@@ -150,18 +138,16 @@ SMALL static void pat_init_defaults(SeqPat *p)
     p->choke_flags = 1u;                         /* choke_34 ON by default (T3 CH chokes T4 OH) */
     for (t = 0; t < SQ_NTRK; t++) {
         SeqTrack *tr = &p->trk[t];
-        tr->inst = DEF_INST[t];
-        tr->algo = DEF_ALGO[t];
-        tr->drum_bus = DEF_DRUM_BUS[t];
-        tr->vmode = DEF_VMODE[t];
+        tr->inst = DEF_KIT[t][0];
+        tr->algo = DEF_KIT[t][1];
+        tr->drum_bus = mach_meta[tr->inst].def_drum_bus;
+        tr->vmode = mach_meta[tr->inst].def_vmode;
         tr->len = 16;
         tr->speed = SQ_SPD_1;
-        tr->level = DEF_LEVEL[t];
+        tr->level = DEF_KIT[t][2];
         tr->pan = 0;
-        strip_default(&tr->strip, tr->inst);
-        /* Musical send defaults for Dub Chord & FM E.Piano (without clobbering M3 machine TrackStrips!) */
-        if (t == 6) { tr->rev_send = 32; tr->del_send = 38; }
-        else if (t == 7) { tr->rev_send = 24; }
+        strip_default(&tr->strip, tr->inst, tr->algo);
+        if (tr->inst == MACH_DUB_CHORD) { tr->rev_send = 32; tr->del_send = 38; }
         for (s = 0; s < SQ_NSTEP; s++)
             tr->step_idx[s] = SQ_STEP_NONE;
     }
@@ -284,7 +270,7 @@ static inline void sync_snapshots(void)
     }
 }
 
-/* Helper for M4.2 curated factory showcase patterns (PAT B, C, D — PAT A stays 100% clean first-open blank!) */
+/* The demo patterns, B, C and D (A opens empty) */
 SMALL static void demo_put(SeqPat *p, uint8_t trk, uint8_t step, uint8_t note, uint8_t vel, uint8_t len, uint8_t flags)
 {
     SeqStep *s = seq_step_get_mut(p, trk, step);
@@ -294,88 +280,73 @@ SMALL static void demo_put(SeqPat *p, uint8_t trk, uint8_t step, uint8_t note, u
     s->vel = vel;
     s->len = len;
 }
+/* one bar of a drum: a velocity for each step where the text has a digit, 9 the loudest */
+SMALL static void demo_row(SeqPat *p, uint8_t trk, const char *row)
+{
+    int i;
+    for (i = 0; row[i]; i++)
+        if (row[i] != '.') demo_put(p, trk, (uint8_t)i, 60, (uint8_t)(row[i] == '9' ? 127 : 14 * (row[i] - '0')), 4, 0);
+}
+/* one bar of the 303: {note or 0, flags} */
+SMALL static void demo_acid(SeqPat *p, uint8_t trk, const uint8_t row[16][2])
+{
+    int i;
+    for (i = 0; i < 16; i++)
+        if (row[i][0]) demo_put(p, trk, (uint8_t)i, row[i][0], (row[i][1] & SQF_ACC) ? 127 : 96, 4, row[i][1]);
+}
 
 SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
 {
-    int i;
-    if (pat_idx == 1) {
-        /* PAT B: Berlin Rumble Techno (16 steps — HARD Kick + 909 Clap + Choked Hats + 303 Acid + Dub Min7!) */
-        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 3);   /* HARD techno kick */
-        seq_track_set_inst(p, 1, MACH_SD_CLAP,   2);   /* 909 CLAP */
-        p->trk[4].strip.src[1] = 32; p->trk[4].strip.src[2] = 74; p->trk[4].strip.src[3] = 76;
-        for (i = 0; i < 16; i += 4) demo_put(p, 0, (uint8_t)i, 60, 127, 4, 0);
-        demo_put(p, 1, 4, 60, 120, 4, 0); demo_put(p, 1, 12, 60, 124, 4, 0);
-        for (i = 0; i < 16; i += 2)
-            if ((i & 3) == 0) demo_put(p, 2, (uint8_t)i, 60, 88, 4, 0);
-            else              demo_put(p, 3, (uint8_t)i, 60, 108, 4, 0);
-        demo_put(p, 2, 7, 60, 96, 4, 0); demo_put(p, 2, 15, 60, 102, 4, 0);
-        /* Acid 303 bassline with Slide + Accent */
-        demo_put(p, 4,  0, 36, 127, 4, SQF_ACC);
-        demo_put(p, 4,  3, 36,  96, 4, 0);
-        demo_put(p, 4,  6, 39, 100, 6, SQF_SLIDE);
-        demo_put(p, 4, 10, 43, 127, 4, SQF_ACC);
-        demo_put(p, 4, 14, 34, 100, 6, SQF_SLIDE);
-        /* Dub Min7 chord stabs */
-        demo_put(p, 6,  2, 60, 112, 6, 0);
-        demo_put(p, 6, 11, 58, 104, 6, 0);
-    } else if (pat_idx == 2) {
-        /* PAT C: 303 Acid & Classic House Chords (909 Kick + 808 Clap w/ Retrig + Ring Hat + 303 SQR + M1 Organ!) */
-        seq_track_set_inst(p, 1, MACH_SD_CLAP,   3);   /* 808 CLAP */
-        seq_track_set_inst(p, 2, MACH_HH_METAL,  2);   /* RING HAT */
-        seq_track_set_inst(p, 4, MACH_BASS_303,  1);   /* 303 SQR */
-        seq_track_set_inst(p, 6, MACH_DUB_CHORD, 6);   /* M1 ORGAN */
-        p->trk[4].strip.src[1] = 28; p->trk[4].strip.src[2] = 84; p->trk[4].strip.src[3] = 80;
-        for (i = 0; i < 16; i += 4) demo_put(p, 0, (uint8_t)i, 60, 127, 4, 0);
-        demo_put(p, 1, 4, 60, 118, 4, 0); demo_put(p, 1, 12, 60, 124, 4, 0);
-        demo_put(p, 1, 15, 60, 115, 4, 0);
-        seq_lock_set(p, 1, 15, SQLP_RETRIG, (uint8_t)((2u << 6) | (1u << 3) | 2u)); /* 1/16 X2 DN */
-        for (i = 0; i < 16; i += 2) demo_put(p, 2, (uint8_t)i, 60, (i & 2) ? 112 : 76, 4, 0);
-        demo_put(p, 4,  0, 41, 127, 4, SQF_ACC);
-        demo_put(p, 4,  2, 53, 104, 6, SQF_SLIDE);
-        demo_put(p, 4,  4, 44,  96, 4, 0);
-        demo_put(p, 4,  6, 48, 127, 4, SQF_ACC);
-        demo_put(p, 4,  8, 41, 100, 4, 0);
-        demo_put(p, 4, 11, 51, 104, 6, SQF_SLIDE);
-        demo_put(p, 4, 14, 48, 127, 4, SQF_ACC);
-        /* Classic House Organ chord rhythm */
-        demo_put(p, 6,  0, 60, 114, 4, 0);
-        demo_put(p, 6,  3, 63, 110, 4, 0);
-        demo_put(p, 6,  6, 60, 108, 4, 0);
-        demo_put(p, 6, 10, 58, 112, 4, 0);
-        demo_put(p, 6, 14, 55, 106, 4, 0);
-    } else if (pat_idx == 3) {
-        /* PAT D: Electro FM & Wave Showcase (808 + Electro Snare + Cowbell + PERC Tom/Zap + Juno + FM/Wave!) */
-        seq_track_set_inst(p, 0, MACH_BD_ANALOG, 1);   /* 808 */
-        seq_track_set_inst(p, 1, MACH_SD_CLAP,   5);   /* ELECTRO */
-        seq_track_set_inst(p, 2, MACH_HH_METAL,  5);   /* 808 COWBELL */
-        seq_track_set_inst(p, 3, MACH_PERC,      6);   /* ELECTRO ZAP */
-        seq_track_set_inst(p, 6, MACH_WAVE_SCW,  2);   /* PPG DIGITAL */
-        seq_track_set_inst(p, 7, MACH_FM_4OP,    2);   /* FM BELL PLUCK */
-        demo_put(p, 0,  0, 60, 127, 4, 0);
-        demo_put(p, 0,  6, 60, 120, 4, 0);
-        demo_put(p, 0, 10, 60, 124, 4, 0);
-        demo_put(p, 1,  4, 60, 122, 4, 0);
-        demo_put(p, 1, 12, 60, 126, 4, 0);
-        demo_put(p, 2,  2, 60, 102, 4, 0);
-        demo_put(p, 2,  7, 60,  94, 4, 0);
-        demo_put(p, 2, 10, 60, 108, 4, 0);
-        demo_put(p, 2, 14, 60,  98, 4, 0);
-        /* Warm stereo Juno chord pads on T6 */
+    static const uint8_t ACID_B[16][2] = {
+        {33, SQF_ACC}, {0, 0}, {33, 0}, {45, SQF_SLIDE}, {33, 0}, {0, 0}, {36, SQF_ACC}, {33, SQF_SLIDE},
+        {0, 0}, {33, 0}, {45, SQF_ACC}, {0, 0}, {33, 0}, {31, 0}, {43, SQF_SLIDE}, {33, SQF_ACC}};
+    static const uint8_t ACID_C[16][2] = {
+        {36, SQF_ACC}, {48, SQF_SLIDE}, {36, 0}, {39, SQF_ACC}, {36, 0}, {36, 0}, {51, SQF_ACC | SQF_SLIDE}, {48, SQF_SLIDE},
+        {36, 0}, {0, 0}, {43, SQF_ACC}, {46, SQF_SLIDE}, {36, 0}, {34, SQF_ACC}, {46, SQF_SLIDE}, {48, SQF_ACC}};
+    if (pat_idx == 1) {                          /* B: warehouse. The switch-on kit: 909, rumble, acid */
+        demo_row(p, 0, "9...9...9...9...");
+        demo_row(p, 1, "....8.......8...");
+        demo_row(p, 2, "7.4.7.4.7.4.7.46");
+        demo_row(p, 3, "..8...8...8...8.");
+        demo_acid(p, 4, ACID_B);
+        demo_row(p, 5, "9...9...9...9...");
+        demo_row(p, 6, "..5...5...5...5.");
+        demo_put(p, 7, 3, 57, 104, 4, 0); demo_put(p, 7, 11, 55, 96, 4, 0);
+    } else if (pat_idx == 2) {                   /* C: acid. 808 kick, 606 hats, the square 303 */
+        seq_track_set_inst(p, 0, MACH_KICK, 1);
+        seq_track_set_inst(p, 1, MACH_CLAP, 1);
+        seq_track_set_inst(p, 2, MACH_HATS, 4);
+        seq_track_set_inst(p, 3, MACH_HATS, 5);
+        seq_track_set_inst(p, 4, MACH_BASS_303, 1);
+        seq_track_set_inst(p, 5, MACH_PERC, 4);  /* 808 COWBELL */
+        seq_track_set_inst(p, 6, MACH_SNARE, 1); /* 808 */
+        demo_row(p, 0, "9...9...9...9..6");
+        demo_row(p, 1, "....8.......8...");
+        demo_row(p, 2, "8484848484848484");
+        demo_row(p, 3, "..8...8...8...8.");
+        demo_acid(p, 4, ACID_C);
+        demo_row(p, 5, "...6..6....6....");
+        demo_row(p, 6, ".......5.....5..");
+    } else if (pat_idx == 3) {                   /* D: eight different sources at once */
+        seq_track_set_inst(p, 0, MACH_KICK, 4);  /* ROTTERDAM */
+        seq_track_set_inst(p, 1, MACH_SNARE, 9); /* GATED 80S */
+        seq_track_set_inst(p, 2, MACH_HATS, 7);  /* RING MOD */
+        seq_track_set_inst(p, 3, MACH_CYMBAL, 5);/* RIDE MODEL */
+        seq_track_set_inst(p, 5, MACH_TOM, 7);   /* SIMMONS */
+        seq_track_set_inst(p, 6, MACH_PERC, 14); /* GONG */
+        seq_track_set_inst(p, 7, MACH_VA_POLY, 0);
+        demo_row(p, 0, "9...9...9...9...");
+        demo_row(p, 1, "....9.......9...");
+        demo_row(p, 2, "7577757775777577");
+        demo_row(p, 3, "8.......6.......");
+        demo_acid(p, 4, ACID_B);
+        demo_row(p, 5, ".........7.76.8.");
+        demo_row(p, 6, "..7.....6.......");
         {
-            SeqStep *c0 = seq_step_get_mut(p, 5, 0);
-            SeqStep *c1 = seq_step_get_mut(p, 5, 8);
-            if (c0) { c0->flags = SQF_NOTE; c0->notes[0] = 61; c0->notes[1] = 64; c0->notes[2] = 68; c0->vel = 100; c0->len = 28; }
-            if (c1) { c1->flags = SQF_NOTE; c1->notes[0] = 59; c1->notes[1] = 63; c1->notes[2] = 66; c1->vel = 100; c1->len = 28; }
+            SeqStep *c0 = seq_step_get_mut(p, 7, 0), *c1 = seq_step_get_mut(p, 7, 8);
+            if (c0) { c0->flags = SQF_NOTE; c0->notes[0] = 58; c0->notes[1] = 61; c0->notes[2] = 65; c0->vel = 96; c0->len = 28; }
+            if (c1) { c1->flags = SQF_NOTE; c1->notes[0] = 56; c1->notes[1] = 60; c1->notes[2] = 63; c1->vel = 96; c1->len = 28; }
         }
-        /* Glassy FM Bell & PPG Wave electro melody */
-        demo_put(p, 7,  0, 72, 106, 4, 0);
-        demo_put(p, 7,  3, 67,  98, 4, 0);
-        demo_put(p, 7,  6, 75, 104, 4, 0);
-        demo_put(p, 7,  8, 70, 100, 4, 0);
-        demo_put(p, 7, 11, 65,  96, 4, 0);
-        demo_put(p, 7, 14, 74, 108, 4, 0);
-        demo_put(p, 6,  0, 48,  92, 8, 0);
-        demo_put(p, 6,  8, 46,  92, 8, 0);
     }
 }
 
@@ -548,9 +519,11 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
                     seq_step_clear(pat, trk, (uint8_t)s);
             }
         }
-        strip_default(&tr->strip, inst);
+        strip_default(&tr->strip, inst, algo < NALGOS(inst) ? algo : 0);
         tr->vmode = mach_meta[inst].def_vmode;
         tr->drum_bus = mach_meta[inst].def_drum_bus;
+    } else if (tr->algo != algo && algo < NALGOS(inst)) {
+        strip_algo(&tr->strip, inst, algo);
     }
     {
         int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));

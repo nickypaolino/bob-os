@@ -11,6 +11,7 @@
 #include "internal.h"
 #include "dsp.h"
 #include "seq.h"
+#include "drums.h"
 
 void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
@@ -347,8 +348,8 @@ static void track_touch(int t, f32 bpm)
 /* ---- Unified 16-Voice Allocator (Section 4.1) ----------------------------------------- */
 static int is_hat_track(const SeqTrack *tr)
 {
-    if (tr->inst == MACH_HH_METAL)
-        return tr->algo <= 2u;                   /* 808 CH, 808 OH, RING HAT */
+    if (tr->inst == MACH_HATS)
+        return 1;
     if (tr->inst == MACH_DT_SMP) {
         uint8_t cat = dtsmp_sample_cat(tr->algo);
         return cat == SMP_CAT_CH || cat == SMP_CAT_OH;
@@ -357,6 +358,26 @@ static int is_hat_track(const SeqTrack *tr)
 }
 
 #define V_SEQ 2
+static int8_t fire_slide = -1;                   /* a step being played: its SLIDE; -1: a hand's note */
+
+static uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
+{
+    return tr->inst == inst && tr->algo == algo ? tr->strip.amp[DR_AMP_TYPE] : dr_algo(inst, algo)->type;
+}
+
+/* The 303's own panel: SRC K1..K4 as the voice has them, and the AMP page's ACCENT, ACCENT DECAY, SLIDE and DRIVE
+ * (its default ones when a step borrows the 303 on another machine's track) */
+static void b303_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
+{
+    const uint8_t *p = tr->inst == MACH_BASS_303 ? tr->strip.amp : mach_meta[MACH_BASS_303].def_amp;
+    f32 a[4];
+    int i;
+    for (i = 0; i < 4; i++) a[i] = (f32)p[i] * 0.01f;
+    if (lk[SQLP_DECAY] <= 100u) a[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+    if (lk[SQLP_DRIVE] <= 100u) a[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
+    b303_panel(t, k, a, algo, trun[t].bend);
+}
+
 static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
 {
     const SeqPat *pat = trk_pat();
@@ -370,7 +391,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     uint8_t vt = (seq == V_SEQ) ? (uint8_t)(VT_SEQ | t) : (uint8_t)t;
     Voice *v = 0;
     f32 was;
-    int i, j, active_n = 0;
+    int i, j, active_n = 0, own, ring = 0, cont = 0, slide = 0;
 
     if (note < 0 || note > 127 || inst < 0 || inst >= NINST)
         return;
@@ -407,7 +428,9 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     }
 
     /* 1. MONO_LEGATO held glide: slides reliably whenever first note is held (even if AD decay dipped!) */
-    if (vmode == VMODE_MONO_LEGATO) {
+    own = TRK_OWN(inst);
+    if (DR_IS(inst)) { drum_bus = 1; vmode = VMODE_MONO; }
+    if (vmode == VMODE_MONO_LEGATO && !own) {
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage > 0 && voices[i].gate && (voices[i].trk & 7u) == (uint8_t)t) {
                 Voice *pv = &voices[i];
@@ -447,7 +470,17 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         }
 
         /* Priority 1: MONO / CHORD1 track voice management; POLY 8-voice per-track cap keeps 8 slots free for drums+bass! */
-        if (vmode == VMODE_MONO || vmode == VMODE_MONO_LEGATO || vmode == VMODE_CHORD1) {
+        if (own) {
+            /* A drum or a 303 lives in its track, so its voice is used again and the hit lands on what still sounds */
+            for (i = 0; i < NVOICE; i++)
+                if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t) {
+                    if (!v && TRK_OWN(PART_INST(voices[i].part))) v = &voices[i];
+                    else { voices[i].gate = 0; voices[i].stage = 4; sq_drum_cut[i] = 1u; }
+                }
+            ring = v && dr_same(t, inst, sample);
+            cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS_303 || tr->strip.amp[0] == 0u);
+            slide = fire_slide >= 0 ? fire_slide : (v && v->gate && vmode == VMODE_MONO_LEGATO);
+        } else if (vmode == VMODE_MONO || vmode == VMODE_MONO_LEGATO || vmode == VMODE_CHORD1) {
             if (drum_bus) {
                 Voice *fading = 0, *sounding = 0;
                 for (i = 0; i < NVOICE; i++)
@@ -542,19 +575,28 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     was = v->stage ? v->last : 0.0f;
     {
         uint32_t serial = v->serial;
-        uint8_t idx = v->idx, *p = (uint8_t *)v;
+        uint8_t idx = v->idx, *p = (uint8_t *)v, ft = v->flags;
+        f32 keep[8] = {v->flt_s[0], v->flt_s[1], v->flt_s[2], v->flt_s[3], v->flt_g, v->flt_k, v->vlp[0], v->vlp[1]};
+        f32 tail0 = v->tail;
         for (j = 0; j < (int)sizeof(Voice); j++)
             p[j] = 0;
         v->serial = serial;
         v->idx = idx;
+        v->flags = (uint8_t)(7u << VF_FTYPE_SHIFT);  /* uninitialized filter-type tag */
+        if (ring) {                              /* the same sound goes on: so does its filter */
+            for (j = 0; j < 4; j++) v->flt_s[j] = keep[j];
+            v->flt_g = keep[4]; v->flt_k = keep[5]; v->vlp[0] = keep[6]; v->vlp[1] = keep[7];
+            v->flags = (uint8_t)(ft & (VF_FTYPE_MASK | VF_DJ_HP));
+            v->flags2 = 1u;
+        }
+        if (cont) v->tail = tail0;
     }
     v->last = was;
-    v->declick = was != 0.0f;
+    v->declick = was != 0.0f && !cont;
     v->part = (uint8_t)part;
     v->sample = (uint8_t)sample;
     v->seq = (uint8_t)seq;
     v->trk = vt;
-    v->flags = (uint8_t)(7u << VF_FTYPE_SHIFT);  /* uninitialized filter-type tag */
     if (mach_meta[inst].protect) v->flags |= VF_PROTECT;
     if (drum_bus) v->flags |= VF_DRUM_BUS;
     sq_gate[v->idx] = 0u;
@@ -574,7 +616,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     v->env = 0.0f;
     v->env_prev = 0.0f;
     v->age = 0.0f;
-    v_gain_ok[v->idx] = 0u;
+    if (!cont) v_gain_ok[v->idx] = 0u;
     v_lk_ok[v->idx] = 0u;
     v->stamp = ++stamp_ctr;
     /* Balanced Stereo Placement: Bass/Mono/Drums/DubChord sit 100% dead-center (0.0);
@@ -600,6 +642,14 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         nb.algo = sample;
         for (j = 0; j < 4; j++)
             nb.k[j] = (f32)(voice_lk[v->idx][j] != 0xFFu ? voice_lk[v->idx][j] : tr->strip.src[j]) * 0.01f;
+        if (own)                                 /* the LFO on a knob, as it stands at this hit */
+            for (j = 0; j < 4; j++) nb.k[j] = sat(nb.k[j] + (trun[t].b.k[j] - trun[t].src_s[j]));
+        if (inst == MACH_BASS_303) {
+            v->vamp = v->vk = 1.0f;              /* a 303 has no velocity, only its accent */
+            b303_open(t, ring);
+            b303_set(t, tr, nb.k, voice_lk[v->idx], sample);
+            b303_hit(t, note, vel >= 115, slide);
+        }
         insts[inst]->note(v, &nb);
     }
     v->serial++;
@@ -632,7 +682,7 @@ static void voice_on(int note, int vel)
 {
     int t = (int)(st.active_trk & 7u);
     const SeqTrack *tr = &trk_pat()->trk[t];
-    voice_on_part(note, PART(tr->inst, tr->algo & 7u), 0, vel, t, (int)tr->algo);
+    voice_on_part(note, PART(tr->inst, tr->algo), 0, vel, t, (int)tr->algo);
 }
 
 static void voice_off(int note)
@@ -908,7 +958,7 @@ static void live_roll_audio_tick(f32 bpm)
         trk_ftype_ov[t] = 0xFFu;
         trk_fenv_ov[t] = 0xFFu;
         for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
-        voice_on_part(60, PART(tr->inst, tr->algo & 7u), V_SEQ, iclamp(v, 1, 127), t, (int)tr->algo);
+        voice_on_part(60, PART(tr->inst, tr->algo), V_SEQ, iclamp(v, 1, 127), t, (int)tr->algo);
         for (vi = 0; vi < NVOICE; vi++)
             if (voices[vi].stage && voices[vi].gate && voices[vi].seq == V_SEQ &&
                 (voices[vi].trk & 7u) == (uint8_t)t) {
@@ -1131,14 +1181,13 @@ static void handle(uint32_t e)
             int k, vi;
             note_trk = (int8_t)t;
             for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
-            for (k = 0; k < 4; k++) trk_lk[t][k] = sp->src[k];
+            sound_preset_src(sp, trk_lk[t], &trk_lk[t][SQLP_DRIVE]);
             trk_lk[t][SQLP_CUTOFF] = sp->flt[0];
             trk_lk[t][SQLP_RESO]   = sp->flt[1];
             trk_fenv_ov[t]         = sp->flt[2];
             trk_ftype_ov[t]        = sp->flt[3] < FLT_NTYPES ? sp->flt[3] : FLT_LP2;
             trk_lk[t][SQLP_DECAY]  = sp->amp_dec;
-            trk_lk[t][SQLP_DRIVE]  = sp->amp_drv;
-            voice_on_part(60, PART(inst, algo & 7), V_SEQ, 127, t, algo);
+            voice_on_part(60, PART(inst, algo), V_SEQ, 127, t, algo);
             for (vi = 0; vi < NVOICE; vi++)
                 if (voices[vi].stage && voices[vi].gate && voices[vi].seq == V_SEQ &&
                     (voices[vi].trk & 7u) == (uint8_t)t) {
@@ -1190,16 +1239,21 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 const SoundPreset *sp = &sound_pool[pid];
                 fire_inst = sp->inst < NINST ? sp->inst : MACH_DT_SMP;
                 sample_ov = sp->algo < NALGOS(fire_inst) ? (int)sp->algo : 0;
-                for (i = 0; i < 4; i++) trk_lk[ev->trk][i] = sp->src[i];
+                sound_preset_src(sp, trk_lk[ev->trk], &trk_lk[ev->trk][SQLP_DRIVE]);
                 trk_lk[ev->trk][SQLP_CUTOFF] = sp->flt[0];
                 trk_lk[ev->trk][SQLP_RESO]   = sp->flt[1];
                 trk_fenv_ov[ev->trk]         = sp->flt[2];
                 trk_ftype_ov[ev->trk]        = sp->flt[3] < FLT_NTYPES ? sp->flt[3] : FLT_LP2;
                 trk_lk[ev->trk][SQLP_DECAY]  = sp->amp_dec;
-                trk_lk[ev->trk][SQLP_DRIVE]  = sp->amp_drv;
             }
         } else if (lk->sound_slot != 0xFFu && lk->sound_slot < NALGOS(tr->inst)) {
             sample_ov = (int)lk->sound_slot;
+            if (DR_IS(tr->inst) && lk->sound_slot != tr->algo) {     /* another drum, with its own settings */
+                TrackStrip d;
+                dr_strip_default(&d, tr->inst, sample_ov);
+                for (i = 0; i < 4; i++) trk_lk[ev->trk][i] = d.src[i];
+                trk_lk[ev->trk][SQLP_DRIVE] = d.amp[3];
+            }
         }
         /* Explicit step P-locks override both TrackStrip and Sound Pool preset defaults */
         for (i = 0; i < 4; i++)
@@ -1233,13 +1287,20 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         return;
     }
 
-    part = PART(fire_inst, (sample_ov >= 0 ? sample_ov : (int)tr->algo) & 7);
+    part = PART(fire_inst, sample_ov >= 0 ? sample_ov : (int)tr->algo);
     trk_fires[ev->trk]++;
     skip = seq_skip_get(ev->trk, ev->step, ev->master_tick);
     gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *
                          (60.0f / (f32)iclamp(st.glo[0], 40, 240) * 0.25f) * SR);
     gframes = gframes * seq_speed_ticks(tr->speed) / (uint32_t)SQ_PPQ16;
     if (gframes < CTRL) gframes = CTRL;
+    if (fire_inst == MACH_BASS_303 && ev->vel_ov == (ev->st->flags & SQF_ACC ? 127u : 0u)) {
+        /* the note before a SLIDE is held into it, as on the machine */
+        uint32_t len = ev->st->len ? ev->st->len : 4u, tl = tr->len ? tr->len : 16u;
+        const SeqStep *nx = seq_step_get(pat, ev->trk, (uint8_t)((ev->step + (len + 3u) / 4u) % tl));
+        if (nx && (nx->flags & (SQF_NOTE | SQF_SLIDE)) == (SQF_NOTE | SQF_SLIDE))
+            gframes += gframes * 4u / len;
+    }
 
     for (i = 0; i < SQ_NPOLY; i++) {
         uint8_t nv = ev->st->notes[i];
@@ -1247,7 +1308,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         if (!nv || (skip >> i & 1u)) continue;
         note = (int)nv - 1;
         if (ui_seq_note_held(part, ev->trk, note)) continue;
-        if (i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
+        if (!TRK_OWN(fire_inst) && i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
             for (t = 0; t < NVOICE; t++) {
                 Voice *pv = &voices[t];
                 if (pv->stage && pv->seq == V_SEQ && (pv->trk & 7u) == ev->trk &&
@@ -1273,7 +1334,9 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             }
             if (t < NVOICE) continue;
         }
+        fire_slide = (int8_t)(ev->slide && ev->ratchet_idx == 0u);
         voice_on_part(note, part, V_SEQ, fire_vel, ev->trk, sample_ov);
+        fire_slide = -1;
         for (t = 0; t < NVOICE; t++)
             if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ &&
                 voices[t].note == note && (voices[t].trk & 7u) == ev->trk) {
@@ -1292,6 +1355,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 }
             }
         if (i == 0) sq_prev_note[ev->trk] = nv;
+        if (TRK_OWN(fire_inst)) break;           /* one voice: one note */
     }
     note_trk = -1;
 }
@@ -1329,6 +1393,9 @@ SMALL f32 eng_sc_gr(void) { return sc.amount > 0.0f ? fx_sc_gr() : 1.0f; }
 
 /* ---- Dual-Core Voice Execution (.c1_text, ZERO XIP reads, ZERO bare <math.h>) --------- */
 static f32 vt[NVOICE][CTRL];
+#ifdef H1_FUZZ
+f32 *eng_test_voice(int i) { return vt[i]; }     /* (tests/v08_drums.c) */
+#endif
 static Blk vblk[NVOICE];
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
 static int (*c2_wait)(void);
@@ -1503,7 +1570,15 @@ static H1_RAM_DSP void voice_block(int i)
     Voice *v = &voices[i];
     const VJob *j = &vj_tab[i];
     f32 e0 = v->env;
-    if (j->fast_atk) {
+    if (j->drum == 2u && !sq_drum_cut[i]) {      /* the 303 opens and closes itself */
+        e0 = 1.0f;
+        v->env = 1.0f;
+        if (v->stage == 1) v->stage = 2;
+    } else if (j->drum && v->stage == 1 && j->fast_atk) {
+        e0 = 1.0f;                               /* a drum starts as its source does */
+        v->env = 1.0f;
+        v->stage = 2;
+    } else if (j->fast_atk) {
         /* P2-10: one-shot drums at ATK=0 open immediately on block 0 w/ 12-sample (~0.27 ms) de-click ramp */
         e0 = 1.0f;
         v->env = 1.0f;
@@ -1534,7 +1609,7 @@ static H1_RAM_DSP void voice_block(int i)
     v->pitch += (v->target - v->pitch) * (v->glide ? j->kslide : j->kg);
     j->render(v, j->b, vt[i], CTRL);
     voice_channel_strip(v, j, vt[i], CTRL);
-    if (j->fast_atk) {
+    if (j->fast_atk && !j->drum) {
         int f;
         for (f = 0; f < 12; f++)
             vt[i][f] *= (f32)(f + 1) * (1.0f / 12.0f);
@@ -1671,6 +1746,7 @@ static void block(f32 *L, f32 *R)
         fast_rel = (nact > vcap) || (load_s > 78.0f);
     }
 
+    dr_block_begin(CTRL);
     /* Core-0 voice job preparation + ADPCM/SCW/WAVE SRAM prefetch (BEFORE c2_run!) */
     wave_prefetch_begin();
     for (i = 0; i < NVOICE; i++) {
@@ -1710,6 +1786,14 @@ static void block(f32 *L, f32 *R)
             vj_tab[i].kd = r->kd;
         }
         vj_tab[i].kr = r->kr;
+        vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS_303 ? 2u : 0u;
+        if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
+            vj_tab[i].kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
+        }
+        if (vj_tab[i].drum == 1u && tp->trk[t].inst == MACH_BASS_303) {      /* (and its ATK is ACCENT) */
+            vj_tab[i].att = 1.0f;
+            vj_tab[i].fast_atk = (uint8_t)(v->stage == 1);
+        }
         vj_tab[i].kg = kg;
         vj_tab[i].kslide = kslide;
         vj_tab[i].dt = dt;
@@ -1724,6 +1808,11 @@ static void block(f32 *L, f32 *R)
         vj_tab[i].flt_type = voice_ftype_ov[i] < FLT_NTYPES ? voice_ftype_ov[i]
                                                             : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
         vj_tab[i].drive = voice_lk[i][SQLP_DRIVE] <= 100u ? (f32)voice_lk[i][SQLP_DRIVE] * 0.01f : r->drv_s;
+        if (vj_tab[i].drum) {                    /* DRIVE is the source's own */
+            if (inst == MACH_BASS_303) b303_set(t, &tp->trk[t], vblk[i].k, voice_lk[i], v->sample);
+            else dr_drive(t, vj_tab[i].drive, (int)drum_type(&tp->trk[t], inst, v->sample));
+            vj_tab[i].drive = 0.0f;
+        }
 
         if (inst == MACH_DT_SMP) {
             uint8_t raw_len = voice_lk[i][2] <= 100u ? voice_lk[i][2] : ts->src[2];
@@ -1746,7 +1835,9 @@ static void block(f32 *L, f32 *R)
             int nv = 0, k, w0 = 0, w2 = 0, on2;
             for (i = 0; i < NVOICE; i++) {
                 if (active_mask >> i & 1u) {
-                    uint8_t c = mach_meta[PART_INST(voices[i].part)].cost;
+                    int in = PART_INST(voices[i].part);
+                    uint8_t c = DR_IS(in) ? (uint8_t)dr_cost(in, voices[i].sample) : mach_meta[in].cost;
+                    if (DR_IS(in) && dr_core0(in, voices[i].sample)) { mine |= 1u << i; w0 += c; continue; }
                     for (k = nv; k > 0 && vcost[k - 1] < c; k--) {
                         vidx[k] = vidx[k - 1]; vcost[k] = vcost[k - 1];
                     }
@@ -2240,6 +2331,7 @@ SMALL void eng_init(uint32_t sample_rate)
         uint32_t k;
         for (k = 0; k < sizeof trun; k++) p[k] = 0;
     }
+    dr_init();
     lim_g = lim_need = 1.0f;
     roll_eng_trk = -1; roll_eng_arm = 0u; roll_eng_was_play = 0u; roll_eng_frames = 0.0f;
     roll_eng_prev_rate = 2u; roll_eng_last_mt = 0u;

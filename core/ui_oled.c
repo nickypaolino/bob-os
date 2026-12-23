@@ -10,6 +10,7 @@
  *   - Compiled at -Os via app/fm1.toml `os = ["../core/ui*.c", "../core/gfx.c"]`.
  *   - ZERO bare <math.h>, ZERO unsupported glyphs ('[', ']', '*', '(', ')'), 0-KB idle SPI! */
 #include "internal.h"
+#include "drums.h"
 #include "dsp.h"
 #include "seq.h"
 #include "ui_seq.h"
@@ -231,13 +232,23 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
     f32 cx = bx + bw * 0.5f, cy = by + bh * 0.5f, flr = by + bh - 7.0f;
     f32 vu = clampf(vis->trk_lvl[active_trk & 7], 0.0f, 1.0f);
     f32 live = 0.18f + 0.82f * vu;
+    f32 k[4] = {vis->k[0], vis->k[1], vis->k[2], vis->k[3]};
+    int pic = inst;                              /* which picture: a drum engine borrows one of four */
     int i, l;
+
+    if (DR_IS(inst)) {
+        algo = dr_algo(inst, algo)->vis;
+        k[1] = vis->k[2]; k[2] = vis->k[3]; k[3] = vis->k[1];    /* the pictures have the decay last, drums have it on K2 */
+        pic = inst == MACH_CLAP ? MACH_SNARE : inst == MACH_CYMBAL || (inst == MACH_PERC && algo >= 8) ? MACH_HATS
+            : inst == MACH_TOM ? MACH_PERC : inst;
+        if (inst == MACH_PERC && algo >= 8) algo -= 8;
+    }
 
     o_box(bx, by, bw, bh, 1.0f, 0.30f);
 
-    if (inst == MACH_BD_ANALOG) {
+    if (pic == MACH_KICK) {
         /* LOCKED #3: 3D Seismic Bass-Drop Ribbons (5 receding horizon ribbons slamming down!) */
-        f32 swp = vis->k[1], dec = vis->k[3];
+        f32 swp = k[1], dec = k[3];
         f32 kick_e = maxf(vu, hit_age < 0.45f ? exp2fx(-hit_age * (7.5f - 4.8f * dec)) : 0.0f);
         tick_anim(vis, active_trk, kick_e, 1.0f);
         for (l = 4; l >= 0; l--) {
@@ -258,10 +269,10 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
         }
 
-    } else if (inst == MACH_SD_CLAP) {
+    } else if (pic == MACH_SNARE) {
         int is_clap = (algo == 2 || algo == 3);
         int ntaps = (algo == 3) ? 3 : 4;
-        f32 snap = vis->k[1], nz = vis->k[2], dec = vis->k[3];
+        f32 snap = k[1], nz = k[2], dec = k[3];
         tick_anim(vis, active_trk, vu, 1.0f);
         if (is_clap) {
             /* LOCKED #3: 4 Sequential 3D Clap Cards flashing 1->2->3->4 + Rippling 3D Wave Tail! */
@@ -312,10 +323,10 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
         }
 
-    } else if (inst == MACH_HH_METAL) {
+    } else if (pic == MACH_HATS) {
         /* LOCKED Concept C: Morphing Elektron Flagship across ALL 8 algos + Closed<->Open DECAY! */
         static const f32 R6[6] = {0.06f, 0.21f, 0.34f, 0.51f, 0.70f, 0.86f};
-        f32 tune = vis->k[0], rat = vis->k[1], grit = vis->k[2], dec = vis->k[3];
+        f32 tune = k[0], rat = k[1], grit = k[2], dec = k[3];
         tick_anim(vis, active_trk, vu, 0.22f + tune * 0.45f + vu * 0.35f);
 
         if (algo <= 2) {
@@ -476,9 +487,9 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
 
     } else if (inst == MACH_BASS_303) {
         /* LOCKED Studio Scope: Pro FabFilter 18 dB Diode / 24 dB Moog Analyzer + Live Spectrum! */
-        f32 cut = vis->k[1], res = vis->k[2], emod = vis->k[3];
+        f32 cut = vis->k[0], res = vis->k[1], emod = vis->k[2];
         f32 cut_live = clampf(cut + emod * 0.45f * vu, 0.04f, 0.95f);
-        f32 slope = (algo >= 4) ? 68.0f : 32.0f;
+        f32 slope = 32.0f;
         f32 px = 0.0f, py = flr;
         tick_anim(vis, active_trk, vu, 1.0f);
         /* Subtle studio grid */
@@ -590,9 +601,9 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         /* Crisp bottom MORPH spotlight bar */
         g_rect(bx + 8.0f + mrp * (bw - 48.0f), by + bh - 7.0f, 32.0f, 3.0f, 0.96f);
 
-    } else if (inst == MACH_PERC) {
+    } else if (pic == MACH_PERC) {
         /* Wave 2 M9 PERC: 3D Tuned Membrane Ripples / Modal Wood Bars / Electro Zap Vector */
-        f32 bend = vis->k[1], tone = vis->k[2], dec = vis->k[3];
+        f32 bend = k[1], tone = k[2], dec = k[3];
         f32 pe = maxf(vu, hit_age < 0.42f ? exp2fx(-hit_age * (7.2f - 4.5f * dec)) : 0.0f);
         tick_anim(vis, active_trk, pe, 0.85f);
         if (algo == 3 || algo == 4) {

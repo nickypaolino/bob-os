@@ -67,7 +67,7 @@ static uint32_t dblock, dvage;
 typedef struct {
     char name[6];                                /* Hortator's */
     uint8_t nv;                                  /* its voices */
-    int8_t p[8];                                 /* its first preset, all eight knobs */
+    int8_t p[8];                                 /* a preset of his, all eight knobs */
     void (*trigger)(track_t *t, dvoice_t *v);
     void (*render)(track_t *t, dvoice_t *v, int32_t *out, uint32_t n);
 } hmod_t;
@@ -91,6 +91,11 @@ static const hmod_t HM[] = {                     /* DrumAlgo.sub */
     {"CGTRX", 1, {11, 15, 30, 29, 105, 127, 107, 0}, xctrx_trigger, xt_render},
     {"CBEFM", 1, {-2, 61, 92, 56, 17, 112, 42, 0}, cbefm_trigger, cbefm_render},
     {"FM", 2, {0, 50, 60, 2, 40, 0, 0, 64}, fm_trigger, fm_render},
+#define HM_NFIRST 19                             /* up to here: each voice's first preset; from here, others of his bank */
+    {"CYTRX", 2, {0, 0, 0, 100, 35, 127, 63, 0}, cytrx_trigger, trxm_render},          /* THINCRSH */
+    {"CYEFM", 2, {5, 81, 126, 119, 8, 40, 91, 0}, cyefm_trigger, cyefm_render},        /* SIZZRIDE */
+    {"CBEFM", 1, {-11, 92, 0, 0, 126, 24, 127, 0}, cbefm_trigger, cbefm_render},       /* GONG */
+    {"BDEFM", 1, {24, 49, 35, 44, 0, 0, 0, 127}, bdefm_trigger, bdefm_render},         /* NOISEZAP */
 };
 /* the membrane's body lies over the second voice: SKIN has one */
 _Static_assert(offsetof(track_t, v[1]) + sizeof(memb_body_t) <= DR_STATE_BYTES && sizeof(track_t) <= DR_STATE_BYTES, "Hortator state");

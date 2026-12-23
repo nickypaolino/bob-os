@@ -47,7 +47,7 @@ SMALL void dtsmp_dsp_init(void)
 SMALL const char *dtsmp_sample_name(int sample_id)
 {
     if (sample_id < 0 || sample_id >= (int)SMP_COUNT)
-        return "909 PUNCH";
+        return "-";
     if (sample_id < (int)ADPCM_COUNT)
         return adpcm_rom_tab[sample_id].name;
     return scw_rom_tab[sample_id - (int)ADPCM_COUNT].name;
@@ -56,7 +56,7 @@ SMALL const char *dtsmp_sample_name(int sample_id)
 SMALL uint8_t dtsmp_sample_cat(int sample_id)
 {
     if (sample_id < 0 || sample_id >= (int)SMP_COUNT)
-        return SMP_CAT_BD;
+        return SMP_CAT_SCW;
     if (sample_id < (int)ADPCM_COUNT)
         return adpcm_rom_tab[sample_id].cat;
     return SMP_CAT_SCW;
@@ -65,7 +65,7 @@ SMALL uint8_t dtsmp_sample_cat(int sample_id)
 SMALL const uint8_t *dtsmp_sample_wave(int sample_id)
 {
     if (sample_id < 0 || sample_id >= (int)SMP_COUNT)
-        return adpcm_rom_tab[0].wave;
+        return scw_rom_tab[0].wave;
     if (sample_id < (int)ADPCM_COUNT)
         return adpcm_rom_tab[sample_id].wave;
     return scw_rom_tab[sample_id - (int)ADPCM_COUNT].wave;

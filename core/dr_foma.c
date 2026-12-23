@@ -1,6 +1,9 @@
 /* FOMAJAM's modelled Simmons SDS and CR-78 (konsumer, GPL-3.0), word for word (third_party/fomajam). Its noise is one
  * generator for all voices: these drums stay on core 0 (DRF_CORE0), each track keeps its own place in it. */
 #include "drums.h"
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wexcess-initializers"   /* (its table is cut to the row used) */
+#endif
 #include "../third_party/fomajam/foma_drum.h"
 typedef struct { dv_t v; uint32_t xr; } stf_t;
 _Static_assert(sizeof(stf_t) <= DR_STATE_BYTES, "FOMAJAM state");

@@ -10,6 +10,7 @@
 #include "internal.h"
 #include "seq.h"
 #include "ui_seq.h"
+#include "drums.h"
 
 void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32 dt);
 void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32 intro);
@@ -76,8 +77,19 @@ const PageDef pages[NPAGE] = {
 static uint8_t reset_pick, perf_on;
 static const uint8_t FX_SLOT[4] = {3, 0, 2, 1};
 
+static int active_inst(void) { return seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u].inst; }
+
+/* AMP on a drum: K3 is what DRIVE sounds like. On the 303: his ACCENT, ACCENT DECAY, SLIDE and DRIVE. */
+static const ParamDef AMP_DRUM_TYPE = {"TYPE", PK_ENUM, 6, 0, 0, dr_dist_name};
+static const ParamDef AMP_303[3] = {{"ACCENT", PK_PCT, 100, 0, 0, 0}, {"A.DEC", PK_PCT, 100, 0, 0, 0}, {"SLIDE", PK_PCT, 100, 0, 0, 0}};
+
 SMALL const ParamDef *page_param(int pg, int i)
 {
+    if (pg == PG_ENV && (i & 3) < 3) {
+        int in = active_inst();
+        if (in == MACH_BASS_303) return &AMP_303[i & 3];
+        if (DR_IS(in) && (i & 3) == DR_AMP_TYPE) return &AMP_DRUM_TYPE;
+    }
     return &pages[pg < NPAGE ? pg : 0].p[i & 3];
 }
 
@@ -234,13 +246,13 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
-    if (pg == PG_ENV && i == 1 && v >= 95) {
+    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS_303) {
         put_s(out, "INF");
         return;
     }
     if (p->kind == PK_ENUM) {
         if (pg == PG_LFO && i == 3 && v >= 2 && v <= 5)
-            put_s(out, insts[st.inst < NINST ? st.inst : 0]->knob[v - 2]);
+            put_s(out, h1_src_name(active_inst(), seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u].algo, v - 2));
         else
             put_s(out, p->opts[v <= p->max ? v : 0]);
     } else {
@@ -628,7 +640,7 @@ static APART void do_reset(int mode)
     if (mode == 1) {                             /* TRK: reset active track's strip */
         uint8_t p = ui_seq_pat(), t = st.active_trk & 7u;
         SeqPat *ep = seq_edit_pat(p);
-        strip_default(&ep->trk[t].strip, ep->trk[t].inst);
+        strip_default(&ep->trk[t].strip, ep->trk[t].inst, ep->trk[t].algo);
         seq_commit_pat(p);
         sync_hand_from_track();
         toast("TRK RESET", 0, 0, 0);
@@ -773,7 +785,7 @@ SMALL void h1_button(int btn, int down)
         SeqPat *ep = seq_edit_pat(p);
         TrackStrip def_ts;
         int i;
-        strip_default(&def_ts, ep->trk[t].inst);
+        strip_default(&def_ts, ep->trk[t].inst, ep->trk[t].algo);
         for (i = 0; i < 4; i++) {
             ep->trk[t].strip.flt[i] = def_ts.flt[i];
             ep->trk[t].strip.amp[i] = def_ts.amp[i];
@@ -938,6 +950,7 @@ SMALL static void set_track_algo(int a)
     int na = NALGOS(inst);
     int was_scw = (inst == MACH_DT_SMP && dtsmp_sample_is_scw(ep->trk[t].algo));
     a = (a % na + na) % na;
+    if (ep->trk[t].algo != a) strip_algo(&ep->trk[t].strip, inst, a);
     ep->trk[t].algo = (uint8_t)a;
     if (inst == MACH_DT_SMP) {
         int is_scw = dtsmp_sample_is_scw(a);
@@ -1390,7 +1403,10 @@ static SMALL void draw_page(void)
     /* Zone 3 Canvas: Studio Scope for FLTR | AMP and LFO; Reusable Elektron 4-Bay Console for FX / ARP / KEYS / GLO */
     if (page == PG_FLTR || page == PG_ENV) {
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
-        ui_draw_fltr_amp_canvas(&tr->strip, page == PG_FLTR ? 0 : 1, intro, vis.dt);
+        TrackStrip ts = tr->strip;               /* the envelope drawn is the one that sounds */
+        if (tr->inst == MACH_BASS_303) { ts.amp[0] = 0; ts.amp[1] = ts.src[3]; ts.amp[2] = 4; }
+        else if (DR_IS(tr->inst)) ts.amp[2] = 20;
+        ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, intro, vis.dt);
     } else if (page == PG_LFO) {
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         ui_draw_lfo_canvas(&tr->strip, vis.lfo_ph, vis.lfo, intro);
