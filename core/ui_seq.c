@@ -120,7 +120,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "30", "FM", "VA", "DB", "WV"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "30", "FM", "JU", "DB"};
 _Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
@@ -511,9 +511,11 @@ static void apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */
     strip_default(&tr->strip, sp->inst, sp->algo);
-    for (k = 0; k < 4; k++) tr->strip.flt[k] = sp->flt[k];
-    sound_preset_src(sp, tr->strip.src, &tr->strip.amp[3]);
-    tr->strip.amp[1] = sp->amp_dec;
+    if (sp->inst != MACH_JUNO) {                 /* (a Juno patch is all there already) */
+        for (k = 0; k < 4; k++) tr->strip.flt[k] = sp->flt[k];
+        sound_preset_src(sp, tr->strip.src, &tr->strip.amp[3]);
+        tr->strip.amp[1] = sp->amp_dec;
+    }
     seq_record_trk_ov(ep, t);
 }
 
@@ -719,6 +721,8 @@ static void draw_grid(const UiSeqView *v)
                 u_puts(num[i], "LOOP");
             } else if (tr->inst == MACH_DT_SMP && i == 2 && !dtsmp_sample_is_scw(tr->algo) && val == 99u) {
                 u_puts(num[i], "FULL");
+            } else if (*h1_src_text(tr->inst, i, val)) {
+                u_puts(num[i], h1_src_text(tr->inst, i, val));
             } else {
                 u_puti(num[i], val);
             }
@@ -839,7 +843,7 @@ static void draw_trig(const UiSeqView *v)
         if (lk && lk->reso <= 100u)   u_puti(s1, lk->reso);   else u_puts(s1, "--");
         if (lk && lk->drive <= 100u)  u_puti(s2, lk->drive);  else u_puts(s2, "--");
         if (lk && lk->decay <= 100u)  u_puti(s3, lk->decay);  else u_puts(s3, "--");
-        draw_strip4("CUTOFF", s0, "RESO", s1, "DRIVE", s2, "DECAY", s3);
+        draw_strip4("CUTOFF", s0, "RESO", s1, tr->inst == MACH_JUNO ? "REL" : "DRIVE", s2, "DECAY", s3);
     }
 }
 
@@ -1445,8 +1449,8 @@ SMALL void ui_seq_open_pool(int from_home)
         5u,             /* SAMPLER (its waves) -> LEADS */
         0u, 1u, 1u,     /* KICK -> KICKS, SNARE and CLAP -> SNARE */
         2u, 2u, 3u, 3u, /* HATS and CYMBAL -> HATS, TOM and PERC -> PERC */
-        4u, 7u, 5u,     /* BASS303 -> BASS, FM-4OP -> PADS, VA-POLY -> LEADS */
-        6u, 7u          /* DUBCHRD -> CHORD, WAVESCW -> PADS */
+        4u, 7u, 5u,     /* BASS303 -> BASS, FM-4OP -> PADS, JUNO -> LEADS */
+        6u              /* DUBCHRD -> CHORD */
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();
@@ -2469,6 +2473,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                                   : h1_ui_step_snap(enc, (int)cur, d, 0, 100, coarse,
                                                     (tr->inst == MACH_DT_SMP && k == 2) ? LEN_M : PCT_M,
                                                     (tr->inst == MACH_DT_SMP && k == 2) ? 6 : 5);
+                if (h1_src_turn(tr->inst, k, (int)cur, d) >= 0) nv = h1_src_turn(tr->inst, k, (int)cur, d);
                 for (wi_k = 0; wi_k < 16; wi_k++)
                     if (held_keys >> wi_k & 1u)
                         seq_lock_set(ep, uisq.trk, (uint8_t)(hold_page * 16u + (uint8_t)wi_k), (uint8_t)k, (uint8_t)nv);
@@ -2495,6 +2500,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                                       : h1_ui_step_snap(enc, (int)tr->strip.src[k], d, 0, 100, 0,
                                                         (tr->inst == MACH_DT_SMP && k == 2) ? LEN_M : PCT_M,
                                                         (tr->inst == MACH_DT_SMP && k == 2) ? 6 : 5);
+                if (h1_src_turn(tr->inst, k, (int)tr->strip.src[k], d) >= 0) nv = h1_src_turn(tr->inst, k, (int)tr->strip.src[k], d);
                 tr->strip.src[k] = (uint8_t)nv;
             }
             seq_record_trk_ov(ep, uisq.trk);
@@ -2753,7 +2759,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
                 val = has ? (int)lv
                           : (k == 0 ? tr->strip.flt[0] : k == 1 ? tr->strip.flt[1]
                            : k == 2 ? tr->strip.amp[3] : tr->strip.amp[1]);
-                nm = LN[k]; u_puti(d, val);
+                nm = k == 2 && tr->inst == MACH_JUNO ? "REL" : LN[k]; u_puti(d, val);
             }
         } else if (uisq.mode == UISQ_EUCLID) {
             static const char *const EN[4] = {"PULSES", "STEPS", "ROT", "PROB"};

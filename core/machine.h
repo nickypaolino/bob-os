@@ -1,5 +1,5 @@
-/* BOB-OS V08 — Unified 13-Machine Vtable & Voice Metadata.
- * Any of T1..T8 can load any of M0..M12; all .c1_text DSP renderers overwrite out[n] = sig
+/* BOB-OS V08 — Unified 12-Machine Vtable & Voice Metadata.
+ * Any of T1..T8 can load any of M0..M11; all .c1_text DSP renderers overwrite out[n] = sig
  * and use strictly H1_INL mathx.h/dsp.h primitives with zero bare <math.h> and zero Core-2 XIP reads. */
 #pragma once
 #include <stdint.h>
@@ -15,10 +15,9 @@ typedef enum MachineId {
     MACH_PERC,
     MACH_BASS_303,     /* M8: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
     MACH_FM_4OP,       /* M9: Digitone-Style 8-Algo 4-Operator FM */
-    MACH_VA_POLY,      /* M10: Dual PolyBLEP Saw/PWM Poly + Stereo Dimension Chorus */
+    MACH_JUNO,         /* M10: fm-106's Juno-106 with its 128 factory patches (juno.h) */
     MACH_DUB_CHORD,    /* M11: 1-Slot 4-Note Paraphonic Dub/House Chord Generator */
-    MACH_WAVE_SCW,     /* M12: Linearly Interpolated 2D Wavetable + Pitch-Tapered Folder */
-    MACH_COUNT         /* 13 */
+    MACH_COUNT         /* 12 */
 } MachineId;
 
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
@@ -74,7 +73,6 @@ typedef struct MachineMeta {
     uint8_t protect;            /* 1 = VF_PROTECT on active attack */
     uint8_t cost;               /* Core 2 LPT weight */
     uint8_t has_accent;         /* 1 = Edit+Key / vel>=115 accent boost (ACID/303) */
-    int8_t  chorus_knob;        /* 0..3 = k[idx] drives shared stereo chorus, -1 = none */
     uint8_t def_flt[4];         /* cutoff, reso, fenv (50=0), type */
     uint8_t def_amp[4];         /* atk, dec, rel, drive */
 } MachineMeta;
@@ -90,10 +88,10 @@ typedef struct SoundPreset {
     char name[12];              /* fixed inline string: 100% XIP .rodata, zero .data SRAM */
     uint8_t inst;               /* MachineId */
     uint8_t algo;               /* Sample ID (M0) or variant */
-    uint8_t src[4];             /* SRC K1..K4 (a drum: 255, its own) */
+    uint8_t src[4];             /* SRC K1..K4 (a drum or the JUNO: 255, its own) */
     uint8_t flt[4];             /* FLTR cut, res, fenv, type */
     uint8_t amp_dec;            /* AMP decay */
-    uint8_t amp_drv;            /* AMP drive (a drum: 255, its own) */
+    uint8_t amp_drv;            /* AMP drive (a drum or the JUNO: 255, its own) */
 } SoundPreset;
 
 extern const SoundPreset sound_pool[SOUND_POOL_COUNT];

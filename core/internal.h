@@ -9,7 +9,7 @@
 #include "adpcm_rom.h"
 
 #define NVOICE 16                /* unified 16-voice pool across all 8 tracks (T1..T8) w/ 8-voice per-track cap */
-#define NINST  MACH_COUNT        /* 13 machines */
+#define NINST  MACH_COUNT        /* 12 machines */
 #define NALGO  16                /* variants a machine may have: drums up to 16, synths NALGO_SYN (M0 selects 0..SMP_COUNT-1) */
 #define NALGO_SYN 8
 #define CTRL   32                /* frames per control block: envelopes, LFO, SVF, ADPCM prefetch */
@@ -81,8 +81,6 @@ typedef struct VJob {
     void (*render)(Voice *v, const struct Blk *b, f32 *out, int n); /* SRAM copy of def->render (zero XIP on C2) */
     const struct Blk *b;
     const int16_t *scw;          /* SRAM pointer to 256-sample SCW when VF_IS_SCW */
-    const int16_t *wt0, *wt1;    /* SRAM pointers to 128-sample 16-bit WAVE-SCW frames (zero XIP on C2) */
-    f32 wt_frac;                 /* 2D wavetable crossfade fraction 0..1 */
     f32 att, kd, sus, kr, kg, kslide, dt;
     f32 flt_cut, flt_reso, flt_env_amt, drive;
     uint8_t flt_type;
@@ -93,7 +91,7 @@ typedef struct VJob {
     uint8_t dtsmp_loop_req;      /* unsmoothed integer LEN == 100 loop request (zero slew race) */
     uint8_t dtsmp_full_req;      /* unsmoothed integer LEN == 99 full one-shot request */
     uint8_t fast_atk;            /* 1 = one-shot drum ATK==0: instant full level w/ 12-sample de-click ramp */
-    uint8_t drum;                /* 1 = a drum: starts as its source does, no ramp; 2 = the 303: its own envelope */
+    uint8_t drum;                /* 1 = a drum: starts as its source does, no ramp; 2 = the 303, 3 = the JUNO: their own envelope */
     uint32_t adpcm_inc;          /* Q16 sample increment for this CTRL block */
     uint8_t adpcm[ADPCM_PREFETCH_BYTES];
 } VJob;
@@ -111,8 +109,8 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 15u
-/* Version 15: 13 machines, up to 16 variants each. Any other version is refused: machine and variant numbers moved. */
+#define H1_VERSION 16u
+/* Version 16: 12 machines (the JUNO for VA-POLY and WAVE). Any other version is refused: machine and variant numbers moved. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
 #define H1_OLD_NINST 14u
 #define H1_OLD_NALGO 8u
@@ -216,7 +214,7 @@ void h1_state_touch(void);       /* marks State v12 dirty for auto-save */
 #define KNOBS_NOW(inst) KNOBS(inst, st.ip[inst].algo < NALGO ? st.ip[inst].algo : 0u)
 void knobs_default(int inst, int algo);
 void strip_default(TrackStrip *ts, int inst, int algo);
-void strip_algo(TrackStrip *ts, int inst, int algo);   /* another algorithm on the same machine: a drum brings its own settings */
+void strip_algo(TrackStrip *ts, int inst, int algo);   /* another algorithm on the same machine: a drum or a Juno patch brings its own settings */
 uint8_t v08_migrate_inst(uint8_t old_inst);      /* maps legacy 14-inst index (0..13) -> V08 MachineId (0..8) */
 
 #define INST_VOL(inst) (100 - (st.ip[inst].mix[IP_CUT] <= 100 ? st.ip[inst].mix[IP_CUT] : 0))
@@ -299,13 +297,13 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef mach_dt_smp, mach_kick, mach_snare, mach_clap, mach_hats, mach_cymbal, mach_tom, mach_perc,
-                     mach_bass_303, mach_fm_4op, mach_va_poly, mach_dub_chord, mach_wave_scw;
+                     mach_bass_303, mach_fm_4op, mach_juno, mach_dub_chord;
 extern const uint8_t dr_count[DR_NENG];
 extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i)
 {
-    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS_303 ? 6 : NALGO_SYN;
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS_303 ? 6 : i == MACH_JUNO ? 128 : NALGO_SYN;
 }
 #define NALGOS(i) nalgos_of(i)
 #define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS_303)      /* its sound's state is the track's (drums.h) */
@@ -315,7 +313,7 @@ static inline int part_ok(uint32_t p) { return PART_SOME(p); }
 enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_MIDI, PG_SETUP, PG_PLAY, PG_RESET, PG_FLTR, NPAGE };
 #define PG_BUTTONS PG_MIDI
 
-enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_EGGS, OPT_SCREEN, OPT_LEDS,
+enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_JOSC, OPT_SCREEN, OPT_LEDS,
        OPT_FX, OPT_MAXVOL, OPT_KEYVEL, OPT_TRANS, OPT_VOICE, OPT_RECSTART, NOPT };
 #define VOICE_POLY   0
 #define VOICE_MONO   1
@@ -326,7 +324,6 @@ extern const uint8_t KEYVEL[];
 extern uint8_t opt[NOPT];
 void opt_unpack(void);
 void opt_pack(void);
-#define EGGS_ON 0
 enum { PK_PCT, PK_ENUM, PK_INT };
 
 typedef struct ParamDef {
@@ -362,6 +359,7 @@ extern void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
 void eng_render(int32_t *lr, uint32_t n);
 void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride);
 void eng_snapshot(Vis *vis);
+f32 eng_voice_level(int i);      /* 0..1, its envelope now */
 uint32_t eng_sounding_lo(void);
 uint32_t eng_voices(void);
 void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);
@@ -400,7 +398,6 @@ f32 fx_sc_mix(void);
 void fx_set_dry_tap(const f32 *m);
 void fx_space_freeze_set(int on);
 void fx_echo_throw_set(int on);
-void fx_chorus_block(const f32 *in_l, const f32 *in_r, f32 *out_l, f32 *out_r, f32 amt);
 void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain);
 void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx);
 f32 fx_glue_gr(void);
@@ -413,8 +410,6 @@ void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);
 void eng_audition_pool(uint8_t trk, uint8_t pid);
 void eng_live_roll_set(int trk, uint8_t rate, uint8_t curve);
-void wave_prefetch_begin(void);
-void wave_prefetch(Voice *v, const Blk *b, VJob *j, int slot);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 extern Voice voices[NVOICE];
 extern VJob vj_tab[NVOICE];

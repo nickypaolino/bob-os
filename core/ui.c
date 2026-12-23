@@ -11,8 +11,9 @@
 #include "seq.h"
 #include "ui_seq.h"
 #include "drums.h"
+#include "juno.h"
 
-void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32 dt);
+void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 intro, f32 dt);
 void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32 intro);
 
 /* ---- page & parameter definitions ----------------------------------------------------- */
@@ -83,8 +84,17 @@ static int active_inst(void) { return seq_live_pat(ui_seq_pat())->trk[st.active_
 static const ParamDef AMP_DRUM_TYPE = {"TYPE", PK_ENUM, 6, 0, 0, dr_dist_name};
 static const ParamDef AMP_303[3] = {{"ACCENT", PK_PCT, 100, 0, 0, 0}, {"A.DEC", PK_PCT, 100, 0, 0, 0}, {"SLIDE", PK_PCT, 100, 0, 0, 0}};
 
+/* The JUNO's own panel: its high-pass switch, its envelope */
+static const ParamDef FLTR_HPF = {"HPF", PK_ENUM, 3, 0, 0, juno_hpf_name};
+static const ParamDef AMP_JUNO[4] = {{"ATK", PK_PCT, 100, 0, 0, 0}, {"DEC", PK_PCT, 100, 0, 0, 0},
+                                     {"SUS", PK_PCT, 100, 0, 0, 0}, {"REL", PK_PCT, 100, 0, 0, 0}};
+
 SMALL const ParamDef *page_param(int pg, int i)
 {
+    if (active_inst() == MACH_JUNO) {
+        if (pg == PG_ENV) return &AMP_JUNO[i & 3];
+        if (pg == PG_FLTR && (i & 3) == 3) return &FLTR_HPF;
+    }
     if (pg == PG_ENV && (i & 3) < 3) {
         int in = active_inst();
         if (in == MACH_BASS_303) return &AMP_303[i & 3];
@@ -246,7 +256,7 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
-    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS_303) {
+    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS_303 && active_inst() != MACH_JUNO) {
         put_s(out, "INF");
         return;
     }
@@ -1116,7 +1126,14 @@ SMALL void h1_encoder(int enc, int d)
             const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
             const int *marks = (tr->inst == MACH_DT_SMP && i == 2) ? LEN_M : PCT_M;
             int nmarks = (tr->inst == MACH_DT_SMP && i == 2) ? 6 : 5;
-            set_knob(i, h1_ui_step_snap(enc, (int)ts->src[i], d, 0, 100, coarse, marks, nmarks));
+            int pos = h1_src_turn(tr->inst, i, (int)ts->src[i], d);
+            if (pos >= 0 && coarse) {            /* EDIT + CHORUS: the JUNO's other oscillator, to compare */
+                opt[OPT_JOSC] = d > 0;
+                opt_pack();
+                toast(d > 0 ? "OSC B: KR-106" : "OSC A: FM-106", 0, 0, 0);
+                mark_dirty();
+            } else if (pos >= 0) set_knob(i, pos);
+            else set_knob(i, h1_ui_step_snap(enc, (int)ts->src[i], d, 0, 100, coarse, marks, nmarks));
         } else {
             const ParamDef *p = page_param(page, i);
             int cur = (int)*page_value(page, i);
@@ -1175,7 +1192,9 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     default: {
         int i = enc - H1_ENC_K1;
         if (page == PG_HOME) {
-            v = tr->strip.src[i]; b = 100; nm = h1_src_name(tr->inst, tr->algo, i); put_i(d, v);
+            v = tr->strip.src[i]; b = 100; nm = h1_src_name(tr->inst, tr->algo, i);
+            if (*h1_src_text(tr->inst, i, v)) tx = h1_src_text(tr->inst, i, v);
+            else put_i(d, v);
         } else {
             const ParamDef *p = page_param(page, i);
             v = *page_value(page, i); a = p->min; b = p->max; nm = p->name;
@@ -1404,9 +1423,11 @@ static SMALL void draw_page(void)
     if (page == PG_FLTR || page == PG_ENV) {
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         TrackStrip ts = tr->strip;               /* the envelope drawn is the one that sounds */
+        int sus = -1;
         if (tr->inst == MACH_BASS_303) { ts.amp[0] = 0; ts.amp[1] = ts.src[3]; ts.amp[2] = 4; }
         else if (DR_IS(tr->inst)) ts.amp[2] = 20;
-        ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, intro, vis.dt);
+        else if (tr->inst == MACH_JUNO) { sus = ts.amp[2]; ts.amp[2] = ts.amp[3]; ts.flt[3] = FLT_LP4; }
+        ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, sus, intro, vis.dt);
     } else if (page == PG_LFO) {
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         ui_draw_lfo_canvas(&tr->strip, vis.lfo_ph, vis.lfo, intro);

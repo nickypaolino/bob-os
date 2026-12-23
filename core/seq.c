@@ -334,7 +334,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         seq_track_set_inst(p, 3, MACH_CYMBAL, 5);/* RIDE MODEL */
         seq_track_set_inst(p, 5, MACH_TOM, 7);   /* SIMMONS */
         seq_track_set_inst(p, 6, MACH_PERC, 14); /* GONG */
-        seq_track_set_inst(p, 7, MACH_VA_POLY, 0);
+        seq_track_set_inst(p, 7, MACH_JUNO, 0);  /* A68 SYNTH PAD */
         demo_row(p, 0, "9...9...9...9...");
         demo_row(p, 1, "....9.......9...");
         demo_row(p, 2, "7577757775777577");

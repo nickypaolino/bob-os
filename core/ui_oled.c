@@ -3,8 +3,8 @@
  *     8 live VU track bars + GR, 127px-tall full canvas, 18.5px giant bold K1..K4 values)
  *   - Cohesive Elektron 3D Drums (3D Seismic Kick, 4 Sequential 3D Clap Cards, 3D Snare Ribbons,
  *     Morphing 8-Algo Elektron Flagship HH-METL with Closed<->Open DECAY bloom!)
- *   - Elektron 3D Synths (SCW 3-Slice + TUNE|DETUNE|SUB|BIT, 5-Layer VA-POLY Waterfall,
- *     Auto-Centered 4-Voice DUBCHRD + Echo Trails, 3-Slice WAVESCW Horizon)
+ *   - Elektron 3D Synths (SCW 3-Slice + TUNE|DETUNE|SUB|BIT, 5-Layer JUNO Waterfall,
+ *     Auto-Centered 4-Voice DUBCHRD + Echo Trails)
  *   - Full-Width 232px Studio Scope (BASS303, Full-Width FLTR, Fixed Full-Width AMP w/ zero-cliff
  *     antialiased g_line ADSR & live ATK/DEC/REL/DRIVE!)
  *   - Compiled at -Os via app/fm1.toml `os = ["../core/ui*.c", "../core/gfx.c"]`.
@@ -538,7 +538,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         if (algo == 2 || algo == 3 || algo == 4 || algo == 7)
             g_rect(bx + 34.0f, by + 20.0f, 162.0f, 2.5f, 0.80f);
 
-    } else if (inst == MACH_VA_POLY) {
+    } else if (inst == MACH_JUNO) {
         /* LOCKED Elektron 3D: Centered 5-Layer Full-Height Juno Supersaw Waterfall (0-KB idle SPI!) */
         f32 shape = vis->k[0], det = vis->k[1], ch = vis->k[3];
         f32 brk = 0.08f + 0.84f * shape;
@@ -659,33 +659,8 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
         }
 
-    } else if (inst == MACH_WAVE_SCW) {
-        /* LOCKED Elektron 3D: M8 WAVE-SCW Full 127-px 3-Slice Antialiased 3D Wavetable Horizon! */
-        f32 pos = vis->k[0], fold = vis->k[1], warp = vis->k[2];
-        f32 wmid = 0.50f * exp2fx(-warp * 2.55f);
-        f32 inv_a = 0.5f / wmid, inv_b = 0.5f / (1.0f - wmid);
-        for (l = 2; l >= 0; l--) {
-            f32 scy = cy - 18.0f + (f32)l * 18.0f;
-            f32 sl_a = l == 0 ? 1.0f : (l == 1 ? 0.50f : 0.26f);
-            f32 lw = l == 0 ? 2.2f : 1.2f;
-            f32 pos_o = minf(1.0f, pos + (f32)l * 0.14f);
-            f32 px = 0.0f, py = scy;
-            for (i = 0; i <= 52; i++) {
-                f32 p = (f32)i * (1.0f / 52.0f);
-                f32 wp = (p < wmid) ? (p * inv_a) : (0.5f + (p - wmid) * inv_b);
-                f32 s = tsin(wp) * (1.0f - pos_o * 0.55f) + tsin(wp * (2.0f + pos_o * 6.0f)) * (0.25f + pos_o * 0.55f);
-                if (fold > 0.02f)
-                    s = s * (1.0f - fold * 0.65f) + tsin(s * (0.85f + fold * 2.45f) * 0.34f) * (fold * 0.80f);
-                {
-                    f32 gx = bx + 6.0f + p * (bw - 12.0f);
-                    f32 gy = clampf(scy - clampf(s, -1.0f, 1.0f) * (bh * (0.24f + 0.08f * vu)), by + 5.0f, by + bh - 5.0f);
-                    if (i > 0) g_line(px, py, gx, gy, lw, sl_a);
-                    px = gx; py = gy;
-                }
-            }
-        }
     } else {
-        /* Unhandled MachineId: draw explicit error marker instead of silently faking WAVE-SCW */
+        /* Unhandled MachineId: draw explicit error marker instead of another machine's picture */
         g_line(bx + 8.0f, by + 8.0f, bx + bw - 8.0f, by + bh - 8.0f, 2.0f, 1.0f);
         g_line(bx + bw - 8.0f, by + 8.0f, bx + 8.0f, by + bh - 8.0f, 2.0f, 1.0f);
     }
@@ -807,6 +782,8 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
                 o_puts(buf, "LOOP");
             else if (tr->inst == MACH_DT_SMP && !is_scw && i == 2 && v == 99)
                 o_puts(buf, "FULL");
+            else if (*h1_src_text(tr->inst, i, v))
+                o_puts(buf, h1_src_text(tr->inst, i, v));
             else
                 o_puti(buf, v);
         }
@@ -815,8 +792,8 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
     }
 }
 
-/* ---- Zone 3 FULL-WIDTH 232-px Studio Scope for FLTR | AMP (Zero Lag, Zero Jagged Lines!) */
-SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32 dt)
+/* ---- Zone 3 FULL-WIDTH 232-px Studio Scope for FLTR | AMP; sus: SUSTAIN 0..100, -1 = none (Zero Lag, Zero Jagged Lines!) */
+SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 intro, f32 dt)
 {
     f32 bx = 4.0f, by = 47.0f, bw = 232.0f, bh = 127.0f;
     f32 act_env = 0.0f, act_age = 0.0f;
@@ -825,8 +802,8 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
 
     /* Find loudest active voice on current track for live FLTR cutoff & AMP playhead! */
     for (i = 0; i < NVOICE; i++) {
-        if (voices[i].stage && (voices[i].trk & 7u) == (st.active_trk & 7u) && voices[i].env >= act_env) {
-            act_env = voices[i].env;
+        if (voices[i].stage && (voices[i].trk & 7u) == (st.active_trk & 7u) && eng_voice_level(i) >= act_env) {
+            act_env = eng_voice_level(i);
             act_age = voices[i].age;
             act_on = 1;
         }
@@ -919,7 +896,7 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
         f32 dec = clampf((f32)ts->amp[1] * 0.01f, 0.0f, 1.0f);
         f32 rel = clampf((f32)ts->amp[2] * 0.01f, 0.0f, 1.0f);
         f32 drv = clampf((f32)ts->amp[3] * 0.01f, 0.0f, 1.0f);
-        int is_inf = (ts->amp[1] >= 95u);
+        int is_inf = sus < 0 && ts->amp[1] >= 95u;
         f32 xL = bx + 10.0f, xR = bx + bw - 10.0f, wIn = xR - xL;
         f32 yTop = by + 13.0f, yBot = by + bh - 24.0f;
         f32 aW = 5.0f + atk * (wIn * 0.28f);
@@ -935,7 +912,8 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
         aX = xL + aW;
         dX = aX + dW;
         rX = dX + rW;
-        susL = is_inf ? 1.0f : 0.22f;
+        susL = sus >= 0 ? (f32)sus * 0.01f : is_inf ? 1.0f : 0.22f;
+        if (sus >= 0) drv = susL;
 
         /* Matching Studio Scope subtle grid + A/D vertical dividers */
         for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, yBot - by - 4.0f, 0.13f * intro);
@@ -997,7 +975,7 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, f32 intro, f32
         }
 
         /* Crisp full-width DRIVE meter matching Studio Scope chrome! */
-        g_text(xL, by + bh - 15.0f, "DRIVE", 10.0f, 1.4f, 0.80f * intro, 0);
+        g_text(xL, by + bh - 15.0f, sus >= 0 ? "SUST" : "DRIVE", 10.0f, 1.4f, 0.80f * intro, 0);
         o_box(xL + 50.0f, by + bh - 15.0f, wIn - 50.0f, 11.0f, 1.0f, 0.50f * intro);
         if (drv > 0.01f)
             g_rect(xL + 52.0f, by + bh - 13.0f, (wIn - 54.0f) * drv, 7.0f, intro);

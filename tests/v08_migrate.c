@@ -100,16 +100,16 @@ int main(void)
         v12.version = 13u;
         CHECK(h1_state_load(&v12, sizeof v12) != 0, "State v13 (old SIDECHAIN and drums) rejected cleanly under v14");
 
-        /* State v15 with MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot */
+        /* State v16 with MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot */
         h1_init(44100);
         opt[OPT_MAXVOL] = 10u;
         opt_pack();
         st.glo[0] = 128;
         memcpy(&v13_off, h1_state(0), sizeof v13_off);
         h1_init(44100);
-        CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v15 loads cleanly");
-        CHECK(st.version == 15u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
-              "State v15 MAX VOL OFF clamped to 10% and BPM kept");
+        CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v16 loads cleanly");
+        CHECK(st.version == 16u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
+              "State v16 MAX VOL OFF clamped to 10% and BPM kept");
     }
 
     /* 3. Song v12 save/load round-trip with SeqLockEntry[128] sparse locks + TrackStrip */

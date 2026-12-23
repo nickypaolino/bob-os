@@ -89,7 +89,7 @@ int main(void)
           "FX ALL: a change on the FX page goes to every instrument");
     tap(H1_BTN_HOME);
     go(200);
-    inst(MACH_VA_POLY);                          /* Melodic machine honors KEY VEL (drum-bus locks to 127) */
+    inst(MACH_JUNO);                          /* Melodic machine honors KEY VEL (drum-bus locks to 127) */
     {
         int v, found = 0;
         st.octave = 0;

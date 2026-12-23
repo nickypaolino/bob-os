@@ -203,7 +203,7 @@ static void sheet(void)
     CHECK(ui_page() == PG_PLAY, "sheet 3A: GLO twice is PLAY");
     h1_encoder(H1_ENC_K2, 1); wait_ms(50);
     CHECK(st.keys[3] == 1, "sheet 3A: HOLD ON");
-    { SeqPat *ep = seq_edit_pat(0); seq_track_set_inst(ep, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
+    { SeqPat *ep = seq_edit_pat(0); seq_track_set_inst(ep, 5, MACH_JUNO, 0); seq_commit_pat(0); }
     btn(H1_BTN_HOME); key(BK[5]); key(WKEY[4]);
     wait_ms(1500);
     CHECK(level_now(1000) > 0.002, "sheet 3A: the note keeps sounding on T6");
@@ -322,7 +322,7 @@ int main(void)
             run(0, 300);
             a[p] = rms(0, 300);
             eng_post(EV_PANIC, 0); wait_ms(500);
-            eng_post_sq(1, PART(MACH_VA_POLY, 0), 5, 60, 110);
+            eng_post_sq(1, PART(MACH_JUNO, 0), 5, 60, 110);
             run(0, 1400);
             s[p] = rms(200, 1200);
             btn(H1_BTN_PLAY);

@@ -4,22 +4,23 @@
 #include "internal.h"
 #include "seq.h"
 #include "drums.h"
+#include "juno.h"
 
 /* Legacy 14-instrument (v10/v11, post-BARD removal) -> V08 9-machine mapping (Section 4.2):
- *  0 COZY   -> VA-POLY   | 1 ORBIT  -> VA-POLY   | 2 KOI    -> WAVE-SCW | 3 HAUNT -> DUB-CHORD
- *  4 TIDE   -> DUB-CHORD | 5 PIP    -> WAVE-SCW  | 6 BONK   -> BD-ANLG  | 7 URCHIN-> WAVE-SCW
- *  8 TWANG  -> WAVE-SCW  | 9 LAVA   -> BASS-303  | 10 KNOT  -> FM-4OP   | 11 INK  -> BASS-303
+ *  0 COZY   -> JUNO      | 1 ORBIT  -> JUNO      | 2 KOI    -> JUNO | 3 HAUNT -> DUB-CHORD
+ *  4 TIDE   -> DUB-CHORD | 5 PIP    -> JUNO  | 6 BONK   -> BD-ANLG  | 7 URCHIN-> JUNO
+ *  8 TWANG  -> JUNO  | 9 LAVA   -> BASS-303  | 10 KNOT  -> FM-4OP   | 11 INK  -> BASS-303
  * 12 TURBO  -> FM-4OP    | 13 TILT  -> HH-METAL */
 static const uint8_t LEGACY_TO_V08[H1_OLD_NINST] = {
-    MACH_VA_POLY,   /* 0: COZY */
-    MACH_VA_POLY,   /* 1: ORBIT */
-    MACH_WAVE_SCW,  /* 2: KOI */
+    MACH_JUNO,      /* 0: COZY */
+    MACH_JUNO,      /* 1: ORBIT */
+    MACH_JUNO,      /* 2: KOI */
     MACH_DUB_CHORD, /* 3: HAUNT */
     MACH_DUB_CHORD, /* 4: TIDE */
-    MACH_WAVE_SCW,  /* 5: PIP */
+    MACH_JUNO,      /* 5: PIP */
     MACH_KICK,     /* 6: BONK */
-    MACH_WAVE_SCW,  /* 7: URCHIN */
-    MACH_WAVE_SCW,  /* 8: TWANG */
+    MACH_JUNO,      /* 7: URCHIN */
+    MACH_JUNO,      /* 8: TWANG */
     MACH_BASS_303,  /* 9: LAVA */
     MACH_FM_4OP,    /* 10: KNOT */
     MACH_BASS_303,  /* 11: INK */
@@ -35,6 +36,7 @@ SMALL uint8_t v08_migrate_inst(uint8_t old_inst)
 SMALL void strip_algo(TrackStrip *ts, int inst, int algo)
 {
     if (DR_IS(inst)) dr_strip_default(ts, inst, algo);
+    else if (inst == MACH_JUNO) juno_strip(ts, algo);
 }
 
 SMALL void strip_default(TrackStrip *ts, int inst, int algo)
@@ -131,7 +133,7 @@ SMALL void opt_unpack(void)
     opt[OPT_LEDS] = (uint8_t)((st.rsv[0] >> 7 & 1u) | ((st.rsv[1] >> 7 & 1u) << 1) | ((st.rsv[3] >> 7 & 1u) << 2));
     opt[OPT_BEND] = st.rsv[1] & 3u;
     opt[OPT_ANIM] = st.rsv[1] >> 2 & 1u;
-    opt[OPT_EGGS] = 0;
+    opt[OPT_JOSC] = st.rsv[1] >> 3 & 1u;
     opt[OPT_RECSTART] = st.rsv[2] >> 7 & 1u;
     opt[OPT_SCREEN] = st.rsv[1] >> 4 & 3u;
     opt[OPT_FX] = st.rsv[1] >> 6 & 1u;
@@ -148,7 +150,7 @@ SMALL void opt_unpack(void)
 SMALL void opt_pack(void)
 {
     st.rsv[0] = (uint8_t)(opt[OPT_CHAN] | opt[OPT_PEDAL] << 5 | opt[OPT_WHEEL] << 6 | ((opt[OPT_LEDS] & 1u) << 7));
-    st.rsv[1] = (uint8_t)(opt[OPT_BEND] | opt[OPT_ANIM] << 2 | opt[OPT_SCREEN] << 4
+    st.rsv[1] = (uint8_t)(opt[OPT_BEND] | opt[OPT_ANIM] << 2 | opt[OPT_JOSC] << 3 | opt[OPT_SCREEN] << 4
                           | opt[OPT_FX] << 6 | (((opt[OPT_LEDS] >> 1) & 1u) << 7));
     st.rsv[2] = (uint8_t)(opt[OPT_MAXVOL] | ((opt[OPT_KEYVEL] & 7u) << 4) | ((opt[OPT_RECSTART] & 1u) << 7));
     st.rsv[3] = (uint8_t)((opt[OPT_TRANS] + 4u) | ((opt[OPT_VOICE] & 3u) << 5) | (((opt[OPT_LEDS] >> 2) & 1u) << 7));
@@ -325,6 +327,14 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
     return insts[inst < NINST ? inst : 0]->knob[k & 3];
 }
 
+/* SRC knob k at v as the screens show it, "" for the number; and one turn of it: the JUNO's CHORUS has four positions */
+SMALL const char *h1_src_text(int inst, int k, int v) { return inst == MACH_JUNO && k == 3 ? juno_chorus_name[juno_chorus_of(v)] : ""; }
+SMALL int h1_src_turn(int inst, int k, int v, int d)
+{
+    if (inst != MACH_JUNO || k != 3) return -1;
+    return juno_chorus_knob(iclamp(juno_chorus_of(v) + (d > 0) - (d < 0), 0, 3));
+}
+
 SMALL const char *h1_algo_name(int inst, int a)
 {
     if (inst < 0 || inst >= NINST || a < 0 || a >= NALGOS(inst))
@@ -333,6 +343,8 @@ SMALL const char *h1_algo_name(int inst, int a)
         return dtsmp_sample_name(a);
     if (DR_IS(inst))
         return dr_algo(inst, a)->name;
+    if (inst == MACH_JUNO)
+        return juno_name(a);
     return insts[inst]->algo[a];
 }
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }

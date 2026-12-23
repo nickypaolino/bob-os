@@ -7,8 +7,6 @@
  *            with 2-pole Butterworth AA on send & return, quadrature LFO modulation, and tank DC blockers
  *  - RUMBLE: dedicated 2 KB (1024 int16) mono path: 4-pole 150 Hz LPF -> /8 rate (5.5 kHz) ->
  *            2-stage diffuser + feedback loop -> /8 reconstruct -> 42..135 Hz band -> diode drive -> sidechain ducked
- *  - CHORUS: shared 1 KB (512 int16 mono line, dual inverted L/R taps) Juno-106 BBD stereo chorus (I / II / I+II),
- *            2-pole 8 kHz pre-LPF, exact 3.50 ms L/R center delay, 0.00 dB L/R balance
  *  - SIDECHAIN: FOLLOW (detector HPF) + PUMP (tempo-synced Kickstart-style curve: SOFT/PUNCH/TIGHT/SNAP)
  *  - GLUE:   feed-forward RMS bus compressor (2:1..4:1, auto-release, GR-linked makeup) + soft warmth + master DC blocker
  *
@@ -81,14 +79,6 @@ static f32 rmb_fb_lp, rmb_prev, rmb_cur, rmb_amt_s, rmb_tail_s = 0.45f, rmb_sc_s
 static f32 rmb_hp_s, rmb_hp_k, rmb_out_lp, rmb_k_env, rmb_k_ka, rmb_k_kr, rmb_lvl;
 static uint8_t rmb_dec, rmb_dirty;
 
-/* ---- 4. Shared Juno-106 BBD CHORUS Send (1 KB = 512 int16_t mono line, dual taps) ------ */
-#define CH_N 512u
-static int16_t chorus_buf[CH_N] H1_POOL;
-static uint16_t ch_w;
-static f32 ch_ph, ch_amt_s, ch_depth_s = 48.0f, ch_rate_s = 0.51f;
-static Svf ch_pre_f;
-static Bq2 ch_pre_l;
-static uint8_t ch_dirty;
 
 /* ---- 5. Master GLUE (RMS Comp + SC HPF + Monotonic Warmth, parallel wet) + Master DC --- */
 static f32 glue_rms, glue_gr = 1.0f, glue_amt_s, glue_in_env;
@@ -395,17 +385,6 @@ void fx_init(f32 sr)
     rmb_dirty = 0u;
     bq2_butter_set(&rmb_lp_f, 150.0f, SRf);
     bq2_butter_set(&rmb_rec_f, 135.0f, SRf);
-
-    /* Shared Juno BBD CHORUS (single 512-sample mono line = 1 KB, dual read taps) */
-    for (i = 0; i < CH_N; i++) chorus_buf[i] = 0;
-    ch_w = 0u;
-    ch_ph = 0.25f; /* start at exact triangle midpoint (0.0) -> identical initial L/R delay */
-    ch_amt_s = 0.0f;
-    ch_depth_s = 48.0f;
-    ch_rate_s = 0.51f;
-    ch_pre_l.s[0] = ch_pre_l.s[1] = 0.0f;
-    ch_dirty = 0u;
-    bq2_butter_set(&ch_pre_f, 8000.0f, SRf);
 
     /* Master GLUE + SC HPF + Master DC blocker */
     glue_rms = 0.0f;
@@ -850,87 +829,6 @@ void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 s
         f32 tgt_l = clampf(pk * 4.5f, 0.0f, 1.0f);
         rmb_lvl += (tgt_l - rmb_lvl) * (tgt_l > rmb_lvl ? 0.55f : 0.12f);
         if (rmb_lvl < 0.002f) rmb_lvl = 0.0f;
-    }
-}
-
-/* ---- Shared Juno-106 BBD Stereo CHORUS Send (1 KB = 512 int16_t mono line, dual taps) -- */
-void fx_chorus_block(const f32 *in_l, const f32 *in_r, f32 *out_l, f32 *out_r, f32 amt)
-{
-    f32 tgt = clampf(amt, 0.0f, 1.0f);
-    int n;
-    f32 rate_tgt, depth_tgt, mix, dry_g, isr = 1.0f / SRf;
-
-    if (tgt <= 0.002f && ch_amt_s <= 0.002f) {
-        ch_amt_s = 0.0f;
-        for (n = 0; n < CTRL; n++) {
-            out_l[n] += in_l[n];
-            out_r[n] += in_r[n];
-        }
-        if (ch_dirty) {
-            uint32_t i;
-            for (i = 0; i < CH_N; i++) chorus_buf[i] = 0;
-            ch_pre_l.s[0] = ch_pre_l.s[1] = 0.0f;
-            ch_dirty = 0u;
-        }
-        return;
-    }
-    ch_dirty = 1u;
-
-    /* Juno-106 Mode I (~0.51 Hz), Mode II (~0.86 Hz), Mode I+II (~9.75 Hz narrow); smoothed per-sample -> click-free */
-    if (tgt < 0.38f) {
-        rate_tgt = 0.51f;
-        depth_tgt = 48.0f;       /* +/- 1.09 ms around 3.50 ms center */
-    } else if (tgt < 0.74f) {
-        rate_tgt = 0.86f;
-        depth_tgt = 56.0f;       /* +/- 1.27 ms around 3.50 ms center */
-    } else {
-        rate_tgt = 9.75f;
-        depth_tgt = 16.0f;       /* classic Juno I+II rotary/ensemble narrow sweep */
-    }
-
-    for (n = 0; n < CTRL; n++) {
-        f32 xl = in_l[n], xr = in_r[n];
-        f32 pm, tri, dl, dr, wl, wr;
-        int32_t i0;
-        f32 fr, a, b;
-
-        ch_amt_s   += (tgt       - ch_amt_s)   * 0.004f;
-        ch_depth_s += (depth_tgt - ch_depth_s) * 0.002f;
-        ch_rate_s  += (rate_tgt  - ch_rate_s)  * 0.002f;
-        mix = clampf(ch_amt_s * 0.55f, 0.0f, 0.50f);
-        dry_g = 1.0f / (1.0f + 0.34f * mix);
-
-        /* Authentic Juno-106 mono-summed BBD feed -> single 8 kHz pre-LPF + tape warmth -> 1x 512-sample line */
-        pm = drv_tape(bq2_lp(&ch_pre_f, &ch_pre_l, 0.5f * (xl + xr)));
-        chorus_buf[ch_w & (CH_N - 1u)] = pl_pack(pm);
-
-        /* Inverted L/R triangle LFO taps around IDENTICAL 154-sample (3.50 ms) center delay -> 0.00 dB skew */
-        ch_ph += ch_rate_s * isr;
-        if (ch_ph >= 1.0f) ch_ph -= 1.0f;
-        tri = ch_ph < 0.5f ? (4.0f * ch_ph - 1.0f) : (3.0f - 4.0f * ch_ph);
-        dl = 154.0f + ch_depth_s * tri;
-        dr = 154.0f - ch_depth_s * tri;
-
-        /* Linear-interpolated L tap */
-        i0 = ifloor(dl); fr = dl - (f32)i0;
-        a = (f32)chorus_buf[(ch_w - (uint16_t)i0) & (CH_N - 1u)];
-        b = (f32)chorus_buf[(ch_w - (uint16_t)i0 - 1u) & (CH_N - 1u)];
-        wl = (a + (b - a) * fr) * (1.0f / 32768.0f);
-
-        /* Linear-interpolated R tap */
-        i0 = ifloor(dr); fr = dr - (f32)i0;
-        a = (f32)chorus_buf[(ch_w - (uint16_t)i0) & (CH_N - 1u)];
-        b = (f32)chorus_buf[(ch_w - (uint16_t)i0 - 1u) & (CH_N - 1u)];
-        wr = (a + (b - a) * fr) * (1.0f / 32768.0f);
-
-        ch_w = (uint16_t)((ch_w + 1u) & (CH_N - 1u));
-        /* Authentic Juno-106 stereo BBD cross-blend: wide stereo image with minimal L/R comb tilt */
-        {
-            f32 cl = (wl * 0.78f - wr * 0.22f) * mix;
-            f32 cr = (wr * 0.78f - wl * 0.22f) * mix;
-            out_l[n] += xl * dry_g + cl;
-            out_r[n] += xr * dry_g + cr;
-        }
     }
 }
 

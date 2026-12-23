@@ -2,7 +2,7 @@
 
 bobOS as a whole is under the GNU General Public License, version 3 only ([LICENSE](LICENSE)), because it contains GPL-3.0 drums and a GPL-3.0 bass. It is built on h1 by Jake Handy, which stays MIT ([LICENSE-h1-MIT](LICENSE-h1-MIT)). Whoever gets a bobOS build is entitled to its complete source: this repository at the commit it was built from.
 
-The drums and the 303 are other people's published DSP. Their source is in `third_party/`, each folder with its author's licence. bobOS's own part is the adapters (`core/dr_*.c`, `core/mach_303.c`), which hand over the knobs, the note and the level. `tests/drums/run.sh` compares each drum with its author's untouched code, and `tests/v08_drums.c` the 303 with X0X's: no sample differs.
+The drums, the 303 and the JUNO are other people's published DSP. Their source is in `third_party/`, each folder with its author's licence. bobOS's own part is the adapters (`core/dr_*.c`, `core/mach_303.c`, `core/mach_juno.c`), which hand over the knobs, the note and the level. `tests/drums/run.sh` compares each drum with its author's untouched code, `tests/v08_drums.c` the 303 with X0X's, and `tests/juno/run.sh` the JUNO with fm-106 and KR-106: no sample differs. (On the FM-1 the JUNO is tuned for its 44,117.65 Hz, and its voices have KR-106's small differences.)
 
 | Folder | What bobOS plays from it | Source and commit | Licence |
 | --- | --- | --- | --- |
@@ -13,6 +13,8 @@ The drums and the 303 are other people's published DSP. Their source is in `thir
 | `third_party/sloop3` | the 606 | [isod89/sloop3-fm1](https://github.com/isod89/sloop3-fm1) `c49c4b94cb` | GPL-3.0 |
 | `third_party/fomajam` | the Simmons drums and the CR-78 bongos | [konsumer/fomajam](https://github.com/konsumer/fomajam) `bf21d39510` | GPL-3.0-only |
 | `third_party/loom` | the tambourine; the clang (digisophie, Matt Estela, MIT) | [charlesvestal/fm1-loom](https://github.com/charlesvestal/fm1-loom) `68b855fbd8` | MPL-2.0, MIT |
+| `third_party/fm106` | the JUNO: oscillators, filter, envelope, high-pass, chorus, and Roland's 128 factory patches | [patttf/fm-106](https://github.com/patttf/fm-106) `a17aeb5`, PatttF | GPL-3.0-only |
+| `third_party/kr106` | the JUNO's second oscillator (OSC B) and the small differences between its voices, in C | [kayrockscreenprinting/ultramaster_kr106](https://github.com/kayrockscreenprinting/ultramaster_kr106) `bc15cae`, Kayrock Screenprinting | GPL-3.0 |
 | `third_party/mutable` | Plaits, Peaks and Braids drums, in C | [pichenettes/eurorack](https://github.com/pichenettes/eurorack) `f4cfa76970`, [stmlib](https://github.com/pichenettes/stmlib) `d18def816c`, Emilie Gillet | MIT |
 
 What X0X itself is built on, from its own list (`third_party/x0x/LICENSING.md`): the 909 after 9W9 (athousanddetails) and ER-99 (Matthew Cieplak), the 808 after 8W8 (athousanddetails) and sc808 (Yoshinosuke Horiuchi, Sam Aaron), the 303 after Open303 (Robin Schmidt, MIT), jc303 (midilab), dm-Rat (Dave Mollen) and Kerem Kilic's work in Optimist.

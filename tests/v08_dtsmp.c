@@ -343,9 +343,9 @@ int main(void)
 
         /* P0-2: Auditioning INF-sustain melodic Sound Pool preset (#57 PWM DREAM, idx 56) sounds AND auto-releases! */
         settle();
-        eng_audition_pool(5, 56);                     /* T6, #57 PWM DREAM (VA-POLY amp_dec=96 infinite sustain) */
+        eng_audition_pool(5, 56);                     /* T6, #57 PWM DREAM (JUNO: SYNTH PAD) */
         pk_aud = render_peak_and_dc(18, 0, &nans);    /* ~104 ms */
-        render_peak_and_dc(420, 0, &nans);            /* ~2.4 s total: past 300 ms gate + INF pad release */
+        render_peak_and_dc(1200, 0, &nans);           /* ~7 s total: past the 300 ms gate and the patch's own release */
         CHECK(pk_aud > 0.03f && h1_voices_active() == 0u && nans == 0,
               "P0-2: Sound Pool melodic audition plays exact preset and releases cleanly (zero infinite drone)");
         /* M4.2: Verify all 64 Sound Pool presets have valid Machine & Algo/Sample indices */
@@ -360,10 +360,10 @@ int main(void)
         }
     }
 
-    /* 10. Milestone 3: ALL 5 New Melodic Synth Engines (M4..M8 = 40 variants total!) */
+    /* 10. Milestone 3: every sound of every synth */
     {
         int mi, al, bad_m3 = 0, m3_nans = 0;
-        for (mi = MACH_BASS_303; mi <= MACH_WAVE_SCW; mi++) {
+        for (mi = MACH_BASS_303; mi < MACH_COUNT; mi++) {
             for (al = 0; al < NALGOS(mi); al++) {
                 SeqPat *ep;
                 float pk, dc = 0.0f;
@@ -375,11 +375,11 @@ int main(void)
                 seq_commit_pat(0);
                 ui_seq_set_trk(4);
                 eng_post_note(1, 52, 120, 0);
-                pk = render_peak_and_dc(18, &dc, &nans);
+                pk = render_peak_and_dc(mi == MACH_JUNO ? 345 : 18, &dc, &nans);     /* (pads and rises: 2 s) */
                 eng_post_note(0, 52, 0, 0);
                 render_peak_and_dc(8, 0, &nans);
                 m3_nans += nans;
-                if (pk < 0.03f || pk > 0.72f || fabsf(dc) > 0.015f) {
+                if (pk < (mi == MACH_JUNO ? 0.004f : 0.03f) || pk > 0.72f || fabsf(dc) > 0.015f) {
                     fprintf(stderr, "  M3 mach %d algo %d (%s) pk=%.4f dc=%.5f\n",
                             mi, al, h1_algo_name(mi, al), pk, dc);
                     bad_m3++;
@@ -387,15 +387,15 @@ int main(void)
             }
         }
         CHECK(bad_m3 == 0 && m3_nans == 0,
-              "All 38 melodic synth variants (303/FM/VA/DUB/WAVE) render cleanly below softclip with zero NaN/DC");
+              "Every synth sound (303, FM, DUB and the 128 Juno patches) renders cleanly below softclip with zero NaN/DC");
 
-        /* M6: VA-POLY Stereo Juno BBD Chorus produces real L/R stereo width when K4 CHORUS > 0 */
+        /* M6: JUNO Stereo Juno BBD Chorus produces real L/R stereo width when K4 CHORUS > 0 */
         settle();
         {
             SeqPat *ep = seq_edit_pat(0);
             int b, i;
             double diff_e = 0.0;
-            seq_track_set_inst(ep, 5, MACH_VA_POLY, 0);
+            seq_track_set_inst(ep, 5, MACH_JUNO, 0);
             ep->trk[5].level = 92;
             ep->trk[5].strip.src[3] = 75; /* Juno Wide Chorus */
             ep->trk[5].pan = 0;
@@ -411,7 +411,7 @@ int main(void)
                 }
             }
             eng_post_note(0, 60, 0, 0);
-            CHECK(diff_e > 0.05, "M6 VA-POLY Stereo Juno BBD Chorus produces real L/R stereo shimmer");
+            CHECK(diff_e > 0.05, "M6 JUNO Stereo Juno BBD Chorus produces real L/R stereo shimmer");
         }
 
         /* M7: DUB-CHORD consumes strictly 1 Voice slot for a 4-note chord */
@@ -429,27 +429,6 @@ int main(void)
             CHECK(h1_voices_active() == 1u && pk > 0.04f && nans == 0,
                   "M7 DUB-CHORD renders 4-note chord in strictly 1 Voice slot");
             eng_post_note(0, 55, 0, 0);
-        }
-
-        /* M8: WAVE-SCW high-pitch West-Coast wavefolder anti-alias stability at MIDI 96 + FOLD=100 + WARP=100 */
-        settle();
-        {
-            SeqPat *ep = seq_edit_pat(0);
-            int nans = 0;
-            float pk;
-            seq_track_set_inst(ep, 7, MACH_WAVE_SCW, 7); /* SCW BANK */
-            ep->trk[7].level = 92;
-            ep->trk[7].strip.src[0] = 65;
-            ep->trk[7].strip.src[1] = 100; /* MAX FOLD */
-            ep->trk[7].strip.src[2] = 100; /* MAX WARP */
-            ep->trk[7].strip.src[3] = 50;  /* SUB */
-            seq_commit_pat(0);
-            ui_seq_set_trk(7);
-            eng_post_note(1, 96, 127, 0);
-            pk = render_peak_and_dc(16, 0, &nans);
-            eng_post_note(0, 96, 0, 0);
-            CHECK(pk > 0.04f && pk <= 0.72f && nans == 0,
-                  "M8 WAVE-SCW SCW BANK + max FOLD/WARP at high pitch stays clean and bounded");
         }
     }
 

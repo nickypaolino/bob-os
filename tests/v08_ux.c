@@ -187,7 +187,7 @@ int main(int argc, char **argv)
     ui_seq_set_trk(4); /* T5: BASS-303 */
     step_ms(64);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_303.ppm", outdir); dump_ppm(path); }
-    ui_seq_set_trk(5); /* T6: VA-POLY */
+    ui_seq_set_trk(5); /* T6: JUNO */
     step_ms(64);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_va.ppm", outdir); dump_ppm(path); }
     ui_seq_set_trk(6); /* T7: DUB-CHORD */
@@ -199,10 +199,10 @@ int main(int argc, char **argv)
     {
         SeqPat *ep = seq_edit_pat(0);
         uint8_t sv_i = ep->trk[7].inst, sv_a = ep->trk[7].algo;
-        seq_track_set_inst(ep, 7, MACH_WAVE_SCW, 2); /* PPG DIGI */
+        seq_track_set_inst(ep, 7, MACH_JUNO, 2); /* A48 SYNTH BASS */
         seq_commit_pat(0);
         step_ms(64);
-        if (outdir) { snprintf(path, sizeof path, "%s/v08_home_wave.ppm", outdir); dump_ppm(path); }
+        if (outdir) { snprintf(path, sizeof path, "%s/v08_home_juno_bass.ppm", outdir); dump_ppm(path); }
         ep = seq_edit_pat(0);
         seq_track_set_inst(ep, 7, sv_i, sv_a);
         seq_commit_pat(0);
@@ -342,7 +342,7 @@ int main(int argc, char **argv)
     /* 10. Carbon Audit P0-1, P1-2, P1-4 & P2-1 Regressions */
     /* P0-1: Holding a note on T6 (INF-sustain SCW) while twisting bare M3 -> T7 and releasing MUST NOT drone! */
     tap_btn(H1_BTN_HOME);
-    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_JUNO, 0); ep6->trk[5].strip.amp[3] = 20; seq_commit_pat(0); }
     ui_seq_set_trk(5);                           /* T6: 088 SCW SAW */
     step_ms(32);
     h1_key(WKEY[4], 1); step_ms(64);
@@ -489,7 +489,7 @@ int main(int argc, char **argv)
     chrm(1);
     CHECK(st.chromatic == 1u, "CHRM on, from HOME");
     /* Carbon P0-4 regression: holding a black key in CHRM, turning CHRM off, then releasing MUST NOT stick! */
-    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_JUNO, 0); ep6->trk[5].strip.amp[3] = 20; seq_commit_pat(0); }
     ui_seq_set_trk(5);                           /* T6: SCW SAW (INF sustain) */
     step_ms(16);
     h1_key(BK[1], 1); step_ms(48);
@@ -601,20 +601,20 @@ int main(int argc, char **argv)
     }
 
     /* 15. Carbon M3 Audit P0 Regressions */
-    /* P0-3: SOUND POOL W13..W16 on INF-sustain VA-POLY releases cleanly (zero stuck drone!) */
+    /* P0-3: SOUND POOL W13..W16 on INF-sustain JUNO releases cleanly (zero stuck drone!) */
     eng_post(EV_PANIC, 0); step_ms(800);
-    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
-    tap_key(BK[5]);                              /* T6: VA-POLY (INF sustain) */
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_JUNO, 0); ep6->trk[5].strip.amp[3] = 20; seq_commit_pat(0); }
+    tap_key(BK[5]);                              /* T6: JUNO (INF sustain) */
     tap_key(BK[8]);                              /* open SOUND POOL */
     h1_key(WKEY[12], 1); step_ms(48);
-    h1_key(WKEY[12], 0); step_ms(4000);
-    CHECK(h1_voices_active() == 0u, "Carbon P0-3: SOUND POOL W13 audition on INF-sustain VA-POLY releases cleanly");
+    h1_key(WKEY[12], 0); step_ms(9000);          /* (with its patch's own release) */
+    CHECK(h1_voices_active() == 0u, "Carbon P0-3: SOUND POOL W13 audition on INF-sustain JUNO releases cleanly");
     tap_btn(H1_BTN_SEQ);
 
     /* P0-4: BK10 live roll track jump from INF-sustain T6 -> T1 releases T6 AND keeps rolling T1 after BK1 lift! */
     tap_btn(H1_BTN_HOME);
-    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
-    ui_seq_set_trk(5);                           /* T6: VA-POLY */
+    { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_JUNO, 0); ep6->trk[5].strip.amp[3] = 20; seq_commit_pat(0); }
+    ui_seq_set_trk(5);                           /* T6: JUNO */
     step_ms(32);
     h1_key(BK[9], 1); step_ms(48);               /* 1-hand hold BK10 rolls T6 */
     tap_key(BK[0]);                              /* tap & release BK1 while keeping BK10 held! */
@@ -807,10 +807,10 @@ int main(int argc, char **argv)
             if (eng_sc_gr() < min_gr_pump) min_gr_pump = eng_sc_gr();
         }
         CHECK(min_gr_pump < 0.45f, "Wave 1.2: PUMP delivers crisp deep ducking (>= 7 dB)");
-        /* Zero-pop test: hold sustained T6 VA-POLY chord while toggling FOLLOW<->PUMP, KEY T1<->T6, MIX 80<->0 */
-        eng_post_sq(1, PART(MACH_VA_POLY, 0), 5, 60, 110);
-        eng_post_sq(1, PART(MACH_VA_POLY, 0), 5, 64, 110);
-        eng_post_sq(1, PART(MACH_VA_POLY, 0), 5, 67, 110);
+        /* Zero-pop test: hold sustained T6 JUNO chord while toggling FOLLOW<->PUMP, KEY T1<->T6, MIX 80<->0 */
+        eng_post_sq(1, PART(MACH_JUNO, 0), 5, 60, 110);
+        eng_post_sq(1, PART(MACH_JUNO, 0), 5, 64, 110);
+        eng_post_sq(1, PART(MACH_JUNO, 0), 5, 67, 110);
         for (bi = 0; bi < 20; bi++) h1_render(lr, 256);
         prev_l = lr[255 * 2];
         for (bi = 0; bi < 24; bi++) {
@@ -874,13 +874,13 @@ int main(int argc, char **argv)
           "M4.3: Hold SEQ + W2/W3 appends patterns into song chain");
     tap_btn(H1_BTN_HOME);
 
-    /* 16e. Stereo Balance Verification: clean BASS-303 low note & VA-POLY chord MUST be L/R centered! */
+    /* 16e. Stereo Balance Verification: clean BASS-303 low note & JUNO chord MUST be L/R centered! */
     {
         SeqPat *ep = seq_edit_pat(0);
         seq_track_set_inst(ep, 4, MACH_BASS_303, 0);
         ep->trk[4].pan = 0; ep->trk[4].mute = 0; ep->trk[4].level = 88;
         ep->trk[4].rev_send = 0; ep->trk[4].del_send = 0;
-        seq_track_set_inst(ep, 5, MACH_VA_POLY, 0);
+        seq_track_set_inst(ep, 5, MACH_JUNO, 0);
         ep->trk[5].pan = 0; ep->trk[5].mute = 0; ep->trk[5].level = 84;
         ep->trk[5].rev_send = 0; ep->trk[5].del_send = 0;
         seq_commit_pat(0);
@@ -908,11 +908,11 @@ int main(int argc, char **argv)
         int32_t lr[256 * 2];
         double el = 0.0, er = 0.0;
         int blk_i, k;
-        { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_VA_POLY, 0); seq_commit_pat(0); }
-    ui_seq_set_trk(5); step_ms(32);          /* T6: VA-POLY w/ Stereo Juno BBD Chorus */
+        { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_JUNO, 0); ep6->trk[5].strip.amp[3] = 20; seq_commit_pat(0); }
+    ui_seq_set_trk(5); step_ms(32);          /* T6: JUNO w/ Stereo Juno BBD Chorus */
         h1_key(WKEY[0], 1); h1_key(WKEY[2], 1); h1_key(WKEY[4], 1); h1_key(WKEY[6], 1);
         step_ms(16);
-        for (blk_i = 0; blk_i < 35; blk_i++) {
+        for (blk_i = 0; blk_i < 345; blk_i++) {      /* 2 s: its chorus turns once in 2 s */
             h1_render(lr, 256);
             for (k = 0; k < 256; k++) {
                 double lv = (double)lr[k * 2], rv = (double)lr[k * 2 + 1];
@@ -921,7 +921,7 @@ int main(int argc, char **argv)
         }
         h1_key(WKEY[0], 0); h1_key(WKEY[2], 0); h1_key(WKEY[4], 0); h1_key(WKEY[6], 0);
         CHECK(el > 1.0e8 && (el > er ? el - er : er - el) <= 0.14 * (el > er ? el : er),
-              "M4 Stereo: VA-POLY 4-note chord + Juno Chorus is stereo-balanced (zero Haas left pull!)");
+              "M4 Stereo: JUNO 4-note chord + Juno Chorus is stereo-balanced (zero Haas left pull!)");
     }
 
     /* 17. Wave 2 Audit UX Regressions (P2-14, P2-15, P2-16, P2-17, P3-1, P3-3, OLED all machines) */

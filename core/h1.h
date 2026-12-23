@@ -128,6 +128,8 @@ int h1_volume_ring(void);                        /* the volume ring: 0 not up, 1
 int h1_instrument_count(void);
 const char *h1_instrument_name(int i);
 const char *h1_knob_name(int inst, int k);       /* the four home-screen modulations */
+const char *h1_src_text(int inst, int k, int v); /* SRC knob k at v in words, "" for the number */
+int h1_src_turn(int inst, int k, int v, int d);  /* a knob with positions: its next value, else -1 */
 const char *h1_algo_name(int inst, int a);       /* eight per instrument, LAVA nine; "" past the last */
 const char *h1_src_name(int inst, int algo, int k);
 void h1_ink(int inst, uint8_t rgb[3]);
