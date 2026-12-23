@@ -5,7 +5,7 @@
 
 enum {
     UISQ_NONE = 0,
-    UISQ_GRID,       /* 16-step grid + BK1..BK8 [TRK 1..8] + BK9 POOL + BK10 RETRIG + BK11 CHRM */
+    UISQ_GRID,       /* 16-step grid + BK1..BK8 [TRK 1..8] + BK9 POOL + BK10 RETRIG */
     UISQ_TRACKS,     /* 8-track select / mix / mute / solo / machine assign */
     UISQ_EUCLID,     /* per-track Euclidean ring + preview */
     UISQ_TRIG,       /* step trig / cond / p-locks inspector */
@@ -56,6 +56,7 @@ uint8_t     ui_seq_mode(void);
 int         ui_seq_rec(void);
 int         ui_seq_chromatic(void);
 void        ui_seq_set_chromatic(int on);
+void        ui_seq_show_steps(void);
 void        ui_seq_draw_active(void);
 int         ui_seq_button(int btn, int down, uint32_t btn_held);
 int         ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms);

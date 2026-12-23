@@ -144,14 +144,11 @@ typedef struct SeqChain {
     uint8_t chain_len;
     uint8_t chain_on;
     uint8_t start_pat;
-    uint8_t sc[4];                 /* thresh(0..40), ratio(1..20), rel(1..100), mix(0..100) */
+    uint8_t sc[4];                 /* PUMP: amount 0..100, trigger PUMP_*, length 10..100 %, shape 0..3 */
     uint8_t pat_mfx[SQ_NPAT][4];
     uint8_t pat_mfx_set;
     uint8_t master_glue;           /* M4.1: 0..100 Master Analog Glue/Drive ahead of limiter (0 = bypass) */
-    uint8_t sc_src;                /* M4.1: 0..7 universal pre-fader ghost-key track (default 0 = T1) */
-    uint8_t sc_mode;               /* Wave 1.1: 0 = FOLLOW (detector HPF env), 1 = PUMP (tempo-synced) */
     uint8_t rumble;                /* Wave 1.1: 0..100 dedicated 2 KB mono techno sub-rumble */
-    uint8_t sc_curve;              /* Wave 1.2: 0..100 PUMP curve concavity (default 50 = PUNCH) */
     uint8_t glue_hpf;              /* Wave 1.2: 0..4 Master Bus Comp SC HPF (OFF/60/90/120/160 Hz; def 2) */
     uint8_t rumble_tail;           /* Wave 1.2: 0..100 Sub-Rumble tail/LPF (default 45) */
 } SeqChain;
@@ -225,7 +222,7 @@ uint32_t seq_edit_gen(void);
 #define SQ_STORE_OBJS   8u
 #define SQ_PART_MAX     3584u
 #define SQ_SONG_MAGIC   0x38533148u
-#define SQ_SONG_VER     13u
+#define SQ_SONG_VER     14u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);
@@ -257,3 +254,4 @@ uint32_t seq_pat_pos_ticks(void);
 uint32_t seq_pat_tick(void);
 uint32_t seq_speed_ticks(uint8_t speed);
 f32      seq_beat_phase(void);
+f32      seq_cycle_phase(f32 beats);         /* 0..1 place in a cycle of 0.5, 1 or 2 beats */

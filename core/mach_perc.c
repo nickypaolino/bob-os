@@ -1,7 +1,7 @@
 /* BOB-OS V08 Wave 2 — M9: PERC (Bridged-T Toms/Congas/Tabla + 3-Mode Modal Wood/Clave + Zap/FM).
  *
  * Full drum-bus one-shot percussion engine (def_drum_bus = 1, plays note 60 by default,
- * never ducked by sidechain; BK11 CHROMATIC and TRIG note still pitch it across 27+ semitones).
+ * never ducked by sidechain; CHROMATIC (ARP | KEYS) and TRIG note still pitch it across 27+ semitones).
  *
  * 3 shared Core-2 code paths across 8 ALGOs (re-timed strictly to H1_SR_HZ = 44,117.65 Hz):
  *   Path 0 (PRM_MEMBRANE): Retuned bridged-T membrane resonator + curved pitch bend + slap noise

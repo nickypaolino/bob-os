@@ -31,6 +31,15 @@ static void step_ms(uint32_t dt)
 static void tap_btn(int b) { h1_button(b, 1); step_ms(32); h1_button(b, 0); step_ms(32); }
 static void tap_key(int k) { h1_key(k, 1); step_ms(32); h1_key(k, 0); step_ms(32); }
 
+/* CHRM lives on ARP | KEYS, on the ALGORITHM knob; leaves the page the way it was opened */
+static void chrm(int on)
+{
+    tap_btn(H1_BTN_ARP);
+    if (ui_page() != PG_KEYS) tap_btn(H1_BTN_ARP);
+    h1_encoder(H1_ENC_ALGO, on ? 1 : -1); step_ms(16);
+    tap_btn(H1_BTN_ARP);
+}
+
 static void dump_ppm(const char *path)
 {
     FILE *f = fopen(path, "wb");
@@ -133,16 +142,17 @@ int main(int argc, char **argv)
         /* Active playhead bit MUST be set in BOTH hi and nm (never XOR-blanked on active step 0!) */
         CHECK((hi & (1u << BK[0])) != 0u, "Tier 1 HI highlights selected track BK1");
         CHECK((nm & (1u << WKEY[0])) != 0u, "Additive LED: active step W1 never XOR-blanked");
-        CHECK((ul & (1u << BK[10])) != 0u, "Tier 4 ULOW lights utility black keys BK9..BK11");
+        CHECK((ul & (1u << BK[8])) != 0u && (ul & (1u << BK[9])) != 0u && (ul & (1u << BK[10])) == 0u, "Tier 4 ULOW lights BK9 and BK10; BK11 is dark");
     }
     if (outdir) { snprintf(path, sizeof path, "%s/v08_grid.ppm", outdir); dump_ppm(path); }
     tap_btn(H1_BTN_PLAY);
     step_ms(32);
 
-    /* 3. BK11 = 27-key CHROMATIC mode toggle & exit via SEQ tap */
+    /* 3. CHRM is on ARP | KEYS, not on BK11; opened from the grid it plays the grid's track */
     tap_key(BK[10]);
-    CHECK(ui_seq_chromatic() == 1, "BK11 toggles 27-key CHROMATIC ON");
-    CHECK((h1_key_leds_hi() & (1u << BK[10])) != 0u, "BK11 LED bright when CHROMATIC ON");
+    CHECK(ui_seq_chromatic() == 0 && st.chromatic == 0u, "BK11 does nothing in the grid");
+    chrm(1);
+    CHECK(ui_seq_chromatic() == 1 && ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ARP | KEYS ALGORITHM turns CHRM on, back to the grid");
     /* Play chromatic key (white key W2) -> triggers voice without toggling step 2! */
     h1_key(WKEY[1], 1); step_ms(32);
     CHECK(h1_voices_active() > 0u, "CHROMATIC mode plays active track via 27-key keybed");
@@ -150,7 +160,10 @@ int main(int argc, char **argv)
     h1_key(WKEY[1], 0); step_ms(32);
     /* Tap SEQ exits CHROMATIC back to step grid */
     tap_btn(H1_BTN_SEQ);
-    CHECK(ui_seq_chromatic() == 0 && ui_seq_mode() == UISQ_GRID, "SEQ tap exits CHROMATIC back to GRID");
+    CHECK(ui_seq_chromatic() == 0 && ui_seq_mode() == UISQ_GRID, "SEQ tap shows the steps again");
+    CHECK(st.chromatic == 1u, "and CHRM stays on for the other pages");
+    chrm(0);
+    CHECK(st.chromatic == 0u && ui_seq_chromatic() == 0, "ARP | KEYS turns CHRM off");
 
     /* 4. Universal SELECT volume + SONGS no-op */
     {
@@ -337,13 +350,16 @@ int main(int argc, char **argv)
     h1_key(WKEY[4], 0); step_ms(4000);           /* release key and let ~1.4 s of audio finish amp release */
     CHECK(h1_voices_active() == 0u, "P0-1: Releasing key after M3 track switch stops voice (zero stuck drone)");
 
-    /* P1-4: Exiting SEQ via HOME while CHROMATIC ON clears st.chromatic (no stuck CHRM pill on HOME) */
+    /* CHRM is a setting: HOME keeps it, and SEQ always opens on steps */
     tap_btn(H1_BTN_SEQ);
-    tap_key(BK[10]);
-    CHECK(ui_seq_chromatic() == 1 && st.chromatic == 1u, "BK11 enables CHROMATIC");
+    chrm(1);
     tap_btn(H1_BTN_HOME);
-    CHECK(ui_seq_mode() == UISQ_NONE && !ui_seq_chromatic() && st.chromatic == 0u,
-          "P1-4: HOME exit clears CHROMATIC badge");
+    CHECK(ui_seq_mode() == UISQ_NONE && st.chromatic == 1u, "HOME leaves CHRM on");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_chromatic(), "SEQ from HOME opens on steps");
+    tap_btn(H1_BTN_HOME);
+    chrm(0);
+    CHECK(st.chromatic == 0u, "CHRM off again");
 
     /* P2-1: Tapping EDIT on away sub-page returns cleanly to SEQ GRID (no zombie away==1 on HOME) */
     tap_btn(H1_BTN_SEQ);
@@ -467,18 +483,17 @@ int main(int argc, char **argv)
     h1_key(BK[0], 1); step_ms(180);
     CHECK(h1_voices_active() > 0u, "BK10 + BK1 live beat-roll triggers cleanly from HOME");
     h1_key(BK[0], 0); h1_key(BK[9], 0); step_ms(32);
-    /* BK11 toggles 27-Key CHRM on HOME; Hold EDIT + BK11 returns to Global Elektron Mode */
     tap_key(BK[10]);
-    CHECK(st.chromatic == 1u && ui_seq_chromatic() == 1, "BK11 enables 27-Key CHRM on HOME");
-    /* Carbon P0-4 regression: holding a black key in CHRM, exiting via EDIT+BK11, then releasing MUST NOT stick! */
+    CHECK(st.chromatic == 0u, "BK11 does nothing on HOME");
+    chrm(1);
+    CHECK(st.chromatic == 1u, "CHRM on, from HOME");
+    /* Carbon P0-4 regression: holding a black key in CHRM, turning CHRM off, then releasing MUST NOT stick! */
     ui_seq_set_trk(5);                           /* T6: SCW SAW (INF sustain) */
     step_ms(16);
     h1_key(BK[1], 1); step_ms(48);
     CHECK(h1_voices_active() > 0u, "P0-4: BK2 sounds in 27-key CHRM on HOME");
-    h1_button(H1_BTN_EDIT, 1); step_ms(16);
-    tap_key(BK[10]);
-    h1_button(H1_BTN_EDIT, 0); step_ms(32);
-    CHECK(st.chromatic == 0u && ui_seq_chromatic() == 0, "Hold EDIT + BK11 returns to Global Elektron Mode");
+    chrm(0);
+    CHECK(st.chromatic == 0u && ui_seq_chromatic() == 0, "CHRM off while a key is held");
     h1_key(BK[1], 0); step_ms(2200);
     {
         int vi, t6_act = 0;
@@ -537,18 +552,6 @@ int main(int argc, char **argv)
     CHECK((h1_key_leds_hi() & (1u << BK[0])) != 0u && (h1_key_leds_hi() & (1u << BK[4])) == 0u,
           "M2.1: Hold EDIT displays Mute Matrix on BK1..BK8 (unmuted=HI, muted=OFF)");
     h1_button(H1_BTN_EDIT, 0); step_ms(32);
-
-    /* 14c. Dedicated 1-tap BK11 Piano Mode toggle AND HOME-on-HOME exit */
-    tap_key(BK[10]);
-    CHECK(st.chromatic == 1u, "BK11 enters Piano Mode on HOME");
-    tap_btn(H1_BTN_HOME);
-    CHECK(st.chromatic == 0u, "M2.1: Pressing HOME while on HOME cleanly exits Piano Mode");
-    tap_key(BK[10]);
-    CHECK(st.chromatic == 1u, "BK11 re-enters Piano Mode on HOME");
-    tap_key(BK[10]);                             /* M4.2 UX: short tap plays BK11 high note, stays in Piano Mode! */
-    CHECK(st.chromatic == 1u, "M4.2: Short tap BK11 plays high note without exiting Piano Mode");
-    h1_key(BK[10], 1); step_ms(1250); h1_key(BK[10], 0); step_ms(32);
-    CHECK(st.chromatic == 0u, "M4.2: Hold BK11 1.2s exits Piano Mode cleanly");
 
     /* 14d. Magnetic Landmarks & Hold EDIT + K1 Coarse Snap (0 -> 25 -> 50 -> 75 -> 100) */
     ui_seq_set_trk(4);
@@ -733,37 +736,40 @@ int main(int argc, char **argv)
     /* Reset FX back to clean 0 */
     h1_encoder(H1_ENC_K1, -18); h1_encoder(H1_ENC_K2, -52); h1_encoder(H1_ENC_K3, -38); step_ms(16);
 
-    /* Pill 2: Compacted SIDECHAIN — lands on PUMP (SYNC), DRM defaults DRY */
+    /* Pill 2: PUMP — four knobs, W1 on/off, W2 trigger, BK1..BK8 pick tracks */
     tap_btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_SIDE, "Wave 1.2: FXx2 opens SIDE");
-    CHECK(seq_chain_live()->sc_mode == 1u && eng_sc_drum_fx() == 0,
-          "Wave 1.2: SIDE lands on PUMP (SYNC) with DRM: DRY default");
-    /* BK4 selects KEY T4 + switches to FOLLOW; W1 flips FOLLOW -> PUMP and auto-arms MIX=80% */
-    tap_key(BK[3]);                              /* direct KEY T4 (FOLLOW) */
-    CHECK(seq_chain_live()->sc_src == 3u && seq_chain_live()->sc_mode == 0u,
-          "Wave 1.2: SIDE BK4 selects KEY T4 and switches to FOLLOW");
-    tap_key(WKEY[0]);                            /* W1 -> flips back to SYNC (PUMP) + auto-arms MIX=80% */
-    h1_encoder(H1_ENC_K1, 1); step_ms(220);      /* K1 -> CURVE PUNCH(1) -> HARD(2); wait past 180ms flash */
-    CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->sc[3] == 80u && seq_chain_live()->sc_curve == 2u,
-          "Wave 1.2: SIDE W1 flips to PUMP, auto-arms MIX=80%, and K1 steps discrete CURVE");
-    /* W2 single toggle DRM: DRY -> TO FX -> DRY */
+    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx2 opens PUMP");
+    CHECK(seq_chain_live()->sc[0] == 0u, "PUMP starts at 0");
+    {
+        SeqChain before = *seq_chain_live();
+        tap_key(BK[5]);
+        CHECK(st.active_trk == 5u && ui_seq_mode() == UISQ_SIDE, "PUMP: BK6 switches to track 6 and stays on the page");
+        CHECK(memcmp(&before, seq_chain_live(), sizeof before) == 0, "PUMP: BK6 changes nothing about the pump");
+        tap_key(BK[0]);
+    }
+    tap_key(WKEY[0]);
+    CHECK(seq_chain_live()->sc[0] == 80u, "PUMP: W1 turns it on at 80%");
+    h1_encoder(H1_ENC_K1, -4); step_ms(220);
+    {
+        uint8_t was = seq_chain_live()->sc[0];
+        tap_key(WKEY[0]);
+        CHECK(was < 80u && seq_chain_live()->sc[0] == 0u, "PUMP: K1 turns it down, W1 turns it off");
+        tap_key(WKEY[0]);
+        CHECK(seq_chain_live()->sc[0] == was, "PUMP: W1 brings back the same amount");
+    }
     tap_key(WKEY[1]);
-    CHECK(eng_sc_drum_fx() == 1, "Wave 1.2: SIDE W2 toggles DRM DRY -> TO FX");
-    tap_key(WKEY[1]); step_ms(220);
-    CHECK(eng_sc_drum_fx() == 0, "Wave 1.2: SIDE W2 toggles DRM TO FX -> DRY");
-    /* ALGORITHM scrolls unified SYNC -> T1..T8 -> SYNC */
-    h1_encoder(H1_ENC_ALGO, 1); step_ms(16);
-    CHECK(seq_chain_live()->sc_mode == 0u && seq_chain_live()->sc_src == 0u,
-          "Wave 1.2: SIDE ALGORITHM scrolls SYNC -> KEY T1");
-    h1_encoder(H1_ENC_ALGO, -1); step_ms(220);
-    CHECK(seq_chain_live()->sc_mode == 1u, "Wave 1.2: SIDE ALGORITHM scrolls KEY T1 -> SYNC");
-    h1_encoder(H1_ENC_K1, -1); step_ms(16);      /* back to PUNCH(1) for clean PNG */
-    if (outdir) { snprintf(path, sizeof path, "%s/v08_sidechain.ppm", outdir); dump_ppm(path); }
-
-    /* Also dump FOLLOW mode with live kick scope */
-    tap_key(BK[0]); step_ms(220);
-    if (outdir) { snprintf(path, sizeof path, "%s/v08_sidechain_follow.ppm", outdir); dump_ppm(path); }
-    tap_key(WKEY[0]); step_ms(220);              /* back to PUMP */
+    CHECK(seq_chain_live()->sc[1] == PUMP_EIGHTH, "PUMP: W2 steps the trigger");
+    h1_encoder(H1_ENC_K2, 9); step_ms(16);
+    CHECK(seq_chain_live()->sc[1] == PUMP_KICK, "PUMP: K2 ends at KICK");
+    if (outdir) { step_ms(220); snprintf(path, sizeof path, "%s/v08_pump_kick.ppm", outdir); dump_ppm(path); }
+    h1_encoder(H1_ENC_K2, -9); h1_encoder(H1_ENC_K4, 1); step_ms(16);
+    CHECK(seq_chain_live()->sc[1] == PUMP_QUARTER && seq_chain_live()->sc[3] == 2u, "PUMP: K2 back to 1/4, K4 = HARD");
+    h1_encoder(H1_ENC_K4, -1);
+    h1_encoder(H1_ENC_K3, -100); h1_encoder(H1_ENC_K3, -100); step_ms(16);
+    CHECK(seq_chain_live()->sc[2] == 10u, "PUMP: LENGTH stops at 10%");
+    { SeqChain *ch = seq_chain_work(); ch->sc[0] = 80u; ch->sc[2] = 60u; seq_chain_commit(); }
+    step_ms(220);
+    if (outdir) { snprintf(path, sizeof path, "%s/v08_pump.ppm", outdir); dump_ppm(path); }
 
     /* Pill 3: MASTER BUS (Option A + W1 key badge inside RUMBLE box) */
     tap_btn(H1_BTN_FX);
@@ -790,7 +796,7 @@ int main(int argc, char **argv)
         f32 min_gr_pump = 1.0f, max_pop_dl = 0.0f;
         int32_t prev_l = 0;
         int bi, i;
-        tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);  /* back to SIDE (already PUMP, MIX=80%) */
+        tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);  /* back to PUMP (80%) */
         step_ms(16);
         for (bi = 0; bi < 100; bi++) {
             h1_render(lr, 256);
@@ -804,11 +810,11 @@ int main(int argc, char **argv)
         for (bi = 0; bi < 20; bi++) h1_render(lr, 256);
         prev_l = lr[255 * 2];
         for (bi = 0; bi < 24; bi++) {
-            if (bi == 4)  tap_key(WKEY[0]);      /* PUMP -> FOLLOW mid-chord */
-            if (bi == 8)  tap_key(WKEY[0]);      /* FOLLOW -> PUMP mid-chord */
-            if (bi == 12) tap_key(BK[5]);        /* KEY T1 -> T6 mid-chord (bus crossfade!) */
-            if (bi == 16) tap_key(BK[0]);        /* KEY T6 -> T1 mid-chord */
-            if (bi == 20) h1_encoder(H1_ENC_K4, -100); /* MIX -> 0% mid-chord */
+            if (bi == 4)  tap_key(WKEY[0]);      /* PUMP off mid-chord */
+            if (bi == 8)  tap_key(WKEY[0]);      /* PUMP on mid-chord */
+            if (bi == 12) tap_key(WKEY[1]);      /* 1/4 -> 1/8 */
+            if (bi == 16) h1_encoder(H1_ENC_K2, 9); /* -> KICK */
+            if (bi == 20) h1_encoder(H1_ENC_K1, -100); /* PUMP to 0 */
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) {
                 f32 dl = absf((f32)(lr[i * 2] - prev_l) * (1.0f / 2147483648.0f));
@@ -816,7 +822,7 @@ int main(int argc, char **argv)
                 prev_l = lr[i * 2];
             }
         }
-        CHECK(max_pop_dl < 0.08f, "Wave 1.2: Zero-pop FOLLOW<->PUMP, KEY T1<->T6, and MIX->0 switching mid-chord");
+        CHECK(max_pop_dl < 0.08f, "PUMP on, off, trigger and amount change mid-chord without a pop");
         eng_post(EV_PANIC, 1); step_ms(800);
         /* Clean self-ducked RUMBLE test (even with MIX == 0%): audible sub pocket, strictly below kick energy */
         tap_btn(H1_BTN_FX);                      /* MASTER */
@@ -951,19 +957,6 @@ int main(int argc, char **argv)
         /* P2-16 & P2-17: LEDS max is 5 (SEQ removed) and VOICE max is 2 (UNISON removed) */
         CHECK(page_param(PG_SETUP, 2)->max == 5u && page_param(PG_PLAY, 3)->max == 2u,
               "P2-16 & P2-17: Dead LEDS=SEQ and VOICE=UNISON removed cleanly");
-
-        /* P3-3: SIDE FOLLOW REL=4 -> switching to PUMP clamps stored sc[2] >= 15 */
-        tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);  /* SIDE (PUMP) */
-        tap_key(WKEY[0]);                        /* -> FOLLOW */
-        {
-            SeqChain *ch = seq_chain_work();
-            ch->sc[2] = 4u;
-            seq_chain_commit();
-        }
-        tap_key(WKEY[0]);                        /* -> PUMP */
-        CHECK(seq_chain_live()->sc_mode == 1u && seq_chain_live()->sc[2] == 15u,
-              "P3-3: SIDE FOLLOW->PUMP clamps stored REL/SPAN to 15%");
-        tap_btn(H1_BTN_HOME);
 
         /* Every MachineId 0..MACH_COUNT-1 draws a valid non-blank OLED HOME frame */
         for (mi = 0; mi < MACH_COUNT; mi++) {

@@ -79,34 +79,37 @@ int main(void)
         static H1State v13_off;
         memset(&v11, 0, sizeof v11);
         v11.magic = H1_MAGIC; v11.version = 11u;
-        CHECK(h1_state_load(&v11, sizeof v11) != 0, "State v11 rejected cleanly under v13");
+        CHECK(h1_state_load(&v11, sizeof v11) != 0, "State v11 rejected cleanly under v14");
 
         memset(&v10, 0, sizeof v10);
         v10.magic = H1_MAGIC; v10.version = 10u;
-        CHECK(h1_state_load(&v10, sizeof v10) != 0, "State v10 rejected cleanly under v13");
+        CHECK(h1_state_load(&v10, sizeof v10) != 0, "State v10 rejected cleanly under v14");
 
         memset(&v8, 0, sizeof v8);
         v8.magic = H1_MAGIC; v8.version = 8u;
-        CHECK(h1_state_load(&v8, sizeof v8) != 0, "State v8 rejected cleanly under v13");
+        CHECK(h1_state_load(&v8, sizeof v8) != 0, "State v8 rejected cleanly under v14");
         v8.version = 4u;
-        CHECK(h1_state_load(&v8, H1_VERSION_4_SIZE) != 0, "State v4 rejected cleanly under v13");
+        CHECK(h1_state_load(&v8, H1_VERSION_4_SIZE) != 0, "State v4 rejected cleanly under v14");
 
         h1_init(44100);
         memcpy(&v12, h1_state(0), sizeof v12);
         v12.version = 12u;
-        CHECK(h1_state_load(&v12, sizeof v12) != 0, "State v12 rejected cleanly under v13");
-        CHECK(h1_state_load(&v12, H1_VERSION_12_PREV_SIZE) != 0, "Truncated State v12 rejected cleanly under v13");
+        CHECK(h1_state_load(&v12, sizeof v12) != 0, "State v12 rejected cleanly under v14");
+        CHECK(h1_state_load(&v12, H1_VERSION_12_PREV_SIZE) != 0, "Truncated State v12 rejected cleanly under v14");
 
-        /* State v13 with MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot */
+        v12.version = 13u;
+        CHECK(h1_state_load(&v12, sizeof v12) != 0, "State v13 (old SIDECHAIN and drums) rejected cleanly under v14");
+
+        /* State v14 with MAX VOL = OFF (10) -> must clamp to 9 (10%) on cold boot */
         h1_init(44100);
         opt[OPT_MAXVOL] = 10u;
         opt_pack();
         st.glo[0] = 128;
         memcpy(&v13_off, h1_state(0), sizeof v13_off);
         h1_init(44100);
-        CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v13 loads cleanly");
-        CHECK(st.version == 13u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
-              "State v13 MAX VOL OFF clamped to 10% and BPM kept");
+        CHECK(h1_state_load(&v13_off, sizeof v13_off) == 0, "State v14 loads cleanly");
+        CHECK(st.version == 14u && opt[OPT_MAXVOL] == 9u && st.glo[0] == 128,
+              "State v14 MAX VOL OFF clamped to 10% and BPM kept");
     }
 
     /* 3. Song v12 save/load round-trip with SeqLockEntry[128] sparse locks + TrackStrip */
@@ -315,88 +318,36 @@ int main(void)
                           "P0-2: SEQ M4/M2 edits after Hold EDIT+M3 survive reboot without reverting to algo 0");
                 }
             }
-            /* 8. Wave 1.2 Song v12 7-byte trailer (glue, src, mode, rumble, sc_curve, glue_hpf, rumble_tail) + legacy 4-byte & 2-byte v12 load */
+            /* 8. Song v14: PUMP and the master bus come back exactly; a v13 song is refused */
             {
                 SeqChain *ch;
+                int b;
                 h1_init(44100);
                 h1_song_io(mem_rd, mem_wr, io_buf);
+                CHECK(seq_chain_live()->sc[0] == 0u && seq_chain_live()->sc[1] == PUMP_QUARTER &&
+                      seq_chain_live()->sc[2] == 60u && seq_chain_live()->sc[3] == 1u,
+                      "PUMP defaults: 0%, 1/4, LENGTH 60, PUNCH");
                 ch = seq_chain_work();
-                ch->master_glue = 42u;
-                ch->sc_src = 2u;
-                ch->sc_mode = 1u;
-                ch->rumble = 73u;
-                ch->sc_curve = 2u;
-                ch->glue_hpf = 4u;
-                ch->rumble_tail = 68u;
+                ch->master_glue = 42u; ch->rumble = 73u; ch->glue_hpf = 4u; ch->rumble_tail = 68u;
+                ch->sc[0] = 77u; ch->sc[1] = PUMP_KICK; ch->sc[2] = 35u; ch->sc[3] = 3u;
                 seq_chain_commit();
-                CHECK(seq_song_save(0) == 0, "Wave 1.2: Song v12 saves 7-byte sidechain/master trailer");
-                /* Reset and load back */
+                CHECK(seq_song_save(0) == 0, "Song v14 saves");
                 seq_init();
                 CHECK(seq_song_load(0) == 0 &&
-                      seq_chain_live()->master_glue == 42u &&
-                      seq_chain_live()->sc_src == 2u &&
-                      seq_chain_live()->sc_mode == 1u &&
-                      seq_chain_live()->rumble == 73u &&
-                      seq_chain_live()->sc_curve == 2u &&
-                      seq_chain_live()->glue_hpf == 4u &&
-                      seq_chain_live()->rumble_tail == 68u,
-                      "Wave 1.2: Song v12 round-trips all 7 sidechain/master fields cleanly");
-                /* Truncate part 0 trailer from 7 bytes -> 4 bytes (Wave 1.1) and re-CRC -> defaults for curve/hpf/tail */
-                {
-                    int b;
-                    for (b = 0; b < 2; b++) {
-                        uint32_t obj = (uint32_t)(b * 2);
-                        if (flash_lens[obj] >= 23) {
-                            uint8_t *p0 = flash_objs[obj];
-                            uint32_t n0 = (uint32_t)p0[6] | ((uint32_t)p0[7] << 8);
-                            if (n0 >= 7u) {
-                                n0 -= 3u;
-                                p0[6] = (uint8_t)n0;
-                                p0[7] = (uint8_t)(n0 >> 8);
-                                put32(p0 + 12, ~crc32_local(crc32_local(~0u, p0, 12), p0 + 16, n0));
-                                flash_lens[obj] = (int)(16u + n0);
-                            }
-                        }
+                      seq_chain_live()->master_glue == 42u && seq_chain_live()->rumble == 73u &&
+                      seq_chain_live()->glue_hpf == 4u && seq_chain_live()->rumble_tail == 68u &&
+                      seq_chain_live()->sc[0] == 77u && seq_chain_live()->sc[1] == PUMP_KICK &&
+                      seq_chain_live()->sc[2] == 35u && seq_chain_live()->sc[3] == 3u,
+                      "Song v14 round-trips PUMP and the master bus");
+                for (b = 0; b < 4; b++)
+                    if (flash_lens[b] >= 16) {
+                        uint8_t *p0 = flash_objs[b];
+                        uint32_t n0 = (uint32_t)p0[6] | ((uint32_t)p0[7] << 8);
+                        p0[4] = 13u;
+                        put32(p0 + 12, ~crc32_local(crc32_local(~0u, p0, 12), p0 + 16, n0));
                     }
-                    seq_init();
-                    CHECK(seq_song_load(0) == 0 &&
-                          seq_chain_live()->master_glue == 42u &&
-                          seq_chain_live()->sc_src == 2u &&
-                          seq_chain_live()->sc_mode == 1u &&
-                          seq_chain_live()->rumble == 73u &&
-                          seq_chain_live()->sc_curve == 1u &&
-                          seq_chain_live()->glue_hpf == 2u &&
-                          seq_chain_live()->rumble_tail == 45u,
-                          "Wave 1.2: Legacy 4-byte Song v12 trailer loads cleanly with curve=1/hpf=2/tail=45");
-                }
-                /* Truncate part 0 trailer from 4 bytes -> 2 bytes (M4.1) and re-CRC -> defaults for mode/rumble/curve/hpf/tail */
-                {
-                    int b;
-                    for (b = 0; b < 2; b++) {
-                        uint32_t obj = (uint32_t)(b * 2);
-                        if (flash_lens[obj] >= 18) {
-                            uint8_t *p0 = flash_objs[obj];
-                            uint32_t n0 = (uint32_t)p0[6] | ((uint32_t)p0[7] << 8);
-                            if (n0 >= 4u) {
-                                n0 -= 2u;
-                                p0[6] = (uint8_t)n0;
-                                p0[7] = (uint8_t)(n0 >> 8);
-                                put32(p0 + 12, ~crc32_local(crc32_local(~0u, p0, 12), p0 + 16, n0));
-                                flash_lens[obj] = (int)(16u + n0);
-                            }
-                        }
-                    }
-                    seq_init();
-                    CHECK(seq_song_load(0) == 0 &&
-                          seq_chain_live()->master_glue == 42u &&
-                          seq_chain_live()->sc_src == 2u &&
-                          seq_chain_live()->sc_mode == 0u &&
-                          seq_chain_live()->rumble == 0u &&
-                          seq_chain_live()->sc_curve == 1u &&
-                          seq_chain_live()->glue_hpf == 2u &&
-                          seq_chain_live()->rumble_tail == 45u,
-                          "Wave 1.2: Legacy 2-byte Song v12 trailer loads cleanly with Wave 1.2 defaults");
-                }
+                seq_init();
+                CHECK(seq_song_load(0) != 0, "A v13 song (old SIDECHAIN bytes) is refused");
             }
         }
     }

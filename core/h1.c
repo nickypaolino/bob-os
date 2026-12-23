@@ -102,6 +102,7 @@ SMALL static void defaults(void)
     st.glo[3] = 100;                             /* bright */
     st.seq[5] = CLICK_REC;                       /* click */
     st.ninst = NINST;
+    st.rsv[1] = 1u << 6;                         /* PLAY | FX = ALL: ECHO set on one track is there on the next */
     st.active_trk = 0;
     st.chromatic = 0;
     for (i = 0; i < NINST; i++)
@@ -308,6 +309,14 @@ SMALL int h1_instrument_volume(int inst) { return inst >= 0 && inst < NINST ? IN
 SMALL void h1_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void)) { eng_two_cores(run, wait); }
 SMALL int h1_instrument_count(void) { return NINST; }
 SMALL const char *h1_knob_name(int inst, int k) { return inst >= 0 && inst < NINST && k >= 0 && k < 4 ? insts[inst]->knob[k] : ""; }
+/* A sampler track on a single-cycle wave has DETUNE and SUB where a sample has START and LEN */
+SMALL const char *h1_src_name(int inst, int algo, int k)
+{
+    static const char *const SCW[4] = {"TUNE", "DETUNE", "SUB", "BIT"};
+    if (inst == MACH_DT_SMP && dtsmp_sample_is_scw(algo)) return SCW[k & 3];
+    return insts[inst < NINST ? inst : 0]->knob[k & 3];
+}
+
 SMALL const char *h1_algo_name(int inst, int a)
 {
     if (inst < 0 || inst >= NINST || a < 0 || a >= NALGOS(inst))

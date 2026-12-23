@@ -24,23 +24,23 @@ wait 200
 # a screen reader hears where it is, then each change
 listen
 wait 100
-said HOME. TUNE. PUNCH. CLICK. DECAY
+said HOME. TUNE. SWEEP. CLICK. DECAY
 # Bare M3 (PRESET) switches tracks T1 -> T2 -> T1 everywhere
 turn PRESET 1
 wait 200
-said SNARE. 909 SD
+said SNARE. 909 SNARE
 turn PRESET -1
 wait 200
-said KICK. 909
+said KICK. 909 PUNCH
 # Hold EDIT + M3 (PRESET) swaps Track Machine everywhere
 press EDIT
 turn PRESET 1
 release EDIT
 wait 200
-said SNARE. 909 SD
+said SNARE. 909 SNARE
 turn ALGO 1
 wait 200
-said SNARE. 808 SD
+said SNARE. 808 SNARE
 turn K1 3
 wait 600
 said TUNE

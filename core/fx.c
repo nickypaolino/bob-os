@@ -100,7 +100,7 @@ static DcBlock master_dc_l, master_dc_r;
 /* ---- 6. TONE & Sidechain State --------------------------------------------------------- */
 static f32 tone_s[2][2];
 static f32 SRf = H1_SR_HZ;
-static f32 sc_env, sc_gs = 1.0f, sc_gr = 1.0f, sc_det_lp, sc_pump_ph, sc_mode_xf;
+static f32 sc_gs = 1.0f, sc_gr = 1.0f, sc_pump_ph;
 static f32 sc_g_blk[CTRL];
 static uint8_t sc_g_valid;
 
@@ -246,18 +246,16 @@ H1_INL f32 log2fx(f32 x)
     return e + m * (1.442695f - m * (0.7213475f - m * 0.2786525f));
 }
 
-/* ---- Sidechain: FOLLOW (60 Hz detector HPF) + PUMP (sample-accurate Kickstart curve) --- */
-static f32 sc_mx;
-static f32 sc_ka_c, sc_kr_c, sc_kg_c, sc_hp_k, sc_xf_k, sc_att_c = -1.0f, sc_rel_c = -1.0f;
+/* ---- PUMP: triggered volume envelope for the synth bus --------------------------------- */
+static f32 sc_mx, sc_kg_c;
 
 void fx_sc_init(void)
 {
     int i;
-    sc_env = sc_mx = sc_det_lp = sc_pump_ph = sc_mode_xf = 0.0f;
+    sc_mx = sc_kg_c = 0.0f;
+    sc_pump_ph = 1.0f;
     sc_gs = 1.0f;
     sc_gr = 1.0f;
-    sc_att_c = sc_rel_c = -1.0f;
-    sc_kg_c = sc_hp_k = sc_xf_k = 0.0f;
     sc_g_valid = 0u;
     for (i = 0; i < CTRL; i++) sc_g_blk[i] = 1.0f;
 }
@@ -265,15 +263,15 @@ void fx_sc_init(void)
 f32 fx_sc_gr(void)      { return sc_gr; }
 f32 fx_sc_mix(void)     { return sc_mx; }
 f32 fx_sc_pump_ph(void) { return sc_pump_ph; }
-f32 fx_sc_key_env(void) { return sc_env; }
 f32 fx_glue_gr(void)    { return glue_gr; }
 f32 fx_glue_in(void)    { return glue_in_env; }
 f32 fx_rumble_lvl(void) { return rmb_lvl; }
 
 /* Exact 4-curve Kickstart PUMP evaluator: 0=SOFT (cosine), 1=PUNCH (^1.85), 2=HARD (35% hold + ^1.4), 3=FLAT (linear) */
-H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv)
+H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv, int synced)
 {
-    if (ph >= 0.992f)
+    /* A synced pump knows the next beat is coming and dives just ahead of it. A kick can't be foreseen. */
+    if (synced && ph >= 0.992f)
         return (ph - 0.992f) * (1.0f / 0.008f);
     if (ph >= span)
         return 0.0f;
@@ -296,87 +294,48 @@ H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv)
     }
 }
 
-f32 fx_pump_eval(f32 ph, f32 ratio, f32 rel_ms, f32 curve)
+f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced)
 {
-    f32 depth = clampf((ratio - 1.0f) * (1.0f / 19.0f), 0.0f, 1.0f);
-    f32 span = clampf(rel_ms * 0.001f, 0.15f, 1.0f);
-    int crv = (int)(curve + 0.5f);
-    f32 env;
-    if (crv < 0) crv = 0;
-    if (crv > 3) crv = 3;
-    env = pump_env_eval(ph, span, crv);
-    return clampf(1.0f - env * depth * 0.97f, 0.03f, 1.0f);
+    f32 a = sat(amount);
+    f32 depth = a * (1.6f - 0.6f * a) * 0.97f;
+    return 1.0f - pump_env_eval(ph, clampf(length, 0.10f, 1.0f), shape & 3, synced) * depth;
 }
 
-H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p)
+H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
 {
-    f32 thresh = clampf(p->thresh, 0.01f, 1.0f);
-    f32 ratio = clampf(p->ratio, 1.0f, 20.0f);
-    f32 mix = sc_mx, mix_to = sat(p->mix);
-    f32 att = clampf(p->attack_ms, 0.25f, 100.0f);
-    f32 rel = clampf(p->release_ms, 10.0f, 1000.0f);
-    int crv = (int)(p->curve + 0.5f);
-    f32 mode_tgt = p->mode ? 1.0f : 0.0f;
-    f32 ka, kr, kg, hpk, xfk;
-    f32 slope = 1.0f - 1.0f / ratio;
-    f32 env = sc_env, gs = sc_gs, g_fol = 1.0f, last_wg = 1.0f, dlp = sc_det_lp, xf = sc_mode_xf;
+    f32 mix = sc_mx, mix_to = sat(p->amount), gs = sc_gs, wg = 1.0f;
+    f32 span = clampf(p->length, 0.10f, 1.0f);
     f32 bpm = p->bpm > 30.0f ? p->bpm : 120.0f;
-    f32 dph = (bpm * (1.0f / 60.0f)) / SRf;
-    f32 ph = p->beat_phase >= 0.0f ? p->beat_phase : sc_pump_ph;
-    f32 span = clampf(rel * 0.001f, 0.15f, 1.0f);
-    f32 depth_g = clampf((ratio - 1.0f) * (1.0f / 19.0f), 0.0f, 1.0f) * 0.97f;
-    int n;
+    f32 dph = (bpm * (1.0f / 60.0f)) / SRf, ph = sc_pump_ph, kg;
+    int crv = p->shape & 3, synced = p->trig != PUMP_KICK, n;
 
-    if (crv < 0) crv = 0;
-    if (crv > 3) crv = 3;
-    if (att != sc_att_c) { sc_att_c = att; sc_ka_c = onepole_k(att * 0.001f, SRf); }
-    if (rel != sc_rel_c) { sc_rel_c = rel; sc_kr_c = onepole_k(rel * 0.001f, SRf); }
     if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0015f, SRf);
-    if (sc_hp_k <= 0.0f) sc_hp_k = onepole_k(1.0f / (H1_TAU * 60.0f), SRf);
-    if (sc_xf_k <= 0.0f) sc_xf_k = onepole_k(0.025f, SRf);
-    ka = sc_ka_c; kr = sc_kr_c; kg = sc_kg_c; hpk = sc_hp_k; xfk = sc_xf_k;
+    kg = sc_kg_c;
+    if (p->trig == PUMP_EIGHTH)    dph *= 2.0f;
+    else if (p->trig == PUMP_HALF) dph *= 0.5f;
+    if (synced) {
+        if (p->phase >= 0.0f) ph = p->phase;
+        if (ph >= 1.0f) ph = 0.0f;
+    } else if (p->hit) {
+        ph = 0.0f;
+    }
 
-    /* Run both detectors/curves continuously + 25 ms click-free crossfade (FOLLOW <-> PUMP) */
     for (n = 0; n < CTRL; n++) {
-        f32 dm = 0.5f * (sl[n] + sr[n]);
-        f32 hp, d, g_pump, g_tgt, wg, me;
-
-        /* 1. FOLLOW envelope detector (60 Hz HPF, calibrated for unity pre-fader kick) */
-        dlp += (dm - dlp) * hpk;
-        hp = dm - dlp;
-        d = maxf(absf(hp) * 1.45f, maxf(absf(sl[n]), absf(sr[n])) * 1.15f);
-        env += (d - env) * (d > env ? ka : kr);
-        if (env < 1.0e-12f)
-            env = 0.0f;
-        if ((n & 3) == 0)
-            g_fol = (env > thresh && slope > 0.0f) ? exp2fx(-slope * log2fx(env / thresh)) : 1.0f;
-
-        /* 2. PUMP Kickstart curve: 3.8 ms pre-beat dive -> exact 4-curve sculpted recovery */
-        g_pump = clampf(1.0f - pump_env_eval(ph, span, crv) * depth_g, 0.03f, 1.0f);
-
-        /* 3. Smooth 25 ms mode crossfade + 1.5 ms anti-zipper gain slew */
-        xf += (mode_tgt - xf) * xfk;
-        if (absf(mode_tgt - xf) < 1.0e-4f) xf = mode_tgt;
-        g_tgt = lerpf(g_fol, g_pump, xf);
-        gs += (g_tgt - gs) * kg;
+        f32 env = ph < 1.0f ? pump_env_eval(ph, span, crv, synced) : 0.0f;
+        gs += (1.0f - env - gs) * kg;            /* 1.5 ms slew: no clicks */
         mix += (mix_to - mix) * kg;
-        me = mix * (1.6f - 0.6f * mix);
-        wg = 1.0f - me + me * gs;
+        wg = 1.0f - mix * (1.6f - 0.6f * mix) * 0.97f * (1.0f - gs);
         l[n] *= wg;
         r[n] *= wg;
         sc_g_blk[n] = wg;
-        last_wg = wg;
         ph += dph;
-        if (ph >= 1.0f) ph -= 1.0f;
+        if (ph >= 1.0f) ph = synced ? ph - 1.0f : 1.0f; /* a kick pump waits, open, for the next kick */
     }
     sc_g_valid = 1u;
-    sc_det_lp = dlp;
-    sc_env = env;
     sc_pump_ph = ph;
-    sc_mode_xf = xf;
     sc_gs = gs;
     sc_mx = mix_to <= 0.0f && mix < 0.0005f ? 0.0f : mix;
-    sc_gr = last_wg;
+    sc_gr = wg;
 }
 
 /* ---- Master Init ----------------------------------------------------------------------- */
@@ -484,16 +443,6 @@ void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr)
 
 static const f32 *tap_m;
 void fx_set_dry_tap(const f32 *m) { tap_m = m; }
-
-void fx_tone_fold(f32 s[2][2])
-{
-    int c, i;
-    for (c = 0; c < 2; c++)
-        for (i = 0; i < 2; i++) {
-            tone_s[c][i] += s[c][i];
-            s[c][i] = 0.0f;
-        }
-}
 
 /* ---- Shared Click-Free 2-Pole Master TONE Tilt ----------------------------------------- */
 static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *ks, f32 *ws, uint8_t *ms)

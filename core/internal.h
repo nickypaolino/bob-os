@@ -109,7 +109,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 13u
+#define H1_VERSION 14u
 /* Version 13 (V08 Wave 2): 10 universal machines (M0..M9) + 8 TrackStrips.
  * Rejects older saved versions (< 13); Waves 3..5 bump version on synth rebuilds. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
@@ -196,7 +196,7 @@ typedef struct H1State {
     uint8_t rsv[4];
     uint8_t knob[NSLOT][NALGO][4];
     uint8_t active_trk;          /* 0..7 active Digitakt track */
-    uint8_t chromatic;           /* 0/1 BK11 chromatic mode */
+    uint8_t chromatic;           /* 0/1 27-key piano, set on ARP | KEYS */
     uint8_t v08_pad[2];
     TrackStrip trk[NTRK];        /* per-track standalone/default strip synced with active pattern */
     uint8_t trk_ov_mask;         /* bit t: State v12 holds newer track edit than saved Song */
@@ -365,17 +365,16 @@ int eng_vcap(void);
 int eng_active_voices(void);
 extern volatile f32 eng_bend, eng_wheel;
 
+/* PUMP: a triggered volume envelope on the synth bus. Drums are never ducked. */
+enum { PUMP_QUARTER, PUMP_EIGHTH, PUMP_HALF, PUMP_KICK, PUMP_NTRIG };
 typedef struct ScParams {
-    int8_t src;
-    uint8_t mode;                /* 0 = FOLLOW (detector HPF env), 1 = PUMP (tempo-synced Kickstart curve) */
-    f32 thresh;
-    f32 ratio;
-    f32 attack_ms;
-    f32 release_ms;
-    f32 mix;
-    f32 curve;                   /* Wave 1.2: 0..1 PUMP curve concavity (0=SOFT, 0.5=PUNCH, 1=TIGHT) */
-    f32 bpm;                     /* tempo for PUMP mode (defaults 120 if <= 0) */
-    f32 beat_phase;              /* 0..1 sample-accurate beat phase when seq playing, < 0 for free-running */
+    f32 amount;                  /* 0..1, 0 = off */
+    f32 length;                  /* 0.10..1 of the trigger's cycle (of one beat for KICK) */
+    uint8_t trig;                /* PUMP_QUARTER | PUMP_EIGHTH | PUMP_HALF | PUMP_KICK (any note on T1) */
+    uint8_t shape;               /* 0 SOFT, 1 PUNCH, 2 HARD, 3 FLAT */
+    uint8_t hit;                 /* 1 = T1 was struck in this block */
+    f32 bpm;
+    f32 phase;                   /* 0..1 place in the cycle while the sequencer plays, < 0 = run free */
 } ScParams;
 
 enum { PUNCH_LP = 1 << 0, PUNCH_HP = 1 << 1, PUNCH_REPEAT = 1 << 2, PUNCH_CRUSH = 1 << 3 };
@@ -390,12 +389,8 @@ uint8_t *eng_master_fx(void);
 void eng_master_fx_sync(int slot, uint8_t val);
 void ui_seq_sync_pat_from_song(uint8_t pat);
 void eng_track_send(int trk, int which, f32 level);
-void eng_sc_set(const ScParams *p);
 f32 eng_sc_gr(void);
-void eng_sc_drum_fx_set(int on);
-int eng_sc_drum_fx(void);
 f32 fx_sc_mix(void);
-void fx_tone_fold(f32 s[2][2]);
 void fx_set_dry_tap(const f32 *m);
 void fx_space_freeze_set(int on);
 void fx_echo_throw_set(int on);
@@ -406,8 +401,7 @@ f32 fx_glue_gr(void);
 f32 fx_glue_in(void);
 f32 fx_rumble_lvl(void);
 f32 fx_sc_pump_ph(void);
-f32 fx_sc_key_env(void);
-f32 fx_pump_eval(f32 ph, f32 ratio, f32 rel_ms, f32 curve);
+f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced);
 void eng_rumble_set(f32 amt);
 void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);

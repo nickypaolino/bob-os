@@ -774,8 +774,7 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
     /* Zone 4 (y = 178..239): Big Bold 50+ Readable 4-Encoder Strip (K1..K4) */
     g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.38f);
     for (i = 0; i < 4; i++) {
-        static const char *const SCW_KNOBS[4] = {"TUNE", "DETUNE", "SUB", "BIT"};
-        const char *knm = is_scw ? SCW_KNOBS[i] : def->knob[i];
+        const char *knm = h1_src_name(tr->inst, tr->algo, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 bx0 = cx - 26.0f;
         int v = tr->strip.src[i];

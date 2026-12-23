@@ -16,7 +16,7 @@ void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
 void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3);
 void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr);
-void fx_sc_block(f32 *l, f32 *r, const f32 *sl, const f32 *sr, const ScParams *p);
+void fx_sc_block(f32 *l, f32 *r, const ScParams *p);
 f32 fx_sc_gr(void);
 int fx_punch_active(void);
 void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm);
@@ -187,13 +187,10 @@ static volatile f32 trk_send[NTRK][2];
 static uint16_t sq_ring[2];
 static f32 sdl[CTRL], sdr[CTRL], srl[CTRL], srr[CTRL];
 static ScParams sc;
-static uint32_t sc_seen, sc_seen_ex;
-static f32 sc_tap[CTRL], sc_tap_lp[2], sc_tap_g;
+static uint8_t sc_hit;                           /* T1 was struck: the KICK trigger of PUMP */
+static f32 sc_tap[CTRL], sc_tap_lp[2];
 static f32 sc_hpf_k;
 static f32 v_dbus[NVOICE];                       /* Wave 1.2: per-voice smooth 0..1 dry-bus crossfade (zero teleport pops) */
-static uint8_t sc_was_split, sc_drum_fx;
-#define SC_SEEN_DEF (16u | 6u << 8 | 11u << 16)
-#define SC_SEEN_EX_DEF (50u << 24)
 static volatile uint8_t punch_mask;
 static InstParams master_fx_ip;
 
@@ -379,12 +376,11 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         return;
     if (seq != V_SEQ && sq_paused)
         sq_paused = 0;
-    /* Silent track guard (keeps pre-fader sidechain ghost key alive!) */
-    {
-        int ghost_key = (seq_chain_live()->sc[3] > 0u && t == sc.src);
-        if (!ghost_key && tr->level == 0u)
-            return;
-    }
+    if (t == 0)
+        sc_hit = 1u;                             /* PUMP hears the note itself, so a silent T1 still pumps */
+    /* Silent track guard. RUMBLE is made from T1's sound, so T1 keeps running for it at LEVEL 0. */
+    if (tr->level == 0u && !(t == 0 && sc_rumble_amt > 0.0f))
+        return;
     if (seq != V_SEQ)
         mfx_tail = 0;
 
@@ -1306,48 +1302,16 @@ void eng_track_send(int trk, int which, f32 level)
     if (trk >= 0 && trk < NTRK && (which == 0 || which == 1))
         trk_send[trk][which] = clampf(level, 0.0f, 1.0f);
 }
-SMALL void eng_sc_set(const ScParams *p)
-{
-    if (!p) return;
-    sc.src = p->src < -1 ? -1 : p->src >= NTRK ? (int8_t)(NTRK - 1) : p->src;
-    sc.mode = p->mode ? 1u : 0u;
-    sc.thresh = clampf(p->thresh, 0.01f, 1.0f);
-    sc.ratio = clampf(p->ratio, 1.0f, 20.0f);
-    sc.attack_ms = clampf(p->attack_ms, 0.25f, 100.0f);
-    sc.release_ms = clampf(p->release_ms, 10.0f, 1000.0f);
-    sc.mix = sat(p->mix);
-    sc.curve = clampf(p->curve, 0.0f, 3.0f);
-}
 void eng_view_pat(int pat) { view_pat = (uint8_t)(pat & 3); }
 
 static APART void sc_take(void)
 {
     const SeqChain *ch = seq_chain_live();
-    const uint8_t *c = ch->sc;
-    uint32_t n = (uint32_t)c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16 | (uint32_t)c[3] << 24;
-    uint8_t src = ch->sc_src < NTRK ? ch->sc_src : 0u;
-    uint8_t mode = ch->sc_mode ? 1u : 0u;
-    uint8_t rmb = ch->rumble <= 100u ? ch->rumble : 100u;
-    uint8_t crv = ch->sc_curve <= 3u ? ch->sc_curve : 1u;
-    uint32_t ex = (uint32_t)src | ((uint32_t)mode << 8) | ((uint32_t)rmb << 16) | ((uint32_t)crv << 24);
-    if (n == sc_seen && ex == sc_seen_ex) return;
-    sc_seen = n;
-    sc_seen_ex = ex;
-    {
-        ScParams p;
-        p.src = (int8_t)src;
-        p.mode = mode;
-        p.thresh = exp2fx(((f32)c[0] - 40.0f) * 0.1661f);
-        p.ratio = (f32)c[1];
-        p.attack_ms = 0.5f;
-        p.release_ms = (f32)c[2] * 10.0f;
-        p.mix = (f32)c[3] * 0.01f;
-        p.curve = (f32)crv;
-        p.bpm = 120.0f;
-        p.beat_phase = -1.0f;
-        eng_sc_set(&p);
-        eng_rumble_set((f32)rmb * 0.01f);
-    }
+    sc.amount = (f32)(ch->sc[0] <= 100u ? ch->sc[0] : 100u) * 0.01f;
+    sc.trig = ch->sc[1] < PUMP_NTRIG ? ch->sc[1] : (uint8_t)PUMP_QUARTER;
+    sc.length = (f32)ch->sc[2] * 0.01f;
+    sc.shape = ch->sc[3] & 3u;
+    eng_rumble_set((f32)(ch->rumble <= 100u ? ch->rumble : 100u) * 0.01f);
 }
 
 SMALL void eng_trk_lock(int trk, int k, int val)
@@ -1361,9 +1325,7 @@ SMALL void eng_trk_lock(int trk, int k, int val)
                 voice_lk[i][k] = lv;
     }
 }
-SMALL f32 eng_sc_gr(void) { return sc.mix > 0.0f ? fx_sc_gr() : 1.0f; }
-SMALL void eng_sc_drum_fx_set(int on) { sc_drum_fx = on ? 1u : 0u; }
-SMALL int eng_sc_drum_fx(void) { return (int)sc_drum_fx; }
+SMALL f32 eng_sc_gr(void) { return sc.amount > 0.0f ? fx_sc_gr() : 1.0f; }
 
 /* ---- Dual-Core Voice Execution (.c1_text, ZERO XIP reads, ZERO bare <math.h>) --------- */
 static f32 vt[NVOICE][CTRL];
@@ -1813,18 +1775,10 @@ static void block(f32 *L, f32 *R)
     sc_take();
     {
         int any_r = sq_ring[0] != 0, any_d = sq_ring[1] != 0;
-        const int sc_duck = sc.mix > 0.0f || fx_sc_mix() > 0.0f;
-        /* Wave 1.2: keep split dry-drum bus continuously active whenever sc.src >= 0 -> ZERO 1-sample bus teleport pops! */
-        const int sc_split = sc.src >= 0 && sc.src < NTRK;
-        if (sc_was_split && !sc_split) {
-            sub_l += sc_sub_l; sub_r += sc_sub_r;
-            sc_sub_l = sc_sub_r = 0.0f;
-            fx_tone_fold(sc_tone_s);
-            sc_tap_lp[0] = sc_tap_lp[1] = 0.0f;
-        }
-        if (!sc_was_split)
-            sc_tap_g = sc_drum_fx ? 1.0f : 0.0f;
-        sc_was_split = (uint8_t)sc_split;
+        /* PUMP at 0: every track goes straight through the master effects, drums included.
+         * PUMP up: drums cross (click-free, v_dbus) to a bus of their own that is never ducked, and
+         * still feed ECHO and SPACE from there through a high-pass that keeps the kick tight. */
+        const int sc_duck = sc.amount > 0.0f || fx_sc_mix() > 0.0f;
         for (i = 0; i < 2; i++) if (sq_ring[i]) sq_ring[i]--;
         for (i = 0; i < NTRK; i++) {
             f32 rv = trk_send[i][0] > 0.0f ? trk_send[i][0] : (f32)tp->trk[i].rev_send * 0.01f;
@@ -1834,8 +1788,7 @@ static void block(f32 *L, f32 *R)
         }
         if (any_r || any_d)
             for (n = 0; n < CTRL; n++) sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
-        if (sc_duck || sc_split || sc_rumble_amt > 0.0f)
-            for (n = 0; n < CTRL; n++) sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
+        for (n = 0; n < CTRL; n++) sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
 
         stem_ok[stem_w] = (uint8_t)stem_on;
         if (stem_on) {
@@ -1879,8 +1832,7 @@ static void block(f32 *L, f32 *R)
             inst = PART_INST(v->part);
             st_ = &tp->trk[t];
             r = &trun[t];
-            /* Route drum-bus tracks AND any selected universal ghost-key track sc.src to un-ducked sc_dl/sc_dr! */
-            to_drum_bus = sc_split && (((v->flags & VF_DRUM_BUS) != 0u) || (t == sc.src));
+            to_drum_bus = sc_duck && (v->flags & VF_DRUM_BUS) != 0u;
             {
                 int ch_k = mach_meta[inst].chorus_knob;
                 f32 ch_v = (ch_k >= 0 && ch_k < 4) ? vblk[i].k[ch_k] : 0.0f;
@@ -1939,8 +1891,8 @@ static void block(f32 *L, f32 *R)
 
                 rv = (f32)(voice_lk[i][SQLP_SEND_RV] <= 100u ? voice_lk[i][SQLP_SEND_RV] : st_->rev_send) * 0.01f;
                 dl = (f32)(voice_lk[i][SQLP_SEND_EC] <= 100u ? voice_lk[i][SQLP_SEND_EC] : st_->del_send) * 0.01f;
-                /* Clean unity pre-fader ghost key on sc.src track (zero 3.6x boost / zero age-kill!) */
-                if ((sc_duck || sc_rumble_amt > 0.0f) && t == (sc.src >= 0 ? sc.src : 0)) {
+                /* RUMBLE is always made from T1, before its fader */
+                if (sc_rumble_amt > 0.0f && t == 0) {
                     key = insts[inst]->gain * v->vamp;
                 }
 
@@ -2030,23 +1982,21 @@ static void block(f32 *L, f32 *R)
             L[n] = x - sub_l;
             R[n] = y - sub_r;
         }
-        if (sc_split) {
-            for (n = 0; n < CTRL; n++) {
-                f32 x = sc_dl[n], y = sc_dr[n];
-                sc_sub_l += SUB_K * (x - sc_sub_l);
-                sc_sub_r += SUB_K * (y - sc_sub_r);
-                if (absf(sc_sub_l) < 1.0e-12f) sc_sub_l = 0.0f;
-                if (absf(sc_sub_r) < 1.0e-12f) sc_sub_r = 0.0f;
-                sc_dl[n] = x - sc_sub_l;
-                sc_dr[n] = y - sc_sub_r;
-            }
+        for (n = 0; n < CTRL; n++) {
+            f32 x = sc_dl[n], y = sc_dr[n];
+            sc_sub_l += SUB_K * (x - sc_sub_l);
+            sc_sub_r += SUB_K * (y - sc_sub_r);
+            if (absf(sc_sub_l) < 1.0e-12f) sc_sub_l = 0.0f;
+            if (absf(sc_sub_r) < 1.0e-12f) sc_sub_r = 0.0f;
+            sc_dl[n] = x - sc_sub_l;
+            sc_dr[n] = y - sc_sub_r;
         }
 
         {
             uint32_t w = scope_w;
             for (n = 0; n < CTRL; n++) {
-                f32 xl = L[n] + (sc_split ? sc_dl[n] : 0.0f);
-                f32 xr = R[n] + (sc_split ? sc_dr[n] : 0.0f);
+                f32 xl = L[n] + sc_dl[n];
+                f32 xr = R[n] + sc_dr[n];
                 f32 m = (xl + xr) * 0.5f, am = absf(m);
                 scope[w & (SCOPE_N - 1)] = m;
                 w++;
@@ -2074,46 +2024,39 @@ static void block(f32 *L, f32 *R)
             } else {
                 fip = &st.ip[cur_i];
             }
-            if (sc_split) {
+            {
+                const f32 hk = sc_hpf_k ? sc_hpf_k : (sc_hpf_k = onepole_k(1.0f / (H1_TAU * 160.0f), SR));
                 H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, fip->fx[3]);
-                if (sc_drum_fx || sc_tap_g > 0.0005f) {
-                    const f32 hk = sc_hpf_k ? sc_hpf_k : (sc_hpf_k = onepole_k(1.0f / (H1_TAU * 180.0f), SR));
-                    const f32 to = sc_drum_fx ? 1.0f : 0.0f;
-                    for (n = 0; n < CTRL; n++) {
-                        f32 x = sc_dl[n] + sc_dr[n];
-                        sc_tap_lp[0] += (x - sc_tap_lp[0]) * hk;
-                        x -= sc_tap_lp[0];
-                        sc_tap_lp[1] += (x - sc_tap_lp[1]) * hk;
-                        sc_tap_g += (to - sc_tap_g) * 0.003f;
-                        sc_tap[n] = (x - sc_tap_lp[1]) * sc_tap_g;
-                    }
-                    fx_set_dry_tap(sc_tap);
-                } else {
-                    sc_tap_g = sc_tap_lp[0] = sc_tap_lp[1] = 0.0f;
-                    fx_set_dry_tap(0);
+                for (n = 0; n < CTRL; n++) {
+                    f32 x = sc_dl[n] + sc_dr[n];
+                    sc_tap_lp[0] += (x - sc_tap_lp[0]) * hk;
+                    x -= sc_tap_lp[0];
+                    sc_tap_lp[1] += (x - sc_tap_lp[1]) * hk;
+                    sc_tap[n] = x - sc_tap_lp[1];
                 }
-            } else {
-                fx_set_dry_tap(0);
+                if (absf(sc_tap_lp[0]) < 1.0e-12f) sc_tap_lp[0] = 0.0f;
+                if (absf(sc_tap_lp[1]) < 1.0e-12f) sc_tap_lp[1] = 0.0f;
+                fx_set_dry_tap(sc_tap);
             }
             H1_FAR(fx_block)(L, R, fip, bpm);
             if (sc_duck) {
                 ScParams sc_run = sc;
                 sc_run.bpm = bpm;
-                if (seq_playing()) {
-                    f32 ph0 = seq_beat_phase() - (bpm * (1.0f / 60.0f) * ISR) * (f32)CTRL;
-                    if (ph0 < 0.0f) ph0 += 1.0f;
-                    sc_run.beat_phase = ph0;
-                } else {
-                    sc_run.beat_phase = -1.0f;
+                sc_run.hit = sc_hit;
+                sc_run.phase = -1.0f;
+                if (seq_playing() && sc.trig != PUMP_KICK) {
+                    f32 beats = sc.trig == PUMP_EIGHTH ? 0.5f : sc.trig == PUMP_HALF ? 2.0f : 1.0f;
+                    f32 ph0 = seq_cycle_phase(beats) - (bpm * (1.0f / 60.0f) * ISR) * (f32)CTRL / beats;
+                    sc_run.phase = ph0 < 0.0f ? ph0 + 1.0f : ph0;
                 }
-                H1_FAR(fx_sc_block)(L, R, sc_split ? sck : L, sc_split ? sck : R, &sc_run);
+                H1_FAR(fx_sc_block)(L, R, &sc_run);
             }
+            sc_hit = 0u;
             /* Dedicated 2 KB mono techno RUMBLE (always self-ducked under kick, band-limited 42..135 Hz) */
             {
                 const SeqChain *chl = seq_chain_live();
                 fx_rumble_block(L, R, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
-                if (sc_split)
-                    for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
+                for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
                 fx_glue_block(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
             }
@@ -2267,16 +2210,12 @@ SMALL void eng_init(uint32_t sample_rate)
     note_trk = -1;
     locks_off();
     view_pat = 0;
-    sc_seen = SC_SEEN_DEF;
-    sc_seen_ex = SC_SEEN_EX_DEF;
-    sc_drum_fx = 0;
-    sc_was_split = 0;
-    sc_tap_lp[0] = sc_tap_lp[1] = sc_tap_g = 0.0f;
+    sc_hit = 0u;
+    sc_tap_lp[0] = sc_tap_lp[1] = 0.0f;
     sc_sub_l = sc_sub_r = 0.0f;
     sc_tone_s[0][0] = sc_tone_s[0][1] = sc_tone_s[1][0] = sc_tone_s[1][1] = 0.0f;
     fx_set_dry_tap(0);
-    sc.src = 0; sc.mode = 0; sc.thresh = exp2fx((16.0f - 40.0f) * 0.1661f); sc.ratio = 6.0f;
-    sc.attack_ms = 0.5f; sc.release_ms = 110.0f; sc.mix = 0.0f; sc.curve = 0.5f;
+    sc.amount = 0.0f; sc.trig = PUMP_QUARTER; sc.length = 0.60f; sc.shape = 1u;
     punch_mask = 0;
     mfx_set = mfx_open = 0;
     mfx_tail = 0;
@@ -2358,7 +2297,7 @@ SMALL uint32_t eng_sounding_lo(void)
     uint32_t m = 0;
     int i, base = 53 + 12 * st.octave + opt[OPT_TRANS] - TRANS_MID;
     for (i = 0; i < NVOICE; i++)
-        if (voices[i].stage && voices[i].gate && !(voices[i].trk & VT_SEQ)) {
+        if (voices[i].stage && voices[i].gate && !(voices[i].trk & VT_SEQ) && !(voices[i].flags & VF_DRUM_BUS)) {
             int k = (int)voices[i].note - base;
             if (k >= 0 && k < H1_NKEYS)
                 m |= 1u << k;

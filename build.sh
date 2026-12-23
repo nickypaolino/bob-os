@@ -9,6 +9,10 @@
 set -eu
 cd "$(dirname "$0")"
 [ -f base/tools/build.py ] || git submodule update --init --recursive
+# the commit, shown on SYS > RST: which build is on the unit
+id="$(git rev-parse --short=7 HEAD 2>/dev/null | tr 'a-f' 'A-F' || true)"
+[ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ] || id="$id+"
+printf '#define H1_BUILD_ID "%s"\n' "${id:-DEV}" > core/build_id.gen.h
 python3 base/tools/build.py app "$@"
 host=0
 for a in "$@"; do [ "$a" = "--host" ] && host=1; done

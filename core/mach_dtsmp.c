@@ -231,6 +231,7 @@ static void dtsmp_note(Voice *v, const Blk *b)
         v->s[10] = s0;                           /* Hermite y0 (primed to y1 for zero startup transient) */
         v->s[11] = s2;                           /* Hermite y3 (lookahead) */
         v->s[12] = 0.0f;                         /* SP-1200 crush reconstruction LP state */
+        v->s[13] = 0.0f;                         /* loop declick offset */
         v->s[3] = s0;                            /* srr_hold primed to sample 0 */
         v->s[5] = (f32)start_pred;               /* IMA pred at START (for clickless [START..END] looping) */
         v->s[6] = (f32)start_idx;                /* IMA idx at START */
@@ -357,11 +358,12 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
     int i;
 
     if (use_crush) {
-        /* K4 BIT/SRR: SP-1200-style 12-bit down to 3.5-bit quantization + smooth SRR decimation */
-        f32 bits = 12.0f - bit_k * 8.5f;
+        /* K4 BIT: 12 bits down to 6, and the rate from full down to 10 kHz. Below that a kick's own
+         * images fall in the 2..4 kHz band and squeak. */
+        f32 bits = 12.0f - bit_k * 6.0f;
         q_steps = exp2fx(bits);
         iq_steps = 1.0f / q_steps;
-        srr_inc = exp2fx(-bit_k * 4.5f);         /* 1.0 down to ~0.044x sample rate */
+        srr_inc = exp2fx(-bit_k * 2.14f);        /* 1.0 down to 0.227x the sample rate */
         srr_lpk = clampf(0.22f + 0.68f * srr_inc, 0.22f, 0.92f);
     }
 
@@ -446,6 +448,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         uint32_t avail = j->adpcm_avail;
         uint32_t rd = 0u;
         int loop_on = (v->flags & VF_LOOP) != 0u;
+        f32 step = v->s[13];                     /* what the last loop jump would have clicked by, fading out */
 
         for (i = 0; i < n; i++) {
             f32 fr = (f32)(frac & 0xFFFFu) * (1.0f / 65536.0f);
@@ -463,12 +466,16 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                 if (rd < avail) {
                     uint8_t byte = j->adpcm[rd >> 1];
                     uint8_t nib = (rd & 1u) ? (uint8_t)((byte >> 4) & 0x0Fu) : (uint8_t)(byte & 0x0Fu);
-                    if (pos >= end_i && loop_on && end_i > loop_pt + 2u) {
+                    int jump = pos >= end_i && loop_on && end_i > loop_pt + 2u;
+                    if (jump) {
                         pred = j->adpcm_loop_pred;
                         idx = j->adpcm_loop_idx;
                         pos = loop_pt;
                     }
                     y3 = ima_step_sram(nib, &pred, &idx);
+                    if (jump) step = y2 - y3;    /* carry on from the level it was at: no click */
+                    y3 += step;
+                    step *= 0.985f;
                     rd++;
                     pos++;
                 } else {
@@ -508,6 +515,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         v->s[3] = srr_hold;
         v->s[4] = len_g;
         v->s[7] = fin;
+        v->s[13] = absf(step) < 1.0e-6f ? 0.0f : step;
         v->s[12] = absf(srr_lp) < 1.0e-7f ? 0.0f : srr_lp;
         if (!loop_on && rd >= avail && len_g == 0.0f && y1 == 0.0f && y2 == 0.0f) {
             v->gate = 0;

@@ -1,17 +1,16 @@
 # Third-Party Notices & Attributions
 
-bobOS V08 incorporates clean-room C99 single-precision adaptations of open-source DSP algorithms under permissive licenses, re-timed to the M-VAVE FM-1 `44,117.647 Hz` DAC clock and written using `core/mathx.h` / `core/dsp.h` primitives.
+bobOS V08 contains code written for this project and, as they land, C99 ports of open-source DSP under permissive licences. This file says which is which.
 
 ---
 
-## Mutable Instruments Eurorack DSP Algorithms (MIT License)
+## Mutable Instruments Eurorack DSP (MIT License)
 
-Algorithms adapted into C99 from Mutable Instruments STM32 modules (`Plaits`, `Clouds`, `Rings`, `stmlib`):
-- `core/fx.c`: Dattorro/Griesinger plate reverb topology (`Clouds` `reverb.h` diffuser + modulated 2-loop tank rescaled to 22.05 kHz).
-- `core/mach_bd.c`: `AnalogBassDrum` (bridged-T self-damped resonator + FM attack + diode saturation) and `SyntheticBassDrum` (phase-continuous sine/tri + dual pitch envelope + click) topologies (`Plaits`).
-- `core/mach_sd.c`: `AnalogSnareDrum` (dual coupled bridged-T resonators + filtered wire noise) and `SyntheticSnareDrum` topologies (`Plaits`).
-- `core/mach_hh.c`: `HiHat` (6-oscillator Schmitt metallic square bank + ring-mod matrix + resonant BP/HPF) topology (`Plaits`).
-- `core/mach_perc.c`: Retuned bridged-T membrane resonator and 3-mode modal percussion topologies (`Plaits`).
+No Mutable Instruments source code is in this build. These files were written for this project after the general designs of `Plaits` and `Clouds`, and are not ports of them:
+- `core/fx.c`: the SPACE plate reverb (after the diffuser and two-loop tank layout in `Clouds`).
+- `core/mach_perc.c`: the PERC resonators (after the bridged-T and modal designs in `Plaits`).
+
+`core/mach_bd.c`, `core/mach_sd.c` and `core/mach_hh.c` are bobOS's own earlier drum engines. Each real port is listed here, with its source file and commit, when it lands. The licence is kept below for that.
 
 ```text
 Copyright (c) 2014-2022 Emilie Gillet (Mutable Instruments)
@@ -39,7 +38,7 @@ SOFTWARE.
 
 ## Airwindows DSP Concepts (MIT License)
 
-Saturation, tape density, and lo-fi decimation concepts (`core/dsp.h` `drv_tape`, `core/mach_dtsmp.c` crush):
+Written for this project after ideas in Airwindows, not ported from its source: saturation, tape density and lo-fi decimation (`core/dsp.h` `drv_tape`, `core/mach_dtsmp.c` crush):
 
 ```text
 Copyright (c) Chris Johnson (Airwindows)

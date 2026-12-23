@@ -2,3 +2,4 @@ build/
 node_modules/
 __pycache__/
 docs/rebuild/audio_ab/
+core/build_id.gen.h

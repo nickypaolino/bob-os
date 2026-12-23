@@ -43,8 +43,10 @@ int main(void)
     tap(H1_BTN_GLO);
     tap(H1_BTN_GLO);
     CHECK(h1_page() == PG_PLAY, "GLO twice: PLAY");
-    CHECK(!opt[OPT_FX] && !opt[OPT_MAXVOL] && !opt[OPT_KEYVEL] && opt[OPT_TRANS] == TRANS_MID,
-          "every PLAY setting as before until set");
+    CHECK(opt[OPT_FX] == 1 && !opt[OPT_MAXVOL] && !opt[OPT_KEYVEL] && opt[OPT_TRANS] == TRANS_MID,
+          "PLAY as it starts: FX ALL, the rest at 0");
+    h1_encoder(H1_ENC_K3, -1);
+    CHECK(!opt[OPT_FX], "FX EACH");
     st.ip[h1_instrument()].fx[0] = 37;
     h1_encoder(H1_ENC_K3, 1);                    /* PLAY K3: FX ALL */
     CHECK(opt[OPT_FX] == 1, "FX ALL");

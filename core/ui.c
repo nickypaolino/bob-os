@@ -4,7 +4,7 @@
  * Preserves ALL V07 hardware-verified wins (Veto Wall):
  *  - SELECT = universal active track volume + crisp Zone-2 toast everywhere (modal on TRIG/COND; no-op on SONGS)
  *  - Instant 0 ms HOME nav + 700 ms hold panic (HUSH)
- *  - Spacious 2-pill headers: FLTR | AMP (ENV), FX | SIDECHAIN (FX), ARP | KEYS (ARP)
+ *  - Spacious 2-pill headers: FLTR | AMP (ENV), FX | PUMP | MASTER (FX), ARP | KEYS (ARP)
  *  - Spacious 5-pill GLO header: SYS | PLAY | MIDI | SET | RST (3.0 s SAVE hold on ALL RESET)
  *  - Pure SEL = TRACKS toggle; strict silkscreen legends only; zero unsupported glyphs. */
 #include "internal.h"
@@ -63,6 +63,16 @@ const PageDef pages[NPAGE] = {
     {"FILTER", {{"CUTOFF", PK_PCT, 100, 0, 0, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},
                 {"F.ENV", PK_PCT, 100, 0, -50, 0}, {"TYPE", PK_ENUM, 4, 0, 0, O_FTYPE}}},
 };
+/* build.sh writes the commit here, so RST shows which build is really on the unit */
+#if defined(__has_include)
+#if __has_include("build_id.gen.h")
+#include "build_id.gen.h"
+#endif
+#endif
+#ifndef H1_BUILD_ID
+#define H1_BUILD_ID "DEV"
+#endif
+
 static uint8_t reset_pick, perf_on;
 static const uint8_t FX_SLOT[4] = {3, 0, 2, 1};
 
@@ -455,7 +465,7 @@ SMALL void h1_key(int key, int down)
             ? dtsmp_sample_is_drum(tr->algo)
             : (tr->inst < NINST && mach_meta[tr->inst].def_drum_bus != 0u);
         /* Hardening #1 (ENG_IS_DRUM): drum sounds bypass scale_snap, octave, OPT_TRANS, keep velocity/accent;
-         * BK11 CHROMATIC still pitches drums cleanly across 27 semitones (F3..G5). */
+         * CHROMATIC (ARP | KEYS) still pitches drums cleanly across 27 semitones (F3..G5). */
         int play_note = snd_is_drum ? (st.chromatic ? (53 + key) : 60) : white_strip_note(key);
         int key_vel = KEYVEL[opt[OPT_KEYVEL]];
         /* Live Acid/303 Accent: normal keys play clean vel=100; Hold EDIT + key fires screaming vel=127 Accent! */
@@ -645,7 +655,7 @@ static APART void do_reset(int mode)
         st.trk_ov_mask = 0u;
         st.trk_ov_flags = 1u;                    /* boot clean into V08 Digitakt kit until a song is saved/loaded */
         for (i = 0; i < H1_NKEYS; i++) key_down[i] = 0u;
-        for (i = 0; i < NOPT; i++) opt[i] = i == OPT_TRANS ? TRANS_MID : 0;
+        for (i = 0; i < NOPT; i++) opt[i] = i == OPT_TRANS ? TRANS_MID : i == OPT_FX ? 1 : 0;
         opt_pack();
         seq_init();
         ui_seq_init();
@@ -654,7 +664,6 @@ static APART void do_reset(int mode)
             uint8_t z[5] = {1, 0, 3, 0, 50};
             eng_master_put(z);
         }
-        eng_sc_drum_fx_set(1);
         eng_post(EV_PANIC, 0);
         toast("ALL RESET", 0, 0, 0);
         mark_dirty();
@@ -697,7 +706,7 @@ SMALL void h1_button(int btn, int down)
                     if (m != UISQ_GRID && m != UISQ_EUCLID && m != UISQ_CHAIN) {
                         ui_seq_enter_grid();
                     } else if (m == UISQ_GRID && ui_seq_chromatic()) {
-                        ui_seq_set_chromatic(0);
+                        ui_seq_show_steps();
                         h1_toast("STEP GRID");
                     } else {
                         ui_seq_open_chain();
@@ -714,11 +723,7 @@ SMALL void h1_button(int btn, int down)
         }
         if (btn == H1_BTN_HOME) {
             if (page == PG_RESET) toast_t = 9.0f;
-            if (page == PG_HOME && st.chromatic) {
-                ui_seq_set_chromatic(0);
-                if (st.keys[3] != 0) eng_post(EV_UNLATCH, 0);
-                toast("ELEKTRON KEYS", 0, 0, 0);
-            }
+            if (page == PG_HOME && st.chromatic && st.keys[3] != 0) eng_post(EV_UNLATCH, 0);
             page = PG_HOME;
         }
         if (btn == H1_BTN_SAVE) {
@@ -1033,6 +1038,15 @@ static APART void set_param(int i, int v)
     mark_dirty();
 }
 
+SMALL static void set_chrm(int on)
+{
+    if ((st.chromatic != 0u) == (on != 0)) return;
+    ui_seq_set_chromatic(on);
+    if (!on) eng_post(EV_UNLATCH, 0);
+    toast(on ? "CHRM ON" : "CHRM OFF", 0, 0, 0);
+    mark_dirty();
+}
+
 SMALL void h1_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC) return;
@@ -1063,7 +1077,8 @@ SMALL void h1_encoder(int enc, int d)
         break;
     case H1_ENC_ALGO: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
-        set_track_algo((int)tr->algo + d);
+        if (page == PG_KEYS) set_chrm(d > 0);
+        else                 set_track_algo((int)tr->algo + d);
         break;
     }
     case H1_ENC_SELECT: {
@@ -1138,6 +1153,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         }
         break;
     case H1_ENC_ALGO:
+        if (page == PG_KEYS) { v = st.chromatic ? 1 : 0; b = 1; nm = "CHRM"; tx = O_ONOFF[v]; break; }
         v = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = h1_algo_name(tr->inst, tr->algo);
         break;
     case H1_ENC_SELECT:
@@ -1146,7 +1162,7 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     default: {
         int i = enc - H1_ENC_K1;
         if (page == PG_HOME) {
-            v = tr->strip.src[i]; b = 100; nm = insts[tr->inst]->knob[i]; put_i(d, v);
+            v = tr->strip.src[i]; b = 100; nm = h1_src_name(tr->inst, tr->algo, i); put_i(d, v);
         } else {
             const ParamDef *p = page_param(page, i);
             v = *page_value(page, i); a = p->min; b = p->max; nm = p->name;
@@ -1183,6 +1199,7 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
+        if (page == PG_KEYS) { set_chrm(v > 0); break; }
         set_track_algo(iclamp(v, 0, NALGOS(tr->inst) - 1));
         break;
     }
@@ -1311,7 +1328,7 @@ static SMALL void draw_volume(f32 dt)
 
 static SMALL void draw_page(void)
 {
-    static const char *const FX_TABS[3]   = {"FX", "SIDE", "MASTER"};
+    static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
     static const char *const ARP_TABS[2]  = {"ARP", "KEYS"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
@@ -1325,7 +1342,7 @@ static SMALL void draw_page(void)
 
     /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
     g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
-    if (page != PG_RESET && !(page == PG_FX && eng_master_fx())) {
+    if (page != PG_RESET && page != PG_KEYS && !(page == PG_FX && eng_master_fx())) {
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");
@@ -1346,6 +1363,16 @@ static SMALL void draw_page(void)
     } else if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
     } else if (page == PG_ARP || page == PG_KEYS) {
+        if (page == PG_KEYS) {                   /* the ALGORITHM knob: steps and tracks, or a 27-key piano */
+            if (st.chromatic) {
+                g_rect(158.0f, 5.0f, 78.0f, 16.0f, intro);
+                g_mode(G_PAINT);
+                g_text(197.0f, 8.0f, "CHRM ON", 10.5f, 1.5f, 0.0f, 1);
+                g_mode(G_MAX);
+            } else {
+                g_text(234.0f, 8.0f, "CHRM OFF", 10.5f, 1.5f, 0.72f * intro, 2);
+            }
+        }
         ui_draw_pills(27.0f, ARP_TABS, 2, page == PG_ARP ? 0 : 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
@@ -1354,7 +1381,7 @@ static SMALL void draw_page(void)
         else if (page == PG_RESET && reset_pick)
             g_text(234.0f, 8.0f, "SAVE: OK", 10.5f, 1.5f, 1.0f * intro, 2);
         else if (page == PG_RESET)
-            g_text(234.0f, 8.0f, "BOB V08", 10.5f, 1.5f, 0.72f * intro, 2);
+            g_text(234.0f, 8.0f, "V08 " H1_BUILD_ID, 10.5f, 1.5f, 0.72f * intro, 2);
         ui_draw_pills(27.0f, GLO_TABS, 5, gt);
     } else {
         g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
@@ -1666,6 +1693,21 @@ SMALL uint32_t h1_key_leds_hi(void)
     return m;
 }
 
+/* Hand-played keys: the key under the finger lights, whatever note the track makes of it (a drum plays
+ * note 60, a scale moves the note). Notes with no finger on them (MIDI, HOLD) light where they sound. */
+static SMALL uint32_t played_leds(void)
+{
+    uint32_t m = eng_sounding_lo();
+    int k, base = 53 + 12 * st.octave + opt[OPT_TRANS] - TRANS_MID;
+    for (k = 0; k < H1_NKEYS; k++)
+        if (key_down[k]) {
+            int s = (int)key_note[k] - base;
+            if (s >= 0 && s < H1_NKEYS && !key_down[s]) m &= ~(1u << s);
+        }
+    for (k = 0; k < H1_NKEYS; k++) if (key_down[k]) m |= 1u << k;
+    return m;
+}
+
 SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
@@ -1677,8 +1719,8 @@ SMALL uint32_t h1_key_leds(void)
         for (k = 0; k < H1_NKEYS; k++) if (key_down[k]) hk |= 1u << k;
         return hk;
     }
-    if (opt[OPT_LEDS] == LEDS_SCALE) return scale_key_mask() ^ eng_sounding_lo();
-    m = eng_sounding_lo();
+    if (opt[OPT_LEDS] == LEDS_SCALE) return scale_key_mask() ^ played_leds();
+    m = played_leds();
     return m | ui_seq_global_leds();
 }
 

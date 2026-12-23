@@ -30,14 +30,16 @@ echo "PASS: zero bare <math.h>/libm calls, zero ROM-alias constants, zero unsupp
 echo "== [2/6] Strict Host Build (-Wall -Wextra -Wdouble-promotion -Wshadow -Werror=cast-align) =="
 tools/build_host.sh
 
-echo "== [3/6] V08 Unit Gates (ASan + UBSan): v08_dtsmp, v08_migrate, v08_ux =="
+echo "== [3/6] V08 Unit Gates (ASan + UBSan): v08_dtsmp, v08_migrate, v08_ux, v08_flash1 =="
 export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
 $CC $SAN core/*.c tests/v08_dtsmp.c   -o "$B/v08_dtsmp"   -lm
 $CC $SAN core/*.c tests/v08_migrate.c -o "$B/v08_migrate" -lm
 $CC $SAN core/*.c tests/v08_ux.c      -o "$B/v08_ux"      -lm
+$CC $SAN core/*.c tests/v08_flash1.c  -o "$B/v08_flash1"  -lm
 "$B/v08_dtsmp"
 "$B/v08_migrate"
 "$B/v08_ux" "$PNG_DIR"
+"$B/v08_flash1"
 
 echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
 python3 - "$PNG_DIR" <<'PY'

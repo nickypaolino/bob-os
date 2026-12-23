@@ -252,15 +252,12 @@ SMALL static void chain_sanitize(SeqChain *ch)
         if (r != 1u && r != 2u && r != 4u && r != 8u) ch->chain_rep[i] = 1u;
     }
     if (ch->start_pat >= SQ_NPAT) ch->start_pat = 0;
-    if (ch->sc[0] > 40u) ch->sc[0] = 40u;
-    if (ch->sc[1] < 1u || ch->sc[1] > 20u) ch->sc[1] = 4u;
-    if (ch->sc[2] < 1u || ch->sc[2] > 100u) ch->sc[2] = 11u;
-    if (ch->sc[3] > 100u) ch->sc[3] = 100u;
+    if (ch->sc[0] > 100u) ch->sc[0] = 100u;
+    if (ch->sc[1] >= PUMP_NTRIG) ch->sc[1] = PUMP_QUARTER;
+    ch->sc[2] = (uint8_t)(ch->sc[2] < 10u ? 10u : ch->sc[2] > 100u ? 100u : ch->sc[2]);
+    if (ch->sc[3] > 3u) ch->sc[3] = 1u;
     if (ch->master_glue > 100u) ch->master_glue = 100u;
-    if (ch->sc_src >= SQ_NTRK) ch->sc_src = 0u;
-    if (ch->sc_mode > 1u) ch->sc_mode = 1u;
     if (ch->rumble > 100u) ch->rumble = 100u;
-    if (ch->sc_curve > 3u) ch->sc_curve = (uint8_t)(ch->sc_curve < 34u ? 0u : ch->sc_curve < 68u ? 1u : 2u);
     if (ch->glue_hpf > 4u) ch->glue_hpf = 2u;
     if (ch->rumble_tail > 100u) ch->rumble_tail = 45u;
     ch->pat_mfx_set &= 0x0Fu;
@@ -408,11 +405,10 @@ SMALL void seq_init(void)
         }
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
-    chain_work.sc[0] = 16u;
-    chain_work.sc[1] = 17u;
-    chain_work.sc[2] = 45u;
-    chain_work.sc_mode = 1u;
-    chain_work.sc_curve = 1u;
+    chain_work.sc[0] = 0u;                       /* PUMP off, ready as a 1/4 note PUNCH */
+    chain_work.sc[1] = PUMP_QUARTER;
+    chain_work.sc[2] = 60u;
+    chain_work.sc[3] = 1u;
     chain_work.glue_hpf = 2u;
     chain_work.rumble_tail = 45u;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
@@ -1204,38 +1200,16 @@ SMALL static int song_part(int len, int part, int apply)
         d = dec_pat_v12(d, end, part * 2 + i, apply);
         if (!d) return 0;
     }
-    if (part == 0 && b[4] >= 12u && (end - d == 2 || end - d == 4 || end - d == 7)) {
+    if (part == 0 && end - d == 4) {             /* the master bus */
         if (apply) {
-            chain_work.master_glue = d[0] <= 100u ? d[0] : 0u;
-            chain_work.sc_src = d[1] < SQ_NTRK ? d[1] : 0u;
-            if (end - d >= 4) {
-                chain_work.sc_mode = d[2] ? 1u : 0u;
-                chain_work.rumble = d[3] <= 100u ? d[3] : 0u;
-            } else {
-                chain_work.sc_mode = 0u;
-                chain_work.rumble = 0u;
-            }
-            if (end - d >= 7) {
-                chain_work.sc_curve = d[4] <= 3u ? d[4] : (uint8_t)(d[4] < 34u ? 0u : d[4] < 68u ? 1u : 2u);
-                chain_work.glue_hpf = d[5] <= 4u ? d[5] : 2u;
-                chain_work.rumble_tail = d[6] <= 100u ? d[6] : 45u;
-            } else {
-                chain_work.sc_curve = 1u;
-                chain_work.glue_hpf = 2u;
-                chain_work.rumble_tail = 45u;
-            }
+            chain_work.master_glue = d[0];
+            chain_work.rumble = d[1];
+            chain_work.glue_hpf = d[2];
+            chain_work.rumble_tail = d[3];
+            chain_sanitize(&chain_work);
             seq_chain_commit();
         }
         d = end;
-    } else if (part == 0 && apply) {
-        chain_work.master_glue = 0u;
-        chain_work.sc_src = 0u;
-        chain_work.sc_mode = 0u;
-        chain_work.rumble = 0u;
-        chain_work.sc_curve = 1u;
-        chain_work.glue_hpf = 2u;
-        chain_work.rumble_tail = 45u;
-        seq_chain_commit();
     }
     return d == end;
 }
@@ -1308,10 +1282,7 @@ SMALL int seq_song_save(int slot)
         if (part == 0) {
             const SeqChain *ch2 = seq_chain_live();
             *d++ = ch2->master_glue <= 100u ? ch2->master_glue : 0u;
-            *d++ = ch2->sc_src < SQ_NTRK ? ch2->sc_src : 0u;
-            *d++ = ch2->sc_mode ? 1u : 0u;
             *d++ = ch2->rumble <= 100u ? ch2->rumble : 0u;
-            *d++ = ch2->sc_curve <= 3u ? ch2->sc_curve : 1u;
             *d++ = ch2->glue_hpf <= 4u ? ch2->glue_hpf : 2u;
             *d++ = ch2->rumble_tail <= 100u ? ch2->rumble_tail : 45u;
         }
@@ -1689,10 +1660,13 @@ void seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx)
     }
 }
 
-f32 seq_beat_phase(void)
+f32 seq_cycle_phase(f32 beats)
 {
-    f32 b = ((f32)(mpos % (SQ_PPQ16 * 4u)) + tick_frac) * (1.0f / (f32)(SQ_PPQ16 * 4u));
+    uint32_t n = (uint32_t)((f32)(SQ_PPQ16 * 4u) * beats + 0.5f);
+    f32 b = ((f32)(mpos % n) + tick_frac) / (f32)n;
     if (b < 0.0f) b = 0.0f;
     if (b >= 1.0f) b -= 1.0f;
     return b;
 }
+
+f32 seq_beat_phase(void) { return seq_cycle_phase(1.0f); }
