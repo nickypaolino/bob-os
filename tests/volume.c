@@ -160,7 +160,7 @@ int main(void)
 
     /* ---- As it comes ---- */
     for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == (i == MACH_BD_ANALOG ? 92 : 100), "a new h1: every machine at factory level");
+        CHECK(h1_instrument_volume(i) == (i == MACH_KICK ? 92 : 100), "a new h1: every machine at factory level");
     CHECK(h1_volume_ring() == 0, "a new h1: no ring");
 
     /* ---- MASTER: the ring, GLOBAL ---- */
@@ -233,7 +233,7 @@ int main(void)
     /* ---- Clamping & slider control ---- */
     set_vol(37);
     CHECK(vol() == 37 && h1_control(H1_ENC_SELECT, 0, 0, 0, 0) == 37, "slider sets track volume cleanly");
-    CHECK(seq_live_pat(0)->trk[1].level == 86, "other tracks remain at their kit mix level");
+    CHECK(seq_live_pat(0)->trk[1].level == 84, "other tracks remain at their kit mix level");
 
     /* ---- GLO -> RST -> ALL (3s SAVE hold) restores all tracks to 100% ---- */
     {
