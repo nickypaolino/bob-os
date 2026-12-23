@@ -48,7 +48,7 @@ static f32 hitp(void *vst, const DrumHit *h)
         uint32_t id = h->a->k[i].id;
         float q = h->p[i];
         if (h->at_def >> i & 1) continue;
-        if (id < 6) (&p.level)[id] = q * 0.001f;
+        if (id < 6) *(id == 0 ? &p.level : id == 1 ? &p.tune : id == 2 ? &p.decay : id == 3 ? &p.tone : id == 4 ? &p.snap : &p.drive) = q * 0.001f;
         else if (id >= 10 && id < 10 + PX_N) x[id - 10] = (uint8_t)(q + 0.5f);
         else if (id >= 20 && id < 20 + PL_N) l[id - 20] = (uint8_t)(int8_t)(q + (q < 0.0f ? -0.5f : 0.5f));
     }
