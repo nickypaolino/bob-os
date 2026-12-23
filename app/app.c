@@ -3,6 +3,7 @@
 #include "app.h"
 #include "../core/h1.h"
 #include "../core/seq.h"
+#include "turn.h"
 
 /* ---- the screen: 8-bit ink through the palette into RGB565, band by band -------------------- */
 #define BAND_ROWS 20                     /* the core never asks for a taller rectangle */
@@ -33,7 +34,6 @@ static struct { uint32_t bytes, rects; } sent;
 
 #ifndef PLAT_HOST
 #include "hw/panel.h"
-#include "turn.h"
 #endif
 
 static int panel_idle(void)
