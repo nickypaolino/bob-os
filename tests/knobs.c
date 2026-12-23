@@ -40,7 +40,12 @@ static int as_new(void)
 {
     int in = h1_instrument(), a = h1_algorithm();
     const uint8_t *d = insts[in]->def.knob0;
-    if (DR_IS(in)) return are(dr_algo(in, a)->k[0].def, dr_algo(in, a)->k[1].def, dr_algo(in, a)->k[2].def, dr_algo(in, a)->k[3].def);
+    if (DR_IS(in)) {                             /* (a free knob is the AMP page's DRIVE or TYPE) */
+        const DrumAlgo *q = dr_algo(in, a);
+        int k, v[4];
+        for (k = 0; k < 4; k++) v[k] = h1_src_amp(in, a, k) == 3 ? q->drv : h1_src_amp(in, a, k) ? q->type : q->k[k].def;
+        return are(v[0], v[1], v[2], v[3]);
+    }
     if (in == MACH_DT_SMP) return are(d[0], 24, 30, d[3]);   /* a wave: DETUNE and SUB */
     return are(d[0], d[1], d[2], d[3]);
 }
@@ -62,17 +67,19 @@ int main(void)
     go(100);
 
     /* ---- Every V08 machine loads with its default TrackStrip src[0..3] ---- */
+    { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_KICK, 0); seq_commit_pat(0); }    /* (one JUNO a pattern) */
     for (i = 0; i < NINST; i++) {
         to(i, 0);
+        if (!as_new()) printf("  %s: %d %d %d %d\n", insts[h1_instrument()]->name, seq_live_pat(0)->trk[st.active_trk].strip.src[0], seq_live_pat(0)->trk[st.active_trk].strip.src[1], seq_live_pat(0)->trk[st.active_trk].strip.src[2], seq_live_pat(0)->trk[st.active_trk].strip.src[3]);
         CHECK(as_new(), "a new machine starts on its default home knobs");
     }
 
     /* ---- Digitakt track model: scrolling ALGO/SAMPLE preserves track strip knobs ---- */
-    to(MACH_FM_4OP, 0);
+    to(MACH_BASS_303, 0);
     set4(11, 22, 33, 44);
     h1_encoder(H1_ENC_ALGO, 1);
     go(60);
-    CHECK(are(11, 22, 33, 44), "scrolling a synth's variant preserves active track strip knobs");
+    CHECK(are(11, 22, 33, 44), "scrolling the 303's variant preserves active track strip knobs");
     h1_midi(0xB0, 21, 127);                      /* CC 21: K2 */
     CHECK(are(11, 100, 33, 44), "MIDI CC 21 updates K2 on the active track");
 

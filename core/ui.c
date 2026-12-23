@@ -546,7 +546,9 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     else if (type == 0xB0u && d1 == 123) eng_post(EV_PANIC, 1);
     else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {
         TrackStrip *ts = active_strip();
-        ts->src[d1 - 20] = (uint8_t)(((d2 & 127) * 100 + 63) / 127);
+        const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
+        *h1_src_at(ts, tr->inst, tr->algo, d1 - 20) = (uint8_t)(((d2 & 127) *
+            (h1_src_amp(tr->inst, tr->algo, d1 - 20) == DR_AMP_TYPE ? 6 : 100) + 63) / 127);
         commit_active_strip();
     }
 }
@@ -983,11 +985,17 @@ SMALL static void set_track_algo(int a)
     mark_dirty();
 }
 
-SMALL static void set_track_machine(int ni)
+SMALL static void set_track_machine(int ni, int dir)
 {
     uint8_t p = ui_seq_pat(), t = st.active_trk & 7u;
     SeqPat *ep = seq_edit_pat(p);
     ni = (ni % NINST + NINST) % NINST;
+    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {     /* it has one Juno: on past it, and say where it is */
+        char b[20];
+        put_i(put_s(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
+        toast(b, 0, 0, 0);
+        ni = (ni + (dir < 0 ? NINST - 1 : 1)) % NINST;
+    }
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
@@ -999,12 +1007,13 @@ SMALL static void set_track_machine(int ni)
 SMALL static void set_knob(int i, int v)
 {
     TrackStrip *ts = active_strip();
-    uint8_t was = ts->src[i & 3];
-    ts->src[i & 3] = (uint8_t)iclamp(v, 0, 100);
+    const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
+    uint8_t *q = h1_src_at(ts, tr->inst, tr->algo, i), was = *q;
+    *q = (uint8_t)iclamp(v, 0, h1_src_amp(tr->inst, tr->algo, i) == DR_AMP_TYPE ? 6 : 100);
     commit_active_strip();
     mark_dirty();
-    if (ts->src[i & 3] != was && eng_midi_fn)
-        eng_mout3(0xB0u, (uint8_t)(20 + (i & 3)), (uint8_t)((ts->src[i & 3] * 127 + 50) / 100));
+    if (*q != was && eng_midi_fn)
+        eng_mout3(0xB0u, (uint8_t)(20 + (i & 3)), (uint8_t)((*q * 127 + 50) / 100));
 }
 
 static APART void set_param(int i, int v)
@@ -1085,7 +1094,7 @@ SMALL void h1_encoder(int enc, int d)
         if (btn_held & (1u << H1_BTN_EDIT)) {
             /* Hold EDIT + M3 (PRESETS) = Swap Active Track Machine everywhere */
             btn_fired[H1_BTN_EDIT] = 1;
-            set_track_machine((int)st.inst + d);
+            set_track_machine((int)st.inst + d, d);
         } else {
             /* M3 (PRESETS) = Switch Active Track T1..T8 everywhere (header pulse, zero duplicate toast!) */
             int cur = (int)(st.active_trk & 7u);
@@ -1126,14 +1135,19 @@ SMALL void h1_encoder(int enc, int d)
             const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
             const int *marks = (tr->inst == MACH_DT_SMP && i == 2) ? LEN_M : PCT_M;
             int nmarks = (tr->inst == MACH_DT_SMP && i == 2) ? 6 : 5;
-            int pos = h1_src_turn(tr->inst, i, (int)ts->src[i], d);
-            if (pos >= 0 && coarse) {            /* EDIT + CHORUS: the JUNO's other oscillator, to compare */
+            int now_v = (int)*h1_src_at(ts, tr->inst, tr->algo, i);
+            int pos = h1_src_turn(tr->inst, tr->algo, i, now_v, d);
+#if JUNO_OSC_B
+            if (pos >= 0 && coarse && tr->inst == MACH_JUNO) {   /* EDIT + CHORUS: the JUNO's other oscillator, to compare */
                 opt[OPT_JOSC] = d > 0;
                 opt_pack();
                 toast(d > 0 ? "OSC B: KR-106" : "OSC A: FM-106", 0, 0, 0);
                 mark_dirty();
-            } else if (pos >= 0) set_knob(i, pos);
-            else set_knob(i, h1_ui_step_snap(enc, (int)ts->src[i], d, 0, 100, coarse, marks, nmarks));
+                break;
+            }
+#endif
+            if (pos >= 0) set_knob(i, pos);
+            else set_knob(i, h1_ui_step_snap(enc, now_v, d, 0, 100, coarse, marks, nmarks));
         } else {
             const ParamDef *p = page_param(page, i);
             int cur = (int)*page_value(page, i);
@@ -1192,8 +1206,10 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
     default: {
         int i = enc - H1_ENC_K1;
         if (page == PG_HOME) {
-            v = tr->strip.src[i]; b = 100; nm = h1_src_name(tr->inst, tr->algo, i);
-            if (*h1_src_text(tr->inst, i, v)) tx = h1_src_text(tr->inst, i, v);
+            TrackStrip s1 = tr->strip;
+            v = *h1_src_at(&s1, tr->inst, tr->algo, i); b = h1_src_amp(tr->inst, tr->algo, i) == DR_AMP_TYPE ? 6 : 100;
+            nm = h1_src_name(tr->inst, tr->algo, i);
+            if (*h1_src_text(tr->inst, tr->algo, i, v)) tx = h1_src_text(tr->inst, tr->algo, i, v);
             else put_i(d, v);
         } else {
             const ParamDef *p = page_param(page, i);
@@ -1222,7 +1238,7 @@ SMALL void h1_control_set(int enc, int v)
     case H1_ENC_PRESET:
         if (btn_held & (1u << H1_BTN_EDIT)) {
             btn_fired[H1_BTN_EDIT] = 1;
-            set_track_machine(iclamp(v, 0, NINST - 1));
+            set_track_machine(iclamp(v, 0, NINST - 1), 1);
         } else {
             ui_seq_set_trk((uint8_t)iclamp(v - 1, 0, NTRK - 1));
             sync_hand_from_track();

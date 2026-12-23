@@ -5,7 +5,10 @@
 #include "internal.h"
 
 #define JUNO_TRK_VOICES 4        /* notes at once on a track */
-#define JUNO_ALL_VOICES 8        /* and on all tracks together */
+#define JUNO_ALL_VOICES 4        /* and on all tracks together: one Juno */
+#ifndef JUNO_OSC_B
+#define JUNO_OSC_B 0             /* 1: KR-106's oscillator is on board too, to compare (HOME: EDIT + CHORUS) */
+#endif
 
 /* What a voice's panel is set from: SRC K1..K4, then CUTOFF RESO ENV HPF, then A D S R; each 0..100 as on the page
  * (HPF 0..3), fractions allowed. A patch's own settings are exact at its defaults. */
@@ -15,9 +18,10 @@ void juno_init(f32 sr);
 void juno_strip(TrackStrip *ts, int patch);                   /* the patch's own settings on SRC, FLTR and AMP */
 void juno_knobs(JunoKnobs *k, const TrackStrip *ts);
 const char *juno_name(int patch);
-int juno_chorus_of(int knob);                                 /* K4 0..100: 0 off, 1 I, 2 II, 3 I+II */
+int juno_chorus_of(int knob);                                 /* K4 0..100: 0 off, 1 I, 2 II */
 int juno_chorus_knob(int mode);
-extern const char *const juno_chorus_name[4], *const juno_hpf_name[4];
+f32 juno_trim(int patch);        /* level match: the patches are up to 14 dB apart as they come */
+extern const char *const juno_chorus_name[3], *const juno_hpf_name[4];
 
 /* core 0, before the voices */
 void juno_panel(int slot, int t, int patch, const JunoKnobs *k, int lead);   /* lead: the track's newest voice sets its LFO, HPF, level, chorus */

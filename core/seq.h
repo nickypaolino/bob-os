@@ -182,6 +182,7 @@ const SeqStep      *seq_step_get(const SeqPat *pat, uint8_t trk, uint8_t step);
 uint8_t             seq_full_count(void);
 SeqStep            *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step);
 void                seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo);
+int seq_juno_elsewhere(const SeqPat *pat, int trk);
 const SeqLockEntry *seq_step_lock(const SeqPat *pat, const SeqStep *stp);
 SeqLockEntry       *seq_step_lock_mut(SeqPat *pat, uint8_t trk, uint8_t step);
 int                 seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val);
@@ -222,7 +223,7 @@ uint32_t seq_edit_gen(void);
 #define SQ_STORE_OBJS   8u
 #define SQ_PART_MAX     3584u
 #define SQ_SONG_MAGIC   0x38533148u
-#define SQ_SONG_VER     16u
+#define SQ_SONG_VER     17u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);

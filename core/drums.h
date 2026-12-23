@@ -101,6 +101,8 @@ void dr_loafp_drop(const void *st);
 
 #define DR_AMP_TYPE 2                            /* AMP K3: a drum has no release, it has the drive stage's TYPE */
 #define DR_ID_SEMI 201                           /* a knob id for a source without a tune: semitones on the note */
+#define DR_ID_DRIVE 202                          /* the AMP page's DRIVE and TYPE, on a knob the source leaves free */
+#define DR_ID_TYPE 203
 #define DR_ID_NONE 255
 /* the level of a hit for a source that takes no velocity (bobOS's own curve, vel_set) */
 static inline f32 dr_velgain(f32 v) { return v >= 1.0f ? 1.0f : 0.18f + 0.82f * v * sqrtfx(v); }

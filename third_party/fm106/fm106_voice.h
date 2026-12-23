@@ -12,6 +12,9 @@
 #include "fm106_adsr.h"
 #include "fm106_chorus.h"
 #include "../kr106/kr106_osc.h"
+#ifndef FM106_KR_OSC
+#define FM106_KR_OSC 1
+#endif
 
 typedef struct {
     uint8_t note;               /* MIDI note (0..127), 255 = unassigned */
@@ -140,7 +143,11 @@ static FM106_RAM_FUNC void fm106_render_voice(const fm106_panel_t *e, fm106_voic
     float trim_width = e->trim_width, trim_freq = e->trim_freq;
     int32_t pw_lo = e->trim_pw_lo;
     uint32_t pw_step = e->pw_step;
+#if FM106_KR_OSC
     uint8_t kr = e->osc_kr;
+#else
+    enum { kr = 0 };            /* bobOS: left out of the build */
+#endif
 
     /* When DCO LFO depth is 0 and not gliding, eff_inc and 1/eff_inc are invariant across the block */
     uint32_t base_inc = v->base_inc;

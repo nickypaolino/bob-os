@@ -120,7 +120,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "30", "FM", "JU", "DB"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "30", "JU"};
 _Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
@@ -193,6 +193,12 @@ SMALL int ui_seq_away(void) { return uisq.mode != UISQ_NONE && away; }
 SMALL int ui_seq_chromatic(void) { return chromatic != 0u; }
 SMALL void ui_seq_set_chromatic(int on) { chromatic = on ? 1u : 0u; st.chromatic = chromatic; }
 SMALL void ui_seq_show_steps(void) { chromatic = 0u; }   /* the grid back to steps; KEYS keeps its setting */
+/* the step lock behind SRC knob k; SQLP_COUNT: it has none */
+SMALL static uint8_t src_lock(const SeqTrack *tr, int k)
+{
+    int a = h1_src_amp(tr->inst, tr->algo, k);
+    return a == 3 ? (uint8_t)SQLP_DRIVE : a ? (uint8_t)SQLP_COUNT : (uint8_t)k;
+}
 SMALL static const char *src_knob(const SeqTrack *tr, int k)
 {
     return h1_src_name(tr->inst, tr->algo, k);
@@ -472,6 +478,12 @@ SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
 {
     int cur = ep->trk[t].inst;
     int ni = ((cur + d) % NINST + NINST) % NINST;
+    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {
+        char b[20];
+        u_puti(u_puts(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
+        h1_toast(b);
+        ni = (ni + (d < 0 ? NINST - 1 : 1)) % NINST;
+    }
     if (ni == cur) return 0;
     seq_undo_push(uisq.pat);
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
@@ -500,13 +512,19 @@ static void fmt_retrig_toast(char *out, uint8_t rbyte)
     u_puts(p, RETRIG_CRV_NM[(rbyte >> 6) & 3u]);
 }
 
-static void apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)
+static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cannot go there */
 {
     const SoundPreset *sp;
     SeqTrack *tr;
     int k;
-    if (!ep || t >= SQ_NTRK || pid >= SOUND_POOL_COUNT) return;
+    if (!ep || t >= SQ_NTRK || pid >= SOUND_POOL_COUNT) return 0;
     sp = &sound_pool[pid];
+    if (sp->inst == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {
+        char b[20];
+        u_puti(u_puts(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
+        h1_toast(b);
+        return 0;
+    }
     tr = &ep->trk[t];
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */
@@ -517,6 +535,7 @@ static void apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)
         tr->strip.amp[1] = sp->amp_dec;
     }
     seq_record_trk_ov(ep, t);
+    return 1;
 }
 
 static void audition_pool_preset(uint8_t pid, uint8_t trk)
@@ -706,8 +725,9 @@ static void draw_grid(const UiSeqView *v)
     } else {
         char num[4][10];
         for (i = 0; i < 4; i++) {
-            uint8_t val = tr->strip.src[i], lk;
-            if (v->hold_step != 0xFFu && seq_lock_get(pat, v->trk, v->hold_step, (uint8_t)i, &lk)) {
+            TrackStrip s1 = tr->strip;
+            uint8_t val = *h1_src_at(&s1, tr->inst, tr->algo, i), lk;
+            if (v->hold_step != 0xFFu && src_lock(tr, i) < SQLP_COUNT && seq_lock_get(pat, v->trk, v->hold_step, src_lock(tr, i), &lk)) {
                 val = lk;
                 draw_box(5.0f + (f32)i * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
             }
@@ -721,8 +741,8 @@ static void draw_grid(const UiSeqView *v)
                 u_puts(num[i], "LOOP");
             } else if (tr->inst == MACH_DT_SMP && i == 2 && !dtsmp_sample_is_scw(tr->algo) && val == 99u) {
                 u_puts(num[i], "FULL");
-            } else if (*h1_src_text(tr->inst, i, val)) {
-                u_puts(num[i], h1_src_text(tr->inst, i, val));
+            } else if (*h1_src_text(tr->inst, tr->algo, i, val)) {
+                u_puts(num[i], h1_src_text(tr->inst, tr->algo, i, val));
             } else {
                 u_puti(num[i], val);
             }
@@ -1449,8 +1469,7 @@ SMALL void ui_seq_open_pool(int from_home)
         5u,             /* SAMPLER (its waves) -> LEADS */
         0u, 1u, 1u,     /* KICK -> KICKS, SNARE and CLAP -> SNARE */
         2u, 2u, 3u, 3u, /* HATS and CYMBAL -> HATS, TOM and PERC -> PERC */
-        4u, 7u, 5u,     /* BASS303 -> BASS, FM-4OP -> PADS, JUNO -> LEADS */
-        6u              /* DUBCHRD -> CHORD */
+        4u, 5u          /* BASS303 -> BASS, JUNO -> LEADS */
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();
@@ -1778,7 +1797,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             /* 8-bank mask 0x38u (56u) preserves ALL 8 banks (KICKS..PADS, 0..63)! */
             uint8_t pid = (uint8_t)((pool_cur & 56u) + (uint8_t)wi);
             const SeqTrack *tr_cur = &seq_live_pat(uisq.pat)->trk[uisq.trk];
-            int cross_type = (seq_inst_is_drum(sound_pool[pid].inst) != seq_inst_is_drum(tr_cur->inst));
+            int loaded, cross_type = (seq_inst_is_drum(sound_pool[pid].inst) != seq_inst_is_drum(tr_cur->inst));
             pool_cur = pid;
             if (cross_type && pool_arm_pid != pid) {
                 /* 2nd-tap confirmation before overwriting Synth with Drum (or vice versa)! */
@@ -1791,11 +1810,11 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             {
                 SeqPat *ep = seq_edit_pat(uisq.pat);
                 seq_undo_push(uisq.pat);
-                apply_pool_preset(ep, uisq.trk, pid);
+                loaded = apply_pool_preset(ep, uisq.trk, pid);
                 seq_commit_pat(uisq.pat);
             }
             audition_pool_preset(pid, uisq.trk);
-            h1_toast(sound_pool[pid].name);
+            if (loaded) h1_toast(sound_pool[pid].name);
             return 1;
         }
         if (wi >= 8 && wi < 12) {
@@ -2465,18 +2484,19 @@ SMALL int ui_seq_encoder(int enc, int d)
                 /* Multi-step P-lock chord (runs BEFORE edit_down so Hold Step + EDIT + K1..4 coarse-snaps P-locks!) */
                 static const int PCT_M[5] = {0, 25, 50, 75, 100};
                 static const int LEN_M[6] = {0, 25, 50, 75, 99, 100};
-                uint8_t cur = tr->strip.src[k], lk;
+                uint8_t cur = *h1_src_at(&tr->strip, tr->inst, tr->algo, k), lk, slot = src_lock(tr, k);
                 int nv, wi_k;
                 int coarse = edit_down != 0;
-                if (seq_lock_get(ep, uisq.trk, uisq.step, (uint8_t)k, &lk)) cur = lk;
+                if (slot >= SQLP_COUNT) return 1;             /* (TYPE is the track's, not a step's) */
+                if (seq_lock_get(ep, uisq.trk, uisq.step, slot, &lk)) cur = lk;
                 nv = ctl_no_accel ? iclamp((int)cur + d, 0, 100)
                                   : h1_ui_step_snap(enc, (int)cur, d, 0, 100, coarse,
                                                     (tr->inst == MACH_DT_SMP && k == 2) ? LEN_M : PCT_M,
                                                     (tr->inst == MACH_DT_SMP && k == 2) ? 6 : 5);
-                if (h1_src_turn(tr->inst, k, (int)cur, d) >= 0) nv = h1_src_turn(tr->inst, k, (int)cur, d);
+                if (h1_src_turn(tr->inst, tr->algo, k, (int)cur, d) >= 0) nv = h1_src_turn(tr->inst, tr->algo, k, (int)cur, d);
                 for (wi_k = 0; wi_k < 16; wi_k++)
                     if (held_keys >> wi_k & 1u)
-                        seq_lock_set(ep, uisq.trk, (uint8_t)(hold_page * 16u + (uint8_t)wi_k), (uint8_t)k, (uint8_t)nv);
+                        seq_lock_set(ep, uisq.trk, (uint8_t)(hold_page * 16u + (uint8_t)wi_k), slot, (uint8_t)nv);
                 held_used |= held_keys;
                 seq_commit_pat(uisq.pat);
                 return 1;
@@ -2496,12 +2516,13 @@ SMALL int ui_seq_encoder(int enc, int d)
             {
                 static const int PCT_M[5] = {0, 25, 50, 75, 100};
                 static const int LEN_M[6] = {0, 25, 50, 75, 99, 100};
-                int nv = ctl_no_accel ? iclamp((int)tr->strip.src[k] + d, 0, 100)
-                                      : h1_ui_step_snap(enc, (int)tr->strip.src[k], d, 0, 100, 0,
+                uint8_t *q = h1_src_at(&tr->strip, tr->inst, tr->algo, k);
+                int nv = ctl_no_accel ? iclamp((int)*q + d, 0, 100)
+                                      : h1_ui_step_snap(enc, (int)*q, d, 0, 100, 0,
                                                         (tr->inst == MACH_DT_SMP && k == 2) ? LEN_M : PCT_M,
                                                         (tr->inst == MACH_DT_SMP && k == 2) ? 6 : 5);
-                if (h1_src_turn(tr->inst, k, (int)tr->strip.src[k], d) >= 0) nv = h1_src_turn(tr->inst, k, (int)tr->strip.src[k], d);
-                tr->strip.src[k] = (uint8_t)nv;
+                if (h1_src_turn(tr->inst, tr->algo, k, (int)*q, d) >= 0) nv = h1_src_turn(tr->inst, tr->algo, k, (int)*q, d);
+                *q = (uint8_t)nv;
             }
             seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
@@ -2708,7 +2729,8 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
         }
     } else if (k >= 0 && k < 4) {
         if (uisq.mode == UISQ_GRID) {
-            val = tr->strip.src[k]; b = 100; nm = src_knob(tr, k); u_puti(d, val);
+            TrackStrip s1 = tr->strip;
+            val = *h1_src_at(&s1, tr->inst, tr->algo, k); b = 100; nm = src_knob(tr, k); u_puti(d, val);
         } else if (uisq.mode == UISQ_TRACKS) {
             static const char *const N[4] = {"LEVEL", "PAN", "SPACE", "ECHO"};
             nm = N[k];

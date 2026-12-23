@@ -20,6 +20,7 @@
 #undef FM106_RAM_FUNC
 #define FM106_RAM_FUNC H1_RAM_DSP
 #define FM106_CHORUS_LEN 256u
+#define FM106_KR_OSC JUNO_OSC_B
 #include "../third_party/fm106/fm106_voice.h"
 
 typedef struct JunoTrk {
@@ -46,7 +47,7 @@ static uint8_t jkr, jrange[NVOICE];            /* the oscillator; a voice's DCO 
 static f32 jtune = 1.0f;
 uint8_t juno_human = 1;                          /* 0: all voices the same (tests/juno) */
 
-const char *const juno_chorus_name[4] = {"OFF", "I", "II", "I+II"};
+const char *const juno_chorus_name[3] = {"OFF", "I", "II"};
 const char *const juno_hpf_name[4] = {"BOOST", "FLAT", "236", "754"};
 
 /* ---- the panel ------------------------------------------------------------------------ */
@@ -65,8 +66,8 @@ static int mid_of(const JunoPatch *p, int i)
     if (i == 6) return p->b & 2u ? -v : v;
     return v;
 }
-int juno_chorus_of(int knob) { return iclamp((knob * 3 + 50) / 100, 0, 3); }
-int juno_chorus_knob(int mode) { return mode <= 0 ? 0 : mode == 1 ? 33 : mode == 2 ? 67 : 100; }
+int juno_chorus_of(int knob) { return iclamp((knob + 25) / 50, 0, 2); }
+int juno_chorus_knob(int mode) { return mode <= 0 ? 0 : mode == 1 ? 50 : 100; }
 
 static int def_of(int i, int mid)
 {
@@ -219,6 +220,8 @@ int juno_done(int slot)
     const fm106_voice_t *v = &jv[slot];
     return v->adsr.stage == FM106_ENV_IDLE && !v->gate && v->vca_slew <= 10;
 }
+#include "juno_trim.h"
+f32 juno_trim(int p) { return p >= 0 && p < JUNO_NPATCH ? exp2fx((f32)JUNO_TRIM[p] * (1.0f / 12.0f)) : 1.0f; }
 f32 juno_level(int slot) { return (f32)jv[slot].vca_slew * (1.0f / 32768.0f); }
 APART void juno_osc(int kr)
 {
@@ -427,6 +430,6 @@ const InstDef mach_juno = {
     "JUNO", {240, 240, 240},
     {"PWM", "SUB", "NOISE", "CHORUS"},
     {0},                                         /* 128 patches: juno_name */
-    {{34, 29, 0, 67}, 0, {0, 67, 59, 49}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
+    {{34, 29, 0, 100}, 0, {0, 67, 59, 49}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
     0.9f / 32768.0f, juno_block, juno_note, juno_render, 0, juno_draw, 0
 };

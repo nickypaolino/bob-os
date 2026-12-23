@@ -7,6 +7,8 @@
 #pragma clang diagnostic ignored "-Wshadow"
 #endif
 #define recip b303_recip
+#define BASS303_PASS __attribute__((noinline)) H1_RAM_DSP      /* out of the flash cache's way */
+#define BASS303_CALL(f) H1_FAR(f)
 #include "../third_party/x0x/bass303.c"
 #undef recip
 typedef struct { bass303_t b; f32 cut; uint8_t note, bent; } st303_t;    /* cut: CUTOFF as his pot, between its steps too */

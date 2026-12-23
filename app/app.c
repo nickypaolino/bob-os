@@ -306,6 +306,21 @@ static uint32_t app_fw_stamp(void)
     return h ? h : 1u;
 }
 
+/* The sound's turn may take 90% of its time (544 ticks a frame), so the screen and the buttons always get the rest, and
+ * the converter never plays an old block again for want of a new one. Asked before every 32 frames, which take about as
+ * long as the 32 before them did; the first are always made. */
+static uint32_t turn_t0, turn_prev, turn_max;
+static uint8_t turn_first, turn_over;
+static void turn_begin(uint32_t n) { turn_t0 = turn_prev = plat_ticks24(); turn_max = n * 490u; turn_first = 1; turn_over = 0; }
+static int turn_late(void)
+{
+    uint32_t t = plat_ticks24(), last = t - turn_prev;
+    if (turn_first) { turn_first = 0; return 0; }
+    turn_prev = t;
+    if (!turn_over && t - turn_t0 + last > turn_max) { turn_over = 1; hud_ovr++; }
+    return turn_over;
+}
+
 void app_init(void)
 {
     uint32_t size, stamp = app_fw_stamp();
@@ -313,6 +328,9 @@ void app_init(void)
     h1_init(44100);
     h1_set_fw_stamp(stamp);
     h1_while_drawing(send_some);
+#ifndef PLAT_HOST
+    h1_late_fn(turn_late);
+#endif
     h1_midi_out(midi_send);
     h1_usb_host_fn(usb_host);
 #if TWO_CORES
@@ -368,6 +386,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     usb_rec = (u != 0);
 #endif
 #endif
+    turn_begin(n);
     h1_render(lr, n);                                       /* 24-bit, already limited */
     for (i = 0; i < n; i++) {
         int32_t sl, sr;
@@ -401,8 +420,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         pf_audio_max = us;
     hud_au += us;
     hud_blocks++;
-    if (us >= n * 1000000u / 44100u)
-        hud_ovr++;                                          /* the block took all of its time: the next may arrive late */
     if (us > hud_am)
         hud_am = us;
     pf_block_us = n * 1000000u / 44100u;

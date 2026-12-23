@@ -27,7 +27,7 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_BASS_303,  0, 82},                     /* SAW RAT */
     {MACH_KICK,      2, 74},                     /* RUMBLE */
     {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
-    {MACH_DUB_CHORD, 0, 76},                     /* MINOR 7 */
+    {MACH_JUNO,      0, 76},                     /* A68 SYNTH PAD */
 };
 
 /* 5-slot atomic pattern pool + undo + Euclid (per-track: 4 * 8 * 4 = 128 B!) */
@@ -147,7 +147,6 @@ SMALL static void pat_init_defaults(SeqPat *p)
         tr->level = DEF_KIT[t][2];
         tr->pan = 0;
         strip_default(&tr->strip, tr->inst, tr->algo);
-        if (tr->inst == MACH_DUB_CHORD) { tr->rev_send = 32; tr->del_send = 38; }
         for (s = 0; s < SQ_NSTEP; s++)
             tr->step_idx[s] = SQ_STEP_NONE;
     }
@@ -311,6 +310,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         demo_acid(p, 4, ACID_B);
         demo_row(p, 5, "9...9...9...9...");
         demo_row(p, 6, "..5...5...5...5.");
+        seq_track_set_inst(p, 7, MACH_JUNO, 4);  /* DARK PLUCK */
         demo_put(p, 7, 3, 57, 104, 4, 0); demo_put(p, 7, 11, 55, 96, 4, 0);
     } else if (pat_idx == 2) {                   /* C: acid. 808 kick, 606 hats, the square 303 */
         seq_track_set_inst(p, 0, MACH_KICK, 1);
@@ -504,6 +504,13 @@ SMALL SeqStep *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step)
     return stp;
 }
 
+/* One JUNO a pattern: the other track that has it, -1 none */
+SMALL int seq_juno_elsewhere(const SeqPat *pat, int trk)
+{
+    int t;
+    for (t = 0; t < SQ_NTRK; t++) if (t != trk && pat->trk[t].inst == MACH_JUNO) return t;
+    return -1;
+}
 SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
 {
     SeqTrack *tr;

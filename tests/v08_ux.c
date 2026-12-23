@@ -183,19 +183,15 @@ int main(int argc, char **argv)
     CHECK(strcmp(h1_toast_now(), "HUSH") == 0, "HOME hold >= 700 ms fires HUSH panic");
     h1_button(H1_BTN_HOME, 0); step_ms(32);
 
-    /* Select T5..T8 (M3 Showcase Boot Kit) & dump HOME PNG proofs for ALL 5 M3 melodic machines + FLTR/AMP/LFO */
+    /* Select T5..T8 (M3 Showcase Boot Kit) & dump HOME PNG proofs for the melodic machines + FLTR/AMP/LFO */
     ui_seq_set_trk(4); /* T5: BASS-303 */
     step_ms(64);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_303.ppm", outdir); dump_ppm(path); }
     ui_seq_set_trk(5); /* T6: JUNO */
     step_ms(64);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_home_va.ppm", outdir); dump_ppm(path); }
-    ui_seq_set_trk(6); /* T7: DUB-CHORD */
+    ui_seq_set_trk(7); /* T8: JUNO */
     step_ms(64);
-    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_dub.ppm", outdir); dump_ppm(path); }
-    ui_seq_set_trk(7); /* T8: FM-4OP */
-    step_ms(64);
-    if (outdir) { snprintf(path, sizeof path, "%s/v08_home_fm.ppm", outdir); dump_ppm(path); }
     {
         SeqPat *ep = seq_edit_pat(0);
         uint8_t sv_i = ep->trk[7].inst, sv_a = ep->trk[7].algo;

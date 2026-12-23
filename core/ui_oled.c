@@ -4,7 +4,7 @@
  *   - Cohesive Elektron 3D Drums (3D Seismic Kick, 4 Sequential 3D Clap Cards, 3D Snare Ribbons,
  *     Morphing 8-Algo Elektron Flagship HH-METL with Closed<->Open DECAY bloom!)
  *   - Elektron 3D Synths (SCW 3-Slice + TUNE|DETUNE|SUB|BIT, 5-Layer JUNO Waterfall,
- *     Auto-Centered 4-Voice DUBCHRD + Echo Trails)
+ *     JUNO waterfall)
  *   - Full-Width 232px Studio Scope (BASS303, Full-Width FLTR, Fixed Full-Width AMP w/ zero-cliff
  *     antialiased g_line ADSR & live ATK/DEC/REL/DRIVE!)
  *   - Compiled at -Os via app/fm1.toml `os = ["../core/ui*.c", "../core/gfx.c"]`.
@@ -15,7 +15,6 @@
 #include "seq.h"
 #include "ui_seq.h"
 
-extern const int8_t dub_chord_tab[NALGO][8][4];
 
 /* Header pulse animation (0.24 s highlight on track/sample/machine switch) */
 static f32 hdr_pulse_t = 9.0f;
@@ -518,26 +517,6 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             px = gx; py = gy;
         }
 
-    } else if (inst == MACH_FM_4OP) {
-        /* Full 127-px Digitone 4-Op Routing Blueprint (all 8 topologies + live modulation glow!) */
-        static const uint8_t CAR_M[NALGO] = {1, 5, 1, 1, 1, 15, 13, 3};
-        static const uint8_t LNK_M[NALGO] = {7, 5, 3, 6, 3,  0,  1, 6};
-        for (i = 0; i < 4; i++) {
-            f32 ox = bx + 14.0f + (f32)i * 54.0f;
-            f32 oy = by + 36.0f;
-            char lb[4] = {'O', 'P', (char)('1' + i), 0};
-            int is_car = (CAR_M[algo] >> i) & 1;
-            f32 lv = is_car ? live : ((i == 1 ? vis->k[1] : (i == 2 ? vis->k[2] : vis->k[3])) * live);
-            f32 fh = clampf(lv, 0.12f, 1.0f) * 54.0f;
-            g_rect(ox + 2.0f, oy + 56.0f - fh, 36.0f, fh, is_car ? 0.36f : 0.22f);
-            o_box(ox, oy, 40.0f, 58.0f, is_car ? 2.2f : 1.1f, is_car ? 1.0f : 0.68f);
-            o_fit(ox + 20.0f, oy + 22.0f, lb, 12.0f, 34.0f, 0.98f, 1);
-            if (i < 3 && ((LNK_M[algo] >> i) & 1))
-                g_rect(ox + 40.0f, oy + 28.0f, 14.0f, 2.5f, 0.90f);
-        }
-        if (algo == 2 || algo == 3 || algo == 4 || algo == 7)
-            g_rect(bx + 34.0f, by + 20.0f, 162.0f, 2.5f, 0.80f);
-
     } else if (inst == MACH_JUNO) {
         /* LOCKED Elektron 3D: Centered 5-Layer Full-Height Juno Supersaw Waterfall (0-KB idle SPI!) */
         f32 shape = vis->k[0], det = vis->k[1], ch = vis->k[3];
@@ -563,43 +542,6 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 px = gx; py = gy;
             }
         }
-
-    } else if (inst == MACH_DUB_CHORD) {
-        /* LOCKED Elektron 3D: Auto-Centered 4-Voice Dub Chord Ribbons + Receding Echo Trails!
-         * Strictly centered around (minS + maxS) * 0.5f so VOICING NEVER shoves notes to the top! */
-        int inv = iclamp((int)(vis->k[0] * 7.99f), 0, 7);
-        f32 wave = vis->k[1], det = vis->k[2], mrp = vis->k[3];
-        int min_s = 127, max_s = -127, vn;
-        f32 mean_s, inv_span;
-        tick_anim(vis, active_trk, vu, 1.0f);
-        for (vn = 0; vn < 4; vn++) {
-            int s = (int)dub_chord_tab[algo][inv][vn];
-            if (s < min_s) min_s = s;
-            if (s > max_s) max_s = s;
-        }
-        mean_s = (f32)(min_s + max_s) * 0.5f;
-        inv_span = 1.0f / maxf(12.0f, (f32)(max_s - min_s));
-
-        for (vn = 0; vn < 4; vn++) {
-            f32 rel = ((f32)dub_chord_tab[algo][inv][vn] - mean_s) * inv_span; /* strictly [-0.5 .. +0.5]! */
-            f32 cyv = cy - rel * (bh - 42.0f);
-            for (l = 1; l >= 0; l--) {
-                f32 alp = l == 0 ? (0.50f + 0.50f * live) : 0.24f;
-                f32 lw = l == 0 ? 2.1f : 1.15f;
-                f32 px = 0.0f, py = cyv;
-                for (i = 0; i <= 44; i++) {
-                    f32 u = (f32)i * (1.0f / 44.0f);
-                    f32 fr = fractf(u * (1.8f + (f32)vn * 0.55f) + anim_t * (0.42f + det * 1.35f) - (f32)l * 0.24f);
-                    f32 sig = (2.0f * fr - 1.0f) * (1.0f - wave) + tsin(fr) * wave;
-                    f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                    f32 gy = clampf(cyv + (f32)l * 6.0f - sig * (6.5f + 9.5f * vu), by + 5.0f, by + bh - 12.0f);
-                    if (i > 0) g_line(px, py, gx, gy, lw, alp);
-                    px = gx; py = gy;
-                }
-            }
-        }
-        /* Crisp bottom MORPH spotlight bar */
-        g_rect(bx + 8.0f + mrp * (bw - 48.0f), by + bh - 7.0f, 32.0f, 3.0f, 0.96f);
 
     } else if (pic == MACH_PERC) {
         /* Wave 2 M9 PERC: 3D Tuned Membrane Ripples / Modal Wood Bars / Electro Zap Vector */
@@ -763,8 +705,9 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         const char *knm = h1_src_name(tr->inst, tr->algo, i);
         f32 cx = 30.0f + (f32)i * 60.0f;
         f32 bx0 = cx - 26.0f;
-        int v = tr->strip.src[i];
-        f32 frac = (f32)v * 0.01f;
+        TrackStrip s1 = tr->strip;
+        int v = *h1_src_at(&s1, tr->inst, tr->algo, i);
+        f32 frac = (f32)v * (h1_src_amp(tr->inst, tr->algo, i) == DR_AMP_TYPE ? 1.0f / 6.0f : 0.01f);
         g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
         if (tr->inst == MACH_DT_SMP && i == 0) {
             f32 mid_x = bx0 + 26.0f;
@@ -782,8 +725,8 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
                 o_puts(buf, "LOOP");
             else if (tr->inst == MACH_DT_SMP && !is_scw && i == 2 && v == 99)
                 o_puts(buf, "FULL");
-            else if (*h1_src_text(tr->inst, i, v))
-                o_puts(buf, h1_src_text(tr->inst, i, v));
+            else if (*h1_src_text(tr->inst, tr->algo, i, v))
+                o_puts(buf, h1_src_text(tr->inst, tr->algo, i, v));
             else
                 o_puti(buf, v);
         }

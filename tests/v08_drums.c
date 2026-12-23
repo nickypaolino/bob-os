@@ -125,12 +125,12 @@ int main(void)
                 double d = 0.0, ref = 0.0;
                 f32 top[2] = {0.0f, 0.0f};
                 int slide = e == MACH_KICK && !strcmp(h1_src_name(e, a, k < 4 ? k : 0), "GLIDE");   /* (from another note only) */
-                if (k < 4 && h1_src_name(e, a, k)[0] == '-') continue;
+                CHECK(k == 4 || h1_src_name(e, a, k)[0] != '-', "%s %s has four knobs", insts[e]->name, h1_algo_name(e, a));
                 for (pass = 0; pass < 2; pass++) {
                     SeqPat *p = seq_edit_pat(0);
                     seq_track_set_inst(p, 0, (uint8_t)e, (uint8_t)a);
                     strip_default(&p->trk[0].strip, e, a);
-                    if (k < 4) p->trk[0].strip.src[k] = pass ? 100 : 0;
+                    if (k < 4) *h1_src_at(&p->trk[0].strip, e, a, k) = pass ? (h1_src_amp(e, a, k) == DR_AMP_TYPE ? 6 : 100) : 0;
                     else p->trk[0].strip.amp[3] = pass ? 100 : 0;
                     p->trk[0].level = 100;
                     seq_commit_pat(0);

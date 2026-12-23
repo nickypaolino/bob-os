@@ -82,7 +82,7 @@ static void seq_section(void)
 {
     static const uint8_t INST[8] = {
         MACH_DT_SMP, MACH_DT_SMP, MACH_KICK, MACH_JUNO,
-        MACH_DUB_CHORD, MACH_FM_4OP, MACH_DT_SMP, MACH_BASS_303
+        MACH_SNARE, MACH_PERC, MACH_DT_SMP, MACH_BASS_303
     };
     static const uint8_t ALGO[8] = {0, 6, 0, 0, 0, 0, 18, 0};
     static const uint8_t CHORD[8] = {1, 3, 1, 4, 4, 3, 1, 3};

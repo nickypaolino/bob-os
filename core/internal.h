@@ -9,7 +9,7 @@
 #include "adpcm_rom.h"
 
 #define NVOICE 16                /* unified 16-voice pool across all 8 tracks (T1..T8) w/ 8-voice per-track cap */
-#define NINST  MACH_COUNT        /* 12 machines */
+#define NINST  MACH_COUNT        /* 10 machines */
 #define NALGO  16                /* variants a machine may have: drums up to 16, synths NALGO_SYN (M0 selects 0..SMP_COUNT-1) */
 #define NALGO_SYN 8
 #define CTRL   32                /* frames per control block: envelopes, LFO, SVF, ADPCM prefetch */
@@ -109,7 +109,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 16u
+#define H1_VERSION 17u
 /* Version 16: 12 machines (the JUNO for VA-POLY and WAVE). Any other version is refused: machine and variant numbers moved. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
 #define H1_OLD_NINST 14u
@@ -297,7 +297,7 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef mach_dt_smp, mach_kick, mach_snare, mach_clap, mach_hats, mach_cymbal, mach_tom, mach_perc,
-                     mach_bass_303, mach_fm_4op, mach_juno, mach_dub_chord;
+                     mach_bass_303, mach_juno;
 extern const uint8_t dr_count[DR_NENG];
 extern const InstDef *const insts[NINST];
 
@@ -364,7 +364,10 @@ uint32_t eng_sounding_lo(void);
 uint32_t eng_voices(void);
 void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);
 int eng_silent(void);
+int h1_src_amp(int inst, int algo, int k);
+uint8_t *h1_src_at(TrackStrip *ts, int inst, int algo, int k);
 void eng_load(int pct);
+void eng_late_fn(int (*late)(void));
 int eng_vcap(void);
 int eng_active_voices(void);
 extern volatile f32 eng_bend, eng_wheel;

@@ -115,6 +115,9 @@ typedef struct H1Perf {                          /* live perf HUD numbers (Hold 
     uint16_t stk, kb;                            /* core-2 stack bytes never used; KB sent to the panel per frame */
     uint32_t build;                              /* FM1B_BUILD: the id CI prints, so a flashed unit maps to one CI build */
 } H1Perf;
+/* Out of time: h1_render asks before every 32 frames, and once this says so gives silence (faded) for the rest of its
+ * turn instead of coming back late. NULL (the default): never. */
+void h1_late_fn(int (*late)(void));
 int eng_vcap(void);                              /* the CPU guard's voice cap */
 void h1_perf_set(const H1Perf *p);               /* live perf HUD (Hold GLO + EDIT) */
 
@@ -128,8 +131,8 @@ int h1_volume_ring(void);                        /* the volume ring: 0 not up, 1
 int h1_instrument_count(void);
 const char *h1_instrument_name(int i);
 const char *h1_knob_name(int inst, int k);       /* the four home-screen modulations */
-const char *h1_src_text(int inst, int k, int v); /* SRC knob k at v in words, "" for the number */
-int h1_src_turn(int inst, int k, int v, int d);  /* a knob with positions: its next value, else -1 */
+const char *h1_src_text(int inst, int algo, int k, int v); /* SRC knob k at v in words, "" for the number */
+int h1_src_turn(int inst, int algo, int k, int v, int d);  /* a knob with positions: its next value, else -1 */
 const char *h1_algo_name(int inst, int a);       /* eight per instrument, LAVA nine; "" past the last */
 const char *h1_src_name(int inst, int algo, int k);
 void h1_ink(int inst, uint8_t rgb[3]);

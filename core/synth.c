@@ -140,21 +140,52 @@ static int fast_rel;
 static f32 load_s;
 static uint32_t load_t;
 
+static uint32_t sq_gate[NVOICE];
+static uint8_t sq_drum_cut[NVOICE];
+/* The voice to give up first: what is dying away, the quietest; then the oldest; a kick, a snare or the 303 last */
+static APART int shed_pick(void)
+{
+    int i, best = -1, br = 9;
+    f32 bk = 0.0f;
+    for (i = 0; i < NVOICE; i++) {
+        const Voice *v = &voices[i];
+        int r;
+        f32 k;
+        if (!v->stage || sq_drum_cut[i]) continue;
+        r = v->stage == 4 ? 0 : (v->flags & VF_PROTECT) ? 2 : 1;
+        k = r ? -(f32)(stamp_ctr - v->stamp) : eng_voice_level(i);
+        if (r < br || (r == br && k < bk)) { br = r; bk = k; best = i; }
+    }
+    return best;
+}
+/* After every turn of h1_render (the same interrupt): its share of its time. Over SHED_AT twice running, or at the
+ * limit where h1_render stops itself (h1_late_fn), voices are let go at once, and the cap stays down until there is room. */
+#define SHED_AT 84
+#define SHED_NOW 89
 void eng_load(int pct)
 {
+    static uint8_t hot, rest;
     load_s += ((f32)iclamp(pct, 0, 400) - load_s) * 0.10f;
-    if (pct >= 100 && vcap > 5) {
-        if (++load_t >= 6u) { load_t = 0; vcap--; }
+    hot = pct >= SHED_AT ? (uint8_t)(hot < 200u ? hot + 1u : hot) : 0u;
+    if (rest) rest--;
+    if (!rest && (pct >= SHED_NOW || hot >= 2u)) {
+        int n = 0, i, k = pct >= SHED_NOW ? 2 : 1;
+        for (i = 0; i < NVOICE; i++) n += voices[i].stage != 0 && !sq_drum_cut[i];
+        while (k-- && n > 2 && (i = shed_pick()) >= 0) {
+            voices[i].gate = 0;
+            voices[i].stage = 4;
+            sq_gate[i] = 0u;
+            sq_drum_cut[i] = 1u;                 /* (gone in a few ms, faded) */
+            n--;
+        }
+        vcap = iclamp(n, 2, NVOICE);
+        rest = 3u;                               /* (until those are gone) */
+        load_t = 0u;
         return;
     }
-    ++load_t;
-    if (load_t >= 18u && load_s > 88.0f && vcap > 8) {
-        load_t = 0;
-        vcap--;
-    } else if (load_t >= 40u) {
-        load_t = 0;
-        if (load_s < 70.0f && vcap < NVOICE)
-            vcap++;
+    if (++load_t >= 64u) {
+        load_t = 0u;
+        if (load_s < 68.0f && vcap < NVOICE) vcap++;
     }
 }
 int eng_vcap(void) { return vcap; }
@@ -178,8 +209,6 @@ static uint8_t mfx[4], mfx_set, mfx_open;
 static uint16_t mfx_tail;
 #define MFX_TAIL ((uint16_t)(5.0f * SR / (f32)CTRL))
 static int8_t note_trk = -1;
-static uint32_t sq_gate[NVOICE];
-static uint8_t sq_drum_cut[NVOICE];
 static uint8_t sq_was, sq_paused;
 static uint8_t sq_prev_note[SQ_NTRK];
 static volatile uint8_t trk_fires[SQ_NTRK];
@@ -1721,6 +1750,7 @@ void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride)
     stem_stride = stride;
 }
 
+static uint8_t jtrim[NTRK];                      /* the patch each JUNO track last played */
 /* A JUNO track (juno_job has made its sound): its voices that ended, the track's LEVEL, PAN and sends; its peak */
 static APART f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, int any_r, int any_d, f32 *L, f32 *R)
 {
@@ -1738,7 +1768,8 @@ static APART f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, i
         }
     }
     if (!juno_sounds[i]) { jg_ok[i] = 0u; return 0.0f; }
-    g = mach_juno.gain * trun[i].vol_mod * vol_gain(st_->level) * syn_hg;
+    if (lead >= 0) jtrim[i] = voices[lead].sample;
+    g = mach_juno.gain * juno_trim(jtrim[i]) * trun[i].vol_mod * vol_gain(st_->level) * syn_hg;
     g0 = jg_ok[i] ? jg[i] : g;
     g = absf(g - g0) < 1.0e-9f ? g : g0 + (g - g0) * 0.12f;
     jg[i] = g;
@@ -1879,7 +1910,7 @@ static void block(f32 *L, f32 *R)
     }
 
     dr_block_begin(CTRL);
-    juno_osc(opt[OPT_JOSC]);
+    juno_osc(JUNO_OSC_B && opt[OPT_JOSC]);
     {                                            /* each JUNO track's newest voice, and whether a key is down */
         uint32_t down = 0u;
         for (i = 0; i < NTRK; i++) jlead[i] = -1;
@@ -2331,6 +2362,7 @@ static inline f32 limit(f32 x)
     return x < 0.0f ? -a : a;
 }
 
+static uint8_t gap;                              /* h1_render ran out of time: silence since */
 #define LIM_T 0.76f
 #define LIM_REL 0.0072f
 static f32 lim_g = 1.0f, lim_need = 1.0f;
@@ -2395,6 +2427,23 @@ static APART void stems_out(uint32_t at, uint32_t pos, uint32_t take)
     }
 }
 
+static int (*late_fn)(void);
+SMALL void eng_late_fn(int (*late)(void)) { late_fn = late; }
+
+/* No time for this block: what sounded last fades away (1 ms) */
+static APART void gap_block(f32 *L, f32 *R)
+{
+    static f32 gl, gr;
+    f32 *z = &stem_b[stem_w ^ 1u][0][0][0];
+    int i;
+    if (!gap) { gl = L[CTRL - 1]; gr = R[CTRL - 1]; }
+    gap = 1u;
+    for (i = 0; i < CTRL; i++) { L[i] = gl *= 0.90f; R[i] = gr *= 0.90f; }
+    if (absf(gl) < 1.0e-6f) gl = 0.0f;
+    if (absf(gr) < 1.0e-6f) gr = 0.0f;
+    if (stem_on) for (i = 0; i < NSTEM * 2 * CTRL; i++) z[i] = 0.0f;
+}
+
 void eng_render(int32_t *lr, uint32_t n)
 {
     static f32 L[CTRL], R[CTRL];
@@ -2405,7 +2454,14 @@ void eng_render(int32_t *lr, uint32_t n)
         uint32_t take, i;
         if (!have) {
             f32 pk = 0.0f;
-            lim_block(L, R);
+            if (late_fn && late_fn()) gap_block(L, R);
+            else {
+                lim_block(L, R);
+                if (gap) {                       /* back again, faded in */
+                    gap = 0u;
+                    for (i = 0; i < CTRL; i++) { f32 g = (f32)(i + 1u) * (1.0f / (f32)CTRL); L[i] *= g; R[i] *= g; }
+                }
+            }
             have = CTRL;
             pos = 0;
             for (i = 0; i < CTRL; i++)

@@ -75,18 +75,21 @@ static void pages_by_hand(void)
 {
     int t = 4, i;
     h1_init(44118); step(20);
+    seq_track_set_inst(seq_edit_pat(0), 7, MACH_KICK, 0);          /* (one JUNO a pattern: T8 has it at switch-on) */
     seq_track_set_inst(seq_edit_pat(0), (uint8_t)t, MACH_JUNO, 0); put(); ui_seq_set_trk((uint8_t)t); tap(H1_BTN_HOME);
     CHECK(!strcmp(label(H1_ENC_K1), "PWM") && !strcmp(label(H1_ENC_K4), "CHORUS") && !strcmp(shown(H1_ENC_K4), "II"), "HOME: PWM SUB NOISE CHORUS, the patch's II");
     CHECK(!strcmp(shown(H1_ENC_ALGO), "A68 SYNTH PAD"), "ALGORITHM shows the patch");
     shot("home");
-    h1_encoder(H1_ENC_K4, 1); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "I+II"), "one turn: I+II");
-    h1_encoder(H1_ENC_K4, 1); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "I+II"), "and stops there");
-    for (i = 0; i < 3; i++) { h1_encoder(H1_ENC_K4, -1); step(2); }
-    CHECK(!strcmp(shown(H1_ENC_K4), "OFF"), "three back: OFF");
+    h1_encoder(H1_ENC_K4, 1); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "II"), "II is the last");
+    h1_encoder(H1_ENC_K4, -1); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "I"), "one back: I");
+    for (i = 0; i < 2; i++) { h1_encoder(H1_ENC_K4, -1); step(2); }
+    CHECK(!strcmp(shown(H1_ENC_K4), "OFF"), "another: OFF, and it stops there");
+#if JUNO_OSC_B
     h1_button(H1_BTN_EDIT, 1); step(2); h1_encoder(H1_ENC_K4, 1); step(2);
     CHECK(opt[OPT_JOSC] == 1 && !strcmp(h1_toast_now(), "OSC B: KR-106"), "EDIT + CHORUS right: oscillator B");
     h1_encoder(H1_ENC_K4, -1); step(2); CHECK(opt[OPT_JOSC] == 0 && !strcmp(h1_toast_now(), "OSC A: FM-106"), "and left: A");
     h1_button(H1_BTN_EDIT, 0); step(20);
+#endif
     CHECK(!strcmp(shown(H1_ENC_K4), "OFF") && h1_page() == PG_HOME, "the chorus and the page stay as they were");
     h1_encoder(H1_ENC_ALGO, 1); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "A76 DARK SYNTH") && !strcmp(shown(H1_ENC_K4), "II"), "the next patch brings its own chorus");
     h1_encoder(H1_ENC_ALGO, -2); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "B86 FORBIDDEN PL"), "before the first is the last");
@@ -97,6 +100,23 @@ static void pages_by_hand(void)
     tap(H1_BTN_HOME); h1_key(0, 1); h1_key(4, 1); h1_key(7, 1); shot("playing"); CHECK(juno_n(4) == 3, "three keys, three notes"); h1_key(0, 0); h1_key(4, 0); h1_key(7, 0); step(20);
 }
 
+/* one JUNO a pattern: turning past it, or loading one of its presets, says where it is */
+static void one_juno(void)
+{
+    int i, t, n = 0, seen = 0;
+    h1_init(44118); step(20); ui_seq_set_trk(2); tap(H1_BTN_HOME);
+    CHECK(seq_live_pat(0)->trk[7].inst == MACH_JUNO, "T8 is the JUNO at switch-on");
+    for (i = 0; i < 30; i++) {
+        h1_button(H1_BTN_EDIT, 1);
+        h1_encoder(H1_ENC_PRESET, 1); step(4);
+        h1_button(H1_BTN_EDIT, 0);
+        for (t = n = 0; t < 8; t++) n += seq_live_pat(0)->trk[t].inst == MACH_JUNO;
+        if (n != 1) break;
+        seen += !strcmp(h1_toast_now(), "JUNO IS ON T8");
+    }
+    CHECK(n == 1 && seen > 0, "a second track goes past the JUNO and says where it is");
+}
+
 int main(int argc, char **argv)
 {
     int i, t;
@@ -104,6 +124,7 @@ int main(int argc, char **argv)
     char m[80];
     outdir = argc > 1 ? argv[1] : 0;
     pages_by_hand();
+    one_juno();
     h1_init(44118);
 
     /* voices */
@@ -114,21 +135,22 @@ int main(int argc, char **argv)
     CHECK(juno_n(4) == 4, "the same note again takes its own voice");
     setup(5, 0); setup(6, 0);
     for (t = 4; t < 7; t++) for (i = 0; i < 4; i++) { on(t, 48 + 3 * i); go(5); }
-    CHECK(juno_n(-1) == 8, "8 Juno voices on all tracks together");
+    CHECK(juno_n(-1) == 4, "4 Juno voices on all tracks together");
     CHECK(juno_n(6) == 4, "the newest track has its chord");
     eng_post(EV_PANIC, 0); go(400);
     CHECK(h1_voices_active() == 0, "HUSH silences it at once, however long its release");
     go(50); CHECK(pk < 1e-4, "and its chorus after it");
 
     /* the patch's own chorus and nothing else's: OFF is mono */
+    for (t = 0; t < 8; t++) trk(t)->pan = 0;
     setup(4, 0); trk(4)->strip.src[3] = 0; put(); go(6000); on(4, 48); on(4, 55); go(1500);
     CHECK(pk > 0.01 && side == 0.0, "CHORUS OFF is dry: left and right are the same");
-    trk(4)->strip.src[3] = 33; put(); go(500);
+    trk(4)->strip.src[3] = 50; put(); go(500);
     CHECK(side > 1.0, "CHORUS I is wide");
-    setup(3, 0); seq_track_set_inst(seq_edit_pat(0), 3, MACH_FM_4OP, 0); trk(3)->rev_send = trk(3)->del_send = 0; put(); go(20);
-    eng_post_sq(1, PART(MACH_FM_4OP, 0), 3, 48, 127); go(500);
+    setup(3, 0); seq_track_set_inst(seq_edit_pat(0), 3, MACH_TOM, 0); trk(3)->rev_send = trk(3)->del_send = 0; put(); go(20);
+    eng_post_sq(1, PART(MACH_TOM, 0), 3, 60, 127); go(500);
     CHECK(pk > 0.01 && side == 0.0, "and no other machine goes through it");
-    eng_post_sq(0, PART(MACH_FM_4OP, 0), 3, 48, 0);
+    eng_post_sq(0, PART(MACH_TOM, 0), 3, 60, 0);
 
     /* settings */
     {
@@ -156,8 +178,8 @@ int main(int argc, char **argv)
     /* nothing clicks */
     dark(4); on(4, 36); go(1500); go(500); still = hpk;
 #define QUIET(what, lim) do { snprintf(m, sizeof m, "no click: %s (%.5f, still %.5f)", what, hpk, still); CHECK(hpk < still * 1.5 + (lim), m); } while (0)
-    CHECK(pk > 0.02, "(a dark note sounds)");
-    for (i = 0; i < 4; i++) { trk(4)->strip.src[3] = (uint8_t)juno_chorus_knob(i); put(); go(60); QUIET("CHORUS turned", 0.0006); }
+    CHECK(pk > 0.005, "(a dark note sounds)");
+    for (i = 0; i < 3; i++) { trk(4)->strip.src[3] = (uint8_t)juno_chorus_knob(i); put(); go(60); QUIET("CHORUS turned", 0.0006); }
     trk(4)->strip.src[3] = 0; put(); go(60); QUIET("CHORUS off", 0.0006);
     go(200);
     for (i = 0; i < 4; i++) { trk(4)->strip.flt[3] = (uint8_t)i; put(); go(60); QUIET("HPF turned", 0.0006); }
@@ -170,17 +192,20 @@ int main(int argc, char **argv)
     dark(4); for (i = 0; i < 4; i++) on(4, 36 + 3 * i); dark(5); for (i = 0; i < 4; i++) { on(4, 36 + 3 * i); } for (i = 0; i < 4; i++) on(5, 38 + 3 * i); go(1500);
     dark(6); /* (panics) */ for (i = 0; i < 4; i++) { on(4, 36 + 3 * i); on(5, 38 + 3 * i); } go(1500);
     for (i = 0; i < 4; i++) { on(6, 37 + 3 * i); go(60); QUIET("a third track takes a voice", 0.0010); }
-    CHECK(juno_n(-1) == 8, "(still 8)");
+    CHECK(juno_n(-1) == 4, "(still 4)");
     eng_post(EV_PANIC, 0); go(60); QUIET("HUSH", 0.0010);
     go(400);
     dark(4); on(4, 36); go(1000);
-    seq_track_set_inst(seq_edit_pat(0), 4, MACH_FM_4OP, 0); put(); go(100); QUIET("another machine on its track, the note rings on", 0.0006);
+    seq_track_set_inst(seq_edit_pat(0), 4, MACH_TOM, 0); put(); go(100); QUIET("another machine on its track, the note rings on", 0.0006);
     off(4, 36); go(3000);
 
     /* the other oscillator, and that a saved setting keeps it */
-    dark(4); on(4, 36); go(1200); { double a = rms, b; go(1000); a = rms; opt[OPT_JOSC] = 1; go(60); QUIET("the other oscillator", 0.0010); go(1000); b = rms;
+    dark(4); on(4, 36); go(1200);
+#if JUNO_OSC_B
+    { double a = rms, b; go(1000); a = rms; opt[OPT_JOSC] = 1; go(60); QUIET("the other oscillator", 0.0010); go(1000); b = rms;
         CHECK(fabs(10 * log10(a / b)) < 2.0, "both oscillators are as loud"); }
     opt_pack(); opt[OPT_JOSC] = 0; opt_unpack(); CHECK(opt[OPT_JOSC] == 1, "the oscillator is saved"); opt[OPT_JOSC] = 0; opt_pack(); go(60);
+#endif
     off(4, 36);
     for (i = 0; i < 60 && h1_voices_active(); i++) go(100);
     CHECK(h1_voices_active() == 0, "it ends"); go(100); CHECK(pk < 1e-4, "in silence");

@@ -7,24 +7,24 @@
 #include "juno.h"
 
 /* Legacy 14-instrument (v10/v11, post-BARD removal) -> V08 9-machine mapping (Section 4.2):
- *  0 COZY   -> JUNO      | 1 ORBIT  -> JUNO      | 2 KOI    -> JUNO | 3 HAUNT -> DUB-CHORD
- *  4 TIDE   -> DUB-CHORD | 5 PIP    -> JUNO  | 6 BONK   -> BD-ANLG  | 7 URCHIN-> JUNO
- *  8 TWANG  -> JUNO  | 9 LAVA   -> BASS-303  | 10 KNOT  -> FM-4OP   | 11 INK  -> BASS-303
- * 12 TURBO  -> FM-4OP    | 13 TILT  -> HH-METAL */
+ *  0 COZY   -> JUNO      | 1 ORBIT  -> JUNO      | 2 KOI    -> JUNO | 3 HAUNT -> JUNO
+ *  4 TIDE   -> JUNO | 5 PIP    -> JUNO  | 6 BONK   -> BD-ANLG  | 7 URCHIN-> JUNO
+ *  8 TWANG  -> JUNO  | 9 LAVA   -> BASS-303  | 10 KNOT  -> JUNO   | 11 INK  -> BASS-303
+ * 12 TURBO  -> JUNO    | 13 TILT  -> HH-METAL */
 static const uint8_t LEGACY_TO_V08[H1_OLD_NINST] = {
     MACH_JUNO,      /* 0: COZY */
     MACH_JUNO,      /* 1: ORBIT */
     MACH_JUNO,      /* 2: KOI */
-    MACH_DUB_CHORD, /* 3: HAUNT */
-    MACH_DUB_CHORD, /* 4: TIDE */
+    MACH_JUNO, /* 3: HAUNT */
+    MACH_JUNO, /* 4: TIDE */
     MACH_JUNO,      /* 5: PIP */
     MACH_KICK,     /* 6: BONK */
     MACH_JUNO,      /* 7: URCHIN */
     MACH_JUNO,      /* 8: TWANG */
     MACH_BASS_303,  /* 9: LAVA */
-    MACH_FM_4OP,    /* 10: KNOT */
+    MACH_JUNO,      /* 10: KNOT */
     MACH_BASS_303,  /* 11: INK */
-    MACH_FM_4OP,    /* 12: TURBO */
+    MACH_JUNO,      /* 12: TURBO */
     MACH_PERC   /* 13: TILT */
 };
 
@@ -111,6 +111,7 @@ SMALL static void defaults(void)
     st.glo[3] = 100;                             /* bright */
     st.seq[5] = CLICK_REC;                       /* click */
     st.ninst = NINST;
+    st.rsv[2] = 3u;                              /* MAX VOL 70%: headphones first */
     st.rsv[1] = 1u << 6;                         /* PLAY | FX = ALL: ECHO set on one track is there on the next */
     st.active_trk = 0;
     st.chromatic = 0;
@@ -327,12 +328,29 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
     return insts[inst < NINST ? inst : 0]->knob[k & 3];
 }
 
-/* SRC knob k at v as the screens show it, "" for the number; and one turn of it: the JUNO's CHORUS has four positions */
-SMALL const char *h1_src_text(int inst, int k, int v) { return inst == MACH_JUNO && k == 3 ? juno_chorus_name[juno_chorus_of(v)] : ""; }
-SMALL int h1_src_turn(int inst, int k, int v, int d)
+/* SRC knob k at v as the screens show it, "" for the number; and one turn of it: the JUNO's CHORUS has three positions */
+SMALL const char *h1_src_text(int inst, int algo, int k, int v)
 {
+    if (inst == MACH_JUNO && k == 3) return juno_chorus_name[juno_chorus_of(v)];
+    return h1_src_amp(inst, algo, k) == DR_AMP_TYPE ? dr_dist_name[iclamp(v, 0, 6)] : "";
+}
+/* A drum whose source has fewer than four knobs shows its drive stage on the free ones: the AMP page's DRIVE or TYPE,
+ * one value in two places. Which AMP knob SRC knob k is; 0: its own */
+SMALL int h1_src_amp(int inst, int algo, int k)
+{
+    int id = DR_IS(inst) ? dr_algo(inst, algo)->k[k & 3].id : 0;
+    return id == DR_ID_DRIVE ? 3 : id == DR_ID_TYPE ? DR_AMP_TYPE : 0;
+}
+SMALL uint8_t *h1_src_at(TrackStrip *ts, int inst, int algo, int k)
+{
+    int a = h1_src_amp(inst, algo, k);
+    return a ? &ts->amp[a] : &ts->src[k & 3];
+}
+SMALL int h1_src_turn(int inst, int algo, int k, int v, int d)
+{
+    if (h1_src_amp(inst, algo, k) == DR_AMP_TYPE) return iclamp(v + (d > 0) - (d < 0), 0, 6);
     if (inst != MACH_JUNO || k != 3) return -1;
-    return juno_chorus_knob(iclamp(juno_chorus_of(v) + (d > 0) - (d < 0), 0, 3));
+    return juno_chorus_knob(iclamp(juno_chorus_of(v) + (d > 0) - (d < 0), 0, 2));
 }
 
 SMALL const char *h1_algo_name(int inst, int a)
@@ -350,6 +368,7 @@ SMALL const char *h1_algo_name(int inst, int a)
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }
 SMALL int h1_silent(void) { return eng_silent(); }
 SMALL void h1_load(int pct) { eng_load(pct); }
+SMALL void h1_late_fn(int (*late)(void)) { eng_late_fn(late); }
 SMALL int h1_screen(void) { return opt[OPT_SCREEN]; }
 SMALL int h1_midi_channel(void) { return opt[OPT_CHAN]; }
 SMALL int h1_volume_cap(void) { return 1000 - 100 * opt[OPT_MAXVOL]; }

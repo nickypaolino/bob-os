@@ -530,6 +530,11 @@ static inline void d9_emit(const d9_bus_t *b, int i, float y)
  * r = 0.78, the stick BP's at 0.93: r^DR_NZ_HIST < 2e-8), so the last
  * DR_NZ_HIST samples are all that matter. `end` points one past the last
  * sample the filter should have seen; the DR_NZ_HIST before it are readable. */
+#ifndef D9_HOT                     /* bobOS: core/dr_x0x.c puts the kick and the hats in RAM; D9_FAR reaches the flash from there */
+#define D9_HOT
+#define D9_FAR(f) f
+#endif
+#define D9_SHAPE_FAR(s, x, st) ((s)->type == 0 ? d9_tanh((s)->k * (x)) * (s)->g : D9_FAR(d9_shape_other)(s, x, st))   /* = d9_shape */
 static void d9_warm(d9_biquad_t *f, const float *end)
 {
     d9_biquad_reset(f);
@@ -538,7 +543,7 @@ static void d9_warm(d9_biquad_t *f, const float *end)
 }
 
 /* Kick (er99_bt_render with the stock sweep, one shell) */
-static void d9_render_bd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n)
+static D9_HOT void d9_render_bd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n)
 {
     const int m = n < v->mute ? n : v->mute;
     v->mute -= m;
@@ -546,7 +551,7 @@ static void d9_render_bd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n
     d9_env_anchor(&v->click_env);
     const float attack = v->attack;
     if (v->click_warm) {                 /* retriggered while its click filter was skipped */
-        d9_warm(&v->click_lp, nz);
+        D9_FAR(d9_warm)(&v->click_lp, nz);
         v->click_warm = 0;
     }
     for (int i = 0; i < m; ++i) {
@@ -556,14 +561,14 @@ static void d9_render_bd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n
         else
             v->bd_df *= v->bd_mult;
         if (v->amp_hold_left > 0 && --v->amp_hold_left == 0)
-            d9_env_exp(&v->amp, 0.00001f, v->decay * 0.001f * D9_SR);
+            D9_FAR(d9_env_exp)(&v->amp, 0.00001f, v->decay * 0.001f * D9_SR);
         const float amp = d9_env_tick(&v->amp);
 
         v->ph += d9_inc(f);
         float o = d9_diode16(d9_tri(v->ph));
         o += 0.05f * o * o;
         o = d9_biquad_tick(&v->dc_block, o);
-        const float body = d9_shape(&v->shape, o, v->crush_st) * amp;
+        const float body = D9_SHAPE_FAR(&v->shape, o, v->crush_st) * amp;
 
         /* the beater click; once its 3 ms envelope has run out it sits at -100 dB
          * for the rest of the note, and is skipped */
@@ -578,7 +583,7 @@ static void d9_render_bd(d9_bt_t *v, const float *nz, const d9_bus_t *bus, int n
     if (!(v->impulse > 0 || v->click_env.left))
         v->click_stale = 1;
     if (v->click_stale && v->mute == 0) {  /* note over: freeze where 9W9's froze */
-        d9_warm(&v->click_lp, nz + m);
+        D9_FAR(d9_warm)(&v->click_lp, nz + m);
         v->click_stale = 0;
     }
 }
@@ -722,7 +727,7 @@ static void d9_render_clap(d9_clap_t *v, const float *nz, const d9_bus_t *bus, i
 
 /* Hats, ride, crash (render_sampler). Past the sample's end and at a whole-number rate: after Optimist
  * (github.com/w0ts/optimist 537fbf00, GPL-3.0-only), the same samples */
-static void d9_render_smp(d9_smp_t *s, const d9_bus_t *bus, int n)
+static D9_HOT void d9_render_smp(d9_smp_t *s, const d9_bus_t *bus, int n)
 {
     if (!s->playing)
         return;
@@ -770,7 +775,7 @@ static void d9_render_smp(d9_smp_t *s, const d9_bus_t *bus, int n)
         }
         v *= d9_env_tick(&s->out);
         if (drive)
-            v = d9_shape(&s->shape, v * pre, s->crush_st);
+            v = D9_SHAPE_FAR(&s->shape, v * pre, s->crush_st);
         d9_emit(bus, i, v);
     }
 }

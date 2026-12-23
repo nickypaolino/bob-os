@@ -43,8 +43,8 @@ int main(void)
     tap(H1_BTN_GLO);
     tap(H1_BTN_GLO);
     CHECK(h1_page() == PG_PLAY, "GLO twice: PLAY");
-    CHECK(opt[OPT_FX] == 1 && !opt[OPT_MAXVOL] && !opt[OPT_KEYVEL] && opt[OPT_TRANS] == TRANS_MID,
-          "PLAY as it starts: FX ALL, the rest at 0");
+    CHECK(opt[OPT_FX] == 1 && opt[OPT_MAXVOL] == 3 && !opt[OPT_KEYVEL] && opt[OPT_TRANS] == TRANS_MID,
+          "PLAY as it starts: FX ALL, MAX VOL 70%, the rest at 0");
     h1_encoder(H1_ENC_K3, -1);
     CHECK(!opt[OPT_FX], "FX EACH");
     st.ip[h1_instrument()].fx[0] = 37;
@@ -52,7 +52,7 @@ int main(void)
     CHECK(opt[OPT_FX] == 1, "FX ALL");
     CHECK(st.ip[COZY].fx[0] == 37 && st.ip[BONK].fx[0] == 37, "every instrument takes the FX in hand");
     tap(H1_BTN_GLO); tap(H1_BTN_GLO); tap(H1_BTN_GLO); /* RESET: RESET | MAX VOL | (blank) | PERF */
-    { int k; for (k = 0; k < 9; k++) { h1_encoder(H1_ENC_K2, -1); go(150); } } /* RESET K2: MAX VOL down to 10% */
+    { int k; for (k = 0; k < 6; k++) { h1_encoder(H1_ENC_K2, -1); go(150); } } /* RESET K2: MAX VOL down to 10% */
     CHECK(h1_volume_cap() == 100, "MAX VOL 10%");
     h1_encoder(H1_ENC_K2, -1); go(150);                                         /* 10th step: OFF (0%) */
     CHECK(h1_volume_cap() == 0, "MAX VOL OFF (0%)");

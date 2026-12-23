@@ -29,7 +29,10 @@ static BASS303_COLD float c_cosf(float x) { return fm_cosf(x); }
 static float c_db2lin(float db) { return c_exp2f(db * 0.166096405f); }      /* fm_db2lin */
 /* The render's passes (one call a sub-block): each register-allocated on its own, so a change elsewhere in the
  * render does not reshuffle (and spill) the hot loops */
+#ifndef BASS303_PASS               /* bobOS: core/mach_303.c puts the passes in RAM; BASS303_CALL reaches them from the flash */
 #define BASS303_PASS __attribute__((noinline))
+#define BASS303_CALL(f) f
+#endif
 /* Unroll the loop that follows by two: clang's pragma; other compilers (the host tests' gcc) unroll as they choose */
 #if defined(__clang__)
 #define BASS303_UNROLL2 _Pragma("clang loop unroll_count(2)")
@@ -464,7 +467,7 @@ void bass303_set(bass303_t *b, int i, int v)
 /* Move *cur n samples (at most BASS303_SUB) on toward tgt, one pole, ~10 ms, landing on tgt once within snap of
  * it; return the per-sample step of a linear ramp from where it was. x0x_glide_block's, with the snap the
  * caller's: its fixed 1e-5 leaves a value far from 1 short of its target by a step too small to add. */
-static float slew_to(float *cur, float tgt, int n, float snap)
+static inline __attribute__((always_inline)) float slew_to(float *cur, float tgt, int n, float snap)
 {
     float c = *cur, e;
     if (c == tgt)
@@ -802,7 +805,7 @@ static void bq_pass(const bass303_bq_t *q, bass303_bqz_t *z, float *x, int n, fl
 }
 
 /* the 2x upsampler: x[i], 0 through up_lp, times 2, into u[2i], u[2i + 1] */
-static void up_pass(bass303_t *b, const float *x, float *u, int n)
+static inline __attribute__((always_inline)) void up_pass(bass303_t *b, const float *x, float *u, int n)
 {
     bass303_bql_t l;
     int i;
@@ -815,7 +818,7 @@ static void up_pass(bass303_t *b, const float *x, float *u, int n)
 }
 
 /* the 2x downsampler: u[2i], u[2i + 1] through down_lp, the second kept, times g (+ dg a sample) */
-static void down_pass(bass303_t *b, const float *u, float *y, int n, float g, float dg)
+static inline __attribute__((always_inline)) void down_pass(bass303_t *b, const float *u, float *y, int n, float g, float dg)
 {
     bass303_bql_t l;
     int i;
@@ -829,7 +832,7 @@ static void down_pass(bass303_t *b, const float *u, float *y, int n, float g, fl
 }
 
 /* the DC blocker (0.9996) in place, times g (+ dg a sample) */
-static void dcb_pass(bass303_t *b, float *x, int n, float g, float dg)
+static inline __attribute__((always_inline)) void dcb_pass(bass303_t *b, float *x, int n, float g, float dg)
 {
     float x1 = b->dcb_x1, y1 = b->dcb_y1;
     int i;
@@ -846,7 +849,7 @@ static void dcb_pass(bass303_t *b, float *x, int n, float g, float dg)
 
 /* Soft: pre shelf x gain, 2x up, tanh(u + 0.15) - its value at 0, 2x down, x 1/gain, post shelf, DC blocker,
  * x wg; each gain from g[k] rising by g[k + 1] a sample (the slew: g, dg for the gain, its inverse, wg) */
-static BASS303_PASS void drive_soft(bass303_t *b, float *out, int n, const float *g)
+static __attribute__((noinline)) void drive_soft(bass303_t *b, float *out, int n, const float *g)
 {
     float u[2 * BASS303_DSUB];
     int i;
@@ -1004,7 +1007,7 @@ static void drive_block(bass303_t *b, float *out, int n)
         if (b->drv_cur == BASS303_DRV_SOFT)
             drive_soft(b, o, ns, g);
         else
-            drive_rat(b, o, ns, g, glide ? c0 : 0);
+            BASS303_CALL(drive_rat)(b, o, ns, g, glide ? c0 : 0);
         if (w0 < 1.0f || w1 < 1.0f) {                         /* the fade: dry (1 - w) vol_g / DRV_REF + wet w */
             float a = (1.0f - w0) * v0 * (1.0f / DRV_REF), w = w0;
             float da = ((1.0f - w1) * b->vol_g * (1.0f / DRV_REF) - a) * r, dw = (w1 - w0) * r;
@@ -1203,13 +1206,13 @@ static BASS303_PASS void run_ladder(bass303_t *b, const bass303_cs_t *cs, float 
 static void run_voice(bass303_t *b, float *ab, float *osb, int n, int nos)
 {
     bass303_cs_t cs[BASS303_SUB];
-    run_control(b, cs, ab, n);
+    BASS303_CALL(run_control)(b, cs, ab, n);
     if (nos == BASS303_OS) {
         if (b->wave)
-            run_osc_sqr(b, cs, osb, n);
+            BASS303_CALL(run_osc_sqr)(b, cs, osb, n);
         else
-            run_osc_saw(b, cs, osb, n);
-        run_ladder(b, cs, osb, n);
+            BASS303_CALL(run_osc_saw)(b, cs, osb, n);
+        BASS303_CALL(run_ladder)(b, cs, osb, n);
     } else {                                                   /* (lite) */
         osc_samples(b, cs, osb, n, nos, b->wave);
         ladder_samples(b, cs, osb, n, nos);
@@ -1333,14 +1336,14 @@ static void run(bass303_t *b, float *out, int n)
 #if BASS303_OS > 1
         if (!BASS303_LITE || !b->lite) {
             run_voice(b, ab, osb, ns, BASS303_OS);
-            run_decim(b, osb, out + i, ns);
+            BASS303_CALL(run_decim)(b, osb, out + i, ns);
         } else
 #endif
         {
             run_voice(b, ab, out + i, ns, 1);
         }
-        run_amp(b, ab, ns);
-        run_post(b, ab, out + i, ns);
+        BASS303_CALL(run_amp)(b, ab, ns);
+        BASS303_CALL(run_post)(b, ab, out + i, ns);
     }
     b->env_y = fm_flush(b->env_y);
     b->rc1_y = fm_flush(b->rc1_y);

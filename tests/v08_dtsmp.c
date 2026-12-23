@@ -413,23 +413,6 @@ int main(void)
             eng_post_note(0, 60, 0, 0);
             CHECK(diff_e > 0.05, "M6 JUNO Stereo Juno BBD Chorus produces real L/R stereo shimmer");
         }
-
-        /* M7: DUB-CHORD consumes strictly 1 Voice slot for a 4-note chord */
-        settle();
-        {
-            SeqPat *ep = seq_edit_pat(0);
-            int nans = 0;
-            float pk;
-            seq_track_set_inst(ep, 6, MACH_DUB_CHORD, 0);
-            ep->trk[6].level = 92;
-            seq_commit_pat(0);
-            ui_seq_set_trk(6);
-            eng_post_note(1, 55, 115, 0);
-            pk = render_peak_and_dc(12, 0, &nans);
-            CHECK(h1_voices_active() == 1u && pk > 0.04f && nans == 0,
-                  "M7 DUB-CHORD renders 4-note chord in strictly 1 Voice slot");
-            eng_post_note(0, 55, 0, 0);
-        }
     }
 
     /* 11. M2.1 System-Wide Audio Cleanliness: Rapid 909 OH zero-<150Hz thump + 909 vs 808 CLAP distinct + K2/K3/K4 sweep */

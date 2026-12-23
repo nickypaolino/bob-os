@@ -17,6 +17,8 @@
 #undef EXP
 #undef LEVEL
 #undef PP
+#define D9_HOT __attribute__((noinline)) H1_RAM_DSP            /* out of the flash cache's way */
+#define D9_FAR(f) H1_FAR(f)
 #include "../third_party/x0x/drum909.c"
 
 const char *const dr_dist_name[7] = {"DIODE", "CLIP", "SAT", "BFZ", "PDIST", "FOLD", "CRUSH"};
@@ -300,12 +302,12 @@ static int ren9(void *vst, const DrumHit *h, f32 *out, int n)
     for (i = 0; i < n; i++) out[i] = 0.0f;
     bus.dry = out;
     switch (st->v) {
-    case DR_BD: d9_render_bd(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
+    case DR_BD: H1_FAR(d9_render_bd)(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
     case DR_SD: d9_render_sd(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
     case DR_LT: case DR_MT: case DR_HT: d9_render_tom(&st->u.t.tom, &st->u.t.bt, nz_now, &bus, n); return st->u.t.tom.mute > 0;
     case DR_RS: d9_render_rim(&st->u.rim, nz_now, &bus, n); return st->u.rim.mute > 0;
     case DR_CP: d9_render_clap(&st->u.clap, nz_now, &bus, n); return st->u.clap.mute > 0;
-    default: d9_render_smp(&st->u.smp, &bus, n); return st->u.smp.mute > 0 && st->u.smp.playing;
+    default: H1_FAR(d9_render_smp)(&st->u.smp, &bus, n); return st->u.smp.mute > 0 && st->u.smp.playing;
     }
 }
 const DrumSrc dr_x909 = {hit9, ren9, sizeof(st9_t)};

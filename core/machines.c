@@ -14,10 +14,8 @@ const MachineMeta mach_meta[MACH_COUNT] = {
     /* M7:  PERC      */ DRUM_ROW(0),
     /* M8:  BASS-303  (its AMP page: ACCENT, ACCENT DECAY, SLIDE, DRIVE) */
                          {VMODE_MONO_LEGATO, 0, 1, 10, 1, {100,  0, 50, FLT_LP2}, {79,   6, 17, 87}},
-    /* M9:  FM-4OP    */ {VMODE_POLY,        0, 0, 6, 0, { 94,  4, 54, FLT_LP2}, { 2,  76, 36,  0}},
-    /* M10: JUNO      (its pages come from the patch: juno_strip) */
+    /* M9:  JUNO      (its pages come from the patch: juno_strip) */
                          {VMODE_POLY,        0, 0, 9, 0, { 29,  0, 83, 0},       { 0,  67, 59, 49}},
-    /* M11: DUB-CHORD */ {VMODE_CHORD1,      0, 0, 6, 0, { 94,  6, 56, FLT_LP2}, { 0,  64, 38,  0}},
 };
 _Static_assert(sizeof(mach_meta) / sizeof(mach_meta[0]) == MACH_COUNT, "mach_meta size mismatch");
 
@@ -73,42 +71,42 @@ const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
     {"303 SOFT",    MACH_BASS_303,   2, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 60},
     {"303 RUBBER",  MACH_BASS_303,   3, {26, 86, 74, 64}, {100,  0, 50, FLT_LP2},  6, 50},
     {"303 CLEAN",   MACH_BASS_303,   4, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6,  0},
-    {"DX FM BASS",  MACH_FM_4OP,     4, { 6, 62, 32, 34}, { 96,  0, 50, FLT_LP2}, 62,  0},
+    {"JUNO BASS 2", MACH_JUNO,      8, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
 
-    /* Bank 5 (41..48): LEADS AND STABS (the JUNO, FM) */
+    /* Bank 5 (41..48): LEADS AND STABS (the JUNO) */
     {"DARK SYNTH",  MACH_JUNO,      1, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"CHORUS FUNK", MACH_JUNO,      3, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"DARK PLUCK",  MACH_JUNO,      4, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"SYNTH BASS",  MACH_JUNO,      2, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"JUNO BRASS",  MACH_JUNO,      7, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
-    {"FM BRASS",    MACH_FM_4OP,     3, {20, 58, 42, 48}, { 92,  6, 56, FLT_LP2}, 76,  0},
+    {"RESO FUNK",   MACH_JUNO,     20, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"PLUCK SWEEP", MACH_JUNO,     15, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"JUNO LEAD",   MACH_JUNO,     66, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
 
-    /* Bank 6 (49..56): DUB & HOUSE CHORDS (M7) */
-    {"DUB MIN7",    MACH_DUB_CHORD,  0, {14, 34, 42, 46}, { 94,  6, 56, FLT_LP2}, 64,  0},
-    {"BERLIN MIN9", MACH_DUB_CHORD,  1, {28, 46, 48, 52}, { 94,  6, 56, FLT_LP2}, 68,  0},
-    {"DETROIT MAJ", MACH_DUB_CHORD,  2, {18, 58, 38, 56}, { 96,  4, 54, FLT_LP2}, 72,  0},
-    {"CHI DOM7",    MACH_DUB_CHORD,  3, {12, 26, 44, 62}, { 94,  8, 58, FLT_LP2}, 58,  0},
-    {"TECH SUS4",   MACH_DUB_CHORD,  4, {24, 42, 52, 54}, { 94,  6, 56, FLT_LP2}, 66,  0},
-    {"RAVE 5TH",    MACH_DUB_CHORD,  5, { 4, 12, 64, 68}, { 96,  8, 58, FLT_LP2}, 60,  4},
-    {"M1 HOUSE OR", MACH_DUB_CHORD,  6, { 0, 88, 26, 62}, { 96,  4, 54, FLT_LP2}, 58,  0},
-    {"DARK CLUST",  MACH_DUB_CHORD,  7, {16, 52, 58, 48}, { 92, 10, 56, FLT_LP2}, 74,  0},
+    /* Bank 6 (49..56): STABS AND MOVERS (the JUNO) */
+    {"FUNKY 1",     MACH_JUNO,     12, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"FUNKY 2",     MACH_JUNO,     13, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"FUNKY 3",     MACH_JUNO,     14, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"BRIGHT PLCK", MACH_JUNO,     16, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"PERC PLUCK",  MACH_JUNO,     17, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"BASS PLUCK",  MACH_JUNO,      9, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"PHASE ENSMB", MACH_JUNO,     30, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"MOVING STR",  MACH_JUNO,     29, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
 
     /* Bank 7 (57..64): PADS, KEYS & BELLS */
     {"SYNTH PAD",   MACH_JUNO,      0, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"DARK ENSMBL", MACH_JUNO,      6, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"PLUCK BELL",  MACH_JUNO,      5, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
-    {"DX E.PIANO",  MACH_FM_4OP,     1, {12, 52, 34, 48}, { 96,  4, 52, FLT_LP2}, 82,  0},
-    {"FM BELL PLK", MACH_FM_4OP,     2, {22, 58, 44, 42}, { 98,  0, 50, FLT_LP2}, 84,  0},
-    {"GLASS PAD",   MACH_FM_4OP,     6, {18, 44, 38, 84}, { 94,  6, 52, FLT_LP2}, 96,  0},
+    {"TREMOLO EP",  MACH_JUNO,     43, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"PING BELL",   MACH_JUNO,     90, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
+    {"ETHEREAL",    MACH_JUNO,     31, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"LOW DARK ST", MACH_JUNO,     28, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
     {"CHOIR",       MACH_JUNO,     32, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255}
 };
 
 const InstDef *const insts[NINST] = {
     &mach_dt_smp, &mach_kick, &mach_snare, &mach_clap, &mach_hats, &mach_cymbal, &mach_tom, &mach_perc,
-    &mach_bass_303, &mach_fm_4op, &mach_juno, &mach_dub_chord
+    &mach_bass_303, &mach_juno
 };
 _Static_assert(sizeof(insts) / sizeof(insts[0]) == MACH_COUNT, "insts size mismatch");
 

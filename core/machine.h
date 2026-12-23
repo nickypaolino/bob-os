@@ -1,5 +1,5 @@
-/* BOB-OS V08 — Unified 12-Machine Vtable & Voice Metadata.
- * Any of T1..T8 can load any of M0..M11; all .c1_text DSP renderers overwrite out[n] = sig
+/* BOB-OS V08 — Unified 10-Machine Vtable & Voice Metadata.
+ * Any of T1..T8 can load any of M0..M9; all .c1_text DSP renderers overwrite out[n] = sig
  * and use strictly H1_INL mathx.h/dsp.h primitives with zero bare <math.h> and zero Core-2 XIP reads. */
 #pragma once
 #include <stdint.h>
@@ -14,10 +14,8 @@ typedef enum MachineId {
     MACH_TOM,
     MACH_PERC,
     MACH_BASS_303,     /* M8: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
-    MACH_FM_4OP,       /* M9: Digitone-Style 8-Algo 4-Operator FM */
-    MACH_JUNO,         /* M10: fm-106's Juno-106 with its 128 factory patches (juno.h) */
-    MACH_DUB_CHORD,    /* M11: 1-Slot 4-Note Paraphonic Dub/House Chord Generator */
-    MACH_COUNT         /* 12 */
+    MACH_JUNO,         /* M9: fm-106's Juno-106 with its 128 factory patches (juno.h) */
+    MACH_COUNT         /* 10 */
 } MachineId;
 
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
