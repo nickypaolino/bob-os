@@ -817,7 +817,7 @@ static void d9_render(drum909_t *d, float *dry, float *rev, float *dly, int n)
     /* 9W9's summing order: BD SD LT MT HT RS CP OH RD CR CH */
     if (d->bt[DR_BD].mute > 0) {
         d9_bus(&bus, d, DR_BD, dry, rev, dly);
-        d9_render_bd(&d->bt[DR_BD], nz, &bus, n);
+        D9_FAR(d9_render_bd)(&d->bt[DR_BD], nz, &bus, n);
     }
     if (d->bt[DR_SD].mute > 0) {
         d9_bus(&bus, d, DR_SD, dry, rev, dly);
@@ -841,7 +841,7 @@ static void d9_render(drum909_t *d, float *dry, float *rev, float *dly, int n)
         d9_smp_t *s = &d->smp[order[k] - DR_CH];
         if (s->mute > 0) {
             d9_bus(&bus, d, order[k], dry, rev, dly);
-            d9_render_smp(s, &bus, n);
+            D9_FAR(d9_render_smp)(s, &bus, n);
         }
     }
 }

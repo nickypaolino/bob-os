@@ -26,13 +26,16 @@
 
 typedef union { float f; uint32_t u; int32_t i; } fm_bits_t;
 
-static inline float fm_fabsf(float x) { fm_bits_t b; b.f = x; b.u &= 0x7FFFFFFFu; return b.f; }
+#ifndef FM_HOT                     /* bobOS: core/mach_303.c forces these inline: its passes run from RAM */
+#define FM_HOT inline
+#endif
+static inline __attribute__((always_inline)) float fm_fabsf(float x) { fm_bits_t b; b.f = x; b.u &= 0x7FFFFFFFu; return b.f; }
 static inline float fm_minf(float a, float b) { return a < b ? a : b; }
 static inline float fm_maxf(float a, float b) { return a > b ? a : b; }
-static inline float fm_clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
+static FM_HOT float fm_clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 
 /* floor for |x| < 2^31 */
-static inline float fm_floorf(float x)
+static FM_HOT float fm_floorf(float x)
 {
     int32_t i = (int32_t)x;
     float f = (float)i;
@@ -40,7 +43,7 @@ static inline float fm_floorf(float x)
 }
 
 /* 2^n * 2^f for an integer n and |f| <= 0.5 (or a little more) */
-static inline float fm_exp2_nf(int32_t n, float f)
+static FM_HOT float fm_exp2_nf(int32_t n, float f)
 {
     fm_bits_t b;
     float p;
@@ -59,7 +62,7 @@ static inline float fm_exp2_nf(int32_t n, float f)
 }
 
 /* 2^x. Split x = n + f, f in [-0.5, 0.5]; fitted polynomial for 2^f. */
-static inline float fm_exp2f(float x)
+static FM_HOT float fm_exp2f(float x)
 {
     float fl;
     if (x < -126.0f)
@@ -123,7 +126,7 @@ static inline float fm_powf(float x, float y)
 /* 10^(db/20) */
 static inline float fm_db2lin(float db) { return fm_exp2f(db * 0.166096405f); }
 
-static inline float fm_tanhf(float x)
+static FM_HOT float fm_tanhf(float x)
 {
     float a = fm_fabsf(x), e, r;
     if (a < 0.0004f)
@@ -200,7 +203,7 @@ static inline float fm_sqrtf(float x)
 
 /* 1 / sqrt(x), x > 0: the seed and two Newton steps (rel 5e-6). For gains, not for values that are
  * shown or compared: fm_sqrtf keeps three. */
-static inline float fm_rsqrtf(float x)
+static FM_HOT float fm_rsqrtf(float x)
 {
     fm_bits_t b;
     float y;

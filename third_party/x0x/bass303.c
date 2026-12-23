@@ -248,7 +248,7 @@ static void drv_gains(bass303_t *b)
 static float drv_out_gain(const bass303_t *b) { return b->vol_g * (1.0f / DRV_REF) * b->drv_makeup; }
 
 /* Return whether the drive is on (a type, and Drive above 0). */
-static int drive_on(const bass303_t *b) { return b->drv_type != BASS303_DRV_OFF && b->pot[BASS303_DRIVE] > 0; }
+static inline __attribute__((always_inline)) int drive_on(const bass303_t *b) { return b->drv_type != BASS303_DRV_OFF && b->pot[BASS303_DRIVE] > 0; }
 
 /* The migration of a project saved before the drive was rescaled (project.c, sound revision 7):
  * the new Drive and Volume that sound as an old setting did.
@@ -480,7 +480,7 @@ static inline __attribute__((always_inline)) float slew_to(float *cur, float tgt
 }
 
 /* Return whether the drive runs: it is on, or fading out. */
-static int drv_running(const bass303_t *b) { return drive_on(b) || b->drv_wet > 0.0f; }
+static inline __attribute__((always_inline)) int drv_running(const bass303_t *b) { return drive_on(b) || b->drv_wet > 0.0f; }
 
 /* Set the drive's coefficients for its type and drv_x. */
 static void drv_params(bass303_t *b)
@@ -679,7 +679,7 @@ void bass303_all_off(bass303_t *b) { b->gate = 0; }
 
 /* polyBLEP residual for a unit (2-high) step at phase 0, t in [0, 1), dt = increment. The
  * divides happen only on the two samples per period next to the step. */
-static inline float blep(float t, float dt)
+static inline __attribute__((always_inline)) float blep(float t, float dt)
 {
     float x;
     if (t < dt) {
@@ -768,14 +768,14 @@ static void idle_advance(bass303_t *b, int n)
 
 typedef struct { float b0, b1, b2, a1, a2, z1, z2; } bass303_bql_t;   /* a biquad in locals */
 
-static inline void bq_get(bass303_bql_t *l, const bass303_bq_t *q, const bass303_bqz_t *z)
+static inline __attribute__((always_inline)) void bq_get(bass303_bql_t *l, const bass303_bq_t *q, const bass303_bqz_t *z)
 {
     l->b0 = q->b0, l->b1 = q->b1, l->b2 = q->b2, l->a1 = q->a1, l->a2 = q->a2, l->z1 = z->z1, l->z2 = z->z2;
 }
 
-static inline void bq_put(const bass303_bql_t *l, bass303_bqz_t *z) { z->z1 = l->z1, z->z2 = l->z2; }
+static inline __attribute__((always_inline)) void bq_put(const bass303_bql_t *l, bass303_bqz_t *z) { z->z1 = l->z1, z->z2 = l->z2; }
 
-static inline float bql_run(bass303_bql_t *q, float x)          /* bq_run */
+static inline __attribute__((always_inline)) float bql_run(bass303_bql_t *q, float x)          /* bq_run */
 {
     float y = q->b0 * x + q->z1;
     q->z1 = q->b1 * x - q->a1 * y + q->z2;
@@ -783,7 +783,7 @@ static inline float bql_run(bass303_bql_t *q, float x)          /* bq_run */
     return y;
 }
 
-static inline float bql_run0(bass303_bql_t *q)                  /* bq_run(q, 0.0f), b0, b1, b2 > 0 */
+static inline __attribute__((always_inline)) float bql_run0(bass303_bql_t *q)                  /* bq_run(q, 0.0f), b0, b1, b2 > 0 */
 {
     float y = 0.0f + q->z1;
     q->z1 = (0.0f - q->a1 * y) + q->z2;
