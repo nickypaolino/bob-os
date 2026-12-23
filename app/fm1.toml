@@ -3,9 +3,10 @@ name = "h1"                    # names the build's files: app/build/h1.fwsc, h1-
 id_prefix = "FM-1_481"         # h1's own package identity: dev builds FM-1_48100, releases FM-1_481XXYYZZ
 usb_manufacturer = "h1"
 usb_product = "h1 FM-1"
-# the core is the DSP and the drawing: separate units at -O2; UI & gfx compiled at -Os for Flash headroom
+# the core is the DSP and the drawing: separate units at -O2; UI & gfx compiled at -Os for Flash headroom, and so are
+# the drums, whose sources are big (other people's DSP) and cheap to run
 o2 = ["../core/*.c"]
-os = ["../core/ui*.c", "../core/gfx.c"]
+os = ["../core/ui*.c", "../core/gfx.c", "../core/dr_*.c"]
 o2_cflags = ["-DH1_DEVICE=1", "-fno-jump-tables"]
 words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the
@@ -57,7 +58,7 @@ audio_ahead = true
 title = "handy-1 (h1)"
 tagline = "Sixteen animated instruments for the FM-1"
 repo = "https://github.com/jakehandy/h1"
-licence = "MIT"
+licence = "GPL-3.0-only"
 credits = "h1 is built on fm1-base by Charles Vestal and felucca-bsp, which come from Felucca by Leo Kuroshita, Hügelton Instruments."
 author = "Jake Handy"
 description = "Sixteen instruments, each a full-screen animated picture you play. PRESETS changes the instrument, ALGORITHM changes its character, and the four knobs always shape the sound and the picture together. With a loop recorder, a step sequencer, an arpeggiator and a metronome."

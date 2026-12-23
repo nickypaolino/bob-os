@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "../core/internal.h"
+#include "../core/drums.h"
 #include "../core/seq.h"
 #include "../core/h1.h"
 
@@ -37,7 +38,10 @@ static void set4(int a, int b, int c, int d)
 static int are(int a, int b, int c, int d) { return knob(0) == a && knob(1) == b && knob(2) == c && knob(3) == d; }
 static int as_new(void)
 {
-    const uint8_t *d = insts[h1_instrument()]->def.knob0;
+    int in = h1_instrument(), a = h1_algorithm();
+    const uint8_t *d = insts[in]->def.knob0;
+    if (DR_IS(in)) return are(dr_algo(in, a)->k[0].def, dr_algo(in, a)->k[1].def, dr_algo(in, a)->k[2].def, dr_algo(in, a)->k[3].def);
+    if (in == MACH_DT_SMP) return are(d[0], 24, 30, d[3]);   /* a wave: DETUNE and SUB */
     return are(d[0], d[1], d[2], d[3]);
 }
 static void to(int inst, int algo)
@@ -64,22 +68,22 @@ int main(void)
     }
 
     /* ---- Digitakt track model: scrolling ALGO/SAMPLE preserves track strip knobs ---- */
-    to(MACH_SD_CLAP, 0);
+    to(MACH_FM_4OP, 0);
     set4(11, 22, 33, 44);
     h1_encoder(H1_ENC_ALGO, 1);
     go(60);
-    CHECK(are(11, 22, 33, 44), "scrolling sample/variant preserves active track strip knobs");
+    CHECK(are(11, 22, 33, 44), "scrolling a synth's variant preserves active track strip knobs");
     h1_midi(0xB0, 21, 127);                      /* CC 21: K2 */
     CHECK(are(11, 100, 33, 44), "MIDI CC 21 updates K2 on the active track");
 
     /* ---- State v12 save & load round-trip ---- */
-    to(MACH_SD_CLAP, 2);
+    to(MACH_CLAP, 2);
     set4(91, 82, 73, 64);
     memcpy(blob, h1_state(&size), sizeof blob);
     CHECK(size == sizeof(H1State), "the state is one H1State");
     h1_init(44100);
     CHECK(h1_state_load(blob, size) == 0, "State v12 loads cleanly");
-    CHECK(h1_instrument() == MACH_SD_CLAP && h1_algorithm() == 2 && are(91, 82, 73, 64),
+    CHECK(h1_instrument() == MACH_CLAP && h1_algorithm() == 2 && are(91, 82, 73, 64),
           "machine, algo, and track knobs persist across State v12 load");
 
     /* ---- Legacy sizes & mismatched versions refused cleanly ---- */
@@ -131,7 +135,7 @@ int main(void)
         h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(60);
         tap(H1_BTN_HOME);
     }
-    CHECK(h1_instrument() == MACH_BD_ANALOG && as_new(), "RESET ALL + 3s SAVE hold restores factory state");
+    CHECK(h1_instrument() == MACH_KICK && as_new(), "RESET ALL + 3s SAVE hold restores factory state");
 
     /* Every machine name and every algorithm/sample name fits the toast */
     for (i = 0; i < NINST; i++) {

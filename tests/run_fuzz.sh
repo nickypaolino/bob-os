@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 CC="${CC:-cc}"
 mkdir -p build
 $CC -std=c99 -O1 -g -fno-omit-frame-pointer -ffp-contract=off \
-    -fsanitize=address,undefined,float-cast-overflow,float-divide-by-zero -fno-sanitize-recover=all \
+    -fsanitize=address,undefined,float-cast-overflow,float-divide-by-zero -fno-sanitize-recover=all -fno-sanitize=shift-base \
     -DH1_FUZZ=1 -w \
     core/*.c tests/fuzz.c -o build/h1fuzz -lm -lpthread
 n="${1:-4}"

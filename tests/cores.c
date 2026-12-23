@@ -48,7 +48,7 @@ static int wait2(void)
 }
 
 /* ---- the same playing, hashed in sections ---- */
-#define NSEC 160
+#define NSEC 320
 static uint64_t sec[NSEC];
 static int nsec;
 static uint64_t h;
@@ -81,10 +81,10 @@ static int most_voices;
 static void seq_section(void)
 {
     static const uint8_t INST[8] = {
-        MACH_DT_SMP, MACH_DT_SMP, MACH_BD_ANALOG, MACH_VA_POLY,
+        MACH_DT_SMP, MACH_DT_SMP, MACH_KICK, MACH_VA_POLY,
         MACH_DUB_CHORD, MACH_FM_4OP, MACH_DT_SMP, MACH_WAVE_SCW
     };
-    static const uint8_t ALGO[8] = {0, 91, 0, 0, 0, 0, 18, 0};
+    static const uint8_t ALGO[8] = {0, 6, 0, 0, 0, 0, 18, 0};
     static const uint8_t CHORD[8] = {1, 3, 1, 4, 4, 3, 1, 3};
     SeqPat *p;
     int t, s, n, i;
@@ -126,6 +126,42 @@ static void seq_section(void)
     mark();
 }
 
+/* All 80 drums and the 303s, eight tracks at a time, 16ths with LOCKs of nothing: their sounds live in the tracks, some
+ * of their sources share a generator, and hits land on what still rings */
+static void drum_section(void)
+{
+    int in[96], al[96], n = 0, i, t, s, g;
+    for (i = MACH_KICK; i <= MACH_BASS_303; i++)
+        for (s = 0; s < NALGOS(i); s++) { in[n] = i; al[n++] = s; }
+    for (g = 0; g < n; g += 8) {
+        SeqPat *p;
+        seq_play(0);
+        run(20);
+        p = seq_edit_pat(0);
+        for (t = 0; t < 8; t++) {
+            /* 31 is prime to n: neighbours on the tracks come from different sources */
+            int k = ((g + t) * 31) % n;
+            seq_track_set_inst(p, (uint8_t)t, (uint8_t)in[k], (uint8_t)al[k]);
+            p->trk[t].len = 16;
+            for (s = 0; s < 16; s++) {
+                SeqStep *stp = seq_step_get_mut(p, (uint8_t)t, (uint8_t)s);
+                if (!stp) continue;              /* (the pattern's pool of steps is full) */
+                stp->flags = (s * (t + 3)) % 5 < 3 ? SQF_NOTE : 0;
+                stp->notes[0] = (uint8_t)(40 + (s * 7 + t) % 24);
+                stp->notes[1] = stp->notes[2] = stp->notes[3] = 0;
+                stp->vel = (uint8_t)(60 + (s * 23) % 68);
+                stp->len = 4;
+            }
+        }
+        seq_commit_pat(0);
+        seq_play(1);
+        run(500);
+        mark();
+    }
+    seq_play(0);
+    run(100);
+}
+
 static void play(void)
 {
     static const int pat[16] = {0, 7, 12, 4, 14, 7, 19, 11, 2, 9, 16, 5, 12, 21, 7, 24};
@@ -137,7 +173,7 @@ static void play(void)
     ni = h1_instrument_count();
     /* every algorithm of every instrument: chords of four, the knobs moved, tails overlapping */
     for (inst = 0; inst < ni; inst++) {
-        for (a = 0; a < 8; a++) {
+        for (a = 0; a < (NALGOS(inst) < 16 ? NALGOS(inst) : 16); a++) {
             for (f = 0; f < 24; f++) {
                 if (f % 4 == 0)
                     for (k = 0; k < 4; k++) {
@@ -199,6 +235,7 @@ static void play(void)
     run(200);
     mark();
     seq_section();
+    drum_section();
 }
 
 int main(int argc, char **argv)

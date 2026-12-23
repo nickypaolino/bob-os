@@ -22,7 +22,8 @@ static f32 hitlm(void *vst, const DrumHit *h)
         else if (id < 8) k2[id - 4] = (uint8_t)(h->p[k] + 0.5f);
     }
     if (h->fresh) v->rng = h->seed;
-    loom_start(v, h->a->sub, vel < 1 ? 1 : vel, h->semi, kn[0], kn[1], kn[2], kn[3], k2);
+    /* (the tambourine's jingles are up to 12 kHz: an octave more and they pass the sample rate's half) */
+    loom_start(v, h->a->sub, vel < 1 ? 1 : vel, h->a->sub == DM_TAMB && h->semi > 12.0f ? 12.0f : h->semi, kn[0], kn[1], kn[2], kn[3], k2);
     return 1.0f;
 }
 static int renlm(void *vst, const DrumHit *h, f32 *out, int n)

@@ -321,7 +321,7 @@ fm1-browser-simulator, to the guide site.
 
 ## Licence
 
-h1 is [MIT](LICENSE). The recordings TWANG and PLUNK are built on are public domain (CC0); [docs/SAMPLES.md](docs/SAMPLES.md) credits each one.
+bobOS is under the [GPL-3.0](LICENSE): it contains GPL-3.0 drums and a GPL-3.0 303, listed with their authors in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The h1 it is built on, by Jake Handy, is [MIT](LICENSE-h1-MIT). The recordings TWANG and PLUNK are built on are public domain (CC0); [docs/SAMPLES.md](docs/SAMPLES.md) credits each one.
 
 The firmware package also contains [fm1-base](https://github.com/charlesvestal/fm1-base) by
 Charles Vestal and [felucca-bsp](https://github.com/hugelton/felucca-bsp), which come from

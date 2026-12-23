@@ -118,6 +118,8 @@ static f32 hit8(void *vst, const DrumHit *h)
     if (h->semi != 0.0f)                         /* the note: TUNE's own unit */
         K8.potv[m.s][D8P_TUNE] = metal ? K8.potv[m.s][D8P_TUNE] * d8_exp2_cr(h->semi / 12.0f)
                                        : K8.potv[m.s][D8P_TUNE] + h->semi;
+    if (m.l == L_RS && K8.potv[m.s][D8P_TUNE] > 16.0f)
+        K8.potv[m.s][D8P_TUNE] = 16.0f;          /* its bridged-T filters blow up from +21 (his TUNE ends well below) */
     drum808_trigger(&K8, m.track, h->vel);
     dr_swap(&st->u, lv, n);
     dr_swap(&st->ln, &K8.lane[m.l], sizeof st->ln);

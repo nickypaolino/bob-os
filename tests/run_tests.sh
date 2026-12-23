@@ -19,10 +19,10 @@ FM1B_CPU2=0 ./build.sh --host
 "$out/h1_host" tests/basic.txt "$out"
 ./build.sh --host
 mkdir -p build
-"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize=shift-base -fno-sanitize-recover=all -w \
     core/*.c tests/knobs.c -o build/h1knobs -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1knobs
-"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize=shift-base -fno-sanitize-recover=all -w \
     core/*.c tests/volume.c -o build/h1volume -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1volume
 # ECHO the same after 25 minutes on as at start (issue #31: it went grainy the longer the unit was on)
@@ -40,14 +40,14 @@ else
     exit 1
 fi
 # what is hidden in the pictures, and the noise each makes
-"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize=shift-base -fno-sanitize-recover=all -w \
     core/*.c tests/eggs.c -o build/h1eggs -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1eggs
 # 0.4.0: the PLAY page; LEDS SCALE; MAX VOL
-"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize=shift-base -fno-sanitize-recover=all -w \
     core/*.c tests/v040.c -o build/h1v040 -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1v040
 # g_line against a distance worked out in floats at every pixel: never more than one ink level off
-"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize-recover=all -w \
+"${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize=shift-base -fno-sanitize-recover=all -w \
     core/gfx.c tests/lines.c -o build/h1lines -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1lines

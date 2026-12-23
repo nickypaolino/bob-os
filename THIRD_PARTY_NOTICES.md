@@ -1,16 +1,27 @@
 # Third-Party Notices & Attributions
 
-bobOS V08 contains code written for this project and, as they land, C99 ports of open-source DSP under permissive licences. This file says which is which.
+bobOS as a whole is under the GNU General Public License, version 3 only ([LICENSE](LICENSE)), because it contains GPL-3.0 drums and a GPL-3.0 bass. It is built on h1 by Jake Handy, which stays MIT ([LICENSE-h1-MIT](LICENSE-h1-MIT)). Whoever gets a bobOS build is entitled to its complete source: this repository at the commit it was built from.
+
+The drums and the 303 are other people's published DSP. Their source is in `third_party/`, each folder with its author's licence. bobOS's own part is the adapters (`core/dr_*.c`, `core/mach_303.c`), which hand over the knobs, the note and the level. `tests/drums/run.sh` compares each drum with its author's untouched code, and `tests/v08_drums.c` the 303 with X0X's: no sample differs.
+
+| Folder | What bobOS plays from it | Source and commit | Licence |
+| --- | --- | --- | --- |
+| `third_party/x0x` | the 808, the 909 (with ER-99's hat and ride samples), the 303, the seven drive types | [charlesvestal/fm1-x0x](https://github.com/charlesvestal/fm1-x0x) `ce13c53c5c`, Charles Vestal | GPL-3.0-only |
+| `third_party/hortator` | FM kicks, snares, claps, cymbals and percussion | [DeadActive/hortator](https://github.com/DeadActive/hortator) `44c9ad4aa5`, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only |
+| `third_party/loaf` | the techno kicks (RUMBLE, TECHNO, ROTTERDAM, TERROR, SLIDE) and percussion | [FLEXOR-R/loaf-breaker](https://github.com/FLEXOR-R/loaf-breaker) `6ef8e77a44` | MPL-2.0 |
+| `third_party/ravel` | snares, claps and percussion | [De-Pattern/Ravel_FM1](https://github.com/De-Pattern/Ravel_FM1) `62626d9dcf` | GPL-3.0 |
+| `third_party/sloop3` | the 606 | [isod89/sloop3-fm1](https://github.com/isod89/sloop3-fm1) `c49c4b94cb` | GPL-3.0 |
+| `third_party/fomajam` | the Simmons drums and the CR-78 bongos | [konsumer/fomajam](https://github.com/konsumer/fomajam) `bf21d39510` | GPL-3.0-only |
+| `third_party/loom` | the tambourine; the clang (digisophie, Matt Estela, MIT) | [charlesvestal/fm1-loom](https://github.com/charlesvestal/fm1-loom) `68b855fbd8` | MPL-2.0, MIT |
+| `third_party/mutable` | Plaits, Peaks and Braids drums, in C | [pichenettes/eurorack](https://github.com/pichenettes/eurorack) `f4cfa76970`, [stmlib](https://github.com/pichenettes/stmlib) `d18def816c`, Emilie Gillet | MIT |
+
+What X0X itself is built on, from its own list (`third_party/x0x/LICENSING.md`): the 909 after 9W9 (athousanddetails) and ER-99 (Matthew Cieplak), the 808 after 8W8 (athousanddetails) and sc808 (Yoshinosuke Horiuchi, Sam Aaron), the 303 after Open303 (Robin Schmidt, MIT), jc303 (midilab), dm-Rat (Dave Mollen) and Kerem Kilic's work in Optimist.
 
 ---
 
-## Mutable Instruments Eurorack DSP (MIT License)
+## Mutable Instruments (MIT License)
 
-No Mutable Instruments source code is in this build. These files were written for this project after the general designs of `Plaits` and `Clouds`, and are not ports of them:
-- `core/fx.c`: the SPACE plate reverb (after the diffuser and two-loop tank layout in `Clouds`).
-- `core/mach_perc.c`: the PERC resonators (after the bridged-T and modal designs in `Plaits`).
-
-`core/mach_bd.c`, `core/mach_sd.c` and `core/mach_hh.c` are bobOS's own earlier drum engines. Each real port is listed here, with its source file and commit, when it lands. The licence is kept below for that.
+`core/fx.c`'s SPACE plate reverb is this project's own, after the layout in `Clouds`. The drums in `third_party/mutable` are ports of Mutable's code, under:
 
 ```text
 Copyright (c) 2014-2022 Emilie Gillet (Mutable Instruments)

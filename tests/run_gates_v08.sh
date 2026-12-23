@@ -10,7 +10,7 @@ PNG_DIR=build/v08_png
 mkdir -p "$B" "$PNG_DIR"
 
 CF="-std=c99 -O2 -ffp-contract=off -Wall -Wextra -Wdouble-promotion -Wshadow -Wno-unused-parameter -Wcast-align -Werror=cast-align"
-SAN="-std=c99 -O1 -g -fno-omit-frame-pointer -ffp-contract=off -fsanitize=address,undefined,float-cast-overflow,float-divide-by-zero -fno-sanitize-recover=all -DH1_FUZZ=1 -w"
+SAN="-std=c99 -O1 -g -fno-omit-frame-pointer -ffp-contract=off -fsanitize=address,undefined,float-cast-overflow,float-divide-by-zero -fno-sanitize-recover=all -fno-sanitize=shift-base -DH1_FUZZ=1 -w"   # (vendored DSP shifts negative numbers left, as every compiler here does it)
 
 echo "== [1/6] Silicon & Silkscreen Static Audits =="
 if grep -rnE '#include\s*<math\.h>|\b(tanf|expf|powf|sinf|cosf|floorf|fabsf|sqrtf|logf|log2f)\s*\(' core/; then
@@ -30,16 +30,23 @@ echo "PASS: zero bare <math.h>/libm calls, zero ROM-alias constants, zero unsupp
 echo "== [2/6] Strict Host Build (-Wall -Wextra -Wdouble-promotion -Wshadow -Werror=cast-align) =="
 tools/build_host.sh
 
-echo "== [3/6] V08 Unit Gates (ASan + UBSan): v08_dtsmp, v08_migrate, v08_ux, v08_flash1 =="
+echo "== [3/6] V08 Unit Gates (ASan + UBSan): v08_dtsmp, v08_migrate, v08_ux, v08_flash1, v08_drums =="
 export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
-$CC $SAN core/*.c tests/v08_dtsmp.c   -o "$B/v08_dtsmp"   -lm
-$CC $SAN core/*.c tests/v08_migrate.c -o "$B/v08_migrate" -lm
-$CC $SAN core/*.c tests/v08_ux.c      -o "$B/v08_ux"      -lm
-$CC $SAN core/*.c tests/v08_flash1.c  -o "$B/v08_flash1"  -lm
+# the core once, a job a file; then each test
+rm -rf "$B/obj"; mkdir -p "$B/obj"
+jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+ls core/*.c | CC="$CC" SAN="$SAN" B="$B" xargs -P "$jobs" -n 1 sh -c '$CC $SAN -c "$0" -o "$B/obj/$(basename "$0" .c).o"'
+for t in v08_migrate v08_ux v08_flash1 v08_drums; do
+    $CC $SAN "$B"/obj/*.o tests/$t.c -o "$B/$t" -lm &
+done
+# (the ADPCM player waits for Nick's samples: tested with the old hits, tests/smp_rom)
+$CC $SAN -DSMP_TEST_ROM core/*.c tests/smp_rom/adpcm_rom.c tests/v08_dtsmp.c -o "$B/v08_dtsmp" -lm &
+wait
 "$B/v08_dtsmp"
 "$B/v08_migrate"
 "$B/v08_ux" "$PNG_DIR"
 "$B/v08_flash1"
+"$B/v08_drums"
 
 echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
 python3 - "$PNG_DIR" <<'PY'

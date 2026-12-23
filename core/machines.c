@@ -12,7 +12,7 @@ const MachineMeta mach_meta[MACH_COUNT] = {
     /* M6:  TOM       */ DRUM_ROW(0),
     /* M7:  PERC      */ DRUM_ROW(0),
     /* M8:  BASS-303  (its AMP page: ACCENT, ACCENT DECAY, SLIDE, DRIVE) */
-                         {VMODE_MONO_LEGATO, 0, 1, 7, 1, -1, {100,  0, 50, FLT_LP2}, {79,   6, 17, 87}},
+                         {VMODE_MONO_LEGATO, 0, 1, 10, 1, -1, {100,  0, 50, FLT_LP2}, {79,   6, 17, 87}},
     /* M9:  FM-4OP    */ {VMODE_POLY,        0, 0, 6, 0, -1, { 94,  4, 54, FLT_LP2}, { 2,  76, 36,  0}},
     /* M10: VA-POLY   */ {VMODE_POLY,        0, 0, 6, 0,  3, { 82, 12, 60, FLT_LP2}, { 4,  96, 44,  0}},
     /* M11: DUB-CHORD */ {VMODE_CHORD1,      0, 0, 6, 0, -1, { 94,  6, 56, FLT_LP2}, { 0,  64, 38,  0}},

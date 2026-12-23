@@ -47,6 +47,34 @@ int main(void)
     (void)out; (void)cap; (void)stem_get; (void)stem_at;
     h1_init(44118);
     eng_view_pat(0);
+    /* every note of the keyboard with every knob at either end: nothing blows up (the 808 RIM did, two octaves up) */
+    for (e = MACH_KICK; e <= MACH_PERC; e++)
+        for (a = 0; a < NALGOS(e); a++) {
+            int note, kc, wild = 0;
+            for (note = 0; note < 128 && !wild; note += 7)
+                for (kc = 0; kc < 17 && !wild; kc++) {
+                    static Voice v;
+                    static Blk b;
+                    f32 o[CTRL];
+                    int k, j;
+                    memset(&v, 0, sizeof v); memset(&b, 0, sizeof b);
+                    v.part = (uint16_t)PART(e, a); v.sample = (uint8_t)a; v.vel = 127; v.note = (uint8_t)note; v.pitch = (f32)note; v.stage = 1;
+                    b.algo = a;
+                    for (k = 0; k < 4; k++) b.k[k] = !kc ? (f32)dr_algo(e, a)->k[k].def * 0.01f : (f32)((kc - 1) >> k & 1);
+                    dr_take(0, dr_algo(e, a), 0);
+                    dr_note(&v, &b);
+                    for (i = 0; i < 60 && v.stage != 4 && !wild; i++) {
+                        dr_block_begin(CTRL);
+                        dr_drive(0, 0.0f, 0);
+                        dr_render(&v, &b, o, CTRL);
+                        for (j = 0; j < CTRL; j++) wild |= !(absf(o[j]) < 8.0f);
+                    }
+                }
+            CHECK(!wild, "%s %s stays in bounds at note %d", insts[e]->name, h1_algo_name(e, a), note - 7);
+            if (wild) h1_init(44118);
+        }
+    h1_init(44118);
+    eng_view_pat(0);
     /* every drum: sounds, ends, comes back, one voice on its track, finite numbers */
     for (e = MACH_KICK; e <= MACH_PERC; e++)
         for (a = 0; a < NALGOS(e); a++) {
