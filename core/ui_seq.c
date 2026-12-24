@@ -768,7 +768,7 @@ static void draw_tracks(const UiSeqView *v)
 {
     const SeqPat *pat = seq_live_pat(v->pat);
     const SeqTrack *sel = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
-    char s0[10], s1[10];
+    char s0[10], s1[10], s2[10];
     int t;
     draw_header(v, "TRACKS", h1_algo_name(sel->inst, sel->algo));
     g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
@@ -790,7 +790,8 @@ static void draw_tracks(const UiSeqView *v)
     }
     u_puti(s0, sel->level);
     u_puti(s1, sel->pan);
-    draw_strip4("LEVEL", s0, "PAN", s1, "", "", "", "");   /* (K3 and K4 wait for the new effects' sends) */
+    u_puti(s2, sel->rev_send);
+    draw_strip4("LEVEL", s0, "PAN", s1, "SPACE", s2, "", "");   /* (K4 waits for the new ECHO) */
 }
 
 static void draw_euclid(const UiSeqView *v)
@@ -972,7 +973,7 @@ static void draw_chain(const UiSeqView *v)
     draw_strip4("SLOT", s0, "PAT", s1, "REP", s2, "MODE", s3);
 }
 
-static const char *const FX_PILLS[2] = {"PUMP", "MASTER"};
+static const char *const FX_PILLS[3] = {"PUMP", "MASTER", "SPACE"};
 static const char *const HPF_LBL[5]  = {"OFF", "60HZ", "90HZ", "120HZ", "160HZ"};
 static const char *const SC_CURVE_LBL[4] = {"SOFT", "PUNCH", "HARD", "FLAT"};
 
@@ -1055,7 +1056,7 @@ static void draw_side(const UiSeqView *v)
         if (side_gr_pk < 0.0f) side_gr_pk = 0.0f;
     }
     draw_header(v, "PUMP", hdr);
-    ui_draw_pills(27.0f, FX_PILLS, 2, 0);
+    ui_draw_pills(27.0f, FX_PILLS, 3, 0);
 
     /* 1. Left Top: Compacted Ducking Scope (x=12..144, y=50..140, 132x90) */
     {
@@ -1185,7 +1186,7 @@ static void draw_master(const UiSeqView *v)
     }
 
     draw_header(v, "MASTER BUS", ch->master_glue > 0u ? "COMP ON" : "COMP OFF");
-    ui_draw_pills(27.0f, FX_PILLS, 2, 1);
+    ui_draw_pills(27.0f, FX_PILLS, 3, 1);
 
     /* 1. Left Top: Bus Comp Transfer Curve (x=12..114, y=52..134, 102x82) */
     {
@@ -1549,7 +1550,13 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (!down && page_down == (uint8_t)(btn + 1)) {
         page_down = 0;
         if (btn == H1_BTN_FX && !away && (uisq.mode == UISQ_SIDE || uisq.mode == UISQ_MASTER)) {
-            uisq.mode = uisq.mode == UISQ_SIDE ? UISQ_MASTER : UISQ_SIDE;
+            if (uisq.mode == UISQ_MASTER) {      /* SPACE, a page of its own (ui.c); from the GRID, the GRID waits */
+                uisq.mode = side_from_home ? UISQ_NONE : UISQ_GRID;
+                away = (uint8_t)!side_from_home;
+                side_from_home = 0;
+                return 3;
+            }
+            uisq.mode = UISQ_MASTER;
             return 1;                            /* (let go: FX held for a punch-in stays on its page) */
         }
         return 2;
@@ -2538,6 +2545,8 @@ SMALL int ui_seq_encoder(int enc, int d)
                                                            : h1_ui_step_snap(enc, (int)tr->level, d, 0, 100, coarse, PCT_M, 5));
             else if (k == 1) tr->pan = (int8_t)(ctl_no_accel ? iclamp((int)tr->pan + d, -50, 50)
                                                              : h1_ui_step_snap(enc, (int)tr->pan, d, -50, 50, coarse, PAN_M, 5));
+            else if (k == 2) tr->rev_send = (uint8_t)(ctl_no_accel ? iclamp((int)tr->rev_send + d, 0, 100)
+                                                                   : h1_ui_step_snap(enc, (int)tr->rev_send, d, 0, 100, coarse, PCT_M, 5));
             else return 1;
             if (k == 0) seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
@@ -2729,11 +2738,11 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             TrackStrip strip = tr->strip;
             val = *h1_src_at(&strip, tr->inst, tr->algo, k); b = 100; nm = src_knob(tr, k); u_puti(d, val);
         } else if (uisq.mode == UISQ_TRACKS) {
-            static const char *const N[4] = {"LEVEL", "PAN", "", ""};
+            static const char *const N[4] = {"LEVEL", "PAN", "SPACE", ""};
             nm = N[k];
-            val = k == 0 ? tr->level : k == 1 ? tr->pan : 0;
+            val = k == 0 ? tr->level : k == 1 ? tr->pan : k == 2 ? tr->rev_send : 0;
             if (k == 1) { a = -50; b = 50; }
-            if (k < 2) u_puti(d, val);
+            if (k < 3) u_puti(d, val);
         } else if (uisq.mode == UISQ_TRIG) {
             /* P2-15: report exact TRIG tab K1..K4 labels/ranges instead of falling back to HOME machine knobs */
             const SeqStep *stp = seq_step_get(pat, uisq.trk, uisq.step);

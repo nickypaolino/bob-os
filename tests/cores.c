@@ -11,6 +11,7 @@
 #include "../core/h1.h"
 #include "../core/internal.h"
 #include "../core/seq.h"
+#include "../core/reverb.h"
 
 /* ---- the second core: one job at a time, waited for ---- */
 static void (*job_fn)(uint32_t);
@@ -162,6 +163,25 @@ static void drum_section(void)
     run(100);
 }
 
+/* SPACE, each number in turn, over the busiest demo: its own job, on whichever core has less to do */
+static void space_section(void)
+{
+    SeqChain *c;
+    SeqPat *p = seq_edit_pat(3);
+    int t;
+    for (t = 0; t < 8; t++) p->trk[t].rev_send = (uint8_t)(t ? 60 : 0);
+    seq_commit_pat(3);
+    c = seq_chain_work(); c->start_pat = 3; seq_chain_commit();
+    seq_play(1);
+    for (t = 1; t <= RVB_NTYPE; t++) {
+        rvb_type = (uint8_t)(t % RVB_NTYPE);
+        run(400);
+        mark();
+    }
+    seq_play(0);
+    run(100);
+}
+
 static void play(void)
 {
     static const int pat[16] = {0, 7, 12, 4, 14, 7, 19, 11, 2, 9, 16, 5, 12, 21, 7, 24};
@@ -236,6 +256,7 @@ static void play(void)
     mark();
     seq_section();
     drum_section();
+    space_section();
 }
 
 int main(int argc, char **argv)

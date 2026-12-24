@@ -126,6 +126,30 @@ int main(void)
           CHECK(jmin >= 1 && newest, "and its newest note stays");
           CHECK(!over, "and no turn is over");
       } }
+    /* two JUNO tracks (no pattern is made so; one from outside is put right as it loads), a chord held on each: the two
+     * share the JUNO's limit, and the pattern still plays on */
+    { int t, k, n = 0, over = 0, cap = NVOICE, jmax = 0, jmin = 99; double drums = 0;
+      demo(3); st.active_trk = 7;
+      { SeqPat *p = seq_edit_pat(3); int q, y;
+        for (y = 6; y < 8; y++) { seq_track_set_inst(p, (uint8_t)y, MACH_JUNO, 0); for (q = 0; q < SQ_NSTEP; q++) seq_step_clear(p, (uint8_t)y, (uint8_t)q); }
+        seq_commit_pat(3); }
+      for (t = 0; t < 1200; t++) {
+          int d = 0, j = 0, l;
+          if (t >= 200 && t < 280 && t % 10 == 0) eng_post_sq(1, PART(MACH_JUNO, 0), 6 + (t / 10 & 1), 48 + (t - 200) / 10 * 3, 100);
+          for (k = 0; k < NVOICE; k++) if (voices[k].stage) {
+              if (PART_INST(voices[k].part) == MACH_JUNO) j += voices[k].env > 0.99f; else d++;
+          }
+          l = 42 + 3 * d + (j ? 16 : 0) + 5 * j;
+          turn(1, l);
+          if (t < 400) continue;
+          n++; drums += d; over += l > 100;
+          if (eng_vcap() < cap) cap = eng_vcap();
+          if (j > jmax) jmax = j;
+          if (j < jmin) jmin = j;
+      }
+      printf("  two JUNO tracks: %d..%d of their 8 notes sound, pattern voices %.2f, cap %d, %d turns over\n", jmin, jmax, drums / n, cap, over);
+      CHECK(cap == NVOICE && drums / n > 1.0, "two JUNO tracks take nothing from the pattern");
+      CHECK(jmin >= 1 && !over, "and stay under the limit"); }
     /* with room, all four sound; and the limit goes again once the load is down */
     h1_init(44118); turn(20, 10);
     { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_JUNO, 0); seq_commit_pat(0); }

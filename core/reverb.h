@@ -1,0 +1,15 @@
+/* SPACE, being chosen: five reverbs behind one switch, to be compared by ear on the FM-1 (core/reverb.c) */
+#pragma once
+#include "internal.h"
+#define RVB_NTYPE 6                              /* OFF, then 1..5 */
+enum { RVB_DECAY, RVB_DAMP, RVB_LOWCUT, RVB_NKNOB };
+extern uint8_t rvb_type;                         /* the page's TYPE; OFF at switch-on, never saved */
+extern uint8_t rvb_knob[RVB_NTYPE][RVB_NKNOB];   /* each number has its own knobs */
+extern const char *const rvb_cut_name[10];
+extern f32 rvb_in[CTRL];                         /* what the tracks send, one side */
+extern uint8_t rvb_fed;                          /* something was sent this block */
+void rvb_init(void);
+int rvb_ready(void);                             /* before a block, on core 0: what rvb_job will take (mach_meta's cost), 0: no work */
+void rvb_job(void);                              /* the last block's sends to the return, on either core */
+void rvb_mix(f32 *L, f32 *R);                    /* the return onto the mix */
+int rvb_open(void);                              /* the tracks may send; rvb_in is empty again */

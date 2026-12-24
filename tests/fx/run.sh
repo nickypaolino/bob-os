@@ -16,6 +16,10 @@ python3 -I $O/clip.py > $O/ref_clip.inc
 clang -std=gnu11 $F -I$O -I$E/firmware/src -c tests/fx/ref.c -o $O/r.o &
 clang -std=gnu11 $F -c tests/fx/reverb_ref.c -o $O/t.o &
 clang -std=gnu11 $F -I$O tests/fx/filter_ref.c -o $O/f &
+{ mkdir $O/old; git archive 628148b core | tar -xf - -C $O/old; cp tests/fx/old_wrap.c $O/old/core/
+  clang -std=gnu11 $F -c $O/old/core/old_wrap.c -o $O/ow.o; clang -std=gnu11 $F -Icore -c tests/fx/old_ref.c -o $O/or.o
+  nm $O/ow.o | sed -n 's/.* [TDSC] //p' | grep -v '_rf_' > $O/hide; ld -r -unexported_symbols_list $O/hide $O/ow.o -o $O/ow2.o; } &
 wait
+clang $O/ow2.o $O/or.o -o $O/o
 clang $O/r.o $O/t.o -o $O/t
-$O/t ${3:-48}; $O/f
+$O/t ${3:-48}; $O/f; $O/o

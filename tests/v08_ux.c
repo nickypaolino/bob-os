@@ -839,7 +839,11 @@ int main(int argc, char **argv)
           "Wave 1.2: MASTER K1 GLUE, K2 SC HPF, W1 RUMBLE (55%), K4 TAIL all active");
     if (outdir) { snprintf(path, sizeof path, "%s/v08_master.ppm", outdir); dump_ppm(path); }
     tap_btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx3 is PUMP again");
+    CHECK(ui_page() == PG_SPACE && ui_seq_mode() == UISQ_NONE, "FXx3 is SPACE");
+    h1_button(H1_BTN_FX, 1); step_ms(30); tap_key(WKEY[1]); h1_button(H1_BTN_FX, 0); step_ms(30);
+    CHECK(ui_page() == PG_SPACE && ui_seq_mode() == UISQ_NONE, "a punch-in on SPACE stays on SPACE");
+    tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx4 is PUMP again");
     /* FX held for a punch-in stays on the page it was held on, and goes back where it came from */
     h1_button(H1_BTN_FX, 1); step_ms(30); tap_key(WKEY[1]); h1_button(H1_BTN_FX, 0); step_ms(30);
     CHECK(ui_seq_mode() == UISQ_SIDE, "a punch-in on PUMP stays on PUMP");

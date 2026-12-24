@@ -1,0 +1,177 @@
+/* SPACE, being chosen (core/reverb.c): OFF is as if it was not there, each number sounds, changing number never clicks
+ * and leaves nothing of the last one, a silent one sleeps, PUMP ducks it, the page and the sends do what they say. */
+#include "../core/internal.h"
+#include "../core/seq.h"
+#include "../core/ui_seq.h"
+#include "../core/reverb.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+static int32_t pcm[512];
+static int checks, fails;
+#define CHECK(x, m) do { checks++; if (!(x)) { fails++; printf("FAIL: %s (line %d)\n", m, __LINE__); } } while (0)
+static uint32_t ms;
+static double pk, jump, last[2], en;
+static void look(void)
+{
+    int i, c;
+    for (i = 0; i < 256; i++) for (c = 0; c < 2; c++) {
+        double x = pcm[2 * i + c] / 8388608.0;
+        if (fabs(x) > pk) pk = fabs(x);
+        if (fabs(x - last[c]) > jump) jump = fabs(x - last[c]);
+        en += x * x;
+        last[c] = x;
+    }
+}
+static void turn(int n) { pk = jump = en = 0; while (n--) { h1_render(pcm, 256); look(); } }
+static void step(int n) { while (n--) { h1_render(pcm, 256); h1_frame(ms += 17); } }
+static void tap(int b) { h1_button(b, 1); step(2); h1_button(b, 0); step(20); }
+static const char *shown(int enc) { const char *n = "", *t = ""; int a, b; h1_control(enc, &a, &b, &n, &t); return t; }
+static const char *label(int enc) { const char *n = "", *t = ""; int a, b; h1_control(enc, &a, &b, &n, &t); return n; }
+static void sends(int p, int v)
+{
+    SeqPat *ep = seq_edit_pat((uint8_t)p);
+    int i;
+    for (i = 1; i < 8; i++) ep->trk[i].rev_send = (uint8_t)v;
+    seq_commit_pat((uint8_t)p);
+}
+static void demo(int p, int v)
+{
+    SeqChain *c;
+    h1_init(44118); eng_view_pat((uint8_t)p);
+    c = seq_chain_work(); c->start_pat = (uint8_t)p; seq_chain_commit();
+    sends(p, v);
+    turn(20); seq_play(1); turn(200);
+}
+/* a clap alone on T2 of an empty pattern */
+static void clap(int v)
+{
+    h1_init(44118);
+    { SeqPat *p = seq_edit_pat(0); int i; for (i = 0; i < 8; i++) p->trk[i].rev_send = (uint8_t)v; seq_commit_pat(0); }
+    turn(20);
+}
+static void hit(void) { eng_post_sq(1, PART(MACH_CLAP, 0), 1, 60, 120); }
+
+int main(int argc, char **argv)
+{
+    const char *dir = argc > 1 ? argv[1] : 0;
+    int t, i, k;
+    double dry;
+    /* OFF: the sends change nothing (each in a process of its own: what runs free starts the same) */
+    { uint64_t h[2] = {0, 1}; int fd[2];
+      fflush(stdout);
+      for (k = 0; k < 2; k++) {
+          if (pipe(fd)) return 1;
+          if (!fork()) {
+              uint64_t x = 1469598103934665603ull;
+              demo(3, k ? 100 : 0);
+              for (i = 0; i < 600; i++) { h1_render(pcm, 256); for (t = 0; t < 512; t++) { x ^= (uint32_t)pcm[t]; x *= 1099511628211ull; } }
+              _exit(write(fd[1], &x, sizeof x) != sizeof x || rvb_type != 0u);
+          }
+          close(fd[1]); if (read(fd[0], &h[k], sizeof h[k]) != sizeof h[k]) h[k] = (uint64_t)k; close(fd[0]);
+          { int st = 1; wait(&st); CHECK(st == 0, "OFF at switch-on"); }
+      }
+      CHECK(h[0] == h[1], "OFF: the sends change nothing"); }
+    /* each number, after a clap: a tail about as loud as the others', about 2 s long, that ends in silence and sleep */
+    clap(100); hit(); turn(60); turn(20); dry = en;
+    { double e[RVB_NTYPE] = {0}, lo = 1e9, hi = 0;
+      for (t = 1; t < RVB_NTYPE; t++) {
+          double e1, e2;
+          clap(100); rvb_type = (uint8_t)t; turn(10); hit();
+          turn(60); turn(20); e[t] = en;         /* 0.35 .. 0.46 s after */
+          e1 = en; turn(66); turn(20); e2 = en;  /* half a second later: a quarter of 60 dB in 2 s */
+          CHECK(e[t] > dry * 20 + 1e-9, "a number has a tail");
+          printf("  %d: %.1f dB, half a second later %.1f less\n", t, 10 * log10(e[t]), 10 * log10(e1 / e2));
+          CHECK(10 * log10(e1 / e2) > 8 && 10 * log10(e1 / e2) < 24, "and it is about 2 s long");
+          if (e[t] < lo) lo = e[t];
+          if (e[t] > hi) hi = e[t];
+          turn(2200); turn(20); CHECK(pk == 0.0, "it ends in silence");
+          CHECK(rvb_ready() == 0, "and sleeps");
+          hit(); turn(60); turn(20); CHECK(en > e[t] * 0.5 && en < e[t] * 2, "and wakes with the next hit");
+      }
+      printf("  loudest to quietest %.1f dB\n", 10 * log10(hi / lo));
+      CHECK(10 * log10(hi / lo) < 8, "none is much louder on a clap"); }
+    /* from any number to any other, while a pad of noise holds: no step in the sound, nothing left of the last one */
+    { double worst = 0;
+      for (t = 0; t < RVB_NTYPE; t++) for (k = 0; k < RVB_NTYPE; k++) if (k != t) {
+          double still;
+          clap(100); rvb_type = (uint8_t)t; turn(10); hit(); turn(40);
+          turn(8); still = jump;
+          rvb_type = (uint8_t)k; turn(8);
+          if (jump - still > worst) worst = jump - still;
+          turn(20); if (k == 0) CHECK(pk < 1e-3, "OFF: the tail is gone at once");
+          turn(400); turn(400); turn(1500);
+          turn(10); CHECK(pk == 0.0, "nothing of the last one comes back");
+      }
+      printf("  the largest step a change of number adds: %.5f\n", worst);
+      CHECK(worst < 0.004, "a change of number does not click"); }
+    /* the knobs, turned about under a pattern, at every number: finite, never over */
+    { uint32_t r = 7; int over = 0;
+      for (t = 1; t < RVB_NTYPE; t++) {
+          demo(t & 1 ? 3 : 1, 100); rvb_type = (uint8_t)t;
+          for (i = 0; i < 700; i++) {
+              if (!(i % 3)) { r = r * 1103515245u + 12345u; rvb_knob[t][(r >> 16) % 2u] = (uint8_t)((r >> 20) % 101u); rvb_knob[t][RVB_LOWCUT] = (uint8_t)((r >> 8) % 10u); }
+              turn(1); if (!(pk <= 1.0)) over++;
+          }
+      }
+      CHECK(!over, "every knob anywhere: never over full scale"); }
+    /* PUMP ducks the tail as it does the rest */
+    { double full, ducked; SeqChain *c;
+      for (k = 0; k < 2; k++) {
+          clap(100); rvb_type = 4;
+          c = seq_chain_work(); c->sc[0] = k ? 100 : 0; c->sc[1] = 0; seq_chain_commit();
+          seq_play(1); turn(20); hit(); turn(90); turn(86);
+          if (k) ducked = en; else full = en;
+      }
+      CHECK(ducked < full * 0.8, "PUMP ducks SPACE"); }
+    /* a step's lock sends, its neighbours do not */
+    { double with, without; SeqPat *p;
+      for (k = 0; k < 2; k++) {
+          clap(0); p = seq_edit_pat(0);
+          seq_track_set_inst(p, 1, MACH_CLAP, 0);
+          for (i = 0; i < SQ_NSTEP; i++) seq_step_clear(p, 1, (uint8_t)i);
+          { SeqStep *q = seq_step_get_mut(p, 1, 0); q->flags = SQF_NOTE; q->notes[0] = 61; q->vel = 110; q->len = 1; }
+          if (k) seq_lock_set(p, 1, 0, SQLP_SEND_RV, 100);
+          seq_commit_pat(0); rvb_type = 4; seq_play(1); turn(90); turn(20);
+          if (k) with = en; else without = en;
+      }
+      CHECK(with > without * 4 + 1e-9, "a step's SPACE lock sends"); }
+    /* the page: FX is PUMP, MASTER, SPACE and round; from the GRID too */
+    h1_init(44118); step(20);
+    tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE, "FX is PUMP");
+    tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_MASTER, "then MASTER");
+    tap(H1_BTN_FX); CHECK(h1_page() == PG_SPACE && ui_seq_mode() == UISQ_NONE, "then SPACE");
+    CHECK(!strcmp(label(H1_ENC_K1), "TYPE") && !strcmp(shown(H1_ENC_K1), "OFF") && !strcmp(shown(H1_ENC_K2), "-"), "TYPE OFF, the rest a dash");
+    h1_encoder(H1_ENC_K1, 1); step(4);
+    CHECK(rvb_type == 1u && !strcmp(shown(H1_ENC_K2), "40") && !strcmp(shown(H1_ENC_K4), "-"), "1 has DECAY only");
+    h1_encoder(H1_ENC_K1, 1); step(4);
+    CHECK(rvb_type == 2u && !strcmp(shown(H1_ENC_K1), "2") && !strcmp(shown(H1_ENC_K4), "160"), "2: LOW CUT at 160");
+    h1_encoder(H1_ENC_K4, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "200"), "LOW CUT turns");
+    h1_encoder(H1_ENC_K1, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "160"), "3 has its own knobs");
+    h1_encoder(H1_ENC_K1, -1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "200"), "and 2 kept its");
+    step(120);
+    if (dir) {
+        char path[512]; FILE *f;
+        snprintf(path, sizeof path, "%s/v08_space.ppm", dir);
+        if ((f = fopen(path, "wb"))) {
+            fprintf(f, "P6\n240 240\n255\n");
+            for (i = 0; i < FB_W * FB_H; i++) { uint8_t v = g_fb[i]; fputc(v, f); fputc(v, f); fputc(v, f); }
+            fclose(f);
+        }
+    }
+    tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE, "and PUMP again");
+    tap(H1_BTN_HOME); tap(H1_BTN_SEQ); tap(H1_BTN_FX); tap(H1_BTN_FX); tap(H1_BTN_FX);
+    CHECK(h1_page() == PG_SPACE && ui_seq_away(), "from the GRID too");
+    tap(H1_BTN_SEQ); CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_away(), "and SEQ goes back to it");
+    tap(H1_BTN_FX); tap(H1_BTN_FX); tap(H1_BTN_FX); tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE && !ui_seq_away(), "FX goes round there");
+    tap(H1_BTN_SEQ); tap(H1_BTN_HOME);
+    /* the send: TRACKS, K3 */
+    tap(H1_BTN_SEL); CHECK(ui_seq_mode() == UISQ_TRACKS && !strcmp(label(H1_ENC_K3), "SPACE"), "TRACKS K3 is SPACE");
+    { int was = seq_live_pat(ui_seq_pat())->trk[ui_seq_trk()].rev_send;
+      h1_encoder(H1_ENC_K3, 5); step(2);
+      CHECK(seq_live_pat(ui_seq_pat())->trk[ui_seq_trk()].rev_send > was, "and it turns the track's send"); }
+    printf("v08_space: %d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}

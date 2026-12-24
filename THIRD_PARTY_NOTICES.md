@@ -24,7 +24,7 @@ What X0X itself is built on, from its own list (`third_party/x0x/LICENSING.md`):
 
 ## Mutable Instruments (MIT License)
 
-`core/fx.c`'s SPACE plate reverb is this project's own plate, after the layout in `Clouds`. The drums in `third_party/mutable` are ports of Mutable's code, under:
+The old SPACE (`core/reverb.c`, 1 and 2) is this project's own plate, after the layout in `Clouds`. The drums in `third_party/mutable` are ports of Mutable's code, under:
 
 ```text
 Copyright (c) 2014-2022 Emilie Gillet (Mutable Instruments)

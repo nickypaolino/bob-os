@@ -12,6 +12,7 @@
 #include "ui_seq.h"
 #include "drums.h"
 #include "juno.h"
+#include "reverb.h"
 
 void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 intro, f32 dt);
 void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32 intro);
@@ -40,6 +41,7 @@ static uint8_t no_knob;
 static const char *const O_KEYVEL[]  = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO"};
 static const char *const O_RECSTART[]= {"KEY", "PLAY"};
+static const char *const O_RVB[RVB_NTYPE] = {"OFF", "1", "2", "3", "4", "5"};
 
 const PageDef pages[NPAGE] = {
     {"HOME",   {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
@@ -65,6 +67,8 @@ const PageDef pages[NPAGE] = {
                 {"REC ST", PK_ENUM, 1, 0, 0, O_RECSTART}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"FILTER", {{"CUTOFF", PK_PCT, 100, 0, 0, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},
                 {"F.ENV", PK_PCT, 100, 0, -50, 0}, {"TYPE", PK_ENUM, 4, 0, 0, O_FTYPE}}},
+    {"SPACE",  {{"TYPE", PK_ENUM, RVB_NTYPE - 1, 0, 0, O_RVB}, {"DECAY", PK_PCT, 100, 0, 0, 0},   /* (being chosen: core/reverb.c) */
+                {"DAMP", PK_PCT, 100, 0, 0, 0}, {"LOW CUT", PK_ENUM, 9, 0, 0, rvb_cut_name}}},
 };
 /* build.sh writes the commit here, so RST shows which build is really on the unit */
 #if defined(__has_include)
@@ -155,6 +159,7 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
     case PG_PLAY:  return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &no_knob : &opt[OPT_VOICE];
     case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_MAXVOL] : i == 2 ? &opt[OPT_RECSTART] : &perf_on;
+    case PG_SPACE: return i == 0 ? &rvb_type : &rvb_knob[rvb_type < RVB_NTYPE ? rvb_type : 0][i - 1];
     default:       return &ts->src[i & 3];
     }
 }
@@ -257,6 +262,10 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
+    if (pg == PG_SPACE && i && (!rvb_type || (rvb_type == 1u && i > 1))) {   /* OFF, and what 1 never had */
+        put_s(out, "-");
+        return;
+    }
     if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS_303 && active_inst() != MACH_JUNO) {
         put_s(out, "INF");
         return;
@@ -713,7 +722,10 @@ SMALL void h1_button(int btn, int down)
         {
             int r = ui_seq_button(btn, 0, btn_held);
             if (!was && ui_seq_active()) page = PG_HOME;
-            if (r == 2 && btn_fired[btn] == 4 &&
+            if (r == 3) {                        /* after MASTER, SPACE */
+                page = PG_HOME;
+                open_page(PG_SPACE);
+            } else if (r == 2 && btn_fired[btn] == 4 &&
                        !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
                 seq_page(btn);
             }
@@ -846,7 +858,7 @@ SMALL void h1_button(int btn, int down)
     }
     switch (btn) {
     case H1_BTN_FX:
-        fx_from = (uint8_t)page; fx_opened = 1;  /* PUMP, then MASTER (PG_FX waits for the new effects: nothing opens it) */
+        fx_from = (uint8_t)page; fx_opened = 1;  /* PUMP, then MASTER, then SPACE (PG_FX waits for the new effects: nothing opens it) */
         ui_seq_open_side(1);
         page = PG_HOME;
         break;
@@ -1031,6 +1043,10 @@ static APART void set_param(int i, int v)
         return;
     }
     if (page == PG_RESET && i != 1 && i != 2) return;
+    if (page == PG_SPACE) {                      /* (nothing here is saved) */
+        if (!i) for (i = 1; i < 4; i++) { col_v[i] = col_target(page, i); col_vv[i] = 0.0f; }   /* another number, its own knobs */
+        return;
+    }
     if (page == PG_RESET) { opt_pack(); mark_dirty(); return; }
     if (page == PG_PLAY && i == 1 && v != 1) eng_post(EV_UNLATCH, 0);
     if (page == PG_PLAY && i == 2 && v == 1) {
@@ -1378,6 +1394,7 @@ static SMALL void draw_volume(void)
 static SMALL void draw_page(void)
 {
     static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
+    static const char *const SPACE_TABS[3] = {"PUMP", "MASTER", "SPACE"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
     static const char *const ARP_TABS[2]  = {"ARP", "KEYS"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
@@ -1391,7 +1408,7 @@ static SMALL void draw_page(void)
 
     /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
     g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
-    if (page != PG_RESET && page != PG_KEYS && !(page == PG_FX && eng_master_fx())) {
+    if (page != PG_RESET && page != PG_KEYS && page != PG_SPACE && !(page == PG_FX && eng_master_fx())) {
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");
@@ -1409,6 +1426,8 @@ static SMALL void draw_page(void)
             g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.50f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
         }
         ui_draw_pills(27.0f, FX_TABS, 3, 0);
+    } else if (page == PG_SPACE) {
+        ui_draw_pills(27.0f, SPACE_TABS, 3, 2);
     } else if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
     } else if (page == PG_ARP || page == PG_KEYS) {
@@ -1458,7 +1477,7 @@ static SMALL void draw_page(void)
             spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
             bays[i].base_val = -1.0f;
             bays[i].n_steps = 0;
-            if (!pm->name[0]) {
+            if (!pm->name[0] || (page == PG_SPACE && i && (!rvb_type || (rvb_type == 1u && i > 1)))) {
                 bays[i].kind = BAY_EMPTY;
                 bays[i].val = 0.0f;
             } else if (pm->show_off < 0) {
@@ -1827,7 +1846,7 @@ SMALL uint32_t h1_button_leds(void)
         default: break;
         }
     } else if (page != PG_HOME) {
-        if (page == PG_FX) m |= 1u << H1_BTN_FX;
+        if (page == PG_FX || page == PG_SPACE) m |= 1u << H1_BTN_FX;
         else if (page == PG_FLTR || page == PG_ENV) m |= 1u << H1_BTN_ENV;
         else if (page == PG_LFO) m |= 1u << H1_BTN_LFO;
         else if (page == PG_ARP || page == PG_KEYS) m |= 1u << H1_BTN_ARP;
