@@ -135,12 +135,46 @@ int scale_snap(int note)
 /* ---- CPU load guard & per-voice state ------------------------------------------------- */
 volatile f32 eng_bend, eng_wheel;
 static volatile int vcap = NVOICE;
+#define SHED_AT 86.0f                            /* the load (%) voices go at, and the one they come back under: eng_load */
+#define ROOM_AT 76.0f
+static volatile int jcap = JUNO_ALL_VOICES;      /* the JUNO's own: it is thinned out before the pattern loses anything */
 static int fast_rel;
 static f32 load_s;
 static uint32_t load_t;
 
 static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
+/* A JUNO voice takes 9% of a core, a drum 1 to 4: the JUNO's go first, what is dying away, then the oldest, and one stays */
+#define JUNO_LOAD 6.0f                           /* what one more adds to the load, the two cores sharing */
+static APART int juno_pick(void)
+{
+    int i, n = 0, best = -1, br = 9;
+    f32 bk = 0.0f;
+    for (i = 0; i < NVOICE; i++) {
+        const Voice *v = &voices[i];
+        int r;
+        f32 k;
+        if (!v->stage || sq_drum_cut[i] || PART_INST(v->part) != MACH_JUNO) continue;
+        n++;
+        r = v->stage == 4 ? 0 : 1;
+        k = r ? -(f32)(stamp_ctr - v->stamp) : eng_voice_level(i);
+        if (r < br || (r == br && k < bk)) { br = r; bk = k; best = i; }
+    }
+    return n > 1 ? best : -1;
+}
+/* How many the JUNO may have now: what it has, and what there is room for (a new one is not in load_s for some 50 ms) */
+static APART int juno_room(void)
+{
+    f32 l = load_s + JUNO_LOAD;
+    int i, n = 0, room;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && !sq_drum_cut[i]) {
+            n++;
+            if (voices[i].age < 0.05f) l += JUNO_LOAD;
+        }
+    for (room = n; room < JUNO_ALL_VOICES && l < SHED_AT; l += JUNO_LOAD) room++;
+    return imax(1, imin(room, jcap));
+}
 /* The voice to give up first: what is dying away, the quietest; then the pattern's oldest; then what a hand plays; a kick,
  * a snare or the 303 last */
 static APART int shed_pick(void)
@@ -161,8 +195,6 @@ static APART int shed_pick(void)
 /* After every turn of h1_render (the same interrupt): its share of its time, or H1_LOAD_CUT for one that ran out of it.
  * One long turn is nothing (the port plays a block behind): voices go when the turns are long on the average, one at a
  * time, or two when a turn was cut; and they come back as soon as there is room. */
-#define SHED_AT 86.0f
-#define ROOM_AT 76.0f
 void eng_load(int pct)
 {
     static uint8_t rest;
@@ -170,26 +202,34 @@ void eng_load(int pct)
     load_s += ((f32)(cut ? 100 : iclamp(pct, 0, 200)) - load_s) * 0.15f;
     if (rest) rest--;
     if (!rest && (cut || load_s > SHED_AT)) {
-        int n = 0, i, k = cut ? 2 : 1;
-        for (i = 0; i < NVOICE; i++) n += voices[i].stage != 0 && !sq_drum_cut[i];
-        while (k-- && n > 2 && (i = shed_pick()) >= 0) {
+        int n = 0, i, jn = 0, thin = 0, k = cut ? 2 : 1;
+        for (i = 0; i < NVOICE; i++)
+            if (voices[i].stage && !sq_drum_cut[i]) { n++; jn += PART_INST(voices[i].part) == MACH_JUNO; }
+        while (k-- && n > 2) {
+            if ((i = juno_pick()) >= 0) { jcap = --jn; thin = 1; }
+            else if ((i = shed_pick()) >= 0) thin = 0;
+            else break;
             voices[i].gate = 0;
             voices[i].stage = 4;
             sq_gate[i] = 0u;
             sq_drum_cut[i] = 1u;                 /* (gone in a few ms, faded) */
             n--;
         }
-        vcap = iclamp(n, 2, NVOICE);
+        if (!thin) vcap = iclamp(n, 2, NVOICE);
         rest = cut ? 3u : 8u;                    /* (until those are gone and the average shows it) */
         load_t = 0u;
         return;
     }
     if (++load_t >= 24u) {                       /* 0.14 s a voice */
         load_t = 0u;
-        if (load_s < ROOM_AT && vcap < NVOICE) vcap++;
+        if (load_s < ROOM_AT) {
+            if (vcap < NVOICE) vcap++;
+            else if (jcap < JUNO_ALL_VOICES) jcap++;
+        }
     }
 }
 int eng_vcap(void) { return vcap; }
+int eng_jcap(void) { return jcap; }
 SMALL int eng_active_voices(void)
 {
     int i, nv = 0;
@@ -602,25 +642,27 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
             for (i = 0; i < NVOICE && !v; i++)
                 if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && voices[i].note == note)
                     v = &voices[i];
-            if (juno) {                          /* 4 notes a track, 8 in all: the quietest released one goes, else the oldest */
-                int jt_n = 0, ja_n = 0, all;
+            if (juno) {                          /* 4 notes (fewer when time is short): the quietest released one goes, else the oldest */
+                int jt_n = 0, ja_n = 0, all, full = -juno_room();
                 for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO) {
                         ja_n++;
+                        full += !sq_drum_cut[i];
                         jt_n += (voices[i].trk & 7u) == (uint8_t)t;
                     }
                 all = jt_n < JUNO_TRK_VOICES;
-                if (!v && (!all || ja_n >= JUNO_ALL_VOICES)) {
+                if (full >= 0 && v && sq_drum_cut[v->idx]) v = 0;        /* (what the CPU guard took stays away) */
+                if (!v && (!all || ja_n >= JUNO_ALL_VOICES || full >= 0)) {
                     f32 best_e = 999.0f;
                     uint32_t best_st = 0xFFFFFFFFu;
                     for (i = 0; i < NVOICE; i++)
-                        if (voices[i].stage == 4 && PART_INST(voices[i].part) == MACH_JUNO &&
+                        if (voices[i].stage == 4 && PART_INST(voices[i].part) == MACH_JUNO && !(full >= 0 && sq_drum_cut[i]) &&
                             (all || (voices[i].trk & 7u) == (uint8_t)t) && eng_voice_level(i) < best_e) {
                             best_e = eng_voice_level(i);
                             v = &voices[i];
                         }
                     for (i = 0; i < NVOICE && best_e > 900.0f; i++)
-                        if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO &&
+                        if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && !(full >= 0 && sq_drum_cut[i]) &&
                             (all || (voices[i].trk & 7u) == (uint8_t)t) && voices[i].stamp < best_st) {
                             best_st = voices[i].stamp;
                             v = &voices[i];
@@ -1713,9 +1755,11 @@ static H1_RAM_DSP void voice_block(int i)
     v->age += j->dt;
 }
 
+/* A core's share of a block: voices (bits 0..15), and the JUNO tracks' buses of the block before (from bit 16) */
 static H1_RAM_DSP void voices_job(uint32_t mask)
 {
     int i;
+    if (mask >> 16) juno_job(mask >> 16);
     for (i = 0; i < NVOICE; i++)
         if (mask >> i & 1u)
             voice_block(i);
@@ -1846,35 +1890,49 @@ static __attribute__((noinline)) H1_RAM_DSP void mix_voice(const f32 *tmp, MixV 
 }
 
 static uint8_t jtrim[NTRK];                      /* the patch each JUNO track last played */
-/* A JUNO track (juno_job has made its sound): its voices that ended, the track's LEVEL and PAN; its peak */
-static APART H1_RAM_DSP f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, f32 *L, f32 *R)
+/* A JUNO track's bus runs a block after its voices, with the next ones: 0.7 ms later, and core 0 need not wait for it.
+ * Its block goes out with the LEVEL and PAN it was made with */
+typedef struct { f32 g0, dg, pl, pr, key; } JunoMix;
+static JunoMix jmx[NTRK];
+static uint32_t jpend;                           /* the tracks whose block is on its way */
+/* its voices are made: kept for the bus; those that ended go */
+static APART H1_RAM_DSP void juno_ready(int i, const SeqTrack *st_, uint32_t mask, int lead)
 {
-    const f32 *jl = juno_out[i][0], *jr = juno_out[i][1];
-    f32 pk = 0.0f, g, g0, dg, pan, ang, pl, pr, key;
-    f32 *stl = stem_on ? stem_b[stem_w][i >> 1][0] : 0, *str = stem_on ? stem_b[stem_w][i >> 1][1] : 0;
-    int n, k;
+    JunoMix *m = &jmx[i];
+    f32 g, g0, pan, ang;
+    int k;
+    juno_sum(i, mask, vout);
     for (k = 0; k < NVOICE; k++) {
         Voice *v = &voices[k];
-        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && H1_FAR(juno_done)(k)))) {
+        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && juno_done(k)))) {
             v->stage = 0;
             v->gate = 0;
             v->last = v->tail = 0.0f;
             v_gain_ok[k] = 0u;
         }
     }
-    if (!juno_sounds[i]) { jg_ok[i] = 0u; return 0.0f; }
     if (lead >= 0) jtrim[i] = voices[lead].sample;
-    g = mach_juno.gain * H1_FAR(juno_trim)(jtrim[i]) * trun[i].vol_mod * vol_gain(st_->level) * syn_hg;
+    g = mach_juno.gain * juno_trim(jtrim[i]) * trun[i].vol_mod * vol_gain(st_->level) * syn_hg;
     g0 = jg_ok[i] ? jg[i] : g;
     g = absf(g - g0) < 1.0e-9f ? g : g0 + (g - g0) * 0.12f;
     jg[i] = g;
     jg_ok[i] = 1u;
-    dg = (g - g0) * (1.0f / (f32)CTRL);
     pan = clampf(trun[i].pan_mod + (f32)st_->pan * (1.0f / 50.0f), -1.0f, 1.0f);
     ang = (pan + 1.0f) * 0.125f;
-    pl = tsin(0.25f - ang) * 1.4142135f;
-    pr = tsin(ang) * 1.4142135f;
-    key = sc_rumble_amt > 0.0f && i == 0 ? mach_juno.gain * 0.5f : 0.0f;
+    m->g0 = g0;
+    m->dg = (g - g0) * (1.0f / (f32)CTRL);
+    m->pl = tsin(0.25f - ang) * 1.4142135f;
+    m->pr = tsin(ang) * 1.4142135f;
+    m->key = sc_rumble_amt > 0.0f && i == 0 ? mach_juno.gain * 0.5f : 0.0f;
+}
+/* its bus is made (juno_job): onto the mix and the stems; its peak */
+static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
+{
+    const f32 *jl = juno_out[i][0], *jr = juno_out[i][1];
+    const JunoMix *m = &jmx[i];
+    const f32 dg = m->dg, pl = m->pl, pr = m->pr, key = m->key;
+    f32 pk = 0.0f, g0 = m->g0;
+    int n;
     for (n = 0; n < CTRL; n++) {
         f32 sl = jl[n] * g0 * pl, sr = jr[n] * g0 * pr;
         g0 += dg;
@@ -1884,8 +1942,15 @@ static APART H1_RAM_DSP f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, 
     }
     add_to(L, R);
     if (key > 0.0f) for (n = 0; n < CTRL; n++) sck[n] += (jl[n] + jr[n]) * key;
-    if (stem_on) add_to(stl, str);
+    if (stem_on) add_to(stem_b[stem_w][i >> 1][0], stem_b[stem_w][i >> 1][1]);
     return pk;
+}
+
+static APART uint8_t jpend_cost(void)
+{
+    int i, c = 0;
+    for (i = 0; i < NTRK; i++) if (jpend >> i & 1u) c += H1_FAR(juno_bus_cost)(i);
+    return (uint8_t)imin(c, 255);
 }
 
 static f32 cut_kr;                               /* REL 20's rate (eng_init) */
@@ -2291,15 +2356,15 @@ static void block(f32 *L, f32 *R)
     stage_done(H1_ST_TRACKS);
 
     /* 50/50 Core 0 + Core 2 LPT Dispatch (bit-identical on 1 core vs 2 cores!) */
-    if (active_mask) {
-        if (c2_run && active_cnt >= 2) {
-            uint8_t vidx[NVOICE], vcost[NVOICE];
+    if (active_mask | jpend) {
+        if (c2_run && active_cnt + (jpend != 0u) >= 2) {
+            uint8_t vidx[NVOICE + 1], vcost[NVOICE + 1];         /* (the last: the JUNO buses, one job, bit 16 on) */
             uint32_t mine = 0u, other = 0u;
             int nv = 0, k, w0 = 0, w2 = 0, on2;
-            for (i = 0; i < NVOICE; i++) {
-                if (active_mask >> i & 1u) {
-                    int in = PART_INST(voices[i].part);
-                    uint8_t c = DR_IS(in) ? (uint8_t)dr_cost(in, voices[i].sample) : mach_meta[in].cost;
+            for (i = 0; i <= NVOICE; i++) {
+                if (i == NVOICE ? jpend != 0u : (int)(active_mask >> i & 1u)) {
+                    int in = i == NVOICE ? MACH_JUNO : PART_INST(voices[i].part);
+                    uint8_t c = i == NVOICE ? jpend_cost() : DR_IS(in) ? (uint8_t)dr_cost(in, voices[i].sample) : mach_meta[in].cost;
                     if (DR_IS(in) && dr_core0(in, voices[i].sample)) { mine |= 1u << i; w0 += c; continue; }
                     for (k = nv; k > 0 && vcost[k - 1] < c; k--) {
                         vidx[k] = vidx[k - 1]; vcost[k] = vcost[k - 1];
@@ -2308,8 +2373,9 @@ static void block(f32 *L, f32 *R)
                 }
             }
             for (k = 0; k < nv; k++) {
-                if (w2 < w0) { other |= 1u << vidx[k]; w2 += vcost[k]; }
-                else         { mine  |= 1u << vidx[k]; w0 += vcost[k]; }
+                const uint32_t b = vidx[k] == NVOICE ? jpend << 16 : 1u << vidx[k];
+                if (w2 < w0) { other |= b; w2 += vcost[k]; }
+                else         { mine  |= b; w0 += vcost[k]; }
             }
             if (other) {
                 on2 = c2_run(voices_job, other);
@@ -2320,7 +2386,7 @@ static void block(f32 *L, f32 *R)
                 H1_FAR(voices_job)(mine);
             }
         } else {
-            H1_FAR(voices_job)(active_mask);
+            H1_FAR(voices_job)(active_mask | jpend << 16);
         }
     }
     stage_done(H1_ST_VOICES);
@@ -2362,24 +2428,24 @@ static void block(f32 *L, f32 *R)
         }
 
         f32 tpk[NTRK];
-        uint32_t jvm[NTRK] = {0}, jtracks = 0u;
-        int j2 = 0;
         for (i = 0; i < NTRK; i++) tpk[i] = 0.0f;
-        /* the JUNO tracks' own high-pass and chorus: on the second core, while this one mixes the other voices */
-        for (i = 0; i < NVOICE; i++)
-            if ((active_mask >> i & 1u) && vj_tab[i].drum == 3u) jvm[voices[i].trk & 7] |= 1u << i;
-        for (i = 0; i < NTRK; i++)
-            if (jvm[i] || H1_FAR(juno_ringing)(i)) {
-                juno_give(i, jvm[i], vout);
-                jtracks |= 1u << i;
-            }
-        if (jtracks) j2 = c2_run ? c2_run(juno_job, jtracks) : 0;
         for (i = 0; i < NVOICE; i++)
             if (active_mask >> i & 1u)
                 H1_FAR(voice_out)(i, &tp->trk[voices[i].trk & 7], sc_duck, tpk, L, R);
-        if (jtracks && (!j2 || c2_wait() != 0)) H1_FAR(juno_job)(jtracks);
         for (i = 0; i < NTRK; i++)
-            if (jtracks >> i & 1u) tpk[i] = maxf(tpk[i], H1_FAR(juno_mix)(i, &tp->trk[i], jvm[i], jlead[i], L, R));
+            if (jpend >> i & 1u) tpk[i] = maxf(tpk[i], H1_FAR(juno_mix)(i, L, R));
+        {                                        /* and this block's JUNO voices, for the next */
+            uint32_t jvm[NTRK];
+            for (i = 0; i < NTRK; i++) jvm[i] = 0u;
+            for (i = 0; i < NVOICE; i++)
+                if ((active_mask >> i & 1u) && vj_tab[i].drum == 3u) jvm[voices[i].trk & 7] |= 1u << i;
+            jpend = 0u;
+            for (i = 0; i < NTRK; i++)
+                if (jvm[i] || H1_FAR(juno_ringing)(i)) {
+                    H1_FAR(juno_ready)(i, &tp->trk[i], jvm[i], jlead[i]);
+                    jpend |= 1u << i;
+                }
+        }
         for (i = 0; i < NTRK; i++) {
             f32 lv = trk_peak[i];
             f32 tgt = clampf(tpk[i] * 1.35f, 0.0f, 1.0f);
@@ -2628,6 +2694,7 @@ SMALL void eng_init(uint32_t sample_rate)
     roll_eng_trk = -1; roll_eng_arm = 0u; roll_eng_was_play = 0u; roll_eng_frames = 0.0f;
     roll_eng_prev_rate = 2u; roll_eng_last_mt = 0u;
     for (i = 0; i < NTRK; i++) jg_ok[i] = 0u;
+    jpend = 0u;
     cur_i = st.inst < NINST ? st.inst : 0;
     latched[0] = latched[1] = latched[2] = latched[3] = 0;
     latched_midi[0] = latched_midi[1] = latched_midi[2] = latched_midi[3] = 0;
@@ -2637,6 +2704,7 @@ SMALL void eng_init(uint32_t sample_rate)
     click_at = -1;
     ev_r = ev_w;
     vcap = NVOICE;
+    jcap = JUNO_ALL_VOICES;
     load_s = 0.0f;
     load_t = 0u;
 }

@@ -40,8 +40,7 @@ int juno_done(int slot);                                      /* silent, the voi
 f32 juno_level(int slot);                                     /* 0..1, its VCA now */
 void juno_cut(int t, f32 last);                               /* a voice taken away: its last sample fades in the bus */
 int juno_ringing(int t);                                      /* its chorus still sounds; 0: only its LFOs run on */
-void juno_give(int t, uint32_t vmask, const f32 (*made)[CTRL]);  /* a track's voices this block, for juno_job */
-void juno_job(uint32_t tracks);                               /* either core, once the voices are made: each track's sum and bus */
-int juno_bus(int t, const f32 *sum, f32 *l, f32 *r);          /* sum: the voices, 0 for none; 0 returned: silent */
+void juno_sum(int t, uint32_t vmask, const f32 (*made)[CTRL]);   /* a track's voices of this block, kept for juno_job */
+void juno_job(uint32_t tracks);                               /* either core, in the next block: high-pass, level and chorus of each */
+int juno_bus_cost(int t);                                     /* percent of one core that takes */
 extern f32 juno_out[NTRK][2][CTRL];
-extern uint8_t juno_sounds[NTRK];                             /* what juno_bus returned */

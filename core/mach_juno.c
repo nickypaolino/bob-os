@@ -285,17 +285,12 @@ H1_RAM_DSP void juno_render(Voice *v, const Blk *b, f32 *out, int n)
 /* ---- the track: high-pass, VCA level, chorus, as fm106_audio_render has them ------------- */
 void juno_cut(int t, f32 last) { jtail[t] += last; }
 
-static __attribute__((noinline)) H1_RAM_DSP void bus_run(JunoTrk *j, const f32 *sum, f32 tail, f32 v0, f32 dv, f32 *l, f32 *r)
+static __attribute__((noinline)) H1_RAM_DSP void bus_run(JunoTrk *j, const int32_t *raw, f32 v0, f32 dv, f32 *l, f32 *r)
 {
     int i;
     for (i = 0; i < CTRL; i++) {
-        int32_t raw_mix = sum ? (int32_t)sum[i] : 0, sl, sr;
-        int32_t voice_sum, hpf_out, vca_out;
-        if (tail != 0.0f) {
-            raw_mix += (int32_t)tail;
-            tail *= 0.945f;
-        }
-        voice_sum = (raw_mix * 3) >> 6;
+        int32_t sl, sr, voice_sum, hpf_out, vca_out;
+        voice_sum = (raw[i] * 3) >> 6;
         hpf_out = fm106_hpf_process(&j->hpf, voice_sum);
         vca_out = (int32_t)((float)hpf_out * v0);
         v0 += dv;
@@ -321,13 +316,47 @@ APART H1_RAM_DSP int juno_ringing(int t)
     return 0;
 }
 
-APART H1_RAM_DSP int juno_bus(int t, const f32 *sum, f32 *l, f32 *r)
+/* A track's block for its bus: its voices together (and what was taken away, fading), with the settings it was made with.
+ * The bus runs in the next block, beside the voices, on whichever core has room (synth.c) */
+static int32_t jraw[NTRK][CTRL];
+static uint8_t jany[NTRK];
+static JunoSet jset[NTRK];
+APART H1_RAM_DSP void juno_sum(int t, uint32_t vmask, const f32 (*made)[CTRL])
+{
+    f32 sum[CTRL], tail = jtail[t];
+    int32_t *raw = jraw[t];
+    int k, n, any = 0;
+    for (k = 0; k < NVOICE; k++) {
+        const f32 *x = made[k];
+        f32 e, de;
+        if (!(vmask >> k & 1u)) continue;
+        e = voices[k].env_prev;                  /* 1 but for a voice being cut */
+        de = (voices[k].env - e) * (1.0f / (f32)CTRL);
+        if (!any) for (n = 0; n < CTRL; n++) { sum[n] = x[n] * e; e += de; }
+        else for (n = 0; n < CTRL; n++) { sum[n] += x[n] * e; e += de; }
+        any = 1;
+    }
+    if (any) for (n = 0; n < CTRL; n++) raw[n] = (int32_t)sum[n];
+    else for (n = 0; n < CTRL; n++) raw[n] = 0;
+    if (tail != 0.0f) {
+        f32 q = tail;
+        for (n = 0; n < CTRL; n++) { raw[n] += (int32_t)q; q *= 0.945f; }
+        tail *= 0.1637f;                         /* 0.945 ^ 32 */
+        jtail[t] = absf(tail) < 1.0f ? 0.0f : tail;
+    }
+    jany[t] = (uint8_t)any;
+    jset[t].hpf = js[t].hpf;
+    jset[t].chorus = js[t].chorus;
+    jset[t].level = js[t].level;
+}
+
+static __attribute__((noinline)) H1_RAM_DSP void juno_bus(int t, f32 *l, f32 *r)
 {
     JunoTrk *j = &jt[t];
-    const JunoSet *s = &js[t];
-    f32 v1 = (f32)FM106_VCA_LAW[s->level > 127u ? 127u : s->level] * (1.0f / 4096.0f), dv, tail = jtail[t], pk = 0.0f;
+    const JunoSet *s = &jset[t];
+    const int32_t *raw = jraw[t];
+    f32 v1 = (f32)FM106_VCA_LAW[s->level > 127u ? 127u : s->level] * (1.0f / 4096.0f), dv, pk = 0.0f;
     int i;
-    if (!sum && jquiet[t] >= 12u) return 0;      /* (silent: juno_ringing keeps its LFOs running) */
     if (jquiet[t] >= 12u) {                      /* from silence there is nothing to fade */
         if (jx_t == t) jx_n = 0u;
         j->hpf.mode = js_hpf[t] = s->hpf;
@@ -343,10 +372,10 @@ APART H1_RAM_DSP int juno_bus(int t, const f32 *sum, f32 *l, f32 *r)
         jx_n = JX_BLOCKS;
         jx_t = (uint8_t)t;
     }
-    bus_run(j, sum, tail, js_vca[t], dv, l, r);
+    bus_run(j, raw, js_vca[t], dv, l, r);
     if (jx_n != 0u && jx_t == t) {               /* and crosses to the new one: no click */
         f32 ol[CTRL], or_[CTRL], x = (f32)(JX_BLOCKS - jx_n) * (1.0f / (f32)JX_BLOCKS);
-        bus_run(&jx, sum, tail, js_vca[t], dv, ol, or_);
+        bus_run(&jx, raw, js_vca[t], dv, ol, or_);
         for (i = 0; i < CTRL; i++) {
             f32 y = x * x * (3.0f - 2.0f * x);
             l[i] = ol[i] + (l[i] - ol[i]) * y;
@@ -356,42 +385,20 @@ APART H1_RAM_DSP int juno_bus(int t, const f32 *sum, f32 *l, f32 *r)
         jx_n--;
     }
     js_vca[t] = v1;
-    if (tail != 0.0f) {
-        tail *= 0.1637f;                         /* 0.945 ^ 32 */
-        jtail[t] = absf(tail) < 1.0f ? 0.0f : tail;
-    }
     for (i = 0; i < CTRL; i++) pk = maxf(pk, maxf(absf(l[i]), absf(r[i])));
-    jquiet[t] = sum || pk > 1.5f ? 0u : (uint8_t)(jquiet[t] + 1u);
-    return 1;
+    jquiet[t] = jany[t] || pk > 1.5f ? 0u : (uint8_t)(jquiet[t] + 1u);
 }
+/* what that will take, as mach_meta's cost has it */
+APART H1_RAM_DSP int juno_bus_cost(int t) { return jset[t].chorus || js_ch[t] ? 10 : 6; }
 
 void juno_keys(int t, int down) { jkeys[t] = (uint8_t)down; }
 
-/* Every JUNO track at once, so that the second core can do it while the first mixes the other voices */
 f32 juno_out[NTRK][2][CTRL];
-uint8_t juno_sounds[NTRK];
-static uint16_t jgiven[NTRK];
-static const f32 (*jmade)[CTRL];
-void juno_give(int t, uint32_t vmask, const f32 (*made)[CTRL]) { jgiven[t] = (uint16_t)vmask; jmade = made; }
 APART H1_RAM_DSP void juno_job(uint32_t tracks)
 {
-    int t, k, n;
-    for (t = 0; t < NTRK; t++) {
-        f32 sum[CTRL];
-        int any = 0;
-        if (!(tracks >> t & 1u)) continue;
-        for (k = 0; k < NVOICE; k++) {
-            const f32 *x = jmade[k];
-            f32 e, de;
-            if (!(jgiven[t] >> k & 1u)) continue;
-            e = voices[k].env_prev;              /* 1 but for a voice being cut */
-            de = (voices[k].env - e) * (1.0f / (f32)CTRL);
-            if (!any) for (n = 0; n < CTRL; n++) { sum[n] = x[n] * e; e += de; }
-            else for (n = 0; n < CTRL; n++) { sum[n] += x[n] * e; e += de; }
-            any = 1;
-        }
-        juno_sounds[t] = (uint8_t)juno_bus(t, any ? sum : 0, juno_out[t][0], juno_out[t][1]);
-    }
+    int t;
+    for (t = 0; t < NTRK; t++)
+        if (tracks >> t & 1u) juno_bus(t, juno_out[t][0], juno_out[t][1]);
 }
 
 SMALL void juno_init(f32 sr)

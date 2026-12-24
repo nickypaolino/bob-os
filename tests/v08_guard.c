@@ -92,6 +92,52 @@ int main(void)
       CHECK(!bad, "at every load the governor ends the cutting");
       CHECK(!starved, "the screen and the buttons always get their tenth");
       CHECK(!dry, "no turn ends a block late: no hole in the sound"); }
+    /* a hand's JUNO chord over the busiest pattern, the load by a model (a base, a drum 3, the first JUNO note 8 more, each 5):
+     * the JUNO is thinned out, the pattern plays on as it does without it, and the newest note stays */
+    { int chord, base; double drums[2] = {0, 0};
+      for (base = 40; base <= 50; base += 5)
+      for (chord = 0; chord < 2; chord++) {
+          int t, k, n = 0, over = 0, cap = NVOICE, jmin = 9, jmax = 0, newest = 1;
+          demo(3); st.active_trk = 7;
+          { SeqPat *p = seq_edit_pat(3); int q; seq_track_set_inst(p, 7, MACH_JUNO, 0);
+            for (q = 0; q < SQ_NSTEP; q++) seq_step_clear(p, 7, (uint8_t)q);     /* (its own chords would take turns with the hand's) */
+            seq_commit_pat(3); }
+          drums[chord] = 0;
+          for (t = 0; t < 1200; t++) {
+              int d = 0, j = 0, l, has = 0;
+              if (chord && t >= 200 && t < 230 && t % 10 == 0) eng_post_note(1, 48 + (t - 200) / 10 * 4, 100, 0);
+              if (chord && t == 230) eng_post_note(1, 60, 100, 0);
+              for (k = 0; k < NVOICE; k++) if (voices[k].stage) {
+                  if (PART_INST(voices[k].part) == MACH_JUNO) { if (voices[k].env > 0.99f) { j++; has |= voices[k].note == 60; } } else d++;
+              }
+              l = base + 3 * d + (j ? 8 : 0) + 5 * j;
+              turn(1, l);
+              if (t < 300) continue;
+              n++; drums[chord] += d; over += l > 100;
+              if (eng_vcap() < cap) cap = eng_vcap();
+              if (j < jmin) jmin = j;
+              if (j > jmax) jmax = j;
+              newest &= has;
+          }
+          drums[chord] /= n;
+          if (!chord) continue;
+          printf("  base %d: pattern voices %.2f alone, %.2f under a chord of 4 (%d..%d of it sound), cap %d\n", base, drums[0], drums[1], jmin, jmax, cap);
+          CHECK(fabs(drums[1] - drums[0]) < 0.02 && cap == NVOICE, "a JUNO chord takes nothing from the pattern");
+          CHECK(jmin >= 1 && newest, "and its newest note stays");
+          CHECK(!over, "and no turn is over");
+      } }
+    /* with room, all four sound; and the limit goes again once the load is down */
+    h1_init(44118); turn(20, 10);
+    { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_JUNO, 0); seq_commit_pat(0); }
+    for (i = 0; i < 4; i++) eng_post_sq(1, PART(MACH_JUNO, 0), 7, 48 + 4 * i, 110);
+    turn(40, 60); CHECK((int)eng_voices() == 4, "at 60% a chord has its four notes");
+    turn(60, 95); CHECK(eng_voices() == 2 && eng_jcap() == 2, "always over: down to two voices");
+    turn(420, 40); CHECK(eng_jcap() == 4, "with room again it may have four");
+    /* what the guard took does not come back with the pattern's next chord */
+    demo(3); turn(1, H1_LOAD_CUT);
+    { int most = 0, k, j;
+      for (k = 0; k < 60; k++) { turn(1, 80); for (i = j = 0; i < NVOICE; i++) j += voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && voices[i].env > 0.99f; if (k > 2 && j > most) most = j; }
+      CHECK(eng_jcap() == 1 && most == 1, "a pattern's chord keeps to the guard's limit"); }
     /* the kick stays */
     h1_init(44118); turn(20, 10);
     eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 127); turn(1, 10);
