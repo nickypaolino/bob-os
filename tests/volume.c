@@ -10,6 +10,7 @@
 #include "../core/internal.h"
 #include "../core/seq.h"
 #include "../core/h1.h"
+#include "../app/pot.h"
 
 static uint32_t ms;
 static int fails, checks;
@@ -248,6 +249,50 @@ int main(void)
         tap(H1_BTN_HOME);
     }
     CHECK(vol() == 92, "RESET ALL + 3s SAVE hold restores track volume to factory kit level");
+
+    /* ---- MASTER's place from the pot (app/pot.h): it stops with the knob ---- */
+    {
+        static const int TO[7] = {0, 4092, 1200, 1400, 1380, 2600, 0};
+        uint32_t rnd = 7u, at = 0u, first;
+        int stop, k, still = 1, near_ = 1, up = 1, raw = 2000;
+        Pot q = {0};
+        at = pot_step(&q, raw);
+        CHECK(at > 1980 && at < 2020, "the pot's first reading is taken as it is");
+        for (stop = 0; stop < 7; stop++) {
+            uint32_t before;
+            int from = raw;
+            for (k = 1; k <= 12; k++) {          /* a turn of 0.4 s, with 3 steps of the converter's unrest either way */
+                before = at;
+                raw = from + (TO[stop] - from) * k / 12;
+                rnd = rnd * 1664525u + 1013904223u;
+                at = pot_step(&q, iclamp(raw + ((int)(rnd >> 16) % 7 - 3) * 4, 0, 4092));
+                if (TO[stop] - from > 400 && at < before) up = 0;
+            }
+            for (k = 0; k < 2; k++) { rnd = rnd * 1664525u + 1013904223u; at = pot_step(&q, iclamp(raw + ((int)(rnd >> 16) % 7 - 3) * 4, 0, 4092)); }
+            first = at;
+            if (abs((int)at - raw) > 41) near_ = 0;         /* 1 % */
+            for (k = 0; k < 3000; k++) {
+                rnd = rnd * 1664525u + 1013904223u;
+                at = pot_step(&q, iclamp(raw + ((int)(rnd >> 16) % 7 - 3) * 4, 0, 4092));
+                if (abs((int)at - (int)first) > 16) still = 0;      /* 0.4 %, with this much unrest */
+            }
+            first = at;
+            for (k = 0; k < 3000; k++) {
+                rnd = rnd * 1664525u + 1013904223u;
+                at = pot_step(&q, iclamp(raw + ((int)(rnd >> 16) % 7 - 3) * 4, 0, 4092));
+                if (at != first) still = 0;
+            }
+        }
+        CHECK(still, "the knob let go: MASTER stands still two frames later, for good");
+        CHECK(near_, "and where the knob is");
+        CHECK(up, "a turn up never steps back");
+        for (k = 0; k < 4; k++) at = pot_step(&q, 0);
+        CHECK(at == 0u, "all the way down is 0");
+        first = pot_step(&q, 4092); CHECK(first == 0u, "one wild reading does nothing");
+        CHECK(pot_step(&q, 0) == 0u, "nor after it");
+        for (k = 0; k < 4; k++) at = pot_step(&q, 4092);
+        CHECK(at == 4096u, "all the way up is the top");
+    }
 
     /* ---- MASTER pickup after EDIT + MASTER ---- */
     h1_init(44100);

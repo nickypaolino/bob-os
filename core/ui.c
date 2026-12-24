@@ -176,7 +176,7 @@ static int vol_seen = -1, glob_held = -1, master_raw = -1, edit_at = -1;
 enum { RING_GLOBAL = 1, RING_INST, RING_CUSTOM };
 static int ring_kind, ring_pct;
 static H1Perf perf;
-static f32 ring_t = 9.0f, ring_x, ring_v, ring_up = 9.0f;
+static f32 ring_t = 9.0f, ring_up = 9.0f;
 #define RING_STAYS 0.9f
 
 static uint32_t enc_ms[H1_NENC];
@@ -570,8 +570,6 @@ SMALL static void ring_show(int kind)
 {
     if (kind != ring_kind || ring_t >= RING_STAYS + 0.4f) {
         if (ring_t >= RING_STAYS + 0.4f) ring_up = 0.0f;
-        ring_x = ring_value(kind);
-        ring_v = 0.0f;
     }
     ring_kind = kind;
     ring_t = 0.0f;
@@ -1360,16 +1358,15 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
     }
 }
 
-static SMALL void draw_volume(f32 dt)
+static SMALL void draw_volume(void)
 {
     const f32 cx = 120.0f, cy = 120.0f, t0 = 0.375f, sweep = 0.75f;
     f32 a, r, x, te;
     char num[8];
     if (ring_kind != RING_GLOBAL || ring_t >= RING_STAYS + 0.4f) return;
-    spring(&ring_x, &ring_v, ring_value(ring_kind), 40.0f, dt);
     a = 1.0f - smooth01((ring_t - RING_STAYS) / 0.4f);
     if (a <= 0.01f) return;
-    x = sat(ring_x);
+    x = sat(ring_value(ring_kind));              /* (as the number says, no spring: it stops where the knob does) */
     te = t0 + sweep * x;
     r = 60.0f - 5.0f * (1.0f - ease_out(ring_up / 0.14f));
     put_i(num, (int)(ring_value(ring_kind) * 100.0f + 0.5f));
@@ -1610,7 +1607,7 @@ SMALL void ui_frame(uint32_t now_ms)
         draw_page();
         draw_toast();
     }
-    draw_volume(dt);
+    draw_volume();
     if (perf_on) draw_perf_hud();
     vis.fresh = 0;
     vis.enter += dt;

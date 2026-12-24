@@ -4,6 +4,7 @@
 #include "../core/h1.h"
 #include "../core/seq.h"
 #include "turn.h"
+#include "pot.h"
 
 /* ---- the screen: 8-bit ink through the palette into RGB565, band by band -------------------- */
 #define BAND_ROWS 20                     /* the core never asks for a taller rectangle */
@@ -360,12 +361,26 @@ void app_init(void)
     }
 }
 
+/* where MASTER stands, 0..4096: read once a frame (pot.h), shown and heard alike */
+static volatile int32_t master_at = -1;
+static void master_read(void)
+{
+#ifdef PLAT_HOST
+    master_at = (int32_t)plat_master();
+#else
+    static Pot pot;
+    int32_t a = fm1_an.con || fm1_an.pend ? (int32_t)fm1_an.master : fm1_adc_read(FM1_ADC_MASTER);
+    if (a >= 0)                                  /* (a remote's or the mirror's place comes first, as in plat_master) */
+        master_at = (int32_t)mirror_in_master(remote.master >= 0 ? (uint32_t)remote.master : pot_step(&pot, a * 4));
+#endif
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     static float gain_now;
     int held = h1_global_volume();                          /* (the knob may be the instrument's just now) */
-    /* where MASTER stands (master_q12 is that squared, too coarse at the bottom), or stood when it was held */
-    float p = held < 0 ? (float)plat_master() * (1.0f / 4096.0f) : (float)held * 0.001f;
+    /* where MASTER stands (not master_q12: the platform's average, squared), or stood when it was held */
+    float p = held < 0 ? (float)(master_at < 0 ? (int32_t)plat_master() : master_at) * (1.0f / 4096.0f) : (float)held * 0.001f;
     float c = (float)h1_volume_cap() * 0.001f;              /* MAX VOL: all the way up gives c squared, and less below */
     float gain = h1_taper(p) * c * c;
     uint32_t i, t0 = plat_ticks24(), us;
@@ -384,7 +399,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     h1_render(lr, n);                                       /* 24-bit, already limited */
     for (i = 0; i < n; i++) {
         int32_t sl, sr;
-        gain_now += (gain - gain_now) * 0.004f;             /* ~5 ms: turning MASTER does not click */
+        gain_now += (gain - gain_now) * 0.0015f;            /* ~15 ms: turning MASTER, read once a frame, makes no steps */
         sl = (int32_t)((float)lr[2 * i] * gain_now);
         sr = (int32_t)((float)lr[2 * i + 1] * gain_now);
 #ifndef PLAT_HOST
@@ -615,7 +630,8 @@ void app_frame(void)
     scr_clock();
     input();
     usb_news();
-    h1_master((int)(plat_master() * 1000u / 4096u));        /* shown while it turns; the gain is app_render's */
+    master_read();
+    h1_master((int)((uint32_t)(master_at < 0 ? (int32_t)plat_master() : master_at) * 1000u / 4096u));   /* shown while it turns; the gain is app_render's */
     t0 = plat_ticks24();
     h1_frame(plat_ms());                                    /* (and most of the last frame goes out meanwhile) */
     t1 = plat_ticks24();
