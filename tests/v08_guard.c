@@ -173,6 +173,46 @@ int main(void)
     eng_post_sq(1, PART(MACH_BASS_303, 0), 4, 40, 100); eng_post_sq(1, PART(MACH_PERC, 0), 2, 60, 100); eng_post_sq(1, PART(MACH_HATS, 0), 1, 60, 100);
     turn(1, 10); h1_key(17, 1); h1_key(17, 0); h1_key(4, 1); turn(2, 10); turn(1, H1_LOAD_CUT); turn(2, 60);
     { int k = 0; for (i = 0; i < NVOICE; i++) k += voices[i].stage && voices[i].stage != 4 && (voices[i].trk & 7) == 7; CHECK(k == 1, "a note under the finger stays"); }
+    /* held JUNO notes against a pattern whose own track plays chords (D's T8): the hand's stay, whatever the pattern does */
+    { static const struct { int n, notes[4], mono; const char *what; } H[4] = {
+          {4, {50, 57, 62, 69}, 0, "four held notes stay over the pattern's chords"},
+          {1, {0, 0, 0, 0}, 0, "a held note the pattern plays too stays the hand's"},
+          {1, {52, 0, 0, 0}, 1, "MONO: a held note stays"},
+          {2, {50, 57, 0, 0}, 0, "two held notes stay"}};
+      int c, t, k, q;
+      for (c = 0; c < 4; c++) {
+          int note[4], lost = 0, others = 0, after = 0;
+          demo(3); st.active_trk = 7;
+          { SeqPat *p = seq_edit_pat(3); int first = 0;
+            for (q = 0; q < SQ_NSTEP && !first; q++) { const SeqStep *x = seq_step_get(p, 7, (uint8_t)q); first = x && (x->flags & SQF_NOTE) ? x->notes[0] : 0; }
+            if (H[c].mono) p->trk[7].vmode = VMODE_MONO;
+            seq_commit_pat(3);
+            CHECK(first, "(the pattern's JUNO track has steps)");
+            for (k = 0; k < H[c].n; k++) note[k] = H[c].notes[k] ? H[c].notes[k] : first - 1; }
+          for (k = 0; k < H[c].n; k++) eng_post_note(1, note[k], 100, 0);
+          turn(4, 10);
+          for (t = 0; t < 1400; t++) {                   /* 8 s: four bars */
+              turn(1, 10);
+              for (k = 0; k < H[c].n; k++) {
+                  int has = 0;
+                  for (i = 0; i < NVOICE; i++)
+                      has |= voices[i].stage && voices[i].stage != 4 && voices[i].gate && voices[i].seq != 2 && voices[i].note == note[k];
+                  lost += !has;
+              }
+              for (i = 0; i < NVOICE; i++)
+                  others += voices[i].stage && voices[i].gate && voices[i].seq == 2 && PART_INST(voices[i].part) == MACH_JUNO;
+          }
+          printf("  held %d: %d turns without one of them, %d turns of the pattern's own\n", H[c].n, lost, others);
+          CHECK(!lost, H[c].what);
+          CHECK(H[c].n == 4 || H[c].mono ? !others : others > 100, "and the pattern has the voices that are left");
+          for (k = 0; k < H[c].n; k++) eng_post_note(0, note[k], 0, 0);
+          for (t = 0; t < 700; t++) {
+              turn(1, 10);
+              for (i = 0; i < NVOICE; i++)
+                  after += voices[i].stage && voices[i].gate && voices[i].seq == 2 && PART_INST(voices[i].part) == MACH_JUNO;
+          }
+          CHECK(after > 100, "let go, and the pattern plays its chords again");
+      } }
     { double was = -1; int ok = h1_taper(0.0f) == 0.0f && fabs(h1_taper(1.0f) - 1.0) < 1e-3;
       for (i = 1; i <= 100; i++) { double g = 20 * log10(h1_taper(i * 0.01f)); if (i > 3 && fabs(g - was - 0.4) > 0.02) ok = 0; was = g; }
       CHECK(ok, "MASTER: 0.4 dB a click all the way, silent only at 0"); }

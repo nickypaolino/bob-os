@@ -145,9 +145,15 @@ static uint32_t load_t;
 
 static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
+#define V_SEQ 2
 /* A JUNO voice takes 6% of a core and its track's bus 3 or 8, a drum 3 to 22: the JUNO's go first, what is dying away,
- * then the oldest, and one stays */
+ * then the pattern's oldest, then a hand's, and one stays */
 #define JUNO_LOAD 4.0f                           /* what one more adds to the load, the two cores sharing (measured) */
+/* A key holds it: a live one, or one on a sequencer page (those come as the sequencer's: V_SEQ) */
+static APART int by_hand(const Voice *v)
+{
+    return v->stage && v->stage != 4 && v->gate && (v->seq != V_SEQ || ui_seq_note_held(v->part, v->trk & 7, v->note));
+}
 static APART int juno_pick(void)
 {
     int i, n = 0, best = -1, br = 9;
@@ -158,7 +164,7 @@ static APART int juno_pick(void)
         f32 k;
         if (!v->stage || sq_drum_cut[i] || PART_INST(v->part) != MACH_JUNO) continue;
         n++;
-        r = v->stage == 4 ? 0 : 1;
+        r = v->stage == 4 ? 0 : 1 + by_hand(v);
         k = r ? -(f32)(stamp_ctr - v->stamp) : eng_voice_level(i);
         if (r < br || (r == br && k < bk)) { br = r; bk = k; best = i; }
     }
@@ -433,7 +439,6 @@ static int is_hat_track(const SeqTrack *tr)
     return 0;
 }
 
-#define V_SEQ 2
 static int8_t fire_slide = -1;                   /* a step being played: its SLIDE; -1: a hand's note */
 
 static uint8_t fire_acc;                         /* and its ACCENT */
@@ -519,6 +524,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     int vmode = (seq == V_SEQ) ? (int)tr->vmode : (int)tr->vmode;
     int smp_drum = (inst == MACH_DT_SMP) ? dtsmp_sample_is_drum(sample) : 1;
     int drum_bus = (inst != tr->inst ? (int)mach_meta[inst].def_drum_bus : (int)tr->drum_bus) && smp_drum;
+    const int hand = seq != V_SEQ || ui_seq_note_held(part, t, note);
     uint8_t vt = (seq == V_SEQ) ? (uint8_t)(VT_SEQ | t) : (uint8_t)t;
     Voice *v = 0;
     f32 was;
@@ -539,6 +545,13 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         vmode = VMODE_MONO;
     else if (!drum_bus && opt[OPT_VOICE] == VOICE_LEGATO)
         vmode = VMODE_MONO_LEGATO;
+
+    /* What a hand holds on a JUNO stays the hand's: the pattern doesn't take the same note over, nor cut it in MONO */
+    if (juno && !hand)
+        for (i = 0; i < NVOICE; i++)
+            if (by_hand(&voices[i]) && (voices[i].trk & 7u) == (uint8_t)t && PART_INST(voices[i].part) == MACH_JUNO &&
+                (vmode != VMODE_POLY || voices[i].note == (uint8_t)note))
+                return;
 
     /* T3 -> T4 Choke Group: strictly between hats so T3 hat never chokes PERC on T4 */
     if ((pat->choke_flags & 1u) && t == 2 && is_hat_track(tr) && is_hat_track(&pat->trk[3])) {
@@ -644,8 +657,9 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
             for (i = 0; i < NVOICE && !v; i++)
                 if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && voices[i].note == note)
                     v = &voices[i];
-            if (juno) {                          /* 4 notes (fewer when time is short): the quietest released one goes, else the oldest */
-                int jt_n = 0, ja_n = 0, all, full = -juno_room();
+            if (juno) {                          /* 4 notes (fewer when time is short): the quietest released one goes, else the
+                                                  * pattern's oldest, else a hand's; but a held one never for the pattern's */
+                int jt_n = 0, ja_n = 0, all, full = -juno_room(), best_h = 2, kept = 0;
                 for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO) {
                         ja_n++;
@@ -665,10 +679,16 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                         }
                     for (i = 0; i < NVOICE && best_e > 900.0f; i++)
                         if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && !(full >= 0 && sq_drum_cut[i]) &&
-                            (all || (voices[i].trk & 7u) == (uint8_t)t) && voices[i].stamp < best_st) {
-                            best_st = voices[i].stamp;
-                            v = &voices[i];
+                            (all || (voices[i].trk & 7u) == (uint8_t)t)) {
+                            const int h = by_hand(&voices[i]);
+                            if (h && !hand) { kept = 1; continue; }
+                            if (h < best_h || (h == best_h && voices[i].stamp < best_st)) {
+                                best_h = h;
+                                best_st = voices[i].stamp;
+                                v = &voices[i];
+                            }
                         }
+                    if (!v && kept) return;      /* (the hands have them all) */
                 }
             }
             /* Per-track 8-voice poly cap: steal quietest releasing or oldest voice ON THIS TRACK first */
@@ -1446,7 +1466,8 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             for (t = 0; t < NVOICE; t++) {
                 Voice *pv = &voices[t];
                 if (pv->stage && pv->seq == V_SEQ && (pv->trk & 7u) == ev->trk &&
-                    pv->note == sq_prev_note[ev->trk] - 1 && eng_voice_level(t) > 0.02f) {
+                    pv->note == sq_prev_note[ev->trk] - 1 && eng_voice_level(t) > 0.02f &&
+                    !(PART_INST(pv->part) == MACH_JUNO && by_hand(pv))) {
                     int k;
                     pv->target = (f32)note;
                     pv->glide = 1;
