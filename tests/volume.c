@@ -9,6 +9,7 @@
 #include <sys/wait.h>
 #include "../core/internal.h"
 #include "../core/seq.h"
+#include "../core/ui_seq.h"
 #include "../core/h1.h"
 #include "../app/pot.h"
 
@@ -226,9 +227,9 @@ int main(void)
     CHECK(vol() == 93 && h1_page() == PG_HOME && tempo() == t0, "HOME SELECT adjusts track volume directly (D4)");
     tap(H1_BTN_FX); go(10);
     h1_control(H1_ENC_SELECT, &lo, &hi, &name, 0);
-    CHECK(name && !strcmp(name, "VOLUME"), "on FX page: SELECT is VOLUME");
+    CHECK(name && !strcmp(name, "TRACK VOL"), "on PUMP: SELECT is TRACK VOL");
     h1_encoder(H1_ENC_SELECT, -3); go(20);
-    CHECK(vol() == 90 && h1_page() == PG_FX, "on FX page: SELECT adjusts volume and stays on page");
+    CHECK(vol() == 90 && ui_seq_mode() == UISQ_SIDE, "on PUMP: SELECT adjusts volume and stays on page");
     tap(H1_BTN_HOME);
 
     /* ---- Clamping & slider control ---- */

@@ -220,7 +220,11 @@ SMALL uint8_t ui_seq_orig(int k) { return k >= 0 && k < 4 ? orig_val[k] : 0u; }
 SMALL uint8_t ui_seq_act(int trk) { return trk >= 0 && trk < SQ_NTRK ? act_ttl[trk] : 0u; }
 SMALL uint8_t ui_seq_pat(void) { return seq_playing() ? seq_cur_pat() : uisq.pat; }
 SMALL void ui_seq_edit_used(void) { if (edit_down) edit_down = 2; }
-SMALL void ui_seq_cancel_side_home(void) { side_from_home = 0; }
+SMALL void ui_seq_cancel_side_home(void)         /* FX was held for a punch-in: PUMP, opened by the press, goes again */
+{
+    if (side_from_home && uisq.mode == UISQ_SIDE) { uisq.mode = UISQ_NONE; away = 0; }
+    side_from_home = 0;
+}
 SMALL uint32_t ui_seq_away_lane_leds(uint32_t *hits, uint32_t *bk_mask)
 {
     if (hits) *hits = 0u;
@@ -764,7 +768,7 @@ static void draw_tracks(const UiSeqView *v)
 {
     const SeqPat *pat = seq_live_pat(v->pat);
     const SeqTrack *sel = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
-    char s0[10], s1[10], s2[10], s3[10];
+    char s0[10], s1[10];
     int t;
     draw_header(v, "TRACKS", h1_algo_name(sel->inst, sel->algo));
     g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
@@ -786,9 +790,7 @@ static void draw_tracks(const UiSeqView *v)
     }
     u_puti(s0, sel->level);
     u_puti(s1, sel->pan);
-    u_puti(s2, sel->rev_send);
-    u_puti(s3, sel->del_send);
-    draw_strip4("LEVEL", s0, "PAN", s1, "SPACE", s2, "ECHO", s3);
+    draw_strip4("LEVEL", s0, "PAN", s1, "", "", "", "");   /* (K3 and K4 wait for the new effects' sends) */
 }
 
 static void draw_euclid(const UiSeqView *v)
@@ -970,7 +972,7 @@ static void draw_chain(const UiSeqView *v)
     draw_strip4("SLOT", s0, "PAT", s1, "REP", s2, "MODE", s3);
 }
 
-static const char *const FX_PILLS[3] = {"FX", "PUMP", "MASTER"};
+static const char *const FX_PILLS[2] = {"PUMP", "MASTER"};
 static const char *const HPF_LBL[5]  = {"OFF", "60HZ", "90HZ", "120HZ", "160HZ"};
 static const char *const SC_CURVE_LBL[4] = {"SOFT", "PUNCH", "HARD", "FLAT"};
 
@@ -1053,7 +1055,7 @@ static void draw_side(const UiSeqView *v)
         if (side_gr_pk < 0.0f) side_gr_pk = 0.0f;
     }
     draw_header(v, "PUMP", hdr);
-    ui_draw_pills(27.0f, FX_PILLS, 3, 1);
+    ui_draw_pills(27.0f, FX_PILLS, 2, 0);
 
     /* 1. Left Top: Compacted Ducking Scope (x=12..144, y=50..140, 132x90) */
     {
@@ -1183,7 +1185,7 @@ static void draw_master(const UiSeqView *v)
     }
 
     draw_header(v, "MASTER BUS", ch->master_glue > 0u ? "COMP ON" : "COMP OFF");
-    ui_draw_pills(27.0f, FX_PILLS, 3, 2);
+    ui_draw_pills(27.0f, FX_PILLS, 2, 1);
 
     /* 1. Left Top: Bus Comp Transfer Curve (x=12..114, y=52..134, 102x82) */
     {
@@ -1546,11 +1548,9 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     }
     if (!down && page_down == (uint8_t)(btn + 1)) {
         page_down = 0;
-        if (btn == H1_BTN_FX && uisq.mode == UISQ_MASTER && side_from_home) {
-            uisq.mode = UISQ_NONE;
-            away = 0;
-            side_from_home = 0;
-            return 3;
+        if (btn == H1_BTN_FX && !away && (uisq.mode == UISQ_SIDE || uisq.mode == UISQ_MASTER)) {
+            uisq.mode = uisq.mode == UISQ_SIDE ? UISQ_MASTER : UISQ_SIDE;
+            return 1;                            /* (let go: FX held for a punch-in stays on its page) */
         }
         return 2;
     }
@@ -1594,10 +1594,6 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         fill_down = 1;
         seq_set_fill(1);
         page_down = H1_BTN_ARP + 1;
-        return 1;
-    }
-    if (btn == H1_BTN_FX && uisq.mode == UISQ_SIDE) {
-        uisq.mode = UISQ_MASTER;
         return 1;
     }
     if (btn == H1_BTN_FX || btn == H1_BTN_ENV || btn == H1_BTN_LFO || btn == H1_BTN_GLO) {
@@ -2542,10 +2538,7 @@ SMALL int ui_seq_encoder(int enc, int d)
                                                            : h1_ui_step_snap(enc, (int)tr->level, d, 0, 100, coarse, PCT_M, 5));
             else if (k == 1) tr->pan = (int8_t)(ctl_no_accel ? iclamp((int)tr->pan + d, -50, 50)
                                                              : h1_ui_step_snap(enc, (int)tr->pan, d, -50, 50, coarse, PAN_M, 5));
-            else if (k == 2) tr->rev_send = (uint8_t)(ctl_no_accel ? iclamp((int)tr->rev_send + d, 0, 100)
-                                                                   : h1_ui_step_snap(enc, (int)tr->rev_send, d, 0, 100, coarse, PCT_M, 5));
-            else tr->del_send = (uint8_t)(ctl_no_accel ? iclamp((int)tr->del_send + d, 0, 100)
-                                                       : h1_ui_step_snap(enc, (int)tr->del_send, d, 0, 100, coarse, PCT_M, 5));
+            else return 1;
             if (k == 0) seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
             return 1;
@@ -2736,11 +2729,11 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             TrackStrip strip = tr->strip;
             val = *h1_src_at(&strip, tr->inst, tr->algo, k); b = 100; nm = src_knob(tr, k); u_puti(d, val);
         } else if (uisq.mode == UISQ_TRACKS) {
-            static const char *const N[4] = {"LEVEL", "PAN", "SPACE", "ECHO"};
+            static const char *const N[4] = {"LEVEL", "PAN", "", ""};
             nm = N[k];
-            val = k == 0 ? tr->level : k == 1 ? tr->pan : k == 2 ? tr->rev_send : tr->del_send;
+            val = k == 0 ? tr->level : k == 1 ? tr->pan : 0;
             if (k == 1) { a = -50; b = 50; }
-            u_puti(d, val);
+            if (k < 2) u_puti(d, val);
         } else if (uisq.mode == UISQ_TRIG) {
             /* P2-15: report exact TRIG tab K1..K4 labels/ranges instead of falling back to HOME machine knobs */
             const SeqStep *stp = seq_step_get(pat, uisq.trk, uisq.step);

@@ -38,19 +38,15 @@ int main(void)
     go(300);
     (void)bar; (void)a; (void)b; (void)n1;
 
-    /* ---- the PLAY page: FX ALL, MAX VOL, KEY VEL, TRANSP; LEDS SCALE (old LOOP/LAYERS retired D1) ---- */
+    /* ---- the PLAY page: K3 empty until the new effects, MAX VOL, KEY VEL, TRANSP; LEDS SCALE (old LOOP/LAYERS retired D1) ---- */
     tap(H1_BTN_HOME);
     tap(H1_BTN_GLO);
     tap(H1_BTN_GLO);
     CHECK(h1_page() == PG_PLAY, "GLO twice: PLAY");
     CHECK(opt[OPT_FX] == 1 && opt[OPT_MAXVOL] == 3 && !opt[OPT_KEYVEL] && opt[OPT_TRANS] == TRANS_MID,
           "PLAY as it starts: FX ALL, MAX VOL 70%, the rest at 0");
-    h1_encoder(H1_ENC_K3, -1);
-    CHECK(!opt[OPT_FX], "FX EACH");
-    st.ip[h1_instrument()].fx[0] = 37;
-    h1_encoder(H1_ENC_K3, 1);                    /* PLAY K3: FX ALL */
-    CHECK(opt[OPT_FX] == 1, "FX ALL");
-    CHECK(st.ip[COZY].fx[0] == 37 && st.ip[BONK].fx[0] == 37, "every instrument takes the FX in hand");
+    h1_encoder(H1_ENC_K3, -1); h1_encoder(H1_ENC_K3, 1); h1_encoder(H1_ENC_K3, -1);
+    CHECK(opt[OPT_FX] == 1, "PLAY K3 has nothing on it, and changes nothing");
     tap(H1_BTN_GLO); tap(H1_BTN_GLO); tap(H1_BTN_GLO); /* RESET: RESET | MAX VOL | (blank) | PERF */
     { int k; for (k = 0; k < 6; k++) { h1_encoder(H1_ENC_K2, -1); go(150); } } /* RESET K2: MAX VOL down to 10% */
     CHECK(h1_volume_cap() == 100, "MAX VOL 10%");
@@ -83,10 +79,6 @@ int main(void)
     }
     tap(H1_BTN_HOME);
     go(200);
-    tap(H1_BTN_FX);
-    h1_encoder(H1_ENC_K3, 3);
-    CHECK(st.ip[COZY].fx[2] == st.ip[KOI].fx[2] && st.ip[KOI].fx[2] == st.ip[h1_instrument()].fx[2],
-          "FX ALL: a change on the FX page goes to every instrument");
     tap(H1_BTN_HOME);
     go(200);
     inst(MACH_JUNO);                          /* Melodic machine honors KEY VEL (drum-bus locks to 127) */

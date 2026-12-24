@@ -100,9 +100,9 @@ int main(void)
     /* 8 stress: pattern D, everything up */
     pattern(3); btn(H1_BTN_PLAY); wait_ms(4000); CHECK(loud() > 0.03 && pk < 1.0, "pattern D plays (%.3f, peak %.2f)", loud(), pk);
     h1_button(H1_BTN_GLO, 1); wait_ms(60); btn(H1_BTN_EDIT); h1_button(H1_BTN_GLO, 0); wait_ms(60);
-    btn(H1_BTN_HOME); btn(H1_BTN_FX); turn(H1_ENC_K2, 60); turn(H1_ENC_K3, 60); wait_ms(4000); CHECK(pk <= 0.9001, "with ECHO and SPACE up the limiter holds (%.3f)", pk);
+    btn(H1_BTN_HOME); btn(H1_BTN_FX); key(WK[0]); btn(H1_BTN_FX); turn(H1_ENC_K1, 60); key(WK[0]); wait_ms(4000); CHECK(pk <= 0.9001, "with PUMP, GLUE and RUMBLE up the limiter holds (%.3f)", pk);
     btn(H1_BTN_HOME); key(BK[4]); for (i = 0; i < 40; i++) turn(H1_ENC_K1, i & 1 ? -30 : 30); CHECK(seq_playing(), "still plays");
-    btn(H1_BTN_HOME); btn(H1_BTN_FX); turn(H1_ENC_K2, -100); turn(H1_ENC_K3, -100); btn(H1_BTN_PLAY); btn(H1_BTN_HOME); wait_ms(6000); wait_ms(6000); wait_ms(500);
+    btn(H1_BTN_HOME); btn(H1_BTN_FX); key(WK[0]); btn(H1_BTN_FX); turn(H1_ENC_K1, -100); key(WK[0]); btn(H1_BTN_PLAY); btn(H1_BTN_HOME); wait_ms(6000); wait_ms(6000); wait_ms(500);
     CHECK(pk < 2e-3, "stopped and quiet (%.5f)", pk);
     /* 9 the safety sheet: from switch-on */
     h1_init(44118); wait_ms(500);

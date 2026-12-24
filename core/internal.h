@@ -103,7 +103,7 @@ typedef struct InstParams {
     uint8_t algo;                /* 0..SMP_COUNT-1 (M0) or 0..7 (M1..M8) */
     uint8_t env[4];              /* attack, decay, release, drive (v12) / ADSR (pre-v12) */
     uint8_t lfo[4];              /* wave, speed, depth, dest */
-    uint8_t fx[4];               /* echo, time, space, tone */
+    uint8_t fx[4];               /* the FX page's four (none now: kept in the songs for what comes) */
     uint8_t arp[4];              /* mode, rate, range, gate */
     uint8_t mix[3];              /* [IP_CUT] 0..100: attenuation (vol = 100 - mix[0]) */
 } InstParams;
@@ -413,12 +413,8 @@ void eng_master_open(int on);
 uint8_t *eng_master_fx(void);
 void eng_master_fx_sync(int slot, uint8_t val);
 void ui_seq_sync_pat_from_song(uint8_t pat);
-void eng_track_send(int trk, int which, f32 level);
 f32 eng_sc_gr(void);
 f32 fx_sc_mix(void);
-void fx_set_dry_tap(const f32 *m);
-void fx_space_freeze_set(int on);
-void fx_echo_throw_set(int on);
 void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain);
 void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx);
 f32 fx_glue_gr(void);
@@ -453,7 +449,7 @@ void ui_oled_pulse_hdr(void);
 void ui_oled_tick_pulse(f32 dt);
 enum { AMP_IS_STRIP = -1, AMP_IS_303 = -2 };    /* ui_draw_fltr_amp_canvas's sus: 0..100 is the JUNO's SUSTAIN */
 
-typedef enum { BAY_UNIPOLAR = 0, BAY_BIPOLAR = 1, BAY_STEPPED = 2 } UiBayKind;
+typedef enum { BAY_UNIPOLAR = 0, BAY_BIPOLAR = 1, BAY_STEPPED = 2, BAY_EMPTY = 3 } UiBayKind;
 typedef struct {
     UiBayKind kind;
     f32       val;      /* UNIPOLAR: 0..1; BIPOLAR: -1..+1; STEPPED: step index (0..n_steps-1) */

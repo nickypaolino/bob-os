@@ -983,6 +983,7 @@ SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 i
         const UiParamBay *sp = &specs[col];
         f32 x = BX[col];
         int hi = (col == active_knob);
+        if (sp->kind == BAY_EMPTY) continue;     /* a knob with nothing on it */
         o_box(x, by, bw, bh, hi ? 1.5f : 1.0f, (hi ? 0.92f : 0.42f) * intro);
         if (hi)
             g_rect(x + 14.0f, by + 2.0f, bw - 28.0f, 2.0f, intro);

@@ -68,20 +68,6 @@ static void pump(int amt, int trig, int len, int shape)
     ch->sc[0] = (uint8_t)amt; ch->sc[1] = (uint8_t)trig; ch->sc[2] = (uint8_t)len; ch->sc[3] = (uint8_t)shape;
     seq_chain_commit();
 }
-/* the master FX page, by its own knobs: TONE ECHO SPACE TIME */
-static void fx(int echo, int space)
-{
-    uint8_t m[5];
-    btn(H1_BTN_HOME); btn(H1_BTN_FX);
-    CHECK(ui_page() == PG_FX, "FX opens the FX page");
-    h1_encoder(H1_ENC_K2, -100); h1_encoder(H1_ENC_K2, -100);
-    h1_encoder(H1_ENC_K3, -100); h1_encoder(H1_ENC_K3, -100);
-    if (echo)  { h1_encoder(H1_ENC_K2, 100); h1_encoder(H1_ENC_K2, 100); }
-    if (space) { h1_encoder(H1_ENC_K3, 100); h1_encoder(H1_ENC_K3, 100); }
-    wait_ms(400);
-    eng_master_get(m); (void)m;
-    btn(H1_BTN_HOME);
-}
 /* tail level 350..900 ms after one hit on track t, as heard at the output */
 static double tail(int t)
 {
@@ -184,20 +170,7 @@ static void sheet(void)
     CHECK(level_now(2000) > 0.004, "sheet 2C: the beat plays");
     for (i = 0; i < 8; i++) { key(BK[i]); CHECK(st.active_trk == i && ui_seq_mode() == UISQ_GRID, "sheet 2C: BK%d while playing", i + 1); }
     for (i = 3; i < 8; i++) { int k, on = 0; for (k = 0; k < 16; k++) { const SeqStep *x = seq_step_get(seq_live_pat(0), i, (uint8_t)k); on += x && (x->flags & SQF_NOTE); } CHECK(on == 0, "sheet 2C: nothing recorded on T%d (%d)", i + 1, on); }
-    /* 2 effects on the beat alone: stop, and listen to what is left */
-    btn(H1_BTN_HOME); btn(H1_BTN_FX);
-    CHECK(ui_page() == PG_FX, "sheet 3A: FX page");
-    a = level_now(4000);
-    h1_encoder(H1_ENC_K2, 100); h1_encoder(H1_ENC_K2, 100); wait_ms(2000); e = level_now(4000);
-    btn(H1_BTN_PLAY); wait_ms(700); b_ = level_now(500);
-    CHECK(b_ > 5e-4, "sheet 3A: ECHO rings on after stop (%.5f)", b_);
-    h1_encoder(H1_ENC_K2, -100); h1_encoder(H1_ENC_K2, -100); wait_ms(3000);
     btn(H1_BTN_PLAY);
-    h1_encoder(H1_ENC_K3, 100); h1_encoder(H1_ENC_K3, 100); wait_ms(3000);
-    btn(H1_BTN_PLAY); wait_ms(700); b_ = level_now(500);
-    CHECK(b_ > 5e-4, "sheet 3B: SPACE rings on after stop (%.5f)", b_);
-    h1_encoder(H1_ENC_K3, -100); h1_encoder(H1_ENC_K3, -100); wait_ms(3000);
-    (void)e; (void)a;
     /* 3 PUMP with a held chord */
     btn(H1_BTN_HOME); btn(H1_BTN_GLO); btn(H1_BTN_GLO);
     CHECK(ui_page() == PG_PLAY, "sheet 3A: GLO twice is PLAY");
@@ -208,8 +181,8 @@ static void sheet(void)
     wait_ms(1500);
     CHECK(level_now(1000) > 0.002, "sheet 3A: the note keeps sounding on T6");
     btn(H1_BTN_PLAY);
-    btn(H1_BTN_FX); btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_SIDE, "sheet 3B: FX twice is PUMP");
+    btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "sheet 3B: FX is PUMP");
     key(WKEY[0]);
     CHECK(seq_chain_live()->sc[0] == 80u, "sheet 3B: W1 is PUMP ON, 80%%");
     wait_ms(300);
@@ -267,25 +240,6 @@ int main(void)
     int t, p, i, b;
     sheet();
 
-    /* 1. Effects on drums alone, PUMP off and PUMP on, every drum track */
-    for (p = 0; p < 2; p++) {
-        double dry[4], echo[4], space[4];
-        fresh();
-        { SeqPat *ep = seq_edit_pat(0);
-          for (t = 0; t < 4; t++) { ep->trk[t].strip.src[3] = t == 2 ? 38 : 20; ep->trk[t].rev_send = 0; ep->trk[t].del_send = 0; ep->trk[t].strip.amp[1] = 30; }
-          seq_commit_pat(0); }
-        if (p) pump(70, PUMP_KICK, 40, 1);
-        fx(0, 0);   for (t = 0; t < 4; t++) dry[t]   = tail(t);
-        fx(1, 0);   for (t = 0; t < 4; t++) echo[t]  = tail(t);
-        fx(0, 1);   for (t = 0; t < 4; t++) space[t] = tail(t);
-        for (t = 0; t < 4; t++) {
-            printf("  pump %d T%d tail: dry %.6f echo %.6f space %.6f\n", p, t + 1, dry[t], echo[t], space[t]);
-            CHECK(echo[t]  > dry[t] * 3.0 + 2e-4, "ECHO is heard on drum track %d (pump %d)", t + 1, p);
-            CHECK(space[t] > dry[t] * 3.0 + (t == 2 ? 1e-5 : 2e-4),  /* SPACE is dark: a hat leaves little */
-                  "SPACE is heard on drum track %d (pump %d)", t + 1, p);
-        }
-    }
-
     /* 2. PUMP: how often it dips, against the trigger, and drums are never ducked */
     for (p = 0; p < 4; p++) {
         static const int WANT[4] = {8, 16, 4, 3};    /* dips in 4 s at 120 BPM; T1 has 1.5 hits a bar here */
@@ -315,7 +269,6 @@ int main(void)
         double a[2], s[2];
         for (p = 0; p < 2; p++) {
             fresh();
-            fx(0, 0);
             pump(p ? 100 : 0, PUMP_EIGHTH, 100, 3);
             btn(H1_BTN_PLAY);
             wait_ms(300);
@@ -335,11 +288,11 @@ int main(void)
 
     /* 3. BK1..BK8 pick tracks on every screen, playing or not, and make no sound */
     for (p = 0; p < 2; p++) {
-        static const int PAGES[10][3] = {
-            {H1_BTN_HOME, 1, UISQ_NONE}, {H1_BTN_FX, 1, UISQ_NONE}, {H1_BTN_FX, 2, UISQ_SIDE}, {H1_BTN_FX, 3, UISQ_MASTER},
+        static const int PAGES[9][3] = {
+            {H1_BTN_HOME, 1, UISQ_NONE}, {H1_BTN_FX, 1, UISQ_SIDE}, {H1_BTN_FX, 2, UISQ_MASTER},
             {H1_BTN_ENV, 1, UISQ_NONE}, {H1_BTN_LFO, 1, UISQ_NONE}, {H1_BTN_SEQ, 1, UISQ_GRID}, {H1_BTN_SEQ, 2, UISQ_EUCLID},
             {H1_BTN_SEQ, 3, UISQ_CHAIN}, {H1_BTN_ARP, 1, UISQ_NONE}};
-        for (i = 0; i < 10; i++) {
+        for (i = 0; i < 9; i++) {
             fresh();
             if (p) btn(H1_BTN_PLAY);
             for (b = 0; b < PAGES[i][1]; b++) btn(PAGES[i][0]);
@@ -408,7 +361,6 @@ int main(void)
         double e[2];
         for (i = 0; i < 2; i++) {
             fresh();
-            fx(0, 0);
             { SeqPat *ep = seq_edit_pat(0); ep->trk[0].strip.src[3] = 15; ep->trk[0].strip.amp[1] = 20; seq_commit_pat(0); }
             { SeqChain *ch = seq_chain_work(); ch->rumble = i ? 80 : 0; ch->rumble_tail = 80; seq_chain_commit(); }
             pump(p ? 80 : 0, PUMP_KICK, 40, 1);

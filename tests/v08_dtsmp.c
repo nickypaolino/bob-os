@@ -566,20 +566,6 @@ int main(void)
                   "P1-1: T3 hat does NOT choke PERC TOM on T4, but still chokes 909 OH on T4");
         }
 
-        /* P2-12: FX edits made while stopped survive pressing PLAY */
-        {
-            h1_init(44100);
-            seq_play(1); render_peak_and_dc(4, 0, 0);
-            seq_play(0); render_peak_and_dc(4, 0, 0);
-            h1_button(H1_BTN_FX, 1); h1_button(H1_BTN_FX, 0);
-            h1_control_set(H1_ENC_K2, 85); /* ECHO = 85 while stopped */
-            seq_play(1); render_peak_and_dc(2, 0, 0);
-            {
-                int ev = h1_control(H1_ENC_K2, 0, 0, 0, 0);
-                CHECK(ev == 85, "P2-12: FX ECHO edit while stopped persists after PLAY");
-            }
-            seq_play(0);
-        }
 
         /* P2-13: MASTER GLUE engages on factory pattern B and SC HPF 160 Hz reduces GR vs OFF */
         {

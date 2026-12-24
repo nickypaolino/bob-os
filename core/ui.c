@@ -34,8 +34,9 @@ static const char *const O_BEND[]    = {"OFF", "2", "12"};
 static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[]  = {"AUTO", "FAST", "SAFE"};
 static const char *const O_LEDS[]    = {"PLAYED", "SCALE", "NO BEAT", "ALL LO", "ALL MED", "ALL HI"};
-static const char *const O_FXALL[]   = {"EACH", "ALL"};
+static const char *const O_NONE[]    = {""};        /* (a knob with nothing on it; OPT_FX waits for the new effects) */
 static const char *const O_MAXVOL[]  = {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "OFF"};
+static uint8_t no_knob;
 static const char *const O_KEYVEL[]  = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO"};
 static const char *const O_RECSTART[]= {"KEY", "PLAY"};
@@ -59,7 +60,7 @@ const PageDef pages[NPAGE] = {
     {"SET",    {{"ANIM", PK_ENUM, 1, 0, 0, O_ONOFF_R}, {"SCREEN", PK_ENUM, 2, 0, 0, O_SCREEN},
                 {"LEDS", PK_ENUM, 5, 0, 0, O_LEDS}, {"BRIGHT", PK_PCT, 100, 20, 0, 0}}},
     {"PLAY",   {{"GLIDE", PK_PCT, 100, 0, 0, 0}, {"HOLD", PK_ENUM, 2, 0, 0, O_HOLD},
-                {"FX", PK_ENUM, 1, 0, 0, O_FXALL}, {"VOICE", PK_ENUM, 2, 0, 0, O_VOICE}}},
+                {"", PK_ENUM, 0, 0, 0, O_NONE}, {"VOICE", PK_ENUM, 2, 0, 0, O_VOICE}}},
     {"RST",    {{"RESET", PK_ENUM, 3, 0, 0, O_RESET}, {"MAX VOL", PK_ENUM, 10, 0, 0, O_MAXVOL},
                 {"REC ST", PK_ENUM, 1, 0, 0, O_RECSTART}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"FILTER", {{"CUTOFF", PK_PCT, 100, 0, 0, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},
@@ -152,7 +153,7 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_GLO:   return i == 3 ? &st.seq[5] : &st.glo[i & 3];
     case PG_MIDI:  return &opt[i & 3];
     case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
-    case PG_PLAY:  return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &opt[OPT_FX] : &opt[OPT_VOICE];
+    case PG_PLAY:  return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &no_knob : &opt[OPT_VOICE];
     case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_MAXVOL] : i == 2 ? &opt[OPT_RECSTART] : &perf_on;
     default:       return &ts->src[i & 3];
     }
@@ -367,6 +368,11 @@ static APART void seq_page(int btn)
 {
     int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_FLTR : btn == H1_BTN_LFO ? PG_LFO :
              btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
+    if (btn == H1_BTN_FX) {
+        ui_seq_open_side(0);
+        page = PG_HOME;
+        return;
+    }
     if (ui_seq_away() && btn == H1_BTN_GLO && is_glo_tab(page)) {
         int next = glo_tab_next(page);
         page = PG_HOME;
@@ -391,11 +397,6 @@ static APART void seq_page(int btn)
         return;
     }
     if (ui_seq_away() && page == pg) {
-        if (btn == H1_BTN_FX) {
-            ui_seq_open_side(0);
-            page = PG_HOME;
-            return;
-        }
         ui_seq_return();
         page = PG_HOME;
         return;
@@ -712,14 +713,7 @@ SMALL void h1_button(int btn, int down)
         {
             int r = ui_seq_button(btn, 0, btn_held);
             if (!was && ui_seq_active()) page = PG_HOME;
-            if (r == 3) {
-                if (!(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
-                    int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_FLTR :
-                             btn == H1_BTN_LFO ? PG_LFO : btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
-                    page = PG_HOME;
-                    open_page(pg);
-                }
-            } else if (r == 2 && btn_fired[btn] == 4 &&
+            if (r == 2 && btn_fired[btn] == 4 &&
                        !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
                 seq_page(btn);
             }
@@ -852,14 +846,9 @@ SMALL void h1_button(int btn, int down)
     }
     switch (btn) {
     case H1_BTN_FX:
-        if (page == PG_FX && ui_seq_mode() == UISQ_NONE) {
-            fx_from = PG_FX; fx_opened = 1;
-            ui_seq_open_side(1);
-            page = PG_HOME;
-        } else {
-            fx_from = (uint8_t)page; fx_opened = 1;
-            open_page(PG_FX);
-        }
+        fx_from = (uint8_t)page; fx_opened = 1;  /* PUMP, then MASTER (PG_FX waits for the new effects: nothing opens it) */
+        ui_seq_open_side(1);
+        page = PG_HOME;
         break;
     case H1_BTN_SEL:                             /* Pure TRACKS toggle (V07 D1 / V08 Section 2.3) */
         ui_seq_open_tracks(1);
@@ -1469,7 +1458,10 @@ static SMALL void draw_page(void)
             spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
             bays[i].base_val = -1.0f;
             bays[i].n_steps = 0;
-            if (pm->show_off < 0) {
+            if (!pm->name[0]) {
+                bays[i].kind = BAY_EMPTY;
+                bays[i].val = 0.0f;
+            } else if (pm->show_off < 0) {
                 bays[i].kind = BAY_BIPOLAR;
                 bays[i].val = clampf((tgt - 0.5f) * 2.0f, -1.0f, 1.0f);
             } else if (pm->kind == PK_ENUM || (pm->kind == PK_INT && (pm->max - pm->min) <= 8)) {

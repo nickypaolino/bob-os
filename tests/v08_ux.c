@@ -305,8 +305,8 @@ int main(int argc, char **argv)
     CHECK(ui_seq_mode() == UISQ_SONG, "SAVE opens SONGS");
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from SONGS lands on GRID");
-    tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx2 opens SIDE");
+    tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "FX opens SIDE");
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from SIDE lands on GRID");
     tap_btn(H1_BTN_EDIT);
@@ -542,8 +542,8 @@ int main(int argc, char **argv)
     CHECK(h1_key_leds_ulow() >> BK[10] & 1u, "BK11 glows on HOME");
     { uint32_t n0 = h1_voices_active(); tap_key(BK[10]); CHECK(h1_voices_active() <= n0, "BK11 sounds nothing on HOME"); }
     CHECK(st.chromatic == 1u && (h1_key_leds_hi() >> BK[10] & 1u), "BK11 turns CHRM on from HOME, and is lit");
-    { static const uint8_t PGB[4] = {H1_BTN_ENV, H1_BTN_LFO, H1_BTN_FX, H1_BTN_ARP}; int q;
-      for (q = 0; q < 4; q++) {
+    { static const uint8_t PGB[3] = {H1_BTN_ENV, H1_BTN_LFO, H1_BTN_ARP}; int q;
+      for (q = 0; q < 3; q++) {
           tap_btn(H1_BTN_HOME); tap_btn(PGB[q]);
           if (ui_seq_active()) continue;
           tap_key(BK[10]); CHECK(st.chromatic == 0u, "BK11 turns CHRM off on the other pages");
@@ -792,23 +792,9 @@ int main(int argc, char **argv)
         seq_commit_pat(0);
     }
 
-    /* Pill 1: FX 4-Bay Segmented Console */
+    /* Pill 1: PUMP — four knobs, W1 on/off, W2 trigger, BK1..BK8 pick tracks */
     tap_btn(H1_BTN_FX);
-    CHECK(ui_page() == PG_FX && ui_seq_mode() == UISQ_NONE, "Wave 1.2: FXx1 opens FX");
-    h1_encoder(H1_ENC_K1, 18); step_ms(16);      /* TONE +18 (bipolar) */
-    h1_encoder(H1_ENC_K2, 52); step_ms(16);      /* ECHO 52% (unipolar, active focus!) */
-    h1_encoder(H1_ENC_K3, 38); step_ms(16);      /* SPACE 38% (unipolar) */
-    h1_encoder(H1_ENC_K2, 0);  step_ms(16);
-    if (outdir) { snprintf(path, sizeof path, "%s/v08_fx.ppm", outdir); dump_ppm(path); }
-    /* Reset screenshot ECHO/SPACE to 0 so downstream zero-pop & dry rumble tests aren't fed stale delay tails */
-    h1_encoder(H1_ENC_K2, -100); step_ms(16);
-    h1_encoder(H1_ENC_K3, -100); step_ms(16);
-    /* Reset FX back to clean 0 */
-    h1_encoder(H1_ENC_K1, -18); h1_encoder(H1_ENC_K2, -52); h1_encoder(H1_ENC_K3, -38); step_ms(16);
-
-    /* Pill 2: PUMP — four knobs, W1 on/off, W2 trigger, BK1..BK8 pick tracks */
-    tap_btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx2 opens PUMP");
+    CHECK(ui_seq_mode() == UISQ_SIDE && ui_page() == PG_HOME, "FX opens PUMP");
     CHECK(seq_chain_live()->sc[0] == 0u, "PUMP starts at 0");
     {
         SeqChain before = *seq_chain_live();
@@ -841,9 +827,9 @@ int main(int argc, char **argv)
     step_ms(220);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_pump.ppm", outdir); dump_ppm(path); }
 
-    /* Pill 3: MASTER BUS (Option A + W1 key badge inside RUMBLE box) */
+    /* Pill 2: MASTER BUS (Option A + W1 key badge inside RUMBLE box) */
     tap_btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_MASTER, "Wave 1.2: FXx3 cycles SIDE -> MASTER");
+    CHECK(ui_seq_mode() == UISQ_MASTER, "FXx2 is MASTER");
     h1_encoder(H1_ENC_K1, 20); step_ms(16);      /* K1 -> GLUE */
     h1_encoder(H1_ENC_K2, 1);  step_ms(16);      /* K2 -> SC HPF (2->3 = 120HZ) */
     tap_key(WKEY[0]);          step_ms(220);     /* W1 -> RUMBLE ON (55%), wait past flash */
@@ -852,9 +838,18 @@ int main(int argc, char **argv)
           seq_chain_live()->rumble == 55u && seq_chain_live()->rumble_tail > 45u,
           "Wave 1.2: MASTER K1 GLUE, K2 SC HPF, W1 RUMBLE (55%), K4 TAIL all active");
     if (outdir) { snprintf(path, sizeof path, "%s/v08_master.ppm", outdir); dump_ppm(path); }
-    /* FXx4 -> wraps cleanly back to PG_FX (Pill 1) */
     tap_btn(H1_BTN_FX);
-    CHECK(ui_page() == PG_FX && ui_seq_mode() == UISQ_NONE, "Wave 1.2: FXx4 wraps MASTER -> FX cleanly");
+    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx3 is PUMP again");
+    /* FX held for a punch-in stays on the page it was held on, and goes back where it came from */
+    h1_button(H1_BTN_FX, 1); step_ms(30); tap_key(WKEY[1]); h1_button(H1_BTN_FX, 0); step_ms(30);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "a punch-in on PUMP stays on PUMP");
+    tap_btn(H1_BTN_HOME); tap_btn(H1_BTN_LFO);
+    h1_button(H1_BTN_FX, 1); step_ms(30); tap_key(WKEY[1]); h1_button(H1_BTN_FX, 0); step_ms(30);
+    CHECK(ui_page() == PG_LFO && ui_seq_mode() == UISQ_NONE, "a punch-in on LFO stays on LFO");
+    tap_btn(H1_BTN_HOME); tap_btn(H1_BTN_SEQ); tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE && ui_seq_active(), "FX from the GRID is PUMP");
+    tap_btn(H1_BTN_SEQ); CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "and SEQ goes back");
+    tap_btn(H1_BTN_HOME);
     /* Verify GLO SYS also renders cleanly with reusable 4-Bay Console */
     tap_btn(H1_BTN_GLO); step_ms(250);
     if (outdir) { snprintf(path, sizeof path, "%s/v08_glo.ppm", outdir); dump_ppm(path); }
@@ -866,7 +861,7 @@ int main(int argc, char **argv)
         f32 min_gr_pump = 1.0f, max_pop_dl = 0.0f;
         int32_t prev_l = 0;
         int bi, i;
-        tap_btn(H1_BTN_FX); tap_btn(H1_BTN_FX);  /* back to PUMP (80%) */
+        tap_btn(H1_BTN_FX);                      /* back to PUMP (80%) */
         step_ms(16);
         for (bi = 0; bi < 100; bi++) {
             h1_render(lr, 256);
@@ -894,7 +889,7 @@ int main(int argc, char **argv)
         }
         CHECK(max_pop_dl < 0.08f, "PUMP on, off, trigger and amount change mid-chord without a pop");
         eng_post(EV_PANIC, 1); step_ms(800);
-        /* Clean self-ducked RUMBLE test (even with MIX == 0%): audible sub pocket, strictly below kick energy */
+        /* RUMBLE on its own, from 0.56 s after the kick, when the kick has died away: heard, and well below the kick */
         tap_btn(H1_BTN_FX);                      /* MASTER */
         tap_key(WKEY[0]);                        /* RUMBLE OFF */
         step_ms(16);
@@ -904,7 +899,7 @@ int main(int argc, char **argv)
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) e_kick += (double)lr[i * 2] * (double)lr[i * 2];
         }
-        for (bi = 0; bi < 12; bi++) h1_render(lr, 256);
+        for (bi = 0; bi < 76; bi++) h1_render(lr, 256);
         for (bi = 0; bi < 32; bi++) {
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) e_dry += (double)lr[i * 2] * (double)lr[i * 2];
@@ -913,7 +908,7 @@ int main(int argc, char **argv)
         tap_key(WKEY[0]);                        /* RUMBLE ON (55%) */
         step_ms(16);
         eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 120);
-        for (bi = 0; bi < 32; bi++) h1_render(lr, 256);
+        for (bi = 0; bi < 96; bi++) h1_render(lr, 256);
         for (bi = 0; bi < 32; bi++) {
             h1_render(lr, 256);
             for (i = 0; i < 256; i++) e_rmb += (double)lr[i * 2] * (double)lr[i * 2];

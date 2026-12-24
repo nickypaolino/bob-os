@@ -2,7 +2,7 @@
 # h1's tests: the device app in fm1-base's host simulator (the platform simulated, the same app.c
 # and core as the firmware), then LAYERS (tests/layers.c), each algorithm's own knobs, the resets and a
 # step's eight notes (tests/knobs.c), each instrument's own volume and the volume ring (tests/volume.c),
-# what 0.2.2 adds (tests/v022.c), ECHO after a long time on (tests/echo.c), two cores (tests/cores.c), what is hidden in the pictures (tests/eggs.c) and the line drawing (tests/lines.c) on the core alone. The release workflow
+# what 0.2.2 adds (tests/v022.c), two cores (tests/cores.c), what is hidden in the pictures (tests/eggs.c) and the line drawing (tests/lines.c) on the core alone. The release workflow
 # runs this after the build; a failure stops it. (tests/stems.txt: the USB audio input's four stems, checked by tools/h1_stems.py)
 set -eu
 cd "$(dirname "$0")/.."
@@ -25,9 +25,6 @@ ASAN_OPTIONS=detect_leaks=0 build/h1knobs
 "${CC:-cc}" -std=c99 -O1 -g -ffp-contract=off -fsanitize=address,undefined -fno-sanitize=shift-base -fno-sanitize-recover=all -w \
     core/*.c tests/volume.c -o build/h1volume -lm
 ASAN_OPTIONS=detect_leaks=0 build/h1volume
-# ECHO the same after 25 minutes on as at start (issue #31: it went grainy the longer the unit was on)
-"${CC:-cc}" -std=c99 -O2 -ffp-contract=off -w core/*.c tests/echo.c -o build/h1echo -lm
-build/h1echo
 # two cores sound the same as one, to the bit (tests/cores.c: the second core is a thread)
 "${CC:-cc}" -std=c11 -O2 -ffp-contract=off -w core/*.c tests/cores.c -o build/h1cores -lm -lpthread
 build/h1cores > build/cores1.txt

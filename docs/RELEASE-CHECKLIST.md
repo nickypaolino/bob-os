@@ -56,7 +56,7 @@ below because the route differs:
 - [ ] PRESETS goes through all sixteen instruments. Each one draws, animates smoothly and
       sounds. Note any that stutter (KOI, URCHIN and BONK send the most pixels).
 - [ ] No crackle or dropouts with eight notes held on the heavy instruments (TWANG, BARD, KOI),
-      with ECHO and SPACE turned up.
+      with PUMP, GLUE and RUMBLE turned up.
 - [ ] MASTER goes from silent to full without clicks. Headphones and the speaker both play. The
       ring in the middle of the screen, marked GLOBAL, follows the knob and is gone a second after
       it stops; it does not come up by itself with the knob at rest.
