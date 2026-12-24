@@ -379,10 +379,12 @@ H1_RAM_DSP void rvb_mix(f32 *L, f32 *R)
     for (n = 0; n < CTRL; n++) { L[n] += rout[0][n]; R[n] += rout[1][n]; }
 }
 
+int rvb_rings(void) { return rq.has; }
+
 H1_RAM_DSP int rvb_open(void)
 {
     int n;
-    if (rvb_fed) for (n = 0; n < CTRL; n++) rvb_in[n] = 0.0f;
+    for (n = 0; n < CTRL; n++) rvb_in[n] = 0.0f;     /* (every block: rvb_job's low cut runs in place) */
     rvb_fed = 0u;
     return rq.cur != 0u;
 }

@@ -15,4 +15,5 @@ void rvb_mix(f32 *L, f32 *R);                    /* the return onto the mix */
 /* the master's FILTER (Drumtonic's): one knob, 50 is off, below it closes, above it thins out; RESO. Not saved yet */
 extern uint8_t mflt_knob[2];
 void mflt_block(f32 *L, f32 *R);
+int rvb_rings(void);                             /* it still sounds: not asleep */
 int rvb_open(void);                              /* the tracks may send; rvb_in is empty again */

@@ -2600,7 +2600,7 @@ static __attribute__((noinline)) H1_RAM_DSP void lim_block(f32 *L, f32 *R)
 static volatile uint32_t quiet_n, novoice_n;
 SMALL int eng_silent(void)
 {
-    return !eng_voices() && (quiet_n > (uint32_t)(SR * 0.5f) / CTRL || novoice_n > (uint32_t)(SR * 6.0f) / CTRL);
+    return !eng_voices() && (quiet_n > (uint32_t)(SR * 0.5f) / CTRL || novoice_n > (uint32_t)(SR * (rvb_rings() ? 20.0f : 6.0f)) / CTRL);   /* (SPACE's tail first) */
 }
 
 static APART void stems_out(uint32_t at, uint32_t pos, uint32_t take)

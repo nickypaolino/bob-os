@@ -102,6 +102,21 @@ int main(int argc, char **argv)
       }
       printf("  loudest to quietest %.1f dB\n", 10 * log10(hi / lo));
       CHECK(10 * log10(hi / lo) < 8, "none is much louder on a clap"); }
+    /* the sends to 0 in the middle of a pattern, then stop: digital silence, and asleep (the low cut once ran on its own
+     * output for ever) */
+    fflush(stdout);
+    if (!(k = fork())) {                         /* (a process of its own: a pattern leaves state behind) */
+      double worst = 0; int awake = 0;
+      for (t = 1; t < RVB_NTYPE; t++) for (k = 0; k < 6; k++) {
+          demo(3, 100); rvb_type = (uint8_t)t; rvb_knob[t][RVB_DECAY] = 0u; rvb_knob[t][RVB_LOWCUT] = 9u;
+          turn(120 + 7 * k); sends(3, 0); turn(20); seq_play(0); turn(1100); turn(10);
+          if (pk > worst) worst = pk;
+          awake += rvb_ready() != 0;
+      }
+      printf("  sends to 0, then stop: %.6f left, %d of 30 awake\n", worst, awake);
+      fflush(stdout);
+      _exit(worst != 0.0 || awake); }
+    { int st = 1; waitpid(k, &st, 0); CHECK(st == 0, "sends to 0 while it plays: silence, and it sleeps"); }
     /* from any number to any other, while a pad of noise holds: no step in the sound, nothing left of the last one */
     { double worst = 0;
       for (t = 0; t < RVB_NTYPE; t++) for (k = 0; k < RVB_NTYPE; k++) if (k != t) {
