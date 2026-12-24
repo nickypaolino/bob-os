@@ -56,6 +56,7 @@ uint8_t     ui_seq_mode(void);
 int         ui_seq_rec(void);
 int         ui_seq_chromatic(void);
 void        ui_seq_set_chromatic(int on);
+int         ui_seq_chrm_key(int key, uint32_t btn_held, int *on);
 void        ui_seq_show_steps(void);
 void        ui_seq_draw_active(void);
 int         ui_seq_button(int btn, int down, uint32_t btn_held);

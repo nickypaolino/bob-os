@@ -245,7 +245,8 @@ static void sheet(void)
     btn(H1_BTN_ARP); btn(H1_BTN_ARP); h1_encoder(H1_ENC_ALGO, -1); btn(H1_BTN_HOME);
     { SeqPat *ep = seq_edit_pat(0); seq_track_set_inst(ep, 3, MACH_DT_SMP, 2); seq_commit_pat(0); }
     key(BK[3]); CHECK(st.chromatic == 0 && st.active_trk == 3, "sheet 4B: CHRM OFF, BK4 picks T4");
-    key(BK[10]); CHECK(st.chromatic == 0 && st.active_trk == 3, "sheet 4B: BK11 does nothing");
+    key(BK[10]); CHECK(st.chromatic == 1 && st.active_trk == 3, "sheet 4B: BK11 turns CHRM on, the track stays");
+    key(BK[10]); CHECK(st.chromatic == 0 && st.active_trk == 3, "sheet 4B: and off");
     h1_encoder(H1_ENC_K3, 100); wait_ms(50);
     CHECK(seq_live_pat(0)->trk[3].strip.src[2] == 100, "sheet 4C: K3 right is LOOP (%d)", seq_live_pat(0)->trk[3].strip.src[2]);
     h1_key(WKEY[0], 1); wait_ms(2500);

@@ -7,11 +7,11 @@
  *    Hold REC  + BK1..BK8 = instant Track Clear / toggle-Restore via undo.
  *  - BK9 = SOUND POOL / LOCK (M2 hook; clears step Sound Lock w/ Hold EDIT + Step + BK9).
  *  - BK10 = RETRIG rolls (M2 hook).
- *  - CHROMATIC (27-key piano) is a setting on ARP | KEYS (ALGORITHM knob). It is not on the keybed.
+ *  - BK11 = CHRM: the keys as a piano, on or off with a tap (also ARP | KEYS, ALGORITHM knob). BK11 itself is never a note.
  *  - W1..W16 = Steps 1..16 (tap toggle, hold inline P-lock inspector, Hold EDIT+W = lock-only trig).
  *  - 4-Tier Additive LED Ladder: hi = additive playhead + selected BK track;
  *    mid/normal = active steps + populated tracks; dim = beat guides + empty unmuted tracks;
- *    ulow = utility black keys BK9, BK10 (muted tracks DARK).
+ *    ulow = utility black keys BK9, BK10, BK11 (muted tracks DARK); BK11 = hi while CHRM is on.
  *  - Zero legacy 12-lane BONK/TILT wall; bounded trk_swap_inst() across all 9 universal machines. */
 #include "ui_seq.h"
 #include "internal.h"
@@ -192,6 +192,15 @@ SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE && !away; }
 SMALL int ui_seq_away(void) { return uisq.mode != UISQ_NONE && away; }
 SMALL int ui_seq_chromatic(void) { return chromatic != 0u; }
 SMALL void ui_seq_set_chromatic(int on) { chromatic = on ? 1u : 0u; st.chromatic = chromatic; }
+/* BK11 on the grid and on HOME, FLTR, AMP, LFO, FX and ARP, with no button held: CHRM on or off, never a note.
+ * 1 if the key is that; *on: what it asks for */
+SMALL int ui_seq_chrm_key(int key, uint32_t btn_held, int *on)
+{
+    const int grid = uisq.mode == UISQ_GRID && !away;
+    if (black_idx(key) != 10 || (ui_seq_active() && !grid)) return 0;
+    *on = btn_held || (grid && held_here()) ? -1 : grid ? !chromatic : !st.chromatic;
+    return 1;
+}
 SMALL void ui_seq_show_steps(void) { chromatic = 0u; }   /* the grid back to steps; KEYS keeps its setting */
 /* the step lock behind SRC knob k; SQLP_COUNT: it has none */
 SMALL static uint8_t src_lock(const SeqTrack *tr, int k)
@@ -1050,18 +1059,12 @@ static void draw_side(const UiSeqView *v)
     {
         const f32 sx = 12.0f, sy = 50.0f, sw = 132.0f, sh = 90.0f;
         const f32 px0 = sx + 4.0f, py0 = sy + 18.0f, pw = sw - 8.0f, ph_h = sh - 23.0f;
-        int g, i;
+        int i;
         draw_box(sx, sy, sw, sh, 1.2f, 0.58f);
         draw_fit(sx + 5.0f,      sy + 4.0f, pump_trig_name(ch->sc[1]), 8.5f, 58.0f, 0.72f, 0);
         draw_fit(sx + sw - 5.0f, sy + 4.0f, sc_curve_name(ch->sc[3]), 8.5f, 58.0f, 0.72f, 2);
 
         g_rect(px0, py0, pw, 1.0f, 0.22f);
-        for (g = 1; g < 4; g++) {
-            f32 gx = px0 + (f32)g * (pw * 0.25f);
-            f32 gy;
-            for (gy = py0 + 2.0f; gy < py0 + ph_h; gy += 6.0f)
-                g_rect(gx, gy, 1.0f, 2.0f, 0.16f);
-        }
 
         {
             /* The live curve, or its shape at full depth, dim, while PUMP is 0 */
@@ -1088,7 +1091,6 @@ static void draw_side(const UiSeqView *v)
                 f32 cg_now = fx_pump_eval(ph, vis_a, length, ch->sc[3], synced);
                 f32 hx = px0 + ph * (pw - 1.0f);
                 f32 hy = py0 + (1.0f - cg_now) * ph_h;
-                g_rect(hx, py0, 1.0f, ph_h, 0.28f);
                 g_rect(hx - 3.0f, hy - 3.0f, 6.0f, 6.0f, amt > 0 ? 1.0f : 0.45f);
             }
         }
@@ -1282,7 +1284,6 @@ static void draw_master(const UiSeqView *v)
                     if (w > 0) g_line(px0, py0, wx, wy, 2.0f, 0.96f);
                     px0 = wx; py0 = wy;
                 }
-                g_rect(rx + 3.0f + ph * (rw - 6.0f), 132.0f, 1.0f, 44.0f, 0.45f);
                 /* Crisp inverted W1 key badge inside top-left of box */
                 g_rect(rx + 3.0f, 133.0f, 20.0f, 12.0f, 0.90f);
                 g_mode(G_PAINT);
@@ -1736,7 +1737,7 @@ SMALL static void select_track(uint8_t t)
     h1_state_touch();
 }
 
-/* ---- Keybed Handler: BK1..BK8 [TRK 1..8], BK9 POOL, BK10 ROLL, W1..W16 Steps --------------- */
+/* ---- Keybed Handler: BK1..BK8 [TRK 1..8], BK9 POOL, BK10 ROLL, W1..W16 Steps (BK11 CHRM: h1_key) ---- */
 SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
 {
     int wi = white_idx(key);
@@ -2916,7 +2917,7 @@ SMALL int ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms)
     }
     if (bi < 0) return 0;                        /* white keys W1..W16 play active track via h1_key! */
 
-    if (st.chromatic) return 0;                  /* CHRM on: all 27 keys are notes */
+    if (st.chromatic) return 0;                  /* CHRM on: the keys are notes */
 
     if (!down) return 1;
     if (bi < SQ_NTRK) {
@@ -3024,7 +3025,7 @@ SMALL uint32_t ui_seq_global_leds_hi(void)
     const SeqPat *pat = seq_live_pat(ui_seq_pat());
     uint32_t m = 0u;
     int i, sel = (int)(st.active_trk & 7u);
-    if (st.chromatic) return 0u;
+    if (st.chromatic) return 1u << BK_KEY[10];
     if (h1_ui_edit_held()) {
         for (i = 0; i < SQ_NTRK; i++)
             if (!pat->trk[i].mute) m |= 1u << BK_KEY[i];
@@ -3072,7 +3073,7 @@ SMALL uint32_t ui_seq_global_leds_mid(void)
 SMALL uint32_t ui_seq_global_leds_ulow(void)
 {
     if (st.chromatic) return 0u;
-    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]);
+    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (1u << BK_KEY[10]);
 }
 
 /* ---- 4-Tier Additive Hardware LED Ladder (M1.3 + M2.1 Mute Matrix) -------------------- */
@@ -3111,7 +3112,7 @@ SMALL static uint32_t page_leds_hi(void)
         m |= ui_seq_playhead_led();
         if (uisq.mode == UISQ_GRID) {
             if (chromatic) {
-                ;
+                m |= 1u << BK_KEY[10];
             } else if (edit_down || h1_ui_edit_held()) {
                 for (i = 0; i < SQ_NTRK; i++)
                     if (!pat->trk[i].mute) m |= 1u << BK_KEY[i];
@@ -3219,12 +3220,12 @@ SMALL uint32_t ui_seq_key_leds_mid(void)
     return page_leds_mid() | (bk_page() && !away ? ui_seq_global_leds_mid() & ~(ui_seq_key_leds() | ui_seq_key_leds_hi()) : 0u);
 }
 
-/* Tier 4 (ULOW / Ultra-Dim): Utility black keys BK9, BK10 (or W13..W16 audition keys on POOL!) */
+/* Tier 4 (ULOW / Ultra-Dim): Utility black keys BK9, BK10, BK11 (or W13..W16 audition keys on POOL!) */
 SMALL uint32_t ui_seq_key_leds_ulow(void)
 {
     if (!ui_seq_active()) return 0u;
     if (uisq.mode == UISQ_POOL)
         return 0u; /* W13..W16 DARK at rest so W9..W12 category keys vs W13..W16 audition keys are 100% distinct! */
     if (uisq.mode != UISQ_GRID || chromatic) return 0u;
-    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]);
+    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (1u << BK_KEY[10]);
 }

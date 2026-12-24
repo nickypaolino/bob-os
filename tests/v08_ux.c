@@ -142,15 +142,32 @@ int main(int argc, char **argv)
         /* Active playhead bit MUST be set in BOTH hi and nm (never XOR-blanked on active step 0!) */
         CHECK((hi & (1u << BK[0])) != 0u, "Tier 1 HI highlights selected track BK1");
         CHECK((nm & (1u << WKEY[0])) != 0u, "Additive LED: active step W1 never XOR-blanked");
-        CHECK((ul & (1u << BK[8])) != 0u && (ul & (1u << BK[9])) != 0u && (ul & (1u << BK[10])) == 0u, "Tier 4 ULOW lights BK9 and BK10; BK11 is dark");
+        CHECK((ul & (1u << BK[8])) != 0u && (ul & (1u << BK[9])) != 0u && (ul & (1u << BK[10])) != 0u, "Tier 4 ULOW lights BK9, BK10 and BK11");
     }
     if (outdir) { snprintf(path, sizeof path, "%s/v08_grid.ppm", outdir); dump_ppm(path); }
     tap_btn(H1_BTN_PLAY);
     step_ms(32);
 
-    /* 3. CHRM is on ARP | KEYS, not on BK11; opened from the grid it plays the grid's track */
+    /* 3. CHRM is on BK11, and on ARP | KEYS; on the grid it plays the grid's track */
+    CHECK(ui_seq_key_leds_ulow() >> BK[10] & 1u, "BK11 glows on the grid");
+    step_ms(6000);                               /* (what played before is over) */
+    CHECK(h1_voices_active() == 0u, "nothing sounds");
+    h1_key(BK[10], 1); step_ms(32);
+    CHECK(ui_seq_chromatic() == 1 && st.chromatic == 1u && h1_voices_active() == 0u, "BK11 turns CHRM on in the grid, at once, and sounds nothing");
+    CHECK((ui_seq_key_leds_hi() >> BK[10] & 1u) && !(ui_seq_key_leds_ulow() >> BK[10] & 1u), "BK11 is lit while CHRM is on");
+    h1_key(BK[10], 0); step_ms(32);
+    CHECK(ui_seq_chromatic() == 1 && ui_seq_mode() == UISQ_GRID, "letting BK11 go changes nothing");
     tap_key(BK[10]);
-    CHECK(ui_seq_chromatic() == 0 && st.chromatic == 0u, "BK11 does nothing in the grid");
+    CHECK(ui_seq_chromatic() == 0 && st.chromatic == 0u, "BK11 again turns CHRM off");
+    h1_key(WKEY[4], 1); step_ms(300); tap_key(BK[10]);
+    CHECK(ui_seq_chromatic() == 0 && st.chromatic == 0u, "BK11 does nothing while a step is held");
+    h1_key(WKEY[4], 0); step_ms(32);
+    h1_button(H1_BTN_EDIT, 1); step_ms(16); tap_key(BK[10]); h1_button(H1_BTN_EDIT, 0); step_ms(16);
+    if (ui_seq_mode() != UISQ_GRID) tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_chromatic() == 0 && st.chromatic == 0u, "nor while EDIT is held");
+    tap_key(BK[10]); tap_btn(H1_BTN_SEQ); tap_key(BK[10]);
+    CHECK(ui_seq_chromatic() == 1 && st.chromatic == 1u, "the steps shown by SEQ, BK11 brings the piano back");
+    tap_key(BK[10]);
     chrm(1);
     CHECK(ui_seq_chromatic() == 1 && ui_seq_mode() == UISQ_GRID && ui_seq_active(), "ARP | KEYS ALGORITHM turns CHRM on, back to the grid");
     /* Play chromatic key (white key W2) -> triggers voice without toggling step 2! */
@@ -296,9 +313,13 @@ int main(int argc, char **argv)
     CHECK(ui_seq_mode() == UISQ_TRIG, "Short EDIT opens TRIG");
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from TRIG lands on GRID");
-    tap_key(BK[10]); tap_btn(H1_BTN_SEL); tap_btn(H1_BTN_SEQ);
+    tap_key(BK[10]); tap_btn(H1_BTN_SEL);
+    CHECK(ui_seq_mode() == UISQ_TRACKS && st.chromatic == 1u, "TRACKS, with CHRM on");
+    tap_key(BK[10]); CHECK(st.chromatic == 1u, "BK11 does nothing on TRACKS");
+    tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_chromatic() && ui_seq_active(),
           "SEQ from CHROMATIC->TRACKS returns cleanly to GRID step mode");
+    chrm(0);
 
     /* 9. Option A M3 (PRESETS) Consistency: bare M3 = T1..T8 everywhere; Hold EDIT + M3 = Machine everywhere */
     tap_btn(H1_BTN_HOME);
@@ -480,9 +501,18 @@ int main(int argc, char **argv)
     h1_key(BK[0], 1); step_ms(180);
     CHECK(h1_voices_active() > 0u, "BK10 + BK1 live beat-roll triggers cleanly from HOME");
     h1_key(BK[0], 0); h1_key(BK[9], 0); step_ms(32);
-    tap_key(BK[10]);
-    CHECK(st.chromatic == 0u, "BK11 does nothing on HOME");
-    chrm(1);
+    CHECK(h1_key_leds_ulow() >> BK[10] & 1u, "BK11 glows on HOME");
+    { uint32_t n0 = h1_voices_active(); tap_key(BK[10]); CHECK(h1_voices_active() <= n0, "BK11 sounds nothing on HOME"); }
+    CHECK(st.chromatic == 1u && (h1_key_leds_hi() >> BK[10] & 1u), "BK11 turns CHRM on from HOME, and is lit");
+    { static const uint8_t PGB[4] = {H1_BTN_ENV, H1_BTN_LFO, H1_BTN_FX, H1_BTN_ARP}; int q;
+      for (q = 0; q < 4; q++) {
+          tap_btn(H1_BTN_HOME); tap_btn(PGB[q]);
+          if (ui_seq_active()) continue;
+          tap_key(BK[10]); CHECK(st.chromatic == 0u, "BK11 turns CHRM off on the other pages");
+          tap_key(BK[10]); CHECK(st.chromatic == 1u, "and on");
+      }
+      tap_btn(H1_BTN_HOME); }
+    chrm(0); chrm(1);
     CHECK(st.chromatic == 1u, "CHRM on, from HOME");
     /* Carbon P0-4 regression: holding a black key in CHRM, turning CHRM off, then releasing MUST NOT stick! */
     { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_JUNO, 0); ep6->trk[5].strip.amp[3] = 20; seq_commit_pat(0); }
@@ -513,7 +543,9 @@ int main(int argc, char **argv)
         s_after = voices[0].serial + voices[1].serial + voices[2].serial + voices[3].serial;
         CHECK(s_after == s_before, "P0-3: Entering CHRM mid-roll cancels BK10 live roll cleanly (zero runaway retrig)");
     }
-    h1_button(H1_BTN_EDIT, 1); step_ms(16); tap_key(BK[10]); h1_button(H1_BTN_EDIT, 0); step_ms(32);
+    CHECK(st.chromatic == 1u, "CHRM came on in the middle of the roll");
+    tap_key(BK[10]);
+    CHECK(st.chromatic == 0u, "and off again");
 
     /* Carbon P1-2 regression: act_ttl[] decays on HOME so 1..8 boxes never freeze inverted white! */
     tap_btn(H1_BTN_SEQ);

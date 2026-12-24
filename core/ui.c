@@ -471,8 +471,10 @@ static int white_strip_note(int key)
 }
 
 /* ---- Keybed Input --------------------------------------------------------------------- */
+SMALL static void chrm_to(int on);
 SMALL void h1_key(int key, int down)
 {
+    int chrm;
     if (key < 0 || key >= H1_NKEYS) return;
     if (btn_held & (1u << H1_BTN_GLO)) {
         if (down) { btn_fired[H1_BTN_GLO] = 1; glo_tap(); return; }
@@ -481,13 +483,17 @@ SMALL void h1_key(int key, int down)
         if (!key_down[key]) return;
     }
     if (down && (btn_held & (1u << H1_BTN_SEQ))) seq_used = 1;
+    if (down && ui_seq_chrm_key(key, btn_held, &chrm)) {         /* BK11: a tap turns CHRM on, a tap turns it off */
+        if (chrm >= 0) chrm_to(chrm);
+        return;
+    }
     {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
         int snd_is_drum = (tr->inst == MACH_DT_SMP)
             ? dtsmp_sample_is_drum(tr->algo)
             : (tr->inst < NINST && mach_meta[tr->inst].def_drum_bus != 0u);
         /* Hardening #1 (ENG_IS_DRUM): drum sounds bypass scale_snap, octave, OPT_TRANS, keep velocity/accent;
-         * CHROMATIC (ARP | KEYS) still pitches drums cleanly across 27 semitones (F3..G5). */
+         * CHROMATIC (BK11, or ARP | KEYS) still pitches drums cleanly (F3..G5). */
         int play_note = snd_is_drum ? (st.chromatic ? (53 + key) : 60) : white_strip_note(key);
         int key_vel = KEYVEL[opt[OPT_KEYVEL]];
         /* Live Acid/303 Accent: normal keys play clean vel=100; Hold EDIT + key fires screaming vel=127 Accent! */
@@ -1077,7 +1083,10 @@ static APART void set_param(int i, int v)
 
 SMALL static void set_chrm(int on)
 {
-    if ((st.chromatic != 0u) == (on != 0)) return;
+    if ((st.chromatic != 0u) != (on != 0)) chrm_to(on);
+}
+SMALL static void chrm_to(int on)
+{
     ui_seq_set_chromatic(on);
     if (!on) eng_post(EV_UNLATCH, 0);
     toast(on ? "CHRM ON" : "CHRM OFF", 0, 0, 0);

@@ -500,9 +500,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         tick_anim(vis, active_trk, vu, 1.0f);
         swing += (vu - swing) * minf(1.0f, vis->dt * (vu > swing ? 25.0f : 6.5f));
         cut_live = clampf(cut + emod * 0.45f * swing, 0.04f, 0.95f);
-        /* Subtle studio grid */
-        for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, bh - 8.0f, 0.13f);
-        g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f);
+        g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f);           /* (no graph has a vertical line behind it) */
         /* Live passband spectrum bars pulsing cleanly underneath the filter curve */
         for (i = 0; i < 28; i++) {
             f32 ub = (f32)i * (1.0f / 28.0f), h = minf(curve_303(ub, cut_live, res), curve_303(ub + 0.0205f, cut_live, res));
@@ -771,7 +769,6 @@ SMALL static void draw_amp_303(const f32 k[4], f32 dec, f32 x0, f32 w, f32 y0, f
             px = gx; py = gy;
         }
     }
-    g_rect(x0 + w * 0.71f, y0, 1.0f, y1 - y0, 0.24f * intro);
     {
         f32 lo = lerpf(y1, y0, 0.18f), hi = lerpf(y1, y0, 0.82f), px = xs + ws * 0.22f, py = lo, tc = 1.0f / (0.02f + 0.22f * k[2]);
         g_line(xs, lo, px, lo, 2.4f, intro);
@@ -811,8 +808,6 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         f32 flr = by + bh - 8.0f, top_y = by + 12.0f, cy = by + bh * 0.5f;
         f32 px = 0.0f, py = flr;
 
-        /* Subtle Studio Scope grid */
-        for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, bh - 8.0f, 0.13f * intro);
         g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f * intro);
 
         /* Live reacting spectrum bars, always under the filter curve: each as high as the curve's lower edge above it */
@@ -823,9 +818,6 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
                 if (h > 1.5f) g_rect(bx + 6.0f + u * (bw - 12.0f), flr - h, 4.5f, h, 0.24f * intro);
             }
         }
-
-        /* Static cutoff reference vertical guide */
-        g_rect(bx + 6.0f + cut * (bw - 12.0f), by + 6.0f, 1.0f, bh - 14.0f, 0.34f * intro);
 
         /* Blazing subpixel-antialiased g_line response curve (56 clean segments!) */
         for (i = 0; i <= 56; i++) {
@@ -862,17 +854,12 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         susL = sus >= 0 ? (f32)sus * 0.01f : is_inf ? 1.0f : 0.22f;
         if (sus >= 0) drv = susL;
 
-        /* Matching Studio Scope subtle grid + A/D vertical dividers */
-        for (i = 1; i < 4; i++) g_rect(bx + bw * (f32)i * 0.25f, by + 4.0f, 1.0f, yBot - by - 4.0f, 0.13f * intro);
         g_rect(xL, (yTop + yBot) * 0.5f, wIn, 1.0f, 0.13f * intro);
         if (sus == AMP_IS_303) {
             const f32 k[4] = {atk, dec, rel, drv};
             draw_amp_303(k, clampf((f32)ts->src[3] * 0.01f, 0.0f, 1.0f), xL, wIn, yTop, yBot, intro);
             goto meter;
         }
-        g_rect(aX, yTop, 1.0f, yBot - yTop, 0.24f * intro);
-        g_rect(dX, yTop, 1.0f, yBot - yTop, 0.24f * intro);
-
         /* Soft shaded fill under curve (clean fast vertical fills under exact continuous math) */
         for (i = 0; i < (int)wIn; i += 2) {
             f32 x = xL + (f32)i, ev = 0.0f;
@@ -918,12 +905,11 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
         if (rX < xR - 0.5f)
             g_line(rX, yBot, xR, yBot, 2.0f, 0.72f * intro);
 
-        /* Live surfing playhead beam & square cursor riding Attack -> Decay -> Release! (a drum and the JUNO have envelopes
+        /* Live square cursor riding Attack -> Decay -> Release! (a drum and the JUNO have envelopes
          * of their own: it would not follow the line) */
         if (act_on && act_env > 0.02f && sus == AMP_IS_STRIP) {
             f32 dot_x = clampf(xL + act_age * 115.0f, xL + 2.0f, rX);
             f32 dot_y = lerpf(yBot, yTop, clampf(act_env, 0.0f, 1.0f));
-            g_rect(dot_x - 0.5f, yTop, 1.5f, yBot - yTop, 0.34f * intro);
             g_rect(dot_x - 3.0f, dot_y - 3.0f, 6.0f, 6.0f, 1.0f);
         }
 
@@ -972,7 +958,6 @@ SMALL void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32
         f32 mp = clampf(lfo_ph, 0.0f, 1.0f);
         f32 dx = bx + 6.0f + mp * (bw - 12.0f);
         f32 dy = cy - clampf(lfo_val, -1.0f, 1.0f) * (bh * 0.38f);
-        g_rect(dx, by + 4.0f, 1.0f, bh - 8.0f, 0.42f * intro);
         g_disc(dx, dy, 3.8f, intro);
     }
 
