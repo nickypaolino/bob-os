@@ -15,12 +15,13 @@ static Voice V[6]; static int note_[6], sounding[6];
 static uint32_t rs = 1; static int rnd(int n) { rs = rs * 1664525u + 1013904223u; return (int)((rs >> 8) % (uint32_t)n); }
 static void setp(int i, int p, int lead) { TrackStrip s; JunoKnobs k; juno_strip(&s, p); juno_knobs(&k, &s); juno_panel(i, 0, p, &k, lead); }
 static void run(int p, f32 *l, f32 *r) {
-    static f32 v[CTRL]; f32 sum[CTRL] = {0}; int i, n, any = 0, keys = 0;
+    static f32 v[NVOICE][CTRL]; int i, n, keys = 0; uint32_t mask = 0;
     for (i = 0; i < 6; i++) keys |= ref_gate(i);
     juno_keys(0, keys); juno_lfo(0);
-    for (i = 0; i < 6; i++) if (sounding[i]) { setp(i, p, 0); juno_pitch(i, note_[i], 0.0f); juno_render(&V[i], 0, v, CTRL); any = 1;
-        for (n = 0; n < CTRL; n++) sum[n] += v[n]; if (juno_done(i)) sounding[i] = 0; }
-    if ((!any && !juno_ringing(0)) || !juno_bus(0, any ? sum : 0, l, r)) for (n = 0; n < CTRL; n++) l[n] = r[n] = 0.0f; }
+    for (i = 0; i < 6; i++) if (sounding[i]) { setp(i, p, 0); juno_pitch(i, note_[i], 0.0f); juno_render(&V[i], 0, v[i], CTRL); mask |= 1u << i;
+        voices[i].env = voices[i].env_prev = 1.0f; if (juno_done(i)) sounding[i] = 0; }
+    if (!mask && !juno_ringing(0)) { for (n = 0; n < CTRL; n++) l[n] = r[n] = 0.0f; return; }
+    juno_sum(0, mask, (const f32 (*)[CTRL])v); juno_bus(0, l, r); }       /* (on the FM-1 the bus runs a block later) */
 int main(void) {
     int q, i, b, n, bad = 0; long total = 0; double loud = 0;
     { extern const uint16_t *ref_g1(void); juno_init(44100.0f); n = memcmp(ref_g1(), FM106_VCF_G1, 8192) != 0; bad |= n; printf("%s the filter table, unpacked\n", n ? "FAIL" : "PASS"); }

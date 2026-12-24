@@ -21,7 +21,7 @@
 #define FM106_RAM_FUNC H1_RAM_DSP
 #define FM106_CHORUS_LEN 256u
 #define FM106_KR_OSC JUNO_OSC_B
-#include "../third_party/fm106/fm106_voice.h"
+#include "../third_party/fm106/fm106_bus.h"
 
 typedef struct JunoTrk {
     fm106_hpf_t hpf;
@@ -250,61 +250,50 @@ APART void juno_osc(int kr)
 /* ---- the LFO, as fm106_audio_render has it --------------------------------------------- */
 APART H1_RAM_DSP void juno_lfo(int t)
 {
-    uint32_t lfo_step = (uint32_t)js[t].lfo_rate * 12000u, lfo_ph = jl_ph[t];
-    uint32_t delay_samples = (uint32_t)js[t].lfo_delay * 520u, ramp_samples = 11025u;
+    const uint32_t step = (uint32_t)js[t].lfo_rate * 12000u;
+    const uint32_t delay_samples = (uint32_t)js[t].lfo_delay * 520u, ramp_samples = 11025u;
+    uint32_t ph = jl_ph[t], at = jl_t[t];
+    int16_t *o = jlfo[t];
     int i;
+    FM106_UNROLL
     for (i = 0; i < CTRL; i++) {
-        int32_t lfo_tri, raw_lfo;
-        lfo_ph += lfo_step;
-        lfo_tri = (int32_t)(lfo_ph >> 16) - 32768;
-        if (lfo_tri < 0) lfo_tri = -lfo_tri;
-        raw_lfo = (int16_t)((lfo_tri - 16384) << 1);
-        if (js[t].lfo_delay > 0) {
-            int32_t lfo_amp = 0;
-            if (jkeys[t]) {
-                uint32_t at = jl_t[t];
-                if (at < delay_samples) lfo_amp = 0;
-                else if (at < delay_samples + ramp_samples) lfo_amp = (int32_t)(((at - delay_samples) * 194783u) >> 16);
-                else lfo_amp = 32767;
-                if (jl_t[t] < 0xFFFFFFFFu) jl_t[t]++;
-            }
-            raw_lfo = (int16_t)((raw_lfo * lfo_amp) >> 15);
-        }
-        jlfo[t][i] = (int16_t)raw_lfo;
+        int32_t tri;
+        ph += step;
+        tri = (int32_t)(ph >> 16) - 32768;
+        if (tri < 0) tri = -tri;
+        o[i] = (int16_t)((tri - 16384) << 1);
     }
-    jl_ph[t] = lfo_ph;
+    jl_ph[t] = ph;
+    if (js[t].lfo_delay == 0u) return;
+    if (!jkeys[t] || at + CTRL <= delay_samples) {       /* not begun */
+        for (i = 0; i < CTRL; i++) o[i] = 0;
+        if (jkeys[t]) jl_t[t] = at + CTRL;
+        return;
+    }
+    for (i = 0; i < CTRL; i++) {
+        int32_t amp = 32767;
+        if (at < delay_samples) amp = 0;
+        else if (at < delay_samples + ramp_samples) amp = (int32_t)(((at - delay_samples) * 194783u) >> 16);
+        if (at < 0xFFFFFFFFu) at++;
+        o[i] = (int16_t)(((int32_t)o[i] * amp) >> 15);
+    }
+    jl_t[t] = at;
 }
 
 /* ---- the voice ------------------------------------------------------------------------ */
 H1_RAM_DSP void juno_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     (void)b;
-    fm106_render_voice(&jp[v->idx], &jv[v->idx], jlfo[v->trk & 7u], out, (uint32_t)n);
+    (void)n;
+    fm106_render_voice(&jp[v->idx], &jv[v->idx], jlfo[v->trk & 7u], out);
 }
 
 /* ---- the track: high-pass, VCA level, chorus, as fm106_audio_render has them ------------- */
 void juno_cut(int t, f32 last) { jtail[t] += last; }
 
-static __attribute__((noinline)) H1_RAM_DSP void bus_run(JunoTrk *j, const int32_t *raw, f32 v0, f32 dv, f32 *l, f32 *r)
-{
-    int i;
-    for (i = 0; i < CTRL; i++) {
-        int32_t sl, sr, voice_sum, hpf_out, vca_out;
-        voice_sum = (raw[i] * 3) >> 6;
-        hpf_out = fm106_hpf_process(&j->hpf, voice_sum);
-        vca_out = (int32_t)((float)hpf_out * v0);
-        v0 += dv;
-        if (j->ch.mode == FM106_CHORUS_OFF) {    /* keep the delay line fed, so the chorus can come in without a hole */
-            float in = fm106_bbd_filter_process(&j->ch.filt_in, (float)fm106_soft_limit(vca_out));
-            j->ch.buf[j->ch.wr_idx] = (int16_t)fm106_f2i_round(in);
-            j->ch.wr_idx = (j->ch.wr_idx + 1u) & FM106_CHORUS_MASK;
-        }
-        fm106_chorus_process(&j->ch, vca_out, &sl, &sr);
-        l[i] = (f32)sl;
-        r[i] = (f32)sr;
-    }
-}
-
+#if CTRL != 32
+#error "fm106_voice.h and fm106_bus.h work in blocks of 32"
+#endif
 static const uint32_t CH_INC[4] = {0u, 50098u, 84114u, 950112u};         /* as in fm106_chorus_process */
 APART H1_RAM_DSP int juno_ringing(int t)
 {
@@ -372,10 +361,10 @@ static __attribute__((noinline)) H1_RAM_DSP void juno_bus(int t, f32 *l, f32 *r)
         jx_n = JX_BLOCKS;
         jx_t = (uint8_t)t;
     }
-    bus_run(j, raw, js_vca[t], dv, l, r);
+    fm106_bus_block(&j->hpf, &j->ch, raw, js_vca[t], dv, l, r);
     if (jx_n != 0u && jx_t == t) {               /* and crosses to the new one: no click */
         f32 ol[CTRL], or_[CTRL], x = (f32)(JX_BLOCKS - jx_n) * (1.0f / (f32)JX_BLOCKS);
-        bus_run(&jx, raw, js_vca[t], dv, ol, or_);
+        fm106_bus_block(&jx.hpf, &jx.ch, raw, js_vca[t], dv, ol, or_);
         for (i = 0; i < CTRL; i++) {
             f32 y = x * x * (3.0f - 2.0f * x);
             l[i] = ol[i] + (l[i] - ol[i]) * y;

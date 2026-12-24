@@ -91,6 +91,7 @@ jobs:
           "$JIELI_TOOLCHAIN/common/bin/objdump" -t app/build/h1.elf | awk '$4 == ".text" || $4 == ".ram_text" {print $1, $NF}' | sort > app/build/h1.sym
           wc -l app/build/h1.sym
           cat app/build/h1.sym
+          echo "::notice title=hot loops::$(python3 tools/loop_cost.py app/build/h1.dis juno_ fm106_ fx_ mix_voice add_to | tr '\n' ';' | cut -c1-3900)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: h1-dev-build
