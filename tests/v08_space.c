@@ -93,7 +93,7 @@ int main(int argc, char **argv)
           e1 = en; turn(66); turn(20); e2 = en;  /* half a second later: a quarter of 60 dB in 2 s */
           CHECK(e[t] > dry * 20 + 1e-9, "a number has a tail");
           printf("  %d: %.1f dB, half a second later %.1f less\n", t, 10 * log10(e[t]), 10 * log10(e1 / e2));
-          CHECK(10 * log10(e1 / e2) > 8 && 10 * log10(e1 / e2) < 24, "and it is about 2 s long");
+          CHECK(10 * log10(e1 / e2) > 10 && 10 * log10(e1 / e2) < 20, "and it is about 2 s long");
           if (e[t] < lo) lo = e[t];
           if (e[t] > hi) hi = e[t];
           turn(2200); turn(20); CHECK(pk == 0.0, "it ends in silence");
@@ -101,7 +101,7 @@ int main(int argc, char **argv)
           hit(); turn(60); turn(20); CHECK(en > e[t] * 0.5 && en < e[t] * 2, "and wakes with the next hit");
       }
       printf("  loudest to quietest %.1f dB\n", 10 * log10(hi / lo));
-      CHECK(10 * log10(hi / lo) < 8, "none is much louder on a clap"); }
+      CHECK(10 * log10(hi / lo) < 4, "none is much louder on a clap"); }
     /* the sends to 0 in the middle of a pattern, then stop: digital silence, and asleep (the low cut once ran on its own
      * output for ever) */
     fflush(stdout);
@@ -113,7 +113,7 @@ int main(int argc, char **argv)
           if (pk > worst) worst = pk;
           awake += rvb_ready() != 0;
       }
-      printf("  sends to 0, then stop: %.6f left, %d of 30 awake\n", worst, awake);
+      printf("  sends to 0, then stop: %.6f left, %d of %d awake\n", worst, awake, 6 * (RVB_NTYPE - 1));
       fflush(stdout);
       _exit(worst != 0.0 || awake); }
     { int st = 1; waitpid(k, &st, 0); CHECK(st == 0, "sends to 0 while it plays: silence, and it sleeps"); }
@@ -144,7 +144,7 @@ int main(int argc, char **argv)
     /* PUMP ducks the tail as it does the rest */
     { double full, ducked; SeqChain *c;
       for (k = 0; k < 2; k++) {
-          clap(100); rvb_type = 4;
+          clap(100); rvb_type = 2;
           c = seq_chain_work(); c->sc[0] = k ? 100 : 0; c->sc[1] = 0; seq_chain_commit();
           seq_play(1); turn(20); hit(); turn(90); turn(86);
           if (k) ducked = en; else full = en;
@@ -158,7 +158,7 @@ int main(int argc, char **argv)
           for (i = 0; i < SQ_NSTEP; i++) seq_step_clear(p, 1, (uint8_t)i);
           { SeqStep *q = seq_step_get_mut(p, 1, 0); q->flags = SQF_NOTE; q->notes[0] = 61; q->vel = 110; q->len = 1; }
           if (k) seq_lock_set(p, 1, 0, SQLP_SEND_RV, 100);
-          seq_commit_pat(0); rvb_type = 4; seq_play(1); turn(90); turn(20);
+          seq_commit_pat(0); rvb_type = 2; seq_play(1); turn(90); turn(20);
           if (k) with = en; else without = en;
       }
       CHECK(with > without * 4 + 1e-9, "a step's SPACE lock sends"); }
@@ -184,9 +184,11 @@ int main(int argc, char **argv)
     tap(H1_BTN_FX); CHECK(h1_page() == PG_SPACE && ui_seq_mode() == UISQ_NONE, "then SPACE");
     CHECK(!strcmp(label(H1_ENC_K1), "TYPE") && !strcmp(shown(H1_ENC_K1), "OFF") && !strcmp(shown(H1_ENC_K2), "-"), "TYPE OFF, the rest a dash");
     h1_encoder(H1_ENC_K1, 1); step(4);
-    CHECK(rvb_type == 1u && !strcmp(shown(H1_ENC_K2), "40") && !strcmp(shown(H1_ENC_K4), "-"), "1 has DECAY only");
-    h1_encoder(H1_ENC_K1, 1); step(4);
-    CHECK(rvb_type == 2u && !strcmp(shown(H1_ENC_K1), "2") && !strcmp(shown(H1_ENC_K4), "160"), "2: LOW CUT at 160");
+    for (k = 1; k < RVB_NTYPE; k++) {
+        CHECK(rvb_type == k && !strcmp(shown(H1_ENC_K2), "50") && !strcmp(shown(H1_ENC_K3), "40") && !strcmp(shown(H1_ENC_K4), "160"), "each number starts at the same settings");
+        h1_encoder(H1_ENC_K1, k + 1 < RVB_NTYPE ? 1 : 2 - k); step(4);
+    }
+    CHECK(rvb_type == 2u && !strcmp(shown(H1_ENC_K1), "2"), "back at 2");
     h1_encoder(H1_ENC_K4, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "200"), "LOW CUT turns");
     h1_encoder(H1_ENC_K1, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "160"), "3 has its own knobs");
     h1_encoder(H1_ENC_K1, -1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "200"), "and 2 kept its");

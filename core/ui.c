@@ -41,7 +41,7 @@ static uint8_t no_knob;
 static const char *const O_KEYVEL[]  = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO"};
 static const char *const O_RECSTART[]= {"KEY", "PLAY"};
-static const char *const O_RVB[RVB_NTYPE] = {"OFF", "1", "2", "3", "4", "5"};
+static const char *const O_RVB[RVB_NTYPE] = {"OFF", "1", "2", "3"};
 
 const PageDef pages[NPAGE] = {
     {"HOME",   {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
@@ -265,7 +265,7 @@ static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
     int v = *page_value(pg, i);
-    if (pg == PG_SPACE && i && (!rvb_type || (rvb_type == 1u && i > 1))) {   /* OFF, and what 1 never had */
+    if (pg == PG_SPACE && i && !rvb_type) {        /* OFF: nothing to turn */
         put_s(out, "-");
         return;
     }
@@ -1486,7 +1486,7 @@ static SMALL void draw_page(void)
             spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
             bays[i].base_val = -1.0f;
             bays[i].n_steps = 0;
-            if (!pm->name[0] || (page == PG_SPACE && i && (!rvb_type || (rvb_type == 1u && i > 1)))) {
+            if (!pm->name[0] || (page == PG_SPACE && i && !rvb_type)) {
                 bays[i].kind = BAY_EMPTY;
                 bays[i].val = 0.0f;
             } else if (pm->show_off < 0) {
