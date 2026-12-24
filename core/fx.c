@@ -579,8 +579,9 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         if (tgt < 24.0f) tgt = 24.0f;
     }
     if (send > 0.0f || fb > 0.0f || send_s != 0.0f || fb_s != 0.0f || sx_dl) echo_quiet = 0u;
-    if (echo_quiet >= ECHO_N) {                  /* off, and nothing left on the tape: only its wow turns */
+    if (echo_quiet >= ECHO_N) {                  /* off, and nothing left on the tape: only it and its wow turn */
         echo_t = tgt;
+        echo_w += CTRL / 2;
         for (n = 0; n < CTRL; n += 2) {
             echo_wow_ph += 0.43f / (SRf * 0.5f);
             if (echo_wow_ph >= 1.0f) echo_wow_ph -= 1.0f;
