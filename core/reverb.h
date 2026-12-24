@@ -1,7 +1,7 @@
 /* SPACE, being chosen: reverbs behind one switch, to be compared by ear on the FM-1 (core/reverb.c) */
 #pragma once
 #include "internal.h"
-#define RVB_NTYPE 4                              /* OFF, then 1..3 */
+#define RVB_NTYPE 6                              /* OFF, then 1..5 */
 enum { RVB_DECAY, RVB_DAMP, RVB_LOWCUT, RVB_NKNOB };
 extern uint8_t rvb_type;                         /* the page's TYPE; OFF at switch-on, never saved */
 extern uint8_t rvb_knob[RVB_NTYPE][RVB_NKNOB];   /* each number has its own knobs */

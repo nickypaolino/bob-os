@@ -1,7 +1,9 @@
 /* SPACE, being chosen: reverbs behind one switch (docs/rebuild/FX_PLAN_V08.md), numbers on the screen so the ears decide.
  * The one that wins stays, the rest of this file goes.
  *   1 PLATE (Clouds'), 2 HALL, 3 SPRING: Elixir's (third_party/elixir), with the same low cut before each: Drumtonic's
- *   filter (third_party/drumtonic). The SPACE that was here until 2026-12-24 is gone: 851e15b has it.
+ *   filter (third_party/drumtonic)
+ *   4 ELEK (third_party/minitone): Mini-Tone's, after Elektron's send reverbs. Nothing in it moves
+ *   5 PLATE with its two slow sines at 0, its author's own switch: nothing moves there either. The SPACE that was here until 2026-12-24 is gone: 851e15b has it.
  * The tracks send to it as they are mixed; a block later it is one more job on either core, as a JUNO's bus is
  * (synth.c), and its return joins the mix before PUMP. OFF costs nothing and changes nothing.
  * And the master's FILTER, which is the same filter code. */
@@ -20,12 +22,18 @@
 #else
 #define ELX_HOT
 #endif
+static uint32_t pl_sw1 = 41u, pl_sw2 = 69u;      /* PLATE's swings (its own numbers); 5 has them at 0 */
+#define PL_SW1 pl_sw1
+#define PL_SW2 pl_sw2
 #include "../third_party/elixir/reverb.h"
+#define EK_RAM H1_RAM_DSP
+#include "../third_party/minitone/elek.h"
 #define FX_FILTER_RAM H1_RAM_DSP
 #include "../third_party/drumtonic/fx_filter.h"
 
 #define RMEM_W (sizeof(elx_mem_t) / 4u)
-static union { elx_mem_t elx; uint32_t w[RMEM_W]; } rmem H1_POOL;   /* one of them at a time */
+static union { elx_mem_t elx; ek_mem_t ek; uint32_t w[RMEM_W]; } rmem H1_POOL;   /* one of them at a time */
+_Static_assert(sizeof(ek_mem_t) <= sizeof(elx_mem_t), "ELEK fits where Elixir's are");
 
 /* ---- the master's FILTER ---------------------------------------------------------------- */
 uint8_t mflt_knob[2] = {50, 0};
@@ -62,13 +70,14 @@ static f32 rout[2][CTRL];
 static int32_t ri[CTRL], ro[CTRL];
 
 /* DECAY 50 is 2 s on each (60 dB, DAMP 40, measured at the level the tracks send); below and above it goes to that number's
- * own shortest and longest: SIZE at 0, 50 and 100 */
-static const uint8_t SIZES[RVB_NTYPE][3] = {{0, 0, 0}, {0, 6, 108}, {0, 74, 127}, {0, 102, 127}};
+ * own shortest and longest: SIZE (ELEK's DEC) at 0, 50 and 100 */
+static const uint8_t SIZES[RVB_NTYPE][3] = {{0, 0, 0}, {0, 6, 108}, {0, 74, 127}, {0, 102, 127}, {82, 108, 126}, {0, 6, 108}};
+#define EK_GAIN40 64                             /* ELEK's GAIN at DAMP 40: its highs die as fast as the others' */
 /* The tracks send 12 dB less than Elixir's voices do, and these were made for that level (rounding noise, SPRING's drive):
  * so up by 4 going in, and down again in LOUD */
-#define FEED 4.0f
+static const f32 FEED[RVB_NTYPE] = {0.0f, 4.0f, 4.0f, 4.0f, 2.0f, 4.0f};     /* (ELEK's lines fill twice as far) */
 /* and as loud as each other: 5 dB under what was sent (K-weighted: the demos' claps, 303 and JUNO, and all but the kick) */
-static const f32 LOUD[RVB_NTYPE] = {0.0f, 1.265f / FEED, 0.743f / FEED, 0.811f / FEED};
+static const f32 LOUD[RVB_NTYPE] = {0.0f, 1.265f / 4.0f, 0.743f / 4.0f, 0.811f / 4.0f, 0.529f / 2.0f, 1.265f / 4.0f};
 /* the low cuts in Hz, log2 */
 static const f32 CUT[10] = {FX_F_BOT, 5.906891f, 6.491853f, 6.906891f, 7.321928f, 7.643856f, 7.965784f, 8.228819f,
                             8.643856f, 8.965784f};
@@ -76,6 +85,7 @@ static const f32 CUT[10] = {FX_F_BOT, 5.906891f, 6.491853f, 6.906891f, 7.321928f
 static H1_RAM_DSP void rvb_empty(void)           /* every state of every number; the memory is emptied apart */
 {
     rev_clear();
+    ek_clear();
 }
 
 void rvb_init(void)
@@ -86,6 +96,8 @@ void rvb_init(void)
     for (i = 0; i < RVB_NTYPE * RVB_NKNOB; i++) rvb_knob[i / RVB_NKNOB][i % RVB_NKNOB] = KNOB0[i % RVB_NKNOB];
     for (i = 0; i < RMEM_W; i++) rmem.w[i] = 0u;
     elx_mem = &rmem.elx;
+    ek_mem = &rmem.ek;
+    rvx_p[RV_HPF] = 0;                           /* (30 Hz: LOW CUT is before it, as with the others) */
     H1_FAR(rvb_empty)();
     rq.want = rq.cur = rq.clearing = rq.idle = rq.has = 0u;
     rq.g = 0.0f;
@@ -100,7 +112,7 @@ static void rvb_knobs(int t)
     const uint8_t *k = rvb_knob[t], *z = SIZES[t];
     const int d = imin(k[RVB_DECAY], 100), m = imin(k[RVB_DAMP], 100);
     rq.size = (uint8_t)(d <= 50 ? z[0] + ((z[1] - z[0]) * d + 25) / 50 : z[1] + ((z[2] - z[1]) * (d - 50) + 25) / 50);
-    rq.damp = (uint8_t)(m * 127 / 100);
+    rq.damp = (uint8_t)(t == 4 ? (m <= 40 ? 127 - (127 - EK_GAIN40) * m / 40 : EK_GAIN40 * (100 - m) / 60) : m * 127 / 100);
     rq.hs.f_mode = k[RVB_LOWCUT] ? 2 : 0;
     rq.hs.f_oct = CUT[imin(k[RVB_LOWCUT], 9)];
     rq.hs.f_k = 0.7654f;                         /* (its RESO at 0: flat) */
@@ -109,7 +121,7 @@ static void rvb_knobs(int t)
 
 int rvb_ready(void)
 {
-    static const uint8_t COST[RVB_NTYPE] = {0, 7, 7, 6};
+    static const uint8_t COST[RVB_NTYPE] = {0, 7, 7, 6, 12, 7};
     rq.want = rvb_type < RVB_NTYPE ? rvb_type : 0u;
     if (!rq.cur && rq.want && !rq.clearing) {
         rvb_knobs(rq.want);
@@ -128,6 +140,8 @@ int rvb_ready(void)
 H1_RAM_DSP void rvb_job(void)
 {
     const int t = rq.cur;
+    const f32 up = FEED[t] * 32768.0f;
+    const int32_t *sd = rev_side;
     f32 g = rq.g, to, dg, *l = rout[0], *r = rout[1];
     int32_t pk = 0;
     int n;
@@ -143,17 +157,27 @@ H1_RAM_DSP void rvb_job(void)
     }
     fx_filter(&rq.hp, &rq.hs, rvb_in, 0, CTRL);
     for (n = 0; n < CTRL; n++) {
-        ri[n] = (int32_t)clampf(rvb_in[n] * (FEED * 32768.0f), -262143.0f, 262143.0f);
+        ri[n] = (int32_t)clampf(rvb_in[n] * up, -262143.0f, 262143.0f);
         ro[n] = 0;
     }
     rv.size = rq.size;
     rv.damp = rq.damp;
     hl.side = 0;
-    if (t == 1) rev_plate(ri, ro, CTRL);
-    else if (t == 2) rev_hall(ri, ro, CTRL);
-    else rev_spring(ri, ro, CTRL);
+    if (t == 1 || t == 5) {
+        pl_sw1 = t == 1 ? 41u : 0u;
+        pl_sw2 = t == 1 ? 69u : 0u;
+        rev_plate(ri, ro, CTRL);
+    } else if (t == 2) rev_hall(ri, ro, CTRL);
+    else if (t == 3) rev_spring(ri, ro, CTRL);
+    else {
+        rvx_p[RV_DEC] = rq.size;
+        rvx_p[RV_GAIN] = rq.damp;
+        rev_elek(ri, ro, CTRL);
+        sd = ek_side;
+        hl.side = 1;
+    }
     for (n = 0; n < CTRL; n++) {
-        const int32_t m = ro[n], s = hl.side ? rev_side[n] : 0;
+        const int32_t m = ro[n], s = hl.side ? sd[n] : 0;
         pk |= elx_iabs(m) | elx_iabs(s);
         l[n] = (f32)(m + s) * (1.0f / 32768.0f);
         r[n] = (f32)(m - s) * (1.0f / 32768.0f);

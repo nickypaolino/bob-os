@@ -41,7 +41,7 @@ static uint8_t no_knob;
 static const char *const O_KEYVEL[]  = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO"};
 static const char *const O_RECSTART[]= {"KEY", "PLAY"};
-static const char *const O_RVB[RVB_NTYPE] = {"OFF", "1", "2", "3"};
+static const char *const O_RVB[RVB_NTYPE] = {"OFF", "1", "2", "3", "4", "5"};
 
 const PageDef pages[NPAGE] = {
     {"HOME",   {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
