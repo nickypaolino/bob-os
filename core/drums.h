@@ -26,7 +26,7 @@ typedef struct DrumKnob {        /* a source's own parameter: 0..100 on the pane
 typedef struct DrumAlgo {
     char name[12];
     uint8_t src, sub;            /* DRS_*, and the adapter's number for this drum */
-    uint8_t cost;                /* percent of one core at the hit's busiest 10 ms (estimate): the core split */
+    uint8_t cost;                /* percent of one core, as mach_meta's: the core split */
     uint8_t flags;               /* DRF_* */
     uint8_t drv, type;           /* AMP DRIVE 0..100 and TYPE 0..6 as the source has them */
     uint8_t vis;                 /* the picture: which of the engine's eight dashboards */

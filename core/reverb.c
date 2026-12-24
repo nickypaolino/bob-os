@@ -18,7 +18,7 @@
 #define ELX_RAM H1_RAM_DSP
 #define ELX_POOL
 #ifdef H1_DEVICE
-#define ELX_HOT __attribute__((section(".data.hot"), aligned(4)))    /* (the second core may not read flash) */
+#define ELX_HOT __attribute__((section(".data.hot"), aligned(4)))    /* (flash is slower, and one cache serves both cores) */
 #else
 #define ELX_HOT
 #endif
@@ -307,7 +307,7 @@ static void rvb_knobs(int t)
 
 int rvb_ready(void)
 {
-    static const uint8_t COST[RVB_NTYPE] = {0, 6, 6, 4, 4, 4};   /* (435 instructions a sample, 208 and about as many) */
+    static const uint8_t COST[RVB_NTYPE] = {0, 10, 11, 7, 7, 6};
     rq.want = rvb_type < RVB_NTYPE ? rvb_type : 0u;
     if (!rq.cur && rq.want && !rq.clearing) {
         rvb_knobs(rq.want);

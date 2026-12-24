@@ -378,7 +378,7 @@ static __attribute__((noinline)) H1_RAM_DSP void juno_bus(int t, f32 *l, f32 *r)
     jquiet[t] = jany[t] || pk > 1.5f ? 0u : (uint8_t)(jquiet[t] + 1u);
 }
 /* what that will take, as mach_meta's cost has it */
-APART H1_RAM_DSP int juno_bus_cost(int t) { return jset[t].chorus || js_ch[t] ? 6 : 4; }
+APART H1_RAM_DSP int juno_bus_cost(int t) { return jset[t].chorus || js_ch[t] ? 8 : 3; }
 
 void juno_keys(int t, int down) { jkeys[t] = (uint8_t)down; }
 

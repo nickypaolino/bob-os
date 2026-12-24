@@ -69,7 +69,7 @@ typedef struct MachineMeta {
     uint8_t def_vmode;          /* VMODE_* */
     uint8_t def_drum_bus;       /* 1 = one-shot un-ducked dry drum bus (SAMPLER and the drums) */
     uint8_t protect;            /* 1 = VF_PROTECT on active attack */
-    uint8_t cost;               /* Core 2 LPT weight */
+    uint8_t cost;               /* percent of one core a voice takes, measured: the core split (a drum has its own, drums.c) */
     uint8_t has_accent;         /* 1 = Edit+Key / vel>=115 accent boost (ACID/303) */
     uint8_t def_flt[4];         /* cutoff, reso, fenv (50=0), type */
     uint8_t def_amp[4];         /* atk, dec, rel, drive */
