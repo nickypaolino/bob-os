@@ -13,8 +13,8 @@ void app_splash(void);                   /* instrument comes up */
 void app_tick(void);
 #endif
 /* the platform's own canvas (its update, crash and safe-mode screens draw text a strip at a time): a strip of
- * 48 rows is enough, and the pool needs the rest for the framebuffer and the delay lines */
-#define APP_CANVAS_PX (240u * 48u)
+ * 16 rows holds a line of its text (14; the calibration's big names, 26, take two), and the rest is free memory */
+#define APP_CANVAS_PX (240u * 16u)
 #define APP_BLOCK 256u                   /* frames per audio block: 5.8 ms */
 #define APP_USB_HOST_NAME                /* the USB host reads a keyboard's name, to show when it connects */
 
