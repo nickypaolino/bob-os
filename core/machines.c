@@ -15,7 +15,7 @@ const MachineMeta mach_meta[MACH_COUNT] = {
     /* M8:  BASS-303  (its AMP page: ACCENT, ACCENT DECAY, SLIDE, DRIVE) */
                          {VMODE_MONO_LEGATO, 0, 1, 10, 1, {100,  0, 50, FLT_LP2}, {79,   6, 17, 87}},
     /* M9:  JUNO      (its pages come from the patch: juno_strip) */
-                         {VMODE_POLY,        0, 0, 9, 0, { 29,  0, 83, 0},       { 0,  67, 59, 49}},
+                         {VMODE_POLY,        0, 0, 5, 0, { 29,  0, 83, 0},       { 0,  67, 59, 49}},
 };
 _Static_assert(sizeof(mach_meta) / sizeof(mach_meta[0]) == MACH_COUNT, "mach_meta size mismatch");
 
