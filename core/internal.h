@@ -368,6 +368,8 @@ int h1_src_amp(int inst, int algo, int k);
 uint8_t *h1_src_at(TrackStrip *ts, int inst, int algo, int k);
 void eng_load(int pct);
 void eng_late_fn(int (*late)(void));
+void eng_clock_fn(uint32_t (*ticks)(void));
+void eng_stage_take(uint32_t *t);
 int eng_vcap(void);
 int eng_active_voices(void);
 extern volatile f32 eng_bend, eng_wheel;

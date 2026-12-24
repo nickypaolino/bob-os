@@ -1856,6 +1856,24 @@ static APART f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, i
     return pk;
 }
 
+/* The time each stage of the blocks takes (h1.h H1_ST_*), since the port last asked */
+static uint32_t (*clock_fn)(void);
+static uint32_t stg_from, stg_t[H1_NSTAGE];
+SMALL void eng_clock_fn(uint32_t (*ticks)(void)) { clock_fn = ticks; }
+void eng_stage_take(uint32_t *t)
+{
+    int i;
+    for (i = 0; i < H1_NSTAGE; i++) { t[i] = stg_t[i]; stg_t[i] = 0u; }
+}
+static void stage_done(int k)
+{
+    uint32_t t;
+    if (!clock_fn) return;
+    t = clock_fn();
+    stg_t[k] += t - stg_from;
+    stg_from = t;
+}
+
 static void block(f32 *L, f32 *R)
 {
     const SeqPat *tp;
@@ -1866,6 +1884,7 @@ static void block(f32 *L, f32 *R)
     int active_cnt = 0;
     int8_t jlead[NTRK];
 
+    if (clock_fn) stg_from = clock_fn();
     blkno++;
     bpm = (f32)iclamp(st.glo[0], 40, 240);
     dticks = bpm * (96.0f / 60.0f) * dt;
@@ -1951,6 +1970,7 @@ static void block(f32 *L, f32 *R)
         }
         live_roll_audio_tick(bpm);
     }
+    stage_done(H1_ST_NOTES);
 
     tp = trk_pat();
     for (i = 0; i < NTRK; i++)
@@ -2063,6 +2083,7 @@ static void block(f32 *L, f32 *R)
 
     for (i = 0; i < NTRK; i++)
         if (jlead[i] >= 0) juno_lfo(i);
+    stage_done(H1_ST_TRACKS);
 
     /* 50/50 Core 0 + Core 2 LPT Dispatch (bit-identical on 1 core vs 2 cores!) */
     if (active_mask) {
@@ -2097,6 +2118,7 @@ static void block(f32 *L, f32 *R)
             H1_FAR(voices_job)(active_mask);
         }
     }
+    stage_done(H1_ST_VOICES);
 
     /* Mix voices into main bus, dry-drum bus (sc_dl/sc_dr), track sends, sidechain key, and 10-ch USB stems */
     for (n = 0; n < CTRL; n++) L[n] = R[n] = 0.0f;
@@ -2298,6 +2320,7 @@ static void block(f32 *L, f32 *R)
             lv += (peak - lv) * (peak > lv ? 0.5f : 0.02f);
             level_out = lv;
         }
+        stage_done(H1_ST_MIX);
 
         if (any_r || any_d)
             fx_set_sends(any_d ? sdl : 0, any_d ? sdr : 0, any_r ? srl : 0, any_r ? srr : 0);
@@ -2480,6 +2503,7 @@ void eng_render(int32_t *lr, uint32_t n)
             if (late_fn && late_fn()) gap_block(L, R);
             else {
                 lim_block(L, R);
+                stage_done(H1_ST_FX);
                 if (gap) {                       /* back again, faded in */
                     gap = 0u;
                     for (i = 0; i < CTRL; i++) { f32 g = (f32)(i + 1u) * (1.0f / (f32)CTRL); L[i] *= g; R[i] *= g; }

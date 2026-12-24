@@ -369,6 +369,8 @@ SMALL uint32_t h1_voices_active(void) { return eng_voices(); }
 SMALL int h1_silent(void) { return eng_silent(); }
 SMALL void h1_load(int pct) { eng_load(pct); }
 SMALL void h1_late_fn(int (*late)(void)) { eng_late_fn(late); }
+SMALL void h1_clock_fn(uint32_t (*ticks)(void)) { eng_clock_fn(ticks); }
+void h1_stage_take(uint32_t t[H1_NSTAGE]) { eng_stage_take(t); }
 SMALL int h1_screen(void) { return opt[OPT_SCREEN]; }
 SMALL int h1_midi_channel(void) { return opt[OPT_CHAN]; }
 SMALL float h1_taper(float pos)

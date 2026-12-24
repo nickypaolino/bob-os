@@ -100,6 +100,7 @@ static void send_rest(void)
 static struct { uint32_t frames, draw, draw_max, send, send_max, since_ms; } pf;
 static volatile uint32_t pf_blocks, pf_audio, pf_audio_max, pf_block_us = 5805u;
 static volatile uint32_t hud_blocks, hud_au, hud_am, hud_ovr, hud_wait;
+static volatile uint32_t hud_sa[H1_NSTAGE], hud_sm[H1_NSTAGE];    /* the stages' ticks: all turns, and the longest one's */
 static uint32_t hud_frames, hud_ms, hud_draw, hud_send, hud_bytes;
 static uint8_t pf_ask;
 
@@ -307,6 +308,7 @@ static uint32_t app_fw_stamp(void)
     return h ? h : 1u;
 }
 
+static uint32_t ticks(void) { return plat_ticks24(); }
 static Turn turn;
 static int late(void)
 {
@@ -322,6 +324,7 @@ void app_init(void)
     h1_init(44100);
     h1_set_fw_stamp(stamp);
     h1_while_drawing(send_some);
+    h1_clock_fn(ticks);
 #ifndef PLAT_HOST
     h1_late_fn(late);
 #endif
@@ -412,6 +415,14 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         pf_audio_max = us;
     hud_au += us;
     hud_blocks++;
+    {
+        uint32_t st[H1_NSTAGE];
+        h1_stage_take(st);
+        for (i = 0; i < H1_NSTAGE; i++) {
+            hud_sa[i] += st[i];
+            if (us > hud_am) hud_sm[i] = st[i];
+        }
+    }
     if (us > hud_am)
         hud_am = us;
     pf_block_us = n * 1000000u / 44100u;
@@ -621,20 +632,26 @@ void app_frame(void)
     hud_bytes += h1_present_bytes();
     if (plat_ms() - hud_ms >= 500u) {
         uint32_t fl = plat_lock(), hb = hud_blocks, ha = hud_au, hm = hud_am, ov = hud_ovr, hw = hud_wait, dms = plat_ms() - hud_ms;
-        uint32_t fps, aavg, amax, nf = hud_frames ? hud_frames : 1u;
+        uint32_t fps, aavg, amax, nf = hud_frames ? hud_frames : 1u, sa[H1_NSTAGE], sm[H1_NSTAGE], k;
         H1Perf hp;
+        for (k = 0; k < H1_NSTAGE; k++) { sa[k] = hud_sa[k]; sm[k] = hud_sm[k]; hud_sa[k] = hud_sm[k] = 0; }
         hud_blocks = hud_au = hud_am = hud_wait = 0;
         plat_unlock(fl);
         fps = dms ? (hud_frames * 1000u + dms / 2u) / dms : 0u;
         aavg = hb ? (ha / hb) * 100u / pf_block_us : 0u;
         amax = hm * 100u / pf_block_us;
+        for (k = 0; k < H1_NSTAGE; k++) {
+            uint32_t a = hb ? US(sa[k] / hb) * 100u / pf_block_us : 0u, m = US(sm[k]) * 100u / pf_block_us;
+            hp.st_avg[k] = (uint8_t)(a > 255u ? 255u : a);
+            hp.st_max[k] = (uint8_t)(m > 255u ? 255u : m);
+        }
         hp.cpu2 = 0;
         hp.stk = 0;
 #if TWO_CORES
         hp.cpu2 = plat_cpu2_on() ? 1u : 0u;
         if (hp.cpu2) {
-            uint32_t k = plat_cpu2_stack();
-            hp.stk = (uint16_t)(k > 65535u ? 65535u : k);
+            uint32_t room = plat_cpu2_stack();
+            hp.stk = (uint16_t)(room > 65535u ? 65535u : room);
         }
 #endif
         hp.fps = (uint8_t)(fps > 255u ? 255u : fps);

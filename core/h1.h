@@ -108,12 +108,18 @@ void h1_song_io(int (*rd)(uint32_t obj, void *dst, uint32_t max), int (*wr)(uint
 void h1_song_boot(void);
 void h1_song_poll(int quiet);
 void h1_toast(const char *text);                 /* a word from the port, shown as a toast (upper case, 16 at most) */
+/* Where a turn of h1_render goes, timed when the port gives a clock (h1_clock_fn): notes starting (events, the
+ * sequencer), the tracks' and voices' settings, the voices themselves (both cores), the mix, the master effects */
+enum { H1_ST_NOTES, H1_ST_TRACKS, H1_ST_VOICES, H1_ST_MIX, H1_ST_FX, H1_NSTAGE };
+void h1_clock_fn(uint32_t (*ticks)(void));       /* free-running, wraps at 32 bits; NULL (the default): nothing is timed */
+void h1_stage_take(uint32_t t[H1_NSTAGE]);       /* the ticks since the last call; from the context h1_render runs in */
 typedef struct H1Perf {                          /* live perf HUD numbers (Hold GLO + EDIT), filled by the port every 0.5 s */
     uint8_t  fps, aud_avg, aud_max, cpu2;        /* frames/s; audio % of block time (average, worst); 1 = second core on */
     uint8_t  vcap, draw10, send10, pad;          /* voice cap; draw and send ms per frame, in tenths */
     uint16_t ovr, wait_us;                       /* audio blocks that overran (saturating); core-2 wait us per block */
     uint16_t stk, kb;                            /* core-2 stack bytes never used; KB sent to the panel per frame */
     uint32_t build;                              /* FM1B_BUILD: the id CI prints, so a flashed unit maps to one CI build */
+    uint8_t  st_avg[H1_NSTAGE], st_max[H1_NSTAGE];   /* each stage's % of block time: average, and in the turn aud_max is */
 } H1Perf;
 /* Out of time: h1_render asks before every 32 frames, and once this says so gives silence (faded) for the rest of its
  * turn instead of coming back late. NULL (the default): never. */

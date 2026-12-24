@@ -1522,13 +1522,14 @@ static SMALL char *put_tenths(char *d, int v10)
 static void draw_perf_hud(void)
 {
     char b[48], *p;
+    int i;
     p = put_s(b, "F"); p = put_i(p, perf.fps);
     p = put_s(p, " A"); p = put_i(p, perf.aud_avg); p = put_s(p, "/"); p = put_i(p, perf.aud_max);
     p = put_s(p, "% O"); p = put_i(p, perf.ovr);
     p = put_s(p, " V"); p = put_i(p, eng_active_voices()); p = put_s(p, "/"); p = put_i(p, perf.vcap);
     p = put_s(p, perf.cpu2 ? " C2" : " C1");
     g_mode(G_PAINT);
-    g_rect(0.0f, 0.0f, 240.0f, 26.0f, 0.0f);
+    g_rect(0.0f, 0.0f, 240.0f, 38.0f, 0.0f);
     g_mode(G_MAX);
     g_text(6.0f, 2.0f, b, 8.0f, 1.1f, 1.0f, 0);
     p = put_s(b, "D"); p = put_tenths(p, perf.draw10);
@@ -1537,6 +1538,13 @@ static void draw_perf_hud(void)
     p = put_s(p, " K"); p = put_i(p, perf.stk);
     p = put_s(p, " B"); p = put_i(p, perf.kb);
     g_text(6.0f, 14.0f, b, 8.0f, 1.1f, 0.85f, 0);
+    for (p = b, i = 0; i < H1_NSTAGE; i++) {     /* A's parts: Notes, Tracks, Voices, Mix, fX */
+        if (i) *p++ = ' ';
+        *p++ = "NTVMX"[i];
+        p = put_i(p, iclamp(perf.st_avg[i], 0, 99)); *p++ = '/'; p = put_i(p, iclamp(perf.st_max[i], 0, 99));
+    }
+    *p = 0;
+    g_text(6.0f, 26.5f, b, 7.4f, 1.1f, 1.0f, 0);
 }
 
 SMALL void ui_frame(uint32_t now_ms)
