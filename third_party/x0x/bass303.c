@@ -29,7 +29,7 @@ static BASS303_COLD float c_cosf(float x) { return fm_cosf(x); }
 static float c_db2lin(float db) { return c_exp2f(db * 0.166096405f); }      /* fm_db2lin */
 /* The render's passes (one call a sub-block): each register-allocated on its own, so a change elsewhere in the
  * render does not reshuffle (and spill) the hot loops */
-#ifndef BASS303_PASS               /* bobOS: core/mach_303.c puts the passes in RAM; BASS303_CALL reaches them from the flash */
+#ifndef BASS303_PASS               /* bobOS: core/mach_303.c puts the render in RAM; BASS303_CALL goes between it and the flash */
 #define BASS303_PASS __attribute__((noinline))
 #define BASS303_CALL(f) f
 #endif
@@ -245,7 +245,7 @@ static void drv_gains(bass303_t *b)
 }
 
 /* Return the gain after the drive: Volume and the makeup (the drive runs at DRV_REF). */
-static float drv_out_gain(const bass303_t *b) { return b->vol_g * (1.0f / DRV_REF) * b->drv_makeup; }
+static FM_HOT float drv_out_gain(const bass303_t *b) { return b->vol_g * (1.0f / DRV_REF) * b->drv_makeup; }
 
 /* Return whether the drive is on (a type, and Drive above 0). */
 static inline __attribute__((always_inline)) int drive_on(const bass303_t *b) { return b->drv_type != BASS303_DRV_OFF && b->pot[BASS303_DRIVE] > 0; }
@@ -792,7 +792,7 @@ static inline __attribute__((always_inline)) float bql_run0(bass303_bql_t *q)   
 }
 
 /* biquad q (state z) over x[0..n) in place, times g (rising by dg a sample: the slew) */
-static void bq_pass(const bass303_bq_t *q, bass303_bqz_t *z, float *x, int n, float g, float dg)
+static FM_HOT void bq_pass(const bass303_bq_t *q, bass303_bqz_t *z, float *x, int n, float g, float dg)
 {
     bass303_bql_t l;
     int i;
@@ -849,7 +849,7 @@ static inline __attribute__((always_inline)) void dcb_pass(bass303_t *b, float *
 
 /* Soft: pre shelf x gain, 2x up, tanh(u + 0.15) - its value at 0, 2x down, x 1/gain, post shelf, DC blocker,
  * x wg; each gain from g[k] rising by g[k + 1] a sample (the slew: g, dg for the gain, its inverse, wg) */
-static __attribute__((noinline)) void drive_soft(bass303_t *b, float *out, int n, const float *g)
+static BASS303_PASS void drive_soft(bass303_t *b, float *out, int n, const float *g)
 {
     float u[2 * BASS303_DSUB];
     int i;
@@ -960,7 +960,7 @@ static BASS303_PASS void drive_rat(bass303_t *b, float *out, int n, const float 
 /* The drive over a block (at DRV_REF: run_amp), by sub-blocks: each moves the slewed values on (slew, above),
  * ramps the gains from their values at its start to those at its end, and fades with the voice without the
  * drive (Volume's gain, the voice at DRV_REF times vol_g / DRV_REF) while drv_wet is below 1. */
-static void drive_block(bass303_t *b, float *out, int n)
+static BASS303_PASS void drive_block(bass303_t *b, float *out, int n)
 {
     float dry[BASS303_DSUB];
     int i, j, ns;
@@ -969,7 +969,7 @@ static void drive_block(bass303_t *b, float *out, int n)
         int on, glide = 0;
         ns = n - i < BASS303_DSUB ? n - i : BASS303_DSUB;
         if (b->drv_wet <= 0.0f)                                /* from the bypass: fresh, at the pot */
-            drv_start(b);
+            BASS303_CALL(drv_start)(b);
         on = drive_on(b) && b->drv_cur == b->drv_type;         /* (another type: fade out first) */
         w0 = b->drv_wet;
         v0 = b->vol_g;
@@ -992,7 +992,7 @@ static void drive_block(bass303_t *b, float *out, int n)
                 glide = 1;
             }
             slew_to(&b->drv_x, (float)b->pot[BASS303_DRIVE], ns, 0.02f);
-            drv_params(b);
+            BASS303_CALL(drv_params)(b);
         }
         slew_to(&b->vol_g, b->amp_scaler, ns, b->amp_scaler * 1e-4f);
         w1 = on ? fm_minf(w0 + (float)ns * WET_RATE, 1.0f) : fm_maxf(w0 - (float)ns * WET_RATE, 0.0f);
@@ -1005,7 +1005,7 @@ static void drive_block(bass303_t *b, float *out, int n)
             for (j = 0; j < ns; j++)
                 dry[j] = o[j];
         if (b->drv_cur == BASS303_DRV_SOFT)
-            drive_soft(b, o, ns, g);
+            BASS303_CALL(drive_soft)(b, o, ns, g);
         else
             BASS303_CALL(drive_rat)(b, o, ns, g, glide ? c0 : 0);
         if (w0 < 1.0f || w1 < 1.0f) {                         /* the fade: dry (1 - w) vol_g / DRV_REF + wet w */
@@ -1203,7 +1203,7 @@ static BASS303_PASS void run_ladder(bass303_t *b, const bass303_cs_t *cs, float 
 }
 
 /* pass 1: the voice, nos values a sample into osb */
-static void run_voice(bass303_t *b, float *ab, float *osb, int n, int nos)
+static FM_HOT void run_voice(bass303_t *b, float *ab, float *osb, int n, int nos)
 {
     bass303_cs_t cs[BASS303_SUB];
     BASS303_CALL(run_control)(b, cs, ab, n);
@@ -1324,7 +1324,7 @@ static BASS303_PASS void run_post(bass303_t *b, const float *ab, float *out, int
     b->nt.y2 = nt_y2;
 }
 
-static void run(bass303_t *b, float *out, int n)
+static FM_HOT void run(bass303_t *b, float *out, int n)
 {
     float ab[BASS303_SUB];
 #if BASS303_OS > 1
@@ -1351,19 +1351,19 @@ static void run(bass303_t *b, float *out, int n)
     b->amp_y = fm_flush(b->amp_y);
 }
 
-void bass303_render(bass303_t *b, float *out, int n)
+BASS303_PASS void bass303_render(bass303_t *b, float *out, int n)
 {
     int i;
     if (b->idle) {
         for (i = 0; i < n; i++)
             out[i] = 0.0f;
-        idle_advance(b, n);
+        BASS303_CALL(idle_advance)(b, n);
         return;
     }
     run(b, out, n);
 
     if (drv_running(b))
-        drive_block(b, out, n);
+        BASS303_CALL(drive_block)(b, out, n);
 
     /* states that decay toward zero while the engine still runs (the idle hold-off, where the
      * amp is exactly 0): flushed once per block, before they can reach denormals */
@@ -1394,7 +1394,7 @@ void bass303_render(bass303_t *b, float *out, int n)
         && fm_fabsf(b->dcb_y1) * drv_out_gain(b) < 1e-6f) {
         b->quiet += n;
         if (b->quiet >= BASS303_IDLE_HOLD) {
-            clear_audio_state(b);
+            BASS303_CALL(clear_audio_state)(b);
             b->idle = 1;
         }
     } else {

@@ -9,6 +9,7 @@
 #define recip b303_recip
 #define BASS303_PASS __attribute__((noinline)) H1_RAM_DSP      /* out of the flash cache's way */
 #define BASS303_CALL(f) H1_FAR(f)
+#define BASS303_LITE 0                       /* (X0X's guard, bobOS has its own: not built) */
 #define FM_HOT inline __attribute__((always_inline))
 #include "../third_party/x0x/bass303.c"
 #undef recip
@@ -85,7 +86,7 @@ static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
     st303_t *s = (st303_t *)dr_state(v->trk & 7);
     (void)b;
     if (!v->gate) bass303_note_off(&s->b);
-    bass303_render(&s->b, out, n);
+    BASS303_CALL(bass303_render)(&s->b, out, n);
     if (s->b.idle) dr_ended(v);
 }
 static void b303_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic); }

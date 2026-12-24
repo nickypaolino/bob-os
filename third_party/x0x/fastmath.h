@@ -30,8 +30,8 @@ typedef union { float f; uint32_t u; int32_t i; } fm_bits_t;
 #define FM_HOT inline
 #endif
 static inline __attribute__((always_inline)) float fm_fabsf(float x) { fm_bits_t b; b.f = x; b.u &= 0x7FFFFFFFu; return b.f; }
-static inline float fm_minf(float a, float b) { return a < b ? a : b; }
-static inline float fm_maxf(float a, float b) { return a > b ? a : b; }
+static FM_HOT float fm_minf(float a, float b) { return a < b ? a : b; }
+static FM_HOT float fm_maxf(float a, float b) { return a > b ? a : b; }
 static FM_HOT float fm_clampf(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 
 /* floor for |x| < 2^31 */
@@ -215,4 +215,4 @@ static FM_HOT float fm_rsqrtf(float x)
 }
 
 /* denormal / tiny-value flush for filter states */
-static inline float fm_flush(float x) { return fm_fabsf(x) < 1e-20f ? 0.0f : x; }
+static FM_HOT float fm_flush(float x) { return fm_fabsf(x) < 1e-20f ? 0.0f : x; }
