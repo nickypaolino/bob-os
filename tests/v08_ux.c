@@ -321,6 +321,44 @@ int main(int argc, char **argv)
           "SEQ from CHROMATIC->TRACKS returns cleanly to GRID step mode");
     chrm(0);
 
+    /* 8b. The keys play the pattern on the screen: on each one, stopped, playing and stopped again, ALGORITHM and the volume are heard */
+    {
+        int p, q, i, k, bad = 0, badk = 0, n = 0;
+        for (p = 3; p >= 0; p--) {
+            SeqPat *ep;
+            tap_btn(H1_BTN_HOME); tap_btn(H1_BTN_SEQ);
+            while (ui_seq_mode() != UISQ_CHAIN) tap_btn(H1_BTN_SEQ);
+            tap_key(WKEY[p]);
+            tap_btn(H1_BTN_HOME); tap_key(BK[7]);
+            CHECK(ui_seq_pat() == p, "the pattern picked is on the screen");
+            ep = seq_edit_pat((uint8_t)p); seq_track_set_inst(ep, 7, MACH_JUNO, 0); seq_commit_pat((uint8_t)p); step_ms(32);
+            for (q = 0; q < 3; q++) {
+                for (i = 0; i < 3; i++) {
+                    uint32_t newest = 0u; int heard = -1;
+                    h1_encoder(H1_ENC_ALGO, 1); step_ms(48);
+                    h1_key(WKEY[3], 1); step_ms(120);
+                    for (k = 0; k < NVOICE; k++)
+                        if (voices[k].stage && (voices[k].trk & 7u) == 7u && voices[k].stamp >= newest) { newest = voices[k].stamp; heard = voices[k].sample; }
+                    n++; if (heard != seq_live_pat((uint8_t)p)->trk[7].algo || heard != h1_algorithm()) bad++;
+                    h1_key(WKEY[3], 0); step_ms(48);
+                }
+                tap_btn(H1_BTN_PLAY); step_ms(64);
+            }
+            if (seq_playing()) tap_btn(H1_BTN_PLAY);
+            step_ms(64);
+            for (i = 0; i < 60; i++) h1_encoder(H1_ENC_SELECT, -3);          /* this pattern's T8 at volume 0 */
+            for (k = 0, i = 0; k < NVOICE; k++) i += (int)voices[k].serial;
+            h1_key(WKEY[3], 1); step_ms(64); h1_key(WKEY[3], 0);
+            for (k = 0; k < NVOICE; k++) i -= (int)voices[k].serial;
+            if (i || seq_live_pat((uint8_t)p)->trk[7].level) badk++;
+            ep = seq_edit_pat((uint8_t)p); seq_track_set_inst(ep, 7, MACH_PERC, 0); ep->trk[7].level = 100; seq_commit_pat((uint8_t)p);
+        }
+        CHECK(n == 36 && bad == 0, "ALGORITHM is what the keys play, on every pattern");
+        CHECK(badk == 0, "and its volume is theirs: at 0 they are silent");
+        if (seq_playing()) tap_btn(H1_BTN_PLAY);
+        tap_btn(H1_BTN_SEQ);
+    }
+
     /* 9. Option A M3 (PRESETS) Consistency: bare M3 = T1..T8 everywhere; Hold EDIT + M3 = Machine everywhere */
     tap_btn(H1_BTN_HOME);
     ui_seq_set_trk(0);

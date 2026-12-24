@@ -476,6 +476,7 @@ SMALL void h1_key(int key, int down)
 {
     int chrm;
     if (key < 0 || key >= H1_NKEYS) return;
+    eng_view_pat(ui_seq_pat());                  /* the keys play the pattern on the screen, stopped too */
     if (btn_held & (1u << H1_BTN_GLO)) {
         if (down) { btn_fired[H1_BTN_GLO] = 1; glo_tap(); return; }
         /* P0-5: always release sq_held[] if a SEQ/CHRM key is lifted while holding GLO! */
@@ -1567,6 +1568,7 @@ SMALL void ui_frame(uint32_t now_ms)
     frame_n++;
     tsec += dt;
     holds();
+    eng_view_pat(ui_seq_pat());                  /* (for MIDI's notes, and what still sounds) */
 
     eng_snapshot(&vis);
     /* Direct zero-lag 1:1 knob visual response (kills fast-sweep visual stutter completely!) */
