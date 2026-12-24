@@ -2391,13 +2391,13 @@ static void block(f32 *L, f32 *R)
                 fx_rumble_block(L, R, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
                 for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
-                fx_glue_block(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
+                H1_FAR(fx_glue_block)(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
             }
         }
     }
 
     if (punch_mask || fx_punch_active())
-        fx_punch_block(L, R, punch_mask, bpm);
+        H1_FAR(fx_punch_block)(L, R, punch_mask, bpm);
 
     if (click_env > 0.001f) {
         for (n = 0; n < CTRL; n++) {

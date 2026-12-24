@@ -100,7 +100,7 @@ static f32 punch_env[4], punch_lp_s[2][2], punch_hp_s[2][2], punch_sh[2], punch_
 static uint32_t punch_rep_len, punch_rep_pos, punch_rep_cap, punch_rep_base, punch_sh_cnt;
 static uint8_t punch_rep_was, punch_rep_tog;
 
-static inline int16_t *punch_slot(uint32_t idx, uint32_t ch)
+H1_INL int16_t *punch_slot(uint32_t idx, uint32_t ch)
 {
     return &echo_buf[(punch_rep_base + (idx << 1) + ch) & (ECHO_N - 1u)];
 }
@@ -126,7 +126,7 @@ int fx_punch_active(void)
     return punch_env[0] > 0.0f || punch_env[1] > 0.0f || punch_env[2] > 0.0f || punch_env[3] > 0.0f;
 }
 
-void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
+H1_RAM_DSP void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
 {
     f32 k = onepole_k(0.008f, SRf);
     int n, i;
@@ -833,7 +833,7 @@ void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 s
 }
 
 /* ---- Master GLUE (Parallel RMS Comp + SC HPF + Unclipped Warmth) + Master DC Blocker --- */
-void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
+H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
 {
     static const f32 HPF_HZ[5] = { 0.0f, 60.0f, 90.0f, 120.0f, 160.0f };
     f32 tgt = clampf(amt, 0.0f, 1.0f);
