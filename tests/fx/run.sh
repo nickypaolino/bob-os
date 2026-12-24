@@ -13,6 +13,12 @@ python3 -I $O/clip.py > $O/ref_clip.inc
 { sed -n '/^#define FX_F_TOP/p;/^#define FX_F_BOT/p;/^static .*float fx_absf(/p' $D/firmware/src/fx.c
   sed -n '/^static float fx_exp2(/,/^}/p;/^#define FX_FCH/,/^static void fx_render/p' $D/firmware/src/fx.c |
     sed 's/^#define FX_FCH 64u/#define FX_FCH 32u/;s/^#define FX_F_A 0.092f/#define FX_F_A 0.0471f/;/^static void fx_render/d'; } > $O/ref_filter.inc
+X=$E/firmware/src/fxbus.c
+{ sed -n '/^enum { DELAY_TAPE = 2/p;/^enum { DP_OFF/p;/^enum { GL_NONE/,/^#define PS_LEN/p;/^static int16_t ps_buf/s/ NOINITBUF//p' $X
+  sed -n '/^    uint32_t w;                                      \/\* the write head (half-rate/,/^} tp;/p' $X | sed '1s/^/static struct {\n/'
+  sed -n '/^static uint32_t tp_rand/,/^}/p;/^static uint32_t tape_max/p;/^static inline int32_t div27/,/^\/\* -* GRAIN --- \*\//p' $X; } > $O/ref_tape.inc
+clang -std=gnu11 $F -I$O tests/fx/tape_ref.c -o $O/tp1 &
+clang -std=gnu11 $F -I$O -DELX_TAPE_LEN=0x4000u tests/fx/tape_ref.c -o $O/tp2 &
 clang -std=gnu11 $F -I$O -I$E/firmware/src -c tests/fx/ref.c -o $O/r.o &
 clang -std=gnu11 $F -c tests/fx/reverb_ref.c -o $O/t.o &
 clang -std=gnu11 $F -I$O tests/fx/filter_ref.c -o $O/f &
@@ -23,3 +29,4 @@ wait
 clang $O/ow2.o $O/or.o -o $O/o
 clang $O/r.o $O/t.o -o $O/t
 $O/t ${3:-48}; $O/f; $O/o
+$O/tp1 ${3:-32}; $O/tp2 ${3:-32}
