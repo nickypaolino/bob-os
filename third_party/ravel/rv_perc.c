@@ -120,6 +120,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
     int i, k;
     float tr = fm_exp2f(semi * (1.0f / 12.0f));       /* the key transposes every pitched machine */
     switch (v->mach) {
+#ifndef RV_PERC_PI_ONLY                           /* (bobOS plays the P-I machines only: the others are not built) */
     case PM_TRX_BD: case PM_TRX_B2: {
         int b2 = v->mach == PM_TRX_B2;
         float f0 = 28.0f * fm_exp2f(p[0] * 2.4f) * tr, ca = pk_coef(pk_dec(p[1], 0.04f, 2.5f));
@@ -398,6 +399,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         }
         break;
     }
+#endif
     /* P-I: modal bodies struck by a mallet */
     case PM_PI_BD: case PM_PI_SD: case PM_PI_MT: case PM_PI_RS: case PM_PI_ML: {
         static const float membrane[6] = {1.0f, 1.594f, 2.136f, 2.296f, 2.653f, 2.918f};
@@ -505,6 +507,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         v->aenv = v->nenv + v->exc + fm_fabsf(v->my1[0]) + fm_fabsf(v->my1[3]);
         break;
     }
+#ifndef RV_PERC_PI_ONLY
     case PM_GND_SN: {
         float f0 = 30.0f * fm_exp2f(p[0] * 7.0f) * tr, ca = pk_coef(pk_dec(p[1], 0.01f, 4.0f)), ramp = p[2] * 4.0f;
         float cp = pk_coef(pk_dec(p[3], 0.003f, 0.5f));
@@ -527,6 +530,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         }
         break;
     }
+#endif
     default: {                                         /* GND-IM: up for UP at UVAL, down for DOWN at DVAL */
         float up = p[0] * p[0] * 0.02f + 0.00005f, dn = p[2] * p[2] * 0.02f + 0.00005f;
         for (i = 0; i < n; i++) {

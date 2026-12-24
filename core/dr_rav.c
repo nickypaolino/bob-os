@@ -19,7 +19,8 @@
 #define RV_KS_LEN 8                              /* (the strings' lines: BODY 3, not used here) */
 #include "../third_party/ravel/rv_int.h"
 #undef RV_HOT2
-#define RV_HOT2 inline __attribute__((always_inline))   /* (from the flash, was a section of RAM; the machines not used go) */
+#define RV_HOT2 inline __attribute__((always_inline))   /* (from the flash, was a section of RAM) */
+#define RV_PERC_PI_ONLY 1
 #include "../third_party/ravel/rv_perc.c"
 /* Ravel's machines and their eight parameters as its track_src_defaults sets them */
 static const struct { uint8_t m; uint8_t p[8]; } RM[] = {   /* DrumAlgo.sub */
@@ -50,7 +51,6 @@ static int renr(void *vst, const DrumHit *h, f32 *out, int n)   /* (perc_render)
     float g, peak = 0.0f;
     int i;
     if (!v->on) { for (i = 0; i < n; i++) out[i] = 0.0f; return 0; }
-    if (v->mach < PM_PI_SD || v->mach > PM_PI_CC) __builtin_unreachable();   /* (the TRX, EFM, GND machines: not built) */
     perc_machine(v, s->p, h->semi, out, n);
     g = (1.0f - RV_VELO + RV_VELO * v->vel) * 0.7f * perc_trim[v->mach % PM_N];
     for (i = 0; i < n; i++) {
