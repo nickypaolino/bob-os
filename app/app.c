@@ -1,6 +1,7 @@
 /* h1 on the FM-1 (fm1-base). The whole firmware is the portable core in ../core; this file only
  * passes the panel in, and the sound, the lights and the changed parts of the picture out. */
 #include "app.h"
+#include "../core/ui_seq.h"
 #include "../core/h1.h"
 #include "../core/seq.h"
 #include "turn.h"
@@ -842,6 +843,7 @@ static void speak(void)
     static int inst_was = -1, algo_was = -1, page_was = -1, val_was[H1_NENC];
     char t[96], *d, *end = t + sizeof t - 1;
     int inst = h1_instrument(), algo = h1_algorithm(), page = h1_page(), k, quiet = 0;
+    if (ui_seq_active()) page = 100 + (int)ui_seq_mode();    /* the sequencer's pages are pages too: PUMP, TRACKS */
     if (ann_on()) {
         int where = ann_where();
         if (where || inst != inst_was || algo != algo_was) {

@@ -46,7 +46,7 @@ wait 600
 said TUNE
 tap FX
 wait 100
-said PAGE
+said PAGE. PUMP. TRIG. LENGTH. SHAPE
 tap HOME
 wait 100
 said HOME
