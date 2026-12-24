@@ -147,7 +147,7 @@ static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
 /* A JUNO voice takes 6% of a core and its track's bus 3 or 8, a drum 3 to 22: the JUNO's go first, what is dying away,
  * then the oldest, and one stays */
-#define JUNO_LOAD 6.0f                           /* what one more adds to the load, the two cores sharing */
+#define JUNO_LOAD 4.0f                           /* what one more adds to the load, the two cores sharing (measured) */
 static APART int juno_pick(void)
 {
     int i, n = 0, best = -1, br = 9;
