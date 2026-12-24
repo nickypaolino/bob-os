@@ -2031,6 +2031,12 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
     return pk;
 }
 
+/* a voice's, for the core split: percent of a core */
+static APART uint8_t voice_cost(int inst, int algo)
+{
+    static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
+    return inst == MACH_BASS_303 && algo < 6 ? C303[algo] : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
+}
 static APART uint8_t jpend_cost(void)
 {
     int i, c = 0;
@@ -2424,7 +2430,7 @@ static void block(f32 *L, f32 *R)
             for (i = 0; i <= NVOICE + 1; i++) {
                 if (i == NVOICE ? jpend != 0u : i > NVOICE ? rv_cost != 0 : (int)(active_mask >> i & 1u)) {
                     int in = i >= NVOICE ? MACH_JUNO : PART_INST(voices[i].part);
-                    uint8_t c = i == NVOICE ? jpend_cost() : i > NVOICE ? (uint8_t)rv_cost : DR_IS(in) ? (uint8_t)dr_cost(in, voices[i].sample) : mach_meta[in].cost;
+                    uint8_t c = i == NVOICE ? jpend_cost() : i > NVOICE ? (uint8_t)rv_cost : voice_cost(in, voices[i].sample);
                     if (DR_IS(in) && dr_core0(in, voices[i].sample)) { mine |= 1u << i; w0 += c; continue; }
                     for (k = nv; k > 0 && vcost[k - 1] < c; k--) {
                         vidx[k] = vidx[k - 1]; vcost[k] = vcost[k - 1];
