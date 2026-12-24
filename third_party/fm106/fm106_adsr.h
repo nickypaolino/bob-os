@@ -77,7 +77,7 @@ static inline void fm106_adsr_gate_on(fm106_adsr_t *e)
     }
 }
 
-static inline void fm106_adsr_gate_off(fm106_adsr_t *e)
+static inline __attribute__((always_inline)) void fm106_adsr_gate_off(fm106_adsr_t *e)
 {
     if (e->stage != FM106_ENV_IDLE) {
         e->stage = FM106_ENV_RELEASE;

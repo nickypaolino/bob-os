@@ -401,7 +401,7 @@ static uint8_t fire_acc;                         /* and its ACCENT */
  * audition borrows the sound; then the step's locks and the track's LFO. fresh: from here, no slew. */
 #define JV_BORROW 4u
 static f32 jk_s[NVOICE][7];
-static APART void juno_set(int i, const SeqTrack *tr, int lead, int fresh)
+static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int fresh)
 {
     static const uint8_t LK[7] = {0, 1, 2, SQLP_CUTOFF, SQLP_RESO, 0xFFu, 0}, AT[7] = {0, 1, 2, 4, 5, 6, 0};
     const Voice *v = &voices[i];
@@ -412,11 +412,11 @@ static APART void juno_set(int i, const SeqTrack *tr, int lead, int fresh)
     JunoKnobs x;
     int k;
     if (borrow) {
-        juno_strip(&d, v->sample);
-        juno_knobs(&x, &d);
+        H1_FAR(juno_strip)(&d, v->sample);
+        H1_FAR(juno_knobs)(&x, &d);
     } else {
         if (tr->inst != MACH_JUNO || tr->algo != v->sample) return;       /* the track has another sound now: ring on as it was */
-        juno_knobs(&x, &tr->strip);
+        H1_FAR(juno_knobs)(&x, &tr->strip);
         for (k = 0; k < 3; k++) x.v[k] = r->src_s[k] * 100.0f;
         x.v[4] = r->cut_s * 100.0f;
         x.v[5] = r->res_s * 100.0f;
@@ -436,7 +436,7 @@ static APART void juno_set(int i, const SeqTrack *tr, int lead, int fresh)
     if (lk[SQLP_DECAY] <= 100u) x.v[9] = (f32)lk[SQLP_DECAY];
     if (lk[SQLP_DRIVE] <= 100u) x.v[11] = (f32)lk[SQLP_DRIVE];
     if (fast_rel) x.v[11] = minf(x.v[11], 40.0f);                         /* (the CPU guard) */
-    juno_panel(i, v->trk & 7, v->sample, &x, lead);
+    H1_FAR(juno_panel)(i, v->trk & 7, v->sample, &x, lead);
 }
 /* a JUNO voice's slot goes to something else: what it sounds now fades in its track's bus */
 static void juno_leave(const Voice *v)
@@ -777,8 +777,8 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         if (juno) {
             v->vamp = v->vk = 1.0f;              /* (fm-106 has its own velocity and accent) */
             if (tr->inst != MACH_JUNO || tr->algo != sample) v->flags2 = JV_BORROW;
-            juno_set(v->idx, tr, 1, 1);
-            juno_pitch(v->idx, note, v->pitch - (f32)note + nb.bend);
+            H1_FAR(juno_set)(v->idx, tr, 1, 1);
+            H1_FAR(juno_pitch)(v->idx, note, v->pitch - (f32)note + nb.bend);
             juno_on(v->idx, t, note, vel, fire_acc, jring);
         }
         insts[inst]->note(v, &nb);
@@ -1807,7 +1807,7 @@ static __attribute__((noinline)) H1_RAM_DSP void mix_voice(const f32 *tmp, MixV 
 
 static uint8_t jtrim[NTRK];                      /* the patch each JUNO track last played */
 /* A JUNO track (juno_job has made its sound): its voices that ended, the track's LEVEL, PAN and sends; its peak */
-static APART f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, int any_r, int any_d, f32 *L, f32 *R)
+static APART H1_RAM_DSP f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, int any_r, int any_d, f32 *L, f32 *R)
 {
     const f32 *jl = juno_out[i][0], *jr = juno_out[i][1];
     f32 pk = 0.0f, g, g0, dg, pan, ang, pl, pr, rv, dl, key;
@@ -1815,7 +1815,7 @@ static APART f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, i
     int n, k;
     for (k = 0; k < NVOICE; k++) {
         Voice *v = &voices[k];
-        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && juno_done(k)))) {
+        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && H1_FAR(juno_done)(k)))) {
             v->stage = 0;
             v->gate = 0;
             v->last = v->tail = 0.0f;
@@ -1824,7 +1824,7 @@ static APART f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, int lead, i
     }
     if (!juno_sounds[i]) { jg_ok[i] = 0u; return 0.0f; }
     if (lead >= 0) jtrim[i] = voices[lead].sample;
-    g = mach_juno.gain * juno_trim(jtrim[i]) * trun[i].vol_mod * vol_gain(st_->level) * syn_hg;
+    g = mach_juno.gain * H1_FAR(juno_trim)(jtrim[i]) * trun[i].vol_mod * vol_gain(st_->level) * syn_hg;
     g0 = jg_ok[i] ? jg[i] : g;
     g = absf(g - g0) < 1.0e-9f ? g : g0 + (g - g0) * 0.12f;
     jg[i] = g;
@@ -2061,9 +2061,9 @@ static void block(f32 *L, f32 *R)
                                                             : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
         vj_tab[i].drive = voice_lk[i][SQLP_DRIVE] <= 100u ? (f32)voice_lk[i][SQLP_DRIVE] * 0.01f : r->drv_s;
         if (vj_tab[i].drum == 3u) {
-            juno_set(i, &tp->trk[t], jlead[t] == i, 0);
-            juno_pitch(i, v->note, v->pitch - (f32)v->note + r->bend);
-            if (!v->gate) juno_off(i);
+            H1_FAR(juno_set)(i, &tp->trk[t], jlead[t] == i, 0);
+            H1_FAR(juno_pitch)(i, v->note, v->pitch - (f32)v->note + r->bend);
+            if (!v->gate) H1_FAR(juno_off)(i);
         } else if (vj_tab[i].drum) {             /* DRIVE is the source's own */
             if (inst == MACH_BASS_303) b303_set(t, &tp->trk[t], vblk[i].k, voice_lk[i], v->sample);
             else dr_drive(t, vj_tab[i].drive, (int)drum_type(&tp->trk[t], inst, v->sample));
@@ -2082,7 +2082,7 @@ static void block(f32 *L, f32 *R)
     }
 
     for (i = 0; i < NTRK; i++)
-        if (jlead[i] >= 0) juno_lfo(i);
+        if (jlead[i] >= 0) H1_FAR(juno_lfo)(i);
     stage_done(H1_ST_TRACKS);
 
     /* 50/50 Core 0 + Core 2 LPT Dispatch (bit-identical on 1 core vs 2 cores!) */
@@ -2171,7 +2171,7 @@ static void block(f32 *L, f32 *R)
         for (i = 0; i < NVOICE; i++)
             if ((active_mask >> i & 1u) && vj_tab[i].drum == 3u) jvm[voices[i].trk & 7] |= 1u << i;
         for (i = 0; i < NTRK; i++)
-            if (jvm[i] || juno_ringing(i)) {
+            if (jvm[i] || H1_FAR(juno_ringing)(i)) {
                 juno_give(i, jvm[i], vout);
                 jtracks |= 1u << i;
             }
@@ -2274,7 +2274,7 @@ static void block(f32 *L, f32 *R)
         }
         if (jtracks && (!j2 || c2_wait() != 0)) H1_FAR(juno_job)(jtracks);
         for (i = 0; i < NTRK; i++)
-            if (jtracks >> i & 1u) tpk[i] = maxf(tpk[i], juno_mix(i, &tp->trk[i], jvm[i], jlead[i], any_r, any_d, L, R));
+            if (jtracks >> i & 1u) tpk[i] = maxf(tpk[i], H1_FAR(juno_mix)(i, &tp->trk[i], jvm[i], jlead[i], any_r, any_d, L, R));
         for (i = 0; i < NTRK; i++) {
             f32 lv = trk_peak[i];
             f32 tgt = clampf(tpk[i] * 1.35f, 0.0f, 1.0f);

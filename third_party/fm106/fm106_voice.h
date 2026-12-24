@@ -48,7 +48,7 @@ typedef struct {
 } fm106_panel_t;
 
 /* Calculate phase step inc for MIDI note and octave range */
-static inline uint32_t fm106_calc_inc(uint32_t note, int8_t oct_shift, uint8_t range)
+static inline __attribute__((always_inline)) uint32_t fm106_calc_inc(uint32_t note, int8_t oct_shift, uint8_t range)
 {
     int32_t n = (int32_t)note + (oct_shift * 12);
     if (range == 0) n -= 12;        /* 16' (-1 oct) */
