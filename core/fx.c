@@ -22,6 +22,7 @@ static uint32_t echo_w;
 static f32 echo_t = 4000.0f, echo_lp, echo_hp, echo_ol, echo_or, echo_wow_ph;
 static f32 send_s, fb_s, wet_s, room_s;
 static uint8_t echo_throw_on;
+static uint32_t echo_quiet;                      /* silent samples written in a row with ECHO off: at ECHO_N the tape is empty */
 
 /* ---- 2. Half-Rate 22.05 kHz Clouds/Dattorro Plate SPACE (~23.6 KB int16_t H1_POOL) ---- */
 #define PL_PD  256u
@@ -131,6 +132,7 @@ H1_RAM_DSP void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
     f32 k = onepole_k(0.008f, SRf);
     int n, i;
     Svf lpf, hpf;
+    echo_quiet = 0u;                             /* (it writes on the echo's tape) */
     if ((mask & PUNCH_REPEAT) && !punch_rep_was) {
         f32 s16 = (60.0f / (bpm > 30.0f ? bpm : 120.0f)) * 0.25f * (SRf * 0.5f);
         uint32_t len = (uint32_t)clampf(s16, 128.0f, (f32)PUNCH_BUF_N);
@@ -346,6 +348,7 @@ void fx_init(f32 sr)
 
     /* Echo */
     echo_w = 0u;
+    echo_quiet = 0u;
     echo_t = 4000.0f;
     echo_lp = echo_hp = echo_ol = echo_or = echo_wow_ph = 0.0f;
     send_s = fb_s = wet_s = room_s = 0.0f;
@@ -489,9 +492,10 @@ static H1_RAM_DSP void tone_run(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3, f32 *k
     *ws = (cur == 0u || (cur == mode && wt <= 0.0f && wc < 0.0005f)) ? 0.0f : wc;
 }
 
-H1_RAM_DSP void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
+H1_RAM_DSP int fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3)
 {
     tone_run(l, r, s, fx3, &sc_tk_s, &sc_tw_s, &sc_tm_s);
+    return sc_tm_s != 0u;                        /* it is on */
 }
 
 /* ---- Clouds/Dattorro Plate Helpers (int16_t scaled @ 1/32768) -------------------------- */
@@ -574,7 +578,14 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         while (tgt > max_t) tgt *= 0.5f;
         if (tgt < 24.0f) tgt = 24.0f;
     }
-    for (n = 0; n < CTRL; n += 2) {
+    if (send > 0.0f || fb > 0.0f || send_s != 0.0f || fb_s != 0.0f || sx_dl) echo_quiet = 0u;
+    if (echo_quiet >= ECHO_N) {                  /* off, and nothing left on the tape: only its wow turns */
+        echo_t = tgt;
+        for (n = 0; n < CTRL; n += 2) {
+            echo_wow_ph += 0.43f / (SRf * 0.5f);
+            if (echo_wow_ph >= 1.0f) echo_wow_ph -= 1.0f;
+        }
+    } else for (n = 0; n < CTRL; n += 2) {
         f32 in, tl, tr, fbs, w, wow;
         send_s += (send - send_s) * 0.02f;
         fb_s += (fb - fb_s) * 0.02f;
@@ -604,8 +615,10 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
         fbs = echo_lp - echo_hp;
         w = drv_tape(in + fbs) * 32767.0f;
         if (punch_env[2] == 0.0f) {
-            echo_buf[echo_w & (ECHO_N - 1u)] = (int16_t)clampf(w, -32767.0f, 32767.0f);
+            int16_t q = (int16_t)clampf(w, -32767.0f, 32767.0f);
+            echo_buf[echo_w & (ECHO_N - 1u)] = q;
             echo_w++;
+            echo_quiet = q ? 0u : echo_quiet + 1u;
         }
         /* Symmetric stereo ping-pong cross-mix: matched L/R energy (0.00 dB L/R balance) */
         {

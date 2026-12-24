@@ -16,7 +16,7 @@
 
 void fx_init(f32 sr);
 void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm);
-void fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3);
+int fx_tone_apply(f32 *l, f32 *r, f32 s[2][2], uint8_t fx3);
 void fx_set_sends(const f32 *dl, const f32 *dr, const f32 *rl, const f32 *rr);
 void fx_sc_block(f32 *l, f32 *r, const ScParams *p);
 f32 fx_sc_gr(void);
@@ -51,11 +51,12 @@ typedef struct TrackRun {
     f32 src_s[4];                /* smoothed SRC K1..K4 */
     f32 cut_s, res_s, fenv_s, drv_s;
     f32 att, kd, sus, kr;
-    f32 lfo_val;
+    f32 lfo_val, lfo_hz, bpm_c;
     f32 bend;
     f32 vol_mod, pan_mod;
     f32 last_pitch;
     Lfo lf;
+    uint32_t rates_c;            /* the knobs lfo_hz, att, kd and kr were made from, with bpm_c */
     uint32_t at;
     uint32_t adv;
 } TrackRun;
@@ -218,6 +219,7 @@ static volatile uint8_t trk_fires[SQ_NTRK];
 static f32 sck[CTRL];
 static f32 sc_dl[CTRL], sc_dr[CTRL];
 static f32 sc_sub_l, sc_sub_r;
+static uint8_t sc_used, sc_live;                 /* a voice went to the drums' own bus in this block; and it is not silent */
 static f32 sc_tone_s[2][2];
 static volatile f32 trk_send[NTRK][2];
 static uint16_t sq_ring[2];
@@ -297,8 +299,26 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
     }
     r->at = blkno;
 
-    /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 */
-    freq = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.0745f);
+    {                                            /* seven exponentials: only when one of their knobs moves */
+        uint32_t c = (uint32_t)ts->lfo[1] | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
+        if (c != r->rates_c || bpm != r->bpm_c) {
+            r->rates_c = c;
+            r->bpm_c = bpm;
+            /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 */
+            r->lfo_hz = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.0745f);
+            /* AMP envelope rates: ATK 0..100, DEC 0..94 = AD decay to 0 / 95..100 = INF sustain 1.0, REL 0..100 */
+            r->att = dt / (0.0012f * exp2fx((f32)ts->amp[0] * 0.105f));
+            if (ts->amp[1] >= 95u) {
+                r->sus = 1.0f;
+                r->kd = 0.05f;
+            } else {
+                r->sus = 0.0f;
+                r->kd = onepole_k(0.015f * exp2fx((f32)ts->amp[1] * 0.082f), brate);
+            }
+            r->kr = onepole_k(0.010f * exp2fx((f32)ts->amp[2] * 0.085f), brate);
+        }
+    }
+    freq = r->lfo_hz;
     if (!(ts->lfo_mode == LFO_ONE && r->lf.done)) {
         r->lf.ph += freq * dt;
         if (r->lf.ph >= 1.0f) {
@@ -355,17 +375,6 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
         r->vol_mod = clampf(1.0f - absf(depth) * (0.5f + 0.5f * (depth >= 0.0f ? lfo : -lfo)), 0.0f, 1.0f);
     else if (dest == LFOD_PAN)
         r->pan_mod = r->lfo_val;
-
-    /* AMP envelope rates: ATK 0..100, DEC 0..94 = AD decay to 0 / 95..100 = INF sustain 1.0, REL 0..100 */
-    r->att = dt / (0.0012f * exp2fx((f32)ts->amp[0] * 0.105f));
-    if (ts->amp[1] >= 95u) {
-        r->sus = 1.0f;
-        r->kd = 0.05f;
-    } else {
-        r->sus = 0.0f;
-        r->kd = onepole_k(0.015f * exp2fx((f32)ts->amp[1] * 0.082f), brate);
-    }
-    r->kr = onepole_k(0.010f * exp2fx((f32)ts->amp[2] * 0.085f), brate);
 
     r->b.algo = st_->algo;
     r->b.sr = SR;
@@ -1751,57 +1760,122 @@ void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride)
     stem_stride = stride;
 }
 
-/* one voice, its level and pan moving, onto the buses, the sends and the stems: the block's busiest loop, from RAM */
+/* One voice, its level and pan moving, onto the buses, the sends and the stems, from RAM. In short loops of few values each
+ * (16 registers) and with what does not change in a block decided outside them: a taken branch costs 8 cycles */
+#if defined(__clang__) && !defined(__OPTIMIZE_SIZE__)
+#define MIX_UNROLL _Pragma("clang loop unroll_count(4)")
+#else
+#define MIX_UNROLL
+#endif
 typedef struct {
     f32 e, de, vk, lp, lp2, gl, gr, dgl, dgr, tail, pl, pr, db, db_tgt, rv, dl, key, vpk, s;
     f32 *stl, *str;
 } MixV;
+static f32 mx_x[CTRL], mx_l[CTRL], mx_r[CTRL];   /* (core 0 alone) */
+static __attribute__((noinline)) H1_RAM_DSP void add_to(f32 *l, f32 *r)
+{
+    int n;
+    MIX_UNROLL
+    for (n = 0; n < CTRL; n++) { l[n] += mx_l[n]; r[n] += mx_r[n]; }
+}
+static __attribute__((noinline)) H1_RAM_DSP void send_to(f32 *l, f32 *r, f32 g)
+{
+    int n;
+    MIX_UNROLL
+    for (n = 0; n < CTRL; n++) { l[n] += mx_l[n] * g; r[n] += mx_r[n] * g; }
+}
 static __attribute__((noinline)) H1_RAM_DSP void mix_voice(const f32 *tmp, MixV *m, f32 *L, f32 *R)
 {
-    f32 e0 = m->e, lp = m->lp, lp2 = m->lp2, gl = m->gl, gr = m->gr, tail = m->tail, db = m->db, vpk = m->vpk, s = 0.0f;
-    const f32 de = m->de, vk = m->vk, dgl = m->dgl, dgr = m->dgr, pl = m->pl, pr = m->pr, db_tgt = m->db_tgt;
-    const f32 rv = m->rv, dl = m->dl, key = m->key;
-    f32 *stl = m->stl, *str = m->str;
     int n;
-    for (n = 0; n < CTRL; n++) {
-        f32 sl, sr, am;
-        s = tmp[n] * e0;
-        e0 += de;
+    {                                            /* its envelope and velocity's low-pass */
+        f32 e0 = m->e;
+        const f32 de = m->de, vk = m->vk;
         if (vk < 1.0f) {
-            lp += (s - lp) * vk;
-            lp2 += (lp - lp2) * vk;
-            s = lp2;
-        }
-        sl = s * gl + tail * pl;
-        sr = s * gr + tail * pr;
-        am = absf(sl) + absf(sr);
-        if (am > vpk) vpk = am;
-        gl += dgl;
-        gr += dgr;
-        tail *= 0.945f;          /* ~0.40 ms click-only decay: zero <150 Hz mono-retrig DC thump! */
-        if (db != db_tgt) {
-            db += (db_tgt - db) * 0.002f;
-            if (absf(db_tgt - db) < 0.0005f) db = db_tgt;
-        }
-        if (db <= 0.0005f) {
-            L[n] += sl;
-            R[n] += sr;
-        } else if (db >= 0.9995f) {
-            sc_dl[n] += sl;
-            sc_dr[n] += sr;
+            f32 lp = m->lp, lp2 = m->lp2;
+            MIX_UNROLL
+            for (n = 0; n < CTRL; n++) {
+                lp += (tmp[n] * e0 - lp) * vk;
+                e0 += de;
+                lp2 += (lp - lp2) * vk;
+                mx_x[n] = lp2;
+            }
+            m->lp = lp; m->lp2 = lp2;
         } else {
-            f32 m_g = 1.0f - db;
-            L[n] += sl * m_g;
-            R[n] += sr * m_g;
-            sc_dl[n] += sl * db;
-            sc_dr[n] += sr * db;
+            MIX_UNROLL
+            for (n = 0; n < CTRL; n++) { mx_x[n] = tmp[n] * e0; e0 += de; }
         }
-        if (rv > 0.0f) { srl[n] += sl * rv; srr[n] += sr * rv; }
-        if (dl > 0.0f) { sdl[n] += sl * dl; sdr[n] += sr * dl; }
-        if (key > 0.0f) sck[n] += s * key;
-        if (stl) { stl[n] += sl; str[n] += sr; }
+        m->s = mx_x[CTRL - 1];
     }
-    m->lp = lp; m->lp2 = lp2; m->tail = tail; m->db = db; m->vpk = vpk; m->s = s;
+    {                                            /* its level and pan */
+        f32 gl = m->gl, gr = m->gr;
+        const f32 dgl = m->dgl, dgr = m->dgr;
+        if (m->tail != 0.0f) {
+            f32 tail = m->tail;
+            const f32 pl = m->pl, pr = m->pr;
+            for (n = 0; n < CTRL; n++) {
+                mx_l[n] = mx_x[n] * gl + tail * pl;
+                mx_r[n] = mx_x[n] * gr + tail * pr;
+                gl += dgl;
+                gr += dgr;
+                tail *= 0.945f;                  /* ~0.40 ms click-only decay: zero <150 Hz mono-retrig DC thump! */
+            }
+            m->tail = tail;
+        } else {
+            MIX_UNROLL
+            for (n = 0; n < CTRL; n++) {
+                mx_l[n] = mx_x[n] * gl;
+                mx_r[n] = mx_x[n] * gr;
+                gl += dgl;
+                gr += dgr;
+            }
+        }
+    }
+    {
+        f32 vpk = m->vpk;
+        for (n = 0; n < CTRL; n++) {
+            f32 am = absf(mx_l[n]) + absf(mx_r[n]);
+            if (am > vpk) vpk = am;
+        }
+        m->vpk = vpk;
+    }
+    if (m->db != m->db_tgt) {                    /* crossing between the main bus and the drums' own */
+        f32 db = m->db;
+        const f32 db_tgt = m->db_tgt;
+        sc_used = 1u;
+        for (n = 0; n < CTRL; n++) {
+            f32 sl = mx_l[n], sr = mx_r[n];
+            if (db != db_tgt) {
+                db += (db_tgt - db) * 0.002f;
+                if (absf(db_tgt - db) < 0.0005f) db = db_tgt;
+            }
+            if (db <= 0.0005f) {
+                L[n] += sl;
+                R[n] += sr;
+            } else if (db >= 0.9995f) {
+                sc_dl[n] += sl;
+                sc_dr[n] += sr;
+            } else {
+                f32 m_g = 1.0f - db;
+                L[n] += sl * m_g;
+                R[n] += sr * m_g;
+                sc_dl[n] += sl * db;
+                sc_dr[n] += sr * db;
+            }
+        }
+        m->db = db;
+    } else if (m->db > 0.0f) {
+        sc_used = 1u;
+        add_to(sc_dl, sc_dr);
+    } else {
+        add_to(L, R);
+    }
+    if (m->rv > 0.0f) send_to(srl, srr, m->rv);
+    if (m->dl > 0.0f) send_to(sdl, sdr, m->dl);
+    if (m->key > 0.0f) {
+        const f32 key = m->key;
+        for (n = 0; n < CTRL; n++) sck[n] += mx_x[n] * key;
+    }
+    if (m->stl) add_to(m->stl, m->str);
 }
 
 static uint8_t jtrim[NTRK];                      /* the patch each JUNO track last played */
@@ -1845,16 +1919,18 @@ static APART H1_RAM_DSP f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, 
         f32 sl = jl[n] * g0 * pl, sr = jr[n] * g0 * pr;
         g0 += dg;
         pk = maxf(pk, absf(sl) + absf(sr));
-        L[n] += sl;
-        R[n] += sr;
-        if (rv > 0.0f) { srl[n] += sl * rv; srr[n] += sr * rv; }
-        if (dl > 0.0f) { sdl[n] += sl * dl; sdr[n] += sr * dl; }
-        if (key > 0.0f) sck[n] += (jl[n] + jr[n]) * key;
-        if (stem_on) { stl[n] += sl; str[n] += sr; }
+        mx_l[n] = sl;
+        mx_r[n] = sr;
     }
+    add_to(L, R);
+    if (rv > 0.0f) send_to(srl, srr, rv);
+    if (dl > 0.0f) send_to(sdl, sdr, dl);
+    if (key > 0.0f) for (n = 0; n < CTRL; n++) sck[n] += (jl[n] + jr[n]) * key;
+    if (stem_on) add_to(stl, str);
     return pk;
 }
 
+static f32 cut_kr;                               /* REL 20's rate (eng_init) */
 /* A voice before each of its blocks, on core 0: its knobs, locks and envelope rates (vblk[i] is its track's already), and
  * its own source's settings; from RAM, as the voices are */
 static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTrack *tr, int lead, f32 kg, f32 kslide, f32 dt)
@@ -1891,11 +1967,11 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
     vj_tab[i].kr = r->kr;
     vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS_303 ? 2u : inst == MACH_JUNO ? 3u : 0u;
     if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
-        vj_tab[i].kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
+        vj_tab[i].kr = cut_kr;
     }
     if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS_303 || tr->inst == MACH_JUNO)) {
         /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
-        vj_tab[i].kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
+        vj_tab[i].kr = cut_kr;
         vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
         vj_tab[i].fast_atk = (uint8_t)(v->stage == 1 && (vj_tab[i].drum || ((v->flags & VF_DRUM_BUS) &&
                                        !(v->flags & (VF_LOOP | VF_IS_SCW)) && v->age == 0.0f)));
@@ -2029,36 +2105,37 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
     }
 }
 
+/* one channel's 18 Hz DC blocker */
+static __attribute__((noinline)) H1_RAM_DSP f32 dc_run(f32 *b, f32 sub)
+{
+    int n;
+    MIX_UNROLL
+    for (n = 0; n < CTRL; n++) {
+        f32 x = b[n];
+        sub += SUB_K * (x - sub);
+        if (absf(sub) < 1.0e-12f) sub = 0.0f;
+        b[n] = x - sub;
+    }
+    return sub;
+}
 static __attribute__((noinline)) H1_RAM_DSP f32 bus_dc(f32 *L, f32 *R)
 {
     f32 peak = 0.0f;
     int n;
-    /* 18 Hz DC blocker on main & split dry-drum bus */
-    for (n = 0; n < CTRL; n++) {
-        f32 x = L[n], y = R[n];
-        sub_l += SUB_K * (x - sub_l);
-        sub_r += SUB_K * (y - sub_r);
-        if (absf(sub_l) < 1.0e-12f) sub_l = 0.0f;
-        if (absf(sub_r) < 1.0e-12f) sub_r = 0.0f;
-        L[n] = x - sub_l;
-        R[n] = y - sub_r;
+    sub_l = dc_run(L, sub_l);
+    sub_r = dc_run(R, sub_r);
+    sc_live = sc_used || sc_sub_l != 0.0f || sc_sub_r != 0.0f;
+    if (sc_live) {
+        sc_sub_l = dc_run(sc_dl, sc_sub_l);
+        sc_sub_r = dc_run(sc_dr, sc_sub_r);
+        for (n = 0; n < CTRL; n++) mx_x[n] = ((L[n] + sc_dl[n]) + (R[n] + sc_dr[n])) * 0.5f;
+    } else {
+        for (n = 0; n < CTRL; n++) mx_x[n] = (L[n] + R[n]) * 0.5f;
     }
-    for (n = 0; n < CTRL; n++) {
-        f32 x = sc_dl[n], y = sc_dr[n];
-        sc_sub_l += SUB_K * (x - sc_sub_l);
-        sc_sub_r += SUB_K * (y - sc_sub_r);
-        if (absf(sc_sub_l) < 1.0e-12f) sc_sub_l = 0.0f;
-        if (absf(sc_sub_r) < 1.0e-12f) sc_sub_r = 0.0f;
-        sc_dl[n] = x - sc_sub_l;
-        sc_dr[n] = y - sc_sub_r;
-    }
-
     {
         uint32_t w = scope_w;
         for (n = 0; n < CTRL; n++) {
-            f32 xl = L[n] + sc_dl[n];
-            f32 xr = R[n] + sc_dr[n];
-            f32 m = (xl + xr) * 0.5f, am = absf(m);
+            f32 m = mx_x[n], am = absf(m);
             scope[w & (SCOPE_N - 1)] = m;
             w++;
             if (am > peak) peak = am;
@@ -2292,6 +2369,7 @@ static void block(f32 *L, f32 *R)
         if (any_r || any_d)
             for (n = 0; n < CTRL; n++) sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
         for (n = 0; n < CTRL; n++) sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
+        sc_used = 0u;
 
         stem_ok[stem_w] = (uint8_t)stem_on;
         if (stem_on) {
@@ -2367,9 +2445,13 @@ static void block(f32 *L, f32 *R)
             }
             {
                 const f32 hk = sc_hpf_k ? sc_hpf_k : (sc_hpf_k = onepole_k(1.0f / (H1_TAU * 160.0f), SR));
-                H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, fip->fx[3]);
-                H1_FAR(dry_tap)(hk);
-                fx_set_dry_tap(sc_tap);
+                if (H1_FAR(fx_tone_apply)(sc_dl, sc_dr, sc_tone_s, fip->fx[3])) sc_live = 1u;
+                if (sc_live || sc_tap_lp[0] != 0.0f || sc_tap_lp[1] != 0.0f) {
+                    H1_FAR(dry_tap)(hk);
+                    fx_set_dry_tap(sc_tap);
+                } else {
+                    fx_set_dry_tap(0);           /* (PUMP is off: nothing on the drums' own bus) */
+                }
             }
             H1_FAR(fx_block)(L, R, fip, bpm);
             if (sc_duck) {
@@ -2389,7 +2471,7 @@ static void block(f32 *L, f32 *R)
             {
                 const SeqChain *chl = seq_chain_live();
                 fx_rumble_block(L, R, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
-                for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
+                if (sc_live) for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
                 H1_FAR(fx_glue_block)(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
             }
@@ -2562,6 +2644,7 @@ SMALL void eng_init(uint32_t sample_rate)
         SR = (f32)sample_rate;
         ISR = 1.0f / SR;
     }
+    cut_kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
     dsp_init();
     fx_init(SR);
     for (i = 0; i < NTRK; i++) { trk_send[i][0] = trk_send[i][1] = 0.0f; trk_peak[i] = 0.0f; }
