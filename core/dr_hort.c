@@ -23,7 +23,7 @@
 static uint32_t pow2_q16(int32_t d16)            /* (eng_sample.c's) */
 {
     uint32_t u = (uint32_t)(d16 + 192 * 16), oct = u / 192u;
-    uint32_t r = PITCH_INC[1600 + u % 192u] / (PITCH_INC[1600] >> 16);
+    uint32_t r = PITCH_INC_1600[u % 192u] / (PITCH_INC_1600[0] >> 16);
     return oct >= 16u ? r << (oct - 16u) : r >> (16u - oct);
 }
 enum { P_E0 };
