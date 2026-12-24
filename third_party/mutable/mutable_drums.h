@@ -20,6 +20,10 @@
 #define MI_SR_CORR 47872.34f                     /* kCorrectedSampleRate: what the module's clock comes to */
 #endif
 #define MI_IN static inline __attribute__((always_inline))
+#ifndef MI_RAM                                   /* bobOS runs what sounds from fast RAM (core/dr_mut.c) */
+#define MI_RAM
+#define MI_FAR(f) (f)
+#endif
 #define MI_ABS(x) __builtin_fabsf(x)
 #define MI_MIN(a, b) ((b) < (a) ? (b) : (a))      /* std::min, std::max: the first where equal */
 #define MI_MAX(a, b) ((a) < (b) ? (b) : (a))
@@ -177,7 +181,7 @@ static void mi_abd_set(mi_abd *d, float f0, float harm, float tone, float decay,
         d->post = 1.0f / mi_softclip(0.33f + sq * (d->pre - 0.33f));
     }
 }
-static void mi_abd_run(mi_abd *d, int trig, float *out, int size)
+static MI_RAM void mi_abd_run(mi_abd *d, int trig, float *out, int size)
 {
     const int kTrig = (int)(1.0e-3f * MI_SR), kFm = (int)(6.0e-3f * MI_SR);
     const float kPulse = 0.2e-3f * MI_SR, kFilt = 0.1e-3f * MI_SR, kRetrig = 0.05f * MI_SR;
@@ -275,7 +279,7 @@ MI_IN float mi_sbd_vca(float s, float gain)
     s = (s - 0.6f) * gain;
     return 3.0f * s / (2.0f + MI_ABS(s)) + gain * 0.3f;
 }
-static void mi_sbd_run(mi_sbd *d, uint32_t *rng, int trig, float *out, int size)
+static MI_RAM void mi_sbd_run(mi_sbd *d, uint32_t *rng, int trig, float *out, int size)
 {
     const float tdec = 1.0f - 1.0f / (0.005f * MI_SR);
     float fs = d->f0s, dfs = (d->f0 - fs) / (float)size;
@@ -371,7 +375,7 @@ static void mi_asd_set(mi_asd *d, float f0, float snappy, float tone, float deca
     MI_CONSTRAIN(fn, 0.0f, 0.499f);
     mi_svf_gq(&d->nf, mi_tan_fast(fn), 1.0f + fn * 1.5f);
 }
-static void mi_asd_run(mi_asd *d, uint32_t *rng, int trig, float *out, int size)
+static MI_RAM void mi_asd_run(mi_asd *d, uint32_t *rng, int trig, float *out, int size)
 {
     const float kPulse = 0.1e-3f * MI_SR;
     int i, k;
@@ -445,7 +449,7 @@ MI_IN float mi_ssd_sine(float phase)
     float tri = (phase < 0.5f ? phase : 1.0f - phase) * 4.0f - 1.3f;
     return 2.0f * tri / (1.0f + MI_ABS(tri));
 }
-static void mi_ssd_run(mi_ssd *d, uint32_t *rng, int trig, float *out, int size)
+static MI_RAM void mi_ssd_run(mi_ssd *d, uint32_t *rng, int trig, float *out, int size)
 {
     const float fdec = 1.0f - 1.0f / (0.007f * MI_SR);
     if (trig) {
@@ -585,7 +589,7 @@ MI_IN void mi_osc_run(mi_osc *o, int saw, float freq, float *out, int size)
     o->high = high;
 }
 #define MI_HH_MAX 32
-static void mi_hh_run(mi_hh *d, int ring, uint32_t *rng, int trig, float *out, int size)
+static MI_RAM void mi_hh_run(mi_hh *d, int ring, uint32_t *rng, int trig, float *out, int size)
 {
     int i, k;
     if (trig) d->env = (1.5f + 0.5f * (1.0f - d->decay)) * (0.3f + 0.7f * d->accent);
@@ -654,7 +658,7 @@ static void mi_modal_set(mi_modal *d, float f0, float harm, float timbre, float 
     d->xh = 1.0f / (1.0f + d->xr * d->xg + d->xg * d->xg);
     d->set_h = -1.0f;
 }
-static __attribute__((noinline)) void mi_modal_coef(mi_modal *d, float structure)   /* Resonator::Process, its first half */
+static __attribute__((noinline)) MI_RAM void mi_modal_coef(mi_modal *d, float structure)   /* Resonator::Process, its first half */
 {
     float f0 = d->f0, brightness = d->bright, damping = d->damp;
     float stiffness = mi_interp(pl_lut_stiffness, structure, 64.0f), comp = stiffness, sf = 1.0f, harmonic, q_sqrt, q, q_loss;
@@ -667,7 +671,7 @@ static __attribute__((noinline)) void mi_modal_coef(mi_modal *d, float structure
     f0 *= 1.0f / sf;
     harmonic = f0;
     sf = 1.0f;
-    q_sqrt = mi_semi(damping * 79.7f);
+    q_sqrt = MI_FAR(mi_semi)(damping * 79.7f);
     q = 500.0f * q_sqrt * q_sqrt;
     brightness *= 1.0f - structure * 0.3f;
     brightness *= 1.0f - damping * 0.3f;
@@ -697,7 +701,7 @@ static __attribute__((noinline)) void mi_modal_coef(mi_modal *d, float structure
     }
     d->set_h = structure;
 }
-static void mi_modal_run(mi_modal *d, int trig, float *out, int size)
+static MI_RAM void mi_modal_run(mi_modal *d, int trig, float *out, int size)
 {
     int i, k, b;
     MI_ONE_POLE(d->harm_lp, d->harm, 0.01f);
@@ -706,7 +710,7 @@ static void mi_modal_run(mi_modal *d, int trig, float *out, int size)
         float in = 0.0f, hp, bp, lp, y = 0.0f;
         if (trig && i == 0) {
             const float att = 1.0f - d->damp * 0.5f, amp = (0.12f + 0.08f * d->accent) * att;
-            in = amp * mi_semi(d->cutoff * d->cutoff * 24.0f) / d->cutoff;
+            in = amp * MI_FAR(mi_semi)(d->cutoff * d->cutoff * 24.0f) / d->cutoff;
         }
         hp = (in - (d->xr + d->xg) * d->xs1 - d->xs2) * d->xh;
         bp = d->xg * hp + d->xs1;
@@ -768,7 +772,7 @@ MI_IN int16_t mi_s1022(const int16_t *t, uint32_t phase)
     return (int16_t)(a + ((b - a) * (int32_t)((phase >> 6) & 0xffff) >> 16));
 }
 MI_IN int16_t mi_mix16(int16_t a, int16_t b, uint16_t bal) { return (int16_t)((a * (65535 - bal) + b * bal) >> 16); }
-static uint32_t mi_pitch_inc(const uint32_t *lut, int32_t start, int32_t pitch)     /* ComputePhaseIncrement */
+MI_IN uint32_t mi_pitch_inc(const uint32_t *lut, int32_t start, int32_t pitch)     /* ComputePhaseIncrement */
 {
     int32_t ref = pitch - start;
     uint32_t shifts = 0, a, b;
@@ -780,12 +784,12 @@ static uint32_t mi_pitch_inc(const uint32_t *lut, int32_t start, int32_t pitch) 
     b = lut[(ref >> 4) + 1];
     return (a + (uint32_t)((int32_t)(b - a) * (ref & 0xf) >> 4)) >> shifts;
 }
-static uint32_t mi_fmd_env(uint16_t decay)
+MI_IN uint32_t mi_fmd_env(uint16_t decay)
 {
     uint32_t a = pk_lut_env_increments[decay >> 8], b = pk_lut_env_increments[(decay >> 8) + 1];
     return a - ((a - b) * (uint32_t)(decay & 0xff) >> 8);
 }
-static void mi_fmd_run(mi_fmd *d, uint32_t *rng, int trig, int16_t *out, int size)
+static MI_RAM void mi_fmd_run(mi_fmd *d, uint32_t *rng, int trig, int16_t *out, int size)
 {
     const uint32_t am_inc = mi_fmd_env(d->am_dec), fm_inc = mi_fmd_env(d->fm_dec);
     while (size--) {
@@ -857,7 +861,7 @@ static void mi_cym_set(mi_cym *d, int pitch, int timbre, int color, int attack, 
     d->env_inc[1] = br_lut_env_portamento_increments[decay];
 }
 MI_IN uint16_t mi_mixu16(uint16_t a, uint16_t b, uint32_t bal) { return (uint16_t)((a * (65535u - bal) + b * bal) >> 16); }
-static void mi_cym_env(mi_cym *d, int seg)       /* Envelope::Trigger */
+MI_IN void mi_cym_env(mi_cym *d, int seg)       /* Envelope::Trigger */
 {
     if (seg == 2) d->env_v = 0;
     d->env_a = d->env_v;
@@ -875,7 +879,7 @@ MI_IN int32_t mi_bsvf_tick(mi_bsvf *s, int32_t in, int hp_out)
     MI_CLIP(s->bp);
     return hp_out ? hp : s->bp;
 }
-static void mi_cym_run(mi_cym *d, int trig, int16_t *out)    /* 24 samples: braids.cc's RenderBlock */
+static MI_RAM void mi_cym_run(mi_cym *d, int trig, int16_t *out)    /* 24 samples: braids.cc's RenderBlock */
 {
     int32_t gain;
     int i, k;

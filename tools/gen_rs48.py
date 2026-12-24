@@ -12,7 +12,7 @@ o = '''/* 48 kHz to bobOS's 44117.647 Hz, 125 out for 136 in: a Kaiser-windowed 
  * (RS48[p]: the output p/125 of a sample after tap 9; 125 - p reads row p backwards), and the half-band before it for
  * Braids' 96 kHz (HB96: the taps 1, 3, .. 17 from the middle; the middle is 0.5). Written by tools/gen_rs48.py. */
 #pragma once
-static const float RS48[63][20] = {
+static const float RS48[63][20] H1_HOT = {
 '''
 for p in range(63):
     h = [sinc(j - 9 - p / 125) * kais((j - 9 - p / 125) / 10, b) for j in range(20)]; s = sum(h)

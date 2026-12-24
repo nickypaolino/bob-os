@@ -2,6 +2,9 @@
  * modal voice, Peaks' FM drum, Braids' CYMB: third_party/mutable. They run at their modules' own rates in their own
  * block sizes, so every number in them stands as published; rs48.h brings them to bobOS's rate. */
 #include "drums.h"
+#define MI_RAM H1_RAM_DSP                        /* from RAM, as RS48 is (a row of it a sample): from flash an instruction took 3.3
+                                                  * cycles on the FM-1, where what runs from RAM takes 2.3 */
+#define MI_FAR(f) H1_FAR(f)
 #include "../third_party/mutable/mutable_drums.h"
 #include "rs48.h"
 #define MB 12                                    /* plaits kBlockSize */
@@ -64,7 +67,7 @@ static f32 hitm(void *vst, const DrumHit *h)
     return dr_velgain(h->vel);
 }
 /* one of the module's blocks: 12 samples at 48 kHz */
-static void mu_block(mst_t *s, int sub, f32 *o)
+static H1_RAM_DSP void mu_block(mst_t *s, int sub, f32 *o)
 {
     int i, k, trig = s->trig;
     s->trig = 0;
@@ -96,7 +99,7 @@ static void mu_block(mst_t *s, int sub, f32 *o)
     }
     }
 }
-static int renm(void *vst, const DrumHit *h, f32 *out, int n)
+static H1_RAM_DSP int renm(void *vst, const DrumHit *h, f32 *out, int n)
 {
     mst_t *s = (mst_t *)vst;
     int i, j, sub = h->a->sub;

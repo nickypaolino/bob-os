@@ -20,6 +20,7 @@
 #if defined(H1_DEVICE) && !defined(PLAT_HOST)
 #define H1_POOL __attribute__((section(".pool")))
 #define H1_RAM_DSP __attribute__((section(".c1_text")))
+#define H1_HOT __attribute__((section(".data.hot"), aligned(4)))   /* a table the sound reads all the time */
 static inline __attribute__((always_inline)) void *h1_far_ptr(void *fn) {
     void *volatile p = fn;
     return p;
@@ -28,6 +29,7 @@ static inline __attribute__((always_inline)) void *h1_far_ptr(void *fn) {
 #else
 #define H1_POOL
 #define H1_RAM_DSP
+#define H1_HOT
 #define H1_FAR(fn) (&(fn))
 #endif
 
@@ -75,10 +77,11 @@ typedef struct Voice {
     f32 last, tail;              /* declick continuity */
 } Voice;
 
-/* Core-0 -> Core-2 per-voice job struct (100% SRAM; zero XIP Flash reads on Core 2) */
+/* Core-0 -> Core-2 per-voice job struct (in RAM. Core 2 may read flash and run from it: the base never turns the flash off
+ * while a job runs. It is only slower) */
 typedef struct VJob {
     const struct InstDef *def;
-    void (*render)(Voice *v, const struct Blk *b, f32 *out, int n); /* SRAM copy of def->render (zero XIP on C2) */
+    void (*render)(Voice *v, const struct Blk *b, f32 *out, int n); /* SRAM copy of def->render */
     const struct Blk *b;
     const int16_t *scw;          /* SRAM pointer to 256-sample SCW when VF_IS_SCW */
     f32 att, kd, sus, kr, kg, kslide, dt;
