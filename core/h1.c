@@ -332,19 +332,20 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
 SMALL const char *h1_src_text(int inst, int algo, int k, int v)
 {
     if (inst == MACH_JUNO && k == 3) return juno_chorus_name[juno_chorus_of(v)];
-    return h1_src_amp(inst, algo, k) == DR_AMP_TYPE ? dr_dist_name[iclamp(v, 0, 6)] : "";
+    k = h1_src_amp(inst, algo, k);
+    return k == DR_AMP_TYPE ? dr_dist_name[iclamp(v, 0, 6)] : k == 1 && v >= 95 ? "INF" : "";
 }
-/* A drum whose source has fewer than four knobs shows its drive stage on the free ones: the AMP page's DRIVE or TYPE,
- * one value in two places. Which AMP knob SRC knob k is; 0: its own */
+/* A drum whose source has fewer than four knobs has some of its other pages on the free ones: the AMP page's DEC, TYPE or
+ * DRIVE, or the FLTR page's CUTOFF, one value in two places. Which AMP knob SRC knob k is, SRC_CUT CUTOFF; 0: its own */
 SMALL int h1_src_amp(int inst, int algo, int k)
 {
     int id = DR_IS(inst) ? dr_algo(inst, algo)->k[k & 3].id : 0;
-    return id == DR_ID_DRIVE ? 3 : id == DR_ID_TYPE ? DR_AMP_TYPE : 0;
+    return id == DR_ID_DRIVE ? 3 : id == DR_ID_TYPE ? DR_AMP_TYPE : id == DR_ID_CUT ? SRC_CUT : id == DR_ID_DEC ? 1 : 0;
 }
 SMALL uint8_t *h1_src_at(TrackStrip *ts, int inst, int algo, int k)
 {
     int a = h1_src_amp(inst, algo, k);
-    return a ? &ts->amp[a] : &ts->src[k & 3];
+    return a == SRC_CUT ? &ts->flt[0] : a ? &ts->amp[a] : &ts->src[k & 3];
 }
 SMALL int h1_src_turn(int inst, int algo, int k, int v, int d)
 {
@@ -368,6 +369,7 @@ SMALL const char *h1_algo_name(int inst, int a)
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }
 SMALL int h1_silent(void) { return eng_silent(); }
 SMALL void h1_load(int pct) { eng_load(pct); }
+SMALL void h1_speaker(int on) { eng_speaker(on); }
 SMALL void h1_late_fn(int (*late)(void)) { eng_late_fn(late); }
 SMALL void h1_clock_fn(uint32_t (*ticks)(void)) { eng_clock_fn(ticks); }
 void h1_stage_take(uint32_t t[H1_NSTAGE]) { eng_stage_take(t); }

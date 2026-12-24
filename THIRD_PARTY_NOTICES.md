@@ -9,7 +9,7 @@ The drums, the 303 and the JUNO are other people's published DSP. Their source i
 | `third_party/x0x` | the 808, the 909 (with ER-99's hat and ride samples), the 303, the seven drive types | [charlesvestal/fm1-x0x](https://github.com/charlesvestal/fm1-x0x) `ce13c53c5c`, Charles Vestal | GPL-3.0-only |
 | `third_party/hortator` | FM kicks, snares, claps, cymbals and percussion | [DeadActive/hortator](https://github.com/DeadActive/hortator) `44c9ad4aa5`, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only |
 | `third_party/ravel` | snares, claps and percussion | [De-Pattern/Ravel_FM1](https://github.com/De-Pattern/Ravel_FM1) `62626d9dcf` | GPL-3.0 |
-| `third_party/sloop3` | the 606 | [isod89/sloop3-fm1](https://github.com/isod89/sloop3-fm1) `c49c4b94cb` | GPL-3.0 |
+| `third_party/sloop3`, `core/speaker.h` | the 606; what brings kicks and basses out of the built-in speaker | [isod89/sloop3-fm1](https://github.com/isod89/sloop3-fm1) `c49c4b94cb` | GPL-3.0 |
 | `third_party/fomajam` | the Simmons drums and the CR-78 bongos | [konsumer/fomajam](https://github.com/konsumer/fomajam) `bf21d39510` | GPL-3.0-only |
 | `third_party/loom` | the tambourine; the clang (digisophie, Matt Estela, MIT) | [charlesvestal/fm1-loom](https://github.com/charlesvestal/fm1-loom) `68b855fbd8` | MPL-2.0, MIT |
 | `third_party/fm106` | the JUNO: oscillators, filter, envelope, high-pass, chorus, and Roland's 128 factory patches | [patttf/fm-106](https://github.com/patttf/fm-106) `a17aeb5`, PatttF | GPL-3.0-only |

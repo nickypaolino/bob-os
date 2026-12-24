@@ -396,6 +396,10 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
     (void)master_q12;
     turn_begin(&turn, t0, n);
+#ifndef PLAT_HOST
+    const int speaker = plat_headphones() == 0 && !usb_rec;
+    h1_speaker(speaker);
+#endif
     h1_render(lr, n);                                       /* 24-bit, already limited */
     for (i = 0; i < n; i++) {
         int32_t sl, sr;
@@ -403,7 +407,7 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
         sl = (int32_t)((float)lr[2 * i] * gain_now);
         sr = (int32_t)((float)lr[2 * i + 1] * gain_now);
 #ifndef PLAT_HOST
-        if (plat_headphones() == 0 && !usb_rec) {           /* built-in speaker is wired to Left only: sum L+R to mono (preserve stereo while USB records) */
+        if (speaker) {                                      /* built-in speaker is wired to Left only: sum L+R to mono (preserve stereo while USB records) */
             int32_t mono = (sl >> 1) + (sr >> 1);
             sl = sr = mono;
         }

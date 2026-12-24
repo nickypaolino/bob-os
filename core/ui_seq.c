@@ -206,7 +206,7 @@ SMALL void ui_seq_show_steps(void) { chromatic = 0u; }   /* the grid back to ste
 SMALL static uint8_t src_lock(const SeqTrack *tr, int k)
 {
     int a = h1_src_amp(tr->inst, tr->algo, k);
-    return a == 3 ? (uint8_t)SQLP_DRIVE : a ? (uint8_t)SQLP_COUNT : (uint8_t)k;
+    return a == 3 ? (uint8_t)SQLP_DRIVE : a == SRC_CUT ? (uint8_t)SQLP_CUTOFF : a == 1 ? (uint8_t)SQLP_DECAY : a ? (uint8_t)SQLP_COUNT : (uint8_t)k;
 }
 SMALL static const char *src_knob(const SeqTrack *tr, int k)
 {

@@ -56,7 +56,8 @@ typedef struct TrackRun {
     f32 vol_mod, pan_mod;
     f32 last_pitch;
     Lfo lf;
-    uint32_t rates_c;            /* the knobs lfo_hz, att, kd and kr were made from, with bpm_c */
+    uint32_t rates_c;            /* the knobs lfo_hz, att, kd and kr were made from, with bpm_c and the sound */
+    uint16_t rates_s;
     uint32_t at;
     uint32_t adv;
 } TrackRun;
@@ -301,19 +302,21 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
 
     {                                            /* seven exponentials: only when one of their knobs moves */
         uint32_t c = (uint32_t)ts->lfo[1] | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
-        if (c != r->rates_c || bpm != r->bpm_c) {
+        const uint16_t snd = (uint16_t)(st_->inst << 8 | st_->algo);
+        if (c != r->rates_c || bpm != r->bpm_c || snd != r->rates_s) {
             r->rates_c = c;
+            r->rates_s = snd;
             r->bpm_c = bpm;
             /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 */
             r->lfo_hz = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.0745f);
             /* AMP envelope rates: ATK 0..100, DEC 0..94 = AD decay to 0 / 95..100 = INF sustain 1.0, REL 0..100 */
-            r->att = dt / (0.0012f * exp2fx((f32)ts->amp[0] * 0.105f));
+            r->att = dt / (0.0012f * exp2fx(H1_FAR(fit_atk)(ts->amp[0]) * 0.105f));
             if (ts->amp[1] >= 95u) {
                 r->sus = 1.0f;
                 r->kd = 0.05f;
             } else {
                 r->sus = 0.0f;
-                r->kd = onepole_k(0.015f * exp2fx((f32)ts->amp[1] * 0.082f), brate);
+                r->kd = onepole_k(0.015f * exp2fx(H1_FAR(fit_dec)(H1_FAR(fit_of)(st_->inst, st_->algo)->dec, ts->amp[1]) * 0.082f), brate);
             }
             r->kr = onepole_k(0.010f * exp2fx((f32)ts->amp[2] * 0.085f), brate);
         }
@@ -1528,7 +1531,7 @@ SMALL void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*w
  * and uses zero-div tanh_fast() inside the sample loop -> ~65% lower audio CPU on AC7911B! */
 H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
 {
-    f32 cut_n = clampf(j->flt_cut + j->flt_env_amt * v->env * 0.65f, 0.0f, 1.0f);
+    f32 cut_n = fit_cut(j->cut_q, clampf(j->flt_cut + j->flt_env_amt * v->env * 0.65f, 0.0f, 1.0f));
     f32 reso = j->flt_reso;
     f32 drv = j->drive;
     uint8_t ftype = j->flt_type < FLT_NTYPES ? j->flt_type : FLT_LP2;
@@ -1941,6 +1944,10 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
     const TrackStrip *ts = &tr->strip;
     int k;
     vblk[i].algo = v->sample;
+    if (!v_lk_ok[i]) {
+        const Fit *q = H1_FAR(fit_of)(inst, v->sample);
+        for (k = 0; k < 4; k++) vj_tab[i].cut_q[k] = q->cut[k];
+    }
     for (k = 0; k < 4; k++) {
         f32 tgt = (voice_lk[i][k] != 0xFFu) ? (f32)voice_lk[i][k] * 0.01f : r->b.k[k];
         if (!v_lk_ok[i]) v_lk_s[i][k] = tgt;
@@ -1959,7 +1966,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
     if (voice_lk[i][SQLP_DECAY] <= 100u) {
         uint8_t d = voice_lk[i][SQLP_DECAY];
         vj_tab[i].sus = d >= 95u ? 1.0f : 0.0f;
-        vj_tab[i].kd = d >= 95u ? 0.05f : onepole_k(0.015f * exp2fx((f32)d * 0.082f), SR / (f32)CTRL);
+        vj_tab[i].kd = d >= 95u ? 0.05f : onepole_k(0.015f * exp2fx(H1_FAR(fit_dec)(H1_FAR(fit_of)(inst, v->sample)->dec, d) * 0.082f), SR / (f32)CTRL);
     } else {
         vj_tab[i].sus = r->sus;
         vj_tab[i].kd = r->kd;
@@ -2007,6 +2014,14 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         H1_FAR(dtsmp_prefetch)(v, &vblk[i], &vj_tab[i], i);
     }
 }
+
+/* The built-in speaker (the port says when it plays, h1_speaker): core/speaker.h, for the kicks, the toms and the 303 */
+#include "speaker.h"
+static volatile uint8_t spk_want;
+static uint8_t spk_run, spk_used;
+static f32 spk_k, spk_b[CTRL];                   /* how far in it is, 0..1; the low sounds of this block */
+static Speaker spk;
+SMALL void eng_speaker(int on) { spk_want = on != 0; }
 
 /* A sounding voice onto the buses, the sends and the stems, with its track's level and pan (a JUNO's goes with its track,
  * juno_mix); tpk: the tracks' peaks */
@@ -2088,6 +2103,10 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
                           any_r ? rv : 0.0f, any_d ? dl : 0.0f, key, vpk, 0.0f, stl, str};
                 H1_FAR(mix_voice)(tmp, &m, L, R);
                 lp = m.lp; lp2 = m.lp2; tail = m.tail; db = m.db; vpk = m.vpk; s = m.s;
+            }
+            if (spk_run && (inst == MACH_KICK || inst == MACH_TOM || inst == MACH_BASS_303)) {
+                spk_used = 1u;
+                for (n = 0; n < CTRL; n++) spk_b[n] += mx_x[n] * g1;
             }
             v_dbus[i] = db;
             v->vlp[0] = lp; v->vlp[1] = lp2;
@@ -2176,6 +2195,30 @@ H1_INL void stage_done(int k)
     t = clock_fn();
     stg_t[k] += t - stg_from;
     stg_from = t;
+}
+
+static __attribute__((noinline)) H1_RAM_DSP void speaker_block(f32 *L, f32 *R)
+{
+    static f32 e[CTRL], m[CTRL];
+    f32 k = spk_k, to = spk_want ? 1.0f : 0.0f, dk;
+    int n;
+    if (spk_used || spk.l2 != 0.0f || spk.h2 != 0.0f) spk_drums(&spk, spk_b, e, CTRL);
+    else for (n = 0; n < CTRL; n++) e[n] = 0.0f;
+    for (n = 0; n < CTRL; n++) m[n] = (L[n] + R[n]) * 0.5f + e[n];
+    spk_cut(&spk, m, CTRL);
+    if (k == 1.0f && to == 1.0f) {
+        for (n = 0; n < CTRL; n++) L[n] = R[n] = m[n];
+        return;
+    }
+    dk = clampf(to - k, -0.05f, 0.05f);          /* (headphones in or out: 15 ms) */
+    spk_k = k + dk;
+    dk *= 1.0f / (f32)CTRL;
+    for (n = 0; n < CTRL; n++) {
+        k += dk;
+        L[n] += (m[n] - L[n]) * k;
+        R[n] += (m[n] - R[n]) * k;
+    }
+    if (!spk_want && spk_k <= 0.0f) spk.l1 = spk.l2 = spk.h1 = spk.h2 = spk.a = spk.b = 0.0f;
 }
 
 static void block(f32 *L, f32 *R)
@@ -2370,6 +2413,9 @@ static void block(f32 *L, f32 *R)
             for (n = 0; n < CTRL; n++) sdl[n] = sdr[n] = srl[n] = srr[n] = 0.0f;
         for (n = 0; n < CTRL; n++) sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
         sc_used = 0u;
+        spk_run = spk_want || spk_k > 0.0f;
+        spk_used = 0u;
+        if (spk_run) for (n = 0; n < CTRL; n++) spk_b[n] = 0.0f;
 
         stem_ok[stem_w] = (uint8_t)stem_on;
         if (stem_on) {
@@ -2496,6 +2542,7 @@ static void block(f32 *L, f32 *R)
             R[n] += c;
         }
     }
+    if (spk_run) H1_FAR(speaker_block)(L, R);
 }
 
 #ifdef H1_FUZZ

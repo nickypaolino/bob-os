@@ -41,7 +41,7 @@ static void setup(int t, int patch)
     put(); ui_seq_set_trk((uint8_t)t); go(60);
 }
 /* a dark, still sound: its low-pass shut, so anything over 9 kHz is a click */
-static void dark(int t) { setup(t, 1); trk(t)->strip.flt[0] = 25; trk(t)->strip.flt[1] = 0; trk(t)->strip.flt[2] = 50; trk(t)->strip.amp[0] = 20; trk(t)->strip.amp[2] = 100; trk(t)->strip.amp[3] = 40;
+static void dark(int t) { setup(t, 1); trk(t)->strip.flt[0] = 40; trk(t)->strip.flt[1] = 0; trk(t)->strip.flt[2] = 50; trk(t)->strip.amp[0] = 20; trk(t)->strip.amp[2] = 100; trk(t)->strip.amp[3] = 40;
     trk(t)->strip.src[2] = 0; trk(t)->strip.src[3] = 0; put(); }
 static void on(int t, int n) { eng_post_sq(1, PART(MACH_JUNO, trk(t)->algo), t, n, 127); }
 static void off(int t, int n) { eng_post_sq(0, PART(MACH_JUNO, trk(t)->algo), t, n, 0); }

@@ -99,6 +99,9 @@ void dr_hort_block(void);
 #define DR_ID_SEMI 201                           /* a knob id for a source without a tune: semitones on the note */
 #define DR_ID_DRIVE 202                          /* the AMP page's DRIVE and TYPE, on a knob the source leaves free */
 #define DR_ID_TYPE 203
+#define DR_ID_CUT 204                            /* the FLTR page's CUTOFF, and the AMP page's DEC, the same way */
+#define DR_ID_DEC 205
+#define DR_ID_PAGE(id) ((id) >= DR_ID_DRIVE && (id) <= DR_ID_DEC)
 #define DR_ID_NONE 255
 /* the level of a hit for a source that takes no velocity (bobOS's own curve, vel_set) */
 static inline f32 dr_velgain(f32 v) { return v >= 1.0f ? 1.0f : 0.18f + 0.82f * v * sqrtfx(v); }

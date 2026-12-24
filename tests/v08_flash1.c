@@ -272,7 +272,7 @@ int main(void)
         double dry[4], echo[4], space[4];
         fresh();
         { SeqPat *ep = seq_edit_pat(0);
-          for (t = 0; t < 4; t++) { ep->trk[t].strip.src[3] = t == 2 ? 38 : 20; ep->trk[t].rev_send = 0; ep->trk[t].del_send = 0; ep->trk[t].strip.amp[1] = 20; }
+          for (t = 0; t < 4; t++) { ep->trk[t].strip.src[3] = t == 2 ? 38 : 20; ep->trk[t].rev_send = 0; ep->trk[t].del_send = 0; ep->trk[t].strip.amp[1] = 30; }
           seq_commit_pat(0); }
         if (p) pump(70, PUMP_KICK, 40, 1);
         fx(0, 0);   for (t = 0; t < 4; t++) dry[t]   = tail(t);

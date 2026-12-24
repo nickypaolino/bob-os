@@ -124,6 +124,7 @@ typedef struct H1Perf {                          /* live perf HUD numbers (Hold 
 /* Out of time: h1_render asks before every 32 frames, and once this says so gives silence (faded) for the rest of its
  * turn instead of coming back late. NULL (the default): never. */
 void h1_late_fn(int (*late)(void));
+void h1_speaker(int on);                         /* the built-in speaker plays (not headphones, not a USB recording): core/speaker.h */
 int eng_vcap(void);                              /* the CPU guard's voice cap */
 void h1_perf_set(const H1Perf *p);               /* live perf HUD (Hold GLO + EDIT) */
 

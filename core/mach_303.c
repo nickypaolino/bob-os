@@ -87,6 +87,11 @@ static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
     (void)b;
     if (!v->gate) bass303_note_off(&s->b);
     BASS303_CALL(bass303_render)(&s->b, out, n);
+    if (v->sample >= 4) {                        /* CLEAN has no drive to make it loud: +5 and +6 dB, level with the others */
+        const f32 g = v->sample == 4 ? 1.8f : 2.0f;
+        int i;
+        for (i = 0; i < n; i++) out[i] *= g;
+    }
     if (s->b.idle) dr_ended(v);
 }
 static void b303_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic); }

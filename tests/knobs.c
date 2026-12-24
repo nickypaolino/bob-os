@@ -40,10 +40,13 @@ static int as_new(void)
 {
     int in = h1_instrument(), a = h1_algorithm();
     const uint8_t *d = insts[in]->def.knob0;
-    if (DR_IS(in)) {                             /* (a free knob is the AMP page's DRIVE or TYPE) */
+    if (DR_IS(in)) {                             /* (a free knob is another page's: DEC, TYPE, DRIVE, CUTOFF) */
         const DrumAlgo *q = dr_algo(in, a);
         int k, v[4];
-        for (k = 0; k < 4; k++) v[k] = h1_src_amp(in, a, k) == 3 ? q->drv : h1_src_amp(in, a, k) ? q->type : q->k[k].def;
+        for (k = 0; k < 4; k++) {
+            int s = h1_src_amp(in, a, k);
+            v[k] = s == 3 ? q->drv : s == DR_AMP_TYPE ? q->type : q->k[k].def;
+        }
         return are(v[0], v[1], v[2], v[3]);
     }
     if (in == MACH_DT_SMP) return are(d[0], 24, 30, d[3]);   /* a wave: DETUNE and SUB */

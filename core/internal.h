@@ -84,6 +84,7 @@ typedef struct VJob {
     f32 att, kd, sus, kr, kg, kslide, dt;
     f32 flt_cut, flt_reso, flt_env_amt, drive;
     uint8_t flt_type;
+    uint8_t cut_q[4];            /* fit_cut */
     uint8_t adpcm_avail;         /* prefetched ADPCM nibbles in adpcm[] */
     uint8_t adpcm_loop_at;       /* nibble index where loop wraps (0xFF = none in this block) */
     uint8_t adpcm_loop_idx;      /* IMA step index at loop wrap */
@@ -365,6 +366,21 @@ uint32_t eng_voices(void);
 void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2);
 int eng_silent(void);
 int h1_src_amp(int inst, int algo, int k);
+#define SRC_CUT 4                /* (what it says for CUTOFF) */
+/* where a knob's travel goes, sound by sound (fit.c) */
+typedef struct { uint8_t cut[4], dec[4]; } Fit;
+const Fit *fit_of(int inst, int algo);
+/* CUTOFF at v, 0..1 (its locks, F.ENV and LFO in it): 96 of the knob for what is heard, the rest up to all the way open */
+H1_INL f32 fit_cut(const uint8_t q[4], f32 v)
+{
+    f32 a, b, t = v * (1.0f / 0.24f);
+    int i = (int)t;
+    if (i > 3) { a = (f32)q[3]; b = 100.0f; t = (v - 0.96f) * 25.0f; }
+    else { a = i ? (f32)q[i - 1] : 0.0f; b = (f32)q[i]; t -= (f32)i; }
+    return (a + (b - a) * t) * 0.01f;
+}
+f32 fit_dec(const uint8_t q[4], int v);          /* DEC 0..94 (95: INF) */
+f32 fit_atk(int v);                              /* ATK 0..100 */
 uint8_t *h1_src_at(TrackStrip *ts, int inst, int algo, int k);
 void eng_load(int pct);
 void eng_late_fn(int (*late)(void));
@@ -415,6 +431,7 @@ void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);
 void eng_audition_pool(uint8_t trk, uint8_t pid);
 void eng_live_roll_set(int trk, uint8_t rate, uint8_t curve);
+void eng_speaker(int on);
 void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*wait)(void));
 extern Voice voices[NVOICE];
 extern VJob vj_tab[NVOICE];

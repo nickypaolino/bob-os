@@ -148,7 +148,7 @@ int main(void)
                 }
                 for (i = 0; i < 200 * CTRL; i++) { double x = buf[0][i] - buf[1][i]; d += x * x; ref += buf[0][i] * buf[0][i] + buf[1][i] * buf[1][i]; }
                 CHECK(slide || d > ref * 0.00002, "%s %s: %s is alive (%.5f)", insts[e]->name, h1_algo_name(e, a), k < 4 ? h1_src_name(e, a, k) : "DRIVE", d / (ref + 1e-20));
-                CHECK((top[0] > 0.001f || (k < 4 && !strcmp(h1_src_name(e, a, k), "LEVEL"))) && top[1] > 0.001f, "%s %s: %s sounds at both ends (%.4f, %.4f)", insts[e]->name, h1_algo_name(e, a),
+                CHECK((top[0] > 0.001f || (k < 4 && !strcmp(h1_src_name(e, a, k), "CUTOFF"))) && top[1] > 0.001f, "%s %s: %s sounds at both ends (%.4f, %.4f)", insts[e]->name, h1_algo_name(e, a),
                       k < 4 ? h1_src_name(e, a, k) : "DRIVE", (double)top[0], (double)top[1]);
             }
         }

@@ -82,8 +82,12 @@ static f32 knob_to(int i, int mid, f32 v)
 {
     f32 d = (f32)def_of(i, mid), lo = i == 6 ? -127.0f : 0.0f, m = (f32)mid;
     if (absf(v - d) < 0.01f) return m;
-    if (v < d) return lo + (m - lo) * (v / d);
-    return m + (127.0f - m) * ((v - d) / (100.0f - d));
+    if (v < d) {
+        v /= d;                                  /* CUTOFF: slower where it closes, as that is where most is heard */
+        return lo + (m - lo) * (i == 4 ? v * sqrtfx(v) : v);
+    }
+    v = (v - d) / (100.0f - d);
+    return m + (127.0f - m) * (i == 4 ? v * (0.4f + 0.6f * v) : v);
 }
 static uint8_t u7(f32 x) { return (uint8_t)iclamp((int)(x + 0.5f), 0, 127); }
 
