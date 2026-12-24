@@ -238,7 +238,7 @@ SMALL static void chain_sanitize(SeqChain *ch)
     }
     if (ch->start_pat >= SQ_NPAT) ch->start_pat = 0;
     if (ch->sc[0] > 100u) ch->sc[0] = 100u;
-    if (ch->sc[1] >= PUMP_NTRIG) ch->sc[1] = PUMP_QUARTER;
+    if (ch->sc[1] >= PUMP_NTRIG) ch->sc[1] = PUMP_KICK;
     ch->sc[2] = (uint8_t)(ch->sc[2] < 10u ? 10u : ch->sc[2] > 100u ? 100u : ch->sc[2]);
     if (ch->sc[3] > 3u) ch->sc[3] = 1u;
     if (ch->master_glue > 100u) ch->master_glue = 100u;
@@ -376,8 +376,8 @@ SMALL void seq_init(void)
         }
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
-    chain_work.sc[0] = 0u;                       /* PUMP off, ready as a 1/4 note PUNCH */
-    chain_work.sc[1] = PUMP_QUARTER;
+    chain_work.sc[0] = 0u;                       /* PUMP off, ready to follow the kick, PUNCH */
+    chain_work.sc[1] = PUMP_KICK;
     chain_work.sc[2] = 60u;
     chain_work.sc[3] = 1u;
     chain_work.glue_hpf = 2u;

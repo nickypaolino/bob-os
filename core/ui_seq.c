@@ -1091,7 +1091,7 @@ static void draw_side(const UiSeqView *v)
                 lx = cx; ly = cy;
             }
             {
-                f32 cg_now = fx_pump_eval(ph, vis_a, length, ch->sc[3], synced);
+                f32 cg_now = fx_pump_eval(ph, vis_a, length, ch->sc[3], synced && seq_playing());   /* (stopped, it rests open) */
                 f32 hx = px0 + ph * (pw - 1.0f);
                 f32 hy = py0 + (1.0f - cg_now) * ph_h;
                 g_rect(hx - 3.0f, hy - 3.0f, 6.0f, 6.0f, amt > 0 ? 1.0f : 0.45f);

@@ -813,6 +813,9 @@ int main(int argc, char **argv)
         tap_key(WKEY[0]);
         CHECK(seq_chain_live()->sc[0] == was, "PUMP: W1 brings back the same amount");
     }
+    CHECK(seq_chain_live()->sc[1] == PUMP_KICK, "PUMP follows the kick until told otherwise");
+    tap_key(WKEY[1]);
+    CHECK(seq_chain_live()->sc[1] == PUMP_QUARTER, "PUMP: W2 goes round to 1/4");
     tap_key(WKEY[1]);
     CHECK(seq_chain_live()->sc[1] == PUMP_EIGHTH, "PUMP: W2 steps the trigger");
     h1_encoder(H1_ENC_K2, 9); step_ms(16);
@@ -871,10 +874,14 @@ int main(int argc, char **argv)
         int bi, i;
         tap_btn(H1_BTN_FX);                      /* back to PUMP (80%) */
         step_ms(16);
+        { SeqChain *c = seq_chain_work(); c->sc[1] = PUMP_KICK; seq_chain_commit(); }
+        step_ms(16);
+        eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 127);      /* (the sequencer is stopped: only a kick ducks) */
         for (bi = 0; bi < 100; bi++) {
             h1_render(lr, 256);
             if (eng_sc_gr() < min_gr_pump) min_gr_pump = eng_sc_gr();
         }
+        { SeqChain *c = seq_chain_work(); c->sc[1] = PUMP_QUARTER; seq_chain_commit(); }
         CHECK(min_gr_pump < 0.45f, "Wave 1.2: PUMP delivers crisp deep ducking (>= 7 dB)");
         /* Zero-pop test: hold sustained T6 JUNO chord while toggling FOLLOW<->PUMP, KEY T1<->T6, MIX 80<->0 */
         eng_post_sq(1, PART(MACH_JUNO, 0), 5, 60, 110);

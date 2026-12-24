@@ -1509,7 +1509,7 @@ static APART void sc_take(void)
 {
     const SeqChain *ch = seq_chain_live();
     sc.amount = (f32)(ch->sc[0] <= 100u ? ch->sc[0] : 100u) * 0.01f;
-    sc.trig = ch->sc[1] < PUMP_NTRIG ? ch->sc[1] : (uint8_t)PUMP_QUARTER;
+    sc.trig = ch->sc[1] < PUMP_NTRIG ? ch->sc[1] : (uint8_t)PUMP_KICK;
     sc.length = (f32)ch->sc[2] * 0.01f;
     sc.shape = ch->sc[3] & 3u;
     eng_rumble_set((f32)(ch->rumble <= 100u ? ch->rumble : 100u) * 0.01f);
@@ -2717,7 +2717,7 @@ SMALL void eng_init(uint32_t sample_rate)
     view_pat = 0;
     sc_hit = 0u;
     sc_sub_l = sc_sub_r = 0.0f;
-    sc.amount = 0.0f; sc.trig = PUMP_QUARTER; sc.length = 0.60f; sc.shape = 1u;
+    sc.amount = 0.0f; sc.trig = PUMP_KICK; sc.length = 0.60f; sc.shape = 1u;
     punch_mask = 0;
     mfx_set = mfx_open = 0;
     for (i = 0; i < NVOICE; i++) {

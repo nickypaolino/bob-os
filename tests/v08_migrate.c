@@ -325,19 +325,19 @@ int main(void)
                 int b;
                 h1_init(44100);
                 h1_song_io(mem_rd, mem_wr, io_buf);
-                CHECK(seq_chain_live()->sc[0] == 0u && seq_chain_live()->sc[1] == PUMP_QUARTER &&
+                CHECK(seq_chain_live()->sc[0] == 0u && seq_chain_live()->sc[1] == PUMP_KICK &&
                       seq_chain_live()->sc[2] == 60u && seq_chain_live()->sc[3] == 1u,
-                      "PUMP defaults: 0%, 1/4, LENGTH 60, PUNCH");
+                      "PUMP defaults: 0%, KICK, LENGTH 60, PUNCH");
                 ch = seq_chain_work();
                 ch->master_glue = 42u; ch->rumble = 73u; ch->glue_hpf = 4u; ch->rumble_tail = 68u;
-                ch->sc[0] = 77u; ch->sc[1] = PUMP_KICK; ch->sc[2] = 35u; ch->sc[3] = 3u;
+                ch->sc[0] = 77u; ch->sc[1] = PUMP_HALF; ch->sc[2] = 35u; ch->sc[3] = 3u;
                 seq_chain_commit();
                 CHECK(seq_song_save(0) == 0, "Song v14 saves");
                 seq_init();
                 CHECK(seq_song_load(0) == 0 &&
                       seq_chain_live()->master_glue == 42u && seq_chain_live()->rumble == 73u &&
                       seq_chain_live()->glue_hpf == 4u && seq_chain_live()->rumble_tail == 68u &&
-                      seq_chain_live()->sc[0] == 77u && seq_chain_live()->sc[1] == PUMP_KICK &&
+                      seq_chain_live()->sc[0] == 77u && seq_chain_live()->sc[1] == PUMP_HALF &&
                       seq_chain_live()->sc[2] == 35u && seq_chain_live()->sc[3] == 3u,
                       "Song v14 round-trips PUMP and the master bus");
                 for (b = 0; b < 4; b++)

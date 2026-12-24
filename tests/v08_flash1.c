@@ -186,7 +186,8 @@ static void sheet(void)
     key(WKEY[0]);
     CHECK(seq_chain_live()->sc[0] == 80u, "sheet 3B: W1 is PUMP ON, 80%%");
     wait_ms(300);
-    d = gr_dips(5514, &lo); CHECK(d >= 7 && d <= 9, "sheet 3B: 1/4 pumps every beat (%d in 4 s)", d);
+    d = gr_dips(5514, &lo); CHECK(seq_chain_live()->sc[1] == PUMP_KICK && d >= 7 && d <= 9, "sheet 3B: it follows the KICK (%d in 4 s)", d);
+    key(WKEY[1]); wait_ms(300); d = gr_dips(5514, &lo); CHECK(d >= 7 && d <= 9, "sheet 3B: 1/4 pumps every beat (%d in 4 s)", d);
     key(WKEY[1]); wait_ms(300); d = gr_dips(5514, &lo); CHECK(d >= 15 && d <= 17, "sheet 3C: 1/8 (%d)", d);
     key(WKEY[1]); wait_ms(300); d = gr_dips(5514, &lo); CHECK(d >= 3 && d <= 5, "sheet 3C: 1/2 (%d)", d);
     key(WKEY[1]); wait_ms(300); d = gr_dips(5514, &lo); CHECK(d >= 7 && d <= 9, "sheet 3C: KICK (%d)", d);
@@ -264,6 +265,9 @@ int main(void)
         printf("  PUMP trig %d: %d dips in 4 s, deepest %.2f\n", p, dips, lo);
         CHECK(p == 3 ? (dips == 3 || dips == 4) : abs(dips - WANT[p]) <= 1, "PUMP trigger %d dips %d times", p, dips);
         CHECK(lo < 0.25f, "PUMP trigger %d is deep (%.2f)", p, lo);
+        wait_ms(1200);                                   /* stopped: the cycle runs out, then nothing ducks */
+        for (b = 0, lo = 1.0f; b < 2757; b++) { float g; run(0, 1); g = eng_sc_gr(); if (g < lo) lo = g; }
+        CHECK(lo > 0.98f, "PUMP trigger %d rests while the sequencer is stopped (%.2f)", p, lo);
     }
     {
         double a[2], s[2];

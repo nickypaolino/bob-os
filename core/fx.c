@@ -234,16 +234,16 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
     f32 span = clampf(p->length, 0.10f, 1.0f);
     f32 bpm = p->bpm > 30.0f ? p->bpm : 120.0f;
     f32 dph = (bpm * (1.0f / 60.0f)) / SRf, ph = sc_pump_ph, kg;
-    int crv = p->shape & 3, synced = p->trig != PUMP_KICK, n;
+    const int beat = p->trig != PUMP_KICK, synced = beat && p->phase >= 0.0f;   /* on the beat: while the sequencer runs */
+    int crv = p->shape & 3, n;
 
     if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0015f, SRf);
     kg = sc_kg_c;
     if (p->trig == PUMP_EIGHTH)    dph *= 2.0f;
     else if (p->trig == PUMP_HALF) dph *= 0.5f;
     if (synced) {
-        if (p->phase >= 0.0f) ph = p->phase;
-        if (ph >= 1.0f) ph = 0.0f;
-    } else if (p->hit) {
+        ph = p->phase < 1.0f ? p->phase : 0.0f;
+    } else if (!beat && p->hit) {
         ph = 0.0f;
     }
 
@@ -256,7 +256,7 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
         r[n] *= wg;
         sc_g_blk[n] = wg;
         ph += dph;
-        if (ph >= 1.0f) ph = synced ? ph - 1.0f : 1.0f; /* a kick pump waits, open, for the next kick */
+        if (ph >= 1.0f) ph = synced ? ph - 1.0f : 1.0f; /* else it waits, open: for the next kick, or for PLAY */
     }
     sc_g_valid = 1u;
     sc_pump_ph = ph;
