@@ -5,7 +5,8 @@
  *   3  PLATE (Clouds'), 4 HALL, 5 SPRING: Elixir's (third_party/elixir), with the same low cut: Drumtonic's filter
  *      (third_party/drumtonic)
  * The tracks send to it as they are mixed; a block later it is one more job on either core, as a JUNO's bus is
- * (synth.c), and its return joins the mix before PUMP. OFF costs nothing and changes nothing. */
+ * (synth.c), and its return joins the mix before PUMP. OFF costs nothing and changes nothing.
+ * And the master's FILTER, which is the same filter code. */
 #include "reverb.h"
 #include "dsp.h"
 #if defined(__clang__)
@@ -207,6 +208,20 @@ static __attribute__((noinline)) H1_RAM_DSP void old_space(const f32 *in, f32 *l
     room_s = rs;
 }
 
+/* ---- the master's FILTER ---------------------------------------------------------------- */
+uint8_t mflt_knob[2] = {50, 0};
+static fx_filter_t mflt;
+H1_RAM_DSP void mflt_block(f32 *L, f32 *R)
+{
+    fx_filter_set_t q;
+    const int f = imin(mflt_knob[0], 100);
+    q.f_mode = f == 50 ? 0 : f < 50 ? 1 : 2;     /* as Drumtonic has it: down from 20 kHz or up from 20 Hz, 10 octaves */
+    q.f_oct = f < 50 ? FX_F_TOP - (f32)(50 - f) * 0.2f : FX_F_BOT + (f32)(f - 50) * 0.2f;
+    q.f_k = 0.7654f - 0.5154f * 0.01f * (f32)imin(mflt_knob[1], 100);   /* (its RESO goes to Q 12.5: here to 4, it is the mix) */
+    if (!q.f_mode && !mflt.fm) return;
+    fx_filter(&mflt, &q, L, R, CTRL);
+}
+
 /* ---- the switch ------------------------------------------------------------------------ */
 uint8_t rvb_type;
 static const uint8_t KNOB0[RVB_NTYPE][RVB_NKNOB] = {{0, 0, 0}, {40, 0, 0}, {62, 40, 4}, {9, 40, 4}, {63, 40, 4}, {82, 40, 4}};
@@ -252,6 +267,7 @@ void rvb_init(void)
 {
     uint32_t i;
     rvb_type = 0u;
+    mflt_knob[0] = 50u; mflt_knob[1] = 0u; mflt.fm = 0;
     for (i = 0; i < RVB_NTYPE * RVB_NKNOB; i++) rvb_knob[i / RVB_NKNOB][i % RVB_NKNOB] = KNOB0[i / RVB_NKNOB][i % RVB_NKNOB];
     for (i = 0; i < RMEM_W; i++) rmem.w[i] = 0u;
     elx_mem = &rmem.elx;
@@ -291,7 +307,7 @@ static void rvb_knobs(int t)
 
 int rvb_ready(void)
 {
-    static const uint8_t COST[RVB_NTYPE] = {0, 7, 7, 6, 5, 5};
+    static const uint8_t COST[RVB_NTYPE] = {0, 6, 6, 4, 4, 4};   /* (435 instructions a sample, 208 and about as many) */
     rq.want = rvb_type < RVB_NTYPE ? rvb_type : 0u;
     if (!rq.cur && rq.want && !rq.clearing) {
         rvb_knobs(rq.want);

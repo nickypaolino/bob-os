@@ -12,4 +12,7 @@ void rvb_init(void);
 int rvb_ready(void);                             /* before a block, on core 0: what rvb_job will take (mach_meta's cost), 0: no work */
 void rvb_job(void);                              /* the last block's sends to the return, on either core */
 void rvb_mix(f32 *L, f32 *R);                    /* the return onto the mix */
+/* the master's FILTER (Drumtonic's): one knob, 50 is off, below it closes, above it thins out; RESO. Not saved yet */
+extern uint8_t mflt_knob[2];
+void mflt_block(f32 *L, f32 *R);
 int rvb_open(void);                              /* the tracks may send; rvb_in is empty again */

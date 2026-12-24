@@ -2516,6 +2516,7 @@ static void block(f32 *L, f32 *R)
                 if (sc_live) for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
                 H1_FAR(fx_glue_block)(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
+                H1_FAR(mflt_block)(L, R);
             }
         }
     }

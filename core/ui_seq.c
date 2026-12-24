@@ -973,7 +973,7 @@ static void draw_chain(const UiSeqView *v)
     draw_strip4("SLOT", s0, "PAT", s1, "REP", s2, "MODE", s3);
 }
 
-static const char *const FX_PILLS[3] = {"PUMP", "MASTER", "SPACE"};
+static const char *const FX_PILLS[4] = {"PUMP", "MASTER", "SPACE", "FILTER"};
 static const char *const HPF_LBL[5]  = {"OFF", "60HZ", "90HZ", "120HZ", "160HZ"};
 static const char *const SC_CURVE_LBL[4] = {"SOFT", "PUNCH", "HARD", "FLAT"};
 
@@ -1056,7 +1056,7 @@ static void draw_side(const UiSeqView *v)
         if (side_gr_pk < 0.0f) side_gr_pk = 0.0f;
     }
     draw_header(v, "PUMP", hdr);
-    ui_draw_pills(27.0f, FX_PILLS, 3, 0);
+    ui_draw_pills(27.0f, FX_PILLS, 4, 0);
 
     /* 1. Left Top: Compacted Ducking Scope (x=12..144, y=50..140, 132x90) */
     {
@@ -1186,7 +1186,7 @@ static void draw_master(const UiSeqView *v)
     }
 
     draw_header(v, "MASTER BUS", ch->master_glue > 0u ? "COMP ON" : "COMP OFF");
-    ui_draw_pills(27.0f, FX_PILLS, 3, 1);
+    ui_draw_pills(27.0f, FX_PILLS, 4, 1);
 
     /* 1. Left Top: Bus Comp Transfer Curve (x=12..114, y=52..134, 102x82) */
     {

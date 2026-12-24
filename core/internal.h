@@ -311,7 +311,7 @@ static inline int nalgos_of(int i)
 static inline int part_ok(uint32_t p) { return PART_SOME(p); }
 
 /* ---- settings pages ------------------------------------------------------------------- */
-enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_MIDI, PG_SETUP, PG_PLAY, PG_RESET, PG_FLTR, PG_SPACE, NPAGE };
+enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_MIDI, PG_SETUP, PG_PLAY, PG_RESET, PG_FLTR, PG_SPACE, PG_MFLT, NPAGE };
 #define PG_BUTTONS PG_MIDI
 
 enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_JOSC, OPT_SCREEN, OPT_LEDS,

@@ -45,6 +45,15 @@ static void demo(int p, int v)
     sends(p, v);
     turn(20); seq_play(1); turn(200);
 }
+static void shot(const char *dir, const char *name)
+{
+    char path[512]; FILE *f; int i;
+    snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
+    if (!(f = fopen(path, "wb"))) return;
+    fprintf(f, "P6\n240 240\n255\n");
+    for (i = 0; i < FB_W * FB_H; i++) { uint8_t v = g_fb[i]; fputc(v, f); fputc(v, f); fputc(v, f); }
+    fclose(f);
+}
 /* a clap alone on T2 of an empty pattern */
 static void clap(int v)
 {
@@ -138,7 +147,22 @@ int main(int argc, char **argv)
           if (k) with = en; else without = en;
       }
       CHECK(with > without * 4 + 1e-9, "a step's SPACE lock sends"); }
-    /* the page: FX is PUMP, MASTER, SPACE and round; from the GRID too */
+    /* the master's FILTER: off it is not there (the null tests); closing takes the top, thinning takes the bottom, and
+     * neither it nor its going on and off clicks or gets much louder, RESO up */
+    { double full, shut, thin, was, worst = 0, high = 0;
+      demo(1, 0); turn(172); full = jump; was = pk;
+      mflt_knob[0] = 20u; turn(40); turn(172); shut = jump;          /* 300 Hz: no fast steps left */
+      mflt_knob[0] = 90u; turn(40); turn(172); thin = pk;            /* 5 kHz and up: the hats are left */
+      CHECK(shut < full * 0.35, "to the left it closes"); CHECK(thin < was * 0.6, "to the right it thins out");
+      mflt_knob[1] = 100u;
+      for (i = 0; i <= 100; i++) { mflt_knob[0] = (uint8_t)i; turn(9); if (pk > high) high = pk; }
+      CHECK(high <= 1.0, "RESO at 100 over its whole way: never over full scale");
+      clap(0); { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_JUNO, 0); seq_commit_pat(0); }
+      eng_post_sq(1, PART(MACH_JUNO, 0), 7, 48, 110); turn(170);
+      for (i = 0; i < 24; i++) { double still; turn(12); still = jump; mflt_knob[0] = (uint8_t)(i & 1 ? 50 : i & 2 ? 35 : 62); turn(12); if (jump - still > worst) worst = jump - still; }
+      printf("  FILTER: the largest step going on or off adds: %.5f, loudest %.2f\n", worst, high);
+      CHECK(worst < 0.01, "FILTER on and off: no click"); }
+    /* the page: FX is PUMP, MASTER, SPACE, FILTER and round; from the GRID too */
     h1_init(44118); step(20);
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE, "FX is PUMP");
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_MASTER, "then MASTER");
@@ -152,20 +176,18 @@ int main(int argc, char **argv)
     h1_encoder(H1_ENC_K1, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "160"), "3 has its own knobs");
     h1_encoder(H1_ENC_K1, -1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "200"), "and 2 kept its");
     step(120);
-    if (dir) {
-        char path[512]; FILE *f;
-        snprintf(path, sizeof path, "%s/v08_space.ppm", dir);
-        if ((f = fopen(path, "wb"))) {
-            fprintf(f, "P6\n240 240\n255\n");
-            for (i = 0; i < FB_W * FB_H; i++) { uint8_t v = g_fb[i]; fputc(v, f); fputc(v, f); fputc(v, f); }
-            fclose(f);
-        }
-    }
+    if (dir) shot(dir, "v08_space");
+    tap(H1_BTN_FX); CHECK(h1_page() == PG_MFLT && !strcmp(label(H1_ENC_K1), "FILTER") && !strcmp(shown(H1_ENC_K1), "OFF"), "then FILTER, off");
+    h1_encoder(H1_ENC_K1, -8); step(4); CHECK(mflt_knob[0] < 50u && shown(H1_ENC_K1)[0] == '-', "it closes to the left");
+    h1_encoder(H1_ENC_K2, 30); step(120); CHECK(mflt_knob[1] > 0u, "RESO");
+    if (dir) shot(dir, "v08_mfilter");
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE, "and PUMP again");
     tap(H1_BTN_HOME); tap(H1_BTN_SEQ); tap(H1_BTN_FX); tap(H1_BTN_FX); tap(H1_BTN_FX);
     CHECK(h1_page() == PG_SPACE && ui_seq_away(), "from the GRID too");
     tap(H1_BTN_SEQ); CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_away(), "and SEQ goes back to it");
-    tap(H1_BTN_FX); tap(H1_BTN_FX); tap(H1_BTN_FX); tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE && !ui_seq_away(), "FX goes round there");
+    for (i = 0; i < 4; i++) tap(H1_BTN_FX);
+    CHECK(h1_page() == PG_MFLT && ui_seq_away(), "FILTER from the GRID");
+    tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE && !ui_seq_away(), "FX goes round there");
     tap(H1_BTN_SEQ); tap(H1_BTN_HOME);
     /* the send: TRACKS, K3 */
     tap(H1_BTN_SEL); CHECK(ui_seq_mode() == UISQ_TRACKS && !strcmp(label(H1_ENC_K3), "SPACE"), "TRACKS K3 is SPACE");
