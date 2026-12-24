@@ -277,10 +277,9 @@ static void vel_set(Voice *v, int vel, int is_drum_bus)
 }
 
 /* ---- per-track strip & BPM-synced LFO evaluation -------------------------------------- */
-static void track_touch(int t, f32 bpm)
+static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTrack *st_, f32 bpm)
 {
     TrackRun *r = &trun[t];
-    const SeqTrack *st_ = &trk_pat()->trk[t];
     const TrackStrip *ts = &st_->strip;
     f32 dt = (f32)CTRL * ISR, brate = SR / (f32)CTRL;
     f32 lfo, depth, freq;
@@ -450,14 +449,14 @@ f32 eng_voice_level(int i)
     return PART_INST(v->part) == MACH_JUNO ? v->env * juno_level(i) : v->env;
 }
 
-static uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
+H1_INL uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
 {
-    return tr->inst == inst && tr->algo == algo ? tr->strip.amp[DR_AMP_TYPE] : dr_algo(inst, algo)->type;
+    return tr->inst == inst && tr->algo == algo ? tr->strip.amp[DR_AMP_TYPE] : H1_FAR(dr_algo)(inst, algo)->type;
 }
 
 /* The 303's own panel: SRC K1..K4 as the voice has them, and the AMP page's ACCENT, ACCENT DECAY, SLIDE and DRIVE
  * (its default ones when a step borrows the 303 on another machine's track) */
-static void b303_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
+static __attribute__((noinline)) H1_RAM_DSP void b303_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
 {
     const uint8_t *p = tr->inst == MACH_BASS_303 ? tr->strip.amp : mach_meta[MACH_BASS_303].def_amp;
     f32 a[4];
@@ -465,7 +464,7 @@ static void b303_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *l
     for (i = 0; i < 4; i++) a[i] = (f32)p[i] * 0.01f;
     if (lk[SQLP_DECAY] <= 100u) a[1] = (f32)lk[SQLP_DECAY] * 0.01f;
     if (lk[SQLP_DRIVE] <= 100u) a[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
-    b303_panel(t, k, a, algo, trun[t].bend);
+    H1_FAR(b303_panel)(t, k, a, algo, trun[t].bend);
 }
 
 static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
@@ -760,7 +759,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     v->r1 = rng_f(&eng_rng);
     v->r2 = rng_f(&eng_rng);
 
-    track_touch(t, (f32)iclamp(st.glo[0], 40, 240));
+    H1_FAR(track_touch)(t, &trk_pat()->trk[t], (f32)iclamp(st.glo[0], 40, 240));
     {
         Blk nb = trun[t].b;
         nb.algo = sample;
@@ -771,7 +770,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         if (inst == MACH_BASS_303) {
             v->vamp = v->vk = 1.0f;              /* a 303 has no velocity, only its accent */
             b303_open(t, ring);
-            b303_set(t, tr, nb.k, voice_lk[v->idx], sample);
+            H1_FAR(b303_set)(t, tr, nb.k, voice_lk[v->idx], sample);
             b303_hit(t, note, vel >= 115, slide);
         }
         if (juno) {
@@ -1856,6 +1855,83 @@ static APART H1_RAM_DSP f32 juno_mix(int i, const SeqTrack *st_, uint32_t mask, 
     return pk;
 }
 
+/* A voice before each of its blocks, on core 0: its knobs, locks and envelope rates (vblk[i] is its track's already), and
+ * its own source's settings; from RAM, as the voices are */
+static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTrack *tr, int lead, f32 kg, f32 kslide, f32 dt)
+{
+    Voice *v = &voices[i];
+    const int t = v->trk & 7, inst = PART_INST(v->part);
+    const TrackRun *r = &trun[t];
+    const TrackStrip *ts = &tr->strip;
+    int k;
+    vblk[i].algo = v->sample;
+    for (k = 0; k < 4; k++) {
+        f32 tgt = (voice_lk[i][k] != 0xFFu) ? (f32)voice_lk[i][k] * 0.01f : r->b.k[k];
+        if (!v_lk_ok[i]) v_lk_s[i][k] = tgt;
+        else if (voice_lk[i][k] != 0xFFu) v_lk_s[i][k] += (tgt - v_lk_s[i][k]) * 0.28f;
+        else v_lk_s[i][k] = tgt;
+        vblk[i].k[k] = v_lk_s[i][k];
+    }
+    v_lk_ok[i] = 1u;
+
+    vj_tab[i].def = insts[inst];
+    vj_tab[i].render = insts[inst]->render;
+    vj_tab[i].b = &vblk[i];
+    vj_tab[i].att = r->att;
+    vj_tab[i].fast_atk = (uint8_t)((v->flags & VF_DRUM_BUS) && !(v->flags & (VF_LOOP | VF_IS_SCW)) &&
+                                   ts->amp[0] == 0u && v->stage == 1 && v->age == 0.0f);
+    if (voice_lk[i][SQLP_DECAY] <= 100u) {
+        uint8_t d = voice_lk[i][SQLP_DECAY];
+        vj_tab[i].sus = d >= 95u ? 1.0f : 0.0f;
+        vj_tab[i].kd = d >= 95u ? 0.05f : onepole_k(0.015f * exp2fx((f32)d * 0.082f), SR / (f32)CTRL);
+    } else {
+        vj_tab[i].sus = r->sus;
+        vj_tab[i].kd = r->kd;
+    }
+    vj_tab[i].kr = r->kr;
+    vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS_303 ? 2u : inst == MACH_JUNO ? 3u : 0u;
+    if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
+        vj_tab[i].kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
+    }
+    if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS_303 || tr->inst == MACH_JUNO)) {
+        /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
+        vj_tab[i].kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
+        vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
+        vj_tab[i].fast_atk = (uint8_t)(v->stage == 1 && (vj_tab[i].drum || ((v->flags & VF_DRUM_BUS) &&
+                                       !(v->flags & (VF_LOOP | VF_IS_SCW)) && v->age == 0.0f)));
+    }
+    vj_tab[i].kg = kg;
+    vj_tab[i].kslide = kslide;
+    vj_tab[i].dt = dt;
+    {
+        f32 cut = voice_lk[i][SQLP_CUTOFF] <= 100u ? (f32)voice_lk[i][SQLP_CUTOFF] * 0.01f : r->cut_s;
+        if (ts->lfo[3] == LFOD_CUTOFF)
+            cut = sat(cut + r->lfo_val * 0.5f);
+        vj_tab[i].flt_cut = cut;
+    }
+    vj_tab[i].flt_reso = voice_lk[i][SQLP_RESO] <= 100u ? (f32)voice_lk[i][SQLP_RESO] * 0.01f : r->res_s;
+    vj_tab[i].flt_env_amt = voice_fenv_ov[i] <= 100u ? ((f32)voice_fenv_ov[i] - 50.0f) * 0.02f : r->fenv_s;
+    vj_tab[i].flt_type = voice_ftype_ov[i] < FLT_NTYPES ? voice_ftype_ov[i]
+                                                        : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
+    vj_tab[i].drive = voice_lk[i][SQLP_DRIVE] <= 100u ? (f32)voice_lk[i][SQLP_DRIVE] * 0.01f : r->drv_s;
+    if (vj_tab[i].drum == 3u) {
+        H1_FAR(juno_set)(i, tr, lead, 0);
+        H1_FAR(juno_pitch)(i, v->note, v->pitch - (f32)v->note + r->bend);
+        if (!v->gate) H1_FAR(juno_off)(i);
+    } else if (vj_tab[i].drum) {             /* DRIVE is the source's own */
+        if (inst == MACH_BASS_303) H1_FAR(b303_set)(t, tr, vblk[i].k, voice_lk[i], v->sample);
+        else H1_FAR(dr_drive)(t, vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
+        vj_tab[i].drive = 0.0f;
+    }
+
+    if (inst == MACH_DT_SMP) {
+        uint8_t raw_len = voice_lk[i][2] <= 100u ? voice_lk[i][2] : ts->src[2];
+        vj_tab[i].dtsmp_loop_req = (raw_len >= 100u) ? 1u : 0u;
+        vj_tab[i].dtsmp_full_req = (raw_len == 99u) ? 1u : 0u;
+        H1_FAR(dtsmp_prefetch)(v, &vblk[i], &vj_tab[i], i);
+    }
+}
+
 /* The time each stage of the blocks takes (h1.h H1_ST_*), since the port last asked */
 static uint32_t (*clock_fn)(void);
 static uint32_t stg_from, stg_t[H1_NSTAGE];
@@ -1974,7 +2050,7 @@ static void block(f32 *L, f32 *R)
 
     tp = trk_pat();
     for (i = 0; i < NTRK; i++)
-        track_touch(i, bpm);
+        H1_FAR(track_touch)(i, &tp->trk[i], bpm);
     blk = trun[st.active_trk & 7u].b;
 
     /* Proactive CPU guard check */
@@ -1999,84 +2075,10 @@ static void block(f32 *L, f32 *R)
     }
     /* Core-0 voice job preparation + ADPCM/SCW SRAM prefetch (BEFORE c2_run!) */
     for (i = 0; i < NVOICE; i++) {
-        Voice *v = &voices[i];
-        int t, inst, k;
-        const TrackRun *r;
-        const TrackStrip *ts;
-        if (!v->stage) continue;
-        t = v->trk & 7;
-        inst = PART_INST(v->part);
-        r = &trun[t];
-        ts = &tp->trk[t].strip;
-
-        vblk[i] = r->b;
-        vblk[i].algo = v->sample;
-        for (k = 0; k < 4; k++) {
-            f32 tgt = (voice_lk[i][k] != 0xFFu) ? (f32)voice_lk[i][k] * 0.01f : r->b.k[k];
-            if (!v_lk_ok[i]) v_lk_s[i][k] = tgt;
-            else if (voice_lk[i][k] != 0xFFu) v_lk_s[i][k] += (tgt - v_lk_s[i][k]) * 0.28f;
-            else v_lk_s[i][k] = tgt;
-            vblk[i].k[k] = v_lk_s[i][k];
-        }
-        v_lk_ok[i] = 1u;
-
-        vj_tab[i].def = insts[inst];
-        vj_tab[i].render = insts[inst]->render;
-        vj_tab[i].b = &vblk[i];
-        vj_tab[i].att = r->att;
-        vj_tab[i].fast_atk = (uint8_t)((v->flags & VF_DRUM_BUS) && !(v->flags & (VF_LOOP | VF_IS_SCW)) &&
-                                       ts->amp[0] == 0u && v->stage == 1 && v->age == 0.0f);
-        if (voice_lk[i][SQLP_DECAY] <= 100u) {
-            uint8_t d = voice_lk[i][SQLP_DECAY];
-            vj_tab[i].sus = d >= 95u ? 1.0f : 0.0f;
-            vj_tab[i].kd = d >= 95u ? 0.05f : onepole_k(0.015f * exp2fx((f32)d * 0.082f), SR / (f32)CTRL);
-        } else {
-            vj_tab[i].sus = r->sus;
-            vj_tab[i].kd = r->kd;
-        }
-        vj_tab[i].kr = r->kr;
-        vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS_303 ? 2u : inst == MACH_JUNO ? 3u : 0u;
-        if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
-            vj_tab[i].kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
-        }
-        if (vj_tab[i].drum < 2u && (tp->trk[t].inst == MACH_BASS_303 || tp->trk[t].inst == MACH_JUNO)) {
-            /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
-            vj_tab[i].kr = onepole_k(0.010f * 3.249f, SR / (f32)CTRL);
-            vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
-            vj_tab[i].fast_atk = (uint8_t)(v->stage == 1 && (vj_tab[i].drum || ((v->flags & VF_DRUM_BUS) &&
-                                           !(v->flags & (VF_LOOP | VF_IS_SCW)) && v->age == 0.0f)));
-        }
-        vj_tab[i].kg = kg;
-        vj_tab[i].kslide = kslide;
-        vj_tab[i].dt = dt;
-        {
-            f32 cut = voice_lk[i][SQLP_CUTOFF] <= 100u ? (f32)voice_lk[i][SQLP_CUTOFF] * 0.01f : r->cut_s;
-            if (ts->lfo[3] == LFOD_CUTOFF)
-                cut = sat(cut + r->lfo_val * 0.5f);
-            vj_tab[i].flt_cut = cut;
-        }
-        vj_tab[i].flt_reso = voice_lk[i][SQLP_RESO] <= 100u ? (f32)voice_lk[i][SQLP_RESO] * 0.01f : r->res_s;
-        vj_tab[i].flt_env_amt = voice_fenv_ov[i] <= 100u ? ((f32)voice_fenv_ov[i] - 50.0f) * 0.02f : r->fenv_s;
-        vj_tab[i].flt_type = voice_ftype_ov[i] < FLT_NTYPES ? voice_ftype_ov[i]
-                                                            : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
-        vj_tab[i].drive = voice_lk[i][SQLP_DRIVE] <= 100u ? (f32)voice_lk[i][SQLP_DRIVE] * 0.01f : r->drv_s;
-        if (vj_tab[i].drum == 3u) {
-            H1_FAR(juno_set)(i, &tp->trk[t], jlead[t] == i, 0);
-            H1_FAR(juno_pitch)(i, v->note, v->pitch - (f32)v->note + r->bend);
-            if (!v->gate) H1_FAR(juno_off)(i);
-        } else if (vj_tab[i].drum) {             /* DRIVE is the source's own */
-            if (inst == MACH_BASS_303) b303_set(t, &tp->trk[t], vblk[i].k, voice_lk[i], v->sample);
-            else dr_drive(t, vj_tab[i].drive, (int)drum_type(&tp->trk[t], inst, v->sample));
-            vj_tab[i].drive = 0.0f;
-        }
-
-        if (inst == MACH_DT_SMP) {
-            uint8_t raw_len = voice_lk[i][2] <= 100u ? voice_lk[i][2] : ts->src[2];
-            vj_tab[i].dtsmp_loop_req = (raw_len >= 100u) ? 1u : 0u;
-            vj_tab[i].dtsmp_full_req = (raw_len == 99u) ? 1u : 0u;
-            dtsmp_prefetch(v, &vblk[i], &vj_tab[i], i);
-        }
-
+        int t = voices[i].trk & 7;
+        if (!voices[i].stage) continue;
+        vblk[i] = trun[t].b;
+        H1_FAR(voice_ready)(i, &tp->trk[t], jlead[t] == i, kg, kslide, dt);
         active_mask |= 1u << i;
         active_cnt++;
     }

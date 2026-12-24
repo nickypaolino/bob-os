@@ -29,17 +29,17 @@ static const DrumKnob KB[8] = {
 #define B303_VOLUME 110
 static const uint8_t DRV[3] = {BASS303_DRV_RAT, BASS303_DRV_SOFT, BASS303_DRV_OFF};
 
-static f32 pot_of(int i, f32 k)
+H1_INL f32 pot_of(int i, f32 k)
 {
     f32 off = k * 100.0f - (f32)KB[i].def;
     return absf(off) < 0.01f ? (f32)KB[i].mid : dr_kmap(&KB[i], k);
 }
-static void pot(bass303_t *b, int i, int v) { if (b->pot[i] != v) bass303_set(b, i, v); }
+H1_INL void pot(bass303_t *b, int i, int v) { if (b->pot[i] != v) H1_FAR(bass303_set)(b, i, v); }
 
 /* the panel, before a note and before every block (core 0): k SRC K1..K4, a the AMP page's four, each 0..1 */
-void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
+__attribute__((noinline)) H1_RAM_DSP void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
 {
-    st303_t *s = (st303_t *)dr_state(t);
+    st303_t *s = (st303_t *)H1_FAR(dr_state)(t);
     bass303_t *b = &s->b;
     f32 c = pot_of(0, k[0]);
     int i;
@@ -49,15 +49,15 @@ void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
     if (c != s->cut) {
         int r = (int)(c + 0.5f);
         s->cut = c;
-        bass303_set(b, BASS303_CUTOFF, r);
+        H1_FAR(bass303_set)(b, BASS303_CUTOFF, r);
         if (absf(c - (f32)r) > 0.001f) {             /* (bass303_set's own lines, between two pot steps) */
-            b->cutoff = 314.0f * c_exp2f(c * (1.0f / 127.0f) * 2.930586688f);
-            calc_envmod(b);
+            b->cutoff = 314.0f * H1_FAR(c_exp2f)(c * (1.0f / 127.0f) * 2.930586688f);
+            H1_FAR(calc_envmod)(b);
         }
     }
     if (absf(bend) > 0.001f || s->bent) {            /* (bass303_note_on's own line, with the bend) */
         s->bent = absf(bend) > 0.001f;
-        b->osc_freq = b->tuning * c_exp2f(((f32)(s->note - 69) + (s->bent ? bend : 0.0f)) * (1.0f / 12.0f));
+        b->osc_freq = b->tuning * H1_FAR(c_exp2f)(((f32)(s->note - 69) + (s->bent ? bend : 0.0f)) * (1.0f / 12.0f));
     }
 }
 

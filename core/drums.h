@@ -104,7 +104,7 @@ void dr_hort_block(void);
 static inline f32 dr_velgain(f32 v) { return v >= 1.0f ? 1.0f : 0.18f + 0.82f * v * sqrtfx(v); }
 
 /* knob v (0..1) as the source's value, exact at its default */
-static inline f32 dr_kmap(const DrumKnob *k, f32 v)
+H1_INL f32 dr_kmap(const DrumKnob *k, f32 v)
 {
     f32 d = (f32)k->def * 0.01f;
     if (v <= d) return d > 0.0f ? (f32)k->lo + (f32)(k->mid - k->lo) * (v / d) : (f32)k->mid;

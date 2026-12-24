@@ -209,13 +209,13 @@ void dr_note(Voice *v, const Blk *b)
 }
 
 /* DRIVE and TYPE as the panel has them, before every block (core 0) */
-void dr_drive(int t, f32 drive, int type)
+APART H1_RAM_DSP void dr_drive(int t, f32 drive, int type)
 {
     dtrk[t & 7].h.drive = drive;
     dtrk[t & 7].h.type = (uint8_t)(type >= 0 && type < 7 ? type : 0);
 }
 
-void dr_render(Voice *v, const Blk *b, f32 *out, int n)
+__attribute__((noinline)) H1_RAM_DSP void dr_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     DrumTrk *d = &dtrk[v->trk & 7];
     const DrumAlgo *a = d->h.a;
@@ -224,9 +224,9 @@ void dr_render(Voice *v, const Blk *b, f32 *out, int n)
     (void)b;
     if (a && d->live) on = SRC[a->src]->render(&d->st, &d->h, out, n);
     else for (i = 0; i < n; i++) out[i] = 0.0f;
-    if (a && !(a->flags & DRF_OWNDRV)) dr_shape_block(d, d->h.type, d->h.drive, out, n);
+    if (a && !(a->flags & DRF_OWNDRV)) H1_FAR(dr_shape_block)(d, d->h.type, d->h.drive, out, n);
     for (i = 0; i < n; i++) out[i] *= g;
-    if (!on) dr_ended(v);
+    if (!on) H1_FAR(dr_ended)(v);
 }
 static void dr_block(const Blk *b) { (void)b; }
 static void dr_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic); }
