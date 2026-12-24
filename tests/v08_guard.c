@@ -174,18 +174,33 @@ int main(void)
     turn(1, 10); h1_key(17, 1); h1_key(17, 0); h1_key(4, 1); turn(2, 10); turn(1, H1_LOAD_CUT); turn(2, 60);
     { int k = 0; for (i = 0; i < NVOICE; i++) k += voices[i].stage && voices[i].stage != 4 && (voices[i].trk & 7) == 7; CHECK(k == 1, "a note under the finger stays"); }
     /* held JUNO notes against a pattern whose own track plays chords (D's T8): the hand's stay, whatever the pattern does */
-    { static const struct { int n, notes[4], mono; const char *what; } H[4] = {
+    { static const struct { int n, notes[4], how; const char *what; } H[6] = {   /* how: 1 MONO, 2 every voice taken, 3 borrowed drums */
           {4, {50, 57, 62, 69}, 0, "four held notes stay over the pattern's chords"},
           {1, {0, 0, 0, 0}, 0, "a held note the pattern plays too stays the hand's"},
           {1, {52, 0, 0, 0}, 1, "MONO: a held note stays"},
-          {2, {50, 57, 0, 0}, 0, "two held notes stay"}};
+          {2, {50, 57, 0, 0}, 0, "two held notes stay"},
+          {4, {50, 57, 62, 69}, 2, "every voice taken: the held notes stay"},
+          {4, {50, 57, 62, 69}, 3, "a kick, a 303 or a sample borrowed on the JUNO's track: the held notes stay"}};
       int c, t, k, q;
-      for (c = 0; c < 4; c++) {
-          int note[4], lost = 0, others = 0, after = 0;
+      for (c = 0; c < 6; c++) {
+          int most = 0, kicks = 0, note[4], lost = 0, others = 0, after = 0;
           demo(3); st.active_trk = 7;
           { SeqPat *p = seq_edit_pat(3); int first = 0;
             for (q = 0; q < SQ_NSTEP && !first; q++) { const SeqStep *x = seq_step_get(p, 7, (uint8_t)q); first = x && (x->flags & SQF_NOTE) ? x->notes[0] : 0; }
-            if (H[c].mono) p->trk[7].vmode = VMODE_MONO;
+            if (H[c].how == 1) p->trk[7].vmode = VMODE_MONO;
+            for (i = 5; H[c].how == 2 && i < 7; i++) {   /* two samplers playing chords */
+                seq_track_set_inst(p, (uint8_t)i, MACH_DT_SMP, 0); p->trk[i].vmode = VMODE_POLY; p->trk[i].drum_bus = 0;
+                for (q = 0; q < 16; q++) { SeqStep *x = seq_step_get_mut(p, (uint8_t)i, (uint8_t)q);
+                    if (x) { x->flags |= SQF_NOTE; for (k = 0; k < 4; k++) x->notes[k] = (uint8_t)(41 + (q * 5 + i) % 17 + 4 * k); } }
+            }
+            for (q = 0; H[c].how == 3 && q < 16; q++) {
+                int id, want = q % 3 == 0 ? MACH_KICK : q % 3 == 1 ? MACH_BASS_303 : MACH_DT_SMP;
+                for (id = 0; id < SOUND_POOL_COUNT && sound_pool[id].inst != want; id++) { }
+                if (id == SOUND_POOL_COUNT) continue;
+                seq_step_clear(p, 7, (uint8_t)q);
+                { SeqStep *x = seq_step_get_mut(p, 7, (uint8_t)q); if (x) { x->flags = SQF_NOTE; x->notes[0] = 61; x->vel = 110; x->len = 4; } }
+                seq_lock_set(p, 7, (uint8_t)q, SQLP_SOUND, (uint8_t)(0x80 | id));
+            }
             seq_commit_pat(3);
             CHECK(first, "(the pattern's JUNO track has steps)");
             for (k = 0; k < H[c].n; k++) note[k] = H[c].notes[k] ? H[c].notes[k] : first - 1; }
@@ -199,19 +214,23 @@ int main(void)
                       has |= voices[i].stage && voices[i].stage != 4 && voices[i].gate && voices[i].seq != 2 && voices[i].note == note[k];
                   lost += !has;
               }
+              for (i = k = 0; i < NVOICE; i++) { k += voices[i].stage != 0; kicks += voices[i].stage && (voices[i].trk & 7) == 7 && PART_INST(voices[i].part) != MACH_JUNO; }
+              if (k > most) most = k;
               for (i = 0; i < NVOICE; i++)
                   others += voices[i].stage && voices[i].gate && voices[i].seq == 2 && PART_INST(voices[i].part) == MACH_JUNO;
           }
-          printf("  held %d: %d turns without one of them, %d turns of the pattern's own\n", H[c].n, lost, others);
+          printf("  held %d: %d turns without one of them, %d turns of the pattern's own, %d of what it borrows, %d voices at most\n", H[c].n, lost, others, kicks, most);
           CHECK(!lost, H[c].what);
-          CHECK(H[c].n == 4 || H[c].mono ? !others : others > 100, "and the pattern has the voices that are left");
+          CHECK(H[c].n == 4 || H[c].how == 1 ? !others : others > 100, "and the pattern has the voices that are left");
+          CHECK(H[c].how != 2 || most == NVOICE, "(every voice was taken)");
+          CHECK(H[c].how != 3 || kicks > 100, "(the borrowed sounds play)");
           for (k = 0; k < H[c].n; k++) eng_post_note(0, note[k], 0, 0);
           for (t = 0; t < 700; t++) {
               turn(1, 10);
               for (i = 0; i < NVOICE; i++)
                   after += voices[i].stage && voices[i].gate && voices[i].seq == 2 && PART_INST(voices[i].part) == MACH_JUNO;
           }
-          CHECK(after > 100, "let go, and the pattern plays its chords again");
+          CHECK(H[c].how == 3 || after > 100, "let go, and the pattern plays its chords again");
       } }
     { double was = -1; int ok = h1_taper(0.0f) == 0.0f && fabs(h1_taper(1.0f) - 1.0) < 1e-3;
       for (i = 1; i <= 100; i++) { double g = 20 * log10(h1_taper(i * 0.01f)); if (i > 3 && fabs(g - was - 0.4) > 0.02) ok = 0; was = g; }

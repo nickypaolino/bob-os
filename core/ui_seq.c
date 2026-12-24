@@ -381,13 +381,14 @@ static int hand_note(int key, uint8_t pat_idx, int note, int vel)
         eng_post_sq(0, sq_held[slot].part, sq_held[slot].trk, sq_held[slot].note, 0);
         sq_held[slot].key = 0;
     }
-    sq_held[slot].key = (uint8_t)(key + 1);
     sq_held[slot].part = (uint8_t)part;
     sq_held[slot].trk = uisq.trk;
     sq_held[slot].note = (uint8_t)note;
     sq_held[slot].step = 0xFFu;
     sq_held[slot].fresh = 0;
     sq_held[slot].tick = seq_master_tick();
+    __asm__ volatile ("" ::: "memory");
+    sq_held[slot].key = (uint8_t)(key + 1);      /* last: the sound's interrupt reads the slot (ui_seq_note_held) */
     eng_view_pat(pat_idx);
     eng_post_sq(1, part, uisq.trk, note, vel);
     return slot;
