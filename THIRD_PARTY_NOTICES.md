@@ -16,6 +16,7 @@ The drums, the 303 and the JUNO are other people's published DSP. Their source i
 | `third_party/kr106` | the JUNO's second oscillator (OSC B) and the small differences between its voices, in C | [kayrockscreenprinting/ultramaster_kr106](https://github.com/kayrockscreenprinting/ultramaster_kr106) `bc15cae`, Kayrock Screenprinting | GPL-3.0 |
 | `third_party/mutable` | Plaits, Peaks and Braids drums, in C | [pichenettes/eurorack](https://github.com/pichenettes/eurorack) `f4cfa76970`, [stmlib](https://github.com/pichenettes/stmlib) `d18def816c`, Emilie Gillet | MIT |
 | `third_party/elixir` | SPACE's PLATE, HALL and SPRING reverbs; PLATE is Clouds' (Mutable Instruments, Emilie Gillet, MIT) in fixed point | [dmajka/elixir](https://github.com/dmajka/elixir) `da9417e`, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only, MIT |
+| `third_party/drumtonic` | the filter: SPACE's low cut | [fc79/drumtonic](https://github.com/fc79/drumtonic) `082f49e`, fc79 | GPL-3.0-only |
 
 What X0X itself is built on, from its own list (`third_party/x0x/LICENSING.md`): the 909 after 9W9 (athousanddetails) and ER-99 (Matthew Cieplak), the 808 after 8W8 (athousanddetails) and sc808 (Yoshinosuke Horiuchi, Sam Aaron), the 303 after Open303 (Robin Schmidt, MIT), jc303 (midilab), dm-Rat (Dave Mollen) and Kerem Kilic's work in Optimist.
 
