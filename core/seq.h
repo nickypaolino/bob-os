@@ -183,6 +183,7 @@ uint8_t             seq_full_count(void);
 SeqStep            *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step);
 void                seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo);
 int seq_juno_elsewhere(const SeqPat *pat, int trk);
+void seq_one_juno(SeqPat *pat);
 const SeqLockEntry *seq_step_lock(const SeqPat *pat, const SeqStep *stp);
 SeqLockEntry       *seq_step_lock_mut(SeqPat *pat, uint8_t trk, uint8_t step);
 int                 seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val);

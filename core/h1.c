@@ -289,6 +289,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
             }
             ep->trk[t].strip = st.trk[t];
         }
+        seq_one_juno(ep);
         seq_commit_pat(0);
     }
     ui_init();
@@ -307,6 +308,7 @@ SMALL void h1_state_apply_ov(void)
             ep->trk[t].level = st.trk_ov_lvl[t];
             ep->trk[t].strip = st.trk[t];
         }
+        seq_one_juno(ep);
         seq_commit_pat(0);
     }
 }

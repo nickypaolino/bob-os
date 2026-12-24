@@ -511,6 +511,16 @@ SMALL int seq_juno_elsewhere(const SeqPat *pat, int trk)
     for (t = 0; t < SQ_NTRK; t++) if (t != trk && pat->trk[t].inst == MACH_JUNO) return t;
     return -1;
 }
+/* The menus see to that; a song file or a kept state may not: the selected track's stays, or the first */
+SMALL void seq_one_juno(SeqPat *pat)
+{
+    int t, keep = pat->trk[st.active_trk & 7u].inst == MACH_JUNO ? st.active_trk & 7 : -1;
+    for (t = 0; t < SQ_NTRK; t++) {
+        if (pat->trk[t].inst != MACH_JUNO) continue;
+        if (keep < 0) keep = t;
+        if (t != keep) seq_track_set_inst(pat, (uint8_t)t, MACH_JUNO - 1, 0);
+    }
+}
 SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
 {
     SeqTrack *tr;
@@ -1127,8 +1137,10 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
             }
         }
     }
-    if (apply)
+    if (apply) {
+        seq_one_juno(pat);
         seq_commit_pat((uint8_t)p);
+    }
     return d;
 }
 
