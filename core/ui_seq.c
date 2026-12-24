@@ -380,6 +380,7 @@ static int hand_note(int key, uint8_t pat_idx, int note, int vel)
         /* P0-5: cleanly release displaced held slot before reusing so no voice leaks forever! */
         eng_post_sq(0, sq_held[slot].part, sq_held[slot].trk, sq_held[slot].note, 0);
         sq_held[slot].key = 0;
+        __asm__ volatile ("" ::: "memory");
     }
     sq_held[slot].part = (uint8_t)part;
     sq_held[slot].trk = uisq.trk;

@@ -730,14 +730,14 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     }
 
     /* Priority 4: the oldest of the same track; 5: the oldest of all, but a kick, a snare or a 303; then those. A JUNO note a
-     * hand holds goes for the hand's own next one, or for the pattern's drum when nothing else is left */
+     * hand holds goes before those for the hand's own next one, and last of all for the pattern's drum */
     if (!v) {
         uint32_t best_st = 0xFFFFFFFFu;
         int best_r = 9;
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage) {
                 const int same = (voices[i].trk & 7u) == (uint8_t)t, held = juno_held(i);
-                const int rk = held && !hand ? 4 : same ? held : voices[i].flags & VF_PROTECT ? 3 : 2;
+                const int rk = held ? (hand ? 2 : 4) : same ? 0 : voices[i].flags & VF_PROTECT ? 3 : 1;
                 if (rk < best_r || (rk == best_r && voices[i].stamp < best_st)) {
                     best_r = rk;
                     best_st = voices[i].stamp;

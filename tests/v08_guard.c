@@ -232,6 +232,24 @@ int main(void)
           }
           CHECK(H[c].how == 3 || after > 100, "let go, and the pattern plays its chords again");
       } }
+    /* 16 notes that go on sounding on two other tracks, then a chord of four by hand: each key gets a voice of theirs, not
+     * the key's before it */
+    { static const int N[4] = {50, 57, 62, 69};
+      int a, k, had = 0, full = 0;
+      h1_init(44118); turn(20, 10); st.active_trk = 7;
+      for (a = 0; a < NALGOS(MACH_DT_SMP) && dtsmp_sample_is_drum(a); a++) { }
+      { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_JUNO, 0); p->trk[7].vmode = VMODE_POLY;
+        for (i = 5; i < 7; i++) { seq_track_set_inst(p, (uint8_t)i, MACH_DT_SMP, (uint8_t)a); p->trk[i].vmode = VMODE_POLY; p->trk[i].drum_bus = 0; }
+        seq_commit_pat(0); }
+      turn(2, 10);
+      for (i = 0; i < 16; i++) { eng_post_sq(1, PART(MACH_DT_SMP, a), 5 + (i & 1), 40 + i, 100); turn(1, 10); }
+      for (i = 0; i < NVOICE; i++) full += voices[i].stage && voices[i].stage != 4 && voices[i].gate;
+      CHECK(full == NVOICE, "(16 notes go on sounding)");
+      for (k = 0; k < 4; k++) { eng_post_note(1, N[k], 100, 0); turn(2, 10); }
+      for (k = 0; k < 4; k++) for (i = 0; i < NVOICE; i++)
+          had += voices[i].stage && voices[i].stage != 4 && voices[i].gate && PART_INST(voices[i].part) == MACH_JUNO && voices[i].note == N[k];
+      printf("  a chord of 4 into %d sounding notes: %d of it sound\n", full, had);
+      CHECK(had == 4, "every voice taken: a chord's own keys don't take each other"); }
     { double was = -1; int ok = h1_taper(0.0f) == 0.0f && fabs(h1_taper(1.0f) - 1.0) < 1e-3;
       for (i = 1; i <= 100; i++) { double g = 20 * log10(h1_taper(i * 0.01f)); if (i > 3 && fabs(g - was - 0.4) > 0.02) ok = 0; was = g; }
       CHECK(ok, "MASTER: 0.4 dB a click all the way, silent only at 0"); }
