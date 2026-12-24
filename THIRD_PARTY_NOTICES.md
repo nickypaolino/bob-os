@@ -15,6 +15,7 @@ The drums, the 303 and the JUNO are other people's published DSP. Their source i
 | `third_party/fm106` | the JUNO: oscillators, filter, envelope, high-pass, chorus, and Roland's 128 factory patches | [patttf/fm-106](https://github.com/patttf/fm-106) `a17aeb5`, PatttF | GPL-3.0-only |
 | `third_party/kr106` | the JUNO's second oscillator (OSC B) and the small differences between its voices, in C | [kayrockscreenprinting/ultramaster_kr106](https://github.com/kayrockscreenprinting/ultramaster_kr106) `bc15cae`, Kayrock Screenprinting | GPL-3.0 |
 | `third_party/mutable` | Plaits, Peaks and Braids drums, in C | [pichenettes/eurorack](https://github.com/pichenettes/eurorack) `f4cfa76970`, [stmlib](https://github.com/pichenettes/stmlib) `d18def816c`, Emilie Gillet | MIT |
+| `third_party/elixir` | SPACE's PLATE, HALL and SPRING reverbs; PLATE is Clouds' (Mutable Instruments, Emilie Gillet, MIT) in fixed point | [dmajka/elixir](https://github.com/dmajka/elixir) `da9417e`, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only, MIT |
 
 What X0X itself is built on, from its own list (`third_party/x0x/LICENSING.md`): the 909 after 9W9 (athousanddetails) and ER-99 (Matthew Cieplak), the 808 after 8W8 (athousanddetails) and sc808 (Yoshinosuke Horiuchi, Sam Aaron), the 303 after Open303 (Robin Schmidt, MIT), jc303 (midilab), dm-Rat (Dave Mollen) and Kerem Kilic's work in Optimist.
 
@@ -22,7 +23,7 @@ What X0X itself is built on, from its own list (`third_party/x0x/LICENSING.md`):
 
 ## Mutable Instruments (MIT License)
 
-`core/fx.c`'s SPACE plate reverb is this project's own, after the layout in `Clouds`. The drums in `third_party/mutable` are ports of Mutable's code, under:
+`core/fx.c`'s SPACE plate reverb is this project's own plate, after the layout in `Clouds`. The drums in `third_party/mutable` are ports of Mutable's code, under:
 
 ```text
 Copyright (c) 2014-2022 Emilie Gillet (Mutable Instruments)
