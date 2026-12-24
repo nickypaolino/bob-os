@@ -767,7 +767,7 @@ H1_RAM_DSP void fx_block(f32 *l, f32 *r, const InstParams *ip, f32 bpm)
 }
 
 /* ---- Dedicated Mono Techno RUMBLE (2 KB, /8 rate, always self-ducked, 42..135 Hz) ------ */
-void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
+H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
 {
     int n;
     f32 tgt = clampf(amt, 0.0f, 1.0f);
