@@ -402,6 +402,7 @@ typedef struct ScParams {
     uint8_t trig;                /* PUMP_QUARTER | PUMP_EIGHTH | PUMP_HALF | PUMP_KICK (any note on T1) */
     uint8_t shape;               /* 0 SOFT, 1 PUNCH, 2 HARD, 3 FLAT */
     uint8_t hit;                 /* 1 = T1 was struck in this block */
+    uint8_t rest;                /* 1 = after STOP: what is left of the cycle goes fast */
     f32 bpm;
     f32 phase;                   /* 0..1 place in the cycle while the sequencer plays, < 0 = run free */
 } ScParams;

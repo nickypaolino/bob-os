@@ -270,7 +270,8 @@ static f32 sc_dl[CTRL], sc_dr[CTRL];
 static f32 sc_sub_l, sc_sub_r;
 static uint8_t sc_used, sc_live;                 /* a voice went to the drums' own bus in this block; and it is not silent */
 static ScParams sc;
-static uint8_t sc_hit;                           /* T1 was struck: the KICK trigger of PUMP */
+static uint8_t sc_hit;                           /* T1 was struck: the KICK trigger of PUMP (2: by a drum) */
+static uint8_t sc_rest;                          /* STOP, and no kick by hand since: PUMP opens */
 static f32 v_dbus[NVOICE];                       /* Wave 1.2: per-voice smooth 0..1 dry-bus crossfade (zero teleport pops) */
 static volatile uint8_t punch_mask;
 
@@ -540,7 +541,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     if (seq != V_SEQ && sq_paused)
         sq_paused = 0;
     if (t == 0)
-        sc_hit = 1u;                             /* PUMP hears the note itself, so a silent T1 still pumps */
+        sc_hit |= drum_bus || DR_IS(inst) ? 3u : 1u;     /* PUMP hears the note itself, so a silent T1 still pumps */
     /* Silent track guard. RUMBLE is made from T1's sound, so T1 keeps running for it at LEVEL 0. */
     if (tr->level == 0u && !(t == 0 && sc_rumble_amt > 0.0f))
         return;
@@ -2349,7 +2350,7 @@ static void block(f32 *L, f32 *R)
             sq_paused = 0;
         }
         if (sq_was && !sq_now) {
-            sq_paused = 1;
+            sq_paused = sc_rest = 1;
             for (i = 0; i < NVOICE; i++) {
                 sq_gate[i] = 0u;
                 if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
@@ -2561,7 +2562,9 @@ static void block(f32 *L, f32 *R)
             if (sc_duck) {
                 ScParams sc_run = sc;
                 sc_run.bpm = bpm;
-                sc_run.hit = sc_hit;
+                sc_run.hit = seq_playing() ? sc_hit : sc_hit & 2u;       /* (stopped: a kick by hand, not a bass on T1) */
+                if (sc_run.hit || seq_playing()) sc_rest = 0u;
+                sc_run.rest = sc_rest;
                 sc_run.phase = -1.0f;
                 if (seq_playing() && sc.trig != PUMP_KICK) {
                     f32 beats = sc.trig == PUMP_EIGHTH ? 0.5f : sc.trig == PUMP_HALF ? 2.0f : 1.0f;
@@ -2760,7 +2763,7 @@ SMALL void eng_init(uint32_t sample_rate)
     note_trk = -1;
     locks_off();
     view_pat = 0;
-    sc_hit = 0u;
+    sc_hit = sc_rest = 0u;
     sc_sub_l = sc_sub_r = 0.0f;
     sc.amount = 0.0f; sc.trig = PUMP_KICK; sc.length = 0.60f; sc.shape = 1u;
     punch_mask = 0;

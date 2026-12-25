@@ -250,6 +250,7 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
     kg = sc_kg_c;
     if (p->trig == PUMP_EIGHTH)    dph *= 2.0f;
     else if (p->trig == PUMP_HALF) dph *= 0.5f;
+    if (p->rest) dph = 1.0f / (0.05f * SRf);     /* STOP: the rest of the cycle in 50 ms at most */
     if (synced) {
         ph = p->phase < 1.0f ? p->phase : 0.0f;
     } else if (!beat && p->hit) {
