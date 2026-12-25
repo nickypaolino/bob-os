@@ -2359,7 +2359,6 @@ static void block(f32 *L, f32 *R)
             }
         }
         sq_was = (uint8_t)sq_now;
-        if (!sq_now) off_pat = -1;
         /* P0-2: tick finite sq_gate[] timers even when stopped so Sound Pool auditions never drone! */
         for (i = 0; i < NVOICE; i++) {
             if (sq_gate[i] > 0u) {
@@ -2376,7 +2375,7 @@ static void block(f32 *L, f32 *R)
                 }
             }
         }
-        if (sq_now) {
+        {                                            /* (while stopped too: what still rings goes) */
             const SeqPat *sp = seq_live_pat(seq_cur_pat());
             int any_solo = 0, t;
             uint32_t off = 0u, cut;                  /* the tracks that are silent, and those a solo or a mute has just silenced */
@@ -2394,15 +2393,16 @@ static void block(f32 *L, f32 *R)
             for (i = 0; i < NVOICE; i++) {
                 const uint32_t b = 1u << (voices[i].trk & 7u);
                 if (!voices[i].stage || voices[i].seq != V_SEQ || !(off & b)) continue;
-                if ((cut & b) && !by_hand(&voices[i])) {             /* gone in a few ms, whatever its RELEASE */
+                if (by_hand(&voices[i])) continue;                   /* a mute is the pattern's: keys play on, as on HOME */
+                if (cut & b) {                                       /* gone in a few ms, whatever its RELEASE */
                     sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
                     sq_drum_cut[i] = 1u;
-                } else if (voices[i].gate) {
+                } else if (sq_now && voices[i].gate) {
                     sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
                 }
             }
-            seq_advance_frames(CTRL, SR, seq_on_fire, 0);
         }
+        if (sq_now) seq_advance_frames(CTRL, SR, seq_on_fire, 0);
         live_roll_audio_tick(bpm);
     }
     stage_done(H1_ST_NOTES);
