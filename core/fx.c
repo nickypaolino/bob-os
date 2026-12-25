@@ -188,6 +188,7 @@ void fx_sc_init(void)
 }
 
 f32 fx_sc_gr(void)      { return sc_gr; }
+const f32 *fx_sc_gains(void) { return sc_g_valid ? sc_g_blk : 0; }   /* this block's, a sample each; 0: PUMP did not run */
 f32 fx_sc_mix(void)     { return sc_mx; }
 f32 fx_sc_pump_ph(void) { return sc_pump_ph; }
 f32 fx_glue_gr(void)    { return glue_gr; }

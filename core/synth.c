@@ -18,6 +18,7 @@ void fx_init(f32 sr);
 void fx_begin(void);
 void fx_sc_block(f32 *l, f32 *r, const ScParams *p);
 f32 fx_sc_gr(void);
+const f32 *fx_sc_gains(void);
 int fx_punch_active(void);
 void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm);
 
@@ -2144,7 +2145,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
 #include "speaker.h"
 static volatile uint8_t spk_want;
 static uint8_t spk_run, spk_used;
-static f32 spk_k, spk_b[CTRL];                   /* how far in it is, 0..1; the low sounds of this block */
+static f32 spk_k, spk_b[CTRL], spk_d[CTRL];      /* how far in it is, 0..1; this block's low sounds: the drums' bus, and what PUMP ducks */
 static Speaker spk;
 SMALL void eng_speaker(int on) { spk_want = on != 0; }
 
@@ -2193,7 +2194,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
     }
     if (spk_run && (inst == MACH_KICK || inst == MACH_TOM || inst == MACH_BASS_303)) {
         spk_used = 1u;
-        add_x(spk_b, m->x, m->g1);
+        add_x((v->flags & VF_DRUM_BUS) != 0u ? spk_b : spk_d, m->x, m->g1);
     }
     if (m->pk > tpk[t]) tpk[t] = m->pk;
 
@@ -2262,11 +2263,12 @@ H1_INL void stage_done(int k)
     stg_from = t;
 }
 
-static __attribute__((noinline)) H1_RAM_DSP void speaker_block(f32 *L, f32 *R)
+static __attribute__((noinline)) H1_RAM_DSP void speaker_block(f32 *L, f32 *R, const f32 *g)   /* g: PUMP's gain, or 0 */
 {
     static f32 e[CTRL], m[CTRL];
     f32 k = spk_k, to = spk_want ? 1.0f : 0.0f, dk;
     int n;
+    if (spk_used) for (n = 0; n < CTRL; n++) spk_b[n] += g ? spk_d[n] * g[n] : spk_d[n];
     if (spk_used || spk.l2 != 0.0f || spk.h2 != 0.0f) spk_drums(&spk, spk_b, e, CTRL);
     else for (n = 0; n < CTRL; n++) e[n] = 0.0f;
     for (n = 0; n < CTRL; n++) m[n] = (L[n] + R[n]) * 0.5f + e[n];
@@ -2482,7 +2484,7 @@ static void block(f32 *L, f32 *R)
         sc_used = 0u;
         spk_run = spk_want || spk_k > 0.0f;
         spk_used = 0u;
-        if (spk_run) for (n = 0; n < CTRL; n++) spk_b[n] = 0.0f;
+        if (spk_run) for (n = 0; n < CTRL; n++) spk_b[n] = spk_d[n] = 0.0f;
 
         stem_ok[stem_w] = (uint8_t)stem_on;
         if (stem_on) {
@@ -2572,7 +2574,7 @@ static void block(f32 *L, f32 *R)
             R[n] += c;
         }
     }
-    if (spk_run) H1_FAR(speaker_block)(L, R);
+    if (spk_run) H1_FAR(speaker_block)(L, R, fx_sc_gains());
 }
 
 #ifdef H1_FUZZ

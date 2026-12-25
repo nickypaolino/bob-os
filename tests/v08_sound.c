@@ -1,0 +1,90 @@
+/* What comes out, not what a meter says: PUMP and SPACE pressed as a player presses them, then measured at
+ * the output, each on the headphones and on the built-in speaker. */
+#include "../core/internal.h"
+#include "../core/seq.h"
+#include "../core/ui_seq.h"
+#include "../core/reverb.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+f32 fx_sc_gr(void);
+static const uint8_t WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26}, BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
+static int32_t pcm[2 * CTRL];
+static uint32_t ms;
+static int checks, fails, frac;
+#define CHECK(x, ...) do { checks++; if (!(x)) { fails++; printf("FAIL (line %d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+static double low_e, open_e;                             /* what came while PUMP was down, and while it was open */
+static long low_n, open_n;
+static double go(int t)                                  /* t ms; the level in dB */
+{
+    double e = 0;
+    long n = 0;
+    low_e = open_e = 0; low_n = open_n = 0;
+    for (t = t * 1379 / 1000; t > 0; t--) {               /* 1378.7 blocks a second */
+        double s = 0, g;
+        int i;
+        h1_render(pcm, CTRL);
+        for (i = 0; i < 2 * CTRL; i++) s += (pcm[i] / 8388608.0) * (pcm[i] / 8388608.0);
+        e += s; n += 2 * CTRL;
+        g = fx_sc_gr();
+        if (g < 0.35) { low_e += s; low_n += 2 * CTRL; }
+        else if (g > 0.9) { open_e += s; open_n += 2 * CTRL; }
+        if (++frac == 22) { frac = 0; h1_frame(ms += 16); }
+    }
+    return 10.0 * log10(e / (double)(n ? n : 1) + 1e-20);
+}
+static double lev(double e, long n) { return 10.0 * log10(e / (double)(n ? n : 1) + 1e-20); }
+static void btn(int b) { h1_button(b, 1); go(32); h1_button(b, 0); go(32); }
+static void key(int k) { h1_key(k, 1); go(32); h1_key(k, 0); go(32); }
+static void start(int speaker, int pat)                  /* HOME, SEQ three times, the pattern's key, PLAY */
+{
+    h1_init(44118); h1_speaker(speaker); go(300);
+    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[pat]); btn(H1_BTN_PLAY); go(400);
+}
+static void alone(int pat, int trk)                      /* only this track is heard; the kick still strikes for PUMP */
+{
+    SeqPat *p = seq_edit_pat(pat);
+    int i;
+    for (i = 0; i < SQ_NTRK; i++) if (i != trk) p->trk[i].level = 0;
+    seq_commit_pat(pat);
+}
+
+int main(void)
+{
+    static const char *const ON[2] = {"headphones", "speaker"};
+    int s, i, ty;
+    for (s = 0; s < 2; s++) {
+        /* PUMP on the kick goes down on the bass and on the JUNO, wherever you listen */
+        for (i = 0; i < 2; i++) {
+            const int trk = i ? 7 : 4;
+            double d;
+            SeqChain *c;
+            start(s, 3);
+            c = seq_chain_work(); c->sc[0] = 80; c->sc[1] = PUMP_KICK; seq_chain_commit();
+            alone(3, trk); go(1000); go(6000);
+            d = lev(open_e, open_n) - lev(low_e, low_n);
+            printf("  %s: PUMP 80 takes T%d down %.1f dB\n", ON[s], trk + 1, d);
+            CHECK(low_n && open_n && d > 6.0, "%s: PUMP ducks T%d (%.1f dB)", ON[s], trk + 1, d);
+        }
+        /* SPACE: with the sends up every TYPE rings on after STOP, OFF doesn't; with no send none is heard */
+        {
+            double off = 0, tail[RVB_NTYPE];
+            start(s, 2); btn(H1_BTN_HOME); btn(H1_BTN_SEL);
+            for (i = 0; i < 3; i++) { int k; key(BK[1 + 3 * i]); for (k = 0; k < 40; k++) { h1_encoder(H1_ENC_K3, 3); go(16); } }
+            CHECK(seq_live_pat(2)->trk[1].rev_send == 100 && seq_live_pat(2)->trk[4].rev_send == 100 && seq_live_pat(2)->trk[7].rev_send == 100, "K3 on TRACKS turns SPACE to 100");
+            btn(H1_BTN_FX); btn(H1_BTN_FX); btn(H1_BTN_FX);
+            for (ty = 0; ty < RVB_NTYPE; ty++) {
+                if (ty) h1_encoder(H1_ENC_K1, 1);
+                go(1500); btn(H1_BTN_PLAY); go(300); tail[ty] = go(500); btn(H1_BTN_PLAY);
+                CHECK(rvb_type == ty, "K1 on SPACE turns TYPE to %d (%d)", ty, rvb_type);
+                if (!ty) off = tail[0];
+                else CHECK(tail[ty] > off + 12.0 && tail[ty] > -65.0, "%s: TYPE %d rings on after STOP (%.1f dB, OFF %.1f)", ON[s], ty, tail[ty], off);
+            }
+            printf("  %s: 0.3 to 0.8 s after STOP: OFF %.1f dB, TYPE 1 to %d:", ON[s], off, RVB_NTYPE - 1);
+            for (ty = 1; ty < RVB_NTYPE; ty++) printf(" %.1f", tail[ty]);
+            printf("\n");
+        }
+    }
+    printf("v08_sound: %d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}
