@@ -1389,10 +1389,8 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
 
     for (t = 0; t < SQ_NTRK; t++)
         if (pat->trk[t].solo) { any_solo = 1; break; }
-    if (any_solo ? !tr->solo : tr->mute) {
-        sq_prev_note[ev->trk] = 0u;              /* (no SLIDE from a note of before the mute) */
+    if (any_solo ? !tr->solo : tr->mute)
         return;
-    }
 
     note_trk = (int8_t)ev->trk;
     trk_ftype_ov[ev->trk] = 0xFFu;
@@ -2383,15 +2381,20 @@ static void block(f32 *L, f32 *R)
             }
         }
         {                                            /* (while stopped too: what still rings goes) */
-            const SeqPat *sp = seq_live_pat(seq_cur_pat());
+            const int pi = sq_now ? seq_cur_pat() : view_pat;       /* (stopped: the pattern on the screen) */
+            const SeqPat *sp = seq_live_pat(pi);
             int any_solo = 0, t;
             uint32_t off = 0u, cut;                  /* the tracks that are silent, and those a solo or a mute has just silenced */
             for (t = 0; t < SQ_NTRK; t++)
                 if (sp->trk[t].solo) { any_solo = 1; break; }
             for (t = 0; t < SQ_NTRK; t++)
-                if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) off |= 1u << t;
-            cut = off_pat == seq_cur_pat() ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
-            off_pat = (int8_t)seq_cur_pat();
+                if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) {
+                    off |= 1u << t;
+                    sq_prev_note[t] = 0u;        /* (no SLIDE from a note of before the mute) */
+                }
+            cut = off_pat == pi ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
+            off_pat = (int8_t)pi;
+            if (off_was & ~off & 1u) fx_rumble_cut(0);       /* (T1 back before its RUMBLE was gone) */
             off_was = (uint8_t)off;
             if (cut & 1u) {                          /* T1's RUMBLE goes with it, unless a hand holds T1 */
                 for (i = 0; i < NVOICE && !((voices[i].trk & 7u) == 0u && by_hand(&voices[i])); i++) {}
