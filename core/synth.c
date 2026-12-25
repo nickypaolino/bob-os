@@ -2387,6 +2387,10 @@ static void block(f32 *L, f32 *R)
             cut = off_pat == seq_cur_pat() ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
             off_pat = (int8_t)seq_cur_pat();
             off_was = (uint8_t)off;
+            if (cut & 1u) {                          /* T1's RUMBLE goes with it, unless a hand holds T1 */
+                for (i = 0; i < NVOICE && !((voices[i].trk & 7u) == 0u && by_hand(&voices[i])); i++) {}
+                if (i == NVOICE) fx_rumble_cut(1);
+            }
             for (i = 0; i < NVOICE; i++) {
                 const uint32_t b = 1u << (voices[i].trk & 7u);
                 if (!voices[i].stage || voices[i].seq != V_SEQ || !(off & b)) continue;
@@ -2566,6 +2570,7 @@ static void block(f32 *L, f32 *R)
                 }
                 H1_FAR(fx_sc_block)(L, R, &sc_run);
             }
+            if (sc_hit) fx_rumble_cut(0);            /* (struck again before it was gone: it goes on) */
             sc_hit = 0u;
             /* Dedicated 2 KB mono techno RUMBLE (always self-ducked under kick, band-limited 42..135 Hz) */
             {

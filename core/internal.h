@@ -424,6 +424,7 @@ void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx);
 f32 fx_glue_gr(void);
 f32 fx_glue_in(void);
 f32 fx_rumble_lvl(void);
+void fx_rumble_cut(int cut);
 f32 fx_sc_pump_ph(void);
 f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced);
 void eng_rumble_set(f32 amt);

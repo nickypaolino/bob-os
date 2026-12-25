@@ -28,6 +28,8 @@ static uint8_t rmb_dec, rmb_dirty, rmb_asleep;
 uint8_t fx_test_awake;                           /* (tests/v08_sound.c: RUMBLE never sleeps) */
 int fx_test_asleep(void) { return rmb_asleep; }
 #endif
+static uint8_t rmb_cut;                          /* T1 was silenced: it fades out, and T1's last sound stays out of it */
+static f32 rmb_fade = 1.0f;
 static uint16_t rmb_zeros;                       /* ticks in a row that left only zeros in its buffer: RMB_DLY and it is empty */
 
 
@@ -199,6 +201,7 @@ f32 fx_sc_pump_ph(void) { return sc_pump_ph; }
 f32 fx_glue_gr(void)    { return glue_gr; }
 f32 fx_glue_in(void)    { return glue_in_env; }
 f32 fx_rumble_lvl(void) { return rmb_lvl; }
+void fx_rumble_cut(int cut) { rmb_cut = cut != 0; }   /* 1: T1 was just muted, or another track soloed; 0: T1 was struck */
 
 /* Exact 4-curve Kickstart PUMP evaluator: 0=SOFT (cosine), 1=PUNCH (^1.85), 2=HARD (35% hold + ^1.4), 3=FLAT (linear) */
 H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv, int synced)
@@ -291,7 +294,8 @@ void fx_init(f32 sr)
     rmb_k_ka = onepole_k(0.0005f, SRf);
     rmb_k_kr = onepole_k(0.085f, SRf);
     rmb_dec = 0u;
-    rmb_dirty = rmb_asleep = 0u;
+    rmb_dirty = rmb_asleep = rmb_cut = 0u;
+    rmb_fade = 1.0f;
     rmb_zeros = 0u;
     bq2_butter_set(&rmb_lp_f, 150.0f, SRf);
     bq2_butter_set(&rmb_rec_f, 135.0f, SRf);
@@ -368,11 +372,13 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
         rmb_amt_s = 0.0f;
         rmb_sc_s = 1.0f;
         rmb_lvl = 0.0f;
-        rmb_asleep = 0u;
+        rmb_asleep = rmb_cut = 0u;
+        rmb_fade = 1.0f;
         if (rmb_dirty) rmb_clear();
         return;
     }
     if (kick_m) for (n = 0; n < CTRL; n++) kpk = maxf(kpk, absf(kick_m[n]));
+    if (rmb_cut) kpk = 0.0f;
     if (rmb_asleep) {                            /* rung out: nothing to do until T1 sounds again */
         if (kpk < 1.0e-6f) {
             rmb_amt_s = tgt;
@@ -389,8 +395,9 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
         f32 hpk = rmb_hp_k > 0.0f ? rmb_hp_k : onepole_k(1.0f / (H1_TAU * 42.0f), SRf);
         f32 kka = rmb_k_ka > 0.0f ? rmb_k_ka : onepole_k(0.0005f, SRf);
         f32 kkr = rmb_k_kr > 0.0f ? rmb_k_kr : onepole_k(0.085f, SRf);
+        const f32 fade_dn = 1.0f / (0.050f * SRf), fade_up = 1.0f / (0.005f * SRf);
         for (n = 0; n < CTRL; n++) {
-            f32 x = kick_m ? kick_m[n] : 0.0f;
+            f32 x = kick_m && !rmb_cut ? kick_m[n] : 0.0f;
             f32 ax = absf(x);
             f32 sub, interp, out, self_duck, ext_duck, g_tgt;
             rmb_amt_s  += (tgt      - rmb_amt_s)  * 0.004f;
@@ -429,6 +436,9 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
             out = rmb_out_lp;
             rmb_hp_s += (out - rmb_hp_s) * hpk;
             out = (out - rmb_hp_s) * rmb_amt_s * rmb_sc_s * 0.38f;
+            if (rmb_cut) rmb_fade = maxf(rmb_fade - fade_dn, 0.0f);
+            else if (rmb_fade < 1.0f) rmb_fade = minf(rmb_fade + fade_up, 1.0f);
+            out *= rmb_fade;
             if (absf(out) > pk) pk = absf(out);
             l[n] += out;
             r[n] += out;
@@ -438,6 +448,13 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
         f32 tgt_l = clampf(pk * 4.5f, 0.0f, 1.0f);
         rmb_lvl += (tgt_l - rmb_lvl) * (tgt_l > rmb_lvl ? 0.55f : 0.12f);
         if (rmb_lvl < 0.002f) rmb_lvl = 0.0f;
+    }
+    if (rmb_cut && rmb_fade <= 0.0f) {
+        rmb_clear();
+        rmb_cut = 0u;
+        rmb_fade = 1.0f;
+        rmb_asleep = 1u;
+        return;
     }
 #ifdef H1_FUZZ
     if (fx_test_awake) return;

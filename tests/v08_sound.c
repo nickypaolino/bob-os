@@ -105,6 +105,63 @@ int main(void)
             for (n = 0, left = 0; n < NVOICE; n++) left += voices[n].stage == 4 && (voices[n].trk & 7u) == 7u;
             CHECK(left, "%s: the JUNO rings out into a pattern that mutes it", ON[s]);
         }
+        /* RUMBLE goes with T1 when a mute or a solo silences it, rings out after STOP, and is all there for the next kick */
+        for (i = 0; i < 6; i++) {
+            static const char *const WHAT[6] = {"STOP", "T1's mute", "T5's solo", "a mute taken back at once", "a solo while a hand holds T1", "RUMBLE to 0 and back while it fades"};
+            const double floor_ = s ? -85.0 : -75.0;
+            double was, now;
+            SeqChain *c;
+            SeqPat *p;
+            int n;
+            start(s, 3); alone(3, 8);
+            c = seq_chain_work(); c->rumble = 80; seq_chain_commit();
+            go(2000); was = go(2000);
+            if (i == 4) { btn(H1_BTN_HOME); key(BK[0]); h1_key(WK[0], 1); go(40); }
+            p = seq_edit_pat(3);
+            if (i == 2 || i == 4) p->trk[4].solo = 1; else if (i) p->trk[0].mute = 1;
+            if (i) seq_commit_pat(3); else btn(H1_BTN_PLAY);
+            if (i == 3) { go(20); p = seq_edit_pat(3); p->trk[0].mute = 0; seq_commit_pat(3); go(2000); now = go(2000); }
+            else if (i == 5) {
+                for (n = 0; n < 2; n++) { go(n ? 300 : 20); c = seq_chain_work(); c->rumble = n ? 80 : 0; seq_chain_commit(); }
+                p = seq_edit_pat(3); p->trk[0].mute = 0; seq_commit_pat(3); go(2000); now = go(2000);
+            } else { go(80); now = go(60); }
+            if (i == 4) { h1_key(WK[0], 0); go(40); }
+            printf("  %s: RUMBLE %.0f dB, after %s %.0f dB\n", ON[s], was, WHAT[i], now);
+            if (i == 3 || i == 5) CHECK(fabs(now - was) < 1.0, "%s: RUMBLE is back after %s (%.1f, was %.1f)", ON[s], WHAT[i], now, was);
+            else if (i == 1 || i == 2) CHECK(was > floor_ && now < was - 40.0, "%s: RUMBLE is gone after %s (%.1f, was %.1f)", ON[s], WHAT[i], now, was);
+            else CHECK(now > was - 25.0, "%s: RUMBLE goes on after %s (%.1f, was %.1f)", ON[s], WHAT[i], now, was);
+        }
+        /* a kick that lands while it fades is not lost with it: a mute of 8 ms, over just before the kick,
+         * against the same beat without a mute (i = 0) */
+        double plain = 0;
+        for (i = 0; i < 4; i++) {
+            double now;
+            SeqChain *c;
+            SeqPat *p;
+            int n, t;
+            uint32_t was = 0;
+            start(s, 3); alone(3, 8);
+            c = seq_chain_work(); c->rumble = 80; seq_chain_commit();
+            go(1500);
+            for (t = 0; t < 2; t++) {                    /* from one kick to the next, 500 ms apart */
+                uint32_t st = 0;
+                for (n = 0; n < 1200; n++) {
+                    int k;
+                    go(1);
+                    for (k = 0, st = 0; k < NVOICE; k++) if (voices[k].stage && !(voices[k].trk & 7u) && voices[k].stamp > st) st = voices[k].stamp;
+                    if (st > was && was) break;
+                    was = st ? st : was;
+                }
+                was = st;
+            }
+            go(487 - 5 * i);
+            p = seq_edit_pat(3); p->trk[0].mute = i > 0; seq_commit_pat(3); go(8);
+            p = seq_edit_pat(3); p->trk[0].mute = 0; seq_commit_pat(3); go(5 + 5 * i);
+            now = go(200);
+            if (!i) plain = now;
+            printf("  %s: the 200 ms after a kick, RUMBLE %.1f dB%s\n", ON[s], now, i ? " (struck in its fade)" : "");
+            CHECK(!i || fabs(now - plain) < 1.0, "%s: a kick %d ms into the fade keeps its RUMBLE (%.1f dB, without a mute %.1f)", ON[s], 13 + 5 * i, now, plain);
+        }
         /* SPACE: with the sends up every TYPE rings on after STOP, OFF doesn't; with no send none is heard */
         {
             double off = 0, tail[RVB_NTYPE];
