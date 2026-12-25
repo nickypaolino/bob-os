@@ -1,0 +1,24 @@
+1A VOL:0 SPK ?stop
+1B GLO GLO GLO GLO GLO ?stop
+1C SEQ SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?loud
+2A W2 WAIT:2300 ?play:B ?loud
+2B W4 WAIT:2300 ?play:D ?loud
+2C HOME SEL W9 W10 W11 W12 W13 W14 W15 W16 ?solos:255 ?loud
+2D HOME FX ?lit:2 DOWN:EDIT BK5 UP:EDIT WAIT:300 ?dark:5 ?gone:5 ?lit:2
+2E DOWN:EDIT BK5 UP:EDIT WAIT:300 ?lit:5 ?hears:5
+2F W1 ?pump:80 K4+60 K4-60 K4+60 K4-60 ?shape:0 ?loud
+2G W1 ?pump:0 HOME SEL W9 W10 W11 W12 W13 W14 W15 W16 ?all ?loud
+2H HOME FX FX FX FX ?page:13 K1<-50 WAIT:800 K1>OFF WAIT:500 ?filter:50 ?loud
+2I SEQ REC REC ?rec:2 FX PLAY SEQ ?stop ?rec:0
+3A HOME BK5 BK11 ?chrm:1 ?stop
+3B TWO:3,6
+3C BK8 ARP K1+1 ?arp:1 PLAY WAIT:1000 ?play:D ?hears:8
+3D PRESS:3,5,7 WAIT:4000 ?loud LIFT:3,5,7 WAIT:4000 ?hears:8 ?play:D
+3E K1<OFF ?arp:0 HOME BK11 ?chrmoff PLAY ?stop
+4A VOL:0 ?stop HP SEQ SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud
+4B HOME SEL W9 W13 WAIT:2500 ?only:1,5 ?pump:0 ?loud
+4C HOME FX FX K3>100% WAIT:2000 ?rumble:100 ?loud
+4D HOME FX W1 ?pump:80 HOME SEL ?loud ?only:1,5
+4E W9 W13 WAIT:2500 ?all ?loud PLAY VOL:0 ?stop SPK
+5A DOWN:GLO EDIT UP:GLO ?perf:1 SEQ SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?pump:80 ?rumble:100 ?loud
+5B PLAY ?stop DOWN:GLO EDIT UP:GLO ?perf:0

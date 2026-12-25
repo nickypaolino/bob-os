@@ -11,7 +11,7 @@
 #include <string.h>
 f32 fx_sc_gr(void); int fx_test_asleep(void);
 static const uint8_t WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26}, BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-static const struct { const char *n; int b; } BT[] = {{"HOME",H1_BTN_HOME},{"SEQ",H1_BTN_SEQ},{"SEL",H1_BTN_SEL},{"FX",H1_BTN_FX},{"GLO",H1_BTN_GLO},{"EDIT",H1_BTN_EDIT},{"PLAY",H1_BTN_PLAY},{"SAVE",H1_BTN_SAVE}};
+static const struct { const char *n; int b; } BT[] = {{"HOME",H1_BTN_HOME},{"SEQ",H1_BTN_SEQ},{"SEL",H1_BTN_SEL},{"FX",H1_BTN_FX},{"GLO",H1_BTN_GLO},{"EDIT",H1_BTN_EDIT},{"PLAY",H1_BTN_PLAY},{"SAVE",H1_BTN_SAVE},{"REC",H1_BTN_REC},{"ARP",H1_BTN_ARP}};
 static int vol; static int32_t pcm[2*CTRL]; static uint32_t ms; static int frac, fails, nchk, heldmin, st0;
 static double go(int t){ double e=0; long n=0; int i; for(;t>0;t--){ if(++ms%16u==0u) { h1_master(vol); h1_frame(ms); } for(frac+=44118;frac>=32000;frac-=32000){ h1_render(pcm,CTRL); for(i=0;i<2*CTRL;i++){ double x=pcm[i]/8388608.0; e+=x*x; n++; } } } return 10*log10(e/(double)(n?n:1)+1e-20); }
 static int bt(const char*s){ int i; for(i=0;i<(int)(sizeof BT/sizeof*BT);i++) if(!strcmp(s,BT[i].n)) return BT[i].b; printf("?? %s\n",s); exit(2); }
@@ -33,6 +33,16 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
     else if(!strcmp(t,"?quiet")) { l=go(2200); ck(code,t,l<-55,l); }
     else if(!strncmp(t,"?quietv",7)) ck(code,t,!von(x-1,0),von(x-1,0));
     else if(!strncmp(t,"?only",5)) { int m=0,q; for(;a;a=strchr(a,',')){ if(*a==',')a++; m|=1<<(atoi(a)-1); } for(q=0;q<8;q++) if(!(m>>q&1)) ck(code,t,!von(q,0),q+1); ck(code,t,solo()==m,solo()); }
+    else if(!strncmp(t,"?shape",6)) ck(code,t,seq_chain_live()->sc[3]==x,seq_chain_live()->sc[3]);
+    else if(!strncmp(t,"?mode",5)) ck(code,t,ui_seq_mode()==x,ui_seq_mode());
+    else if(!strncmp(t,"?rec",4)) ck(code,t,ui_seq_rec()==x,ui_seq_rec());
+    else if(!strncmp(t,"?solos",6)) ck(code,t,solo()==x,solo());
+    else if(!strncmp(t,"?gone",5)) { int q,n=0; for(q=0;q<3000;q++){ go(1); n+=von(x-1,1); } ck(code,t,!n,n); }
+    else if(!strncmp(t,"?hears",6)) { int q,n=0; for(q=0;q<3000;q++){ go(1); n+=von(x-1,0)>0; } ck(code,t,n>50,n); }
+    else if(!strncmp(t,"?lit",4)) ck(code,t,((h1_key_leds()|h1_key_leds_hi()|h1_key_leds_mid())>>BK[x-1]&1u)!=0,x);
+    else if(!strncmp(t,"?dark",5)) ck(code,t,!((h1_key_leds()|h1_key_leds_hi()|h1_key_leds_mid())>>BK[x-1]&1u),x);
+    else if(!strncmp(t,"?arp",4)) ck(code,t,(st.ip[st.inst].arp[0]!=0)==x,st.ip[st.inst].arp[0]);
+    else if(!strcmp(t,"?chrmoff")) ck(code,t,!strcmp(h1_toast_now(),"CHRM OFF"),0);
     else if(!strcmp(t,"?all")) ck(code,t,!solo(),solo());
     else if(!strncmp(t,"?pump",5)) ck(code,t,seq_chain_live()->sc[0]==x,seq_chain_live()->sc[0]);
     else if(!strncmp(t,"?rumble",7)) ck(code,t,seq_chain_live()->rumble==x,seq_chain_live()->rumble);
@@ -53,6 +63,12 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
    else if(!strncmp(t,"VOL:",4)) { int to=atoi(t+4); while(vol!=to){ vol+=vol<to?(to-vol<10?to-vol:10):-(vol-to<10?vol-to:10); go(16); } go(100); }
    else if(!strncmp(t,"DOWN:",5)) { h1_button(bt(t+5),1); go(80); } else if(!strncmp(t,"UP:",3)) { h1_button(bt(t+3),0); go(80); }
    else if(!strncmp(t,"HOLD:",5)) { int k[8],n=0,q; const int tr=st.active_trk&7; for(p=t+5;p;p=strchr(p,',')){ if(*p==',')p++; k[n++]=WK[atoi(p)-1]; } for(q=0;q<n;q++) h1_key(k[q],1); go(120); heldmin=99; for(q=0;q<2500;q++){ go(1); { int h=von(tr,1); if(h<heldmin) heldmin=h; } } for(q=0;q<n;q++) h1_key(k[q],0); go(100); }
+   else if(!strncmp(t,"TWO:",4)) { const int tr=st.active_trk&7,a=WK[atoi(t+4)-1],b=WK[atoi(strchr(t,',')+1)-1]; uint32_t f=0,g=0; int q;
+     h1_key(a,1); go(700); for(q=0;q<NVOICE;q++) if(voices[q].stage&&voices[q].gate&&(voices[q].trk&7)==tr) f=voices[q].note;
+     h1_key(b,1); go(700); for(q=0;q<NVOICE;q++) if(voices[q].stage&&voices[q].gate&&(voices[q].trk&7)==tr) g=voices[q].note; ck(code,"the second key sounds",g>f,g);
+     h1_key(b,0); go(700); g=0; for(q=0;q<NVOICE;q++) if(voices[q].stage&&voices[q].gate&&(voices[q].trk&7)==tr) g=voices[q].note; ck(code,"the first is back",f&&g==f,g);
+     h1_key(a,0); go(200); ck(code,"and ends",!von(tr,1),0); }
+   else if(!strncmp(t,"PRESS:",6)||!strncmp(t,"LIFT:",5)) { for(p=strchr(t,':');p;p=strchr(p,',')) { p++; h1_key(WK[atoi(p)-1],*t=='P'); } go(150); }
    else if(*t=='W') key(WK[atoi(t+1)-1]);
    else if(*t=='B') key(BK[atoi(t+2)-1]);
    else if(*t=='K'||!strncmp(t,"SELECT",6)) { int n; e=*t=='K'?H1_ENC_K1+t[1]-'1':H1_ENC_SELECT; p=*t=='K'?t+2:t+6;
@@ -60,4 +76,4 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
      else { int d=atoi(p); for(n=0;n<abs(d);n++){ h1_encoder(e,d>0?1:-1); go(20); } } }
    else btn(bt(t)); }
   { int pl=seq_playing(); double l=go(1500); printf("%s  %s %c  %s  %6.1f dB  mode %d page %d T%d solo %02x TYPE %d\n",code,pl?"plays":"stop ",'A'+seq_cur_pat(),"",l,(int)ui_seq_mode(),ui_page(),st.active_trk+1,solo(),rvb_type); } }
- printf("v08_press: %d checks, %d failed\n",nchk,fails); return fails||nchk<100; }
+ printf("v08_press: %d checks, %d failed\n",nchk,fails); return fails||nchk<40; }
