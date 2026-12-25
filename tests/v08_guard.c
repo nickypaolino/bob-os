@@ -253,6 +253,27 @@ int main(void)
     { double was = -1; int ok = h1_taper(0.0f) == 0.0f && fabs(h1_taper(1.0f) - 1.0) < 1e-3;
       for (i = 1; i <= 100; i++) { double g = 20 * log10(h1_taper(i * 0.01f)); if (i > 3 && fabs(g - was - 0.4) > 0.02) ok = 0; was = g; }
       CHECK(ok, "MASTER: 0.4 dB a click all the way, silent only at 0"); }
+#ifdef H1_FUZZ
+    /* a slide never takes up a note that is being cut: silenced a moment before the slide, and back, it is struck anew */
+    { extern int eng_test_cut(int i);
+      int at, v, hits = 0, bad_ = 0;
+      for (at = 0; at < 60; at++) {
+          SeqPat *p; int k, fresh = 0;
+          h1_init(44118); turn(8, 10);
+          p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_JUNO, 0);
+          for (k = 0; k < 2; k++) { SeqStep *x = seq_step_get_mut(p, 7, (uint8_t)k); x->flags = (uint8_t)(SQF_NOTE | (k ? SQF_SLIDE : 0)); x->notes[0] = (uint8_t)(49 + 5 * k); x->vel = 110; x->len = 24; }
+          seq_commit_pat(0); seq_play(1);
+          for (k = 0; k < 400; k++) {
+              if (k == 140 + at || k == 142 + at) { p = seq_edit_pat(0); p->trk[7].mute = k == 140 + at; seq_commit_pat(0); }
+              asked = 0;
+              h1_render(pcm, CTRL);
+              for (v = 0; v < NVOICE; v++) if (voices[v].stage && voices[v].stage != 4 && (voices[v].trk & 7u) == 7u) { if (eng_test_cut(v)) bad_++; else if (k > 143 + at && voices[v].note == 53) fresh = 1; }
+          }
+          hits += fresh;
+      }
+      printf("  a slide just after a mute: struck in %d of 60 runs, on a note being cut in %d blocks\n", hits, bad_);
+      CHECK(hits > 20 && !bad_, "a slide doesn't take up a note that is being cut"); }
+#endif
     printf("v08_guard: %d passed, %d failed\n", checks - fails, fails);
     return fails != 0;
 }

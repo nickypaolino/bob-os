@@ -1463,7 +1463,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 Voice *pv = &voices[t];
                 if (pv->stage && pv->seq == V_SEQ && (pv->trk & 7u) == ev->trk &&
                     pv->note == sq_prev_note[ev->trk] - 1 && eng_voice_level(t) > 0.02f &&
-                    !juno_held(t)) {
+                    !juno_held(t) && !sq_drum_cut[t]) {      /* (what is being cut is on its way out) */
                     int k;
                     pv->target = (f32)note;
                     pv->glide = 1;
@@ -1548,6 +1548,7 @@ SMALL f32 eng_sc_gr(void) { return sc.amount > 0.0f ? fx_sc_gr() : 1.0f; }
 /* ---- Dual-Core Voice Execution (.c1_text, ZERO bare <math.h>) ------------------------- */
 #ifdef H1_FUZZ
 f32 *eng_test_voice(int i) { return vout[i]; }     /* (tests/v08_drums.c) */
+int eng_test_cut(int i) { return sq_drum_cut[i]; } /* (tests/v08_guard.c) */
 #endif
 static Blk vblk[NVOICE];
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
