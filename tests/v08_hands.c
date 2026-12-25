@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 f32 fx_sc_gr(void);
+int fx_punch_active(void);
 static const uint8_t WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26}, BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 static int32_t pcm[2 * CTRL];
 static uint32_t ms;
@@ -221,6 +222,120 @@ int main(void)
     CHECK(!seq_playing() && !writes, "a second after STOP, with sounds ringing, nothing is written (%d)", writes);
     for (n = 0; n < 4500; n++) { go(1); h1_song_poll(0); }
     CHECK(writes, "by 5 s it is");
+    /* round 2. A 303's or a SAMPLER's note that a hand holds: the pattern waits for it, on HOME and on the steps' page. In POLY
+     * the pattern's other notes sound beside it, as the JUNO's do, but its own note is not taken over */
+    for (i = 0; i < 6; i++) {
+        const int trk = i % 3 ? 6 : 4, home = i < 3, poly = i % 3 == 2;
+        int note = -1, bad = 0, back = 0, k;
+        boot(3);
+        {
+            SeqPat *p = seq_edit_pat(3);
+            if (trk == 6) { for (k = 0; k < NALGOS(MACH_DT_SMP) && dtsmp_sample_is_drum(k); k++) {} seq_track_set_inst(p, 6, MACH_DT_SMP, (uint8_t)k); p->trk[6].vmode = poly ? VMODE_POLY : VMODE_MONO; }
+            for (k = 0; k < 16; k += 2) { SeqStep *st_ = seq_step_get_mut(p, (uint8_t)trk, (uint8_t)k); st_->flags = SQF_NOTE; st_->notes[0] = (uint8_t)(k & 2 ? 41 : poly ? 66 : 44); st_->len = 2; }
+            seq_commit_pat(3);
+        }
+        btn(H1_BTN_PLAY); key(BK[trk]);
+        if (home) btn(H1_BTN_HOME); else key(BK[10]);
+        go(700); h1_key(WK[7], 1); go(40);
+        for (n = 0; n < NVOICE; n++) if (voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk) note = voices[n].note;
+        for (k = 0; k < 2500; k++) {
+            int mine = 0, other = 0;
+            go(1);
+            for (n = 0; n < NVOICE; n++) if (voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk) { if (voices[n].note == note) mine++; else other++; }
+            bad += mine != 1 || (other && !poly);
+        }
+        CHECK(note == 65 && !bad, "T%d%s on %s: the held note %d is the hand's for 2.5 s (%d ms not)", trk + 1, poly ? " POLY" : "", home ? "HOME" : "SEQ", note, bad);
+        h1_key(WK[7], 0);
+        for (k = 0; k < 600; k++) { go(1); for (n = 0; n < NVOICE; n++) back |= voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk && voices[n].note != note; }
+        CHECK(back, "and the pattern's notes are back when it is let go");
+    }
+    /* a drum's pad held does not stop its pattern */
+    boot(3); btn(H1_BTN_PLAY); btn(H1_BTN_HOME); key(BK[0]); h1_key(WK[0], 1); go(300);
+    { uint8_t f = eng_trk_fires(0); int hits = 0, k; uint32_t sr = 0; for (k = 0; k < 2000; k++) { go(1); for (n = 0; n < NVOICE; n++) if (voices[n].stage && (voices[n].trk & 7u) == 0u && voices[n].stamp != sr) { sr = voices[n].stamp; hits++; } }
+      CHECK(eng_trk_fires(0) != f && hits > 3, "the kick's pattern goes on under a held pad (%d hits)", hits); }
+    h1_key(WK[0], 0);
+    /* a punch-in, a roll, a track's and a song's key let go under GLO or FX */
+    boot(3); btn(H1_BTN_PLAY); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[1], 1); go(40);
+    CHECK(ui_seq_punching() == 2, "FX and W2: a punch-in");
+    h1_button(H1_BTN_GLO, 1); go(20); h1_key(WK[1], 0); go(20); h1_button(H1_BTN_FX, 0); go(20); h1_button(H1_BTN_GLO, 0); go(60);
+    CHECK(!ui_seq_punching(), "let go under GLO it ends (%d)", ui_seq_punching());
+    h1_init(44118); go(300); h1_key(BK[9], 1); go(400); h1_button(H1_BTN_GLO, 1); go(20); h1_key(BK[9], 0); go(20); h1_button(H1_BTN_GLO, 0); go(400);
+    { uint32_t sr = 0; int hits = 0, k; for (n = 0; n < NVOICE; n++) if (voices[n].stamp > sr) sr = voices[n].stamp;
+      for (k = 0; k < 1000; k++) { go(1); for (n = 0; n < NVOICE; n++) if (voices[n].stamp > sr) { sr = voices[n].stamp; hits++; } }
+      CHECK(sr && !hits, "BK10 let go under GLO: the roll ends (%d more hits)", hits); }
+    h1_init(44118); go(300); btn(H1_BTN_SEL); h1_key(WK[1], 1); go(40); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[0], 1); go(20); h1_key(WK[1], 0); go(20);
+    h1_key(WK[0], 0); go(20); h1_button(H1_BTN_FX, 0); go(60);
+    if (ui_seq_mode() != UISQ_TRACKS) btn(H1_BTN_SEL);
+    n = seq_live_pat(0)->trk[1].inst; turn(H1_ENC_PRESET, 1);
+    CHECK(ui_seq_mode() == UISQ_TRACKS && seq_live_pat(0)->trk[1].inst == n, "W2 let go under FX on TRACKS: PRESETS leaves T2 as it is");
+    boot(3); btn(H1_BTN_SAVE); h1_key(WK[0], 1); go(250); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[1], 1); go(20); h1_key(WK[0], 0); go(20); h1_key(WK[1], 0); go(20); h1_button(H1_BTN_FX, 0);
+    for (n = 0, i = 0; i < 2000; i++) { go(1); n |= !strcmp(h1_toast_now(), "UNSAVED - HOLD AGAIN") || !strcmp(h1_toast_now(), "SONG LOADED") || !strcmp(h1_toast_now(), "EMPTY SLOT"); }
+    CHECK(!n, "W1 let go under FX on SONGS loads nothing (%s)", h1_toast_now());
+    /* ALL RESET ends a punch-in that is held */
+    h1_init(44118); go(300); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[1], 1); go(20); h1_button(H1_BTN_FX, 0); go(20);
+    btn(H1_BTN_HOME); for (i = 0; i < 5; i++) btn(H1_BTN_GLO);
+    CHECK(ui_seq_punching() == 2, "W2 still holds the punch-in");
+    turn(H1_ENC_K1, 3); h1_button(H1_BTN_SAVE, 1); go(3300); h1_button(H1_BTN_SAVE, 0); go(50);
+    CHECK(!strcmp(h1_toast_now(), "ALL RESET") && !fx_punch_active(), "ALL RESET with W2 held: '%s', punch-in %d", h1_toast_now(), fx_punch_active());
+    h1_key(WK[1], 0); go(20);
+    /* one JUNO: a pasted step, BK9 on a held step, and the pool's audition while it plays */
+    {
+        int j, k, on = 0;
+        for (k = 0; sound_pool[k].inst != MACH_JUNO; k++) {}
+        boot(0);
+        { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_BASS_303, 0); seq_commit_pat(0); }
+        key(BK[2]); h1_key(WK[0], 1); go(300); turn(H1_ENC_PRESET, k); borrowed(0, &j);
+        CHECK(j == 1, "T3's step borrows a JUNO (%d)", j);
+        btn(H1_BTN_OCTDN); h1_key(WK[0], 0); go(32); key(BK[1]); h1_key(WK[4], 1); go(300); btn(H1_BTN_OCTUP); h1_key(WK[4], 0); go(32);
+        borrowed(0, &j);
+        CHECK(j == 1 && seq_step_get(seq_live_pat(0), 1, 4), "pasted on T2 it comes without the JUNO (%d)", j);
+        h1_key(WK[8], 1); go(300); for (n = 0, i = 0; i < SOUND_POOL_COUNT + 3; i++) { key(BK[8]); borrowed(0, &j); if (j > 1) n++; }
+        h1_key(WK[8], 0); go(32);
+        CHECK(!n, "BK9 on a held step passes over the JUNOs too (%d)", n);
+        boot(3); btn(H1_BTN_PLAY); key(BK[5]); key(BK[8]); 
+        for (i = 0; i < k; i++) h1_encoder(H1_ENC_K1, 1);
+        go(200); key(BK[6]);                             /* T7, the cymbal: the first JUNO of the pool, tapped twice */
+        for (i = 0; i < 2; i++) { key(WK[k & 7]); for (j = 0; j < 100; j++) { go(1); for (n = 0; n < NVOICE; n++) if (voices[n].stage && PART_INST(voices[n].part) == MACH_JUNO) on |= 1 << (voices[n].trk & 7u); } }
+        CHECK(ui_seq_mode() == UISQ_POOL && on == 0x80 && !strcmp(h1_toast_now(), "JUNO IS ON T8"), "a JUNO of the pool on T7 while it plays: it sounds on T8 only (%02x), '%s'", on, h1_toast_now());
+        CHECK(seq_live_pat(3)->trk[6].inst != MACH_JUNO, "and T7 keeps its sound");
+    }
+    /* stopped, the mutes are those of the pattern on the screen */
+    boot(3); key(BK[7]); key(BK[10]); h1_key(WK[4], 1); go(500); h1_key(WK[4], 0); go(40);
+    CHECK(!seq_playing() && seq_cur_pat() != 3 && sounding(7, 0), "never played, pattern D on the screen, the JUNO rings");
+    btn(H1_BTN_SEL); key(WK[8]); go(40);
+    CHECK(seq_live_pat(3)->trk[0].solo && !sounding(7, 0), "a solo silences it (%d)", sounding(7, 0));
+    /* a short mute with no step in it: no SLIDE from before it, and RUMBLE goes on */
+    {
+        SeqPat *p; f32 at = 0.0f; double was, now;
+        boot(0); p = seq_edit_pat(0);
+        for (n = 0; n < 2; n++) { SeqStep *st_ = seq_step_get_mut(p, 4, (uint8_t)(n * 8)); st_->flags = n ? SQF_NOTE | SQF_SLIDE : SQF_NOTE; st_->notes[0] = n ? 73 : 37; st_->len = 1; }
+        seq_commit_pat(0); btn(H1_BTN_PLAY); go(250);
+        p = seq_edit_pat(0); p->trk[4].mute = 1; seq_commit_pat(0); go(250); p = seq_edit_pat(0); p->trk[4].mute = 0; seq_commit_pat(0);
+        for (n = 0; n < 1500 && at == 0.0f; n++) { int v; for (v = 0; v < NVOICE; v++) if (voices[v].stage && voices[v].gate && (voices[v].trk & 7u) == 4u && voices[v].note == 72) at = voices[v].pitch; if (at == 0.0f) go(1); }
+        CHECK(at > 71.0f, "after a short mute the SLIDE starts on its note (%.1f)", (double)at);
+        for (i = 0, was = now = 0.0; i < 2; i++) {
+            SeqChain *c;
+            boot(0); c = seq_chain_work(); c->rumble = 100; c->rumble_tail = 100; seq_chain_commit();
+            p = seq_edit_pat(0); { SeqStep *st_ = seq_step_get_mut(p, 0, 0); st_->flags = SQF_NOTE; st_->notes[0] = 61; } seq_commit_pat(0);
+            btn(H1_BTN_PLAY); go(700);
+            if (i) { p = seq_edit_pat(0); p->trk[0].mute = 1; seq_commit_pat(0); }
+            go(25);
+            if (i) { p = seq_edit_pat(0); p->trk[0].mute = 0; seq_commit_pat(0); }
+            go(100); if (i) now = go(400); else was = go(400);
+        }
+        CHECK(was > -110.0 && now > was - 6.0, "RUMBLE goes on after a mute of 25 ms (%.1f, without it %.1f)", now, was);
+    }
+    /* LIVE REC ends with STOP and with HOME */
+    for (i = 0; i < 2; i++) {
+        boot(3); btn(H1_BTN_REC); btn(H1_BTN_REC); btn(H1_BTN_PLAY); go(300);
+        CHECK(ui_seq_rec() == 2, "REC twice, PLAY: LIVE REC (%d)", ui_seq_rec());
+        if (i) { btn(H1_BTN_HOME); btn(H1_BTN_SEQ); } else { btn(H1_BTN_PLAY); btn(H1_BTN_PLAY); }
+        n = seq_live_pat(3)->step_used; key(BK[4]); go(100);
+        CHECK(seq_playing() && !ui_seq_rec() && seq_live_pat(3)->step_used == n, "after %s BK5 picks T5 and writes nothing (%d, was %d)", i ? "HOME" : "STOP", seq_live_pat(3)->step_used, n);
+    }
+    /* with nothing sounding a song is written at once */
+    boot(3); h1_song_io(rd, wr, buf); writes = 0; btn(H1_BTN_SAVE); h1_button(H1_BTN_SAVE, 1); go(3100); h1_button(H1_BTN_SAVE, 0); h1_song_poll(1);
+    CHECK(writes, "in silence SAVE writes at once (%d)", writes);
     printf("v08_hands: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }
