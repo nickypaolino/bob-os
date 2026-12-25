@@ -1386,8 +1386,10 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
 
     for (t = 0; t < SQ_NTRK; t++)
         if (pat->trk[t].solo) { any_solo = 1; break; }
-    if (any_solo ? !tr->solo : tr->mute)
+    if (any_solo ? !tr->solo : tr->mute) {
+        sq_prev_note[ev->trk] = 0u;              /* (no SLIDE from a note of before the mute) */
         return;
+    }
 
     note_trk = (int8_t)ev->trk;
     trk_ftype_ov[ev->trk] = 0xFFu;
@@ -1492,7 +1494,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             }
             if (t < NVOICE) continue;
         }
-        fire_slide = (int8_t)(ev->slide && ev->ratchet_idx == 0u);
+        fire_slide = (int8_t)(ev->slide && ev->ratchet_idx == 0u && sq_prev_note[ev->trk]);
         fire_acc = (uint8_t)((ev->st->flags & SQF_ACC) && fire_vel >= 115u);
         voice_on_part(note, part, V_SEQ, fire_vel, ev->trk, sample_ov);
         fire_slide = -1;
@@ -2351,6 +2353,7 @@ static void block(f32 *L, f32 *R)
         }
         if (sq_was && !sq_now) {
             sq_paused = sc_rest = 1;
+            for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
             for (i = 0; i < NVOICE; i++) {
                 sq_gate[i] = 0u;
                 if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
