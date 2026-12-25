@@ -148,13 +148,14 @@ static SeqLockEntry clip_lk;
 static uint8_t  chain_cur;
 static int8_t   chain_add_key = -1, trk_hold = -1, song_hold = -1;
 static uint8_t  chain_add_done, trk_hold_used, song_hold_done;
-static uint32_t chain_add_ms, trk_hold_ms, song_hold_ms;
+static uint32_t chain_add_ms, trk_hold_ms, song_hold_ms, song_stop_ms;
 static f32      chain_add_frac, song_hold_frac;
 static uint8_t  song_slot, song_full, song_want, song_ask, song_save_prog;
 static int8_t   song_load_arm = -1;
 static uint32_t song_save_ms;
 static uint8_t  ctl_no_accel;
 static uint16_t held_keys, held_fresh, held_used;
+static uint8_t  full_seen;                       /* seq_full_count as last told */
 static uint8_t  hold_page, hold_trk, hold_pat;
 static uint32_t held_ms[16];
 static uint8_t  act_seen[SQ_NTRK], act_ttl[SQ_NTRK];
@@ -355,7 +356,11 @@ SMALL void h1_song_boot(void)
 SMALL void h1_song_poll(int quiet)
 {
     if (!song_want) return;
-    if (!quiet && seq_playing()) return;
+    if (!quiet) {                                /* the flash stops the sound: after STOP, and 5 s for what still rings */
+        if (seq_playing()) { song_want = 1; return; }
+        if (song_want == 1) { song_want = 2; song_stop_ms = seq_now_ms; }
+        if (seq_now_ms - song_stop_ms < 5000u) return;
+    }
     if (seq_song_save(song_slot) == 0) {
         song_look();
         h1_toast("SONG SAVED");
@@ -1383,6 +1388,7 @@ SMALL void ui_seq_init(void)
     pump_last = 80u;
     sq_punch_held = page_down = 0;
     eng_punch_set(0);
+    full_seen = seq_full_count();
     held_keys = held_fresh = held_used = 0;
     rec_down = rec_clr_valid = 0;
     pool_cur = 0; pool_lock_arm = 0; pool_arm_pid = 0xFFu; pool_aud_held = 0u; pat_prev_sw = 0xFFu;
@@ -2883,10 +2889,11 @@ SMALL void ui_seq_tick(uint32_t now_ms)
 {
     seq_now_ms = now_ms;
     live_roll_fire(now_ms);
+    if (full_seen != seq_full_count()) { full_seen = seq_full_count(); h1_toast("STEPS FULL"); }
     if (uisq.mode == UISQ_SONG && song_save_prog && (uint32_t)(now_ms - song_save_ms) >= 3000u) {
         song_want = 1;
         song_save_prog = 0;
-        h1_toast("SAVING SONG");
+        h1_toast(seq_playing() ? "SAVES AT STOP" : "SAVING SONG");
     }
     if (uisq.mode == UISQ_SONG && song_hold >= 0 && !song_hold_done && (uint32_t)(now_ms - song_hold_ms) >= 1000u) {
         song_hold_done = 1;
