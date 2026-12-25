@@ -88,12 +88,18 @@ static H1_RAM_DSP void rvb_empty(void)           /* every state of every number;
     ek_clear();
 }
 
-void rvb_init(void)
+SMALL void rvb_defaults(void)
 {
     uint32_t i;
     rvb_type = 0u;
-    mflt_knob[0] = 50u; mflt_knob[1] = 0u; mflt.fm = 0;
+    mflt_knob[0] = 50u; mflt_knob[1] = 0u;
     for (i = 0; i < RVB_NTYPE * RVB_NKNOB; i++) rvb_knob[i / RVB_NKNOB][i % RVB_NKNOB] = KNOB0[i % RVB_NKNOB];
+}
+void rvb_init(void)
+{
+    uint32_t i;
+    rvb_defaults();
+    mflt.fm = 0;
     for (i = 0; i < RMEM_W; i++) rmem.w[i] = 0u;
     elx_mem = &rmem.elx;
     ek_mem = &rmem.ek;

@@ -1382,6 +1382,7 @@ SMALL void ui_seq_init(void)
     side_flash_on_ms = side_flash_trig_ms = master_flash_rmb_ms = 0u;
     pump_last = 80u;
     sq_punch_held = page_down = 0;
+    eng_punch_set(0);
     held_keys = held_fresh = held_used = 0;
     rec_down = rec_clr_valid = 0;
     pool_cur = 0; pool_lock_arm = 0; pool_arm_pid = 0xFFu; pool_aud_held = 0u; pat_prev_sw = 0xFFu;

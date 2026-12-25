@@ -707,6 +707,7 @@ static APART void do_reset(int mode)
         opt_pack();
         seq_init();
         ui_seq_init();
+        rvb_defaults();
         sync_hand_from_track();
         {
             uint8_t z[5] = {1, 0, 3, 0, 50};
