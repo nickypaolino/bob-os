@@ -525,8 +525,10 @@ SMALL void h1_key(int key, int down)
                 key_vel = 100;
             }
         }
-        if (ui_seq_live(key, down, down ? play_note : 0, key_vel, btn_held))
+        if (ui_seq_live(key, down, down ? play_note : 0, key_vel, btn_held)) {
+            if (!down) ui_seq_key_lost(key);     /* (nor does a page's own light stay on) */
             return;
+        }
         if (ui_seq_key(key, down, btn_held, now)) {
             if (fx_opened && ui_seq_punching()) {
                 ui_seq_cancel_side_home();

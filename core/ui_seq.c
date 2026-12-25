@@ -1776,6 +1776,7 @@ SMALL void ui_seq_key_lost(int key)
 {
     int wi = white_idx(key), bi = black_idx(key);
     step_lost(wi); trk_lost(wi); song_lost(wi);
+    if (wi >= 12 && wi < 16) pool_aud_held &= (uint8_t)~(1u << (wi - 12));
     if (bi == 9) bk10_down = 0;
     if (bi == 9 || (bi >= 0 && roll_trk == bi && !bk10_down)) stop_live_roll();
     if (wi >= 0 && wi < 4 && (sq_punch_held >> wi & 1u)) {
@@ -2911,7 +2912,6 @@ SMALL void ui_seq_tick(uint32_t now_ms)
 {
     seq_now_ms = now_ms;
     live_roll_fire(now_ms);
-    if (uisq.rec_mode == 2 && !armed && !seq_playing()) uisq.rec_mode = 0;       /* STOP ends LIVE REC */
     if (full_seen != seq_full_count()) { full_seen = seq_full_count(); h1_toast("STEPS FULL"); }
     if (uisq.mode == UISQ_SONG && song_save_prog && (uint32_t)(now_ms - song_save_ms) >= 3000u) {
         song_want = 1;
@@ -2942,6 +2942,7 @@ SMALL void ui_seq_idle_tick(uint32_t now_ms)
     int t;
     seq_now_ms = now_ms;
     live_roll_fire(now_ms);
+    if (uisq.rec_mode == 2 && !armed && !seq_playing()) uisq.rec_mode = 0;       /* STOP ends LIVE REC, whatever page is up */
     if (seq_playing()) {
         uint8_t cp = seq_cur_pat();
         const SeqTrack *tr = &seq_live_pat(cp)->trk[uisq.trk];
