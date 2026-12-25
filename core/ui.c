@@ -499,6 +499,7 @@ SMALL void h1_key(int key, int down)
         if (down) { btn_fired[H1_BTN_GLO] = 1; glo_tap(); return; }
         /* P0-5: always release sq_held[] if a SEQ/CHRM key is lifted while holding GLO! */
         (void)ui_seq_live(key, 0, 0, 0, btn_held);
+        ui_seq_key_lost(key);
         if (!key_down[key]) return;
     }
     if (down && (btn_held & (1u << H1_BTN_SEQ))) seq_used = 1;

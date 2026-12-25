@@ -1742,6 +1742,21 @@ SMALL static void select_track(uint8_t t)
     h1_state_touch();
 }
 
+/* A white key let go where its own screen does not see it: nothing is held by it any more */
+static void step_lost(int wi)
+{
+    if (wi < 0 || !(held_keys >> wi & 1u)) return;
+    held_keys &= (uint16_t)~(1u << wi);
+    if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; }
+}
+static void trk_lost(int wi) { if (wi >= 0 && trk_hold == wi) { trk_hold = -1; trk_hold_used = 0; } }
+static void song_lost(int wi) { if (wi >= 0 && song_hold == wi) { song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f; } }
+SMALL void ui_seq_key_lost(int key)
+{
+    int wi = white_idx(key);
+    step_lost(wi); trk_lost(wi); song_lost(wi);
+}
+
 /* ---- Keybed Handler: BK1..BK8 [TRK 1..8], BK9 POOL, BK10 ROLL, W1..W16 Steps (BK11 CHRM: h1_key) ---- */
 SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
 {
@@ -1752,10 +1767,9 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (!down) {
         if (bi == 9) { bk10_down = 0; stop_live_roll(); }
         if (bi >= 0 && bi < SQ_NTRK && roll_trk == bi && !bk10_down) stop_live_roll();
-        if (wi >= 0 && (held_keys >> wi & 1u) && (uisq.mode != UISQ_GRID || away)) {
-            held_keys &= (uint16_t)~(1u << wi);
-            if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; }
-        }
+        if (uisq.mode != UISQ_GRID || away || (wi < 4 && (btn_held & (1u << H1_BTN_FX)))) step_lost(wi);
+        if (uisq.mode != UISQ_TRACKS || away) trk_lost(wi);
+        if (uisq.mode != UISQ_SONG || away) song_lost(wi);
     }
 
     /* Hold FX + W1..W4: Master Punch-In FX on ANY screen */
