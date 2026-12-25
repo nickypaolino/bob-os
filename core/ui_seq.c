@@ -561,6 +561,7 @@ static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cann
 static void audition_pool_preset(uint8_t pid, uint8_t trk)
 {
     if (pid >= SOUND_POOL_COUNT) return;
+    if (seq_playing() && seq_juno_barred(seq_live_pat(seq_cur_pat()), trk, pid, 1)) return;      /* (one JUNO at a time) */
     /* P0-2: exact SoundPreset audition w/ finite 300 ms gate on melodic/SCW presets */
     eng_audition_pool(trk, pid);
 }
@@ -1653,7 +1654,12 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                             *dstp = tmp;
                             if (clip_has_lk) {
                                 SeqLockEntry *dlk = seq_step_lock_mut(ep, uisq.trk, ds);
-                                if (dlk) *dlk = clip_lk;
+                                if (dlk) {
+                                    *dlk = clip_lk;
+                                    if ((clip_lk.sound_slot & 0x80u) && (clip_lk.sound_slot & 0x7Fu) < SOUND_POOL_COUNT &&
+                                        seq_juno_barred(ep, uisq.trk, clip_lk.sound_slot & 0x7Fu, 1))
+                                        dlk->sound_slot = 0xFFu;     /* (the JUNO is another track's) */
+                                }
                             }
                         }
                     }
@@ -1843,7 +1849,8 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             const SeqTrack *tr_cur = &seq_live_pat(uisq.pat)->trk[uisq.trk];
             int loaded, cross_type = (seq_inst_is_drum(sound_pool[pid].inst) != seq_inst_is_drum(tr_cur->inst));
             pool_cur = pid;
-            if (cross_type && pool_arm_pid != pid) {
+            if (cross_type && pool_arm_pid != pid &&
+                !(sound_pool[pid].inst == MACH_JUNO && seq_juno_elsewhere(seq_live_pat(uisq.pat), uisq.trk) >= 0)) {   /* (refused below) */
                 /* 2nd-tap confirmation before overwriting Synth with Drum (or vice versa)! */
                 pool_arm_pid = pid;
                 audition_pool_preset(pid, uisq.trk);
