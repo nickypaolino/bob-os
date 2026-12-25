@@ -870,6 +870,14 @@ static void voice_off_part(int note, int part, int trk_id)
         }
 }
 
+SMALL int eng_one_voice(int trk)
+{
+    const SeqTrack *tr = &trk_pat()->trk[trk & 7];
+    const int inst = tr->inst;
+    if (DR_IS(inst) || (tr->drum_bus && (inst != MACH_DT_SMP || dtsmp_sample_is_drum((int)tr->algo)))) return 0;
+    return inst == MACH_BASS_303 || opt[OPT_VOICE] == VOICE_MONO || opt[OPT_VOICE] == VOICE_LEGATO || tr->vmode != VMODE_POLY;
+}
+
 static void voice_on(int note, int vel)
 {
     int t = (int)(st.active_trk & 7u);
@@ -896,6 +904,44 @@ static int nheld, arp_i, arp_stepn, arp_ncur, arp_was;
 static f32 arp_acc = 1e9f, arp_off;
 static uint8_t arp_cur[16];
 static const f32 RATE_TICKS[6] = {96.0f, 48.0f, 32.0f, 24.0f, 16.0f, 12.0f};
+
+/* The keys down, oldest first (HOME's; SEQ's are ui_seq.c's sq_held): on a track with one voice, letting go of the key
+ * that sounds goes back to the one before it */
+static struct { uint8_t note, vel, trk; } keyd[8];
+static int ndown;
+static uint32_t latched[4], sus_keep[4];
+
+static void down_del(int note)
+{
+    int i, j;
+    for (i = j = 0; i < ndown; i++)
+        if (keyd[i].note != (uint8_t)note) keyd[j++] = keyd[i];
+    ndown = j;
+}
+static void down_add(int note, int vel)
+{
+    down_del(note);
+    if (ndown == 8) down_del(keyd[0].note);
+    keyd[ndown].note = (uint8_t)note;
+    keyd[ndown].vel = (uint8_t)vel;
+    keyd[ndown++].trk = st.active_trk & 7u;
+}
+static SMALL void down_back(int note)            /* note is let go */
+{
+    const int t = (int)(st.active_trk & 7u);
+    int i;
+    down_del(note);
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && voices[i].gate && !voices[i].seq && voices[i].note == note && (voices[i].trk & 7u) == (uint8_t)t) break;
+    if (i == NVOICE || !eng_one_voice(t)) return;
+    for (i = ndown - 1; i >= 0; i--) {
+        const uint32_t n = keyd[i].note;         /* (not one that only HOLD or the pedal keeps: those go together) */
+        if (keyd[i].trk == (uint8_t)t && !((latched[n >> 5] | sus_keep[n >> 5]) >> (n & 31u) & 1u)) {
+            voice_on((int)n, keyd[i].vel);
+            return;
+        }
+    }
+}
 
 static void arp_release(void)
 {
@@ -997,12 +1043,14 @@ static void route(int note, int on, int vel, int from_midi)
     }
     if (!on && ((direct[note >> 5 & 3] & bit) || st.ip[cur_i].arp[0] == 0)) {
         direct[note >> 5 & 3] &= ~bit;
+        down_back(note);
         voice_off(note);
         if (!from_midi) mout(0, note, 0);
         if (st.ip[cur_i].arp[0] == 0) return;
     }
     if (st.ip[cur_i].arp[0] == 0) {
         voice_on(note, vel);
+        down_add(note, vel);
         direct[note >> 5 & 3] |= bit;
         if (!from_midi) mout(1, note, vel);
         return;
@@ -1192,7 +1240,7 @@ static void free_tick(f32 dticks)
 }
 
 /* ---- live notes, latch & sustain ------------------------------------------------------ */
-static uint32_t latched[4], latched_midi[4], sus_keep[4];
+static uint32_t latched_midi[4];
 static int phys_down, sus_on;
 
 static void unlatch(void)
@@ -1240,7 +1288,7 @@ static void panic(int from_midi)
     int i;
     if (eng_midi_fn && !from_midi) eng_mout3(0xB0u, 123u, 0u);
     unlatch();
-    nheld = 0;
+    nheld = ndown = 0;
     direct[0] = direct[1] = direct[2] = direct[3] = 0;
     sus_keep[0] = sus_keep[1] = sus_keep[2] = sus_keep[3] = 0;
     sus_on = 0;
@@ -2808,7 +2856,7 @@ SMALL void eng_init(uint32_t sample_rate)
     cur_i = st.inst < NINST ? st.inst : 0;
     latched[0] = latched[1] = latched[2] = latched[3] = 0;
     latched_midi[0] = latched_midi[1] = latched_midi[2] = latched_midi[3] = 0;
-    phys_down = nheld = arp_ncur = 0;
+    phys_down = nheld = ndown = arp_ncur = 0;
     arp_acc = 1e9f;
     free_on = 0;
     click_at = -1;

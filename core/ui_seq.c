@@ -166,10 +166,11 @@ static uint8_t  fx_base[4], fx_song[4];
 
 #define SQ_NHELD 8
 typedef struct SqHeld {
-    uint8_t key, part, trk, note, step, fresh;
-    uint32_t tick;
+    uint8_t key, part, trk, note, step, fresh, vel;
+    uint32_t tick, ord;                          /* when, on the song's clock; which came after which */
 } SqHeld;
 static SqHeld sq_held[SQ_NHELD];
+static uint32_t sq_ord;
 
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
 static int held_here(void) { return held_keys != 0u && hold_pat == uisq.pat && hold_trk == uisq.trk && hold_page == uisq.page; }
@@ -393,6 +394,8 @@ static int hand_note(int key, uint8_t pat_idx, int note, int vel)
     sq_held[slot].step = 0xFFu;
     sq_held[slot].fresh = 0;
     sq_held[slot].tick = seq_master_tick();
+    sq_held[slot].vel = (uint8_t)vel;
+    sq_held[slot].ord = ++sq_ord;
     __asm__ volatile ("" ::: "memory");
     sq_held[slot].key = (uint8_t)(key + 1);      /* last: the sound's interrupt reads the slot (ui_seq_note_held) */
     eng_view_pat(pat_idx);
@@ -400,9 +403,17 @@ static int hand_note(int key, uint8_t pat_idx, int note, int vel)
     return slot;
 }
 
-static void live_release(int h)
+static void live_release(int h, int all)        /* all: every key goes, so none comes back */
 {
+    int i, back = -1;
     if (!sq_held[h].key) return;
+    if (!all && eng_one_voice(sq_held[h].trk)) {         /* the key before it comes back (a newer one keeps the voice) */
+        for (i = 0; i < SQ_NHELD; i++)
+            if (i != h && sq_held[i].key && sq_held[i].trk == sq_held[h].trk && sq_held[i].part == sq_held[h].part &&
+                (back < 0 || sq_held[i].ord > sq_held[back].ord)) back = i;
+        if (back >= 0 && sq_held[back].ord < sq_held[h].ord)
+            eng_post_sq(1, sq_held[back].part, sq_held[back].trk, sq_held[back].note, sq_held[back].vel);
+    }
     eng_post_sq(0, sq_held[h].part, sq_held[h].trk, sq_held[h].note, 0);
     if (sq_held[h].step != 0xFFu && seq_playing()) {
         uint8_t p = seq_cur_pat();
@@ -1433,7 +1444,7 @@ SMALL void ui_seq_toggle(void)
     } else {
         int h;
         for (h = 0; h < SQ_NHELD; h++)
-            if (sq_held[h].key) live_release(h);
+            if (sq_held[h].key) live_release(h, 1);
         if (uisq.rec_mode == 2) uisq.rec_mode = armed = 0;       /* HOME too: it does not show there */
         uisq.mode = UISQ_NONE;
         away = 0;
@@ -1726,7 +1737,7 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
     int h;
     for (h = 0; h < SQ_NHELD; h++) {
         if (sq_held[h].key == key + 1) {
-            if (!down) live_release(h);
+            if (!down) live_release(h, 0);
             return 1;
         }
     }

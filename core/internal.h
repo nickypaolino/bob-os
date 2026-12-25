@@ -431,6 +431,7 @@ f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced);
 void eng_rumble_set(f32 amt);
 void eng_punch_set(uint8_t mask);
 void eng_post_sq(int on, int part, int trk, int note, int vel);
+int eng_one_voice(int trk);                      /* a tune's track with one voice: the last key wins, the one before comes back */
 void eng_audition_pool(uint8_t trk, uint8_t pid);
 void eng_live_roll_set(int trk, uint8_t rate, uint8_t curve);
 void eng_speaker(int on);
