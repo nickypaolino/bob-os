@@ -1537,13 +1537,18 @@ static void tick_one(seq_fire_fn cb, void *ctx)
     const SeqChain *ch = seq_chain_live();
     uint32_t mlen_ticks = pat_ticks(pat), rem;
     uint8_t next_pat = queued;
+    const int by_key = next_pat < SQ_NPAT;
     int switching;
     uint8_t t;
 
-    if (next_pat >= SQ_NPAT) next_pat = next_pattern_of(ch);
+    if (!by_key) next_pat = next_pattern_of(ch);
     switching = (next_pat != cur_pat);
     if (mlen_ticks == 0u) mlen_ticks = SQ_PPQ16;
     if (mpos >= mlen_ticks) mpos %= mlen_ticks;
+    if (by_key) {                                /* a pattern picked by hand comes in at the next bar */
+        const uint32_t bar = 16u * (uint32_t)SQ_PPQ16, end = mpos - mpos % bar + bar;
+        if (end < mlen_ticks) mlen_ticks = end;
+    }
     rem = mlen_ticks - mpos;
 
     for (t = 0; t < SQ_NTRK; t++) {
@@ -1574,6 +1579,8 @@ static void tick_one(seq_fire_fn cb, void *ctx)
                 continue;
             }
             if (s == 0u && ft < 0 && switching && rem <= st_ticks) continue;
+            if (by_key && switching && s == s_cur + 1u && ft < (int32_t)(s * st_ticks) && st_ticks - tpos % st_ticks >= rem)
+                continue;                        /* (an early note of the bar that is not played any more) */
             wrapped = ft;
             if (wrapped < 0) wrapped += (int32_t)l_ticks;
             else if (wrapped >= (int32_t)l_ticks) wrapped -= (int32_t)l_ticks;
@@ -1618,8 +1625,9 @@ static void tick_one(seq_fire_fn cb, void *ctx)
     if (mpos >= mlen_ticks) {
         uint8_t prev_pat = cur_pat;
         mpos = 0u;
-        if (queued < SQ_NPAT) {
-            cur_pat = next_pat; queued = SQ_NPAT; cur_chain_rep = 0u; pat_loop = 0u;
+        if (by_key) {
+            if (queued == next_pat) queued = SQ_NPAT;    /* (another one picked meanwhile waits for its own bar) */
+            cur_pat = next_pat; cur_chain_rep = 0u; pat_loop = 0u;
         } else if (ch->chain_on && ch->chain_len > 0) {
             if (!chain_entered) {
                 cur_chain_idx = 0u; cur_chain_rep = 0u; cur_pat = ch->chain[0]; chain_entered = 1u;

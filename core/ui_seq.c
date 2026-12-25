@@ -935,6 +935,13 @@ static void draw_pool(const UiSeqView *v)
     }
 }
 
+/* The pattern that waits for the next bar, or -1; blink: only while its blinking is on */
+static int pat_waits(int blink)
+{
+    const int q = seq_playing() ? (int)seq_queued() : (int)SQ_NPAT;
+    return q < (int)SQ_NPAT && (!blink || (seq_now_ms / 120u & 1u) != 0u) ? q : -1;
+}
+
 static void draw_chain(const UiSeqView *v)
 {
     static const char *const PAT_TAG[4] = {"INIT", "HARD", "ACID", "ELCT"};
@@ -946,10 +953,10 @@ static void draw_chain(const UiSeqView *v)
     for (i = 0; i < SQ_NPAT; i++) {
         f32 x = 10.0f + (f32)i * 57.0f;
         char lb[2] = {(char)('A' + i), 0};
-        int cur = (i == (int)v->pat);
+        const int cur = i == (int)v->pat, on = cur || i == pat_waits(1);
         if (cur) g_rect(x, 58.0f, 50.0f, 54.0f, 0.20f);
-        draw_box(x, 58.0f, 50.0f, 54.0f, cur ? 2.0f : 1.0f, cur ? 1.0f : 0.45f);
-        g_text(x + 25.0f, 68.0f, lb, 19.0f, 2.4f, cur ? 1.0f : 0.72f, 1);
+        draw_box(x, 58.0f, 50.0f, 54.0f, on ? 2.0f : 1.0f, on ? 1.0f : 0.45f);
+        g_text(x + 25.0f, 68.0f, lb, 19.0f, 2.4f, on ? 1.0f : i == pat_waits(0) ? 0.25f : 0.72f, 1);
         g_text(x + 25.0f, 95.0f, PAT_TAG[i], 8.0f, 1.15f, cur ? 0.95f : 0.50f, 1);
     }
     if (ch->chain_len > 0u) {
@@ -3191,11 +3198,10 @@ SMALL static uint32_t page_leds(void)
         }
         return m;
     }
-    if (uisq.mode == UISQ_CHAIN) return 1u << SQ_WKEY[uisq.pat & 3u];
+    if (uisq.mode == UISQ_CHAIN) return 1u << SQ_WKEY[uisq.pat & 3u] | (pat_waits(1) >= 0 ? 1u << SQ_WKEY[pat_waits(1)] : 0u);
     if (uisq.mode == UISQ_SONG)  return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
-    if (uisq.mode == UISQ_SIDE) {
-        return (seq_chain_live()->sc[0] > 0u ? 1u << SQ_WKEY[0] : 0u) | 1u << BK_KEY[uisq.trk & 7u];
-    }
+    if (uisq.mode == UISQ_SIDE)
+        return seq_chain_live()->sc[0] > 0u ? 1u << SQ_WKEY[0] : 0u;
     if (uisq.mode == UISQ_MASTER)
         return seq_chain_live()->rumble > 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL)  return (1u << SQ_WKEY[pool_cur & 7u]) | (1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)]) | (1u << BK_KEY[8]);
