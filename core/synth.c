@@ -1439,6 +1439,9 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         if (pat->trk[t].solo) { any_solo = 1; break; }
     if (tr->mute || (any_solo && !tr->solo))     /* a mute wins over a solo */
         return;
+    if (nheld && ev->trk == (st.active_trk & 7u) && st.ip[cur_i].arp[0] && !DR_IS(tr->inst) &&
+        !(tr->drum_bus && (tr->inst != MACH_DT_SMP || dtsmp_sample_is_drum((int)tr->algo))))
+        return;                                  /* the hand's ARP has the track: the pattern waits, as for a held note */
 
     note_trk = (int8_t)ev->trk;
     trk_ftype_ov[ev->trk] = 0xFFu;
