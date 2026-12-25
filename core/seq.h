@@ -183,6 +183,8 @@ uint8_t             seq_full_count(void);
 SeqStep            *seq_step_get_mut(SeqPat *pat, uint8_t trk, uint8_t step);
 void                seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo);
 int seq_juno_elsewhere(const SeqPat *pat, int trk);
+int seq_juno_barred(const SeqPat *pat, int trk, int pid, int all);   /* a step of trk may not borrow this pool sound: the JUNO is another
+                                                                     * track's (all: a later track's borrowed one counts too, for the menus) */
 void seq_one_juno(SeqPat *pat);
 const SeqLockEntry *seq_step_lock(const SeqPat *pat, const SeqStep *stp);
 SeqLockEntry       *seq_step_lock_mut(SeqPat *pat, uint8_t trk, uint8_t step);

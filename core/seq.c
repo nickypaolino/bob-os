@@ -511,6 +511,20 @@ SMALL int seq_juno_elsewhere(const SeqPat *pat, int trk)
     for (t = 0; t < SQ_NTRK; t++) if (t != trk && pat->trk[t].inst == MACH_JUNO) return t;
     return -1;
 }
+/* Steps that borrow a JUNO from the pool count too: it is the JUNO track's, or else the first track's that borrows one */
+SMALL int seq_juno_barred(const SeqPat *pat, int trk, int pid, int all)
+{
+    int t, s;
+    if (sound_pool[pid].inst != MACH_JUNO || pat->trk[trk].inst == MACH_JUNO) return 0;
+    if (seq_juno_elsewhere(pat, trk) >= 0) return 1;
+    for (t = 0; t < (all ? SQ_NTRK : trk); t++)
+        for (s = 0; s < SQ_NSTEP && t != trk; s++) {
+            const SeqLockEntry *lk = seq_step_lock(pat, seq_step_get(pat, (uint8_t)t, (uint8_t)s));
+            if (lk && lk->sound_slot != 0xFFu && (lk->sound_slot & 0x80u) && (lk->sound_slot & 0x7Fu) < SOUND_POOL_COUNT &&
+                sound_pool[lk->sound_slot & 0x7Fu].inst == MACH_JUNO) return 1;
+        }
+    return 0;
+}
 /* The menus see to that; a song file or a kept state may not: the selected track's stays, or the first */
 SMALL void seq_one_juno(SeqPat *pat)
 {

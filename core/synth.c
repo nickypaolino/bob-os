@@ -1400,7 +1400,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         /* Sound Pool Preset Lock (bit 7 set -> index 0..31 into sound_pool[]) applied first as base */
         if (lk->sound_slot != 0xFFu && (lk->sound_slot & 0x80u) != 0u) {
             uint8_t pid = (uint8_t)(lk->sound_slot & 0x7Fu);
-            if (pid < SOUND_POOL_COUNT) {
+            if (pid < SOUND_POOL_COUNT && !seq_juno_barred(pat, ev->trk, pid, 0)) {
                 const SoundPreset *sp = &sound_pool[pid];
                 fire_inst = sp->inst < NINST ? sp->inst : MACH_DT_SMP;
                 sample_ov = sp->algo < NALGOS(fire_inst) ? (int)sp->algo : 0;

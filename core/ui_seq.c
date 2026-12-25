@@ -1756,6 +1756,16 @@ SMALL void ui_seq_key_lost(int key)
     int wi = white_idx(key);
     step_lost(wi); trk_lost(wi); song_lost(wi);
 }
+/* The next pool sound that a step here may borrow, d on from np */
+static uint8_t pool_lockable(const SeqPat *ep, int np, int d)
+{
+    int n;
+    for (n = 0; n <= (int)SOUND_POOL_COUNT; n++, np += d < 0 ? -1 : 1) {
+        np = (np % (int)SOUND_POOL_COUNT + (int)SOUND_POOL_COUNT) % (int)SOUND_POOL_COUNT;
+        if (!seq_juno_barred(ep, uisq.trk, np, 1)) break;
+    }
+    return (uint8_t)np;
+}
 
 /* ---- Keybed Handler: BK1..BK8 [TRK 1..8], BK9 POOL, BK10 ROLL, W1..W16 Steps (BK11 CHRM: h1_key) ---- */
 SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
@@ -1952,7 +1962,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                     h1_toast("SOUND LOCK CLR");
                 } else {
                     char sb[24], *sp;
-                    if (pool_lock_arm) pool_cur = (uint8_t)((pool_cur + 1u) % SOUND_POOL_COUNT);
+                    pool_cur = pool_lockable(ep, (int)pool_cur + (pool_lock_arm ? 1 : 0), 1);
                     pool_lock_arm = 1;
                     for (wi_l = 0; wi_l < 16; wi_l++)
                         if (held_keys >> wi_l & 1u) {
@@ -2261,13 +2271,11 @@ SMALL int ui_seq_encoder(int enc, int d)
         if (uisq.mode == UISQ_SONG) return 1;    /* safe consumed no-op on SONGS */
         if (uisq.mode == UISQ_GRID && held_here()) {
             /* P2-1 / Spec §2.2-2.3: Hold Step + PRESETS scrolls & locks Sound Pool preset! */
-            int np = ((int)pool_cur + d) % (int)SOUND_POOL_COUNT;
             int wi_p;
             char sb[24], *sp;
-            if (np < 0) np += (int)SOUND_POOL_COUNT;
-            pool_cur = (uint8_t)np;
-            pool_lock_arm = 1;
             ep = seq_edit_pat(uisq.pat);
+            pool_cur = pool_lockable(ep, (int)pool_cur + d, d);
+            pool_lock_arm = 1;
             for (wi_p = 0; wi_p < 16; wi_p++)
                 if (held_keys >> wi_p & 1u) {
                     uint8_t s_i = (uint8_t)(hold_page * 16u + (uint8_t)wi_p);
@@ -2359,10 +2367,8 @@ SMALL int ui_seq_encoder(int enc, int d)
             uint8_t cur_s = tr->algo, lk;
             int wi_a;
             if (pool_lock_arm) {
-                int np = ((int)pool_cur + d) % (int)SOUND_POOL_COUNT;
                 char sb[24], *sp;
-                if (np < 0) np += (int)SOUND_POOL_COUNT;
-                pool_cur = (uint8_t)np;
+                pool_cur = pool_lockable(ep, (int)pool_cur + d, d);
                 if (uisq.mode == UISQ_TRIG) {
                     ensure_step_note(ep, uisq.trk, uisq.step);
                     seq_lock_set(ep, uisq.trk, uisq.step, SQLP_SOUND, (uint8_t)(0x80u | pool_cur));
