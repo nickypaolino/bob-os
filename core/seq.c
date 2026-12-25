@@ -20,7 +20,7 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
 
 /* The kit at switch-on: warehouse techno on X0X's 909 */
 static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
-    {MACH_KICK,      0, 92},                     /* 909 */
+    {MACH_KICK,      0, 100},                     /* 909 */
     {MACH_CLAP,      0, 84},                     /* 909 */
     {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
     {MACH_HATS,      1, 74},                     /* 909 OPEN */

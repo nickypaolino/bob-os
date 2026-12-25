@@ -162,7 +162,7 @@ int main(void)
 
     /* ---- As it comes ---- */
     for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == (i == MACH_KICK ? 92 : 100), "a new h1: every machine at factory level");
+        CHECK(h1_instrument_volume(i) == 100, "a new h1: every machine at factory level");
     CHECK(h1_volume_ring() == 0, "a new h1: no ring");
 
     /* ---- MASTER: the ring, GLOBAL ---- */
@@ -249,7 +249,7 @@ int main(void)
         h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(60);
         tap(H1_BTN_HOME);
     }
-    CHECK(vol() == 92, "RESET ALL + 3s SAVE hold restores track volume to factory kit level");
+    CHECK(vol() == 100, "RESET ALL + 3s SAVE hold restores track volume to factory kit level");
 
     /* ---- MASTER's place from the pot (app/pot.h): it stops with the knob ---- */
     {

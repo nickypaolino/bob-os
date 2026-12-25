@@ -2638,10 +2638,11 @@ static void block(f32 *L, f32 *R)
             /* Dedicated 2 KB mono techno RUMBLE (always self-ducked under kick, band-limited 42..135 Hz) */
             {
                 const SeqChain *chl = seq_chain_live();
-                H1_FAR(fx_rumble_block)(L, R, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
+                H1_FAR(fx_rumble_block)(L, R, spk_run ? spk_b : 0, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
                 if (sc_live) for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
                 H1_FAR(fx_glue_block)(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
+                if (spk_run && fx_rumble_lvl() > 0.0f) spk_used = 1u;
                 if (spk_run) H1_FAR(speaker_lows)(L, R, fx_sc_gains());
                 H1_FAR(mflt_block)(L, R);
             }

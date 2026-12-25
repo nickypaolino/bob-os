@@ -420,7 +420,7 @@ void eng_master_fx_sync(int slot, uint8_t val);
 void ui_seq_sync_pat_from_song(uint8_t pat);
 f32 eng_sc_gr(void);
 f32 fx_sc_mix(void);
-void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain);
+void fx_rumble_block(f32 *l, f32 *r, f32 *spk, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain);
 void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx);
 f32 fx_glue_gr(void);
 f32 fx_glue_in(void);

@@ -363,7 +363,9 @@ static __attribute__((noinline)) H1_RAM_DSP void rmb_clear(void)
     rmb_zeros = 0u;
 }
 
-H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
+#define RMB_OUT 3.0f                             /* 100: 4 dB under T1's kick; 55: 10 dB under */
+/* spk: 0, or where the speaker's low sounds go: it cannot play these, and makes their harmonics as it does a kick's */
+H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, f32 *spk, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
 {
     int n;
     f32 tgt = clampf(amt, 0.0f, 1.0f);
@@ -436,13 +438,14 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
             rmb_out_lp += (out - rmb_out_lp) * out_lp_k;
             out = rmb_out_lp;
             rmb_hp_s += (out - rmb_hp_s) * hpk;
-            out = (out - rmb_hp_s) * rmb_amt_s * rmb_sc_s * 0.38f;
+            out = (out - rmb_hp_s) * rmb_amt_s * rmb_sc_s * RMB_OUT;
             if (rmb_cut) rmb_fade = maxf(rmb_fade - fade_dn, 0.0f);
             else if (rmb_fade < 1.0f) rmb_fade = minf(rmb_fade + fade_up, 1.0f);
             out *= rmb_fade;
             if (absf(out) > pk) pk = absf(out);
             l[n] += out;
             r[n] += out;
+            if (spk) spk[n] += out;
         }
     }
     {
