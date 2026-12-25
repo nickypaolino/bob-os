@@ -157,6 +157,8 @@ static APART int by_hand(const Voice *v)
 }
 /* A JUNO note a hand holds: the pattern leaves it alone */
 static APART int juno_held(int i) { return PART_INST(voices[i].part) == MACH_JUNO && by_hand(&voices[i]); }
+/* Any note with a pitch that a hand holds (a JUNO's, a 303's, a SAMPLER's wave): the pattern waits. Not a drum's */
+static APART int tune_held(int i) { return juno_held(i) || (!(voices[i].flags & VF_DRUM_BUS) && by_hand(&voices[i])); }
 static APART int juno_pick(void)
 {
     int i, n = 0, best = -1, br = 9;
@@ -552,12 +554,13 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     else if (!drum_bus && opt[OPT_VOICE] == VOICE_LEGATO)
         vmode = VMODE_MONO_LEGATO;
 
-    /* What a hand holds on a JUNO stays the hand's: the pattern doesn't take the same note over, nor cut it in MONO, nor
-     * with a drum or another sound its step borrows on that track */
-    if (juno && !hand)
+    /* A note that a hand holds stays the hand's: the pattern doesn't take the same note over, nor cut it in MONO, nor
+     * with a drum or another sound its step borrows on that track. A 303 has its track's one voice to itself */
+    if (!hand)
         for (i = 0; i < NVOICE; i++)
-            if (juno_held(i) && (voices[i].trk & 7u) == (uint8_t)t &&
-                (vmode != VMODE_POLY || voices[i].note == (uint8_t)note))
+            if (tune_held(i) && (voices[i].trk & 7u) == (uint8_t)t &&
+                ((PART_INST(voices[i].part) == inst && (vmode != VMODE_POLY || voices[i].note == (uint8_t)note)) ||
+                 (TRK_OWN(inst) && TRK_OWN(PART_INST(voices[i].part)))))
                 return;
 
     /* T3 -> T4 Choke Group: strictly between hats so T3 hat never chokes PERC on T4 */
@@ -581,7 +584,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     if (DR_IS(inst)) { drum_bus = 1; vmode = VMODE_MONO; }
     if (vmode == VMODE_MONO_LEGATO && !own) {
         for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage > 0 && voices[i].gate && (voices[i].trk & 7u) == (uint8_t)t && (hand || !juno_held(i))) {
+            if (voices[i].stage > 0 && voices[i].gate && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
                 Voice *pv = &voices[i];
                 pv->target = (f32)note;
                 pv->note = (uint8_t)note;
@@ -628,7 +631,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         if (own) {
             /* A drum or a 303 lives in its track, so its voice is used again and the hit lands on what still sounds */
             for (i = 0; i < NVOICE; i++)
-                if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !juno_held(i))) {
+                if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
                     if (!v && TRK_OWN(PART_INST(voices[i].part))) v = &voices[i];
                     else { voices[i].gate = 0; voices[i].stage = 4; sq_drum_cut[i] = 1u; }
                 }
@@ -639,7 +642,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
             if (drum_bus) {
                 Voice *fading = 0, *sounding = 0;
                 for (i = 0; i < NVOICE; i++)
-                    if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !juno_held(i))) {
+                    if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
                         if (voices[i].stage == 4 && sq_drum_cut[i]) {
                             if (!fading) fading = &voices[i];
                             else { voices[i].env = 0.0f; voices[i].stage = 0; }
@@ -654,7 +657,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                 else if (sounding && active_n >= vcap - 1) v = sounding;
             } else {
                 for (i = 0; i < NVOICE; i++)
-                    if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !juno_held(i))) {
+                    if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
                         if (!v) v = &voices[i];
                         else { voices[i].gate = 0; voices[i].stage = 4; sq_drum_cut[i] = 1u; }
                     }
@@ -709,7 +712,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                 if (!v) {
                     uint32_t best_st = 0xFFFFFFFFu;
                     for (i = 0; i < NVOICE; i++)
-                        if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && voices[i].stamp < best_st && (hand || !juno_held(i))) {
+                        if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && voices[i].stamp < best_st && (hand || !tune_held(i))) {
                             best_st = voices[i].stamp;
                             v = &voices[i];
                         }
@@ -740,7 +743,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         int best_r = 9;
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage) {
-                const int same = (voices[i].trk & 7u) == (uint8_t)t, held = juno_held(i);
+                const int same = (voices[i].trk & 7u) == (uint8_t)t, held = tune_held(i);
                 const int rk = held ? (hand ? 2 : 4) : same ? 0 : voices[i].flags & VF_PROTECT ? 3 : 1;
                 if (rk < best_r || (rk == best_r && voices[i].stamp < best_st)) {
                     best_r = rk;
@@ -1466,7 +1469,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                 Voice *pv = &voices[t];
                 if (pv->stage && pv->seq == V_SEQ && (pv->trk & 7u) == ev->trk &&
                     pv->note == sq_prev_note[ev->trk] - 1 && eng_voice_level(t) > 0.02f &&
-                    !juno_held(t) && !sq_drum_cut[t]) {      /* (what is being cut is on its way out) */
+                    !tune_held(t) && !sq_drum_cut[t]) {      /* (what is being cut is on its way out) */
                     int k;
                     pv->target = (f32)note;
                     pv->glide = 1;
