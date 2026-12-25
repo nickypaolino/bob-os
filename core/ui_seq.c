@@ -1427,6 +1427,7 @@ SMALL void ui_seq_toggle(void)
         int h;
         for (h = 0; h < SQ_NHELD; h++)
             if (sq_held[h].key) live_release(h);
+        if (uisq.rec_mode == 2) uisq.rec_mode = armed = 0;       /* HOME too: it does not show there */
         uisq.mode = UISQ_NONE;
         away = 0;
         chromatic = 0;
@@ -2903,6 +2904,7 @@ SMALL void ui_seq_tick(uint32_t now_ms)
 {
     seq_now_ms = now_ms;
     live_roll_fire(now_ms);
+    if (uisq.rec_mode == 2 && !armed && !seq_playing()) uisq.rec_mode = 0;       /* STOP ends LIVE REC */
     if (full_seen != seq_full_count()) { full_seen = seq_full_count(); h1_toast("STEPS FULL"); }
     if (uisq.mode == UISQ_SONG && song_save_prog && (uint32_t)(now_ms - song_save_ms) >= 3000u) {
         song_want = 1;
