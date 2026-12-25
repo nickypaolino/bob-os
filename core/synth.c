@@ -260,6 +260,8 @@ static uint8_t voice_fenv_ov[NVOICE];
 static uint8_t mfx[4], mfx_set, mfx_open;
 static int8_t note_trk = -1;
 static uint8_t sq_was, sq_paused;
+static int8_t off_pat = -1;                      /* the pattern off_was is of, or -1 */
+static uint8_t off_was;                          /* its silent tracks, a block ago */
 static uint8_t sq_prev_note[SQ_NTRK];
 static volatile uint8_t trk_fires[SQ_NTRK];
 
@@ -2356,6 +2358,7 @@ static void block(f32 *L, f32 *R)
             }
         }
         sq_was = (uint8_t)sq_now;
+        if (!sq_now) off_pat = -1;
         /* P0-2: tick finite sq_gate[] timers even when stopped so Sound Pool auditions never drone! */
         for (i = 0; i < NVOICE; i++) {
             if (sq_gate[i] > 0u) {
@@ -2375,14 +2378,22 @@ static void block(f32 *L, f32 *R)
         if (sq_now) {
             const SeqPat *sp = seq_live_pat(seq_cur_pat());
             int any_solo = 0, t;
+            uint32_t off = 0u, cut;                  /* the tracks that are silent, and those a solo or a mute has just silenced */
             for (t = 0; t < SQ_NTRK; t++)
                 if (sp->trk[t].solo) { any_solo = 1; break; }
+            for (t = 0; t < SQ_NTRK; t++)
+                if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) off |= 1u << t;
+            cut = off_pat == seq_cur_pat() ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
+            off_pat = (int8_t)seq_cur_pat();
+            off_was = (uint8_t)off;
             for (i = 0; i < NVOICE; i++) {
-                if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
-                    int trk = voices[i].trk & 7;
-                    if (any_solo ? !sp->trk[trk].solo : sp->trk[trk].mute) {
-                        sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
-                    }
+                const uint32_t b = 1u << (voices[i].trk & 7u);
+                if (!voices[i].stage || voices[i].seq != V_SEQ || !(off & b)) continue;
+                if ((cut & b) && !by_hand(&voices[i])) {             /* gone in a few ms, whatever its RELEASE */
+                    sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
+                    sq_drum_cut[i] = 1u;
+                } else if (voices[i].gate) {
+                    sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
                 }
             }
             seq_advance_frames(CTRL, SR, seq_on_fire, 0);

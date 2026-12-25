@@ -1,4 +1,4 @@
-/* What comes out, not what a meter says: PUMP, FILTER and SPACE used as a player presses them, then measured at
+/* What comes out, not what a meter says: PUMP, solo, mute and SPACE pressed as a player presses them, then measured at
  * the output, each on the headphones and on the built-in speaker. */
 #include "../core/internal.h"
 #include "../core/seq.h"
@@ -74,6 +74,36 @@ int main(void)
             mflt_knob[0] = 0; go(500); shut = go(3000); mflt_knob[0] = 50;
             printf("  %s: FILTER at 0 takes T%d from %.1f to %.1f dB\n", ON[s], trk + 1, open, shut);
             CHECK(open > -40.0 && shut < open - 20.0, "%s: FILTER reaches T%d (%.1f to %.1f dB)", ON[s], trk + 1, open, shut);
+        }
+        /* the kick soloed: nothing else is left ringing */
+        for (i = 0; i < 4; i++) {
+            int n, left = 0;
+            start(s, 3); go(3000 + 130 * i);
+            btn(H1_BTN_HOME); btn(H1_BTN_SEL); h1_key(WK[8], 1); go(32); h1_key(WK[8], 0); go(68);
+            for (n = 0; n < NVOICE; n++) left += voices[n].stage && (voices[n].trk & 7u) != 0u;
+            CHECK(seq_live_pat(3)->trk[0].solo, "W9 on TRACKS solos the kick");
+            CHECK(!left, "%s: 100 ms after the kick's solo %d voices of other tracks still sound", ON[s], left);
+            h1_key(WK[8], 1); go(32); h1_key(WK[8], 0); go(2500);
+            for (n = 0, left = 0; n < NVOICE; n++) left += voices[n].stage && (voices[n].trk & 7u) != 0u;
+            CHECK(left, "%s: and they come back when it goes", ON[s]);
+        }
+        /* muting the JUNO stops it as quickly */
+        {
+            int n, left = 0;
+            SeqPat *p;
+            start(s, 3); go(3000);
+            p = seq_edit_pat(3); p->trk[7].mute = 1; seq_commit_pat(3); go(60);
+            for (n = 0; n < NVOICE; n++) left += voices[n].stage && (voices[n].trk & 7u) == 7u;
+            CHECK(!left, "%s: 60 ms after the JUNO's mute %d of its voices still sound", ON[s], left);
+            /* but a mute that comes with the next pattern lets its last notes ring out */
+            start(s, 3);
+            p = seq_edit_pat(2); p->trk[7].mute = 1; seq_commit_pat(2);
+            btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[2]);
+            for (n = 0; n < 9000 && seq_cur_pat() != 2; n++) go(1);
+            CHECK(seq_cur_pat() == 2, "the next pattern comes");
+            go(100);
+            for (n = 0, left = 0; n < NVOICE; n++) left += voices[n].stage == 4 && (voices[n].trk & 7u) == 7u;
+            CHECK(left, "%s: the JUNO rings out into a pattern that mutes it", ON[s]);
         }
         /* SPACE: with the sends up every TYPE rings on after STOP, OFF doesn't; with no send none is heard */
         {
