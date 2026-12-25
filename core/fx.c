@@ -23,7 +23,12 @@ static Bq2 rmb_lp1, rmb_lp2, rmb_rec;
 static DcBlock rmb_dc;
 static f32 rmb_fb_lp, rmb_prev, rmb_cur, rmb_amt_s, rmb_tail_s = 0.45f, rmb_sc_s = 1.0f;
 static f32 rmb_hp_s, rmb_hp_k, rmb_out_lp, rmb_k_env, rmb_k_ka, rmb_k_kr, rmb_lvl;
-static uint8_t rmb_dec, rmb_dirty;
+static uint8_t rmb_dec, rmb_dirty, rmb_asleep;
+#ifdef H1_FUZZ
+uint8_t fx_test_awake;                           /* (tests/v08_sound.c: RUMBLE never sleeps) */
+int fx_test_asleep(void) { return rmb_asleep; }
+#endif
+static uint16_t rmb_zeros;                       /* ticks in a row that left only zeros in its buffer: RMB_DLY and it is empty */
 
 
 /* ---- 5. Master GLUE (RMS Comp + SC HPF + Monotonic Warmth, parallel wet) + Master DC --- */
@@ -286,7 +291,8 @@ void fx_init(f32 sr)
     rmb_k_ka = onepole_k(0.0005f, SRf);
     rmb_k_kr = onepole_k(0.085f, SRf);
     rmb_dec = 0u;
-    rmb_dirty = 0u;
+    rmb_dirty = rmb_asleep = 0u;
+    rmb_zeros = 0u;
     bq2_butter_set(&rmb_lp_f, 150.0f, SRf);
     bq2_butter_set(&rmb_rec_f, 135.0f, SRf);
 
@@ -339,27 +345,43 @@ H1_INL f32 pl_dly(int16_t *buf, uint16_t *idx, uint16_t len, f32 x)
 void fx_begin(void) { sc_g_valid = 0u; }
 
 /* ---- Dedicated Mono Techno RUMBLE (2 KB, /8 rate, always self-ducked, 42..135 Hz) ------ */
+static __attribute__((noinline)) H1_RAM_DSP void rmb_clear(void)
+{
+    uint32_t i;
+    for (i = 0; i < RMB_TOTAL; i++) rumble_buf[i] = 0;
+    rmb_lp1.s[0] = rmb_lp1.s[1] = rmb_lp2.s[0] = rmb_lp2.s[1] = 0.0f;
+    rmb_rec.s[0] = rmb_rec.s[1] = 0.0f;
+    rmb_dc.x1 = rmb_dc.y1 = 0.0f;
+    rmb_fb_lp = rmb_prev = rmb_cur = 0.0f;
+    rmb_hp_s = rmb_out_lp = rmb_k_env = 0.0f;
+    rmb_dirty = 0u;
+    rmb_zeros = 0u;
+}
+
 H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
 {
     int n;
     f32 tgt = clampf(amt, 0.0f, 1.0f);
     f32 tail_tgt = clampf(tail, 0.0f, 1.0f);
-    f32 pk = 0.0f;
+    f32 pk = 0.0f, kpk = 0.0f;
     if (tgt <= 0.0005f && rmb_amt_s <= 0.0005f) {
         rmb_amt_s = 0.0f;
         rmb_sc_s = 1.0f;
         rmb_lvl = 0.0f;
-        if (rmb_dirty) {
-            uint32_t i;
-            for (i = 0; i < RMB_TOTAL; i++) rumble_buf[i] = 0;
-            rmb_lp1.s[0] = rmb_lp1.s[1] = rmb_lp2.s[0] = rmb_lp2.s[1] = 0.0f;
-            rmb_rec.s[0] = rmb_rec.s[1] = 0.0f;
-            rmb_dc.x1 = rmb_dc.y1 = 0.0f;
-            rmb_fb_lp = rmb_prev = rmb_cur = 0.0f;
-            rmb_hp_s = rmb_out_lp = rmb_k_env = 0.0f;
-            rmb_dirty = 0u;
-        }
+        rmb_asleep = 0u;
+        if (rmb_dirty) rmb_clear();
         return;
+    }
+    if (kick_m) for (n = 0; n < CTRL; n++) kpk = maxf(kpk, absf(kick_m[n]));
+    if (rmb_asleep) {                            /* rung out: nothing to do until T1 sounds again */
+        if (kpk < 1.0e-6f) {
+            rmb_amt_s = tgt;
+            rmb_tail_s = tail_tgt;
+            rmb_sc_s = sc_g_valid ? sc_g_blk[CTRL - 1] : sc_gain;
+            rmb_lvl = 0.0f;
+            return;
+        }
+        rmb_asleep = 0u;
     }
     rmb_dirty = 1u;
     {
@@ -388,10 +410,12 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
             if ((rmb_dec & 7u) == 0u) {
                 /* 5,515 Hz sub-rumble diffuser + tail-controlled feedback loop */
                 f32 fb_g = 0.32f + 0.44f * rmb_tail_s;
+                const uint32_t k0 = rmb_i[0], k1 = RMB_AP1 + rmb_i[1], k2 = RMB_AP1 + RMB_AP2 + rmb_i[2];
                 f32 d, y;
                 d = pl_ap(&rumble_buf[0],                  &rmb_i[0], RMB_AP1, sub * 0.80f + rmb_fb_lp * fb_g, 0.56f);
                 d = pl_ap(&rumble_buf[RMB_AP1],            &rmb_i[1], RMB_AP2, d, 0.52f);
                 y = pl_dly(&rumble_buf[RMB_AP1 + RMB_AP2], &rmb_i[2], RMB_DLY, d);
+                rmb_zeros = (rumble_buf[k0] | rumble_buf[k1] | rumble_buf[k2]) != 0 ? 0u : (uint16_t)(rmb_zeros + (rmb_zeros < RMB_DLY));
                 y = dc_tick(&rmb_dc, y, 0.985f);
                 rmb_fb_lp += (y - rmb_fb_lp) * (0.28f + 0.24f * rmb_tail_s);
                 rmb_prev = rmb_cur;
@@ -414,6 +438,13 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
         f32 tgt_l = clampf(pk * 4.5f, 0.0f, 1.0f);
         rmb_lvl += (tgt_l - rmb_lvl) * (tgt_l > rmb_lvl ? 0.55f : 0.12f);
         if (rmb_lvl < 0.002f) rmb_lvl = 0.0f;
+    }
+#ifdef H1_FUZZ
+    if (fx_test_awake) return;
+#endif
+    if (rmb_zeros >= RMB_DLY && pk < 1.0e-6f && kpk < 1.0e-6f) {     /* (a kick takes 153 ms to come out: the buffer says it, not the output) */
+        rmb_clear();
+        rmb_asleep = 1u;
     }
 }
 
