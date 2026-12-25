@@ -1,4 +1,4 @@
-/* What comes out, not what a meter says: PUMP and SPACE pressed as a player presses them, then measured at
+/* What comes out, not what a meter says: PUMP, FILTER and SPACE used as a player presses them, then measured at
  * the output, each on the headphones and on the built-in speaker. */
 #include "../core/internal.h"
 #include "../core/seq.h"
@@ -65,6 +65,15 @@ int main(void)
             d = lev(open_e, open_n) - lev(low_e, low_n);
             printf("  %s: PUMP 80 takes T%d down %.1f dB\n", ON[s], trk + 1, d);
             CHECK(low_n && open_n && d > 6.0, "%s: PUMP ducks T%d (%.1f dB)", ON[s], trk + 1, d);
+        }
+        /* FILTER closed takes the kick and the bass away, wherever you listen */
+        for (i = 0; i < 2; i++) {
+            const int trk = i ? 4 : 0;
+            double open, shut;
+            start(s, 3); alone(3, trk); go(500); open = go(3000);
+            mflt_knob[0] = 0; go(500); shut = go(3000); mflt_knob[0] = 50;
+            printf("  %s: FILTER at 0 takes T%d from %.1f to %.1f dB\n", ON[s], trk + 1, open, shut);
+            CHECK(open > -40.0 && shut < open - 20.0, "%s: FILTER reaches T%d (%.1f to %.1f dB)", ON[s], trk + 1, open, shut);
         }
         /* SPACE: with the sends up every TYPE rings on after STOP, OFF doesn't; with no send none is heard */
         {

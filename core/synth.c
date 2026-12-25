@@ -2263,15 +2263,26 @@ H1_INL void stage_done(int k)
     stg_from = t;
 }
 
-static __attribute__((noinline)) H1_RAM_DSP void speaker_block(f32 *L, f32 *R, const f32 *g)   /* g: PUMP's gain, or 0 */
+/* The low sounds' harmonics join the mix before FILTER and the punch effects, which take them as they take the rest.
+ * g: PUMP's gain in this block, or 0 */
+static __attribute__((noinline)) H1_RAM_DSP void speaker_lows(f32 *L, f32 *R, const f32 *g)
 {
-    static f32 e[CTRL], m[CTRL];
-    f32 k = spk_k, to = spk_want ? 1.0f : 0.0f, dk;
+    static f32 e[CTRL];
+    const f32 k = spk_k;
     int n;
     if (spk_used) for (n = 0; n < CTRL; n++) spk_b[n] += g ? spk_d[n] * g[n] : spk_d[n];
-    if (spk_used || spk.l2 != 0.0f || spk.h2 != 0.0f) spk_drums(&spk, spk_b, e, CTRL);
-    else for (n = 0; n < CTRL; n++) e[n] = 0.0f;
-    for (n = 0; n < CTRL; n++) m[n] = (L[n] + R[n]) * 0.5f + e[n];
+    else if (spk.l2 == 0.0f && spk.h2 == 0.0f) return;
+    spk_drums(&spk, spk_b, e, CTRL);
+    for (n = 0; n < CTRL; n++) { L[n] += e[n] * k; R[n] += e[n] * k; }
+}
+
+/* and at the very end: one speaker, without what it can't play */
+static __attribute__((noinline)) H1_RAM_DSP void speaker_block(f32 *L, f32 *R)
+{
+    static f32 m[CTRL];
+    f32 k = spk_k, to = spk_want ? 1.0f : 0.0f, dk;
+    int n;
+    for (n = 0; n < CTRL; n++) m[n] = (L[n] + R[n]) * 0.5f;
     spk_cut(&spk, m, CTRL);
     if (k == 1.0f && to == 1.0f) {
         for (n = 0; n < CTRL; n++) L[n] = R[n] = m[n];
@@ -2551,6 +2562,7 @@ static void block(f32 *L, f32 *R)
                 if (sc_live) for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
                 H1_FAR(fx_glue_block)(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
+                if (spk_run) H1_FAR(speaker_lows)(L, R, fx_sc_gains());
                 H1_FAR(mflt_block)(L, R);
             }
         }
@@ -2574,7 +2586,7 @@ static void block(f32 *L, f32 *R)
             R[n] += c;
         }
     }
-    if (spk_run) H1_FAR(speaker_block)(L, R, fx_sc_gains());
+    if (spk_run) H1_FAR(speaker_block)(L, R);
 }
 
 #ifdef H1_FUZZ
