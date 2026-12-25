@@ -102,6 +102,27 @@ int main(int argc, char **argv)
       }
       printf("  loudest to quietest %.1f dB\n", 10 * log10(hi / lo));
       CHECK(10 * log10(hi / lo) < 4, "none is much louder on a clap"); }
+    /* TYPE goes to 5, and 5 is PLATE without its movement: a steady tone comes back steady, on 1 it wavers */
+    CHECK(RVB_NTYPE == 6, "OFF and five numbers");
+    { double wav[2];
+      for (k = 0; k < 2; k++) {
+          double lo = 1e9, hi = 0;
+          h1_init(44118); rvb_type = k ? 5u : 1u;
+          for (i = 0; i < 12000; i++) {
+              f32 L[CTRL] = {0}, R[CTRL] = {0};
+              double e = 0;
+              rvb_open();
+              for (t = 0; t < CTRL; t++) rvb_in[t] = 0.05f * (f32)sin(2 * 3.14159265358979 * t / CTRL);
+              rvb_fed = 1u;
+              if (rvb_ready()) rvb_job();
+              rvb_mix(L, R);
+              for (t = 0; t < CTRL; t++) e += (double)L[t] * L[t];
+              if (i >= 8000) { if (e < lo) lo = e; if (e > hi) hi = e; }
+          }
+          wav[k] = 10 * log10(hi / (lo + 1e-20));
+      }
+      printf("  a steady tone wavers by %.2f dB on 1, %.2f dB on 5\n", wav[0], wav[1]);
+      CHECK(wav[0] > 1.0, "PLATE moves"); CHECK(wav[1] < 0.2, "5 stands still"); }
     /* the sends to 0 in the middle of a pattern, then stop: digital silence, and asleep (the low cut once ran on its own
      * output for ever) */
     fflush(stdout);
