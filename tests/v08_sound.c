@@ -75,6 +75,15 @@ int main(void)
             printf("  %s: FILTER at 0 takes T%d from %.1f to %.1f dB\n", ON[s], trk + 1, open, shut);
             CHECK(open > -40.0 && shut < open - 20.0, "%s: FILTER reaches T%d (%.1f to %.1f dB)", ON[s], trk + 1, open, shut);
         }
+        /* a punch-in filter (FX held, W2) reaches the kick, wherever you listen */
+        {
+            double open, shut;
+            start(s, 3); alone(3, 0); go(500); open = go(3000);
+            h1_button(H1_BTN_FX, 1); go(32); h1_key(WK[1], 1); go(500); shut = go(3000);
+            h1_key(WK[1], 0); h1_button(H1_BTN_FX, 0); go(32);
+            printf("  %s: the punch-in HPF takes T1 from %.1f to %.1f dB\n", ON[s], open, shut);
+            CHECK(open > -40.0 && shut < open - 12.0, "%s: the punch-in HPF reaches T1 (%.1f to %.1f dB)", ON[s], open, shut);
+        }
         /* the kick soloed: nothing else is left ringing */
         for (i = 0; i < 4; i++) {
             int n, left = 0;
