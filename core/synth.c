@@ -1389,7 +1389,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
 
     for (t = 0; t < SQ_NTRK; t++)
         if (pat->trk[t].solo) { any_solo = 1; break; }
-    if (any_solo ? !tr->solo : tr->mute)
+    if (tr->mute || (any_solo && !tr->solo))     /* a mute wins over a solo */
         return;
 
     note_trk = (int8_t)ev->trk;
@@ -2388,7 +2388,7 @@ static void block(f32 *L, f32 *R)
             for (t = 0; t < SQ_NTRK; t++)
                 if (sp->trk[t].solo) { any_solo = 1; break; }
             for (t = 0; t < SQ_NTRK; t++)
-                if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) {
+                if (sp->trk[t].mute || (any_solo && !sp->trk[t].solo)) {
                     off |= 1u << t;
                     sq_prev_note[t] = 0u;        /* (no SLIDE from a note of before the mute) */
                 }

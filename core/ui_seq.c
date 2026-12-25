@@ -789,8 +789,8 @@ static void draw_tracks(const UiSeqView *v)
         if (picked_t) g_rect(x, y, 54.0f, 60.0f, 0.16f);
         draw_box(x, y, 54.0f, 60.0f, picked_t ? 2.0f : 1.0f, tr->mute ? 0.28f : (picked_t ? 1.0f : 0.45f));
         g_text(x + 4.0f, y + 4.0f, tn, 9.0f, 1.3f, tr->mute ? 0.4f : 0.95f, 0);
-        if (tr->solo) g_text(x + 50.0f, y + 4.0f, "S", 9.0f, 1.4f, 1.0f, 2);
-        else if (tr->mute) g_text(x + 50.0f, y + 4.0f, "M", 9.0f, 1.4f, 0.6f, 2);
+        if (tr->mute) g_text(x + 50.0f, y + 4.0f, "M", 9.0f, 1.4f, 0.6f, 2);     /* (it wins over a solo) */
+        else if (tr->solo) g_text(x + 50.0f, y + 4.0f, "S", 9.0f, 1.4f, 1.0f, 2);
         draw_fit(x + 27.0f, y + 22.0f, insts[tr->inst]->name, 10.0f, 48.0f, tr->mute ? 0.35f : 1.0f, 1);
         g_line(x + 5.0f, y + 48.0f, x + 49.0f, y + 48.0f, 2.0f, 0.25f);
         g_line(x + 5.0f, y + 48.0f, x + 5.0f + 44.0f * ((f32)tr->level * 0.01f), y + 48.0f, 3.6f, tr->mute ? 0.3f : 0.95f);
@@ -2090,6 +2090,12 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             seq_undo_push(uisq.pat);
             ep->trk[wi - SQ_NTRK].solo ^= 1u;
             seq_commit_pat(uisq.pat);
+            {
+                const int on = ep->trk[wi - SQ_NTRK].solo;
+                char sb[20];
+                u_puts(u_puti(u_puts(sb, "T"), wi - SQ_NTRK + 1), on ? " SOLO" : " SOLO OFF");
+                h1_toast(sb);
+            }
             return 1;
         }
         if (wi < SQ_NTRK) {
@@ -3137,7 +3143,7 @@ SMALL uint32_t ui_seq_global_leds_ulow(void)
 static int bk_page(void)
 {
     return uisq.mode == UISQ_CHAIN || uisq.mode == UISQ_SONG || uisq.mode == UISQ_MASTER || uisq.mode == UISQ_TRACKS ||
-           uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG;
+           uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_SIDE;
 }
 SMALL static uint32_t page_leds_hi(void)
 {
@@ -3146,9 +3152,8 @@ SMALL static uint32_t page_leds_hi(void)
     if (uisq.mode == UISQ_NONE) return 0u;
     if (away)
         return ui_seq_playhead_led();
-    if (uisq.mode == UISQ_SIDE) {
-        return (seq_chain_live()->sc[0] > 0u ? 1u << SQ_WKEY[0] : 0u) | 1u << BK_KEY[uisq.trk & 7u];
-    }
+    if (uisq.mode == UISQ_SIDE)
+        return seq_chain_live()->sc[0] > 0u ? 1u << SQ_WKEY[0] : 0u;
     if (uisq.mode == UISQ_MASTER)
         return seq_chain_live()->rumble > 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL) {
@@ -3244,8 +3249,7 @@ SMALL static uint32_t page_leds_mid(void)
         return m & ~ui_seq_key_leds();
     }
     if (uisq.mode == UISQ_SIDE) {
-        uint32_t m_s = (1u << SQ_WKEY[0]) | (1u << SQ_WKEY[1]);
-        for (i = 0; i < SQ_NTRK; i++) m_s |= 1u << BK_KEY[i];
+        const uint32_t m_s = (1u << SQ_WKEY[0]) | (1u << SQ_WKEY[1]);
         return m_s & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
     }
     if (uisq.mode == UISQ_MASTER)
