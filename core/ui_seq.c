@@ -1760,8 +1760,14 @@ static void trk_lost(int wi) { if (wi >= 0 && trk_hold == wi) { trk_hold = -1; t
 static void song_lost(int wi) { if (wi >= 0 && song_hold == wi) { song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f; } }
 SMALL void ui_seq_key_lost(int key)
 {
-    int wi = white_idx(key);
+    int wi = white_idx(key), bi = black_idx(key);
     step_lost(wi); trk_lost(wi); song_lost(wi);
+    if (bi == 9) bk10_down = 0;
+    if (bi == 9 || (bi >= 0 && roll_trk == bi && !bk10_down)) stop_live_roll();
+    if (wi >= 0 && wi < 4 && (sq_punch_held >> wi & 1u)) {
+        sq_punch_held &= (uint8_t)~(1u << wi);
+        eng_punch_set(sq_punch_held);
+    }
 }
 /* The next pool sound that a step here may borrow, d on from np */
 static uint8_t pool_lockable(const SeqPat *ep, int np, int d)
@@ -1784,9 +1790,10 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (!down) {
         if (bi == 9) { bk10_down = 0; stop_live_roll(); }
         if (bi >= 0 && bi < SQ_NTRK && roll_trk == bi && !bk10_down) stop_live_roll();
-        if (uisq.mode != UISQ_GRID || away || (wi < 4 && (btn_held & (1u << H1_BTN_FX)))) step_lost(wi);
-        if (uisq.mode != UISQ_TRACKS || away) trk_lost(wi);
-        if (uisq.mode != UISQ_SONG || away) song_lost(wi);
+        const int fx = wi < 4 && (btn_held & (1u << H1_BTN_FX)) != 0u;       /* (the punch-ins take it) */
+        if (uisq.mode != UISQ_GRID || away || fx) step_lost(wi);
+        if (uisq.mode != UISQ_TRACKS || away || fx) trk_lost(wi);
+        if (uisq.mode != UISQ_SONG || away || fx) song_lost(wi);
     }
 
     /* Hold FX + W1..W4: Master Punch-In FX on ANY screen */
