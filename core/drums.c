@@ -165,7 +165,8 @@ int dr_cont(int inst, int algo) { return inst == MACH_BASS || (dr_algo(inst, alg
 void *dr_state(int t) { return &dtrk[t & 7].st; }
 void dr_ended(Voice *v)
 {
-    dtrk[DR_IS(PART_INST(v->part)) ? DR_PLACE(v) : v->trk & 7].live = 0;
+    if (TRK_OWN(PART_INST(v->part)))
+        dtrk[DR_IS(PART_INST(v->part)) ? DR_PLACE(v) : v->trk & 7].live = 0;
     v->gate = 0;
     v->stage = 4;
     v->env = 0.0f;

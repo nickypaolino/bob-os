@@ -574,7 +574,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 if (i > 0) g_line(px, py, gx, gy, 2.2f, 0.95f);
                 px = gx; py = gy;
             }
-        } else {
+        } else if (algo < 10) {
             /* Tonewheel Organ: 9 drawbars + Leslie rotor phase arc */
             static const uint8_t DB[3][9] = {
                 {0, 2, 8, 8, 8, 8, 1, 1, 1}, /* HOUSE ORGN */
@@ -592,6 +592,36 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             if (k[3] > 0.2f) {
                 f32 rx = bx + 14.0f + (bw - 28.0f) * (0.5f + 0.45f * tsin(anim_t * (k[3] > 0.7f ? 6.0f : 1.1f)));
                 g_rect(rx - 5.0f, by + bh - 7.0f, 10.0f, 3.0f, 0.95f);
+            }
+        } else if (algo < 16) {
+            /* MACRO: 4-osc chord/8-osc swarm/16-harm additive/3-formant speech spectral bars */
+            int nb = (algo == 15) ? 3 : (algo >= 13) ? 12 : (algo == 12) ? 8 : 4;
+            f32 rw = (bw - 20.0f) / (f32)nb;
+            for (l = 0; l < nb; l++) {
+                f32 u = (f32)l / (f32)(nb > 1 ? nb - 1 : 1);
+                f32 d = absf(u - k[0]);
+                f32 env_h = (algo == 15) ? clampf(0.24f + 0.36f * (1.0f + tsin(anim_t * 1.8f + (f32)l * (0.45f + 0.35f * k[1]) + k[0] * 3.0f + k[2] * 2.0f)) * (0.70f + 0.30f * vu), 0.14f, 0.95f)
+                                         : clampf(0.16f + (0.76f / (1.0f + d * d * (12.0f - 8.0f * k[1]))) * (0.72f + 0.28f * vu), 0.10f, 0.96f);
+                f32 ph = (bh - 18.0f) * env_h;
+                f32 x0 = bx + 10.0f + (f32)l * rw;
+                g_rect(x0 + 2.0f, by + bh - 8.0f - ph, rw - 4.0f, ph, 0.55f + 0.42f * env_h);
+            }
+        } else {
+            /* SY CHIP: crisp stepped chiptune arpeggio pulse waveform */
+            f32 pw = clampf(0.15f + 0.70f * k[0], 0.12f, 0.88f);
+            f32 ampv = bh * (0.24f + 0.18f * vu);
+            f32 px = bx + 6.0f, py = cy;
+            for (i = 0; i <= 32; i++) {
+                f32 u = (f32)i * (1.0f / 32.0f);
+                f32 stp = (f32)((i / 4) & 3) * 0.14f - 0.21f;
+                f32 sq = (fractf(u * 4.0f + anim_t * (1.0f + 3.0f * k[1])) < pw) ? 1.0f : -1.0f;
+                f32 gx = bx + 6.0f + u * (bw - 12.0f);
+                f32 gy = clampf(cy - (sq * 0.65f + stp) * ampv, by + 6.0f, by + bh - 6.0f);
+                if (i > 0) {
+                    g_line(px, py, gx, py, 1.8f, 0.92f);
+                    g_line(gx, py, gx, gy, 1.8f, 0.92f);
+                }
+                px = gx; py = gy;
             }
         }
 

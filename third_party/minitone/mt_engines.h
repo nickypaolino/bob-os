@@ -207,7 +207,7 @@ MT_HOT static void sid_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, 
         gain = SID_TGAIN[model][mask == 3u ? 0 : mask - 4u];
     if (fm) {
         int32_t cq8 = clamp((p[P_E5] << 8) + m->cutoff, 0, 127 << 8), fc = (cq8 * 4128) >> 16;     /* 0 .. 2047 */
-        wd = (((int32_t)SID_W0_6581[fc] << 1) * SID_DT256) >> 14;                                 /* w0 * step / 64 */
+        wd = (((int32_t)sid_w0_6581(fc) << 1) * SID_DT256) >> 14;                                 /* w0 * step / 64 */
         q = SID_Q1024[(p[P_E6] >> 3) & 15];
     }
     for (i = 0; i < n; i++) {

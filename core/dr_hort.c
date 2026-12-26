@@ -2,6 +2,7 @@
  * from a Machinedrum), as published: third_party/hortator. All fixed point. This file is the part of Hortator's core.h
  * and drum_core.c the models need: a track with its voices, the hit (drum_play) and the block (track_render). */
 #include "drums.h"
+#include "bass_voice.h"
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-const-variable"
@@ -18,6 +19,14 @@
 #define memset __builtin_memset
 #define memcpy __builtin_memcpy
 #define softclip hort_softclip               /* (mathx.h has a float one) */
+#define FEL_EXT_SINE 1
+#define FEL_EXT_SVFG 1
+#define FEL_EXT_DECAYK 1
+#define FEL_EXT_TANH 1
+#define SINE bv_sine
+#define SVF_G bv_svf_g
+#define DECAY_K bv_decay_k
+#define TANH_Q15 bv_tanh_p
 #include "../third_party/hortator/felucca_tables.h"
 #include "../third_party/hortator/dsp.c"
 static uint32_t pow2_q16(int32_t d16)            /* (eng_sample.c's) */

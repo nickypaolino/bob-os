@@ -1026,16 +1026,8 @@ SMALL static void set_track_machine(int ni)
     uint8_t p = ui_seq_pat(), t = st.active_trk & 7u;
     SeqPat *ep = seq_edit_pat(p);
     ni = iclamp(ni, 0, NINST - 1);               /* (the list stops at its ends) */
-    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {     /* the last place, and taken: say where it is, once a hold */
-        static uint32_t told = 0xFFFFFFFFu;
-        if (told != btn_ms[H1_BTN_EDIT]) {
-            char b[20];
-            told = btn_ms[H1_BTN_EDIT];
-            put_i(put_s(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
-            toast(b, 0, 0, 0);
-        }
+    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0)       /* JUNO already on another track: stop cleanly at SYNTH */
         ni = MACH_JUNO - 1;
-    }
     if (ni == ep->trk[t].inst) return;
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
     if (p == 0u) record_trk_ov(ep, t);

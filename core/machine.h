@@ -14,7 +14,7 @@ typedef enum MachineId {
     MACH_TOM,
     MACH_PERC,
     MACH_BASS,         /* M8: X0X's 303 (16 sounds), then 21 basses by musical role (mach_303.c) */
-    MACH_SYNTH,        /* M9: Wave A SYNTH — SLOOP 3 stabs, e-pianos & tonewheel organ (mach_synth.h) */
+    MACH_SYNTH,        /* M9: SYNTH — SLOOP 3 stabs/e-pianos/organs + Clipper MACRO + Mini-Tone SY CHIP (mach_synth.h) */
     MACH_JUNO,         /* M10: fm-106's Juno-106 with its 128 factory patches (juno.h) */
     MACH_COUNT         /* 11 */
 } MachineId;
@@ -32,7 +32,7 @@ extern uint8_t bv_order[BASS_NVOX];
 #define BASS_IS_303(algo) ((uint32_t)(algo) < (uint32_t)BASS_VOX0)
 #define BASS_VOX_IDX(algo) ((uint32_t)((algo) - BASS_VOX0) < (uint32_t)BASS_NVOX ? (int)bv_order[(algo) - BASS_VOX0] : 0)
 #define BASS_SHARE(a, b) ((a) == (b) || ((uint32_t)(a) < BASS_N303 && (uint32_t)(b) < BASS_N303))   /* one set of knobs: the first six */
-#define SYNTH_COUNT 10           /* MACH_SYNTH Wave A: 4 one-key stabs, 3 e-pianos, 3 organs */
+#define SYNTH_COUNT 20           /* MACH_SYNTH: 4 stabs, 3 e-pianos, 3 organs, 6 MACRO, 4 SY CHIP */
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
 #define DR_IS(inst) ((uint32_t)(inst) - (uint32_t)MACH_KICK < (uint32_t)DR_NENG)
 

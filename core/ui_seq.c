@@ -514,12 +514,8 @@ SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
 {
     int cur = ep->trk[t].inst;
     int ni = iclamp(cur + d, 0, NINST - 1);      /* (the list stops at its ends) */
-    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {
-        char b[20];
-        u_puti(u_puts(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
-        h1_toast(b);
+    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0)
         ni = MACH_JUNO - 1;
-    }
     if (ni == cur) return 0;
     seq_undo_push(uisq.pat);
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
@@ -555,12 +551,8 @@ static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cann
     int k;
     if (!ep || t >= SQ_NTRK || pid >= SOUND_POOL_COUNT) return 0;
     sp = &sound_pool[pid];
-    if (sp->inst == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0) {
-        char b[20];
-        u_puti(u_puts(b, "JUNO IS ON T"), seq_juno_elsewhere(ep, t) + 1);
-        h1_toast(b);
+    if (sp->inst == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0)
         return 0;
-    }
     tr = &ep->trk[t];
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */

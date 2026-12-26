@@ -6,10 +6,16 @@
 #include "internal.h"
 #define BV_N BASS_NVOX
 extern const char *const bv_name[BV_N];
-/* Shared exact tables (zero duplication across FMini-1, Bigorna, Mini-Tone) */
+/* Shared exact tables (zero duplication across FMini-1, Bigorna, Mini-Tone, Hortator, SYNTH) */
 extern int16_t bv_sine[1025];
 extern const int16_t *const bv_tanh_p;
 extern const uint32_t *const bv_poct_p;
+extern const uint32_t bv_env_lin[128];
+extern const uint16_t bv_env_exp[128];
+extern const uint16_t bv_svf_g[128];
+extern const uint32_t bv_rsvf_g[129];
+extern const int16_t bv_res_k[128];
+extern const uint16_t bv_decay_k[128];
 
 int bv_def(int preset, int knob);                                /* knobs 0..3 SRC K1..K4, 4..7 the AMP page's: 0..100 */
 const char *bv_knob_name(int preset, int knob);

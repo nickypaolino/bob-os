@@ -103,7 +103,7 @@ static void pages_by_hand(void)
 /* one JUNO a pattern: turning past it, or loading one of its presets, says where it is */
 static void one_juno(void)
 {
-    int i, t, n = 0, seen = 0;
+    int i, t, n = 0;
     h1_init(44118); step(20); ui_seq_set_trk(2); tap(H1_BTN_HOME);
     CHECK(seq_live_pat(0)->trk[7].inst == MACH_JUNO, "T8 is the JUNO at switch-on");
     for (i = 0; i < 30; i++) {
@@ -112,9 +112,9 @@ static void one_juno(void)
         h1_button(H1_BTN_EDIT, 0);
         for (t = n = 0; t < 8; t++) n += seq_live_pat(0)->trk[t].inst == MACH_JUNO;
         if (n != 1) break;
-        seen += !strcmp(h1_toast_now(), "JUNO IS ON T8");
     }
-    CHECK(n == 1 && seen > 0, "a second track goes past the JUNO and says where it is");
+    CHECK(n == 1 && seq_live_pat(0)->trk[2].inst == MACH_SYNTH && strcmp(h1_toast_now(), "JUNO IS ON T8") != 0,
+          "a second track stops cleanly at SYNTH without JUNO toast");
 }
 
 int main(int argc, char **argv)

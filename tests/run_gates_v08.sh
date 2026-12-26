@@ -21,7 +21,7 @@ if grep -rnE '0x[fF][fF][cC][0-9a-fA-F]{5}\b' core/; then
     echo "FAIL: chip-ROM alias constant (0xFFC00000..0xFFCFFFFF) detected in core/" >&2
     exit 1
 fi
-if grep -rnE '"[^"]*[\[\]\*][^"]*"' core/ui.c core/ui_seq.c core/ui_oled.c; then
+if grep -rnE '"[^"]*[\[\]\*][^"]*"' core/ui.c core/ui_seq.c core/ui_oled.c core/mach_synth.c; then
     echo "FAIL: unsupported stroke-font glyph ([ ] *) detected in UI strings" >&2
     exit 1
 fi
@@ -66,6 +66,7 @@ wait
 "$B/v08_press" tests/v08_press_303.txt
 "$B/v08_press" tests/v08_press_wave1.txt
 "$B/v08_press" tests/v08_press_wave2.txt
+"$B/v08_press" tests/v08_press_wave2b.txt
 
 echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
 python3 - "$PNG_DIR" <<'PY'

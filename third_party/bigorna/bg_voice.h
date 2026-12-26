@@ -41,8 +41,14 @@ AINL int32_t maxi(int32_t a, int32_t b) { return a > b ? a : b; }
 AINL uint32_t exp2_q16(int32_t x)
 {
     int32_t i = x >> 16;
-    uint32_t f = (uint32_t)x & 0xFFFFu, k = f >> 8, a = EXP2_FRAC[k];
+    uint32_t f = (uint32_t)x & 0xFFFFu;
+#if defined(BG_COMPACT_TABLES) && BG_COMPACT_TABLES
+    uint32_t k = f >> 10, a = EXP2_FRAC_Q[k];
+    uint32_t m = a + (((EXP2_FRAC_Q[k + 1u] - a) * (f & 0x3FFu)) >> 10);
+#else
+    uint32_t k = f >> 8, a = EXP2_FRAC[k];
     uint32_t m = a + (((EXP2_FRAC[k + 1u] - a) * (f & 0xFFu)) >> 8);   /* 2^frac, Q16 (65536 .. 131072) */
+#endif
     if (i >= 15)
         return 0x7FFFFFFFu;
     if (i >= 0)
@@ -128,12 +134,21 @@ AINL int32_t svf_g(int32_t hz)
 {
     uint32_t x, i, f8;
     hz = clampi(hz, 16, TANG_FMAX);
+#if defined(BG_COMPACT_TABLES) && BG_COMPACT_TABLES
+    x = (uint32_t)hz * 128u;
+    i = x / TANG_FMAX;
+    if (i >= 128u)
+        return (int32_t)TAN_G_Q[128];
+    f8 = (x - i * TANG_FMAX) * 256u / TANG_FMAX;
+    return (int32_t)(TAN_G_Q[i] + (((TAN_G_Q[i + 1u] - TAN_G_Q[i]) * f8) >> 8));
+#else
     x = (uint32_t)hz * 512u;                 /* the table is linear in f: 512 steps up to TANG_FMAX */
     i = x / TANG_FMAX;
     if (i >= 512u)
         return (int32_t)TAN_G[512];
     f8 = (x - i * TANG_FMAX) * 256u / TANG_FMAX;
     return (int32_t)(TAN_G[i] + (((TAN_G[i + 1u] - TAN_G[i]) * f8) >> 8));
+#endif
 }
 
 AINL int32_t mul24(int32_t a, int32_t b) { return (int32_t)(((int64_t)a * b) >> 24); }
@@ -1576,7 +1591,11 @@ static const uint16_t SW_LFO[3] = {13, 21, 34};                         /* the p
 typedef struct {
     int32_t tune16;
     int32_t swrm, main;          /* Q15 along PRIM */
+#if defined(BG_COMPACT_TABLES) && BG_COMPACT_TABLES
+    int32_t det[6];              /* the six offsets, semitones Q16 */
+#else
     const int32_t *det;          /* the six offsets, semitones Q16 */
+#endif
     int32_t det_hi;              /* the highest of them (the waves' level is chosen at it) */
     int32_t gm, gs;              /* the main's gain, each swarm voice's (Q15, x 4) */
     int32_t moct;                /* the main's octave, 0 .. -2 */
@@ -1598,7 +1617,18 @@ BG_COLD static void sw_cook(swck_t *c, const sound_t *s)
     c->tune16 = semi16(clampi(p[SW_TUNE], 4, 124) - 64);
     c->swrm = clampi(p[SW_SWRM], 0, 120) * Q15 / 127;      /* (as the original: v / 127 along it) */
     c->main = clampi(p[SW_MAIN], 0, 120) * Q15 / 127;
+#if defined(BG_COMPACT_TABLES) && BG_COMPACT_TABLES
+    {
+        int32_t k0 = det >> 2, rem = det & 3, den = k0 >= 31 ? 3 : 4, j;
+        if (k0 > 31) { k0 = 31; rem = 3; }
+        for (j = 0; j < 6; j++) {
+            int32_t a = T_SWDET_Q[k0 * 6 + j], b = T_SWDET_Q[(k0 + 1) * 6 + j];
+            c->det[j] = a + ((b - a) * rem) / den;
+        }
+    }
+#else
     c->det = &T_SWDET[det * 6];
+#endif
     c->det_hi = c->det[5];
     c->gm = 32846 - m * 16240 / 127;                       /* 4 x (0.2506 - 0.1239 m) */
     c->gs = m * 13775 / 127;                               /* 4 x 0.1051 m */

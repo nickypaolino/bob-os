@@ -409,8 +409,8 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
     }
 
     for (k = 0; k < 4; k++) {
-        if (st_->inst == MACH_SYNTH && (k == 0 || k == 3) && H1_FAR(syn_is_wheel)(st_->algo))
-            r->src_s[k] = (f32)ts->src[k] * 0.01f;   /* WHEEL stepped PERC / ROTOR enums: snap without intermediate glitch */
+        if (st_->inst == MACH_SYNTH && H1_FAR(syn_is_stepped)(st_->algo, k))
+            r->src_s[k] = (f32)ts->src[k] * 0.01f;   /* SYNTH stepped enum knobs: snap without intermediate glitch */
         else
             r->src_s[k] += ((f32)ts->src[k] * 0.01f - r->src_s[k]) * 0.10f;
     }
@@ -1589,6 +1589,9 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                         pv->glide = 0;
                         juno_slide(t, ev->trk, note, fire_vel, (ev->st->flags & SQF_ACC) != 0);
                     }
+                    if (PART_INST(pv->part) == MACH_SYNTH) {     /* applies velocity internally */
+                        pv->vamp = pv->vk = 1.0f;
+                    }
                     if (trk_ftype_ov[ev->trk] < FLT_NTYPES) voice_ftype_ov[t] = trk_ftype_ov[ev->trk];
                     if (trk_fenv_ov[ev->trk] <= 100u) voice_fenv_ov[t] = trk_fenv_ov[ev->trk];
                     for (k = 0; k < SQLP_COUNT; k++)
@@ -2598,7 +2601,7 @@ static void block(f32 *L, f32 *R)
                 if (lk[SQLP_DRIVE] <= 100u) amp4[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
                 H1_FAR(syn_panel)(i, vblk[vi].k, amp4, tp->trk[i].algo, trun[i].bend);
             }
-        if (syn_m) H1_FAR(syn_block)(syn_m);
+        if (syn_m) H1_FAR(syn_block)(syn_m, bpm);
     }
     mix_pat = tp;
     /* Multi-track melodic headroom scaler, for voice_mix: no voice begins or ends while the voices are made */

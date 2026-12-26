@@ -23,6 +23,9 @@
 #define BG_FM_ALL_ALGOS 0
 #define BG_USE_BW 0
 #define BG_ALL_TABLES 0
+#if !BV_EXACT
+#define BG_COMPACT_TABLES 1
+#endif
 #define AINL static inline
 #define REP4(...) { __VA_ARGS__ } i++;
 #define FAST SMALL

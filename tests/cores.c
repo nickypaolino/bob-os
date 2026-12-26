@@ -193,7 +193,7 @@ static void play(void)
     ni = h1_instrument_count();
     /* every algorithm of every instrument: chords of four, the knobs moved, tails overlapping */
     for (inst = 0; inst < ni; inst++) {
-        for (a = 0; a < (NALGOS(inst) < 16 ? NALGOS(inst) : 16); a++) {
+        for (a = 0; a < (NALGOS(inst) < 20 ? NALGOS(inst) : 20); a++) {
             for (f = 0; f < 24; f++) {
                 if (f % 4 == 0)
                     for (k = 0; k < 4; k++) {

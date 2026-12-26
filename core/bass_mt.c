@@ -27,6 +27,12 @@
 #define SINE bv_sine
 #define TANH_Q15 bv_tanh_p
 #define PITCH_OCT bv_poct_p
+#define MT_EXT_TABLES 1
+#define ENV_LIN bv_env_lin
+#define ENV_EXP bv_env_exp
+#define SVF_G bv_svf_g
+#define RSVF_G bv_rsvf_g
+#define RES_K bv_res_k
 _Static_assert(CTL == CTRL, "Mini-Tone block size matches bobOS");
 
 /* Minimal Mini-Tone parameter IDs matching eng_sid, eng_tb303, eng_dual, eng_ana4 */
@@ -88,6 +94,9 @@ _Static_assert(sizeof(track_t) <= DR_STATE_BYTES, "Mini-Tone voice fits DR_STATE
 #undef SINE
 #undef TANH_Q15
 #undef PITCH_OCT
+#undef SVF_G
+#undef RSVF_G
+#undef RES_K
 
 enum { MT_SID = 0, MT_TB303 = 1, MT_DUAL = 2, MT_ANA4 = 3 };
 static const uint8_t MT_UP[4] = {0, 0, 12, 12};

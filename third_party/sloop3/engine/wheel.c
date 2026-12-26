@@ -8,10 +8,10 @@
  *   E7 ROTR OFF SLOW FAST */
 #include "engine.h"
 
-static const gb_pd ED[8] = { { 0, 15, 4 }, { -8, 8, 0 }, { -8, 8, 0 }, { -8, 8, 0 }, { 0, 6, 0 }, { 0, 127, 40 },
-                             { 0, 127, 0 }, { 0, 2, 1 } };
+static const gb_pd ED[8] GB_RO_HOT = { { 0, 15, 4 }, { -8, 8, 0 }, { -8, 8, 0 }, { -8, 8, 0 }, { 0, 6, 0 }, { 0, 127, 40 },
+                                       { 0, 127, 0 }, { 0, 2, 1 } };
 #define NP 9
-static const float RATIO[NP] = { 0.5f, 1.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f };
+static const float RATIO[NP] GB_RO_HOT = { 0.5f, 1.5f, 1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 8.0f };
 /* the registrations, a digit a bar (16' .. 1') */
 static const char REG[16][NP + 1] = { "008000000", "008400000", "800800000", "838000000", "888000000", "888800000",
                                       "888600006", "888000888", "800000888", "008080800", "008765432", "006876540",
@@ -25,7 +25,7 @@ typedef struct {                                 /* a track's, once a block (whe
 } wtrk;
 static wtrk W[GB_NTRACK];
 
-static void wheel_block(const gb_patch *p, int t, float beat)
+GB_SMALL static void wheel_block(const gb_patch *p, int t, float beat)
 {
     (void)beat;
     wtrk *T = &W[t];
@@ -70,14 +70,57 @@ GB_SMALL static void wheel_start(gb_voice *v, const gb_patch *p, int fresh)
     v->s.wheel.perc = v->others ? 0.0f : 1.0f;                        /* single trigger */
     v->s.wheel.clk = 1.0f; v->s.wheel.hp = 0.0f; v->s.wheel.gate = 1;
 }
+#if !defined(SYN_NO_SPREAD) || !SYN_NO_SPREAD
 static void wheel_spread(gb_voice *v, uint32_t r) { for (int k = 0; k < NP; k++) v->s.wheel.ph[k] += r * (uint32_t)(k + 1); }
+#endif
 
 GB_HOT static int wheel_render(gb_voice *v, const gb_patch *p, const gb_mod *m, float *out)
 {
     const wtrk *T = &W[v->track];
     float acc[GB_BLOCK];
-    for (int n = 0; n < GB_BLOCK; n++) acc[n] = 0.0f;
     float perc1 = v->s.wheel.perc * T->pdec;
+#if defined(WHEEL_FAST_SIN) && WHEEL_FAST_SIN
+    int32_t iacc[GB_BLOCK];
+    for (int n = 0; n < GB_BLOCK; n++) iacc[n] = 0;
+    for (int k = 0; k < NP; k++) {
+        float g0 = v->s.wheel.gp[k];
+        if (T->g[k] == 0.0f && g0 == 0.0f && (k != T->pk || perc1 < 1e-6f)) continue;
+        float dt = m->dt;
+        while (dt * RATIO[k] > 0.136f) dt *= 0.5f;                   /* fold back above ~6 kHz */
+        float pdt = dt * RATIO[k];
+        int r = pdt < 800.0f * GB_ISR;                                /* 1: the low rotor */
+        float g1 = (T->g[k] + (k == T->pk ? T->plev * perc1 : 0.0f)) * T->am[r];
+        pdt *= 1.0f + T->fm[r];
+        uint32_t ph = v->s.wheel.ph[k], inc = (uint32_t)(pdt * 4294967296.0f);
+        v->s.wheel.gp[k] = g1;
+        if (g0 == 0.0f && g1 == 0.0f) { v->s.wheel.ph[k] = ph + inc * GB_BLOCK; continue; }
+        int32_t ig0 = (int32_t)(g0 * 16384.0f + 0.5f);
+        int32_t ig1 = (int32_t)(g1 * 16384.0f + 0.5f);
+        if (ig0 == ig1) {
+            GB_UNROLL4
+            for (int n = 0; n < GB_BLOCK; n++) {
+                ph += inc;
+                uint32_t si = ph >> 22;
+                int32_t sa = gb_sine[si], sb = gb_sine[si + 1];
+                int32_t sv = sa + (((sb - sa) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
+                iacc[n] += (sv * ig0) >> 14;
+            }
+        } else {
+            int32_t ig = ig0 << 5, dig = ((ig1 - ig0) << 5) / GB_BLOCK;
+            GB_UNROLL4
+            for (int n = 0; n < GB_BLOCK; n++) {
+                ph += inc; ig += dig;
+                uint32_t si = ph >> 22;
+                int32_t sa = gb_sine[si], sb = gb_sine[si + 1];
+                int32_t sv = sa + (((sb - sa) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
+                iacc[n] += (sv * (ig >> 5)) >> 14;
+            }
+        }
+        v->s.wheel.ph[k] = ph;
+    }
+    for (int n = 0; n < GB_BLOCK; n++) acc[n] = (float)iacc[n] * (1.0f / 32767.0f);
+#else
+    for (int n = 0; n < GB_BLOCK; n++) acc[n] = 0.0f;
     for (int k = 0; k < NP; k++) {
         float dt = m->dt;
         while (dt * RATIO[k] > 0.136f) dt *= 0.5f;                   /* fold back above ~6 kHz */
@@ -93,6 +136,7 @@ GB_HOT static int wheel_render(gb_voice *v, const gb_patch *p, const gb_mod *m, 
         for (int n = 0; n < GB_BLOCK; n++) { ph += inc; g += dg; acc[n] += gb_sin_u32(ph) * g; }
         v->s.wheel.ph[k] = ph;
     }
+#endif
     v->s.wheel.perc = perc1;
     if (v->s.wheel.gate && v->state != V_ON) { v->s.wheel.gate = 0; v->s.wheel.clk = 0.5f; }   /* the release's click */
     float c0 = v->s.wheel.clk * T->clk;
@@ -116,4 +160,8 @@ GB_HOT static int wheel_render(gb_voice *v, const gb_patch *p, const gb_mod *m, 
     return 1;
 }
 
+#if !defined(SYN_NO_SPREAD) || !SYN_NO_SPREAD
 const gb_engine gb_eng_wheel = { "WHEEL", ED, 0, 0, wheel_start, wheel_render, 0, wheel_spread, wheel_block };
+#else
+const gb_engine gb_eng_wheel = { "WHEEL", ED, 0, 0, wheel_start, wheel_render, 0, 0, wheel_block };
+#endif

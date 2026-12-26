@@ -316,7 +316,7 @@ int main(void)
         for (i = 0; i < k; i++) h1_encoder(H1_ENC_K1, 1);
         go(200); key(BK[6]);                             /* T7, the cymbal: the first JUNO of the pool, tapped twice */
         for (i = 0; i < 2; i++) { key(WK[k & 7]); for (j = 0; j < 100; j++) { go(1); for (n = 0; n < NVOICE; n++) if (voices[n].stage && PART_INST(voices[n].part) == MACH_JUNO) on |= 1 << (voices[n].trk & 7u); } }
-        CHECK(ui_seq_mode() == UISQ_POOL && on == 0x80 && !strcmp(h1_toast_now(), "JUNO IS ON T8"), "a JUNO of the pool on T7 while it plays: it sounds on T8 only (%02x), '%s'", on, h1_toast_now());
+        CHECK(ui_seq_mode() == UISQ_POOL && on == 0x80 && strcmp(h1_toast_now(), "JUNO IS ON T8") != 0, "a JUNO of the pool on T7 while it plays: it sounds on T8 only (%02x), '%s'", on, h1_toast_now());
         CHECK(seq_live_pat(3)->trk[6].inst != MACH_JUNO, "and T7 keeps its sound");
     }
     /* stopped, the mutes are those of the pattern on the screen */

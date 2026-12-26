@@ -18,8 +18,13 @@ size_t strlen(const char *s);
 #ifndef GB_BLOCK
 #define GB_BLOCK 64                 /* frames per audio block: 1.45 ms at 44.1 kHz (phase 0 sets the final value) */
 #endif
+#ifndef GB_SR
 #define GB_SR 44100.0f
+#endif
 #define GB_ISR (1.0f / GB_SR)
+#ifndef GB_RO_HOT
+#define GB_RO_HOT
+#endif
 #define GB_PI 3.14159265358979f
 #define GB_TWO_PI 6.28318530717959f
 

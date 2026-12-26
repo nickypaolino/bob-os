@@ -27,14 +27,14 @@ static double rms_db(int a, int b)
 {
     double e = 0;
     int i;
-    for (i = a; i < b && i < nx; i++) e += (double)X[i] * X[i];
+    for (i = a; i < b && i < nx; i++) e += (double)X[i] * (double)X[i];
     return 10.0 * log10(e / (b - a) + 1e-14);
 }
 static double peak_db(void)
 {
     double p = 0;
     int i;
-    for (i = 0; i < nx; i++) p = fmax(p, fabs(X[i]));
+    for (i = 0; i < nx; i++) p = fmax(p, fabs((double)X[i]));
     return 20.0 * log10(p + 1e-9);
 }
 static SeqTrack *T(void) { return &seq_edit_pat(0)->trk[6]; }
@@ -54,7 +54,7 @@ int main(void)
     int a, i, k;
     h1_init(44118); go(4000);
 
-    CHECK(NALGOS(MACH_SYNTH) == SYNTH_COUNT && SYNTH_COUNT == 10, "10 Wave A SYNTH presets (%d)", NALGOS(MACH_SYNTH));
+    CHECK(NALGOS(MACH_SYNTH) == SYNTH_COUNT && SYNTH_COUNT == 20, "20 Wave 2A+2B SYNTH presets (%d)", NALGOS(MACH_SYNTH));
     for (i = 0; i < SYNTH_COUNT; i++)
         for (k = 0; k < i; k++)
             CHECK(strcmp(h1_algo_name(MACH_SYNTH, i), h1_algo_name(MACH_SYNTH, k)) != 0, "%s duplicated", h1_algo_name(MACH_SYNTH, i));
@@ -86,7 +86,7 @@ int main(void)
     }
 
     /* 3-voice polyphony cap on E-Pianos & Organs: holding 4 notes caps at 3 voices cleanly */
-    for (a = SYN_RHODES; a < SYNTH_COUNT; a++) {
+    for (a = SYN_RHODES; a <= SYN_REGGAE_ORG; a++) {
         put(a);
         on(a, 60, 100); on(a, 64, 100); on(a, 67, 100); on(a, 71, 100);
         go(4000);
@@ -96,14 +96,55 @@ int main(void)
         CHECK(h1_silent(), "%s 4-note chord releases cleanly", syn_name(a));
     }
 
-    /* 1-voice chord stabs: pressing a 2nd note replaces cleanly (at most 1 voice on track) */
-    for (a = 0; a < 4; a++) {
+    /* Wave 2A fixes: organ CLICK=0 at launch, sustaining 3-note REGGAE ORG, distinct DUB CHORD vs MIN7 STAB */
+    for (a = SYN_HOUSE_ORGN; a <= SYN_REGGAE_ORG; a++) {
+        put(a);
+        CHECK(seq_live_pat(0)->trk[6].strip.src[1] == 0u, "%s CLICK starts at 0 (%u)", syn_name(a), seq_live_pat(0)->trk[6].strip.src[1]);
+    }
+    {
+        /* REGGAE ORG sustains a 3-note chord past 500 ms (previously died at ~130 ms with SUS=0) */
+        put(SYN_REGGAE_ORG);
+        on(SYN_REGGAE_ORG, 60, 100); go(8000); on(SYN_REGGAE_ORG, 64, 100); go(8000); on(SYN_REGGAE_ORG, 67, 100);
+        nx = 0; keep = 1; go(12000); keep = 0;
+        CHECK(h1_voices_active() == 3u && rms_db(0, 12000) > -38.0, "REGGAE ORG holds 3-note chord (vact=%u, rms=%.1f dB)", h1_voices_active(), rms_db(0, 12000));
+        off(SYN_REGGAE_ORG, 60); off(SYN_REGGAE_ORG, 64); off(SYN_REGGAE_ORG, 67); go(120000);
+        CHECK(h1_silent(), "REGGAE ORG 3-note chord ends silent");
+    }
+    {
+        /* DUB CHORD differs clearly from MIN7 STAB even dry (distinct wave & filter) */
+        double e_diff = 0.0;
+        float a_buf[8000];
+        put(SYN_MIN7_STAB); nx = 0; keep = 1; on(SYN_MIN7_STAB, 60, 100); go(8000); keep = 0;
+        memcpy(a_buf, X, sizeof(a_buf));
+        off(SYN_MIN7_STAB, 60); go(80000);
+        put(SYN_DUB_CHORD); nx = 0; keep = 1; on(SYN_DUB_CHORD, 60, 100); go(8000); keep = 0;
+        for (i = 0; i < 8000; i++) { double d = (double)X[i] - (double)a_buf[i]; e_diff += d * d; }
+        CHECK(sqrt(e_diff / 8000.0) > 0.015, "DUB CHORD sounds clearly distinct from MIN7 STAB (rms diff=%.4f)", sqrt(e_diff / 8000.0));
+        off(SYN_DUB_CHORD, 60); go(80000);
+    }
+
+    /* 1-voice stabs, MACRO, and SY CHIP: pressing a 2nd note stays at most 1 voice on track */
+    for (a = 0; a < SYNTH_COUNT; a++) {
+        if (syn_is_poly(a)) continue;
         put(a);
         on(a, 60, 100); go(2000); on(a, 65, 100); go(4000);
         CHECK(h1_voices_active() <= 1u, "%s stays 1-voice (got %u)", syn_name(a), h1_voices_active());
-        off(a, 60); off(a, 65); go(100000);
-        CHECK(h1_silent(), "%s stab ends silent", syn_name(a));
+        off(a, 60); off(a, 65); go(120000);
+        CHECK(h1_silent(), "%s 1v ends silent", syn_name(a));
     }
+
+    /* MACRO & SY CHIP knob labels and stepped enums */
+    CHECK(!strcmp(h1_src_name(MACH_SYNTH, SYN_MAC_CHORD, 0), "CHORD") &&
+          !strcmp(h1_src_text(MACH_SYNTH, SYN_MAC_CHORD, 0, 0), "OCT") &&
+          !strcmp(h1_src_text(MACH_SYNTH, SYN_MAC_CHORD, 0, 100), "MAJ"), "MACRO CHORD labels");
+    CHECK(!strcmp(h1_src_name(MACH_SYNTH, SYN_MAC_SPEAK, 0), "WORD") &&
+          !strcmp(h1_src_text(MACH_SYNTH, SYN_MAC_SPEAK, 0, 0), "AI") &&
+          !strcmp(h1_src_text(MACH_SYNTH, SYN_MAC_SPEAK, 0, 100), "MAMA"), "MACRO SPEECH labels");
+    CHECK(!strcmp(h1_src_name(MACH_SYNTH, SYN_CHIP_MAJ, 0), "WAVE") &&
+          !strcmp(h1_src_name(MACH_SYNTH, SYN_CHIP_MAJ, 1), "SPEED") &&
+          !strcmp(h1_src_text(MACH_SYNTH, SYN_CHIP_MAJ, 0, 0), "SINE") &&
+          !strcmp(h1_src_text(MACH_SYNTH, SYN_CHIP_MAJ, 1, 0), "1/2") &&
+          !strcmp(h1_src_name(MACH_SYNTH, SYN_CHIP_RESO, 3), "CUTOFF"), "SY CHIP labels");
 
     /* WHEEL organ PERC and ROTOR enum text & step-turn */
     CHECK(!strcmp(h1_src_name(MACH_SYNTH, SYN_GOSPEL, 0), "PERC") && !strcmp(h1_src_name(MACH_SYNTH, SYN_GOSPEL, 3), "ROTOR"), "organ knob names");
@@ -188,7 +229,7 @@ int main(void)
         if (vi >= 0) lv0 = eng_voice_level(vi);
         off(SYN_GOSPEL, 60); go(8000);
         if (vi >= 0) lv1 = eng_voice_level(vi);
-        CHECK(lv0 > 0.5f && lv1 < lv0, "eng_voice_level decays during SYNTH release (%.3f -> %.3f)", lv0, lv1);
+        CHECK(lv0 > 0.5f && lv1 < lv0, "eng_voice_level decays during SYNTH release (%.3f -> %.3f)", (double)lv0, (double)lv1);
         eng_post(EV_PANIC, 0); go(22050);
     }
 
