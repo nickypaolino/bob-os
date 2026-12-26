@@ -109,6 +109,19 @@ int main(void)
         nx = 0; keep = 1; on(a, 36, 127); go(6000); keep = 0; off(a, 36); go(60000); bands();
         CHECK(level(0, 6000) > r + 1.0 || apart(band, ref) > 2.0, "%s: an accent is heard (%.1f dB louder, %.1f dB apart)", nm, level(0, 6000) - r, apart(band, ref));
     }
+    /* FMini-1's have no hiss of their own: what is left above 2 kHz goes with the note, and the longest REL ends too (Nick, a3be9cf) */
+    for (a = BASS_N303; a < NB; a++) {
+        double l[4] = {0}, q = 1 - exp(-6.283185 * 2000 / 44118), s = 0;
+        if (a == BASS_N303 + 12) continue;       /* (MINI WOBBLE opens its filter in the tail) */
+        put(a); T()->strip.amp[1] = 60; seq_commit_pat(0); go(2000);
+        on(a, 33, 100); go(22000); off(a, 33); nx = 0; keep = 1; go(30000); keep = 0;
+        for (i = 0; i < nx; i++) { double y = X[i]; for (k = 0; k < 4; k++) { l[k] += (y - l[k]) * q; y -= l[k]; } if (i >= 26000) s += y * y; }
+        s = 10 * log10(s / (nx - 26000) + 1e-16);
+        CHECK(s < -110.0, "%s: a hiss of %.1f dB under its tail", h1_algo_name(MACH_BASS, a), s);
+        eng_post(EV_PANIC, 0); go(9000);
+    }
+    put(10); T()->strip.amp[1] = 100; seq_commit_pat(0); on(10, 33, 100); go(9000); off(10, 33); go(44118 * 40);
+    CHECK(!eng_voices(), "REL 100 ends");
     /* the knobs: a 303 keeps them among the 303s, any other bass brings its own, and back */
     put(0); T()->strip.src[0] = 77; T()->strip.amp[1] = 33; seq_commit_pat(0);
     put(3); CHECK(T()->strip.src[0] == 77 && T()->strip.amp[1] == 33, "303 to 303 keeps the knobs");

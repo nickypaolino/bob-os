@@ -11,7 +11,7 @@
 #include <string.h>
 f32 fx_sc_gr(void); int fx_test_asleep(void);
 static const uint8_t WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26}, BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
-static const struct { const char *n; int b; } BT[] = {{"HOME",H1_BTN_HOME},{"SEQ",H1_BTN_SEQ},{"SEL",H1_BTN_SEL},{"FX",H1_BTN_FX},{"GLO",H1_BTN_GLO},{"EDIT",H1_BTN_EDIT},{"PLAY",H1_BTN_PLAY},{"SAVE",H1_BTN_SAVE},{"REC",H1_BTN_REC},{"ARP",H1_BTN_ARP},{"OCT-",H1_BTN_OCTDN}};
+static const struct { const char *n; int b; } BT[] = {{"HOME",H1_BTN_HOME},{"SEQ",H1_BTN_SEQ},{"SEL",H1_BTN_SEL},{"FX",H1_BTN_FX},{"GLO",H1_BTN_GLO},{"EDIT",H1_BTN_EDIT},{"PLAY",H1_BTN_PLAY},{"SAVE",H1_BTN_SAVE},{"REC",H1_BTN_REC},{"ARP",H1_BTN_ARP},{"OCT-",H1_BTN_OCTDN},{"OCT+",H1_BTN_OCTUP},{"ENV",H1_BTN_ENV}};
 static int spk=1; static double und; static int vol; static int32_t pcm[2*CTRL]; static uint32_t ms; static int frac, fails, nchk, heldmin, st0;
 /* the flash, for SONGS */
 static uint8_t obj[SQ_STORE_OBJS][SQ_PART_MAX], iob[SQ_PART_MAX]; static int olen[SQ_STORE_OBJS];

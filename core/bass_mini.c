@@ -2,7 +2,9 @@
  * FMini-1's basses (ruppert, GPL-3.0-only, github.com/ruppert/fmini-1 193f47f): its Minimoog voice and its patches as published
  * (third_party/fmini1), and around them the lines of its voice.c and fx.c that play one MONO voice: the loudness envelope, the
  * glide, the LFO, DIST. Whole numbers, blocks of 32. Its patches sound one or two octaves under the key (UP), here a note is the
- * note, as on the 303. */
+ * note, as on the 303.
+ * Its last steps rounded to 12 and 14 bits: a hiss under every note, until the voice was off (Nick, a3be9cf). Here the level and
+ * DIST are the same sums in floats. BV_EXACT 1 builds the original's, to compare with it sample by sample. */
 #include "bass_voice.h"
 #include "drums.h"
 #if defined(__clang__)
@@ -14,6 +16,9 @@
 #define FMINI_HOT __attribute__((noinline)) H1_RAM_DSP
 #define FMINI_RAM                                /* (not const: a table read four times a sample stays out of the flash) */
 #define FMINI_ALL_WAVES 0
+#ifndef BV_EXACT
+#define BV_EXACT 0
+#endif
 #define CTL 32                                  /* (signed: the ramps count on it) */
 #define CTL_LOG2 5
 #define VOICE_FS 24000
@@ -30,7 +35,12 @@ typedef struct {
     voice_t v;
     int16_t p[P_N];
     struct { uint8_t p[FG_SIZE]; } eff[1];
-    int32_t nst[1], mn[1], sm[1][3], lfo_val, lfo_fade, dist_hp, dist_lp1, dist_lp2;
+    int32_t nst[1], mn[1], sm[1][3], lfo_val, lfo_fade;
+#if BV_EXACT
+    int32_t dist_hp, dist_lp1, dist_lp2;
+#else
+    f32 dist_hp, dist_lp1, dist_lp2, *y, amp, damp;          /* y: the block, 1 is one step of 16 bits; its level, 0..32768, and a sample's way */
+#endif
     uint32_t lfo_ph;
     uint8_t mw, frel, sm_ok, pre;
     int32_t at, to, step;                        /* the glide, 1/4096 semitone: the note, where it goes, a block's way */
@@ -45,6 +55,9 @@ _Static_assert(sizeof(track_t) <= DR_STATE_BYTES, "FMini-1's voice fits a track'
 #define FMINI_FREL(t) ((t)->p[P_E4] & 127)
 static const int32_t fmini_nbuf[1][CTL];         /* (no patch here has noise) */
 #define glo_tune_c 0
+#if !BV_EXACT                                    /* (o has 8 bits below the original's; VOICE_FS; its shift of 3) */
+#define FMINI_OUT(i, o, trim) (t->y[i] = (f32)(o) * (f32)(trim) * (t->amp + t->damp * (f32)(i)) * ((f32)VOICE_FS * 8.0f / (256.0f * 4096.0f * 32768.0f * 32768.0f)))
+#endif
 #define inline inline __attribute__((always_inline))              /* (RAM code calls nothing in the flash) */
 #include "../third_party/fmini1/fmini_tables.h"
 #include "../third_party/fmini1/fmini_voice.h"
@@ -138,6 +151,9 @@ void bv_on(void *s, int note, int vel, int slide)
     if (!held) { t->lfo_ph = 0; t->lfo_fade = 0; }
     glide_set(t, t->p[P_GLIDE] != 0);
     if (!v->active) {                            /* from silence: the ladder and the contour from 0 */
+#if !BV_EXACT
+        t->amp = t->damp = 0.0f;
+#endif
         v->env = v->env_out = 0;
         v->s[0] = v->s[1] = v->s[2] = v->s[3] = v->s[4] = v->s[7] = 0;
         if (t->p[P_E1] >= 96) v->s[0] = (noise32(&t->nst[0]) & 0x80000000u) ? 700 * 256 : -700 * 256;     /* it will sing: a nudge to start from */
@@ -162,7 +178,10 @@ H1_INL int32_t env_tick(const int16_t *p, voice_t *v)
         break;
     case 2: v->env += mulq16(sus - v->env, ENV_EXP[p[P_DEC] & 127]); break;
     case 3:
-        v->env -= mulq16(v->env, ENV_EXP[p[P_REL] & 127]);
+        {
+            const int32_t d = mulq16(v->env, ENV_EXP[p[P_REL] & 127]);
+            v->env -= d > 0 || BV_EXACT ? d : 1;        /* (a long REL stood still just above the end: the note never ended) */
+        }
         if (v->env < (1 << 12)) { v->env = 0; v->stage = 0; v->active = 0; }
         break;
     default: v->env = 0; break;
@@ -170,6 +189,35 @@ H1_INL int32_t env_tick(const int16_t *p, voice_t *v)
     return v->env >> 9;
 }
 /* (track_dist, SOFT, its TONE in the middle) */
+#if !BV_EXACT
+H1_INL f32 softclipf(f32 x)                      /* (softclip, its table's lines not rounded) */
+{
+    const f32 a = absf(x) * (1.0f / 256.0f);
+    const int i = a >= 256.0f ? 256 : (int)a;
+    const f32 y = i >= 256 ? (f32)TANH_Q15[256] : (f32)TANH_Q15[i] + (f32)(TANH_Q15[i + 1] - TANH_Q15[i]) * (a - (f32)i);
+    return x < 0.0f ? -y : y;
+}
+H1_INL void dist(track_t *t, f32 *b)
+{
+    const int32_t d = t->p[P_DIST];
+    const f32 g = (f32)(4096 + d * d * 2) * (1.0f / 4096.0f), k = (f32)clamp(32000 - d * 95, 2500, 32500) * (1.0f / 32768.0f),
+              mk = (f32)(30000 - d * 120) * (1.0f / 32768.0f), bias = 2400.0f, b0 = softclipf(bias);
+    f32 hp = t->dist_hp, lp1 = t->dist_lp1, lp2 = t->dist_lp2;
+    int i;
+    if (!d) return;
+    for (i = 0; i < CTL; i++) {
+        f32 x = b[i];
+        hp += (x - hp) * (1.0f / 128.0f);
+        x = clampf(x - hp, -230000.0f, 230000.0f);
+        lp1 += (softclipf(x * g + bias) - b0 - lp1) * k;
+        lp2 += (lp1 - lp2) * k;
+        b[i] = lp2 * mk;
+    }
+    t->dist_hp = absf(hp) < 1.0e-6f ? 0.0f : hp;
+    t->dist_lp1 = absf(lp1) < 1.0e-6f ? 0.0f : lp1;
+    t->dist_lp2 = absf(lp2) < 1.0e-6f ? 0.0f : lp2;
+}
+#else
 H1_INL void dist(track_t *t, int32_t *b)
 {
     const int32_t d = t->p[P_DIST], g = 4096 + d * d * 2, k = clamp(32000 - d * 95, 2500, 32500), mk = 30000 - d * 120, bias = 2400, b0 = softclip(bias);
@@ -187,15 +235,23 @@ H1_INL void dist(track_t *t, int32_t *b)
     }
     t->dist_hp = hp; t->dist_lp1 = lp1; t->dist_lp2 = lp2;
 }
+#endif
 /* (track_render, fmini_block) */
 FMINI_HOT void bv_render(void *s, f32 *out)
 {
     track_t *t = s;
     voice_t *v = &t->v;
     vmod_t m;
-    int32_t b[CTL], env, j;
+    int32_t none[CTL], env, j;
     uint32_t i;
+#if BV_EXACT
+    int32_t *b = none;
     for (i = 0; i < CTL; i++) b[i] = 0;
+#else
+    f32 b[CTL];
+    for (i = 0; i < CTL; i++) b[i] = 0.0f;
+    t->y = b;
+#endif
     t->lfo_ph += LFO_INC[t->p[P_LRATE] & 127];
     for (j = 0; j < 3; j++) {                    /* the knobs' steps glide: 200 ms; silent = there at once */
         const int32_t want = (int32_t)clamp(t->p[P_E0 + j], 0, 127) << 16, d = want - t->sm[0][j];
@@ -212,6 +268,13 @@ FMINI_HOT void bv_render(void *s, f32 *out)
         m.amp1 = mulq15(env, v->vel * 258);
         m.amp0 = v->env_out;
         v->env_out = m.amp1;
+#if !BV_EXACT
+        {
+            const f32 to = (f32)v->env * (f32)(v->vel * 258) * (1.0f / (512.0f * 32768.0f));
+            t->amp += t->damp * (f32)CTL;        /* (where the last block ended) */
+            t->damp = (to - t->amp) * (1.0f / (f32)CTL);
+        }
+#endif
         if (t->at != t->to) {
             const int32_t d = t->to - t->at, st = t->step;
             t->at += d > 0 ? (d < st ? d : st) : (-d < st ? d : -st);
@@ -222,7 +285,7 @@ FMINI_HOT void bv_render(void *s, f32 *out)
             m.pitch16 = q >> 4;
             m.fine = (q & 15) * 2367 / 2560;
             m.cutoff = 0;
-            fmini_render(t, v, b, CTL, &m);
+            fmini_render(t, v, none, CTL, &m);
         }
     }
     t->lfo_val = osc_tri(t->lfo_ph);             /* (after the voice, as there; both patches that move have the triangle) */

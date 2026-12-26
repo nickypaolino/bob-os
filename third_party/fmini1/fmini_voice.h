@@ -2,7 +2,7 @@
  * FMini-1's voice (github.com/ruppert/fmini-1 193f47f, firmware/src/eng_fmini.c and eng_fmini_filter.h, GPL-3.0-only): three
  * oscillators, the mixer and the Minimoog ladder with its contour, word for word, and what it calls from Felucca-Engines
  * (github.com/hugelton/Felucca-Engines, dsp.c, MIT, LICENSE-felucca-engines-MIT). Cut out with bobOS's tools, not edited, but for
- * the waves its basses do not use (FMINI_ALL_WAVES). core/bass_mini.c includes it and gives it one track. */
+ * the waves its basses do not use (FMINI_ALL_WAVES) and one line, marked bobOS: where the voice's sound leaves it (FMINI_OUT). core/bass_mini.c includes it and gives it one track. */
 
 /* ---- Felucca-Engines, dsp.c ---- */
 static inline int32_t mulq15(int32_t a, int32_t b) { return (a * b) >> 15; }
@@ -510,7 +510,12 @@ FMINI_HOT static void fmini_render(track_t *t, voice_t *v, int32_t *out, uint32_
         {   /* voice_amp with amp_at's ramp by its running sum (x = (amp1 - amp0) * i, one add a sample, mod 2^32 as the product) */
             int32_t xr = (int32_t)xa, amp = amp0 + ((xr + ((xr >> 31) & (CTL - 1))) >> CTL_LOG2);
             xa += da;
+#ifdef FMINI_OUT                                 /* bobOS: the same product, not rounded to 1/4096 of full scale */
+            (void)amp;
+            FMINI_OUT(i, o, trim12);
+#else
             out[i] += mulq15(mulq15((((o + 128) >> 8) * trim12) >> 12, amp), VOICE_FS) << (1 + FMINI_LADDER_IN);
+#endif
         }
     }
     v->ph[0] = ph0;
