@@ -2625,7 +2625,10 @@ static void block(f32 *L, f32 *R)
             trk_peak[i] = lv;
         }
 
-        if (rv_cost) H1_FAR(rvb_mix)(L, R);      /* (before PUMP: it ducks SPACE too) */
+        if (rv_cost) {                           /* PUMP up: with the drums, past it. A tail that ducks is gone just where the chord lands */
+            H1_FAR(rvb_mix)(sc_duck ? sc_dl : L, sc_duck ? sc_dr : R);
+            if (sc_duck) sc_used = 1u;
+        }
         peak = H1_FAR(bus_dc)(L, R);
         {
             f32 lv = level_out;

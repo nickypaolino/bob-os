@@ -1,5 +1,5 @@
 /* SPACE, being chosen (core/reverb.c): OFF is as if it was not there, each number sounds, changing number never clicks
- * and leaves nothing of the last one, a silent one sleeps, PUMP ducks it, the page and the sends do what they say. */
+ * and leaves nothing of the last one, a silent one sleeps, PUMP leaves it alone, the page and the sends do what they say. */
 #include "../core/internal.h"
 #include "../core/seq.h"
 #include "../core/ui_seq.h"
@@ -162,15 +162,17 @@ int main(int argc, char **argv)
           }
       }
       CHECK(!over, "every knob anywhere: never over full scale"); }
-    /* PUMP ducks the tail as it does the rest */
-    { double full, ducked; SeqChain *c;
-      for (k = 0; k < 2; k++) {
+    /* PUMP leaves the tail alone (Nick: "the pump kills the reverb") */
+    { double e[2] = {0, 0}, lo = 1e9, hi = 0; SeqChain *c;      /* (the clap's noise is another each time: eight of each) */
+      for (k = 0; k < 16; k++) {
           clap(100); rvb_type = 2;
-          c = seq_chain_work(); c->sc[0] = k ? 100 : 0; c->sc[1] = 0; seq_chain_commit();
+          c = seq_chain_work(); c->sc[0] = k & 1 ? 100 : 0; c->sc[1] = 0; seq_chain_commit();
           seq_play(1); turn(20); hit(); turn(90); turn(86);
-          if (k) ducked = en; else full = en;
+          e[k & 1] += en;
+          if (!(k & 1)) { if (en < lo) lo = en; if (en > hi) hi = en; }
       }
-      CHECK(ducked < full * 0.8, "PUMP ducks SPACE"); }
+      printf("  PUMP 100: the tail is %+.2f dB (without PUMP they differ by %.2f dB)\n", 10.0 * log10(e[1] / e[0]), 10.0 * log10(hi / lo));
+      CHECK(fabs(10.0 * log10(e[1] / e[0])) < 0.5, "PUMP leaves SPACE alone"); }
     /* a step's lock sends, its neighbours do not */
     { double with, without; SeqPat *p;
       for (k = 0; k < 2; k++) {

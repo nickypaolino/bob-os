@@ -108,7 +108,7 @@ int main(void)
     h1_init(44118); wait_ms(500);
     for (i = 0; i < 5; i++) btn(H1_BTN_GLO);
     CHECK(ui_page() == PG_RESET && opt[OPT_MAXVOL] == 3, "RST says MAX VOL 70%%");
-    btn(H1_BTN_HOME); h1_button(H1_BTN_GLO, 1); wait_ms(60); btn(H1_BTN_EDIT); CHECK(!strncmp(h1_toast_now(), "PERF O", 6), "GLO + EDIT turns PERF (%s)", h1_toast_now()); h1_button(H1_BTN_GLO, 0); wait_ms(60);
+    btn(H1_BTN_HOME); h1_button(H1_BTN_GLO, 1); wait_ms(60); { int was = ui_perf_on(); btn(H1_BTN_EDIT); CHECK(ui_perf_on() != was && strncmp(h1_toast_now(), "PERF", 4), "GLO + EDIT turns PERF, no toast (%s)", h1_toast_now()); } h1_button(H1_BTN_GLO, 0); wait_ms(60);
     for (i = 0; i < 8; i++) { key(BK[i]); CHECK(hit(WK[0]) > 0.005, "BK%d, W1 is heard (%.4f)", i + 1, pk); }
     CHECK(is(MACH_JUNO, "A68 SYNTH PAD"), "BK8 is the JUNO");
     for (i = 0; i < 4; i++) h1_key(WK[2 * i], 1);

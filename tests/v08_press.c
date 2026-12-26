@@ -57,7 +57,7 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
     else if(!strncmp(t,"?page",5)) ck(code,t,ui_page()==x,ui_page());
     else if(!strcmp(t,"?sends")) { const SeqPat*s=seq_live_pat(seq_cur_pat()); ck(code,t,s->trk[1].rev_send==100&&s->trk[4].rev_send==100&&s->trk[7].rev_send==100,0); }
     else if(!strcmp(t,"?asleep")) ck(code,t,fx_test_asleep(),0);
-    else if(!strncmp(t,"?perf",5)) ck(code,t,!strcmp(h1_toast_now(),x?"PERF ON":"PERF OFF"),0);
+    else if(!strncmp(t,"?perf",5)) ck(code,t,ui_perf_on()==x&&strncmp(h1_toast_now(),"PERF",4),ui_perf_on());
     else if(!strncmp(t,"?chrm",5)) ck(code,t,ui_seq_chromatic()==x&&!strcmp(h1_toast_now(),"CHRM ON"),ui_seq_chromatic());
     else if(!strncmp(t,"?held",5)) ck(code,t,heldmin==atoi(strchr(a,',')+1),heldmin);
     else if(!strncmp(t,"?steps",6)) ck(code,t,steps(3)==st0,steps(3));

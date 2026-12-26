@@ -1004,7 +1004,7 @@ static void draw_chain(const UiSeqView *v)
     draw_strip4("SLOT", s0, "PAT", s1, "REP", s2, "MODE", s3);
 }
 
-static const char *const FX_PILLS[4] = {"PUMP", "MASTER", "SPACE", "FILTER"};
+static const char *const FX_PILLS[4] = {"PUMP", "MASTER", "VERB", "FILTER"};
 static const char *const HPF_LBL[5]  = {"OFF", "60HZ", "90HZ", "120HZ", "160HZ"};
 static const char *const SC_CURVE_LBL[4] = {"SOFT", "PUNCH", "HARD", "FLAT"};
 

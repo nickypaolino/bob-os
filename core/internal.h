@@ -446,6 +446,7 @@ int scale_snap(int note);
 void ui_init(void);
 void ui_frame(uint32_t now_ms);
 int ui_page(void);
+int ui_perf_on(void);
 int ui_reset_armed(void);
 void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur);
 int ui_seq_note_held(int part, int trk, int note);

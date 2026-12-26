@@ -84,6 +84,7 @@ const PageDef pages[NPAGE] = {
 #endif
 
 static uint8_t reset_pick, perf_on;
+int ui_perf_on(void) { return perf_on; }          /* (the tests) */
 static const uint8_t FX_SLOT[4] = {3, 0, 2, 1};
 
 static int active_inst(void) { return seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u].inst; }
@@ -849,8 +850,7 @@ SMALL void h1_button(int btn, int down)
         perf_on ^= 1;
         btn_fired[H1_BTN_GLO] = 1;
         btn_fired[H1_BTN_EDIT] = 1;
-        toast(perf_on ? "PERF ON" : "PERF OFF", 0, 0, 0);
-        return;
+        return;                                  /* (no toast: the numbers come and go) */
     }
 
     /* Instant 0 ms HOME navigation from SEQ (V07 D7) */
@@ -1327,13 +1327,17 @@ static APART void build_palette(void)
 /* ---- Drawing -------------------------------------------------------------------------- */
 SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
-    f32 pw = 232.0f / (f32)n;
+    f32 pw = 232.0f / (f32)n, size = 12.5f;
     int i;
+    for (i = 0; i < n; i++) {                    /* one size for the row: the one its widest name fits in */
+        f32 w = g_text_w(tabs[i], 12.5f);
+        if (w > pw - 4.0f) size = minf(size, 12.5f * (pw - 4.0f) / w);
+    }
     /* Unified Zone-2 divider line strictly at y = 44 (y=27 + 17) — zero jump when toasts appear! */
     g_rect(4.0f, y + 17.0f, 232.0f, 1.0f, 0.28f);
     for (i = 0; i < n; i++) {
         f32 x = 4.0f + (f32)i * pw, cx = x + pw * 0.5f;
-        fit_text(cx, y - 1.5f, tabs[i], 12.5f, pw - 4.0f, i == cur ? 1.0f : 0.48f);
+        fit_text(cx, y - 1.5f + (12.5f - size) * 0.5f, tabs[i], size, pw, i == cur ? 1.0f : 0.48f);
         if (i == cur)
             g_rect(x + 3.0f, y + 14.0f, pw - 6.0f, 3.0f, 1.0f);
     }
@@ -1417,7 +1421,7 @@ static SMALL void draw_volume(void)
 static SMALL void draw_page(void)
 {
     static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
-    static const char *const SPACE_TABS[4] = {"PUMP", "MASTER", "SPACE", "FILTER"};
+    static const char *const SPACE_TABS[4] = {"PUMP", "MASTER", "VERB", "FILTER"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
     static const char *const ARP_TABS[2]  = {"ARP", "KEYS"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
