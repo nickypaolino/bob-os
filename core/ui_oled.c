@@ -11,7 +11,7 @@
  *   - ZERO bare <math.h>, ZERO unsupported glyphs ('[', ']', '*', '(', ')'), 0-KB idle SPI! */
 #include "internal.h"
 #include "drums.h"
-#include "bass_slp.h"
+#include "bass_voice.h"
 #include "dsp.h"
 #include "seq.h"
 #include "ui_seq.h"
@@ -230,11 +230,6 @@ SMALL static f32 curve_303(f32 u, f32 cut, f32 res)
     return clampf((d <= 0.0f ? 0.56f : 0.56f / (1.0f + d * d * 32.0f)) + res * 0.42f / (1.0f + d * d * 175.0f), 0.0f, 1.0f);
 }
 
-/* DIRT and FBACK beside it: overtones over the cutoff, higher while the note sounds */
-SMALL static f32 dirt_303(f32 u, f32 dirt, f32 swing)
-{
-    return dirt * (0.14f + 0.40f * swing) * (1.0f - 0.65f * u) * (0.5f + 0.5f * tsin(u * 7.0f));
-}
 
 /* ---- Zone 3: Locked Elektron 3D Flagship & Studio Scope Canvases (M1..M8) ------------- */
 static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_trk)
@@ -498,30 +493,10 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
         }
 
-    } else if (inst == MACH_BASS && !BASS_IS_303(algo) && !(bslp_peak(algo - BASS_N303) & 3)) {
-        /* A deep sine has no filter to see: its wave. PUNCH squeezes the start (the pitch falls in), DIRT flattens the tops
-         * (CUTOFF rounds them again), DECAY is how long it stays, or SUS how high */
-        const f32 dirt = vis->k[1] * (0.25f + 0.75f * vis->k[0]), punch = 2.0f * vis->k[2] - 1.0f, k4 = vis->k[3];
-        const int dec = bslp_knob_of(algo - BASS_N303, 0) == 3;
-        const f32 ampw = (bh * 0.5f - 8.0f) * (0.72f + 0.28f * vu);
-        f32 ph = 0.0f, px = 0.0f, py = cy;
-        tick_anim(vis, active_trk, vu, 1.0f);
-        g_rect(bx + 4.0f, cy, bw - 8.0f, 1.0f, 0.13f);
-        for (i = 0; i <= 96; i++) {
-            const f32 u = (f32)i * (1.0f / 96.0f), e = exp2fx(-u * (dec ? 9.0f - 8.4f * k4 : 7.0f));
-            const f32 y = clampf(tsin(ph) * (1.0f + 4.0f * dirt * dirt), -1.0f, 1.0f) * (dec ? e : k4 + (1.0f - k4) * e);
-            const f32 gx = bx + 6.0f + u * (bw - 12.0f), gy = cy - y * ampw;
-            if (i > 0) g_line(px, py, gx, gy, 2.3f, 0.62f + 0.38f * vu);
-            px = gx; py = gy;
-            ph += (5.0f / 96.0f) * (1.0f + punch * (punch > 0.0f ? 1.6f : 0.7f) * exp2fx(-u * 7.0f));
-        }
-
     } else if (inst == MACH_BASS) {
         /* LOCKED Studio Scope: Pro FabFilter 18 dB Diode / 24 dB Moog Analyzer + Live Spectrum! */
-        const int kn = BASS_IS_303(algo) ? 3 : bslp_peak(algo - BASS_N303);     /* which of RESO and ENVMOD it has */
-        f32 cut = vis->k[0], res = kn & 1 ? vis->k[1] : 0.0f, emod = BASS_IS_303(algo) ? vis->k[2] : 2.0f * vis->k[2] - 1.0f;     /* (SLOOP's goes down too; PUNCH, the pitch, dives with the note) */
-        const f32 dirt = kn & 4 ? vis->k[1] : 0.0f;              /* overtones over the cutoff */
-        const f32 fall = !BASS_IS_303(algo) && bslp_knob_of(algo - BASS_N303, 0) == 3 ? 11.0f - 9.5f * vis->k[3] : 6.5f;   /* DECAY */
+        const f32 cut = vis->k[0], res = vis->k[1], emod = vis->k[2];
+        const f32 fall = !BASS_IS_303(algo) && bv_knob_of(algo - BASS_N303, 0) == 3 ? 11.0f - 9.5f * vis->k[3] : 6.5f;   /* DECAY */
         static f32 swing;                        /* ENVMOD opens it with the note, eased: up in 40 ms, back in 150 */
         f32 cut_live;
         f32 px = 0.0f, py = flr;
@@ -532,7 +507,6 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         /* Live passband spectrum bars pulsing cleanly underneath the filter curve */
         for (i = 0; i < 28; i++) {
             f32 ub = (f32)i * (1.0f / 28.0f), h = minf(curve_303(ub, cut_live, res), curve_303(ub + 0.0205f, cut_live, res));
-            h = maxf(h, dirt_303(ub, dirt, swing));
             h = h * (0.25f + 0.75f * vu) * (0.68f + 0.32f * tsin(anim_t * 3.0f + (f32)i * 0.21f)) * (bh - 18.0f) - 3.0f;
             if (h > 1.5f) g_rect(bx + 6.0f + ub * (bw - 12.0f), flr - h, 4.5f, h, 0.24f);
         }
@@ -540,7 +514,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         for (i = 0; i <= 54; i++) {
             f32 u = (f32)i * (1.0f / 54.0f);
             f32 gx = bx + 6.0f + u * (bw - 12.0f);
-            f32 gy = flr - maxf(curve_303(u, cut_live, res), dirt_303(u, dirt, swing)) * (bh - 18.0f);
+            f32 gy = flr - curve_303(u, cut_live, res) * (bh - 18.0f);
             if (i > 0) g_line(px, py, gx, gy, 2.3f, 1.0f);
             px = gx; py = gy;
         }

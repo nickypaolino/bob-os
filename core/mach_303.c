@@ -1,9 +1,9 @@
-/* BASS: a track's one bass voice. Sounds 1..6 are the 303, the rest SLOOP's basses (bass_slp.c), on the same knobs.
+/* BASS: a track's one bass voice. Sounds 1..6 are the 303, the rest FMini-1's (bass_mini.c), on the same knobs.
  * The 303: X0X's TB-303 (Charles Vestal, GPL-3.0-only; from Robin Schmidt's Open303, MIT, with schwung-303's Soft and RAT
  * drive), as published: third_party/x0x/bass303.c. This file sets his twelve pots from bobOS's panel, passes on notes,
  * slides and accents, and copies his output. One voice a track; its state is the track's (drums.h). */
 #include "drums.h"
-#include "bass_slp.h"
+#include "bass_voice.h"
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wshadow"
@@ -81,28 +81,27 @@ static void b303_hit(int t, int note, int accent, int slide)
 /* a silent 303 runs on, its oscillator and its envelopes, as in X0X */
 void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 
-/* SLOOP's basses: whose state it is, and how loud each is against the 303: by ear at a quiet level (A-weighted, notes 36 and 48,
- * headphones and speaker), not by energy, which makes a sine far too quiet. The deep ones stay a little under: they peak below the kick */
-static const DrumAlgo bslp_mark = {.name = "SLOOP", .gain = 1.0f};
-static const f32 BG[BSLP_N] = {
-    5.02f, 3.74f, 6.29f, 5.43f, 5.48f, 2.78f, 3.71f, 3.20f, 3.01f, 2.95f, 4.01f, 3.57f, 3.29f, 5.24f};
+/* FMini-1's basses: whose state it is, and how loud each is: at one level (BS.1770), the ones Nick wanted in front of the JUNO
+ * more (his scores of 2026-12-26) */
+static const DrumAlgo bv_mark = {.name = "FMINI", .gain = 1.0f};
+static const f32 BG[BV_N] = {1.88f, 1.30f, 1.03f, 2.48f, 3.47f, 3.47f, 2.48f, 1.22f, 3.76f, 2.26f, 3.27f, 2.13f, 2.43f};
 
-const DrumAlgo *bass_mark(int algo) { return BASS_IS_303(algo) ? &b303_mark : &bslp_mark; }
-int bass_same(int t, int algo) { return BASS_IS_303(algo) || bslp_preset(dr_state(t)) == algo - BASS_N303; }     /* (its mark fits) */
+const DrumAlgo *bass_mark(int algo) { return BASS_IS_303(algo) ? &b303_mark : &bv_mark; }
+int bass_same(int t, int algo) { return BASS_IS_303(algo) || bv_preset(dr_state(t)) == algo - BASS_N303; }     /* (its mark fits) */
 H1_RAM_DSP void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
 {
     if (BASS_IS_303(algo)) b303_panel(t, k, a, algo, bend);
-    else bslp_panel(H1_FAR(dr_state)(t), k, a, bend);
+    else bv_panel(H1_FAR(dr_state)(t), k, a, bend);
 }
 void bass_open(int t, int ringing, int algo)
 {
     if (BASS_IS_303(algo)) { b303_open(t, ringing); return; }
-    if (dr_take(t, &bslp_mark, ringing) || !bass_same(t, algo)) bslp_open(dr_state(t), algo - BASS_N303);
+    if (dr_take(t, &bv_mark, ringing) || !bass_same(t, algo)) bv_open(dr_state(t), algo - BASS_N303);
 }
 void bass_hit(int t, int note, int vel, int slide, int algo)
 {
     if (BASS_IS_303(algo)) b303_hit(t, note, vel >= 115, slide);
-    else bslp_on(dr_state(t), note, (f32)vel * (1.0f / 127.0f), slide);
+    else bv_on(dr_state(t), note, vel, slide);
 }
 
 static void b303_block(const Blk *b) { (void)b; }
@@ -112,12 +111,12 @@ static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
     st303_t *s = (st303_t *)dr_state(v->trk & 7);
     (void)b;
     if (!BASS_IS_303(v->sample)) {
-        const f32 g = BG[(v->sample - BASS_N303) % BSLP_N];
+        const f32 g = BG[(v->sample - BASS_N303) % BV_N];
         int i;
-        if (!v->gate) bslp_off(s);
-        H1_FAR(bslp_render)(s, out);
+        if (!v->gate) bv_off(s);
+        H1_FAR(bv_render)(s, out);
         for (i = 0; i < n; i++) out[i] *= g;
-        if (bslp_done(s)) dr_ended(v);
+        if (bv_done(s)) dr_ended(v);
         return;
     }
     if (!v->gate) bass303_note_off(&s->b);

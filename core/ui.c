@@ -12,7 +12,7 @@
 #include "ui_seq.h"
 #include "drums.h"
 #include "juno.h"
-#include "bass_slp.h"
+#include "bass_voice.h"
 #include "reverb.h"
 
 void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 intro, f32 dt);
@@ -92,7 +92,7 @@ static int active_inst(void) { return seq_live_pat(ui_seq_pat())->trk[st.active_
 /* AMP on a drum: K3 is what DRIVE sounds like. On the 303: his ACCENT, ACCENT DECAY, SLIDE and DRIVE. */
 static const ParamDef AMP_DRUM_TYPE = {"TYPE", PK_ENUM, 6, 0, 0, dr_dist_name};
 static const ParamDef AMP_303[3] = {{"ACCENT", PK_PCT, 100, 0, 0, 0}, {"A.DEC", PK_PCT, 100, 0, 0, 0}, {"SLIDE", PK_PCT, 100, 0, 0, 0}};
-static const ParamDef AMP_BASS[3] = {{"SUS", PK_PCT, 100, 0, 0, 0}, {"REL", PK_PCT, 100, 0, 0, 0}, {"DEC", PK_PCT, 100, 0, 0, 0}};     /* SLOOP's (SUB BASS: DEC), then SLIDE and DRIVE */
+static const ParamDef AMP_BASS[2] = {{"SUS", PK_PCT, 100, 0, 0, 0}, {"REL", PK_PCT, 100, 0, 0, 0}};     /* FMini-1's, then SLIDE and DRIVE as the 303's */
 
 /* The JUNO's own panel: its high-pass switch, its envelope */
 static const ParamDef FLTR_HPF = {"HPF", PK_ENUM, 3, 0, 0, juno_hpf_name};
@@ -111,7 +111,7 @@ SMALL const ParamDef *page_param(int pg, int i)
         if (in == MACH_BASS) {
             int a = seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u].algo;
             if (BASS_IS_303(a) || (i & 3) == 2) return &AMP_303[i & 3];
-            return &AMP_BASS[(i & 3) ? 1 : bslp_knob_of(a - BASS_N303, 0) == 4 ? 2 : 0];
+            return &AMP_BASS[i & 1];
         }
         if (DR_IS(in) && (i & 3) == DR_AMP_TYPE) return &AMP_DRUM_TYPE;
     }
@@ -1492,10 +1492,9 @@ static SMALL void draw_page(void)
         int sus = AMP_IS_STRIP;
         if (tr->inst == MACH_BASS && BASS_IS_303(tr->algo)) sus = AMP_IS_303;
         else if (tr->inst == MACH_BASS) {
-            int d = bslp_knob_of(tr->algo - BASS_N303, 0), s = bslp_knob_of(tr->algo - BASS_N303, 1);
             uint8_t rel = ts.amp[1];
-            sus = s == 4 ? ts.amp[0] : ts.src[3];
-            ts.amp[1] = d == 4 ? ts.amp[0] : d == 3 ? ts.src[3] : 50;
+            sus = ts.amp[0];
+            ts.amp[1] = bv_knob_of(tr->algo - BASS_N303, 0) == 3 ? ts.src[3] : 50;
             ts.amp[0] = 0; ts.amp[2] = rel;
         }
         else if (DR_IS(tr->inst)) ts.amp[2] = 20;

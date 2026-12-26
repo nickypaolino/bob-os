@@ -13,13 +13,13 @@ typedef enum MachineId {
     MACH_CYMBAL,
     MACH_TOM,
     MACH_PERC,
-    MACH_BASS,         /* M8: X0X's 303, then SLOOP's basses (mach_303.c) */
+    MACH_BASS,         /* M8: X0X's 303, then FMini-1's basses (mach_303.c) */
     MACH_JUNO,         /* M9: fm-106's Juno-106 with its 128 factory patches (juno.h) */
     MACH_COUNT         /* 10 */
 } MachineId;
 
 #define BASS_N303 6              /* MACH_BASS: sounds 0..5 are the 303 */
-#define BASS_NSLP 14             /* and the next ones SLOOP's (bass_slp.h) */
+#define BASS_NVOX 13             /* and the next ones FMini-1's (bass_voice.h) */
 #define BASS_IS_303(algo) ((uint32_t)(algo) < BASS_N303)
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
 #define DR_IS(inst) ((uint32_t)(inst) - (uint32_t)MACH_KICK < (uint32_t)DR_NENG)

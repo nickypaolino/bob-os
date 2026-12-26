@@ -2134,7 +2134,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    return inst == MACH_BASS ? (BASS_IS_303(algo) ? C303[algo] : 4u) : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
+    return inst == MACH_BASS ? (BASS_IS_303(algo) ? C303[algo] : 8u) : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
 }
 static APART uint8_t jpend_cost(void)
 {

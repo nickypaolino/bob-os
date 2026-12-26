@@ -26,7 +26,7 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
     {MACH_HATS,      1, 74},                     /* 909 OPEN */
     {MACH_BASS,  0, 82},                     /* SAW RAT */
-    {MACH_BASS,     13, 82},                     /* MONO BASS */
+    {MACH_BASS,     10, 82},                     /* MOOG BASS */
     {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
     {MACH_JUNO,      0, 76},                     /* A68 SYNTH PAD */
 };

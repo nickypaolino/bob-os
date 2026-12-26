@@ -1,7 +1,6 @@
 /* BOB-OS V08 drums: the seven banks, and what they share: the hit, the drive stage, the level. drums.h says how it fits
  * together; the sounds are the dr_*.c adapters' (other people's published DSP, third_party/). */
 #include "drums.h"
-#include "bass_slp.h"
 
 /* a knob: its range in the source's units, and the source's own value, which is where the panel starts */
 #define K(nm, id, lo, mid, hi) {nm, id, lo, mid, hi, (uint8_t)((((mid) - (lo)) * 200 + ((hi) - (lo))) / (2 * ((hi) - (lo))))}
@@ -146,7 +145,6 @@ SMALL void dr_init(void)
     for (i = 0; i < sizeof dtrk; i++) p[i] = 0;
     dr_x0x_init();
     dr_hort_init();
-    bslp_init();
 }
 /* after the block's notes, before its voices */
 void dr_block_begin(int n)

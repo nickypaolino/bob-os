@@ -5,7 +5,7 @@
 #include "seq.h"
 #include "drums.h"
 #include "juno.h"
-#include "bass_slp.h"
+#include "bass_voice.h"
 
 /* Legacy 14-instrument (v10/v11, post-BARD removal) -> V08 9-machine mapping (Section 4.2):
  *  0 COZY   -> JUNO      | 1 ORBIT  -> JUNO      | 2 KOI    -> JUNO | 3 HAUNT -> JUNO
@@ -43,8 +43,8 @@ SMALL void strip_algo(TrackStrip *ts, int inst, int algo, int from)
     else if (inst == MACH_JUNO) juno_strip(ts, algo);
     else if (inst == MACH_BASS && !(BASS_IS_303(algo) && BASS_IS_303(from)))
         for (k = 0; k < 4; k++) {
-            ts->src[k] = BASS_IS_303(algo) ? insts[inst]->def.knob0[k] : (uint8_t)bslp_def(algo - BASS_N303, k);
-            ts->amp[k] = BASS_IS_303(algo) ? mach_meta[inst].def_amp[k] : (uint8_t)bslp_def(algo - BASS_N303, k + 4);
+            ts->src[k] = BASS_IS_303(algo) ? insts[inst]->def.knob0[k] : (uint8_t)bv_def(algo - BASS_N303, k);
+            ts->amp[k] = BASS_IS_303(algo) ? mach_meta[inst].def_amp[k] : (uint8_t)bv_def(algo - BASS_N303, k + 4);
         }
 }
 
@@ -336,7 +336,7 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
     static const char *const SCW[4] = {"TUNE", "DETUNE", "SUB", "BIT"};
     if (inst == MACH_DT_SMP && dtsmp_sample_is_scw(algo)) return SCW[k & 3];
     if (DR_IS(inst)) return dr_knob_name(inst, algo, k);
-    if (inst == MACH_BASS && !BASS_IS_303(algo)) return bslp_knob_name(algo - BASS_N303, k & 3);
+    if (inst == MACH_BASS && !BASS_IS_303(algo)) return bv_knob_name(algo - BASS_N303, k & 3);
     return insts[inst < NINST ? inst : 0]->knob[k & 3];
 }
 
@@ -344,7 +344,6 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
 SMALL const char *h1_src_text(int inst, int algo, int k, int v)
 {
     if (inst == MACH_JUNO && k == 3) return juno_chorus_name[juno_chorus_of(v)];
-    if (inst == MACH_BASS && !BASS_IS_303(algo)) return bslp_text(imin(algo - BASS_N303, BSLP_N - 1), k, v);
     k = h1_src_amp(inst, algo, k);
     return k == DR_AMP_TYPE ? dr_dist_name[iclamp(v, 0, 6)] : k == 1 && v >= 95 ? "INF" : "";
 }
@@ -378,7 +377,7 @@ SMALL const char *h1_algo_name(int inst, int a)
     if (inst == MACH_JUNO)
         return juno_name(a);
     if (inst == MACH_BASS && !BASS_IS_303(a))
-        return bslp_name[a - BASS_N303];
+        return bv_name[a - BASS_N303];
     return insts[inst]->algo[a];
 }
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }

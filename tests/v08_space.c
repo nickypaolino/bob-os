@@ -134,10 +134,10 @@ int main(int argc, char **argv)
           printf("  SPRING RATE %d: %d turns in 24 s, %.1f dB\n", AT[k], turns[k], 10 * log10(hi / (lo + 1e-20)));
       }
       CHECK(turns[0] < turns[1] && turns[1] * 4 < turns[2], "RATE: from slow to fast"); }
-    /* a bass's return does not lean to one side: SUB BASS, 20 notes, with VERB less without (Nick heard them louder on the right) */
+    /* a bass's return does not lean to one side: SUB SINE, 20 notes, with VERB less without (Nick heard them louder on the right) */
     fflush(stdout);
     if (!(k = fork())) {
-        static float dry[2][25600]; int note, ty, bad = 0; double sq[RVB_NTYPE] = {0};
+        static float dry[2][25600]; int note, ty, bad = 0; double sq[RVB_NTYPE] = {0}, all[RVB_NTYPE][2] = {{0}};
         for (note = 29; note < 49; note++) for (ty = 0; ty < RVB_NTYPE; ty++) {
             double e[2] = {0, 0};
             h1_init(44118); { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, 8); p->trk[4].rev_send = 100; seq_commit_pat(0); }
@@ -145,9 +145,13 @@ int main(int argc, char **argv)
             for (i = 0; i < 100; i++) { h1_render(pcm, 256); for (t = 0; t < 512; t++) {
                 const float x = (float)pcm[t] / 8388608.0f;
                 if (!ty) dry[t & 1][i * 256 + t / 2] = x; else { double d = x - dry[t & 1][i * 256 + t / 2]; e[t & 1] += d * d; } } }
-            if (ty) { double d = 10 * log10((e[0] + 1e-15) / (e[1] + 1e-15)); sq[ty] += d * d / 20; if (e[0] < 1e-9) bad++; }
+            if (ty) { double d = 10 * log10((e[0] + 1e-15) / (e[1] + 1e-15)); sq[ty] += d * d / 20; all[ty][0] += e[0]; all[ty][1] += e[1]; if (e[0] < 1e-9) bad++; }
         }
-        for (ty = 1; ty < RVB_NTYPE; ty++) { printf("  %d: SUB BASS's return leans by %.1f dB (rms of 20 notes)\n", ty, sqrt(sq[ty])); bad += sq[ty] > 2.25; }
+        for (ty = 1; ty < RVB_NTYPE; ty++) {                 /* (a sine's returns differ a little note by note; all of them together do not lean) */
+            const double lean = 10 * log10(all[ty][0] / all[ty][1]);
+            printf("  %d: SUB SINE's return leans by %.1f dB a note (rms of 20), %.2f dB all together\n", ty, sqrt(sq[ty]), lean);
+            bad += fabs(lean) > 1.0 || sq[ty] > 7.0;
+        }
         fflush(stdout);
         _exit(bad != 0); }
     { int st = 1; waitpid(k, &st, 0); CHECK(st == 0, "a bass's return stays in the middle"); }
