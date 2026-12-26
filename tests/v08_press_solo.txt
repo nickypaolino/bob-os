@@ -1,0 +1,26 @@
+1A VOL:0 SPK ?stop
+1B GLO GLO GLO GLO GLO ?stop
+1C SEQ SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?loud
+2A HOME MUTE:5 WAIT:300 ?gone:5 ?dark:5
+2B SOLO:5 WAIT:3000 ?only:5 ?hears:5 ?lit:5 ?dark:1
+2C SOLO:1 WAIT:3000 ?only:1 ?hears:1
+2D MUTE:5 WAIT:300 ?all ?hears:5 ?lit:2
+2E HOME FX FX FX FX ?page:13 MUTE:5 WAIT:300 ?gone:5 ?dark:5
+2F MUTE:5 WAIT:300 ?hears:5 ?lit:5
+2G ?all ?loud
+2H HOME SEL W9 WAIT:300 ?all ?loud
+2I BK11 ?chrm:1
+2J BK11 ?chrmoff
+3A HOME BK8 SEQ REC REC ?rec:2
+3B ARP ?rec:2 REC ?rec:0
+3C HOME BK8 ALGO:20 ?play:D ?loud
+3D PLAY ?stop VOL:0
+4A ?stop HP SEQ SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud
+4B HOME SOLO:1 WAIT:3000 ?only:1
+4C FX FX ?rumble:0 ?under K3>100% WAIT:2000 ?rumble:100 ?rumbles:8
+4D SOLO:1 WAIT:3000 ?all ?loud
+4E K3<0% WAIT:2000 ?under K3>100% WAIT:2000 ?rumbles:6
+4F PLAY VOL:0 ?stop SPK
+5A DOWN:GLO EDIT UP:GLO ?perf:1 SEQ SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?rumble:100 ?loud
+5B HOME FX FX K3<0% WAIT:2000 ?under K3>100% WAIT:2000 ?rumbles:2
+5C PLAY ?stop DOWN:GLO EDIT UP:GLO ?perf:0

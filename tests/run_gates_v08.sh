@@ -57,6 +57,7 @@ wait
 "$B/v08_nick"
 "$B/v08_press" tests/v08_press.txt
 "$B/v08_press" tests/v08_press_lowend.txt
+"$B/v08_press" tests/v08_press_solo.txt
 
 echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
 python3 - "$PNG_DIR" <<'PY'
