@@ -127,6 +127,17 @@ int main(void)
         }
         CHECK(level(0, 20000) > -60 && apart(own, band) < 0.3, "MONO BASS borrowed on the 303's track is MONO BASS (%.2f dB apart)", apart(own, band));
     }
+    /* the track gets another machine while a note is still in the queue: the bass is asked for a sound number it has not */
+    for (k = 0; k < 256; k += 5) {
+        SeqPat *p;
+        int inst = k < SMP_COUNT ? MACH_DT_SMP : MACH_JUNO, part = k < SMP_COUNT ? k : k & 127;
+        put(k % NB);
+        on(k % NB, 36, 100);
+        p = seq_edit_pat(0); seq_track_set_inst(p, 4, (uint8_t)inst, (uint8_t)part); seq_commit_pat(0);
+        nx = 0; keep = 1; go(4000); keep = 0;
+        CHECK(peak() < 0.0, "a bass note with sound %d still in the queue", part);
+        eng_post(EV_PANIC, 0); go(3000);
+    }
     printf("v08_bass: %d checks, %d failed\n", checks, fails);
     return fails != 0;
 }

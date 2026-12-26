@@ -38,6 +38,7 @@ SMALL uint8_t v08_migrate_inst(uint8_t old_inst)
 SMALL void strip_algo(TrackStrip *ts, int inst, int algo, int from)
 {
     int k;
+    if (inst == MACH_BASS && (algo < 0 || algo >= NALGOS(inst))) algo = 0;
     if (DR_IS(inst)) dr_strip_default(ts, inst, algo);
     else if (inst == MACH_JUNO) juno_strip(ts, algo);
     else if (inst == MACH_BASS && !(BASS_IS_303(algo) && BASS_IS_303(from)))

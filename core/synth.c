@@ -555,6 +555,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
 
     if (note < 0 || note > 127 || inst < 0 || inst >= NINST)
         return;
+    if (sample < 0 || sample >= NALGOS(inst)) sample = 0;    /* the track got another machine while the note was in the queue */
     if (seq != V_SEQ && sq_paused)
         sq_paused = 0;
     if (t == 0)
