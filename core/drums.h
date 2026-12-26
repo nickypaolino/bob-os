@@ -76,6 +76,10 @@ void dr_render(Voice *v, const Blk *b, f32 *out, int n);
 int dr_same(int t, int inst, int algo);                      /* the track's drum is this one: a hit lands on it */
 int dr_cont(int inst, int algo);                             /* DRF_CONT */
 /* A track's state holds a drum or a bass (mach_303.c), one at a time. */
+/* While the sequencer plays, a drum struck by hand sounds beside its track's pattern, in a place of its own (one for all tracks) */
+#define DR_HAND NTRK
+#define VH_HAND 2u                                           /* Voice.flags2 of a drum: it is there */
+#define DR_PLACE(v) ((v)->flags2 & VH_HAND ? DR_HAND : (v)->trk & 7)
 void *dr_state(int t);
 int dr_take(int t, const DrumAlgo *a, int ringing);          /* before a hit: 1 = the state is new (zeroed) */
 void dr_ended(Voice *v);                                     /* from a render: silent, the voice may go */

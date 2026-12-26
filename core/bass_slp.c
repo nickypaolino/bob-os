@@ -119,7 +119,7 @@ static const KSet KREST[3] = {{SP_REL, "REL"}, {SP_GLIDE, "SLIDE"}, {SP_DIST, "D
 static const KSet *kset(int n, int i) { return i < 5 ? &KSETS[KS[n]][i] : &KREST[i - 5]; }
 static int kpar(int n, int i) { return kset(n, i)->par; }
 SMALL const char *bslp_knob_name(int n, int i) { return kset(n, i)->nm; }
-int bslp_peak(int n) { return (kset(n, 1)->nm[0] == 'R') | (kpar(n, 2) == SP_EFLT) << 1; }      /* its picture: 1 K2 is RESO, 2 K3 is ENVMOD */
+int bslp_peak(int n) { return (kset(n, 1)->nm[0] == 'R') | (kpar(n, 2) == SP_EFLT) << 1 | (kset(n, 1)->nm[0] == 'D' || kset(n, 1)->nm[0] == 'F') << 2; }   /* its picture: 1 K2 is RESO, 2 K3 is ENVMOD (else PUNCH), 4 K2 is DIRT or FBACK */
 int bslp_knob_of(int n, int what)                /* which knob is its DECAY (0) or its SUSTAIN (1), for the picture: -1 none */
 {
     int i;
@@ -142,6 +142,28 @@ SMALL int bslp_def(int n, int i)
     const gb_pd *d = kpd(n, kpar(n, i));
     return ((own(n, kpar(n, i)) - d->min) * 200 + (d->max - d->min)) / (2 * (d->max - d->min));
 }
+static int kval(int n, int i, float v)            /* knob i at v (0..1): his value */
+{
+    const int k = kpar(n, i), o = own(n, k);
+    const gb_pd *d = kpd(n, k);
+    const float df = (float)bslp_def(n, i) * 0.01f, off = v - df;
+    return gb_absf(off) < 0.0001f ? o : (int)gb_round(off < 0.0f ? (float)d->min + (float)(o - d->min) * (v / df)
+                                                                 : (float)o + (float)(d->max - o) * (off / (1.0f - df)));
+}
+SMALL const char *bslp_text(int n, int i, int v)
+{
+    static char s[4][5];                         /* (a page draws its four at once) */
+    char *p = s[i & 3];
+    int x, a;
+    if (i > 3 || kpd(n, kpar(n, i))->min >= 0) return "";
+    x = kval(n, i, (float)v * 0.01f);
+    a = x < 0 ? -x : x;
+    if (x) *p++ = x < 0 ? '-' : '+';
+    if (a > 9) *p++ = (char)('0' + a / 10);
+    *p++ = (char)('0' + a % 10);
+    *p = 0;
+    return s[i & 3];
+}
 static void hold(BSlp *b) { b->dec_k = seg_k(seg(b, SP_DEC)); b->sus = (float)gb_pv(b->p.p, SP_SUS) * (1.0f / 128.0f); }
 SMALL void bslp_open(void *s, int n)
 {
@@ -160,12 +182,9 @@ SMALL void bslp_open(void *s, int n)
 }
 __attribute__((noinline)) SMALL static void turned(BSlp *b, int i, float v)
 {
-    const int k = kpar(b->pre, i), o = own(b->pre, k);
-    const gb_pd *d = kpd(b->pre, k);
-    const float df = (float)bslp_def(b->pre, i) * 0.01f, off = v - df;
+    const int k = kpar(b->pre, i);
     b->k[i] = v;
-    set(&b->p, k, gb_absf(off) < 0.0001f ? o : (int)gb_round(off < 0.0f ? (float)d->min + (float)(o - d->min) * (v / df)
-                                                                        : (float)o + (float)(d->max - o) * (off / (1.0f - df))));
+    set(&b->p, k, kval(b->pre, i, v));
     if (k == SP_REL) b->rel_k = seg_k(seg(b, SP_REL));
     if (k == SP_DEC || k == SP_SUS) hold(b);
 }

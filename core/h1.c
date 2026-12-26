@@ -344,6 +344,7 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
 SMALL const char *h1_src_text(int inst, int algo, int k, int v)
 {
     if (inst == MACH_JUNO && k == 3) return juno_chorus_name[juno_chorus_of(v)];
+    if (inst == MACH_BASS && !BASS_IS_303(algo)) return bslp_text(imin(algo - BASS_N303, BSLP_N - 1), k, v);
     k = h1_src_amp(inst, algo, k);
     return k == DR_AMP_TYPE ? dr_dist_name[iclamp(v, 0, 6)] : k == 1 && v >= 95 ? "INF" : "";
 }

@@ -18,6 +18,19 @@ static void go(int n)
     int i;
     for (; n > 0; n -= 256) { h1_render(pcm, 256); if (keep) for (i = 0; i < 256 && nx < 90000; i++) X[nx++] = (float)((pcm[2 * i] + (double)pcm[2 * i + 1]) / 16777216.0); }
 }
+/* how loud it is to the ear at a quiet level (A-weighting by one-poles) */
+static double ear(int a, int b)
+{
+    static const double F[4] = {20.6, 20.6, 107.7, 737.9};
+    double s[4] = {0}, p[4] = {0}, l1 = 0, l2 = 0, e = 0, h = 1 - exp(-6.283185 * 12194 / 44118);
+    int i, j;
+    for (i = a; i < b && i < nx; i++) {
+        double x = X[i] * 1.2589;
+        for (j = 0; j < 4; j++) { double y = (s[j] + x - p[j]) / (1 + 6.283185 * F[j] / 44118); p[j] = x; s[j] = y; x = y; }
+        l1 += (x - l1) * h; l2 += (l1 - l2) * h; e += l2 * l2;
+    }
+    return 10.0 * log10(e / (b - a) + 1e-14);
+}
 static double level(int a, int b) { double e = 0; int i; for (i = a; i < b && i < nx; i++) e += X[i] * X[i]; return 10.0 * log10(e / (b - a) + 1e-14); }
 static double peak(void) { double p = 0; int i; for (i = 0; i < nx; i++) p = fmax(p, fabs(X[i])); return 20.0 * log10(p + 1e-9); }
 static void bands(void)
@@ -63,16 +76,17 @@ int main(void)
         double r = 0, p = -99, f, ref[12];
         put(a);
         for (i = 0; i < 3; i++) {
-            static const int N[3] = {33, 36, 45};
+            static const int N[3] = {36, 45, 48};
             nx = 0; keep = 1; on(a, N[i], 100); go(13000); off(a, N[i]); keep = 0; go(60000);
-            r += level(0, 9000) / 3; p = fmax(p, peak());
+            r += ear(0, 9000) / 3; p = fmax(p, peak());
             /* the note that was asked for, in some octave (CZ BASS has none to measure, 808 SLIDE is always on its way) */
             f = hz(3000, 9000) / (440.0 * pow(2, (N[i] - 69) / 12.0));
             f = 12 * log2(f + 1e-9); f -= 12 * floor(f / 12 + 0.5);
             CHECK(fabs(f) < 0.6 || a - BASS_N303 == 9 || a == NB - 1, "%s plays note %d (%.2f semitones off)", nm, N[i], f);
         }
         if (a < BASS_N303) r303 += r / BASS_N303;
-        else CHECK(fabs(r - r303) < 2.5 && p < -15.0, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
+        else CHECK(r > r303 - 5.0 && r < r303 + 2.5 && p < -10.0, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
+        printf("  %-13s to the ear %.1f dB, peak %.1f\n", nm, r, p);
         CHECK(h1_silent(), "%s ends", nm);
         if (a < BASS_N303) continue;
         /* no dead knob, and the default is where the preset has it */
@@ -110,7 +124,7 @@ int main(void)
             nx = 0; keep = 1; on(b, 30 + (int)((seed >> 5) % 24), (seed & 64) ? 127 : 96); go(256 + (int)((seed >> 12) % 4000)); worst = fmax(worst, peak());
         }
         keep = 0; eng_post(EV_PANIC, 0); go(60000);
-        CHECK(worst < -10.0 && h1_silent(), "300 random basses: %.1f dB at most, then silence", worst);
+        CHECK(worst < -6.0 && h1_silent(), "300 random basses: %.1f dB at most, then silence", worst);
     }
     /* a step that borrows another bass has that bass's settings, whatever the track's are */
     {

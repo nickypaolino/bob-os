@@ -156,6 +156,7 @@ static APART int by_hand(const Voice *v)
     return v->stage && v->stage != 4 && v->gate && (v->seq != V_SEQ || ui_seq_note_held(v->part, v->trk & 7, v->note));
 }
 /* A JUNO note a hand holds: the pattern leaves it alone */
+static APART int hand_drum(const Voice *v) { return DR_IS(PART_INST(v->part)) && (v->flags2 & VH_HAND) != 0; }   /* (drums.h) */
 static APART int juno_held(int i) { return PART_INST(voices[i].part) == MACH_JUNO && by_hand(&voices[i]); }
 /* Any note with a pitch that a hand holds (a JUNO's, a 303's, a SAMPLER's wave): the pattern waits. Not a drum's */
 static APART int tune_held(int i) { return juno_held(i) || (!(voices[i].flags & VF_DRUM_BUS) && by_hand(&voices[i])); }
@@ -549,6 +550,8 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     int drum_bus = (inst != tr->inst ? (int)mach_meta[inst].def_drum_bus : (int)tr->drum_bus) && smp_drum;
     const int hand = seq != V_SEQ || ui_seq_note_held(part, t, note);
     uint8_t vt = (seq == V_SEQ) ? (uint8_t)(VT_SEQ | t) : (uint8_t)t;
+    /* a drum struck by hand while the pattern plays: neither ends the other. Not the KICK: two at once are twice the low end */
+    const int beside = DR_IS(inst) && inst != MACH_KICK && hand && fire_slide < 0 && seq_playing();
     Voice *v = 0;
     f32 was;
     int i, j, active_n = 0, own, ring = 0, cont = 0, slide = 0, juno = inst == MACH_JUNO, jring;
@@ -580,9 +583,9 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                 return;
 
     /* T3 -> T4 Choke Group: strictly between hats so T3 hat never chokes PERC on T4 */
-    if ((pat->choke_flags & 1u) && t == 2 && is_hat_track(tr) && is_hat_track(&pat->trk[3])) {
+    if ((pat->choke_flags & 1u) && !beside && t == 2 && is_hat_track(tr) && is_hat_track(&pat->trk[3])) {
         for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage && (voices[i].trk & 7u) == 3u) {
+            if (voices[i].stage && (voices[i].trk & 7u) == 3u && !hand_drum(&voices[i])) {
                 voices[i].gate = 0;
                 voices[i].stage = 4;
                 sq_drum_cut[i] = 1u;
@@ -647,11 +650,15 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         if (own) {
             /* A drum or a 303 lives in its track, so its voice is used again and the hit lands on what still sounds */
             for (i = 0; i < NVOICE; i++)
-                if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
-                    if (!v && TRK_OWN(PART_INST(voices[i].part))) v = &voices[i];
+                if (voices[i].stage && hand_drum(&voices[i])) {          /* the hand's place: its next hit, on any track */
+                    if (beside) v = &voices[i];
+                } else if (beside && voices[i].stage && DR_IS(PART_INST(voices[i].part))) {
+                    continue;                                            /* the pattern's rings on */
+                } else if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
+                    if (!v && !beside && TRK_OWN(PART_INST(voices[i].part))) v = &voices[i];
                     else { voices[i].gate = 0; voices[i].stage = 4; sq_drum_cut[i] = 1u; }
                 }
-            ring = v && dr_same(t, inst, sample);
+            ring = v && (v->trk & 7u) == (uint8_t)t && dr_same(beside ? DR_HAND : t, inst, sample);
             cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
             slide = fire_slide >= 0 ? fire_slide : (v && v->gate && vmode == VMODE_MONO_LEGATO);
         } else if (vmode == VMODE_MONO || vmode == VMODE_MONO_LEGATO || vmode == VMODE_CHORD1) {
@@ -798,6 +805,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     v->sample = (uint8_t)sample;
     v->seq = (uint8_t)seq;
     v->trk = vt;
+    if (beside) v->flags2 |= VH_HAND;
     if (mach_meta[inst].protect) v->flags |= VF_PROTECT;
     if (drum_bus) v->flags |= VF_DRUM_BUS;
     sq_gate[v->idx] = 0u;
@@ -1566,7 +1574,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
         fire_slide = -1;
         fire_acc = 0u;
         for (t = 0; t < NVOICE; t++)
-            if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ &&
+            if (voices[t].stage && voices[t].gate && voices[t].seq == V_SEQ && !hand_drum(&voices[t]) &&
                 voices[t].note == note && (voices[t].trk & 7u) == ev->trk) {
                 int is_oneshot_drum = (voices[t].flags & VF_DRUM_BUS) && !(voices[t].flags & (VF_LOOP | VF_IS_SCW));
                 if (ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
@@ -2204,7 +2212,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
             const uint8_t *lk = voice_lk[i];
             if (bass_of(tr, v->sample) || (lk[0] <= 100u && lk[1] <= 100u && lk[2] <= 100u && lk[3] <= 100u))
                 H1_FAR(bass_set)(t, tr, vblk[i].k, lk, v->sample);
-        } else H1_FAR(dr_drive)(t, vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
+        } else H1_FAR(dr_drive)(DR_PLACE(v), vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
         vj_tab[i].drive = 0.0f;
     }
 

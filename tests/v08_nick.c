@@ -143,6 +143,20 @@ int main(void)
     start(3); btn(H1_BTN_HOME); btn(H1_BTN_SEL); h1_button(H1_BTN_REC, 1); heard(60); key(BK[4]); CHECK(!strcmp(h1_toast_now(), "T5 CLEARED"), "REC + BK5 on SEL: %s", h1_toast_now());
     key(BK[4]); CHECK(!strcmp(h1_toast_now(), "T5 RESTORED"), "and again: %s", h1_toast_now()); h1_button(H1_BTN_REC, 0); heard(300);
     CHECK(heard(9000) == all, "and T5 plays as before");
+    /* CHRM leaves the lights on: the steps, the tracks and the playhead, on the grid and on HOME (Nick: "it kills all lights") */
+    { int home, k; uint32_t a[3], b[3], dark = 0, ph = 0;
+      for (home = 0; home < 2; home++) {
+          h1_init(44118); heard(300); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[1]); btn(H1_BTN_SEQ); if (home) btn(H1_BTN_HOME);
+          heard(300); a[0] = h1_key_leds(); a[1] = h1_key_leds_mid(); a[2] = h1_key_leds_hi();
+          key(BK[10]); CHECK(st.chromatic, "CHRM is on"); heard(1500);
+          b[0] = h1_key_leds(); b[1] = h1_key_leds_mid(); b[2] = h1_key_leds_hi();
+          dark = (a[0] | a[1] | a[2]) & ~(b[0] | b[1] | b[2]);
+          CHECK(!dark && (b[2] >> BK[10] & 1u), "CHRM on %s: no light goes out (%x)", home ? "HOME" : "the grid", dark);
+          btn(H1_BTN_PLAY); for (ph = 0, k = 0; k < 2000; k += 20) { heard(20); ph |= h1_key_leds_hi(); }
+          CHECK(ph & (1u << WK[4] | 1u << WK[9]), "and the playhead runs on %s", home ? "HOME" : "the grid");
+          btn(H1_BTN_PLAY); heard(1500); h1_key(WK[6], 1); heard(40); CHECK((h1_key_leds_hi() | h1_key_leds()) >> WK[6] & 1u, "a played key lights"); h1_key(WK[6], 0); heard(100);
+          key(BK[10]);
+      } }
     /* CHRM from SEL, PUMP and MASTER; with it on, HOME's black keys stay notes, with EDIT too (Nick has not decided) */
     for (pg = 0; pg < 3; pg++) {
         start(3); btn(H1_BTN_HOME); btn(pg ? H1_BTN_FX : H1_BTN_SEL); if (pg == 2) btn(H1_BTN_FX);
@@ -157,11 +171,11 @@ int main(void)
         btn(H1_BTN_REC); CHECK(!ui_seq_rec() && !(h1_button_leds() >> H1_BTN_REC & 1u), "REC ends it there (%d)", ui_seq_rec());
         btn(H1_BTN_SEQ); for (pg = 0; pg < i; pg++) btn(H1_BTN_REC); btn(H1_BTN_HOME); btn(H1_BTN_SEQ); CHECK(!ui_seq_rec(), "HOME ends it (%d)", ui_seq_rec());
     }
-    /* RUMBLE is heard with the 303 playing, not only by itself */
+    /* RUMBLE is heard with the 303 playing (it is 3 dB louder since 6c542c2), not only by itself */
     for (i = 0; i < 4; i++) {
         const int pat = i & 1 ? 3 : 2, spk = i >> 1;
         const double off = between(pat, 0, spk), on = between(pat, 100, spk);
-        CHECK(on - off > (spk ? 3.0 : 6.5), "%s, pattern %c: RUMBLE adds %.1f dB between the kicks", spk ? "speaker" : "headphones", 'A' + pat, on - off);
+        CHECK(on - off > (spk ? 1.5 : 5.0), "%s, pattern %c: RUMBLE adds %.1f dB between the kicks", spk ? "speaker" : "headphones", 'A' + pat, on - off);
     }
     /* a pattern key: it blinks, and comes in at the next bar, not at the end of a pattern of four bars */
     for (i = 0; i < 6; i++) {

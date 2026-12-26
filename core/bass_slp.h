@@ -7,6 +7,7 @@ extern const char *const bslp_name[BSLP_N];
 int bslp_def(int preset, int knob);                              /* knobs 0..3 SRC K1..K4, 4..7 the AMP page's: 0..100 */
 const char *bslp_knob_name(int preset, int knob);
 int bslp_peak(int preset);
+const char *bslp_text(int preset, int knob, int v);              /* a knob that goes both ways, as SLOOP shows it; "": a plain number */
 int bslp_knob_of(int preset, int what);                         /* which knob is its DECAY (0) or SUSTAIN (1); -1: none */
 void bslp_init(void);                                            /* the sine table, once */
 void bslp_open(void *s, int preset);                             /* a new voice, silent */

@@ -254,6 +254,27 @@ int main(void)
     { uint8_t f = eng_trk_fires(0); int hits = 0, k; uint32_t sr = 0; for (k = 0; k < 2000; k++) { go(1); for (n = 0; n < NVOICE; n++) if (voices[n].stage && (voices[n].trk & 7u) == 0u && voices[n].stamp != sr) { sr = voices[n].stamp; hits++; } }
       CHECK(eng_trk_fires(0) != f && hits > 3, "the kick's pattern goes on under a held pad (%d hits)", hits); }
     h1_key(WK[0], 0);
+    /* a drum struck by hand while its pattern plays: both sound on (Nick: "hitting the cymbals kills the played cymbals"); not the KICK, and
+     * not when stopped; the hand has one place, whatever the track, and its next hit takes it */
+    { int home, q;
+      for (home = 0; home < 2; home++) for (q = 0; q < 3; q++) {
+        static const uint8_t T[3] = {6, 3, 0};
+        const int trk = T[q]; int k, both = 0, last = 0, two = 0; uint32_t mine = 0;
+        boot(1); btn(H1_BTN_PLAY); if (home) btn(H1_BTN_HOME); else btn(H1_BTN_SEL);
+        key(BK[trk]); go(1500);
+        for (k = 0; k < 12; k++) {
+            int pat = 0, h = 0, i2;
+            uint32_t ser = 0; for (i2 = 0; i2 < NVOICE; i2++) if (voices[i2].stage && voices[i2].stage != 4 && (voices[i2].trk & 7u) == (unsigned)trk && !(voices[i2].flags2 & 2u)) { ser = voices[i2].stamp; pat = 1; }
+            h1_key(WK[3], 1); go(3);
+            for (i2 = 0; i2 < NVOICE; i2++) if (voices[i2].stage && (voices[i2].trk & 7u) == (unsigned)trk) { if (voices[i2].flags2 & 2u) { h++; mine = voices[i2].stamp; } else if (pat && voices[i2].stamp >= ser) both += h || 1; }
+            two += h > 1; last += h; go(20); h1_key(WK[3], 0); go(170);
+        }
+        if (trk) CHECK(both && last == 12 && !two && mine, "T%d on %s: the pattern's hit rings on beside the hand's (%d times, %d of 12 by hand)", trk + 1, home ? "HOME" : "SEL", both, last);
+        else CHECK(!last, "the KICK has one place");
+        btn(H1_BTN_PLAY); go(4000); h1_key(WK[3], 1); go(3);
+        for (last = k = 0; k < NVOICE; k++) last += voices[k].stage && (voices[k].flags2 & 2u);
+        CHECK(!last, "stopped, a hit is the track's own"); h1_key(WK[3], 0); go(300);
+      } }
     /* a punch-in, a roll, a track's and a song's key let go under GLO or FX */
     boot(3); btn(H1_BTN_PLAY); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[1], 1); go(40);
     CHECK(ui_seq_punching() == 2, "FX and W2: a punch-in");

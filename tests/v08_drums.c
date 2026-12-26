@@ -198,7 +198,7 @@ int main(void)
             v = own_voice(4);
             for (i = 0; i < CTRL; i++) {
                 f32 got = v ? eng_test_voice(v->idx)[i] : 0.0f;
-                diff += got != want[i];
+                diff += got != want[i] * 1.41f;     /* (the RATs are up 3 dB: mach_303.c) */
                 loud += absf(want[i]) > 0.05f;
             }
             if (diff && !fails) { CHECK(0, "303: block %d differs", b); break; }

@@ -81,9 +81,11 @@ static void b303_hit(int t, int note, int accent, int slide)
 /* a silent 303 runs on, its oscillator and its envelopes, as in X0X */
 void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 
-/* SLOOP's basses: whose state it is, and how loud each is against the 303 */
+/* SLOOP's basses: whose state it is, and how loud each is against the 303: by ear at a quiet level (A-weighted, notes 36 and 48,
+ * headphones and speaker), not by energy, which makes a sine far too quiet. The deep ones stay a little under: they peak below the kick */
 static const DrumAlgo bslp_mark = {.name = "SLOOP", .gain = 1.0f};
-static const f32 BG[BSLP_N] = {1.78f, 1.77f, 1.99f, 1.82f, 2.91f, 1.86f, 1.86f, 2.02f, 2.01f, 1.97f, 2.01f, 1.69f, 1.96f, 1.86f};
+static const f32 BG[BSLP_N] = {
+    5.02f, 3.74f, 6.29f, 5.43f, 5.48f, 2.78f, 3.71f, 3.20f, 3.01f, 2.95f, 4.01f, 3.57f, 3.29f, 5.24f};
 
 const DrumAlgo *bass_mark(int algo) { return BASS_IS_303(algo) ? &b303_mark : &bslp_mark; }
 int bass_same(int t, int algo) { return BASS_IS_303(algo) || bslp_preset(dr_state(t)) == algo - BASS_N303; }     /* (its mark fits) */
@@ -120,8 +122,8 @@ static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
     }
     if (!v->gate) bass303_note_off(&s->b);
     BASS303_CALL(bass303_render)(&s->b, out, n);
-    if (v->sample >= 4) {                        /* CLEAN has no drive to make it loud: +5 and +6 dB, level with the others */
-        const f32 g = v->sample == 4 ? 1.8f : 2.0f;
+    if (v->sample < 2 || v->sample >= 4) {       /* level with SOFT: the RATs +3 and +1.5 dB, CLEAN (no drive to make it loud) +5 and +6 */
+        const f32 g = v->sample == 0 ? 1.41f : v->sample == 1 ? 1.19f : v->sample == 4 ? 1.8f : 2.0f;
         int i;
         for (i = 0; i < n; i++) out[i] *= g;
     }

@@ -3070,8 +3070,8 @@ SMALL uint32_t ui_seq_global_leds_hi(void)
     const SeqPat *pat = seq_live_pat(ui_seq_pat());
     uint32_t m = 0u;
     int i, sel = (int)(st.active_trk & 7u);
-    if (st.chromatic) return 1u << BK_KEY[10];
-    if (h1_ui_edit_held()) {
+    if (st.chromatic) m |= 1u << BK_KEY[10];     /* CHRM: the lights as always, and BK11 */
+    else if (h1_ui_edit_held()) {
         for (i = 0; i < SQ_NTRK; i++)
             if (!seq_trk_silent(pat, i)) m |= 1u << BK_KEY[i];
         return m;
@@ -3087,9 +3087,8 @@ SMALL uint32_t ui_seq_global_leds(void)
     const SeqPat *pat;
     uint32_t m = 0u;
     int i;
-    if (st.chromatic) return 0u;
     pat = seq_live_pat(ui_seq_pat());
-    if (h1_ui_edit_held()) {
+    if (h1_ui_edit_held() && !st.chromatic) {
         for (i = 0; i < SQ_NTRK; i++)
             if (!seq_trk_silent(pat, i)) m |= 1u << BK_KEY[i];
         return m;
@@ -3105,7 +3104,7 @@ SMALL uint32_t ui_seq_global_leds_mid(void)
     const SeqPat *pat;
     uint32_t m = 0u;
     int i, sel = (int)(st.active_trk & 7u);
-    if (st.chromatic || h1_ui_edit_held()) return 0u;
+    if (h1_ui_edit_held() && !st.chromatic) return 0u;
     pat = seq_live_pat(ui_seq_pat());
     for (i = 0; i < SQ_NTRK; i++)
         if (!seq_trk_silent(pat, i)) m |= 1u << BK_KEY[i];
@@ -3117,8 +3116,7 @@ SMALL uint32_t ui_seq_global_leds_mid(void)
 
 SMALL uint32_t ui_seq_global_leds_ulow(void)
 {
-    if (st.chromatic) return 0u;
-    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (1u << BK_KEY[10]);
+    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (st.chromatic ? 0u : 1u << BK_KEY[10]);
 }
 
 /* ---- 4-Tier Additive Hardware LED Ladder (M1.3 + M2.1 Mute Matrix) -------------------- */
@@ -3152,9 +3150,12 @@ SMALL static uint32_t page_leds_hi(void)
         const SeqPat *pat = seq_live_pat(uisq.pat);
         m |= ui_seq_playhead_led();
         if (uisq.mode == UISQ_GRID) {
-            if (chromatic) {
+            if (chromatic) {                     /* the steps and tracks stay lit; brightest what the hand plays */
                 m |= 1u << BK_KEY[10];
-            } else if (edit_down || h1_ui_edit_held()) {
+                for (i = 0; i < SQ_NHELD; i++)
+                    if (sq_held[i].key) m |= 1u << (sq_held[i].key - 1);
+            }
+            if (!chromatic && (edit_down || h1_ui_edit_held())) {
                 for (i = 0; i < SQ_NTRK; i++)
                     if (!seq_trk_silent(pat, i)) m |= 1u << BK_KEY[i];
             } else {
@@ -3173,10 +3174,8 @@ SMALL uint32_t ui_seq_key_leds_hi(void) { return page_leds_hi() | (bk_page() && 
 SMALL static uint32_t page_leds(void)
 {
     const SeqPat *pat = seq_live_pat(uisq.pat);
-    uint32_t m = 0u, held = 0u;
+    uint32_t m = 0u;
     int i;
-    for (i = 0; i < SQ_NHELD; i++)
-        if (sq_held[i].key) held |= 1u << (sq_held[i].key - 1);
     if (uisq.mode == UISQ_TRACKS) return 0u;     /* (the notes that sound: h1_key_leds) */
     if (uisq.mode == UISQ_CHAIN) return 1u << SQ_WKEY[uisq.pat & 3u] | (pat_waits(1) >= 0 ? 1u << SQ_WKEY[pat_waits(1)] : 0u);
     if (uisq.mode == UISQ_SONG)  return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
@@ -3185,9 +3184,6 @@ SMALL static uint32_t page_leds(void)
     if (uisq.mode == UISQ_MASTER)
         return seq_chain_live()->rumble > 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL)  return (1u << SQ_WKEY[pool_cur & 7u]) | (1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)]) | (1u << BK_KEY[8]);
-    if (uisq.mode == UISQ_GRID && chromatic)
-        return eng_sounding_lo() | held;
-
     for (i = 0; i < 16; i++) {
         const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)(uisq.page * 16u + (uint8_t)i));
         if (stp && (stp->flags & SQF_NOTE))
@@ -3229,7 +3225,7 @@ SMALL static uint32_t page_leds_mid(void)
         for (i = 0; i < 12; i++) m |= 1u << SQ_WKEY[i];
         return m & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
     }
-    if (uisq.mode != UISQ_GRID || chromatic) return 0u;
+    if (uisq.mode != UISQ_GRID) return 0u;
 
     if (opt[OPT_LEDS] != LEDS_NOBEAT)
         for (i = 0; i < 16; i += 4) m |= 1u << SQ_WKEY[i];
@@ -3239,7 +3235,7 @@ SMALL static uint32_t page_leds_mid(void)
     }
     for (i = 0; i < SQ_NTRK; i++)
         if (!seq_trk_silent(pat, i)) m |= 1u << BK_KEY[i];
-    if (!edit_down && !h1_ui_edit_held() && seq_trk_silent(pat, (int)(uisq.trk & 7u)) && ((seq_now_ms / 250u) & 1u) != 0u)
+    if ((chromatic || (!edit_down && !h1_ui_edit_held())) && seq_trk_silent(pat, (int)(uisq.trk & 7u)) && ((seq_now_ms / 250u) & 1u) != 0u)
         m |= 1u << BK_KEY[uisq.trk & 7u];
     return m & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
 }
@@ -3255,6 +3251,6 @@ SMALL uint32_t ui_seq_key_leds_ulow(void)
     if (!ui_seq_active()) return 0u;
     if (uisq.mode == UISQ_POOL)
         return 0u; /* W13..W16 DARK at rest so W9..W12 category keys vs W13..W16 audition keys are 100% distinct! */
-    if (uisq.mode != UISQ_GRID || chromatic) return 0u;
-    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (1u << BK_KEY[10]);
+    if (uisq.mode != UISQ_GRID) return 0u;
+    return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (chromatic ? 0u : 1u << BK_KEY[10]);
 }

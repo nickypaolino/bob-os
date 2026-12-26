@@ -83,11 +83,11 @@ int main(void)
     }
     CHECK(n == 1, "(one RIM has DECAY: %d)", n);
 
-    /* the CLEAN 303s are as loud as the driven ones */
+    /* the CLEAN 303s are as loud as the SOFT ones (the RATs, all buzz, have more energy for the same loudness) */
     {
         double r[6];
         for (a = 0; a < 6; a++) { hit(MACH_BASS, a, 36, 60); r[a] = rms; }
-        for (a = 4; a < 6; a++) CHECK(fabs(db(r[a], r[a - 4])) < 6.0, "303 %s: %.1f dB from %s", h1_algo_name(MACH_BASS, a), db(r[a], r[a - 4]), h1_algo_name(MACH_BASS, a - 4));
+        for (a = 4; a < 6; a++) CHECK(fabs(db(r[a], r[a - 2])) < 3.0, "303 %s: %.1f dB from %s", h1_algo_name(MACH_BASS, a), db(r[a], r[a - 2]), h1_algo_name(MACH_BASS, a - 2));
     }
 
     /* the speaker: a kick is heard on it, a hat stays as it is, headphones hear none of it */

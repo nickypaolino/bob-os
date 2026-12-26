@@ -114,7 +114,7 @@ _Static_assert(N(PERC) <= NALGO, "a bank is NALGO at most");
 
 static const DrumSrc *const SRC[DRS_N] = {&dr_x808, &dr_x909, &dr_mut, &dr_hort, &dr_rav,
                                           &dr_loom, &dr_slp, &dr_foma};
-static DrumTrk dtrk[NTRK] H1_POOL;
+static DrumTrk dtrk[NTRK + 1] H1_POOL;           /* the tracks', and the hand's (DR_HAND) */
 
 const DrumAlgo *dr_algo(int inst, int algo)
 {
@@ -161,13 +161,13 @@ void dr_block_begin(int n)
 int dr_same(int t, int inst, int algo)
 {
     if (inst == MACH_BASS) return dtrk[t & 7].h.a == bass_mark(algo) && bass_same(t, algo);
-    return dtrk[t & 7].h.a == dr_algo(inst, algo);
+    return dtrk[t].h.a == dr_algo(inst, algo);
 }
 int dr_cont(int inst, int algo) { return inst == MACH_BASS || (dr_algo(inst, algo)->flags & DRF_CONT) != 0; }
 void *dr_state(int t) { return &dtrk[t & 7].st; }
 void dr_ended(Voice *v)
 {
-    dtrk[v->trk & 7].live = 0;
+    dtrk[DR_IS(PART_INST(v->part)) ? DR_PLACE(v) : v->trk & 7].live = 0;
     v->gate = 0;
     v->stage = 4;
     v->env = 0.0f;
@@ -177,7 +177,7 @@ void dr_ended(Voice *v)
  * the same one is struck as it is. */
 int dr_take(int t, const DrumAlgo *a, int ringing)
 {
-    DrumTrk *d = &dtrk[t & 7];
+    DrumTrk *d = &dtrk[t];
     int fresh = d->h.a != a || (d->live && !ringing);
     uint32_t i;
     if (fresh) {
@@ -194,11 +194,11 @@ int dr_take(int t, const DrumAlgo *a, int ringing)
 /* A hit, on core 0 */
 void dr_note(Voice *v, const Blk *b)
 {
-    int t = v->trk & 7, k;
+    int t = DR_PLACE(v), k;
     DrumTrk *d = &dtrk[t];
     DrumHit *h = &d->h;
     const DrumAlgo *a = dr_algo(PART_INST(v->part), v->sample);
-    h->fresh = (uint8_t)dr_take(t, a, v->flags2);
+    h->fresh = (uint8_t)dr_take(t, a, v->flags2 & 1);
     h->at_def = 0;
     h->semi = clampf((v->pitch - 60.0f) + b->bend, -24.0f, 36.0f);
     for (k = 0; k < 4; k++) {
@@ -219,13 +219,13 @@ void dr_note(Voice *v, const Blk *b)
 /* DRIVE and TYPE as the panel has them, before every block (core 0) */
 APART H1_RAM_DSP void dr_drive(int t, f32 drive, int type)
 {
-    dtrk[t & 7].h.drive = drive;
-    dtrk[t & 7].h.type = (uint8_t)(type >= 0 && type < 7 ? type : 0);
+    dtrk[t].h.drive = drive;
+    dtrk[t].h.type = (uint8_t)(type >= 0 && type < 7 ? type : 0);
 }
 
 __attribute__((noinline)) H1_RAM_DSP void dr_render(Voice *v, const Blk *b, f32 *out, int n)
 {
-    DrumTrk *d = &dtrk[v->trk & 7];
+    DrumTrk *d = &dtrk[DR_PLACE(v)];
     const DrumAlgo *a = d->h.a;
     f32 g = d->post;
     int i, on = 0;
