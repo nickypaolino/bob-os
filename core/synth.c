@@ -234,11 +234,15 @@ void eng_load(int pct)
         load_t = 0u;
         return;
     }
-    if (++load_t >= 24u) {                       /* 0.14 s a voice */
+    /* 0.14 s a voice; where one more just fits, 0.25 s. It used to wait for ROOM_AT there: a pattern with a reverb and a bass
+     * stands between the two for good, and one spike took its notes away for as long as it played (Nick, 335edc5) */
+    if (++load_t >= (load_s < ROOM_AT ? 24u : 43u)) {
         load_t = 0u;
-        if (load_s < ROOM_AT) {
+        if (load_s < SHED_AT - JUNO_LOAD) {
+            int i, n = 0;
+            for (i = 0; i < NVOICE; i++) n += voices[i].stage != 0;
+            if ((vcap == NVOICE || n < vcap) && jcap < JUNO_ALL_VOICES) jcap++;     /* (a limit nobody meets costs nothing to raise) */
             if (vcap < NVOICE) vcap++;
-            else if (jcap < JUNO_ALL_VOICES) jcap++;
         }
     }
 }

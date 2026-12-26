@@ -62,6 +62,12 @@ int main(void)
     CHECK(pk > 0.01, "which still sound");
     turn(420, 40); CHECK(eng_vcap() == NVOICE, "with room again every voice is back within 2.5 s");
     demo(3); turn(400, 80); CHECK(eng_vcap() == NVOICE, "80% is left alone");
+    /* a spike, and then 80 for good (a pattern, a reverb and a bass): the voices come back there too, JUNO's with them; at 84,
+     * where one more would not fit, they wait */
+    demo(3); turn(100, 95); low = eng_vcap(); turn(4, 80);
+    CHECK(low < 6, "(the spike took voices)");
+    turn(800, 80); CHECK(eng_vcap() == NVOICE && eng_jcap() == 4, "a spike, then 80%: every voice is back within 5 s");
+    demo(3); turn(100, 95); turn(20, 84); low = eng_vcap(); turn(800, 84); CHECK(eng_vcap() == low, "at 84% they wait");
     /* the whole loop, with app/turn.h and a clock (544 ticks a frame): a block costs a base and so much a voice, and
      * every 21st turn (a step) twice that. Whatever the amount, it must settle with no turn cut short, the main loop must
      * have its tenth over any half a second, and no turn may end a whole block late */
@@ -160,7 +166,7 @@ int main(void)
     /* what the guard took does not come back with the pattern's next chord */
     demo(3); turn(1, H1_LOAD_CUT);
     { int most = 0, k, j;
-      for (k = 0; k < 60; k++) { turn(1, 80); for (i = j = 0; i < NVOICE; i++) j += voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && voices[i].env > 0.99f; if (k > 2 && j > most) most = j; }
+      for (k = 0; k < 60; k++) { turn(1, 84); for (i = j = 0; i < NVOICE; i++) j += voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && voices[i].env > 0.99f; if (k > 2 && j > most) most = j; }
       CHECK(eng_jcap() == 1 && most == 1, "a pattern's chord keeps to the guard's limit"); }
     /* the kick stays */
     h1_init(44118); turn(20, 10);
