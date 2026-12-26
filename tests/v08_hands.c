@@ -140,11 +140,10 @@ int main(void)
     boot(0); h1_key(WK[0], 1); go(400); turn(H1_ENC_K1, 5);
     CHECK(locks(0) == 1, "with the key down K1 locks it (%d)", locks(0));
     h1_key(WK[0], 0); go(32);
-    h1_init(44118); go(300); btn(H1_BTN_SEL); h1_key(WK[1], 1); go(30); btn(H1_BTN_SEL); h1_key(WK[1], 0); go(30); btn(H1_BTN_SEL);
-    n = seq_live_pat(0)->trk[1].inst; turn(H1_ENC_PRESET, 1);
-    CHECK(seq_live_pat(0)->trk[1].inst == n, "PRESETS on TRACKS with no key down leaves T2 as it is");
-    h1_key(WK[1], 1); go(500); turn(H1_ENC_PRESET, 1); h1_key(WK[1], 0); go(32);
-    CHECK(seq_live_pat(0)->trk[1].inst != n, "with W2 down it changes T2");
+    h1_init(44118); go(300); btn(H1_BTN_SEL); key(BK[1]); n = seq_live_pat(0)->trk[1].inst; turn(H1_ENC_PRESET, 1);
+    CHECK(seq_live_pat(0)->trk[1].inst == n && ui_seq_trk() == 2, "PRESETS on TRACKS picks the next track and leaves T2 as it is");
+    key(BK[1]); h1_button(H1_BTN_EDIT, 1); go(60); turn(H1_ENC_PRESET, 1); h1_button(H1_BTN_EDIT, 0); go(60);
+    CHECK(seq_live_pat(0)->trk[1].inst != n && ui_seq_mode() == UISQ_TRACKS, "with EDIT down it changes T2's machine");
     /* ALL RESET: SPACE, FILTER and a punch-in too */
     h1_init(44118); go(300);
     rvb_type = 4; rvb_knob[4][0] = 90; mflt_knob[0] = 0; mflt_knob[1] = 70;
@@ -264,11 +263,10 @@ int main(void)
     { uint32_t sr = 0; int hits = 0, k; for (n = 0; n < NVOICE; n++) if (voices[n].stamp > sr) sr = voices[n].stamp;
       for (k = 0; k < 1000; k++) { go(1); for (n = 0; n < NVOICE; n++) if (voices[n].stamp > sr) { sr = voices[n].stamp; hits++; } }
       CHECK(sr && !hits, "BK10 let go under GLO: the roll ends (%d more hits)", hits); }
-    h1_init(44118); go(300); btn(H1_BTN_SEL); h1_key(WK[1], 1); go(40); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[0], 1); go(20); h1_key(WK[1], 0); go(20);
-    h1_key(WK[0], 0); go(20); h1_button(H1_BTN_FX, 0); go(60);
-    if (ui_seq_mode() != UISQ_TRACKS) btn(H1_BTN_SEL);
-    n = seq_live_pat(0)->trk[1].inst; turn(H1_ENC_PRESET, 1);
-    CHECK(ui_seq_mode() == UISQ_TRACKS && seq_live_pat(0)->trk[1].inst == n, "W2 let go under FX on TRACKS: PRESETS leaves T2 as it is");
+    h1_init(44118); go(300); btn(H1_BTN_SEL); key(BK[4]); h1_key(WK[1], 1); go(40); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[0], 1); go(20); h1_key(WK[1], 0); go(20);
+    h1_key(WK[0], 0); go(20); h1_button(H1_BTN_FX, 0); go(600);
+    for (n = 0, i = 0; i < NVOICE; i++) n += voices[i].stage && voices[i].gate;
+    CHECK(!n, "W2 let go under FX on TRACKS: its note ends (%d held)", n);
     boot(3); btn(H1_BTN_SAVE); h1_key(WK[0], 1); go(250); h1_button(H1_BTN_FX, 1); go(20); h1_key(WK[1], 1); go(20); h1_key(WK[0], 0); go(20); h1_key(WK[1], 0); go(20); h1_button(H1_BTN_FX, 0);
     for (n = 0, i = 0; i < 2000; i++) { go(1); n |= !strcmp(h1_toast_now(), "UNSAVED - HOLD AGAIN") || !strcmp(h1_toast_now(), "SONG LOADED") || !strcmp(h1_toast_now(), "EMPTY SLOT"); }
     CHECK(!n, "W1 let go under FX on SONGS loads nothing (%s)", h1_toast_now());

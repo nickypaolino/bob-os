@@ -250,14 +250,14 @@ int main(int argc, char **argv)
     tap_btn(H1_BTN_SEL);
     CHECK(ui_seq_mode() == UISQ_TRACKS, "SEL opens TRACKS directly");
     /* Swap machine across all 9 universal machines without infinite loop! */
-    h1_key(WKEY[4], 1); step_ms(32);
+    tap_key(BK[4]); h1_button(H1_BTN_EDIT, 1); step_ms(32);
     {
         int i;
         for (i = 0; i < NINST + 2; i++)
             h1_encoder(H1_ENC_PRESET, 1);
     }
-    h1_key(WKEY[4], 0); step_ms(32);
-    CHECK(seq_live_pat(0)->trk[4].inst < NINST, "TRACKS W5+PRESETS cycles all 9 universal machines cleanly");
+    h1_button(H1_BTN_EDIT, 0); step_ms(32);
+    CHECK(seq_live_pat(0)->trk[4].inst < NINST, "TRACKS EDIT+PRESETS cycles all 9 universal machines cleanly");
     tap_btn(H1_BTN_SEL);
     CHECK(ui_seq_mode() == UISQ_NONE, "SEL tap 2 returns cleanly to HOME (no 3-state KEYS detour)");
 

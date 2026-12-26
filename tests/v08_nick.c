@@ -108,10 +108,41 @@ int main(void)
         m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~2), "%s: after the solo the mutes are as before (%02x)", NM[pg], m);
         solo(0); mute(0); m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~3), "%s: a tap on the soloed track mutes it, the others are back (%02x)", NM[pg], m);
     }
-    /* the white keys on the right of SEL do nothing, and are dark */
-    start(3); btn(H1_BTN_HOME); btn(H1_BTN_SEL);
-    for (i = 8; i < 16; i++) { key(WK[i]); CHECK(!((h1_key_leds() | h1_key_leds_hi() | h1_key_leds_mid()) >> WK[i] & 1u), "W%d is dark", i + 1); }
-    CHECK(heard(9000) == all, "W9 to W16 on SEL change nothing");
+    /* SEL: all sixteen white keys play the picked track, the note and the sound HOME plays, and light while they are down */
+    for (pg = 0; pg < 4; pg++) {
+        static const int TR[4] = {4, 5, 6, 0};
+        int home[16][2], k, same = 1, glow = 1, quiet = 1, one = 0;
+        uint32_t lamp[16][2], white = 0u;
+        for (i = 0; i < 16; i++) white |= 1u << WK[i];
+        for (k = 0; k < 2; k++) {
+            start(0); btn(H1_BTN_PLAY); heard(3000); btn(H1_BTN_HOME); if (k) btn(H1_BTN_SEL);
+            key(BK[TR[pg]]); btn(H1_BTN_OCTDN);
+            for (i = 0; i < 16; i++) {
+                int n, v = -1, j; const uint32_t was = hits();
+                dn(i); n = note_of(TR[pg]);
+                for (j = 0; j < NVOICE; j++) if (voices[j].stage && voices[j].gate && (voices[j].trk & 7u) == (unsigned)TR[pg]) v = voices[j].part << 8 | voices[j].sample;
+                if (!k) { home[i][0] = n; home[i][1] = v; lamp[i][0] = h1_key_leds() & white; }
+                else {
+                    same &= home[i][0] == n && home[i][1] == v; one += hits() != was;
+                    glow &= (int)(h1_key_leds() >> WK[i] & 1u) && (h1_key_leds() & white) == lamp[i][0];
+                }
+                up(i); heard(600);
+                if (!k) lamp[i][1] = h1_key_leds() & white;
+                else quiet &= (h1_key_leds() & white) == lamp[i][1] && !((h1_key_leds_hi() | h1_key_leds_mid()) & white) && (pg > 1 || note_of(TR[pg]) == -1);     /* (a drum rings to its end) */
+            }
+        }
+        CHECK(same && one == 16, "SEL, T%d: W1 to W16 play what they play on HOME (%d of 16 sound)", TR[pg] + 1, one);
+        CHECK(glow && quiet, "SEL, T%d: a key is lit while it is down, and all lights are HOME's (%d %d)", TR[pg] + 1, glow, quiet);
+        CHECK(on_mask(0xFF) == 0xFF && ui_seq_mode() == UISQ_TRACKS, "SEL, T%d: they mute nothing", TR[pg] + 1);
+    }
+    start(0); btn(H1_BTN_PLAY); heard(3000); btn(H1_BTN_HOME); btn(H1_BTN_SEL); key(BK[4]);     /* a key held while SEL closes, or another track is picked */
+    dn(0); btn(H1_BTN_SEL); up(0); heard(600); CHECK(note_of(4) == -1, "held out of SEL, a note ends with its key");
+    btn(H1_BTN_SEL); dn(0); key(BK[5]); up(0); heard(600); CHECK(note_of(4) == -1 && note_of(5) == -1, "and when another track is picked");
+    h1_button(H1_BTN_EDIT, 1); heard(60); dn(2); up(2); h1_button(H1_BTN_EDIT, 0); heard(300);
+    CHECK(ui_seq_mode() == UISQ_TRACKS, "EDIT + a white key is an accent on SEL and opens nothing");
+    start(3); btn(H1_BTN_HOME); btn(H1_BTN_SEL); h1_button(H1_BTN_REC, 1); heard(60); key(BK[4]); CHECK(!strcmp(h1_toast_now(), "T5 CLEARED"), "REC + BK5 on SEL: %s", h1_toast_now());
+    key(BK[4]); CHECK(!strcmp(h1_toast_now(), "T5 RESTORED"), "and again: %s", h1_toast_now()); h1_button(H1_BTN_REC, 0); heard(300);
+    CHECK(heard(9000) == all, "and T5 plays as before");
     /* CHRM from SEL, PUMP and MASTER; with it on, HOME's black keys stay notes, with EDIT too (Nick has not decided) */
     for (pg = 0; pg < 3; pg++) {
         start(3); btn(H1_BTN_HOME); btn(pg ? H1_BTN_FX : H1_BTN_SEL); if (pg == 2) btn(H1_BTN_FX);

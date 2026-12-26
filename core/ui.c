@@ -1826,7 +1826,7 @@ static SMALL uint32_t played_leds(void)
 SMALL uint32_t h1_key_leds(void)
 {
     uint32_t m;
-    if (ui_seq_active()) return ui_seq_key_leds();
+    if (ui_seq_active()) return ui_seq_key_leds() | (ui_seq_mode() == UISQ_TRACKS ? played_leds() : 0u);
     if (opt[OPT_LEDS] == LEDS_ALLMED) return ALL_KEYS_MASK;
     if (opt[OPT_LEDS] == LEDS_ALLLO) {
         uint32_t hk = 0u;
