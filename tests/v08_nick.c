@@ -157,6 +157,20 @@ int main(void)
           btn(H1_BTN_PLAY); heard(1500); h1_key(WK[6], 1); heard(40); CHECK((h1_key_leds_hi() | h1_key_leds()) >> WK[6] & 1u, "a played key lights"); h1_key(WK[6], 0); heard(100);
           key(BK[10]);
       } }
+    /* the picked track's steps glow on HOME, SEL and FX's four pages, for the track that is picked (Nick: "no step lights anywhere") */
+    { static const int GO[6] = {H1_BTN_HOME, H1_BTN_SEL, H1_BTN_FX, H1_BTN_FX, H1_BTN_FX, H1_BTN_FX};
+      int k, i2, t2;
+      h1_init(44118); heard(300);
+      { SeqPat *p = seq_edit_pat(0); for (i2 = 0; i2 < 16; i2++) { seq_step_clear(p, 0, (uint8_t)i2); seq_step_clear(p, 1, (uint8_t)i2); }
+        for (i2 = 0; i2 < 2; i2++) { SeqStep *q = seq_step_get_mut(p, (uint8_t)i2, (uint8_t)(i2 ? 9 : 5)); q->flags = SQF_NOTE; q->notes[0] = 60; q->vel = 100; q->len = 1; } seq_commit_pat(0); }
+      for (k = 0; k < 6; k++) {
+          btn(GO[k]); heard(100);
+          for (t2 = 0; t2 < 2; t2++) {
+              key(BK[t2]); heard(700);
+              CHECK((h1_key_leds_mid() >> WK[t2 ? 9 : 5] & 1u) && !((h1_key_leds() | h1_key_leds_mid() | h1_key_leds_hi()) >> WK[t2 ? 5 : 9] & 1u), "place %d, T%d: its step glows, the other's does not", k, t2 + 1);
+          }
+      }
+      btn(H1_BTN_FX); heard(100); CHECK((h1_key_leds() >> WK[0] & 1u) && (h1_key_leds() >> WK[1] & 1u), "PUMP: its two switches are brighter"); }
     /* CHRM from SEL, PUMP and MASTER; with it on, HOME's black keys stay notes, with EDIT too (Nick has not decided) */
     for (pg = 0; pg < 3; pg++) {
         start(3); btn(H1_BTN_HOME); btn(pg ? H1_BTN_FX : H1_BTN_SEL); if (pg == 2) btn(H1_BTN_FX);

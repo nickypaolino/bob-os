@@ -815,7 +815,7 @@ static void draw_tracks(const UiSeqView *v)
     u_puti(s0, sel->level);
     u_puti(s1, sel->pan);
     u_puti(s2, sel->rev_send);
-    draw_strip4("LEVEL", s0, "PAN", s1, "SPACE", s2, "", "");   /* (K4 waits for the new ECHO) */
+    draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "", "");   /* (K4 waits for the new ECHO) */
 }
 
 static void draw_euclid(const UiSeqView *v)
@@ -2789,7 +2789,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             TrackStrip strip = tr->strip;
             val = *h1_src_at(&strip, tr->inst, tr->algo, k); b = 100; nm = src_knob(tr, k); u_puti(d, val);
         } else if (uisq.mode == UISQ_TRACKS) {
-            static const char *const N[4] = {"LEVEL", "PAN", "SPACE", ""};
+            static const char *const N[4] = {"LEVEL", "PAN", "VERB", ""};
             nm = N[k];
             val = k == 0 ? tr->level : k == 1 ? tr->pan : k == 2 ? tr->rev_send : 0;
             if (k == 1) { a = -50; b = 50; }
@@ -3099,12 +3099,27 @@ SMALL uint32_t ui_seq_global_leds(void)
     return m;
 }
 
+/* The picked track's steps on the white keys, dim, on the pages where those keys do something else (Nick: "no step lights
+ * anywhere"): HOME and the sound pages, SEL, and the four of FX */
+static uint32_t steps_dim(void)
+{
+    const SeqPat *pat = seq_live_pat(ui_seq_pat());
+    uint32_t m = 0u;
+    int i;
+    for (i = 0; i < 16; i++) {
+        const SeqStep *stp = seq_step_get(pat, (uint8_t)(st.active_trk & 7u), (uint8_t)(uisq.page * 16u + (uint8_t)i));
+        if (stp && (stp->flags & SQF_NOTE)) m |= 1u << SQ_WKEY[i];
+    }
+    return m;
+}
+
 SMALL uint32_t ui_seq_global_leds_mid(void)
 {
     const SeqPat *pat;
     uint32_t m = 0u;
     int i, sel = (int)(st.active_trk & 7u);
-    if (h1_ui_edit_held() && !st.chromatic) return 0u;
+    if (uisq.mode == UISQ_NONE || away || uisq.mode == UISQ_TRACKS || uisq.mode == UISQ_SIDE || uisq.mode == UISQ_MASTER) m = steps_dim();
+    if (h1_ui_edit_held() && !st.chromatic) return m;
     pat = seq_live_pat(ui_seq_pat());
     for (i = 0; i < SQ_NTRK; i++)
         if (!seq_trk_silent(pat, i)) m |= 1u << BK_KEY[i];
@@ -3179,10 +3194,8 @@ SMALL static uint32_t page_leds(void)
     if (uisq.mode == UISQ_TRACKS) return 0u;     /* (the notes that sound: h1_key_leds) */
     if (uisq.mode == UISQ_CHAIN) return 1u << SQ_WKEY[uisq.pat & 3u] | (pat_waits(1) >= 0 ? 1u << SQ_WKEY[pat_waits(1)] : 0u);
     if (uisq.mode == UISQ_SONG)  return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
-    if (uisq.mode == UISQ_SIDE)
-        return seq_chain_live()->sc[0] > 0u ? 1u << SQ_WKEY[0] : 0u;
-    if (uisq.mode == UISQ_MASTER)
-        return seq_chain_live()->rumble > 0u ? (1u << SQ_WKEY[0]) : 0u;
+    if (uisq.mode == UISQ_SIDE) return 1u << SQ_WKEY[0] | 1u << SQ_WKEY[1];     /* the page's switches, over the dim steps */
+    if (uisq.mode == UISQ_MASTER) return 1u << SQ_WKEY[0];
     if (uisq.mode == UISQ_POOL)  return (1u << SQ_WKEY[pool_cur & 7u]) | (1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)]) | (1u << BK_KEY[8]);
     for (i = 0; i < 16; i++) {
         const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)(uisq.page * 16u + (uint8_t)i));
@@ -3214,12 +3227,6 @@ SMALL static uint32_t page_leds_mid(void)
         for (i = 0; i < SQ_NPAT; i++) m |= 1u << SQ_WKEY[i];
         return m & ~ui_seq_key_leds();
     }
-    if (uisq.mode == UISQ_SIDE) {
-        const uint32_t m_s = (1u << SQ_WKEY[0]) | (1u << SQ_WKEY[1]);
-        return m_s & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
-    }
-    if (uisq.mode == UISQ_MASTER)
-        return seq_chain_live()->rumble == 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL) {
         /* Unmistakable LED contrast: W1..W8 + W9..W12 solid DIM (active in HI); W13..W16 DARK at rest! */
         for (i = 0; i < 12; i++) m |= 1u << SQ_WKEY[i];
