@@ -6,7 +6,7 @@ usb_product = "h1 FM-1"
 # the core is the DSP and the drawing: separate units at -O2; UI & gfx compiled at -Os for Flash headroom, and so are
 # the drums, whose sources are big (other people's DSP) and cheap to run
 o2 = ["../core/*.c"]
-os = ["../core/ui*.c", "../core/gfx.c", "../core/dr_*.c"]
+os = ["../core/ui*.c", "../core/gfx.c", "../core/dr_*.c", "../core/bass_bg.c", "../core/bass_mt.c"]
 o2_cflags = ["-DH1_DEVICE=1", "-fno-jump-tables"]
 words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the

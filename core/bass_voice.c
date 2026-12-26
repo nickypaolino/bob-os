@@ -130,10 +130,10 @@ SMALL void bv_open(void *s, int p)
 }
 int bv_preset(const void *s) { return (int)*(const uint8_t *)s; }
 
-H1_RAM_DSP void bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
+SMALL void bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
 {
     int p = (int)*(const uint8_t *)s;
-    if (p < BASS_NFM) fm_bv_panel(s, k, a, bend);
+    if (p < BASS_NFM) H1_FAR(fm_bv_panel)(s, k, a, bend);
     else if (p < BASS_NFM + BASS_NBG) bg_bv_panel(s, k, a, bend);
     else mt_bv_panel(s, k, a, bend);
 }
@@ -151,10 +151,10 @@ void bv_off(void *s)
     else if (p < BASS_NFM + BASS_NBG) bg_bv_off(s);
     else mt_bv_off(s);
 }
-H1_RAM_DSP void bv_render(void *s, f32 *out)
+SMALL void bv_render(void *s, f32 *out)
 {
     int p = (int)*(const uint8_t *)s;
-    if (p < BASS_NFM) fm_bv_render(s, out);
+    if (p < BASS_NFM) H1_FAR(fm_bv_render)(s, out);
     else if (p < BASS_NFM + BASS_NBG) bg_bv_render(s, out);
     else mt_bv_render(s, out);
 }

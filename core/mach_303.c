@@ -115,7 +115,7 @@ H1_RAM_DSP void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
     if (BASS_IS_303(algo)) b303_panel(t, k, a, H1_FAR(bass_303_of)(algo), bend);
-    else bv_panel(H1_FAR(dr_state)(t), k, a, bend);
+    else H1_FAR(bv_panel)(H1_FAR(dr_state)(t), k, a, bend);
 }
 void bass_open(int t, int ringing, int algo)
 {

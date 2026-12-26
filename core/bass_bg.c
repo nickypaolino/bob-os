@@ -23,9 +23,9 @@
 #define BG_FM_ALL_ALGOS 0
 #define BG_USE_BW 0
 #define AINL static inline __attribute__((always_inline))
-#define REP4(...) { __VA_ARGS__ } i++; { __VA_ARGS__ } i++; { __VA_ARGS__ } i++; { __VA_ARGS__ } i++;
-#define FAST __attribute__((noinline)) H1_RAM_DSP
-#define FAR(fn) H1_FAR(fn)
+#define REP4(...) { __VA_ARGS__ } i++;
+#define FAST SMALL
+#define FAR(fn) fn
 #define FS 44100u
 #define CTL 32
 #define FLT_LP4 BG_FLT_LP4
@@ -235,18 +235,18 @@ __attribute__((noinline)) SMALL static void bg_turned(bg_state_t *s, int i, f32 
     s->dirty = 1;
 }
 
-H1_RAM_DSP void bg_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
+SMALL void bg_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
 {
     bg_state_t *s = (bg_state_t *)mem;
     int i;
     s->bend = bend;
     for (i = 0; i < 8; i++) {
         const f32 v = i < 4 ? k[i] : a[i - 4];
-        if (v != s->k[i]) H1_FAR(bg_turned)(s, i, v);
+        if (v != s->k[i]) bg_turned(s, i, v);
     }
     if (s->dirty) {
         s->dirty = 0;
-        H1_FAR(bg_cook_all)(s, s->lfo_cooked ? s->lfo_mod : 0);
+        bg_cook_all(s, s->lfo_cooked ? s->lfo_mod : 0);
     }
 }
 
@@ -371,7 +371,7 @@ FAST void bg_bv_render(void *mem, f32 *out)
     /* LFO timing matches Bigorna's lfo_block() every 4 blocks; F_FREQ update runs inline in RAM (zero Flash cook). */
     if (s->snd.lfo[0].dest) {
         s->lfo_ph = (uint8_t)((s->lfo_ph + 1u) % BG_LFO_EVERY);
-        if (s->lfo_ph == 0u) H1_FAR(bg_lfo_step_cold)(s);
+        if (s->lfo_ph == 0u) bg_lfo_step_cold(s);
         else if (s->lfo_ph == BG_LFO_EVERY / 2u && s->lfo_any) {
             int32_t fv = clampi((int32_t)s->snd.flt[F_FREQ] + (int32_t)(((int64_t)s->lfo_mod * 127) >> 15), 0, 127);
             s->ck.f_v = fv;
@@ -427,7 +427,7 @@ FAST void bg_bv_render(void *mem, f32 *out)
             f32 lift = s->lift;
             fl = env_step(&v->fe, &c->fe, v->gate);
             a1 = env_step(&v->ae, &c->ae, v->gate);
-            if (c->srr_inc) H1_FAR(vc_srr)(v, c, vb);
+            if (c->srr_inc) vc_srr(v, c, vb);
             if (c->od_g && !c->od_post) vc_od(v, c, vb);
             vc_filter(v, c, vb, note16, fl);
             if (c->od_g && c->od_post) vc_od(v, c, vb);

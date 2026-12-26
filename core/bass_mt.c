@@ -16,7 +16,7 @@
 #ifndef BV_EXACT
 #define BV_EXACT 0
 #endif
-#define MT_HOT __attribute__((noinline)) H1_RAM_DSP
+#define MT_HOT SMALL
 #define MT_RAM
 #define MT_SID_COMBINED 0
 #define FS 44100
@@ -192,14 +192,14 @@ __attribute__((noinline)) SMALL static void mt_turned(track_t *t, int i, f32 v)
     }
 }
 
-H1_RAM_DSP void mt_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
+SMALL void mt_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
 {
     track_t *t = (track_t *)mem;
     int i;
     t->bend = bend;
     for (i = 0; i < 8; i++) {
         const f32 v = i < 4 ? k[i] : a[i - 4];
-        if (v != t->k[i]) H1_FAR(mt_turned)(t, i, v);
+        if (v != t->k[i]) mt_turned(t, i, v);
     }
 }
 
