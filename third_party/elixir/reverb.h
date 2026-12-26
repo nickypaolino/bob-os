@@ -189,7 +189,10 @@ static struct { uint8_t size, damp; } rv;            /* the parameters: SIZE, DA
 #ifndef SP_OUT
 #define SP_OUT 4                         /* the pickups' gain, / 8 */
 #endif
+#ifndef SP_WOB                           /* (bobOS: the caller's, RATE) */
 #define SP_WOB ((uint32_t)(0.35 * BLOCK / FS * 4294967296.0))   /* the wobble: ~0.35 Hz */
+#define SP_DEP 192
+#endif
 _Static_assert(sizeof rev_cu.l / 4u >= SP_LEN && sizeof rev_u.sp / 4u >= SP_N + 1u && BLOCK % SP_Q == 0u,
                "SPRING in ROOM's buffers");
 static struct {
@@ -274,7 +277,7 @@ static __attribute__((noinline)) ELX_RAM void rev_spring(const int32_t *in_, int
     ka = spr.a;
     spr.size += clamp32(len - spr.size, -256, 256);     /* SIZE glides (a sample a block at most) */
     spr.ph += SP_WOB;
-    d = spr.size + ((sine_at(spr.ph) * 3) >> 9);        /* the loop's length, +-0.75 samples of wobble, Q8 */
+    d = spr.size + ((sine_at(spr.ph) * SP_DEP) >> 15);  /* the loop's length, +-0.75 samples of wobble (theirs), Q8 */
     L = (uint32_t)d >> 8;
     f = (uint32_t)d & 255u;
     LA = (uint32_t)spr.size >> 9;                        /* the pickups: half the loop back, three eighths */

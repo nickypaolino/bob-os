@@ -1,10 +1,14 @@
-/* SPACE, being chosen: reverbs behind one switch, to be compared by ear on the FM-1 (core/reverb.c) */
+/* VERB: three reverbs behind one switch (core/reverb.c) */
 #pragma once
 #include "internal.h"
-#define RVB_NTYPE 6                              /* OFF, then 1..5 */
-enum { RVB_DECAY, RVB_DAMP, RVB_LOWCUT, RVB_NKNOB };
-extern uint8_t rvb_type;                         /* the page's TYPE; OFF at switch-on, never saved */
-extern uint8_t rvb_knob[RVB_NTYPE][RVB_NKNOB];   /* each number has its own knobs */
+enum { RVB_OFF, RVB_HALL, RVB_SPRING, RVB_ELEK, RVB_NTYPE };
+enum { RVB_DECAY, RVB_DAMP, RVB_LOWCUT, RVB_NKNOB };     /* (the third is SPRING's RATE, 0..100: its low cut is fixed) */
+#define RVB_RATE0 38                             /* RATE where the spring has its own 0.35 Hz */
+#define RVB_SAVE_N 10u                           /* what a song keeps of it: rvb_put, rvb_get */
+extern uint8_t rvb_type;                         /* the page's TYPE; OFF at switch-on, then the song's */
+extern uint8_t rvb_knob[RVB_NTYPE][RVB_NKNOB];   /* each has its own knobs */
+void rvb_put(uint8_t *d);
+void rvb_get(const uint8_t *d);                  /* 0: as at switch-on */
 extern const char *const rvb_cut_name[10];
 extern f32 rvb_in[CTRL];                         /* what the tracks send, one side */
 extern uint8_t rvb_fed;                          /* something was sent this block */

@@ -42,7 +42,7 @@ static uint8_t no_knob;
 static const char *const O_KEYVEL[]  = {"127", "112", "96", "80", "64", "48", "32", "16"};
 static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO"};
 static const char *const O_RECSTART[]= {"KEY", "PLAY"};
-static const char *const O_RVB[RVB_NTYPE] = {"OFF", "1", "2", "3", "4", "5"};
+static const char *const O_RVB[RVB_NTYPE] = {"OFF", "HALL", "SPRING", "ELEK"};
 
 const PageDef pages[NPAGE] = {
     {"HOME",   {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
@@ -68,7 +68,7 @@ const PageDef pages[NPAGE] = {
                 {"REC ST", PK_ENUM, 1, 0, 0, O_RECSTART}, {"PERF", PK_ENUM, 1, 0, 0, O_ONOFF}}},
     {"FILTER", {{"CUTOFF", PK_PCT, 100, 0, 0, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},
                 {"F.ENV", PK_PCT, 100, 0, -50, 0}, {"TYPE", PK_ENUM, 4, 0, 0, O_FTYPE}}},
-    {"SPACE",  {{"TYPE", PK_ENUM, RVB_NTYPE - 1, 0, 0, O_RVB}, {"DECAY", PK_PCT, 100, 0, 0, 0},   /* (being chosen: core/reverb.c) */
+    {"VERB",   {{"TYPE", PK_ENUM, RVB_NTYPE - 1, 0, 0, O_RVB}, {"DECAY", PK_PCT, 100, 0, 0, 0},
                 {"DAMP", PK_PCT, 100, 0, 0, 0}, {"LOW CUT", PK_ENUM, 9, 0, 0, rvb_cut_name}}},
     {"FILTER", {{"FILTER", PK_PCT, 100, 0, -50, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},        /* (the master's) */
                 {"", PK_ENUM, 0, 0, 0, O_NONE}, {"", PK_ENUM, 0, 0, 0, O_NONE}}},
@@ -99,6 +99,7 @@ static const ParamDef FLTR_HPF = {"HPF", PK_ENUM, 3, 0, 0, juno_hpf_name};
 static const ParamDef AMP_JUNO[4] = {{"ATK", PK_PCT, 100, 0, 0, 0}, {"DEC", PK_PCT, 100, 0, 0, 0},
                                      {"SUS", PK_PCT, 100, 0, 0, 0}, {"REL", PK_PCT, 100, 0, 0, 0}};
 
+static const ParamDef SPRING_RATE = {"RATE", PK_PCT, 100, 0, 0, 0};
 SMALL const ParamDef *page_param(int pg, int i)
 {
     if (active_inst() == MACH_JUNO) {
@@ -114,6 +115,7 @@ SMALL const ParamDef *page_param(int pg, int i)
         }
         if (DR_IS(in) && (i & 3) == DR_AMP_TYPE) return &AMP_DRUM_TYPE;
     }
+    if (pg == PG_SPACE && (i & 3) == 3 && rvb_type == RVB_SPRING) return &SPRING_RATE;
     return &pages[pg < NPAGE ? pg : 0].p[i & 3];
 }
 
@@ -1066,7 +1068,8 @@ static APART void set_param(int i, int v)
         return;
     }
     if (page == PG_RESET && i != 1 && i != 2) return;
-    if (page == PG_SPACE || page == PG_MFLT) {   /* (nothing here is saved) */
+    if (page == PG_SPACE) { seq_song_mark_dirty(); mark_dirty(); }
+    if (page == PG_SPACE || page == PG_MFLT) {   /* (FILTER is not saved) */
         if (!i && page == PG_SPACE) for (i = 1; i < 4; i++) { col_v[i] = col_target(page, i); col_vv[i] = 0.0f; }   /* another number, its own knobs */
         return;
     }

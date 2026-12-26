@@ -1,4 +1,4 @@
-/* SPACE, being chosen (core/reverb.c): OFF is as if it was not there, each number sounds, changing number never clicks
+/* VERB (core/reverb.c): OFF is as if it was not there, HALL, SPRING and ELEK sound, going from one to another never clicks
  * and leaves nothing of the last one, a silent one sleeps, PUMP leaves it alone, the page and the sends do what they say. */
 #include "../core/internal.h"
 #include "../core/seq.h"
@@ -83,12 +83,12 @@ int main(int argc, char **argv)
           { int st = 1; wait(&st); CHECK(st == 0, "OFF at switch-on"); }
       }
       CHECK(h[0] == h[1], "OFF: the sends change nothing"); }
-    /* each number, after a clap: a tail about as loud as the others', about 2 s long, that ends in silence and sleep */
+    /* each, after a clap, DECAY 50 and DAMP 40: a tail about as loud as the others', about 2 s long, that ends in silence and sleep */
     clap(100); hit(); turn(60); turn(20); dry = en;
     { double e[RVB_NTYPE] = {0}, lo = 1e9, hi = 0;
       for (t = 1; t < RVB_NTYPE; t++) {
           double e1, e2;
-          clap(100); rvb_type = (uint8_t)t; turn(10); hit();
+          clap(100); rvb_type = (uint8_t)t; rvb_knob[t][RVB_DECAY] = 50u; rvb_knob[t][RVB_DAMP] = 40u; turn(10); hit();
           turn(60); turn(20); e[t] = en;         /* 0.35 .. 0.46 s after */
           e1 = en; turn(66); turn(20); e2 = en;  /* half a second later: a quarter of 60 dB in 2 s */
           CHECK(e[t] > dry * 20 + 1e-9, "a number has a tail");
@@ -102,27 +102,62 @@ int main(int argc, char **argv)
       }
       printf("  loudest to quietest %.1f dB\n", 10 * log10(hi / lo));
       CHECK(10 * log10(hi / lo) < 4, "none is much louder on a clap"); }
-    /* TYPE goes to 5, and 5 is PLATE without its movement: a steady tone comes back steady, on 1 it wavers */
-    CHECK(RVB_NTYPE == 6, "OFF and five numbers");
-    { double wav[2];
-      for (k = 0; k < 2; k++) {
-          double lo = 1e9, hi = 0;
-          h1_init(44118); rvb_type = k ? 5u : 1u;
-          for (i = 0; i < 12000; i++) {
+    CHECK(RVB_NTYPE == 4, "OFF, HALL, SPRING, ELEK");
+    /* as each starts: HALL is the longest, SPRING the shortest */
+    { double len[RVB_NTYPE];
+      for (t = 1; t < RVB_NTYPE; t++) {
+          double e1;
+          clap(100); rvb_type = (uint8_t)t; turn(10); hit(); turn(60); turn(20); e1 = en; turn(66); turn(20);
+          len[t] = 60.0 * 0.4993 / (10 * log10(e1 / en));
+          printf("  %s starts %.1f s long\n", t == 1 ? "HALL" : t == 2 ? "SPRING" : "ELEK", len[t]);
+      }
+      CHECK(len[RVB_HALL] > len[RVB_ELEK] && len[RVB_ELEK] > len[RVB_SPRING] && len[RVB_SPRING] > 0.8, "HALL starts the longest, SPRING the shortest"); }
+    /* SPRING's RATE: a steady tone wavers, slowly at 0, fast at 100 (turns of its loudness, counted over 24 s) */
+    { int turns[3];
+      static const uint8_t AT[3] = {0, RVB_RATE0, 100};
+      for (k = 0; k < 3; k++) {
+          double lo = 1e9, hi = 0, mid; static double e[33000]; int up = 0;
+          h1_init(44118); rvb_type = RVB_SPRING; rvb_knob[RVB_SPRING][RVB_LOWCUT] = AT[k]; turns[k] = 0;
+          for (i = 0; i < 37000; i++) {
               f32 L[CTRL] = {0}, R[CTRL] = {0};
-              double e = 0;
+              double x = 0;
               rvb_open();
               for (t = 0; t < CTRL; t++) rvb_in[t] = 0.05f * (f32)sin(2 * 3.14159265358979 * t / CTRL);
               rvb_fed = 1u;
               if (rvb_ready()) rvb_job();
               rvb_mix(L, R);
-              for (t = 0; t < CTRL; t++) e += (double)L[t] * L[t];
-              if (i >= 8000) { if (e < lo) lo = e; if (e > hi) hi = e; }
+              for (t = 0; t < CTRL; t++) x += (double)L[t] * L[t];
+              if (i >= 4000) { e[i - 4000] = x; if (x < lo) lo = x; if (x > hi) hi = x; }
           }
-          wav[k] = 10 * log10(hi / (lo + 1e-20));
+          mid = (lo + hi) / 2;
+          for (i = 0; i < 33000; i++) { if (!up && e[i] > mid + (hi - mid) * 0.2) { up = 1; turns[k]++; } if (up && e[i] < mid - (mid - lo) * 0.2) up = 0; }
+          printf("  SPRING RATE %d: %d turns in 24 s, %.1f dB\n", AT[k], turns[k], 10 * log10(hi / (lo + 1e-20)));
       }
-      printf("  a steady tone wavers by %.2f dB on 1, %.2f dB on 5\n", wav[0], wav[1]);
-      CHECK(wav[0] > 1.0, "PLATE moves"); CHECK(wav[1] < 0.2, "5 stands still"); }
+      CHECK(turns[0] < turns[1] && turns[1] * 4 < turns[2], "RATE: from slow to fast"); }
+    /* a bass's return does not lean to one side: SUB BASS, 20 notes, with VERB less without (Nick heard them louder on the right) */
+    fflush(stdout);
+    if (!(k = fork())) {
+        static float dry[2][25600]; int note, ty, bad = 0; double sq[RVB_NTYPE] = {0};
+        for (note = 29; note < 49; note++) for (ty = 0; ty < RVB_NTYPE; ty++) {
+            double e[2] = {0, 0};
+            h1_init(44118); { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, 8); p->trk[4].rev_send = 100; seq_commit_pat(0); }
+            rvb_type = (uint8_t)ty; turn(20); eng_post_sq(1, PART(MACH_BASS, 8), 4, note, 100);
+            for (i = 0; i < 100; i++) { h1_render(pcm, 256); for (t = 0; t < 512; t++) {
+                const float x = (float)pcm[t] / 8388608.0f;
+                if (!ty) dry[t & 1][i * 256 + t / 2] = x; else { double d = x - dry[t & 1][i * 256 + t / 2]; e[t & 1] += d * d; } } }
+            if (ty) { double d = 10 * log10((e[0] + 1e-15) / (e[1] + 1e-15)); sq[ty] += d * d / 20; if (e[0] < 1e-9) bad++; }
+        }
+        for (ty = 1; ty < RVB_NTYPE; ty++) { printf("  %d: SUB BASS's return leans by %.1f dB (rms of 20 notes)\n", ty, sqrt(sq[ty])); bad += sq[ty] > 2.25; }
+        fflush(stdout);
+        _exit(bad != 0); }
+    { int st = 1; waitpid(k, &st, 0); CHECK(st == 0, "a bass's return stays in the middle"); }
+    /* a song keeps it: what rvb_put wrote comes back, nonsense does not, and a song without it has VERB as at switch-on */
+    { uint8_t b[RVB_SAVE_N], was[RVB_SAVE_N];
+      h1_init(44118); rvb_put(was); rvb_type = RVB_SPRING; rvb_knob[1][0] = 91u; rvb_knob[2][2] = 77u; rvb_knob[3][1] = 3u; rvb_put(b);
+      rvb_defaults(); rvb_get(b);
+      CHECK(rvb_type == RVB_SPRING && rvb_knob[1][0] == 91 && rvb_knob[2][2] == 77 && rvb_knob[3][1] == 3, "the song's VERB comes back");
+      b[0] = 9u; b[1] = 200u; b[3] = 10u; rvb_get(b); CHECK(rvb_type == 0u && rvb_knob[1][0] == was[1] && rvb_knob[1][2] == was[3], "nonsense is left out");
+      rvb_get(0); rvb_put(b); CHECK(!memcmp(b, was, sizeof b), "a song without it: as at switch-on"); }
     /* the sends to 0 in the middle of a pattern, then stop: digital silence, and asleep (the low cut once ran on its own
      * output for ever) */
     fflush(stdout);
@@ -157,7 +192,7 @@ int main(int argc, char **argv)
       for (t = 1; t < RVB_NTYPE; t++) {
           demo(t & 1 ? 3 : 1, 100); rvb_type = (uint8_t)t;
           for (i = 0; i < 700; i++) {
-              if (!(i % 3)) { r = r * 1103515245u + 12345u; rvb_knob[t][(r >> 16) % 2u] = (uint8_t)((r >> 20) % 101u); rvb_knob[t][RVB_LOWCUT] = (uint8_t)((r >> 8) % 10u); }
+              if (!(i % 3)) { r = r * 1103515245u + 12345u; rvb_knob[t][(r >> 16) % 2u] = (uint8_t)((r >> 20) % 101u); rvb_knob[t][RVB_LOWCUT] = (uint8_t)((r >> 8) % (t == RVB_SPRING ? 101u : 10u)); }
               turn(1); if (!(pk <= 1.0)) over++;
           }
       }
@@ -207,14 +242,17 @@ int main(int argc, char **argv)
     tap(H1_BTN_FX); CHECK(h1_page() == PG_SPACE && ui_seq_mode() == UISQ_NONE, "then SPACE");
     CHECK(!strcmp(label(H1_ENC_K1), "TYPE") && !strcmp(shown(H1_ENC_K1), "OFF") && !strcmp(shown(H1_ENC_K2), "-"), "TYPE OFF, the rest a dash");
     h1_encoder(H1_ENC_K1, 1); step(4);
-    for (k = 1; k < RVB_NTYPE; k++) {
-        CHECK(rvb_type == k && !strcmp(shown(H1_ENC_K2), "50") && !strcmp(shown(H1_ENC_K3), "40") && !strcmp(shown(H1_ENC_K4), "160"), "each number starts at the same settings");
-        h1_encoder(H1_ENC_K1, k + 1 < RVB_NTYPE ? 1 : 2 - k); step(4);
-    }
-    CHECK(rvb_type == 2u && !strcmp(shown(H1_ENC_K1), "2"), "back at 2");
-    h1_encoder(H1_ENC_K4, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "200"), "LOW CUT turns");
-    h1_encoder(H1_ENC_K1, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "160"), "3 has its own knobs");
-    h1_encoder(H1_ENC_K1, -1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "200"), "and 2 kept its");
+    { static const char *const N[4][5] = {{0}, {"HALL", "70", "50", "90", "LOW CUT"}, {"SPRING", "42", "25", "38", "RATE"}, {"ELEK", "48", "15", "120", "LOW CUT"}};
+      for (k = 1; k < RVB_NTYPE; k++) {
+          CHECK(rvb_type == k && !strcmp(shown(H1_ENC_K1), N[k][0]) && !strcmp(shown(H1_ENC_K2), N[k][1]) && !strcmp(shown(H1_ENC_K3), N[k][2])
+                && !strcmp(shown(H1_ENC_K4), N[k][3]) && !strcmp(label(H1_ENC_K4), N[k][4]), "each by its name, with its own start");
+          h1_encoder(H1_ENC_K1, k + 1 < RVB_NTYPE ? 1 : 1 - k); step(4);
+      } }
+    CHECK(rvb_type == RVB_HALL && !strcmp(shown(H1_ENC_K1), "HALL"), "back at HALL");
+    h1_encoder(H1_ENC_K4, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "120"), "LOW CUT turns");
+    h1_encoder(H1_ENC_K1, 1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "38"), "SPRING has its own knobs");
+    h1_encoder(H1_ENC_K4, 5); step(4); CHECK(rvb_knob[RVB_SPRING][2] > RVB_RATE0, "RATE turns");
+    h1_encoder(H1_ENC_K1, -1); step(4); CHECK(!strcmp(shown(H1_ENC_K4), "120"), "and HALL kept its");
     step(120);
     if (dir) shot(dir, "v08_space");
     tap(H1_BTN_FX); CHECK(h1_page() == PG_MFLT && !strcmp(label(H1_ENC_K1), "FILTER") && !strcmp(shown(H1_ENC_K1), "OFF"), "then FILTER, off");
@@ -230,7 +268,7 @@ int main(int argc, char **argv)
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE && !ui_seq_away(), "FX goes round there");
     tap(H1_BTN_SEQ); tap(H1_BTN_HOME);
     /* the send: TRACKS, K3 */
-    tap(H1_BTN_SEL); CHECK(ui_seq_mode() == UISQ_TRACKS && !strcmp(label(H1_ENC_K3), "SPACE"), "TRACKS K3 is SPACE");
+    tap(H1_BTN_SEL); CHECK(ui_seq_mode() == UISQ_TRACKS && !strcmp(label(H1_ENC_K3), "VERB"), "SEL K3 is VERB");
     { int was = seq_live_pat(ui_seq_pat())->trk[ui_seq_trk()].rev_send;
       h1_encoder(H1_ENC_K3, 5); step(2);
       CHECK(seq_live_pat(ui_seq_pat())->trk[ui_seq_trk()].rev_send > was, "and it turns the track's send"); }

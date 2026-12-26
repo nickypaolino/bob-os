@@ -1,6 +1,7 @@
 /* BOB-OS V08 Gate 2: State v12 / Song v12 Round-Trip, Odd-Address Safety & v4..v11 Migration. */
 #include <stdio.h>
 #include <string.h>
+#include "../core/reverb.h"
 #include "../core/h1.h"
 #include "../core/internal.h"
 #include "../core/seq.h"
@@ -144,11 +145,25 @@ int main(void)
             CHECK(seq_lock_set(ep, 0, 4, SQLP_RETRIG, 0x1A) == 0, "lock retrig");
         }
         seq_commit_pat(0);
+        rvb_type = RVB_ELEK; rvb_knob[RVB_ELEK][RVB_DECAY] = 77u; rvb_knob[RVB_SPRING][2] = 9u;
         CHECK(seq_song_save(0) == 0, "Song v12 saves cleanly into 2x SQ_PART_MAX flash parts");
+        rvb_type = RVB_HALL; rvb_knob[RVB_ELEK][RVB_DECAY] = 1u; rvb_knob[RVB_SPRING][2] = 1u;
 
         /* Wipe RAM & reload from flash */
         seq_init();
         CHECK(seq_song_load(0) == 0, "Song v12 loads cleanly from flash");
+        CHECK(rvb_type == RVB_ELEK && rvb_knob[RVB_ELEK][RVB_DECAY] == 77 && rvb_knob[RVB_SPRING][2] == 9, "the song brings its VERB");
+        {                                        /* the same song as 335edc5 wrote it, without VERB */
+            int b;
+            for (b = 0; b < (int)SQ_STORE_OBJS; b += 2) {
+                uint8_t *pb = flash_objs[b]; uint32_t nb;
+                if (flash_lens[b] < 16) continue;
+                nb = ((uint32_t)pb[6] | (uint32_t)pb[7] << 8) - RVB_SAVE_N;
+                pb[6] = (uint8_t)nb; pb[7] = (uint8_t)(nb >> 8); flash_lens[b] -= (int)RVB_SAVE_N;
+                put32(pb + 12, ~crc32_local(crc32_local(~0u, pb, 12), pb + 16, nb));
+            }
+            CHECK(seq_song_load(0) == 0 && rvb_type == RVB_OFF && rvb_knob[RVB_ELEK][RVB_DECAY] == 48, "an older song loads, with VERB as at switch-on");
+        }
         lp = seq_live_pat(0);
         CHECK(lp->trk[0].algo == 14 && lp->trk[0].level == 83, "Song v12 track algo/level restored");
         CHECK(lp->trk[0].strip.flt[0] == 38 && lp->trk[0].strip.flt[3] == FLT_LP4 &&

@@ -146,12 +146,12 @@ int main(void)
     CHECK(seq_live_pat(0)->trk[1].inst != n && ui_seq_mode() == UISQ_TRACKS, "with EDIT down it changes T2's machine");
     /* ALL RESET: SPACE, FILTER and a punch-in too */
     h1_init(44118); go(300);
-    rvb_type = 4; rvb_knob[4][0] = 90; mflt_knob[0] = 0; mflt_knob[1] = 70;
+    rvb_type = 3; rvb_knob[3][0] = 90; mflt_knob[0] = 0; mflt_knob[1] = 70;
     btn(H1_BTN_HOME); for (i = 0; i < 5; i++) btn(H1_BTN_GLO);
     turn(H1_ENC_K1, 3); h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(50);
     CHECK(!strcmp(h1_toast_now(), "ALL RESET"), "ALL RESET is done: '%s'", h1_toast_now());
-    CHECK(!rvb_type && rvb_knob[4][0] == 50 && mflt_knob[0] == 50 && !mflt_knob[1],
-          "ALL RESET: SPACE %d, its DECAY %d, FILTER %d, RESO %d", rvb_type, rvb_knob[4][0], mflt_knob[0], mflt_knob[1]);
+    CHECK(!rvb_type && rvb_knob[3][0] == 48 && mflt_knob[0] == 50 && !mflt_knob[1],
+          "ALL RESET: SPACE %d, its DECAY %d, FILTER %d, RESO %d", rvb_type, rvb_knob[3][0], mflt_knob[0], mflt_knob[1]);
     /* a step may borrow a JUNO only when no other track has it */
     for (i = 0; i < 2; i++) {
         int j, most = 0;

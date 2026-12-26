@@ -7,6 +7,7 @@
  * proof, and refuses older (< v13) saves cleanly. */
 #include "seq.h"
 #include "internal.h"
+#include "reverb.h"
 
 static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
     192, /* SQ_SPD_1_8 */
@@ -966,7 +967,7 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)
 #define SONG_EUC_V12 8            /* 1 Euclid per track */
 #define SONG_LOCK_BUDGET 820u     /* sparse lock payload budget per pattern */
 #define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_EUC_V12 * 5u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
-typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX + 7u <= SQ_PART_MAX ? 1 : -1];
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX + 4u + RVB_SAVE_N <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
 static seq_write_fn song_wr;
@@ -1218,7 +1219,7 @@ SMALL static int song_part(int len, int part, int apply)
         d = dec_pat_v12(d, end, part * 2 + i, apply);
         if (!d) return 0;
     }
-    if (part == 0 && end - d == 4) {             /* the master bus */
+    if (part == 0 && (end - d == 4 || end - d == 4 + (int)RVB_SAVE_N)) {     /* the master bus, and VERB (since 2026-12-26) */
         if (apply) {
             chain_work.master_glue = d[0];
             chain_work.rumble = d[1];
@@ -1226,6 +1227,7 @@ SMALL static int song_part(int len, int part, int apply)
             chain_work.rumble_tail = d[3];
             chain_sanitize(&chain_work);
             seq_chain_commit();
+            rvb_get(end - d > 4 ? d + 4 : 0);
         }
         d = end;
     }
@@ -1303,6 +1305,8 @@ SMALL int seq_song_save(int slot)
             *d++ = ch2->rumble <= 100u ? ch2->rumble : 0u;
             *d++ = ch2->glue_hpf <= 4u ? ch2->glue_hpf : 2u;
             *d++ = ch2->rumble_tail <= 100u ? ch2->rumble_tail : 45u;
+            rvb_put(d);
+            d += RVB_SAVE_N;
         }
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);

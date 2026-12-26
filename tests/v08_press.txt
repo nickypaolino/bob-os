@@ -15,9 +15,9 @@
 3B HOME FX FX FX ?pump:0 ?rumble:0 ?filter:50 FX ?page:13
 3C WAIT:3000 ?play:D ?loud
 3D HOME SEL BK2 K3>100 BK5 K3>100 BK8 K3>100 ?sends ?play:*
-3E SOLO:2 FX FX FX K1>1 WAIT:2500 ?only:2 ?type:1 ?loud
+3E SOLO:2 FX FX FX K1>HALL WAIT:2500 ?only:2 ?type:1 ?loud
 3F HOME SEL SOLO:2 FX FX FX K1<OFF WAIT:3000 ?all ?type:0 ?loud ?play:D
-3G K1>1 WAIT:1000 ?type:1 K1>2 WAIT:1000 ?type:2 K1>3 WAIT:1000 ?type:3 K1>4 WAIT:1000 ?type:4 K1>5 WAIT:1000 ?type:5 ?loud ?play:D
+3G K1>HALL WAIT:1000 ?type:1 K1>SPRING WAIT:1000 ?type:2 K1>ELEK WAIT:1000 ?type:3 ?loud ?play:D
 3H K1<OFF HOME FX FX K3>100% WAIT:1500 PLAY WAIT:9000 ?stop ?silent ?asleep K3<0% ?rumble:0
 3I ?stop
 3J DOWN:GLO EDIT UP:GLO ?perf:0 ?stop
@@ -27,7 +27,7 @@
 4D W1 FX K3>100% HOME SEL MUTE:3,4,5,6,7,8 WAIT:2500 ?only:1,2 ?pump:0 ?loud
 4E MUTE:1 WAIT:200 ?only:2 ?asleep
 4F MUTE:1,3,4,5,6,7,8 HOME FX FX K3<0% FX WAIT:2500 ?all ?rumble:0 ?page:12 ?play:C ?loud
-4G K1>1 HOLD:1,3,5,7 WAIT:800 K1>2 HOLD:1,3,5,7 WAIT:800 K1>3 HOLD:1,3,5,7 WAIT:800 K1>4 HOLD:1,3,5,7 WAIT:800 K1>5 HOLD:1,3,5,7 WAIT:800 ?type:5 ?play:C ?loud
+4G K1>HALL HOLD:1,3,5,7 WAIT:800 K1>SPRING HOLD:1,3,5,7 WAIT:800 K1>ELEK HOLD:1,3,5,7 WAIT:800 ?type:3 ?play:C ?loud
 4H ?play:C
 4I K2+10 K3-10 K4+2 ?play:C ?loud
 4J ?play:C
