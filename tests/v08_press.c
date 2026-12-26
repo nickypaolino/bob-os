@@ -13,7 +13,11 @@ f32 fx_sc_gr(void); int fx_test_asleep(void);
 static const uint8_t WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26}, BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
 static const struct { const char *n; int b; } BT[] = {{"HOME",H1_BTN_HOME},{"SEQ",H1_BTN_SEQ},{"SEL",H1_BTN_SEL},{"FX",H1_BTN_FX},{"GLO",H1_BTN_GLO},{"EDIT",H1_BTN_EDIT},{"PLAY",H1_BTN_PLAY},{"SAVE",H1_BTN_SAVE},{"REC",H1_BTN_REC},{"ARP",H1_BTN_ARP},{"OCT-",H1_BTN_OCTDN}};
 static int spk=1; static double und; static int vol; static int32_t pcm[2*CTRL]; static uint32_t ms; static int frac, fails, nchk, heldmin, st0;
-static double go(int t){ double e=0; long n=0; int i; for(;t>0;t--){ if(++ms%16u==0u) { h1_master(vol); h1_frame(ms); } for(frac+=44118;frac>=32000;frac-=32000){ h1_render(pcm,CTRL); for(i=0;i<2*CTRL;i++){ double x=pcm[i]/8388608.0; e+=x*x; n++; } } } return 10*log10(e/(double)(n?n:1)+1e-20); }
+/* the flash, for SONGS */
+static uint8_t obj[SQ_STORE_OBJS][SQ_PART_MAX], iob[SQ_PART_MAX]; static int olen[SQ_STORE_OBJS];
+static int ord(uint32_t o,void*d,uint32_t m){ if(o>=SQ_STORE_OBJS||olen[o]<=0||(uint32_t)olen[o]>m) return -1; memcpy(d,obj[o],(size_t)olen[o]); return olen[o]; }
+static int owr(uint32_t o,const void*s,uint32_t n){ if(o>=SQ_STORE_OBJS||n>SQ_PART_MAX) return -1; memcpy(obj[o],s,n); olen[o]=(int)n; return 0; }
+static double go(int t){ double e=0; long n=0; int i; for(;t>0;t--){ if(++ms%16u==0u) { h1_master(vol); h1_frame(ms); h1_song_poll(h1_silent()&&!h1_voices_active()&&!h1_seq_playing()); } for(frac+=44118;frac>=32000;frac-=32000){ h1_render(pcm,CTRL); for(i=0;i<2*CTRL;i++){ double x=pcm[i]/8388608.0; e+=x*x; n++; } } } return 10*log10(e/(double)(n?n:1)+1e-20); }
 static int bt(const char*s){ int i; for(i=0;i<(int)(sizeof BT/sizeof*BT);i++) if(!strcmp(s,BT[i].n)) return BT[i].b; printf("?? %s\n",s); exit(2); }
 static void btn(int b){ h1_button(b,1); go(60); h1_button(b,0); go(120); }
 static void key(int k){ h1_key(k,1); go(60); h1_key(k,0); go(120); }
@@ -24,12 +28,13 @@ static void ck(const char*code,const char*t,int ok,double v){ nchk++; if(!ok){ f
 static int solo(void){ int i,m=0; for(i=0;i<8;i++) m|=seq_live_pat(seq_cur_pat())->trk[i].solo<<i; return m; }
 /* the bass band between T1's kicks, dB (tests/v08_nick.c between()); on the speaker the band it can play */
 static double under(void){ const double kl=1-exp(-6.28318531*(spk?1500:150)/44118),kh=1-exp(-6.28318531*(spk?250:35)/44118); double l1=0,l2=0,h1=0,h2=0,e=0; long k=0; int t,i; for(t=6000;t>0;t--){ if(++ms%16u==0u){h1_master(vol);h1_frame(ms);} for(frac+=44118;frac>=32000;frac-=32000){ h1_render(pcm,CTRL); for(i=0;i<CTRL;i++){ double x=pcm[2*i]/8388608.0,y; l1+=(x-l1)*kl; l2+=(l1-l2)*kl; h1+=(l2-h1)*kh; y=l2-h1; h2+=(y-h2)*kh; y-=h2; if((seq_pat_tick()/SQ_PPQ16)&3){e+=y*y;k++;} } } } return 10*log10(e/(double)(k?k:1)+1e-20); }
-int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v08_press.txt","r"); if(!f) return 2; h1_init(44118); h1_speaker(1); go(500);
+int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v08_press.txt","r"); if(!f) return 2; h1_init(44118); h1_song_io(ord,owr,iob); h1_speaker(1); go(500);
  while(fgets(line,sizeof line,f)){ char*code=strtok(line," \n"),*t; heldmin=99; st0=steps(3);
   while((t=strtok(0," \n"))){ int e; char*p;
    if(*t=='?'){ double l; char*a=strchr(t,':'); int x=a?atoi(a+1):0; if(a)a++;
     if(!strncmp(t,"?play",5)) ck(code,t,seq_playing()&&(*a=='*'||seq_cur_pat()==*a-'A'),seq_playing()*10+seq_cur_pat());
     else if(!strcmp(t,"?stop")) ck(code,t,!seq_playing(),1);
+    else if(!strcmp(t,"?saved")) ck(code,t,olen[0]>0||olen[2]>0,0);
     else if(!strcmp(t,"?silent")) { l=go(500); ck(code,t,l<-110,l); }
     else if(!strcmp(t,"?loud")) { l=go(2200); ck(code,t,l>-40,l); }
     else if(!strcmp(t,"?quiet")) { l=go(2200); ck(code,t,l<-55,l); }
