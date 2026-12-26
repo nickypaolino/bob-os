@@ -66,7 +66,7 @@ static const BPre PRE[BSLP_N] = {
 typedef struct {
     gb_voice v;
     gb_patch p;
-    float att_inc, dec_k, sus, rel_k, last, dist_st;
+    float att_inc, att, dec_k, sus, rel_k, last, dist_st;
     uint32_t lfo_ph;
     float lfo, buf[GB_BLOCK];
     float k[8], bend;                            /* the knobs as set, 0..1; the pitch bend, semitones */
@@ -126,7 +126,8 @@ int bslp_knob_of(int n, int what)                /* which knob is its DECAY (0) 
     for (i = 0; i < 5; i++) if (kpar(n, i) == (what ? SP_SUS : SP_DEC)) return i;
     return -1;
 }
-static const gb_pd *kpd(int n, int k) { return k < 8 ? &gb_engines[PRE[n].engine]->ed[k] : &gb_sp[k]; }
+static const gb_pd FM_EMOD = {-12, 24, 0};       /* ENVMOD on the FM sounds: it is how much they modulate, and past these they are a sine or a buzz */
+static const gb_pd *kpd(int n, int k) { return k == SP_EFLT && KS[n] == KS_FM ? &FM_EMOD : k < 8 ? &gb_engines[PRE[n].engine]->ed[k] : &gb_sp[k]; }
 static int own(int n, int k)                     /* the preset's own value of parameter k */
 {
     const BPre *x = &PRE[n];
@@ -234,9 +235,11 @@ void bslp_on(void *s, int note, f32 vel, int slide)
     float from = fresh ? b->last : v->pitch;
     v->state = V_ON; v->note = (uint8_t)note; v->eng = b->p.engine; b->age++;
     v->vel = vel; v->penv = 1.0f; v->eg = EG_ATT;
+    b->att = fresh || b->att_inc < 1.0f / 64.0f ? b->att_inc : 1.0f / 64.0f;     /* onto a sound: 1.5 ms up from where it is, no click */
     v->pitch_tgt = (float)note;
     v->pan_l = 0.70710678f * b->p.gain;
-    gb_engines[b->p.engine]->start(v, &b->p, fresh);
+    /* onto a sound that still rings, the oscillators run on: MONO, FAT and CZ start theirs at 0 again, a click each time */
+    if (fresh || v->env < 1.0f / 512.0f || KS[b->pre] == KS_FM) gb_engines[b->p.engine]->start(v, &b->p, fresh);
     glide_to(b, from, slide);
     b->last = (float)note;
 }
@@ -250,7 +253,7 @@ GB_HOT static void env_run(gb_voice *v, const BSlp *k, float *eb)
     while (n < GB_BLOCK) {
         switch (v->eg) {
         case EG_ATT: {
-            float inc = k->att_inc;
+            float inc = k->att;
             int run = (int)((1.0f - e) / inc) + 1, end = n + run < GB_BLOCK ? n + run : GB_BLOCK;
             for (; n < end; n++) { e += inc; eb[n] = e < 1.0f ? e : 1.0f; }
             if (e >= 1.0f) { e = 1.0f; v->eg = EG_DEC; }
