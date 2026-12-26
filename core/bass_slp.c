@@ -13,7 +13,7 @@
 #endif
 #include "../third_party/sloop3/engine/engine.h"
 #undef GB_HOT
-#define GB_HOT H1_RAM_DSP
+#define GB_HOT                                   /* from flash until a machine plays it: RAM code may not call flash directly */
 #define ED va_ED
 #define knee va_knee
 #include "../third_party/sloop3/engine/va.c"
