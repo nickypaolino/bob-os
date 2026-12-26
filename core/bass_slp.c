@@ -8,6 +8,9 @@
 #pragma clang diagnostic ignored "-Wunused-parameter"
 #pragma clang diagnostic ignored "-Wshadow"
 #endif
+#if defined(H1_DEVICE) && !defined(PLAT_HOST) && !defined(__PI32V2__)
+#define __PI32V2__ 1                             /* (gb.h: no string.h on the device) */
+#endif
 #include "../third_party/sloop3/engine/engine.h"
 #undef GB_HOT
 #define GB_HOT H1_RAM_DSP
