@@ -32,6 +32,30 @@ static void mute(int t) { h1_button(H1_BTN_EDIT, 1); heard(40); key(BK[t]); h1_b
 static void solo(int t) { h1_button(H1_BTN_EDIT, 1); heard(40); h1_key(BK[t], 1); heard(500); h1_key(BK[t], 0); heard(60); h1_button(H1_BTN_EDIT, 0); heard(40); }
 static int lit(int t) { return (int)((h1_key_leds() | h1_key_leds_hi() | h1_key_leds_mid()) >> BK[t] & 1u); }
 static int on_mask(int all) { int i, m = 0; heard(60); for (i = 0; i < 8; i++) m |= !seq_trk_silent(seq_live_pat(seq_cur_pat()), i) << i; return m & all; }
+/* the bass band between T1's kicks (the 2nd to the 4th sixteenth), in dB */
+static void start(int pat);
+static double between(int pat, int rmb, int spk)
+{
+    const double kl = 1 - exp(-6.28318531 * (spk ? 1500 : 150) / 44118), kh = 1 - exp(-6.28318531 * (spk ? 250 : 35) / 44118);
+    double l1 = 0, l2 = 0, h1 = 0, h2 = 0, e = 0;
+    long k = 0;
+    int i, n;
+    SeqChain *ch;
+    SeqPat *p;
+    start(pat); h1_speaker(spk);
+    p = seq_edit_pat((uint8_t)pat); for (i = 0; i < 8; i++) p->trk[i].mute = i != 0 && i != 4; seq_commit_pat((uint8_t)pat);
+    ch = seq_chain_work(); ch->rumble = (uint8_t)rmb; ch->sc[0] = 0; seq_chain_commit(); heard(3000);
+    for (i = 0; i < 6 * 1379; i++) {
+        h1_render(pcm, CTRL); if (++frac == 22) { frac = 0; h1_frame(ms += 16); }
+        for (n = 0; n < CTRL; n++) {
+            double x = pcm[2 * n] / 8388608.0, y;
+            l1 += (x - l1) * kl; l2 += (l1 - l2) * kl; h1 += (l2 - h1) * kh; y = l2 - h1; h2 += (y - h2) * kh; y -= h2;
+            if ((seq_pat_tick() / SQ_PPQ16) & 3) { e += y * y; k++; }
+        }
+    }
+    h1_speaker(0);
+    return 10 * log10(e / (double)k + 1e-20);
+}
 static void start(int pat)
 {
     h1_init(44118); ms = 0; frac = 0; heard(300);
@@ -101,6 +125,12 @@ int main(void)
         CHECK(ui_seq_rec() == i, "REC %d", i); btn(H1_BTN_ARP); CHECK(h1_button_leds() >> H1_BTN_REC & 1u || i == 2, "its light is on on ARP");
         btn(H1_BTN_REC); CHECK(!ui_seq_rec() && !(h1_button_leds() >> H1_BTN_REC & 1u), "REC ends it there (%d)", ui_seq_rec());
         btn(H1_BTN_SEQ); for (pg = 0; pg < i; pg++) btn(H1_BTN_REC); btn(H1_BTN_HOME); btn(H1_BTN_SEQ); CHECK(!ui_seq_rec(), "HOME ends it (%d)", ui_seq_rec());
+    }
+    /* RUMBLE is heard with the 303 playing, not only by itself */
+    for (i = 0; i < 4; i++) {
+        const int pat = i & 1 ? 3 : 2, spk = i >> 1;
+        const double off = between(pat, 0, spk), on = between(pat, 100, spk);
+        CHECK(on - off > (spk ? 4.0 : 8.0), "%s, pattern %c: RUMBLE adds %.1f dB between the kicks", spk ? "speaker" : "headphones", 'A' + pat, on - off);
     }
     /* a pattern key: it blinks, and comes in at the next bar, not at the end of a pattern of four bars */
     for (i = 0; i < 6; i++) {
@@ -193,7 +223,7 @@ int main(void)
         CHECK(!(held >> t & 1) && (held | 1 << t) == before, "a key held: T%d's pattern waits, the others play (%02x)", t + 1, held);
         CHECK(after == before, "let go: it is back (%02x)", after);
     }
-    /* a new song's low end: kick 100, bass 82, PUMP and RUMBLE off; RUMBLE at 100 is 3 to 6 dB under the kick, on both outputs */
+    /* a new song's low end: kick 100, bass 82, PUMP and RUMBLE off; RUMBLE at 100 by itself is 3 to 7 dB over the kick (it never stops, the kick does), on both outputs */
     start(0);
     CHECK(seq_live_pat(0)->trk[0].level == 100 && seq_live_pat(0)->trk[4].level == 82 && !seq_chain_live()->sc[0] && !seq_chain_live()->rumble,
           "kick 100, bass 82, PUMP off, RUMBLE off");
@@ -207,7 +237,7 @@ int main(void)
             seq_chain_work()->rumble = k ? 100 : 0; seq_chain_commit();
             heard(1500); sum = 0.0; nsum = 0; heard(6000); db[k] = 10.0 * log10(sum / (double)nsum + 1e-20);
         }
-        CHECK(db[0] - db[1] > 3.0 && db[0] - db[1] < 6.0, "%s: the kick %.1f dB, RUMBLE 100 by itself %.1f dB", i ? "speaker" : "headphones", db[0], db[1]);
+        CHECK(db[1] - db[0] > 3.0 && db[1] - db[0] < 7.0, "%s: the kick %.1f dB, RUMBLE 100 by itself %.1f dB", i ? "speaker" : "headphones", db[0], db[1]);
     }
     printf("v08_nick: %d checks, %d failed\n", checks, fails);
     return fails != 0;
