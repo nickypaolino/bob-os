@@ -11,6 +11,6 @@ clang --target=wasm32 -std=c99 -O2 -ffreestanding -fno-builtin -nostdlib -mnontr
     -Wall -Wextra -Wdouble-promotion -Wshadow -Wno-unused-parameter -fno-fast-math -ffp-contract=off \
     -Wl,--no-entry -Wl,--strip-all -Wl,-z,stack-size=131072 \
     -Wl,--initial-memory=4194304 -Wl,--max-memory=4194304 \
-    -DH1_RELEASE="\"${1:-dev}\"" \
+    -Iport/rfm1/libc -DH1_RELEASE="\"${1:-dev}\"" \
     core/*.c port/rfm1/rfm1.c -o build/h1-core.wasm
 python3 tools/pack_rfm1.py --version "${1:-dev}"

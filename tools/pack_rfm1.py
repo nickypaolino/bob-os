@@ -97,13 +97,13 @@ if not commit:
         commit = ""
 wasm = open(os.path.join(root, "build/h1-core.wasm"), "rb").read()
 mem = check(wasm)
-manifest = {"rfm1": 1, "abi": 6, "id": "h1", "name": "h1", "version": a.version,
+manifest = {"rfm1": 1, "abi": 6, "id": "bobos", "name": "bobOS", "version": a.version,
             "license": "GPL-3.0-only",
-            "source_url": "https://github.com/jakehandy/h1" + ("@" + commit if commit else ""),
-            "authors": ["Jake Handy"], "built_by": "h1 tools/build_rfm1.sh, clang wasm32",
+            "source_url": "https://github.com/nickypaolino/bob-os" + ("@" + commit if commit else ""),
+            "authors": ["Nick Paolino", "Jake Handy"], "built_by": "bobOS tools/build_rfm1.sh, clang wasm32",
             "memory_mib": mem // (1024 * 1024)}
 out = wasm + section("rfm1", json.dumps(manifest, indent=1).encode())
-out += section("rfm1.credits", "h1, a firmware for the M-VAVE FM-1, by Jake Handy.\n".encode())
+out += section("rfm1.credits", "bobOS, a firmware for the M-VAVE FM-1. Built on h1 by Jake Handy; its sounds' authors are in THIRD_PARTY_NOTICES.md.\n".encode())
 out += section("rfm1.license.0", ("GPL-3.0-only\n" + open(os.path.join(root, "LICENSE"), encoding="utf-8").read()).encode())
 os.makedirs(os.path.join(root, "dist"), exist_ok=True)
 open(os.path.join(root, "dist/h1.rfm1"), "wb").write(out)
