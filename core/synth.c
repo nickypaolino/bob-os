@@ -2133,7 +2133,12 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    return inst == MACH_BASS ? (BASS_IS_303(algo) ? C303[bass_303_of(algo)] : 7u) : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
+    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {6, 6, 5, 5, 4, 3, 3, 4};   /* Bigorna SWM/WAV/FMT, Mini-Tone SID/TB/DUAL/A4 */
+    if (inst == MACH_BASS) {
+        if (BASS_IS_303(algo)) return C303[bass_303_of(algo)];
+        return algo >= BASS_NEW0 && algo < BASS_COUNT ? CNEW[algo - BASS_NEW0] : 6u;   /* FMini-1: 63/79 vs 303 SAW RAT 71/84 */
+    }
+    return DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
 }
 static APART uint8_t jpend_cost(void)
 {

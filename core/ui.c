@@ -47,7 +47,7 @@ static const char *const O_RVB[RVB_NTYPE] = {"OFF", "HALL", "SPRING", "ELEK"};
 const PageDef pages[NPAGE] = {
     {"HOME",   {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
     {"FX",     {{"TONE", PK_PCT, 100, 0, -50, 0}, {"ECHO", PK_PCT, 100, 0, 0, 0},
-                {"SPACE", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME}}},
+                {"VERB", PK_PCT, 100, 0, 0, 0}, {"TIME", PK_ENUM, 7, 0, 0, O_TIME}}},
     {"KEYS",   {{"ROOT", PK_ENUM, 11, 0, 0, O_ROOT}, {"SCALE", PK_ENUM, 7, 0, 0, O_SCALE},
                 {"TRANSP", PK_INT, 24, 0, -TRANS_MID, 0}, {"KEY VEL", PK_ENUM, 7, 0, 0, O_KEYVEL}}},
     {"AMP",    {{"ATK", PK_PCT, 100, 0, 0, 0}, {"DEC", PK_PCT, 100, 0, 0, 0},
@@ -1494,7 +1494,7 @@ static SMALL void draw_page(void)
         else if (tr->inst == MACH_BASS) {
             uint8_t rel = ts.amp[1];
             sus = ts.amp[0];
-            ts.amp[1] = bv_knob_of(tr->algo - BASS_N303, 0) == 3 ? ts.src[3] : 50;
+            ts.amp[1] = bv_knob_of(BASS_VOX_IDX(tr->algo), 0) == 3 ? ts.src[3] : 50;
             ts.amp[0] = 0; ts.amp[2] = rel;
         }
         else if (DR_IS(tr->inst)) ts.amp[2] = 20;

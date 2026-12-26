@@ -1,9 +1,16 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * The basses beside the 303: one voice for a track (bass_mini.c). s: DR_STATE_BYTES, the track's. */
+ * The basses beside the 303: FMini-1 (0..12), Bigorna (13..16), Mini-Tone (17..20).
+ * One voice per track (bass_voice.c dispatches to bass_mini.c, bass_bg.c, bass_mt.c).
+ * s: DR_STATE_BYTES, the track's; its first byte is always the preset index (0..BV_N-1). */
 #pragma once
 #include "internal.h"
 #define BV_N BASS_NVOX
 extern const char *const bv_name[BV_N];
+/* Shared exact tables (zero duplication across FMini-1, Bigorna, Mini-Tone) */
+extern int16_t bv_sine[1025];
+extern const int16_t *const bv_tanh_p;
+extern const uint32_t *const bv_poct_p;
+
 int bv_def(int preset, int knob);                                /* knobs 0..3 SRC K1..K4, 4..7 the AMP page's: 0..100 */
 const char *bv_knob_name(int preset, int knob);
 int bv_knob_of(int preset, int what);                           /* which knob is its DECAY (0) or SUSTAIN (1); -1: none */
@@ -14,3 +21,34 @@ void bv_on(void *s, int note, int vel, int slide);               /* slide: into 
 void bv_off(void *s);
 void bv_render(void *s, f32 *out);                               /* CTRL samples */
 int bv_done(const void *s);
+
+/* Per-source backends (called by bass_voice.c) */
+int fm_bv_def(int p, int k);
+const char *fm_bv_knob_name(int p, int k);
+int fm_bv_knob_of(int p, int what);
+void fm_bv_open(void *s, int p);
+void fm_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend);
+void fm_bv_on(void *s, int note, int vel, int slide);
+void fm_bv_off(void *s);
+void fm_bv_render(void *s, f32 *out);
+int fm_bv_done(const void *s);
+
+int bg_bv_def(int p, int k);
+const char *bg_bv_knob_name(int p, int k);
+int bg_bv_knob_of(int p, int what);
+void bg_bv_open(void *s, int p);
+void bg_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend);
+void bg_bv_on(void *s, int note, int vel, int slide);
+void bg_bv_off(void *s);
+void bg_bv_render(void *s, f32 *out);
+int bg_bv_done(const void *s);
+
+int mt_bv_def(int p, int k);
+const char *mt_bv_knob_name(int p, int k);
+int mt_bv_knob_of(int p, int what);
+void mt_bv_open(void *s, int p);
+void mt_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend);
+void mt_bv_on(void *s, int note, int vel, int slide);
+void mt_bv_off(void *s);
+void mt_bv_render(void *s, f32 *out);
+int mt_bv_done(const void *s);

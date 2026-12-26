@@ -143,6 +143,14 @@ static const Fit BASS[] = {
     {{11, 19, 40, 91}, {24, 47, 71, 94}},  /* MINI PLUCK */
     {{12, 21, 33, 90}, {24, 47, 71, 94}},  /* MINI REESE */
     {{13, 24, 39, 90}, {24, 47, 71, 94}},  /* MINI WOBBLE */
+    {{23, 50, 75, 98}, {24, 47, 71, 94}},  /* SWARM GRIND */
+    {{15, 38, 74, 99}, {24, 47, 71, 94}},  /* LOW SWARM */
+    {{20, 44, 68, 99}, {24, 47, 71, 94}},  /* SYNC GRIND */
+    {{18, 40, 67, 98}, {24, 47, 71, 94}},  /* GRIT FM */
+    {{16, 37, 68, 99}, {24, 47, 71, 94}},  /* SID SAW */
+    {{11, 27, 57, 100}, {24, 47, 71, 94}}, /* WARM SUB */
+    {{18, 39, 70, 99}, {24, 47, 71, 94}},  /* SAW+SINE */
+    {{16, 34, 59, 99}, {24, 47, 71, 94}},  /* ANALOG SAW */
 };
 #define N(a) (int)(sizeof(a) / sizeof(a[0]))
 static const struct { const Fit *f; int n; } FIT[] = {
@@ -152,7 +160,8 @@ static const struct { const Fit *f; int n; } FIT[] = {
 const Fit *fit_of(int inst, int algo)
 {
     static const Fit straight = {{24, 48, 72, 96}, {24, 47, 71, 94}};
-    if (inst == MACH_BASS && algo >= BASS_PRE0 && algo < BASS_COUNT) algo = bass_303_of(algo);      /* as the 303 it runs */
+    if (inst == MACH_BASS && algo >= BASS_PRE0 && algo < BASS_NEW0) algo = bass_303_of(algo);      /* as the 303 it runs */
+    else if (inst == MACH_BASS && algo >= BASS_NEW0 && algo < BASS_COUNT) algo = BASS_N303 + BASS_VOX_IDX(algo);
     return inst >= 0 && inst < N(FIT) && algo >= 0 && algo < FIT[inst].n ? &FIT[inst].f[algo] : &straight;
 }
 static f32 fit4(const uint8_t *q, f32 t)         /* t: 0..4 */

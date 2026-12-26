@@ -336,7 +336,7 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
     static const char *const SCW[4] = {"TUNE", "DETUNE", "SUB", "BIT"};
     if (inst == MACH_DT_SMP && dtsmp_sample_is_scw(algo)) return SCW[k & 3];
     if (DR_IS(inst)) return dr_knob_name(inst, algo, k);
-    if (inst == MACH_BASS && !BASS_IS_303(algo)) return bv_knob_name(algo - BASS_N303, k & 3);
+    if (inst == MACH_BASS && !BASS_IS_303(algo)) return bv_knob_name(BASS_VOX_IDX(algo), k & 3);
     return insts[inst < NINST ? inst : 0]->knob[k & 3];
 }
 

@@ -32,6 +32,8 @@ enum { P_E0, P_E1, P_E2, P_E3, P_E4, P_E5, P_E6, P_ATK, P_DEC, P_SUS, P_REL, P_D
 typedef struct { uint32_t ph[3]; int32_t s[8], env, env_out, pitch_cur; uint8_t gate, active, stage, vel; } voice_t;
 typedef struct { int32_t pitch16, fine, cutoff, amp0, amp1; } vmod_t;
 typedef struct {
+    uint8_t pre;                                 /* offset 0: global bv preset (0..12), set by bass_voice.c */
+    uint8_t mw, frel, sm_ok;
     voice_t v;
     int16_t p[P_N];
     struct { uint8_t p[FG_SIZE]; } eff[1];
@@ -42,7 +44,6 @@ typedef struct {
     f32 dist_hp, dist_lp1, dist_lp2, *y, amp, damp;          /* y: the block, 1 is one step of 16 bits; its level, 0..32768, and a sample's way */
 #endif
     uint32_t lfo_ph;
-    uint8_t mw, frel, sm_ok, pre;
     int32_t at, to, step;                        /* the glide, 1/4096 semitone: the note, where it goes, a block's way */
     f32 k[8], bend, lift;                        /* bobOS's knobs as set, 0..1; the pitch bend, semitones; an accent's level */
 } track_t;
@@ -65,37 +66,43 @@ static const int32_t fmini_nbuf[1][CTL];         /* (no patch here has noise) */
 #undef inline
 #undef trk
 
-const char *const bv_name[BV_N] = {"ROUND 808", "DUB SUB", "SUB SINE", "RUBBER SUB", "MOOG BASS", "MINI BASS", "WONDER BASS", "FUZZ BASS", "SEQ BASS",
-                                   "TUBE BASS", "MINI PLUCK", "MINI REESE", "MINI WOBBLE"};
-_Static_assert(sizeof FMINI_PATCH / sizeof FMINI_PATCH[0] == BV_N && sizeof FMINI_PANEL / sizeof FMINI_PANEL[0] == BV_N, "a patch each");
-static const uint8_t UP[BV_N] = {24, 24, 24, 0, 24, 12, 12, 12, 12, 12, 0, 12, 12};
+/* Export exact shared pointers so bass_mt.c reuses TANH_Q15 (514 B RAM) and PITCH_OCT (768 B Flash) without duplication */
+const int16_t *const bv_tanh_p = TANH_Q15;
+const uint32_t *const bv_poct_p = PITCH_OCT;
+
+_Static_assert(sizeof FMINI_PATCH / sizeof FMINI_PATCH[0] == BASS_NFM && sizeof FMINI_PANEL / sizeof FMINI_PANEL[0] == BASS_NFM, "a patch each");
+static const uint8_t UP[BASS_NFM] = {24, 24, 24, 0, 24, 12, 12, 12, 12, 12, 0, 12, 12};
 
 /* bobOS's eight knobs on its panel, 0..127 each: SRC K1..K4, then the AMP page's four. DECAY moves the loudness and the filter
  * together. A REESE has its detuning there, a WOBBLE its speed */
 enum { BV_REESE = 11, BV_WOBBLE = 12 };
 static const uint8_t KP[8] = {P_E0, P_E1, P_E2, P_DEC, P_SUS, P_REL, P_GLIDE, P_DIST};
 static int kpar(int n, int i) { return i == 3 && n == BV_REESE ? P_DET : i == 3 && n == BV_WOBBLE ? P_LRATE : KP[i & 7]; }
-SMALL const char *bv_knob_name(int n, int i)
+SMALL const char *fm_bv_knob_name(int n, int i)
 {
     static const char *const NM[8] = {"CUTOFF", "RESO", "ENVMOD", "DECAY", "SUS", "REL", "SLIDE", "DRIVE"};
     const int k = kpar(n, i);
     return k == P_DET ? "DETUNE" : k == P_LRATE ? "RATE" : NM[i & 7];
 }
-int bv_knob_of(int n, int what) { return what ? 4 : kpar(n, 3) == P_DEC ? 3 : -1; }
+int fm_bv_knob_of(int n, int what) { return what ? 4 : kpar(n, 3) == P_DEC ? 3 : -1; }
 SMALL static int own(int n, int k)               /* the patch's own value of parameter k */
 {
     const fmini_panel_t *x = &FMINI_PANEL[n];
     return k <= P_E6 ? x->e[k] : k <= P_REL ? x->env[k - P_ATK] : k == P_DIST ? x->dist : k == P_LRATE ? (n == BV_WOBBLE ? 70 : 31) : k == P_DET ? FMINI_PATCH[n][FG_DC2L] : 0;
 }
-SMALL int bv_def(int n, int i) { return (own(n, kpar(n, i)) * 200 + 127) / 254; }
+SMALL int fm_bv_def(int n, int i) { return (own(n, kpar(n, i)) * 200 + 127) / 254; }
 SMALL static int kval(int n, int i, f32 v)       /* knob i at v (0..1): its value; the default is the patch's exactly */
 {
     const int o = own(n, kpar(n, i));
-    const f32 df = (f32)bv_def(n, i) * 0.01f, off = v - df;
+    const f32 df = (f32)fm_bv_def(n, i) * 0.01f;
+    f32 off;
+    v = clampf(v, 0.0f, 1.0f);
+    off = v - df;
     if (absf(off) < 0.0001f) return o;
-    return (int)((off < 0.0f ? (f32)o * (v / df) : (f32)o + (f32)(127 - o) * (off / (1.0f - df))) + 0.5f);
+    if (off < 0.0f) return df > 0.0f ? (int)((f32)o * (v / df) + 0.5f) : 0;
+    return df < 1.0f ? (int)((f32)o + (f32)(127 - o) * (off / (1.0f - df)) + 0.5f) : 127;
 }
-SMALL void bv_open(void *s, int n)
+SMALL void fm_bv_open(void *s, int n)
 {
     track_t *t = s;
     int i;
@@ -116,7 +123,7 @@ __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
     if (k == P_DET) t->eff[0].p[FG_DC2L] = (uint8_t)x;
 }
 /* before a note and before every block, core 0 */
-H1_RAM_DSP void bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
+H1_RAM_DSP void fm_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
 {
     track_t *t = s;
     int i;
@@ -126,7 +133,6 @@ H1_RAM_DSP void bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
         if (v != t->k[i]) H1_FAR(turned)(t, i, v);
     }
 }
-int bv_preset(const void *s) { return ((const track_t *)s)->pre; }
 
 /* (glide_set, TIME: the same time for any interval; in finer steps than its 1/16 semitone, which is there in 80 ms at the latest) */
 static void glide_set(track_t *t, int glide)
@@ -137,7 +143,7 @@ static void glide_set(track_t *t, int glide)
     if (t->step < 1) t->step = 1;
 }
 /* (fmini_note_on, voice_start) */
-void bv_on(void *s, int note, int vel, int slide)
+void fm_bv_on(void *s, int note, int vel, int slide)
 {
     track_t *t = s;
     voice_t *v = &t->v;
@@ -164,8 +170,8 @@ void bv_on(void *s, int note, int vel, int slide)
     v->vel = (uint8_t)vel;
     v->gate = v->active = v->stage = 1;
 }
-void bv_off(void *s) { voice_t *v = &((track_t *)s)->v; if (v->gate) { v->gate = 0; v->stage = 3; } }
-int bv_done(const void *s) { return !((const track_t *)s)->v.active; }
+void fm_bv_off(void *s) { voice_t *v = &((track_t *)s)->v; if (v->gate) { v->gate = 0; v->stage = 3; } }
+int fm_bv_done(const void *s) { return !((const track_t *)s)->v.active; }
 
 /* (env_tick) */
 H1_INL int32_t env_tick(const int16_t *p, voice_t *v)
@@ -237,7 +243,7 @@ H1_INL void dist(track_t *t, int32_t *b)
 }
 #endif
 /* (track_render, fmini_block) */
-FMINI_HOT void bv_render(void *s, f32 *out)
+FMINI_HOT void fm_bv_render(void *s, f32 *out)
 {
     track_t *t = s;
     voice_t *v = &t->v;

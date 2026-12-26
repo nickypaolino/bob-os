@@ -19,11 +19,16 @@ typedef enum MachineId {
 } MachineId;
 
 #define BASS_N303 6              /* MACH_BASS: sounds 0..5 are the 303 */
-#define BASS_NVOX 13             /* the next ones FMini-1's (bass_voice.h) */
-#define BASS_NPRE 10             /* and the last the 303 again, each with its own knobs and level (mach_303.c) */
-#define BASS_PRE0 (BASS_N303 + BASS_NVOX)
-#define BASS_COUNT (BASS_PRE0 + BASS_NPRE)
-#define BASS_IS_303(algo) ((uint32_t)(algo) < BASS_N303 || (uint32_t)(algo) >= BASS_PRE0)
+#define BASS_NFM  13             /* 6..18: FMini-1's Minimoog basses */
+#define BASS_NPRE 10             /* 19..28: the 303 presets, each with its own knobs and level (mach_303.c) */
+#define BASS_NBG  4              /* 29..32: Bigorna's basses */
+#define BASS_NMT  4              /* 33..36: Mini-Tone's basses */
+#define BASS_NVOX (BASS_NFM + BASS_NBG + BASS_NMT)
+#define BASS_PRE0 (BASS_N303 + BASS_NFM)
+#define BASS_NEW0 (BASS_PRE0 + BASS_NPRE)
+#define BASS_COUNT (BASS_NEW0 + BASS_NBG + BASS_NMT)
+#define BASS_IS_303(algo) ((uint32_t)(algo) < BASS_N303 || ((uint32_t)(algo) >= BASS_PRE0 && (uint32_t)(algo) < BASS_NEW0))
+#define BASS_VOX_IDX(algo) ((algo) < BASS_PRE0 ? (algo) - BASS_N303 : (algo) - BASS_N303 - BASS_NPRE)
 #define BASS_SHARE(a, b) ((a) == (b) || ((uint32_t)(a) < BASS_N303 && (uint32_t)(b) < BASS_N303))   /* one set of knobs: the first six */
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
 #define DR_IS(inst) ((uint32_t)(inst) - (uint32_t)MACH_KICK < (uint32_t)DR_NENG)
