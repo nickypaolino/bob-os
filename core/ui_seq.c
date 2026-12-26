@@ -120,7 +120,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "30", "JU"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "BA", "JU"};
 _Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
@@ -2482,7 +2482,7 @@ SMALL int ui_seq_encoder(int enc, int d)
             int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));
             int nv = ((int)tr->algo + d) % na;
             if (nv < 0) nv += na;
-            if (tr->algo != nv) strip_algo(&tr->strip, tr->inst, nv);
+            if (tr->algo != nv) strip_algo(&tr->strip, tr->inst, nv, tr->algo);
             tr->algo = (uint8_t)nv;
             if (tr->inst == MACH_DT_SMP) {
                 int is_scw = dtsmp_sample_is_scw(nv);

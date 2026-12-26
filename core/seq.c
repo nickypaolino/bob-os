@@ -25,7 +25,7 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
     {MACH_HATS,      1, 74},                     /* 909 OPEN */
     {MACH_BASS,  0, 82},                     /* SAW RAT */
-    {MACH_KICK,      1, 74},                     /* 808 (a stand-in) */
+    {MACH_BASS,     13, 82},                     /* MONO BASS */
     {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
     {MACH_JUNO,      0, 76},                     /* A68 SYNTH PAD */
 };
@@ -304,13 +304,16 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
     static const uint8_t ACID_C[16][2] = {
         {36, SQF_ACC}, {48, SQF_SLIDE}, {36, 0}, {39, SQF_ACC}, {36, 0}, {36, 0}, {51, SQF_ACC | SQF_SLIDE}, {48, SQF_SLIDE},
         {36, 0}, {0, 0}, {43, SQF_ACC}, {46, SQF_SLIDE}, {36, 0}, {34, SQF_ACC}, {46, SQF_SLIDE}, {48, SQF_ACC}};
-    if (pat_idx == 1) {                          /* B: warehouse. The switch-on kit: 909, 808, acid */
+    static const uint8_t OFF_B[16][2] = {        /* (under the acid, off the beat) */
+        {0, 0}, {0, 0}, {33, 0}, {0, 0}, {0, 0}, {0, 0}, {33, 0}, {0, 0},
+        {0, 0}, {0, 0}, {33, 0}, {0, 0}, {0, 0}, {0, 0}, {33, 0}, {36, 0}};
+    if (pat_idx == 1) {                          /* B: warehouse. The switch-on kit: 909, acid, a bass */
         demo_row(p, 0, "9...9...9...9...");
         demo_row(p, 1, "....8.......8...");
         demo_row(p, 2, "7.4.7.4.7.4.7.46");
         demo_row(p, 3, "..8...8...8...8.");
         demo_acid(p, 4, ACID_B);
-        demo_row(p, 5, "9...9...9...9...");
+        demo_acid(p, 5, OFF_B);
         demo_row(p, 6, "..5...5...5...5.");
         seq_track_set_inst(p, 7, MACH_JUNO, 4);  /* DARK PLUCK */
         demo_put(p, 7, 3, 57, 104, 4, 0); demo_put(p, 7, 11, 55, 96, 4, 0);
@@ -563,7 +566,7 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
         tr->vmode = mach_meta[inst].def_vmode;
         tr->drum_bus = mach_meta[inst].def_drum_bus;
     } else if (tr->algo != algo && algo < NALGOS(inst)) {
-        strip_algo(&tr->strip, inst, algo);
+        strip_algo(&tr->strip, inst, algo, tr->algo);
     }
     {
         int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));

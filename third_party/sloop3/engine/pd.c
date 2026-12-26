@@ -12,7 +12,7 @@ static const gb_pd ED[8] = { { 0, 7, 0 }, { 0, 8, 0 }, { 0, 127, 60 }, { 0, 127,
 
 /* a wave's bend for the block: its break points */
 typedef struct { int w; float x, peak, rez, k0, k1; } bend;
-static void bend_set(bend *b, int w, float d)
+GB_HOT static void bend_set(bend *b, int w, float d)
 {
     b->w = w; b->x = 0.0f;
     switch (w) {
@@ -26,7 +26,7 @@ static void bend_set(bend *b, int w, float d)
     }
 }
 GB_INLINE float ncos(float w) { return -gb_sin_u32((uint32_t)(w * 4294967040.0f) + 0x40000000u); }   /* -cos(2 pi w) */
-static float wave(const bend *b, float ph)
+GB_HOT static float wave(const bend *b, float ph)
 {
     float pd, x = b->x;
     switch (b->w) {

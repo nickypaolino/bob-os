@@ -348,6 +348,8 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
         uint32_t c = (uint32_t)ts->lfo[1] | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
         const uint16_t snd = (uint16_t)(st_->inst << 8 | st_->algo);
         if (c != r->rates_c || bpm != r->bpm_c || snd != r->rates_s) {
+            if (snd != r->rates_s && st_->inst == MACH_BASS)         /* another bass: its own knobs, not a glide from the last one's */
+                for (k = 0; k < 4; k++) r->src_s[k] = (f32)ts->src[k] * 0.01f;
             r->rates_c = c;
             r->rates_s = snd;
             r->bpm_c = bpm;
@@ -509,17 +511,30 @@ H1_INL uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
     return tr->inst == inst && tr->algo == algo ? tr->strip.amp[DR_AMP_TYPE] : H1_FAR(dr_algo)(inst, algo)->type;
 }
 
-/* The 303's own panel: SRC K1..K4 as the voice has them, and the AMP page's ACCENT, ACCENT DECAY, SLIDE and DRIVE
- * (its default ones when a step borrows the 303 on another machine's track) */
-static __attribute__((noinline)) H1_RAM_DSP void b303_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
+/* A bass's own panel: SRC K1..K4 as the voice has them, and the AMP page's four (ACCENT, ACCENT DECAY, SLIDE and DRIVE on
+ * the 303, SUS, REL, SLIDE and DRIVE on the others): the sound's own ones when a step borrows it on another sound's track */
+static __attribute__((noinline)) SMALL void bass_amp(int algo, uint8_t amp[4])
 {
-    const uint8_t *p = tr->inst == MACH_BASS ? tr->strip.amp : mach_meta[MACH_BASS].def_amp;
+    TrackStrip d;
+    strip_algo(&d, MACH_BASS, algo, -1);
+    for (algo = 0; algo < 4; algo++) amp[algo] = d.amp[algo];
+}
+H1_INL int bass_of(const SeqTrack *tr, int algo)  /* the track's knobs are this bass's (the 303's six share theirs) */
+{
+    return tr->inst == MACH_BASS && (tr->algo == algo || (BASS_IS_303(algo) && BASS_IS_303(tr->algo)));
+}
+static __attribute__((noinline)) H1_RAM_DSP void bass_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
+{
+    const int same = bass_of(tr, algo);
+    const uint8_t *p = same ? tr->strip.amp : mach_meta[MACH_BASS].def_amp;
+    uint8_t own[4];
     f32 a[4];
     int i;
+    if (!same && !BASS_IS_303(algo)) { H1_FAR(bass_amp)(algo, own); p = own; }
     for (i = 0; i < 4; i++) a[i] = (f32)p[i] * 0.01f;
     if (lk[SQLP_DECAY] <= 100u) a[1] = (f32)lk[SQLP_DECAY] * 0.01f;
     if (lk[SQLP_DRIVE] <= 100u) a[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
-    H1_FAR(b303_panel)(t, k, a, algo, trun[t].bend);
+    H1_FAR(bass_panel)(t, k, a, algo, trun[t].bend);
 }
 
 static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
@@ -830,10 +845,10 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
         if (own)                                 /* the LFO on a knob, as it stands at this hit */
             for (j = 0; j < 4; j++) nb.k[j] = sat(nb.k[j] + (trun[t].b.k[j] - trun[t].src_s[j]));
         if (inst == MACH_BASS) {
-            v->vamp = v->vk = 1.0f;              /* a 303 has no velocity, only its accent */
-            b303_open(t, ring);
-            H1_FAR(b303_set)(t, tr, nb.k, voice_lk[v->idx], sample);
-            b303_hit(t, note, vel >= 115, slide);
+            v->vamp = v->vk = 1.0f;              /* a 303 has no velocity, only its accent; the others have it inside */
+            bass_open(t, ring, sample);
+            H1_FAR(bass_set)(t, tr, nb.k, voice_lk[v->idx], sample);
+            bass_hit(t, note, vel, slide, sample);
         }
         if (juno) {
             v->vamp = v->vk = 1.0f;              /* (fm-106 has its own velocity and accent) */
@@ -1457,9 +1472,10 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             }
         } else if (lk->sound_slot != 0xFFu && lk->sound_slot < NALGOS(tr->inst)) {
             sample_ov = (int)lk->sound_slot;
-            if (DR_IS(tr->inst) && lk->sound_slot != tr->algo) {     /* another drum, with its own settings */
-                TrackStrip d;
-                dr_strip_default(&d, tr->inst, sample_ov);
+            if (lk->sound_slot != tr->algo && (DR_IS(tr->inst) || (tr->inst == MACH_BASS &&
+                                                                  !(BASS_IS_303(sample_ov) && BASS_IS_303(tr->algo))))) {
+                TrackStrip d;                                        /* another drum or bass, with its own settings */
+                strip_algo(&d, tr->inst, sample_ov, -1);
                 for (i = 0; i < 4; i++) trk_lk[ev->trk][i] = d.src[i];
                 trk_lk[ev->trk][SQLP_DRIVE] = d.amp[3];
             }
@@ -2105,7 +2121,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    return inst == MACH_BASS && algo < 6 ? C303[algo] : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
+    return inst == MACH_BASS ? (BASS_IS_303(algo) ? C303[algo] : 4u) : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
 }
 static APART uint8_t jpend_cost(void)
 {
@@ -2183,8 +2199,11 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         H1_FAR(juno_pitch)(i, v->note, v->pitch - (f32)v->note + r->bend);
         if (!v->gate) H1_FAR(juno_off)(i);
     } else if (vj_tab[i].drum) {             /* DRIVE is the source's own */
-        if (inst == MACH_BASS) H1_FAR(b303_set)(t, tr, vblk[i].k, voice_lk[i], v->sample);
-        else H1_FAR(dr_drive)(t, vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
+        if (inst == MACH_BASS) {             /* (the track has another sound by now: it rings on as it was, unless a step borrowed it) */
+            const uint8_t *lk = voice_lk[i];
+            if (bass_of(tr, v->sample) || (lk[0] <= 100u && lk[1] <= 100u && lk[2] <= 100u && lk[3] <= 100u))
+                H1_FAR(bass_set)(t, tr, vblk[i].k, lk, v->sample);
+        } else H1_FAR(dr_drive)(t, vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
         vj_tab[i].drive = 0.0f;
     }
 

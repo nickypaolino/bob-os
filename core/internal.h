@@ -218,7 +218,7 @@ void h1_state_touch(void);       /* marks State v12 dirty for auto-save */
 #define KNOBS_NOW(inst) KNOBS(inst, st.ip[inst].algo < NALGO ? st.ip[inst].algo : 0u)
 void knobs_default(int inst, int algo);
 void strip_default(TrackStrip *ts, int inst, int algo);
-void strip_algo(TrackStrip *ts, int inst, int algo);   /* another algorithm on the same machine: a drum or a Juno patch brings its own settings */
+void strip_algo(TrackStrip *ts, int inst, int algo, int from);   /* another algorithm on the same machine: a drum or a Juno patch brings its own settings */
 uint8_t v08_migrate_inst(uint8_t old_inst);      /* maps legacy 14-inst index (0..13) -> V08 MachineId (0..8) */
 
 #define INST_VOL(inst) (100 - (st.ip[inst].mix[IP_CUT] <= 100 ? st.ip[inst].mix[IP_CUT] : 0))
@@ -307,7 +307,7 @@ extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i)
 {
-    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? 6 : i == MACH_JUNO ? 128 : NALGO_SYN;
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? BASS_N303 + BASS_NSLP : i == MACH_JUNO ? 128 : NALGO_SYN;
 }
 #define NALGOS(i) nalgos_of(i)
 #define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS)      /* its sound's state is the track's (drums.h) */

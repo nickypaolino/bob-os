@@ -87,7 +87,7 @@ int main(void)
     for (i = 0; i < 7; i++) { CHECK(tr()->strip.amp[2] == i && hit(WK[0]) > 0.03, "TYPE %d is heard (%d, %.3f)", i, tr()->strip.amp[2], pk); if (i < 6) turn(H1_ENC_K3, 1); }
     btn(H1_BTN_HOME); swap(0); turn(H1_ENC_ALGO, 1); turn(H1_ENC_ALGO, -1); CHECK(tr()->strip.amp[3] == 0, "ALGORITHM away and back: clean again");
     /* 7 the 303 */
-    key(BK[4]); CHECK(is(MACH_BASS, "SAW RAT") && hit(WK[0]) > 0.02, "BK5 is the 303");
+    key(BK[4]); CHECK(is(MACH_BASS, "303 SAW RAT") && hit(WK[0]) > 0.02, "BK5 is the 303");
     h1_key(WK[0], 1); wait_ms(200); a = loud(); turn(H1_ENC_K1, 40); wait_ms(100); CHECK(tr()->strip.src[0] > 70, "K1 is CUTOFF"); h1_key(WK[0], 0); turn(H1_ENC_K1, -40);
     h1_button(H1_BTN_EDIT, 1); wait_ms(40); a = hit(WK[0]); h1_button(H1_BTN_EDIT, 0); wait_ms(100); b = hit(WK[0]);
     CHECK(a > b && ui_seq_mode() == UISQ_NONE, "EDIT held: an accent (%.3f against %.3f), and stays on HOME", a, b);

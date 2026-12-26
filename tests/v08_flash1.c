@@ -280,7 +280,7 @@ int main(void)
             run(0, 300);
             a[p] = rms(0, 300);
             eng_post(EV_PANIC, 0); wait_ms(500);
-            eng_post_sq(1, PART(MACH_JUNO, 0), 5, 60, 110);
+            eng_post_sq(1, PART(MACH_JUNO, 0), 7, 60, 110);
             run(0, 1400);
             s[p] = rms(200, 1200);
             btn(H1_BTN_PLAY);

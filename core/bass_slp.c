@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * SLOOP 3's basses (isod89, GPL-3.0, github.com/isod89/sloop3-fm1 c49c4b9): its engines ANALOG, DIGITAL, PHASE and TRIO as
  * published (third_party/sloop3), and around them the lines of its engine/sound.c that play one MONO voice: the envelopes, the
- * glide, the pitch's fall, the LFO, DIST. It works in blocks of 64; bobOS takes them in halves. Its settings are its presets'. */
+ * glide, the pitch's fall, the LFO, DIST. It works in blocks of 64; bobOS takes them in halves. Its settings are its presets'; his
+ * keys play them two octaves down (PX_TRANS), here a note is the note, as on the 303. */
 #include "bass_slp.h"
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -13,7 +14,7 @@
 #endif
 #include "../third_party/sloop3/engine/engine.h"
 #undef GB_HOT
-#define GB_HOT                                   /* from flash until a machine plays it: RAM code may not call flash directly */
+#define GB_HOT H1_RAM_DSP
 #define ED va_ED
 #define knee va_knee
 #include "../third_party/sloop3/engine/va.c"
@@ -68,12 +69,13 @@ typedef struct {
     float att_inc, dec_k, sus, rel_k, last, dist_st;
     uint32_t lfo_ph;
     float lfo, buf[GB_BLOCK];
-    int8_t trans; uint8_t half, age;
+    float k[8], bend;                            /* the knobs as set, 0..1; the pitch bend, semitones */
+    uint8_t half, age, pre;
 } BSlp;
 _Static_assert(sizeof(BSlp) <= 1024u, "SLOOP's voice fits a track's state");
 int16_t gb_sine[1025];
-__attribute__((noinline)) float gb_flush(float x) { return (x < GB_TINY && x > -GB_TINY) ? 0.0f : x; }
-void gb_svf_set(gb_svf *f, float hz, float k)
+__attribute__((noinline)) H1_RAM_DSP float gb_flush(float x) { return (x < GB_TINY && x > -GB_TINY) ? 0.0f : x; }
+__attribute__((noinline)) H1_RAM_DSP void gb_svf_set(gb_svf *f, float hz, float k)
 {
     float g = gb_tan_pi(gb_clampf(hz * GB_ISR, 0.0001f, 0.47f));
     f->k = k;
@@ -89,6 +91,7 @@ const gb_pd gb_sp[SP_N] = {
     [SP_EPIT] = {-64, 63, 0}, [SP_ESHP] = {-64, 63, 0}, [SP_LRATE] = {0, 127, 60}, [SP_LPIT] = {-64, 63, 0}, [SP_LFLT] = {-64, 63, 0},
     [SP_LSHP] = {-64, 63, 0}, [SP_GLIDE] = {0, 127, 0}, [SP_GLMODE] = {0, 1, 0}, [SP_FTYPE] = {0, 2, 0}, [SP_DIST] = {0, 127, 0},
 };
+static float gb_round(float x) { return x < 0.0f ? x - 0.5f : x + 0.5f; }
 static void set(gb_patch *p, int k, int v)
 {
     const gb_pd *d = k < 8 ? &gb_engines[p->engine]->ed[k] : &gb_sp[k];
@@ -96,35 +99,87 @@ static void set(gb_patch *p, int k, int v)
 }
 static float seg_k(float n) { return n < 1.0f ? 0.0f : gb_exp2f(-6.6365f / n); }
 static float seg(const BSlp *b, int k) { return gb_time_ms((float)gb_pv(b->p.p, k)) * (0.001f * GB_SR); }
+/* bobOS's eight knobs on his values: SRC K1..K4, then the AMP page's four. A knob's default is where the preset has it, 0 and
+ * 100 are the ends of his range. The 303's CUTOFF RESO ENVMOD DECAY where the sound has something for them to do: a sine has
+ * no resonance and nothing to sweep, and a sound that holds its level has no decay to hear */
+enum { KS_FILTER, KS_SINE, KS_SUB, KS_REESE, KS_WOBBLE, KS_FM, KS_PD, KS_TRIO, KS_N };
+typedef struct { uint8_t par; char nm[7]; } KSet;
+static const KSet KSETS[KS_N][5] = {             /* K1..K4, and AMP K1 (then REL SLIDE DRIVE, all of them) */
+    {{4, "CUTOFF"}, {5, "RESO"}, {SP_EFLT, "ENVMOD"}, {SP_DEC, "DECAY"}, {SP_SUS, "SUS"}},
+    {{4, "CUTOFF"}, {6, "DIRT"}, {SP_EPIT, "PUNCH"}, {SP_DEC, "DECAY"}, {SP_SUS, "SUS"}},
+    {{4, "CUTOFF"}, {6, "DIRT"}, {SP_EPIT, "PUNCH"}, {SP_SUS, "SUS"}, {SP_DEC, "DEC"}},
+    {{4, "CUTOFF"}, {5, "RESO"}, {SP_EFLT, "ENVMOD"}, {1, "DETUNE"}, {SP_SUS, "SUS"}},
+    {{4, "CUTOFF"}, {5, "RESO"}, {SP_EFLT, "ENVMOD"}, {SP_LRATE, "RATE"}, {SP_SUS, "SUS"}},
+    {{4, "BRIGHT"}, {6, "FBACK"}, {SP_EFLT, "ENVMOD"}, {SP_DEC, "DECAY"}, {SP_SUS, "SUS"}},
+    {{2, "BRIGHT"}, {6, "SUB"}, {SP_EFLT, "ENVMOD"}, {SP_DEC, "DECAY"}, {SP_SUS, "SUS"}},
+    {{5, "CUTOFF"}, {6, "RESO"}, {SP_EFLT, "ENVMOD"}, {SP_DEC, "DECAY"}, {SP_SUS, "SUS"}},
+};
+static const uint8_t KS[BSLP_N] = {KS_SINE, KS_SINE, KS_SUB, KS_SINE, KS_REESE, KS_WOBBLE, KS_FILTER, KS_FILTER, KS_TRIO, KS_PD, KS_FM, KS_FM, KS_FILTER, KS_SINE};
+static const KSet KREST[3] = {{SP_REL, "REL"}, {SP_GLIDE, "SLIDE"}, {SP_DIST, "DRIVE"}};
+static const KSet *kset(int n, int i) { return i < 5 ? &KSETS[KS[n]][i] : &KREST[i - 5]; }
+static int kpar(int n, int i) { return kset(n, i)->par; }
+SMALL const char *bslp_knob_name(int n, int i) { return kset(n, i)->nm; }
+int bslp_peak(int n) { return (kset(n, 1)->nm[0] == 'R') | (kpar(n, 2) == SP_EFLT) << 1; }      /* its picture: 1 K2 is RESO, 2 K3 is ENVMOD */
+int bslp_knob_of(int n, int what)                /* which knob is its DECAY (0) or its SUSTAIN (1), for the picture: -1 none */
+{
+    int i;
+    for (i = 0; i < 5; i++) if (kpar(n, i) == (what ? SP_SUS : SP_DEC)) return i;
+    return -1;
+}
+static const gb_pd *kpd(int n, int k) { return k < 8 ? &gb_engines[PRE[n].engine]->ed[k] : &gb_sp[k]; }
+static int own(int n, int k)                     /* the preset's own value of parameter k */
+{
+    const BPre *x = &PRE[n];
+    if (k < 8) return x->e[k];
+    if (k >= SP_ATK && k <= SP_REL) return x->env[k - SP_ATK];
+    if (k == SP_EFLT) return x->fenv;
+    if (k == SP_DIST) return x->fx[0];
+    for (int j = 0; j + 1 < 8 && (uint8_t)x->x[j] != 0xFF; j += 2) if (x->x[j] == k) return x->x[j + 1];
+    return gb_sp[k].def;
+}
+SMALL int bslp_def(int n, int i)
+{
+    const gb_pd *d = kpd(n, kpar(n, i));
+    return ((own(n, kpar(n, i)) - d->min) * 200 + (d->max - d->min)) / (2 * (d->max - d->min));
+}
+static void hold(BSlp *b) { b->dec_k = seg_k(seg(b, SP_DEC)); b->sus = (float)gb_pv(b->p.p, SP_SUS) * (1.0f / 128.0f); }
 SMALL void bslp_open(void *s, int n)
 {
     BSlp *b = s;
     const BPre *x = &PRE[n];
     memset(b, 0, sizeof *b);
+    b->pre = (uint8_t)n;
     b->p.engine = x->engine;
-    for (int k = 0; k < SP_N; k++) if (k >= 8 || gb_engines[x->engine]->ed[k].max) set(&b->p, k, k < 8 ? gb_engines[x->engine]->ed[k].def : gb_sp[k].def);
+    for (int k = 0; k < SP_N; k++) if (k >= 8 || gb_engines[x->engine]->ed[k].max) set(&b->p, k, own(n, k));
     b->p.gain = (float)x->gain * 0.001f;
     b->last = -1.0f;
-    bslp_knobs(s, n, 0, 0, 0, 0);
-}
-SMALL void bslp_knobs(void *s, int n, int cut, int res, int env, int dec)
-{
-    static const int8_t CUT[ENG_TRIO + 1] = {[ENG_VA] = 4, [ENG_FM] = 4, [ENG_PD] = 2, [ENG_TRIO] = 5};      /* CUT, IDX, DCW, CUT */
-    static const int8_t RES[ENG_TRIO + 1] = {[ENG_VA] = 5, [ENG_FM] = 6, [ENG_PD] = 6, [ENG_TRIO] = 6};      /* RES, FB, SUB, RES */
-    BSlp *b = s;
-    const BPre *x = &PRE[n];
-    gb_patch *p = &b->p;
-    for (int e = 0; e < 8; e++) if (gb_engines[p->engine]->ed[e].max) set(p, e, x->e[e] + (e == CUT[p->engine] ? cut : 0) + (e == RES[p->engine] ? res : 0));
-    set(p, SP_ATK, x->env[0]); set(p, SP_DEC, x->env[1] + dec); set(p, SP_SUS, x->env[2]); set(p, SP_REL, x->env[3]);
-    set(p, SP_EFLT, x->fenv + env); set(p, SP_DIST, x->fx[0]);
-    for (int j = 0; j + 1 < 8 && (uint8_t)x->x[j] != 0xFF; j += 2)
-        if (x->x[j] < SP_N) set(p, x->x[j], x->x[j + 1]); else b->trans = x->x[j + 1];
+    for (int i = 0; i < 8; i++) b->k[i] = -1.0f;
     float na = seg(b, SP_ATK);
     b->att_inc = na < 1.0f ? 1.0f : 1.0f / na;
-    b->dec_k = seg_k(seg(b, SP_DEC));
-    b->rel_k = seg_k(seg(b, SP_REL));
-    b->sus = (float)gb_pv(p->p, SP_SUS) * (1.0f / 128.0f);
+    hold(b);
 }
+__attribute__((noinline)) SMALL static void turned(BSlp *b, int i, float v)
+{
+    const int k = kpar(b->pre, i), o = own(b->pre, k);
+    const gb_pd *d = kpd(b->pre, k);
+    const float df = (float)bslp_def(b->pre, i) * 0.01f, off = v - df;
+    b->k[i] = v;
+    set(&b->p, k, gb_absf(off) < 0.0001f ? o : (int)gb_round(off < 0.0f ? (float)d->min + (float)(o - d->min) * (v / df)
+                                                                        : (float)o + (float)(d->max - o) * (off / (1.0f - df))));
+    if (k == SP_REL) b->rel_k = seg_k(seg(b, SP_REL));
+    if (k == SP_DEC || k == SP_SUS) hold(b);
+}
+/* before a note and before every block, core 0 */
+GB_HOT void bslp_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
+{
+    BSlp *b = s;
+    b->bend = bend;
+    for (int i = 0; i < 8; i++) {
+        const float v = i < 4 ? k[i] : a[i - 4];
+        if (v != b->k[i]) H1_FAR(turned)(b, i, v);
+    }
+}
+int bslp_preset(const void *s) { return ((const BSlp *)s)->pre; }
 static uint32_t mix32(uint32_t h) { h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16; return h; }
 static void glide_to(BSlp *b, float from, int slide)
 {
@@ -142,7 +197,6 @@ void bslp_on(void *s, int note, f32 vel, int slide)
     BSlp *b = s;
     gb_voice *v = &b->v;
     const int fresh = v->state == V_FREE;
-    note = gb_clampi(note + b->trans, 0, 127);
     if (slide && v->state == V_ON) {                             /* legato: the new pitch, the same envelope */
         float from = v->pitch;
         v->pitch_tgt = (float)note;
@@ -242,12 +296,12 @@ GB_HOT static void block64(BSlp *b, float bnd)
     if (gb_pv(q, SP_DIST)) dist(vb, gb_pv(q, SP_DIST), &b->dist_st);
     if (v->eg == EG_IDLE) v->state = V_FREE;
 }
-GB_HOT void bslp_render(void *s, f32 bnd, f32 *out)
+GB_HOT void bslp_render(void *s, f32 *out)
 {
     BSlp *b = s;
     int n;
     if (!b->half) {
-        block64(b, bnd);
+        block64(b, b->bend);
         b->lfo_ph += (uint32_t)(gb_lfo_hz((float)gb_pv(b->p.p, SP_LRATE)) * (float)GB_BLOCK * GB_ISR * 4294967296.0f);
         b->lfo = gb_sin_turn((float)b->lfo_ph * (1.0f / 4294967296.0f));
     }

@@ -71,7 +71,7 @@ GB_HOT __attribute__((noinline)) static void osc_sine(float *x, float *php, floa
     for (int n = 0; n < GB_BLOCK; n++) { x[n] += gb_sin_u32(ph) * gain; ph += inc; }
     *php = (float)ph * (1.0f / 4294967296.0f);
 }
-static void osc(int w, float *x, float *ph, float dt, float pw, float gain)
+GB_HOT static void osc(int w, float *x, float *ph, float dt, float pw, float gain)
 {
     switch (w) {
     case 1: osc_pulse(x, ph, dt, 0.5f, gain); break;

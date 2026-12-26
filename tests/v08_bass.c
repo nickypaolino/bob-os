@@ -1,0 +1,132 @@
+/* The BASS machine: the 303 and SLOOP's fourteen basses on one track (core/mach_303.c, core/bass_slp.c). */
+#include "../core/internal.h"
+#include "../core/seq.h"
+#include "../core/drums.h"
+#include "../core/bass_slp.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+static int checks, fails;
+#define CHECK(x, ...) do { checks++; if (!(x)) { fails++; printf("FAIL (line %d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+#define NB (BASS_N303 + BASS_NSLP)
+static int32_t pcm[512];
+static float X[90000];
+static int nx, keep;
+static double band[12];
+static void go(int n)
+{
+    int i;
+    for (; n > 0; n -= 256) { h1_render(pcm, 256); if (keep) for (i = 0; i < 256 && nx < 90000; i++) X[nx++] = (float)((pcm[2 * i] + (double)pcm[2 * i + 1]) / 16777216.0); }
+}
+static double level(int a, int b) { double e = 0; int i; for (i = a; i < b && i < nx; i++) e += X[i] * X[i]; return 10.0 * log10(e / (b - a) + 1e-14); }
+static double peak(void) { double p = 0; int i; for (i = 0; i < nx; i++) p = fmax(p, fabs(X[i])); return 20.0 * log10(p + 1e-9); }
+static void bands(void)
+{
+    double f = 30.0;
+    int b, i;
+    for (b = 0; b < 12; b++, f *= 1.78) {
+        double k = 1 - exp(-6.2832 * f / 44118), k2 = 1 - exp(-6.2832 * f * 1.78 / 44118), a = 0, a2 = 0, c = 0, c2 = 0, e = 0;
+        for (i = 0; i < nx; i++) { a += (X[i] - a) * k; a2 += (a - a2) * k; c += (X[i] - c) * k2; c2 += (c - c2) * k2; e += (c2 - a2) * (c2 - a2); }
+        band[b] = 10 * log10(e / nx + 1e-9);
+    }
+}
+static double apart(const double *a, const double *b) { double d = 0; int i; for (i = 0; i < 12; i++) d += fabs(fmax(a[i], -75) - fmax(b[i], -75)); return d / 12; }
+static double hz(int a, int b)                   /* the pitch: the best period from 14 to 1200 samples */
+{
+    int p, i, best = 0;
+    double top = 0, at[1201];
+    for (p = 14; p <= 1200; p++) {
+        double s = 0, e = 0;
+        for (i = a; i + p < b; i++) { s += X[i] * X[i + p]; e += X[i] * X[i] + X[i + p] * X[i + p]; }
+        at[p] = e > 0 ? 2 * s / e : 0;
+    }
+    for (p = 15; p < 1200; p++) if (at[p] > at[p - 1] && at[p] >= at[p + 1] && at[p] > top + 0.02) { top = at[p]; best = p; }
+    return best ? 44118.0 / best : 0;
+}
+static SeqTrack *T(void) { return &seq_edit_pat(0)->trk[4]; }
+static void put(int a) { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, (uint8_t)a); seq_commit_pat(0); go(2000); }
+static void on(int a, int n, int v) { eng_post_sq(1, PART(MACH_BASS, a), 4, (uint8_t)n, (uint8_t)v); }
+static void off(int a, int n) { eng_post_sq(0, PART(MACH_BASS, a), 4, (uint8_t)n, 0); }
+static void play(int a, int note) { nx = 0; keep = 1; on(a, note, 100); go(9000); on(a, note + 7, 100); go(9000); off(a, note + 7); go(9000); keep = 0; go(60000); }
+
+int main(void)
+{
+    double r303 = 0;
+    int a, k, i, e;
+    h1_init(44118); go(9000);
+    CHECK(NALGOS(MACH_BASS) == NB && BSLP_N == BASS_NSLP, "%d basses", NALGOS(MACH_BASS));
+    CHECK(seq_live_pat(0)->trk[4].inst == MACH_BASS && seq_live_pat(0)->trk[4].algo == 0 && seq_live_pat(0)->trk[5].inst == MACH_BASS &&
+          !strcmp(h1_algo_name(MACH_BASS, seq_live_pat(0)->trk[5].algo), "MONO BASS"), "a new song: the 303 on T5, MONO BASS on T6");
+    for (i = 0; i < NB; i++) for (k = 0; k < i; k++) CHECK(strcmp(h1_algo_name(MACH_BASS, i), h1_algo_name(MACH_BASS, k)), "%s twice", h1_algo_name(MACH_BASS, i));
+    for (a = 0; a < NB; a++) {
+        const char *nm = h1_algo_name(MACH_BASS, a);
+        double r = 0, p = -99, f, ref[12];
+        put(a);
+        for (i = 0; i < 3; i++) {
+            static const int N[3] = {33, 36, 45};
+            nx = 0; keep = 1; on(a, N[i], 100); go(13000); off(a, N[i]); keep = 0; go(60000);
+            r += level(0, 9000) / 3; p = fmax(p, peak());
+            /* the note that was asked for, in some octave (CZ BASS has none to measure, 808 SLIDE is always on its way) */
+            f = hz(3000, 9000) / (440.0 * pow(2, (N[i] - 69) / 12.0));
+            f = 12 * log2(f + 1e-9); f -= 12 * floor(f / 12 + 0.5);
+            CHECK(fabs(f) < 0.6 || a - BASS_N303 == 9 || a == NB - 1, "%s plays note %d (%.2f semitones off)", nm, N[i], f);
+        }
+        if (a < BASS_N303) r303 += r / BASS_N303;
+        else CHECK(fabs(r - r303) < 2.5 && p < -15.0, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
+        CHECK(h1_silent(), "%s ends", nm);
+        if (a < BASS_N303) continue;
+        /* no dead knob, and the default is where the preset has it */
+        play(a, 36); bands(); memcpy(ref, band, sizeof ref);
+        for (k = 0; k < 8; k++) {
+            double d[2];
+            uint8_t was = k < 4 ? T()->strip.src[k] : T()->strip.amp[k - 4];
+            CHECK(was == bslp_def(a - BASS_N303, k), "%s knob %d starts at its own", nm, k);
+            for (e = 0; e < 2; e++) {
+                SeqTrack *t = T();
+                *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = e ? 100 : 0; seq_commit_pat(0); go(2000);
+                play(a, 36); bands(); d[e] = apart(band, ref);
+                t = T(); *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = was; seq_commit_pat(0); go(2000);
+            }
+            CHECK(fmax(d[0], d[1]) > 0.45, "%s %s does something (%.1f and %.1f dB)", nm, k < 4 ? h1_src_name(MACH_BASS, a, k) : bslp_knob_name(a - BASS_N303, k), d[0], d[1]);
+        }
+        /* an accent is louder, or brighter */
+        nx = 0; keep = 1; on(a, 36, 100); go(6000); keep = 0; off(a, 36); go(60000); r = level(0, 6000); bands(); memcpy(ref, band, sizeof ref);
+        nx = 0; keep = 1; on(a, 36, 127); go(6000); keep = 0; off(a, 36); go(60000); bands();
+        CHECK(level(0, 6000) > r + 1.0 || apart(band, ref) > 2.0, "%s: an accent is heard (%.1f dB louder, %.1f dB apart)", nm, level(0, 6000) - r, apart(band, ref));
+    }
+    /* the knobs: a 303 keeps them among the 303s, any other bass brings its own, and back */
+    put(0); T()->strip.src[0] = 77; T()->strip.amp[1] = 33; seq_commit_pat(0);
+    put(3); CHECK(T()->strip.src[0] == 77 && T()->strip.amp[1] == 33, "303 to 303 keeps the knobs");
+    put(13); CHECK(T()->strip.src[0] == bslp_def(7, 0) && T()->strip.amp[1] == bslp_def(7, 5), "MONO BASS has its own");
+    put(0); CHECK(T()->strip.src[0] == 38 && T()->strip.amp[0] == 79 && T()->strip.amp[1] == 6 && T()->strip.amp[3] == 87, "and the 303 its own again");
+    CHECK(!strcmp(h1_src_name(MACH_BASS, 6, 2), "PUNCH") && !strcmp(h1_src_name(MACH_BASS, 10, 3), "DETUNE") && !strcmp(h1_src_name(MACH_BASS, 11, 3), "RATE") &&
+          !strcmp(h1_src_name(MACH_BASS, 0, 3), "DECAY"), "the names say what they do");
+    /* another bass in the middle of a note, over and over: no jump over what a note has, and silence after (without the CLEAN 303s, whose accents are loud) */
+    {
+        double worst = -99; uint32_t seed = 5;
+        for (i = 0; i < 300; i++) {
+            int b; seed = (seed * 1103515245u + 12345u) & 0x7FFFFFFFu; b = (int)((seed >> 9) % NB); if (b == 4 || b == 5) b += 9;
+            { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, (uint8_t)b); seq_commit_pat(0); }
+            nx = 0; keep = 1; on(b, 30 + (int)((seed >> 5) % 24), (seed & 64) ? 127 : 96); go(256 + (int)((seed >> 12) % 4000)); worst = fmax(worst, peak());
+        }
+        keep = 0; eng_post(EV_PANIC, 0); go(60000);
+        CHECK(worst < -10.0 && h1_silent(), "300 random basses: %.1f dB at most, then silence", worst);
+    }
+    /* a step that borrows another bass has that bass's settings, whatever the track's are */
+    {
+        double own[12];
+        SeqPat *p;
+        for (k = 0; k < 2; k++) {
+            p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, k ? 0 : 13);
+            seq_step_clear(p, 4, 0); { SeqStep *s = seq_step_get_mut(p, 4, 0); s->flags = SQF_NOTE; s->notes[0] = 37; s->vel = 100; s->len = 4; }
+            if (k) seq_lock_set(p, 4, 0, SQLP_SOUND, 13);
+            seq_commit_pat(0); go(4000);
+            h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); nx = 0; keep = 1; go(20000); keep = 0;
+            h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); go(90000);
+            bands(); if (!k) memcpy(own, band, sizeof own);
+        }
+        CHECK(level(0, 20000) > -60 && apart(own, band) < 0.3, "MONO BASS borrowed on the 303's track is MONO BASS (%.2f dB apart)", apart(own, band));
+    }
+    printf("v08_bass: %d checks, %d failed\n", checks, fails);
+    return fails != 0;
+}

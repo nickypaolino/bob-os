@@ -1,7 +1,9 @@
-/* BASS303: X0X's TB-303 (Charles Vestal, GPL-3.0-only; from Robin Schmidt's Open303, MIT, with schwung-303's Soft and RAT
+/* BASS: a track's one bass voice. Sounds 1..6 are the 303, the rest SLOOP's basses (bass_slp.c), on the same knobs.
+ * The 303: X0X's TB-303 (Charles Vestal, GPL-3.0-only; from Robin Schmidt's Open303, MIT, with schwung-303's Soft and RAT
  * drive), as published: third_party/x0x/bass303.c. This file sets his twelve pots from bobOS's panel, passes on notes,
  * slides and accents, and copies his output. One voice a track; its state is the track's (drums.h). */
 #include "drums.h"
+#include "bass_slp.h"
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wshadow"
@@ -37,7 +39,7 @@ H1_INL f32 pot_of(int i, f32 k)
 H1_INL void pot(bass303_t *b, int i, int v) { if (b->pot[i] != v) H1_FAR(bass303_set)(b, i, v); }
 
 /* the panel, before a note and before every block (core 0): k SRC K1..K4, a the AMP page's four, each 0..1 */
-__attribute__((noinline)) H1_RAM_DSP void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
+static __attribute__((noinline)) H1_RAM_DSP void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
 {
     st303_t *s = (st303_t *)H1_FAR(dr_state)(t);
     bass303_t *b = &s->b;
@@ -62,7 +64,7 @@ __attribute__((noinline)) H1_RAM_DSP void b303_panel(int t, const f32 k[4], cons
 }
 
 /* before a note: the track's 303, as it runs, or a new one */
-void b303_open(int t, int ringing)
+static void b303_open(int t, int ringing)
 {
     st303_t *s = (st303_t *)dr_state(t);
     if (!dr_take(t, &b303_mark, ringing)) return;
@@ -70,7 +72,7 @@ void b303_open(int t, int ringing)
     bass303_set(&s->b, BASS303_VOLUME, B303_VOLUME);
     s->cut = -1.0f;
 }
-void b303_hit(int t, int note, int accent, int slide)
+static void b303_hit(int t, int note, int accent, int slide)
 {
     st303_t *s = (st303_t *)dr_state(t);
     s->note = (uint8_t)note;
@@ -79,12 +81,43 @@ void b303_hit(int t, int note, int accent, int slide)
 /* a silent 303 runs on, its oscillator and its envelopes, as in X0X */
 void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 
+/* SLOOP's basses: whose state it is, and how loud each is against the 303 */
+static const DrumAlgo bslp_mark = {.name = "SLOOP", .gain = 1.0f};
+static const f32 BG[BSLP_N] = {1.78f, 1.77f, 1.99f, 1.82f, 2.91f, 1.86f, 1.86f, 2.02f, 2.01f, 1.97f, 2.01f, 1.69f, 1.96f, 1.86f};
+
+const DrumAlgo *bass_mark(int algo) { return BASS_IS_303(algo) ? &b303_mark : &bslp_mark; }
+int bass_same(int t, int algo) { return BASS_IS_303(algo) || bslp_preset(dr_state(t)) == algo - BASS_N303; }     /* (its mark fits) */
+H1_RAM_DSP void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
+{
+    if (BASS_IS_303(algo)) b303_panel(t, k, a, algo, bend);
+    else bslp_panel(H1_FAR(dr_state)(t), k, a, bend);
+}
+void bass_open(int t, int ringing, int algo)
+{
+    if (BASS_IS_303(algo)) { b303_open(t, ringing); return; }
+    if (dr_take(t, &bslp_mark, ringing) || !bass_same(t, algo)) bslp_open(dr_state(t), algo - BASS_N303);
+}
+void bass_hit(int t, int note, int vel, int slide, int algo)
+{
+    if (BASS_IS_303(algo)) b303_hit(t, note, vel >= 115, slide);
+    else bslp_on(dr_state(t), note, (f32)vel * (1.0f / 127.0f), slide);
+}
+
 static void b303_block(const Blk *b) { (void)b; }
-static void b303_note(Voice *v, const Blk *b) { (void)v; (void)b; }      /* (synth.c: b303_open, panel, hit) */
+static void b303_note(Voice *v, const Blk *b) { (void)v; (void)b; }      /* (synth.c: bass_open, panel, hit) */
 static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     st303_t *s = (st303_t *)dr_state(v->trk & 7);
     (void)b;
+    if (!BASS_IS_303(v->sample)) {
+        const f32 g = BG[(v->sample - BASS_N303) % BSLP_N];
+        int i;
+        if (!v->gate) bslp_off(s);
+        H1_FAR(bslp_render)(s, out);
+        for (i = 0; i < n; i++) out[i] *= g;
+        if (bslp_done(s)) dr_ended(v);
+        return;
+    }
     if (!v->gate) bass303_note_off(&s->b);
     BASS303_CALL(bass303_render)(&s->b, out, n);
     if (v->sample >= 4) {                        /* CLEAN has no drive to make it loud: +5 and +6 dB, level with the others */
@@ -97,9 +130,9 @@ static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
 static void b303_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic); }
 
 const InstDef mach_bass = {
-    "BASS303", {240, 240, 240},
+    "BASS", {240, 240, 240},
     {"CUTOFF", "RESO", "ENVMOD", "DECAY"},
-    {"SAW RAT", "SQR RAT", "SAW SOFT", "SQR SOFT", "SAW CLEAN", "SQR CLEAN"},
+    {"303 SAW RAT", "303 SQR RAT", "303 SAW SOFT", "303 SQR SOFT", "303 SAW CLN", "303 SQR CLN"},
     {{38, 79, 67, 50}, 0, {79, 6, 17, 87}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
     0.27f, b303_block, b303_note, b303_render, 0, b303_draw, 0
 };

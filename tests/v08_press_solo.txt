@@ -17,10 +17,10 @@
 3D PLAY ?stop VOL:0
 4A ?stop HP SEQ SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud
 4B HOME SOLO:1 WAIT:3000 ?only:1
-4C FX FX ?rumble:0 ?under K3>100% WAIT:2000 ?rumble:100 ?rumbles:8
+4C FX FX ?rumble:0 ?under K3>100% WAIT:2000 ?rumble:100 ?rumbles:6
 4D SOLO:1 WAIT:3000 ?all ?loud
-4E K3<0% WAIT:2000 ?under K3>100% WAIT:2000 ?rumbles:6
+4E K3<0% WAIT:2000 ?under K3>100% WAIT:2000 ?rumbles:5
 4F PLAY VOL:0 ?stop SPK
 5A DOWN:GLO EDIT UP:GLO ?perf:1 SEQ SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?rumble:100 ?loud
-5B HOME FX FX K3<0% WAIT:2000 ?under K3>100% WAIT:2000 ?rumbles:2
+5B HOME FX FX K3<0% WAIT:2000 ?under K3>100% WAIT:2000 ?rumbles:1
 5C PLAY ?stop DOWN:GLO EDIT UP:GLO ?perf:0

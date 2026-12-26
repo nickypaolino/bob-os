@@ -1,6 +1,7 @@
 /* BOB-OS V08 drums: the seven banks, and what they share: the hit, the drive stage, the level. drums.h says how it fits
  * together; the sounds are the dr_*.c adapters' (other people's published DSP, third_party/). */
 #include "drums.h"
+#include "bass_slp.h"
 
 /* a knob: its range in the source's units, and the source's own value, which is where the panel starts */
 #define K(nm, id, lo, mid, hi) {nm, id, lo, mid, hi, (uint8_t)((((mid) - (lo)) * 200 + ((hi) - (lo))) / (2 * ((hi) - (lo))))}
@@ -145,6 +146,7 @@ SMALL void dr_init(void)
     for (i = 0; i < sizeof dtrk; i++) p[i] = 0;
     dr_x0x_init();
     dr_hort_init();
+    bslp_init();
 }
 /* after the block's notes, before its voices */
 void dr_block_begin(int n)
@@ -158,7 +160,8 @@ void dr_block_begin(int n)
 
 int dr_same(int t, int inst, int algo)
 {
-    return dtrk[t & 7].h.a == (inst == MACH_BASS ? &b303_mark : dr_algo(inst, algo));
+    if (inst == MACH_BASS) return dtrk[t & 7].h.a == bass_mark(algo) && bass_same(t, algo);
+    return dtrk[t & 7].h.a == dr_algo(inst, algo);
 }
 int dr_cont(int inst, int algo) { return inst == MACH_BASS || (dr_algo(inst, algo)->flags & DRF_CONT) != 0; }
 void *dr_state(int t) { return &dtrk[t & 7].st; }

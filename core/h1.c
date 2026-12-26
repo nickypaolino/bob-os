@@ -5,6 +5,7 @@
 #include "seq.h"
 #include "drums.h"
 #include "juno.h"
+#include "bass_slp.h"
 
 /* Legacy 14-instrument (v10/v11, post-BARD removal) -> V08 9-machine mapping (Section 4.2):
  *  0 COZY   -> JUNO      | 1 ORBIT  -> JUNO      | 2 KOI    -> JUNO | 3 HAUNT -> JUNO
@@ -33,10 +34,17 @@ SMALL uint8_t v08_migrate_inst(uint8_t old_inst)
     return old_inst < H1_OLD_NINST ? LEGACY_TO_V08[old_inst] : MACH_DT_SMP;
 }
 
-SMALL void strip_algo(TrackStrip *ts, int inst, int algo)
+/* a sound's own knobs, coming from sound FROM (-1: from another machine). The 303's six keep the knobs among themselves */
+SMALL void strip_algo(TrackStrip *ts, int inst, int algo, int from)
 {
+    int k;
     if (DR_IS(inst)) dr_strip_default(ts, inst, algo);
     else if (inst == MACH_JUNO) juno_strip(ts, algo);
+    else if (inst == MACH_BASS && !(BASS_IS_303(algo) && BASS_IS_303(from)))
+        for (k = 0; k < 4; k++) {
+            ts->src[k] = BASS_IS_303(algo) ? insts[inst]->def.knob0[k] : (uint8_t)bslp_def(algo - BASS_N303, k);
+            ts->amp[k] = BASS_IS_303(algo) ? mach_meta[inst].def_amp[k] : (uint8_t)bslp_def(algo - BASS_N303, k + 4);
+        }
 }
 
 SMALL void strip_default(TrackStrip *ts, int inst, int algo)
@@ -54,7 +62,7 @@ SMALL void strip_default(TrackStrip *ts, int inst, int algo)
         ts->lfo[i] = def->def.lfo[i];
     }
     ts->lfo_mode = LFO_FREE;
-    strip_algo(ts, inst, algo);
+    strip_algo(ts, inst, algo, -1);
 }
 
 SMALL void knobs_default(int inst, int algo)
@@ -327,6 +335,7 @@ SMALL const char *h1_src_name(int inst, int algo, int k)
     static const char *const SCW[4] = {"TUNE", "DETUNE", "SUB", "BIT"};
     if (inst == MACH_DT_SMP && dtsmp_sample_is_scw(algo)) return SCW[k & 3];
     if (DR_IS(inst)) return dr_knob_name(inst, algo, k);
+    if (inst == MACH_BASS && !BASS_IS_303(algo)) return bslp_knob_name(algo - BASS_N303, k & 3);
     return insts[inst < NINST ? inst : 0]->knob[k & 3];
 }
 
@@ -366,6 +375,8 @@ SMALL const char *h1_algo_name(int inst, int a)
         return dr_algo(inst, a)->name;
     if (inst == MACH_JUNO)
         return juno_name(a);
+    if (inst == MACH_BASS && !BASS_IS_303(a))
+        return bslp_name[a - BASS_N303];
     return insts[inst]->algo[a];
 }
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }

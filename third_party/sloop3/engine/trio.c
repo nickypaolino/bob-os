@@ -43,7 +43,7 @@ GB_INLINE float saw(uint32_t ph) { return (float)ph * (2.0f * INV) - 1.0f; }
 GB_INLINE float tri16(uint32_t ph) { return (float)((((ph & 0x80000000u) ? ~ph : ph) >> 15) & 0xFFFFu); }
 GB_INLINE float st(uint32_t ph) { return ((float)((uint32_t)(ph >> 16) & (uint32_t)tri16(ph)) - 16384.0f) * (2.0f / 65536.0f); }
 GB_INLINE float ps(uint32_t ph, const pwq *q) { return ((ph >= q->pw ? (float)(ph >> 16) : 0.0f) * (1.0f / 32768.0f)) - q->psm; }
-static float naive(int w, uint32_t ph, const pwq *q)
+GB_HOT static float naive(int w, uint32_t ph, const pwq *q)
 {
     switch (w) {
     case TW_TRI: return tri(ph);
@@ -60,7 +60,7 @@ GB_INLINE void blep(float j, float x, float g, float *cr) { float h = 0.5f * j *
 GB_INLINE float frac(uint32_t past, uint32_t inc) { float x = inc ? (float)past / (float)inc : 0.0f; return x > 1.0f ? 1.0f : x; }
 
 /* one oscillator over the block into mix (its steps into cr); wx: where it starts a cycle (SYNC's osc 1), else 0 */
-static void pass(int w, uint32_t *php, uint32_t inc, float g, const pwq *q, float *nz, uint32_t *nst, float *mix, float *cr, float *wx)
+GB_HOT static void pass(int w, uint32_t *php, uint32_t inc, float g, const pwq *q, float *nz, uint32_t *nst, float *mix, float *cr, float *wx)
 {
     uint32_t ph = *php, o;
     float z = *nz;
@@ -86,7 +86,7 @@ static void pass(int w, uint32_t *php, uint32_t inc, float g, const pwq *q, floa
     *php = ph; *nz = z;
 }
 /* osc 1 a triangle whose sign osc 3's top phase bit flips (osc 3 from p3): each flip a step of twice its value */
-static void ring(uint32_t *php, uint32_t inc, float g, uint32_t p3, uint32_t inc3, float *mix, float *cr, float *wx)
+GB_HOT static void ring(uint32_t *php, uint32_t inc, float g, uint32_t p3, uint32_t inc3, float *mix, float *cr, float *wx)
 {
     uint32_t ph = *php;
     for (int i = 0; i < GB_BLOCK; i++) {
@@ -100,7 +100,7 @@ static void ring(uint32_t *php, uint32_t inc, float g, uint32_t p3, uint32_t inc
     *php = ph;
 }
 /* osc 2 (saw or pulse) restarted where osc 1 starts a cycle: x of its own cycle in; the jump one step */
-static void hsync(int w, uint32_t *php, uint32_t inc, float g, const pwq *q, const float *wx, float *mix, float *cr)
+GB_HOT static void hsync(int w, uint32_t *php, uint32_t inc, float g, const pwq *q, const float *wx, float *mix, float *cr)
 {
     uint32_t ph = *php;
     for (int i = 0; i < GB_BLOCK; i++) {

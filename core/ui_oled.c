@@ -11,6 +11,7 @@
  *   - ZERO bare <math.h>, ZERO unsupported glyphs ('[', ']', '*', '(', ')'), 0-KB idle SPI! */
 #include "internal.h"
 #include "drums.h"
+#include "bass_slp.h"
 #include "dsp.h"
 #include "seq.h"
 #include "ui_seq.h"
@@ -493,7 +494,8 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
 
     } else if (inst == MACH_BASS) {
         /* LOCKED Studio Scope: Pro FabFilter 18 dB Diode / 24 dB Moog Analyzer + Live Spectrum! */
-        f32 cut = vis->k[0], res = vis->k[1], emod = vis->k[2];
+        const int kn = BASS_IS_303(algo) ? 3 : bslp_peak(algo - BASS_N303);     /* which of RESO and ENVMOD it has */
+        f32 cut = vis->k[0], res = kn & 1 ? vis->k[1] : 0.0f, emod = BASS_IS_303(algo) ? vis->k[2] : kn & 2 ? 2.0f * vis->k[2] - 1.0f : 0.0f;     /* (SLOOP's goes down too) */
         static f32 swing;                        /* ENVMOD opens it with the note, eased: up in 40 ms, back in 150 */
         f32 cut_live;
         f32 px = 0.0f, py = flr;
@@ -658,10 +660,10 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
     if (pulse > 0.15f) {
         g_rect(4.0f, 26.0f, 132.0f, 17.0f, pulse * 0.90f);
         g_mode(G_PAINT);
-        o_fit(7.0f, 28.0f, buf, 13.5f, 126.0f, 0.0f, 0);
+        o_fit(7.0f, 28.0f, buf, 13.5f, 125.0f, 0.0f, 0);
         g_mode(G_MAX);
     } else {
-        o_fit(6.0f, 27.5f, buf, 14.0f, 130.0f, 1.0f, 0);
+        o_fit(6.0f, 27.5f, buf, 14.0f, 126.0f, 1.0f, 0);
     }
 
     /* 8 Clean High-Contrast Live Activity Bars (T1..T8) + GR Meter on right */

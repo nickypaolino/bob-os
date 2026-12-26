@@ -75,14 +75,16 @@ void dr_note(Voice *v, const Blk *b);                        /* InstDef note / r
 void dr_render(Voice *v, const Blk *b, f32 *out, int n);
 int dr_same(int t, int inst, int algo);                      /* the track's drum is this one: a hit lands on it */
 int dr_cont(int inst, int algo);                             /* DRF_CONT */
-/* A track's state holds a drum or a 303 (mach_303.c), one at a time. */
+/* A track's state holds a drum or a bass (mach_303.c), one at a time. */
 void *dr_state(int t);
 int dr_take(int t, const DrumAlgo *a, int ringing);          /* before a hit: 1 = the state is new (zeroed) */
 void dr_ended(Voice *v);                                     /* from a render: silent, the voice may go */
 extern const DrumAlgo b303_mark;
-void b303_open(int t, int ringing);
-void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend);
-void b303_hit(int t, int note, int accent, int slide);
+const DrumAlgo *bass_mark(int algo);
+int bass_same(int t, int algo);
+void bass_open(int t, int ringing, int algo);
+void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend);
+void bass_hit(int t, int note, int vel, int slide, int algo);
 void b303_rest(int t, int n);
 void dr_drive(int t, f32 drive, int type);                   /* the panel's DRIVE and TYPE, core 0, every block */
 int dr_core0(int inst, int algo);                            /* must stay on core 0 */
