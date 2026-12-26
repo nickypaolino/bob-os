@@ -182,6 +182,8 @@ SMALL static void pat_sanitize(SeqPat *pat)
     if (pat->swing > 80) pat->swing = 80;
     if (pat->bpm < 30) pat->bpm = 30;
     if (pat->bpm > 240) pat->bpm = 240;
+    for (t = s = 0; t < SQ_NTRK; t++)            /* one solo at most */
+        if (pat->trk[t].solo && s++) pat->trk[t].solo = 0;
     for (t = 0; t < SQ_NTRK; t++) {
         SeqTrack *tr = &pat->trk[t];
         TrackStrip *ts = &tr->strip;
@@ -449,6 +451,13 @@ const SeqPat *seq_live_pat(uint8_t pat_idx)
 {
     if (pat_idx >= SQ_NPAT) pat_idx = 0;
     return &pat_pool[pat_slot[pat_idx]];
+}
+
+int seq_trk_silent(const SeqPat *pat, int trk)
+{
+    int t;
+    for (t = 0; t < SQ_NTRK; t++) if (pat->trk[t].solo) return !pat->trk[trk].solo;
+    return pat->trk[trk].mute != 0u;
 }
 
 SMALL SeqChain *seq_chain_work(void) { return &chain_work; }

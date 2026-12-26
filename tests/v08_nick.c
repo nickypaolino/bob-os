@@ -29,6 +29,9 @@ static int heard(int t)                          /* t ms; the tracks that struck
 static void btn(int b) { h1_button(b, 1); heard(40); h1_button(b, 0); heard(60); }
 static void key(int k) { h1_key(k, 1); heard(40); h1_key(k, 0); heard(60); }
 static void mute(int t) { h1_button(H1_BTN_EDIT, 1); heard(40); key(BK[t]); h1_button(H1_BTN_EDIT, 0); heard(40); }
+static void solo(int t) { h1_button(H1_BTN_EDIT, 1); heard(40); h1_key(BK[t], 1); heard(500); h1_key(BK[t], 0); heard(60); h1_button(H1_BTN_EDIT, 0); heard(40); }
+static int lit(int t) { return (int)((h1_key_leds() | h1_key_leds_hi() | h1_key_leds_mid()) >> BK[t] & 1u); }
+static int on_mask(int all) { int i, m = 0; heard(60); for (i = 0; i < 8; i++) m |= !seq_trk_silent(seq_live_pat(seq_cur_pat()), i) << i; return m & all; }
 static void start(int pat)
 {
     h1_init(44118); ms = 0; frac = 0; heard(300);
@@ -57,23 +60,48 @@ int main(void)
     int all, i, pg;
     start(3); all = heard(9000);
     CHECK((all & 0x11) == 0x11, "D plays kick and bass (%02x)", all);
-    /* every track soloed: a mute still silences its track, from every FX page */
-    for (pg = 0; pg < 4; pg++) {
+    /* EDIT + BK on every page: a tap mutes and unmutes, a hold solos, one track at a time */
+    for (pg = 0; pg < 13; pg++) {
+        static const char *const NM[13] = {"HOME", "FLTR", "AMP", "LFO", "ARP", "KEYS", "PUMP", "MASTER", "SPACE", "FILTER", "SEL", "SEQ", "GLO"};
+        const int hear = pg == 0 || pg == 9 || pg >= 10;      /* the others: by their mutes and solos, which these three prove */
         int m;
-        start(3); btn(H1_BTN_HOME); btn(H1_BTN_SEL);
-        for (i = 8; i < 16; i++) key(WK[i]);
-        CHECK(!strcmp(h1_toast_now(), "T8 SOLO"), "W16 says T8 SOLO (%s)", h1_toast_now());
-        btn(H1_BTN_HOME); for (i = 0; i <= pg; i++) btn(H1_BTN_FX);
-        mute(4); heard(200); m = heard(9000);
-        CHECK(m == (all & ~0x10), "FX page %d: T5 soloed and muted is silent, the others play (%02x of %02x)", pg, m, all);
-        CHECK(!(h1_key_leds_hi() >> BK[4] & 1u) && !(h1_key_leds() >> BK[4] & 1u) && !(h1_key_leds_mid() >> BK[4] & 1u), "FX page %d: T5's key is dark", pg);
-        CHECK((h1_key_leds() | h1_key_leds_hi()) >> BK[1] & 1u, "FX page %d: T2's key is lit as on HOME", pg);
-        mute(4); heard(200); m = heard(9000);
-        CHECK(m == all, "FX page %d: and back (%02x)", pg, m);
+        start(3); btn(H1_BTN_HOME); heard(300);
+        for (i = 0; i < (pg == 2 ? 2 : pg == 1); i++) btn(H1_BTN_ENV);
+        if (pg == 3) btn(H1_BTN_LFO);
+        for (i = 0; i < pg - 3 && pg < 6; i++) btn(H1_BTN_ARP);
+        for (i = 0; i < pg - 5 && pg < 10; i++) btn(H1_BTN_FX);
+        if (pg >= 10) btn(pg == 10 ? H1_BTN_SEL : pg == 11 ? H1_BTN_SEQ : H1_BTN_GLO);
+        mute(4); CHECK(!strcmp(h1_toast_now(), "T5 MUTED"), "%s: %s", NM[pg], h1_toast_now());
+        m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~0x10), "%s: T5 muted (%02x of %02x)", NM[pg], m, all);
+        CHECK(!lit(4) && lit(0), "%s: T5's key is dark, T1's lit", NM[pg]);
+        solo(4); CHECK(!strcmp(h1_toast_now(), "T5 SOLO"), "%s: %s", NM[pg], h1_toast_now());
+        m = hear ? heard(4500) : on_mask(all); CHECK(m == 0x10, "%s: the solo plays a muted track, alone (%02x)", NM[pg], m);
+        CHECK(lit(4) && !lit(1), "%s: T5's key is lit, T2's dark", NM[pg]);
+        solo(0); m = hear ? heard(4500) : on_mask(all); CHECK(m == 1, "%s: the solo goes to T1 (%02x)", NM[pg], m);
+        mute(4); CHECK(!strcmp(h1_toast_now(), "T5 ON"), "%s: %s", NM[pg], h1_toast_now());
+        m = hear ? heard(4500) : on_mask(all); CHECK(m == all, "%s: a tap on a silent track ends the solo (%02x)", NM[pg], m);
+        mute(1); solo(0); solo(0); CHECK(!strcmp(h1_toast_now(), "T1 SOLO OFF"), "%s: %s", NM[pg], h1_toast_now());
+        m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~2), "%s: after the solo the mutes are as before (%02x)", NM[pg], m);
+        solo(0); mute(0); m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~3), "%s: a tap on the soloed track mutes it, the others are back (%02x)", NM[pg], m);
     }
-    /* one solo: the others stay silent, and the mute of the soloed one too */
-    start(3); btn(H1_BTN_HOME); btn(H1_BTN_SEL); key(WK[8]); heard(200);
-    CHECK(heard(5000) == 1, "only the kick"); mute(0); heard(200); CHECK(heard(5000) == 0, "the kick soloed and muted: nothing");
+    /* the white keys on the right of SEL do nothing, and are dark */
+    start(3); btn(H1_BTN_HOME); btn(H1_BTN_SEL);
+    for (i = 8; i < 16; i++) { key(WK[i]); CHECK(!((h1_key_leds() | h1_key_leds_hi() | h1_key_leds_mid()) >> WK[i] & 1u), "W%d is dark", i + 1); }
+    CHECK(heard(9000) == all, "W9 to W16 on SEL change nothing");
+    /* CHRM from SEL, PUMP and MASTER; with it on, HOME's black keys stay notes, with EDIT too (Nick has not decided) */
+    for (pg = 0; pg < 3; pg++) {
+        start(3); btn(H1_BTN_HOME); btn(pg ? H1_BTN_FX : H1_BTN_SEL); if (pg == 2) btn(H1_BTN_FX);
+        key(BK[10]); CHECK(st.chromatic && !strcmp(h1_toast_now(), "CHRM ON"), "page %d: CHRM ON (%s)", pg, h1_toast_now());
+        btn(H1_BTN_HOME); CHECK(st.chromatic, "and on HOME it still is"); mute(4); CHECK(!seq_live_pat(3)->trk[4].mute, "a note, no mute");
+        key(BK[10]); CHECK(!st.chromatic, "CHRM OFF");
+    }
+    /* REC: HOME ends it; on a page opened from SEQ its button does */
+    for (i = 1; i < 3; i++) {
+        start(3); btn(H1_BTN_SEQ); for (pg = 0; pg < i; pg++) btn(H1_BTN_REC);
+        CHECK(ui_seq_rec() == i, "REC %d", i); btn(H1_BTN_ARP); CHECK(h1_button_leds() >> H1_BTN_REC & 1u || i == 2, "its light is on on ARP");
+        btn(H1_BTN_REC); CHECK(!ui_seq_rec() && !(h1_button_leds() >> H1_BTN_REC & 1u), "REC ends it there (%d)", ui_seq_rec());
+        btn(H1_BTN_SEQ); for (pg = 0; pg < i; pg++) btn(H1_BTN_REC); btn(H1_BTN_HOME); btn(H1_BTN_SEQ); CHECK(!ui_seq_rec(), "HOME ends it (%d)", ui_seq_rec());
+    }
     /* a pattern key: it blinks, and comes in at the next bar, not at the end of a pattern of four bars */
     for (i = 0; i < 6; i++) {
         SeqPat *p;

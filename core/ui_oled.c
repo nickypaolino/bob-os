@@ -669,7 +669,7 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         f32 tx = 140.0f + (f32)i * 10.0f;
         f32 vu = clampf(vis->trk_lvl[i], 0.0f, 1.0f);
         int firing = (ui_seq_act(i) > 0) || (vu > 0.62f);
-        int muted = pat->trk[i].mute != 0;
+        int muted = seq_trk_silent(pat, i);
         int picked = (i == t);
         if (muted) {
             o_box(tx, 28.0f, 8.0f, 13.0f, picked ? 1.5f : 1.0f, picked ? 0.72f : 0.24f);

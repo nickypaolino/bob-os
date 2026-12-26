@@ -315,7 +315,7 @@ int main(int argc, char **argv)
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active(), "SEQ from TRIG lands on GRID");
     tap_key(BK[10]); tap_btn(H1_BTN_SEL);
     CHECK(ui_seq_mode() == UISQ_TRACKS && st.chromatic == 1u, "TRACKS, with CHRM on");
-    tap_key(BK[10]); CHECK(st.chromatic == 1u, "BK11 does nothing on TRACKS");
+    tap_key(BK[10]); CHECK(st.chromatic == 0u, "BK11 turns CHRM off on TRACKS"); tap_key(BK[10]); CHECK(st.chromatic == 1u, "and on");
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_chromatic() && ui_seq_active(),
           "SEQ from CHROMATIC->TRACKS returns cleanly to GRID step mode");

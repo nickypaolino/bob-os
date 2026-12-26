@@ -503,6 +503,10 @@ SMALL void h1_key(int key, int down)
         if (!key_down[key]) return;
     }
     if (down && (btn_held & (1u << H1_BTN_SEQ))) seq_used = 1;
+    if (ui_seq_mute_key(key, down, btn_held, now)) {
+        btn_fired[H1_BTN_EDIT] = 1;
+        if (down || !key_down[key]) return;
+    }
     if (down && ui_seq_chrm_key(key, btn_held, &chrm)) {         /* BK11: a tap turns CHRM on, a tap turns it off */
         if (chrm >= 0) chrm_to(chrm);
         return;

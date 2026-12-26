@@ -60,6 +60,7 @@ int         ui_seq_chrm_key(int key, uint32_t btn_held, int *on);
 void        ui_seq_show_steps(void);
 void        ui_seq_draw_active(void);
 int         ui_seq_button(int btn, int down, uint32_t btn_held);
+int ui_seq_mute_key(int key, int down, uint32_t btn_held, uint32_t ms);    /* EDIT + BK1..BK8: mute, solo */
 int         ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms);
 void        ui_seq_key_lost(int key);            /* let go where its own screen does not see it: nothing is held by it any more */
 int         ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held);

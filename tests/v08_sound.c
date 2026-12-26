@@ -49,6 +49,7 @@ static void alone(int pat, int trk)                      /* only this track is h
     seq_commit_pat(pat);
 }
 
+static void solo(int t) { int n = 0; h1_button(H1_BTN_EDIT, 1); go(32); h1_key(BK[t], 1); while (!strstr(h1_toast_now(), "SOLO") && n++ < 200) go(4); h1_key(BK[t], 0); h1_button(H1_BTN_EDIT, 0); }
 int main(void)
 {
     static const char *const ON[2] = {"headphones", "speaker"};
@@ -88,11 +89,11 @@ int main(void)
         for (i = 0; i < 4; i++) {
             int n, left = 0;
             start(s, 3); go(3000 + 130 * i);
-            btn(H1_BTN_HOME); btn(H1_BTN_SEL); h1_key(WK[8], 1); go(32); h1_key(WK[8], 0); go(68);
+            btn(H1_BTN_HOME); btn(H1_BTN_SEL); solo(0); go(68);
             for (n = 0; n < NVOICE; n++) left += voices[n].stage && (voices[n].trk & 7u) != 0u;
-            CHECK(seq_live_pat(3)->trk[0].solo, "W9 on TRACKS solos the kick");
+            CHECK(seq_live_pat(3)->trk[0].solo, "EDIT + hold BK1 solos the kick");
             CHECK(!left, "%s: 100 ms after the kick's solo %d voices of other tracks still sound", ON[s], left);
-            h1_key(WK[8], 1); go(32); h1_key(WK[8], 0); go(2500);
+            go(1500); solo(0); go(2500);
             for (n = 0, left = 0; n < NVOICE; n++) left += voices[n].stage && (voices[n].trk & 7u) != 0u;
             CHECK(left, "%s: and they come back when it goes", ON[s]);
         }

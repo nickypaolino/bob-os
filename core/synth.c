@@ -1429,16 +1429,13 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
     const SeqPat *pat = seq_live_pat(ev->pat);
     const SeqTrack *tr = &pat->trk[ev->trk];
     const SeqLockEntry *lk = seq_step_lock(pat, ev->st);
-    int any_solo = 0, t, part, i, sample_ov = -1, fire_inst = tr->inst;
+    int t, part, i, sample_ov = -1, fire_inst = tr->inst;
     uint8_t fire_vel = ev->vel_ov ? ev->vel_ov : (ev->st->vel ? ev->st->vel : 127u);
     unsigned skip;
     uint32_t gframes;
     (void)ctx;
 
-    for (t = 0; t < SQ_NTRK; t++)
-        if (pat->trk[t].solo) { any_solo = 1; break; }
-    if (tr->mute || (any_solo && !tr->solo))     /* a mute wins over a solo */
-        return;
+    if (seq_trk_silent(pat, ev->trk)) return;
     if (nheld && ev->trk == (st.active_trk & 7u) && st.ip[cur_i].arp[0] && !DR_IS(tr->inst) &&
         !(tr->drum_bus && (tr->inst != MACH_DT_SMP || dtsmp_sample_is_drum((int)tr->algo))))
         return;                                  /* the hand's ARP has the track: the pattern waits, as for a held note */
@@ -2439,7 +2436,7 @@ static void block(f32 *L, f32 *R)
             for (t = 0; t < SQ_NTRK; t++)
                 if (sp->trk[t].solo) { any_solo = 1; break; }
             for (t = 0; t < SQ_NTRK; t++)
-                if (sp->trk[t].mute || (any_solo && !sp->trk[t].solo)) {
+                if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) {
                     off |= 1u << t;
                     sq_prev_note[t] = 0u;        /* (no SLIDE from a note of before the mute) */
                 }

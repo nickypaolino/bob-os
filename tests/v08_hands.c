@@ -63,6 +63,7 @@ static int locks(int pat)
 static int wr(uint32_t obj, const void *src, uint32_t len) { (void)obj; (void)src; (void)len; writes++; return 0; }
 static int rd(uint32_t obj, void *dst, uint32_t max) { (void)obj; (void)dst; (void)max; return -1; }
 
+static void solo(int t) { int n = 0; h1_button(H1_BTN_EDIT, 1); go(32); h1_key(BK[t], 1); while (!strstr(h1_toast_now(), "SOLO") && n++ < 200) go(4); h1_key(BK[t], 0); h1_button(H1_BTN_EDIT, 0); }
 int main(void)
 {
     static uint8_t buf[3840];
@@ -72,7 +73,7 @@ int main(void)
         const int trk = i ? 7 : 4;
         double held, gone;
         boot(3); btn(H1_BTN_PLAY); go(500);
-        btn(H1_BTN_SEL); key(WK[8]); btn(H1_BTN_SEL);
+        btn(H1_BTN_SEL); solo(0); btn(H1_BTN_SEL);
         CHECK(seq_live_pat(3)->trk[0].solo && ui_seq_mode() == UISQ_GRID, "the kick is soloed, the steps are back");
         key(BK[trk]); key(BK[10]); go(300);
         CHECK(!sounding(trk, 0), "T%d is silent", trk + 1);
@@ -93,7 +94,7 @@ int main(void)
         boot(3); btn(H1_BTN_PLAY); go(3300); btn(H1_BTN_PLAY);
         CHECK(!seq_playing() && sounding(7, 0), "after STOP the JUNO rings");
         btn(H1_BTN_SEL);
-        if (i) key(WK[14]); else { h1_key(WK[8], 1); go(1); h1_key(WK[8], 0); go(20); }      /* solo T7; solo T1 */
+        solo(i ? 6 : 0);
         go(30);
         CHECK(!sounding(7, 0), "a solo while stopped silences the JUNO (%d voices)", sounding(7, 0));
         btn(H1_BTN_SEL);
@@ -302,7 +303,7 @@ int main(void)
     /* stopped, the mutes are those of the pattern on the screen */
     boot(3); key(BK[7]); key(BK[10]); h1_key(WK[4], 1); go(500); h1_key(WK[4], 0); go(40);
     CHECK(!seq_playing() && seq_cur_pat() != 3 && sounding(7, 0), "never played, pattern D on the screen, the JUNO rings");
-    btn(H1_BTN_SEL); key(WK[8]); go(40);
+    btn(H1_BTN_SEL); solo(0); go(40);
     CHECK(seq_live_pat(3)->trk[0].solo && !sounding(7, 0), "a solo silences it (%d)", sounding(7, 0));
     /* a short mute with no step in it: no SLIDE from before it, and RUMBLE goes on */
     {

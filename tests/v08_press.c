@@ -32,7 +32,7 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
     else if(!strcmp(t,"?loud")) { l=go(2200); ck(code,t,l>-40,l); }
     else if(!strcmp(t,"?quiet")) { l=go(2200); ck(code,t,l<-55,l); }
     else if(!strncmp(t,"?quietv",7)) ck(code,t,!von(x-1,0),von(x-1,0));
-    else if(!strncmp(t,"?only",5)) { int m=0,q; for(;a;a=strchr(a,',')){ if(*a==',')a++; m|=1<<(atoi(a)-1); } for(q=0;q<8;q++) if(!(m>>q&1)) ck(code,t,!von(q,0),q+1); ck(code,t,solo()==m,solo()); }
+    else if(!strncmp(t,"?only",5)) { int m=0,q; for(;a;a=strchr(a,',')){ if(*a==',')a++; m|=1<<(atoi(a)-1); } for(q=0;q<8;q++) if(!(m>>q&1)) ck(code,t,!von(q,0),q+1); { int on=0; for(q=0;q<8;q++) on|=!seq_trk_silent(seq_live_pat(seq_cur_pat()),q)<<q; ck(code,t,on==m,on); } }
     else if(!strncmp(t,"?shape",6)) ck(code,t,seq_chain_live()->sc[3]==x,seq_chain_live()->sc[3]);
     else if(!strncmp(t,"?mode",5)) ck(code,t,ui_seq_mode()==x,ui_seq_mode());
     else if(!strncmp(t,"?rec",4)) ck(code,t,ui_seq_rec()==x,ui_seq_rec());
@@ -57,7 +57,8 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
     else if(!strncmp(t,"?steps",6)) ck(code,t,steps(3)==st0,steps(3));
     else if(!strcmp(t,"?open")) ck(code,t,fx_sc_gr()>.95f,fx_sc_gr());
     else { printf("?? %s\n",t); return 2; } continue; }
-   if(!strcmp(t,"(PLAY)")){ if(seq_playing()) btn(H1_BTN_PLAY); }
+   if(!strncmp(t,"MUTE:",5)||!strncmp(t,"SOLO:",5)) { h1_button(H1_BTN_EDIT,1); go(60); for(p=t+4;p;p=strchr(p,',')) { p++; h1_key(BK[atoi(p)-1],1); go(*t=='S'?500:60); h1_key(BK[atoi(p)-1],0); go(60); } h1_button(H1_BTN_EDIT,0); go(60); }
+   else if(!strcmp(t,"(PLAY)")){ if(seq_playing()) btn(H1_BTN_PLAY); }
    else if(!strcmp(t,"SPK")) { h1_speaker(1); go(200); } else if(!strcmp(t,"HP")) { ck(code,"plug in while stopped",!seq_playing(),0); h1_speaker(0); go(200); }
    else if(!strncmp(t,"WAIT:",5)) go(atoi(t+5));
    else if(!strncmp(t,"VOL:",4)) { int to=atoi(t+4); while(vol!=to){ vol+=vol<to?(to-vol<10?to-vol:10):-(vol-to<10?vol-to:10); go(16); } go(100); }

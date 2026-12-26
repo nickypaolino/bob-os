@@ -172,6 +172,7 @@ typedef void (*seq_fire_fn)(const SeqFire *ev, void *ctx);
 void            seq_init(void);
 SeqPat         *seq_edit_pat(uint8_t pat_idx);
 void            seq_commit_pat(uint8_t pat_idx);
+int seq_trk_silent(const SeqPat *pat, int trk);  /* by a solo (one track at most, heard though muted), or else by its mute */
 const SeqPat   *seq_live_pat(uint8_t pat_idx);
 SeqChain       *seq_chain_work(void);
 void            seq_chain_commit(void);
