@@ -117,7 +117,7 @@ int main(void)
             for (n = 0; n < 60; n++) { go(1); if (fx_sc_gr() < low) low = fx_sc_gr(); }
             h1_key(WK[4], 0); go(1000);
             CHECK(low < 0.6f && fx_sc_gr() > 0.95f, "a kick by hand pumps while stopped (%.2f), and it opens again (%.2f)", (double)low, (double)fx_sc_gr());
-            { SeqPat *p = seq_edit_pat(3); seq_track_set_inst(p, 0, MACH_BASS_303, 0); seq_commit_pat(3); }
+            { SeqPat *p = seq_edit_pat(3); seq_track_set_inst(p, 0, MACH_BASS, 0); seq_commit_pat(3); }
             h1_key(WK[4], 1);
             for (low = 1.0f, n = 0; n < 200; n++) { go(1); if (fx_sc_gr() < low) low = fx_sc_gr(); }
             CHECK(sounding(0, 1) && low > 0.95f, "a 303 on T1, by hand while stopped, does not duck itself (%.2f)", (double)low);
@@ -157,7 +157,7 @@ int main(void)
     for (i = 0; i < 2; i++) {
         int j, most = 0;
         boot(0);
-        if (i) { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_BASS_303, 0); seq_commit_pat(0); }
+        if (i) { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_BASS, 0); seq_commit_pat(0); }
         for (n = 0; n < 3; n++) {                        /* T1, T2, T3: hold the step, turn PRESETS all the way round */
             int k;
             key(BK[n]); h1_key(WK[n], 1); go(300);
@@ -175,7 +175,7 @@ int main(void)
         boot(0);
         for (k = 0; k < SOUND_POOL_COUNT && sound_pool[k].inst != MACH_JUNO; k++) {}
         p = seq_edit_pat(0);
-        if (i) seq_track_set_inst(p, 7, MACH_BASS_303, 0);
+        if (i) seq_track_set_inst(p, 7, MACH_BASS, 0);
         for (t = 1; t < 5; t++) {
             SeqStep *st_ = seq_step_get_mut(p, (uint8_t)t, 0);
             st_->flags = SQF_NOTE; st_->notes[0] = 61;
@@ -284,7 +284,7 @@ int main(void)
         int j, k, on = 0;
         for (k = 0; sound_pool[k].inst != MACH_JUNO; k++) {}
         boot(0);
-        { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_BASS_303, 0); seq_commit_pat(0); }
+        { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 7, MACH_BASS, 0); seq_commit_pat(0); }
         key(BK[2]); h1_key(WK[0], 1); go(300); turn(H1_ENC_PRESET, k); borrowed(0, &j);
         CHECK(j == 1, "T3's step borrows a JUNO (%d)", j);
         btn(H1_BTN_OCTDN); h1_key(WK[0], 0); go(32); key(BK[1]); h1_key(WK[4], 1); go(300); btn(H1_BTN_OCTUP); h1_key(WK[4], 0); go(32);

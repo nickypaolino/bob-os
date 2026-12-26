@@ -301,16 +301,16 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef mach_dt_smp, mach_kick, mach_snare, mach_clap, mach_hats, mach_cymbal, mach_tom, mach_perc,
-                     mach_bass_303, mach_juno;
+                     mach_bass, mach_juno;
 extern const uint8_t dr_count[DR_NENG];
 extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i)
 {
-    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS_303 ? 6 : i == MACH_JUNO ? 128 : NALGO_SYN;
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? 6 : i == MACH_JUNO ? 128 : NALGO_SYN;
 }
 #define NALGOS(i) nalgos_of(i)
-#define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS_303)      /* its sound's state is the track's (drums.h) */
+#define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS)      /* its sound's state is the track's (drums.h) */
 static inline int part_ok(uint32_t p) { return PART_SOME(p); }
 
 /* ---- settings pages ------------------------------------------------------------------- */

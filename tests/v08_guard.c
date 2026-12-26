@@ -170,7 +170,7 @@ int main(void)
     { int k = 0; for (i = 0; i < NVOICE; i++) k += voices[i].stage && voices[i].stage != 4 && PART_INST(voices[i].part) == MACH_KICK; CHECK(k == 1, "the kick goes last"); }
     /* what a hand plays stays while the pattern's own notes can go */
     h1_init(44118); turn(20, 10);
-    eng_post_sq(1, PART(MACH_BASS_303, 0), 4, 40, 100); eng_post_sq(1, PART(MACH_PERC, 0), 2, 60, 100); eng_post_sq(1, PART(MACH_HATS, 0), 1, 60, 100);
+    eng_post_sq(1, PART(MACH_BASS, 0), 4, 40, 100); eng_post_sq(1, PART(MACH_PERC, 0), 2, 60, 100); eng_post_sq(1, PART(MACH_HATS, 0), 1, 60, 100);
     turn(1, 10); h1_key(17, 1); h1_key(17, 0); h1_key(4, 1); turn(2, 10); turn(1, H1_LOAD_CUT); turn(2, 60);
     { int k = 0; for (i = 0; i < NVOICE; i++) k += voices[i].stage && voices[i].stage != 4 && (voices[i].trk & 7) == 7; CHECK(k == 1, "a note under the finger stays"); }
     /* held JUNO notes against a pattern whose own track plays chords (D's T8): the hand's stay, whatever the pattern does */
@@ -194,7 +194,7 @@ int main(void)
                     if (x) { x->flags |= SQF_NOTE; for (k = 0; k < 4; k++) x->notes[k] = (uint8_t)(41 + (q * 5 + i) % 17 + 4 * k); } }
             }
             for (q = 0; H[c].how == 3 && q < 16; q++) {
-                int id, want = q % 3 == 0 ? MACH_KICK : q % 3 == 1 ? MACH_BASS_303 : MACH_DT_SMP;
+                int id, want = q % 3 == 0 ? MACH_KICK : q % 3 == 1 ? MACH_BASS : MACH_DT_SMP;
                 for (id = 0; id < SOUND_POOL_COUNT && sound_pool[id].inst != want; id++) { }
                 if (id == SOUND_POOL_COUNT) continue;
                 seq_step_clear(p, 7, (uint8_t)q);

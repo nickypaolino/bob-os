@@ -491,7 +491,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             }
         }
 
-    } else if (inst == MACH_BASS_303) {
+    } else if (inst == MACH_BASS) {
         /* LOCKED Studio Scope: Pro FabFilter 18 dB Diode / 24 dB Moog Analyzer + Live Spectrum! */
         f32 cut = vis->k[0], res = vis->k[1], emod = vis->k[2];
         static f32 swing;                        /* ENVMOD opens it with the note, eased: up in 40 ms, back in 150 */

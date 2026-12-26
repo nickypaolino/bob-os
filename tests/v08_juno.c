@@ -217,7 +217,7 @@ int main(int argc, char **argv)
     { int n = 0, t; h1_init(44118); st.active_trk = 5; st.trk_ov_mask = 1u << 2 | 1u << 5;
       st.trk_ov_inst[2] = st.trk_ov_inst[5] = MACH_JUNO; st.trk_ov_algo[2] = 3; st.trk_ov_algo[5] = 4; h1_state_apply_ov();
       for (t = 0; t < NTRK; t++) n += trk(t)->inst == MACH_JUNO;
-      CHECK(n == 1 && trk(5)->inst == MACH_JUNO && trk(5)->algo == 4 && trk(2)->inst == MACH_BASS_303, "one JUNO a pattern, whatever was kept"); }
+      CHECK(n == 1 && trk(5)->inst == MACH_JUNO && trk(5)->algo == 4 && trk(2)->inst == MACH_BASS, "one JUNO a pattern, whatever was kept"); }
     printf("v08_juno: %d passed, %d failed\n", checks - fails, fails);
     return fails != 0;
 }

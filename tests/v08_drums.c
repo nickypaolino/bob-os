@@ -176,7 +176,7 @@ int main(void)
         static const uint8_t P[BASS303_NPARAMS] = {48, 100, 85, 64, 100, 0, 64, 110, 110, 2, 21, 7};
         extern f32 *eng_test_voice(int i);
         int b, j, diff = 0, loud = 0, held = 0;
-        set(4, MACH_BASS_303, 0);
+        set(4, MACH_BASS, 0);
         for (i = 0; i < 400; i++) blk1();
         bass303_init(&r);
         for (i = 0; i < BASS303_NPARAMS; i++) bass303_set(&r, i, P[i]);
@@ -184,9 +184,9 @@ int main(void)
             f32 want[CTRL];
             Voice *v;
             for (j = 0; j < (int)(sizeof N / sizeof N[0]); j++) {
-                if (N[j].off && N[j].off == b) { eng_post_sq(0, PART(MACH_BASS_303, 0), 4, N[j].note, 0); bass303_note_off(&r); }
+                if (N[j].off && N[j].off == b) { eng_post_sq(0, PART(MACH_BASS, 0), 4, N[j].note, 0); bass303_note_off(&r); }
                 if (N[j].at == b) {
-                    eng_post_sq(1, PART(MACH_BASS_303, 0), 4, N[j].note, N[j].acc ? 127 : 100);
+                    eng_post_sq(1, PART(MACH_BASS, 0), 4, N[j].note, N[j].acc ? 127 : 100);
                     if (!N[j].slide) bass303_note_off(&r);
                     bass303_note_on(&r, N[j].note, N[j].acc, N[j].slide);
                     if (!N[j].slide && held) { /* (a new key without a slide: the hand has let go first) */ }
@@ -211,7 +211,7 @@ int main(void)
         SeqPat *p = seq_edit_pat(0);
         int trig = 0, seen = 0, last = -1;
         uint32_t ser = 0;
-        seq_track_set_inst(p, 4, MACH_BASS_303, 0);
+        seq_track_set_inst(p, 4, MACH_BASS, 0);
         for (i = 0; i < 16; i++) seq_step_clear(p, 4, (uint8_t)i);
         for (i = 0; i < 4; i++) {
             SeqStep *s = seq_step_get_mut(p, 4, (uint8_t)i);

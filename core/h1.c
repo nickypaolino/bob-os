@@ -21,9 +21,9 @@ static const uint8_t LEGACY_TO_V08[H1_OLD_NINST] = {
     MACH_KICK,     /* 6: BONK */
     MACH_JUNO,      /* 7: URCHIN */
     MACH_JUNO,      /* 8: TWANG */
-    MACH_BASS_303,  /* 9: LAVA */
+    MACH_BASS,  /* 9: LAVA */
     MACH_JUNO,      /* 10: KNOT */
-    MACH_BASS_303,  /* 11: INK */
+    MACH_BASS,  /* 11: INK */
     MACH_JUNO,      /* 12: TURBO */
     MACH_PERC   /* 13: TILT */
 };

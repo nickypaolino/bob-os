@@ -363,7 +363,7 @@ int main(void)
     /* 10. Milestone 3: every sound of every synth */
     {
         int mi, al, bad_m3 = 0, m3_nans = 0;
-        for (mi = MACH_BASS_303; mi < MACH_COUNT; mi++) {
+        for (mi = MACH_BASS; mi < MACH_COUNT; mi++) {
             for (al = 0; al < NALGOS(mi); al++) {
                 SeqPat *ep;
                 float pk, dc = 0.0f;

@@ -104,7 +104,7 @@ SMALL const ParamDef *page_param(int pg, int i)
     }
     if (pg == PG_ENV && (i & 3) < 3) {
         int in = active_inst();
-        if (in == MACH_BASS_303) return &AMP_303[i & 3];
+        if (in == MACH_BASS) return &AMP_303[i & 3];
         if (DR_IS(in) && (i & 3) == DR_AMP_TYPE) return &AMP_DRUM_TYPE;
     }
     return &pages[pg < NPAGE ? pg : 0].p[i & 3];
@@ -273,7 +273,7 @@ static APART void value_text(int pg, int i, char *out)
         put_s(out, "OFF");
         return;
     }
-    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS_303 && active_inst() != MACH_JUNO) {
+    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS && active_inst() != MACH_JUNO) {
         put_s(out, "INF");
         return;
     }
@@ -1477,7 +1477,7 @@ static SMALL void draw_page(void)
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         TrackStrip ts = tr->strip;               /* the envelope drawn is the one that sounds */
         int sus = AMP_IS_STRIP;
-        if (tr->inst == MACH_BASS_303) sus = AMP_IS_303;
+        if (tr->inst == MACH_BASS) sus = AMP_IS_303;
         else if (DR_IS(tr->inst)) ts.amp[2] = 20;
         else if (tr->inst == MACH_JUNO) { sus = ts.amp[2]; ts.amp[2] = ts.amp[3]; ts.flt[3] = FLT_LP4; }
         ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, sus, intro, vis.dt);

@@ -87,7 +87,7 @@ int main(void)
     for (i = 0; i < 7; i++) { CHECK(tr()->strip.amp[2] == i && hit(WK[0]) > 0.03, "TYPE %d is heard (%d, %.3f)", i, tr()->strip.amp[2], pk); if (i < 6) turn(H1_ENC_K3, 1); }
     btn(H1_BTN_HOME); swap(0); turn(H1_ENC_ALGO, 1); turn(H1_ENC_ALGO, -1); CHECK(tr()->strip.amp[3] == 0, "ALGORITHM away and back: clean again");
     /* 7 the 303 */
-    key(BK[4]); CHECK(is(MACH_BASS_303, "SAW RAT") && hit(WK[0]) > 0.02, "BK5 is the 303");
+    key(BK[4]); CHECK(is(MACH_BASS, "SAW RAT") && hit(WK[0]) > 0.02, "BK5 is the 303");
     h1_key(WK[0], 1); wait_ms(200); a = loud(); turn(H1_ENC_K1, 40); wait_ms(100); CHECK(tr()->strip.src[0] > 70, "K1 is CUTOFF"); h1_key(WK[0], 0); turn(H1_ENC_K1, -40);
     h1_button(H1_BTN_EDIT, 1); wait_ms(40); a = hit(WK[0]); h1_button(H1_BTN_EDIT, 0); wait_ms(100); b = hit(WK[0]);
     CHECK(a > b && ui_seq_mode() == UISQ_NONE, "EDIT held: an accent (%.3f against %.3f), and stays on HOME", a, b);
@@ -115,7 +115,7 @@ int main(void)
     wait_ms(500); { int v, n = 0; for (v = 0; v < NVOICE; v++) n += voices[v].stage && voices[v].stage != 4 && PART_INST(voices[v].part) == MACH_JUNO; CHECK(n == 4, "four notes (%d)", n); }
     for (i = 0; i < 4; i++) h1_key(WK[2 * i], 0);
     turn(H1_ENC_K4, -2); CHECK(tr()->strip.src[3] == 0, "CHORUS OFF"); turn(H1_ENC_K4, 1); CHECK(tr()->strip.src[3] == 50, "I"); turn(H1_ENC_K4, 1); CHECK(tr()->strip.src[3] == 100, "II");
-    key(BK[6]); h1_button(H1_BTN_EDIT, 1); wait_ms(30); turn(H1_ENC_PRESET, 9); CHECK(!strcmp(h1_toast_now(), "JUNO IS ON T8") && tr()->inst == MACH_BASS_303, "to the end of the list: %s", h1_toast_now()); turn(H1_ENC_PRESET, -20); CHECK(tr()->inst == MACH_DT_SMP, "and back to its start"); h1_button(H1_BTN_EDIT, 0); wait_ms(40);
+    key(BK[6]); h1_button(H1_BTN_EDIT, 1); wait_ms(30); turn(H1_ENC_PRESET, 9); CHECK(!strcmp(h1_toast_now(), "JUNO IS ON T8") && tr()->inst == MACH_BASS, "to the end of the list: %s", h1_toast_now()); turn(H1_ENC_PRESET, -20); CHECK(tr()->inst == MACH_DT_SMP, "and back to its start"); h1_button(H1_BTN_EDIT, 0); wait_ms(40);
     key(BK[2]); turn(H1_ENC_K4, 60); CHECK(tr()->strip.amp[3] >= 60 && hit(WK[0]) > 0.01, "the hat's K4 is DRIVE (%d)", tr()->strip.amp[3]);
     for (i = 1; i < 4; i++) { pattern(i); btn(H1_BTN_PLAY); wait_ms(4000); CHECK(seq_playing() && loud() > 0.02 && pk < 0.9, "demo %c (%.3f, peak %.2f)", 'A' + i, loud(), pk); btn(H1_BTN_PLAY); CHECK(!seq_playing(), "one press stops it"); }
     /* the pattern page: the black keys are lit, and one goes to its track's HOME; on HOME they are lit and work, playing */

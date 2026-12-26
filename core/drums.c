@@ -158,9 +158,9 @@ void dr_block_begin(int n)
 
 int dr_same(int t, int inst, int algo)
 {
-    return dtrk[t & 7].h.a == (inst == MACH_BASS_303 ? &b303_mark : dr_algo(inst, algo));
+    return dtrk[t & 7].h.a == (inst == MACH_BASS ? &b303_mark : dr_algo(inst, algo));
 }
-int dr_cont(int inst, int algo) { return inst == MACH_BASS_303 || (dr_algo(inst, algo)->flags & DRF_CONT) != 0; }
+int dr_cont(int inst, int algo) { return inst == MACH_BASS || (dr_algo(inst, algo)->flags & DRF_CONT) != 0; }
 void *dr_state(int t) { return &dtrk[t & 7].st; }
 void dr_ended(Voice *v)
 {

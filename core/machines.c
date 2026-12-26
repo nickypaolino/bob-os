@@ -64,13 +64,13 @@ const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
     {"NOISE ZAP",   MACH_PERC,      15, {255, 255, 255, 255}, {100,  0, 50, FLT_LP2}, 96, 255},
 
     /* 33..40 BASS (the 303: CUTOFF RESO ENVMOD DECAY, then ACCENT DECAY and DRIVE) */
-    {"ACID 303",    MACH_BASS_303,   0, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 87},
-    {"ACID SQUARE", MACH_BASS_303,   1, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 87},
-    {"303 SCREAM",  MACH_BASS_303,   0, {56, 96, 82, 40}, {100,  0, 50, FLT_LP2},  6, 96},
-    {"303 DEEP",    MACH_BASS_303,   0, {16, 60, 44, 30}, {100,  0, 50, FLT_LP2},  6, 70},
-    {"303 SOFT",    MACH_BASS_303,   2, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 60},
-    {"303 RUBBER",  MACH_BASS_303,   3, {26, 86, 74, 64}, {100,  0, 50, FLT_LP2},  6, 50},
-    {"303 CLEAN",   MACH_BASS_303,   4, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6,  0},
+    {"ACID 303",    MACH_BASS,   0, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 87},
+    {"ACID SQUARE", MACH_BASS,   1, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 87},
+    {"303 SCREAM",  MACH_BASS,   0, {56, 96, 82, 40}, {100,  0, 50, FLT_LP2},  6, 96},
+    {"303 DEEP",    MACH_BASS,   0, {16, 60, 44, 30}, {100,  0, 50, FLT_LP2},  6, 70},
+    {"303 SOFT",    MACH_BASS,   2, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6, 60},
+    {"303 RUBBER",  MACH_BASS,   3, {26, 86, 74, 64}, {100,  0, 50, FLT_LP2},  6, 50},
+    {"303 CLEAN",   MACH_BASS,   4, {38, 79, 67, 50}, {100,  0, 50, FLT_LP2},  6,  0},
     {"JUNO BASS 2", MACH_JUNO,      8, {255, 255, 255, 255}, {255, 255, 255, 255}, 255, 255},
 
     /* Bank 5 (41..48): LEADS AND STABS (the JUNO) */
@@ -106,7 +106,7 @@ const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
 
 const InstDef *const insts[NINST] = {
     &mach_dt_smp, &mach_kick, &mach_snare, &mach_clap, &mach_hats, &mach_cymbal, &mach_tom, &mach_perc,
-    &mach_bass_303, &mach_juno
+    &mach_bass, &mach_juno
 };
 _Static_assert(sizeof(insts) / sizeof(insts[0]) == MACH_COUNT, "insts size mismatch");
 

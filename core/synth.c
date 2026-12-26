@@ -513,7 +513,7 @@ H1_INL uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
  * (its default ones when a step borrows the 303 on another machine's track) */
 static __attribute__((noinline)) H1_RAM_DSP void b303_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
 {
-    const uint8_t *p = tr->inst == MACH_BASS_303 ? tr->strip.amp : mach_meta[MACH_BASS_303].def_amp;
+    const uint8_t *p = tr->inst == MACH_BASS ? tr->strip.amp : mach_meta[MACH_BASS].def_amp;
     f32 a[4];
     int i;
     for (i = 0; i < 4; i++) a[i] = (f32)p[i] * 0.01f;
@@ -636,7 +636,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                     else { voices[i].gate = 0; voices[i].stage = 4; sq_drum_cut[i] = 1u; }
                 }
             ring = v && dr_same(t, inst, sample);
-            cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS_303 || tr->strip.amp[0] == 0u);
+            cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
             slide = fire_slide >= 0 ? fire_slide : (v && v->gate && vmode == VMODE_MONO_LEGATO);
         } else if (vmode == VMODE_MONO || vmode == VMODE_MONO_LEGATO || vmode == VMODE_CHORD1) {
             if (drum_bus) {
@@ -829,7 +829,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
             nb.k[j] = (f32)(voice_lk[v->idx][j] != 0xFFu ? voice_lk[v->idx][j] : tr->strip.src[j]) * 0.01f;
         if (own)                                 /* the LFO on a knob, as it stands at this hit */
             for (j = 0; j < 4; j++) nb.k[j] = sat(nb.k[j] + (trun[t].b.k[j] - trun[t].src_s[j]));
-        if (inst == MACH_BASS_303) {
+        if (inst == MACH_BASS) {
             v->vamp = v->vk = 1.0f;              /* a 303 has no velocity, only its accent */
             b303_open(t, ring);
             H1_FAR(b303_set)(t, tr, nb.k, voice_lk[v->idx], sample);
@@ -875,7 +875,7 @@ SMALL int eng_one_voice(int trk)
     const SeqTrack *tr = &trk_pat()->trk[trk & 7];
     const int inst = tr->inst;
     if (DR_IS(inst) || (tr->drum_bus && (inst != MACH_DT_SMP || dtsmp_sample_is_drum((int)tr->algo)))) return 0;
-    return inst == MACH_BASS_303 || opt[OPT_VOICE] == VOICE_MONO || opt[OPT_VOICE] == VOICE_LEGATO || tr->vmode != VMODE_POLY;
+    return inst == MACH_BASS || opt[OPT_VOICE] == VOICE_MONO || opt[OPT_VOICE] == VOICE_LEGATO || tr->vmode != VMODE_POLY;
 }
 
 static void voice_on(int note, int vel)
@@ -1496,7 +1496,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
                          (60.0f / (f32)iclamp(st.glo[0], 40, 240) * 0.25f) * SR);
     gframes = gframes * seq_speed_ticks(tr->speed) / (uint32_t)SQ_PPQ16;
     if (gframes < CTRL) gframes = CTRL;
-    if (fire_inst == MACH_BASS_303 && ev->vel_ov == (ev->st->flags & SQF_ACC ? 127u : 0u)) {
+    if (fire_inst == MACH_BASS && ev->vel_ov == (ev->st->flags & SQF_ACC ? 127u : 0u)) {
         /* the note before a SLIDE is held into it, as on the machine */
         uint32_t len = ev->st->len ? ev->st->len : 4u, tl = tr->len ? tr->len : 16u;
         const SeqStep *nx = seq_step_get(pat, ev->trk, (uint8_t)((ev->step + (len + 3u) / 4u) % tl));
@@ -2105,7 +2105,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    return inst == MACH_BASS_303 && algo < 6 ? C303[algo] : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
+    return inst == MACH_BASS && algo < 6 ? C303[algo] : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
 }
 static APART uint8_t jpend_cost(void)
 {
@@ -2153,11 +2153,11 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         vj_tab[i].kd = r->kd;
     }
     vj_tab[i].kr = r->kr;
-    vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS_303 ? 2u : inst == MACH_JUNO ? 3u : 0u;
+    vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS ? 2u : inst == MACH_JUNO ? 3u : 0u;
     if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
         vj_tab[i].kr = cut_kr;
     }
-    if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS_303 || tr->inst == MACH_JUNO)) {
+    if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS || tr->inst == MACH_JUNO)) {
         /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
         vj_tab[i].kr = cut_kr;
         vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
@@ -2183,7 +2183,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         H1_FAR(juno_pitch)(i, v->note, v->pitch - (f32)v->note + r->bend);
         if (!v->gate) H1_FAR(juno_off)(i);
     } else if (vj_tab[i].drum) {             /* DRIVE is the source's own */
-        if (inst == MACH_BASS_303) H1_FAR(b303_set)(t, tr, vblk[i].k, voice_lk[i], v->sample);
+        if (inst == MACH_BASS) H1_FAR(b303_set)(t, tr, vblk[i].k, voice_lk[i], v->sample);
         else H1_FAR(dr_drive)(t, vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
         vj_tab[i].drive = 0.0f;
     }
@@ -2247,7 +2247,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
         if (rv0 > 0.0f || rv > 0.0f) send_to(m->l, m->r, rv0, rv);
         v_send[i] = rv;
     }
-    if (spk_run && (inst == MACH_KICK || inst == MACH_TOM || inst == MACH_BASS_303)) {
+    if (spk_run && (inst == MACH_KICK || inst == MACH_TOM || inst == MACH_BASS)) {
         spk_used = 1u;
         add_x((v->flags & VF_DRUM_BUS) != 0u ? spk_b : spk_d, m->x, m->g1);
     }

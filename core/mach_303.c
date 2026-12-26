@@ -96,7 +96,7 @@ static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
 }
 static void b303_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic); }
 
-const InstDef mach_bass_303 = {
+const InstDef mach_bass = {
     "BASS303", {240, 240, 240},
     {"CUTOFF", "RESO", "ENVMOD", "DECAY"},
     {"SAW RAT", "SQR RAT", "SAW SOFT", "SQR SOFT", "SAW CLEAN", "SQR CLEAN"},

@@ -13,7 +13,7 @@ typedef enum MachineId {
     MACH_CYMBAL,
     MACH_TOM,
     MACH_PERC,
-    MACH_BASS_303,     /* M8: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
+    MACH_BASS,     /* M8: 2x-OS PolyBLEP Acid Diode (18dB) / Moog Ladder (24dB) */
     MACH_JUNO,         /* M9: fm-106's Juno-106 with its 128 factory patches (juno.h) */
     MACH_COUNT         /* 10 */
 } MachineId;

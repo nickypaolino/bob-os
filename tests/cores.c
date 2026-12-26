@@ -83,7 +83,7 @@ static void seq_section(void)
 {
     static const uint8_t INST[8] = {
         MACH_DT_SMP, MACH_DT_SMP, MACH_KICK, MACH_JUNO,
-        MACH_SNARE, MACH_PERC, MACH_DT_SMP, MACH_BASS_303
+        MACH_SNARE, MACH_PERC, MACH_DT_SMP, MACH_BASS
     };
     static const uint8_t ALGO[8] = {0, 6, 0, 0, 0, 0, 18, 0};
     static const uint8_t CHORD[8] = {1, 3, 1, 4, 4, 3, 1, 3};
@@ -132,7 +132,7 @@ static void seq_section(void)
 static void drum_section(void)
 {
     int in[96], al[96], n = 0, i, t, s, g;
-    for (i = MACH_KICK; i <= MACH_BASS_303; i++)
+    for (i = MACH_KICK; i <= MACH_BASS; i++)
         for (s = 0; s < NALGOS(i); s++) { in[n] = i; al[n++] = s; }
     for (g = 0; g < n; g += 8) {
         SeqPat *p;

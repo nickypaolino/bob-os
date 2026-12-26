@@ -727,14 +727,14 @@ int main(int argc, char **argv)
     /* 16b. Sound Pool auto-opens to matching synth category + W1..W8 loads synth bank 4..7 (zero drum wrap!) */
     {
         SeqPat *ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 4, MACH_BASS_303, 0);
+        seq_track_set_inst(ep, 4, MACH_BASS, 0);
         seq_commit_pat(0);
     }
     tap_key(BK[4]);                              /* T5: BASS303 */
     tap_key(BK[8]);                              /* open SOUND POOL -> auto Bank 4 (BASS, 32..39) */
     CHECK(ui_seq_mode() == UISQ_POOL, "M4: BK9 opens 64-preset SOUND POOL");
     tap_key(WKEY[1]);                            /* preset 33 (Bank 4 slot 2 = 303 SQUELCH, NOT drum preset 1!) */
-    CHECK(seq_live_pat(0)->trk[4].inst == MACH_BASS_303 && seq_live_pat(0)->trk[4].algo == 1u,
+    CHECK(seq_live_pat(0)->trk[4].inst == MACH_BASS && seq_live_pat(0)->trk[4].algo == 1u,
           "M4: Sound Pool W1..W8 on Synth Bank 4..7 loads synth preset (0x38 8-bank mask)");
     tap_key(BK[8]);
     CHECK(ui_seq_mode() == UISQ_GRID, "M4: BK9 closes SOUND POOL back to GRID");
@@ -953,7 +953,7 @@ int main(int argc, char **argv)
     /* 16e. Stereo Balance Verification: clean BASS-303 low note & JUNO chord MUST be L/R centered! */
     {
         SeqPat *ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 4, MACH_BASS_303, 0);
+        seq_track_set_inst(ep, 4, MACH_BASS, 0);
         ep->trk[4].pan = 0; ep->trk[4].mute = 0; ep->trk[4].level = 88;
         ep->trk[4].rev_send = 0; ep->trk[4].del_send = 0;
         seq_track_set_inst(ep, 5, MACH_JUNO, 0);

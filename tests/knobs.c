@@ -78,7 +78,7 @@ int main(void)
     }
 
     /* ---- Digitakt track model: scrolling ALGO/SAMPLE preserves track strip knobs ---- */
-    to(MACH_BASS_303, 0);
+    to(MACH_BASS, 0);
     set4(11, 22, 33, 44);
     h1_encoder(H1_ENC_ALGO, 1);
     go(60);
@@ -113,7 +113,7 @@ int main(void)
     /* ---- GLO -> RST: TRK / PAT / ALL (SAVE tap blocked on ALL; 3s SAVE hold wipes ALL) ---- */
     h1_init(44100);
     go(100);
-    to(MACH_BASS_303, 2);
+    to(MACH_BASS, 2);
     set4(5, 6, 7, 8);
     tap(H1_BTN_SAVE);
     tap(H1_BTN_HOME);

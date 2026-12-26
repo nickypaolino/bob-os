@@ -24,7 +24,7 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_CLAP,      0, 84},                     /* 909 */
     {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
     {MACH_HATS,      1, 74},                     /* 909 OPEN */
-    {MACH_BASS_303,  0, 82},                     /* SAW RAT */
+    {MACH_BASS,  0, 82},                     /* SAW RAT */
     {MACH_KICK,      1, 74},                     /* 808 (a stand-in) */
     {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
     {MACH_JUNO,      0, 76},                     /* A68 SYNTH PAD */
@@ -319,7 +319,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         seq_track_set_inst(p, 1, MACH_CLAP, 1);
         seq_track_set_inst(p, 2, MACH_HATS, 4);
         seq_track_set_inst(p, 3, MACH_HATS, 5);
-        seq_track_set_inst(p, 4, MACH_BASS_303, 1);
+        seq_track_set_inst(p, 4, MACH_BASS, 1);
         seq_track_set_inst(p, 5, MACH_PERC, 4);  /* 808 COWBELL */
         seq_track_set_inst(p, 6, MACH_SNARE, 1); /* 808 */
         demo_row(p, 0, "9...9...9...9..6");

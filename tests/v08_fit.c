@@ -45,7 +45,7 @@ int main(void)
     h1_init(44118); go(20);
 
     /* the maps: a row for every sound, 0 at 0, all the way open at 100, never backwards, no step */
-    for (i = 0; i <= MACH_BASS_303; i++)
+    for (i = 0; i <= MACH_BASS; i++)
         for (a = 0; a < NALGOS(i); a++) {
             const Fit *f = fit_of(i, a);
             f32 was = 0.0f;
@@ -66,7 +66,7 @@ int main(void)
     CHECK(!k, "ATK: always onwards");
 
     /* the drums' knobs: none is a second LEVEL, a free one is another page's, and it is the same value */
-    for (i = MACH_KICK; i < MACH_BASS_303; i++)
+    for (i = MACH_KICK; i < MACH_BASS; i++)
         for (a = 0; a < NALGOS(i); a++)
             for (k = 0; k < 4; k++) {
                 const DrumKnob *q = &dr_algo(i, a)->k[k];
@@ -86,8 +86,8 @@ int main(void)
     /* the CLEAN 303s are as loud as the driven ones */
     {
         double r[6];
-        for (a = 0; a < 6; a++) { hit(MACH_BASS_303, a, 36, 60); r[a] = rms; }
-        for (a = 4; a < 6; a++) CHECK(fabs(db(r[a], r[a - 4])) < 6.0, "303 %s: %.1f dB from %s", h1_algo_name(MACH_BASS_303, a), db(r[a], r[a - 4]), h1_algo_name(MACH_BASS_303, a - 4));
+        for (a = 0; a < 6; a++) { hit(MACH_BASS, a, 36, 60); r[a] = rms; }
+        for (a = 4; a < 6; a++) CHECK(fabs(db(r[a], r[a - 4])) < 6.0, "303 %s: %.1f dB from %s", h1_algo_name(MACH_BASS, a), db(r[a], r[a - 4]), h1_algo_name(MACH_BASS, a - 4));
     }
 
     /* the speaker: a kick is heard on it, a hat stays as it is, headphones hear none of it */
@@ -107,7 +107,7 @@ int main(void)
         CHECK(fabs(db(k2, k0)) < 0.5, "headphones: the kick as before (%+.2f dB)", db(k2, k0));
     }
     /* headphones in and out over a held 303 and a held JUNO: no click */
-    for (i = MACH_BASS_303; i <= MACH_JUNO; i++) {
+    for (i = MACH_BASS; i <= MACH_JUNO; i++) {
         double still, most = 0;
         hit(i, 0, 40, 30);
         eng_post_sq(1, PART(i, 0), 0, 40, 100); go(60); go(60); still = jump;
