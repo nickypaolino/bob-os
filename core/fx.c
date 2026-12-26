@@ -363,7 +363,7 @@ static __attribute__((noinline)) H1_RAM_DSP void rmb_clear(void)
     rmb_zeros = 0u;
 }
 
-#define RMB_OUT 9.0f                             /* 100: between the kicks as loud as they are, over a bass too; 55: 5 dB less */
+#define RMB_OUT 6.5f                             /* 70 is where Nick likes it (50 of the 9.0 before), 100 is 3 dB over that */
 /* spk: 0, or where the speaker's low sounds go: it cannot play these, and makes their harmonics as it does a kick's */
 H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, f32 *spk, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
 {

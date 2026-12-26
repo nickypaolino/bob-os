@@ -130,7 +130,7 @@ int main(void)
     for (i = 0; i < 4; i++) {
         const int pat = i & 1 ? 3 : 2, spk = i >> 1;
         const double off = between(pat, 0, spk), on = between(pat, 100, spk);
-        CHECK(on - off > (spk ? 4.0 : 8.0), "%s, pattern %c: RUMBLE adds %.1f dB between the kicks", spk ? "speaker" : "headphones", 'A' + pat, on - off);
+        CHECK(on - off > (spk ? 3.0 : 6.5), "%s, pattern %c: RUMBLE adds %.1f dB between the kicks", spk ? "speaker" : "headphones", 'A' + pat, on - off);
     }
     /* a pattern key: it blinks, and comes in at the next bar, not at the end of a pattern of four bars */
     for (i = 0; i < 6; i++) {
@@ -223,7 +223,7 @@ int main(void)
         CHECK(!(held >> t & 1) && (held | 1 << t) == before, "a key held: T%d's pattern waits, the others play (%02x)", t + 1, held);
         CHECK(after == before, "let go: it is back (%02x)", after);
     }
-    /* a new song's low end: kick 100, bass 82, PUMP and RUMBLE off; RUMBLE at 100 by itself is 3 to 7 dB over the kick (it never stops, the kick does), on both outputs */
+    /* a new song's low end: kick 100, bass 82, PUMP and RUMBLE off; RUMBLE at 100 by itself is 1 to 5 dB over the kick (it never stops, the kick does), on both outputs */
     start(0);
     CHECK(seq_live_pat(0)->trk[0].level == 100 && seq_live_pat(0)->trk[4].level == 82 && !seq_chain_live()->sc[0] && !seq_chain_live()->rumble,
           "kick 100, bass 82, PUMP off, RUMBLE off");
@@ -237,7 +237,7 @@ int main(void)
             seq_chain_work()->rumble = k ? 100 : 0; seq_chain_commit();
             heard(1500); sum = 0.0; nsum = 0; heard(6000); db[k] = 10.0 * log10(sum / (double)nsum + 1e-20);
         }
-        CHECK(db[1] - db[0] > 3.0 && db[1] - db[0] < 7.0, "%s: the kick %.1f dB, RUMBLE 100 by itself %.1f dB", i ? "speaker" : "headphones", db[0], db[1]);
+        CHECK(db[1] - db[0] > 1.0 && db[1] - db[0] < 5.0, "%s: the kick %.1f dB, RUMBLE 100 by itself %.1f dB", i ? "speaker" : "headphones", db[0], db[1]);
     }
     printf("v08_nick: %d checks, %d failed\n", checks, fails);
     return fails != 0;
