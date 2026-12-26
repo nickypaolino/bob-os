@@ -9,7 +9,7 @@
 #include "adpcm_rom.h"
 
 #define NVOICE 16                /* unified 16-voice pool across all 8 tracks (T1..T8) w/ 8-voice per-track cap */
-#define NINST  MACH_COUNT        /* 10 machines */
+#define NINST  MACH_COUNT        /* 11 machines */
 #define NALGO  16                /* variants a machine may have: drums up to 16, synths NALGO_SYN (M0 selects 0..SMP_COUNT-1) */
 #define NALGO_SYN 8
 #define CTRL   32                /* frames per control block: envelopes, LFO, SVF, ADPCM prefetch */
@@ -113,7 +113,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 18u
+#define H1_VERSION 19u
 /* Version 16: 12 machines (the JUNO for VA-POLY and WAVE). Any other version is refused: machine and variant numbers moved. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
 #define H1_OLD_NINST 14u
@@ -301,13 +301,13 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef mach_dt_smp, mach_kick, mach_snare, mach_clap, mach_hats, mach_cymbal, mach_tom, mach_perc,
-                     mach_bass, mach_juno;
+                     mach_bass, mach_juno, mach_synth;
 extern const uint8_t dr_count[DR_NENG];
 extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i)
 {
-    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? BASS_COUNT : i == MACH_JUNO ? 128 : NALGO_SYN;
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? BASS_COUNT : i == MACH_JUNO ? 128 : i == MACH_SYNTH ? SYNTH_COUNT : NALGO_SYN;
 }
 #define NALGOS(i) nalgos_of(i)
 #define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS)      /* its sound's state is the track's (drums.h) */

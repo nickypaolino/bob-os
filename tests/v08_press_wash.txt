@@ -3,10 +3,10 @@
 2A VOL:0 HP HOME BK6 ?sound:MOOG_BASS OCT- OCT-
 2B VOL:500 HOLD:1 HOLD:1 ?stop
 2C ENV ENV K2+6 HOLD:1 WAIT:3000 ?stop
-2D ALGO:7 ?sound:MINI_REESE HOLD:1 ?stop
+2D ALGO:14 ?sound:MINI_REESE HOLD:1 ?stop
 2E HOME BK8 OCT+ OCT+ HOLD:1,3,5 WAIT:3000 ?stop
 2F VOL:0 SPK ?stop ?silent ?type:0
 3A SEQ SEQ SEQ ?mode:5 W2 PLAY WAIT:3000 ?play:B VOL:500 ?loud ?hears:6 ?hears:8
 3B HOME BK6 ?sound:MOOG_BASS DOWN:GLO EDIT UP:GLO ?perf:1 WAIT:3000 ?loud ?play:B
-3C ALGO:7 ?sound:MINI_REESE WAIT:3000 ?loud ?hears:6 ?hears:8 ?play:B
-3D DOWN:GLO EDIT UP:GLO ?perf:0 PLAY ?stop WAIT:3000 ?silent
+3C ALGO:14 ?sound:MINI_REESE WAIT:3000 ?loud ?hears:6 ?hears:8 ?play:B
+3D DOWN:GLO EDIT UP:GLO ?perf:0 PLAY ?stop WAIT:4000 ?silent

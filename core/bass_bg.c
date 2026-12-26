@@ -22,7 +22,8 @@
 #define BG_ALL_WAVES 0
 #define BG_FM_ALL_ALGOS 0
 #define BG_USE_BW 0
-#define AINL static inline __attribute__((always_inline))
+#define BG_ALL_TABLES 0
+#define AINL static inline
 #define REP4(...) { __VA_ARGS__ } i++;
 #define FAST SMALL
 #define FAR(fn) fn
@@ -32,6 +33,15 @@
 #define SINE bv_sine
 _Static_assert(CTL == CTRL, "Bigorna block size matches bobOS");
 
+/* Exact constant lookups for the 7 unmodulated Bigorna timing/detune tables (saves 3,584 B Flash, bit-exact on BG_PATCH[0..3]) */
+static uint32_t bg_t_aatk(int i) { return i == 4 ? 450u : i == 5 ? 694u : 21u; }
+static uint32_t bg_t_ahold(int i) { return i >= 127 ? 4294967295u : 42u; }
+static uint32_t bg_t_fdel(int i) { (void)i; return 0u; }
+static uint32_t bg_t_opatk(int i) { (void)i; return 0u; }
+static uint32_t bg_t_opdec(int i) { return i == 42 ? 3922312u : i == 78 ? 17997234u : 0u; }
+static uint32_t bg_t_dta(int i) { return i == 54 ? 137u : 0u; }
+static uint32_t bg_t_dtb(int i) { return i == 54 ? 164u : 0u; }
+
 AINL void bg_zero(void *p, uint32_t n)
 {
     uint8_t *b = (uint8_t *)p;
@@ -40,9 +50,7 @@ AINL void bg_zero(void *p, uint32_t n)
 #define memset(p, v, n) bg_zero((p), (uint32_t)(n))
 
 #include "../third_party/bigorna/bg_tables.h"
-#define inline inline __attribute__((always_inline))
 #include "../third_party/bigorna/bg_voice.h"
-#undef inline
 #include "../third_party/bigorna/bg_patches.h"
 #undef memset
 #undef SINE

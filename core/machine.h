@@ -13,23 +13,26 @@ typedef enum MachineId {
     MACH_CYMBAL,
     MACH_TOM,
     MACH_PERC,
-    MACH_BASS,         /* M8: X0X's 303, then FMini-1's basses (mach_303.c) */
-    MACH_JUNO,         /* M9: fm-106's Juno-106 with its 128 factory patches (juno.h) */
-    MACH_COUNT         /* 10 */
+    MACH_BASS,         /* M8: X0X's 303 (16 sounds), then 21 basses by musical role (mach_303.c) */
+    MACH_SYNTH,        /* M9: Wave A SYNTH — SLOOP 3 stabs, e-pianos & tonewheel organ (mach_synth.h) */
+    MACH_JUNO,         /* M10: fm-106's Juno-106 with its 128 factory patches (juno.h) */
+    MACH_COUNT         /* 11 */
 } MachineId;
 
-#define BASS_N303 6              /* MACH_BASS: sounds 0..5 are the 303 */
-#define BASS_NFM  13             /* 6..18: FMini-1's Minimoog basses */
-#define BASS_NPRE 10             /* 19..28: the 303 presets, each with its own knobs and level (mach_303.c) */
-#define BASS_NBG  4              /* 29..32: Bigorna's basses */
-#define BASS_NMT  4              /* 33..36: Mini-Tone's basses */
+#define BASS_N303 6              /* MACH_BASS: 0..5 are the six classic 303s (shared knobs via BASS_SHARE) */
+#define BASS_NPRE 10             /* 6..15: ten 303 presets, each with its own knobs and level (mach_303.c) */
+#define BASS_NFM  13             /* internal bv 0..12: FMini-1's Minimoog basses */
+#define BASS_NBG  4              /* internal bv 13..16: Bigorna's basses */
+#define BASS_NMT  4              /* internal bv 17..20: Mini-Tone's basses */
 #define BASS_NVOX (BASS_NFM + BASS_NBG + BASS_NMT)
-#define BASS_PRE0 (BASS_N303 + BASS_NFM)
-#define BASS_NEW0 (BASS_PRE0 + BASS_NPRE)
-#define BASS_COUNT (BASS_NEW0 + BASS_NBG + BASS_NMT)
-#define BASS_IS_303(algo) ((uint32_t)(algo) < BASS_N303 || ((uint32_t)(algo) >= BASS_PRE0 && (uint32_t)(algo) < BASS_NEW0))
-#define BASS_VOX_IDX(algo) ((algo) < BASS_PRE0 ? (algo) - BASS_N303 : (algo) - BASS_N303 - BASS_NPRE)
+#define BASS_PRE0 BASS_N303
+#define BASS_VOX0 (BASS_N303 + BASS_NPRE)
+#define BASS_COUNT (BASS_VOX0 + BASS_NVOX)
+extern uint8_t bv_order[BASS_NVOX];
+#define BASS_IS_303(algo) ((uint32_t)(algo) < (uint32_t)BASS_VOX0)
+#define BASS_VOX_IDX(algo) ((uint32_t)((algo) - BASS_VOX0) < (uint32_t)BASS_NVOX ? (int)bv_order[(algo) - BASS_VOX0] : 0)
 #define BASS_SHARE(a, b) ((a) == (b) || ((uint32_t)(a) < BASS_N303 && (uint32_t)(b) < BASS_N303))   /* one set of knobs: the first six */
+#define SYNTH_COUNT 10           /* MACH_SYNTH Wave A: 4 one-key stabs, 3 e-pianos, 3 organs */
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
 #define DR_IS(inst) ((uint32_t)(inst) - (uint32_t)MACH_KICK < (uint32_t)DR_NENG)
 

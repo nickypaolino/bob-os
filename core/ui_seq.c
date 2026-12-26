@@ -14,6 +14,7 @@
  *    ulow = utility black keys BK9, BK10, BK11 (muted tracks DARK); BK11 = hi while CHRM is on.
  *  - Zero legacy 12-lane BONK/TILT wall; bounded trk_swap_inst() across all 9 universal machines. */
 #include "ui_seq.h"
+#include "mach_synth.h"
 #include "internal.h"
 #include "gfx.h"
 
@@ -120,7 +121,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "BA", "JU"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "BA", "SY", "JU"};
 _Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
@@ -564,7 +565,7 @@ static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cann
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */
     strip_default(&tr->strip, sp->inst, sp->algo);
-    if (sp->inst != MACH_JUNO) {                 /* (a Juno patch is all there already) */
+    if (sp->inst != MACH_JUNO && sp->inst != MACH_SYNTH) { /* (JUNO & SYNTH presets carry full defaults via strip_default) */
         for (k = 0; k < 4; k++) tr->strip.flt[k] = sp->flt[k];
         sound_preset_src(sp, tr->strip.src, &tr->strip.amp[3]);
         tr->strip.amp[1] = sp->amp_dec;
@@ -899,7 +900,7 @@ static void draw_trig(const UiSeqView *v)
         if (lk && lk->reso <= 100u)   u_puti(s1, lk->reso);   else u_puts(s1, "--");
         if (lk && lk->drive <= 100u)  u_puti(s2, lk->drive);  else u_puts(s2, "--");
         if (lk && lk->decay <= 100u)  u_puti(s3, lk->decay);  else u_puts(s3, "--");
-        draw_strip4("CUTOFF", s0, "RESO", s1, tr->inst == MACH_JUNO ? "REL" : "DRIVE", s2, "DECAY", s3);
+        draw_strip4("CUTOFF", s0, "RESO", s1, (tr->inst == MACH_JUNO || tr->inst == MACH_SYNTH) ? "REL" : "DRIVE", s2, "DECAY", s3);
     }
 }
 
@@ -1508,7 +1509,7 @@ SMALL void ui_seq_open_pool(int from_home)
         5u,             /* SAMPLER (its waves) -> LEADS */
         0u, 1u, 1u,     /* KICK -> KICKS, SNARE and CLAP -> SNARE */
         2u, 2u, 3u, 3u, /* HATS and CYMBAL -> HATS, TOM and PERC -> PERC */
-        4u, 5u          /* BASS303 -> BASS, JUNO -> LEADS */
+        4u, 6u, 5u      /* BASS -> BASS, SYNTH -> CHORD, JUNO -> LEADS */
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();
@@ -2459,6 +2460,10 @@ SMALL int ui_seq_encoder(int enc, int d)
                     tr->strip.src[1] = 0u;
                     tr->strip.src[2] = 99u;
                 }
+            } else if (tr->inst == MACH_SYNTH) {
+                tr->drum_bus = 0u;
+                tr->vmode = syn_is_poly(nv) ? VMODE_POLY : VMODE_CHORD1;
+                if (nv == SYN_DUB_CHORD && tr->rev_send == 0u) tr->rev_send = 65u;
             }
             seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
@@ -2838,7 +2843,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
                 val = has ? (int)lv
                           : (k == 0 ? tr->strip.flt[0] : k == 1 ? tr->strip.flt[1]
                            : k == 2 ? tr->strip.amp[3] : tr->strip.amp[1]);
-                nm = k == 2 && tr->inst == MACH_JUNO ? "REL" : LN[k]; u_puti(d, val);
+                nm = k == 2 && (tr->inst == MACH_JUNO || tr->inst == MACH_SYNTH) ? "REL" : LN[k]; u_puti(d, val);
             }
         } else if (uisq.mode == UISQ_EUCLID) {
             static const char *const EN[4] = {"PULSES", "STEPS", "ROT", "PROB"};

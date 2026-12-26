@@ -78,9 +78,7 @@ _Static_assert(sizeof(track_t) <= DR_STATE_BYTES, "Mini-Tone voice fits DR_STATE
 #endif
 
 #include "../third_party/minitone/mt_tables.h"
-#define inline inline __attribute__((always_inline))
 #include "../third_party/minitone/mt_engines.h"
-#undef inline
 #undef trk
 #undef NPART
 #undef ENG_MEM

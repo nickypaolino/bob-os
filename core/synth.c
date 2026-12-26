@@ -12,6 +12,7 @@
 #include "seq.h"
 #include "drums.h"
 #include "juno.h"
+#include "mach_synth.h"
 #include "reverb.h"
 
 void fx_init(f32 sr);
@@ -353,7 +354,7 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
         uint32_t c = (uint32_t)ts->lfo[1] | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
         const uint16_t snd = (uint16_t)(st_->inst << 8 | st_->algo);
         if (c != r->rates_c || bpm != r->bpm_c || snd != r->rates_s) {
-            if (snd != r->rates_s && st_->inst == MACH_BASS)         /* another bass: its own knobs, not a glide from the last one's */
+            if (snd != r->rates_s && (st_->inst == MACH_BASS || st_->inst == MACH_SYNTH))  /* another bass or synth: snap knobs, no slew burst */
                 for (k = 0; k < 4; k++) r->src_s[k] = (f32)ts->src[k] * 0.01f;
             r->rates_c = c;
             r->rates_s = snd;
@@ -407,8 +408,12 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
         lfo_ph_out = r->lf.ph;
     }
 
-    for (k = 0; k < 4; k++)
-        r->src_s[k] += ((f32)ts->src[k] * 0.01f - r->src_s[k]) * 0.10f;
+    for (k = 0; k < 4; k++) {
+        if (st_->inst == MACH_SYNTH && (k == 0 || k == 3) && H1_FAR(syn_is_wheel)(st_->algo))
+            r->src_s[k] = (f32)ts->src[k] * 0.01f;   /* WHEEL stepped PERC / ROTOR enums: snap without intermediate glitch */
+        else
+            r->src_s[k] += ((f32)ts->src[k] * 0.01f - r->src_s[k]) * 0.10f;
+    }
     r->cut_s += ((f32)ts->flt[0] * 0.01f - r->cut_s) * 0.12f;
     r->res_s += ((f32)ts->flt[1] * 0.01f - r->res_s) * 0.12f;
     r->fenv_s += (((f32)ts->flt[2] - 50.0f) * 0.02f - r->fenv_s) * 0.12f;
@@ -508,7 +513,8 @@ static void juno_leave(const Voice *v)
 f32 eng_voice_level(int i)
 {
     const Voice *v = &voices[i];
-    return PART_INST(v->part) == MACH_JUNO ? v->env * juno_level(i) : v->env;
+    const int in = PART_INST(v->part);
+    return in == MACH_JUNO ? v->env * juno_level(i) : in == MACH_SYNTH ? v->env * H1_FAR(syn_level)(i) : v->env;
 }
 
 H1_INL uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
@@ -605,6 +611,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     /* 1. MONO_LEGATO held glide: slides reliably whenever first note is held (even if AD decay dipped!) */
     own = TRK_OWN(inst);
     if (DR_IS(inst)) { drum_bus = 1; vmode = VMODE_MONO; }
+    if (inst == MACH_SYNTH) { drum_bus = 0; vmode = syn_is_poly(sample) ? VMODE_POLY : VMODE_CHORD1; }
     if (vmode == VMODE_MONO_LEGATO && !own) {
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage > 0 && voices[i].gate && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
@@ -728,8 +735,9 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                     if (!v && kept) return;      /* (the hands have them all) */
                 }
             }
-            /* Per-track 8-voice poly cap: steal quietest releasing or oldest voice ON THIS TRACK first */
-            if (!v && trk_n >= 8) {
+            /* Per-track poly cap: 3 voices for MACH_SYNTH (e-pianos/organs), 8 voices for others */
+            int tcap = (inst == MACH_SYNTH) ? (int)SYNTH_POLY_CAP : 8;
+            if (!v && trk_n >= tcap) {
                 f32 best_e = 999.0f;
                 for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage == 4 && (voices[i].trk & 7u) == (uint8_t)t && eng_voice_level(i) < best_e) {
@@ -784,6 +792,8 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     /* a JUNO voice of this track goes on from where it is, as the machine's do */
     jring = juno && v->stage && PART_INST(v->part) == MACH_JUNO && (v->trk & 7u) == (uint8_t)t && v->env > 0.999f;
     if (!jring) juno_leave(v);
+    if (v->stage && PART_INST(v->part) == MACH_SYNTH && !(inst == MACH_SYNTH && (v->trk & 7u) == (uint8_t)t && v->sample == sample))
+        H1_FAR(syn_leave)(v->idx);
     was = v->stage ? v->last : 0.0f;
     {
         uint32_t serial = v->serial;
@@ -869,6 +879,26 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
             H1_FAR(juno_set)(v->idx, tr, 1, 1);
             H1_FAR(juno_pitch)(v->idx, note, v->pitch - (f32)note + nb.bend);
             juno_on(v->idx, t, note, vel, fire_acc, jring);
+        }
+        if (inst == MACH_SYNTH) {
+            f32 amp4[4];
+            const uint8_t *lk = voice_lk[v->idx];
+            int m, syn_others = 0;
+            v->vamp = v->vk = 1.0f;
+            for (m = 0; m < NVOICE; m++)
+                if (m != v->idx && voices[m].stage && voices[m].gate && (voices[m].trk & 7u) == (uint8_t)t && PART_INST(voices[m].part) == MACH_SYNTH)
+                    syn_others = 1;
+            if (tr->inst == MACH_SYNTH && tr->algo == sample) {
+                for (m = 0; m < 4; m++) amp4[m] = (f32)tr->strip.amp[m] * 0.01f;
+            } else {
+                TrackStrip d;
+                H1_FAR(syn_strip)(&d, sample);
+                for (m = 0; m < 4; m++) amp4[m] = (f32)d.amp[m] * 0.01f;
+            }
+            if (lk[SQLP_DECAY] <= 100u) amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+            if (lk[SQLP_DRIVE] <= 100u) amp4[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
+            H1_FAR(syn_panel)(t, nb.k, amp4, sample, nb.bend);
+            H1_FAR(syn_on)(v->idx, t, sample, note, vel, syn_others);
         }
         insts[inst]->note(v, &nb);
     }
@@ -1326,7 +1356,7 @@ static void panic(int from_midi)
         if (voices[i].stage) {
             voices[i].gate = 0;
             voices[i].stage = 4;
-            if (PART_INST(voices[i].part) == MACH_JUNO) sq_drum_cut[i] = 1u;      /* (a Juno release can last 20 s) */
+            if (PART_INST(voices[i].part) == MACH_JUNO || PART_INST(voices[i].part) == MACH_SYNTH) sq_drum_cut[i] = 1u; /* (long releases cut cleanly) */
         }
 }
 
@@ -1383,7 +1413,7 @@ SMALL void eng_audition_pool(uint8_t trk, uint8_t pid)
 /* a preset's settings as locks on the track's next note; a Juno patch has its own (juno_set) */
 static void preset_locks(int t, const SoundPreset *sp)
 {
-    if (sp->inst == MACH_JUNO) return;
+    if (sp->inst == MACH_JUNO || sp->inst == MACH_SYNTH) return;
     sound_preset_src(sp, trk_lk[t], &trk_lk[t][SQLP_DRIVE]);
     trk_lk[t][SQLP_CUTOFF] = sp->flt[0];
     trk_lk[t][SQLP_RESO]   = sp->flt[1];
@@ -1485,7 +1515,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             }
         } else if (lk->sound_slot != 0xFFu && lk->sound_slot < NALGOS(tr->inst)) {
             sample_ov = (int)lk->sound_slot;
-            if (lk->sound_slot != tr->algo && (DR_IS(tr->inst) || (tr->inst == MACH_BASS && !BASS_SHARE(sample_ov, tr->algo)))) {
+            if (lk->sound_slot != tr->algo && (DR_IS(tr->inst) || tr->inst == MACH_SYNTH || (tr->inst == MACH_BASS && !BASS_SHARE(sample_ov, tr->algo)))) {
                 TrackStrip d;                                        /* another drum or bass, with its own settings */
                 strip_algo(&d, tr->inst, sample_ov, -1);
                 for (i = 0; i < 4; i++) trk_lk[ev->trk][i] = d.src[i];
@@ -2133,11 +2163,14 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {6, 6, 5, 5, 4, 3, 3, 4};   /* Bigorna SWM/WAV/FMT, Mini-Tone SID/TB/DUAL/A4 */
+    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {9, 9, 7, 7, 6, 4, 5, 6};   /* tuned from FM-1 f113809 load (A72/89 SWM, A65/83 DUAL) */
     if (inst == MACH_BASS) {
+        int vi;
         if (BASS_IS_303(algo)) return C303[bass_303_of(algo)];
-        return algo >= BASS_NEW0 && algo < BASS_COUNT ? CNEW[algo - BASS_NEW0] : 6u;   /* FMini-1: 63/79 vs 303 SAW RAT 71/84 */
+        vi = BASS_VOX_IDX(algo);
+        return vi >= BASS_NFM ? CNEW[vi - BASS_NFM] : 6u;   /* FMini-1: 63/79 vs 303 SAW RAT 71/84 */
     }
+    if (inst == MACH_SYNTH) return H1_FAR(syn_cost)(algo);
     return DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
 }
 static APART uint8_t jpend_cost(void)
@@ -2186,11 +2219,11 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         vj_tab[i].kd = r->kd;
     }
     vj_tab[i].kr = r->kr;
-    vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS ? 2u : inst == MACH_JUNO ? 3u : 0u;
+    vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS ? 2u : inst == MACH_JUNO ? 3u : inst == MACH_SYNTH ? 4u : 0u;
     if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
         vj_tab[i].kr = cut_kr;
     }
-    if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS || tr->inst == MACH_JUNO)) {
+    if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS || tr->inst == MACH_JUNO || tr->inst == MACH_SYNTH)) {
         /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
         vj_tab[i].kr = cut_kr;
         vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
@@ -2215,6 +2248,9 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         H1_FAR(juno_set)(i, tr, lead, 0);
         H1_FAR(juno_pitch)(i, v->note, v->pitch - (f32)v->note + r->bend);
         if (!v->gate) H1_FAR(juno_off)(i);
+    } else if (vj_tab[i].drum == 4u) {
+        if (!v->gate) H1_FAR(syn_off)(i);
+        vj_tab[i].drive = 0.0f;
     } else if (vj_tab[i].drum) {             /* DRIVE is the source's own */
         if (inst == MACH_BASS) {             /* (the track has another sound by now: it rings on as it was, unless a step borrowed it) */
             const uint8_t *lk = voice_lk[i];
@@ -2290,6 +2326,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
     if (m->pk > tpk[t]) tpk[t] = m->pk;
 
     if (v->stage == 4 && v->env <= 0.0f) {
+        if (inst == MACH_SYNTH) H1_FAR(syn_leave)(i);
         v->stage = 0;
         v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
         v_gain_ok[i] = 0u;
@@ -2538,6 +2575,31 @@ static void block(f32 *L, f32 *R)
 
     for (i = 0; i < NTRK; i++)
         if (jlead[i] >= 0) H1_FAR(juno_lfo)(i);
+    {
+        uint8_t syn_m = 0u;
+        int slead[NTRK];
+        for (i = 0; i < NTRK; i++) slead[i] = -1;
+        for (i = 0; i < NVOICE; i++)
+            if (voices[i].stage && PART_INST(voices[i].part) == MACH_SYNTH) {
+                int t = voices[i].trk & 7;
+                syn_m |= (uint8_t)(1u << t);
+                if (tp->trk[t].inst == MACH_SYNTH && tp->trk[t].algo == voices[i].sample &&
+                    (slead[t] < 0 || voices[i].stamp > voices[slead[t]].stamp))
+                    slead[t] = i;
+            }
+        for (i = 0; i < NTRK; i++)
+            if (slead[i] >= 0) {
+                const int vi = slead[i];
+                const uint8_t *lk = voice_lk[vi];
+                f32 amp4[4];
+                int m;
+                for (m = 0; m < 4; m++) amp4[m] = (f32)tp->trk[i].strip.amp[m] * 0.01f;
+                if (lk[SQLP_DECAY] <= 100u) amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+                if (lk[SQLP_DRIVE] <= 100u) amp4[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
+                H1_FAR(syn_panel)(i, vblk[vi].k, amp4, tp->trk[i].algo, trun[i].bend);
+            }
+        if (syn_m) H1_FAR(syn_block)(syn_m);
+    }
     mix_pat = tp;
     /* Multi-track melodic headroom scaler, for voice_mix: no voice begins or ends while the voices are made */
     {
@@ -2888,6 +2950,7 @@ SMALL void eng_init(uint32_t sample_rate)
     }
     dr_init();
     juno_init(SR);
+    syn_init();
     lim_g = lim_need = 1.0f;
     roll_eng_trk = -1; roll_eng_arm = 0u; roll_eng_was_play = 0u; roll_eng_frames = 0.0f;
     roll_eng_prev_rate = 2u; roll_eng_last_mt = 0u;

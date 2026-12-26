@@ -13,6 +13,7 @@
 #include "drums.h"
 #include "juno.h"
 #include "bass_voice.h"
+#include "mach_synth.h"
 #include "reverb.h"
 
 void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 intro, f32 dt);
@@ -102,9 +103,9 @@ static const ParamDef AMP_JUNO[4] = {{"ATK", PK_PCT, 100, 0, 0, 0}, {"DEC", PK_P
 static const ParamDef SPRING_RATE = {"RATE", PK_PCT, 100, 0, 0, 0};
 SMALL const ParamDef *page_param(int pg, int i)
 {
-    if (active_inst() == MACH_JUNO) {
+    if (active_inst() == MACH_JUNO || active_inst() == MACH_SYNTH) {
         if (pg == PG_ENV) return &AMP_JUNO[i & 3];
-        if (pg == PG_FLTR && (i & 3) == 3) return &FLTR_HPF;
+        if (active_inst() == MACH_JUNO && pg == PG_FLTR && (i & 3) == 3) return &FLTR_HPF;
     }
     if (pg == PG_ENV && (i & 3) < 3) {
         int in = active_inst();
@@ -282,7 +283,7 @@ static APART void value_text(int pg, int i, char *out)
         put_s(out, "OFF");
         return;
     }
-    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS && active_inst() != MACH_JUNO) {
+    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS && active_inst() != MACH_JUNO && active_inst() != MACH_SYNTH) {
         put_s(out, "INF");
         return;
     }
@@ -1008,6 +1009,10 @@ SMALL static void set_track_algo(int a)
             ep->trk[t].strip.src[1] = 0u;
             ep->trk[t].strip.src[2] = 99u;
         }
+    } else if (inst == MACH_SYNTH) {
+        ep->trk[t].drum_bus = 0u;
+        ep->trk[t].vmode = syn_is_poly(a) ? VMODE_POLY : VMODE_CHORD1;
+        if (a == SYN_DUB_CHORD && ep->trk[t].rev_send == 0u) ep->trk[t].rev_send = 65u;
     }
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
@@ -1499,6 +1504,7 @@ static SMALL void draw_page(void)
         }
         else if (DR_IS(tr->inst)) ts.amp[2] = 20;
         else if (tr->inst == MACH_JUNO) { sus = ts.amp[2]; ts.amp[2] = ts.amp[3]; ts.flt[3] = FLT_LP4; }
+        else if (tr->inst == MACH_SYNTH) { sus = ts.amp[2]; ts.amp[2] = ts.amp[3]; }
         ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, sus, intro, vis.dt);
     } else if (page == PG_LFO) {
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);

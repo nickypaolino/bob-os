@@ -14,7 +14,9 @@ const MachineMeta mach_meta[MACH_COUNT] = {
     /* M7:  PERC      */ DRUM_ROW(0),
     /* M8:  BASS-303  (its AMP page: ACCENT, ACCENT DECAY, SLIDE, DRIVE) */
                          {VMODE_MONO_LEGATO, 0, 1, 15, 1, {100,  0, 50, FLT_LP2}, {79,   6, 17, 87}},
-    /* M9:  JUNO      (its pages come from the patch: juno_strip) */
+    /* M9:  SYNTH     (Wave A: SLOOP 3 stabs, e-pianos, tonewheel organs: syn_strip) */
+                         {VMODE_CHORD1,      0, 0, 5, 0, {100,  0, 50, FLT_LP2}, { 0,  52, 20, 28}},
+    /* M10: JUNO      (its pages come from the patch: juno_strip) */
                          {VMODE_POLY,        0, 0, 6, 0, { 29,  0, 83, 0},       { 0,  67, 59, 49}},
 };
 _Static_assert(sizeof(mach_meta) / sizeof(mach_meta[0]) == MACH_COUNT, "mach_meta size mismatch");
@@ -106,14 +108,14 @@ const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
 
 const InstDef *const insts[NINST] = {
     &mach_dt_smp, &mach_kick, &mach_snare, &mach_clap, &mach_hats, &mach_cymbal, &mach_tom, &mach_perc,
-    &mach_bass, &mach_juno
+    &mach_bass, &mach_synth, &mach_juno
 };
 _Static_assert(sizeof(insts) / sizeof(insts[0]) == MACH_COUNT, "insts size mismatch");
 
 SMALL void sound_preset_src(const SoundPreset *sp, uint8_t src[4], uint8_t *drv)
 {
     TrackStrip own;
-    int k, drum = DR_IS(sp->inst) || sp->inst == MACH_JUNO || (sp->inst == MACH_BASS && sp->algo >= BASS_N303);
+    int k, drum = DR_IS(sp->inst) || sp->inst == MACH_JUNO || sp->inst == MACH_SYNTH || (sp->inst == MACH_BASS && sp->algo >= BASS_N303);
     if (drum) strip_algo(&own, sp->inst, sp->algo, -1);
     for (k = 0; k < 4; k++) src[k] = sp->src[k] <= 100u || !drum ? sp->src[k] : own.src[k];
     *drv = sp->amp_drv <= 100u || !drum ? sp->amp_drv : own.amp[3];

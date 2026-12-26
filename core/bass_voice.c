@@ -92,6 +92,18 @@ int16_t bv_sine[1025] = {
     -804, -603, -402, -201, 0,
 };
 
+/* Musical-role order of the 21 non-303 basses (algos 16..36 -> internal bv index 0..20, RAM for zero Core-2 XIP):
+ * Subs (16..20): ROUND 808, DUB SUB, SUB SINE, RUBBER SUB, WARM SUB
+ * Classic Analog (21..27): MOOG BASS, MINI BASS, WONDER BASS, SEQ BASS, MINI PLUCK, ANALOG SAW, SAW+SINE
+ * Grit & Chip (28..32): TUBE BASS, FUZZ BASS, GRIT FM, SYNC GRIND, SID SAW
+ * Movement & Swarm (33..36): SWARM GRIND, LOW SWARM, MINI REESE, MINI WOBBLE */
+uint8_t bv_order[BASS_NVOX] = {
+    0, 1, 2, 3, 18,
+    4, 5, 6, 8, 10, 20, 19,
+    9, 7, 16, 15, 17,
+    13, 14, 11, 12,
+};
+
 const char *const bv_name[BV_N] = {
     "ROUND 808", "DUB SUB", "SUB SINE", "RUBBER SUB", "MOOG BASS", "MINI BASS", "WONDER BASS",
     "FUZZ BASS", "SEQ BASS", "TUBE BASS", "MINI PLUCK", "MINI REESE", "MINI WOBBLE",

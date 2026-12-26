@@ -8,6 +8,7 @@
 #include "seq.h"
 #include "internal.h"
 #include "reverb.h"
+#include "mach_synth.h"
 
 static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
     192, /* SQ_SPD_1_8 */
@@ -26,7 +27,7 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
     {MACH_HATS,      1, 74},                     /* 909 OPEN */
     {MACH_BASS,  0, 82},                     /* SAW RAT */
-    {MACH_BASS,     10, 82},                     /* MOOG BASS */
+    {MACH_BASS,     21, 82},                     /* MOOG BASS */
     {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
     {MACH_JUNO,      0, 76},                     /* A68 SYNTH PAD */
 };
@@ -545,7 +546,7 @@ SMALL void seq_one_juno(SeqPat *pat)
     for (t = 0; t < SQ_NTRK; t++) {
         if (pat->trk[t].inst != MACH_JUNO) continue;
         if (keep < 0) keep = t;
-        if (t != keep) seq_track_set_inst(pat, (uint8_t)t, MACH_JUNO - 1, 0);
+        if (t != keep) seq_track_set_inst(pat, (uint8_t)t, MACH_BASS, 0);
     }
 }
 SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t algo)
@@ -584,6 +585,10 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
                 tr->strip.src[1] = 0u;
                 tr->strip.src[2] = 99u;
             }
+        } else if (inst == MACH_SYNTH) {
+            tr->drum_bus = 0u;
+            tr->vmode = syn_is_poly(tr->algo) ? VMODE_POLY : VMODE_CHORD1;
+            if (tr->algo == SYN_DUB_CHORD && tr->rev_send == 0u) tr->rev_send = 65u;
         }
     }
 }

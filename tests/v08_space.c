@@ -140,8 +140,8 @@ int main(int argc, char **argv)
         static float dry[2][25600]; int note, ty, bad = 0; double sq[RVB_NTYPE] = {0}, all[RVB_NTYPE][2] = {{0}};
         for (note = 29; note < 49; note++) for (ty = 0; ty < RVB_NTYPE; ty++) {
             double e[2] = {0, 0};
-            h1_init(44118); { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, 8); p->trk[4].rev_send = 100; seq_commit_pat(0); }
-            rvb_type = (uint8_t)ty; turn(20); eng_post_sq(1, PART(MACH_BASS, 8), 4, note, 100);
+            h1_init(44118); { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, 18); p->trk[4].rev_send = 100; seq_commit_pat(0); }
+            rvb_type = (uint8_t)ty; turn(20); eng_post_sq(1, PART(MACH_BASS, 18), 4, note, 100);
             for (i = 0; i < 100; i++) { h1_render(pcm, 256); for (t = 0; t < 512; t++) {
                 const float x = (float)pcm[t] / 8388608.0f;
                 if (!ty) dry[t & 1][i * 256 + t / 2] = x; else { double d = x - dry[t & 1][i * 256 + t / 2]; e[t & 1] += d * d; } } }

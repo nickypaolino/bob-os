@@ -99,7 +99,7 @@ int main(void)
             nx = 0; keep = 1; on(a, N[i], 100); go(13000); off(a, N[i]); keep = 0; go(60000);
             r += ear(0, 9000) / 3; p = fmax(p, peak());
             /* the note that was asked for, in some octave (SWARM GRIND's comb- filter rings stronger than C3 at note 48) */
-            if (!(a == BASS_NEW0 && i == 2)) {
+            if (!(a >= BASS_VOX0 && BASS_VOX_IDX(a) == BASS_NFM && i == 2)) {
                 f = hz(3000, 9000) / (440.0 * pow(2, (N[i] - 69) / 12.0));
                 f = 12 * log2(f + 1e-9); f -= 12 * floor(f / 12 + 0.5);
                 CHECK(fabs(f) < 0.6, "%s plays note %d (%.2f semitones off)", nm, N[i], f);
@@ -134,10 +134,11 @@ int main(void)
         CHECK(level(0, 6000) > r + 1.0 || apart(band, ref) > 2.0, "%s: an accent is heard (%.1f dB louder, %.1f dB apart)", nm, level(0, 6000) - r, apart(band, ref));
     }
     /* FMini-1, Bigorna and Mini-Tone voices have no hiss of their own: what is left above 2 kHz goes with the note, and REL 100 ends too */
-    for (a = BASS_N303; a < NB; a++) {
+    for (a = BASS_VOX0; a < NB; a++) {
         double l[4] = {0}, q = 1 - exp(-6.283185 * 2000 / 44118), s = 0;
-        const int is_bg = (a >= BASS_NEW0 && a < BASS_NEW0 + BASS_NBG);
-        if (BASS_IS_303(a) || a == BASS_N303 + 12) continue;       /* (MINI WOBBLE opens its filter in the tail) */
+        const int vi = BASS_VOX_IDX(a);
+        const int is_bg = (vi >= BASS_NFM && vi < BASS_NFM + BASS_NBG);
+        if (vi == 12) continue;       /* (MINI WOBBLE opens its filter in the tail) */
         put(a); T()->strip.amp[1] = is_bg ? 20 : 60; seq_commit_pat(0); go(2000);
         on(a, 33, 100); go(22000); off(a, 33); nx = 0; keep = 1; go(30000); keep = 0;
         for (i = 0; i < nx; i++) { double y = X[i]; for (k = 0; k < 4; k++) { l[k] += (y - l[k]) * q; y -= l[k]; } if (i >= 26000) s += y * y; }
@@ -146,14 +147,14 @@ int main(void)
         eng_post(EV_PANIC, 0); go(9000);
     }
     for (i = 0; i < 3; i++) {
-        static const int R[3] = {10, BASS_NEW0, BASS_NEW0 + BASS_NBG};
+        static const int R[3] = {21, 33, 32}; /* MOOG BASS, SWARM GRIND, SID SAW */
         put(R[i]); T()->strip.amp[1] = 100; seq_commit_pat(0); on(R[i], 33, 100); go(9000); off(R[i], 33); go(44118 * 40);
         CHECK(!eng_voices(), "%s REL 100 ends", h1_algo_name(MACH_BASS, R[i]));
     }
     /* a 303 preset is its 303 with other knobs and another level, and DRIVE doesn't make it louder (bit for bit at one
      * level when each starts afresh; here the run before leaves -50 dB of difference) */
     put(1); put(0); T()->level = 82; rat = line(0);
-    for (a = BASS_PRE0; a < BASS_NEW0; a++) {
+    for (a = BASS_PRE0; a < BASS_VOX0; a++) {
         static float Y[30000];
         const int of = bass_303_of(a);
         double xx = 0, xy = 0, yy = 0, l[4];
@@ -178,13 +179,13 @@ int main(void)
     /* the knobs: the first six 303s keep them among themselves, any other bass brings its own, and back */
     put(0); T()->strip.src[0] = 77; T()->strip.amp[1] = 33; seq_commit_pat(0);
     put(3); CHECK(T()->strip.src[0] == 77 && T()->strip.amp[1] == 33, "303 to 303 keeps the knobs");
-    put(10); CHECK(T()->strip.src[0] == bv_def(4, 0) && T()->strip.amp[1] == bv_def(4, 5), "MOOG BASS has its own");
+    put(21); CHECK(T()->strip.src[0] == bv_def(4, 0) && T()->strip.amp[1] == bv_def(4, 5), "MOOG BASS has its own");
     put(0); CHECK(T()->strip.src[0] == 38 && T()->strip.amp[0] == 79 && T()->strip.amp[1] == 6 && T()->strip.amp[3] == 87, "and the 303 its own again");
     T()->strip.src[0] = 77; seq_commit_pat(0);
     put(BASS_PRE0); CHECK(T()->strip.src[0] == 30 && T()->strip.amp[0] == 79, "ROUND ACID has its own");
     put(BASS_PRE0 + 7); CHECK(T()->strip.src[0] == 28 && T()->strip.amp[3] == 0, "and SQR DARK");
     put(0); CHECK(T()->strip.src[0] == 38 && T()->strip.amp[3] == 87, "and the 303 its own again");
-    CHECK(!strcmp(h1_src_name(MACH_BASS, 6, 3), "DECAY") && !strcmp(h1_src_name(MACH_BASS, 17, 3), "DETUNE") && !strcmp(h1_src_name(MACH_BASS, 18, 3), "RATE") &&
+    CHECK(!strcmp(h1_src_name(MACH_BASS, 16, 3), "DECAY") && !strcmp(h1_src_name(MACH_BASS, 35, 3), "DETUNE") && !strcmp(h1_src_name(MACH_BASS, 36, 3), "RATE") &&
           !strcmp(h1_src_name(MACH_BASS, 0, 3), "DECAY"), "the names say what they do");
     /* another bass in the middle of a note, over and over: no jump over what a note has, and silence after (without the CLEAN 303s, whose accents are loud) */
     {
@@ -202,7 +203,7 @@ int main(void)
         double own[12];
         SeqPat *p;
         for (i = 0; i < 2; i++) for (k = 0; k < 2; k++) {
-            const int who = i ? BASS_PRE0 + 7 : 10;
+            const int who = i ? BASS_PRE0 + 7 : 21;
             p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, (uint8_t)(k ? 0 : who));
             seq_step_clear(p, 4, 0); { SeqStep *s = seq_step_get_mut(p, 4, 0); s->flags = SQF_NOTE; s->notes[0] = 37; s->vel = 100; s->len = 4; }
             if (k) seq_lock_set(p, 4, 0, SQLP_SOUND, (uint8_t)who);
@@ -227,18 +228,18 @@ int main(void)
     /* 3 tracks using comb-filtered Bigorna basses (2-slot pool): steal/re-acquire safely, zero corruption or crash */
     {
         SeqPat *p = seq_edit_pat(0);
-        seq_track_set_inst(p, 4, MACH_BASS, BASS_NEW0);       /* T5: SWARM GRIND */
-        seq_track_set_inst(p, 5, MACH_BASS, BASS_NEW0 + 1);   /* T6: LOW SWARM */
-        seq_track_set_inst(p, 6, MACH_BASS, BASS_NEW0);       /* T7: SWARM GRIND */
+        seq_track_set_inst(p, 4, MACH_BASS, 33);       /* T5: SWARM GRIND */
+        seq_track_set_inst(p, 5, MACH_BASS, 34);       /* T6: LOW SWARM */
+        seq_track_set_inst(p, 6, MACH_BASS, 33);       /* T7: SWARM GRIND */
         seq_commit_pat(0); go(2000);
-        eng_post_sq(1, PART(MACH_BASS, BASS_NEW0), 4, 36, 100);
-        eng_post_sq(1, PART(MACH_BASS, BASS_NEW0 + 1), 5, 40, 100);
+        eng_post_sq(1, PART(MACH_BASS, 33), 4, 36, 100);
+        eng_post_sq(1, PART(MACH_BASS, 34), 5, 40, 100);
         go(4000);
-        eng_post_sq(0, PART(MACH_BASS, BASS_NEW0), 4, 36, 0);
+        eng_post_sq(0, PART(MACH_BASS, 33), 4, 36, 0);
         go(40000);                                            /* T5 finishes; T7 steals T5's comb slot */
-        eng_post_sq(1, PART(MACH_BASS, BASS_NEW0), 6, 43, 100);
+        eng_post_sq(1, PART(MACH_BASS, 33), 6, 43, 100);
         go(4000);
-        eng_post_sq(1, PART(MACH_BASS, BASS_NEW0), 4, 36, 100);   /* T5 retriggers while T6 & T7 hold both slots */
+        eng_post_sq(1, PART(MACH_BASS, 33), 4, 36, 100);   /* T5 retriggers while T6 & T7 hold both slots */
         nx = 0; keep = 1; go(6000); keep = 0;
         CHECK(peak() < 0.0, "3 comb-filtered Bigorna tracks play cleanly without aliasing");
         eng_post(EV_PANIC, 0); go(120000);

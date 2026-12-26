@@ -70,6 +70,7 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
     else { printf("?? %s\n",t); return 2; } continue; }
    if(!strncmp(t,"MUTE:",5)||!strncmp(t,"SOLO:",5)) { h1_button(H1_BTN_EDIT,1); go(60); for(p=t+4;p;p=strchr(p,',')) { p++; h1_key(BK[atoi(p)-1],1); go(*t=='S'?500:60); h1_key(BK[atoi(p)-1],0); go(60); } h1_button(H1_BTN_EDIT,0); go(60); }
    else if(!strncmp(t,"ALGO:",5)) { int n; for(n=0;n<abs(atoi(t+5));n++){ const int was=seq_live_pat(ui_seq_pat())->trk[st.active_trk&7].algo; h1_encoder(H1_ENC_ALGO,t[5]=='-'?-1:1); go(300); ck(code,t,seq_live_pat(ui_seq_pat())->trk[st.active_trk&7].algo!=was,was); } }
+  else if(!strncmp(t,"PRESET:",7)) { int n; for(n=0;n<abs(atoi(t+7));n++){ h1_encoder(H1_ENC_PRESET,t[7]=='-'?-1:1); go(200); } }
    else if(!strcmp(t,"(PLAY)")){ if(seq_playing()) btn(H1_BTN_PLAY); }
    else if(!strcmp(t,"SPK")) { h1_speaker(spk=1); go(200); } else if(!strcmp(t,"HP")) { ck(code,"plug in while stopped",!seq_playing(),0); h1_speaker(spk=0); go(200); }
    else if(!strncmp(t,"WAIT:",5)) go(atoi(t+5));

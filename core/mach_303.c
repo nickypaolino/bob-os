@@ -49,7 +49,7 @@ static const struct { const char *name; uint8_t of, k[8]; f32 g[2]; } PRE[BASS_N
     {"303 MELLOW",     2, {16, 24, 24, 47, 39, 6, 17,  0}, {3.35f, 2.29f}},
     {"303 SQUELCH",    2, {55, 95, 87, 23, 87, 6, 17,  0}, {2.19f, 2.09f}},
 };
-int bass_303_of(int algo) { return algo < BASS_PRE0 ? algo % BASS_N303 : PRE[(algo - BASS_PRE0) % BASS_NPRE].of; }
+int bass_303_of(int algo) { return algo < BASS_N303 ? algo : PRE[(algo - BASS_PRE0) % BASS_NPRE].of; }
 
 H1_INL f32 pot_of(int i, f32 k)
 {
@@ -134,14 +134,14 @@ static const f32 G303[BASS_N303] = {1.41f, 1.19f, 1.0f, 1.0f, 1.8f, 2.0f};   /* 
 int bass_def(int algo, int k)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
-    if (algo >= BASS_PRE0 && algo < BASS_NEW0) return PRE[(algo - BASS_PRE0) % BASS_NPRE].k[k];
+    if (algo >= BASS_PRE0 && algo < BASS_VOX0) return PRE[(algo - BASS_PRE0) % BASS_NPRE].k[k];
     if (!BASS_IS_303(algo)) return bv_def(BASS_VOX_IDX(algo), k);
     return k < 4 ? mach_bass.def.knob0[k] : mach_meta[MACH_BASS].def_amp[k - 4];
 }
 const char *bass_name(int algo)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
-    if (algo >= BASS_PRE0 && algo < BASS_NEW0) return PRE[(algo - BASS_PRE0) % BASS_NPRE].name;
+    if (algo >= BASS_PRE0 && algo < BASS_VOX0) return PRE[(algo - BASS_PRE0) % BASS_NPRE].name;
     if (!BASS_IS_303(algo)) return bv_name[BASS_VOX_IDX(algo)];
     return mach_bass.algo[algo];
 }

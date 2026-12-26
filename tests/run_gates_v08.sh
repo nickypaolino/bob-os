@@ -36,7 +36,7 @@ export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
 rm -rf "$B/obj"; mkdir -p "$B/obj"
 jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 ls core/*.c | CC="$CC" SAN="$SAN" B="$B" xargs -P "$jobs" -n 1 sh -c '$CC $SAN -c "$0" -o "$B/obj/$(basename "$0" .c).o"'
-for t in v08_migrate v08_ux v08_flash1 v08_drums v08_sheet v08_juno v08_guard v08_fit v08_bass v08_space v08_sound v08_hands v08_nick v08_press; do
+for t in v08_migrate v08_ux v08_flash1 v08_drums v08_sheet v08_juno v08_guard v08_fit v08_bass v08_synth v08_space v08_sound v08_hands v08_nick v08_press; do
     $CC $SAN "$B"/obj/*.o tests/$t.c -o "$B/$t" -lm &
 done
 # (the ADPCM player waits for Nick's samples: tested with the old hits, tests/smp_rom)
@@ -56,6 +56,7 @@ wait
 "$B/v08_hands"
 "$B/v08_nick"
 "$B/v08_bass"
+"$B/v08_synth"
 "$B/v08_press" tests/v08_press.txt
 "$B/v08_press" tests/v08_press_lowend.txt
 "$B/v08_press" tests/v08_press_solo.txt
@@ -64,6 +65,7 @@ wait
 "$B/v08_press" tests/v08_press_wash.txt
 "$B/v08_press" tests/v08_press_303.txt
 "$B/v08_press" tests/v08_press_wave1.txt
+"$B/v08_press" tests/v08_press_wave2.txt
 
 echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
 python3 - "$PNG_DIR" <<'PY'

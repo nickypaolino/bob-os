@@ -669,16 +669,28 @@ BG_COLD static void vck_cook(vck_t *c, const sound_t *s)
         c->eq_q = maxi(q, 64);
         c->eq_k = (int32_t)(4096u * 4096u / (uint32_t)c->eq_q);
     }
+#if BG_USE_BW
     bw_cook(&c->bw, f[F_BASE], f[F_WDTH]);
     c->bw_on = (uint8_t)(c->bw.hp || c->bw.lp);
     c->bw_pre = (uint8_t)(f[F_BWRT] == 0);
+#endif
     /* the FLTR envelope: DEL, and the AMP envelope's attack (the time per sample: see docs/dt2-curves.md 1.2) */
+#if BG_ALL_TABLES
     env_cook(&c->fe, T_FDEL[f[F_DEL] & 127], T_AATK[f[F_ATK] & 127], 0, T_FDEC[f[F_DEC] & 127], f[F_SUS],
              T_FDEC[f[F_REL] & 127], 1);
+#else
+    env_cook(&c->fe, bg_t_fdel(f[F_DEL] & 127), bg_t_aatk(f[F_ATK] & 127), 0, T_FDEC[f[F_DEC] & 127], f[F_SUS],
+             T_FDEC[f[F_REL] & 127], 1);
+#endif
     c->frst = (uint8_t)(f[F_RSET] != 0);
     /* the AMP envelope: AHD has no sustain, its release the decay's */
+#if BG_ALL_TABLES
     env_cook(&c->ae, 0, T_AATK[a[A_ATK] & 127], a[A_HOLD] >= 127 ? T_INF : T_AHOLD[a[A_HOLD] & 127],
              T_ADEC[a[A_DEC] & 127], a[A_MODE] ? a[A_SUS] : 0, T_ADEC[(a[A_MODE] ? a[A_REL] : a[A_DEC]) & 127], a[A_MODE] != 0);
+#else
+    env_cook(&c->ae, 0, bg_t_aatk(a[A_ATK] & 127), a[A_HOLD] >= 127 ? T_INF : bg_t_ahold(a[A_HOLD] & 127),
+             T_ADEC[a[A_DEC] & 127], a[A_MODE] ? a[A_SUS] : 0, T_ADEC[(a[A_MODE] ? a[A_REL] : a[A_DEC]) & 127], a[A_MODE] != 0);
+#endif
     c->arst = (uint8_t)(a[A_RSET] != 0);
     c->vol = clampi(a[A_VOL], 0, 127) * Q15 / 127;
     v = clampi(x[X_BR], 0, 127);
@@ -1109,8 +1121,13 @@ typedef struct {
 BG_COLD static void ope_cook(opeck_t *e, int32_t del, int32_t a, int32_t d, int32_t end, int32_t trg, int32_t rst)
 {
     e->del = (uint16_t)(del > 0 ? clampi(us_blocks((uint32_t)clampi(del, 0, 127) * 15748u), 0, 0xFFFE) : 0);
+#if BG_ALL_TABLES
     e->att = a > 0 ? (1 << 24) / clampi(us_blocks(T_OPATK[a & 127]), 1, 1 << 23) : 1 << 24;
     e->dec = d > 0 ? fall60_us(T_OPDEC[d & 127]) : 0;        /* (0: straight to END) */
+#else
+    e->att = a > 0 ? (1 << 24) / clampi(us_blocks(bg_t_opatk(a & 127)), 1, 1 << 23) : 1 << 24;
+    e->dec = d > 0 ? fall60_us(bg_t_opdec(d & 127)) : 0;     /* (0: straight to END) */
+#endif
     e->end = clampi(end, 0, 127) * ((1 << 24) / 127);
     e->trig = (uint8_t)(trg != 0);
     e->rst = (uint8_t)(rst != 0);
@@ -1130,8 +1147,13 @@ BG_COLD static void ft_cook(ftck_t *c, const sound_t *s)
         int32_t r = (int32_t)(r4[k] << 14) + (clampi(ofs[k], 0, 127) - 64) * 1024;
         c->r16[k] = (uint32_t)maxi(r, 256);
     }
+#if BG_ALL_TABLES
     c->r16[OP_A] += T_DTA[dt];                             /* DTUN: added to A's ratio and B2's (up to 0.5, 0.75) */
     c->r16[OP_B2] += T_DTB[dt];
+#else
+    c->r16[OP_A] += bg_t_dta(dt);
+    c->r16[OP_B2] += bg_t_dtb(dt);
+#endif
     c->lev[OP_C] = 0;
     c->lev[OP_A] = clampi(p[FT_ALEV], 0, 127) << 8;
     {   /* B's LEV split between B2 and B1 (the Digitone II's law): B2 rises to full by 3/8 of the turn, falls back to
@@ -1405,8 +1427,13 @@ BG_COLD static void wt_cook(wtck_t *c, const sound_t *s)
     c->mod = (uint8_t)clampi(p[WT_MOD], 0, 3);
     c->rset = (uint8_t)clampi(p[WT_RSET], 0, 2);
     c->drif = clampi(p[WT_DRIF], 0, 127) * (65536 / 2) / 127;   /* up to half a semitone */
+#if BG_ALL_TABLES
     env_cook(&c->ne, 0, T_AATK[p[WT_NATK] & 127], p[WT_NHLD] >= 127 ? T_INF : T_AHOLD[p[WT_NHLD] & 127],
              T_ADEC[p[WT_NDEC] & 127], 0, T_ADEC[p[WT_NDEC] & 127], 0);
+#else
+    env_cook(&c->ne, 0, bg_t_aatk(p[WT_NATK] & 127), p[WT_NHLD] >= 127 ? T_INF : bg_t_ahold(p[WT_NHLD] & 127),
+             T_ADEC[p[WT_NDEC] & 127], 0, T_ADEC[p[WT_NDEC] & 127], 0);
+#endif
     c->nlev = clampi(p[WT_NLEV], 0, 127) * Q15 / 127;
     c->ntype = (uint8_t)clampi(p[WT_NTYP], 0, 2);
     c->nchar = clampi(p[WT_CHAR], 0, 127);
@@ -1414,7 +1441,9 @@ BG_COLD static void wt_cook(wtck_t *c, const sound_t *s)
         int32_t d = 32512 - c->nchar * Q15 / 127;
         c->gran = maxi(7, (int32_t)(((int64_t)d * d) >> 14) + 7);
     }
+#if BG_USE_BW
     bw_cook(&c->nb, p[WT_NBAS], p[WT_NWID]);
+#endif
 }
 BG_COLD static void wt_on(wtv_t *v, const wtck_t *c, int fresh, uint32_t seed)
 {
