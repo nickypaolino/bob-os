@@ -86,6 +86,9 @@ void dr_ended(Voice *v);                                     /* from a render: s
 extern const DrumAlgo b303_mark;
 const DrumAlgo *bass_mark(int algo);
 int bass_same(int t, int algo);
+int bass_303_of(int algo);                       /* the 303 (0..5: wave and drive type) a 303 sound runs */
+int bass_def(int algo, int k);                   /* a sound's own knobs: 0..3 SRC K1..K4, 4..7 the AMP page's */
+const char *bass_name(int algo);
 void bass_open(int t, int ringing, int algo);
 void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend);
 void bass_hit(int t, int note, int vel, int slide, int algo);

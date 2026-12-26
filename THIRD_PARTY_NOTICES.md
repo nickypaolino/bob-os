@@ -20,6 +20,8 @@ The drums, the 303 and the JUNO are other people's published DSP. Their source i
 | `third_party/minitone` | SPACE's ELEK reverb, after the manuals of Elektron's send reverbs (no code of theirs) | [eldontyrellcorp/Mini-Tone](https://github.com/eldontyrellcorp/Mini-Tone) `6803c6c`, Stephane Schmitz, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only |
 | `third_party/drumtonic` | the filter: SPACE's low cut | [fc79/drumtonic](https://github.com/fc79/drumtonic) `082f49e`, fc79 | GPL-3.0-only |
 
+Ten of the 303's sounds are other settings of the same code (`PRE` in `core/mach_303.c`). ACID, BRIGHT, MELLOW, SQUELCH and SQR DARK are X0X's own test settings (`tools/drive_line.h`, the commit above). ACID SQR and ACID RAGE are presets of [w0ts/optimist](https://github.com/w0ts/optimist) `209c1f7` (`firmware/src/engines/acid/eng_acid.c`, GPL-3.0-only). ROUND ACID, SUB ACID and OPEN RAT are bobOS's.
+
 What X0X itself is built on, from its own list (`third_party/x0x/LICENSING.md`): the 909 after 9W9 (athousanddetails) and ER-99 (Matthew Cieplak), the 808 after 8W8 (athousanddetails) and sc808 (Yoshinosuke Horiuchi, Sam Aaron), the 303 after Open303 (Robin Schmidt, MIT), jc303 (midilab), dm-Rat (Dave Mollen) and Kerem Kilic's work in Optimist.
 
 ---

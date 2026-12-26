@@ -152,6 +152,7 @@ static const struct { const Fit *f; int n; } FIT[] = {
 const Fit *fit_of(int inst, int algo)
 {
     static const Fit straight = {{24, 48, 72, 96}, {24, 47, 71, 94}};
+    if (inst == MACH_BASS && algo >= BASS_PRE0 && algo < BASS_COUNT) algo = bass_303_of(algo);      /* as the 303 it runs */
     return inst >= 0 && inst < N(FIT) && algo >= 0 && algo < FIT[inst].n ? &FIT[inst].f[algo] : &straight;
 }
 static f32 fit4(const uint8_t *q, f32 t)         /* t: 0..4 */

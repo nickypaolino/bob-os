@@ -1,4 +1,4 @@
-/* The BASS machine: the 303 and FMini-1's thirteen basses on one track (core/mach_303.c, core/bass_mini.c). */
+/* The BASS machine: the 303, FMini-1's thirteen basses and the 303's ten presets on one track (core/mach_303.c, core/bass_mini.c). */
 #include "../core/internal.h"
 #include "../core/seq.h"
 #include "../core/drums.h"
@@ -8,7 +8,7 @@
 #include <string.h>
 static int checks, fails;
 #define CHECK(x, ...) do { checks++; if (!(x)) { fails++; printf("FAIL (line %d): ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-#define NB (BASS_N303 + BASS_NVOX)
+#define NB (BASS_COUNT)
 static int32_t pcm[512];
 static float X[90000];
 static int nx, keep;
@@ -60,11 +60,30 @@ static SeqTrack *T(void) { return &seq_edit_pat(0)->trk[4]; }
 static void put(int a) { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, (uint8_t)a); seq_commit_pat(0); go(2000); }
 static void on(int a, int n, int v) { eng_post_sq(1, PART(MACH_BASS, a), 4, (uint8_t)n, (uint8_t)v); }
 static void off(int a, int n) { eng_post_sq(0, PART(MACH_BASS, a), 4, (uint8_t)n, 0); }
+/* X0X's test line (tools/drive_line.h), a bar at 128 BPM, how loud (BS.1770) */
+static double line(int a)
+{
+    static const int N[16] = {36, 36, 48, 46, 36, 39, 36, 41, 36, 43, 48, 46, 36, 36, 39, 41};
+    double e = 0, p1 = 0, p2 = 0, q1 = 0, q2 = 0;
+    int i;
+    nx = 0;
+    for (i = 0; i < 16; i++) {
+        keep = 1; on(a, N[i] - 7, 0x2491 >> i & 1 ? 127 : 100); go(2560); off(a, N[i] - 7); go(2560);
+    }
+    keep = 0; go(60000);
+    for (i = 0; i < nx; i++) {
+        double x = X[i], y = 1.53084 * x + p1, z;
+        p1 = -2.65098 * x + 1.66364 * y + p2; p2 = 1.16917 * x - 0.71260 * y;
+        z = y + q1; q1 = -2 * y + 1.98917 * z + q2; q2 = y - 0.98920 * z;
+        e += z * z;
+    }
+    return 10.0 * log10(e / nx + 1e-14);
+}
 static void play(int a, int note) { nx = 0; keep = 1; on(a, note, 100); go(9000); on(a, note + 7, 100); go(9000); off(a, note + 7); go(9000); keep = 0; go(60000); }
 
 int main(void)
 {
-    double r303 = 0;
+    double r303 = 0, rat;
     int a, k, i, e;
     h1_init(44118); go(9000);
     CHECK(NALGOS(MACH_BASS) == NB && BV_N == BASS_NVOX, "%d basses", NALGOS(MACH_BASS));
@@ -89,7 +108,10 @@ int main(void)
         printf("  %-13s to the ear %.1f dB, peak %.1f\n", nm, r, p);
         go(60000);                               /* (MINI REESE rings for two seconds) */
         CHECK(h1_silent(), "%s ends", nm);
-        if (a < BASS_N303) continue;
+        if (BASS_IS_303(a)) {
+            for (k = 0; k < 8; k++) CHECK((k < 4 ? T()->strip.src[k] : T()->strip.amp[k - 4]) == bass_def(a, k), "%s knob %d starts at its own", nm, k);
+            continue;
+        }
         /* no dead knob (REL is only in the tail, a small part of this), and the default is where the preset has it */
         play(a, 36); bands(); memcpy(ref, band, sizeof ref);
         for (k = 0; k < 8; k++) {
@@ -110,7 +132,7 @@ int main(void)
         CHECK(level(0, 6000) > r + 1.0 || apart(band, ref) > 2.0, "%s: an accent is heard (%.1f dB louder, %.1f dB apart)", nm, level(0, 6000) - r, apart(band, ref));
     }
     /* FMini-1's have no hiss of their own: what is left above 2 kHz goes with the note, and the longest REL ends too (Nick, a3be9cf) */
-    for (a = BASS_N303; a < NB; a++) {
+    for (a = BASS_N303; a < BASS_PRE0; a++) {
         double l[4] = {0}, q = 1 - exp(-6.283185 * 2000 / 44118), s = 0;
         if (a == BASS_N303 + 12) continue;       /* (MINI WOBBLE opens its filter in the tail) */
         put(a); T()->strip.amp[1] = 60; seq_commit_pat(0); go(2000);
@@ -122,11 +144,39 @@ int main(void)
     }
     put(10); T()->strip.amp[1] = 100; seq_commit_pat(0); on(10, 33, 100); go(9000); off(10, 33); go(44118 * 40);
     CHECK(!eng_voices(), "REL 100 ends");
-    /* the knobs: a 303 keeps them among the 303s, any other bass brings its own, and back */
+    /* a 303 preset is its 303 with other knobs and another level, and DRIVE doesn't make it louder (bit for bit at one
+     * level when each starts afresh; here the run before leaves -50 dB of difference) */
+    put(1); put(0); T()->level = 82; rat = line(0);
+    for (a = BASS_PRE0; a < NB; a++) {
+        static float Y[30000];
+        const int of = bass_303_of(a);
+        double xx = 0, xy = 0, yy = 0, l[4];
+        for (e = 0; e < 2; e++) {
+            eng_post(EV_PANIC, 0); h1_init(44118); go(9000); put(e ? of : a); T()->level = 30;
+            for (k = 0; k < 8; k++) *(k < 4 ? &T()->strip.src[k] : &T()->strip.amp[k - 4]) = (uint8_t)bass_def(a, k);
+            seq_commit_pat(0); go(2048);
+            nx = 0; keep = 1; on(a = e ? of : a, 33, 127); go(9000); on(a, 45, 100); go(9000); off(a, 45); go(9000); keep = 0;
+            if (!e) { memcpy(Y, X, sizeof Y); i = a; } else { a = i; }
+        }
+        for (i = 0; i < 27000; i++) { xx += X[i] * (double)X[i]; xy += X[i] * (double)Y[i]; yy += Y[i] * (double)Y[i]; }
+        xy /= xx; xx = 0;
+        for (i = 0; i < 27000; i++) xx += (Y[i] - xy * X[i]) * (Y[i] - xy * X[i]);
+        CHECK(yy > 0 && 10 * log10(xx / yy + 1e-12) < -45.0, "%s is %s with its knobs (%.1f dB apart, %.2f times)", h1_algo_name(MACH_BASS, a), h1_algo_name(MACH_BASS, of), 10 * log10(xx / yy + 1e-12), xy);
+        for (e = 0; e < 4; e++) {
+            put(0); put(a); T()->level = 82; if (e) T()->strip.amp[3] = (uint8_t)(e * 50 - 50);
+            seq_commit_pat(0); go(2000); l[e] = line(a);
+        }
+        CHECK(fabs(l[0] - rat) < 1.0 && fmax(l[1], fmax(l[2], l[3])) < rat + 2.0, "%s: %.1f dB, DRIVE 0, 50, 100: %.1f, %.1f, %.1f; SAW RAT %.1f", h1_algo_name(MACH_BASS, a), l[0], l[1], l[2], l[3], rat);
+    }
+    /* the knobs: the first six 303s keep them among themselves, any other bass brings its own, and back */
     put(0); T()->strip.src[0] = 77; T()->strip.amp[1] = 33; seq_commit_pat(0);
     put(3); CHECK(T()->strip.src[0] == 77 && T()->strip.amp[1] == 33, "303 to 303 keeps the knobs");
     put(10); CHECK(T()->strip.src[0] == bv_def(4, 0) && T()->strip.amp[1] == bv_def(4, 5), "MOOG BASS has its own");
     put(0); CHECK(T()->strip.src[0] == 38 && T()->strip.amp[0] == 79 && T()->strip.amp[1] == 6 && T()->strip.amp[3] == 87, "and the 303 its own again");
+    T()->strip.src[0] = 77; seq_commit_pat(0);
+    put(BASS_PRE0); CHECK(T()->strip.src[0] == 30 && T()->strip.amp[0] == 79, "ROUND ACID has its own");
+    put(BASS_PRE0 + 7); CHECK(T()->strip.src[0] == 28 && T()->strip.amp[3] == 0, "and SQR DARK");
+    put(0); CHECK(T()->strip.src[0] == 38 && T()->strip.amp[3] == 87, "and the 303 its own again");
     CHECK(!strcmp(h1_src_name(MACH_BASS, 6, 3), "DECAY") && !strcmp(h1_src_name(MACH_BASS, 17, 3), "DETUNE") && !strcmp(h1_src_name(MACH_BASS, 18, 3), "RATE") &&
           !strcmp(h1_src_name(MACH_BASS, 0, 3), "DECAY"), "the names say what they do");
     /* another bass in the middle of a note, over and over: no jump over what a note has, and silence after (without the CLEAN 303s, whose accents are loud) */
@@ -144,16 +194,17 @@ int main(void)
     {
         double own[12];
         SeqPat *p;
-        for (k = 0; k < 2; k++) {
-            p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, k ? 0 : 10);
+        for (i = 0; i < 2; i++) for (k = 0; k < 2; k++) {
+            const int who = i ? BASS_PRE0 + 7 : 10;
+            p = seq_edit_pat(0); seq_track_set_inst(p, 4, MACH_BASS, (uint8_t)(k ? 0 : who));
             seq_step_clear(p, 4, 0); { SeqStep *s = seq_step_get_mut(p, 4, 0); s->flags = SQF_NOTE; s->notes[0] = 37; s->vel = 100; s->len = 4; }
-            if (k) seq_lock_set(p, 4, 0, SQLP_SOUND, 10);
+            if (k) seq_lock_set(p, 4, 0, SQLP_SOUND, (uint8_t)who);
             seq_commit_pat(0); go(4000);
             h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); nx = 0; keep = 1; go(20000); keep = 0;
             h1_button(H1_BTN_PLAY, 1); h1_button(H1_BTN_PLAY, 0); go(90000);
             bands(); if (!k) memcpy(own, band, sizeof own);
+            else CHECK(level(0, 20000) > -60 && apart(own, band) < 1.5, "%s borrowed on the 303's track is itself (%.2f dB apart)", h1_algo_name(MACH_BASS, who), apart(own, band));
         }
-        CHECK(level(0, 20000) > -60 && apart(own, band) < 1.5, "MOOG BASS borrowed on the 303's track is MOOG BASS (%.2f dB apart)", apart(own, band));
     }
     /* the track gets another machine while a note is still in the queue: the bass is asked for a sound number it has not */
     for (k = 0; k < 256; k += 5) {

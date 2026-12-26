@@ -524,9 +524,9 @@ static __attribute__((noinline)) SMALL void bass_amp(int algo, uint8_t amp[4])
     strip_algo(&d, MACH_BASS, algo, -1);
     for (algo = 0; algo < 4; algo++) amp[algo] = d.amp[algo];
 }
-H1_INL int bass_of(const SeqTrack *tr, int algo)  /* the track's knobs are this bass's (the 303's six share theirs) */
+H1_INL int bass_of(const SeqTrack *tr, int algo)  /* the track's knobs are this bass's (the first six 303s share theirs) */
 {
-    return tr->inst == MACH_BASS && (tr->algo == algo || (BASS_IS_303(algo) && BASS_IS_303(tr->algo)));
+    return tr->inst == MACH_BASS && BASS_SHARE(algo, tr->algo);
 }
 static __attribute__((noinline)) H1_RAM_DSP void bass_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
 {
@@ -535,7 +535,7 @@ static __attribute__((noinline)) H1_RAM_DSP void bass_set(int t, const SeqTrack 
     uint8_t own[4];
     f32 a[4];
     int i;
-    if (!same && !BASS_IS_303(algo)) { H1_FAR(bass_amp)(algo, own); p = own; }
+    if (!same && algo >= BASS_N303) { H1_FAR(bass_amp)(algo, own); p = own; }
     for (i = 0; i < 4; i++) a[i] = (f32)p[i] * 0.01f;
     if (lk[SQLP_DECAY] <= 100u) a[1] = (f32)lk[SQLP_DECAY] * 0.01f;
     if (lk[SQLP_DRIVE] <= 100u) a[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
@@ -1485,8 +1485,7 @@ static void seq_on_fire(const SeqFire *ev, void *ctx)
             }
         } else if (lk->sound_slot != 0xFFu && lk->sound_slot < NALGOS(tr->inst)) {
             sample_ov = (int)lk->sound_slot;
-            if (lk->sound_slot != tr->algo && (DR_IS(tr->inst) || (tr->inst == MACH_BASS &&
-                                                                  !(BASS_IS_303(sample_ov) && BASS_IS_303(tr->algo))))) {
+            if (lk->sound_slot != tr->algo && (DR_IS(tr->inst) || (tr->inst == MACH_BASS && !BASS_SHARE(sample_ov, tr->algo)))) {
                 TrackStrip d;                                        /* another drum or bass, with its own settings */
                 strip_algo(&d, tr->inst, sample_ov, -1);
                 for (i = 0; i < 4; i++) trk_lk[ev->trk][i] = d.src[i];
@@ -2134,7 +2133,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    return inst == MACH_BASS ? (BASS_IS_303(algo) ? C303[algo] : 7u) : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
+    return inst == MACH_BASS ? (BASS_IS_303(algo) ? C303[bass_303_of(algo)] : 7u) : DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
 }
 static APART uint8_t jpend_cost(void)
 {

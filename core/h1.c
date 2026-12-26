@@ -34,17 +34,17 @@ SMALL uint8_t v08_migrate_inst(uint8_t old_inst)
     return old_inst < H1_OLD_NINST ? LEGACY_TO_V08[old_inst] : MACH_DT_SMP;
 }
 
-/* a sound's own knobs, coming from sound FROM (-1: from another machine). The 303's six keep the knobs among themselves */
+/* a sound's own knobs, coming from sound FROM (-1: from another machine). The first six 303s keep the knobs among themselves */
 SMALL void strip_algo(TrackStrip *ts, int inst, int algo, int from)
 {
     int k;
     if (inst == MACH_BASS && (algo < 0 || algo >= NALGOS(inst))) algo = 0;
     if (DR_IS(inst)) dr_strip_default(ts, inst, algo);
     else if (inst == MACH_JUNO) juno_strip(ts, algo);
-    else if (inst == MACH_BASS && !(BASS_IS_303(algo) && BASS_IS_303(from)))
+    else if (inst == MACH_BASS && !BASS_SHARE(algo, from))
         for (k = 0; k < 4; k++) {
-            ts->src[k] = BASS_IS_303(algo) ? insts[inst]->def.knob0[k] : (uint8_t)bv_def(algo - BASS_N303, k);
-            ts->amp[k] = BASS_IS_303(algo) ? mach_meta[inst].def_amp[k] : (uint8_t)bv_def(algo - BASS_N303, k + 4);
+            ts->src[k] = (uint8_t)bass_def(algo, k);
+            ts->amp[k] = (uint8_t)bass_def(algo, k + 4);
         }
 }
 
@@ -376,8 +376,8 @@ SMALL const char *h1_algo_name(int inst, int a)
         return dr_algo(inst, a)->name;
     if (inst == MACH_JUNO)
         return juno_name(a);
-    if (inst == MACH_BASS && !BASS_IS_303(a))
-        return bv_name[a - BASS_N303];
+    if (inst == MACH_BASS)
+        return bass_name(a);
     return insts[inst]->algo[a];
 }
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }

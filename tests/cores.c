@@ -129,11 +129,11 @@ static void seq_section(void)
 
 /* All 80 drums and the 303s, eight tracks at a time, 16ths with LOCKs of nothing: their sounds live in the tracks, some
  * of their sources share a generator, and hits land on what still rings */
-static void drum_section(void)
+static void drum_section(int presets)            /* (the 303's presets on their own) */
 {
     int in[96], al[96], n = 0, i, t, s, g;
-    for (i = MACH_KICK; i <= MACH_BASS; i++)
-        for (s = 0; s < NALGOS(i); s++) { in[n] = i; al[n++] = s; }
+    for (i = presets ? MACH_BASS : MACH_KICK; i <= MACH_BASS; i++)
+        for (s = presets ? BASS_PRE0 : 0; s < (presets || i != MACH_BASS ? NALGOS(i) : BASS_PRE0); s++) { in[n] = i; al[n++] = s; }
     for (g = 0; g < n; g += 8) {
         SeqPat *p;
         seq_play(0);
@@ -255,8 +255,9 @@ static void play(void)
     run(200);
     mark();
     seq_section();
-    drum_section();
+    drum_section(0);
     space_section();
+    drum_section(1);
 }
 
 int main(int argc, char **argv)

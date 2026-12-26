@@ -113,7 +113,7 @@ _Static_assert(sizeof(insts) / sizeof(insts[0]) == MACH_COUNT, "insts size misma
 SMALL void sound_preset_src(const SoundPreset *sp, uint8_t src[4], uint8_t *drv)
 {
     TrackStrip own;
-    int k, drum = DR_IS(sp->inst) || sp->inst == MACH_JUNO || (sp->inst == MACH_BASS && !BASS_IS_303(sp->algo));
+    int k, drum = DR_IS(sp->inst) || sp->inst == MACH_JUNO || (sp->inst == MACH_BASS && sp->algo >= BASS_N303);
     if (drum) strip_algo(&own, sp->inst, sp->algo, -1);
     for (k = 0; k < 4; k++) src[k] = sp->src[k] <= 100u || !drum ? sp->src[k] : own.src[k];
     *drv = sp->amp_drv <= 100u || !drum ? sp->amp_drv : own.amp[3];
