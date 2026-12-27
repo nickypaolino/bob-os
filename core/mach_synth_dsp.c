@@ -88,7 +88,11 @@ SMALL void syn_dsp_wheel_reset(int t, const gb_patch *p)
 
 SMALL void syn_dsp_wheel_block(int t, const gb_patch *p)
 {
+#if !defined(WHEEL_FAST_SIN) || !WHEEL_FAST_SIN
     wheel_block(p, t & 7, 0.0f);
+#else
+    (void)t; (void)p;
+#endif
 }
 
 SMALL void syn_dsp_wheel_params(int t, const gb_patch *p)

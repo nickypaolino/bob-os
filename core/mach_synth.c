@@ -763,46 +763,44 @@ SMALL static void syn_render_trio_blk(SynVoice *sv, const SynTrack *T, float *vb
 /* Restored bobOS V08 4-note paraphonic DUB CHORD engine (from 0e2f774~1:core/mach_dub.c) */
 SMALL static void syn_render_dub(SynVoice *sv, const SynTrack *T, f32 pitch, int gate, f32 *out)
 {
+    static const f32 DET_M[4] = {-0.85f, 0.45f, -0.40f, 1.00f};
+    static const f32 EXT_W[4] = {0.92f, 0.96f, 1.00f, 1.06f};
     SynDubV *dv = &sv->u.dv;
     f32 isr = GB_ISR;
     f32 base_p = pitch + T->bend;
     f32 k0 = (f32)T->e[0] * 0.01f, wave_k = clampf((f32)T->e[1] * 0.01f, 0.0f, 1.0f);
     f32 det_k = (f32)T->e[2] * 0.01f, morph_k = (f32)T->e[3] * 0.01f;
-    f32 voice_shift = (k0 - dv->inv0) * 12.0f;
-    f32 d_sp = det_k * 0.48f + absf(voice_shift) * 0.02f;
-    f32 dt0 = clampf(mtof(base_p + dv->semi[0] - d_sp * 0.85f) * isr, 0.0001f, 0.44f);
-    f32 dt1 = clampf(mtof(base_p + dv->semi[1] + d_sp * 0.45f) * isr, 0.0001f, 0.44f);
-    f32 dt2 = clampf(mtof(base_p + dv->semi[2] - d_sp * 0.40f) * isr, 0.0001f, 0.44f);
-    f32 dt3 = clampf(mtof(base_p + dv->semi[3] + d_sp * 1.00f) * isr, 0.0001f, 0.44f);
+    f32 d_sp = det_k * 0.48f + absf((k0 - dv->inv0) * 12.0f) * 0.02f;
+    f32 dt[4], ph[4];
     f32 stab_e = dv->stab_e;
     const f32 denv = 0.99985834f;                /* exp2(-1.442695 / (44117.65 * 0.16)) */
     f32 fc = clampf(340.0f * exp2fx(morph_k * 4.4f + stab_e * 2.5f), 140.0f, 12500.0f);
-    f32 q = 0.82f + morph_k * 2.6f;
+    f32 k_svf = 1.0f / (0.82f + morph_k * 2.6f);
     f32 g_tgt = tanfx(H1_PI * clampf(fc * isr, 0.0005f, 0.42f));
-    f32 k_svf = 1.0f / q;
     f32 g0 = dv->g_prev > 0.0f ? dv->g_prev : g_tgt;
-    f32 a1_0 = 1.0f / (1.0f + g0 * (g0 + k_svf));
-    f32 a2_0 = g0 * a1_0, a3_0 = g0 * a2_0;
-    f32 a1_1 = 1.0f / (1.0f + g_tgt * (g_tgt + k_svf));
-    f32 a2_1 = g_tgt * a1_1, a3_1 = g_tgt * a2_1;
-    f32 da1 = (a1_1 - a1_0) * (1.0f / (f32)CTRL);
-    f32 da2 = (a2_1 - a2_0) * (1.0f / (f32)CTRL);
-    f32 da3 = (a3_1 - a3_0) * (1.0f / (f32)CTRL);
+    f32 a1_0 = 1.0f / (1.0f + g0 * (g0 + k_svf)), a2_0 = g0 * a1_0, a3_0 = g0 * a2_0;
+    f32 a1_1 = 1.0f / (1.0f + g_tgt * (g_tgt + k_svf)), a2_1 = g_tgt * a1_1, a3_1 = g_tgt * a2_1;
+    f32 da1 = (a1_1 - a1_0) * (1.0f / (f32)CTRL), da2 = (a2_1 - a2_0) * (1.0f / (f32)CTRL), da3 = (a3_1 - a3_0) * (1.0f / (f32)CTRL);
     f32 bp_mix = clampf((morph_k - 0.36f) * 1.56f, 0.0f, 1.0f);
     f32 hpf_k = H1_TAU * 180.0f * isr;
-    f32 p0 = dv->ph[0], p1 = dv->ph[1], p2 = dv->ph[2], p3 = dv->ph[3];
     f32 st0[2] = {dv->st[0], dv->st[1]};
-    f32 hpf_s = dv->hpf_s, env = dv->env;
-    f32 gain = dv->vel * T->cal;
+    f32 hpf_s = dv->hpf_s, env = dv->env, gain = dv->vel * T->cal;
+    f32 sw = wave_k < 0.06f ? 1.0f : wave_k > 0.94f ? 0.0f : 1.0f - wave_k;
+    f32 fw = 1.0f - sw;
     Svf f;
-    int i;
+    int i, k;
 
+    for (k = 0; k < 4; k++) {
+        dt[k] = clampf(mtof(base_p + dv->semi[k] + d_sp * DET_M[k]) * isr, 0.0001f, 0.44f);
+        ph[k] = dv->ph[k];
+    }
     if (!gate && dv->stage != 0u && dv->stage != 3u) dv->stage = 3u;
     else if (gate && dv->stage == 3u) dv->stage = 2u;
 
     f.g = g0; f.k = k_svf; f.a1 = a1_0; f.a2 = a2_0; f.a3 = a3_0;
     for (i = 0; i < CTRL; i++) {
-        f32 o0, o1, o2, o3, x, lp, bp, y;
+        f32 x = 0.0f, lp, bp, y;
+        f32 idx = (fw > 0.99f ? 0.16f + 0.24f * stab_e : 0.14f + 0.22f * stab_e);
         if (dv->stage == 1u) {
             env += dv->att;
             if (env >= 1.0f) { env = 1.0f; dv->stage = 2u; }
@@ -815,24 +813,15 @@ SMALL static void syn_render_dub(SynVoice *sv, const SynTrack *T, f32 pitch, int
         } else {
             env = 0.0f;
         }
-        p0 += dt0; if (p0 >= 1.0f) p0 -= 1.0f;
-        p1 += dt1; if (p1 >= 1.0f) p1 -= 1.0f;
-        p2 += dt2; if (p2 >= 1.0f) p2 -= 1.0f;
-        p3 += dt3; if (p3 >= 1.0f) p3 -= 1.0f;
-        if (wave_k < 0.06f) {
-            o0 = saw_bl(p0, dt0); o1 = saw_bl(p1, dt1); o2 = saw_bl(p2, dt2); o3 = saw_bl(p3, dt3);
-        } else if (wave_k > 0.94f) {
-            f32 idx = 0.16f + 0.24f * stab_e;
-            o0 = tsin(p0 + idx * tsin(p0 * 2.0f)); o1 = tsin(p1 + idx * tsin(p1 * 2.0f));
-            o2 = tsin(p2 + idx * tsin(p2 * 2.0f)); o3 = tsin(p3 + idx * tsin(p3 * 2.0f));
-        } else {
-            f32 sw = 1.0f - wave_k, idx = 0.14f + 0.22f * stab_e;
-            o0 = saw_bl(p0, dt0) * sw + tsin(p0 + idx * tsin(p0 * 2.0f)) * wave_k;
-            o1 = saw_bl(p1, dt1) * sw + tsin(p1 + idx * tsin(p1 * 2.0f)) * wave_k;
-            o2 = saw_bl(p2, dt2) * sw + tsin(p2 + idx * tsin(p2 * 2.0f)) * wave_k;
-            o3 = saw_bl(p3, dt3) * sw + tsin(p3 + idx * tsin(p3 * 2.0f)) * wave_k;
+        for (k = 0; k < 4; k++) {
+            f32 p = ph[k] + dt[k], o = 0.0f;
+            if (p >= 1.0f) p -= 1.0f;
+            ph[k] = p;
+            if (sw > 0.0f) o += saw_bl(p, dt[k]) * sw;
+            if (fw > 0.0f) o += tsin(p + idx * tsin(p * 2.0f)) * fw;
+            x += o * EXT_W[k];
         }
-        x = (o0 * 0.92f + o1 * 0.96f + o2 * 1.00f + o3 * 1.06f) * 0.27f;
+        x *= 0.27f;
         hpf_s += (x - hpf_s) * hpf_k;
         x -= hpf_s;
         f.a1 += da1; f.a2 += da2; f.a3 += da3;
@@ -845,7 +834,7 @@ SMALL static void syn_render_dub(SynVoice *sv, const SynTrack *T, f32 pitch, int
     if (absf(st0[1]) < 1.0e-7f) st0[1] = 0.0f;
     if (absf(hpf_s) < 1.0e-7f) hpf_s = 0.0f;
     if (stab_e < 1.0e-5f) stab_e = 0.0f;
-    dv->ph[0] = p0; dv->ph[1] = p1; dv->ph[2] = p2; dv->ph[3] = p3;
+    for (k = 0; k < 4; k++) dv->ph[k] = ph[k];
     dv->st[0] = st0[0]; dv->st[1] = st0[1];
     dv->stab_e = stab_e; dv->g_prev = g_tgt; dv->hpf_s = hpf_s; dv->env = env;
 }

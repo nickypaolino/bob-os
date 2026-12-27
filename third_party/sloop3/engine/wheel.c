@@ -84,6 +84,7 @@ GB_HOT static void wheel_rotor_fast(int t)
 }
 #endif
 
+#if !defined(WHEEL_FAST_SIN) || !WHEEL_FAST_SIN
 GB_SMALL static void wheel_block(const gb_patch *p, int t, float beat)
 {
     (void)beat;
@@ -101,6 +102,7 @@ GB_SMALL static void wheel_block(const gb_patch *p, int t, float beat)
     T->rwet = gb_flush(T->rwet + ((rot ? 1.0f : 0.0f) - T->rwet) * gb_minf((float)GB_BLOCK / (0.025f * GB_SR), 1.0f));
     for (int k = 0; k < 2; k++) { T->am[k] = 1.0f - T->rwet * (1.0f - T->am[k]); T->fm[k] *= T->rwet; }
 }
+#endif
 
 GB_SMALL static void wheel_start(gb_voice *v, const gb_patch *p, int fresh)
 {
@@ -234,5 +236,5 @@ GB_HOT static int wheel_render(gb_voice *v, const gb_patch *p, const gb_mod *m, 
 #if !defined(SYN_NO_SPREAD) || !SYN_NO_SPREAD
 const gb_engine gb_eng_wheel = { "WHEEL", ED, 0, 0, wheel_start, wheel_render, 0, wheel_spread, wheel_block };
 #else
-const gb_engine gb_eng_wheel = { "WHEEL", ED, 0, 0, wheel_start, wheel_render, 0, 0, wheel_block };
+const gb_engine gb_eng_wheel = { "WHEEL", ED, 0, 0, wheel_start, wheel_render, 0, 0, 0 };
 #endif

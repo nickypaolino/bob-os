@@ -149,7 +149,7 @@ static const int8_t SCW_TRIM[SCW_COUNT] = {
 };
 
 /* Runs strictly on Core 0 inside voice_on_part(): seeks ADPCM via checkpoints & primes srr_phase = 1.0f */
-static void dtsmp_note(Voice *v, const Blk *b)
+static SMALL void dtsmp_note(Voice *v, const Blk *b)
 {
     int sid = (b->algo >= 0 && b->algo < (int)SMP_COUNT) ? b->algo : 0;
     if (!adpcm_ram_ready)
@@ -251,7 +251,7 @@ static void dtsmp_note(Voice *v, const Blk *b)
 
 /* Core-0 per-CTRL-block prefetch (runs BEFORE c2_run()): populates VJob SRAM buffers so Core 2
  * never touches XIP Flash! */
-void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
+SMALL void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
 {
     int sid = (v->sample < SMP_COUNT) ? (int)v->sample : 0;
     f32 tune = dtsmp_tune_st(b->k[0]);

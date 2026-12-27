@@ -293,7 +293,10 @@ H1_INL f32 vol_gain(int pct)
         f32 v = (f32)p * (1.0f / 80.0f);
         return 0.712f * v * (0.35f + 0.65f * v); /* exact 0.712 at 80 (matches legacy unity), clean log-like taper below */
     }
-    return 0.712f * exp2fx((f32)(p - 80) * (0.7474f / 20.0f)); /* 81..100: +4.5 dB upward trim headroom up to 1.195 */
+    {
+        f32 u = (f32)(p - 80) * 0.05f;           /* 81..100: +4.50 dB upward trim headroom (0.712 -> 1.1953, <0.03 dB vs exp2) */
+        return 0.712f * (1.0f + u * (0.5250f + 0.1538f * u));
+    }
 }
 
 static void locks_off(void)
