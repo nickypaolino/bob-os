@@ -274,17 +274,17 @@ int main(int argc, char **argv)
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active() && h1_page() == PG_HOME,
           "SEQ from SEQ->FLTR lands on GRID (never EUCLID)");
-    /* 8c. From AMP opened while on EUCLID */
+    /* 8c. From AMP opened while on CHAIN (Patterns: SEQ 2-tap GRID <-> PAT) */
     tap_btn(H1_BTN_SEQ);
-    CHECK(ui_seq_mode() == UISQ_EUCLID, "SEQ tap while on GRID enters EUCLID");
+    CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ tap while on GRID enters CHAIN/Patterns");
     tap_btn(H1_BTN_ENV); tap_btn(H1_BTN_ENV);
-    CHECK(h1_page() == PG_ENV && ui_seq_away(), "ENVx2 from EUCLID opens AMP away");
+    CHECK(h1_page() == PG_ENV && ui_seq_away(), "ENVx2 from CHAIN opens AMP away");
     tap_btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_active() && h1_page() == PG_HOME,
-          "SEQ from EUCLID->AMP resets cleanly to GRID");
+          "SEQ from CHAIN->AMP resets cleanly to GRID");
     /* 8d. From LFO opened while on CHAIN (Patterns) */
-    tap_btn(H1_BTN_SEQ); tap_btn(H1_BTN_SEQ);
-    CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQx2 while on GRID enters CHAIN/Patterns");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ while on GRID enters CHAIN/Patterns");
     tap_btn(H1_BTN_LFO);
     CHECK(h1_page() == PG_LFO && ui_seq_away(), "LFO from CHAIN opens LFO away");
     tap_btn(H1_BTN_SEQ);
@@ -938,11 +938,10 @@ int main(int argc, char **argv)
     }
     tap_btn(H1_BTN_HOME);
 
-    /* 16d. M4.3 PATTERNS Hold SEQ + W2/W3 chain builder (SEQ: GRID -> EUCLID -> PATTERNS!) */
+    /* 16d. M4.3 PATTERNS Hold SEQ + W2/W3 chain builder (SEQ: GRID -> PATTERNS!) */
     tap_btn(H1_BTN_SEQ);
     tap_btn(H1_BTN_SEQ);
-    tap_btn(H1_BTN_SEQ);
-    CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ cycle GRID -> EUCLID -> PATTERNS");
+    CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ cycle GRID -> PATTERNS");
     h1_button(H1_BTN_SEQ, 1); step_ms(16);
     tap_key(WKEY[1]); tap_key(WKEY[2]);
     h1_button(H1_BTN_SEQ, 0); step_ms(16);

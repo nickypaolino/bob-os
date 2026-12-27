@@ -75,8 +75,8 @@ static void compose(int n)
         uint8_t k[4];
         SeqStep *s;
         k[0] = (uint8_t)(n * 7 % 100); k[1] = (uint8_t)(p * 20); k[2] = 3; k[3] = 100;
-        seq_euclid_apply(w, (uint8_t)p, 0, 0, (uint8_t)(3 + n + p), 16, 0, 100, 0);
-        seq_euclid_apply(w, (uint8_t)p, 3, 0, (uint8_t)(2 + (n + p) % 5), 32, 1, 90, 48);
+        seq_tb3po_new(w, (uint8_t)p, 0, (uint32_t)(3 + n + p));
+        seq_tb3po_new(w, (uint8_t)p, 3, (uint32_t)(17 + n + p));
         seq_lock_set(w, 3, 0, 1, (uint8_t)(10 + n));
         seq_lock_set(w, 3, 0, 2, 100);
         seq_lock_set(w, 5, 63, 0, (uint8_t)p);    /* (a lock-only trig) */
@@ -132,10 +132,10 @@ static uint64_t song(void)
                 if (k)
                     h = mix(mix(h, &l, sizeof l), k, 4);
             }
-            for (l = 0; l < SQ_NLANE; l++) {
-                const SeqEuc *e = seq_euclid_state((uint8_t)p, (uint8_t)t, (uint8_t)l);
-                if (e->pulses)
-                    h = mix(h, e, sizeof *e);
+            {
+                const SeqTb3po *tb = seq_tb3po_get((uint8_t)p, (uint8_t)t);
+                if (tb)
+                    h = mix(h, tb, sizeof *tb);
             }
         }
     }
@@ -282,8 +282,8 @@ int main(void)
             seq_lock_set(w, (uint8_t)(n / 32), (uint8_t)(n / 4 % 8), (uint8_t)(n % 4), 50);
         for (n = 0; n < SQ_NSOUND; n++)
             seq_sound_mut(w, (uint8_t)(n / 12), (uint8_t)(n % 12), kn);
-        for (n = 0; n < 40; n++)
-            seq_euclid_apply(w, (uint8_t)i, (uint8_t)(n / 12), (uint8_t)(n % 12), 8, 16, 0, 100, 60);
+        for (n = 0; n < SQ_NTRK; n++)
+            seq_tb3po_new(w, (uint8_t)i, (uint8_t)n, (uint32_t)(100 + i * 8 + n));
         seq_commit_pat((uint8_t)i);
     }
     k = seq_song_save(0);

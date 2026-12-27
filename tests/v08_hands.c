@@ -34,7 +34,7 @@ static void turn(int e, int d) { int i; for (i = 0; i < (d < 0 ? -d : d); i++) {
 static void boot(int pat)                                /* HOME, SEQ three times, the pattern's key, SEQ: its steps */
 {
     h1_init(44118); go(300);
-    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[pat]); btn(H1_BTN_SEQ);
+    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[pat]); btn(H1_BTN_SEQ);
     CHECK(ui_seq_mode() == UISQ_GRID && ui_seq_pat() == pat, "the steps of pattern %c are on the screen", 'A' + pat);
 }
 static int sounding(int trk, int gated)

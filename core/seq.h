@@ -86,12 +86,19 @@ typedef struct SeqLockEntry {
     uint8_t retrig;          /* 0 = off; bits 0..2 rate (1/8..1/64), bits 3..5 count (1..8), bits 6..7 vel slope */
 } SeqLockEntry;              /* 12 bytes exact */
 
-typedef struct SeqEuc {
-    uint8_t pulses;          /* 0..64 */
-    uint8_t steps;           /* 1..64 */
-    uint8_t rot;             /* 0..63 */
-    uint8_t prob;            /* 0..100 */
-} SeqEuc;
+#define SQ_TB3PO_NSCALES 6
+
+typedef struct SeqTb3po {
+    uint8_t  density;        /* 0..100 % */
+    uint8_t  accent;         /* 0..100 % */
+    uint8_t  slide;          /* 0..100 % */
+    uint8_t  oct_range;      /* 1..3 */
+    uint8_t  root;           /* 0 = C .. 11 = B */
+    uint8_t  scale;          /* 0..SQ_TB3PO_NSCALES-1 */
+    uint8_t  base_oct;       /* 0..4 (1 = root 24+root) */
+    uint8_t  mutate_bars;    /* 0 = OFF, 1..16 = bars */
+    uint32_t seed;           /* 1..0xFFFF */
+} SeqTb3po;
 
 typedef struct SeqStep {
     uint8_t  notes[SQ_NPOLY]; /* 0 = empty, 1..128 = MIDI+1 */
@@ -197,13 +204,14 @@ void                seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
 int                 seq_inst_is_drum(int inst);
 void                seq_seed_rng(uint32_t seed);
 
-/* Euclid generator (per-track) */
-uint64_t       seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot);
-int            seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane);
-const SeqEuc  *seq_euclid_state(uint8_t pat_idx, uint8_t trk, uint8_t lane);
-void           seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t lane,
-                                uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
-                                uint8_t note);
+/* TB-3PO bassline generator (per-pattern, per-track) */
+extern const char *const TB3PO_SCALE_NAMES[SQ_TB3PO_NSCALES];
+const SeqTb3po *seq_tb3po_get(uint8_t pat_idx, uint8_t trk);
+uint32_t        seq_tb3po_get_rng(uint8_t pat_idx, uint8_t trk);
+void            seq_tb3po_set_cfg(uint8_t pat_idx, uint8_t trk, const SeqTb3po *cfg, uint32_t rng);
+void            seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk);
+void            seq_tb3po_new(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint32_t entropy);
+void            seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk);
 
 /* Pattern chaining, copy/paste, and undo */
 void     seq_chain_clear(SeqChain *ch, uint8_t pat_idx);
@@ -227,7 +235,7 @@ uint32_t seq_edit_gen(void);
 #define SQ_STORE_OBJS   8u
 #define SQ_PART_MAX     3584u
 #define SQ_SONG_MAGIC   0x38533148u
-#define SQ_SONG_VER     21u
+#define SQ_SONG_VER     22u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);

@@ -1,6 +1,6 @@
 1A VOL:0 SPK ?stop
 1B GLO GLO GLO GLO GLO ?stop
-1C SEQ SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?loud
+1C SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?loud
 2A W2 WAIT:2300 ?play:B ?loud
 2B W4 WAIT:2300 ?play:D ?loud
 2C HOME SEL SOLO:5 ?solos:16 SOLO:5 ?all ?loud
@@ -15,10 +15,10 @@
 3C BK8 ARP K1+1 ?arp:1 PLAY WAIT:1000 ?play:D ?hears:8
 3D PRESS:3,5,7 WAIT:4000 ?loud LIFT:3,5,7 WAIT:4000 ?hears:8 ?play:D
 3E K1<OFF ?arp:0 HOME BK11 ?chrmoff PLAY ?stop
-4A VOL:0 ?stop HP SEQ SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud
+4A VOL:0 ?stop HP SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud
 4B HOME SEL MUTE:2,3,4,6,7,8 WAIT:2500 ?only:1,5 ?pump:0 ?loud
 4C HOME FX FX K3>100% WAIT:2000 ?rumble:100 ?loud
 4D HOME FX W1 ?pump:80 HOME SEL ?loud ?only:1,5
 4E MUTE:2,3,4,6,7,8 WAIT:2500 ?all ?loud PLAY VOL:0 ?stop SPK
-5A DOWN:GLO EDIT UP:GLO ?perf:1 SEQ SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?pump:80 ?rumble:100 ?loud
+5A DOWN:GLO EDIT UP:GLO ?perf:1 SEQ SEQ ?mode:5 W4 PLAY WAIT:3000 ?play:D VOL:500 ?pump:80 ?rumble:100 ?loud
 5B PLAY ?stop DOWN:GLO EDIT UP:GLO ?perf:0

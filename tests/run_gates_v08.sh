@@ -30,13 +30,13 @@ echo "PASS: zero bare <math.h>/libm calls, zero ROM-alias constants, zero unsupp
 echo "== [2/6] Strict Host Build (-Wall -Wextra -Wdouble-promotion -Wshadow -Werror=cast-align) =="
 tools/build_host.sh
 
-echo "== [3/6] V08 Unit Gates (ASan + UBSan): v08_dtsmp, v08_migrate, v08_ux, v08_flash1, v08_drums, v08_sheet, v08_juno, v08_guard, v08_fit, v08_bass, v08_space, v08_sound, v08_hands, v08_nick, v08_press =="
+echo "== [3/6] V08 Unit Gates (ASan + UBSan): v08_dtsmp, v08_migrate, v08_ux, v08_flash1, v08_drums, v08_sheet, v08_juno, v08_guard, v08_fit, v08_bass, v08_synth, v08_tb3po, v08_space, v08_sound, v08_hands, v08_nick, v08_press =="
 export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
 # the core once, a job a file; then each test
 rm -rf "$B/obj"; mkdir -p "$B/obj"
 jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 ls core/*.c | CC="$CC" SAN="$SAN" B="$B" xargs -P "$jobs" -n 1 sh -c '$CC $SAN -c "$0" -o "$B/obj/$(basename "$0" .c).o"'
-for t in v08_migrate v08_ux v08_flash1 v08_drums v08_sheet v08_juno v08_guard v08_fit v08_bass v08_synth v08_cal_probe v08_space v08_sound v08_hands v08_nick v08_press; do
+for t in v08_migrate v08_ux v08_flash1 v08_drums v08_sheet v08_juno v08_guard v08_fit v08_bass v08_synth v08_tb3po v08_cal_probe v08_space v08_sound v08_hands v08_nick v08_press; do
     $CC $SAN "$B"/obj/*.o tests/$t.c -o "$B/$t" -lm &
 done
 # (the ADPCM player waits for Nick's samples: tested with the old hits, tests/smp_rom)
@@ -57,6 +57,7 @@ wait
 "$B/v08_nick"
 "$B/v08_bass"
 "$B/v08_synth"
+"$B/v08_tb3po"
 "$B/v08_cal_probe" --check > "$B/cal_probe.log" || { tail -n 25 "$B/cal_probe.log"; exit 1; }
 tail -n 10 "$B/cal_probe.log"
 "$B/v08_press" tests/v08_press.txt
@@ -71,6 +72,7 @@ tail -n 10 "$B/cal_probe.log"
 "$B/v08_press" tests/v08_press_wave2b.txt
 "$B/v08_press" tests/v08_press_sprint5.txt
 "$B/v08_press" tests/v08_press_sprint6.txt
+"$B/v08_press" tests/v08_press_sprint7.txt
 
 echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
 python3 - "$PNG_DIR" <<'PY'

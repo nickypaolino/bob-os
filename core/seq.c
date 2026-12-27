@@ -9,6 +9,11 @@
 #include "internal.h"
 #include "reverb.h"
 #include "mach_synth.h"
+#define TB3PO_ATTR SMALL
+#define rng_f tb3po_rng_f
+#include "../third_party/x0x/tb3po.c"
+#undef rng_f
+_Static_assert(sizeof(SeqTb3po) == sizeof(tb3po_cfg_t), "SeqTb3po matches tb3po_cfg_t");
 
 static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
     192, /* SQ_SPD_1_8 */
@@ -32,10 +37,11 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_JUNO,      0, 82},                     /* A68 SYNTH PAD */
 };
 
-/* 5-slot atomic pattern pool + undo + Euclid (per-track: 4 * 8 * 4 = 128 B!) */
-static SeqPat   pat_pool[SQ_NPAT + 1] H1_POOL;
-static SeqPat   undo_pat H1_POOL;
-static SeqEuc   euc_ui[SQ_NPAT][SQ_NTRK];
+/* 5-slot atomic pattern pool + undo + TB-3PO per-(pat,trk) state */
+static SeqPat      pat_pool[SQ_NPAT + 1] H1_POOL;
+static SeqPat      undo_pat H1_POOL;
+static tb3po_cfg_t tb3po_ui[SQ_NPAT][SQ_NTRK];
+static uint32_t    tb3po_rng[SQ_NPAT][SQ_NTRK];
 static SeqChain chain_buf[2];
 static SeqChain chain_work;
 
@@ -376,10 +382,8 @@ SMALL void seq_init(void)
 
     for (p = 0; p < SQ_NPAT; p++)
         for (t = 0; t < SQ_NTRK; t++) {
-            euc_ui[p][t].pulses = 0;
-            euc_ui[p][t].steps = 16;
-            euc_ui[p][t].rot = 0;
-            euc_ui[p][t].prob = 100;
+            tb3po_defaults(&tb3po_ui[p][t], 0xBEEFu);
+            tb3po_rng[p][t] = 0u;
         }
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
@@ -718,76 +722,112 @@ SMALL void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
     if (pat->step_used > 0) pat->step_used--;
 }
 
-/* ---- Euclid generator (per-track) ----------------------------------------------------- */
-SMALL uint64_t seq_euclid_mask(uint8_t pulses, uint8_t steps, uint8_t rot)
+/* ---- TB-3PO bassline generator (per-pattern, per-track) ------------------------------- */
+SMALL const SeqTb3po *seq_tb3po_get(uint8_t pat_idx, uint8_t trk)
 {
-    uint64_t m = 0ull;
-    uint32_t i;
-    if (steps < 1u) steps = 1u;
-    if (steps > SQ_NSTEP) steps = SQ_NSTEP;
-    if (pulses > steps) pulses = steps;
-    if (pulses == 0u) return 0ull;
-    rot = (uint8_t)(rot % steps);
-    for (i = 0u; i < steps; i++)
-        if (((i * pulses) % steps) < pulses)
-            m |= (1ull << ((i + rot) % steps));
-    return m;
-}
-
-SMALL int seq_euclid_has_existing(const SeqPat *pat, uint8_t trk, uint8_t lane)
-{
-    int s;
-    (void)lane;
-    if (!pat || trk >= SQ_NTRK) return 0;
-    for (s = 0; s < SQ_NSTEP; s++) {
-        const SeqStep *stp = seq_step_get(pat, trk, (uint8_t)s);
-        if (stp && (stp->flags & SQF_NOTE)) return 1;
-    }
-    return 0;
-}
-
-SMALL const SeqEuc *seq_euclid_state(uint8_t pat_idx, uint8_t trk, uint8_t lane)
-{
-    (void)lane;
     if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return 0;
-    return &euc_ui[pat_idx][trk];
+    return (const SeqTb3po *)&tb3po_ui[pat_idx][trk];
 }
 
-SMALL void seq_euclid_apply(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint8_t lane,
-                            uint8_t pulses, uint8_t steps, uint8_t rot, uint8_t prob,
-                            uint8_t note)
+SMALL uint32_t seq_tb3po_get_rng(uint8_t pat_idx, uint8_t trk)
 {
-    uint64_t mask;
-    int s, own;
-    (void)lane;
-    if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
-    if (steps < 1u) steps = 1u;
-    if (steps > SQ_NSTEP) steps = SQ_NSTEP;
-    if (pulses > steps) pulses = steps;
-    rot = (uint8_t)(rot % steps);
-    if (prob > 100u) prob = 100u;
-    mask = seq_euclid_mask(pulses, steps, rot);
-    own = euc_ui[pat_idx][trk].pulses ? euc_ui[pat_idx][trk].steps : 0;
-    if (steps > own) own = steps;
-    euc_ui[pat_idx][trk].pulses = pulses;
-    euc_ui[pat_idx][trk].steps = steps;
-    euc_ui[pat_idx][trk].rot = rot;
-    euc_ui[pat_idx][trk].prob = prob;
-    for (s = 0; s < own; s++) {
+    if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return 0u;
+    return tb3po_rng[pat_idx][trk];
+}
+
+SMALL void seq_tb3po_set_cfg(uint8_t pat_idx, uint8_t trk, const SeqTb3po *cfg, uint32_t rng)
+{
+    tb3po_cfg_t *g;
+    if (!cfg || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
+    g = &tb3po_ui[pat_idx][trk];
+    g->density     = (uint8_t)iclamp(cfg->density, 0, 100);
+    g->accent      = (uint8_t)iclamp(cfg->accent, 0, 100);
+    g->slide       = (uint8_t)iclamp(cfg->slide, 0, 100);
+    g->oct_range   = (uint8_t)iclamp(cfg->oct_range, 1, 3);
+    g->root        = (uint8_t)(cfg->root % 12u);
+    g->scale       = (uint8_t)(cfg->scale < TB3PO_NSCALES ? cfg->scale : 0u);
+    g->base_oct    = (uint8_t)iclamp(cfg->base_oct, 0, 4);
+    g->mutate_bars = (uint8_t)iclamp(cfg->mutate_bars, 0, 16);
+    g->seed        = (cfg->seed & 0xFFFFu) ? (cfg->seed & 0xFFFFu) : 0xBEEFu;
+    tb3po_rng[pat_idx][trk] = rng;
+}
+
+SMALL static void tb3po_apply_part(SeqPat *pat, uint8_t trk, const tb3po_part_t *b)
+{
+    int s, len;
+    if (!pat || trk >= SQ_NTRK) return;
+    len = pat->trk[trk].len ? (int)pat->trk[trk].len : 16;
+    if (len > SQ_NSTEP) len = SQ_NSTEP;
+    for (s = 0; s < len; s++) {
         const SeqStep *cur = seq_step_get(pat, trk, (uint8_t)s);
         if (!cur || (cur->flags & SQF_NOTE) || !(cur->flags & SQF_LOCK))
             seq_step_clear(pat, trk, (uint8_t)s);
-        if (s < steps && (((mask >> s) & 1ull) != 0ull)) {
-            SeqStep *stp = seq_step_get_mut(pat, trk, (uint8_t)s);
-            if (!stp) continue;
-            stp->flags = SQF_NOTE;
-            stp->notes[1] = stp->notes[2] = stp->notes[3] = 0;
-            stp->notes[0] = (uint8_t)((note < 128u ? note : 60u) + 1u);
-            stp->vel = 127;
-            stp->len = 4;
-            stp->cond = prob < 100u ? SQC_PROB(prob) : SQC_ALWAYS;
+    }
+    for (s = 0; s < len; s++) {
+        int prev = (s + len - 1) % len;
+        int sl_in = (b->step[prev].flags & TB3PO_SLIDE) != 0u && tb3po_gate(&b->step[prev]) != TB3PO_REST;
+        int acc = (b->step[s].flags & TB3PO_ACCENT) != 0u;
+        SeqStep *stp;
+        if (tb3po_gate(&b->step[s]) == TB3PO_REST) continue;
+        stp = seq_step_get_mut(pat, trk, (uint8_t)s);
+        if (!stp) continue;
+        stp->flags = (uint8_t)(SQF_NOTE | (acc ? SQF_ACC : 0u) | (sl_in ? SQF_SLIDE : 0u));
+        stp->notes[1] = stp->notes[2] = stp->notes[3] = 0;
+        stp->notes[0] = (uint8_t)(iclamp((int)b->step[s].note, 0, 127) + 1);
+        stp->vel = acc ? 127u : 96u;
+        stp->len = 4u;
+        stp->cond = SQC_ALWAYS;
+    }
+}
+
+SMALL void seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
+{
+    tb3po_part_t b;
+    int len;
+    if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
+    len = pat->trk[trk].len ? (int)pat->trk[trk].len : 16;
+    b.len = (uint8_t)iclamp(len, 1, SQ_NSTEP);
+    b.gen = tb3po_ui[pat_idx][trk];
+    tb3po_generate(&b);
+    tb3po_rng[pat_idx][trk] = 0u;
+    tb3po_apply_part(pat, trk, &b);
+}
+
+SMALL void seq_tb3po_new(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint32_t entropy)
+{
+    uint32_t s;
+    if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
+    s = tb3po_new_seed(entropy ^ tb3po_ui[pat_idx][trk].seed) & 0xFFFFu;
+    tb3po_ui[pat_idx][trk].seed = s ? s : 1u;
+    seq_tb3po_generate(pat, pat_idx, trk);
+}
+
+SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
+{
+    tb3po_part_t b;
+    int s, len;
+    if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
+    len = pat->trk[trk].len ? (int)pat->trk[trk].len : 16;
+    if (len > SQ_NSTEP) len = SQ_NSTEP;
+    zero_bytes(&b, (uint32_t)sizeof(b));
+    b.len = (uint8_t)iclamp(len, 1, SQ_NSTEP);
+    b.gen = tb3po_ui[pat_idx][trk];
+    for (s = 0; s < len; s++) {
+        const SeqStep *cur = seq_step_get(pat, trk, (uint8_t)s);
+        const SeqStep *nx = seq_step_get(pat, trk, (uint8_t)((s + 1) % len));
+        int sl_out = nx && (nx->flags & (SQF_NOTE | SQF_SLIDE)) == (SQF_NOTE | SQF_SLIDE);
+        if (cur && (cur->flags & SQF_NOTE) && cur->notes[0]) {
+            b.step[s].note = (uint8_t)(cur->notes[0] - 1u);
+            b.step[s].flags = (uint8_t)(TB3PO_NOTE |
+                                        ((cur->flags & SQF_ACC) ? TB3PO_ACCENT : 0u) |
+                                        (sl_out ? TB3PO_SLIDE : 0u));
+        } else {
+            b.step[s].note = (uint8_t)iclamp(12 * (b.gen.base_oct + 1) + b.gen.root, 0, 127);
+            b.step[s].flags = TB3PO_REST;
         }
     }
+    tb3po_mutate(&b, &tb3po_rng[pat_idx][trk]);
+    tb3po_apply_part(pat, trk, &b);
 }
 
 /* ---- Chain, Copy/Paste, Undo ---------------------------------------------------------- */
@@ -969,9 +1009,9 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)
 #define SONG_TRK_V12 29           /* 12 track fields + 17 TrackStrip */
 #define SONG_STEP_V11 14
 #define SONG_STEP_V12 10          /* grouped by track: step, flags, notes[4], vel, len, micro, cond */
-#define SONG_EUC_V12 8            /* 1 Euclid per track */
-#define SONG_LOCK_BUDGET 820u     /* sparse lock payload budget per pattern */
-#define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_EUC_V12 * 5u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
+#define SONG_TB3PO_V22 8          /* 1 TB-3PO config per track (11 B sparse) */
+#define SONG_LOCK_BUDGET 772u     /* sparse lock payload budget per pattern */
+#define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_TB3PO_V22 * 11u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
 typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX + 4u + RVB_SAVE_N <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
@@ -1030,10 +1070,16 @@ SMALL static uint8_t *enc_pat_v12(uint8_t *d, int p)
 
     count = d++;
     for (t = 0, n = 0; t < SQ_NTRK; t++) {
-        const SeqEuc *e = &euc_ui[p][t];
-        if (e->pulses) {
+        const tb3po_cfg_t *g = &tb3po_ui[p][t];
+        if (g->density != 70u || g->accent != 40u || g->slide != 25u || g->oct_range != 2u ||
+            g->root != 9u || g->scale != 0u || g->base_oct != 1u || g->mutate_bars != 0u ||
+            (g->seed & 0xFFFFu) != 0xBEEFu) {
+            uint16_t sd = (uint16_t)((g->seed & 0xFFFFu) ? (g->seed & 0xFFFFu) : 0xBEEFu);
             *d++ = (uint8_t)t;
-            *d++ = e->pulses; *d++ = e->steps; *d++ = e->rot; *d++ = e->prob;
+            *d++ = g->density;     *d++ = g->accent;   *d++ = g->slide;    *d++ = g->oct_range;
+            *d++ = g->root;        *d++ = g->scale;    *d++ = g->base_oct; *d++ = g->mutate_bars;
+            *d++ = (uint8_t)(sd & 0xFFu);
+            *d++ = (uint8_t)(sd >> 8);
             n++;
         }
     }
@@ -1099,8 +1145,8 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
         pat->swing = d[1];
         pat->choke_flags = d[2];
         for (t = 0; t < SQ_NTRK; t++) {
-            euc_ui[p][t].pulses = 0; euc_ui[p][t].steps = 16;
-            euc_ui[p][t].rot = 0; euc_ui[p][t].prob = 100;
+            tb3po_defaults(&tb3po_ui[p][t], 0xBEEFu);
+            tb3po_rng[p][t] = 0u;
         }
     }
     d += 3;
@@ -1121,14 +1167,20 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
         }
     }
     n = *d++;
-    if (n > SONG_EUC_V12 || end - d < n * 5 + SQ_NTRK)
+    if (n > SONG_TB3PO_V22 || end - d < n * 11 + SQ_NTRK)
         return 0;
-    for (i = 0; i < n; i++, d += 5) {
-        if (d[0] >= SQ_NTRK || d[1] > SQ_NSTEP || d[2] < 1 || d[2] > SQ_NSTEP || d[3] >= SQ_NSTEP || d[4] > 100)
+    for (i = 0; i < n; i++, d += 11) {
+        if (d[0] >= SQ_NTRK || d[1] > 100 || d[2] > 100 || d[3] > 100 ||
+            d[4] < 1 || d[4] > 3 || d[5] >= 12 || d[6] >= TB3PO_NSCALES ||
+            d[7] > 4 || d[8] > 16)
             return 0;
         if (apply) {
-            euc_ui[p][d[0]].pulses = d[1]; euc_ui[p][d[0]].steps = d[2];
-            euc_ui[p][d[0]].rot = d[3]; euc_ui[p][d[0]].prob = d[4];
+            tb3po_cfg_t *g = &tb3po_ui[p][d[0]];
+            uint16_t sd = (uint16_t)((uint16_t)d[9] | ((uint16_t)d[10] << 8));
+            g->density = d[1]; g->accent = d[2]; g->slide = d[3]; g->oct_range = d[4];
+            g->root = d[5]; g->scale = d[6]; g->base_oct = d[7]; g->mutate_bars = d[8];
+            g->seed = sd ? (uint32_t)sd : 0xBEEFu;
+            tb3po_rng[p][d[0]] = 0u;
         }
     }
     for (t = 0; t < SQ_NTRK; t++) {

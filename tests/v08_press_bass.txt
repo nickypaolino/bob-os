@@ -8,9 +8,9 @@
 2F SEL BK6 HOLD:1 HOLD:16 ?all HOME
 3A VOL:0 ?stop HP BK6 ALGO:-6 ?sound:ROUND_808 VOL:300 HOLD:1
 3B ALGO:20 ?sound:MINI_WOBBLE HOLD:1
-3C SEQ SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C HOME FX FX ?rumble:0 ?under K3>100% WAIT:2000 ?rumble:100 ?rumbles:6 ?loud
+3C SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C HOME FX FX ?rumble:0 ?under K3>100% WAIT:2000 ?rumble:100 ?rumbles:6 ?loud
 3D PLAY ?stop K3<0% VOL:0 SPK
-4A SEQ SEQ SEQ ?mode:5 W2 PLAY WAIT:3000 ?play:B VOL:500 ?loud ?hears:5 ?hears:6
+4A SEQ SEQ ?mode:5 W2 PLAY WAIT:3000 ?play:B VOL:500 ?loud ?hears:5 ?hears:6
 4B HOME SOLO:6 WAIT:3000 ?only:6 ?hears:6
 4C ALGO:3 ?play:B ?hears:6
 4D SOLO:6 WAIT:3000 ?all ?loud

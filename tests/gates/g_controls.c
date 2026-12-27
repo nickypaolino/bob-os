@@ -88,11 +88,11 @@ static void keys_without_rec(void)
 static void select_everywhere(void)
 {
     static const int PGB[5] = {H1_BTN_FX, H1_BTN_ENV, H1_BTN_LFO, H1_BTN_GLO, H1_BTN_ARP};
-    static const char *const SCR[8] = {"grid", "tracks", "sound", "side", "chain", "euclid", "trig", "song"};
+    static const char *const SCR[7] = {"grid", "tracks", "sound", "side", "chain", "trig", "song"};
     char item[48];
     int i, was;
 
-    for (i = 0; i < 8; i++) {
+    for (i = 0; i < 7; i++) {
         h1_init(SRATE);
         go(100);
         enter_plain();
@@ -100,9 +100,8 @@ static void select_everywhere(void)
         if (i == 2) tap_b(H1_BTN_EDIT);
         if (i == 3) { tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); }
         if (i == 4) { tap_b(H1_BTN_SEQ); go(80); }
-        if (i == 5) { press(H1_BTN_SEQ); tap_b(H1_BTN_ARP); rel(H1_BTN_SEQ); }
-        if (i == 6) { press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT); }
-        if (i == 7) tap_b(H1_BTN_SAVE);
+        if (i == 5) { press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT); }
+        if (i == 6) tap_b(H1_BTN_SAVE);
         was = pick_inst();
         h1_encoder(H1_ENC_PRESET, 1); go(3);
         snprintf(item, sizeof item, "presets_picks_the_track_and_leaves_instruments_on_%s", SCR[i]);

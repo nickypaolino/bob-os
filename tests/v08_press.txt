@@ -1,7 +1,7 @@
 1A VOL:0 SPK ?stop
 1B GLO GLO GLO GLO GLO ?stop
 1C DOWN:GLO EDIT UP:GLO ?perf:1
-2A HOME SEQ SEQ SEQ W4 PLAY WAIT:3000 ?play:D VOL:600 ?loud
+2A HOME SEQ SEQ W4 PLAY WAIT:3000 ?play:D VOL:600 ?loud
 2B HOME SEL SOLO:1 WAIT:200 ?only:1 ?loud ?play:D
 2C SOLO:5 WAIT:2500 ?only:5 ?loud
 2D HOME FX K2>KICK ?pump:0
@@ -11,7 +11,7 @@
 2H K1>OFF WAIT:500 ?filter:50 ?loud
 2I HOME SEL SOLO:5 WAIT:2500 ?all ?loud ?play:D
 2J BK5 SELECT-6 PLAY ?stop
-3A (PLAY) HOME SEQ SEQ SEQ W4 PLAY WAIT:3000 ?play:D ?loud
+3A (PLAY) HOME SEQ SEQ W4 PLAY WAIT:3000 ?play:D ?loud
 3B HOME FX FX FX ?pump:0 ?rumble:0 ?filter:50 FX ?page:13
 3C WAIT:3000 ?play:D ?loud
 3D HOME SEL BK2 K3>100 BK5 K3>100 BK8 K3>100 ?sends ?play:*
@@ -21,7 +21,7 @@
 3H K1<OFF HOME FX FX K3>100% WAIT:1500 PLAY WAIT:9000 ?stop ?silent ?asleep K3<0% ?rumble:0
 3I ?stop
 3J DOWN:GLO EDIT UP:GLO ?perf:0 ?stop
-4A (PLAY) VOL:0 ?stop HP HOME SEQ SEQ SEQ W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud
+4A (PLAY) VOL:0 ?stop HP HOME SEQ SEQ W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud
 4B HOME SEL BK2 K3>100 BK5 K3>100 BK8 K3>100 ?sends ?play:*
 4C HOME FX W1 ?pump:80 ?play:C
 4D W1 FX K3>100% HOME SEL MUTE:3,4,5,6,7,8 WAIT:2500 ?only:1,2 ?pump:0 ?loud
@@ -32,7 +32,7 @@
 4I K2+10 K3-10 K4+2 ?play:C ?loud
 4J ?play:C
 5A (PLAY) VOL:0 ?stop SPK HOME FX FX FX K1<OFF ?type:0 WAIT:9000 ?silent
-5B HOME SEQ SEQ SEQ W4 PLAY WAIT:3000 ?play:D VOL:600 ?loud
+5B HOME SEQ SEQ W4 PLAY WAIT:3000 ?play:D VOL:600 ?loud
 5C HOME SEL SOLO:1 WAIT:200 ?only:1 ?loud
 5D SEQ BK8 BK11 ?chrm:1 HOLD:1,3,5,7 ?held:8,4 ?steps:D
 5E BK11 HOME SEL SOLO:1 WAIT:2500 ?all ?play:D ?loud

@@ -6,7 +6,7 @@
 2D ALGO:1 ?sound:SAW+SINE HOLD:1 ALGO:-7 ?sound:WARM_SUB HOLD:1 ALGO:12 ?sound:SID_SAW HOLD:1 ALGO:-2 ?sound:GRIT_FM HOLD:1 ALGO:1 ?sound:SYNC_GRIND HOLD:1 ALGO:3 ?sound:LOW_SWARM HOLD:1 ALGO:-1 ?sound:SWARM_GRIND HOLD:1
 2E ALGO:-18 ?sound:303_SQUELCH
 2F VOL:0 SPK ?stop
-3A SEQ SEQ SEQ ?mode:5 W2 PLAY WAIT:3000 ?play:B VOL:500 ?loud ?hears:5 ?hears:6
+3A SEQ SEQ ?mode:5 W2 PLAY WAIT:3000 ?play:B VOL:500 ?loud ?hears:5 ?hears:6
 3B HOME BK5 ?sound:303_SAW_RAT ALGO:26 ?sound:ANALOG_SAW ALGO:7 ?sound:SWARM_GRIND ?hears:5 ?play:B
 3C DOWN:GLO EDIT UP:GLO ?perf:1 WAIT:3000 ?loud ?play:B
 3D ALGO:-1 ?sound:SID_SAW WAIT:3000 ?loud ?play:B

@@ -58,7 +58,7 @@ static double between(int pat, int rmb)
 static void start(int pat)
 {
     h1_init(44118); ms = 0; frac = 0; heard(300);
-    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[pat]); btn(H1_BTN_PLAY); heard(500);
+    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[pat]); btn(H1_BTN_PLAY); heard(500);
 }
 
 static int note_of(int trk)                      /* the note a held key keeps on the track, -1: none, -2: more than one */
@@ -74,7 +74,7 @@ static void up(int k) { h1_key(WK[k], 0); heard(60); }
 static void hands_on(int trk, int seq, int plays)
 {
     h1_init(44118); ms = 0; frac = 0; heard(300);
-    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[3]); btn(seq ? H1_BTN_SEQ : H1_BTN_HOME);
+    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[3]); btn(seq ? H1_BTN_SEQ : H1_BTN_HOME);
     key(BK[trk]); key(BK[10]); if (plays) btn(H1_BTN_PLAY); heard(300);
 }
 
@@ -145,7 +145,7 @@ int main(void)
     /* CHRM leaves the lights on: the steps, the tracks and the playhead, on the grid and on HOME (Nick: "it kills all lights") */
     { int home, k; uint32_t a[3], b[3], dark = 0, ph = 0;
       for (home = 0; home < 2; home++) {
-          h1_init(44118); heard(300); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[1]); btn(H1_BTN_SEQ); if (home) btn(H1_BTN_HOME);
+          h1_init(44118); heard(300); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[1]); btn(H1_BTN_SEQ); if (home) btn(H1_BTN_HOME);
           heard(300); a[0] = h1_key_leds(); a[1] = h1_key_leds_mid(); a[2] = h1_key_leds_hi();
           key(BK[10]); CHECK(st.chromatic, "CHRM is on"); heard(1500);
           b[0] = h1_key_leds(); b[1] = h1_key_leds_mid(); b[2] = h1_key_leds_hi();
@@ -197,7 +197,7 @@ int main(void)
         int n, on = 0, off = 0, shown = -1;
         start(0);
         p = seq_edit_pat(0); p->mlen = 64; seq_commit_pat(0);
-        btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); heard(150 + 330 * i);
+        btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); heard(150 + 330 * i);
         CHECK(ui_seq_mode() == UISQ_CHAIN && seq_cur_pat() == 0, "PATTERNS, A plays");
         h1_key(WK[1], 1); heard(20); h1_key(WK[1], 0); tk = seq_pat_pos_ticks();
         for (n = 0; n < 4000 && seq_cur_pat() == 0; n++) {

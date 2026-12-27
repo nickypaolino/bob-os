@@ -518,7 +518,7 @@ int main(int argc, char **argv)
             h1_init(44118);
             h1_speaker(0);
             h1_master(1000);
-            for (i2 = 0; i2 < 3; i2++) { h1_button(H1_BTN_SEQ, 1); h1_frame(20); h1_button(H1_BTN_SEQ, 0); h1_frame(20); }
+            for (i2 = 0; i2 < 2; i2++) { h1_button(H1_BTN_SEQ, 1); h1_frame(20); h1_button(H1_BTN_SEQ, 0); h1_frame(20); }
             h1_key(2, 1); h1_frame(20); h1_key(2, 0); h1_frame(20);
             p = (SeqPat *)seq_live_pat(1);
             if (mode == 4) seq_track_set_inst(p, 6, MACH_SYNTH, SYN_RHODES);

@@ -292,11 +292,11 @@ int main(void)
 
     /* 3. BK1..BK8 pick tracks on every screen, playing or not, and make no sound */
     for (p = 0; p < 2; p++) {
-        static const int PAGES[9][3] = {
+        static const int PAGES[8][3] = {
             {H1_BTN_HOME, 1, UISQ_NONE}, {H1_BTN_FX, 1, UISQ_SIDE}, {H1_BTN_FX, 2, UISQ_MASTER},
-            {H1_BTN_ENV, 1, UISQ_NONE}, {H1_BTN_LFO, 1, UISQ_NONE}, {H1_BTN_SEQ, 1, UISQ_GRID}, {H1_BTN_SEQ, 2, UISQ_EUCLID},
-            {H1_BTN_SEQ, 3, UISQ_CHAIN}, {H1_BTN_ARP, 1, UISQ_NONE}};
-        for (i = 0; i < 9; i++) {
+            {H1_BTN_ENV, 1, UISQ_NONE}, {H1_BTN_LFO, 1, UISQ_NONE}, {H1_BTN_SEQ, 1, UISQ_GRID},
+            {H1_BTN_SEQ, 2, UISQ_CHAIN}, {H1_BTN_ARP, 1, UISQ_NONE}};
+        for (i = 0; i < 8; i++) {
             fresh();
             if (p) btn(H1_BTN_PLAY);
             for (b = 0; b < PAGES[i][1]; b++) btn(PAGES[i][0]);

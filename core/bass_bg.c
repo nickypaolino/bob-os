@@ -28,7 +28,7 @@
 #endif
 #define AINL static inline
 #define REP4(...) { __VA_ARGS__ } i++;
-#define FAST SMALL
+#define FAST
 #define FAR(fn) fn
 #define FS 44100u
 #define CTL 32
@@ -37,13 +37,13 @@
 _Static_assert(CTL == CTRL, "Bigorna block size matches bobOS");
 
 /* Exact constant lookups for the 7 unmodulated Bigorna timing/detune tables (saves 3,584 B Flash, bit-exact on BG_PATCH[0..3]) */
-static uint32_t bg_t_aatk(int i) { return i == 4 ? 450u : i == 5 ? 694u : 21u; }
-static uint32_t bg_t_ahold(int i) { return i >= 127 ? 4294967295u : 42u; }
-static uint32_t bg_t_fdel(int i) { (void)i; return 0u; }
-static uint32_t bg_t_opatk(int i) { (void)i; return 0u; }
-static uint32_t bg_t_opdec(int i) { return i == 42 ? 3922312u : i == 78 ? 17997234u : 0u; }
-static uint32_t bg_t_dta(int i) { return i == 54 ? 137u : 0u; }
-static uint32_t bg_t_dtb(int i) { return i == 54 ? 164u : 0u; }
+static SMALL uint32_t bg_t_aatk(int i) { return i == 4 ? 450u : i == 5 ? 694u : 21u; }
+static SMALL uint32_t bg_t_ahold(int i) { return i >= 127 ? 4294967295u : 42u; }
+static SMALL uint32_t bg_t_fdel(int i) { (void)i; return 0u; }
+static SMALL uint32_t bg_t_opatk(int i) { (void)i; return 0u; }
+static SMALL uint32_t bg_t_opdec(int i) { return i == 42 ? 3922312u : i == 78 ? 17997234u : 0u; }
+static SMALL uint32_t bg_t_dta(int i) { return i == 54 ? 137u : 0u; }
+static SMALL uint32_t bg_t_dtb(int i) { return i == 54 ? 164u : 0u; }
 
 AINL void bg_zero(void *p, uint32_t n)
 {
@@ -221,8 +221,11 @@ __attribute__((noinline)) SMALL static void bg_turned(bg_state_t *s, int i, f32 
     case 0: s->snd.flt[F_FREQ] = (uint8_t)x; break;
     case 1: s->snd.flt[F_RESO] = (uint8_t)x; break;
     case 2:
-        if (p == 0) s->snd.fx[X_BR] = (uint8_t)x;
-        else s->snd.flt[F_ENV] = (uint8_t)x;
+        if (p == 0) {
+            s->snd.fx[X_BR] = (uint8_t)x;
+            s->snd.fx[X_SRR] = (uint8_t)(x > BG_PATCH[0].fx[X_BR]
+                ? (x - BG_PATCH[0].fx[X_BR]) * 36 / (127 - BG_PATCH[0].fx[X_BR]) : 0);
+        } else s->snd.flt[F_ENV] = (uint8_t)x;
         break;
     case 3:
         if (s->snd.mach == ENG_SWM) {
@@ -230,7 +233,7 @@ __attribute__((noinline)) SMALL static void bg_turned(bg_state_t *s, int i, f32 
             s->snd.syn[SW_DET] = (int16_t)x;
             if (o > 0) {
                 s->snd.syn[SW_ANIM] = (int16_t)clampi((int32_t)BG_PATCH[p].syn[SW_ANIM] * x / o, 0, 127);
-                s->snd.syn[SW_NMOD] = (int16_t)clampi((int32_t)BG_PATCH[p].syn[SW_NMOD] * x / o, 0, 127);
+                s->snd.syn[SW_NMOD] = (int16_t)clampi((int32_t)BG_PATCH[p].syn[SW_NMOD] * x / o, 0, 96);
             }
         } else {
             s->snd.amp[A_DEC] = (uint8_t)x;
@@ -261,7 +264,7 @@ SMALL void bg_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
     }
 }
 
-static void bg_glide_set(bg_state_t *s, int glide)
+SMALL static void bg_glide_set(bg_state_t *s, int glide)
 {
     const int32_t g = s->glide_p ? s->glide_p : 22, d = s->to - s->at;
     if (!glide || !s->at) { s->at = s->to; return; }
@@ -269,7 +272,7 @@ static void bg_glide_set(bg_state_t *s, int glide)
     if (s->step < 1) s->step = 1;
 }
 
-void bg_bv_on(void *mem, int note, int vel, int slide)
+SMALL void bg_bv_on(void *mem, int note, int vel, int slide)
 {
     bg_state_t *s = (bg_state_t *)mem;
     const int held = s->sounding && s->ch.gate;
@@ -300,7 +303,7 @@ void bg_bv_on(void *mem, int note, int vel, int slide)
     s->sounding = 1;
 }
 
-void bg_bv_off(void *mem)
+SMALL void bg_bv_off(void *mem)
 {
     bg_state_t *s = (bg_state_t *)mem;
     if (s->ch.gate) {
@@ -310,7 +313,7 @@ void bg_bv_off(void *mem)
     }
 }
 
-int bg_bv_done(const void *mem) { return !((const bg_state_t *)mem)->sounding; }
+SMALL int bg_bv_done(const void *mem) { return !((const bg_state_t *)mem)->sounding; }
 
 /* Bigorna LFO 1 step (only lfo[0] with LW_RND / dest 37 = F_FREQ is used by our 4 patches) */
 #define BG_LFO_EVERY 4u

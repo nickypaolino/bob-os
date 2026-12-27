@@ -6,7 +6,7 @@ The drums, the 303, the JUNO and the SYNTH machine are other people's published 
 
 | Folder | What bobOS plays from it | Source and commit | Licence |
 | --- | --- | --- | --- |
-| `third_party/x0x` | the 808, the 909 (with ER-99's hat and ride samples), the 303, the seven drive types | [charlesvestal/fm1-x0x](https://github.com/charlesvestal/fm1-x0x) `ce13c53c5c`, Charles Vestal | GPL-3.0-only |
+| `third_party/x0x` | the 808, the 909 (with ER-99's hat and ride samples), the 303, the seven drive types, TB-3PO bassline generator (after schwung-tb3po / Phazerville Hemisphere `TB_3PO` by djphazer and contributors, GPL-3.0) | [charlesvestal/fm1-x0x](https://github.com/charlesvestal/fm1-x0x) `ce13c53c5c`, Charles Vestal | GPL-3.0-only |
 | `third_party/hortator` | FM kicks, snares, claps, cymbals and percussion | [DeadActive/hortator](https://github.com/DeadActive/hortator) `44c9ad4aa5`, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only |
 | `third_party/ravel` | snares, claps and percussion | [De-Pattern/Ravel_FM1](https://github.com/De-Pattern/Ravel_FM1) `62626d9dcf` | GPL-3.0 |
 | `third_party/sloop3`, `core/speaker.h` | the 606; what brings kicks and basses out of the built-in speaker; Wave A SYNTH engines (`TRIO` stabs, `DIGITAL` 4-op FM e-pianos, `WHEEL` tonewheel organ) | [isod89/sloop3-fm1](https://github.com/isod89/sloop3-fm1) `c49c4b94cb` | GPL-3.0 |

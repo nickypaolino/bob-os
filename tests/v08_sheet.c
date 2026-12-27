@@ -48,7 +48,7 @@ static void parade(int inst, int n, const char *last)
     turn(H1_ENC_ALGO, 1 - n);
     CHECK(tr()->algo == 0, "and back");
 }
-static void pattern(int w) { btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ three times is PATTERNS"); key(WK[w]); CHECK(ui_seq_pat() == w, "W%d picks pattern %c", w + 1, 'A' + w); }
+static void pattern(int w) { btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ twice is PATTERNS"); key(WK[w]); CHECK(ui_seq_pat() == w, "W%d picks pattern %c", w + 1, 'A' + w); }
 
 int main(void)
 {

@@ -1,5 +1,5 @@
 /* Gate: Phase 3 Step 3.6d — physical FM-1 button/key/encoder routing into Digitakt UI
- * screens (UISQ_GRID, UISQ_TRACKS, UISQ_EUCLID, UISQ_TRIG, UISQ_CHAIN) + Punch-In FX. */
+    /* screens (UISQ_GRID, UISQ_TRACKS, UISQ_TB3PO, UISQ_TRIG, UISQ_CHAIN) + Punch-In FX. */
 #include "gate_common.h"
 #include "../../core/seq.h"
 #include "../../core/ui_seq.h"
@@ -130,8 +130,7 @@ static void buttons(void)
     press(H1_BTN_SAVE); go(1500); rel(H1_BTN_SAVE);
     gate_result(st.ip[h1_instrument()].fx[0] == 77, "ui_seq", "save_held_in_seq_resets_nothing", "echo", st.ip[h1_instrument()].fx[0]);
 
-    tap_b(H1_BTN_SEQ);                             /* SONGS -> GRID -> EUCLID -> PATTERNS */
-    tap_b(H1_BTN_SEQ);
+    tap_b(H1_BTN_SEQ);                             /* SONGS -> GRID -> PATTERNS */
     tap_b(H1_BTN_SEQ);
     h1_encoder(H1_ENC_K4, 1);                      /* Option 1: flip K4 MODE -> CHAIN */
     key_tap(2);                                    /* quick tap in CHN selects B without appending */
@@ -210,18 +209,16 @@ static void rec_states(void)
     h1_init(SRATE);
     go(100);
     enter_seq();
-    tap_b(H1_BTN_SEQ);                             /* GRID -> EUCLID */
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_retap_opens_euclid_immediately", "mode", ui_seq_mode());
-    tap_b(H1_BTN_SEQ);                             /* EUCLID -> PATTERNS */
+    tap_b(H1_BTN_SEQ);                             /* GRID -> PATTERNS */
     gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_retap_cycles_to_patterns", "mode", ui_seq_mode());
     tap_b(H1_BTN_SEQ);                             /* PATTERNS -> GRID */
     gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "seq_retap_returns_to_grid", "mode", ui_seq_mode());
 
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* PATTERNS */
+    tap_b(H1_BTN_SEQ);                             /* PATTERNS */
     key_tap(0);                                   /* A */
     tap_b(H1_BTN_HOME);                            /* back to GRID */
     key_tap(0);                                   /* a step in A, on the grid */
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);          /* PATTERNS */
+    tap_b(H1_BTN_SEQ);                             /* PATTERNS */
     press(H1_BTN_EDIT); key_tap(2); rel(H1_BTN_EDIT);
     gate_result(seq_step_get(seq_live_pat(1), 0, 0) != 0, "ui_seq", "edit_key_copies_the_pattern", "used", seq_live_pat(1)->step_used);
 
@@ -737,9 +734,7 @@ static void seq_taps(void)
     tap_b(H1_BTN_SEQ);
     gate_result(ui_seq_mode() == UISQ_GRID && ui_page() == PG_HOME, "ui_seq", "one_tap_seq_enters_grid_immediately", "mode", ui_seq_mode());
     tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_second_tap_opens_euclid", "mode", ui_seq_mode());
-    tap_b(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_third_tap_opens_patterns", "mode", ui_seq_mode());
+    gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_second_tap_opens_patterns", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
     gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "home_from_patterns_returns_to_grid", "mode", ui_seq_mode());
     tap_b(H1_BTN_HOME);
@@ -1022,10 +1017,6 @@ static void hold_sel_mute_solo(void)
         h1_key(WK[4], 0); go(2);
         gate_result(ui_seq_mode() == UISQ_GRID && seq_step_get(seq_live_pat(0), 0, 4) != NULL,
                     "ui_seq", "trig_held_key_edit_exit_never_deletes_step", "mode", ui_seq_mode());
-        /* EDIT from EUCLID jumps back to GRID */
-        tap_b(H1_BTN_SEQ);                       /* GRID -> EUCLID */
-        tap_b(H1_BTN_EDIT);                      /* EUCLID -> GRID */
-        gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "edit_from_euclid_opens_grid", "mode", ui_seq_mode());
         /* Drum lane clear (double-tap & hold REC 2.0 s) clears lock-only orphan steps too */
         h1_key(WK[2], 1); go(3); h1_encoder(H1_ENC_K1, 4); go(3); h1_key(WK[2], 0); go(2);
         key_tap(WK[2]);
@@ -1047,8 +1038,8 @@ static void hold_sel_mute_solo(void)
         tap_b(H1_BTN_HOME);                      /* back to GRID */
         /* PATTERNS: single hold NEVER clears; double-tap & hold REC 2.0 s clears selected pattern and REC+EDIT undoes */
         key_tap(WK[0]);
-        tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);    /* GRID -> EUCLID -> PATTERNS */
-        gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_twice_from_grid_opens_patterns", "mode", ui_seq_mode());
+        tap_b(H1_BTN_SEQ);                       /* GRID -> PATTERNS */
+        gate_result(ui_seq_mode() == UISQ_CHAIN, "ui_seq", "seq_from_grid_opens_patterns", "mode", ui_seq_mode());
         h1_button(H1_BTN_REC, 1); go(140); h1_button(H1_BTN_REC, 0); go(2); /* single hold: must NOT clear */
         gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "patterns_single_hold_rec_does_not_clear", "mode", ui_seq_mode());
         go(40);
@@ -1077,17 +1068,6 @@ int main(void)
     h1_button(H1_BTN_REC, 1); h1_button(H1_BTN_REC, 0);   /* (it opens with REC off) */
     h1_key(0, 1); h1_key(0, 0);
     gate_result(seq_step_get(seq_live_pat(0), 0, 0) != NULL, "ui_seq", "key_toggles_step", "has_step", 1);
-
-    /* 3. Hold SEQ + tap ARP -> opens UISQ_EUCLID; REC prompts overwrite; 2nd REC applies */
-    h1_button(H1_BTN_SEQ, 1);
-    h1_button(H1_BTN_ARP, 1);
-    h1_button(H1_BTN_ARP, 0);
-    h1_button(H1_BTN_SEQ, 0);
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "ui_seq", "seq_arp_opens_euclid", "mode", ui_seq_mode());
-    h1_encoder(H1_ENC_K1, 4);                    /* 4 pulses */
-    h1_button(H1_BTN_REC, 1); h1_button(H1_BTN_REC, 0); /* overwrite confirm */
-    h1_button(H1_BTN_REC, 1); h1_button(H1_BTN_REC, 0); /* apply -> returns to GRID */
-    gate_result(ui_seq_mode() == UISQ_GRID, "ui_seq", "euclid_apply_returns_grid", "mode", ui_seq_mode());
 
     /* 4. SEL -> UISQ_TRACKS; PRESETS reassigns track instrument */
     h1_button(H1_BTN_SEL, 1); h1_button(H1_BTN_SEL, 0);

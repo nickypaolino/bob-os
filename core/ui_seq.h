@@ -7,7 +7,7 @@ enum {
     UISQ_NONE = 0,
     UISQ_GRID,       /* 16-step grid + BK1..BK8 [TRK 1..8] + BK9 POOL + BK10 RETRIG */
     UISQ_TRACKS,     /* 8-track select / mix / mute / solo / machine assign */
-    UISQ_EUCLID,     /* per-track Euclidean ring + preview */
+    UISQ_TB3PO,      /* Hold SEQ on BASS tracks: TB-3PO live bassline generator */
     UISQ_TRIG,       /* step trig / cond / p-locks inspector */
     UISQ_CHAIN,      /* 4-pattern A/B/C/D selector & chain queue */
     UISQ_SOUND,      /* track SRC/Machine view */
@@ -26,11 +26,7 @@ typedef struct UiSeqView {
     uint8_t step;
     uint8_t trig_page;
     uint8_t rec_mode;     /* 0 = off, 1 = GRID REC, 2 = LIVE REC */
-    uint8_t euc_pulses;
-    uint8_t euc_steps;
-    uint8_t euc_rot;
-    uint8_t euc_prob;
-    uint8_t euc_confirm;
+    uint8_t tb_page;      /* 0 = GEN, 1 = KEY */
     uint8_t play_step;
     uint8_t hold_step;
 } UiSeqView;
@@ -76,6 +72,8 @@ int         h1_ui_edit_held(void);
 uint32_t    ui_seq_playhead_led(void);
 uint32_t    ui_seq_key_leds(void);
 void        ui_seq_open_chain(void);
+int         ui_seq_open_tb3po(void);
+void        ui_seq_tb3po_flip(void);
 void        ui_seq_open_side(int from_home);
 void        ui_seq_cancel_side_home(void);
 void        ui_seq_open_tracks(int from_home);

@@ -764,7 +764,9 @@ SMALL void h1_button(int btn, int down)
                     page = PG_HOME;
                 } else if (was && ui_seq_active()) {
                     int m = ui_seq_mode();
-                    if (m != UISQ_GRID && m != UISQ_EUCLID && m != UISQ_CHAIN) {
+                    if (m == UISQ_TB3PO) {
+                        ui_seq_tb3po_flip();
+                    } else if (m != UISQ_GRID && m != UISQ_CHAIN) {
                         ui_seq_enter_grid();
                     } else if (m == UISQ_GRID && ui_seq_chromatic()) {
                         ui_seq_show_steps();
@@ -964,6 +966,13 @@ static APART void holds(void)
         reset_pick = 0;
         col_v[0] = col_vv[0] = 0.0f;
     }
+    if ((btn_held & (1u << H1_BTN_SEQ)) && !seq_used && btn_fired[H1_BTN_SEQ] != 1 &&
+        now >= btn_ms[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] >= 400u) {
+        btn_fired[H1_BTN_SEQ] = 1;
+        seq_used = 1;
+        if (ui_seq_open_tb3po())
+            page = PG_HOME;
+    }
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
         btn_fired[H1_BTN_GLO] = 1;
     if ((btn_held & (1u << H1_BTN_HOME)) && btn_fired[H1_BTN_HOME] != 1 && now - btn_ms[H1_BTN_HOME] > 700u) {
@@ -1028,6 +1037,7 @@ SMALL static void set_track_machine(int ni)
     if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0)       /* JUNO already on another track: stop cleanly at SYNTH */
         ni = MACH_JUNO - 1;
     if (ni == ep->trk[t].inst) return;
+    if (ui_seq_mode() == UISQ_TB3PO && ni != MACH_BASS) ui_seq_enter_grid();
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
@@ -1870,7 +1880,7 @@ SMALL uint32_t h1_button_leds(void)
     int blink = fractf(tsec * 2.5f) < 0.5f;
     if (ui_seq_active()) {
         switch (ui_seq_mode()) {
-        case UISQ_GRID: case UISQ_EUCLID: case UISQ_CHAIN: m |= 1u << H1_BTN_SEQ; break;
+        case UISQ_GRID: case UISQ_TB3PO: case UISQ_CHAIN: m |= 1u << H1_BTN_SEQ; break;
         case UISQ_TRACKS: m |= 1u << H1_BTN_SEL; break;
         case UISQ_TRIG: m |= 1u << H1_BTN_EDIT; break;
         case UISQ_SIDE: case UISQ_MASTER: m |= 1u << H1_BTN_FX; break;

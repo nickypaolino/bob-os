@@ -111,7 +111,7 @@ void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 static const DrumAlgo bv_mark = {.name = "BVOX", .gain = 1.0f};
 static const f32 BG[BV_N] H1_HOT = {
     2.22f, 1.60f, 1.41f, 2.64f, 2.10f, 1.76f, 2.79f, 1.53f, 2.91f, 2.51f, 3.15f, 1.23f, 1.44f,
-    5.18f, 4.80f, 6.31f, 5.77f, 3.58f, 3.90f, 2.20f, 4.43f,
+    5.27f, 4.80f, 6.31f, 5.77f, 3.58f, 3.90f, 2.20f, 4.43f,
 };
 int bass_core0(int t, int algo)
 {

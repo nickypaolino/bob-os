@@ -2,7 +2,8 @@
  * Bigorna bass presets (github.com/nzimas/bigorna dae0ab5, gen.c seed 1000, GPL-3.0-only).
  * Generated verbatim by gen_sound(..., 1000u) with delay/reverb/chorus off. */
 static const sound_t BG_PATCH[4] = {
-    { /* SWARM GRIND */
+#if BV_EXACT
+    { /* SWARM GRIND (raw seed 1000 for exactness harness) */
         .mach = 3, .fmach = 3,
         .syn = {64,118,99,123,1,95,97,116,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
         .flt = {0,33,39,30,72,104,66,52,0,127,0,127,0,1},
@@ -11,6 +12,17 @@ static const sound_t BG_PATCH[4] = {
         .family = 51, .mg = {0,0,0,0,0,0,0,0,0,0}, .seed = 1000u,
         .lfo = {{67,2,64,37,6,85,0,46},{80,2,64,0,0,0,0,64},{80,2,64,0,0,0,0,64}}
     },
+#else
+    { /* SWARM GRIND (tamed mix-ready launch voicing: tight dark low-mid swarm, full knob travel preserved) */
+        .mach = 3, .fmach = 3,
+        .syn = {64,104,42,92,1,88,38,18,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},
+        .flt = {0,33,39,30,48,74,66,26,0,127,0,127,0,1},
+        .amp = {0,127,49,115,40,1,1,64,93},
+        .fx = {14,36,0,2,1,0,0,0},
+        .family = 51, .mg = {0,0,0,0,0,0,0,0,0,0}, .seed = 1000u,
+        .lfo = {{67,2,64,37,6,78,0,46},{80,2,64,0,0,0,0,64},{80,2,64,0,0,0,0,64}}
+    },
+#endif
     { /* SUB SWARM */
         .mach = 3, .fmach = 3,
         .syn = {64,77,13,108,1,20,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0},

@@ -72,11 +72,11 @@ static uint64_t render_iso_audio(int edit_t1)
         p = seq_edit_pat(0);
         p->mlen = 16; p->bpm = 120;
         p->trk[0].mute = 1;                      /* T1 muted: editing T1 must not change T4+T5 PCM */
-        seq_euclid_apply(p, 0, 0, 0, 4, 16, 0, 100, 0);
-        seq_euclid_apply(p, 0, 3, 0, 5, 16, 0, 100, 48);
-        seq_euclid_apply(p, 0, 4, 0, 3, 16, 2, 100, 60);
+        seq_tb3po_generate(p, 0, 0);
+        seq_tb3po_generate(p, 0, 3);
+        seq_tb3po_generate(p, 0, 4);
         if (edit_t1)
-            seq_euclid_apply(p, 0, 0, 3, 11, 16, 1, 100, 0);
+            seq_tb3po_new(p, 0, 0, 0x1111u);
         seq_commit_pat(0);
         seq_play(1);
         gate_render(L, R, N);
@@ -103,8 +103,8 @@ int main(void)
         h1_init(SRATE);
         p = seq_edit_pat(0);
         p->mlen = 16; p->bpm = 124;
-        seq_euclid_apply(p, 0, 0, 0, 4, 16, 0, 100, 0);   /* T1 BONK 4-on-the-floor */
-        seq_euclid_apply(p, 0, 3, 0, 5, 16, 0, 100, 48);  /* T4 LAVA bass */
+        seq_tb3po_generate(p, 0, 0);
+        seq_tb3po_generate(p, 0, 3);
         seq_commit_pat(0);
         seq_play(1);
         gate_render(L, R, N);

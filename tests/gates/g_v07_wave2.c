@@ -229,42 +229,8 @@ static void test_v07_5_state_machine_fixes(void)
     btn_tap(H1_BTN_HOME);
     gate_result(ui_seq_mode() == UISQ_NONE, "v07_w2", "v07_5_songs_exit_back_home", "mode", ui_seq_mode());
 
-    /* P1-3 & P1-8: EUCLID REC-on-release, chord cancel, and non-zero default pulses */
-    h1_control_set(H1_ENC_PRESET, 6); /* BONK drum track on T1 */
-    step_ms(51);
-    btn_tap(H1_BTN_SEQ); /* GRID */
-    btn_tap(H1_BTN_SEQ); /* EUCLID */
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "v07_w2", "v07_5_enter_euclid", "mode", ui_seq_mode());
-
-    /* Hold REC + press SEL -> cancels EUCLID apply */
-    h1_button(H1_BTN_REC, 1);
-    step_ms(51);
-    btn_tap(H1_BTN_SEL);
-    h1_button(H1_BTN_REC, 0);
-    step_ms(51);
-    gate_result(count_lane_steps(0, 0, 0) == 0, "v07_w2", "v07_5_euclid_rec_chord_cancels",
-                "cnt", count_lane_steps(0, 0, 0));
-
-    /* Return to EUCLID cleanly (SEL moved mode to TRACKS -> HOME returns to GRID -> 1 SEQ tap enters EUCLID) */
-    if (ui_seq_mode() != UISQ_EUCLID) {
-        btn_tap(H1_BTN_HOME);
-        if (ui_seq_mode() == UISQ_NONE) btn_tap(H1_BTN_SEQ);
-        if (ui_seq_mode() == UISQ_GRID) btn_tap(H1_BTN_SEQ);
-    }
-    btn_tap(H1_BTN_REC);
-    gate_result(ui_seq_mode() == UISQ_GRID && count_lane_steps(0, 0, 0) >= 1 &&
-                strcmp(h1_toast_now(), "EUCLID APPLIED") == 0,
-                "v07_w2", "v07_5_euclid_rec_release_applies", "cnt", count_lane_steps(0, 0, 0));
-
-    /* Re-enter EUCLID on non-empty lane: 1st REC tap arms confirm (stays in EUCLID), 2nd REC tap applies */
-    btn_tap(H1_BTN_SEQ);
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "v07_w2", "v07_5_reenter_euclid", "mode", ui_seq_mode());
-    btn_tap(H1_BTN_REC);
-    gate_result(ui_seq_mode() == UISQ_EUCLID, "v07_w2", "v07_5_euclid_overwrite_confirm", "mode", ui_seq_mode());
-    btn_tap(H1_BTN_REC);
-    gate_result(ui_seq_mode() == UISQ_GRID, "v07_w2", "v07_5_euclid_overwrite_applied", "mode", ui_seq_mode());
-
     /* P1-4: Holding HOME > 800 ms from GRID exits cleanly and processes HOME hold without lockup */
+    btn_tap(H1_BTN_SEQ); /* GRID */
     h1_button(H1_BTN_HOME, 1);
     step_ms(900);
     h1_button(H1_BTN_HOME, 0);
@@ -595,7 +561,6 @@ static void test_w2_ux_overhaul(void)
     step_ms(51);
     btn_tap(H1_BTN_SEQ); /* GRID */
     key_tap(0); /* give Pat A a note so W7 RND sees non-empty */
-    btn_tap(H1_BTN_SEQ); /* EUCLID */
     btn_tap(H1_BTN_SEQ); /* PATTERNS */
     gate_result(ui_seq_mode() == UISQ_CHAIN, "v07_w2", "ux_pat_enter", "mode", ui_seq_mode());
     h1_encoder(H1_ENC_K4, 1); /* MODE -> CHN */
@@ -903,14 +868,12 @@ static void test_hw_fixes_and_opus_triage(void)
                 "v07_w2", "s4_fx_overwrite_undoable", "echo", seq_chain_live()->pat_mfx[0][0]);
     /* M2: Switch to unsaved Pat B (set 33), jump to saved Pat A (loads 80), return to Pat B -> restores 33 */
     btn_tap(H1_BTN_HOME); /* GRID */
-    btn_tap(H1_BTN_SEQ);  /* EUCLID */
     btn_tap(H1_BTN_SEQ);  /* PATTERNS */
     key_tap(2);           /* pick Pat B (unsaved) */
     btn_tap(H1_BTN_FX);
     mfx[0] = 33;
     step_ms(51);
     btn_tap(H1_BTN_HOME); /* exit PG_FX -> GRID */
-    btn_tap(H1_BTN_SEQ);  /* EUCLID */
     btn_tap(H1_BTN_SEQ);  /* PATTERNS */
     key_tap(0);           /* pick Pat A (saved = 80) */
     step_ms(51);

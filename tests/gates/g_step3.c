@@ -543,7 +543,7 @@ static void master_fx(void)
 
 static void home_and_words(void)
 {
-    static const char *const SCR[] = {"grid", "tracks", "sound", "trig", "euclid", "patterns"};
+    static const char *const SCR[] = {"grid", "tracks", "sound", "trig", "patterns"};
     int i, was, t;
     fresh();
     for (t = 0; t < 2; t++) {                     /* a drum track, then a synth track */
@@ -551,11 +551,10 @@ static void home_and_words(void)
         enter_seq();
         if (t)
             pick(3);
-        for (i = 1; i < 6; i++) {
+        for (i = 1; i < 5; i++) {
             if (i == 1) tap_b(H1_BTN_SEL);
             else if (i == 2) tap_b(H1_BTN_EDIT);
             else if (i == 3) { press(H1_BTN_EDIT); key_tap(0); rel(H1_BTN_EDIT); }
-            else if (i == 4) { press(H1_BTN_SEQ); tap_b(H1_BTN_ARP); rel(H1_BTN_SEQ); }
             else { tap_b(H1_BTN_SEQ); go(80); }
             go(3);
             was = ui_seq_mode();
@@ -1086,7 +1085,7 @@ static void chain_sixteen(void)
     seq_chain_clear(ch, 0);
     for (i = 0; i < SQ_NCHAIN; i++) seq_chain_push(ch, 3);
     seq_chain_commit();
-    tap_b(H1_BTN_SEQ); tap_b(H1_BTN_SEQ);         /* GRID -> EUCLID -> PATTERNS */
+    tap_b(H1_BTN_SEQ);                            /* GRID -> PATTERNS */
     text_all[0] = 0;
     go(1);                                        /* one frame */
     for (q = text_all; (q = strstr(q, "D|")) != NULL; q += 2)

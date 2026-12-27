@@ -39,7 +39,7 @@ static void key(int k) { h1_key(k, 1); go(32); h1_key(k, 0); go(32); }
 static void start(int speaker, int pat)                  /* HOME, SEQ three times, the pattern's key, PLAY */
 {
     h1_init(44118); h1_speaker(speaker); go(300);
-    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[pat]); btn(H1_BTN_PLAY); go(400);
+    btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[pat]); btn(H1_BTN_PLAY); go(400);
 }
 static void alone(int pat, int trk)                      /* only this track is heard; the kick still strikes for PUMP */
 {
@@ -108,7 +108,7 @@ int main(void)
             /* but a mute that comes with the next pattern lets its last notes ring out */
             start(s, 3);
             p = seq_edit_pat(2); p->trk[7].mute = 1; seq_commit_pat(2);
-            btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[2]);
+            btn(H1_BTN_HOME); btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); key(WK[2]);
             for (n = 0; n < 9000 && seq_cur_pat() != 2; n++) go(1);
             CHECK(seq_cur_pat() == 2, "the next pattern comes");
             go(100);

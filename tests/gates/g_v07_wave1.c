@@ -313,8 +313,7 @@ static void test_p0_5_patterns_chain_preserve_and_clear(void)
     SeqChain *ch;
     h1_init(SRATE);
     step_ms(100);
-    /* SEQ 3x opens UISQ_CHAIN (HOME -> GRID -> EUCLID -> PATTERNS) */
-    btn_tap(H1_BTN_SEQ);
+    /* SEQ 2x opens UISQ_CHAIN (HOME -> GRID -> PATTERNS) */
     btn_tap(H1_BTN_SEQ);
     btn_tap(H1_BTN_SEQ);
     gate_result(ui_seq_mode() == UISQ_CHAIN, "v07_w1", "p0_5_enter_patterns", "mode", ui_seq_mode());

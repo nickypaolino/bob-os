@@ -872,7 +872,7 @@ FAST static void vc_bw(vchain_t *v, const vck_t *c, int32_t *x)
 }
 /* the FLTR machine, its frequency moved by its envelope (Q24 level) and the note */
 #endif
-FAST static void vc_filter(vchain_t *v, const vck_t *c, int32_t *x, int32_t note16, int32_t elv)
+__attribute__((noinline)) FAST static void vc_filter(vchain_t *v, const vck_t *c, int32_t *x, int32_t note16, int32_t elv)
 {
     int32_t ef = (int32_t)(((int64_t)c->f_env * elv) >> 24);   /* the envelope's move, of FREQ's span, Q16 */
     int32_t oct = c->f_oct + (int32_t)(((int64_t)ef * FREQ_SPAN) >> 16)
@@ -1266,7 +1266,7 @@ AINL int32_t ft_depth(int32_t lev, int32_t e)
 }
 
 /* a block of the voice at its base phase increment inc (the note's), Q15 out */
-FAST static void ft_render(ftv_t *v, const ftck_t *c, uint32_t inc, int32_t note16, int32_t *out)
+__attribute__((noinline)) BG_COLD static void ft_render(ftv_t *v, const ftck_t *c, uint32_t inc, int32_t note16, int32_t *out)
 {
     const fmalg_t *g = c->alg;
     uint32_t inc_o[4], k, i, nx, ny;
@@ -1500,7 +1500,7 @@ AINL uint32_t wt_pd(uint32_t ph, const pd_t *d)
     return 0x80000000u + (x - d->bp) * d->m2;
 }
 
-FAST static void wt_render(wtv_t *v, const wtck_t *c, int32_t note16, int32_t *out)
+__attribute__((noinline)) BG_COLD static void wt_render(wtv_t *v, const wtck_t *c, int32_t note16, int32_t *out)
 {
     uint32_t inc[2], i, k, sync16;
     morph_t m[2];
@@ -1646,7 +1646,7 @@ BG_COLD static void sw_on(swv_t *v, int fresh, uint32_t seed)
     for (k = 0; k < 7u; k++)
         v->ph[k] = rnd_next(&v->rn);                      /* (free running: a swarm never starts in step) */
 }
-FAST static void sw_render(swv_t *v, const swck_t *c, int32_t note16, int32_t *out)
+__attribute__((noinline)) FAST static void sw_render(swv_t *v, const swck_t *c, int32_t note16, int32_t *out)
 {
     uint32_t inc[7], i, k;
     morph_t ms, mm;

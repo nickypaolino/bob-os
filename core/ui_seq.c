@@ -191,8 +191,21 @@ static void clamp_seq_page(void)
 SMALL const char *ui_seq_lane_name(int inst, int algo, int lane) { (void)lane; return h1_algo_name(inst, algo); }
 SMALL const char *ui_seq_lane_full(int lane) { (void)lane; return "TRK"; }
 SMALL uint8_t ui_seq_lane(void) { return 0u; }
+static void tb_arm_track(void);
+static void tb_cancel_if_needed(void);
 SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
-SMALL void ui_seq_set_trk(uint8_t trk) { uisq.trk = trk < SQ_NTRK ? trk : 0u; st.active_trk = uisq.trk; clamp_seq_page(); }
+SMALL void ui_seq_set_trk(uint8_t trk)
+{
+    uint8_t nt = trk < SQ_NTRK ? trk : 0u;
+    if (uisq.mode == UISQ_TB3PO && nt != uisq.trk) tb_cancel_if_needed();
+    uisq.trk = nt;
+    st.active_trk = nt;
+    clamp_seq_page();
+    if (uisq.mode == UISQ_TB3PO) {
+        if (seq_live_pat(uisq.pat)->trk[nt].inst == MACH_BASS) tb_arm_track();
+        else uisq.mode = UISQ_GRID;
+    }
+}
 SMALL void ui_seq_sync_pat_from_song(uint8_t pat) { if (pat < SQ_NPAT) { uisq.pat = pat; fx_sync_pat = 0xFFu; } }
 SMALL uint8_t ui_seq_mode(void) { return uisq.mode; }
 SMALL int ui_seq_active(void) { return uisq.mode != UISQ_NONE && !away; }
@@ -523,14 +536,61 @@ SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
     return 1;
 }
 
-static void load_euc_preview(void)
+/* ---- TB-3PO live audition & preview backup state -------------------------------------- */
+static const char *const TB_ROOT_NM[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+static uint8_t  tb_bak_active, tb_preview, tb_bak_pat, tb_bak_trk;
+static SeqTb3po tb_bak_cfg;
+static uint32_t tb_bak_rng, tb_ent;
+static uint32_t tb_last_bar[SQ_NTRK];
+static uint8_t  tb_bar_pat = 0xFFu;
+
+static void tb_arm_track(void)
 {
-    const SeqEuc *e = seq_euclid_state(uisq.pat, uisq.trk, 0);
-    uisq.euc_pulses = (e && e->pulses) ? e->pulses : 4;
-    uisq.euc_steps  = (e && e->steps)  ? e->steps  : 16;
-    uisq.euc_rot    = e ? e->rot : 0;
-    uisq.euc_prob   = e ? e->prob : 100;
-    uisq.euc_confirm = 0;
+    tb_bak_pat = uisq.pat;
+    tb_bak_trk = uisq.trk;
+    tb_bak_cfg = *seq_tb3po_get(uisq.pat, uisq.trk);
+    tb_bak_rng = seq_tb3po_get_rng(uisq.pat, uisq.trk);
+    tb_preview = 0u;
+    tb_bak_active = 1u;
+}
+
+static void tb_begin_preview(void)
+{
+    if (!tb_bak_active || tb_bak_pat != uisq.pat || tb_bak_trk != uisq.trk)
+        tb_arm_track();
+    if (!tb_preview) {
+        seq_undo_push(uisq.pat);
+        tb_preview = 1u;
+    }
+}
+
+static void tb_cancel_if_needed(void)
+{
+    if (!tb_bak_active) return;
+    if (tb_preview) {
+        (void)seq_undo_pop(tb_bak_pat);
+        seq_tb3po_set_cfg(tb_bak_pat, tb_bak_trk, &tb_bak_cfg, tb_bak_rng);
+    }
+    tb_preview = 0u;
+    tb_bak_active = 0u;
+}
+
+static void tb_keep(void)
+{
+    tb_preview = 0u;
+    tb_bak_active = 0u;
+    seq_song_mark_dirty();
+}
+
+static char *u_puthex4(char *p, uint32_t v)
+{
+    static const char H[17] = "0123456789ABCDEF";
+    *p++ = H[(v >> 12) & 15u];
+    *p++ = H[(v >> 8) & 15u];
+    *p++ = H[(v >> 4) & 15u];
+    *p++ = H[v & 15u];
+    *p = 0;
+    return p;
 }
 
 static void fmt_retrig_toast(char *out, uint8_t rbyte)
@@ -622,7 +682,7 @@ static void ensure_step_note(SeqPat *ep, uint8_t trk, uint8_t s)
 /* Audio-clock live rolls now run sample-accurately in synth.c (live_roll_audio_tick)! */
 static void live_roll_fire(uint32_t now_ms) { (void)now_ms; }
 
-/* ---- Screen Drawing (GRID / TRACKS / EUCLID / TRIG / CHAIN / SIDE / SONG / POOL) ------ */
+/* ---- Screen Drawing (GRID / TRACKS / TB-3PO / TRIG / CHAIN / SIDE / SONG / POOL) ----- */
 static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
 {
     g_text(6.0f, 5.0f, title, 14.5f, 2.0f, 1.0f, 0);
@@ -686,8 +746,8 @@ static void draw_grid(const UiSeqView *v)
     } else if (v->rec_mode == 2 && armed) {
         draw_tab_msg(opt[OPT_RECSTART] ? "PRESS PLAY TO REC" : "1ST NOTE STARTS REC");
     } else {
-        static const char *const SEQ_TABS[3] = {"GRID", "EUCLID", "PAT"};
-        ui_draw_pills(27.0f, SEQ_TABS, 3, 0);
+        static const char *const SEQ_TABS[2] = {"GRID", "PAT"};
+        ui_draw_pills(27.0f, SEQ_TABS, 2, 0);
     }
 
     /* 16 Step Pads (W1..W16) */
@@ -811,23 +871,105 @@ static void draw_tracks(const UiSeqView *v)
     draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "", "");   /* (K4 waits for the new ECHO) */
 }
 
-static void draw_euclid(const UiSeqView *v)
+static void draw_tb3po(const UiSeqView *v)
 {
-    uint64_t m = seq_euclid_mask(v->euc_pulses, v->euc_steps, v->euc_rot);
-    char s0[8], s1[8], s2[8], s3[8];
-    int i;
-    draw_header(v, "EUCLID", v->euc_confirm ? "REC: OK" : "REC: APPLY");
-    { static const char *const T[3] = {"GRID", "EUCLID", "PAT"}; ui_draw_pills(27.0f, T, 3, 1); }
-    g_ring(120.0f, 116.0f, 48.0f, 1.4f, 0.35f);
-    for (i = 0; i < (int)v->euc_steps && i < 32; i++) {
-        f32 t = (f32)i / (f32)(v->euc_steps ? v->euc_steps : 1) - 0.25f;
-        f32 px = 120.0f + 48.0f * cos_turns(t), py = 116.0f + 48.0f * sin_turns(t);
-        int on = (int)((m >> i) & 1ull);
-        g_disc(px, py, on ? 4.2f : 1.6f, on ? 1.0f : 0.42f);
+    static const char *const TB_TABS[2] = {"GEN", "KEY"};
+    const SeqPat *pat = seq_live_pat(v->pat);
+    const SeqTrack *tr = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
+    const SeqTb3po *g = seq_tb3po_get(v->pat, v->trk);
+    int len = tr->len ? (int)tr->len : 16;
+    int lo = 127, hi = 0, i, n;
+    char hdr_r[20], sub_l[16], sub_r[16], nb[8], s0[8], s1[8], s2[8], s3[8], *p;
+
+    if (!g) return;
+    if (len > SQ_NSTEP) len = SQ_NSTEP;
+    p = u_puts(hdr_r, "T");
+    p = u_puti(p, (int)v->trk + 1);
+    u_puts(p, "  REC: KEEP");
+    draw_header(v, "TB-3PO", hdr_r);
+    ui_draw_pills(27.0f, TB_TABS, 2, v->tb_page & 1u);
+
+    p = u_puts(sub_l, TB_ROOT_NM[g->root % 12u]);
+    p = u_puts(p, " ");
+    u_puts(p, TB3PO_SCALE_NAMES[g->scale < SQ_TB3PO_NSCALES ? g->scale : 0u]);
+    u_puthex4(u_puts(sub_r, "SEED "), g->seed & 0xFFFFu);
+    g_text(6.0f, 49.0f, sub_l, 9.5f, 1.35f, 0.78f, 0);
+    g_text(234.0f, 49.0f, sub_r, 9.5f, 1.35f, 0.72f, 2);
+
+    for (i = 0; i < len; i++) {
+        const SeqStep *stp = seq_step_get(pat, v->trk, (uint8_t)i);
+        if (stp && (stp->flags & SQF_NOTE) && stp->notes[0]) {
+            int nt = (int)stp->notes[0] - 1;
+            if (nt < lo) lo = nt;
+            if (nt > hi) hi = nt;
+        }
     }
-    u_puti(s0, v->euc_pulses); u_puti(s1, v->euc_steps);
-    u_puti(s2, v->euc_rot);    u_puts(u_puti(s3, v->euc_prob), "%");
-    draw_strip4("PULSES", s0, "STEPS", s1, "ROT", s2, "PROB", s3);
+    if (lo > hi) lo = hi = 12 * ((int)g->base_oct + 1) + (int)g->root;
+    lo -= 2;
+    hi += 2;
+    if (hi - lo < 14) hi = lo + 14;
+
+    /* Root-octave horizontal guide lines */
+    for (n = lo; n <= hi; n++) {
+        int droot = (n - (int)g->root) % 12;
+        if (droot < 0) droot += 12;
+        if (droot == 0) {
+            f32 gy = 140.0f - (f32)(n - lo) * (76.0f / (f32)(hi - lo));
+            g_rect(25.0f, gy + 2.0f, 211.0f, 1.0f, 0.18f);
+            fmt_note(nb, (uint8_t)iclamp(n, 0, 127));
+            g_text(4.0f, gy - 3.0f, nb, 7.5f, 1.1f, 0.45f, 0);
+        }
+    }
+
+    /* 16-step pitch-roll + playhead + slide connectors + AC/SL rows */
+    for (i = 0; i < 16; i++) {
+        uint8_t s = (uint8_t)(v->page * 16u + (uint8_t)i);
+        f32 x = 25.0f + (f32)i * 13.0f + (f32)((i >> 2) * 2);
+        const SeqStep *stp = s < (uint8_t)len ? seq_step_get(pat, v->trk, s) : 0;
+        const SeqStep *nx = s < (uint8_t)len ? seq_step_get(pat, v->trk, (uint8_t)((s + 1u) % (uint8_t)len)) : 0;
+        int on = stp && (stp->flags & SQF_NOTE) && stp->notes[0];
+        int acc = on && (stp->flags & SQF_ACC);
+        int sl_out = on && nx && (nx->flags & (SQF_NOTE | SQF_SLIDE)) == (SQF_NOTE | SQF_SLIDE) && nx->notes[0];
+
+        if (s >= (uint8_t)len) {
+            g_rect(x + 4.0f, 142.0f, 3.0f, 2.0f, 0.18f);
+            continue;
+        }
+        if (v->play_step == s)
+            g_rect(x, 62.0f, 11.0f, 83.0f, 0.13f);
+        if (on) {
+            int nt = (int)stp->notes[0] - 1;
+            f32 y = 140.0f - (f32)(nt - lo) * (76.0f / (f32)(hi - lo));
+            g_rect(x, y, 11.0f, 5.0f, acc ? 1.0f : 0.68f);
+            if (sl_out && i < 15) {
+                int nnt = (int)nx->notes[0] - 1;
+                f32 nx_x = 25.0f + (f32)(i + 1) * 13.0f + (f32)(((i + 1) >> 2) * 2);
+                f32 ny = 140.0f - (f32)(nnt - lo) * (76.0f / (f32)(hi - lo));
+                g_line(x + 11.0f, y + 2.5f, nx_x, ny + 2.5f, 1.4f, 0.95f);
+            }
+        } else {
+            g_rect(x + 4.0f, 142.0f, 3.0f, 2.0f, 0.22f);
+        }
+        g_rect(x + 1.0f, 155.0f, 9.0f, 4.0f, acc ? 1.0f : 0.20f);
+        g_rect(x + 1.0f, 167.0f, 9.0f, 4.0f, sl_out ? 0.88f : 0.20f);
+    }
+    g_text(5.0f, 153.0f, "AC", 7.5f, 1.15f, 0.55f, 0);
+    g_text(5.0f, 165.0f, "SL", 7.5f, 1.15f, 0.55f, 0);
+
+    if ((v->tb_page & 1u) == 0u) {
+        u_puts(u_puti(s0, g->density), "%");
+        u_puts(u_puti(s1, g->accent), "%");
+        u_puts(u_puti(s2, g->slide), "%");
+        u_puti(s3, g->oct_range);
+        draw_strip4("DENS", s0, "ACCENT", s1, "SLIDE", s2, "OCTS", s3);
+    } else {
+        u_puts(s0, TB_ROOT_NM[g->root % 12u]);
+        u_puts(s1, TB3PO_SCALE_NAMES[g->scale < SQ_TB3PO_NSCALES ? g->scale : 0u]);
+        u_puti(s2, g->base_oct);
+        if (g->mutate_bars) u_puts(u_puti(s3, g->mutate_bars), "B");
+        else u_puts(s3, "OFF");
+        draw_strip4("ROOT", s0, "SCALE", s1, "OCTAVE", s2, "MUTATE", s3);
+    }
 }
 
 static void draw_trig(const UiSeqView *v)
@@ -958,7 +1100,7 @@ static void draw_chain(const UiSeqView *v)
     char s0[8], s1[8], s2[8], s3[8];
     int i;
     draw_header(v, "PATTERNS", ch->chain_on ? "CHAIN" : "SINGLE");
-    { static const char *const T[3] = {"GRID", "EUCLID", "PAT"}; ui_draw_pills(27.0f, T, 3, 2); }
+    { static const char *const T[2] = {"GRID", "PAT"}; ui_draw_pills(27.0f, T, 2, 1); }
     for (i = 0; i < SQ_NPAT; i++) {
         f32 x = 10.0f + (f32)i * 57.0f;
         char lb[2] = {(char)('A' + i), 0};
@@ -1355,7 +1497,7 @@ SMALL void ui_seq_draw(const UiSeqView *v)
     switch (v->mode) {
     case UISQ_GRID:   draw_grid(v); break;
     case UISQ_TRACKS: draw_tracks(v); break;
-    case UISQ_EUCLID: draw_euclid(v); break;
+    case UISQ_TB3PO:  draw_tb3po(v); break;
     case UISQ_TRIG:   draw_trig(v); break;
     case UISQ_CHAIN:  draw_chain(v); break;
     case UISQ_SIDE:   draw_side(v); break;
@@ -1393,6 +1535,7 @@ SMALL void ui_seq_init(void)
     uisq.step = 0;
     uisq.trig_page = 0;
     uisq.rec_mode = 0;
+    uisq.tb_page = 0;
     uisq.play_step = 0xFFu;
     uisq.hold_step = 0xFFu;
     away = edit_down = fill_down = armed = picked = 0;
@@ -1418,12 +1561,14 @@ SMALL void ui_seq_init(void)
     fx_sync_pat = 0xFFu;
     fx_base_valid = fx_save_undo = fx_save_had = 0;
     for (i = 0; i < SQ_NHELD; i++) sq_held[i].key = 0;
-    for (i = 0; i < SQ_NTRK; i++) { act_seen[i] = eng_trk_fires(i); act_ttl[i] = 0; }
-    load_euc_preview();
+    for (i = 0; i < SQ_NTRK; i++) { act_seen[i] = eng_trk_fires(i); act_ttl[i] = 0; tb_last_bar[i] = 0u; }
+    tb_bak_active = tb_preview = 0u;
+    tb_bar_pat = 0xFFu;
 }
 
 SMALL void ui_seq_enter_grid(void)
 {
+    tb_cancel_if_needed();
     cancel_live_roll();
     uisq.mode = UISQ_GRID;
     away = 0;
@@ -1437,6 +1582,7 @@ SMALL void ui_seq_enter_grid(void)
 
 SMALL void ui_seq_toggle(void)
 {
+    tb_cancel_if_needed();
     cancel_live_roll();
     if (uisq.mode == UISQ_NONE) {
         ui_seq_enter_grid();
@@ -1452,7 +1598,7 @@ SMALL void ui_seq_toggle(void)
         held_keys = 0;
     }
 }
-SMALL void ui_seq_leave(void) { cancel_live_roll(); held_keys = 0; if (uisq.mode != UISQ_NONE) away = 1; }
+SMALL void ui_seq_leave(void) { tb_cancel_if_needed(); cancel_live_roll(); held_keys = 0; if (uisq.mode != UISQ_NONE) away = 1; }
 SMALL void ui_seq_return(void)
 {
     uint8_t ch = chromatic;
@@ -1462,14 +1608,41 @@ SMALL void ui_seq_return(void)
 }
 SMALL void ui_seq_open_chain(void)
 {
+    tb_cancel_if_needed();
     cancel_live_roll();
-    if (uisq.mode == UISQ_GRID) { uisq.mode = UISQ_EUCLID; load_euc_preview(); }
-    else if (uisq.mode == UISQ_EUCLID) uisq.mode = UISQ_CHAIN;
+    if (uisq.mode == UISQ_GRID) uisq.mode = UISQ_CHAIN;
     else uisq.mode = UISQ_GRID;
     away = 0;
 }
+SMALL int ui_seq_open_tb3po(void)
+{
+    uint8_t t = st.active_trk & 7u;
+    uint8_t p = ui_seq_pat();
+    const SeqTrack *tr = &seq_live_pat(p)->trk[t];
+    if (uisq.mode == UISQ_TB3PO && !away) {
+        ui_seq_enter_grid();
+        return 1;
+    }
+    if (tr->inst != MACH_BASS) return 0;
+    tb_cancel_if_needed();
+    cancel_live_roll();
+    uisq.pat = p;
+    uisq.trk = t;
+    uisq.tb_page = 0u;
+    uisq.mode = UISQ_TB3PO;
+    away = 0;
+    held_keys = held_fresh = held_used = 0;
+    clamp_seq_page();
+    tb_arm_track();
+    return 1;
+}
+SMALL void ui_seq_tb3po_flip(void)
+{
+    if (uisq.mode == UISQ_TB3PO) uisq.tb_page ^= 1u;
+}
 SMALL void ui_seq_open_tracks(int from_home)
 {
+    tb_cancel_if_needed();
     cancel_live_roll();
     if (uisq.mode == UISQ_TRACKS && !away) {
         if (tracks_from_home) { uisq.mode = UISQ_NONE; tracks_from_home = 0; }
@@ -1482,6 +1655,7 @@ SMALL void ui_seq_open_tracks(int from_home)
 }
 SMALL void ui_seq_open_side(int from_home)
 {
+    tb_cancel_if_needed();
     cancel_live_roll();
     side_from_home = (uint8_t)from_home;
     uisq.mode = UISQ_SIDE;
@@ -1489,6 +1663,7 @@ SMALL void ui_seq_open_side(int from_home)
 }
 SMALL void ui_seq_open_songs(int from_home)
 {
+    tb_cancel_if_needed();
     cancel_live_roll();
     songs_from_home = (uint8_t)(from_home && uisq.mode == UISQ_NONE);
     uisq.mode = UISQ_SONG;
@@ -1504,6 +1679,7 @@ SMALL void ui_seq_open_pool(int from_home)
         4u, 6u, 5u      /* BASS -> BASS, SYNTH -> CHORD, JUNO -> LEADS */
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
+    tb_cancel_if_needed();
     cancel_live_roll();
     if (uisq.mode == UISQ_POOL && !away) {
         if (pool_from_home == 2u) { uisq.mode = UISQ_GRID; away = 1; pool_from_home = 0; }
@@ -1542,6 +1718,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             if (uisq.mode == UISQ_GRID) { uisq.mode = UISQ_TRIG; uisq.trig_page = 0; }
             else if (uisq.mode == UISQ_TRIG && uisq.trig_page < 2u) uisq.trig_page++;
             else if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
+            else if (uisq.mode == UISQ_TB3PO) uisq.tb_page ^= 1u;
             else if (uisq.mode == UISQ_POOL) ui_seq_open_pool(0);
         }
         return 1;
@@ -1552,13 +1729,9 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         return 0;
     }
     if (!down && btn == H1_BTN_REC) {
-        if (rec_down == 1 && uisq.mode == UISQ_EUCLID) {
-            SeqPat *ep = seq_edit_pat(uisq.pat);
-            seq_undo_push(uisq.pat);
-            seq_euclid_apply(ep, uisq.pat, uisq.trk, 0, uisq.euc_pulses, uisq.euc_steps, uisq.euc_rot, uisq.euc_prob, sq_last_note);
-            seq_commit_pat(uisq.pat);
-            h1_toast("EUCLID APPLIED");
-            uisq.mode = UISQ_GRID;
+        if (rec_down == 1 && uisq.mode == UISQ_TB3PO) {
+            tb_keep();
+            ui_seq_enter_grid();
         } else if (rec_down == 1 && uisq.mode == UISQ_GRID) {
             if (uisq.rec_mode == 0) { uisq.rec_mode = 1; armed = 0; }
             else if (uisq.rec_mode == 1) { uisq.rec_mode = 2; armed = (uint8_t)!seq_playing(); }
@@ -1626,11 +1799,6 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         return 1;
     }
     if (btn == H1_BTN_ARP) {
-        if (btn_held & (1u << H1_BTN_SEQ)) {
-            uisq.mode = UISQ_EUCLID;
-            load_euc_preview();
-            return 1;
-        }
         fill_down = 1;
         seq_set_fill(1);
         page_down = H1_BTN_ARP + 1;
@@ -1645,6 +1813,17 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (uisq.mode == UISQ_POOL) {
             int pg = ((int)(pool_cur >> 3) + dir + 8) & 7;
             pool_cur = (uint8_t)(pg * 8 + (pool_cur & 7));
+            return 1;
+        }
+        if (uisq.mode == UISQ_TB3PO) {
+            SeqPat *ep;
+            tb_begin_preview();
+            ep = seq_edit_pat(uisq.pat);
+            if (dir > 0)
+                seq_tb3po_new(ep, uisq.pat, uisq.trk, seq_now_ms ^ ((uint32_t)uisq.trk << 11) ^ (++tb_ent * 0x9E37u));
+            else
+                seq_tb3po_mutate(ep, uisq.pat, uisq.trk);
+            seq_commit_pat(uisq.pat);
             return 1;
         }
         if (uisq.mode == UISQ_GRID && held_here()) {
@@ -1769,9 +1948,14 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
 SMALL static void select_track(uint8_t t)
 {
     const SeqTrack *ntr;
+    if (uisq.mode == UISQ_TB3PO && (t & 7u) != uisq.trk)
+        tb_cancel_if_needed();
     ui_seq_set_trk(t);
     ntr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
-    if (uisq.mode == UISQ_EUCLID) load_euc_preview();
+    if (uisq.mode == UISQ_TB3PO) {
+        if (ntr->inst == MACH_BASS) tb_arm_track();
+        else uisq.mode = UISQ_GRID;
+    }
     if (uisq.mode == UISQ_TRIG && ntr->len > 0 && uisq.step >= ntr->len)
         uisq.step = (uint8_t)(ntr->len - 1u);
     ui_oled_pulse_hdr();
@@ -2123,6 +2307,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (!down || wi < 0) return 1;
+    if (uisq.mode == UISQ_TB3PO) return 1;
 
     if (uisq.mode == UISQ_CHAIN && wi < 6) {
         SeqChain *ch = seq_chain_work();
@@ -2333,23 +2518,32 @@ SMALL int ui_seq_encoder(int enc, int d)
         }
         if (edit_down) {
             /* Hold EDIT + M3 (PRESETS) = Swap Active Track Machine everywhere */
+            if (uisq.mode == UISQ_TB3PO) tb_cancel_if_needed();
             ep = seq_edit_pat(uisq.pat);
             if (trk_swap_inst(ep, uisq.trk, d)) {
                 seq_commit_pat(uisq.pat);
+                if (uisq.mode == UISQ_TB3PO && ep->trk[uisq.trk].inst != MACH_BASS)
+                    uisq.mode = UISQ_GRID;
                 ui_oled_pulse_hdr();
             }
             return 1;
         }
         {
             uint8_t prev = uisq.trk;
+            if (uisq.mode == UISQ_TB3PO) tb_cancel_if_needed();
             ui_seq_step_track(d);
             if (uisq.trk != prev) {
                 const SeqTrack *ntr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
-                if (uisq.mode == UISQ_EUCLID) load_euc_preview();
+                if (uisq.mode == UISQ_TB3PO) {
+                    if (ntr->inst == MACH_BASS) tb_arm_track();
+                    else uisq.mode = UISQ_GRID;
+                }
                 if (uisq.mode == UISQ_TRIG && ntr->len > 0 && uisq.step >= ntr->len)
                     uisq.step = (uint8_t)(ntr->len - 1u);
                 ui_oled_pulse_hdr();
                 h1_state_touch();
+            } else if (uisq.mode == UISQ_TB3PO) {
+                tb_arm_track();
             }
         }
         return 1;
@@ -2599,14 +2793,34 @@ SMALL int ui_seq_encoder(int enc, int d)
             seq_commit_pat(uisq.pat);
             return 1;
         }
-        if (uisq.mode == UISQ_EUCLID) {
-            if (k == 0) uisq.euc_pulses = (uint8_t)iclamp((int)uisq.euc_pulses + d, 1, uisq.euc_steps);
-            else if (k == 1) {
-                uisq.euc_steps = (uint8_t)iclamp((int)uisq.euc_steps + d, 1, SQ_NSTEP);
-                if (uisq.euc_pulses > uisq.euc_steps) uisq.euc_pulses = uisq.euc_steps;
-                if (uisq.euc_rot >= uisq.euc_steps) uisq.euc_rot = (uint8_t)(uisq.euc_steps - 1u);
-            } else if (k == 2) uisq.euc_rot = (uint8_t)((int)(uisq.euc_rot + uisq.euc_steps + d) % uisq.euc_steps);
-            else uisq.euc_prob = (uint8_t)iclamp((int)uisq.euc_prob + sd, 0, 100);
+        if (uisq.mode == UISQ_TB3PO) {
+            static const int PCT_M[5] = {0, 25, 50, 75, 100};
+            const SeqTb3po *cur_g = seq_tb3po_get(uisq.pat, uisq.trk);
+            SeqTb3po g;
+            int coarse = edit_down != 0, regen = 1;
+            if (!cur_g) return 1;
+            g = *cur_g;
+            if ((uisq.tb_page & 1u) == 0u) {
+                if (k == 0) g.density = (uint8_t)(ctl_no_accel ? iclamp((int)g.density + d, 0, 100)
+                                                               : h1_ui_step_snap(enc, (int)g.density, d, 0, 100, coarse, PCT_M, 5));
+                else if (k == 1) g.accent = (uint8_t)(ctl_no_accel ? iclamp((int)g.accent + d, 0, 100)
+                                                                   : h1_ui_step_snap(enc, (int)g.accent, d, 0, 100, coarse, PCT_M, 5));
+                else if (k == 2) g.slide = (uint8_t)(ctl_no_accel ? iclamp((int)g.slide + d, 0, 100)
+                                                                  : h1_ui_step_snap(enc, (int)g.slide, d, 0, 100, coarse, PCT_M, 5));
+                else g.oct_range = (uint8_t)iclamp((int)g.oct_range + d, 1, 3);
+            } else {
+                if (k == 0) g.root = (uint8_t)iclamp((int)g.root + d, 0, 11);
+                else if (k == 1) g.scale = (uint8_t)iclamp((int)g.scale + d, 0, SQ_TB3PO_NSCALES - 1);
+                else if (k == 2) g.base_oct = (uint8_t)iclamp((int)g.base_oct + d, 0, 4);
+                else { g.mutate_bars = (uint8_t)iclamp((int)g.mutate_bars + d, 0, 16); regen = 0; }
+            }
+            tb_begin_preview();
+            seq_tb3po_set_cfg(uisq.pat, uisq.trk, &g, regen ? 0u : seq_tb3po_get_rng(uisq.pat, uisq.trk));
+            if (regen) {
+                ep = seq_edit_pat(uisq.pat);
+                seq_tb3po_generate(ep, uisq.pat, uisq.trk);
+                seq_commit_pat(uisq.pat);
+            }
             return 1;
         }
         if (uisq.mode == UISQ_TRIG) {
@@ -2836,14 +3050,24 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
                            : k == 2 ? tr->strip.amp[3] : tr->strip.amp[1]);
                 nm = k == 2 && (tr->inst == MACH_JUNO || tr->inst == MACH_SYNTH) ? "REL" : LN[k]; u_puti(d, val);
             }
-        } else if (uisq.mode == UISQ_EUCLID) {
-            static const char *const EN[4] = {"PULSES", "STEPS", "ROT", "PROB"};
-            nm = EN[k];
-            if (k == 0)      { val = uisq.euc_pulses; a = 1; b = uisq.euc_steps ? uisq.euc_steps : 16; }
-            else if (k == 1) { val = uisq.euc_steps; a = 1; b = SQ_NSTEP; }
-            else if (k == 2) { val = uisq.euc_rot; a = 0; b = uisq.euc_steps > 0 ? uisq.euc_steps - 1 : 15; }
-            else             { val = uisq.euc_prob; a = 0; b = 100; }
-            u_puti(d, val);
+        } else if (uisq.mode == UISQ_TB3PO) {
+            const SeqTb3po *g = seq_tb3po_get(uisq.pat, uisq.trk);
+            if (!g) return 0;
+            if ((uisq.tb_page & 1u) == 0u) {
+                static const char *const GN[4] = {"DENS", "ACCENT", "SLIDE", "OCTS"};
+                nm = GN[k];
+                if (k == 0)      { val = g->density; b = 100; u_puts(u_puti(d, val), "%"); }
+                else if (k == 1) { val = g->accent;  b = 100; u_puts(u_puti(d, val), "%"); }
+                else if (k == 2) { val = g->slide;   b = 100; u_puts(u_puti(d, val), "%"); }
+                else             { val = g->oct_range; a = 1; b = 3; u_puti(d, val); }
+            } else {
+                static const char *const KN2[4] = {"ROOT", "SCALE", "OCTAVE", "MUTATE"};
+                nm = KN2[k];
+                if (k == 0)      { val = g->root; b = 11; tx = TB_ROOT_NM[val % 12]; }
+                else if (k == 1) { val = g->scale; b = SQ_TB3PO_NSCALES - 1; tx = TB3PO_SCALE_NAMES[val < SQ_TB3PO_NSCALES ? val : 0]; }
+                else if (k == 2) { val = g->base_oct; b = 4; u_puti(d, val); }
+                else             { val = g->mutate_bars; b = 16; if (val) u_puts(u_puti(d, val), "B"); else tx = "OFF"; }
+            }
         } else if (uisq.mode == UISQ_POOL) {
             if (k == 0)      { val = pool_cur; b = SOUND_POOL_COUNT - 1; nm = "PRESET"; tx = sound_pool[pool_cur].name; }
             else if (k == 1) { val = pool_cur >> 3; b = 7; nm = "BANK"; u_puti(d, val + 1); }
@@ -2941,14 +3165,42 @@ SMALL void ui_seq_idle_tick(uint32_t now_ms)
     if (uisq.rec_mode == 2 && !armed && !seq_playing()) uisq.rec_mode = 0;       /* STOP ends LIVE REC, whatever page is up */
     if (seq_playing()) {
         uint8_t cp = seq_cur_pat();
-        const SeqTrack *tr = &seq_live_pat(cp)->trk[uisq.trk];
+        const SeqPat *lp = seq_live_pat(cp);
+        const SeqTrack *tr = &lp->trk[uisq.trk];
+        uint32_t ptick = seq_pat_tick();
         uint32_t st_ticks = seq_speed_ticks(tr->speed);
         uint32_t len = tr->len ? tr->len : 16u;
         uisq.pat = cp;
-        uisq.play_step = (uint8_t)((seq_pat_tick() / st_ticks) % len);
+        uisq.play_step = (uint8_t)((ptick / st_ticks) % len);
         ui_seq_pat_fx_sync();
+        if (tb_bar_pat != cp) {
+            tb_bar_pat = cp;
+            for (t = 0; t < SQ_NTRK; t++) {
+                uint32_t tl = lp->trk[t].len ? lp->trk[t].len : 16u;
+                tb_last_bar[t] = ptick / (tl * seq_speed_ticks(lp->trk[t].speed));
+            }
+        } else {
+            for (t = 0; t < SQ_NTRK; t++) {
+                const SeqTb3po *g = seq_tb3po_get(cp, (uint8_t)t);
+                uint32_t tl = lp->trk[t].len ? lp->trk[t].len : 16u;
+                uint32_t bticks = tl * seq_speed_ticks(lp->trk[t].speed);
+                uint32_t bar = ptick / bticks;
+                if (bar < tb_last_bar[t]) tb_last_bar[t] = bar;
+                else if (bar > tb_last_bar[t]) {
+                    tb_last_bar[t] = bar;
+                    if (g && g->mutate_bars > 0u && lp->trk[t].inst == MACH_BASS && (bar % g->mutate_bars) == 0u) {
+                        SeqPat *ep = seq_edit_pat(cp);
+                        seq_tb3po_mutate(ep, cp, (uint8_t)t);
+                        seq_commit_pat(cp);
+                        lp = seq_live_pat(cp);
+                    }
+                }
+            }
+        }
     } else {
         uisq.play_step = 0xFFu;
+        tb_bar_pat = 0xFFu;
+        for (t = 0; t < SQ_NTRK; t++) tb_last_bar[t] = 0u;
     }
     /* P1-2: update act_ttl[] every frame on ALL pages (HOME 1..8 boxes never freeze white!) */
     for (t = 0; t < SQ_NTRK; t++) {
@@ -3135,7 +3387,7 @@ SMALL uint32_t ui_seq_global_leds_ulow(void)
 static int bk_page(void)
 {
     return uisq.mode == UISQ_CHAIN || uisq.mode == UISQ_SONG || uisq.mode == UISQ_MASTER || uisq.mode == UISQ_TRACKS ||
-           uisq.mode == UISQ_EUCLID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_SIDE;
+           uisq.mode == UISQ_TB3PO || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_SIDE;
 }
 SMALL static uint32_t page_leds_hi(void)
 {
@@ -3157,7 +3409,7 @@ SMALL static uint32_t page_leds_hi(void)
     if (uisq.mode == UISQ_TRACKS) {
         return m;
     }
-    if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_EUCLID) {
+    if (uisq.mode == UISQ_GRID || uisq.mode == UISQ_TRIG || uisq.mode == UISQ_TB3PO) {
         const SeqPat *pat = seq_live_pat(uisq.pat);
         m |= ui_seq_playhead_led();
         if (uisq.mode == UISQ_GRID) {

@@ -63,18 +63,17 @@ int main(void)
     char nm[80];
     int t, i, bad, scr;
     /* (1) FILL on every screen it can be held on */
-    for (scr = 0; scr < 8; scr++) {
-        static const char *const SN[8] = {"grid_t1", "tracks", "euclid", "sound", "sidechain", "songs", "chain", "grid_t8_rec_live"};
+    for (scr = 0; scr < 7; scr++) {
+        static const char *const SN[7] = {"grid_t1", "tracks", "sound", "sidechain", "songs", "chain", "grid_t8_rec_live"};
         int n;
         fresh();
         switch (scr) {
         case 1: tap_b(H1_BTN_SEL); break;
-        case 2: press(H1_BTN_SEQ); tap_b(H1_BTN_ARP); rel(H1_BTN_SEQ); break;
-        case 3: tap_b(H1_BTN_EDIT); break;
-        case 4: tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); break;
-        case 5: tap_b(H1_BTN_SAVE); break;
-        case 6: press(H1_BTN_SEQ); key_tap(0); rel(H1_BTN_SEQ); break;
-        case 7: tap_b(H1_BTN_SEL); key_tap(W[7]); tap_b(H1_BTN_HOME); press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10); break;
+        case 2: tap_b(H1_BTN_EDIT); break;
+        case 3: tap_b(H1_BTN_SEL); tap_b(H1_BTN_EDIT); break;
+        case 4: tap_b(H1_BTN_SAVE); break;
+        case 5: press(H1_BTN_SEQ); key_tap(0); rel(H1_BTN_SEQ); break;
+        case 6: tap_b(H1_BTN_SEL); key_tap(W[7]); tap_b(H1_BTN_HOME); press(H1_BTN_REC); tap_b(H1_BTN_PLAY); rel(H1_BTN_REC); go(10); break;
         }
         go(5);
         n = fill_clash();
