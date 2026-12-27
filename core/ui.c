@@ -1012,7 +1012,6 @@ SMALL static void set_track_algo(int a)
     } else if (inst == MACH_SYNTH) {
         ep->trk[t].drum_bus = 0u;
         ep->trk[t].vmode = syn_is_poly(a) ? VMODE_POLY : VMODE_CHORD1;
-        if (a == SYN_DUB_CHORD && ep->trk[t].rev_send == 0u) ep->trk[t].rev_send = 65u;
     }
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);

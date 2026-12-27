@@ -25,18 +25,16 @@
 
 /* Synth engine families */
 enum {
-    SYNK_TRIO = 0,
-    SYNK_FM,
+    SYNK_FM = 0,
     SYNK_WHEEL,
-    SYNK_DUB,
     SYNK_MACRO,
     SYNK_CHIP
 };
 
 typedef struct {
-    gb_patch p;             /* SLOOP 3 patch (SYNK_TRIO / FM / WHEEL) */
-    int16_t e[8];           /* integer engine params (SYNK_DUB / SYNK_MACRO / SYNK_CHIP) */
-    uint8_t env[4];         /* ADSR 0..127 (SYNK_DUB / SYNK_MACRO / SYNK_CHIP) */
+    gb_patch p;             /* SLOOP 3 patch (SYNK_FM / WHEEL) */
+    int16_t e[8];           /* integer engine params (SYNK_MACRO / SYNK_CHIP) */
+    uint8_t env[4];         /* ADSR 0..127 (SYNK_MACRO / SYNK_CHIP) */
     int8_t fenv;            /* filter env mod (SYNK_CHIP RESO ARP) */
     uint8_t fcut, fres, fkey, fty; /* SY CHIP voice filter */
     f32 att_inc, dec_k, sus, rel_k;
@@ -61,16 +59,9 @@ typedef struct {
 } SynFelV;
 
 typedef struct {
-    f32 ph[4], semi[4], st[2];
-    f32 stab_e, inv0, g_prev, hpf_s, env, vel, att;
-    uint8_t stage;
-} SynDubV;
-
-typedef struct {
     union {
         gb_voice v;
         SynFelV fv;
-        SynDubV dv;
     } u;
 #if SYN_EXACT
     f32 rem[CTRL];

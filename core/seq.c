@@ -25,11 +25,11 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_KICK,      0, 100},                     /* 909 */
     {MACH_CLAP,      0, 84},                     /* 909 */
     {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
-    {MACH_HATS,      1, 74},                     /* 909 OPEN */
+    {MACH_HATS,      1, 80},                     /* 909 OPEN */
     {MACH_BASS,  0, 82},                     /* SAW RAT */
     {MACH_BASS,     21, 82},                     /* MOOG BASS */
-    {MACH_CYMBAL,    0, 74},                     /* 909 RIDE */
-    {MACH_JUNO,      0, 80},                     /* A68 SYNTH PAD */
+    {MACH_CYMBAL,    0, 80},                     /* 909 RIDE */
+    {MACH_JUNO,      0, 82},                     /* A68 SYNTH PAD */
 };
 
 /* 5-slot atomic pattern pool + undo + Euclid (per-track: 4 * 8 * 4 = 128 B!) */
@@ -589,7 +589,6 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
         } else if (inst == MACH_SYNTH) {
             tr->drum_bus = 0u;
             tr->vmode = syn_is_poly(tr->algo) ? VMODE_POLY : VMODE_CHORD1;
-            if (tr->algo == SYN_DUB_CHORD && tr->rev_send == 0u) tr->rev_send = 65u;
         }
     }
 }

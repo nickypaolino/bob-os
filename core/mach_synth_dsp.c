@@ -2,7 +2,7 @@
  * M9: SYNTH Hot Polyphonic DSP (.c1_text SRAM, compiled at -O2).
  * Houses ONLY the 3-voice polyphonic engines (SLOOP 3 WHEEL organ + DIGITAL FM e-pianos) in zero-wait-state
  * SRAM at -O2 (~4.5 KB .c1_text total) so 3-note chords never stall on SPI Flash XIP.
- * 1-voice engines (TRIO stabs, Clipper MACRO, Mini-Tone SY CHIP) live in core/mach_synth.c (Flash -Os)
+ * 1-voice engines (Clipper MACRO, Mini-Tone SY CHIP) live in core/mach_synth.c (Flash -Os)
  * and are dispatched from syn_render() via H1_FAR(syn_render_cold). */
 #include "mach_synth_int.h"
 #if defined(__clang__)
@@ -48,10 +48,8 @@ static inline __attribute__((always_inline)) float syn_flush_f(float x)
 #undef inline
 #undef gb_flush
 
-extern const gb_engine gb_eng_trio;
-
 const gb_engine *const gb_engines[] = {
-    0, 0, &gb_eng_fm, 0, 0, &gb_eng_wheel, 0, 0, &gb_eng_trio,
+    0, 0, &gb_eng_fm, 0, 0, &gb_eng_wheel, 0, 0, 0,
 };
 const int gb_nengines = (int)(sizeof(gb_engines) / sizeof(gb_engines[0]));
 
@@ -136,11 +134,14 @@ GB_HOT void syn_env_run(gb_voice *v, const SynTrack *T, f32 att, float *eb)
     while (n < GB_BLOCK) {
         switch (v->eg) {
         case EG_ATT: {
+            if (!(e < 1.0f)) { e = 1.0f; v->eg = EG_DEC; break; }
             float inc = att > 0.0f ? att : 1.0f;
-            int run = (int)((1.0f - e) / inc) + 1;
+            int rem = GB_BLOCK - n;
+            int run = (1.0f - e) >= (float)rem * inc ? rem : (int)((1.0f - e) / inc) + 1;
+            if (run < 1) run = 1;
             int end = n + run < GB_BLOCK ? n + run : GB_BLOCK;
             for (; n < end; n++) { e += inc; eb[n] = e < 1.0f ? e : 1.0f; }
-            if (e >= 1.0f) { e = 1.0f; v->eg = EG_DEC; }
+            if (!(e < 1.0f)) { e = 1.0f; v->eg = EG_DEC; }
             break;
         }
         case EG_DEC: {
@@ -269,7 +270,6 @@ GB_HOT void syn_render(Voice *v, const Blk *b, f32 *out, int n)
         sv->last_out = 0.0f;
         sv->active = 0u;
         if (sv->kind <= SYNK_WHEEL) sv->u.v.state = V_FREE;
-        else if (sv->kind == SYNK_DUB) sv->u.dv.stage = 0u;
         else sv->u.fv.stage = 0u;
         syn_voice_end(v);
         return;

@@ -81,8 +81,11 @@ int dr_cont(int inst, int algo);                             /* DRF_CONT */
 #define VH_HAND 2u                                           /* Voice.flags2 of a drum: it is there */
 #define DR_PLACE(v) ((v)->flags2 & VH_HAND ? DR_HAND : (v)->trk & 7)
 void *dr_state(int t);
+void *dr_state_hot(int t);
 int dr_take(int t, const DrumAlgo *a, int ringing);          /* before a hit: 1 = the state is new (zeroed) */
 void dr_ended(Voice *v);                                     /* from a render: silent, the voice may go */
+void dr_ended_hot(Voice *v);
+int bass_core0(int t, int algo);                             /* Flash basses & 303 Flash-transition blocks: pin to core 0 */
 extern const DrumAlgo b303_mark;
 const DrumAlgo *bass_mark(int algo);
 int bass_same(int t, int algo);

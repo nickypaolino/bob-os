@@ -170,6 +170,20 @@ SMALL void bv_render(void *s, f32 *out)
     else if (p < BASS_NFM + BASS_NBG) bg_bv_render(s, out);
     else mt_bv_render(s, out);
 }
+SMALL int bv_render_cold(void *s, int gate, f32 *out)
+{
+    int p = (int)*(const uint8_t *)s;
+    if (!gate) {
+        if (p < BASS_NFM + BASS_NBG) bg_bv_off(s);
+        else mt_bv_off(s);
+    }
+    if (p < BASS_NFM + BASS_NBG) {
+        bg_bv_render(s, out);
+        return bg_bv_done(s);
+    }
+    mt_bv_render(s, out);
+    return mt_bv_done(s);
+}
 int bv_done(const void *s)
 {
     int p = (int)*(const uint8_t *)s;

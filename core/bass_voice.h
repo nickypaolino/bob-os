@@ -37,6 +37,8 @@ void fm_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend);
 void fm_bv_on(void *s, int note, int vel, int slide);
 void fm_bv_off(void *s);
 void fm_bv_render(void *s, f32 *out);
+int  fm_bv_render_v(void *s, int gate, f32 *out);
+int  bv_render_cold(void *s, int gate, f32 *out);
 int fm_bv_done(const void *s);
 
 int bg_bv_def(int p, int k);

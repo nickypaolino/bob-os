@@ -53,7 +53,10 @@ static inline uint32_t cents_inc(int32_t pitch16, int32_t ct, int32_t fine)
 #define FMINI_NOTE0 41           /* the keyboard's 0 V: the lowest key, F */
 #define FMINI_FOSC_MAX16 2154      /* the singing pitch's ceiling, MIDI x 16 */
 #define FMINI_CNTR_FULL16 1210     /* the contour's full swing, MIDI x 16 (6.3 octaves) */
-static const int16_t FMINI_CUT[128] = {   /* CUTOFF 0..127 -> the singing pitch, MIDI x 16 (the dial's -5 .. +5) */
+#ifndef FMINI_RO_HOT
+#define FMINI_RO_HOT
+#endif
+static const int16_t FMINI_CUT[128] FMINI_RO_HOT = {   /* CUTOFF 0..127 -> the singing pitch, MIDI x 16 (the dial's -5 .. +5) */
     453, 461, 468, 476, 483, 491, 498, 506,
     514, 521, 529, 536, 544, 553, 567, 581,
     594, 608, 621, 635, 649, 662, 676, 689,
@@ -71,7 +74,7 @@ static const int16_t FMINI_CUT[128] = {   /* CUTOFF 0..127 -> the singing pitch,
     2122, 2137, 2151, 2154, 2154, 2154, 2154, 2154,
     2154, 2154, 2154, 2154, 2154, 2154, 2154, 2154,
 };
-static const uint16_t FMINI_K[128] = {   /* EMPHASIS 0..127 -> the feedback gain, Q12 */
+static const uint16_t FMINI_K[128] FMINI_RO_HOT = {   /* EMPHASIS 0..127 -> the feedback gain, Q12 */
     0, 7, 13, 20, 26, 33, 40, 46,
     53, 59, 66, 72, 79, 91, 115, 140,
     164, 189, 213, 238, 262, 287, 311, 336,
@@ -89,7 +92,7 @@ static const uint16_t FMINI_K[128] = {   /* EMPHASIS 0..127 -> the feedback gain
     13129, 13242, 13355, 13475, 13597, 13720, 13842, 13964,
     14087, 14209, 14331, 14454, 14576, 14699, 14821, 14943,
 };
-static const uint16_t FMINI_TRIM[128] = {   /* EMPHASIS 0..127 -> the passband's extra loss, Q12 */
+static const uint16_t FMINI_TRIM[128] FMINI_RO_HOT = {   /* EMPHASIS 0..127 -> the passband's extra loss, Q12 */
     4096, 4088, 4079, 4071, 4063, 4055, 4047, 4038,
     4030, 4022, 4014, 4005, 3997, 3994, 4003, 4012,
     4020, 4029, 4037, 4045, 4053, 4061, 4069, 4077,
@@ -107,7 +110,7 @@ static const uint16_t FMINI_TRIM[128] = {   /* EMPHASIS 0..127 -> the passband's
     3446, 3446, 3446, 3446, 3446, 3446, 3446, 3446,
     3446, 3446, 3446, 3446, 3446, 3446, 3446, 3446,
 };
-static const uint16_t FMINI_CNTR[128] = {   /* AMOUNT OF CONTOUR 0..127 -> the contour's share, Q15 (the CA-72's taper) */
+static const uint16_t FMINI_CNTR[128] FMINI_RO_HOT = {   /* AMOUNT OF CONTOUR 0..127 -> the contour's share, Q15 (the CA-72's taper) */
     0, 215, 429, 644, 859, 1073, 1288, 1503,
     1717, 1932, 2147, 2361, 2576, 2791, 3005, 3220,
     3435, 3649, 3864, 4079, 4293, 4508, 4723, 4937,
@@ -125,7 +128,7 @@ static const uint16_t FMINI_CNTR[128] = {   /* AMOUNT OF CONTOUR 0..127 -> the c
     29594, 29805, 30017, 30228, 30440, 30651, 30863, 31074,
     31286, 31498, 31709, 31921, 32132, 32344, 32555, 32767,
 };
-static const uint32_t FMINI_G[122] = {   /* stage pole G = g/(1+g), Q24, per semitone of the singing pitch */
+static const uint32_t FMINI_G[122] FMINI_RO_HOT = {   /* stage pole G = g/(1+g), Q24, per semitone of the singing pitch */
     35796, 37919, 40169, 42551, 45075, 47748,
     50578, 53576, 56751, 60114, 63675, 67446,
     71439, 75668, 80146, 84888, 89908, 95224,
@@ -148,7 +151,7 @@ static const uint32_t FMINI_G[122] = {   /* stage pole G = g/(1+g), Q24, per sem
     12137589, 12640214, 13183892, 13778388, 14436978, 15132131,
     15132131, 15132131,
 };
-static const uint32_t FMINI_GX[122] = {   /* the feedback lag pole's G, Q24 */
+static const uint32_t FMINI_GX[122] FMINI_RO_HOT = {   /* the feedback lag pole's G, Q24 */
     27170, 28783, 30492, 32301, 34218, 36249,
     38399, 40677, 43090, 45645, 48351, 51217,
     54253, 57468, 60873, 64479, 68297, 72341,
@@ -298,7 +301,7 @@ FMINI_HOT static void fmini_wave(uint32_t w, uint32_t *php, uint32_t inc, int32_
 /* range of an oscillator in 1/16 semitones (LO: very low) */
 FMINI_HOT static int32_t fmini_range16(uint32_t r)
 {
-    static const int16_t R[6] = {-48 * 16, -24 * 16, -12 * 16, 0, 12 * 16, 24 * 16};
+    static const int16_t R[6] FMINI_RO_HOT = {-48 * 16, -24 * 16, -12 * 16, 0, 12 * 16, 24 * 16};
     return R[r % 6u];
 }
 

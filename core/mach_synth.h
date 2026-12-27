@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * M9: SYNTH — SLOOP 3 TRIO/FM/WHEEL (c49c4b9), Clipper MACRO (7bc15a9), Mini-Tone SY CHIP (6803c6c).
- * 20 presets: 4 one-key chord stabs (1v), 3 e-pianos (3v poly + tremolo), 3 organs (3v poly + rotary),
+ * M9: SYNTH — SLOOP 3 FM/WHEEL (c49c4b9), Clipper MACRO (7bc15a9), Mini-Tone SY CHIP (6803c6c).
+ * 16 presets: 3 e-pianos (3v poly + tremolo), 3 organs (2v poly + rotary),
  * 6 MACRO models (CHORD/PAD/SWARM/ADDTV/BELL/SPEAK, 1v), 4 SY CHIP chord-arp voices (1v). */
 #pragma once
 #include "internal.h"
@@ -8,11 +8,7 @@
 #define SYNTH_POLY_CAP 3u
 
 enum {
-    SYN_MIN_STAB = 0,
-    SYN_MIN7_STAB,
-    SYN_RAVE_STAB,
-    SYN_DUB_CHORD,
-    SYN_RHODES,
+    SYN_RHODES = 0,
     SYN_DX_RHODES,
     SYN_WURLI,
     SYN_HOUSE_ORGN,

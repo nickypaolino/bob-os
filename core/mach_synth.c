@@ -1,12 +1,10 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * M9: SYNTH (Cold Flash Control, Presets & 1-Voice Renderers, -Os)
- * - 0..3   Stabs (SLOOP 3 TRIO, c49c4b9, 1v): MIN STAB, MIN7 STAB, RAVE STAB, DUB CHORD
- * - 4..6   E-Pianos (SLOOP 3 DIGITAL 4-op FM, 3v poly + tremolo): RHODES, DX RHODES, WURLI [hot .c1_text -O2]
- * - 7..9   Tonewheel Organs (SLOOP 3 WHEEL, 3v poly + rotary, CLICK=0): HOUSE ORGN, GOSPEL, REGGAE ORG [hot .c1_text -O2]
- * - 10..15 MACRO (Clipper eng_macro.c, 7bc15a9, 1v): MAC CHORD, MAC PAD, MAC SWARM, MAC ADDTV, MAC BELL, MAC SPEAK
- * - 16..19 SY CHIP (Mini-Tone eng_chip.c, 6803c6c, 1v): CHIP MAJ, CHIP MIN, CHIP RING, CHIP RESO */
+ * - 0..2   E-Pianos (SLOOP 3 DIGITAL 4-op FM, 3v poly + tremolo): RHODES, DX RHODES, WURLI [hot .c1_text -O2]
+ * - 3..5   Tonewheel Organs (SLOOP 3 WHEEL, 2v poly + rotary, CLICK=0): HOUSE ORGN, GOSPEL, REGGAE ORG [hot .c1_text -O2]
+ * - 6..11  MACRO (Clipper eng_macro.c, 7bc15a9, 1v): MAC CHORD, MAC PAD, MAC SWARM, MAC ADDTV, MAC BELL, MAC SPEAK
+ * - 12..15 SY CHIP (Mini-Tone eng_chip.c, 6803c6c, 1v): CHIP MAJ, CHIP MIN, CHIP RING, CHIP RESO */
 #include "mach_synth_int.h"
-#include "dsp.h"
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-parameter"
@@ -17,33 +15,10 @@
 #undef GB_HOT
 #define GB_HOT SMALL
 #if !SYN_EXACT
-#define TRIO_NO_RINGSYNC 1
 #define SYN_NO_SPREAD 1
 #endif
 
 SMALL float gb_flush(float x) { return (x < GB_TINY && x > -GB_TINY) ? 0.0f : x; }
-SMALL void gb_svf_set(gb_svf *f, float hz, float k)
-{
-    float g = gb_tan_pi(gb_clampf(hz * GB_ISR, 0.0001f, 0.47f));
-    f->k = k;
-    f->a1 = 1.0f / (1.0f + g * (g + k));
-    f->a2 = g * f->a1;
-    f->a3 = g * f->a2;
-}
-
-/* Verbatim SLOOP 3 TRIO (1-voice stabs, Flash -Os) */
-#define ED tr_ED
-#define knee tr_knee
-#define st tr_st
-#define blep tr_blep
-#include "../third_party/sloop3/engine/trio.c"
-#undef blep
-#undef ED
-#undef knee
-#undef st
-#undef K
-#undef TURN
-#undef INV
 
 /* Verbatim Clipper MACRO (7bc15a9) and Mini-Tone SY CHIP (6803c6c), Flash -Os, sharing bv_* tables */
 #define CTL 32
@@ -126,47 +101,36 @@ typedef struct {
 } SynPre;
 
 static const SynPre SPRE[SYNTH_NPRE] = {
-    /* 0..3 Stabs (TRIO, 1-voice one-key chords) */
-    {"MIN STAB",   SYNK_TRIO,  ENG_TRIO,  { 0, 3,  7,  6, 0, 82, 20, 64}, {0, 66,  26, 36}, 30,  0,  0, 60, 1, 127, 0, 127, 0, 2946, 1.12f},
-    {"MIN7 STAB",  SYNK_TRIO,  ENG_TRIO,  { 3, 3, 10,  5, 0, 75, 15, 64}, {0, 66,  28, 40}, 20,  0,  0, 60, 1, 127, 0, 127, 0, 2743, 0.99f},
-    {"RAVE STAB",  SYNK_TRIO,  ENG_TRIO,  { 0, 3,  7, 14, 0, 98, 30, 64}, {0, 66,  30, 34}, 40, 16,  0, 60, 1, 127, 0, 127, 0, 2175, 1.10f},
-#if SYN_EXACT
-    {"DUB CHORD",  SYNK_TRIO,  ENG_TRIO,  { 3, 3, 10,  6, 0, 68, 40, 64}, {0, 66,  22, 46}, 28,  0,  0, 60, 1, 127, 0, 127, 0, 2907, 0.62f},
-#else
-    {"DUB CHORD",  SYNK_DUB,   0,         {14, 38, 42, 48, 0, 0,  0,  0}, {0, 62,  28, 44},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 3.19f},
-#endif
-    /* 4..6 E-Pianos (DIGITAL 4-op FM, 3-voice poly; RHODES & WURLI include SLOOP's authentic tremolo) */
-    {"RHODES",     SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 26, 35,  0,  0}, {0, 85,  35, 55},  0,  0, 26, 84, 3, 127, 0, 127, 0, 2012, 0.60f},
-    {"DX RHODES",  SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 85, 45,  0,  0}, {0, 82,  40, 55},  0,  0,  0, 84, 3, 127, 0, 127, 0, 1777, 0.59f},
-    {"WURLI",      SYNK_FM,    ENG_FM,    { 4, 1,  2,  3, 62, 35,  8,  0}, {0, 75,  30, 45},  0, 10, 16, 89, 3, 127, 0, 127, 0, 2676, 0.58f},
+    /* 0..2 E-Pianos (DIGITAL 4-op FM, 3-voice poly; RHODES & WURLI include SLOOP's authentic tremolo) */
+    {"RHODES",     SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 26, 35,  0,  0}, {0, 85,  35, 55},  0,  0, 26, 84, 3, 127, 0, 127, 0, 2012, 0.87f},
+    {"DX RHODES",  SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 85, 45,  0,  0}, {0, 82,  40, 55},  0,  0,  0, 84, 3, 127, 0, 127, 0, 1777, 0.86f},
+    {"WURLI",      SYNK_FM,    ENG_FM,    { 4, 1,  2,  3, 62, 35,  8,  0}, {0, 75,  30, 45},  0, 10, 16, 89, 3, 127, 0, 127, 0, 2676, 0.77f},
     /* 7..9 Tonewheel Organs (WHEEL, 2-voice poly for <86% FM-1 load; CLICK=0 at launch, full 0..100 on K2) */
 #if SYN_EXACT
     {"HOUSE ORGN", SYNK_WHEEL, ENG_WHEEL, {13, 2,  0,  1,  1, 80, 22,  0}, {0, 60,  96, 22},  0,  0,  0, 60, 3, 127, 0, 127, 0,  521, 0.40f},
     {"GOSPEL",     SYNK_WHEEL, ENG_WHEEL, { 6, 0,  0,  0,  1, 60, 40,  2}, {0, 64, 127, 45},  0,  0,  0, 60, 3, 127, 0, 127, 0,  435, 0.46f},
     {"REGGAE ORG", SYNK_WHEEL, ENG_WHEEL, { 2, 0,  0,  0,  0, 60, 10,  0}, {0, 52,   0, 24},  0,  0,  0, 60, 3, 127, 0, 127, 0, 3630, 0.34f},
 #else
-    {"HOUSE ORGN", SYNK_WHEEL, ENG_WHEEL, {13, 2,  0,  1,  1,  0, 22,  0}, {0, 60,  96, 22},  0,  0,  0, 60, 2, 127, 0, 127, 0,  521, 0.85f},
-    {"GOSPEL",     SYNK_WHEEL, ENG_WHEEL, { 6, 0,  0,  0,  1,  0, 40,  2}, {0, 64, 127, 45},  0,  0,  0, 60, 2, 127, 0, 127, 0,  435, 0.83f},
-    {"REGGAE ORG", SYNK_WHEEL, ENG_WHEEL, { 2, 0,  0,  0,  0,  0, 10,  0}, {0, 60,  96, 28},  0,  0,  0, 60, 2, 127, 0, 127, 0,  520, 0.72f},
+    {"HOUSE ORGN", SYNK_WHEEL, ENG_WHEEL, {13, 2,  0,  1,  1,  0, 22,  0}, {0, 60,  96, 22},  0,  0,  0, 60, 2, 127, 0, 127, 0,  521, 1.22f},
+    {"GOSPEL",     SYNK_WHEEL, ENG_WHEEL, { 6, 0,  0,  0,  1,  0, 40,  2}, {0, 64, 127, 45},  0,  0,  0, 60, 2, 127, 0, 127, 0,  435, 1.19f},
+    {"REGGAE ORG", SYNK_WHEEL, ENG_WHEEL, { 2, 0,  0,  0,  0,  0, 10,  0}, {0, 60,  96, 28},  0,  0,  0, 60, 2, 127, 0, 127, 0,  520, 1.04f},
 #endif
     /* 10..15 Clipper MACRO (eng_macro.c 7bc15a9, 1-voice) */
-    {"MAC CHORD",  SYNK_MACRO, 0,         { 0, 50, 20, 20,100, 10, 60, 90}, {0, 90, 100, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.91f},
-    {"MAC PAD",    SYNK_MACRO, 0,         { 0, 64, 70, 30, 84, 10,  0,  0}, {80,100,120, 90},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.73f},
-    {"MAC SWARM",  SYNK_MACRO, 0,         { 1, 70, 80,  0,110, 10,  0,  0}, {40,100,120, 80},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.55f},
-    {"MAC ADDTV",  SYNK_MACRO, 0,         { 2, 30, 40, 64,127,  0, 60,  0}, {10, 90,110, 60},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.87f},
-    {"MAC BELL",   SYNK_MACRO, 0,         { 2,100, 10,100,127,  0, 70,127}, {0, 110,  0,100},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.83f},
-    {"MAC SPEAK",  SYNK_MACRO, 0,         { 3, 80, 64, 90,127,  0, 65,  0}, {5,  90,110, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.26f},
+    {"MAC CHORD",  SYNK_MACRO, 0,         { 0, 50, 20, 20,100, 10, 60, 90}, {0, 90, 100, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 2.28f},
+    {"MAC PAD",    SYNK_MACRO, 0,         { 0, 64, 70, 30, 84, 10,  0,  0}, {80,100,120, 90},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.05f},
+    {"MAC SWARM",  SYNK_MACRO, 0,         { 1, 70, 80,  0,110, 10,  0,  0}, {40,100,120, 80},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.79f},
+    {"MAC ADDTV",  SYNK_MACRO, 0,         { 2, 30, 40, 64,127,  0, 60,  0}, {10, 90,110, 60},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.26f},
+    {"MAC BELL",   SYNK_MACRO, 0,         { 2,100, 10,100,127,  0, 70,127}, {0, 110,  0,100},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.98f},
+    {"MAC SPEAK",  SYNK_MACRO, 0,         { 3, 80, 64, 90,127,  0, 65,  0}, {5,  90,110, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.82f},
     /* 16..19 Mini-Tone SY CHIP (eng_chip.c 6803c6c, 1-voice chord-arp) */
-    {"CHIP MAJ",   SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.41f},
-    {"CHIP MIN",   SYNK_CHIP,  0,         { 0, 12, 15,127,  3,  7, 12,  0}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.47f},
-    {"CHIP RING",  SYNK_CHIP,  0,         { 0,  7, 15,127,  0,  0,  0, 10}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.26f},
-    {"CHIP RESO",  SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35}, 20,  0,  0, 60, 1,  55, 100, 127, 0, 1000, 0.33f},
+    {"CHIP MAJ",   SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.59f},
+    {"CHIP MIN",   SYNK_CHIP,  0,         { 0, 12, 15,127,  3,  7, 12,  0}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.68f},
+    {"CHIP RING",  SYNK_CHIP,  0,         { 0,  7, 15,127,  0,  0,  0, 10}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.38f},
+    {"CHIP RESO",  SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35}, 20,  0,  0, 60, 1,  55, 100, 127, 0, 1000, 0.48f},
 };
 
 #define SYN_P_FCUT 0xFEu
 typedef struct { uint8_t par; char nm[7]; } SynK;
-static const SynK SK_TRIO[4]     = {{SP_E5, "CUTOFF"}, {SP_E6, "RESO"},   {SP_EFLT, "ENVMOD"}, {SP_E3, "DETUNE"}};
-static const SynK SK_DUB[4]      = {{0, "VOICE"},      {1, "WAVE"},       {2, "DETUNE"},       {3, "MORPH"}};
 static const SynK SK_FM[4]       = {{SP_E4, "TONE"},   {SP_E5, "M.DEC"},  {SP_LAMP, "TREM"},   {SP_DIST, "DRIVE"}};
 static const SynK SK_WHL[4]      = {{SP_E4, "PERC"},   {SP_E5, "CLICK"},  {SP_E6, "DRIVE"},    {SP_E7, "ROTOR"}};
 static const SynK SK_MAC_CLPG[4] = {{1, "CHORD"},      {2, "INVERT"},     {3, "MORPH"},        {7, "LPG"}};
@@ -197,8 +161,6 @@ static int syn_clamp(int algo) { return (uint32_t)algo < SYNTH_NPRE ? algo : 0; 
 static const SynK *syn_kset(int algo)
 {
     const SynPre *x = &SPRE[syn_clamp(algo)];
-    if (x->kind == SYNK_TRIO) return SK_TRIO;
-    if (x->kind == SYNK_DUB) return SK_DUB;
     if (x->kind == SYNK_FM) return SK_FM;
     if (x->kind == SYNK_WHEEL) return SK_WHL;
     if (x->kind == SYNK_MACRO) {
@@ -264,8 +226,6 @@ static int syn_def_of(int algo, int i)
         if (x->kind == SYNK_CHIP && i == 0)
             return x->e[1] <= 20 ? x->e[1] : 21 + ((x->e[1] - 21) * 79 + 49) / 98;
     }
-    if (x->kind == SYNK_DUB && i < 4)
-        return iclamp(syn_own(algo, k), 0, 100);
     if (x->kind <= SYNK_WHEEL) {
         const gb_pd *d = syn_kpd(algo, k);
         int span = d->max - d->min;
@@ -292,8 +252,6 @@ static int syn_kval(int algo, int i, f32 v)
             int iv = iclamp((int)(v * 100.0f + 0.5f), 0, 100);
             return iv <= 20 ? iv : 21 + ((iv - 21) * 98 + 39) / 79;
         }
-        if (x->kind == SYNK_DUB)
-            return iclamp((int)(v * 100.0f + 0.5f), 0, 100);
     }
     if (x->kind <= SYNK_WHEEL) {
         const gb_pd *d = syn_kpd(algo, k);
@@ -328,8 +286,6 @@ SMALL uint8_t syn_cost(int algo)
 {
     const SynPre *x = &SPRE[syn_clamp(algo)];
     switch (x->kind) {
-    case SYNK_TRIO:  return 6u;
-    case SYNK_DUB:   return 5u;
     case SYNK_FM:    return 4u;
     case SYNK_WHEEL: return 9u;
     case SYNK_MACRO: return (x->e[0] == 1 || x->e[0] == 2) ? 8u : 5u;
@@ -374,15 +330,6 @@ SMALL const char *syn_src_text(int algo, int k, int v)
         if (k == 1) return CHP_SPD_NM[syn_enum_idx(v, 28)];
         return "";
     }
-    if (x->kind == SYNK_TRIO && k == 2) {
-        char *p = s[k];
-        int val = syn_kval(algo, k, (f32)v * 0.01f), a = val < 0 ? -val : val;
-        if (val) *p++ = val < 0 ? '-' : '+';
-        if (a > 9) *p++ = (char)('0' + a / 10);
-        *p++ = (char)('0' + a % 10);
-        *p = 0;
-        return s[k];
-    }
     return "";
 }
 SMALL int syn_src_turn(int algo, int k, int v, int d)
@@ -407,20 +354,15 @@ static void syn_set_p(gb_patch *p, int k, int v)
     p->p[k] = gb_nv(v < d->min ? d->min : v > d->max ? d->max : v, d->min, d->max);
 }
 static float syn_seg_k(float n) { return n < 1.0f ? 0.0f : gb_exp2f(-6.6365f / n); }
-static float syn_seg(const gb_patch *p, int k) { return gb_time_ms((float)gb_pv(p->p, k)) * (0.001f * GB_SR); }
-static void syn_cook_env_u8(SynTrack *T, int a, int d, int s, int r)
+static void syn_cook_env(SynTrack *T)
 {
-    float na = gb_time_ms((float)a) * (0.001f * GB_SR);
-    float nd = gb_time_ms((float)d) * (0.001f * GB_SR);
-    float nr = gb_time_ms((float)r) * (0.001f * GB_SR);
+    float na = gb_time_ms((float)gb_pv(T->p.p, SP_ATK)) * (0.001f * GB_SR);
+    float nd = gb_time_ms((float)gb_pv(T->p.p, SP_DEC)) * (0.001f * GB_SR);
+    float nr = gb_time_ms((float)gb_pv(T->p.p, SP_REL)) * (0.001f * GB_SR);
     T->att_inc = na < 1.0f ? 1.0f : 1.0f / na;
     T->dec_k = syn_seg_k(nd);
     T->rel_k = syn_seg_k(nr);
-    T->sus = (float)s * (1.0f / 128.0f);
-}
-static void syn_cook_env(SynTrack *T)
-{
-    syn_cook_env_u8(T, gb_pv(T->p.p, SP_ATK), gb_pv(T->p.p, SP_DEC), gb_pv(T->p.p, SP_SUS), gb_pv(T->p.p, SP_REL));
+    T->sus = (float)gb_pv(T->p.p, SP_SUS) * (1.0f / 128.0f);
 }
 
 SMALL void syn_init(void)
@@ -451,11 +393,7 @@ SMALL static void syn_trk_open(int t, int algo)
         for (i = 0; i < SP_N; i++)
             if (i >= 8u || gb_engines[x->engine]->ed[i].max > gb_engines[x->engine]->ed[i].min)
                 syn_set_p(&T->p, (int)i, syn_own(algo, (int)i));
-#if SYN_EXACT
         T->p.gain = (float)x->gain * 0.001f;
-#else
-        T->p.gain = (float)x->gain * 0.001f;
-#endif
         T->lamp_f = (f32)gb_pv(T->p.p, SP_LAMP) * (1.0f / 127.0f);
         T->dist_v = (uint8_t)gb_pv(T->p.p, SP_DIST);
         syn_cook_env(T);
@@ -471,8 +409,6 @@ SMALL static void syn_trk_open(int t, int algo)
         T->fres = x->fres;
         T->fkey = x->fkey;
         T->fty = x->fty;
-        if (x->kind == SYNK_DUB)
-            syn_cook_env_u8(T, T->env[0], T->env[1], T->env[2], T->env[3]);
     }
     T->blk_ok = 1u;
 }
@@ -493,11 +429,7 @@ SMALL static void syn_turned(SynTrack *T, int t, int i, f32 v)
     } else {
         if (k == SYN_P_FCUT) T->fcut = (uint8_t)iclamp(val, 0, 127);
         else if (k < 8) T->e[k] = (int16_t)val;
-        else if (k >= SP_ATK && k <= SP_REL) {
-            T->env[k - SP_ATK] = (uint8_t)iclamp(val, 0, 127);
-            if (T->kind == SYNK_DUB)
-                syn_cook_env_u8(T, T->env[0], T->env[1], T->env[2], T->env[3]);
-        }
+        else if (k >= SP_ATK && k <= SP_REL) T->env[k - SP_ATK] = (uint8_t)iclamp(val, 0, 127);
     }
 }
 
@@ -560,32 +492,7 @@ SMALL void syn_on(int slot, int t, int algo, int note, int vel, int others)
         sv->last_dt = 0.0f;
         sv->att = fresh || T->att_inc < 1.0f / 64.0f ? T->att_inc : 1.0f / 64.0f;
         T->age++;
-        if (T->kind == SYNK_TRIO) trio_start(v, &T->p, fresh);
-        else syn_dsp_poly_start(sv, T, fresh);
-    } else if (T->kind == SYNK_DUB) {
-        static const int8_t DUB_M7[8][4] = {
-            { 0, 3,  7, 10}, { 3, 7, 10, 12}, { 7, 10, 12, 15}, {10, 12, 15, 19},
-            {-5, 0,  3, 10}, {-2, 3,  7, 12}, { 0,  7, 10, 15}, { 0,  3, 10, 19}
-        };
-        SynDubV *dv = &sv->u.dv;
-        int inv = iclamp((T->e[0] * 8) / 101, 0, 7);
-        fresh = !sv->active || sv->trk != (uint8_t)t || sv->pre != (uint8_t)algo || dv->stage == 0u;
-        if (fresh) {
-            uint8_t *raw = (uint8_t *)sv;
-            for (i = 0; i < sizeof(*sv); i++) raw[i] = 0u;
-            for (i = 0; i < 4u; i++) dv->ph[i] = (f32)i * 0.23f;
-        }
-        sv->trk = (uint8_t)t;
-        sv->pre = (uint8_t)algo;
-        sv->kind = T->kind;
-        sv->active = 1u;
-        for (i = 0; i < 4u; i++) dv->semi[i] = (f32)DUB_M7[inv][i];
-        dv->stab_e = 1.0f;
-        dv->inv0 = (f32)inv * (1.0f / 7.0f);
-        dv->vel = (f32)iclamp(vel, 1, 127) * (1.0f / 127.0f);
-        dv->att = fresh || T->att_inc < 1.0f / 64.0f ? T->att_inc : 1.0f / 64.0f;
-        dv->stage = 1u;
-        T->age++;
+        syn_dsp_poly_start(sv, T, fresh);
     } else {
         SynFelV *fv = &sv->u.fv;
         fresh = !sv->active || sv->trk != (uint8_t)t || sv->pre != (uint8_t)algo || fv->stage == 0u;
@@ -630,8 +537,6 @@ SMALL void syn_off(int slot)
             sv->u.v.state = V_REL;
             sv->u.v.eg = EG_REL;
         }
-    } else if (sv->kind == SYNK_DUB) {
-        if (sv->u.dv.stage != 0u) sv->u.dv.stage = 3u;
     } else if (sv->u.fv.stage != 0u) {
         sv->u.fv.stage = 3u;
     }
@@ -642,7 +547,6 @@ SMALL void syn_leave(int slot)
     if ((uint32_t)slot >= NVOICE) return;
     syn_v[slot].active = 0u;
     if (syn_v[slot].kind <= SYNK_WHEEL) syn_v[slot].u.v.state = V_FREE;
-    else if (syn_v[slot].kind == SYNK_DUB) syn_v[slot].u.dv.stage = 0u;
     else syn_v[slot].u.fv.stage = 0u;
 }
 
@@ -653,7 +557,6 @@ SMALL f32 syn_level(int slot)
     sv = &syn_v[slot];
     if (!sv->active) return 0.0f;
     if (sv->kind <= SYNK_WHEEL) return sv->u.v.env;
-    if (sv->kind == SYNK_DUB) return sv->u.dv.env;
     return (f32)sv->u.fv.env_out * (1.0f / 32768.0f);
 }
 
@@ -675,7 +578,7 @@ SMALL void syn_block(uint8_t active_trk_mask, f32 bpm)
             T->mac_t++;
             continue;
         }
-        if (T->kind == SYNK_CHIP || T->kind == SYNK_DUB) continue;
+        if (T->kind == SYNK_CHIP) continue;
 #if SYN_EXACT
         if ((T->tick & 1u) == 0u || !T->blk_ok) {
             if (gb_pv(T->p.p, SP_LAMP) != 0) {
@@ -703,143 +606,7 @@ SMALL void syn_block(uint8_t active_trk_mask, f32 bpm)
     }
 }
 
-/* ---- Cold Flash (-Os) 1-voice renderers: TRIO stabs, Clipper MACRO, Mini-Tone SY CHIP -- */
-SMALL static void syn_render_trio_blk(SynVoice *sv, const SynTrack *T, float *vb)
-{
-    gb_voice *v = &sv->u.v;
-    const gb_patch *p = &T->p;
-    const float *q = p->p;
-    float eb[GB_BLOCK];
-    int n;
-    if (v->state == V_FREE) {
-        for (n = 0; n < GB_BLOCK; n++) vb[n] = 0.0f;
-        return;
-    }
-    gb_mod m;
-    m.env0 = v->env;
-    H1_FAR(syn_env_run)(v, T, sv->att, eb);
-    m.env1 = v->env;
-    if (v->eg == EG_DEC && v->env < 1e-6f && m.env0 < 1e-6f && T->sus <= 0.0f) {
-        for (n = 0; n < GB_BLOCK; n++) vb[n] = 0.0f;
-        v->state = V_FREE;
-        return;
-    }
-    m.lfo = T->lfo;
-    m.pitch = v->pitch + T->bend;
-    m.dt = gb_minf(gb_note_hz(m.pitch) * GB_ISR, 0.45f);
-    {
-        float ef = (float)gb_pv(q, SP_EFLT) + (v->vel > (110.0f / 127.0f) ? 24.0f : 0.0f);
-        m.cut0 = m.env0 * ef;
-        m.cut = m.env1 * ef;
-        m.shape = 64.0f;
-    }
-    trio_render(v, p, &m, vb);
-#if SYN_EXACT
-    {
-        float g = v->vel * v->pan_l;
-        for (n = 0; n < GB_BLOCK; n++) vb[n] *= eb[n] * g;
-    }
-    {
-        int dv = gb_pv(q, SP_DIST);
-        if (dv) H1_FAR(syn_dist)(vb, dv, &sv->dist_st);
-    }
-#else
-    {
-        float g = v->vel * v->pan_l;
-        if (T->dist_v) {
-            for (n = 0; n < GB_BLOCK; n++) vb[n] *= eb[n] * g;
-            H1_FAR(syn_dist)(vb, (int)T->dist_v, &sv->dist_st);
-            for (n = 0; n < GB_BLOCK; n++) vb[n] *= T->cal;
-        } else {
-            g *= T->cal;
-            for (n = 0; n < GB_BLOCK; n++) vb[n] *= eb[n] * g;
-        }
-    }
-#endif
-    if (v->eg == EG_IDLE) v->state = V_FREE;
-}
-
-#if !SYN_EXACT
-/* Restored bobOS V08 4-note paraphonic DUB CHORD engine (from 0e2f774~1:core/mach_dub.c) */
-SMALL static void syn_render_dub(SynVoice *sv, const SynTrack *T, f32 pitch, int gate, f32 *out)
-{
-    static const f32 DET_M[4] = {-0.85f, 0.45f, -0.40f, 1.00f};
-    static const f32 EXT_W[4] = {0.92f, 0.96f, 1.00f, 1.06f};
-    SynDubV *dv = &sv->u.dv;
-    f32 isr = GB_ISR;
-    f32 base_p = pitch + T->bend;
-    f32 k0 = (f32)T->e[0] * 0.01f, wave_k = clampf((f32)T->e[1] * 0.01f, 0.0f, 1.0f);
-    f32 det_k = (f32)T->e[2] * 0.01f, morph_k = (f32)T->e[3] * 0.01f;
-    f32 d_sp = det_k * 0.48f + absf((k0 - dv->inv0) * 12.0f) * 0.02f;
-    f32 dt[4], ph[4];
-    f32 stab_e = dv->stab_e;
-    const f32 denv = 0.99985834f;                /* exp2(-1.442695 / (44117.65 * 0.16)) */
-    f32 fc = clampf(340.0f * exp2fx(morph_k * 4.4f + stab_e * 2.5f), 140.0f, 12500.0f);
-    f32 k_svf = 1.0f / (0.82f + morph_k * 2.6f);
-    f32 g_tgt = tanfx(H1_PI * clampf(fc * isr, 0.0005f, 0.42f));
-    f32 g0 = dv->g_prev > 0.0f ? dv->g_prev : g_tgt;
-    f32 a1_0 = 1.0f / (1.0f + g0 * (g0 + k_svf)), a2_0 = g0 * a1_0, a3_0 = g0 * a2_0;
-    f32 a1_1 = 1.0f / (1.0f + g_tgt * (g_tgt + k_svf)), a2_1 = g_tgt * a1_1, a3_1 = g_tgt * a2_1;
-    f32 da1 = (a1_1 - a1_0) * (1.0f / (f32)CTRL), da2 = (a2_1 - a2_0) * (1.0f / (f32)CTRL), da3 = (a3_1 - a3_0) * (1.0f / (f32)CTRL);
-    f32 bp_mix = clampf((morph_k - 0.36f) * 1.56f, 0.0f, 1.0f);
-    f32 hpf_k = H1_TAU * 180.0f * isr;
-    f32 st0[2] = {dv->st[0], dv->st[1]};
-    f32 hpf_s = dv->hpf_s, env = dv->env, gain = dv->vel * T->cal;
-    f32 sw = wave_k < 0.06f ? 1.0f : wave_k > 0.94f ? 0.0f : 1.0f - wave_k;
-    f32 fw = 1.0f - sw;
-    Svf f;
-    int i, k;
-
-    for (k = 0; k < 4; k++) {
-        dt[k] = clampf(mtof(base_p + dv->semi[k] + d_sp * DET_M[k]) * isr, 0.0001f, 0.44f);
-        ph[k] = dv->ph[k];
-    }
-    if (!gate && dv->stage != 0u && dv->stage != 3u) dv->stage = 3u;
-    else if (gate && dv->stage == 3u) dv->stage = 2u;
-
-    f.g = g0; f.k = k_svf; f.a1 = a1_0; f.a2 = a2_0; f.a3 = a3_0;
-    for (i = 0; i < CTRL; i++) {
-        f32 x = 0.0f, lp, bp, y;
-        f32 idx = (fw > 0.99f ? 0.16f + 0.24f * stab_e : 0.14f + 0.22f * stab_e);
-        if (dv->stage == 1u) {
-            env += dv->att;
-            if (env >= 1.0f) { env = 1.0f; dv->stage = 2u; }
-        } else if (dv->stage == 2u) {
-            env = T->sus + (env - T->sus) * T->dec_k;
-            if (T->sus <= 0.0f && env < 1.0e-5f) { env = 0.0f; dv->stage = 0u; }
-        } else if (dv->stage == 3u) {
-            env *= T->rel_k;
-            if (env < (1.0f / 4096.0f)) { env = 0.0f; dv->stage = 0u; }
-        } else {
-            env = 0.0f;
-        }
-        for (k = 0; k < 4; k++) {
-            f32 p = ph[k] + dt[k], o = 0.0f;
-            if (p >= 1.0f) p -= 1.0f;
-            ph[k] = p;
-            if (sw > 0.0f) o += saw_bl(p, dt[k]) * sw;
-            if (fw > 0.0f) o += tsin(p + idx * tsin(p * 2.0f)) * fw;
-            x += o * EXT_W[k];
-        }
-        x *= 0.27f;
-        hpf_s += (x - hpf_s) * hpf_k;
-        x -= hpf_s;
-        f.a1 += da1; f.a2 += da2; f.a3 += da3;
-        SVF_TICK(f, st0, x, lp, bp);
-        y = lp * (1.0f - bp_mix * 0.80f) + bp * (bp_mix * 1.25f);
-        out[i] = tanh_fast(y * 1.05f) * env * gain;
-        stab_e *= denv;
-    }
-    if (absf(st0[0]) < 1.0e-7f) st0[0] = 0.0f;
-    if (absf(st0[1]) < 1.0e-7f) st0[1] = 0.0f;
-    if (absf(hpf_s) < 1.0e-7f) hpf_s = 0.0f;
-    if (stab_e < 1.0e-5f) stab_e = 0.0f;
-    for (k = 0; k < 4; k++) dv->ph[k] = ph[k];
-    dv->st[0] = st0[0]; dv->st[1] = st0[1];
-    dv->stab_e = stab_e; dv->g_prev = g_tgt; dv->hpf_s = hpf_s; dv->env = env;
-}
-#endif
-
+/* ---- Cold Flash (-Os) 1-voice renderers: Clipper MACRO, Mini-Tone SY CHIP -------------- */
 SMALL static void syn_render_fel(SynVoice *sv, const SynTrack *T, f32 pitch, int gate, f32 *out)
 {
     SynFelV *fv = &sv->u.fv;
@@ -925,60 +692,11 @@ SMALL void syn_render_cold(Voice *v, int slot, f32 *out, int n)
 {
     SynVoice *sv = &syn_v[slot];
     const SynTrack *T = &syn_trk[sv->trk];
-#if SYN_EXACT
-    int i;
-#endif
-    if (sv->kind == SYNK_TRIO) {
-        sv->u.v.pitch = v->pitch;
-        if (!v->gate && sv->u.v.state == V_ON) {
-            sv->u.v.state = V_REL;
-            sv->u.v.eg = EG_REL;
-        } else if (v->gate && sv->u.v.state == V_REL) {
-            sv->u.v.state = V_ON;
-            sv->u.v.eg = EG_DEC;
-        }
-#if SYN_EXACT
-        if (!sv->half) {
-            float tmp[GB_BLOCK];
-            syn_render_trio_blk(sv, T, tmp);
-            for (i = 0; i < CTRL; i++) {
-                out[i] = tmp[i];
-                sv->rem[i] = tmp[i + CTRL];
-            }
-            sv->half = 1u;
-        } else {
-            for (i = 0; i < CTRL; i++) out[i] = sv->rem[i];
-            sv->half = 0u;
-        }
-        sv->last_out = out[n - 1];
-        if (sv->u.v.state == V_FREE && !sv->half) {
-            sv->active = 0u;
-            syn_voice_end(v);
-        }
-#else
-        syn_render_trio_blk(sv, T, out);
-        sv->last_out = out[n - 1];
-        if (sv->u.v.state == V_FREE) {
-            sv->active = 0u;
-            syn_voice_end(v);
-        }
-#endif
-#if !SYN_EXACT
-    } else if (sv->kind == SYNK_DUB) {
-        syn_render_dub(sv, T, v->pitch, v->gate, out);
-        sv->last_out = out[n - 1];
-        if (sv->u.dv.stage == 0u) {
-            sv->active = 0u;
-            syn_voice_end(v);
-        }
-#endif
-    } else {
-        syn_render_fel(sv, T, v->pitch, v->gate, out);
-        sv->last_out = out[n - 1];
-        if (sv->u.fv.stage == 0u) {
-            sv->active = 0u;
-            syn_voice_end(v);
-        }
+    syn_render_fel(sv, T, v->pitch, v->gate, out);
+    sv->last_out = out[n - 1];
+    if (sv->u.fv.stage == 0u) {
+        sv->active = 0u;
+        syn_voice_end(v);
     }
 }
 
@@ -989,12 +707,12 @@ static void syn_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk
 const InstDef mach_synth = {
     "SYNTH",
     {160, 220, 255},
-    {"CUTOFF", "RESO", "ENVMOD", "DETUNE"},
-    {"MIN STAB", "MIN7 STAB", "RAVE STAB", "DUB CHORD", "RHODES", "DX RHODES", "WURLI", "HOUSE ORGN"},
+    {"TONE", "M.DEC", "TREM", "DRIVE"},
+    {"RHODES", "DX RHODES", "WURLI", "HOUSE ORGN", "GOSPEL", "REGGAE ORG", "MAC CHORD", "MAC PAD"},
     {
-        {65, 16, 74, 12},
+        {20, 28, 20, 0},
         0,
-        {0, 52, 20, 28},
+        {0, 67, 28, 43},
         {0, 25, 50, LFOD_CUTOFF},
         {0, 0, 0, 0},
         {0, 0, 0, 0},

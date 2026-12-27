@@ -144,8 +144,8 @@ static void dtsmp_block(const Blk *b)
 
 /* Per-SCW BS.1770 K-weighted trim in 0.5 dB steps (unpacked on Core 0 in dtsmp_note, zero Core-2 Flash reads) */
 static const int8_t SCW_TRIM[SCW_COUNT] = {
-      3,   6,   4,  -4,   4,   9,   3,  -1,   3,   3,   4,   1,  -3,  -5,   6,   4,
-     11,  10,   9,   3,   1,   1,  -3,   4,   6,   3,   4,   4,   4,   0,   4,   4,
+      5,   7,   5,  -2,   5,  11,   4,   0,   4,   5,   5,   2,  -2,  -3,   7,   5,
+     12,  11,  11,   5,   3,   3,  -2,   5,   7,   4,   5,   5,   6,   2,   5,   5,
 };
 
 /* Runs strictly on Core 0 inside voice_on_part(): seeks ADPCM via checkpoints & primes srr_phase = 1.0f */

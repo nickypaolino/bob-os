@@ -1017,7 +1017,10 @@ static BASS303_PASS void drive_block(bass303_t *b, float *out, int n)
     }
 }
 
-static const float recip[5] = { 0.0f, 1.0f, 0.5f, 0.333333343f, 0.25f };
+#ifndef BASS303_RO_HOT
+#define BASS303_RO_HOT
+#endif
+static const float recip[5] BASS303_RO_HOT = { 0.0f, 1.0f, 0.5f, 0.333333343f, 0.25f };
 
 /* The render runs in passes over sub-blocks of BASS303_SUB samples (a multiple of BASS303_CTRL, so the control
  * steps fall where they would in one pass): the voice (control steps, the amp's ramp, the oversampled

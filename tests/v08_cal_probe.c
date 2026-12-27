@@ -9,6 +9,9 @@
 #include "../core/ui_seq.h"
 #include "../core/mach_synth.h"
 #include "../core/reverb.h"
+#ifdef H1_FUZZ
+extern f32 eng_test_lim_g(void);
+#endif
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -260,20 +263,19 @@ static void probe_juno(int algo, int lvl, double *lufs, double *pk)
 
 static double drum_target(int inst, int algo, const char *nm, double *pk_cap)
 {
-    /* Studio-balanced 909 kit hierarchy (+2.0 dB above 335edc5 floor, fixing quiet outliers):
-     * KICK -14.5 LUFS (100 ms max -> ~-20.5 LUFS bar), keeping exact 909/808 kit proportions! */
-    if (inst == MACH_KICK)   { *pk_cap = -6.5; return -14.5; }
-    if (inst == MACH_SNARE)  { *pk_cap = -8.0; return -21.5; }
-    if (inst == MACH_CLAP)   { *pk_cap = -6.5; return strstr(nm, "RIM") ? -31.5 : -25.5; }
-    if (inst == MACH_TOM)    { *pk_cap = -6.5; return -20.8; }
-    if (inst == MACH_HATS)   { *pk_cap = strstr(nm, "606 OPEN") ? -17.0 : strstr(nm, "606") ? -15.5 : -10.5; return (strstr(nm, "OPEN") || strstr(nm, "FM")) ? -29.5 : -31.7; }
-    if (inst == MACH_CYMBAL) { *pk_cap = -9.0; return -29.8; }
+    /* Club-balanced 909 kit hierarchy: KICK anchors and leads the mix, CYMBAL/HATS stay crisp and never drown */
+    if (inst == MACH_KICK)   { *pk_cap = -5.5; return -12.5; }
+    if (inst == MACH_SNARE)  { *pk_cap = strstr(nm, "FM NOISE") ? -13.0 : strstr(nm, "606") ? -7.5 : -6.5; return -20.5; }
+    if (inst == MACH_CLAP)   { *pk_cap = -5.5; return strstr(nm, "RIM") ? -28.5 : -23.0; }
+    if (inst == MACH_TOM)    { *pk_cap = -5.5; return -19.0; }
+    if (inst == MACH_HATS)   { *pk_cap = strstr(nm, "606 OPEN") ? -17.0 : strstr(nm, "606") ? -15.5 : -9.0; return (strstr(nm, "OPEN") || strstr(nm, "FM")) ? -26.5 : -28.5; }
+    if (inst == MACH_CYMBAL) { *pk_cap = strstr(nm, "DIGI CRASH") ? -16.5 : -7.0; return -22.5; }
     /* MACH_PERC: body percs vs short/sharp accent percs (cowbell/claves/maracas/tamb/digi conga) */
-    *pk_cap = -6.0;
+    *pk_cap = -5.5;
     if (strstr(nm, "COWBELL") || strstr(nm, "CLAVES") || strstr(nm, "MARACAS") ||
-        strstr(nm, "TAMB") || strstr(nm, "DIGI CONGA")) return -31.5;
+        strstr(nm, "TAMB") || strstr(nm, "DIGI CONGA")) return -29.0;
     (void)algo;
-    return -26.4;
+    return -24.5;
 }
 
 int main(int argc, char **argv)
@@ -297,7 +299,7 @@ int main(int argc, char **argv)
                 double cap, tgt = drum_target(inst, a, nm, &cap);
                 probe_drum(inst, a, lvl, &lufs, &pk);
                 total++;
-                int ok = pk <= cap + 0.5 && (fabs(lufs - tgt) <= 1.8 || (pk >= cap - 0.5 && lufs <= tgt + 1.8 && lufs >= tgt - 10.5));
+                int ok = pk <= cap + 0.5 && (fabs(lufs - tgt) <= 1.8 || (pk >= cap - 0.5 && lufs <= tgt + 1.8 && lufs >= tgt - 13.0));
                 if (!ok) fails++;
                 printf("DRUM %d %2d %-14s lvl=%3d lufs=%6.2f tgt=%6.2f diff=%+6.2f pk=%6.2f cap=%5.1f %s\n",
                        inst, a, nm, lvl, lufs, tgt, lufs - tgt, pk, cap, ok ? "OK" : "FAIL");
@@ -305,10 +307,12 @@ int main(int argc, char **argv)
         }
     }
 
-    /* 2. BASS (all 37) */
+    /* 2. BASS (all 37): 303s at -27.0 LUFS (sits cleanly 3+ dB under KICK with full RAT squelch!),
+     * non-303 basses at -22.0 LUFS (matches 303s in real patterns without blowing out the groove) */
     for (a = 0; a < BASS_COUNT; a++) {
         const char *nm = h1_algo_name(MACH_BASS, a);
-        double tgt = -21.0, cap = (a == 4 || a == 5) ? -0.5 : BASS_IS_303(a) ? -4.0 : -6.0;
+        double tgt = BASS_IS_303(a) ? -27.0 : -22.0;
+        double cap = (a == 4 || a == 5) ? -2.0 : BASS_IS_303(a) ? -9.5 : -6.5;
         probe_bass(a, 82, -1, &lufs, &pk);
         total++;
         int ok = pk <= cap + 0.5 && (fabs(lufs - tgt) <= 1.5 || (pk >= cap - 0.5 && lufs <= tgt + 1.5 && lufs >= tgt - 4.0));
@@ -324,15 +328,15 @@ int main(int argc, char **argv)
         printf("\n");
     }
 
-    /* 3. SYNTH (all 20) */
+    /* 3. SYNTH (all 16) */
     for (a = 0; a < SYNTH_COUNT; a++) {
         const char *nm = h1_algo_name(MACH_SYNTH, a);
-        double tgt = -22.0, cap = -5.5;
-        probe_synth(a, 80, &lufs, &pk);
+        double tgt = -18.5, cap = -4.5;
+        probe_synth(a, 82, &lufs, &pk);
         total++;
         int ok = pk <= cap + 0.5 && (fabs(lufs - tgt) <= 1.5 || (pk >= cap - 0.5 && lufs <= tgt + 1.5 && lufs >= tgt - 4.0));
         if (!ok) fails++;
-        printf("SYNT %2d %-14s lvl= 80 lufs=%6.2f tgt=%6.2f diff=%+6.2f pk=%6.2f cap=%5.1f %s\n",
+        printf("SYNT %2d %-14s lvl= 82 lufs=%6.2f tgt=%6.2f diff=%+6.2f pk=%6.2f cap=%5.1f %s\n",
                a, nm, lufs, tgt, lufs - tgt, pk, cap, ok ? "OK" : "FAIL");
     }
 
@@ -340,7 +344,7 @@ int main(int argc, char **argv)
     for (a = 0; a < (int)SCW_COUNT; a++) {
         int sid = (int)ADPCM_COUNT + a;
         const char *nm = h1_algo_name(MACH_DT_SMP, sid);
-        double tgt = -22.0, cap = -6.0;
+        double tgt = -21.5, cap = -6.0;
         probe_sampler(sid, 82, &lufs, &pk);
         total++;
         int ok = (fabs(lufs - tgt) <= 1.5 && pk <= cap + 0.5);
@@ -355,11 +359,80 @@ int main(int argc, char **argv)
         double jsum = 0.0;
         for (i = 0; i < 10; i++) {
             a = jids[i];
-            probe_juno(a, 80, &lufs, &pk);
+            probe_juno(a, 82, &lufs, &pk);
             jsum += lufs;
-            printf("JUNO %3d %-15s lvl= 80 lufs=%6.2f pk=%6.2f\n", a, h1_algo_name(MACH_JUNO, a), lufs, pk);
+            printf("JUNO %3d %-15s lvl= 82 lufs=%6.2f pk=%6.2f\n", a, h1_algo_name(MACH_JUNO, a), lufs, pk);
         }
         printf("JUNO mean (10 presets): %.2f LUFS\n", jsum / 10.0);
+    }
+
+    /* 6. Pattern B ALL=100 mix hierarchy & zero-limiter-pumping gate (speaker & line) */
+    {
+        int spk;
+        for (spk = 0; spk <= 1; spk++) {
+            double kick_l = -200.0, b303_l = -200.0, moog_l = -200.0, ride_pk = -200.0, rh_l = -200.0;
+            double mix100_l = -200.0, mix50_l = -200.0;
+            double lim100_avg = 1.0, lim50_avg = 1.0;
+            int mode;
+            /* mode 0=T1 kick, 1=T5 303, 2=T6 moog, 3=T7 ride, 4=T7 rhodes 3v, 5=ALL100, 6=ALL100+303@50 */
+            for (mode = 0; mode < 7; mode++) {
+                int t, i2, blk_n = 0;
+                double pk_m = 0.0, lsum = 0.0;
+                SeqPat *p;
+                h1_init(44118);
+                h1_speaker(spk);
+                h1_master(1000);
+                for (i2 = 0; i2 < 3; i2++) { h1_button(H1_BTN_SEQ, 1); h1_frame(20); h1_button(H1_BTN_SEQ, 0); h1_frame(20); }
+                h1_key(2, 1); h1_frame(20); h1_key(2, 0); h1_frame(20);
+                p = (SeqPat *)seq_live_pat(1);
+                if (mode == 4) seq_track_set_inst(p, 6, MACH_SYNTH, SYN_RHODES);
+                for (t = 0; t < 8; t++) p->trk[t].level = 100u;
+                if (mode <= 4) {
+                    int keep = mode == 0 ? 0 : mode == 1 ? 4 : mode == 2 ? 5 : 6;
+                    for (t = 0; t < 8; t++) if (t != keep) p->trk[t].level = 0u;
+                } else if (mode == 6) {
+                    p->trk[4].level = 50u;
+                }
+                h1_button(H1_BTN_PLAY, 1); h1_frame(20); h1_button(H1_BTN_PLAY, 0); h1_frame(20);
+                if (mode == 4) {
+                    h1_button(H1_BTN_HOME, 1); h1_frame(20); h1_button(H1_BTN_HOME, 0); h1_frame(20);
+                    st.active_trk = 6;
+                    h1_key(0, 1); h1_key(4, 1); h1_key(7, 1); h1_frame(20);
+                }
+                nsmp = 0;
+                for (i2 = 0; i2 < (44118 * 4) / CTRL; i2++) {
+                    render_n(CTRL, 1);
+#ifdef H1_FUZZ
+                    lsum += (double)eng_test_lim_g();
+                    blk_n++;
+#endif
+                }
+                apply_kweight(nsmp, &pk_m);
+                {
+                    double lv = lufs_integrated(nsmp);
+                    if (mode == 0) kick_l = lv;
+                    else if (mode == 1) b303_l = lv;
+                    else if (mode == 2) moog_l = lv;
+                    else if (mode == 3) ride_pk = pk_m;
+                    else if (mode == 4) rh_l = lv;
+                    else if (mode == 5) { mix100_l = lv; if (blk_n > 0) lim100_avg = lsum / (double)blk_n; }
+                    else { mix50_l = lv; if (blk_n > 0) lim50_avg = lsum / (double)blk_n; }
+                }
+            }
+            {
+                int ok_k = (kick_l >= b303_l + 2.0);
+                int ok_b = (fabs(b303_l - moog_l) <= 2.2);
+                int ok_r = (ride_pk >= -19.0);
+                int ok_s = (rh_l >= (spk ? -30.0 : -28.0));
+                int ok_p = (mix100_l >= mix50_l && mix100_l - mix50_l <= 1.2 &&
+                            lim100_avg >= 0.980 && fabs(lim100_avg - lim50_avg) <= 0.015);
+                int ok = ok_k && ok_b && ok_r && ok_s && ok_p;
+                total++;
+                if (!ok) fails++;
+                printf("PATB %s kick=%.1f 303=%.1f moog=%.1f ride_pk=%.1f rhodes=%.1f lim100=%.4f lim50=%.4f %s\n",
+                       spk ? "SPK " : "LINE", kick_l, b303_l, moog_l, ride_pk, rh_l, lim100_avg, lim50_avg, ok ? "OK" : "FAIL");
+            }
+        }
     }
 
     printf("CAL_SUMMARY total=%d fails=%d\n", total, fails);

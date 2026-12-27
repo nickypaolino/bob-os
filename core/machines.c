@@ -6,18 +6,18 @@
 const MachineMeta mach_meta[MACH_COUNT] = {
     /* M0:  SAMPLER   */ {VMODE_MONO,        1, 0, 5, 0, {100,  0, 50, FLT_LP2}, { 0,  96, 20,  0}, 82},
     /* M1:  KICK      */ DRUM_ROW(1, 100),
-    /* M2:  SNARE     */ DRUM_ROW(1,  84),
-    /* M3:  CLAP      */ DRUM_ROW(0,  82),
-    /* M4:  HATS      */ DRUM_ROW(0,  76),
-    /* M5:  CYMBAL    */ DRUM_ROW(0,  74),
-    /* M6:  TOM       */ DRUM_ROW(0,  80),
-    /* M7:  PERC      */ DRUM_ROW(0,  78),
+    /* M2:  SNARE     */ DRUM_ROW(1,  86),
+    /* M3:  CLAP      */ DRUM_ROW(0,  84),
+    /* M4:  HATS      */ DRUM_ROW(0,  80),
+    /* M5:  CYMBAL    */ DRUM_ROW(0,  80),
+    /* M6:  TOM       */ DRUM_ROW(0,  82),
+    /* M7:  PERC      */ DRUM_ROW(0,  80),
     /* M8:  BASS-303  (its AMP page: ACCENT, ACCENT DECAY, SLIDE, DRIVE) */
                          {VMODE_MONO_LEGATO, 0, 1, 15, 1, {100,  0, 50, FLT_LP2}, {79,   6, 17, 87}, 82},
-    /* M9:  SYNTH     (SLOOP 3 stabs/e-pianos/organs + mach_dub + MACRO + SY CHIP) */
-                         {VMODE_CHORD1,      0, 0, 5, 0, {100,  0, 50, FLT_LP2}, { 0,  52, 20, 28}, 80},
+    /* M9:  SYNTH     (SLOOP 3 e-pianos/organs + Clipper MACRO + Mini-Tone SY CHIP) */
+                         {VMODE_POLY,        0, 0, 5, 0, {100,  0, 50, FLT_LP2}, { 0,  52, 20, 28}, 82},
     /* M10: JUNO      (its pages come from the patch: juno_strip) */
-                         {VMODE_POLY,        0, 0, 6, 0, { 29,  0, 83, 0},       { 0,  67, 59, 49}, 80},
+                         {VMODE_POLY,        0, 0, 6, 0, { 29,  0, 83, 0},       { 0,  67, 59, 49}, 82},
 };
 _Static_assert(sizeof(mach_meta) / sizeof(mach_meta[0]) == MACH_COUNT, "mach_meta size mismatch");
 

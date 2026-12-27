@@ -10,7 +10,8 @@
 #pragma clang diagnostic ignored "-Wshadow"
 #endif
 #define recip b303_recip
-#define BASS303_PASS __attribute__((noinline)) H1_RAM_DSP      /* out of the flash cache's way */
+#define BASS303_PASS __attribute__((noinline)) H1_RAM_DSP
+#define BASS303_RO_HOT H1_HOT      /* out of the flash cache's way */
 #define BASS303_CALL(f) H1_FAR(f)
 #define BASS303_LITE 0                       /* (X0X's guard, bobOS has its own: not built) */
 #define FM_HOT inline __attribute__((always_inline))
@@ -37,17 +38,21 @@ static const uint8_t DRV[3] = {BASS303_DRV_RAT, BASS303_DRV_SOFT, BASS303_DRV_OF
  * 100, as the drive makes a quiet setting loud by itself. RAGE and SQR:
  * Optimist's presets (w0ts/optimist 209c1f7, engines/acid/eng_acid.c, GPL-3.0-only). ACID to SQUELCH: X0X's own test
  * settings (tools/drive_line.h, GPL-3.0-only). The first three: bobOS's */
-static const struct { const char *name; uint8_t of, k[8]; f32 g[2]; } PRE[BASS_NPRE] = {
-    {"303 ROUND ACID", 2, {30, 20, 30, 40, 79, 6, 17, 87}, {1.35f, 1.46f}},
-    {"303 SUB ACID",   3, {22, 10, 20, 30, 79, 6, 17, 87}, {1.78f, 1.50f}},
-    {"303 OPEN RAT",   0, {60, 35, 40, 60, 79, 6, 17, 87}, {1.38f, 1.23f}},
-    {"303 ACID SQR",   3, {24, 71, 47, 31, 55, 6, 17,  0}, {2.89f, 1.58f}},
-    {"303 ACID RAGE",  2, {43, 91, 71, 47, 79, 6, 24, 55}, {1.33f, 1.32f}},
-    {"303 ACID",       2, {36, 75, 67, 35, 71, 6, 17,  0}, {1.49f, 1.40f}},
-    {"303 BRIGHT",     3, {71, 32, 39, 35, 32, 6, 17,  0}, {3.26f, 1.54f}},
-    {"303 SQR DARK",   3, {28, 55, 47, 39, 55, 6, 17,  0}, {2.86f, 1.56f}},
-    {"303 MELLOW",     2, {16, 24, 24, 47, 39, 6, 17,  0}, {2.29f, 1.52f}},
-    {"303 SQUELCH",    2, {55, 95, 87, 23, 87, 6, 17,  0}, {1.20f, 1.30f}},
+static const struct { const char *name; uint8_t of, k[8]; } PRE[BASS_NPRE] = {
+    {"303 ROUND ACID", 2, {30, 20, 30, 40, 79, 6, 17, 87}},
+    {"303 SUB ACID",   3, {22, 10, 20, 30, 79, 6, 17, 87}},
+    {"303 OPEN RAT",   0, {60, 35, 40, 60, 79, 6, 17, 87}},
+    {"303 ACID SQR",   3, {24, 71, 47, 31, 55, 6, 17,  0}},
+    {"303 ACID RAGE",  2, {43, 91, 71, 47, 79, 6, 24, 55}},
+    {"303 ACID",       2, {36, 75, 67, 35, 71, 6, 17,  0}},
+    {"303 BRIGHT",     3, {71, 32, 39, 35, 32, 6, 17,  0}},
+    {"303 SQR DARK",   3, {28, 55, 47, 39, 55, 6, 17,  0}},
+    {"303 MELLOW",     2, {16, 24, 24, 47, 39, 6, 17,  0}},
+    {"303 SQUELCH",    2, {55, 95, 87, 23, 87, 6, 17,  0}},
+};
+static const f32 PRE_G[BASS_NPRE][2] H1_HOT = {
+    {1.50f, 1.53f}, {1.86f, 1.57f}, {1.53f, 1.29f}, {3.03f, 1.66f}, {1.48f, 1.39f},
+    {1.66f, 1.47f}, {3.42f, 1.61f}, {3.01f, 1.64f}, {2.54f, 1.60f}, {1.34f, 1.37f},
 };
 int bass_303_of(int algo) { return algo < BASS_N303 ? algo : PRE[(algo - BASS_PRE0) % BASS_NPRE].of; }
 
@@ -104,10 +109,24 @@ void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 
 /* Non-303 basses (FMini-1 0..12, Bigorna 13..16, Mini-Tone 17..20): whose state it is, and per-preset level */
 static const DrumAlgo bv_mark = {.name = "BVOX", .gain = 1.0f};
-static const f32 BG[BV_N] = {
-    1.00f, 0.75f, 0.64f, 1.22f, 0.96f, 0.82f, 1.27f, 0.75f, 1.36f, 1.14f, 1.39f, 0.58f, 0.69f,
-    2.28f, 2.29f, 3.20f, 2.58f, 1.64f, 1.52f, 1.01f, 1.86f,
+static const f32 BG[BV_N] H1_HOT = {
+    1.87f, 1.41f, 1.20f, 2.36f, 1.79f, 1.52f, 2.37f, 1.40f, 2.68f, 2.13f, 2.59f, 1.08f, 1.29f,
+    4.26f, 4.28f, 5.98f, 4.81f, 3.25f, 2.84f, 1.88f, 3.48f,
 };
+int bass_core0(int t, int algo)
+{
+    if ((uint32_t)algo >= BASS_COUNT) algo = 0;
+    if (!BASS_IS_303(algo)) return BASS_VOX_IDX(algo) >= BASS_NFM;
+    {
+        /* Pin 303 to Core 0 on any block that may invoke Flash drv_start/drv_params/clear_audio_state */
+        const bass303_t *b = &((const st303_t *)dr_state(t & 7))->b;
+        const int drv_on = b->drv_type != BASS303_DRV_OFF && b->pot[BASS303_DRIVE] > 0;
+        if (b->idle || b->quiet + CTRL >= BASS303_IDLE_HOLD) return 1;
+        if (b->drv_cur != b->drv_type || b->drv_x != (f32)b->pot[BASS303_DRIVE]) return 1;
+        if (drv_on && b->drv_wet <= 0.0f) return 1;
+    }
+    return 0;
+}
 
 const DrumAlgo *bass_mark(int algo) { if ((uint32_t)algo >= BASS_COUNT) algo = 0; return BASS_IS_303(algo) ? &b303_mark : &bv_mark; }
 int bass_same(int t, int algo) { if ((uint32_t)algo >= BASS_COUNT) algo = 0; return BASS_IS_303(algo) || bv_preset(dr_state(t)) == BASS_VOX_IDX(algo); }     /* (its mark fits) */
@@ -130,7 +149,7 @@ void bass_hit(int t, int note, int vel, int slide, int algo)
     else bv_on(dr_state(t), note, vel, slide);
 }
 
-static const f32 G303[BASS_N303] = {1.41f, 1.37f, 1.46f, 1.62f, 2.16f, 2.70f};   /* level with SOFT: the RATs +3 and +1.5 dB, CLEAN (no drive to make it loud) +5 and +6 */
+static const f32 G303[BASS_N303] H1_HOT = {1.41f, 1.44f, 1.53f, 1.70f, 2.23f, 2.90f};   /* level with SOFT: the RATs +3 and +1.5 dB, CLEAN (no drive to make it loud) +5 and +6 */
 int bass_def(int algo, int k)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
@@ -148,24 +167,31 @@ const char *bass_name(int algo)
 
 static void b303_block(const Blk *b) { (void)b; }
 static void b303_note(Voice *v, const Blk *b) { (void)v; (void)b; }      /* (synth.c: bass_open, panel, hit) */
-static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
+static H1_RAM_DSP void b303_render(Voice *v, const Blk *b, f32 *out, int n)
 {
-    st303_t *s = (st303_t *)dr_state(v->trk & 7);
+    st303_t *s = (st303_t *)dr_state_hot(v->trk & 7);
     const int algo = (uint32_t)v->sample < BASS_COUNT ? v->sample : 0;
     (void)b;
     if (!BASS_IS_303(algo)) {
-        const f32 g = BG[BASS_VOX_IDX(algo) % BV_N];
-        int i;
-        if (!v->gate) bv_off(s);
-        H1_FAR(bv_render)(s, out);
+        const int idx = BASS_VOX_IDX(algo);
+        const f32 g = BG[(uint32_t)idx < BV_N ? idx : 0];
+        int i, done;
+        if (idx < BASS_NFM) done = fm_bv_render_v(s, v->gate, out);
+        else done = H1_FAR(bv_render_cold)(s, v->gate, out);
         for (i = 0; i < n; i++) out[i] *= g;
-        if (bv_done(s)) dr_ended(v);
+        if (done) dr_ended_hot(v);
         return;
     }
-    if (!v->gate) bass303_note_off(&s->b);
-    BASS303_CALL(bass303_render)(&s->b, out, n);
+    if (s->b.idle) {
+        int i;
+        for (i = 0; i < n; i++) out[i] = 0.0f;
+        dr_ended_hot(v);
+        return;
+    }
+    if (!v->gate) s->b.gate = 0;
+    bass303_render(&s->b, out, n);
     {
-        const f32 *q = algo < BASS_N303 ? 0 : PRE[(algo - BASS_PRE0) % BASS_NPRE].g;
+        const f32 *q = algo < BASS_N303 ? 0 : PRE_G[(algo - BASS_PRE0) % BASS_NPRE];
         const f32 g = q ? q[0] + (q[1] - q[0]) * s->drv : G303[algo];
         const f32 d = s->g < 0.0f ? 0.0f : (g - s->g) / (f32)n;      /* another 303 on a note that still sounds: no step */
         f32 at = g - d * (f32)n;
@@ -174,7 +200,7 @@ static void b303_render(Voice *v, const Blk *b, f32 *out, int n)
         else for (i = 0; i < n; i++) out[i] *= g;
         s->g = g;
     }
-    if (s->b.idle) dr_ended(v);
+    if (s->b.idle) dr_ended_hot(v);
 }
 static void b303_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic); }
 
@@ -183,5 +209,5 @@ const InstDef mach_bass = {
     {"CUTOFF", "RESO", "ENVMOD", "DECAY"},
     {"303 SAW RAT", "303 SQR RAT", "303 SAW SOFT", "303 SQR SOFT", "303 SAW CLN", "303 SQR CLN"},
     {{38, 79, 67, 50}, 0, {79, 6, 17, 87}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.454f, b303_block, b303_note, b303_render, 0, b303_draw, 0
+    0.22f, b303_block, b303_note, b303_render, 0, b303_draw, 0
 };

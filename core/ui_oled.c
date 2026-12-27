@@ -547,31 +547,9 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         }
 
     } else if (inst == MACH_SYNTH) {
-        /* M9 SYNTH: 3-osc chord bars (Stabs), FM bell wave + tremolo (E-Pianos), or 9 Hammond drawbars + rotor (Organ) */
+        /* M9 SYNTH: 0..2 E-Pianos, 3..5 Organs, 6..11 Clipper MACRO, 12..15 Mini-Tone SY CHIP */
         tick_anim(vis, active_trk, vu, 1.0f);
-        if (algo == SYN_DUB_CHORD) {
-            /* 4-note paraphonic DUB CHORD: 4 chord pillars reacting to VOICE/WAVE/DETUNE/MORPH */
-            f32 morph_y = by + bh - 10.0f - k[3] * (bh - 22.0f);
-            int lead_p = iclamp((int)(k[0] * 3.99f), 0, 3);
-            g_rect(bx + 6.0f, morph_y, bw - 12.0f, 1.3f, 0.45f + 0.5f * k[1]);
-            for (l = 0; l < 4; l++) {
-                f32 pw = 25.0f, gap = 11.0f;
-                f32 x0 = bx + (bw - 4.0f * pw - 3.0f * gap) * 0.5f + (f32)l * (pw + gap);
-                f32 inv_lift = ((l + (int)(k[0] * 7.99f)) & 3) * 0.08f;
-                f32 ph = (bh - 18.0f) * clampf(0.18f + 0.42f * k[3] + 0.26f * vu + inv_lift, 0.14f, 0.95f);
-                g_rect(x0, by + bh - 8.0f - ph, pw, ph, l == lead_p ? 0.95f : 0.52f + 0.35f * k[2]);
-            }
-        } else if (algo < 4) {
-            /* Stabs: 3 chord pillars + live cutoff horizon */
-            f32 cut_y = by + bh - 10.0f - k[0] * (bh - 22.0f);
-            g_rect(bx + 6.0f, cut_y, bw - 12.0f, 1.2f, 0.35f + 0.5f * k[1]);
-            for (l = 0; l < 3; l++) {
-                f32 pw = 36.0f, gap = 14.0f;
-                f32 x0 = bx + (bw - 3.0f * pw - 2.0f * gap) * 0.5f + (f32)l * (pw + gap);
-                f32 ph = (bh - 20.0f) * clampf(0.22f + 0.55f * k[0] + 0.25f * vu + (f32)l * 0.08f, 0.12f, 0.95f);
-                g_rect(x0, by + bh - 8.0f - ph, pw, ph, l == 1 ? 0.95f : 0.58f + 0.3f * k[3]);
-            }
-        } else if (algo < 7) {
+        if (algo < 3) {
             /* E-Pianos: FM tine harmonic wave with live TONE + TREMOLO bloom */
             f32 fm_idx = 0.6f + k[0] * 3.8f;
             f32 trem = 1.0f - 0.35f * k[2] * (0.5f + 0.5f * tsin(anim_t * 2.2f));
@@ -586,14 +564,14 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 if (i > 0) g_line(px, py, gx, gy, 2.2f, 0.95f);
                 px = gx; py = gy;
             }
-        } else if (algo < 10) {
+        } else if (algo < 6) {
             /* Tonewheel Organ: 9 drawbars + Leslie rotor phase arc */
             static const uint8_t DB[3][9] = {
                 {0, 2, 8, 8, 8, 8, 1, 1, 1}, /* HOUSE ORGN */
                 {8, 8, 8, 6, 1, 1, 1, 1, 6}, /* GOSPEL */
                 {8, 0, 0, 8, 0, 0, 0, 0, 0}, /* REGGAE ORG */
             };
-            int oi = iclamp(algo - 7, 0, 2);
+            int oi = iclamp(algo - 3, 0, 2);
             f32 rw = (bw - 24.0f) * (1.0f / 9.0f);
             for (l = 0; l < 9; l++) {
                 f32 bar = (f32)DB[oi][l] * (1.0f / 8.0f);
@@ -605,14 +583,14 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                 f32 rx = bx + 14.0f + (bw - 28.0f) * (0.5f + 0.45f * tsin(anim_t * (k[3] > 0.7f ? 6.0f : 1.1f)));
                 g_rect(rx - 5.0f, by + bh - 7.0f, 10.0f, 3.0f, 0.95f);
             }
-        } else if (algo < 16) {
+        } else if (algo < 12) {
             /* MACRO: 4-osc chord/8-osc swarm/16-harm additive/3-formant speech spectral bars */
-            int nb = (algo == 15) ? 3 : (algo >= 13) ? 12 : (algo == 12) ? 8 : 4;
+            int nb = (algo == 11) ? 3 : (algo >= 9) ? 12 : (algo == 8) ? 8 : 4;
             f32 rw = (bw - 20.0f) / (f32)nb;
             for (l = 0; l < nb; l++) {
                 f32 u = (f32)l / (f32)(nb > 1 ? nb - 1 : 1);
                 f32 d = absf(u - k[0]);
-                f32 env_h = (algo == 15) ? clampf(0.24f + 0.36f * (1.0f + tsin(anim_t * 1.8f + (f32)l * (0.45f + 0.35f * k[1]) + k[0] * 3.0f + k[2] * 2.0f)) * (0.70f + 0.30f * vu), 0.14f, 0.95f)
+                f32 env_h = (algo == 11) ? clampf(0.24f + 0.36f * (1.0f + tsin(anim_t * 1.8f + (f32)l * (0.45f + 0.35f * k[1]) + k[0] * 3.0f + k[2] * 2.0f)) * (0.70f + 0.30f * vu), 0.14f, 0.95f)
                                          : clampf(0.16f + (0.76f / (1.0f + d * d * (12.0f - 8.0f * k[1]))) * (0.72f + 0.28f * vu), 0.10f, 0.96f);
                 f32 ph = (bh - 18.0f) * env_h;
                 f32 x0 = bx + 10.0f + (f32)l * rw;

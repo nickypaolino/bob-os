@@ -14,7 +14,8 @@
 #pragma clang diagnostic ignored "-Wshift-op-parentheses"
 #endif
 #define FMINI_HOT __attribute__((noinline)) H1_RAM_DSP
-#define FMINI_RAM                                /* (not const: a table read four times a sample stays out of the flash) */
+#define FMINI_RAM                                /* non-const TANH_Q15 already lives in .data SRAM */
+#define FMINI_RO_HOT H1_HOT                      /* const tables stay in .data.hot SRAM: zero Core-2 Flash reads */
 #define FMINI_ALL_WAVES 0
 #ifndef BV_EXACT
 #define BV_EXACT 0
@@ -54,7 +55,7 @@ _Static_assert(sizeof(track_t) <= DR_STATE_BYTES, "FMini-1's voice fits a track'
 #define fmini_mn (t->mn)
 #define fmini_sm (t->sm)
 #define FMINI_FREL(t) ((t)->p[P_E4] & 127)
-static const int32_t fmini_nbuf[1][CTL];         /* (no patch here has noise) */
+static int32_t fmini_nbuf[1][CTL];               /* .bss SRAM zero buffer (zero Core-2 Flash reads) */
 #define glo_tune_c 0
 #if !BV_EXACT                                    /* (o has 8 bits below the original's; VOICE_FS; its shift of 3) */
 #define FMINI_OUT(i, o, trim) (t->y[i] = (f32)(o) * (f32)(trim) * (t->amp + t->damp * (f32)(i)) * ((f32)VOICE_FS * 8.0f / (256.0f * 4096.0f * 32768.0f * 32768.0f)))
@@ -248,9 +249,10 @@ FMINI_HOT void fm_bv_render(void *s, f32 *out)
     track_t *t = s;
     voice_t *v = &t->v;
     vmod_t m;
-    int32_t none[CTL], env, j;
+    int32_t env, j;
     uint32_t i;
 #if BV_EXACT
+    int32_t none[CTL];
     int32_t *b = none;
     for (i = 0; i < CTL; i++) b[i] = 0;
 #else
@@ -291,7 +293,11 @@ FMINI_HOT void fm_bv_render(void *s, f32 *out)
             m.pitch16 = q >> 4;
             m.fine = (q & 15) * 2367 / 2560;
             m.cutoff = 0;
+#if BV_EXACT
             fmini_render(t, v, none, CTL, &m);
+#else
+            fmini_render(t, v, 0, CTL, &m);
+#endif
         }
     }
     t->lfo_val = osc_tri(t->lfo_ph);             /* (after the voice, as there; both patches that move have the triangle) */
@@ -303,4 +309,14 @@ FMINI_HOT void fm_bv_render(void *s, f32 *out)
         for (i = 0; i < CTL; i++) { g += d; out[i] = (f32)b[i] * g; }
         t->lift = to;
     }
+}
+FMINI_HOT int fm_bv_render_v(void *s, int gate, f32 *out)
+{
+    track_t *t = s;
+    if (!gate) {
+        t->v.gate = 0;
+        if (t->v.stage == 1 || t->v.stage == 2) t->v.stage = 3;
+    }
+    fm_bv_render(s, out);
+    return !t->v.active;
 }

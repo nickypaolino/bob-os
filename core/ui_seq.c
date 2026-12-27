@@ -2455,7 +2455,6 @@ SMALL int ui_seq_encoder(int enc, int d)
             } else if (tr->inst == MACH_SYNTH) {
                 tr->drum_bus = 0u;
                 tr->vmode = syn_is_poly(nv) ? VMODE_POLY : VMODE_CHORD1;
-                if (nv == SYN_DUB_CHORD && tr->rev_send == 0u) tr->rev_send = 65u;
             }
             seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);

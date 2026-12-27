@@ -1,4 +1,4 @@
-/* Wave A SYNTH machine (M10: MACH_SYNTH): SLOOP 3 stabs, e-pianos and tonewheel organs (core/mach_synth.c). */
+/* M9: MACH_SYNTH unit tests — SLOOP 3 e-pianos/organs, Clipper MACRO, Mini-Tone SY CHIP (16 presets). */
 #include "../core/internal.h"
 #include "../core/seq.h"
 #include "../core/ui_seq.h"
@@ -54,7 +54,7 @@ int main(void)
     int a, i, k;
     h1_init(44118); go(4000);
 
-    CHECK(NALGOS(MACH_SYNTH) == SYNTH_COUNT && SYNTH_COUNT == 20, "20 Wave 2A+2B SYNTH presets (%d)", NALGOS(MACH_SYNTH));
+    CHECK(NALGOS(MACH_SYNTH) == SYNTH_COUNT && SYNTH_COUNT == 16, "16 SYNTH presets (%d)", NALGOS(MACH_SYNTH));
     for (i = 0; i < SYNTH_COUNT; i++)
         for (k = 0; k < i; k++)
             CHECK(strcmp(h1_algo_name(MACH_SYNTH, i), h1_algo_name(MACH_SYNTH, k)) != 0, "%s duplicated", h1_algo_name(MACH_SYNTH, i));
@@ -67,8 +67,6 @@ int main(void)
         put(a);
         CHECK((poly ? seq_live_pat(0)->trk[6].vmode == VMODE_POLY : seq_live_pat(0)->trk[6].vmode == VMODE_CHORD1),
               "%s vmode (%d)", nm, seq_live_pat(0)->trk[6].vmode);
-        if (a == SYN_DUB_CHORD)
-            CHECK(seq_live_pat(0)->trk[6].rev_send >= 50u, "DUB CHORD defaults VERB send (%u)", seq_live_pat(0)->trk[6].rev_send);
         nx = 0; keep = 1;
         on(a, 60, 100);
         if (cap >= 2) on(a, 63, 100);
@@ -100,7 +98,7 @@ int main(void)
         CHECK(h1_silent(), "%s 4-note chord releases cleanly", syn_name(a));
     }
 
-    /* Wave 2A/2B fixes: organ CLICK=0 at launch, sustaining 2-note REGGAE ORG, 4-note mach_dub DUB CHORD */
+    /* Wave 2A/2B fixes: organ CLICK=0 at launch, sustaining 2-note REGGAE ORG */
     for (a = SYN_HOUSE_ORGN; a <= SYN_REGGAE_ORG; a++) {
         put(a);
         CHECK(seq_live_pat(0)->trk[6].strip.src[1] == 0u, "%s CLICK starts at 0 (%u)", syn_name(a), seq_live_pat(0)->trk[6].strip.src[1]);
@@ -114,24 +112,8 @@ int main(void)
         off(SYN_REGGAE_ORG, 60); off(SYN_REGGAE_ORG, 64); go(120000);
         CHECK(h1_silent(), "REGGAE ORG 2-note chord ends silent");
     }
-    CHECK(!strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 0), "VOICE") &&
-          !strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 1), "WAVE") &&
-          !strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 2), "DETUNE") &&
-          !strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 3), "MORPH"), "DUB CHORD mach_dub knob labels");
-    {
-        /* DUB CHORD differs clearly from MIN7 STAB even dry (distinct wave & filter) */
-        double e_diff = 0.0;
-        float a_buf[8000];
-        put(SYN_MIN7_STAB); nx = 0; keep = 1; on(SYN_MIN7_STAB, 60, 100); go(8000); keep = 0;
-        memcpy(a_buf, X, sizeof(a_buf));
-        off(SYN_MIN7_STAB, 60); go(80000);
-        put(SYN_DUB_CHORD); nx = 0; keep = 1; on(SYN_DUB_CHORD, 60, 100); go(8000); keep = 0;
-        for (i = 0; i < 8000; i++) { double d = (double)X[i] - (double)a_buf[i]; e_diff += d * d; }
-        CHECK(sqrt(e_diff / 8000.0) > 0.015, "DUB CHORD sounds clearly distinct from MIN7 STAB (rms diff=%.4f)", sqrt(e_diff / 8000.0));
-        off(SYN_DUB_CHORD, 60); go(80000);
-    }
 
-    /* 1-voice stabs, MACRO, and SY CHIP: pressing a 2nd note stays at most 1 voice on track */
+    /* 1-voice MACRO and SY CHIP: pressing a 2nd note stays at most 1 voice on track */
     for (a = 0; a < SYNTH_COUNT; a++) {
         if (syn_is_poly(a)) continue;
         put(a);
@@ -195,21 +177,18 @@ int main(void)
         CHECK(h1_silent(), "multi-track coexistence ends silent");
     }
 
-    /* H1_ENC_ALGO browsing: updates vmode (CHORD1 <-> POLY) and DUB CHORD default VERB send */
+    /* H1_ENC_ALGO browsing: updates vmode (POLY <-> CHORD1) cleanly */
     {
         h1_init(44118); go(2000);
-        { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 6, MACH_SYNTH, SYN_MIN_STAB); p->trk[6].rev_send = 0; seq_commit_pat(0); }
+        { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 6, MACH_SYNTH, SYN_RHODES); seq_commit_pat(0); }
         ui_seq_set_trk(6); st.active_trk = 6; go(500);
-        CHECK(seq_live_pat(0)->trk[6].vmode == VMODE_CHORD1, "MIN STAB starts CHORD1");
-        h1_encoder(H1_ENC_ALGO, 3); go(500);
-        CHECK(seq_live_pat(0)->trk[6].algo == SYN_DUB_CHORD && seq_live_pat(0)->trk[6].rev_send >= 50u &&
-              seq_live_pat(0)->trk[6].vmode == VMODE_CHORD1, "ALGO to DUB CHORD sets VERB send and CHORD1");
-        h1_encoder(H1_ENC_ALGO, 1); go(500);
+        CHECK(seq_live_pat(0)->trk[6].vmode == VMODE_POLY, "RHODES starts POLY");
+        h1_encoder(H1_ENC_ALGO, 6); go(500);
+        CHECK(seq_live_pat(0)->trk[6].algo == SYN_MAC_CHORD && seq_live_pat(0)->trk[6].vmode == VMODE_CHORD1,
+              "ALGO to MAC CHORD switches vmode to CHORD1");
+        h1_encoder(H1_ENC_ALGO, -6); go(500);
         CHECK(seq_live_pat(0)->trk[6].algo == SYN_RHODES && seq_live_pat(0)->trk[6].vmode == VMODE_POLY,
-              "ALGO to RHODES switches vmode to POLY");
-        h1_encoder(H1_ENC_ALGO, -4); go(500);
-        CHECK(seq_live_pat(0)->trk[6].algo == SYN_MIN_STAB && seq_live_pat(0)->trk[6].vmode == VMODE_CHORD1,
-              "ALGO back to MIN STAB switches vmode to CHORD1");
+              "ALGO back to RHODES switches vmode to POLY");
     }
 
     /* EV_PANIC cuts REL=100 SYNTH cleanly (< 0.5 s, not 10 s), and retrigger after cut starts fresh */
@@ -241,37 +220,26 @@ int main(void)
         eng_post(EV_PANIC, 0); go(22050);
     }
 
-    /* Machine-swap default track level & +4.5 dB upward fader trim headroom (80 -> 100) */
+    /* Machine-swap default track level & clean unity fader curve (80 -> 100 = +3.0 dB, unity at 100) */
     {
         double lv80, lv100;
         h1_init(44118); go(2000);
-        CHECK(seq_live_pat(0)->trk[6].level == 74u, "T7 CYMBAL starts at 74 (%u)", seq_live_pat(0)->trk[6].level);
+        CHECK(seq_live_pat(0)->trk[6].level == 80u, "T7 CYMBAL starts at 80 (%u)", seq_live_pat(0)->trk[6].level);
         { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 6, MACH_SYNTH, SYN_DX_RHODES); seq_commit_pat(0); }
-        CHECK(seq_live_pat(0)->trk[6].level == 80u, "Swapping T7 CYMBAL->SYNTH sets healthy default level 80 (%u)", seq_live_pat(0)->trk[6].level);
+        CHECK(seq_live_pat(0)->trk[6].level == 82u, "Swapping T7 CYMBAL->SYNTH sets healthy default level 82 (%u)", seq_live_pat(0)->trk[6].level);
+        { SeqPat *p = seq_edit_pat(0); p->trk[6].level = 80u; seq_commit_pat(0); }
+        go(4000);
         nx = 0; keep = 1; on(SYN_DX_RHODES, 60, 100); go(12000); off(SYN_DX_RHODES, 60); keep = 0;
         lv80 = rms_db(0, 12000); go(60000);
         { SeqPat *p = seq_edit_pat(0); p->trk[6].level = 100u; seq_commit_pat(0); }
         go(4000);
         nx = 0; keep = 1; on(SYN_DX_RHODES, 60, 100); go(12000); off(SYN_DX_RHODES, 60); keep = 0;
         lv100 = rms_db(0, 12000); go(60000);
-        CHECK(lv100 - lv80 > 4.2 && lv100 - lv80 < 4.8, "Fader 80->100 gives +4.5 dB trim headroom (%.2f dB)", lv100 - lv80);
+        CHECK(lv100 - lv80 > 2.6 && lv100 - lv80 < 3.4, "Fader 80->100 gives clean +3.0 dB to unity (%.2f dB)", lv100 - lv80);
     }
 
-    /* SYNK_DUB lifecycle: SUS=0 auto-end, REL=100 EV_PANIC cut, and organ ROTOR FAST->OFF->SLOW spinup */
+    /* Organ ROTOR FAST->OFF->SLOW spinup settles cleanly */
     {
-        put(SYN_DUB_CHORD);
-        T()->strip.amp[2] = 0; T()->strip.amp[1] = 20; seq_commit_pat(0); go(500);
-        on(SYN_DUB_CHORD, 60, 100); go(60000);
-        CHECK(!h1_voices_active() && h1_silent(), "DUB CHORD SUS=0 auto-ends cleanly while held");
-        off(SYN_DUB_CHORD, 60); go(2000);
-
-        T()->strip.amp[2] = 80; T()->strip.amp[3] = 100; seq_commit_pat(0); go(500);
-        on(SYN_DUB_CHORD, 60, 100); go(4000);
-        eng_post(EV_PANIC, 0); go(22050);
-        CHECK(!h1_voices_active(), "DUB CHORD REL=100 cuts within 0.5s on EV_PANIC");
-        go(4096);
-        CHECK(h1_silent(), "DUB CHORD REL=100 settles silent after EV_PANIC");
-
         put(SYN_GOSPEL);
         on(SYN_GOSPEL, 60, 100); go(20000);
         T()->strip.src[3] = 0; seq_commit_pat(0); go(32000);   /* FAST -> OFF: rwet drains & resets rsp[] */

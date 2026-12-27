@@ -13,7 +13,7 @@ BIN = "/tmp/v08_cal_probe"
 def build_probe():
     core = sorted(os.path.join(ROOT, "core", f) for f in os.listdir(os.path.join(ROOT, "core")) if f.endswith(".c"))
     cc = os.environ.get("CC", "cc")
-    cmd = [cc, "-std=c99", "-O2", "-ffp-contract=off", "-I" + os.path.join(ROOT, "core"), "-DPLAT_HOST",
+    cmd = [cc, "-std=c99", "-O2", "-ffp-contract=off", "-DH1_FUZZ", "-I" + os.path.join(ROOT, "core"), "-DPLAT_HOST",
            os.path.join(ROOT, "tests", "v08_cal_probe.c")] + core + ["-lm", "-o", BIN]
     subprocess.run(cmd, check=True)
 
@@ -89,8 +89,8 @@ def update_bass(bass):
     path = os.path.join(ROOT, "core", "mach_303.c")
     txt = open(path).read()
 
-    # 1. G303[BASS_N303] (leave G303[0] = 1.41f exact for v08_drums bit-exactness, adjust 1..5!)
-    m_g = re.search(r"(static const f32 G303\[BASS_N303\] = \{)([^}]+)(\};)", txt)
+    # 1. G303[BASS_N303] H1_HOT (leave G303[0] = 1.41f exact, adjust 1..5!)
+    m_g = re.search(r"(static const f32 G303\[BASS_N303\] H1_HOT = \{)([^}]+)(\};)", txt)
     vals = [float(x.strip().rstrip("f")) for x in m_g.group(2).split(",")]
     for a in range(1, 6):
         lufs, tgt, pk, cap, _, _, _ = bass[a]
@@ -98,28 +98,27 @@ def update_bass(bass):
     g_str = ", ".join(f"{v:.2f}f" for v in vals)
     txt = txt[:m_g.start(2)] + g_str + txt[m_g.end(2):]
 
-    # 2. PRE[10].g[2] (algos 6..15): calibrate g[0] from DRIVE=0 probe and g[1] from DRIVE=100 probe!
-    m_pre = re.search(r"(PRE\[BASS_NPRE\] = \{)(.*?)(\n\};)", txt, re.S)
-    body = m_pre.group(2)
-    idx = [0]
-    def repl_pre(pm):
-        i = idx[0]
-        idx[0] += 1
+    # 2. PRE_G[BASS_NPRE][2] H1_HOT (algos 6..15): calibrate g[0] from DRIVE=0 and g[1] from DRIVE=100!
+    m_pre = re.search(r"(static const f32 PRE_G\[BASS_NPRE\]\[2\] H1_HOT = \{\n)(.*?)(\n\};)", txt, re.S)
+    pairs = re.findall(r"\{([\d.]+)f,\s*([\d.]+)f\}", m_pre.group(2))
+    assert len(pairs) == 10, len(pairs)
+    new_pairs = []
+    for i, (g0_s, g1_s) in enumerate(pairs):
         a = 6 + i
         lufs, tgt, pk, cap, _, d0, d100 = bass[a]
-        g0_old, g1_old = float(pm.group(2)), float(pm.group(3))
+        g0_old, g1_old = float(g0_s), float(g1_s)
         if d0 and d100:
             g0 = max(0.3, min(8.0, g0_old * step_factor(d0[0], tgt, d0[1], cap)))
             g1 = max(0.3, min(8.0, g1_old * step_factor(d100[0], tgt, d100[1], cap)))
         else:
             f = step_factor(lufs, tgt, pk, cap)
             g0, g1 = g0_old * f, g1_old * f
-        return f"{pm.group(1)}{g0:.2f}f, {g1:.2f}f{pm.group(4)}"
-    body2 = re.sub(r'(\{"303 [^"]+",\s*\d+,\s*\{[^}]+\},\s*\{)([\d.]+)f,\s*([\d.]+)f(\}\})', repl_pre, body)
-    txt = txt[:m_pre.start(2)] + body2 + txt[m_pre.end(2):]
+        new_pairs.append(f"{{{g0:.2f}f, {g1:.2f}f}}")
+    pre_s = "    " + ", ".join(new_pairs[:5]) + ",\n    " + ", ".join(new_pairs[5:]) + ","
+    txt = txt[:m_pre.start(2)] + pre_s + txt[m_pre.end(2):]
 
-    # 3. BG[21] (indexed by bv index = bv_order[algo - 16])
-    m_bg = re.search(r"(static const f32 BG\[BV_N\] = \{\n)(.*?)(\n\};)", txt, re.S)
+    # 3. BG[21] H1_HOT (indexed by bv index = bv_order[algo - 16])
+    m_bg = re.search(r"(static const f32 BG\[BV_N\] H1_HOT = \{\n)(.*?)(\n\};)", txt, re.S)
     bg = [float(x.strip().rstrip("f")) for x in re.findall(r"[\d.]+f", m_bg.group(2))]
     assert len(bg) == 21
     for pos, bv in enumerate(bv_order):
@@ -161,7 +160,7 @@ def update_synth(synth):
                 ln = ln[:m.start(2)] + f"{new:.2f}" + ln[m.end(2):]
                 algo += 1
         out_lines.append(ln)
-    assert algo == 20, f"expected 20 SPRE rows, got {algo}"
+    assert algo == 16, f"expected 16 SPRE rows, got {algo}"
     open(path, "w").write("".join(out_lines))
 
 def update_sampler(smpl):
