@@ -385,23 +385,18 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     float c = (float)h1_volume_cap() * 0.001f;              /* MAX VOL: all the way up gives c squared, and less below */
     float gain = h1_taper(p) * c * c;
     uint32_t i, t0 = plat_ticks24(), us;
-#ifndef PLAT_HOST
-    int usb_rec = 0;
-#endif
-#if PLAT_USB_CH >= 8
+#if !defined(PLAT_HOST) && PLAT_USB_CH >= 8
     uint32_t run = 0;
-    int16_t *u = plat_usb_ch(0, &run);                      /* the stems, at MASTER too (NULL: nobody records) */
-#ifndef PLAT_HOST
-    usb_rec = (u != 0);
-#endif
+    int usb_rec = (plat_usb_ch(0, &run) != 0);
+#elif !defined(PLAT_HOST)
+    int usb_rec = 0;
 #endif
     (void)master_q12;
     turn_begin(&turn, t0, n);
 #ifndef PLAT_HOST
     const int speaker = plat_headphones() == 0 && !usb_rec;
-    h1_speaker(speaker);
 #endif
-    h1_render(lr, n);                                       /* 24-bit, already limited */
+    h1_render(lr, n);                                       /* 24-bit, already limited; USB stems stay pre-MASTER unity */
     for (i = 0; i < n; i++) {
         int32_t sl, sr;
         gain_now += (gain - gain_now) * 0.0015f;            /* ~15 ms: turning MASTER, read once a frame, makes no steps */
@@ -415,17 +410,6 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 #endif
         lr[2 * i] = sl;
         lr[2 * i + 1] = sr;
-#if PLAT_USB_CH >= 8
-        if (u) {
-            int32_t g = (int32_t)(gain_now * 32768.0f), k;
-            if (!run && !(u = plat_usb_ch(i, &run)))
-                continue;
-            for (k = 0; k < 8; k++)
-                u[k] = (int16_t)(u[k] * g >> 15);
-            u += PLAT_USB_CH_STRIDE;
-            run--;
-        }
-#endif
     }
     turn_end(&turn, plat_ticks24(), n);
     us = US(plat_ticks24() - t0);

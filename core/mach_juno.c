@@ -440,5 +440,5 @@ const InstDef mach_juno = {
     {"PWM", "SUB", "NOISE", "CHORUS"},
     {0},                                         /* 128 patches: juno_name */
     {{34, 29, 0, 100}, 0, {0, 67, 59, 49}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    (0.9f * 2.5118864f) / 32768.0f, juno_block, juno_note, juno_render, 0, juno_draw, 0
+    (0.9f * 1.5649483f) / 32768.0f, juno_block, juno_note, juno_render, 0, juno_draw, 0
 };

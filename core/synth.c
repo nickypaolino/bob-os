@@ -19,7 +19,6 @@ void fx_init(f32 sr);
 void fx_begin(void);
 void fx_sc_block(f32 *l, f32 *r, const ScParams *p);
 f32 fx_sc_gr(void);
-const f32 *fx_sc_gains(void);
 int fx_punch_active(void);
 void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm);
 
@@ -577,6 +576,11 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     if (tr->level == 0u && !(t == 0 && sc_rumble_amt > 0.0f))
         return;
 
+    /* Per-machine bus & voice-mode resolution (must precede !hand guard so 1-voice SYNTH never spawns duplicate Flash voices) */
+    own = TRK_OWN(inst);
+    if (DR_IS(inst)) { drum_bus = 1; vmode = VMODE_MONO; }
+    else if (inst == MACH_SYNTH) { drum_bus = 0; vmode = H1_FAR(syn_is_poly)(sample) ? VMODE_POLY : VMODE_CHORD1; }
+
     /* Global PLAY VOICE override for melodic poly machines */
     if (!drum_bus && opt[OPT_VOICE] == VOICE_MONO)
         vmode = VMODE_MONO;
@@ -609,9 +613,6 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     }
 
     /* 1. MONO_LEGATO held glide: slides reliably whenever first note is held (even if AD decay dipped!) */
-    own = TRK_OWN(inst);
-    if (DR_IS(inst)) { drum_bus = 1; vmode = VMODE_MONO; }
-    if (inst == MACH_SYNTH) { drum_bus = 0; vmode = syn_is_poly(sample) ? VMODE_POLY : VMODE_CHORD1; }
     if (vmode == VMODE_MONO_LEGATO && !own) {
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage > 0 && voices[i].gate && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
@@ -752,6 +753,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                             v = &voices[i];
                         }
                 }
+                if (!v && !hand) return;         /* hands hold all tcap voices: sequencer step yields cleanly */
             }
         }
     }
@@ -932,7 +934,8 @@ SMALL int eng_one_voice(int trk)
     const SeqTrack *tr = &trk_pat()->trk[trk & 7];
     const int inst = tr->inst;
     if (DR_IS(inst) || (tr->drum_bus && (inst != MACH_DT_SMP || dtsmp_sample_is_drum((int)tr->algo)))) return 0;
-    return inst == MACH_BASS || opt[OPT_VOICE] == VOICE_MONO || opt[OPT_VOICE] == VOICE_LEGATO || tr->vmode != VMODE_POLY;
+    return inst == MACH_BASS || (inst == MACH_SYNTH && !syn_is_poly((int)tr->algo)) ||
+           opt[OPT_VOICE] == VOICE_MONO || opt[OPT_VOICE] == VOICE_LEGATO || tr->vmode != VMODE_POLY;
 }
 
 static void voice_on(int note, int vel)
@@ -1899,8 +1902,8 @@ static H1_RAM_DSP void voice_block(int i)
 #define MIX_UNROLL
 #endif
 typedef struct {
-    f32 x[CTRL], l[CTRL], r[CTRL];               /* before its level (RUMBLE's key, the speaker); with its level and pan */
-    f32 pk, g1;                                  /* its peak; its level at the end of the block */
+    f32 x[CTRL], l[CTRL], r[CTRL];               /* before its level (RUMBLE's key); with its level and pan */
+    f32 pk;                                      /* its peak */
 } VoiceMix;
 static VoiceMix vmix[NVOICE];
 static const SeqPat *mix_pat;                    /* the pattern this block is mixed with: LEVEL and PAN */
@@ -1982,7 +1985,6 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
     g1 = g0 + (g - g0) * 0.12f;
     if (absf(g - g1) < 1.0e-5f) g1 = g;
     v_gain[i] = g1;
-    o->g1 = g1;
 
     m.e = v->env_prev;
     m.de = (v->env - v->env_prev) * (1.0f / (f32)CTRL);
@@ -2165,12 +2167,12 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {9, 9, 7, 7, 6, 4, 5, 6};   /* tuned from FM-1 f113809 load (A72/89 SWM, A65/83 DUAL) */
+    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {18, 18, 14, 14, 11, 8, 10, 11};   /* Flash -Os XIP cost on Core 0 */
     if (inst == MACH_BASS) {
         int vi;
         if (BASS_IS_303(algo)) return C303[bass_303_of(algo)];
         vi = BASS_VOX_IDX(algo);
-        return vi >= BASS_NFM ? CNEW[vi - BASS_NFM] : 6u;   /* FMini-1: 63/79 vs 303 SAW RAT 71/84 */
+        return vi >= BASS_NFM ? CNEW[vi - BASS_NFM] : 6u;   /* FMini-1 in zero-wait .c1_text SRAM */
     }
     if (inst == MACH_SYNTH) return H1_FAR(syn_cost)(algo);
     return DR_IS(inst) ? (uint8_t)dr_cost(inst, algo) : mach_meta[inst].cost;
@@ -2270,13 +2272,8 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
     }
 }
 
-/* The built-in speaker (the port says when it plays, h1_speaker): core/speaker.h, for the kicks, the toms and the 303 */
-#include "speaker.h"
-static volatile uint8_t spk_want;
-static uint8_t spk_run, spk_used;
-static f32 spk_k, spk_b[CTRL], spk_d[CTRL];      /* how far in it is, 0..1; this block's low sounds: the drums' bus, and what PUMP ducks */
-static Speaker spk;
-SMALL void eng_speaker(int on) { spk_want = on != 0; }
+/* Speaker DSP removed (SL5316 has hardware AGC; app_render folds L+R to mono in 2 cycles) */
+SMALL void eng_speaker(int on) { (void)on; }
 
 /* A sounding voice, as voice_mix left it, onto the buses, SPACE and the stems (a JUNO's goes with its track, juno_mix);
  * tpk: the tracks' peaks */
@@ -2322,10 +2319,6 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
         const f32 rv0 = fresh ? rv : v_send[i];
         if (rv0 > 0.0f || rv > 0.0f) send_to(m->l, m->r, rv0, rv);
         v_send[i] = rv;
-    }
-    if (spk_run && (inst == MACH_KICK || inst == MACH_TOM || inst == MACH_BASS)) {
-        spk_used = 1u;
-        add_x((v->flags & VF_DRUM_BUS) != 0u ? spk_b : spk_d, m->x, m->g1);
     }
     if (m->pk > tpk[t]) tpk[t] = m->pk;
 
@@ -2393,42 +2386,6 @@ H1_INL void stage_done(int k)
     t = clock_fn();
     stg_t[k] += t - stg_from;
     stg_from = t;
-}
-
-/* The low sounds' harmonics join the mix before FILTER and the punch effects, which take them as they take the rest.
- * g: PUMP's gain in this block, or 0 */
-static __attribute__((noinline)) H1_RAM_DSP void speaker_lows(f32 *L, f32 *R, const f32 *g)
-{
-    static f32 e[CTRL];
-    const f32 k = spk_k;
-    int n;
-    if (spk_used) for (n = 0; n < CTRL; n++) spk_b[n] += g ? spk_d[n] * g[n] : spk_d[n];
-    else if (spk.l2 == 0.0f && spk.h2 == 0.0f) return;
-    spk_drums(&spk, spk_b, e, CTRL);
-    for (n = 0; n < CTRL; n++) { L[n] += e[n] * k; R[n] += e[n] * k; }
-}
-
-/* and at the very end: one speaker, without what it can't play */
-static __attribute__((noinline)) H1_RAM_DSP void speaker_block(f32 *L, f32 *R)
-{
-    static f32 m[CTRL];
-    f32 k = spk_k, to = spk_want ? 1.0f : 0.0f, dk;
-    int n;
-    for (n = 0; n < CTRL; n++) m[n] = (L[n] + R[n]) * 0.5f;
-    spk_cut(&spk, m, CTRL);
-    if (k == 1.0f && to == 1.0f) {
-        for (n = 0; n < CTRL; n++) L[n] = R[n] = m[n];
-        return;
-    }
-    dk = clampf(to - k, -0.05f, 0.05f);          /* (headphones in or out: 15 ms) */
-    spk_k = k + dk;
-    dk *= 1.0f / (f32)CTRL;
-    for (n = 0; n < CTRL; n++) {
-        k += dk;
-        L[n] += (m[n] - L[n]) * k;
-        R[n] += (m[n] - R[n]) * k;
-    }
-    if (!spk_want && spk_k <= 0.0f) spk.l1 = spk.l2 = spk.h1 = spk.h2 = spk.a = spk.b = 0.0f;
 }
 
 static void block(f32 *L, f32 *R)
@@ -2607,12 +2564,15 @@ static void block(f32 *L, f32 *R)
     rv_cost = rvb_ready();                       /* SPACE, if it has work: one more job (bit 24) */
     stage_done(H1_ST_TRACKS);
 
-    /* 50/50 Core 0 + Core 2 LPT Dispatch (bit-identical on 1 core vs 2 cores!) */
+    /* Core 0 + Core 2 LPT Dispatch (bit-identical on 1 core vs 2 cores!):
+     * c2_run..c2_wait is a synchronous fork-join barrier, so w0 starts at Core 0's parallel-window ISR bias (2)
+     * plus true Flash XIP weights on pinned Core-0 voices (SWARM GRIND, MAC*, CHIP*, Flash drums). */
+#define CORE0_BASE_COST 2
     if (active_mask | jpend | (uint32_t)rv_cost) {
         if (c2_run && active_cnt + (jpend != 0u) + (rv_cost != 0) >= 2) {
             uint8_t vidx[NVOICE + 2], vcost[NVOICE + 2];         /* (then the JUNO buses, one job, bit 16 on, and SPACE) */
             uint32_t mine = 0u, other = 0u;
-            int nv = 0, k, w0 = 0, w2 = 0, on2;
+            int nv = 0, k, w0 = CORE0_BASE_COST, w2 = 0, on2;
             for (i = 0; i <= NVOICE + 1; i++) {
                 if (i == NVOICE ? jpend != 0u : i > NVOICE ? rv_cost != 0 : (int)(active_mask >> i & 1u)) {
                     int in = i >= NVOICE ? MACH_JUNO : PART_INST(voices[i].part);
@@ -2654,9 +2614,6 @@ static void block(f32 *L, f32 *R)
         const int sc_duck = sc.amount > 0.0f || fx_sc_mix() > 0.0f;
         for (n = 0; n < CTRL; n++) sck[n] = sc_dl[n] = sc_dr[n] = 0.0f;
         sc_used = 0u;
-        spk_run = spk_want || spk_k > 0.0f;
-        spk_used = 0u;
-        if (spk_run) for (n = 0; n < CTRL; n++) spk_b[n] = spk_d[n] = 0.0f;
 
         stem_ok[stem_w] = (uint8_t)stem_on;
         if (stem_on) {
@@ -2728,12 +2685,10 @@ static void block(f32 *L, f32 *R)
             /* Dedicated 2 KB mono techno RUMBLE (always self-ducked under kick, band-limited 42..135 Hz) */
             {
                 const SeqChain *chl = seq_chain_live();
-                H1_FAR(fx_rumble_block)(L, R, spk_run ? spk_b : 0, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
+                H1_FAR(fx_rumble_block)(L, R, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
                 if (sc_live) for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
                 H1_FAR(fx_glue_block)(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);
-                if (spk_run && fx_rumble_lvl() > 0.0f) spk_used = 1u;
-                if (spk_run) H1_FAR(speaker_lows)(L, R, fx_sc_gains());
                 H1_FAR(mflt_block)(L, R);
             }
         }
@@ -2757,25 +2712,26 @@ static void block(f32 *L, f32 *R)
             R[n] += c;
         }
     }
-    if (spk_run) H1_FAR(speaker_block)(L, R);
 }
 
 #ifdef H1_FUZZ
 uint32_t h1_fuzz_nan;
+static void (*raw_tap_fn)(const f32 *l, const f32 *r, int n);
+void eng_test_raw_tap(void (*fn)(const f32 *l, const f32 *r, int n)) { raw_tap_fn = fn; }
 #endif
 
 H1_INL f32 limit(f32 x)
 {
     f32 a = absf(x);
-    if (!(a > 0.72f))
-        return a <= 0.72f ? x : 0.0f;
-    a = 0.72f + 0.28f * softclip((a - 0.72f) * 3.5714f);
+    if (!(a > 0.90f))
+        return a <= 0.90f ? x : 0.0f;
+    a = 0.90f + 0.10f * softclip((a - 0.90f) * 10.0f);
     return x < 0.0f ? -a : a;
 }
 
 static uint8_t gap;                              /* h1_render ran out of time: silence since */
-#define LIM_T 0.76f
-#define LIM_REL 0.0072f
+#define LIM_T 0.88f
+#define LIM_REL 0.024f
 static f32 lim_g = 1.0f, lim_need = 1.0f;
 static uint8_t lim_clr;
 /* 32-pt smoothstep S-curve 3t^2 - 2t^3 in hot SRAM: eliminates block-edge gain-slope ticks (no pumping hold!) */
@@ -2810,6 +2766,9 @@ static __attribute__((noinline)) H1_RAM_DSP void lim_block(f32 *L, f32 *R)
     for (i = 0; i < CTRL; i++) { L[i] = NL[i]; R[i] = NR[i]; }
     stem_w ^= 1u;
     H1_FAR(block)(NL, NR);
+#ifdef H1_FUZZ
+    if (raw_tap_fn) raw_tap_fn(NL, NR, CTRL);
+#endif
     lim_need = lim_peak(NL, NR);
     g1 = g0 + (1.0f - g0) * LIM_REL;
     if (g1 > need_now) g1 = need_now;
@@ -2846,7 +2805,7 @@ static APART void stems_out(uint32_t at, uint32_t pos, uint32_t take)
         int k;
         if (!run && !(u = stem_get(at + i, &run))) return;
         for (k = 0; k < 2 * NSTEM; k++) {
-            f32 x = b[k >> 1][k & 1][pos + i] * 29491.0f;
+            f32 x = b[k >> 1][k & 1][pos + i] * 32112.0f;
             int32_t v = (int32_t)(x < 0.0f ? x - 0.5f : x + 0.5f);
             u[k] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
         }
@@ -2904,8 +2863,8 @@ __attribute__((noinline)) H1_RAM_DSP void eng_render(int32_t *lr, uint32_t n)
             if (L[pos + i] != L[pos + i] || R[pos + i] != R[pos + i])
                 h1_fuzz_nan++;
 #endif
-            lr[0] = (int32_t)(limit(L[pos + i]) * 7549747.0f);
-            lr[1] = (int32_t)(limit(R[pos + i]) * 7549747.0f);
+            lr[0] = (int32_t)(limit(L[pos + i]) * 8220835.0f);
+            lr[1] = (int32_t)(limit(R[pos + i]) * 8220835.0f);
             lr += 2;
         }
         pos += take;

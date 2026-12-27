@@ -42,10 +42,11 @@ GB_HOT static int fm_render_fast(gb_voice *v, const gb_mod *m, const float r[4],
     /* Q15 phase-mod in quarter turns: |o * idx_q| <= 32767 * 65505 < INT32_MAX */
     int32_t idx_q = (int32_t)(gb_clampf(idx, 0.0f, 127.0f) * (1.999f / 127.0f) * (TURN * 0.25f / 32767.0f));
     if (fb_q == 0) {
+        GB_UNROLL4
         for (int i = 0; i < GB_BLOCK; i++) {
-            int32_t o4 = fm_sin_i(p4);
+            int32_t o4 = gb_sine[p4 >> 22];
             int32_t o3 = fm_sin_i(p2 + ((uint32_t)(o4 * idx_q) << 2));
-            int32_t o2 = fm_sin_i(p1);
+            int32_t o2 = gb_sine[p1 >> 22];
             int32_t o1 = fm_sin_i(p0 + ((uint32_t)(o2 * idx_q) << 2));
             p0 += i1; p1 += i2; p2 += i3; p4 += i4;
             out[i] = (float)(o1 + o3) * (0.125f / 32767.0f);
@@ -57,7 +58,7 @@ GB_HOT static int fm_render_fast(gb_voice *v, const gb_mod *m, const float r[4],
             int32_t o4 = fm_sin_i(p4 + ((uint32_t)(((f1 + f2) >> 1) * fb_q) << 2));
             f2 = f1; f1 = o4;
             int32_t o3 = fm_sin_i(p2 + ((uint32_t)(o4 * idx_q) << 2));
-            int32_t o2 = fm_sin_i(p1);
+            int32_t o2 = gb_sine[p1 >> 22];
             int32_t o1 = fm_sin_i(p0 + ((uint32_t)(o2 * idx_q) << 2));
             p0 += i1; p1 += i2; p2 += i3; p4 += i4;
             out[i] = (float)(o1 + o3) * (0.125f / 32767.0f);

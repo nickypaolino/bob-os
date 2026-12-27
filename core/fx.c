@@ -195,7 +195,6 @@ void fx_sc_init(void)
 }
 
 f32 fx_sc_gr(void)      { return sc_gr; }
-const f32 *fx_sc_gains(void) { return sc_g_valid ? sc_g_blk : 0; }   /* this block's, a sample each; 0: PUMP did not run */
 f32 fx_sc_mix(void)     { return sc_mx; }
 f32 fx_sc_pump_ph(void) { return sc_pump_ph; }
 f32 fx_glue_gr(void)    { return glue_gr; }
@@ -364,8 +363,7 @@ static __attribute__((noinline)) H1_RAM_DSP void rmb_clear(void)
 }
 
 #define RMB_OUT 9.2f                             /* calibrated to +2..3.5 dB punchier BS.1770 mix (+3 dB over kick at 100) */
-/* spk: 0, or where the speaker's low sounds go: it cannot play these, and makes their harmonics as it does a kick's */
-H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, f32 *spk, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
+H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
 {
     int n;
     f32 tgt = clampf(amt, 0.0f, 1.0f);
@@ -445,7 +443,6 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, f32 *spk, const f32 *kick_m, f32
             if (absf(out) > pk) pk = absf(out);
             l[n] += out;
             r[n] += out;
-            if (spk) spk[n] += out;
         }
     }
     {

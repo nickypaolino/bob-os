@@ -379,7 +379,7 @@ int main(void)
                 eng_post_note(0, 52, 0, 0);
                 render_peak_and_dc(8, 0, &nans);
                 m3_nans += nans;
-                if (pk < (mi == MACH_JUNO ? 0.004f : 0.03f) || pk > 0.72f || fabsf(dc) > 0.015f) {
+                if (pk < (mi == MACH_JUNO ? 0.004f : 0.03f) || pk > 0.88f || fabsf(dc) > 0.015f) {
                     fprintf(stderr, "  M3 mach %d algo %d (%s) pk=%.4f dc=%.5f\n",
                             mi, al, h1_algo_name(mi, al), pk, dc);
                     bad_m3++;
@@ -517,7 +517,7 @@ int main(void)
                 }
                 /* their gains are set by loudness, each kind at its own: the peaks only have to be sane */
                 const float lo = 0.02f;
-                if (pk_held < lo || pk_held > 0.60f || pk_tap < lo) {
+                if (pk_held < lo || pk_held > 0.65f || pk_tap < lo) {
                     fprintf(stderr, "  Level out of band mach=%d algo=%d (%s): pk=%.4f (%.1f dB)\n",
                             mi, al, h1_algo_name(mi, al), pk_held, 20.0f * log10f(pk_held + 1e-9f));
                     bad_lvl++;

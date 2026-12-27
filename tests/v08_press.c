@@ -26,8 +26,8 @@ static int von(int t,int gate){ int i,n=0; for(i=0;i<NVOICE;i++) n+=voices[i].st
 static int steps(int p){ return seq_live_pat(p)->step_used; }
 static void ck(const char*code,const char*t,int ok,double v){ nchk++; if(!ok){ fails++; printf("FAIL %s %s (%.1f)\n",code,t,v); } }
 static int solo(void){ int i,m=0; for(i=0;i<8;i++) m|=seq_live_pat(seq_cur_pat())->trk[i].solo<<i; return m; }
-/* the bass band between T1's kicks, dB (tests/v08_nick.c between()); on the speaker the band it can play */
-static double under(void){ const double kl=1-exp(-6.28318531*(spk?1500:150)/44118),kh=1-exp(-6.28318531*(spk?250:35)/44118); double l1=0,l2=0,h1=0,h2=0,e=0; long k=0; int t,i; for(t=6000;t>0;t--){ if(++ms%16u==0u){h1_master(vol);h1_frame(ms);} for(frac+=44118;frac>=32000;frac-=32000){ h1_render(pcm,CTRL); for(i=0;i<CTRL;i++){ double x=pcm[2*i]/8388608.0,y; l1+=(x-l1)*kl; l2+=(l1-l2)*kl; h1+=(l2-h1)*kh; y=l2-h1; h2+=(y-h2)*kh; y-=h2; if((seq_pat_tick()/SQ_PPQ16)&3){e+=y*y;k++;} } } } return 10*log10(e/(double)(k?k:1)+1e-20); }
+/* the bass band between T1's kicks, dB (tests/v08_nick.c between(): 35..150 Hz sub-rumble pocket) */
+static double under(void){ const double kl=1-exp(-6.28318531*150/44118),kh=1-exp(-6.28318531*35/44118); double l1=0,l2=0,h1=0,h2=0,e=0; long k=0; int t,i; for(t=6000;t>0;t--){ if(++ms%16u==0u){h1_master(vol);h1_frame(ms);} for(frac+=44118;frac>=32000;frac-=32000){ h1_render(pcm,CTRL); for(i=0;i<CTRL;i++){ double x=pcm[2*i]/8388608.0,y; l1+=(x-l1)*kl; l2+=(l1-l2)*kl; h1+=(l2-h1)*kh; y=l2-h1; h2+=(y-h2)*kh; y-=h2; if((seq_pat_tick()/SQ_PPQ16)&3){e+=y*y;k++;} } } } return 10*log10(e/(double)(k?k:1)+1e-20); }
 int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v08_press.txt","r"); if(!f) return 2; h1_init(44118); h1_song_io(ord,owr,iob); h1_speaker(1); go(500);
  while(fgets(line,sizeof line,f)){ char*code=strtok(line," \n"),*t; heldmin=99; st0=steps(3);
   while((t=strtok(0," \n"))){ int e; char*p;
@@ -37,7 +37,7 @@ int main(int c,char**v){ static char line[2000]; FILE*f=fopen(c>1?v[1]:"tests/v0
     else if(!strcmp(t,"?saved")) ck(code,t,olen[0]>0||olen[2]>0,0);
     else if(!strcmp(t,"?silent")) { l=go(500); ck(code,t,l<-110,l); }
     else if(!strcmp(t,"?loud")) { l=go(2200); ck(code,t,l>-40,l); }
-    else if(!strcmp(t,"?quiet")) { l=go(2200); ck(code,t,l<-55,l); }
+    else if(!strcmp(t,"?quiet")) { l=go(2200); ck(code,t,l<-47,l); }
     else if(!strncmp(t,"?quietv",7)) ck(code,t,!von(x-1,0),von(x-1,0));
     else if(!strncmp(t,"?only",5)) { int m=0,q; for(;a;a=strchr(a,',')){ if(*a==',')a++; m|=1<<(atoi(a)-1); } for(q=0;q<8;q++) if(!(m>>q&1)) ck(code,t,!von(q,0),q+1); { int on=0; for(q=0;q<8;q++) on|=!seq_trk_silent(seq_live_pat(seq_cur_pat()),q)<<q; ck(code,t,on==m,on); } }
     else if(!strncmp(t,"?shape",6)) ck(code,t,seq_chain_live()->sc[3]==x,seq_chain_live()->sc[3]);

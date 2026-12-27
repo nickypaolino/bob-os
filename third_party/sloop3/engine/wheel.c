@@ -125,15 +125,19 @@ GB_HOT static int wheel_render(gb_voice *v, const gb_patch *p, const gb_mod *m, 
     float perc1 = v->s.wheel.perc * T->pdec;
 #if defined(WHEEL_FAST_SIN) && WHEEL_FAST_SIN
     int32_t iacc[GB_BLOCK];
+    const int rot_on = (T->rot != 0 || T->rwet > 0.0f);
     for (int n = 0; n < GB_BLOCK; n++) iacc[n] = 0;
     for (int k = 0; k < NP; k++) {
         float g0 = v->s.wheel.gp[k];
         if (T->g[k] == 0.0f && g0 == 0.0f && (k != T->pk || perc1 < 1e-6f)) continue;
         float pdt = m->dt * RATIO[k];
         while (pdt > 0.136f) pdt *= 0.5f;                             /* fold back above ~6 kHz */
-        int r = pdt < 800.0f * GB_ISR;                                /* 1: the low rotor */
-        float g1 = (T->g[k] + (k == T->pk ? T->plev * perc1 : 0.0f)) * T->am[r];
-        pdt *= 1.0f + T->fm[r];
+        float g1 = T->g[k] + (k == T->pk ? T->plev * perc1 : 0.0f);
+        if (rot_on) {
+            int r = pdt < 800.0f * GB_ISR;                            /* 1: the low rotor */
+            g1 *= T->am[r];
+            pdt *= 1.0f + T->fm[r];
+        }
         uint32_t ph = v->s.wheel.ph[k], inc = (uint32_t)(pdt * 4294967296.0f);
         v->s.wheel.gp[k] = g1;
         if (g0 == 0.0f && g1 == 0.0f) { v->s.wheel.ph[k] = ph + inc * GB_BLOCK; continue; }
@@ -143,20 +147,14 @@ GB_HOT static int wheel_render(gb_voice *v, const gb_patch *p, const gb_mod *m, 
             GB_UNROLL4
             for (int n = 0; n < GB_BLOCK; n++) {
                 ph += inc;
-                uint32_t si = ph >> 22;
-                int32_t sa = gb_sine[si], sb = gb_sine[si + 1];
-                int32_t sv = sa + (((sb - sa) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
-                iacc[n] += (sv * ig0) >> 14;
+                iacc[n] += ((int32_t)gb_sine[ph >> 22] * ig0) >> 14;
             }
         } else {
             int32_t ig = ig0 << 5, dig = (GB_BLOCK == 32) ? (ig1 - ig0) : (((ig1 - ig0) << 5) / GB_BLOCK);
             GB_UNROLL4
             for (int n = 0; n < GB_BLOCK; n++) {
                 ph += inc; ig += dig;
-                uint32_t si = ph >> 22;
-                int32_t sa = gb_sine[si], sb = gb_sine[si + 1];
-                int32_t sv = sa + (((sb - sa) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
-                iacc[n] += (sv * (ig >> 5)) >> 14;
+                iacc[n] += ((int32_t)gb_sine[ph >> 22] * (ig >> 5)) >> 14;
             }
         }
         v->s.wheel.ph[k] = ph;

@@ -211,7 +211,7 @@ int main(void)
                     f32 l[CTRL] = {0}, r[CTRL] = {0}, t1[CTRL];
                     if (left-- <= 0) { f32 u; rnd = rnd * 1664525u + 1013904223u; u = (f32)(rnd >> 16) / 65536.0f; env = 1.0f; ph = 0; left = (int)((0.1f + u * u * 7.9f) * 1379.0f); }
                     for (n = 0; n < CTRL; n++) { ph += (45.0f + 120.0f * env * env) / 44118.0f; ph -= (f32)(int)ph; t1[n] = env > 1e-5f ? (f32)(0.8 * env * sin(6.2831853 * ph)) : 0.0f; env *= 0.99985f; }
-                    fx_begin(); fx_rumble_block(l, r, 0, t1, run == 1 ? 1.0f : 0.3f, 0.5f * (f32)run, 1.0f);
+                    fx_begin(); fx_rumble_block(l, r, t1, run == 1 ? 1.0f : 0.3f, 0.5f * (f32)run, 1.0f);
                     for (n = 0; n < CTRL; n++) { if (!pass) ref[k * CTRL + n] = l[n]; else if (fabs((double)l[n] - ref[k * CTRL + n]) > worst) worst = fabs((double)l[n] - ref[k * CTRL + n]); }
                     slept += pass && fx_test_asleep();
                 }

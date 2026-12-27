@@ -224,7 +224,7 @@ int main(void)
     {
         double lv80, lv100;
         h1_init(44118); go(2000);
-        CHECK(seq_live_pat(0)->trk[6].level == 80u, "T7 CYMBAL starts at 80 (%u)", seq_live_pat(0)->trk[6].level);
+        CHECK(seq_live_pat(0)->trk[6].level == 82u, "T7 CYMBAL starts at 82 (%u)", seq_live_pat(0)->trk[6].level);
         { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 6, MACH_SYNTH, SYN_DX_RHODES); seq_commit_pat(0); }
         CHECK(seq_live_pat(0)->trk[6].level == 82u, "Swapping T7 CYMBAL->SYNTH sets healthy default level 82 (%u)", seq_live_pat(0)->trk[6].level);
         { SeqPat *p = seq_edit_pat(0); p->trk[6].level = 80u; seq_commit_pat(0); }

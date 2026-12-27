@@ -162,7 +162,7 @@ int main(void)
 
     /* ---- As it comes ---- */
     for (i = 0; i < NINST; i++)
-        CHECK(h1_instrument_volume(i) == 100, "a new h1: every machine at factory level");
+        CHECK(h1_instrument_volume(i) == (i == h1_instrument() ? 82 : 100), "a new h1: active track machine at 82, unvisited slots 100");
     CHECK(h1_volume_ring() == 0, "a new h1: no ring");
 
     /* ---- MASTER: the ring, GLOBAL ---- */
@@ -235,7 +235,7 @@ int main(void)
     /* ---- Clamping & slider control ---- */
     set_vol(37);
     CHECK(vol() == 37 && h1_control(H1_ENC_SELECT, 0, 0, 0, 0) == 37, "slider sets track volume cleanly");
-    CHECK(seq_live_pat(0)->trk[1].level == 84, "other tracks remain at their kit mix level");
+    CHECK(seq_live_pat(0)->trk[1].level == 82, "other tracks remain at their kit mix level");
 
     /* ---- GLO -> RST -> ALL (3s SAVE hold) restores all tracks to 100% ---- */
     {
@@ -249,7 +249,7 @@ int main(void)
         h1_button(H1_BTN_SAVE, 1); go(3200); h1_button(H1_BTN_SAVE, 0); go(60);
         tap(H1_BTN_HOME);
     }
-    CHECK(vol() == 100, "RESET ALL + 3s SAVE hold restores track volume to factory kit level");
+    CHECK(vol() == 82, "RESET ALL + 3s SAVE hold restores track volume to factory kit level");
 
     /* ---- MASTER's place from the pot (app/pot.h): it stops with the knob ---- */
     {

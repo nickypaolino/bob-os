@@ -51,8 +51,8 @@ static const struct { const char *name; uint8_t of, k[8]; } PRE[BASS_NPRE] = {
     {"303 SQUELCH",    2, {55, 95, 87, 23, 87, 6, 17,  0}},
 };
 static const f32 PRE_G[BASS_NPRE][2] H1_HOT = {
-    {1.50f, 1.53f}, {1.86f, 1.57f}, {1.53f, 1.29f}, {3.03f, 1.66f}, {1.48f, 1.39f},
-    {1.66f, 1.47f}, {3.42f, 1.61f}, {3.01f, 1.64f}, {2.54f, 1.60f}, {1.34f, 1.37f},
+    {5.08f, 2.97f}, {4.38f, 3.13f}, {5.21f, 2.58f}, {7.96f, 3.24f}, {4.24f, 2.30f},
+    {5.18f, 2.84f}, {7.57f, 3.10f}, {7.88f, 3.22f}, {5.85f, 3.11f}, {5.07f, 2.65f},
 };
 int bass_303_of(int algo) { return algo < BASS_N303 ? algo : PRE[(algo - BASS_PRE0) % BASS_NPRE].of; }
 
@@ -110,8 +110,8 @@ void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 /* Non-303 basses (FMini-1 0..12, Bigorna 13..16, Mini-Tone 17..20): whose state it is, and per-preset level */
 static const DrumAlgo bv_mark = {.name = "BVOX", .gain = 1.0f};
 static const f32 BG[BV_N] H1_HOT = {
-    1.87f, 1.41f, 1.20f, 2.36f, 1.79f, 1.52f, 2.37f, 1.40f, 2.68f, 2.13f, 2.59f, 1.08f, 1.29f,
-    4.26f, 4.28f, 5.98f, 4.81f, 3.25f, 2.84f, 1.88f, 3.48f,
+    2.22f, 1.60f, 1.41f, 2.64f, 2.10f, 1.76f, 2.79f, 1.53f, 2.91f, 2.51f, 3.15f, 1.23f, 1.44f,
+    5.18f, 4.80f, 6.31f, 5.77f, 3.58f, 3.90f, 2.20f, 4.43f,
 };
 int bass_core0(int t, int algo)
 {
@@ -149,7 +149,7 @@ void bass_hit(int t, int note, int vel, int slide, int algo)
     else bv_on(dr_state(t), note, vel, slide);
 }
 
-static const f32 G303[BASS_N303] H1_HOT = {1.41f, 1.44f, 1.53f, 1.70f, 2.23f, 2.90f};   /* level with SOFT: the RATs +3 and +1.5 dB, CLEAN (no drive to make it loud) +5 and +6 */
+static const f32 G303[BASS_N303] H1_HOT = {2.98f, 2.91f, 2.87f, 3.38f, 3.60f, 5.88f};   /* level with SOFT: the RATs +3 and +1.5 dB, CLEAN (no drive to make it loud) +5 and +6 */
 int bass_def(int algo, int k)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;

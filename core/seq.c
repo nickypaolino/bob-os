@@ -20,15 +20,15 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* The kit at switch-on: warehouse techno on X0X's 909 */
+/* The kit at switch-on: warehouse techno on X0X's 909 (uniform level 82 across all 8 tracks) */
 static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
-    {MACH_KICK,      0, 100},                     /* 909 */
-    {MACH_CLAP,      0, 84},                     /* 909 */
-    {MACH_HATS,      0, 76},                     /* 909 CLOSED, chokes T4 */
-    {MACH_HATS,      1, 80},                     /* 909 OPEN */
-    {MACH_BASS,  0, 82},                     /* SAW RAT */
+    {MACH_KICK,      0, 82},                     /* 909 */
+    {MACH_CLAP,      0, 82},                     /* 909 */
+    {MACH_HATS,      0, 82},                     /* 909 CLOSED, chokes T4 */
+    {MACH_HATS,      1, 82},                     /* 909 OPEN */
+    {MACH_BASS,      0, 82},                     /* SAW RAT */
     {MACH_BASS,     21, 82},                     /* MOOG BASS */
-    {MACH_CYMBAL,    0, 80},                     /* 909 RIDE */
+    {MACH_CYMBAL,    0, 82},                     /* 909 RIDE */
     {MACH_JUNO,      0, 82},                     /* A68 SYNTH PAD */
 };
 

@@ -34,15 +34,15 @@ static int lit(int t) { return (int)((h1_key_leds() | h1_key_leds_hi() | h1_key_
 static int on_mask(int all) { int i, m = 0; heard(60); for (i = 0; i < 8; i++) m |= !seq_trk_silent(seq_live_pat(seq_cur_pat()), i) << i; return m & all; }
 /* the bass band between T1's kicks (the 2nd to the 4th sixteenth), in dB */
 static void start(int pat);
-static double between(int pat, int rmb, int spk)
+static double between(int pat, int rmb)
 {
-    const double kl = 1 - exp(-6.28318531 * (spk ? 1500 : 150) / 44118), kh = 1 - exp(-6.28318531 * (spk ? 250 : 35) / 44118);
+    const double kl = 1 - exp(-6.28318531 * 150 / 44118), kh = 1 - exp(-6.28318531 * 35 / 44118);
     double l1 = 0, l2 = 0, h1 = 0, h2 = 0, e = 0;
     long k = 0;
     int i, n;
     SeqChain *ch;
     SeqPat *p;
-    start(pat); h1_speaker(spk);
+    start(pat);
     p = seq_edit_pat((uint8_t)pat); for (i = 0; i < 8; i++) p->trk[i].mute = i != 0 && i != 4; seq_commit_pat((uint8_t)pat);
     ch = seq_chain_work(); ch->rumble = (uint8_t)rmb; ch->sc[0] = 0; seq_chain_commit(); heard(3000);
     for (i = 0; i < 6 * 1379; i++) {
@@ -53,7 +53,6 @@ static double between(int pat, int rmb, int spk)
             if ((seq_pat_tick() / SQ_PPQ16) & 3) { e += y * y; k++; }
         }
     }
-    h1_speaker(0);
     return 10 * log10(e / (double)k + 1e-20);
 }
 static void start(int pat)
@@ -186,10 +185,10 @@ int main(void)
         btn(H1_BTN_SEQ); for (pg = 0; pg < i; pg++) btn(H1_BTN_REC); btn(H1_BTN_HOME); btn(H1_BTN_SEQ); CHECK(!ui_seq_rec(), "HOME ends it (%d)", ui_seq_rec());
     }
     /* RUMBLE is heard with the 303 playing (it is 3 dB louder since 6c542c2), not only by itself */
-    for (i = 0; i < 4; i++) {
-        const int pat = i & 1 ? 3 : 2, spk = i >> 1;
-        const double off = between(pat, 0, spk), on = between(pat, 100, spk);
-        CHECK(on - off > (spk ? 1.5 : 5.0), "%s, pattern %c: RUMBLE adds %.1f dB between the kicks", spk ? "speaker" : "headphones", 'A' + pat, on - off);
+    for (i = 0; i < 2; i++) {
+        const int pat = i ? 3 : 2;
+        const double off = between(pat, 0), on = between(pat, 100);
+        CHECK(on - off > 5.0, "pattern %c: RUMBLE adds %.1f dB between the kicks", 'A' + pat, on - off);
     }
     /* a pattern key: it blinks, and comes in at the next bar, not at the end of a pattern of four bars */
     for (i = 0; i < 6; i++) {
@@ -282,10 +281,10 @@ int main(void)
         CHECK(!(held >> t & 1) && (held | 1 << t) == before, "a key held: T%d's pattern waits, the others play (%02x)", t + 1, held);
         CHECK(after == before, "let go: it is back (%02x)", after);
     }
-    /* a new song's low end: kick 100, bass 82, PUMP and RUMBLE off; RUMBLE at 100 by itself is 1 to 5 dB over the kick (it never stops, the kick does), on both outputs */
+    /* a new song's low end: uniform level 82, PUMP and RUMBLE off; RUMBLE at 100 by itself is 1 to 5 dB over the kick at 100 */
     start(0);
-    CHECK(seq_live_pat(0)->trk[0].level == 100 && seq_live_pat(0)->trk[4].level == 82 && !seq_chain_live()->sc[0] && !seq_chain_live()->rumble,
-          "kick 100, bass 82, PUMP off, RUMBLE off");
+    CHECK(seq_live_pat(0)->trk[0].level == 82 && seq_live_pat(0)->trk[4].level == 82 && !seq_chain_live()->sc[0] && !seq_chain_live()->rumble,
+          "kick 82, bass 82, PUMP off, RUMBLE off");
     for (i = 0; i < 2; i++) {
         double db[2];
         int k;

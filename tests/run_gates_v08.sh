@@ -69,6 +69,7 @@ tail -n 10 "$B/cal_probe.log"
 "$B/v08_press" tests/v08_press_wave1.txt
 "$B/v08_press" tests/v08_press_wave2.txt
 "$B/v08_press" tests/v08_press_wave2b.txt
+"$B/v08_press" tests/v08_press_sprint5.txt
 
 echo "== [4/6] Convert 240x240 Monochrome OLED PPMs -> PNGs =="
 python3 - "$PNG_DIR" <<'PY'

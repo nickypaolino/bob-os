@@ -102,31 +102,31 @@ typedef struct {
 
 static const SynPre SPRE[SYNTH_NPRE] = {
     /* 0..2 E-Pianos (DIGITAL 4-op FM, 3-voice poly; RHODES & WURLI include SLOOP's authentic tremolo) */
-    {"RHODES",     SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 26, 35,  0,  0}, {0, 85,  35, 55},  0,  0, 26, 84, 3, 127, 0, 127, 0, 2012, 0.87f},
-    {"DX RHODES",  SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 85, 45,  0,  0}, {0, 82,  40, 55},  0,  0,  0, 84, 3, 127, 0, 127, 0, 1777, 0.86f},
-    {"WURLI",      SYNK_FM,    ENG_FM,    { 4, 1,  2,  3, 62, 35,  8,  0}, {0, 75,  30, 45},  0, 10, 16, 89, 3, 127, 0, 127, 0, 2676, 0.77f},
+    {"RHODES",     SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 26, 35,  0,  0}, {0, 85,  35, 55},  0,  0, 26, 84, 3, 127, 0, 127, 0, 2012, 0.37f},
+    {"DX RHODES",  SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 85, 45,  0,  0}, {0, 82,  40, 55},  0,  0,  0, 84, 3, 127, 0, 127, 0, 1777, 0.36f},
+    {"WURLI",      SYNK_FM,    ENG_FM,    { 4, 1,  2,  3, 62, 35,  8,  0}, {0, 75,  30, 45},  0, 10, 16, 89, 3, 127, 0, 127, 0, 2676, 0.35f},
     /* 7..9 Tonewheel Organs (WHEEL, 2-voice poly for <86% FM-1 load; CLICK=0 at launch, full 0..100 on K2) */
 #if SYN_EXACT
     {"HOUSE ORGN", SYNK_WHEEL, ENG_WHEEL, {13, 2,  0,  1,  1, 80, 22,  0}, {0, 60,  96, 22},  0,  0,  0, 60, 3, 127, 0, 127, 0,  521, 0.40f},
     {"GOSPEL",     SYNK_WHEEL, ENG_WHEEL, { 6, 0,  0,  0,  1, 60, 40,  2}, {0, 64, 127, 45},  0,  0,  0, 60, 3, 127, 0, 127, 0,  435, 0.46f},
     {"REGGAE ORG", SYNK_WHEEL, ENG_WHEEL, { 2, 0,  0,  0,  0, 60, 10,  0}, {0, 52,   0, 24},  0,  0,  0, 60, 3, 127, 0, 127, 0, 3630, 0.34f},
 #else
-    {"HOUSE ORGN", SYNK_WHEEL, ENG_WHEEL, {13, 2,  0,  1,  1,  0, 22,  0}, {0, 60,  96, 22},  0,  0,  0, 60, 2, 127, 0, 127, 0,  521, 1.22f},
-    {"GOSPEL",     SYNK_WHEEL, ENG_WHEEL, { 6, 0,  0,  0,  1,  0, 40,  2}, {0, 64, 127, 45},  0,  0,  0, 60, 2, 127, 0, 127, 0,  435, 1.19f},
-    {"REGGAE ORG", SYNK_WHEEL, ENG_WHEEL, { 2, 0,  0,  0,  0,  0, 10,  0}, {0, 60,  96, 28},  0,  0,  0, 60, 2, 127, 0, 127, 0,  520, 1.04f},
+    {"HOUSE ORGN", SYNK_WHEEL, ENG_WHEEL, {13, 2,  0,  1,  1,  0, 22,  0}, {0, 60,  96, 22},  0,  0,  0, 60, 2, 127, 0, 127, 0,  521, 0.66f},
+    {"GOSPEL",     SYNK_WHEEL, ENG_WHEEL, { 6, 0,  0,  0,  1,  0, 40,  2}, {0, 64, 127, 45},  0,  0,  0, 60, 2, 127, 0, 127, 0,  435, 0.64f},
+    {"REGGAE ORG", SYNK_WHEEL, ENG_WHEEL, { 2, 0,  0,  0,  0,  0, 10,  0}, {0, 60,  96, 28},  0,  0,  0, 60, 2, 127, 0, 127, 0,  520, 0.56f},
 #endif
     /* 10..15 Clipper MACRO (eng_macro.c 7bc15a9, 1-voice) */
-    {"MAC CHORD",  SYNK_MACRO, 0,         { 0, 50, 20, 20,100, 10, 60, 90}, {0, 90, 100, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 2.28f},
-    {"MAC PAD",    SYNK_MACRO, 0,         { 0, 64, 70, 30, 84, 10,  0,  0}, {80,100,120, 90},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.05f},
-    {"MAC SWARM",  SYNK_MACRO, 0,         { 1, 70, 80,  0,110, 10,  0,  0}, {40,100,120, 80},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.79f},
-    {"MAC ADDTV",  SYNK_MACRO, 0,         { 2, 30, 40, 64,127,  0, 60,  0}, {10, 90,110, 60},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.26f},
-    {"MAC BELL",   SYNK_MACRO, 0,         { 2,100, 10,100,127,  0, 70,127}, {0, 110,  0,100},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.98f},
-    {"MAC SPEAK",  SYNK_MACRO, 0,         { 3, 80, 64, 90,127,  0, 65,  0}, {5,  90,110, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.82f},
+    {"MAC CHORD",  SYNK_MACRO, 0,         { 0, 50, 20, 20,100, 10, 60, 90}, {0, 90, 100, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.24f},
+    {"MAC PAD",    SYNK_MACRO, 0,         { 0, 64, 70, 30, 84, 10,  0,  0}, {80,100,120, 90},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.53f},
+    {"MAC SWARM",  SYNK_MACRO, 0,         { 1, 70, 80,  0,110, 10,  0,  0}, {40,100,120, 80},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.40f},
+    {"MAC ADDTV",  SYNK_MACRO, 0,         { 2, 30, 40, 64,127,  0, 60,  0}, {10, 90,110, 60},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.64f},
+    {"MAC BELL",   SYNK_MACRO, 0,         { 2,100, 10,100,127,  0, 70,127}, {0, 110,  0,100},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 1.06f},
+    {"MAC SPEAK",  SYNK_MACRO, 0,         { 3, 80, 64, 90,127,  0, 65,  0}, {5,  90,110, 40},  0,  0,  0, 60, 1, 127, 0, 127, 0, 1000, 0.92f},
     /* 16..19 Mini-Tone SY CHIP (eng_chip.c 6803c6c, 1-voice chord-arp) */
-    {"CHIP MAJ",   SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.59f},
-    {"CHIP MIN",   SYNK_CHIP,  0,         { 0, 12, 15,127,  3,  7, 12,  0}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.68f},
-    {"CHIP RING",  SYNK_CHIP,  0,         { 0,  7, 15,127,  0,  0,  0, 10}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.38f},
-    {"CHIP RESO",  SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35}, 20,  0,  0, 60, 1,  55, 100, 127, 0, 1000, 0.48f},
+    {"CHIP MAJ",   SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.30f},
+    {"CHIP MIN",   SYNK_CHIP,  0,         { 0, 12, 15,127,  3,  7, 12,  0}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.34f},
+    {"CHIP RING",  SYNK_CHIP,  0,         { 0,  7, 15,127,  0,  0,  0, 10}, {0, 64, 127, 40},  0,  0,  0, 60, 1, 127,   0, 127, 0, 1000, 0.19f},
+    {"CHIP RESO",  SYNK_CHIP,  0,         { 0,  5, 15,127,  4,  7, 12,  0}, {0, 64, 127, 35}, 20,  0,  0, 60, 1,  55, 100, 127, 0, 1000, 0.24f},
 };
 
 #define SYN_P_FCUT 0xFEu
@@ -286,10 +286,10 @@ SMALL uint8_t syn_cost(int algo)
 {
     const SynPre *x = &SPRE[syn_clamp(algo)];
     switch (x->kind) {
-    case SYNK_FM:    return 4u;
-    case SYNK_WHEEL: return 9u;
-    case SYNK_MACRO: return (x->e[0] == 1 || x->e[0] == 2) ? 8u : 5u;
-    default:         return 4u;
+    case SYNK_FM:    return 6u;
+    case SYNK_WHEEL: return 11u;
+    case SYNK_MACRO: return (x->e[0] == 1 || x->e[0] == 2) ? 18u : 13u;
+    default:         return 17u;
     }
 }
 SMALL const char *syn_src_text(int algo, int k, int v)
@@ -669,7 +669,11 @@ SMALL static void syn_render_fel(SynVoice *sv, const SynTrack *T, f32 pitch, int
             fv->stage = 0u;
         }
         fv->env_out = amp1;
+#if SYN_EXACT
+        scale = 1.0f / (32768.0f * 4.0f);
+#else
         scale = T->cal * (1.0f / (32768.0f * 4.0f));
+#endif
     } else {
         chp_voice_t cv;
         int32_t pitch16 = (int32_t)((pitch + T->bend) * 16.0f + 0.5f);
@@ -682,7 +686,11 @@ SMALL static void syn_render_fel(SynVoice *sv, const SynTrack *T, f32 pitch, int
         for (k = 0; k < 3; k++) fv->ph[k] = cv.ph[k];
         for (k = 0; k < 8; k++) fv->s[k] = cv.s[k];
         fv->env_out = amp1;
+#if SYN_EXACT
+        scale = 1.0f / 32768.0f;
+#else
         scale = T->cal * (1.0f / 32768.0f);
+#endif
     }
 
     for (i = 0; i < CTRL; i++) out[i] = (f32)ibuf[i] * scale;

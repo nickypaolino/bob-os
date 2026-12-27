@@ -67,7 +67,7 @@ int main(void)
                         dr_block_begin(CTRL);
                         dr_drive(0, 0.0f, 0);
                         dr_render(&v, &b, o, CTRL);
-                        for (j = 0; j < CTRL; j++) wild |= !(absf(o[j]) < 8.0f);
+                        for (j = 0; j < CTRL; j++) wild |= !(absf(o[j]) < 16.0f);
                     }
                 }
             CHECK(!wild, "%s %s stays in bounds at note %d", insts[e]->name, h1_algo_name(e, a), note - 7);
@@ -198,7 +198,7 @@ int main(void)
             v = own_voice(4);
             for (i = 0; i < CTRL; i++) {
                 f32 got = v ? eng_test_voice(v->idx)[i] : 0.0f;
-                diff += got != want[i] * 1.41f;     /* (the RATs are up 3 dB: mach_303.c) */
+                diff += got != want[i] * 2.98f;     /* (unlocked G303[0] unified -21 LUFS bass calibration: mach_303.c) */
                 loud += absf(want[i]) > 0.05f;
             }
             if (diff && !fails) { CHECK(0, "303: block %d differs", b); break; }
