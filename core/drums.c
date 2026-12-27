@@ -115,19 +115,24 @@ static const DrumSrc *const SRC[DRS_N] = {&dr_x808, &dr_x909, &dr_mut, &dr_hort,
                                           &dr_loom, &dr_slp, &dr_foma};
 static DrumTrk dtrk[NTRK + 1] H1_POOL;           /* the tracks', and the hand's (DR_HAND) */
 
-const DrumAlgo *dr_algo(int inst, int algo)
+SMALL const DrumAlgo *dr_algo(int inst, int algo)
 {
     int e = inst - MACH_KICK;
     if (e < 0 || e >= DR_NENG) return 0;
     return &dr_bank[e][algo >= 0 && algo < dr_count[e] ? algo : 0];
 }
-const char *dr_knob_name(int inst, int algo, int k)
+SMALL const char *dr_knob_name(int inst, int algo, int k)
 {
     const char *n = dr_algo(inst, algo)->k[k & 3].nm;
     return n[0] ? n : "-";
 }
-int dr_core0(int inst, int algo) { return (dr_algo(inst, algo)->flags & DRF_CORE0) != 0; }
-int dr_cost(int inst, int algo) { return dr_algo(inst, algo)->cost; }
+SMALL int dr_core0(int inst, int algo)
+{
+    const DrumAlgo *a = dr_algo(inst, algo);
+    if (a->flags & DRF_CORE0) return 1;
+    return a->src != DRS_X909 && a->src != DRS_MUT;
+}
+SMALL int dr_cost(int inst, int algo) { return dr_algo(inst, algo)->cost; }
 
 SMALL void dr_strip_default(TrackStrip *ts, int inst, int algo)
 {
@@ -147,7 +152,7 @@ SMALL void dr_init(void)
     dr_hort_init();
 }
 /* after the block's notes, before its voices */
-void dr_block_begin(int n)
+SMALL void dr_block_begin(int n)
 {
     int t;
     dr_x_noise(n);
@@ -156,15 +161,15 @@ void dr_block_begin(int n)
         if (dtrk[t].h.a == &b303_mark && !dtrk[t].live) b303_rest(t, n);
 }
 
-int dr_same(int t, int inst, int algo)
+SMALL int dr_same(int t, int inst, int algo)
 {
     if (inst == MACH_BASS) return dtrk[t & 7].h.a == bass_mark(algo) && bass_same(t, algo);
     return dtrk[t].h.a == dr_algo(inst, algo);
 }
-int dr_cont(int inst, int algo) { return inst == MACH_BASS || (dr_algo(inst, algo)->flags & DRF_CONT) != 0; }
-void *dr_state(int t) { return &dtrk[t & 7].st; }
+SMALL int dr_cont(int inst, int algo) { return inst == MACH_BASS || (dr_algo(inst, algo)->flags & DRF_CONT) != 0; }
+SMALL void *dr_state(int t) { return &dtrk[t & 7].st; }
 H1_RAM_DSP void *dr_state_hot(int t) { return &dtrk[t & 7].st; }
-void dr_ended(Voice *v)
+SMALL void dr_ended(Voice *v)
 {
     if (TRK_OWN(PART_INST(v->part)))
         dtrk[DR_IS(PART_INST(v->part)) ? DR_PLACE(v) : v->trk & 7].live = 0;
@@ -182,7 +187,7 @@ H1_RAM_DSP void dr_ended_hot(Voice *v)
 
 /* Another sound than the track's last starts from a clean state, and so does one whose voice was cut while it rang;
  * the same one is struck as it is. */
-int dr_take(int t, const DrumAlgo *a, int ringing)
+SMALL int dr_take(int t, const DrumAlgo *a, int ringing)
 {
     DrumTrk *d = &dtrk[t];
     int fresh = d->h.a != a || (d->live && !ringing);
@@ -199,7 +204,7 @@ int dr_take(int t, const DrumAlgo *a, int ringing)
 }
 
 /* A hit, on core 0 */
-void dr_note(Voice *v, const Blk *b)
+SMALL void dr_note(Voice *v, const Blk *b)
 {
     int t = DR_PLACE(v), k;
     DrumTrk *d = &dtrk[t];
@@ -239,7 +244,8 @@ __attribute__((noinline)) H1_RAM_DSP void dr_render(Voice *v, const Blk *b, f32 
     (void)b;
     if (a && d->live) on = SRC[a->src]->render(&d->st, &d->h, out, n);
     else for (i = 0; i < n; i++) out[i] = 0.0f;
-    if (a && !(a->flags & DRF_OWNDRV)) H1_FAR(dr_shape_block)(d, d->h.type, d->h.drive, out, n);
+    if (a && !(a->flags & DRF_OWNDRV) && d->h.drive >= (0.5f / 127.0f))
+        H1_FAR(dr_shape_block)(d, d->h.type, d->h.drive, out, n);
     for (i = 0; i < n; i++) out[i] *= g;
     if (!on) H1_FAR(dr_ended)(v);
 }

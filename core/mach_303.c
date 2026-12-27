@@ -118,10 +118,10 @@ int bass_core0(int t, int algo)
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
     if (!BASS_IS_303(algo)) return BASS_VOX_IDX(algo) >= BASS_NFM;
     {
-        /* Pin 303 to Core 0 on any block that may invoke Flash drv_start/drv_params/clear_audio_state */
+        /* Pin 303 to Core 0 only on blocks that invoke Flash drv_start/drv_params (idle/clear_audio_state is in .c1_text) */
         const bass303_t *b = &((const st303_t *)dr_state(t & 7))->b;
         const int drv_on = b->drv_type != BASS303_DRV_OFF && b->pot[BASS303_DRIVE] > 0;
-        if (b->idle || b->quiet + CTRL >= BASS303_IDLE_HOLD) return 1;
+        if (b->idle) return 0;
         if (b->drv_cur != b->drv_type || b->drv_x != (f32)b->pot[BASS303_DRIVE]) return 1;
         if (drv_on && b->drv_wet <= 0.0f) return 1;
     }

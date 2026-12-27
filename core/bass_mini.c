@@ -68,8 +68,8 @@ static int32_t fmini_nbuf[1][CTL];               /* .bss SRAM zero buffer (zero 
 #undef trk
 
 /* Export exact shared pointers so bass_mt.c reuses TANH_Q15 (514 B RAM) and PITCH_OCT (768 B Flash) without duplication */
-const int16_t *const bv_tanh_p = TANH_Q15;
-const uint32_t *const bv_poct_p = PITCH_OCT;
+const int16_t *const bv_tanh_p H1_HOT = TANH_Q15;
+const uint32_t *const bv_poct_p H1_HOT = PITCH_OCT;
 
 _Static_assert(sizeof FMINI_PATCH / sizeof FMINI_PATCH[0] == BASS_NFM && sizeof FMINI_PANEL / sizeof FMINI_PANEL[0] == BASS_NFM, "a patch each");
 static const uint8_t UP[BASS_NFM] = {24, 24, 24, 0, 24, 12, 12, 12, 12, 12, 0, 12, 12};

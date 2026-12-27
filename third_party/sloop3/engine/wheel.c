@@ -124,21 +124,25 @@ GB_HOT static int wheel_render(gb_voice *v, const gb_patch *p, const gb_mod *m, 
     float acc[GB_BLOCK];
     float perc1 = v->s.wheel.perc * T->pdec;
 #if defined(WHEEL_FAST_SIN) && WHEEL_FAST_SIN
+    static const uint8_t RATIO2[NP] GB_RO_HOT = { 1, 3, 2, 4, 6, 8, 10, 12, 16 };
+    const uint32_t base_inc = (uint32_t)(m->dt * 2147483648.0f);      /* m->dt * 0.5 * 2^32 */
+    const uint32_t fold_inc = 584115552u;                             /* 0.136 * 2^32 (~6 kHz foldback) */
+    const uint32_t rsplit   = (uint32_t)(800.0f * GB_ISR * 4294967296.0f);
     int32_t iacc[GB_BLOCK];
     const int rot_on = (T->rot != 0 || T->rwet > 0.0f);
     for (int n = 0; n < GB_BLOCK; n++) iacc[n] = 0;
     for (int k = 0; k < NP; k++) {
         float g0 = v->s.wheel.gp[k];
         if (T->g[k] == 0.0f && g0 == 0.0f && (k != T->pk || perc1 < 1e-6f)) continue;
-        float pdt = m->dt * RATIO[k];
-        while (pdt > 0.136f) pdt *= 0.5f;                             /* fold back above ~6 kHz */
+        uint32_t inc = base_inc * (uint32_t)RATIO2[k];
+        while (inc > fold_inc) inc >>= 1u;                            /* fold back above ~6 kHz */
         float g1 = T->g[k] + (k == T->pk ? T->plev * perc1 : 0.0f);
         if (rot_on) {
-            int r = pdt < 800.0f * GB_ISR;                            /* 1: the low rotor */
+            int r = inc < rsplit;                                     /* 1: the low rotor */
             g1 *= T->am[r];
-            pdt *= 1.0f + T->fm[r];
+            inc = (uint32_t)((float)inc * (1.0f + T->fm[r]));
         }
-        uint32_t ph = v->s.wheel.ph[k], inc = (uint32_t)(pdt * 4294967296.0f);
+        uint32_t ph = v->s.wheel.ph[k];
         v->s.wheel.gp[k] = g1;
         if (g0 == 0.0f && g1 == 0.0f) { v->s.wheel.ph[k] = ph + inc * GB_BLOCK; continue; }
         int32_t ig0 = (int32_t)(g0 * 16384.0f + 0.5f);

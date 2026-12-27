@@ -287,27 +287,39 @@ static f32 hit9(void *vst, const DrumHit *h)
     if (v == DR_OH) K9.smp[0].mute = 0;
     return 1.0f;
 }
-static int ren9(void *vst, const DrumHit *h, f32 *out, int n)
+static SMALL void ren9_drive(st9_t *st, const DrumHit *h, uint8_t dq)
+{
+    st->dd = dq; st->dt = h->type;
+    *drv9(st) = dq == h->a->drv ? st->d0 : drive9(h->drive);
+    *typ9(st) = h->type;
+    d9_shape_prep(shape9(st), *drv9(st), h->type);
+}
+static H1_RAM_DSP int ren9(void *vst, const DrumHit *h, f32 *out, int n)
 {
     st9_t *st = (st9_t *)vst;
-    d9_bus_t bus = {0};
+    d9_bus_t bus;
     int i;
     uint8_t dq = (uint8_t)(h->drive * 100.0f + 0.5f);
-    if (dq != st->dd || h->type != st->dt) {     /* DRIVE or TYPE moved: 9W9's d9_shape_prep, at once */
-        st->dd = dq; st->dt = h->type;
-        *drv9(st) = dq == h->a->drv ? st->d0 : drive9(h->drive);
-        *typ9(st) = h->type;
-        d9_shape_prep(shape9(st), *drv9(st), h->type);
-    }
+    if (dq != st->dd || h->type != st->dt)       /* DRIVE or TYPE moved: 9W9's d9_shape_prep, at once */
+        H1_FAR(ren9_drive)(st, h, dq);
     for (i = 0; i < n; i++) out[i] = 0.0f;
     bus.dry = out;
+    bus.rev = 0;
+    bus.dly = 0;
+    bus.srev = 0.0f;
+    bus.sdly = 0.0f;
+    bus.dry_r = 0;
+    bus.pl = 0.0f;
+    bus.pr = 0.0f;
+    bus.dpl = 0.0f;
+    bus.dpr = 0.0f;
     switch (st->v) {
-    case DR_BD: H1_FAR(d9_render_bd)(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
-    case DR_SD: H1_FAR(d9_render_sd)(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
-    case DR_LT: case DR_MT: case DR_HT: H1_FAR(d9_render_tom)(&st->u.t.tom, &st->u.t.bt, nz_now, &bus, n); return st->u.t.tom.mute > 0;
-    case DR_RS: H1_FAR(d9_render_rim)(&st->u.rim, nz_now, &bus, n); return st->u.rim.mute > 0;
-    case DR_CP: H1_FAR(d9_render_clap)(&st->u.clap, nz_now, &bus, n); return st->u.clap.mute > 0;
-    default: H1_FAR(d9_render_smp)(&st->u.smp, &bus, n); return st->u.smp.mute > 0 && st->u.smp.playing;
+    case DR_BD: d9_render_bd(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
+    case DR_SD: d9_render_sd(&st->u.t.bt, nz_now, &bus, n); return st->u.t.bt.mute > 0;
+    case DR_LT: case DR_MT: case DR_HT: d9_render_tom(&st->u.t.tom, &st->u.t.bt, nz_now, &bus, n); return st->u.t.tom.mute > 0;
+    case DR_RS: d9_render_rim(&st->u.rim, nz_now, &bus, n); return st->u.rim.mute > 0;
+    case DR_CP: d9_render_clap(&st->u.clap, nz_now, &bus, n); return st->u.clap.mute > 0;
+    default: d9_render_smp(&st->u.smp, &bus, n); return st->u.smp.mute > 0 && st->u.smp.playing;
     }
 }
 const DrumSrc dr_x909 = {hit9, ren9, sizeof(st9_t)};

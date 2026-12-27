@@ -13,6 +13,11 @@
 #ifndef MAC_RAM
 #define MAC_RAM
 #endif
+#if defined(__clang__)
+#define MAC_NOUNROLL _Pragma("clang loop unroll(disable)")
+#else
+#define MAC_NOUNROLL
+#endif
 
 static inline int32_t mac_mulq15(int32_t a, int32_t b) { return (a * b) >> 15; }
 static inline int32_t mac_clamp(int32_t v, int32_t lo, int32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -24,7 +29,7 @@ static inline int32_t mac_sine_i(uint32_t ph)
     return a + (((b - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
 }
 
-static inline int32_t mac_blep(uint32_t ph, uint32_t inc)
+MAC_HOT static int32_t mac_blep(uint32_t ph, uint32_t inc)
 {
     uint32_t d = inc >> 15;
     int32_t x;
@@ -85,7 +90,7 @@ static inline uint32_t mac_noise32(int32_t *st)
 }
 
 typedef struct { int32_t a1, a2, a3; } mac_tsvf_t;
-static inline void mac_tsvf_coef(mac_tsvf_t *c, int32_t cut, int32_t reso)
+MAC_HOT static void mac_tsvf_coef(mac_tsvf_t *c, int32_t cut, int32_t reso)
 {
     int32_t i, g, den, k = 8192 - reso * 7600 / 127;
     cut = mac_clamp(cut, 0, 127 << 8);
@@ -247,6 +252,7 @@ MAC_HOT static void mac_additive(mac_voice_t *v, int32_t *acc, uint32_t n, uint3
 {
     int32_t a[16], c = 256 + harm * 15 * 256 / 127, w = 154 + timb * 6 * 256 / 127, sum = 0, g;
     uint32_t h, i, ph0 = v->ph[0];
+    MAC_NOUNROLL
     for (h = 1; h <= 16u; h++) {
         int32_t d = (((int32_t)h << 8) - c) * 256 / w;
         a[h - 1] = (int32_t)(2147418112u / (uint32_t)(65536 + d * d));
@@ -258,6 +264,7 @@ MAC_HOT static void mac_additive(mac_voice_t *v, int32_t *acc, uint32_t n, uint3
         sum += a[h - 1];
     }
     g = sum > 0 ? (int32_t)(29491u * 32768u / (uint32_t)sum) : 0;
+    MAC_NOUNROLL
     for (h = 1; h <= 16u; h++) {
         int32_t ah = mac_mulq15(a[h - 1], g);
         uint32_t ph = ph0 * h, in = inc * h;
@@ -303,12 +310,15 @@ MAC_HOT static void mac_speech(mac_voice_t *v, int32_t *acc, uint32_t n, uint32_
         v->ph[2] = (uint32_t)lp;
         v->ph[1] = (uint32_t)nz;
     }
+    MAC_NOUNROLL
     for (k = 0; k < 3u; k++) {
-        static const int32_t G[3] = {4 * 592, 4 * 355, 4 * 207};
+        static MAC_RAM int32_t G[3] = {4 * 592, 4 * 355, 4 * 207};
+        MAC_NOUNROLL
         for (i = 0; i < n; i++)
             b[i] = src[i];
         mac_hsvf_coef(&c, f[k], mac_hy_damp(127));
         mac_hsvf_bp(&c, b, n, &v->s[2 * k]);
+        MAC_NOUNROLL
         for (i = 0; i < n; i++)
             acc[i] += (b[i] * G[k]) >> 12;
     }
@@ -327,6 +337,7 @@ MAC_HOT static void mac_render_block(mac_voice_t *v, const int16_t p[8], uint32_
     v->s[7] = env;
     shut = mac_mulq15(lpg, 32767 - env);
     gain = 32767 - shut;
+    MAC_NOUNROLL
     for (i = 0; i < n; i++)
         acc[i] = 0;
     switch (model) {
@@ -345,6 +356,7 @@ MAC_HOT static void mac_render_block(mac_voice_t *v, const int16_t p[8], uint32_
         v->s[0] = ic1;
         v->s[1] = ic2;
     }
+    MAC_NOUNROLL
     for (i = 0; i < n; i++) {
         int32_t x = (amp1 - amp0) * (int32_t)i;
         int32_t amp = amp0 + ((x + ((x >> 31) & (CTL - 1))) >> CTL_LOG2);

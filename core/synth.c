@@ -213,7 +213,8 @@ void eng_load(int pct)
 {
     static uint8_t rest;
     const int cut = pct >= H1_LOAD_CUT;
-    load_s += ((f32)(cut ? 100 : iclamp(pct, 0, 200)) - load_s) * 0.15f;
+    const int p = cut ? 100 : iclamp(pct, 0, 200);
+    load_s += ((f32)p - load_s) * (p > 90 && load_s > ROOM_AT ? 0.38f : 0.15f);
     if (rest) rest--;
     if (!rest && (cut || load_s > SHED_AT)) {
         int n = 0, i, jn = 0, thin = 0, k = cut ? 2 : 1;
@@ -735,6 +736,15 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
                         }
                     if (!v && kept) return;      /* (the hands have them all) */
                 }
+            }
+            /* Fast-fade lingering sequencer notes on poly SYNTH when hand keys press in so chords never carry dead seq tails */
+            if (hand && inst == MACH_SYNTH) {
+                for (i = 0; i < NVOICE; i++)
+                    if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && !tune_held(i) && &voices[i] != v) {
+                        voices[i].gate = 0;
+                        voices[i].stage = 4;
+                        sq_drum_cut[i] = 1u;
+                    }
             }
             /* Per-track poly cap: 3v for E-Pianos, 2v for Organs (syn_poly_cap), 8v for others */
             int tcap = (inst == MACH_SYNTH) ? H1_FAR(syn_poly_cap)(sample) : 8;
@@ -2565,9 +2575,9 @@ static void block(f32 *L, f32 *R)
     stage_done(H1_ST_TRACKS);
 
     /* Core 0 + Core 2 LPT Dispatch (bit-identical on 1 core vs 2 cores!):
-     * c2_run..c2_wait is a synchronous fork-join barrier, so w0 starts at Core 0's parallel-window ISR bias (2)
-     * plus true Flash XIP weights on pinned Core-0 voices (SWARM GRIND, MAC*, CHIP*, Flash drums). */
-#define CORE0_BASE_COST 2
+     * c2_run..c2_wait is a synchronous fork-join barrier, so w0 starts at Core 0's parallel-window ISR/XIP bias (3)
+     * plus true Flash XIP weights on pinned Core-0 voices (Bigorna/Mini-Tone basses, Flash drums). */
+#define CORE0_BASE_COST 3
     if (active_mask | jpend | (uint32_t)rv_cost) {
         if (c2_run && active_cnt + (jpend != 0u) + (rv_cost != 0) >= 2) {
             uint8_t vidx[NVOICE + 2], vcost[NVOICE + 2];         /* (then the JUNO buses, one job, bit 16 on, and SPACE) */

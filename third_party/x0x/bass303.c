@@ -396,7 +396,7 @@ static void rat_coeffs(bass303_t *b)
 }
 
 /* Clear the drive's filter and DC-blocker state: a fresh start (drive.h set_model). */
-static void clear_drive_state(bass303_t *b)
+static inline __attribute__((always_inline)) void clear_drive_state(bass303_t *b)
 {
     b->s_pre.z1 = b->s_pre.z2 = b->s_post.z1 = b->s_post.z2 = 0.0f;
     b->up_lp.z1 = b->up_lp.z2 = b->down_lp.z1 = b->down_lp.z2 = 0.0f;
@@ -513,7 +513,7 @@ static void slew_snap(bass303_t *b)
 }
 
 /* clear everything that only matters while sound is running (Open303::triggerNote after idle) */
-static void clear_audio_state(bass303_t *b)
+static BASS303_PASS void clear_audio_state(bass303_t *b)
 {
 #if BASS303_OS >= 2
     int i;

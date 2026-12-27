@@ -14,6 +14,11 @@
 #ifndef CHP_RAM
 #define CHP_RAM
 #endif
+#if defined(__clang__)
+#define CHP_NOUNROLL _Pragma("clang loop unroll(disable)")
+#else
+#define CHP_NOUNROLL
+#endif
 
 #define CHIP_W_STATIC 7u
 #define CHIP_W_ANIM 7u
@@ -121,7 +126,7 @@ static inline int32_t chp_soft_knee(int32_t y, int32_t k)
 }
 
 typedef struct { int32_t a1, a2, a3, k, ig; } chp_rsvf_t;
-static inline void chp_rsvf_coef(chp_rsvf_t *c, int32_t cut, int32_t res)
+CHP_HOT static void chp_rsvf_coef(chp_rsvf_t *c, int32_t cut, int32_t res)
 {
     int32_t i, g, k = RES_K[chp_clamp(res, 0, 127)];
     uint32_t den;
@@ -173,7 +178,7 @@ static inline int32_t chip_asym(uint32_t ph)
     uint32_t a = 0x60000000u, t = ph < a ? ph + ph / 3u : 0x80000000u + (ph - a) / 5u * 4u;
     return chp_sine_i(t);
 }
-static inline int32_t chip_osc(uint32_t w, uint32_t ph, uint32_t inc, uint32_t pw, uint32_t lf)
+CHP_HOT static int32_t chip_osc(uint32_t w, uint32_t ph, uint32_t inc, uint32_t pw, uint32_t lf)
 {
     switch (w) {
     case 0: return chp_sine_i(ph);
@@ -187,7 +192,7 @@ static inline int32_t chip_osc(uint32_t w, uint32_t ph, uint32_t inc, uint32_t p
     }
 }
 
-static inline void chip_wave_at(uint32_t wv, uint32_t st, uint32_t *w, uint32_t *pw, uint32_t *ring)
+CHP_HOT static void chip_wave_at(uint32_t wv, uint32_t st, uint32_t *w, uint32_t *pw, uint32_t *ring)
 {
     uint32_t pct;
     *ring = 0;
@@ -273,6 +278,7 @@ CHP_HOT static void chp_render_block(chp_voice_t *v, const int16_t p[8], int32_t
     inc = chp_pitch_inc((uint32_t)chp_clamp(pitch16 + (tune + off[step_note]) * 16, 0, 2047));
     if (fon)
         chp_rsvf_coef(&rf, chp_rsvf_key(fcut, cutoff_mod, fkey, pitch16), fres);
+    CHP_NOUNROLL
     for (i = 0; i < n; i++) {
         int32_t s, x, amp;
         uint32_t old = ph0;

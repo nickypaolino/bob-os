@@ -22,7 +22,7 @@ static Svf rmb_lp_f, rmb_rec_f;
 static Bq2 rmb_lp1, rmb_lp2, rmb_rec;
 static DcBlock rmb_dc;
 static f32 rmb_fb_lp, rmb_prev, rmb_cur, rmb_amt_s, rmb_tail_s = 0.45f, rmb_sc_s = 1.0f;
-static f32 rmb_hp_s, rmb_hp_k, rmb_out_lp, rmb_k_env, rmb_k_ka, rmb_k_kr, rmb_lvl;
+static f32 rmb_hp_s, rmb_hp_k, rmb_out_lp, rmb_out_lp_k, rmb_tail_c = -1.0f, rmb_k_env, rmb_k_ka, rmb_k_kr, rmb_lvl;
 static uint8_t rmb_dec, rmb_dirty, rmb_asleep;
 #ifdef H1_FUZZ
 uint8_t fx_test_awake;                           /* (tests/v08_sound.c: RUMBLE never sleeps) */
@@ -256,16 +256,37 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
         ph = 0.0f;
     }
 
-    for (n = 0; n < CTRL; n++) {
-        f32 env = ph < 1.0f ? pump_env_eval(ph, span, crv, synced) : 0.0f;
-        gs += (1.0f - env - gs) * kg;            /* 1.5 ms slew: no clicks */
-        mix += (mix_to - mix) * kg;
-        wg = 1.0f - mix * (1.6f - 0.6f * mix) * 0.937f * (1.0f - gs);
-        l[n] *= wg;
-        r[n] *= wg;
-        sc_g_blk[n] = wg;
-        ph += dph;
-        if (ph >= 1.0f) ph = synced ? ph - 1.0f : 1.0f; /* else it waits, open: for the next kick, or for PLAY */
+    {
+        const int fast_crv = (crv == 1 || crv == 2);
+        f32 env_cur = 0.0f, env_step = 0.0f;
+        int sub = 0;
+        for (n = 0; n < CTRL; n++) {
+            f32 env;
+            if (ph >= 1.0f) {
+                env = 0.0f;
+                sub = 0;
+            } else if (fast_crv && (!synced || ph + 4.0f * dph < 0.992f) && ph + 4.0f * dph < span) {
+                if (sub == 0) {
+                    env_cur = pump_env_eval(ph, span, crv, synced);
+                    env_step = (pump_env_eval(ph + 4.0f * dph, span, crv, synced) - env_cur) * 0.25f;
+                    sub = 4;
+                }
+                env = env_cur;
+                env_cur += env_step;
+                sub--;
+            } else {
+                env = pump_env_eval(ph, span, crv, synced);
+                sub = 0;
+            }
+            gs += (1.0f - env - gs) * kg;        /* 1.5 ms slew: no clicks */
+            mix += (mix_to - mix) * kg;
+            wg = 1.0f - mix * (1.6f - 0.6f * mix) * 0.937f * (1.0f - gs);
+            l[n] *= wg;
+            r[n] *= wg;
+            sc_g_blk[n] = wg;
+            ph += dph;
+            if (ph >= 1.0f) ph = synced ? ph - 1.0f : 1.0f; /* else it waits, open: for the next kick, or for PLAY */
+        }
     }
     sc_g_valid = 1u;
     sc_pump_ph = ph;
@@ -290,6 +311,8 @@ void fx_init(f32 sr)
     rmb_tail_s = 0.45f;
     rmb_sc_s = 1.0f;
     rmb_hp_s = rmb_out_lp = rmb_k_env = rmb_lvl = 0.0f;
+    rmb_out_lp_k = 0.0f;
+    rmb_tail_c = -1.0f;
     rmb_hp_k = onepole_k(1.0f / (H1_TAU * 42.0f), SRf);
     rmb_k_ka = onepole_k(0.0005f, SRf);
     rmb_k_kr = onepole_k(0.085f, SRf);
@@ -392,21 +415,31 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
     }
     rmb_dirty = 1u;
     {
-        f32 out_lp_k = onepole_k(1.0f / (H1_TAU * (75.0f + 60.0f * rmb_tail_s)), SRf);
+        f32 out_lp_k;
         f32 hpk = rmb_hp_k > 0.0f ? rmb_hp_k : onepole_k(1.0f / (H1_TAU * 42.0f), SRf);
         f32 kka = rmb_k_ka > 0.0f ? rmb_k_ka : onepole_k(0.0005f, SRf);
         f32 kkr = rmb_k_kr > 0.0f ? rmb_k_kr : onepole_k(0.085f, SRf);
         const f32 fade_dn = 1.0f / (0.050f * SRf), fade_up = 1.0f / (0.005f * SRf);
+        f32 self_duck = rmb_k_env > 1.0e-6f ? 1.0f / (1.0f + rmb_k_env * 6.5f) : 1.0f;
+        if (absf(rmb_tail_s - rmb_tail_c) > 1.0e-5f || rmb_out_lp_k <= 0.0f) {
+            rmb_tail_c = rmb_tail_s;
+            rmb_out_lp_k = onepole_k(1.0f / (H1_TAU * (75.0f + 60.0f * rmb_tail_s)), SRf);
+        }
+        out_lp_k = rmb_out_lp_k;
         for (n = 0; n < CTRL; n++) {
             f32 x = kick_m && !rmb_cut ? kick_m[n] : 0.0f;
             f32 ax = absf(x);
-            f32 sub, interp, out, self_duck, ext_duck, g_tgt;
+            f32 sub, interp, out, ext_duck, g_tgt;
             rmb_amt_s  += (tgt      - rmb_amt_s)  * 0.004f;
             rmb_tail_s += (tail_tgt - rmb_tail_s) * 0.004f;
             /* Always self-duck rumble under the kick transient (even when sidechain MIX == 0%!) */
             rmb_k_env += (ax - rmb_k_env) * (ax > rmb_k_env ? kka : kkr);
-            if (rmb_k_env < 1.0e-12f) rmb_k_env = 0.0f;
-            self_duck = 1.0f / (1.0f + rmb_k_env * 6.5f);
+            if (rmb_k_env < 1.0e-12f) {
+                rmb_k_env = 0.0f;
+                self_duck = 1.0f;
+            } else if ((n & 3) == 0 || ax > rmb_k_env) {
+                self_duck = 1.0f / (1.0f + rmb_k_env * 6.5f);
+            }
             ext_duck = sc_g_valid ? sc_g_blk[n] : sc_gain;
             g_tgt = minf(self_duck, ext_duck);
             rmb_sc_s += (g_tgt - rmb_sc_s) * 0.15f;
@@ -519,8 +552,11 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
             wk = 0.07f * glue_amt_s;
             wl = xl * gr * mk;
             wr = xr * gr * mk;
-            wl = wl / (1.0f + wk * absf(wl));
-            wr = wr / (1.0f + wk * absf(wr));
+            if (wk > 1.0e-5f) {
+                f32 ul = minf(wk * absf(wl), 0.5f), ur = minf(wk * absf(wr), 0.5f);
+                wl *= 1.0f - ul + ul * ul * (1.0f - 0.88f * ul);
+                wr *= 1.0f - ur + ur * ur * (1.0f - 0.88f * ur);
+            }
             l[n] = lerpf(xl, wl, glue_amt_s);
             r[n] = lerpf(xr, wr, glue_amt_s);
         }

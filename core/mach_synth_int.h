@@ -88,7 +88,7 @@ void syn_dsp_wheel_params(int t, const gb_patch *p);
 void syn_dsp_wheel_rotor(int t);
 void syn_dsp_cache_fm(SynTrack *T);
 void syn_dsp_poly_start(SynVoice *sv, const SynTrack *T, int fresh);
+void syn_dsp_fel_start(SynVoice *sv, const SynTrack *T, int fresh);
 void syn_env_run(gb_voice *v, const SynTrack *T, f32 att, float *eb);
 void syn_dist(float *l, int v, float *st);
-void syn_render_cold(Voice *v, int slot, f32 *out, int n);
 void syn_render(Voice *v, const Blk *b, f32 *out, int n);

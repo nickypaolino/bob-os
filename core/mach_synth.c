@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * M9: SYNTH (Cold Flash Control, Presets & 1-Voice Renderers, -Os)
+ * M9: SYNTH (Cold Flash Control & Presets, -Os; all 16 voices render in .c1_text SRAM via mach_synth_dsp.c)
  * - 0..2   E-Pianos (SLOOP 3 DIGITAL 4-op FM, 3v poly + tremolo): RHODES, DX RHODES, WURLI [hot .c1_text -O2]
  * - 3..5   Tonewheel Organs (SLOOP 3 WHEEL, 2v poly + rotary, CLICK=0): HOUSE ORGN, GOSPEL, REGGAE ORG [hot .c1_text -O2]
- * - 6..11  MACRO (Clipper eng_macro.c, 7bc15a9, 1v): MAC CHORD, MAC PAD, MAC SWARM, MAC ADDTV, MAC BELL, MAC SPEAK
- * - 12..15 SY CHIP (Mini-Tone eng_chip.c, 6803c6c, 1v): CHIP MAJ, CHIP MIN, CHIP RING, CHIP RESO */
+ * - 6..11  MACRO (Clipper eng_macro.c, 7bc15a9, 1v): MAC CHORD, MAC PAD, MAC SWARM, MAC ADDTV, MAC BELL, MAC SPEAK [hot .c1_text -O2]
+ * - 12..15 SY CHIP (Mini-Tone eng_chip.c, 6803c6c, 1v): CHIP MAJ, CHIP MIN, CHIP RING, CHIP RESO [hot .c1_text -O2] */
 #include "mach_synth_int.h"
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -19,65 +19,6 @@
 #endif
 
 SMALL float gb_flush(float x) { return (x < GB_TINY && x > -GB_TINY) ? 0.0f : x; }
-
-/* Verbatim Clipper MACRO (7bc15a9) and Mini-Tone SY CHIP (6803c6c), Flash -Os, sharing bv_* tables */
-#define CTL 32
-#define CTL_LOG2 5
-#define VOICE_FS 24000
-#define SINE bv_sine
-#define TANH_Q15 bv_tanh_p
-#define SVF_G bv_svf_g
-#define DECAY_K bv_decay_k
-#define ENV_EXP bv_env_exp
-#define RSVF_G bv_rsvf_g
-#define RES_K bv_res_k
-#define MAC_HOT SMALL
-#define MAC_RAM const
-#define CHP_HOT SMALL
-#define CHP_RAM const
-
-SMALL static uint32_t syn_note_inc(f32 pitch)
-{
-#if SYN_EXACT
-    int32_t p16 = (int32_t)(pitch * 16.0f + 0.5f);
-    uint32_t p = (uint32_t)(p16 < 0 ? 0 : p16 > 2047 ? 2047 : p16);
-    uint32_t i = p + 64u, o = (i * 21846u) >> 22;
-    return bv_poct_p[i - o * 192u] >> (10u - o);
-#else
-    f32 dt = clampf(440.0f * exp2fx((pitch - 69.0f) * (1.0f / 12.0f)) * GB_ISR, 0.0f, 0.45f);
-    return (uint32_t)(dt * 4294967296.0f);
-#endif
-}
-
-SMALL static uint32_t chp_pitch_inc(uint32_t p)
-{
-#if SYN_EXACT
-    uint32_t i = p + 64u, o = (i * 21846u) >> 22;
-    return bv_poct_p[i - o * 192u] >> (10u - o);
-#else
-    return syn_note_inc((f32)p * (1.0f / 16.0f));
-#endif
-}
-
-SMALL static uint32_t chp_hz_period(uint32_t hz)
-{
-#if SYN_EXACT
-    return (256u * 44100u) / hz;
-#else
-    return (uint32_t)((256.0f * GB_SR) / (f32)hz);
-#endif
-}
-
-#include "../third_party/clipper/macro_engine.h"
-#include "../third_party/minitone/chip_engine.h"
-
-#undef SINE
-#undef TANH_Q15
-#undef SVF_G
-#undef DECAY_K
-#undef ENV_EXP
-#undef RSVF_G
-#undef RES_K
 
 const gb_pd gb_sp[SP_N] = {
     [SP_ATK] = {0, 127, 10}, [SP_DEC] = {0, 127, 70}, [SP_SUS] = {0, 127, 90}, [SP_REL] = {0, 127, 60},
@@ -271,8 +212,8 @@ SMALL int syn_is_poly(int algo) { return SPRE[syn_clamp(algo)].poly > 1u; }
 SMALL int syn_poly_cap(int algo) { return (int)SPRE[syn_clamp(algo)].poly; }
 SMALL int syn_core0(int algo)
 {
-    uint8_t k = SPRE[syn_clamp(algo)].kind;
-    return k != SYNK_FM && k != SYNK_WHEEL;
+    (void)algo;
+    return 0;
 }
 SMALL int syn_is_stepped(int algo, int k)
 {
@@ -287,9 +228,9 @@ SMALL uint8_t syn_cost(int algo)
     const SynPre *x = &SPRE[syn_clamp(algo)];
     switch (x->kind) {
     case SYNK_FM:    return 6u;
-    case SYNK_WHEEL: return 11u;
-    case SYNK_MACRO: return (x->e[0] == 1 || x->e[0] == 2) ? 18u : 13u;
-    default:         return 17u;
+    case SYNK_WHEEL: return 10u;
+    case SYNK_MACRO: return (x->e[0] == 1 || x->e[0] == 2) ? 9u : 7u;
+    default:         return x->fres > 0u ? 8u : 6u;
     }
 }
 SMALL const char *syn_src_text(int algo, int k, int v)
@@ -508,21 +449,7 @@ SMALL void syn_on(int slot, int t, int algo, int note, int vel, int others)
         fv->stage = 1u;
         if (fresh) fv->env = fv->env_out = 0;
         T->age++;
-        if (T->kind == SYNK_MACRO) {
-            mac_voice_t mv;
-            for (i = 0; i < 3u; i++) mv.ph[i] = fv->ph[i];
-            for (i = 0; i < 8u; i++) mv.s[i] = fv->s[i];
-            mac_note_on(&mv, T->e[0], fresh);
-            for (i = 0; i < 3u; i++) fv->ph[i] = mv.ph[i];
-            for (i = 0; i < 8u; i++) fv->s[i] = mv.s[i];
-        } else {
-            chp_voice_t cv;
-            for (i = 0; i < 3u; i++) cv.ph[i] = fv->ph[i];
-            for (i = 0; i < 8u; i++) cv.s[i] = fv->s[i];
-            chp_note_on(&cv, T->fres);
-            for (i = 0; i < 3u; i++) fv->ph[i] = cv.ph[i];
-            for (i = 0; i < 8u; i++) fv->s[i] = cv.s[i];
-        }
+        syn_dsp_fel_start(sv, T, fresh);
     }
 }
 
@@ -603,108 +530,6 @@ SMALL void syn_block(uint8_t active_trk_mask, f32 bpm)
             H1_FAR(syn_dsp_wheel_rotor)(t);
         T->blk_ok = 1u;
 #endif
-    }
-}
-
-/* ---- Cold Flash (-Os) 1-voice renderers: Clipper MACRO, Mini-Tone SY CHIP -------------- */
-SMALL static void syn_render_fel(SynVoice *sv, const SynTrack *T, f32 pitch, int gate, f32 *out)
-{
-    SynFelV *fv = &sv->u.fv;
-    int32_t ibuf[CTRL];
-    int32_t amp0, amp1, envq15, cmod;
-    f32 scale;
-    int i, k;
-
-    if (!gate && fv->stage != 0u && fv->stage != 3u)
-        fv->stage = 3u;
-    else if (gate && fv->stage == 3u)
-        fv->stage = 2u;
-
-    if (fv->stage == 1u) {
-        if (T->env[0] == 0u) {
-            fv->env = 1 << 24;
-            fv->stage = 2u;
-        } else {
-            fv->env += (int32_t)bv_env_lin[T->env[0] & 127u];
-            if (fv->env >= (1 << 24)) {
-                fv->env = 1 << 24;
-                fv->stage = 2u;
-            }
-        }
-    } else if (fv->stage == 2u) {
-        int32_t sus24 = T->env[2] >= 127u ? (1 << 24) : ((int32_t)T->env[2] << 17);
-        fv->env += chp_mulq16(sus24 - fv->env, bv_env_exp[T->env[1] & 127u]);
-        if (T->env[2] == 0u && fv->env < 64) {
-            fv->env = 0;
-            fv->stage = 0u;
-        }
-    } else if (fv->stage == 3u) {
-        int32_t rel_i = T->env[3] > 120u ? 120 : (int32_t)T->env[3];
-        fv->env -= chp_mulq16(fv->env, bv_env_exp[rel_i]);
-        if (fv->env < 2048) {
-            fv->env = 0;
-            fv->stage = 0u;
-        }
-    }
-
-    amp0 = fv->env_out;
-    envq15 = fv->env >> 9;
-    {
-        int32_t vq15 = ((int32_t)fv->vel * 258);
-        if (vq15 > 32767) vq15 = 32767;
-        amp1 = (envq15 * vq15) >> 15;
-    }
-
-    if (T->kind == SYNK_MACRO) {
-        mac_voice_t mv;
-        uint32_t inc = syn_note_inc(pitch + T->bend);
-        for (k = 0; k < 3; k++) mv.ph[k] = fv->ph[k];
-        for (k = 0; k < 8; k++) mv.s[k] = fv->s[k];
-        cmod = (T->fenv * envq15) >> 7;
-        mac_render_block(&mv, T->e, T->mac_t, inc, cmod, amp0, amp1, ibuf, CTRL);
-        for (k = 0; k < 3; k++) fv->ph[k] = mv.ph[k];
-        for (k = 0; k < 8; k++) fv->s[k] = mv.s[k];
-        if (T->e[7] >= 127 && fv->s[7] == 0 && (fv->stage == 3u || T->env[2] == 0u)) {
-            fv->env = 0;
-            fv->stage = 0u;
-        }
-        fv->env_out = amp1;
-#if SYN_EXACT
-        scale = 1.0f / (32768.0f * 4.0f);
-#else
-        scale = T->cal * (1.0f / (32768.0f * 4.0f));
-#endif
-    } else {
-        chp_voice_t cv;
-        int32_t pitch16 = (int32_t)((pitch + T->bend) * 16.0f + 0.5f);
-        for (k = 0; k < 3; k++) cv.ph[k] = fv->ph[k];
-        for (k = 0; k < 8; k++) cv.s[k] = fv->s[k];
-        amp1 = chp_amp(&cv, T->e[3], amp1);
-        cmod = ((int32_t)T->fenv * envq15) >> 7;
-        chp_render_block(&cv, T->e, (int32_t)T->fcut, (int32_t)T->fres, (int32_t)T->fkey,
-                         (uint32_t)T->fty, T->beat_smp, pitch16, cmod, amp0, amp1, ibuf, CTRL);
-        for (k = 0; k < 3; k++) fv->ph[k] = cv.ph[k];
-        for (k = 0; k < 8; k++) fv->s[k] = cv.s[k];
-        fv->env_out = amp1;
-#if SYN_EXACT
-        scale = 1.0f / 32768.0f;
-#else
-        scale = T->cal * (1.0f / 32768.0f);
-#endif
-    }
-
-    for (i = 0; i < CTRL; i++) out[i] = (f32)ibuf[i] * scale;
-}
-
-SMALL void syn_render_cold(Voice *v, int slot, f32 *out, int n)
-{
-    SynVoice *sv = &syn_v[slot];
-    const SynTrack *T = &syn_trk[sv->trk];
-    syn_render_fel(sv, T, v->pitch, v->gate, out);
-    sv->last_out = out[n - 1];
-    if (sv->u.fv.stage == 0u) {
-        sv->active = 0u;
-        syn_voice_end(v);
     }
 }
 
