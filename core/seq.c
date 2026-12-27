@@ -28,8 +28,8 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_HATS,      1, 74},                     /* 909 OPEN */
     {MACH_BASS,  0, 82},                     /* SAW RAT */
     {MACH_BASS,     21, 82},                     /* MOOG BASS */
-    {MACH_CYMBAL,    0, 66},                     /* 909 RIDE */
-    {MACH_JUNO,      0, 76},                     /* A68 SYNTH PAD */
+    {MACH_CYMBAL,    0, 74},                     /* 909 RIDE */
+    {MACH_JUNO,      0, 80},                     /* A68 SYNTH PAD */
 };
 
 /* 5-slot atomic pattern pool + undo + Euclid (per-track: 4 * 8 * 4 = 128 B!) */
@@ -567,6 +567,7 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
         strip_default(&tr->strip, inst, algo < NALGOS(inst) ? algo : 0);
         tr->vmode = mach_meta[inst].def_vmode;
         tr->drum_bus = mach_meta[inst].def_drum_bus;
+        tr->level = mach_meta[inst].def_level;
     } else if (tr->algo != algo && algo < NALGOS(inst)) {
         strip_algo(&tr->strip, inst, algo, tr->algo);
     }

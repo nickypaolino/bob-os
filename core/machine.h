@@ -88,6 +88,7 @@ typedef struct MachineMeta {
     uint8_t has_accent;         /* 1 = Edit+Key / vel>=115 accent boost (ACID/303) */
     uint8_t def_flt[4];         /* cutoff, reso, fenv (50=0), type */
     uint8_t def_amp[4];         /* atk, dec, rel, drive */
+    uint8_t def_level;          /* healthy default track level on machine swap (0..100) */
 } MachineMeta;
 
 extern const MachineMeta mach_meta[MACH_COUNT];

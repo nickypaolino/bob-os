@@ -142,6 +142,12 @@ static void dtsmp_block(const Blk *b)
     (void)b;
 }
 
+/* Per-SCW BS.1770 K-weighted trim in 0.5 dB steps (unpacked on Core 0 in dtsmp_note, zero Core-2 Flash reads) */
+static const int8_t SCW_TRIM[SCW_COUNT] = {
+      3,   6,   4,  -4,   4,   9,   3,  -1,   3,   3,   4,   1,  -3,  -5,   6,   4,
+     11,  10,   9,   3,   1,   1,  -3,   4,   6,   3,   4,   4,   4,   0,   4,   4,
+};
+
 /* Runs strictly on Core 0 inside voice_on_part(): seeks ADPCM via checkpoints & primes srr_phase = 1.0f */
 static void dtsmp_note(Voice *v, const Blk *b)
 {
@@ -153,9 +159,11 @@ static void dtsmp_note(Voice *v, const Blk *b)
     v->s[2] = 1.0f;                              /* CRITICAL: prime srr_phase = 1.0f so sample 0 grabs fresh transient */
     v->s[3] = 0.0f;
     v->s[4] = 1.0f;                              /* LEN decay gate gain */
+    v->s[14] = 1.0f;                             /* ADPCM default unity; SCWs unpack SCW_TRIM below */
 
     if (sid >= (int)ADPCM_COUNT) {
         /* 256-sample bandlimited int16_t Single-Cycle Waveform synth (TUNE | DETUNE | SUB | BIT!) */
+        v->s[14] = exp2fx((f32)SCW_TRIM[sid - (int)ADPCM_COUNT] * (0.5f / 6.0205999f));
         v->flags |= (VF_IS_SCW | VF_LOOP);
         v->flags &= (uint8_t)~VF_DRUM_BUS;       /* SCWs behave melodically unless overridden */
         v->q[0] = 0u;                            /* Osc 1 Q16 phase */
@@ -354,6 +362,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
     f32 srr_ph = v->s[2];
     f32 srr_hold = v->s[3];
     f32 srr_lp = v->s[12];
+    f32 smp_trim = v->s[14];
     f32 srr_lpk = use_crush ? clampf(0.18f + 0.72f * srr_inc, 0.18f, 0.92f) : 1.0f;
     int i;
 
@@ -424,7 +433,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                 srr_lp += (srr_hold - srr_lp) * srr_lpk;
                 sig = srr_lp;
             }
-            out[i] = sig;                        /* overwrite vt[i], never += */
+            out[i] = sig * smp_trim;             /* overwrite vt[i], never += */
         }
         v->q[0] = pos;
         v->q[1] = pos2;
@@ -501,7 +510,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
                 srr_lp += (srr_hold - srr_lp) * srr_lpk;
                 sig = srr_lp;
             }
-            out[i] = sig;                        /* overwrite vt[i], never += */
+            out[i] = sig * smp_trim;             /* overwrite vt[i], never += */
         }
         v->q[0] = pos;
         v->q[1] = frac;

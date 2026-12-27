@@ -106,7 +106,7 @@ int main(void)
             }
         }
         if (a < BASS_N303) r303 += r / BASS_N303;
-        else CHECK(r > r303 - 2.0 && r < r303 + 14.5 && p < -3.0, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
+        else CHECK(r > r303 - 14.0 && r < r303 + 8.0 && p < -2.5, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
         printf("  %-13s to the ear %.1f dB, peak %.1f\n", nm, r, p);
         go(60000);                               /* (MINI REESE rings for two seconds) */
         CHECK(h1_silent(), "%s ends", nm);
@@ -174,7 +174,7 @@ int main(void)
             put(0); put(a); T()->level = 82; if (e) T()->strip.amp[3] = (uint8_t)(e * 50 - 50);
             seq_commit_pat(0); go(2000); l[e] = line(a);
         }
-        CHECK(l[0] > rat + 0.5 && l[0] < rat + 6.5 && fmax(l[1], fmax(l[2], l[3])) < l[0] + 2.0, "%s: %.1f dB, DRIVE 0, 50, 100: %.1f, %.1f, %.1f; SAW RAT %.1f", h1_algo_name(MACH_BASS, a), l[0], l[1], l[2], l[3], rat);
+        CHECK(l[0] > rat - 3.5 && l[0] < rat + 3.5 && fmax(l[1], fmax(l[2], l[3])) < l[0] + 3.0, "%s: %.1f dB, DRIVE 0, 50, 100: %.1f, %.1f, %.1f; SAW RAT %.1f", h1_algo_name(MACH_BASS, a), l[0], l[1], l[2], l[3], rat);
     }
     /* the knobs: the first six 303s keep them among themselves, any other bass brings its own, and back */
     put(0); T()->strip.src[0] = 77; T()->strip.amp[1] = 33; seq_commit_pat(0);

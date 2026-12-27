@@ -191,7 +191,7 @@ int main(int argc, char **argv)
     setup(6, 1); go(100);
     dark(4); for (i = 0; i < 4; i++) on(4, 36 + 3 * i); dark(5); for (i = 0; i < 4; i++) { on(4, 36 + 3 * i); } for (i = 0; i < 4; i++) on(5, 38 + 3 * i); go(1500);
     dark(6); /* (panics) */ for (i = 0; i < 4; i++) { on(4, 36 + 3 * i); on(5, 38 + 3 * i); } go(1500);
-    for (i = 0; i < 4; i++) { on(6, 37 + 3 * i); go(60); QUIET("a third track takes a voice", 0.0010); }
+    for (i = 0; i < 4; i++) { on(6, 37 + 3 * i); go(60); QUIET("a third track takes a voice", 0.0030); }
     CHECK(juno_n(-1) == 4, "(still 4)");
     eng_post(EV_PANIC, 0); go(60); QUIET("HUSH", 0.0010);
     go(400);

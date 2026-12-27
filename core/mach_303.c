@@ -38,16 +38,16 @@ static const uint8_t DRV[3] = {BASS303_DRV_RAT, BASS303_DRV_SOFT, BASS303_DRV_OF
  * Optimist's presets (w0ts/optimist 209c1f7, engines/acid/eng_acid.c, GPL-3.0-only). ACID to SQUELCH: X0X's own test
  * settings (tools/drive_line.h, GPL-3.0-only). The first three: bobOS's */
 static const struct { const char *name; uint8_t of, k[8]; f32 g[2]; } PRE[BASS_NPRE] = {
-    {"303 ROUND ACID", 2, {30, 20, 30, 40, 79, 6, 17, 87}, {2.32f, 2.32f}},
-    {"303 SUB ACID",   3, {22, 10, 20, 30, 79, 6, 17, 87}, {2.35f, 2.35f}},
-    {"303 OPEN RAT",   0, {60, 35, 40, 60, 79, 6, 17, 87}, {1.78f, 1.78f}},
-    {"303 ACID SQR",   3, {24, 71, 47, 31, 55, 6, 17,  0}, {4.04f, 2.40f}},
-    {"303 ACID RAGE",  2, {43, 91, 71, 47, 79, 6, 24, 55}, {2.40f, 2.40f}},
-    {"303 ACID",       2, {36, 75, 67, 35, 71, 6, 17,  0}, {2.63f, 2.24f}},
-    {"303 BRIGHT",     3, {71, 32, 39, 35, 32, 6, 17,  0}, {4.47f, 2.35f}},
-    {"303 SQR DARK",   3, {28, 55, 47, 39, 55, 6, 17,  0}, {3.98f, 2.38f}},
-    {"303 MELLOW",     2, {16, 24, 24, 47, 39, 6, 17,  0}, {3.35f, 2.29f}},
-    {"303 SQUELCH",    2, {55, 95, 87, 23, 87, 6, 17,  0}, {2.19f, 2.09f}},
+    {"303 ROUND ACID", 2, {30, 20, 30, 40, 79, 6, 17, 87}, {1.35f, 1.46f}},
+    {"303 SUB ACID",   3, {22, 10, 20, 30, 79, 6, 17, 87}, {1.78f, 1.50f}},
+    {"303 OPEN RAT",   0, {60, 35, 40, 60, 79, 6, 17, 87}, {1.38f, 1.23f}},
+    {"303 ACID SQR",   3, {24, 71, 47, 31, 55, 6, 17,  0}, {2.89f, 1.58f}},
+    {"303 ACID RAGE",  2, {43, 91, 71, 47, 79, 6, 24, 55}, {1.33f, 1.32f}},
+    {"303 ACID",       2, {36, 75, 67, 35, 71, 6, 17,  0}, {1.49f, 1.40f}},
+    {"303 BRIGHT",     3, {71, 32, 39, 35, 32, 6, 17,  0}, {3.26f, 1.54f}},
+    {"303 SQR DARK",   3, {28, 55, 47, 39, 55, 6, 17,  0}, {2.86f, 1.56f}},
+    {"303 MELLOW",     2, {16, 24, 24, 47, 39, 6, 17,  0}, {2.29f, 1.52f}},
+    {"303 SQUELCH",    2, {55, 95, 87, 23, 87, 6, 17,  0}, {1.20f, 1.30f}},
 };
 int bass_303_of(int algo) { return algo < BASS_N303 ? algo : PRE[(algo - BASS_PRE0) % BASS_NPRE].of; }
 
@@ -105,8 +105,8 @@ void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 /* Non-303 basses (FMini-1 0..12, Bigorna 13..16, Mini-Tone 17..20): whose state it is, and per-preset level */
 static const DrumAlgo bv_mark = {.name = "BVOX", .gain = 1.0f};
 static const f32 BG[BV_N] = {
-    3.54f, 2.45f, 1.94f, 3.93f, 3.47f, 3.47f, 4.65f, 2.30f, 3.97f, 4.08f, 5.52f, 2.47f, 2.79f,
-    7.43f, 6.40f, 9.68f, 8.73f, 4.92f, 5.83f, 3.40f, 6.62f,
+    1.00f, 0.75f, 0.64f, 1.22f, 0.96f, 0.82f, 1.27f, 0.75f, 1.36f, 1.14f, 1.39f, 0.58f, 0.69f,
+    2.28f, 2.29f, 3.20f, 2.58f, 1.64f, 1.52f, 1.01f, 1.86f,
 };
 
 const DrumAlgo *bass_mark(int algo) { if ((uint32_t)algo >= BASS_COUNT) algo = 0; return BASS_IS_303(algo) ? &b303_mark : &bv_mark; }
@@ -130,7 +130,7 @@ void bass_hit(int t, int note, int vel, int slide, int algo)
     else bv_on(dr_state(t), note, vel, slide);
 }
 
-static const f32 G303[BASS_N303] = {1.41f, 1.19f, 1.0f, 1.0f, 1.8f, 2.0f};   /* level with SOFT: the RATs +3 and +1.5 dB, CLEAN (no drive to make it loud) +5 and +6 */
+static const f32 G303[BASS_N303] = {1.41f, 1.37f, 1.46f, 1.62f, 2.16f, 2.70f};   /* level with SOFT: the RATs +3 and +1.5 dB, CLEAN (no drive to make it loud) +5 and +6 */
 int bass_def(int algo, int k)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
@@ -183,5 +183,5 @@ const InstDef mach_bass = {
     {"CUTOFF", "RESO", "ENVMOD", "DECAY"},
     {"303 SAW RAT", "303 SQR RAT", "303 SAW SOFT", "303 SQR SOFT", "303 SAW CLN", "303 SQR CLN"},
     {{38, 79, 67, 50}, 0, {79, 6, 17, 87}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}},
-    0.27f, b303_block, b303_note, b303_render, 0, b303_draw, 0
+    0.454f, b303_block, b303_note, b303_render, 0, b303_draw, 0
 };

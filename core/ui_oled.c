@@ -549,7 +549,19 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
     } else if (inst == MACH_SYNTH) {
         /* M9 SYNTH: 3-osc chord bars (Stabs), FM bell wave + tremolo (E-Pianos), or 9 Hammond drawbars + rotor (Organ) */
         tick_anim(vis, active_trk, vu, 1.0f);
-        if (algo < 4) {
+        if (algo == SYN_DUB_CHORD) {
+            /* 4-note paraphonic DUB CHORD: 4 chord pillars reacting to VOICE/WAVE/DETUNE/MORPH */
+            f32 morph_y = by + bh - 10.0f - k[3] * (bh - 22.0f);
+            int lead_p = iclamp((int)(k[0] * 3.99f), 0, 3);
+            g_rect(bx + 6.0f, morph_y, bw - 12.0f, 1.3f, 0.45f + 0.5f * k[1]);
+            for (l = 0; l < 4; l++) {
+                f32 pw = 25.0f, gap = 11.0f;
+                f32 x0 = bx + (bw - 4.0f * pw - 3.0f * gap) * 0.5f + (f32)l * (pw + gap);
+                f32 inv_lift = ((l + (int)(k[0] * 7.99f)) & 3) * 0.08f;
+                f32 ph = (bh - 18.0f) * clampf(0.18f + 0.42f * k[3] + 0.26f * vu + inv_lift, 0.14f, 0.95f);
+                g_rect(x0, by + bh - 8.0f - ph, pw, ph, l == lead_p ? 0.95f : 0.52f + 0.35f * k[2]);
+            }
+        } else if (algo < 4) {
             /* Stabs: 3 chord pillars + live cutoff horizon */
             f32 cut_y = by + bh - 10.0f - k[0] * (bh - 22.0f);
             g_rect(bx + 6.0f, cut_y, bw - 12.0f, 1.2f, 0.35f + 0.5f * k[1]);

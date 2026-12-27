@@ -42,7 +42,7 @@ static void put(int a)
 {
     SeqPat *p = seq_edit_pat(0);
     seq_track_set_inst(p, 6, MACH_SYNTH, (uint8_t)a);
-    p->trk[6].level = 76;
+    p->trk[6].level = 80;
     seq_commit_pat(0);
     go(2000);
 }
@@ -62,6 +62,7 @@ int main(void)
     /* Every preset: audible, balanced, clean peak, clean silence after release, zero tail hiss */
     for (a = 0; a < SYNTH_COUNT; a++) {
         const char *nm = h1_algo_name(MACH_SYNTH, a);
+        const int cap = syn_poly_cap(a);
         const int poly = syn_is_poly(a);
         put(a);
         CHECK((poly ? seq_live_pat(0)->trk[6].vmode == VMODE_POLY : seq_live_pat(0)->trk[6].vmode == VMODE_CHORD1),
@@ -70,46 +71,53 @@ int main(void)
             CHECK(seq_live_pat(0)->trk[6].rev_send >= 50u, "DUB CHORD defaults VERB send (%u)", seq_live_pat(0)->trk[6].rev_send);
         nx = 0; keep = 1;
         on(a, 60, 100);
-        if (poly) { on(a, 63, 100); on(a, 67, 100); }
+        if (cap >= 2) on(a, 63, 100);
+        if (cap >= 3) on(a, 67, 100);
         go(16000);
         off(a, 60);
-        if (poly) { off(a, 63); off(a, 67); }
+        if (cap >= 2) off(a, 63);
+        if (cap >= 3) off(a, 67);
         go(20000);
         keep = 0;
         {
             double lv = rms_db(0, 16000), pk = peak_db();
-            CHECK(lv > -42.0 && lv < -18.0 && pk < -1.0, "%s level %.1f dB, peak %.1f dB", nm, lv, pk);
-            printf("  %-11s (%s): rms %.1f dB, peak %.1f dB\n", nm, poly ? "3v" : "1v", lv, pk);
+            CHECK(lv > -32.0 && lv < -12.0 && pk < -1.0, "%s level %.1f dB, peak %.1f dB", nm, lv, pk);
+            printf("  %-11s (%dv): rms %.1f dB, peak %.1f dB\n", nm, cap, lv, pk);
         }
         go(120000);
         CHECK(h1_silent(), "%s ends silent (vact=%u)", nm, h1_voices_active());
     }
 
-    /* 3-voice polyphony cap on E-Pianos & Organs: holding 4 notes caps at 3 voices cleanly */
+    /* Polyphony caps: 3v for E-Pianos (RHODES..WURLI), 2v for Organs (HOUSE ORGN..REGGAE ORG) */
     for (a = SYN_RHODES; a <= SYN_REGGAE_ORG; a++) {
+        unsigned cap = (unsigned)syn_poly_cap(a);
         put(a);
         on(a, 60, 100); on(a, 64, 100); on(a, 67, 100); on(a, 71, 100);
         go(4000);
-        CHECK(h1_voices_active() <= SYNTH_POLY_CAP, "%s caps polyphony at %u (got %u)", syn_name(a), SYNTH_POLY_CAP, h1_voices_active());
+        CHECK(h1_voices_active() <= cap, "%s caps polyphony at %u (got %u)", syn_name(a), cap, h1_voices_active());
         off(a, 60); off(a, 64); off(a, 67); off(a, 71);
         go(120000);
         CHECK(h1_silent(), "%s 4-note chord releases cleanly", syn_name(a));
     }
 
-    /* Wave 2A fixes: organ CLICK=0 at launch, sustaining 3-note REGGAE ORG, distinct DUB CHORD vs MIN7 STAB */
+    /* Wave 2A/2B fixes: organ CLICK=0 at launch, sustaining 2-note REGGAE ORG, 4-note mach_dub DUB CHORD */
     for (a = SYN_HOUSE_ORGN; a <= SYN_REGGAE_ORG; a++) {
         put(a);
         CHECK(seq_live_pat(0)->trk[6].strip.src[1] == 0u, "%s CLICK starts at 0 (%u)", syn_name(a), seq_live_pat(0)->trk[6].strip.src[1]);
     }
     {
-        /* REGGAE ORG sustains a 3-note chord past 500 ms (previously died at ~130 ms with SUS=0) */
+        /* REGGAE ORG sustains a 2-note chord past 500 ms */
         put(SYN_REGGAE_ORG);
-        on(SYN_REGGAE_ORG, 60, 100); go(8000); on(SYN_REGGAE_ORG, 64, 100); go(8000); on(SYN_REGGAE_ORG, 67, 100);
+        on(SYN_REGGAE_ORG, 60, 100); go(8000); on(SYN_REGGAE_ORG, 64, 100);
         nx = 0; keep = 1; go(12000); keep = 0;
-        CHECK(h1_voices_active() == 3u && rms_db(0, 12000) > -38.0, "REGGAE ORG holds 3-note chord (vact=%u, rms=%.1f dB)", h1_voices_active(), rms_db(0, 12000));
-        off(SYN_REGGAE_ORG, 60); off(SYN_REGGAE_ORG, 64); off(SYN_REGGAE_ORG, 67); go(120000);
-        CHECK(h1_silent(), "REGGAE ORG 3-note chord ends silent");
+        CHECK(h1_voices_active() == 2u && rms_db(0, 12000) > -32.0, "REGGAE ORG holds 2-note chord (vact=%u, rms=%.1f dB)", h1_voices_active(), rms_db(0, 12000));
+        off(SYN_REGGAE_ORG, 60); off(SYN_REGGAE_ORG, 64); go(120000);
+        CHECK(h1_silent(), "REGGAE ORG 2-note chord ends silent");
     }
+    CHECK(!strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 0), "VOICE") &&
+          !strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 1), "WAVE") &&
+          !strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 2), "DETUNE") &&
+          !strcmp(h1_src_name(MACH_SYNTH, SYN_DUB_CHORD, 3), "MORPH"), "DUB CHORD mach_dub knob labels");
     {
         /* DUB CHORD differs clearly from MIN7 STAB even dry (distinct wave & filter) */
         double e_diff = 0.0;
@@ -231,6 +239,45 @@ int main(void)
         if (vi >= 0) lv1 = eng_voice_level(vi);
         CHECK(lv0 > 0.5f && lv1 < lv0, "eng_voice_level decays during SYNTH release (%.3f -> %.3f)", (double)lv0, (double)lv1);
         eng_post(EV_PANIC, 0); go(22050);
+    }
+
+    /* Machine-swap default track level & +4.5 dB upward fader trim headroom (80 -> 100) */
+    {
+        double lv80, lv100;
+        h1_init(44118); go(2000);
+        CHECK(seq_live_pat(0)->trk[6].level == 74u, "T7 CYMBAL starts at 74 (%u)", seq_live_pat(0)->trk[6].level);
+        { SeqPat *p = seq_edit_pat(0); seq_track_set_inst(p, 6, MACH_SYNTH, SYN_DX_RHODES); seq_commit_pat(0); }
+        CHECK(seq_live_pat(0)->trk[6].level == 80u, "Swapping T7 CYMBAL->SYNTH sets healthy default level 80 (%u)", seq_live_pat(0)->trk[6].level);
+        nx = 0; keep = 1; on(SYN_DX_RHODES, 60, 100); go(12000); off(SYN_DX_RHODES, 60); keep = 0;
+        lv80 = rms_db(0, 12000); go(60000);
+        { SeqPat *p = seq_edit_pat(0); p->trk[6].level = 100u; seq_commit_pat(0); }
+        go(4000);
+        nx = 0; keep = 1; on(SYN_DX_RHODES, 60, 100); go(12000); off(SYN_DX_RHODES, 60); keep = 0;
+        lv100 = rms_db(0, 12000); go(60000);
+        CHECK(lv100 - lv80 > 4.2 && lv100 - lv80 < 4.8, "Fader 80->100 gives +4.5 dB trim headroom (%.2f dB)", lv100 - lv80);
+    }
+
+    /* SYNK_DUB lifecycle: SUS=0 auto-end, REL=100 EV_PANIC cut, and organ ROTOR FAST->OFF->SLOW spinup */
+    {
+        put(SYN_DUB_CHORD);
+        T()->strip.amp[2] = 0; T()->strip.amp[1] = 20; seq_commit_pat(0); go(500);
+        on(SYN_DUB_CHORD, 60, 100); go(60000);
+        CHECK(!h1_voices_active() && h1_silent(), "DUB CHORD SUS=0 auto-ends cleanly while held");
+        off(SYN_DUB_CHORD, 60); go(2000);
+
+        T()->strip.amp[2] = 80; T()->strip.amp[3] = 100; seq_commit_pat(0); go(500);
+        on(SYN_DUB_CHORD, 60, 100); go(4000);
+        eng_post(EV_PANIC, 0); go(22050);
+        CHECK(!h1_voices_active(), "DUB CHORD REL=100 cuts within 0.5s on EV_PANIC");
+        go(4096);
+        CHECK(h1_silent(), "DUB CHORD REL=100 settles silent after EV_PANIC");
+
+        put(SYN_GOSPEL);
+        on(SYN_GOSPEL, 60, 100); go(20000);
+        T()->strip.src[3] = 0; seq_commit_pat(0); go(32000);   /* FAST -> OFF: rwet drains & resets rsp[] */
+        T()->strip.src[3] = 50; seq_commit_pat(0); go(8000);  /* OFF -> SLOW: clean spin-up */
+        off(SYN_GOSPEL, 60); go(80000);
+        CHECK(h1_silent(), "GOSPEL ROTOR FAST->OFF->SLOW ends silent");
     }
 
     printf("v08_synth: %d checks, %d failed\n", checks, fails);

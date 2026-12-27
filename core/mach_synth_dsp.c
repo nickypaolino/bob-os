@@ -79,12 +79,43 @@ SMALL void syn_dsp_wheel_reset(int t, const gb_patch *p)
     uint32_t i;
     uint8_t *wp = (uint8_t *)&W[t & 7];
     for (i = 0; i < sizeof(W[0]); i++) wp[i] = 0u;
+    W[t & 7].am[0] = W[t & 7].am[1] = 1.0f;
+    wheel_params(p, t & 7);
+#if SYN_EXACT
     wheel_block(p, t & 7, 0.0f);
+#endif
 }
 
 SMALL void syn_dsp_wheel_block(int t, const gb_patch *p)
 {
     wheel_block(p, t & 7, 0.0f);
+}
+
+SMALL void syn_dsp_wheel_params(int t, const gb_patch *p)
+{
+    wheel_params(p, t & 7);
+}
+
+GB_HOT void syn_dsp_wheel_rotor(int t)
+{
+#if defined(WHEEL_FAST_SIN) && WHEEL_FAST_SIN
+    wheel_rotor_fast(t & 7);
+#else
+    (void)t;
+#endif
+}
+
+SMALL void syn_dsp_cache_fm(SynTrack *T)
+{
+    const gb_patch *p = &T->p;
+    float n = gb_time_ms((float)gb_ev(p, 5)) * (0.001f * GB_SR);
+    T->fm_r[0] = 1.0f;
+    T->fm_r[1] = fm_RATIO[gb_ev(p, 1)];
+    T->fm_r[2] = fm_RATIO[gb_ev(p, 2)];
+    T->fm_r[3] = fm_RATIO[gb_ev(p, 3)];
+    T->fm_idx_base = (float)gb_ev(p, 4);
+    T->fm_menv_k = n < 1.0f ? 0.0f : gb_exp2f(-6.6365f * (float)GB_BLOCK / n);
+    T->fm_fb_q = (int32_t)((float)gb_ev(p, 6) * (1.999f / 127.0f) * (4294967296.0f * 0.25f / 32767.0f));
 }
 
 SMALL void syn_dsp_poly_start(SynVoice *sv, const SynTrack *T, int fresh)
@@ -147,7 +178,6 @@ GB_HOT static void syn_render_poly(SynVoice *sv, const SynTrack *T, float *vb)
 {
     gb_voice *v = &sv->u.v;
     const gb_patch *p = &T->p;
-    const float *q = p->p;
     float eb[GB_BLOCK];
     int n;
     if (v->state == V_FREE) {
@@ -165,24 +195,61 @@ GB_HOT static void syn_render_poly(SynVoice *sv, const SynTrack *T, float *vb)
     }
     m.lfo = T->lfo;
     m.pitch = v->pitch + T->bend;
+#if SYN_EXACT
     m.dt = gb_minf(gb_note_hz(m.pitch) * GB_ISR, 0.45f);
+#else
+    if (m.pitch != sv->last_pitch) {
+        sv->last_pitch = m.pitch;
+        sv->last_dt = gb_minf(gb_note_hz(m.pitch) * GB_ISR, 0.45f);
+    }
+    m.dt = sv->last_dt;
+#endif
     m.cut0 = m.cut = 0.0f;
     m.shape = 64.0f;
 
+#if defined(FM_ALG4_ONLY) && FM_ALG4_ONLY
+    if (v->eng == ENG_FM) fm_render_fast(v, &m, T->fm_r, T->fm_idx_base, T->fm_menv_k, T->fm_fb_q, vb);
+    else wheel_render(v, p, &m, vb);
+#else
     if (v->eng == ENG_FM) fm_render(v, p, &m, vb);
     else wheel_render(v, p, &m, vb);
+#endif
 
+#if SYN_EXACT
     {
+        const float *q = p->p;
         float g = v->vel * v->pan_l;
         int la = gb_pv(q, SP_LAMP);
         if (la) g *= 1.0f - (0.5f * (T->lfo + 1.0f)) * (float)la * (1.0f / 127.0f);
         GB_UNROLL4
         for (n = 0; n < GB_BLOCK; n++) vb[n] *= eb[n] * g;
+        {
+            int dv = gb_pv(q, SP_DIST);
+            if (dv) syn_dist(vb, dv, &sv->dist_st);
+        }
     }
+#else
     {
-        int dv = gb_pv(q, SP_DIST);
-        if (dv) syn_dist(vb, dv, &sv->dist_st);
+        /* Zero Flash .rodata reads: lamp_f and dist_v are cached in SRAM SynTrack.
+         * Apply T->cal AFTER syn_dist() so leveling never alters distortion drive! */
+        float g = v->vel * v->pan_l;
+        if (T->lamp_f > 0.0f) g *= 1.0f - (0.5f * (T->lfo + 1.0f)) * T->lamp_f;
+        if (T->dist_v) {
+            GB_UNROLL4
+            for (n = 0; n < GB_BLOCK; n++) vb[n] *= eb[n] * g;
+            syn_dist(vb, (int)T->dist_v, &sv->dist_st);
+            {
+                float cal = T->cal;
+                GB_UNROLL4
+                for (n = 0; n < GB_BLOCK; n++) vb[n] *= cal;
+            }
+        } else {
+            g *= T->cal;
+            GB_UNROLL4
+            for (n = 0; n < GB_BLOCK; n++) vb[n] *= eb[n] * g;
+        }
     }
+#endif
     if (v->eg == EG_IDLE) v->state = V_FREE;
 }
 
@@ -198,6 +265,7 @@ GB_HOT void syn_render(Voice *v, const Blk *b, f32 *out, int n)
         sv->last_out = 0.0f;
         sv->active = 0u;
         if (sv->kind <= SYNK_WHEEL) sv->u.v.state = V_FREE;
+        else if (sv->kind == SYNK_DUB) sv->u.dv.stage = 0u;
         else sv->u.fv.stage = 0u;
         syn_voice_end(v);
         return;

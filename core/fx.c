@@ -36,7 +36,7 @@ static uint16_t rmb_zeros;                       /* ticks in a row that left onl
 /* ---- 5. Master GLUE (RMS Comp + SC HPF + Monotonic Warmth, parallel wet) + Master DC --- */
 static f32 glue_rms, glue_gr = 1.0f, glue_amt_s, glue_in_env;
 static f32 glue_ka, glue_kr_fast, glue_kr_slow;
-static f32 glue_hp_l, glue_hp_r, glue_hp_k;
+static f32 glue_hp_l[2], glue_hp_r[2], glue_hp_k;
 static uint8_t glue_hpf_c = 0xFFu;
 static DcBlock master_dc_l, master_dc_r;
 
@@ -233,7 +233,7 @@ H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv, int synced)
 f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced)
 {
     f32 a = sat(amount);
-    f32 depth = a * (1.6f - 0.6f * a) * 0.97f;
+    f32 depth = a * (1.6f - 0.6f * a) * 0.937f;
     return 1.0f - pump_env_eval(ph, clampf(length, 0.10f, 1.0f), shape & 3, synced) * depth;
 }
 
@@ -261,7 +261,7 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
         f32 env = ph < 1.0f ? pump_env_eval(ph, span, crv, synced) : 0.0f;
         gs += (1.0f - env - gs) * kg;            /* 1.5 ms slew: no clicks */
         mix += (mix_to - mix) * kg;
-        wg = 1.0f - mix * (1.6f - 0.6f * mix) * 0.97f * (1.0f - gs);
+        wg = 1.0f - mix * (1.6f - 0.6f * mix) * 0.937f * (1.0f - gs);
         l[n] *= wg;
         r[n] *= wg;
         sc_g_blk[n] = wg;
@@ -306,7 +306,7 @@ void fx_init(f32 sr)
     glue_gr = 1.0f;
     glue_amt_s = 0.0f;
     glue_in_env = 0.0f;
-    glue_hp_l = glue_hp_r = glue_hp_k = 0.0f;
+    glue_hp_l[0] = glue_hp_l[1] = glue_hp_r[0] = glue_hp_r[1] = glue_hp_k = 0.0f;
     glue_hpf_c = 0xFFu;
     glue_ka = onepole_k(0.012f, SRf);
     glue_kr_fast = onepole_k(0.055f, SRf);
@@ -363,7 +363,7 @@ static __attribute__((noinline)) H1_RAM_DSP void rmb_clear(void)
     rmb_zeros = 0u;
 }
 
-#define RMB_OUT 6.5f                             /* 70 is where Nick likes it (50 of the 9.0 before), 100 is 3 dB over that */
+#define RMB_OUT 9.2f                             /* calibrated to +2..3.5 dB punchier BS.1770 mix (+3 dB over kick at 100) */
 /* spk: 0, or where the speaker's low sounds go: it cannot play these, and makes their harmonics as it does a kick's */
 H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, f32 *spk, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
 {
@@ -488,7 +488,7 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
         f32 kr_fast = glue_kr_fast > 0.0f ? glue_kr_fast : onepole_k(0.055f, SRf);
         f32 kr_slow = glue_kr_slow > 0.0f ? glue_kr_slow : onepole_k(0.210f, SRf);
         f32 rms = glue_rms, gr = glue_gr;
-        f32 hpl = glue_hp_l, hpr = glue_hp_r, hpk = glue_hp_k;
+        f32 hpl0 = glue_hp_l[0], hpl1 = glue_hp_l[1], hpr0 = glue_hp_r[0], hpr1 = glue_hp_r[1], hpk = glue_hp_k;
         for (n = 0; n < CTRL; n++) {
             f32 xl = l[n], xr = r[n];
             f32 dl = xl, dr = xr, p, am;
@@ -496,8 +496,11 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
             am = maxf(absf(xl), absf(xr));
             if (am > in_pk) in_pk = am;
             if (hi > 0u) {
-                hpl += (xl - hpl) * hpk; dl = xl - hpl;
-                hpr += (xr - hpr) * hpk; dr = xr - hpr;
+                /* 2-pole (12 dB/oct) SC HPF so sub-bass RUMBLE never pumps the whole mix */
+                hpl0 += (xl - hpl0) * hpk; dl = xl - hpl0;
+                hpl1 += (dl - hpl1) * hpk; dl = dl - hpl1;
+                hpr0 += (xr - hpr0) * hpk; dr = xr - hpr0;
+                hpr1 += (dr - hpr1) * hpk; dr = dr - hpr1;
             }
             p = 0.5f * (dl * dl + dr * dr);
             glue_amt_s += (tgt - glue_amt_s) * 0.004f;
@@ -508,8 +511,8 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
 
             if ((n & 3) == 0) {
                 env = sqrtfx(rms);
-                /* P2-13: calibrated for real mix RMS (-12.4..-26 dBFS) so GLUE & SC HPF work on factory patterns */
-                thr = 0.24f - 0.19f * glue_amt_s;
+                /* Calibrated for balanced BS.1770 mix bus (-16..-13 LUFS) */
+                thr = 0.28f - 0.20f * glue_amt_s;
                 slope = 0.50f + 0.25f * glue_amt_s;       /* 2:1 -> 4:1 ratio */
                 g_tgt = (env > thr && thr > 0.01f) ? exp2fx(-slope * log2fx(env / thr)) : 1.0f;
                 gr += (g_tgt - gr) * 0.14f;
@@ -524,13 +527,16 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
             l[n] = lerpf(xl, wl, glue_amt_s);
             r[n] = lerpf(xr, wr, glue_amt_s);
         }
-        glue_hp_l = hpl;
-        glue_hp_r = hpr;
+        glue_hp_l[0] = absf(hpl0) < 1.0e-12f ? 0.0f : hpl0;
+        glue_hp_l[1] = absf(hpl1) < 1.0e-12f ? 0.0f : hpl1;
+        glue_hp_r[0] = absf(hpr0) < 1.0e-12f ? 0.0f : hpr0;
+        glue_hp_r[1] = absf(hpr1) < 1.0e-12f ? 0.0f : hpr1;
         glue_rms = rms;
         glue_gr = gr;
         if (tgt <= 0.0f && glue_amt_s < 0.0005f) {
             glue_amt_s = 0.0f;
             glue_gr = 1.0f;
+            glue_hp_l[0] = glue_hp_l[1] = glue_hp_r[0] = glue_hp_r[1] = 0.0f;
         }
     } else {
         for (n = 0; n < CTRL; n++) {
@@ -539,6 +545,7 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
         }
         glue_amt_s = 0.0f;
         glue_gr = 1.0f;
+        glue_hp_l[0] = glue_hp_l[1] = glue_hp_r[0] = glue_hp_r[1] = 0.0f;
     }
     {
         f32 itgt = clampf(in_pk * 1.45f, 0.0f, 1.0f);

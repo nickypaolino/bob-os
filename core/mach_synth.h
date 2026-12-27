@@ -40,6 +40,8 @@ const char *syn_knob_name(int algo, int k);
 const char *syn_src_text(int algo, int k, int v);
 int syn_src_turn(int algo, int k, int v, int d);
 int syn_is_poly(int algo);
+int syn_poly_cap(int algo);
+int syn_core0(int algo);
 int syn_is_stepped(int algo, int k);
 uint8_t syn_cost(int algo);
 void syn_strip(TrackStrip *ts, int algo);
