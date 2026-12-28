@@ -316,7 +316,17 @@ static void c_options(const char *path, int no_flash, int save, int headless)
     (void)path; (void)no_flash; (void)save; (void)headless;
 }
 static int c_boot_options(int fail, const char *reason, int stage) { (void)fail; (void)reason; (void)stage; return 1; }
-static void c_midi_send(uint8_t status, uint8_t d1, uint8_t d2);
+#define MO_RING 64u
+static uint32_t mo_q[MO_RING];
+static volatile uint32_t mo_w, mo_r;
+static void c_midi_send(uint8_t status, uint8_t d1, uint8_t d2)
+{
+    uint32_t cin = status >= 0xF8u ? 0x0Fu : (uint32_t)(status >> 4);
+    uint32_t w = mo_w, nx = (w + 1u) & (MO_RING - 1u);
+    if (nx == mo_r) return;
+    mo_q[w] = cin | ((uint32_t)status << 8) | ((uint32_t)d1 << 16) | ((uint32_t)d2 << 24);
+    mo_w = nx;
+}
 static void c_init(int demo)
 {
     uint32_t i, r, c;
@@ -388,17 +398,6 @@ static int c_midi_in(uint32_t pkt)
     if (cin >= 0x8u && cin <= 0xEu)
         h1_midi((uint8_t)(pkt >> 8), (uint8_t)(pkt >> 16), (uint8_t)(pkt >> 24));
     return 1;
-}
-#define MO_RING 64u
-static uint32_t mo_q[MO_RING];
-static volatile uint32_t mo_w, mo_r;
-static void c_midi_send(uint8_t status, uint8_t d1, uint8_t d2)
-{
-    uint32_t cin = status >= 0xF8u ? 0x0Fu : (uint32_t)(status >> 4);
-    uint32_t w = mo_w, nx = (w + 1u) & (MO_RING - 1u);
-    if (nx == mo_r) return;
-    mo_q[w] = cin | ((uint32_t)status << 8) | ((uint32_t)d1 << 16) | ((uint32_t)d2 << 24);
-    mo_w = nx;
 }
 static int c_midi_out_take(uint32_t *pkt)
 {
