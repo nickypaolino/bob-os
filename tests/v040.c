@@ -56,7 +56,7 @@ int main(void)
     CHECK(h1_volume_cap() == 500, "MAX VOL 50%");
     CHECK(KEYVEL[7] == 16, "KEY VEL lowest step is 16");
     tap(H1_BTN_HOME); go(100);
-    tap(H1_BTN_ARP); tap(H1_BTN_ARP);            /* KEYS: ROOT | SCALE | TRANSP | KEY VEL (ARP | KEYS 2-pill in V08) */
+    tap(H1_BTN_ARP);                             /* KEYS: ROOT | SCALE | TRANSP | KEY VEL (KEYS | ARP 2-pill up front) */
     {
         int k;
         for (k = 0; k < 4; k++) { h1_encoder(H1_ENC_K4, -1); go(150); }       /* KEYS K4: left lowers 127 -> 64 */

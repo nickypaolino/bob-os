@@ -85,7 +85,7 @@ int main(void)
     CHECK((all & 0x11) == 0x11, "D plays kick and bass (%02x)", all);
     /* EDIT + BK on every page: a tap mutes and unmutes, a hold solos, one track at a time */
     for (pg = 0; pg < 13; pg++) {
-        static const char *const NM[13] = {"HOME", "FLTR", "AMP", "LFO", "ARP", "KEYS", "PUMP", "MASTER", "SPACE", "FILTER", "SEL", "SEQ", "GLO"};
+        static const char *const NM[13] = {"HOME", "FLTR", "AMP", "LFO", "KEYS", "ARP", "PUMP", "MASTER", "SPACE", "FILTER", "SEL", "SEQ", "GLO"};
         const int hear = pg == 0 || pg == 9 || pg >= 10;      /* the others: by their mutes and solos, which these three prove */
         int m;
         start(3); btn(H1_BTN_HOME); heard(300);
@@ -177,12 +177,14 @@ int main(void)
         btn(H1_BTN_HOME); CHECK(st.chromatic, "and on HOME it still is"); mute(4); CHECK(!seq_live_pat(3)->trk[4].mute, "a note, no mute");
         key(BK[10]); CHECK(!st.chromatic, "CHRM OFF");
     }
-    /* REC: HOME ends it; on a page opened from SEQ its button does */
-    for (i = 1; i < 3; i++) {
-        start(3); btn(H1_BTN_SEQ); for (pg = 0; pg < i; pg++) btn(H1_BTN_REC);
-        CHECK(ui_seq_rec() == i, "REC %d", i); btn(H1_BTN_ARP); CHECK(h1_button_leds() >> H1_BTN_REC & 1u || i == 2, "its light is on on ARP");
-        btn(H1_BTN_REC); CHECK(!ui_seq_rec() && !(h1_button_leds() >> H1_BTN_REC & 1u), "REC ends it there (%d)", ui_seq_rec());
-        btn(H1_BTN_SEQ); for (pg = 0; pg < i; pg++) btn(H1_BTN_REC); btn(H1_BTN_HOME); btn(H1_BTN_SEQ); CHECK(!ui_seq_rec(), "HOME ends it (%d)", ui_seq_rec());
+    /* 1-tap REC: stays active across HOME and pages; 2nd REC tap ends it cleanly anywhere */
+    {
+        start(3); btn(H1_BTN_HOME); btn(H1_BTN_REC);
+        CHECK(ui_seq_rec() == 2, "1-tap REC on HOME starts LIVE REC (%d)", ui_seq_rec());
+        btn(H1_BTN_ARP); CHECK(ui_seq_rec() == 2, "LIVE REC stays on KEYS/ARP (%d)", ui_seq_rec());
+        btn(H1_BTN_REC); CHECK(!ui_seq_rec() && !(h1_button_leds() >> H1_BTN_REC & 1u), "2nd REC tap ends it there (%d)", ui_seq_rec());
+        btn(H1_BTN_SEQ); btn(H1_BTN_REC); btn(H1_BTN_HOME); CHECK(ui_seq_rec() == 2, "HOME keeps LIVE REC active (%d)", ui_seq_rec());
+        btn(H1_BTN_REC); CHECK(!ui_seq_rec(), "REC on HOME ends it (%d)", ui_seq_rec());
     }
     /* RUMBLE is heard with the 303 playing (it is 3 dB louder since 6c542c2), not only by itself */
     for (i = 0; i < 2; i++) {
@@ -222,7 +224,7 @@ int main(void)
     {
         static const int PG[6] = {H1_BTN_ENV, H1_BTN_LFO, H1_BTN_FX, H1_BTN_GLO, H1_BTN_ARP, H1_BTN_SEL};
         for (i = 0; i < 6; i++) {
-            start(3); btn(H1_BTN_SEQ); key(BK[4]); key(BK[10]); btn(H1_BTN_REC); btn(H1_BTN_REC); heard(100);
+            start(3); btn(H1_BTN_SEQ); key(BK[4]); key(BK[10]); btn(H1_BTN_REC); heard(100);
             CHECK(ui_seq_rec() == 2, "LIVE REC is on (%d)", ui_seq_rec()); btn(PG[i]); btn(H1_BTN_PLAY); heard(200);
             CHECK(!seq_playing() && !ui_seq_rec(), "STOP on page %d ends LIVE REC (plays %d, rec %d)", i, seq_playing(), ui_seq_rec());
         }

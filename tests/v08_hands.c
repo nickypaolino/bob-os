@@ -345,13 +345,14 @@ int main(void)
         }
         CHECK(was > -110.0 && now > was - 6.0, "RUMBLE goes on after a mute of 25 ms (%.1f, without it %.1f)", now, was);
     }
-    /* LIVE REC ends with STOP and with HOME */
+    /* 1-tap LIVE REC stays active across HOME, and ends cleanly with STOP or 2nd REC tap */
     for (i = 0; i < 2; i++) {
-        boot(3); btn(H1_BTN_REC); btn(H1_BTN_REC); btn(H1_BTN_PLAY); go(300);
-        CHECK(ui_seq_rec() == 2, "REC twice, PLAY: LIVE REC (%d)", ui_seq_rec());
-        if (i) { btn(H1_BTN_HOME); btn(H1_BTN_SEQ); } else { btn(H1_BTN_PLAY); btn(H1_BTN_PLAY); }
+        boot(3); btn(H1_BTN_REC); btn(H1_BTN_PLAY); go(300);
+        CHECK(ui_seq_rec() == 2, "1-tap REC + PLAY: LIVE REC (%d)", ui_seq_rec());
+        if (i) { btn(H1_BTN_HOME); CHECK(ui_seq_rec() == 2, "HOME keeps LIVE REC active"); btn(H1_BTN_REC); btn(H1_BTN_SEQ); }
+        else   { btn(H1_BTN_PLAY); btn(H1_BTN_PLAY); }
         n = seq_live_pat(3)->step_used; key(BK[4]); go(100);
-        CHECK(seq_playing() && !ui_seq_rec() && seq_live_pat(3)->step_used == n, "after %s BK5 picks T5 and writes nothing (%d, was %d)", i ? "HOME" : "STOP", seq_live_pat(3)->step_used, n);
+        CHECK(seq_playing() && !ui_seq_rec() && seq_live_pat(3)->step_used == n, "after %s BK5 picks T5 and writes nothing (%d, was %d)", i ? "REC OFF" : "STOP", seq_live_pat(3)->step_used, n);
     }
     /* with nothing sounding a song is written at once */
     boot(3); h1_song_io(rd, wr, buf); writes = 0; btn(H1_BTN_SAVE); h1_button(H1_BTN_SAVE, 1); go(3100); h1_button(H1_BTN_SAVE, 0); h1_song_poll(1);

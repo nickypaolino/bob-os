@@ -87,6 +87,14 @@ typedef struct SeqLockEntry {
 } SeqLockEntry;              /* 12 bytes exact */
 
 #define SQ_TB3PO_NSCALES 6
+#define SQ_TB3PO_NSTYLES 4
+
+enum {
+    TB3PO_STYLE_ACID = 0,
+    TB3PO_STYLE_TECHNO = 1,
+    TB3PO_STYLE_FUNK = 2,
+    TB3PO_STYLE_SUB = 3
+};
 
 typedef struct SeqTb3po {
     uint8_t  density;        /* 0..100 % */
@@ -206,7 +214,11 @@ void                seq_seed_rng(uint32_t seed);
 
 /* TB-3PO bassline generator (per-pattern, per-track) */
 extern const char *const TB3PO_SCALE_NAMES[SQ_TB3PO_NSCALES];
+extern const char *const TB3PO_STYLE_NAMES[SQ_TB3PO_NSTYLES];
 const SeqTb3po *seq_tb3po_get(uint8_t pat_idx, uint8_t trk);
+uint8_t         seq_tb3po_get_style(uint8_t pat_idx, uint8_t trk);
+void            seq_tb3po_set_style(uint8_t pat_idx, uint8_t trk, uint8_t style);
+void            seq_tb3po_sync_global_key(uint8_t root, uint8_t gscale);
 uint32_t        seq_tb3po_get_rng(uint8_t pat_idx, uint8_t trk);
 void            seq_tb3po_set_cfg(uint8_t pat_idx, uint8_t trk, const SeqTb3po *cfg, uint32_t rng);
 void            seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk);

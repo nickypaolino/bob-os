@@ -1489,6 +1489,9 @@ static void handle(uint32_t e)
     case EV_INST:
         if (a < NINST) cur_i = a;
         break;
+    case EV_TRK_LOCK:
+        eng_trk_lock((a >> 12) & 7, (a >> 8) & 15, a & 0xFF);
+        break;
     default: break;
     }
 }

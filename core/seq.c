@@ -38,9 +38,11 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
 };
 
 /* 5-slot atomic pattern pool + undo + TB-3PO per-(pat,trk) state */
+const char *const TB3PO_STYLE_NAMES[SQ_TB3PO_NSTYLES] = {"ACID", "TECHNO", "FUNK", "SUB"};
 static SeqPat      pat_pool[SQ_NPAT + 1] H1_POOL;
 static SeqPat      undo_pat H1_POOL;
 static tb3po_cfg_t tb3po_ui[SQ_NPAT][SQ_NTRK];
+static uint8_t     tb3po_style[SQ_NPAT][SQ_NTRK];
 static uint32_t    tb3po_rng[SQ_NPAT][SQ_NTRK];
 static SeqChain chain_buf[2];
 static SeqChain chain_work;
@@ -53,7 +55,7 @@ static volatile uint8_t pending_slot;
 static volatile uint8_t chain_active;
 static volatile uint8_t chain_pending;
 static uint8_t    undo_idx, undo_valid;
-static uint8_t    tb_undo_valid, tb_undo_pat, tb_undo_trk;
+static uint8_t    tb_undo_valid, tb_undo_pat, tb_undo_trk, tb_undo_style;
 static tb3po_cfg_t tb_undo_cfg;
 static uint32_t   tb_undo_rng;
 static uint32_t edit_gen;
@@ -385,8 +387,15 @@ SMALL void seq_init(void)
 
     for (p = 0; p < SQ_NPAT; p++)
         for (t = 0; t < SQ_NTRK; t++) {
+            static const uint8_t G2TB[8] = {0u, 5u, 0u, 5u, 3u, 3u, 4u, 5u};
             tb3po_defaults(&tb3po_ui[p][t], 0xBEEFu);
-            tb3po_rng[p][t] = 0u;
+            tb3po_ui[p][t].density = 50u;
+            tb3po_ui[p][t].accent  = 38u;
+            tb3po_ui[p][t].slide   = 32u;
+            tb3po_ui[p][t].root    = (uint8_t)(st.keys[0] % 12u);
+            tb3po_ui[p][t].scale   = G2TB[st.keys[1] < 8u ? st.keys[1] : 0u];
+            tb3po_style[p][t]      = TB3PO_STYLE_ACID;
+            tb3po_rng[p][t]        = 0u;
         }
 
     zero_bytes(&chain_work, (uint32_t)sizeof(chain_work));
@@ -733,6 +742,32 @@ SMALL const SeqTb3po *seq_tb3po_get(uint8_t pat_idx, uint8_t trk)
     return (const SeqTb3po *)&tb3po_ui[pat_idx][trk];
 }
 
+SMALL uint8_t seq_tb3po_get_style(uint8_t pat_idx, uint8_t trk)
+{
+    if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return 0u;
+    return (uint8_t)(tb3po_style[pat_idx][trk] % SQ_TB3PO_NSTYLES);
+}
+
+SMALL void seq_tb3po_set_style(uint8_t pat_idx, uint8_t trk, uint8_t style)
+{
+    if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
+    tb3po_style[pat_idx][trk] = (uint8_t)iclamp(style, 0, SQ_TB3PO_NSTYLES - 1);
+}
+
+SMALL void seq_tb3po_sync_global_key(uint8_t root, uint8_t gscale)
+{
+    static const uint8_t G2TB[8] = {0u, 5u, 0u, 5u, 3u, 3u, 4u, 5u};
+    uint8_t r = (uint8_t)(root % 12u);
+    uint8_t sc = G2TB[gscale < 8u ? gscale : 0u];
+    int p, t;
+    for (p = 0; p < SQ_NPAT; p++)
+        for (t = 0; t < SQ_NTRK; t++) {
+            tb3po_ui[p][t].root = r;
+            if (gscale != 0u)
+                tb3po_ui[p][t].scale = sc;
+        }
+}
+
 SMALL uint32_t seq_tb3po_get_rng(uint8_t pat_idx, uint8_t trk)
 {
     if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return 0u;
@@ -756,7 +791,79 @@ SMALL void seq_tb3po_set_cfg(uint8_t pat_idx, uint8_t trk, const SeqTb3po *cfg, 
     tb3po_rng[pat_idx][trk] = rng;
 }
 
-SMALL static void tb3po_apply_part(SeqPat *pat, uint8_t trk, const tb3po_part_t *b)
+/* Groove-weighted step order per style (0 = highest priority anchor, 15 = fills last at 100% DENS) */
+static const uint8_t TB_GROOVE_ORD[SQ_TB3PO_NSTYLES][16] = {
+    /* ACID:   Beat 1, 1-a, 2-&, 3-&, 4, 4-&, offbeats & syncopated 16ths */
+    {0, 3, 6, 10, 12, 14, 2, 7, 9, 15, 4, 11, 1, 8, 5, 13},
+    /* TECHNO: Beat 1 + 4 offbeats (1-&, 2-&, 3-&, 4-&) + rolling a-16th gallop; 2/3/4 downbeats last */
+    {0, 2, 6, 10, 14, 3, 7, 11, 15, 1, 5, 9, 13, 8, 4, 12},
+    /* FUNK:   Slap 1, 1-a, 2-&, 3-e pocket, 4, 4-a pickup, bouncy funk syncopations */
+    {0, 3, 6, 9, 12, 15, 10, 4, 7, 2, 14, 11, 8, 13, 1, 5},
+    /* SUB:    Tresillo 3-3-2 spacious 808/UK-bass boom (1, 2-&, 3-&, 4-&, 1-a, 4) */
+    {0, 6, 10, 14, 3, 12, 8, 7, 15, 4, 2, 11, 9, 13, 1, 5}
+};
+
+SMALL static void tb_roll_role(uint32_t *r, const tb3po_cfg_t *g, const scale_t *sc,
+                               uint8_t style, int pos, int range,
+                               int *out_deg, int *out_oct, uint8_t *out_tens)
+{
+    int d_third  = (sc->len == 5) ? 1 : 2;
+    int d_fourth = (sc->len == 5) ? 2 : 3;
+    int d_fifth  = (sc->len == 5) ? 3 : 4;
+    int d_color  = (g->scale == 1u) ? 1 : ((sc->len == 5) ? 2 : 5);
+    int d_sev    = (int)sc->len - 1;
+    uint32_t u   = rng_u32(r) % 100u;
+    uint32_t uo  = rng_u32(r) % 100u;
+    int deg = 0, oct = 0;
+    uint8_t tens = 0u;
+
+    if (pos == 0) {
+        /* Beat 1 tonal anchor: low Root 90%, low 5th 10% */
+        deg = (u < 90u) ? 0 : d_fifth;
+        oct = 0;
+    } else if (pos == 4) {
+        /* Beat 2 anchor: consonant Root / 5th / 7th only */
+        deg = (u < 64u) ? 0 : ((u < 84u) ? d_fifth : d_sev);
+        if (range > 1 && (style == TB3PO_STYLE_ACID || style == TB3PO_STYLE_FUNK) && uo < 18u)
+            oct = 1;
+    } else {
+        if (style == TB3PO_STYLE_TECHNO) {
+            if (u < 58u)      deg = 0;
+            else if (u < 76u) { deg = d_color; tens = 1u; }
+            else if (u < 90u) deg = d_fifth;
+            else              deg = d_third;
+            if (range > 1 && uo < 22u) oct = (range > 2 && uo < 6u) ? 2 : 1;
+        } else if (style == TB3PO_STYLE_FUNK) {
+            if (u < 38u)      deg = 0;
+            else if (u < 60u) { deg = d_sev; tens = 1u; }
+            else if (u < 78u) deg = d_fifth;
+            else if (u < 90u) deg = d_third;
+            else              { deg = d_fourth; tens = 1u; }
+            if (range > 1 && uo < ((pos & 3) == 2 ? 42u : 26u))
+                oct = (range > 2 && uo < 8u) ? 2 : 1;
+        } else if (style == TB3PO_STYLE_SUB) {
+            if (u < 68u)      deg = 0;
+            else if (u < 84u) deg = d_fifth;
+            else if (u < 94u) { deg = d_sev; tens = 1u; }
+            else              deg = d_third;
+            if (range > 1 && pos >= 6 && uo < 16u) oct = 1;
+        } else {
+            /* ACID: strong root pedal + octave pops + 5th/b7 + Phrygian/minor bite */
+            if (u < 45u)      deg = 0;
+            else if (u < 62u) deg = d_fifth;
+            else if (u < 76u) { deg = d_sev; tens = 1u; }
+            else if (u < 88u) deg = d_third;
+            else              { deg = d_color; tens = 1u; }
+            if (range > 1 && uo < (deg == 0 ? 40u : 26u))
+                oct = (range > 2 && uo < 10u) ? 2 : 1;
+        }
+    }
+    *out_deg = tb_clampi(deg, 0, (int)sc->len - 1);
+    *out_oct = tb_clampi(oct, 0, range - 1);
+    *out_tens = tens;
+}
+
+SMALL static void tb3po_apply_part_styled(SeqPat *pat, uint8_t trk, const tb3po_part_t *b, uint8_t style)
 {
     int s, len;
     if (!pat || trk >= SQ_NTRK) return;
@@ -769,17 +876,28 @@ SMALL static void tb3po_apply_part(SeqPat *pat, uint8_t trk, const tb3po_part_t 
     }
     for (s = 0; s < len; s++) {
         int prev = (s + len - 1) % len;
-        int sl_in = (b->step[prev].flags & TB3PO_SLIDE) != 0u && tb3po_gate(&b->step[prev]) != TB3PO_REST;
+        int nx   = (s + 1) % len;
+        int nx2  = (s + 2) % len;
+        int sl_in  = (b->step[prev].flags & TB3PO_SLIDE) != 0u && tb3po_gate(&b->step[prev]) != TB3PO_REST;
+        int sl_out = (b->step[s].flags & TB3PO_SLIDE) != 0u && tb3po_gate(&b->step[nx]) != TB3PO_REST;
         int acc = (b->step[s].flags & TB3PO_ACCENT) != 0u;
+        uint8_t glen = 4u;
         SeqStep *stp;
         if (tb3po_gate(&b->step[s]) == TB3PO_REST) continue;
         stp = seq_step_get_mut(pat, trk, (uint8_t)s);
         if (!stp) continue;
+        if (sl_out) {
+            glen = 5u; /* 1.25-step overlap guarantees true legato glide across all 37 basses */
+        } else if (style == TB3PO_STYLE_SUB && tb3po_gate(&b->step[nx]) == TB3PO_REST) {
+            glen = (tb3po_gate(&b->step[nx2]) == TB3PO_REST) ? 10u : 7u; /* deep booming sub sustain into rests */
+        } else if (style == TB3PO_STYLE_FUNK && !acc) {
+            glen = 3u; /* snappy staccato funk pocket */
+        }
         stp->flags = (uint8_t)(SQF_NOTE | (acc ? SQF_ACC : 0u) | (sl_in ? SQF_SLIDE : 0u));
         stp->notes[1] = stp->notes[2] = stp->notes[3] = 0;
         stp->notes[0] = (uint8_t)(iclamp((int)b->step[s].note, 0, 127) + 1);
-        stp->vel = acc ? 127u : 96u;
-        stp->len = 4u;
+        stp->vel = acc ? 127u : 98u;
+        stp->len = glen;
         stp->cond = SQC_ALWAYS;
     }
 }
@@ -789,10 +907,14 @@ SMALL void seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
     tb3po_part_t b;
     const tb3po_cfg_t *g;
     const scale_t *sc;
+    uint8_t ord[16], prio[16];
     uint32_t gate_u[SQ_NSTEP];
-    uint8_t nt[SQ_NSTEP], acc_th[SQ_NSTEP], sl_th[SQ_NSTEP];
+    uint8_t nt[SQ_NSTEP], raw_acc[SQ_NSTEP], raw_sl[SQ_NSTEP], hi_oct[SQ_NSTEP], tens[SQ_NSTEP];
+    int m_deg[8], m_oct[8];
+    uint8_t m_tens[8];
+    uint8_t style;
     uint32_t r;
-    int i, j, len, target;
+    int i, j, len, range, target;
     if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
     len = pat->trk[trk].len ? (int)pat->trk[trk].len : 16;
     len = iclamp(len, 1, SQ_NSTEP);
@@ -800,47 +922,88 @@ SMALL void seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
     b.len = (uint8_t)len;
     b.gen = tb3po_ui[pat_idx][trk];
     g = &b.gen;
+    style = (uint8_t)(tb3po_style[pat_idx][trk] % SQ_TB3PO_NSTYLES);
     sc = &SCALES[g->scale < TB3PO_NSCALES ? g->scale : 0u];
-    r = g->seed ? g->seed : 1u;
-    /* Decoupled per-step PRNG draws + ranked 0..len-1 gate thresholds:
-     * every DENS notch adds/removes an actual note without scrambling existing pitches! */
-    for (i = 0; i < len; i++) {
-        int deg, oct;
-        gate_u[i] = rng_u32(&r);
-        if (i == 0) gate_u[i] >>= 1;
-        deg = (i % 4 == 0 && tb3po_rng_f(&r) < 0.35f)
-            ? 0
-            : roll_degree(&r, sc);
-        oct = roll_oct(&r, tb_clampi(g->oct_range, 1, 3));
-        nt[i] = note_of(g, deg, oct);
-        acc_th[i] = (uint8_t)(((rng_u32(&r) & 0xFFFFu) * 100u) >> 16);
-        sl_th[i]  = (uint8_t)(((rng_u32(&r) & 0xFFFFu) * 100u) >> 16);
+    range = tb_clampi(g->oct_range, 1, 3);
+    r = (g->seed ? g->seed : 1u) ^ ((uint32_t)style * 0x45D9F3Bu);
+
+    /* 1. Groove-weighted 16-step priority skeleton with seed pair variation (never clumps, Beat 1 stays anchor) */
+    for (i = 0; i < 16; i++) ord[i] = TB_GROOVE_ORD[style][i];
+    for (i = 1; i + 1 < 16; i += 2) {
+        if (rng_u32(&r) & 1u) {
+            uint8_t tmp = ord[i];
+            ord[i] = ord[i + 1];
+            ord[i + 1] = tmp;
+        }
     }
+    for (i = 0; i < 16; i++) prio[ord[i] & 15u] = (uint8_t)i;
+
+    /* 2. Roll 8-step musical hook motif (steps 0..7) so second half (steps 8..12) answers it like a real riff */
+    for (i = 0; i < 8; i++)
+        tb_roll_role(&r, g, sc, style, i, range, &m_deg[i], &m_oct[i], &m_tens[i]);
+
+    /* 3. Populate decoupled per-step gates, motif + bar-end turnaround pitches (steps 13..15), and phrasing draws */
+    for (i = 0; i < len; i++) {
+        int pos = i & 15, deg, oct;
+        uint8_t tn;
+        gate_u[i] = ((uint32_t)prio[pos] << 8) | (uint32_t)i;
+        if (pos < 13 && i < 16) {
+            deg = m_deg[pos & 7];
+            oct = m_oct[pos & 7];
+            tn  = m_tens[pos & 7];
+        } else if (pos < 12) {
+            deg = m_deg[pos & 7];
+            oct = m_oct[pos & 7];
+            tn  = m_tens[pos & 7];
+        } else {
+            /* Bar-end turnaround (steps 13..15): fresh tension/octave pickup resolving back into Beat 1 */
+            tb_roll_role(&r, g, sc, style, (pos & 3) ? pos : 3, range, &deg, &oct, &tn);
+        }
+        nt[i]      = note_of(g, deg, oct);
+        hi_oct[i]  = (uint8_t)(oct > 0);
+        tens[i]    = tn;
+        raw_acc[i] = (uint8_t)(((rng_u32(&r) & 0xFFFFu) * 100u) >> 16);
+        raw_sl[i]  = (uint8_t)(((rng_u32(&r) & 0xFFFFu) * 100u) >> 16);
+    }
+
     target = ((int)g->density * len + 50) / 100;
     if (g->density > 0u && target == 0) target = 1;
     if (target > len) target = len;
     for (i = 0; i < len; i++) {
         int rank = 0;
         for (j = 0; j < len; j++)
-            if (gate_u[j] < gate_u[i] || (gate_u[j] == gate_u[i] && j < i))
+            if (gate_u[j] < gate_u[i])
                 rank++;
         b.step[i].note = nt[i];
-        if (rank < target) {
-            uint8_t fl = TB3PO_NOTE;
-            if (acc_th[i] < g->accent) fl |= TB3PO_ACCENT;
-            if (sl_th[i]  < g->slide)  fl = (uint8_t)((fl | TB3PO_SLIDE) & ~TB3PO_ACCENT);
-            b.step[i].flags = fl;
-        } else {
-            b.step[i].flags = TB3PO_REST;
-        }
+        b.step[i].flags = (rank < target) ? TB3PO_NOTE : TB3PO_REST;
     }
+
+    /* 4. Phrase-linked Accents & Slides: slides target real pitch/octave intervals; accents hit syncopations */
     for (i = 0; i < len; i++) {
-        if ((b.step[i].flags & TB3PO_SLIDE) &&
-            tb3po_gate(&b.step[(i + 1) % len]) == TB3PO_REST)
-            b.step[i].flags &= (uint8_t)~TB3PO_SLIDE;
+        int nx = (i + 1) % len;
+        int acc_th, sl_th;
+        uint8_t fl = TB3PO_NOTE;
+        if (tb3po_gate(&b.step[i]) == TB3PO_REST) continue;
+        acc_th = (int)raw_acc[i];
+        if (((i & 3) == 2) || ((i & 3) == 3)) acc_th -= 18;
+        if (hi_oct[i]) acc_th -= 16;
+        if (acc_th < (int)g->accent) fl |= TB3PO_ACCENT;
+
+        if (tb3po_gate(&b.step[nx]) != TB3PO_REST) {
+            sl_th = (int)raw_sl[i];
+            if (nt[i] != nt[nx]) {
+                if (hi_oct[i] || tens[i]) sl_th -= 26;
+                else                      sl_th -= 10;
+            } else {
+                sl_th += 36; /* avoid wasting slides on identical consecutive pitches */
+            }
+            if (sl_th < (int)g->slide)
+                fl = (uint8_t)((fl | TB3PO_SLIDE) & ~TB3PO_ACCENT);
+        }
+        b.step[i].flags = fl;
     }
     tb3po_rng[pat_idx][trk] = 0u;
-    tb3po_apply_part(pat, trk, &b);
+    tb3po_apply_part_styled(pat, trk, &b, style);
 }
 
 SMALL void seq_tb3po_new(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint32_t entropy)
@@ -855,13 +1018,23 @@ SMALL void seq_tb3po_new(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint32_t ent
 SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
 {
     tb3po_part_t b;
-    int s, len;
+    const tb3po_cfg_t *g;
+    const scale_t *sc;
+    uint8_t style;
+    uint32_t r;
+    int s, len, range, changed = 0;
     if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
     len = pat->trk[trk].len ? (int)pat->trk[trk].len : 16;
     if (len > SQ_NSTEP) len = SQ_NSTEP;
     zero_bytes(&b, (uint32_t)sizeof(b));
     b.len = (uint8_t)iclamp(len, 1, SQ_NSTEP);
     b.gen = tb3po_ui[pat_idx][trk];
+    g = &b.gen;
+    style = (uint8_t)(tb3po_style[pat_idx][trk] % SQ_TB3PO_NSTYLES);
+    sc = &SCALES[g->scale < TB3PO_NSCALES ? g->scale : 0u];
+    range = tb_clampi(g->oct_range, 1, 3);
+    r = tb3po_rng[pat_idx][trk] ? tb3po_rng[pat_idx][trk] : ((g->seed ? g->seed : 1u) ^ 0xA5A5u);
+
     for (s = 0; s < len; s++) {
         const SeqStep *cur = seq_step_get(pat, trk, (uint8_t)s);
         const SeqStep *nx = seq_step_get(pat, trk, (uint8_t)((s + 1) % len));
@@ -872,12 +1045,52 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
                                         ((cur->flags & SQF_ACC) ? TB3PO_ACCENT : 0u) |
                                         (sl_out ? TB3PO_SLIDE : 0u));
         } else {
-            b.step[s].note = (uint8_t)iclamp(12 * (b.gen.base_oct + 1) + b.gen.root, 0, 127);
+            b.step[s].note = note_of(g, 0, 0);
             b.step[s].flags = TB3PO_REST;
         }
     }
-    tb3po_mutate(&b, &tb3po_rng[pat_idx][trk]);
-    tb3po_apply_part(pat, trk, &b);
+
+    /* Style-aware musical fill mutation: keeps Beat 1 anchor stable, focuses variation on second half / turnaround */
+    for (s = 1; s < len; s++) {
+        uint32_t chance = ((s & 15) >= 8) ? 34u : 14u;
+        if ((rng_u32(&r) % 100u) >= chance) continue;
+        if ((rng_u32(&r) % 100u) < 65u && tb3po_gate(&b.step[s]) != TB3PO_REST) {
+            int deg, oct;
+            uint8_t tn, fl = TB3PO_NOTE;
+            tb_roll_role(&r, g, sc, style, s & 15, range, &deg, &oct, &tn);
+            b.step[s].note = note_of(g, deg, oct);
+            if ((rng_u32(&r) % 100u) < g->accent) fl |= TB3PO_ACCENT;
+            if ((rng_u32(&r) % 100u) < g->slide)  fl = (uint8_t)((fl | TB3PO_SLIDE) & ~TB3PO_ACCENT);
+            b.step[s].flags = fl;
+            changed = 1;
+        } else {
+            if ((rng_u32(&r) % 100u) < g->density) {
+                int deg, oct;
+                uint8_t tn;
+                tb_roll_role(&r, g, sc, style, s & 15, range, &deg, &oct, &tn);
+                b.step[s].note = note_of(g, deg, oct);
+                b.step[s].flags = ((rng_u32(&r) % 100u) < g->accent) ? (TB3PO_NOTE | TB3PO_ACCENT) : TB3PO_NOTE;
+            } else {
+                b.step[s].flags = TB3PO_REST;
+            }
+            changed = 1;
+        }
+    }
+    if (!changed && len > 1) {
+        int ts = len - 1 - (int)(rng_u32(&r) % (uint32_t)(len > 4 ? 4 : len - 1));
+        int deg, oct;
+        uint8_t tn;
+        tb_roll_role(&r, g, sc, style, ts & 15, range, &deg, &oct, &tn);
+        b.step[ts].note = note_of(g, deg, oct);
+        b.step[ts].flags = TB3PO_NOTE | ((g->accent >= 25u) ? TB3PO_ACCENT : 0u);
+    }
+    for (s = 0; s < len; s++) {
+        int nx = (s + 1) % len;
+        if ((b.step[s].flags & TB3PO_SLIDE) && tb3po_gate(&b.step[nx]) == TB3PO_REST)
+            b.step[s].flags &= (uint8_t)~TB3PO_SLIDE;
+    }
+    tb3po_rng[pat_idx][trk] = r;
+    tb3po_apply_part_styled(pat, trk, &b, style);
 }
 
 SMALL void seq_tb3po_undo_push(uint8_t pat_idx, uint8_t trk)
@@ -887,6 +1100,7 @@ SMALL void seq_tb3po_undo_push(uint8_t pat_idx, uint8_t trk)
     tb_undo_pat = pat_idx;
     tb_undo_trk = trk;
     tb_undo_cfg = tb3po_ui[pat_idx][trk];
+    tb_undo_style = tb3po_style[pat_idx][trk];
     tb_undo_rng = tb3po_rng[pat_idx][trk];
     tb_undo_valid = 1u;
     undo_valid = 0u;
@@ -896,6 +1110,7 @@ SMALL int seq_tb3po_undo_swap(uint8_t pat_idx, uint8_t trk)
 {
     SeqPat *ep;
     tb3po_cfg_t cur_cfg;
+    uint8_t cur_style;
     uint32_t cur_rng;
     uint8_t cur_nt[SQ_NSTEP], cur_fl[SQ_NSTEP], cur_vel[SQ_NSTEP], cur_len[SQ_NSTEP], cur_cnd[SQ_NSTEP];
     int8_t  cur_mic[SQ_NSTEP];
@@ -938,10 +1153,13 @@ SMALL int seq_tb3po_undo_swap(uint8_t pat_idx, uint8_t trk)
         }
     }
     cur_cfg = tb3po_ui[pat_idx][trk];
+    cur_style = tb3po_style[pat_idx][trk];
     cur_rng = tb3po_rng[pat_idx][trk];
     tb3po_ui[pat_idx][trk] = tb_undo_cfg;
+    tb3po_style[pat_idx][trk] = tb_undo_style;
     tb3po_rng[pat_idx][trk] = tb_undo_rng;
     tb_undo_cfg = cur_cfg;
+    tb_undo_style = cur_style;
     tb_undo_rng = cur_rng;
     seq_commit_pat(pat_idx);
     seq_song_mark_dirty();
@@ -1190,12 +1408,14 @@ SMALL static uint8_t *enc_pat_v12(uint8_t *d, int p)
     count = d++;
     for (t = 0, n = 0; t < SQ_NTRK; t++) {
         const tb3po_cfg_t *g = &tb3po_ui[p][t];
-        if (g->density != 70u || g->accent != 40u || g->slide != 25u || g->oct_range != 2u ||
-            g->root != 9u || g->scale != 0u || g->base_oct != 1u || g->mutate_bars != 0u ||
+        uint8_t sty = (uint8_t)(tb3po_style[p][t] % SQ_TB3PO_NSTYLES);
+        if (g->density != 50u || g->accent != 38u || g->slide != 32u || g->oct_range != 2u ||
+            sty != 0u || g->root != 0u || g->scale != 0u || g->base_oct != 1u || g->mutate_bars != 0u ||
             (g->seed & 0xFFFFu) != 0xBEEFu) {
             uint16_t sd = (uint16_t)((g->seed & 0xFFFFu) ? (g->seed & 0xFFFFu) : 0xBEEFu);
             *d++ = (uint8_t)t;
-            *d++ = g->density;     *d++ = g->accent;   *d++ = g->slide;    *d++ = g->oct_range;
+            *d++ = g->density;     *d++ = g->accent;   *d++ = g->slide;
+            *d++ = (uint8_t)((sty << 4) | (g->oct_range & 0x0Fu));
             *d++ = g->root;        *d++ = g->scale;    *d++ = g->base_oct; *d++ = g->mutate_bars;
             *d++ = (uint8_t)(sd & 0xFFu);
             *d++ = (uint8_t)(sd >> 8);
@@ -1265,7 +1485,12 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
         pat->choke_flags = d[2];
         for (t = 0; t < SQ_NTRK; t++) {
             tb3po_defaults(&tb3po_ui[p][t], 0xBEEFu);
-            tb3po_rng[p][t] = 0u;
+            tb3po_ui[p][t].density = 50u;
+            tb3po_ui[p][t].accent  = 38u;
+            tb3po_ui[p][t].slide   = 32u;
+            tb3po_ui[p][t].root    = 0u;
+            tb3po_style[p][t]      = TB3PO_STYLE_ACID;
+            tb3po_rng[p][t]        = 0u;
         }
     }
     d += 3;
@@ -1289,16 +1514,18 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
     if (n > SONG_TB3PO_V22 || end - d < n * 11 + SQ_NTRK)
         return 0;
     for (i = 0; i < n; i++, d += 11) {
+        uint8_t oct = d[4] & 0x0Fu, sty = (uint8_t)((d[4] >> 4) & 0x0Fu);
         if (d[0] >= SQ_NTRK || d[1] > 100 || d[2] > 100 || d[3] > 100 ||
-            d[4] < 1 || d[4] > 3 || d[5] >= 12 || d[6] >= TB3PO_NSCALES ||
+            oct < 1 || oct > 3 || sty >= SQ_TB3PO_NSTYLES || d[5] >= 12 || d[6] >= TB3PO_NSCALES ||
             d[7] > 4 || d[8] > 16)
             return 0;
         if (apply) {
             tb3po_cfg_t *g = &tb3po_ui[p][d[0]];
             uint16_t sd = (uint16_t)((uint16_t)d[9] | ((uint16_t)d[10] << 8));
-            g->density = d[1]; g->accent = d[2]; g->slide = d[3]; g->oct_range = d[4];
+            g->density = d[1]; g->accent = d[2]; g->slide = d[3]; g->oct_range = oct;
             g->root = d[5]; g->scale = d[6]; g->base_oct = d[7]; g->mutate_bars = d[8];
             g->seed = sd ? (uint32_t)sd : 0xBEEFu;
+            tb3po_style[p][d[0]] = sty;
             tb3po_rng[p][d[0]] = 0u;
         }
     }

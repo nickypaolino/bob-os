@@ -61,8 +61,8 @@ static void ref_generate(const SeqTb3po *g, int len, uint8_t out_on[64], uint8_t
     }
 }
 
-static const int BK[11] = {1, 3, 6, 8, 10, 13, 15, 18, 20, 22, 25};
-static const int WK[16] = {0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26};
+static const int BK[11] = {1, 3, 5, 8, 10, 13, 15, 17, 20, 22, 25};
+static const int WK[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
 static int32_t pcm[256];
 static uint32_t ms_now;
 
@@ -252,10 +252,18 @@ int main(void)
             CHECK(nm0 && nm1 && nm2 && !strcmp(nm0, "DENS") && !strcmp(nm1, "ROOT") && !strcmp(nm2, "DENS"),
                   "EDIT tap flips GEN <-> KEY cleanly (%s -> %s -> %s)",
                   nm0 ? nm0 : "?", nm1 ? nm1 : "?", nm2 ? nm2 : "?");
+            /* Exact Sprint 9 SEQ cycle: Hold SEQ -> GEN, Tap SEQ -> KEY, Tap SEQ -> GEN, Hold SEQ -> SEQ GRID */
             tap_b(H1_BTN_SEQ);
-            CHECK(ui_seq_mode() == UISQ_GRID, "SEQ tap inside TB-3PO exits straight back to UISQ_GRID");
+            h1_control(H1_ENC_K1, 0, 0, &nm1, 0);
+            tap_b(H1_BTN_SEQ);
+            h1_control(H1_ENC_K1, 0, 0, &nm2, 0);
+            CHECK(ui_seq_mode() == UISQ_TB3PO && nm1 && nm2 && !strcmp(nm1, "ROOT") && !strcmp(nm2, "DENS"),
+                  "SEQ tap inside TB-3PO toggles GEN <-> KEY (%s -> %s)",
+                  nm1 ? nm1 : "?", nm2 ? nm2 : "?");
             hold_b(H1_BTN_SEQ, 450);
-            CHECK(ui_seq_mode() == UISQ_TB3PO, "Hold SEQ re-enters UISQ_TB3PO from GRID");
+            CHECK(ui_seq_mode() == UISQ_GRID, "Hold SEQ inside TB-3PO exits back to UISQ_GRID");
+            hold_b(H1_BTN_SEQ, 450);
+            CHECK(ui_seq_mode() == UISQ_TB3PO, "Hold SEQ re-enters UISQ_TB3PO on GEN from GRID");
         }
 
         /* Live bass preset cue in top-right header updates on ALGORITHM turn with zero toast */
@@ -323,9 +331,9 @@ int main(void)
         step_ms(30);
         gen_hash = hash_trk_steps(seq_live_pat(1), 4);
         seed1 = (uint16_t)(seq_tb3po_get(1, 4)->seed & 0xFFFFu);
-        tap_b(H1_BTN_SEQ);
+        hold_b(H1_BTN_SEQ, 450);
         CHECK(ui_seq_mode() == UISQ_GRID && seq_tb3po_get(1, 4)->mutate_bars == 1u,
-              "SEQ exits to GRID keeping MUTATE=1B");
+              "Hold SEQ exits to GRID keeping MUTATE=1B");
 
         /* Auto-MUTATE 1B mutates on bar wrap while playing! */
         tap_b(H1_BTN_PLAY);
@@ -348,21 +356,73 @@ int main(void)
         CHECK(hash_trk_steps(seq_live_pat(1), 4) == mut_hash,
               "With MUTATE OFF, playing across bar boundary does not mutate the bassline");
 
-        /* Song v22 save & load preserves TB-3PO config + seed + steps! */
+        /* Song v22 save & load preserves TB-3PO config + STYLE + seed + steps, plus Sprint 9 STYLE + KEYS + LIVE REC checks! */
         hold_b(H1_BTN_SEQ, 450);
-        tap_b(H1_BTN_EDIT);
+        h1_encoder(H1_ENC_K4, 2); /* STYLE -> FUNK (2) on GEN K4 */
+        step_ms(30);
+        mut_hash = hash_trk_steps(seq_live_pat(1), 4);
+        tap_b(H1_BTN_SEQ); /* KEY page */
         h1_encoder(H1_ENC_K4, 2); /* MUTATE -> 2B for non-zero persistence check */
         step_ms(30);
-        tap_b(H1_BTN_SEQ);
-        CHECK(seq_song_save(0) == 0, "Song v22 saves cleanly");
+        hold_b(H1_BTN_SEQ, 450);
+        CHECK(seq_song_save(0) == 0, "Song v22 saves cleanly with STYLE=FUNK");
         h1_init(44118);
         seq_store_io(rd_obj, wr_obj, io_buf);
         CHECK(seq_song_load(0) == 0, "Song v22 loads cleanly");
         CHECK((seq_tb3po_get(1, 4)->seed & 0xFFFFu) == seed1 &&
               seq_tb3po_get(1, 4)->scale == 1u &&
               seq_tb3po_get(1, 4)->mutate_bars == 2u &&
+              seq_tb3po_get_style(1, 4) == TB3PO_STYLE_FUNK &&
               hash_trk_steps(seq_live_pat(1), 4) == mut_hash,
-              "Song v22 round-trips TB-3PO seed, scale, mutate_bars, and steps");
+              "Song v22 round-trips TB-3PO seed, scale, STYLE=FUNK, mutate_bars, and steps");
+
+        /* Sprint 9: KEYS up front on ARP tap 1, ALGO changes preset (not CHRM!), and syncs TB-3PO ROOT/SCALE */
+        tap_b(H1_BTN_HOME);
+        tap_k(BK[7]); /* T8 JUNO */
+        tap_b(H1_BTN_ARP);
+        CHECK(ui_page() == PG_KEYS && !st.chromatic && st.active_trk == 7u, "1st ARP tap opens PG_KEYS up front");
+        {
+            uint8_t p_cur = (uint8_t)ui_seq_pat();
+            uint8_t was_algo = seq_live_pat(p_cur)->trk[7].algo;
+            h1_encoder(H1_ENC_ALGO, 1);
+            step_ms(20);
+            CHECK(seq_live_pat(p_cur)->trk[7].algo != was_algo && !st.chromatic,
+                  "Turning ALGO on PG_KEYS changes track preset instead of hijacking CHRM!");
+        }
+        h1_encoder(H1_ENC_K1, 5); /* ROOT -> F (5) */
+        h1_encoder(H1_ENC_K2, 2); /* SCALE -> MINOR (2 -> TB3PO MIN 0) */
+        step_ms(20);
+        CHECK(seq_tb3po_get(ui_seq_pat(), 4)->root == 5u && seq_tb3po_get(ui_seq_pat(), 4)->scale == 0u,
+              "Changing global KEYS ROOT/SCALE syncs TB-3PO ROOT=F SCALE=MIN");
+
+        /* Sprint 9: 1-tap LIVE REC on HOME records full 3-note chord + live CUTOFF P-lock + Accent + Undo! */
+        tap_b(H1_BTN_HOME);
+        tap_b(H1_BTN_PLAY);
+        step_ms(120);
+        tap_b(H1_BTN_REC);
+        CHECK(ui_seq_rec() == 2, "1-tap REC on HOME activates LIVE REC while playing");
+        h1_key(WK[0], 1); h1_key(WK[2], 1); h1_key(WK[4], 1);
+        step_ms(220);
+        h1_encoder(H1_ENC_K1, 15); /* Live knob motion P-lock on HOME! */
+        step_ms(80);
+        h1_key(WK[0], 0); h1_key(WK[2], 0); h1_key(WK[4], 0);
+        step_ms(60);
+        {
+            const SeqPat *lp_rec = seq_live_pat(seq_cur_pat());
+            int chord_found = 0, lock_found = 0;
+            uint8_t lv = 0u;
+            for (s = 0; s < 16; s++) {
+                const SeqStep *cst = seq_step_get(lp_rec, 7, (uint8_t)s);
+                if (cst && cst->notes[0] && cst->notes[1] && cst->notes[2]) chord_found = 1;
+                if (seq_lock_get(lp_rec, 7, (uint8_t)s, SQLP_CUTOFF, &lv) ||
+                    seq_lock_get(lp_rec, 7, (uint8_t)s, SQLP_SRC0, &lv))
+                    lock_found = 1;
+            }
+            CHECK(chord_found, "LIVE REC on HOME records full 3-note JUNO chord onto passing step");
+            CHECK(lock_found, "Turning K1 on HOME during LIVE REC writes real-time step P-lock");
+        }
+        tap_b(H1_BTN_PLAY);
+        CHECK(ui_seq_rec() == 0, "STOP cleanly disarms LIVE REC");
     }
 
     printf("v08_tb3po: %d checks, %d failed\n", checks, fails);

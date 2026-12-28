@@ -2,8 +2,7 @@
 wait 600
 tap SEQ
 wait 100
-# REC, then a step
-tap REC
+# Tap two steps directly on SEQ GRID
 tapkey 0
 tapkey 4
 expect song_steps 2

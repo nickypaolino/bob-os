@@ -262,10 +262,29 @@ static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f3
     g_text(cx, y, s, size, maxf(1.3f, size * 0.13f), a, 1);
 }
 
+static SMALL int page_lock_slot(int pg, int i)
+{
+    int in = active_inst();
+    if (pg == PG_FLTR) return i == 0 ? SQLP_CUTOFF : i == 1 ? SQLP_RESO : -1;
+    if (pg == PG_ENV) {
+        if (in == MACH_JUNO || in == MACH_SYNTH) return i == 1 ? SQLP_DECAY : -1;
+        if (in == MACH_BASS) return i == 3 ? SQLP_DRIVE : -1;
+        return i == 1 ? SQLP_DECAY : i == 3 ? SQLP_DRIVE : -1;
+    }
+    return -1;
+}
+
+static SMALL int page_disp_raw(int pg, int i)
+{
+    int sl = page_lock_slot(pg, i);
+    int lv = sl >= 0 ? ui_seq_live_lock_val(st.active_trk & 7u, (uint8_t)sl) : -1;
+    return lv >= 0 ? lv : (int)*page_value(pg, i);
+}
+
 static SMALL f32 col_target(int pg, int i)
 {
     const ParamDef *p = page_param(pg, i);
-    f32 tgt = p->max > p->min ? (f32)(*page_value(pg, i) - p->min) / (f32)(p->max - p->min) : 0.0f;
+    f32 tgt = p->max > p->min ? (f32)(page_disp_raw(pg, i) - p->min) / (f32)(p->max - p->min) : 0.0f;
     if ((pg == PG_RESET && i == 1) || (pg == PG_KEYS && i == 3))
         tgt = 1.0f - tgt;
     return tgt;
@@ -274,7 +293,7 @@ static SMALL f32 col_target(int pg, int i)
 static APART void value_text(int pg, int i, char *out)
 {
     const ParamDef *p = page_param(pg, i);
-    int v = *page_value(pg, i);
+    int v = page_disp_raw(pg, i);
     if (pg == PG_SPACE && i && !rvb_type) {        /* OFF: nothing to turn */
         put_s(out, "-");
         return;
@@ -393,7 +412,7 @@ static int glo_tab_next(int pg)
 static APART void seq_page(int btn)
 {
     int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_FLTR : btn == H1_BTN_LFO ? PG_LFO :
-             btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
+             btn == H1_BTN_GLO ? PG_GLO : PG_KEYS;
     if (btn == H1_BTN_FX && page == PG_SPACE) { page = PG_HOME; open_page(PG_MFLT); return; }
     if (btn == H1_BTN_FX) {
         ui_seq_open_side(0);
@@ -411,8 +430,8 @@ static APART void seq_page(int btn)
         if (page == PG_ENV)  { page = PG_HOME; open_page(PG_FLTR); return; }
     }
     if (ui_seq_away() && btn == H1_BTN_ARP) {
-        if (page == PG_ARP)  { page = PG_HOME; open_page(PG_KEYS); return; }
-        if (page == PG_KEYS) { ui_seq_return(); page = PG_HOME; return; }
+        if (page == PG_KEYS) { page = PG_HOME; open_page(PG_ARP); return; }
+        if (page == PG_ARP)  { ui_seq_return(); page = PG_HOME; return; }
     }
     if (ui_seq_away() && btn == H1_BTN_LFO && page == PG_LFO) {
         TrackStrip *ts = active_strip();
@@ -583,8 +602,13 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     }
     if (type == 0xB0u && d1 == 1) { if (opt[OPT_WHEEL]) eng_wheel = (f32)(d2 & 127u) * (1.0f / 127.0f); return; }
     if (type == 0xB0u && d1 == 64) { if (opt[OPT_PEDAL]) eng_post(EV_SUSTAIN, d2 >= 64u); return; }
-    if (type == 0x90u && d2) eng_post_note(1, d1 & 127, d2 & 127, 1);
-    else if (type == 0x80u || type == 0x90u) eng_post_note(0, d1 & 127, 0, 1);
+    if (type == 0x90u && d2) {
+        if (ui_seq_live_midi(d1 & 127, 1, d2 & 127)) return;
+        eng_post_note(1, d1 & 127, d2 & 127, 1);
+    } else if (type == 0x80u || type == 0x90u) {
+        if (ui_seq_live_midi(d1 & 127, 0, 0)) return;
+        eng_post_note(0, d1 & 127, 0, 1);
+    }
     else if (type == 0xB0u && d1 == 123) eng_post(EV_PANIC, 1);
     else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {
         TrackStrip *ts = active_strip();
@@ -764,7 +788,9 @@ SMALL void h1_button(int btn, int down)
                     page = PG_HOME;
                 } else if (was && ui_seq_active()) {
                     int m = ui_seq_mode();
-                    if (m != UISQ_GRID && m != UISQ_CHAIN) {
+                    if (m == UISQ_TB3PO) {
+                        ui_seq_tb3po_flip();
+                    } else if (m != UISQ_GRID && m != UISQ_CHAIN) {
                         ui_seq_enter_grid();
                     } else if (m == UISQ_GRID && ui_seq_chromatic()) {
                         ui_seq_show_steps();
@@ -877,7 +903,7 @@ SMALL void h1_button(int btn, int down)
         }
     }
     if (btn == H1_BTN_PLAY) {
-        seq_play(!seq_playing());
+        ui_seq_on_play();
         btn_fired[btn] = 4;
         return;
     }
@@ -909,12 +935,18 @@ SMALL void h1_button(int btn, int down)
             open_page(PG_LFO);
         }
         break;
-    case H1_BTN_ARP:                             /* 2-Pill ARP | KEYS toggle (V07 D1) */
-        if (page == PG_ARP) { page = PG_HOME; open_page(PG_KEYS); }
-        else if (page == PG_KEYS) page = PG_HOME;
-        else open_page(PG_ARP);
+    case H1_BTN_ARP:                             /* 2-Pill KEYS | ARP toggle (KEYS up front on 1st tap!) */
+        if (page == PG_KEYS) { page = PG_HOME; open_page(PG_ARP); }
+        else if (page == PG_ARP) page = PG_HOME;
+        else open_page(PG_KEYS);
         break;
-    case H1_BTN_OCTDN: octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1); break;
+    case H1_BTN_OCTDN:
+        if ((btn_held & (1u << H1_BTN_EDIT)) && ui_seq_rec() >= 2 && ui_seq_live_undo()) {
+            btn_fired[H1_BTN_EDIT] = 1;
+            break;
+        }
+        octave((btn_held & (1u << H1_BTN_OCTUP)) ? 0 : -1);
+        break;
     case H1_BTN_OCTUP: octave((btn_held & (1u << H1_BTN_OCTDN)) ? 0 : 1); break;
     default: break;
     }
@@ -1105,6 +1137,8 @@ static APART void set_param(int i, int v)
         }
     }
     if (page == PG_GLO && i == 0) seq_song_mark_dirty();
+    if (page == PG_KEYS && (i == 0 || i == 1))
+        seq_tb3po_sync_global_key(st.keys[0], st.keys[1]);
     if (page == PG_KEYS || page == PG_MIDI || page == PG_SETUP || page == PG_PLAY) {
         opt_pack();
         if (page == PG_PLAY && i == 3) eng_post(EV_UNLATCH, 0);
@@ -1115,10 +1149,6 @@ static APART void set_param(int i, int v)
     mark_dirty();
 }
 
-SMALL static void set_chrm(int on)
-{
-    if ((st.chromatic != 0u) != (on != 0)) chrm_to(on);
-}
 SMALL static void chrm_to(int on)
 {
     ui_seq_set_chromatic(on);
@@ -1157,8 +1187,7 @@ SMALL void h1_encoder(int enc, int d)
         break;
     case H1_ENC_ALGO: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
-        if (page == PG_KEYS) set_chrm(d > 0);
-        else                 set_track_algo((int)tr->algo + d);
+        set_track_algo((int)tr->algo + d);
         break;
     }
     case H1_ENC_SELECT: {
@@ -1184,6 +1213,8 @@ SMALL void h1_encoder(int enc, int d)
             const int *marks = (tr->inst == MACH_DT_SMP && i == 2) ? LEN_M : PCT_M;
             int nmarks = (tr->inst == MACH_DT_SMP && i == 2) ? 6 : 5;
             int now_v = (int)*h1_src_at(ts, tr->inst, tr->algo, i);
+            int amp_k = h1_src_amp(tr->inst, tr->algo, i);
+            int lk_slot = amp_k == 3 ? SQLP_DRIVE : amp_k == SRC_CUT ? SQLP_CUTOFF : amp_k == 1 ? SQLP_DECAY : amp_k ? SQLP_COUNT : i;
             int pos = h1_src_turn(tr->inst, tr->algo, i, now_v, d);
 #if JUNO_OSC_B
             if (pos >= 0 && coarse && tr->inst == MACH_JUNO) {   /* EDIT + CHORUS: the JUNO's other oscillator, to compare */
@@ -1194,12 +1225,20 @@ SMALL void h1_encoder(int enc, int d)
                 break;
             }
 #endif
+            if (lk_slot < SQLP_COUNT && ui_seq_live_lock(enc, (uint8_t)lk_slot, now_v, d, coarse, i))
+                break;
             if (pos >= 0) set_knob(i, pos);
             else set_knob(i, h1_ui_step_snap(enc, now_v, d, 0, 100, coarse, marks, nmarks));
         } else {
             const ParamDef *p = page_param(page, i);
             int cur = (int)*page_value(page, i);
+            int lk_slot = page_lock_slot(page, i);
             int nv;
+            if (lk_slot >= 0 && ui_seq_live_lock(enc, (uint8_t)lk_slot, cur, d, coarse, -1)) {
+                active_col = i;
+                active_col_t = 2.0f;
+                break;
+            }
             if (p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16)) {
                 int step = d;
                 if ((page == PG_RESET && i == 1) || (page == PG_KEYS && i == 3)) step = -step;
@@ -1245,7 +1284,6 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         }
         break;
     case H1_ENC_ALGO:
-        if (page == PG_KEYS) { v = st.chromatic ? 1 : 0; b = 1; nm = "CHRM"; tx = O_ONOFF[v]; break; }
         v = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = h1_algo_name(tr->inst, tr->algo);
         break;
     case H1_ENC_SELECT:
@@ -1295,7 +1333,6 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: {
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
-        if (page == PG_KEYS) { set_chrm(v > 0); break; }
         set_track_algo(iclamp(v, 0, NALGOS(tr->inst) - 1));
         break;
     }
@@ -1430,7 +1467,7 @@ static SMALL void draw_page(void)
     static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
     static const char *const SPACE_TABS[4] = {"PUMP", "MASTER", "VERB", "FILTER"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
-    static const char *const ARP_TABS[2]  = {"ARP", "KEYS"};
+    static const char *const ARP_TABS[2]  = {"KEYS", "ARP"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
     const PageDef *pd = &pages[page];
     const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
@@ -1442,12 +1479,14 @@ static SMALL void draw_page(void)
 
     /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
     g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
-    if (page != PG_RESET && page != PG_KEYS && page != PG_SPACE && page != PG_MFLT && !(page == PG_FX && eng_master_fx())) {
+    if (ui_seq_rec() >= 2)
+        g_disc(122.0f, 12.0f, 3.6f, 1.0f);
+    if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && !(page == PG_FX && eng_master_fx())) {
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");
-        put_s(p, insts[tr->inst]->name);
-        g_text(234.0f, 6.5f, buf, 12.5f, 1.75f, 0.85f * intro, 2);
+        put_s(p, page == PG_KEYS ? h1_algo_name(tr->inst, tr->algo) : insts[tr->inst]->name);
+        fit_text(182.0f, 6.5f, buf, 11.5f, 108.0f, 0.85f * intro);
     }
 
     /* Zone 2 Pill Tabs (y = 27..42) */
@@ -1465,17 +1504,13 @@ static SMALL void draw_page(void)
     } else if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
     } else if (page == PG_ARP || page == PG_KEYS) {
-        if (page == PG_KEYS) {                   /* the ALGORITHM knob: steps and tracks, or a 27-key piano */
-            if (st.chromatic) {
-                g_rect(158.0f, 5.0f, 78.0f, 16.0f, intro);
-                g_mode(G_PAINT);
-                g_text(197.0f, 8.0f, "CHRM ON", 10.5f, 1.5f, 0.0f, 1);
-                g_mode(G_MAX);
-            } else {
-                g_text(234.0f, 8.0f, "CHRM OFF", 10.5f, 1.5f, 0.72f * intro, 2);
-            }
+        if (page == PG_KEYS && st.chromatic) {
+            g_rect(158.0f, 5.0f, 78.0f, 16.0f, intro);
+            g_mode(G_PAINT);
+            g_text(197.0f, 8.0f, "CHRM ON", 10.5f, 1.5f, 0.0f, 1);
+            g_mode(G_MAX);
         }
-        ui_draw_pills(27.0f, ARP_TABS, 2, page == PG_ARP ? 0 : 1);
+        ui_draw_pills(27.0f, ARP_TABS, 2, page == PG_KEYS ? 0 : 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
         if (page == PG_RESET && reset_pick == 3)
@@ -1656,6 +1691,7 @@ SMALL void ui_frame(uint32_t now_ms)
         if (!ui_seq_saving()) draw_toast();
     } else if (page == PG_HOME) {
         ui_draw_oled_dashboard(&vis, st.active_trk, st.chromatic);
+        if (ui_seq_rec() >= 2) g_disc(122.0f, 12.0f, 3.6f, 1.0f);
         draw_toast();
     } else {
         draw_page();
@@ -1867,7 +1903,7 @@ SMALL uint32_t h1_key_leds_ulow(void)
 
 int h1_play_red(void)
 {
-    int r = ui_seq_mode() != UISQ_NONE ? ui_seq_rec() : 0;
+    int r = ui_seq_rec();
     return r == 2 || (r == 3 && fractf(tsec * 0.8f) < 0.5f);
 }
 int h1_seq_playing(void) { return seq_playing(); }
@@ -1895,7 +1931,7 @@ SMALL uint32_t h1_button_leds(void)
     }
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f)) m |= 1u << H1_BTN_ARP;
     if (seq_playing()) m |= 1u << H1_BTN_PLAY;
-    if (ui_seq_mode() != UISQ_NONE) {
+    {
         int r = ui_seq_rec();
         if (r == 1 || (r == 2 && blink) || (r == 3 && fractf(tsec * 0.8f) < 0.5f))
             m |= 1u << H1_BTN_REC;

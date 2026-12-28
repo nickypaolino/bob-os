@@ -11,7 +11,7 @@
 2H HOME SEL W9 WAIT:300 ?all ?loud
 2I BK11 ?chrm:1
 2J BK11 ?chrmoff
-3A HOME BK8 SEQ REC REC ?rec:2
+3A HOME BK8 SEQ REC ?rec:2
 3B ARP ?rec:2 REC ?rec:0
 3C HOME BK8 ALGO:20 ?play:D ?loud
 3D PLAY ?stop VOL:0

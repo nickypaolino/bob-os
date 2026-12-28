@@ -350,7 +350,7 @@ uint8_t *page_value(int page, int i);
 
 /* ---- engine (synth.c) ----------------------------------------------------------------- */
 enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH,
-       EV_CUE, EV_SUSTAIN, EV_SQ_ON, EV_SQ_OFF, EV_POOL_AUD };
+       EV_CUE, EV_SUSTAIN, EV_SQ_ON, EV_SQ_OFF, EV_POOL_AUD, EV_TRK_LOCK };
 enum { CLICK_REC, CLICK_ON, CLICK_OFF };
 enum { CUE_TILT, CUE_PIP, CUE_TURBO, CUE_ORBIT, CUE_COZY, CUE_KOI, CUE_HAUNT, NCUE };
 #define eng_cue(i) eng_post(EV_CUE, (i))

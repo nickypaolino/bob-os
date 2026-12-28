@@ -210,13 +210,13 @@ static void sheet(void)
     btn(H1_BTN_HOME); btn(H1_BTN_GLO); btn(H1_BTN_GLO); h1_encoder(H1_ENC_K2, -1); btn(H1_BTN_HOME); wait_ms(3000);
     CHECK(level_now(500) < 2e-4, "sheet 3E: HOLD OFF ends the note");
     /* 4 CHRM, sampler */
-    key(BK[5]); btn(H1_BTN_ARP); btn(H1_BTN_ARP);
-    CHECK(ui_page() == PG_KEYS, "sheet 4A: ARP twice is KEYS");
-    h1_encoder(H1_ENC_ALGO, 1); wait_ms(50); btn(H1_BTN_HOME);
+    key(BK[5]); btn(H1_BTN_ARP);
+    CHECK(ui_page() == PG_KEYS, "sheet 4A: ARP once is KEYS");
+    key(BK[10]); btn(H1_BTN_HOME);
     CHECK(st.chromatic == 1, "sheet 4A: CHRM ON");
     h1_key(BK[0], 1); a = level_now(200); h1_key(BK[0], 0); wait_ms(1500);
     CHECK(a > 0.001 && st.active_trk == 5, "sheet 4A: BK1 plays a note on T6");
-    btn(H1_BTN_ARP); btn(H1_BTN_ARP); h1_encoder(H1_ENC_ALGO, -1); btn(H1_BTN_HOME);
+    key(BK[10]);
     { SeqPat *ep = seq_edit_pat(0); seq_track_set_inst(ep, 3, MACH_DT_SMP, 2); seq_commit_pat(0); }
     key(BK[3]); CHECK(st.chromatic == 0 && st.active_trk == 3, "sheet 4B: CHRM OFF, BK4 picks T4");
     key(BK[10]); CHECK(st.chromatic == 1 && st.active_trk == 3, "sheet 4B: BK11 turns CHRM on, the track stays");

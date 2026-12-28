@@ -31,13 +31,17 @@ static void step_ms(uint32_t dt)
 static void tap_btn(int b) { h1_button(b, 1); step_ms(32); h1_button(b, 0); step_ms(32); }
 static void tap_key(int k) { h1_key(k, 1); step_ms(32); h1_key(k, 0); step_ms(32); }
 
-/* CHRM lives on ARP | KEYS, on the ALGORITHM knob; leaves the page the way it was opened */
+/* CHRM toggles cleanly via BK11 everywhere (PG_KEYS ALGORITHM now browses presets!) */
 static void chrm(int on)
 {
-    tap_btn(H1_BTN_ARP);
-    if (ui_page() != PG_KEYS) tap_btn(H1_BTN_ARP);
-    h1_encoder(H1_ENC_ALGO, on ? 1 : -1); step_ms(16);
-    tap_btn(H1_BTN_ARP);
+    int want = on != 0, g;
+    for (g = 0; g < 3; g++) {
+        int ok = (ui_seq_active() && ui_seq_mode() == UISQ_GRID)
+                 ? (ui_seq_chromatic() == want && (st.chromatic != 0u) == want)
+                 : ((st.chromatic != 0u) == want);
+        if (ok) break;
+        tap_key(BK[10]);
+    }
 }
 
 static void dump_ppm(const char *path)
@@ -242,11 +246,11 @@ int main(int argc, char **argv)
     CHECK(seq_live_pat(0)->trk[4].strip.lfo_mode == LFO_TRIG, "LFO tap 2 cycles FREE -> TRIG");
     if (outdir) { snprintf(path, sizeof path, "%s/v08_lfo.ppm", outdir); dump_ppm(path); }
 
-    /* 7. ARP | KEYS 2-pill + Pure SEL TRACKS toggle + bounded machine swap */
+    /* 7. KEYS | ARP 2-pill (KEYS up front!) + Pure SEL TRACKS toggle + bounded machine swap */
     tap_btn(H1_BTN_ARP);
-    CHECK(h1_page() == PG_ARP, "ARP tap 1 opens PG_ARP");
+    CHECK(h1_page() == PG_KEYS, "ARP tap 1 opens PG_KEYS up front");
     tap_btn(H1_BTN_ARP);
-    CHECK(h1_page() == PG_KEYS, "ARP tap 2 opens PG_KEYS");
+    CHECK(h1_page() == PG_ARP, "ARP tap 2 opens PG_ARP");
     tap_btn(H1_BTN_SEL);
     CHECK(ui_seq_mode() == UISQ_TRACKS, "SEL opens TRACKS directly");
     /* Swap machine across all 9 universal machines without infinite loop! */
