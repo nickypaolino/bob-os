@@ -165,6 +165,7 @@ static uint32_t song_save_ms;
 static uint8_t  ctl_no_accel;
 static uint16_t held_keys, held_fresh, held_used;
 static uint8_t  full_seen;                       /* seq_full_count as last told */
+static uint8_t  page_pin, was_playing;           /* Elektron bar auto-follow vs manual OCT-/+ pin */
 static uint8_t  hold_page, hold_trk, hold_pat;
 static uint32_t held_ms[16];
 static uint8_t  act_seen[SQ_NTRK], act_ttl[SQ_NTRK];
@@ -199,7 +200,7 @@ SMALL uint8_t ui_seq_trk(void) { return uisq.trk; }
 SMALL void ui_seq_set_trk(uint8_t trk)
 {
     uint8_t nt = trk < SQ_NTRK ? trk : 0u;
-    if (nt != uisq.trk) live_chord_step = 0xFFu;
+    if (nt != uisq.trk) { live_chord_step = 0xFFu; page_pin = 0u; }
     uisq.trk = nt;
     st.active_trk = nt;
     clamp_seq_page();
@@ -909,10 +910,17 @@ static void draw_grid(const UiSeqView *v)
     } else {
         int npg = iclamp(((int)tr->len + 15) >> 4, 1, 4);
         if (npg > 1) {
-            char g0[12], *gp = u_puts(g0, "BAR ");
-            gp = u_puti(gp, (int)v->page + 1);
-            *gp++ = '/';
-            u_puti(gp, npg);
+            char g0[14], *gp;
+            if (page_pin && v->play_step != 0xFFu && (v->play_step >> 4) != v->page) {
+                gp = u_puts(g0, "B"); gp = u_puti(gp, (int)v->page + 1);
+                *gp++ = '/'; gp = u_puti(gp, npg);
+                gp = u_puts(gp, " P"); u_puti(gp, (int)(v->play_step >> 4) + 1);
+            } else {
+                gp = u_puts(g0, "BAR ");
+                gp = u_puti(gp, (int)v->page + 1);
+                *gp++ = '/';
+                u_puti(gp, npg);
+            }
             { const char *tabs[2] = {g0, "PAT"}; ui_draw_pills(27.0f, tabs, 2, 0); }
         } else {
             static const char *const SEQ_TABS[2] = {"GRID", "PAT"};
@@ -1070,6 +1078,13 @@ static void draw_tb3po(const UiSeqView *v)
     u_puts(p, TB3PO_STYLE_NAMES[seq_tb3po_get_style(v->pat, v->trk)]);
     u_puthex4(u_puts(sub_r, "SEED "), g->seed & 0xFFFFu);
     g_text(6.0f, 49.0f, sub_l, 9.5f, 1.35f, 0.78f, 0);
+    if (len > 16) {
+        char bb[8], *bp = u_puts(bb, "B");
+        bp = u_puti(bp, (int)v->page + 1);
+        *bp++ = '/';
+        u_puti(bp, iclamp((len + 15) >> 4, 1, 4));
+        g_text(132.0f, 49.0f, bb, 9.5f, 1.35f, 0.92f, 1);
+    }
     g_text(234.0f, 49.0f, sub_r, 9.5f, 1.35f, 0.72f, 2);
 
     for (i = 0; i < len; i++) {
@@ -1735,6 +1750,7 @@ SMALL void ui_seq_init(void)
     sq_punch_held = page_down = 0;
     eng_punch_set(0);
     full_seen = seq_full_count();
+    page_pin = was_playing = 0u;
     held_keys = held_fresh = held_used = 0;
     rec_down = rec_clr_valid = rec_undo_armed = 0;
     live_chord_trk = live_chord_step = 0xFFu;
@@ -1765,6 +1781,7 @@ SMALL void ui_seq_enter_grid(void)
     held_keys = held_fresh = held_used = 0;
     tracks_from_home = side_from_home = songs_from_home = pool_from_home = 0;
     pool_lock_arm = 0;
+    page_pin = 0u;
     clamp_seq_page();
     ui_seq_pat_fx_sync();
 }
@@ -2108,6 +2125,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 h1_toast(ob);
             } else {
                 uisq.page = (uint8_t)iclamp((int)uisq.page + dir, 0, npg - 1);
+                page_pin = 1u;
             }
             return 1;
         }
@@ -2237,7 +2255,7 @@ SMALL static void mute_tap(int t)
     SeqPat *ep = seq_edit_pat(p);
     const uint8_t mute = (uint8_t)!seq_trk_silent(ep, t);
     int i;
-    seq_undo_push(p);
+    seq_undo_push_mutes(p);
     for (i = 0; i < SQ_NTRK; i++) ep->trk[i].solo = 0;
     ep->trk[t].mute = mute;
     seq_commit_pat(p);
@@ -2250,7 +2268,7 @@ SMALL static void solo_hold(int t)
     SeqPat *ep = seq_edit_pat(p);
     const uint8_t on = (uint8_t)!ep->trk[t].solo;
     int i;
-    seq_undo_push(p);
+    seq_undo_push_mutes(p);
     for (i = 0; i < SQ_NTRK; i++) ep->trk[i].solo = 0;
     ep->trk[t].solo = on;
     seq_commit_pat(p);
@@ -2419,7 +2437,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                     cp = u_puts(cb, "T"); cp = u_puti(cp, bi + 1); u_puts(cp, " RESTORED");
                     h1_toast(cb);
                 } else {
-                    seq_undo_push(uisq.pat);
+                    seq_undo_push_trk(uisq.pat, (uint8_t)bi);
                     clear_track_notes(ep, (uint8_t)bi);
                     seq_commit_pat(uisq.pat);
                     rec_clr_valid = 1; rec_clr_pat = uisq.pat; rec_clr_trk = (uint8_t)bi;
@@ -2966,16 +2984,17 @@ SMALL int ui_seq_encoder(int enc, int d)
                 return 1;
             }
             if (edit_down != 0) {
+                edit_down = 2;
                 if (k == 0) {
-                    tr->len = (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP);
-                    if (tr->len > ep->mlen)
-                        ep->mlen = (uint8_t)iclamp(((int)tr->len + 15) & ~15, 16, SQ_NSTEP);
-                    if ((int)uisq.page >= (((int)tr->len + 15) >> 4))
-                        uisq.page = (uint8_t)((((int)tr->len + 15) >> 4) - 1);
+                    seq_set_trk_len(ep, uisq.trk, (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP));
+                    clamp_seq_page();
                 }
                 else if (k == 1) tr->speed = (uint8_t)iclamp((int)tr->speed + d, 0, SQ_NSPEED - 1);
                 else if (k == 2) ep->swing = (uint8_t)iclamp((int)ep->swing + d, 50, 80);
-                else ep->mlen = (uint8_t)iclamp((int)ep->mlen + d, 1, SQ_NSTEP);
+                else {
+                    seq_set_pat_len(ep, (uint8_t)iclamp((int)ep->mlen + d, 1, SQ_NSTEP));
+                    clamp_seq_page();
+                }
                 seq_commit_pat(uisq.pat);
                 return 1;
             }
@@ -3201,18 +3220,11 @@ SMALL int ui_seq_encoder(int enc, int d)
                 if (k == 0) {
                     int old_b = iclamp(((int)ep->mlen + 15) >> 4, 1, 4);
                     int new_b = iclamp(old_b + d, 1, 4);
-                    uint8_t new_len = (uint8_t)(new_b * 16), old_len = (uint8_t)(old_b * 16);
-                    int ti;
-                    ep->mlen = new_len;
-                    for (ti = 0; ti < SQ_NTRK; ti++)
-                        if (ep->trk[ti].len == old_len || ep->trk[ti].len == 0u)
-                            ep->trk[ti].len = new_len;
+                    seq_set_pat_len(ep, (uint8_t)(new_b * 16));
                     clamp_seq_page();
                     seq_commit_pat(uisq.pat);
                 } else if (k == 1) {
-                    tr->len = (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP);
-                    if (tr->len > ep->mlen)
-                        ep->mlen = (uint8_t)iclamp(((int)tr->len + 15) & ~15, 16, SQ_NSTEP);
+                    seq_set_trk_len(ep, uisq.trk, (uint8_t)iclamp((int)tr->len + d, 1, SQ_NSTEP));
                     clamp_seq_page();
                     seq_commit_pat(uisq.pat);
                 } else if (k == 2) {
@@ -3451,6 +3463,13 @@ SMALL void ui_seq_idle_tick(uint32_t now_ms)
         uint32_t len = tr->len ? tr->len : 16u;
         uisq.pat = cp;
         uisq.play_step = (uint8_t)((ptick / st_ticks) % len);
+        if (!was_playing) page_pin = 0u;
+        was_playing = 1u;
+        if (!page_pin || uisq.mode != UISQ_GRID || uisq.rec_mode == 2u) {
+            uint8_t pb = (uint8_t)(uisq.play_step >> 4);
+            if (pb < 4u) uisq.page = pb;
+            clamp_seq_page();
+        }
         ui_seq_pat_fx_sync();
         if (tb_bar_pat != cp) {
             tb_bar_pat = cp;
@@ -3478,6 +3497,7 @@ SMALL void ui_seq_idle_tick(uint32_t now_ms)
         }
     } else {
         uisq.play_step = 0xFFu;
+        was_playing = 0u;
         tb_bar_pat = 0xFFu;
         for (t = 0; t < SQ_NTRK; t++) tb_last_bar[t] = 0u;
     }
@@ -3531,7 +3551,7 @@ SMALL int ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms)
                 cp = u_puts(cb, "T"); cp = u_puti(cp, bi + 1); u_puts(cp, " RESTORED");
                 h1_toast(cb);
             } else {
-                seq_undo_push(p);
+                seq_undo_push_trk(p, (uint8_t)bi);
                 clear_track_notes(ep, (uint8_t)bi);
                 seq_commit_pat(p);
                 rec_clr_valid = 1; rec_clr_pat = p; rec_clr_trk = (uint8_t)bi;

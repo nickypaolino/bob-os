@@ -207,11 +207,20 @@ int main(void)
         if (i) h1_button(H1_BTN_PLAY, 0);
         CHECK(at > 71.0f, "%s the SLIDE starts on its note (%.1f)", i ? "after STOP" : "after a mute", (double)at);
     }
-    /* a full pattern says so */
+    /* a full pattern says so (254-step pool: 255th step shows STEPS FULL) */
     boot(0);
-    { SeqPat *p = seq_edit_pat(0); int t, s2; for (t = 0; t < 4; t++) for (s2 = 0; s2 < 16; s2++) { SeqStep *st_ = seq_step_get_mut(p, (uint8_t)t, (uint8_t)s2); if (st_) { st_->flags = SQF_NOTE; st_->notes[0] = 61; } } seq_commit_pat(0); }
+    {
+        SeqPat *p = seq_edit_pat(0);
+        int t, s2, cnt = 0;
+        for (t = 0; t < SQ_NTRK && cnt < SQ_NACTIVE; t++)
+            for (s2 = (t == 4 ? 1 : 0); s2 < 32 && cnt < SQ_NACTIVE; s2++) {
+                SeqStep *st_ = seq_step_get_mut(p, (uint8_t)t, (uint8_t)s2);
+                if (st_) { st_->flags = SQF_NOTE; st_->notes[0] = 61; cnt++; }
+            }
+        seq_commit_pat(0);
+    }
     key(BK[4]); go(2500); key(WK[0]);
-    CHECK(!strcmp(h1_toast_now(), "STEPS FULL"), "the 65th step: '%s'", h1_toast_now());
+    CHECK(!strcmp(h1_toast_now(), "STEPS FULL"), "the 255th step: '%s'", h1_toast_now());
     /* a song is written after STOP, not into what still rings, but not later than 5 s after it */
     boot(3); h1_song_io(rd, wr, buf); btn(H1_BTN_PLAY); go(300);
     btn(H1_BTN_SAVE); h1_button(H1_BTN_SAVE, 1);

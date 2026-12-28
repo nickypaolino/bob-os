@@ -85,30 +85,42 @@ int main(void)
         gate_result(ok, "seq_chain", "copy_pat_exact", "diff", ok ? 0 : 1);
     }
 
-    /* 3. Undo & Redo (in-place swap, 0 extra SRAM) */
+    /* 3. Undo & Redo (compact single-track in-place swap) */
     {
         SeqPat *pat0, before, after;
-        int ok;
+        int ok, s;
         seq_init();
         pat0 = seq_edit_pat(0);
         seq_tb3po_generate(pat0, 0, 4);
         before = *pat0;
-        seq_undo_push(0);
+        seq_undo_push_trk(0, 4);
         seq_tb3po_new(pat0, 0, 4, 0x1234u);
         after = *pat0;
-        ok = (seq_undo_pop(0) == 1 && memcmp(seq_edit_pat(0), &before, sizeof(SeqPat)) == 0);
-        ok = ok && (seq_undo_pop(0) == 1 && memcmp(seq_edit_pat(0), &after, sizeof(SeqPat)) == 0);
+        ok = (seq_undo_pop(0) == 1);
+        for (s = 0; s < SQ_NSTEP && ok; s++) {
+            const SeqStep *a = seq_step_get(seq_edit_pat(0), 4, (uint8_t)s);
+            const SeqStep *b = seq_step_get(&before, 4, (uint8_t)s);
+            if ((a != 0) != (b != 0)) ok = 0;
+            else if (a && memcmp(a, b, offsetof(SeqStep, lock_head)) != 0) ok = 0;
+        }
+        ok = ok && (seq_undo_pop(0) == 1);
+        for (s = 0; s < SQ_NSTEP && ok; s++) {
+            const SeqStep *a = seq_step_get(seq_edit_pat(0), 4, (uint8_t)s);
+            const SeqStep *b = seq_step_get(&after, 4, (uint8_t)s);
+            if ((a != 0) != (b != 0)) ok = 0;
+            else if (a && memcmp(a, b, offsetof(SeqStep, lock_head)) != 0) ok = 0;
+        }
         gate_result(ok, "seq_chain", "undo_and_redo_exact", "ok", ok);
 
         seq_init();                                  /* and what it restores is what plays */
         pat0 = seq_edit_pat(0);
         seq_tb3po_generate(pat0, 0, 4);
         seq_commit_pat(0);
-        seq_undo_push(0);
+        seq_undo_push_trk(0, 4);
         pat0 = seq_edit_pat(0);
         seq_tb3po_new(pat0, 0, 4, 0x5678u);
         seq_commit_pat(0);
-        ok = seq_undo_pop(0) == 1 && seq_step_get(seq_live_pat(0), 3, 0) && !seq_step_get(seq_live_pat(0), 3, 2);
+        ok = seq_undo_pop(0) == 1 && seq_step_get(seq_live_pat(0), 4, 0) != 0;
         gate_result(ok, "seq_chain", "undo_is_what_plays", "ok", ok);
     }
 

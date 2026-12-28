@@ -1059,6 +1059,155 @@ int main(int argc, char **argv)
         }
     }
 
+    /* 18. Sprint 11: Elektron Multi-Bar Auto-Duplicate, Bar Auto-Follow, OCT Bar-Pin, & 254-Step Capacity */
+    {
+        const SeqPat *lp;
+        int s, n200 = 0, saw_b2_playhead = 0, saw_b2_tb3po = 0;
+
+        h1_init(44100);
+        step_ms(64);
+
+        /* 18a. PATTERNS K1 BARS: 1B -> 2B auto-duplicates Bar 1 into empty Bar 2 */
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            for (s = 0; s < 16; s += 4) {
+                SeqStep *ns = seq_step_get_mut(ep, 0, (uint8_t)s);
+                if (ns) { ns->flags = SQF_NOTE; ns->notes[0] = 37u; ns->vel = 110; ns->len = 4; }
+            }
+            seq_commit_pat(0);
+        }
+        tap_btn(H1_BTN_SEQ); tap_btn(H1_BTN_SEQ);
+        CHECK(ui_seq_mode() == UISQ_CHAIN, "SEQ x2 opens PATTERNS");
+        h1_encoder(H1_ENC_K1, 1); step_ms(32);           /* 1B (16) -> 2B (32) */
+        lp = seq_live_pat(0);
+        CHECK(lp->mlen == 32u && lp->trk[0].len == 32u,
+              "S11: PATTERNS BARS 1B->2B extends pat and synced tracks to 32 steps");
+        CHECK(seq_step_get(lp, 0, 16) != 0 && seq_step_get(lp, 0, 20) != 0 &&
+              seq_step_get(lp, 0, 24) != 0 && seq_step_get(lp, 0, 28) != 0,
+              "S11: 1B->2B Elektron auto-duplicates T1 Bar 1 kicks into empty Bar 2");
+
+        /* Add a distinct hit at step 18 (Bar 2), shrink 2B->1B, grow back 1B->2B: Bar 2 custom hit survives! */
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            SeqStep *ns = seq_step_get_mut(ep, 0, 18);
+            if (ns) { ns->flags = SQF_NOTE; ns->notes[0] = 37u; ns->vel = 110; ns->len = 4; }
+            seq_commit_pat(0);
+        }
+        h1_encoder(H1_ENC_K1, -1); step_ms(32);          /* 2B -> 1B */
+        CHECK(seq_live_pat(0)->mlen == 16u, "S11: PATTERNS BARS shrinks 2B->1B");
+        h1_encoder(H1_ENC_K1, 1); step_ms(32);           /* 1B -> 2B */
+        CHECK(seq_step_get(seq_live_pat(0), 0, 18) != 0,
+              "S11: Shrinking 2B->1B and growing back preserves existing Bar 2 steps");
+
+        /* Grow 2B -> 4B: Bars 1-2 (including step 18) auto-duplicate into empty Bars 3-4 (step 50) */
+        h1_encoder(H1_ENC_K1, 2); step_ms(32);           /* 2B -> 4B (64) */
+        lp = seq_live_pat(0);
+        CHECK(lp->mlen == 64u && seq_step_get(lp, 0, 50) != 0,
+              "S11: 2B->4B Elektron auto-duplicates Bars 1-2 into empty Bars 3-4");
+
+        /* 18b. SEQ GRID Hold EDIT + K4 (PAT LEN) and K1 (LEN) use the same Elektron helper */
+        tap_btn(H1_BTN_SEQ);
+        CHECK(ui_seq_mode() == UISQ_GRID, "SEQ returns to SEQ GRID");
+        ui_seq_set_trk(0); step_ms(16);
+        h1_button(H1_BTN_EDIT, 1); step_ms(32);
+        h1_encoder(H1_ENC_K4, -48); step_ms(16);         /* 64 -> 16 via Hold EDIT + K4 PAT LEN */
+        h1_button(H1_BTN_EDIT, 0); step_ms(32);
+        CHECK(seq_live_pat(0)->mlen == 16u && seq_live_pat(0)->trk[0].len == 16u,
+              "S11: SEQ GRID Hold EDIT + K4 PAT LEN shrinks to 16 cleanly");
+
+        /* Clear T1 Bar 2, then extend T1 individually with Hold EDIT + K1 LEN -> auto-duplicates Bar 1 */
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            for (s = 16; s < 32; s++) seq_step_clear(ep, 0, (uint8_t)s);
+            seq_commit_pat(0);
+        }
+        h1_button(H1_BTN_EDIT, 1); step_ms(32);
+        h1_encoder(H1_ENC_K1, 16); step_ms(16);          /* T1 LEN 16 -> 32 */
+        h1_button(H1_BTN_EDIT, 0); step_ms(32);
+        CHECK(seq_live_pat(0)->trk[0].len == 32u && seq_step_get(seq_live_pat(0), 0, 16) != 0,
+              "S11: SEQ GRID Hold EDIT + K1 LEN auto-duplicates Bar 1 into empty Bar 2");
+
+        /* 18c. Bar auto-follow during PLAY + manual OCT- bar-pin on SEQ GRID */
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            SeqStep *ns;
+            ep->mlen = 32u;
+            ep->trk[0].len = 32u;
+            for (s = 16; s < 32; s++) seq_step_clear(ep, 0, (uint8_t)s);
+            ns = seq_step_get_mut(ep, 0, 18);            /* unique Bar 2 hit on step 18 (WKEY[2]) */
+            if (ns) { ns->flags = SQF_NOTE; ns->notes[0] = 37u; ns->vel = 110; ns->len = 4; }
+            seq_commit_pat(0);
+        }
+        tap_btn(H1_BTN_PLAY);
+        /* step_ms(16) renders 256 frames (~5.8 ms of audio): ~345 iters = 2.0 s = 16 steps @ 120 BPM */
+        for (s = 0; s < 500; s++) {
+            uint32_t cur_st;
+            step_ms(16);
+            cur_st = (seq_pat_pos_ticks() / 24u) % 32u;
+            if (cur_st >= 16u && cur_st < 32u) {
+                uint32_t leds = ui_seq_key_leds();
+                if (ui_seq_playhead_led() != 0u && (leds & (1u << WKEY[2])) != 0u &&
+                    (leds & (1u << WKEY[0])) == 0u) {
+                    saw_b2_playhead = 1;
+                    break;
+                }
+            }
+        }
+        CHECK(saw_b2_playhead, "S11: SEQ GRID OLED & white-key playhead auto-follow into Bar 2");
+
+        /* Press OCT- while playing in Bar 2 -> pins Bar 1 (step 0 lit, step 18 not lit, playhead hidden) */
+        tap_btn(H1_BTN_OCTDN);
+        step_ms(64);
+        CHECK(((seq_pat_pos_ticks() / 24u) % 32u) >= 16u && (ui_seq_key_leds() & (1u << WKEY[0])) != 0u &&
+              (ui_seq_key_leds() & (1u << WKEY[2])) == 0u && ui_seq_playhead_led() == 0u,
+              "S11: OCT- pins Bar 1 during Bar 2 playback without auto-follow overriding");
+
+        /* Track switch clears bar-pin and resumes auto-follow */
+        tap_key(BK[4]);                                  /* switch to T5 (BASS303) */
+        step_ms(64);
+        CHECK(((seq_pat_pos_ticks() / 24u) % 32u) < 16u || ui_seq_playhead_led() != 0u,
+              "S11: Switching tracks clears bar-pin and resumes auto-follow");
+
+        /* 18d. TB-3PO also auto-follows into Bar 2 */
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            ep->trk[4].len = 32u;
+            seq_commit_pat(0);
+        }
+        CHECK(ui_seq_open_tb3po() && ui_seq_mode() == UISQ_TB3PO, "S11: Open TB-3PO on T5");
+        for (s = 0; s < 500; s++) {
+            uint32_t cur_st;
+            step_ms(16);
+            cur_st = (seq_pat_pos_ticks() / 24u) % 32u;
+            if (cur_st >= 16u && cur_st < 32u && ui_seq_playhead_led() != 0u) {
+                saw_b2_tb3po = 1;
+                break;
+            }
+        }
+        CHECK(saw_b2_tb3po, "S11: TB-3PO screen & white-key playhead auto-follow into Bar 2");
+        tap_btn(H1_BTN_PLAY);                            /* STOP */
+        step_ms(32);
+
+        /* 18e. 254-step pool capacity: 200 simultaneous steps across 8 tracks over 2 bars without STEPS FULL */
+        {
+            SeqPat *ep = seq_edit_pat(0);
+            int trk, stp;
+            for (trk = 0; trk < 8; trk++) {
+                ep->trk[trk].len = 32u;
+                for (stp = 0; stp < 25; stp++) {
+                    SeqStep *ns = seq_step_get_mut(ep, (uint8_t)trk, (uint8_t)stp);
+                    if (ns) { ns->flags = SQF_NOTE; ns->notes[0] = (uint8_t)(37 + trk); ns->vel = 100; ns->len = 4; }
+                }
+            }
+            seq_commit_pat(0);
+            lp = seq_live_pat(0);
+            for (trk = 0; trk < 8; trk++)
+                for (stp = 0; stp < 25; stp++)
+                    if (seq_step_get(lp, (uint8_t)trk, (uint8_t)stp) != 0) n200++;
+        }
+        CHECK(n200 == 200, "S11: Pattern holds 200+ steps across 2 bars without hitting STEPS FULL");
+    }
+
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;
 }

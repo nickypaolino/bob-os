@@ -37,10 +37,20 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_JUNO,      0, 82},                     /* A68 SYNTH PAD */
 };
 
-/* 5-slot atomic pattern pool + undo + TB-3PO per-(pat,trk) state */
+/* 5-slot atomic pattern pool + compact single-track undo + TB-3PO per-(pat,trk) state */
+#define SQ_UNDO_LOCKS 32u
+typedef struct SeqUndoTrack {
+    SeqTrack     trk;
+    SeqStep      steps[SQ_NSTEP];
+    SeqLockEntry locks[SQ_UNDO_LOCKS];
+    uint8_t      lock_of[SQ_NSTEP];
+    uint8_t      mutes[SQ_NTRK];
+    uint8_t      solos[SQ_NTRK];
+} SeqUndoTrack;
+
 const char *const TB3PO_STYLE_NAMES[SQ_TB3PO_NSTYLES] = {"ACID", "TECHNO", "FUNK", "SUB"};
 static SeqPat      pat_pool[SQ_NPAT + 1] H1_POOL;
-static SeqPat      undo_pat H1_POOL;
+static SeqUndoTrack undo_trk H1_POOL;
 static tb3po_cfg_t tb3po_ui[SQ_NPAT][SQ_NTRK];
 static uint8_t     tb3po_style[SQ_NPAT][SQ_NTRK];
 static uint32_t    tb3po_rng[SQ_NPAT][SQ_NTRK];
@@ -54,7 +64,7 @@ static volatile uint8_t pending_pat;
 static volatile uint8_t pending_slot;
 static volatile uint8_t chain_active;
 static volatile uint8_t chain_pending;
-static uint8_t    undo_idx, undo_valid;
+static uint8_t    undo_idx, undo_valid, undo_trk_id, undo_is_mute;
 static uint8_t    tb_undo_valid, tb_undo_pat, tb_undo_trk, tb_undo_style;
 static tb3po_cfg_t tb_undo_cfg;
 static uint32_t   tb_undo_rng;
@@ -369,7 +379,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         seq_track_set_inst(p, 7, MACH_JUNO, 65); /* A51 LEAD 1 — soaring upper-register rave lead */
         p->trk[7].rev_send = 34u;
         p->trk[7].strip.lfo[1] = 24u;
-        p->trk[7].strip.lfo[2] = 20u;
+        p->trk[7].strip.lfo[2] = 58u; /* bipolar: 50=0, 58=+16% gentle cutoff shimmer (never closes filter shut) */
         p->trk[7].strip.lfo[3] = LFOD_CUTOFF;
         demo_row(p, 0, "9...9...9...9.4.");
         demo_row(p, 1, "....9..4....9..5");
@@ -393,8 +403,9 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         seq_track_set_inst(p, 6, MACH_TOM, 7);   /* SIMMONS industrial toms */
         seq_track_set_inst(p, 7, MACH_JUNO, 16); /* B24 BRIGHT PLUCK — upper-register hypnotic ARP */
         p->trk[7].rev_send = 34u;
+        p->trk[7].strip.amp[3] = 20u; /* crisp 16th-note pluck release so arp stays tight and clears on STOP */
         p->trk[7].strip.lfo[1] = 18u;
-        p->trk[7].strip.lfo[2] = 26u;
+        p->trk[7].strip.lfo[2] = 60u; /* bipolar: 50=0, 60=+20% gentle arp cutoff movement */
         p->trk[7].strip.lfo[3] = LFOD_CUTOFF;
         demo_row(p, 0, "9...9...9...9.4.");
         demo_row(p, 1, "....8.......8...");
@@ -421,7 +432,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         seq_track_set_inst(p, 7, MACH_JUNO, 0);  /* A68 SYNTH PAD — morphing Detroit horizon pad */
         p->trk[7].rev_send = 42u;
         p->trk[7].strip.lfo[1] = 16u;
-        p->trk[7].strip.lfo[2] = 36u;
+        p->trk[7].strip.lfo[2] = 60u; /* bipolar: 50=0, 60=+20% warm horizon pad swell */
         p->trk[7].strip.lfo[3] = LFOD_CUTOFF;
         demo_row(p, 0, "9...9...9...9...");
         demo_row(p, 1, "....8.......8...");
@@ -1191,10 +1202,113 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
     tb3po_apply_part_styled(pat, trk, &b, style);
 }
 
+SMALL static void undo_trk_save(const SeqPat *pat, uint8_t trk)
+{
+    int s, t;
+    uint8_t nlk = 0u;
+    if (!pat || trk >= SQ_NTRK) return;
+    undo_trk.trk = pat->trk[trk];
+    for (t = 0; t < SQ_NTRK; t++) {
+        undo_trk.mutes[t] = pat->trk[t].mute;
+        undo_trk.solos[t] = pat->trk[t].solo;
+    }
+    for (s = 0; s < SQ_NSTEP; s++) {
+        const SeqStep *stp = seq_step_get(pat, trk, (uint8_t)s);
+        undo_trk.lock_of[s] = SQ_LOCK_NONE;
+        if (stp) {
+            const SeqLockEntry *lk = seq_step_lock(pat, stp);
+            undo_trk.steps[s] = *stp;
+            undo_trk.steps[s].lock_idx = SQ_LOCK_NONE;
+            if (lk && nlk < SQ_UNDO_LOCKS) {
+                undo_trk.locks[nlk] = *lk;
+                undo_trk.lock_of[s] = nlk++;
+            }
+        } else {
+            zero_bytes(&undo_trk.steps[s], (uint32_t)sizeof(SeqStep));
+        }
+    }
+}
+
+SMALL static void undo_trk_swap(SeqPat *ep, uint8_t trk, int swap_meta)
+{
+    SeqLockEntry old_locks[SQ_UNDO_LOCKS];
+    uint8_t old_lk_of[SQ_NSTEP];
+    uint8_t old_has[SQ_NSTEP];
+    uint8_t nlk = 0u;
+    int s;
+    SeqTrack tmp_tr;
+    if (!ep || trk >= SQ_NTRK) return;
+
+    /* Preserve saved locks on stack and extract current track locks (freeing ep's locks first) */
+    copy_bytes(old_locks, undo_trk.locks, (uint32_t)sizeof(old_locks));
+    copy_bytes(old_lk_of, undo_trk.lock_of, (uint32_t)sizeof(old_lk_of));
+    for (s = 0; s < SQ_NSTEP; s++) {
+        const SeqStep *cur = seq_step_get(ep, trk, (uint8_t)s);
+        old_has[s] = (uint8_t)(undo_trk.steps[s].flags != 0u);
+        undo_trk.lock_of[s] = SQ_LOCK_NONE;
+        if (cur) {
+            const SeqLockEntry *lk = seq_step_lock(ep, cur);
+            if (lk && nlk < SQ_UNDO_LOCKS) {
+                undo_trk.locks[nlk] = *lk;
+                undo_trk.lock_of[s] = nlk++;
+            }
+            seq_step_clear_locks(ep, trk, (uint8_t)s);
+        }
+    }
+
+    /* Swap SeqTrack metadata while preserving ep->trk[trk].step_idx[] (skipped for surgical TB-3PO undo) */
+    if (swap_meta) {
+        tmp_tr = ep->trk[trk];
+        ep->trk[trk] = undo_trk.trk;
+        copy_bytes(ep->trk[trk].step_idx, tmp_tr.step_idx, (uint32_t)sizeof(tmp_tr.step_idx));
+        undo_trk.trk = tmp_tr;
+    }
+
+    /* Pass 1: swap steps present in both ep and undo_trk in place (0 net allocs) */
+    for (s = 0; s < SQ_NSTEP; s++) {
+        uint8_t idx = ep->trk[trk].step_idx[s];
+        if (idx != SQ_STEP_NONE && idx < SQ_NACTIVE && old_has[s]) {
+            SeqStep cur_s = ep->steps[idx];
+            ep->steps[idx] = undo_trk.steps[s];
+            ep->steps[idx].lock_idx = SQ_LOCK_NONE;
+            cur_s.lock_idx = SQ_LOCK_NONE;
+            undo_trk.steps[s] = cur_s;
+        }
+    }
+    /* Pass 2: move steps present only in ep into undo_trk and free them on ep first */
+    for (s = 0; s < SQ_NSTEP; s++) {
+        uint8_t idx = ep->trk[trk].step_idx[s];
+        if (idx != SQ_STEP_NONE && idx < SQ_NACTIVE && !old_has[s]) {
+            undo_trk.steps[s] = ep->steps[idx];
+            undo_trk.steps[s].lock_idx = SQ_LOCK_NONE;
+            seq_step_clear(ep, trk, (uint8_t)s);
+        }
+    }
+    /* Pass 3: allocate steps present only in undo_trk on ep */
+    for (s = 0; s < SQ_NSTEP; s++) {
+        uint8_t idx = ep->trk[trk].step_idx[s];
+        if ((idx == SQ_STEP_NONE || idx >= SQ_NACTIVE) && old_has[s]) {
+            SeqStep *dst = seq_step_get_mut(ep, trk, (uint8_t)s);
+            if (dst) {
+                *dst = undo_trk.steps[s];
+                dst->lock_idx = SQ_LOCK_NONE;
+            }
+            zero_bytes(&undo_trk.steps[s], (uint32_t)sizeof(SeqStep));
+        }
+    }
+    /* Pass 4: restore saved locks onto ep */
+    for (s = 0; s < SQ_NSTEP; s++) {
+        if (old_lk_of[s] < SQ_UNDO_LOCKS) {
+            SeqLockEntry *dlk = seq_step_lock_mut(ep, trk, (uint8_t)s);
+            if (dlk) *dlk = old_locks[old_lk_of[s]];
+        }
+    }
+}
+
 SMALL void seq_tb3po_undo_push(uint8_t pat_idx, uint8_t trk)
 {
     if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
-    copy_bytes(&undo_pat, seq_live_pat(pat_idx), (uint32_t)sizeof(SeqPat));
+    undo_trk_save(seq_live_pat(pat_idx), trk);
     tb_undo_pat = pat_idx;
     tb_undo_trk = trk;
     tb_undo_cfg = tb3po_ui[pat_idx][trk];
@@ -1210,46 +1324,11 @@ SMALL int seq_tb3po_undo_swap(uint8_t pat_idx, uint8_t trk)
     tb3po_cfg_t cur_cfg;
     uint8_t cur_style;
     uint32_t cur_rng;
-    uint8_t cur_nt[SQ_NSTEP], cur_fl[SQ_NSTEP], cur_vel[SQ_NSTEP], cur_len[SQ_NSTEP], cur_cnd[SQ_NSTEP];
-    int8_t  cur_mic[SQ_NSTEP];
-    int s;
     if (!tb_undo_valid || tb_undo_pat != pat_idx || tb_undo_trk != trk ||
         pat_idx >= SQ_NPAT || trk >= SQ_NTRK)
         return 0;
     ep = seq_edit_pat(pat_idx);
-    for (s = 0; s < SQ_NSTEP; s++) {
-        const SeqStep *cs = seq_step_get(ep, trk, (uint8_t)s);
-        if (cs && (cs->flags & SQF_NOTE) && cs->notes[0]) {
-            cur_nt[s]  = cs->notes[0];
-            cur_fl[s]  = (uint8_t)(cs->flags & (SQF_NOTE | SQF_ACC | SQF_SLIDE));
-            cur_vel[s] = cs->vel ? cs->vel : 96u;
-            cur_len[s] = cs->len ? cs->len : 4u;
-            cur_mic[s] = cs->micro;
-            cur_cnd[s] = cs->cond;
-        } else {
-            cur_nt[s] = cur_fl[s] = cur_vel[s] = cur_len[s] = cur_cnd[s] = 0u;
-            cur_mic[s] = 0;
-        }
-    }
-    for (s = 0; s < SQ_NSTEP; s++)
-        seq_step_clear(ep, trk, (uint8_t)s);
-    for (s = 0; s < SQ_NSTEP; s++)
-        (void)seq_copy_step(ep, trk, (uint8_t)s, &undo_pat, trk, (uint8_t)s);
-    for (s = 0; s < SQ_NSTEP; s++) {
-        seq_step_clear(&undo_pat, trk, (uint8_t)s);
-        if (cur_fl[s]) {
-            SeqStep *us = seq_step_get_mut(&undo_pat, trk, (uint8_t)s);
-            if (us) {
-                us->flags = cur_fl[s];
-                us->notes[0] = cur_nt[s];
-                us->notes[1] = us->notes[2] = us->notes[3] = 0u;
-                us->vel = cur_vel[s];
-                us->len = cur_len[s];
-                us->micro = cur_mic[s];
-                us->cond = cur_cnd[s];
-            }
-        }
-    }
+    undo_trk_swap(ep, trk, 0);
     cur_cfg = tb3po_ui[pat_idx][trk];
     cur_style = tb3po_style[pat_idx][trk];
     cur_rng = tb3po_rng[pat_idx][trk];
@@ -1387,13 +1466,88 @@ SMALL void seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat)
     copy_bytes(dst_pat, src_pat, (uint32_t)sizeof(*dst_pat));
 }
 
-SMALL void seq_undo_push(uint8_t pat_idx)
+/* Elektron-style bar extension: auto-duplicate existing bar(s) into newly revealed EMPTY bars */
+SMALL static int page_has_steps(const SeqPat *pat, uint8_t trk, int pg)
+{
+    int i;
+    for (i = 0; i < 16; i++)
+        if (seq_step_get(pat, trk, (uint8_t)(pg * 16 + i))) return 1;
+    return 0;
+}
+
+SMALL static void dup_empty_bars(SeqPat *pat, uint8_t trk, uint8_t old_len, uint8_t new_len)
+{
+    int old_b, new_b, b;
+    if (!pat || trk >= SQ_NTRK || new_len <= old_len) return;
+    old_b = iclamp(((int)(old_len ? old_len : 16u) + 15) >> 4, 1, 4);
+    new_b = iclamp(((int)new_len + 15) >> 4, 1, 4);
+    for (b = old_b; b < new_b; b++) {
+        if (!page_has_steps(pat, trk, b))
+            (void)seq_copy_page(pat, trk, (uint8_t)b, pat, trk, (uint8_t)(b % old_b));
+    }
+}
+
+SMALL void seq_set_trk_len(SeqPat *pat, uint8_t trk, uint8_t new_len)
+{
+    uint8_t old_len;
+    if (!pat || trk >= SQ_NTRK) return;
+    new_len = (uint8_t)iclamp((int)new_len, 1, SQ_NSTEP);
+    old_len = pat->trk[trk].len ? pat->trk[trk].len : 16u;
+    pat->trk[trk].len = new_len;
+    dup_empty_bars(pat, trk, old_len, new_len);
+    if (new_len > pat->mlen)
+        pat->mlen = (uint8_t)iclamp(((int)new_len + 15) & ~15, 16, SQ_NSTEP);
+}
+
+SMALL void seq_set_pat_len(SeqPat *pat, uint8_t new_len)
+{
+    uint8_t old_mlen, old_bar_len;
+    int ti;
+    if (!pat) return;
+    new_len = (uint8_t)iclamp((int)new_len, 1, SQ_NSTEP);
+    old_mlen = pat->mlen ? pat->mlen : 16u;
+    old_bar_len = (uint8_t)iclamp(((int)old_mlen + 15) & ~15, 16, SQ_NSTEP);
+    pat->mlen = new_len;
+    for (ti = 0; ti < SQ_NTRK; ti++) {
+        uint8_t tl = pat->trk[ti].len;
+        if (tl == 0u || tl == old_mlen || tl == old_bar_len) {
+            uint8_t old_t = tl ? tl : 16u;
+            pat->trk[ti].len = new_len;
+            dup_empty_bars(pat, (uint8_t)ti, old_t, new_len);
+        }
+    }
+}
+
+SMALL void seq_undo_push_trk(uint8_t pat_idx, uint8_t trk)
 {
     SeqPat *p = seq_edit_pat(pat_idx);
-    copy_bytes(&undo_pat, p, (uint32_t)sizeof(SeqPat));
-    undo_idx = pat_idx < SQ_NPAT ? pat_idx : 0;
-    undo_valid = 1;
-    tb_undo_valid = 0;
+    uint8_t t = trk < SQ_NTRK ? trk : 0u;
+    undo_trk_save(p, t);
+    undo_idx = pat_idx < SQ_NPAT ? pat_idx : 0u;
+    undo_trk_id = t;
+    undo_is_mute = 0u;
+    undo_valid = 1u;
+    tb_undo_valid = 0u;
+    edit_gen++;
+}
+
+SMALL void seq_undo_push(uint8_t pat_idx)
+{
+    seq_undo_push_trk(pat_idx, (uint8_t)(st.active_trk & 7u));
+}
+
+SMALL void seq_undo_push_mutes(uint8_t pat_idx)
+{
+    const SeqPat *p = seq_edit_pat(pat_idx);
+    int t;
+    for (t = 0; t < SQ_NTRK; t++) {
+        undo_trk.mutes[t] = p->trk[t].mute;
+        undo_trk.solos[t] = p->trk[t].solo;
+    }
+    undo_idx = pat_idx < SQ_NPAT ? pat_idx : 0u;
+    undo_is_mute = 1u;
+    undo_valid = 1u;
+    tb_undo_valid = 0u;
     edit_gen++;
 }
 
@@ -1403,14 +1557,19 @@ SMALL uint32_t seq_edit_gen(void) { return edit_gen; }
 SMALL int seq_undo_pop(uint8_t pat_idx)
 {
     SeqPat *cur;
-    uint32_t i;
-    uint8_t *a, *b;
     if (!undo_valid || undo_idx != pat_idx || pat_idx >= SQ_NPAT) return 0;
     cur = seq_edit_pat(pat_idx);
-    a = (uint8_t *)cur;
-    b = (uint8_t *)&undo_pat;
-    for (i = 0; i < (uint32_t)sizeof(SeqPat); i++) {
-        uint8_t t = a[i]; a[i] = b[i]; b[i] = t;
+    if (undo_is_mute) {
+        int t;
+        for (t = 0; t < SQ_NTRK; t++) {
+            uint8_t m = cur->trk[t].mute, s = cur->trk[t].solo;
+            cur->trk[t].mute = undo_trk.mutes[t];
+            cur->trk[t].solo = undo_trk.solos[t];
+            undo_trk.mutes[t] = m;
+            undo_trk.solos[t] = s;
+        }
+    } else {
+        undo_trk_swap(cur, undo_trk_id, 1);
     }
     seq_commit_pat(pat_idx);
     return 1;
@@ -1445,9 +1604,9 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)
 #define SONG_STEP_V11 14
 #define SONG_STEP_V12 10          /* grouped by track: step, flags, notes[4], vel, len, micro, cond */
 #define SONG_TB3PO_V22 8          /* 1 TB-3PO config per track (11 B sparse) */
-#define SONG_LOCK_BUDGET 772u     /* sparse lock payload budget per pattern */
+#define SONG_LOCK_BUDGET 560u     /* sparse lock payload budget per pattern */
 #define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_TB3PO_V22 * 11u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
-typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + 2u * SONG_PAT_V12_MAX + 4u + RVB_SAVE_N <= SQ_PART_MAX ? 1 : -1];
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + SONG_PAT_V12_MAX + 4u + RVB_SAVE_N <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
 static seq_write_fn song_wr;
@@ -1716,10 +1875,8 @@ SMALL static int song_part(int len, int part, int apply)
         }
         d += SONG_TOP + extra;
     }
-    for (i = 0; i < 2; i++) {
-        d = dec_pat_v12(d, end, part * 2 + i, apply);
-        if (!d) return 0;
-    }
+    d = dec_pat_v12(d, end, part, apply);
+    if (!d) return 0;
     if (part == 0 && (end - d == 4 || end - d == 4 + (int)RVB_SAVE_N)) {     /* the master bus, and VERB (since 2026-12-26) */
         if (apply) {
             chain_work.master_glue = d[0];
@@ -1737,14 +1894,14 @@ SMALL static int song_part(int len, int part, int apply)
 
 SMALL static int song_read(int slot, int bank, int part)
 {
-    return song_rd ? song_rd((uint32_t)(slot * 4 + bank * 2 + part), song_buf, SQ_PART_MAX) : -1;
+    return song_rd ? song_rd((uint32_t)(slot * (int)(SQ_PARTS * 2u) + bank * (int)SQ_PARTS + part), song_buf, SQ_PART_MAX) : -1;
 }
 
 SMALL static uint32_t song_bank(int slot, int bank)
 {
     uint32_t gen = 0;
     int part;
-    for (part = 0; part < 2; part++) {
+    for (part = 0; part < (int)SQ_PARTS; part++) {
         if (!song_part(song_read(slot, bank, part), part, 0) || (part && get_u32(song_buf + 8) != gen))
             return 0;
         gen = get_u32(song_buf + 8);
@@ -1766,7 +1923,7 @@ SMALL uint32_t seq_song_gen(int slot)
     return gen;
 }
 
-typedef char a_slot_has_its_objects[SQ_STORE_OBJS == SQ_NSLOTS * 4u ? 1 : -1];
+typedef char a_slot_has_its_objects[SQ_STORE_OBJS == SQ_NSLOTS * 2u * SQ_PARTS ? 1 : -1];
 
 SMALL int seq_song_save(int slot)
 {
@@ -1776,10 +1933,10 @@ SMALL int seq_song_save(int slot)
         return -1;
     bank = song_best(slot, &g) == 0;
     for (i = 0; i < (int)SQ_STORE_OBJS; i++)
-        if (song_part(song_rd((uint32_t)i, song_buf, SQ_PART_MAX), i & 1, 0) && get_u32(song_buf + 8) > gen)
+        if (song_part(song_rd((uint32_t)i, song_buf, SQ_PART_MAX), i & ((int)SQ_PARTS - 1), 0) && get_u32(song_buf + 8) > gen)
             gen = get_u32(song_buf + 8);
     gen++;
-    for (part = 0; part < 2; part++) {
+    for (part = 0; part < (int)SQ_PARTS; part++) {
         uint8_t *d = song_buf + SONG_HDR;
         uint32_t n;
         if (part == 0) {
@@ -1798,8 +1955,7 @@ SMALL int seq_song_save(int slot)
             for (p = 0; p < SQ_NPAT; p++)
                 for (k = 0; k < 4; k++) *d++ = ch->pat_mfx[p][k];
         }
-        for (i = 0; i < 2; i++)
-            d = enc_pat_v12(d, part * 2 + i);
+        d = enc_pat_v12(d, part);
         if (part == 0) {
             const SeqChain *ch2 = seq_chain_live();
             *d++ = ch2->master_glue <= 100u ? ch2->master_glue : 0u;
@@ -1817,7 +1973,7 @@ SMALL int seq_song_save(int slot)
         song_buf[7] = (uint8_t)(n >> 8);
         put_u32(song_buf + 8, gen);
         put_u32(song_buf + 12, ~seq_crc32(seq_crc32(~0u, song_buf, 12), song_buf + SONG_HDR, n));
-        if (song_wr((uint32_t)(slot * 4 + bank * 2 + part), song_buf, SONG_HDR + n) != 0)
+        if (song_wr((uint32_t)(slot * (int)(SQ_PARTS * 2u) + bank * (int)SQ_PARTS + part), song_buf, SONG_HDR + n) != 0)
             return -1;
     }
     song_dirty = 0;
@@ -1833,7 +1989,7 @@ SMALL int seq_song_load(int slot)
     int bank, part;
     if (slot < 0 || slot >= (int)SQ_NSLOTS || playing || (bank = song_best(slot, &gen)) < 0)
         return -1;
-    for (part = 0; part < 2; part++)
+    for (part = 0; part < (int)SQ_PARTS; part++)
         if (!song_part(song_read(slot, bank, part), part, 1))
             return -1;
     cur_pat = chain_work.start_pat < SQ_NPAT ? chain_work.start_pat : 0u;

@@ -155,7 +155,7 @@ int main(void)
         CHECK(rvb_type == RVB_ELEK && rvb_knob[RVB_ELEK][RVB_DECAY] == 77 && rvb_knob[RVB_SPRING][2] == 9, "the song brings its VERB");
         {                                        /* the same song as 335edc5 wrote it, without VERB */
             int b;
-            for (b = 0; b < (int)SQ_STORE_OBJS; b += 2) {
+            for (b = 0; b < (int)SQ_STORE_OBJS; b += (int)SQ_PARTS) {
                 uint8_t *pb = flash_objs[b]; uint32_t nb;
                 if (flash_lens[b] < 16) continue;
                 nb = ((uint32_t)pb[6] | (uint32_t)pb[7] << 8) - RVB_SAVE_N;
@@ -355,7 +355,7 @@ int main(void)
                       seq_chain_live()->sc[0] == 77u && seq_chain_live()->sc[1] == PUMP_HALF &&
                       seq_chain_live()->sc[2] == 35u && seq_chain_live()->sc[3] == 3u,
                       "Song v14 round-trips PUMP and the master bus");
-                for (b = 0; b < 4; b++)
+                for (b = 0; b < (int)SQ_STORE_OBJS; b++)
                     if (flash_lens[b] >= 16) {
                         uint8_t *p0 = flash_objs[b];
                         uint32_t n0 = (uint32_t)p0[6] | ((uint32_t)p0[7] << 8);

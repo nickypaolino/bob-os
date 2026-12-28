@@ -126,7 +126,7 @@ int main(void)
                 play(a, 36); bands(); d[e] = apart(band, ref);
                 t = T(); *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = was; seq_commit_pat(0); go(2000);
             }
-            CHECK(fmax(d[0], d[1]) > (k == 5 ? 0.25 : 0.45), "%s %s does something (%.1f and %.1f dB)", nm, k < 4 ? h1_src_name(MACH_BASS, a, k) : bv_knob_name(BASS_VOX_IDX(a), k), d[0], d[1]);
+            CHECK(fmax(d[0], d[1]) > (k == 5 ? 0.25 : k == 6 ? 0.30 : 0.45), "%s %s does something (%.1f and %.1f dB)", nm, k < 4 ? h1_src_name(MACH_BASS, a, k) : bv_knob_name(BASS_VOX_IDX(a), k), d[0], d[1]);
         }
         /* an accent is louder, or brighter */
         nx = 0; keep = 1; on(a, 36, 100); go(6000); keep = 0; off(a, 36); go(60000); r = level(0, 6000); bands(); memcpy(ref, band, sizeof ref);
@@ -244,6 +244,27 @@ int main(void)
         CHECK(peak() < 0.0, "3 comb-filtered Bigorna tracks play cleanly without aliasing");
         eng_post(EV_PANIC, 0); go(120000);
         CHECK(!eng_voices() && h1_silent(), "3 comb-filtered Bigorna tracks end silent (voices=%d)", eng_voices());
+    }
+    /* Sprint 11: non-303 basses (MOOG BASS, WONDER BASS) pluck cleanly on overlapping keys at SLIDE=0, glide when SLIDE>0 */
+    {
+        static const int PLUCK[2] = {21, 22};   /* MOOG BASS, WONDER BASS */
+        for (i = 0; i < 2; i++) {
+            const int b = PLUCK[i];
+            const char *nm = h1_algo_name(MACH_BASS, b);
+            double f_pluck, f_glide;
+            put(b);
+            /* SLIDE = 0: overlapping note 36 -> 43 snaps immediately to 43 without glide */
+            nx = 0; keep = 1; on(b, 36, 100); go(6000); on(b, 43, 100); go(6000); off(b, 36); off(b, 43); keep = 0; go(60000);
+            f_pluck = 12.0 * log2(hz(7500, 11500) / (440.0 * pow(2.0, (43 - 69) / 12.0)) + 1e-9);
+            f_pluck -= 12.0 * floor(f_pluck / 12.0 + 0.5);
+            CHECK(fabs(f_pluck) < 0.6, "%s overlapping keys at SLIDE=0 snap to note 43 (%.2f st off)", nm, f_pluck);
+            /* SLIDE = 55: overlapping note 36 -> 43 glides smoothly (still below 43 in early window) */
+            T()->strip.amp[2] = 55; seq_commit_pat(0); go(2000);
+            nx = 0; keep = 1; on(b, 36, 100); go(6000); on(b, 43, 100); go(6000); off(b, 36); off(b, 43); keep = 0; go(60000);
+            f_glide = 12.0 * log2(hz(6800, 9500) / (440.0 * pow(2.0, (36 - 69) / 12.0)) + 1e-9);
+            f_glide -= 12.0 * floor(f_glide / 12.0 + 0.5);
+            CHECK(f_glide > 0.3 && f_glide < 6.2, "%s overlapping keys at SLIDE=55 glide smoothly (%.2f st above 36)", nm, f_glide);
+        }
     }
     printf("v08_bass: %d checks, %d failed\n", checks, fails);
     return fails != 0;

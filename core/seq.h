@@ -13,9 +13,9 @@
 #define SQ_NSTEP        64    /* max steps per track (4 pages of 16) */
 #define SQ_NLANE        12    /* kept for legacy migration/Euclid bounds */
 #define SQ_NPOLY        4     /* polyphonic notes per step */
-#define SQ_NACTIVE      64    /* active non-empty step slots per pattern */
-#define SEQ_MAX_LOCKS   128u  /* 128 rich Digitakt step lock entries per pattern (1,536 B/pat) */
-#define SQ_NLOCKS       128   /* alias for compatibility */
+#define SQ_NACTIVE      254   /* active non-empty step slots per pattern (0..253; 0xFF = SQ_STEP_NONE) */
+#define SEQ_MAX_LOCKS   64u   /* 64 rich Digitakt step lock entries per pattern (matches song save budget) */
+#define SQ_NLOCKS       64    /* alias for compatibility */
 #define SQ_NCHAIN       16    /* max queued pattern chain length */
 #define SQ_PPQ16        24    /* master ticks per 16th-note step (96 PPQN) */
 #define SQ_STEP_NONE    0xFFu
@@ -239,17 +239,22 @@ int      seq_copy_page(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_page,
 int      seq_copy_track(SeqPat *dst_pat, uint8_t dst_trk,
                         const SeqPat *src_pat, uint8_t src_trk);
 void     seq_copy_pat(SeqPat *dst_pat, const SeqPat *src_pat);
+void     seq_set_trk_len(SeqPat *pat, uint8_t trk, uint8_t new_len);
+void     seq_set_pat_len(SeqPat *pat, uint8_t new_len);
 void     seq_undo_push(uint8_t pat_idx);
+void     seq_undo_push_trk(uint8_t pat_idx, uint8_t trk);
+void     seq_undo_push_mutes(uint8_t pat_idx);
 int      seq_undo_pop(uint8_t pat_idx);
 int      seq_undo_pat(void);
 uint32_t seq_edit_gen(void);
 
-/* Saved songs (Song v13, refuses older < v13 saves cleanly) */
+/* Saved songs (Song v23: 4 parts per bank, 1 pattern per part, lossless 254 steps/pattern) */
 #define SQ_NSLOTS       2u
-#define SQ_STORE_OBJS   8u
+#define SQ_PARTS        4u
+#define SQ_STORE_OBJS   16u
 #define SQ_PART_MAX     3584u
 #define SQ_SONG_MAGIC   0x38533148u
-#define SQ_SONG_VER     22u
+#define SQ_SONG_VER     23u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);

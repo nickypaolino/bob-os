@@ -673,7 +673,10 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
                 }
             ring = v && (v->trk & 7u) == (uint8_t)t && dr_same(beside ? DR_HAND : t, inst, sample);
             cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
-            slide = fire_slide >= 0 ? fire_slide : (v && v->gate && vmode == VMODE_MONO_LEGATO);
+            /* Non-303 basses pluck cleanly by hand when SLIDE=0 (unless VOICE=LEGATO); 303 & seq SLIDE always glide */
+            slide = fire_slide >= 0 ? fire_slide
+                  : (v && v->gate && vmode == VMODE_MONO_LEGATO &&
+                     (inst != MACH_BASS || BASS_IS_303(sample) || tr->strip.amp[2] > 0u || opt[OPT_VOICE] == VOICE_LEGATO));
         } else if (vmode == VMODE_MONO || vmode == VMODE_MONO_LEGATO || vmode == VMODE_CHORD1) {
             if (drum_bus) {
                 Voice *fading = 0, *sounding = 0;

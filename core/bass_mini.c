@@ -177,7 +177,11 @@ void fm_bv_on(void *s, int note, int vel, int slide)
         return;
     }
     if (!held) { t->lfo_ph = 0; t->lfo_fade = 0; }
+#if !BV_EXACT
+    glide_set(t, (slide || held) && (t->p[P_GLIDE] != 0 || slide));
+#else
     glide_set(t, t->p[P_GLIDE] != 0);
+#endif
     if (!v->active) {                            /* from silence: the ladder and the contour from 0 */
 #if !BV_EXACT
         t->amp = t->damp = 0.0f;

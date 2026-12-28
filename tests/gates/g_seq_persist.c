@@ -181,8 +181,8 @@ int main(void)
         if (i & 4) { compose(3); seq_song_save(0); }
         { uint64_t before = i & 4 ? (compose(3), song()) : (compose(1), song());
           compose(2); b = song();
-          if (i & 2) torn_at = writes + (i & 1);
-          else cut_at = writes + (i & 1);
+          if (i & 2) torn_at = writes + (i % (int)SQ_PARTS);
+          else cut_at = writes + (i % (int)SQ_PARTS);
           if (seq_song_save(0) == 0) bad++;
           cut_at = torn_at = -1;
           if (loads(0) != 0) bad++;
@@ -210,7 +210,7 @@ int main(void)
     compose(1); a = song(); seq_song_save(0);
     compose(2); b = song(); seq_song_save(0);
     memcpy(keep, obj, sizeof obj); memcpy(keep_len, olen, sizeof olen);
-    for (bad = 0, i = 2; i < 4; i++) {            /* bank 1's two parts hold the newer one */
+    for (bad = 0, i = (int)SQ_PARTS; i < (int)(2 * SQ_PARTS); i++) { /* bank 1's SQ_PARTS parts hold the newer one */
         for (n = 0; n < keep_len[i]; n += 7) {
             memcpy(obj, keep, sizeof obj); memcpy(olen, keep_len, sizeof olen);
             olen[i] = n;
@@ -228,7 +228,7 @@ int main(void)
         for (i = 0; i < (int)SQ_STORE_OBJS; i++) {
             olen[i] = (int)(rnd() % (OBJ_MAX + 1u));
             for (k = 0; k < olen[i]; k++) obj[i][k] = (uint8_t)rnd();
-            if (n & 1) { memcpy(obj[i], "H1S8\10", 5); obj[i][5] = (uint8_t)(i & 1); if (olen[i] > 16) reseal((uint32_t)i); }
+            if (n & 1) { memcpy(obj[i], "H1S8\10", 5); obj[i][5] = (uint8_t)(i % (int)SQ_PARTS); if (olen[i] > 16) reseal((uint32_t)i); }
         }
         fresh_ram();
         k = seq_song_load(0);
@@ -240,7 +240,7 @@ int main(void)
     /* right CRC, wrong inside: refused or put right, and playable */
     for (bad = 0, n = 0; n < 4000; n++) {
         memcpy(obj, keep, sizeof obj); memcpy(olen, keep_len, sizeof olen);
-        i = 2 + (int)(rnd() & 1u);
+        i = (int)SQ_PARTS + (int)(rnd() % SQ_PARTS);
         for (k = 1 + (int)(rnd() % 6u); k > 0; k--)
             obj[i][16 + rnd() % (uint32_t)(olen[i] - 16)] = (uint8_t)rnd();
         if (rnd() % 5u == 0)
@@ -275,11 +275,11 @@ int main(void)
         SeqPat *w = seq_edit_pat((uint8_t)i);
         uint8_t kn[4] = {1, 2, 3, 4};
         for (n = 0; n < SQ_NACTIVE; n++) {
-            SeqStep *s = seq_step_get_mut(w, (uint8_t)(n / 8), (uint8_t)(n % 8));
+            SeqStep *s = seq_step_get_mut(w, (uint8_t)(n % SQ_NTRK), (uint8_t)(n / SQ_NTRK));
             s->flags = SQF_NOTE; s->d.notes[0] = 60; s->d.notes[1] = 64; s->d.notes[2] = 67; s->d.notes[3] = 71;
         }
         for (n = 0; n < SQ_NLOCKS; n++)
-            seq_lock_set(w, (uint8_t)(n / 32), (uint8_t)(n / 4 % 8), (uint8_t)(n % 4), 50);
+            seq_lock_set(w, (uint8_t)(n % SQ_NTRK), (uint8_t)(n / SQ_NTRK), (uint8_t)(n % 4), 50);
         for (n = 0; n < SQ_NSOUND; n++)
             seq_sound_mut(w, (uint8_t)(n / 12), (uint8_t)(n % 12), kn);
         for (n = 0; n < SQ_NTRK; n++)
@@ -296,7 +296,7 @@ int main(void)
     wipe(); fresh_ram();                          /* echo and reverb out of range in a damaged song */
     compose(1);
     seq_song_save(0);
-    for (i = 0; i < SQ_STORE_OBJS; i += 2)        /* (part 0: flag, ECHO TIME SPACE TONE from byte 17) */
+    for (i = 0; i < (int)SQ_STORE_OBJS; i += (int)SQ_PARTS) /* (part 0: flag, ECHO TIME SPACE TONE from byte 17) */
         if (olen[i] > 22) {
             memset(obj[i] + 18, 255, 4);
             reseal((uint32_t)i);
@@ -305,9 +305,9 @@ int main(void)
       gate_result(k == 0 && m[1] == 100 && m[2] == 7 && m[3] == 100 && m[4] == 100, "seq_persist", "loaded_fx_levels_are_in_range", "echo", m[1]); }
 
     wipe(); fresh_ram();                          /* junk with the magic and the highest generation there is */
-    memcpy(obj[7], "\0\0\0\0\0\0\0\0\xff\xff\xff\xff\0\0\0\0", 16);
-    { uint32_t magic = SQ_SONG_MAGIC; memcpy(obj[7], &magic, 4); }
-    olen[7] = 16;
+    memcpy(obj[SQ_STORE_OBJS - 1], "\0\0\0\0\0\0\0\0\xff\xff\xff\xff\0\0\0\0", 16);
+    { uint32_t magic = SQ_SONG_MAGIC; memcpy(obj[SQ_STORE_OBJS - 1], &magic, 4); }
+    olen[SQ_STORE_OBJS - 1] = 16;
     compose(2);
     k = seq_song_save(0);
     gate_result(k == 0 && seq_song_load(0) == 0, "seq_persist", "junk_does_not_stop_a_later_save_loading", "gen", (int)seq_song_gen(0));

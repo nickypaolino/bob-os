@@ -149,7 +149,7 @@ static uint32_t get32(const uint8_t *p) { return p[0] | (uint32_t)p[1] << 8 | (u
  * (magic, length, CRC) so an erased or blank image reads as an empty slot; never written by the state or the loop */
 #define SONG_AT 0x10000u
 #define SONG_CELL 0x1000u
-#define SONG_N 8u
+#define SONG_N 16u
 #define SONG_MAX 3584u                   /* (the core's SQ_PART_MAX; the frame is 12 more, inside the cell) */
 #define SONG_MAGIC (MAGIC ^ 0x474E4F53u)
 static uint8_t song_buf[3840];           /* the core's work buffer (h1_song_io) */

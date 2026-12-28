@@ -29,11 +29,12 @@ void app_tick(void);
  * panel's calibration and the loop. The app's own build has no resources or samples there. [HW-UNPROVEN that no other
  * firmware the unit is given keeps something there: another one may also overwrite the songs.] */
 #define SEQ_STORE_LO 0x98000u
-#define SEQ_STORE_N 8u
+#define SEQ_STORE_N 16u
 #define SEQ_STORE_HI (SEQ_STORE_LO + SEQ_STORE_N * 0x2000u)
 enum { OBJ_STATE, OBJ_PANEL, OBJ_LOOP, OBJ_SEQ, OBJ_NOBJ = OBJ_SEQ + SEQ_STORE_N };
-#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, 0x98000u, 0x9A000u, 0x9C000u, 0x9E000u, 0xA0000u, \
-                       0xA2000u, 0xA4000u, 0xA6000u}
+#define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, \
+                       0x98000u, 0x9A000u, 0x9C000u, 0x9E000u, 0xA0000u, 0xA2000u, 0xA4000u, 0xA6000u, \
+                       0xA8000u, 0xAA000u, 0xAC000u, 0xAE000u, 0xB0000u, 0xB2000u, 0xB4000u, 0xB6000u}
 
 #ifdef PLAT_HOST                         /* the host simulator's script: "badstart" (app.c) */
 #define APP_HOST_CMD
