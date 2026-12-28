@@ -166,6 +166,8 @@ typedef struct SeqChain {
     uint8_t rumble;                /* Wave 1.1: 0..100 dedicated 2 KB mono techno sub-rumble */
     uint8_t glue_hpf;              /* Wave 1.2: 0..4 Master Bus Comp SC HPF (OFF/60/90/120/160 Hz; def 2) */
     uint8_t rumble_tail;           /* Wave 1.2: 0..100 Sub-Rumble tail/LPF (default 45) */
+    uint8_t midi_cfg[SQ_NTRK];     /* Stage 2A: per-track MIDI channel (0..16) + route (INT/EXT/BOTH) */
+    uint8_t midi_g[2];             /* Stage 2A: [0] clk | (cc<<2); [1] port mask | MIDI_BLE_BOOT */
 } SeqChain;
 
 typedef struct SeqFire {
@@ -248,13 +250,14 @@ int      seq_undo_pop(uint8_t pat_idx);
 int      seq_undo_pat(void);
 uint32_t seq_edit_gen(void);
 
-/* Saved songs (Song v23: 4 parts per bank, 1 pattern per part, lossless 254 steps/pattern) */
+/* Saved songs (Song v24: 4 parts per bank, 1 pattern per part + 10 B 8-ch MIDI Out trailer) */
 #define SQ_NSLOTS       2u
 #define SQ_PARTS        4u
 #define SQ_STORE_OBJS   16u
 #define SQ_PART_MAX     3584u
 #define SQ_SONG_MAGIC   0x38533148u
-#define SQ_SONG_VER     23u
+#define SQ_SONG_VER_V23 23u
+#define SQ_SONG_VER     24u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);
@@ -271,6 +274,8 @@ int      seq_playing(void);
 void     seq_set_fill(int held);
 void     seq_skip_set(uint8_t trk, uint8_t step, unsigned bits, uint32_t ticks);
 unsigned seq_skip_get(uint8_t trk, uint8_t step, uint32_t tick);
+typedef void (*seq_clk_fn)(uint8_t rt_byte);
+void     seq_set_clk_fn(seq_clk_fn fn);
 void     seq_step_ticks(uint32_t nticks, seq_fire_fn cb, void *ctx);
 void     seq_advance_frames(uint32_t nframes, f32 sr, seq_fire_fn cb, void *ctx);
 

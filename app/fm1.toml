@@ -12,6 +12,8 @@ words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the
 # framebuffer and its copy, the echo, the reverb, the string lines) and its .data/.bss small
 ram_layout = "packed"
+# Extend app Flash ceiling to 0x97000 (+16 KB Flash headroom; SEQ_STORE_LO is 0x98000u)
+app_end = 0x97000
 # app/hw/panel.h asks the panel's SPI whether a transfer is done (the BSP can only wait for it): the one
 # place h1 reads a register, kept apart so the build's register check holds for the rest of the app
 vendored = ["hw/"]

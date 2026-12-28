@@ -113,7 +113,38 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 22u
+#define H1_VERSION 23u
+
+/* Per-track MIDI routing mode (bits [6:5] of midi_cfg[t]) */
+enum {
+    MIDI_TRK_INT  = 0u,          /* internal DSP only (default) */
+    MIDI_TRK_EXT  = 1u,          /* external MIDI out only: 0 internal voices allocated */
+    MIDI_TRK_BOTH = 2u           /* internal DSP + external MIDI out simultaneously */
+};
+
+/* Global MIDI Clock Out mode (bits [1:0] of midi_g[0]) */
+enum {
+    MIDI_CLK_OFF  = 0u,          /* no clock or transport out (default) */
+    MIDI_CLK_SEND = 1u,          /* 24 PPQN 0xF8 + 0xFA START + 0xFC STOP */
+    MIDI_CLK_CONT = 2u           /* 24 PPQN 0xF8 + 0xFA first start / 0xFB CONTINUE after stop + 0xFC STOP */
+};
+
+/* Global MIDI CC Out mode (bits [3:2] of midi_g[0]) */
+enum {
+    MIDI_CC_OFF   = 0u,          /* no CCs out (default) */
+    MIDI_CC_KNOB  = 1u,          /* hand K1..K4 turns -> CC 20..23 on active track's channel */
+    MIDI_CC_PLK   = 2u           /* hand K1..K4 + deduplicated step/pool P-locks (CC 20..23, 74, 71) + snap-back */
+};
+
+#define MIDI_PORT_USB (1u << 0)
+#define MIDI_PORT_BLE (1u << 1)
+#define MIDI_BLE_BOOT (1u << 7)  /* Phase 2: persistent BLE radio enable at boot */
+
+#define MIDI_CFG_PACK(ch, mode)  ((uint8_t)(((ch) & 0x1Fu) | (((mode) & 3u) << 5)))
+#define MIDI_CFG_CH(cfg)         ((uint8_t)((cfg) & 0x1Fu))      /* 0 = OFF, 1..16 = Ch 1..16 */
+#define MIDI_CFG_MODE(cfg)       ((uint8_t)(((cfg) >> 5) & 3u))
+#define MIDI_CFG_DEFAULT(t)      MIDI_CFG_PACK((uint8_t)((t) + 1u), MIDI_TRK_INT)
+#define OV_MIDI_NEW              2u                              /* st.trk_ov_flags bit 1: newer MIDI out edit than Song */
 /* Version 16: 12 machines (the JUNO for VA-POLY and WAVE). Any other version is refused: machine and variant numbers moved. */
 #define NSLOT 16                 /* kept at 16 for clean binary layout compatibility */
 #define H1_OLD_NINST 14u
@@ -208,6 +239,9 @@ typedef struct H1State {
     uint8_t trk_ov_algo[NTRK];   /* per-track sample/algo override */
     uint8_t trk_ov_lvl[NTRK];    /* per-track level override (0..100) */
     uint8_t trk_ov_pad[2];
+    uint8_t midi_cfg[NTRK];      /* 8 B: T1..T8 channel (0..16) + route (INT/EXT/BOTH) */
+    uint8_t midi_g[2];           /* 2 B: [0] clk | (cc<<2); [1] port mask | MIDI_BLE_BOOT */
+    uint8_t midi_pad;            /* 1 B explicit pad -> fw_stamp stays 4-byte aligned */
     uint32_t fw_stamp;           /* build stamp: fresh flash of a new commit resets to ideal first-open state */
 } H1State;
 
@@ -350,7 +384,8 @@ uint8_t *page_value(int page, int i);
 
 /* ---- engine (synth.c) ----------------------------------------------------------------- */
 enum { EV_NOTE_ON = 1, EV_NOTE_OFF, EV_PANIC, EV_INST, EV_UNLATCH,
-       EV_CUE, EV_SUSTAIN, EV_SQ_ON, EV_SQ_OFF, EV_POOL_AUD, EV_TRK_LOCK };
+       EV_CUE, EV_SUSTAIN, EV_SQ_ON, EV_SQ_OFF, EV_POOL_AUD, EV_TRK_LOCK,
+       EV_MIDI_FLUSH, EV_MIDI_CC };
 enum { CLICK_REC, CLICK_ON, CLICK_OFF };
 enum { CUE_TILT, CUE_PIP, CUE_TURBO, CUE_ORBIT, CUE_COZY, CUE_KOI, CUE_HAUNT, NCUE };
 #define eng_cue(i) eng_post(EV_CUE, (i))
@@ -359,6 +394,10 @@ uint32_t eng_cues(void);
 void eng_init(uint32_t sample_rate);
 void eng_post(int type, int a);
 void eng_post_note(int on, int note, int vel, int from_midi);
+void eng_post_midi_flush(int trk);               /* trk 0..7, or 0xFF = all tracks */
+void eng_post_midi_cc(int trk, int k_idx, uint8_t val7); /* k_idx 0..3 -> CC 20..23 */
+uint8_t eng_midi_trk_act(int trk);               /* live activity pulse counter for PG_MIDI OLED */
+void eng_midi_reset_paused(void);                /* clears sq_paused on ALL RESET / NEW SONG */
 extern void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
 void eng_render(int32_t *lr, uint32_t n);
 void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride);
@@ -450,6 +489,7 @@ int ui_perf_on(void);
 int ui_reset_armed(void);
 void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur);
 int ui_seq_note_held(int part, int trk, int note);
+int ui_seq_rec(void);
 void ui_seq_sync_inst_vol(uint8_t inst, int vol);
 void ui_seq_pull_inst_vols(void);
 void ui_draw_oled_dashboard(const Vis *v, int active_trk, int chromatic);
@@ -465,3 +505,4 @@ typedef struct {
     f32       base_val; /* Optional FX pattern-base hairline (0..1); < 0.0f disables */
 } UiParamBay;
 void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 intro, f32 pulse);
+void ui_draw_param_bays4_rect(const UiParamBay specs[4], int active_knob, f32 intro, f32 pulse, f32 by, f32 bh);

@@ -267,9 +267,9 @@ SMALL void bg_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
 SMALL static void bg_glide_set(bg_state_t *s, int glide)
 {
 #if !BV_EXACT
-    const int32_t g = s->glide_p ? s->glide_p : 44, d = s->to - s->at;
+    const int32_t g = s->glide_p ? s->glide_p : 45, d = s->to - s->at;
     if (!glide || !s->at) { s->at = s->to; return; }
-    s->step = (d < 0 ? -d : d) / (1 + g * g / 32);
+    s->step = (d < 0 ? -d : d) / (1 + g + (g * g) / 136);
 #else
     const int32_t g = s->glide_p ? s->glide_p : 22, d = s->to - s->at;
     if (!glide || !s->at) { s->at = s->to; return; }
@@ -285,12 +285,21 @@ SMALL void bg_bv_on(void *mem, int note, int vel, int slide)
     const int fresh = !s->sounding;
     const int n = clampi(note + (BV_EXACT ? 0 : (int)BG_UP[s->idx]), 0, 127);
     s->to = n * 4096;
+#if !BV_EXACT
+    if (slide && held && !s->glide_p) {
+        if (vel > s->vel) s->vel = (uint8_t)vel;
+        bg_glide_set(s, 1);
+        return;
+    }
+    bg_glide_set(s, slide || s->glide_p != 0);
+#else
     if (slide && held) {
         if (vel > s->vel) s->vel = (uint8_t)vel;
         bg_glide_set(s, 1);
         return;
     }
-    bg_glide_set(s, !BV_EXACT && s->glide_p != 0);
+    bg_glide_set(s, 0);
+#endif
     s->vel = (uint8_t)vel;
     s->lfo_trig = 1;
     /* Re-acquire or refresh comb slot on Core 0 before rendering if previously stolen or unavailable */

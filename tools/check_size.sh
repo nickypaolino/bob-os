@@ -6,7 +6,8 @@
 # host-only checkout is never blocked. FLASH_GATE=strict makes a missing image an error once a toolchain is set.
 set -eu
 cd "$(dirname "$0")/.."
-SLOT=581564
+APP_END=$(awk -F= '/^[[:space:]]*app_end[[:space:]]*=/ {gsub(/[^0-9a-fA-FxX]/, "", $2); print $2; exit}' app/fm1.toml)
+SLOT=$(( ${APP_END:-0x93000} - 0x5044 ))
 HEADROOM=24576
 LIMIT=$((SLOT - HEADROOM))
 if [ -z "${JIELI_TOOLCHAIN:-}" ] || [ -z "${AC79_SDK:-}" ]; then

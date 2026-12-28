@@ -128,8 +128,12 @@ SMALL static void defaults(void)
     st.chromatic = 0;
     for (i = 0; i < NINST; i++)
         inst_default(i);
-    for (i = 0; i < NTRK; i++)
+    for (i = 0; i < NTRK; i++) {
         strip_default(&st.trk[i], MACH_DT_SMP, 0);
+        st.midi_cfg[i] = MIDI_CFG_DEFAULT(i);
+    }
+    st.midi_g[0] = 0u;                           /* CLK OFF, CC OFF */
+    st.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
 }
 
 uint8_t opt[NOPT];
@@ -283,9 +287,35 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         if (st.trk_ov_inst[i] >= NINST) st.trk_ov_inst[i] = MACH_DT_SMP;
         if (st.trk_ov_algo[i] >= NALGOS(st.trk_ov_inst[i])) st.trk_ov_algo[i] = 0u;
         if (st.trk_ov_lvl[i] > 100u) st.trk_ov_lvl[i] = 100u;
+        {
+            uint8_t mch = MIDI_CFG_CH(st.midi_cfg[i]);
+            uint8_t mmd = MIDI_CFG_MODE(st.midi_cfg[i]);
+            if (mch > 16u) mch = (uint8_t)(i + 1);
+            if (mmd > MIDI_TRK_BOTH) mmd = MIDI_TRK_INT;
+            st.midi_cfg[i] = MIDI_CFG_PACK(mch, mmd);
+        }
+    }
+    {
+        uint8_t clk = st.midi_g[0] & 3u;
+        uint8_t cc = (st.midi_g[0] >> 2) & 3u;
+        if (clk > MIDI_CLK_CONT) clk = MIDI_CLK_OFF;
+        if (cc > MIDI_CC_PLK) cc = MIDI_CC_OFF;
+        st.midi_g[0] = (uint8_t)(clk | (cc << 2));
+        st.midi_g[1] &= (uint8_t)(MIDI_PORT_USB | MIDI_PORT_BLE | MIDI_BLE_BOOT);
+        if (!(st.midi_g[1] & (MIDI_PORT_USB | MIDI_PORT_BLE)))
+            st.midi_g[1] |= MIDI_PORT_USB;
     }
     eng_init(0);
-    /* Sync loaded State v13 machine/algo/TrackStrips into Pattern A */
+    /* Sync loaded State v23 MIDI Out settings into live SeqChain (for standalone reboots w/ no Song) */
+    {
+        SeqChain *ch = seq_chain_work();
+        int t;
+        for (t = 0; t < NTRK; t++) ch->midi_cfg[t] = st.midi_cfg[t];
+        ch->midi_g[0] = st.midi_g[0];
+        ch->midi_g[1] = st.midi_g[1];
+        seq_chain_commit();
+    }
+    /* Sync loaded State v23 machine/algo/TrackStrips into Pattern A */
     {
         SeqPat *ep = seq_edit_pat(0);
         int t;
@@ -309,8 +339,7 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
 
 SMALL void h1_state_apply_ov(void)
 {
-    if (!st.trk_ov_mask) return;
-    {
+    if (st.trk_ov_mask) {
         SeqPat *ep = seq_edit_pat(0);
         int t;
         for (t = 0; t < NTRK; t++) {
@@ -321,6 +350,14 @@ SMALL void h1_state_apply_ov(void)
         }
         seq_one_juno(ep);
         seq_commit_pat(0);
+    }
+    if (st.trk_ov_flags & OV_MIDI_NEW) {
+        SeqChain *ch = seq_chain_work();
+        int t;
+        for (t = 0; t < NTRK; t++) ch->midi_cfg[t] = st.midi_cfg[t];
+        ch->midi_g[0] = st.midi_g[0];
+        ch->midi_g[1] = st.midi_g[1];
+        seq_chain_commit();
     }
 }
 
@@ -396,6 +433,10 @@ SMALL void h1_clock_fn(uint32_t (*ticks)(void)) { eng_clock_fn(ticks); }
 void h1_stage_take(uint32_t t[H1_NSTAGE]) { eng_stage_take(t); }
 SMALL int h1_screen(void) { return opt[OPT_SCREEN]; }
 SMALL int h1_midi_channel(void) { return opt[OPT_CHAN]; }
+SMALL uint32_t h1_midi_out_ports(void)
+{
+    return (uint32_t)(seq_chain_live()->midi_g[1] & (MIDI_PORT_USB | MIDI_PORT_BLE));
+}
 SMALL float h1_taper(float pos)
 {
     f32 p = clampf(pos, 0.0f, 1.0f), g = exp2fx((p - 1.0f) * 6.6438562f);      /* 40 dB from top to bottom */

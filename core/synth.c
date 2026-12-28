@@ -96,18 +96,192 @@ void eng_post_note(int on, int note, int vel, int from_midi)
          ((uint32_t)iclamp(vel, 1, 127) << 16) | (from_midi ? 1u << 23 : 0u));
 }
 
-/* ---- MIDI out ------------------------------------------------------------------------- */
+/* ---- MIDI out (single-writer Core-0 Audio ISR) ---------------------------------------- */
 void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
-void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2)
+
+#define MIDI_OUT_SLOTS  24
+#define LIVE_MIDI_SLOTS 16
+typedef struct MidiOutSlot {
+    uint8_t  trk, ch, note, active;
+    uint32_t rem;
+} MidiOutSlot;                                   /* 8 B x 24 = 192 B */
+typedef struct LiveMidiSlot {
+    uint8_t trk, ch, note;
+} LiveMidiSlot;                                  /* 3 B x 16 = 48 B */
+
+static MidiOutSlot  midi_slots[MIDI_OUT_SLOTS];
+static LiveMidiSlot live_midi[LIVE_MIDI_SLOTS];
+static uint8_t      live_midi_n;
+static uint8_t      midi_last_cc[SQ_NTRK][6];    /* CC 20,21,22,23,74,71 */
+static uint8_t      midi_plk_dirty[SQ_NTRK];
+static volatile uint8_t midi_trk_act[SQ_NTRK];
+static uint8_t      midi_pat_was = 0xFFu;
+
+static void eng_mout_ch(uint8_t ch, uint8_t status_hi, uint8_t d1, uint8_t d2)
 {
     void (*fn)(uint8_t, uint8_t, uint8_t) = eng_midi_fn;
-    if (fn)
-        fn((uint8_t)(status | (opt[OPT_CHAN] ? (opt[OPT_CHAN] - 1u) & 15u : 0u)), d1, d2);
+    if (fn) fn((uint8_t)(status_hi | (ch & 15u)), d1, d2);
 }
-static void mout(int on, int note, int vel)
+static void eng_mout_rt(uint8_t rt)
 {
-    if (note >= 0 && note < 128)
-        eng_mout3(on ? 0x90u : 0x80u, (uint8_t)note, (uint8_t)(on ? iclamp(vel, 1, 127) : 0));
+    void (*fn)(uint8_t, uint8_t, uint8_t) = eng_midi_fn;
+    if (fn) fn(rt, 0u, 0u);
+}
+void eng_mout3(uint8_t status, uint8_t d1, uint8_t d2)
+{
+    eng_mout_ch(opt[OPT_CHAN] ? (uint8_t)((opt[OPT_CHAN] - 1u) & 15u) : 0u, status, d1, d2);
+}
+SMALL void eng_post_midi_flush(int trk)
+{
+    post(((uint32_t)EV_MIDI_FLUSH << 8) | ((uint32_t)trk & 0xFFu));
+}
+SMALL void eng_post_midi_cc(int trk, int k_idx, uint8_t val7)
+{
+    post(((uint32_t)EV_MIDI_CC << 8) | ((uint32_t)(trk & 7) << 13) |
+         ((uint32_t)(k_idx & 3) << 16) | (uint32_t)(val7 & 127u));
+}
+SMALL uint8_t eng_midi_trk_act(int trk)
+{
+    return (trk >= 0 && trk < SQ_NTRK) ? midi_trk_act[trk] : 0u;
+}
+SMALL void eng_midi_reset_paused(void)
+{
+    eng_post_midi_flush(0xFE);
+}
+
+static void midi_cc_reset(int trk)
+{
+    int t, k;
+    for (t = 0; t < SQ_NTRK; t++) {
+        if (trk >= 0 && t != trk) continue;
+        for (k = 0; k < 6; k++) midi_last_cc[t][k] = 0xFFu;
+        midi_plk_dirty[t] = 0u;
+    }
+}
+static void midi_slot_flush_trk(int trk)
+{
+    int i;
+    for (i = 0; i < MIDI_OUT_SLOTS; i++) {
+        MidiOutSlot *s = &midi_slots[i];
+        if (!s->active) continue;
+        if (trk >= 0 && (int)s->trk != trk) continue;
+        eng_mout_ch(s->ch, 0x80u, s->note, 0u);
+        s->active = 0u;
+        s->rem = 0u;
+    }
+}
+static void live_midi_flush(int trk)
+{
+    int i, j = 0;
+    for (i = 0; i < (int)live_midi_n; i++) {
+        LiveMidiSlot *m = &live_midi[i];
+        if (trk < 0 || (int)m->trk == trk) {
+            eng_mout_ch(m->ch, 0x80u, m->note, 0u);
+        } else {
+            live_midi[j++] = *m;
+        }
+    }
+    live_midi_n = (uint8_t)j;
+}
+static void midi_slot_on(uint8_t trk, uint8_t ch, uint8_t note, uint8_t vel, uint32_t gframes, int overlap_slide)
+{
+    int i, pick = -1;
+    uint32_t min_rem = 0xFFFFFFFFu;
+    if (note >= 128u) return;
+    for (i = 0; i < MIDI_OUT_SLOTS; i++) {
+        MidiOutSlot *s = &midi_slots[i];
+        if (!s->active) {
+            if (pick < 0) pick = i;
+            continue;
+        }
+        if (s->trk == trk && s->ch == ch) {
+            if (s->note == note) {
+                eng_mout_ch(s->ch, 0x80u, s->note, 0u);
+                s->active = 0u;
+                pick = i;
+            } else if (overlap_slide && s->rem > CTRL) {
+                s->rem = CTRL;                   /* 1-block (0.725 ms) overlap triggers legato glide on mono external synths */
+            }
+        }
+    }
+    if (pick < 0) {
+        pick = 0;
+        for (i = 0; i < MIDI_OUT_SLOTS; i++)
+            if (midi_slots[i].rem < min_rem) { min_rem = midi_slots[i].rem; pick = i; }
+        eng_mout_ch(midi_slots[pick].ch, 0x80u, midi_slots[pick].note, 0u);
+    }
+    midi_slots[pick].trk = trk;
+    midi_slots[pick].ch = ch;
+    midi_slots[pick].note = note;
+    midi_slots[pick].active = 1u;
+    midi_slots[pick].rem = gframes >= CTRL ? gframes : CTRL;
+    eng_mout_ch(ch, 0x90u, note, (uint8_t)iclamp(vel, 1, 127));
+    midi_trk_act[trk]++;
+}
+static void midi_slot_tick(void)
+{
+    int i;
+    for (i = 0; i < MIDI_OUT_SLOTS; i++) {
+        MidiOutSlot *s = &midi_slots[i];
+        if (!s->active) continue;
+        if (s->rem <= CTRL) {
+            eng_mout_ch(s->ch, 0x80u, s->note, 0u);
+            s->active = 0u;
+            s->rem = 0u;
+        } else {
+            s->rem -= CTRL;
+        }
+    }
+}
+static int live_midi_on(uint8_t trk, uint8_t note, uint8_t vel)
+{
+    uint8_t cfg, mch, ch;
+    int i;
+    if (trk >= SQ_NTRK || note >= 128u) return 0;
+    cfg = seq_chain_live()->midi_cfg[trk];
+    mch = MIDI_CFG_CH(cfg);
+    if (MIDI_CFG_MODE(cfg) == MIDI_TRK_INT || mch == 0u || mch > 16u) return 0;
+    ch = (uint8_t)(mch - 1u);
+    for (i = 0; i < (int)live_midi_n; i++) {
+        if (live_midi[i].trk == trk && live_midi[i].note == note) {
+            eng_mout_ch(live_midi[i].ch, 0x80u, note, 0u);
+            live_midi[i].ch = ch;
+            eng_mout_ch(ch, 0x90u, note, (uint8_t)iclamp(vel, 1, 127));
+            midi_trk_act[trk]++;
+            return 1;
+        }
+    }
+    if (live_midi_n >= LIVE_MIDI_SLOTS) {
+        eng_mout_ch(live_midi[0].ch, 0x80u, live_midi[0].note, 0u);
+        for (i = 0; i + 1 < LIVE_MIDI_SLOTS; i++) live_midi[i] = live_midi[i + 1];
+        live_midi_n = LIVE_MIDI_SLOTS - 1u;
+    }
+    live_midi[live_midi_n].trk = trk;
+    live_midi[live_midi_n].ch = ch;
+    live_midi[live_midi_n].note = note;
+    live_midi_n++;
+    eng_mout_ch(ch, 0x90u, note, (uint8_t)iclamp(vel, 1, 127));
+    midi_trk_act[trk]++;
+    return 1;
+}
+static void live_midi_off(int trk, uint8_t note)
+{
+    int i, hit = -1;
+    for (i = 0; i < (int)live_midi_n; i++)
+        if (live_midi[i].note == note && (trk < 0 || (int)live_midi[i].trk == trk)) { hit = i; break; }
+    if (hit < 0 && trk >= 0) {
+        for (i = 0; i < (int)live_midi_n; i++)
+            if (live_midi[i].note == note) { hit = i; break; }
+    }
+    if (hit < 0) return;
+    eng_mout_ch(live_midi[hit].ch, 0x80u, live_midi[hit].note, 0u);
+    for (i = hit; i + 1 < (int)live_midi_n; i++) live_midi[i] = live_midi[i + 1];
+    live_midi_n--;
+}
+static void seq_clk_out(uint8_t rt)
+{
+    if ((seq_chain_live()->midi_g[0] & 3u) != MIDI_CLK_OFF)
+        eng_mout_rt(rt);
 }
 
 SMALL void dsp_init(void)
@@ -156,10 +330,10 @@ static APART int by_hand(const Voice *v)
     return v->stage && v->stage != 4 && v->gate && (v->seq != V_SEQ || ui_seq_note_held(v->part, v->trk & 7, v->note));
 }
 /* A JUNO note a hand holds: the pattern leaves it alone */
-static APART int hand_drum(const Voice *v) { return DR_IS(PART_INST(v->part)) && (v->flags2 & VH_HAND) != 0; }   /* (drums.h) */
+static APART int hand_drum(const Voice *v) { return TRK_OWN(PART_INST(v->part)) && (v->flags2 & VH_HAND) != 0; }   /* (drums.h) */
 static APART int juno_held(int i) { return PART_INST(voices[i].part) == MACH_JUNO && by_hand(&voices[i]); }
-/* Any note with a pitch that a hand holds (a JUNO's, a 303's, a SAMPLER's wave): the pattern waits. Not a drum's */
-static APART int tune_held(int i) { return juno_held(i) || (!(voices[i].flags & VF_DRUM_BUS) && by_hand(&voices[i])); }
+/* Any note with a pitch that a hand holds (a JUNO's, a 303's during LIVE REC, a SAMPLER's wave): the pattern waits. Not DR_HAND */
+static APART int tune_held(int i) { return juno_held(i) || (!(voices[i].flags & VF_DRUM_BUS) && by_hand(&voices[i]) && !(voices[i].flags2 & VH_HAND)); }
 static APART int juno_pick(void)
 {
     int i, n = 0, best = -1, br = 9;
@@ -534,7 +708,7 @@ H1_INL int bass_of(const SeqTrack *tr, int algo)  /* the track's knobs are this 
 {
     return tr->inst == MACH_BASS && BASS_SHARE(algo, tr->algo);
 }
-static __attribute__((noinline)) H1_RAM_DSP void bass_set(int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
+static __attribute__((noinline)) H1_RAM_DSP void bass_set(int bt, int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
 {
     const int same = bass_of(tr, algo);
     const uint8_t *p = same ? tr->strip.amp : mach_meta[MACH_BASS].def_amp;
@@ -545,7 +719,7 @@ static __attribute__((noinline)) H1_RAM_DSP void bass_set(int t, const SeqTrack 
     for (i = 0; i < 4; i++) a[i] = (f32)p[i] * 0.01f;
     if (lk[SQLP_DECAY] <= 100u) a[1] = (f32)lk[SQLP_DECAY] * 0.01f;
     if (lk[SQLP_DRIVE] <= 100u) a[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
-    H1_FAR(bass_panel)(t, k, a, algo, trun[t].bend);
+    H1_FAR(bass_panel)(bt, k, a, algo, trun[t].bend);
 }
 
 static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
@@ -560,8 +734,10 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
     int drum_bus = (inst != tr->inst ? (int)mach_meta[inst].def_drum_bus : (int)tr->drum_bus) && smp_drum;
     const int hand = seq != V_SEQ || ui_seq_note_held(part, t, note);
     uint8_t vt = (seq == V_SEQ) ? (uint8_t)(VT_SEQ | t) : (uint8_t)t;
-    /* a drum struck by hand while the pattern plays: neither ends the other. Not the KICK: two at once are twice the low end */
-    const int beside = DR_IS(inst) && inst != MACH_KICK && hand && fire_slide < 0 && seq_playing();
+    /* a drum (not KICK) or live-jam BASS (when LIVE REC is OFF) uses DR_HAND beside the running pattern;
+     * during LIVE REC, BASS uses clean 1-voice mono takeover so recording/replacing stays tight */
+    const int beside = ((DR_IS(inst) && inst != MACH_KICK) || (inst == MACH_BASS && ui_seq_rec() < 2)) &&
+                       hand && fire_slide < 0 && seq_playing();
     Voice *v = 0;
     f32 was;
     int i, j, active_n = 0, own, ring = 0, cont = 0, slide = 0, juno = inst == MACH_JUNO, jring;
@@ -665,7 +841,7 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
             for (i = 0; i < NVOICE; i++)
                 if (voices[i].stage && hand_drum(&voices[i])) {          /* the hand's place: its next hit, on any track */
                     if (beside) v = &voices[i];
-                } else if (beside && voices[i].stage && DR_IS(PART_INST(voices[i].part))) {
+                } else if (beside && voices[i].stage && TRK_OWN(PART_INST(voices[i].part))) {
                     continue;                                            /* the pattern's rings on */
                 } else if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
                     if (!v && !beside && TRK_OWN(PART_INST(voices[i].part))) v = &voices[i];
@@ -673,10 +849,10 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
                 }
             ring = v && (v->trk & 7u) == (uint8_t)t && dr_same(beside ? DR_HAND : t, inst, sample);
             cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
-            /* Non-303 basses pluck cleanly by hand when SLIDE=0 (unless VOICE=LEGATO); 303 & seq SLIDE always glide */
+            /* Non-303 basses use Minimoog glide+retrigger on SLIDE>0; 303 & VOICE=LEGATO use legato slide */
             slide = fire_slide >= 0 ? fire_slide
                   : (v && v->gate && vmode == VMODE_MONO_LEGATO &&
-                     (inst != MACH_BASS || BASS_IS_303(sample) || tr->strip.amp[2] > 0u || opt[OPT_VOICE] == VOICE_LEGATO));
+                     (inst != MACH_BASS || BASS_IS_303(sample) || opt[OPT_VOICE] == VOICE_LEGATO));
         } else if (vmode == VMODE_MONO || vmode == VMODE_MONO_LEGATO || vmode == VMODE_CHORD1) {
             if (drum_bus) {
                 Voice *fading = 0, *sounding = 0;
@@ -896,10 +1072,11 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
         if (own)                                 /* the LFO on a knob, as it stands at this hit */
             for (j = 0; j < 4; j++) nb.k[j] = sat(nb.k[j] + (trun[t].b.k[j] - trun[t].src_s[j]));
         if (inst == MACH_BASS) {
+            const int bt = beside ? DR_HAND : t;
             v->vamp = v->vk = 1.0f;              /* a 303 has no velocity, only its accent; the others have it inside */
-            bass_open(t, ring, sample);
-            H1_FAR(bass_set)(t, tr, nb.k, voice_lk[v->idx], sample);
-            bass_hit(t, note, vel, slide, sample);
+            bass_open(bt, ring, sample);
+            H1_FAR(bass_set)(bt, t, tr, nb.k, voice_lk[v->idx], sample);
+            bass_hit(bt, note, vel, slide, sample);
         }
         if (juno) {
             v->vamp = v->vk = 1.0f;              /* (fm-106 has its own velocity and accent) */
@@ -1034,15 +1211,23 @@ static void arp_release(void)
     int i;
     for (i = 0; i < arp_ncur; i++) {
         voice_off(arp_cur[i]);
-        mout(0, arp_cur[i], 0);
+        live_midi_off(-1, arp_cur[i]);
     }
     arp_ncur = 0;
 }
 
 static APART void arp_play(int note, int vel)
 {
-    voice_on(note, vel);
-    mout(1, note, vel);
+    int t = (int)(st.active_trk & 7u);
+    uint8_t cfg = seq_chain_live()->midi_cfg[t];
+    int do_int = MIDI_CFG_MODE(cfg) != MIDI_TRK_EXT;
+    if (do_int) {
+        voice_on(note, vel);
+    } else if (t == 0) {
+        const SeqTrack *tr = &trk_pat()->trk[0];
+        sc_hit |= (tr->drum_bus || DR_IS(tr->inst)) ? 3u : 1u;
+    }
+    live_midi_on((uint8_t)t, (uint8_t)note, (uint8_t)vel);
     arp_cur[arp_ncur++] = (uint8_t)note;
 }
 
@@ -1131,14 +1316,22 @@ static APART void route(int note, int on, int vel, int from_midi)
         direct[note >> 5 & 3] &= ~bit;
         down_back(note);
         voice_off(note);
-        if (!from_midi) mout(0, note, 0);
+        if (!from_midi) live_midi_off(-1, (uint8_t)note);
         if (st.ip[cur_i].arp[0] == 0) return;
     }
     if (st.ip[cur_i].arp[0] == 0) {
-        voice_on(note, vel);
-        down_add(note, vel);
+        int t = (int)(st.active_trk & 7u);
+        uint8_t cfg = seq_chain_live()->midi_cfg[t];
+        int do_int = MIDI_CFG_MODE(cfg) != MIDI_TRK_EXT;
+        if (do_int) {
+            voice_on(note, vel);
+            down_add(note, vel);
+        } else if (t == 0) {
+            const SeqTrack *tr = &trk_pat()->trk[0];
+            sc_hit |= (tr->drum_bus || DR_IS(tr->inst)) ? 3u : 1u;
+        }
         direct[note >> 5 & 3] |= bit;
-        if (!from_midi) mout(1, note, vel);
+        if (!from_midi) live_midi_on((uint8_t)t, (uint8_t)note, (uint8_t)vel);
         return;
     }
     if (on) {
@@ -1267,6 +1460,10 @@ static void live_roll_audio_tick(f32 bpm)
         static const uint8_t CRV_ACNT[4] = {127, 46, 62, 127};
         const SeqPat *pat = trk_pat();
         const SeqTrack *tr = &pat->trk[t];
+        uint8_t mcfg = seq_chain_live()->midi_cfg[t];
+        uint8_t mch = MIDI_CFG_CH(mcfg);
+        int do_int = MIDI_CFG_MODE(mcfg) != MIDI_TRK_EXT;
+        int do_ext = MIDI_CFG_MODE(mcfg) != MIDI_TRK_INT && mch >= 1u && mch <= 16u;
         int k, vi, v = 118;
         uint8_t ph = roll_eng_idx & 3u;
         f32 per_f = SR * (60.0f / bpm) * ((f32)ticks * (1.0f / 96.0f));
@@ -1276,23 +1473,29 @@ static void live_roll_audio_tick(f32 bpm)
         else if (curve == 2u) v = CRV_DN[ph];
         else if (curve == 3u) v = CRV_ACNT[ph];
         roll_eng_idx++;
-        /* Clear existing voice gate so MONO_LEGATO (BASS-303) retriggers every roll hit cleanly! */
-        for (vi = 0; vi < NVOICE; vi++)
-            if (voices[vi].stage && (voices[vi].trk & 7u) == (uint8_t)t)
-                voices[vi].gate = 0;
-        note_trk = (int8_t)t;
-        trk_ftype_ov[t] = 0xFFu;
-        trk_fenv_ov[t] = 0xFFu;
-        for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
-        voice_on_part(60, PART(tr->inst, tr->algo), V_SEQ, iclamp(v, 1, 127), t, (int)tr->algo);
-        for (vi = 0; vi < NVOICE; vi++)
-            if (voices[vi].stage && voices[vi].gate && voices[vi].seq == V_SEQ &&
-                (voices[vi].trk & 7u) == (uint8_t)t) {
-                if (!(voices[vi].flags & VF_DRUM_BUS) || (voices[vi].flags & (VF_LOOP | VF_IS_SCW)))
-                    sq_gate[vi] = gf;
-            }
+        if (do_ext)
+            midi_slot_on((uint8_t)t, (uint8_t)(mch - 1u), 60u, (uint8_t)iclamp(v, 1, 127), gf, 0);
+        if (do_int) {
+            /* Clear existing voice gate so MONO_LEGATO (BASS-303) retriggers every roll hit cleanly! */
+            for (vi = 0; vi < NVOICE; vi++)
+                if (voices[vi].stage && (voices[vi].trk & 7u) == (uint8_t)t)
+                    voices[vi].gate = 0;
+            note_trk = (int8_t)t;
+            trk_ftype_ov[t] = 0xFFu;
+            trk_fenv_ov[t] = 0xFFu;
+            for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
+            voice_on_part(60, PART(tr->inst, tr->algo), V_SEQ, iclamp(v, 1, 127), t, (int)tr->algo);
+            for (vi = 0; vi < NVOICE; vi++)
+                if (voices[vi].stage && voices[vi].gate && voices[vi].seq == V_SEQ &&
+                    (voices[vi].trk & 7u) == (uint8_t)t) {
+                    if (!(voices[vi].flags & VF_DRUM_BUS) || (voices[vi].flags & (VF_LOOP | VF_IS_SCW)))
+                        sq_gate[vi] = gf;
+                }
+            note_trk = -1;
+        } else if (t == 0) {
+            sc_hit |= (tr->drum_bus || DR_IS(tr->inst)) ? 3u : 1u;
+        }
         trk_fires[t]++;
-        note_trk = -1;
     }
 }
 
@@ -1372,7 +1575,22 @@ static void live_note(int note, int on, int vel, int from_midi)
 static void panic(int from_midi)
 {
     int i;
-    if (eng_midi_fn && !from_midi) eng_mout3(0xB0u, 123u, 0u);
+    midi_slot_flush_trk(-1);
+    live_midi_flush(-1);
+    if (eng_midi_fn && !from_midi) {
+        const SeqChain *ch = seq_chain_live();
+        uint16_t sent = 0u;
+        for (i = 0; i < SQ_NTRK; i++) {
+            uint8_t mch = MIDI_CFG_CH(ch->midi_cfg[i]);
+            if (MIDI_CFG_MODE(ch->midi_cfg[i]) != MIDI_TRK_INT && mch >= 1u && mch <= 16u) {
+                uint8_t c0 = (uint8_t)(mch - 1u);
+                if (!(sent >> c0 & 1u)) {
+                    sent |= (uint16_t)(1u << c0);
+                    eng_mout_ch(c0, 0xB0u, 123u, 0u);
+                }
+            }
+        }
+    }
     unlatch();
     nheld = ndown = 0;
     direct[0] = direct[1] = direct[2] = direct[3] = 0;
@@ -1461,15 +1679,24 @@ static void handle(uint32_t e)
         int t = (int)(e >> 13 & 7u);
         int pt = (int)(e >> 24);
         int k;
+        uint8_t mcfg = seq_chain_live()->midi_cfg[t];
+        int do_int = MIDI_CFG_MODE(mcfg) != MIDI_TRK_EXT;
         note_trk = (int8_t)t;
         if (type == EV_SQ_ON) {
             /* P1-4: clear stale step P-locks so live taps / rolls never inherit last seq step locks */
             trk_ftype_ov[t] = 0xFFu;
             trk_fenv_ov[t] = 0xFFu;
             for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
-            voice_on_part(a & 127, pt, V_SEQ, vel ? vel : 127, t, -1);
+            if (do_int) {
+                voice_on_part(a & 127, pt, V_SEQ, vel ? vel : 127, t, -1);
+            } else if (t == 0) {
+                const SeqTrack *tr = &trk_pat()->trk[0];
+                sc_hit |= (tr->drum_bus || DR_IS(tr->inst)) ? 3u : 1u;
+            }
+            live_midi_on((uint8_t)t, (uint8_t)(a & 127), (uint8_t)(vel ? vel : 127));
         } else {
             voice_off_part(a & 127, pt, t);
+            live_midi_off(t, (uint8_t)(a & 127));
         }
         note_trk = -1;
         break;
@@ -1482,19 +1709,30 @@ static void handle(uint32_t e)
             const SoundPreset *sp = &sound_pool[pid];
             int inst = sp->inst < NINST ? (int)sp->inst : MACH_DT_SMP;
             int algo = sp->algo < NALGOS(inst) ? (int)sp->algo : 0;
+            uint8_t mcfg = seq_chain_live()->midi_cfg[t];
+            uint8_t mch = MIDI_CFG_CH(mcfg);
+            int do_int = MIDI_CFG_MODE(mcfg) != MIDI_TRK_EXT;
+            int do_ext = MIDI_CFG_MODE(mcfg) != MIDI_TRK_INT && mch >= 1u && mch <= 16u;
             int k, vi;
-            note_trk = (int8_t)t;
-            for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
-            trk_ftype_ov[t] = trk_fenv_ov[t] = 0xFFu;
-            preset_locks(t, sp);
-            voice_on_part(60, PART(inst, algo), V_SEQ, 127, t, algo);
-            for (vi = 0; vi < NVOICE; vi++)
-                if (voices[vi].stage && voices[vi].gate && voices[vi].seq == V_SEQ &&
-                    (voices[vi].trk & 7u) == (uint8_t)t) {
-                    if (!(voices[vi].flags & VF_DRUM_BUS) || (voices[vi].flags & (VF_LOOP | VF_IS_SCW)))
-                        sq_gate[vi] = (uint32_t)(0.30f * SR);
-                }
-            note_trk = -1;
+            if (do_ext)
+                midi_slot_on((uint8_t)t, (uint8_t)(mch - 1u), 60u, 127u, (uint32_t)(0.30f * SR), 0);
+            if (do_int) {
+                note_trk = (int8_t)t;
+                for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
+                trk_ftype_ov[t] = trk_fenv_ov[t] = 0xFFu;
+                preset_locks(t, sp);
+                voice_on_part(60, PART(inst, algo), V_SEQ, 127, t, algo);
+                for (vi = 0; vi < NVOICE; vi++)
+                    if (voices[vi].stage && voices[vi].gate && voices[vi].seq == V_SEQ &&
+                        (voices[vi].trk & 7u) == (uint8_t)t) {
+                        if (!(voices[vi].flags & VF_DRUM_BUS) || (voices[vi].flags & (VF_LOOP | VF_IS_SCW)))
+                            sq_gate[vi] = (uint32_t)(0.30f * SR);
+                    }
+                note_trk = -1;
+            } else if (t == 0) {
+                const SeqTrack *tr = &trk_pat()->trk[0];
+                sc_hit |= (tr->drum_bus || DR_IS(inst)) ? 3u : 1u;
+            }
         }
         break;
     }
@@ -1508,26 +1746,90 @@ static void handle(uint32_t e)
     case EV_TRK_LOCK:
         eng_trk_lock((a >> 12) & 7, (a >> 8) & 15, a & 0xFF);
         break;
+    case EV_MIDI_FLUSH:
+        if (a < SQ_NTRK) {
+            midi_slot_flush_trk(a);
+            live_midi_flush(a);
+            midi_cc_reset(a);
+        } else {
+            midi_slot_flush_trk(-1);
+            live_midi_flush(-1);
+            midi_cc_reset(-1);
+            if (a == 0xFE) sq_paused = 0;
+        }
+        break;
+    case EV_MIDI_CC: {
+        int t = (int)(e >> 13 & 7u);
+        int k = (int)(e >> 16 & 3u);
+        uint8_t val7 = (uint8_t)(a & 127u);
+        const SeqChain *ch = seq_chain_live();
+        uint8_t cfg = ch->midi_cfg[t];
+        uint8_t mch = MIDI_CFG_CH(cfg);
+        uint8_t cc_mode = (ch->midi_g[0] >> 2) & 3u;
+        if (cc_mode >= MIDI_CC_KNOB && MIDI_CFG_MODE(cfg) != MIDI_TRK_INT && mch >= 1u && mch <= 16u) {
+            if (midi_last_cc[t][k] != val7) {
+                midi_last_cc[t][k] = val7;
+                eng_mout_ch((uint8_t)(mch - 1u), 0xB0u, (uint8_t)(20u + k), val7);
+            }
+        }
+        break;
+    }
     default: break;
     }
 }
 
 /* ---- sequencer fire callback ---------------------------------------------------------- */
+static void midi_plock_emit(uint8_t trk, uint8_t ch, const SeqTrack *tr)
+{
+    static const uint8_t CC_MAP[6] = {20u, 21u, 22u, 23u, 74u, 71u};
+    int k;
+    if (((seq_chain_live()->midi_g[0] >> 2) & 3u) != MIDI_CC_PLK) return;
+    for (k = 0; k < 6; k++) {
+        uint8_t lv = trk_lk[trk][k];
+        uint8_t val7;
+        if (lv <= 100u) {
+            val7 = (uint8_t)((lv * 127u + 50u) / 100u);
+            midi_plk_dirty[trk] |= (uint8_t)(1u << k);
+        } else if (midi_plk_dirty[trk] >> k & 1u) {
+            uint8_t bv = k < 4 ? tr->strip.src[k] : (k == 4 ? tr->strip.flt[0] : tr->strip.flt[1]);
+            val7 = (uint8_t)((bv * 127u + 50u) / 100u);
+            midi_plk_dirty[trk] &= (uint8_t)~(1u << k);
+        } else {
+            continue;
+        }
+        if (midi_last_cc[trk][k] != val7) {
+            midi_last_cc[trk][k] = val7;
+            eng_mout_ch(ch, 0xB0u, CC_MAP[k], val7);
+        }
+    }
+}
+
 static APART void seq_on_fire(const SeqFire *ev, void *ctx)
 {
     const SeqPat *pat = seq_live_pat(ev->pat);
     const SeqTrack *tr = &pat->trk[ev->trk];
     const SeqLockEntry *lk = seq_step_lock(pat, ev->st);
-    int t, part, i, sample_ov = -1, fire_inst = tr->inst;
+    const SeqChain *ch_live = seq_chain_live();
+    uint8_t mcfg = ch_live->midi_cfg[ev->trk];
+    uint8_t mch = MIDI_CFG_CH(mcfg);
+    int do_int = MIDI_CFG_MODE(mcfg) != MIDI_TRK_EXT;
+    int do_ext = MIDI_CFG_MODE(mcfg) != MIDI_TRK_INT && mch >= 1u && mch <= 16u;
+    int t, part, i, sample_ov = -1, fire_inst = tr->inst, n_poly = 0;
     uint8_t fire_vel = ev->vel_ov ? ev->vel_ov : (ev->st->vel ? ev->st->vel : 127u);
     unsigned skip;
-    uint32_t gframes;
+    uint32_t gframes, midi_gframes;
     (void)ctx;
 
     if (seq_trk_silent(pat, ev->trk)) return;
     if (nheld && ev->trk == (st.active_trk & 7u) && st.ip[cur_i].arp[0] && !DR_IS(tr->inst) &&
         !(tr->drum_bus && (tr->inst != MACH_DT_SMP || dtsmp_sample_is_drum((int)tr->algo))))
         return;                                  /* the hand's ARP has the track: the pattern waits, as for a held note */
+
+    if (midi_pat_was != ev->pat) {
+        midi_pat_was = ev->pat;
+        if (((ch_live->midi_g[0] >> 2) & 3u) == MIDI_CC_PLK)
+            for (t = 0; t < SQ_NTRK; t++) midi_plk_dirty[t] = 0x3Fu;
+    }
 
     note_trk = (int8_t)ev->trk;
     trk_ftype_ov[ev->trk] = 0xFFu;
@@ -1564,28 +1866,59 @@ static APART void seq_on_fire(const SeqFire *ev, void *ctx)
         if (lk->send_rv <= 100u) trk_lk[ev->trk][SQLP_SEND_RV] = lk->send_rv;
     }
 
+    if (do_ext)
+        midi_plock_emit(ev->trk, (uint8_t)(mch - 1u), tr);
+
     if (!(ev->st->flags & SQF_NOTE)) {
         /* Lock-only trig: modulate sounding voices on this track without amp retrigger */
-        for (t = 0; t < NVOICE; t++)
-            if (voices[t].stage && (voices[t].trk & 7u) == ev->trk) {
-                if (trk_ftype_ov[ev->trk] < FLT_NTYPES) voice_ftype_ov[t] = trk_ftype_ov[ev->trk];
-                if (trk_fenv_ov[ev->trk] <= 100u) voice_fenv_ov[t] = trk_fenv_ov[ev->trk];
-                for (i = 0; i < SQLP_COUNT; i++)
-                    if (trk_lk[ev->trk][i] != 0xFFu)
-                        voice_lk[t][i] = trk_lk[ev->trk][i];
-            }
+        if (do_int) {
+            for (t = 0; t < NVOICE; t++)
+                if (voices[t].stage && (voices[t].trk & 7u) == ev->trk) {
+                    if (trk_ftype_ov[ev->trk] < FLT_NTYPES) voice_ftype_ov[t] = trk_ftype_ov[ev->trk];
+                    if (trk_fenv_ov[ev->trk] <= 100u) voice_fenv_ov[t] = trk_fenv_ov[ev->trk];
+                    for (i = 0; i < SQLP_COUNT; i++)
+                        if (trk_lk[ev->trk][i] != 0xFFu)
+                            voice_lk[t][i] = trk_lk[ev->trk][i];
+                }
+        }
         note_trk = -1;
         return;
     }
 
     part = PART(fire_inst, sample_ov >= 0 ? sample_ov : (int)tr->algo);
     trk_fires[ev->trk]++;
+    if (!do_int && ev->trk == 0u)
+        sc_hit |= (tr->drum_bus || DR_IS(fire_inst)) ? 3u : 1u;
+
     skip = seq_skip_get(ev->trk, ev->step, ev->master_tick);
+    for (i = 0; i < SQ_NPOLY; i++)
+        if (ev->st->notes[i] && !(skip >> i & 1u)) n_poly++;
+
     gframes = (uint32_t)(((f32)(ev->st->len ? ev->st->len : 4u) * 0.25f) *
                          (60.0f / (f32)iclamp(st.glo[0], 40, 240) * 0.25f) * SR);
     gframes = gframes * seq_speed_ticks(tr->speed) / (uint32_t)SQ_PPQ16;
     if (gframes < CTRL) gframes = CTRL;
-    if (fire_inst == MACH_BASS && ev->vel_ov == (ev->st->flags & SQF_ACC ? 127u : 0u)) {
+    midi_gframes = gframes;
+    if (do_ext) {
+        int is_retrig = (lk && lk->retrig != 0u) || ev->st->ratchet > 1u;
+        if (is_retrig) {
+            static const uint8_t RT_T[7] = {48u, 32u, 24u, 16u, 12u, 8u, 6u};
+            static const uint8_t RA_T[3] = {24u, 12u, 6u};
+            uint32_t per_ticks = (lk && lk->retrig != 0u)
+                ? RT_T[(lk->retrig & 7u) < 7u ? (lk->retrig & 7u) : 2u]
+                : RA_T[ev->st->rat_rate < 3u ? ev->st->rat_rate : 0u];
+            f32 per_f = (f32)per_ticks * (60.0f / (f32)iclamp(st.glo[0], 40, 240) * (1.0f / 96.0f)) * SR;
+            uint32_t cap = (uint32_t)(per_f * 0.72f);
+            if (cap < CTRL) cap = CTRL;
+            if (midi_gframes > cap) midi_gframes = cap;
+        } else if (n_poly == 1) {
+            uint32_t len = ev->st->len ? ev->st->len : 4u, tl = tr->len ? tr->len : 16u;
+            const SeqStep *nx = seq_step_get(pat, ev->trk, (uint8_t)((ev->step + (len + 3u) / 4u) % tl));
+            if (nx && (nx->flags & (SQF_NOTE | SQF_SLIDE)) == (SQF_NOTE | SQF_SLIDE))
+                midi_gframes += 2u * CTRL;       /* overlap into mono SQF_SLIDE step for external legato glide */
+        }
+    }
+    if (do_int && fire_inst == MACH_BASS && ev->vel_ov == (ev->st->flags & SQF_ACC ? 127u : 0u)) {
         /* the note before a SLIDE is held into it, as on the machine */
         uint32_t len = ev->st->len ? ev->st->len : 4u, tl = tr->len ? tr->len : 16u;
         const SeqStep *nx = seq_step_get(pat, ev->trk, (uint8_t)((ev->step + (len + 3u) / 4u) % tl));
@@ -1599,6 +1932,13 @@ static APART void seq_on_fire(const SeqFire *ev, void *ctx)
         if (!nv || (skip >> i & 1u)) continue;
         note = (int)nv - 1;
         if (ui_seq_note_held(part, ev->trk, note)) continue;
+        if (do_ext)
+            midi_slot_on(ev->trk, (uint8_t)(mch - 1u), (uint8_t)note, fire_vel, midi_gframes,
+                         n_poly == 1 && ev->slide && ev->ratchet_idx == 0u);
+        if (!do_int || (i > 0 && TRK_OWN(fire_inst))) {
+            if (i == 0) sq_prev_note[ev->trk] = nv;
+            continue;
+        }
         if (!TRK_OWN(fire_inst) && i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
             for (t = 0; t < NVOICE; t++) {
                 Voice *pv = &voices[t];
@@ -1658,7 +1998,7 @@ static APART void seq_on_fire(const SeqFire *ev, void *ctx)
                 }
             }
         if (i == 0) sq_prev_note[ev->trk] = nv;
-        if (TRK_OWN(fire_inst)) break;           /* one voice: one note */
+        if (!do_ext && TRK_OWN(fire_inst)) break;           /* one voice: one note (internal only) */
     }
     note_trk = -1;
 }
@@ -2288,7 +2628,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         if (inst == MACH_BASS) {             /* (the track has another sound by now: it rings on as it was, unless a step borrowed it) */
             const uint8_t *lk = voice_lk[i];
             if (bass_of(tr, v->sample) || (lk[0] <= 100u && lk[1] <= 100u && lk[2] <= 100u && lk[3] <= 100u))
-                H1_FAR(bass_set)(t, tr, vblk[i].k, lk, v->sample);
+                H1_FAR(bass_set)(DR_PLACE(v), t, tr, vblk[i].k, lk, v->sample);
         } else H1_FAR(dr_drive)(DR_PLACE(v), vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
         vj_tab[i].drive = 0.0f;
     }
@@ -2455,6 +2795,13 @@ static void block(f32 *L, f32 *R)
     {
         int sq_now = seq_playing();
         if (sq_was != sq_now) locks_off();
+        if (!sq_was && sq_now) {
+            uint8_t clk_mode = seq_chain_live()->midi_g[0] & 3u;
+            midi_cc_reset(-1);
+            midi_pat_was = 0xFFu;
+            if (clk_mode != MIDI_CLK_OFF)
+                eng_mout_rt((clk_mode == MIDI_CLK_CONT && sq_paused) ? 0xFBu : 0xFAu);
+        }
         if (sq_now) {
             if (sq_paused) {
                 sub_l = sub_r = sc_sub_l = sc_sub_r = 0.0f;
@@ -2465,6 +2812,9 @@ static void block(f32 *L, f32 *R)
         }
         if (sq_was && !sq_now) {
             sq_paused = sc_rest = 1;
+            midi_slot_flush_trk(-1);
+            if ((seq_chain_live()->midi_g[0] & 3u) != MIDI_CLK_OFF)
+                eng_mout_rt(0xFCu);
             for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
             for (i = 0; i < NVOICE; i++) {
                 sq_gate[i] = 0u;
@@ -2475,6 +2825,7 @@ static void block(f32 *L, f32 *R)
             }
         }
         sq_was = (uint8_t)sq_now;
+        midi_slot_tick();
         /* P0-2: tick finite sq_gate[] timers even when stopped so Sound Pool auditions never drone! */
         for (i = 0; i < NVOICE; i++) {
             if (sq_gate[i] > 0u) {
@@ -2502,6 +2853,7 @@ static void block(f32 *L, f32 *R)
                 if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) {
                     off |= 1u << t;
                     sq_prev_note[t] = 0u;        /* (no SLIDE from a note of before the mute) */
+                    midi_slot_flush_trk(t);
                 }
             cut = off_pat == pi ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
             off_pat = (int8_t)pi;
@@ -2607,7 +2959,7 @@ static void block(f32 *L, f32 *R)
                     int in = i >= NVOICE ? MACH_JUNO : PART_INST(voices[i].part);
                     uint8_t c = i == NVOICE ? jpend_cost() : i > NVOICE ? (uint8_t)rv_cost : voice_cost(in, voices[i].sample);
                     if ((DR_IS(in) && dr_core0(in, voices[i].sample)) ||
-                        (in == MACH_BASS && H1_FAR(bass_core0)(voices[i].trk & 7, voices[i].sample)) ||
+                        (in == MACH_BASS && H1_FAR(bass_core0)(DR_PLACE(&voices[i]), voices[i].sample)) ||
                         (in == MACH_SYNTH && H1_FAR(syn_core0)(voices[i].sample))) { mine |= 1u << i; w0 += c; continue; }
                     for (k = nv; k > 0 && vcost[k - 1] < c; k--) {
                         vidx[k] = vidx[k - 1]; vcost[k] = vcost[k - 1];
@@ -2936,8 +3288,13 @@ SMALL void eng_init(uint32_t sample_rate)
     for (i = 0; i < NTRK; i++) poly_pan_idx[i] = 0u;
     sc_rumble_amt = 0.0f;
     sq_was = sq_paused = 0;
-    for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
+    for (i = 0; i < SQ_NTRK; i++) { sq_prev_note[i] = 0u; midi_trk_act[i] = 0u; }
+    for (i = 0; i < MIDI_OUT_SLOTS; i++) midi_slots[i].active = 0u;
+    live_midi_n = 0u;
+    midi_pat_was = 0xFFu;
+    midi_cc_reset(-1);
     seq_init();
+    seq_set_clk_fn(seq_clk_out);
     {
         uint8_t *p = (uint8_t *)trun;
         uint32_t k;

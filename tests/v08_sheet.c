@@ -78,7 +78,7 @@ int main(void)
     key(BK[6]); parade(MACH_CYMBAL, 10, "SIZZLE");
     /* 5 toms and percussion, on T7 */
     swap(1); parade(MACH_TOM, 8, "SIMMONS");
-    swap(1); parade(MACH_PERC, 16, "NOISE ZAP");
+    swap(1); parade(MACH_PERC, 13, "NOISE ZAP");
     turn(H1_ENC_ALGO, 3); CHECK(is(MACH_PERC, "BONGOS"), "three clicks is BONGOS"); turn(H1_ENC_ALGO, -3);
     /* 6 drive */
     key(BK[0]); btn(H1_BTN_ENV); btn(H1_BTN_ENV);

@@ -58,14 +58,17 @@ static void blit(int x, int y, int w, int h)
 
 extern uint32_t h1_fuzz_nan;                 /* core/synth.c, in this build: samples that were not numbers */
 
-/* MIDI out (h1_midi_out): every message a well-formed one on MIDI's CHAN (1 when it is ALL), notes and CC 20-23 and 123 only */
+/* MIDI out (h1_midi_out): every message a well-formed 8-channel note, CC (20-23, 71, 74, 123), or realtime clock/transport */
 static volatile uint32_t midi_outs;
 static void midi_out_check(uint8_t status, uint8_t d1, uint8_t d2)
 {
-    int ch = h1_midi_channel(), t = status & 0xF0;
-    int ok = d1 < 128 && d2 < 128 && (status & 15) == (ch ? ch - 1 : 0) &&
-             ((t == 0x90 && d2 >= 1) || (t == 0x80 && d2 == 0) ||
-              (t == 0xB0 && ((d1 >= 20 && d1 <= 23) || (d1 == 123 && d2 == 0))));
+    int rt = (status == 0xF8u || status == 0xFAu || status == 0xFBu || status == 0xFCu);
+    int t = status & 0xF0;
+    int ok = rt
+        ? (d1 == 0 && d2 == 0)
+        : (d1 < 128 && d2 < 128 &&
+           ((t == 0x90 && d2 >= 1) || (t == 0x80 && d2 == 0) ||
+            (t == 0xB0 && ((d1 >= 20 && d1 <= 23) || d1 == 71 || d1 == 74 || (d1 == 123 && d2 == 0)))));
     if (!ok)
         die("a MIDI message out that is not one", status, d1, d2, 0);
     midi_outs++;

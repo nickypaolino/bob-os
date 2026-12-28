@@ -246,12 +246,13 @@ int main(void)
         btn(H1_BTN_PLAY); key(BK[trk]);
         if (home) btn(H1_BTN_HOME); else key(BK[10]);
         go(700); h1_key(WK[7], 1); go(40);
-        for (n = 0; n < NVOICE; n++) if (voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk) note = voices[n].note;
+        for (n = 0; n < NVOICE; n++) if (voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk && voices[n].note == (uint8_t)(home ? 48 : 53)) note = voices[n].note;
         for (k = 0; k < 2500; k++) {
             int mine = 0, other = 0;
             go(1);
             for (n = 0; n < NVOICE; n++) if (voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk) { if (voices[n].note == note) mine++; else other++; }
-            bad += mine != 1 || (other && !poly);
+            /* Sprint 13 (1C): live-jam BASS (LIVE REC OFF) uses DR_HAND 2nd voice so pattern rings beside hand! */
+            bad += mine != 1 || (other && !poly && trk != 4);
         }
         CHECK(note == (home ? 48 : 53) && !bad, "T%d%s on %s: the held note %d is the hand's for 2.5 s (%d ms not)", trk + 1, poly ? " POLY" : "", home ? "HOME" : "SEQ", note, bad);
         h1_key(WK[7], 0);

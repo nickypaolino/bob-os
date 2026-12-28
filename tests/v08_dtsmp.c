@@ -276,7 +276,7 @@ int main(void)
 
         settle();
         ep = seq_edit_pat(0);
-        seq_track_set_inst(ep, 0, MACH_PERC, 13); /* the FM one at its extremes */
+        seq_track_set_inst(ep, 0, MACH_PERC, 10); /* the FM one at its extremes */
         ep->trk[0].strip.src[0] = 100;
         ep->trk[0].strip.src[1] = 100;
         ep->trk[0].strip.src[2] = 100;               /* MAX GRIT/FEEDBACK */

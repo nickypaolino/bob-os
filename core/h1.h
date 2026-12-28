@@ -153,7 +153,8 @@ void h1_load(int pct);                           /* the port: the share of the b
 int h1_screen(void);
 float h1_taper(float pos);                       /* MASTER at pos (0..1) as a gain: 0.4 dB a hundredth, silence at 0 */
 int h1_volume_cap(void);                         /* PLAY's MAX VOL (0.4.0): a place on MASTER's travel, 200..1000 */                             /* SETUP's SCREEN: 0 AUTO, 1 FAST, 2 SAFE (the port sets the panel's clock) */
-int h1_midi_channel(void);                       /* MIDI's CHAN: 0 every channel (out on 1), else 1..16, in and out */
+int h1_midi_channel(void);                       /* MIDI IN CHAN: 0 every channel, else 1..16 */
+uint32_t h1_midi_out_ports(void);                /* active MIDI OUT port bitmask (bit 0 = USB, bit 1 = BLE) */
 
 /* Every encoder as a number: returns what it is set to right now and (where the pointers are not
  * null) its range, the name of what it is tied to and its value as text. The simulator draws its

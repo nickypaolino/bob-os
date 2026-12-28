@@ -64,7 +64,10 @@ static void start(int pat)
 static int note_of(int trk)                      /* the note a held key keeps on the track, -1: none, -2: more than one */
 {
     int i, n = -1;
-    for (i = 0; i < NVOICE; i++) if (voices[i].stage && voices[i].gate && (voices[i].trk & 7u) == (unsigned)trk) n = n == -1 ? voices[i].note : -2;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && voices[i].gate && (voices[i].trk & 7u) == (unsigned)trk &&
+            (!voices[i].seq || ui_seq_note_held(voices[i].part, trk, voices[i].note)))
+            n = n == -1 ? voices[i].note : -2;
     return n;
 }
 static uint32_t hits(void) { uint32_t n = 0; int i; for (i = 0; i < NVOICE; i++) n += voices[i].serial; return n; }

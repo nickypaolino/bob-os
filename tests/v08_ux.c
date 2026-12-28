@@ -402,6 +402,7 @@ int main(int argc, char **argv)
 
     /* 10. Carbon Audit P0-1, P1-2, P1-4 & P2-1 Regressions */
     /* P0-1: Holding a note on T6 (INF-sustain SCW) while twisting bare M3 -> T7 and releasing MUST NOT drone! */
+    eng_post(EV_PANIC, 0); step_ms(200);         /* clear any long-release pad tail from section 8b */
     tap_btn(H1_BTN_HOME);
     { SeqPat *ep6 = seq_edit_pat(0); seq_track_set_inst(ep6, 5, MACH_JUNO, 0); ep6->trk[5].strip.amp[3] = 20; seq_commit_pat(0); }
     ui_seq_set_trk(5);                           /* T6: 088 SCW SAW */

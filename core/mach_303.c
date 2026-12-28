@@ -120,7 +120,7 @@ int bass_core0(int t, int algo)
     if (!BASS_IS_303(algo)) return BASS_VOX_IDX(algo) >= BASS_NFM;
     {
         /* Pin 303 to Core 0 only on blocks that invoke Flash drv_start/drv_params (idle/clear_audio_state is in .c1_text) */
-        const bass303_t *b = &((const st303_t *)dr_state(t & 7))->b;
+        const bass303_t *b = &((const st303_t *)dr_state(t))->b;
         const int drv_on = b->drv_type != BASS303_DRV_OFF && b->pot[BASS303_DRIVE] > 0;
         if (b->idle) return 0;
         if (b->drv_cur != b->drv_type || b->drv_x != (f32)b->pot[BASS303_DRIVE]) return 1;
@@ -142,7 +142,7 @@ void bass_open(int t, int ringing, int algo)
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
     if (BASS_IS_303(algo)) { b303_open(t, ringing); return; }
     if (dr_take(t, &bv_mark, ringing) || !bass_same(t, algo) ||
-        (!ringing && seq_live_pat(seq_cur_pat())->trk[t & 7].algo != (uint8_t)algo))
+        (!ringing && t < NTRK && seq_live_pat(seq_cur_pat())->trk[t].algo != (uint8_t)algo))
         bv_open(dr_state(t), BASS_VOX_IDX(algo));
 }
 void bass_hit(int t, int note, int vel, int slide, int algo)
@@ -172,7 +172,7 @@ static void b303_block(const Blk *b) { (void)b; }
 static void b303_note(Voice *v, const Blk *b) { (void)v; (void)b; }      /* (synth.c: bass_open, panel, hit) */
 static H1_RAM_DSP void b303_render(Voice *v, const Blk *b, f32 *out, int n)
 {
-    st303_t *s = (st303_t *)dr_state_hot(v->trk & 7);
+    st303_t *s = (st303_t *)dr_state_hot(DR_PLACE(v));
     const int algo = (uint32_t)v->sample < BASS_COUNT ? v->sample : 0;
     (void)b;
     if (!BASS_IS_303(algo)) {

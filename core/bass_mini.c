@@ -160,9 +160,9 @@ H1_RAM_DSP void fm_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
 static void glide_set(track_t *t, int glide)
 {
 #if !BV_EXACT
-    const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 44, d = t->to - t->at;     /* ~44 ms seq slide; 0..100 -> ~9..366 ms */
+    const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 45, d = t->to - t->at;     /* ~44 ms seq slide; 0..100 -> ~16..178 ms Minimoog glide */
     if (!glide || !t->at) { t->at = t->to; return; }
-    t->step = (d < 0 ? -d : d) / (1 + g * g / 32);
+    t->step = (d < 0 ? -d : d) / (1 + g + (g * g) / 136);
 #else
     const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 22, d = t->to - t->at;     /* a slide with SLIDE at 0: 45 ms */
     if (!glide || !t->at) { t->at = t->to; return; }
@@ -177,15 +177,21 @@ void fm_bv_on(void *s, int note, int vel, int slide)
     voice_t *v = &t->v;
     const int held = v->active && v->gate;
     t->to = iclamp(note + UP[t->pre], 0, 127) * 4096;
+#if !BV_EXACT
+    if (slide && held && !t->p[P_GLIDE]) {       /* seq SQF_SLIDE / VOICE=LEGATO at SLIDE=0: true legato */
+        if (vel > v->vel) v->vel = (uint8_t)vel;
+        glide_set(t, 1);
+        return;
+    }
+    if (!held) { t->lfo_ph = 0; t->lfo_fade = 0; }
+    glide_set(t, slide || t->p[P_GLIDE] != 0);   /* classic Minimoog glide: always glides & retriggers filter/amp */
+#else
     if (slide && held) {                         /* legato: the new pitch, the same envelope */
         if (vel > v->vel) v->vel = (uint8_t)vel;
         glide_set(t, 1);
         return;
     }
     if (!held) { t->lfo_ph = 0; t->lfo_fade = 0; }
-#if !BV_EXACT
-    glide_set(t, (slide || held) && (t->p[P_GLIDE] != 0 || slide));
-#else
     glide_set(t, t->p[P_GLIDE] != 0);
 #endif
     if (!v->active) {                            /* from silence: the ladder and the contour from 0 */

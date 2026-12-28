@@ -153,13 +153,13 @@ int main(void)
         seq_init();
         CHECK(seq_song_load(0) == 0, "Song v12 loads cleanly from flash");
         CHECK(rvb_type == RVB_ELEK && rvb_knob[RVB_ELEK][RVB_DECAY] == 77 && rvb_knob[RVB_SPRING][2] == 9, "the song brings its VERB");
-        {                                        /* the same song as 335edc5 wrote it, without VERB */
+        {                                        /* the same song as 335edc5 wrote it, without VERB or MIDI v24 */
             int b;
             for (b = 0; b < (int)SQ_STORE_OBJS; b += (int)SQ_PARTS) {
                 uint8_t *pb = flash_objs[b]; uint32_t nb;
                 if (flash_lens[b] < 16) continue;
-                nb = ((uint32_t)pb[6] | (uint32_t)pb[7] << 8) - RVB_SAVE_N;
-                pb[6] = (uint8_t)nb; pb[7] = (uint8_t)(nb >> 8); flash_lens[b] -= (int)RVB_SAVE_N;
+                nb = ((uint32_t)pb[6] | (uint32_t)pb[7] << 8) - (RVB_SAVE_N + 10u);
+                pb[6] = (uint8_t)nb; pb[7] = (uint8_t)(nb >> 8); flash_lens[b] -= (int)(RVB_SAVE_N + 10u);
                 put32(pb + 12, ~crc32_local(crc32_local(~0u, pb, 12), pb + 16, nb));
             }
             CHECK(seq_song_load(0) == 0 && rvb_type == RVB_OFF && rvb_knob[RVB_ELEK][RVB_DECAY] == 48, "an older song loads, with VERB as at switch-on");

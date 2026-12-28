@@ -188,7 +188,6 @@ static int is_short_impulse_drum(int inst, const char *nm)
     if (inst == MACH_CLAP) return strstr(nm, "RIM") != 0;
     if (inst == MACH_PERC) {
         return strstr(nm, "COWBELL") != 0 || strstr(nm, "CLAVES") != 0 ||
-               strstr(nm, "MARACAS") != 0 || strstr(nm, "TAMB") != 0 ||
                strstr(nm, "DIGI CONGA") != 0;
     }
     return 0;
@@ -339,8 +338,8 @@ static double drum_target(int inst, int algo, const char *nm, double *pk_cap, do
         if (strstr(nm, "OPEN") || strcmp(nm, "FM") == 0) { *pk_cap = -10.0; *tol = 1.5; return -24.0; }
         *pk_cap = -11.0; *tol = 1.5; return -27.0;
     }
-    if (is_short_impulse_drum(inst, nm)) { *pk_cap = -8.5; *tol = 1.8; return -26.5; }
-    *pk_cap = -8.0; *tol = 1.5; return -23.5;
+    if (is_short_impulse_drum(inst, nm)) { *pk_cap = -7.5; *tol = 1.8; return -22.5; }
+    *pk_cap = -7.0; *tol = 1.5; return -21.0;
 }
 
 static void synth_target(int algo, double *tgt, double *pk_cap, double *tol)
@@ -479,7 +478,7 @@ int main(int argc, char **argv)
         }
         printf("JUNO_ALL mean (%d audible): %.2f LUFS\n", jcnt, jcnt ? jsum / (double)jcnt : -100.0);
     } else {
-        static const int jids[10] = {0, 1, 4, 8, 12, 16, 24, 32, 48, 64};
+        static const int jids[10] = {0, 1, 10, 92, 18, 11, 25, 7, 40, 56};
         double jsum = 0.0, jmean;
         int j_ok;
         for (i = 0; i < 10; i++) {

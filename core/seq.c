@@ -277,6 +277,23 @@ SMALL static void chain_sanitize(SeqChain *ch)
         if (ch->pat_mfx[p][2] > 100u) ch->pat_mfx[p][2] = 100u;
         if (ch->pat_mfx[p][3] > 100u) ch->pat_mfx[p][3] = 100u;
     }
+    for (i = 0; i < SQ_NTRK; i++) {
+        uint8_t mch = MIDI_CFG_CH(ch->midi_cfg[i]);
+        uint8_t mmd = MIDI_CFG_MODE(ch->midi_cfg[i]);
+        if (mch > 16u) mch = (uint8_t)(i + 1);
+        if (mmd > MIDI_TRK_BOTH) mmd = MIDI_TRK_INT;
+        ch->midi_cfg[i] = MIDI_CFG_PACK(mch, mmd);
+    }
+    {
+        uint8_t clk = ch->midi_g[0] & 3u;
+        uint8_t cc = (ch->midi_g[0] >> 2) & 3u;
+        if (clk > MIDI_CLK_CONT) clk = MIDI_CLK_OFF;
+        if (cc > MIDI_CC_PLK) cc = MIDI_CC_OFF;
+        ch->midi_g[0] = (uint8_t)(clk | (cc << 2));
+        ch->midi_g[1] &= (uint8_t)(MIDI_PORT_USB | MIDI_PORT_BLE | MIDI_BLE_BOOT);
+        if (!(ch->midi_g[1] & (MIDI_PORT_USB | MIDI_PORT_BLE)))
+            ch->midi_g[1] |= MIDI_PORT_USB;
+    }
 }
 
 static inline void sync_snapshots(void)
@@ -376,7 +393,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         p->trk[4].strip.src[3] = 38u;
         seq_track_set_inst(p, 5, MACH_BASS, 21); /* MOOG BASS clean sub counter-anchor in the 303 pockets */
         seq_track_set_inst(p, 6, MACH_CYMBAL, 0);/* 909 RIDE */
-        seq_track_set_inst(p, 7, MACH_JUNO, 65); /* A51 LEAD 1 — soaring upper-register rave lead */
+        seq_track_set_inst(p, 7, MACH_JUNO, 28); /* A51 LEAD 1 — soaring upper-register rave lead */
         p->trk[7].rev_send = 34u;
         p->trk[7].strip.lfo[1] = 24u;
         p->trk[7].strip.lfo[2] = 58u; /* bipolar: 50=0, 58=+16% gentle cutoff shimmer (never closes filter shut) */
@@ -399,9 +416,9 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         p->trk[3].strip.src[1] = 72u;
         seq_track_set_inst(p, 4, MACH_BASS, 26); /* ANALOG SAW rolling warehouse bass (non-acid!) */
         p->trk[4].strip.src[0] = 68u;
-        seq_track_set_inst(p, 5, MACH_PERC, 12); /* FM DRUM (deep Buchla FM perc) */
+        seq_track_set_inst(p, 5, MACH_PERC, 9);  /* FM DRUM (deep Buchla FM perc) */
         seq_track_set_inst(p, 6, MACH_TOM, 7);   /* SIMMONS industrial toms */
-        seq_track_set_inst(p, 7, MACH_JUNO, 16); /* B24 BRIGHT PLUCK — upper-register hypnotic ARP */
+        seq_track_set_inst(p, 7, MACH_JUNO, 11); /* B24 BRIGHT PLUCK — upper-register hypnotic ARP */
         p->trk[7].rev_send = 34u;
         p->trk[7].strip.amp[3] = 20u; /* crisp 16th-note pluck release so arp stays tight and clears on STOP */
         p->trk[7].strip.lfo[1] = 18u;
@@ -426,7 +443,7 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         seq_track_set_inst(p, 3, MACH_HATS, 1);  /* 909 OPEN */
         p->trk[3].strip.src[1] = 88u;
         seq_track_set_inst(p, 4, MACH_BASS, 21); /* MOOG BASS (fat, warm, round, clean!) */
-        seq_track_set_inst(p, 5, MACH_PERC, 13); /* FM PERC (crisp 7:1 metallic FM perc) */
+        seq_track_set_inst(p, 5, MACH_PERC, 10); /* FM PERC (crisp 7:1 metallic FM perc) */
         seq_track_set_inst(p, 6, MACH_SYNTH, 0); /* RHODES suitcase electric piano chord stabs */
         p->trk[6].rev_send = 28u;
         seq_track_set_inst(p, 7, MACH_JUNO, 0);  /* A68 SYNTH PAD — morphing Detroit horizon pad */
@@ -485,6 +502,10 @@ SMALL void seq_init(void)
     chain_work.sc[3] = 1u;
     chain_work.glue_hpf = 2u;
     chain_work.rumble_tail = 45u;
+    for (t = 0; t < SQ_NTRK; t++)
+        chain_work.midi_cfg[t] = MIDI_CFG_DEFAULT(t);
+    chain_work.midi_g[0] = 0u;
+    chain_work.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
     copy_bytes(&chain_buf[1], &chain_work, (uint32_t)sizeof(chain_work));
     chain_active = 0;
@@ -1605,8 +1626,9 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)
 #define SONG_STEP_V12 10          /* grouped by track: step, flags, notes[4], vel, len, micro, cond */
 #define SONG_TB3PO_V22 8          /* 1 TB-3PO config per track (11 B sparse) */
 #define SONG_LOCK_BUDGET 560u     /* sparse lock payload budget per pattern */
+#define SONG_MIDI_V24 10u         /* 8 B midi_cfg[8] + 2 B midi_g[2] */
 #define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_TB3PO_V22 * 11u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
-typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + SONG_PAT_V12_MAX + 4u + RVB_SAVE_N <= SQ_PART_MAX ? 1 : -1];
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + SONG_PAT_V12_MAX + 4u + RVB_SAVE_N + SONG_MIDI_V24 <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
 static seq_write_fn song_wr;
@@ -1837,7 +1859,7 @@ SMALL static int song_part(int len, int part, int apply)
     uint32_t n;
     int i;
     if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC ||
-        b[4] != SQ_SONG_VER || b[5] != part)
+        (b[4] != SQ_SONG_VER && b[4] != SQ_SONG_VER_V23) || b[5] != part)
         return 0;
     n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
     if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
@@ -1877,17 +1899,34 @@ SMALL static int song_part(int len, int part, int apply)
     }
     d = dec_pat_v12(d, end, part, apply);
     if (!d) return 0;
-    if (part == 0 && (end - d == 4 || end - d == 4 + (int)RVB_SAVE_N)) {     /* the master bus, and VERB (since 2026-12-26) */
-        if (apply) {
-            chain_work.master_glue = d[0];
-            chain_work.rumble = d[1];
-            chain_work.glue_hpf = d[2];
-            chain_work.rumble_tail = d[3];
-            chain_sanitize(&chain_work);
-            seq_chain_commit();
-            rvb_get(end - d > 4 ? d + 4 : 0);
+    if (part == 0) {
+        int rem = (int)(end - d);
+        if (rem == 4 || rem == 4 + (int)RVB_SAVE_N ||
+            (b[4] == SQ_SONG_VER && rem == 4 + (int)RVB_SAVE_N + (int)SONG_MIDI_V24)) {
+            if (apply) {
+                chain_work.master_glue = d[0];
+                chain_work.rumble = d[1];
+                chain_work.glue_hpf = d[2];
+                chain_work.rumble_tail = d[3];
+                rvb_get(rem > 4 ? d + 4 : 0);
+                if (rem == 4 + (int)RVB_SAVE_N + (int)SONG_MIDI_V24) {
+                    const uint8_t *md = d + 4 + RVB_SAVE_N;
+                    for (i = 0; i < SQ_NTRK; i++) chain_work.midi_cfg[i] = md[i];
+                    chain_work.midi_g[0] = md[SQ_NTRK];
+                    chain_work.midi_g[1] = md[SQ_NTRK + 1];
+                } else {
+                    for (i = 0; i < SQ_NTRK; i++) chain_work.midi_cfg[i] = MIDI_CFG_DEFAULT(i);
+                    chain_work.midi_g[0] = 0u;
+                    chain_work.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
+                }
+                chain_sanitize(&chain_work);
+                for (i = 0; i < SQ_NTRK; i++) st.midi_cfg[i] = chain_work.midi_cfg[i];
+                st.midi_g[0] = chain_work.midi_g[0];
+                st.midi_g[1] = chain_work.midi_g[1];
+                seq_chain_commit();
+            }
+            d = end;
         }
-        d = end;
     }
     return d == end;
 }
@@ -1964,6 +2003,9 @@ SMALL int seq_song_save(int slot)
             *d++ = ch2->rumble_tail <= 100u ? ch2->rumble_tail : 45u;
             rvb_put(d);
             d += RVB_SAVE_N;
+            for (i = 0; i < SQ_NTRK; i++) *d++ = ch2->midi_cfg[i];
+            *d++ = ch2->midi_g[0];
+            *d++ = ch2->midi_g[1];
         }
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);
@@ -2007,10 +2049,17 @@ void seq_song_mark_dirty(void) { song_dirty = 1; }
 SMALL int seq_song_boot(void)
 {
     uint32_t best = 0;
-    int slot, at = -1;
+    int slot, at = -1, i;
     uint8_t keep_ov = st.trk_ov_mask;
+    uint8_t keep_flags = (uint8_t)(st.trk_ov_flags & OV_MIDI_NEW);
+    uint8_t keep_mcfg[SQ_NTRK], keep_mg[2];
     if (st.trk_ov_flags & 1u)                    /* ALL RESET requested clean V08 kit on boot */
         return -1;
+    if (keep_flags) {
+        for (i = 0; i < SQ_NTRK; i++) keep_mcfg[i] = st.midi_cfg[i];
+        keep_mg[0] = st.midi_g[0];
+        keep_mg[1] = st.midi_g[1];
+    }
     for (slot = 0; slot < (int)SQ_NSLOTS; slot++) {
         uint32_t g = seq_song_gen(slot);
         if (g > best) best = g, at = slot;
@@ -2018,7 +2067,13 @@ SMALL int seq_song_boot(void)
     if (at < 0 || seq_song_load(at) != 0)
         return -1;
     st.trk_ov_mask = keep_ov;
-    h1_state_apply_ov();                         /* preserve newer HOME/State v12 track edits over older Song */
+    st.trk_ov_flags = (uint8_t)((st.trk_ov_flags & (uint8_t)~OV_MIDI_NEW) | keep_flags);
+    if (keep_flags) {
+        for (i = 0; i < SQ_NTRK; i++) st.midi_cfg[i] = keep_mcfg[i];
+        st.midi_g[0] = keep_mg[0];
+        st.midi_g[1] = keep_mg[1];
+    }
+    h1_state_apply_ov();                         /* preserve newer HOME/MIDI edits over older Song */
     return at;
 }
 
@@ -2204,6 +2259,9 @@ static uint32_t pat_ticks(const SeqPat *pat)
     return n;
 }
 
+static seq_clk_fn clk_cb;
+void seq_set_clk_fn(seq_clk_fn fn) { clk_cb = fn; }
+
 static void tick_one(seq_fire_fn cb, void *ctx)
 {
     const SeqPat *pat = seq_live_pat(cur_pat);
@@ -2213,6 +2271,9 @@ static void tick_one(seq_fire_fn cb, void *ctx)
     const int by_key = next_pat < SQ_NPAT;
     int switching;
     uint8_t t;
+
+    if ((master_tick & 3u) == 0u && clk_cb)
+        clk_cb(0xF8u);
 
     if (!by_key) next_pat = next_pattern_of(ch);
     switching = (next_pat != cur_pat);

@@ -92,7 +92,7 @@ static void pages_by_hand(void)
 #endif
     CHECK(!strcmp(shown(H1_ENC_K4), "OFF") && h1_page() == PG_HOME, "the chorus and the page stay as they were");
     h1_encoder(H1_ENC_ALGO, 1); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "A76 DARK SYNTH") && !strcmp(shown(H1_ENC_K4), "II"), "the next patch brings its own chorus");
-    h1_encoder(H1_ENC_ALGO, -2); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "B86 FORBIDDEN PL"), "before the first is the last");
+    h1_encoder(H1_ENC_ALGO, -2); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "A83 DRUM BOOMS"), "before the first is the last");
     h1_encoder(H1_ENC_ALGO, 2); step(2);
     tap(H1_BTN_ENV); CHECK(h1_page() == PG_FLTR && !strcmp(label(H1_ENC_K4), "HPF") && !strcmp(shown(H1_ENC_K4), "BOOST"), "FLTR: K4 is HPF, the patch's BOOST"); shot("fltr");
     h1_encoder(H1_ENC_K4, 5); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "754"), "HPF has four positions"); h1_encoder(H1_ENC_K4, -5); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "BOOST"), "BOOST is the first");
@@ -163,13 +163,13 @@ int main(int argc, char **argv)
     /* borrowed by another track's step or an audition: the patch as it is, whatever the track's pages say */
     {
         double a, b;
-        int p = -1; for (i = 0; i < SOUND_POOL_COUNT && p < 0; i++) if (sound_pool[i].inst == MACH_JUNO && sound_pool[i].algo == 2) p = i;
+        int p = -1; for (i = 0; i < SOUND_POOL_COUNT && p < 0; i++) if (sound_pool[i].inst == MACH_JUNO && sound_pool[i].algo == 91) p = i;
         eng_post(EV_PANIC, 0); go(600);
         seq_track_set_inst(seq_edit_pat(0), 1, MACH_KICK, 0); trk(1)->level = 100; trk(1)->rev_send = trk(1)->del_send = 0; put(); go(50);
         juno_human = 0;                          /* (or two voices are as unlike as two are) */
         eng_audition_pool(1, (uint8_t)p); go(250); a = rms;
         eng_post(EV_PANIC, 0); go(600);
-        setup(4, 2); on(4, 60); go(250); b = rms; off(4, 60);
+        setup(4, 91); on(4, 60); go(250); b = rms; off(4, 60);
         CHECK(a > 0 && fabs(10 * log10(a / b)) < 0.8, "a Juno borrowed on a drum track sounds as on its own");
         juno_human = 1;
         go(3000);

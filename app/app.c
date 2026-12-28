@@ -248,11 +248,19 @@ static int core2_wait(void)
 #define MIDI_SPARE 16u
 static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
 {
-    uint32_t pkt = (uint32_t)(status >> 4) | (uint32_t)status << 8 | (uint32_t)d1 << 16 | (uint32_t)d2 << 24;
-    uint32_t room = plat_midi_out_room(TO_USB);
-    int off = (status & 0xF0u) == 0x80u || (status == 0xB0u && d1 == 123u);
-    if (off ? room > 0u : room > MIDI_SPARE)
-        plat_midi_send(pkt, TO_USB);
+    uint32_t cin = status >= 0xF8u ? 0x0Fu : (uint32_t)(status >> 4);
+    uint32_t pkt = cin | ((uint32_t)status << 8) | ((uint32_t)d1 << 16) | ((uint32_t)d2 << 24);
+    uint32_t ports = h1_midi_out_ports();
+    uint32_t to = (ports & 1u) ? TO_USB : 0u;
+    uint32_t room;
+    int hi_prio;
+    if (!to) return;
+    room = plat_midi_out_room(to);
+    hi_prio = ((status & 0xF0u) == 0x80u) ||
+              (((status & 0xF0u) == 0xB0u) && d1 == 123u) ||
+              (status == 0xFCu);
+    if (hi_prio ? (room > 0u) : (status == 0xF8u ? (room > 8u) : (room > MIDI_SPARE)))
+        plat_midi_send(pkt, to);
 }
 
 typedef char songs_in_the_data_area[SEQ_STORE_LO >= PLAT_DATA_LO && SEQ_STORE_HI <= 0xDC000u ? 1 : -1];

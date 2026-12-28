@@ -116,17 +116,26 @@ int main(void)
         }
         /* no dead knob (REL is only in the tail, a small part of this), and the default is where the preset has it */
         play(a, 36); bands(); memcpy(ref, band, sizeof ref);
-        for (k = 0; k < 8; k++) {
-            double d[2];
-            uint8_t was = k < 4 ? T()->strip.src[k] : T()->strip.amp[k - 4];
-            CHECK(was == bv_def(BASS_VOX_IDX(a), k), "%s knob %d starts at its own", nm, k);
-            for (e = 0; e < 2; e++) {
-                SeqTrack *t = T();
-                *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = e ? 100 : 0; seq_commit_pat(0); go(2000);
-                play(a, 36); bands(); d[e] = apart(band, ref);
-                t = T(); *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = was; seq_commit_pat(0); go(2000);
+        {
+            static double ref_x[9000];
+            memcpy(ref_x, X + 9000, sizeof ref_x);
+            for (k = 0; k < 8; k++) {
+                double d[2], wdiff = 0.0;
+                uint8_t was = k < 4 ? T()->strip.src[k] : T()->strip.amp[k - 4];
+                CHECK(was == bv_def(BASS_VOX_IDX(a), k), "%s knob %d starts at its own", nm, k);
+                for (e = 0; e < 2; e++) {
+                    SeqTrack *t = T();
+                    *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = e ? 100 : 0; seq_commit_pat(0); go(2000);
+                    play(a, 36); bands(); d[e] = apart(band, ref);
+                    if (k == 6 && e == 1) {
+                        double se = 0.0, re = 0.0;
+                        for (i = 0; i < 9000; i++) { double q = X[9000 + i] - ref_x[i]; se += q * q; re += ref_x[i] * ref_x[i]; }
+                        wdiff = sqrt(se / (re + 1e-12));
+                    }
+                    t = T(); *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = was; seq_commit_pat(0); go(2000);
+                }
+                CHECK(k == 6 ? wdiff > 0.25 : fmax(d[0], d[1]) > (k == 5 ? 0.25 : 0.45), "%s %s does something (%.1f and %.1f dB, w=%.2f)", nm, k < 4 ? h1_src_name(MACH_BASS, a, k) : bv_knob_name(BASS_VOX_IDX(a), k), d[0], d[1], wdiff);
             }
-            CHECK(fmax(d[0], d[1]) > (k == 5 ? 0.25 : k == 6 ? 0.18 : 0.45), "%s %s does something (%.1f and %.1f dB)", nm, k < 4 ? h1_src_name(MACH_BASS, a, k) : bv_knob_name(BASS_VOX_IDX(a), k), d[0], d[1]);
         }
         /* an accent is louder, or brighter */
         nx = 0; keep = 1; on(a, 36, 100); go(6000); keep = 0; off(a, 36); go(60000); r = level(0, 6000); bands(); memcpy(ref, band, sizeof ref);

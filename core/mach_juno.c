@@ -53,7 +53,25 @@ const char *const juno_hpf_name[4] = {"BOOST", "FLAT", "236", "754"};
 /* ---- the panel ------------------------------------------------------------------------ */
 enum { JS_RATE, JS_DELAY, JS_DCOLFO, JS_PWM, JS_SUB, JS_NOISE, JS_HPF, JS_CUT, JS_RES, JS_ENV, JS_VCFLFO, JS_KBD, JS_LEVEL,
        JS_A, JS_D, JS_S, JS_R };
-H1_INL const JunoPatch *patch_of(int p) { return &JUNO_PATCH[p >= 0 && p < JUNO_NPATCH ? p : 0]; }
+/* Curated producer order by musical role (Sprint 13):
+ * 0..9 Pads | 10..27 Plucks & Stabs | 28..32 Leads | 33..45 E-Pianos & Keys | 46..56 Organs
+ * 57..63 Strings | 64..82 Brass & Winds | 83..90 Bells | 91..95 Synth Bass | 96..104 Sweeps/Wah | 105..127 FX & Drums */
+static const uint8_t JUNO_ORDER[JUNO_NPATCH] H1_HOT = {
+      0,   1,  31,  30,   6,  33,  27,  32,  28,  29,
+      4,  16,  17,   5,  15,  18,   3,  20,  12,  13,  14,  19,  21,  22,  23,  24,  25,  26,
+     65,  66,  67,  68,  69,
+     41,  42,  43,  44,  45,  46,  47,  48,  49,  50,  51,  52,  53,
+     54,  55,  56,  58,  59,  57,  60,  61,  62,  63,  64,
+     35,  34,  36,  37,  38,  39,  40,
+      7,  70,  71,  72,  73,  74,  75,  76,  77,  78,  79,  80,  81,  82,  83,  84,  85,  86,  87,
+     88,  89,  90,  91,  92,  93,  94,  95,
+      2,   8,   9,  10,  11,
+    103, 104, 105, 106, 107, 108, 109, 110, 111,
+    112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127,
+     96,  97,  98,  99, 100, 101, 102
+};
+H1_INL int juno_raw(int p) { return (int)JUNO_ORDER[p >= 0 && p < JUNO_NPATCH ? p : 0]; }
+H1_INL const JunoPatch *patch_of(int p) { return &JUNO_PATCH[juno_raw(p)]; }
 
 /* knob i as the patch has it, in the Juno's own units: PWM and SUB are 0 where the patch has that wave off */
 static int mid_of(const JunoPatch *p, int i)
@@ -114,6 +132,7 @@ SMALL const char *juno_name(int patch)
 {
     const char *s = JUNO_NAMES;
     if (patch < 0 || patch >= JUNO_NPATCH) return "";
+    patch = juno_raw(patch);
     while (patch--) while (*s++) ;
     return s;
 }
@@ -234,7 +253,7 @@ APART H1_RAM_DSP int juno_done(int slot)
     return v->adsr.stage == FM106_ENV_IDLE && !v->gate && v->vca_slew <= 10;
 }
 #include "juno_trim.h"
-APART H1_RAM_DSP f32 juno_trim(int p) { return p >= 0 && p < JUNO_NPATCH ? exp2fx((f32)JUNO_TRIM[p] * (1.0f / 12.0f)) : 1.0f; }
+APART H1_RAM_DSP f32 juno_trim(int p) { return p >= 0 && p < JUNO_NPATCH ? exp2fx((f32)JUNO_TRIM[juno_raw(p)] * (1.0f / 12.0f)) : 1.0f; }
 f32 juno_level(int slot) { return (f32)jv[slot].vca_slew * (1.0f / 32768.0f); }
 APART void juno_osc(int kr)
 {

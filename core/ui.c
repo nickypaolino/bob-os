@@ -33,6 +33,10 @@ static const char *const O_CLICK[]   = {"REC", "ON", "OFF"};
 static const char *const O_RESET[]   = {"OFF", "TRK", "PAT", "ALL"};
 static const char *const O_HOLD[]    = {"OFF", "ON", "ARP"};
 static const char *const O_CHAN[]    = {"ALL", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"};
+static const char *const O_MCH[]     = {"OFF", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"};
+static const char *const O_MROUTE[]  = {"INT", "EXT", "BOTH"};
+static const char *const O_MCLK[]    = {"OFF", "SEND", "CONT"};
+static const char *const O_MCC[]     = {"OFF", "KNOB", "PLK"};
 static const char *const O_BEND[]    = {"OFF", "2", "12"};
 static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[]  = {"AUTO", "FAST", "SAFE"};
@@ -101,8 +105,20 @@ static const ParamDef AMP_JUNO[4] = {{"ATK", PK_PCT, 100, 0, 0, 0}, {"DEC", PK_P
                                      {"SUS", PK_PCT, 100, 0, 0, 0}, {"REL", PK_PCT, 100, 0, 0, 0}};
 
 static const ParamDef SPRING_RATE = {"RATE", PK_PCT, 100, 0, 0, 0};
+static const ParamDef MIDI_OUT_P[4] = {
+    {"CH",    PK_ENUM, 16, 0, 0, O_MCH},
+    {"ROUTE", PK_ENUM,  2, 0, 0, O_MROUTE},
+    {"CLK",   PK_ENUM,  2, 0, 0, O_MCLK},
+    {"CC",    PK_ENUM,  2, 0, 0, O_MCC}
+};
+static uint8_t midi_sub;                         /* 0 = OUT (default), 1 = IN */
+static uint8_t midi_val_tmp[4];
+static uint8_t midi_act_seen[NTRK];
+static f32     midi_act_t[NTRK];
+
 SMALL const ParamDef *page_param(int pg, int i)
 {
+    if (pg == PG_MIDI && midi_sub == 0u) return &MIDI_OUT_P[i & 3];
     if (active_inst() == MACH_JUNO || active_inst() == MACH_SYNTH) {
         if (pg == PG_ENV) return &AMP_JUNO[i & 3];
         if (active_inst() == MACH_JUNO && pg == PG_FLTR && (i & 3) == 3) return &FLTR_HPF;
@@ -167,7 +183,18 @@ SMALL uint8_t *page_value(int pg, int i)
     }
     case PG_KEYS:  return i == 0 ? &st.keys[0] : i == 1 ? &st.keys[1] : i == 2 ? &opt[OPT_TRANS] : &opt[OPT_KEYVEL];
     case PG_GLO:   return i == 3 ? &st.seq[5] : &st.glo[i & 3];
-    case PG_MIDI:  return &opt[i & 3];
+    case PG_MIDI:
+        if (midi_sub == 0u) {
+            const SeqChain *ch = seq_chain_live();
+            uint8_t cfg = ch->midi_cfg[st.active_trk & 7u];
+            int k = i & 3;
+            midi_val_tmp[0] = MIDI_CFG_CH(cfg);
+            midi_val_tmp[1] = MIDI_CFG_MODE(cfg);
+            midi_val_tmp[2] = ch->midi_g[0] & 3u;
+            midi_val_tmp[3] = (ch->midi_g[0] >> 2) & 3u;
+            return &midi_val_tmp[k];
+        }
+        return &opt[i & 3];
     case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
     case PG_PLAY:  return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &no_knob : &opt[OPT_VOICE];
     case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_MAXVOL] : i == 2 ? &opt[OPT_RECSTART] : &perf_on;
@@ -743,6 +770,10 @@ static APART void do_reset(int mode)
         st.octave = 0; st.hud = 0; st.active_trk = 0; st.chromatic = 0;
         st.trk_ov_mask = 0u;
         st.trk_ov_flags = 1u;                    /* boot clean into V08 Digitakt kit until a song is saved/loaded */
+        for (i = 0; i < NTRK; i++) st.midi_cfg[i] = MIDI_CFG_DEFAULT(i);
+        st.midi_g[0] = 0u;
+        st.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
+        midi_sub = 0u;
         for (i = 0; i < H1_NKEYS; i++) key_down[i] = 0u;
         for (i = 0; i < NOPT; i++) opt[i] = i == OPT_TRANS ? TRANS_MID : i == OPT_FX ? 1 : 0;
         opt_pack();
@@ -754,6 +785,7 @@ static APART void do_reset(int mode)
             uint8_t z[5] = {1, 0, 3, 0, 50};
             eng_master_put(z);
         }
+        eng_midi_reset_paused();
         eng_post(EV_PANIC, 0);
         toast("ALL RESET", 0, 0, 0);
         mark_dirty();
@@ -1094,8 +1126,8 @@ SMALL static void set_knob(int i, int v)
     *q = (uint8_t)iclamp(v, 0, h1_src_amp(tr->inst, tr->algo, i) == DR_AMP_TYPE ? 6 : 100);
     commit_active_strip();
     mark_dirty();
-    if (*q != was && eng_midi_fn)
-        eng_mout3(0xB0u, (uint8_t)(20 + (i & 3)), (uint8_t)((*q * 127 + 50) / 100));
+    if (*q != was)
+        eng_post_midi_cc((int)(st.active_trk & 7u), i & 3, (uint8_t)((*q * 127 + 50) / 100));
 }
 
 static APART void set_param(int i, int v)
@@ -1106,7 +1138,30 @@ static APART void set_param(int i, int v)
     active_col = i;
     active_col_t = 2.0f;
     if (v == *q) return;
-    if (page == PG_MIDI && i == OPT_CHAN) eng_mout3(0xB0u, 123u, 0u);
+    if (page == PG_MIDI && midi_sub == 0u) {
+        SeqChain *cw = seq_chain_work();
+        uint8_t t = st.active_trk & 7u;
+        if (i == 0) {
+            cw->midi_cfg[t] = MIDI_CFG_PACK((uint8_t)v, MIDI_CFG_MODE(cw->midi_cfg[t]));
+            eng_post_midi_flush((int)t);
+        } else if (i == 1) {
+            cw->midi_cfg[t] = MIDI_CFG_PACK(MIDI_CFG_CH(cw->midi_cfg[t]), (uint8_t)v);
+            eng_post_midi_flush((int)t);
+        } else if (i == 2) {
+            cw->midi_g[0] = (uint8_t)((cw->midi_g[0] & ~3u) | ((uint8_t)v & 3u));
+        } else if (i == 3) {
+            cw->midi_g[0] = (uint8_t)((cw->midi_g[0] & ~12u) | (((uint8_t)v & 3u) << 2));
+            eng_post_midi_flush(0xFF);
+        }
+        st.midi_cfg[t] = cw->midi_cfg[t];
+        st.midi_g[0] = cw->midi_g[0];
+        st.midi_g[1] = cw->midi_g[1];
+        st.trk_ov_flags |= OV_MIDI_NEW;
+        seq_chain_commit();
+        mark_dirty();
+        return;
+    }
+    if (page == PG_MIDI && i == OPT_CHAN) eng_post_midi_flush(0xFF);
     *q = (uint8_t)v;
     if (page == PG_FLTR || page == PG_ENV || page == PG_LFO) {
         commit_active_strip();
@@ -1196,6 +1251,16 @@ SMALL void h1_encoder(int enc, int d)
         }
         break;
     case H1_ENC_ALGO: {
+        if (page == PG_MIDI) {
+            uint8_t ns = (uint8_t)iclamp((int)midi_sub + (d > 0 ? 1 : -1), 0, 1);
+            if (ns != midi_sub) {
+                int j;
+                midi_sub = ns;
+                for (j = 0; j < 4; j++) { col_v[j] = col_target(page, j); col_vv[j] = 0.0f; }
+                active_col_t = 0.0f;
+            }
+            break;
+        }
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
         set_track_algo((int)tr->algo + d);
         break;
@@ -1294,7 +1359,11 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         }
         break;
     case H1_ENC_ALGO:
-        v = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = h1_algo_name(tr->inst, tr->algo);
+        if (page == PG_MIDI) {
+            v = (int)midi_sub; b = 1; nm = "MIDI VIEW"; tx = midi_sub ? "IN" : "OUT";
+        } else {
+            v = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = h1_algo_name(tr->inst, tr->algo);
+        }
         break;
     case H1_ENC_SELECT:
         v = tr->level; b = 100; nm = "VOLUME"; put_i(d, v);
@@ -1342,6 +1411,10 @@ SMALL void h1_control_set(int enc, int v)
         }
         break;
     case H1_ENC_ALGO: {
+        if (page == PG_MIDI) {
+            midi_sub = v ? 1u : 0u;
+            break;
+        }
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
         set_track_algo(iclamp(v, 0, NALGOS(tr->inst) - 1));
         break;
@@ -1489,6 +1562,12 @@ static SMALL void draw_page(void)
 
     /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
     g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
+    if (page == PG_MIDI) {
+        g_rect(58.0f, 5.0f, 38.0f, 16.0f, intro);
+        g_mode(G_PAINT);
+        g_text(77.0f, 8.0f, midi_sub ? "IN" : "OUT", 10.5f, 1.5f, 0.0f, 1);
+        g_mode(G_MAX);
+    }
     if (ui_seq_rec() >= 2)
         g_disc(122.0f, 12.0f, 3.6f, 1.0f);
     if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && !(page == PG_FX && eng_master_fx())) {
@@ -1586,7 +1665,53 @@ static SMALL void draw_page(void)
                     bays[i].base_val = clampf((f32)(bv - pm->min) / (f32)(pm->max - pm->min), 0.0f, 1.0f);
             }
         }
-        ui_draw_param_bays4(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f));
+        if (page == PG_MIDI) {
+            const SeqChain *mc = seq_chain_live();
+            int t;
+            for (t = 0; t < NTRK; t++) {
+                uint8_t cur_a = eng_midi_trk_act(t);
+                uint8_t cfg = mc->midi_cfg[t];
+                uint8_t mch = MIDI_CFG_CH(cfg);
+                uint8_t mmd = MIDI_CFG_MODE(cfg);
+                int sel = (t == (int)(st.active_trk & 7u));
+                f32 cx0 = 8.0f + (f32)t * 28.0f;
+                char cell[6], *cp = cell;
+                if (cur_a != midi_act_seen[t]) {
+                    midi_act_seen[t] = cur_a;
+                    midi_act_t[t] = 0.14f;
+                } else if (midi_act_t[t] > 0.0f) {
+                    midi_act_t[t] = maxf(0.0f, midi_act_t[t] - vis.dt);
+                }
+                if (mch == 0u) {
+                    put_s(cell, "--");
+                } else {
+                    cp = put_i(cp, (int)mch);
+                    *cp++ = mmd == MIDI_TRK_EXT ? 'E' : mmd == MIDI_TRK_BOTH ? 'B' : 'I';
+                    *cp = 0;
+                }
+                if (sel) {
+                    g_rect(cx0, 48.0f, 26.0f, 22.0f, intro);
+                    g_mode(G_PAINT);
+                    fit_text(cx0 + 13.0f, 54.0f, cell, 10.0f, 22.0f, 0.0f);
+                    if (midi_act_t[t] > 0.0f)
+                        g_rect(cx0 + 21.0f, 51.0f, 2.5f, 2.5f, 0.0f);
+                    g_mode(G_MAX);
+                } else {
+                    f32 ba = (mmd != MIDI_TRK_INT && mch > 0u) ? 0.72f : 0.34f;
+                    f32 ta = (mmd != MIDI_TRK_INT && mch > 0u) ? 0.94f : 0.48f;
+                    g_rect(cx0, 48.0f, 26.0f, 1.0f, ba * intro);
+                    g_rect(cx0, 69.0f, 26.0f, 1.0f, ba * intro);
+                    g_rect(cx0, 48.0f, 1.0f, 22.0f, ba * intro);
+                    g_rect(cx0 + 25.0f, 48.0f, 1.0f, 22.0f, ba * intro);
+                    fit_text(cx0 + 13.0f, 54.0f, cell, 10.0f, 22.0f, ta * intro);
+                    if (midi_act_t[t] > 0.0f)
+                        g_rect(cx0 + 21.0f, 51.0f, 2.5f, 2.5f, 1.0f * intro);
+                }
+            }
+            ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
+        } else {
+            ui_draw_param_bays4(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f));
+        }
     }
 
     /* Zone 4 Bottom 4-Encoder Strip (K1..K4): locked drawStrip4 (y=188..240) on 4-Bay pages, Layout A on Scopes */
@@ -1733,6 +1858,14 @@ SMALL void ui_init(void)
     sync_hand_from_track();
     seq_used = 0;
     reset_pick = 0;
+    midi_sub = 0u;
+    {
+        int i;
+        for (i = 0; i < NTRK; i++) {
+            midi_act_seen[i] = eng_midi_trk_act(i);
+            midi_act_t[i] = 0.0f;
+        }
+    }
 }
 
 /* ---- Dirty-tile presenting (unchanged from proven V07) -------------------------------- */

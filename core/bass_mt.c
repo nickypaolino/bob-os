@@ -213,9 +213,9 @@ SMALL void mt_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
 static void mt_glide_set(track_t *t, int glide)
 {
 #if !BV_EXACT
-    const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 44, d = t->to - t->at;
+    const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 45, d = t->to - t->at;
     if (!glide || !t->at) { t->at = t->to; return; }
-    t->step = (d < 0 ? -d : d) / (1 + g * g / 32);
+    t->step = (d < 0 ? -d : d) / (1 + g + (g * g) / 136);
 #else
     const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 22, d = t->to - t->at;
     if (!glide || !t->at) { t->at = t->to; return; }
@@ -232,12 +232,21 @@ void mt_bv_on(void *mem, int note, int vel, int slide)
     const int n = clamp(note + (BV_EXACT ? 0 : (int)MT_UP[t->idx]), 0, 127);
     t->to = n * 4096;
     v->note = (uint8_t)n;
+#if !BV_EXACT
+    if (slide && held && !t->p[P_GLIDE]) {
+        if (vel > v->vel) v->vel = (uint8_t)vel;
+        mt_glide_set(t, 1);
+        return;
+    }
+    mt_glide_set(t, slide || t->p[P_GLIDE] != 0);
+#else
     if (slide && held) {
         if (vel > v->vel) v->vel = (uint8_t)vel;
         mt_glide_set(t, 1);
         return;
     }
-    mt_glide_set(t, !BV_EXACT && t->p[P_GLIDE] != 0);
+    mt_glide_set(t, 0);
+#endif
     if (!v->active) {
 #if !BV_EXACT
         t->amp23 = t->damp23 = 0;

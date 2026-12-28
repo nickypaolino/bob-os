@@ -1045,10 +1045,11 @@ SMALL void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32
 }
 
 /* ---- Reusable Elektron 4-Bay Segmented Console (FX, ARP, KEYS, ALL GLO TABS) ---------- */
-SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 intro, f32 pulse)
+SMALL void ui_draw_param_bays4_rect(const UiParamBay specs[4], int active_knob, f32 intro, f32 pulse, f32 by, f32 bh)
 {
     static const f32 BX[4] = { 8.0f, 66.0f, 124.0f, 182.0f };
-    const f32 bw = 50.0f, by = 52.0f, bh = 126.0f;
+    const f32 bw = 50.0f;
+    const f32 span = maxf(40.0f, bh - 20.0f);    /* 106.0f at bh=126, 83.0f at bh=103 */
     f32 p_l = clampf(pulse, 0.0f, 1.0f);
     int col;
 
@@ -1063,28 +1064,32 @@ SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 i
 
         if (sp->kind == BAY_BIPOLAR) {
             f32 v = clampf(sp->val, -1.0f, 1.0f);
-            f32 mid_y = by + 63.0f; /* exact y = 115 */
+            f32 mid_y = by + bh * 0.5f;
+            f32 step = (bh - 18.0f) * (1.0f / 12.0f);
+            f32 sh = maxf(4.0f, step * 0.667f);
             int lit = (int)(absf(v) * 6.0f + 0.5f);
             int s;
             g_rect(x + 3.0f, mid_y, bw - 6.0f, 1.0f, 0.45f * intro);
             for (s = 0; s < 6; s++) {
                 int up_on = (v > 0.01f) && (s < lit);
                 int dn_on = (v < -0.01f) && (s < lit);
-                g_rect(x + 7.0f, mid_y - 10.0f - (f32)s * 9.0f, bw - 14.0f, 6.0f, (up_on ? 0.96f : 0.13f) * intro);
-                g_rect(x + 7.0f, mid_y + 4.0f  + (f32)s * 9.0f, bw - 14.0f, 6.0f, (dn_on ? 0.96f : 0.13f) * intro);
+                g_rect(x + 7.0f, mid_y - (sh + 4.0f) - (f32)s * step, bw - 14.0f, sh, (up_on ? 0.96f : 0.13f) * intro);
+                g_rect(x + 7.0f, mid_y + 4.0f        + (f32)s * step, bw - 14.0f, sh, (dn_on ? 0.96f : 0.13f) * intro);
             }
             g_text(x + bw - 3.0f, by + 2.5f,        "+", 7.0f, 1.15f, 0.45f * intro, 2);
             g_text(x + bw - 3.0f, by + bh - 9.0f,   "-", 7.0f, 1.15f, 0.45f * intro, 2);
         } else if (sp->kind == BAY_UNIPOLAR) {
             f32 v = clampf(sp->val, 0.0f, 1.0f);
+            f32 step = (bh - 12.0f) * (1.0f / 12.0f);
+            f32 sh = maxf(4.5f, step * 0.684f);
             int lit = (int)(v * 12.0f + 0.5f);
             int s;
             for (s = 0; s < 12; s++) {
-                f32 sy = by + bh - 9.0f - (f32)s * 9.5f;
+                f32 sy = by + bh - (sh + 2.5f) - (f32)s * step;
                 int on = s < lit;
                 int is_top = (s == lit - 1 && lit > 0);
                 f32 br = on ? (is_top ? 1.0f : minf(1.0f, 0.76f + (v > 0.01f ? p_l * 0.18f : 0.0f))) : 0.12f;
-                g_rect(x + 7.0f, sy, bw - 14.0f, 6.5f, br * intro);
+                g_rect(x + 7.0f, sy, bw - 14.0f, sh, br * intro);
             }
             if (lit == 0)
                 g_rect(x + 10.0f, by + bh - 6.0f, bw - 20.0f, 2.0f, 0.42f * intro);
@@ -1094,9 +1099,9 @@ SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 i
             if (idx < 0) idx = 0;
             if (idx >= n) idx = n - 1;
             if (n <= 12) {
-                f32 pitch = n == 8 ? 14.0f : minf(18.0f, 106.0f / (f32)(n - 1));
+                f32 pitch = (n == 8 && bh >= 120.0f) ? 14.0f : minf(18.0f, span / (f32)(n - 1));
                 f32 span_h = pitch * (f32)(n - 1);
-                f32 y_bot = n == 8 ? (by + bh - 14.0f) : (by + bh * 0.5f + span_h * 0.5f - 2.5f);
+                f32 y_bot = (n == 8 && bh >= 120.0f) ? (by + bh - 14.0f) : (by + bh * 0.5f + span_h * 0.5f - 2.5f);
                 int st_i;
                 for (st_i = 0; st_i < n; st_i++) {
                     f32 sy = y_bot - (f32)st_i * pitch;
@@ -1111,10 +1116,10 @@ SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 i
             } else {
                 /* High-count enums (e.g. MIDI CHAN 17): 12 evenly spaced guide ticks + sliding active bar */
                 f32 u = (f32)idx / (f32)(n - 1);
-                f32 sy_a = (by + bh - 13.0f) - u * 106.0f;
+                f32 sy_a = (by + bh - 13.0f) - u * span;
                 int g;
                 for (g = 0; g < 12; g++) {
-                    f32 gy = (by + bh - 13.0f) - (f32)g * (106.0f / 11.0f);
+                    f32 gy = (by + bh - 13.0f) - (f32)g * (span / 11.0f);
                     g_rect(x + 14.0f, gy + 1.0f, bw - 28.0f, 2.0f, 0.22f * intro);
                 }
                 g_rect(x + 6.0f,      sy_a - 1.0f, bw - 12.0f, 7.0f, 1.0f * intro);
@@ -1129,4 +1134,9 @@ SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 i
             g_rect(x + 2.0f, my, bw - 4.0f, 1.5f, 0.85f * intro);
         }
     }
+}
+
+SMALL void ui_draw_param_bays4(const UiParamBay specs[4], int active_knob, f32 intro, f32 pulse)
+{
+    ui_draw_param_bays4_rect(specs, active_knob, intro, pulse, 52.0f, 126.0f);
 }
