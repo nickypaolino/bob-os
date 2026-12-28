@@ -52,7 +52,10 @@ static volatile uint8_t pending_pat;
 static volatile uint8_t pending_slot;
 static volatile uint8_t chain_active;
 static volatile uint8_t chain_pending;
-static uint8_t  undo_idx, undo_valid;
+static uint8_t    undo_idx, undo_valid;
+static uint8_t    tb_undo_valid, tb_undo_pat, tb_undo_trk;
+static tb3po_cfg_t tb_undo_cfg;
+static uint32_t   tb_undo_rng;
 static uint32_t edit_gen;
 static uint8_t  song_dirty;
 
@@ -398,6 +401,7 @@ SMALL void seq_init(void)
     chain_active = 0;
     chain_pending = 0;
     undo_valid = 0;
+    tb_undo_valid = 0;
     undo_idx = 0;
     song_dirty = 0;
     cur_pat = 0;
@@ -783,12 +787,58 @@ SMALL static void tb3po_apply_part(SeqPat *pat, uint8_t trk, const tb3po_part_t 
 SMALL void seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
 {
     tb3po_part_t b;
-    int len;
+    const tb3po_cfg_t *g;
+    const scale_t *sc;
+    uint32_t gate_u[SQ_NSTEP];
+    uint8_t nt[SQ_NSTEP], acc_th[SQ_NSTEP], sl_th[SQ_NSTEP];
+    uint32_t r;
+    int i, j, len, target;
     if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
     len = pat->trk[trk].len ? (int)pat->trk[trk].len : 16;
-    b.len = (uint8_t)iclamp(len, 1, SQ_NSTEP);
+    len = iclamp(len, 1, SQ_NSTEP);
+    zero_bytes(&b, (uint32_t)sizeof(b));
+    b.len = (uint8_t)len;
     b.gen = tb3po_ui[pat_idx][trk];
-    tb3po_generate(&b);
+    g = &b.gen;
+    sc = &SCALES[g->scale < TB3PO_NSCALES ? g->scale : 0u];
+    r = g->seed ? g->seed : 1u;
+    /* Decoupled per-step PRNG draws + ranked 0..len-1 gate thresholds:
+     * every DENS notch adds/removes an actual note without scrambling existing pitches! */
+    for (i = 0; i < len; i++) {
+        int deg, oct;
+        gate_u[i] = rng_u32(&r);
+        if (i == 0) gate_u[i] >>= 1;
+        deg = (i % 4 == 0 && tb3po_rng_f(&r) < 0.35f)
+            ? 0
+            : roll_degree(&r, sc);
+        oct = roll_oct(&r, tb_clampi(g->oct_range, 1, 3));
+        nt[i] = note_of(g, deg, oct);
+        acc_th[i] = (uint8_t)(((rng_u32(&r) & 0xFFFFu) * 100u) >> 16);
+        sl_th[i]  = (uint8_t)(((rng_u32(&r) & 0xFFFFu) * 100u) >> 16);
+    }
+    target = ((int)g->density * len + 50) / 100;
+    if (g->density > 0u && target == 0) target = 1;
+    if (target > len) target = len;
+    for (i = 0; i < len; i++) {
+        int rank = 0;
+        for (j = 0; j < len; j++)
+            if (gate_u[j] < gate_u[i] || (gate_u[j] == gate_u[i] && j < i))
+                rank++;
+        b.step[i].note = nt[i];
+        if (rank < target) {
+            uint8_t fl = TB3PO_NOTE;
+            if (acc_th[i] < g->accent) fl |= TB3PO_ACCENT;
+            if (sl_th[i]  < g->slide)  fl = (uint8_t)((fl | TB3PO_SLIDE) & ~TB3PO_ACCENT);
+            b.step[i].flags = fl;
+        } else {
+            b.step[i].flags = TB3PO_REST;
+        }
+    }
+    for (i = 0; i < len; i++) {
+        if ((b.step[i].flags & TB3PO_SLIDE) &&
+            tb3po_gate(&b.step[(i + 1) % len]) == TB3PO_REST)
+            b.step[i].flags &= (uint8_t)~TB3PO_SLIDE;
+    }
     tb3po_rng[pat_idx][trk] = 0u;
     tb3po_apply_part(pat, trk, &b);
 }
@@ -828,6 +878,74 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
     }
     tb3po_mutate(&b, &tb3po_rng[pat_idx][trk]);
     tb3po_apply_part(pat, trk, &b);
+}
+
+SMALL void seq_tb3po_undo_push(uint8_t pat_idx, uint8_t trk)
+{
+    if (pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
+    copy_bytes(&undo_pat, seq_live_pat(pat_idx), (uint32_t)sizeof(SeqPat));
+    tb_undo_pat = pat_idx;
+    tb_undo_trk = trk;
+    tb_undo_cfg = tb3po_ui[pat_idx][trk];
+    tb_undo_rng = tb3po_rng[pat_idx][trk];
+    tb_undo_valid = 1u;
+    undo_valid = 0u;
+}
+
+SMALL int seq_tb3po_undo_swap(uint8_t pat_idx, uint8_t trk)
+{
+    SeqPat *ep;
+    tb3po_cfg_t cur_cfg;
+    uint32_t cur_rng;
+    uint8_t cur_nt[SQ_NSTEP], cur_fl[SQ_NSTEP], cur_vel[SQ_NSTEP], cur_len[SQ_NSTEP], cur_cnd[SQ_NSTEP];
+    int8_t  cur_mic[SQ_NSTEP];
+    int s;
+    if (!tb_undo_valid || tb_undo_pat != pat_idx || tb_undo_trk != trk ||
+        pat_idx >= SQ_NPAT || trk >= SQ_NTRK)
+        return 0;
+    ep = seq_edit_pat(pat_idx);
+    for (s = 0; s < SQ_NSTEP; s++) {
+        const SeqStep *cs = seq_step_get(ep, trk, (uint8_t)s);
+        if (cs && (cs->flags & SQF_NOTE) && cs->notes[0]) {
+            cur_nt[s]  = cs->notes[0];
+            cur_fl[s]  = (uint8_t)(cs->flags & (SQF_NOTE | SQF_ACC | SQF_SLIDE));
+            cur_vel[s] = cs->vel ? cs->vel : 96u;
+            cur_len[s] = cs->len ? cs->len : 4u;
+            cur_mic[s] = cs->micro;
+            cur_cnd[s] = cs->cond;
+        } else {
+            cur_nt[s] = cur_fl[s] = cur_vel[s] = cur_len[s] = cur_cnd[s] = 0u;
+            cur_mic[s] = 0;
+        }
+    }
+    for (s = 0; s < SQ_NSTEP; s++)
+        seq_step_clear(ep, trk, (uint8_t)s);
+    for (s = 0; s < SQ_NSTEP; s++)
+        (void)seq_copy_step(ep, trk, (uint8_t)s, &undo_pat, trk, (uint8_t)s);
+    for (s = 0; s < SQ_NSTEP; s++) {
+        seq_step_clear(&undo_pat, trk, (uint8_t)s);
+        if (cur_fl[s]) {
+            SeqStep *us = seq_step_get_mut(&undo_pat, trk, (uint8_t)s);
+            if (us) {
+                us->flags = cur_fl[s];
+                us->notes[0] = cur_nt[s];
+                us->notes[1] = us->notes[2] = us->notes[3] = 0u;
+                us->vel = cur_vel[s];
+                us->len = cur_len[s];
+                us->micro = cur_mic[s];
+                us->cond = cur_cnd[s];
+            }
+        }
+    }
+    cur_cfg = tb3po_ui[pat_idx][trk];
+    cur_rng = tb3po_rng[pat_idx][trk];
+    tb3po_ui[pat_idx][trk] = tb_undo_cfg;
+    tb3po_rng[pat_idx][trk] = tb_undo_rng;
+    tb_undo_cfg = cur_cfg;
+    tb_undo_rng = cur_rng;
+    seq_commit_pat(pat_idx);
+    seq_song_mark_dirty();
+    return 1;
 }
 
 /* ---- Chain, Copy/Paste, Undo ---------------------------------------------------------- */
@@ -959,6 +1077,7 @@ SMALL void seq_undo_push(uint8_t pat_idx)
     copy_bytes(&undo_pat, p, (uint32_t)sizeof(SeqPat));
     undo_idx = pat_idx < SQ_NPAT ? pat_idx : 0;
     undo_valid = 1;
+    tb_undo_valid = 0;
     edit_gen++;
 }
 

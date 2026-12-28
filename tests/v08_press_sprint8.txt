@@ -1,0 +1,8 @@
+1A VOL:0 SPK ?stop
+1B GLO GLO GLO GLO GLO ?stop
+1C SEQ SEQ ?mode:5 W2 PLAY WAIT:2000 ?play:B VOL:250 ?loud PLAY ?stop VOL:0 HP ?stop
+2A PLAY WAIT:2000 ?play:B VOL:280 ?loud HOME BK1 ?sound:909 SOLO:1 ?solos:1 ?only:1 ALGO:1 ?sound:808 WAIT:1200 ?loud ALGO:1 ?sound:ANALOG WAIT:1200 ?loud ALGO:1 ?sound:SYNTHETIC WAIT:1200 ?loud ALGO:1 ?sound:FM WAIT:1200 ?loud ALGO:1 ?sound:PUNCH WAIT:1200 ?loud ALGO:1 ?sound:BOOM WAIT:1200 ?loud ALGO:1 ?sound:606 WAIT:1200 ?loud ALGO:-7 ?sound:909 WAIT:1000 SOLO:1 ?all ?loud
+2B FX FX FX K1>HALL ?type:1 SEL BK5 K3>50 HOME BK5 ALGO:33 ?sound:SWARM_GRIND BK7 DOWN:EDIT PRESET:4 UP:EDIT ?sound:RHODES SEL K3>50 SEQ ?mode:1 W1 W5 W9 W13 HOME WAIT:2000 ?loud HOLD:1,3,5 ?held:7,3 WAIT:1500 ?loud ?play:B PLAY ?stop
+3A SEQ ?mode:1 SEQ ?mode:5 W1 SEQ ?mode:1 BK5 ?sound:303_SAW_RAT PLAY WAIT:3500 ?play:A ?silent DOWN:SEQ WAIT:600 UP:SEQ ?mode:3 K1<0% WAIT:2500 ?silent K1>6% WAIT:1800 ?loud K1>13% K1>19% K1>25% K1>75% WAIT:1500 ?loud
+3B OCT+ WAIT:1200 ?loud OCT- WAIT:1200 ?loud REC ?mode:3 WAIT:800 ?loud REC ?mode:3 WAIT:800 REC ?mode:3 WAIT:800 ?loud ALGO:15 ?sound:303_SQUELCH WAIT:1200 ?loud HOME ?mode:0 K1+15 WAIT:1500 ?loud
+3C DOWN:SEQ WAIT:600 UP:SEQ ?mode:3 EDIT ?mode:3 K4>1B WAIT:2200 ?loud K4<OFF HOME ?mode:0 WAIT:1000 ?loud DOWN:SEQ WAIT:600 UP:SEQ ?mode:3 EDIT ?mode:3 SEQ ?mode:1 WAIT:1000 ?loud PLAY ?stop WAIT:9000 ?silent

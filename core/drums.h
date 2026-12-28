@@ -14,6 +14,7 @@ enum { DRS_X808, DRS_X909, DRS_MUT, DRS_HORT, DRS_RAV, DRS_LOOM, DRS_SLP,
 #define DRF_CONT   1u            /* the source keeps its own output continuous over a hit: no de-click from the host */
 #define DRF_CORE0  2u            /* shared state: always on core 0, in voice order */
 #define DRF_OWNDRV 4u            /* DRIVE and TYPE are inside the voice (X0X's 909) */
+#define DRF_VOICED 8u            /* apply launch q->mid even when panel knob sits at q->def */
 
 typedef struct DrumKnob {        /* a source's own parameter: 0..100 on the panel runs lo..hi, and passes exactly
                                   * through the source's default (mid) at the panel's default (def) */

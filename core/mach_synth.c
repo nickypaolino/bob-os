@@ -43,7 +43,11 @@ typedef struct {
 
 static const SynPre SPRE[SYNTH_NPRE] = {
     /* 0..2 E-Pianos (DIGITAL 4-op FM, 3-voice poly; RHODES & WURLI include SLOOP's authentic tremolo) */
+#if SYN_EXACT
     {"RHODES",     SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 26, 35,  0,  0}, {0, 85,  35, 55},  0,  0, 26, 84, 3, 127, 0, 127, 0, 2012, 0.37f},
+#else
+    {"RHODES",     SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 26, 68,  0,  0}, {0, 85,  35, 55},  0, 64, 26, 84, 3, 127, 0, 127, 0, 2012, 0.24f},
+#endif
     {"DX RHODES",  SYNK_FM,    ENG_FM,    { 4, 1,  1, 14, 85, 45,  0,  0}, {0, 82,  40, 55},  0,  0,  0, 84, 3, 127, 0, 127, 0, 1777, 0.36f},
     {"WURLI",      SYNK_FM,    ENG_FM,    { 4, 1,  2,  3, 62, 35,  8,  0}, {0, 75,  30, 45},  0, 10, 16, 89, 3, 127, 0, 127, 0, 2676, 0.35f},
     /* 7..9 Tonewheel Organs (WHEEL, 2-voice poly for <86% FM-1 load; CLICK=0 at launch, full 0..100 on K2) */
@@ -543,7 +547,11 @@ const InstDef mach_synth = {
     {"TONE", "M.DEC", "TREM", "DRIVE"},
     {"RHODES", "DX RHODES", "WURLI", "HOUSE ORGN", "GOSPEL", "REGGAE ORG", "MAC CHORD", "MAC PAD"},
     {
+#if SYN_EXACT
         {20, 28, 20, 0},
+#else
+        {20, 54, 20, 50},
+#endif
         0,
         {0, 67, 28, 43},
         {0, 25, 50, LFOD_CUTOFF},

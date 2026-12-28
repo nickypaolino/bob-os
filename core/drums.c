@@ -21,14 +21,14 @@
 
 /* {name, source, its number, cost, flags, DRIVE, TYPE, picture, gain, {knobs}} */
 static const DrumAlgo KICK[] = {
-    {"909", DRS_X909, 0, 6, OWN, 0, 0, 0, 0.68f, {P7("TUNE", 0, 34), P7("DECAY", 2, 90), P7("ATTACK", 1, 13), P7("SWEEP", 4, 0)}},
-    {"808", DRS_X808, 0, 9, OWN, 0, 0, 1, 3.87f, {P7("TUNE", 1, 64), P7("DECAY", 2, 87), P7("TONE", 7, 42), P7("ATTACK", 8, 24)}},
-    {"ANALOG", DRS_MUT, 0, 11, 0, 0, 0, 5, 2.48f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 500), PM("PUNCH", 1, 250)}},
-    {"SYNTHETIC", DRS_MUT, 1, 10, 0, 0, 0, 4, 2.36f, {SEMI, PMT("DECAY", 3, 100, 500, 1000), PMT("TONE", 2, 0, 500, 840), PM("DIRT", 1, 250)}},
-    {"FM", DRS_HORT, 0, 5, DRF_CONT, 0, 0, 6, 3.19f, {HTUNE(-13), PT("DECAY", 1, 0, 68, 109), P7("RAMP", 2, 10), P7("MOD", 4, 29)}},
-    {"PUNCH", DRS_HORT, 1, 8, DRF_CONT, 0, 0, 0, 2.54f, {HTUNE(-4), PT("DECAY", 1, 25, 68, 112), PT("SWEEP", 2, 12, 35, 127), P7("PUNCH", 4, 14)}},
-    {"BOOM", DRS_HORT, 2, 5, DRF_CONT, 0, 0, 1, 1.58f, {HTUNE(-1), PT("DECAY", 1, 15, 74, 97), P7("RAMP", 2, 33), PT("DIRT", 6, 0, 31, 102)}},
-    {"606", DRS_SLP, 0, 5, 0, 0, 0, 4, 0.42f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
+    {"909", DRS_X909, 0, 6, OWN | DRF_VOICED, 0, 0, 0, 0.70f, {P7("TUNE", 0, 20), P7("DECAY", 2, 68), P7("ATTACK", 1, 8), P7("SWEEP", 4, 28)}},
+    {"808", DRS_X808, 0, 9, OWN, 0, 0, 1, 7.32f, {P7("TUNE", 1, 32), P7("DECAY", 2, 108), P7("TONE", 7, 24), P7("ATTACK", 8, 10)}},
+    {"ANALOG", DRS_MUT, 0, 11, 0, 0, 0, 5, 2.35f, {K("TUNE", DR_ID_SEMI, -24, -2, 24), PM("DECAY", 3, 640), PM("TONE", 2, 280), PM("PUNCH", 1, 400)}},
+    {"SYNTHETIC", DRS_MUT, 1, 10, 0, 0, 0, 4, 2.55f, {K("TUNE", DR_ID_SEMI, -24, -2, 24), PMT("DECAY", 3, 100, 620, 1000), PMT("TONE", 2, 0, 300, 840), PM("DIRT", 1, 160)}},
+    {"FM", DRS_HORT, 0, 5, DRF_CONT, 0, 0, 6, 2.44f, {HTUNE(-14), PT("DECAY", 1, 0, 82, 109), P7("RAMP", 2, 22), P7("MOD", 4, 20)}},
+    {"PUNCH", DRS_HORT, 1, 8, DRF_CONT, 22, 2, 0, 3.24f, {HTUNE(-6), PT("DECAY", 1, 25, 86, 112), PT("SWEEP", 2, 12, 44, 127), P7("PUNCH", 4, 24)}},
+    {"BOOM", DRS_HORT, 2, 5, DRF_CONT, 0, 0, 1, 1.70f, {HTUNE(-7), PT("DECAY", 1, 15, 90, 97), P7("RAMP", 2, 20), PT("DIRT", 6, 0, 14, 102)}},
+    {"606", DRS_SLP, 0, 5, 0, 16, 2, 4, 0.86f, {K("TUNE", 1, -12, -3, 12), K("DECAY", 2, -4, 2, 3), P7("DIRT", 3, 10), DRV}},
 };
 static const DrumAlgo SNARE[] = {
     {"909", DRS_X909, 1, 8, OWN, 28, 0, 0, 0.70f, {P7("TUNE", 0, 64), PT("DECAY", 2, 0, 41, 110), P7("SNAPPY", 11, 64), P7("TONE", 10, 68)}},
@@ -217,7 +217,7 @@ SMALL void dr_note(Voice *v, const Blk *b)
         const DrumKnob *q = &a->k[k];
         f32 off = b->k[k] * 100.0f - (f32)q->def;
         if (DR_ID_PAGE(q->id)) { h->at_def |= (uint8_t)(1u << k); h->p[k] = 0.0f; continue; }
-        if (absf(off) < 0.01f) { h->at_def |= (uint8_t)(1u << k); h->p[k] = (f32)q->mid; }
+        if (absf(off) < 0.01f) { if (!(a->flags & DRF_VOICED)) h->at_def |= (uint8_t)(1u << k); h->p[k] = (f32)q->mid; }
         else h->p[k] = dr_kmap(q, b->k[k]);
         if (q->id == DR_ID_SEMI) h->semi += h->p[k];
     }
@@ -256,7 +256,7 @@ static void dr_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk,
     const InstDef id = {nm, {240, 240, 240}, {"TUNE", "DECAY", "K3", "K4"}, {0}, \
         {{d0, d1, d2, d3}, 0, {0, 96, 0, 0}, {0, 40, 50, 0}, {0, 3, 0, 50}, {0, 3, 1, 75}, {0, 0, 0}}, \
         0.27f, dr_block, dr_note, dr_render, 0, dr_draw, 0}
-MACHINE(mach_kick, "KICK", 27, 71, 10, 35);
+MACHINE(mach_kick, "KICK", 16, 54, 6, 22);
 MACHINE(mach_snare, "SNARE", 50, 32, 50, 54);
 MACHINE(mach_clap, "CLAP", 50, 50, 96, 0);
 MACHINE(mach_hats, "HATS", 50, 66, 70, 0);

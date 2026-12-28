@@ -764,9 +764,7 @@ SMALL void h1_button(int btn, int down)
                     page = PG_HOME;
                 } else if (was && ui_seq_active()) {
                     int m = ui_seq_mode();
-                    if (m == UISQ_TB3PO) {
-                        ui_seq_tb3po_flip();
-                    } else if (m != UISQ_GRID && m != UISQ_CHAIN) {
+                    if (m != UISQ_GRID && m != UISQ_CHAIN) {
                         ui_seq_enter_grid();
                     } else if (m == UISQ_GRID && ui_seq_chromatic()) {
                         ui_seq_show_steps();

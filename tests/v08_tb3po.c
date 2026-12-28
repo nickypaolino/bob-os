@@ -1,8 +1,10 @@
-/* V08 Sprint 7 Gate: X0X TB-3PO bassline generator exactness, live audition, cancel/keep,
+/* V08 Sprint 8 Gate: X0X TB-3PO upstream exactness + 16-rank zero-dead-zone DENS, live-commit
+ * on HOME/SEQ (MUTATE OFF stays OFF), REC / EDIT+OCT- surgical Undo/Redo, live header preset cue,
  * zero-toast discipline, auto-MUTATE bar wrap, 5A OLED pitch-roll, and Song v22 persistence. */
 #include "../core/internal.h"
 #include "../core/seq.h"
 #include "../core/ui_seq.h"
+#include "../third_party/x0x/tb3po.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -129,11 +131,12 @@ int main(void)
     seq_store_io(rd_obj, wr_obj, io_buf);
     step_ms(100);
 
-    /* 1. 100% step-by-step exactness against X0X tb3po across 24 configs & all 6 scales */
+    /* 1A. Upstream third_party/x0x/tb3po.c remains 100% untouched & step-exact across 24 configs & all 6 scales */
     for (i = 0; i < 24; i++) {
         SeqTb3po cfg;
+        tb3po_part_t raw;
         uint8_t on[64], nt[64], acc[64], sl_in[64];
-        SeqPat *ep = seq_edit_pat(0);
+        memset(&raw, 0, sizeof(raw));
         cfg.density = (uint8_t)((i * 19 + 25) % 101);
         cfg.accent = (uint8_t)((i * 31 + 15) % 101);
         cfg.slide = (uint8_t)((i * 23 + 10) % 101);
@@ -143,25 +146,60 @@ int main(void)
         cfg.base_oct = (uint8_t)(i % 4);
         cfg.mutate_bars = 0;
         cfg.seed = (uint32_t)(0x1234u + i * 0x9E3u) & 0xFFFFu;
-        seq_tb3po_set_cfg(0, 4, &cfg, 0u);
-        seq_tb3po_generate(ep, 0, 4);
-        seq_commit_pat(0);
+        raw.len = 16;
+        memcpy(&raw.gen, &cfg, sizeof(raw.gen));
+        tb3po_generate(&raw);
         ref_generate(&cfg, 16, on, nt, acc, sl_in);
         for (s = 0; s < 16; s++) {
-            const SeqStep *st = seq_step_get(seq_live_pat(0), 4, (uint8_t)s);
-            int got_on = st && (st->flags & SQF_NOTE) != 0;
+            int prev = (s + 15) % 16;
+            int got_on = tb3po_gate(&raw.step[s]) != TB3PO_REST;
+            int prev_on = tb3po_gate(&raw.step[prev]) != TB3PO_REST;
+            int got_sl = got_on && prev_on && ((raw.step[prev].flags & TB3PO_SLIDE) != 0u);
             if (got_on != (int)on[s]) { exact_ok = 0; break; }
             if (got_on) {
-                int got_n = (int)st->notes[0] - 1;
-                int got_acc = (st->flags & SQF_ACC) != 0;
-                int got_sl = (st->flags & SQF_SLIDE) != 0;
+                int got_n = (int)raw.step[s].note;
+                int got_acc = (raw.step[s].flags & TB3PO_ACCENT) != 0;
                 if (got_n != (int)nt[s] || got_acc != (int)acc[s] || got_sl != (int)sl_in[s]) {
                     exact_ok = 0; break;
                 }
             }
         }
     }
-    CHECK(exact_ok, "TB-3PO matches X0X tb3po.c step-for-step across 24 configs & all 6 scales");
+    CHECK(exact_ok, "Untouched third_party/x0x/tb3po.c matches upstream step-for-step across 24 configs & all 6 scales");
+
+    /* 1B. Sprint 8 16-rank stratified DENS: 0..16 active notes with ZERO dead clicks & stable pitches */
+    {
+        int zero_dead_ok = 1, pitch_stable_ok = 1;
+        uint8_t seen_pitch[16];
+        memset(seen_pitch, 0, sizeof(seen_pitch));
+        ms_now = 0;
+        h1_init(44118);
+        seq_store_io(rd_obj, wr_obj, io_buf);
+        step_ms(100);
+        tap_k(BK[4]);
+        hold_b(H1_BTN_SEQ, 450);
+        h1_control_set(H1_ENC_K1, 0);
+        step_ms(20);
+        for (i = 0; i <= 16; i++) {
+            int cnt = 0;
+            const SeqPat *lp = seq_live_pat(0);
+            for (s = 0; s < 16; s++) {
+                const SeqStep *st_s = seq_step_get(lp, 4, (uint8_t)s);
+                if (st_s && (st_s->flags & SQF_NOTE) && st_s->notes[0]) {
+                    cnt++;
+                    if (seen_pitch[s] && seen_pitch[s] != st_s->notes[0]) pitch_stable_ok = 0;
+                    seen_pitch[s] = st_s->notes[0];
+                }
+            }
+            if (cnt != i) zero_dead_ok = 0;
+            if (i < 16) {
+                h1_encoder(H1_ENC_K1, 1);
+                step_ms(60); /* > 55 ms so accel stays 1x single-detent */
+            }
+        }
+        CHECK(zero_dead_ok, "Turning K1 DENS 16 single detents steps 0 -> 1 -> 2 ... -> 16 notes with ZERO dead clicks");
+        CHECK(pitch_stable_ok, "Turning K1 DENS never scrambles pitches of already-active steps");
+    }
 
     /* 2. Fresh init: SEQ is a 2-tap GRID <-> PAT toggle (EUCLID completely removed) */
     ms_now = 0;
@@ -188,11 +226,11 @@ int main(void)
     CHECK(ui_seq_mode() == UISQ_NONE && h1_toast_now()[0] == 0,
           "Hold SEQ on T8 JUNO stays closed with zero toast");
 
-    /* 4. BASS track (T5 303 SAW RAT on Pattern B): hold SEQ opens TB-3PO without touching existing line */
+    /* 4. BASS track (T5 303 SAW RAT on Pattern B): live-commit, EDIT flip, SEQ -> GRID, REC/EDIT+OCT- Undo, live header cue */
     tap_k(BK[4]);
     {
         uint32_t orig_hash = hash_trk_steps(seq_live_pat(1), 4);
-        uint32_t gen_hash, mut_hash, knob_hash;
+        uint32_t gen_hash, mut_hash;
         uint16_t seed0 = (uint16_t)(seq_tb3po_get(1, 4)->seed & 0xFFFFu);
         uint16_t seed1;
 
@@ -203,61 +241,91 @@ int main(void)
               "Merely opening TB-3PO leaves Pattern B's existing 303 line untouched");
         CHECK(fb_nonblack() > 1200, "5A OLED pitch-roll draws non-black frame (%d lit px)", fb_nonblack());
 
-        /* Flip GEN <-> KEY with EDIT tap and SEQ tap */
+        /* EDIT tap flips GEN <-> KEY; SEQ tap exits straight back to UISQ_GRID */
         {
             const char *nm0 = 0, *nm1 = 0, *nm2 = 0;
             h1_control(H1_ENC_K1, 0, 0, &nm0, 0);
             tap_b(H1_BTN_EDIT);
             h1_control(H1_ENC_K1, 0, 0, &nm1, 0);
-            tap_b(H1_BTN_SEQ);
+            tap_b(H1_BTN_EDIT);
             h1_control(H1_ENC_K1, 0, 0, &nm2, 0);
             CHECK(nm0 && nm1 && nm2 && !strcmp(nm0, "DENS") && !strcmp(nm1, "ROOT") && !strcmp(nm2, "DENS"),
-                  "EDIT and SEQ taps flip GEN <-> KEY cleanly (%s -> %s -> %s)",
+                  "EDIT tap flips GEN <-> KEY cleanly (%s -> %s -> %s)",
                   nm0 ? nm0 : "?", nm1 ? nm1 : "?", nm2 ? nm2 : "?");
+            tap_b(H1_BTN_SEQ);
+            CHECK(ui_seq_mode() == UISQ_GRID, "SEQ tap inside TB-3PO exits straight back to UISQ_GRID");
+            hold_b(H1_BTN_SEQ, 450);
+            CHECK(ui_seq_mode() == UISQ_TB3PO, "Hold SEQ re-enters UISQ_TB3PO from GRID");
         }
 
-        /* OCT+ rolls new seed + live line; OCT- mutates; K1 DENS live-updates; HOME cancels & restores! */
+        /* Live bass preset cue in top-right header updates on ALGORITHM turn with zero toast */
+        {
+            uint8_t fb_before[FB_W * 24];
+            int hdr_diff = 0;
+            memcpy(fb_before, g_fb, sizeof(fb_before));
+            h1_encoder(H1_ENC_ALGO, 1); /* 303 SAW RAT -> 303 SQR RAT */
+            step_ms(30);
+            for (i = 0; i < (int)sizeof(fb_before); i++) hdr_diff += fb_before[i] != g_fb[i];
+            CHECK(seq_live_pat(1)->trk[4].algo == 1u && hdr_diff > 20 && h1_toast_now()[0] == 0,
+                  "Turning ALGORITHM inside TB-3PO updates header preset name live (%d px changed) with zero toast", hdr_diff);
+            h1_encoder(H1_ENC_ALGO, -1); /* back to 303 SAW RAT */
+            step_ms(30);
+        }
+
+        /* OCT+ rolls new seed; OCT- mutates; REC undoes (and redoes!) surgically; EDIT+OCT- also undoes */
         tap_b(H1_BTN_OCTUP);
         seed1 = (uint16_t)(seq_tb3po_get(1, 4)->seed & 0xFFFFu);
         gen_hash = hash_trk_steps(seq_live_pat(1), 4);
         CHECK(seed1 != seed0 && gen_hash != orig_hash && h1_toast_now()[0] == 0,
-              "OCT+ rolls a new seed (%04X -> %04X) and auditions live with zero toast", seed0, seed1);
+              "OCT+ rolls a new seed (%04X -> %04X) and commits live with zero toast", seed0, seed1);
 
         tap_b(H1_BTN_OCTDN);
         mut_hash = hash_trk_steps(seq_live_pat(1), 4);
         CHECK(mut_hash != gen_hash && h1_toast_now()[0] == 0,
               "OCT- mutates ~25%% of steps live with zero toast");
 
-        h1_encoder(H1_ENC_K1, 8); /* DENS knob live audition */
-        step_ms(30);
-        knob_hash = hash_trk_steps(seq_live_pat(1), 4);
-        CHECK(seq_tb3po_get(1, 4)->density > 70u && knob_hash != 0u,
-              "Turning K1 DENS live-auditions on current seed");
+        /* REC tap inside TB-3PO undoes mutation while staying in TB-3PO; 2nd REC tap redoes! */
+        tap_b(H1_BTN_REC);
+        CHECK(ui_seq_mode() == UISQ_TB3PO && hash_trk_steps(seq_live_pat(1), 4) == gen_hash && h1_toast_now()[0] == 0,
+              "REC inside TB-3PO undoes last OCT- mutate back to pre-mutate line with zero toast");
+        tap_b(H1_BTN_REC);
+        CHECK(ui_seq_mode() == UISQ_TB3PO && hash_trk_steps(seq_live_pat(1), 4) == mut_hash,
+              "2nd REC tap toggles redo back to mutated line");
 
-        /* Cancel via HOME without REC -> restores Pattern B's original 303 line & config bit-for-bit! */
+        /* Hold EDIT + OCT- also undoes without flipping GEN <-> KEY on EDIT release */
+        {
+            const char *nm_after = 0;
+            h1_button(H1_BTN_EDIT, 1); step_ms(20);
+            tap_b(H1_BTN_OCTDN);
+            h1_button(H1_BTN_EDIT, 0); step_ms(30);
+            h1_control(H1_ENC_K1, 0, 0, &nm_after, 0);
+            CHECK(hash_trk_steps(seq_live_pat(1), 4) == gen_hash && nm_after && !strcmp(nm_after, "DENS"),
+                  "Hold EDIT + OCT- undoes cleanly without flipping GEN <-> KEY");
+        }
+
+        /* Going HOME keeps the generated line, allows CUTOFF tone tweak, and surgical Undo preserves CUTOFF! */
+        tap_b(H1_BTN_OCTDN); /* mutate -> mut_hash */
         tap_b(H1_BTN_HOME);
-        CHECK(ui_seq_mode() == UISQ_NONE, "HOME exits TB-3PO");
-        CHECK(hash_trk_steps(seq_live_pat(1), 4) == orig_hash &&
-              (seq_tb3po_get(1, 4)->seed & 0xFFFFu) == seed0 &&
-              seq_tb3po_get(1, 4)->density == 70u,
-              "Exiting TB-3PO without REC restores original bassline and TB-3PO config 100%% intact");
-
-        /* Re-enter TB-3PO, roll OCT+, flip to KEY, set PHRY scale + MUTATE=1B, and press REC to KEEP! */
+        CHECK(ui_seq_mode() == UISQ_NONE && hash_trk_steps(seq_live_pat(1), 4) == mut_hash,
+              "Going HOME from TB-3PO keeps the generated bassline live (never wipes it!)");
+        h1_control_set(H1_ENC_K1, 77); /* tweak T5 CUTOFF on HOME */
+        step_ms(20);
         hold_b(H1_BTN_SEQ, 450);
-        CHECK(ui_seq_mode() == UISQ_TB3PO, "Re-entered TB-3PO");
-        tap_b(H1_BTN_OCTUP);
+        CHECK(ui_seq_mode() == UISQ_TB3PO, "Hold SEQ from HOME pops straight back into TB-3PO");
+        tap_b(H1_BTN_REC); /* Undo mutation back to gen_hash */
+        CHECK(hash_trk_steps(seq_live_pat(1), 4) == gen_hash && seq_live_pat(1)->trk[4].strip.src[0] == 77u,
+              "Surgical TB-3PO Undo restores prior bassline while preserving HOME CUTOFF=77 tone tweak!");
+
+        /* Regression check for Step 3D: turning MUTATE ON (1B), exiting, then turning MUTATE OFF stays OFF! */
         tap_b(H1_BTN_EDIT); /* KEY page */
         h1_encoder(H1_ENC_K2, 1); /* SCALE -> PHRY */
         h1_encoder(H1_ENC_K4, 1); /* MUTATE -> 1B */
         step_ms(30);
         gen_hash = hash_trk_steps(seq_live_pat(1), 4);
         seed1 = (uint16_t)(seq_tb3po_get(1, 4)->seed & 0xFFFFu);
-        tap_b(H1_BTN_REC);
-        CHECK(ui_seq_mode() == UISQ_GRID && h1_toast_now()[0] == 0,
-              "REC keeps line and returns to UISQ_GRID with zero toast");
-        CHECK(hash_trk_steps(seq_live_pat(1), 4) == gen_hash && seq_tb3po_get(1, 4)->scale == 1u &&
-              seq_tb3po_get(1, 4)->mutate_bars == 1u,
-              "Kept TB-3PO line & settings persist after REC and leaving to HOME");
+        tap_b(H1_BTN_SEQ);
+        CHECK(ui_seq_mode() == UISQ_GRID && seq_tb3po_get(1, 4)->mutate_bars == 1u,
+              "SEQ exits to GRID keeping MUTATE=1B");
 
         /* Auto-MUTATE 1B mutates on bar wrap while playing! */
         tap_b(H1_BTN_PLAY);
@@ -266,14 +334,33 @@ int main(void)
         mut_hash = hash_trk_steps(seq_live_pat(1), 4);
         CHECK(mut_hash != gen_hash, "Auto-MUTATE (1B) mutates line across bar boundary while playing");
 
+        /* Now re-enter TB-3PO, turn MUTATE OFF (0), exit via HOME -> stays OFF! */
+        hold_b(H1_BTN_SEQ, 450);
+        tap_b(H1_BTN_EDIT); /* KEY page */
+        h1_encoder(H1_ENC_K4, -1); /* MUTATE -> OFF */
+        step_ms(30);
+        tap_b(H1_BTN_HOME);
+        CHECK(seq_tb3po_get(1, 4)->mutate_bars == 0u,
+              "Turning MUTATE OFF and leaving via HOME keeps MUTATE OFF (fixes Step 3D sticky-MUTATE bug!)");
+        tap_b(H1_BTN_PLAY);
+        step_ms(2400);
+        tap_b(H1_BTN_PLAY);
+        CHECK(hash_trk_steps(seq_live_pat(1), 4) == mut_hash,
+              "With MUTATE OFF, playing across bar boundary does not mutate the bassline");
+
         /* Song v22 save & load preserves TB-3PO config + seed + steps! */
+        hold_b(H1_BTN_SEQ, 450);
+        tap_b(H1_BTN_EDIT);
+        h1_encoder(H1_ENC_K4, 2); /* MUTATE -> 2B for non-zero persistence check */
+        step_ms(30);
+        tap_b(H1_BTN_SEQ);
         CHECK(seq_song_save(0) == 0, "Song v22 saves cleanly");
         h1_init(44118);
         seq_store_io(rd_obj, wr_obj, io_buf);
         CHECK(seq_song_load(0) == 0, "Song v22 loads cleanly");
         CHECK((seq_tb3po_get(1, 4)->seed & 0xFFFFu) == seed1 &&
               seq_tb3po_get(1, 4)->scale == 1u &&
-              seq_tb3po_get(1, 4)->mutate_bars == 1u &&
+              seq_tb3po_get(1, 4)->mutate_bars == 2u &&
               hash_trk_steps(seq_live_pat(1), 4) == mut_hash,
               "Song v22 round-trips TB-3PO seed, scale, mutate_bars, and steps");
     }

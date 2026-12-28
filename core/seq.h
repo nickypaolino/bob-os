@@ -212,6 +212,8 @@ void            seq_tb3po_set_cfg(uint8_t pat_idx, uint8_t trk, const SeqTb3po *
 void            seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk);
 void            seq_tb3po_new(SeqPat *pat, uint8_t pat_idx, uint8_t trk, uint32_t entropy);
 void            seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk);
+void            seq_tb3po_undo_push(uint8_t pat_idx, uint8_t trk);
+int             seq_tb3po_undo_swap(uint8_t pat_idx, uint8_t trk);
 
 /* Pattern chaining, copy/paste, and undo */
 void     seq_chain_clear(SeqChain *ch, uint8_t pat_idx);
