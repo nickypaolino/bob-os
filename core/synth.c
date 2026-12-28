@@ -209,7 +209,7 @@ static APART int shed_pick(void)
 /* After every turn of h1_render (the same interrupt): its share of its time, or H1_LOAD_CUT for one that ran out of it.
  * One long turn is nothing (the port plays a block behind): voices go when the turns are long on the average, one at a
  * time, or two when a turn was cut; and they come back as soon as there is room. */
-void eng_load(int pct)
+SMALL void eng_load(int pct)
 {
     static uint8_t rest;
     const int cut = pct >= H1_LOAD_CUT;
@@ -548,7 +548,7 @@ static __attribute__((noinline)) H1_RAM_DSP void bass_set(int t, const SeqTrack 
     H1_FAR(bass_panel)(t, k, a, algo, trun[t].bend);
 }
 
-static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
+static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
 {
     const SeqPat *pat = trk_pat();
     int t = (trk_id >= 0 && trk_id < NTRK) ? trk_id : (int)(st.active_trk & 7u);
@@ -937,7 +937,7 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     }
 }
 
-static void voice_off_part(int note, int part, int trk_id)
+static APART void voice_off_part(int note, int part, int trk_id)
 {
     int i;
     (void)part;
@@ -1036,7 +1036,7 @@ static void arp_release(void)
     arp_ncur = 0;
 }
 
-static void arp_play(int note, int vel)
+static APART void arp_play(int note, int vel)
 {
     voice_on(note, vel);
     mout(1, note, vel);
@@ -1111,7 +1111,7 @@ static void arp_tick(const InstParams *ip, f32 dticks)
     }
 }
 
-static void route(int note, int on, int vel, int from_midi)
+static APART void route(int note, int on, int vel, int from_midi)
 {
     int i;
     uint32_t bit = 1u << (note & 31);
@@ -1510,7 +1510,7 @@ static void handle(uint32_t e)
 }
 
 /* ---- sequencer fire callback ---------------------------------------------------------- */
-static void seq_on_fire(const SeqFire *ev, void *ctx)
+static APART void seq_on_fire(const SeqFire *ev, void *ctx)
 {
     const SeqPat *pat = seq_live_pat(ev->pat);
     const SeqTrack *tr = &pat->trk[ev->trk];
@@ -3013,7 +3013,7 @@ SMALL uint32_t eng_sounding_lo(void)
     return m;
 }
 
-uint32_t eng_voices(void)
+SMALL uint32_t eng_voices(void)
 {
     uint32_t n = 0;
     int i;

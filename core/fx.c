@@ -183,7 +183,7 @@ H1_INL f32 log2fx(f32 x)
 /* ---- PUMP: triggered volume envelope for the synth bus --------------------------------- */
 static f32 sc_mx, sc_kg_c;
 
-void fx_sc_init(void)
+SMALL void fx_sc_init(void)
 {
     int i;
     sc_mx = sc_kg_c = 0.0f;
@@ -296,7 +296,7 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
 }
 
 /* ---- Master Init ----------------------------------------------------------------------- */
-void fx_init(f32 sr)
+SMALL void fx_init(f32 sr)
 {
     uint32_t i;
     SRf = sr > 1000.0f ? sr : H1_SR_HZ;

@@ -119,7 +119,7 @@ SMALL void rvb_get(const uint8_t *d)             /* 0: a song from before it was
     }
     if (d[0] < RVB_NTYPE) rvb_type = d[0];
 }
-void rvb_init(void)
+SMALL void rvb_init(void)
 {
     uint32_t i;
     rvb_defaults();
@@ -138,7 +138,7 @@ void rvb_init(void)
 
 #define SP_WOB0 (0.35f * (f32)CTRL / 44100.0f * 4294967296.0f)
 /* the page's knobs, for the one that sounds now */
-static void rvb_knobs(int t)
+static APART void rvb_knobs(int t)
 {
     const uint8_t *k = rvb_knob[t], *z = SIZES[t];
     const int d = imin(k[RVB_DECAY], 100), m = imin(k[RVB_DAMP], 100);
