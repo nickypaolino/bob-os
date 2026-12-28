@@ -912,9 +912,9 @@ static void draw_grid(const UiSeqView *v)
         if (npg > 1) {
             char g0[14], *gp;
             if (page_pin && v->play_step != 0xFFu && (v->play_step >> 4) != v->page) {
-                gp = u_puts(g0, "B"); gp = u_puti(gp, (int)v->page + 1);
-                *gp++ = '/'; gp = u_puti(gp, npg);
-                gp = u_puts(gp, " P"); u_puti(gp, (int)(v->play_step >> 4) + 1);
+                gp = u_puts(g0, "LOCK ");
+                gp = u_puti(gp, (int)v->page + 1);
+                *gp++ = '/'; u_puti(gp, npg);
             } else {
                 gp = u_puts(g0, "BAR ");
                 gp = u_puti(gp, (int)v->page + 1);
@@ -2113,19 +2113,25 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (uisq.mode == UISQ_GRID && !chromatic) {
             const SeqTrack *tr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
             int npg = iclamp(((int)tr->len + 15) >> 4, 1, 4);
+            uint32_t opp = 1u << (dir > 0 ? H1_BTN_OCTDN : H1_BTN_OCTUP);
             if ((int)uisq.page >= npg) uisq.page = (uint8_t)(npg - 1);
-            if (npg <= 1 || (btn_held & (1u << H1_BTN_EDIT))) {
+            if (npg <= 1 || uisq.rec_mode == 2u || (btn_held & (1u << H1_BTN_EDIT))) {
                 char ob[12], *op;
                 if (btn_held & (1u << H1_BTN_EDIT)) edit_down = 3;
-                st.octave = (int8_t)iclamp(st.octave + dir, -2, 2);
+                st.octave = (btn_held & opp) ? 0 : (int8_t)iclamp(st.octave + dir, -2, 2);
                 h1_state_touch();
                 op = u_puts(ob, "OCT ");
                 if (st.octave > 0) *op++ = '+';
                 u_puti(op, st.octave);
                 h1_toast(ob);
+            } else if (btn_held & opp) {
+                page_pin = 0u;
+                if (seq_playing() && uisq.play_step != 0xFFu && (uisq.play_step >> 4) < (uint8_t)npg)
+                    uisq.page = (uint8_t)(uisq.play_step >> 4);
             } else {
-                uisq.page = (uint8_t)iclamp((int)uisq.page + dir, 0, npg - 1);
-                page_pin = 1u;
+                int np = iclamp((int)uisq.page + dir, 0, npg - 1);
+                uisq.page = (uint8_t)np;
+                page_pin = (seq_playing() && uisq.play_step != 0xFFu && np != (int)(uisq.play_step >> 4)) ? 1u : 0u;
             }
             return 1;
         }
@@ -2565,9 +2571,11 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                 }
                 seq_chain_commit();
             } else if (pat_prev_sw < SQ_NPAT && pat_prev_sw != uisq.pat) {
+                static const int8_t PK[4][3] = {{0, 0, 0}, {9, 2, -2}, {10, 2, -2}, {0, 2, -1}};
                 uint8_t prev = pat_prev_sw;
                 pat_prev_sw = uisq.pat;
                 uisq.pat = prev;
+                if (prev < 4u) { st.keys[0] = (uint8_t)PK[prev][0]; st.keys[1] = (uint8_t)PK[prev][1]; st.octave = PK[prev][2]; }
                 ch->chain_on = 0u;
                 ch->start_pat = prev;
                 if (seq_playing()) seq_queue(prev);
@@ -2601,8 +2609,12 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             h1_toast("CHAIN CLEARED");
             return 1;
         }
-        /* Clean 1-tap Single Pattern switch (exits Chain cleanly so you NEVER get stuck!) */
-        if (uisq.pat != (uint8_t)wi) pat_prev_sw = uisq.pat;
+        /* Clean 1-tap Single Pattern switch (exits Chain cleanly + syncs showcase key/scale/octave!) */
+        if (uisq.pat != (uint8_t)wi) {
+            static const int8_t PK[4][3] = {{0, 0, 0}, {9, 2, -2}, {10, 2, -2}, {0, 2, -1}};
+            pat_prev_sw = uisq.pat;
+            if ((uint8_t)wi < 4u) { st.keys[0] = (uint8_t)PK[wi][0]; st.keys[1] = (uint8_t)PK[wi][1]; st.octave = PK[wi][2]; }
+        }
         uisq.pat = (uint8_t)wi;
         ch->chain_on = 0u;
         ch->start_pat = (uint8_t)wi;

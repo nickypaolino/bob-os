@@ -212,9 +212,15 @@ SMALL void mt_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
 
 static void mt_glide_set(track_t *t, int glide)
 {
+#if !BV_EXACT
+    const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 44, d = t->to - t->at;
+    if (!glide || !t->at) { t->at = t->to; return; }
+    t->step = (d < 0 ? -d : d) / (1 + g * g / 32);
+#else
     const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 22, d = t->to - t->at;
     if (!glide || !t->at) { t->at = t->to; return; }
     t->step = (d < 0 ? -d : d) / (1 + g * g / 8);
+#endif
     if (t->step < 1) t->step = 1;
 }
 

@@ -253,7 +253,7 @@ int main(void)
             for (n = 0; n < NVOICE; n++) if (voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk) { if (voices[n].note == note) mine++; else other++; }
             bad += mine != 1 || (other && !poly);
         }
-        CHECK(note == 65 && !bad, "T%d%s on %s: the held note %d is the hand's for 2.5 s (%d ms not)", trk + 1, poly ? " POLY" : "", home ? "HOME" : "SEQ", note, bad);
+        CHECK(note == (home ? 48 : 53) && !bad, "T%d%s on %s: the held note %d is the hand's for 2.5 s (%d ms not)", trk + 1, poly ? " POLY" : "", home ? "HOME" : "SEQ", note, bad);
         h1_key(WK[7], 0);
         for (k = 0; k < 600; k++) { go(1); for (n = 0; n < NVOICE; n++) back |= voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk && voices[n].note != note; }
         CHECK(back, "and the pattern's notes are back when it is let go");

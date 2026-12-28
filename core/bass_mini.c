@@ -159,9 +159,15 @@ H1_RAM_DSP void fm_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
 /* (glide_set, TIME: the same time for any interval; in finer steps than its 1/16 semitone, which is there in 80 ms at the latest) */
 static void glide_set(track_t *t, int glide)
 {
+#if !BV_EXACT
+    const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 44, d = t->to - t->at;     /* ~44 ms seq slide; 0..100 -> ~9..366 ms */
+    if (!glide || !t->at) { t->at = t->to; return; }
+    t->step = (d < 0 ? -d : d) / (1 + g * g / 32);
+#else
     const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 22, d = t->to - t->at;     /* a slide with SLIDE at 0: 45 ms */
     if (!glide || !t->at) { t->at = t->to; return; }
     t->step = (d < 0 ? -d : d) / (1 + g * g / 8);
+#endif
     if (t->step < 1) t->step = 1;
 }
 /* (fmini_note_on, voice_start) */

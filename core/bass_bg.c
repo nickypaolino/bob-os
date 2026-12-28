@@ -266,9 +266,15 @@ SMALL void bg_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
 
 SMALL static void bg_glide_set(bg_state_t *s, int glide)
 {
+#if !BV_EXACT
+    const int32_t g = s->glide_p ? s->glide_p : 44, d = s->to - s->at;
+    if (!glide || !s->at) { s->at = s->to; return; }
+    s->step = (d < 0 ? -d : d) / (1 + g * g / 32);
+#else
     const int32_t g = s->glide_p ? s->glide_p : 22, d = s->to - s->at;
     if (!glide || !s->at) { s->at = s->to; return; }
     s->step = (d < 0 ? -d : d) / (1 + g * g / 8);
+#endif
     if (s->step < 1) s->step = 1;
 }
 

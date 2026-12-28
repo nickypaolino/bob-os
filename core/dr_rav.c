@@ -29,7 +29,7 @@ static const struct { uint8_t m; uint8_t p[8]; } RM[] = {   /* DrumAlgo.sub */
     {PM_PI_RC, {64, 100, 40, 80, 64, 30, 30, 127}},
     {PM_PI_CC, {64, 100, 80, 60, 70, 20, 40, 127}},
     {PM_PI_MT, {50, 64, 64, 40, 64, 20, 64, 30}},
-    {PM_PI_MA, {50, 64, 40, 64, 64, 0, 0, 0}},
+    {PM_PI_MA, {28, 118, 96, 6, 18, 0, 0, 0}},
 };
 #define RV_VELO (64.0f * (1.0f / 127.0f))        /* (TP_VELO's default) */
 typedef struct { perc_t v; float p[8]; } str_t;

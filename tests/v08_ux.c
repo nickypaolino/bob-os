@@ -1208,6 +1208,83 @@ int main(int argc, char **argv)
         CHECK(n200 == 200, "S11: Pattern holds 200+ steps across 2 bars without hitting STEPS FULL");
     }
 
+    /* ---- 19. Sprint 12: Showcase Key/Octave Sync, Option-A Bar-Unpin, LIVE REC OCT & CHRM Drum OCT ---- */
+    {
+        int s, unpinned = 0;
+        /* 19a. Loading Showcase patterns B / C / D / A syncs ROOT, SCALE, and playable OCTAVE */
+        tap_btn(H1_BTN_HOME);
+        tap_btn(H1_BTN_SEQ);
+        tap_btn(H1_BTN_SEQ);                             /* PATTERNS */
+        tap_key(WKEY[3]);                                /* W4 = Pattern D (DETROIT HOUSE: C MIN, OCT -1) */
+        CHECK(st.keys[0] == 0u && st.keys[1] == 2u && st.octave == -1,
+              "S12: Loading Pattern D syncs C MINOR & OCT -1 for live MOOG BASS jam");
+        tap_key(WKEY[1]);                                /* W2 = Pattern B (ACID: A MIN, OCT -2) */
+        CHECK(st.keys[0] == 9u && st.keys[1] == 2u && st.octave == -2,
+              "S12: Loading Pattern B syncs A MINOR & OCT -2 for live 303 jam");
+        tap_key(WKEY[2]);                                /* W3 = Pattern C (TECHNO: Bb MIN, OCT -2) */
+        CHECK(st.keys[0] == 10u && st.keys[1] == 2u && st.octave == -2,
+              "S12: Loading Pattern C syncs Bb MINOR & OCT -2 for live TECHNO jam");
+        tap_key(WKEY[0]);                                /* W1 = Pattern A (neutral C CHRM, OCT 0) */
+        CHECK(st.keys[0] == 0u && st.keys[1] == 0u && st.octave == 0,
+              "S12: Loading Pattern A resets to neutral C CHROMATIC & OCT 0");
+
+        /* 19b. Option A bar-unpin: stepping OCT+ back onto playing Bar 2 resumes auto-follow (never stuck!) */
+        tap_btn(H1_BTN_SEQ);                             /* SEQ GRID on Pattern A */
+        tap_key(BK[0]);                                  /* T1 (32 steps from Section 18) */
+        tap_btn(H1_BTN_PLAY);
+        for (s = 0; s < 500; s++) {
+            step_ms(16);
+            if (((seq_pat_pos_ticks() / 24u) % 32u) >= 18u && ((seq_pat_pos_ticks() / 24u) % 32u) < 28u)
+                break;
+        }
+        tap_btn(H1_BTN_OCTDN);                           /* pin Bar 1 while Bar 2 plays */
+        step_ms(32);
+        CHECK(ui_seq_playhead_led() == 0u, "S12: OCT- while in Bar 2 pins Bar 1 (playhead hidden)");
+        tap_btn(H1_BTN_OCTUP);                           /* step back onto playing Bar 2 -> auto-unpins! */
+        step_ms(32);
+        CHECK(ui_seq_playhead_led() != 0u, "S12: OCT+ back onto playing Bar 2 unpins immediately");
+        /* Confirm auto-follow now returns to Bar 1 on loop wrap */
+        for (s = 0; s < 500; s++) {
+            step_ms(16);
+            if (((seq_pat_pos_ticks() / 24u) % 32u) < 8u && ui_seq_playhead_led() != 0u) {
+                unpinned = 1;
+                break;
+            }
+        }
+        CHECK(unpinned, "S12: Auto-follow seamlessly follows Bar 2 -> Bar 1 wrap after unpin");
+
+        /* 19c. During LIVE REC on 2-bar SEQ GRID, OCT-/+ shifts keyboard octave instead of bar-paging */
+        st.octave = 0;
+        tap_btn(H1_BTN_REC);                             /* enter LIVE REC */
+        CHECK(ui_seq_rec() == 2, "S12: LIVE REC active on 2-bar SEQ GRID");
+        tap_btn(H1_BTN_OCTDN);
+        CHECK(st.octave == -1, "S12: OCT- shifts keyboard octave during LIVE REC on 2-bar SEQ GRID");
+        tap_btn(H1_BTN_OCTUP);
+        CHECK(st.octave == 0, "S12: OCT+ restores keyboard octave during LIVE REC on 2-bar SEQ GRID");
+        tap_btn(H1_BTN_REC);                             /* exit LIVE REC */
+        tap_btn(H1_BTN_PLAY);                            /* STOP */
+        step_ms(32);
+
+        /* 19d. Drum track in CHRM mode respects OCT-/+ */
+        tap_btn(H1_BTN_HOME);
+        tap_key(BK[0]);                                  /* T1 = Kick (drum) */
+        tap_key(BK[10]);                                 /* CHRM ON */
+        CHECK(st.chromatic != 0u, "S12: CHRM ON for drum track");
+        st.octave = 0;
+        tap_key(WKEY[0]);
+        {
+            Vis v0, v1;
+            eng_snapshot(&v0);
+            st.octave = -1;
+            tap_key(WKEY[0]);
+            eng_snapshot(&v1);
+            CHECK((int)(v0.hand_pitch + 0.5f) - (int)(v1.hand_pitch + 0.5f) == 12,
+                  "S12: CHRM drum track shifts pitch by exact -12 semitones on OCT -1");
+        }
+        st.octave = 0;
+        tap_key(BK[10]);                                 /* CHRM OFF */
+    }
+
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;
 }

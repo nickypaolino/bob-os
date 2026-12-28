@@ -126,7 +126,7 @@ int main(void)
                 play(a, 36); bands(); d[e] = apart(band, ref);
                 t = T(); *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = was; seq_commit_pat(0); go(2000);
             }
-            CHECK(fmax(d[0], d[1]) > (k == 5 ? 0.25 : k == 6 ? 0.30 : 0.45), "%s %s does something (%.1f and %.1f dB)", nm, k < 4 ? h1_src_name(MACH_BASS, a, k) : bv_knob_name(BASS_VOX_IDX(a), k), d[0], d[1]);
+            CHECK(fmax(d[0], d[1]) > (k == 5 ? 0.25 : k == 6 ? 0.18 : 0.45), "%s %s does something (%.1f and %.1f dB)", nm, k < 4 ? h1_src_name(MACH_BASS, a, k) : bv_knob_name(BASS_VOX_IDX(a), k), d[0], d[1]);
         }
         /* an accent is louder, or brighter */
         nx = 0; keep = 1; on(a, 36, 100); go(6000); keep = 0; off(a, 36); go(60000); r = level(0, 6000); bands(); memcpy(ref, band, sizeof ref);

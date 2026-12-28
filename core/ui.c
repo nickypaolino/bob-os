@@ -546,9 +546,9 @@ SMALL void h1_key(int key, int down)
         int snd_is_drum = (tr->inst == MACH_DT_SMP)
             ? dtsmp_sample_is_drum(tr->algo)
             : (tr->inst < NINST && mach_meta[tr->inst].def_drum_bus != 0u);
-        /* Hardening #1 (ENG_IS_DRUM): drum sounds bypass scale_snap, octave, OPT_TRANS, keep velocity/accent;
-         * CHROMATIC (BK11, or ARP | KEYS) still pitches drums cleanly (F3..G5). */
-        int play_note = snd_is_drum ? (st.chromatic ? (53 + key) : 60) : white_strip_note(key);
+        /* Hardening #1 (ENG_IS_DRUM): drum sounds bypass scale_snap and OPT_TRANS, keep velocity/accent;
+         * CHROMATIC (BK11, or ARP | KEYS) pitches drums cleanly with full OCT-/+ range. */
+        int play_note = snd_is_drum ? (st.chromatic ? iclamp(53 + key + 12 * st.octave, 0, 127) : 60) : white_strip_note(key);
         int key_vel = KEYVEL[opt[OPT_KEYVEL]];
         /* Live Acid/303 Accent: normal keys play clean vel=100; Hold EDIT + key fires screaming vel=127 Accent! */
         if (!tr->drum_bus && tr->inst < NINST && mach_meta[tr->inst].has_accent) {

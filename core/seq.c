@@ -356,10 +356,10 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         {70,  94}, {77,  76}, {75,  92}, {77,  74}, {73,  96}, {80,  80}, {79,  94}, {77,  78}};
     /* Pattern D: DETROIT HOUSE (Shuffled pocket, round clean MOOG BASS, FM PERC, audible RHODES chords, Juno MORPHING PAD) */
     static const uint8_t HOUSE_MOOG[16][3] = {
-        {36, 118, 6}, { 0,   0, 0}, { 0,   0, 0}, {31,  96, 3},
-        {36, 108, 4}, { 0,   0, 0}, {39, 112, 5}, { 0,   0, 0},
-        { 0,   0, 0}, {34,  98, 3}, {36, 114, 5}, { 0,   0, 0},
-        {41, 110, 4}, { 0,   0, 0}, {43, 104, 4}, {34,  96, 4}};
+        {36, 108, 6}, { 0,   0, 0}, { 0,   0, 0}, {31,  96, 3},
+        {36, 104, 4}, { 0,   0, 0}, {39, 106, 5}, { 0,   0, 0},
+        { 0,   0, 0}, {34,  98, 3}, {36, 108, 5}, { 0,   0, 0},
+        {41, 104, 4}, { 0,   0, 0}, {43, 102, 4}, {34,  96, 4}};
     int i;
 
     if (pat_idx == 1) {                          /* B: ACID — 909 kick, 606 hats, original 303 hook, MOOG sub anchor, Juno LEAD */
