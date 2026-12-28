@@ -37,6 +37,7 @@ static const char *const O_MCH[]     = {"OFF", "1", "2", "3", "4", "5", "6", "7"
 static const char *const O_MROUTE[]  = {"INT", "EXT", "BOTH"};
 static const char *const O_MCLK[]    = {"OFF", "SEND", "CONT"};
 static const char *const O_MCC[]     = {"OFF", "KNOB", "PLK"};
+static const char *const O_MPORTS[]  = {"USB+BT", "USB", "BT"};
 static const char *const O_BEND[]    = {"OFF", "2", "12"};
 static const char *const O_ONOFF_R[] = {"ON", "OFF"};
 static const char *const O_SCREEN[]  = {"AUTO", "FAST", "SAFE"};
@@ -111,7 +112,13 @@ static const ParamDef MIDI_OUT_P[4] = {
     {"CLK",   PK_ENUM,  2, 0, 0, O_MCLK},
     {"CC",    PK_ENUM,  2, 0, 0, O_MCC}
 };
-static uint8_t midi_sub;                         /* 0 = OUT (default), 1 = IN */
+static const ParamDef MIDI_BT_P[4] = {
+    {"BLE",   PK_ENUM,  1, 0, 0, O_ONOFF},
+    {"PORTS", PK_ENUM,  2, 0, 0, O_MPORTS},
+    {"",      PK_ENUM,  0, 0, 0, O_NONE},
+    {"",      PK_ENUM,  0, 0, 0, O_NONE}
+};
+static uint8_t midi_sub;                         /* 0 = OUT (default), 1 = IN, 2 = BT */
 static uint8_t midi_val_tmp[4];
 static uint8_t midi_act_seen[NTRK];
 static f32     midi_act_t[NTRK];
@@ -119,6 +126,7 @@ static f32     midi_act_t[NTRK];
 SMALL const ParamDef *page_param(int pg, int i)
 {
     if (pg == PG_MIDI && midi_sub == 0u) return &MIDI_OUT_P[i & 3];
+    if (pg == PG_MIDI && midi_sub == 2u) return &MIDI_BT_P[i & 3];
     if (active_inst() == MACH_JUNO || active_inst() == MACH_SYNTH) {
         if (pg == PG_ENV) return &AMP_JUNO[i & 3];
         if (active_inst() == MACH_JUNO && pg == PG_FLTR && (i & 3) == 3) return &FLTR_HPF;
@@ -193,6 +201,15 @@ SMALL uint8_t *page_value(int pg, int i)
             midi_val_tmp[2] = ch->midi_g[0] & 3u;
             midi_val_tmp[3] = (ch->midi_g[0] >> 2) & 3u;
             return &midi_val_tmp[k];
+        }
+        if (midi_sub == 2u) {
+            const SeqChain *ch = seq_chain_live();
+            uint8_t pm = ch->midi_g[1] & (MIDI_PORT_USB | MIDI_PORT_BLE);
+            midi_val_tmp[0] = (ch->midi_g[1] & MIDI_BLE_BOOT) ? 1u : 0u;
+            midi_val_tmp[1] = pm == MIDI_PORT_USB ? 1u : pm == MIDI_PORT_BLE ? 2u : 0u;
+            midi_val_tmp[2] = 0u;
+            midi_val_tmp[3] = 0u;
+            return &midi_val_tmp[i & 3];
         }
         return &opt[i & 3];
     case PG_SETUP: return i == 0 ? &opt[OPT_ANIM] : i == 1 ? &opt[OPT_SCREEN] : i == 2 ? &opt[OPT_LEDS] : &st.glo[3];
@@ -773,6 +790,7 @@ static APART void do_reset(int mode)
         for (i = 0; i < NTRK; i++) st.midi_cfg[i] = MIDI_CFG_DEFAULT(i);
         st.midi_g[0] = 0u;
         st.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
+        if (eng_ble_fn) eng_ble_fn(0);
         midi_sub = 0u;
         for (i = 0; i < H1_NKEYS; i++) key_down[i] = 0u;
         for (i = 0; i < NOPT; i++) opt[i] = i == OPT_TRANS ? TRANS_MID : i == OPT_FX ? 1 : 0;
@@ -1161,6 +1179,26 @@ static APART void set_param(int i, int v)
         mark_dirty();
         return;
     }
+    if (page == PG_MIDI && midi_sub == 2u) {
+        SeqChain *cw = seq_chain_work();
+        if (i == 0) {
+            if (v) cw->midi_g[1] |= MIDI_BLE_BOOT;
+            else cw->midi_g[1] &= (uint8_t)~MIDI_BLE_BOOT;
+            if (eng_ble_fn) eng_ble_fn(v != 0);
+            if (!v) eng_post_midi_flush(0xFF);
+        } else if (i == 1) {
+            uint8_t pm = v == 1 ? MIDI_PORT_USB : v == 2 ? MIDI_PORT_BLE : (MIDI_PORT_USB | MIDI_PORT_BLE);
+            cw->midi_g[1] = (uint8_t)((cw->midi_g[1] & ~(MIDI_PORT_USB | MIDI_PORT_BLE)) | pm);
+            eng_post_midi_flush(0xFF);
+        } else {
+            return;
+        }
+        st.midi_g[1] = cw->midi_g[1];
+        st.trk_ov_flags |= OV_MIDI_NEW;
+        seq_chain_commit();
+        mark_dirty();
+        return;
+    }
     if (page == PG_MIDI && i == OPT_CHAN) eng_post_midi_flush(0xFF);
     *q = (uint8_t)v;
     if (page == PG_FLTR || page == PG_ENV || page == PG_LFO) {
@@ -1252,7 +1290,7 @@ SMALL void h1_encoder(int enc, int d)
         break;
     case H1_ENC_ALGO: {
         if (page == PG_MIDI) {
-            uint8_t ns = (uint8_t)iclamp((int)midi_sub + (d > 0 ? 1 : -1), 0, 1);
+            uint8_t ns = (uint8_t)iclamp((int)midi_sub + (d > 0 ? 1 : -1), 0, 2);
             if (ns != midi_sub) {
                 int j;
                 midi_sub = ns;
@@ -1360,7 +1398,8 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
         break;
     case H1_ENC_ALGO:
         if (page == PG_MIDI) {
-            v = (int)midi_sub; b = 1; nm = "MIDI VIEW"; tx = midi_sub ? "IN" : "OUT";
+            v = (int)midi_sub; b = 2; nm = "MIDI VIEW";
+            tx = midi_sub == 0u ? "OUT" : midi_sub == 1u ? "IN" : "BT";
         } else {
             v = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = h1_algo_name(tr->inst, tr->algo);
         }
@@ -1412,7 +1451,7 @@ SMALL void h1_control_set(int enc, int v)
         break;
     case H1_ENC_ALGO: {
         if (page == PG_MIDI) {
-            midi_sub = v ? 1u : 0u;
+            midi_sub = (uint8_t)iclamp(v, 0, 2);
             break;
         }
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
@@ -1454,19 +1493,34 @@ static APART void build_palette(void)
 /* ---- Drawing -------------------------------------------------------------------------- */
 SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
-    f32 pw = 232.0f / (f32)n, size = 12.5f;
+    f32 tw[6], sum = 0.0f, size = 12.5f, gap, x;
     int i;
-    for (i = 0; i < n; i++) {                    /* one size for the row: the one its widest name fits in */
-        f32 w = g_text_w(tabs[i], 12.5f);
-        if (w > pw - 4.0f) size = minf(size, 12.5f * (pw - 4.0f) / w);
+    if (n > 6) n = 6;
+    for (i = 0; i < n; i++) {
+        tw[i] = g_text_w(tabs[i], 12.5f);
+        sum += tw[i];
     }
+    /* Proportional slots with equal optical gap between every tab label */
+    if (sum + (f32)n * 8.0f > 232.0f && sum > 1.0f) {
+        size = 12.5f * (232.0f - (f32)n * 8.0f) / sum;
+        sum = 0.0f;
+        for (i = 0; i < n; i++) {
+            tw[i] = g_text_w(tabs[i], size);
+            sum += tw[i];
+        }
+    }
+    gap = (232.0f - sum) / (f32)n;
     /* Unified Zone-2 divider line strictly at y = 44 (y=27 + 17) — zero jump when toasts appear! */
     g_rect(4.0f, y + 17.0f, 232.0f, 1.0f, 0.28f);
+    x = 4.0f;
     for (i = 0; i < n; i++) {
-        f32 x = 4.0f + (f32)i * pw, cx = x + pw * 0.5f;
-        fit_text(cx, y - 1.5f + (12.5f - size) * 0.5f, tabs[i], size, pw, i == cur ? 1.0f : 0.48f);
-        if (i == cur)
-            g_rect(x + 3.0f, y + 14.0f, pw - 6.0f, 3.0f, 1.0f);
+        f32 slot = tw[i] + gap, cx = x + slot * 0.5f;
+        fit_text(cx, y - 1.5f + (12.5f - size) * 0.5f, tabs[i], size, slot, i == cur ? 1.0f : 0.48f);
+        if (i == cur) {
+            f32 uw = minf(slot - 4.0f, tw[i] + 8.0f);
+            g_rect(cx - uw * 0.5f, y + 14.0f, uw, 3.0f, 1.0f);
+        }
+        x += slot;
     }
 }
 
@@ -1563,14 +1617,36 @@ static SMALL void draw_page(void)
     /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
     g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
     if (page == PG_MIDI) {
-        g_rect(58.0f, 5.0f, 38.0f, 16.0f, intro);
+        f32 px = 6.0f + g_text_w(pd->title, 16.0f) + 8.0f;
+        const char *sub_nm = midi_sub == 0u ? "OUT" : midi_sub == 1u ? "IN" : "BT";
+        g_rect(px, 5.0f, 36.0f, 16.0f, intro);
         g_mode(G_PAINT);
-        g_text(77.0f, 8.0f, midi_sub ? "IN" : "OUT", 10.5f, 1.5f, 0.0f, 1);
+        g_text(px + 18.0f, 8.0f, sub_nm, 10.5f, 1.5f, 0.0f, 1);
         g_mode(G_MAX);
     }
     if (ui_seq_rec() >= 2)
         g_disc(122.0f, 12.0f, 3.6f, 1.0f);
-    if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && !(page == PG_FX && eng_master_fx())) {
+    if (page == PG_MIDI && (ui_ble_passkey >= 0 || midi_sub == 2u)) {
+        if (ui_ble_passkey >= 0) {
+            int32_t pk = ui_ble_passkey % 1000000;
+            int d;
+            p = put_s(buf, "PIN ");
+            for (d = 100000; d >= 1; d /= 10)
+                *p++ = (char)('0' + (pk / d) % 10);
+            *p = 0;
+        } else if (ui_ble_conn) {
+            put_s(buf, "BT LINK");
+        } else if (ui_ble_state == 2u) {
+            put_s(buf, "BT WAIT");
+        } else if (ui_ble_state == 1u) {
+            put_s(buf, "BT INIT");
+        } else if (ui_ble_state == 3u) {
+            put_s(buf, "BT ERR");
+        } else {
+            put_s(buf, "BT OFF");
+        }
+        g_text(234.0f, 8.0f, buf, 10.5f, 1.5f, (ui_ble_conn || ui_ble_passkey >= 0 ? 1.0f : 0.78f) * intro, 2);
+    } else if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && !(page == PG_FX && eng_master_fx())) {
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");

@@ -109,6 +109,9 @@ static int mock_wr(uint32_t o, const void *src, uint32_t len)
     return 0;
 }
 
+static int ble_cb_last = -1, ble_cb_cnt = 0;
+static void mock_ble_ctrl(int on) { ble_cb_last = on; ble_cb_cnt++; }
+
 int main(void)
 {
     /* 1. Defaults: T1..T8 -> Ch 1..8, INT; playing Pattern B emits 0 MIDI out messages */
@@ -450,6 +453,51 @@ int main(void)
         CHK(MIDI_CFG_CH(seq_chain_live()->midi_cfg[2]) == 15u, "standalone H1State reboot preserves PG_MIDI");
         h1_song_boot();
         CHK(MIDI_CFG_CH(seq_chain_live()->midi_cfg[2]) == 15u, "OV_MIDI_NEW preserves newer PG_MIDI over older Song");
+    }
+
+    /* 13. Phase 2A BLE MIDI UI (BT sub-view), live toggle callback, PORTS mask, and boot persistence */
+    reset_boot();
+    {
+        uint8_t saved_state[sizeof(H1State)];
+        uint32_t sz = 0;
+        const void *sp;
+        const char *nm = 0, *tx = 0;
+        ble_cb_last = -1; ble_cb_cnt = 0;
+        h1_ble_ctrl(mock_ble_ctrl);
+        CHK(h1_midi_ble_boot() == 0, "BLE defaults OFF at first boot");
+        CHK(h1_midi_out_ports() == (MIDI_PORT_USB | MIDI_PORT_BLE), "default MIDI OUT ports = USB+BT");
+
+        /* Navigate GLO x3 -> PG_MIDI, ALGO x2 -> BT sub-view */
+        tap_btn(H1_BTN_GLO); tap_btn(H1_BTN_GLO); tap_btn(H1_BTN_GLO);
+        h1_encoder(H1_ENC_ALGO, 1); /* OUT -> IN */
+        h1_encoder(H1_ENC_ALGO, 1); /* IN -> BT */
+        h1_control(H1_ENC_ALGO, 0, 0, &nm, &tx);
+        CHK(tx && strcmp(tx, "BT") == 0, "ALGO x2 enters PG_MIDI BT sub-view");
+
+        /* K1 turns BLE ON -> invokes callback + sets h1_midi_ble_boot() */
+        h1_encoder(H1_ENC_K1, 1);
+        CHK(ble_cb_cnt == 1 && ble_cb_last == 1, "K1 BLE ON fires h1_ble_ctrl(1)");
+        CHK(h1_midi_ble_boot() == 1, "BLE ON sets persistent MIDI_BLE_BOOT flag");
+
+        /* K2 cycles PORTS: USB+BT (0) -> USB (1) -> BT (2) */
+        h1_encoder(H1_ENC_K2, 1);
+        CHK(h1_midi_out_ports() == MIDI_PORT_USB, "PORTS=USB masks out BLE");
+        h1_encoder(H1_ENC_K2, 1);
+        CHK(h1_midi_out_ports() == MIDI_PORT_BLE, "PORTS=BT masks out USB");
+
+        /* Render BT view with status + passkey to exercise OLED draw paths cleanly */
+        h1_ble_status(2u, 0u, -1);
+        h1_frame(100u);
+        h1_ble_status(2u, 1u, 482910);
+        h1_frame(120u);
+
+        /* Snapshot H1State -> reboot -> confirm BLE boot & PORTS persist! */
+        sp = h1_state(&sz);
+        memcpy(saved_state, sp, sz);
+        reset_boot();
+        CHK(h1_state_load(saved_state, sz) == 0, "H1State with BLE settings loads cleanly");
+        CHK(h1_midi_ble_boot() == 1, "MIDI_BLE_BOOT persists across reboot");
+        CHK(h1_midi_out_ports() == MIDI_PORT_BLE, "PORTS=BT persists across reboot");
     }
 
     printf("v08_midi8: %d checks, %d failed\n", checks, fails);

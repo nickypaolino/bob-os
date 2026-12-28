@@ -155,6 +155,9 @@ float h1_taper(float pos);                       /* MASTER at pos (0..1) as a ga
 int h1_volume_cap(void);                         /* PLAY's MAX VOL (0.4.0): a place on MASTER's travel, 200..1000 */                             /* SETUP's SCREEN: 0 AUTO, 1 FAST, 2 SAFE (the port sets the panel's clock) */
 int h1_midi_channel(void);                       /* MIDI IN CHAN: 0 every channel, else 1..16 */
 uint32_t h1_midi_out_ports(void);                /* active MIDI OUT port bitmask (bit 0 = USB, bit 1 = BLE) */
+int h1_midi_ble_boot(void);                      /* 1 if user enabled persistent BLE MIDI radio at boot */
+void h1_ble_ctrl(void (*fn)(int on));            /* platform callback: toggle BLE radio live */
+void h1_ble_status(uint8_t state, uint8_t conn, int32_t passkey); /* platform BLE status snapshot */
 
 /* Every encoder as a number: returns what it is set to right now and (where the pointers are not
  * null) its range, the name of what it is tied to and its value as text. The simulator draws its

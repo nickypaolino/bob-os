@@ -338,6 +338,12 @@ static double drum_target(int inst, int algo, const char *nm, double *pk_cap, do
         if (strstr(nm, "OPEN") || strcmp(nm, "FM") == 0) { *pk_cap = -10.0; *tol = 1.5; return -24.0; }
         *pk_cap = -11.0; *tol = 1.5; return -27.0;
     }
+    if (inst == MACH_PERC) {
+        if (algo == 4)  { *pk_cap = -6.5; *tol = 1.8; return -19.5; }
+        if (algo == 10) { *pk_cap = -6.5; *tol = 1.5; return -18.0; }
+        if (is_short_impulse_drum(inst, nm)) { *pk_cap = -4.0; *tol = 1.8; return -19.5; }
+        *pk_cap = -3.8; *tol = 1.5; return -18.0;
+    }
     if (is_short_impulse_drum(inst, nm)) { *pk_cap = -7.5; *tol = 1.8; return -22.5; }
     *pk_cap = -7.0; *tol = 1.5; return -21.0;
 }
@@ -360,6 +366,8 @@ static double crest_cap_allow(int inst, int algo)
 {
     if (inst == MACH_KICK && algo == 5) return 4.0;
     if (inst == MACH_HATS && algo == 4) return 9.8;
+    if (inst == MACH_PERC && algo == 4) return 3.2;
+    if (inst == MACH_PERC && algo == 10) return 4.0;
     if (inst == MACH_BASS && (algo == 24 || algo == 32)) return 3.2;
     return 2.5;
 }

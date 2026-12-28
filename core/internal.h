@@ -399,6 +399,9 @@ void eng_post_midi_cc(int trk, int k_idx, uint8_t val7); /* k_idx 0..3 -> CC 20.
 uint8_t eng_midi_trk_act(int trk);               /* live activity pulse counter for PG_MIDI OLED */
 void eng_midi_reset_paused(void);                /* clears sq_paused on ALL RESET / NEW SONG */
 extern void (*eng_midi_fn)(uint8_t status, uint8_t d1, uint8_t d2);
+extern void (*eng_ble_fn)(int on);
+extern uint8_t ui_ble_state, ui_ble_conn;
+extern int32_t ui_ble_passkey;
 void eng_render(int32_t *lr, uint32_t n);
 void eng_stems(int16_t *(*get)(uint32_t off, uint32_t *run), uint32_t stride);
 void eng_snapshot(Vis *vis);

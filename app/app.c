@@ -251,7 +251,7 @@ static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
     uint32_t cin = status >= 0xF8u ? 0x0Fu : (uint32_t)(status >> 4);
     uint32_t pkt = cin | ((uint32_t)status << 8) | ((uint32_t)d1 << 16) | ((uint32_t)d2 << 24);
     uint32_t ports = h1_midi_out_ports();
-    uint32_t to = (ports & 1u) ? TO_USB : 0u;
+    uint32_t to = ((ports & 1u) ? TO_USB : 0u) | ((ports & 2u) ? TO_BLE : 0u);
     uint32_t room;
     int hi_prio;
     if (!to) return;
@@ -263,7 +263,11 @@ static void midi_send(uint8_t status, uint8_t d1, uint8_t d2)
         plat_midi_send(pkt, to);
 }
 
+int app_ble_at_boot(void) { return h1_midi_ble_boot(); }
+static void ble_ctrl(int on) { plat_ble_enable(on); }
+
 typedef char songs_in_the_data_area[SEQ_STORE_LO >= PLAT_DATA_LO && SEQ_STORE_HI <= 0xDC000u ? 1 : -1];
+typedef char ble_store_clear_of_songs_and_loop[BLE_STORE_ADDR >= SEQ_STORE_HI && BLE_STORE_ADDR + 0x2000u <= 0xC8000u ? 1 : -1];
 typedef char a_store_object_each[SEQ_STORE_N == SQ_STORE_OBJS ? 1 : -1];
 typedef char a_song_part_fits_the_buffer[PLAT_STORE_MAX / 4 * 4 >= SQ_PART_MAX ? 1 : -1];
 
@@ -339,6 +343,7 @@ void app_init(void)
     h1_late_fn(late);
 #endif
     h1_midi_out(midi_send);
+    h1_ble_ctrl(ble_ctrl);
     h1_usb_host_fn(usb_host);
 #if TWO_CORES
     if (plat_cpu2_set(1) == 0)                              /* (app_init is the one moment it can start) */
@@ -627,6 +632,7 @@ void app_frame(void)
     scr_clock();
     input();
     usb_news();
+    h1_ble_status((uint8_t)plat_ble_state(), (uint8_t)plat_ble_connected(), (int32_t)plat_ble_passkey());
     master_read();
     h1_master((int)((uint32_t)(master_at < 0 ? (int32_t)plat_master() : master_at) * 1000u / 4096u));   /* shown while it turns; the gain is app_render's */
     t0 = plat_ticks24();

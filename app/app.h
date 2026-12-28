@@ -31,10 +31,15 @@ void app_tick(void);
 #define SEQ_STORE_LO 0x98000u
 #define SEQ_STORE_N 16u
 #define SEQ_STORE_HI (SEQ_STORE_LO + SEQ_STORE_N * 0x2000u)
-enum { OBJ_STATE, OBJ_PANEL, OBJ_LOOP, OBJ_SEQ, OBJ_NOBJ = OBJ_SEQ + SEQ_STORE_N };
+#define BLE_STORE_ADDR 0xB8000u
+enum { OBJ_STATE, OBJ_PANEL, OBJ_LOOP, OBJ_SEQ, OBJ_BLE = OBJ_SEQ + SEQ_STORE_N, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, \
                        0x98000u, 0x9A000u, 0x9C000u, 0x9E000u, 0xA0000u, 0xA2000u, 0xA4000u, 0xA6000u, \
-                       0xA8000u, 0xAA000u, 0xAC000u, 0xAE000u, 0xB0000u, 0xB2000u, 0xB4000u, 0xB6000u}
+                       0xA8000u, 0xAA000u, 0xAC000u, 0xAE000u, 0xB0000u, 0xB2000u, 0xB4000u, 0xB6000u, \
+                       BLE_STORE_ADDR}
+
+int app_ble_at_boot(void);
+#define APP_BLE_AT_BOOT (app_ble_at_boot())
 
 #ifdef PLAT_HOST                         /* the host simulator's script: "badstart" (app.c) */
 #define APP_HOST_CMD

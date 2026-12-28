@@ -433,9 +433,24 @@ SMALL void h1_clock_fn(uint32_t (*ticks)(void)) { eng_clock_fn(ticks); }
 void h1_stage_take(uint32_t t[H1_NSTAGE]) { eng_stage_take(t); }
 SMALL int h1_screen(void) { return opt[OPT_SCREEN]; }
 SMALL int h1_midi_channel(void) { return opt[OPT_CHAN]; }
+void (*eng_ble_fn)(int on);
+uint8_t ui_ble_state, ui_ble_conn;
+int32_t ui_ble_passkey = -1;
+
 SMALL uint32_t h1_midi_out_ports(void)
 {
     return (uint32_t)(seq_chain_live()->midi_g[1] & (MIDI_PORT_USB | MIDI_PORT_BLE));
+}
+SMALL int h1_midi_ble_boot(void)
+{
+    return (seq_chain_live()->midi_g[1] & MIDI_BLE_BOOT) != 0u;
+}
+SMALL void h1_ble_ctrl(void (*fn)(int on)) { eng_ble_fn = fn; }
+SMALL void h1_ble_status(uint8_t state, uint8_t conn, int32_t passkey)
+{
+    ui_ble_state = state;
+    ui_ble_conn = conn;
+    ui_ble_passkey = passkey;
 }
 SMALL float h1_taper(float pos)
 {

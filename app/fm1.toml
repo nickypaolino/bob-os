@@ -12,6 +12,10 @@ words = "words.tsv"
 # one SRAM budget for RAM code, .data/.bss and the pool (base/device/app_packed.ld): h1's pool is big (the
 # framebuffer and its copy, the echo, the reverb, the string lines) and its .data/.bss small
 ram_layout = "packed"
+# Reclaim ~8 KB zero-wait SRAM from main stack (verified statically by stack_check) and -Oz unity Flash headroom
+main_stack = 16384
+stack_check = true
+unity_opt = "z"
 # Extend app Flash ceiling to 0x97000 (+16 KB Flash headroom; SEQ_STORE_LO is 0x98000u)
 app_end = 0x97000
 # app/hw/panel.h asks the panel's SPI whether a transfer is done (the BSP can only wait for it): the one
@@ -22,7 +26,10 @@ vendored = ["hw/"]
 # FM1B_CPU2=0 ./build.sh makes the build without the second core (CI keeps both).
 cpu2 = true
 cpu2_fallback = true
-ble = false
+ble = true
+ble_stack = "own"
+ble_pairing = true
+ble_diag = false
 # OCT- and OCT+ held: the USB port as a host for a USB-MIDI keyboard or synth (powered hub or adapter: the FM-1 gives
 # the port no power). Boot is always a device, so a computer can always reach it after a restart.
 usb_host = true
