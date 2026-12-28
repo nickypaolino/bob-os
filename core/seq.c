@@ -309,62 +309,131 @@ SMALL static void demo_acid(SeqPat *p, uint8_t trk, const uint8_t row[16][2])
         if (row[i][0]) demo_put(p, trk, (uint8_t)i, row[i][0], (row[i][1] & SQF_ACC) ? 127 : 96, 4, row[i][1]);
 }
 
+SMALL static void demo_chord(SeqPat *p, uint8_t trk, uint8_t step,
+                             uint8_t n0, uint8_t n1, uint8_t n2, uint8_t n3,
+                             uint8_t vel, uint8_t len)
+{
+    SeqStep *s = seq_step_get_mut(p, trk, step);
+    if (!s) return;
+    s->flags = SQF_NOTE;
+    s->notes[0] = (uint8_t)(n0 + 1u);
+    s->notes[1] = n1 ? (uint8_t)(n1 + 1u) : 0u;
+    s->notes[2] = n2 ? (uint8_t)(n2 + 1u) : 0u;
+    s->notes[3] = n3 ? (uint8_t)(n3 + 1u) : 0u;
+    s->vel = vel;
+    s->len = len;
+}
+
 SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
 {
+    /* Pattern B: ACID RAVE (909 kick, 606 hats, breathing squelchy 303 hook, clean sub counter-pulse, 909 RIDE, Juno RAVE LEAD) */
     static const uint8_t ACID_B[16][2] = {
-        {33, SQF_ACC}, {0, 0}, {33, 0}, {45, SQF_SLIDE}, {33, 0}, {0, 0}, {36, SQF_ACC}, {33, SQF_SLIDE},
-        {0, 0}, {33, 0}, {45, SQF_ACC}, {0, 0}, {33, 0}, {31, 0}, {43, SQF_SLIDE}, {33, SQF_ACC}};
-    static const uint8_t ACID_C[16][2] = {
-        {36, SQF_ACC}, {48, SQF_SLIDE}, {36, 0}, {39, SQF_ACC}, {36, 0}, {36, 0}, {51, SQF_ACC | SQF_SLIDE}, {48, SQF_SLIDE},
-        {36, 0}, {0, 0}, {43, SQF_ACC}, {46, SQF_SLIDE}, {36, 0}, {34, SQF_ACC}, {46, SQF_SLIDE}, {48, SQF_ACC}};
-    static const uint8_t OFF_B[16][2] = {        /* (under the acid, off the beat) */
-        {0, 0}, {0, 0}, {33, 0}, {0, 0}, {0, 0}, {0, 0}, {33, 0}, {0, 0},
-        {0, 0}, {0, 0}, {33, 0}, {0, 0}, {0, 0}, {0, 0}, {33, 0}, {36, 0}};
-    if (pat_idx == 1) {                          /* B: warehouse. The switch-on kit: 909, acid, a bass */
-        demo_row(p, 0, "9...9...9...9...");
-        demo_row(p, 1, "....8.......8...");
-        demo_row(p, 2, "7.4.7.4.7.4.7.46");
+        {33, SQF_ACC}, {45, SQF_SLIDE}, { 0, 0}, {36, 0},
+        { 0, 0},       { 0, 0},         {40, SQF_ACC}, {45, SQF_SLIDE},
+        { 0, 0},       {33, 0},         {48, SQF_ACC | SQF_SLIDE}, {45, 0},
+        { 0, 0},       { 0, 0},         {36, 0}, {40, SQF_SLIDE}};
+    static const uint8_t LEAD_B[8][4] = {
+        { 0, 69, 114, 0},         { 2, 72, 104, SQF_SLIDE}, { 4, 76, 118, 0},         { 7, 74, 106, SQF_SLIDE},
+        { 8, 72, 112, 0},         {10, 71, 102, 0},         {12, 69, 116, SQF_SLIDE}, {14, 76, 112, 0}};
+    /* Pattern C: TECHNO (Driving Berlin Warehouse — ZERO 303 acid, rolling ANALOG SAW bass, FM DRUM, Juno upper-register ARP) */
+    static const uint8_t TECH_BASS[16][3] = {
+        {34,  92, 3}, {34,  86, 3}, {34, 104, 4}, {46,  92, 3},
+        { 0,   0, 0}, {34,  86, 3}, {37, 102, 4}, {34,  88, 3},
+        { 0,   0, 0}, {34,  86, 3}, {34, 104, 4}, {46,  94, 3},
+        { 0,   0, 0}, {36,  90, 3}, {32, 102, 4}, {34,  88, 3}};
+    static const uint8_t TECH_JARP[16][2] = {
+        {70,  96}, {77,  76}, {73,  90}, {77,  74}, {72,  92}, {77,  74}, {80,  98}, {77,  76},
+        {70,  94}, {77,  76}, {75,  92}, {77,  74}, {73,  96}, {80,  80}, {79,  94}, {77,  78}};
+    /* Pattern D: DETROIT HOUSE (Shuffled pocket, round clean MOOG BASS, FM PERC, audible RHODES chords, Juno MORPHING PAD) */
+    static const uint8_t HOUSE_MOOG[16][3] = {
+        {36, 118, 6}, { 0,   0, 0}, { 0,   0, 0}, {31,  96, 3},
+        {36, 108, 4}, { 0,   0, 0}, {39, 112, 5}, { 0,   0, 0},
+        { 0,   0, 0}, {34,  98, 3}, {36, 114, 5}, { 0,   0, 0},
+        {41, 110, 4}, { 0,   0, 0}, {43, 104, 4}, {34,  96, 4}};
+    int i;
+
+    if (pat_idx == 1) {                          /* B: ACID — 909 kick, 606 hats, original 303 hook, MOOG sub anchor, Juno LEAD */
+        seq_track_set_inst(p, 0, MACH_KICK, 0);  /* 909 KICK */
+        seq_track_set_inst(p, 1, MACH_SNARE, 0); /* 909 SNARE */
+        p->trk[1].rev_send = 20u;
+        seq_track_set_inst(p, 2, MACH_HATS, 4);  /* 606 CLOSED (clear of T4 open hats so OH rings free!) */
+        seq_track_set_inst(p, 3, MACH_HATS, 5);  /* 606 OPEN */
+        p->trk[3].strip.src[1] = 80u;
+        seq_track_set_inst(p, 4, MACH_BASS, 0);  /* 303 SAW RAT */
+        p->trk[4].strip.src[0] = 24u;
+        p->trk[4].strip.src[1] = 66u;
+        p->trk[4].strip.src[2] = 52u;
+        p->trk[4].strip.src[3] = 38u;
+        seq_track_set_inst(p, 5, MACH_BASS, 21); /* MOOG BASS clean sub counter-anchor in the 303 pockets */
+        seq_track_set_inst(p, 6, MACH_CYMBAL, 0);/* 909 RIDE */
+        seq_track_set_inst(p, 7, MACH_JUNO, 65); /* A51 LEAD 1 — soaring upper-register rave lead */
+        p->trk[7].rev_send = 34u;
+        p->trk[7].strip.lfo[1] = 24u;
+        p->trk[7].strip.lfo[2] = 20u;
+        p->trk[7].strip.lfo[3] = LFOD_CUTOFF;
+        demo_row(p, 0, "9...9...9...9.4.");
+        demo_row(p, 1, "....9..4....9..5");
+        demo_row(p, 2, "64..64..64..64..");
         demo_row(p, 3, "..8...8...8...8.");
         demo_acid(p, 4, ACID_B);
-        demo_acid(p, 5, OFF_B);
-        demo_row(p, 6, "..5...5...5...5.");
-        seq_track_set_inst(p, 7, MACH_JUNO, 4);  /* DARK PLUCK */
-        demo_put(p, 7, 3, 57, 104, 4, 0); demo_put(p, 7, 11, 55, 96, 4, 0);
-    } else if (pat_idx == 2) {                   /* C: acid. 808 kick, 606 hats, the square 303 */
-        seq_track_set_inst(p, 0, MACH_KICK, 1);
-        seq_track_set_inst(p, 1, MACH_CLAP, 1);
-        seq_track_set_inst(p, 2, MACH_HATS, 4);
-        seq_track_set_inst(p, 3, MACH_HATS, 5);
-        seq_track_set_inst(p, 4, MACH_BASS, 1);
-        seq_track_set_inst(p, 5, MACH_PERC, 4);  /* 808 COWBELL */
-        seq_track_set_inst(p, 6, MACH_SNARE, 1); /* 808 */
-        demo_row(p, 0, "9...9...9...9..6");
+        demo_put(p, 5,  4, 33, 108, 6, 0);
+        demo_put(p, 5, 12, 33, 108, 6, 0);
+        demo_row(p, 6, "5.7.5.7.5.7.5.7.");
+        for (i = 0; i < 8; i++)
+            demo_put(p, 7, LEAD_B[i][0], LEAD_B[i][1], LEAD_B[i][2], 6, LEAD_B[i][3]);
+    } else if (pat_idx == 2) {                   /* C: TECHNO — zero 303 acid; rolling ANALOG SAW bass, FM DRUM, Juno ARP */
+        seq_track_set_inst(p, 0, MACH_KICK, 5);  /* PUNCH kick */
+        seq_track_set_inst(p, 1, MACH_CLAP, 2);  /* DIGITAL clap */
+        seq_track_set_inst(p, 2, MACH_HATS, 8);  /* DIGI CLOSED (clear of steps 2,6,10,14,15 so OH rings free!) */
+        seq_track_set_inst(p, 3, MACH_HATS, 9);  /* DIGI OPEN */
+        p->trk[3].strip.src[1] = 72u;
+        seq_track_set_inst(p, 4, MACH_BASS, 26); /* ANALOG SAW rolling warehouse bass (non-acid!) */
+        p->trk[4].strip.src[0] = 68u;
+        seq_track_set_inst(p, 5, MACH_PERC, 12); /* FM DRUM (deep Buchla FM perc) */
+        seq_track_set_inst(p, 6, MACH_TOM, 7);   /* SIMMONS industrial toms */
+        seq_track_set_inst(p, 7, MACH_JUNO, 16); /* B24 BRIGHT PLUCK — upper-register hypnotic ARP */
+        p->trk[7].rev_send = 34u;
+        p->trk[7].strip.lfo[1] = 18u;
+        p->trk[7].strip.lfo[2] = 26u;
+        p->trk[7].strip.lfo[3] = LFOD_CUTOFF;
+        demo_row(p, 0, "9...9...9...9.4.");
         demo_row(p, 1, "....8.......8...");
-        demo_row(p, 2, "8484848484848484");
+        demo_row(p, 2, "64..64..64..64..");
         demo_row(p, 3, "..8...8...8...8.");
-        demo_acid(p, 4, ACID_C);
-        demo_row(p, 5, "...6..6....6....");
-        demo_row(p, 6, ".......5.....5..");
-    } else if (pat_idx == 3) {                   /* D: eight different sources at once */
-        seq_track_set_inst(p, 0, MACH_KICK, 2);  /* ANALOG (a stand-in) */
-        seq_track_set_inst(p, 1, MACH_SNARE, 0); /* 909 (a stand-in) */
-        seq_track_set_inst(p, 2, MACH_HATS, 7);  /* RING MOD */
-        seq_track_set_inst(p, 3, MACH_CYMBAL, 5);/* RIDE MODEL */
-        seq_track_set_inst(p, 5, MACH_TOM, 7);   /* SIMMONS */
-        seq_track_set_inst(p, 6, MACH_PERC, 14); /* GONG */
-        seq_track_set_inst(p, 7, MACH_JUNO, 0);  /* A68 SYNTH PAD */
+        for (i = 0; i < 16; i++)
+            if (TECH_BASS[i][0]) demo_put(p, 4, (uint8_t)i, TECH_BASS[i][0], TECH_BASS[i][1], TECH_BASS[i][2], 0);
+        demo_row(p, 5, "..6..5...7..5...");
+        demo_row(p, 6, "...5..6..7.6..8.");
+        for (i = 0; i < 16; i++)
+            demo_put(p, 7, (uint8_t)i, TECH_JARP[i][0], TECH_JARP[i][1], 3, 0);
+    } else if (pat_idx == 3) {                   /* D: DETROIT HOUSE — shuffle, round MOOG BASS, FM PERC, RHODES, Juno MORPH PAD */
+        p->swing = 57u;
+        seq_track_set_inst(p, 0, MACH_KICK, 2);  /* ANALOG warm house kick */
+        seq_track_set_inst(p, 1, MACH_CLAP, 0);  /* 909 CLAP */
+        p->trk[1].rev_send = 24u;
+        seq_track_set_inst(p, 2, MACH_HATS, 0);  /* 909 CLOSED (never chokes offbeat/step-15 open hat!) */
+        seq_track_set_inst(p, 3, MACH_HATS, 1);  /* 909 OPEN */
+        p->trk[3].strip.src[1] = 88u;
+        seq_track_set_inst(p, 4, MACH_BASS, 21); /* MOOG BASS (fat, warm, round, clean!) */
+        seq_track_set_inst(p, 5, MACH_PERC, 13); /* FM PERC (crisp 7:1 metallic FM perc) */
+        seq_track_set_inst(p, 6, MACH_SYNTH, 0); /* RHODES suitcase electric piano chord stabs */
+        p->trk[6].rev_send = 28u;
+        seq_track_set_inst(p, 7, MACH_JUNO, 0);  /* A68 SYNTH PAD — morphing Detroit horizon pad */
+        p->trk[7].rev_send = 42u;
+        p->trk[7].strip.lfo[1] = 16u;
+        p->trk[7].strip.lfo[2] = 36u;
+        p->trk[7].strip.lfo[3] = LFOD_CUTOFF;
         demo_row(p, 0, "9...9...9...9...");
-        demo_row(p, 1, "....9.......9...");
-        demo_row(p, 2, "7577757775777577");
-        demo_row(p, 3, "8.......6.......");
-        demo_acid(p, 4, ACID_B);
-        demo_row(p, 5, ".........7.76.8.");
-        demo_row(p, 6, "..7.....6.......");
-        {
-            SeqStep *c0 = seq_step_get_mut(p, 7, 0), *c1 = seq_step_get_mut(p, 7, 8);
-            if (c0) { c0->flags = SQF_NOTE; c0->notes[0] = 58; c0->notes[1] = 61; c0->notes[2] = 65; c0->vel = 96; c0->len = 28; }
-            if (c1) { c1->flags = SQF_NOTE; c1->notes[0] = 56; c1->notes[1] = 60; c1->notes[2] = 63; c1->vel = 96; c1->len = 28; }
-        }
+        demo_row(p, 1, "....8.......8...");
+        demo_row(p, 2, "64..64..64..64..");
+        demo_row(p, 3, "..8...8...8...8.");
+        for (i = 0; i < 16; i++)
+            if (HOUSE_MOOG[i][0]) demo_put(p, 4, (uint8_t)i, HOUSE_MOOG[i][0], HOUSE_MOOG[i][1], HOUSE_MOOG[i][2], 0);
+        demo_row(p, 5, "..6..7....6.7...");
+        demo_chord(p, 6,  2, 63, 70,  0,  0, 116, 5);
+        demo_chord(p, 6, 10, 62, 67,  0,  0, 114, 5);
+        demo_chord(p, 7,  0, 67, 70, 74,  0,  96, 34);
+        demo_chord(p, 7,  8, 63, 67, 70,  0,  96, 34);
     }
 }
 
@@ -791,22 +860,38 @@ SMALL void seq_tb3po_set_cfg(uint8_t pat_idx, uint8_t trk, const SeqTb3po *cfg, 
     tb3po_rng[pat_idx][trk] = rng;
 }
 
-/* Groove-weighted step order per style (0 = highest priority anchor, 15 = fills last at 100% DENS) */
-static const uint8_t TB_GROOVE_ORD[SQ_TB3PO_NSTYLES][16] = {
-    /* ACID:   Beat 1, 1-a, 2-&, 3-&, 4, 4-&, offbeats & syncopated 16ths */
-    {0, 3, 6, 10, 12, 14, 2, 7, 9, 15, 4, 11, 1, 8, 5, 13},
-    /* TECHNO: Beat 1 + 4 offbeats (1-&, 2-&, 3-&, 4-&) + rolling a-16th gallop; 2/3/4 downbeats last */
-    {0, 2, 6, 10, 14, 3, 7, 11, 15, 1, 5, 9, 13, 8, 4, 12},
-    /* FUNK:   Slap 1, 1-a, 2-&, 3-e pocket, 4, 4-a pickup, bouncy funk syncopations */
-    {0, 3, 6, 9, 12, 15, 10, 4, 7, 2, 14, 11, 8, 13, 1, 5},
-    /* SUB:    Tresillo 3-3-2 spacious 808/UK-bass boom (1, 2-&, 3-&, 4-&, 1-a, 4) */
-    {0, 6, 10, 14, 3, 12, 8, 7, 15, 4, 2, 11, 9, 13, 1, 5}
+/* True bass-register pitch anchor: F1..E2 (MIDI 29..40) for oct=0 so F..B roots never jump into nasal midrange */
+SMALL static uint8_t tb_bass_note(const tb3po_cfg_t *g, const scale_t *sc, int deg, int oct)
+{
+    int root = (int)(g->root % 12u);
+    int base = (root >= 5 ? 24 : 36) + root;
+    int d = tb_clampi(deg, 0, (int)sc->len - 1);
+    int o = tb_clampi(oct, 0, 2);
+    return (uint8_t)tb_clampi(base + (int)sc->deg[d] + 12 * o, 24, 64);
+}
+
+/* Curated 16-step groove priority skeletons per style (2 pocket variations each; zero awkward 3-note clumps!) */
+static const uint8_t TB_GROOVE_ORD[SQ_TB3PO_NSTYLES][2][16] = {
+    /* ACID:   Classic 303 pedal + syncopated offbeat/16th hooks */
+    {{0, 3, 6, 10, 14, 7, 12, 2, 9, 15, 4, 11, 1, 8, 5, 13},
+     {0, 2, 6, 9, 12, 14, 3, 7, 11, 15, 10, 4, 8, 1, 13, 5}},
+    /* TECHNO: Rolling Berlin offbeat + gallop pressure (beats 2/3/4 last so 4x4 kick owns the downbeats!) */
+    {{0, 2, 6, 10, 14, 3, 7, 11, 15, 9, 5, 13, 1, 8, 4, 12},
+     {0, 3, 2, 6, 10, 14, 7, 11, 15, 1, 5, 9, 13, 8, 12, 4}},
+    /* FUNK:   Slap Beat-1, 1-a, 2-&, 3-e pocket, 4, 4-a walkup pickup */
+    {{0, 3, 6, 9, 12, 15, 14, 7, 10, 4, 2, 11, 8, 13, 1, 5},
+     {0, 6, 3, 9, 12, 14, 15, 10, 7, 2, 4, 11, 8, 13, 5, 1}},
+    /* SUB:    Spacious Tresillo / UK-bass / 808 boom (wide breathing room for long sub sustains) */
+    {{0, 6, 10, 14, 3, 12, 8, 7, 15, 4, 2, 11, 9, 13, 1, 5},
+     {0, 3, 6, 10, 12, 14, 8, 15, 7, 4, 2, 11, 9, 13, 5, 1}}
 };
 
+/* Voice-led musical interval choice: anchors to low root/5th and steps smoothly instead of random circus leaps */
 SMALL static void tb_roll_role(uint32_t *r, const tb3po_cfg_t *g, const scale_t *sc,
-                               uint8_t style, int pos, int range,
+                               uint8_t style, int pos, int range, int prev_deg,
                                int *out_deg, int *out_oct, uint8_t *out_tens)
 {
+    int d_second = 1;
     int d_third  = (sc->len == 5) ? 1 : 2;
     int d_fourth = (sc->len == 5) ? 2 : 3;
     int d_fifth  = (sc->len == 5) ? 3 : 4;
@@ -817,45 +902,60 @@ SMALL static void tb_roll_role(uint32_t *r, const tb3po_cfg_t *g, const scale_t 
     int deg = 0, oct = 0;
     uint8_t tens = 0u;
 
-    if (pos == 0) {
-        /* Beat 1 tonal anchor: low Root 90%, low 5th 10% */
-        deg = (u < 90u) ? 0 : d_fifth;
+    if (pos == 0 || pos == 8) {
+        /* Bar & half-bar anchor: rock-solid low Root (or 5th on half-bar answer) */
+        deg = (pos == 8 && u < 24u) ? d_fifth : 0;
         oct = 0;
-    } else if (pos == 4) {
-        /* Beat 2 anchor: consonant Root / 5th / 7th only */
-        deg = (u < 64u) ? 0 : ((u < 84u) ? d_fifth : d_sev);
-        if (range > 1 && (style == TB3PO_STYLE_ACID || style == TB3PO_STYLE_FUNK) && uo < 18u)
-            oct = 1;
-    } else {
-        if (style == TB3PO_STYLE_TECHNO) {
-            if (u < 58u)      deg = 0;
-            else if (u < 76u) { deg = d_color; tens = 1u; }
-            else if (u < 90u) deg = d_fifth;
-            else              deg = d_third;
-            if (range > 1 && uo < 22u) oct = (range > 2 && uo < 6u) ? 2 : 1;
-        } else if (style == TB3PO_STYLE_FUNK) {
-            if (u < 38u)      deg = 0;
-            else if (u < 60u) { deg = d_sev; tens = 1u; }
-            else if (u < 78u) deg = d_fifth;
-            else if (u < 90u) deg = d_third;
-            else              { deg = d_fourth; tens = 1u; }
-            if (range > 1 && uo < ((pos & 3) == 2 ? 42u : 26u))
-                oct = (range > 2 && uo < 8u) ? 2 : 1;
+    } else if (pos == 14 || pos == 15) {
+        /* Musical walk-up / turnaround resolving smoothly back into Beat 1 Root! */
+        if (style == TB3PO_STYLE_FUNK) {
+            deg = (pos == 14) ? d_fifth : d_sev;
+            tens = 1u;
+        } else if (style == TB3PO_STYLE_TECHNO) {
+            deg = (u < 55u) ? d_second : d_sev;
+            tens = 1u;
         } else if (style == TB3PO_STYLE_SUB) {
-            if (u < 68u)      deg = 0;
-            else if (u < 84u) deg = d_fifth;
-            else if (u < 94u) { deg = d_sev; tens = 1u; }
-            else              deg = d_third;
-            if (range > 1 && pos >= 6 && uo < 16u) oct = 1;
+            deg = (u < 65u) ? d_sev : d_fifth;
+            tens = 1u;
         } else {
-            /* ACID: strong root pedal + octave pops + 5th/b7 + Phrygian/minor bite */
-            if (u < 45u)      deg = 0;
-            else if (u < 62u) deg = d_fifth;
-            else if (u < 76u) { deg = d_sev; tens = 1u; }
-            else if (u < 88u) deg = d_third;
-            else              { deg = d_color; tens = 1u; }
-            if (range > 1 && uo < (deg == 0 ? 40u : 26u))
+            deg = (u < 45u) ? 0 : ((u < 75u) ? d_sev : d_color);
+            if (range > 1 && deg == 0 && uo < 55u) oct = 1;
+            tens = 1u;
+        }
+    } else if (style == TB3PO_STYLE_TECHNO) {
+        /* Dark hypnotic 2/3-note Berlin pressure: Root pedal + b2/5th/b7, tight low register */
+        if (u < 64u)      deg = 0;
+        else if (u < 80u) { deg = d_second; tens = 1u; }
+        else if (u < 92u) deg = d_fifth;
+        else              { deg = d_sev; tens = 1u; }
+        if (range > 1 && (pos & 3) == 2 && deg == 0 && uo < 18u) oct = 1;
+    } else if (style == TB3PO_STYLE_FUNK) {
+        /* Smooth voice-led funk pocket: steps from prev_deg around Root / b7 / 5th / 3rd / 4th */
+        if (prev_deg == d_sev && u < 60u)      deg = 0;
+        else if (prev_deg == d_third && u < 55u) deg = d_fourth;
+        else if (u < 42u) deg = 0;
+        else if (u < 64u) { deg = d_sev; tens = 1u; }
+        else if (u < 82u) deg = d_fifth;
+        else              deg = d_third;
+        if (range > 1 && (pos & 3) == 2 && (deg == 0 || deg == d_sev) && uo < 34u) oct = 1;
+    } else if (style == TB3PO_STYLE_SUB) {
+        /* Deep heavy sub pocket: pure low Root / 5th / b7, zero high-octave squeaks */
+        if (u < 72u)      deg = 0;
+        else if (u < 88u) deg = d_fifth;
+        else              { deg = d_sev; tens = 1u; }
+        oct = 0;
+    } else {
+        /* ACID: classic 303 pedal-root + octave-root offbeat pops + 5th / b7 / color */
+        if (u < 52u)      deg = 0;
+        else if (u < 70u) deg = d_fifth;
+        else if (u < 86u) { deg = d_sev; tens = 1u; }
+        else if (u < 94u) deg = d_third;
+        else              { deg = d_color; tens = 1u; }
+        if (range > 1) {
+            if (deg == 0 && ((pos & 3) == 2 || (pos & 3) == 3) && uo < 46u)
                 oct = (range > 2 && uo < 10u) ? 2 : 1;
+            else if (deg != 0 && uo < 18u)
+                oct = 1;
         }
     }
     *out_deg = tb_clampi(deg, 0, (int)sc->len - 1);
@@ -881,7 +981,7 @@ SMALL static void tb3po_apply_part_styled(SeqPat *pat, uint8_t trk, const tb3po_
         int sl_in  = (b->step[prev].flags & TB3PO_SLIDE) != 0u && tb3po_gate(&b->step[prev]) != TB3PO_REST;
         int sl_out = (b->step[s].flags & TB3PO_SLIDE) != 0u && tb3po_gate(&b->step[nx]) != TB3PO_REST;
         int acc = (b->step[s].flags & TB3PO_ACCENT) != 0u;
-        uint8_t glen = 4u;
+        uint8_t glen = 4u, vel = acc ? 127u : 98u;
         SeqStep *stp;
         if (tb3po_gate(&b->step[s]) == TB3PO_REST) continue;
         stp = seq_step_get_mut(pat, trk, (uint8_t)s);
@@ -889,14 +989,19 @@ SMALL static void tb3po_apply_part_styled(SeqPat *pat, uint8_t trk, const tb3po_
         if (sl_out) {
             glen = 5u; /* 1.25-step overlap guarantees true legato glide across all 37 basses */
         } else if (style == TB3PO_STYLE_SUB && tb3po_gate(&b->step[nx]) == TB3PO_REST) {
-            glen = (tb3po_gate(&b->step[nx2]) == TB3PO_REST) ? 10u : 7u; /* deep booming sub sustain into rests */
+            glen = (tb3po_gate(&b->step[nx2]) == TB3PO_REST) ? 11u : 7u; /* deep booming sub sustain into rests */
+            if (!acc) vel = 106u;
         } else if (style == TB3PO_STYLE_FUNK && !acc) {
-            glen = 3u; /* snappy staccato funk pocket */
+            glen = ((s & 1) != 0) ? 2u : 3u; /* tight funky ghost-16th & staccato pocket */
+            vel  = ((s & 1) != 0) ? 84u : 98u;
+        } else if (style == TB3PO_STYLE_TECHNO && !acc) {
+            glen = 3u; /* tight driving Berlin 16th separation */
+            vel  = ((s & 3) == 2) ? 108u : 90u;
         }
         stp->flags = (uint8_t)(SQF_NOTE | (acc ? SQF_ACC : 0u) | (sl_in ? SQF_SLIDE : 0u));
         stp->notes[1] = stp->notes[2] = stp->notes[3] = 0;
         stp->notes[0] = (uint8_t)(iclamp((int)b->step[s].note, 0, 127) + 1);
-        stp->vel = acc ? 127u : 98u;
+        stp->vel = vel;
         stp->len = glen;
         stp->cond = SQC_ALWAYS;
     }
@@ -907,14 +1012,14 @@ SMALL void seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
     tb3po_part_t b;
     const tb3po_cfg_t *g;
     const scale_t *sc;
-    uint8_t ord[16], prio[16];
+    uint8_t prio[16];
     uint32_t gate_u[SQ_NSTEP];
     uint8_t nt[SQ_NSTEP], raw_acc[SQ_NSTEP], raw_sl[SQ_NSTEP], hi_oct[SQ_NSTEP], tens[SQ_NSTEP];
     int m_deg[8], m_oct[8];
     uint8_t m_tens[8];
-    uint8_t style;
+    uint8_t style, variant;
     uint32_t r;
-    int i, j, len, range, target;
+    int i, j, len, range, target, prev_d = 0;
     if (!pat || pat_idx >= SQ_NPAT || trk >= SQ_NTRK) return;
     len = pat->trk[trk].len ? (int)pat->trk[trk].len : 16;
     len = iclamp(len, 1, SQ_NSTEP);
@@ -926,40 +1031,32 @@ SMALL void seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
     sc = &SCALES[g->scale < TB3PO_NSCALES ? g->scale : 0u];
     range = tb_clampi(g->oct_range, 1, 3);
     r = (g->seed ? g->seed : 1u) ^ ((uint32_t)style * 0x45D9F3Bu);
+    variant = (uint8_t)(rng_u32(&r) & 1u);
 
-    /* 1. Groove-weighted 16-step priority skeleton with seed pair variation (never clumps, Beat 1 stays anchor) */
-    for (i = 0; i < 16; i++) ord[i] = TB_GROOVE_ORD[style][i];
-    for (i = 1; i + 1 < 16; i += 2) {
-        if (rng_u32(&r) & 1u) {
-            uint8_t tmp = ord[i];
-            ord[i] = ord[i + 1];
-            ord[i + 1] = tmp;
-        }
+    /* 1. Curated groove-pocket priority skeleton (never clumps into ugly 3-note bursts!) */
+    for (i = 0; i < 16; i++) prio[TB_GROOVE_ORD[style][variant][i] & 15u] = (uint8_t)i;
+
+    /* 2. Roll voice-led 8-step musical hook motif (steps 0..7) so steps 8..13 answer it coherently */
+    for (i = 0; i < 8; i++) {
+        tb_roll_role(&r, g, sc, style, i, range, prev_d, &m_deg[i], &m_oct[i], &m_tens[i]);
+        prev_d = m_deg[i];
     }
-    for (i = 0; i < 16; i++) prio[ord[i] & 15u] = (uint8_t)i;
 
-    /* 2. Roll 8-step musical hook motif (steps 0..7) so second half (steps 8..12) answers it like a real riff */
-    for (i = 0; i < 8; i++)
-        tb_roll_role(&r, g, sc, style, i, range, &m_deg[i], &m_oct[i], &m_tens[i]);
-
-    /* 3. Populate decoupled per-step gates, motif + bar-end turnaround pitches (steps 13..15), and phrasing draws */
+    /* 3. Populate per-step gates + motif + smooth bar-end walk-up turnaround (steps 14..15) */
     for (i = 0; i < len; i++) {
         int pos = i & 15, deg, oct;
         uint8_t tn;
         gate_u[i] = ((uint32_t)prio[pos] << 8) | (uint32_t)i;
-        if (pos < 13 && i < 16) {
+        if (pos < 14) {
             deg = m_deg[pos & 7];
             oct = m_oct[pos & 7];
             tn  = m_tens[pos & 7];
-        } else if (pos < 12) {
-            deg = m_deg[pos & 7];
-            oct = m_oct[pos & 7];
-            tn  = m_tens[pos & 7];
+            if (pos == 8) { deg = 0; oct = 0; tn = 0u; }
         } else {
-            /* Bar-end turnaround (steps 13..15): fresh tension/octave pickup resolving back into Beat 1 */
-            tb_roll_role(&r, g, sc, style, (pos & 3) ? pos : 3, range, &deg, &oct, &tn);
+            tb_roll_role(&r, g, sc, style, pos, range, prev_d, &deg, &oct, &tn);
         }
-        nt[i]      = note_of(g, deg, oct);
+        prev_d     = deg;
+        nt[i]      = tb_bass_note(g, sc, deg, oct);
         hi_oct[i]  = (uint8_t)(oct > 0);
         tens[i]    = tn;
         raw_acc[i] = (uint8_t)(((rng_u32(&r) & 0xFFFFu) * 100u) >> 16);
@@ -978,24 +1075,25 @@ SMALL void seq_tb3po_generate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
         b.step[i].flags = (rank < target) ? TB3PO_NOTE : TB3PO_REST;
     }
 
-    /* 4. Phrase-linked Accents & Slides: slides target real pitch/octave intervals; accents hit syncopations */
+    /* 4. Style-shaped Accents & Slides: smooth interval glides; punchy offbeat/slap accents */
     for (i = 0; i < len; i++) {
         int nx = (i + 1) % len;
         int acc_th, sl_th;
         uint8_t fl = TB3PO_NOTE;
         if (tb3po_gate(&b.step[i]) == TB3PO_REST) continue;
         acc_th = (int)raw_acc[i];
-        if (((i & 3) == 2) || ((i & 3) == 3)) acc_th -= 18;
-        if (hi_oct[i]) acc_th -= 16;
+        if (style == TB3PO_STYLE_FUNK && ((i & 7) == 0 || (i & 3) == 2)) acc_th -= 24;
+        else if (((i & 3) == 2) || hi_oct[i]) acc_th -= 20;
         if (acc_th < (int)g->accent) fl |= TB3PO_ACCENT;
 
         if (tb3po_gate(&b.step[nx]) != TB3PO_REST) {
             sl_th = (int)raw_sl[i];
+            if (style == TB3PO_STYLE_TECHNO) sl_th += 22;
             if (nt[i] != nt[nx]) {
-                if (hi_oct[i] || tens[i]) sl_th -= 26;
+                if (hi_oct[i] || tens[i]) sl_th -= 28;
                 else                      sl_th -= 10;
             } else {
-                sl_th += 36; /* avoid wasting slides on identical consecutive pitches */
+                sl_th += 45;
             }
             if (sl_th < (int)g->slide)
                 fl = (uint8_t)((fl | TB3PO_SLIDE) & ~TB3PO_ACCENT);
@@ -1045,7 +1143,7 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
                                         ((cur->flags & SQF_ACC) ? TB3PO_ACCENT : 0u) |
                                         (sl_out ? TB3PO_SLIDE : 0u));
         } else {
-            b.step[s].note = note_of(g, 0, 0);
+            b.step[s].note = tb_bass_note(g, sc, 0, 0);
             b.step[s].flags = TB3PO_REST;
         }
     }
@@ -1057,8 +1155,8 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
         if ((rng_u32(&r) % 100u) < 65u && tb3po_gate(&b.step[s]) != TB3PO_REST) {
             int deg, oct;
             uint8_t tn, fl = TB3PO_NOTE;
-            tb_roll_role(&r, g, sc, style, s & 15, range, &deg, &oct, &tn);
-            b.step[s].note = note_of(g, deg, oct);
+            tb_roll_role(&r, g, sc, style, s & 15, range, 0, &deg, &oct, &tn);
+            b.step[s].note = tb_bass_note(g, sc, deg, oct);
             if ((rng_u32(&r) % 100u) < g->accent) fl |= TB3PO_ACCENT;
             if ((rng_u32(&r) % 100u) < g->slide)  fl = (uint8_t)((fl | TB3PO_SLIDE) & ~TB3PO_ACCENT);
             b.step[s].flags = fl;
@@ -1067,8 +1165,8 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
             if ((rng_u32(&r) % 100u) < g->density) {
                 int deg, oct;
                 uint8_t tn;
-                tb_roll_role(&r, g, sc, style, s & 15, range, &deg, &oct, &tn);
-                b.step[s].note = note_of(g, deg, oct);
+                tb_roll_role(&r, g, sc, style, s & 15, range, 0, &deg, &oct, &tn);
+                b.step[s].note = tb_bass_note(g, sc, deg, oct);
                 b.step[s].flags = ((rng_u32(&r) % 100u) < g->accent) ? (TB3PO_NOTE | TB3PO_ACCENT) : TB3PO_NOTE;
             } else {
                 b.step[s].flags = TB3PO_REST;
@@ -1080,8 +1178,8 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
         int ts = len - 1 - (int)(rng_u32(&r) % (uint32_t)(len > 4 ? 4 : len - 1));
         int deg, oct;
         uint8_t tn;
-        tb_roll_role(&r, g, sc, style, ts & 15, range, &deg, &oct, &tn);
-        b.step[ts].note = note_of(g, deg, oct);
+        tb_roll_role(&r, g, sc, style, ts & 15, range, 0, &deg, &oct, &tn);
+        b.step[ts].note = tb_bass_note(g, sc, deg, oct);
         b.step[ts].flags = TB3PO_NOTE | ((g->accent >= 25u) ? TB3PO_ACCENT : 0u);
     }
     for (s = 0; s < len; s++) {

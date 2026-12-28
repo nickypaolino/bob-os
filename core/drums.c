@@ -100,8 +100,8 @@ static const DrumAlgo PERC[] = {
     {"TAMBOURINE", DRS_LOOM, 0, 3, 0, 0, 0, 14, 1.86f, {P7("TONE", 0, 80), P7("DECAY", 1, 34), P7("JINGLE", 2, 72), P7("HISS", 3, 56)}},
     {"WOOD+BELLS", DRS_MUT, 6, 22, 0, 0, 0, 4, 0.56f, {SEMI, PM("DECAY", 3, 600), PM("BRIGHT", 2, 500), PM("SHAPE", 1, 400)}},
     {"CLANG", DRS_LOOM, 1, 4, 0, 0, 0, 11, 1.10f, {P7("TUNE", 0, 45), P7("DECAY", 1, 60), P7("COLOR", 2, 64), P7("METAL", 3, 90)}},
-    {"FM DRUM", DRS_MUT, 7, 8, 0, 0, 0, 7, 0.40f, {K("TUNE", 1, 0, 10000, 32767), K("DECAY", 3, 0, 17500, 32767), K("FM", 2, 0, 15000, 32767), K("NOISE", 4, 0, 4000, 32767)}},
-    {"FM PERC", DRS_HORT, 18, 3, DRF_CONT, 0, 0, 7, 1.43f, {HTUNE(0), P7("DECAY", 1, 50), PT("INDEX", 2, 0, 60, 110), K("RATIO", 3, 0, 2, 15)}},
+    {"FM DRUM", DRS_MUT, 7, 8, 0, 0, 0, 7, 0.36f, {K("TUNE", 1, 0, 5200, 32767), K("DECAY", 3, 0, 21000, 32767), K("FM", 2, 0, 23500, 32767), K("NOISE", 4, 0, 800, 32767)}},
+    {"FM PERC", DRS_HORT, 18, 3, DRF_CONT, 0, 0, 7, 1.90f, {HTUNE(9), P7("DECAY", 1, 26), PT("INDEX", 2, 0, 84, 110), K("RATIO", 3, 0, 7, 15)}},
     /* stand-ins until Nick picks the final ones */
     {"GONG", DRS_HORT, 21, 5, DRF_CONT, 0, 0, 11, 1.29f, {HTUNE(-11), P7("DECAY", 1, 92), P7("MOD", 4, 126), P7("M FREQ", 5, 24)}},
     {"NOISE ZAP", DRS_HORT, 22, 4, DRF_CONT, 0, 0, 6, 1.11f, {HTUNE(24), PT("DECAY", 1, 0, 49, 110), P7("RAMP", 2, 35), PT("R DEC", 3, 0, 44, 107)}},

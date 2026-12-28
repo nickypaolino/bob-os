@@ -204,7 +204,7 @@ static uint8_t key_down[H1_NKEYS];
 static uint32_t btn_held;
 static uint32_t btn_ms[H1_NBTN];
 static uint8_t btn_fired[H1_NBTN];
-static uint8_t seq_used, seq_in, fx_from, fx_opened;
+static uint8_t seq_used, fx_from, fx_opened;
 
 static uint16_t pal[256];
 static uint8_t pal_key[5];
@@ -412,7 +412,7 @@ static int glo_tab_next(int pg)
 static APART void seq_page(int btn)
 {
     int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_FLTR : btn == H1_BTN_LFO ? PG_LFO :
-             btn == H1_BTN_GLO ? PG_GLO : PG_KEYS;
+             btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
     if (btn == H1_BTN_FX && page == PG_SPACE) { page = PG_HOME; open_page(PG_MFLT); return; }
     if (btn == H1_BTN_FX) {
         ui_seq_open_side(0);
@@ -429,9 +429,10 @@ static APART void seq_page(int btn)
         if (page == PG_FLTR) { page = PG_HOME; open_page(PG_ENV); return; }
         if (page == PG_ENV)  { page = PG_HOME; open_page(PG_FLTR); return; }
     }
-    if (ui_seq_away() && btn == H1_BTN_ARP) {
-        if (page == PG_KEYS) { page = PG_HOME; open_page(PG_ARP); return; }
-        if (page == PG_ARP)  { ui_seq_return(); page = PG_HOME; return; }
+    if (ui_seq_away() && btn == H1_BTN_ARP && page == PG_ARP) {
+        ui_seq_return();
+        page = PG_HOME;
+        return;
     }
     if (ui_seq_away() && btn == H1_BTN_LFO && page == PG_LFO) {
         TrackStrip *ts = active_strip();
@@ -782,7 +783,7 @@ SMALL void h1_button(int btn, int down)
         }
         if (btn == H1_BTN_FX) fx_opened = 0;
         if (btn == H1_BTN_SEQ) {
-            if (!seq_used && now - btn_ms[btn] < 550u && (btn_fired[btn] == 0 || btn_fired[btn] == 4)) {
+            if (!seq_used && now - btn_ms[btn] < 380u && (btn_fired[btn] == 0 || btn_fired[btn] == 4)) {
                 if (ui_seq_mode() == UISQ_NONE) {
                     ui_seq_toggle();
                     page = PG_HOME;
@@ -895,9 +896,15 @@ SMALL void h1_button(int btn, int down)
         int was = ui_seq_active(), was_away = ui_seq_away();
         int r = ui_seq_button(btn, down, btn_held);
         if (r) {
-            btn_fired[btn] = r == 4 ? 1 : 4;
+            btn_fired[btn] = (r == 4 || r == 5) ? 1 : 4;
             if ((btn_held & (1u << H1_BTN_SEQ)) && !(btn == H1_BTN_SEQ && r == 4))
                 btn_fired[H1_BTN_SEQ] = 4;
+            if (r == 5) {
+                sync_hand_from_track();
+                page = PG_HOME;
+                open_page(PG_KEYS);
+                return;
+            }
             if ((!was || was_away) && ui_seq_active()) page = PG_HOME;
             return;
         }
@@ -914,9 +921,13 @@ SMALL void h1_button(int btn, int down)
         ui_seq_open_side(1);
         page = PG_HOME;
         break;
-    case H1_BTN_SEL:                             /* Pure TRACKS toggle (V07 D1 / V08 Section 2.3) */
-        ui_seq_open_tracks(1);
-        page = PG_HOME;
+    case H1_BTN_SEL:                             /* 2-Pill TRACKS | KEYS toggle (SEL 1st = TRACKS, 2nd = KEYS, 3rd = exit) */
+        if (page == PG_KEYS) {
+            page = PG_HOME;
+        } else {
+            ui_seq_open_tracks(1);
+            page = PG_HOME;
+        }
         break;
     case H1_BTN_ENV:                             /* 2-Pill FLTR <-> AMP rotation (HOME exits) */
         if (page == PG_FLTR) { page = PG_HOME; open_page(PG_ENV); }
@@ -935,10 +946,9 @@ SMALL void h1_button(int btn, int down)
             open_page(PG_LFO);
         }
         break;
-    case H1_BTN_ARP:                             /* 2-Pill KEYS | ARP toggle (KEYS up front on 1st tap!) */
-        if (page == PG_KEYS) { page = PG_HOME; open_page(PG_ARP); }
-        else if (page == PG_ARP) page = PG_HOME;
-        else open_page(PG_KEYS);
+    case H1_BTN_ARP:                             /* Pure ARP toggle (Hold ARP in SEQ = FILL) */
+        if (page == PG_ARP) page = PG_HOME;
+        else open_page(PG_ARP);
         break;
     case H1_BTN_OCTDN:
         if ((btn_held & (1u << H1_BTN_EDIT)) && ui_seq_rec() >= 2 && ui_seq_live_undo()) {
@@ -997,7 +1007,7 @@ static APART void holds(void)
         col_v[0] = col_vv[0] = 0.0f;
     }
     if ((btn_held & (1u << H1_BTN_SEQ)) && !seq_used && btn_fired[H1_BTN_SEQ] != 1 &&
-        now >= btn_ms[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] >= 400u) {
+        now >= btn_ms[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] >= 380u) {
         btn_fired[H1_BTN_SEQ] = 1;
         seq_used = 1;
         if (ui_seq_open_tb3po())
@@ -1467,7 +1477,7 @@ static SMALL void draw_page(void)
     static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
     static const char *const SPACE_TABS[4] = {"PUMP", "MASTER", "VERB", "FILTER"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
-    static const char *const ARP_TABS[2]  = {"KEYS", "ARP"};
+    static const char *const SEL_TABS[2]  = {"TRACKS", "KEYS"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
     const PageDef *pd = &pages[page];
     const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
@@ -1503,14 +1513,14 @@ static SMALL void draw_page(void)
         ui_draw_pills(27.0f, SPACE_TABS, 4, page == PG_SPACE ? 2 : 3);
     } else if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
-    } else if (page == PG_ARP || page == PG_KEYS) {
-        if (page == PG_KEYS && st.chromatic) {
+    } else if (page == PG_KEYS) {
+        if (st.chromatic) {
             g_rect(158.0f, 5.0f, 78.0f, 16.0f, intro);
             g_mode(G_PAINT);
             g_text(197.0f, 8.0f, "CHRM ON", 10.5f, 1.5f, 0.0f, 1);
             g_mode(G_MAX);
         }
-        ui_draw_pills(27.0f, ARP_TABS, 2, page == PG_KEYS ? 0 : 1);
+        ui_draw_pills(27.0f, SEL_TABS, 2, 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
         if (page == PG_RESET && reset_pick == 3)
@@ -1722,7 +1732,6 @@ SMALL void ui_init(void)
     ui_seq_init();
     sync_hand_from_track();
     seq_used = 0;
-    seq_in = 0;
     reset_pick = 0;
 }
 
@@ -1926,7 +1935,8 @@ SMALL uint32_t h1_button_leds(void)
         if (page == PG_FX || page == PG_SPACE || page == PG_MFLT) m |= 1u << H1_BTN_FX;
         else if (page == PG_FLTR || page == PG_ENV) m |= 1u << H1_BTN_ENV;
         else if (page == PG_LFO) m |= 1u << H1_BTN_LFO;
-        else if (page == PG_ARP || page == PG_KEYS) m |= 1u << H1_BTN_ARP;
+        else if (page == PG_KEYS) m |= 1u << H1_BTN_SEL;
+        else if (page == PG_ARP) m |= 1u << H1_BTN_ARP;
         else if (is_glo_tab(page)) m |= 1u << H1_BTN_GLO;
     }
     if (st.ip[st.inst].arp[0] && (page == PG_ARP || vis.beat < 0.25f)) m |= 1u << H1_BTN_ARP;

@@ -86,9 +86,30 @@ SMALL const char *fm_bv_knob_name(int n, int i)
     return k == P_DET ? "DETUNE" : k == P_LRATE ? "RATE" : NM[i & 7];
 }
 int fm_bv_knob_of(int n, int what) { return what ? 4 : kpar(n, 3) == P_DEC ? 3 : -1; }
+#if !BV_EXACT
+/* Clean, warm, round bobOS analog & sub voicings (DRIVE=0 on clean/sub/Moog basses; distinct MOOG BASS vs WONDER BASS) */
+static const fmini_panel_t BOBOS_PANEL[13] = {
+    {{40, 24, 42, 0, 84,  0,   0}, { 0, 96,  24, 79},   0},   /* ROUND 808: clean deep 808 sub */
+    {{34,  8, 12, 0, 72, 60,   0}, {12, 77, 118, 65},   0},   /* DUB SUB: warm clean dub sub */
+    {{36, 13,  0, 0, 65,  0,   0}, { 0, 79,  90, 61},   0},   /* SUB SINE: pure sine sub */
+    {{44, 42, 50, 0, 70, 30,   0}, { 0, 75,  55, 64},   0},   /* RUBBER SUB: clean bouncy sub */
+    {{28, 18, 40, 0, 68, 22,   0}, { 0, 78,  82, 58},   0},   /* MOOG BASS: fat, warm, round Minimoog ladder (DRIVE=0) */
+    {{36, 30, 46, 0, 84, 32,   0}, { 0, 80, 114, 66},   0},   /* MINI BASS: clean 3-osc classic Mini */
+    {{32, 58, 78, 0, 72, 30,   0}, { 0, 82,  76, 52},   0},   /* WONDER BASS: snappy vocal Stevie-Wonder funk envelope */
+    {{56, 34, 24, 0, 72, 60,   0}, { 9, 75, 115, 62}, 127},   /* FUZZ BASS: full fuzz grit */
+    {{38, 46, 62, 0, 68,  0,   0}, { 0, 72,  24, 50},  12},   /* SEQ BASS: tight punchy Moroder 16th bass */
+    {{46, 43, 47, 0, 75, 30,   0}, { 8, 79,  70, 65},  45},   /* TUBE BASS: warm driven tube bass */
+    {{54, 38, 60, 0, 65,  0,   0}, { 0, 70,   0, 57},   0},   /* MINI PLUCK: clean analog pluck */
+    {{43, 32, 19, 0, 84, 60,  30}, {24, 81, 120, 77},  45},   /* MINI REESE: thick detuned reese */
+    {{42, 65, 12, 0, 72, 60, 110}, {15, 77, 118, 68},  55},   /* MINI WOBBLE: LFO wobble */
+};
+#define PANEL_OF(n) (&BOBOS_PANEL[n])
+#else
+#define PANEL_OF(n) (&FMINI_PANEL[n])
+#endif
 SMALL static int own(int n, int k)               /* the patch's own value of parameter k */
 {
-    const fmini_panel_t *x = &FMINI_PANEL[n];
+    const fmini_panel_t *x = PANEL_OF(n);
     return k <= P_E6 ? x->e[k] : k <= P_REL ? x->env[k - P_ATK] : k == P_DIST ? x->dist : k == P_LRATE ? (n == BV_WOBBLE ? 70 : 31) : k == P_DET ? FMINI_PATCH[n][FG_DC2L] : 0;
 }
 SMALL int fm_bv_def(int n, int i) { return (own(n, kpar(n, i)) * 200 + 127) / 254; }

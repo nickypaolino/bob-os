@@ -5,6 +5,7 @@
  * slides and accents, and copies his output. One voice a track; its state is the track's (drums.h). */
 #include "drums.h"
 #include "bass_voice.h"
+#include "seq.h"
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wshadow"
@@ -39,8 +40,8 @@ static const uint8_t DRV[3] = {BASS303_DRV_RAT, BASS303_DRV_SOFT, BASS303_DRV_OF
  * Optimist's presets (w0ts/optimist 209c1f7, engines/acid/eng_acid.c, GPL-3.0-only). ACID to SQUELCH: X0X's own test
  * settings (tools/drive_line.h, GPL-3.0-only). The first three: bobOS's */
 static const struct { const char *name; uint8_t of, k[8]; } PRE[BASS_NPRE] = {
-    {"303 ROUND ACID", 2, {30, 20, 30, 40, 79, 6, 17, 87}},
-    {"303 SUB ACID",   3, {22, 10, 20, 30, 79, 6, 17, 87}},
+    {"303 ROUND ACID", 2, {30, 20, 30, 40, 79, 6, 17,  0}},
+    {"303 SUB ACID",   3, {22, 10, 20, 30, 79, 6, 17,  0}},
     {"303 OPEN RAT",   0, {60, 35, 40, 60, 79, 6, 17, 87}},
     {"303 ACID SQR",   3, {24, 71, 47, 31, 55, 6, 17,  0}},
     {"303 ACID RAGE",  2, {43, 91, 71, 47, 79, 6, 24, 55}},
@@ -51,7 +52,7 @@ static const struct { const char *name; uint8_t of, k[8]; } PRE[BASS_NPRE] = {
     {"303 SQUELCH",    2, {55, 95, 87, 23, 87, 6, 17,  0}},
 };
 static const f32 PRE_G[BASS_NPRE][2] H1_HOT = {
-    {5.08f, 2.97f}, {4.38f, 3.13f}, {5.21f, 2.58f}, {7.96f, 3.24f}, {4.24f, 2.30f},
+    {5.08f, 3.02f}, {5.25f, 3.13f}, {5.21f, 2.58f}, {7.96f, 3.24f}, {4.24f, 2.30f},
     {5.18f, 2.84f}, {7.57f, 3.10f}, {7.88f, 3.22f}, {5.85f, 3.11f}, {5.07f, 2.65f},
 };
 int bass_303_of(int algo) { return algo < BASS_N303 ? algo : PRE[(algo - BASS_PRE0) % BASS_NPRE].of; }
@@ -110,8 +111,8 @@ void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 /* Non-303 basses (FMini-1 0..12, Bigorna 13..16, Mini-Tone 17..20): whose state it is, and per-preset level */
 static const DrumAlgo bv_mark = {.name = "BVOX", .gain = 1.0f};
 static const f32 BG[BV_N] H1_HOT = {
-    2.22f, 1.60f, 1.41f, 2.64f, 2.10f, 1.76f, 2.79f, 1.53f, 2.91f, 2.51f, 3.15f, 1.23f, 1.44f,
-    5.27f, 4.80f, 6.31f, 5.77f, 3.58f, 3.90f, 2.20f, 4.43f,
+    1.66f, 1.58f, 1.41f, 1.89f, 1.28f, 1.27f, 2.75f, 1.53f, 2.91f, 2.51f, 3.15f, 1.38f, 1.66f,
+    5.27f, 4.80f, 6.31f, 5.77f, 3.58f, 3.90f, 1.74f, 3.69f,
 };
 int bass_core0(int t, int algo)
 {
@@ -140,7 +141,9 @@ void bass_open(int t, int ringing, int algo)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
     if (BASS_IS_303(algo)) { b303_open(t, ringing); return; }
-    if (dr_take(t, &bv_mark, ringing) || !bass_same(t, algo)) bv_open(dr_state(t), BASS_VOX_IDX(algo));
+    if (dr_take(t, &bv_mark, ringing) || !bass_same(t, algo) ||
+        (!ringing && seq_live_pat(seq_cur_pat())->trk[t & 7].algo != (uint8_t)algo))
+        bv_open(dr_state(t), BASS_VOX_IDX(algo));
 }
 void bass_hit(int t, int note, int vel, int slide, int algo)
 {

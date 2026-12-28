@@ -246,13 +246,13 @@ int main(int argc, char **argv)
     CHECK(seq_live_pat(0)->trk[4].strip.lfo_mode == LFO_TRIG, "LFO tap 2 cycles FREE -> TRIG");
     if (outdir) { snprintf(path, sizeof path, "%s/v08_lfo.ppm", outdir); dump_ppm(path); }
 
-    /* 7. KEYS | ARP 2-pill (KEYS up front!) + Pure SEL TRACKS toggle + bounded machine swap */
+    /* 7. Pure ARP toggle + SEL 2-pill TRACKS | KEYS (SEL 1st = TRACKS, 2nd = KEYS, 3rd = HOME) + bounded machine swap */
     tap_btn(H1_BTN_ARP);
-    CHECK(h1_page() == PG_KEYS, "ARP tap 1 opens PG_KEYS up front");
+    CHECK(h1_page() == PG_ARP, "ARP tap 1 opens PG_ARP directly");
     tap_btn(H1_BTN_ARP);
-    CHECK(h1_page() == PG_ARP, "ARP tap 2 opens PG_ARP");
+    CHECK(h1_page() == PG_HOME, "ARP tap 2 returns to HOME");
     tap_btn(H1_BTN_SEL);
-    CHECK(ui_seq_mode() == UISQ_TRACKS, "SEL opens TRACKS directly");
+    CHECK(ui_seq_mode() == UISQ_TRACKS, "SEL tap 1 opens TRACKS directly");
     /* Swap machine across all 9 universal machines without infinite loop! */
     tap_key(BK[4]); h1_button(H1_BTN_EDIT, 1); step_ms(32);
     {
@@ -263,7 +263,9 @@ int main(int argc, char **argv)
     h1_button(H1_BTN_EDIT, 0); step_ms(32);
     CHECK(seq_live_pat(0)->trk[4].inst < NINST, "TRACKS EDIT+PRESETS cycles all 9 universal machines cleanly");
     tap_btn(H1_BTN_SEL);
-    CHECK(ui_seq_mode() == UISQ_NONE, "SEL tap 2 returns cleanly to HOME (no 3-state KEYS detour)");
+    CHECK(ui_seq_mode() == UISQ_NONE && h1_page() == PG_KEYS, "SEL tap 2 opens PG_KEYS (TRACKS | KEYS)");
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_seq_mode() == UISQ_NONE && h1_page() == PG_HOME, "SEL tap 3 returns cleanly to HOME");
 
     /* 8. Ironclad UI Law: returning to SEQ from EVERY page ALWAYS lands on UISQ_GRID! */
     /* 8a. From FLTR opened while on HOME */

@@ -871,6 +871,19 @@ static void voice_on_part(int note, int part, int seq, int vel, int trk_id, int 
     v->r1 = rng_f(&eng_rng);
     v->r2 = rng_f(&eng_rng);
 
+    {
+        int had_trk_v = 0;
+        for (j = 0; j < NVOICE; j++)
+            if (j != v->idx && voices[j].stage && (voices[j].trk & 7u) == (uint8_t)t) { had_trk_v = 1; break; }
+        if (!had_trk_v) {
+            const TrackStrip *ts0 = &trk_pat()->trk[t].strip;
+            for (j = 0; j < 4; j++) trun[t].src_s[j] = (f32)ts0->src[j] * 0.01f;
+            trun[t].cut_s  = (f32)ts0->flt[0] * 0.01f;
+            trun[t].res_s  = (f32)ts0->flt[1] * 0.01f;
+            trun[t].fenv_s = ((f32)ts0->flt[2] - 50.0f) * 0.02f;
+            trun[t].drv_s  = (f32)ts0->amp[3] * 0.01f;
+        }
+    }
     H1_FAR(track_touch)(t, &trk_pat()->trk[t], (f32)iclamp(st.glo[0], 40, 240));
     {
         Blk nb = trun[t].b;
@@ -1882,8 +1895,8 @@ static H1_RAM_DSP void voice_block(int i)
             }
             break;
         default:
-            v->env -= v->env * (sq_drum_cut[i] ? maxf(j->kr, 0.55f) : (fast_rel ? maxf(j->kr, 0.30f) : j->kr)) + 0.00002f;
-            if (v->env <= (fast_rel ? 0.004f : 0.0003f))
+            v->env -= v->env * (sq_drum_cut[i] ? maxf(j->kr, 0.55f) : (fast_rel ? maxf(j->kr, 0.085f) : j->kr)) + 0.00002f;
+            if (v->env <= (fast_rel ? 0.002f : 0.0003f))
                 v->env = 0.0f;
             break;
         }
@@ -2517,11 +2530,11 @@ static void block(f32 *L, f32 *R)
         H1_FAR(track_touch)(i, &tp->trk[i], bpm);
     blk = trun[st.active_trk & 7u].b;
 
-    /* Proactive CPU guard check */
+    /* Proactive CPU guard check (only engage gentle fast_rel right below SHED_AT so normal 75-84% grooves never chop tails) */
     {
         int nact = 0;
         for (i = 0; i < NVOICE; i++) nact += voices[i].stage != 0;
-        fast_rel = (nact > vcap) || (load_s > 82.0f);
+        fast_rel = (nact > vcap) || (load_s > 85.5f);
     }
 
     dr_block_begin(CTRL);

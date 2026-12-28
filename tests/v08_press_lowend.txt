@@ -12,7 +12,7 @@
 2I SEQ REC ?rec:2 FX PLAY SEQ ?stop ?rec:0
 3A HOME BK5 BK11 ?chrm:1 ?stop
 3B TWO:3,6
-3C BK8 ARP ARP K1+1 ?arp:1 PLAY WAIT:1000 ?play:D ?hears:8
+3C BK8 ARP K1+1 ?arp:1 PLAY WAIT:1000 ?play:D ?hears:8
 3D PRESS:3,5,7 WAIT:4000 ?loud LIFT:3,5,7 WAIT:4000 ?hears:8 ?play:D
 3E K1<OFF ?arp:0 HOME BK11 ?chrmoff PLAY ?stop
 4A VOL:0 ?stop HP SEQ SEQ ?mode:5 W3 PLAY WAIT:3000 ?play:C VOL:350 ?loud

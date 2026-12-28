@@ -210,8 +210,8 @@ static void sheet(void)
     btn(H1_BTN_HOME); btn(H1_BTN_GLO); btn(H1_BTN_GLO); h1_encoder(H1_ENC_K2, -1); btn(H1_BTN_HOME); wait_ms(3000);
     CHECK(level_now(500) < 2e-4, "sheet 3E: HOLD OFF ends the note");
     /* 4 CHRM, sampler */
-    key(BK[5]); btn(H1_BTN_ARP);
-    CHECK(ui_page() == PG_KEYS, "sheet 4A: ARP once is KEYS");
+    key(BK[5]); btn(H1_BTN_SEL); btn(H1_BTN_SEL);
+    CHECK(ui_page() == PG_KEYS, "sheet 4A: SEL twice is KEYS");
     key(BK[10]); btn(H1_BTN_HOME);
     CHECK(st.chromatic == 1, "sheet 4A: CHRM ON");
     h1_key(BK[0], 1); a = level_now(200); h1_key(BK[0], 0); wait_ms(1500);

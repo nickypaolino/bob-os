@@ -135,7 +135,7 @@ int main(void)
         CHECK(on_mask(0xFF) == 0xFF && ui_seq_mode() == UISQ_TRACKS, "SEL, T%d: they mute nothing", TR[pg] + 1);
     }
     start(0); btn(H1_BTN_PLAY); heard(3000); btn(H1_BTN_HOME); btn(H1_BTN_SEL); key(BK[4]);     /* a key held while SEL closes, or another track is picked */
-    dn(0); btn(H1_BTN_SEL); up(0); heard(600); CHECK(note_of(4) == -1, "held out of SEL, a note ends with its key");
+    dn(0); btn(H1_BTN_SEL); btn(H1_BTN_SEL); up(0); heard(600); CHECK(note_of(4) == -1, "held out of SEL, a note ends with its key");
     btn(H1_BTN_SEL); dn(0); key(BK[5]); up(0); heard(600); CHECK(note_of(4) == -1 && note_of(5) == -1, "and when another track is picked");
     h1_button(H1_BTN_EDIT, 1); heard(60); dn(2); up(2); h1_button(H1_BTN_EDIT, 0); heard(300);
     CHECK(ui_seq_mode() == UISQ_TRACKS, "EDIT + a white key is an accent on SEL and opens nothing");

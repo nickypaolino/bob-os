@@ -268,15 +268,16 @@ int main(void)
 
         /* Live bass preset cue in top-right header updates on ALGORITHM turn with zero toast */
         {
-            uint8_t fb_before[FB_W * 24];
+            uint8_t fb_before[FB_W * 24], prev_algo = seq_live_pat(1)->trk[4].algo;
             int hdr_diff = 0;
             memcpy(fb_before, g_fb, sizeof(fb_before));
-            h1_encoder(H1_ENC_ALGO, 1); /* 303 SAW RAT -> 303 SQR RAT */
+            h1_encoder(H1_ENC_ALGO, 1);
             step_ms(30);
             for (i = 0; i < (int)sizeof(fb_before); i++) hdr_diff += fb_before[i] != g_fb[i];
-            CHECK(seq_live_pat(1)->trk[4].algo == 1u && hdr_diff > 20 && h1_toast_now()[0] == 0,
+            CHECK(seq_live_pat(1)->trk[4].algo == (uint8_t)((prev_algo + 1u) % NALGOS(MACH_BASS)) &&
+                  hdr_diff > 20 && h1_toast_now()[0] == 0,
                   "Turning ALGORITHM inside TB-3PO updates header preset name live (%d px changed) with zero toast", hdr_diff);
-            h1_encoder(H1_ENC_ALGO, -1); /* back to 303 SAW RAT */
+            h1_encoder(H1_ENC_ALGO, -1);
             step_ms(30);
         }
 
@@ -376,11 +377,18 @@ int main(void)
               hash_trk_steps(seq_live_pat(1), 4) == mut_hash,
               "Song v22 round-trips TB-3PO seed, scale, STYLE=FUNK, mutate_bars, and steps");
 
-        /* Sprint 9: KEYS up front on ARP tap 1, ALGO changes preset (not CHRM!), and syncs TB-3PO ROOT/SCALE */
+        /* Sprint 10: KEYS on SEL 2nd press (TRACKS | KEYS), ARP pure on ARP, ALGO changes preset, and syncs TB-3PO ROOT/SCALE */
         tap_b(H1_BTN_HOME);
         tap_k(BK[7]); /* T8 JUNO */
         tap_b(H1_BTN_ARP);
-        CHECK(ui_page() == PG_KEYS && !st.chromatic && st.active_trk == 7u, "1st ARP tap opens PG_KEYS up front");
+        CHECK(ui_page() == PG_ARP, "ARP tap 1 opens pure PG_ARP");
+        tap_b(H1_BTN_ARP);
+        CHECK(ui_page() == PG_HOME, "ARP tap 2 returns to PG_HOME");
+        tap_b(H1_BTN_SEL);
+        CHECK(ui_seq_mode() == UISQ_TRACKS, "SEL tap 1 opens TRACKS");
+        tap_b(H1_BTN_SEL);
+        CHECK(ui_page() == PG_KEYS && ui_seq_mode() == UISQ_NONE && !st.chromatic && st.active_trk == 7u,
+              "SEL tap 2 opens PG_KEYS (TRACKS | KEYS)");
         {
             uint8_t p_cur = (uint8_t)ui_seq_pat();
             uint8_t was_algo = seq_live_pat(p_cur)->trk[7].algo;
@@ -395,7 +403,93 @@ int main(void)
         CHECK(seq_tb3po_get(ui_seq_pat(), 4)->root == 5u && seq_tb3po_get(ui_seq_pat(), 4)->scale == 0u,
               "Changing global KEYS ROOT/SCALE syncs TB-3PO ROOT=F SCALE=MIN");
 
-        /* Sprint 9: 1-tap LIVE REC on HOME records full 3-note chord + live CUTOFF P-lock + Accent + Undo! */
+        /* Sprint 10: TB-3PO bass-register anchor keeps F..B roots in deep chest-hitting bass register (F1..E2) */
+        {
+            SeqPat *epb = seq_edit_pat(0);
+            SeqTb3po cfgb = *seq_tb3po_get(0, 4);
+            int max_n = 0, min_n = 127;
+            cfgb.root = 11u; /* B */
+            cfgb.scale = 0u;
+            cfgb.oct_range = 1u;
+            cfgb.base_oct = 1u;
+            cfgb.density = 100u;
+            seq_tb3po_set_cfg(0, 4, &cfgb, 0u);
+            seq_tb3po_generate(epb, 0, 4);
+            for (s = 0; s < 16; s++) {
+                const SeqStep *bs = seq_step_get(epb, 4, (uint8_t)s);
+                if (bs && bs->notes[0]) {
+                    int mn = (int)bs->notes[0] - 1;
+                    if (mn < min_n) min_n = mn;
+                    if (mn > max_n) max_n = mn;
+                }
+            }
+            CHECK(min_n >= 28 && max_n <= 47, "TB-3PO anchors high roots (F..B) in true bass register (F1..B2)");
+        }
+
+        /* Sprint 10: PATTERNS K1..K2 BARS (1B..4B) & TRK LEN + Hold EDIT unlocked during LIVE REC + LIVE REC Overdub */
+        tap_b(H1_BTN_HOME);
+        tap_b(H1_BTN_SEQ);
+        tap_b(H1_BTN_SEQ);
+        CHECK(ui_seq_mode() == UISQ_CHAIN, "2nd SEQ tap opens PATTERNS");
+        tap_k(WK[0]); /* Pattern A */
+        h1_encoder(H1_ENC_K1, 1); /* 1B -> 2B (32 steps) */
+        step_ms(20);
+        CHECK(seq_live_pat(0)->mlen == 32u && seq_live_pat(0)->trk[7].len == 32u,
+              "PATTERNS K1 (BARS) expands pattern & 16-step tracks cleanly from 1B (16) to 2B (32)");
+        h1_encoder(H1_ENC_K1, -1); /* 2B -> 1B (16 steps) */
+        h1_encoder(H1_ENC_K2, 8);  /* TRK LEN 16 -> 24 -> auto-grows mlen to 24! */
+        step_ms(20);
+        CHECK(seq_live_pat(0)->trk[7].len == 24u && seq_live_pat(0)->mlen >= 24u,
+              "PATTERNS K2 (TRK LEN) adjusts active track length and auto-grows pattern mlen");
+        h1_encoder(H1_ENC_K1, -1); /* reset to 1B (16) */
+        step_ms(20);
+
+        /* Seed an existing base note on T8 (JUNO) across steps 0..15, then LIVE REC Overdub a new harmony note! */
+        {
+            SeqPat *epo = seq_edit_pat(0);
+            seq_track_set_inst(epo, 7, MACH_JUNO, 0);
+            epo->mlen = 16u;
+            epo->trk[7].len = 16u;
+            for (s = 0; s < 16; s++) {
+                SeqStep *st0 = seq_step_get_mut(epo, 7, (uint8_t)s);
+                st0->flags = SQF_NOTE;
+                st0->notes[0] = 49u; /* C3 + 1 */
+                st0->notes[1] = st0->notes[2] = st0->notes[3] = 0u;
+                st0->vel = 96u;
+                st0->len = 4u;
+            }
+            seq_commit_pat(0);
+        }
+        tap_b(H1_BTN_SEQ); /* PATTERNS -> SEQ GRID */
+        tap_k(BK[7]);      /* T8 JUNO */
+        tap_b(H1_BTN_PLAY);
+        step_ms(60);
+        tap_b(H1_BTN_REC);
+        CHECK(ui_seq_rec() == 2 && ui_seq_mode() == UISQ_GRID, "LIVE REC armed on SEQ GRID");
+        /* Hold EDIT + K1 during LIVE REC adjusts track LEN without locking out! */
+        h1_button(H1_BTN_EDIT, 1); step_ms(20);
+        h1_encoder(H1_ENC_K1, 16); step_ms(20);
+        h1_button(H1_BTN_EDIT, 0); step_ms(20);
+        CHECK(seq_live_pat(0)->trk[7].len == 32u && seq_live_pat(0)->mlen >= 32u,
+              "Hold EDIT + K1 on SEQ GRID works during LIVE REC and auto-grows mlen to 2 bars");
+        /* Overdub a higher note on SEQ GRID and verify original C3 (49u) is preserved alongside new note! */
+        h1_key(WK[4], 1);
+        step_ms(180);
+        h1_key(WK[4], 0);
+        step_ms(40);
+        {
+            const SeqPat *lpo = seq_live_pat(0);
+            int overdub_ok = 0;
+            for (s = 0; s < 16; s++) {
+                const SeqStep *sto = seq_step_get(lpo, 7, (uint8_t)s);
+                if (sto && sto->notes[0] == 49u && sto->notes[1] != 0u) overdub_ok = 1;
+            }
+            CHECK(overdub_ok, "LIVE REC Overdub on SEQ GRID merges new melody/chord notes without deleting existing step notes");
+        }
+        tap_b(H1_BTN_PLAY);
+        tap_b(H1_BTN_SEQ); tap_k(WK[1]); /* restore Pattern B for subsequent HOME test */
+
+        /* Sprint 9/10: 1-tap LIVE REC on HOME records full 3-note chord + live CUTOFF P-lock + STOP disarms! */
         tap_b(H1_BTN_HOME);
         tap_b(H1_BTN_PLAY);
         step_ms(120);

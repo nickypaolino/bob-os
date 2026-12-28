@@ -106,8 +106,8 @@ typedef struct { int16_t e[8]; uint8_t env[4], fenv, dist; } mt_pre_t;
 static const mt_pre_t MT_PRE[4] = {
     {{1, 0, 0, 0, 1, 14, 70, 0},     {0, 60, 60, 30},  60, 10}, /* SID: SAW BASS */
     {{1, 25, 30, 20, 95, 40, 0, 64}, {0, 70, 127, 30},  0,  0}, /* TB303: WARM SUB */
-    {{0, -12, 127, 127, 4, 0, 0, 20},{0, 64, 127, 25},  0, 10}, /* DUALVCO: SAW+SINE BASS */
-    {{2, 64, 0, 0, 2, 64, -12, 6},   {0, 60, 100, 25},  0, 10}, /* ANALOG4: SAW BASS */
+    {{0, -12, 127, 127, 4, 0, 0, 20},{0, 64, 127, 25},  0,  0}, /* DUALVCO: SAW+SINE BASS */
+    {{2, 64, 0, 0, 2, 64, -12, 6},   {0, 60, 100, 25},  0,  0}, /* ANALOG4: SAW BASS */
 };
 /* ANALOG4 SAW BASS extended operator slots (eng_ana4.c A4_X[0]) */
 static const int8_t MT_A4_X[21] = {0, 55, 30, 30, 127, 100, 0, 0, 127, 0, 0, 0, 70, 9, 100, 10, 0, 127, 0, 127, 0};
