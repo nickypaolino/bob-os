@@ -28,14 +28,14 @@ void app_tick(void);
  * 0x98000..0xA7FFF. That is in the data area, clear of the app (below 0x93000), the loop's ring (0xC8000 up), the
  * panel's calibration and the loop. The app's own build has no resources or samples there. [HW-UNPROVEN that no other
  * firmware the unit is given keeps something there: another one may also overwrite the songs.] */
-#define SEQ_STORE_LO 0x98000u
+#define SEQ_STORE_LO 0xA4000u
 #define SEQ_STORE_N 16u
 #define SEQ_STORE_HI (SEQ_STORE_LO + SEQ_STORE_N * 0x2000u)
-#define BLE_STORE_ADDR 0xB8000u
+#define BLE_STORE_ADDR 0xC4000u
 enum { OBJ_STATE, OBJ_PANEL, OBJ_LOOP, OBJ_SEQ, OBJ_BLE = OBJ_SEQ + SEQ_STORE_N, OBJ_NOBJ };
 #define APP_STORE_MAP {0xFC000u, 0xDC000u, 0xDE000u, \
-                       0x98000u, 0x9A000u, 0x9C000u, 0x9E000u, 0xA0000u, 0xA2000u, 0xA4000u, 0xA6000u, \
-                       0xA8000u, 0xAA000u, 0xAC000u, 0xAE000u, 0xB0000u, 0xB2000u, 0xB4000u, 0xB6000u, \
+                       0xA4000u, 0xA6000u, 0xA8000u, 0xAA000u, 0xAC000u, 0xAE000u, 0xB0000u, 0xB2000u, \
+                       0xB4000u, 0xB6000u, 0xB8000u, 0xBA000u, 0xBC000u, 0xBE000u, 0xC0000u, 0xC2000u, \
                        BLE_STORE_ADDR}
 
 int app_ble_at_boot(void);
