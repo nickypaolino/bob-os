@@ -38,7 +38,6 @@ typedef struct AdpcmEntry {
 
 typedef struct ScwEntry {
     char    name[12];                    /* inline uppercase name (100% .rodata) */
-    uint8_t wave[SMP_WAVE_COLS];         /* 48-col peak envelope for OLED waveform */
 } ScwEntry;
 
 extern const AdpcmEntry adpcm_rom_tab[1];

@@ -7,6 +7,7 @@
 #include "gfx.h"
 #include "machine.h"
 #include "adpcm_rom.h"
+#define H1_TSIN_BV 1                             /* tsin() shares SRAM bv_sine[1025] (+8,196 B SRAM) */
 
 #define NVOICE 16                /* unified 16-voice pool across all 8 tracks (T1..T8) w/ 8-voice per-track cap */
 #define NINST  MACH_COUNT        /* 11 machines */
@@ -88,16 +89,20 @@ typedef struct VJob {
     f32 flt_cut, flt_reso, flt_env_amt, drive;
     uint8_t flt_type;
     uint8_t cut_q[4];            /* fit_cut */
+#if ADPCM_COUNT > 0
     uint8_t adpcm_avail;         /* prefetched ADPCM nibbles in adpcm[] */
     uint8_t adpcm_loop_at;       /* nibble index where loop wraps (0xFF = none in this block) */
     uint8_t adpcm_loop_idx;      /* IMA step index at loop wrap */
     int16_t adpcm_loop_pred;     /* IMA predictor at loop wrap */
     uint8_t dtsmp_loop_req;      /* unsmoothed integer LEN == 100 loop request (zero slew race) */
     uint8_t dtsmp_full_req;      /* unsmoothed integer LEN == 99 full one-shot request */
+#endif
     uint8_t fast_atk;            /* 1 = one-shot drum ATK==0: instant full level w/ 12-sample de-click ramp */
     uint8_t drum;                /* 1 = a drum: starts as its source does, no ramp; 2 = the 303, 3 = the JUNO: their own envelope */
     uint32_t adpcm_inc;          /* Q16 sample increment for this CTRL block */
+#if ADPCM_COUNT > 0
     uint8_t adpcm[ADPCM_PREFETCH_BYTES];
+#endif
 } VJob;
 
 /* ---- saved parameters ----------------------------------------------------------------- */

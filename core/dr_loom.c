@@ -2,6 +2,7 @@
 #include "drums.h"
 #include "../third_party/x0x/fastmath.h"
 #include "../third_party/loom/digisophie.c"
+#define LOOM_NO_TAMB 1
 #define noise lm_noise
 #define start lm_start
 #include "../third_party/loom/loom_drum.h"

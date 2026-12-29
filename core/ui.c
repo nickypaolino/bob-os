@@ -8,6 +8,9 @@
  *  - Spacious 5-pill GLO header: SYS | PLAY | MIDI | SET | RST (3.0 s SAVE hold on ALL RESET)
  *  - Pure SEL = TRACKS toggle; strict silkscreen legends only; zero unsupported glyphs. */
 #include "internal.h"
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+#endif
 #include "seq.h"
 #include "ui_seq.h"
 #include "drums.h"
@@ -2163,3 +2166,6 @@ SMALL uint32_t h1_button_leds(void)
 SMALL int h1_state_dirty(void) { return dirty && now - dirty_ms > 1500u; }
 SMALL int h1_state_asked(void) { return save_asked; }
 SMALL void h1_state_saved(void) { dirty = save_asked = 0; }
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute pop
+#endif

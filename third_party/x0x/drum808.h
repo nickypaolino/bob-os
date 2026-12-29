@@ -175,11 +175,15 @@ struct drum808 {
     uint8_t pot[D8S_NUM][D8P_NUM];
     uint8_t sw[D8_NUM];               /* LT/MT/HT tom|conga, RS rim|clave, CP clap|maracas */
     uint8_t kpot[3];                  /* kit: level, accent, choke */
+#ifndef BOBOS_TRIM_808
     uint8_t tpan[D8_NUM];             /* X0X: each track's pan pot (a track, not a sound: tom / conga share it) */
     float pan_l[D8_NUM], pan_r[D8_NUM];
     float pan_lc[D8_NUM], pan_rc[D8_NUM], pan_dl[D8_NUM], pan_dr[D8_NUM];   /* gliding: now, per sample */
+#endif
     float potv[D8S_NUM][D8P_NUM];     /* engineering values of pot[] */
+#ifndef BOBOS_TRIM_808
     d8_shp_t shp[D8S_NUM];
+#endif
     float vol, vel_depth;
     int32_t choke;
 

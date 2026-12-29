@@ -267,7 +267,7 @@ int app_ble_at_boot(void) { return h1_midi_ble_boot(); }
 static void ble_ctrl(int on) { plat_ble_enable(on); }
 
 typedef char songs_in_the_data_area[SEQ_STORE_LO >= PLAT_DATA_LO && SEQ_STORE_HI <= 0xDC000u ? 1 : -1];
-typedef char ble_store_clear_of_songs_and_loop[BLE_STORE_ADDR >= SEQ_STORE_HI && BLE_STORE_ADDR + 0x2000u <= 0xC8000u ? 1 : -1];
+typedef char ble_store_clear_of_songs_and_panel[BLE_STORE_ADDR >= SEQ_STORE_HI && BLE_STORE_ADDR + 0x2000u <= 0xDC000u ? 1 : -1];
 typedef char a_store_object_each[SEQ_STORE_N == SQ_STORE_OBJS ? 1 : -1];
 typedef char a_song_part_fits_the_buffer[PLAT_STORE_MAX / 4 * 4 >= SQ_PART_MAX ? 1 : -1];
 

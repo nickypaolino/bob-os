@@ -15,9 +15,9 @@ ram_layout = "packed"
 # Reclaim ~8 KB zero-wait SRAM from main stack and -Oz unity Flash headroom
 main_stack = 16384
 unity_opt = "z"
-# Extend app Flash ceiling to 0xA4000 (+52 KB over 0x97000 for own BLE MIDI stack; SEQ_STORE_LO = 0xA4000u, OBJ_BLE = 0xC4000u < 0xC8000u)
-app_end = 0xA4000
-app_clear_end = 0xC6000
+# Extend app Flash ceiling to 0xBA000 (+88 KB over 0xA4000; SEQ_STORE 0xBA000..0xD9FFF, OBJ_BLE 0xDA000..0xDBFFF < 0xDC000 OBJ_PANEL)
+app_end = 0xBA000
+app_clear_end = 0xDC000
 # app/hw/panel.h asks the panel's SPI whether a transfer is done (the BSP can only wait for it): the one
 # place h1 reads a register, kept apart so the build's register check holds for the rest of the app
 vendored = ["hw/"]

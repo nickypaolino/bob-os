@@ -4,6 +4,9 @@
  * on every sound's default (its spectrum at 26 places of the knob; 0.7 of that, 0.3 of a straight line). The ends stay: 0,
  * CUTOFF 100 (open) and DEC INF. tests/v08_fit.c. */
 #include "drums.h"
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+#endif
 
 static const Fit SMP[] = {
     {{16, 31, 47, 100}, {20, 38, 55, 82}},  /* SCW SINE */
@@ -173,3 +176,6 @@ f32 fit_atk(int v)
     static const uint8_t Q[4] = {48, 66, 83, 100};
     return fit4(Q, (f32)v * 0.04f);
 }
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute pop
+#endif

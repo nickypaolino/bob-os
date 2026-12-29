@@ -29,11 +29,11 @@ typedef struct JunoTrk {
 } JunoTrk;
 typedef struct JunoSet { uint8_t hpf, chorus, level, lfo_rate, lfo_delay; } JunoSet;
 
-static fm106_voice_t jv[NVOICE] H1_POOL;
-static fm106_panel_t jp[NVOICE];
-static kr106_variance_t jvar[NVOICE];
-static int16_t jlfo[NTRK][CTRL];
-static JunoTrk jt[NTRK] H1_POOL, jx H1_POOL;
+static fm106_voice_t jv[JUNO_VSLOTS] H1_POOL;
+static fm106_panel_t jp[JUNO_VSLOTS];
+static kr106_variance_t jvar[JUNO_VSLOTS];
+static int16_t jlfo[JUNO_BUS_SLOTS][CTRL];
+static JunoTrk jt[JUNO_BUS_SLOTS] H1_POOL, jx H1_POOL;
 static JunoSet js[NTRK];                         /* the track's settings; js_hpf, js_ch, js_vca: what the bus has now */
 static uint8_t js_hpf[NTRK], js_ch[NTRK], jquiet[NTRK];
 static f32 js_vca[NTRK], jtail[NTRK];
@@ -41,11 +41,89 @@ static f32 js_vca[NTRK], jtail[NTRK];
 static uint8_t jx_n, jx_t;
 static uint32_t jl_ph[NTRK], jl_t[NTRK];
 static uint8_t jkeys[NTRK];                      /* a key is down on the track: its LFO's delay runs */
-static JunoKnobs jk_was[NVOICE];                 /* what a voice's panel was last set from */
-static uint16_t jk_id[NVOICE];
-static uint8_t jkr, jrange[NVOICE];            /* the oscillator; a voice's DCO range */
+static JunoKnobs jk_was[JUNO_VSLOTS];            /* what a voice's panel was last set from */
+static uint16_t jk_id[JUNO_VSLOTS];
+static uint8_t jkr, jrange[JUNO_VSLOTS];         /* the oscillator; a voice's DCO range */
+static uint8_t jv_slot[NVOICE], jv_owner[JUNO_VSLOTS], jv_rr;
+static uint8_t jb_slot[NTRK], jb_owner[JUNO_BUS_SLOTS], jb_rr;
 static f32 jtune = 1.0f;
 uint8_t juno_human = 1;                          /* 0: all voices the same (tests/juno) */
+
+H1_INL int jv_acquire(int slot)
+{
+    int k;
+    uint8_t s;
+    if ((uint32_t)slot >= NVOICE) return 0;
+    s = jv_slot[slot];
+    if (s < JUNO_VSLOTS) return (int)s;
+    for (k = 0; k < JUNO_VSLOTS; k++) {
+        uint8_t cand = (uint8_t)((jv_rr + (uint8_t)k) % JUNO_VSLOTS);
+        if (jv_owner[cand] == 0xFFu) {
+            jv_rr = (uint8_t)((cand + 1u) % JUNO_VSLOTS);
+            jv_slot[slot] = cand;
+            jv_owner[cand] = (uint8_t)slot;
+            return (int)cand;
+        }
+    }
+    s = jv_rr;
+    jv_rr = (uint8_t)((s + 1u) % JUNO_VSLOTS);
+    if (jv_owner[s] < NVOICE) jv_slot[jv_owner[s]] = 0xFFu;
+    jv_slot[slot] = s;
+    jv_owner[s] = (uint8_t)slot;
+    return (int)s;
+}
+
+APART H1_RAM_DSP int juno_vslot(int slot) { return jv_acquire(slot); }
+
+APART H1_RAM_DSP void juno_free(int slot)
+{
+    uint8_t s;
+    if ((uint32_t)slot >= NVOICE) return;
+    s = jv_slot[slot];
+    if (s < JUNO_VSLOTS) {
+        jv_slot[slot] = 0xFFu;
+        if (jv_owner[s] == (uint8_t)slot) jv_owner[s] = 0xFFu;
+    }
+}
+
+static APART void jb_reset_slot(int b)
+{
+    fm106_hpf_init(&jt[b].hpf);
+    fm106_chorus_init(&jt[b].ch);
+}
+
+static APART H1_RAM_DSP int jb_acquire(int t)
+{
+    uint8_t b = 0xFFu;
+    int k;
+    t &= 7;
+    if (jb_slot[t] < JUNO_BUS_SLOTS) return (int)jb_slot[t];
+    for (k = 0; k < (int)JUNO_BUS_SLOTS; k++) {
+        uint8_t cand = (uint8_t)((jb_rr + (uint8_t)k) % JUNO_BUS_SLOTS);
+        if (jb_owner[cand] == 0xFFu) { b = cand; break; }
+    }
+    if (b >= JUNO_BUS_SLOTS) {
+        for (k = 0; k < (int)JUNO_BUS_SLOTS; k++) {
+            uint8_t cand = (uint8_t)((jb_rr + (uint8_t)k) % JUNO_BUS_SLOTS);
+            if (jquiet[jb_owner[cand]] >= 12u) { b = cand; break; }
+        }
+    }
+    if (b >= JUNO_BUS_SLOTS) b = jb_rr;
+    jb_rr = (uint8_t)((b + 1u) % JUNO_BUS_SLOTS);
+    if (jb_owner[b] < NTRK) {
+        uint8_t old = jb_owner[b];
+        if (jx_t == old) jx_n = 0u;
+        jb_slot[old] = 0xFFu;
+        jquiet[old] = 255u;
+    }
+    jb_slot[t] = b;
+    jb_owner[b] = (uint8_t)t;
+    H1_FAR(jb_reset_slot)((int)b);
+    js_hpf[t] = jt[b].hpf.mode;
+    js_ch[t] = jt[b].ch.mode;
+    jquiet[t] = 255u;
+    return (int)b;
+}
 
 const char *const juno_chorus_name[3] = {"OFF", "I", "II"};
 const char *const juno_hpf_name[4] = {"BOOST", "FLAT", "236", "754"};
@@ -181,9 +259,10 @@ static APART void panel_new(int slot, int patch, const JunoKnobs *k)
 /* every voice, every block: from RAM */
 APART H1_RAM_DSP void juno_panel(int slot, int t, int patch, const JunoKnobs *k, int lead)
 {
+    const int s = jv_acquire(slot);
     const JunoPatch *p = patch_of(patch);
     const uint16_t id = (uint16_t)(1u + (uint32_t)patch + ((uint32_t)jkr << 8) + ((uint32_t)juno_human << 9));
-    int i, same = jk_id[slot] == id;
+    int i, same = jk_id[s] == id;
     if (lead) {
         js[t].hpf = (uint8_t)iclamp((int)(k->v[7] + 0.5f), 0, 3);
         js[t].chorus = (uint8_t)chorus_of((int)(k->v[3] + 0.5f));
@@ -191,16 +270,17 @@ APART H1_RAM_DSP void juno_panel(int slot, int t, int patch, const JunoKnobs *k,
         js[t].lfo_rate = p->s[JS_RATE];
         js[t].lfo_delay = p->s[JS_DELAY];
     }
-    for (i = 0; i < 12 && same; i++) same = k->v[i] == jk_was[slot].v[i];
+    for (i = 0; i < 12 && same; i++) same = k->v[i] == jk_was[s].v[i];
     if (same) return;
-    jk_id[slot] = id;
-    H1_FAR(panel_new)(slot, patch, k);
+    jk_id[s] = id;
+    H1_FAR(panel_new)(s, patch, k);
 }
 
 APART H1_RAM_DSP void juno_pitch(int slot, int note, f32 semis)
 {
-    fm106_voice_t *v = &jv[slot];
-    uint32_t inc = fm106_calc_inc((uint32_t)note, 0, jrange[slot]);
+    const int s = jv_acquire(slot);
+    fm106_voice_t *v = &jv[s];
+    uint32_t inc = fm106_calc_inc((uint32_t)note, 0, jrange[s]);
     if (jtune != 1.0f || absf(semis) > 0.0005f) {
         f32 f = (f32)inc * jtune;
         if (absf(semis) > 0.0005f) f *= exp2fx(semis * (1.0f / 12.0f));
@@ -220,59 +300,74 @@ static void vel_of(fm106_voice_t *v, int vel, int accent)
 /* after juno_panel and juno_pitch */
 APART void juno_on(int slot, int t, int note, int vel, int accent, int ringing)
 {
-    fm106_voice_t *v = &jv[slot];
+    const int s = jv_acquire(slot);
+    fm106_voice_t *v = &jv[s];
     if (!ringing && v->adsr.stage != FM106_ENV_IDLE) {       /* (its last note was taken away, not ended) */
         v->adsr.stage = FM106_ENV_IDLE;
         v->adsr.env14 = v->adsr.env_prev = v->adsr.env_next = 0;
     }
     vel_of(v, vel, accent);
     jl_t[t] = 0;
-    fm106_voice_on(v, &jp[slot], (uint32_t)note, ringing);
+    fm106_voice_on(v, &jp[s], (uint32_t)note, ringing);
 }
 APART void juno_slide(int slot, int t, int note, int vel, int accent)
 {
-    fm106_voice_t *v = &jv[slot];
+    const int s = jv_acquire(slot);
+    fm106_voice_t *v = &jv[s];
     uint32_t to;
     vel_of(v, vel, accent);
     to = v->base_inc;                            /* (juno_pitch sets the new one; the slide starts from the old) */
     if (!v->gliding) v->curr_inc = to;
     v->gliding = 1;
     H1_FAR(juno_pitch)(slot, note, 0.0f);
-    fm106_voice_slide(v, &jp[slot], (uint32_t)note, v->base_inc, (uint8_t)(accent != 0));
+    fm106_voice_slide(v, &jp[s], (uint32_t)note, v->base_inc, (uint8_t)(accent != 0));
     (void)t;
 }
 APART H1_RAM_DSP void juno_off(int slot)
 {
-    if (!jv[slot].gate) return;
-    jv[slot].gate = 0;
-    fm106_adsr_gate_off(&jv[slot].adsr);
+    uint8_t s = (uint32_t)slot < NVOICE ? jv_slot[slot] : 0xFFu;
+    if (s >= JUNO_VSLOTS || !jv[s].gate) return;
+    jv[s].gate = 0;
+    fm106_adsr_gate_off(&jv[s].adsr);
 }
 APART H1_RAM_DSP int juno_done(int slot)
 {
-    const fm106_voice_t *v = &jv[slot];
+    uint8_t s = (uint32_t)slot < NVOICE ? jv_slot[slot] : 0xFFu;
+    const fm106_voice_t *v;
+    if (s >= JUNO_VSLOTS) return 1;
+    v = &jv[s];
     return v->adsr.stage == FM106_ENV_IDLE && !v->gate && v->vca_slew <= 10;
 }
 #include "juno_trim.h"
 APART H1_RAM_DSP f32 juno_trim(int p) { return p >= 0 && p < JUNO_NPATCH ? exp2fx((f32)JUNO_TRIM[juno_raw(p)] * (1.0f / 12.0f)) : 1.0f; }
-f32 juno_level(int slot) { return (f32)jv[slot].vca_slew * (1.0f / 32768.0f); }
+f32 juno_level(int slot)
+{
+    uint8_t s = (uint32_t)slot < NVOICE ? jv_slot[slot] : 0xFFu;
+    return s < JUNO_VSLOTS ? (f32)jv[s].vca_slew * (1.0f / 32768.0f) : 0.0f;
+}
 APART void juno_osc(int kr)
 {
+#if JUNO_OSC_B
     int i;
     if (jkr == (kr != 0)) return;
     jkr = kr != 0;
-    for (i = 0; i < NVOICE; i++) {               /* the other one goes on from the same phase */
+    for (i = 0; i < JUNO_VSLOTS; i++) {          /* the other one goes on from the same phase */
         if (jkr) kr106_osc_reset(&jv[i].kr, &jv[i].dco);
         else { jv[i].dco.ph = (uint32_t)(jv[i].kr.mPos * 16777216.0f) << 8; jv[i].dco.sub_state = jv[i].kr.mSubState; }
     }
+#else
+    (void)kr;
+#endif
 }
 
 /* ---- the LFO, as fm106_audio_render has it --------------------------------------------- */
 APART H1_RAM_DSP void juno_lfo(int t)
 {
+    const int b = jb_acquire(t);
     const uint32_t step = (uint32_t)js[t].lfo_rate * 12000u;
     const uint32_t delay_samples = (uint32_t)js[t].lfo_delay * 520u, ramp_samples = 11025u;
     uint32_t ph = jl_ph[t], at = jl_t[t];
-    int16_t *o = jlfo[t];
+    int16_t *o = jlfo[b];
     int i;
     FM106_UNROLL
     for (i = 0; i < CTRL; i++) {
@@ -302,9 +397,15 @@ APART H1_RAM_DSP void juno_lfo(int t)
 /* ---- the voice ------------------------------------------------------------------------ */
 H1_RAM_DSP void juno_render(Voice *v, const Blk *b, f32 *out, int n)
 {
+    uint8_t s = v->idx < NVOICE ? jv_slot[v->idx] : 0xFFu;
+    uint8_t bs = jb_slot[v->trk & 7u];
     (void)b;
-    (void)n;
-    fm106_render_voice(&jp[v->idx], &jv[v->idx], jlfo[v->trk & 7u], out);
+    if (s >= JUNO_VSLOTS || bs >= JUNO_BUS_SLOTS) {
+        int i;
+        for (i = 0; i < n; i++) out[i] = 0.0f;
+        return;
+    }
+    fm106_render_voice(&jp[s], &jv[s], jlfo[bs], out);
 }
 
 /* ---- the track: high-pass, VCA level, chorus, as fm106_audio_render has them ------------- */
@@ -316,23 +417,26 @@ void juno_cut(int t, f32 last) { jtail[t] += last; }
 static const uint32_t CH_INC[4] = {0u, 50098u, 84114u, 950112u};         /* as in fm106_chorus_process */
 APART H1_RAM_DSP int juno_ringing(int t)
 {
+    uint8_t b = jb_slot[t & 7];
+    if (b >= JUNO_BUS_SLOTS) return 0;
     if (jquiet[t] < 12u) return 1;
     if (jx_t == t) jx_n = 0u;
     js_vca[t] = (f32)FM106_VCA_LAW[js[t].level & 127u] * (1.0f / 4096.0f);
     jl_ph[t] += (uint32_t)js[t].lfo_rate * 12000u * CTRL;
-    jt[t].ch.lfo_ph += CH_INC[jt[t].ch.mode & 3u] * CTRL;
+    jt[b].ch.lfo_ph += CH_INC[jt[b].ch.mode & 3u] * CTRL;
     return 0;
 }
 
 /* A track's block for its bus: its voices together (and what was taken away, fading), with the settings it was made with.
  * The bus runs in the next block, beside the voices, on whichever core has room (synth.c) */
-static int32_t jraw[NTRK][CTRL];
+static int32_t jraw[JUNO_BUS_SLOTS][CTRL];
 static uint8_t jany[NTRK];
 static JunoSet jset[NTRK];
 APART H1_RAM_DSP void juno_sum(int t, uint32_t vmask, const f32 (*made)[CTRL])
 {
+    const int b = jb_acquire(t);
     f32 sum[CTRL], tail = jtail[t];
-    int32_t *raw = jraw[t];
+    int32_t *raw = jraw[b];
     int k, n, any = 0;
     for (k = 0; k < NVOICE; k++) {
         const f32 *x = made[k];
@@ -360,11 +464,18 @@ APART H1_RAM_DSP void juno_sum(int t, uint32_t vmask, const f32 (*made)[CTRL])
 
 static __attribute__((noinline)) H1_RAM_DSP void juno_bus(int t, f32 *l, f32 *r)
 {
-    JunoTrk *j = &jt[t];
+    uint8_t bs = jb_slot[t & 7];
+    JunoTrk *j;
     const JunoSet *s = &jset[t];
-    const int32_t *raw = jraw[t];
+    const int32_t *raw;
     f32 v1 = (f32)FM106_VCA_LAW[s->level > 127u ? 127u : s->level] * (1.0f / 4096.0f), dv, pk = 0.0f;
     int i;
+    if (bs >= JUNO_BUS_SLOTS) {
+        for (i = 0; i < CTRL; i++) l[i] = r[i] = 0.0f;
+        return;
+    }
+    j = &jt[bs];
+    raw = jraw[bs];
     if (jquiet[t] >= 12u) {                      /* from silence there is nothing to fade */
         if (jx_t == t) jx_n = 0u;
         j->hpf.mode = js_hpf[t] = s->hpf;
@@ -401,12 +512,18 @@ APART H1_RAM_DSP int juno_bus_cost(int t) { return jset[t].chorus || js_ch[t] ? 
 
 void juno_keys(int t, int down) { jkeys[t] = (uint8_t)down; }
 
-f32 juno_out[NTRK][2][CTRL];
+f32 juno_out[JUNO_BUS_SLOTS][2][CTRL];
+APART H1_RAM_DSP const f32 *juno_bus_out(int t, int ch)
+{
+    uint8_t b = jb_slot[t & 7];
+    return b < JUNO_BUS_SLOTS ? juno_out[b][ch & 1] : 0;
+}
 APART H1_RAM_DSP void juno_job(uint32_t tracks)
 {
     int t;
     for (t = 0; t < NTRK; t++)
-        if (tracks >> t & 1u) juno_bus(t, juno_out[t][0], juno_out[t][1]);
+        if ((tracks >> t & 1u) && jb_slot[t] < JUNO_BUS_SLOTS)
+            juno_bus(t, juno_out[jb_slot[t]][0], juno_out[jb_slot[t]][1]);
 }
 
 SMALL void juno_init(f32 sr)
@@ -423,25 +540,34 @@ SMALL void juno_init(f32 sr)
         }
     }
     jx_n = 0u;
+    jv_rr = jb_rr = 0u;
     jtune = 44100.0f / sr;                       /* fm-106's tables are for 44,100 Hz: only the pitch needs it */
-    for (i = 0; i < NVOICE; i++) {
+    for (i = 0; i < NVOICE; i++) jv_slot[i] = 0xFFu;
+    for (i = 0; i < JUNO_VSLOTS; i++) {
         uint8_t *p = (uint8_t *)&jv[i];
         uint32_t k;
+        jv_owner[i] = 0xFFu;
         for (k = 0; k < sizeof jv[i]; k++) p[k] = 0;
         jv[i].note = 255u;
         jk_id[i] = 0u;
         fm106_dco_init(&jv[i].dco, (uint32_t)i);
+#if JUNO_OSC_B
         kr106_osc_init(&jv[i].kr);
+#endif
         fm106_vcf_init(&jv[i].vcf);
         jv[i].vcf.noise_seed = 123456789u + (uint32_t)i * 7919u;
         fm106_adsr_init(&jv[i].adsr);
         kr106_variance(&jvar[i], i);
     }
-    for (i = 0; i < NTRK; i++) {
+    for (i = 0; i < (int)JUNO_BUS_SLOTS; i++) {
+        jb_owner[i] = 0xFFu;
         fm106_hpf_init(&jt[i].hpf);
         fm106_chorus_init(&jt[i].ch);
-        js_hpf[i] = jt[i].hpf.mode;
-        js_ch[i] = jt[i].ch.mode;
+    }
+    for (i = 0; i < NTRK; i++) {
+        jb_slot[i] = 0xFFu;
+        js_hpf[i] = 1u;
+        js_ch[i] = 0u;
         js[i].hpf = 1; js[i].chorus = 0; js[i].level = 0; js[i].lfo_rate = js[i].lfo_delay = 0;
         js_vca[i] = jtail[i] = 0.0f;
         jl_ph[i] = jl_t[i] = 0u;

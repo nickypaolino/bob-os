@@ -115,7 +115,9 @@ int16_t gb_sine[1025];
 #endif
 
 SynTrack syn_trk[NTRK];
-SynVoice syn_v[NVOICE];
+SynVoice syn_v[SYN_VSLOTS];
+uint8_t syn_slot[NVOICE];
+uint8_t syn_owner[SYN_VSLOTS];
 
 /* ---- Cold Flash entry points called from core/mach_synth.c ----------------------------- */
 SMALL void syn_dsp_init(void)
@@ -342,10 +344,18 @@ GB_HOT static void syn_render_poly(SynVoice *sv, const SynTrack *T, float *vb)
 
 GB_HOT void syn_render(Voice *v, const Blk *b, f32 *out, int n)
 {
-    SynVoice *sv = &syn_v[v->idx];
-    const SynTrack *T = &syn_trk[sv->trk];
+    uint8_t ss = v->idx < NVOICE ? syn_slot[v->idx] : 0xFFu;
+    SynVoice *sv;
+    const SynTrack *T;
     int i;
     (void)b;
+    if (ss >= SYN_VSLOTS) {
+        for (i = 0; i < n; i++) out[i] = 0.0f;
+        syn_voice_end(v);
+        return;
+    }
+    sv = &syn_v[ss];
+    T = &syn_trk[sv->trk];
     if (!sv->active || !T->ok || T->pre != sv->pre) {
         f32 x = sv->last_out;
         for (i = 0; i < n; i++) { x *= 0.85f; out[i] = x; }

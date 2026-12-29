@@ -2,6 +2,9 @@
  * Migrates legacy State v4, v5, v6, v8, v9, v10, and v11 cleanly into V08's 9-machine
  * universal architecture with zero unaligned word reads. */
 #include "internal.h"
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+#endif
 #include "seq.h"
 #include "drums.h"
 #include "juno.h"
@@ -475,3 +478,6 @@ SMALL void h1_set_ink(int inst, uint8_t r, uint8_t g, uint8_t b)
 }
 
 SMALL void h1_midi_out(void (*fn)(uint8_t status, uint8_t d1, uint8_t d2)) { eng_midi_fn = fn; }
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute pop
+#endif

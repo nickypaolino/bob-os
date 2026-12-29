@@ -1,6 +1,7 @@
 /* FOMAJAM's modelled Simmons SDS and CR-78 (konsumer, GPL-3.0), word for word (third_party/fomajam). Its noise is one
  * generator for all voices: these drums stay on core 0 (DRF_CORE0), each track keeps its own place in it. */
 #include "drums.h"
+#define FOMA_BOBOS_ONLY 1
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wexcess-initializers"   /* (its table is cut to the row used) */
 #endif
@@ -23,7 +24,7 @@ static f32 hitf(void *vst, const DrumHit *h)
     t.tune = kn[0]; t.decay = kn[1]; t.tone = kn[2]; t.extra = kn[3];
     if (h->fresh) s->xr = 2463534242u;
     voice_start(&s->v, &t, m, vc, (int)(h->semi + (h->semi < 0.0f ? -0.5f : 0.5f)));
-    s->v.gain = (int32_t)(((int64_t)(127 * (int)(h->vel * 127.0f + 0.5f) * 2) * GAIN[m][vc]) >> 15);   /* (drum_hit) */
+    s->v.gain = (int32_t)(((int64_t)(127 * (int)(h->vel * 127.0f + 0.5f) * 2) * foma_gain(m, vc)) >> 15);   /* (drum_hit) */
     s->v.on = 1;
     return 1.0f;
 }

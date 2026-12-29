@@ -22,6 +22,22 @@ typedef struct {
  *   PING   hz0 hz1; t0 t1 decays, t2 tail; f0 band-pass; k0 mix2, k1 drive, k2 squares, k3 tail mix, k4 band-pass on
  *   CLAP   hz0 burst spacing (frames); t0 burst, t1 tail; f0 band-pass, f1 high-pass; k0 bursts, k1 tail level
  *   NOISE  t0 attack, t1 decay; f0 high-pass */
+#ifdef FOMA_BOBOS_ONLY
+static const patch_t FOMA_PATCH6[6] = {
+  /* 0: SDS V_SD */  {2, 0, {111, 101, 124, 0}, {75, 105, 0}, {210, 340}, {2458, 4915, 1229, 0, 0, 0}},
+  /* 1: SDS V_LT */  {1, 0, {101, 133, 0, 0}, {89, 0, 0}, {105, 0}, {14336, 1229, 6144, 614, 0, 0}},
+  /* 2: SDS V_MT */  {1, 0, {101, 129, 0, 0}, {89, 0, 0}, {155, 0}, {14336, 1229, 6144, 614, 0, 0}},
+  /* 3: SDS V_HT */  {1, 0, {101, 124, 0, 0}, {89, 0, 0}, {230, 0}, {14336, 1229, 6144, 614, 0, 0}},
+  /* 4: CR78 V_MC */ {1, 0, {68, 120, 0, 0}, {92, 0, 0}, {330, 0}, {614, 614, 4096, 0, 0, 0}},
+  /* 5: CR78 V_HC */ {1, 0, {68, 116, 0, 0}, {92, 0, 0}, {480, 0}, {614, 614, 4096, 0, 0, 0}},
+};
+static const int16_t FOMA_GAIN6[6] = {21149, 22254, 22323, 22007, 20918, 21386};
+static inline int foma_idx(int m, int voice) {
+  if (m == M_SDS) return voice == V_SD ? 0 : (1 + (voice - V_LT));
+  return 4 + (voice - V_MC);
+}
+static inline int16_t foma_gain(int m, int voice) { return FOMA_GAIN6[foma_idx(m, voice)]; }
+#else
 static const patch_t PATCH[M_MODELLED][V_COUNT] = {
   { /* 808 */
     [V_BD] = {1, 0, {80, 133, 0, 0}, {66, 0, 0}, {52, 0}, {4506, 1434, 5734, 0, 0, 0}},
@@ -79,6 +95,7 @@ static const patch_t PATCH[M_MODELLED][V_COUNT] = {
     [V_CL] = {4, 2, {86, 78, 0, 0}, {0, 0, 0}, {2400, 1800}, {2048, 10240, 0, 0, 0, 0}},
   },
 };
+#endif
 
 #define TAU_CLICK 47  /* the kick's click */
 #define TAU_SNAP 34   /* the snare's snap */
@@ -133,8 +150,12 @@ static const int32_t ONEPOLE[128] = {
   50300, 51566, 52793, 53975, 55109, 56188, 57210, 58172, 59069, 59901, 60666, 61364,
   61659, 61659, 61659, 61659, 61659, 61659, 61659, 61659,
 };
+#ifdef FOMA_BOBOS_ONLY
+static const int32_t SVF_K[1] = {23967451};
+#else
 #define SVF_ROWS 6
 static const int32_t SVF_K[SVF_ROWS] = {23967451, 13981013, 11184811, 9320676, 7626007, 6990507};
+#endif
 static const int32_t SVF[384] = {  /* bobOS: row 0 of 6 (2304), the only one its Simmons snare, tom and CR-78 drum read */
   16743104, 23855, 34, 16741077, 25270, 38, 16738931, 26770, 43,
   16736657, 28357, 48, 16734249, 30039, 54, 16731697, 31821, 61,
@@ -217,12 +238,15 @@ static const int8_t SNAPPY[128] = {
 static const uint32_t SEMI[12] = {
   65536, 69433, 73562, 77936, 82570, 87480, 92682, 98193, 104032, 110218, 116772, 123715,
 };
+#ifndef FOMA_BOBOS_ONLY
 static const int16_t GAIN[M_MODELLED][V_COUNT] = {
   {27927, 32767, 25472, 32767, 19651, 23047, 22968, 22920, 22817, 26322, 24171, 24174, 32767, 8749, 32767, 32767, 21043, 21212, 20815, 32767, 11435, 16190},
   {27285, 32767, 21675, 32767, 19660, 16797, 22711, 22501, 22315, 21995, 30418, 28536, 21483, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767},
   {27732, 32767, 21149, 32767, 32767, 15500, 22254, 22323, 22007, 12964, 17408, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767, 32767},
   {28150, 32767, 23197, 32767, 19590, 32767, 32767, 32767, 32767, 21359, 23665, 23685, 32767, 8221, 32767, 9987, 32767, 20918, 21386, 32767, 11013, 16189},
 };
+static inline int16_t foma_gain(int m, int voice) { return GAIN[m][voice]; }
+#endif
 typedef struct { uint8_t tune, decay, tone, extra; } track_t;   /* bobOS: (groove.h) the four knobs */
 #define FULL (1 << 30) /* an envelope at its top, Q30 */
 #define HZ_INC 97392u  /* phase step of 1 Hz: 2^32 / 44100 */
@@ -309,7 +333,9 @@ typedef struct {
   uint8_t kind, voice, on, choke;
 } dv_t;
 
+#ifndef FOMA_BOBOS_ONLY
 static const uint16_t METAL_HZ10[6] = {2053, 3044, 3696, 5227, 5400, 8000};
+#endif
 static int tone_shift(int tone, int range12) { return (tone - 64) * range12 / 128; }
 static void env_start(dv_t *v, int i, int tau) {
   v->env[i] = FULL;
@@ -327,7 +353,11 @@ static void voice_start(dv_t *v, const track_t *d, int m, int voice, int semis) 
     v->ph[i] = 0;
   }
   /* bobOS: (no recordings) */
+#ifdef FOMA_BOBOS_ONLY
+  const patch_t *p = &FOMA_PATCH6[foma_idx(m, voice)];
+#else
   const patch_t *p = &PATCH[m][voice];
+#endif
   v->p = p;
   v->kind = p->kind;
   v->rom = 0;
@@ -365,6 +395,7 @@ static void voice_start(dv_t *v, const track_t *d, int m, int voice, int semis) 
       v->m[2] = p->k[2];
       v->m[3] = 2048 + tn * 32; /* the second drum's balance */
       break;
+#ifndef FOMA_BOBOS_ONLY
     case K_METAL:
       for (int i = 0; i < 6; i++) {
         v->inc[i] = tuned((uint32_t)((METAL_HZ10[i] * (HZ_INC / 10)) * (uint64_t)p->k[0] >> 12), semis);
@@ -403,11 +434,13 @@ static void voice_start(dv_t *v, const track_t *d, int m, int voice, int semis) 
       env_start(v, 0, p->t[0]);
       env_start(v, 1, p->t[1] + ds);
       break;
+#endif
   }
 }
 static void voice_render(dv_t *v, int32_t *out, uint32_t n) {
   const patch_t *p = v->p;
   uint32_t choke = TAU[TAU_CHOKE];
+  (void)p;
   for (uint32_t i = 0; i < n; i++) {
     int32_t x = 0, quiet = 0, bp, hp;
     switch (v->kind) {
@@ -444,6 +477,7 @@ static void voice_render(dv_t *v, int32_t *out, uint32_t n) {
         quiet = v->t > 882 && v->env[0] < (FULL >> 11) && v->env[1] < (FULL >> 11) && v->env[2] < (FULL >> 11);
         break;
       }
+#ifndef FOMA_BOBOS_ONLY
       case K_METAL: {
         int c = 0;
         for (int j = 0; j < 6; j++) {
@@ -515,6 +549,7 @@ static void voice_render(dv_t *v, int32_t *out, uint32_t n) {
         quiet = v->t > 220 && e < (FULL >> 11);
         break;
       }
+#endif
       default: /* bobOS: (no recordings) */
         quiet = 1;
     }

@@ -6,6 +6,9 @@
  * Song v13 serializes sparsely into 2x SQ_PART_MAX (3584 B) flash parts with compile-time
  * proof, and refuses older (< v13) saves cleanly. */
 #include "seq.h"
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+#endif
 #include "internal.h"
 #include "reverb.h"
 #include "mach_synth.h"
@@ -2418,3 +2421,6 @@ f32 seq_cycle_phase(f32 beats)
 }
 
 f32 seq_beat_phase(void) { return seq_cycle_phase(1.0f); }
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute pop
+#endif

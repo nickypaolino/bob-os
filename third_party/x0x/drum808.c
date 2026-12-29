@@ -1262,6 +1262,9 @@ D8_TICK float cb_tick(d8_cb_t *v, float pair)  /* pair = (o5 + o6) / 2 */
 
 static void shp_resolve(drum808_t *d, int s)
 {
+#ifdef BOBOS_TRIM_808
+    (void)d; (void)s;
+#else
     d8_shp_t *p = &d->shp[s];
     static const float k_mk_exp[7] = {0.0f, 0.6f, 0.42f, 0.65f, 0.45f, 0.5f, 0.0f};
     int type = d->pot[s][D8P_DIST];
@@ -1272,6 +1275,7 @@ static void shp_resolve(drum808_t *d, int s)
     p->bm = clampf((p->k - 0.85f) / 1.15f, 0.0f, 1.0f);
     p->steps = 1.5f + 9.0f / p->k;
     p->hold = p->k < 1.0f ? 1.0f : 1.0f + (p->k - 1.0f) * 1.7f;
+#endif
 }
 
 D8_TICK float shape(float x, const d8_shp_t *p, int type, float *st)
@@ -1480,8 +1484,10 @@ void drum808_set(drum808_t *d, int track, int i, int value)
     case K_FIXED: set_pot(d, m->snd, m->slot, value); break;
     case K_SWITCH: d->sw[track] = (uint8_t)value; break;
     case K_PAN:
+#ifndef BOBOS_TRIM_808
         d->tpan[track] = (uint8_t)value;
         x0x_pan_gains(value, &d->pan_l[track], &d->pan_r[track]);
+#endif
         break;
     default: d->kpot[m->slot] = (uint8_t)value; kit_apply(d); break;
     }
@@ -1497,7 +1503,12 @@ int drum808_get(const drum808_t *d, int track, int i)
     case K_POT: return d->pot[track_sound(d, track)][m->slot];
     case K_FIXED: return d->pot[m->snd][m->slot];
     case K_SWITCH: return d->sw[track];
-    case K_PAN: return d->tpan[track];
+    case K_PAN:
+#ifndef BOBOS_TRIM_808
+        return d->tpan[track];
+#else
+        return 64;
+#endif
     default: return d->kpot[m->slot];
     }
 }
@@ -1520,10 +1531,12 @@ void drum808_init(drum808_t *d)
     for (s = 0; s < D8S_NUM; s++)
         for (k = 0; k < D8P_NUM; k++)
             set_pot(d, s, k, k_spec[s][k].def);
+#ifndef BOBOS_TRIM_808
     for (s = 0; s < D8_NUM; s++) {
         d->tpan[s] = 64;                          /* centre */
         d->pan_l[s] = d->pan_r[s] = d->pan_lc[s] = d->pan_rc[s] = 1.0f;
     }
+#endif
     d->kpot[0] = 100;
     d->kpot[1] = 127;
     kit_apply(d);
@@ -1777,6 +1790,7 @@ static int voice_run(drum808_t *d, int l, float *buf, int m, const float *bus, c
 
 /* trim, drive, level x velocity x choke, into the three buses (sends post-fader) */
 /* the track each lane belongs to (its pan): the clave is the RS track's, the maracas the CP's */
+#ifndef BOBOS_TRIM_808
 static const uint8_t k_lane_track[L_NUM] = {D8_BD, D8_SD, D8_LT, D8_MT, D8_HT, D8_RS, D8_RS, D8_CP, D8_CP,
                                             D8_CB, D8_CH, D8_OH, D8_CY};
 static float *d8_dry_r;         /* the render in progress: its right side (0: mono) */
@@ -1897,3 +1911,4 @@ void drum808_render_st(drum808_t *d, float *dry_l, float *dry_r, float *rev, flo
     d8_render(d, dry_l, rev, dly, n);
     d8_dry_r = 0;
 }
+#endif

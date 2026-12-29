@@ -16,6 +16,9 @@
 #include "ui_seq.h"
 #include "mach_synth.h"
 #include "internal.h"
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+#endif
 #include "gfx.h"
 
 /* Physical FM-1 keybed mapping: 16 white keys (W1..W16) + 11 black keys (BK1..BK11) */
@@ -3821,3 +3824,6 @@ SMALL uint32_t ui_seq_key_leds_ulow(void)
     if (uisq.mode != UISQ_GRID) return 0u;
     return (1u << BK_KEY[8]) | (1u << BK_KEY[9]) | (chromatic ? 0u : 1u << BK_KEY[10]);
 }
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute pop
+#endif

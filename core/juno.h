@@ -6,6 +6,8 @@
 
 #define JUNO_TRK_VOICES 4        /* notes at once on a track */
 #define JUNO_ALL_VOICES 4        /* and on all tracks together: one Juno */
+#define JUNO_VSLOTS JUNO_ALL_VOICES
+#define JUNO_BUS_SLOTS 4u
 #ifndef JUNO_OSC_B
 #define JUNO_OSC_B 0             /* 1: KR-106's oscillator is on board too, to compare (HOME: EDIT + CHORUS) */
 #endif
@@ -29,6 +31,8 @@ void juno_pitch(int slot, int note, f32 semis);               /* semis: bend and
 void juno_on(int slot, int t, int note, int vel, int accent, int ringing);
 void juno_slide(int slot, int t, int note, int vel, int accent);
 void juno_off(int slot);
+void juno_free(int slot);
+int juno_vslot(int slot);
 void juno_keys(int t, int down);                              /* a key is down on the track */
 void juno_lfo(int t);                                         /* once a block for a track with voices */
 void juno_osc(int kr);                                        /* 0: fm-106's oscillator, 1: KR-106's */
@@ -43,4 +47,5 @@ int juno_ringing(int t);                                      /* its chorus stil
 void juno_sum(int t, uint32_t vmask, const f32 (*made)[CTRL]);   /* a track's voices of this block, kept for juno_job */
 void juno_job(uint32_t tracks);                               /* either core, in the next block: high-pass, level and chorus of each */
 int juno_bus_cost(int t);                                     /* percent of one core that takes */
-extern f32 juno_out[NTRK][2][CTRL];
+const f32 *juno_bus_out(int t, int ch);
+extern f32 juno_out[JUNO_BUS_SLOTS][2][CTRL];

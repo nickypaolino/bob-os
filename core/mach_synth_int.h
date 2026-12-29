@@ -71,8 +71,11 @@ typedef struct {
     uint8_t trk, pre, kind, active;
 } SynVoice;
 
+#define SYN_VSLOTS 8u
 extern SynTrack syn_trk[NTRK];
-extern SynVoice syn_v[NVOICE];
+extern SynVoice syn_v[SYN_VSLOTS];
+extern uint8_t syn_slot[NVOICE];
+extern uint8_t syn_owner[SYN_VSLOTS];
 
 static inline __attribute__((always_inline)) void syn_voice_end(Voice *v)
 {

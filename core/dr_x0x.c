@@ -3,6 +3,9 @@
  * kept as drum808_init / drum909_init left it: the track's voice is swapped in, set, triggered and swapped out. */
 #include "drums.h"
 #define BOBOS_NO_CRASH                           /* (sub 7, the crash, is not in the banks: it would play the hi-hat) */
+#define BOBOS_TRIM_808 1                         /* omit unused X0X mixer pan & shp[16] (+724 B SRAM) */
+#define BOBOS_TRIM_909 1                         /* CTRL=32 nz_buf + omit unused pan/send (+2,144 B SRAM) */
+#define BOBOS_NO_FX_HPF 1                        /* omit unused x0x_pot_exp row 18 (+512 B Flash) */
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-function"
 #pragma clang diagnostic ignored "-Wunused-variable"

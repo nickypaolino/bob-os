@@ -317,6 +317,8 @@ SMALL void syn_init(void)
     for (i = 0; i < sizeof(syn_trk); i++) p[i] = 0u;
     p = (uint8_t *)syn_v;
     for (i = 0; i < sizeof(syn_v); i++) p[i] = 0u;
+    for (i = 0; i < NVOICE; i++) syn_slot[i] = 0xFFu;
+    for (i = 0; i < SYN_VSLOTS; i++) syn_owner[i] = 0xFFu;
     syn_dsp_init();
 }
 
@@ -393,6 +395,26 @@ SMALL void syn_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
 
 static uint32_t syn_mix32(uint32_t h) { h ^= h >> 16; h *= 0x7FEB352Du; h ^= h >> 15; h *= 0x846CA68Bu; h ^= h >> 16; return h; }
 
+static SMALL uint8_t syn_acquire(int slot)
+{
+    uint32_t k;
+    uint8_t s = syn_slot[slot];
+    if (s < SYN_VSLOTS) return s;
+    for (k = 0; k < SYN_VSLOTS; k++) {
+        if (syn_owner[k] == 0xFFu || !syn_v[k].active) {
+            if (syn_owner[k] < NVOICE) syn_slot[syn_owner[k]] = 0xFFu;
+            syn_slot[slot] = (uint8_t)k;
+            syn_owner[k] = (uint8_t)slot;
+            return (uint8_t)k;
+        }
+    }
+    s = (uint8_t)((uint32_t)slot % SYN_VSLOTS);
+    if (syn_owner[s] < NVOICE) syn_slot[syn_owner[s]] = 0xFFu;
+    syn_slot[slot] = s;
+    syn_owner[s] = (uint8_t)slot;
+    return s;
+}
+
 SMALL void syn_on(int slot, int t, int algo, int note, int vel, int others)
 {
     SynVoice *sv;
@@ -404,7 +426,7 @@ SMALL void syn_on(int slot, int t, int algo, int note, int vel, int others)
     algo = syn_clamp(algo);
     T = &syn_trk[t];
     if (!T->ok || T->pre != (uint8_t)algo) syn_trk_open(t, algo);
-    sv = &syn_v[slot];
+    sv = &syn_v[syn_acquire(slot)];
     if (T->kind <= SYNK_WHEEL) {
         gb_voice *v = &sv->u.v;
         fresh = !sv->active || sv->trk != (uint8_t)t || sv->pre != (uint8_t)algo || v->state == V_FREE;
@@ -460,8 +482,11 @@ SMALL void syn_on(int slot, int t, int algo, int note, int vel, int others)
 SMALL void syn_off(int slot)
 {
     SynVoice *sv;
+    uint8_t s;
     if ((uint32_t)slot >= NVOICE) return;
-    sv = &syn_v[slot];
+    s = syn_slot[slot];
+    if (s >= SYN_VSLOTS) return;
+    sv = &syn_v[s];
     if (!sv->active) return;
     if (sv->kind <= SYNK_WHEEL) {
         if (sv->u.v.state == V_ON) {
@@ -475,17 +500,25 @@ SMALL void syn_off(int slot)
 
 SMALL void syn_leave(int slot)
 {
+    uint8_t s;
     if ((uint32_t)slot >= NVOICE) return;
-    syn_v[slot].active = 0u;
-    if (syn_v[slot].kind <= SYNK_WHEEL) syn_v[slot].u.v.state = V_FREE;
-    else syn_v[slot].u.fv.stage = 0u;
+    s = syn_slot[slot];
+    if (s >= SYN_VSLOTS) return;
+    syn_v[s].active = 0u;
+    if (syn_v[s].kind <= SYNK_WHEEL) syn_v[s].u.v.state = V_FREE;
+    else syn_v[s].u.fv.stage = 0u;
+    syn_slot[slot] = 0xFFu;
+    if (syn_owner[s] == (uint8_t)slot) syn_owner[s] = 0xFFu;
 }
 
 SMALL f32 syn_level(int slot)
 {
     const SynVoice *sv;
+    uint8_t s;
     if ((uint32_t)slot >= NVOICE) return 0.0f;
-    sv = &syn_v[slot];
+    s = syn_slot[slot];
+    if (s >= SYN_VSLOTS) return 0.0f;
+    sv = &syn_v[s];
     if (!sv->active) return 0.0f;
     if (sv->kind <= SYNK_WHEEL) return sv->u.v.env;
     return (f32)sv->u.fv.env_out * (1.0f / 32768.0f);

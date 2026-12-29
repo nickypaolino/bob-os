@@ -48,7 +48,9 @@ static void clang_start(dvoice_t *v, float note, const float *kn, const uint8_t 
 static void loom_start(dvoice_t *v, int model, int vel, float semi, float k1, float k2, float k3, float k4, const uint8_t *k2nd)
 {
     const dm_spec_t *sp = &SPEC[model];
+#ifndef LOOM_NO_TAMB
     int i;
+#endif
     float dec;
     {
         uint32_t rng = v->rng;
@@ -67,6 +69,7 @@ static void loom_start(dvoice_t *v, int model, int vel, float semi, float k1, fl
     v->k2 = v->k;
     v->g = (float)vel * (1.0f / 127.0f) * sp->trim;
     switch (model) {
+#ifndef LOOM_NO_TAMB
     case DM_TAMB: {                                   /* jingles: six high partials (jingle = how long they
                                                        * ring, their share) and a high-passed noise (hiss = its share and
                                                        * its ring-out); tone = brightness */
@@ -82,6 +85,7 @@ static void loom_start(dvoice_t *v, int model, int vel, float semi, float k1, fl
         v->b = 0.3f + 0.7f * k3;                      /* the partials' share */
         break;
     }
+#endif
     case DM_CLANG: {                                  /* the length: the key's envelope (env / k), as the
                                                        * Digitakt's AMP was digisophie's */
         float kn[2] = {k3, k4};
@@ -109,10 +113,14 @@ static void clang_render(dvoice_t *v, float *t, int m, float *envp)
 /* bobOS: render_voice()'s lines for the two */
 static void loom_render(dvoice_t *v, float *t, int m)
 {
-    int i;
-    float env = v->env, k = v->k, env2 = v->env2, k2 = v->k2, g = v->g;
+    float env = v->env, env2 = v->env2;
     uint32_t rng = v->rng;
+#ifndef LOOM_NO_TAMB
+    int i;
+    float k = v->k, k2 = v->k2, g = v->g;
+#endif
     switch (v->model) {
+#ifndef LOOM_NO_TAMB
     case DM_TAMB: {
         uint32_t p0 = v->mp[0], p1 = v->mp[1], p2 = v->mp[2], p3 = v->mp[3], p4 = v->mp[4], p5 = v->mp[5];
         const uint32_t i0 = v->mi[0], i1 = v->mi[1], i2 = v->mi[2], i3 = v->mi[3], i4 = v->mi[4], i5 = v->mi[5];
@@ -137,6 +145,7 @@ static void loom_render(dvoice_t *v, float *t, int m)
         v->f2 = f2;
         break;
     }
+#endif
     case DM_CLANG:
         clang_render(v, t, m, &env);
         break;

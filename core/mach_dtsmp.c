@@ -12,15 +12,20 @@
 #include "dsp.h"
 
 /* SRAM copies of IMA DVI ADPCM tables (186 B total) so Core 2 never touches XIP .rodata */
+#if ADPCM_COUNT > 0
 static int16_t adpcm_steps_ram[89];
 static int8_t  adpcm_index_ram[8];
+#endif
 static uint8_t adpcm_ram_ready;
 
-/* Per-voice 14-slot SRAM SCW cache (7,168 B in .pool) so Core 2 reads SCWs strictly from SRAM with zero slot eviction! */
-#define SCW_CACHE_SLOTS NVOICE
+/* Content-addressed 8-slot SRAM SCW cache (4,096 B in .pool): poly voices sharing an SCW share 1 slot */
+#define SCW_CACHE_SLOTS 8u
 static int16_t scw_cache[SCW_CACHE_SLOTS][SCW_LEN] H1_POOL;
 static uint8_t scw_cache_id[SCW_CACHE_SLOTS];
+static uint8_t scw_cache_used;
+static uint8_t scw_cache_rr;
 
+#if ADPCM_COUNT > 0
 static const int16_t IMA_STEPS_INIT[89] = {
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45,
     50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230,
@@ -31,17 +36,27 @@ static const int16_t IMA_STEPS_INIT[89] = {
     32767
 };
 static const int8_t IMA_INDEX_INIT[8] = {-1, -1, -1, -1, 2, 4, 6, 8};
+#endif
 
 SMALL void dtsmp_dsp_init(void)
 {
     uint32_t i;
+#if ADPCM_COUNT > 0
     for (i = 0; i < 89u; i++)
         adpcm_steps_ram[i] = IMA_STEPS_INIT[i];
     for (i = 0; i < 8u; i++)
         adpcm_index_ram[i] = IMA_INDEX_INIT[i];
+#endif
     for (i = 0; i < SCW_CACHE_SLOTS; i++)
         scw_cache_id[i] = 0xFFu;
+    scw_cache_used = 0u;
+    scw_cache_rr = 0u;
     adpcm_ram_ready = 1u;
+}
+
+void dtsmp_begin_block(void)
+{
+    scw_cache_used = 0u;
 }
 
 SMALL const char *dtsmp_sample_name(int sample_id)
@@ -64,11 +79,13 @@ SMALL uint8_t dtsmp_sample_cat(int sample_id)
 
 SMALL const uint8_t *dtsmp_sample_wave(int sample_id)
 {
-    if (sample_id < 0 || sample_id >= (int)SMP_COUNT)
-        return scw_rom_tab[0].wave;
-    if (sample_id < (int)ADPCM_COUNT)
+#if ADPCM_COUNT > 0
+    if (sample_id >= 0 && sample_id < (int)ADPCM_COUNT)
         return adpcm_rom_tab[sample_id].wave;
-    return scw_rom_tab[sample_id - (int)ADPCM_COUNT].wave;
+#else
+    (void)sample_id;
+#endif
+    return adpcm_rom_tab[0].wave;
 }
 
 SMALL int dtsmp_sample_is_scw(int sample_id)
@@ -100,6 +117,7 @@ SMALL float dtsmp_voice_progress(const Voice *v)
     return 0.0f;
 }
 
+#if ADPCM_COUNT > 0
 /* Inline IMA DVI 4-bit nibble step (runs on Core 0 for seek AND on Core 2 from SRAM tables) */
 H1_INL f32 ima_step_sram(uint8_t nib, int32_t *pred, int32_t *idx)
 {
@@ -127,6 +145,7 @@ static inline uint8_t rom_nibble(const AdpcmEntry *e, uint32_t pos)
     uint8_t b = adpcm_rom_data[e->off + (pos >> 1)];
     return (pos & 1u) ? (uint8_t)((b >> 4) & 0x0Fu) : (uint8_t)(b & 0x0Fu);
 }
+#endif
 
 /* Core-0 helper: compute tuning offset with exact 0-semitone center detent at K1 = 0.50 */
 H1_INL f32 dtsmp_tune_st(f32 k0)
@@ -176,6 +195,7 @@ static SMALL void dtsmp_note(Voice *v, const Blk *b)
         return;
     }
 
+#if ADPCM_COUNT > 0
     /* 4-bit IMA ADPCM sample */
     {
         const AdpcmEntry *e = &adpcm_rom_tab[sid];
@@ -247,6 +267,7 @@ static SMALL void dtsmp_note(Voice *v, const Blk *b)
         v->s[8] = start > 0u ? 1.0f : 0.0f;      /* flag: loop wraps to user START instead of ROM loop_pt */
         v->s[9] = (f32)start;                    /* remember trigger START for live LEN updates while held */
     }
+#endif
 }
 
 /* Core-0 per-CTRL-block prefetch (runs BEFORE c2_run()): populates VJob SRAM buffers so Core 2
@@ -255,33 +276,57 @@ SMALL void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
 {
     int sid = (v->sample < SMP_COUNT) ? (int)v->sample : 0;
     f32 tune = dtsmp_tune_st(b->k[0]);
+    (void)slot;
     if (!adpcm_ram_ready)
         dtsmp_dsp_init();
     j->scw = 0;
+#if ADPCM_COUNT > 0
     j->adpcm_avail = 0u;
     j->adpcm_loop_at = 0xFFu;
     j->adpcm_loop_pred = 0;
     j->adpcm_loop_idx = 0u;
+#endif
 
     if (v->flags & VF_IS_SCW) {
         int scw_i = sid >= (int)ADPCM_COUNT ? sid - (int)ADPCM_COUNT : 0;
-        uint32_t cache_s = (slot >= 0 && slot < (int)SCW_CACHE_SLOTS) ? (uint32_t)slot : 0u;
+        uint32_t k, cache_s = SCW_CACHE_SLOTS;
         f32 freq = mtof(v->pitch + tune + b->bend);
         /* 256 samples/cycle * 65536 Q16 = 16777216.0f */
         f32 inc_f = clampf(freq * b->isr * 16777216.0f, 1024.0f, 128.0f * 65536.0f);
-        if (scw_cache_id[cache_s] != (uint8_t)scw_i) {
-            uint32_t k;
-            const int16_t *src = scw_rom_pcm[scw_i];
-            int16_t *dst = scw_cache[cache_s];
-            for (k = 0; k < SCW_LEN; k++)
-                dst[k] = src[k];
-            scw_cache_id[cache_s] = (uint8_t)scw_i;
+        for (k = 0; k < SCW_CACHE_SLOTS; k++) {
+            if (scw_cache_id[k] == (uint8_t)scw_i) {
+                cache_s = k;
+                break;
+            }
         }
-        j->scw = scw_cache[cache_s];
+        if (cache_s == SCW_CACHE_SLOTS) {
+            for (k = 0; k < SCW_CACHE_SLOTS; k++) {
+                uint32_t cand = (scw_cache_rr + k) & (SCW_CACHE_SLOTS - 1u);
+                if (!(scw_cache_used & (uint8_t)(1u << cand))) {
+                    cache_s = cand;
+                    scw_cache_rr = (uint8_t)((cand + 1u) & (SCW_CACHE_SLOTS - 1u));
+                    break;
+                }
+            }
+            if (cache_s < SCW_CACHE_SLOTS) {
+                const int16_t *src = scw_rom_pcm[scw_i];
+                int16_t *dst = scw_cache[cache_s];
+                for (k = 0; k < SCW_LEN; k++)
+                    dst[k] = src[k];
+                scw_cache_id[cache_s] = (uint8_t)scw_i;
+            }
+        }
+        if (cache_s < SCW_CACHE_SLOTS) {
+            scw_cache_used |= (uint8_t)(1u << cache_s);
+            j->scw = scw_cache[cache_s];
+        } else {
+            j->scw = scw_rom_pcm[scw_i];
+        }
         j->adpcm_inc = (uint32_t)inc_f;
         return;
     }
 
+#if ADPCM_COUNT > 0
     {
         const AdpcmEntry *e = &adpcm_rom_tab[sid];
         f32 st_off = (v->pitch - 60.0f) + tune + b->bend;
@@ -348,6 +393,7 @@ SMALL void dtsmp_prefetch(Voice *v, const Blk *b, VJob *j, int slot)
         }
         j->adpcm_avail = (uint8_t)k;
     }
+#endif
 }
 
 /* Core-2-safe .c1_text DSP renderer: strictly SRAM + H1_INL mathx/dsp, overwrites out[i] = sig */
@@ -444,6 +490,7 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
         return;
     }
 
+#if ADPCM_COUNT > 0
     /* 4-bit IMA ADPCM decode strictly from SRAM VJob.adpcm[] w/ 4-point Cubic Hermite interpolation */
     {
         uint32_t pos = v->q[0];
@@ -532,6 +579,9 @@ static H1_RAM_DSP void dtsmp_render(Voice *v, const Blk *b, f32 *out, int n)
             v->env = 0.0f;
         }
     }
+#else
+    for (i = 0; i < n; i++) out[i] = 0.0f;
+#endif
 }
 
 static void dtsmp_draw(const Vis *vis)

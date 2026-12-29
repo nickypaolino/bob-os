@@ -129,7 +129,6 @@ static void tick_anim(const Vis *vis, int active_trk, f32 vu, f32 spin_rate)
 static void draw_dtsmp_canvas(const Vis *vis, const SeqTrack *tr, int active_trk)
 {
     int sid = tr->algo < SMP_COUNT ? (int)tr->algo : 0;
-    const uint8_t *wv = dtsmp_sample_wave(sid);
     int is_scw = dtsmp_sample_is_scw(sid);
     f32 bx = 4.0f, by = 47.0f, bw = 232.0f, bh = 127.0f;
     f32 cy = by + bh * 0.5f, hh = 52.0f;
@@ -181,6 +180,7 @@ static void draw_dtsmp_canvas(const Vis *vis, const SeqTrack *tr, int active_trk
 
     /* One-shot ADPCM samples: dense 224-col peak silhouette + START/LEN brackets + live playhead */
     {
+        const uint8_t *wv = dtsmp_sample_wave(sid);
         f32 start_f = clampf((f32)tr->strip.src[1] * 0.0095f, 0.0f, 0.95f);
         int loop_on = tr->strip.src[2] >= 100u;
         f32 len_f = loop_on ? 1.0f : clampf(0.05f + 0.95f * ((f32)tr->strip.src[2] * (1.0f / 99.0f)), 0.05f, 1.0f);

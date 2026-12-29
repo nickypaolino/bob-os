@@ -2,6 +2,23 @@
 #pragma once
 #include "mathx.h"
 
+#ifdef H1_TSIN_BV
+extern int16_t bv_sine[1025];
+void dsp_init(void);
+
+/* sin(2*pi*t) from shared SRAM bv_sine[1025] Q15 table, t in turns, any value */
+H1_INL f32 tsin(f32 t)
+{
+    f32 x;
+    int32_t i;
+    t -= (f32)ifloor(t);
+    x = t * 1024.0f;
+    i = (int32_t)x;
+    x -= (f32)i;
+    i &= 1023;
+    return ((f32)bv_sine[i] + (f32)(bv_sine[i + 1] - bv_sine[i]) * x) * (1.0f / 32767.0f);
+}
+#else
 #define SIN_N 2048
 extern f32 sin_tab[SIN_N + 1];
 void dsp_init(void);
@@ -19,6 +36,7 @@ H1_INL f32 tsin(f32 t)
                                                   * a number that is not one turns into, it stays in the table) */
     return sin_tab[i] + (sin_tab[i + 1] - sin_tab[i]) * x;
 }
+#endif
 
 /* MIDI note to Hz (fractional notes fine) */
 H1_INL f32 mtof(f32 n) { return 440.0f * exp2fx((n - 69.0f) * (1.0f / 12.0f)); }

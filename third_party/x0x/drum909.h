@@ -22,7 +22,11 @@ enum { DR_BD, DR_SD, DR_LT, DR_MT, DR_HT, DR_RS, DR_CP, DR_CH, DR_OH, DR_CR, DR_
 
 #define DR_MAX_PARAMS 11         /* most params any voice (or the kit) has (X0X: + PAN, the SD's DECAY, the BD's sends) */
 #define DR_NZ_HIST 256           /* noise history kept across blocks (filter warm-up) */
+#ifdef BOBOS_TRIM_909
+#define DR_NZ_BUF (DR_NZ_HIST + 2 * 32)
+#else
 #define DR_NZ_BUF (DR_NZ_HIST + 2 * 256)
+#endif
 
 /* BD and SD: 9W9's er99_bt_t */
 typedef struct {
@@ -94,10 +98,12 @@ struct drum909 {
     d9_rim_t rim;
     d9_clap_t clap;
     d9_smp_t smp[4];              /* CH OH CR RD */
+#ifndef BOBOS_TRIM_909
     float send_rev[DR_NUM], send_dly[DR_NUM];
     float pan_l[DR_NUM], pan_r[DR_NUM];   /* X0X: each voice's pan (x0x_pan_gains) */
     float pan_lc[DR_NUM], pan_rc[DR_NUM]; /* where each voice's pan gains are now, gliding to pan_l/r */
     float pan_dl[DR_NUM], pan_dr[DR_NUM]; /* this block's glide per sample */
+#endif
     float accent, vel_depth;      /* kit */
     uint32_t noise;
     float nz_buf[DR_NZ_BUF];      /* noise, linear; the block plus >= DR_NZ_HIST before it */

@@ -29,7 +29,9 @@ typedef struct {
     uint32_t base_inc;          /* target pitch phase step */
     uint32_t curr_inc;          /* live slewed pitch phase step during legato slide */
     fm106_dco_t dco;
+#if FM106_KR_OSC
     kr106_osc_t kr;             /* bobOS: the second oscillator */
+#endif
     fm106_vcf_t vcf;
     fm106_adsr_t adsr;
     float dc_post_osc;
@@ -79,7 +81,9 @@ static void fm106_voice_on(fm106_voice_t *v, const fm106_panel_t *e, uint32_t no
     v->curr_inc = v->base_inc;
     if (!is_retrigger) {
         fm106_dco_reset(&v->dco);
+#if FM106_KR_OSC
         kr106_osc_reset(&v->kr, &v->dco);
+#endif
         v->vca_slew = 0;
     }
     if (!v->dco.saw_on && !v->dco.pulse_on && !v->dco.sub_on && v->dco.noise_level == 0 && e->vcf_resonance > 80) {

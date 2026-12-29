@@ -158,13 +158,17 @@ static void d9_smp_rate(d9_smp_t *s)
 static void d9_apply(drum909_t *d, int voice, int field, float v)
 {
     if (field == F_PAN) {
+#ifndef BOBOS_TRIM_909
         if (voice < DR_NUM)
             x0x_pan_gains((int)v, &d->pan_l[voice], &d->pan_r[voice]);
+#endif
         return;
     }
     if (field == F_REV || field == F_DLY) {
+#ifndef BOBOS_TRIM_909
         float *a = field == F_DLY ? d->send_dly : d->send_rev;
         a[voice] = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+#endif
         return;
     }
     if (voice == DR_KIT) {
@@ -261,8 +265,10 @@ void drum909_init(drum909_t *d)
     uint8_t *p = (uint8_t *)d;
     for (unsigned i = 0; i < sizeof(*d); ++i)
         p[i] = 0;
+#ifndef BOBOS_TRIM_909
     for (int v = 0; v < DR_NUM; ++v)
         d->pan_l[v] = d->pan_r[v] = d->pan_lc[v] = d->pan_rc[v] = 1.0f;   /* centre */
+#endif
     d->noise = 0xC0FFEEu;
     d->nz_pos = DR_NZ_HIST;
 
@@ -782,6 +788,7 @@ static D9_HOT void d9_render_smp(d9_smp_t *s, const d9_bus_t *bus, int n)
 
 static float *d9_dry_r;         /* the render in progress: its right side (0: mono) */
 static float d9_pl0[DR_NUM], d9_pr0[DR_NUM];   /* each voice's pan where this block starts */
+#ifndef BOBOS_TRIM_909
 static inline void d9_bus(d9_bus_t *b, drum909_t *d, int voice, float *dry, float *rev, float *dly)
 {
     b->dry = dry;
@@ -872,6 +879,7 @@ void drum909_pan_settle(drum909_t *d)
         d->pan_rc[v] = d->pan_r[v];
     }
 }
+#endif
 
 int drum909_active(const drum909_t *d)
 {

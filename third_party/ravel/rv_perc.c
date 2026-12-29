@@ -455,6 +455,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         v->aenv = fm_fabsf(v->my1[0]) + fm_fabsf(v->my1[1]) + v->exc + (rvol > 0.0f ? v->nenv * rvol * 0.2f : 0.0f);
         break;
     }
+#ifndef RV_NO_MA
     case PM_PI_MA: {
         float dec = pk_dec(p[0], 0.05f, 1.0f), grns = 200.0f + p[1] * 3000.0f, glen = pk_coef(pk_dec(p[2], 0.0005f, 0.01f));
         float body = 2500.0f * fm_exp2f((0.5f - p[3]) * 2.0f) * tr, hard = p[4];
@@ -471,6 +472,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         }
         break;
     }
+#endif
     case PM_PI_HH: case PM_PI_RC: case PM_PI_CC: {
         static const float cym[8] = {1.0f, 1.417f, 1.876f, 2.271f, 2.745f, 3.304f, 3.832f, 4.587f};
         int m = v->mach;

@@ -21,6 +21,7 @@
 #undef RV_HOT2
 #define RV_HOT2 inline __attribute__((always_inline))   /* (from the flash, was a section of RAM) */
 #define RV_PERC_PI_ONLY 1
+#define RV_NO_MA 1
 #include "../third_party/ravel/rv_perc.c"
 /* Ravel's machines and their eight parameters as its track_src_defaults sets them */
 static const struct { uint8_t m; uint8_t p[8]; } RM[] = {   /* DrumAlgo.sub */

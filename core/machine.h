@@ -116,6 +116,7 @@ struct Blk;
 struct VJob;
 
 void dtsmp_dsp_init(void);
+void dtsmp_begin_block(void);
 void dtsmp_prefetch(struct Voice *v, const struct Blk *b, struct VJob *j, int slot);
 const char *dtsmp_sample_name(int sample_id);
 uint8_t dtsmp_sample_cat(int sample_id);

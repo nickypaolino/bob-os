@@ -1,6 +1,9 @@
 /* BOB-OS V08 — machine metadata and the 64-sound factory pool (core/machines.c). */
 #include "drums.h"
 #include "juno.h"
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute push (__attribute__((minsize)), apply_to = function)
+#endif
 
 #define DRUM_ROW(protect, lvl) {VMODE_MONO, 1, protect, 5, 0, {100, 0, 50, FLT_LP2}, {0, 96, 0, 0}, lvl}
 const MachineMeta mach_meta[MACH_COUNT] = {
@@ -120,3 +123,6 @@ SMALL void sound_preset_src(const SoundPreset *sp, uint8_t src[4], uint8_t *drv)
     for (k = 0; k < 4; k++) src[k] = sp->src[k] <= 100u || !drum ? sp->src[k] : own.src[k];
     *drv = sp->amp_drv <= 100u || !drum ? sp->amp_drv : own.amp[3];
 }
+#if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
+#pragma clang attribute pop
+#endif
