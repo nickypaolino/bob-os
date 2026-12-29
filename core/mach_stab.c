@@ -49,9 +49,20 @@ static const int8_t STAB_CHORDS[STAB_NCHORDS][4] H1_HOT = {
     { 0,  4, 10, 14}, /* 11: DOM9     */
 };
 
-/* Subtle analog detune offsets in semitones (hot SRAM, 16 B) */
-static const f32 STAB_DET_SUBTLE[4] H1_HOT = { -0.055f, 0.045f, -0.040f, 0.065f };
-static const f32 STAB_DET_RAVE[4]   H1_HOT = {  0.140f, 0.175f,  0.155f, 0.200f };
+/* Fast semitone ratio lookup for chord intervals -5..+19 (1 mtof() per block instead of 9!) */
+static const f32 STAB_SEMI[25] H1_HOT = {
+    0.7491535f, 0.7937005f, 0.8408964f, 0.8908987f, 0.9438743f,
+    1.0000000f, 1.0594631f, 1.1224620f, 1.1892071f, 1.2599210f,
+    1.3348399f, 1.4142136f, 1.4983071f, 1.5874011f, 1.6817928f,
+    1.7817974f, 1.8877486f, 2.0000000f, 2.1189262f, 2.2449241f,
+    2.3784142f, 2.5198421f, 2.6696797f, 2.8284271f, 2.9966142f
+};
+/* Precomputed linear detune factors in hot SRAM (eliminates 8 extra mtof() calls per block!) */
+static const f32 STAB_DET_SUB_M[4] H1_HOT = { 0.99683f, 1.00260f, 0.99769f, 1.00376f };
+static const f32 STAB_DET_DET_M[4] H1_HOT = { 1.00446f, 0.99637f, 1.00324f, 0.99476f };
+static const f32 STAB_DET_UKG_M[4] H1_HOT = { 0.99572f, 1.00352f, 0.99689f, 1.00508f };
+static const f32 STAB_DET_RV_LO[4] H1_HOT = { 0.99194f, 0.98994f, 0.99108f, 0.98851f };
+static const f32 STAB_DET_RV_HI[4] H1_HOT = { 1.00812f, 1.01016f, 1.00900f, 1.01162f };
 
 static const char *const STAB_NAMES[STAB_COUNT] = {
     "DUB MIN7", "DETROIT CHRD", "RAVE STAB", "DUB ORGAN", "UKG BRASS"
@@ -80,7 +91,7 @@ static const uint8_t STAB_DEF_AMP[STAB_COUNT][4] = {
     {  0, 38, 74, 52 }, /* 4: UKG BRASS */
 };
 
-static const uint8_t STAB_COSTS[STAB_COUNT] = { 11u, 12u, 16u, 8u, 13u };
+static const uint8_t STAB_COSTS[STAB_COUNT] = { 14u, 18u, 22u, 11u, 16u };
 
 SMALL int stab_chord_of(int v)
 {
@@ -184,12 +195,7 @@ H1_INL f32 stab_tri(f32 p)
     return p < 0.5f ? (4.0f * p - 1.0f) : (3.0f - 4.0f * p);
 }
 
-/* Hot .c1_text Core-2 safe DSP renderer: writes Mid -> out[n], Side -> eng_vside[slot][n] */
-#if defined(__clang__)
-#define STAB_NO_UNROLL _Pragma("clang loop unroll(disable)")
-#else
-#define STAB_NO_UNROLL
-#endif
+/* Hot .c1_text Core-2 safe DSP renderer (-O2): writes Mid -> out[n], Side -> eng_vside[slot][n] */
 static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const int mode = (uint32_t)b->algo < STAB_COUNT ? b->algo : 0;
@@ -210,55 +216,53 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     const int vslot   = eng_vside_slot[v->idx];
     f32 *side_out     = vslot >= 0 ? eng_vside[vslot] : 0;
 
-    /* Precompute block-rate envelopes, pitch increments, and filter coefficients */
+    /* Precompute block-rate envelopes (fixed constants for t_mul & rel_mul save 2 exp2fx() per block!) */
     f32 dec_sec = 0.035f * exp2fx(dec_k * 5.3219f);          /* 35 ms .. 1.40 s */
     f32 fdec_sec = dec_sec * (mode == STAB_RAVE ? 0.42f : mode == STAB_UKG_BRASS ? 0.46f : 0.58f);
     f32 a_mul = exp2fx(-1.442695f * isr / dec_sec);
     f32 f_mul = exp2fx(-1.442695f * isr / maxf(fdec_sec, 0.018f));
-    f32 t_sec = mode == STAB_RAVE ? 0.028f : mode == STAB_UKG_BRASS ? 0.018f : 0.0045f;
-    f32 t_mul = exp2fx(-1.442695f * isr / t_sec);
+    f32 t_mul = mode == STAB_RAVE ? 0.99919f : mode == STAB_UKG_BRASS ? 0.99874f : 0.99497f;
     f32 atk_ms = (mode == STAB_DETROIT ? 0.009f : 0.0018f) + atk_k * atk_k * 0.120f;
     f32 atk_inc = isr / maxf(atk_ms, 0.0018f);
-    f32 rel_mul = exp2fx(-1.442695f * isr / 0.075f);         /* crisp 75 ms release when gate lifts */
 
     f32 base_note = clampf(v->pitch + b->bend, 18.0f, 102.0f);
     f32 dt0[4], dt1[4], dt_sub;
     f32 aenv = v->s[6], fenv = v->s[7], tenv = v->s[8], a_ramp = v->s[9];
-    f32 l_s[4], sv_s[2];
+    f32 l_s[4], sv_l = v->s[4], sv_b = v->s[5];
     f32 ph[4], ph2[4], ph_sub = v->ph[4], ph_lfo = v->ph[5];
     f32 click_lp = v->s[14];
     uint32_t rng = v->u[0];
     f32 ste_w, drv_g, drv_comp, res_lad, fc_base, fc_env_span;
-    Svf side_svf;
+    f32 sv_f = 0.0f, sv_q = 0.5f;
     f32 g_mid, g_tgt, dg_mid;
     int i, j;
 
-    if (!v->gate && a_mul > rel_mul) a_mul = rel_mul;
+    if (!v->gate && a_mul > 0.99970f) a_mul = 0.99970f;      /* crisp 75 ms release when gate lifts */
 
-    /* Chord note increments computed once per 32-sample block */
+    /* Single mtof() per block -> 4 chord tones via STAB_SEMI[] lookup (eliminates 8 mtof() calls/block!) */
     {
         f32 pitch_snap = 0.0f;
-        if (mode == STAB_RAVE)      pitch_snap = 1.65f * tenv;
+        f32 f_root;
+        if (mode == STAB_RAVE)           pitch_snap = 1.65f * tenv;
         else if (mode == STAB_UKG_BRASS) pitch_snap = 0.65f * tenv;
-
-        dt_sub = mtof(base_note - 12.0f + pitch_snap * 0.4f) * isr;
-        STAB_NO_UNROLL
+        f_root = mtof(base_note + pitch_snap) * isr;
+        dt_sub = f_root * 0.5f;
         for (j = 0; j < 4; j++) {
-            f32 nn = base_note + (f32)ch[j] + pitch_snap;
+            f32 fn = f_root * STAB_SEMI[iclamp((int)ch[j] + 5, 0, 24)];
             if (mode == STAB_RAVE) {
-                dt0[j] = mtof(nn - STAB_DET_RAVE[j]) * isr;
-                dt1[j] = mtof(nn + STAB_DET_RAVE[j]) * isr;
+                dt0[j] = fn * STAB_DET_RV_LO[j];
+                dt1[j] = fn * STAB_DET_RV_HI[j];
             } else if (mode == STAB_UKG_BRASS) {
-                dt0[j] = mtof(nn + STAB_DET_SUBTLE[j] * 1.35f) * isr;
-                dt1[j] = dt0[j] * 2.0f;                      /* exact 2:1 UKG brass FM harmonic */
+                dt0[j] = fn * STAB_DET_UKG_M[j];
+                dt1[j] = dt0[j] * 2.0f;
             } else if (mode == STAB_DETROIT) {
-                dt0[j] = mtof(nn + STAB_DET_SUBTLE[j]) * isr;
-                dt1[j] = (j == 3) ? (dt0[j] * 2.0f) : (mtof(nn - STAB_DET_SUBTLE[j] * 1.4f) * isr);
+                dt0[j] = fn * STAB_DET_SUB_M[j];
+                dt1[j] = (j == 3) ? (dt0[j] * 2.0f) : (fn * STAB_DET_DET_M[j]);
             } else if (mode == STAB_ORGAN) {
-                dt0[j] = mtof(nn) * isr;
-                dt1[j] = dt0[j] * (j & 1 ? 3.0f : 2.0f);     /* 8' + 4' / 2-2/3' drawbars */
+                dt0[j] = fn;
+                dt1[j] = fn * (j & 1 ? 3.0f : 2.0f);
             } else {
-                dt0[j] = mtof(nn + STAB_DET_SUBTLE[j]) * isr;
+                dt0[j] = fn * STAB_DET_SUB_M[j];
                 dt1[j] = dt0[j];
             }
             if (dt0[j] > 0.45f) dt0[j] = 0.45f;
@@ -269,8 +273,6 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     }
 
     for (j = 0; j < 4; j++) l_s[j] = v->s[j];
-    sv_s[0] = v->s[4];
-    sv_s[1] = v->s[5];
 
     /* Stereo width (with +15% accent bloom) & dynamic drive */
     ste_w = clampf(ste_k * (acc ? 1.15f : 1.0f), 0.0f, 1.15f) * 0.62f;
@@ -283,8 +285,8 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         drv_comp = 1.0f / (1.0f + 0.34f * (drv_g - 1.0f));
     }
 
-    /* Block-rate target filter cutoff & resonance (smoothed linearly across the 32 samples) */
-    fc_base = 110.0f * exp2fx(cut_k * 6.80f);                /* 110 Hz .. 12.2 kHz */
+    /* Block-rate target filter cutoff & resonance (fast Chamberlin Side SVF — eliminates svf_set()!) */
+    fc_base = 110.0f * exp2fx(cut_k * 6.80f);
     fc_env_span = (mode == STAB_RAVE ? 6800.0f : mode == STAB_UKG_BRASS ? 6200.0f :
                    mode == STAB_ORGAN ? 4200.0f : 5200.0f) * vel_s * (acc ? 1.18f : 1.0f);
     res_lad = clampf(res_k * 3.55f + (acc ? 0.18f : 0.0f), 0.0f, 3.72f);
@@ -296,17 +298,16 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         g_mid = v->s[16] >= 0.0f ? v->s[16] : g_tgt;
         dg_mid = (g_tgt - g_mid) * (1.0f / (f32)n);
         if (side_out) {
-            f32 q_side = 0.72f + res_k * 2.2f;
-            svf_set(&side_svf, fc_now, q_side, isr);
+            sv_f = minf(0.82f, 2.0f * tsin(0.5f * x_cut));
+            sv_q = maxf(0.28f, 1.0f - res_k * 0.65f);
         }
     }
 
-    /* Sample loop: 32 samples, pure SRAM, zero branches inside inner osc math where possible */
+    /* Sample loop: 32 samples, pure SRAM, -O2 optimized */
     for (i = 0; i < n; i++) {
         f32 mid = 0.0f, sid = 0.0f;
-        f32 sub_sig, y4, y_mid, y_sid, env_now;
+        f32 sub_sig = 0.0f, y4, y_mid, y_sid, env_now;
 
-        /* Attack & decay envelopes */
         if (a_ramp < 1.0f) {
             a_ramp += atk_inc;
             if (a_ramp > 1.0f) a_ramp = 1.0f;
@@ -316,13 +317,13 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         fenv *= f_mul;
         tenv *= t_mul;
 
-        /* Advance sub oscillator (strictly Mid = 100% mono solid low end!) */
-        sub_sig = tsin(ph_sub);
-        ph_sub += dt_sub;
-        if (ph_sub >= 1.0f) ph_sub -= 1.0f;
+        if (sub_k > 0.01f) {
+            sub_sig = tsin(ph_sub);
+            ph_sub += dt_sub;
+            if (ph_sub >= 1.0f) ph_sub -= 1.0f;
+        }
 
         if (mode == STAB_DUB_MIN7) {
-            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j];
                 f32 osc = saw_bl(p, d) * 0.68f + pulse_bl(p, d, 0.42f) * 0.32f;
@@ -335,7 +336,6 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             mid *= 0.25f;
             sid *= 0.25f;
         } else if (mode == STAB_DETROIT) {
-            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 o1 = saw_bl(p, d) * 0.52f + stab_tri(p) * 0.48f;
@@ -352,7 +352,6 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             f32 pwm_lfo = 0.5f + 0.22f * tsin(ph_lfo);
             ph_lfo += 5.4f * isr;
             if (ph_lfo >= 1.0f) ph_lfo -= 1.0f;
-            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 sL = saw_bl(p, d);
@@ -366,14 +365,12 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             }
             mid *= 0.26f;
             sid *= 0.26f;
-            /* Brassy rave attack transient click */
             if (tenv > 0.08f) {
                 f32 nz = noise_s(&rng);
                 click_lp += (nz - click_lp) * 0.25f;
                 mid += (nz - click_lp) * tenv * tenv * (acc ? 0.38f : 0.22f);
             }
         } else if (mode == STAB_ORGAN) {
-            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 fnd = tsin(p) * 0.66f + stab_tri(p) * 0.34f;
@@ -387,16 +384,13 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             }
             mid *= 0.25f;
             sid *= 0.25f;
-            /* Crisp 4 ms high-passed percussive drawbar key-click */
             if (tenv > 0.02f) {
                 f32 nz = noise_s(&rng);
                 click_lp += (nz - click_lp) * 0.14f;
                 mid += (nz - click_lp) * tenv * (acc ? 0.52f : 0.34f);
             }
         } else {
-            /* STAB_UKG_BRASS: 2-step saw + 2:1 FM brass horn stab with crisp 18 ms lip snap */
             f32 fm_idx = (0.14f + 0.34f * tenv + 0.18f * fenv) * (acc ? 1.18f : 1.0f);
-            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 fm_horn = tsin(p + fm_idx * tsin(p2));
@@ -416,10 +410,8 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             }
         }
 
-        /* Add mono sub-octave before filter/drive so it glues cleanly */
         mid += sub_sig * sub_k * 0.42f;
 
-        /* 4-pole ZDF transistor ladder on Mid (with mode-specific 12/24 dB hybrid tap) */
         y4 = zdf_ladder4(l_s, mid, g_mid, res_lad);
         g_mid += dg_mid;
         if (mode == STAB_DETROIT)        y_mid = 0.22f * l_s[1] + 0.78f * y4;
@@ -428,7 +420,6 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         else if (mode == STAB_UKG_BRASS) y_mid = 0.25f * l_s[1] + 0.75f * y4;
         else                             y_mid = y4;
 
-        /* Mode-matched analog drive on Mid (soft headroom ceiling prevents bus clip on rapid accents) */
         if (mode == STAB_RAVE || mode == STAB_UKG_BRASS)
             y_mid = drv_diode(y_mid * drv_g) * drv_comp;
         else
@@ -437,13 +428,12 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         y_mid = tanh_fast(y_mid * env_now * vel_amp * 1.06f);
         out[i] = y_mid;
 
-        /* Matched 2-pole SVF on Side (0% phase cancel on mono speaker; bounded so L/R never clip!) */
         if (side_out) {
-            f32 lp_s, bp_s;
-            SVF_TICK(side_svf, sv_s, sid, lp_s, bp_s);
-            y_sid = (mode == STAB_ORGAN) ? (0.75f * lp_s + 0.25f * bp_s) : lp_s;
-            y_sid = tanh_fast(drv_tape(y_sid * (0.85f + 0.45f * drv_k)) * ste_w * env_now * vel_amp * 0.85f);
-            side_out[i] = y_sid;
+            f32 hp_s = sid - sv_l - sv_q * sv_b;
+            sv_b = clampf(sv_b + sv_f * hp_s, -8.0f, 8.0f);
+            sv_l = clampf(sv_l + sv_f * sv_b, -8.0f, 8.0f);
+            y_sid = (mode == STAB_ORGAN) ? (0.75f * sv_l + 0.25f * sv_b) : sv_l;
+            side_out[i] = tanh_fast(y_sid * (0.95f + 0.55f * drv_k) * ste_w * env_now * vel_amp * 0.85f);
         }
     }
 
@@ -453,8 +443,8 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         v->s[10 + j] = ph2[j];
         v->s[j] = l_s[j];
     }
-    v->s[4] = sv_s[0];
-    v->s[5] = sv_s[1];
+    v->s[4] = sv_l;
+    v->s[5] = sv_b;
     v->ph[4] = ph_sub;
     v->ph[5] = ph_lfo;
     v->s[6] = aenv < 1.0e-6f ? 0.0f : aenv;

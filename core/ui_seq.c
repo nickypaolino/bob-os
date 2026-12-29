@@ -853,7 +853,7 @@ static void live_roll_fire(uint32_t now_ms) { (void)now_ms; }
 /* ---- Screen Drawing (GRID / TRACKS / TB-3PO / TRIG / CHAIN / SIDE / SONG / POOL) ----- */
 static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
 {
-    g_text(6.0f, 5.0f, title, 14.5f, 2.0f, 1.0f, 0);
+    draw_fit(6.0f, 5.0f, title, 14.5f, 112.0f, 1.0f, 0);
     if (fill_down) {
         g_rect(188.0f, 5.0f, 46.0f, 15.0f, 1.0f);
         g_mode(G_PAINT);
@@ -865,10 +865,10 @@ static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
         g_text(209.0f, 8.0f, "CHRM", 9.0f, 1.4f, 0.0f, 1);
         g_mode(G_MAX);
     } else if (ctx && ctx[0]) {
-        draw_fit(234.0f, 8.0f, ctx, 11.0f, v->mode == UISQ_GRID && v->rec_mode == 2 ? 104.0f : 118.0f, 0.85f, 2);   /* (the REC dot is left of it) */
+        draw_fit(234.0f, 8.0f, ctx, 11.0f, v->mode == UISQ_GRID && v->rec_mode == 2 ? 98.0f : 104.0f, 0.85f, 2);   /* clean >=12px gap from T# FM-4BOB */
     }
     if (!fill_down && v->mode == UISQ_GRID && v->rec_mode == 2)
-        g_disc(122.0f, 12.0f, 3.6f, 1.0f);
+        g_disc(126.0f, 12.0f, 3.6f, 1.0f);
 }
 
 static void draw_grid(const UiSeqView *v)
