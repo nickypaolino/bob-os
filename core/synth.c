@@ -3131,7 +3131,15 @@ static void block(f32 *L, f32 *R)
     for (i = 0; i < NVOICE; i++) {
         int t = voices[i].trk & 7;
         if (!voices[i].stage) continue;
-        vblk[i] = trun[t].b;
+        {                                        /* (a struct's = is a call of memcpy, in the flash) */
+            typedef char blk_4b_chk[(sizeof(Blk) % 4u == 0u) ? 1 : -1];
+            typedef uint32_t __attribute__((__may_alias__)) u32_a;
+            const u32_a *a = (const u32_a *)&trun[t].b;
+            u32_a *b = (u32_a *)&vblk[i];
+            uint32_t q;
+            (void)sizeof(blk_4b_chk);
+            for (q = 0; q < sizeof(Blk) / 4u; q++) b[q] = a[q];
+        }
         H1_FAR(voice_ready)(i, &tp->trk[t], jlead[t] == i, kg, kslide, dt);
         active_mask |= 1u << i;
         active_cnt++;
