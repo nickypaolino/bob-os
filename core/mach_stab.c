@@ -185,6 +185,11 @@ H1_INL f32 stab_tri(f32 p)
 }
 
 /* Hot .c1_text Core-2 safe DSP renderer: writes Mid -> out[n], Side -> eng_vside[slot][n] */
+#if defined(__clang__)
+#define STAB_NO_UNROLL _Pragma("clang loop unroll(disable)")
+#else
+#define STAB_NO_UNROLL
+#endif
 static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const int mode = (uint32_t)b->algo < STAB_COUNT ? b->algo : 0;
@@ -237,6 +242,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         else if (mode == STAB_UKG_BRASS) pitch_snap = 0.65f * tenv;
 
         dt_sub = mtof(base_note - 12.0f + pitch_snap * 0.4f) * isr;
+        STAB_NO_UNROLL
         for (j = 0; j < 4; j++) {
             f32 nn = base_note + (f32)ch[j] + pitch_snap;
             if (mode == STAB_RAVE) {
@@ -316,6 +322,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         if (ph_sub >= 1.0f) ph_sub -= 1.0f;
 
         if (mode == STAB_DUB_MIN7) {
+            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j];
                 f32 osc = saw_bl(p, d) * 0.68f + pulse_bl(p, d, 0.42f) * 0.32f;
@@ -328,6 +335,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             mid *= 0.25f;
             sid *= 0.25f;
         } else if (mode == STAB_DETROIT) {
+            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 o1 = saw_bl(p, d) * 0.52f + stab_tri(p) * 0.48f;
@@ -344,6 +352,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             f32 pwm_lfo = 0.5f + 0.22f * tsin(ph_lfo);
             ph_lfo += 5.4f * isr;
             if (ph_lfo >= 1.0f) ph_lfo -= 1.0f;
+            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 sL = saw_bl(p, d);
@@ -364,6 +373,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
                 mid += (nz - click_lp) * tenv * tenv * (acc ? 0.38f : 0.22f);
             }
         } else if (mode == STAB_ORGAN) {
+            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 fnd = tsin(p) * 0.66f + stab_tri(p) * 0.34f;
@@ -386,6 +396,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         } else {
             /* STAB_UKG_BRASS: 2-step saw + 2:1 FM brass horn stab with crisp 18 ms lip snap */
             f32 fm_idx = (0.14f + 0.34f * tenv + 0.18f * fenv) * (acc ? 1.18f : 1.0f);
+            STAB_NO_UNROLL
             for (j = 0; j < 4; j++) {
                 f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 fm_horn = tsin(p + fm_idx * tsin(p2));
@@ -468,7 +479,7 @@ const InstDef mach_stab = {
     "STAB", {255, 255, 255},
     {"SHAPE", "CUTOFF", "RESO", "DECAY"},
     {"DUB MIN7", "DETROIT CHRD", "RAVE STAB", "DUB ORGAN", "UKG BRASS", "", "", "", "", "", "", "", "", "", "", ""},
-    {{9, 44, 48, 56}, 0, {4, 48, 36, 38}, {0, 35, 50, 0}, {0, 0, 0, 0}, {0, 3, 1, 75}, {18, 0, 0}},
+    {{9, 44, 48, 56}, 0, {4, 48, 36, 38}, {0, 35, 50, 0}, {0, 0, 0, 0}, {0, 3, 1, 75}, {0, 0, 0}},
     1.12f,
     0, stab_note, stab_render, 0, 0, 0
 };
