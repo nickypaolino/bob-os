@@ -19,7 +19,8 @@
 
 void fx_init(f32 sr);
 void fx_begin(void);
-void fx_sc_block(f32 *l, f32 *r, const ScParams *p);
+f32 fx_sc_curve(const ScParams *p);
+void fx_sc_apply(f32 *l, f32 *r);
 f32 fx_sc_gr(void);
 int fx_punch_active(void);
 void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm);
@@ -2651,7 +2652,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 {
     const f32 *jl = H1_FAR(juno_bus_out)(i, 0), *jr = H1_FAR(juno_bus_out)(i, 1);
     const JunoMix *m = &jmx[i];
-    const f32 dg = m->dg, pl = m->pl, pr = m->pr, key = m->key;
+    const f32 dg = m->dg, pl = m->pl, pr = m->pr;
     f32 pk = 0.0f, g0 = m->g0;
     int n;
     if (!jl || !jr) return 0.0f;
@@ -2664,9 +2665,6 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
     }
     add_to(L, R, mx_l, mx_r);
     if (ch_open && (ch_mask >> i & 1u)) send_chorus(mx_l, mx_r);
-    if (ec_open && (m->ec0 > 0.0f || m->ec > 0.0f)) send_echo(mx_l, mx_r, m->ec0, m->ec);
-    if (rv_open && (m->rv0 > 0.0f || m->rv > 0.0f)) send_to(mx_l, mx_r, m->rv0, m->rv);
-    if (key > 0.0f) for (n = 0; n < CTRL; n++) sck[n] += (jl[n] + jr[n]) * key;
     if (stem_on) add_to(stem_b[stem_w][i >> 1][0], stem_b[stem_w][i >> 1][1], mx_l, mx_r);
     return pk;
 }
@@ -2813,9 +2811,74 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
 /* Speaker DSP removed (SL5316 has hardware AGC; app_render folds L+R to mono in 2 cycles) */
 SMALL void eng_speaker(int on) { (void)on; }
 
+/* ---- what the block's end needs beside the main mix: RUMBLE's key, the sends, PUMP's curve and RUMBLE itself. None of it
+ * reads the main mix, so it runs on core 2 while core 0 adds the voices up (or before that, on one core: the same) ---- */
+typedef struct {
+    uint32_t act, fresh;                         /* the voices that sounded; those voice_out has not had yet */
+    const SeqPat *tp;
+    f32 rv_g, tail;
+    ScParams sc;
+    uint8_t duck, hit, rmb, nj;
+    JunoMix jm[JUNO_BUS_SLOTS];                  /* (juno_ready writes the next block's meanwhile) */
+    const f32 *jl[JUNO_BUS_SLOTS], *jr[JUNO_BUS_SLOTS];
+} TailJob;
+static TailJob tail_j;                           /* static .bss: 0 B IRQ stack growth, zero stack cacheline sharing */
+static f32 rmb_out[CTRL];                        /* RUMBLE's block, both channels' */
+static __attribute__((noinline)) H1_RAM_DSP void tail_sends(const TailJob *j)
+{
+    int i, k, n;
+    for (i = 0; i < NVOICE; i++) {
+        const Voice *v = &voices[i];
+        const VoiceMix *m = &vmix[i];
+        const int t = v->trk & 7, fresh = (int)(j->fresh >> i & 1u);
+        const SeqTrack *st_ = &j->tp->trk[t];
+        if (!(j->act >> i & 1u) || vj_tab[i].drum == 3u) continue;
+        if (sc_rumble_amt > 0.0f && t == 0) {    /* RUMBLE is always made from T1, before its fader */
+            const f32 key = inst_gain[PART_INST(v->part)] * v->vamp;
+            if (key > 0.0f) add_x(sck, vout[i], key);
+        }
+        if (ec_open) {
+            const f32 ec = esend_of(voice_lk[i], st_), ec0 = fresh ? ec : v_esend[i];
+            if (ec0 > 0.0f || ec > 0.0f) send_echo(m->l, m->r, ec0, ec);
+            v_esend[i] = ec;
+        }
+        if (rv_open) {
+            const f32 rv_raw = send_of(voice_lk[i], st_);
+            const f32 rv = (v->flags & VF_DRUM_BUS) ? rv_raw : rv_raw * j->rv_g;
+            const f32 rv0 = fresh ? rv : v_send[i];
+            if (rv0 > 0.0f || rv > 0.0f) send_to(m->l, m->r, rv0, rv);
+            v_send[i] = rv;
+        }
+    }
+    for (k = 0; k < (int)j->nj; k++) {
+        const JunoMix *m = &j->jm[k];
+        const f32 *jl = j->jl[k], *jr = j->jr[k];
+        const int ec = ec_open && (m->ec0 > 0.0f || m->ec > 0.0f);
+        const int rv = rv_open && (m->rv0 > 0.0f || m->rv > 0.0f);
+        if (ec | rv) {
+            const f32 dg = m->dg, pl = m->pl, pr = m->pr;
+            f32 a[CTRL], b[CTRL], g0 = m->g0;
+            for (n = 0; n < CTRL; n++) { a[n] = jl[n] * g0 * pl; b[n] = jr[n] * g0 * pr; g0 += dg; }
+            if (ec) send_echo(a, b, m->ec0, m->ec);
+            if (rv) send_to(a, b, m->rv0, m->rv);
+        }
+        if (m->key > 0.0f) for (n = 0; n < CTRL; n++) sck[n] += (jl[n] + jr[n]) * m->key;
+    }
+}
+static H1_RAM_DSP void tail_job(uint32_t x)
+{
+    TailJob *j = &tail_j;
+    (void)x;
+    tail_sends(j);
+    {
+        const f32 g = j->duck ? fx_sc_curve(&j->sc) : 1.0f;
+        j->rmb = (uint8_t)fx_rumble_run(rmb_out, sck, sc_rumble_amt, j->tail, g, j->hit);
+    }
+}
+
 /* A sounding voice, as voice_mix left it, onto the buses, SPACE and the stems (a JUNO's goes with its track, juno_mix);
  * tpk: the tracks' peaks */
-static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack *st_, int sc_duck, f32 sc_rv_g, f32 *tpk, f32 *L, f32 *R)
+static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, int sc_duck, f32 *tpk, f32 *L, f32 *R)
 {
     Voice *v = &voices[i];
     const VoiceMix *m = &vmix[i];
@@ -2845,27 +2908,10 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
         add_to(L, R, m->l, m->r);
     }
     v_dbus[i] = db;
-    if (sc_rumble_amt > 0.0f && t == 0) {        /* RUMBLE is always made from T1, before its fader */
-        const f32 key = insts[inst]->gain * v->vamp;
-        if (key > 0.0f) add_x(sck, vout[i], key);
-    }
     if (stem_on)                                 /* USB stems: T1+2 -> Ch3-4, T3+4 -> Ch5-6, T5+6 -> Ch7-8, T7+8 -> Ch9-10 */
         add_to(stem_b[stem_w][t >> 1][0], stem_b[stem_w][t >> 1][1], m->l, m->r);
-    if (ch_open && (ch_mask >> t & 1u))
+    if (ch_open && (ch_mask >> t & 1u))          /* (its own bus: core 0's, the other sends are tail_sends') */
         send_chorus(m->l, m->r);
-    if (ec_open) {
-        const f32 ec = esend_of(voice_lk[i], st_);
-        const f32 ec0 = fresh ? ec : v_esend[i];
-        if (ec0 > 0.0f || ec > 0.0f) send_echo(m->l, m->r, ec0, ec);
-        v_esend[i] = ec;
-    }
-    if (rv_open) {
-        const f32 rv_raw = send_of(voice_lk[i], st_);
-        const f32 rv = (v->flags & VF_DRUM_BUS) ? rv_raw : rv_raw * sc_rv_g;
-        const f32 rv0 = fresh ? rv : v_send[i];
-        if (rv0 > 0.0f || rv > 0.0f) send_to(m->l, m->r, rv0, rv);
-        v_send[i] = rv;
-    }
     if (m->pk > tpk[t]) tpk[t] = m->pk;
 
     if (v->stage == 4 && v->env <= 0.0f) {
@@ -3177,6 +3223,7 @@ static void block(f32 *L, f32 *R)
     for (n = 0; n < CTRL; n++) L[n] = R[n] = 0.0f;
     sc_take();
     {
+        int on2 = 0;
         /* PUMP at 0: every track goes straight through the master effects, drums included.
          * PUMP up: drums cross (click-free, v_dbus) to a bus of their own that is never ducked. */
         const int sc_duck = sc.amount > 0.0f || fx_sc_mix() > 0.0f;
@@ -3195,10 +3242,45 @@ static void block(f32 *L, f32 *R)
         {
             const f32 sc_rv_g = sc_duck ? fx_sc_gr() : 1.0f;
             f32 tpk[NTRK];
+            /* the tail's job goes out with copies of what the sums below change */
+            fx_begin();
+            tail_j.act = active_mask;
+            tail_j.fresh = 0u;
+            for (i = 0; i < NVOICE; i++) if (!v_gain_ok[i]) tail_j.fresh |= 1u << i;
+            tail_j.tp = tp;
+            tail_j.rv_g = sc_rv_g;
+            tail_j.tail = (f32)seq_chain_live()->rumble_tail * 0.01f;
+            tail_j.nj = 0u;
+            for (i = 0; i < NTRK; i++)
+                if ((jpend >> i & 1u) && tail_j.nj < JUNO_BUS_SLOTS && H1_FAR(juno_bus_out)(i, 0)) {
+                    tail_j.jm[tail_j.nj] = jmx[i];
+                    tail_j.jl[tail_j.nj] = H1_FAR(juno_bus_out)(i, 0);
+                    tail_j.jr[tail_j.nj++] = H1_FAR(juno_bus_out)(i, 1);
+                }
+            tail_j.duck = (uint8_t)sc_duck;
+            if (sc_duck) {
+                ScParams sc_run = sc;
+                sc_run.bpm = bpm;
+                sc_run.hit = seq_playing() ? sc_hit : sc_hit & 2u;       /* (stopped: a kick by hand, not a bass on T1) */
+                if (sc_run.hit || seq_playing()) sc_rest = 0u;
+                sc_run.rest = sc_rest;
+                sc_run.phase = -1.0f;
+                if (seq_playing() && sc.trig != PUMP_KICK) {
+                    f32 beats = sc.trig == PUMP_EIGHTH ? 0.5f : sc.trig == PUMP_HALF ? 2.0f : 1.0f;
+                    f32 ph0 = seq_cycle_phase(beats) - (bpm * (1.0f / 60.0f) * ISR) * (f32)CTRL / beats;
+                    sc_run.phase = ph0 < 0.0f ? ph0 + 1.0f : ph0;
+                }
+                tail_j.sc = sc_run;
+            }
+            tail_j.hit = sc_hit != 0u;
+            sc_hit = 0u;
+            if (c2_run && (sc_rumble_amt > 0.0f || sc_duck || ((ec_open || rv_open) && (active_mask | jpend))))
+                on2 = c2_run(tail_job, 0u);
+            if (!on2) H1_FAR(tail_job)(0u);
             for (i = 0; i < NTRK; i++) tpk[i] = 0.0f;
             for (i = 0; i < NVOICE; i++)
                 if (active_mask >> i & 1u)
-                    H1_FAR(voice_out)(i, &tp->trk[voices[i].trk & 7], sc_duck, sc_rv_g, tpk, L, R);
+                    H1_FAR(voice_out)(i, sc_duck, tpk, L, R);
             for (i = 0; i < NTRK; i++)
                 if (jpend >> i & 1u) tpk[i] = maxf(tpk[i], H1_FAR(juno_mix)(i, L, R));
             {                                    /* and this block's JUNO voices, for the next */
@@ -3238,30 +3320,15 @@ static void block(f32 *L, f32 *R)
             lv += (peak - lv) * (peak > lv ? 0.5f : 0.02f);
             level_out = lv;
         }
+        if (on2 && c2_wait() != 0) H1_FAR(tail_job)(0u);
         stage_done(H1_ST_MIX);
 
         {
-            fx_begin();
-            if (sc_duck) {
-                ScParams sc_run = sc;
-                sc_run.bpm = bpm;
-                sc_run.hit = seq_playing() ? sc_hit : sc_hit & 2u;       /* (stopped: a kick by hand, not a bass on T1) */
-                if (sc_run.hit || seq_playing()) sc_rest = 0u;
-                sc_run.rest = sc_rest;
-                sc_run.phase = -1.0f;
-                if (seq_playing() && sc.trig != PUMP_KICK) {
-                    f32 beats = sc.trig == PUMP_EIGHTH ? 0.5f : sc.trig == PUMP_HALF ? 2.0f : 1.0f;
-                    f32 ph0 = seq_cycle_phase(beats) - (bpm * (1.0f / 60.0f) * ISR) * (f32)CTRL / beats;
-                    sc_run.phase = ph0 < 0.0f ? ph0 + 1.0f : ph0;
-                }
-                H1_FAR(fx_sc_block)(L, R, &sc_run);
-            }
-            if (sc_hit) fx_rumble_cut(0);            /* (struck again before it was gone: it goes on) */
-            sc_hit = 0u;
+            if (sc_duck) H1_FAR(fx_sc_apply)(L, R);
             /* Dedicated 2 KB mono techno RUMBLE (always self-ducked under kick, band-limited 42..135 Hz) */
             {
                 const SeqChain *chl = seq_chain_live();
-                H1_FAR(fx_rumble_block)(L, R, sck, sc_rumble_amt, (f32)chl->rumble_tail * 0.01f, sc_duck ? fx_sc_gr() : 1.0f);
+                if (tail_j.rmb) H1_FAR(add_to)(L, R, rmb_out, rmb_out);
                 if (sc_live) for (n = 0; n < CTRL; n++) { L[n] += sc_dl[n]; R[n] += sc_dr[n]; }
                 /* Wave 1.2 Master GLUE (parallel RMS comp + SC HPF + unclipped warmth) + Master DC blocker */
                 H1_FAR(fx_glue_block)(L, R, (f32)chl->master_glue * 0.01f, chl->glue_hpf);

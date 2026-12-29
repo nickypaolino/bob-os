@@ -469,6 +469,7 @@ void ui_seq_sync_pat_from_song(uint8_t pat);
 f32 eng_sc_gr(void);
 f32 fx_sc_mix(void);
 void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain);
+int fx_rumble_run(f32 *o, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain, int hit);
 void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx);
 /* Global Juno MN3009 BBD Chorus (100% wet parallel pre-PUMP return, Core-2 job bit 25) */
 extern f32 chorus_in[CTRL];

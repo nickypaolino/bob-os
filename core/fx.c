@@ -227,7 +227,8 @@ f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced)
     return 1.0f - pump_env_eval(ph, clampf(length, 0.10f, 1.0f), shape & 3, synced) * depth;
 }
 
-H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
+/* PUMP's gain for a block, from its settings alone: into sc_g_blk (the tail's job, on either core) */
+H1_RAM_DSP f32 fx_sc_curve(const ScParams *p)
 {
     f32 mix = sc_mx, mix_to = sat(p->amount), gs = sc_gs, wg = 1.0f;
     f32 span = clampf(p->length, 0.10f, 1.0f);
@@ -272,8 +273,6 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
             gs += (1.0f - env - gs) * kg;        /* 1.5 ms slew: no clicks */
             mix += (mix_to - mix) * kg;
             wg = 1.0f - mix * (1.6f - 0.6f * mix) * 0.937f * (1.0f - gs);
-            l[n] *= wg;
-            r[n] *= wg;
             sc_g_blk[n] = wg;
             ph += dph;
             if (ph >= 1.0f) ph = synced ? ph - 1.0f : 1.0f; /* else it waits, open: for the next kick, or for PLAY */
@@ -284,6 +283,12 @@ H1_RAM_DSP void fx_sc_block(f32 *l, f32 *r, const ScParams *p)
     sc_gs = gs;
     sc_mx = mix_to <= 0.0f && mix < 0.0005f ? 0.0f : mix;
     sc_gr = wg;
+    return wg;
+}
+H1_RAM_DSP void fx_sc_apply(f32 *l, f32 *r)
+{
+    int n;
+    for (n = 0; n < CTRL; n++) { l[n] *= sc_g_blk[n]; r[n] *= sc_g_blk[n]; }
 }
 
 /* ---- Master Init ----------------------------------------------------------------------- */
@@ -378,12 +383,14 @@ static __attribute__((noinline)) H1_RAM_DSP void rmb_clear(void)
 }
 
 #define RMB_OUT 9.2f                             /* calibrated to +2..3.5 dB punchier BS.1770 mix (+3 dB over kick at 100) */
-H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)
+/* into o; 0: nothing sounds, and o is not written */
+H1_RAM_DSP int fx_rumble_run(f32 *o, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain, int hit)
 {
     int n;
     f32 tgt = clampf(amt, 0.0f, 1.0f);
     f32 tail_tgt = clampf(tail, 0.0f, 1.0f);
     f32 pk = 0.0f, kpk = 0.0f;
+    if (hit) rmb_cut = 0;                        /* (struck again before it was gone: it goes on) */
     if (tgt <= 0.0005f && rmb_amt_s <= 0.0005f) {
         rmb_amt_s = 0.0f;
         rmb_sc_s = 1.0f;
@@ -391,7 +398,7 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
         rmb_asleep = rmb_cut = 0u;
         rmb_fade = 1.0f;
         if (rmb_dirty) rmb_clear();
-        return;
+        return 0;
     }
     if (kick_m) for (n = 0; n < CTRL; n++) kpk = maxf(kpk, absf(kick_m[n]));
     if (rmb_cut) kpk = 0.0f;
@@ -401,7 +408,7 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
             rmb_tail_s = tail_tgt;
             rmb_sc_s = sc_g_valid ? sc_g_blk[CTRL - 1] : sc_gain;
             rmb_lvl = 0.0f;
-            return;
+            return 0;
         }
         rmb_asleep = 0u;
     }
@@ -466,8 +473,7 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
             else if (rmb_fade < 1.0f) rmb_fade = minf(rmb_fade + fade_up, 1.0f);
             out *= rmb_fade;
             if (absf(out) > pk) pk = absf(out);
-            l[n] += out;
-            r[n] += out;
+            o[n] = out;
         }
     }
     {
@@ -480,16 +486,26 @@ H1_RAM_DSP void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 
         rmb_cut = 0u;
         rmb_fade = 1.0f;
         rmb_asleep = 1u;
-        return;
+        return 1;
     }
 #ifdef H1_FUZZ
-    if (fx_test_awake) return;
+    if (fx_test_awake) return 1;
 #endif
     if (rmb_zeros >= RMB_DLY && pk < 1.0e-6f && kpk < 1.0e-6f) {     /* (a kick takes 153 ms to come out: the buffer says it, not the output) */
         rmb_clear();
         rmb_asleep = 1u;
     }
+    return 1;
 }
+
+#ifdef H1_FUZZ
+void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain)   /* (tests/v08_sound.c) */
+{
+    f32 o[CTRL];
+    int n;
+    if (fx_rumble_run(o, kick_m, amt, tail, sc_gain, 0)) for (n = 0; n < CTRL; n++) { l[n] += o[n]; r[n] += o[n]; }
+}
+#endif
 
 /* ---- Master GLUE (Parallel RMS Comp + SC HPF + Unclipped Warmth) + Master DC Blocker --- */
 H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
