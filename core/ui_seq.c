@@ -124,7 +124,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "BA", "SY", "JU"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "BA", "SY", "JU", "ST"};
 _Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
@@ -734,7 +734,7 @@ SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
     int cur = ep->trk[t].inst;
     int ni = iclamp(cur + d, 0, NINST - 1);      /* (the list stops at its ends) */
     if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0)
-        ni = MACH_JUNO - 1;
+        ni = iclamp(d >= 0 ? MACH_JUNO + 1 : MACH_JUNO - 1, 0, NINST - 1);
     if (ni == cur) return 0;
     seq_undo_push(uisq.pat);
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
@@ -783,7 +783,7 @@ static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cann
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */
     strip_default(&tr->strip, sp->inst, sp->algo);
-    if (sp->inst != MACH_JUNO && sp->inst != MACH_SYNTH) { /* (JUNO & SYNTH presets carry full defaults via strip_default) */
+    if (sp->inst != MACH_JUNO && sp->inst != MACH_SYNTH && sp->inst != MACH_STAB) { /* (JUNO/SYNTH/STAB presets carry full defaults via strip_default) */
         for (k = 0; k < 4; k++) tr->strip.flt[k] = sp->flt[k];
         sound_preset_src(sp, tr->strip.src, &tr->strip.amp[3]);
         tr->strip.amp[1] = sp->amp_dec;
@@ -1342,7 +1342,7 @@ static void draw_chain(const UiSeqView *v)
     }
 }
 
-static const char *const FX_PILLS[4] = {"PUMP", "MASTER", "VERB", "FILTER"};
+static const char *const FX_PILLS[4] = {"PUMP", "MASTER", "VERB", "BUS"};
 static const char *const HPF_LBL[5]  = {"OFF", "60HZ", "90HZ", "120HZ", "160HZ"};
 static const char *const SC_CURVE_LBL[4] = {"SOFT", "PUNCH", "HARD", "FLAT"};
 
@@ -1880,7 +1880,7 @@ SMALL void ui_seq_open_pool(int from_home)
         5u,             /* SAMPLER (its waves) -> LEADS */
         0u, 1u, 1u,     /* KICK -> KICKS, SNARE and CLAP -> SNARE */
         2u, 2u, 3u, 3u, /* HATS and CYMBAL -> HATS, TOM and PERC -> PERC */
-        4u, 6u, 5u      /* BASS -> BASS, SYNTH -> CHORD, JUNO -> LEADS */
+        4u, 6u, 5u, 6u  /* BASS -> BASS, SYNTH -> CHORD, JUNO -> LEADS, STAB -> CHORD */
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();

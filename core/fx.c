@@ -338,6 +338,7 @@ SMALL void fx_init(f32 sr)
 
     fx_sc_init();
     fx_punch_init();
+    fx_chorus_init(SRf);
 }
 
 /* ---- Diffuser and delay (int16_t scaled @ 1/32768) ------------------------------------- */
@@ -590,5 +591,196 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
     for (n = 0; n < CTRL; n++) {
         l[n] = dc_tick(&master_dc_l, l[n], 0.9985f);
         r[n] = dc_tick(&master_dc_r, r[n], 0.9985f);
+    }
+}
+
+/* ---- 8. Global Juno-106 MN3009 BBD Chorus (100% Wet Parallel Pre-PUMP Return) ---------
+ * Native pure-f32 implementation (zero third_party/ static drag, zero dry-doubling!).
+ * 256-sample int16_t ring buffer (512 B H1_POOL), 9,661 Hz 2nd-order Butterworth pre/post
+ * Bq2 anti-alias/reconstruct filters, 4-pt Hermite interpolation, opposite-phase dual BBD
+ * taps, exact Juno-106 LFOs (I: 0.514 Hz, II: 0.863 Hz, I+II: 9.75 Hz) w/ cubic turnaround,
+ * Core-2 async job bit 25, auto-sleep on silence or OFF. */
+#define CHB_N    256u
+#define CHB_MASK 255u
+static int16_t chorus_buf[CHB_N] H1_POOL;
+f32 chorus_in[CTRL];
+uint8_t chorus_fed;
+static f32 chorus_work[CTRL], chorus_out_l[CTRL], chorus_out_r[CTRL];
+static Svf ch_flt;
+static Bq2 ch_pre, ch_post_l, ch_post_r;
+static f32 ch_lfo_ph, ch_amt_s, ch_amt_tgt;
+static uint16_t ch_w, ch_zeros;
+static uint8_t ch_mode, ch_dirty, ch_asleep;
+
+static __attribute__((noinline)) H1_RAM_DSP void chorus_clear(void)
+{
+    uint32_t i;
+    for (i = 0; i < CHB_N; i++) chorus_buf[i] = 0;
+    for (i = 0; i < CTRL; i++) chorus_out_l[i] = chorus_out_r[i] = 0.0f;
+    ch_pre.s[0] = ch_pre.s[1] = 0.0f;
+    ch_post_l.s[0] = ch_post_l.s[1] = 0.0f;
+    ch_post_r.s[0] = ch_post_r.s[1] = 0.0f;
+    ch_w = 0u;
+    ch_zeros = 0u;
+    ch_dirty = 0u;
+}
+
+SMALL void fx_chorus_init(f32 sr)
+{
+    int i;
+    f32 r = sr > 1000.0f ? sr : H1_SR_HZ;
+    bq2_butter_set(&ch_flt, 9661.0f, r);
+    for (i = 0; i < CTRL; i++) chorus_in[i] = chorus_work[i] = chorus_out_l[i] = chorus_out_r[i] = 0.0f;
+    for (i = 0; i < (int)CHB_N; i++) chorus_buf[i] = 0;
+    ch_pre.s[0] = ch_pre.s[1] = 0.0f;
+    ch_post_l.s[0] = ch_post_l.s[1] = 0.0f;
+    ch_post_r.s[0] = ch_post_r.s[1] = 0.0f;
+    ch_lfo_ph = 0.0f;
+    ch_amt_s = ch_amt_tgt = 0.0f;
+    ch_w = 0u;
+    ch_zeros = 0u;
+    ch_mode = 0u;
+    ch_dirty = 0u;
+    ch_asleep = 1u;
+    chorus_fed = 0u;
+}
+
+SMALL void fx_chorus_panic(void)
+{
+    int i;
+    for (i = 0; i < CTRL; i++) chorus_in[i] = chorus_work[i] = 0.0f;
+    chorus_fed = 0u;
+    ch_amt_s = 0.0f;
+    chorus_clear();
+    ch_asleep = 1u;
+}
+
+H1_RAM_DSP int fx_chorus_ready(uint8_t mode, f32 amt)
+{
+    int i;
+    f32 tgt = (mode >= 1u && mode <= 3u) ? clampf(amt, 0.0f, 1.0f) : 0.0f;
+    uint8_t fed = chorus_fed;
+    chorus_fed = 0u;
+
+    if (tgt <= 0.0005f && ch_amt_s <= 0.0005f) {
+        ch_amt_s = 0.0f;
+        ch_amt_tgt = 0.0f;
+        ch_mode = 0u;
+        ch_asleep = 1u;
+        if (fed) for (i = 0; i < CTRL; i++) chorus_in[i] = 0.0f;
+        if (ch_dirty) chorus_clear();
+        return 0;
+    }
+
+    if (fed) {
+        f32 pk = 0.0f;
+        for (i = 0; i < CTRL; i++) {
+            f32 x = chorus_in[i];
+            chorus_work[i] = x;
+            chorus_in[i] = 0.0f;
+            if (absf(x) > pk) pk = absf(x);
+        }
+        if (pk > 1.0e-6f) ch_asleep = 0u;
+    } else {
+        for (i = 0; i < CTRL; i++) chorus_work[i] = 0.0f;
+    }
+
+    if (ch_asleep) {
+        ch_amt_s = tgt;
+        ch_amt_tgt = tgt;
+        ch_mode = mode;
+        return 0;
+    }
+
+    ch_mode = mode ? mode : ch_mode;
+    ch_amt_tgt = tgt;
+    ch_dirty = 1u;
+    return 7;                                    /* Core-2 LPT cost (~7% of one core) */
+}
+
+H1_RAM_DSP void fx_chorus_job(void)
+{
+    /* Exact Juno-106 MN3009 LFO rates (Hz), center delays & depths (samples @ 44,117.65 Hz) */
+    static const f32 CH_HZ[4]  H1_HOT = { 0.0f, 0.514f, 0.863f, 9.750f };
+    static const f32 CH_CTR[4] H1_HOT = { 150.0f, 154.4f, 152.2f, 150.0f };
+    static const f32 CH_DEP[4] H1_HOT = { 0.0f,  79.4f,  74.1f,  13.5f };
+    const uint8_t m = ch_mode <= 3u ? ch_mode : 1u;
+    const f32 dph = CH_HZ[m] / SRf;
+    const f32 ctr = CH_CTR[m], dep = CH_DEP[m];
+    const f32 tgt = ch_amt_tgt;
+    f32 ph = ch_lfo_ph, amt = ch_amt_s;
+    uint16_t w = ch_w, zc = ch_zeros;
+    f32 pk = 0.0f;
+    int n;
+
+    for (n = 0; n < CTRL; n++) {
+        f32 x = chorus_work[n];
+        f32 pre, tri, sm, dL, dR, rL, rR, wl, wr;
+        int16_t packed;
+
+        amt += (tgt - amt) * 0.008f;
+        /* Anti-aliasing 9,661 Hz Butterworth pre-LPF + soft BBD headroom */
+        pre = bq2_lp(&ch_flt, &ch_pre, drv_tape(x * 0.82f));
+        packed = pl_pack(pre);
+        chorus_buf[w] = packed;
+        if (packed != 0) zc = 0u;
+        else if (zc < CHB_N) zc++;
+
+        /* Triangle LFO with smooth cubic turnaround (authentic analog MN3009 feel) */
+        tri = ph < 0.5f ? (4.0f * ph - 1.0f) : (3.0f - 4.0f * ph);
+        sm = tri * (1.35f - 0.35f * tri * tri);
+        ph += dph;
+        if (ph >= 1.0f) ph -= 1.0f;
+
+        dL = ctr + dep * sm;
+        dR = ctr - dep * sm;
+
+        /* 4-point Hermite BBD read taps (opposite-phase stereo) */
+        {
+            int32_t iL = (int32_t)dL;
+            f32 fL = dL - (f32)iL;
+            uint32_t p1 = ((uint32_t)w - (uint32_t)iL) & CHB_MASK;
+            f32 y0 = (f32)chorus_buf[(p1 + 1u) & CHB_MASK] * (1.0f / 32768.0f);
+            f32 y1 = (f32)chorus_buf[p1]                   * (1.0f / 32768.0f);
+            f32 y2 = (f32)chorus_buf[(p1 - 1u) & CHB_MASK] * (1.0f / 32768.0f);
+            f32 y3 = (f32)chorus_buf[(p1 - 2u) & CHB_MASK] * (1.0f / 32768.0f);
+            rL = hermite4(y0, y1, y2, y3, fL);
+        }
+        {
+            int32_t iR = (int32_t)dR;
+            f32 fR = dR - (f32)iR;
+            uint32_t p1 = ((uint32_t)w - (uint32_t)iR) & CHB_MASK;
+            f32 y0 = (f32)chorus_buf[(p1 + 1u) & CHB_MASK] * (1.0f / 32768.0f);
+            f32 y1 = (f32)chorus_buf[p1]                   * (1.0f / 32768.0f);
+            f32 y2 = (f32)chorus_buf[(p1 - 1u) & CHB_MASK] * (1.0f / 32768.0f);
+            f32 y3 = (f32)chorus_buf[(p1 - 2u) & CHB_MASK] * (1.0f / 32768.0f);
+            rR = hermite4(y0, y1, y2, y3, fR);
+        }
+
+        /* 9,661 Hz Butterworth BBD reconstruction post-LPF (100% wet parallel return!) */
+        wl = bq2_lp(&ch_flt, &ch_post_l, rL) * amt * 0.78f;
+        wr = bq2_lp(&ch_flt, &ch_post_r, rR) * amt * 0.78f;
+        chorus_out_l[n] = wl;
+        chorus_out_r[n] = wr;
+        pk = maxf(pk, maxf(absf(wl), absf(wr)));
+        w = (uint16_t)((w + 1u) & CHB_MASK);
+    }
+
+    ch_lfo_ph = ph;
+    ch_amt_s = (tgt <= 0.0f && amt < 0.0005f) ? 0.0f : amt;
+    ch_w = w;
+    ch_zeros = zc;
+    if (zc >= CHB_N && pk < 1.0e-6f) {
+        chorus_clear();
+        ch_asleep = 1u;
+    }
+}
+
+H1_RAM_DSP void fx_chorus_mix(f32 *l, f32 *r)
+{
+    int n;
+    for (n = 0; n < CTRL; n++) {
+        l[n] += chorus_out_l[n];
+        r[n] += chorus_out_r[n];
     }
 }

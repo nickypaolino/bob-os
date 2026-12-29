@@ -297,6 +297,12 @@ SMALL static void chain_sanitize(SeqChain *ch)
         if (!(ch->midi_g[1] & (MIDI_PORT_USB | MIDI_PORT_BLE)))
             ch->midi_g[1] |= MIDI_PORT_USB;
     }
+    if (ch->echo_time > 100u) ch->echo_time = 50u;
+    if (ch->echo_fb > 100u) ch->echo_fb = 42u;
+    if (ch->echo_tone > 100u) ch->echo_tone = 65u;
+    if ((ch->echo_wow_pp & 0x7Fu) > 100u) ch->echo_wow_pp = (uint8_t)((ch->echo_wow_pp & 0x80u) | 25u);
+    if (ch->chorus_mode > 3u) ch->chorus_mode = 0u;
+    if (ch->chorus_amt > 100u) ch->chorus_amt = 70u;
 }
 
 static inline void sync_snapshots(void)
@@ -509,6 +515,14 @@ SMALL void seq_init(void)
         chain_work.midi_cfg[t] = MIDI_CFG_DEFAULT(t);
     chain_work.midi_g[0] = 0u;
     chain_work.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
+    chain_work.echo_time = 50u;
+    chain_work.echo_fb = 42u;
+    chain_work.echo_tone = 65u;
+    chain_work.echo_wow_pp = 25u;
+    chain_work.chorus_mode = 0u;                 /* Global Juno BBD Chorus OFF at boot */
+    chain_work.chorus_amt = 70u;
+    chain_work.chorus_mask = 0xE0u;              /* T6..T8 armed so turning CHORUS up blooms synths cleanly */
+    chain_work.fx_flags = 0u;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
     copy_bytes(&chain_buf[1], &chain_work, (uint32_t)sizeof(chain_work));
     chain_active = 0;
@@ -1630,8 +1644,9 @@ SMALL static uint32_t seq_crc32(uint32_t c, const uint8_t *p, uint32_t n)
 #define SONG_TB3PO_V22 8          /* 1 TB-3PO config per track (11 B sparse) */
 #define SONG_LOCK_BUDGET 560u     /* sparse lock payload budget per pattern */
 #define SONG_MIDI_V24 10u         /* 8 B midi_cfg[8] + 2 B midi_g[2] */
+#define SONG_FX_V25   8u          /* 4 B echo + 3 B chorus + 1 B flags */
 #define SONG_PAT_V12_MAX (3u + SQ_NTRK * SONG_TRK_V12 + 1u + SONG_TB3PO_V22 * 11u + SQ_NTRK + SQ_NACTIVE * SONG_STEP_V12 + SONG_LOCK_BUDGET)
-typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + SONG_PAT_V12_MAX + 4u + RVB_SAVE_N + SONG_MIDI_V24 <= SQ_PART_MAX ? 1 : -1];
+typedef char a_song_part_fits[SONG_HDR + SONG_TOP + SONG_TOP_V10_EXTRA + SONG_PAT_V12_MAX + 4u + RVB_SAVE_N + SONG_MIDI_V24 + SONG_FX_V25 <= SQ_PART_MAX ? 1 : -1];
 
 static seq_read_fn song_rd;
 static seq_write_fn song_wr;
@@ -1862,7 +1877,7 @@ SMALL static int song_part(int len, int part, int apply)
     uint32_t n;
     int i;
     if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC ||
-        (b[4] != SQ_SONG_VER && b[4] != SQ_SONG_VER_V23) || b[5] != part)
+        (b[4] != SQ_SONG_VER && b[4] != SQ_SONG_VER_V24 && b[4] != SQ_SONG_VER_V23) || b[5] != part)
         return 0;
     n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
     if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
@@ -1904,15 +1919,17 @@ SMALL static int song_part(int len, int part, int apply)
     if (!d) return 0;
     if (part == 0) {
         int rem = (int)(end - d);
+        int base_v24 = 4 + (int)RVB_SAVE_N + (int)SONG_MIDI_V24;
         if (rem == 4 || rem == 4 + (int)RVB_SAVE_N ||
-            (b[4] == SQ_SONG_VER && rem == 4 + (int)RVB_SAVE_N + (int)SONG_MIDI_V24)) {
+            ((b[4] == SQ_SONG_VER_V24 || b[4] == SQ_SONG_VER) && rem == base_v24) ||
+            (b[4] == SQ_SONG_VER && rem == base_v24 + (int)SONG_FX_V25)) {
             if (apply) {
                 chain_work.master_glue = d[0];
                 chain_work.rumble = d[1];
                 chain_work.glue_hpf = d[2];
                 chain_work.rumble_tail = d[3];
                 rvb_get(rem > 4 ? d + 4 : 0);
-                if (rem == 4 + (int)RVB_SAVE_N + (int)SONG_MIDI_V24) {
+                if (rem >= base_v24) {
                     const uint8_t *md = d + 4 + RVB_SAVE_N;
                     for (i = 0; i < SQ_NTRK; i++) chain_work.midi_cfg[i] = md[i];
                     chain_work.midi_g[0] = md[SQ_NTRK];
@@ -1921,6 +1938,26 @@ SMALL static int song_part(int len, int part, int apply)
                     for (i = 0; i < SQ_NTRK; i++) chain_work.midi_cfg[i] = MIDI_CFG_DEFAULT(i);
                     chain_work.midi_g[0] = 0u;
                     chain_work.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
+                }
+                if (rem == base_v24 + (int)SONG_FX_V25) {
+                    const uint8_t *fx = d + base_v24;
+                    chain_work.echo_time   = fx[0];
+                    chain_work.echo_fb     = fx[1];
+                    chain_work.echo_tone   = fx[2];
+                    chain_work.echo_wow_pp = fx[3];
+                    chain_work.chorus_mode = fx[4];
+                    chain_work.chorus_amt  = fx[5];
+                    chain_work.chorus_mask = fx[6];
+                    chain_work.fx_flags    = fx[7];
+                } else {
+                    chain_work.echo_time   = 50u;
+                    chain_work.echo_fb     = 42u;
+                    chain_work.echo_tone   = 65u;
+                    chain_work.echo_wow_pp = 25u;
+                    chain_work.chorus_mode = 0u;
+                    chain_work.chorus_amt  = 70u;
+                    chain_work.chorus_mask = 0xE0u;
+                    chain_work.fx_flags    = 0u;
                 }
                 chain_sanitize(&chain_work);
                 for (i = 0; i < SQ_NTRK; i++) st.midi_cfg[i] = chain_work.midi_cfg[i];
@@ -2009,6 +2046,14 @@ SMALL int seq_song_save(int slot)
             for (i = 0; i < SQ_NTRK; i++) *d++ = ch2->midi_cfg[i];
             *d++ = ch2->midi_g[0];
             *d++ = ch2->midi_g[1];
+            *d++ = ch2->echo_time;
+            *d++ = ch2->echo_fb;
+            *d++ = ch2->echo_tone;
+            *d++ = ch2->echo_wow_pp;
+            *d++ = ch2->chorus_mode;
+            *d++ = ch2->chorus_amt;
+            *d++ = ch2->chorus_mask;
+            *d++ = ch2->fx_flags;
         }
         n = (uint32_t)(d - song_buf) - SONG_HDR;
         put_u32(song_buf, SQ_SONG_MAGIC);

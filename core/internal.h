@@ -118,7 +118,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 23u
+#define H1_VERSION 24u
 
 /* Per-track MIDI routing mode (bits [6:5] of midi_cfg[t]) */
 enum {
@@ -169,6 +169,7 @@ enum {
 #define VF_DJ_HP       (1u << 4) /* FLT_DJ side tracker (0=LP, 1=HP) for zero-chirp crossing */
 #define VF_FTYPE_SHIFT 5u
 #define VF_FTYPE_MASK  (7u << VF_FTYPE_SHIFT)
+#define VF2_STEREO     (1u << 7) /* Voice.flags2: Mid/Side stereo side-channel active in eng_vside[] */
 
 typedef struct H1OldLayer {
     uint8_t part, open, knob[4], env[4], lfo[4], rsv[2];
@@ -340,13 +341,13 @@ typedef struct InstDef {
 } InstDef;
 
 extern const InstDef mach_dt_smp, mach_kick, mach_snare, mach_clap, mach_hats, mach_cymbal, mach_tom, mach_perc,
-                     mach_bass, mach_juno, mach_synth;
+                     mach_bass, mach_juno, mach_synth, mach_stab;
 extern const uint8_t dr_count[DR_NENG];
 extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i)
 {
-    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? BASS_COUNT : i == MACH_JUNO ? 128 : i == MACH_SYNTH ? SYNTH_COUNT : NALGO_SYN;
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? BASS_COUNT : i == MACH_JUNO ? 128 : i == MACH_SYNTH ? SYNTH_COUNT : i == MACH_STAB ? STAB_COUNT : NALGO_SYN;
 }
 #define NALGOS(i) nalgos_of(i)
 #define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS)      /* its sound's state is the track's (drums.h) */
@@ -469,6 +470,18 @@ f32 eng_sc_gr(void);
 f32 fx_sc_mix(void);
 void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 sc_gain);
 void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx);
+/* Global Juno MN3009 BBD Chorus (100% wet parallel pre-PUMP return, Core-2 job bit 25) */
+extern f32 chorus_in[CTRL];
+extern uint8_t chorus_fed;
+void fx_chorus_init(f32 sr);
+int fx_chorus_ready(uint8_t mode, f32 amt);
+void fx_chorus_job(void);
+void fx_chorus_mix(f32 *l, f32 *r);
+void fx_chorus_panic(void);
+/* 4-slot Mid/Side stereo voice side-channel (512 B SRAM, bit-identical 1-core vs 2-core) */
+#define NVSIDE 4
+extern f32 eng_vside[NVSIDE][CTRL];
+extern int8_t eng_vside_slot[NVOICE];
 f32 fx_glue_gr(void);
 f32 fx_glue_in(void);
 f32 fx_rumble_lvl(void);

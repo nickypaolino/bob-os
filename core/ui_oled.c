@@ -13,6 +13,7 @@
 #include "drums.h"
 #include "bass_voice.h"
 #include "mach_synth.h"
+#include "mach_stab.h"
 #include "dsp.h"
 #include "seq.h"
 #include "ui_seq.h"
@@ -611,6 +612,59 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
                     g_line(px, py, gx, py, 1.8f, 0.92f);
                     g_line(gx, py, gx, gy, 1.8f, 0.92f);
                 }
+                px = gx; py = gy;
+            }
+        }
+
+    } else if (inst == MACH_STAB) {
+        /* M11 BOB STAB: Bold chord voicing badge + 4 animated chord pillars (stereo spread) + live ZDF ladder curve */
+        int ci = stab_chord_of((int)(k[0] * 100.0f + 0.5f));
+        const int8_t *notes = stab_chord_notes(ci);
+        f32 cut = sat(k[1]), res = sat(k[2]), dec = sat(k[3]);
+        f32 sub_v = (f32)tr->strip.amp[1] * 0.01f;
+        f32 ste_v = (f32)tr->strip.amp[2] * 0.01f;
+        f32 pe = maxf(vu, hit_age < 0.60f ? exp2fx(-hit_age * (5.8f - 4.0f * dec)) : 0.0f);
+        f32 y_bot = by + bh - 8.0f;
+        f32 y_top = by + 26.0f;
+        f32 ch_h = y_bot - y_top;
+        f32 spread = 18.0f + 32.0f * ste_v;
+        f32 pw = 18.0f - 4.0f * ste_v;
+        tick_anim(vis, active_trk, pe, 1.0f);
+
+        /* Bold inverted chord voicing pill at top center */
+        o_inv_pill(cx - 46.0f, by + 4.0f, 92.0f, 16.0f, stab_chord_name(ci), 10.5f);
+
+        /* Subtle SUB foundation rail at bottom */
+        if (sub_v > 0.05f) {
+            f32 sw = (bw - 24.0f) * (0.25f + 0.75f * sub_v);
+            g_rect(cx - sw * 0.5f, y_bot - 3.0f, sw, 3.0f, 0.30f + 0.55f * pe);
+        }
+
+        /* 4 animated vertical chord voicing pillars showing intervals & Mid/Side stereo spread */
+        for (l = 0; l < 4; l++) {
+            f32 off = ((f32)l - 1.5f) * spread;
+            f32 px0 = cx + off - pw * 0.5f;
+            f32 n_norm = clampf(((f32)notes[l] + 6.0f) * (1.0f / 26.0f), 0.14f, 0.96f);
+            f32 ph_i = ch_h * clampf(n_norm * (0.58f + 0.42f * pe), 0.12f, 0.96f);
+            f32 py0 = y_bot - ph_i;
+            f32 pa = (l == 0 || l == 3) ? (0.48f + 0.46f * pe) : (0.34f + 0.44f * pe);
+            g_rect(px0, py0, pw, ph_i, pa * 0.55f);
+            o_box(px0, py0, pw, ph_i, 1.4f, clampf(pa + 0.18f, 0.35f, 1.0f));
+        }
+
+        /* Live 24 dB resonant zdf_ladder4 filter response curve overlaid across full canvas */
+        {
+            f32 fc_u = clampf(0.14f + 0.74f * cut + 0.18f * pe * (1.0f - cut * 0.5f), 0.10f, 0.92f);
+            f32 px = 0.0f, py = y_bot;
+            for (i = 0; i <= 48; i++) {
+                f32 u = (f32)i * (1.0f / 48.0f);
+                f32 gx = bx + 6.0f + u * (bw - 12.0f);
+                f32 dist = (u - fc_u) * 8.5f;
+                f32 shelf = u <= fc_u ? 0.52f : (0.52f / (1.0f + dist * dist * 1.45f));
+                f32 bump = (res * 0.44f) / (1.0f + dist * dist * (2.2f + res * 3.5f));
+                f32 resp = clampf(shelf + bump, 0.02f, 0.98f);
+                f32 gy = y_bot - resp * (ch_h - 4.0f);
+                if (i > 0) g_line(px, py, gx, gy, 2.2f, 0.96f);
                 px = gx; py = gy;
             }
         }

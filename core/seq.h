@@ -168,6 +168,15 @@ typedef struct SeqChain {
     uint8_t rumble_tail;           /* Wave 1.2: 0..100 Sub-Rumble tail/LPF (default 45) */
     uint8_t midi_cfg[SQ_NTRK];     /* Stage 2A: per-track MIDI channel (0..16) + route (INT/EXT/BOTH) */
     uint8_t midi_g[2];             /* Stage 2A: [0] clk | (cc<<2); [1] port mask | MIDI_BLE_BOOT */
+    /* Sprint 16-18: 8 B Global Chorus + Space Tape Echo trailer (Song v25) */
+    uint8_t echo_time;             /* 0..100 (Sprint 18) */
+    uint8_t echo_fb;               /* 0..100 (Sprint 18) */
+    uint8_t echo_tone;             /* 0..100 (Sprint 18) */
+    uint8_t echo_wow_pp;           /* bits 0..6 wow 0..100, bit 7 ping-pong (Sprint 18) */
+    uint8_t chorus_mode;           /* 0=OFF, 1=I, 2=II, 3=I+II */
+    uint8_t chorus_amt;            /* 0..100 (default 70) */
+    uint8_t chorus_mask;           /* bit t (0..7) = T1..T8 routed to Global Juno BBD Chorus */
+    uint8_t fx_flags;              /* reserved flags */
 } SeqChain;
 
 typedef struct SeqFire {
@@ -257,7 +266,8 @@ uint32_t seq_edit_gen(void);
 #define SQ_PART_MAX     3584u
 #define SQ_SONG_MAGIC   0x38533148u
 #define SQ_SONG_VER_V23 23u
-#define SQ_SONG_VER     24u
+#define SQ_SONG_VER_V24 24u
+#define SQ_SONG_VER     25u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);

@@ -113,8 +113,8 @@ static void one_juno(void)
         for (t = n = 0; t < 8; t++) n += seq_live_pat(0)->trk[t].inst == MACH_JUNO;
         if (n != 1) break;
     }
-    CHECK(n == 1 && seq_live_pat(0)->trk[2].inst == MACH_SYNTH && strcmp(h1_toast_now(), "JUNO IS ON T8") != 0,
-          "a second track stops cleanly at SYNTH without JUNO toast");
+    CHECK(n == 1 && seq_live_pat(0)->trk[2].inst == MACH_STAB && strcmp(h1_toast_now(), "JUNO IS ON T8") != 0,
+          "a second track skips occupied JUNO cleanly to STAB without JUNO toast");
 }
 
 int main(int argc, char **argv)

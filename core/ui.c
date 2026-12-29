@@ -17,6 +17,7 @@
 #include "juno.h"
 #include "bass_voice.h"
 #include "mach_synth.h"
+#include "mach_stab.h"
 #include "reverb.h"
 
 void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 intro, f32 dt);
@@ -52,6 +53,7 @@ static const char *const O_KEYVEL[]  = {"127", "112", "96", "80", "64", "48", "3
 static const char *const O_VOICE[]   = {"POLY", "MONO", "LEGATO"};
 static const char *const O_RECSTART[]= {"KEY", "PLAY"};
 static const char *const O_RVB[RVB_NTYPE] = {"OFF", "HALL", "SPRING", "ELEK"};
+static const char *const O_CHORUS[4] = {"OFF", "I", "II", "I+II"};
 
 const PageDef pages[NPAGE] = {
     {"HOME",   {{0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}, {0, 0, 0, 0, 0, 0}}},
@@ -79,8 +81,8 @@ const PageDef pages[NPAGE] = {
                 {"F.ENV", PK_PCT, 100, 0, -50, 0}, {"TYPE", PK_ENUM, 4, 0, 0, O_FTYPE}}},
     {"VERB",   {{"TYPE", PK_ENUM, RVB_NTYPE - 1, 0, 0, O_RVB}, {"DECAY", PK_PCT, 100, 0, 0, 0},
                 {"DAMP", PK_PCT, 100, 0, 0, 0}, {"LOW CUT", PK_ENUM, 9, 0, 0, rvb_cut_name}}},
-    {"FILTER", {{"FILTER", PK_PCT, 100, 0, -50, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},        /* (the master's) */
-                {"", PK_ENUM, 0, 0, 0, O_NONE}, {"", PK_ENUM, 0, 0, 0, O_NONE}}},
+    {"BUS",    {{"FILTER", PK_PCT, 100, 0, -50, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},
+                {"CHORUS", PK_ENUM, 3, 0, 0, O_CHORUS}, {"CH.AMT", PK_PCT, 100, 0, 0, 0}}},
 };
 /* build.sh writes the commit here, so RST shows which build is really on the unit */
 #if defined(__has_include)
@@ -107,6 +109,8 @@ static const ParamDef AMP_BASS[2] = {{"SUS", PK_PCT, 100, 0, 0, 0}, {"REL", PK_P
 static const ParamDef FLTR_HPF = {"HPF", PK_ENUM, 3, 0, 0, juno_hpf_name};
 static const ParamDef AMP_JUNO[4] = {{"ATK", PK_PCT, 100, 0, 0, 0}, {"DEC", PK_PCT, 100, 0, 0, 0},
                                      {"SUS", PK_PCT, 100, 0, 0, 0}, {"REL", PK_PCT, 100, 0, 0, 0}};
+static const ParamDef AMP_STAB[4] = {{"ATK", PK_PCT, 100, 0, 0, 0}, {"SUB", PK_PCT, 100, 0, 0, 0},
+                                     {"STEREO", PK_PCT, 100, 0, 0, 0}, {"DRIVE", PK_PCT, 100, 0, 0, 0}};
 
 static const ParamDef SPRING_RATE = {"RATE", PK_PCT, 100, 0, 0, 0};
 static const ParamDef MIDI_OUT_P[4] = {
@@ -123,6 +127,7 @@ static const ParamDef MIDI_BT_P[4] = {
 };
 static uint8_t midi_sub;                         /* 0 = OUT (default), 1 = IN, 2 = BT */
 static uint8_t midi_val_tmp[4];
+static uint8_t bus_val_tmp[2];
 static uint8_t midi_act_seen[NTRK];
 static f32     midi_act_t[NTRK];
 
@@ -134,6 +139,7 @@ SMALL const ParamDef *page_param(int pg, int i)
         if (pg == PG_ENV) return &AMP_JUNO[i & 3];
         if (active_inst() == MACH_JUNO && pg == PG_FLTR && (i & 3) == 3) return &FLTR_HPF;
     }
+    if (active_inst() == MACH_STAB && pg == PG_ENV) return &AMP_STAB[i & 3];
     if (pg == PG_ENV && (i & 3) < 3) {
         int in = active_inst();
         if (in == MACH_BASS) {
@@ -219,7 +225,14 @@ SMALL uint8_t *page_value(int pg, int i)
     case PG_PLAY:  return i == 0 ? &st.keys[2] : i == 1 ? &st.keys[3] : i == 2 ? &no_knob : &opt[OPT_VOICE];
     case PG_RESET: return i == 0 ? &reset_pick : i == 1 ? &opt[OPT_MAXVOL] : i == 2 ? &opt[OPT_RECSTART] : &perf_on;
     case PG_SPACE: return i == 0 ? &rvb_type : &rvb_knob[rvb_type < RVB_NTYPE ? rvb_type : 0][i - 1];
-    case PG_MFLT:  return i < 2 ? &mflt_knob[i] : &no_knob;
+    case PG_MFLT:
+        if (i < 2) return &mflt_knob[i];
+        {
+            const SeqChain *ch = seq_chain_live();
+            bus_val_tmp[0] = ch->chorus_mode;
+            bus_val_tmp[1] = ch->chorus_amt;
+            return &bus_val_tmp[i - 2];
+        }
     default:       return &ts->src[i & 3];
     }
 }
@@ -315,7 +328,7 @@ static SMALL int page_lock_slot(int pg, int i)
     if (pg == PG_FLTR) return i == 0 ? SQLP_CUTOFF : i == 1 ? SQLP_RESO : -1;
     if (pg == PG_ENV) {
         if (in == MACH_JUNO || in == MACH_SYNTH) return i == 1 ? SQLP_DECAY : -1;
-        if (in == MACH_BASS) return i == 3 ? SQLP_DRIVE : -1;
+        if (in == MACH_BASS || in == MACH_STAB) return i == 3 ? SQLP_DRIVE : -1;
         return i == 1 ? SQLP_DECAY : i == 3 ? SQLP_DRIVE : -1;
     }
     return -1;
@@ -349,7 +362,7 @@ static APART void value_text(int pg, int i, char *out)
         put_s(out, "OFF");
         return;
     }
-    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS && active_inst() != MACH_JUNO && active_inst() != MACH_SYNTH) {
+    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS && active_inst() != MACH_JUNO && active_inst() != MACH_SYNTH && active_inst() != MACH_STAB) {
         put_s(out, "INF");
         return;
     }
@@ -617,6 +630,25 @@ SMALL void h1_key(int key, int down)
                 fx_opened = 0;
             }
             if (down || !key_down[key]) return;
+        }
+        /* Global Juno BBD Chorus per-track toggle: W1..W8 on BUS (PG_MFLT) toggle T1..T8! */
+        if (!ui_seq_active() && page == PG_MFLT &&
+            !(btn_held & ((1u << H1_BTN_EDIT) | (1u << H1_BTN_REC) | (1u << H1_BTN_FX)))) {
+            static const uint8_t BUS_WKEY[8] = {0, 2, 4, 6, 7, 9, 11, 12};
+            int wi;
+            for (wi = 0; wi < 8; wi++) {
+                if (BUS_WKEY[wi] == (uint8_t)key) {
+                    if (down) {
+                        SeqChain *cw = seq_chain_work();
+                        cw->chorus_mask ^= (uint8_t)(1u << wi);
+                        seq_chain_commit();
+                        seq_song_mark_dirty();
+                        mark_dirty();
+                    }
+                    if (down || !key_down[key]) return;
+                    break;
+                }
+            }
         }
         /* Proposal B Option 1: Global Elektron Mode on HOME/FLTR/AMP/LFO/FX! */
         if (!ui_seq_active() && ui_seq_global_key(key, down, btn_held, now)) {
@@ -1122,13 +1154,13 @@ SMALL static void set_track_algo(int a)
     mark_dirty();
 }
 
-SMALL static void set_track_machine(int ni)
+SMALL static void set_track_machine(int ni, int dir)
 {
     uint8_t p = ui_seq_pat(), t = st.active_trk & 7u;
     SeqPat *ep = seq_edit_pat(p);
     ni = iclamp(ni, 0, NINST - 1);               /* (the list stops at its ends) */
-    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0)       /* JUNO already on another track: stop cleanly at SYNTH */
-        ni = MACH_JUNO - 1;
+    if (ni == MACH_JUNO && seq_juno_elsewhere(ep, t) >= 0)       /* JUNO occupied: skip cleanly in turn direction */
+        ni = iclamp(dir >= 0 ? MACH_JUNO + 1 : MACH_JUNO - 1, 0, NINST - 1);
     if (ni == ep->trk[t].inst) return;
     if (ui_seq_mode() == UISQ_TB3PO && ni != MACH_BASS) ui_seq_enter_grid();
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
@@ -1209,6 +1241,15 @@ static APART void set_param(int i, int v)
         mark_dirty();
         return;
     }
+    if (page == PG_MFLT && i >= 2) {
+        SeqChain *cw = seq_chain_work();
+        if (i == 2) cw->chorus_mode = (uint8_t)v;
+        else        cw->chorus_amt  = (uint8_t)v;
+        seq_chain_commit();
+        seq_song_mark_dirty();
+        mark_dirty();
+        return;
+    }
     if (page == PG_RESET && i != 1 && i != 2) return;
     if (page == PG_SPACE) { seq_song_mark_dirty(); mark_dirty(); }
     if (page == PG_SPACE || page == PG_MFLT) {   /* (FILTER is not saved) */
@@ -1278,7 +1319,7 @@ SMALL void h1_encoder(int enc, int d)
         if (btn_held & (1u << H1_BTN_EDIT)) {
             /* Hold EDIT + M3 (PRESETS) = Swap Active Track Machine everywhere */
             btn_fired[H1_BTN_EDIT] = 1;
-            set_track_machine((int)st.inst + d);
+            set_track_machine((int)st.inst + d, d);
         } else {
             /* M3 (PRESETS) = Switch Active Track T1..T8 everywhere (header pulse, zero duplicate toast!) */
             int cur = (int)(st.active_trk & 7u);
@@ -1445,7 +1486,7 @@ SMALL void h1_control_set(int enc, int v)
     case H1_ENC_PRESET:
         if (btn_held & (1u << H1_BTN_EDIT)) {
             btn_fired[H1_BTN_EDIT] = 1;
-            set_track_machine(v);
+            set_track_machine(v, v >= (int)st.inst ? 1 : -1);
         } else {
             ui_seq_set_trk((uint8_t)iclamp(v - 1, 0, NTRK - 1));
             sync_hand_from_track();
@@ -1605,7 +1646,7 @@ static SMALL void draw_volume(void)
 static SMALL void draw_page(void)
 {
     static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
-    static const char *const SPACE_TABS[4] = {"PUMP", "MASTER", "VERB", "FILTER"};
+    static const char *const SPACE_TABS[4] = {"PUMP", "MASTER", "VERB", "BUS"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
     static const char *const SEL_TABS[2]  = {"TRACKS", "KEYS"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
@@ -1668,6 +1709,12 @@ static SMALL void draw_page(void)
         }
         ui_draw_pills(27.0f, FX_TABS, 3, 0);
     } else if (page == PG_SPACE || page == PG_MFLT) {
+        if (page == PG_MFLT) {
+            const SeqChain *bc = seq_chain_live();
+            const char *bh = bc->chorus_mode == 1u ? "CHORUS I" : bc->chorus_mode == 2u ? "CHORUS II"
+                           : bc->chorus_mode == 3u ? "CH I+II" : "W1-8 TRK";
+            g_text(234.0f, 8.0f, bh, 10.5f, 1.5f, (bc->chorus_mode ? 1.0f : 0.72f) * intro, 2);
+        }
         ui_draw_pills(27.0f, SPACE_TABS, 4, page == PG_SPACE ? 2 : 3);
     } else if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
@@ -1707,6 +1754,7 @@ static SMALL void draw_page(void)
         else if (DR_IS(tr->inst)) ts.amp[2] = 20;
         else if (tr->inst == MACH_JUNO) { sus = ts.amp[2]; ts.amp[2] = ts.amp[3]; ts.flt[3] = FLT_LP4; }
         else if (tr->inst == MACH_SYNTH) { sus = ts.amp[2]; ts.amp[2] = ts.amp[3]; }
+        else if (tr->inst == MACH_STAB) { ts.amp[1] = ts.src[3]; ts.amp[2] = 32; }
         ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, sus, intro, vis.dt);
     } else if (page == PG_LFO) {
         g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
@@ -1785,6 +1833,30 @@ static SMALL void draw_page(void)
                     fit_text(cx0 + 13.0f, 54.0f, cell, 10.0f, 22.0f, ta * intro);
                     if (midi_act_t[t] > 0.0f)
                         g_rect(cx0 + 21.0f, 51.0f, 2.5f, 2.5f, 1.0f * intro);
+                }
+            }
+            ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
+        } else if (page == PG_MFLT) {
+            const SeqChain *bc = seq_chain_live();
+            int t;
+            for (t = 0; t < NTRK; t++) {
+                int on = (bc->chorus_mask >> t & 1u) != 0u;
+                f32 cx0 = 8.0f + (f32)t * 28.0f;
+                char cell[4];
+                cell[0] = 'T';
+                cell[1] = (char)('1' + t);
+                cell[2] = 0;
+                if (on) {
+                    g_rect(cx0, 48.0f, 26.0f, 22.0f, (bc->chorus_mode ? 1.0f : 0.72f) * intro);
+                    g_mode(G_PAINT);
+                    fit_text(cx0 + 13.0f, 54.0f, cell, 10.5f, 22.0f, 0.0f);
+                    g_mode(G_MAX);
+                } else {
+                    g_rect(cx0, 48.0f, 26.0f, 1.0f, 0.34f * intro);
+                    g_rect(cx0, 69.0f, 26.0f, 1.0f, 0.34f * intro);
+                    g_rect(cx0, 48.0f, 1.0f, 22.0f, 0.34f * intro);
+                    g_rect(cx0 + 25.0f, 48.0f, 1.0f, 22.0f, 0.34f * intro);
+                    fit_text(cx0 + 13.0f, 54.0f, cell, 10.5f, 22.0f, 0.45f * intro);
                 }
             }
             ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
@@ -2104,6 +2176,13 @@ SMALL uint32_t h1_key_leds(void)
     }
     if (opt[OPT_LEDS] == LEDS_SCALE) return scale_key_mask() ^ played_leds();
     m = played_leds();
+    if (page == PG_MFLT) {
+        static const uint8_t BUS_WKEY[8] = {0, 2, 4, 6, 7, 9, 11, 12};
+        uint8_t cm = seq_chain_live()->chorus_mask;
+        int wi;
+        for (wi = 0; wi < 8; wi++)
+            if (cm >> wi & 1u) m |= 1u << BUS_WKEY[wi];
+    }
     return m | ui_seq_global_leds();
 }
 

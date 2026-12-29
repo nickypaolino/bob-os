@@ -146,13 +146,33 @@ int main(void)
         }
         seq_commit_pat(0);
         rvb_type = RVB_ELEK; rvb_knob[RVB_ELEK][RVB_DECAY] = 77u; rvb_knob[RVB_SPRING][2] = 9u;
-        CHECK(seq_song_save(0) == 0, "Song v12 saves cleanly into 2x SQ_PART_MAX flash parts");
+        {
+            SeqChain *cw = seq_chain_work();
+            cw->chorus_mode = 2u; cw->chorus_amt = 85u; cw->chorus_mask = 0x55u;
+            seq_chain_commit();
+        }
+        CHECK(seq_song_save(0) == 0, "Song v25 saves cleanly into 2x SQ_PART_MAX flash parts");
         rvb_type = RVB_HALL; rvb_knob[RVB_ELEK][RVB_DECAY] = 1u; rvb_knob[RVB_SPRING][2] = 1u;
 
         /* Wipe RAM & reload from flash */
         seq_init();
-        CHECK(seq_song_load(0) == 0, "Song v12 loads cleanly from flash");
+        CHECK(seq_song_load(0) == 0, "Song v25 loads cleanly from flash");
         CHECK(rvb_type == RVB_ELEK && rvb_knob[RVB_ELEK][RVB_DECAY] == 77 && rvb_knob[RVB_SPRING][2] == 9, "the song brings its VERB");
+        CHECK(seq_chain_live()->chorus_mode == 2u && seq_chain_live()->chorus_amt == 85u && seq_chain_live()->chorus_mask == 0x55u,
+              "Song v25 restores Global Chorus mode/amt/mask");
+        {                                        /* the same song as v24 wrote it (without 8 B FX v25 trailer) */
+            int b;
+            for (b = 0; b < (int)SQ_STORE_OBJS; b += (int)SQ_PARTS) {
+                uint8_t *pb = flash_objs[b]; uint32_t nb;
+                if (flash_lens[b] < 16) continue;
+                nb = ((uint32_t)pb[6] | (uint32_t)pb[7] << 8) - 8u;
+                pb[4] = SQ_SONG_VER_V24;
+                pb[6] = (uint8_t)nb; pb[7] = (uint8_t)(nb >> 8); flash_lens[b] -= 8;
+                put32(pb + 12, ~crc32_local(crc32_local(~0u, pb, 12), pb + 16, nb));
+            }
+            CHECK(seq_song_load(0) == 0 && seq_chain_live()->chorus_mode == 0u && seq_chain_live()->chorus_amt == 70u,
+                  "Song v24 loads backward-compatibly with default Chorus");
+        }
         {                                        /* the same song as 335edc5 wrote it, without VERB or MIDI v24 */
             int b;
             for (b = 0; b < (int)SQ_STORE_OBJS; b += (int)SQ_PARTS) {

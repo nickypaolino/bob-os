@@ -632,6 +632,7 @@ int main(int argc, char **argv)
     ui_seq_set_trk(4);
     {
         SeqPat *ep = seq_edit_pat(0);
+        seq_track_set_inst(ep, 4, MACH_BASS, 0);
         ep->trk[4].strip.src[0] = 0;
         seq_commit_pat(0);
         step_ms(16);
