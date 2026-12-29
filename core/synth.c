@@ -2672,13 +2672,13 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
 /* a voice's, for the core split: percent of a core */
 static APART uint8_t voice_cost(int inst, int algo)
 {
-    static const uint8_t C303[6] = {13, 16, 14, 16, 8, 12};
-    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {18, 18, 14, 14, 11, 8, 10, 11};   /* Flash -Os XIP cost on Core 0 */
+    static const uint8_t C303[6] = {9, 10, 10, 11, 6, 7};
+    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {13, 11, 8, 12, 14, 8, 8, 8};   /* Flash -Os XIP cost on Core 0 */
     if (inst == MACH_BASS) {
         int vi;
         if (BASS_IS_303(algo)) return C303[bass_303_of(algo)];
         vi = BASS_VOX_IDX(algo);
-        return vi >= BASS_NFM ? CNEW[vi - BASS_NFM] : 6u;   /* FMini-1 in zero-wait .c1_text SRAM */
+        return vi >= BASS_NFM ? CNEW[vi - BASS_NFM] : 7u;   /* FMini-1 in zero-wait .c1_text SRAM */
     }
     if (inst == MACH_SYNTH) return H1_FAR(syn_cost)(algo);
     if (inst == MACH_STAB)  return H1_FAR(stab_cost)(algo);

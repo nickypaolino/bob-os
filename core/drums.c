@@ -21,21 +21,21 @@
 
 /* {name, source, its number, cost, flags, DRIVE, TYPE, picture, gain, {knobs}} */
 static const DrumAlgo KICK[] = {
-    {"909", DRS_X909, 0, 6, OWN | DRF_VOICED, 0, 0, 0, 0.70f, {P7("TUNE", 0, 20), P7("DECAY", 2, 68), P7("ATTACK", 1, 8), P7("SWEEP", 4, 28)}},
-    {"808", DRS_X808, 0, 9, OWN, 0, 0, 1, 7.32f, {P7("TUNE", 1, 32), P7("DECAY", 2, 108), P7("TONE", 7, 24), P7("ATTACK", 8, 10)}},
-    {"ANALOG", DRS_MUT, 0, 11, 0, 0, 0, 5, 2.35f, {K("TUNE", DR_ID_SEMI, -24, -2, 24), PM("DECAY", 3, 640), PM("TONE", 2, 280), PM("PUNCH", 1, 400)}},
-    {"SYNTHETIC", DRS_MUT, 1, 10, 0, 0, 0, 4, 2.55f, {K("TUNE", DR_ID_SEMI, -24, -2, 24), PMT("DECAY", 3, 100, 620, 1000), PMT("TONE", 2, 0, 300, 840), PM("DIRT", 1, 160)}},
+    {"909", DRS_X909, 0, 4, OWN | DRF_VOICED, 0, 0, 0, 0.70f, {P7("TUNE", 0, 20), P7("DECAY", 2, 68), P7("ATTACK", 1, 8), P7("SWEEP", 4, 28)}},
+    {"808", DRS_X808, 0, 5, OWN, 0, 0, 1, 7.32f, {P7("TUNE", 1, 32), P7("DECAY", 2, 108), P7("TONE", 7, 24), P7("ATTACK", 8, 10)}},
+    {"ANALOG", DRS_MUT, 0, 8, 0, 0, 0, 5, 2.35f, {K("TUNE", DR_ID_SEMI, -24, -2, 24), PM("DECAY", 3, 640), PM("TONE", 2, 280), PM("PUNCH", 1, 400)}},
+    {"SYNTHETIC", DRS_MUT, 1, 8, 0, 0, 0, 4, 2.55f, {K("TUNE", DR_ID_SEMI, -24, -2, 24), PMT("DECAY", 3, 100, 620, 1000), PMT("TONE", 2, 0, 300, 840), PM("DIRT", 1, 160)}},
     {"FM", DRS_HORT, 0, 5, DRF_CONT, 0, 0, 6, 2.44f, {HTUNE(-14), PT("DECAY", 1, 0, 82, 109), P7("RAMP", 2, 22), P7("MOD", 4, 20)}},
     {"PUNCH", DRS_HORT, 1, 8, DRF_CONT, 22, 2, 0, 3.24f, {HTUNE(-6), PT("DECAY", 1, 25, 86, 112), PT("SWEEP", 2, 12, 44, 127), P7("PUNCH", 4, 24)}},
     {"BOOM", DRS_HORT, 2, 5, DRF_CONT, 0, 0, 1, 1.70f, {HTUNE(-7), PT("DECAY", 1, 15, 90, 97), P7("RAMP", 2, 20), PT("DIRT", 6, 0, 14, 102)}},
     {"606", DRS_SLP, 0, 5, 0, 16, 2, 4, 0.86f, {K("TUNE", 1, -12, -3, 12), K("DECAY", 2, -4, 2, 3), P7("DIRT", 3, 10), DRV}},
 };
 static const DrumAlgo SNARE[] = {
-    {"909", DRS_X909, 1, 8, OWN, 28, 0, 0, 0.70f, {P7("TUNE", 0, 64), PT("DECAY", 2, 0, 41, 110), P7("SNAPPY", 11, 64), P7("TONE", 10, 68)}},
-    {"808", DRS_X808, 1, 8, OWN, 0, 0, 1, 2.70f, {P7("TUNE", 1, 64), P7("DECAY", 2, 108), P7("SNAPPY", 7, 89), P7("TONE", 8, 64)}},
+    {"909", DRS_X909, 1, 6, OWN, 28, 0, 0, 0.70f, {P7("TUNE", 0, 64), PT("DECAY", 2, 0, 41, 110), P7("SNAPPY", 11, 64), P7("TONE", 10, 68)}},
+    {"808", DRS_X808, 1, 6, OWN, 0, 0, 1, 2.70f, {P7("TUNE", 1, 64), P7("DECAY", 2, 108), P7("SNAPPY", 7, 89), P7("TONE", 8, 64)}},
     {"606", DRS_SLP, 2, 6, 0, 0, 0, 5, 0.67f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
-    {"ANALOG", DRS_MUT, 2, 10, 0, 0, 0, 1, 1.27f, {SEMI, PM("DECAY", 3, 500), PM("SNAPPY", 1, 600), PM("TONE", 2, 500)}},
-    {"SYNTHETIC", DRS_MUT, 3, 9, 0, 0, 0, 0, 1.26f, {SEMI, PM("DECAY", 3, 500), PM("SNAPPY", 1, 600), PM("FM", 2, 400)}},
+    {"ANALOG", DRS_MUT, 2, 8, 0, 0, 0, 1, 1.27f, {SEMI, PM("DECAY", 3, 500), PM("SNAPPY", 1, 600), PM("TONE", 2, 500)}},
+    {"SYNTHETIC", DRS_MUT, 3, 7, 0, 0, 0, 0, 1.26f, {SEMI, PM("DECAY", 3, 500), PM("SNAPPY", 1, 600), PM("FM", 2, 400)}},
     {"DIGITAL", DRS_HORT, 3, 8, DRF_CONT, 0, 0, 5, 4.92f, {HTUNE(0), P7("DECAY", 1, 7), P7("SNAP", 2, 127), P7("CLIP", 6, 92)}},
     {"FM NOISE", DRS_HORT, 4, 5, DRF_CONT, 0, 0, 6, 34.03f, {HTUNE(-9), P7("DECAY", 1, 60), P7("NOISE", 2, 14), PT("N DEC", 3, 17, 79, 127)}},
     {"SHELL", DRS_RAV, 0, 10, 0, 0, 0, 1, 1.08f, {P7("TUNE", 0, 60), P7("DECAY", 1, 50), P7("HARD", 2, 64), PT("WIRES", 5, 58, 80, 127)}},
@@ -51,13 +51,13 @@ static const DrumAlgo CLAP[] = {
     {"DIGI RIM", DRS_HORT, 7, 3, DRF_CONT, 0, 0, 4, 3.62f, {HTUNE(-4), P7("DECAY", 1, 0), P7("DIST", 2, 0), DRV}},
 };
 static const DrumAlgo HATS[] = {
-    {"909 CLOSED", DRS_X909, 4, 3, OWN, 0, 0, 0, 1.79f, {P7("TUNE", 0, 64), P7("DECAY", 2, 84), CUT, DRV}},
-    {"909 OPEN", DRS_X909, 5, 5, OWN, 0, 0, 1, 1.15f, {P7("TUNE", 0, 64), P7("DECAY", 2, 97), CUT, DRV}},
+    {"909 CLOSED", DRS_X909, 4, 2, OWN, 0, 0, 0, 1.79f, {P7("TUNE", 0, 64), P7("DECAY", 2, 84), CUT, DRV}},
+    {"909 OPEN", DRS_X909, 5, 2, OWN, 0, 0, 1, 1.15f, {P7("TUNE", 0, 64), P7("DECAY", 2, 97), CUT, DRV}},
     {"808 CLOSED", DRS_X808, 4, 8, OWN, 0, 0, 0, 2.29f, {P7("TUNE", 1, 64), P7("DECAY", 2, 47), CUT, DRV}},
     {"808 OPEN", DRS_X808, 5, 9, OWN, 0, 0, 1, 1.30f, {P7("TUNE", 1, 64), P7("DECAY", 2, 74), CUT, DRV}},
     {"606 CLOSED", DRS_SLP, 4, 6, 0, 0, 0, 0, 0.58f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
     {"606 OPEN", DRS_SLP, 5, 5, 0, 0, 0, 1, 1.21f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), PT("DIRT", 3, 0, 0, 112), DRV}},
-    {"SQUARE", DRS_MUT, 4, 8, 0, 0, 0, 0, 0.63f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
+    {"SQUARE", DRS_MUT, 4, 7, 0, 0, 0, 0, 0.63f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
     {"RING MOD", DRS_MUT, 5, 10, 0, 0, 0, 2, 0.47f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
     {"DIGI CLOSED", DRS_HORT, 8, 4, DRF_CONT, 0, 0, 0, 13.15f, {HTUNE(0), P7("DECAY", 1, 8), PT("HPF", 3, 0, 0, 115), PT("METAL", 5, 0, 0, 115)}},
     {"DIGI OPEN", DRS_HORT, 9, 4, DRF_CONT, 0, 0, 1, 9.99f, {HTUNE(0), P7("DECAY", 1, 61), PT("GAP", 2, 30, 57, 99), PT("METAL", 5, 0, 0, 115)}},
@@ -65,21 +65,21 @@ static const DrumAlgo HATS[] = {
     {"MODELLED", DRS_RAV, 1, 10, 0, 0, 0, 0, 0.43f, {P7("TUNE", 0, 64), P7("DECAY", 1, 40), P7("RING", 3, 64), P7("CLOSE", 7, 20)}},
 };
 static const DrumAlgo CYMBAL[] = {
-    {"909 RIDE", DRS_X909, 6, 5, OWN, 0, 0, 4, 0.98f, {P7("TUNE", 0, 64), P7("DECAY", 2, 108), CUT, DRV}},
+    {"909 RIDE", DRS_X909, 6, 2, OWN, 0, 0, 4, 0.98f, {P7("TUNE", 0, 64), P7("DECAY", 2, 108), CUT, DRV}},
     {"808", DRS_X808, 6, 18, OWN, 0, 0, 4, 1.74f, {P7("TUNE", 1, 64), P7("DECAY", 2, 70), CUT, DRV}},
     {"606", DRS_SLP, 11, 6, 0, 0, 0, 4, 0.97f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
     {"DIGITAL", DRS_HORT, 11, 10, DRF_CONT, 0, 0, 4, 5.69f, {HTUNE(0), P7("DECAY", 1, 35), P7("RICH", 2, 127), P7("TOP", 3, 93)}},
     {"FM", DRS_HORT, 12, 12, DRF_CONT, 0, 0, 3, 4.66f, {HTUNE(-2), P7("DECAY", 1, 93), PT("HPF", 3, 10, 107, 113), P7("MOD", 4, 76)}},
     {"RIDE MODEL", DRS_RAV, 2, 9, 0, 0, 0, 7, 0.42f, {P7("TUNE", 0, 64), P7("DECAY", 1, 100), P7("HARD", 2, 40), P7("RING", 3, 80)}},
     {"CRASH MODEL", DRS_RAV, 3, 9, 0, 0, 0, 4, 0.48f, {P7("TUNE", 0, 64), P7("DECAY", 1, 100), P7("HARD", 2, 80), P7("RING", 3, 60)}},
-    {"BRAIDS", DRS_MUT, 8, 12, 0, 0, 0, 7, 1.21f, {SEMI, P7("DECAY", 3, 100), {"TONE", 1, 5900, 16384, 32767, 50}, K("NOISE", 2, 0, 16384, 32767)}},
+    {"BRAIDS", DRS_MUT, 8, 14, 0, 0, 0, 7, 1.21f, {SEMI, P7("DECAY", 3, 100), {"TONE", 1, 5900, 16384, 32767, 50}, K("NOISE", 2, 0, 16384, 32767)}},
     /* stand-ins until Nick picks the final ones */
     {"DIGI CRASH", DRS_HORT, 19, 11, DRF_CONT, 0, 0, 4, 9.65f, {HTUNE(0), P7("DECAY", 1, 0), PT("RICH", 2, 0, 0, 107), P7("TOP", 3, 100)}},
     {"SIZZLE", DRS_HORT, 20, 11, DRF_CONT, 0, 0, 4, 5.83f, {HTUNE(5), P7("DECAY", 1, 81), P7("HPF", 3, 119), P7("M FREQ", 5, 40)}},
 };
 static const DrumAlgo TOM[] = {
-    {"909", DRS_X909, 8, 8, OWN, 32, 0, 0, 0.89f, {P7("TUNE", 0, 66), P7("DECAY", 2, 111), SIZE(200), P7("ATTACK", 1, 23)}},
-    {"808", DRS_X808, 7, 8, OWN, 0, 0, 0, 3.39f, {P7("TUNE", 1, 64), PT("DECAY", 2, 37, 68, 127), SIZE(200), DRV}},
+    {"909", DRS_X909, 8, 5, OWN, 32, 0, 0, 0.89f, {P7("TUNE", 0, 66), P7("DECAY", 2, 111), SIZE(200), P7("ATTACK", 1, 23)}},
+    {"808", DRS_X808, 7, 6, OWN, 0, 0, 0, 3.39f, {P7("TUNE", 1, 64), PT("DECAY", 2, 37, 68, 127), SIZE(200), DRV}},
     {"606", DRS_SLP, 9, 5, 0, 0, 0, 0, 0.76f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), K("SIZE", 4, 0, 0, 1), P7("DIRT", 3, 0)}},
     {"DIGITAL", DRS_HORT, 13, 4, DRF_CONT, 0, 0, 7, 4.24f, {HTUNE(0), PT("DECAY", 1, 0, 48, 117), P7("RAMP", 2, 48), P7("R DEC", 3, 102)}},
     {"FM", DRS_HORT, 14, 5, DRF_CONT, 0, 0, 7, 0.52f, {HTUNE(12), PT("DECAY", 1, 0, 85, 110), P7("RAMP", 2, 62), P7("MOD", 4, 64)}},
@@ -95,9 +95,9 @@ static const DrumAlgo PERC[] = {
     {"808 COWBELL", DRS_X808, 9, 7, OWN, 0, 0, 13, 2.23f, {P7("TUNE", 1, 64), P7("DECAY", 2, 62), CUT, DRV}},
     {"FM COWBELL", DRS_HORT, 17, 5, DRF_CONT, 0, 0, 13, 4.78f, {HTUNE(-2), P7("DECAY", 1, 61), P7("SNAP", 2, 92), P7("FB", 3, 56)}},
     {"CLAVES", DRS_X808, 10, 6, OWN, 0, 0, 3, 3.64f, {P7("TUNE", 1, 64), P7("DECAY", 2, 64), CUT, DRV}},
-    {"WOOD+BELLS", DRS_MUT, 6, 22, 0, 0, 0, 4, 1.06f, {SEMI, PM("DECAY", 3, 600), PM("BRIGHT", 2, 500), PM("SHAPE", 1, 400)}},
+    {"WOOD+BELLS", DRS_MUT, 6, 15, 0, 0, 0, 4, 1.06f, {SEMI, PM("DECAY", 3, 600), PM("BRIGHT", 2, 500), PM("SHAPE", 1, 400)}},
     {"CLANG", DRS_LOOM, 1, 4, 0, 0, 0, 11, 2.07f, {P7("TUNE", 0, 45), P7("DECAY", 1, 60), P7("COLOR", 2, 64), P7("METAL", 3, 90)}},
-    {"FM DRUM", DRS_MUT, 7, 8, 0, 0, 0, 7, 0.68f, {K("TUNE", 1, 0, 5200, 32767), K("DECAY", 3, 0, 21000, 32767), K("FM", 2, 0, 23500, 32767), K("NOISE", 4, 0, 800, 32767)}},
+    {"FM DRUM", DRS_MUT, 7, 7, 0, 0, 0, 7, 0.68f, {K("TUNE", 1, 0, 5200, 32767), K("DECAY", 3, 0, 21000, 32767), K("FM", 2, 0, 23500, 32767), K("NOISE", 4, 0, 800, 32767)}},
     {"FM PERC", DRS_HORT, 18, 3, DRF_CONT, 0, 0, 7, 2.34f, {HTUNE(9), P7("DECAY", 1, 26), PT("INDEX", 2, 0, 84, 110), K("RATIO", 3, 0, 7, 15)}},
     /* stand-ins until Nick picks the final ones */
     {"GONG", DRS_HORT, 21, 5, DRF_CONT, 0, 0, 11, 2.43f, {HTUNE(-11), P7("DECAY", 1, 92), P7("MOD", 4, 126), P7("M FREQ", 5, 24)}},

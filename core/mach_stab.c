@@ -91,7 +91,7 @@ static const uint8_t STAB_DEF_AMP[STAB_COUNT][4] = {
     {  0, 38, 74, 52 }, /* 4: UKG BRASS */
 };
 
-static const uint8_t STAB_COSTS[STAB_COUNT] = { 8u, 10u, 13u, 7u, 10u };
+static const uint8_t STAB_COSTS[STAB_COUNT] = { 14u, 13u, 14u, 14u, 14u };
 
 SMALL int stab_chord_of(int v)
 {

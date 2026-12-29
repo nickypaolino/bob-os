@@ -231,10 +231,10 @@ SMALL uint8_t syn_cost(int algo)
 {
     const SynPre *x = &SPRE[syn_clamp(algo)];
     switch (x->kind) {
-    case SYNK_FM:    return 6u;
-    case SYNK_WHEEL: return 10u;
-    case SYNK_MACRO: return (x->e[0] == 1 || x->e[0] == 2) ? 9u : 7u;
-    default:         return x->fres > 0u ? 8u : 6u;
+    case SYNK_FM:    return 3u;
+    case SYNK_WHEEL: return 3u;
+    case SYNK_MACRO: return (x->e[0] == 1 || x->e[0] == 2) ? 8u : 5u;
+    default:         return 4u;
     }
 }
 SMALL const char *syn_src_text(int algo, int k, int v)

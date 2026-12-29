@@ -147,7 +147,7 @@ H1_RAM_DSP void fx_echo_open(void)
 SMALL int fx_echo_ready(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_t k1, uint8_t k2, uint8_t k3, f32 bpm)
 {
     static const f32 DIV_MULT[6] = { 0.25f, 0.375f, 0.5f, 0.75f, 1.0f, 1.5f };
-    static const uint8_t COST[ECHO_NMODE] = { 0u, 5u, 7u, 6u, 6u, 5u, 6u, 6u };
+    static const uint8_t COST[ECHO_NMODE] = { 0u, 4u, 5u, 4u, 4u, 4u, 4u, 4u };
     uint8_t m = mode < ECHO_NMODE ? mode : ECHO_OFF;
     uint8_t fr = is_free != 0u ? 1u : 0u;
     f32 b = bpm > 30.0f ? bpm : 120.0f;

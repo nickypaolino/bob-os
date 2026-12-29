@@ -346,7 +346,7 @@ SMALL const char *fm_alg_name(int alg)
 
 SMALL uint8_t fm_cost(int algo)
 {
-    return FM_PRESETS[(uint32_t)algo < FM_COUNT ? algo : 0].cost;
+    return algo == 14 ? 15u : 7u;                /* measured: DUB STAB (four notes in one voice), and all the others */
 }
 
 SMALL f32 fm_level(const Voice *v)

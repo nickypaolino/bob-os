@@ -160,7 +160,7 @@ static APART void rvb_knobs(int t)
 
 int rvb_ready(void)
 {
-    static const uint8_t COST[RVB_NTYPE] = {0, 7, 6, 12};
+    static const uint8_t COST[RVB_NTYPE] = {0, 6, 6, 9};
     rq.want = rvb_type < RVB_NTYPE ? rvb_type : 0u;
     if (!rq.cur && rq.want && !rq.clearing) {
         rvb_knobs(rq.want);

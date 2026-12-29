@@ -702,7 +702,7 @@ H1_RAM_DSP int fx_chorus_ready(uint8_t mode, f32 amt)
     ch_mode = mode ? mode : ch_mode;
     ch_amt_tgt = tgt;
     ch_dirty = 1u;
-    return 7;                                    /* Core-2 LPT cost (~7% of one core) */
+    return 4;                                    /* its share of a core, percent, for the split */
 }
 
 H1_RAM_DSP void fx_chorus_job(void)
