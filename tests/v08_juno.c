@@ -218,6 +218,29 @@ int main(int argc, char **argv)
       st.trk_ov_inst[2] = st.trk_ov_inst[5] = MACH_JUNO; st.trk_ov_algo[2] = 3; st.trk_ov_algo[5] = 4; h1_state_apply_ov();
       for (t = 0; t < NTRK; t++) n += trk(t)->inst == MACH_JUNO;
       CHECK(n == 1 && trk(5)->inst == MACH_JUNO && trk(5)->algo == 4 && trk(2)->inst == MACH_BASS, "one JUNO a pattern, whatever was kept"); }
+
+    /* Sprint 17B: Switching between extreme-trim Juno patches while a chord rings never causes a loudness blast! */
+    {
+        double pk_lo_to_hi = 0.0, pk_hi_to_lo = 0.0;
+        /* Patch 12 (raw 17 -> trim +11) vs Patch 1 (raw 1 -> trim -19) = 15 dB trim swing! */
+        setup(4, 1);                             /* -9.5 dB trim patch */
+        on(4, 60); on(4, 64); on(4, 67);
+        go(400);
+        off(4, 60); off(4, 64); off(4, 67);
+        /* Immediately switch to +9 dB trim patch (index 26 -> raw 25, trim +18) while old chord releases! */
+        seq_track_set_inst(seq_edit_pat(0), 4, MACH_JUNO, 26); put();
+        on(4, 60); on(4, 64); on(4, 67);
+        go(400); pk_lo_to_hi = pk;
+        off(4, 60); off(4, 64); off(4, 67);
+        /* Immediately switch back to -9.5 dB trim patch (index 1 -> raw 1, trim -19) while +9 dB chord releases! */
+        seq_track_set_inst(seq_edit_pat(0), 4, MACH_JUNO, 1); put();
+        on(4, 60); on(4, 64); on(4, 67);
+        go(400); pk_hi_to_lo = pk;
+        off(4, 60); off(4, 64); off(4, 67);
+        CHECK(pk_lo_to_hi < 0.55 && pk_hi_to_lo < 0.55,
+              "S17B: cross-trim Juno chord preset switch never blasts (both < 0.55)");
+    }
+
     printf("v08_juno: %d passed, %d failed\n", checks - fails, fails);
     return fails != 0;
 }

@@ -108,7 +108,7 @@ int main(void)
         m = hear ? heard(4500) : on_mask(all); CHECK(m == all, "%s: a tap on a silent track ends the solo (%02x)", NM[pg], m);
         mute(1); solo(0); solo(0); CHECK(!strcmp(h1_toast_now(), "T1 SOLO OFF"), "%s: %s", NM[pg], h1_toast_now());
         m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~2), "%s: after the solo the mutes are as before (%02x)", NM[pg], m);
-        solo(0); mute(0); m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~3), "%s: a tap on the soloed track mutes it, the others are back (%02x)", NM[pg], m);
+        solo(0); mute(0); m = hear ? heard(4500) : on_mask(all); CHECK(m == (all & ~2), "%s: a tap on the soloed track un-solos without muting it (%02x)", NM[pg], m);
     }
     /* SEL: all sixteen white keys play the picked track, the note and the sound HOME plays, and light while they are down */
     for (pg = 0; pg < 4; pg++) {

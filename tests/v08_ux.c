@@ -1292,6 +1292,55 @@ int main(int argc, char **argv)
         }
         st.octave = 0;
         tap_key(BK[10]);                                 /* CHRM OFF */
+
+        /* 19e. Sprint 17B: EDIT + BK solo -> tap EDIT + BK un-solos cleanly without muting track! */
+        tap_btn(H1_BTN_SEQ);                             /* SEQ GRID */
+        h1_button(H1_BTN_EDIT, 1);
+        h1_key(BK[4], 1);
+        step_ms(520);                                    /* hold > 450 ms -> SOLO T5 */
+        h1_key(BK[4], 0);
+        h1_button(H1_BTN_EDIT, 0);
+        step_ms(20);
+        CHECK(seq_live_pat(ui_seq_pat())->trk[4].solo == 1u && seq_live_pat(ui_seq_pat())->trk[4].mute == 0u,
+              "S17B: Hold EDIT+BK5 solos T5 cleanly");
+        h1_button(H1_BTN_EDIT, 1);
+        tap_key(BK[4]);                                  /* tap EDIT+BK5 -> UN-SOLO, NOT mute! */
+        h1_button(H1_BTN_EDIT, 0);
+        step_ms(20);
+        CHECK(seq_live_pat(ui_seq_pat())->trk[4].solo == 0u && seq_live_pat(ui_seq_pat())->trk[4].mute == 0u,
+              "S17B: Tap EDIT+BK5 on soloed T5 clears solo WITHOUT muting T5");
+
+        /* 19f. Sprint 17B: SEQ step note brush pickup while playing (hold active melodic step -> tap empty step drops exact note!) */
+        {
+            SeqPat *ep2 = seq_edit_pat(ui_seq_pat());
+            SeqStep *s0;
+            seq_step_clear(ep2, 4, 0);
+            seq_step_clear(ep2, 4, 4);
+            s0 = seq_step_get_mut(ep2, 4, 0);
+            s0->flags = SQF_NOTE;
+            s0->notes[0] = (uint8_t)(67u + 1u);          /* G4 on Step 1 */
+            s0->vel = 100u;
+            s0->len = 4u;
+            seq_commit_pat(ui_seq_pat());
+        }
+        tap_key(BK[4]);                                  /* select T5 melodic */
+        tap_btn(H1_BTN_PLAY);                            /* playing! */
+        step_ms(24);
+        h1_key(WKEY[0], 1);                              /* hold Step 1 (G4 = 67) > STEP_TAP_MS (550ms) so it stays intact */
+        step_ms(620);
+        h1_key(WKEY[0], 0);
+        step_ms(20);
+        tap_key(WKEY[4]);                                /* tap empty Step 5 -> must drop exact G4 (67)! */
+        step_ms(20);
+        {
+            const SeqStep *st1 = seq_step_get(seq_live_pat(ui_seq_pat()), 4, 0);
+            const SeqStep *st5 = seq_step_get(seq_live_pat(ui_seq_pat()), 4, 4);
+            CHECK(st1 && (st1->flags & SQF_NOTE) && st1->notes[0] == 68u &&
+                  st5 && (st5->flags & SQF_NOTE) && st5->notes[0] == 68u,
+                  "S17B: Holding active melodic step while playing picks up exact note brush for empty steps");
+        }
+        tap_btn(H1_BTN_PLAY);                            /* STOP */
+        step_ms(20);
     }
 
     printf("v08_ux: %d passed, %d failed\n", pass_n, fail_n);

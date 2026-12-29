@@ -625,73 +625,70 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         f32 sub_v = (f32)tr->strip.amp[1] * 0.01f;
         f32 ste_v = (f32)tr->strip.amp[2] * 0.01f;
         f32 pe = maxf(vu, hit_age < 0.60f ? exp2fx(-hit_age * (5.8f - 4.0f * dec)) : 0.0f);
-        f32 y_bot = by + bh - 10.0f;
+        f32 y_bot = by + bh - 20.0f;
         f32 y_top = by + 26.0f;
         f32 ch_h = y_bot - y_top;
-        f32 x_l = bx + 10.0f, span_w = bw - 20.0f;
-        f32 fc_u = clampf(0.14f + 0.72f * cut + 0.16f * pe * (1.0f - cut * 0.45f), 0.12f, 0.90f);
-        f32 cw = 20.0f - 5.0f * ste_v;
-        f32 col_step = 0.14f + 0.10f * ste_v;
+        f32 x_l = bx + 12.0f, span_w = bw - 24.0f;
+        f32 fc_base = clampf(0.14f + 0.70f * cut, 0.14f, 0.86f);
+        f32 fc_u = clampf(fc_base + 0.16f * pe * (1.0f - cut * 0.45f), 0.14f, 0.92f);
+        f32 rail_y = by + bh - 8.5f;
         tick_anim(vis, active_trk, pe, 1.0f);
 
-        /* Bold inverted chord voicing pill cleanly parked above the sculpted curve */
-        o_inv_pill(cx - 48.0f, by + 4.0f, 96.0f, 16.0f, stab_chord_name(ci), 10.5f);
+        /* Clean centered inverted chord voicing pill */
+        o_inv_pill(cx - 46.0f, by + 4.0f, 92.0f, 16.0f, stab_chord_name(ci), 10.5f);
 
-        /* Subtle baseline floor + SUB foundation rail underneath */
-        g_line(x_l, y_bot, x_l + span_w, y_bot, 1.0f, 0.28f);
-        if (sub_v > 0.05f) {
-            f32 sw = span_w * (0.24f + 0.76f * sub_v);
-            g_rect(cx - sw * 0.5f, y_bot + 2.5f, sw, 3.0f, 0.34f + 0.56f * pe);
+        /* Pure Resonant Filter Scope: clean baseline + subtle stereo horizon + resting cutoff ghost */
+        g_line(x_l, y_bot, x_l + span_w, y_bot, 1.0f, 0.24f);
+        if (ste_v > 0.08f) {
+            f32 hw = span_w * (0.20f + 0.72f * ste_v);
+            g_line(cx - hw * 0.5f, y_bot - ch_h * 0.52f, cx + hw * 0.5f, y_bot - ch_h * 0.52f, 1.0f, 0.12f);
         }
 
-        /* 4 chord harmonic columns physically carved by the resonant ladder curve above them */
-        for (l = 0; l < 4; l++) {
-            f32 u_c = clampf(0.50f + ((f32)l - 1.5f) * col_step, 0.10f, 0.90f);
-            f32 dist = (u_c - fc_u) * 8.2f;
-            f32 shelf = u_c <= fc_u ? 0.56f : (0.56f / (1.0f + dist * dist * 1.55f));
-            f32 bump = (res * 0.40f) / (1.0f + dist * dist * (2.0f + res * 3.2f));
-            f32 ceil_r = clampf(shelf + bump, 0.05f, 0.96f);
-            f32 h_note = clampf(((f32)notes[l] + 7.0f) * (1.0f / 26.0f), 0.28f, 0.94f) * (0.68f + 0.32f * pe);
-            f32 h_act = h_note < ceil_r ? h_note : ceil_r;
-            f32 cx_i = x_l + u_c * span_w;
-            f32 px0 = cx_i - cw * 0.5f;
-            f32 py_act = y_bot - h_act * ch_h;
-            f32 pa = (l == 0 || l == 3) ? (0.48f + 0.42f * pe) : (0.34f + 0.38f * pe);
-
-            /* Ghost stem above filter cutoff shows harmonic energy being carved away */
-            if (h_note > ceil_r + 0.04f) {
-                f32 py_full = y_bot - h_note * ch_h;
-                g_line(cx_i, py_full, cx_i, py_act, 1.4f, 0.18f);
-                g_line(cx_i - cw * 0.35f, py_full, cx_i + cw * 0.35f, py_full, 1.2f, 0.24f);
+        /* Resting cutoff ghost curve (subtle visual reference when envelope sweeps forward on hit) */
+        if (pe > 0.06f) {
+            f32 px = 0.0f, py = y_bot;
+            for (i = 0; i <= 40; i++) {
+                f32 u = (f32)i * (1.0f / 40.0f);
+                f32 gx = x_l + u * span_w;
+                f32 dist = (u - fc_base) * 8.0f;
+                f32 shelf = u <= fc_base ? 0.52f : (0.52f / (1.0f + dist * dist * 1.55f));
+                f32 bump = (res * 0.38f) / (1.0f + dist * dist * (2.0f + res * 3.0f));
+                f32 gy = y_bot - clampf(shelf + bump, 0.04f, 0.94f) * ch_h;
+                if (i > 0) g_line(px, py, gx, gy, 1.1f, 0.22f);
+                px = gx; py = gy;
             }
-            /* Active bright sculpted chord column inside the filter passband */
-            g_rect(px0, py_act, cw, y_bot - py_act, pa * 0.58f);
-            g_line(px0, py_act, px0 + cw, py_act, 2.0f, clampf(pa + 0.28f, 0.50f, 1.0f));
-            g_line(px0, py_act, px0, y_bot, 1.1f, pa * 0.72f);
-            g_line(px0 + cw, py_act, px0 + cw, y_bot, 1.1f, pa * 0.72f);
         }
 
-        /* Single continuous 24 dB resonant ladder ceiling sculpting the chord + glowing cutoff crest */
+        /* Primary glowing 24 dB resonant ladder response curve + crisp circular peak marker */
         {
             f32 px = 0.0f, py = y_bot;
+            f32 pk_x = x_l + fc_u * span_w;
+            f32 pk_y = y_bot - clampf(0.52f + res * 0.42f, 0.04f, 0.96f) * ch_h;
+            g_line(pk_x, y_bot, pk_x, pk_y, 1.0f, 0.20f + 0.16f * pe);
             for (i = 0; i <= 48; i++) {
                 f32 u = (f32)i * (1.0f / 48.0f);
                 f32 gx = x_l + u * span_w;
-                f32 dist = (u - fc_u) * 8.2f;
-                f32 shelf = u <= fc_u ? 0.56f : (0.56f / (1.0f + dist * dist * 1.55f));
-                f32 bump = (res * 0.40f) / (1.0f + dist * dist * (2.0f + res * 3.2f));
-                f32 resp = clampf(shelf + bump, 0.04f, 0.96f);
-                f32 gy = y_bot - resp * ch_h;
-                if (i > 0) g_line(px, py, gx, gy, 2.4f, 0.98f);
+                f32 dist = (u - fc_u) * 8.0f;
+                f32 shelf = u <= fc_u ? 0.52f : (0.52f / (1.0f + dist * dist * 1.55f));
+                f32 bump = (res * 0.42f) / (1.0f + dist * dist * (2.0f + res * 3.0f));
+                f32 gy = y_bot - clampf(shelf + bump, 0.04f, 0.96f) * ch_h;
+                if (i > 0) g_line(px, py, gx, gy, 2.2f, 0.96f);
                 px = gx; py = gy;
             }
-            {
-                f32 pk_r = clampf(0.56f + res * 0.40f, 0.04f, 0.96f);
-                f32 pk_x = x_l + fc_u * span_w;
-                f32 pk_y = y_bot - pk_r * ch_h;
-                f32 rad = 2.6f + 2.4f * res + 1.4f * pe;
-                g_rect(pk_x - rad, pk_y - rad, rad * 2.0f, rad * 2.0f, 0.95f);
-            }
+            g_disc(pk_x, pk_y, 2.5f + 2.2f * res + 1.0f * pe, 1.0f);
+        }
+
+        /* Subtle bottom chord-interval dot rail (4 clean dots across [-5..+19] st + optional SUB anchor) */
+        g_line(x_l + 6.0f, rail_y, x_l + span_w - 6.0f, rail_y, 1.0f, 0.22f);
+        if (sub_v > 0.05f) {
+            f32 sw = (span_w - 12.0f) * (0.16f + 0.28f * sub_v);
+            g_rect(x_l + 6.0f, rail_y - 1.0f, sw, 2.0f, 0.26f + 0.34f * pe);
+        }
+        for (l = 0; l < 4; l++) {
+            f32 u_n = clampf(((f32)notes[l] + 5.0f) * (1.0f / 24.0f), 0.04f, 0.96f);
+            f32 dx = x_l + 6.0f + u_n * (span_w - 12.0f);
+            f32 rad = (l == 0 ? 3.2f : 2.5f) + 0.9f * pe;
+            g_disc(dx, rail_y, rad, (l == 0 ? 0.78f : 0.52f) + 0.22f * pe);
         }
 
     } else if (inst == MACH_FM) {

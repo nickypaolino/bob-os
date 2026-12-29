@@ -570,8 +570,13 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
         uint32_t c = (uint32_t)ts->lfo[1] | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
         const uint16_t snd = (uint16_t)(st_->inst << 8 | st_->algo);
         if (c != r->rates_c || bpm != r->bpm_c || snd != r->rates_s) {
-            if (snd != r->rates_s && (st_->inst == MACH_BASS || st_->inst == MACH_SYNTH || st_->inst == MACH_STAB || st_->inst == MACH_FM))  /* another bass/synth/stab/fm: snap knobs, no slew burst */
+            if (snd != r->rates_s) {             /* preset/machine change on ANY track: snap knobs & filter, zero slew burst */
                 for (k = 0; k < 4; k++) r->src_s[k] = (f32)ts->src[k] * 0.01f;
+                r->cut_s = (f32)ts->flt[0] * 0.01f;
+                r->res_s = (f32)ts->flt[1] * 0.01f;
+                r->fenv_s = ((f32)ts->flt[2] - 50.0f) * 0.02f;
+                r->drv_s = (f32)ts->amp[3] * 0.01f;
+            }
             r->rates_c = c;
             r->rates_s = snd;
             r->bpm_c = bpm;
@@ -1039,8 +1044,8 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
         if (best_r == 4 && juno) return;
     }
 
-    /* a JUNO voice of this track goes on from where it is, as the machine's do */
-    jring = juno && v->stage && PART_INST(v->part) == MACH_JUNO && (v->trk & 7u) == (uint8_t)t && v->env > 0.999f;
+    /* a JUNO voice of this track & SAME patch goes on from where it is; a NEW patch starts fresh (no +18 dB stale ADSR/VCF blast!) */
+    jring = juno && v->stage && PART_INST(v->part) == MACH_JUNO && (v->trk & 7u) == (uint8_t)t && v->sample == sample && v->env > 0.999f;
     if (!jring) juno_leave(v);
     if (v->stage && PART_INST(v->part) == MACH_SYNTH && !(inst == MACH_SYNTH && (v->trk & 7u) == (uint8_t)t && v->sample == sample))
         H1_FAR(syn_leave)(v->idx);
@@ -2589,9 +2594,11 @@ H1_INL f32 send_of(const uint8_t *lk, const SeqTrack *tr)
 static APART H1_RAM_DSP void juno_ready(int i, const SeqTrack *st_, uint32_t mask, int lead, f32 sc_rv_g)
 {
     JunoMix *m = &jmx[i];
+    const uint8_t prev_p = jtrim[i];
     f32 g, g0, pan, ang;
     int k;
-    juno_sum(i, mask, vout);
+    if (lead >= 0) jtrim[i] = voices[lead].sample;
+    juno_sum(i, mask, vout, (int)jtrim[i]);
     for (k = 0; k < NVOICE; k++) {
         Voice *v = &voices[k];
         if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && juno_done(k)))) {
@@ -2602,10 +2609,13 @@ static APART H1_RAM_DSP void juno_ready(int i, const SeqTrack *st_, uint32_t mas
             H1_FAR(juno_free)(k);
         }
     }
-    if (lead >= 0) jtrim[i] = voices[lead].sample;
     g = mach_juno.gain * juno_trim(jtrim[i]) * trun[i].vol_mod * vol_gain(st_->level);
-    g0 = jg_ok[i] ? jg[i] : g;
-    g = absf(g - g0) < 1.0e-9f ? g : g0 + (g - g0) * 0.12f;
+    if (!jg_ok[i] || (prev_p != jtrim[i] && g < jg[i])) {
+        g0 = g;                                  /* trim drop: snap down immediately so new loud chord never blasts */
+    } else {
+        g0 = jg[i];                              /* trim rise: smooth slew lets old chorus BBD tail flush cleanly */
+        g = absf(g - g0) < 1.0e-9f ? g : g0 + (g - g0) * 0.12f;
+    }
     jg[i] = g;
     jg_ok[i] = 1u;
     pan = clampf(trun[i].pan_mod + (f32)st_->pan * (1.0f / 50.0f), -1.0f, 1.0f);

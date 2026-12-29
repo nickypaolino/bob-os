@@ -154,7 +154,9 @@ int main(int argc, char **argv)
     CHECK(h1_src_turn(MACH_FM, 0, 0, 50, -1) == 40 && strcmp(h1_src_text(MACH_FM, 0, 0, 40), "-DET") == 0,
           "K1 RATIO -1 -> 40 (-DET)");
 
-    /* 4. Mode B Raw TX81Z Grit: K4 FDBK=100 adds bright high-frequency bite vs K4 FDBK=0 */
+    /* 4. Mode B Raw TX81Z Grit & Warm Post-SVF Parity:
+     *    (a) K4 FDBK=100 adds clear harmonic bite vs K4 FDBK=0 at default DEPTH=50
+     *    (b) FM RHODES & DUB FM STB stay silky-warm (post-SVF HF ratio bounded, never harsh white-noise hash!) */
     {
         f32 rms_clean = 0.0f, rms_grit = 0.0f, hf_clean = 0.0f, hf_grit = 0.0f;
         int pass;
@@ -163,17 +165,17 @@ int main(int argc, char **argv)
             int b, i;
             f32 prev = 0.0f;
             ep = seq_edit_pat(0);
-            seq_track_set_inst(ep, 6, MACH_FM, 13); /* METAL LEAD (ALG4 Y-stack: op3 -> op1 -> op0 pure single carrier!) */
-            ep->trk[6].strip.src[1] = 85;
+            seq_track_set_inst(ep, 6, MACH_FM, 0); /* LATELY BASS (ALG2 2x2: op3 feedback drives op2 carrier!) */
+            ep->trk[6].strip.src[1] = 50;          /* exact 1.00x preset depth */
             ep->trk[6].strip.src[3] = pass ? 100 : 0;
             seq_commit_pat(0);
             eng_post(EV_PANIC, 0); step_audio(8, 0, 0, 0, 0);
-            eng_post_sq(1, PART(MACH_FM, 13), 6, 64, 115);
+            eng_post_sq(1, PART(MACH_FM, 0), 6, 40, 115);
             for (b = 0; b < 50; b++) {
                 eng_render(abuf, CTRL);
                 for (i = 0; i < CTRL; i++) {
                     f32 m = 0.5f * ((f32)abuf[2 * i] + (f32)abuf[2 * i + 1]) * (1.0f / 8388608.0f);
-                    if (b >= 6) {
+                    if (b >= 4) {
                         f32 d = m - prev;
                         hf += (double)d * (double)d;
                         sm += (double)m * (double)m;
@@ -181,12 +183,44 @@ int main(int argc, char **argv)
                     prev = m;
                 }
             }
-            eng_post_sq(0, PART(MACH_FM, 13), 6, 64, 0); step_audio(12, 0, 0, 0, 0);
-            if (!pass) { rms_clean = (f32)sqrt(sm / (44.0 * CTRL)); hf_clean = (f32)sqrt(hf / (44.0 * CTRL)); }
-            else       { rms_grit  = (f32)sqrt(sm / (44.0 * CTRL)); hf_grit  = (f32)sqrt(hf / (44.0 * CTRL)); }
+            eng_post_sq(0, PART(MACH_FM, 0), 6, 40, 0); step_audio(12, 0, 0, 0, 0);
+            if (!pass) { rms_clean = (f32)sqrt(sm / (46.0 * CTRL)); hf_clean = (f32)sqrt(hf / (46.0 * CTRL)); }
+            else       { rms_grit  = (f32)sqrt(sm / (46.0 * CTRL)); hf_grit  = (f32)sqrt(hf / (46.0 * CTRL)); }
         }
         CHECK(hf_grit > hf_clean * 1.15f && rms_clean > 0.02f && rms_grit > 0.02f,
               "Mode B TX81Z grit responds clearly to K4 FDBK (hf clean=%.4f grit=%.4f)", hf_clean, hf_grit);
+        /* Warmth parity check on FM RHODES (4) & DUB FM STB (14): HF/RMS ratio stays musical & warm */
+        {
+            int wp[2] = { 4, 14 }, wi;
+            for (wi = 0; wi < 2; wi++) {
+                double hf = 0.0, sm = 0.0;
+                f32 prev = 0.0f;
+                int b, i;
+                ep = seq_edit_pat(0);
+                seq_track_set_inst(ep, 6, MACH_FM, (uint8_t)wp[wi]);
+                seq_commit_pat(0);
+                eng_post(EV_PANIC, 0); step_audio(8, 0, 0, 0, 0);
+                eng_post_sq(1, PART(MACH_FM, wp[wi]), 6, 60, 108);
+                for (b = 0; b < 60; b++) {
+                    eng_render(abuf, CTRL);
+                    for (i = 0; i < CTRL; i++) {
+                        f32 m = 0.5f * ((f32)abuf[2 * i] + (f32)abuf[2 * i + 1]) * (1.0f / 8388608.0f);
+                        if (b >= 4) {
+                            f32 d = m - prev;
+                            hf += (double)d * (double)d;
+                            sm += (double)m * (double)m;
+                        }
+                        prev = m;
+                    }
+                }
+                eng_post_sq(0, PART(MACH_FM, wp[wi]), 6, 60, 0); step_audio(12, 0, 0, 0, 0);
+                {
+                    f32 ratio = (f32)sqrt(hf / (sm + 1.0e-12));
+                    CHECK(ratio > 0.02f && ratio < 0.45f,
+                          "FM-4BOB preset %d (%s) warm post-SVF spectrum (hf/rms=%.4f)", wp[wi], fm_name(wp[wi]), ratio);
+                }
+            }
+        }
     }
 
     /* 5. 3v Polyphony Cap (tcap = 3) + Mid/Side Stereo Autopan on FM RHODES */

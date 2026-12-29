@@ -2081,6 +2081,8 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                     clip_has_lk = slk ? 1u : 0u;
                     if (slk) clip_lk = *slk;
                     clip_valid = 1u;
+                    if (!ep->trk[uisq.trk].drum_bus && sstp->notes[0])
+                        sq_last_note = (uint8_t)(sstp->notes[0] - 1u);
                     held_used |= held_keys;
                     h1_toast("STEP COPIED");
                 }
@@ -2260,18 +2262,28 @@ SMALL static void trk_toast(int t, const char *s)
     u_puts(u_puti(u_puts(b, "T"), t + 1), s);
     h1_toast(b);
 }
-/* A tap: what you hear of the track goes, or comes back. It ends a solo: the others are as they were */
+/* A tap: if the track is soloed, un-solo cleanly without muting it; otherwise mute or unmute */
 SMALL static void mute_tap(int t)
 {
     const uint8_t p = ui_seq_active() ? uisq.pat : ui_seq_pat();
     SeqPat *ep = seq_edit_pat(p);
-    const uint8_t mute = (uint8_t)!seq_trk_silent(ep, t);
     int i;
-    seq_undo_push_mutes(p);
-    for (i = 0; i < SQ_NTRK; i++) ep->trk[i].solo = 0;
-    ep->trk[t].mute = mute;
-    seq_commit_pat(p);
-    trk_toast(t, mute ? " MUTED" : " ON");
+    if (ep->trk[t].solo) {
+        seq_undo_push_mutes(p);
+        for (i = 0; i < SQ_NTRK; i++) ep->trk[i].solo = 0;
+        ep->trk[t].mute = 0;
+        seq_commit_pat(p);
+        trk_toast(t, " SOLO OFF");
+        return;
+    }
+    {
+        const uint8_t mute = (uint8_t)!seq_trk_silent(ep, t);
+        seq_undo_push_mutes(p);
+        for (i = 0; i < SQ_NTRK; i++) ep->trk[i].solo = 0;
+        ep->trk[t].mute = mute;
+        seq_commit_pat(p);
+        trk_toast(t, mute ? " MUTED" : " ON");
+    }
 }
 /* A hold: this track alone, or all again */
 SMALL static void solo_hold(int t)
@@ -2706,6 +2718,8 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         held_ms[wi] = ms;
         {
             const SeqStep *cur = seq_step_get(ep, uisq.trk, s);
+            if (cur && (cur->flags & SQF_NOTE) && cur->notes[0] && !ep->trk[uisq.trk].drum_bus)
+                sq_last_note = (uint8_t)(cur->notes[0] - 1u);   /* pick up exact note brush on press/hold even while playing */
             if (!cur || !(cur->flags & (SQF_NOTE | SQF_LOCK))) {
                 held_fresh |= (uint16_t)(1u << wi);
                 step_toggle(s);

@@ -302,9 +302,11 @@ APART void juno_on(int slot, int t, int note, int vel, int accent, int ringing)
 {
     const int s = jv_acquire(slot);
     fm106_voice_t *v = &jv[s];
-    if (!ringing && v->adsr.stage != FM106_ENV_IDLE) {       /* (its last note was taken away, not ended) */
+    if (!ringing) {                                          /* fresh note or different patch: clear stale ADSR/VCA/VCF energy! */
         v->adsr.stage = FM106_ENV_IDLE;
         v->adsr.env14 = v->adsr.env_prev = v->adsr.env_next = 0;
+        v->vca_slew = 0;
+        fm106_vcf_init(&v->vcf);
     }
     vel_of(v, vel, accent);
     jl_t[t] = 0;
@@ -432,18 +434,23 @@ APART H1_RAM_DSP int juno_ringing(int t)
 static int32_t jraw[JUNO_BUS_SLOTS][CTRL];
 static uint8_t jany[NTRK];
 static JunoSet jset[NTRK];
-APART H1_RAM_DSP void juno_sum(int t, uint32_t vmask, const f32 (*made)[CTRL])
+APART H1_RAM_DSP void juno_sum(int t, uint32_t vmask, const f32 (*made)[CTRL], int ref_patch)
 {
     const int b = jb_acquire(t);
     f32 sum[CTRL], tail = jtail[t];
+    const f32 ref_g = juno_trim(ref_patch) * (f32)FM106_VCA_LAW[patch_of(ref_patch)->s[JS_LEVEL] & 127u];
     int32_t *raw = jraw[b];
     int k, n, any = 0;
     for (k = 0; k < NVOICE; k++) {
         const f32 *x = made[k];
-        f32 e, de;
+        f32 e, de, rel = 1.0f;
         if (!(vmask >> k & 1u)) continue;
-        e = voices[k].env_prev;                  /* 1 but for a voice being cut */
-        de = (voices[k].env - e) * (1.0f / (f32)CTRL);
+        if ((int)voices[k].sample != ref_patch) {
+            f32 vg = juno_trim(voices[k].sample) * (f32)FM106_VCA_LAW[patch_of(voices[k].sample)->s[JS_LEVEL] & 127u];
+            rel = clampf(vg / maxf(1.0f, ref_g), 0.04f, 2.0f);
+        }
+        e = voices[k].env_prev * rel;            /* 1 but for a voice being cut or cross-patch trim match */
+        de = (voices[k].env * rel - e) * (1.0f / (f32)CTRL);
         if (!any) for (n = 0; n < CTRL; n++) { sum[n] = x[n] * e; e += de; }
         else for (n = 0; n < CTRL; n++) { sum[n] += x[n] * e; e += de; }
         any = 1;
