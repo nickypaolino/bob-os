@@ -174,7 +174,7 @@ static int def_of(int i, int mid)
     return mid > 0 ? imax(1, (mid * 200 + 127) / 254) : 0;
 }
 /* 0..100 on the page runs the slider's whole travel and passes exactly through the patch's setting at its default */
-static f32 knob_to(int i, int mid, f32 v)
+static APART f32 knob_to(int i, int mid, f32 v)
 {
     f32 d = (f32)def_of(i, mid), lo = i == 6 ? -127.0f : 0.0f, m = (f32)mid;
     if (absf(v - d) < 0.01f) return m;
@@ -270,8 +270,16 @@ APART H1_RAM_DSP void juno_panel(int slot, int t, int patch, const JunoKnobs *k,
         js[t].lfo_rate = p->s[JS_RATE];
         js[t].lfo_delay = p->s[JS_DELAY];
     }
-    for (i = 0; i < 12 && same; i++) same = k->v[i] == jk_was[s].v[i];
-    if (same) return;
+    if (same) {                                  /* an LFO on CUTOFF moves this one setting, every block */
+        for (i = 0; i < 12 && same; i++) same = i == 4 || k->v[i] == jk_was[s].v[i];
+        if (same) {
+            if (k->v[4] != jk_was[s].v[4]) {
+                jk_was[s].v[4] = k->v[4];
+                jp[s].vcf_cutoff14 = (uint16_t)iclamp((int)(H1_FAR(knob_to)(4, p->s[JS_CUT], k->v[4]) * 128.0f + 0.5f), 0, 127 * 128);
+            }
+            return;
+        }
+    }
     jk_id[s] = id;
     H1_FAR(panel_new)(s, patch, k);
 }
