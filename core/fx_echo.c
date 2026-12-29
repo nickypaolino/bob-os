@@ -27,6 +27,14 @@
 #define ECHO_FEED   3.5f
 #define ECHO_RET    (0.92f / ECHO_FEED)
 
+/* the two curves and the sine it uses in many places, once each (they run at a quarter of the rate) */
+static __attribute__((noinline)) H1_RAM_DSP f32 ec_sat(f32 x) { return softclip(x); }
+static __attribute__((noinline)) H1_RAM_DSP f32 ec_tanh(f32 x) { return tanh_fast(x); }
+static __attribute__((noinline)) H1_RAM_DSP f32 ec_sin(f32 x) { return tsin(x); }
+#define softclip ec_sat
+#define tanh_fast ec_tanh
+#define tsin ec_sin
+
 static int16_t echo_buf[ECHO_N] H1_POOL;
 f32 echo_in_l[CTRL], echo_in_r[CTRL];
 uint8_t echo_fed;
