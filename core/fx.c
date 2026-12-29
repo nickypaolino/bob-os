@@ -651,7 +651,7 @@ SMALL void fx_chorus_panic(void)
     for (i = 0; i < CTRL; i++) chorus_in[i] = chorus_work[i] = 0.0f;
     chorus_fed = 0u;
     ch_amt_s = 0.0f;
-    chorus_clear();
+    H1_FAR(chorus_clear)();
     ch_asleep = 1u;
 }
 
