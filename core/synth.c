@@ -2353,15 +2353,15 @@ static H1_RAM_DSP void voice_block(int i)
 #define MIX_UNROLL
 #endif
 typedef struct {
-    f32 x[CTRL], l[CTRL], r[CTRL];               /* before its level (RUMBLE's key); with its level and pan */
+    f32 l[CTRL], r[CTRL];                        /* with its level and pan (before them, RUMBLE's key: vout) */
     f32 pk;                                      /* its peak */
 } VoiceMix;
 static VoiceMix vmix[NVOICE];
 static const SeqPat *mix_pat;                    /* the pattern this block is mixed with: LEVEL and PAN */
 typedef struct { f32 e, de, vk, lp, lp2, gl, gr, dgl, dgr, tail, pl, pr; } MixV;
-static __attribute__((noinline)) H1_RAM_DSP void mix_voice(const f32 *tmp, MixV *m, VoiceMix *o)
+static __attribute__((noinline)) H1_RAM_DSP void mix_voice(f32 *x, MixV *m, VoiceMix *o)      /* x: what the voice made, and then with its envelope */
 {
-    f32 *x = o->x, *l = o->l, *r = o->r;
+    f32 *l = o->l, *r = o->r;
     int n;
     {                                            /* its envelope and velocity's low-pass */
         f32 e0 = m->e;
@@ -2370,7 +2370,7 @@ static __attribute__((noinline)) H1_RAM_DSP void mix_voice(const f32 *tmp, MixV 
             f32 lp = m->lp, lp2 = m->lp2;
             MIX_UNROLL
             for (n = 0; n < CTRL; n++) {
-                lp += (tmp[n] * e0 - lp) * vk;
+                lp += (x[n] * e0 - lp) * vk;
                 e0 += de;
                 lp2 += (lp - lp2) * vk;
                 x[n] = lp2;
@@ -2378,7 +2378,7 @@ static __attribute__((noinline)) H1_RAM_DSP void mix_voice(const f32 *tmp, MixV 
             m->lp = lp; m->lp2 = lp2;
         } else {
             MIX_UNROLL
-            for (n = 0; n < CTRL; n++) { x[n] = tmp[n] * e0; e0 += de; }
+            for (n = 0; n < CTRL; n++) { x[n] *= e0; e0 += de; }
         }
     }
     {                                            /* its level and pan */
@@ -2489,7 +2489,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
     tail = m.tail;
     if (absf(tail) < 1.0e-6f) tail = 0.0f;
     v->tail = tail;
-    v->last = o->x[CTRL - 1] * g1 + tail;
+    v->last = vout[i][CTRL - 1] * g1 + tail;
 }
 
 /* A core's share of a block: voices (bits 0..15), each with its own part of the mix (a JUNO's goes with its track's bus,
@@ -2847,7 +2847,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
     v_dbus[i] = db;
     if (sc_rumble_amt > 0.0f && t == 0) {        /* RUMBLE is always made from T1, before its fader */
         const f32 key = insts[inst]->gain * v->vamp;
-        if (key > 0.0f) add_x(sck, m->x, key);
+        if (key > 0.0f) add_x(sck, vout[i], key);
     }
     if (stem_on)                                 /* USB stems: T1+2 -> Ch3-4, T3+4 -> Ch5-6, T5+6 -> Ch7-8, T7+8 -> Ch9-10 */
         add_to(stem_b[stem_w][t >> 1][0], stem_b[stem_w][t >> 1][1], m->l, m->r);
