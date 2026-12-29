@@ -119,10 +119,12 @@ static H1_RAM_DSP int renm(void *vst, const DrumHit *h, f32 *out, int n)
         x = s->b + s->rd;
         if (s->ph < 63) {
             const f32 *c = RS48[s->ph];
-            for (j = 0; j < 20; j++) y += c[j] * x[j];
+            for (j = 0; j < 20; j += 4)          /* (by hand: these files are built for size, which unrolls nothing) */
+                y = (((y + c[j] * x[j]) + c[j + 1] * x[j + 1]) + c[j + 2] * x[j + 2]) + c[j + 3] * x[j + 3];
         } else {
             const f32 *c = RS48[125 - s->ph];
-            for (j = 0; j < 20; j++) y += c[19 - j] * x[j];
+            for (j = 0; j < 20; j += 4)
+                y = (((y + c[19 - j] * x[j]) + c[18 - j] * x[j + 1]) + c[17 - j] * x[j + 2]) + c[16 - j] * x[j + 3];
         }
         out[i] = y;
         s->rd++;
