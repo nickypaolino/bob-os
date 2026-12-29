@@ -130,6 +130,38 @@ static uint8_t midi_val_tmp[4];
 static uint8_t bus_val_tmp[2];
 static uint8_t midi_act_seen[NTRK];
 static f32     midi_act_t[NTRK];
+static int8_t  trk_oct[NTRK];                    /* per-track keyboard octave (-2..+2), synced into st.octave */
+
+SMALL void ui_trk_oct_set(int8_t o)
+{
+    int8_t c = (int8_t)iclamp((int)o, -2, 2);
+    st.octave = c;
+    trk_oct[st.active_trk & 7u] = c;
+}
+
+SMALL void ui_trk_oct_sync(uint8_t t)
+{
+    st.octave = trk_oct[t & 7u];
+}
+
+SMALL void ui_trk_oct_pat(uint8_t pat)
+{
+    /* Showcase pattern bass octaves apply ONLY to T5 BASS (never pull T6..T8 chords/STAB/FM down to -2!) */
+    static const int8_t PAT_BASS_OCT[4] = { 0, -2, -2, -1 };
+    int i;
+    for (i = 0; i < NTRK; i++) trk_oct[i] = 0;
+    if (pat < 4u) trk_oct[4] = PAT_BASS_OCT[pat];
+    st.octave = trk_oct[st.active_trk & 7u];
+}
+
+SMALL void ui_trk_oct_inst(uint8_t t, uint8_t inst)
+{
+    t &= 7u;
+    if ((inst == MACH_STAB || inst == MACH_JUNO || inst == MACH_SYNTH || inst == MACH_FM) && trk_oct[t] < 0) {
+        trk_oct[t] = 0;
+        if ((st.active_trk & 7u) == t) st.octave = 0;
+    }
+}
 
 SMALL const ParamDef *page_param(int pg, int i)
 {
@@ -362,7 +394,7 @@ static APART void value_text(int pg, int i, char *out)
         put_s(out, "OFF");
         return;
     }
-    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS && active_inst() != MACH_JUNO && active_inst() != MACH_SYNTH && active_inst() != MACH_STAB) {
+    if (pg == PG_ENV && i == 1 && v >= 95 && active_inst() != MACH_BASS && active_inst() != MACH_JUNO && active_inst() != MACH_SYNTH && active_inst() != MACH_STAB && active_inst() != MACH_FM) {
         put_s(out, "INF");
         return;
     }
@@ -429,6 +461,7 @@ static void sync_hand_from_track(void)
     const SeqPat *lp = seq_live_pat(ui_seq_pat());
     const SeqTrack *tr = &lp->trk[t];
     st.active_trk = t;
+    st.octave = trk_oct[t];
     st.trk[t] = tr->strip;
     if (tr->inst != st.inst && tr->inst < NINST) {
         st.inst = tr->inst;
@@ -783,8 +816,7 @@ SMALL void h1_master(int level)
 
 static APART void octave(int d)
 {
-    if (d == 0) st.octave = 0;
-    else st.octave = (int8_t)iclamp(st.octave + d, -2, 2);
+    ui_trk_oct_set(d == 0 ? 0 : (int8_t)(st.octave + d));
     toast("OCT ", st.octave, 1, 0);
     if (st.octave > 0) { toast_s[4] = '+'; put_i(toast_s + 5, st.octave); }
     mark_dirty();
@@ -820,6 +852,7 @@ static APART void do_reset(int mode)
         st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
         st.glo[0] = 120; st.glo[1] = 0; st.glo[2] = 50; st.glo[3] = 100;
         st.octave = 0; st.hud = 0; st.active_trk = 0; st.chromatic = 0;
+        for (i = 0; i < NTRK; i++) trk_oct[i] = 0;
         st.trk_ov_mask = 0u;
         st.trk_ov_flags = 1u;                    /* boot clean into V08 Digitakt kit until a song is saved/loaded */
         for (i = 0; i < NTRK; i++) st.midi_cfg[i] = MIDI_CFG_DEFAULT(i);
@@ -1164,6 +1197,7 @@ SMALL static void set_track_machine(int ni, int dir)
     if (ni == ep->trk[t].inst) return;
     if (ui_seq_mode() == UISQ_TB3PO && ni != MACH_BASS) ui_seq_enter_grid();
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+    ui_trk_oct_inst(t, (uint8_t)ni);
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
     sync_hand_from_track();
@@ -2005,6 +2039,7 @@ SMALL void ui_init(void)
     ring_t = 9.0f;
     active_col_t = 0.0f;
     page = PG_HOME;
+    { int t_; for (t_ = 0; t_ < NTRK; t_++) trk_oct[t_] = 0; trk_oct[st.active_trk & 7u] = st.octave; }
     ui_seq_init();
     sync_hand_from_track();
     seq_used = 0;

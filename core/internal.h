@@ -118,7 +118,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 24u
+#define H1_VERSION 25u
 
 /* Per-track MIDI routing mode (bits [6:5] of midi_cfg[t]) */
 enum {
@@ -347,7 +347,7 @@ extern const InstDef *const insts[NINST];
 
 static inline int nalgos_of(int i)
 {
-    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? BASS_COUNT : i == MACH_JUNO ? 128 : i == MACH_SYNTH ? SYNTH_COUNT : i == MACH_STAB ? STAB_COUNT : NALGO_SYN;
+    return i == MACH_DT_SMP ? (int)SMP_COUNT : DR_IS(i) ? (int)dr_count[i - MACH_KICK] : i == MACH_BASS ? BASS_COUNT : i == MACH_JUNO ? 128 : i == MACH_SYNTH ? SYNTH_COUNT : i == MACH_STAB ? STAB_COUNT : i == MACH_FM ? FM_COUNT : NALGO_SYN;
 }
 #define NALGOS(i) nalgos_of(i)
 #define TRK_OWN(i) (DR_IS(i) || (i) == MACH_BASS)      /* its sound's state is the track's (drums.h) */
@@ -505,6 +505,10 @@ int scale_snap(int note);
 /* ui.c / ui_seq.c */
 void ui_init(void);
 void ui_frame(uint32_t now_ms);
+void ui_trk_oct_set(int8_t o);
+void ui_trk_oct_sync(uint8_t t);
+void ui_trk_oct_pat(uint8_t pat);
+void ui_trk_oct_inst(uint8_t t, uint8_t inst);
 int ui_page(void);
 int ui_perf_on(void);
 int ui_reset_armed(void);

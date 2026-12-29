@@ -206,7 +206,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     const f32 dec_k   = sat(b->k[3]);
     const f32 isr     = b->isr;
     const f32 vel_s   = v->s[15];
-    const f32 vel_amp = (0.58f + 0.42f * ((f32)v->vel * (1.0f / 127.0f))) * (acc ? 1.15f : 1.0f);
+    const f32 vel_amp = (0.60f + 0.40f * ((f32)v->vel * (1.0f / 127.0f))) * (acc ? 1.12f : 1.0f);
     const int vslot   = eng_vside_slot[v->idx];
     f32 *side_out     = vslot >= 0 ? eng_vside[vslot] : 0;
 
@@ -217,8 +217,8 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     f32 f_mul = exp2fx(-1.442695f * isr / maxf(fdec_sec, 0.018f));
     f32 t_sec = mode == STAB_RAVE ? 0.028f : mode == STAB_UKG_BRASS ? 0.018f : 0.0045f;
     f32 t_mul = exp2fx(-1.442695f * isr / t_sec);
-    f32 atk_ms = (mode == STAB_DETROIT ? 0.009f : 0.0005f) + atk_k * atk_k * 0.120f;
-    f32 atk_inc = isr / maxf(atk_ms, 0.0005f);
+    f32 atk_ms = (mode == STAB_DETROIT ? 0.009f : 0.0018f) + atk_k * atk_k * 0.120f;
+    f32 atk_inc = isr / maxf(atk_ms, 0.0018f);
     f32 rel_mul = exp2fx(-1.442695f * isr / 0.075f);         /* crisp 75 ms release when gate lifts */
 
     f32 base_note = clampf(v->pitch + b->bend, 18.0f, 102.0f);
@@ -428,21 +428,22 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         else if (mode == STAB_UKG_BRASS) y_mid = 0.25f * l_s[1] + 0.75f * y4;
         else                             y_mid = y4;
 
-        /* Mode-matched analog drive on Mid */
+        /* Mode-matched analog drive on Mid (soft headroom ceiling prevents bus clip on rapid accents) */
         if (mode == STAB_RAVE || mode == STAB_UKG_BRASS)
             y_mid = drv_diode(y_mid * drv_g) * drv_comp;
         else
             y_mid = drv_tape(y_mid * drv_g) * drv_comp;
 
-        out[i] = y_mid * env_now * vel_amp;
+        y_mid = tanh_fast(y_mid * env_now * vel_amp * 1.06f);
+        out[i] = y_mid;
 
-        /* Matched 2-pole SVF on Side (0% phase cancel on mono speaker!) */
+        /* Matched 2-pole SVF on Side (0% phase cancel on mono speaker; bounded so L/R never clip!) */
         if (side_out) {
             f32 lp_s, bp_s;
             SVF_TICK(side_svf, sv_s, sid, lp_s, bp_s);
             y_sid = (mode == STAB_ORGAN) ? (0.75f * lp_s + 0.25f * bp_s) : lp_s;
-            y_sid = drv_tape(y_sid * (0.85f + 0.45f * drv_k)) * ste_w;
-            side_out[i] = y_sid * env_now * vel_amp;
+            y_sid = tanh_fast(drv_tape(y_sid * (0.85f + 0.45f * drv_k)) * ste_w * env_now * vel_amp * 0.85f);
+            side_out[i] = y_sid;
         }
     }
 
@@ -480,6 +481,6 @@ const InstDef mach_stab = {
     {"SHAPE", "CUTOFF", "RESO", "DECAY"},
     {"DUB MIN7", "DETROIT CHRD", "RAVE STAB", "DUB ORGAN", "UKG BRASS", "", "", "", "", "", "", "", "", "", "", ""},
     {{9, 44, 48, 56}, 0, {4, 48, 36, 38}, {0, 35, 50, 0}, {0, 0, 0, 0}, {0, 3, 1, 75}, {0, 0, 0}},
-    1.12f,
+    1.04f,
     0, stab_note, stab_render, 0, 0, 0
 };

@@ -17,7 +17,8 @@ typedef enum MachineId {
     MACH_SYNTH,        /* M9: SYNTH — SLOOP 3 e-pianos/organs + Clipper MACRO + Mini-Tone SY CHIP (mach_synth.h) */
     MACH_JUNO,         /* M10: fm-106's Juno-106 with its 128 factory patches (juno.h) */
     MACH_STAB,         /* M11: BOB STAB — 5-mode Dub/Detroit/Rave/Organ/UKG Brass chord stab (mach_stab.h) */
-    MACH_COUNT         /* 12 */
+    MACH_FM,           /* M12: FM-4BOB — 16-preset 4-op Digitone x TX81Z FM synthesizer (mach_fm.h) */
+    MACH_COUNT         /* 13 */
 } MachineId;
 
 #define BASS_N303 6              /* MACH_BASS: 0..5 are the six classic 303s (shared knobs via BASS_SHARE) */
@@ -36,6 +37,7 @@ extern uint8_t bv_order[BASS_NVOX];
 #define SYNTH_COUNT 16           /* MACH_SYNTH: 3 e-pianos, 3 organs, 6 MACRO, 4 SY CHIP */
 #define STAB_COUNT 5             /* MACH_STAB: DUB MIN7, DETROIT CHRD, RAVE STAB, DUB ORGAN, UKG BRASS */
 #define STAB_NCHORDS 12          /* 12 chord voicings on SRC K1 SHAPE */
+#define FM_COUNT 16              /* MACH_FM: 16 Digitone x TX81Z 4-op FM presets */
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */
 #define DR_IS(inst) ((uint32_t)(inst) - (uint32_t)MACH_KICK < (uint32_t)DR_NENG)
 

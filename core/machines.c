@@ -1,6 +1,7 @@
 /* BOB-OS V08 — machine metadata and the 64-sound factory pool (core/machines.c). */
 #include "drums.h"
 #include "juno.h"
+#include "mach_fm.h"
 #if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
 #pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 #endif
@@ -23,6 +24,8 @@ const MachineMeta mach_meta[MACH_COUNT] = {
                          {VMODE_POLY,        0, 0, 6, 0, { 29,  0, 83, 0},       { 0,  67, 59, 49}, 82},
     /* M11: BOB STAB  (5-mode chord stab; AMP = ATK/SUB/STEREO/DRIVE, vel>=115 accent) */
                          {VMODE_CHORD1,      0, 0, 11, 1, {100,  0, 50, FLT_LP2}, { 4,  48, 36, 38}, 82},
+    /* M12: FM-4BOB   (16-preset 4-op Digitone x TX81Z; 1v mono / 3v poly / 4-note DUB FM STB) */
+                         {VMODE_POLY,        0, 0, 10, 0, {100,  0, 50, FLT_LP2}, { 0,  52, 22, 30}, 82},
 };
 _Static_assert(sizeof(mach_meta) / sizeof(mach_meta[0]) == MACH_COUNT, "mach_meta size mismatch");
 
@@ -113,14 +116,14 @@ const SoundPreset sound_pool[SOUND_POOL_COUNT] = {
 
 const InstDef *const insts[NINST] = {
     &mach_dt_smp, &mach_kick, &mach_snare, &mach_clap, &mach_hats, &mach_cymbal, &mach_tom, &mach_perc,
-    &mach_bass, &mach_synth, &mach_juno, &mach_stab
+    &mach_bass, &mach_synth, &mach_juno, &mach_stab, &mach_fm
 };
 _Static_assert(sizeof(insts) / sizeof(insts[0]) == MACH_COUNT, "insts size mismatch");
 
 SMALL void sound_preset_src(const SoundPreset *sp, uint8_t src[4], uint8_t *drv)
 {
     TrackStrip own;
-    int k, drum = DR_IS(sp->inst) || sp->inst == MACH_JUNO || sp->inst == MACH_SYNTH || sp->inst == MACH_STAB || (sp->inst == MACH_BASS && sp->algo >= BASS_N303);
+    int k, drum = DR_IS(sp->inst) || sp->inst == MACH_JUNO || sp->inst == MACH_SYNTH || sp->inst == MACH_STAB || sp->inst == MACH_FM || (sp->inst == MACH_BASS && sp->algo >= BASS_N303);
     if (drum) strip_algo(&own, sp->inst, sp->algo, -1);
     for (k = 0; k < 4; k++) src[k] = sp->src[k] <= 100u || !drum ? sp->src[k] : own.src[k];
     *drv = sp->amp_drv <= 100u || !drum ? sp->amp_drv : own.amp[3];

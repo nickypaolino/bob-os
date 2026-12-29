@@ -11,6 +11,7 @@
 #include "bass_voice.h"
 #include "mach_synth.h"
 #include "mach_stab.h"
+#include "mach_fm.h"
 
 /* Legacy 14-instrument (v10/v11, post-BARD removal) -> V08 9-machine mapping (Section 4.2):
  *  0 COZY   -> JUNO      | 1 ORBIT  -> JUNO      | 2 KOI    -> JUNO | 3 HAUNT -> JUNO
@@ -48,6 +49,7 @@ SMALL void strip_algo(TrackStrip *ts, int inst, int algo, int from)
     else if (inst == MACH_JUNO) juno_strip(ts, algo);
     else if (inst == MACH_SYNTH) syn_strip(ts, algo);
     else if (inst == MACH_STAB) stab_strip(ts, algo);
+    else if (inst == MACH_FM) fm_strip(ts, algo);
     else if (inst == MACH_BASS && !BASS_SHARE(algo, from))
         for (k = 0; k < 4; k++) {
             ts->src[k] = (uint8_t)bass_def(algo, k);
@@ -391,6 +393,7 @@ SMALL const char *h1_src_text(int inst, int algo, int k, int v)
     if (inst == MACH_JUNO && k == 3) return juno_chorus_name[juno_chorus_of(v)];
     if (inst == MACH_SYNTH) return syn_src_text(algo, k, v);
     if (inst == MACH_STAB) return stab_src_text(algo, k, v);
+    if (inst == MACH_FM) return fm_src_text(algo, k, v);
     k = h1_src_amp(inst, algo, k);
     return k == DR_AMP_TYPE ? dr_dist_name[iclamp(v, 0, 6)] : k == 1 && v >= 95 ? "INF" : "";
 }
@@ -411,6 +414,7 @@ SMALL int h1_src_turn(int inst, int algo, int k, int v, int d)
     if (h1_src_amp(inst, algo, k) == DR_AMP_TYPE) return iclamp(v + (d > 0) - (d < 0), 0, 6);
     if (inst == MACH_SYNTH) return syn_src_turn(algo, k, v, d);
     if (inst == MACH_STAB) return stab_src_turn(algo, k, v, d);
+    if (inst == MACH_FM) return fm_src_turn(algo, k, v, d);
     if (inst != MACH_JUNO || k != 3) return -1;
     return juno_chorus_knob(iclamp(juno_chorus_of(v) + (d > 0) - (d < 0), 0, 2));
 }
@@ -431,6 +435,8 @@ SMALL const char *h1_algo_name(int inst, int a)
         return syn_name(a);
     if (inst == MACH_STAB)
         return stab_name(a);
+    if (inst == MACH_FM)
+        return fm_name(a);
     return insts[inst]->algo[a];
 }
 SMALL uint32_t h1_voices_active(void) { return eng_voices(); }

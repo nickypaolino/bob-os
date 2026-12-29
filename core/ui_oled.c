@@ -14,6 +14,7 @@
 #include "bass_voice.h"
 #include "mach_synth.h"
 #include "mach_stab.h"
+#include "mach_fm.h"
 #include "dsp.h"
 #include "seq.h"
 #include "ui_seq.h"
@@ -617,56 +618,166 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         }
 
     } else if (inst == MACH_STAB) {
-        /* M11 BOB STAB: Bold chord voicing badge + 4 animated chord pillars (stereo spread) + live ZDF ladder curve */
+        /* M11 BOB STAB: Unified Filter-Sculpted Chord Window (24 dB ladder roof physically carves the 4 chord columns) */
         int ci = stab_chord_of((int)(k[0] * 100.0f + 0.5f));
         const int8_t *notes = stab_chord_notes(ci);
         f32 cut = sat(k[1]), res = sat(k[2]), dec = sat(k[3]);
         f32 sub_v = (f32)tr->strip.amp[1] * 0.01f;
         f32 ste_v = (f32)tr->strip.amp[2] * 0.01f;
         f32 pe = maxf(vu, hit_age < 0.60f ? exp2fx(-hit_age * (5.8f - 4.0f * dec)) : 0.0f);
-        f32 y_bot = by + bh - 8.0f;
+        f32 y_bot = by + bh - 10.0f;
         f32 y_top = by + 26.0f;
         f32 ch_h = y_bot - y_top;
-        f32 spread = 18.0f + 32.0f * ste_v;
-        f32 pw = 18.0f - 4.0f * ste_v;
+        f32 x_l = bx + 10.0f, span_w = bw - 20.0f;
+        f32 fc_u = clampf(0.14f + 0.72f * cut + 0.16f * pe * (1.0f - cut * 0.45f), 0.12f, 0.90f);
+        f32 cw = 20.0f - 5.0f * ste_v;
+        f32 col_step = 0.14f + 0.10f * ste_v;
         tick_anim(vis, active_trk, pe, 1.0f);
 
-        /* Bold inverted chord voicing pill at top center */
-        o_inv_pill(cx - 46.0f, by + 4.0f, 92.0f, 16.0f, stab_chord_name(ci), 10.5f);
+        /* Bold inverted chord voicing pill cleanly parked above the sculpted curve */
+        o_inv_pill(cx - 48.0f, by + 4.0f, 96.0f, 16.0f, stab_chord_name(ci), 10.5f);
 
-        /* Subtle SUB foundation rail at bottom */
+        /* Subtle baseline floor + SUB foundation rail underneath */
+        g_line(x_l, y_bot, x_l + span_w, y_bot, 1.0f, 0.28f);
         if (sub_v > 0.05f) {
-            f32 sw = (bw - 24.0f) * (0.25f + 0.75f * sub_v);
-            g_rect(cx - sw * 0.5f, y_bot - 3.0f, sw, 3.0f, 0.30f + 0.55f * pe);
+            f32 sw = span_w * (0.24f + 0.76f * sub_v);
+            g_rect(cx - sw * 0.5f, y_bot + 2.5f, sw, 3.0f, 0.34f + 0.56f * pe);
         }
 
-        /* 4 animated vertical chord voicing pillars showing intervals & Mid/Side stereo spread */
+        /* 4 chord harmonic columns physically carved by the resonant ladder curve above them */
         for (l = 0; l < 4; l++) {
-            f32 off = ((f32)l - 1.5f) * spread;
-            f32 px0 = cx + off - pw * 0.5f;
-            f32 n_norm = clampf(((f32)notes[l] + 6.0f) * (1.0f / 26.0f), 0.14f, 0.96f);
-            f32 ph_i = ch_h * clampf(n_norm * (0.58f + 0.42f * pe), 0.12f, 0.96f);
-            f32 py0 = y_bot - ph_i;
-            f32 pa = (l == 0 || l == 3) ? (0.48f + 0.46f * pe) : (0.34f + 0.44f * pe);
-            g_rect(px0, py0, pw, ph_i, pa * 0.55f);
-            o_box(px0, py0, pw, ph_i, 1.4f, clampf(pa + 0.18f, 0.35f, 1.0f));
+            f32 u_c = clampf(0.50f + ((f32)l - 1.5f) * col_step, 0.10f, 0.90f);
+            f32 dist = (u_c - fc_u) * 8.2f;
+            f32 shelf = u_c <= fc_u ? 0.56f : (0.56f / (1.0f + dist * dist * 1.55f));
+            f32 bump = (res * 0.40f) / (1.0f + dist * dist * (2.0f + res * 3.2f));
+            f32 ceil_r = clampf(shelf + bump, 0.05f, 0.96f);
+            f32 h_note = clampf(((f32)notes[l] + 7.0f) * (1.0f / 26.0f), 0.28f, 0.94f) * (0.68f + 0.32f * pe);
+            f32 h_act = h_note < ceil_r ? h_note : ceil_r;
+            f32 cx_i = x_l + u_c * span_w;
+            f32 px0 = cx_i - cw * 0.5f;
+            f32 py_act = y_bot - h_act * ch_h;
+            f32 pa = (l == 0 || l == 3) ? (0.48f + 0.42f * pe) : (0.34f + 0.38f * pe);
+
+            /* Ghost stem above filter cutoff shows harmonic energy being carved away */
+            if (h_note > ceil_r + 0.04f) {
+                f32 py_full = y_bot - h_note * ch_h;
+                g_line(cx_i, py_full, cx_i, py_act, 1.4f, 0.18f);
+                g_line(cx_i - cw * 0.35f, py_full, cx_i + cw * 0.35f, py_full, 1.2f, 0.24f);
+            }
+            /* Active bright sculpted chord column inside the filter passband */
+            g_rect(px0, py_act, cw, y_bot - py_act, pa * 0.58f);
+            g_line(px0, py_act, px0 + cw, py_act, 2.0f, clampf(pa + 0.28f, 0.50f, 1.0f));
+            g_line(px0, py_act, px0, y_bot, 1.1f, pa * 0.72f);
+            g_line(px0 + cw, py_act, px0 + cw, y_bot, 1.1f, pa * 0.72f);
         }
 
-        /* Live 24 dB resonant zdf_ladder4 filter response curve overlaid across full canvas */
+        /* Single continuous 24 dB resonant ladder ceiling sculpting the chord + glowing cutoff crest */
         {
-            f32 fc_u = clampf(0.14f + 0.74f * cut + 0.18f * pe * (1.0f - cut * 0.5f), 0.10f, 0.92f);
             f32 px = 0.0f, py = y_bot;
             for (i = 0; i <= 48; i++) {
                 f32 u = (f32)i * (1.0f / 48.0f);
-                f32 gx = bx + 6.0f + u * (bw - 12.0f);
-                f32 dist = (u - fc_u) * 8.5f;
-                f32 shelf = u <= fc_u ? 0.52f : (0.52f / (1.0f + dist * dist * 1.45f));
-                f32 bump = (res * 0.44f) / (1.0f + dist * dist * (2.2f + res * 3.5f));
-                f32 resp = clampf(shelf + bump, 0.02f, 0.98f);
-                f32 gy = y_bot - resp * (ch_h - 4.0f);
-                if (i > 0) g_line(px, py, gx, gy, 2.2f, 0.96f);
+                f32 gx = x_l + u * span_w;
+                f32 dist = (u - fc_u) * 8.2f;
+                f32 shelf = u <= fc_u ? 0.56f : (0.56f / (1.0f + dist * dist * 1.55f));
+                f32 bump = (res * 0.40f) / (1.0f + dist * dist * (2.0f + res * 3.2f));
+                f32 resp = clampf(shelf + bump, 0.04f, 0.96f);
+                f32 gy = y_bot - resp * ch_h;
+                if (i > 0) g_line(px, py, gx, gy, 2.4f, 0.98f);
                 px = gx; py = gy;
             }
+            {
+                f32 pk_r = clampf(0.56f + res * 0.40f, 0.04f, 0.96f);
+                f32 pk_x = x_l + fc_u * span_w;
+                f32 pk_y = y_bot - pk_r * ch_h;
+                f32 rad = 2.6f + 2.4f * res + 1.4f * pe;
+                g_rect(pk_x - rad, pk_y - rad, rad * 2.0f, rad * 2.0f, 0.95f);
+            }
+        }
+
+    } else if (inst == MACH_FM) {
+        /* M12 FM-4BOB: Digitone-style 4-Operator Algorithm Wiring Diagram (O4..O1 boxes + routing + FDBK loop) */
+        static const uint8_t OP_XY[8][4][2] = {
+            /* {x_pct, y_row (0=top..3=bot)} for op0..op3 */
+            {{50, 3}, {50, 2}, {50, 1}, {50, 0}}, /* ALG1 SERIAL   3->2->1->0      */
+            {{32, 3}, {32, 1}, {68, 3}, {68, 1}}, /* ALG2 2x2 PAIR 1->0, 3->2      */
+            {{50, 3}, {22, 1}, {50, 1}, {78, 1}}, /* ALG3 3->1     1,2,3->0        */
+            {{50, 3}, {50, 2}, {32, 0}, {68, 0}}, /* ALG4 Y-STACK  2,3->1->0       */
+            {{22, 3}, {50, 3}, {78, 3}, {50, 1}}, /* ALG5 1+3CAR   3->0,1,2        */
+            {{22, 3}, {50, 3}, {78, 3}, {78, 1}}, /* ALG6 DUAL+CAR 3->2, car 0,1,2 */
+            {{32, 3}, {68, 3}, {22, 1}, {68, 1}}, /* ALG7 2+2 FB   3->1, 2,3->0    */
+            {{16, 2}, {39, 2}, {61, 2}, {84, 2}}, /* ALG8 4-CAR    additive        */
+        };
+        static const uint8_t ALG_CAR[8] = { 0x01u, 0x05u, 0x01u, 0x01u, 0x07u, 0x07u, 0x03u, 0x0Fu };
+        static const uint8_t ALG_EDG[8][3][2] = {
+            /* up to 3 modulator->target edges {src_op, dst_op}, 255 = unused */
+            {{3, 2}, {2, 1}, {1, 0}}, /* ALG1 */
+            {{3, 2}, {1, 0}, {255, 255}}, /* ALG2 */
+            {{3, 0}, {2, 0}, {1, 0}}, /* ALG3 */
+            {{3, 1}, {2, 1}, {1, 0}}, /* ALG4 */
+            {{3, 0}, {3, 1}, {3, 2}}, /* ALG5 */
+            {{3, 2}, {255, 255}, {255, 255}}, /* ALG6 */
+            {{3, 1}, {3, 0}, {2, 0}}, /* ALG7 */
+            {{255, 255}, {255, 255}, {255, 255}}  /* ALG8 */
+        };
+        int alg = fm_alg_of(algo);
+        f32 dep = sat(k[1]), mdec = sat(k[2]), fdbk = sat(k[3]);
+        f32 pe = maxf(vu, hit_age < 0.65f ? exp2fx(-hit_age * (5.2f - 3.6f * mdec)) : 0.0f);
+        f32 y0 = by + 23.0f, y_bus = by + bh - 6.0f;
+        f32 row_h = (y_bus - y0 - 26.0f) * (1.0f / 3.0f);
+        f32 ox[4], oy[4];
+        f32 bw_op = 28.0f, bh_op = 16.0f;
+        tick_anim(vis, active_trk, pe, 1.0f);
+
+        /* Top bar: inverted algorithm pill + voice mode tag */
+        o_inv_pill(bx + 8.0f, by + 4.0f, 94.0f, 15.0f, fm_alg_name(alg), 9.0f);
+        g_text(bx + bw - 8.0f, by + 6.5f,
+               fm_is_chord(algo) ? "CHORD" : fm_is_poly(algo) ? "3V POLY" : "1V MONO",
+               8.5f, 1.2f, 0.78f, 2);
+
+        for (l = 0; l < 4; l++) {
+            ox[l] = bx + 14.0f + (bw - 28.0f) * ((f32)OP_XY[alg][l][0] * 0.01f);
+            oy[l] = y0 + (f32)OP_XY[alg][l][1] * row_h + bh_op * 0.5f;
+        }
+
+        /* Output bus rail along bottom */
+        g_line(bx + 18.0f, y_bus, bx + bw - 18.0f, y_bus, 1.5f, 0.42f + 0.48f * pe);
+
+        /* Modulator -> target routing lines */
+        for (l = 0; l < 3; l++) {
+            uint8_t s_op = ALG_EDG[alg][l][0], d_op = ALG_EDG[alg][l][1];
+            if (s_op < 4u && d_op < 4u)
+                g_line(ox[s_op], oy[s_op] + bh_op * 0.5f, ox[d_op], oy[d_op] - bh_op * 0.5f,
+                       1.5f + 1.0f * dep * pe, 0.34f + 0.58f * dep * (0.45f + 0.55f * pe));
+        }
+
+        /* Op-4 (index 3) self-feedback loop arc responding to K4 FDBK */
+        if (fdbk > 0.02f) {
+            f32 fx0 = ox[3] + bw_op * 0.5f;
+            f32 fy0 = oy[3] - 4.0f;
+            f32 fw = 8.0f + 5.0f * fdbk;
+            f32 fa = 0.28f + 0.70f * fdbk * (0.55f + 0.45f * pe);
+            f32 th = 1.2f + 1.1f * fdbk;
+            g_line(fx0, fy0, fx0 + fw, fy0, th, fa);
+            g_line(fx0 + fw, fy0, fx0 + fw, oy[3] + 5.0f, th, fa);
+            g_line(fx0 + fw, oy[3] + 5.0f, fx0, oy[3] + 5.0f, th, fa);
+        }
+
+        /* 4 Operator boxes (carriers: bold double frame + clean output leg; modulators: depth-filled) */
+        for (l = 0; l < 4; l++) {
+            int is_car = (ALG_CAR[alg] >> l) & 1u;
+            f32 bx0 = ox[l] - bw_op * 0.5f;
+            f32 by0 = oy[l] - bh_op * 0.5f;
+            f32 fill = is_car ? clampf(0.24f + 0.72f * pe, 0.12f, 1.0f)
+                              : clampf(0.14f + 0.78f * dep * (0.42f + 0.58f * pe), 0.10f, 0.96f);
+            f32 fh = (bh_op - 2.0f) * fill;
+            char num[2];
+            num[0] = (char)('1' + l);
+            num[1] = 0;
+            g_rect(bx0 + 1.0f, by0 + bh_op - 1.0f - fh, bw_op - 2.0f, fh, is_car ? (0.18f + 0.24f * pe) : (0.14f + 0.24f * dep));
+            o_box(bx0, by0, bw_op, bh_op, is_car ? 2.0f : 1.2f, is_car ? (0.76f + 0.24f * pe) : (0.46f + 0.42f * dep));
+            g_text(ox[l], oy[l] - 4.0f, num, 8.5f, 1.35f, 1.0f, 1);
+            if (is_car)
+                g_line(ox[l], by0 + bh_op, ox[l], y_bus, 1.8f, 0.56f + 0.44f * pe);
         }
 
     } else if (pic == MACH_PERC) {

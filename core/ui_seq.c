@@ -124,7 +124,7 @@ static void draw_tab_msg(const char *msg)
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
 static const char *const RETRIG_CRV_NM[4]  = {"FLAT", "UP", "DN", "ACC"};
-static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "BA", "SY", "JU", "ST"};
+static const char *const POOL_TAG_NM[] = {"SM", "BD", "SD", "CP", "HH", "CY", "TM", "PR", "BA", "SY", "JU", "ST", "FM"};
 _Static_assert(sizeof(POOL_TAG_NM) / sizeof(POOL_TAG_NM[0]) == MACH_COUNT, "POOL_TAG_NM size mismatch");
 
 /* ---- sequencer UI state --------------------------------------------------------------- */
@@ -206,6 +206,7 @@ SMALL void ui_seq_set_trk(uint8_t trk)
     if (nt != uisq.trk) { live_chord_step = 0xFFu; page_pin = 0u; }
     uisq.trk = nt;
     st.active_trk = nt;
+    ui_trk_oct_sync(nt);
     clamp_seq_page();
     if (uisq.mode == UISQ_TB3PO && seq_live_pat(uisq.pat)->trk[nt].inst != MACH_BASS)
         uisq.mode = UISQ_GRID;
@@ -738,6 +739,7 @@ SMALL static int trk_swap_inst(SeqPat *ep, uint8_t t, int d)
     if (ni == cur) return 0;
     seq_undo_push(uisq.pat);
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+    ui_trk_oct_inst(t, (uint8_t)ni);
     seq_record_trk_ov(ep, t);
     return 1;
 }
@@ -783,7 +785,7 @@ static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cann
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */
     strip_default(&tr->strip, sp->inst, sp->algo);
-    if (sp->inst != MACH_JUNO && sp->inst != MACH_SYNTH && sp->inst != MACH_STAB) { /* (JUNO/SYNTH/STAB presets carry full defaults via strip_default) */
+    if (sp->inst != MACH_JUNO && sp->inst != MACH_SYNTH && sp->inst != MACH_STAB && sp->inst != MACH_FM) { /* (JUNO/SYNTH/STAB/FM presets carry full defaults via strip_default) */
         for (k = 0; k < 4; k++) tr->strip.flt[k] = sp->flt[k];
         sound_preset_src(sp, tr->strip.src, &tr->strip.amp[3]);
         tr->strip.amp[1] = sp->amp_dec;
@@ -1880,7 +1882,7 @@ SMALL void ui_seq_open_pool(int from_home)
         5u,             /* SAMPLER (its waves) -> LEADS */
         0u, 1u, 1u,     /* KICK -> KICKS, SNARE and CLAP -> SNARE */
         2u, 2u, 3u, 3u, /* HATS and CYMBAL -> HATS, TOM and PERC -> PERC */
-        4u, 6u, 5u, 6u  /* BASS -> BASS, SYNTH -> CHORD, JUNO -> LEADS, STAB -> CHORD */
+        4u, 6u, 5u, 6u, 5u  /* BASS -> BASS, SYNTH -> CHORD, JUNO -> LEADS, STAB -> CHORD, FM-4BOB -> LEADS */
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();
@@ -1907,6 +1909,7 @@ SMALL void ui_seq_step_track(int d)
 {
     uisq.trk = (uint8_t)iclamp((int)uisq.trk + d, 0, SQ_NTRK - 1);
     st.active_trk = uisq.trk;
+    ui_trk_oct_sync(uisq.trk);
     clamp_seq_page();
 }
 
@@ -2121,7 +2124,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             if (npg <= 1 || uisq.rec_mode == 2u || (btn_held & (1u << H1_BTN_EDIT))) {
                 char ob[12], *op;
                 if (btn_held & (1u << H1_BTN_EDIT)) edit_down = 3;
-                st.octave = (btn_held & opp) ? 0 : (int8_t)iclamp(st.octave + dir, -2, 2);
+                ui_trk_oct_set((btn_held & opp) ? 0 : (int8_t)(st.octave + dir));
                 h1_state_touch();
                 op = u_puts(ob, "OCT ");
                 if (st.octave > 0) *op++ = '+';
@@ -2140,7 +2143,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         }
         if (uisq.mode == UISQ_GRID && chromatic) {
             char ob[12], *op;
-            st.octave = (int8_t)iclamp(st.octave + dir, -2, 2);
+            ui_trk_oct_set((int8_t)(st.octave + dir));
             h1_state_touch();
             op = u_puts(ob, "OCT ");
             if (st.octave > 0) *op++ = '+';
@@ -2343,6 +2346,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         if (bi == 8) { ui_seq_open_pool(0); return 1; }
         if (bi >= 0 && bi < SQ_NTRK) {
             uisq.trk = (uint8_t)bi; st.active_trk = (uint8_t)bi;
+            ui_trk_oct_sync(uisq.trk);
             pool_arm_pid = 0xFFu;
             return 1;
         }
@@ -2425,6 +2429,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                 char rt[24], *rp;
                 uisq.trk = (uint8_t)bi;
                 st.active_trk = (uint8_t)bi;
+                ui_trk_oct_sync(uisq.trk);
                 ui_oled_pulse_hdr();
                 start_live_roll(bi);
                 rp = u_puts(rt, "ROLL T"); rp = u_puti(rp, bi + 1);
@@ -2439,6 +2444,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                 rec_down = 4;
                 uisq.trk = (uint8_t)bi;
                 st.active_trk = (uint8_t)bi;
+                ui_trk_oct_sync(uisq.trk);
                 if (rec_clr_valid && rec_clr_pat == uisq.pat && rec_clr_trk == (uint8_t)bi &&
                     rec_clr_gen == seq_edit_gen() &&
                     seq_undo_pat() == (int)uisq.pat && seq_undo_pop(uisq.pat)) {
@@ -2574,11 +2580,12 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
                 }
                 seq_chain_commit();
             } else if (pat_prev_sw < SQ_NPAT && pat_prev_sw != uisq.pat) {
-                static const int8_t PK[4][3] = {{0, 0, 0}, {9, 2, -2}, {10, 2, -2}, {0, 2, -1}};
+                static const uint8_t PK[4][2] = {{0, 0}, {9, 2}, {10, 2}, {0, 2}};
                 uint8_t prev = pat_prev_sw;
                 pat_prev_sw = uisq.pat;
                 uisq.pat = prev;
-                if (prev < 4u) { st.keys[0] = (uint8_t)PK[prev][0]; st.keys[1] = (uint8_t)PK[prev][1]; st.octave = PK[prev][2]; }
+                if (prev < 4u) { st.keys[0] = PK[prev][0]; st.keys[1] = PK[prev][1]; }
+                ui_trk_oct_pat(prev);
                 ch->chain_on = 0u;
                 ch->start_pat = prev;
                 if (seq_playing()) seq_queue(prev);
@@ -2612,11 +2619,12 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             h1_toast("CHAIN CLEARED");
             return 1;
         }
-        /* Clean 1-tap Single Pattern switch (exits Chain cleanly + syncs showcase key/scale/octave!) */
+        /* Clean 1-tap Single Pattern switch (exits Chain cleanly + syncs showcase key/scale + per-track bass octave!) */
         if (uisq.pat != (uint8_t)wi) {
-            static const int8_t PK[4][3] = {{0, 0, 0}, {9, 2, -2}, {10, 2, -2}, {0, 2, -1}};
+            static const uint8_t PK[4][2] = {{0, 0}, {9, 2}, {10, 2}, {0, 2}};
             pat_prev_sw = uisq.pat;
-            if ((uint8_t)wi < 4u) { st.keys[0] = (uint8_t)PK[wi][0]; st.keys[1] = (uint8_t)PK[wi][1]; st.octave = PK[wi][2]; }
+            if ((uint8_t)wi < 4u) { st.keys[0] = PK[wi][0]; st.keys[1] = PK[wi][1]; }
+            ui_trk_oct_pat((uint8_t)wi);
         }
         uisq.pat = (uint8_t)wi;
         ch->chain_on = 0u;
@@ -3544,6 +3552,7 @@ SMALL int ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms)
             char rt[24], *rp;
             uisq.trk = (uint8_t)bi;
             st.active_trk = (uint8_t)bi;
+            ui_trk_oct_sync(uisq.trk);
             ui_oled_pulse_hdr();
             start_live_roll(bi);
             rp = u_puts(rt, "ROLL T"); rp = u_puti(rp, bi + 1);
@@ -3559,6 +3568,7 @@ SMALL int ui_seq_global_key(int key, int down, uint32_t btn_held, uint32_t ms)
             char cb[20], *cp;
             uisq.trk = (uint8_t)bi;
             st.active_trk = (uint8_t)bi;
+            ui_trk_oct_sync(uisq.trk);
             if (rec_clr_valid && rec_clr_pat == p && rec_clr_trk == (uint8_t)bi &&
                 rec_clr_gen == seq_edit_gen() &&
                 seq_undo_pat() == (int)p && seq_undo_pop(p)) {
