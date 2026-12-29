@@ -354,7 +354,7 @@ static inline int nalgos_of(int i)
 static inline int part_ok(uint32_t p) { return PART_SOME(p); }
 
 /* ---- settings pages ------------------------------------------------------------------- */
-enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_MIDI, PG_SETUP, PG_PLAY, PG_RESET, PG_FLTR, PG_SPACE, PG_MFLT, NPAGE };
+enum { PG_HOME, PG_FX, PG_KEYS, PG_ENV, PG_LFO, PG_GLO, PG_ARP, PG_MIDI, PG_SETUP, PG_PLAY, PG_RESET, PG_FLTR, PG_SPACE, PG_MFLT, PG_ECHO, NPAGE };
 #define PG_BUTTONS PG_MIDI
 
 enum { OPT_CHAN, OPT_BEND, OPT_WHEEL, OPT_PEDAL, OPT_ANIM, OPT_JOSC, OPT_SCREEN, OPT_LEDS,
@@ -474,10 +474,34 @@ void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx);
 extern f32 chorus_in[CTRL];
 extern uint8_t chorus_fed;
 void fx_chorus_init(f32 sr);
+void fx_chorus_open(void);
 int fx_chorus_ready(uint8_t mode, f32 amt);
 void fx_chorus_job(void);
 void fx_chorus_mix(f32 *l, f32 *r);
 void fx_chorus_panic(void);
+/* Dual-Engine Global Echo: RE-201 Space Echo (1..3) + DigiTech Obscura (4..7), Core-2 job bit 26 */
+enum {
+    ECHO_OFF      = 0u,
+    ECHO_RE_TAPE  = 1u,
+    ECHO_RE_PP    = 2u,
+    ECHO_RE_MULTI = 3u,
+    ECHO_OBS_ANLG = 4u,
+    ECHO_OBS_TAPE = 5u,
+    ECHO_OBS_LOFI = 6u,
+    ECHO_OBS_REV  = 7u,
+    ECHO_NMODE    = 8u
+};
+#define ECHO_FLAG_MODE_MASK 0x07u
+#define ECHO_FLAG_FREE      0x08u
+extern f32 echo_in_l[CTRL], echo_in_r[CTRL];
+extern uint8_t echo_fed;
+void fx_echo_init(f32 sr);
+void fx_echo_open(void);
+int  fx_echo_ready(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_t k1, uint8_t k2, uint8_t k3, f32 bpm);
+void fx_echo_job(void);
+void fx_echo_mix(f32 *l, f32 *r);
+void fx_echo_panic(void);
+int  fx_echo_rings(void);
 /* 4-slot Mid/Side stereo voice side-channel (512 B SRAM, bit-identical 1-core vs 2-core) */
 #define NVSIDE 4
 extern f32 eng_vside[NVSIDE][CTRL];

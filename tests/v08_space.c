@@ -239,7 +239,7 @@ int main(int argc, char **argv)
       for (i = 0; i < 24; i++) { double still; turn(12); still = jump; mflt_knob[0] = (uint8_t)(i & 1 ? 50 : i & 2 ? 35 : 62); turn(12); if (jump - still > worst) worst = jump - still; }
       printf("  FILTER: the largest step going on or off adds: %.5f, loudest %.2f\n", worst, high);
       CHECK(worst < 0.01, "FILTER on and off: no click"); }
-    /* the page: FX is PUMP, MASTER, SPACE, FILTER and round; from the GRID too */
+    /* the page: FX is PUMP, MASTER, SPACE, FILTER, ECHO and round; from the GRID too */
     h1_init(44118); step(20);
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE, "FX is PUMP");
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_MASTER, "then MASTER");
@@ -263,12 +263,14 @@ int main(int argc, char **argv)
     h1_encoder(H1_ENC_K1, -8); step(4); CHECK(mflt_knob[0] < 50u && shown(H1_ENC_K1)[0] == '-', "it closes to the left");
     h1_encoder(H1_ENC_K2, 30); step(120); CHECK(mflt_knob[1] > 0u, "RESO");
     if (dir) shot(dir, "v08_mfilter");
+    tap(H1_BTN_FX); CHECK(h1_page() == PG_ECHO && ui_seq_mode() == UISQ_NONE, "then ECHO");
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE, "and PUMP again");
     tap(H1_BTN_HOME); tap(H1_BTN_SEQ); tap(H1_BTN_FX); tap(H1_BTN_FX); tap(H1_BTN_FX);
     CHECK(h1_page() == PG_SPACE && ui_seq_away(), "from the GRID too");
     tap(H1_BTN_SEQ); CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_away(), "and SEQ goes back to it");
     for (i = 0; i < 4; i++) tap(H1_BTN_FX);
     CHECK(h1_page() == PG_MFLT && ui_seq_away(), "FILTER from the GRID");
+    tap(H1_BTN_FX); CHECK(h1_page() == PG_ECHO && ui_seq_away(), "ECHO from the GRID");
     tap(H1_BTN_FX); CHECK(ui_seq_mode() == UISQ_SIDE && !ui_seq_away(), "FX goes round there");
     tap(H1_BTN_SEQ); tap(H1_BTN_HOME);
     /* the send: TRACKS, K3 */

@@ -1684,6 +1684,7 @@ static SMALL void panic(int from_midi)
                 sq_drum_cut[i] = 1u; /* (long releases cut cleanly) */
         }
     fx_chorus_panic();
+    fx_echo_panic();
     fm_panic();
 }
 
@@ -2492,12 +2493,13 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
 }
 
 /* A core's share of a block: voices (bits 0..15), each with its own part of the mix (a JUNO's goes with its track's bus,
- * juno_mix), and of the block before the JUNO tracks' buses (from bit 16), SPACE (bit 24) and Global Chorus (bit 25) */
+ * juno_mix), and of the block before the JUNO tracks' buses (from bit 16), SPACE (bit 24), Global Chorus (bit 25) and Echo (bit 26) */
 static H1_RAM_DSP void voices_job(uint32_t mask)
 {
     int i;
     if (mask >> 24 & 1u) rvb_job();
     if (mask >> 25 & 1u) fx_chorus_job();
+    if (mask >> 26 & 1u) fx_echo_job();
     if (mask >> 16 & 0xFFu) juno_job(mask >> 16 & 0xFFu);
     for (i = 0; i < NVOICE; i++)
         if (mask >> i & 1u) {
@@ -2543,6 +2545,14 @@ static __attribute__((noinline)) H1_RAM_DSP void send_chorus(const f32 *a, const
     MIX_UNROLL
     for (n = 0; n < CTRL; n++) chorus_in[n] += (a[n] + b[n]) * 0.5f;
 }
+static __attribute__((noinline)) H1_RAM_DSP void send_echo(const f32 *a, const f32 *b, f32 g0, f32 g1)
+{
+    const f32 dg = (g1 - g0) * (1.0f / (f32)CTRL);
+    int n;
+    echo_fed = 1u;
+    MIX_UNROLL
+    for (n = 0; n < CTRL; n++) { echo_in_l[n] += a[n] * g0; echo_in_r[n] += b[n] * g0; g0 += dg; }
+}
 static __attribute__((noinline)) H1_RAM_DSP void add_x(f32 *to, const f32 *x, f32 g)
 {
     int n;
@@ -2580,15 +2590,19 @@ static f32 mx_x[CTRL], mx_l[CTRL], mx_r[CTRL];   /* (core 0's) */
 static uint8_t jtrim[NTRK];                      /* the patch each JUNO track last played */
 /* A JUNO track's bus runs a block after its voices, with the next ones: 0.7 ms later, and core 0 need not wait for it.
  * Its block goes out with the LEVEL and PAN it was made with */
-typedef struct { f32 g0, dg, pl, pr, key, rv0, rv, rv_base; } JunoMix;
+typedef struct { f32 g0, dg, pl, pr, key, rv0, rv, rv_base, ec0, ec, ec_base; } JunoMix;
 static JunoMix jmx[NTRK];
 static uint32_t jpend;                           /* the tracks whose block is on its way */
-static uint8_t rv_open;                          /* SPACE is on: the tracks send */
-static f32 v_send[NVOICE];
-/* a voice's SPACE: its step's lock, or its track's */
+static uint8_t rv_open, ec_open;                 /* SPACE / ECHO active: the tracks send */
+static f32 v_send[NVOICE], v_esend[NVOICE];
+/* a voice's SPACE / ECHO: its step's lock, or its track's */
 H1_INL f32 send_of(const uint8_t *lk, const SeqTrack *tr)
 {
     return (f32)(lk[SQLP_SEND_RV] <= 100u ? lk[SQLP_SEND_RV] : tr->rev_send) * 0.01f;
+}
+H1_INL f32 esend_of(const uint8_t *lk, const SeqTrack *tr)
+{
+    return (f32)(lk[SQLP_SEND_EC] <= 100u ? lk[SQLP_SEND_EC] : tr->del_send) * 0.01f;
 }
 /* its voices are made: kept for the bus; those that ended go */
 static APART H1_RAM_DSP void juno_ready(int i, const SeqTrack *st_, uint32_t mask, int lead, f32 sc_rv_g)
@@ -2628,6 +2642,9 @@ static APART H1_RAM_DSP void juno_ready(int i, const SeqTrack *st_, uint32_t mas
     m->rv0 = m->rv;
     if (lead >= 0) m->rv_base = send_of(voice_lk[lead], st_);
     m->rv = m->rv_base * sc_rv_g;
+    m->ec0 = m->ec;
+    if (lead >= 0) m->ec_base = esend_of(voice_lk[lead], st_);
+    m->ec = m->ec_base;
 }
 /* its bus is made (juno_job): onto the mix and the stems; its peak */
 static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
@@ -2647,6 +2664,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, f32 *L, f32 *R)
     }
     add_to(L, R, mx_l, mx_r);
     if (ch_open && (ch_mask >> i & 1u)) send_chorus(mx_l, mx_r);
+    if (ec_open && (m->ec0 > 0.0f || m->ec > 0.0f)) send_echo(mx_l, mx_r, m->ec0, m->ec);
     if (rv_open && (m->rv0 > 0.0f || m->rv > 0.0f)) send_to(mx_l, mx_r, m->rv0, m->rv);
     if (key > 0.0f) for (n = 0; n < CTRL; n++) sck[n] += (jl[n] + jr[n]) * key;
     if (stem_on) add_to(stem_b[stem_w][i >> 1][0], stem_b[stem_w][i >> 1][1], mx_l, mx_r);
@@ -2835,6 +2853,12 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, const SeqTrack
         add_to(stem_b[stem_w][t >> 1][0], stem_b[stem_w][t >> 1][1], m->l, m->r);
     if (ch_open && (ch_mask >> t & 1u))
         send_chorus(m->l, m->r);
+    if (ec_open) {
+        const f32 ec = esend_of(voice_lk[i], st_);
+        const f32 ec0 = fresh ? ec : v_esend[i];
+        if (ec0 > 0.0f || ec > 0.0f) send_echo(m->l, m->r, ec0, ec);
+        v_esend[i] = ec;
+    }
     if (rv_open) {
         const f32 rv_raw = send_of(voice_lk[i], st_);
         const f32 rv = (v->flags & VF_DRUM_BUS) ? rv_raw : rv_raw * sc_rv_g;
@@ -2913,7 +2937,7 @@ static void block(f32 *L, f32 *R)
     static f32 kslide_c, kslide_bpm_c = -1.0f;
     int i, n;
     uint32_t active_mask = 0u;
-    int active_cnt = 0, rv_cost, ch_cost;
+    int active_cnt = 0, rv_cost, ch_cost, ec_cost;
     int8_t jlead[NTRK];
 
     if (clock_fn) stg_from = clock_fn();
@@ -3097,9 +3121,14 @@ static void block(f32 *L, f32 *R)
     rv_cost = rvb_ready();                       /* SPACE, if it has work: one more job (bit 24) */
     {
         const SeqChain *chl_c = seq_chain_live();
+        uint8_t ec_m = chl_c->fx_flags & ECHO_FLAG_MODE_MASK;
         ch_cost = H1_FAR(fx_chorus_ready)(chl_c->chorus_mode, (f32)chl_c->chorus_amt * 0.01f);
         ch_open = (uint8_t)(chl_c->chorus_mode != 0u && chl_c->chorus_amt > 0u);
         ch_mask = chl_c->chorus_mask;
+        ec_cost = H1_FAR(fx_echo_ready)(ec_m, (chl_c->fx_flags & ECHO_FLAG_FREE) != 0u,
+                                        chl_c->echo_time, chl_c->echo_fb, chl_c->echo_tone,
+                                        chl_c->echo_wow_pp & 0x7Fu, bpm);
+        ec_open = (uint8_t)(ec_m != ECHO_OFF);
     }
     stage_done(H1_ST_TRACKS);
 
@@ -3107,15 +3136,15 @@ static void block(f32 *L, f32 *R)
      * c2_run..c2_wait is a synchronous fork-join barrier, so w0 starts at Core 0's parallel-window ISR/XIP bias (3)
      * plus true Flash XIP weights on pinned Core-0 voices (Bigorna/Mini-Tone basses, Flash drums). */
 #define CORE0_BASE_COST 3
-    if (active_mask | jpend | (uint32_t)rv_cost | (uint32_t)ch_cost) {
-        if (c2_run && active_cnt + (jpend != 0u) + (rv_cost != 0) + (ch_cost != 0) >= 2) {
-            uint8_t vidx[NVOICE + 3], vcost[NVOICE + 3];         /* (JUNO buses bit 16.., SPACE bit 24, Chorus bit 25) */
+    if (active_mask | jpend | (uint32_t)rv_cost | (uint32_t)ch_cost | (uint32_t)ec_cost) {
+        if (c2_run && active_cnt + (jpend != 0u) + (rv_cost != 0) + (ch_cost != 0) + (ec_cost != 0) >= 2) {
+            uint8_t vidx[NVOICE + 4], vcost[NVOICE + 4];         /* (JUNO 16.., SPACE 24, Chorus 25, Echo 26) */
             uint32_t mine = 0u, other = 0u;
             int nv = 0, k, w0 = CORE0_BASE_COST, w2 = 0, on2;
-            for (i = 0; i <= NVOICE + 2; i++) {
-                if (i == NVOICE ? jpend != 0u : i == NVOICE + 1 ? rv_cost != 0 : i == NVOICE + 2 ? ch_cost != 0 : (int)(active_mask >> i & 1u)) {
+            for (i = 0; i <= NVOICE + 3; i++) {
+                if (i == NVOICE ? jpend != 0u : i == NVOICE + 1 ? rv_cost != 0 : i == NVOICE + 2 ? ch_cost != 0 : i == NVOICE + 3 ? ec_cost != 0 : (int)(active_mask >> i & 1u)) {
                     int in = i >= NVOICE ? MACH_JUNO : PART_INST(voices[i].part);
-                    uint8_t c = i == NVOICE ? jpend_cost() : i == NVOICE + 1 ? (uint8_t)rv_cost : i == NVOICE + 2 ? (uint8_t)ch_cost : voice_cost(in, voices[i].sample);
+                    uint8_t c = i == NVOICE ? jpend_cost() : i == NVOICE + 1 ? (uint8_t)rv_cost : i == NVOICE + 2 ? (uint8_t)ch_cost : i == NVOICE + 3 ? (uint8_t)ec_cost : voice_cost(in, voices[i].sample);
                     if (i < NVOICE && ((DR_IS(in) && dr_core0(in, voices[i].sample)) ||
                         (in == MACH_BASS && H1_FAR(bass_core0)(DR_PLACE(&voices[i]), voices[i].sample)) ||
                         (in == MACH_SYNTH && H1_FAR(syn_core0)(voices[i].sample)))) { mine |= 1u << i; w0 += c; continue; }
@@ -3126,7 +3155,7 @@ static void block(f32 *L, f32 *R)
                 }
             }
             for (k = 0; k < nv; k++) {
-                const uint32_t b = vidx[k] == NVOICE ? jpend << 16 : vidx[k] == NVOICE + 1 ? 1u << 24 : vidx[k] == NVOICE + 2 ? 1u << 25 : 1u << vidx[k];
+                const uint32_t b = vidx[k] == NVOICE ? jpend << 16 : vidx[k] == NVOICE + 1 ? 1u << 24 : vidx[k] == NVOICE + 2 ? 1u << 25 : vidx[k] == NVOICE + 3 ? 1u << 26 : 1u << vidx[k];
                 if (w2 < w0) { other |= b; w2 += vcost[k]; }
                 else         { mine  |= b; w0 += vcost[k]; }
             }
@@ -3139,7 +3168,7 @@ static void block(f32 *L, f32 *R)
                 H1_FAR(voices_job)(mine);
             }
         } else {
-            H1_FAR(voices_job)(active_mask | jpend << 16 | (rv_cost ? 1u << 24 : 0u) | (ch_cost ? 1u << 25 : 0u));
+            H1_FAR(voices_job)(active_mask | jpend << 16 | (rv_cost ? 1u << 24 : 0u) | (ch_cost ? 1u << 25 : 0u) | (ec_cost ? 1u << 26 : 0u));
         }
     }
     stage_done(H1_ST_VOICES);
@@ -3161,6 +3190,8 @@ static void block(f32 *L, f32 *R)
         }
 
         rv_open = (uint8_t)H1_FAR(rvb_open)();
+        H1_FAR(fx_chorus_open)();
+        H1_FAR(fx_echo_open)();
         {
             const f32 sc_rv_g = sc_duck ? fx_sc_gr() : 1.0f;
             f32 tpk[NTRK];
@@ -3193,6 +3224,9 @@ static void block(f32 *L, f32 *R)
 
         if (ch_cost) {                           /* Global Juno BBD Chorus: 100% wet pre-PUMP return into Synth bus! */
             H1_FAR(fx_chorus_mix)(L, R);
+        }
+        if (ec_cost) {                           /* Dual-Engine Global Echo: 100% wet pre-PUMP return into Synth bus! */
+            H1_FAR(fx_echo_mix)(L, R);
         }
         if (rv_cost) {                           /* PUMP up: with the drums, past it. A tail that ducks is gone just where the chord lands */
             H1_FAR(rvb_mix)(sc_duck ? sc_dl : L, sc_duck ? sc_dr : R);
@@ -3334,7 +3368,7 @@ f32 eng_test_lim_g(void) { return lim_g; }
 static volatile uint32_t quiet_n, novoice_n;
 SMALL int eng_silent(void)
 {
-    return !eng_voices() && (quiet_n > (uint32_t)(SR * 0.5f) / CTRL || novoice_n > (uint32_t)(SR * (rvb_rings() ? 20.0f : 6.0f)) / CTRL);   /* (SPACE's tail first) */
+    return !eng_voices() && (quiet_n > (uint32_t)(SR * 0.5f) / CTRL || novoice_n > (uint32_t)(SR * ((rvb_rings() || fx_echo_rings()) ? 20.0f : 6.0f)) / CTRL);   /* (SPACE/ECHO tails first) */
 }
 
 static APART void stems_out(uint32_t at, uint32_t pos, uint32_t take)
@@ -3426,6 +3460,7 @@ SMALL void eng_init(uint32_t sample_rate)
     dsp_init();
     fx_init(SR);
     rvb_init();
+    fx_echo_init(SR);
     for (i = 0; i < NTRK; i++) trk_peak[i] = 0.0f;
     note_trk = -1;
     locks_off();
@@ -3447,7 +3482,7 @@ SMALL void eng_init(uint32_t sample_rate)
         v_dbus[i] = 0.0f;
         eng_vside_slot[i] = -1;
     }
-    ch_open = ch_mask = 0u;
+    ch_open = ch_mask = ec_open = 0u;
     for (i = 0; i < NTRK; i++) poly_pan_idx[i] = 0u;
     sc_rumble_amt = 0.0f;
     sq_was = sq_paused = 0;

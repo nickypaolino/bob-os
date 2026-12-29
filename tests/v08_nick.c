@@ -178,6 +178,7 @@ int main(void)
       key(WK[0]); heard(100);
       CHECK((seq_chain_live()->chorus_mask & 1u) && (h1_key_leds() >> WK[0] & 1u), "BUS: W1 toggles T1 Chorus ON");
       key(WK[0]); heard(100);
+      btn(H1_BTN_FX); heard(100); CHECK(h1_page() == PG_ECHO, "ECHO: 5th FX pill");
       btn(H1_BTN_FX); heard(100); CHECK((h1_key_leds() >> WK[0] & 1u) && (h1_key_leds() >> WK[1] & 1u), "PUMP: its two switches are brighter"); }
     /* CHRM from SEL, PUMP and MASTER; with it on, HOME's black keys stay notes, with EDIT too (Nick has not decided) */
     for (pg = 0; pg < 3; pg++) {

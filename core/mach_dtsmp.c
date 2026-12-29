@@ -18,8 +18,8 @@ static int8_t  adpcm_index_ram[8];
 #endif
 static uint8_t adpcm_ram_ready;
 
-/* Content-addressed 8-slot SRAM SCW cache (4,096 B in .pool): poly voices sharing an SCW share 1 slot */
-#define SCW_CACHE_SLOTS 8u
+/* Content-addressed 4-slot SRAM SCW cache (2,048 B in .pool): poly voices sharing an SCW share 1 slot */
+#define SCW_CACHE_SLOTS 4u
 static int16_t scw_cache[SCW_CACHE_SLOTS][SCW_LEN] H1_POOL;
 static uint8_t scw_cache_id[SCW_CACHE_SLOTS];
 static uint8_t scw_cache_used;

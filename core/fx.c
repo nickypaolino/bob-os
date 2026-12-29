@@ -46,17 +46,12 @@ static f32 sc_gs = 1.0f, sc_gr = 1.0f, sc_pump_ph;
 static f32 sc_g_blk[CTRL];
 static uint8_t sc_g_valid;
 
-/* ---- 7. Punch-In Performance FX (REPEAT keeps a sixteenth, at half the rate) ------------ */
+/* ---- 7. Punch-In Performance FX (REPEAT keeps a sixteenth, mono at half the rate) ------ */
 #define PUNCH_BUF_N 4096u
-static int16_t punch_buf[PUNCH_BUF_N * 2u] H1_POOL;
-static f32 punch_env[4], punch_lp_s[2][2], punch_hp_s[2][2], punch_sh[2], punch_rep_ol, punch_rep_or;
+static int16_t punch_buf[PUNCH_BUF_N] H1_POOL;
+static f32 punch_env[4], punch_lp_s[2][2], punch_hp_s[2][2], punch_sh[2], punch_rep_o;
 static uint32_t punch_rep_len, punch_rep_pos, punch_rep_cap, punch_sh_cnt;
 static uint8_t punch_rep_was, punch_rep_tog;
-
-H1_INL int16_t *punch_slot(uint32_t idx, uint32_t ch)
-{
-    return &punch_buf[(idx << 1) + ch];
-}
 
 void fx_punch_init(void)
 {
@@ -65,7 +60,7 @@ void fx_punch_init(void)
     punch_lp_s[0][0] = punch_lp_s[0][1] = punch_lp_s[1][0] = punch_lp_s[1][1] = 0.0f;
     punch_hp_s[0][0] = punch_hp_s[0][1] = punch_hp_s[1][0] = punch_hp_s[1][1] = 0.0f;
     punch_sh[0] = punch_sh[1] = 0.0f;
-    punch_rep_ol = punch_rep_or = 0.0f;
+    punch_rep_o = 0.0f;
     punch_rep_len = punch_rep_pos = punch_rep_cap = punch_sh_cnt = 0u;
     punch_rep_was = 0u;
     punch_rep_tog = 0u;
@@ -76,7 +71,7 @@ int fx_punch_active(void)
     return punch_env[0] > 0.0f || punch_env[1] > 0.0f || punch_env[2] > 0.0f || punch_env[3] > 0.0f;
 }
 
-H1_RAM_DSP void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
+SMALL void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
 {
     f32 k = onepole_k(0.008f, SRf);
     int n, i;
@@ -100,35 +95,31 @@ H1_RAM_DSP void fx_punch_block(f32 *l, f32 *r, uint8_t mask, f32 bpm)
             if (tgt == 0.0f && punch_env[i] < 1.0e-4f)
                 punch_env[i] = 0.0f;
         }
-        /* 1. Beat repeat / stutter (half-rate, linearly interpolated) */
+        /* 1. Beat repeat / stutter (mono half-rate, linearly interpolated) */
         if (punch_env[2] > 0.0f && punch_rep_len > 0u) {
             punch_rep_tog ^= 1u;
             if (punch_rep_cap < punch_rep_len) {
                 if (punch_rep_tog) {
-                    *punch_slot(punch_rep_cap, 0u) = (int16_t)(softclip(xl) * 32767.0f);
-                    *punch_slot(punch_rep_cap, 1u) = (int16_t)(softclip(xr) * 32767.0f);
+                    punch_buf[punch_rep_cap] = (int16_t)(softclip(0.5f * (xl + xr)) * 32767.0f);
                     punch_rep_cap++;
                 }
             } else {
-                f32 rl = (f32)(*punch_slot(punch_rep_pos, 0u)) * (1.0f / 32768.0f);
-                f32 rr = (f32)(*punch_slot(punch_rep_pos, 1u)) * (1.0f / 32768.0f);
+                f32 rm = (f32)punch_buf[punch_rep_pos] * (1.0f / 32768.0f);
                 if (punch_rep_pos < 16u) {
                     f32 t = (f32)punch_rep_pos * (1.0f / 16.0f);
                     uint32_t prev = punch_rep_len - 16u + punch_rep_pos;
-                    rl = lerpf((f32)(*punch_slot(prev, 0u)) * (1.0f / 32768.0f), rl, t);
-                    rr = lerpf((f32)(*punch_slot(prev, 1u)) * (1.0f / 32768.0f), rr, t);
+                    rm = lerpf((f32)punch_buf[prev] * (1.0f / 32768.0f), rm, t);
                 }
                 if (punch_rep_tog) {
-                    f32 ml = (punch_rep_ol + rl) * 0.5f, mr = (punch_rep_or + rr) * 0.5f;
-                    xl = lerpf(xl, ml, punch_env[2]);
-                    xr = lerpf(xr, mr, punch_env[2]);
+                    f32 mm = (punch_rep_o + rm) * 0.5f;
+                    xl = lerpf(xl, mm, punch_env[2]);
+                    xr = lerpf(xr, mm, punch_env[2]);
                 } else {
-                    punch_rep_ol = rl;
-                    punch_rep_or = rr;
+                    punch_rep_o = rm;
                     if (++punch_rep_pos >= punch_rep_len)
                         punch_rep_pos = 0u;
-                    xl = lerpf(xl, rl, punch_env[2]);
-                    xr = lerpf(xr, rr, punch_env[2]);
+                    xl = lerpf(xl, rm, punch_env[2]);
+                    xr = lerpf(xr, rm, punch_env[2]);
                 }
             }
         } else if (punch_rep_cap > 0u) {
@@ -605,7 +596,7 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
 static int16_t chorus_buf[CHB_N] H1_POOL;
 f32 chorus_in[CTRL];
 uint8_t chorus_fed;
-static f32 chorus_work[CTRL], chorus_out_l[CTRL], chorus_out_r[CTRL];
+static f32 chorus_out_l[CTRL], chorus_out_r[CTRL];
 static Svf ch_flt;
 static Bq2 ch_pre, ch_post_l, ch_post_r;
 static f32 ch_lfo_ph, ch_amt_s, ch_amt_tgt;
@@ -630,7 +621,7 @@ SMALL void fx_chorus_init(f32 sr)
     int i;
     f32 r = sr > 1000.0f ? sr : H1_SR_HZ;
     bq2_butter_set(&ch_flt, 9661.0f, r);
-    for (i = 0; i < CTRL; i++) chorus_in[i] = chorus_work[i] = chorus_out_l[i] = chorus_out_r[i] = 0.0f;
+    for (i = 0; i < CTRL; i++) chorus_in[i] = chorus_out_l[i] = chorus_out_r[i] = 0.0f;
     for (i = 0; i < (int)CHB_N; i++) chorus_buf[i] = 0;
     ch_pre.s[0] = ch_pre.s[1] = 0.0f;
     ch_post_l.s[0] = ch_post_l.s[1] = 0.0f;
@@ -648,41 +639,41 @@ SMALL void fx_chorus_init(f32 sr)
 SMALL void fx_chorus_panic(void)
 {
     int i;
-    for (i = 0; i < CTRL; i++) chorus_in[i] = chorus_work[i] = 0.0f;
+    for (i = 0; i < CTRL; i++) chorus_in[i] = 0.0f;
     chorus_fed = 0u;
     ch_amt_s = 0.0f;
     H1_FAR(chorus_clear)();
     ch_asleep = 1u;
 }
 
+H1_RAM_DSP void fx_chorus_open(void)
+{
+    int i;
+    for (i = 0; i < CTRL; i++) chorus_in[i] = 0.0f;
+    chorus_fed = 0u;
+}
+
 H1_RAM_DSP int fx_chorus_ready(uint8_t mode, f32 amt)
 {
     int i;
     f32 tgt = (mode >= 1u && mode <= 3u) ? clampf(amt, 0.0f, 1.0f) : 0.0f;
-    uint8_t fed = chorus_fed;
-    chorus_fed = 0u;
 
     if (tgt <= 0.0005f && ch_amt_s <= 0.0005f) {
         ch_amt_s = 0.0f;
         ch_amt_tgt = 0.0f;
         ch_mode = 0u;
         ch_asleep = 1u;
-        if (fed) for (i = 0; i < CTRL; i++) chorus_in[i] = 0.0f;
         if (ch_dirty) chorus_clear();
         return 0;
     }
 
-    if (fed) {
+    if (chorus_fed && ch_asleep) {
         f32 pk = 0.0f;
         for (i = 0; i < CTRL; i++) {
-            f32 x = chorus_in[i];
-            chorus_work[i] = x;
-            chorus_in[i] = 0.0f;
-            if (absf(x) > pk) pk = absf(x);
+            f32 ax = absf(chorus_in[i]);
+            if (ax > pk) pk = ax;
         }
         if (pk > 1.0e-6f) ch_asleep = 0u;
-    } else {
-        for (i = 0; i < CTRL; i++) chorus_work[i] = 0.0f;
     }
 
     if (ch_asleep) {
@@ -714,13 +705,13 @@ H1_RAM_DSP void fx_chorus_job(void)
     int n;
 
     for (n = 0; n < CTRL; n++) {
-        f32 x = chorus_work[n];
+        f32 x = chorus_in[n];
         f32 pre, tri, sm, dL, dR, rL, rR, wl, wr;
         int16_t packed;
 
         amt += (tgt - amt) * 0.008f;
-        /* Anti-aliasing 9,661 Hz Butterworth pre-LPF + soft BBD headroom */
-        pre = bq2_lp(&ch_flt, &ch_pre, drv_tape(x * 0.82f));
+        /* Anti-aliasing 9,661 Hz Butterworth pre-LPF + Juno-106 BBD headroom (+3.6 dB lush wet swirl) */
+        pre = bq2_lp(&ch_flt, &ch_pre, drv_tape(x * 0.94f));
         packed = pl_pack(pre);
         chorus_buf[w] = packed;
         if (packed != 0) zc = 0u;
@@ -757,9 +748,9 @@ H1_RAM_DSP void fx_chorus_job(void)
             rR = hermite4(y0, y1, y2, y3, fR);
         }
 
-        /* 9,661 Hz Butterworth BBD reconstruction post-LPF (100% wet parallel return!) */
-        wl = bq2_lp(&ch_flt, &ch_post_l, rL) * amt * 0.78f;
-        wr = bq2_lp(&ch_flt, &ch_post_r, rR) * amt * 0.78f;
+        /* 9,661 Hz Butterworth BBD reconstruction post-LPF (100% wet parallel return, authentic 1:1 swirl!) */
+        wl = bq2_lp(&ch_flt, &ch_post_l, rL) * amt * 1.08f;
+        wr = bq2_lp(&ch_flt, &ch_post_r, rR) * amt * 1.08f;
         chorus_out_l[n] = wl;
         chorus_out_r[n] = wr;
         pk = maxf(pk, maxf(absf(wl), absf(wr)));

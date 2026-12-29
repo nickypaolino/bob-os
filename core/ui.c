@@ -83,6 +83,8 @@ const PageDef pages[NPAGE] = {
                 {"DAMP", PK_PCT, 100, 0, 0, 0}, {"LOW CUT", PK_ENUM, 9, 0, 0, rvb_cut_name}}},
     {"BUS",    {{"FILTER", PK_PCT, 100, 0, -50, 0}, {"RESO", PK_PCT, 100, 0, 0, 0},
                 {"CHORUS", PK_ENUM, 3, 0, 0, O_CHORUS}, {"CH.AMT", PK_PCT, 100, 0, 0, 0}}},
+    {"ECHO",   {{"TIME", PK_PCT, 100, 0, 0, 0}, {"FB", PK_PCT, 115, 0, 0, 0},
+                {"TONE", PK_PCT, 100, 0, 0, 0}, {"WOW", PK_PCT, 100, 0, 0, 0}}},
 };
 /* build.sh writes the commit here, so RST shows which build is really on the unit */
 #if defined(__has_include)
@@ -128,6 +130,10 @@ static const ParamDef MIDI_BT_P[4] = {
 static uint8_t midi_sub;                         /* 0 = OUT (default), 1 = IN, 2 = BT */
 static uint8_t midi_val_tmp[4];
 static uint8_t bus_val_tmp[2];
+static uint8_t echo_val_tmp[4];
+static const ParamDef ECHO_OBS_P[2] = {{"REP", PK_PCT, 100, 0, 0, 0}, {"DEG", PK_PCT, 100, 0, 0, 0}};
+static const char *const ECHO_DIV_S[6] = {"1/16", "1/16D", "1/8", "1/8D", "1/4", "1/4D"};
+static const char *const ECHO_MODE_S[ECHO_NMODE] = {"OFF", "TAPE", "PP", "MLT", "ANLG", "OTAP", "LOFI", "REV"};
 static uint8_t midi_act_seen[NTRK];
 static f32     midi_act_t[NTRK];
 static int8_t  trk_oct[NTRK];                    /* per-track keyboard octave (-2..+2), synced into st.octave */
@@ -182,6 +188,13 @@ SMALL const ParamDef *page_param(int pg, int i)
         if (DR_IS(in) && (i & 3) == DR_AMP_TYPE) return &AMP_DRUM_TYPE;
     }
     if (pg == PG_SPACE && (i & 3) == 3 && rvb_type == RVB_SPRING) return &SPRING_RATE;
+    if (pg == PG_ECHO) {
+        uint8_t em = seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK;
+        if (em >= ECHO_OBS_ANLG) {
+            if ((i & 3) == 1) return &ECHO_OBS_P[0];
+            if ((i & 3) == 3) return &ECHO_OBS_P[1];
+        }
+    }
     return &pages[pg < NPAGE ? pg : 0].p[i & 3];
 }
 
@@ -265,6 +278,15 @@ SMALL uint8_t *page_value(int pg, int i)
             bus_val_tmp[1] = ch->chorus_amt;
             return &bus_val_tmp[i - 2];
         }
+    case PG_ECHO: {
+        const SeqChain *ch = seq_chain_live();
+        uint8_t em = ch->fx_flags & ECHO_FLAG_MODE_MASK;
+        echo_val_tmp[0] = ch->echo_time;
+        echo_val_tmp[1] = (em >= ECHO_OBS_ANLG && ch->echo_fb > 100u) ? 100u : ch->echo_fb;
+        echo_val_tmp[2] = ch->echo_tone;
+        echo_val_tmp[3] = ch->echo_wow_pp & 0x7Fu;
+        return &echo_val_tmp[i & 3];
+    }
     default:       return &ts->src[i & 3];
     }
 }
@@ -390,6 +412,25 @@ static APART void value_text(int pg, int i, char *out)
         put_s(out, "-");
         return;
     }
+    if (pg == PG_ECHO) {
+        const SeqChain *ch = seq_chain_live();
+        uint8_t em = ch->fx_flags & ECHO_FLAG_MODE_MASK;
+        if (em == ECHO_OFF) {
+            put_s(out, "-");
+            return;
+        }
+        if (i == 0) {
+            if (!(ch->fx_flags & ECHO_FLAG_FREE)) {
+                int idx = v >= 100 ? 5 : (v * 6) / 100;
+                put_s(out, ECHO_DIV_S[idx]);
+            } else {
+                int ms = 40 + (v * (em == ECHO_RE_PP ? 331 : 703) + 50) / 100;
+                char *d = put_i(out, ms);
+                put_s(d, "MS");
+            }
+            return;
+        }
+    }
     if (pg == PG_MFLT && !i && v == 50) {
         put_s(out, "OFF");
         return;
@@ -507,6 +548,7 @@ static APART void seq_page(int btn)
     int pg = btn == H1_BTN_FX ? PG_FX : btn == H1_BTN_ENV ? PG_FLTR : btn == H1_BTN_LFO ? PG_LFO :
              btn == H1_BTN_GLO ? PG_GLO : PG_ARP;
     if (btn == H1_BTN_FX && page == PG_SPACE) { page = PG_HOME; open_page(PG_MFLT); return; }
+    if (btn == H1_BTN_FX && page == PG_MFLT)  { page = PG_HOME; open_page(PG_ECHO); return; }
     if (btn == H1_BTN_FX) {
         ui_seq_open_side(0);
         page = PG_HOME;
@@ -677,6 +719,31 @@ SMALL void h1_key(int key, int down)
                         seq_chain_commit();
                         seq_song_mark_dirty();
                         mark_dirty();
+                    }
+                    if (down || !key_down[key]) return;
+                    break;
+                }
+            }
+        }
+        /* Dual-Engine Global Echo: W1..W8 select mode 0..7 (OFF..REV), W9 toggles SYNC/FREE */
+        if (!ui_seq_active() && page == PG_ECHO &&
+            !(btn_held & ((1u << H1_BTN_EDIT) | (1u << H1_BTN_REC) | (1u << H1_BTN_FX)))) {
+            static const uint8_t ECHO_WKEY[9] = {0, 2, 4, 6, 7, 9, 11, 12, 14};
+            int wi;
+            for (wi = 0; wi < 9; wi++) {
+                if (ECHO_WKEY[wi] == (uint8_t)key) {
+                    if (down) {
+                        SeqChain *cw = seq_chain_work();
+                        if (wi < 8) {
+                            cw->fx_flags = (uint8_t)((cw->fx_flags & ~ECHO_FLAG_MODE_MASK) | (uint8_t)wi);
+                            if (wi >= ECHO_OBS_ANLG && cw->echo_fb > 100u) cw->echo_fb = 100u;
+                        } else {
+                            cw->fx_flags ^= ECHO_FLAG_FREE;
+                        }
+                        seq_chain_commit();
+                        seq_song_mark_dirty();
+                        mark_dirty();
+                        for (wi = 0; wi < 4; wi++) { col_v[wi] = col_target(PG_ECHO, wi); col_vv[wi] = 0.0f; }
                     }
                     if (down || !key_down[key]) return;
                     break;
@@ -1034,8 +1101,9 @@ SMALL void h1_button(int btn, int down)
     }
     switch (btn) {
     case H1_BTN_FX:
-        fx_from = (uint8_t)page; fx_opened = 1;  /* PUMP, MASTER, SPACE, FILTER (PG_FX waits: nothing opens it) */
+        fx_from = (uint8_t)page; fx_opened = 1;  /* PUMP, MASTER, VERB, BUS, ECHO (PG_FX waits: nothing opens it) */
         if (page == PG_SPACE) { page = PG_HOME; open_page(PG_MFLT); break; }
+        if (page == PG_MFLT)  { page = PG_HOME; open_page(PG_ECHO); break; }
         ui_seq_open_side(1);
         page = PG_HOME;
         break;
@@ -1272,6 +1340,19 @@ static APART void set_param(int i, int v)
     *q = (uint8_t)v;
     if (page == PG_FLTR || page == PG_ENV || page == PG_LFO) {
         commit_active_strip();
+        mark_dirty();
+        return;
+    }
+    if (page == PG_ECHO) {
+        SeqChain *cw = seq_chain_work();
+        uint8_t em = cw->fx_flags & ECHO_FLAG_MODE_MASK;
+        if (em == ECHO_OFF) return;
+        if (i == 0)      cw->echo_time   = (uint8_t)v;
+        else if (i == 1) cw->echo_fb     = (uint8_t)v;
+        else if (i == 2) cw->echo_tone   = (uint8_t)v;
+        else             cw->echo_wow_pp = (uint8_t)((cw->echo_wow_pp & 0x80u) | ((uint8_t)v & 0x7Fu));
+        seq_chain_commit();
+        seq_song_mark_dirty();
         mark_dirty();
         return;
     }
@@ -1680,7 +1761,7 @@ static SMALL void draw_volume(void)
 static SMALL void draw_page(void)
 {
     static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
-    static const char *const SPACE_TABS[4] = {"PUMP", "MASTER", "VERB", "BUS"};
+    static const char *const SPACE_TABS[5] = {"PUMP", "MASTER", "VERB", "BUS", "ECHO"};
     static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
     static const char *const SEL_TABS[2]  = {"TRACKS", "KEYS"};
     static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
@@ -1724,7 +1805,7 @@ static SMALL void draw_page(void)
             put_s(buf, "BT OFF");
         }
         g_text(234.0f, 8.0f, buf, 10.5f, 1.5f, (ui_ble_conn || ui_ble_passkey >= 0 ? 1.0f : 0.78f) * intro, 2);
-    } else if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && !(page == PG_FX && eng_master_fx())) {
+    } else if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && page != PG_ECHO && !(page == PG_FX && eng_master_fx())) {
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");
@@ -1742,14 +1823,30 @@ static SMALL void draw_page(void)
             g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.50f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
         }
         ui_draw_pills(27.0f, FX_TABS, 3, 0);
-    } else if (page == PG_SPACE || page == PG_MFLT) {
-        if (page == PG_MFLT) {
+    } else if (page == PG_ECHO || page == PG_SPACE || page == PG_MFLT) {
+        if (page == PG_ECHO) {
+            const SeqChain *ec = seq_chain_live();
+            uint8_t em = ec->fx_flags & ECHO_FLAG_MODE_MASK;
+            uint8_t fr = (ec->fx_flags & ECHO_FLAG_FREE) != 0u;
+            const char *eh = "W1-8 MODE";
+            int hi_hdr = 0;
+            if (em != ECHO_OFF) {
+                if (em < ECHO_OBS_ANLG) {
+                    if (ec->echo_fb > 100u) { eh = "RE201 OSC"; hi_hdr = 1; }
+                    else                    { eh = fr ? "RE201 FREE" : "RE201 SYNC"; }
+                } else {
+                    if (ec->echo_fb > 75u)  { eh = "OBSC HOLD"; hi_hdr = 1; }
+                    else                    { eh = fr ? "OBSC FREE" : "OBSC SYNC"; }
+                }
+            }
+            g_text(234.0f, 8.0f, eh, 10.5f, 1.5f, (hi_hdr ? 1.0f : (em ? 0.85f : 0.72f)) * intro, 2);
+        } else if (page == PG_MFLT) {
             const SeqChain *bc = seq_chain_live();
             const char *bh = bc->chorus_mode == 1u ? "CHORUS I" : bc->chorus_mode == 2u ? "CHORUS II"
                            : bc->chorus_mode == 3u ? "CH I+II" : "W1-8 TRK";
             g_text(234.0f, 8.0f, bh, 10.5f, 1.5f, (bc->chorus_mode ? 1.0f : 0.72f) * intro, 2);
         }
-        ui_draw_pills(27.0f, SPACE_TABS, 4, page == PG_SPACE ? 2 : 3);
+        ui_draw_pills(27.0f, SPACE_TABS, 5, page == PG_SPACE ? 2 : page == PG_MFLT ? 3 : 4);
     } else if (page == PG_FLTR || page == PG_ENV) {
         ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
     } else if (page == PG_KEYS) {
@@ -1803,7 +1900,8 @@ static SMALL void draw_page(void)
             spring(&col_v[i], &col_vv[i], tgt, 26.0f, vis.dt);
             bays[i].base_val = -1.0f;
             bays[i].n_steps = 0;
-            if (!pm->name[0] || (page == PG_SPACE && i && !rvb_type)) {
+            if (!pm->name[0] || (page == PG_SPACE && i && !rvb_type) ||
+                (page == PG_ECHO && (seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_OFF)) {
                 bays[i].kind = BAY_EMPTY;
                 bays[i].val = 0.0f;
             } else if (pm->show_off < 0) {
@@ -1867,6 +1965,27 @@ static SMALL void draw_page(void)
                     fit_text(cx0 + 13.0f, 54.0f, cell, 10.0f, 22.0f, ta * intro);
                     if (midi_act_t[t] > 0.0f)
                         g_rect(cx0 + 21.0f, 51.0f, 2.5f, 2.5f, 1.0f * intro);
+                }
+            }
+            ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
+        } else if (page == PG_ECHO) {
+            const SeqChain *ec = seq_chain_live();
+            uint8_t em = ec->fx_flags & ECHO_FLAG_MODE_MASK;
+            int t;
+            for (t = 0; t < ECHO_NMODE; t++) {
+                int on = (t == (int)em);
+                f32 cx0 = 8.0f + (f32)t * 28.0f;
+                if (on) {
+                    g_rect(cx0, 48.0f, 26.0f, 22.0f, intro);
+                    g_mode(G_PAINT);
+                    fit_text(cx0 + 13.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 24.0f, 0.0f);
+                    g_mode(G_MAX);
+                } else {
+                    g_rect(cx0, 48.0f, 26.0f, 1.0f, 0.34f * intro);
+                    g_rect(cx0, 69.0f, 26.0f, 1.0f, 0.34f * intro);
+                    g_rect(cx0, 48.0f, 1.0f, 22.0f, 0.34f * intro);
+                    g_rect(cx0 + 25.0f, 48.0f, 1.0f, 22.0f, 0.34f * intro);
+                    fit_text(cx0 + 13.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 24.0f, 0.50f * intro);
                 }
             }
             ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
@@ -2211,6 +2330,13 @@ SMALL uint32_t h1_key_leds(void)
     }
     if (opt[OPT_LEDS] == LEDS_SCALE) return scale_key_mask() ^ played_leds();
     m = played_leds();
+    if (page == PG_ECHO) {
+        static const uint8_t ECHO_WKEY[9] = {0, 2, 4, 6, 7, 9, 11, 12, 14};
+        uint8_t fl = seq_chain_live()->fx_flags;
+        uint8_t em = fl & ECHO_FLAG_MODE_MASK;
+        m |= 1u << ECHO_WKEY[em];
+        if (fl & ECHO_FLAG_FREE) m |= 1u << ECHO_WKEY[8];
+    }
     if (page == PG_MFLT) {
         static const uint8_t BUS_WKEY[8] = {0, 2, 4, 6, 7, 9, 11, 12};
         uint8_t cm = seq_chain_live()->chorus_mask;
@@ -2258,7 +2384,7 @@ SMALL uint32_t h1_button_leds(void)
         default: break;
         }
     } else if (page != PG_HOME) {
-        if (page == PG_FX || page == PG_SPACE || page == PG_MFLT) m |= 1u << H1_BTN_FX;
+        if (page == PG_FX || page == PG_ECHO || page == PG_SPACE || page == PG_MFLT) m |= 1u << H1_BTN_FX;
         else if (page == PG_FLTR || page == PG_ENV) m |= 1u << H1_BTN_ENV;
         else if (page == PG_LFO) m |= 1u << H1_BTN_LFO;
         else if (page == PG_KEYS) m |= 1u << H1_BTN_SEL;

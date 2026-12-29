@@ -7,7 +7,7 @@
 #define JUNO_TRK_VOICES 4        /* notes at once on a track */
 #define JUNO_ALL_VOICES 4        /* and on all tracks together: one Juno */
 #define JUNO_VSLOTS JUNO_ALL_VOICES
-#define JUNO_BUS_SLOTS 4u
+#define JUNO_BUS_SLOTS 3u
 #ifndef JUNO_OSC_B
 #define JUNO_OSC_B 0             /* 1: KR-106's oscillator is on board too, to compare (HOME: EDIT + CHORUS) */
 #endif

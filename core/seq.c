@@ -297,10 +297,10 @@ SMALL static void chain_sanitize(SeqChain *ch)
         if (!(ch->midi_g[1] & (MIDI_PORT_USB | MIDI_PORT_BLE)))
             ch->midi_g[1] |= MIDI_PORT_USB;
     }
-    if (ch->echo_time > 100u) ch->echo_time = 50u;
-    if (ch->echo_fb > 100u) ch->echo_fb = 42u;
-    if (ch->echo_tone > 100u) ch->echo_tone = 65u;
-    if ((ch->echo_wow_pp & 0x7Fu) > 100u) ch->echo_wow_pp = (uint8_t)((ch->echo_wow_pp & 0x80u) | 25u);
+    if (ch->echo_time > 100u) ch->echo_time = 58u;
+    if (ch->echo_fb > 115u) ch->echo_fb = 55u;
+    if (ch->echo_tone > 100u) ch->echo_tone = 52u;
+    if ((ch->echo_wow_pp & 0x7Fu) > 100u) ch->echo_wow_pp = (uint8_t)((ch->echo_wow_pp & 0x80u) | 28u);
     if (ch->chorus_mode > 3u) ch->chorus_mode = 0u;
     if (ch->chorus_amt > 100u) ch->chorus_amt = 70u;
 }
@@ -515,14 +515,14 @@ SMALL void seq_init(void)
         chain_work.midi_cfg[t] = MIDI_CFG_DEFAULT(t);
     chain_work.midi_g[0] = 0u;
     chain_work.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
-    chain_work.echo_time = 50u;
-    chain_work.echo_fb = 42u;
-    chain_work.echo_tone = 65u;
-    chain_work.echo_wow_pp = 25u;
+    chain_work.echo_time = 58u;                  /* 1/8D SYNC RE-201 Tape Echo (0% CPU until track sends > 0) */
+    chain_work.echo_fb = 55u;
+    chain_work.echo_tone = 52u;
+    chain_work.echo_wow_pp = 28u;
     chain_work.chorus_mode = 0u;                 /* Global Juno BBD Chorus OFF at boot */
     chain_work.chorus_amt = 70u;
     chain_work.chorus_mask = 0xE0u;              /* T6..T8 armed so turning CHORUS up blooms synths cleanly */
-    chain_work.fx_flags = 0u;
+    chain_work.fx_flags = ECHO_RE_TAPE;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
     copy_bytes(&chain_buf[1], &chain_work, (uint32_t)sizeof(chain_work));
     chain_active = 0;
@@ -1950,14 +1950,14 @@ SMALL static int song_part(int len, int part, int apply)
                     chain_work.chorus_mask = fx[6];
                     chain_work.fx_flags    = fx[7];
                 } else {
-                    chain_work.echo_time   = 50u;
-                    chain_work.echo_fb     = 42u;
-                    chain_work.echo_tone   = 65u;
-                    chain_work.echo_wow_pp = 25u;
+                    chain_work.echo_time   = 58u;
+                    chain_work.echo_fb     = 55u;
+                    chain_work.echo_tone   = 52u;
+                    chain_work.echo_wow_pp = 28u;
                     chain_work.chorus_mode = 0u;
                     chain_work.chorus_amt  = 70u;
                     chain_work.chorus_mask = 0xE0u;
-                    chain_work.fx_flags    = 0u;
+                    chain_work.fx_flags    = ECHO_RE_TAPE;
                 }
                 chain_sanitize(&chain_work);
                 for (i = 0; i < SQ_NTRK; i++) st.midi_cfg[i] = chain_work.midi_cfg[i];

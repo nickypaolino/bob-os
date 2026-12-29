@@ -858,7 +858,11 @@ int main(int argc, char **argv)
     h1_button(H1_BTN_FX, 1); step_ms(30); tap_key(WKEY[1]); h1_button(H1_BTN_FX, 0); step_ms(30);
     CHECK(ui_page() == PG_MFLT && ui_seq_mode() == UISQ_NONE, "a punch-in on FILTER stays on FILTER");
     tap_btn(H1_BTN_FX);
-    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx5 is PUMP again");
+    CHECK(ui_page() == PG_ECHO && ui_seq_mode() == UISQ_NONE, "FXx5 is ECHO");
+    h1_button(H1_BTN_FX, 1); step_ms(30); tap_key(WKEY[1]); h1_button(H1_BTN_FX, 0); step_ms(30);
+    CHECK(ui_page() == PG_ECHO && ui_seq_mode() == UISQ_NONE, "a punch-in on ECHO stays on ECHO");
+    tap_btn(H1_BTN_FX);
+    CHECK(ui_seq_mode() == UISQ_SIDE, "FXx6 is PUMP again");
     /* FX held for a punch-in stays on the page it was held on, and goes back where it came from */
     h1_button(H1_BTN_FX, 1); step_ms(30); tap_key(WKEY[1]); h1_button(H1_BTN_FX, 0); step_ms(30);
     CHECK(ui_seq_mode() == UISQ_SIDE, "a punch-in on PUMP stays on PUMP");

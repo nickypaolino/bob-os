@@ -1030,7 +1030,7 @@ static void draw_tracks(const UiSeqView *v)
 {
     const SeqPat *pat = seq_live_pat(v->pat);
     const SeqTrack *sel = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
-    char s0[10], s1[10], s2[10];
+    char s0[10], s1[10], s2[10], s3[10];
     int t;
     draw_header(v, "TRACKS", h1_algo_name(sel->inst, sel->algo));
     { static const char *const SEL_TABS[2] = {"TRACKS", "KEYS"}; ui_draw_pills(27.0f, SEL_TABS, 2, 0); }
@@ -1054,7 +1054,8 @@ static void draw_tracks(const UiSeqView *v)
     u_puti(s0, sel->level);
     u_puti(s1, sel->pan);
     u_puti(s2, sel->rev_send);
-    draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "", "");   /* (K4 waits for the new ECHO) */
+    u_puti(s3, sel->del_send);
+    draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "ECHO", s3);
 }
 
 static void draw_tb3po(const UiSeqView *v)
@@ -1344,7 +1345,7 @@ static void draw_chain(const UiSeqView *v)
     }
 }
 
-static const char *const FX_PILLS[4] = {"PUMP", "MASTER", "VERB", "BUS"};
+static const char *const FX_PILLS[5] = {"PUMP", "MASTER", "VERB", "BUS", "ECHO"};
 static const char *const HPF_LBL[5]  = {"OFF", "60HZ", "90HZ", "120HZ", "160HZ"};
 static const char *const SC_CURVE_LBL[4] = {"SOFT", "PUNCH", "HARD", "FLAT"};
 
@@ -1427,7 +1428,7 @@ static void draw_side(const UiSeqView *v)
         if (side_gr_pk < 0.0f) side_gr_pk = 0.0f;
     }
     draw_header(v, "PUMP", hdr);
-    ui_draw_pills(27.0f, FX_PILLS, 4, 0);
+    ui_draw_pills(27.0f, FX_PILLS, 5, 0);
 
     /* 1. Left Top: Compacted Ducking Scope (x=12..144, y=50..140, 132x90) */
     {
@@ -1557,7 +1558,7 @@ static void draw_master(const UiSeqView *v)
     }
 
     draw_header(v, "MASTER BUS", ch->master_glue > 0u ? "COMP ON" : "COMP OFF");
-    ui_draw_pills(27.0f, FX_PILLS, 4, 1);
+    ui_draw_pills(27.0f, FX_PILLS, 5, 1);
 
     /* 1. Left Top: Bus Comp Transfer Curve (x=12..114, y=52..134, 102x82) */
     {
@@ -3070,6 +3071,12 @@ SMALL int ui_seq_encoder(int enc, int d)
                 tr->rev_send = (uint8_t)(ctl_no_accel ? iclamp((int)tr->rev_send + d, 0, 100)
                                                       : h1_ui_step_snap(enc, (int)tr->rev_send, d, 0, 100, coarse, PCT_M, 5));
             }
+            else if (k == 3) {
+                if (ui_seq_live_lock(enc, SQLP_SEND_EC, (int)tr->del_send, d, coarse, -1))
+                    return 1;
+                tr->del_send = (uint8_t)(ctl_no_accel ? iclamp((int)tr->del_send + d, 0, 100)
+                                                      : h1_ui_step_snap(enc, (int)tr->del_send, d, 0, 100, coarse, PCT_M, 5));
+            }
             else return 1;
             if (k == 0) seq_record_trk_ov(ep, uisq.trk);
             seq_commit_pat(uisq.pat);
@@ -3320,11 +3327,11 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             TrackStrip strip = tr->strip;
             val = *h1_src_at(&strip, tr->inst, tr->algo, k); b = 100; nm = src_knob(tr, k); u_puti(d, val);
         } else if (uisq.mode == UISQ_TRACKS) {
-            static const char *const N[4] = {"LEVEL", "PAN", "VERB", ""};
+            static const char *const N[4] = {"LEVEL", "PAN", "VERB", "ECHO"};
             nm = N[k];
-            val = k == 0 ? tr->level : k == 1 ? tr->pan : k == 2 ? tr->rev_send : 0;
+            val = k == 0 ? tr->level : k == 1 ? tr->pan : k == 2 ? tr->rev_send : tr->del_send;
             if (k == 1) { a = -50; b = 50; }
-            if (k < 3) u_puti(d, val);
+            u_puti(d, val);
         } else if (uisq.mode == UISQ_TRIG) {
             /* P2-15: report exact TRIG tab K1..K4 labels/ranges instead of falling back to HOME machine knobs */
             const SeqStep *stp = seq_step_get(pat, uisq.trk, uisq.step);
