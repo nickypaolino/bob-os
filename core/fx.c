@@ -654,6 +654,8 @@ f32 chorus_in[CTRL];
 uint8_t chorus_fed;
 static f32 chorus_out_l[CTRL], chorus_out_r[CTRL];
 static Svf ch_flt;
+static Svf ch_lo;                               /* no bass into the chorus: 200 Hz, 12 dB/oct (bq2_hp) */
+static Bq2 ch_lo_z;
 static Bq2 ch_pre, ch_post_l, ch_post_r;
 static f32 ch_lfo_ph, ch_amt_s, ch_amt_tgt;
 static uint16_t ch_w, ch_zeros;
@@ -666,6 +668,7 @@ static __attribute__((noinline)) H1_RAM_DSP void chorus_clear(void)
     for (i = 0; i < CHB_N; i++) chorus_buf[i] = 0;
     for (i = 0; i < CTRL; i++) chorus_out_l[i] = chorus_out_r[i] = 0.0f;
     ch_pre.s[0] = ch_pre.s[1] = 0.0f;
+    ch_lo_z.s[0] = ch_lo_z.s[1] = 0.0f;
     ch_post_l.s[0] = ch_post_l.s[1] = 0.0f;
     ch_post_r.s[0] = ch_post_r.s[1] = 0.0f;
     ch_w = 0u;
@@ -678,6 +681,8 @@ SMALL void fx_chorus_init(f32 sr)
     int i;
     f32 r = sr > 1000.0f ? sr : H1_SR_HZ;
     bq2_butter_set(&ch_flt, 9661.0f, r);
+    bq2_butter_set(&ch_lo, 200.0f, r);
+    ch_lo_z.s[0] = ch_lo_z.s[1] = 0.0f;
     for (i = 0; i < CTRL; i++) chorus_in[i] = chorus_out_l[i] = chorus_out_r[i] = 0.0f;
     for (i = 0; i < (int)CHB_N; i++) chorus_buf[i] = 0;
     ch_pre.s[0] = ch_pre.s[1] = 0.0f;
@@ -763,12 +768,13 @@ H1_RAM_DSP void fx_chorus_job(void)
     f32 ph = ch_lfo_ph, amt = ch_amt_s, cs = ch_ctr_s, ds = ch_dep_s;
     uint16_t w = ch_w, zc = ch_zeros;
     f32 pk = 0.0f;
-    const Svf cf = ch_flt;
+    const Svf cf = ch_flt, lo = ch_lo;
+    Bq2 lz = ch_lo_z;
     Bq2 b0 = ch_pre, bl = ch_post_l, br = ch_post_r;
     int n;
 
     for (n = 0; n < CTRL; n++) {
-        f32 x = chorus_in[n];
+        f32 x = bq2_hp(&lo, &lz, chorus_in[n]);
         f32 pre, tri, sm, dL, dR, rL, rR, wl, wr;
         int16_t packed;
 
@@ -812,7 +818,8 @@ H1_RAM_DSP void fx_chorus_job(void)
         w = (uint16_t)((w + 1u) & CHB_MASK);
     }
 
-    ch_pre = b0; ch_post_l = bl; ch_post_r = br;
+    ch_pre = b0;
+    ch_lo_z = lz; ch_post_l = bl; ch_post_r = br;
     ch_ctr_s = absf(ctr - cs) < 0.001f ? ctr : cs;
     ch_dep_s = absf(dep - ds) < 0.001f ? dep : ds;
     ch_lfo_ph = ph;
