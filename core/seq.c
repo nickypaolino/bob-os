@@ -28,16 +28,16 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
      12  /* SQ_SPD_2   */
 };
 
-/* The kit at switch-on: warehouse techno on X0X's 909 (uniform level 82 across all 8 tracks) */
+/* The kit at switch-on (INIT 1): 909 kit + MOOG BASS + STAB + FM-4BOB + crisp Juno pluck */
 static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
-    {MACH_KICK,      0, 82},                     /* 909 */
-    {MACH_CLAP,      0, 82},                     /* 909 */
-    {MACH_HATS,      0, 82},                     /* 909 CLOSED, chokes T4 */
-    {MACH_HATS,      1, 82},                     /* 909 OPEN */
-    {MACH_BASS,      0, 82},                     /* SAW RAT */
-    {MACH_BASS,     21, 82},                     /* MOOG BASS */
-    {MACH_CYMBAL,    0, 82},                     /* 909 RIDE */
-    {MACH_JUNO,      0, 82},                     /* A68 SYNTH PAD */
+    {MACH_KICK,      0, 82},                     /* T1: 909 KICK */
+    {MACH_CLAP,      0, 82},                     /* T2: 909 CLAP */
+    {MACH_HATS,      0, 82},                     /* T3: 909 CLOSED, chokes T4 */
+    {MACH_HATS,      1, 82},                     /* T4: 909 OPEN */
+    {MACH_BASS,     21, 82},                     /* T5: MOOG BASS (fat, warm, round, smooth decay) */
+    {MACH_STAB,      1, 82},                     /* T6: STAB (DUB-1 SAWS — 20 lightweight stabs) */
+    {MACH_FM,        4, 82},                     /* T7: FM-4BOB (RHODES) */
+    {MACH_JUNO,     11, 76},                     /* T8: JUNO (B24 BRIGHT PLUCK — tamed, musical) */
 };
 
 /* 5-slot atomic pattern pool + compact single-track undo + TB-3PO per-(pat,trk) state */

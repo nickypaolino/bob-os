@@ -87,8 +87,33 @@ int main(void)
     int a, k, i, e;
     h1_init(44118); go(9000);
     CHECK(NALGOS(MACH_BASS) == NB && BV_N == BASS_NVOX, "%d basses", NALGOS(MACH_BASS));
-    CHECK(seq_live_pat(0)->trk[4].inst == MACH_BASS && seq_live_pat(0)->trk[4].algo == 0 && seq_live_pat(0)->trk[5].inst == MACH_BASS &&
-          !strcmp(h1_algo_name(MACH_BASS, seq_live_pat(0)->trk[5].algo), "MOOG BASS"), "a new song: the 303 on T5, MOOG BASS on T6");
+    CHECK(seq_live_pat(0)->trk[4].inst == MACH_BASS &&
+          !strcmp(h1_algo_name(MACH_BASS, seq_live_pat(0)->trk[4].algo), "MOOG BASS") &&
+          seq_live_pat(0)->trk[5].inst == MACH_STAB &&
+          seq_live_pat(0)->trk[6].inst == MACH_FM &&
+          seq_live_pat(0)->trk[7].inst == MACH_JUNO,
+          "INIT 1 kit: MOOG BASS T5, STAB T6, FM-4BOB T7, JUNO T8");
+    /* Verify MOOG BASS K4 DECAY sweeps cleanly: tight pluck @ 10, rolling @ 50, long @ 85, silent within 1.1 s */
+    {
+        double e10, e50, e85, tail50;
+        put(21);
+        T()->strip.src[3] = 10; seq_commit_pat(0); go(3000);
+        nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(12000); keep = 0;
+        e10 = level(1200, 7500);
+        go(45000);
+        T()->strip.src[3] = 50; seq_commit_pat(0); go(3000);
+        nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(35000); keep = 0;
+        e50 = level(1200, 7500);
+        tail50 = level(34000, 44000);
+        go(45000);
+        T()->strip.src[3] = 85; seq_commit_pat(0); go(3000);
+        nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(35000); keep = 0;
+        e85 = level(1200, 7500);
+        printf("  MOOG DECAY check: K4=10 -> %.1f dB, K4=50 -> %.1f dB, K4=85 -> %.1f dB, tail50 -> %.1f dB\n", e10, e50, e85, tail50);
+        CHECK(e50 > e10 + 2.0 && e85 > e50 + 2.0 && tail50 < e50 - 20.0,
+              "MOOG BASS DECAY sweeps cleanly (10=%.1f, 50=%.1f, 85=%.1f, tail50=%.1f)", e10, e50, e85, tail50);
+        go(45000);
+    }
     for (i = 0; i < NB; i++) for (k = 0; k < i; k++) CHECK(strcmp(h1_algo_name(MACH_BASS, i), h1_algo_name(MACH_BASS, k)), "%s twice", h1_algo_name(MACH_BASS, i));
     for (a = 0; a < NB; a++) {
         const char *nm = h1_algo_name(MACH_BASS, a);

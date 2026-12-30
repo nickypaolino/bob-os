@@ -75,7 +75,7 @@ int main(void)
     h1_key(WK[0], 1); wait_ms(30); h1_key(WK[0], 0); wait_ms(60);
     key(BK[2]); h1_key(WK[0], 1); wait_ms(30); h1_key(WK[0], 0); wait_ms(20);
     { int v, open = 0; wait_ms(120); for (v = 0; v < NVOICE; v++) open += voices[v].stage && (voices[v].trk & 7u) == 3u; CHECK(!open, "the closed hat cuts the open one"); }
-    key(BK[6]); parade(MACH_CYMBAL, 10, "SIZZLE");
+    key(BK[6]); swap(-6); parade(MACH_CYMBAL, 10, "SIZZLE");
     /* 5 toms and percussion, on T7 */
     swap(1); parade(MACH_TOM, 8, "SIMMONS");
     swap(1); parade(MACH_PERC, 13, "NOISE ZAP");
@@ -86,8 +86,10 @@ int main(void)
     turn(H1_ENC_K4, 100); CHECK(tr()->strip.amp[3] == 100, "K4 is DRIVE (%d)", tr()->strip.amp[3]);
     for (i = 0; i < 7; i++) { CHECK(tr()->strip.amp[2] == i && hit(WK[0]) > 0.03, "TYPE %d is heard (%d, %.3f)", i, tr()->strip.amp[2], pk); if (i < 6) turn(H1_ENC_K3, 1); }
     btn(H1_BTN_HOME); swap(0); turn(H1_ENC_ALGO, 1); turn(H1_ENC_ALGO, -1); CHECK(tr()->strip.amp[3] == 0, "ALGORITHM away and back: clean again");
-    /* 7 the 303 */
-    key(BK[4]); CHECK(is(MACH_BASS, "303 SAW RAT") && hit(WK[0]) > 0.02, "BK5 is the 303");
+    /* 7 the 303 (INIT 1 starts T5 on MOOG BASS, scroll back to 303 SAW RAT) */
+    key(BK[4]); CHECK(is(MACH_BASS, "MOOG BASS") && hit(WK[0]) > 0.02, "BK5 is MOOG BASS");
+    turn(H1_ENC_ALGO, -21);
+    CHECK(is(MACH_BASS, "303 SAW RAT") && hit(WK[0]) > 0.02, "BK5 scrolled to 303 SAW RAT");
     h1_key(WK[0], 1); wait_ms(200); a = loud(); turn(H1_ENC_K1, 40); wait_ms(100); CHECK(tr()->strip.src[0] > 70, "K1 is CUTOFF"); h1_key(WK[0], 0); turn(H1_ENC_K1, -40);
     h1_button(H1_BTN_EDIT, 1); wait_ms(40); a = hit(WK[0]); h1_button(H1_BTN_EDIT, 0); wait_ms(100); b = hit(WK[0]);
     CHECK(a > b && ui_seq_mode() == UISQ_NONE, "EDIT held: an accent (%.3f against %.3f), and stays on HOME", a, b);
@@ -110,7 +112,7 @@ int main(void)
     CHECK(ui_page() == PG_RESET && opt[OPT_MAXVOL] == 3, "RST says MAX VOL 70%%");
     btn(H1_BTN_HOME); h1_button(H1_BTN_GLO, 1); wait_ms(60); { int was = ui_perf_on(); btn(H1_BTN_EDIT); CHECK(ui_perf_on() != was && strncmp(h1_toast_now(), "PERF", 4), "GLO + EDIT turns PERF, no toast (%s)", h1_toast_now()); } h1_button(H1_BTN_GLO, 0); wait_ms(60);
     for (i = 0; i < 8; i++) { key(BK[i]); CHECK(hit(WK[0]) > 0.005, "BK%d, W1 is heard (%.4f)", i + 1, pk); }
-    CHECK(is(MACH_JUNO, "A68 SYNTH PAD"), "BK8 is the JUNO");
+    CHECK(is(MACH_JUNO, "B24 BRIGHT PLUCK"), "BK8 is the JUNO");
     for (i = 0; i < 4; i++) h1_key(WK[2 * i], 1);
     wait_ms(500); { int v, n = 0; for (v = 0; v < NVOICE; v++) n += voices[v].stage && voices[v].stage != 4 && PART_INST(voices[v].part) == MACH_JUNO; CHECK(n == 4, "four notes (%d)", n); }
     for (i = 0; i < 4; i++) h1_key(WK[2 * i], 0);

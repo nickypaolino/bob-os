@@ -93,7 +93,7 @@ static const fmini_panel_t BOBOS_PANEL[13] = {
     {{34,  8, 12, 0, 72, 60,   0}, {12, 77, 118, 65},   0},   /* DUB SUB: warm clean dub sub */
     {{36, 13,  0, 0, 65,  0,   0}, { 0, 79,  90, 61},   0},   /* SUB SINE: pure sine sub */
     {{44, 42, 50, 0, 70, 30,   0}, { 0, 75,  55, 64},   0},   /* RUBBER SUB: clean bouncy sub */
-    {{28, 18, 40, 0, 68, 22,   0}, { 0, 78,  82, 58},   0},   /* MOOG BASS: fat, warm, round Minimoog ladder (DRIVE=0) */
+    {{28, 18, 40, 0, 68, 22,   0}, { 0, 68,  46, 50},   0},   /* MOOG BASS: fat, warm, round Minimoog ladder (smooth DECAY sweep, DRIVE=0) */
     {{36, 30, 46, 0, 84, 32,   0}, { 0, 80, 114, 66},   0},   /* MINI BASS: clean 3-osc classic Mini */
     {{32, 58, 78, 0, 72, 30,   0}, { 0, 82,  76, 52},   0},   /* WONDER BASS: snappy vocal Stevie-Wonder funk envelope */
     {{56, 34, 24, 0, 72, 60,   0}, { 9, 75, 115, 62}, 127},   /* FUZZ BASS: full fuzz grit */
@@ -138,10 +138,27 @@ SMALL void fm_bv_open(void *s, int n)
 }
 __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
 {
-    const int n = t->pre, k = kpar(n, i), x = kval(n, i, v);
+    const int n = t->pre, k = kpar(n, i);
+    int x = kval(n, i, v);
+#if !BV_EXACT
+    /* Musical DECAY window for MOOG BASS (36..96 = 30 ms pluck .. 1.8 s tail; hits exact default 68 at K4=54!) */
+    if (n == 4 && k == P_DEC) x = 36 + (int)(clampf(v, 0.0f, 1.0f) * 60.0f + 0.5f);
+#endif
     t->k[i] = v;
     t->p[k] = (int16_t)x;
-    if (k == P_DEC) t->p[P_E4] = (int16_t)iclamp(own(n, P_E4) + x - own(n, P_DEC), 0, 127);
+    if (k == P_DEC)
+        t->p[P_E4] = (int16_t)iclamp(own(n, P_E4) + x - own(n, P_DEC), 0, 127);
+#if !BV_EXACT
+    if (n == 4 && (k == P_DEC || k == P_SUS || k == P_REL) && t->k[3] >= 0.0f) {
+        f32 dv = t->k[3], def_d = (f32)fm_bv_def(n, 3) * 0.01f;
+        if (t->k[4] < 0.0f || absf(t->k[4] - (f32)fm_bv_def(n, 4) * 0.01f) < 0.015f) {
+            int s_def = own(n, P_SUS);
+            t->p[P_SUS] = (int16_t)(dv < def_d - 0.04f ? iclamp((int)((f32)s_def * (dv / def_d) + 0.5f), 4, s_def) : s_def);
+        }
+        if (t->k[5] < 0.0f || absf(t->k[5] - (f32)fm_bv_def(n, 5) * 0.01f) < 0.015f)
+            t->p[P_REL] = (int16_t)(absf(dv - def_d) <= 0.04f ? own(n, P_REL) : iclamp((int)t->p[P_DEC] - 18, 30, 82));
+    }
+#endif
     if (k == P_DET) t->eff[0].p[FG_DC2L] = (uint8_t)x;
 }
 /* before a note and before every block, core 0 */

@@ -81,3 +81,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## M11: STAB Lightweight Chord Engines (`core/mach_stab.c`, `core/stab_pcm.h`)
+- **DUBWISE** (`aviron3/fm-1`, `firmware/src/eng_stab.c`, GPL-3.0-only) — fixed-point Q15 alternating saw/square chord oscillators & cascaded integer TPT SVF (`DUBWISE HALF`, `DUBWISE WIDE`, `DUBWISE RAVE`).
+- **DUB-1** (`sbegueria/fm1-dub`, `firmware/src/dsp/amb.c`, GPL-3.0-only) — mono TPT SVF + 160 Hz dub HPF chord voices (`DUB-1 SAWS`, `DUB-1 NOISE`, `DUB-1 PAD`, `DUB-1 RAVE`, `DUB-1 WHEEL`, `DUB-1 ORGAN`, `DUB-1 UKG`).
+- **Chordism** (`charlesvestal/fm1-chordism`, `app/dsp/chd.c`, MIT) — branchless wavefolder (`WAVEFOLD DUB`, `WAVEFOLD BRS`) & Chebyshev harmonic recurrence (`CHEBYSHEV PAD`).
+- **dubengine** (`marwanfarha/dubengine`, `firmware/src/dsp/amb.c`, GPL-3.0-only) — `FM_ALG2` 2-op FM with 2-sample feedback (`DUB-1 FM KEYS`, `FM RAVE`, `FM HORN`).
+- **DUBPLATE** (`KyleWerle/DUBPLATE`, GPL-3.0-only) — single-layer detuned tri-saw dark chord (`DUBPLATE DARK`).
+- **RAVE 93** (`RossFader93/rave93`, GPL-3.0-only) — pitched 1-shot ADPCM chord pattern (`RAVE93 ADPCM`, `UKG ADPCM`, `M1 ORGAN WT`).

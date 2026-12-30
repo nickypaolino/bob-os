@@ -111,7 +111,7 @@ void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }
 /* Non-303 basses (FMini-1 0..12, Bigorna 13..16, Mini-Tone 17..20): whose state it is, and per-preset level */
 static const DrumAlgo bv_mark = {.name = "BVOX", .gain = 1.0f};
 static const f32 BG[BV_N] H1_HOT = {
-    1.66f, 1.58f, 1.41f, 1.89f, 1.28f, 1.27f, 2.75f, 1.53f, 2.91f, 2.51f, 3.15f, 1.38f, 1.66f,
+    1.66f, 1.58f, 1.41f, 1.89f, 1.40f, 1.27f, 2.75f, 1.53f, 2.91f, 2.51f, 3.15f, 1.38f, 1.66f,
     5.27f, 4.80f, 6.31f, 5.77f, 3.58f, 3.90f, 1.74f, 3.69f,
 };
 int bass_core0(int t, int algo)
