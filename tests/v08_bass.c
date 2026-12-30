@@ -93,7 +93,22 @@ int main(void)
           seq_live_pat(0)->trk[6].inst == MACH_FM &&
           seq_live_pat(0)->trk[7].inst == MACH_JUNO,
           "INIT 1 kit: MOOG BASS T5, STAB T6, FM-4BOB T7, JUNO T8");
-    /* Verify MOOG BASS K4 DECAY sweeps cleanly: tight pluck @ 10, rolling @ 50, long @ 85, silent within 1.1 s */
+    {   /* DECAY from 0 to 100: a longer DECAY never ends the note sooner, and no click of the knob makes its end jump */
+        int kk, last = 0, back = 0, jump = 0;
+        put(21);
+        for (kk = 0; kk <= 100; kk++) {
+            double top = 0; int end = 0;
+            T()->strip.src[3] = (uint8_t)kk; seq_commit_pat(0); go(1500);
+            nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(30000); keep = 0;
+            for (i = 6000; i < 9000; i++) top = fmax(top, fabs(X[i]));
+            for (i = 9000; i < nx; i++) if (fabs(X[i]) > top * 0.03) end = i - 9000;
+            if (kk) { back += end < last - last / 8 - 300; jump += end > last * 3 / 2 + 900; }
+            last = end;
+        }
+        CHECK(!back && !jump, "MOOG BASS, DECAY 0 to 100: the end of the note comes sooner %d times, jumps %d times", back, jump);
+        T()->strip.src[3] = (uint8_t)bv_def(4, 3); seq_commit_pat(0); go(45000);
+    }
+    /* Verify MOOG BASS K4 DECAY sweeps cleanly: tight pluck @ 10, rolling @ 50, long @ 85 (the note stays: little louder), silent within 1.1 s */
     {
         double e10, e50, e85, tail50;
         put(21);
@@ -110,7 +125,7 @@ int main(void)
         nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(35000); keep = 0;
         e85 = level(1200, 7500);
         printf("  MOOG DECAY check: K4=10 -> %.1f dB, K4=50 -> %.1f dB, K4=85 -> %.1f dB, tail50 -> %.1f dB\n", e10, e50, e85, tail50);
-        CHECK(e50 > e10 + 2.0 && e85 > e50 + 2.0 && tail50 < e50 - 20.0,
+        CHECK(e50 > e10 + 2.0 && e85 > e50 + 0.4 && tail50 < e50 - 20.0,
               "MOOG BASS DECAY sweeps cleanly (10=%.1f, 50=%.1f, 85=%.1f, tail50=%.1f)", e10, e50, e85, tail50);
         go(45000);
     }

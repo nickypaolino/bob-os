@@ -93,7 +93,7 @@ static const fmini_panel_t BOBOS_PANEL[13] = {
     {{34,  8, 12, 0, 72, 60,   0}, {12, 77, 118, 65},   0},   /* DUB SUB: warm clean dub sub */
     {{36, 13,  0, 0, 65,  0,   0}, { 0, 79,  90, 61},   0},   /* SUB SINE: pure sine sub */
     {{44, 42, 50, 0, 70, 30,   0}, { 0, 75,  55, 64},   0},   /* RUBBER SUB: clean bouncy sub */
-    {{28, 18, 40, 0, 68, 22,   0}, { 0, 68,  46, 50},   0},   /* MOOG BASS: fat, warm, round Minimoog ladder (smooth DECAY sweep, DRIVE=0) */
+    {{36,  0, 14, 0, 80, 70,   0}, { 4, 84, 100, 54},  45},   /* MOOG BASS: warm, driven, the note stays (Nick chose it by ear, 2026-12-30) */
     {{36, 30, 46, 0, 84, 32,   0}, { 0, 80, 114, 66},   0},   /* MINI BASS: clean 3-osc classic Mini */
     {{32, 58, 78, 0, 72, 30,   0}, { 0, 82,  76, 52},   0},   /* WONDER BASS: snappy vocal Stevie-Wonder funk envelope */
     {{56, 34, 24, 0, 72, 60,   0}, { 9, 75, 115, 62}, 127},   /* FUZZ BASS: full fuzz grit */
@@ -141,8 +141,11 @@ __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
     const int n = t->pre, k = kpar(n, i);
     int x = kval(n, i, v);
 #if !BV_EXACT
-    /* Musical DECAY window for MOOG BASS (36..96 = 30 ms pluck .. 1.8 s tail; hits exact default 68 at K4=54!) */
-    if (n == 4 && k == P_DEC) x = 36 + (int)(clampf(v, 0.0f, 1.0f) * 60.0f + 0.5f);
+    if (n == 4 && k == P_DEC) {                  /* MOOG BASS: DECAY from a 30 ms pluck (36) over the patch's own to 104 */
+        const f32 d = (f32)fm_bv_def(n, 3) * 0.01f, w = clampf(v, 0.0f, 1.0f);
+        const int o = own(n, P_DEC);
+        x = w <= d ? 36 + (int)((f32)(o - 36) * (w / d) + 0.5f) : o + (int)((f32)(104 - o) * ((w - d) / (1.0f - d)) + 0.5f);
+    }
 #endif
     t->k[i] = v;
     t->p[k] = (int16_t)x;
@@ -152,8 +155,8 @@ __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
     if (n == 4 && (k == P_DEC || k == P_SUS || k == P_REL) && t->k[3] >= 0.0f) {    /* DECAY moves the middle of SUS and REL, their ends stay */
         const f32 dv = t->k[3], def_d = (f32)fm_bv_def(n, 3) * 0.01f;
         const int so = own(n, P_SUS), ro = own(n, P_REL);
-        const int sl = dv < def_d - 0.04f ? iclamp((int)((f32)so * (dv / def_d) + 0.5f), 4, so) : so;
-        const int rl = absf(dv - def_d) <= 0.04f ? ro : iclamp((int)t->p[P_DEC] - 18, 30, 82);
+        const int sl = dv < def_d ? iclamp((int)((f32)so * (dv / def_d) + 0.5f), 4, so) : so;
+        const int rl = iclamp(ro + (int)t->p[P_DEC] - own(n, P_DEC), 30, 82);
         t->p[P_SUS] = (int16_t)kval_o(n, 4, t->k[4] < 0.0f ? (f32)fm_bv_def(n, 4) * 0.01f : t->k[4], sl);
         t->p[P_REL] = (int16_t)kval_o(n, 5, t->k[5] < 0.0f ? (f32)fm_bv_def(n, 5) * 0.01f : t->k[5], rl);
     }
