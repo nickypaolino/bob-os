@@ -348,8 +348,8 @@ APART H1_RAM_DSP int juno_done(int slot)
     v = &jv[s];
     return v->adsr.stage == FM106_ENV_IDLE && !v->gate && v->vca_slew <= 10;
 }
-#include "juno_trim.h"
-APART H1_RAM_DSP f32 juno_trim(int p) { return p >= 0 && p < JUNO_NPATCH ? exp2fx((f32)JUNO_TRIM[juno_raw(p)] * (1.0f / 12.0f)) : 1.0f; }
+#include "cal.h"
+APART H1_RAM_DSP f32 juno_trim(int p) { return p >= 0 && p < JUNO_NPATCH ? cal_lin(cal_tab[CAL_AT_JUNO + p]) : 1.0f; }
 f32 juno_level(int slot)
 {
     uint8_t s = (uint32_t)slot < NVOICE ? jv_slot[slot] : 0xFFu;

@@ -221,7 +221,10 @@ int main(int argc, char **argv)
 
     /* Sprint 17B: Switching between extreme-trim Juno patches while a chord rings never causes a loudness blast! */
     {
-        double pk_lo_to_hi = 0.0, pk_hi_to_lo = 0.0;
+        double pk_lo_to_hi = 0.0, pk_hi_to_lo = 0.0, alone = 0.0;
+        for (t = 0; t < 2; t++) {                /* each one alone first: the measure */
+            setup(4, t ? 1 : 26); on(4, 60); on(4, 64); on(4, 67); go(400); alone = fmax(alone, pk); off(4, 60); off(4, 64); off(4, 67); go(3000);
+        }
         /* Patch 12 (raw 17 -> trim +11) vs Patch 1 (raw 1 -> trim -19) = 15 dB trim swing! */
         setup(4, 1);                             /* -9.5 dB trim patch */
         on(4, 60); on(4, 64); on(4, 67);
@@ -237,8 +240,8 @@ int main(int argc, char **argv)
         on(4, 60); on(4, 64); on(4, 67);
         go(400); pk_hi_to_lo = pk;
         off(4, 60); off(4, 64); off(4, 67);
-        CHECK(pk_lo_to_hi < 0.55 && pk_hi_to_lo < 0.55,
-              "S17B: cross-trim Juno chord preset switch never blasts (both < 0.55)");
+        CHECK(pk_lo_to_hi < alone * 1.12 && pk_hi_to_lo < alone * 1.12,
+              "S17B: a JUNO preset switch under a chord is at most 1 dB over the louder one alone");
     }
 
     printf("v08_juno: %d passed, %d failed\n", checks - fails, fails);

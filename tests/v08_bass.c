@@ -131,7 +131,7 @@ int main(void)
             }
         }
         if (a < BASS_N303) r303 += r / BASS_N303;
-        else CHECK(r > r303 - 14.0 && r < r303 + 8.0 && p < -2.5, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
+        else CHECK(r > r303 - 14.0 && r < r303 + 8.0 && p < -1.0, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
         printf("  %-13s to the ear %.1f dB, peak %.1f\n", nm, r, p);
         go(60000);                               /* (MINI REESE rings for two seconds) */
         CHECK(h1_silent(), "%s ends", nm);

@@ -28,7 +28,9 @@
 #define ECHO_INV_D  (1.0f / 6.0f)
 /* Balanced bus calibration: full headroom for multi-track SEQ sums AND single HOME notes with zero mud/clip */
 #define ECHO_FEED   1.65f
-#define ECHO_RET    1.05f
+#ifndef ECHO_RET
+#define ECHO_RET    0.74f      /* a send at 50 lifts a part by 2 dB at most, at 100 by 5 (tools/loud) */
+#endif
 
 /* Shared .c1_text curves (once each in SRAM, zero Flash calls from Core 2) */
 static __attribute__((noinline)) H1_RAM_DSP f32 ec_sat(f32 x)  { return softclip(x); }

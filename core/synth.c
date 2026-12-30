@@ -8,6 +8,7 @@
  *    with FREE/TRIG/ONE-SHOT modes) running in zero-wait .c1_text with Core-0 ADPCM/SCW prefetch.
  *  - Preserves V07's split dry-drum bus (sc_dl/sc_dr), Punch-In FX, 10-ch USB audio stems, and 1-CTRL-block lookahead limiter. */
 #include "internal.h"
+#include "cal.h"
 #include "dsp.h"
 #include "seq.h"
 #include "drums.h"
@@ -80,7 +81,7 @@ static uint8_t v_lk_ok[NVOICE];
 static uint8_t poly_pan_idx[NTRK];
 static f32 vout[NVOICE][CTRL];                   /* what each voice made */
 static f32 sc_rumble_amt;
-static f32 inst_gain[NINST];                     /* SRAM cache of insts[i]->gain: zero Core-2 XIP Flash reads in voice_mix */
+static f32 v_cal[NVOICE];                        /* the voice's calibration (cal.h), read at its note-on on core 0 */
 void eng_rumble_set(f32 amt) { sc_rumble_amt = clampf(amt, 0.0f, 1.0f); }
 static f32 jg[NTRK];                             /* a JUNO track's LEVEL, smoothed; its sends */
 static uint8_t jg_ok[NTRK];
@@ -1086,6 +1087,7 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
     v->declick = was != 0.0f && !cont;
     v->part = (uint8_t)part;
     v->sample = (uint8_t)sample;
+    v_cal[v->idx] = H1_FAR(cal_of)(inst, sample);
     v->seq = (uint8_t)seq;
     v->trk = vt;
     if (beside) v->flags2 |= VH_HAND;
@@ -2127,7 +2129,7 @@ SMALL f32 eng_sc_gr(void) { return sc.amount > 0.0f ? fx_sc_gr() : 1.0f; }
 #ifdef H1_FUZZ
 f32 *eng_test_voice(int i) { return vout[i]; }     /* (tests/v08_drums.c) */
 int eng_test_cut(int i) { return sq_drum_cut[i]; } /* (tests/v08_guard.c) */
-f32 eng_test_lim_g(void);                          /* (tests/v08_cal_probe.c) */
+f32 eng_test_lim_g(void);                          /* (tools/loud.c) */
 #endif
 static Blk vblk[NVOICE];
 static int (*c2_run)(void (*fn)(uint32_t), uint32_t arg);
@@ -2426,6 +2428,27 @@ static __attribute__((noinline)) H1_RAM_DSP void mix_voice(f32 *x, MixV *m, Voic
         o->pk = pk;
     }
 }
+/* RESO: the strip goes down by (1 + 1.05 r)(1 + 0.35 r), a 24 dB low pass by (1 + 0.55 r)^2 (1 + 0.35 r), so that the peak never
+ * runs into its curve. Given back here, after it (level only), as far as the filter is open: near the sound the peak itself
+ * makes up for it (measured, 7 sounds, CUTOFF 0..100). A band pass keeps its loudness as it is */
+H1_INL f32 reso_up(const VJob *j, f32 env)
+{
+    const f32 r = j->flt_reso;
+    f32 c, w, a;
+    if (r <= 0.01f || j->drum == 3u) return 1.0f;
+    c = fit_cut(j->cut_q, clampf(j->flt_cut + j->flt_env_amt * env * 0.65f, 0.0f, 1.0f));
+    w = j->flt_type == FLT_LP2 ? (c - 0.5f) * 2.0f : j->flt_type == FLT_LP4 ? (c - 0.68f) * 3.125f : j->flt_type == FLT_HP2 ? (0.35f - c) * 5.0f : 0.0f;
+    if (j->flt_type == FLT_DJ) {                 /* two filters around the middle, mixed in over a twentieth of the knob */
+        const f32 wet = minf(absf(c - 0.5f) * 20.0f, 1.0f);
+        w = c < 0.5f ? (2.0f * c - 0.5f) * 2.0f : (0.35f - (c - 0.5f) * 2.0f) * 5.0f;
+        if (w <= 0.0f) return 1.0f;
+        a = 1.0f / ((1.0f + 1.05f * r) * (1.0f + 0.35f * r));
+        return 1.0f + minf(w, 1.0f) * (1.0f / (1.0f - wet + wet * a) - 1.0f);
+    }
+    if (w <= 0.0f) return 1.0f;
+    a = j->flt_type == FLT_LP4 ? (1.0f + 0.55f * r) * (1.0f + 0.55f * r) : 1.0f + 1.05f * r;
+    return 1.0f + minf(w, 1.0f) * (a * (1.0f + 0.35f * r) - 1.0f);
+}
 /* v_gain_ok[] is only read here (voice_out sets it): it says a voice is new until core 0 has added it up */
 static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
 {
@@ -2437,7 +2460,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
     f32 g, g0, g1, pan, ang, pl, pr, tail;
     MixV m;
 
-    g = inst_gain[PART_INST(v->part)] * r->vol_mod * v->vamp * vol_gain(st_->level);
+    g = v_cal[i] * r->vol_mod * v->vamp * vol_gain(st_->level) * reso_up(&vj_tab[i], v->env);
     /* Constant-power pan law (exact unity center at pan == 0, smooth volume across L..R!) */
     pan = clampf(v->pan + r->pan_mod + (f32)st_->pan * (1.0f / 50.0f), -1.0f, 1.0f);
     ang = (pan + 1.0f) * 0.125f;
@@ -2852,7 +2875,7 @@ static __attribute__((noinline)) H1_RAM_DSP void tail_sends(const TailJob *j)
         const SeqTrack *st_ = &j->tp->trk[t];
         if (!(j->act >> i & 1u) || vj_tab[i].drum == 3u) continue;
         if (sc_rumble_amt > 0.0f && t == 0) {    /* RUMBLE is always made from T1, before its fader */
-            const f32 key = inst_gain[PART_INST(v->part)] * v->vamp;
+            const f32 key = v_cal[i] * v->vamp;
             if (key > 0.0f) add_x(sck, vout[i], key);
         }
         if (ec_open) {
@@ -3452,14 +3475,14 @@ void eng_test_raw_tap(void (*fn)(const f32 *l, const f32 *r, int n)) { raw_tap_f
 H1_INL f32 limit(f32 x)
 {
     f32 a = absf(x);
-    if (!(a > 0.90f))
-        return a <= 0.90f ? x : 0.0f;
-    a = 0.90f + 0.10f * softclip((a - 0.90f) * 10.0f);
+    if (!(a > 0.90f / MIX_UP))
+        return a <= 0.90f / MIX_UP ? x : 0.0f;
+    a = (0.90f + 0.10f * softclip((a * MIX_UP - 0.90f) * 10.0f)) * (1.0f / MIX_UP);
     return x < 0.0f ? -a : a;
 }
 
 static uint8_t gap;                              /* h1_render ran out of time: silence since */
-#define LIM_T 0.88f
+#define LIM_T (0.88f / MIX_UP)
 #define LIM_REL 0.024f
 static f32 lim_g = 1.0f, lim_need = 1.0f;
 static uint8_t lim_clr;
@@ -3592,8 +3615,8 @@ __attribute__((noinline)) H1_RAM_DSP void eng_render(int32_t *lr, uint32_t n)
             if (L[pos + i] != L[pos + i] || R[pos + i] != R[pos + i])
                 h1_fuzz_nan++;
 #endif
-            lr[0] = (int32_t)(limit(L[pos + i]) * 8220835.0f);
-            lr[1] = (int32_t)(limit(R[pos + i]) * 8220835.0f);
+            lr[0] = (int32_t)(limit(L[pos + i]) * (8220835.0f * MIX_UP));
+            lr[1] = (int32_t)(limit(R[pos + i]) * (8220835.0f * MIX_UP));
             lr += 2;
         }
         pos += take;
@@ -3652,7 +3675,6 @@ SMALL void eng_init(uint32_t sample_rate)
         uint32_t k;
         for (k = 0; k < sizeof trun; k++) p[k] = 0;
     }
-    for (i = 0; i < NINST; i++) inst_gain[i] = insts[i]->gain;
     dr_init();
     juno_init(SR);
     syn_init();

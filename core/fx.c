@@ -34,7 +34,7 @@ static uint16_t rmb_zeros;                       /* ticks in a row that left onl
 
 
 /* ---- 5. Master GLUE (RMS Comp + SC HPF + Monotonic Warmth, parallel wet) + Master DC --- */
-static f32 glue_rms, glue_gr = 1.0f, glue_amt_s, glue_in_env;
+static f32 glue_rms, glue_gr = 1.0f, glue_amt_s, glue_in_env, glue_avg = 1.0f, glue_mk = 1.0f;
 static f32 glue_ka, glue_kr_fast, glue_kr_slow;
 static f32 glue_hp_l[2], glue_hp_r[2], glue_hp_k;
 static uint8_t glue_hpf_c = 0xFFu;
@@ -321,7 +321,7 @@ SMALL void fx_init(f32 sr)
 
     /* Master GLUE + SC HPF + Master DC blocker */
     glue_rms = 0.0f;
-    glue_gr = 1.0f;
+    glue_gr = glue_avg = glue_mk = 1.0f;
     glue_amt_s = 0.0f;
     glue_in_env = 0.0f;
     glue_hp_l[0] = glue_hp_l[1] = glue_hp_r[0] = glue_hp_r[1] = glue_hp_k = 0.0f;
@@ -587,9 +587,12 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
                 slope = 0.50f + 0.25f * amt_s;       /* 2:1 -> 4:1 ratio */
                 g_tgt = (env > thr && thr > 0.01f) ? exp2fx(-slope * log2fx(env / thr)) : 1.0f;
                 gr += (g_tgt - gr) * 0.26f;
+                /* makeup: one over the slow average of the reduction (0.76 s), so GLUE keeps the loudness and not the peaks; in silence it goes back to 1, four times slower */
+                glue_avg += (gr - glue_avg) * (rms > 1.0e-5f ? 0.00024f : 0.00006f);
+                if ((n & 31) == 0) glue_mk = 1.0f / maxf(glue_avg, 0.25f);
             }
             /* Parallel dry/wet crossfade + GR-linked auto-makeup (zero blind volume boost when GR == 0 dB!) */
-            mk = 1.0f + (1.0f - gr) * (0.48f + 0.34f * amt_s);
+            mk = glue_mk;
             wk = 0.07f * amt_s;
             wl = xl * gr * mk;
             wr = xr * gr * mk;
@@ -610,7 +613,7 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
         glue_gr = gr;
         if (tgt <= 0.0f && glue_amt_s < 0.0005f) {
             glue_amt_s = 0.0f;
-            glue_gr = 1.0f;
+            glue_gr = glue_avg = glue_mk = 1.0f;
             glue_hp_l[0] = glue_hp_l[1] = glue_hp_r[0] = glue_hp_r[1] = 0.0f;
         }
     } else {
@@ -619,7 +622,7 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
             if (am > in_pk) in_pk = am;
         }
         glue_amt_s = 0.0f;
-        glue_gr = 1.0f;
+        glue_gr = glue_avg = glue_mk = 1.0f;
         glue_hp_l[0] = glue_hp_l[1] = glue_hp_r[0] = glue_hp_r[1] = 0.0f;
     }
     {

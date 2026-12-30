@@ -515,9 +515,9 @@ int main(void)
                             mi, al, h1_algo_name(mi, al), t40_held, t40_tap);
                     bad_t40++;
                 }
-                /* their gains are set by loudness, each kind at its own: the peaks only have to be sane */
+                /* their gains are set by loudness, each kind at its own: the peaks only have to stay under the limiter (tools/loud.c looks after the levels) */
                 const float lo = 0.02f;
-                if (pk_held < lo || pk_held > 0.65f || pk_tap < lo) {
+                if (pk_held < lo || pk_held > 0.89f || pk_tap < lo) {
                     fprintf(stderr, "  Level out of band mach=%d algo=%d (%s): pk=%.4f (%.1f dB)\n",
                             mi, al, h1_algo_name(mi, al), pk_held, 20.0f * log10f(pk_held + 1e-9f));
                     bad_lvl++;

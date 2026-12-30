@@ -105,6 +105,8 @@ static const DrumAlgo PERC[] = {
 };
 #define N(a) (uint8_t)(sizeof(a) / sizeof(a[0]))
 const DrumAlgo *const dr_bank[DR_NENG] = {KICK, SNARE, CLAP, HATS, CYMBAL, TOM, PERC};
+#include "cal.h"
+_Static_assert(N(KICK) == CAL_NR_KICK && N(SNARE) == CAL_NR_SNARE && N(CLAP) == CAL_NR_CLAP && N(HATS) == CAL_NR_HATS && N(CYMBAL) == CAL_NR_CYMBAL && N(TOM) == CAL_NR_TOM && N(PERC) == CAL_NR_PERC, "a new drum: run tools/loud gen");
 const uint8_t dr_count[DR_NENG] = {N(KICK), N(SNARE), N(CLAP), N(HATS), N(CYMBAL), N(TOM), N(PERC)};
 _Static_assert(N(PERC) <= NALGO, "a bank is NALGO at most");
 

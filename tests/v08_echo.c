@@ -77,6 +77,7 @@ typedef struct {
     int nans;
 } EchoStats;
 
+static int playing;                              /* 1: with the sequencer running (no steps); stopped, the echo ends by itself */
 static EchoStats run_echo_mode(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_t k1, uint8_t k2, uint8_t k3,
                                uint8_t send, int total_ms)
 {
@@ -111,6 +112,7 @@ static EchoStats run_echo_mode(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_
     cw->echo_wow_pp = k3;
     seq_chain_commit();
 
+    if (playing) { static int32_t w[256 * 2]; seq_play(1); render_n(w, 256); }
     /* Trigger short chord stab on T7 (idx 6) */
     eng_post_sq(1, 0, 6, 48, 110);
     render_n(pcm, n_hit);
@@ -274,7 +276,7 @@ int main(int argc, char **argv)
 
     /* 3. Engine A self-oscillation (FB = 115%) & Engine B REPEAT HOLD (REP = 95%) stability over 3.5 s */
     {
-        EchoStats osc    = run_echo_mode(ECHO_RE_TAPE, 1, 22, 115, 72, 35, 90, 3500);
+        EchoStats osc    = (playing = 1, run_echo_mode(ECHO_RE_TAPE, 1, 22, 115, 72, 35, 90, 3500));
         EchoStats hold_a = run_echo_mode(ECHO_OBS_ANLG, 1, 25, 95, 75, 18, 90, 3500);
         EchoStats hold_l = run_echo_mode(ECHO_OBS_LOFI, 1, 25, 95, 70, 25, 90, 3500);
         EchoStats hold_r = run_echo_mode(ECHO_OBS_REV,  1, 35, 95, 75, 18, 90, 3500);
@@ -284,11 +286,12 @@ int main(int argc, char **argv)
                hold_a.tail_rms, hold_a.late_rms, hold_a.peak, tame_a.late_rms);
         printf("  HOLD-LOF: tail_rms=%.4f peak=%.4f\n", hold_l.tail_rms, hold_l.peak);
         printf("  HOLD-REV: tail_rms=%.4f peak=%.4f\n", hold_r.tail_rms, hold_r.peak);
-        CHECK(osc.nans == 0 && osc.tail_rms > 0.0045 && osc.peak < 0.995, "RE-201 115% OSC sustains & stays bounded");
-        CHECK(hold_a.nans == 0 && hold_a.tail_rms > 0.0045 && hold_a.peak < 0.995, "Obscura ANLG HOLD sustains & stays bounded");
+        CHECK(osc.nans == 0 && osc.tail_rms > 0.028 * osc.peak && osc.peak < 0.995, "RE-201 115% OSC sustains & stays bounded");
+        CHECK(hold_a.nans == 0 && hold_a.tail_rms > 0.028 * hold_a.peak && hold_a.peak < 0.995, "Obscura ANLG HOLD sustains & stays bounded");
         CHECK(tame_a.late_rms < hold_a.late_rms, "Obscura interactive TONE/DEG throttle tames REPEAT HOLD");
-        CHECK(hold_l.nans == 0 && hold_l.tail_rms > 0.0045 && hold_l.peak < 0.995, "Obscura LOFI HOLD sustains & stays bounded");
-        CHECK(hold_r.nans == 0 && hold_r.tail_rms > 0.0040 && hold_r.peak < 0.995, "Obscura REV HOLD sustains & stays bounded");
+        CHECK(hold_l.nans == 0 && hold_l.tail_rms > 0.028 * hold_l.peak && hold_l.peak < 0.995, "Obscura LOFI HOLD sustains & stays bounded");
+        CHECK(hold_r.nans == 0 && hold_r.tail_rms > 0.025 * hold_r.peak && hold_r.peak < 0.995, "Obscura REV HOLD sustains & stays bounded");
+        playing = 0; seq_play(0);
     }
 
     /* 4. Song v25 persistence of echo_fb > 100 (112) & fx_flags (OBS-REV + FREE) */

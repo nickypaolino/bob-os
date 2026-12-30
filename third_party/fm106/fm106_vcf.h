@@ -161,7 +161,11 @@ static inline void fm106_vcf_init(fm106_vcf_t *f)
     f->inv_den = 1.0f;
     f->fb_scale = 1.0f;
     f->inv_fb_scale = 1.0f;
+#ifdef H1_FUZZ                                   /* bobOS: on the Mac an address differs from run to run; the tests want the same noise */
+    f->noise_seed = 123456789u;
+#else
     f->noise_seed = 123456789u + (uint32_t)((uintptr_t)f * 31u);
+#endif
     f->cached_code = 0xFFFFu;
     f->cached_res = 0xFFu;
     f->cache_valid = 0u;
