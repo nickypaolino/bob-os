@@ -1184,7 +1184,8 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
         }
         if (inst == MACH_STAB) {
             v->vamp = v->vk = 1.0f;              /* dynamic velocity + accent handled inside stab_render() */
-            vside_alloc(v->idx);
+            if (sample == STAB_DUB1_WHEEL) vside_alloc(v->idx);      /* (the only one with a side) */
+            else vside_free(v->idx);
         } else if (inst == MACH_FM) {
             v->vamp = v->vk = 1.0f;              /* dynamic velocity + mod scaling handled inside fm_render() */
             if (H1_FAR(fm_is_chord)(sample) || (sample >= 4 && sample <= 6))

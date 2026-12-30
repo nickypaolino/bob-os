@@ -171,8 +171,8 @@ static const int16_t STAB_IMA_STEP[89] = {
 };
 static const int8_t STAB_IMA_IDX[16] = { -1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8 };
 
-#define STAB_PCM_SLOTS 2u
-#define STAB_PCM_BUF   96u
+#define STAB_PCM_SLOTS 4u                        /* two tracks of two voices */
+#define STAB_PCM_BUF   80u                       /* (up to note 84 a block reads 78) */
 static int16_t stab_pcm_ram[STAB_PCM_SLOTS][STAB_PCM_BUF];
 static uint8_t stab_pcm_cnt;
 
@@ -320,7 +320,7 @@ SMALL static void stab_note(Voice *v, const Blk *b)
 
     for (j = 0; j < 4; j++) {
         v->ph[j]     = is_org ? 0.0f : fractf(0.13f + 0.21f * (f32)j);
-        v->s[10 + j] = is_org ? 0.0f : fractf(0.53f + 0.19f * (f32)j);
+        v->s[10 + j] = (is_org || (STAB_CORE[mode] & 15u) == SC_DUBWISE) ? 0.0f : fractf(0.53f + 0.19f * (f32)j);     /* (DUBWISE: its filters' memory; flt_s is the track filter's) */
         v->q[j]      = is_org ? 0u : ((uint32_t)j * 0x51EB851Fu);
         v->flt_s[j]  = 0.0f;
     }
@@ -611,15 +611,15 @@ static SMALL __attribute__((noinline)) H1_RAM_DSP void st_dubwise(Voice *v, f32 
         v->q[j] = st_saw_i_run(s, n, v->q[j], inc, 0);
     }
     for (i = 0; i < n; i++) s[i] >>= 3;
-    st_tsvf_run(s, n, gi, 6800, &v->flt_s[0]);
-    st_tsvf_run(s, n, gi, 7800 - (int32_t)(res_k * 7000.0f), &v->flt_s[2]);
+    st_tsvf_run(s, n, gi, 6800, &v->s[10]);
+    st_tsvf_run(s, n, gi, 7800 - (int32_t)(res_k * 7000.0f), &v->s[12]);
     for (i = 0; i < n; i++) out[i] = (f32)s[i];
     st_drv_run(out, amp, n, (1.0f + drv_k * v->s[15]) * (1.0f / 26000.0f), (v->s[16] / (1.0f + drv_k * 0.25f)) * v->s[8] * 1.18f, 0);
 }
 /* ADPCM one-shots, prefetched by core 0 */
 static SMALL __attribute__((noinline)) H1_RAM_DSP void st_pcm(Voice *v, f32 *out, int n)
 {
-    const int16_t *pcm = stab_pcm_ram[(v->u[1] >> 8) & 1u];
+    const int16_t *pcm = stab_pcm_ram[(v->u[1] >> 8) & 3u];
     uint32_t at = (uint32_t)v->s[15];
     f32 *e = out + n;
     while (out < e) {
