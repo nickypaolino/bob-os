@@ -547,13 +547,13 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
             rms += (p - rms) * (p > rms ? ka : kr);
             if (rms < 1.0e-12f) rms = 0.0f;
 
-            if ((n & 3) == 0) {
+            if ((n & 7) == 0) {
                 env = sqrtfx(rms);
-                /* Calibrated for balanced BS.1770 mix bus (-16..-13 LUFS) */
+                /* Calibrated for balanced BS.1770 mix bus (-16..-13 LUFS); /8 rate (0.18 ms) halves sqrt/div/log2/exp2! */
                 thr = 0.28f - 0.20f * glue_amt_s;
                 slope = 0.50f + 0.25f * glue_amt_s;       /* 2:1 -> 4:1 ratio */
                 g_tgt = (env > thr && thr > 0.01f) ? exp2fx(-slope * log2fx(env / thr)) : 1.0f;
-                gr += (g_tgt - gr) * 0.14f;
+                gr += (g_tgt - gr) * 0.26f;
             }
             /* Parallel dry/wet crossfade + GR-linked auto-makeup (zero blind volume boost when GR == 0 dB!) */
             mk = 1.0f + (1.0f - gr) * (0.48f + 0.34f * glue_amt_s);
@@ -594,10 +594,13 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
         if (glue_in_env < 0.002f) glue_in_env = 0.0f;
     }
 
-    /* Master DC blocker (~10 Hz, r = 0.9985) protects headphones & downstream limiter */
-    for (n = 0; n < CTRL; n++) {
-        l[n] = dc_tick(&master_dc_l, l[n], 0.9985f);
-        r[n] = dc_tick(&master_dc_r, r[n], 0.9985f);
+    /* Master DC blocker (~10 Hz, r = 0.9985) protects headphones & downstream limiter; skip when silent & settled */
+    if (in_pk > 0.0f || master_dc_l.x1 != 0.0f || master_dc_l.y1 != 0.0f ||
+        master_dc_r.x1 != 0.0f || master_dc_r.y1 != 0.0f) {
+        for (n = 0; n < CTRL; n++) {
+            l[n] = dc_tick(&master_dc_l, l[n], 0.9985f);
+            r[n] = dc_tick(&master_dc_r, r[n], 0.9985f);
+        }
     }
 }
 

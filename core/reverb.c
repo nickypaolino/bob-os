@@ -61,6 +61,7 @@ uint8_t rvb_fed;
 static struct {
     uint8_t want, cur, clearing, idle, has;      /* has: rout holds a return */
     uint8_t size, damp;                          /* Elixir's SIZE and DAMP */
+    uint32_t knob_key;                           /* cached (cur, k0, k1, k2): skip rvb_knobs() on steady blocks */
     f32 lo;                                      /* the side's lows, taken out */
     uint16_t pos;                                /* the emptying */
     f32 g, out;                                  /* the fade; the number's own loudness */
@@ -130,6 +131,7 @@ SMALL void rvb_init(void)
     rvx_p[RV_HPF] = 0;                           /* (30 Hz: the low cut is before it, as with the others) */
     H1_FAR(rvb_empty)();
     rq.want = rq.cur = rq.clearing = rq.idle = rq.has = 0u;
+    rq.knob_key = 0xFFFFFFFFu;
     rq.g = rq.lo = 0.0f;
     rq.hp.fm = 0;
     rvb_fed = 0u;
@@ -164,13 +166,22 @@ int rvb_ready(void)
     rq.want = rvb_type < RVB_NTYPE ? rvb_type : 0u;
     if (!rq.cur && rq.want && !rq.clearing) {
         rvb_knobs(rq.want);
+        rq.knob_key = (uint32_t)rq.want | ((uint32_t)rvb_knob[rq.want][0] << 8)
+                    | ((uint32_t)rvb_knob[rq.want][1] << 16) | ((uint32_t)rvb_knob[rq.want][2] << 24);
         H1_FAR(rvb_empty)();
         rq.cur = rq.want;
         rq.g = 0.0f;
         rq.idle = 0u;
     }
     if (!rq.cur) { rq.has = 0u; return 0; }
-    rvb_knobs(rq.cur);
+    {
+        uint32_t kk = (uint32_t)rq.cur | ((uint32_t)rvb_knob[rq.cur][0] << 8)
+                    | ((uint32_t)rvb_knob[rq.cur][1] << 16) | ((uint32_t)rvb_knob[rq.cur][2] << 24);
+        if (kk != rq.knob_key) {
+            rq.knob_key = kk;
+            rvb_knobs(rq.cur);
+        }
+    }
     if (rvb_fed) rq.idle = 0u;
     if (rq.idle >= 255u && rq.want == rq.cur && !rq.clearing) { rq.has = 0u; return 0; }   /* silent: asleep */
     return COST[rq.cur];

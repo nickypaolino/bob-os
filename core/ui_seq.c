@@ -183,6 +183,16 @@ typedef struct SqHeld {
     uint32_t tick, ord;                          /* when, on the song's clock; which came after which */
 } SqHeld;
 static SqHeld sq_held[SQ_NHELD];
+volatile uint8_t ui_seq_held_cnt;                /* SRAM fast-path counter: 0 skips Flash ui_seq_note_held_slow() */
+
+static void sq_held_recount(void)
+{
+    int h;
+    uint8_t n = 0u;
+    for (h = 0; h < SQ_NHELD; h++)
+        if (sq_held[h].key) n++;
+    ui_seq_held_cnt = n;
+}
 static uint32_t sq_ord;
 
 static int seq_accel(int enc, int d) { return ctl_no_accel ? d : h1_ui_accel(enc, d); }
@@ -273,7 +283,7 @@ SMALL void ui_seq_track(uint8_t *inst, uint8_t *algo)
 }
 SMALL void ui_seq_pick(uint8_t inst) { (void)inst; }
 
-SMALL int ui_seq_note_held(int part, int trk, int note)
+SMALL int ui_seq_note_held_slow(int part, int trk, int note)
 {
     int h;
     for (h = 0; h < SQ_NHELD; h++)
@@ -422,6 +432,7 @@ static int hand_note(int key, uint8_t pat_idx, int note, int vel)
     sq_held[slot].ord = ++sq_ord;
     __asm__ volatile ("" ::: "memory");
     sq_held[slot].key = (uint8_t)(key + 1);      /* last: the sound's interrupt reads the slot (ui_seq_note_held) */
+    sq_held_recount();
     eng_view_pat(pat_idx);
     eng_post_sq(1, part, trk, note, vel);
     return slot;
@@ -457,6 +468,7 @@ static void live_release(int h, int all)        /* all: every key goes, so none 
     }
     sq_held[h].key = 0;
     sq_held[h].step = 0xFFu;
+    sq_held_recount();
 }
 
 static uint8_t live_write(uint8_t pat_idx, uint8_t trk, int note, int vel, uint8_t *chord_add)
@@ -1774,6 +1786,7 @@ SMALL void ui_seq_init(void)
     fx_sync_pat = 0xFFu;
     fx_base_valid = fx_save_undo = fx_save_had = 0;
     for (i = 0; i < SQ_NHELD; i++) sq_held[i].key = 0;
+    ui_seq_held_cnt = 0u;
     for (i = 0; i < SQ_NTRK; i++) { act_seen[i] = eng_trk_fires(i); act_ttl[i] = 0; tb_last_bar[i] = 0u; }
     tb_bar_pat = 0xFFu;
 }

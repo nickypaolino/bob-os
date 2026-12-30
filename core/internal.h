@@ -538,7 +538,12 @@ int ui_page(void);
 int ui_perf_on(void);
 int ui_reset_armed(void);
 void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur);
-int ui_seq_note_held(int part, int trk, int note);
+extern volatile uint8_t ui_seq_held_cnt;
+int ui_seq_note_held_slow(int part, int trk, int note);
+H1_INL int ui_seq_note_held(int part, int trk, int note)
+{
+    return ui_seq_held_cnt ? ui_seq_note_held_slow(part, trk, note) : 0;
+}
 int ui_seq_rec(void);
 void ui_seq_sync_inst_vol(uint8_t inst, int vol);
 void ui_seq_pull_inst_vols(void);
