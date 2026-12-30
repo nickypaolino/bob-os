@@ -160,9 +160,13 @@ int main(int argc, char **argv)
     dry = run_echo_mode(ECHO_OFF, 0, 50, 55, 52, 28, 80, 1200);
     CHECK(dry.nans == 0, "OFF zero NaNs");
 
-    /* 2. All 7 active modes (SYNC 1/8 = k0 42 -> ~250ms @ 120 BPM) */
+    /* 1b. Boot default is ECHO_OFF (0% idle CPU on Pat 1!) */
+    h1_init(44118);
+    CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_OFF, "boots with ECHO_OFF");
+
+    /* 2. All 7 active modes (SYNC 1/8 = k0 34 -> 250 ms @ 120 BPM) */
     for (m = 1; m < ECHO_NMODE; m++) {
-        st[m] = run_echo_mode((uint8_t)m, 0, 42, 62, 55, 35, 85, 1400);
+        st[m] = run_echo_mode((uint8_t)m, 0, 34, 62, 60, 35, 85, 1400);
         printf("  mode %d %-8s: tail_rms=%.5f stereo_diff=%.5f peak=%.4f\n",
                m, MNAMES[m], st[m].tail_rms, st[m].tail_diff, st[m].peak);
         CHECK(st[m].nans == 0, "active echo mode zero NaNs");
@@ -173,58 +177,99 @@ int main(int argc, char **argv)
     CHECK(st[ECHO_RE_PP].tail_diff > st[ECHO_RE_PP].tail_rms * 0.90, "RE-PP bounces hard L <-> R (wide stereo separation)");
     CHECK(st[ECHO_RE_MULTI].tail_diff > 0.002, "RE-MULTI produces stereo dual-head spread");
 
-    /* 2b. Verify 200 Hz 2-pole Butterworth input Low Cut rejects sub-bass mud (>18 dB cut @ 55 Hz vs 880 Hz) */
+    /* 2b. Verify Repeat #1 bass fullness (no hollow 200 Hz input cut) + distinct OTAP vs LOFI + click-free mode swap */
     {
-        double low_e = 0.0, mid_e = 0.0;
+        double bass_r1 = 0.0, otap_lofi_diff = 0.0, max_step = 0.0;
         int b, k, cnt = 0;
+        f32 prev_o = 0.0f;
+        /* Bass Repeat #1 check (55 Hz into RE-TAPE): audible full Repeat #1 */
         fx_echo_init(44118.0f);
         for (b = 0; b < 900; b++) {
             fx_echo_open();
-            if (b < 240) {
+            if (b < 180) {
                 for (k = 0; k < CTRL; k++) {
                     int idx = b * CTRL + k;
-                    f32 env = idx < 1024 ? (f32)idx * (1.0f / 1024.0f)
-                            : idx > 240 * CTRL - 1024 ? (f32)(240 * CTRL - idx) * (1.0f / 1024.0f) : 1.0f;
                     f32 t = (f32)idx / 44118.0f;
-                    echo_in_l[k] = echo_in_r[k] = 0.35f * env * sinf(6.2831853f * 55.0f * t);
+                    echo_in_l[k] = echo_in_r[k] = 0.35f * sinf(6.2831853f * 55.0f * t);
                 }
                 echo_fed = 1u;
             }
-            if (fx_echo_ready(ECHO_RE_TAPE, 1, 20, 60, 70, 20, 120.0f)) {
+            if (fx_echo_ready(ECHO_RE_TAPE, 0, 34, 60, 70, 20, 120.0f)) {
                 f32 ol[CTRL] = {0}, or_[CTRL] = {0};
                 fx_echo_job();
                 fx_echo_mix(ol, or_);
-                if (b >= 260) for (k = 0; k < CTRL; k++) { low_e += ol[k] * ol[k]; cnt++; }
+                if (b >= 340 && b < 520) for (k = 0; k < CTRL; k++) { bass_r1 += ol[k] * ol[k]; cnt++; }
             }
         }
-        fx_echo_init(44118.0f);
-        for (b = 0; b < 900; b++) {
-            fx_echo_open();
-            if (b < 240) {
-                for (k = 0; k < CTRL; k++) {
-                    int idx = b * CTRL + k;
-                    f32 env = idx < 1024 ? (f32)idx * (1.0f / 1024.0f)
-                            : idx > 240 * CTRL - 1024 ? (f32)(240 * CTRL - idx) * (1.0f / 1024.0f) : 1.0f;
-                    f32 t = (f32)idx / 44118.0f;
-                    echo_in_l[k] = echo_in_r[k] = 0.35f * env * sinf(6.2831853f * 880.0f * t);
-                }
-                echo_fed = 1u;
-            }
-            if (fx_echo_ready(ECHO_RE_TAPE, 1, 20, 60, 70, 20, 120.0f)) {
-                f32 ol[CTRL] = {0}, or_[CTRL] = {0};
-                fx_echo_job();
-                fx_echo_mix(ol, or_);
-                if (b >= 260) for (k = 0; k < CTRL; k++) mid_e += ol[k] * ol[k];
-            }
-        }
+        bass_r1 = sqrt(bass_r1 / (double)(cnt ? cnt : 1));
+        printf("  Bass Repeat #1 (55 Hz): rms=%.4f (full, not gutted)\n", bass_r1);
+        CHECK(bass_r1 > 0.12, "55 Hz bass Repeat #1 stays full-bodied (no hollow 200 Hz input cut)");
+
+        /* OTAP vs LOFI difference check on Repeat #2+ at DEG=70 */
         {
-            double low_rms = sqrt(low_e / (double)(cnt ? cnt : 1));
-            double mid_rms = sqrt(mid_e / (double)(cnt ? cnt : 1));
-            double cut_db = 20.0 * log10((mid_rms + 1e-12) / (low_rms + 1e-12));
-            printf("  200 Hz LowCut check: 55Hz tail_rms=%.5f vs 880Hz tail_rms=%.5f (cut=%.1f dB)\n",
-                   low_rms, mid_rms, cut_db);
-            CHECK(cut_db > 18.0, "200 Hz input Low Cut attenuates 55 Hz bass mud by >18 dB");
+            static f32 otap_buf[1200 * CTRL], lofi_buf[1200 * CTRL];
+            int pass;
+            for (pass = 0; pass < 2; pass++) {
+                uint8_t mode = pass ? ECHO_OBS_LOFI : ECHO_OBS_TAPE;
+                f32 *dst = pass ? lofi_buf : otap_buf;
+                fx_echo_init(44118.0f);
+                for (b = 0; b < 1200; b++) {
+                    fx_echo_open();
+                    if (b < 100) {
+                        for (k = 0; k < CTRL; k++) {
+                            f32 t = (f32)(b * CTRL + k) / 44118.0f;
+                            echo_in_l[k] = echo_in_r[k] = 0.35f * sinf(6.2831853f * 440.0f * t);
+                        }
+                        echo_fed = 1u;
+                    }
+                    if (fx_echo_ready(mode, 0, 34, 65, 70, 70, 120.0f)) {
+                        f32 ol[CTRL] = {0}, or_[CTRL] = {0};
+                        fx_echo_job();
+                        fx_echo_mix(ol, or_);
+                        for (k = 0; k < CTRL; k++) dst[b * CTRL + k] = ol[k];
+                    } else {
+                        for (k = 0; k < CTRL; k++) dst[b * CTRL + k] = 0.0f;
+                    }
+                }
+            }
+            cnt = 0;
+            for (k = 600 * CTRL; k < 1200 * CTRL; k++) {
+                double d = (double)otap_buf[k] - (double)lofi_buf[k];
+                otap_lofi_diff += d * d;
+                cnt++;
+            }
+            otap_lofi_diff = sqrt(otap_lofi_diff / (double)cnt);
+            printf("  OTAP vs LOFI tail diff (DEG=70): %.4f\n", otap_lofi_diff);
+            CHECK(otap_lofi_diff > 0.02, "OBS-TAPE and OBS-LOFI produce unmistakably distinct repeat tails");
         }
+
+        /* Click-free mode switch mid-tail (RE-MULTI -> OBS-TAPE) */
+        fx_echo_init(44118.0f);
+        for (b = 0; b < 700; b++) {
+            uint8_t mode = b < 450 ? ECHO_RE_MULTI : ECHO_OBS_TAPE;
+            fx_echo_open();
+            if (b < 120) {
+                for (k = 0; k < CTRL; k++) {
+                    f32 t = (f32)(b * CTRL + k) / 44118.0f;
+                    echo_in_l[k] = echo_in_r[k] = 0.35f * sinf(6.2831853f * 330.0f * t);
+                }
+                echo_fed = 1u;
+            }
+            if (fx_echo_ready(mode, 0, 34, 70, 70, 30, 120.0f)) {
+                f32 ol[CTRL] = {0}, or_[CTRL] = {0};
+                fx_echo_job();
+                fx_echo_mix(ol, or_);
+                for (k = 0; k < CTRL; k++) {
+                    if (b >= 448 && b <= 470) {
+                        double jmp = fabs((double)ol[k] - (double)prev_o);
+                        if (jmp > max_step) max_step = jmp;
+                    }
+                    prev_o = ol[k];
+                }
+            }
+        }
+        printf("  Mode switch max sample jump: %.4f\n", max_step);
+        CHECK(max_step < 0.08, "mode switch mid-tail crossfades cleanly with zero pop/clip");
     }
 
     /* 3. Engine A self-oscillation (FB = 115%) & Engine B REPEAT HOLD (REP = 95%) stability over 3.5 s */
@@ -325,9 +370,16 @@ int main(int argc, char **argv)
         CHECK(!ui_seq_active() && ui_page() == PG_ECHO, "FX 5th press opens PG_ECHO");
         dump_ppm(png_dir, "echo_re201");
 
-        /* W5 (key 7) selects OBS-ANLG (mode 4), W8 (key 12) selects OBS-REV (mode 7), W9 (key 14) toggles FREE */
+        /* W5 (key 7) selects OBS-ANLG (mode 4), K1 SYNC steps 1 division per click! */
         h1_key(7, 1); h1_key(7, 0);
         CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_OBS_ANLG, "W5 selects OBS-ANLG");
+        {
+            uint8_t t0 = seq_chain_live()->echo_time;
+            h1_encoder(H1_ENC_K1, 1);
+            CHECK(seq_chain_live()->echo_time > t0 + 10u, "PG_ECHO K1 steps 1 SYNC division on 1 click (+1)");
+            h1_encoder(H1_ENC_K1, -1);
+            CHECK(seq_chain_live()->echo_time == t0, "PG_ECHO K1 steps back 1 SYNC division on 1 click (-1)");
+        }
         h1_key(12, 1); h1_key(12, 0);
         CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_OBS_REV, "W8 selects OBS-REV");
         h1_key(14, 1); h1_key(14, 0);

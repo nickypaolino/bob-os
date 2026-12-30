@@ -132,7 +132,7 @@ static uint8_t midi_val_tmp[4];
 static uint8_t bus_val_tmp[2];
 static uint8_t echo_val_tmp[4];
 static const ParamDef ECHO_OBS_P[2] = {{"REP", PK_PCT, 100, 0, 0, 0}, {"DEG", PK_PCT, 100, 0, 0, 0}};
-static const char *const ECHO_DIV_S[6] = {"1/16", "1/16D", "1/8", "1/8D", "1/4", "1/4D"};
+static const char *const ECHO_DIV_S[7] = {"1/16", "1/16D", "1/8", "1/8D", "1/4", "1/4D", "1/2"};
 static const char *const ECHO_MODE_S[ECHO_NMODE] = {"OFF", "TAPE", "PP", "MLT", "ANLG", "OTAP", "LOFI", "REV"};
 static uint8_t midi_act_seen[NTRK];
 static f32     midi_act_t[NTRK];
@@ -421,10 +421,10 @@ static APART void value_text(int pg, int i, char *out)
         }
         if (i == 0) {
             if (!(ch->fx_flags & ECHO_FLAG_FREE)) {
-                int idx = v >= 100 ? 5 : (v * 6) / 100;
+                int idx = v >= 100 ? 6 : (v * 7) / 101;
                 put_s(out, ECHO_DIV_S[idx]);
             } else {
-                int ms = 40 + (v * (em == ECHO_RE_PP ? 331 : 703) + 50) / 100;
+                int ms = 40 + (v * (em == ECHO_RE_PP ? 516 : 1072) + 50) / 100;
                 char *d = put_i(out, ms);
                 put_s(d, "MS");
             }
@@ -1511,7 +1511,12 @@ SMALL void h1_encoder(int enc, int d)
                 active_col_t = 2.0f;
                 break;
             }
-            if (p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16)) {
+            if (page == PG_ECHO && i == 0 && !(seq_chain_live()->fx_flags & ECHO_FLAG_FREE)) {
+                /* 1 click = 1 musical SYNC division (1/16, 1/16D, 1/8, 1/8D, 1/4, 1/4D, 1/2) */
+                int idx = cur >= 100 ? 6 : (cur * 7) / 101;
+                idx = iclamp(idx + (d > 0 ? 1 : -1), 0, 6);
+                nv = (idx * 100 + 3) / 6;
+            } else if (p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16)) {
                 int step = d;
                 if ((page == PG_RESET && i == 1) || (page == PG_KEYS && i == 3)) step = -step;
                 nv = cur + step;

@@ -515,14 +515,14 @@ SMALL void seq_init(void)
         chain_work.midi_cfg[t] = MIDI_CFG_DEFAULT(t);
     chain_work.midi_g[0] = 0u;
     chain_work.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE;
-    chain_work.echo_time = 58u;                  /* 1/8D SYNC RE-MULTI (HTML King Tubby Dub baseline; 0% CPU until sends > 0) */
-    chain_work.echo_fb = 68u;
+    chain_work.echo_time = 50u;                  /* 1/8D SYNC ready when turned on (boot ECHO_OFF = 0% idle CPU!) */
+    chain_work.echo_fb = 64u;
     chain_work.echo_tone = 66u;
-    chain_work.echo_wow_pp = 34u;
+    chain_work.echo_wow_pp = 32u;
     chain_work.chorus_mode = 0u;                 /* Global Juno BBD Chorus OFF at boot */
     chain_work.chorus_amt = 70u;
     chain_work.chorus_mask = 0xE0u;              /* T6..T8 armed so turning CHORUS up blooms synths cleanly */
-    chain_work.fx_flags = ECHO_RE_MULTI;
+    chain_work.fx_flags = ECHO_OFF;
     copy_bytes(&chain_buf[0], &chain_work, (uint32_t)sizeof(chain_work));
     copy_bytes(&chain_buf[1], &chain_work, (uint32_t)sizeof(chain_work));
     chain_active = 0;
