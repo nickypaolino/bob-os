@@ -2158,7 +2158,7 @@ SMALL void ui_init(void)
     force_full = 1;
     rq_n = rq_i = 0;
     pal_key[4] = 0;
-    dirty = 0;
+    dirty = save_asked = 0;
     btn_held = 0;
     ring_kind = 0;
     glob_held = -1;

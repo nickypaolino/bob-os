@@ -1,0 +1,54 @@
+# Build C1: FNV-1a OBJ_STATE save-hash guard (zero redundant Flash erases on SAVE / VERB)
+# Boot writes initial factory OBJ_STATE once (store_writes == 1)
+wait 600
+expect store_writes 1
+
+# Pressing SAVE on HOME with unchanged state opens SONGS and skips Flash write
+tap HOME
+tap SAVE
+wait 500
+expect store_writes 1
+tap HOME
+tap SAVE
+wait 500
+expect store_writes 1
+
+# Turning VERB K1 (song-only state, no H1State byte changed) and waiting past 2s does 0 OBJ_STATE writes
+tap HOME
+tap FX
+tap FX
+tap FX
+turn K1 1
+wait 3000
+expect store_writes 1
+
+# Editing a real H1State knob (HOME K1) writes OBJ_STATE exactly once after settle
+tap HOME
+turn K1 5
+wait 2500
+expect store_writes 2
+
+# Pressing SAVE again with no further edits skips Flash write
+tap SAVE
+wait 500
+expect store_writes 2
+
+# Editing another knob and immediately pressing SAVE writes OBJ_STATE once, second SAVE does 0 writes
+tap HOME
+turn K2 5
+tap SAVE
+wait 500
+expect store_writes 3
+tap HOME
+tap SAVE
+wait 500
+expect store_writes 3
+
+# After reboot, last_saved_hash is seeded from loaded OBJ_STATE so SAVE with no edits does 0 writes
+reboot
+wait 600
+expect store_writes 3
+tap HOME
+tap SAVE
+wait 500
+expect store_writes 3

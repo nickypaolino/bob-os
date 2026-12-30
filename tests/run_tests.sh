@@ -13,6 +13,8 @@ out=app/build/host
 "$out/h1_host" tests/usbhost.txt "$out"
 # a song saved from the sequencer comes back after a power cut
 "$out/h1_host" tests/songs.txt "$out"
+# FNV-1a OBJ_STATE hash guard: SAVE/VERB without state changes does zero Flash erases/writes
+"$out/h1_host" tests/save_hash.txt "$out"
 # (that build has the second core, as the firmware does: the simulator runs its jobs at once, in order)
 # and the build without it: the same script
 FM1B_CPU2=0 ./build.sh --host

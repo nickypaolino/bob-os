@@ -315,6 +315,9 @@ APART void juno_on(int slot, int t, int note, int vel, int accent, int ringing)
         v->adsr.env14 = v->adsr.env_prev = v->adsr.env_next = 0;
         v->vca_slew = 0;
         fm106_vcf_init(&v->vcf);
+#ifdef H1_FUZZ
+        v->vcf.noise_seed = 123456789u + (uint32_t)s * 2654435761u;
+#endif
     }
     vel_of(v, vel, accent);
     jl_t[t] = 0;
@@ -584,7 +587,11 @@ SMALL void juno_init(f32 sr)
         kr106_osc_init(&jv[i].kr);
 #endif
         fm106_vcf_init(&jv[i].vcf);
+#ifdef H1_FUZZ
+        jv[i].vcf.noise_seed = 123456789u + (uint32_t)i * 2654435761u;
+#else
         jv[i].vcf.noise_seed = 123456789u + (uint32_t)i * 7919u;
+#endif
         fm106_adsr_init(&jv[i].adsr);
         kr106_variance(&jvar[i], i);
     }

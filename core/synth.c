@@ -35,6 +35,7 @@ VJob vj_tab[NVOICE];
 uint32_t eng_rng = 0x2F6E2B1u;
 f32 eng_vside[NVSIDE][CTRL];
 int8_t eng_vside_slot[NVOICE];
+static f32 vside_tail[NVOICE];                   /* 64 B: ~4 ms stereo side-channel steal declick tail (I6) */
 
 static f32 ch_g0[NTRK], ch_g1[NTRK];             /* each track's way into the CHORUS, this block */
 static uint8_t ch_open, ch_mask;                 /* Global Juno BBD Chorus send gate & track mask for current block */
@@ -68,6 +69,8 @@ static SMALL void vside_alloc(int vi)
         }
     if (best_v >= 0) {
         s = eng_vside_slot[best_v];
+        if (voices[best_v].stage && (voices[best_v].flags2 & VF2_STEREO))
+            vside_tail[best_v] = eng_vside[s][CTRL - 1];
         eng_vside_slot[best_v] = -1;
         voices[best_v].flags2 &= (uint8_t)~VF2_STEREO;
         eng_vside_slot[vi] = (int8_t)s;
@@ -807,7 +810,7 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
     const int beside = ((DR_IS(inst) && inst != MACH_KICK) || (inst == MACH_BASS && ui_seq_rec() < 2)) &&
                        hand && fire_slide < 0 && seq_playing();
     Voice *v = 0;
-    f32 was;
+    f32 was, was_side;
     int i, j, active_n = 0, own, ring = 0, cont = 0, slide = 0, juno = inst == MACH_JUNO, jring;
 
     if (note < 0 || note > 127 || inst < 0 || inst >= NINST)
@@ -1063,8 +1066,10 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
         H1_FAR(syn_leave)(v->idx);
     if (v->stage && PART_INST(v->part) == MACH_FM)
         H1_FAR(fm_leave)(v->idx);
-    if (inst != MACH_STAB && inst != MACH_FM) vside_free(v->idx);
     was = v->stage ? v->last : 0.0f;
+    was_side = (v->stage && eng_vside_slot[v->idx] >= 0 && (v->flags2 & VF2_STEREO))
+               ? eng_vside[eng_vside_slot[v->idx]][CTRL - 1] : vside_tail[v->idx];
+    if (inst != MACH_STAB && inst != MACH_FM) vside_free(v->idx);
     {
         uint32_t serial = v->serial;
         uint8_t idx = v->idx, *p = (uint8_t *)v, ft = v->flags;
@@ -1084,7 +1089,8 @@ static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id
         if (cont) v->tail = tail0;
     }
     v->last = was;
-    v->declick = was != 0.0f && !cont;
+    if (!cont) vside_tail[v->idx] = was_side;
+    v->declick = (was != 0.0f || was_side != 0.0f) && !cont;
     v->part = (uint8_t)part;
     v->sample = (uint8_t)sample;
     v_cal[v->idx] = H1_FAR(cal_of)(inst, sample);
@@ -2477,47 +2483,73 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
     m.vk = v->vk;
     m.lp = v->vlp[0];
     m.lp2 = v->vlp[1];
-    if (v->declick) {                            /* (the voice itself may have asked for it in this block) */
-        f32 s0 = vout[i][0] * m.e;
-        if (m.vk < 1.0f) {
-            f32 q = m.lp + (s0 - m.lp) * m.vk;
-            s0 = m.lp2 + (q - m.lp2) * m.vk;
+    {
+        const int vs = eng_vside_slot[i];
+        const int has_side = vs >= 0 && (v->flags2 & VF2_STEREO) != 0u;
+        if (v->declick) {                        /* (the voice itself may have asked for it in this block) */
+            f32 s0 = vout[i][0] * m.e;
+            if (m.vk < 1.0f) {
+                f32 q = m.lp + (s0 - m.lp) * m.vk;
+                s0 = m.lp2 + (q - m.lp2) * m.vk;
+            }
+            v->tail = v->last - s0 * g0;
+            if (has_side) {
+                const f32 flt_att = vj_tab[i].flt_type <= FLT_LP4 ? sat(vj_tab[i].flt_cut * 1.15f) : 1.0f;
+                vside_tail[i] -= eng_vside[vs][0] * m.e * flt_att * g0;
+            }
+            v->declick = 0;
         }
-        v->tail = v->last - s0 * g0;
-        v->declick = 0;
-    }
-    m.tail = v->tail;
-    m.pl = pl;
-    m.pr = pr;
-    m.gl = g0 * pl;
-    m.gr = g0 * pr;
-    m.dgl = (g1 - g0) * pl * (1.0f / (f32)CTRL);
-    m.dgr = (g1 - g0) * pr * (1.0f / (f32)CTRL);
-    mix_voice(vout[i], &m, o);
-    /* Mid/Side stereo voice reconstruction (zero phase cancel on mono speaker: (L+R)/2 == Mid!) */
-    if (eng_vside_slot[i] >= 0 && (v->flags2 & VF2_STEREO)) {
-        const f32 *sd = eng_vside[eng_vside_slot[i]];
-        f32 e0 = v->env_prev;
-        const f32 de = (v->env - v->env_prev) * (1.0f / (f32)CTRL);
-        f32 gl = g0 * pl, gr = g0 * pr;
-        const f32 dgl = (g1 - g0) * pl * (1.0f / (f32)CTRL);
-        const f32 dgr = (g1 - g0) * pr * (1.0f / (f32)CTRL);
-        const f32 flt_att = vj_tab[i].flt_type <= FLT_LP4 ? sat(vj_tab[i].flt_cut * 1.15f) : 1.0f;
-        f32 pk = o->pk;
-        int n;
-        for (n = 0; n < CTRL; n++) {
-            f32 s = sd[n] * e0 * flt_att;
-            f32 sl = o->l[n] + s * gl;
-            f32 sr = o->r[n] - s * gr;
-            f32 am = absf(sl) + absf(sr);
-            o->l[n] = sl;
-            o->r[n] = sr;
-            if (am > pk) pk = am;
-            e0 += de;
-            gl += dgl;
-            gr += dgr;
+        m.tail = v->tail;
+        m.pl = pl;
+        m.pr = pr;
+        m.gl = g0 * pl;
+        m.gr = g0 * pr;
+        m.dgl = (g1 - g0) * pl * (1.0f / (f32)CTRL);
+        m.dgr = (g1 - g0) * pr * (1.0f / (f32)CTRL);
+        mix_voice(vout[i], &m, o);
+        /* Mid/Side stereo voice reconstruction (zero phase cancel on mono speaker: (L+R)/2 == Mid!)
+         * + ~4 ms side-channel steal declick tail (I6) for click-free FM-4BOB/STAB voice steals */
+        if (has_side) {
+            f32 *sd = eng_vside[vs];
+            f32 e0 = v->env_prev;
+            const f32 de = (v->env - v->env_prev) * (1.0f / (f32)CTRL);
+            f32 gl = g0 * pl, gr = g0 * pr;
+            const f32 dgl = (g1 - g0) * pl * (1.0f / (f32)CTRL);
+            const f32 dgr = (g1 - g0) * pr * (1.0f / (f32)CTRL);
+            const f32 flt_att = vj_tab[i].flt_type <= FLT_LP4 ? sat(vj_tab[i].flt_cut * 1.15f) : 1.0f;
+            f32 pk = o->pk, s = 0.0f;
+            int n;
+            for (n = 0; n < CTRL; n++) {
+                s = sd[n] * e0 * flt_att;
+                f32 sl = o->l[n] + s * gl;
+                f32 sr = o->r[n] - s * gr;
+                f32 am = absf(sl) + absf(sr);
+                o->l[n] = sl;
+                o->r[n] = sr;
+                if (am > pk) pk = am;
+                e0 += de;
+                gl += dgl;
+                gr += dgr;
+            }
+            sd[CTRL - 1] = s * g1 + vside_tail[i] * 0.4906f;  /* 0.978^32 */
+            o->pk = pk;
         }
-        o->pk = pk;
+        if (vside_tail[i] != 0.0f) {
+            f32 stail = vside_tail[i], pk = o->pk;
+            int n;
+            for (n = 0; n < CTRL; n++) {
+                f32 sl = o->l[n] + stail * pl;
+                f32 sr = o->r[n] - stail * pr;
+                f32 am = absf(sl) + absf(sr);
+                o->l[n] = sl;
+                o->r[n] = sr;
+                if (am > pk) pk = am;
+                stail *= 0.978f;
+            }
+            if (absf(stail) < 1.0e-6f) stail = 0.0f;
+            vside_tail[i] = stail;
+            o->pk = pk;
+        }
     }
     v->vlp[0] = m.lp;
     v->vlp[1] = m.lp2;
@@ -2929,9 +2961,11 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, int sc_duck, f
 
     if (vj_tab[i].drum == 3u) {          /* (juno_mix) */
         if (v->declick) { v->tail = v->last; v->declick = 0; }
-        if (v->tail != 0.0f) {           /* what had this voice before */
-            for (n = 0; n < CTRL; n++) { L[n] += v->tail; R[n] += v->tail; v->tail *= 0.945f; }
-            if (absf(v->tail) < 1.0e-6f) v->tail = 0.0f;
+        if (v->tail != 0.0f || vside_tail[i] != 0.0f) {  /* what had this voice before (Mid + Side) */
+            f32 tm = v->tail, ts = vside_tail[i];
+            for (n = 0; n < CTRL; n++) { L[n] += tm + ts; R[n] += tm - ts; tm *= 0.945f; ts *= 0.978f; }
+            v->tail = absf(tm) < 1.0e-6f ? 0.0f : tm;
+            vside_tail[i] = absf(ts) < 1.0e-6f ? 0.0f : ts;
         }
         v->last = 0.0f;
         return;
@@ -2961,6 +2995,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, int sc_duck, f
         if (eng_vside_slot[i] >= 0) eng_vside_slot[i] = -1;
         v->stage = 0;
         v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
+        vside_tail[i] = 0.0f;
         v_gain_ok[i] = 0u;
     }
 }
@@ -3557,9 +3592,10 @@ static APART void stems_out(uint32_t at, uint32_t pos, uint32_t take)
         int k;
         if (!run && !(u = stem_get(at + i, &run))) return;
         for (k = 0; k < 2 * NSTEM; k++) {
-            f32 x = b[k >> 1][k & 1][pos + i] * 32112.0f;
-            int32_t v = (int32_t)(x < 0.0f ? x - 0.5f : x + 0.5f);
-            u[k] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+            f32 x = b[k >> 1][k & 1][pos + i] * (MIX_UP * 32112.0f);
+            if (!(x > -32767.0f)) x = x <= -32767.0f ? -32767.0f : 0.0f;
+            else if (x > 32767.0f) x = 32767.0f;
+            u[k] = (int16_t)(x < 0.0f ? x - 0.5f : x + 0.5f);
         }
     }
 }
@@ -3657,6 +3693,7 @@ SMALL void eng_init(uint32_t sample_rate)
         v_lk_ok[i] = 0u;
         v_dbus[i] = 0.0f;
         eng_vside_slot[i] = -1;
+        vside_tail[i] = 0.0f;
     }
     ch_open = ch_mask = ec_open = 0u;
     for (i = 0; i < NTRK; i++) ch_g0[i] = ch_g1[i] = 0.0f;

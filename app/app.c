@@ -282,6 +282,19 @@ static int song_write(uint32_t o, const void *src, uint32_t len)
     return o < SEQ_STORE_N ? plat_store_save(OBJ_SEQ + o, src, len) : -1;
 }
 
+static uint32_t state_fnv1a(const void *p, uint32_t n)
+{
+    const uint8_t *b = (const uint8_t *)p;
+    uint32_t h = 2166136261u;
+    while (n--) {
+        h ^= *b++;
+        h *= 16777619u;
+    }
+    return h;
+}
+static uint32_t last_saved_hash;
+static uint8_t  last_saved_ok;
+
 #ifndef PLAT_HOST
 static uint32_t fnv1a_str(uint32_t h, const char *s)
 {
@@ -335,6 +348,8 @@ void app_init(void)
 {
     uint32_t size, stamp = app_fw_stamp();
     int n;
+    last_saved_hash = 0u;
+    last_saved_ok = 0u;
     h1_init(44100);
     h1_set_fw_stamp(stamp);
     h1_while_drawing(send_some);
@@ -358,8 +373,12 @@ void app_init(void)
     h1_state(&size);
     n = size <= sizeof blob ? plat_store_load(OBJ_STATE, blob, sizeof blob) : -1;
     if (n > 0 && h1_state_matches_stamp(blob, (uint32_t)n, stamp)) {
+        const void *p;
         h1_state_load(blob, (uint32_t)n);                   /* same firmware build rebooting: restore state & song */
         h1_song_boot();
+        p = h1_state(&size);
+        last_saved_hash = state_fnv1a(p, size);
+        last_saved_ok = 1u;
     } else {
         /* Fresh flash of a new firmware commit (or blank/older NVS):
          * wipe stale pre-flash songs and persist the clean FIRST-OPEN factory state stamped with this build. */
@@ -369,9 +388,12 @@ void app_init(void)
             if (plat_store_load(OBJ_SEQ + o, blob, sizeof blob) > 0)
                 plat_store_save(OBJ_SEQ + o, &zero, sizeof zero);
         }
-        p = h1_state(&size);
-        plat_store_save(OBJ_STATE, p, size);
         h1_song_boot();
+        p = h1_state(&size);
+        if (plat_store_save(OBJ_STATE, p, size) == 0) {
+            last_saved_hash = state_fnv1a(p, size);
+            last_saved_ok = 1u;
+        }
     }
 }
 
@@ -797,9 +819,15 @@ void app_frame(void)
     if (dirty_wait && (h1_silent() || h1_state_asked() || plat_ms() - dirty_ms > 30000u)) {
         uint32_t size;
         const void *p = h1_state(&size);
+        uint32_t h = state_fnv1a(p, size);
         dirty_wait = 0;
-        if (plat_store_save(OBJ_STATE, p, size) == 0)
+        if (last_saved_ok && h == last_saved_hash) {
             h1_state_saved();
+        } else if (plat_store_save(OBJ_STATE, p, size) == 0) {
+            last_saved_hash = h;
+            last_saved_ok = 1u;
+            h1_state_saved();
+        }
     }
 }
 

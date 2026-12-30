@@ -1904,9 +1904,9 @@ SMALL void ui_seq_open_songs(int from_home)
 {
     cancel_live_roll();
     songs_from_home = (uint8_t)(from_home && uisq.mode == UISQ_NONE);
-    uisq.mode = UISQ_SONG;                       /* (no song_look: it reads every song from the flash with the interrupts off,
-                                                  * and all the lights blinked; the list is right since the start and each save) */
+    uisq.mode = UISQ_SONG;
     away = 0;
+    song_look();
 }
 SMALL void ui_seq_open_pool(int from_home)
 {

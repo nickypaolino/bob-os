@@ -42,7 +42,7 @@ typedef struct {
 #if BV_EXACT
     int32_t dist_hp, dist_lp1, dist_lp2;
 #else
-    f32 dist_hp, dist_lp1, dist_lp2, *y, amp, damp;          /* y: the block, 1 is one step of 16 bits; its level, 0..32768, and a sample's way */
+    f32 dist_hp, dist_lp1, dist_lp2, dist_k, *y, amp, damp;  /* y: the block, 1 is one step of 16 bits; its level, 0..32768, and a sample's way */
 #endif
     uint32_t lfo_ph;
     int32_t at, to, step;                        /* the glide, 1/4096 semitone: the note, where it goes, a block's way */
@@ -124,6 +124,16 @@ SMALL static int kval_o(int n, int i, f32 v, int o)       /* knob i at v (0..1),
     return df < 1.0f ? (int)((f32)o + (f32)(127 - o) * (off / (1.0f - df)) + 0.5f) : 127;
 }
 SMALL static int kval(int n, int i, f32 v) { return kval_o(n, i, v, own(n, kpar(n, i))); }
+#if !BV_EXACT
+/* Retime FMini-1's 24 kHz 2-pole post-clipper LPF pole to 44,117.65 Hz:
+ * k_44 = 1 - (1 - k_24)^(24000/44117.65), <0.00015 error across d=0..127, zero libm, Flash-resident. */
+SMALL static f32 dist_k44(int32_t d)
+{
+    const f32 k24 = (f32)clamp(32000 - d * 95, 2500, 32500) * (1.0f / 32768.0f);
+    const f32 u = 1.0f - k24, s = sqrtfx(u), q = sqrtfx(s);
+    return 1.0f - s * (0.6357890f + q * (0.7289615f + q * (-0.5568689f + q * 0.1928181f)));
+}
+#endif
 SMALL void fm_bv_open(void *s, int n)
 {
     track_t *t = s;
@@ -132,6 +142,9 @@ SMALL void fm_bv_open(void *s, int n)
     t->pre = (uint8_t)n;
     for (i = 0; i < (int)FG_SIZE; i++) t->eff[0].p[i] = FMINI_PATCH[n][i];
     for (i = 0; i < P_N; i++) t->p[i] = (int16_t)own(n, i);
+#if !BV_EXACT
+    t->dist_k = dist_k44(t->p[P_DIST]);
+#endif
     t->nst[0] = 0x2F6E2B1;
     t->lift = 1.0f / 32768.0f;
     for (i = 0; i < 8; i++) t->k[i] = -1.0f;
@@ -141,14 +154,17 @@ __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
     const int n = t->pre, k = kpar(n, i);
     int x = kval(n, i, v);
 #if !BV_EXACT
-    if (n == 4 && k == P_DEC) {                  /* MOOG BASS: DECAY from a 30 ms pluck (36) over the patch's own to 104 */
+    if (n == 4 && k == P_DEC) {                  /* MOOG BASS: DECAY from a 30 ms pluck (36) over the patch's own to 96 */
         const f32 d = (f32)fm_bv_def(n, 3) * 0.01f, w = clampf(v, 0.0f, 1.0f);
         const int o = own(n, P_DEC);
-        x = w <= d ? 36 + (int)((f32)(o - 36) * (w / d) + 0.5f) : o + (int)((f32)(104 - o) * ((w - d) / (1.0f - d)) + 0.5f);
+        x = w <= d ? 36 + (int)((f32)(o - 36) * (w / d) + 0.5f) : o + (int)((f32)(96 - o) * ((w - d) / (1.0f - d)) + 0.5f);
     }
 #endif
     t->k[i] = v;
     t->p[k] = (int16_t)x;
+#if !BV_EXACT
+    if (k == P_DIST) t->dist_k = dist_k44(x);
+#endif
     if (k == P_DEC)
         t->p[P_E4] = (int16_t)iclamp(own(n, P_E4) + x - own(n, P_DEC), 0, 127);
 #if !BV_EXACT
@@ -263,14 +279,15 @@ H1_INL f32 softclipf(f32 x)                      /* (softclip, its table's lines
 H1_INL void dist(track_t *t, f32 *b)
 {
     const int32_t d = t->p[P_DIST];
-    const f32 g = (f32)(4096 + d * d * 2) * (1.0f / 4096.0f), k = (f32)clamp(32000 - d * 95, 2500, 32500) * (1.0f / 32768.0f),
-              mk = (f32)(30000 - d * 120) * (1.0f / 32768.0f), bias = 2400.0f, b0 = softclipf(bias);
+    const f32 g = (f32)(4096 + d * d * 2) * (1.0f / 4096.0f), k = t->dist_k;
+    const f32 hp_k = (24000.0f / 44117.65f) * (1.0f / 128.0f);   /* 29.8 Hz pre-clipper HPF at 44.1 kHz */
+    const f32 mk = (f32)(30000 - d * 120) * (1.0f / 32768.0f), bias = 2400.0f, b0 = softclipf(bias);
     f32 hp = t->dist_hp, lp1 = t->dist_lp1, lp2 = t->dist_lp2;
     int i;
     if (!d) return;
     for (i = 0; i < CTL; i++) {
         f32 x = b[i];
-        hp += (x - hp) * (1.0f / 128.0f);
+        hp += (x - hp) * hp_k;
         x = clampf(x - hp, -230000.0f, 230000.0f);
         lp1 += (softclipf(x * g + bias) - b0 - lp1) * k;
         lp2 += (lp1 - lp2) * k;

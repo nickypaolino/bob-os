@@ -12,6 +12,9 @@ void app_splash(void);                   /* instrument comes up */
 #define APP_TICK                         /* 1 kHz TIMER5 sigma-delta button LED brightness shaping */
 void app_tick(void);
 #endif
+#ifndef FM1B_ERASE_SLICED
+#define FM1B_ERASE_SLICED 1              /* ~1 ms IRQ-yielding 4 KB erase windows (0.2 ms under USB audio): smooth LED PWM */
+#endif
 /* the platform's own canvas (its update, crash and safe-mode screens draw text a strip at a time): a strip of
  * 16 rows holds a line of its text (14; the calibration's big names, 26, take two), and the rest is free memory */
 #define APP_CANVAS_PX (240u * 16u)
