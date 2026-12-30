@@ -35,7 +35,7 @@ extern uint8_t bv_order[BASS_NVOX];
 #define BASS_VOX_IDX(algo) ((uint32_t)((algo) - BASS_VOX0) < (uint32_t)BASS_NVOX ? (int)bv_order[(algo) - BASS_VOX0] : 0)
 #define BASS_SHARE(a, b) ((a) == (b) || ((uint32_t)(a) < BASS_N303 && (uint32_t)(b) < BASS_N303))   /* one set of knobs: the first six */
 #define SYNTH_COUNT 16           /* MACH_SYNTH: 3 e-pianos, 3 organs, 6 MACRO, 4 SY CHIP */
-#define STAB_COUNT 5             /* MACH_STAB: DUB MIN7, DETROIT CHRD, RAVE STAB, DUB ORGAN, UKG BRASS */
+#define STAB_COUNT 20            /* MACH_STAB: 20 lightweight Dub/Detroit/Rave/Organ/UKG chord stabs */
 #define STAB_NCHORDS 12          /* 12 chord voicings on SRC K1 SHAPE */
 #define FM_COUNT 16              /* MACH_FM: 16 Digitone x TX81Z 4-op FM presets */
 #define DR_NENG 7                /* MACH_KICK .. MACH_PERC */

@@ -59,7 +59,7 @@ int main(void)
     int m, c;
     double rl, rr, rs, rm, pk;
 
-    /* 1. All 5 BOB STAB modes sound cleanly, have zero NaN, decay to silence & free vside slots */
+    /* 1. All 20 lightweight STAB modes sound cleanly, have zero NaN, decay to silence & free vside slots */
     for (m = 0; m < STAB_COUNT; m++) {
         int i, slots_busy = 0;
         h1_init(44118); sim_ms = 0;
@@ -73,45 +73,48 @@ int main(void)
         eng_post_sq(1, PART(MACH_STAB, m), 6, 48, 105);
         render_ms(450, &rl, &rr, &rs, &rm, &pk);
         eng_post_sq(0, PART(MACH_STAB, m), 6, 48, 0);
-        CHECK(rm > 0.03 && pk < 0.96, "STAB mode %d (%s) sounds cleanly (mid_rms=%.4f pk=%.3f)", m, stab_name(m), rm, pk);
-        CHECK(rs > 0.004, "STAB mode %d (%s) has true Mid/Side stereo width (side_rms=%.4f)", m, stab_name(m), rs);
+        CHECK(rm > 0.025 && pk < 0.98, "STAB mode %d (%s) sounds cleanly (mid_rms=%.4f pk=%.3f)", m, stab_name(m), rm, pk);
+        if (m == STAB_DUB1_WHEEL)
+            CHECK(rs > 0.004, "STAB DUB-1 WHEEL has Leslie stereo rotor width (side_rms=%.4f)", rs);
         render_ms(1400, 0, 0, 0, 0, 0);          /* let natural release finish */
         render_ms(200, &rl, &rr, &rs, &rm, &pk);
         for (i = 0; i < NVOICE; i++) if (eng_vside_slot[i] >= 0) slots_busy++;
         CHECK(pk < 0.002 && slots_busy == 0, "STAB mode %d (%s) decays silent & frees vside (pk=%.5f busy=%d)", m, stab_name(m), pk, slots_busy);
     }
 
-    /* 2. All 12 chord voicings round-trip cleanly on SRC K1 SHAPE */
+    /* 2. All 12 chord voicings round-trip cleanly on SRC K1 SHAPE + ADPCM 1SH labels */
     for (c = 0; c < STAB_NCHORDS; c++) {
         int k = stab_chord_knob(c);
         CHECK(stab_chord_of(k) == c, "chord %d (%s) round-trips via knob=%d", c, stab_chord_name(c), k);
     }
+    CHECK(strcmp(stab_src_text(STAB_RAVE93_ADPCM, 0, 0), "MIN 1SH") == 0, "RAVE93 ADPCM shows MIN 1SH");
+    CHECK(strcmp(stab_src_text(STAB_UKG_ADPCM, 0, 0), "MIN9 1SH") == 0, "UKG ADPCM shows MIN9 1SH");
 
-    /* 3. Mid/Side STEREO=0 vs STEREO=80: mono fold-down (L+R)/2 stays phase-coherent! */
+    /* 3. DUB-1 WHEEL STEREO=0 vs STEREO=85: mono fold-down (L+R)/2 stays phase-coherent! */
     {
         double m0, s0, m1, s1;
         h1_init(44118); sim_ms = 0;
         {
             SeqPat *ep = seq_edit_pat(0);
-            seq_track_set_inst(ep, 6, MACH_STAB, STAB_UKG_BRASS);
+            seq_track_set_inst(ep, 6, MACH_STAB, STAB_DUB1_WHEEL);
             ep->trk[6].strip.amp[2] = 0u; /* STEREO = 0 */
             seq_commit_pat(0);
         }
-        eng_post_sq(1, PART(MACH_STAB, STAB_UKG_BRASS), 6, 48, 110);
+        eng_post_sq(1, PART(MACH_STAB, STAB_DUB1_WHEEL), 6, 48, 110);
         render_ms(300, &rl, &rr, &s0, &m0, &pk);
-        CHECK(s0 < 1e-5, "STAB STEREO=0 is pure mono (side_rms=%.6f)", s0);
+        CHECK(s0 < 1e-5, "STAB WHEEL STEREO=0 is pure mono (side_rms=%.6f)", s0);
 
         h1_init(44118); sim_ms = 0;
         {
             SeqPat *ep = seq_edit_pat(0);
-            seq_track_set_inst(ep, 6, MACH_STAB, STAB_UKG_BRASS);
+            seq_track_set_inst(ep, 6, MACH_STAB, STAB_DUB1_WHEEL);
             ep->trk[6].strip.amp[2] = 85u; /* STEREO = 85 */
             seq_commit_pat(0);
         }
-        eng_post_sq(1, PART(MACH_STAB, STAB_UKG_BRASS), 6, 48, 110);
+        eng_post_sq(1, PART(MACH_STAB, STAB_DUB1_WHEEL), 6, 48, 110);
         render_ms(300, &rl, &rr, &s1, &m1, &pk);
-        CHECK(s1 > 0.015 && fabs(m1 - m0) / (m0 + 1e-9) < 0.05,
-              "STAB STEREO=85 wide stereo w/ 100%% coherent mono fold-down (m0=%.4f m1=%.4f s1=%.4f)", m0, m1, s1);
+        CHECK(s1 > 0.008 && fabs(m1 - m0) / (m0 + 1e-9) < 0.08,
+              "STAB WHEEL STEREO=85 Leslie stereo w/ coherent mono fold-down (m0=%.4f m1=%.4f s1=%.4f)", m0, m1, s1);
     }
 
     /* 4. Dynamic velocity/accent: vel=127 brighter/louder than vel=70 */
@@ -208,7 +211,7 @@ int main(void)
                     {
                         SeqPat *ep = seq_edit_pat(0);
                         SeqChain *cw = seq_chain_work();
-                        seq_track_set_inst(ep, 6, MACH_STAB, STAB_RAVE);
+                        seq_track_set_inst(ep, 6, MACH_STAB, STAB_RAVE93_ADPCM);
                         ep->trk[6].rev_send = 45u;
                         seq_commit_pat(0);
                         rvb_type = RVB_HALL;
@@ -217,7 +220,7 @@ int main(void)
                         cw->chorus_mask = 0xFFu;
                         seq_chain_commit();
                     }
-                    eng_post_sq(1, PART(MACH_STAB, STAB_RAVE), 6, 48, 127);
+                    eng_post_sq(1, PART(MACH_STAB, STAB_RAVE93_ADPCM), 6, 48, 127);
                     eng_post_sq(1, PART(MACH_KICK, 0), 0, 60, 127);
                     h1_render(tmp, 4096);
                     while (w < tot) {

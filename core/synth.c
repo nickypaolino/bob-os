@@ -2783,6 +2783,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         if (voice_lk[i][SQLP_DRIVE] <= 100u) a3 = voice_lk[i][SQLP_DRIVE];
         if (voice_lk[i][SQLP_DECAY] <= 100u) vblk[i].k[3] = (f32)voice_lk[i][SQLP_DECAY] * 0.01f;
         v->u[2] = (uint32_t)a0 | ((uint32_t)a1 << 8) | ((uint32_t)a2 << 16) | ((uint32_t)a3 << 24);
+        if (H1_FAR(stab_is_pcm)(v->sample)) H1_FAR(stab_pcm_prefetch)(v, &vblk[i]);
         vj_tab[i].drive = 0.0f;
     } else if (vj_tab[i].drum == 6u) {
         uint8_t a0, a1, a2, a3;
@@ -3142,6 +3143,7 @@ static void block(f32 *L, f32 *R)
     }
     /* Core-0 voice job preparation + ADPCM/SCW SRAM prefetch (BEFORE c2_run!) */
     if (has_dtsmp) H1_FAR(dtsmp_begin_block)();
+    H1_FAR(stab_begin_block)();
     for (i = 0; i < NVOICE; i++) {
         int t = voices[i].trk & 7;
         if (!voices[i].stage) continue;

@@ -634,8 +634,8 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
         f32 rail_y = by + bh - 8.5f;
         tick_anim(vis, active_trk, pe, 1.0f);
 
-        /* Clean centered inverted chord voicing pill */
-        o_inv_pill(cx - 46.0f, by + 4.0f, 92.0f, 16.0f, stab_chord_name(ci), 10.5f);
+        /* Clean centered inverted chord voicing pill (shows baked 1SH tag on ADPCM 1-shots) */
+        o_inv_pill(cx - 46.0f, by + 4.0f, 92.0f, 16.0f, stab_src_text(tr->algo, 0, (int)(k[0] * 100.0f + 0.5f)), 10.5f);
 
         /* Pure Resonant Filter Scope: clean baseline + subtle stereo horizon + resting cutoff ghost */
         g_line(x_l, y_bot, x_l + span_w, y_bot, 1.0f, 0.24f);
