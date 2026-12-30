@@ -413,104 +413,11 @@ SMALL static void fm_note(Voice *v, const Blk *b)
     }
 }
 
-/* Branchless Q32 raw Q15 sine lookup (1/32767 folded into lvl[j] once/block: kills 128 muls/voice/block!) */
-H1_INL f32 fm_sin_raw(uint32_t p)
-{
-    uint32_t idx = p >> 22;
-    int32_t frac = (int32_t)((p >> 7) & 0x7FFFu);
-    int32_t a = bv_sine[idx];
-    int32_t b = bv_sine[idx + 1u];
-    return (f32)(a + (((b - a) * frac) >> 15));
-}
-
-/* Fast TX81Z W0..W3 lookup: single-branch short-circuit when wf == 0 (pure sine) */
-H1_INL f32 fm_tx_raw(uint32_t p, int wf)
-{
-    if (wf) {
-        if (wf == 1) {
-            if (p & 0x80000000u) return 0.0f;
-        } else if (wf == 2) {
-            p &= 0x7FFFFFFFu;
-        } else {
-            if (p & 0x40000000u) return 0.0f;
-            p &= 0x7FFFFFFFu;
-        }
-    }
-    return fm_sin_raw(p);
-}
-
 /* UB-free turns -> Q32 phase modulation delta (handles |pm| up to +-1000 turns without float-cast-overflow!) */
 H1_INL uint32_t fm_pm_q32(f32 pm)
 {
     return (uint32_t)(int32_t)(pm * 65536.0f) << 16;
 }
-
-/* Zero-branch pure-sine ALG2 (RHODES, DX GLASS, GLASS BELL): kills 384 waveform branches/voice/block! */
-H1_INL f32 fm_step_alg2_sin(uint32_t ph[4], const uint32_t dt[4], const f32 g[4],
-                            f32 mod_k, f32 fb_k, f32 fb_w, f32 *fb_prev)
-{
-    f32 o3 = fm_sin_raw(ph[3] + fm_pm_q32(fb_k * (*fb_prev))) * g[3];
-    f32 o2, o1, o0;
-    *fb_prev += (o3 - *fb_prev) * fb_w;
-    o2 = fm_sin_raw(ph[2] + fm_pm_q32(o3 * mod_k)) * g[2];
-    o1 = fm_sin_raw(ph[1]) * g[1];
-    o0 = fm_sin_raw(ph[0] + fm_pm_q32(o1 * mod_k)) * g[0];
-    ph[0] += dt[0];
-    ph[1] += dt[1];
-    ph[2] += dt[2];
-    ph[3] += dt[3];
-    return (o0 + o2) * 0.7071068f;
-}
-
-/* Specialized fast Q32 ALG2 (2x2: 3->2, 1->0, car 0,2) for LATELY BASS, WURLI, DUB STAB, 2-STEP SUB */
-H1_INL f32 fm_step_alg2_q32(uint32_t ph[4], const uint32_t dt[4], const int wf[4], const f32 g[4],
-                            f32 mod_k, f32 fb_k, f32 fb_w, f32 *fb_prev)
-{
-    f32 o3 = fm_tx_raw(ph[3] + fm_pm_q32(fb_k * (*fb_prev)), wf[3]) * g[3];
-    f32 o2, o1, o0;
-    *fb_prev += (o3 - *fb_prev) * fb_w;
-    o2 = fm_tx_raw(ph[2] + fm_pm_q32(o3 * mod_k), wf[2]) * g[2];
-    o1 = fm_tx_raw(ph[1], wf[1]) * g[1];
-    o0 = fm_tx_raw(ph[0] + fm_pm_q32(o1 * mod_k), wf[0]) * g[0];
-    ph[0] += dt[0];
-    ph[1] += dt[1];
-    ph[2] += dt[2];
-    ph[3] += dt[3];
-    return (o0 + o2) * 0.7071068f;
-}
-
-/* Unified 8-Algorithm Q32 4-op FM step (progressive 2-sample smooth -> raw Mode B 1-sample TX81Z grit!) */
-H1_INL f32 fm_step_4op_q32(uint32_t ph[4], const uint32_t dt[4], const int wf[4], const f32 g[4],
-                           f32 mod_k, f32 fb_k, f32 fb_w, f32 *fb_prev, const FmAlgMask *am, f32 car_norm)
-{
-    f32 o3, o2, o1, o0, m2, m1, m0, sum;
-    o3 = fm_tx_raw(ph[3] + fm_pm_q32(fb_k * (*fb_prev)), wf[3]) * g[3];
-    *fb_prev += (o3 - *fb_prev) * fb_w;
-
-    m2 = (am->m2 & 0x08u) ? o3 * mod_k : 0.0f;
-    o2 = fm_tx_raw(ph[2] + fm_pm_q32(m2), wf[2]) * g[2];
-
-    m1 = (((am->m1 & 0x08u) ? o3 : 0.0f) + ((am->m1 & 0x04u) ? o2 : 0.0f)) * mod_k;
-    o1 = fm_tx_raw(ph[1] + fm_pm_q32(m1), wf[1]) * g[1];
-
-    m0 = (((am->m0 & 0x08u) ? o3 : 0.0f)
-       + ((am->m0 & 0x04u) ? o2 : 0.0f)
-       + ((am->m0 & 0x02u) ? o1 : 0.0f)) * mod_k;
-    o0 = fm_tx_raw(ph[0] + fm_pm_q32(m0), wf[0]) * g[0];
-
-    ph[0] += dt[0];
-    ph[1] += dt[1];
-    ph[2] += dt[2];
-    ph[3] += dt[3];
-
-    sum = 0.0f;
-    if (am->car & 0x01u) sum += o0;
-    if (am->car & 0x02u) sum += o1;
-    if (am->car & 0x04u) sum += o2;
-    if (am->car & 0x08u) sum += o3;
-    return sum * car_norm;
-}
-
 /* Convert normalized frequency (cycles/sample, can exceed 0.5 in Mode B!) to Q32 phase increment without UB */
 H1_INL uint32_t fm_dt_q32(f32 d)
 {
@@ -519,23 +426,190 @@ H1_INL uint32_t fm_dt_q32(f32 d)
     return (uint32_t)(d * 4294967296.0f);
 }
 
+/* TX81Z W0..W3: silent where a zero-mask bit is set, folded by the and-mask; Q15 sine (1/32767 is in the operator's level) */
+static const uint32_t FM_WF_ZERO[4] H1_HOT = { 0u, 0x80000000u, 0u, 0x40000000u };
+H1_INL f32 fm_wave(uint32_t p, uint32_t zero, uint32_t keep)
+{
+    const int16_t *w;
+    int32_t a;
+    if (__builtin_expect(p & zero, 0)) return 0.0f;
+    p &= keep;
+    w = &bv_sine[p >> 22];
+    a = w[0];
+    return (f32)(a + (((w[1] - a) * (int32_t)((p >> 7) & 0x7FFFu)) >> 15));
+}
+H1_INL f32 fm_sin(uint32_t p)
+{
+    const int16_t *w = &bv_sine[p >> 22];
+    const int32_t a = w[0];
+    return (f32)(a + (((w[1] - a) * (int32_t)((p >> 7) & 0x7FFFu)) >> 15));
+}
+#define FM_KEEP(wf) ((wf) >= 2 ? 0x7FFFFFFFu : 0xFFFFFFFFu)
+
+_Static_assert(CTRL % 16 == 0, "the loops below take 16 samples at a time (DUB STAB 8)");
+/* One operator over the block, a loop of few values each. g: its level by sample; mod: what modulates it, or 0 */
+static __attribute__((noinline)) H1_RAM_DSP void fm_op_run(f32 *o, int n, uint32_t *php, uint32_t dt, const f32 *g, const f32 *mod, f32 mod_k, int wf)
+{
+    const uint32_t zero = FM_WF_ZERO[wf], keep = FM_KEEP(wf);
+    uint32_t ph = *php;
+    f32 *e = o + n;
+    if (wf == 0) {                               /* the plain sine: no test, four samples a turn */
+        #define FM_S1(P, i) do { o[i] = fm_sin(P) * g[i]; ph += dt; } while (0)
+        #define FM_M1(i) FM_S1(ph + fm_pm_q32(mod[i] * mod_k), i)
+        if (mod) do { FM_M1(0); FM_M1(1); FM_M1(2); FM_M1(3); o += 4; g += 4; mod += 4; } while (o < e);
+        else     do { FM_S1(ph, 0); FM_S1(ph, 1); FM_S1(ph, 2); FM_S1(ph, 3); o += 4; g += 4; } while (o < e);
+        #undef FM_M1
+        #undef FM_S1
+    }
+    else if (mod) do { *o++ = fm_wave(ph + fm_pm_q32(*mod++ * mod_k), zero, keep) * *g++; ph += dt; } while (o < e);
+    else     do { *o++ = fm_wave(ph, zero, keep) * *g++; ph += dt; } while (o < e);
+    *php = ph;
+}
+/* operator 4, with its feedback */
+static __attribute__((noinline)) H1_RAM_DSP void fm_op4_run(f32 *o, int n, uint32_t *php, uint32_t dt, const f32 *g, f32 fb_k, f32 fb_w, f32 *fb, int wf)
+{
+    const uint32_t zero = FM_WF_ZERO[wf], keep = FM_KEEP(wf);
+    uint32_t ph = *php;
+    f32 prev = *fb, *e = o + n;
+    if (wf == 0) {
+        #define FM_F1(i) do { const f32 x = fm_sin(ph + fm_pm_q32(fb_k * prev)) * g[i]; prev += (x - prev) * fb_w; o[i] = x; ph += dt; } while (0)
+        do { FM_F1(0); FM_F1(1); o += 2; g += 2; } while (o < e);
+        #undef FM_F1
+    }
+    else do {
+        f32 x = fm_wave(ph + fm_pm_q32(fb_k * prev), zero, keep) * *g++;
+        prev += (x - prev) * fb_w;
+        *o++ = x;
+        ph += dt;
+    } while (o < e);
+    *php = ph; *fb = prev;
+}
+static __attribute__((noinline)) H1_RAM_DSP void fm_sum(f32 *o, const f32 *a, const f32 *b, int n)
+{
+    f32 *e = o + n;                              /* (n: 8 or 16) */
+    do { o[0] = a[0] + b[0]; o[1] = a[1] + b[1]; o[2] = a[2] + b[2]; o[3] = a[3] + b[3]; o += 4; a += 4; b += 4; } while (o < e);
+}
+/* The block is made in pieces of FM_PC samples (DUB STAB: 8), so that core 2's stack holds little: g[] first holds the
+ * operators' levels, then their outputs */
+#define FM_PC 16
+typedef struct FmEnv { f32 lvl[4], em[4], ea[4]; } FmEnv;
+typedef struct FmOut { f32 in_g, sv_f, sv_q, drv, atk_inc, rel_mul, scale; } FmOut;
+/* what the setup leaves for the loops */
+typedef struct FmBlk {
+    union { f32 f[4]; uint32_t u[4]; } rat;      /* the operators' ratios, or (one note) their steps */
+    FmEnv ev;
+    FmOut o;
+    f32 f0, mod_k, fb_k, fb_w, lfo_dt, trem_g, sid_drv;
+    int trem;
+} FmBlk;
+/* The four operators of one note, 4 to 1, each in place of its level; g[0]: the carriers' sum. t: room for one piece */
+static __attribute__((noinline)) H1_RAM_DSP void fm_ops_run(f32 (*g)[FM_PC], int n, Voice *v, const FmBlk *r, const FmAlgMask *am, f32 *t)
+{
+    const uint32_t *dt = r->rat.u, u0 = v->u[0];
+    uint32_t *ph = v->q;
+    int j, k;
+    fm_op4_run(g[3], n, &ph[3], dt[3], g[3], r->fb_k, r->fb_w, &v->s[14], (int)((u0 >> 9) & 3u));
+    for (j = 2; j >= 0; j--) {
+        const uint32_t by = j == 0 ? am->m0 : j == 1 ? am->m1 : am->m2;
+        const f32 *m = 0;
+        for (k = 3; k > j; k--)
+            if (by >> k & 1u) { if (m) { fm_sum(t, m, g[k], n); m = t; } else m = g[k]; }
+        fm_op_run(g[j], n, &ph[j], dt[j], g[j], m, r->mod_k, (int)((u0 >> (3 + 2 * j)) & 3u));
+    }
+    for (j = 1; j < 4; j++) if (am->car >> j & 1u) fm_sum(g[0], g[0], g[j], n);       /* (operator 1 is always a carrier) */
+}
+/* DUB STAB: four notes in one voice (ALG2), their sum in mid[] and what is left against right in sid[]; 8 samples: the other
+ * half of g[] is the room it works in */
+static SMALL __attribute__((noinline)) H1_RAM_DSP void fm_chord_run(FmChordState *c, f32 (*g)[FM_PC], f32 *mid, f32 *sid, const FmBlk *r, uint32_t u0)
+{
+    f32 *a = g[0] + 8, *b = g[1] + 8;
+    int tn, i;
+    for (i = 0; i < 8; i++) mid[i] = 0.0f;
+    if (sid) for (i = 0; i < 8; i++) sid[i] = 0.0f;
+    for (tn = 0; tn < 4; tn++) {
+        const f32 fn = r->f0 * FM_CHORD_MUL[tn], sg = (tn & 1) ? -1.0f : 1.0f;
+        uint32_t *ph = c->ph[tn];
+        fm_op4_run(a, 8, &ph[3], fm_dt_q32(fn * r->rat.f[3]), g[3], r->fb_k, r->fb_w, &c->fb_prev[tn], (int)((u0 >> 9) & 3u));
+        fm_op_run(a, 8, &ph[2], fm_dt_q32(fn * r->rat.f[2]), g[2], a, r->mod_k, (int)((u0 >> 7) & 3u));
+        fm_op_run(b, 8, &ph[1], fm_dt_q32(fn * r->rat.f[1]), g[1], 0, 0.0f, (int)((u0 >> 5) & 3u));
+        fm_op_run(b, 8, &ph[0], fm_dt_q32(fn * r->rat.f[0]), g[0], b, r->mod_k, (int)((u0 >> 3) & 3u));
+        for (i = 0; i < 8; i++) {
+            const f32 x = (b[i] + a[i]) * 0.7071068f;
+            mid[i] += x;
+            if (sid) sid[i] += x * sg;
+        }
+    }
+}
+/* the operators' envelopes over a piece: their levels */
+static __attribute__((noinline)) H1_RAM_DSP void fm_env_run(f32 (*g)[FM_PC], f32 *e, const FmEnv *c, int n)
+{
+    int j;
+    for (j = 0; j < 4; j++) {
+        const f32 em = c->em[j], ea = c->ea[j], lv = c->lvl[j];
+        f32 x = e[j], *q = g[j], *z = q + n;
+        do {
+            x = x * em + ea; q[0] = lv * x;
+            x = x * em + ea; q[1] = lv * x;
+            x = x * em + ea; q[2] = lv * x;
+            x = x * em + ea; q[3] = lv * x;
+            q += 4;
+        } while (q < z);
+        e[j] = x;
+    }
+}
+/* the autopan's side: phase in 0..1, so no floor */
+static __attribute__((noinline)) H1_RAM_DSP void fm_pan_run(f32 *sd, const f32 *o, int n, f32 *php, f32 dt, f32 g)
+{
+    f32 p = *php, *e = sd + n;
+    do {
+        f32 x = p * 1024.0f;
+        const int32_t i = (int32_t)x;
+        const int16_t *w = &bv_sine[i & 1023];
+        x -= (f32)i;
+        *sd++ = *o++ * g * (((f32)w[0] + (f32)(w[1] - w[0]) * x) * (1.0f / 32767.0f));
+        p += dt;
+        if (p >= 1.0f) p -= 1.0f;
+    } while (sd < e);
+    *php = p;
+}
+/* what comes after the operators: low-pass, drive, the voice's envelope (left in am[]) */
+static __attribute__((noinline)) H1_RAM_DSP void fm_out_run(Voice *v, f32 *out, const f32 *sig, f32 *am, int n, const FmOut *c)
+{
+    const f32 in_g = c->in_g, sv_f = c->sv_f, sv_q = c->sv_q, drv = c->drv;
+    f32 sv_l = v->s[12], sv_b = v->s[13], a_ramp = v->s[15], rel = v->s[16], *e = am + n;
+    if (a_ramp >= 1.0f && c->rel_mul == 1.0f) {              /* nearly always: attack over, key down */
+        const f32 x = a_ramp * rel * c->scale;
+        do *am++ = x; while (am < e);
+    }
+    else while (am < e) {
+        if (a_ramp < 1.0f) { a_ramp += c->atk_inc; if (a_ramp > 1.0f) a_ramp = 1.0f; }
+        rel *= c->rel_mul;
+        *am++ = a_ramp * rel * c->scale;
+    }
+    am -= n; e = out + n;
+    do {
+        #define FM_O1(i) do { const f32 hp = sig[i] * in_g - sv_l - sv_q * sv_b; \
+            sv_b = clampf(sv_b + sv_f * hp, -8.0f, 8.0f); sv_l = clampf(sv_l + sv_f * sv_b, -8.0f, 8.0f); \
+            out[i] = tanh_fast(sv_l * drv) * am[i]; } while (0)
+        FM_O1(0); FM_O1(1);
+        #undef FM_O1
+        sig += 2; am += 2; out += 2;
+    } while (out < e);
+    v->s[12] = sv_l; v->s[13] = sv_b; v->s[15] = a_ramp; v->s[16] = rel;
+}
+
 /* Hot .c1_text Core-2 safe DSP renderer (-O2): 100% SRAM, zero Flash reads, zero libm, cached envelopes */
-static __attribute__((noinline)) H1_RAM_DSP void fm_render(Voice *v, const Blk *b, f32 *out, int n)
+static SMALL __attribute__((noinline)) H1_RAM_DSP f32 fm_exp2(f32 x) { return exp2fx(x); }
+#define exp2fx fm_exp2
+static SMALL __attribute__((noinline)) H1_RAM_DSP void fm_setup(Voice *v, const Blk *b, FmBlk *r, const FmAlgMask *am, int one, int n)
 {
     static const f32 CAR_NORM[5] H1_HOT = { 1.0f, 1.0f, 0.7071068f, 0.5773503f, 0.50f };
     const uint32_t u0 = v->u[0], u1 = v->u[1], ap = v->u[2];
-    const int alg   = (int)(u0 & 7u);
-    const int wf[4] = {
-        (int)((u0 >> 3) & 3u), (int)((u0 >> 5) & 3u),
-        (int)((u0 >> 7) & 3u), (int)((u0 >> 9) & 3u)
-    };
-    const int chord = (int)((u0 >> 11) & 1u);
     const int psnap = (int)((u0 >> 12) & 1u);
     const int boct  = (int)(u1 & 1u);
     const f32 trem_d = (f32)((u0 >> 13) & 0x7Fu) * (1.0f / 127.0f);
     const f32 cut_p  = (f32)((u0 >> 20) & 0x3Fu) * (1.0f / 63.0f);
     const f32 res_p  = (f32)((u0 >> 26) & 0x3Fu) * (1.0f / 63.0f);
-    const FmAlgMask *am = &FM_ALG[alg];
 
     const f32 isr = b->isr;
     const int ridx = iclamp((int)(sat(b->k[0]) * 100.0f + 0.5f) * FM_NRATIO / 101, 0, FM_NRATIO - 1);
@@ -564,15 +638,7 @@ static __attribute__((noinline)) H1_RAM_DSP void fm_render(Voice *v, const Blk *
     const f32 env_scale = vel_amp * out_cal;
     const int gated = v->gate != 0;
 
-    const int vslot = eng_vside_slot[v->idx];
-    f32 *side_out = vslot >= 0 ? eng_vside[vslot] : 0;
-    int cs = chord ? fm_ch_slot[v->idx] : -1;
-
-    f32 e[4], sus[4], lvl[4], em_s[4], ea_s[4], rat[4];
-    uint32_t ph[4];
-    f32 sv_l = v->s[12], sv_b = v->s[13], fb_p = v->s[14];
-    f32 a_ramp = v->s[15], rel_env = v->s[16], ph_lfo = v->ph[4], ps_env = v->ph[5];
-    f32 atk_inc, rel_mul, op_rel_m, car_norm, sat_drv, lfo_dt, sv_f, sv_q;
+    f32 op_rel_m;
     f32 base_note = clampf(v->pitch + b->bend - (boct ? 12.0f : 0.0f), 18.0f, 108.0f);
     uint16_t env_key = (uint16_t)(((mdec_i & 0x7F) << 8) | (cdec_i & 0xFF));
     f32 *ec = fm_emul_c[v->idx];
@@ -597,134 +663,84 @@ static __attribute__((noinline)) H1_RAM_DSP void fm_render(Voice *v, const Blk *
     for (j = 0; j < 4; j++) {
         int is_car = (am->car >> j) & 1u;
         f32 em = ec[j];
-        e[j] = v->s[j];
-        sus[j] = v->s[4 + j];
         /* Pre-fold 1/32767 Q15 normalization & branchless gate/release FMA coeffs once per block! */
-        em_s[j] = (gated || is_car) ? em : op_rel_m;
-        ea_s[j] = gated ? sus[j] * (1.0f - em) : 0.0f;
-        lvl[j] = v->s[8 + j] * (is_car ? (1.0f / 32767.0f) : (ks_mod * vel_mod * (1.0f / 32767.0f)));
-        rat[j] = v->ph[j];
-        if (!is_car) rat[j] = maxf(0.5f, rat[j] * rat_mul);
-        else if (j == 2) rat[j] *= 1.003f;                   /* +5c twin-carrier spread */
-        else if (j == 1) rat[j] *= 0.997f;                   /* -5c twin-carrier spread */
-        ph[j] = v->q[j];
+        r->ev.em[j] = (gated || is_car) ? em : op_rel_m;
+        r->ev.ea[j] = gated ? v->s[4 + j] * (1.0f - em) : 0.0f;
+        r->ev.lvl[j] = v->s[8 + j] * (is_car ? (1.0f / 32767.0f) : (ks_mod * vel_mod * (1.0f / 32767.0f)));
+        r->rat.f[j] = v->ph[j];
+        if (!is_car) r->rat.f[j] = maxf(0.5f, r->rat.f[j] * rat_mul);
+        else if (j == 2) r->rat.f[j] *= 1.003f;                   /* +5c twin-carrier spread */
+        else if (j == 1) r->rat.f[j] *= 0.997f;                   /* -5c twin-carrier spread */
         ncar += is_car;
     }
-    car_norm = CAR_NORM[iclamp(ncar, 1, 4)];
+    r->o.in_g = CAR_NORM[iclamp(ncar, 1, 4)];
 
-    atk_inc = isr / maxf(0.0012f + atk_k * atk_k * 0.160f, 0.0012f);
-    rel_mul = gated ? 1.0f : exp2fx(-1.442695f * isr / (0.018f * exp2fx(rel_k * 5.20f)));
-    sat_drv = 1.0f + drv_k * (1.55f + 0.45f * grit_t) + fdbk_k * 0.28f;
-    lfo_dt = (trem_d > 0.45f ? 5.6f : 4.1f) * isr;
+    r->o.atk_inc = isr / maxf(0.0012f + atk_k * atk_k * 0.160f, 0.0012f);
+    r->o.rel_mul = gated ? 1.0f : exp2fx(-1.442695f * isr / (0.018f * exp2fx(rel_k * 5.20f)));
+    r->o.drv = 1.0f + drv_k * (1.55f + 0.45f * grit_t) + fdbk_k * 0.28f;
+    r->lfo_dt = (trem_d > 0.45f ? 5.6f : 4.1f) * isr;
 
     /* Warm Audition-Demo Chamberlin SVF */
     {
-        f32 fc = 165.0f * exp2fx(5.92f * minf(1.0f, cut_p * 0.84f + e[1] * 0.22f));
+        f32 fc = 165.0f * exp2fx(5.92f * minf(1.0f, cut_p * 0.84f + v->s[1] * 0.22f));
         f32 fc_n = minf(fc * isr, 0.42f);
-        sv_f = minf(0.85f, 2.0f * tsin(0.5f * fc_n));
-        sv_q = maxf(0.18f, 1.0f - res_p * 0.82f);
+        r->o.sv_f = minf(0.85f, 2.0f * tsin(0.5f * fc_n));
+        r->o.sv_q = maxf(0.18f, 1.0f - res_p * 0.82f);
     }
 
-    if (side_out && (trem_d > 0.02f || chord))
-        v->flags2 |= VF2_STEREO;
-    else
-        side_out = 0;
+    r->o.scale = env_scale;
+    r->mod_k = mod_k; r->fb_k = fb_k; r->fb_w = fb_w;
+    r->trem = trem_d > 0.02f; r->trem_g = trem_d * 0.62f; r->sid_drv = 0.85f + drv_k * 0.5f;
+    {
+        f32 ps = v->ph[5];
+        r->f0 = 440.0f * exp2fx((base_note + (psnap ? 1.20f * ps : 0.0f) - 69.0f) * (1.0f / 12.0f)) * isr;
+        if (!one) { r->o.in_g = 0.34f; return; }
+        if (psnap) {                             /* 22 ms at 44.1 kHz */
+            for (i = 0; i < n && ps > 1.0e-4f; i++) ps *= 0.99897f;
+            v->ph[5] = ps < 1.0e-5f ? 0.0f : ps;
+        }
+        for (j = 0; j < 4; j++) r->rat.u[j] = fm_dt_q32(r->f0 * r->rat.f[j]);
+    }
+}
+static __attribute__((noinline)) H1_RAM_DSP void fm_render(Voice *v, const Blk *b, f32 *out, int n)
+{
+    const uint32_t u0 = v->u[0];
+    const FmAlgMask *am = &FM_ALG[u0 & 7u];
+    const int chord = (int)((u0 >> 11) & 1u), cs = chord ? fm_ch_slot[v->idx] : -1, vslot = eng_vside_slot[v->idx];
+    FmChordState *c = cs >= 0 ? &fm_ch[cs] : 0;
+    const int pc = c ? 8 : FM_PC;
+    f32 *side_out = vslot >= 0 ? eng_vside[vslot] : 0, *end = out + n;
+    f32 g[4][FM_PC];
+    FmBlk r;
+    int j;
 
-    if (chord && cs >= 0) {
-        /* Fast specialized ALG2 4-note Min7 Digitone FM Dub Chord (1 mtof() per block + Q32 phase!) */
-        FmChordState *c = &fm_ch[cs];
-        uint32_t cdt[4][4];
-        f32 f_root = mtof(base_note) * isr;
-        f32 sid_drv = 0.85f + drv_k * 0.5f;
-        int tn;
-        for (tn = 0; tn < 4; tn++) {
-            f32 f0 = f_root * FM_CHORD_MUL[tn];
-            for (j = 0; j < 4; j++)
-                cdt[tn][j] = fm_dt_q32(f0 * rat[j]);
-        }
-        for (i = 0; i < n; i++) {
-            f32 g[4], mid = 0.0f, sid = 0.0f, hp, env_g;
-            if (a_ramp < 1.0f) { a_ramp += atk_inc; if (a_ramp > 1.0f) a_ramp = 1.0f; }
-            rel_env *= rel_mul;
-            e[0] = e[0] * em_s[0] + ea_s[0]; g[0] = lvl[0] * e[0];
-            e[1] = e[1] * em_s[1] + ea_s[1]; g[1] = lvl[1] * e[1];
-            e[2] = e[2] * em_s[2] + ea_s[2]; g[2] = lvl[2] * e[2];
-            e[3] = e[3] * em_s[3] + ea_s[3]; g[3] = lvl[3] * e[3];
-            for (tn = 0; tn < 4; tn++) {
-                f32 sig = fm_step_alg2_q32(c->ph[tn], cdt[tn], wf, g, mod_k, fb_k, fb_w, &c->fb_prev[tn]);
-                mid += sig;
-                sid += (tn & 1) ? -sig : sig;
-            }
-            mid *= 0.34f;
-            sid *= 0.22f;
-            hp = mid - sv_l - sv_q * sv_b;
-            sv_b = clampf(sv_b + sv_f * hp, -8.0f, 8.0f);
-            sv_l = clampf(sv_l + sv_f * sv_b, -8.0f, 8.0f);
-            env_g = a_ramp * rel_env * env_scale;
-            out[i] = tanh_fast(sv_l * sat_drv) * env_g;
-            if (side_out)
-                side_out[i] = tanh_fast(sid * sid_drv) * env_g * 0.78f;
-        }
-    } else {
-        /* Standard 1v Mono / 3v Poly 4-Op FM Voice (Q32 integer phase + branchless pure-sine ALG2 fast path!) */
-        f32 f0 = mtof(base_note + (psnap ? 1.20f * ps_env : 0.0f)) * isr;
-        uint32_t dt[4];
-        const int alg2_sin = (alg == 1) && ((u0 & (0xFFu << 3)) == 0u);
-        const int use_alg2 = (alg == 1);
-        const f32 trem_g = trem_d * 0.62f;
-        for (j = 0; j < 4; j++)
-            dt[j] = fm_dt_q32(f0 * rat[j]);
-        for (i = 0; i < n; i++) {
-            f32 g[4], raw, hp, y, env_g;
-            if (a_ramp < 1.0f) { a_ramp += atk_inc; if (a_ramp > 1.0f) a_ramp = 1.0f; }
-            if (psnap && ps_env > 1.0e-4f) ps_env *= 0.99897f;  /* exact 22 ms @ 44.1 kHz, zero exp2fx() */
-            rel_env *= rel_mul;
-            e[0] = e[0] * em_s[0] + ea_s[0]; g[0] = lvl[0] * e[0];
-            e[1] = e[1] * em_s[1] + ea_s[1]; g[1] = lvl[1] * e[1];
-            e[2] = e[2] * em_s[2] + ea_s[2]; g[2] = lvl[2] * e[2];
-            e[3] = e[3] * em_s[3] + ea_s[3]; g[3] = lvl[3] * e[3];
-            raw = alg2_sin
-                ? fm_step_alg2_sin(ph, dt, g, mod_k, fb_k, fb_w, &fb_p)
-                : use_alg2
-                ? fm_step_alg2_q32(ph, dt, wf, g, mod_k, fb_k, fb_w, &fb_p)
-                : fm_step_4op_q32(ph, dt, wf, g, mod_k, fb_k, fb_w, &fb_p, am, car_norm);
-            hp = raw - sv_l - sv_q * sv_b;
-            sv_b = clampf(sv_b + sv_f * hp, -8.0f, 8.0f);
-            sv_l = clampf(sv_l + sv_f * sv_b, -8.0f, 8.0f);
-            env_g = a_ramp * rel_env * env_scale;
-            y = tanh_fast(sv_l * sat_drv) * env_g;
-            out[i] = y;
-            if (side_out) {
-                f32 pan_lfo = tsin(ph_lfo);
-                ph_lfo += lfo_dt;
-                if (ph_lfo >= 1.0f) ph_lfo -= 1.0f;
-                side_out[i] = y * trem_g * pan_lfo;
-            }
+    fm_setup(v, b, &r, am, c == 0, n);
+    if (side_out && (r.trem || chord)) v->flags2 |= VF2_STEREO;
+    else side_out = 0;
+    for (; out < end; out += pc) {
+        fm_env_run(g, v->s, &r.ev, pc);
+        if (c) fm_chord_run(c, g, out, side_out, &r, u0);
+        else   fm_ops_run(g, pc, v, &r, am, out);
+        fm_out_run(v, out, c ? out : g[0], g[1], pc, &r.o);
+        if (side_out) {
+            if (c) for (j = 0; j < pc; j++) side_out[j] = tanh_fast(side_out[j] * 0.22f * r.sid_drv) * g[1][j] * 0.78f;
+            else fm_pan_run(side_out, out, pc, &v->ph[4], r.lfo_dt, r.trem_g);
+            side_out += pc;
         }
     }
-
-    /* Persist state back into Voice */
-    for (j = 0; j < 4; j++) {
-        v->q[j] = ph[j];
-        v->s[j] = e[j] < 1.0e-6f ? 0.0f : e[j];
-    }
-    v->ph[4] = ph_lfo;
-    v->ph[5] = ps_env < 1.0e-5f ? 0.0f : ps_env;
-    v->s[12] = sv_l;
-    v->s[13] = sv_b;
-    v->s[14] = fb_p;
-    v->s[15] = a_ramp;
-    v->s[16] = rel_env < 1.0e-6f ? 0.0f : rel_env;
 
     /* Live carrier energy readout & clean self-termination */
     {
+        const f32 rel_env = v->s[16];
         f32 car_e = 0.0f;
-        for (j = 0; j < 4; j++)
-            if ((am->car >> j) & 1u)
-                if (e[j] > car_e) car_e = e[j];
-        car_e *= a_ramp * rel_env;
+        for (j = 0; j < 4; j++) {
+            if (((am->car >> j) & 1u) && v->s[j] > car_e) car_e = v->s[j];
+            if (v->s[j] < 1.0e-6f) v->s[j] = 0.0f;
+        }
+        car_e *= v->s[15] * rel_env;
         v->s[17] = car_e;
-        if (rel_env < 0.0004f || (!v->gate && car_e < 0.0004f) || (car_e < 0.0003f && sus[0] == 0.0f && a_ramp > 0.9f)) {
+        if (rel_env < 1.0e-6f) v->s[16] = 0.0f;
+        if (rel_env < 0.0004f || (!v->gate && car_e < 0.0004f) || (car_e < 0.0003f && v->s[4] == 0.0f && v->s[15] > 0.9f)) {
             v->s[16] = 0.0f;
             v->s[17] = 0.0f;
             v->gate = 0;

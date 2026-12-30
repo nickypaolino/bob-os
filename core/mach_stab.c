@@ -54,11 +54,6 @@ static const f32 STAB_SEMI[37] H1_HOT = {
     5.6568542f, 5.9932284f
 };
 
-/* Chebyshev 1/h harmonic weights (hot SRAM) */
-static const f32 STAB_INV_H[7] H1_HOT = {
-    0.0f, 1.0f, 0.5f, 0.3333333f, 0.25f, 0.2f, 0.1666667f
-};
-
 /* Compact core/flag descriptor per mode in H1_HOT SRAM (20 B: eliminates 7 repeated mode-test chains!) */
 enum {
     SC_DUBWISE = 0, SC_DUB1_SAW, SC_DUB1_NZ, SC_WF, SC_CHEBY,
@@ -66,15 +61,17 @@ enum {
 };
 #define SF_DUB1 0x10u
 #define SF_SOFT 0x20u
-static const uint8_t STAB_CORE[STAB_COUNT] H1_HOT = {
+#define SF_SNAP 0x40u                            /* a pitch snap at the strike */
+/* (read by stab_note on core 0, kept in v->u[1] bits 16..23) */
+static const uint8_t STAB_CORE[STAB_COUNT] = {
     SC_DUBWISE,           SC_DUB1_SAW|SF_DUB1, SC_DUB1_NZ|SF_DUB1,  SC_WF,
     SC_FM,                SC_CHEBY|SF_SOFT,    SC_DUBPLATE|SF_SOFT, SC_DUBWISE|SF_SOFT, SC_DUB1_SAW|SF_DUB1|SF_SOFT,
-    SC_PCM,               SC_DUBWISE,          SC_FM,               SC_DUB1_SAW|SF_DUB1,
+    SC_PCM,               SC_DUBWISE|SF_SNAP,  SC_FM|SF_SNAP,       SC_DUB1_SAW|SF_DUB1,
     SC_ORG|SF_DUB1,       SC_ORG|SF_DUB1,      SC_M1,
-    SC_FM,                SC_WF,               SC_PCM,              SC_DUB1_UKG|SF_DUB1
+    SC_FM|SF_SNAP,        SC_WF|SF_SNAP,       SC_PCM,              SC_DUB1_UKG|SF_DUB1
 };
 /* Exact HTML-verified per-preset RMS level trims (0.01 dB match across all 20!) */
-static const f32 STAB_TRIM[STAB_COUNT] H1_HOT = {
+static const f32 STAB_TRIM[STAB_COUNT] = {
     0.508f, /*  0: DUBWISE HALF  */
     1.275f, /*  1: DUB-1 SAWS    */
     1.155f, /*  2: DUB-1 NOISE   */
@@ -95,6 +92,32 @@ static const f32 STAB_TRIM[STAB_COUNT] H1_HOT = {
     0.991f, /* 17: WAVEFOLD BRS  */
     0.651f, /* 18: UKG ADPCM     */
     1.197f, /* 19: DUB-1 UKG     */
+};
+
+/* What each preset's engine needs, unpacked by stab_note into free Voice fields, so that the RAM code chooses nothing:
+ * the filter envelope's depth -> s[9], level into the drive -> s[16], and up to four of the engine's own */
+typedef struct StPar { f32 fe, lv, a, b, c, d; } StPar;            /* -> s[9], s[16], s[14], s[15], ph[5], s[3] */
+static const StPar STAB_PAR[STAB_COUNT] = {
+    /*  0 */ { 3.3f, 0.78f, 0.00052f, 1.6f, 0.0f, 0.0f },          /* DUBWISE: detune, drive, -, snap */
+    /*  1 */ { 3.4f, 0.58f, 0.00405f, 0.0f, 0.0f, 0.0f },          /* DUB-1 saws: detune */
+    /*  2 */ { 3.4f, 0.54f, 0.00405f, 0.0f, 0.0f, 0.0f },
+    /*  3 */ { 3.4f, 0.58f, 1.1f, 1.0f, 2.0f, 0.0f },              /* WAVEFOLD: gain, envelope's, -, snap */
+    /*  4 */ { 3.4f, 0.66f, 0.06f, 0.30f, 0.04f, 0.0f },           /* FM: index, its envelope, feedback, snap */
+    /*  5 */ { 3.4f, 0.66f, 0.0f, 0.0f, 0.0f, 0.0f },
+    /*  6 */ { 3.4f, 0.64f, 0.0f, 0.0f, 0.0f, 0.0f },
+    /*  7 */ { 3.3f, 0.78f, 0.00081f, 1.6f, 0.0f, 0.0f },
+    /*  8 */ { 3.4f, 0.58f, 0.0048f, 0.0f, 0.0f, 0.0f },
+    /*  9 */ { 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },               /* (ADPCM: s[14..16] are the reader's) */
+    /* 10 */ { 4.2f, 0.68f, 0.00104f, 2.6f, 0.0f, 1.5f },
+    /* 11 */ { 4.2f, 0.58f, 0.18f, 0.62f, 0.38f, 1.5f },
+    /* 12 */ { 4.2f, 0.58f, 0.0092f, 0.0f, 0.0f, 0.0f },
+    /* 13 */ { 2.3f, 0.58f, 0.0f, 0.0f, 0.0f, 0.65f },             /* (WHEEL, M1: ph[5] the rotor, s[3] the click) */
+    /* 14 */ { 2.3f, 0.58f, 0.0f, 0.0f, 0.0f, 0.0f },
+    /* 15 */ { 2.3f, 0.72f, 0.0f, 0.0f, 0.0f, 0.65f },
+    /* 16 */ { 3.6f, 0.58f, 0.10f, 0.48f, 0.16f, 0.65f },
+    /* 17 */ { 3.4f, 0.58f, 1.2f, 1.8f, 2.8f, 0.65f },
+    /* 18 */ { 3.2f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f },
+    /* 19 */ { 3.6f, 0.58f, 0.00405f, 0.07f, 0.44f, 0.0f },        /* UKG: detune, index, its envelope */
 };
 
 /* Cold Flash metadata (read ONLY on Core 0!) */
@@ -297,7 +320,7 @@ SMALL static void stab_note(Voice *v, const Blk *b)
 
     if (!seed) seed = 0x2468ACE1u;
     v->u[0] = seed;
-    v->u[1] = (uint32_t)(acc | ((ci & 15) << 1));
+    v->u[1] = (uint32_t)(acc | ((ci & 15) << 1)) | ((uint32_t)STAB_CORE[mode] << 16);
 
     for (j = 0; j < 4; j++) {
         v->ph[j]     = is_org ? 0.0f : fractf(0.13f + 0.21f * (f32)j);
@@ -306,21 +329,21 @@ SMALL static void stab_note(Voice *v, const Blk *b)
         v->flt_s[j]  = 0.0f;
     }
     v->ph[4] = 0.0f;                             /* -12 sub phase */
-    v->ph[5] = 0.0f;                             /* WHEEL rotor phase */
+    v->ph[5] = STAB_PAR[mode].c;                 /* (WHEEL: rotor phase, 0) */
 
     v->s[0]  = 0.0f;                             /* SVF s0 */
     v->s[1]  = 0.0f;                             /* SVF s1 */
     v->s[2]  = 0.0f;                             /* 160 Hz dub HPF hl */
-    v->s[3]  = 0.65f;                            /* key click env */
+    v->s[3]  = STAB_PAR[mode].d;                 /* (WHEEL, M1: key click env) */
     v->s[4]  = 0.52f + 0.48f * vf;               /* aenv (velocity scaled) */
     v->s[5]  = 0.0f;                             /* smoothed amp */
     v->s[6]  = 1.0f;                             /* fenv */
     v->s[7]  = 1.0f;                             /* tenv (pitch/lip snap) */
-    v->s[8]  = 0.0f;                             /* aramp */
-    v->s[9]  = (0.68f + 0.46f * vf) * (acc ? 1.12f : 1.0f);
-    v->s[14] = 0.0f;
-    v->s[15] = 0.0f;
-    v->s[16] = 0.0f;
+    v->s[8]  = STAB_TRIM[mode] * (acc ? 1.12f : 1.0f);
+    v->s[9]  = STAB_PAR[mode].fe;
+    v->s[14] = STAB_PAR[mode].a;
+    v->s[15] = STAB_PAR[mode].b;
+    v->s[16] = STAB_PAR[mode].lv;
     v->s[17] = 1.0f;
 
     /* Reset FM feedback slots (packed in q[0..3]) or decode ADPCM sample 0 on Core 0 */
@@ -338,414 +361,405 @@ SMALL static void stab_note(Voice *v, const Blk *b)
     }
 }
 
-/* ---- Shared .c1_text RAM helpers (compiled ONCE in SRAM — cuts .c1_text by >60%, zero Flash calls!) ---- */
-static __attribute__((noinline)) H1_RAM_DSP f32 st_tanh(f32 x) { return tanh_fast(x); }
-static __attribute__((noinline)) H1_RAM_DSP f32 st_tsin(f32 x) { return tsin(x); }
-static __attribute__((noinline)) H1_RAM_DSP f32 st_exp2(f32 x) { return exp2fx(x); }
-static __attribute__((noinline)) H1_RAM_DSP f32 st_mtof(f32 n) { return mtof(n); }
-static __attribute__((noinline)) H1_RAM_DSP f32 st_tanf(f32 x) { return tanfx(x); }
+/* ---- .c1_text RAM code: one short loop per oscillator, run chord note by chord note over a 32-sample buffer, then one
+ * filter/output loop. The arithmetic and its order are those of the one-loop renderer it replaces: bit-identical sound. ---- */
+#define ST_RAM static __attribute__((noinline)) H1_RAM_DSP
+ST_RAM f32 st_exp2(f32 x) { return exp2fx(x); }
+ST_RAM f32 st_tanf(f32 x) { return tanfx(x); }
+#define exp2fx st_exp2
+#define tanfx  st_tanf
 
-static __attribute__((noinline)) H1_RAM_DSP f32 st_saw(f32 p, f32 dt, f32 idt)
+/* tsin() of a phase that is 0..1 already (no floor) */
+H1_INL f32 st_tsin01(f32 t)
 {
-    f32 b = 0.0f;
-    if (p < dt)        { f32 t = p * idt; b = t + t - t * t - 1.0f; }
-    else if (p > 1.0f - dt) { f32 t = (p - 1.0f) * idt; b = t * t + t + t + 1.0f; }
-    return 2.0f * p - 1.0f - b;
+    f32 x = t * 1024.0f;
+    int32_t i = (int32_t)x;
+    const int16_t *w;
+    x -= (f32)i;
+    w = &bv_sine[i & 1023];
+    return ((f32)w[0] + (f32)(w[1] - w[0]) * x) * (1.0f / 32767.0f);
+}
+H1_INL int32_t st_sin_i(uint32_t ph)
+{
+    const int16_t *w = &bv_sine[ph >> 22];       /* (bv_sine[1024] == bv_sine[0]) */
+    int32_t a = w[0];
+    return a + (((w[1] - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
 }
 
-/* Pure-integer sine via shared SRAM bv_sine[1025] (Q15, 0 floats, 0 Flash reads!) */
-static __attribute__((noinline)) H1_RAM_DSP int32_t st_sin_i(uint32_t ph)
+/* PolyBLEP saw into o[]. The step after a wrap can only be met right after one, so it is only looked for there */
+ST_RAM f32 st_saw_run(f32 *o, int n, f32 p, f32 dt)
 {
-    uint32_t i = ph >> 22;
-    int32_t a = bv_sine[i], b = bv_sine[(i + 1u) & 1023u];
-    return a + (((b - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
-}
-
-/* Pure-integer wavefolder (Chordism WAVE_SINE in Q15: zero float overhead!) */
-static __attribute__((noinline)) H1_RAM_DSP int32_t st_wf_i(int32_t x)
-{
-    int n;
-    for (n = 0; n < 5; n++) {
-        if (x > 32767)       x = 65534 - x;
-        else if (x < -32767) x = -65534 - x;
-        else break;
+    const f32 idt = dt > 1.0e-7f ? 1.0f / dt : 0.0f, hi = 1.0f - dt;
+    f32 *e = o + n;
+    int low = p < dt;
+    while (o < e) {
+        f32 y = 2.0f * p - 1.0f;
+        if (low) {
+            f32 t = p * idt;
+            low = 0;
+            y -= t + t - t * t - 1.0f;
+        } else if (p > hi) {
+            f32 t = (p - 1.0f) * idt;
+            y -= t * t + t + t + 1.0f;
+        }
+        *o++ = y;
+        p += dt;
+        if (p >= 1.0f) { p -= 1.0f; low = p < dt; }
     }
-    return x;
+    return p;
 }
-
-/* Zero-divide integer PolyBLEP saw (uses precomputed block-rate inv_d = (1<<23)/(inc>>15)!) */
-static __attribute__((noinline)) H1_RAM_DSP int32_t st_saw_i(uint32_t ph, uint32_t inc, uint32_t inv_d)
+/* the integer one, added to o[] (m = 0) or taken from it (m = -1): both of its steps lie at the carry of ph + inc */
+ST_RAM uint32_t st_saw_i_run(int32_t *o, int n, uint32_t ph, uint32_t inc, int32_t m)
 {
-    int32_t s = (int32_t)(ph >> 16) - 32768;
-    if (ph < inc) {
-        int32_t t = (int32_t)((((ph >> 8) * inv_d) >> 15));
-        if (t > 32767) t = 32767;
-        s -= t + t - ((t * t) >> 15) - 32768;
-    } else if (ph > (0xFFFFFFFFu - inc)) {
-        int32_t t = -(int32_t)(((((0xFFFFFFFFu - ph) >> 8) * inv_d) >> 15));
-        if (t < -32767) t = -32767;
-        s -= ((t * t) >> 15) + t + t + 32768;
+    const uint32_t d = inc >> 15, inv_d = d > 0u ? (8388608u / d) : 0u;
+    int32_t *e = o + n;
+    int low = ph < inc;
+    while (o < e) {
+        int32_t s = (int32_t)(ph >> 16) - 32768;
+        const uint32_t nx = ph + inc;
+        if (low) {
+            int32_t t = (int32_t)(((ph >> 8) * inv_d) >> 15);
+            low = 0;
+            if (t > 32767) t = 32767;
+            s -= t + t - ((t * t) >> 15) - 32768;
+        } else if (nx < inc) {
+            int32_t t = -(int32_t)((((0xFFFFFFFFu - ph) >> 8) * inv_d) >> 15);
+            if (t < -32767) t = -32767;
+            s -= ((t * t) >> 15) + t + t + 32768;
+        }
+        if (nx < inc) low = 1;
+        *o++ += (s ^ m) - m;
+        ph = nx;
     }
-    return s;
+    return ph;
 }
-
-/* Pure-integer TPT SVF stage (DUBWISE exact Q13 fixed-point!) */
-static __attribute__((noinline)) H1_RAM_DSP int32_t st_tsvf_i(int32_t a1, int32_t a2, int32_t a3, int32_t x, int32_t *ic1, int32_t *ic2)
+/* DUBWISE's Q13 filter stage over the block */
+ST_RAM void st_tsvf_run(int32_t *o, int n, int32_t g, int32_t k, f32 *ic)
 {
-    int32_t v3 = x - *ic2;
-    int32_t v1 = (a1 * (*ic1) + a2 * v3) >> 13;
-    int32_t v2 = *ic2 + ((a2 * (*ic1) + a3 * v3) >> 13);
-    int32_t n1 = 2 * v1 - *ic1, n2 = 2 * v2 - *ic2;
-    *ic1 = n1 > 150000 ? 150000 : (n1 < -150000 ? -150000 : n1);
-    *ic2 = n2 > 150000 ? 150000 : (n2 < -150000 ? -150000 : n2);
-    return v2;
+    const int32_t d = 4096 + ((g * (g + k)) >> 12);
+    const int32_t a1 = (4096 << 13) / (d > 1 ? d : 1), a2 = (a1 * g) >> 12, a3 = (a2 * g) >> 12;
+    int32_t c1 = (int32_t)ic[0], c2 = (int32_t)ic[1], *e = o + n;
+    while (o < e) {
+        int32_t v3 = *o - c2;
+        int32_t v1 = (a1 * c1 + a2 * v3) >> 13;
+        int32_t v2 = c2 + ((a2 * c1 + a3 * v3) >> 13);
+        *o++ = v2;
+        c1 = iclamp(2 * v1 - c1, -150000, 150000);
+        c2 = iclamp(2 * v2 - c2, -150000, 150000);
+    }
+    ic[0] = (f32)c1; ic[1] = (f32)c2;
 }
-
-H1_INL f32 stab_tri(f32 p) { return p < 0.5f ? (4.0f * p - 1.0f) : (3.0f - 4.0f * p); }
-#define tanh_fast st_tanh
-#define tsin      st_tsin
-#define exp2fx    st_exp2
-#define mtof      st_mtof
-#define tanfx     st_tanf
-#define stab_saw  st_saw
-#define stab_sin_i st_sin_i
-#define stab_wf_i st_wf_i
-#define stab_saw_i st_saw_i
-#define stab_tsvf_i st_tsvf_i
-
-/* ---- Compact Zero-Wait .c1_text Core-2 Safe Renderer (all 20 stabs!) ---- */
-static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk *b, f32 *out, int n)
+/* the amp envelope of the block */
+ST_RAM void st_env_run(Voice *v, f32 *a, int n, f32 dk, f32 att)
 {
-    const int mode = (uint32_t)b->algo < STAB_COUNT ? b->algo : 0;
-    const int acc  = (int)(v->u[1] & 1u);
-    const int ci   = (int)((v->u[1] >> 1) & 15u);
-    const int8_t *ch = STAB_CHORDS[ci < STAB_NCHORDS ? ci : 1];
-    const uint32_t ap = v->u[2];
-    const f32 atk_k = (f32)(ap & 0xFFu) * 0.01f;
-    const f32 sub_k = (f32)((ap >> 8) & 0xFFu) * 0.01f;
-    const f32 ste_k = (f32)((ap >> 16) & 0xFFu) * 0.01f;
-    const f32 drv_k = (f32)((ap >> 24) & 0xFFu) * 0.01f;
-    const f32 cut_k = sat(b->k[1]);
-    const f32 res_k = sat(b->k[2]);
-    const f32 dec_k = sat(b->k[3]);
-    const f32 isr   = b->isr;
-    const f32 trim  = STAB_TRIM[mode] * (acc ? 1.12f : 1.0f);
-    const int vslot = eng_vside_slot[v->idx];
-    f32 *side_out   = (mode == STAB_DUB1_WHEEL && vslot >= 0 && ste_k > 0.01f) ? eng_vside[vslot] : 0;
+    f32 aenv = v->s[4], amp = v->s[5], *e = a + n;
+    while (a < e) { aenv *= dk; amp += (aenv - amp) * att; *a++ = amp; }
+    v->s[4] = aenv; v->s[5] = amp;
+}
+/* the oscillators that are not saws, one chord note each: added to l[] */
+ST_RAM f32 st_cheby_run(f32 *l, int n, f32 p, f32 dt)
+{
+    f32 *e = l + n;
+    while (l < e) {
+        f32 q = p + 0.25f, sn, c2, b3, b4, b5, b6, s;
+        if (q >= 1.0f) q -= 1.0f;
+        sn = st_tsin01(p); c2 = 2.0f * st_tsin01(q);
+        s = c2 * sn;
+        b3 = c2 * s - sn;
+        b4 = c2 * b3 - s;
+        b5 = c2 * b4 - b3;
+        b6 = c2 * b5 - b4;
+        s = sn + s * 0.5f + b3 * 0.3333333f + b4 * 0.25f + b5 * 0.2f + b6 * 0.1666667f;
+        *l++ += s * (0.62f * 0.25f);
+        p += dt; if (p >= 1.0f) p -= 1.0f;
+    }
+    return p;
+}
+ST_RAM f32 st_plate_run(f32 *l, int n, f32 p, f32 dt)
+{
+    f32 *e = l + n;
+    while (l < e) {
+        f32 t = p < 0.5f ? (4.0f * p - 1.0f) : (3.0f - 4.0f * p);
+        *l++ += (t * 0.64f + (2.0f * p - 1.0f) * 0.36f) * (1.05f * 0.25f);
+        p += dt; if (p >= 1.0f) p -= 1.0f;
+    }
+    return p;
+}
+ST_RAM f32 st_m1_run(f32 *l, int n, f32 p, f32 dt)
+{
+    f32 *e = l + n;
+    while (l < e) {
+        f32 xw = p * 256.0f;
+        int iw = (int)xw, a = STAB_M1_WT[iw & 255];
+        *l++ += ((f32)a + (f32)(STAB_M1_WT[(iw + 1) & 255] - a) * (xw - (f32)iw)) * ((1.44f / 32768.0f) * 0.25f);
+        p += dt; if (p >= 1.0f) p -= 1.0f;
+    }
+    return p;
+}
+ST_RAM uint32_t st_wf_run(f32 *l, int n, uint32_t ph, uint32_t inc, int32_t gain)
+{
+    f32 *e = l + n;
+    while (l < e) {
+        int32_t x = (st_sin_i(ph) * gain) >> 8;
+        int k;
+        for (k = 0; k < 5; k++) {
+            if (x > 32767)       x = 65534 - x;
+            else if (x < -32767) x = -65534 - x;
+            else break;
+        }
+        *l++ += (f32)x * ((0.95f / 32768.0f) * 0.25f);
+        ph += inc;
+    }
+    return ph;
+}
+/* WHEEL and ORGAN: four drawbars. m2, m3, m4: their levels in Q8 */
+ST_RAM uint32_t st_org_run(f32 *l, int n, uint32_t p, uint32_t inc, const int32_t m[3], f32 g)
+{
+    const int32_t m2 = m[0], m3 = m[1], m4 = m[2];
+    f32 *e = l + n;
+    while (l < e) {
+        int32_t s = st_sin_i(p << 1) * m2;
+        s += st_sin_i(p * 3u) * m3;
+        s += st_sin_i(p << 2) * m4;
+        *l++ += (f32)(st_sin_i(p) + (s >> 8)) * g;
+        p += inc;
+    }
+    return p;
+}
+ST_RAM f32 st_ukg_run(f32 *q, int n, f32 p0, f32 p1, f32 dt0, f32 dt1, f32 idx)
+{
+    f32 *e = q + n;
+    while (q < e) {
+        f32 t = p0 + idx * st_tsin01(p1);        /* -0.5..1.5: one turn off at most */
+        if (t < 0.0f) t += 1.0f;
+        else if (t >= 1.0f) t -= 1.0f;
+        *q++ = st_tsin01(t) * 0.65f;
+        p0 += dt0; if (p0 >= 1.0f) p0 -= 1.0f;
+        p1 += dt1; if (p1 >= 1.0f) p1 -= 1.0f;
+    }
+    return p1;
+}
+ST_RAM void st_fm_run(Voice *v, int j, f32 *l, int n, f32 dt0, f32 dt1, f32 fb, f32 idx)
+{
+    f32 p0 = v->ph[j], p1 = v->s[10 + j], *e = l + n;
+    int32_t f1 = (int16_t)(v->q[j] & 0xFFFFu), f2 = (int16_t)(v->q[j] >> 16);
+    while (l < e) {
+        f32 o2 = tsin(p1 + fb * ((f32)(f1 + f2) * (1.0f / 16384.0f))) * idx;
+        f2 = f1;
+        f1 = (int32_t)(o2 * 16384.0f);           /* (|o2| <= idx < 1: never beyond 16 bits) */
+        *l++ += tsin(p0 + o2) * (1.05f * 0.25f);
+        p0 += dt0; if (p0 >= 1.0f) p0 -= 1.0f;
+        p1 += dt1; if (p1 >= 1.0f) p1 -= 1.0f;
+    }
+    v->ph[j] = p0; v->s[10 + j] = p1;
+    v->q[j] = (uint32_t)(uint16_t)f1 | ((uint32_t)(uint16_t)f2 << 16);
+}
+/* the 12 dB filter */
+ST_RAM void st_svf_run(Voice *v, f32 *l, int n, f32 g, f32 k)
+{
+    const f32 a1 = 1.0f / (1.0f + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    f32 s0 = v->s[0], s1 = v->s[1], *e = l + n;
+    while (l < e) {
+        f32 v3 = *l - s1, v1 = a1 * s0 + a2 * v3, v2 = s1 + a2 * s0 + a3 * v3;
+        s0 = 2.0f * v1 - s0; s1 = 2.0f * v2 - s1;
+        *l++ = v2;
+    }
+    v->s[0] = s0; v->s[1] = s1;
+}
+/* the drive: after the envelope a[] (pre), or before it */
+ST_RAM void st_drv_run(f32 *l, const f32 *a, int n, f32 drv, f32 g, int pre)
+{
+    f32 *e = l + n;
+    if (pre) while (l < e) { *l = tanh_fast(*l * *a++ * drv) * g; l++; }
+    else     while (l < e) { *l = tanh_fast(*l * drv) * *a++ * g; l++; }
+}
+ST_RAM void st_clip_run(f32 *l, int n, f32 g) { f32 *e = l + n; while (l < e) { *l = tanh_fast(*l * g); l++; } }
+ST_RAM f32 st_sat(f32 x) { return sat(x); }
+ST_RAM f32 st_lim(f32 x) { return minf(0.45f, x); }
+ST_RAM f32 st_z(f32 x) { return x < 1.0e-6f ? 0.0f : x; }
+ST_RAM uint32_t st_inc(f32 x) { return (uint32_t)(minf(0.42f, x) * 4294967296.0f); }
+ST_RAM f32 st_semi(int s) { return STAB_SEMI[iclamp(s + 5, 0, 36)]; }
+/* the sine an octave under the root (AMP SUB); a: the envelope, where it is added after the drive */
+ST_RAM void st_sub_run(Voice *v, f32 *o, const f32 *a, int n, f32 dt, f32 g)
+{
+    f32 p = v->ph[4], *e = o + n;
+    while (o < e) {
+        f32 x = st_tsin01(p) * g;
+        if (a) x *= *a++;
+        *o++ += x;
+        p += dt; if (p >= 1.0f) p -= 1.0f;
+    }
+    v->ph[4] = p;
+}
+/* l += (q + o * m) * k */
+ST_RAM void st_mix_run(f32 *l, const f32 *q, const f32 *o, int n, f32 m, f32 k)
+{
+    f32 *e = l + n;
+    while (l < e) *l++ += (*q++ + *o++ * m) * k;
+}
+ST_RAM void st_clear(f32 *l, int n) { while (n--) *l++ = 0.0f; }
 
-    const uint8_t cd = STAB_CORE[mode];
-    const int core   = (int)(cd & 0x0Fu);
-    const int is_dub1 = (cd & SF_DUB1) != 0u;
-    const int is_soft = (cd & SF_SOFT) != 0u;
-    const int is_pcm  = (core == SC_PCM);
-    const int is_org  = (core == SC_ORG);
-
-    f32 dec_sec = 0.035f * exp2fx(dec_k * 5.3219f);
-    f32 dk   = exp2fx(-1.442695f * isr / dec_sec);
-    f32 fdec = exp2fx(-1.442695f * (f32)n * isr / maxf(dec_sec * 0.45f, 0.020f));
-    f32 tmul = (mode == STAB_DUBWISE_RAVE || mode == STAB_FM_RAVE) ? 0.99918f : 0.99870f;
-    f32 att  = is_pcm ? 0.08f : (is_soft ? (0.0022f + (1.0f - atk_k) * 0.0055f) : (0.038f / (1.0f + atk_k * 14.0f)));
-
-    f32 aenv = v->s[4], amp = v->s[5], fenv = v->s[6], tenv = v->s[7];
-    f32 s0 = v->s[0], s1 = v->s[1], hl = v->s[2], click = v->s[3];
-    f32 ph_sub = v->ph[4], rotor = v->ph[5], sub_g = sub_k > 0.01f ? (sub_k * 0.36f) : 0.0f;
-    uint32_t rng = v->u[0];
-    f32 dt0[4], dt1[4], id0[4], id1[4], dt_sub = 0.0f;
-    uint32_t inc[4], inv_d[4];
-    f32 a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+/* DUBWISE, whole numbers */
+static SMALL __attribute__((noinline)) H1_RAM_DSP void st_dubwise(Voice *v, f32 *out, const f32 *amp, int n, int mode, f32 f_root, f32 g, f32 res_k, f32 drv_k)
+{
+    const int32_t gi = (int32_t)(g * 4096.0f + 0.5f);
+    int32_t s[CTRL];
     int i, j;
+    for (i = 0; i < n; i++) s[i] = 0;
+    for (j = 0; j < 4; j++) {
+        const int odd = j & 1;
+        const int semi = (int)STAB_CHORDS[(v->u[1] >> 1) & 15u][j] + ((mode == STAB_DUBWISE_WIDE && odd) ? 12 : 0);
+        const f32 dc = v->s[14], det = 1.0f + ((odd ? dc : -dc) * (f32)(j + 1) * 0.25f);
+        const uint32_t inc = st_inc(f_root * st_semi(semi) * det);
+        if (mode == STAB_DUBWISE_HALF && odd) st_saw_i_run(s, n, v->q[j] + 0x80000000u, inc, -1);
+        v->q[j] = st_saw_i_run(s, n, v->q[j], inc, 0);
+    }
+    for (i = 0; i < n; i++) s[i] >>= 3;
+    st_tsvf_run(s, n, gi, 6800, &v->flt_s[0]);
+    st_tsvf_run(s, n, gi, 7800 - (int32_t)(res_k * 7000.0f), &v->flt_s[2]);
+    for (i = 0; i < n; i++) out[i] = (f32)s[i];
+    st_drv_run(out, amp, n, (1.0f + drv_k * v->s[15]) * (1.0f / 26000.0f), (v->s[16] / (1.0f + drv_k * 0.25f)) * v->s[8] * 1.18f, 0);
+}
+/* ADPCM one-shots, prefetched by core 0 */
+static SMALL __attribute__((noinline)) H1_RAM_DSP void st_pcm(Voice *v, f32 *out, int n)
+{
+    const int16_t *pcm = stab_pcm_ram[(v->u[1] >> 8) & 1u];
+    uint32_t at = (uint32_t)v->s[15];
+    f32 *e = out + n;
+    while (out < e) {
+        const uint32_t ix = at >> 16;
+        f32 raw = 0.0f;
+        if (ix < STAB_PCM_BUF - 1u)
+            raw = ((f32)pcm[ix] + (f32)(pcm[ix + 1u] - pcm[ix]) * ((f32)(at & 0xFFFFu) * (1.0f / 65536.0f))) * (1.45f / 32768.0f);
+        *out++ = raw;
+        at += v->q[3];
+    }
+}
+/* the four chord notes of the float engines */
+static SMALL __attribute__((noinline)) H1_RAM_DSP void st_chord(Voice *v, f32 *out, int n, int mode, int core, f32 f_root, f32 cut_k)
+{
+    const f32 fenv = v->s[6], pa = v->s[14], pb = v->s[15], pc = v->ph[5];
+    f32 o[CTRL], q[CTRL], og = (0.82f / 32768.0f) * 0.25f;
+    int32_t gi[3] = {90, 59, 36};
+    int i, j;
+    if (core == SC_WF) gi[0] = (int32_t)((pa + (pb + pc * fenv) * (mode == STAB_WAVEFOLD_BRS ? 0.6f + 0.6f * cut_k : 0.5f + 0.5f * cut_k)) * 256.0f);
+    if (mode == STAB_DUB1_WHEEL) {
+        og = (0.72f / 32768.0f) * 0.25f;
+        gi[0] = 116; gi[1] = (int32_t)((0.25f + 0.90f * (fenv * fenv)) * 256.0f); gi[2] = 50;
+    }
+    st_clear(out, n);
+    if (core == SC_DUB1_NZ) for (i = 0; i < n; i++) out[i] = noise_s(&v->u[0]) * 0.62f;
+    for (j = 0; j < 4; j++) {
+        const f32 fn = f_root * st_semi(STAB_CHORDS[(v->u[1] >> 1) & 15u][j]), d = st_lim(fn);
+        f32 *ph = &v->ph[j], *p2 = &v->s[10 + j];
+        if (core <= SC_DUB1_NZ || core == SC_DUB1_UKG) {
+            f32 *q2 = q, m = 1.0f, kg = 0.56f * 0.25f;
+            const f32 dt0 = st_lim(fn * (1.0f - pa));
+            if (core == SC_DUB1_SAW) *p2 = st_saw_run(q, n, *p2, st_lim(fn * (1.0f + pa)));
+            else if (core == SC_DUB1_NZ) { q2 = o; m = 0.0f; kg = 0.58f * 0.25f; }              /* o + o * 0 */
+            else { *p2 = st_ukg_run(q, n, *ph, *p2, dt0, st_lim(fn * 2.0f), pb + pc * fenv); m = 0.35f; kg = 1.15f * 0.25f; }
+            *ph = st_saw_run(o, n, *ph, dt0);
+            st_mix_run(out, q2, o, n, m, kg);
+        }
+        else if (core == SC_WF)       v->q[j] = st_wf_run(out, n, v->q[j], st_inc(fn), gi[0]);
+        else if (core == SC_ORG)      v->q[j] = st_org_run(out, n, v->q[j], st_inc(fn), gi, og);
+        else if (core == SC_CHEBY)    *ph = st_cheby_run(out, n, *ph, d);
+        else if (core == SC_DUBPLATE) *ph = st_plate_run(out, n, *ph, st_lim(fn * (1.0f + ((f32)j - 1.5f) * 0.0032f)));
+        else if (core == SC_FM)       st_fm_run(v, j, out, n, d, st_lim(fn * (mode == STAB_FM_HORN ? 2.0f : mode == STAB_FM_RAVE ? 1.006f : 1.0f)), pc, pa + pb * fenv);
+        else                          *ph = st_m1_run(out, n, *ph, d);
+    }
+    if (mode == STAB_DUB1_WHEEL || core == SC_M1) {              /* the key's click */
+        const f32 cm = core == SC_M1 ? 0.994f : 0.996f, cg = core == SC_M1 ? 0.18f : 0.24f;
+        f32 click = v->s[3];
+        for (i = 0; i < n; i++) { click *= cm; out[i] += click * noise_s(&v->u[0]) * cg; }
+        v->s[3] = click;
+    }
+}
 
+static SMALL __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk *b, f32 *out, int n)
+{
+    const int mode = b->algo;
+    const uint32_t ap = v->u[2], cd = v->u[1] >> 16;
+    const f32 atk_k = (f32)(ap & 0xFFu) * 0.01f, sub_k = (f32)((ap >> 8) & 0xFFu) * 0.01f, drv_k = (f32)(ap >> 24) * 0.01f;
+    const f32 cut_k = st_sat(b->k[1]), res_k = st_sat(b->k[2]), isr = b->isr, fenv = v->s[6];
+    const int core = (int)(cd & 0x0Fu), is_pcm = core == SC_PCM, dwise = core == SC_DUBWISE;
+    f32 amp[CTRL], g, psn = 0.0f, f_root = 0.0f, x, post = 1.0f, dk, att;
+    int i;
+
+    const f32 dec_s = 0.035f * exp2fx(st_sat(b->k[3]) * 5.3219f);   /* seconds */
+    dk  = exp2fx(-1.442695f * isr / dec_s);
     if (!v->gate && dk > 0.99970f) dk = 0.99970f;
-    if (side_out) v->flags2 |= VF2_STEREO;
-    else          v->flags2 &= (uint8_t)~VF2_STEREO;
-
-    /* ---- 1. DUBWISE Q15 PURE-INTEGER PATH (0A HALF / 1D WIDE / 2C RAVE) ---- */
-    if (core == SC_DUBWISE) {
-        f32 fc_b = 110.0f * exp2fx(cut_k * 6.5f);
-        f32 fe   = (mode == STAB_DUBWISE_RAVE) ? 4.2f : 3.3f;
-        f32 fc   = clampf(fc_b * exp2fx(fe * fenv), 85.0f, 13000.0f);
-        int32_t g  = (int32_t)(tanfx(H1_PI * clampf(fc * isr, 0.002f, 0.42f)) * 4096.0f + 0.5f);
-        int32_t k1 = 6800, k2 = 7800 - (int32_t)(res_k * 7000.0f);
-        int32_t d1 = 4096 + ((g * (g + k1)) >> 12), d2 = 4096 + ((g * (g + k2)) >> 12);
-        int32_t ia1 = (4096 << 13) / (d1 > 1 ? d1 : 1), ia2 = (ia1 * g) >> 12, ia3 = (ia2 * g) >> 12;
-        int32_t ib1 = (4096 << 13) / (d2 > 1 ? d2 : 1), ib2 = (ib1 * g) >> 12, ib3 = (ib2 * g) >> 12;
-        int32_t ic1 = (int32_t)v->flt_s[0], ic2 = (int32_t)v->flt_s[1];
-        int32_t ic3 = (int32_t)v->flt_s[2], ic4 = (int32_t)v->flt_s[3];
-        f32 base_n = clampf(v->pitch + b->bend, 18.0f, 96.0f) + (mode == STAB_DUBWISE_RAVE ? 1.5f * tenv : 0.0f);
-        f32 f_root = mtof(base_n) * isr;
-        f32 det_c = (mode == STAB_DUBWISE_RAVE) ? 0.00104f : (mode == STAB_DUBWISE_WIDE ? 0.00081f : 0.00052f);
-        f32 drv_m = (1.0f + drv_k * (mode == STAB_DUBWISE_RAVE ? 2.6f : 1.6f)) * (1.0f / 26000.0f);
-        f32 out_g = ((mode == STAB_DUBWISE_RAVE ? 0.68f : 0.78f) / (1.0f + drv_k * 0.25f)) * trim * 1.18f;
-        uint32_t ph[4];
-
-        dt_sub = f_root * 0.5f;
-        for (j = 0; j < 4; j++) {
-            int semi = (int)ch[j] + ((mode == STAB_DUBWISE_WIDE && (j == 1 || j == 3)) ? 12 : 0);
-            f32 det  = 1.0f + (((j & 1) ? det_c : -det_c) * (f32)(j + 1) * 0.25f);
-            f32 fn   = minf(0.42f, f_root * STAB_SEMI[iclamp(semi + 5, 0, 36)] * det);
-            uint32_t iv = (uint32_t)(fn * 4294967296.0f);
-            uint32_t d  = iv >> 15;
-            inc[j]   = iv;
-            inv_d[j] = d > 0u ? (8388608u / d) : 0u;
-            ph[j]    = v->q[j];
-        }
-        fenv *= fdec;
-        for (i = 0; i < n; i++) {
-            int32_t ssum = 0, y;
-            f32 yf;
-            aenv *= dk; tenv *= tmul; amp += (aenv - amp) * att;
-            for (j = 0; j < 4; j++) {
-                if (mode == STAB_DUBWISE_HALF && (j & 1))
-                    ssum += stab_saw_i(ph[j], inc[j], inv_d[j]) - stab_saw_i(ph[j] + 0x80000000u, inc[j], inv_d[j]);
-                else
-                    ssum += stab_saw_i(ph[j], inc[j], inv_d[j]);
-                ph[j] += inc[j];
-            }
-            y = stab_tsvf_i(ia1, ia2, ia3, ssum >> 3, &ic1, &ic2);
-            y = stab_tsvf_i(ib1, ib2, ib3, y, &ic3, &ic4);
-            yf = tanh_fast((f32)y * drv_m) * amp * out_g;
-            if (sub_g > 0.0f) {
-                yf += tsin(ph_sub) * sub_g * amp;
-                ph_sub += dt_sub; if (ph_sub >= 1.0f) ph_sub -= 1.0f;
-            }
-            out[i] = tanh_fast(yf * 1.45f);
-        }
-        for (j = 0; j < 4; j++) v->q[j] = ph[j];
-        v->flt_s[0] = (f32)ic1; v->flt_s[1] = (f32)ic2;
-        v->flt_s[2] = (f32)ic3; v->flt_s[3] = (f32)ic4;
-        goto finish;
+    att = is_pcm ? 0.08f : ((cd & SF_SOFT) ? (0.0022f + (1.0f - atk_k) * 0.0055f) : (0.038f / (1.0f + atk_k * 14.0f)));
+    st_env_run(v, amp, n, dk, att);
+    g = clampf((is_pcm ? 120.0f : 110.0f) * exp2fx(cut_k * 6.5f) * exp2fx(v->s[9] * fenv), dwise ? 85.0f : 90.0f, 13000.0f) * isr;
+    g = tanfx(H1_PI * clampf(g, 0.002f, 0.42f));
+    if (cd & SF_SNAP) {                          /* the pitch snap at the strike */
+        const f32 tmul = v->s[9] == 4.2f ? 0.99918f : 0.99870f;
+        f32 t = v->s[7];
+        psn = v->s[3] * t;
+        for (i = 0; i < n; i++) t *= tmul;
+        v->s[7] = st_z(t);
     }
+    if (!is_pcm) f_root = 440.0f * exp2fx((clampf(v->pitch + b->bend, 18.0f, 96.0f) + psn - 69.0f) * (1.0f / 12.0f)) * isr;
 
-    /* ---- 2. SHARED BLOCK-RATE MONO 12 dB TPT SVF COEFFS ---- */
-    {
-        f32 fc_b = (is_pcm ? 120.0f : 110.0f) * exp2fx(cut_k * 6.5f);
-        f32 fe   = is_pcm ? 3.2f
-                 : (mode == STAB_DUB1_RAVE || mode == STAB_FM_RAVE) ? 4.2f
-                 : (mode == STAB_DUB1_UKG || mode == STAB_FM_HORN) ? 3.6f
-                 : (is_org || mode == STAB_M1_ORGAN_WT) ? 2.3f : 3.4f;
-        f32 fc   = clampf(fc_b * exp2fx(fe * fenv), 90.0f, 13000.0f);
-        f32 g    = tanfx(H1_PI * clampf(fc * isr, 0.002f, 0.42f));
-        f32 k    = clampf(1.35f - res_k * 1.10f, 0.22f, 1.40f);
-        a1 = 1.0f / (1.0f + g * (g + k));
-        a2 = g * a1;
-        a3 = g * a2;
+    v->flags2 &= (uint8_t)~VF2_STEREO;
+    if (dwise) {
+        st_dubwise(v, out, amp, n, mode, f_root, g, res_k, drv_k);
+        post = 1.45f;
+    } else {
+        if (is_pcm) st_pcm(v, out, n);
+        else        st_chord(v, out, n, mode, core, f_root, cut_k);
     }
-
-    /* ---- 3. CORE-0 PREFETCHED ADPCM 1-SHOT PATH (2A RAVE93 / 4D UKG HORN) ---- */
-    if (is_pcm) {
-        uint32_t slot = (v->u[1] >> 8) & 1u;
-        const int16_t *pcm = stab_pcm_ram[slot];
-        uint32_t acc_q16 = (uint32_t)v->s[15];
-        uint32_t step_q16 = v->q[3];
-        f32 drv = 1.25f + drv_k * 1.9f;
-        f32 out_g = (0.92f / (1.0f + drv_k * 0.25f)) * trim * 1.45f;
-        fenv *= fdec;
-        for (i = 0; i < n; i++) {
-            uint32_t ix = acc_q16 >> 16;
-            f32 fr = (f32)(acc_q16 & 0xFFFFu) * (1.0f / 65536.0f);
-            f32 raw = 0.0f, v3, v1, v2, y;
-            aenv *= dk; amp += (aenv - amp) * att;
-            if (ix < STAB_PCM_BUF - 1u)
-                raw = ((f32)pcm[ix] + (f32)(pcm[ix + 1u] - pcm[ix]) * fr) * (1.45f / 32768.0f);
-            acc_q16 += step_q16;
-            v3 = raw - s1; v1 = a1 * s0 + a2 * v3; v2 = s1 + a2 * s0 + a3 * v3;
-            s0 = 2.0f * v1 - s0; s1 = 2.0f * v2 - s1;
-            y = tanh_fast(v2 * drv) * amp * out_g;
-            out[i] = tanh_fast(y);
+    if (sub_k > 0.01f && !is_pcm) st_sub_run(v, out, dwise ? amp : 0, n, f_root * 0.5f, sub_k * 0.36f);
+    if (!dwise) {
+        if (mode == STAB_WAVEFOLD_BRS) {
+            const f32 lp = minf(0.85f, 0.08f + 0.55f * cut_k + 0.30f * fenv);
+            f32 s0 = v->s[0];
+            for (i = 0; i < n; i++) { s0 += lp * (out[i] - s0); out[i] = s0; }
+            v->s[0] = s0;
+            st_drv_run(out, amp, n, 1.45f + drv_k * 2.0f, 0.62f / (1.0f + drv_k * 0.28f), 1);
+            for (i = 0; i < n; i++) out[i] = out[i] * v->s[8] * 1.45f;
+        } else {
+            st_svf_run(v, out, n, g, clampf(1.35f - res_k * 1.10f, 0.22f, 1.40f));
+            if (is_pcm) {                        /* (this one's drive comes before the envelope) */
+                st_drv_run(out, amp, n, 1.25f + drv_k * 1.9f, (0.92f / (1.0f + drv_k * 0.25f)) * v->s[8] * 1.45f, 0);
+                if (v->u[1] & 0x400u) v->s[4] *= 0.90f;          /* gentle end-of-sample fade once ADPCM finishes */
+            } else st_drv_run(out, amp, n, 1.45f + drv_k * 2.2f, (v->s[16] / (1.0f + drv_k * 0.30f)) * v->s[8] * 1.45f, 1);
         }
-        if (v->u[1] & 0x400u) aenv *= 0.90f;     /* gentle end-of-sample fade once ADPCM finishes */
-        goto finish;
+        if (cd & SF_DUB1) {                      /* 160 Hz low cut */
+            f32 hl = v->s[2];
+            for (i = 0; i < n; i++) { hl += 0.0225f * (out[i] - hl); out[i] -= hl; }
+            v->s[2] = hl;
+        }
+        if (mode == STAB_DUB1_WHEEL) {           /* the rotor, in the side */
+            const int vs = eng_vside_slot[v->idx];
+            const f32 ste_k = (f32)((ap >> 16) & 0xFFu) * 0.01f;
+            f32 ro = v->ph[5], *sd = vs >= 0 && ste_k > 0.01f ? eng_vside[vs] : 0;
+            for (i = 0; i < n; i++) {
+                ro += 5.6f * isr;
+                if (ro >= 1.0f) ro -= 1.0f;
+                if (sd) sd[i] = out[i] * (0.28f * ste_k * st_tsin01(ro));
+            }
+            v->ph[5] = ro;
+            if (sd) { v->flags2 |= VF2_STEREO; st_clip_run(sd, n, 1.0f); }
+        }
+        for (i = 0; i < 3; i++) if (absf(v->s[i]) < 1.0e-12f) v->s[i] = 0.0f;
     }
+    st_clip_run(out, n, post);
+    x = dec_s;
+    v->s[6] = st_z(fenv * exp2fx(-1.442695f * (f32)n * isr / maxf(x * 0.45f, 0.020f)));
 
-    /* ---- 4. ALL 15 SYNTH & WAVETABLE CORES (SHARED MONO SVF + 160 Hz DUB HPF) ---- */
-    {
-        f32 psn = (mode == STAB_FM_RAVE) ? 1.5f * tenv
-                : (mode == STAB_FM_HORN || mode == STAB_WAVEFOLD_BRS) ? 0.65f * tenv : 0.0f;
-        f32 f_root = mtof(clampf(v->pitch + b->bend, 18.0f, 96.0f) + psn) * isr;
-        f32 det = (mode == STAB_DUB1_RAVE) ? 0.0092f : (mode == STAB_DUB1_PAD ? 0.0048f : 0.00405f);
-        f32 drv = 1.45f + drv_k * 2.2f;
-        f32 trim_f = (mode == STAB_DUB1_NOISE) ? 0.54f
-                   : (mode == STAB_DUBPLATE_DARK) ? 0.64f
-                   : (mode == STAB_CHEBYSHEV_PAD || mode == STAB_DUB1_FM_KEYS) ? 0.66f
-                   : (mode == STAB_M1_ORGAN_WT) ? 0.72f : 0.58f;
-        f32 out_g = (trim_f / (1.0f + drv_k * 0.30f)) * trim * 1.45f;
-        f32 ph[4], ph2[4], pc = fenv * fenv;
-        uint32_t iph[4];
-        f32 a1p_wf = minf(0.85f, 0.08f + 0.55f * cut_k + 0.30f * fenv);
-        int32_t wf_gain_q8 = (int32_t)(((mode == STAB_WAVEFOLD_BRS)
-                             ? (1.2f + (1.8f + 2.8f * fenv) * (0.6f + 0.6f * cut_k))
-                             : (1.1f + (1.0f + 2.0f * fenv) * (0.5f + 0.5f * cut_k))) * 256.0f);
-        f32 fm_fb  = (mode == STAB_FM_RAVE) ? 0.38f : (mode == STAB_FM_HORN ? 0.16f : 0.04f);
-        f32 fm_idx = (mode == STAB_FM_RAVE) ? (0.18f + 0.62f * fenv)
-                   : (mode == STAB_FM_HORN) ? (0.10f + 0.48f * fenv)
-                   : (mode == STAB_DUB1_UKG) ? (0.07f + 0.44f * fenv)
-                   : (0.06f + 0.30f * fenv);
-
-        dt_sub = f_root * 0.5f;
-        for (j = 0; j < 4; j++) {
-            f32 fn = f_root * STAB_SEMI[iclamp((int)ch[j] + 5, 0, 36)];
-            if (mode == STAB_DUBPLATE_DARK) {
-                dt0[j] = minf(0.45f, fn * (1.0f + ((f32)j - 1.5f) * 0.0032f));
-                dt1[j] = dt0[j];
-            } else {
-                dt0[j] = minf(0.45f, fn * (is_dub1 && !is_org ? (1.0f - det) : 1.0f));
-                dt1[j] = minf(0.45f, (mode == STAB_FM_HORN || mode == STAB_DUB1_UKG) ? (fn * 2.0f)
-                                   : (mode == STAB_FM_RAVE) ? (fn * 1.006f)
-                                   : (is_dub1 && !is_org) ? (fn * (1.0f + det)) : fn);
-            }
-            id0[j] = dt0[j] > 1.0e-7f ? (1.0f / dt0[j]) : 0.0f;
-            id1[j] = dt1[j] > 1.0e-7f ? (1.0f / dt1[j]) : 0.0f;
-            inc[j] = (uint32_t)(minf(0.42f, fn) * 4294967296.0f);
-            ph[j]  = v->ph[j];
-            ph2[j] = v->s[10 + j];
-            iph[j] = v->q[j];
-        }
-        fenv *= fdec;
-
-        for (i = 0; i < n; i++) {
-            f32 l = 0.0f, y, ro = 0.0f;
-            aenv *= dk; tenv *= tmul; amp += (aenv - amp) * att;
-
-            if (mode == STAB_DUB1_NOISE) {
-                l = noise_s(&rng) * 0.62f;
-            }
-
-            for (j = 0; j < 4; j++) {
-                f32 p0 = ph[j], p1 = ph2[j], x = 0.0f;
-                switch (core) {
-                case SC_DUB1_SAW:
-                    x = (stab_saw(p0, dt0[j], id0[j]) + stab_saw(p1, dt1[j], id1[j])) * 0.56f;
-                    p0 += dt0[j]; if (p0 >= 1.0f) p0 -= 1.0f;
-                    p1 += dt1[j]; if (p1 >= 1.0f) p1 -= 1.0f;
-                    break;
-                case SC_DUB1_NZ:
-                    x = stab_saw(p0, dt0[j], id0[j]) * 0.58f;
-                    p0 += dt0[j]; if (p0 >= 1.0f) p0 -= 1.0f;
-                    break;
-                case SC_WF: {
-                    int32_t w = stab_wf_i((stab_sin_i(iph[j]) * wf_gain_q8) >> 8);
-                    x = (f32)w * (0.95f / 32768.0f);
-                    iph[j] += inc[j];
-                    break;
-                }
-                case SC_CHEBY: {
-                    f32 sn = tsin(p0), c2 = 2.0f * tsin(p0 + 0.25f), aC = 0.0f, bC = sn, sC = sn;
-                    int h;
-                    for (h = 2; h <= 6; h++) { f32 sh = c2 * bC - aC; aC = bC; bC = sh; sC += sh * STAB_INV_H[h]; }
-                    x = sC * 0.62f;
-                    p0 += dt0[j]; if (p0 >= 1.0f) p0 -= 1.0f;
-                    break;
-                }
-                case SC_DUBPLATE:
-                    x = (stab_tri(p0) * 0.64f + (2.0f * p0 - 1.0f) * 0.36f) * 1.05f;
-                    p0 += dt0[j]; if (p0 >= 1.0f) p0 -= 1.0f;
-                    break;
-                case SC_FM: {
-                    int16_t fb1_q = (int16_t)(iph[j] & 0xFFFFu);
-                    int16_t fb2_q = (int16_t)(iph[j] >> 16);
-                    f32 fb_sum = (f32)(fb1_q + fb2_q) * (1.0f / 16384.0f);
-                    f32 o2 = tsin(p1 + fm_fb * fb_sum) * fm_idx;
-                    int16_t o2_q = (int16_t)iclamp((int)(o2 * 16384.0f), -32767, 32767);
-                    iph[j] = ((uint32_t)(uint16_t)o2_q) | ((uint32_t)(uint16_t)fb1_q << 16);
-                    x = tsin(p0 + o2) * 1.05f;
-                    p0 += dt0[j]; if (p0 >= 1.0f) p0 -= 1.0f;
-                    p1 += dt1[j]; if (p1 >= 1.0f) p1 -= 1.0f;
-                    break;
-                }
-                case SC_DUB1_UKG:
-                    x = (tsin(p0 + fm_idx * tsin(p1)) * 0.65f + stab_saw(p0, dt0[j], id0[j]) * 0.35f) * 1.15f;
-                    p0 += dt0[j]; if (p0 >= 1.0f) p0 -= 1.0f;
-                    p1 += dt1[j]; if (p1 >= 1.0f) p1 -= 1.0f;
-                    break;
-                case SC_ORG: {
-                    uint32_t p = iph[j];
-                    int32_t d1 = stab_sin_i(p);
-                    int32_t d2 = stab_sin_i(p << 1);
-                    int32_t d3 = stab_sin_i(p * 3u);
-                    int32_t d4 = stab_sin_i(p << 2);
-                    if (mode == STAB_DUB1_WHEEL) {
-                        int32_t p3 = (int32_t)((0.25f + 0.90f * pc) * 256.0f);
-                        int32_t s = d1 + ((d2 * 116 + d4 * 50 + d3 * p3) >> 8);
-                        x = (f32)s * (0.72f / 32768.0f);
-                    } else {
-                        int32_t s = d1 + ((d2 * 90 + d3 * 59 + d4 * 36) >> 8);
-                        x = (f32)s * (0.82f / 32768.0f);
-                    }
-                    iph[j] += inc[j];
-                    break;
-                }
-                default: {
-                    f32 xw = p0 * 256.0f;
-                    int iw = (int)xw & 255;
-                    f32 fr = xw - (f32)(int)xw;
-                    x = ((f32)STAB_M1_WT[iw] + (f32)(STAB_M1_WT[(iw + 1) & 255] - STAB_M1_WT[iw]) * fr) * (1.44f / 32768.0f);
-                    p0 += dt0[j]; if (p0 >= 1.0f) p0 -= 1.0f;
-                    break;
-                }
-                }
-                ph[j] = p0; ph2[j] = p1;
-                l += x * 0.25f;
-            }
-
-            if (mode == STAB_DUB1_WHEEL) {
-                click *= 0.996f;
-                l += click * noise_s(&rng) * 0.24f;
-                rotor += 5.6f * isr;
-                if (rotor >= 1.0f) rotor -= 1.0f;
-                ro = 0.28f * ste_k * tsin(rotor);
-            } else if (mode == STAB_M1_ORGAN_WT) {
-                click *= 0.994f;
-                l += click * noise_s(&rng) * 0.18f;
-            }
-
-            if (sub_g > 0.0f) {
-                l += tsin(ph_sub) * sub_g;
-                ph_sub += dt_sub; if (ph_sub >= 1.0f) ph_sub -= 1.0f;
-            }
-
-            if (mode == STAB_WAVEFOLD_BRS) {
-                s0 += a1p_wf * (l - s0);
-                y = tanh_fast(s0 * amp * (1.45f + drv_k * 2.0f)) * (0.62f / (1.0f + drv_k * 0.28f)) * trim * 1.45f;
-            } else {
-                f32 v3 = l - s1, v1 = a1 * s0 + a2 * v3, v2 = s1 + a2 * s0 + a3 * v3;
-                s0 = 2.0f * v1 - s0; s1 = 2.0f * v2 - s1;
-                y = tanh_fast(v2 * amp * drv) * out_g;
-                if (is_dub1) {
-                    hl += 0.0225f * (y - hl);
-                    y -= hl;
-                }
-            }
-            out[i] = tanh_fast(y);
-            if (side_out) side_out[i] = tanh_fast(y * ro);
-        }
-
-        for (j = 0; j < 4; j++) {
-            v->ph[j]     = ph[j];
-            v->s[10 + j] = ph2[j];
-            v->q[j]      = iph[j];
-        }
-    }
-
-finish:
-    v->s[0]  = absf(s0) < 1.0e-12f ? 0.0f : s0;
-    v->s[1]  = absf(s1) < 1.0e-12f ? 0.0f : s1;
-    v->s[2]  = absf(hl) < 1.0e-12f ? 0.0f : hl;
-    v->s[3]  = click;
-    v->s[4]  = aenv < 1.0e-6f ? 0.0f : aenv;
-    v->s[5]  = amp  < 1.0e-6f ? 0.0f : amp;
-    v->s[6]  = fenv < 1.0e-6f ? 0.0f : fenv;
-    v->s[7]  = tenv < 1.0e-6f ? 0.0f : tenv;
-    v->s[17] = maxf(aenv, amp);
-    v->ph[4] = ph_sub;
-    v->ph[5] = rotor;
-    v->u[0]  = rng;
-
-    if (aenv < 0.0005f && amp < 0.0005f) {
+    x = v->s[4]; g = v->s[5];
+    if (x < 0.0005f && g < 0.0005f) {
         v->s[4] = v->s[5] = v->s[17] = 0.0f;
         v->gate = 0;
         v->stage = 4;
         v->env = 0.0f;
+        return;
     }
+    v->s[4]  = st_z(x);
+    v->s[5]  = st_z(g);
+    v->s[17] = maxf(x, g);
 }
 
 const InstDef mach_stab = {
