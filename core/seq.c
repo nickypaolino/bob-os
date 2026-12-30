@@ -31,7 +31,7 @@ static const uint8_t SPEED_TICKS[SQ_NSPEED] = {
 /* The kit at switch-on (INIT 1): 909 kit + MOOG BASS + STAB + FM-4BOB + crisp Juno pluck */
 static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
     {MACH_KICK,      0, 82},                     /* T1: 909 KICK */
-    {MACH_CLAP,      0, 82},                     /* T2: 909 CLAP */
+    {MACH_SNARE,     0, 82},                     /* T2: 909 SNARE */
     {MACH_HATS,      0, 82},                     /* T3: 909 CLOSED, chokes T4 */
     {MACH_HATS,      1, 82},                     /* T4: 909 OPEN */
     {MACH_BASS,     21, 82},                     /* T5: MOOG BASS (fat, warm, round, smooth decay) */

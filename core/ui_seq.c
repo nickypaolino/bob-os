@@ -134,7 +134,7 @@ static uint8_t  away, edit_down, fill_down, armed, picked, chromatic;
 static uint32_t edit_down_ms;
 static uint8_t  pool_arm_pid = 0xFFu, pool_aud_held, pat_prev_sw = 0xFFu;
 static uint8_t  side_from_home, tracks_from_home, songs_from_home, pool_from_home;
-static uint8_t  sq_punch_held, page_down, sq_last_note = 60;
+static uint8_t  sq_punch_held, page_down, sq_brush[NTRK], sq_brush_m[NTRK];     /* the last note of a track (+1), and the machine it was for */
 static uint8_t  rmb_last = 55u, pump_last = 80u;
 /* EDIT + BK1..BK8 */
 #define SOLO_HOLD_MS 400u
@@ -674,6 +674,12 @@ SMALL int ui_seq_live_lock_val(uint8_t trk, uint8_t slot)
     return -1;
 }
 
+static void brush_set(uint8_t note)
+{
+    const uint8_t t = (ui_seq_active() ? uisq.trk : st.active_trk) & 7u;
+    sq_brush[t] = (uint8_t)(note + 1u);
+    sq_brush_m[t] = seq_live_pat(uisq.pat)->trk[t].inst;
+}
 SMALL int ui_seq_live_midi(int note, int down, int vel)
 {
     int vkey = 127 + (note & 127);               /* virtual key tag 128..255 in sq_held[].key */
@@ -689,7 +695,7 @@ SMALL int ui_seq_live_midi(int note, int down, int vel)
         armed = 0u;
         seq_play(1);
     }
-    sq_last_note = (uint8_t)(note & 127);
+    brush_set((uint8_t)(note & 127));
     {
         uint8_t p = seq_playing() ? seq_cur_pat() : uisq.pat;
         uint8_t t = (ui_seq_active() ? uisq.trk : st.active_trk) & 7u;
@@ -700,6 +706,17 @@ SMALL int ui_seq_live_midi(int note, int down, int vel)
     return 1;
 }
 
+SMALL void ui_seq_brush_clear(int t) { int i; for (i = 0; i < NTRK; i++) if (t < 0 || t == i) sq_brush[i] = 0u; }
+/* the note a new step gets: the last one played or picked on this track, else the key's root, for a bass between E1 and D#2 */
+static uint8_t brush_of(uint8_t t)
+{
+    int r;
+    t &= 7u;
+    if (sq_brush[t] && sq_brush_m[t] == seq_live_pat(uisq.pat)->trk[t].inst) return (uint8_t)(sq_brush[t] - 1u);
+    if (seq_live_pat(uisq.pat)->trk[t].inst != MACH_BASS) return 60u;
+    r = 36 + st.keys[0] % 12u;
+    return (uint8_t)(r > 39 ? r - 12 : r);
+}
 /* ---- Step & Track Helpers ------------------------------------------------------------- */
 static void step_toggle(uint8_t s)
 {
@@ -713,7 +730,7 @@ static void step_toggle(uint8_t s)
         stp = seq_step_get_mut(pat, uisq.trk, s);
         if (stp) {
             stp->flags = SQF_NOTE;
-            stp->notes[0] = (uint8_t)((pat->trk[uisq.trk].drum_bus ? 60u : (uint8_t)sq_last_note) + 1u);
+            stp->notes[0] = (uint8_t)((pat->trk[uisq.trk].drum_bus ? 60u : brush_of(uisq.trk)) + 1u);
             stp->vel = pat->trk[uisq.trk].drum_bus ? 127u : 100u; /* P1-1: non-accented melodic vel=100 (115+ = 303 Accent!) */
             stp->len = 4;
         }
@@ -853,7 +870,7 @@ static void ensure_step_note(SeqPat *ep, uint8_t trk, uint8_t s)
     if (!(stp->flags & SQF_NOTE)) {
         stp->flags |= SQF_NOTE;
         if (!stp->notes[0])
-            stp->notes[0] = (uint8_t)((ep->trk[trk].drum_bus ? 60u : (uint8_t)sq_last_note) + 1u);
+            stp->notes[0] = (uint8_t)((ep->trk[trk].drum_bus ? 60u : brush_of(trk)) + 1u);
         if (!stp->vel) stp->vel = 127;
         if (!stp->len) stp->len = 4;
     }
@@ -1766,6 +1783,7 @@ SMALL void ui_seq_init(void)
     side_flash_on_ms = side_flash_trig_ms = master_flash_rmb_ms = 0u;
     pump_last = 80u;
     sq_punch_held = page_down = 0;
+    ui_seq_brush_clear(-1);
     eng_punch_set(0);
     full_seen = seq_full_count();
     page_pin = was_playing = 0u;
@@ -2096,7 +2114,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                     if (slk) clip_lk = *slk;
                     clip_valid = 1u;
                     if (!ep->trk[uisq.trk].drum_bus && sstp->notes[0])
-                        sq_last_note = (uint8_t)(sstp->notes[0] - 1u);
+                        brush_set((uint8_t)(sstp->notes[0] - 1u));
                     held_used |= held_keys;
                     h1_toast("STEP COPIED");
                 }
@@ -2213,7 +2231,7 @@ SMALL int ui_seq_live(int key, int down, int note, int vel, uint32_t btn_held)
         armed = 0;
         seq_play(1);
     }
-    sq_last_note = (uint8_t)note;
+    brush_set((uint8_t)note);
     {
         uint8_t p = seq_playing() ? seq_cur_pat() : uisq.pat;
         uint8_t t = (ui_seq_active() ? uisq.trk : st.active_trk) & 7u;
@@ -2733,7 +2751,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         {
             const SeqStep *cur = seq_step_get(ep, uisq.trk, s);
             if (cur && (cur->flags & SQF_NOTE) && cur->notes[0] && !ep->trk[uisq.trk].drum_bus)
-                sq_last_note = (uint8_t)(cur->notes[0] - 1u);   /* pick up exact note brush on press/hold even while playing */
+                brush_set((uint8_t)(cur->notes[0] - 1u));   /* pick up exact note brush on press/hold even while playing */
             if (!cur || !(cur->flags & (SQF_NOTE | SQF_LOCK))) {
                 held_fresh |= (uint16_t)(1u << wi);
                 step_toggle(s);
@@ -3151,13 +3169,13 @@ SMALL int ui_seq_encoder(int enc, int d)
                 stp = seq_step_get_mut(ep, uisq.trk, uisq.step);
                 if (!stp) return 1;
                 if (k == 0) {
-                    int n = stp->notes[0] ? (int)stp->notes[0] - 1 : (int)(ep->trk[uisq.trk].drum_bus ? 60u : sq_last_note);
+                    int n = stp->notes[0] ? (int)stp->notes[0] - 1 : (int)(ep->trk[uisq.trk].drum_bus ? 60u : brush_of(uisq.trk));
                     n = iclamp(n + d, 12, 108);
                     stp->notes[0] = (uint8_t)(n + 1);
                     stp->flags |= SQF_NOTE;
                     if (!stp->vel) stp->vel = ep->trk[uisq.trk].drum_bus ? 127u : 100u;
                     if (!stp->len) stp->len = 4u;
-                    if (!ep->trk[uisq.trk].drum_bus) sq_last_note = (uint8_t)n;
+                    if (!ep->trk[uisq.trk].drum_bus) brush_set((uint8_t)n);
                 } else if (k == 1) { ensure_step_note(ep, uisq.trk, uisq.step); stp->vel = (uint8_t)iclamp((int)stp->vel + sd, 1, 127); }
                 else if (k == 2)   { ensure_step_note(ep, uisq.trk, uisq.step); stp->len = (uint8_t)iclamp((int)stp->len + d, 1, 64); }
                 else               { ensure_step_note(ep, uisq.trk, uisq.step); stp->micro = (int8_t)iclamp((int)stp->micro + d, -23, 23); }
@@ -3351,7 +3369,7 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
             int tab = uisq.trig_page % 3u;
             if (tab == 0) {
                 if (k == 0) {
-                    val = (stp && stp->notes[0]) ? ((int)stp->notes[0] - 1) : (tr->drum_bus ? 60 : (int)sq_last_note);
+                    val = (stp && stp->notes[0]) ? ((int)stp->notes[0] - 1) : (tr->drum_bus ? 60 : (int)brush_of(uisq.trk));
                     a = 12; b = 108; nm = "NOTE"; u_puti(d, val);
                 } else if (k == 1) {
                     val = (stp && stp->vel) ? (int)stp->vel : (tr->drum_bus ? 127 : 100);
@@ -3494,6 +3512,7 @@ SMALL void ui_seq_tick(uint32_t now_ms)
         } else {
             song_load_arm = -1;
             if (seq_song_load(song_slot) == 0) {
+                ui_trk_oct_pat(uisq.pat);
                 h1_toast("SONG LOADED");
             } else {
                 h1_toast("EMPTY SLOT");
@@ -3518,6 +3537,7 @@ SMALL void ui_seq_idle_tick(uint32_t now_ms)
         uint32_t ptick = seq_pat_tick();
         uint32_t st_ticks = seq_speed_ticks(tr->speed);
         uint32_t len = tr->len ? tr->len : 16u;
+        if (cp != uisq.pat) ui_trk_oct_next(uisq.pat, cp);
         uisq.pat = cp;
         uisq.play_step = (uint8_t)((ptick / st_ticks) % len);
         if (!was_playing) page_pin = 0u;

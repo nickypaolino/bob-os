@@ -150,20 +150,38 @@ SMALL void ui_trk_oct_sync(uint8_t t)
     st.octave = trk_oct[t & 7u];
 }
 
+/* Showcase pattern bass octaves apply ONLY to T5, and only while it holds a BASS */
+static const int8_t PAT_BASS_OCT[4] = { -2, -2, -2, -1 };
+SMALL static int8_t bass_oct(uint8_t pat)
+{
+    return pat < 4u && seq_live_pat(pat)->trk[4].inst == MACH_BASS ? PAT_BASS_OCT[pat] : 0;
+}
 SMALL void ui_trk_oct_pat(uint8_t pat)
 {
-    /* Showcase pattern bass octaves apply ONLY to T5 BASS (never pull T6..T8 chords/STAB/FM down to -2!) */
-    static const int8_t PAT_BASS_OCT[4] = { 0, -2, -2, -1 };
     int i;
     for (i = 0; i < NTRK; i++) trk_oct[i] = 0;
-    if (pat < 4u) trk_oct[4] = PAT_BASS_OCT[pat];
+    trk_oct[4] = bass_oct(pat);
+    ui_seq_brush_clear(-1);
     st.octave = trk_oct[st.active_trk & 7u];
+}
+
+/* a chain or the queue went on to another pattern: T5 takes that one's bass octave, unless the player chose their own. No other track moves */
+SMALL void ui_trk_oct_next(uint8_t from, uint8_t to)
+{
+    if (trk_oct[4] != bass_oct(from)) return;
+    trk_oct[4] = bass_oct(to);
+    if ((st.active_trk & 7u) == 4u) st.octave = trk_oct[4];
 }
 
 SMALL void ui_trk_oct_inst(uint8_t t, uint8_t inst)
 {
     t &= 7u;
-    if ((inst == MACH_STAB || inst == MACH_JUNO || inst == MACH_SYNTH || inst == MACH_FM) && trk_oct[t] < 0) {
+    ui_seq_brush_clear(t);                       /* (a new machine does not take the old one's note) */
+    if (t == 4u && inst == MACH_BASS && !trk_oct[4]) {
+        trk_oct[4] = PAT_BASS_OCT[ui_seq_pat() & 3u] * (ui_seq_pat() < 4u);
+        if ((st.active_trk & 7u) == 4u) st.octave = trk_oct[4];
+    }
+    if ((t == 4u ? inst != MACH_BASS : inst == MACH_STAB || inst == MACH_JUNO || inst == MACH_SYNTH || inst == MACH_FM) && trk_oct[t] < 0) {
         trk_oct[t] = 0;
         if ((st.active_trk & 7u) == t) st.octave = 0;
     }
@@ -919,7 +937,6 @@ static APART void do_reset(int mode)
         st.keys[0] = st.keys[1] = st.keys[2] = st.keys[3] = 0;
         st.glo[0] = 120; st.glo[1] = 0; st.glo[2] = 50; st.glo[3] = 100;
         st.octave = 0; st.hud = 0; st.active_trk = 0; st.chromatic = 0;
-        for (i = 0; i < NTRK; i++) trk_oct[i] = 0;
         st.trk_ov_mask = 0u;
         st.trk_ov_flags = 1u;                    /* boot clean into V08 Digitakt kit until a song is saved/loaded */
         for (i = 0; i < NTRK; i++) st.midi_cfg[i] = MIDI_CFG_DEFAULT(i);
@@ -932,6 +949,7 @@ static APART void do_reset(int mode)
         opt_pack();
         seq_init();
         ui_seq_init();
+        ui_trk_oct_pat(0);                       /* (after seq_init: it looks at T5's machine) */
         rvb_defaults();
         sync_hand_from_track();
         {
@@ -2163,7 +2181,7 @@ SMALL void ui_init(void)
     ring_t = 9.0f;
     active_col_t = 0.0f;
     page = PG_HOME;
-    { int t_; for (t_ = 0; t_ < NTRK; t_++) trk_oct[t_] = 0; trk_oct[st.active_trk & 7u] = st.octave; }
+    { int8_t o = st.octave; ui_trk_oct_pat(0); if (o) ui_trk_oct_set(o); }      /* (the saved octave is the selected track's) */
     ui_seq_init();
     sync_hand_from_track();
     seq_used = 0;

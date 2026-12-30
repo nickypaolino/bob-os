@@ -113,9 +113,8 @@ SMALL static int own(int n, int k)               /* the patch's own value of par
     return k <= P_E6 ? x->e[k] : k <= P_REL ? x->env[k - P_ATK] : k == P_DIST ? x->dist : k == P_LRATE ? (n == BV_WOBBLE ? 70 : 31) : k == P_DET ? FMINI_PATCH[n][FG_DC2L] : 0;
 }
 SMALL int fm_bv_def(int n, int i) { return (own(n, kpar(n, i)) * 200 + 127) / 254; }
-SMALL static int kval(int n, int i, f32 v)       /* knob i at v (0..1): its value; the default is the patch's exactly */
+SMALL static int kval_o(int n, int i, f32 v, int o)       /* knob i at v (0..1), o in its middle */
 {
-    const int o = own(n, kpar(n, i));
     const f32 df = (f32)fm_bv_def(n, i) * 0.01f;
     f32 off;
     v = clampf(v, 0.0f, 1.0f);
@@ -124,6 +123,7 @@ SMALL static int kval(int n, int i, f32 v)       /* knob i at v (0..1): its valu
     if (off < 0.0f) return df > 0.0f ? (int)((f32)o * (v / df) + 0.5f) : 0;
     return df < 1.0f ? (int)((f32)o + (f32)(127 - o) * (off / (1.0f - df)) + 0.5f) : 127;
 }
+SMALL static int kval(int n, int i, f32 v) { return kval_o(n, i, v, own(n, kpar(n, i))); }
 SMALL void fm_bv_open(void *s, int n)
 {
     track_t *t = s;
@@ -149,14 +149,13 @@ __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
     if (k == P_DEC)
         t->p[P_E4] = (int16_t)iclamp(own(n, P_E4) + x - own(n, P_DEC), 0, 127);
 #if !BV_EXACT
-    if (n == 4 && (k == P_DEC || k == P_SUS || k == P_REL) && t->k[3] >= 0.0f) {
-        f32 dv = t->k[3], def_d = (f32)fm_bv_def(n, 3) * 0.01f;
-        if (t->k[4] < 0.0f || absf(t->k[4] - (f32)fm_bv_def(n, 4) * 0.01f) < 0.015f) {
-            int s_def = own(n, P_SUS);
-            t->p[P_SUS] = (int16_t)(dv < def_d - 0.04f ? iclamp((int)((f32)s_def * (dv / def_d) + 0.5f), 4, s_def) : s_def);
-        }
-        if (t->k[5] < 0.0f || absf(t->k[5] - (f32)fm_bv_def(n, 5) * 0.01f) < 0.015f)
-            t->p[P_REL] = (int16_t)(absf(dv - def_d) <= 0.04f ? own(n, P_REL) : iclamp((int)t->p[P_DEC] - 18, 30, 82));
+    if (n == 4 && (k == P_DEC || k == P_SUS || k == P_REL) && t->k[3] >= 0.0f) {    /* DECAY moves the middle of SUS and REL, their ends stay */
+        const f32 dv = t->k[3], def_d = (f32)fm_bv_def(n, 3) * 0.01f;
+        const int so = own(n, P_SUS), ro = own(n, P_REL);
+        const int sl = dv < def_d - 0.04f ? iclamp((int)((f32)so * (dv / def_d) + 0.5f), 4, so) : so;
+        const int rl = absf(dv - def_d) <= 0.04f ? ro : iclamp((int)t->p[P_DEC] - 18, 30, 82);
+        t->p[P_SUS] = (int16_t)kval_o(n, 4, t->k[4] < 0.0f ? (f32)fm_bv_def(n, 4) * 0.01f : t->k[4], sl);
+        t->p[P_REL] = (int16_t)kval_o(n, 5, t->k[5] < 0.0f ? (f32)fm_bv_def(n, 5) * 0.01f : t->k[5], rl);
     }
 #endif
     if (k == P_DET) t->eff[0].p[FG_DC2L] = (uint8_t)x;

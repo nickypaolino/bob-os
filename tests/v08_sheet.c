@@ -67,8 +67,8 @@ int main(void)
     a = tr()->strip.src[0]; turn(H1_ENC_K1, 10); CHECK(tr()->strip.src[0] > a, "K1 is TUNE");
     turn(H1_ENC_ALGO, 1); turn(H1_ENC_ALGO, -1); CHECK(tr()->strip.src[0] == a, "a kick comes back on its own settings");
     /* 3 claps and snares */
-    key(BK[1]); parade(MACH_CLAP, 7, "DIGI RIM");
-    swap(-1); parade(MACH_SNARE, 9, "SIMMONS");
+    key(BK[1]); parade(MACH_SNARE, 9, "SIMMONS");
+    swap(1); parade(MACH_CLAP, 7, "DIGI RIM");
     /* 4 hats and cymbals */
     key(BK[2]); parade(MACH_HATS, 12, "MODELLED");
     key(BK[3]); CHECK(is(MACH_HATS, "909 OPEN"), "BK4 is the open hat");

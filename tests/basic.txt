@@ -28,7 +28,7 @@ said HOME. TUNE. DECAY. ATTACK. SWEEP
 # Bare M3 (PRESET) switches tracks T1 -> T2 -> T1 everywhere
 turn PRESET 1
 wait 200
-said CLAP. 909
+said SNARE. 909
 turn PRESET -1
 wait 200
 said KICK. 909

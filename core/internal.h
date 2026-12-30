@@ -534,6 +534,7 @@ void ui_frame(uint32_t now_ms);
 void ui_trk_oct_set(int8_t o);
 void ui_trk_oct_sync(uint8_t t);
 void ui_trk_oct_pat(uint8_t pat);
+void ui_trk_oct_next(uint8_t from, uint8_t to);
 void ui_trk_oct_inst(uint8_t t, uint8_t inst);
 int ui_page(void);
 int ui_perf_on(void);

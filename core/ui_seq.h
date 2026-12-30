@@ -47,6 +47,7 @@ void        ui_seq_return(void);
 void        ui_seq_track(uint8_t *inst, uint8_t *algo);
 uint8_t     ui_seq_trk(void);
 void        ui_seq_set_trk(uint8_t trk);
+void ui_seq_brush_clear(int t);                   /* the last note of a track (-1: of all) is forgotten */
 void        ui_seq_pick(uint8_t inst);
 uint8_t     ui_seq_mode(void);
 int         ui_seq_rec(void);
