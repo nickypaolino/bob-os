@@ -503,6 +503,7 @@ void fx_echo_job(void);
 void fx_echo_mix(f32 *l, f32 *r);
 void fx_echo_panic(void);
 int  fx_echo_rings(void);
+void fx_echo_idle(int idle);
 /* 4-slot Mid/Side stereo voice side-channel (512 B SRAM, bit-identical 1-core vs 2-core) */
 #define NVSIDE 4
 extern f32 eng_vside[NVSIDE][CTRL];

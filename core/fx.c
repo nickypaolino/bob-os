@@ -655,6 +655,7 @@ static Bq2 ch_pre, ch_post_l, ch_post_r;
 static f32 ch_lfo_ph, ch_amt_s, ch_amt_tgt;
 static uint16_t ch_w, ch_zeros;
 static uint8_t ch_mode, ch_dirty, ch_asleep;
+static f32 ch_ctr_s, ch_dep_s;                   /* a new mode: its delay glides there, 12 ms */
 
 static __attribute__((noinline)) H1_RAM_DSP void chorus_clear(void)
 {
@@ -681,6 +682,7 @@ SMALL void fx_chorus_init(f32 sr)
     ch_post_r.s[0] = ch_post_r.s[1] = 0.0f;
     ch_lfo_ph = 0.0f;
     ch_amt_s = ch_amt_tgt = 0.0f;
+    ch_ctr_s = ch_dep_s = -1.0f;
     ch_w = 0u;
     ch_zeros = 0u;
     ch_mode = 0u;
@@ -733,6 +735,7 @@ H1_RAM_DSP int fx_chorus_ready(uint8_t mode, f32 amt)
         ch_amt_s = tgt;
         ch_amt_tgt = tgt;
         ch_mode = mode;
+        ch_ctr_s = ch_dep_s = -1.0f;         /* (asleep: nothing to glide from) */
         return 0;
     }
 
@@ -752,7 +755,9 @@ H1_RAM_DSP void fx_chorus_job(void)
     const f32 dph = CH_HZ[m] / SRf;
     const f32 ctr = CH_CTR[m], dep = CH_DEP[m];
     const f32 tgt = ch_amt_tgt;
-    f32 ph = ch_lfo_ph, amt = ch_amt_s;
+    if (ch_ctr_s < 0.0f) { ch_ctr_s = ctr; ch_dep_s = dep; }
+    const int glide = ch_ctr_s != ctr || ch_dep_s != dep;
+    f32 ph = ch_lfo_ph, amt = ch_amt_s, cs = ch_ctr_s, ds = ch_dep_s;
     uint16_t w = ch_w, zc = ch_zeros;
     f32 pk = 0.0f;
     const Svf cf = ch_flt;
@@ -778,8 +783,9 @@ H1_RAM_DSP void fx_chorus_job(void)
         ph += dph;
         if (ph >= 1.0f) ph -= 1.0f;
 
-        dL = ctr + dep * sm;
-        dR = ctr - dep * sm;
+        if (glide) { cs += (ctr - cs) * 0.002f; ds += (dep - ds) * 0.002f; }
+        dL = cs + ds * sm;
+        dR = cs - ds * sm;
 
         /* 4-point Hermite BBD read taps (opposite-phase stereo) */
         {
@@ -804,6 +810,8 @@ H1_RAM_DSP void fx_chorus_job(void)
     }
 
     ch_pre = b0; ch_post_l = bl; ch_post_r = br;
+    ch_ctr_s = absf(ctr - cs) < 0.001f ? ctr : cs;
+    ch_dep_s = absf(dep - ds) < 0.001f ? dep : ds;
     ch_lfo_ph = ph;
     ch_amt_s = (tgt <= 0.0f && amt < 0.0005f) ? 0.0f : amt;
     ch_w = w;

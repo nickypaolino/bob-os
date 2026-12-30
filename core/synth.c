@@ -35,6 +35,7 @@ uint32_t eng_rng = 0x2F6E2B1u;
 f32 eng_vside[NVSIDE][CTRL];
 int8_t eng_vside_slot[NVOICE];
 
+static f32 ch_g0[NTRK], ch_g1[NTRK];             /* each track's way into the CHORUS, this block */
 static uint8_t ch_open, ch_mask;                 /* Global Juno BBD Chorus send gate & track mask for current block */
 
 static SMALL void vside_free(int vi)
@@ -2548,10 +2549,16 @@ static __attribute__((noinline)) H1_RAM_DSP void send_to(const f32 *a, const f32
     MIX_UNROLL
     for (n = 0; n < CTRL; n++) { rvb_in[n] += (a[n] + b[n]) * g0; g0 += dg; }
 }
-static __attribute__((noinline)) H1_RAM_DSP void send_chorus(const f32 *a, const f32 *b)
+static __attribute__((noinline)) H1_RAM_DSP void send_chorus(const f32 *a, const f32 *b, f32 g0, f32 g1)
 {
     int n;
     chorus_fed = 1u;
+    if (g0 != 1.0f || g1 != 1.0f) {              /* a track comes in or goes: over 12 ms, or it clicks */
+        const f32 dg = (g1 - g0) * (0.5f / (f32)CTRL);
+        g0 *= 0.5f;
+        for (n = 0; n < CTRL; n++) { chorus_in[n] += (a[n] + b[n]) * g0; g0 += dg; }
+        return;
+    }
     MIX_UNROLL
     for (n = 0; n < CTRL; n++) chorus_in[n] += (a[n] + b[n]) * 0.5f;
 }
@@ -2672,7 +2679,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, const f32 *jl, const f32 *jr, f32 *L
         mx_r[n] = sr;
     }
     add_to(L, R, mx_l, mx_r);
-    if (ch_open && (ch_mask >> i & 1u)) send_chorus(mx_l, mx_r);
+    if (ch_g0[i] > 0.0f || ch_g1[i] > 0.0f) send_chorus(mx_l, mx_r, ch_g0[i], ch_g1[i]);
     if (stem_on) add_to(stem_b[stem_w][i >> 1][0], stem_b[stem_w][i >> 1][1], mx_l, mx_r);
     return pk;
 }
@@ -2920,8 +2927,8 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, int sc_duck, f
     v_dbus[i] = db;
     if (stem_on)                                 /* USB stems: T1+2 -> Ch3-4, T3+4 -> Ch5-6, T5+6 -> Ch7-8, T7+8 -> Ch9-10 */
         add_to(stem_b[stem_w][t >> 1][0], stem_b[stem_w][t >> 1][1], m->l, m->r);
-    if (ch_open && (ch_mask >> t & 1u))          /* (its own bus: core 0's, the other sends are tail_sends') */
-        send_chorus(m->l, m->r);
+    if (ch_g0[t] > 0.0f || ch_g1[t] > 0.0f)          /* (its own bus: core 0's, the other sends are tail_sends') */
+        send_chorus(m->l, m->r, ch_g0[t], ch_g1[t]);
     if (m->pk > tpk[t]) tpk[t] = m->pk;
 
     if (v->stage == 4 && v->env <= 0.0f) {
@@ -3195,6 +3202,17 @@ static void block(f32 *L, f32 *R)
         ch_cost = H1_FAR(fx_chorus_ready)(chl_c->chorus_mode, (f32)chl_c->chorus_amt * 0.01f);
         ch_open = (uint8_t)(chl_c->chorus_mode != 0u && chl_c->chorus_amt > 0u);
         ch_mask = chl_c->chorus_mask;
+        for (i = 0; i < NTRK; i++) {
+            const f32 to = ch_open && (ch_mask >> i & 1u) ? 1.0f : 0.0f;
+            ch_g0[i] = ch_g1[i];
+            ch_g1[i] = to > ch_g0[i] ? minf(ch_g0[i] + 0.0625f, 1.0f) : maxf(ch_g0[i] - 0.0625f, to);
+        }
+        for (i = 0; i < NTRK; i++) if (ch_g0[i] > 0.0f) ch_open = 1u;
+        {                                        /* STOP lets the echo ring out: no key down, the sequencer standing */
+            int down = seq_playing();
+            for (i = 0; i < NVOICE; i++) down |= voices[i].stage && voices[i].gate;
+            H1_FAR(fx_echo_idle)(!down);
+        }
         ec_cost = H1_FAR(fx_echo_ready)(ec_m, (chl_c->fx_flags & ECHO_FLAG_FREE) != 0u,
                                         chl_c->echo_time, chl_c->echo_fb, chl_c->echo_tone,
                                         chl_c->echo_wow_pp & 0x7Fu, bpm);
@@ -3617,6 +3635,7 @@ SMALL void eng_init(uint32_t sample_rate)
         eng_vside_slot[i] = -1;
     }
     ch_open = ch_mask = ec_open = 0u;
+    for (i = 0; i < NTRK; i++) ch_g0[i] = ch_g1[i] = 0.0f;
     for (i = 0; i < NTRK; i++) poly_pan_idx[i] = 0u;
     sc_rumble_amt = 0.0f;
     sq_was = sq_paused = 0;

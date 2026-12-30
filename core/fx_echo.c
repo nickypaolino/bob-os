@@ -61,6 +61,14 @@ static uint16_t ec_wp, ec_wow_cnt, ec_zeros, ec_clr_pos;
 static uint16_t ec_rev_a, ec_rev_b;
 static int32_t ec_rev_ph;
 static uint8_t ec_dec, ec_lofi_acc;
+/* STOP: with the sequencer stopped and no key down the repeats ring on, HOLD and OSC let go, and after EC_RING blocks they
+ * fade to nothing by EC_GONE; the next key or PLAY starts afresh */
+#define EC_RING 2758u                            /* 2 s */
+#define EC_GONE 5515u                            /* 4 s */
+#define EC_FADE (1.0f / 528.0f)                  /* a mode's change: 12 ms out, 12 ms in, S-shaped */
+static uint16_t ec_idle_n;
+static f32 ec_sg = 1.0f, ec_fb_s, ec_old_d, ec_tx = 1.0f;
+static uint8_t ec_dip;
 static uint8_t ec_mode, ec_want, ec_free, ec_fading, ec_clearing, ec_dirty, ec_asleep, ec_has;
 
 static __attribute__((noinline)) H1_RAM_DSP void echo_clear_state(void)
@@ -116,6 +124,7 @@ SMALL void fx_echo_init(f32 sr)
     ec_wow_s = ec_wow_t = ec_flut_ph = 0.0f;
     ec_wow_cnt = 0u;
     ec_cur_d = ec_tgt_d = 2750.0f;
+    ec_idle_n = 0u; ec_sg = ec_tx = 1.0f; ec_fb_s = 0.0f; ec_dip = 0u; ec_old_d = ec_cur_d;
     ec_xfade = 1.0f;
     ec_mode = ec_want = ec_free = ec_fading = ec_clearing = ec_dirty = 0u;
     ec_clr_pos = 0u;
@@ -137,6 +146,13 @@ SMALL void fx_echo_panic(void)
     ec_clr_pos = 0u;
     ec_dirty = 0u;
     ec_asleep = 1u;
+}
+
+/* before a block, on core 0. idle: the sequencer stands and no key is down */
+SMALL void fx_echo_idle(int idle)
+{
+    if (!idle) ec_idle_n = 0u;
+    else if (ec_idle_n < EC_GONE) ec_idle_n++;
 }
 
 SMALL int fx_echo_rings(void)
@@ -205,6 +221,14 @@ SMALL int fx_echo_ready(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_t k1, u
     }
 
     if (ec_clearing) return 1;
+    if (m == ec_mode && !ec_dip) ec_fading = 0u; /* (the same mode again before the fade was done) */
+    if (ec_idle_n >= EC_GONE && ec_mode != ECHO_OFF && !ec_asleep && m == ec_mode) {   /* faded out: empty it and sleep */
+        ec_clearing = 1u;
+        ec_clr_pos = 0u;
+        ec_has = 0u;
+        return 1;
+    }
+    if (ec_mode == ECHO_OBS_REV && m == ec_mode && !ec_asleep && ec_cur_d != ec_tgt_d) ec_dip = ec_fading = 1u;
 
     /* Click-free mode transition: fade wet tail smoothly to 0 over ~2.2 ms before switching/clearing! */
     if (m != ec_mode) {
@@ -235,7 +259,7 @@ SMALL int fx_echo_ready(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_t k1, u
         return 0;
     }
 
-    if (echo_fed && ec_asleep) {
+    if (echo_fed && ec_asleep && ec_idle_n < EC_GONE) {
         f32 pk = 0.0f;
         int i;
         for (i = 0; i < CTRL; i++) {
@@ -245,7 +269,11 @@ SMALL int fx_echo_ready(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_t k1, u
         if (pk > 1.0e-6f) {
             ec_asleep = 0u;
             ec_zeros = 0u;
-            ec_cur_d = ec_tgt_d;
+            ec_sg = 1.0f;
+            ec_fb_s = ec_fb;
+            ec_tx = 1.0f;
+            ec_dip = ec_fading = 0u;
+            ec_cur_d = ec_old_d = ec_tgt_d;
             ec_xfade = 0.0f;
         }
     }
@@ -265,6 +293,8 @@ H1_RAM_DSP void fx_echo_job(void)
     int n;
     f32 pk = 0.0f;
     uint8_t m = ec_mode;
+    const f32 fb_max = ec_idle_n ? 0.80f : 2.0f; /* (REP 70 to 80: it dies by itself) */
+    const f32 fb_to = ec_fb < fb_max ? ec_fb : fb_max;
 
     if (ec_clearing) {
         uint32_t i = ec_clr_pos, e = i + 2048u;
@@ -277,9 +307,12 @@ H1_RAM_DSP void fx_echo_job(void)
             ec_dirty = 0u;
             echo_clear_state();
             ec_mode = ec_want;
-            ec_cur_d = ec_tgt_d;
+            ec_cur_d = ec_old_d = ec_tgt_d;
+            ec_tx = ec_sg = 1.0f;
+            ec_fb_s = ec_fb;
+            ec_dip = ec_fading = 0u;
             ec_xfade = 0.0f;
-            ec_asleep = (ec_mode == ECHO_OFF || !echo_fed) ? 1u : 0u;
+            ec_asleep = (ec_mode == ECHO_OFF || !echo_fed || ec_idle_n >= EC_GONE) ? 1u : 0u;
         }
         ec_has = 0u;
         return;
@@ -296,6 +329,10 @@ H1_RAM_DSP void fx_echo_job(void)
             f32 flut;
             ec_prev_l = ec_last_l;
             ec_prev_r = ec_last_r;
+            if (ec_fb_s != fb_to) {              /* REP and STOP glide, 45 ms */
+                ec_fb_s += (fb_to - ec_fb_s) * 0.003f;
+                if (absf(fb_to - ec_fb_s) < 1.0e-4f) ec_fb_s = fb_to;
+            }
 
             /* Smooth analog wow & flutter @ /6 (7,352.94 Hz) */
             if (++ec_wow_cnt >= 1397u) {
@@ -327,8 +364,8 @@ H1_RAM_DSP void fx_echo_job(void)
                     ec_lp_r += (ec_hp_r - ec_lp_r) * ec_lp_a;
                     if (absf(ec_lp_l) < 1.0e-12f) ec_lp_l = 0.0f;
                     if (absf(ec_lp_r) < 1.0e-12f) ec_lp_r = 0.0f;
-                    pL = ec_pack(tanh_fast((fL + ec_lp_r * ec_fb) * ec_drv) * ec_inv_drv);
-                    pR = ec_pack(tanh_fast((ec_lp_l * ec_fb) * ec_drv) * ec_inv_drv);
+                    pL = ec_pack(tanh_fast((fL + ec_lp_r * ec_fb_s) * ec_drv) * ec_inv_drv);
+                    pR = ec_pack(tanh_fast((ec_lp_l * ec_fb_s) * ec_drv) * ec_inv_drv);
                     echo_buf[wpH] = pL;
                     echo_buf[ECHO_H + wpH] = pR;
                     if ((pL | pR) != 0) ec_zeros = 0u;
@@ -347,7 +384,7 @@ H1_RAM_DSP void fx_echo_job(void)
                     ec_hp_pl = fbSrc; ec_hp_l = absf(hL) < 1.0e-12f ? 0.0f : hL;
                     ec_lp_l += (ec_hp_l - ec_lp_l) * ec_lp_a;
                     if (absf(ec_lp_l) < 1.0e-12f) ec_lp_l = 0.0f;
-                    pL = ec_pack(tanh_fast((fL + ec_lp_l * ec_fb) * ec_drv) * ec_inv_drv);
+                    pL = ec_pack(tanh_fast((fL + ec_lp_l * ec_fb_s) * ec_drv) * ec_inv_drv);
                     echo_buf[ec_wp] = pL;
                     if (pL != 0) ec_zeros = 0u;
                     else if (ec_zeros < ECHO_N) ec_zeros++;
@@ -366,8 +403,10 @@ H1_RAM_DSP void fx_echo_job(void)
                 f32 tap, hL, fbSig, absL, autoC;
                 int16_t pB;
 
-                if (!ec_free) ec_cur_d = ec_tgt_d;
-                else          ec_cur_d += (ec_tgt_d - ec_cur_d) * 0.0024f;
+                if (m == ECHO_OBS_REV) {}        /* (its windows change while it is faded out) */
+                else if (!ec_free) {             /* a new division: from the old tap to the new in 15 ms */
+                    if (ec_tx >= 1.0f && ec_cur_d != ec_tgt_d) { ec_old_d = ec_cur_d; ec_cur_d = ec_tgt_d; ec_tx = 0.0f; }
+                } else        ec_cur_d += (ec_tgt_d - ec_cur_d) * 0.0024f;
 
                 if (m == ECHO_OBS_REV) {
                     int32_t wLen = iclamp((int32_t)ec_cur_d, 290, 8128);
@@ -392,6 +431,11 @@ H1_RAM_DSP void fx_echo_job(void)
                     else if (m == ECHO_OBS_ANLG) mod = (ec_wow_s * 2.5f  + flut * 0.8f) * (0.06f + deg * 0.35f);
                     else                         mod = ec_wow_s * 2.0f * deg;
                     tap = echo_rd4(0u, ECHO_MASK, ec_wp, clampf(ec_cur_d + mod, 24.0f, 8184.0f));
+                    if (ec_tx < 1.0f) {
+                        const f32 o = echo_rd4(0u, ECHO_MASK, ec_wp, clampf(ec_old_d + mod, 24.0f, 8184.0f));
+                        tap = o + (tap - o) * (ec_tx * ec_tx * (3.0f - 2.0f * ec_tx));
+                        ec_tx += 1.0f / 110.0f;
+                    }
                 }
 
                 /* Output Repeat #1 CLEAN from tap (zero destructive degradation on first repeat!) */
@@ -416,7 +460,7 @@ H1_RAM_DSP void fx_echo_job(void)
                         f32 td = 1.0f + deg * 1.65f;
                         f32 hiss;
                         ec_lcg = ec_lcg * 1664525u + 1013904223u;
-                        hiss = ((f32)(ec_lcg >> 8) * (1.0f / 8388608.0f) - 1.0f) * 0.0035f * deg;
+                        hiss = ((f32)(ec_lcg >> 8) * (1.0f / 8388608.0f) - 1.0f) * 0.0035f * deg * minf(ec_loop_env * 40.0f, 1.0f);   /* (it goes with the sound) */
                         lp_c = clampf(ec_lp_a * (1.0f - deg * 0.36f), 0.12f, 0.96f);
                         ec_lp_l += (ec_hp_l - ec_lp_l) * lp_c;
                         fbSig = tanh_fast((ec_lp_l + hiss) * td) / td;
@@ -445,7 +489,7 @@ H1_RAM_DSP void fx_echo_job(void)
                 ec_loop_env += (absL - ec_loop_env) * (absL > ec_loop_env ? 0.022f : 0.0012f);
                 if (ec_loop_env < 1.0e-12f) ec_loop_env = 0.0f;
                 autoC = ec_loop_env > 0.36f ? (0.36f / ec_loop_env) : 1.0f;
-                pB = ec_pack(softclip((fL + fbSig * ec_fb * (0.45f + 0.55f * autoC)) * 1.20f) * (1.0f / 1.20f));
+                pB = ec_pack(softclip((fL + fbSig * ec_fb_s * (0.45f + 0.55f * autoC)) * 1.20f) * (1.0f / 1.20f));
                 echo_buf[ec_wp] = pB;
                 if (pB != 0) ec_zeros = 0u;
                 else if (ec_zeros < ECHO_N) ec_zeros++;
@@ -455,28 +499,37 @@ H1_RAM_DSP void fx_echo_job(void)
 
         /* Linear upsample from /6 -> 44.1 kHz + 3,450 Hz Butterworth reconstruction + smooth 2.2 ms mode xfade */
         {
-            f32 frac = (f32)ec_dec * ECHO_INV_D;
+            f32 frac = (f32)ec_dec * ECHO_INV_D, xg;
             ec_dec = (ec_dec + 1u >= ECHO_DIV) ? 0u : (uint8_t)(ec_dec + 1u);
+            xg = 1.0f;
             if (ec_fading) {
-                ec_xfade -= (1.0f / 96.0f);
-                if (ec_xfade < 0.0f) ec_xfade = 0.0f;
+                ec_xfade = maxf(ec_xfade - EC_FADE, 0.0f);
+                if (ec_dip && ec_xfade <= 0.0f) { ec_cur_d = ec_tgt_d; ec_dip = ec_fading = 0u; }
+                xg = ec_xfade * ec_xfade * (3.0f - 2.0f * ec_xfade);
             } else if (ec_xfade < 1.0f) {
-                ec_xfade += (1.0f / 96.0f);
-                if (ec_xfade > 1.0f) ec_xfade = 1.0f;
+                ec_xfade = minf(ec_xfade + EC_FADE, 1.0f);
+                xg = ec_xfade * ec_xfade * (3.0f - 2.0f * ec_xfade);
             }
             uL = ec_prev_l + (ec_last_l - ec_prev_l) * frac;
-            oL = bq2_lp(&ec_rc_f, &ec_rc_l, uL) * ECHO_RET * ec_xfade;
+            oL = bq2_lp(&ec_rc_f, &ec_rc_l, uL) * ECHO_RET * xg;
             if (m == ECHO_RE_TAPE) {
                 oR = oL;
             } else {
                 uR = ec_prev_r + (ec_last_r - ec_prev_r) * frac;
-                oR = bq2_lp(&ec_rc_f, &ec_rc_r, uR) * ECHO_RET * ec_xfade;
+                oR = bq2_lp(&ec_rc_f, &ec_rc_r, uR) * ECHO_RET * xg;
             }
             echo_out_l[n] = oL;
             echo_out_r[n] = oR;
         }
     }
 
+    if (ec_idle_n > EC_RING || ec_sg < 1.0f) {   /* STOP's fade, and back if a key comes before it is done */
+        const f32 t = ec_idle_n > EC_RING ? (f32)(EC_GONE - ec_idle_n) * (1.0f / (f32)(EC_GONE - EC_RING)) : 1.0f;
+        const f32 to = ec_idle_n > EC_RING ? minf(t * t * (3.0f - 2.0f * t), ec_sg + 0.05f) : minf(ec_sg + 0.05f, 1.0f);
+        const f32 dg = (to - ec_sg) * (1.0f / (f32)CTRL);
+        for (n = 0; n < CTRL; n++) { ec_sg += dg; echo_out_l[n] *= ec_sg; echo_out_r[n] *= ec_sg; }
+        ec_sg = to;
+    }
     ec_has = 1u;
     if (!ec_fading) {
         uint16_t zlim = (m == ECHO_RE_PP) ? ECHO_H : ECHO_N;
