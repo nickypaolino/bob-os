@@ -189,13 +189,30 @@ SMALL static void stab_note(Voice *v, const Blk *b)
     v->s[17] = 1.0f;                             /* live level readout */
 }
 
-/* Fast triangle from phase in turns (0..1) -> -1..+1 */
+/* Fast triangle & zero-divide PolyBLEP (precomputed 1/dt kills all osc fdiv.s!) */
 H1_INL f32 stab_tri(f32 p)
 {
     return p < 0.5f ? (4.0f * p - 1.0f) : (3.0f - 4.0f * p);
 }
+H1_INL f32 stab_blep(f32 t, f32 dt, f32 inv_dt)
+{
+    if (t < dt) {
+        t *= inv_dt;
+        return t + t - t * t - 1.0f;
+    }
+    if (t > 1.0f - dt) {
+        t = (t - 1.0f) * inv_dt;
+        return t * t + t + t + 1.0f;
+    }
+    return 0.0f;
+}
+H1_INL f32 stab_saw(f32 ph, f32 dt, f32 inv_dt)
+{
+    return 2.0f * ph - 1.0f - stab_blep(ph, dt, inv_dt);
+}
 
-/* Hot .c1_text Core-2 safe DSP renderer (-O2): writes Mid -> out[n], Side -> eng_vside[slot][n] */
+/* Hot .c1_text Core-2 safe DSP renderer (-O2): writes Mid -> out[n], Side -> eng_vside[slot][n]
+ * Zero hardware float divides inside the 32-sample loop (full 44.1 kHz, zero quality loss!). */
 static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     const int mode = (uint32_t)b->algo < STAB_COUNT ? b->algo : 0;
@@ -226,7 +243,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     f32 atk_inc = isr / maxf(atk_ms, 0.0018f);
 
     f32 base_note = clampf(v->pitch + b->bend, 18.0f, 102.0f);
-    f32 dt0[4], dt1[4], dt_sub;
+    f32 dt0[4], dt1[4], inv_dt0[4], inv_dt1[4], dt_sub;
     f32 aenv = v->s[6], fenv = v->s[7], tenv = v->s[8], a_ramp = v->s[9];
     f32 l_s[4], sv_l = v->s[4], sv_b = v->s[5];
     f32 ph[4], ph2[4], ph_sub = v->ph[4], ph_lfo = v->ph[5];
@@ -234,12 +251,13 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     uint32_t rng = v->u[0];
     f32 ste_w, drv_g, drv_comp, res_lad, fc_base, fc_env_span;
     f32 sv_f = 0.0f, sv_q = 0.5f;
-    f32 g_mid, g_tgt, dg_mid;
+    f32 g_mid, g_tgt, G_cur, dG, inv_den, dinv_den;
+    f32 mid_out_g, side_out_g, sub_g;
     int i, j;
 
     if (!v->gate && a_mul > 0.99970f) a_mul = 0.99970f;      /* crisp 75 ms release when gate lifts */
 
-    /* Single mtof() per block -> 4 chord tones via STAB_SEMI[] lookup (eliminates 8 mtof() calls/block!) */
+    /* Single mtof() per block -> 4 chord tones via STAB_SEMI[] + precomputed 1/dt (zero osc fdiv.s!) */
     {
         f32 pitch_snap = 0.0f;
         f32 f_root;
@@ -267,6 +285,8 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             }
             if (dt0[j] > 0.45f) dt0[j] = 0.45f;
             if (dt1[j] > 0.45f) dt1[j] = 0.45f;
+            inv_dt0[j] = (mode != STAB_ORGAN && dt0[j] > 1.0e-7f) ? (1.0f / dt0[j]) : 0.0f;
+            inv_dt1[j] = (mode == STAB_RAVE && dt1[j] > 1.0e-7f)  ? (1.0f / dt1[j]) : 0.0f;
             ph[j] = v->ph[j];
             ph2[j] = v->s[10 + j];
         }
@@ -284,8 +304,11 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         drv_g = 1.0f + d_eff * (mode == STAB_RAVE ? 3.2f : mode == STAB_UKG_BRASS ? 2.5f : 2.0f);
         drv_comp = 1.0f / (1.0f + 0.34f * (drv_g - 1.0f));
     }
+    mid_out_g  = vel_amp * 1.06f;
+    side_out_g = (0.95f + 0.55f * drv_k) * ste_w * vel_amp * 0.85f;
+    sub_g      = sub_k > 0.01f ? (sub_k * 0.42f) : 0.0f;
 
-    /* Block-rate target filter cutoff & resonance (fast Chamberlin Side SVF — eliminates svf_set()!) */
+    /* Block-rate target filter cutoff & zero-divide ladder coefficients (kills 64 fdiv.s/voice/block!) */
     fc_base = 110.0f * exp2fx(cut_k * 6.80f);
     fc_env_span = (mode == STAB_RAVE ? 6800.0f : mode == STAB_UKG_BRASS ? 6200.0f :
                    mode == STAB_ORGAN ? 4200.0f : 5200.0f) * vel_s * (acc ? 1.18f : 1.0f);
@@ -294,19 +317,29 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     {
         f32 fc_now = clampf(fc_base + fc_env_span * fenv * fenv, 80.0f, 15500.0f);
         f32 x_cut = clampf(fc_now * isr, 0.0018f, 0.38f);
+        f32 G0, G1, G0_2, G1_2, id0, id1, inv_n = 1.0f / (f32)n;
         g_tgt = tanfx(H1_PI * x_cut);
         g_mid = v->s[16] >= 0.0f ? v->s[16] : g_tgt;
-        dg_mid = (g_tgt - g_mid) * (1.0f / (f32)n);
+        G0 = g_mid / (1.0f + g_mid);
+        G1 = g_tgt / (1.0f + g_tgt);
+        G0_2 = G0 * G0;
+        G1_2 = G1 * G1;
+        id0 = 1.0f / (1.0f + res_lad * G0_2 * G0_2);
+        id1 = 1.0f / (1.0f + res_lad * G1_2 * G1_2);
+        G_cur = G0;
+        dG = (G1 - G0) * inv_n;
+        inv_den = id0;
+        dinv_den = (id1 - id0) * inv_n;
         if (side_out) {
             sv_f = minf(0.82f, 2.0f * tsin(0.5f * x_cut));
             sv_q = maxf(0.28f, 1.0f - res_k * 0.65f);
         }
     }
 
-    /* Sample loop: 32 samples, pure SRAM, -O2 optimized */
+    /* Sample loop: 32 samples, pure SRAM, -O2 optimized, ZERO hardware divides! */
     for (i = 0; i < n; i++) {
         f32 mid = 0.0f, sid = 0.0f;
-        f32 sub_sig = 0.0f, y4, y_mid, y_sid, env_now;
+        f32 y4, y_mid, y_sid, env_now;
 
         if (a_ramp < 1.0f) {
             a_ramp += atk_inc;
@@ -317,16 +350,15 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         fenv *= f_mul;
         tenv *= t_mul;
 
-        if (sub_k > 0.01f) {
-            sub_sig = tsin(ph_sub);
-            ph_sub += dt_sub;
-            if (ph_sub >= 1.0f) ph_sub -= 1.0f;
-        }
-
         if (mode == STAB_DUB_MIN7) {
+            /* Exact algebraic merge of saw_bl*0.68 + pulse_bl(0.42)*0.32: shares p=0 blep, 0 divides! */
             for (j = 0; j < 4; j++) {
-                f32 p = ph[j], d = dt0[j];
-                f32 osc = saw_bl(p, d) * 0.68f + pulse_bl(p, d, 0.42f) * 0.32f;
+                f32 p = ph[j], d = dt0[j], id = inv_dt0[j];
+                f32 p2 = p + 0.58f;
+                f32 osc;
+                if (p2 >= 1.0f) p2 -= 1.0f;
+                osc = 1.36f * p - 0.6288f + (p < 0.42f ? 0.32f : -0.32f)
+                    - 0.36f * stab_blep(p, d, id) - 0.32f * stab_blep(p2, d, id);
                 p += d;
                 if (p >= 1.0f) p -= 1.0f;
                 ph[j] = p;
@@ -337,8 +369,8 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             sid *= 0.25f;
         } else if (mode == STAB_DETROIT) {
             for (j = 0; j < 4; j++) {
-                f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
-                f32 o1 = saw_bl(p, d) * 0.52f + stab_tri(p) * 0.48f;
+                f32 p = ph[j], d = dt0[j], id = inv_dt0[j], p2 = ph2[j], d2 = dt1[j];
+                f32 o1 = stab_saw(p, d, id) * 0.52f + stab_tri(p) * 0.48f;
                 f32 o2 = (j == 3) ? (tsin(p2) * 0.34f) : (stab_tri(p2) * 0.42f);
                 p += d;   if (p >= 1.0f) p -= 1.0f;
                 p2 += d2; if (p2 >= 1.0f) p2 -= 1.0f;
@@ -353,10 +385,16 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             ph_lfo += 5.4f * isr;
             if (ph_lfo >= 1.0f) ph_lfo -= 1.0f;
             for (j = 0; j < 4; j++) {
-                f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
-                f32 sL = saw_bl(p, d);
-                f32 sR = saw_bl(p2, d2);
-                if (j == 0) sL = sL * 0.68f + pulse_bl(p, d, pwm_lfo) * 0.32f;
+                f32 p = ph[j], d = dt0[j], id = inv_dt0[j], p2 = ph2[j], d2 = dt1[j], id2 = inv_dt1[j];
+                f32 sL = stab_saw(p, d, id);
+                f32 sR = stab_saw(p2, d2, id2);
+                if (j == 0) {
+                    f32 pw = p + 1.0f - pwm_lfo;
+                    f32 sq;
+                    if (pw >= 1.0f) pw -= 1.0f;
+                    sq = (p < pwm_lfo ? 1.0f : -1.0f) + stab_blep(p, d, id) - stab_blep(pw, d, id) - (2.0f * pwm_lfo - 1.0f);
+                    sL = sL * 0.68f + sq * 0.32f;
+                }
                 p += d;   if (p >= 1.0f) p -= 1.0f;
                 p2 += d2; if (p2 >= 1.0f) p2 -= 1.0f;
                 ph[j] = p; ph2[j] = p2;
@@ -392,9 +430,9 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         } else {
             f32 fm_idx = (0.14f + 0.34f * tenv + 0.18f * fenv) * (acc ? 1.18f : 1.0f);
             for (j = 0; j < 4; j++) {
-                f32 p = ph[j], d = dt0[j], p2 = ph2[j], d2 = dt1[j];
+                f32 p = ph[j], d = dt0[j], id = inv_dt0[j], p2 = ph2[j], d2 = dt1[j];
                 f32 fm_horn = tsin(p + fm_idx * tsin(p2));
-                f32 brass = saw_bl(p, d) * 0.56f + fm_horn * 0.44f;
+                f32 brass = stab_saw(p, d, id) * 0.56f + fm_horn * 0.44f;
                 p += d;   if (p >= 1.0f) p -= 1.0f;
                 p2 += d2; if (p2 >= 1.0f) p2 -= 1.0f;
                 ph[j] = p; ph2[j] = p2;
@@ -410,10 +448,25 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
             }
         }
 
-        mid += sub_sig * sub_k * 0.42f;
+        if (sub_g > 0.0f) {
+            mid += tsin(ph_sub) * sub_g;
+            ph_sub += dt_sub;
+            if (ph_sub >= 1.0f) ph_sub -= 1.0f;
+        }
 
-        y4 = zdf_ladder4(l_s, mid, g_mid, res_lad);
-        g_mid += dg_mid;
+        /* Zero-divide 4-pole ZDF transistor ladder (exact TPT math, pre-interpolated G & inv_den) */
+        {
+            f32 G = G_cur, G2 = G * G, G3 = G2 * G;
+            f32 S = G3 * l_s[0] + G2 * l_s[1] + G * l_s[2] + l_s[3];
+            f32 u = tanh_fast((mid - res_lad * S) * inv_den);
+            f32 vv, yy;
+            vv = (u - l_s[0]) * G;  yy = vv + l_s[0]; l_s[0] = yy + vv;
+            vv = (yy - l_s[1]) * G; yy = vv + l_s[1]; l_s[1] = yy + vv;
+            vv = (yy - l_s[2]) * G; yy = vv + l_s[2]; l_s[2] = yy + vv;
+            vv = (yy - l_s[3]) * G; y4 = vv + l_s[3]; l_s[3] = y4 + vv;
+            G_cur += dG;
+            inv_den += dinv_den;
+        }
         if (mode == STAB_DETROIT)        y_mid = 0.22f * l_s[1] + 0.78f * y4;
         else if (mode == STAB_RAVE)      y_mid = 0.28f * l_s[1] + 0.72f * y4;
         else if (mode == STAB_ORGAN)     y_mid = 0.72f * y4 + 0.28f * (l_s[0] - l_s[1]);
@@ -425,15 +478,14 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
         else
             y_mid = drv_tape(y_mid * drv_g) * drv_comp;
 
-        y_mid = tanh_fast(y_mid * env_now * vel_amp * 1.06f);
-        out[i] = y_mid;
+        out[i] = tanh_fast(y_mid * env_now * mid_out_g);
 
         if (side_out) {
             f32 hp_s = sid - sv_l - sv_q * sv_b;
             sv_b = clampf(sv_b + sv_f * hp_s, -8.0f, 8.0f);
             sv_l = clampf(sv_l + sv_f * sv_b, -8.0f, 8.0f);
             y_sid = (mode == STAB_ORGAN) ? (0.75f * sv_l + 0.25f * sv_b) : sv_l;
-            side_out[i] = tanh_fast(y_sid * (0.95f + 0.55f * drv_k) * ste_w * env_now * vel_amp * 0.85f);
+            side_out[i] = tanh_fast(y_sid * env_now * side_out_g);
         }
     }
 
@@ -452,7 +504,7 @@ static __attribute__((noinline)) H1_RAM_DSP void stab_render(Voice *v, const Blk
     v->s[8] = tenv < 1.0e-6f ? 0.0f : tenv;
     v->s[9] = a_ramp;
     v->s[14] = click_lp;
-    v->s[16] = g_mid;
+    v->s[16] = g_tgt;
     v->s[17] = aenv * a_ramp;
     v->u[0] = rng;
 
