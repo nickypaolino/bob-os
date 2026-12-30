@@ -181,7 +181,16 @@ static const int16_t FM106_TANH[257] = {
 };
 
 #ifdef FM106_VCF_G1_RAM           /* bobOS: unpacked into RAM at power-on (core/juno_g1.h), the same 4,096 numbers */
-static uint16_t FM106_VCF_G1[4096] FM106_VCF_G1_RAM;
+static uint16_t fm106_g1e[2049] FM106_VCF_G1_RAM;
+static uint32_t fm106_g1r[128] FM106_VCF_G1_RAM;
+static uint16_t fm106_g1x[3] FM106_VCF_G1_RAM;
+static inline __attribute__((always_inline)) int32_t fm106_g1_at(uint32_t c)      /* the same 4,096 numbers in 4,616 bytes */
+{
+    const uint32_t i = c >> 1;
+    if (!(c & 1u)) return fm106_g1e[i];
+    if (c == 2047u || c == 3071u || c == 3379u) return fm106_g1x[c >> 10 & 1u ? (c >> 11) : 2u];   /* the three jumps */
+    return (((int32_t)fm106_g1e[i] + (int32_t)fm106_g1e[i + 1u]) >> 1) + (int32_t)(fm106_g1r[i >> 4] >> 2u * (i & 15u) & 3u) - 1;
+}
 #else
 static const uint16_t FM106_VCF_G1[4096] FM106_HOT_DATA = {
        13,    13,    13,    13,    14,    14,    14,    14,
@@ -697,6 +706,7 @@ static const uint16_t FM106_VCF_G1[4096] FM106_HOT_DATA = {
     26423, 26423, 26423, 26423, 26423, 26423, 26423, 26423,
     26423, 26423, 26423, 26423, 26423, 26423, 26423, 26423,
 };
+#define fm106_g1_at(c) ((int32_t)FM106_VCF_G1[c])
 #endif
 
 static const uint16_t FM106_RES_K[128] FM106_HOT_DATA = {

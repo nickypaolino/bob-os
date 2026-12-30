@@ -202,6 +202,15 @@ H1_INL f32 hermite4(f32 y0, f32 y1, f32 y2, f32 y3, f32 t)
     return ((c3 * t + c2) * t + c1) * t + c0;
 }
 
+/* The same curve on int16 samples, the same bits as hermite4 on them scaled by 1/32768: twice its coefficients are whole
+ * numbers under 2^19, so every step of theirs is exact, and a power of two scales the result without rounding */
+H1_INL f32 hermite_i16(int32_t y0, int32_t y1, int32_t y2, int32_t y3, f32 t)
+{
+    const f32 c0 = (f32)(2 * y1), c1 = (f32)(y2 - y0);
+    const f32 c2 = (f32)(2 * y0 - 5 * y1 + 4 * y2 - y3), c3 = (f32)(y3 - y0 + 3 * (y1 - y2));
+    return (((c3 * t + c2) * t + c1) * t + c0) * (1.0f / 65536.0f);
+}
+
 /* Self-damped bridged-T / SVF bandpass resonator tick (Plaits AnalogBassDrum / AnalogSnareDrum / PERC).
  * Retimed to H1_SR_HZ (44,117.65 Hz) via caller's `isr`.
  * `g` = tan(pi * fc * isr), `k` = 1 / Q (damping); returns bandpass resonance output. */

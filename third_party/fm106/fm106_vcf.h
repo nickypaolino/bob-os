@@ -203,7 +203,7 @@ static inline __attribute__((always_inline)) int32_t fm106_vcf_process(fm106_vcf
         f->cache_valid = 1u;
 
         /* Lookup g1 from measured Juno-106 voice card V4 profile */
-        float g1 = (float)FM106_VCF_G1[code] * (1.0f / 32767.0f);
+        float g1 = (float)fm106_g1_at(code) * (1.0f / 32767.0f);
 
         /* Lookup resonance gain k from ResK_J106 polynomial */
         float k = (float)FM106_RES_K[res] * (1.0f / 4096.0f);

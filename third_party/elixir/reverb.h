@@ -9,6 +9,9 @@
  * tests/reverb/run.sh compares each with the untouched file, sample for sample. */
 #pragma once
 #include <stdint.h>
+#ifndef ELX_SMALL                                /* (bobOS: a function built for size) */
+#define ELX_SMALL
+#endif
 #ifndef ELX_RAM
 #define ELX_RAM
 #define ELX_POOL
@@ -344,7 +347,7 @@ ELX_INL uint32_t exp2_neg(uint32_t x)
 /* the lines' gains for SIZE s: RT60 = 0.5 s * 2^(s / 30); a line of D samples (22.05 kHz) loses 60 dB in
  * RT60 * 22050 / D passes: g = 2^(-D * 3 log2(10) / (22050 * RT60)) = 2^(-D * 59.2 / 65536 * 2^(-s / 30)),
  * at most 0.99, over sqrt(7) (the matrix's rows have 7 entries of +-1: / sqrt(7) makes it orthogonal) */
-static __attribute__((noinline)) ELX_RAM void hall_gains(int32_t s)
+static ELX_SMALL __attribute__((noinline)) ELX_RAM void hall_gains(int32_t s)
 {
     uint32_t q = exp2_neg((uint32_t)s * 65536u / 30u), k, g;
     for (k = 0; k < HL_NL; k++) {

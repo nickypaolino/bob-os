@@ -9,6 +9,9 @@
  * below that the two are the same number. tests/elek/run.sh compares this with the untouched file, sample for sample. */
 #pragma once
 #include <stdint.h>
+#ifndef EK_SMALL                                 /* (bobOS: a function built for size) */
+#define EK_SMALL
+#endif
 #ifndef EK_RAM
 #define EK_RAM
 #endif
@@ -95,7 +98,7 @@ EK_INL int32_t ek_gain(uint32_t len, uint32_t rt)
         return 0;
     return ek_pow2m(((x >> 2) * 23637u) >> 12);           /* e^-x = 2^-(x log2 e) */
 }
-static __attribute__((noinline)) EK_RAM void ek_gains(int32_t dec)
+static EK_SMALL __attribute__((noinline)) EK_RAM void ek_gains(int32_t dec)
 {
     uint32_t k, rt = dec >= 127 ? 0u : EK_TIME_MS_X10[dec < 0 ? 0 : dec] / 10u;
     if (rt && rt < 100u)

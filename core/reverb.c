@@ -12,6 +12,8 @@
 #pragma clang diagnostic ignored "-Wshadow"
 #pragma clang diagnostic ignored "-Wdeclaration-after-statement"
 #endif
+#define ELX_SMALL SMALL
+#define EK_SMALL SMALL
 #define ELX_RAM H1_RAM_DSP
 #define ELX_POOL
 #ifdef H1_DEVICE

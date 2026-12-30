@@ -547,12 +547,26 @@ SMALL void juno_init(f32 sr)
     {
         const int8_t *odd = JUNO_G1_ODD;
         int32_t a = JUNO_G1_FIRST, d = 0;
+        int32_t was = 0;
+        for (i = 0; i < 128; i++) fm106_g1r[i] = 0u;
         for (i = 0; i < 4096; i++) {
             int c = (int)(JUNO_G1_DD[i >> 4] >> 2 * (i & 15) & 3u);
             d += c == 3 ? *odd++ : c == 2 ? -1 : c;
             a += d;
-            FM106_VCF_G1[i] = (uint16_t)a;
+            if (i == 2047) fm106_g1x[0] = (uint16_t)a;
+            if (i == 3379) fm106_g1x[1] = (uint16_t)a;
+            if (i == 3071) fm106_g1x[2] = (uint16_t)a;
+            if (i & 1) was = a;
+            else {
+                fm106_g1e[i >> 1] = (uint16_t)a;
+                if (i) {                         /* (& 3: the three jumps do not fit, fm106_g1x has them) */
+                    const int h = (i >> 1) - 1;
+                    fm106_g1r[h >> 4] |= ((uint32_t)(was - ((fm106_g1e[h] + a) >> 1) + 1) & 3u) << (2 * (h & 15));
+                }
+            }
         }
+        fm106_g1e[2048] = (uint16_t)was;         /* (after the last: so that one needs no more than its 2 bits) */
+        fm106_g1r[127] |= ((uint32_t)(was - ((fm106_g1e[2047] + was) >> 1) + 1) & 3u) << 30;
     }
     jx_n = 0u;
     jv_rr = jb_rr = 0u;

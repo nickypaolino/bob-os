@@ -96,11 +96,7 @@ static __attribute__((noinline)) H1_RAM_DSP f32 echo_rd4(uint32_t off, uint32_t 
     f32 df = delay - (f32)di;
     uint32_t p1 = (wp - (uint32_t)di) & mask;
     const int16_t *b = &echo_buf[off];
-    f32 y0 = (f32)b[(p1 + 1u) & mask] * (1.0f / 32768.0f);
-    f32 y1 = (f32)b[p1]               * (1.0f / 32768.0f);
-    f32 y2 = (f32)b[(p1 - 1u) & mask] * (1.0f / 32768.0f);
-    f32 y3 = (f32)b[(p1 - 2u) & mask] * (1.0f / 32768.0f);
-    return hermite4(y0, y1, y2, y3, df);
+    return hermite_i16(b[(p1 + 1u) & mask], b[p1], b[(p1 - 1u) & mask], b[(p1 - 2u) & mask], df);
 }
 
 SMALL void fx_echo_init(f32 sr)
@@ -478,13 +474,14 @@ H1_RAM_DSP void fx_echo_job(void)
             }
             echo_out_l[n] = oL;
             echo_out_r[n] = oR;
-            pk = maxf(pk, maxf(absf(oL), absf(oR)));
         }
     }
 
     ec_has = 1u;
     if (!ec_fading) {
         uint16_t zlim = (m == ECHO_RE_PP) ? ECHO_H : ECHO_N;
+        if (!echo_fed && ec_zeros >= zlim)       /* (only then does it matter how loud the block was) */
+            for (n = 0; n < CTRL; n++) pk = maxf(pk, maxf(absf(echo_out_l[n]), absf(echo_out_r[n])));
         if (!echo_fed && ec_zeros >= zlim && pk < 1.0e-6f) {
             echo_clear_state();
             ec_asleep = 1u;

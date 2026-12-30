@@ -415,9 +415,9 @@ H1_RAM_DSP int fx_rumble_run(f32 *o, const f32 *kick_m, f32 amt, f32 tail, f32 s
     rmb_dirty = 1u;
     {
         f32 out_lp_k;
-        f32 hpk = rmb_hp_k > 0.0f ? rmb_hp_k : onepole_k(1.0f / (H1_TAU * 42.0f), SRf);
-        f32 kka = rmb_k_ka > 0.0f ? rmb_k_ka : onepole_k(0.0005f, SRf);
-        f32 kkr = rmb_k_kr > 0.0f ? rmb_k_kr : onepole_k(0.085f, SRf);
+        f32 hpk = rmb_hp_k;
+        f32 kka = rmb_k_ka;
+        f32 kkr = rmb_k_kr;
         const f32 fade_dn = 1.0f / (0.050f * SRf), fade_up = 1.0f / (0.005f * SRf);
         f32 self_duck = rmb_k_env > 1.0e-6f ? 1.0f / (1.0f + rmb_k_env * 6.5f) : 1.0f;
         if (absf(rmb_tail_s - rmb_tail_c) > 1.0e-5f || rmb_out_lp_k <= 0.0f) {
@@ -425,55 +425,88 @@ H1_RAM_DSP int fx_rumble_run(f32 *o, const f32 *kick_m, f32 amt, f32 tail, f32 s
             rmb_out_lp_k = onepole_k(1.0f / (H1_TAU * (75.0f + 60.0f * rmb_tail_s)), SRf);
         }
         out_lp_k = rmb_out_lp_k;
+        {
+        const Svf lpf = rmb_lp_f, rcf = rmb_rec_f;
+        f32 x_amt_s = rmb_amt_s;
+        f32 x_tail_s = rmb_tail_s;
+        f32 x_k_env = rmb_k_env;
+        f32 x_sc_s = rmb_sc_s;
+        f32 x_fb_lp = rmb_fb_lp;
+        f32 x_prev = rmb_prev;
+        f32 x_cur = rmb_cur;
+        f32 x_out_lp = rmb_out_lp;
+        f32 x_hp_s = rmb_hp_s;
+        f32 x_fade = rmb_fade;
+        uint8_t x_dec = rmb_dec;
+        DcBlock x_dc = rmb_dc;
+        Bq2 x_lp1 = rmb_lp1;
+        Bq2 x_lp2 = rmb_lp2;
+        Bq2 x_rec = rmb_rec;
         for (n = 0; n < CTRL; n++) {
             f32 x = kick_m && !rmb_cut ? kick_m[n] : 0.0f;
             f32 ax = absf(x);
             f32 sub, interp, out, ext_duck, g_tgt;
-            rmb_amt_s  += (tgt      - rmb_amt_s)  * 0.004f;
-            rmb_tail_s += (tail_tgt - rmb_tail_s) * 0.004f;
+            x_amt_s  += (tgt      - x_amt_s)  * 0.004f;
+            x_tail_s += (tail_tgt - x_tail_s) * 0.004f;
             /* Always self-duck rumble under the kick transient (even when sidechain MIX == 0%!) */
-            rmb_k_env += (ax - rmb_k_env) * (ax > rmb_k_env ? kka : kkr);
-            if (rmb_k_env < 1.0e-12f) {
-                rmb_k_env = 0.0f;
+            x_k_env += (ax - x_k_env) * (ax > x_k_env ? kka : kkr);
+            if (x_k_env < 1.0e-12f) {
+                x_k_env = 0.0f;
                 self_duck = 1.0f;
-            } else if ((n & 3) == 0 || ax > rmb_k_env) {
-                self_duck = 1.0f / (1.0f + rmb_k_env * 6.5f);
+            } else if ((n & 3) == 0 || ax > x_k_env) {
+                self_duck = 1.0f / (1.0f + x_k_env * 6.5f);
             }
             ext_duck = sc_g_valid ? sc_g_blk[n] : sc_gain;
             g_tgt = minf(self_duck, ext_duck);
-            rmb_sc_s += (g_tgt - rmb_sc_s) * 0.15f;
+            x_sc_s += (g_tgt - x_sc_s) * 0.15f;
 
             /* 4-pole 150 Hz LPF with 0.34x headroom -> 0 internal 16-bit clips in rumble_buf */
-            sub = bq2_lp(&rmb_lp_f, &rmb_lp1, x * 0.34f);
-            sub = bq2_lp(&rmb_lp_f, &rmb_lp2, sub);
+            sub = bq2_lp(&lpf, &x_lp1, x * 0.34f);
+            sub = bq2_lp(&lpf, &x_lp2, sub);
 
-            if ((rmb_dec & 7u) == 0u) {
+            if ((x_dec & 7u) == 0u) {
                 /* 5,515 Hz sub-rumble diffuser + tail-controlled feedback loop */
-                f32 fb_g = 0.32f + 0.44f * rmb_tail_s;
+                f32 fb_g = 0.32f + 0.44f * x_tail_s;
                 const uint32_t k0 = rmb_i[0], k1 = RMB_AP1 + rmb_i[1], k2 = RMB_AP1 + RMB_AP2 + rmb_i[2];
                 f32 d, y;
-                d = pl_ap(&rumble_buf[0],                  &rmb_i[0], RMB_AP1, sub * 0.80f + rmb_fb_lp * fb_g, 0.56f);
+                d = pl_ap(&rumble_buf[0],                  &rmb_i[0], RMB_AP1, sub * 0.80f + x_fb_lp * fb_g, 0.56f);
                 d = pl_ap(&rumble_buf[RMB_AP1],            &rmb_i[1], RMB_AP2, d, 0.52f);
                 y = pl_dly(&rumble_buf[RMB_AP1 + RMB_AP2], &rmb_i[2], RMB_DLY, d);
                 rmb_zeros = (rumble_buf[k0] | rumble_buf[k1] | rumble_buf[k2]) != 0 ? 0u : (uint16_t)(rmb_zeros + (rmb_zeros < RMB_DLY));
-                y = dc_tick(&rmb_dc, y, 0.985f);
-                rmb_fb_lp += (y - rmb_fb_lp) * (0.28f + 0.24f * rmb_tail_s);
-                rmb_prev = rmb_cur;
-                rmb_cur = drv_diode(rmb_fb_lp * (1.10f + 0.45f * rmb_amt_s));
+                y = dc_tick(&x_dc, y, 0.985f);
+                x_fb_lp += (y - x_fb_lp) * (0.28f + 0.24f * x_tail_s);
+                x_prev = x_cur;
+                x_cur = drv_diode(x_fb_lp * (1.10f + 0.45f * x_amt_s));
             }
-            interp = rmb_prev + (rmb_cur - rmb_prev) * ((f32)(rmb_dec & 7u) * 0.125f);
-            rmb_dec++;
+            interp = x_prev + (x_cur - x_prev) * ((f32)(x_dec & 7u) * 0.125f);
+            x_dec++;
             /* Band-limit pocket cleanly between 42 Hz HPF and 75..135 Hz LPF (zero mud!) */
-            out = bq2_lp(&rmb_rec_f, &rmb_rec, interp);
-            rmb_out_lp += (out - rmb_out_lp) * out_lp_k;
-            out = rmb_out_lp;
-            rmb_hp_s += (out - rmb_hp_s) * hpk;
-            out = (out - rmb_hp_s) * rmb_amt_s * rmb_sc_s * RMB_OUT;
-            if (rmb_cut) rmb_fade = maxf(rmb_fade - fade_dn, 0.0f);
-            else if (rmb_fade < 1.0f) rmb_fade = minf(rmb_fade + fade_up, 1.0f);
-            out *= rmb_fade;
+            out = bq2_lp(&rcf, &x_rec, interp);
+            x_out_lp += (out - x_out_lp) * out_lp_k;
+            out = x_out_lp;
+            x_hp_s += (out - x_hp_s) * hpk;
+            out = (out - x_hp_s) * x_amt_s * x_sc_s * RMB_OUT;
+            if (rmb_cut) x_fade = maxf(x_fade - fade_dn, 0.0f);
+            else if (x_fade < 1.0f) x_fade = minf(x_fade + fade_up, 1.0f);
+            out *= x_fade;
             if (absf(out) > pk) pk = absf(out);
             o[n] = out;
+        }
+        rmb_amt_s = x_amt_s;
+        rmb_tail_s = x_tail_s;
+        rmb_k_env = x_k_env;
+        rmb_sc_s = x_sc_s;
+        rmb_fb_lp = x_fb_lp;
+        rmb_prev = x_prev;
+        rmb_cur = x_cur;
+        rmb_out_lp = x_out_lp;
+        rmb_hp_s = x_hp_s;
+        rmb_fade = x_fade;
+        rmb_dec = x_dec;
+        rmb_dc = x_dc;
+        rmb_lp1 = x_lp1;
+        rmb_lp2 = x_lp2;
+        rmb_rec = x_rec;
         }
     }
     {
@@ -510,7 +543,7 @@ void fx_rumble_block(f32 *l, f32 *r, const f32 *kick_m, f32 amt, f32 tail, f32 s
 /* ---- Master GLUE (Parallel RMS Comp + SC HPF + Unclipped Warmth) + Master DC Blocker --- */
 H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
 {
-    static const f32 HPF_HZ[5] = { 0.0f, 60.0f, 90.0f, 120.0f, 160.0f };
+    static const f32 HPF_HZ[5] H1_HOT = { 0.0f, 60.0f, 90.0f, 120.0f, 160.0f };
     f32 tgt = clampf(amt, 0.0f, 1.0f);
     f32 in_pk = 0.0f;
     uint8_t hi = hpf_idx <= 4u ? hpf_idx : 2u;
@@ -522,10 +555,10 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
     }
 
     if (tgt > 0.0005f || glue_amt_s > 0.0005f) {
-        f32 ka = glue_ka > 0.0f ? glue_ka : onepole_k(0.012f, SRf);
-        f32 kr_fast = glue_kr_fast > 0.0f ? glue_kr_fast : onepole_k(0.055f, SRf);
-        f32 kr_slow = glue_kr_slow > 0.0f ? glue_kr_slow : onepole_k(0.210f, SRf);
-        f32 rms = glue_rms, gr = glue_gr;
+        f32 ka = glue_ka;
+        f32 kr_fast = glue_kr_fast;
+        f32 kr_slow = glue_kr_slow;
+        f32 rms = glue_rms, gr = glue_gr, amt_s = glue_amt_s;
         f32 hpl0 = glue_hp_l[0], hpl1 = glue_hp_l[1], hpr0 = glue_hp_r[0], hpr1 = glue_hp_r[1], hpk = glue_hp_k;
         for (n = 0; n < CTRL; n++) {
             f32 xl = l[n], xr = r[n];
@@ -541,7 +574,7 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
                 hpr1 += (dr - hpr1) * hpk; dr = dr - hpr1;
             }
             p = 0.5f * (dl * dl + dr * dr);
-            glue_amt_s += (tgt - glue_amt_s) * 0.004f;
+            amt_s += (tgt - amt_s) * 0.004f;
             /* Auto-release: loud sustained signal slows release smoothly for glue */
             kr = rms > 0.015f ? kr_slow : kr_fast;
             rms += (p - rms) * (p > rms ? ka : kr);
@@ -550,14 +583,14 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
             if ((n & 7) == 0) {
                 env = sqrtfx(rms);
                 /* Calibrated for balanced BS.1770 mix bus (-16..-13 LUFS); /8 rate (0.18 ms) halves sqrt/div/log2/exp2! */
-                thr = 0.28f - 0.20f * glue_amt_s;
-                slope = 0.50f + 0.25f * glue_amt_s;       /* 2:1 -> 4:1 ratio */
+                thr = 0.28f - 0.20f * amt_s;
+                slope = 0.50f + 0.25f * amt_s;       /* 2:1 -> 4:1 ratio */
                 g_tgt = (env > thr && thr > 0.01f) ? exp2fx(-slope * log2fx(env / thr)) : 1.0f;
                 gr += (g_tgt - gr) * 0.26f;
             }
             /* Parallel dry/wet crossfade + GR-linked auto-makeup (zero blind volume boost when GR == 0 dB!) */
-            mk = 1.0f + (1.0f - gr) * (0.48f + 0.34f * glue_amt_s);
-            wk = 0.07f * glue_amt_s;
+            mk = 1.0f + (1.0f - gr) * (0.48f + 0.34f * amt_s);
+            wk = 0.07f * amt_s;
             wl = xl * gr * mk;
             wr = xr * gr * mk;
             if (wk > 1.0e-5f) {
@@ -565,9 +598,10 @@ H1_RAM_DSP void fx_glue_block(f32 *l, f32 *r, f32 amt, uint8_t hpf_idx)
                 wl *= 1.0f - ul + ul * ul * (1.0f - 0.88f * ul);
                 wr *= 1.0f - ur + ur * ur * (1.0f - 0.88f * ur);
             }
-            l[n] = lerpf(xl, wl, glue_amt_s);
-            r[n] = lerpf(xr, wr, glue_amt_s);
+            l[n] = lerpf(xl, wl, amt_s);
+            r[n] = lerpf(xr, wr, amt_s);
         }
+        glue_amt_s = amt_s;
         glue_hp_l[0] = absf(hpl0) < 1.0e-12f ? 0.0f : hpl0;
         glue_hp_l[1] = absf(hpl1) < 1.0e-12f ? 0.0f : hpl1;
         glue_hp_r[0] = absf(hpr0) < 1.0e-12f ? 0.0f : hpr0;
@@ -721,6 +755,8 @@ H1_RAM_DSP void fx_chorus_job(void)
     f32 ph = ch_lfo_ph, amt = ch_amt_s;
     uint16_t w = ch_w, zc = ch_zeros;
     f32 pk = 0.0f;
+    const Svf cf = ch_flt;
+    Bq2 b0 = ch_pre, bl = ch_post_l, br = ch_post_r;
     int n;
 
     for (n = 0; n < CTRL; n++) {
@@ -730,7 +766,7 @@ H1_RAM_DSP void fx_chorus_job(void)
 
         amt += (tgt - amt) * 0.008f;
         /* Anti-aliasing 9,661 Hz Butterworth pre-LPF + Juno-106 BBD headroom (+3.6 dB lush wet swirl) */
-        pre = bq2_lp(&ch_flt, &ch_pre, drv_tape(x * 0.94f));
+        pre = bq2_lp(&cf, &b0, drv_tape(x * 0.94f));
         packed = pl_pack(pre);
         chorus_buf[w] = packed;
         if (packed != 0) zc = 0u;
@@ -750,36 +786,30 @@ H1_RAM_DSP void fx_chorus_job(void)
             int32_t iL = (int32_t)dL;
             f32 fL = dL - (f32)iL;
             uint32_t p1 = ((uint32_t)w - (uint32_t)iL) & CHB_MASK;
-            f32 y0 = (f32)chorus_buf[(p1 + 1u) & CHB_MASK] * (1.0f / 32768.0f);
-            f32 y1 = (f32)chorus_buf[p1]                   * (1.0f / 32768.0f);
-            f32 y2 = (f32)chorus_buf[(p1 - 1u) & CHB_MASK] * (1.0f / 32768.0f);
-            f32 y3 = (f32)chorus_buf[(p1 - 2u) & CHB_MASK] * (1.0f / 32768.0f);
-            rL = hermite4(y0, y1, y2, y3, fL);
+            rL = hermite_i16(chorus_buf[(p1 + 1u) & CHB_MASK], chorus_buf[p1], chorus_buf[(p1 - 1u) & CHB_MASK], chorus_buf[(p1 - 2u) & CHB_MASK], fL);
         }
         {
             int32_t iR = (int32_t)dR;
             f32 fR = dR - (f32)iR;
             uint32_t p1 = ((uint32_t)w - (uint32_t)iR) & CHB_MASK;
-            f32 y0 = (f32)chorus_buf[(p1 + 1u) & CHB_MASK] * (1.0f / 32768.0f);
-            f32 y1 = (f32)chorus_buf[p1]                   * (1.0f / 32768.0f);
-            f32 y2 = (f32)chorus_buf[(p1 - 1u) & CHB_MASK] * (1.0f / 32768.0f);
-            f32 y3 = (f32)chorus_buf[(p1 - 2u) & CHB_MASK] * (1.0f / 32768.0f);
-            rR = hermite4(y0, y1, y2, y3, fR);
+            rR = hermite_i16(chorus_buf[(p1 + 1u) & CHB_MASK], chorus_buf[p1], chorus_buf[(p1 - 1u) & CHB_MASK], chorus_buf[(p1 - 2u) & CHB_MASK], fR);
         }
 
         /* 9,661 Hz Butterworth BBD reconstruction post-LPF (100% wet parallel return, authentic 1:1 swirl!) */
-        wl = bq2_lp(&ch_flt, &ch_post_l, rL) * amt * 1.08f;
-        wr = bq2_lp(&ch_flt, &ch_post_r, rR) * amt * 1.08f;
+        wl = bq2_lp(&cf, &bl, rL) * amt * 1.08f;
+        wr = bq2_lp(&cf, &br, rR) * amt * 1.08f;
         chorus_out_l[n] = wl;
         chorus_out_r[n] = wr;
-        pk = maxf(pk, maxf(absf(wl), absf(wr)));
         w = (uint16_t)((w + 1u) & CHB_MASK);
     }
 
+    ch_pre = b0; ch_post_l = bl; ch_post_r = br;
     ch_lfo_ph = ph;
     ch_amt_s = (tgt <= 0.0f && amt < 0.0005f) ? 0.0f : amt;
     ch_w = w;
     ch_zeros = zc;
+    if (zc >= CHB_N)                             /* (only then does it matter how loud the block was) */
+        for (n = 0; n < CTRL; n++) pk = maxf(pk, maxf(absf(chorus_out_l[n]), absf(chorus_out_r[n])));
     if (zc >= CHB_N && pk < 1.0e-6f) {
         chorus_clear();
         ch_asleep = 1u;

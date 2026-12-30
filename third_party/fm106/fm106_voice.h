@@ -295,7 +295,7 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_vcf4_wide(fm106_vcf_t
 /* its coefficients, when the cutoff's 12 bits or the resonance move */
 static __attribute__((noinline)) FM106_RAM_FUNC void fm106_vcf_coef(fm106_vcf_t *f, uint32_t code, uint8_t res)
 {
-    float g1 = (float)FM106_VCF_G1[code] * (1.0f / 32767.0f);
+    float g1 = (float)fm106_g1_at(code) * (1.0f / 32767.0f);
     float k = (float)FM106_RES_K[res] * (1.0f / 4096.0f), G;
     f->cached_code = (uint16_t)code;
     f->cached_res = res;
