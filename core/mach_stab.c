@@ -227,11 +227,13 @@ SMALL void stab_pcm_prefetch(Voice *v, const Blk *b)
 
     if (n_adv > STAB_PCM_BUF - 2u) n_adv = STAB_PCM_BUF - 2u;
     dst[0] = (int16_t)v->s[14];
-    for (k = 1u; k <= n_adv + 1u; k++) {
+    dst[1] = (int16_t)v->s[16];                  /* (the last block read it ahead: it is this one's to play) */
+    for (k = 2u; k <= n_adv + 1u; k++) {
         dst[k] = stab_ima_next(src, pos, &pred, &idx);
         if (pos < STAB_PCM_LEN) pos++;
     }
     v->s[14] = (f32)dst[n_adv];                  /* carry sample for next block's dst[0] */
+    v->s[16] = (f32)dst[n_adv + 1u];
     v->s[15] = (f32)q1;                          /* starting frac for Core-2 interp */
     v->q[0]  = pos;
     v->q[1]  = end_q16 & 0xFFFFu;
@@ -350,7 +352,8 @@ SMALL static void stab_note(Voice *v, const Blk *b)
         int32_t pred = 0, idx = 0;
         int16_t s0 = stab_ima_next(src, 0u, &pred, &idx);
         v->s[14] = (f32)s0;
-        v->q[0]  = 1u;
+        v->s[16] = (f32)stab_ima_next(src, 1u, &pred, &idx);
+        v->q[0]  = 2u;
         v->q[1]  = 0u;
         v->q[2]  = ((uint32_t)(uint16_t)(int16_t)pred) | ((uint32_t)(idx & 0xFF) << 16);
         v->q[3]  = 32768u;
