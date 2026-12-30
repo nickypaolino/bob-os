@@ -273,6 +273,8 @@ SMALL static void chain_sanitize(SeqChain *ch)
     if (ch->rumble > 100u) ch->rumble = 100u;
     if (ch->glue_hpf > 4u) ch->glue_hpf = 2u;
     if (ch->rumble_tail > 100u) ch->rumble_tail = 45u;
+    if ((ch->fx_flags & ECHO_FLAG_MODE_MASK) >= ECHO_NMODE)      /* the DigiTech modes are gone */
+        ch->fx_flags = (uint8_t)((ch->fx_flags & ~ECHO_FLAG_MODE_MASK) | ECHO_RE_TAPE);
     ch->pat_mfx_set &= 0x0Fu;
     for (p = 0; p < SQ_NPAT; p++) {
         if (ch->pat_mfx[p][0] > 100u) ch->pat_mfx[p][0] = 100u;

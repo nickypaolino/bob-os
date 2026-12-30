@@ -131,9 +131,8 @@ static uint8_t midi_sub;                         /* 0 = OUT (default), 1 = IN, 2
 static uint8_t midi_val_tmp[4];
 static uint8_t bus_val_tmp[2];
 static uint8_t echo_val_tmp[4];
-static const ParamDef ECHO_OBS_P[2] = {{"REP", PK_PCT, 100, 0, 0, 0}, {"DEG", PK_PCT, 100, 0, 0, 0}};
 static const char *const ECHO_DIV_S[7] = {"1/16", "1/16D", "1/8", "1/8D", "1/4", "1/4D", "1/2"};
-static const char *const ECHO_MODE_S[ECHO_NMODE] = {"OFF", "TAPE", "PP", "MLT", "ANLG", "OTAP", "LOFI", "REV"};
+static const char *const ECHO_MODE_S[ECHO_NMODE] = {"OFF", "TAPE", "PP", "MLT"};
 static uint8_t midi_act_seen[NTRK];
 static f32     midi_act_t[NTRK];
 static int8_t  trk_oct[NTRK];                    /* per-track keyboard octave (-2..+2), synced into st.octave */
@@ -206,13 +205,6 @@ SMALL const ParamDef *page_param(int pg, int i)
         if (DR_IS(in) && (i & 3) == DR_AMP_TYPE) return &AMP_DRUM_TYPE;
     }
     if (pg == PG_SPACE && (i & 3) == 3 && rvb_type == RVB_SPRING) return &SPRING_RATE;
-    if (pg == PG_ECHO) {
-        uint8_t em = seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK;
-        if (em >= ECHO_OBS_ANLG) {
-            if ((i & 3) == 1) return &ECHO_OBS_P[0];
-            if ((i & 3) == 3) return &ECHO_OBS_P[1];
-        }
-    }
     return &pages[pg < NPAGE ? pg : 0].p[i & 3];
 }
 
@@ -298,9 +290,8 @@ SMALL uint8_t *page_value(int pg, int i)
         }
     case PG_ECHO: {
         const SeqChain *ch = seq_chain_live();
-        uint8_t em = ch->fx_flags & ECHO_FLAG_MODE_MASK;
         echo_val_tmp[0] = ch->echo_time;
-        echo_val_tmp[1] = (em >= ECHO_OBS_ANLG && ch->echo_fb > 100u) ? 100u : ch->echo_fb;
+        echo_val_tmp[1] = ch->echo_fb;
         echo_val_tmp[2] = ch->echo_tone;
         echo_val_tmp[3] = ch->echo_wow_pp & 0x7Fu;
         return &echo_val_tmp[i & 3];
@@ -743,18 +734,17 @@ SMALL void h1_key(int key, int down)
                 }
             }
         }
-        /* Dual-Engine Global Echo: W1..W8 select mode 0..7 (OFF..REV), W9 toggles SYNC/FREE */
+        /* The echo: W1..W4 pick OFF, TAPE, PP, MLT; W9 switches SYNC/FREE */
         if (!ui_seq_active() && page == PG_ECHO &&
             !(btn_held & ((1u << H1_BTN_EDIT) | (1u << H1_BTN_REC) | (1u << H1_BTN_FX)))) {
-            static const uint8_t ECHO_WKEY[9] = {0, 2, 4, 6, 7, 9, 11, 12, 14};
+            static const uint8_t ECHO_WKEY[ECHO_NMODE + 1] = {0, 2, 4, 6, 14};
             int wi;
-            for (wi = 0; wi < 9; wi++) {
+            for (wi = 0; wi <= (int)ECHO_NMODE; wi++) {
                 if (ECHO_WKEY[wi] == (uint8_t)key) {
                     if (down) {
                         SeqChain *cw = seq_chain_work();
-                        if (wi < 8) {
+                        if (wi < (int)ECHO_NMODE) {
                             cw->fx_flags = (uint8_t)((cw->fx_flags & ~ECHO_FLAG_MODE_MASK) | (uint8_t)wi);
-                            if (wi >= ECHO_OBS_ANLG && cw->echo_fb > 100u) cw->echo_fb = 100u;
                         } else {
                             cw->fx_flags ^= ECHO_FLAG_FREE;
                         }
@@ -1851,16 +1841,11 @@ static SMALL void draw_page(void)
             const SeqChain *ec = seq_chain_live();
             uint8_t em = ec->fx_flags & ECHO_FLAG_MODE_MASK;
             uint8_t fr = (ec->fx_flags & ECHO_FLAG_FREE) != 0u;
-            const char *eh = "W1-8 MODE";
+            const char *eh = "W1-4 MODE";
             int hi_hdr = 0;
             if (em != ECHO_OFF) {
-                if (em < ECHO_OBS_ANLG) {
-                    if (ec->echo_fb > 100u) { eh = "RE201 OSC"; hi_hdr = 1; }
-                    else                    { eh = fr ? "RE201 FREE" : "RE201 SYNC"; }
-                } else {
-                    if (ec->echo_fb > 75u)  { eh = "OBSC HOLD"; hi_hdr = 1; }
-                    else                    { eh = fr ? "OBSC FREE" : "OBSC SYNC"; }
-                }
+                if (ec->echo_fb > 100u) { eh = "RE201 OSC"; hi_hdr = 1; }
+                else                    { eh = fr ? "RE201 FREE" : "RE201 SYNC"; }
             }
             g_text(234.0f, 8.0f, eh, 10.5f, 1.5f, (hi_hdr ? 1.0f : (em ? 0.85f : 0.72f)) * intro, 2);
         } else if (page == PG_MFLT) {
@@ -1997,18 +1982,18 @@ static SMALL void draw_page(void)
             int t;
             for (t = 0; t < ECHO_NMODE; t++) {
                 int on = (t == (int)em);
-                f32 cx0 = 8.0f + (f32)t * 28.0f;
+                f32 cx0 = 8.0f + (f32)t * 56.0f;
                 if (on) {
-                    g_rect(cx0, 48.0f, 26.0f, 22.0f, intro);
+                    g_rect(cx0, 48.0f, 54.0f, 22.0f, intro);
                     g_mode(G_PAINT);
-                    fit_text(cx0 + 13.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 24.0f, 0.0f);
+                    fit_text(cx0 + 27.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 50.0f, 0.0f);
                     g_mode(G_MAX);
                 } else {
-                    g_rect(cx0, 48.0f, 26.0f, 1.0f, 0.34f * intro);
-                    g_rect(cx0, 69.0f, 26.0f, 1.0f, 0.34f * intro);
+                    g_rect(cx0, 48.0f, 54.0f, 1.0f, 0.34f * intro);
+                    g_rect(cx0, 69.0f, 54.0f, 1.0f, 0.34f * intro);
                     g_rect(cx0, 48.0f, 1.0f, 22.0f, 0.34f * intro);
-                    g_rect(cx0 + 25.0f, 48.0f, 1.0f, 22.0f, 0.34f * intro);
-                    fit_text(cx0 + 13.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 24.0f, 0.50f * intro);
+                    g_rect(cx0 + 53.0f, 48.0f, 1.0f, 22.0f, 0.34f * intro);
+                    fit_text(cx0 + 27.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 50.0f, 0.50f * intro);
                 }
             }
             ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
@@ -2354,11 +2339,11 @@ SMALL uint32_t h1_key_leds(void)
     if (opt[OPT_LEDS] == LEDS_SCALE) return scale_key_mask() ^ played_leds();
     m = played_leds();
     if (page == PG_ECHO) {
-        static const uint8_t ECHO_WKEY[9] = {0, 2, 4, 6, 7, 9, 11, 12, 14};
+        static const uint8_t ECHO_WKEY[ECHO_NMODE + 1] = {0, 2, 4, 6, 14};
         uint8_t fl = seq_chain_live()->fx_flags;
         uint8_t em = fl & ECHO_FLAG_MODE_MASK;
         m |= 1u << ECHO_WKEY[em];
-        if (fl & ECHO_FLAG_FREE) m |= 1u << ECHO_WKEY[8];
+        if (fl & ECHO_FLAG_FREE) m |= 1u << ECHO_WKEY[ECHO_NMODE];
     }
     if (page == PG_MFLT) {
         static const uint8_t BUS_WKEY[8] = {0, 2, 4, 6, 7, 9, 11, 12};

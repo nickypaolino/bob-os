@@ -1,10 +1,10 @@
 /* bobOS V08 — Sprint 18 Verification Gate:
- *  - Dual-Engine Global Echo (RE-201 Space Echo modes 1..3 + DigiTech Obscura modes 4..7)
- *  - Auto-sleep & OFF bypass, Stereo Ping-Pong/Multi/Obscura width, REPEAT HOLD & 115% OSC stability
+ *  - the global echo (RE-201: TAPE, PP, MLT; the DigiTech modes are gone, older songs that used one play TAPE)
+ *  - Auto-sleep & OFF bypass, Stereo Ping-Pong/Multi width & 115% OSC stability
  *  - Song v25 persistence of echo_fb up to 115% and fx_flags (mode + FREE)
  *  - 5-Pill FX bar (PUMP|MASTER|ECHO|VERB|BUS), PG_ECHO W1..W9 + knobs, TRACKS K4 = ECHO
  *  - Global BBD Chorus +3.6 dB lush wet lift on FM-4BOB with zero clipping
- *  - Renders 240x240 OLED PPMs of PG_ECHO (RE-201 & Obscura) when argv[1] is provided */
+ *  - Renders 240x240 OLED PPMs of PG_ECHO when argv[1] is provided */
 #include <math.h>
 #include <stdio.h>
 #include <stdint.h>
@@ -151,12 +151,12 @@ int main(int argc, char **argv)
 {
     const char *png_dir = argc > 1 ? argv[1] : NULL;
     static const char *const MNAMES[ECHO_NMODE] = {
-        "OFF", "RE-TAPE", "RE-PP", "RE-MULTI", "OBS-ANLG", "OBS-TAPE", "OBS-LOFI", "OBS-REV"
+        "OFF", "RE-TAPE", "RE-PP", "RE-MULTI"
     };
     EchoStats dry, st[ECHO_NMODE];
     int m;
 
-    printf("== v08_echo: Dual-Engine RE-201 & DigiTech Obscura Gate ==\n");
+    printf("== v08_echo: the RE-201 echo ==\n");
 
     /* 1. Dry reference (ECHO_OFF) */
     dry = run_echo_mode(ECHO_OFF, 0, 50, 55, 52, 28, 80, 1200);
@@ -166,7 +166,7 @@ int main(int argc, char **argv)
     h1_init(44118);
     CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_OFF, "boots with ECHO_OFF");
 
-    /* 2. All 7 active modes (SYNC 1/8 = k0 34 -> 250 ms @ 120 BPM) */
+    /* 2. The 3 modes (SYNC 1/8 = k0 34 -> 250 ms @ 120 BPM) */
     for (m = 1; m < ECHO_NMODE; m++) {
         st[m] = run_echo_mode((uint8_t)m, 0, 34, 62, 60, 35, 85, 1400);
         printf("  mode %d %-8s: tail_rms=%.5f stereo_diff=%.5f peak=%.4f\n",
@@ -179,9 +179,9 @@ int main(int argc, char **argv)
     CHECK(st[ECHO_RE_PP].tail_diff > st[ECHO_RE_PP].tail_rms * 0.90, "RE-PP bounces hard L <-> R (wide stereo separation)");
     CHECK(st[ECHO_RE_MULTI].tail_diff > 0.002, "RE-MULTI produces stereo dual-head spread");
 
-    /* 2b. Verify Repeat #1 bass fullness (no hollow 200 Hz input cut) + distinct OTAP vs LOFI + click-free mode swap */
+    /* 2b. Verify Repeat #1 bass fullness (no hollow 200 Hz input cut) + click-free mode swap */
     {
-        double bass_r1 = 0.0, otap_lofi_diff = 0.0, max_step = 0.0;
+        double bass_r1 = 0.0, max_step = 0.0;
         int b, k, cnt = 0;
         f32 prev_o = 0.0f;
         /* Bass Repeat #1 check (55 Hz into RE-TAPE): audible full Repeat #1 */
@@ -207,48 +207,10 @@ int main(int argc, char **argv)
         printf("  Bass Repeat #1 (55 Hz): rms=%.4f (full, not gutted)\n", bass_r1);
         CHECK(bass_r1 > 0.12, "55 Hz bass Repeat #1 stays full-bodied (no hollow 200 Hz input cut)");
 
-        /* OTAP vs LOFI difference check on Repeat #2+ at DEG=70 */
-        {
-            static f32 otap_buf[1200 * CTRL], lofi_buf[1200 * CTRL];
-            int pass;
-            for (pass = 0; pass < 2; pass++) {
-                uint8_t mode = pass ? ECHO_OBS_LOFI : ECHO_OBS_TAPE;
-                f32 *dst = pass ? lofi_buf : otap_buf;
-                fx_echo_init(44118.0f);
-                for (b = 0; b < 1200; b++) {
-                    fx_echo_open();
-                    if (b < 100) {
-                        for (k = 0; k < CTRL; k++) {
-                            f32 t = (f32)(b * CTRL + k) / 44118.0f;
-                            echo_in_l[k] = echo_in_r[k] = 0.35f * sinf(6.2831853f * 440.0f * t);
-                        }
-                        echo_fed = 1u;
-                    }
-                    if (fx_echo_ready(mode, 0, 34, 65, 70, 70, 120.0f)) {
-                        f32 ol[CTRL] = {0}, or_[CTRL] = {0};
-                        fx_echo_job();
-                        fx_echo_mix(ol, or_);
-                        for (k = 0; k < CTRL; k++) dst[b * CTRL + k] = ol[k];
-                    } else {
-                        for (k = 0; k < CTRL; k++) dst[b * CTRL + k] = 0.0f;
-                    }
-                }
-            }
-            cnt = 0;
-            for (k = 600 * CTRL; k < 1200 * CTRL; k++) {
-                double d = (double)otap_buf[k] - (double)lofi_buf[k];
-                otap_lofi_diff += d * d;
-                cnt++;
-            }
-            otap_lofi_diff = sqrt(otap_lofi_diff / (double)cnt);
-            printf("  OTAP vs LOFI tail diff (DEG=70): %.4f\n", otap_lofi_diff);
-            CHECK(otap_lofi_diff > 0.02, "OBS-TAPE and OBS-LOFI produce unmistakably distinct repeat tails");
-        }
-
-        /* Click-free mode switch mid-tail (RE-MULTI -> OBS-TAPE) */
+        /* Click-free mode switch mid-tail (RE-MULTI -> RE-TAPE) */
         fx_echo_init(44118.0f);
         for (b = 0; b < 700; b++) {
-            uint8_t mode = b < 450 ? ECHO_RE_MULTI : ECHO_OBS_TAPE;
+            uint8_t mode = b < 450 ? ECHO_RE_MULTI : ECHO_RE_TAPE;
             fx_echo_open();
             if (b < 120) {
                 for (k = 0; k < CTRL; k++) {
@@ -274,27 +236,15 @@ int main(int argc, char **argv)
         CHECK(max_step < 0.08, "mode switch mid-tail crossfades cleanly with zero pop/clip");
     }
 
-    /* 3. Engine A self-oscillation (FB = 115%) & Engine B REPEAT HOLD (REP = 95%) stability over 3.5 s */
+    /* 3. Engine A self-oscillation (FB = 115%) stability over 3.5 s */
     {
         EchoStats osc    = (playing = 1, run_echo_mode(ECHO_RE_TAPE, 1, 22, 115, 72, 35, 90, 3500));
-        EchoStats hold_a = run_echo_mode(ECHO_OBS_ANLG, 1, 25, 95, 75, 18, 90, 3500);
-        EchoStats hold_l = run_echo_mode(ECHO_OBS_LOFI, 1, 25, 95, 70, 25, 90, 3500);
-        EchoStats hold_r = run_echo_mode(ECHO_OBS_REV,  1, 35, 95, 75, 18, 90, 3500);
-        EchoStats tame_a = run_echo_mode(ECHO_OBS_ANLG, 1, 25, 95, 30, 80, 90, 3500);
         printf("  OSC115  : tail_rms=%.4f peak=%.4f\n", osc.tail_rms, osc.peak);
-        printf("  HOLD-ANL: tail_rms=%.4f late=%.4f peak=%.4f (tamed late=%.4f)\n",
-               hold_a.tail_rms, hold_a.late_rms, hold_a.peak, tame_a.late_rms);
-        printf("  HOLD-LOF: tail_rms=%.4f peak=%.4f\n", hold_l.tail_rms, hold_l.peak);
-        printf("  HOLD-REV: tail_rms=%.4f peak=%.4f\n", hold_r.tail_rms, hold_r.peak);
         CHECK(osc.nans == 0 && osc.tail_rms > 0.028 * osc.peak && osc.peak < 0.995, "RE-201 115% OSC sustains & stays bounded");
-        CHECK(hold_a.nans == 0 && hold_a.tail_rms > 0.028 * hold_a.peak && hold_a.peak < 0.995, "Obscura ANLG HOLD sustains & stays bounded");
-        CHECK(tame_a.late_rms < hold_a.late_rms, "Obscura interactive TONE/DEG throttle tames REPEAT HOLD");
-        CHECK(hold_l.nans == 0 && hold_l.tail_rms > 0.028 * hold_l.peak && hold_l.peak < 0.995, "Obscura LOFI HOLD sustains & stays bounded");
-        CHECK(hold_r.nans == 0 && hold_r.tail_rms > 0.025 * hold_r.peak && hold_r.peak < 0.995, "Obscura REV HOLD sustains & stays bounded");
         playing = 0; seq_play(0);
     }
 
-    /* 4. Song v25 persistence of echo_fb > 100 (112) & fx_flags (OBS-REV + FREE) */
+    /* 4. Song v25 persistence of echo_fb > 100 (112) & fx_flags (PP + FREE); the DigiTech modes of older songs play TAPE */
     {
         SeqChain *cw;
         const SeqChain *cl;
@@ -302,7 +252,7 @@ int main(int argc, char **argv)
         h1_init(44118);
         seq_store_io(mock_rd, mock_wr, mock_io_buf);
         cw = seq_chain_work();
-        cw->fx_flags = ECHO_OBS_REV | ECHO_FLAG_FREE;
+        cw->fx_flags = ECHO_RE_PP | ECHO_FLAG_FREE;
         cw->echo_time = 73u;
         cw->echo_fb = 112u;
         cw->echo_tone = 41u;
@@ -313,9 +263,16 @@ int main(int argc, char **argv)
         seq_store_io(mock_rd, mock_wr, mock_io_buf);
         CHECK(seq_song_load(0) == 0, "seq_song_load(0) succeeded");
         cl = seq_chain_live();
-        CHECK(cl->fx_flags == (ECHO_OBS_REV | ECHO_FLAG_FREE), "fx_flags mode+FREE persisted");
+        CHECK(cl->fx_flags == (ECHO_RE_PP | ECHO_FLAG_FREE), "fx_flags mode+FREE persisted");
         CHECK(cl->echo_time == 73u && cl->echo_fb == 112u && cl->echo_tone == 41u && (cl->echo_wow_pp & 0x7Fu) == 64u,
               "echo_time/fb(112)/tone/wow persisted");
+        /* 4..7, as an older song brings them (loading ends in the same chain_sanitize) */
+        for (m = 4; m < 8; m++) {
+            cw = seq_chain_work();
+            cw->fx_flags = (uint8_t)(m | ECHO_FLAG_FREE);
+            seq_chain_commit();
+            CHECK(seq_chain_live()->fx_flags == (ECHO_RE_TAPE | ECHO_FLAG_FREE), "a DigiTech mode turns into TAPE, FREE stays");
+        }
     }
 
     /* 5. Global Juno BBD Chorus +3.6 dB lift check on FM-4BOB RHODES (lush stereo width, zero clip) */
@@ -359,6 +316,7 @@ int main(int argc, char **argv)
 
     /* 6. Hardware UI: 5-Pill FX bar cycle (PUMP|MASTER|VERB|BUS|ECHO), PG_ECHO W1..W9 + knobs, TRACKS K4 = ECHO */
     {
+        int i;
         h1_init(44118);
         /* FX 1st -> PUMP, 2nd -> MASTER, 3rd -> VERB, 4th -> BUS, 5th -> ECHO */
         h1_button(H1_BTN_FX, 1); h1_button(H1_BTN_FX, 0);
@@ -373,9 +331,9 @@ int main(int argc, char **argv)
         CHECK(!ui_seq_active() && ui_page() == PG_ECHO, "FX 5th press opens PG_ECHO");
         dump_ppm(png_dir, "echo_re201");
 
-        /* W5 (key 7) selects OBS-ANLG (mode 4), K1 SYNC steps 1 division per click! */
-        h1_key(7, 1); h1_key(7, 0);
-        CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_OBS_ANLG, "W5 selects OBS-ANLG");
+        /* W4 (key 6) picks MLT, K1 SYNC steps 1 division per click! */
+        h1_key(6, 1); h1_key(6, 0);
+        CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_RE_MULTI, "W4 selects MLT");
         {
             uint8_t t0 = seq_chain_live()->echo_time;
             h1_encoder(H1_ENC_K1, 1);
@@ -383,8 +341,8 @@ int main(int argc, char **argv)
             h1_encoder(H1_ENC_K1, -1);
             CHECK(seq_chain_live()->echo_time == t0, "PG_ECHO K1 steps back 1 SYNC division on 1 click (-1)");
         }
-        h1_key(12, 1); h1_key(12, 0);
-        CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_OBS_REV, "W8 selects OBS-REV");
+        for (i = 0; i < 4; i++) { static const uint8_t OLD[4] = {7, 9, 11, 12}; h1_key(OLD[i], 1); h1_key(OLD[i], 0); }
+        CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_MODE_MASK) == ECHO_RE_MULTI, "W5 to W8 leave the echo alone");
         h1_key(14, 1); h1_key(14, 0);
         CHECK((seq_chain_live()->fx_flags & ECHO_FLAG_FREE) != 0u, "W9 toggles FREE");
         {
@@ -392,7 +350,7 @@ int main(int argc, char **argv)
             cw->echo_fb = 88u;
             seq_chain_commit();
         }
-        dump_ppm(png_dir, "echo_obscura_hold");
+        dump_ppm(png_dir, "echo_mlt_free");
 
         /* FX 6th press wraps back to PUMP (UISQ_SIDE) */
         h1_button(H1_BTN_FX, 1); h1_button(H1_BTN_FX, 0);

@@ -480,19 +480,15 @@ int fx_chorus_ready(uint8_t mode, f32 amt);
 void fx_chorus_job(void);
 void fx_chorus_mix(f32 *l, f32 *r);
 void fx_chorus_panic(void);
-/* Dual-Engine Global Echo: RE-201 Space Echo (1..3) + DigiTech Obscura (4..7), Core-2 job bit 26 */
+/* The global echo, after the RE-201 (fx_echo.c), core-2 job bit 26 */
 enum {
     ECHO_OFF      = 0u,
     ECHO_RE_TAPE  = 1u,
     ECHO_RE_PP    = 2u,
     ECHO_RE_MULTI = 3u,
-    ECHO_OBS_ANLG = 4u,
-    ECHO_OBS_TAPE = 5u,
-    ECHO_OBS_LOFI = 6u,
-    ECHO_OBS_REV  = 7u,
-    ECHO_NMODE    = 8u
+    ECHO_NMODE    = 4u
 };
-#define ECHO_FLAG_MODE_MASK 0x07u
+#define ECHO_FLAG_MODE_MASK 0x07u     /* (4..7: older songs; chain_sanitize makes them TAPE) */
 #define ECHO_FLAG_FREE      0x08u
 extern f32 echo_in_l[CTRL], echo_in_r[CTRL];
 extern uint8_t echo_fed;

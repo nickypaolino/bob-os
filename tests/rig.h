@@ -7,7 +7,7 @@
 #include "../core/seq.h"
 #include "../core/reverb.h"
 #define FS 44117.647
-static const char*const MN[8]={"OFF","TAPE","PP","MLT","ANLG","OTAP","LOFI","REV"};
+static const char*const MN[4]={"OFF","TAPE","PP","MLT"};
 static double g_out[2][CTRL];
 static double saw(double f,double t){double p=f*t;return 2*(p-floor(p))-1;}
 /* one block; in: amplitude of a chord (C3 Eb3 G3 saws, decaying) */
