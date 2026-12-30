@@ -233,7 +233,7 @@ typedef struct FmChordState {
     f32 fb_prev[4];      /* 4 chord tones x op-4 feedback (16 B) */
 } FmChordState;
 
-static FmChordState fm_ch[FM_CHORD_SLOTS];
+static FmChordState fm_ch[FM_CHORD_SLOTS + 1];   /* the last one: a chord whose place was taken, while it fades */
 static f32 fm_emul_c[NVOICE][4];         /* cached per-sample op decay multipliers (eliminates 6 exp2fx/block!) */
 static uint16_t fm_emul_k[NVOICE];       /* cached (mdec_i << 8) | cdec_i; 0xFFFFu = dirty */
 static int8_t fm_ch_slot[NVOICE];        /* -1 = none, 0..1 = index into fm_ch[] */
@@ -253,7 +253,7 @@ SMALL static int fm_ch_alloc(int vi)
     int i, s;
     fm_ch_ensure();
     if (vi < 0 || vi >= NVOICE) return -1;
-    if (fm_ch_slot[vi] >= 0) return fm_ch_slot[vi];
+    if (fm_ch_slot[vi] >= 0 && fm_ch_slot[vi] < FM_CHORD_SLOTS) return fm_ch_slot[vi];
     for (s = 0; s < FM_CHORD_SLOTS; s++) {
         int used = 0;
         for (i = 0; i < NVOICE; i++)
@@ -263,11 +263,19 @@ SMALL static int fm_ch_alloc(int vi)
             return s;
         }
     }
-    /* Both slots busy: steal slot 0 cleanly */
-    for (i = 0; i < NVOICE; i++)
-        if (fm_ch_slot[i] == 0) fm_ch_slot[i] = -1;
-    fm_ch_slot[vi] = 0;
-    return 0;
+    /* All busy: the oldest chord's place. That one goes on from the spare place and fades (fm_setup) */
+    {
+        int o = -1;
+        for (i = 0; i < NVOICE; i++) {
+            if (fm_ch_slot[i] == FM_CHORD_SLOTS) fm_ch_slot[i] = -1;
+            else if (fm_ch_slot[i] >= 0 && (o < 0 || (int32_t)(voices[i].stamp - voices[o].stamp) < 0)) o = i;
+        }
+        s = fm_ch_slot[o];
+        fm_ch[FM_CHORD_SLOTS] = fm_ch[s];
+        fm_ch_slot[o] = FM_CHORD_SLOTS;
+        fm_ch_slot[vi] = (int8_t)s;
+    }
+    return s;
 }
 
 SMALL void fm_leave(int vi)
@@ -688,6 +696,7 @@ static SMALL __attribute__((noinline)) H1_RAM_DSP void fm_setup(Voice *v, const 
         r->o.sv_q = maxf(0.18f, 1.0f - res_p * 0.82f);
     }
 
+    if (fm_ch_slot[v->idx] == FM_CHORD_SLOTS) r->o.rel_mul = 0.95f;      /* taken by a newer chord: gone in 4 ms */
     r->o.scale = env_scale;
     r->mod_k = mod_k; r->fb_k = fb_k; r->fb_w = fb_w;
     r->trem = trem_d > 0.02f; r->trem_g = trem_d * 0.62f; r->sid_drv = 0.85f + drv_k * 0.5f;
@@ -715,6 +724,7 @@ static __attribute__((noinline)) H1_RAM_DSP void fm_render(Voice *v, const Blk *
     int j;
 
     fm_setup(v, b, &r, am, c == 0, n);
+    if (chord && !c) { v->s[16] = 0.0f; r.o.scale = 0.0f; }                  /* no place at all: silent, and ends */
     if (side_out && (r.trem || chord)) v->flags2 |= VF2_STEREO;
     else side_out = 0;
     for (; out < end; out += pc) {
