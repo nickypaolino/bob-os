@@ -93,7 +93,7 @@ static const fmini_panel_t BOBOS_PANEL[13] = {
     {{34,  8, 12, 0, 72, 60,   0}, {12, 77, 118, 65},   0},   /* DUB SUB: warm clean dub sub */
     {{36, 13,  0, 0, 65,  0,   0}, { 0, 79,  90, 61},   0},   /* SUB SINE: pure sine sub */
     {{44, 42, 50, 0, 70, 30,   0}, { 0, 75,  55, 64},   0},   /* RUBBER SUB: clean bouncy sub */
-    {{36,  0, 14, 0, 80, 70,   0}, { 4, 84, 100, 54},  45},   /* MOOG BASS: warm, driven, the note stays (Nick chose it by ear, 2026-12-30) */
+    {{39,  0, 14, 0, 80, 70,   0}, { 4, 84, 100, 54},  45},   /* MOOG BASS: warm, driven, the note stays (Nick chose it by ear, 2026-12-30); CUTOFF 31, Nick's */
     {{36, 30, 46, 0, 84, 32,   0}, { 0, 80, 114, 66},   0},   /* MINI BASS: clean 3-osc classic Mini */
     {{32, 58, 78, 0, 72, 30,   0}, { 0, 82,  76, 52},   0},   /* WONDER BASS: snappy vocal Stevie-Wonder funk envelope */
     {{56, 34, 24, 0, 72, 60,   0}, { 9, 75, 115, 62}, 127},   /* FUZZ BASS: full fuzz grit */
