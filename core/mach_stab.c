@@ -158,12 +158,8 @@ static const uint8_t STAB_DEF_AMP[STAB_COUNT][4] = {
 };
 
 /* Calibrated AC701N voice costs (down from 13..14 to 2..5!) */
-static const uint8_t STAB_COSTS[STAB_COUNT] = {
-    5u, 5u, 5u, 4u,
-    5u, 5u, 3u, 5u, 5u,
-    2u, 5u, 5u, 5u,
-    4u, 4u, 3u,
-    5u, 3u, 2u, 5u
+static const uint8_t STAB_COSTS[STAB_COUNT] = {   /* percent of a core, counted from the machine code */
+    5u, 6u, 5u, 4u, 5u, 6u, 3u, 5u, 6u, 2u, 5u, 5u, 6u, 7u, 6u, 4u, 5u, 4u, 2u, 8u
 };
 
 /* ---- Core-0 IMA-ADPCM Prefetch (zero Core-2 Flash reads!) ---- */

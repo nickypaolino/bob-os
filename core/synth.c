@@ -3206,7 +3206,7 @@ static void block(f32 *L, f32 *R)
      * c2_run..c2_wait is a synchronous fork-join barrier (~14.5 us on AC701N), so w0 starts at Core 0's real
      * parallel-window ISR/XIP bias (7) plus true Flash XIP weights on pinned Core-0 voices, and we skip
      * dispatching tiny (<4%) jobs to Core 2 where IPC cost exceeds the parallel gain. */
-#define CORE0_BASE_COST 7
+#define CORE0_BASE_COST 4
     if (active_mask | jpend | (uint32_t)rv_cost | (uint32_t)ch_cost | (uint32_t)ec_cost) {
         if (c2_run && active_cnt + (jpend != 0u) + (rv_cost != 0) + (ch_cost != 0) + (ec_cost != 0) >= 2) {
             uint8_t vidx[NVOICE + 4], vcost[NVOICE + 4];         /* (JUNO 16.., SPACE 24, Chorus 25, Echo 26) */
