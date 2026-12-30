@@ -389,6 +389,54 @@ static void master_read(void)
 #endif
 }
 
+static __attribute__((noinline)) PLAT_RAM_CODE void app_apply_gain(int32_t *lr, uint32_t n, float gain, float *gp, int speaker)
+{
+    float g = *gp, diff = gain - g;
+    uint32_t i;
+    if (diff < 0.0f) diff = -diff;
+    if (diff < 1.0e-5f) {
+        *gp = gain;
+        if (gain >= 0.9999f) {
+            if (speaker) {
+                for (i = 0; i < n; i++) {
+                    int32_t m = (lr[2 * i] >> 1) + (lr[2 * i + 1] >> 1);
+                    lr[2 * i] = lr[2 * i + 1] = m;
+                }
+            }
+            return;
+        }
+        if (gain <= 1.0e-6f) {
+            for (i = 0; i < 2u * n; i++) lr[i] = 0;
+            return;
+        }
+        if (speaker) {
+            for (i = 0; i < n; i++) {
+                int32_t sl = (int32_t)((float)lr[2 * i] * gain);
+                int32_t sr = (int32_t)((float)lr[2 * i + 1] * gain);
+                int32_t m = (sl >> 1) + (sr >> 1);
+                lr[2 * i] = lr[2 * i + 1] = m;
+            }
+        } else {
+            for (i = 0; i < 2u * n; i++)
+                lr[i] = (int32_t)((float)lr[i] * gain);
+        }
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        int32_t sl, sr;
+        g += (gain - g) * 0.0015f;
+        sl = (int32_t)((float)lr[2 * i] * g);
+        sr = (int32_t)((float)lr[2 * i + 1] * g);
+        if (speaker) {
+            int32_t m = (sl >> 1) + (sr >> 1);
+            sl = sr = m;
+        }
+        lr[2 * i] = sl;
+        lr[2 * i + 1] = sr;
+    }
+    *gp = g;
+}
+
 void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
 {
     static float gain_now;
@@ -408,21 +456,13 @@ void app_render(int32_t *lr, uint32_t n, uint32_t master_q12)
     turn_begin(&turn, t0, n);
 #ifndef PLAT_HOST
     const int speaker = plat_headphones() == 0 && !usb_rec;
+#else
+    const int speaker = 0;
 #endif
     h1_render(lr, n);                                       /* 24-bit, already limited; USB stems stay pre-MASTER unity */
-    for (i = 0; i < n; i++) {
-        int32_t sl, sr;
-        gain_now += (gain - gain_now) * 0.0015f;            /* ~15 ms: turning MASTER, read once a frame, makes no steps */
-        sl = (int32_t)((float)lr[2 * i] * gain_now);
-        sr = (int32_t)((float)lr[2 * i + 1] * gain_now);
-#ifndef PLAT_HOST
-        if (speaker) {                                      /* built-in speaker is wired to Left only: sum L+R to mono (preserve stereo while USB records) */
-            int32_t mono = (sl >> 1) + (sr >> 1);
-            sl = sr = mono;
-        }
-#endif
-        lr[2 * i] = sl;
-        lr[2 * i + 1] = sr;
+    {
+        void (*volatile gain_fn)(int32_t *, uint32_t, float, float *, int) = app_apply_gain;
+        gain_fn(lr, n, gain, &gain_now, speaker);
     }
     turn_end(&turn, plat_ticks24(), n);
     us = US(plat_ticks24() - t0);
