@@ -45,8 +45,14 @@ f32 echo_in_l[CTRL], echo_in_r[CTRL];
 uint8_t echo_fed;
 static f32 echo_out_l[CTRL], echo_out_r[CTRL];
 
-static Svf ec_aa_f, ec_rc_f;
-static Bq2 ec_aa_l, ec_rc_l, ec_rc_r;
+/* the way in: elliptic, 4th order, 3.0 kHz, 0.3 dB, 40 dB (textbook design); what is above the /6 rate's half would come back as other notes */
+static const f32 EC_AA[10] H1_HOT = {
+    0.332711024f, -0.483748544f, 0.332711024f, -1.688654784f, 0.876712688f,
+    0.044620913f, -0.009970694f, 0.044620913f, -1.559247462f, 0.638518593f,
+};
+static f32 ec_aa_s[4];
+static Svf ec_rc_f;
+static Bq2 ec_rc_l, ec_rc_r;
 static f32 ec_sr = H1_SR_HZ;
 static f32 ec_flut_dph = 5.4f / (H1_SR_HZ * ECHO_INV_D);
 static f32 ec_prev_l, ec_prev_r, ec_last_l, ec_last_r;
@@ -77,7 +83,7 @@ static __attribute__((noinline)) H1_RAM_DSP void echo_clear_state(void)
 {
     int i;
     for (i = 0; i < CTRL; i++) echo_out_l[i] = echo_out_r[i] = 0.0f;
-    ec_aa_l.s[0] = ec_aa_l.s[1] = 0.0f;
+    ec_aa_s[0] = ec_aa_s[1] = ec_aa_s[2] = ec_aa_s[3] = 0.0f;
     ec_rc_l.s[0] = ec_rc_l.s[1] = ec_rc_r.s[0] = ec_rc_r.s[1] = 0.0f;
     ec_prev_l = ec_prev_r = ec_last_l = ec_last_r = 0.0f;
     ec_hp_l = ec_hp_pl = ec_hp_r = ec_hp_pr = 0.0f;
@@ -116,7 +122,6 @@ SMALL void fx_echo_init(f32 sr)
     ec_sr = r;
     ec_flut_dph = 5.4f / (r * ECHO_INV_D);
     /* Crisp warm RE-201 tape bandwidth for /6 rate (Nyquist = 3,676 Hz): zero aliasing, full Repeat #1 */
-    bq2_butter_set(&ec_aa_f, 3350.0f, r);
     bq2_butter_set(&ec_rc_f, 3450.0f, r);
     for (i = 0; i < ECHO_N; i++) echo_buf[i] = 0;
     for (i = 0; i < CTRL; i++) echo_in_l[i] = echo_in_r[i] = 0.0f;
@@ -322,10 +327,19 @@ H1_RAM_DSP void fx_echo_job(void)
 
     for (n = 0; n < CTRL; n++) {
         f32 in_m, fL, uL, uR, oL, oR;
-        /* Full-range input with gentle multi-track soft-guard -> 3.35 kHz AA LPF (SEQ == HOME!) */
+        /* Full-range input with gentle multi-track soft-guard -> 3.0 kHz elliptic low pass (SEQ == HOME!) */
         in_m = 0.5f * (echo_in_l[n] + echo_in_r[n]) * ECHO_FEED;
         in_m = softclip(in_m * 0.85f) * (1.0f / 0.85f);
-        fL = bq2_lp(&ec_aa_f, &ec_aa_l, in_m);
+        {
+            const f32 *q = EC_AA;
+            const f32 y = q[0] * in_m + ec_aa_s[0];
+            ec_aa_s[0] = q[1] * in_m - q[3] * y + ec_aa_s[1];
+            ec_aa_s[1] = q[2] * in_m - q[4] * y;
+            fL = q[5] * y + ec_aa_s[2];
+            ec_aa_s[2] = q[6] * y - q[8] * fL + ec_aa_s[3];
+            ec_aa_s[3] = q[7] * y - q[9] * fL;
+            if (absf(ec_aa_s[0]) + absf(ec_aa_s[2]) < 1.0e-12f) ec_aa_s[0] = ec_aa_s[1] = ec_aa_s[2] = ec_aa_s[3] = 0.0f;
+        }
 
         if (ec_dec == 0u) {
             f32 flut;
