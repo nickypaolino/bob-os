@@ -77,7 +77,7 @@ static void ktrx_trigger(track_t *t, dvoice_t *v)
     k->k_n = dk(27 + (nz > 64 ? (nz - 64) * 33 / 80 : 0));   /* tau 3 ms, doubling every 32 above 64 */
 }
 
-static void ktrx_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
+H1_RAM_DSP static void ktrx_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
 {
     ktrx_t *k = &v->ms.kt;
     uint32_t i, tt = v->t;

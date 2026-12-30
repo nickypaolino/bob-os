@@ -130,7 +130,7 @@ static void cptrx_trigger(track_t *t, dvoice_t *v)
         c->rend = c->re = 0;
 }
 
-static void cptrx_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
+H1_RAM_DSP static void cptrx_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
 {
     cptrx_t *c = &v->ms.cp;
     int32_t *w = c->s, *r = c->r;

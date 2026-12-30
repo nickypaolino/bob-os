@@ -27,6 +27,7 @@
 #define SVF_G bv_svf_g
 #define DECAY_K bv_decay_k
 #define TANH_Q15 bv_tanh_p
+#define inline inline __attribute__((always_inline))              /* (RAM code calls nothing in the flash) */
 #include "../third_party/hortator/felucca_tables.h"
 #include "../third_party/hortator/dsp.c"
 static uint32_t pow2_q16(int32_t d16)            /* (eng_sample.c's) */
@@ -72,6 +73,7 @@ static uint32_t dblock, dvage;
 #include "../third_party/hortator/dm_bdefm.c"
 #include "../third_party/hortator/dm_efmn.c"
 #include "../third_party/hortator/dm_efmm.c"
+#undef inline
 
 typedef struct {
     char name[6];                                /* Hortator's */

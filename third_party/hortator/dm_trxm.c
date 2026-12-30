@@ -136,7 +136,7 @@ static void trxm_bank(track_t *t, dvoice_t *v, const int16_t *w)
 
 /* the bank for a block: sum w - 2 x the levels of those low (a square low its second half, the pulse after its 15
  * samples, at twice the 114 one's phase) */
-static void trxm_bank_block(trxm_t *m, int32_t *x, uint32_t n)
+static inline void trxm_bank_block(trxm_t *m, int32_t *x, uint32_t n)
 {
     uint32_t i, p0 = m->ph[0], p1 = m->ph[1], p2 = m->ph[2], p3 = m->ph[3], p4 = m->ph[4], p5 = m->ph[5];
     const uint32_t i0 = m->inc[0], i1 = m->inc[1], i2 = m->inc[2], i3 = m->inc[3], i4 = m->inc[4], i5 = m->inc[5];
@@ -151,7 +151,7 @@ static void trxm_bank_block(trxm_t *m, int32_t *x, uint32_t n)
     m->ph[0] = p0, m->ph[1] = p1, m->ph[2] = p2, m->ph[3] = p3, m->ph[4] = p4, m->ph[5] = p5;
 }
 
-static void trxm_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
+H1_RAM_DSP static void trxm_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
 {
     trxm_t *m = &v->ms.tm;
     uint32_t i, tt = v->t;
