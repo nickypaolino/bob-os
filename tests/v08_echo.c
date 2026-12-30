@@ -170,7 +170,62 @@ int main(int argc, char **argv)
         CHECK(st[m].peak < 0.995, "active echo mode bounded below clip");
     }
     CHECK(st[ECHO_RE_PP].tail_diff > 0.003, "RE-PP produces wide stereo ping-pong");
+    CHECK(st[ECHO_RE_PP].tail_diff > st[ECHO_RE_PP].tail_rms * 0.90, "RE-PP bounces hard L <-> R (wide stereo separation)");
     CHECK(st[ECHO_RE_MULTI].tail_diff > 0.002, "RE-MULTI produces stereo dual-head spread");
+
+    /* 2b. Verify 200 Hz 2-pole Butterworth input Low Cut rejects sub-bass mud (>18 dB cut @ 55 Hz vs 880 Hz) */
+    {
+        double low_e = 0.0, mid_e = 0.0;
+        int b, k, cnt = 0;
+        fx_echo_init(44118.0f);
+        for (b = 0; b < 900; b++) {
+            fx_echo_open();
+            if (b < 240) {
+                for (k = 0; k < CTRL; k++) {
+                    int idx = b * CTRL + k;
+                    f32 env = idx < 1024 ? (f32)idx * (1.0f / 1024.0f)
+                            : idx > 240 * CTRL - 1024 ? (f32)(240 * CTRL - idx) * (1.0f / 1024.0f) : 1.0f;
+                    f32 t = (f32)idx / 44118.0f;
+                    echo_in_l[k] = echo_in_r[k] = 0.35f * env * sinf(6.2831853f * 55.0f * t);
+                }
+                echo_fed = 1u;
+            }
+            if (fx_echo_ready(ECHO_RE_TAPE, 1, 20, 60, 70, 20, 120.0f)) {
+                f32 ol[CTRL] = {0}, or_[CTRL] = {0};
+                fx_echo_job();
+                fx_echo_mix(ol, or_);
+                if (b >= 260) for (k = 0; k < CTRL; k++) { low_e += ol[k] * ol[k]; cnt++; }
+            }
+        }
+        fx_echo_init(44118.0f);
+        for (b = 0; b < 900; b++) {
+            fx_echo_open();
+            if (b < 240) {
+                for (k = 0; k < CTRL; k++) {
+                    int idx = b * CTRL + k;
+                    f32 env = idx < 1024 ? (f32)idx * (1.0f / 1024.0f)
+                            : idx > 240 * CTRL - 1024 ? (f32)(240 * CTRL - idx) * (1.0f / 1024.0f) : 1.0f;
+                    f32 t = (f32)idx / 44118.0f;
+                    echo_in_l[k] = echo_in_r[k] = 0.35f * env * sinf(6.2831853f * 880.0f * t);
+                }
+                echo_fed = 1u;
+            }
+            if (fx_echo_ready(ECHO_RE_TAPE, 1, 20, 60, 70, 20, 120.0f)) {
+                f32 ol[CTRL] = {0}, or_[CTRL] = {0};
+                fx_echo_job();
+                fx_echo_mix(ol, or_);
+                if (b >= 260) for (k = 0; k < CTRL; k++) mid_e += ol[k] * ol[k];
+            }
+        }
+        {
+            double low_rms = sqrt(low_e / (double)(cnt ? cnt : 1));
+            double mid_rms = sqrt(mid_e / (double)(cnt ? cnt : 1));
+            double cut_db = 20.0 * log10((mid_rms + 1e-12) / (low_rms + 1e-12));
+            printf("  200 Hz LowCut check: 55Hz tail_rms=%.5f vs 880Hz tail_rms=%.5f (cut=%.1f dB)\n",
+                   low_rms, mid_rms, cut_db);
+            CHECK(cut_db > 18.0, "200 Hz input Low Cut attenuates 55 Hz bass mud by >18 dB");
+        }
+    }
 
     /* 3. Engine A self-oscillation (FB = 115%) & Engine B REPEAT HOLD (REP = 95%) stability over 3.5 s */
     {

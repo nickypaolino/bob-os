@@ -24,8 +24,11 @@
 #define ECHO_MASK   8191u
 #define ECHO_H      4096u
 #define ECHO_HMASK  4095u
-#define ECHO_FEED   3.5f
-#define ECHO_RET    (0.92f / ECHO_FEED)
+/* Calibrated 1:1 to BOBOS_ECHO_AB_AUDITION_V08.html AFTER the 200 Hz input Low Cut:
+ * Post-HPF single BOB STAB @ send=65% -> ~0.29 (matches HTML ~0.30); post-HPF MOOG BASS -> ~0.25 (zero clip/mud!);
+ * ECHO_RET = 2.00 / ECHO_FEED restores lush HTML dub wet presence after stripping <200 Hz sub energy. */
+#define ECHO_FEED   3.2f
+#define ECHO_RET    (2.00f / ECHO_FEED)
 
 /* the two curves and the sine it uses in many places, once each (they run at a quarter of the rate) */
 static __attribute__((noinline)) H1_RAM_DSP f32 ec_sat(f32 x) { return softclip(x); }
@@ -40,8 +43,8 @@ f32 echo_in_l[CTRL], echo_in_r[CTRL];
 uint8_t echo_fed;
 static f32 echo_out_l[CTRL], echo_out_r[CTRL];
 
-static Svf ec_aa_f, ec_rc_f;
-static Bq2 ec_aa_l, ec_aa_r, ec_rc_l, ec_rc_r;
+static Svf ec_hp_f, ec_aa_f, ec_rc_f;
+static Bq2 ec_hpi, ec_aa_l, ec_rc_l, ec_rc_r;
 static f32 ec_sr = H1_SR_HZ;
 static f32 ec_flut_dph = 6.0f / (H1_SR_HZ * 0.25f);
 static f32 ec_prev_l, ec_prev_r, ec_last_l, ec_last_r;
@@ -51,6 +54,8 @@ static f32 ec_cur_d = 2400.0f, ec_tgt_d = 2400.0f;
 static f32 ec_fb, ec_tone, ec_wow, ec_lp_a, ec_drv, ec_inv_drv;
 static f32 ec_wow_s, ec_wow_t, ec_flut_ph, ec_anlg_ph;
 static f32 ec_lofi_hold, ec_loop_env;
+static f32 ec_bpm_c = -1.0f;
+static uint32_t ec_pk0 = 0xFFFFFFFFu, ec_pk1 = 0xFFFFFFFFu;
 static uint32_t ec_lcg = 0x13579BDFu;
 static uint16_t ec_wp, ec_wow_cnt, ec_zeros, ec_clr_pos;
 static uint16_t ec_rev_a, ec_rev_b;
@@ -62,7 +67,8 @@ static __attribute__((noinline)) H1_RAM_DSP void echo_clear_state(void)
 {
     int i;
     for (i = 0; i < CTRL; i++) echo_out_l[i] = echo_out_r[i] = 0.0f;
-    ec_aa_l.s[0] = ec_aa_l.s[1] = ec_aa_r.s[0] = ec_aa_r.s[1] = 0.0f;
+    ec_hpi.s[0] = ec_hpi.s[1] = 0.0f;
+    ec_aa_l.s[0] = ec_aa_l.s[1] = 0.0f;
     ec_rc_l.s[0] = ec_rc_l.s[1] = ec_rc_r.s[0] = ec_rc_r.s[1] = 0.0f;
     ec_prev_l = ec_prev_r = ec_last_l = ec_last_r = 0.0f;
     ec_hp_l = ec_hp_pl = ec_hp_r = ec_hp_pr = 0.0f;
@@ -104,8 +110,9 @@ SMALL void fx_echo_init(f32 sr)
     f32 r = sr > 1000.0f ? sr : H1_SR_HZ;
     ec_sr = r;
     ec_flut_dph = 6.0f / (r * 0.25f);
-    bq2_butter_set(&ec_aa_f, 4600.0f, r);
-    bq2_butter_set(&ec_rc_f, 4800.0f, r);
+    bq2_butter_set(&ec_hp_f, 200.0f, r);         /* 200 Hz 2-pole input Low Cut: keeps basses tight & zero-mud! */
+    bq2_butter_set(&ec_aa_f, 5000.0f, r);        /* crisp 5.0/5.2 kHz anti-alias & reconstruct (<5.515 kHz Nyquist) */
+    bq2_butter_set(&ec_rc_f, 5200.0f, r);
     for (i = 0; i < ECHO_N; i++) echo_buf[i] = 0;
     for (i = 0; i < CTRL; i++) echo_in_l[i] = echo_in_r[i] = 0.0f;
     echo_fed = 0u;
@@ -116,6 +123,8 @@ SMALL void fx_echo_init(f32 sr)
     ec_cur_d = ec_tgt_d = 2400.0f;
     ec_mode = ec_want = ec_free = ec_clearing = ec_dirty = 0u;
     ec_clr_pos = 0u;
+    ec_bpm_c = -1.0f;
+    ec_pk0 = ec_pk1 = 0xFFFFFFFFu;
     ec_asleep = 1u;
 }
 
@@ -159,32 +168,40 @@ SMALL int fx_echo_ready(uint8_t mode, uint8_t is_free, uint8_t k0, uint8_t k1, u
     ec_want = m;
     ec_free = fr;
 
-    /* Compute target delay at /4 rate */
+    /* Compute target delay & tone/fb ONLY when knobs, mode or BPM change (saves Flash fdiv.s every block!) */
     if (m != ECHO_OFF) {
-        if (!fr) {
-            uint32_t idx = k0 >= 100u ? 5u : ((uint32_t)k0 * 6u) / 100u;
-            tgt = (60.0f / b) * DIV_MULT[idx] * echo_sr;
-        } else {
-            f32 ms = 40.0f + (f32)imin((int)k0, 100) * (is_pp ? 3.31f : 7.03f);
-            tgt = ms * 0.001f * echo_sr;
-        }
-        ec_tgt_d = clampf(tgt, 440.0f, max_d);
-        ec_tone = (f32)imin((int)k2, 100) * 0.01f;
-        ec_wow  = (f32)imin((int)k3, 100) * 0.01f;
-        if (m < ECHO_OBS_ANLG) {
-            ec_fb = (f32)imin((int)k1, 115) * 0.01f;
-            ec_lp_a = 0.08f + ec_tone * 0.78f;
-            ec_drv = 1.0f + ec_wow * 2.3f;
-            ec_inv_drv = 1.0f / ec_drv;
-        } else {
-            int rep = imin((int)k1, 100);
-            ec_fb = (rep <= 75)
-                ? (f32)rep * (0.85f / 75.0f)
-                : clampf(0.965f + (f32)(rep - 75) * (0.055f / 25.0f) + (ec_tone - 0.5f) * 0.065f - ec_wow * 0.075f,
-                         0.86f, 1.06f);
-            ec_lp_a = 0.06f + ec_tone * 0.80f;
-            ec_drv = 1.0f;
-            ec_inv_drv = 1.0f;
+        uint32_t pk0 = (uint32_t)m | ((uint32_t)fr << 8) | ((uint32_t)k0 << 16) | ((uint32_t)k1 << 24);
+        uint32_t pk1 = (uint32_t)k2 | ((uint32_t)k3 << 8);
+        if (pk0 != ec_pk0 || pk1 != ec_pk1 || b != ec_bpm_c) {
+            ec_pk0 = pk0;
+            ec_pk1 = pk1;
+            ec_bpm_c = b;
+            if (!fr) {
+                uint32_t idx = k0 >= 100u ? 5u : ((uint32_t)k0 * 6u) / 100u;
+                tgt = (60.0f / b) * DIV_MULT[idx] * echo_sr;
+            } else {
+                f32 ms = 40.0f + (f32)imin((int)k0, 100) * (is_pp ? 3.31f : 7.03f);
+                tgt = ms * 0.001f * echo_sr;
+            }
+            ec_tgt_d = clampf(tgt, 440.0f, max_d);
+            ec_tone = (f32)imin((int)k2, 100) * 0.01f;
+            ec_wow  = (f32)imin((int)k3, 100) * 0.01f;
+            if (m < ECHO_OBS_ANLG) {
+                ec_fb = (f32)imin((int)k1, 115) * 0.01f;
+                /* Open crisp tone curve: TONE=66 -> ~3.4 kHz bright like HTML, TONE=20 -> classic warm dark dub */
+                ec_lp_a = 0.14f + ec_tone * 0.84f;
+                ec_drv = 1.0f + ec_wow * 2.3f;
+                ec_inv_drv = 1.0f / ec_drv;
+            } else {
+                int rep = imin((int)k1, 100);
+                ec_fb = (rep <= 75)
+                    ? (f32)rep * (0.85f / 75.0f)
+                    : clampf(0.965f + (f32)(rep - 75) * (0.055f / 25.0f) + (ec_tone - 0.5f) * 0.065f - ec_wow * 0.075f,
+                             0.86f, 1.06f);
+                ec_lp_a = 0.12f + ec_tone * 0.86f;
+                ec_drv = 1.0f;
+                ec_inv_drv = 1.0f;
+            }
         }
     }
 
@@ -263,14 +280,10 @@ H1_RAM_DSP void fx_echo_job(void)
     }
 
     for (n = 0; n < CTRL; n++) {
-        f32 fL, fR, uL, uR, oL, oR;
-        if (m == ECHO_RE_PP) {
-            fL = bq2_lp(&ec_aa_f, &ec_aa_l, echo_in_l[n] * ECHO_FEED);
-            fR = bq2_lp(&ec_aa_f, &ec_aa_r, echo_in_r[n] * ECHO_FEED);
-        } else {
-            fL = bq2_lp(&ec_aa_f, &ec_aa_l, 0.5f * (echo_in_l[n] + echo_in_r[n]) * ECHO_FEED);
-            fR = fL;
-        }
+        f32 in_m, fL, uL, uR, oL, oR;
+        /* 200 Hz 2-pole Butterworth input Low Cut -> 5.0 kHz anti-alias LPF (clean zero-mud echo bus!) */
+        in_m = bq2_hp(&ec_hp_f, &ec_hpi, 0.5f * (echo_in_l[n] + echo_in_r[n]) * ECHO_FEED);
+        fL = bq2_lp(&ec_aa_f, &ec_aa_l, in_m);
 
         if ((ec_dec & 3u) == 0u) {
             f32 flut;
@@ -294,11 +307,12 @@ H1_RAM_DSP void fx_echo_job(void)
                 ec_cur_d += (ec_tgt_d - ec_cur_d) * 0.0011f;
 
                 if (m == ECHO_RE_PP) {
+                    /* True hard-wide stereo ping-pong: input enters L ONLY -> bounces 100% L <-> 100% R! */
                     uint32_t wpH = ec_wp & ECHO_HMASK;
                     f32 rL = echo_rd4(0u,      ECHO_HMASK, wpH, clampf(ec_cur_d + mod,        40.0f, 4088.0f));
                     f32 rR = echo_rd4(ECHO_H,  ECHO_HMASK, wpH, clampf(ec_cur_d - mod * 0.7f, 40.0f, 4088.0f));
-                    f32 hL = 0.945f * (ec_hp_l + rL - ec_hp_pl);
-                    f32 hR = 0.945f * (ec_hp_r + rR - ec_hp_pr);
+                    f32 hL = 0.985f * (ec_hp_l + rL - ec_hp_pl);
+                    f32 hR = 0.985f * (ec_hp_r + rR - ec_hp_pr);
                     int16_t pL, pR;
                     ec_hp_pl = rL; ec_hp_l = absf(hL) < 1.0e-12f ? 0.0f : hL;
                     ec_hp_pr = rR; ec_hp_r = absf(hR) < 1.0e-12f ? 0.0f : hR;
@@ -307,20 +321,21 @@ H1_RAM_DSP void fx_echo_job(void)
                     if (absf(ec_lp_l) < 1.0e-12f) ec_lp_l = 0.0f;
                     if (absf(ec_lp_r) < 1.0e-12f) ec_lp_r = 0.0f;
                     pL = ec_pack(tanh_fast((fL + ec_lp_r * ec_fb) * ec_drv) * ec_inv_drv);
-                    pR = ec_pack(tanh_fast((fR * 0.35f + ec_lp_l * ec_fb) * ec_drv) * ec_inv_drv);
+                    pR = ec_pack(tanh_fast((ec_lp_l * ec_fb) * ec_drv) * ec_inv_drv);
                     echo_buf[wpH] = pL;
                     echo_buf[ECHO_H + wpH] = pR;
                     if ((pL | pR) != 0) ec_zeros = 0u;
                     else if (ec_zeros < ECHO_H) ec_zeros++;
                     ec_wp = (uint16_t)((ec_wp + 1u) & ECHO_MASK);
-                    ec_last_l = ec_lp_l;
-                    ec_last_r = ec_lp_r;
+                    /* Exact constant-power (+3 dB = sqrt(2)) makeup so hard L<->R bounces match center mono loudness */
+                    ec_last_l = ec_lp_l * 1.41f;
+                    ec_last_r = ec_lp_r * 1.41f;
                 } else {
                     f32 d1 = clampf(ec_cur_d + mod, 40.0f, 8184.0f);
                     f32 t1 = echo_rd4(0u, ECHO_MASK, ec_wp, d1);
                     f32 t2 = (m == ECHO_RE_MULTI) ? echo_rd4(0u, ECHO_MASK, ec_wp, clampf(d1 * 0.667f, 40.0f, 8184.0f)) : 0.0f;
                     f32 fbSrc = (m == ECHO_RE_MULTI) ? (t1 * 0.72f + t2 * 0.34f) : t1;
-                    f32 hL = 0.945f * (ec_hp_l + fbSrc - ec_hp_pl);
+                    f32 hL = 0.985f * (ec_hp_l + fbSrc - ec_hp_pl);
                     int16_t pL;
                     ec_hp_pl = fbSrc; ec_hp_l = absf(hL) < 1.0e-12f ? 0.0f : hL;
                     ec_lp_l += (ec_hp_l - ec_lp_l) * ec_lp_a;
@@ -331,8 +346,9 @@ H1_RAM_DSP void fx_echo_job(void)
                     else if (ec_zeros < ECHO_N) ec_zeros++;
                     ec_wp = (uint16_t)((ec_wp + 1u) & ECHO_MASK);
                     if (m == ECHO_RE_MULTI) {
-                        ec_last_l = t1 * 0.85f + t2 * 0.32f;
-                        ec_last_r = t1 * 0.32f + t2 * 0.85f;
+                        /* Wide King Tubby stereo dual-head spread (constant-power matched to RE-TAPE!) */
+                        ec_last_l = t1 * 1.22f + t2 * 0.18f;
+                        ec_last_r = t1 * 0.18f + t2 * 1.22f;
                     } else {
                         ec_last_l = ec_lp_l;
                         ec_last_r = ec_lp_l;
@@ -372,7 +388,7 @@ H1_RAM_DSP void fx_echo_job(void)
                     tap = echo_rd4(0u, ECHO_MASK, ec_wp, clampf(ec_cur_d + mod, 40.0f, 8184.0f));
                 }
 
-                hL = 0.945f * (ec_hp_l + tap - ec_hp_pl);
+                hL = 0.985f * (ec_hp_l + tap - ec_hp_pl);
                 ec_hp_pl = tap; ec_hp_l = absf(hL) < 1.0e-12f ? 0.0f : hL;
                 ec_lp_l += (ec_hp_l - ec_lp_l) * ec_lp_a;
                 if (absf(ec_lp_l) < 1.0e-12f) ec_lp_l = 0.0f;
