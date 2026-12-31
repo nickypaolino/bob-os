@@ -707,15 +707,18 @@ SMALL int ui_seq_live_midi(int note, int down, int vel)
 }
 
 SMALL void ui_seq_brush_clear(int t) { int i; for (i = 0; i < NTRK; i++) if (t < 0 || t == i) sq_brush[i] = 0u; }
-/* the note a new step gets: the last one played or picked on this track, else the key's root, for a bass between E1 and D#2 */
+/* the note a new step gets: the last one played or picked on this track, else the key's root, in bass register */
 static uint8_t brush_of(uint8_t t)
 {
-    int r;
+    int r, sub;
+    const SeqTrack *tr;
     t &= 7u;
-    if (sq_brush[t] && sq_brush_m[t] == seq_live_pat(uisq.pat)->trk[t].inst) return (uint8_t)(sq_brush[t] - 1u);
-    if (seq_live_pat(uisq.pat)->trk[t].inst != MACH_BASS) return 60u;
-    r = 36 + st.keys[0] % 12u;
-    return (uint8_t)(r > 39 ? r - 12 : r);
+    tr = &seq_live_pat(uisq.pat)->trk[t];
+    if (sq_brush[t] && sq_brush_m[t] == tr->inst) return (uint8_t)(sq_brush[t] - 1u);
+    if (tr->inst != MACH_BASS) return 60u;
+    sub = tr->algo >= 16u && tr->algo <= 20u;
+    r = (sub ? 60 : 48) + (int)(st.keys[0] % 12u);
+    return (uint8_t)(r > (sub ? 60 : 51) ? r - 12 : r);
 }
 /* ---- Step & Track Helpers ------------------------------------------------------------- */
 static void step_toggle(uint8_t s)
@@ -2881,7 +2884,8 @@ SMALL int ui_seq_encoder(int enc, int d)
             audition_pool_preset(pool_cur, uisq.trk);
             return 1;
         }
-        if ((uisq.mode == UISQ_GRID && held_here()) || uisq.mode == UISQ_TRIG) {
+        if ((uisq.mode == UISQ_GRID && held_here()) ||
+            (uisq.mode == UISQ_TRIG && !(tr->inst == MACH_JUNO && edit_down))) {
             /* Hold Step(s) + ALGO (or ALGO on TRIG): Sample/Variant or Sound Pool Lock across all held steps! */
             uint8_t cur_s = tr->algo, lk;
             int wi_a;
@@ -2932,11 +2936,19 @@ SMALL int ui_seq_encoder(int enc, int d)
         }
         {
             int na = NALGOS(tr->inst);
-            int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));
-            int nv = ((int)tr->algo + d) % na;
-            if (nv < 0) nv += na;
-            if (tr->algo != nv) strip_algo(&tr->strip, tr->inst, nv, tr->algo);
+            uint8_t old_a = tr->algo;
+            int was_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(old_a));
+            int nv;
+            if (tr->inst == MACH_JUNO && edit_down) {
+                edit_down = 2;
+                nv = juno_cat_jump((int)old_a, d > 0 ? 1 : -1);
+            } else {
+                nv = ((int)old_a + d) % na;
+                if (nv < 0) nv += na;
+            }
+            if (old_a != nv) strip_algo(&tr->strip, tr->inst, nv, old_a);
             tr->algo = (uint8_t)nv;
+            ui_trk_oct_algo(uisq.trk, tr->inst, old_a, (uint8_t)nv);
             if (tr->inst == MACH_DT_SMP) {
                 int is_scw = dtsmp_sample_is_scw(nv);
                 tr->drum_bus = dtsmp_sample_is_drum(nv) ? 1u : 0u;

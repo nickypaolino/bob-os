@@ -366,28 +366,28 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
 {
     /* Pattern B: ACID RAVE (909 kick, 606 hats, breathing squelchy 303 hook, clean sub counter-pulse, 909 RIDE, Juno RAVE LEAD) */
     static const uint8_t ACID_B[16][2] = {
-        {33, SQF_ACC}, {45, SQF_SLIDE}, { 0, 0}, {36, 0},
-        { 0, 0},       { 0, 0},         {40, SQF_ACC}, {45, SQF_SLIDE},
-        { 0, 0},       {33, 0},         {48, SQF_ACC | SQF_SLIDE}, {45, 0},
-        { 0, 0},       { 0, 0},         {36, 0}, {40, SQF_SLIDE}};
+        {45, SQF_ACC}, {57, SQF_SLIDE}, { 0, 0}, {48, 0},
+        { 0, 0},       { 0, 0},         {52, SQF_ACC}, {57, SQF_SLIDE},
+        { 0, 0},       {45, 0},         {60, SQF_ACC | SQF_SLIDE}, {57, 0},
+        { 0, 0},       { 0, 0},         {48, 0}, {52, SQF_SLIDE}};
     static const uint8_t LEAD_B[8][4] = {
         { 0, 69, 114, 0},         { 2, 72, 104, SQF_SLIDE}, { 4, 76, 118, 0},         { 7, 74, 106, SQF_SLIDE},
         { 8, 72, 112, 0},         {10, 71, 102, 0},         {12, 69, 116, SQF_SLIDE}, {14, 76, 112, 0}};
     /* Pattern C: TECHNO (Driving Berlin Warehouse — ZERO 303 acid, rolling ANALOG SAW bass, FM DRUM, Juno upper-register ARP) */
     static const uint8_t TECH_BASS[16][3] = {
-        {34,  92, 3}, {34,  86, 3}, {34, 104, 4}, {46,  92, 3},
-        { 0,   0, 0}, {34,  86, 3}, {37, 102, 4}, {34,  88, 3},
-        { 0,   0, 0}, {34,  86, 3}, {34, 104, 4}, {46,  94, 3},
-        { 0,   0, 0}, {36,  90, 3}, {32, 102, 4}, {34,  88, 3}};
+        {46,  92, 3}, {46,  86, 3}, {46, 104, 4}, {58,  92, 3},
+        { 0,   0, 0}, {46,  86, 3}, {49, 102, 4}, {46,  88, 3},
+        { 0,   0, 0}, {46,  86, 3}, {46, 104, 4}, {58,  94, 3},
+        { 0,   0, 0}, {48,  90, 3}, {44, 102, 4}, {46,  88, 3}};
     static const uint8_t TECH_JARP[16][2] = {
         {70,  96}, {77,  76}, {73,  90}, {77,  74}, {72,  92}, {77,  74}, {80,  98}, {77,  76},
         {70,  94}, {77,  76}, {75,  92}, {77,  74}, {73,  96}, {80,  80}, {79,  94}, {77,  78}};
     /* Pattern D: DETROIT HOUSE (Shuffled pocket, round clean MOOG BASS, FM PERC, audible RHODES chords, Juno MORPHING PAD) */
     static const uint8_t HOUSE_MOOG[16][3] = {
-        {36, 108, 6}, { 0,   0, 0}, { 0,   0, 0}, {31,  96, 3},
-        {36, 104, 4}, { 0,   0, 0}, {39, 106, 5}, { 0,   0, 0},
-        { 0,   0, 0}, {34,  98, 3}, {36, 108, 5}, { 0,   0, 0},
-        {41, 104, 4}, { 0,   0, 0}, {43, 102, 4}, {34,  96, 4}};
+        {48, 108, 6}, { 0,   0, 0}, { 0,   0, 0}, {43,  96, 3},
+        {48, 104, 4}, { 0,   0, 0}, {51, 106, 5}, { 0,   0, 0},
+        { 0,   0, 0}, {46,  98, 3}, {48, 108, 5}, { 0,   0, 0},
+        {53, 104, 4}, { 0,   0, 0}, {55, 102, 4}, {46,  96, 4}};
     int i;
 
     if (pat_idx == 1) {                          /* B: ACID — 909 kick, 606 hats, original 303 hook, MOOG sub anchor, Juno LEAD */
@@ -414,8 +414,8 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         demo_row(p, 2, "64..64..64..64..");
         demo_row(p, 3, "..8...8...8...8.");
         demo_acid(p, 4, ACID_B);
-        demo_put(p, 5,  4, 33, 108, 6, 0);
-        demo_put(p, 5, 12, 33, 108, 6, 0);
+        demo_put(p, 5,  4, 45, 108, 6, 0);
+        demo_put(p, 5, 12, 45, 108, 6, 0);
         demo_row(p, 6, "5.7.5.7.5.7.5.7.");
         for (i = 0; i < 8; i++)
             demo_put(p, 7, LEAD_B[i][0], LEAD_B[i][1], LEAD_B[i][2], 6, LEAD_B[i][3]);

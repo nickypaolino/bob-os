@@ -149,11 +149,20 @@ SMALL void ui_trk_oct_sync(uint8_t t)
     st.octave = trk_oct[t & 7u];
 }
 
-/* Showcase pattern bass octaves apply ONLY to T5, and only while it holds a BASS */
-static const int8_t PAT_BASS_OCT[4] = { -2, -2, -2, -1 };
+/* Showcase pattern bass octaves apply ONLY to T5 when holding a standard (-1 oct) BASS.
+ * INIT 1 (Pat 0) & DETROIT HOUSE (Pat 3) sit at clean OCT 0; -2 oct Sub Basses (algos 16..20)
+ * always sit at OCT 0 even on Pat 2/3 so W1 stays in 55-58 Hz sub register instead of 27 Hz infrasonic! */
+static const int8_t PAT_BASS_OCT[4] = { 0, -1, -1, 0 };
+SMALL static int8_t bass_oct_of(uint8_t pat, uint8_t inst, uint8_t algo)
+{
+    if (pat >= 4u || inst != MACH_BASS) return 0;
+    if (algo >= 16u && algo <= 20u) return 0;
+    return PAT_BASS_OCT[pat];
+}
 SMALL static int8_t bass_oct(uint8_t pat)
 {
-    return pat < 4u && seq_live_pat(pat)->trk[4].inst == MACH_BASS ? PAT_BASS_OCT[pat] : 0;
+    if (pat >= 4u) return 0;
+    return bass_oct_of(pat, seq_live_pat(pat)->trk[4].inst, seq_live_pat(pat)->trk[4].algo);
 }
 SMALL void ui_trk_oct_pat(uint8_t pat)
 {
@@ -177,12 +186,25 @@ SMALL void ui_trk_oct_inst(uint8_t t, uint8_t inst)
     t &= 7u;
     ui_seq_brush_clear(t);                       /* (a new machine does not take the old one's note) */
     if (t == 4u && inst == MACH_BASS && !trk_oct[4]) {
-        trk_oct[4] = PAT_BASS_OCT[ui_seq_pat() & 3u] * (ui_seq_pat() < 4u);
+        uint8_t p = ui_seq_pat();
+        trk_oct[4] = bass_oct_of(p, MACH_BASS, seq_edit_pat(p)->trk[4].algo);
         if ((st.active_trk & 7u) == 4u) st.octave = trk_oct[4];
     }
     if ((t == 4u ? inst != MACH_BASS : inst == MACH_STAB || inst == MACH_JUNO || inst == MACH_SYNTH || inst == MACH_FM) && trk_oct[t] < 0) {
         trk_oct[t] = 0;
         if ((st.active_trk & 7u) == t) st.octave = 0;
+    }
+}
+
+SMALL void ui_trk_oct_algo(uint8_t t, uint8_t inst, uint8_t old_algo, uint8_t new_algo)
+{
+    uint8_t pat;
+    t &= 7u;
+    if (t != 4u || inst != MACH_BASS || old_algo == new_algo) return;
+    pat = ui_seq_pat();
+    if (trk_oct[4] == bass_oct_of(pat, inst, old_algo)) {
+        trk_oct[4] = bass_oct_of(pat, inst, new_algo);
+        if ((st.active_trk & 7u) == 4u) st.octave = trk_oct[4];
     }
 }
 
@@ -1235,10 +1257,12 @@ SMALL static void set_track_algo(int a)
     SeqPat *ep = seq_edit_pat(p);
     int inst = ep->trk[t].inst;
     int na = NALGOS(inst);
-    int was_scw = (inst == MACH_DT_SMP && dtsmp_sample_is_scw(ep->trk[t].algo));
+    uint8_t old_a = ep->trk[t].algo;
+    int was_scw = (inst == MACH_DT_SMP && dtsmp_sample_is_scw(old_a));
     a = (a % na + na) % na;
-    if (ep->trk[t].algo != a) strip_algo(&ep->trk[t].strip, inst, a, ep->trk[t].algo);
+    if (old_a != a) strip_algo(&ep->trk[t].strip, inst, a, old_a);
     ep->trk[t].algo = (uint8_t)a;
+    ui_trk_oct_algo(t, (uint8_t)inst, old_a, (uint8_t)a);
     if (inst == MACH_DT_SMP) {
         int is_scw = dtsmp_sample_is_scw(a);
         ep->trk[t].drum_bus = dtsmp_sample_is_drum(a) ? 1u : 0u;
@@ -1432,6 +1456,7 @@ SMALL void h1_encoder(int enc, int d)
     if (!d || enc < 0 || enc >= H1_NENC) return;
     if (btn_held & (1u << H1_BTN_SEQ)) seq_used = 1;
     if (ui_seq_encoder(enc, d)) {
+        if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
         sync_hand_from_track();
         return;
     }
@@ -1467,7 +1492,13 @@ SMALL void h1_encoder(int enc, int d)
             break;
         }
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
-        set_track_algo((int)tr->algo + d);
+        if (tr->inst == MACH_JUNO && (btn_held & (1u << H1_BTN_EDIT))) {
+            btn_fired[H1_BTN_EDIT] = 1;
+            ui_seq_edit_used();
+            set_track_algo(juno_cat_jump((int)tr->algo, d > 0 ? 1 : -1));
+        } else {
+            set_track_algo((int)tr->algo + d);
+        }
         break;
     }
     case H1_ENC_SELECT: {

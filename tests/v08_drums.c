@@ -184,9 +184,9 @@ int main(void)
             f32 want[CTRL];
             Voice *v;
             for (j = 0; j < (int)(sizeof N / sizeof N[0]); j++) {
-                if (N[j].off && N[j].off == b) { eng_post_sq(0, PART(MACH_BASS, 0), 4, N[j].note, 0); bass303_note_off(&r); }
+                if (N[j].off && N[j].off == b) { eng_post_sq(0, PART(MACH_BASS, 0), 4, N[j].note + 12, 0); bass303_note_off(&r); }
                 if (N[j].at == b) {
-                    eng_post_sq(1, PART(MACH_BASS, 0), 4, N[j].note, N[j].acc ? 127 : 100);
+                    eng_post_sq(1, PART(MACH_BASS, 0), 4, N[j].note + 12, N[j].acc ? 127 : 100);
                     if (!N[j].slide) bass303_note_off(&r);
                     bass303_note_on(&r, N[j].note, N[j].acc, N[j].slide);
                     if (!N[j].slide && held) { /* (a new key without a slide: the hand has let go first) */ }
@@ -234,6 +234,101 @@ int main(void)
         CHECK(seen == 4, "303: four steps play (%d)", seen);
         CHECK(trig > 0, "303: its envelope starts");
         printf("  303 slides in a pattern: %d steps\n", seen);
+    }
+    /* Build C3 Item 1: all 12 HATS presets rapid bursts (15/25/40/60/80 ms, DRIVE=0 & 50) never stack or clip */
+    {
+        static const int IV[5] = {15, 25, 40, 60, 80};
+        int32_t lpcm[2 * CTRL];
+        int a, d, iv, h;
+        for (a = 0; a < NALGOS(MACH_HATS); a++) {
+            double spk = 0.0, r0pk = 0.0, r50pk = 0.0;
+            for (d = 0; d < 2; d++) {
+                SeqPat *p;
+                eng_post(EV_PANIC, 0);
+                for (i = 0; i < 60; i++) blk1();
+                p = seq_edit_pat(0);
+                seq_track_set_inst(p, 2, MACH_HATS, (uint8_t)a);
+                p->trk[2].level = 82; p->trk[2].rev_send = p->trk[2].del_send = 0;
+                p->trk[2].strip.amp[3] = d ? 50 : 0;
+                seq_commit_pat(0);
+                for (i = 0; i < 20; i++) blk1();
+                if (!d) {
+                    /* Measure max across 8 isolated single hits (145 ms apart) to capture natural random-phase peak */
+                    for (h = 0; h < 8; h++) {
+                        eng_post_sq(1, PART(MACH_HATS, a), 2, 60, 127);
+                        for (i = 0; i < 120; i++) {
+                            int k; h1_render(lpcm, CTRL);
+                            for (k = 0; k < 2 * CTRL; k++) { double y = fabs((double)lpcm[k] / 8388608.0); if (y > spk) spk = y; }
+                        }
+                        eng_post_sq(0, PART(MACH_HATS, a), 2, 60, 0);
+                        for (i = 0; i < 80; i++) blk1();
+                    }
+                }
+                for (iv = 0; iv < 5; iv++) {
+                    int blks = (int)(IV[iv] * 44.118 / (double)CTRL + 0.5);
+                    if (blks < 1) blks = 1;
+                    for (h = 0; h < 6; h++) {
+                        eng_post_sq(1, PART(MACH_HATS, a), 2, 60, 127);
+                        for (i = 0; i < blks; i++) {
+                            int k; h1_render(lpcm, CTRL);
+                            for (k = 0; k < 2 * CTRL; k++) {
+                                double y = fabs((double)lpcm[k] / 8388608.0);
+                                if (!d && y > r0pk) r0pk = y;
+                                if (d && y > r50pk) r50pk = y;
+                            }
+                        }
+                    }
+                    eng_post_sq(0, PART(MACH_HATS, a), 2, 60, 0);
+                    for (i = 0; i < 80; i++) blk1();
+                }
+            }
+            CHECK(r0pk < 0.90 && r50pk < 0.90 && r0pk <= spk * 1.35 + 0.03,
+                  "C3 HATS %s rapid burst clean (1pk=%.3f r0=%.3f r50=%.3f)",
+                  h1_algo_name(MACH_HATS, a), spk, r0pk, r50pk);
+        }
+    }
+    /* Build C3 Item 2: all 8 TOM & 13 PERC presets DRIVE=0/50/100 have zero tail fizzle */
+    {
+        static const int TP[2] = {MACH_TOM, MACH_PERC};
+        int32_t lpcm[2 * CTRL];
+        int ti, a, d;
+        for (ti = 0; ti < 2; ti++) {
+            int inst = TP[ti];
+            for (a = 0; a < NALGOS(inst); a++) {
+                double fz[3] = {0, 0, 0};
+                for (d = 0; d < 3; d++) {
+                    SeqPat *p;
+                    double tot = 0.0, hf = 0.0, prev = 0.0;
+                    int idx = 0;
+                    eng_post(EV_PANIC, 0);
+                    for (i = 0; i < 80; i++) blk1();
+                    p = seq_edit_pat(0);
+                    seq_track_set_inst(p, 3, inst == MACH_TOM ? MACH_PERC : MACH_TOM, 0);
+                    seq_track_set_inst(p, 3, (uint8_t)inst, (uint8_t)a);
+                    p->trk[3].level = 82; p->trk[3].rev_send = p->trk[3].del_send = 0;
+                    p->trk[3].strip.amp[3] = (uint8_t)(d * 50);
+                    seq_commit_pat(0);
+                    for (i = 0; i < 20; i++) blk1();
+                    eng_post_sq(1, PART(inst, a), 3, 60, 127);
+                    for (i = 0; i < 420; i++) {
+                        int k; h1_render(lpcm, CTRL);
+                        for (k = 0; k < CTRL; k++, idx++) {
+                            double v = ((double)lpcm[2 * k] + (double)lpcm[2 * k + 1]) / 16777216.0;
+                            if (idx >= 4412 && idx < 11029) {
+                                double dv = v - prev;
+                                tot += v * v; hf += dv * dv;
+                            }
+                            prev = v;
+                        }
+                    }
+                    eng_post_sq(0, PART(inst, a), 3, 60, 0);
+                    fz[d] = tot > 1e-12 ? sqrt(hf / tot) : 0.0;
+                }
+                CHECK(fz[1] <= fz[0] + 0.03 && fz[2] <= fz[0] + 0.03,
+                      "C3 %s %s DRIVE anti-fizz (D0=%.3f D50=%.3f D100=%.3f)",
+                      insts[inst]->name, h1_algo_name(inst, a), fz[0], fz[1], fz[2]);
+            }
+        }
     }
     printf("%s v08_drums: %d checks, %d failed\n", fails ? "FAIL" : "PASS", checks, fails);
     return fails != 0;

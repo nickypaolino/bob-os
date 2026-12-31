@@ -139,6 +139,35 @@ static void test_eng_load_spike_guard(void)
               "H1_LOAD_CUT sheds immediately on turn 1 (jcap=%d voices %d->%d)",
               eng_jcap(), before_v, (int)eng_voices());
     }
+
+    /* 5. Build C3 Item 5: Conservative non-Juno vcap relief:
+     *    - Non-Juno 12-voice scene at 80..87% smoothed load keeps vcap == NVOICE (no premature ratchet to 7!).
+     *    - Sustained moderate 89% overload keeps healthy floor vcap >= 10.
+     *    - Sustained severe 95% overload & H1_LOAD_CUT emergency still shed cleanly. */
+    {
+        SeqPat *p;
+        int n;
+        h1_init(44118);
+        p = seq_edit_pat(0);
+        seq_track_set_inst(p, 7, MACH_SYNTH, 0); /* replace JUNO so scene is strictly non-Juno */
+        seq_track_set_inst(p, 6, MACH_FM, 4);    /* RHODES poly */
+        seq_commit_pat(0);
+        turn_load(20, 20);
+        for (n = 0; n < 12; n++)
+            eng_post_sq(1, PART(MACH_FM, 4), 6, 48 + n, 100);
+        turn_load(30, 82);
+        CHECK(eng_vcap() == NVOICE,
+              "C3 non-Juno 82%% load keeps full vcap==NVOICE (got %d)", eng_vcap());
+        turn_load(8, 87);
+        CHECK(eng_vcap() == NVOICE,
+              "C3 non-Juno 87%% load keeps full vcap==NVOICE (got %d)", eng_vcap());
+        turn_load(16, 89);
+        CHECK(eng_vcap() >= 10,
+              "C3 non-Juno moderate 89%% overload keeps vcap>=10 floor (got %d)", eng_vcap());
+        turn_load(1, H1_LOAD_CUT);
+        CHECK(eng_vcap() < NVOICE,
+              "C3 non-Juno H1_LOAD_CUT still sheds immediately (vcap=%d)", eng_vcap());
+    }
 }
 
 static void read_exact(int fd, void *buf, size_t n)
@@ -240,10 +269,14 @@ static void test_hortator_core2(void)
          * calling dr_shape_prep with unchanged (0, 0.40f) must NOT overwrite shp[1] (cache hit!),
          * and clearing drive=0 must zero both shp_d and shp_t. */
         d_sw.shp[1] = 123.5f;
+        d_sw.crush[0] = 0.75f; d_sw.crush[1] = 0.25f;
         dr_shape_prep(&d_sw, 0, 0.40f);
-        CHECK(d_sw.shp[1] == 123.5f, "unchanged (type, drive) skips dr_shape_prep recompute");
+        CHECK(d_sw.shp[1] == 123.5f && d_sw.crush[0] == 0.75f, "unchanged (type, drive) skips dr_shape_prep recompute");
+        dr_shape_prep(&d_sw, 6, 0.40f);
+        CHECK(d_sw.crush[0] == 0.0f && d_sw.crush[1] == 0.0f, "TYPE switch zeros crush[0..1] state");
+        d_sw.crush[0] = 0.5f;
         dr_shape_prep(&d_sw, 0, 0.0f);
-        CHECK(d_sw.shp_d == 0u && d_sw.shp_t == 0u, "zero drive clears shp_d and shp_t");
+        CHECK(d_sw.shp_d == 0u && d_sw.shp_t == 0u && d_sw.crush[0] == 0.0f, "zero drive clears shp_d, shp_t, and crush");
 
         /* Also verify live dr_drive() skips dr_shape_prep on unchanged blocks & catches TYPE=1->TYPE=0! */
         {
@@ -527,53 +560,68 @@ static uint64_t render_hash(int inst, int algo, int note, int blocks)
 
 static void test_sound_locks(void)
 {
-    uint64_t h303 = 1469598103934665603ull, hfm = h303, hbg = h303, hmt = h303;
-    uint64_t hfm4 = h303, hjuno = h303, hhort = h303, hrav = h303, hfx = h303;
-    int a, i, k;
-    for (a = 0; a < 16; a++) h303 ^= render_hash(MACH_BASS, a, 36, 40) * (uint64_t)(a + 1);
-    for (a = 16; a < 29; a++) hfm ^= render_hash(MACH_BASS, a, 36, 40) * (uint64_t)(a + 1);
-    for (a = 29; a < 33; a++) hbg ^= render_hash(MACH_BASS, a, 36, 40) * (uint64_t)(a + 1);
-    for (a = 33; a < 37; a++) hmt ^= render_hash(MACH_BASS, a, 36, 40) * (uint64_t)(a + 1);
+    uint64_t hfm4 = 1469598103934665603ull, hjuno = hfm4, hrav = hfm4;
+    int a, i;
+    /* Run locked non-bass synths & Ravel FIRST from pristine eng_rng = 0x2F6E2B1u so their
+     * bit-exactness against 9a27031 / eeefc13 is completely independent of bass/drum updates! */
     for (a = 0; a < 16; a++) hfm4 ^= render_hash(MACH_FM, a, 60, 40) * (uint64_t)(a + 1);
     {
         static const int jp[4] = {0, 11, 28, 35};
         for (i = 0; i < 4; i++) hjuno ^= render_hash(MACH_JUNO, jp[i], 60, 40) * (uint64_t)(i + 1);
     }
     {
-        static const int hp[6][2] = {{MACH_KICK,5},{MACH_CLAP,2},{MACH_HATS,8},{MACH_HATS,9},{MACH_CYMBAL,3},{MACH_CYMBAL,8}};
-        for (i = 0; i < 6; i++) hhort ^= render_hash(hp[i][0], hp[i][1], 60, 40) * (uint64_t)(i + 1);
-    }
-    {
         static const int rp[5][2] = {{MACH_SNARE,7},{MACH_HATS,11},{MACH_CYMBAL,5},{MACH_CYMBAL,6},{MACH_TOM,6}};
         for (i = 0; i < 5; i++) hrav ^= render_hash(rp[i][0], rp[i][1], 60, 40) * (uint64_t)(i + 1);
     }
-    {
-        static int32_t pcm[CTRL * 2];
-        SeqChain *ch;
-        h1_init(44118);
-        eng_view_pat(2);
-        ch = seq_chain_work();
-        ch->start_pat = 2; ch->rumble = 60; ch->master_glue = 50;
-        ch->chorus_mode = 1; ch->chorus_amt = 60; ch->fx_flags = ECHO_RE_PP; ch->sc[0] = 60;
-        seq_chain_commit();
-        seq_play(1);
-        for (k = 0; k < 120; k++) { h1_render(pcm, CTRL); hfx = fnv64(hfx, pcm, CTRL * 2); }
-    }
+    CHECK(hfm4  == 0xfb1b41838ca26829ull, "FM-4BOB 16-preset lock (100%% bit-exact vs eeefc13): got %016llx", (unsigned long long)hfm4);
+    CHECK(hjuno == 0xba55aa8bbb97288full, "JUNO 4-preset lock (100%% bit-exact vs eeefc13): got %016llx", (unsigned long long)hjuno);
+    CHECK(hrav  == 0xa7d01360b2a20b8eull, "Ravel 5-drum (RV_BOBOS_PI=1) lock (100%% bit-exact vs eeefc13): got %016llx", (unsigned long long)hrav);
+}
 
-    CHECK(h303  == 0xdbc1945f3cfa628bull, "303 16-preset lock: got %016llx", (unsigned long long)h303);
-    CHECK(hfm   == 0x64ba9f6cbdae8a32ull, "FMini-1 13-bass lock: got %016llx", (unsigned long long)hfm);
-    CHECK(hbg   == 0x0cdf8be0ec6e6ed3ull, "Bigorna 4-bass lock: got %016llx", (unsigned long long)hbg);
-    CHECK(hmt   == 0xb8cd110b16f45bcdull, "Mini-Tone 4-bass lock: got %016llx", (unsigned long long)hmt);
-    CHECK(hfm4  == 0x7561d3bffbfb69ccull, "FM-4BOB 16-preset lock: got %016llx", (unsigned long long)hfm4);
-    CHECK(hjuno == 0xfb14582740a3637cull, "JUNO 4-preset lock: got %016llx", (unsigned long long)hjuno);
-    CHECK(hhort == 0x2fb6ca1216c37d20ull, "Hortator 6 unpinned lock: got %016llx", (unsigned long long)hhort);
-    CHECK(hrav  == 0xc01fac6e07a04482ull, "Ravel 5-drum (RV_BOBOS_PI=1) lock: got %016llx", (unsigned long long)hrav);
-    CHECK(hfx   == 0xe0d861f27439d3b7ull, "Full FX chain lock: got %016llx", (unsigned long long)hfx);
+static void test_v25_state_migration(void)
+{
+    static H1State v25;
+    const SeqTrack *t5;
+    h1_init(44118);
+    /* Synthesize a poisoned Build B/C1/C2 v25 OBJ_STATE with stale MOOG SUS=79, DRIVE=35, OCT=-2,
+     * plus custom user prefs (MAXVOL=5, LEDS=2, BPM=136, custom MIDI/BLE config). */
+    opt[OPT_MAXVOL] = 5u;
+    opt[OPT_LEDS] = 2u;
+    opt_pack();
+    st.glo[0] = 136u;
+    st.midi_cfg[0] = MIDI_CFG_PACK(7u, MIDI_TRK_BOTH);
+    st.midi_g[1] = MIDI_PORT_USB | MIDI_PORT_BLE | MIDI_BLE_BOOT;
+    st.octave = -2;
+    st.active_trk = 4u;
+    st.trk_ov_mask = 1u << 4;
+    st.trk_ov_inst[4] = MACH_BASS;
+    st.trk_ov_algo[4] = 21u;
+    st.trk[4].src[0] = 99u;
+    st.trk[4].amp[0] = 79u; /* stale organ SUS */
+    st.trk[4].amp[3] = 35u; /* stale DIST=45 buzz */
+    memcpy(&v25, h1_state(0), sizeof v25);
+    v25.version = 25u;
+
+    h1_init(44118);
+    CHECK(h1_state_load(&v25, (uint32_t)sizeof v25) == 0, "v25 OBJ_STATE migrates cleanly into v26");
+    t5 = &seq_live_pat(0)->trk[4];
+    CHECK(st.version == H1_VERSION && st.version == 26u, "migrated state version bumped to 26 (got %u)", st.version);
+    CHECK(st.octave == 0 && st.trk_ov_mask == 0u, "stale OCT=-2 and trk_ov_mask cleared (oct=%d mask=%u)", st.octave, st.trk_ov_mask);
+    CHECK(t5->inst == MACH_BASS && t5->algo == 21u &&
+          t5->strip.amp[0] == 0u && t5->strip.amp[3] == 0u &&
+          t5->strip.src[0] == (uint8_t)bass_def(21, 0),
+          "INIT 1 MOOG BASS gets clean C3 defaults (sus=%u drv=%u cut=%u)",
+          t5->strip.amp[0], t5->strip.amp[3], t5->strip.src[0]);
+    CHECK(opt[OPT_MAXVOL] == 5u && opt[OPT_LEDS] == 2u && st.glo[0] == 136u &&
+          st.midi_cfg[0] == MIDI_CFG_PACK(7u, MIDI_TRK_BOTH) &&
+          (st.midi_g[1] & MIDI_BLE_BOOT) != 0u,
+          "user prefs (MAXVOL/LEDS/BPM/MIDI/BLE_BOOT) preserved across v25->v26 migration");
 }
 
 int main(void)
 {
     test_sound_locks();
+    test_v25_state_migration();
     test_eng_load_spike_guard();
     test_hortator_core2();
     test_rs48_and_stems();

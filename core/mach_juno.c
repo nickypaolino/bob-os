@@ -73,7 +73,7 @@ H1_INL int jv_acquire(int slot)
     return (int)s;
 }
 
-H1_RAM_DSP int juno_vslot(int slot) { return jv_acquire(slot); }
+SMALL int juno_vslot(int slot) { return jv_acquire(slot); }
 
 SMALL void juno_free(int slot)
 {
@@ -187,6 +187,16 @@ static APART f32 knob_to(int i, int mid, f32 v)
 }
 static uint8_t u7(f32 x) { return (uint8_t)iclamp((int)(x + 0.5f), 0, 127); }
 
+SMALL int juno_cat_jump(int cur, int dir)
+{
+    static const uint8_t CAT[9] = {0, 10, 28, 33, 46, 57, 83, 91, 96};
+    int c = 0, i;
+    for (i = 8; i >= 0; i--)
+        if (cur >= (int)CAT[i]) { c = i; break; }
+    if (dir > 0) c = (c + 1) % 9;
+    else if (dir < 0) c = (c + 8) % 9;
+    return (int)CAT[c];
+}
 SMALL void juno_strip(TrackStrip *ts, int patch)
 {
     const JunoPatch *p = patch_of(patch);

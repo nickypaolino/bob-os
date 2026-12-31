@@ -1222,15 +1222,15 @@ int main(int argc, char **argv)
         tap_key(BK[4]);                                  /* focus T5 BASS to verify bass register sync */
         tap_btn(H1_BTN_SEQ);
         tap_btn(H1_BTN_SEQ);                             /* PATTERNS */
-        tap_key(WKEY[3]);                                /* W4 = Pattern D (DETROIT HOUSE: C MIN, T5 OCT -1) */
-        CHECK(st.keys[0] == 0u && st.keys[1] == 2u && st.octave == -1,
-              "S12: Loading Pattern D syncs C MINOR & T5 OCT -1 for live MOOG BASS jam");
-        tap_key(WKEY[1]);                                /* W2 = Pattern B (ACID: A MIN, T5 OCT -2) */
-        CHECK(st.keys[0] == 9u && st.keys[1] == 2u && st.octave == -2,
-              "S12: Loading Pattern B syncs A MINOR & T5 OCT -2 for live 303 jam");
-        tap_key(WKEY[2]);                                /* W3 = Pattern C (TECHNO: Bb MIN, T5 OCT -2) */
-        CHECK(st.keys[0] == 10u && st.keys[1] == 2u && st.octave == -2,
-              "S12: Loading Pattern C syncs Bb MINOR & T5 OCT -2 for live TECHNO jam");
+        tap_key(WKEY[3]);                                /* W4 = Pattern D (DETROIT HOUSE: C MIN, T5 OCT 0) */
+        CHECK(st.keys[0] == 0u && st.keys[1] == 2u && st.octave == 0,
+              "S12: Loading Pattern D syncs C MINOR & T5 OCT 0 for live MOOG BASS jam");
+        tap_key(WKEY[1]);                                /* W2 = Pattern B (ACID: A MIN, T5 OCT -1) */
+        CHECK(st.keys[0] == 9u && st.keys[1] == 2u && st.octave == -1,
+              "S12: Loading Pattern B syncs A MINOR & T5 OCT -1 for live 303 jam");
+        tap_key(WKEY[2]);                                /* W3 = Pattern C (TECHNO: Bb MIN, T5 OCT -1) */
+        CHECK(st.keys[0] == 10u && st.keys[1] == 2u && st.octave == -1,
+              "S12: Loading Pattern C syncs Bb MINOR & T5 OCT -1 for live TECHNO jam");
         tap_btn(H1_BTN_HOME);
         tap_key(BK[6]);                                  /* switch to T7 melodic/chord track */
         CHECK(st.octave == 0,

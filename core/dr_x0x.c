@@ -139,7 +139,7 @@ static int ren8(void *vst, const DrumHit *h, f32 *out, int n)
     st8_t *st = (st8_t *)vst;
     float bus[CHUNK], pair[CHUNK], pk = st->ln.pk;
     float trim = k_trim[st->s], g = st->level * st->ln.hit * K8.vol;     /* (lane_mix's, in its order) */
-    int pot = drive_pot(h->drive);
+    int pot = (h->flags & DRF_OWNDRV) ? drive_pot(h->drive) : 0;
     int32_t qn = st->ln.qn;
     int i = 0, m = 0;
     if (pot != st->dd || h->type != st->dt) {    /* DRIVE or TYPE moved */
@@ -180,54 +180,66 @@ static int ren8(void *vst, const DrumHit *h, f32 *out, int n)
 }
 const DrumSrc dr_x808 = {hit8, ren8, sizeof(st8_t)};
 
-/* X0X's 808 drive stage on any drum: Core-0 coeff prep + zero-Flash-read Core-2 RAM apply (types 1..6) */
-static SMALL void dr_shape_diode(const d8_shp_t *p, f32 *buf, int n)
-{
-    int i;
-    for (i = 0; i < n; i++) buf[i] = fm_tanhf(p->drive * buf[i]) * p->dn;
-}
+/* Post-gain zero-fizz drum saturation stage (100% pure-float H1_RAM_DSP, 0 Flash reads on Core 2):
+ * Level-gated drive preserves clean unity gain on quiet decaying tails (eliminating +14 dB tail noise/fizz)
+ * while adding warm punchy harmonic saturation on transients; DRF_SOFTDRV (TOM/PERC) adds warm post-LPF. */
 SMALL void dr_shape_prep(DrumTrk *d, int type, f32 drive)
 {
     d8_shp_t *p = (d8_shp_t *)(void *)d->shp;
     int pot = drive_pot(drive);
     uint8_t tag = (uint8_t)(type + 1);
     _Static_assert(sizeof(d8_shp_t) == sizeof d->shp, "d8_shp_t");
-    if (!pot) { d->shp_d = 0u; d->shp_t = 0u; return; }
+    if (!pot) { d->shp_d = 0u; d->shp_t = 0u; d->crush[0] = d->crush[1] = 0.0f; return; }
     if (pot != d->shp_d || tag != d->shp_t) {
+        if (tag != d->shp_t) d->crush[0] = d->crush[1] = 0.0f;
         d->shp_d = (uint8_t)pot; d->shp_t = tag;
         shp_make(p, type, pot);
     }
 }
-__attribute__((noinline)) H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int type, f32 *buf, int n)
+__attribute__((noinline)) SMALL H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int type, f32 *buf, int n)
 {
     const d8_shp_t *p = (const d8_shp_t *)(const void *)d->shp;
+    const int soft = (d->h.flags & DRF_SOFTDRV) != 0u;
+    const f32 drv_n = (f32)d->shp_d * (1.0f / 127.0f);
+    const f32 lpk = 0.52f - 0.22f * drv_n;       /* ~6.0 kHz -> ~3.1 kHz warm LPF on added TOM/PERC harmonics */
+    f32 lp = d->crush[0];
     int i;
     if (!d->shp_d) return;
-    if (type == 0) { H1_FAR(dr_shape_diode)(p, buf, n); return; }
     for (i = 0; i < n; i++) {
-        f32 x = buf[i], v, u;
+        f32 x = buf[i], a = absf(x), y, v, u;
+        /* Smooth quadratic level gate: ~0.0 dB on quiet decaying tails (|x| < 0.08), full punch on body/attack */
+        f32 gu = minf(a * (soft ? 2.4f : 4.2f), 1.0f);
+        f32 lvl = gu * gu;
         int k;
         switch (type) {
+        case 0: {                                /* DIODE: warm level-gated asymmetric saturation, zero tail fizz */
+            f32 gd = 1.0f + p->drive * 0.48f * lvl;
+            y = tanh_fast(x * gd + 0.05f * drv_n * x * x) * (1.0f + 0.16f * drv_n * lvl);
+            break;
+        }
         case 1:
             v = x * p->k;
             if (v > 1.0f) v = 1.0f;
             if (v < -1.0f) v = -1.0f;
-            buf[i] = v * p->mk;
+            y = x + (v * p->mk - x) * lvl;
             break;
         case 2:
             u = x * p->k + 0.08f * p->k * x * x;
-            buf[i] = (0.35f * x + 0.8775f * (u / (1.0f + absf(u)))) * p->mk;
+            v = (0.35f * x + 0.8775f * (u / (1.0f + absf(u)))) * p->mk;
+            y = x + (v - x) * lvl;
             break;
         case 3:
             u = x * (p->k * 2.5f) + 0.22f;
             v = (u / (1.0f + absf(u)) - 0.22f / 1.22f) * 1.05f;
-            buf[i] = ((1.0f - p->bm) * x + p->bm * v) * p->mk;
+            v = ((1.0f - p->bm) * x + p->bm * v) * p->mk;
+            y = x + (v - x) * lvl;
             break;
         case 4:
             u = x * p->k + 0.12f;
             if (u > 1.0f) u = 1.0f;
             if (u < -1.0f) u = -1.0f;
-            buf[i] = ((u - u * u * u / 3.0f) - (0.12f - (0.12f * 0.12f * 0.12f) / 3.0f)) * (1.5f / 1.479f) * p->mk;
+            v = ((u - u * u * u / 3.0f) - (0.12f - (0.12f * 0.12f * 0.12f) / 3.0f)) * (1.5f / 1.479f) * p->mk;
+            y = x + (v - x) * lvl;
             break;
         case 5:
             v = x * p->k;
@@ -235,22 +247,31 @@ __attribute__((noinline)) H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int type, f
                 if (v > 1.0f) v = 2.0f - v;
                 if (v < -1.0f) v = -2.0f - v;
             }
-            buf[i] = v * p->mk;
+            y = x + (v * p->mk - x) * lvl;
             break;
         default: {
             int iv = (int)(x * p->steps + 0.5f);
             if ((f32)iv > x * p->steps + 0.5f) iv--;
-            v = (f32)iv / p->steps;
+            v = a < 1.0e-4f ? 0.0f : (f32)iv / p->steps;
             d->crush[1] += 1.0f;
             if (d->crush[1] >= p->hold) {
                 d->crush[1] -= p->hold;
                 d->crush[0] = v;
             }
             buf[i] = d->crush[0];
-            break;
+            continue;
         }
         }
+        if (soft) {
+            /* Filter ONLY the added saturation harmonics so dry attack stays crisp and tails never fizz */
+            f32 wet = y - x;
+            lp += (wet - lp) * lpk;
+            if (absf(lp) < 1.0e-9f) lp = 0.0f;
+            y = x + lp;
+        }
+        buf[i] = y;
     }
+    if (soft && type != 6) d->crush[0] = lp;
 }
 SMALL void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n)
 {
@@ -350,8 +371,14 @@ static f32 hit9(void *vst, const DrumHit *h)
     else { K9.smp[v - DR_CH].pitch *= r; d9_smp_rate(&K9.smp[v - DR_CH]); }
     drum909_trigger(&K9, v, h->vel);
     swap9(st);
-    st->dd = h->a->drv; st->dt = h->a->type;     /* (the shape as 9W9 has it) */
-    st->d0 = *drv9(st);
+    if (h->flags & DRF_OWNDRV) {
+        st->dd = h->a->drv; st->dt = h->a->type; /* (the shape as 9W9 has it) */
+        st->d0 = *drv9(st);
+    } else {
+        st->dd = 0u; st->dt = 0u; st->d0 = 0.0f;
+        *drv9(st) = 0.0f; *typ9(st) = 0;
+        d9_shape_prep(shape9(st), 0.0f, 0);
+    }
     if (v == DR_CH) K9.smp[DR_OH - DR_CH].mute = 0;   /* (the trigger's choke of the kit's own other hat: the host's) */
     if (v == DR_OH) K9.smp[0].mute = 0;
     return 1.0f;
@@ -368,8 +395,8 @@ static H1_RAM_DSP int ren9(void *vst, const DrumHit *h, f32 *out, int n)
     st9_t *st = (st9_t *)vst;
     d9_bus_t bus;
     int i;
-    uint8_t dq = (uint8_t)(h->drive * 100.0f + 0.5f);
-    if (dq != st->dd || h->type != st->dt)       /* DRIVE or TYPE moved: 9W9's d9_shape_prep, at once */
+    uint8_t dq = (h->flags & DRF_OWNDRV) ? (uint8_t)(h->drive * 100.0f + 0.5f) : 0u;
+    if ((h->flags & DRF_OWNDRV) && (dq != st->dd || h->type != st->dt))
         H1_FAR(ren9_drive)(st, h, dq);
     for (i = 0; i < n; i++) out[i] = 0.0f;
     bus.dry = out;

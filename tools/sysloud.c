@@ -42,7 +42,10 @@ static void play(int inst, int algo)
   int trk = inst == MACH_JUNO ? 7 : inst == MACH_BASS ? 4 : 6, pt = PART(inst, algo), i, j; 
   load(trk, inst, algo); ns = 0;
   if (DR_IS(inst)) { hit(1, pt, trk, 60, 127); run(0.6, 1); hit(0, pt, trk, 60, 0); run(0.6, 0); }
-  else if (inst == MACH_BASS || FMBASS) for (i = 0; i < 16; i++) { if (bl[i]) hit(1, pt, trk, bl[i] + (inst == MACH_BASS ? 0 : 12), 100); run(0.08, 1); if (bl[i]) hit(0, pt, trk, bl[i] + (inst == MACH_BASS ? 0 : 12), 0); run(0.045, 1); }
+  else if (inst == MACH_BASS || FMBASS) {
+    int sh = (inst == MACH_BASS) ? ((algo >= 16 && algo <= 20) ? 24 : 12) : 12;
+    for (i = 0; i < 16; i++) { if (bl[i]) hit(1, pt, trk, bl[i] + sh, 100); run(0.08, 1); if (bl[i]) hit(0, pt, trk, bl[i] + sh, 0); run(0.045, 1); }
+  }
   else {
     int nn = 3, ch[4] = {0, 3, 7, 10};
     if (inst == MACH_JUNO) nn = 4;

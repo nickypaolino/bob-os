@@ -47,7 +47,7 @@ static SeqPat *start(int n, int extra)
   if (n) { btn(H1_BTN_SEQ); btn(H1_BTN_SEQ); h1_key(W[n], 1); h1_frame(20); h1_key(W[n], 0); h1_frame(20); }
   p = (SeqPat *)seq_live_pat(n);
   if (!n) { static const char *r[4] = {"x...x...x...x...", "....x.......x...", "x.x.x.x.x.x.x.x.", "..x...x...x...x."};
-    for (t = 0; t < 8; t++) for (s = 0; s < 16; s++) { SeqStep *q; int on = t < 4 ? r[t][s] == 'x' : t == 4 ? s % 4 == 3 || s == 6 : t == 5 ? s == 2 || s == 10 : t == 6 ? s == 7 : s % 4 == 1; if (!on) continue; q = seq_step_get_mut(p, t, s); q->flags = SQF_NOTE; q->vel = t < 4 ? 127 : 100; q->notes[0] = t == 4 ? 37 : 61; if (t >= 6) { q->notes[1] = 64; q->notes[2] = 68; } } }
+    for (t = 0; t < 8; t++) for (s = 0; s < 16; s++) { SeqStep *q; int on = t < 4 ? r[t][s] == 'x' : t == 4 ? s % 4 == 3 || s == 6 : t == 5 ? s == 2 || s == 10 : t == 6 ? s == 7 : s % 4 == 1; if (!on) continue; q = seq_step_get_mut(p, t, s); q->flags = SQF_NOTE; q->vel = t < 4 ? 127 : 100; q->notes[0] = t == 4 ? 49 : 61; if (t >= 6) { q->notes[1] = 64; q->notes[2] = 68; } } }
   if (extra) { int fm = extra == 2; seq_track_set_inst(p, 6, fm ? MACH_FM : MACH_STAB, fm ? 4 : 1); p->trk[6].level = 82; for (s = 0; s < 16; s++) { int on = fm ? s == 2 || s == 10 : s % 4 == 2; SeqStep *q = seq_step_get(p, 6, s) || on ? seq_step_get_mut(p, 6, s) : 0; if (!q) continue; q->flags = on ? SQF_NOTE : 0; q->notes[0] = 61; q->notes[1] = fm ? 64 : 0; q->notes[2] = fm ? 68 : 0; q->notes[3] = 0; q->vel = 100; q->len = fm ? 20 : 4; q->ratchet = 1; } }
   if (getenv("GLUE")) { SeqChain *w = seq_chain_work(); w->master_glue = atoi(getenv("GLUE")); seq_chain_commit(); }
   return p; }

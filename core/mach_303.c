@@ -19,7 +19,7 @@
 #define FM_HOT inline __attribute__((always_inline))
 #include "../third_party/x0x/bass303.c"
 #undef recip
-typedef struct { bass303_t b; f32 cut, g, drv; uint8_t note, bent; } st303_t;    /* cut: CUTOFF as his pot, between its steps too; g: the level it runs at; drv: DRIVE 0..1 */
+typedef struct { bass303_t b; f32 cut, g, drv; uint8_t note, bent, dec_ext; } st303_t;    /* cut: CUTOFF as his pot, between its steps too; g: the level it runs at; drv: DRIVE 0..1 */
 _Static_assert(sizeof(st303_t) <= DR_STATE_BYTES, "303 state");
 
 const DrumAlgo b303_mark = {.name = "303", .gain = 1.0f};   /* (whose the track's state is) */
@@ -73,6 +73,20 @@ static __attribute__((noinline)) SMALL void b303_panel(int t, const f32 k[4], co
     f32 c = pot_of(0, k[0]);
     int i;
     for (i = 1; i < 8; i++) pot(b, KB[i].id, (int)(pot_of(i, i < 4 ? k[i] : a[i - 4]) + 0.5f));
+    /* Below K4 DECAY 22% (all 16 303 defaults sit >= 23%), extend filter decay smoothly down to 45 ms for snappy plucks;
+     * live-update unaccented env_c so turning DECAY reacts immediately while leaving defaults bit-identical. */
+    if (k[3] < 0.22f) {
+        f32 ms = 45.0f * c_exp2f(clampf(k[3], 0.0f, 0.22f) * (2.8845f / 0.22f));
+        b->decay_c = rc_coeff(ms, BASS303_SR);
+        s->dec_ext = 1;
+    } else if (s->dec_ext) {
+        s->dec_ext = 0;
+        bass303_set(b, BASS303_DECAY, (int)(pot_of(3, k[3]) + 0.5f));
+    }
+    if (!b->amp_acc && b->env_c != b->decay_c) {
+        b->env_c = b->decay_c;
+        env_tables(b);
+    }
     s->drv = a[3];
     pot(b, BASS303_WAVE, algo & 1);
     pot(b, BASS303_DRVTYPE, DRV[(algo >> 1) % 3]);
@@ -103,8 +117,11 @@ static void b303_open(int t, int ringing)
 static void b303_hit(int t, int note, int accent, int slide)
 {
     st303_t *s = (st303_t *)dr_state(t);
-    s->note = (uint8_t)note;
-    bass303_note_on(&s->b, note, accent, slide);
+    int bn = note - 12;
+    if (bn < 12) bn = 12;
+    if (bn > 127) bn = 127;
+    s->note = (uint8_t)bn;
+    bass303_note_on(&s->b, bn, accent, slide);
 }
 /* a silent 303 runs on, its oscillator and its envelopes, as in X0X */
 void b303_rest(int t, int n) { idle_advance(&((st303_t *)dr_state(t))->b, n); }

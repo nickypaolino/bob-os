@@ -223,13 +223,16 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     const uint8_t *b = (const uint8_t *)blob;
     uint8_t *d = (uint8_t *)&st;
     uint32_t magic = 0, n;
+    uint8_t ver;
     int i, j, a;
     if (!blob || size != (uint32_t)sizeof st)
         return -1;
     for (n = 0; n < 4u; n++)
         ((uint8_t *)&magic)[n] = b[n];
-    /* V08 Wave 2 (v13): refuse any state older than H1_VERSION (13) cleanly */
-    if (magic != H1_MAGIC || b[offsetof(H1State, version)] != H1_VERSION)
+    /* Accept current H1_VERSION (26) and migrate v25 (Build B/C1/C2) preserving user prefs while
+     * resetting stale pre-C3 bass strips/octaves; refuse older states cleanly. */
+    ver = b[offsetof(H1State, version)];
+    if (magic != H1_MAGIC || (ver != H1_VERSION && ver != 25u))
         return -1;
 
     defaults();
@@ -242,6 +245,12 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     }
     st.ninst = NINST;
     st.version = H1_VERSION;
+    if (ver == 25u) {
+        /* Migrate v25 -> v26: keep opt/rsv, midi_cfg, midi_g, glo; clear stale MOOG/bass defaults & OCT -2 */
+        st.octave = 0;
+        st.trk_ov_mask = 0u;
+        inst_default(MACH_BASS);
+    }
     if (st.inst >= NINST) st.inst = 0;
     if (st.active_trk >= NTRK) st.active_trk = 0;
     st.chromatic = st.chromatic ? 1u : 0u;
@@ -313,6 +322,14 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
             st.midi_g[1] |= MIDI_PORT_USB;
     }
     eng_init(0);
+    if (ver == 25u) {
+        /* Refresh INIT 1 strips & active track sound from freshly initialized Build C3 Pattern 0 */
+        int t;
+        for (t = 0; t < NTRK; t++)
+            st.trk[t] = seq_live_pat(0)->trk[t].strip;
+        st.inst = seq_live_pat(0)->trk[st.active_trk & 7u].inst;
+        st.ip[st.inst].algo = seq_live_pat(0)->trk[st.active_trk & 7u].algo;
+    }
     /* Sync loaded State v23 MIDI Out settings into live SeqChain (for standalone reboots w/ no Song) */
     {
         SeqChain *ch = seq_chain_work();

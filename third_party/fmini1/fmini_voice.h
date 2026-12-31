@@ -270,18 +270,20 @@ FMINI_HOT static void fmini_wave(uint32_t w, uint32_t *php, uint32_t inc, int32_
             ph += inc;
         }
         break;
+#if FMINI_ALL_WAVES || defined(FMINI_HAS_SINE)
+    case 6:                                             /* SIN: the sine table (bv_sine in SRAM), zero harmonics */
+        for (i = 0; i < n; i++) {
+            mix[i] = (mix[i] & keep) + mulq15(osc_sine(ph), g);
+            ph += inc;
+        }
+        break;
+#endif
 #if FMINI_ALL_WAVES
     case 4:
         for (i = 0; i < n; i++) {
             uint32_t q = ph + 0x55555555u;
             mix[i] = (mix[i] & keep) + mulq15((((int32_t)(ph >> 16) - 32768) - fm_blep(ph, d, lo, hi)
                             - (((int32_t)(q >> 16) - 32768) - fm_blep(q, d, lo, hi))) >> 1, g);
-            ph += inc;
-        }
-        break;
-    case 6:                                             /* SIN: the sine table (dsp.c), no harmonics to fold back */
-        for (i = 0; i < n; i++) {
-            mix[i] = (mix[i] & keep) + mulq15(osc_sine(ph), g);
             ph += inc;
         }
         break;

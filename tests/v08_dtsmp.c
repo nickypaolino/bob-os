@@ -375,7 +375,7 @@ int main(void)
                 seq_commit_pat(0);
                 ui_seq_set_trk(4);
                 eng_post_note(1, 52, 120, 0);
-                pk = render_peak_and_dc(mi == MACH_JUNO ? 345 : 18, &dc, &nans);     /* (pads and rises: 2 s) */
+                pk = render_peak_and_dc(mi == MACH_JUNO ? 345 : mi == MACH_BASS ? 48 : 18, &dc, &nans);     /* (pads: 2 s; -1/-2 oct basses: 278 ms for >=11 cycles) */
                 eng_post_note(0, 52, 0, 0);
                 render_peak_and_dc(8, 0, &nans);
                 m3_nans += nans;

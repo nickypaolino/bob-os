@@ -288,10 +288,10 @@ int main(int argc, char **argv)
         h1_init(44118);
         h1_button(H1_BTN_SEQ, 1); h1_button(H1_BTN_SEQ, 0);
         h1_button(H1_BTN_SEQ, 1); h1_button(H1_BTN_SEQ, 0); /* PATTERNS */
-        h1_key(WK[1], 1); h1_key(WK[1], 0);                 /* Pattern B (TECHNO/ACID: T5 OCT -2) */
+        h1_key(WK[1], 1); h1_key(WK[1], 0);                 /* Pattern B (TECHNO/ACID: T5 OCT -1) */
         h1_button(H1_BTN_HOME, 1); h1_button(H1_BTN_HOME, 0);
         h1_key(BK[4], 1); h1_key(BK[4], 0);                 /* T5 BASS */
-        CHECK(st.octave == -2, "Pattern B T5 BASS loads at -2 OCT (%d)", st.octave);
+        CHECK(st.octave == -1, "Pattern B T5 BASS loads at -1 OCT (%d)", st.octave);
         h1_key(BK[6], 1); h1_key(BK[6], 0);                 /* T7 melodic/stab track */
         CHECK(st.octave == 0 && (h1_button_leds() & (1u << H1_BTN_OCTDN)) == 0u,
               "Pattern B T7 stays clean at 0 OCT with OCT- LED off (%d)", st.octave);

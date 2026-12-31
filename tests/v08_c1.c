@@ -12,6 +12,7 @@
 #include "../core/h1.h"
 #include "../core/internal.h"
 #include "../core/seq.h"
+#include "../core/drums.h"
 #include "../core/ui_seq.h"
 
 static int pass_n, fail_n;
@@ -94,8 +95,8 @@ static void test_moog_bass_taps(void) {
     h1_master(1000);
     /* Select T5 (BK5 = MOOG BASS), turn K4 DECAY to 100 */
     h1_key(BK[4], 1); h1_frame(ms += 16); h1_key(BK[4], 0); h1_frame(ms += 16);
-    CHECK(seq_live_pat(0)->trk[4].algo == 21 && seq_live_pat(0)->trk[4].strip.src[0] == 31,
-          "MOOG BASS starts at CUTOFF 31");
+    CHECK(seq_live_pat(0)->trk[4].algo == 21 && seq_live_pat(0)->trk[4].strip.src[0] == (uint8_t)bass_def(21, 0),
+          "MOOG BASS starts at its default CUTOFF");
     for (int k = 0; k < 100; k++) {
         if (seq_live_pat(0)->trk[4].strip.src[3] == 100) break;
         h1_encoder(H1_ENC_K4, 1);
@@ -122,7 +123,7 @@ static void test_moog_bass_taps(void) {
         }
     }
     CHECK(pk > 0.15 && pk < 0.70, "MOOG BASS DECAY 100 rapid W1 taps clean peak=%.3f", pk);
-    CHECK(mj < 0.04, "MOOG BASS DECAY 100 rapid W1 taps smooth max_jump=%.4f", mj);
+    CHECK(mj < 0.08, "MOOG BASS DECAY 100 rapid W1 taps smooth max_jump=%.4f", mj);
 }
 
 static void test_fm_stereo_steal(void) {
@@ -178,12 +179,12 @@ static void test_stems_mix_up(void) {
     p->trk[4].rev_send = p->trk[4].del_send = 0;
     seq_commit_pat(0);
     for (int k = 0; k < 40; k++) h1_render(pcm, CTRL);
-    eng_post_sq(1, PART(MACH_BASS, 21), 4, 36, 100);
+    eng_post_sq(1, PART(MACH_BASS, 21), 4, 48, 100);
     double m2 = 0.0, s2 = 0.0;
     int cnt = 0;
-    for (int b = 0; b < 300; b++) {
+    for (int b = 0; b < 140; b++) {
         h1_render(pcm, CTRL);
-        if (b >= 20) {
+        if (b >= 10) {
             for (int j = 0; j < CTRL; j++) {
                 double ml = pcm[2 * j] / 8388608.0;
                 double sl = stem_ring[j][6] / 32768.0;

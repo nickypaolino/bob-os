@@ -445,9 +445,16 @@ SMALL void eng_load(int pct)
     load_s += ((f32)p - load_s) * ((cut || (p > 90 && load_s > ROOM_AT && load_over >= 3u)) ? 0.38f : 0.15f);
     if (load_rest) load_rest--;
     if (!load_rest && (cut || (load_s > SHED_AT && load_over >= 3u))) {
-        int n = 0, i, jn = 0, thin = 0, k = cut ? 2 : 1;
+        int n = 0, i, jn = 0, thin = 0, k = cut ? 2 : 1, j_hit = juno_pick();
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && !sq_drum_cut[i]) { n++; jn += PART_INST(voices[i].part) == MACH_JUNO; }
+        /* Conservative non-Juno vcap relief: when cushion is healthy (!cut) and JUNO is not being thinned,
+         * require stronger sustained overload (>88% for >=5 turns) and keep a healthy floor (>=10 voices)
+         * below severe sustained overload (>=92%), while H1_LOAD_CUT emergency shedding stays immediate. */
+        if (!cut && j_hit < 0) {
+            int vfloor = load_s >= 92.0f ? 2 : 10;
+            if (load_s <= 88.0f || load_over < 5u || n <= vfloor) return;
+        }
         while (k-- && n > 2) {
             if ((i = juno_pick()) >= 0) { jcap = --jn; thin = 1; }
             else if ((i = shed_pick()) >= 0) thin = 0;
@@ -458,7 +465,10 @@ SMALL void eng_load(int pct)
             sq_drum_cut[i] = 1u;                 /* (gone in a few ms, faded) */
             n--;
         }
-        if (!thin) vcap = iclamp(n, 2, NVOICE);
+        if (!thin) {
+            int vfloor = (cut || load_s >= 92.0f) ? 2 : 10;
+            vcap = iclamp(n, vfloor, NVOICE);
+        }
         load_over = 0u;
         load_rest = cut ? 3u : 8u;               /* (until those are gone and the average shows it) */
         load_t = 0u;
@@ -723,7 +733,7 @@ static f32 jk_s[JUNO_VSLOTS][7];
 static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int fresh)
 {
     static const uint8_t LK[7] = {0, 1, 2, SQLP_CUTOFF, SQLP_RESO, 0xFFu, 0}, AT[7] = {0, 1, 2, 4, 5, 6, 0};
-    const int js_i = juno_vslot(i);
+    const int js_i = H1_FAR(juno_vslot)(i);
     const Voice *v = &voices[i];
     const uint8_t *lk = voice_lk[i];
     const TrackRun *r = &trun[v->trk & 7];
@@ -941,7 +951,8 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
                     else { voices[i].gate = 0; voices[i].stage = 4; sq_drum_cut[i] = 1u; }
                 }
             ring = v && (v->trk & 7u) == (uint8_t)t && dr_same(beside ? DR_HAND : t, inst, sample);
-            cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
+            /* Retriggered hats always declick cleanly via convex crossfade instead of skipping declick */
+            cont = ring && inst != MACH_HATS && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
             /* Non-303 basses use Minimoog glide+retrigger on SLIDE>0; 303 & VOICE=LEGATO use legato slide */
             slide = fire_slide >= 0 ? fire_slide
                   : (v && v->gate && vmode == VMODE_MONO_LEGATO &&
@@ -1095,7 +1106,7 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
         v->serial = serial;
         v->idx = idx;
         v->flags = (uint8_t)(7u << VF_FTYPE_SHIFT);  /* uninitialized filter-type tag */
-        if (ring) {                              /* the same sound goes on: so does its filter */
+        if (ring && inst != MACH_HATS) {         /* the same sound goes on: so does its filter (hats reset SVF cleanly) */
             for (j = 0; j < 4; j++) v->flt_s[j] = keep[j];
             v->flt_g = keep[4]; v->flt_k = keep[5]; v->vlp[0] = keep[6]; v->vlp[1] = keep[7];
             v->flags = (uint8_t)(ft & (VF_FTYPE_MASK | VF_DJ_HP));
@@ -1105,6 +1116,7 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
     }
     v->last = was;
     if (!cont) vside_tail[v->idx] = was_side;
+    if (was != 0.0f && inst == MACH_HATS) v->flags2 |= VF2_HAT_XFADE;
     v->declick = (was != 0.0f || was_side != 0.0f) && !cont;
     v->part = (uint8_t)part;
     v->sample = (uint8_t)sample;
@@ -2502,15 +2514,28 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
         const int vs = eng_vside_slot[i];
         const int has_side = vs >= 0 && (v->flags2 & VF2_STEREO) != 0u;
         if (v->declick) {                        /* (the voice itself may have asked for it in this block) */
-            f32 s0 = vout[i][0] * m.e;
-            if (m.vk < 1.0f) {
-                f32 q = m.lp + (s0 - m.lp) * m.vk;
-                s0 = m.lp2 + (q - m.lp2) * m.vk;
-            }
-            v->tail = v->last - s0 * g0;
-            if (has_side) {
-                const f32 flt_att = vj_tab[i].flt_type <= FLT_LP4 ? sat(vj_tab[i].flt_cut * 1.15f) : 1.0f;
-                vside_tail[i] -= eng_vside[vs][0] * m.e * flt_att * g0;
+            if (v->flags2 & VF2_HAT_XFADE) {
+                /* 24-sample (0.54 ms) convex crossfade on rapid hat retriggers: exact sample-0 continuity, zero Nyquist overshoot */
+                const f32 inv_g = g0 > 1.0e-5f ? (1.0f / g0) : 0.0f;
+                const f32 old_v = v->last * inv_g;
+                int fn;
+                for (fn = 0; fn < 24; fn++) {
+                    const f32 w = (f32)fn * (1.0f / 24.0f);
+                    vout[i][fn] = old_v * (1.0f - w) + vout[i][fn] * w;
+                }
+                v->tail = 0.0f;
+                v->flags2 &= (uint8_t)~VF2_HAT_XFADE;
+            } else {
+                f32 s0 = vout[i][0] * m.e;
+                if (m.vk < 1.0f) {
+                    f32 q = m.lp + (s0 - m.lp) * m.vk;
+                    s0 = m.lp2 + (q - m.lp2) * m.vk;
+                }
+                v->tail = v->last - s0 * g0;
+                if (has_side) {
+                    const f32 flt_att = vj_tab[i].flt_type <= FLT_LP4 ? sat(vj_tab[i].flt_cut * 1.15f) : 1.0f;
+                    vside_tail[i] -= eng_vside[vs][0] * m.e * flt_att * g0;
+                }
             }
             v->declick = 0;
         }
@@ -2825,7 +2850,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready_src(int i, const Se
             const uint8_t *lk = voice_lk[i];
             if (bass_of(tr, v->sample) || (lk[0] <= 100u && lk[1] <= 100u && lk[2] <= 100u && lk[3] <= 100u))
                 bass_set(DR_PLACE(v), t, tr, vblk[i].k, lk, v->sample);
-        } else dr_drive(DR_PLACE(v), vj_tab[i].drive, (int)H1_FAR(drum_type)(tr, inst, v->sample));
+        } else H1_FAR(dr_drive)(DR_PLACE(v), vj_tab[i].drive, (int)H1_FAR(drum_type)(tr, inst, v->sample));
         vj_tab[i].drive = 0.0f;
     }
     if (inst == MACH_DT_SMP) {
