@@ -53,14 +53,14 @@ static const DrumAlgo CLAP[] = {
 static const DrumAlgo HATS[] = {
     {"909 CLOSED", DRS_X909, 4, 2, OWN, 0, 0, 0, 1.79f, {P7("TUNE", 0, 64), P7("DECAY", 2, 84), CUT, DRV}},
     {"909 OPEN", DRS_X909, 5, 2, OWN, 0, 0, 1, 1.15f, {P7("TUNE", 0, 64), P7("DECAY", 2, 97), CUT, DRV}},
-    {"808 CLOSED", DRS_X808, 4, 8, OWN | DRF_CONT, 0, 0, 0, 2.29f, {P7("TUNE", 1, 64), P7("DECAY", 2, 47), CUT, DRV}},
-    {"808 OPEN", DRS_X808, 5, 9, OWN | DRF_CONT, 0, 0, 1, 1.30f, {P7("TUNE", 1, 64), P7("DECAY", 2, 74), CUT, DRV}},
+    {"808 CLOSED", DRS_X808, 4, 8, DRF_SOFTDRV | DRF_CONT, 0, 0, 0, 2.29f, {P7("TUNE", 1, 64), P7("DECAY", 2, 47), CUT, DRV}},
+    {"808 OPEN", DRS_X808, 5, 9, DRF_SOFTDRV | DRF_CONT, 0, 0, 1, 1.30f, {P7("TUNE", 1, 64), P7("DECAY", 2, 74), CUT, DRV}},
     {"606 CLOSED", DRS_SLP, 4, 6, DRF_CONT, 0, 0, 0, 0.58f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
-    {"606 OPEN", DRS_SLP, 5, 5, DRF_CONT, 0, 0, 1, 1.21f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), PT("DIRT", 3, 0, 0, 112), DRV}},
+    {"606 OPEN", DRS_SLP, 5, 5, DRF_CONT | DRF_SOFTDRV, 2, 2, 1, 1.45f, {K("TUNE", 1, -12, 0, 12), {"DECAY", 2, -4, 1, 3, 68}, {"DIRT", 3, 0, 57, 112, 51}, DRV}},
     {"SQUARE", DRS_MUT, 4, 7, DRF_CONT, 0, 0, 0, 0.63f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
     {"RING MOD", DRS_MUT, 5, 10, DRF_CONT, 0, 0, 2, 0.47f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
     {"DIGI CLOSED", DRS_HORT, 8, 4, DRF_CONT, 0, 0, 0, 13.15f, {HTUNE(0), P7("DECAY", 1, 8), PT("HPF", 3, 0, 0, 115), PT("METAL", 5, 0, 0, 115)}},
-    {"DIGI OPEN", DRS_HORT, 9, 4, DRF_CONT, 0, 0, 1, 9.99f, {HTUNE(0), P7("DECAY", 1, 61), PT("GAP", 2, 30, 57, 99), PT("METAL", 5, 0, 0, 115)}},
+    {"DIGI OPEN", DRS_HORT, 9, 4, DRF_CONT, 0, 0, 1, 6.80f, {HTUNE(0), {"DECAY", 1, 0, 86, 127, 68}, {"GAP", 2, 0, 76, 127, 60}, {"METAL", 5, 0, 20, 115, 17}}},
     {"FM", DRS_HORT, 10, 4, DRF_CONT, 0, 0, 2, 21.92f, {HTUNE(-2), P7("DECAY", 1, 52), P7("MOD", 4, 3), P7("M FREQ", 5, 12)}},
     {"MODELLED", DRS_RAV, 1, 10, 0, 0, 0, 0, 0.43f, {P7("TUNE", 0, 64), P7("DECAY", 1, 40), P7("RING", 3, 64), P7("CLOSE", 7, 20)}},
 };
@@ -78,13 +78,13 @@ static const DrumAlgo CYMBAL[] = {
     {"SIZZLE", DRS_HORT, 20, 11, DRF_CONT, 0, 0, 4, 5.83f, {HTUNE(5), P7("DECAY", 1, 81), P7("HPF", 3, 119), P7("M FREQ", 5, 40)}},
 };
 static const DrumAlgo TOM[] = {
-    {"909", DRS_X909, 8, 5, 0, 32, 0, 0, 0.89f, {P7("TUNE", 0, 66), P7("DECAY", 2, 111), SIZE(200), P7("ATTACK", 1, 23)}},
-    {"808", DRS_X808, 7, 6, 0, 0, 0, 0, 3.39f, {P7("TUNE", 1, 64), PT("DECAY", 2, 37, 68, 127), SIZE(200), DRV}},
+    {"909", DRS_X909, 8, 5, 0, 32, 0, 0, 0.89f, {P7("TUNE", 0, 66), {"DECAY", 2, 0, 102, 127, 80}, {"SIZE", 200, 0, 0, 2, 25}, P7("ATTACK", 1, 64)}},
+    {"808", DRS_X808, 7, 6, 0, 55, 0, 0, 3.39f, {P7("TUNE", 1, 64), {"DECAY", 2, 37, 82, 127, 50}, {"SIZE", 200, 0, 0, 2, 25}, DRV}},
     {"606", DRS_SLP, 9, 5, 0, 0, 0, 0, 0.76f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), K("SIZE", 4, 0, 0, 1), P7("DIRT", 3, 0)}},
     {"DIGITAL", DRS_HORT, 13, 4, DRF_CONT, 0, 0, 7, 4.24f, {HTUNE(0), PT("DECAY", 1, 0, 48, 117), P7("RAMP", 2, 48), P7("R DEC", 3, 102)}},
     {"FM", DRS_HORT, 14, 5, DRF_CONT, 0, 0, 7, 0.52f, {HTUNE(12), PT("DECAY", 1, 0, 85, 110), P7("RAMP", 2, 62), P7("MOD", 4, 64)}},
     {"DRUM HEAD", DRS_HORT, 15, 13, DRF_CONT, 0, 0, 1, 1.90f, {HTUNE(0), P7("DECAY", 1, 60), PT("TONE", 2, 0, 64, 107), P7("BEND", 5, 30)}},
-    {"SHELL", DRS_RAV, 4, 7, 0, 0, 0, 1, 1.15f, {P7("TUNE", 0, 50), P7("DECAY", 1, 64), PT("HARD", 2, 10, 64, 82), P7("SIZE", 6, 64)}},
+    {"SHELL", DRS_RAV, 4, 7, 0, 0, 0, 1, 1.15f, {{"TUNE", 0, 0, 51, 127, 40}, {"DECAY", 1, 0, 0, 127, 0}, {"HARD", 2, 10, 46, 82, 50}, {"SIZE", 6, 0, 76, 127, 60}}},
     {"SIMMONS", DRS_FOMA, 1, 5, DRF_CORE0, 0, 0, 6, 0.85f, {P7("TUNE", 0, 64), P7("DECAY", 1, 64), P7("TONE", 2, 64), SIZE(4)}},
 };
 static const DrumAlgo PERC[] = {
@@ -264,6 +264,17 @@ SMALL void dr_note(Voice *v, const Blk *b)
 }
 
 /* DRIVE and TYPE as the panel has them, before every block (core 0) */
+SMALL void dr_live(int t, const Blk *b)
+{
+    DrumTrk *d = &dtrk[t];
+    const DrumAlgo *a = d->h.a;
+    int k;
+    if (!d->live || !a || a->src != DRS_X808 || (a->sub != 4u && a->sub != 5u)) return;
+    for (k = 0; k < 2; k++) {
+        const DrumKnob *q = &a->k[k];
+        if (!DR_ID_PAGE(q->id)) d->h.p[k] = dr_kmap(q, b->k[k]);
+    }
+}
 SMALL void dr_drive(int t, f32 drive, int type)
 {
     DrumTrk *d = &dtrk[t];

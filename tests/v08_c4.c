@@ -128,7 +128,7 @@ static void test_d1_bass_revert_and_v27_migration(void)
     int ver;
 
     h1_init(44118);
-    CHECK(st.version == 27u && H1_VERSION == 27u, "D1: H1_VERSION == 27 (got %u)", st.version);
+    CHECK(st.version == H1_VERSION && H1_VERSION >= 27u, "D1: H1_VERSION >= 27 (got %u)", st.version);
     CHECK(st.octave == 0, "D1: clean boot st.octave == 0 (got %d)", st.octave);
     t5 = &seq_live_pat(0)->trk[4];
     CHECK(t5->inst == MACH_BASS && t5->algo == 21u, "D1: INIT 1 T5 is MOOG BASS (inst=%u algo=%u)", t5->inst, t5->algo);
@@ -160,7 +160,7 @@ static void test_d1_bass_revert_and_v27_migration(void)
         CHECK(h1_state_load(&blob, (uint32_t)sizeof blob) == 0,
               "D1: v%d OBJ_STATE migrates cleanly into v27", ver);
         t5 = &seq_live_pat(0)->trk[4];
-        CHECK(st.version == 27u && st.octave == 0 && st.active_trk == 0u && st.trk_ov_mask == 0u,
+        CHECK(st.version == H1_VERSION && st.octave == 0 && st.active_trk == 0u && st.trk_ov_mask == 0u,
               "D1: v%d->v27 clears stale octave/active_trk/trk_ov_mask (ver=%u oct=%d trk=%u mask=%u)",
               ver, st.version, st.octave, st.active_trk, st.trk_ov_mask);
         CHECK(t5->strip.src[0] == (uint8_t)bass_def(21, 0) && t5->strip.amp[0] == 79u && t5->strip.amp[3] == 35u,

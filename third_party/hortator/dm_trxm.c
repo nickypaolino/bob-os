@@ -170,7 +170,8 @@ H1_RAM_DSP static void trxm_render(track_t *t, dvoice_t *v, int32_t *out, uint32
     {
         trxmf_t hpf = m->hp, lpf = m->lp, pkf = m->pk, tpf = m->tp;   /* (locals: out[] cannot alias them) */
         const int32_t pkg = m->pkg, ds = m->ds, ek = m->ek, osh = m->osh, vg = vel_gain(v), top = m->top;
-        const uint32_t nh = m->nh, d = m->d, dt = m->dt;
+        const uint32_t nh = m->nh, d = m->d;
+        uint32_t dt = m->dt;
         int32_t z = 0;
         for (i = 0; i < n; i++, tt++) {
             int32_t x = xb[i], y, bp, hp;
@@ -180,7 +181,20 @@ H1_RAM_DSP static void trxm_render(track_t *t, dvoice_t *v, int32_t *out, uint32
                 trxm_tick(&pkf, y, &bp, &z);
                 y += (int32_t)(((int64_t)bp * pkg) >> 29);
             }
-            if (tt < nh) {                              /* the hold: a ramp */
+            if (!top && osh == 38) {                    /* OHTRX: chic-dip-swell GAP envelope + clean DECAY tail */
+                if (tt < nh) {
+                    if (e > et) {
+                        e -= ds;
+                        if (e < et) e = et;
+                    }
+                } else if (dt && e < ek) {
+                    e += (int32_t)dt;
+                    if (e >= ek) { e = ek; dt = 0; }
+                } else {
+                    dt = 0;
+                    e -= trxm_fall(e, d);
+                }
+            } else if (tt < nh) {                       /* the hold: a ramp */
                 if (tt)
                     e -= ds;
             } else if (tt == nh)
@@ -195,9 +209,11 @@ H1_RAM_DSP static void trxm_render(track_t *t, dvoice_t *v, int32_t *out, uint32
                 z += (int32_t)(((int64_t)hp * et) >> osh);
             }
             z = mulq15(mulq15(clamp(z, -65535, 65535), vg), VOICE_FS);   /* dm_put */
+            if (osh == 38) z <<= 3;                     /* +18 dB clean post-VOICE_FS output recovery for OHTRX */
             out[i] += z;
         }
         v->last = z;
+        m->dt = dt;
         m->hp = hpf, m->lp = lpf, m->pk = pkf, m->tp = tpf;
     }
     v->t = tt;
@@ -231,14 +247,39 @@ static void trxh_trigger(track_t *t, dvoice_t *v, int open)
     m->top = 0;
     amp = trxm_q24(1 << 30, (135 * hpf - 100 * (127 - lpf)) * 6428 / 10000);   /* + 1.35 dB x HPF / 127,
                                                          * - 1 dB x (1 - LPF / 127) */
-    ek = (int32_t)(((int64_t)th * 2954951) >> 16);      /* th / 540 ms, Q30 */
-    m->nh = (th + 999u) / 1000u;
-    m->ek = amp - (int32_t)(((int64_t)amp * ek) >> 30);
-    m->e = amp;
-    m->ds = amp / 23814;                                /* 1 / 540 ms a sample */
-    m->d = (0xFFFFFFFFu / (tau + 8u)) << 4;             /* 1 - e ^ (-1 / tau) ~ 1 / (tau + 1/2), Q32 */
-    m->dt = 0;
-    m->et = 0;
+    if (open) {
+        /* Clean +12 dB internal headroom (osh=38: zero +-65535 hard clip) + audible GAP chic-dip-swell + DECAY tail */
+        uint32_t tau_oh = (uint32_t)trxm_q24(22579, dec * 212000 / 127);       /* DECAY: 32 ms .. 640 ms tau (Q4) */
+        int32_t body = amp - (amp >> 3);
+        m->osh = 38;
+        m->e = amp;
+        m->ek = body;
+        if (gap <= 2) {
+            m->nh = 0u;
+            m->et = body;
+            m->ds = 0;
+            m->dt = 0u;
+        } else {
+            uint32_t dip_n = 350u + (uint32_t)gap * 24u;                       /* 8 ms .. 77 ms audible gap window */
+            uint32_t swl_n = 500u + (uint32_t)gap * 14u;                       /* 11 ms .. 52 ms smooth open swell */
+            int32_t valley = (int32_t)(((int64_t)body * (130 - gap)) >> 8);    /* deep -10 dB (GAP=60) .. -30 dB (GAP=100) */
+            if (valley < (body >> 5)) valley = body >> 5;
+            m->nh = dip_n;
+            m->et = valley;
+            m->ds = (amp - valley) / 220 + 1;                                  /* crisp 5 ms initial chic transient */
+            m->dt = (uint32_t)((body - valley) / (int32_t)swl_n + 1);
+        }
+        m->d = (0xFFFFFFFFu / (tau_oh + 8u)) << 4;
+    } else {
+        ek = (int32_t)(((int64_t)th * 2954951) >> 16);  /* th / 540 ms, Q30 */
+        m->nh = (th + 999u) / 1000u;
+        m->ek = amp - (int32_t)(((int64_t)amp * ek) >> 30);
+        m->e = amp;
+        m->ds = amp / 23814;                            /* 1 / 540 ms a sample */
+        m->d = (0xFFFFFFFFu / (tau + 8u)) << 4;         /* 1 - e ^ (-1 / tau) ~ 1 / (tau + 1/2), Q32 */
+        m->dt = 0;
+        m->et = 0;
+    }
     m->eend = amp >> 14;                                /* -84 dB re the start: the end */
 }
 static void chtrx_trigger(track_t *t, dvoice_t *v) { trxh_trigger(t, v, 0); }

@@ -700,17 +700,22 @@ void app_frame(void)
     t0 = plat_ticks24();
     h1_frame(plat_ms());                                    /* (and most of the last frame goes out meanwhile) */
     t1 = plat_ticks24();
-    send_rest();                                            /* what is left of the last frame */
-    palette_sync();
-    h1_present_begin();                                     /* this frame, queued: it goes out during the next */
-    t2 = plat_ticks24();
-    sent.bytes += h1_present_bytes();
-    sent.rects += (uint32_t)h1_present_rects();
-    pf.frames++;
-    hud_frames++;
-    hud_draw += US(t1 - t0);
-    hud_send += US(t2 - t1);
-    hud_bytes += h1_present_bytes();
+    if (!h1_frame_throttled()) {
+        send_rest();                                        /* what is left of the last frame */
+        palette_sync();
+        h1_present_begin();                                 /* this frame, queued: it goes out during the next */
+        t2 = plat_ticks24();
+        sent.bytes += h1_present_bytes();
+        sent.rects += (uint32_t)h1_present_rects();
+        pf.frames++;
+        hud_frames++;
+        hud_draw += US(t1 - t0);
+        hud_send += US(t2 - t1);
+        hud_bytes += h1_present_bytes();
+    } else {
+        send_rest();
+        t2 = t1;
+    }
     if (plat_ms() - hud_ms >= 500u) {
         uint32_t fl = plat_lock(), hb = hud_blocks, ha = hud_au, hm = hud_am, ov = hud_ovr, hw = hud_wait, dms = plat_ms() - hud_ms;
         uint32_t fps, aavg, amax, nf = hud_frames ? hud_frames : 1u, sa[H1_NSTAGE], sm[H1_NSTAGE], k;

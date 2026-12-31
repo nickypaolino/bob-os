@@ -102,6 +102,7 @@ void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend);
 void bass_hit(int t, int note, int vel, int slide, int algo);
 void b303_rest(int t, int n);
 void dr_drive(int t, f32 drive, int type);                   /* the panel's DRIVE and TYPE, core 0, every block */
+void dr_live(int t, const Blk *b);                           /* live smooth TUNE/DECAY tracking on ringing hats, core 0 */
 int dr_core0(int inst, int algo);                            /* must stay on core 0 */
 int dr_core0_voice(int t, int inst, int algo);               /* includes live DIODE drive guard */
 int dr_cost(int inst, int algo);

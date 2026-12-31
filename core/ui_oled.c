@@ -27,6 +27,9 @@ static f32 anim_t, anim_last_t, spin_ph;
 static f32 hit_age = 1.0f;
 static uint8_t hit_fire_seen[SQ_NTRK];
 static uint8_t hit_init;
+/* Track B: Compact 64-byte parameter-hash static scope Y-curve cache (skips Flash trig/exp2fx on idle frames!) */
+static uint32_t scope_ckey;
+static uint8_t  scope_cy[60];
 
 static inline f32 tcos(f32 turns) { return tsin(turns + 0.25f); }
 
@@ -513,13 +516,24 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
             h = h * (0.25f + 0.75f * vu) * (0.68f + 0.32f * tsin(anim_t * 3.0f + (f32)i * 0.21f)) * (bh - 18.0f) - 3.0f;
             if (h > 1.5f) g_rect(bx + 6.0f + ub * (bw - 12.0f), flr - h, 4.5f, h, 0.24f);
         }
-        /* Razor-sharp antialiased g_line filter response curve */
-        for (i = 0; i <= 54; i++) {
-            f32 u = (f32)i * (1.0f / 54.0f);
-            f32 gx = bx + 6.0f + u * (bw - 12.0f);
-            f32 gy = flr - curve_303(u, cut_live, res) * (bh - 18.0f);
-            if (i > 0) g_line(px, py, gx, gy, 2.3f, 1.0f);
-            px = gx; py = gy;
+        /* Razor-sharp antialiased g_line filter response curve (cached when cut_live & res are steady) */
+        {
+            uint32_t ck = 0x10000000u | ((uint32_t)(int)(cut_live * 511.0f + 0.5f) << 10) |
+                          (uint32_t)(int)(res * 511.0f + 0.5f);
+            if (scope_ckey != ck) {
+                scope_ckey = ck;
+                for (i = 0; i <= 54; i++) {
+                    f32 u = (f32)i * (1.0f / 54.0f);
+                    scope_cy[i] = (uint8_t)iclamp((int)(curve_303(u, cut_live, res) * 240.0f + 0.5f), 0, 240);
+                }
+            }
+            for (i = 0; i <= 54; i++) {
+                f32 u = (f32)i * (1.0f / 54.0f);
+                f32 gx = bx + 6.0f + u * (bw - 12.0f);
+                f32 gy = flr - (f32)scope_cy[i] * ((bh - 18.0f) * (1.0f / 240.0f));
+                if (i > 0) g_line(px, py, gx, gy, 2.3f, 1.0f);
+                px = gx; py = gy;
+            }
         }
 
     } else if (inst == MACH_JUNO) {
@@ -1064,12 +1078,25 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
             }
         }
 
-        /* Blazing subpixel-antialiased g_line response curve (56 clean segments!) */
-        for (i = 0; i <= 56; i++) {
-            f32 u = (f32)i * (1.0f / 56.0f);
-            f32 gx = bx + 6.0f + u * (bw - 12.0f), gy = lerpf(flr, top_y, flt_curve(ftype, cut_live, res, u));
-            if (i > 0) g_line(px, py, gx, gy, 2.3f, intro);
-            px = gx; py = gy;
+        /* Blazing subpixel-antialiased g_line response curve (56 clean segments, cached when params are steady!) */
+        {
+            uint32_t ck = 0x20000000u | ((uint32_t)(ftype & 7) << 20) |
+                          ((uint32_t)(int)(cut_live * 511.0f + 0.5f) << 10) |
+                          (uint32_t)(int)(res * 511.0f + 0.5f);
+            if (scope_ckey != ck) {
+                scope_ckey = ck;
+                for (i = 0; i <= 56; i++) {
+                    f32 u = (f32)i * (1.0f / 56.0f);
+                    scope_cy[i] = (uint8_t)iclamp((int)(flt_curve(ftype, cut_live, res, u) * 240.0f + 0.5f), 0, 240);
+                }
+            }
+            for (i = 0; i <= 56; i++) {
+                f32 u = (f32)i * (1.0f / 56.0f);
+                f32 gx = bx + 6.0f + u * (bw - 12.0f);
+                f32 gy = lerpf(flr, top_y, (f32)scope_cy[i] * (1.0f / 240.0f));
+                if (i > 0) g_line(px, py, gx, gy, 2.3f, intro);
+                px = gx; py = gy;
+            }
         }
         return;
     }
@@ -1105,26 +1132,41 @@ SMALL void ui_draw_fltr_amp_canvas(const TrackStrip *ts, int tab, int sus, f32 i
             draw_amp_303(k, clampf((f32)ts->src[3] * 0.01f, 0.0f, 1.0f), xL, wIn, yTop, yBot, intro);
             goto meter;
         }
-        /* Soft shaded fill under curve (clean fast vertical fills under exact continuous math) */
-        for (i = 0; i < (int)wIn; i += 2) {
-            f32 x = xL + (f32)i, ev = 0.0f;
-            if (x <= aX) ev = (aX > xL + 0.5f) ? (x - xL) / (aX - xL) : 1.0f;
-            else if (x <= dX) {
-                if (is_inf) ev = 1.0f;
-                else {
-                    f32 ud = (x - aX) / maxf(1.0f, dX - aX);
-                    f32 em = (exp2fx(-ud * 6.0f) - 0.015625f) * (1.0f / 0.984375f);
-                    ev = susL + (1.0f - susL) * clampf(em, 0.0f, 1.0f);
+        /* Soft shaded fill under curve (cached 56-col exp2fx ADSR envelope when ATK/DEC/REL/SUS are steady!) */
+        {
+            int ncols = ((int)wIn + 3) / 4;
+            uint32_t ck = 0x30000000u | ((uint32_t)ts->amp[0] << 21) | ((uint32_t)ts->amp[1] << 14) |
+                          ((uint32_t)ts->amp[2] << 7) | (uint32_t)(sus >= 0 ? (sus & 127) : 127);
+            if (ncols > 58) ncols = 58;
+            if (scope_ckey != ck) {
+                int c;
+                scope_ckey = ck;
+                for (c = 0; c < ncols; c++) {
+                    f32 x = xL + (f32)(c * 4) + 1.0f, ev = 0.0f;
+                    if (x <= aX) ev = (aX > xL + 0.5f) ? (x - xL) / (aX - xL) : 1.0f;
+                    else if (x <= dX) {
+                        if (is_inf) ev = 1.0f;
+                        else {
+                            f32 ud = (x - aX) / maxf(1.0f, dX - aX);
+                            f32 em = (exp2fx(-ud * 6.0f) - 0.015625f) * (1.0f / 0.984375f);
+                            ev = susL + (1.0f - susL) * clampf(em, 0.0f, 1.0f);
+                        }
+                    } else if (x <= rX) {
+                        f32 ur = (x - dX) / maxf(1.0f, rX - dX);
+                        f32 em = (exp2fx(-ur * 6.4f) - 0.01184f) * (1.0f / 0.98816f);
+                        ev = susL * clampf(em, 0.0f, 1.0f);
+                    }
+                    scope_cy[c] = (uint8_t)iclamp((int)(ev * 240.0f + 0.5f), 0, 240);
                 }
-            } else if (x <= rX) {
-                f32 ur = (x - dX) / maxf(1.0f, rX - dX);
-                f32 em = (exp2fx(-ur * 6.4f) - 0.01184f) * (1.0f / 0.98816f);
-                ev = susL * clampf(em, 0.0f, 1.0f);
             }
-            if (ev > 0.01f) {
-                f32 y = lerpf(yBot, yTop, ev);
-                g_vspan((int)x, y + 1.0f, yBot, (0.14f + 0.08f * act_env) * intro);
-                g_vspan((int)x + 1, y + 1.0f, yBot, (0.14f + 0.08f * act_env) * intro);
+            for (i = 0; i < ncols; i++) {
+                if (scope_cy[i] > 2u) {
+                    int xi = (int)xL + i * 4, k;
+                    f32 y = lerpf(yBot, yTop, (f32)scope_cy[i] * (1.0f / 240.0f));
+                    f32 fa = (0.14f + 0.08f * act_env) * intro;
+                    for (k = 0; k < 4 && (f32)(xi + k) < xL + wIn; k++)
+                        g_vspan(xi + k, y + 1.0f, yBot, fa);
+                }
             }
         }
 
@@ -1183,21 +1225,31 @@ SMALL void ui_draw_lfo_canvas(const TrackStrip *ts, f32 lfo_ph, f32 lfo_val, f32
     g_rect(bx + 2.0f, cy, bw - 4.0f, 1.0f, 0.16f * intro);
     o_inv_pill(bx + bw - 50.0f, by + 5.0f, 45.0f, 16.0f, LMODE_NM[mode], 10.0f);
 
-    for (i = 0; i <= 54; i++) {
-        f32 p = (f32)i * (1.0f / 54.0f);
-        f32 v, gx, gy;
-        switch (wave) {
-        case 1: v = 4.0f * absf(p - 0.5f) - 1.0f; break;
-        case 2: v = 1.0f - 2.0f * p; break;
-        case 3: v = p < 0.5f ? 1.0f : -1.0f; break;
-        case 4: v = ((i / 7) & 1) ? 0.72f : -0.55f; break;
-        case 5: v = tsin(p) * 0.6f + tsin(p * 2.3f + 0.2f) * 0.35f; break;
-        default: v = tsin(p); break;
+    {
+        uint32_t ck = 0x40000000u | ((uint32_t)(wave & 7) << 12) | (uint32_t)(ts->lfo[2] & 255u);
+        f32 dep_s = (absf(depth) < 0.08f ? 0.32f : clampf(depth, -1.0f, 1.0f));
+        if (scope_ckey != ck) {
+            scope_ckey = ck;
+            for (i = 0; i <= 54; i++) {
+                f32 p = (f32)i * (1.0f / 54.0f), v;
+                switch (wave) {
+                case 1: v = 4.0f * absf(p - 0.5f) - 1.0f; break;
+                case 2: v = 1.0f - 2.0f * p; break;
+                case 3: v = p < 0.5f ? 1.0f : -1.0f; break;
+                case 4: v = ((i / 7) & 1) ? 0.72f : -0.55f; break;
+                case 5: v = tsin(p) * 0.6f + tsin(p * 2.3f + 0.2f) * 0.35f; break;
+                default: v = tsin(p); break;
+                }
+                scope_cy[i] = (uint8_t)iclamp((int)((0.5f - 0.5f * clampf(v * dep_s, -1.0f, 1.0f)) * 240.0f + 0.5f), 0, 240);
+            }
         }
-        gx = bx + 6.0f + p * (bw - 12.0f);
-        gy = cy - v * (bh * 0.38f) * (absf(depth) < 0.08f ? 0.32f : clampf(depth, -1.0f, 1.0f));
-        if (i > 0) g_line(px, py, gx, gy, 2.2f, intro);
-        px = gx; py = gy;
+        for (i = 0; i <= 54; i++) {
+            f32 p = (f32)i * (1.0f / 54.0f);
+            f32 gx = bx + 6.0f + p * (bw - 12.0f);
+            f32 gy = cy + ((f32)scope_cy[i] * (1.0f / 120.0f) - 1.0f) * (bh * 0.38f);
+            if (i > 0) g_line(px, py, gx, gy, 2.2f, intro);
+            px = gx; py = gy;
+        }
     }
     {
         f32 mp = clampf(lfo_ph, 0.0f, 1.0f);

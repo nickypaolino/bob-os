@@ -8,24 +8,23 @@
 
 static inline __attribute__((always_inline)) float fm106_tiny15(float s) { return s > -1.0e-15f && s < 1.0e-15f ? 0.0f : s; }
 
-/* fm106_hpf_process */
-static __attribute__((noinline)) FM106_RAM_FUNC void fm106_hpf_block(fm106_hpf_t *h, const int32_t *in, int32_t *out)
+/* fm106_hpf_process (continuous float domain: eliminates 1-bit >>6 tail quantization fizz!) */
+static __attribute__((noinline)) FM106_RAM_FUNC void fm106_hpf_block(fm106_hpf_t *h, const float *in, float *out)
 {
     uint32_t i;
     {
         float s = h->dc_state;
-        FM106_UNROLL
         for (i = 0; i < FM106_BLOCK; i++) {
-            const int32_t x = (in[i] * 3) >> 6;
-            s = s + ((float)x - s) * (837.0f / 16777216.0f);
-            out[i] = x - (int32_t)s;
+            const float x = in[i] * (3.0f / 64.0f);
+            s = s + (x - s) * (837.0f / 16777216.0f);
+            out[i] = x - s;
         }
         h->dc_state = fm106_tiny(s);
     }
     if (h->mode == 0) {
         float s1 = h->bb_s1, s2 = h->bb_s2;
         for (i = 0; i < FM106_BLOCK; i++) {
-            const float x = (float)out[i];
+            const float x = out[i];
             float d = (x - s1) * (70704.0f / 16777216.0f), lp = s1 + d, y;
             s1 = lp + d;
             y = lp + (x - lp) * (27019.0f / 32768.0f);
@@ -33,18 +32,17 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_hpf_block(fm106_hpf_t
             lp = s2 + d;
             s2 = lp + d;
             y = lp + (y - lp) * (2979.0f / 32768.0f);
-            out[i] = (int32_t)(x + y * (77000.0f / 32768.0f));
+            out[i] = x + y * (77000.0f / 32768.0f);
         }
         h->bb_s1 = fm106_tiny(s1);
         h->bb_s2 = fm106_tiny(s2);
     } else if (h->mode >= 2) {
         const float g = h->mode == 2 ? 277423.0f / 16777216.0f : 856006.0f / 16777216.0f;
         float s = h->hp_state;
-        FM106_UNROLL
         for (i = 0; i < FM106_BLOCK; i++) {
-            const float x = (float)out[i], d = (x - s) * g, lp = s + d;
+            const float x = out[i], d = (x - s) * g, lp = s + d;
             s = lp + d;
-            out[i] = (int32_t)(x - lp);
+            out[i] = x - lp;
         }
         h->hp_state = fm106_tiny(s);
     }
@@ -55,7 +53,6 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_bbd_block(fm106_bbd_f
 {
     float a = f->ic1, b = f->ic2;
     uint32_t i;
-    FM106_UNROLL
     for (i = 0; i < FM106_BLOCK; i++) {
         const float v3 = in[i] - b;
         const float v1 = 0.35198975f * a + 0.29074097f * v3;
@@ -92,7 +89,7 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_tap_block(const fm106
     }
 }
 
-/* one side's summer and line driver: to whole numbers */
+/* one side's summer and line driver: smooth continuous float */
 static __attribute__((noinline)) FM106_RAM_FUNC void fm106_sum_block(fm106_analog_stage_t *f, const float *dry, const float *wet, float *out)
 {
     float s = f->s;
@@ -101,43 +98,45 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_sum_block(fm106_analo
         const float x = dry[i] * (21209.0f / 32768.0f) + wet[i] * (30892.0f / 32768.0f);
         const float d = 0.749453f * (x - s), y = d + s;
         s = y + d;
-        out[i] = (float)fm106_soft_limit_f32(y);
+        out[i] = fm106_soft_limit_flt(y);
     }
-    f->s = fm106_tiny15(s);
+    f->s = fm106_tiny(s);
 }
 static __attribute__((noinline)) FM106_RAM_FUNC void fm106_line_block(fm106_analog_stage_t *f, const float *in, float *out)
 {
     float s = f->s;
     uint32_t i;
-    FM106_UNROLL
     for (i = 0; i < FM106_BLOCK; i++) {
         const float d = 0.749453f * (in[i] - s), y = d + s;
         s = y + d;
-        out[i] = (float)fm106_f2i_round(y);
+        out[i] = y;
     }
-    f->s = fm106_tiny15(s);
+    f->s = fm106_tiny(s);
 }
 
 /* the voices' sum -> left and right. The VCA level goes from v0 by dv a sample. mode: OFF, I or II */
-static __attribute__((noinline)) FM106_RAM_FUNC void fm106_bus_block(fm106_hpf_t *h, fm106_chorus_t *c, const int32_t *raw, float v0, float dv, float *l, float *r)
+static __attribute__((noinline)) FM106_RAM_FUNC void fm106_bus_block(fm106_hpf_t *h, fm106_chorus_t *c, const float *raw, float v0, float dv, float *l, float *r)
 {
-    int32_t x[FM106_BLOCK];
+    float x[FM106_BLOCK];
     float dry[FM106_BLOCK], wet[FM106_BLOCK];
     const uint32_t wr = c->wr_idx;
     uint32_t i;
     fm106_hpf_block(h, raw, x);
     for (i = 0; i < FM106_BLOCK; i++) {
-        dry[i] = (float)fm106_soft_limit((int32_t)((float)x[i] * v0));
+        dry[i] = fm106_soft_limit_flt(x[i] * v0);
         v0 += dv;
     }
     if (c->mode == FM106_CHORUS_OFF) {
-        const int same = c->line_l.s == c->line_r.s;
-        fm106_line_block(&c->line_l, dry, l);
-        if (same) {
-            c->line_r.s = c->line_l.s;
-            FM106_UNROLL
-            for (i = 0; i < FM106_BLOCK; i++) r[i] = l[i];
-        } else fm106_line_block(&c->line_r, dry, r);
+        float ds = c->line_l.s - c->line_r.s;
+        if (ds < 2.0f && ds > -2.0f) c->line_r.s = c->line_l.s;
+        {
+            const int same = c->line_l.s == c->line_r.s;
+            fm106_line_block(&c->line_l, dry, l);
+            if (same) {
+                c->line_r.s = c->line_l.s;
+                for (i = 0; i < FM106_BLOCK; i++) r[i] = l[i];
+            } else fm106_line_block(&c->line_r, dry, r);
+        }
     } else {
         const uint32_t inc = c->mode == FM106_CHORUS_I ? 50098u : 84114u;
         const float depth = c->mode == FM106_CHORUS_I ? 81.0f : 75.0f;
@@ -150,6 +149,11 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_bus_block(fm106_hpf_t
         c->lfo_ph += inc * FM106_BLOCK;
     }
     fm106_bbd_block(&c->filt_in, dry, wet);      /* (OFF too, so that the chorus can come in without a hole) */
-    for (i = 0; i < FM106_BLOCK; i++) c->buf[(wr + i) & FM106_CHORUS_MASK] = (int16_t)fm106_f2i_round(wet[i]);
+    for (i = 0; i < FM106_BLOCK; i++) {
+        float w = wet[i];
+        if (w > 32767.0f) w = 32767.0f;
+        else if (w < -32767.0f) w = -32767.0f;
+        c->buf[(wr + i) & FM106_CHORUS_MASK] = (int16_t)fm106_f2i_round(w);
+    }
     c->wr_idx = (wr + FM106_BLOCK) & FM106_CHORUS_MASK;
 }

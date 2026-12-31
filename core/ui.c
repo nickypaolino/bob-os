@@ -313,6 +313,9 @@ static f32 active_col_t = 0.0f;
 static f32 col_v[4], col_vv[4];
 static char toast_s[28];
 static f32 toast_t = 9.0f;
+static f32 toast_dur = 1.25f;
+static uint32_t ui_last_input_ms, last_draw_ms;
+static uint8_t ui_throttled, ui_input_dirty;
 static f32 vol_t = 9.0f;
 static int vol_seen = -1, glob_held = -1, master_raw = -1, edit_at = -1;
 enum { RING_GLOBAL = 1, RING_INST, RING_CUSTOM };
@@ -342,6 +345,7 @@ static int dirty, save_asked;
 static uint32_t dirty_ms;
 
 SMALL void h1_perf_set(const H1Perf *p) { perf = *p; }
+SMALL int h1_frame_throttled(void) { return (int)ui_throttled; }
 SMALL int ui_page(void) { return page; }
 SMALL int ui_reset_armed(void) { return page == PG_RESET && reset_pick != 0; }
 SMALL static void mark_dirty(void) { dirty = 1; dirty_ms = now; }
@@ -372,6 +376,8 @@ SMALL static void toast(const char *a, int num, int has_num, const char *b)
     if (has_num) d = put_i(d, num);
     if (b) put_s(d, b);
     toast_t = 0.0f;
+    toast_dur = (toast_s[0] == 'M' && toast_s[1] == 'O' && toast_s[2] == 'T') ? 2.05f : 1.25f;
+    ui_input_dirty = 1u;
 }
 
 static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f32 a)
@@ -564,12 +570,18 @@ static APART void seq_page(int btn)
     if (btn == H1_BTN_FX && page == PG_MFLT)  { page = PG_HOME; open_page(PG_ECHO); return; }
     if (btn == H1_BTN_FX) {
         ui_seq_open_side(0);
-        page = PG_HOME;
+        toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         return;
     }
     if (ui_seq_away() && btn == H1_BTN_GLO && is_glo_tab(page)) {
         int next = glo_tab_next(page);
-        page = PG_HOME;
+        toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         open_page(next);
         return;
     }
@@ -579,7 +591,10 @@ static APART void seq_page(int btn)
     }
     if (ui_seq_away() && btn == H1_BTN_ARP && page == PG_ARP) {
         ui_seq_return();
-        page = PG_HOME;
+        toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         return;
     }
     if (ui_seq_away() && btn == H1_BTN_LFO && page == PG_LFO) {
@@ -601,11 +616,17 @@ static APART void seq_page(int btn)
     }
     if (ui_seq_away() && page == pg) {
         ui_seq_return();
-        page = PG_HOME;
+        toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         return;
     }
     ui_seq_leave();
     sync_hand_from_track();
+    toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
     page = PG_HOME;
     open_page(pg);
 }
@@ -680,6 +701,8 @@ SMALL void h1_key(int key, int down)
 {
     int chrm;
     if (key < 0 || key >= H1_NKEYS) return;
+    ui_last_input_ms = now;
+    ui_input_dirty = 1u;
     eng_view_pat(ui_seq_pat());                  /* the keys play the pattern on the screen, stopped too */
     if (btn_held & (1u << H1_BTN_GLO)) {
         if (down) { btn_fired[H1_BTN_GLO] = 1; glo_tap(); return; }
@@ -900,6 +923,8 @@ SMALL void h1_master(int level)
     from = vol_seen;
     vol_seen = level;
     vol_t = 0.0f;
+    ui_last_input_ms = now;
+    ui_input_dirty = 1u;
     if (btn_held & (1u << H1_BTN_EDIT)) {
         if (glob_held < 0) glob_held = edit_at >= 0 ? edit_at : was;
         btn_fired[H1_BTN_EDIT] = 1;
@@ -987,6 +1012,8 @@ static APART void do_reset(int mode)
 SMALL void h1_button(int btn, int down)
 {
     if (btn < 0 || btn >= H1_NBTN) return;
+    ui_last_input_ms = now;
+    ui_input_dirty = 1u;
     if (!down) {
         int was = ui_seq_active();
         btn_held &= ~(1u << btn);
@@ -994,7 +1021,10 @@ SMALL void h1_button(int btn, int down)
             int r = ui_seq_button(btn, 0, btn_held);
             if (!was && ui_seq_active()) page = PG_HOME;
             if (r == 3) {                        /* after MASTER, SPACE */
-                page = PG_HOME;
+                toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
                 open_page(PG_SPACE);
             } else if (r == 2 && btn_fired[btn] == 4 &&
                        !(btn == H1_BTN_ARP && now - btn_ms[btn] > FILL_HOLD_MS)) {
@@ -1006,7 +1036,10 @@ SMALL void h1_button(int btn, int down)
             if (!seq_used && now - btn_ms[btn] < 380u && (btn_fired[btn] == 0 || btn_fired[btn] == 4)) {
                 if (ui_seq_mode() == UISQ_NONE) {
                     ui_seq_toggle();
-                    page = PG_HOME;
+                    toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
                 } else if (was && ui_seq_active()) {
                     int m = ui_seq_mode();
                     if (m == UISQ_TB3PO) {
@@ -1026,13 +1059,19 @@ SMALL void h1_button(int btn, int down)
         if (btn_fired[btn]) return;
         if (btn == H1_BTN_GLO) {
             int next = is_glo_tab(page) ? glo_tab_next(page) : PG_GLO;
-            page = PG_HOME;
+            toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
             open_page(next);
         }
         if (btn == H1_BTN_HOME) {
             if (page == PG_RESET) toast_t = 9.0f;
             if (page == PG_HOME && st.chromatic && st.keys[3] != 0) eng_post(EV_UNLATCH, 0);
-            page = PG_HOME;
+            toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         }
         if (btn == H1_BTN_SAVE) {
             if (page == PG_RESET && reset_pick == 3) {
@@ -1049,7 +1088,10 @@ SMALL void h1_button(int btn, int down)
                 dirty = save_asked = 1;
                 dirty_ms = now - 5000u;
                 ui_seq_open_songs(1);
-                page = PG_HOME;
+                toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
             }
         }
         if (btn == H1_BTN_EDIT) {
@@ -1059,7 +1101,10 @@ SMALL void h1_button(int btn, int down)
             }
             if (!btn_fired[H1_BTN_EDIT] && page != PG_HOME) {
                 if (ui_seq_away()) ui_seq_return();
-                page = PG_HOME;
+                toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
                 st.hud = 0;
                 mark_dirty();
             }
@@ -1111,7 +1156,10 @@ SMALL void h1_button(int btn, int down)
             ui_seq_toggle();
             if (ui_seq_mode() != UISQ_NONE) ui_seq_toggle();
         }
-        page = PG_HOME;
+        toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         btn_fired[btn] = 4;                      /* allows continued 700 ms hold to fire HUSH panic! */
         return;
     }
@@ -1125,7 +1173,10 @@ SMALL void h1_button(int btn, int down)
                 btn_fired[H1_BTN_SEQ] = 4;
             if (r == 5) {
                 sync_hand_from_track();
-                page = PG_HOME;
+                toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
                 open_page(PG_KEYS);
                 return;
             }
@@ -1144,14 +1195,23 @@ SMALL void h1_button(int btn, int down)
         if (page == PG_SPACE) { page = PG_HOME; open_page(PG_MFLT); break; }
         if (page == PG_MFLT)  { page = PG_HOME; open_page(PG_ECHO); break; }
         ui_seq_open_side(1);
-        page = PG_HOME;
+        toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         break;
     case H1_BTN_SEL:                             /* 2-Pill TRACKS | KEYS toggle (SEL 1st = TRACKS, 2nd = KEYS, 3rd = exit) */
         if (page == PG_KEYS) {
-            page = PG_HOME;
+            toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         } else {
             ui_seq_open_tracks(1);
-            page = PG_HOME;
+            toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
         }
         break;
     case H1_BTN_ENV:                             /* 2-Pill FLTR <-> AMP rotation (HOME exits) */
@@ -1199,7 +1259,7 @@ static void (*usb_fn)(int on);
 static int usb_host;
 SMALL void h1_usb_host_fn(void (*fn)(int on)) { usb_fn = fn; }
 SMALL int h1_usb_host(void) { return usb_host; }
-SMALL const char *h1_toast_now(void) { return toast_t < 1.25f ? toast_s : ""; }
+SMALL const char *h1_toast_now(void) { return toast_t < toast_dur ? toast_s : ""; }
 
 SMALL void h1_toast(const char *text)
 {
@@ -1215,6 +1275,8 @@ SMALL void h1_toast(const char *text)
     while (i > 0 && toast_s[i - 1] == ' ') i--;
     toast_s[i] = 0;
     toast_t = 0.0f;
+    toast_dur = (toast_s[0] == 'M' && toast_s[1] == 'O' && toast_s[2] == 'T') ? 2.05f : 1.25f;
+    ui_input_dirty = 1u;
 }
 
 static APART void holds(void)
@@ -1244,7 +1306,10 @@ static APART void holds(void)
         btn_fired[H1_BTN_SEQ] = 1;
         seq_used = 1;
         if (ui_seq_open_tb3po())
-            page = PG_HOME;
+            toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
+    page = PG_HOME;
     }
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
         btn_fired[H1_BTN_GLO] = 1;
@@ -1471,6 +1536,8 @@ SMALL static void chrm_to(int on)
 SMALL void h1_encoder(int enc, int d)
 {
     if (!d || enc < 0 || enc >= H1_NENC) return;
+    ui_last_input_ms = now;
+    ui_input_dirty = 1u;
     if (btn_held & (1u << H1_BTN_SEQ)) seq_used = 1;
     if (ui_seq_encoder(enc, d)) {
         if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
@@ -1678,6 +1745,8 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
 SMALL void h1_control_set(int enc, int v)
 {
     if (enc < 0 || enc >= H1_NENC) return;
+    ui_last_input_ms = now;
+    ui_input_dirty = 1u;
     if (ui_seq_control(enc, 0, 0, 0, 0, 0)) {
         ui_seq_control_set(enc, v);
         sync_hand_from_track();
@@ -1771,7 +1840,8 @@ SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 
 static SMALL void draw_toast(void)
 {
-    f32 a = 1.0f - smooth01((toast_t - 0.9f) / 0.35f);
+    f32 hold_s = maxf(0.9f, toast_dur - 0.35f);
+    f32 a = 1.0f - smooth01((toast_t - hold_s) / 0.35f);
     char gbuf[24];
     const char *txt = toast_s;
     if (a <= 0.01f || !txt[0]) {
@@ -1858,6 +1928,7 @@ static SMALL void draw_page(void)
     int is_scope = (page == PG_FLTR || page == PG_ENV || page == PG_LFO);
     int hi_col = active_col_t > 0.0f ? active_col : -1;
     f32 intro = ease_out(page_t / 0.22f);
+    f32 ctx_maxw = 108.0f;
 
     /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
     g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
@@ -1871,13 +1942,17 @@ static SMALL void draw_page(void)
     }
     if (ui_seq_rec() >= 2) {
         if (ui_seq_motion_rec()) {
-            g_disc(122.0f, 12.0f, 3.6f, 1.0f);
+            g_disc(116.0f, 12.0f, 3.4f, 1.0f);
+            ctx_maxw = 106.0f;
         } else {
-            g_ring(122.0f, 12.0f, 3.6f, 1.2f, 1.0f);
-            g_text(131.0f, 8.0f, "NO MOT", 7.5f, 1.15f, 0.90f, 0);
+            f32 nm_x = 115.0f;
+            g_ring(108.5f, 12.2f, 3.1f, 1.15f, 1.0f);
+            g_text(nm_x, 8.8f, "NO MOT", 6.8f, 1.05f, 0.92f, 0);
+            ctx_maxw = maxf(48.0f, 234.0f - (nm_x + g_text_w("NO MOT", 6.8f) + 6.0f));
         }
     }
     if (page == PG_MIDI && (ui_ble_passkey >= 0 || midi_sub == 2u)) {
+        f32 bw, sz;
         if (ui_ble_passkey >= 0) {
             int32_t pk = ui_ble_passkey % 1000000;
             int d;
@@ -1896,13 +1971,19 @@ static SMALL void draw_page(void)
         } else {
             put_s(buf, "BT OFF");
         }
-        g_text(234.0f, 8.0f, buf, 10.5f, 1.5f, (ui_ble_conn || ui_ble_passkey >= 0 ? 1.0f : 0.78f) * intro, 2);
+        bw = g_text_w(buf, 10.5f);
+        sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
+        g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, buf, sz, maxf(1.2f, sz * 0.14f),
+               (ui_ble_conn || ui_ble_passkey >= 0 ? 1.0f : 0.78f) * intro, 2);
     } else if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && page != PG_ECHO && !(page == PG_FX && eng_master_fx())) {
+        f32 bw, sz;
         p = put_s(buf, "T");
         p = put_i(p, (int)(st.active_trk & 7u) + 1);
         p = put_s(p, " ");
         put_s(p, page == PG_KEYS ? h1_algo_name(tr->inst, tr->algo) : insts[tr->inst]->name);
-        fit_text(182.0f, 6.5f, buf, 11.5f, 108.0f, 0.85f * intro);
+        bw = g_text_w(buf, 11.5f);
+        sz = (bw > ctx_maxw && bw > 0.1f) ? (11.5f * ctx_maxw / bw) : 11.5f;
+        g_text(234.0f, 6.5f + (11.5f - sz) * 0.5f, buf, sz, maxf(1.3f, sz * 0.13f), 0.85f * intro, 2);
     }
 
     /* Zone 2 Pill Tabs (y = 27..42) */
@@ -1910,9 +1991,12 @@ static SMALL void draw_page(void)
         if (eng_master_fx()) {
             char fx_hdr[16];
             int dirty_fx = ui_seq_pat_fx_dirty();
+            f32 bw, sz;
             put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
             fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
-            g_text(234.0f, 8.0f, fx_hdr, 10.5f, 1.50f, (dirty_fx ? 1.0f : 0.72f) * intro, 2);
+            bw = g_text_w(fx_hdr, 10.5f);
+            sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
+            g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, fx_hdr, sz, maxf(1.2f, sz * 0.14f), (dirty_fx ? 1.0f : 0.72f) * intro, 2);
         }
         ui_draw_pills(27.0f, FX_TABS, 3, 0);
     } else if (page == PG_ECHO || page == PG_SPACE || page == PG_MFLT) {
@@ -1922,16 +2006,23 @@ static SMALL void draw_page(void)
             uint8_t fr = (ec->fx_flags & ECHO_FLAG_FREE) != 0u;
             const char *eh = "W1-4 MODE";
             int hi_hdr = 0;
+            f32 bw, sz;
             if (em != ECHO_OFF) {
                 if (ec->echo_fb > 100u) { eh = "RE201 OSC"; hi_hdr = 1; }
                 else                    { eh = fr ? "RE201 FREE" : "RE201 SYNC"; }
             }
-            g_text(234.0f, 8.0f, eh, 10.5f, 1.5f, (hi_hdr ? 1.0f : (em ? 0.85f : 0.72f)) * intro, 2);
+            bw = g_text_w(eh, 10.5f);
+            sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
+            g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, eh, sz, maxf(1.2f, sz * 0.14f),
+                   (hi_hdr ? 1.0f : (em ? 0.85f : 0.72f)) * intro, 2);
         } else if (page == PG_MFLT) {
             const SeqChain *bc = seq_chain_live();
             const char *bh = bc->chorus_mode == 1u ? "CHORUS I" : bc->chorus_mode == 2u ? "CHORUS II"
                            : bc->chorus_mode == 3u ? "CH I+II" : "W1-8 TRK";
-            g_text(234.0f, 8.0f, bh, 10.5f, 1.5f, (bc->chorus_mode ? 1.0f : 0.72f) * intro, 2);
+            f32 bw = g_text_w(bh, 10.5f);
+            f32 sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
+            g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, bh, sz, maxf(1.2f, sz * 0.14f),
+                   (bc->chorus_mode ? 1.0f : 0.72f) * intro, 2);
         }
         ui_draw_pills(27.0f, SPACE_TABS, 5, page == PG_SPACE ? 2 : page == PG_MFLT ? 3 : 4);
     } else if (page == PG_FLTR || page == PG_ENV) {
@@ -2171,17 +2262,34 @@ SMALL void ui_frame(uint32_t now_ms)
 {
     f32 dt;
     int i;
-    if (now_ms < now)
+    if (now_ms < now) {
         for (i = 0; i < H1_NBTN; i++)
             if (btn_ms[i] > now_ms) btn_ms[i] = now_ms;
+        if (ui_last_input_ms > now_ms) ui_last_input_ms = now_ms;
+        if (last_draw_ms > now_ms) last_draw_ms = now_ms;
+    }
     now = now_ms;
+    holds();
+    eng_view_pat(ui_seq_pat());                  /* (for MIDI's notes, and what still sounds) */
+
+    /* Track B: Under high audio load (aud_avg >= 65%) with >= 250 ms control idle, throttle XIP OLED redraws
+     * from ~60 fps (16 ms) down to ~22.7 fps (44 ms). Any key/button/encoder immediately wakes back to 60 fps. */
+    if (perf.aud_avg >= 65u && frame_n > 1u && !ui_input_dirty &&
+        btn_held == 0u && !ui_seq_saving() &&
+        (uint32_t)(now_ms - ui_last_input_ms) >= 250u &&
+        (uint32_t)(now_ms - last_draw_ms) < 44u) {
+        ui_throttled = 1u;
+        return;
+    }
+    ui_throttled = 0u;
+    ui_input_dirty = 0u;
+    last_draw_ms = now_ms;
+
     dt = clampf((f32)(now - last_ms) * 0.001f, 0.001f, 0.05f);
     if (!frame_n) dt = 0.016f;
     last_ms = now;
     frame_n++;
     tsec += dt;
-    holds();
-    eng_view_pat(ui_seq_pat());                  /* (for MIDI's notes, and what still sounds) */
 
     eng_snapshot(&vis);
     /* Direct zero-lag 1:1 knob visual response (kills fast-sweep visual stutter completely!) */
@@ -2256,6 +2364,9 @@ SMALL void ui_init(void)
     master_raw = -1;
     ring_t = 9.0f;
     active_col_t = 0.0f;
+    toast_dur = 1.25f;
+    ui_last_input_ms = last_draw_ms = 0u;
+    ui_throttled = ui_input_dirty = 0u;
     page = PG_HOME;
     { int8_t o = st.octave; ui_trk_oct_pat(0); if (o) ui_trk_oct_set(o); }      /* (the saved octave is the selected track's) */
     ui_seq_init();
@@ -2298,6 +2409,7 @@ void h1_present_begin(void)
     int y = 0;
     rq_n = rq_i = 0;
     rq_bytes = 0;
+    if (ui_throttled && !force_full) return;
     while (y < FB_H) {
         uint32_t rm[20], all = row_tiles(y);
         int n = 0, y0 = y, t = 0;

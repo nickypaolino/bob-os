@@ -36,7 +36,7 @@ typedef struct {
     fm106_adsr_t adsr;
     float dc_post_osc;
     float dc_post_vcf;
-    int32_t vca_slew;           /* Q15 VCA RC slew filter state (tau = 687 us) */
+    float vca_slew;             /* Smooth float VCA RC slew filter state (tau = 687 us) */
     int32_t vcf_slew;           /* 14-bit VCF cutoff CV RC slew state (tau = 522 us) */
 } fm106_voice_t;
 
@@ -84,7 +84,7 @@ static void fm106_voice_on(fm106_voice_t *v, const fm106_panel_t *e, uint32_t no
 #if FM106_KR_OSC
         kr106_osc_reset(&v->kr, &v->dco);
 #endif
-        v->vca_slew = 0;
+        v->vca_slew = 0.0f;
     }
     if (!v->dco.saw_on && !v->dco.pulse_on && !v->dco.sub_on && v->dco.noise_level == 0 && e->vcf_resonance > 80) {
         if (v->vcf.z[0] == 0.0f && v->vcf.z[1] == 0.0f) v->vcf.z[0] = 50.0f * (1.0f / 32768.0f);
@@ -120,8 +120,9 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_env_block(fm106_voice
 {
     fm106_adsr_t *e = &v->adsr;
     uint32_t i = 0, acc = e->tick_accum;
-    int32_t slew = v->vca_slew;
-    const int32_t gate = v->gate ? 32767 : 0;
+    float slew = v->vca_slew;
+    const float gate = v->gate ? 32767.0f : 0.0f;
+    const float k_slew = 1064.0f * (1.0f / 32768.0f);
     while (i < FM106_BLOCK) {
         uint32_t k = (65535u - acc) / 351u, end;         /* the samples before the next tick */
         int32_t prev, diff;
@@ -139,30 +140,41 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_env_block(fm106_voice
             for (; i < end; i++) {
                 acc += 351u;
                 env[i] = (int16_t)(prev + ((diff * (int32_t)acc) >> 16));
-                slew += ((gate - slew) * 1064) >> 15;
-                amp[i] = (float)slew * vca_norm;
+                slew += (gate - slew) * k_slew;
+                amp[i] = slew * vca_norm;
             }
         } else if (diff == 0) {
-            const int32_t hw = FM106_VCA_HW[prev >> 6];
+            const uint32_t idx0 = (uint32_t)prev >> 6;
+            const uint32_t idx1 = idx0 < 255u ? idx0 + 1u : 255u;
+            const float h0 = (float)FM106_VCA_HW[idx0];
+            const float hw = h0 + ((float)FM106_VCA_HW[idx1] - h0) * ((float)((uint32_t)prev & 63u) * (1.0f / 64.0f));
             acc += 351u * (end - i);
             FM106_UNROLL
             for (; i < end; i++) {
                 env[i] = (int16_t)prev;
-                slew += ((hw - slew) * 1064) >> 15;
-                amp[i] = (float)slew * vca_norm;
+                slew += (hw - slew) * k_slew;
+                amp[i] = slew * vca_norm;
             }
         } else {
             FM106_UNROLL
             for (; i < end; i++) {
                 int32_t x;
+                uint32_t idx0, idx1;
+                float h0, hw;
                 acc += 351u;
                 x = prev + ((diff * (int32_t)acc) >> 16);
                 env[i] = (int16_t)x;
-                slew += (((int32_t)FM106_VCA_HW[x >> 6] - slew) * 1064) >> 15;
-                amp[i] = (float)slew * vca_norm;
+                idx0 = (uint32_t)x >> 6;
+                idx1 = idx0 < 255u ? idx0 + 1u : 255u;
+                h0 = (float)FM106_VCA_HW[idx0];
+                hw = h0 + ((float)FM106_VCA_HW[idx1] - h0) * ((float)((uint32_t)x & 63u) * (1.0f / 64.0f));
+                slew += (hw - slew) * k_slew;
+                amp[i] = slew * vca_norm;
             }
         }
     }
+    if (!v->gate && e->stage == FM106_ENV_IDLE && slew < 0.02f)
+        slew = 0.0f;
     e->tick_accum = acc;
     v->vca_slew = slew;
 }
@@ -463,9 +475,9 @@ static FM106_RAM_FUNC void fm106_render_voice(const fm106_panel_t *e, fm106_voic
         float s = v->dc_post_vcf;
         FM106_UNROLL
         for (i = 0; i < FM106_BLOCK; i++) {
-            const int32_t w = wave[i];
-            s = s + ((float)w - s) * (3800.0f / 16777216.0f);
-            sum[i] = (float)(int32_t)((float)(w - (int32_t)s) * amp[i]);
+            const float wf = (float)wave[i];
+            s = s + (wf - s) * (3800.0f / 16777216.0f);
+            sum[i] = (wf - s) * amp[i];
         }
         v->dc_post_vcf = fm106_tiny(s);
     }

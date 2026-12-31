@@ -70,6 +70,7 @@ uint32_t h1_present(h1_blit_fn blit);
  * inside the drawing, and fn sends a rectangle when the panel is ready for one. Empty the queue before
  * the next begin(). */
 void h1_present_begin(void);
+int h1_frame_throttled(void);                    /* 1 if last h1_frame() throttled OLED redraw under high audio load */
 int h1_present_next(int *x, int *y, int *w, int *h);   /* 0: the queue is empty */
 int h1_present_left(void);                       /* rectangles still queued */
 int h1_present_rects(void);                      /* rectangles the last begin() queued */

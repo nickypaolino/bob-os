@@ -118,7 +118,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 27u
+#define H1_VERSION 28u
 
 /* Per-track MIDI routing mode (bits [6:5] of midi_cfg[t]) */
 enum {

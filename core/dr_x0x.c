@@ -146,6 +146,25 @@ static int ren8(void *vst, const DrumHit *h, f32 *out, int n)
         st->dd = (uint8_t)pot; st->dt = h->type;
         shp_make(&st->shp, h->type, pot);
     }
+    if ((st->l == L_OH || st->l == L_CH) && st->u.hat.active) {
+        float tr = pot_value(st->s, D8P_TUNE, iclamp((int)(h->p[0] + 0.5f), 0, 127));
+        float ds = pot_value(st->s, D8P_DECAY, iclamp((int)(h->p[1] + 0.5f), 0, 127));
+        if (h->semi != 0.0f) tr *= d8_exp2_cr(h->semi / 12.0f);
+        bank_ratio(&st->bank, tr);
+        if (ds < 0.02f) ds = 0.02f;
+        if (st->u.hat.linear) {
+            int32_t mh = (int32_t)(0.30f * ds * SR);
+            float ms = 4.0f / (0.70f * ds * SR);
+            if (st->u.hat.lin_hold > mh) st->u.hat.lin_hold = mh;
+            if (st->u.hat.lin_step < ms) {
+                if (st->u.hat.ramp) {
+                    st->u.hat.lin_base = st->u.hat.lin_level;
+                    st->u.hat.lin_n = 0;
+                }
+                st->u.hat.lin_step = ms;
+            }
+        }
+    }
     if (st->s >= D8S_CB) bank_block(&st->bank, bus, pair, n);
 #define RUN8(v, call) for (i = 0; i < n && (v).active; i++) out[i] = call; m = (v).active; break
     switch (st->l) {

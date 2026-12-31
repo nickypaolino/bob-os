@@ -126,12 +126,15 @@ static void xt_render(track_t *t, dvoice_t *v, int32_t *out, uint32_t n)
         d = x->hp1 - x->hp1p;
         x->hp1p = x->hp1;
         x->hp2 = mulq16(x->hp2 + d, m->hs2);
-        y = (mulq15(mulq15(x->hp2 >> 8, vel_gain(v)), VOICE_FS) * m->gain) >> 8;
+        {
+            int32_t h_full = (int32_t)(((int64_t)x->hp2 * m->gain) >> 16);
+            y = mulq15(mulq15(h_full, vel_gain(v)), VOICE_FS);
+        }
         out[i] += y;
         v->last = y;
     }
     v->t = tt;
-    if (tt >= m->end && tt >= m->nb && x->e < (ENV_END << 7))
+    if (tt >= m->end && tt >= m->nb && x->e < (ENV_END << 7) && x->hp2 < 512 && x->hp2 > -512)
         dm_end(v);
 }
 

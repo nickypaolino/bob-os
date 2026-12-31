@@ -449,6 +449,8 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         svf_set(&v->f2, 2500.0f + rdec * 3000.0f, 0.8f);
         {
             float cx = pk_coef(0.0004f + hamr * 0.004f), cr = pk_coef(pk_dec(rdec, 0.03f, 0.5f)), cpn = pk_coef(0.04f);
+            float hs_in = (m == PM_PI_MT) ? (0.42f / (1.0f + p[1] * 1.4f)) : 0.9f;
+            float hs_out = (m == PM_PI_MT) ? (1.35f * (1.0f + p[1] * 0.35f)) : 0.7f;
             for (i = 0; i < n; i++) {
                 float x = 0.0f, y, bp;
                 if (v->exc > 0.0005f) {                  /* the mallet: a soft or hard burst */
@@ -462,7 +464,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
                     y += bp * rvol * v->nenv * (0.4f + fm_fabsf(v->my1[0]) * 2.0f);
                     v->nenv *= cr;
                 }
-                out[i] = sat(y * 0.9f) * 0.7f;
+                out[i] = sat(y * hs_in) * hs_out;
                 v->penv *= cpn;
                 v->t += RV_DT;
             }

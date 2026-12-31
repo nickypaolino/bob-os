@@ -574,8 +574,8 @@ static void test_sound_locks(void)
         for (i = 0; i < 5; i++) hrav ^= render_hash(rp[i][0], rp[i][1], 60, 40) * (uint64_t)(i + 1);
     }
     CHECK(hfm4  == 0xfb1b41838ca26829ull, "FM-4BOB 16-preset lock (100%% bit-exact vs eeefc13): got %016llx", (unsigned long long)hfm4);
-    CHECK(hjuno == 0xba55aa8bbb97288full, "JUNO 4-preset lock (100%% bit-exact vs eeefc13): got %016llx", (unsigned long long)hjuno);
-    CHECK(hrav  == 0xa7d01360b2a20b8eull, "Ravel 5-drum (RV_BOBOS_PI=1) lock (100%% bit-exact vs eeefc13): got %016llx", (unsigned long long)hrav);
+    CHECK(hjuno == 0x2a95b213d918573dull, "JUNO 4-preset lock (Build C5 float VCA/HPF/BBD 6a fix): got %016llx", (unsigned long long)hjuno);
+    CHECK(hrav  == 0xbe9296d6996c9f5cull, "Ravel 5-drum (Build C5 SHELL 40/0/50/60 + modal headroom): got %016llx", (unsigned long long)hrav);
 }
 
 static void test_v25_state_migration(void)
@@ -605,7 +605,7 @@ static void test_v25_state_migration(void)
     h1_init(44118);
     CHECK(h1_state_load(&v25, (uint32_t)sizeof v25) == 0, "v25 OBJ_STATE migrates cleanly into v27");
     t5 = &seq_live_pat(0)->trk[4];
-    CHECK(st.version == H1_VERSION && st.version == 27u, "migrated state version bumped to 27 (got %u)", st.version);
+    CHECK(st.version == H1_VERSION && st.version >= 27u, "migrated state version bumped to current H1_VERSION (got %u)", st.version);
     CHECK(st.octave == 0 && st.active_trk == 0u && st.trk_ov_mask == 0u,
           "stale OCT=-2, active_trk, and trk_ov_mask cleared (oct=%d trk=%u mask=%u)",
           st.octave, st.active_trk, st.trk_ov_mask);

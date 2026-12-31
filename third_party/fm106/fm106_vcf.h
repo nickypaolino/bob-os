@@ -34,16 +34,23 @@ static inline __attribute__((always_inline)) int32_t fm106_soft_limit(int32_t x)
 
 /* Rational analog soft limiter in single-precision float domain (maps to int32 range -32000..+32000):
  * Transparent linear pass-through up to |x| <= 24576.0f (-2.5 dBFS) */
-static inline __attribute__((always_inline)) int32_t fm106_soft_limit_f32(float x)
+static inline __attribute__((always_inline)) float fm106_soft_limit_flt(float x)
 {
     float ax = x < 0.0f ? -x : x;
     if (__builtin_expect(ax <= 24576.0f, 1)) {
-        return (int32_t)(x + (x >= 0.0f ? 0.5f : -0.5f));
+        return x;
     }
-    float ex = (ax - 24576.0f) * (1.0f / 32.0f);
-    float compressed = 24576.0f + (ex * 7424.0f) / (232.0f + ex);
-    int32_t c = (int32_t)(compressed + 0.5f);
-    return x < 0.0f ? -c : c;
+    {
+        float ex = (ax - 24576.0f) * (1.0f / 32.0f);
+        float compressed = 24576.0f + (ex * 7424.0f) / (232.0f + ex);
+        return x < 0.0f ? -compressed : compressed;
+    }
+}
+
+static inline __attribute__((always_inline)) int32_t fm106_soft_limit_f32(float x)
+{
+    float y = fm106_soft_limit_flt(x);
+    return (int32_t)(y + (y >= 0.0f ? 0.5f : -0.5f));
 }
 
 /* BA662 OTA Padé differential saturation in single-precision float:

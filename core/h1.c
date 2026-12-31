@@ -229,10 +229,10 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         return -1;
     for (n = 0; n < 4u; n++)
         ((uint8_t *)&magic)[n] = b[n];
-    /* Accept current H1_VERSION (27) and migrate v25 (Build B/C1/C2) or v26 (Build C3) preserving
-     * user prefs while flushing stale cached track/bass state and resetting octave; refuse older states cleanly. */
+    /* Accept current H1_VERSION (28) and migrate v25/v26/v27 preserving user prefs & MIDI settings
+     * (v25/v26 flush stale C3 bass/octave; v27 preserves locked basses while refreshing cached default HATS/TOM strips). */
     ver = b[offsetof(H1State, version)];
-    if (magic != H1_MAGIC || (ver != H1_VERSION && ver != 25u && ver != 26u))
+    if (magic != H1_MAGIC || (ver != H1_VERSION && ver != 25u && ver != 26u && ver != 27u))
         return -1;
 
     defaults();
@@ -246,11 +246,22 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     st.ninst = NINST;
     st.version = H1_VERSION;
     if (ver == 25u || ver == 26u) {
-        /* Migrate v25/v26 -> v27: keep opt/rsv, midi_cfg, midi_g, glo; flush stale cached bass & octave */
+        /* Migrate v25/v26 -> v28: keep opt/rsv, midi_cfg, midi_g, glo; flush stale cached bass & octave */
         st.active_trk = 0u;
         st.octave = 0;
         st.trk_ov_mask = 0u;
         inst_default(MACH_BASS);
+    } else if (ver == 27u) {
+        /* Migrate v27 -> v28: keep opt/rsv, midi_cfg, midi_g, glo, and locked basses untouched;
+         * refresh cached default drum params on HATS / TOM tracks so updated C5 defaults take effect cleanly. */
+        inst_default(MACH_HATS);
+        inst_default(MACH_TOM);
+        for (i = 0; i < NTRK; i++) {
+            uint8_t mi = (st.trk_ov_mask >> i & 1u) ? st.trk_ov_inst[i] : (i == 2 || i == 3 ? MACH_HATS : 0xFFu);
+            uint8_t al = (st.trk_ov_mask >> i & 1u) ? st.trk_ov_algo[i] : (uint8_t)(i == 3 ? 1u : 0u);
+            if (mi == MACH_HATS || mi == MACH_TOM)
+                strip_default(&st.trk[i], mi, al);
+        }
     }
     if (st.inst >= NINST) st.inst = 0;
     if (st.active_trk >= NTRK) st.active_trk = 0;

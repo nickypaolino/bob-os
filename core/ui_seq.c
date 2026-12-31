@@ -179,6 +179,22 @@ static uint8_t  act_seen[SQ_NTRK], act_ttl[SQ_NTRK];
 static uint8_t  orig_val[4];
 static uint8_t  fx_sync_pat = 0xFFu, fx_base_valid, fx_save_undo, fx_save_had;
 static uint8_t  fx_base[4], fx_song[4];
+static uint32_t unlock_ccw_mask, unlock_zero_mask;
+static uint8_t  unlock_trk = 0xFFu, unlock_step = 0xFFu;
+
+static void unlock_latch_reset(void)
+{
+    unlock_ccw_mask = unlock_zero_mask = 0u;
+    unlock_trk = unlock_step = 0xFFu;
+}
+static void unlock_latch_sync(uint8_t trk, uint8_t step)
+{
+    if (trk != unlock_trk || step != unlock_step) {
+        unlock_ccw_mask = unlock_zero_mask = 0u;
+        unlock_trk = trk;
+        unlock_step = step;
+    }
+}
 
 #define SQ_NHELD 8
 typedef struct SqHeld {
@@ -652,7 +668,8 @@ static void clear_track_motion(void)
 
 SMALL int ui_seq_step_held(void)
 {
-    return held_keys != 0u && hold_pat == ui_seq_pat() && hold_trk == (uint8_t)(st.active_trk & 7u);
+    uint8_t cur_t = (ui_seq_active() ? uisq.trk : st.active_trk) & 7u;
+    return held_keys != 0u && hold_pat == ui_seq_pat() && hold_trk == cur_t;
 }
 
 SMALL int ui_seq_hold_lock_val(uint8_t trk, uint8_t slot)
@@ -692,17 +709,25 @@ SMALL int ui_seq_hold_lock(int enc, uint8_t slot, int base_v, int lo, int hi, in
     const SeqTrack *tr;
     uint8_t lk = 0u;
     int has, cur, nv, wi_k, rc = 0;
+    uint32_t sbit;
     if (!ui_seq_step_held() || slot >= SQLP_COUNT || d == 0) return 0;
+    sbit = 1u << slot;
+    unlock_latch_sync(hold_trk, uisq.step);
     ep = seq_edit_pat(hold_pat);
     tr = &ep->trk[hold_trk];
     has = seq_lock_get(ep, hold_trk, uisq.step, slot, &lk);
-    cur = has ? (int)lk : base_v;
-    /* Build C4 5C: Universal < 0 CCW unlock across ALL pages (clears SQF_LOCK & empty lock-only steps!) */
+    if (d > 0) unlock_ccw_mask &= ~sbit;
+    else if (!has && (unlock_ccw_mask & sbit)) return 1;
+    cur = has ? (int)lk : ((d > 0 && (unlock_zero_mask & sbit)) ? lo : base_v);
+    unlock_zero_mask &= ~sbit;
+    /* Build C4/C5: Universal < 0 CCW unlock across ALL pages (clamps at unlocked '--', never wraps to 99!) */
     if (has && cur <= lo && d < 0) {
         for (wi_k = 0; wi_k < 16; wi_k++)
             if (held_keys >> wi_k & 1u)
                 seq_lock_del(ep, hold_trk, (uint8_t)(hold_page * 16u + (uint8_t)wi_k), slot);
         held_used |= held_keys;
+        unlock_ccw_mask |= sbit;
+        unlock_zero_mask |= sbit;
         seq_commit_pat(hold_pat);
         h1_state_touch();
         h1_toast("LOCK CLEARED");
@@ -971,10 +996,11 @@ static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cann
     seq_track_set_inst(ep, t, sp->inst, sp->algo);
     /* Reset strip defaults even when loading a preset onto the SAME machine (clears stale ATK/REL/LFO!) */
     strip_default(&tr->strip, sp->inst, sp->algo);
-    if (sp->inst != MACH_JUNO && sp->inst != MACH_SYNTH && sp->inst != MACH_STAB && sp->inst != MACH_FM) { /* (JUNO/SYNTH/STAB/FM presets carry full defaults via strip_default) */
-        for (k = 0; k < 4; k++) tr->strip.flt[k] = sp->flt[k];
+    if (sp->inst != MACH_JUNO && sp->inst != MACH_SYNTH && sp->inst != MACH_STAB && sp->inst != MACH_FM &&
+        !(sp->inst == MACH_BASS && sp->algo >= BASS_VOX0)) {
+        for (k = 0; k < 4; k++) if (sp->flt[k] <= 100u) tr->strip.flt[k] = sp->flt[k];
         sound_preset_src(sp, tr->strip.src, &tr->strip.amp[3]);
-        tr->strip.amp[1] = sp->amp_dec;
+        if (sp->amp_dec <= 100u) tr->strip.amp[1] = sp->amp_dec;
     }
     seq_record_trk_ov(ep, t);
     return 1;
@@ -1039,7 +1065,21 @@ static void live_roll_fire(uint32_t now_ms) { (void)now_ms; }
 /* ---- Screen Drawing (GRID / TRACKS / TB-3PO / TRIG / CHAIN / SIDE / SONG / POOL) ----- */
 static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
 {
-    draw_fit(6.0f, 5.0f, title, 14.5f, 112.0f, 1.0f, 0);
+    const int show_mot = (!fill_down && v->mode == UISQ_GRID && v->rec_mode == 2);
+    const int no_mot = show_mot && !live_motion;
+    const f32 nm_x = 117.5f;
+    f32 ctx_maxw = 104.0f;
+    draw_fit(6.0f, 5.0f, title, 14.5f, no_mot ? 100.0f : 112.0f, 1.0f, 0);
+    if (show_mot) {
+        if (live_motion) {
+            g_disc(122.5f, 12.0f, 3.4f, 1.0f);
+            ctx_maxw = 100.0f;
+        } else {
+            g_ring(111.0f, 12.2f, 3.1f, 1.15f, 1.0f);
+            g_text(nm_x, 8.8f, "NO MOT", 6.8f, 1.05f, 0.92f, 0);
+            ctx_maxw = maxf(48.0f, 234.0f - (nm_x + g_text_w("NO MOT", 6.8f) + 6.0f));
+        }
+    }
     if (fill_down) {
         g_rect(188.0f, 5.0f, 46.0f, 15.0f, 1.0f);
         g_mode(G_PAINT);
@@ -1051,15 +1091,7 @@ static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
         g_text(209.0f, 8.0f, "CHRM", 9.0f, 1.4f, 0.0f, 1);
         g_mode(G_MAX);
     } else if (ctx && ctx[0]) {
-        draw_fit(234.0f, 8.0f, ctx, 11.0f, v->mode == UISQ_GRID && v->rec_mode == 2 ? 98.0f : 104.0f, 0.85f, 2);   /* clean >=12px gap from T# FM-4BOB */
-    }
-    if (!fill_down && v->mode == UISQ_GRID && v->rec_mode == 2) {
-        if (live_motion) {
-            g_disc(126.0f, 12.0f, 3.6f, 1.0f);
-        } else {
-            g_ring(126.0f, 12.0f, 3.6f, 1.2f, 1.0f);
-            g_text(135.0f, 8.0f, "NO MOT", 7.5f, 1.15f, 0.90f, 0);
-        }
+        draw_fit(234.0f, 8.0f, ctx, 11.0f, ctx_maxw, 0.85f, 2);
     }
 }
 
@@ -1102,7 +1134,8 @@ static void draw_grid(const UiSeqView *v)
         p = u_puts(p, " ");
         u_puts(p, RETRIG_CRV_NM[roll_curve & 3u]);
         draw_tab_msg(rm);
-    } else if (!away && edit_down != 0 && v->hold_step == 0xFFu) {
+    } else if (!away && v->hold_step == 0xFFu &&
+               (edit_down == 2u || (edit_down == 1u && (uint32_t)(seq_now_ms - edit_down_ms) >= 180u))) {
         draw_tab_msg("LENGTH + SPEED");
     } else if (v->rec_mode == 2 && armed) {
         draw_tab_msg(opt[OPT_RECSTART] ? "PRESS PLAY TO REC" : "1ST NOTE STARTS REC");
@@ -1227,7 +1260,18 @@ static void draw_tracks(const UiSeqView *v)
     char s0[10], s1[10], s2[10], s3[10];
     int t;
     draw_header(v, "TRACKS", h1_algo_name(sel->inst, sel->algo));
-    { static const char *const SEL_TABS[2] = {"TRACKS", "KEYS"}; ui_draw_pills(27.0f, SEL_TABS, 2, 0); }
+    if (v->hold_step != 0xFFu) {
+        char nm[28], *p = u_puts(nm, "S");
+        if (v->hold_step + 1u < 10u) *p++ = '0';
+        p = u_puti(p, (int)v->hold_step + 1);
+        p = u_puts(p, " TRACK LOCK ");
+        p = u_puti(p, (int)seq_lock_used(pat));
+        u_puts(p, "/128");
+        draw_tab_msg(nm);
+    } else {
+        static const char *const SEL_TABS[2] = {"TRACKS", "KEYS"};
+        ui_draw_pills(27.0f, SEL_TABS, 2, 0);
+    }
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 5.0f + (f32)(t & 3) * 58.0f;
@@ -1246,19 +1290,25 @@ static void draw_tracks(const UiSeqView *v)
         if (act_ttl[t] > 0) g_disc(x + 27.0f, y + 8.0f, 2.8f, 1.0f);
     }
     {
-        int lv0 = ui_seq_hold_lock_val(v->trk, SQLP_LEVEL);
-        int lv1 = ui_seq_hold_lock_val(v->trk, SQLP_PAN);
-        int lv2 = ui_seq_hold_lock_val(v->trk, SQLP_SEND_RV);
-        int lv3 = ui_seq_hold_lock_val(v->trk, SQLP_SEND_EC);
-        if (lv0 < 0) lv0 = ui_seq_live_lock_val(v->trk, SQLP_LEVEL);
-        if (lv1 < 0) lv1 = ui_seq_live_lock_val(v->trk, SQLP_PAN);
-        if (lv2 < 0) lv2 = ui_seq_live_lock_val(v->trk, SQLP_SEND_RV);
-        if (lv3 < 0) lv3 = ui_seq_live_lock_val(v->trk, SQLP_SEND_EC);
+        int h0 = ui_seq_hold_lock_val(v->trk, SQLP_LEVEL);
+        int h1 = ui_seq_hold_lock_val(v->trk, SQLP_PAN);
+        int h2 = ui_seq_hold_lock_val(v->trk, SQLP_SEND_RV);
+        int h3 = ui_seq_hold_lock_val(v->trk, SQLP_SEND_EC);
+        int lv0 = h0 >= 0 ? h0 : ui_seq_live_lock_val(v->trk, SQLP_LEVEL);
+        int lv1 = h1 >= 0 ? h1 : ui_seq_live_lock_val(v->trk, SQLP_PAN);
+        int lv2 = h2 >= 0 ? h2 : ui_seq_live_lock_val(v->trk, SQLP_SEND_RV);
+        int lv3 = h3 >= 0 ? h3 : ui_seq_live_lock_val(v->trk, SQLP_SEND_EC);
         u_puti(s0, lv0 >= 0 ? lv0 : sel->level);
         u_puti(s1, lv1 >= 0 ? (lv1 - 50) : sel->pan);
         u_puti(s2, lv2 >= 0 ? lv2 : sel->rev_send);
         u_puti(s3, lv3 >= 0 ? lv3 : sel->del_send);
         draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "ECHO", s3);
+        if (v->hold_step != 0xFFu) {
+            if (h0 >= 0) draw_diamond(30.0f,  183.5f, 3.0f, 1.0f);
+            if (h1 >= 0) draw_diamond(90.0f,  183.5f, 3.0f, 1.0f);
+            if (h2 >= 0) draw_diamond(150.0f, 183.5f, 3.0f, 1.0f);
+            if (h3 >= 0) draw_diamond(210.0f, 183.5f, 3.0f, 1.0f);
+        }
     }
 }
 
@@ -2106,9 +2156,11 @@ SMALL void ui_seq_init(void)
     full_seen = seq_full_count();
     page_pin = was_playing = 0u;
     held_keys = held_fresh = held_used = 0;
+    unlock_latch_reset();
     rec_down = rec_clr_valid = rec_undo_armed = 0;
     live_motion = 1u;
     lock_bank = 0u;
+    unlock_latch_reset();
     live_chord_trk = live_chord_step = 0xFFu;
     live_chord_tick = 0u;
     for (i = 0; i < SQ_NTRK; i++) {
@@ -2136,6 +2188,7 @@ SMALL void ui_seq_enter_grid(void)
     away = 0;
     chromatic = (uisq.rec_mode == 2u && st.chromatic) ? 1u : 0u;
     held_keys = held_fresh = held_used = 0;
+    unlock_latch_reset();
     tracks_from_home = side_from_home = songs_from_home = pool_from_home = 0;
     pool_lock_arm = 0;
     page_pin = 0u;
@@ -2194,6 +2247,7 @@ SMALL int ui_seq_open_tb3po(void)
     uisq.mode = UISQ_TB3PO;
     away = 0;
     held_keys = held_fresh = held_used = 0;
+    unlock_latch_reset();
     clamp_seq_page();
     return 1;
 }
@@ -2208,6 +2262,10 @@ SMALL void ui_seq_open_tracks(int from_home)
         if (tracks_from_home) { uisq.mode = UISQ_NONE; tracks_from_home = 0; }
         else uisq.mode = UISQ_GRID;
         return;
+    }
+    if (held_keys != 0u) {
+        held_used |= held_keys;                  /* 10b: instant Hold-Step banner & safe release on SEL -> TRACKS */
+        st.active_trk = uisq.trk;
     }
     tracks_from_home = (uint8_t)(from_home && uisq.mode == UISQ_NONE);
     uisq.mode = UISQ_TRACKS;
@@ -2273,6 +2331,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         edit_down = 0;                           /* P0-4: always clear edit_down even if UISQ_NONE */
         if (uisq.mode == UISQ_NONE || away) return 0;
         if (ed == 1 && (uint32_t)(seq_now_ms - edit_down_ms) < 220u) {
+            unlock_latch_reset();
             if (uisq.mode == UISQ_GRID) { uisq.mode = UISQ_TRIG; uisq.trig_page = 0; lock_bank = 0u; }
             else if (uisq.mode == UISQ_TRIG && uisq.trig_page < 2u) { uisq.trig_page++; if (uisq.trig_page == 2u) lock_bank = 0u; }
             else if (uisq.mode == UISQ_TRIG) uisq.mode = UISQ_GRID;
@@ -2348,6 +2407,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
                 ui_seq_return();
                 return 1;
             }
+            if (away && held_keys != 0u) held_used |= held_keys;
             away = 0;
             tracks_from_home = 0;
             uisq.mode = UISQ_TRACKS;
@@ -2439,6 +2499,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         }
         if (uisq.mode == UISQ_TRIG && (uisq.trig_page % 3u) == 2u) {
             char lb[24], *lp;
+            unlock_latch_reset();
             lock_bank = (uint8_t)(((int)lock_bank + dir + NLOCK_BANKS) % NLOCK_BANKS);
             lp = u_puts(lb, "LOCKS "); lp = u_puti(lp, (int)lock_bank + 1);
             lp = u_puts(lp, "/6 "); u_puts(lp, LOCK_BANK_NM[lock_bank]);
@@ -2592,6 +2653,9 @@ SMALL static void select_track(uint8_t t)
 {
     const SeqTrack *ntr;
     ui_seq_set_trk(t);
+    st.active_trk = uisq.trk;
+    if (uisq.mode == UISQ_TRACKS && held_keys != 0u)
+        hold_trk = uisq.trk;
     ntr = &seq_live_pat(uisq.pat)->trk[uisq.trk];
     if (uisq.mode == UISQ_TB3PO && ntr->inst != MACH_BASS)
         uisq.mode = UISQ_GRID;
@@ -2606,7 +2670,7 @@ static void step_lost(int wi)
 {
     if (wi < 0 || !(held_keys >> wi & 1u)) return;
     held_keys &= (uint16_t)~(1u << wi);
-    if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; }
+    if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; unlock_latch_reset(); }
 }
 static void song_lost(int wi) { if (wi >= 0 && song_hold == wi) { song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f; } }
 SMALL void ui_seq_key_lost(int key)
@@ -2707,7 +2771,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         if (bi == 9) { bk10_down = 0; stop_live_roll(); }
         if (bi >= 0 && bi < SQ_NTRK && roll_trk == bi && !bk10_down) stop_live_roll();
         const int fx = wi < 4 && (btn_held & (1u << H1_BTN_FX)) != 0u;       /* (the punch-ins take it) */
-        if (uisq.mode != UISQ_GRID || away || fx) step_lost(wi);
+        if ((uisq.mode != UISQ_GRID && uisq.mode != UISQ_TRACKS) || away || fx) step_lost(wi);
         if (uisq.mode != UISQ_SONG || away || fx) song_lost(wi);
     }
 
@@ -2946,10 +3010,10 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     /* Key-up releases */
     if (!down && wi >= 0 && (held_keys >> wi & 1u)) {
         uint16_t bit = (uint16_t)(1u << wi);
-        if (held_here() && !((held_fresh | held_used) & bit) && (ms - held_ms[wi]) < STEP_TAP_MS)
+        if (uisq.mode == UISQ_GRID && held_here() && !((held_fresh | held_used) & bit) && (ms - held_ms[wi]) < STEP_TAP_MS)
             step_toggle((uint8_t)(hold_page * 16u + (uint8_t)wi));
         held_keys &= (uint16_t)~bit;
-        if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; }
+        if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; unlock_latch_reset(); }
         return 1;
     }
     if (!down && wi >= 0 && uisq.mode == UISQ_SONG && song_hold == wi) {
@@ -3611,32 +3675,54 @@ SMALL int ui_seq_encoder(int enc, int d)
             } else {
                 /* Tab 2 (LOCKS): all 24 per-track P-locks across 6 banks (Bank 0 = CUTOFF/RESO/DRIVE/DECAY) */
                 const uint8_t slot = LOCK_BANKS[lock_bank % NLOCK_BANKS][k];
+                const uint32_t sbit = 1u << slot;
                 const SeqTrack *tr_l = &ep->trk[uisq.trk];
                 uint8_t cur_v = 0u;
                 int has = seq_lock_get(ep, uisq.trk, uisq.step, slot, &cur_v);
                 int hi_v = lock_param_hi(tr_l, slot);
                 int is_en = lock_param_is_enum(tr_l, slot);
+                unlock_latch_sync(uisq.trk, uisq.step);
+                if (d > 0) unlock_ccw_mask &= ~sbit;
                 if (slot == SQLP_RETRIG) {
-                    int rcnt = has ? (int)(((cur_v >> 3) & 7u) + 1u) : 1;
-                    int rrate = has ? (int)(cur_v & 7u) : 4;
-                    int rcrv = has ? (int)((cur_v >> 6) & 3u) : (int)roll_curve;
-                    rcnt = iclamp(rcnt + d, 1, 8);
-                    if (rcnt <= 1) {
-                        if (has) { seq_lock_del(ep, uisq.trk, uisq.step, SQLP_RETRIG); h1_toast("LOCK CLEARED"); }
+                    if (!has && d < 0 && (unlock_ccw_mask & sbit)) {
+                        /* Clamped at unlocked '--' after < 0 CCW clear */
                     } else {
-                        int rc;
-                        ensure_step_note(ep, uisq.trk, uisq.step);
-                        rc = seq_lock_set(ep, uisq.trk, uisq.step, SQLP_RETRIG,
-                                          (uint8_t)((rcrv << 6) | ((rcnt - 1) << 3) | rrate));
-                        if (rc < 0) lock_full_toast(rc);
+                        int rcnt = has ? (int)(((cur_v >> 3) & 7u) + 1u) : 1;
+                        int rrate = has ? (int)(cur_v & 7u) : 4;
+                        int rcrv = has ? (int)((cur_v >> 6) & 3u) : (int)roll_curve;
+                        rcnt = iclamp(rcnt + d, 1, 8);
+                        if (rcnt <= 1) {
+                            if (has) {
+                                seq_lock_del(ep, uisq.trk, uisq.step, SQLP_RETRIG);
+                                unlock_ccw_mask |= sbit;
+                                h1_toast("LOCK CLEARED");
+                            }
+                        } else {
+                            int rc;
+                            ensure_step_note(ep, uisq.trk, uisq.step);
+                            rc = seq_lock_set(ep, uisq.trk, uisq.step, SQLP_RETRIG,
+                                              (uint8_t)((rcrv << 6) | ((rcnt - 1) << 3) | rrate));
+                            if (rc < 0) lock_full_toast(rc);
+                        }
                     }
+                } else if (!has && d < 0 && (unlock_ccw_mask & sbit)) {
+                    /* 9c: Stay clamped at unlocked '--' on continued CCW turns after clearing at 0! */
                 } else if (has && cur_v == 0u && d < 0) {
                     seq_lock_del(ep, uisq.trk, uisq.step, slot);
+                    unlock_ccw_mask |= sbit;
+                    unlock_zero_mask |= sbit;
                     h1_toast("LOCK CLEARED");
                 } else {
                     int base_v = lock_param_base(tr_l, uisq.trk, slot);
-                    int nv = (has ? (int)cur_v : base_v) + (is_en ? d : sd);
-                    int rc = seq_lock_set(ep, uisq.trk, uisq.step, slot, (uint8_t)iclamp(nv, 0, hi_v));
+                    int start_v = has ? (int)cur_v
+                                : ((d > 0 && (unlock_zero_mask & sbit)) ? 0
+                                : ((!is_en && d > 0 && base_v >= hi_v) ? (hi_v / 2) : base_v));
+                    int nv = (!has && !is_en && d > 0 && !(unlock_zero_mask & sbit) && base_v >= hi_v)
+                           ? start_v
+                           : (start_v + (is_en ? d : sd));
+                    int rc;
+                    unlock_zero_mask &= ~sbit;
+                    rc = seq_lock_set(ep, uisq.trk, uisq.step, slot, (uint8_t)iclamp(nv, 0, hi_v));
                     if (rc < 0) lock_full_toast(rc);
                 }
             }

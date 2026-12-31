@@ -776,7 +776,8 @@ static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int f
         H1_FAR(juno_strip)(&d, v->sample);
         juno_knobs(&x, &d);
     } else {
-        if (tr->inst != MACH_JUNO || tr->algo != v->sample) return;       /* the track has another sound now: ring on as it was */
+        if (tr->inst != MACH_JUNO) return;       /* another machine on its track: held note rings on cleanly */
+        if (tr->algo != v->sample) return;
         juno_knobs(&x, &tr->strip);
         for (k = 0; k < 3; k++) x.v[k] = r->src_s[k] * 100.0f;
         x.v[4] = r->cut_s * 100.0f;
@@ -832,6 +833,14 @@ f32 eng_voice_level(int i)
 H1_INL uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
 {
     return tr->inst == inst && tr->algo == algo ? tr->strip.amp[DR_AMP_TYPE] : dr_algo(inst, algo)->type;
+}
+H1_INL int is_mach_oh(int inst, int algo)
+{
+    return inst == MACH_HATS && (algo == 1 || algo == 3 || algo == 5 || algo == 9);
+}
+H1_INL int is_mach_ch(int inst, int algo)
+{
+    return inst == MACH_HATS && !is_mach_oh(inst, algo);
 }
 
 /* A bass's own panel: SRC K1..K4 as the voice has them, and the AMP page's four (ACCENT, ACCENT DECAY, SLIDE and DRIVE on
@@ -1151,6 +1160,19 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             }
         }
         if (best_r == 8 && juno) return;
+    }
+
+    /* Universal MACH_HATS Closed-Hat -> Open-Hat Choke Group:
+     * Any Closed Hat (step, live key/pad, DR_HAND, INIT kit, or BK9 Sound Pool lock) chokes any ringing
+     * Open Hat across all voices/tracks with a ~2.2 ms (96-sample) click-free linear micro-fade. */
+    if (is_mach_ch(inst, sample)) {
+        for (i = 0; i < NVOICE; i++)
+            if (&voices[i] != v && voices[i].stage &&
+                is_mach_oh(PART_INST(voices[i].part), voices[i].sample)) {
+                voices[i].gate = 0;
+                voices[i].stage = 4;
+                sq_drum_cut[i] = 2u;
+            }
     }
 
     /* a JUNO voice of this track & SAME patch goes on from where it is; a NEW patch starts fresh (no +18 dB stale ADSR/VCF blast!) */
@@ -1513,6 +1535,10 @@ static __attribute__((noinline)) SMALL void route(int note, int on, int vel, int
         if (!from_midi) live_midi_off(-1, (uint8_t)note);
         if (st.ip[cur_i].arp[0] == 0) return;
     }
+    if (on) {
+        int t_cl = (int)(st.active_trk & 7u), k_cl;
+        for (k_cl = 0; k_cl < SQLP_COUNT; k_cl++) trk_lk[t_cl][k_cl] = 0xFFu;
+    }
     if (st.ip[cur_i].arp[0] == 0) {
         int t = (int)(st.active_trk & 7u);
         uint8_t cfg = seq_chain_live()->midi_cfg[t];
@@ -1800,6 +1826,12 @@ static SMALL void panic(int from_midi)
     fx_chorus_panic();
     fx_echo_panic();
     fm_panic();
+    {
+        int t_k, s_k;
+        for (t_k = 0; t_k < NTRK; t_k++)
+            for (s_k = 0; s_k < SQLP_COUNT; s_k++)
+                trk_lk[t_k][s_k] = 0xFFu;
+    }
 }
 
 SMALL void eng_master_open(int on)
@@ -2267,8 +2299,10 @@ H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
         v->flt_g = 0.0f;
     }
 
-    if (ftype == FLT_LP2 && cut_n >= 0.995f && reso <= 0.01f && v->flt_g <= 0.0f)
+    if (ftype == FLT_LP2 && cut_n >= 0.995f && reso <= 0.01f && v->flt_g <= 0.0f) {
         need_flt = 0;
+        if (n > 0) { v->flt_s[0] = 0.0f; v->flt_s[1] = buf[n - 1]; }
+    }
 
     if (need_flt) {
         Svf f;
@@ -2436,9 +2470,13 @@ static H1_RAM_DSP void voice_block(int i)
             }
             break;
         default:
-            v->env -= v->env * (sq_drum_cut[i] ? maxf(j->kr, 0.55f) : (fast_rel ? maxf(j->kr, 0.085f) : j->kr)) + 0.00002f;
-            if (v->env <= (fast_rel ? 0.002f : 0.0003f))
-                v->env = 0.0f;
+            if (sq_drum_cut[i] == 2u) {
+                v->env = maxf(0.0f, v->env - 0.34f);
+            } else {
+                v->env -= v->env * (sq_drum_cut[i] ? maxf(j->kr, 0.55f) : (fast_rel ? maxf(j->kr, 0.085f) : j->kr)) + 0.00002f;
+                if (v->env <= (fast_rel ? 0.002f : 0.0003f))
+                    v->env = 0.0f;
+            }
             break;
         }
     }
@@ -2931,6 +2969,7 @@ static __attribute__((noinline)) SMALL void voice_ready_src(int i, const SeqTrac
                 bass_set(DR_PLACE(v), t, tr, vblk[i].k, lk, v->sample);
         } else {
             int dt_v = voice_lk[i][SQLP_DTYPE] <= 6u ? (int)voice_lk[i][SQLP_DTYPE] : (int)drum_type(tr, inst, v->sample);
+            dr_live(DR_PLACE(v), &vblk[i]);
             dr_drive(DR_PLACE(v), vj_tab[i].drive, dt_v);
         }
         vj_tab[i].drive = 0.0f;
@@ -3136,6 +3175,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, int sc_duck, f
     if (v->stage == 4 && v->env <= 0.0f) {
         if (inst == MACH_SYNTH) H1_FAR(syn_leave)(i);
         if (inst == MACH_FM) H1_FAR(fm_leave)(i);
+        if (TRK_OWN(inst)) dr_ended_hot(v);
         if (eng_vside_slot[i] >= 0) eng_vside_slot[i] = -1;
         v->stage = 0;
         v->last = v->tail = v->vlp[0] = v->vlp[1] = 0.0f;
@@ -3329,7 +3369,8 @@ static void block_syn_fx_prep(const SeqPat *tp, f32 bpm, int *rv_cost, int *ch_c
         int any_ch = 0;
         ch_mask = chl_c->chorus_mask;
         for (i = 0; i < NTRK; i++) {
-            const f32 to = (trk_lk[i][SQLP_CHORUS] <= 1u)
+            const int use_lk_ch = (tp->trk[i].inst != MACH_JUNO) && (trk_lk[i][SQLP_CHORUS] <= 1u);
+            const f32 to = use_lk_ch
                                ? (trk_lk[i][SQLP_CHORUS] ? 1.0f : 0.0f)
                                : ((base_open && ((ch_mask >> i) & 1u)) ? 1.0f : 0.0f);
             ch_g0[i] = ch_g1[i];
