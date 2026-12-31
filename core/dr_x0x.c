@@ -180,90 +180,135 @@ static int ren8(void *vst, const DrumHit *h, f32 *out, int n)
 }
 const DrumSrc dr_x808 = {hit8, ren8, sizeof(st8_t)};
 
-/* Post-gain zero-fizz drum saturation stage (100% pure-float H1_RAM_DSP, 0 Flash reads on Core 2):
- * Level-gated drive preserves clean unity gain on quiet decaying tails (eliminating +14 dB tail noise/fizz)
- * while adding warm punchy harmonic saturation on transients; DRF_SOFTDRV (TOM/PERC) adds warm post-LPF. */
+/* Post-gain zero-fizz, click-free drum saturation stage (100% pure-float H1_RAM_DSP, 0 Flash reads on Core 2):
+ * Interpolates continuous float drive per sample across each block and uses a C1 smoothstep zero-origin wet blend
+ * across all 7 types (0..6, including CRUSH) so sweeping DRIVE 0<->100 has zero block-edge staircase or 0<->1 step. */
+static void shp_make_f(d8_shp_t *p, int type, f32 drv)
+{
+    static const float k_mk_exp[7] = {0.0f, 0.6f, 0.42f, 0.65f, 0.45f, 0.5f, 0.0f};
+    p->drive = 10.0f * clampf(drv, 0.0f, 1.0f);
+    p->k = 1.0f + p->drive;
+    p->mk = type >= 1 && type <= 5 ? 1.0f / d8_pow(p->k, k_mk_exp[type]) : 1.0f;
+    p->dn = p->drive >= 1.0e-3f ? 0.5f / fm_tanhf(0.5f * p->drive) : 1.0f;
+    p->bm = x8_clampf((p->k - 0.85f) / 1.15f, 0.0f, 1.0f);
+    p->steps = 1.5f + 9.0f / p->k;
+    p->hold = p->k < 1.0f ? 1.0f : 1.0f + (p->k - 1.0f) * 1.7f;
+}
 SMALL void dr_shape_prep(DrumTrk *d, int type, f32 drive)
 {
     d8_shp_t *p = (d8_shp_t *)(void *)d->shp;
-    int pot = drive_pot(drive);
+    f32 dr = clampf(drive, 0.0f, 1.0f);
+    int pot = drive_pot(dr);
     uint8_t tag = (uint8_t)(type + 1);
     _Static_assert(sizeof(d8_shp_t) == sizeof d->shp, "d8_shp_t");
-    if (!pot) { d->shp_d = 0u; d->shp_t = 0u; d->crush[0] = d->crush[1] = 0.0f; return; }
-    if (pot != d->shp_d || tag != d->shp_t) {
-        if (tag != d->shp_t) d->crush[0] = d->crush[1] = 0.0f;
-        d->shp_d = (uint8_t)pot; d->shp_t = tag;
-        shp_make(p, type, pot);
+    if (dr <= 1.0e-5f) {
+        d->shp_d = 0u; d->shp_t = 0u;
+        d->crush[0] = d->crush[1] = 0.0f;
+        p->drive = 0.0f; p->k = 1.0f; p->mk = 1.0f;
+        return;
+    }
+    if (pot != d->shp_d || tag != d->shp_t || absf(dr * 10.0f - p->drive) > 1.0e-4f) {
+        if (tag != d->shp_t) {
+            d->crush[0] = d->crush[1] = 0.0f;
+            d->mk_prev = 0.0f;                   /* signal fresh mk init on type change */
+        }
+        d->shp_d = (uint8_t)(pot ? pot : 1);
+        d->shp_t = tag;
+        shp_make_f(p, type, dr);
+        if (d->mk_prev <= 0.0f) d->mk_prev = p->mk;
     }
 }
 __attribute__((noinline)) SMALL H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int type, f32 *buf, int n)
 {
     const d8_shp_t *p = (const d8_shp_t *)(const void *)d->shp;
     const int soft = (d->h.flags & DRF_SOFTDRV) != 0u;
-    const f32 drv_n = (f32)d->shp_d * (1.0f / 127.0f);
-    const f32 lpk = 0.52f - 0.22f * drv_n;       /* ~6.0 kHz -> ~3.1 kHz warm LPF on added TOM/PERC harmonics */
+    const f32 inv_n = n > 0 ? (1.0f / (f32)n) : 0.0f;
+    f32 dr = clampf(d->drv_prev, 0.0f, 1.0f);
+    const f32 dr1 = clampf(d->h.drive, 0.0f, 1.0f);
+    const f32 ddr = (dr1 - dr) * inv_n;
+    const f32 mk1 = dr1 > 1.0e-5f ? (p->mk > 0.0f ? p->mk : 1.0f) : 1.0f;
+    f32 mk = d->mk_prev > 0.0f ? d->mk_prev : mk1;
+    const f32 dmk = (mk1 - mk) * inv_n;
     f32 lp = d->crush[0];
     int i;
-    if (!d->shp_d) return;
+    if (dr <= 1.0e-5f && dr1 <= 1.0e-5f && (!soft || absf(lp) <= 1.0e-6f)) {
+        d->drv_prev = 0.0f; d->mk_prev = 1.0f;
+        return;
+    }
     for (i = 0; i < n; i++) {
+        dr += ddr;
+        mk += dmk;
         f32 x = buf[i], a = absf(x), y, v, u;
+        f32 dr_c = dr > 0.0f ? dr : 0.0f;
+        f32 pdrv = 10.0f * dr_c;
+        f32 pk = 1.0f + pdrv;
+        /* C1 smoothstep zero-origin wet envelope over DRIVE 0..8: exact identity y==x at drv=0 for all 7 types */
+        f32 wu = minf(dr_c * 12.5f, 1.0f);
+        f32 w = wu * wu * (3.0f - 2.0f * wu);
         /* Smooth quadratic level gate: ~0.0 dB on quiet decaying tails (|x| < 0.08), full punch on body/attack */
         f32 gu = minf(a * (soft ? 2.4f : 4.2f), 1.0f);
-        f32 lvl = gu * gu;
+        f32 lvl = gu * gu * w;
         int k;
         switch (type) {
         case 0: {                                /* DIODE: warm level-gated asymmetric saturation, zero tail fizz */
-            f32 gd = 1.0f + p->drive * 0.48f * lvl;
-            y = tanh_fast(x * gd + 0.05f * drv_n * x * x) * (1.0f + 0.16f * drv_n * lvl);
+            f32 gd = 1.0f + pdrv * 0.48f * lvl;
+            y = tanh_fast(x * gd + 0.05f * dr_c * x * x) * (1.0f + 0.16f * dr_c * lvl);
+            y = x + (y - x) * w;
             break;
         }
         case 1:
-            v = x * p->k;
+            v = x * pk;
             if (v > 1.0f) v = 1.0f;
             if (v < -1.0f) v = -1.0f;
-            y = x + (v * p->mk - x) * lvl;
+            y = x + (v * mk - x) * lvl;
             break;
         case 2:
-            u = x * p->k + 0.08f * p->k * x * x;
-            v = (0.35f * x + 0.8775f * (u / (1.0f + absf(u)))) * p->mk;
+            u = x * pk + 0.08f * pk * x * x;
+            v = (0.35f * x + 0.8775f * (u / (1.0f + absf(u)))) * mk;
             y = x + (v - x) * lvl;
             break;
-        case 3:
-            u = x * (p->k * 2.5f) + 0.22f;
+        case 3: {
+            f32 bm = clampf((pk - 0.85f) * (1.0f / 1.15f), 0.0f, 1.0f);
+            u = x * (pk * 2.5f) + 0.22f;
             v = (u / (1.0f + absf(u)) - 0.22f / 1.22f) * 1.05f;
-            v = ((1.0f - p->bm) * x + p->bm * v) * p->mk;
+            v = ((1.0f - bm) * x + bm * v) * mk;
             y = x + (v - x) * lvl;
             break;
+        }
         case 4:
-            u = x * p->k + 0.12f;
+            u = x * pk + 0.12f;
             if (u > 1.0f) u = 1.0f;
             if (u < -1.0f) u = -1.0f;
-            v = ((u - u * u * u / 3.0f) - (0.12f - (0.12f * 0.12f * 0.12f) / 3.0f)) * (1.5f / 1.479f) * p->mk;
+            v = ((u - u * u * u * (1.0f / 3.0f)) - (0.12f - (0.12f * 0.12f * 0.12f) * (1.0f / 3.0f))) * (1.5f / 1.479f) * mk;
             y = x + (v - x) * lvl;
             break;
         case 5:
-            v = x * p->k;
+            v = x * pk;
             for (k = 0; k < 3; k++) {
                 if (v > 1.0f) v = 2.0f - v;
                 if (v < -1.0f) v = -2.0f - v;
             }
-            y = x + (v * p->mk - x) * lvl;
+            y = x + (v * mk - x) * lvl;
             break;
         default: {
-            int iv = (int)(x * p->steps + 0.5f);
-            if ((f32)iv > x * p->steps + 0.5f) iv--;
-            v = a < 1.0e-4f ? 0.0f : (f32)iv / p->steps;
+            f32 steps = 1.5f + 9.0f / pk;
+            f32 hold = 1.0f + pdrv * 1.7f;
+            int iv = (int)(x * steps + (x >= 0.0f ? 0.5f : -0.5f));
+            v = a < 1.0e-4f ? 0.0f : (f32)iv / steps;
             d->crush[1] += 1.0f;
-            if (d->crush[1] >= p->hold) {
-                d->crush[1] -= p->hold;
+            if (d->crush[1] >= hold) {
+                d->crush[1] -= hold;
+                if (d->crush[1] >= hold) d->crush[1] = 0.0f;
                 d->crush[0] = v;
             }
-            buf[i] = d->crush[0];
+            /* Smoothly crossfade from dry x into crushed signal over DRIVE 0..8 so 0<->1 never clicks */
+            buf[i] = x + (d->crush[0] - x) * w;
             continue;
         }
         }
         if (soft) {
             /* Filter ONLY the added saturation harmonics so dry attack stays crisp and tails never fizz */
+            f32 lpk = 0.52f - 0.22f * dr_c;
             f32 wet = y - x;
             lp += (wet - lp) * lpk;
             if (absf(lp) < 1.0e-9f) lp = 0.0f;
@@ -272,10 +317,16 @@ __attribute__((noinline)) SMALL H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int t
         buf[i] = y;
     }
     if (soft && type != 6) d->crush[0] = lp;
+    d->drv_prev = dr1;
+    d->mk_prev = mk1;
 }
 SMALL void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n)
 {
+    d->h.drive = clampf(drive, 0.0f, 1.0f);
+    d->h.type = (uint8_t)(type >= 0 && type < 7 ? type : 0);
     dr_shape_prep(d, type, drive);
+    d->drv_prev = d->h.drive;
+    d->mk_prev = d->shp[2] > 0.0f ? d->shp[2] : 1.0f;
     H1_FAR(dr_shape_apply)(d, type, buf, n);
 }
 

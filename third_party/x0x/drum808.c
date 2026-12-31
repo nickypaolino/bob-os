@@ -1141,7 +1141,7 @@ static void hat_trigger(d8_hat_t *v, float decay_s, float accent_v)
     float t = decay_s > 0.02f ? decay_s : 0.02f;
     if (v->mode == 1) {
         v->lin_target = 8.0f * a;
-        v->lin_level = 0.0f;
+        if (!v->active) v->lin_level = 0.0f;
         v->lin_atk_c = D8_OH_ATK_C;
         v->lin_hold = (int32_t)(0.30f * t * SR);
         v->lin_step = v->lin_target / (0.70f * t * SR);

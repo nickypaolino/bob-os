@@ -14,8 +14,9 @@
 #define SQ_NLANE        12    /* kept for legacy migration/Euclid bounds */
 #define SQ_NPOLY        4     /* polyphonic notes per step */
 #define SQ_NACTIVE      254   /* active non-empty step slots per pattern (0..253; 0xFF = SQ_STEP_NONE) */
-#define SEQ_MAX_LOCKS   64u   /* 64 rich Digitakt step lock entries per pattern (matches song save budget) */
-#define SQ_NLOCKS       64    /* alias for compatibility */
+#define SEQ_MAX_LOCKS   128u  /* up to 128 distinct locked steps per pattern (Song v26) */
+#define SQ_NLOCKS       128   /* alias for compatibility */
+#define SQ_LOCK_CELLS   224u  /* 224 x 4 B 2-param cells = up to 448 locked params per pattern */
 #define SQ_NCHAIN       16    /* max queued pattern chain length */
 #define SQ_PPQ16        24    /* master ticks per 16th-note step (96 PPQN) */
 #define SQ_STEP_NONE    0xFFu
@@ -56,7 +57,7 @@ enum {
 #define SQC_PROB(pct)     ((uint8_t)(SQC_PROB_BASE + ((pct) < 1 ? 0 : (pct) > 100 ? 99 : (pct) - 1)))
 #define SQC_RATIO(a, b)   ((uint8_t)(SQC_RATIO_BASE + ((a) - 1) * 8 + ((b) - 1)))
 
-/* Parameter IDs for seq_lock_set / seq_lock_get / seq_lock_del */
+/* Parameter IDs for seq_lock_set / seq_lock_get / seq_lock_del (24 per-track settings) */
 enum {
     SQLP_SRC0 = 0,
     SQLP_SRC1 = 1,
@@ -70,21 +71,35 @@ enum {
     SQLP_SEND_RV = 9,
     SQLP_SOUND = 10,
     SQLP_RETRIG = 11,
-    SQLP_COUNT = 12
+    /* Build C4: 12 new per-track lockable settings */
+    SQLP_FENV = 12,
+    SQLP_FTYPE = 13,
+    SQLP_ATTACK = 14,
+    SQLP_DTYPE = 15,
+    SQLP_LFO_WAVE = 16,
+    SQLP_LFO_SPD = 17,
+    SQLP_LFO_DEP = 18,
+    SQLP_LFO_DEST = 19,
+    SQLP_LFO_MODE = 20,
+    SQLP_PAN = 21,           /* 0..100 mapped to -50..+50 (50 = Center) */
+    SQLP_LEVEL = 22,         /* 0..100 */
+    SQLP_CHORUS = 23,        /* 0 = OFF, 1 = ON */
+    SQLP_COUNT = 24
 };
+#define SQLP_SEND_DLY SQLP_SEND_EC
+#define SQLP_SEND_REV SQLP_SEND_RV
+#define SQLP_ALGO     SQLP_SOUND
 
-/* Exact 12-byte Digitakt Sparse Lock Entry (Song v12) */
+/* Compact 4-byte 2-param cell stored in SeqPat.lock_cells[] */
+typedef struct SeqLockCell {
+    uint8_t p0, v0;          /* param 0..SQLP_COUNT-1 (0xFF = empty), value 0..255 */
+    uint8_t p1, v1;          /* param 0..SQLP_COUNT-1 (0xFF = empty), value 0..255 */
+} SeqLockCell;
+
+/* Unpacked 24-byte stack view for step playback, copy/paste, and UI drawing (NOT stored in pat_pool) */
 typedef struct SeqLockEntry {
-    uint8_t sound_slot;      /* 0xFF = unlocked; 0..127 = Sample ID (M0) or Sound Pool Preset (0x80 | id) */
-    uint8_t src[4];          /* 0xFF = unlocked; 0..100 = Machine SRC K1..K4 */
-    uint8_t cutoff;          /* 0xFF = unlocked; 0..100 = Track SVF Cutoff */
-    uint8_t reso;            /* 0xFF = unlocked; 0..100 = Track SVF Resonance */
-    uint8_t drive;           /* 0xFF = unlocked; 0..100 = Track Overdrive */
-    uint8_t decay;           /* 0xFF = unlocked; 0..100 = Amp/Env Decay */
-    uint8_t send_ec;         /* 0xFF = unlocked; 0..100 = Echo Send throw */
-    uint8_t send_rv;         /* 0xFF = unlocked; 0..100 = Space Reverb Send throw */
-    uint8_t retrig;          /* 0 = off; bits 0..2 rate (1/8..1/64), bits 3..5 count (1..8), bits 6..7 vel slope */
-} SeqLockEntry;              /* 12 bytes exact */
+    uint8_t v[SQLP_COUNT];   /* 0xFF = unlocked (except v[SQLP_RETRIG]: 0 = off) */
+} SeqLockEntry;
 
 #define SQ_TB3PO_NSCALES 6
 #define SQ_TB3PO_NSTYLES 4
@@ -145,10 +160,11 @@ typedef struct SeqPat {
     SeqTrack     trk[SQ_NTRK];
     SeqStep      steps[SQ_NACTIVE];
     uint8_t      step_next[SQ_NACTIVE];
-    SeqLockEntry locks[SEQ_MAX_LOCKS];
-    uint8_t      lock_next[SEQ_MAX_LOCKS];
+    SeqLockCell  lock_cells[SQ_LOCK_CELLS];
+    uint8_t      lock_next[SQ_LOCK_CELLS];
     uint8_t      lock_free;
-    uint8_t      lock_used;
+    uint8_t      lock_used;        /* distinct locked steps (0..SEQ_MAX_LOCKS) */
+    uint8_t      lock_cells_used;  /* allocated 2-param cells (0..SQ_LOCK_CELLS) */
     uint8_t      step_free;
     uint8_t      step_used;
 } SeqPat;
@@ -213,12 +229,18 @@ int seq_juno_elsewhere(const SeqPat *pat, int trk);
 int seq_juno_barred(const SeqPat *pat, int trk, int pid, int all);   /* a step of trk may not borrow this pool sound: the JUNO is another
                                                                      * track's (all: a later track's borrowed one counts too, for the menus) */
 void seq_one_juno(SeqPat *pat);
-const SeqLockEntry *seq_step_lock(const SeqPat *pat, const SeqStep *stp);
-SeqLockEntry       *seq_step_lock_mut(SeqPat *pat, uint8_t trk, uint8_t step);
+void                seq_lock_entry_clear(SeqLockEntry *e);
+int                 seq_step_has_locks(const SeqPat *pat, const SeqStep *stp);
+int                 seq_step_lock_unpack(const SeqPat *pat, const SeqStep *stp, SeqLockEntry *out);
+int                 seq_step_lock_apply(SeqPat *pat, uint8_t trk, uint8_t step, const SeqLockEntry *in);
+uint8_t             seq_lock_used(const SeqPat *pat);
+uint8_t             seq_lock_cells_used(const SeqPat *pat);
+uint8_t             seq_lock_max_val(uint8_t param);
 int                 seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val);
 int                 seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val);
 int                 seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param);
 void                seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step);
+void                seq_track_clear_locks(SeqPat *pat, uint8_t trk);
 void                seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step);
 int                 seq_inst_is_drum(int inst);
 void                seq_seed_rng(uint32_t seed);
@@ -267,7 +289,8 @@ uint32_t seq_edit_gen(void);
 #define SQ_SONG_MAGIC   0x38533148u
 #define SQ_SONG_VER_V23 23u
 #define SQ_SONG_VER_V24 24u
-#define SQ_SONG_VER     25u
+#define SQ_SONG_VER_V25 25u
+#define SQ_SONG_VER     26u
 typedef int (*seq_read_fn)(uint32_t obj, void *dst, uint32_t max);
 typedef int (*seq_write_fn)(uint32_t obj, const void *src, uint32_t len);
 void     seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf);

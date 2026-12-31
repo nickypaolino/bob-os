@@ -151,51 +151,128 @@ int main(void)
             cw->chorus_mode = 2u; cw->chorus_amt = 85u; cw->chorus_mask = 0x55u;
             seq_chain_commit();
         }
-        CHECK(seq_song_save(0) == 0, "Song v25 saves cleanly into 2x SQ_PART_MAX flash parts");
+        CHECK(seq_song_save(0) == 0, "Song v26 saves cleanly into 4x SQ_PART_MAX flash parts");
         rvb_type = RVB_HALL; rvb_knob[RVB_ELEK][RVB_DECAY] = 1u; rvb_knob[RVB_SPRING][2] = 1u;
 
         /* Wipe RAM & reload from flash */
         seq_init();
-        CHECK(seq_song_load(0) == 0, "Song v25 loads cleanly from flash");
+        CHECK(seq_song_load(0) == 0, "Song v26 loads cleanly from flash");
         CHECK(rvb_type == RVB_ELEK && rvb_knob[RVB_ELEK][RVB_DECAY] == 77 && rvb_knob[RVB_SPRING][2] == 9, "the song brings its VERB");
         CHECK(seq_chain_live()->chorus_mode == 2u && seq_chain_live()->chorus_amt == 85u && seq_chain_live()->chorus_mask == 0x55u,
-              "Song v25 restores Global Chorus mode/amt/mask");
-        {                                        /* the same song as v24 wrote it (without 8 B FX v25 trailer) */
-            int b;
-            for (b = 0; b < (int)SQ_STORE_OBJS; b += (int)SQ_PARTS) {
-                uint8_t *pb = flash_objs[b]; uint32_t nb;
-                if (flash_lens[b] < 16) continue;
-                nb = ((uint32_t)pb[6] | (uint32_t)pb[7] << 8) - 8u;
-                pb[4] = SQ_SONG_VER_V24;
-                pb[6] = (uint8_t)nb; pb[7] = (uint8_t)(nb >> 8); flash_lens[b] -= 8;
-                put32(pb + 12, ~crc32_local(crc32_local(~0u, pb, 12), pb + 16, nb));
-            }
-            CHECK(seq_song_load(0) == 0 && seq_chain_live()->chorus_mode == 0u && seq_chain_live()->chorus_amt == 70u,
-                  "Song v24 loads backward-compatibly with default Chorus");
-        }
-        {                                        /* the same song as 335edc5 wrote it, without VERB or MIDI v24 */
-            int b;
-            for (b = 0; b < (int)SQ_STORE_OBJS; b += (int)SQ_PARTS) {
-                uint8_t *pb = flash_objs[b]; uint32_t nb;
-                if (flash_lens[b] < 16) continue;
-                nb = ((uint32_t)pb[6] | (uint32_t)pb[7] << 8) - (RVB_SAVE_N + 10u);
-                pb[6] = (uint8_t)nb; pb[7] = (uint8_t)(nb >> 8); flash_lens[b] -= (int)(RVB_SAVE_N + 10u);
-                put32(pb + 12, ~crc32_local(crc32_local(~0u, pb, 12), pb + 16, nb));
-            }
-            CHECK(seq_song_load(0) == 0 && rvb_type == RVB_OFF && rvb_knob[RVB_ELEK][RVB_DECAY] == 48, "an older song loads, with VERB as at switch-on");
-        }
+              "Song v26 restores Global Chorus mode/amt/mask");
         lp = seq_live_pat(0);
-        CHECK(lp->trk[0].algo == 14 && lp->trk[0].level == 83, "Song v12 track algo/level restored");
+        CHECK(lp->trk[0].algo == 14 && lp->trk[0].level == 83, "Song v26 track algo/level restored");
         CHECK(lp->trk[0].strip.flt[0] == 38 && lp->trk[0].strip.flt[3] == FLT_LP4 &&
               lp->trk[0].strip.amp[3] == 64 && lp->trk[0].strip.lfo_mode == LFO_TRIG,
-              "Song v12 TrackStrip restored");
+              "Song v26 TrackStrip restored");
         stp = seq_step_get(lp, 0, 4);
-        CHECK(stp && stp->notes[0] == 61 && stp->vel == 111 && stp->micro == -5, "Song v12 step restored");
-        CHECK(seq_lock_get(lp, 0, 4, SQLP_SOUND, &lv) && lv == 42, "Song v12 sound_slot lock restored");
-        CHECK(seq_lock_get(lp, 0, 4, SQLP_CUTOFF, &lv) && lv == 25, "Song v12 cutoff lock restored");
-        CHECK(seq_lock_get(lp, 0, 4, SQLP_DRIVE, &lv) && lv == 88, "Song v12 drive lock restored");
-        CHECK(seq_lock_get(lp, 0, 4, SQLP_SEND_EC, &lv) && lv == 70, "Song v12 send_ec lock restored");
-        CHECK(seq_lock_get(lp, 0, 4, SQLP_RETRIG, &lv) && lv == 0x1A, "Song v12 retrig lock restored");
+        CHECK(stp && stp->notes[0] == 61 && stp->vel == 111 && stp->micro == -5, "Song v26 step restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_SOUND, &lv) && lv == 42, "Song v26 sound_slot lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_CUTOFF, &lv) && lv == 25, "Song v26 cutoff lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_DRIVE, &lv) && lv == 88, "Song v26 drive lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_SEND_EC, &lv) && lv == 70, "Song v26 send_ec lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_RETRIG, &lv) && lv == 0x1A, "Song v26 retrig lock restored");
+
+        /* Synthesize authentic legacy Song v25 binary blob (fixed SONG_STEP_V12 + 16-bit lock mask)
+         * and verify backward-compat decode across v25, v24 (no 8 B FX trailer), and v23 (no VERB/MIDI). */
+        {
+            uint8_t pb[SQ_PART_MAX];
+            int part, t, k;
+            memset(flash_lens, 0, sizeof flash_lens);
+            for (part = 0; part < (int)SQ_PARTS; part++) {
+                uint8_t *d = pb + 16;
+                uint32_t nb;
+                if (part == 0) {
+                    memset(d, 0, 28 + 34);
+                    d[0] = 128; /* BPM */
+                    d += 28 + 34;
+                }
+                *d++ = 16; *d++ = 50; *d++ = 0; /* mlen, swing, choke */
+                for (t = 0; t < 8; t++) {
+                    const SeqTrack *tr = &lp->trk[t];
+                    *d++ = tr->inst; *d++ = tr->algo; *d++ = tr->drum_bus; *d++ = tr->len;
+                    *d++ = tr->speed; *d++ = tr->level; *d++ = (uint8_t)tr->pan;
+                    *d++ = tr->mute; *d++ = tr->solo; *d++ = tr->rev_send; *d++ = tr->del_send;
+                    *d++ = tr->vmode;
+                    for (k = 0; k < 4; k++) *d++ = tr->strip.src[k];
+                    for (k = 0; k < 4; k++) *d++ = tr->strip.flt[k];
+                    for (k = 0; k < 4; k++) *d++ = tr->strip.amp[k];
+                    for (k = 0; k < 4; k++) *d++ = tr->strip.lfo[k];
+                    *d++ = tr->strip.lfo_mode;
+                }
+                *d++ = 0; /* 0 tb3po configs */
+                for (t = 0; t < 8; t++) {
+                    if (part == 0 && t == 0) {
+                        uint16_t lm = (1u << SQLP_SOUND) | (1u << SQLP_SRC0) | (1u << SQLP_CUTOFF) |
+                                      (1u << SQLP_DRIVE) | (1u << SQLP_SEND_EC) | (1u << SQLP_RETRIG);
+                        *d++ = 1; /* 1 step */
+                        *d++ = 4; /* step 4 */
+                        *d++ = (uint8_t)(SQF_NOTE | SQF_SLIDE | 0x80u);
+                        *d++ = 61; *d++ = 0; *d++ = 0; *d++ = 0;
+                        *d++ = 111; *d++ = 6; *d++ = (uint8_t)(int8_t)-5; *d++ = 0;
+                        *d++ = (uint8_t)(lm & 0xFFu); *d++ = (uint8_t)(lm >> 8);
+                        *d++ = 62; *d++ = 25; *d++ = 88; *d++ = 70; *d++ = 42; *d++ = 0x1A;
+                    } else {
+                        *d++ = 0;
+                    }
+                }
+                if (part == 0) {
+                    *d++ = 0; *d++ = 0; *d++ = 2; *d++ = 45; /* glue/rumble */
+                    rvb_type = RVB_ELEK; rvb_knob[RVB_ELEK][RVB_DECAY] = 77u; rvb_knob[RVB_SPRING][2] = 9u;
+                    rvb_put(d); d += RVB_SAVE_N;
+                    for (t = 0; t < 8; t++) *d++ = MIDI_CFG_DEFAULT(t);
+                    *d++ = 0; *d++ = MIDI_PORT_USB | MIDI_PORT_BLE;
+                    *d++ = 58; *d++ = 68; *d++ = 66; *d++ = 34; /* echo */
+                    *d++ = 2; *d++ = 85; *d++ = 0x55; *d++ = ECHO_RE_MULTI; /* chorus v25 */
+                }
+                nb = (uint32_t)(d - (pb + 16));
+                put32(pb, SQ_SONG_MAGIC);
+                pb[4] = SQ_SONG_VER_V25; pb[5] = (uint8_t)part;
+                pb[6] = (uint8_t)nb; pb[7] = (uint8_t)(nb >> 8);
+                put32(pb + 8, 7u);
+                put32(pb + 12, ~crc32_local(crc32_local(~0u, pb, 12), pb + 16, nb));
+                mem_wr((uint32_t)part, pb, 16 + nb);
+            }
+            seq_init();
+            CHECK(seq_song_load(0) == 0 &&
+                  rvb_type == RVB_ELEK && rvb_knob[RVB_ELEK][RVB_DECAY] == 77 &&
+                  seq_chain_live()->chorus_mode == 2u && seq_chain_live()->chorus_amt == 85u,
+                  "Legacy Song v25 loads backward-compatibly with VERB, Chorus & locks");
+            {                                    /* strip 8 B FX v25 trailer -> v24 */
+                uint8_t *p0 = flash_objs[0]; uint32_t nb;
+                int part_i;
+                nb = ((uint32_t)p0[6] | (uint32_t)p0[7] << 8) - 8u;
+                p0[6] = (uint8_t)nb; p0[7] = (uint8_t)(nb >> 8); flash_lens[0] -= 8;
+                for (part_i = 0; part_i < (int)SQ_PARTS; part_i++) {
+                    uint8_t *pi = flash_objs[part_i];
+                    uint32_t nbi = (uint32_t)pi[6] | (uint32_t)pi[7] << 8;
+                    pi[4] = SQ_SONG_VER_V24;
+                    put32(pi + 12, ~crc32_local(crc32_local(~0u, pi, 12), pi + 16, nbi));
+                }
+                CHECK(seq_song_load(0) == 0 && seq_chain_live()->chorus_mode == 0u && seq_chain_live()->chorus_amt == 70u,
+                      "Legacy Song v24 loads backward-compatibly with default Chorus");
+            }
+            {                                    /* strip VERB + MIDI v24 -> v23 */
+                uint8_t *p0 = flash_objs[0]; uint32_t nb;
+                nb = ((uint32_t)p0[6] | (uint32_t)p0[7] << 8) - (RVB_SAVE_N + 10u);
+                p0[6] = (uint8_t)nb; p0[7] = (uint8_t)(nb >> 8); flash_lens[0] -= (int)(RVB_SAVE_N + 10u);
+                put32(p0 + 12, ~crc32_local(crc32_local(~0u, p0, 12), p0 + 16, nb));
+                CHECK(seq_song_load(0) == 0 && rvb_type == RVB_OFF && rvb_knob[RVB_ELEK][RVB_DECAY] == 48,
+                      "Legacy Song v23 loads, with VERB as at switch-on");
+            }
+        }
+        lp = seq_live_pat(0);
+        CHECK(lp->trk[0].algo == 14 && lp->trk[0].level == 83, "Legacy Song track algo/level restored");
+        CHECK(lp->trk[0].strip.flt[0] == 38 && lp->trk[0].strip.flt[3] == FLT_LP4 &&
+              lp->trk[0].strip.amp[3] == 64 && lp->trk[0].strip.lfo_mode == LFO_TRIG,
+              "Legacy Song TrackStrip restored");
+        stp = seq_step_get(lp, 0, 4);
+        CHECK(stp && stp->notes[0] == 61 && stp->vel == 111 && stp->micro == -5, "Legacy Song step restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_SOUND, &lv) && lv == 42, "Legacy Song sound_slot lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_CUTOFF, &lv) && lv == 25, "Legacy Song cutoff lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_DRIVE, &lv) && lv == 88, "Legacy Song drive lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_SEND_EC, &lv) && lv == 70, "Legacy Song send_ec lock restored");
+        CHECK(seq_lock_get(lp, 0, 4, SQLP_RETRIG, &lv) && lv == 0x1A, "Legacy Song retrig lock restored");
     }
 
     /* 4. Strict Song v13 gate: refuse pre-v13 songs (v11 & v12) cleanly! */

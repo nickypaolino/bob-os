@@ -184,9 +184,9 @@ int main(void)
             f32 want[CTRL];
             Voice *v;
             for (j = 0; j < (int)(sizeof N / sizeof N[0]); j++) {
-                if (N[j].off && N[j].off == b) { eng_post_sq(0, PART(MACH_BASS, 0), 4, N[j].note + 12, 0); bass303_note_off(&r); }
+                if (N[j].off && N[j].off == b) { eng_post_sq(0, PART(MACH_BASS, 0), 4, N[j].note, 0); bass303_note_off(&r); }
                 if (N[j].at == b) {
-                    eng_post_sq(1, PART(MACH_BASS, 0), 4, N[j].note + 12, N[j].acc ? 127 : 100);
+                    eng_post_sq(1, PART(MACH_BASS, 0), 4, N[j].note, N[j].acc ? 127 : 100);
                     if (!N[j].slide) bass303_note_off(&r);
                     bass303_note_on(&r, N[j].note, N[j].acc, N[j].slide);
                     if (!N[j].slide && held) { /* (a new key without a slide: the hand has let go first) */ }
@@ -322,7 +322,7 @@ int main(void)
                         }
                     }
                     eng_post_sq(0, PART(inst, a), 3, 60, 0);
-                    fz[d] = tot > 1e-12 ? sqrt(hf / tot) : 0.0;
+                    fz[d] = tot > 1e-8 ? sqrt(hf / tot) : 0.0;
                 }
                 CHECK(fz[1] <= fz[0] + 0.03 && fz[2] <= fz[0] + 0.03,
                       "C3 %s %s DRIVE anti-fizz (D0=%.3f D50=%.3f D100=%.3f)",

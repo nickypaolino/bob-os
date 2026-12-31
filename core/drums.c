@@ -53,12 +53,12 @@ static const DrumAlgo CLAP[] = {
 static const DrumAlgo HATS[] = {
     {"909 CLOSED", DRS_X909, 4, 2, OWN, 0, 0, 0, 1.79f, {P7("TUNE", 0, 64), P7("DECAY", 2, 84), CUT, DRV}},
     {"909 OPEN", DRS_X909, 5, 2, OWN, 0, 0, 1, 1.15f, {P7("TUNE", 0, 64), P7("DECAY", 2, 97), CUT, DRV}},
-    {"808 CLOSED", DRS_X808, 4, 8, OWN, 0, 0, 0, 2.29f, {P7("TUNE", 1, 64), P7("DECAY", 2, 47), CUT, DRV}},
-    {"808 OPEN", DRS_X808, 5, 9, OWN, 0, 0, 1, 1.30f, {P7("TUNE", 1, 64), P7("DECAY", 2, 74), CUT, DRV}},
-    {"606 CLOSED", DRS_SLP, 4, 6, 0, 0, 0, 0, 0.58f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
-    {"606 OPEN", DRS_SLP, 5, 5, 0, 0, 0, 1, 1.21f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), PT("DIRT", 3, 0, 0, 112), DRV}},
-    {"SQUARE", DRS_MUT, 4, 7, 0, 0, 0, 0, 0.63f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
-    {"RING MOD", DRS_MUT, 5, 10, 0, 0, 0, 2, 0.47f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
+    {"808 CLOSED", DRS_X808, 4, 8, OWN | DRF_CONT, 0, 0, 0, 2.29f, {P7("TUNE", 1, 64), P7("DECAY", 2, 47), CUT, DRV}},
+    {"808 OPEN", DRS_X808, 5, 9, OWN | DRF_CONT, 0, 0, 1, 1.30f, {P7("TUNE", 1, 64), P7("DECAY", 2, 74), CUT, DRV}},
+    {"606 CLOSED", DRS_SLP, 4, 6, DRF_CONT, 0, 0, 0, 0.58f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
+    {"606 OPEN", DRS_SLP, 5, 5, DRF_CONT, 0, 0, 1, 1.21f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), PT("DIRT", 3, 0, 0, 112), DRV}},
+    {"SQUARE", DRS_MUT, 4, 7, DRF_CONT, 0, 0, 0, 0.63f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
+    {"RING MOD", DRS_MUT, 5, 10, DRF_CONT, 0, 0, 2, 0.47f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
     {"DIGI CLOSED", DRS_HORT, 8, 4, DRF_CONT, 0, 0, 0, 13.15f, {HTUNE(0), P7("DECAY", 1, 8), PT("HPF", 3, 0, 0, 115), PT("METAL", 5, 0, 0, 115)}},
     {"DIGI OPEN", DRS_HORT, 9, 4, DRF_CONT, 0, 0, 1, 9.99f, {HTUNE(0), P7("DECAY", 1, 61), PT("GAP", 2, 30, 57, 99), PT("METAL", 5, 0, 0, 115)}},
     {"FM", DRS_HORT, 10, 4, DRF_CONT, 0, 0, 2, 21.92f, {HTUNE(-2), P7("DECAY", 1, 52), P7("MOD", 4, 3), P7("M FREQ", 5, 12)}},
@@ -219,6 +219,8 @@ SMALL int dr_take(int t, const DrumAlgo *a, int ringing)
         d->shp_t = d->shp_d = 0u;
         for (i = 0; i < 7u; i++) d->shp[i] = 0.0f;
         d->crush[0] = d->crush[1] = 0.0f;
+        d->drv_prev = 0.0f;
+        d->mk_prev = 1.0f;
     }
     d->h.a = a;
     d->live = 1;
@@ -233,8 +235,7 @@ SMALL void dr_note(Voice *v, const Blk *b)
     DrumHit *h = &d->h;
     const int inst = PART_INST(v->part);
     const DrumAlgo *a = dr_algo(inst, v->sample);
-    /* Retriggered hats always start from clean state so hot bandpass/modal resonators never stack into clipping */
-    h->fresh = (uint8_t)dr_take(t, a, inst == MACH_HATS ? 0 : (v->flags2 & 1));
+    h->fresh = (uint8_t)dr_take(t, a, v->flags2 & 1);
     h->src = a->src;
     h->sub = a->sub;
     h->flags = (uint8_t)(a->flags | ((inst == MACH_TOM || inst == MACH_PERC) ? DRF_SOFTDRV : 0u));
@@ -252,8 +253,12 @@ SMALL void dr_note(Voice *v, const Blk *b)
     h->vel = (f32)v->vel * (1.0f / 127.0f);
     h->seed = eng_rng ^ (v->stamp * 2654435761u);
     if (h->fresh) { h->drive = (f32)a->drv * 0.01f; h->type = a->type; }
-    if (!(h->flags & DRF_OWNDRV) && h->drive >= (0.5f / 127.0f))
+    if (!(h->flags & DRF_OWNDRV) && h->drive > 1.0e-5f)
         dr_shape_prep(d, h->type, h->drive);
+    if (h->fresh) {
+        d->drv_prev = h->drive;
+        d->mk_prev = (!(h->flags & DRF_OWNDRV) && h->drive > 1.0e-5f) ? d->shp[2] : 1.0f;
+    }
     d->post = SRC[a->src]->hit(&d->st, h) * a->gain;
     v->vamp = 1.0f;                              /* (the velocity is in the drum) */
 }
@@ -263,12 +268,17 @@ SMALL void dr_drive(int t, f32 drive, int type)
 {
     DrumTrk *d = &dtrk[t];
     uint8_t nt = (uint8_t)(type >= 0 && type < 7 ? type : 0);
-    uint8_t nd = (uint8_t)iclamp((int)(drive * 127.0f + 0.5f), 0, 127);
-    d->h.drive = drive;
+    f32 dr = clampf(drive, 0.0f, 1.0f);
+    uint8_t nd = (uint8_t)iclamp((int)(dr * 127.0f + 0.5f), 0, 127);
+    d->h.drive = dr;
     d->h.type = nt;
-    if (!(d->h.flags & DRF_OWNDRV) && drive >= (0.5f / 127.0f) &&
-        (d->shp_t != (uint8_t)(nt + 1u) || d->shp_d != nd))
-        dr_shape_prep(d, nt, drive);
+    if (!(d->h.flags & DRF_OWNDRV)) {
+        if (dr > 1.0e-5f && (d->shp_t != (uint8_t)(nt + 1u) || d->shp_d != nd || absf(dr - d->drv_prev) >= 1.0e-5f))
+            dr_shape_prep(d, nt, dr);
+        else if (dr <= 1.0e-5f && d->drv_prev <= 1.0e-5f && d->shp_d &&
+                 !((d->h.flags & DRF_SOFTDRV) && absf(d->crush[0]) > 1.0e-6f))
+            dr_shape_prep(d, nt, 0.0f);
+    }
 }
 
 __attribute__((noinline)) SMALL H1_RAM_DSP void dr_render(Voice *v, const Blk *b, f32 *out, int n)
@@ -276,7 +286,9 @@ __attribute__((noinline)) SMALL H1_RAM_DSP void dr_render(Voice *v, const Blk *b
     DrumTrk *d = &dtrk[DR_PLACE(v)];
     f32 g = d->post;
     int i, on = 0;
-    const int do_drv = d->ren && !(d->h.flags & DRF_OWNDRV) && d->h.drive >= (0.5f / 127.0f);
+    const int do_drv = d->ren && !(d->h.flags & DRF_OWNDRV) &&
+                       (d->h.drive > 1.0e-5f || d->drv_prev > 1.0e-5f ||
+                        ((d->h.flags & DRF_SOFTDRV) && absf(d->crush[0]) > 1.0e-6f));
     (void)b;
     if (d->ren && d->live) on = d->ren(&d->st, &d->h, out, n);
     else for (i = 0; i < n; i++) out[i] = 0.0f;

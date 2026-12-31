@@ -36,7 +36,7 @@ export ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=print_stacktrace=1
 rm -rf "$B/obj"; mkdir -p "$B/obj"
 jobs="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 ls core/*.c | CC="$CC" SAN="$SAN" B="$B" xargs -P "$jobs" -n 1 sh -c '$CC $SAN -c "$0" -o "$B/obj/$(basename "$0" .c).o"'
-for t in v08_migrate v08_ux v08_flash1 v08_drums v08_sheet v08_juno v08_guard v08_fit v08_bass v08_synth v08_stab_chorus v08_fm4 v08_echo v08_tb3po v08_space v08_sound v08_hands v08_nick v08_midi8 v08_oct v08_echo_tail v08_stab2 v08_c1 v08_c2 v08_press; do
+for t in v08_migrate v08_ux v08_flash1 v08_drums v08_sheet v08_juno v08_guard v08_fit v08_bass v08_synth v08_stab_chorus v08_fm4 v08_echo v08_tb3po v08_space v08_sound v08_hands v08_nick v08_midi8 v08_oct v08_echo_tail v08_stab2 v08_c1 v08_c2 v08_c4 v08_press; do
     $CC $SAN "$B"/obj/*.o tests/$t.c -o "$B/$t" -lm &
 done
 # (the ADPCM player waits for Nick's samples: tested with the old hits, tests/smp_rom)
@@ -67,6 +67,7 @@ wait
 "$B/v08_oct"
 "$B/v08_c1"
 "$B/v08_c2"
+"$B/v08_c4" "$PNG_DIR"
 # every sound at its role (core/cal_tab.h), with and without joined multiply-adds: the table must not depend on them
 for fl in off on; do
     mkdir -p "$B/loud_$fl"; ls core/*.c | CC="$CC" D="$B/loud_$fl" FL="$fl" xargs -P "$jobs" -n 1 sh -c '$CC -std=gnu99 -O2 -ffp-contract=$([ $FL = on ] && echo fast || echo off) -DH1_FUZZ=1 -w -c "$0" -o "$D/$(basename "$0" .c).o"'

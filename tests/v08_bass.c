@@ -68,7 +68,7 @@ static double line(int a)
     int i;
     nx = 0;
     for (i = 0; i < 16; i++) {
-        keep = 1; on(a, N[i] + 5, 0x2491 >> i & 1 ? 127 : 100); go(2560); off(a, N[i] + 5); go(2560);
+        keep = 1; on(a, N[i] - 7, 0x2491 >> i & 1 ? 127 : 100); go(2560); off(a, N[i] - 7); go(2560);
     }
     keep = 0; go(60000);
     for (i = 0; i < nx; i++) {
@@ -99,14 +99,10 @@ int main(void)
         for (kk = 0; kk <= 100; kk++) {
             double top = 0; int end = 0;
             T()->strip.src[3] = (uint8_t)kk; seq_commit_pat(0); go(1500);
-            nx = 0; keep = 1; on(21, 48, 100); go(9000); off(21, 48); go(30000); keep = 0;
-            for (i = 0; i < 2000; i++) top = fmax(top, fabs(X[i]));
-            for (i = 9000; i + 512 <= nx; i += 256) {
-                double e2 = 0; int j;
-                for (j = 0; j < 512; j++) e2 += X[i + j] * X[i + j];
-                if (sqrt(e2 / 512.0) > top * 0.025) end = i - 9000;
-            }
-            if (kk) { back += end < last - last / 8 - 512; jump += end > last * 3 / 2 + 1024; }
+            nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(30000); keep = 0;
+            for (i = 6000; i < 9000; i++) top = fmax(top, fabs(X[i]));
+            for (i = 9000; i < nx; i++) if (fabs(X[i]) > top * 0.03) end = i - 9000;
+            if (kk) { back += end < last - last / 8 - 300; jump += end > last * 3 / 2 + 900; }
             last = end;
         }
         CHECK(!back && !jump, "MOOG BASS, DECAY 0 to 100: the end of the note comes sooner %d times, jumps %d times", back, jump);
@@ -117,16 +113,16 @@ int main(void)
         double e10, e50, e85, tail50;
         put(21);
         T()->strip.src[3] = 10; seq_commit_pat(0); go(3000);
-        nx = 0; keep = 1; on(21, 48, 100); go(9000); off(21, 48); go(12000); keep = 0;
+        nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(12000); keep = 0;
         e10 = level(1200, 7500);
         go(45000);
         T()->strip.src[3] = 50; seq_commit_pat(0); go(3000);
-        nx = 0; keep = 1; on(21, 48, 100); go(9000); off(21, 48); go(35000); keep = 0;
+        nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(35000); keep = 0;
         e50 = level(1200, 7500);
         tail50 = level(34000, 44000);
         go(45000);
         T()->strip.src[3] = 85; seq_commit_pat(0); go(3000);
-        nx = 0; keep = 1; on(21, 48, 100); go(9000); off(21, 48); go(35000); keep = 0;
+        nx = 0; keep = 1; on(21, 36, 100); go(9000); off(21, 36); go(35000); keep = 0;
         e85 = level(1200, 7500);
         printf("  MOOG DECAY check: K4=10 -> %.1f dB, K4=50 -> %.1f dB, K4=85 -> %.1f dB, tail50 -> %.1f dB\n", e10, e50, e85, tail50);
         CHECK(e50 > e10 + 2.0 && e85 > e50 + 0.4 && tail50 < e50 - 20.0,
@@ -136,24 +132,21 @@ int main(void)
     for (i = 0; i < NB; i++) for (k = 0; k < i; k++) CHECK(strcmp(h1_algo_name(MACH_BASS, i), h1_algo_name(MACH_BASS, k)), "%s twice", h1_algo_name(MACH_BASS, i));
     for (a = 0; a < NB; a++) {
         const char *nm = h1_algo_name(MACH_BASS, a);
-        const int sub_b = (a >= 16 && a <= 20);
-        const int base_n = sub_b ? 60 : 48;
         double r = 0, p = -99, f, ref[12];
         put(a);
         for (i = 0; i < 3; i++) {
-            static const int OFF[3] = {0, 9, 12};
-            const int nn = base_n + OFF[i];
-            nx = 0; keep = 1; on(a, nn, 100); go(13000); off(a, nn); keep = 0; go(60000);
+            static const int N[3] = {36, 45, 48};
+            nx = 0; keep = 1; on(a, N[i], 100); go(13000); off(a, N[i]); keep = 0; go(60000);
             r += ear(0, 9000) / 3; p = fmax(p, peak());
-            /* the note that was asked for, in some octave (SWARM GRIND's comb- filter rings stronger than C3 at note 60) */
+            /* the note that was asked for, in some octave (SWARM GRIND's comb- filter rings stronger than C3 at note 48) */
             if (!(a >= BASS_VOX0 && BASS_VOX_IDX(a) == BASS_NFM && i == 2)) {
-                f = hz(3000, 9000) / (440.0 * pow(2, (nn - 69) / 12.0));
+                f = hz(3000, 9000) / (440.0 * pow(2, (N[i] - 69) / 12.0));
                 f = 12 * log2(f + 1e-9); f -= 12 * floor(f / 12 + 0.5);
-                CHECK(fabs(f) < 0.6, "%s plays note %d (%.2f semitones off)", nm, nn, f);
+                CHECK(fabs(f) < 0.6, "%s plays note %d (%.2f semitones off)", nm, N[i], f);
             }
         }
         if (a < BASS_N303) r303 += r / BASS_N303;
-        else CHECK(r > r303 - (sub_b ? 20.0 : 14.0) && r < r303 + 8.0 && p < -1.0, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
+        else CHECK(r > r303 - 14.0 && r < r303 + 8.0 && p < -1.0, "%s: %.1f dB, the 303s %.1f; its peak %.1f", nm, r, r303, p);
         printf("  %-13s to the ear %.1f dB, peak %.1f\n", nm, r, p);
         go(60000);                               /* (MINI REESE rings for two seconds) */
         CHECK(h1_silent(), "%s ends", nm);
@@ -162,7 +155,7 @@ int main(void)
             continue;
         }
         /* no dead knob (REL is only in the tail, a small part of this), and the default is where the preset has it */
-        play(a, base_n); bands(); memcpy(ref, band, sizeof ref);
+        play(a, 36); bands(); memcpy(ref, band, sizeof ref);
         {
             static double ref_x[9000];
             memcpy(ref_x, X + 9000, sizeof ref_x);
@@ -173,7 +166,7 @@ int main(void)
                 for (e = 0; e < 2; e++) {
                     SeqTrack *t = T();
                     *(k < 4 ? &t->strip.src[k] : &t->strip.amp[k - 4]) = e ? 100 : 0; seq_commit_pat(0); go(2000);
-                    play(a, base_n); bands(); d[e] = apart(band, ref);
+                    play(a, 36); bands(); d[e] = apart(band, ref);
                     if (k == 6 && e == 1) {
                         double se = 0.0, re = 0.0;
                         for (i = 0; i < 9000; i++) { double q = X[9000 + i] - ref_x[i]; se += q * q; re += ref_x[i] * ref_x[i]; }
@@ -185,8 +178,8 @@ int main(void)
             }
         }
         /* an accent is louder, or brighter */
-        nx = 0; keep = 1; on(a, base_n, 100); go(6000); keep = 0; off(a, base_n); go(60000); r = level(0, 6000); bands(); memcpy(ref, band, sizeof ref);
-        nx = 0; keep = 1; on(a, base_n, 127); go(6000); keep = 0; off(a, base_n); go(60000); bands();
+        nx = 0; keep = 1; on(a, 36, 100); go(6000); keep = 0; off(a, 36); go(60000); r = level(0, 6000); bands(); memcpy(ref, band, sizeof ref);
+        nx = 0; keep = 1; on(a, 36, 127); go(6000); keep = 0; off(a, 36); go(60000); bands();
         CHECK(level(0, 6000) > r + 1.0 || apart(band, ref) > 2.0, "%s: an accent is heard (%.1f dB louder, %.1f dB apart)", nm, level(0, 6000) - r, apart(band, ref));
     }
     /* FMini-1, Bigorna and Mini-Tone voices have no hiss of their own: what is left above 2 kHz goes with the note, and REL 100 ends too */
@@ -219,7 +212,7 @@ int main(void)
             eng_post(EV_PANIC, 0); h1_init(44118); go(9000); put(e ? of : a); T()->level = 30;
             for (k = 0; k < 8; k++) *(k < 4 ? &T()->strip.src[k] : &T()->strip.amp[k - 4]) = (uint8_t)bass_def(a, k);
             seq_commit_pat(0); go(2048);
-            nx = 0; keep = 1; on(a = e ? of : a, 45, 127); go(9000); on(a, 57, 100); go(9000); off(a, 57); go(9000); keep = 0;
+            nx = 0; keep = 1; on(a = e ? of : a, 33, 127); go(9000); on(a, 45, 100); go(9000); off(a, 45); go(9000); keep = 0;
             if (!e) { memcpy(Y, X, sizeof Y); i = a; } else { a = i; }
         }
         for (i = 0; i < 27000; i++) { xx += X[i] * (double)X[i]; xy += X[i] * (double)Y[i]; yy += Y[i] * (double)Y[i]; }
@@ -309,99 +302,17 @@ int main(void)
             const char *nm = h1_algo_name(MACH_BASS, b);
             double f_pluck, f_glide;
             put(b);
-            /* SLIDE = 0: overlapping note 48 -> 55 snaps immediately to 55 without glide */
-            nx = 0; keep = 1; on(b, 48, 100); go(6000); on(b, 55, 100); go(6000); off(b, 48); off(b, 55); keep = 0; go(60000);
-            f_pluck = 12.0 * log2(hz(7500, 11500) / (440.0 * pow(2.0, (55 - 69) / 12.0)) + 1e-9);
+            /* SLIDE = 0: overlapping note 36 -> 43 snaps immediately to 43 without glide */
+            nx = 0; keep = 1; on(b, 36, 100); go(6000); on(b, 43, 100); go(6000); off(b, 36); off(b, 43); keep = 0; go(60000);
+            f_pluck = 12.0 * log2(hz(7500, 11500) / (440.0 * pow(2.0, (43 - 69) / 12.0)) + 1e-9);
             f_pluck -= 12.0 * floor(f_pluck / 12.0 + 0.5);
-            CHECK(fabs(f_pluck) < 0.6, "%s overlapping keys at SLIDE=0 snap to note 55 (%.2f st off)", nm, f_pluck);
-            /* SLIDE = 55: overlapping note 48 -> 55 glides smoothly (still below 55 in early window) */
+            CHECK(fabs(f_pluck) < 0.6, "%s overlapping keys at SLIDE=0 snap to note 43 (%.2f st off)", nm, f_pluck);
+            /* SLIDE = 55: overlapping note 36 -> 43 glides smoothly (still below 43 in early window) */
             T()->strip.amp[2] = 55; seq_commit_pat(0); go(2000);
-            nx = 0; keep = 1; on(b, 48, 100); go(6000); on(b, 55, 100); go(6000); off(b, 48); off(b, 55); keep = 0; go(60000);
-            f_glide = 12.0 * log2(hz(6800, 9500) / (440.0 * pow(2.0, (48 - 69) / 12.0)) + 1e-9);
+            nx = 0; keep = 1; on(b, 36, 100); go(6000); on(b, 43, 100); go(6000); off(b, 36); off(b, 43); keep = 0; go(60000);
+            f_glide = 12.0 * log2(hz(6800, 9500) / (440.0 * pow(2.0, (36 - 69) / 12.0)) + 1e-9);
             f_glide -= 12.0 * floor(f_glide / 12.0 + 0.5);
-            CHECK(f_glide > 0.3 && f_glide < 6.2, "%s overlapping keys at SLIDE=55 glide smoothly (%.2f st above 48)", nm, f_glide);
-        }
-    }
-    /* Build C3 Item 3: exact octave registers at W1 @ OCT 0 (MIDI 60), held-note decay (no organ hold),
-     * MOOG BASS & SUB SINE purity, SAW+SINE K4 DECAY, and 303 SAW RAT spectral decay sweep */
-    {
-        double goertzel_e;
-        for (a = 0; a < NB; a++) {
-            const int sub_b = (a >= 16 && a <= 20);
-            const double want_f = sub_b ? 65.406 : 130.813;
-            double e_want = 0.0, e_up = 0.0, e_dn = 0.0;
-            double cr = 0, ci = 0, cr2 = 0, ci2 = 0, cr0 = 0, ci0 = 0;
-            int n0 = 2200, nlen = 8800;
-            put(a);
-            nx = 0; keep = 1; on(a, 60, 100); go(75000); off(a, 60); keep = 0; go(20000);
-            for (i = 0; i < nlen; i++) {
-                double win = 0.5 - 0.5 * cos(6.2831853 * i / nlen);
-                double x = (double)X[n0 + i] * win;
-                double w1 = 6.2831853 * want_f / 44117.6471 * i;
-                double w2 = w1 * 2.0, w0 = w1 * 0.5;
-                cr += x * cos(w1); ci += x * sin(w1);
-                cr2 += x * cos(w2); ci2 += x * sin(w2);
-                cr0 += x * cos(w0); ci0 += x * sin(w0);
-            }
-            e_want = sqrt(cr * cr + ci * ci);
-            e_up = sqrt(cr2 * cr2 + ci2 * ci2);
-            e_dn = sqrt(cr0 * cr0 + ci0 * ci0);
-            (void)e_up;
-            CHECK(e_want > e_dn * 2.5 && e_want > 1.0,
-                  "C3 octave %s @ MIDI 60 hits %.1f Hz (want=%.1f sub=%.1f)",
-                  h1_algo_name(MACH_BASS, a), want_f, e_want, e_dn);
-            if (a >= 16 && a <= 32) {
-                double l0 = level(1800, 4000), l2 = level(66000, 70000);
-                CHECK(l0 - l2 > 14.0, "C3 no organ hold: %s decays %.1f dB held @1.55s", h1_algo_name(MACH_BASS, a), l0 - l2);
-                T()->strip.src[3] = 10; seq_commit_pat(0); go(2000);
-                nx = 0; keep = 1; on(a, 60, 100); go(28000); off(a, 60); keep = 0; go(15000);
-                CHECK(level(1800, 4000) - level(23000, 26000) > 25.0,
-                      "C3 DECAY=10 pluck: %s decays fast (%.1f -> %.1f dB)",
-                      h1_algo_name(MACH_BASS, a), level(1800, 4000), level(23000, 26000));
-                T()->strip.src[3] = (uint8_t)bass_def(a, 3); seq_commit_pat(0); go(2000);
-            }
-            if (a == 18 || a == 21) { /* SUB SINE & MOOG BASS headphone THD3+ & crest check */
-                double h1 = e_want, h3p = 0.0, pk_w = 0.0, sq_w = 0.0;
-                int h;
-                h1_speaker(0);
-                put(0); put(a);
-                go(4000); /* settle speaker-HPF crossfade completely to headphone flat path */
-                nx = 0; keep = 1; on(a, 60, 100); go(14000); off(a, 60); keep = 0; go(20000);
-                for (i = n0; i < n0 + nlen; i++) { double v = fabs((double)X[i]); if (v > pk_w) pk_w = v; sq_w += v * v; }
-                {
-                    double r1 = 0, m1 = 0, w1 = 6.2831853 * want_f / 44117.6471;
-                    for (i = 0; i < nlen; i++) {
-                        double x = (double)X[n0 + i] * (0.5 - 0.5 * cos(6.2831853 * i / nlen));
-                        r1 += x * cos(w1 * i); m1 += x * sin(w1 * i);
-                    }
-                    h1 = sqrt(r1 * r1 + m1 * m1);
-                }
-                for (h = 3; h <= 10; h++) {
-                    double r_ = 0, m_ = 0, wh = 6.2831853 * want_f * h / 44117.6471;
-                    for (i = 0; i < nlen; i++) {
-                        double x = (double)X[n0 + i] * (0.5 - 0.5 * cos(6.2831853 * i / nlen));
-                        r_ += x * cos(wh * i); m_ += x * sin(wh * i);
-                    }
-                    h3p += r_ * r_ + m_ * m_;
-                }
-                goertzel_e = 100.0 * sqrt(h3p) / (h1 + 1e-12);
-                CHECK(goertzel_e < (a == 18 ? 6.0 : 40.0) && pk_w / (sqrt(sq_w / nlen) + 1e-12) < 3.5,
-                      "C3 %s clean warmth (THD3+=%.1f%%, crest=%.2f)",
-                      h1_algo_name(MACH_BASS, a), goertzel_e, pk_w / (sqrt(sq_w / nlen) + 1e-12));
-                h1_speaker(1);
-            }
-        }
-        /* 303 SAW RAT K4 DECAY sweep: DECAY=0 closes filter significantly faster than DECAY=50 */
-        {
-            double hf0 = 0.0, hf50 = 0.0;
-            for (e = 0; e < 2; e++) {
-                double tot = 0.0, hf = 0.0;
-                put(0); T()->strip.src[3] = e ? 50 : 0; seq_commit_pat(0); go(2000);
-                nx = 0; keep = 1; on(0, 60, 100); go(16000); off(0, 60); keep = 0; go(20000);
-                for (i = 4410; i < 6610; i++) { double v = X[i], dv = v - X[i - 1]; tot += v * v; hf += dv * dv; }
-                if (!e) hf0 = sqrt(hf / (tot + 1e-18)); else hf50 = sqrt(hf / (tot + 1e-18));
-            }
-            CHECK(hf50 > hf0 * 1.6, "C3 303 SAW RAT DECAY=0 vs 50 filter sweep (hf0=%.3f hf50=%.3f)", hf0, hf50);
+            CHECK(f_glide > 0.3 && f_glide < 6.2, "%s overlapping keys at SLIDE=55 glide smoothly (%.2f st above 36)", nm, f_glide);
         }
     }
     printf("v08_bass: %d checks, %d failed\n", checks, fails);

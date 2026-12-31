@@ -92,8 +92,8 @@ static const hmod_t HM[] = {                     /* DrumAlgo.sub */
     {"CPTRX", 1, {10, 127, 56, 7, 43, 56, 0, 93}, cptrx_trigger, cptrx_render},
     {"CPEFM", 1, {24, 45, 91, 30, 75, 36, 127, 61}, cpefm_trigger, cpefm_render},
     {"RSTRX", 1, {-4, 0, 0, 0, 0, 0, 0, 0}, rstrx_trigger, rstrx_render},
-    {"CHTRX", 1, {0, 8, 0, 0, 127, 0, 0, 0}, chtrx_trigger, trxm_render},
-    {"OHTRX", 1, {0, 61, 57, 8, 127, 0, 0, 0}, ohtrx_trigger, trxm_render},
+    {"CHTRX", 2, {0, 8, 0, 0, 127, 0, 0, 0}, chtrx_trigger, trxm_render},
+    {"OHTRX", 2, {0, 61, 57, 8, 127, 0, 0, 0}, ohtrx_trigger, trxm_render},
     {"HHEFM", 1, {-2, 52, 0, 0, 3, 12, 78, 26}, hhefm_trigger, hhefm_render},
     {"CYTRX", 2, {0, 35, 127, 93, 107, 127, 0, 0}, cytrx_trigger, trxm_render},
     {"CYEFM", 2, {-2, 93, 22, 107, 76, 88, 86, 0}, cyefm_trigger, cyefm_render},
@@ -116,7 +116,7 @@ typedef struct {
 /* Compact SRAM dispatch table for renh(): zero Flash .rodata reads on Core 2 (full HM[] stays in Flash) */
 static const hren_t HM_REN[] H1_HOT = {
     {1, bdefm_render}, {1, ktrx_render}, {1, b2trx_render}, {1, sdtrx_render}, {1, sdefm_render},
-    {1, cptrx_render}, {1, cpefm_render}, {1, rstrx_render}, {1, trxm_render}, {1, trxm_render},
+    {1, cptrx_render}, {1, cpefm_render}, {1, rstrx_render}, {2, trxm_render}, {2, trxm_render},
     {1, hhefm_render}, {2, trxm_render}, {2, cyefm_render}, {1, xt_render}, {1, bdefm_render},
     {1, memb_render}, {1, xt_render}, {1, cbefm_render}, {2, fm_render},
     {2, trxm_render}, {2, cyefm_render}, {1, cbefm_render}, {1, bdefm_render},
@@ -163,8 +163,9 @@ static H1_RAM_DSP int renh(void *vst, const DrumHit *h, f32 *out, int n)   /* (t
     for (k = 0; k < m->nv; k++)
         if (t->v[k].active) { m->render(t, &t->v[k], b, (uint32_t)n); on = 1; }
     if (t->dtail) {
+        int sh = (h->sub == 8u || h->sub == 9u) ? 2 : 4;
         for (i = 0; i < n && t->dtail; i++) {
-            int32_t d = t->dtail >> 4;
+            int32_t d = t->dtail >> sh;
             b[i] += t->dtail;
             t->dtail -= d ? d : (t->dtail > 0 ? 1 : -1);
         }

@@ -941,7 +941,17 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         f32 bx0 = cx - 26.0f;
         TrackStrip s1 = tr->strip;
         int v = *h1_src_at(&s1, tr->inst, tr->algo, i);
-        f32 frac = (f32)v * (h1_src_amp(tr->inst, tr->algo, i) == DR_AMP_TYPE ? 1.0f / 6.0f : 0.01f);
+        int amp_m = h1_src_amp(tr->inst, tr->algo, i);
+        {
+            int lk_slot = amp_m == 3 ? SQLP_DRIVE : amp_m == SRC_CUT ? SQLP_CUTOFF : amp_m == 1 ? SQLP_DECAY
+                        : amp_m == DR_AMP_TYPE ? SQLP_DTYPE : amp_m ? SQLP_COUNT : i;
+            if (lk_slot < SQLP_COUNT) {
+                int hlk = ui_seq_hold_lock_val((uint8_t)t, (uint8_t)lk_slot);
+                int llk = hlk >= 0 ? hlk : ui_seq_live_lock_val((uint8_t)t, (uint8_t)lk_slot);
+                if (llk >= 0) v = llk;
+            }
+        }
+        f32 frac = (f32)v * (amp_m == DR_AMP_TYPE ? 1.0f / 6.0f : 0.01f);
         g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
         if (tr->inst == MACH_DT_SMP && i == 0) {
             f32 mid_x = bx0 + 26.0f;

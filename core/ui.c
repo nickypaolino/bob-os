@@ -149,20 +149,11 @@ SMALL void ui_trk_oct_sync(uint8_t t)
     st.octave = trk_oct[t & 7u];
 }
 
-/* Showcase pattern bass octaves apply ONLY to T5 when holding a standard (-1 oct) BASS.
- * INIT 1 (Pat 0) & DETROIT HOUSE (Pat 3) sit at clean OCT 0; -2 oct Sub Basses (algos 16..20)
- * always sit at OCT 0 even on Pat 2/3 so W1 stays in 55-58 Hz sub register instead of 27 Hz infrasonic! */
-static const int8_t PAT_BASS_OCT[4] = { 0, -1, -1, 0 };
-SMALL static int8_t bass_oct_of(uint8_t pat, uint8_t inst, uint8_t algo)
-{
-    if (pat >= 4u || inst != MACH_BASS) return 0;
-    if (algo >= 16u && algo <= 20u) return 0;
-    return PAT_BASS_OCT[pat];
-}
+/* Showcase pattern bass octaves apply ONLY to T5, and only while it holds a BASS */
+static const int8_t PAT_BASS_OCT[4] = { -2, -2, -2, -1 };
 SMALL static int8_t bass_oct(uint8_t pat)
 {
-    if (pat >= 4u) return 0;
-    return bass_oct_of(pat, seq_live_pat(pat)->trk[4].inst, seq_live_pat(pat)->trk[4].algo);
+    return pat < 4u && seq_live_pat(pat)->trk[4].inst == MACH_BASS ? PAT_BASS_OCT[pat] : 0;
 }
 SMALL void ui_trk_oct_pat(uint8_t pat)
 {
@@ -186,25 +177,12 @@ SMALL void ui_trk_oct_inst(uint8_t t, uint8_t inst)
     t &= 7u;
     ui_seq_brush_clear(t);                       /* (a new machine does not take the old one's note) */
     if (t == 4u && inst == MACH_BASS && !trk_oct[4]) {
-        uint8_t p = ui_seq_pat();
-        trk_oct[4] = bass_oct_of(p, MACH_BASS, seq_edit_pat(p)->trk[4].algo);
+        trk_oct[4] = PAT_BASS_OCT[ui_seq_pat() & 3u] * (ui_seq_pat() < 4u);
         if ((st.active_trk & 7u) == 4u) st.octave = trk_oct[4];
     }
     if ((t == 4u ? inst != MACH_BASS : inst == MACH_STAB || inst == MACH_JUNO || inst == MACH_SYNTH || inst == MACH_FM) && trk_oct[t] < 0) {
         trk_oct[t] = 0;
         if ((st.active_trk & 7u) == t) st.octave = 0;
-    }
-}
-
-SMALL void ui_trk_oct_algo(uint8_t t, uint8_t inst, uint8_t old_algo, uint8_t new_algo)
-{
-    uint8_t pat;
-    t &= 7u;
-    if (t != 4u || inst != MACH_BASS || old_algo == new_algo) return;
-    pat = ui_seq_pat();
-    if (trk_oct[4] == bass_oct_of(pat, inst, old_algo)) {
-        trk_oct[4] = bass_oct_of(pat, inst, new_algo);
-        if ((st.active_trk & 7u) == 4u) st.octave = trk_oct[4];
     }
 }
 
@@ -409,21 +387,25 @@ static SMALL void fit_text(f32 cx, f32 y, const char *s, f32 size, f32 max_w, f3
 
 static SMALL int page_lock_slot(int pg, int i)
 {
-    int in = active_inst();
-    if (pg == PG_FLTR) return i == 0 ? SQLP_CUTOFF : i == 1 ? SQLP_RESO : -1;
-    if (pg == PG_ENV) {
-        if (in == MACH_JUNO || in == MACH_SYNTH) return i == 1 ? SQLP_DECAY : -1;
-        if (in == MACH_BASS || in == MACH_STAB) return i == 3 ? SQLP_DRIVE : -1;
-        return i == 1 ? SQLP_DECAY : i == 3 ? SQLP_DRIVE : -1;
-    }
+    if (pg == PG_FLTR)
+        return i == 0 ? SQLP_CUTOFF : i == 1 ? SQLP_RESO : i == 2 ? SQLP_FENV : SQLP_FTYPE;
+    if (pg == PG_ENV)
+        return i == 0 ? SQLP_ATTACK : i == 1 ? SQLP_DECAY : i == 2 ? SQLP_DTYPE : SQLP_DRIVE;
+    if (pg == PG_LFO)
+        return i == 0 ? SQLP_LFO_WAVE : i == 1 ? SQLP_LFO_SPD : i == 2 ? SQLP_LFO_DEP : SQLP_LFO_DEST;
     return -1;
 }
 
 static SMALL int page_disp_raw(int pg, int i)
 {
     int sl = page_lock_slot(pg, i);
-    int lv = sl >= 0 ? ui_seq_live_lock_val(st.active_trk & 7u, (uint8_t)sl) : -1;
-    return lv >= 0 ? lv : (int)*page_value(pg, i);
+    if (sl >= 0) {
+        int hv = ui_seq_hold_lock_val(st.active_trk & 7u, (uint8_t)sl);
+        if (hv >= 0) return hv;
+        int lv = ui_seq_live_lock_val(st.active_trk & 7u, (uint8_t)sl);
+        if (lv >= 0) return lv;
+    }
+    return (int)*page_value(pg, i);
 }
 
 static SMALL f32 col_target(int pg, int i)
@@ -603,7 +585,15 @@ static APART void seq_page(int btn)
     if (ui_seq_away() && btn == H1_BTN_LFO && page == PG_LFO) {
         TrackStrip *ts = active_strip();
         static const char *const LM[LFO_NMODES] = {"LFO FREE", "LFO TRIG", "LFO ONE"};
-        ts->lfo_mode = (uint8_t)((ts->lfo_mode + 1u) % LFO_NMODES);
+        int hv = ui_seq_hold_lock_val(st.active_trk & 7u, SQLP_LFO_MODE);
+        uint8_t cur_m = hv >= 0 ? (uint8_t)hv : ts->lfo_mode;
+        uint8_t nm = (uint8_t)((cur_m + 1u) % LFO_NMODES);
+        if (ui_seq_hold_lock_set(SQLP_LFO_MODE, nm) || ui_seq_live_lock_set(SQLP_LFO_MODE, nm)) {
+            toast(LM[nm], 0, 0, 0);
+            mark_dirty();
+            return;
+        }
+        ts->lfo_mode = nm;
         commit_active_strip();
         toast(LM[ts->lfo_mode], 0, 0, 0);
         mark_dirty();
@@ -745,11 +735,26 @@ SMALL void h1_key(int key, int down)
             for (wi = 0; wi < 8; wi++) {
                 if (BUS_WKEY[wi] == (uint8_t)key) {
                     if (down) {
-                        SeqChain *cw = seq_chain_work();
-                        cw->chorus_mask ^= (uint8_t)(1u << wi);
-                        seq_chain_commit();
-                        seq_song_mark_dirty();
-                        mark_dirty();
+                        uint8_t t_a = st.active_trk & 7u;
+                        const SeqChain *cl = seq_chain_live();
+                        uint8_t base_c = (uint8_t)((cl->chorus_mask >> wi) & 1u);
+                        if (wi == (int)t_a) {
+                            int hv = ui_seq_hold_lock_val(t_a, SQLP_CHORUS);
+                            int lv = hv >= 0 ? hv : ui_seq_live_lock_val(t_a, SQLP_CHORUS);
+                            uint8_t next_c = (uint8_t)((lv >= 0 ? lv : (int)base_c) ^ 1);
+                            if (ui_seq_hold_lock_set(SQLP_CHORUS, next_c) || ui_seq_live_lock_set(SQLP_CHORUS, next_c)) {
+                                toast(next_c ? "CHORUS LOCK ON" : "CHORUS LOCK OFF", 0, 0, 0);
+                                mark_dirty();
+                                return;
+                            }
+                        }
+                        {
+                            SeqChain *cw = seq_chain_work();
+                            cw->chorus_mask ^= (uint8_t)(1u << wi);
+                            seq_chain_commit();
+                            seq_song_mark_dirty();
+                            mark_dirty();
+                        }
                     }
                     if (down || !key_down[key]) return;
                     break;
@@ -1052,7 +1057,7 @@ SMALL void h1_button(int btn, int down)
                 ui_seq_pat_fx_reload();
                 return;
             }
-            if (page != PG_HOME) {
+            if (!btn_fired[H1_BTN_EDIT] && page != PG_HOME) {
                 if (ui_seq_away()) ui_seq_return();
                 page = PG_HOME;
                 st.hud = 0;
@@ -1098,10 +1103,14 @@ SMALL void h1_button(int btn, int down)
         return;                                  /* (no toast: the numbers come and go) */
     }
 
-    /* Instant 0 ms HOME navigation from SEQ (V07 D7) */
+    /* Instant 0 ms HOME navigation from SEQ (V07 D7); preserve held step for Hold-Step P-locks on HOME */
     if (btn == H1_BTN_HOME && ui_seq_mode() != UISQ_NONE) {
-        ui_seq_toggle();
-        if (ui_seq_mode() != UISQ_NONE) ui_seq_toggle();
+        if (ui_seq_step_held()) {
+            ui_seq_leave();
+        } else {
+            ui_seq_toggle();
+            if (ui_seq_mode() != UISQ_NONE) ui_seq_toggle();
+        }
         page = PG_HOME;
         btn_fired[btn] = 4;                      /* allows continued 700 ms hold to fire HUSH panic! */
         return;
@@ -1154,7 +1163,15 @@ SMALL void h1_button(int btn, int down)
         if (page == PG_LFO) {
             TrackStrip *ts = active_strip();
             static const char *const LM[LFO_NMODES] = {"LFO FREE", "LFO TRIG", "LFO ONE"};
-            ts->lfo_mode = (uint8_t)((ts->lfo_mode + 1u) % LFO_NMODES);
+            int hv = ui_seq_hold_lock_val(st.active_trk & 7u, SQLP_LFO_MODE);
+            uint8_t cur_m = hv >= 0 ? (uint8_t)hv : ts->lfo_mode;
+            uint8_t nm = (uint8_t)((cur_m + 1u) % LFO_NMODES);
+            if (ui_seq_hold_lock_set(SQLP_LFO_MODE, nm) || ui_seq_live_lock_set(SQLP_LFO_MODE, nm)) {
+                toast(LM[nm], 0, 0, 0);
+                mark_dirty();
+                break;
+            }
+            ts->lfo_mode = nm;
             commit_active_strip();
             toast(LM[ts->lfo_mode], 0, 0, 0);
             mark_dirty();
@@ -1262,7 +1279,6 @@ SMALL static void set_track_algo(int a)
     a = (a % na + na) % na;
     if (old_a != a) strip_algo(&ep->trk[t].strip, inst, a, old_a);
     ep->trk[t].algo = (uint8_t)a;
-    ui_trk_oct_algo(t, (uint8_t)inst, old_a, (uint8_t)a);
     if (inst == MACH_DT_SMP) {
         int is_scw = dtsmp_sample_is_scw(a);
         ep->trk[t].drum_bus = dtsmp_sample_is_drum(a) ? 1u : 0u;
@@ -1297,6 +1313,7 @@ SMALL static void set_track_machine(int ni, int dir)
     if (ni == ep->trk[t].inst) return;
     if (ui_seq_mode() == UISQ_TB3PO && ni != MACH_BASS) ui_seq_enter_grid();
     seq_track_set_inst(ep, t, (uint8_t)ni, 0);
+    eng_post_trk_lock((int)t, 31, 0);
     ui_trk_oct_inst(t, (uint8_t)ni);
     if (p == 0u) record_trk_ov(ep, t);
     seq_commit_pat(p);
@@ -1493,9 +1510,11 @@ SMALL void h1_encoder(int enc, int d)
         }
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
         if (tr->inst == MACH_JUNO && (btn_held & (1u << H1_BTN_EDIT))) {
+            int nv = juno_cat_jump((int)tr->algo, d > 0 ? 1 : -1);
             btn_fired[H1_BTN_EDIT] = 1;
             ui_seq_edit_used();
-            set_track_algo(juno_cat_jump((int)tr->algo, d > 0 ? 1 : -1));
+            set_track_algo(nv);
+            juno_cat_toast(nv);
         } else {
             set_track_algo((int)tr->algo + d);
         }
@@ -1509,6 +1528,9 @@ SMALL void h1_encoder(int enc, int d)
         if (step > cap) step = cap;
         else if (step < -cap) step = -cap;
         if (btn_held & (1u << H1_BTN_EDIT)) btn_fired[H1_BTN_EDIT] = 1;
+        if (ui_seq_hold_lock(H1_ENC_SELECT, SQLP_LEVEL, (int)tr->level, 0, 100, d, 0, -1, 0) ||
+            ui_seq_live_lock_ex(H1_ENC_SELECT, SQLP_LEVEL, (int)tr->level, 0, 100, d, 0, -1, 0))
+            break;
         set_active_trk_vol((int)tr->level + step);
         break;
     }
@@ -1525,7 +1547,10 @@ SMALL void h1_encoder(int enc, int d)
             int nmarks = (tr->inst == MACH_DT_SMP && i == 2) ? 6 : 5;
             int now_v = (int)*h1_src_at(ts, tr->inst, tr->algo, i);
             int amp_k = h1_src_amp(tr->inst, tr->algo, i);
-            int lk_slot = amp_k == 3 ? SQLP_DRIVE : amp_k == SRC_CUT ? SQLP_CUTOFF : amp_k == 1 ? SQLP_DECAY : amp_k ? SQLP_COUNT : i;
+            int lk_slot = amp_k == 3 ? SQLP_DRIVE : amp_k == SRC_CUT ? SQLP_CUTOFF : amp_k == 1 ? SQLP_DECAY
+                        : amp_k == DR_AMP_TYPE ? SQLP_DTYPE : amp_k ? SQLP_COUNT : i;
+            int is_en = (amp_k == DR_AMP_TYPE);
+            int hi_v = is_en ? 6 : 100;
             int pos = h1_src_turn(tr->inst, tr->algo, i, now_v, d);
 #if JUNO_OSC_B
             if (pos >= 0 && coarse && tr->inst == MACH_JUNO) {   /* EDIT + CHORUS: the JUNO's other oscillator, to compare */
@@ -1536,16 +1561,21 @@ SMALL void h1_encoder(int enc, int d)
                 break;
             }
 #endif
-            if (lk_slot < SQLP_COUNT && ui_seq_live_lock(enc, (uint8_t)lk_slot, now_v, d, coarse, i))
+            if (lk_slot < SQLP_COUNT &&
+                (ui_seq_hold_lock(enc, (uint8_t)lk_slot, now_v, 0, hi_v, d, coarse, i, is_en) ||
+                 ui_seq_live_lock_ex(enc, (uint8_t)lk_slot, now_v, 0, hi_v, d, coarse, i, is_en)))
                 break;
             if (pos >= 0) set_knob(i, pos);
-            else set_knob(i, h1_ui_step_snap(enc, now_v, d, 0, 100, coarse, marks, nmarks));
+            else set_knob(i, h1_ui_step_snap(enc, now_v, d, 0, hi_v, coarse, marks, nmarks));
         } else {
             const ParamDef *p = page_param(page, i);
             int cur = (int)*page_value(page, i);
             int lk_slot = page_lock_slot(page, i);
+            int is_en = (p->kind == PK_ENUM || (p->kind == PK_INT && p->max - p->min < 16));
             int nv;
-            if (lk_slot >= 0 && ui_seq_live_lock(enc, (uint8_t)lk_slot, cur, d, coarse, -1)) {
+            if (lk_slot >= 0 &&
+                (ui_seq_hold_lock(enc, (uint8_t)lk_slot, cur, p->min, p->max, d, coarse, -1, is_en) ||
+                 ui_seq_live_lock_ex(enc, (uint8_t)lk_slot, cur, p->min, p->max, d, coarse, -1, is_en))) {
                 active_col = i;
                 active_col_t = 2.0f;
                 break;
@@ -1607,14 +1637,26 @@ SMALL int h1_control(int enc, int *lo, int *hi, const char **name, const char **
             v = tr->algo; b = NALGOS(tr->inst) - 1; nm = "ALGORITHM"; tx = h1_algo_name(tr->inst, tr->algo);
         }
         break;
-    case H1_ENC_SELECT:
-        v = tr->level; b = 100; nm = "VOLUME"; put_i(d, v);
+    case H1_ENC_SELECT: {
+        int hlk = ui_seq_hold_lock_val((uint8_t)(st.active_trk & 7u), SQLP_LEVEL);
+        int llk = hlk >= 0 ? hlk : ui_seq_live_lock_val((uint8_t)(st.active_trk & 7u), SQLP_LEVEL);
+        v = llk >= 0 ? llk : tr->level; b = 100; nm = "VOLUME"; put_i(d, v);
         break;
+    }
     default: {
         int i = enc - H1_ENC_K1;
         if (page == PG_HOME) {
             TrackStrip s1 = tr->strip;
-            v = *h1_src_at(&s1, tr->inst, tr->algo, i); b = h1_src_amp(tr->inst, tr->algo, i) == DR_AMP_TYPE ? 6 : 100;
+            int amp_m = h1_src_amp(tr->inst, tr->algo, i);
+            int lk_slot = amp_m == 3 ? SQLP_DRIVE : amp_m == SRC_CUT ? SQLP_CUTOFF : amp_m == 1 ? SQLP_DECAY
+                        : amp_m == DR_AMP_TYPE ? SQLP_DTYPE : amp_m ? SQLP_COUNT : i;
+            int llk = -1;
+            if (lk_slot < SQLP_COUNT) {
+                int hlk = ui_seq_hold_lock_val((uint8_t)(st.active_trk & 7u), (uint8_t)lk_slot);
+                llk = hlk >= 0 ? hlk : ui_seq_live_lock_val((uint8_t)(st.active_trk & 7u), (uint8_t)lk_slot);
+            }
+            v = llk >= 0 ? llk : *h1_src_at(&s1, tr->inst, tr->algo, i);
+            b = amp_m == DR_AMP_TYPE ? 6 : 100;
             nm = h1_src_name(tr->inst, tr->algo, i);
             if (*h1_src_text(tr->inst, tr->algo, i, v)) tx = h1_src_text(tr->inst, tr->algo, i, v);
             else put_i(d, v);
@@ -1827,8 +1869,14 @@ static SMALL void draw_page(void)
         g_text(px + 18.0f, 8.0f, sub_nm, 10.5f, 1.5f, 0.0f, 1);
         g_mode(G_MAX);
     }
-    if (ui_seq_rec() >= 2)
-        g_disc(122.0f, 12.0f, 3.6f, 1.0f);
+    if (ui_seq_rec() >= 2) {
+        if (ui_seq_motion_rec()) {
+            g_disc(122.0f, 12.0f, 3.6f, 1.0f);
+        } else {
+            g_ring(122.0f, 12.0f, 3.6f, 1.2f, 1.0f);
+            g_text(131.0f, 8.0f, "NO MOT", 7.5f, 1.15f, 0.90f, 0);
+        }
+    }
     if (page == PG_MIDI && (ui_ble_passkey >= 0 || midi_sub == 2u)) {
         if (ui_ble_passkey >= 0) {
             int32_t pk = ui_ble_passkey % 1000000;
@@ -2169,7 +2217,19 @@ SMALL void ui_frame(uint32_t now_ms)
         if (!ui_seq_saving()) draw_toast();
     } else if (page == PG_HOME) {
         ui_draw_oled_dashboard(&vis, st.active_trk, st.chromatic);
-        if (ui_seq_rec() >= 2) g_disc(122.0f, 12.0f, 3.6f, 1.0f);
+        if (ui_seq_rec() >= 2) {
+            if (ui_seq_motion_rec()) {
+                g_disc(126.0f, 12.0f, 3.4f, 1.0f);
+            } else {
+                g_ring(126.0f, 12.0f, 3.4f, 1.2f, 1.0f);
+                g_mode(G_PAINT);
+                g_rect(180.0f, 159.0f, 52.0f, 13.0f, 0.0f);
+                g_mode(G_MAX);
+                g_line(180.0f, 159.0f, 232.0f, 159.0f, 1.0f, 0.55f);
+                g_line(180.0f, 159.0f, 180.0f, 172.0f, 1.0f, 0.55f);
+                g_text(206.0f, 161.5f, "NO MOT", 7.5f, 1.15f, 0.92f, 1);
+            }
+        }
         draw_toast();
     } else {
         draw_page();

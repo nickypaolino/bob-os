@@ -229,10 +229,10 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         return -1;
     for (n = 0; n < 4u; n++)
         ((uint8_t *)&magic)[n] = b[n];
-    /* Accept current H1_VERSION (26) and migrate v25 (Build B/C1/C2) preserving user prefs while
-     * resetting stale pre-C3 bass strips/octaves; refuse older states cleanly. */
+    /* Accept current H1_VERSION (27) and migrate v25 (Build B/C1/C2) or v26 (Build C3) preserving
+     * user prefs while flushing stale cached track/bass state and resetting octave; refuse older states cleanly. */
     ver = b[offsetof(H1State, version)];
-    if (magic != H1_MAGIC || (ver != H1_VERSION && ver != 25u))
+    if (magic != H1_MAGIC || (ver != H1_VERSION && ver != 25u && ver != 26u))
         return -1;
 
     defaults();
@@ -245,8 +245,9 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     }
     st.ninst = NINST;
     st.version = H1_VERSION;
-    if (ver == 25u) {
-        /* Migrate v25 -> v26: keep opt/rsv, midi_cfg, midi_g, glo; clear stale MOOG/bass defaults & OCT -2 */
+    if (ver == 25u || ver == 26u) {
+        /* Migrate v25/v26 -> v27: keep opt/rsv, midi_cfg, midi_g, glo; flush stale cached bass & octave */
+        st.active_trk = 0u;
         st.octave = 0;
         st.trk_ov_mask = 0u;
         inst_default(MACH_BASS);
@@ -322,8 +323,8 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
             st.midi_g[1] |= MIDI_PORT_USB;
     }
     eng_init(0);
-    if (ver == 25u) {
-        /* Refresh INIT 1 strips & active track sound from freshly initialized Build C3 Pattern 0 */
+    if (ver == 25u || ver == 26u) {
+        /* Refresh INIT 1 strips & active track sound from freshly initialized Build C4/C2 Pattern 0 */
         int t;
         for (t = 0; t < NTRK; t++)
             st.trk[t] = seq_live_pat(0)->trk[t].strip;

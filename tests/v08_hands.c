@@ -245,7 +245,7 @@ int main(void)
         }
         btn(H1_BTN_PLAY); key(BK[trk]);
         if (home) btn(H1_BTN_HOME); else key(BK[10]);
-        const int want_note = home ? 60 : 65; /* Pattern D per-track oct: T5 MOOG BASS=0 (-1 oct native), T7=0 */
+        const int want_note = (home ? 48 : 53) + (trk == 4 ? 0 : 12); /* per-track oct: T5 BASS=-1, T7=0 */
         go(700); h1_key(WK[7], 1); go(40);
         for (n = 0; n < NVOICE; n++) if (voices[n].stage && voices[n].gate && (voices[n].trk & 7u) == (unsigned)trk && voices[n].note == (uint8_t)want_note) note = voices[n].note;
         for (k = 0; k < 2500; k++) {

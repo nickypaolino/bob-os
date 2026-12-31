@@ -112,7 +112,7 @@ int main(void)
     CHECK(ui_page() == PG_RESET && opt[OPT_MAXVOL] == 3, "RST says MAX VOL 70%%");
     btn(H1_BTN_HOME); h1_button(H1_BTN_GLO, 1); wait_ms(60); { int was = ui_perf_on(); btn(H1_BTN_EDIT); CHECK(ui_perf_on() != was && strncmp(h1_toast_now(), "PERF", 4), "GLO + EDIT turns PERF, no toast (%s)", h1_toast_now()); } h1_button(H1_BTN_GLO, 0); wait_ms(60);
     for (i = 0; i < 8; i++) { key(BK[i]); CHECK(hit(WK[0]) > 0.005, "BK%d, W1 is heard (%.4f)", i + 1, pk); }
-    CHECK(is(MACH_JUNO, "B24 BRIGHT PLUCK"), "BK8 is the JUNO");
+    CHECK(is(MACH_JUNO, "BRIGHT PLUCK"), "BK8 is the JUNO");
     for (i = 0; i < 4; i++) h1_key(WK[2 * i], 1);
     wait_ms(500); { int v, n = 0; for (v = 0; v < NVOICE; v++) n += voices[v].stage && voices[v].stage != 4 && PART_INST(voices[v].part) == MACH_JUNO; CHECK(n == 4, "four notes (%d)", n); }
     for (i = 0; i < 4; i++) h1_key(WK[2 * i], 0);

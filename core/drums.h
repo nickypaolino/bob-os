@@ -62,6 +62,7 @@ typedef struct DrumTrk {
     uint8_t live;                /* 1: sounding */
     uint8_t shp_t, shp_d;        /* the drive stage's settings now */
     f32 shp[7], crush[2];        /* X0X's d8_shp_t and its Crush state */
+    f32 drv_prev, mk_prev;       /* previous block continuous drive & makeup gain for per-sample interpolation */
     f32 post;                    /* gain after the drive stage: velocity where the source has it as a level */
     union { f32 f; uint32_t w[DR_STATE_BYTES / 4u]; void *p; } st;
 } DrumTrk;

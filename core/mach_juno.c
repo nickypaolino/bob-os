@@ -187,15 +187,40 @@ static APART f32 knob_to(int i, int mid, f32 v)
 }
 static uint8_t u7(f32 x) { return (uint8_t)iclamp((int)(x + 0.5f), 0, 127); }
 
+/* Exact 12 contiguous category boundaries in JUNO_ORDER[128] (algo space, NOT raw JUNO_PATCH space!):
+ * 0 Pads, 10 Plucks, 28 Leads, 33 Keys, 46 Organs, 57 Strings, 64 Brass, 74 Winds, 83 Bells, 91 Bass, 96 FX, 121 Drums */
+static const uint8_t JUNO_CAT_OFF[12] = {0, 10, 28, 33, 46, 57, 64, 74, 83, 91, 96, 121};
+static const char *const JUNO_CAT_NM[12] = {
+    "PADS", "PLUCKS", "LEADS", "KEYS", "ORGANS", "STRINGS",
+    "BRASS", "WINDS", "BELLS", "BASS", "FX", "DRUMS"
+};
 SMALL int juno_cat_jump(int cur, int dir)
 {
-    static const uint8_t CAT[9] = {0, 10, 28, 33, 46, 57, 83, 91, 96};
     int c = 0, i;
-    for (i = 8; i >= 0; i--)
-        if (cur >= (int)CAT[i]) { c = i; break; }
-    if (dir > 0) c = (c + 1) % 9;
-    else if (dir < 0) c = (c + 8) % 9;
-    return (int)CAT[c];
+    for (i = 11; i >= 0; i--)
+        if (cur >= (int)JUNO_CAT_OFF[i]) { c = i; break; }
+    if (dir > 0) c = (c + 1) % 12;
+    else if (dir < 0) c = (c + 11) % 12;
+    return (int)JUNO_CAT_OFF[c];
+}
+SMALL const char *juno_cat_name(int algo)
+{
+    int c = 0, i;
+    for (i = 11; i >= 0; i--)
+        if (algo >= (int)JUNO_CAT_OFF[i]) { c = i; break; }
+    return JUNO_CAT_NM[c];
+}
+SMALL void juno_cat_toast(int algo)
+{
+    char tb[28];
+    const char *cat = juno_cat_name(algo);
+    const char *nm = juno_name(algo);
+    int k = 0;
+    while (*cat && k < 10) tb[k++] = *cat++;
+    if (k < 22) { tb[k++] = ':'; tb[k++] = ' '; }
+    while (*nm && k < 24) tb[k++] = *nm++;
+    tb[k] = 0;
+    h1_toast(tb);
 }
 SMALL void juno_strip(TrackStrip *ts, int patch)
 {

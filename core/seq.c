@@ -41,11 +41,12 @@ static const uint8_t DEF_KIT[SQ_NTRK][3] = {     /* machine, algorithm, level */
 };
 
 /* 5-slot atomic pattern pool + compact single-track undo + TB-3PO per-(pat,trk) state */
-#define SQ_UNDO_LOCKS 32u
+#define SQ_UNDO_CELLS 96u
 typedef struct SeqUndoTrack {
     SeqTrack     trk;
     SeqStep      steps[SQ_NSTEP];
-    SeqLockEntry locks[SQ_UNDO_LOCKS];
+    SeqLockCell  lock_cells[SQ_UNDO_CELLS];
+    uint8_t      lock_next[SQ_UNDO_CELLS];
     uint8_t      lock_of[SQ_NSTEP];
     uint8_t      mutes[SQ_NTRK];
     uint8_t      solos[SQ_NTRK];
@@ -137,21 +138,31 @@ static void copy_bytes(void *dst, const void *src, uint32_t n)
     while (n--) *d++ = *s++;
 }
 
-SMALL static void lock_entry_clear(SeqLockEntry *e)
+SMALL void seq_lock_entry_clear(SeqLockEntry *e)
 {
-    e->sound_slot = 0xFFu;
-    e->src[0] = e->src[1] = e->src[2] = e->src[3] = 0xFFu;
-    e->cutoff = e->reso = e->drive = e->decay = 0xFFu;
-    e->send_ec = e->send_rv = 0xFFu;
-    e->retrig = 0u;
+    int i;
+    for (i = 0; i < SQLP_COUNT; i++) e->v[i] = 0xFFu;
+    e->v[SQLP_RETRIG] = 0u;
 }
 
-SMALL static int lock_entry_empty(const SeqLockEntry *e)
+SMALL uint8_t seq_lock_max_val(uint8_t param)
 {
-    return e->sound_slot == 0xFFu &&
-           e->src[0] == 0xFFu && e->src[1] == 0xFFu && e->src[2] == 0xFFu && e->src[3] == 0xFFu &&
-           e->cutoff == 0xFFu && e->reso == 0xFFu && e->drive == 0xFFu && e->decay == 0xFFu &&
-           e->send_ec == 0xFFu && e->send_rv == 0xFFu && e->retrig == 0u;
+    switch (param) {
+    case SQLP_SOUND:    return 255u;
+    case SQLP_RETRIG:   return 255u;
+    case SQLP_FTYPE:    return (uint8_t)(FLT_NTYPES - 1);
+    case SQLP_LFO_WAVE: return 5u;
+    case SQLP_LFO_DEST: return (uint8_t)(LFOD_COUNT - 1);
+    case SQLP_LFO_MODE: return (uint8_t)(LFO_NMODES - 1);
+    case SQLP_CHORUS:   return 1u;
+    default:            return 100u;
+    }
+}
+
+SMALL static void lock_cell_clear(SeqLockCell *c)
+{
+    c->p0 = 0xFFu; c->v0 = 0xFFu;
+    c->p1 = 0xFFu; c->v1 = 0xFFu;
 }
 
 SMALL static void pat_init_defaults(SeqPat *p)
@@ -186,12 +197,13 @@ SMALL static void pat_init_defaults(SeqPat *p)
     p->step_free = 0;
     p->step_used = 0;
 
-    for (s = 0; s < (int)SEQ_MAX_LOCKS; s++) {
-        lock_entry_clear(&p->locks[s]);
-        p->lock_next[s] = (s + 1 < (int)SEQ_MAX_LOCKS) ? (uint8_t)(s + 1) : SQ_LOCK_NONE;
+    for (s = 0; s < (int)SQ_LOCK_CELLS; s++) {
+        lock_cell_clear(&p->lock_cells[s]);
+        p->lock_next[s] = (s + 1 < (int)SQ_LOCK_CELLS) ? (uint8_t)(s + 1) : SQ_LOCK_NONE;
     }
     p->lock_free = 0;
     p->lock_used = 0;
+    p->lock_cells_used = 0;
 }
 
 int seq_inst_is_drum(int inst)
@@ -249,8 +261,10 @@ SMALL static void pat_sanitize(SeqPat *pat)
         if (stp->ratchet < 1) stp->ratchet = 1;
         if (stp->ratchet > 8) stp->ratchet = 8;
         if (stp->rat_rate > 2) stp->rat_rate = 2;
-        if (stp->lock_idx != SQ_LOCK_NONE && stp->lock_idx >= SEQ_MAX_LOCKS)
+        if (stp->lock_idx != SQ_LOCK_NONE && stp->lock_idx >= SQ_LOCK_CELLS) {
             stp->lock_idx = SQ_LOCK_NONE;
+            stp->flags &= (uint8_t)~SQF_LOCK;
+        }
     }
 }
 
@@ -366,28 +380,28 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
 {
     /* Pattern B: ACID RAVE (909 kick, 606 hats, breathing squelchy 303 hook, clean sub counter-pulse, 909 RIDE, Juno RAVE LEAD) */
     static const uint8_t ACID_B[16][2] = {
-        {45, SQF_ACC}, {57, SQF_SLIDE}, { 0, 0}, {48, 0},
-        { 0, 0},       { 0, 0},         {52, SQF_ACC}, {57, SQF_SLIDE},
-        { 0, 0},       {45, 0},         {60, SQF_ACC | SQF_SLIDE}, {57, 0},
-        { 0, 0},       { 0, 0},         {48, 0}, {52, SQF_SLIDE}};
+        {33, SQF_ACC}, {45, SQF_SLIDE}, { 0, 0}, {36, 0},
+        { 0, 0},       { 0, 0},         {40, SQF_ACC}, {45, SQF_SLIDE},
+        { 0, 0},       {33, 0},         {48, SQF_ACC | SQF_SLIDE}, {45, 0},
+        { 0, 0},       { 0, 0},         {36, 0}, {40, SQF_SLIDE}};
     static const uint8_t LEAD_B[8][4] = {
         { 0, 69, 114, 0},         { 2, 72, 104, SQF_SLIDE}, { 4, 76, 118, 0},         { 7, 74, 106, SQF_SLIDE},
         { 8, 72, 112, 0},         {10, 71, 102, 0},         {12, 69, 116, SQF_SLIDE}, {14, 76, 112, 0}};
     /* Pattern C: TECHNO (Driving Berlin Warehouse — ZERO 303 acid, rolling ANALOG SAW bass, FM DRUM, Juno upper-register ARP) */
     static const uint8_t TECH_BASS[16][3] = {
-        {46,  92, 3}, {46,  86, 3}, {46, 104, 4}, {58,  92, 3},
-        { 0,   0, 0}, {46,  86, 3}, {49, 102, 4}, {46,  88, 3},
-        { 0,   0, 0}, {46,  86, 3}, {46, 104, 4}, {58,  94, 3},
-        { 0,   0, 0}, {48,  90, 3}, {44, 102, 4}, {46,  88, 3}};
+        {34,  92, 3}, {34,  86, 3}, {34, 104, 4}, {46,  92, 3},
+        { 0,   0, 0}, {34,  86, 3}, {37, 102, 4}, {34,  88, 3},
+        { 0,   0, 0}, {34,  86, 3}, {34, 104, 4}, {46,  94, 3},
+        { 0,   0, 0}, {36,  90, 3}, {32, 102, 4}, {34,  88, 3}};
     static const uint8_t TECH_JARP[16][2] = {
         {70,  96}, {77,  76}, {73,  90}, {77,  74}, {72,  92}, {77,  74}, {80,  98}, {77,  76},
         {70,  94}, {77,  76}, {75,  92}, {77,  74}, {73,  96}, {80,  80}, {79,  94}, {77,  78}};
     /* Pattern D: DETROIT HOUSE (Shuffled pocket, round clean MOOG BASS, FM PERC, audible RHODES chords, Juno MORPHING PAD) */
     static const uint8_t HOUSE_MOOG[16][3] = {
-        {48, 108, 6}, { 0,   0, 0}, { 0,   0, 0}, {43,  96, 3},
-        {48, 104, 4}, { 0,   0, 0}, {51, 106, 5}, { 0,   0, 0},
-        { 0,   0, 0}, {46,  98, 3}, {48, 108, 5}, { 0,   0, 0},
-        {53, 104, 4}, { 0,   0, 0}, {55, 102, 4}, {46,  96, 4}};
+        {36, 108, 6}, { 0,   0, 0}, { 0,   0, 0}, {31,  96, 3},
+        {36, 104, 4}, { 0,   0, 0}, {39, 106, 5}, { 0,   0, 0},
+        { 0,   0, 0}, {34,  98, 3}, {36, 108, 5}, { 0,   0, 0},
+        {41, 104, 4}, { 0,   0, 0}, {43, 102, 4}, {34,  96, 4}};
     int i;
 
     if (pat_idx == 1) {                          /* B: ACID — 909 kick, 606 hats, original 303 hook, MOOG sub anchor, Juno LEAD */
@@ -414,8 +428,8 @@ SMALL static void pat_init_showcase(SeqPat *p, int pat_idx)
         demo_row(p, 2, "64..64..64..64..");
         demo_row(p, 3, "..8...8...8...8.");
         demo_acid(p, 4, ACID_B);
-        demo_put(p, 5,  4, 45, 108, 6, 0);
-        demo_put(p, 5, 12, 45, 108, 6, 0);
+        demo_put(p, 5,  4, 33, 108, 6, 0);
+        demo_put(p, 5, 12, 33, 108, 6, 0);
         demo_row(p, 6, "5.7.5.7.5.7.5.7.");
         for (i = 0; i < 8; i++)
             demo_put(p, 7, LEAD_B[i][0], LEAD_B[i][1], LEAD_B[i][2], 6, LEAD_B[i][3]);
@@ -670,9 +684,10 @@ SMALL int seq_juno_barred(const SeqPat *pat, int trk, int pid, int all)
     if (seq_juno_elsewhere(pat, trk) >= 0) return 1;
     for (t = 0; t < (all ? SQ_NTRK : trk); t++)
         for (s = 0; s < SQ_NSTEP && t != trk; s++) {
-            const SeqLockEntry *lk = seq_step_lock(pat, seq_step_get(pat, (uint8_t)t, (uint8_t)s));
-            if (lk && lk->sound_slot != 0xFFu && (lk->sound_slot & 0x80u) && (lk->sound_slot & 0x7Fu) < SOUND_POOL_COUNT &&
-                sound_pool[lk->sound_slot & 0x7Fu].inst == MACH_JUNO) return 1;
+            uint8_t sl = 0xFFu;
+            if (seq_lock_get(pat, (uint8_t)t, (uint8_t)s, SQLP_SOUND, &sl) &&
+                sl != 0xFFu && (sl & 0x80u) && (sl & 0x7Fu) < SOUND_POOL_COUNT &&
+                sound_pool[sl & 0x7Fu].inst == MACH_JUNO) return 1;
         }
     return 0;
 }
@@ -730,116 +745,204 @@ SMALL void seq_track_set_inst(SeqPat *pat, uint8_t trk, uint8_t inst, uint8_t al
     }
 }
 
-/* ---- Sparse Digitakt Lock Pool (SeqLockEntry[SEQ_MAX_LOCKS]) -------------------------- */
-const SeqLockEntry *seq_step_lock(const SeqPat *pat, const SeqStep *stp)
+/* ---- Compact 128-Step / 24-Param Pooled Lock Engine (224 x 4 B 2-param cells) --------- */
+int seq_step_has_locks(const SeqPat *pat, const SeqStep *stp)
 {
-    if (!pat || !stp || stp->lock_idx == SQ_LOCK_NONE || stp->lock_idx >= SEQ_MAX_LOCKS)
-        return 0;
-    return &pat->locks[stp->lock_idx];
+    return pat && stp && stp->lock_idx < SQ_LOCK_CELLS;
 }
 
-SMALL SeqLockEntry *seq_step_lock_mut(SeqPat *pat, uint8_t trk, uint8_t step)
-{
-    SeqStep *stp = seq_step_get_mut(pat, trk, step);
-    uint8_t idx;
-    if (!stp) return 0;
-    if (stp->lock_idx != SQ_LOCK_NONE && stp->lock_idx < SEQ_MAX_LOCKS)
-        return &pat->locks[stp->lock_idx];
-    if (pat->lock_free == SQ_LOCK_NONE || pat->lock_free >= SEQ_MAX_LOCKS)
-        return 0;
-    idx = pat->lock_free;
-    pat->lock_free = pat->lock_next[idx];
-    pat->lock_next[idx] = SQ_LOCK_NONE;
-    lock_entry_clear(&pat->locks[idx]);
-    stp->lock_idx = idx;
-    pat->lock_used++;
-    return &pat->locks[idx];
-}
+uint8_t seq_lock_used(const SeqPat *pat) { return pat ? pat->lock_used : 0u; }
+uint8_t seq_lock_cells_used(const SeqPat *pat) { return pat ? pat->lock_cells_used : 0u; }
 
-static uint8_t *lock_field(SeqLockEntry *e, uint8_t param)
+SMALL int seq_step_lock_unpack(const SeqPat *pat, const SeqStep *stp, SeqLockEntry *out)
 {
-    switch (param) {
-    case SQLP_SRC0:    return &e->src[0];
-    case SQLP_SRC1:    return &e->src[1];
-    case SQLP_SRC2:    return &e->src[2];
-    case SQLP_SRC3:    return &e->src[3];
-    case SQLP_CUTOFF:  return &e->cutoff;
-    case SQLP_RESO:    return &e->reso;
-    case SQLP_DRIVE:   return &e->drive;
-    case SQLP_DECAY:   return &e->decay;
-    case SQLP_SEND_EC: return &e->send_ec;
-    case SQLP_SEND_RV: return &e->send_rv;
-    case SQLP_SOUND:   return &e->sound_slot;
-    case SQLP_RETRIG:  return &e->retrig;
-    default:           return 0;
+    uint8_t ci;
+    int guard = 0, any = 0;
+    if (!out) return 0;
+    seq_lock_entry_clear(out);
+    if (!pat || !stp || stp->lock_idx >= SQ_LOCK_CELLS) return 0;
+    for (ci = stp->lock_idx; ci < SQ_LOCK_CELLS && guard < (int)SQ_LOCK_CELLS; ci = pat->lock_next[ci], guard++) {
+        const SeqLockCell *c = &pat->lock_cells[ci];
+        if (c->p0 < SQLP_COUNT) { out->v[c->p0] = c->v0; any = 1; }
+        if (c->p1 < SQLP_COUNT) { out->v[c->p1] = c->v1; any = 1; }
     }
+    return any;
 }
 
+SMALL int seq_step_lock_apply(SeqPat *pat, uint8_t trk, uint8_t step, const SeqLockEntry *in)
+{
+    int k, rc = 0;
+    if (!pat || !in) return -1;
+    for (k = 0; k < SQLP_COUNT; k++) {
+        uint8_t v = in->v[k];
+        if (k == SQLP_RETRIG ? (v != 0u) : (v != 0xFFu)) {
+            int r = seq_lock_set(pat, trk, step, (uint8_t)k, v);
+            if (r < 0 && rc == 0) rc = r;
+        }
+    }
+    return rc;
+}
+
+/* Returns: 0 ok, -2 step lock limit (128/128), -3 cell pool full, -1 bad args/step full */
 SMALL int seq_lock_set(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t val)
 {
     SeqStep *stp;
-    SeqLockEntry *e;
-    uint8_t *f;
-    if (!pat || param >= SQLP_COUNT) return -1;
-    e = seq_step_lock_mut(pat, trk, step);
-    if (!e) return -1;
-    f = lock_field(e, param);
-    if (!f) return -1;
-    *f = (param == SQLP_RETRIG || param == SQLP_SOUND) ? val : (val > 100u ? 100u : val);
+    uint8_t mv, ci, free_ci = SQ_LOCK_NONE, free_slot = 0u;
+    int guard = 0;
+    if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP || param >= SQLP_COUNT) return -1;
+    if (param == SQLP_RETRIG && val == 0u) {
+        seq_lock_del(pat, trk, step, param);
+        return 0;
+    }
+    mv = seq_lock_max_val(param);
+    if (val > mv) val = mv;
     stp = seq_step_get_mut(pat, trk, step);
-    if (stp) stp->flags |= SQF_LOCK;
+    if (!stp) return -1;
+
+    if (stp->lock_idx >= SQ_LOCK_CELLS) {
+        if (pat->lock_used >= SEQ_MAX_LOCKS) return -2;
+        if (pat->lock_free >= SQ_LOCK_CELLS) return -3;
+        ci = pat->lock_free;
+        pat->lock_free = pat->lock_next[ci];
+        pat->lock_next[ci] = SQ_LOCK_NONE;
+        pat->lock_cells[ci].p0 = param;
+        pat->lock_cells[ci].v0 = val;
+        pat->lock_cells[ci].p1 = 0xFFu;
+        pat->lock_cells[ci].v1 = 0xFFu;
+        stp->lock_idx = ci;
+        stp->flags |= SQF_LOCK;
+        pat->lock_used++;
+        pat->lock_cells_used++;
+        return 0;
+    }
+
+    for (ci = stp->lock_idx; ci < SQ_LOCK_CELLS && guard < (int)SQ_LOCK_CELLS; ci = pat->lock_next[ci], guard++) {
+        SeqLockCell *c = &pat->lock_cells[ci];
+        if (c->p0 == param) { c->v0 = val; stp->flags |= SQF_LOCK; return 0; }
+        if (c->p1 == param) { c->v1 = val; stp->flags |= SQF_LOCK; return 0; }
+        if (free_ci == SQ_LOCK_NONE) {
+            if (c->p0 == 0xFFu)      { free_ci = ci; free_slot = 0u; }
+            else if (c->p1 == 0xFFu) { free_ci = ci; free_slot = 1u; }
+        }
+    }
+    if (free_ci < SQ_LOCK_CELLS) {
+        SeqLockCell *c = &pat->lock_cells[free_ci];
+        if (free_slot == 0u) { c->p0 = param; c->v0 = val; }
+        else                 { c->p1 = param; c->v1 = val; }
+        stp->flags |= SQF_LOCK;
+        return 0;
+    }
+    if (pat->lock_free >= SQ_LOCK_CELLS) return -3;
+    ci = pat->lock_free;
+    pat->lock_free = pat->lock_next[ci];
+    pat->lock_next[ci] = stp->lock_idx;
+    pat->lock_cells[ci].p0 = param;
+    pat->lock_cells[ci].v0 = val;
+    pat->lock_cells[ci].p1 = 0xFFu;
+    pat->lock_cells[ci].v1 = 0xFFu;
+    stp->lock_idx = ci;
+    stp->flags |= SQF_LOCK;
+    pat->lock_cells_used++;
     return 0;
 }
 
 SMALL int seq_lock_get(const SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param, uint8_t *out_val)
 {
     const SeqStep *stp = seq_step_get(pat, trk, step);
-    const SeqLockEntry *e = seq_step_lock(pat, stp);
-    uint8_t v;
-    if (!e || param >= SQLP_COUNT) return 0;
-    v = *lock_field((SeqLockEntry *)e, param);
-    if (param == SQLP_RETRIG ? (v == 0u) : (v == 0xFFu))
-        return 0;
-    if (out_val) *out_val = v;
-    return 1;
+    uint8_t ci;
+    int guard = 0;
+    if (!pat || !stp || stp->lock_idx >= SQ_LOCK_CELLS || param >= SQLP_COUNT) return 0;
+    for (ci = stp->lock_idx; ci < SQ_LOCK_CELLS && guard < (int)SQ_LOCK_CELLS; ci = pat->lock_next[ci], guard++) {
+        const SeqLockCell *c = &pat->lock_cells[ci];
+        if (c->p0 == param) {
+            if (param == SQLP_RETRIG && c->v0 == 0u) return 0;
+            if (out_val) *out_val = c->v0;
+            return 1;
+        }
+        if (c->p1 == param) {
+            if (param == SQLP_RETRIG && c->v1 == 0u) return 0;
+            if (out_val) *out_val = c->v1;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 SMALL int seq_lock_del(SeqPat *pat, uint8_t trk, uint8_t step, uint8_t param)
 {
-    uint8_t sidx;
+    uint8_t sidx, ci, prev = SQ_LOCK_NONE;
     SeqStep *stp;
-    SeqLockEntry *e;
-    uint8_t *f;
+    int guard = 0, found = 0;
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP || param >= SQLP_COUNT) return 0;
     sidx = pat->trk[trk].step_idx[step];
     if (sidx == SQ_STEP_NONE || sidx >= SQ_NACTIVE) return 0;
     stp = &pat->steps[sidx];
-    if (stp->lock_idx == SQ_LOCK_NONE || stp->lock_idx >= SEQ_MAX_LOCKS) return 0;
-    e = &pat->locks[stp->lock_idx];
-    f = lock_field(e, param);
-    if (!f) return 0;
-    *f = (param == SQLP_RETRIG) ? 0u : 0xFFu;
-    if (lock_entry_empty(e))
-        seq_step_clear_locks(pat, trk, step);
-    return 1;
+    if (stp->lock_idx >= SQ_LOCK_CELLS) return 0;
+    for (ci = stp->lock_idx; ci < SQ_LOCK_CELLS && guard < (int)SQ_LOCK_CELLS; prev = ci, ci = pat->lock_next[ci], guard++) {
+        SeqLockCell *c = &pat->lock_cells[ci];
+        if (c->p0 == param) { c->p0 = 0xFFu; c->v0 = 0xFFu; found = 1; }
+        else if (c->p1 == param) { c->p1 = 0xFFu; c->v1 = 0xFFu; found = 1; }
+        if (found) {
+            if (c->p0 == 0xFFu && c->p1 == 0xFFu) {
+                uint8_t nxt = pat->lock_next[ci];
+                if (prev == SQ_LOCK_NONE) stp->lock_idx = nxt;
+                else pat->lock_next[prev] = nxt;
+                lock_cell_clear(c);
+                pat->lock_next[ci] = pat->lock_free;
+                pat->lock_free = ci;
+                if (pat->lock_cells_used > 0u) pat->lock_cells_used--;
+            }
+            if (stp->lock_idx >= SQ_LOCK_CELLS) {
+                stp->lock_idx = SQ_LOCK_NONE;
+                stp->flags &= (uint8_t)~SQF_LOCK;
+                if (pat->lock_used > 0u) pat->lock_used--;
+                if (!(stp->flags & SQF_NOTE))
+                    seq_step_clear(pat, trk, step);
+            }
+            return 1;
+        }
+    }
+    return 0;
 }
 
 SMALL void seq_step_clear_locks(SeqPat *pat, uint8_t trk, uint8_t step)
 {
-    uint8_t sidx, li;
+    uint8_t sidx, ci;
     SeqStep *stp;
+    int guard = 0;
     if (!pat || trk >= SQ_NTRK || step >= SQ_NSTEP) return;
     sidx = pat->trk[trk].step_idx[step];
     if (sidx == SQ_STEP_NONE || sidx >= SQ_NACTIVE) return;
     stp = &pat->steps[sidx];
-    li = stp->lock_idx;
-    if (li != SQ_LOCK_NONE && li < SEQ_MAX_LOCKS) {
-        lock_entry_clear(&pat->locks[li]);
-        pat->lock_next[li] = pat->lock_free;
-        pat->lock_free = li;
-        if (pat->lock_used > 0) pat->lock_used--;
+    ci = stp->lock_idx;
+    if (ci < SQ_LOCK_CELLS) {
+        while (ci < SQ_LOCK_CELLS && guard < (int)SQ_LOCK_CELLS) {
+            uint8_t nxt = pat->lock_next[ci];
+            lock_cell_clear(&pat->lock_cells[ci]);
+            pat->lock_next[ci] = pat->lock_free;
+            pat->lock_free = ci;
+            if (pat->lock_cells_used > 0u) pat->lock_cells_used--;
+            ci = nxt;
+            guard++;
+        }
+        if (pat->lock_used > 0u) pat->lock_used--;
     }
     stp->lock_idx = SQ_LOCK_NONE;
+    stp->flags &= (uint8_t)~SQF_LOCK;            /* Build C4 5D: never leave ghost SQF_LOCK badge! */
+}
+
+SMALL void seq_track_clear_locks(SeqPat *pat, uint8_t trk)
+{
+    int s;
+    if (!pat || trk >= SQ_NTRK) return;
+    for (s = 0; s < SQ_NSTEP; s++) {
+        const SeqStep *stp = seq_step_get(pat, trk, (uint8_t)s);
+        if (!stp) continue;
+        seq_step_clear_locks(pat, trk, (uint8_t)s);
+        stp = seq_step_get(pat, trk, (uint8_t)s);
+        if (stp && !(stp->flags & SQF_NOTE))
+            seq_step_clear(pat, trk, (uint8_t)s);
+    }
 }
 
 SMALL void seq_step_clear(SeqPat *pat, uint8_t trk, uint8_t step)
@@ -1242,10 +1345,41 @@ SMALL void seq_tb3po_mutate(SeqPat *pat, uint8_t pat_idx, uint8_t trk)
     tb3po_apply_part_styled(pat, trk, &b, style);
 }
 
+SMALL static uint8_t undo_pack_chain(const SeqPat *pat, const SeqStep *stp,
+                                     SeqLockCell *cells, uint8_t *next, uint8_t *used)
+{
+    uint8_t ci, head = SQ_LOCK_NONE, tail = SQ_LOCK_NONE;
+    int guard = 0;
+    if (!pat || !stp || stp->lock_idx >= SQ_LOCK_CELLS) return SQ_LOCK_NONE;
+    for (ci = stp->lock_idx; ci < SQ_LOCK_CELLS && guard < (int)SQ_LOCK_CELLS; ci = pat->lock_next[ci], guard++) {
+        uint8_t ni;
+        if (*used >= SQ_UNDO_CELLS) break;
+        ni = (*used)++;
+        cells[ni] = pat->lock_cells[ci];
+        next[ni] = SQ_LOCK_NONE;
+        if (head == SQ_LOCK_NONE) head = ni;
+        else next[tail] = ni;
+        tail = ni;
+    }
+    return head;
+}
+
+SMALL static void undo_restore_chain(SeqPat *ep, uint8_t trk, uint8_t step,
+                                     const SeqLockCell *cells, const uint8_t *next, uint8_t head)
+{
+    uint8_t ci;
+    int guard = 0;
+    for (ci = head; ci < SQ_UNDO_CELLS && guard < (int)SQ_UNDO_CELLS; ci = next[ci], guard++) {
+        const SeqLockCell *c = &cells[ci];
+        if (c->p0 < SQLP_COUNT) (void)seq_lock_set(ep, trk, step, c->p0, c->v0);
+        if (c->p1 < SQLP_COUNT) (void)seq_lock_set(ep, trk, step, c->p1, c->v1);
+    }
+}
+
 SMALL static void undo_trk_save(const SeqPat *pat, uint8_t trk)
 {
     int s, t;
-    uint8_t nlk = 0u;
+    uint8_t ncells = 0u;
     if (!pat || trk >= SQ_NTRK) return;
     undo_trk.trk = pat->trk[trk];
     for (t = 0; t < SQ_NTRK; t++) {
@@ -1256,13 +1390,9 @@ SMALL static void undo_trk_save(const SeqPat *pat, uint8_t trk)
         const SeqStep *stp = seq_step_get(pat, trk, (uint8_t)s);
         undo_trk.lock_of[s] = SQ_LOCK_NONE;
         if (stp) {
-            const SeqLockEntry *lk = seq_step_lock(pat, stp);
             undo_trk.steps[s] = *stp;
             undo_trk.steps[s].lock_idx = SQ_LOCK_NONE;
-            if (lk && nlk < SQ_UNDO_LOCKS) {
-                undo_trk.locks[nlk] = *lk;
-                undo_trk.lock_of[s] = nlk++;
-            }
+            undo_trk.lock_of[s] = undo_pack_chain(pat, stp, undo_trk.lock_cells, undo_trk.lock_next, &ncells);
         } else {
             zero_bytes(&undo_trk.steps[s], (uint32_t)sizeof(SeqStep));
         }
@@ -1271,27 +1401,25 @@ SMALL static void undo_trk_save(const SeqPat *pat, uint8_t trk)
 
 SMALL static void undo_trk_swap(SeqPat *ep, uint8_t trk, int swap_meta)
 {
-    SeqLockEntry old_locks[SQ_UNDO_LOCKS];
+    SeqLockCell old_cells[SQ_UNDO_CELLS];
+    uint8_t old_next[SQ_UNDO_CELLS];
     uint8_t old_lk_of[SQ_NSTEP];
     uint8_t old_has[SQ_NSTEP];
-    uint8_t nlk = 0u;
+    uint8_t ncells = 0u;
     int s;
     SeqTrack tmp_tr;
     if (!ep || trk >= SQ_NTRK) return;
 
-    /* Preserve saved locks on stack and extract current track locks (freeing ep's locks first) */
-    copy_bytes(old_locks, undo_trk.locks, (uint32_t)sizeof(old_locks));
+    /* Preserve saved lock chains on stack and extract current track locks (freeing ep's locks first) */
+    copy_bytes(old_cells, undo_trk.lock_cells, (uint32_t)sizeof(old_cells));
+    copy_bytes(old_next, undo_trk.lock_next, (uint32_t)sizeof(old_next));
     copy_bytes(old_lk_of, undo_trk.lock_of, (uint32_t)sizeof(old_lk_of));
     for (s = 0; s < SQ_NSTEP; s++) {
         const SeqStep *cur = seq_step_get(ep, trk, (uint8_t)s);
         old_has[s] = (uint8_t)(undo_trk.steps[s].flags != 0u);
         undo_trk.lock_of[s] = SQ_LOCK_NONE;
         if (cur) {
-            const SeqLockEntry *lk = seq_step_lock(ep, cur);
-            if (lk && nlk < SQ_UNDO_LOCKS) {
-                undo_trk.locks[nlk] = *lk;
-                undo_trk.lock_of[s] = nlk++;
-            }
+            undo_trk.lock_of[s] = undo_pack_chain(ep, cur, undo_trk.lock_cells, undo_trk.lock_next, &ncells);
             seq_step_clear_locks(ep, trk, (uint8_t)s);
         }
     }
@@ -1336,12 +1464,10 @@ SMALL static void undo_trk_swap(SeqPat *ep, uint8_t trk, int swap_meta)
             zero_bytes(&undo_trk.steps[s], (uint32_t)sizeof(SeqStep));
         }
     }
-    /* Pass 4: restore saved locks onto ep */
+    /* Pass 4: restore saved lock chains onto ep */
     for (s = 0; s < SQ_NSTEP; s++) {
-        if (old_lk_of[s] < SQ_UNDO_LOCKS) {
-            SeqLockEntry *dlk = seq_step_lock_mut(ep, trk, (uint8_t)s);
-            if (dlk) *dlk = old_locks[old_lk_of[s]];
-        }
+        if (old_lk_of[s] < SQ_UNDO_CELLS)
+            undo_restore_chain(ep, trk, (uint8_t)s, old_cells, old_next, old_lk_of[s]);
     }
 }
 
@@ -1429,7 +1555,6 @@ SMALL int seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
                         const SeqPat *src_pat, uint8_t src_trk, uint8_t src_step)
 {
     const SeqStep *sstp;
-    const SeqLockEntry *slk;
     SeqStep tmp, *dstp;
     SeqLockEntry lk_tmp;
     int has_lk = 0;
@@ -1444,17 +1569,16 @@ SMALL int seq_copy_step(SeqPat *dst_pat, uint8_t dst_trk, uint8_t dst_step,
         return 0;
     }
     tmp = *sstp;
-    slk = seq_step_lock(src_pat, sstp);
-    if (slk) { lk_tmp = *slk; has_lk = 1; }
+    has_lk = seq_step_lock_unpack(src_pat, sstp, &lk_tmp);
     seq_step_clear(dst_pat, dst_trk, dst_step);
     dstp = seq_step_get_mut(dst_pat, dst_trk, dst_step);
     if (!dstp) return -1;
     tmp.lock_idx = SQ_LOCK_NONE;
+    if (!has_lk) tmp.flags &= (uint8_t)~SQF_LOCK;
     *dstp = tmp;
     if (has_lk) {
-        SeqLockEntry *dlk = seq_step_lock_mut(dst_pat, dst_trk, dst_step);
-        if (!dlk) return -1;
-        *dlk = lk_tmp;
+        int r = seq_step_lock_apply(dst_pat, dst_trk, dst_step, &lk_tmp);
+        if (r < 0) return r;
     }
     return 0;
 }
@@ -1661,31 +1785,33 @@ void seq_store_io(seq_read_fn rd, seq_write_fn wr, uint8_t *buf)
     song_buf = buf;
 }
 
-/* Compute 12-bit sparse presence mask for a SeqLockEntry */
-SMALL static uint16_t lock_mask_of(const SeqLockEntry *e)
+/* Compute 24-bit presence mask & count for an unpacked SeqLockEntry */
+SMALL static uint32_t lock_mask_of(const SeqLockEntry *e, int *out_n)
 {
-    uint16_t m = 0u;
-    int i;
-    for (i = 0; i < 4; i++)
-        if (e->src[i] <= 100u) m |= (uint16_t)(1u << i);
-    if (e->cutoff <= 100u)  m |= 1u << SQLP_CUTOFF;
-    if (e->reso <= 100u)    m |= 1u << SQLP_RESO;
-    if (e->drive <= 100u)   m |= 1u << SQLP_DRIVE;
-    if (e->decay <= 100u)   m |= 1u << SQLP_DECAY;
-    if (e->send_ec <= 100u) m |= 1u << SQLP_SEND_EC;
-    if (e->send_rv <= 100u) m |= 1u << SQLP_SEND_RV;
-    if (e->sound_slot != 0xFFu) m |= 1u << SQLP_SOUND;
-    if (e->retrig != 0u)    m |= 1u << SQLP_RETRIG;
+    uint32_t m = 0u;
+    int k, n = 0;
+    for (k = 0; k < SQLP_COUNT; k++) {
+        uint8_t v = e->v[k];
+        if (k == SQLP_RETRIG ? (v != 0u) : (v != 0xFFu)) {
+            m |= 1u << k;
+            n++;
+        }
+    }
+    if (out_n) *out_n = n;
     return m;
 }
 
-SMALL static uint8_t *enc_pat_v12(uint8_t *d, int p)
+/* Song v26 compact variable-length pattern encoder (zero silent lock drops!):
+ *   Step hdr: bits 0..3 = flags, bits 4..5 = note_code (0=lock-only 0B, 1=mono 3B, 2=2-note 4B, 3=4-note 6B),
+ *             bit 6 = has micro/cond (2B), bit 7 = has locks.
+ *   Lock block: n<=3 -> 1B count + n*(param,val); n>=4 -> 0x80 + 3B 24-bit mask + n vals. */
+SMALL static uint8_t *enc_pat_v26(uint8_t *d, uint8_t *lim, int p)
 {
     const SeqPat *pat = seq_live_pat((uint8_t)p);
     uint8_t *count;
-    uint32_t lk_used = 0u;
     int t, s, n;
 
+    if (d + 3 + SQ_NTRK * SONG_TRK_V12 + 1 > lim) return 0;
     *d++ = pat->mlen;
     *d++ = pat->swing;
     *d++ = pat->choke_flags;
@@ -1712,6 +1838,7 @@ SMALL static uint8_t *enc_pat_v12(uint8_t *d, int p)
             sty != 0u || g->root != 0u || g->scale != 0u || g->base_oct != 1u || g->mutate_bars != 0u ||
             (g->seed & 0xFFFFu) != 0xBEEFu) {
             uint16_t sd = (uint16_t)((g->seed & 0xFFFFu) ? (g->seed & 0xFFFFu) : 0xBEEFu);
+            if (d + 11 > lim) return 0;
             *d++ = (uint8_t)t;
             *d++ = g->density;     *d++ = g->accent;   *d++ = g->slide;
             *d++ = (uint8_t)((sty << 4) | (g->oct_range & 0x0Fu));
@@ -1723,48 +1850,199 @@ SMALL static uint8_t *enc_pat_v12(uint8_t *d, int p)
     }
     *count = (uint8_t)n;
 
-    /* Steps grouped by track (saves 56 bytes vs per-step trk byte), with sparse lock bitmask */
     for (t = 0; t < SQ_NTRK; t++) {
+        if (d + 1 > lim) return 0;
         count = d++;
         n = 0;
         for (s = 0; s < SQ_NSTEP; s++) {
             const SeqStep *stp = seq_step_get(pat, (uint8_t)t, (uint8_t)s);
-            const SeqLockEntry *lk;
-            uint16_t lm = 0u;
-            uint32_t lbytes = 0u;
-            int k;
+            SeqLockEntry lk;
+            uint32_t lm = 0u;
+            int nlk = 0, nc = 0, nc_code, has_mc, need, k;
             if (!stp) continue;
-            lk = seq_step_lock(pat, stp);
-            if (lk) {
-                lm = lock_mask_of(lk);
-                if (lm) {
-                    lbytes = 2u;
-                    for (k = 0; k < SQLP_COUNT; k++)
-                        if (lm >> k & 1u) lbytes++;
-                    if (lk_used + lbytes > SONG_LOCK_BUDGET) {
-                        lm = 0u;
-                        lbytes = 0u;
-                    }
-                }
+            if (seq_step_lock_unpack(pat, stp, &lk))
+                lm = lock_mask_of(&lk, &nlk);
+            if (stp->flags & SQF_NOTE) {
+                if (stp->notes[3]) nc = 4;
+                else if (stp->notes[2]) nc = 3;
+                else if (stp->notes[1]) nc = 2;
+                else if (stp->notes[0]) nc = 1;
+                else nc = 1;                     /* note step with vel/len */
             }
+            nc_code = nc >= 3 ? 3 : nc;
+            has_mc = (stp->micro != 0 || stp->cond != 0) ? 1 : 0;
+            need = 2 + (nc_code == 0 ? 0 : nc_code == 1 ? 3 : nc_code == 2 ? 4 : 6) +
+                   (has_mc ? 2 : 0) +
+                   (nlk ? (nlk <= 3 ? (1 + 2 * nlk) : (4 + nlk)) : 0);
+            if (d + need > lim) return 0;
             *d++ = (uint8_t)s;
-            *d++ = (uint8_t)((stp->flags & 0x0Fu) | (lm ? 0x80u : 0u));
-            for (k = 0; k < SQ_NPOLY; k++) *d++ = stp->notes[k];
-            *d++ = stp->vel;
-            *d++ = stp->len;
-            *d++ = (uint8_t)stp->micro;
-            *d++ = stp->cond;
-            if (lm) {
-                *d++ = (uint8_t)(lm & 0xFFu);
-                *d++ = (uint8_t)(lm >> 8);
-                for (k = 0; k < SQLP_COUNT; k++)
-                    if (lm >> k & 1u)
-                        *d++ = *lock_field((SeqLockEntry *)lk, (uint8_t)k);
-                lk_used += lbytes;
+            *d++ = (uint8_t)((stp->flags & 0x0Fu) | ((uint8_t)nc_code << 4) |
+                             (has_mc ? 0x40u : 0u) | (nlk ? 0x80u : 0u));
+            if (nc_code == 1) {
+                *d++ = stp->notes[0];
+                *d++ = stp->vel;
+                *d++ = stp->len;
+            } else if (nc_code == 2) {
+                *d++ = stp->notes[0];
+                *d++ = stp->notes[1];
+                *d++ = stp->vel;
+                *d++ = stp->len;
+            } else if (nc_code == 3) {
+                for (k = 0; k < SQ_NPOLY; k++) *d++ = stp->notes[k];
+                *d++ = stp->vel;
+                *d++ = stp->len;
+            }
+            if (has_mc) {
+                *d++ = (uint8_t)stp->micro;
+                *d++ = stp->cond;
+            }
+            if (nlk) {
+                if (nlk <= 3) {
+                    *d++ = (uint8_t)nlk;
+                    for (k = 0; k < SQLP_COUNT; k++)
+                        if (lm >> k & 1u) { *d++ = (uint8_t)k; *d++ = lk.v[k]; }
+                } else {
+                    *d++ = 0x80u;
+                    *d++ = (uint8_t)(lm & 0xFFu);
+                    *d++ = (uint8_t)((lm >> 8) & 0xFFu);
+                    *d++ = (uint8_t)((lm >> 16) & 0xFFu);
+                    for (k = 0; k < SQLP_COUNT; k++)
+                        if (lm >> k & 1u) *d++ = lk.v[k];
+                }
             }
             n++;
         }
         *count = (uint8_t)n;
+    }
+    return d;
+}
+
+/* Decode Song v26 compact variable-length pattern */
+SMALL static const uint8_t *dec_pat_v26(const uint8_t *d, const uint8_t *end, int p, int apply)
+{
+    SeqPat *pat = 0;
+    int t, i, n, k, total_steps = 0;
+    if (end - d < 3 + SQ_NTRK * SONG_TRK_V12 + 1)
+        return 0;
+    if (apply) {
+        pat = seq_edit_pat((uint8_t)p);
+        pat_init_defaults(pat);
+        pat->mlen = d[0];
+        pat->swing = d[1];
+        pat->choke_flags = d[2];
+        for (t = 0; t < SQ_NTRK; t++) {
+            tb3po_defaults(&tb3po_ui[p][t], 0xBEEFu);
+            tb3po_ui[p][t].density = 50u;
+            tb3po_ui[p][t].accent  = 38u;
+            tb3po_ui[p][t].slide   = 32u;
+            tb3po_ui[p][t].root    = 0u;
+            tb3po_style[p][t]      = TB3PO_STYLE_ACID;
+            tb3po_rng[p][t]        = 0u;
+        }
+    }
+    d += 3;
+    for (t = 0; t < SQ_NTRK; t++, d += SONG_TRK_V12) {
+        if (!apply) continue;
+        {
+            SeqTrack *tr = &pat->trk[t];
+            TrackStrip *ts = &tr->strip;
+            tr->inst = d[0]; tr->algo = d[1]; tr->drum_bus = d[2] != 0; tr->len = d[3];
+            tr->speed = d[4]; tr->level = d[5]; tr->pan = (int8_t)d[6];
+            tr->mute = d[7] != 0; tr->solo = d[8] != 0; tr->rev_send = d[9]; tr->del_send = d[10];
+            tr->vmode = d[11];
+            for (k = 0; k < 4; k++) ts->src[k] = d[12 + k];
+            for (k = 0; k < 4; k++) ts->flt[k] = d[16 + k];
+            for (k = 0; k < 4; k++) ts->amp[k] = d[20 + k];
+            for (k = 0; k < 4; k++) ts->lfo[k] = d[24 + k];
+            ts->lfo_mode = d[28];
+        }
+    }
+    n = *d++;
+    if (n > SONG_TB3PO_V22 || end - d < n * 11 + SQ_NTRK)
+        return 0;
+    for (i = 0; i < n; i++, d += 11) {
+        uint8_t oct = d[4] & 0x0Fu, sty = (uint8_t)((d[4] >> 4) & 0x0Fu);
+        if (d[0] >= SQ_NTRK || d[1] > 100 || d[2] > 100 || d[3] > 100 ||
+            oct < 1 || oct > 3 || sty >= SQ_TB3PO_NSTYLES || d[5] >= 12 || d[6] >= TB3PO_NSCALES ||
+            d[7] > 4 || d[8] > 16)
+            return 0;
+        if (apply) {
+            tb3po_cfg_t *g = &tb3po_ui[p][d[0]];
+            uint16_t sd = (uint16_t)((uint16_t)d[9] | ((uint16_t)d[10] << 8));
+            g->density = d[1]; g->accent = d[2]; g->slide = d[3]; g->oct_range = oct;
+            g->root = d[5]; g->scale = d[6]; g->base_oct = d[7]; g->mutate_bars = d[8];
+            g->seed = sd ? (uint32_t)sd : 0xBEEFu;
+            tb3po_style[p][d[0]] = sty;
+            tb3po_rng[p][d[0]] = 0u;
+        }
+    }
+    for (t = 0; t < SQ_NTRK; t++) {
+        if (d >= end) return 0;
+        n = *d++;
+        total_steps += n;
+        if (total_steps > SQ_NACTIVE) return 0;
+        for (i = 0; i < n; i++) {
+            uint8_t step, fl, nc_code, notes[SQ_NPOLY] = {0}, vel = 127u, len = 4u, cond = 0u;
+            int8_t micro = 0;
+            if (end - d < 2) return 0;
+            step = d[0]; fl = d[1]; d += 2;
+            if (step >= SQ_NSTEP) return 0;
+            nc_code = (fl >> 4) & 3u;
+            if (nc_code == 1u) {
+                if (end - d < 3) return 0;
+                notes[0] = d[0]; vel = d[1]; len = d[2]; d += 3;
+            } else if (nc_code == 2u) {
+                if (end - d < 4) return 0;
+                notes[0] = d[0]; notes[1] = d[1]; vel = d[2]; len = d[3]; d += 4;
+            } else if (nc_code == 3u) {
+                if (end - d < 6) return 0;
+                for (k = 0; k < SQ_NPOLY; k++) notes[k] = d[k];
+                vel = d[4]; len = d[5]; d += 6;
+            }
+            if (fl & 0x40u) {
+                if (end - d < 2) return 0;
+                micro = (int8_t)d[0]; cond = d[1]; d += 2;
+            }
+            if (apply) {
+                SeqStep *stp = seq_step_get_mut(pat, (uint8_t)t, step);
+                if (!stp) return 0;
+                stp->flags = (fl & 0x0Fu) & (uint8_t)~SQF_LOCK;
+                for (k = 0; k < SQ_NPOLY; k++) stp->notes[k] = notes[k];
+                stp->vel = vel;
+                stp->len = (uint8_t)iclamp(len, 1, 64);
+                stp->micro = micro;
+                stp->cond = cond;
+            }
+            if (fl & 0x80u) {
+                uint8_t tag;
+                if (d >= end) return 0;
+                tag = *d++;
+                if (!(tag & 0x80u)) {
+                    int nl = (int)tag;
+                    if (nl > SQLP_COUNT || end - d < nl * 2) return 0;
+                    for (k = 0; k < nl; k++, d += 2) {
+                        if (d[0] >= SQLP_COUNT) return 0;
+                        if (apply) (void)seq_lock_set(pat, (uint8_t)t, step, d[0], d[1]);
+                    }
+                } else {
+                    uint32_t lm;
+                    if (end - d < 3) return 0;
+                    lm = (uint32_t)d[0] | ((uint32_t)d[1] << 8) | ((uint32_t)d[2] << 16);
+                    d += 3;
+                    for (k = 0; k < SQLP_COUNT; k++) {
+                        if (lm >> k & 1u) {
+                            if (d >= end) return 0;
+                            if (apply) (void)seq_lock_set(pat, (uint8_t)t, step, (uint8_t)k, *d);
+                            d++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (apply) {
+        seq_one_juno(pat);
+        seq_commit_pat((uint8_t)p);
     }
     return d;
 }
@@ -1842,7 +2120,7 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
             if (apply) {
                 SeqStep *stp = seq_step_get_mut(pat, (uint8_t)t, step);
                 if (!stp) return 0;
-                stp->flags = fl & 0x0Fu;
+                stp->flags = (fl & 0x0Fu) & (uint8_t)~SQF_LOCK;
                 for (k = 0; k < SQ_NPOLY; k++) stp->notes[k] = d[2 + k];
                 stp->vel = d[6];
                 stp->len = (uint8_t)iclamp(d[7], 1, 64);
@@ -1855,11 +2133,11 @@ SMALL static const uint8_t *dec_pat_v12(const uint8_t *d, const uint8_t *end, in
                 if (end - d < 2) return 0;
                 lm = (uint16_t)((uint16_t)d[0] | ((uint16_t)d[1] << 8));
                 d += 2;
-                for (k = 0; k < SQLP_COUNT; k++) {
+                for (k = 0; k < 12; k++) {
                     if (lm >> k & 1u) {
                         if (d >= end) return 0;
                         if (apply)
-                            seq_lock_set(pat, (uint8_t)t, step, (uint8_t)k, *d);
+                            (void)seq_lock_set(pat, (uint8_t)t, step, (uint8_t)k, *d);
                         d++;
                     }
                 }
@@ -1879,7 +2157,8 @@ SMALL static int song_part(int len, int part, int apply)
     uint32_t n;
     int i;
     if (len < (int)SONG_HDR || len > (int)SQ_PART_MAX || get_u32(b) != SQ_SONG_MAGIC ||
-        (b[4] != SQ_SONG_VER && b[4] != SQ_SONG_VER_V24 && b[4] != SQ_SONG_VER_V23) || b[5] != part)
+        (b[4] != SQ_SONG_VER && b[4] != SQ_SONG_VER_V25 && b[4] != SQ_SONG_VER_V24 && b[4] != SQ_SONG_VER_V23) ||
+        b[5] != part)
         return 0;
     n = (uint32_t)b[6] | (uint32_t)b[7] << 8;
     if ((uint32_t)len != SONG_HDR + n || get_u32(b + 12) != ~seq_crc32(seq_crc32(~0u, b, 12), b + SONG_HDR, n))
@@ -1917,14 +2196,14 @@ SMALL static int song_part(int len, int part, int apply)
         }
         d += SONG_TOP + extra;
     }
-    d = dec_pat_v12(d, end, part, apply);
+    d = (b[4] >= SQ_SONG_VER) ? dec_pat_v26(d, end, part, apply) : dec_pat_v12(d, end, part, apply);
     if (!d) return 0;
     if (part == 0) {
         int rem = (int)(end - d);
         int base_v24 = 4 + (int)RVB_SAVE_N + (int)SONG_MIDI_V24;
         if (rem == 4 || rem == 4 + (int)RVB_SAVE_N ||
-            ((b[4] == SQ_SONG_VER_V24 || b[4] == SQ_SONG_VER) && rem == base_v24) ||
-            (b[4] == SQ_SONG_VER && rem == base_v24 + (int)SONG_FX_V25)) {
+            ((b[4] >= SQ_SONG_VER_V24) && rem == base_v24) ||
+            ((b[4] >= SQ_SONG_VER_V25) && rem == base_v24 + (int)SONG_FX_V25)) {
             if (apply) {
                 chain_work.master_glue = d[0];
                 chain_work.rumble = d[1];
@@ -2036,7 +2315,11 @@ SMALL int seq_song_save(int slot)
             for (p = 0; p < SQ_NPAT; p++)
                 for (k = 0; k < 4; k++) *d++ = ch->pat_mfx[p][k];
         }
-        d = enc_pat_v12(d, part);
+        {
+            uint32_t trailer = part == 0 ? (4u + RVB_SAVE_N + SONG_MIDI_V24 + SONG_FX_V25) : 0u;
+            d = enc_pat_v26(d, song_buf + SQ_PART_MAX - trailer, part);
+            if (!d) return -1;
+        }
         if (part == 0) {
             const SeqChain *ch2 = seq_chain_live();
             *d++ = ch2->master_glue <= 100u ? ch2->master_glue : 0u;
@@ -2240,17 +2523,18 @@ static void emit_step(uint8_t pat_idx, uint8_t trk_idx, uint8_t step_idx, uint8_
                       uint32_t loop_n, const SeqStep *stp, seq_fire_fn cb, void *ctx)
 {
     const SeqPat *pat = seq_live_pat(pat_idx);
-    const SeqLockEntry *lk = seq_step_lock(pat, stp);
     uint8_t base_vel = (stp->flags & SQF_ACC) ? 127u : (stp->vel ? stp->vel : 127u);
+    uint8_t rb = 0u;
     uint8_t vcurve = 0u, rcnt = 1u;
     SeqFire ev;
     if (!eval_cond(stp->cond, trk_idx, loop_n))
         return;
-    if ((stp->flags & SQF_NOTE) && lk && lk->retrig != 0u) {
-        uint8_t rate = lk->retrig & 7u;
+    (void)seq_lock_get(pat, trk_idx, step_idx, SQLP_RETRIG, &rb);
+    if ((stp->flags & SQF_NOTE) && rb != 0u) {
+        uint8_t rate = rb & 7u;
         uint32_t per = RETRIG_TICKS[rate < 7u ? rate : 2u];
-        rcnt = (uint8_t)(((lk->retrig >> 3) & 7u) + 1u);
-        vcurve = (uint8_t)((lk->retrig >> 6) & 3u);
+        rcnt = (uint8_t)(((rb >> 3) & 7u) + 1u);
+        vcurve = (uint8_t)((rb >> 6) & 3u);
         if (rcnt > 1u) {
             rat_st[trk_idx].rem = (uint8_t)(rcnt - 1u);
             rat_st[trk_idx].idx = 1u;

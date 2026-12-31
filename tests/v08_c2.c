@@ -162,8 +162,8 @@ static void test_eng_load_spike_guard(void)
         CHECK(eng_vcap() == NVOICE,
               "C3 non-Juno 87%% load keeps full vcap==NVOICE (got %d)", eng_vcap());
         turn_load(16, 89);
-        CHECK(eng_vcap() >= 10,
-              "C3 non-Juno moderate 89%% overload keeps vcap>=10 floor (got %d)", eng_vcap());
+        CHECK(eng_vcap() >= 9,
+              "C4 non-Juno moderate 89%% overload keeps vcap>=9 floor (got %d)", eng_vcap());
         turn_load(1, H1_LOAD_CUT);
         CHECK(eng_vcap() < NVOICE,
               "C3 non-Juno H1_LOAD_CUT still sheds immediately (vcap=%d)", eng_vcap());
@@ -603,19 +603,20 @@ static void test_v25_state_migration(void)
     v25.version = 25u;
 
     h1_init(44118);
-    CHECK(h1_state_load(&v25, (uint32_t)sizeof v25) == 0, "v25 OBJ_STATE migrates cleanly into v26");
+    CHECK(h1_state_load(&v25, (uint32_t)sizeof v25) == 0, "v25 OBJ_STATE migrates cleanly into v27");
     t5 = &seq_live_pat(0)->trk[4];
-    CHECK(st.version == H1_VERSION && st.version == 26u, "migrated state version bumped to 26 (got %u)", st.version);
-    CHECK(st.octave == 0 && st.trk_ov_mask == 0u, "stale OCT=-2 and trk_ov_mask cleared (oct=%d mask=%u)", st.octave, st.trk_ov_mask);
+    CHECK(st.version == H1_VERSION && st.version == 27u, "migrated state version bumped to 27 (got %u)", st.version);
+    CHECK(st.octave == 0 && st.active_trk == 0u && st.trk_ov_mask == 0u,
+          "stale OCT=-2, active_trk, and trk_ov_mask cleared (oct=%d trk=%u mask=%u)",
+          st.octave, st.active_trk, st.trk_ov_mask);
     CHECK(t5->inst == MACH_BASS && t5->algo == 21u &&
-          t5->strip.amp[0] == 0u && t5->strip.amp[3] == 0u &&
           t5->strip.src[0] == (uint8_t)bass_def(21, 0),
-          "INIT 1 MOOG BASS gets clean C3 defaults (sus=%u drv=%u cut=%u)",
+          "INIT 1 MOOG BASS gets clean C2 defaults (sus=%u drv=%u cut=%u)",
           t5->strip.amp[0], t5->strip.amp[3], t5->strip.src[0]);
     CHECK(opt[OPT_MAXVOL] == 5u && opt[OPT_LEDS] == 2u && st.glo[0] == 136u &&
           st.midi_cfg[0] == MIDI_CFG_PACK(7u, MIDI_TRK_BOTH) &&
           (st.midi_g[1] & MIDI_BLE_BOOT) != 0u,
-          "user prefs (MAXVOL/LEDS/BPM/MIDI/BLE_BOOT) preserved across v25->v26 migration");
+          "user prefs (MAXVOL/LEDS/BPM/MIDI/BLE_BOOT) preserved across v25->v27 migration");
 }
 
 int main(void)

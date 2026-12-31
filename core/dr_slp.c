@@ -21,7 +21,7 @@ static f32 hitl(void *vst, const DrumHit *h)
     s->v.note = (uint8_t)(48 + lane);
     s->v.vel = h->vel;
     s->v.seed = h->seed;
-    drum_start(&s->v, &s->p, 1);
+    drum_start(&s->v, &s->p, h->fresh);
     return 1.0f;
 }
 static int renl(void *vst, const DrumHit *h, f32 *out, int n)

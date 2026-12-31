@@ -99,45 +99,24 @@ _Static_assert(sizeof(track_t) <= DR_STATE_BYTES, "Mini-Tone voice fits DR_STATE
 #undef RES_K
 
 enum { MT_SID = 0, MT_TB303 = 1, MT_DUAL = 2, MT_ANA4 = 3 };
-#if BV_EXACT
-static const int8_t MT_UP[4] = {0, 0, 12, 12};
-#else
-/* Build C3 octave registers at OCT 0: WARM SUB (idx 1) at -2 oct (C2 = 65.4 Hz); others at -1 oct (C3 = 130.8 Hz) */
-static const int8_t MT_UP[4] = {-12, -24, 0, 0};
-#endif
+static const uint8_t MT_UP[4] = {0, 0, 12, 12};
 
-/* The four Mini-Tone presets: {E0..E7}, {A,D,S,R}, fenv, dist */
+/* The four exact Mini-Tone presets: {E0..E7}, {A,D,S,R}, fenv, dist */
 typedef struct { int16_t e[8]; uint8_t env[4], fenv, dist; } mt_pre_t;
 static const mt_pre_t MT_PRE[4] = {
-#if BV_EXACT
     {{1, 0, 0, 0, 1, 14, 70, 0},     {0, 60, 60, 30},  60, 10}, /* SID: SAW BASS */
     {{1, 25, 30, 20, 95, 40, 0, 64}, {0, 70, 127, 30},  0,  0}, /* TB303: WARM SUB */
     {{0, -12, 127, 127, 4, 0, 0, 20},{0, 64, 127, 25},  0,  0}, /* DUALVCO: SAW+SINE BASS */
     {{2, 64, 0, 0, 2, 64, -12, 6},   {0, 60, 100, 25},  0,  0}, /* ANALOG4: SAW BASS */
-#else
-    {{1, 0, 0, 0, 1, 22, 80, 0},     {0, 92,  0, 60},  64,  8}, /* SID SAW: fat punchy SID bass, real decay */
-    {{1, 30, 16, 28, 90, 40, 0, 64}, {0, 96,  0, 66},   0,  0}, /* WARM SUB: deep round booming sub, zero buzz */
-    {{0, -12, 127, 127, 4, 0,   4,  8},{0, 96, 0, 62},  0,  0}, /* SAW+SINE: warm fat analog saw+sine, real decay */
-    {{2, 64, 0, 0, 2, 64, -12, 6},   {0, 100, 0, 64},  0,  0}, /* ANALOG SAW: warm fat analog 4-osc bass, real decay */
-#endif
 };
 /* ANALOG4 SAW BASS extended operator slots (eng_ana4.c A4_X[0]) */
-#if BV_EXACT
 static const int8_t MT_A4_X[21] = {0, 55, 30, 30, 127, 100, 0, 0, 127, 0, 0, 0, 70, 9, 100, 10, 0, 127, 0, 127, 0};
-#else
-/* Peak cutoff AP_CUT1=86, env depth AP_F1EN=48 -> resting warm floor 38 (never chokes shut!) */
-static const int8_t MT_A4_X[21] = {0, 82, 16, 56, 127, 100, 0, 0, 127, 0, 0, 0, 48, 18, 86, 12, 0, 127, 0, 127, 0};
-#endif
 
 /* Knob layout per preset: 0..3 SRC K1..K4, 4..7 AMP SUS/REL/SLIDE/DRIVE */
 static const uint8_t MT_KP[4][8] = {
     {P_E5,    P_E6,    P_ED_FLT, P_DEC,  P_SUS, P_REL, P_GLIDE, P_DIST}, /* SID SAW */
     {P_E1,    P_E2,    P_E3,     P_E4,   P_SUS, P_REL, P_GLIDE, P_DIST}, /* WARM SUB */
-#if BV_EXACT
-    {DVC_CUT, DVC_RES, P_E6,     P_E2,   P_SUS, P_REL, P_GLIDE, P_DIST}, /* SAW+SINE (exact harness) */
-#else
-    {DVC_CUT, DVC_RES, P_E6,     P_DEC,  P_SUS, P_REL, P_GLIDE, P_DIST}, /* SAW+SINE: K4 DECAY wired to P_DEC! */
-#endif
+    {DVC_CUT, DVC_RES, P_E6,     P_E2,   P_SUS, P_REL, P_GLIDE, P_DIST}, /* SAW+SINE: CUTOFF, RESO, BAL, DECAY */
     {AP_CUT1, AP_RES1, AP_F1EN,  AP_FD,  P_SUS, P_REL, P_GLIDE, P_DIST}, /* ANALOG SAW */
 };
 
@@ -154,15 +133,8 @@ SMALL static int mt_own(int p, int k)
     if (k == P_DIST) return x->dist;
     if (k == P_GLIDE) return 0;
     if (q == MT_DUAL) {
-#if BV_EXACT
         if (k == DVC_CUT || k == DVC_KEY) return 127;
         return 0;
-#else
-        if (k == DVC_CUT) return 46;
-        if (k == DVC_RES) return 14;
-        if (k == DVC_KEY) return 127;
-        return 0;
-#endif
     }
     if (q == MT_ANA4) {
         if (k == P_FTYPE) return MT_A4_X[20];
@@ -217,32 +189,14 @@ SMALL void mt_bv_open(void *mem, int p)
 
 __attribute__((noinline)) SMALL static void mt_turned(track_t *t, int i, f32 v)
 {
-    const int p = t->idx, kp = MT_KP[p][i];
-    int x = mt_kval(p, i, v);
-#if !BV_EXACT
-    if (i == 3) {
-        /* Musical analog DECAY travel: 52 (~40 ms pluck) -> patch default -> 112 (~2.6 s boom) */
-        const f32 d = (f32)mt_bv_def(p, 3) * 0.01f, w = clampf(v, 0.0f, 1.0f);
-        const int o = mt_own(p, kp);
-        x = w <= d ? (d > 0.0f ? 52 + (int)((f32)(o - 52) * (w / d) + 0.5f) : o)
-                   : (d < 1.0f ? o + (int)((f32)(112 - o) * ((w - d) / (1.0f - d)) + 0.5f) : 112);
-    }
-#endif
+    const int p = t->idx, kp = MT_KP[p][i], x = mt_kval(p, i, v);
     t->k[i] = v;
     t->p[kp] = (int16_t)x;
     if (i == 3) {
-        if (p == MT_TB303) t->p[P_DEC] = (int16_t)clamp(mt_own(p, P_DEC) + x - mt_own(p, P_E4), 52, 112);
-#if BV_EXACT
+        if (p == MT_TB303) t->p[P_DEC] = (int16_t)clamp(mt_own(p, P_DEC) + x - mt_own(p, P_E4), 0, 127);
         else if (p == MT_DUAL) t->p[P_E3] = (int16_t)x;
-#endif
-        else if (p == MT_ANA4) t->p[P_DEC] = (int16_t)clamp(mt_own(p, P_DEC) + x - mt_own(p, AP_FD), 52, 112);
-#if !BV_EXACT
-        t->p[P_REL] = (int16_t)clamp(mt_own(p, P_REL) + (x - mt_own(p, kp)) / 2, 38, 84);
-#endif
+        else if (p == MT_ANA4) t->p[P_DEC] = (int16_t)clamp(mt_own(p, P_DEC) + x - mt_own(p, AP_FD), 0, 127);
     }
-#if !BV_EXACT
-    if (i == 5 && p == MT_ANA4) t->p[AP_FR] = (int16_t)x;
-#endif
 }
 
 SMALL void mt_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
@@ -275,7 +229,7 @@ void mt_bv_on(void *mem, int note, int vel, int slide)
     track_t *t = (track_t *)mem;
     voice_t *v = &t->v;
     const int held = v->active && v->gate;
-    const int n = clamp(note + (BV_EXACT ? 0 : (int)MT_UP[t->idx]), BV_EXACT ? 0 : 12, 127);
+    const int n = clamp(note + (BV_EXACT ? 0 : (int)MT_UP[t->idx]), 0, 127);
     t->to = n * 4096;
     v->note = (uint8_t)n;
 #if !BV_EXACT

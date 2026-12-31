@@ -101,13 +101,14 @@ static void svf_coef(gb_voice *v)
 #define GB_KICK_GAIN 1.41f
 GB_SMALL static void drum_start(gb_voice *v, const gb_patch *p, int fresh)
 {
-    (void)fresh;
     int lane = v->note & 15, kit = gb_ev(p, 0), tune = gb_ev(p, 1) + p->dtune[lane];
     int ds = gb_ev(p, 2) + GB_DDEC(p->ddec[lane]); ds = ds < -4 ? -4 : ds > 3 ? 3 : ds;
     float vel = v->vel, lg = vel * (lane < 2 ? GB_DRUM_GAIN * GB_KICK_GAIN : GB_DRUM_GAIN);   /* (3.4.0) the hit's gain */
     { int dl = gb_dlev(p->ddec[lane]); if (dl) lg *= gb_db((float)dl); }   /* (3.4.2, #25) the sound's own level */
     int slot = 0; (void)kit;                                     /* bobOS: one kit, no samples */
-    memset(&v->s.drum, 0, sizeof v->s.drum);
+    int cont = !fresh && (lane == 4 || lane == 5) && (v->s.drum.nz > 0.0f || v->s.drum.t > 0u);
+    if (!cont) memset(&v->s.drum, 0, sizeof v->s.drum);
+    else { v->s.drum.t = 0u; v->s.drum.ph = v->s.drum.ph2 = v->s.drum.ph3 = 0u; v->s.drum.cacc = 0u; }
     if (slot < 0) { v->s.drum.smp = 2; return; }                  /* (a kit not at hand during a save: silent) */
     const gb_dsnd *d = &KC[slot][lane];
     v->s.drum.d = *d; v->s.drum.crush = kc_crush[slot];
@@ -136,8 +137,10 @@ GB_SMALL static void drum_start(gb_voice *v, const gb_patch *p, int fresh)
     }
     v->s.drum.ahp = d->hpf ? onepole(hpf) : 0.0f;
     if (v->s.drum.fmode & 3u) svf_coef(v);
-    v->s.drum.rnd = 0x9E3779B9u ^ ((uint32_t)v->note * 2654435761u) ^ v->seed;
-    v->s.drum.lfsr = 0x4001u;
+    if (!cont) {
+        v->s.drum.rnd = 0x9E3779B9u ^ ((uint32_t)v->note * 2654435761u) ^ v->seed;
+        v->s.drum.lfsr = 0x4001u;
+    }
     if (d->chip) {
         float c = gb_note_hz((float)d->chip) * 8.0f * GB_ISR * 4294967296.0f;
         v->s.drum.cinc = c >= 4294967040.0f ? 0xFFFFFFFFu : (uint32_t)c;

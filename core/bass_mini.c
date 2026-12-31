@@ -20,15 +20,6 @@
 #ifndef BV_EXACT
 #define BV_EXACT 0
 #endif
-#if !BV_EXACT
-#define FMINI_HAS_SINE 1
-static inline __attribute__((always_inline)) int32_t osc_sine(uint32_t ph)
-{
-    uint32_t i = ph >> 22;
-    int32_t a = bv_sine[i], b = bv_sine[(i + 1u) & 1023u];
-    return a + (((b - a) * (int32_t)((ph >> 7) & 0x7FFFu)) >> 15);
-}
-#endif
 #define CTL 32                                  /* (signed: the ramps count on it) */
 #define CTL_LOG2 5
 #define VOICE_FS 24000
@@ -55,9 +46,6 @@ typedef struct {
 #endif
     uint32_t lfo_ph;
     int32_t at, to, step;                        /* the glide, 1/4096 semitone: the note, where it goes, a block's way */
-#if !BV_EXACT
-    int32_t punch;                               /* ROUND 808 attack pitch-envelope drop (1/4096 semitone) */
-#endif
     f32 k[8], bend, lift;                        /* bobOS's knobs as set, 0..1; the pitch bend, semitones; an accent's level */
 } track_t;
 _Static_assert(sizeof(track_t) <= DR_STATE_BYTES, "FMini-1's voice fits a track's state");
@@ -84,14 +72,7 @@ const int16_t *const bv_tanh_p H1_HOT = TANH_Q15;
 const uint32_t *const bv_poct_p H1_HOT = PITCH_OCT;
 
 _Static_assert(sizeof FMINI_PATCH / sizeof FMINI_PATCH[0] == BASS_NFM && sizeof FMINI_PANEL / sizeof FMINI_PANEL[0] == BASS_NFM, "a patch each");
-#if BV_EXACT
-static const int8_t UP[BASS_NFM] = {24, 24, 24, 0, 24, 12, 12, 12, 12, 12, 0, 12, 12};
-#else
-/* Build C3 octave registers at OCT 0 (W1 = MIDI 60):
- * Subs 0..3 (ROUND 808, DUB SUB, SUB SINE, RUBBER SUB) -> -2 oct (C2 = 65.4 Hz)
- * Standard basses 4..12 (MOOG BASS..MINI WOBBLE)       -> -1 oct (C3 = 130.8 Hz, MOOG has warm C2 sub foundation) */
-static const int8_t UP[BASS_NFM] = {0, 0, 0, -24, 0, 0, 0, 0, 0, 0, -12, 0, 0};
-#endif
+static const uint8_t UP[BASS_NFM] = {24, 24, 24, 0, 24, 12, 12, 12, 12, 12, 0, 12, 12};
 
 /* bobOS's eight knobs on its panel, 0..127 each: SRC K1..K4, then the AMP page's four. DECAY moves the loudness and the filter
  * together. A REESE has its detuning there, a WOBBLE its speed */
@@ -106,50 +87,30 @@ SMALL const char *fm_bv_knob_name(int n, int i)
 }
 int fm_bv_knob_of(int n, int what) { return what ? 4 : kpar(n, 3) == P_DEC ? 3 : -1; }
 #if !BV_EXACT
-/* Warm, round, fat bobOS analog & sub oscillator patches (pure sine on ROUND 808 / DUB SUB / SUB SINE;
- * classic 2-saw + warm sub-tri Minimoog on MOOG BASS with subtle +5 ct analog detune) */
-static const uint8_t BOBOS_PATCH[13][FG_SIZE] = {
-    FGP(1, 1, 3, 6, 0, 0, 64, 64, 127,  42,   0, 0,  3, 0, 64, 0, 30, 0,  0, 0,  0, 0, 120, 0), /* 0 ROUND 808: pure sine + warm sub tri */
-    FGP(1, 1, 3, 6, 0, 0, 64, 64, 120,  60,   0, 0,  3, 0, 64, 0,  0, 0,  0, 0,  0, 0, 120, 0), /* 1 DUB SUB: pure sine + round tri */
-    FGP(1, 1, 3, 6, 6, 0, 64, 64, 127,  50,   0, 0,  3, 0, 64, 0,  0, 0,  0, 0,  0, 0, 120, 0), /* 2 SUB SINE: pure liquid sine sub */
-    FGP(3, 3, 2, 0, 6, 0, 65, 64, 110, 110,  55, 0,  7, 0, 64, 0, 40, 0,  6, 0,  0, 0, 120, 0), /* 3 RUBBER SUB: round bouncy tri+sine */
-    FGP(2, 2, 1, 2, 2, 0, 66, 64, 120, 105,  56, 0,  7, 0, 64, 0, 40, 0,  5, 0,  0, 0, 120, 0), /* 4 MOOG BASS: classic 2-saw (16') + warm 32' sub-tri */
-    FGP(2, 2, 3, 2, 2, 0, 63, 64, 110, 100,  60, 0,  7, 0, 64, 0, 40, 0,  8, 8,  0, 0, 120, 0), /* 5 MINI BASS: classic 3-osc Mini (-8 ct) */
-    FGP(2, 3, 2, 2, 3, 0, 64, 64, 105,  95,  72, 0,  7, 1, 64, 0, 55, 42, 0, 0,  0, 0, 120, 0), /* 6 WONDER BASS: funky vocal envelope */
-    FGP(2, 3, 2, 3, 3, 2, 65, 63, 115,  95,  70, 0,  7, 0, 64, 0, 60, 0,  8, 0,  8, 8, 120, 0), /* 7 FUZZ BASS: warm saturated fuzz (+-8 ct) */
-    FGP(2, 2, 2, 2, 2, 3, 65, 64, 110, 100,  65, 0,  7, 0, 64, 0, 55, 0,  8, 0,  0, 0, 120, 0), /* 8 SEQ BASS: tight punchy Moroder */
-    FGP(2, 3, 3, 2, 0, 2, 64, 64, 110,  65,   0, 0,  3, 0, 64, 0, 45, 0,  0, 0,  0, 0, 120, 0), /* 9 TUBE BASS: warm driven tube */
-    FGP(3, 3, 2, 0, 3, 0, 64, 64, 115,  80,  40, 0,  7, 0, 64, 0, 55, 0,  0, 0,  0, 0, 120, 0), /* 10 MINI PLUCK: clean analog pluck */
-    FGP(2, 2, 3, 2, 2, 2, 66, 64, 105, 105,  60, 0, 71, 0, 64, 0, 40, 0, 18, 0,  0, 0, 120, 0), /* 11 MINI REESE: thick detuned reese */
-    FGP(2, 2, 2, 2, 2, 0, 64, 64, 105, 105,  70, 0, 71, 0, 64, 0, 40, 0, 16, 8,  0, 0, 120, 0), /* 12 MINI WOBBLE: smooth LFO wobble (-16 ct) */
-};
-/* Clean, warm, fat bobOS panels: P_SUS=0 on all decay-shaped basses (zero infinite organ hold; AMP SUS raises sustain);
- * MOOG BASS has DIST=0, warm ladder reso=14, musical contour bounce=54, fat funky groove decay=89. */
+/* Clean, warm, round bobOS analog & sub voicings (DRIVE=0 on clean/sub/Moog basses; distinct MOOG BASS vs WONDER BASS) */
 static const fmini_panel_t BOBOS_PANEL[13] = {
-    {{46, 12, 24, 0, 68,  0,   0}, { 0, 94,  0, 64},  0},   /* 0 ROUND 808: booming pitch-punched 808 sub */
-    {{38,  8, 16, 0, 72, 10,   0}, { 4, 90,  0, 66},  0},   /* 1 DUB SUB: warm round dub sub */
-    {{52,  0,  0, 0, 70,  0,   0}, { 0, 92,  0, 64},  0},   /* 2 SUB SINE: pure liquid sine sub */
-    {{42, 26, 42, 0, 72,  0,   0}, { 0, 88,  0, 60},  0},   /* 3 RUBBER SUB: round bouncy sub */
-    {{36, 14, 54, 0, 78, 10,   0}, { 0, 89,  0, 60},  0},   /* 4 MOOG BASS: fat round funky Minimoog, DIST=0 */
-    {{38, 22, 46, 0, 78, 12,   0}, { 0, 89,  0, 60},  0},   /* 5 MINI BASS: classic 3-osc Mini */
-    {{30, 42, 72, 0, 72,  8,   0}, { 0, 84,  0, 56},  0},   /* 6 WONDER BASS: funky vocal envelope bounce */
-    {{50, 24, 28, 0, 76, 14,   0}, { 4, 88,  0, 60}, 72},   /* 7 FUZZ BASS: warm controlled fuzz grit */
-    {{38, 34, 58, 0, 68,  0,   0}, { 0, 79,  0, 52}, 10},   /* 8 SEQ BASS: tight punchy Moroder 16th */
-    {{44, 24, 42, 0, 78, 12,   0}, { 4, 89,  0, 60}, 34},   /* 9 TUBE BASS: warm driven tube bass */
-    {{48, 26, 58, 0, 66,  0,   0}, { 0, 75,  0, 52},  0},   /* 10 MINI PLUCK: clean analog pluck */
-    {{42, 22, 22, 0, 82, 26,  30}, {14, 88, 36, 68}, 24},   /* 11 MINI REESE: thick warm detuned reese */
-    {{48, 24, 16, 0, 78, 24, 90}, {10, 86, 36, 64}, 20},   /* 12 MINI WOBBLE: smooth LFO wobble */
+    {{40, 24, 42, 0, 84,  0,   0}, { 0, 96,  24, 79},   0},   /* ROUND 808: clean deep 808 sub */
+    {{34,  8, 12, 0, 72, 60,   0}, {12, 77, 118, 65},   0},   /* DUB SUB: warm clean dub sub */
+    {{36, 13,  0, 0, 65,  0,   0}, { 0, 79,  90, 61},   0},   /* SUB SINE: pure sine sub */
+    {{44, 42, 50, 0, 70, 30,   0}, { 0, 75,  55, 64},   0},   /* RUBBER SUB: clean bouncy sub */
+    {{39,  0, 14, 0, 80, 70,   0}, { 4, 84, 100, 54},  45},   /* MOOG BASS: warm, driven, the note stays (Nick chose it by ear, 2026-12-30); CUTOFF 31, Nick's */
+    {{36, 30, 46, 0, 84, 32,   0}, { 0, 80, 114, 66},   0},   /* MINI BASS: clean 3-osc classic Mini */
+    {{32, 58, 78, 0, 72, 30,   0}, { 0, 82,  76, 52},   0},   /* WONDER BASS: snappy vocal Stevie-Wonder funk envelope */
+    {{56, 34, 24, 0, 72, 60,   0}, { 9, 75, 115, 62}, 127},   /* FUZZ BASS: full fuzz grit */
+    {{38, 46, 62, 0, 68,  0,   0}, { 0, 72,  24, 50},  12},   /* SEQ BASS: tight punchy Moroder 16th bass */
+    {{46, 43, 47, 0, 75, 30,   0}, { 8, 79,  70, 65},  45},   /* TUBE BASS: warm driven tube bass */
+    {{54, 38, 60, 0, 65,  0,   0}, { 0, 70,   0, 57},   0},   /* MINI PLUCK: clean analog pluck */
+    {{43, 32, 19, 0, 84, 60,  30}, {24, 81, 120, 77},  45},   /* MINI REESE: thick detuned reese */
+    {{42, 65, 12, 0, 72, 60, 110}, {15, 77, 118, 68},  55},   /* MINI WOBBLE: LFO wobble */
 };
-#define PATCH_OF(n) (BOBOS_PATCH[n])
 #define PANEL_OF(n) (&BOBOS_PANEL[n])
 #else
-#define PATCH_OF(n) (FMINI_PATCH[n])
 #define PANEL_OF(n) (&FMINI_PANEL[n])
 #endif
 SMALL static int own(int n, int k)               /* the patch's own value of parameter k */
 {
     const fmini_panel_t *x = PANEL_OF(n);
-    return k <= P_E6 ? x->e[k] : k <= P_REL ? x->env[k - P_ATK] : k == P_DIST ? x->dist : k == P_LRATE ? (n == BV_WOBBLE ? 70 : 31) : k == P_DET ? PATCH_OF(n)[FG_DC2L] : 0;
+    return k <= P_E6 ? x->e[k] : k <= P_REL ? x->env[k - P_ATK] : k == P_DIST ? x->dist : k == P_LRATE ? (n == BV_WOBBLE ? 70 : 31) : k == P_DET ? FMINI_PATCH[n][FG_DC2L] : 0;
 }
 SMALL int fm_bv_def(int n, int i) { return (own(n, kpar(n, i)) * 200 + 127) / 254; }
 SMALL static int kval_o(int n, int i, f32 v, int o)       /* knob i at v (0..1), o in its middle */
@@ -179,7 +140,7 @@ SMALL void fm_bv_open(void *s, int n)
     int i;
     for (i = 0; i < (int)sizeof *t; i++) ((uint8_t *)s)[i] = 0;
     t->pre = (uint8_t)n;
-    for (i = 0; i < (int)FG_SIZE; i++) t->eff[0].p[i] = PATCH_OF(n)[i];
+    for (i = 0; i < (int)FG_SIZE; i++) t->eff[0].p[i] = FMINI_PATCH[n][i];
     for (i = 0; i < P_N; i++) t->p[i] = (int16_t)own(n, i);
 #if !BV_EXACT
     t->dist_k = dist_k44(t->p[P_DIST]);
@@ -193,12 +154,10 @@ __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
     const int n = t->pre, k = kpar(n, i);
     int x = kval(n, i, v);
 #if !BV_EXACT
-    if (k == P_DEC) {
-        /* Musical analog DECAY travel: 46 (~35 ms pluck) -> patch default -> 110 (~2.8 s boom) */
+    if (n == 4 && k == P_DEC) {                  /* MOOG BASS: DECAY from a 30 ms pluck (36) over the patch's own to 96 */
         const f32 d = (f32)fm_bv_def(n, 3) * 0.01f, w = clampf(v, 0.0f, 1.0f);
         const int o = own(n, P_DEC);
-        x = w <= d ? (d > 0.0f ? 46 + (int)((f32)(o - 46) * (w / d) + 0.5f) : o)
-                   : (d < 1.0f ? o + (int)((f32)(110 - o) * ((w - d) / (1.0f - d)) + 0.5f) : 110);
+        x = w <= d ? 36 + (int)((f32)(o - 36) * (w / d) + 0.5f) : o + (int)((f32)(96 - o) * ((w - d) / (1.0f - d)) + 0.5f);
     }
 #endif
     t->k[i] = v;
@@ -206,20 +165,22 @@ __attribute__((noinline)) SMALL static void turned(track_t *t, int i, f32 v)
 #if !BV_EXACT
     if (k == P_DIST) t->dist_k = dist_k44(x);
 #endif
-    if (k == P_DEC) {
-        t->p[P_E4] = (int16_t)iclamp(own(n, P_E4) + x - own(n, P_DEC), 32, 112);
+    if (k == P_DEC)
+        t->p[P_E4] = (int16_t)iclamp(own(n, P_E4) + x - own(n, P_DEC), 0, 127);
 #if !BV_EXACT
-        {
-            const int ro = own(n, P_REL);
-            const int rl = iclamp(ro + (x - own(n, P_DEC)) / 2, 34, 80);
-            t->p[P_REL] = (int16_t)kval_o(n, 5, t->k[5] < 0.0f ? (f32)fm_bv_def(n, 5) * 0.01f : t->k[5], rl);
-        }
-#endif
+    if (n == 4 && (k == P_DEC || k == P_SUS || k == P_REL) && t->k[3] >= 0.0f) {    /* DECAY moves the middle of SUS and REL, their ends stay */
+        const f32 dv = t->k[3], def_d = (f32)fm_bv_def(n, 3) * 0.01f;
+        const int so = own(n, P_SUS), ro = own(n, P_REL);
+        const int sl = dv < def_d ? iclamp((int)((f32)so * (dv / def_d) + 0.5f), 4, so) : so;
+        const int rl = iclamp(ro + (int)t->p[P_DEC] - own(n, P_DEC), 30, 82);
+        t->p[P_SUS] = (int16_t)kval_o(n, 4, t->k[4] < 0.0f ? (f32)fm_bv_def(n, 4) * 0.01f : t->k[4], sl);
+        t->p[P_REL] = (int16_t)kval_o(n, 5, t->k[5] < 0.0f ? (f32)fm_bv_def(n, 5) * 0.01f : t->k[5], rl);
     }
+#endif
     if (k == P_DET) t->eff[0].p[FG_DC2L] = (uint8_t)x;
 }
 /* before a note and before every block, core 0 */
-SMALL void fm_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
+H1_RAM_DSP void fm_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend)
 {
     track_t *t = s;
     int i;
@@ -250,7 +211,7 @@ void fm_bv_on(void *s, int note, int vel, int slide)
     track_t *t = s;
     voice_t *v = &t->v;
     const int held = v->active && v->gate;
-    t->to = iclamp(note + (int)UP[t->pre], 12, 127) * 4096;
+    t->to = iclamp(note + UP[t->pre], 0, 127) * 4096;
 #if !BV_EXACT
     if (slide && held && !t->p[P_GLIDE]) {       /* seq SQF_SLIDE / VOICE=LEGATO at SLIDE=0: true legato */
         if (vel > v->vel) v->vel = (uint8_t)vel;
@@ -258,7 +219,6 @@ void fm_bv_on(void *s, int note, int vel, int slide)
         return;
     }
     if (!held) { t->lfo_ph = 0; t->lfo_fade = 0; }
-    t->punch = (t->pre == 0) ? (10 * 4096) : 0;  /* ROUND 808: authentic ~18 ms +10 st kick-bass punch */
     glide_set(t, slide || t->p[P_GLIDE] != 0);   /* classic Minimoog glide: always glides & retriggers filter/amp */
 #else
     if (slide && held) {                         /* legato: the new pitch, the same envelope */
@@ -402,14 +362,7 @@ FMINI_HOT void fm_bv_render(void *s, f32 *out)
         }
         v->pitch_cur = t->at >> 8;
         if (env || m.amp0 || v->stage != 2) {    /* (held at a silent sustain: nothing to render) */
-#if !BV_EXACT
-            int32_t at_p = t->at + t->punch;
-            if (t->punch > 0) t->punch -= (t->punch >> 4) + 1;
-            if (t->punch < 0) t->punch = 0;
-            const int32_t q = clamp((at_p >> 4) + (int32_t)(t->bend * 256.0f), 0, 2047 * 16);
-#else
             const int32_t q = clamp((t->at >> 4) + (int32_t)(t->bend * 256.0f), 0, 2047 * 16);
-#endif
             m.pitch16 = q >> 4;
             m.fine = (q & 15) * 2367 / 2560;
             m.cutoff = 0;

@@ -136,6 +136,11 @@ static void post(uint32_t e)
     ev_w = nx;
 }
 void eng_post(int type, int a) { post(((uint32_t)type << 8) | ((uint32_t)a & 255u)); }
+void eng_post_trk_lock(int trk, int slot, int val)
+{
+    post(((uint32_t)EV_TRK_LOCK << 8) | ((uint32_t)val & 255u) |
+         (((uint32_t)slot & 31u) << 16) | (((uint32_t)trk & 7u) << 21));
+}
 void eng_post_note(int on, int note, int vel, int from_midi)
 {
     post(((uint32_t)(on ? EV_NOTE_ON : EV_NOTE_OFF) << 8) | ((uint32_t)note & 127u) |
@@ -369,6 +374,7 @@ static uint8_t load_rest, load_over;
 
 static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
+static f32 v_aud[NVOICE];                        /* per-voice smoothed audible peak for musical voice stealing */
 #define V_SEQ 2
 /* A JUNO voice takes 6% of a core and its track's bus 3 or 8, a drum 3 to 22: the JUNO's go first, what is dying away,
  * then the pattern's oldest, then a hand's, and one stays */
@@ -403,61 +409,87 @@ static APART int juno_pick(void)
 static APART int juno_room(void)
 {
     f32 l = load_s + JUNO_LOAD;
+    const f32 lim = jcap < JUNO_ALL_VOICES ? SHED_AT : 92.0f;
     int i, n = 0, room;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && !sq_drum_cut[i]) {
             n++;
             if (voices[i].age < 0.05f) l += JUNO_LOAD;
         }
-    for (room = n; room < JUNO_ALL_VOICES && l < SHED_AT; l += JUNO_LOAD) room++;
+    for (room = n; room < JUNO_ALL_VOICES && l < lim; l += JUNO_LOAD) room++;
     return imax(1, imin(room, jcap));
 }
-/* The voice to give up first: what is dying away, the quietest; then the pattern's oldest; then what a hand plays; a kick,
- * a snare or the 303 last */
-static APART int shed_pick(void)
+/* Musical voice shed selector:
+ *   Tier 1: releasing (stage==4) or decayed AD tail (lvl < 0.05 past 25ms attack), quietest first
+ *   Tier 2: chord thinning on multi-voice tracks (tn>2, then tn>1; non-JUNO before JUNO when !cut), quietest first
+ *   Tier 3: last resort sole-voice tracks (tn==1), pattern before hand, VF_PROTECT (kick/snare/303) last */
+static APART int shed_pick(int cut)
 {
-    int i, best = -1, br = 9;
-    f32 bk = 0.0f;
+    uint8_t tn[NTRK] = {0};
+    int i, best = -1, br = 12;
+    f32 bk = 1e9f;
+    uint32_t best_age = 0u;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && !sq_drum_cut[i]) tn[voices[i].trk & 7u]++;
     for (i = 0; i < NVOICE; i++) {
         const Voice *v = &voices[i];
-        int r;
-        f32 k;
+        int r, vt, prot, jv, held;
+        f32 lvl;
+        uint32_t age;
         if (!v->stage || sq_drum_cut[i]) continue;
-        r = v->stage == 4 ? 0 : (v->flags & VF_PROTECT) ? 3 : (v->trk & VT_SEQ) ? 1 : 2;
-        k = r ? -(f32)(stamp_ctr - v->stamp) : eng_voice_level(i);
-        if (r < br || (r == br && k < bk)) { br = r; bk = k; best = i; }
+        vt = v->trk & 7u;
+        lvl = eng_voice_level(i);
+        prot = (v->flags & VF_PROTECT) != 0u;
+        jv = PART_INST(v->part) == MACH_JUNO;
+        held = tune_held(i);
+        age = stamp_ctr - v->stamp;
+        if (v->stage == 4) r = 0;
+        else if (!held && v->age > 0.025f && lvl < 0.05f) r = 1;
+        else if (!held && !prot && tn[vt] > 2u) r = (!cut && jv) ? 3 : 2;
+        else if (!held && !prot && tn[vt] > 1u) r = (!cut && jv) ? 5 : 4;
+        else if (!held && !prot) r = (v->trk & VT_SEQ) ? 6 : 7;
+        else if (held && !prot) r = 8;
+        else r = 9;
+        if (r < br || (r == br && (lvl < bk - 1.0e-4f || (absf(lvl - bk) <= 1.0e-4f && age > best_age)))) {
+            br = r; bk = lvl; best_age = age; best = i;
+        }
     }
     return best;
 }
 /* After every turn of h1_render (the same interrupt): its share of its time, or H1_LOAD_CUT for one that ran out of it.
- * One or two isolated spikes are absorbed by the 5.8 ms ahead cushion (no spurious JUNO voice steals): voices shed only
- * on sustained overload (>= 3 consecutive overloaded turns) or immediately on H1_LOAD_CUT when the cushion runs low;
- * and they come back as soon as there is room. */
+ * Unified !cut hysteresis: transient spikes are absorbed by the 5.8 ms DMA cushion (neither vcap nor jcap drops on
+ * 78/96 or 77/92 transients); non-cut shedding requires sustained overload (load_s>=88 & over>=10 for vcap with floor>=9,
+ * sustained severe load for jcap); H1_LOAD_CUT emergency protection remains immediate on turn 1. */
 SMALL void eng_load(int pct)
 {
     const int cut = pct >= H1_LOAD_CUT;
     const int p = cut ? 100 : iclamp(pct, 0, 200);
-    if (cut || p > (int)SHED_AT) {
+    if (cut || p >= 88) {
         if (load_over < 255u) load_over++;
     } else {
         load_over = 0u;
     }
-    load_s += ((f32)p - load_s) * ((cut || (p > 90 && load_s > ROOM_AT && load_over >= 3u)) ? 0.38f : 0.15f);
+    load_s += ((f32)p - load_s) * ((cut || (p >= 95 && load_s > ROOM_AT && load_over >= 3u)) ? 0.38f : 0.15f);
     if (load_rest) load_rest--;
-    if (!load_rest && (cut || (load_s > SHED_AT && load_over >= 3u))) {
+    if (!load_rest && (cut || (load_s >= 88.0f && load_over >= 5u))) {
         int n = 0, i, jn = 0, thin = 0, k = cut ? 2 : 1, j_hit = juno_pick();
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && !sq_drum_cut[i]) { n++; jn += PART_INST(voices[i].part) == MACH_JUNO; }
-        /* Conservative non-Juno vcap relief: when cushion is healthy (!cut) and JUNO is not being thinned,
-         * require stronger sustained overload (>88% for >=5 turns) and keep a healthy floor (>=10 voices)
-         * below severe sustained overload (>=92%), while H1_LOAD_CUT emergency shedding stays immediate. */
-        if (!cut && j_hit < 0) {
-            int vfloor = load_s >= 92.0f ? 2 : 10;
-            if (load_s <= 88.0f || load_over < 5u || n <= vfloor) return;
+        if (!cut) {
+            if (j_hit >= 0) {
+                /* Do NOT drop jcap on !cut spikes: shed JUNO only on sustained severe overload */
+                int j_severe = (p >= 95 && load_s >= 92.0f && load_over >= 5u) ||
+                               (load_s >= 94.0f && load_over >= 6u) ||
+                               (load_s >= 90.0f && load_over >= 10u);
+                if (!j_severe) return;
+            } else {
+                int vfloor = load_s >= 94.0f ? 2 : 9;
+                if (load_s < 88.0f || load_over < 10u || n <= vfloor) return;
+            }
         }
         while (k-- && n > 2) {
             if ((i = juno_pick()) >= 0) { jcap = --jn; thin = 1; }
-            else if ((i = shed_pick()) >= 0) thin = 0;
+            else if ((i = shed_pick(cut)) >= 0) thin = 0;
             else break;
             voices[i].gate = 0;
             voices[i].stage = 4;
@@ -466,8 +498,9 @@ SMALL void eng_load(int pct)
             n--;
         }
         if (!thin) {
-            int vfloor = (cut || load_s >= 92.0f) ? 2 : 10;
-            vcap = iclamp(n, vfloor, NVOICE);
+            int vfloor = (cut || load_s >= 94.0f) ? 2 : 9;
+            int nvcap = cut ? n : imin(vcap - 1, n);
+            vcap = iclamp(nvcap, vfloor, NVOICE);
         }
         load_over = 0u;
         load_rest = cut ? 3u : 8u;               /* (until those are gone and the average shows it) */
@@ -500,10 +533,6 @@ static uint8_t view_pat;
 static const SeqPat *trk_pat(void) { return seq_live_pat(seq_playing() ? seq_cur_pat() : view_pat); }
 static uint8_t trk_lk[SQ_NTRK][SQLP_COUNT];
 static uint8_t voice_lk[NVOICE][SQLP_COUNT];
-static uint8_t trk_ftype_ov[SQ_NTRK];
-static uint8_t voice_ftype_ov[NVOICE];
-static uint8_t trk_fenv_ov[SQ_NTRK];
-static uint8_t voice_fenv_ov[NVOICE];
 static uint8_t mfx[4], mfx_set, mfx_open;
 static int8_t note_trk = -1;
 static uint8_t sq_was, sq_paused;
@@ -534,18 +563,12 @@ H1_INL f32 vol_gain(int pct)
 static SMALL void locks_off(void)
 {
     int t, k;
-    for (t = 0; t < SQ_NTRK; t++) {
-        trk_ftype_ov[t] = 0xFFu;
-        trk_fenv_ov[t] = 0xFFu;
+    for (t = 0; t < SQ_NTRK; t++)
         for (k = 0; k < SQLP_COUNT; k++)
             trk_lk[t][k] = 0xFFu;
-    }
-    for (t = 0; t < NVOICE; t++) {
-        voice_ftype_ov[t] = 0xFFu;
-        voice_fenv_ov[t] = 0xFFu;
+    for (t = 0; t < NVOICE; t++)
         for (k = 0; k < SQLP_COUNT; k++)
             voice_lk[t][k] = 0xFFu;
-    }
 }
 
 static SMALL void vel_set(Voice *v, int vel, int is_drum_bus)
@@ -584,8 +607,8 @@ static __attribute__((noinline)) SMALL void track_rates_update(TrackRun *r, cons
     r->rates_c = c;
     r->rates_s = snd;
     r->bpm_c = bpm;
-    /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 */
-    r->lfo_hz = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.0745f);
+    /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 (supports SQLP_LFO_SPD lock) */
+    r->lfo_hz = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)(c & 0xFFu) * 0.0745f);
     /* AMP envelope rates: ATK 0..100, DEC 0..94 = AD decay to 0 / 95..100 = INF sustain 1.0, REL 0..100 */
     r->att = dt / (0.0012f * exp2fx(fit_atk(ts->amp[0]) * 0.105f));
     if (ts->amp[1] >= 95u) {
@@ -620,27 +643,32 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
     r->at = blkno;
 
     {                                            /* seven exponentials: only when one of their knobs moves */
-        uint32_t c = (uint32_t)ts->lfo[1] | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
+        const uint8_t lspd = trk_lk[t][SQLP_LFO_SPD] <= 100u ? trk_lk[t][SQLP_LFO_SPD] : ts->lfo[1];
+        uint32_t c = (uint32_t)lspd | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
         const uint16_t snd = (uint16_t)(st_->inst << 8 | st_->algo);
         if (c != r->rates_c || bpm != r->bpm_c || snd != r->rates_s)
             H1_FAR(track_rates_update)(r, st_, bpm, c, snd);
     }
-    depth = ((f32)ts->lfo[2] - 50.0f) * 0.02f;   /* bipolar -1..+1, 50 = 0 */
+    {
+    const uint8_t lwave = trk_lk[t][SQLP_LFO_WAVE] <= 5u ? trk_lk[t][SQLP_LFO_WAVE] : ts->lfo[0];
+    const uint8_t ldep  = trk_lk[t][SQLP_LFO_DEP] <= 100u ? trk_lk[t][SQLP_LFO_DEP] : ts->lfo[2];
+    const uint8_t lmode = trk_lk[t][SQLP_LFO_MODE] < LFO_NMODES ? trk_lk[t][SQLP_LFO_MODE] : ts->lfo_mode;
+    depth = ((f32)ldep - 50.0f) * 0.02f;   /* bipolar -1..+1, 50 = 0 */
     if (t == (int)st.active_trk && eng_wheel > 0.0f)
         depth = clampf(depth + eng_wheel * 0.35f, -1.0f, 1.0f);
     if (depth == 0.0f && t != (int)st.active_trk) {
         if (r->lfo_val != 0.0f) {
-            f32 slew = (ts->lfo[0] <= 1u) ? 0.30f : 0.18f;
+            f32 slew = (lwave <= 1u) ? 0.30f : 0.18f;
             r->lfo_val *= (1.0f - slew);
             if (absf(r->lfo_val) < 1.0e-5f) r->lfo_val = 0.0f;
         }
         lfo = 0.0f;
     } else {
         freq = r->lfo_hz;
-        if (!(ts->lfo_mode == LFO_ONE && r->lf.done)) {
+        if (!(lmode == LFO_ONE && r->lf.done)) {
             r->lf.ph += freq * dt;
             if (r->lf.ph >= 1.0f) {
-                if (ts->lfo_mode == LFO_ONE) {
+                if (lmode == LFO_ONE) {
                     r->lf.ph = 1.0f;
                     r->lf.done = 1u;
                 } else {
@@ -650,7 +678,7 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
             }
         }
         r->lf.drift += (r->lf.sh - r->lf.drift) * minf(1.0f, freq * dt * 3.0f);
-        switch (ts->lfo[0]) {
+        switch (lwave) {
         case 1: lfo = 4.0f * absf(r->lf.ph - 0.5f) - 1.0f; break;
         case 2: lfo = 1.0f - 2.0f * r->lf.ph; break;
         case 3: lfo = r->lf.ph < 0.5f ? 1.0f : -1.0f; break;
@@ -660,13 +688,14 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
         }
         /* Smooth LFO output across blocks (gentler slew on stepped SQR/RAMP/RND so high SPEED never clips SVF) */
         {
-            f32 slew = (ts->lfo[0] <= 1u) ? 0.30f : 0.18f;
+            f32 slew = (lwave <= 1u) ? 0.30f : 0.18f;
             r->lfo_val += (lfo * depth - r->lfo_val) * slew;
         }
         if (t == (int)st.active_trk) {
             lfo_out = r->lfo_val;
             lfo_ph_out = r->lf.ph;
         }
+    }
     }
 
     for (k = 0; k < 4; k++) {
@@ -688,7 +717,7 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
     for (k = 0; k < 4; k++)
         r->b.k[k] = r->src_s[k];
 
-    dest = ts->lfo[3];
+    dest = trk_lk[t][SQLP_LFO_DEST] < LFOD_COUNT ? trk_lk[t][SQLP_LFO_DEST] : ts->lfo[3];
     if (dest == LFOD_PITCH)
         r->bend += r->lfo_val * 12.0f;
     else if (dest >= LFOD_K1 && dest <= LFOD_K4)
@@ -732,12 +761,14 @@ static uint8_t fire_acc;                         /* and its ACCENT */
 static f32 jk_s[JUNO_VSLOTS][7];
 static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int fresh)
 {
-    static const uint8_t LK[7] = {0, 1, 2, SQLP_CUTOFF, SQLP_RESO, 0xFFu, 0}, AT[7] = {0, 1, 2, 4, 5, 6, 0};
+    static const uint8_t LK[7] = {0, 1, 2, SQLP_CUTOFF, SQLP_RESO, SQLP_FENV, 0}, AT[7] = {0, 1, 2, 4, 5, 6, 0};
     const int js_i = H1_FAR(juno_vslot)(i);
     const Voice *v = &voices[i];
     const uint8_t *lk = voice_lk[i];
-    const TrackRun *r = &trun[v->trk & 7];
-    const int borrow = (v->flags2 & JV_BORROW) != 0, dest = tr->strip.lfo[3];
+    const int vt = v->trk & 7;
+    const TrackRun *r = &trun[vt];
+    const int borrow = (v->flags2 & JV_BORROW) != 0;
+    const int dest = trk_lk[vt][SQLP_LFO_DEST] < LFOD_COUNT ? trk_lk[vt][SQLP_LFO_DEST] : tr->strip.lfo[3];
     TrackStrip d;
     JunoKnobs x;
     int k;
@@ -753,20 +784,24 @@ static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int f
         x.v[6] = r->fenv_s * 50.0f + 50.0f;
     }
     if (lk[3] <= 100u) x.v[3] = (f32)lk[3];
+    else if (lk[SQLP_CHORUS] <= 1u) x.v[3] = lk[SQLP_CHORUS] ? (x.v[3] > 0.0f ? x.v[3] : 50.0f) : 0.0f;
     for (k = 0; k < 6; k++) {
         f32 to = x.v[AT[k]], *z = &jk_s[js_i][k];
-        int l = k < 5 ? lk[LK[k]] : voice_fenv_ov[i];
+        int l = lk[LK[k]];
         if (l <= 100) *z = fresh ? (f32)l : *z + ((f32)l - *z) * 0.28f;
         else *z = to;
         x.v[AT[k]] = *z;
     }
+    if (lk[SQLP_FTYPE] <= 3u) x.v[7] = (f32)lk[SQLP_FTYPE];
     if (dest == LFOD_CUTOFF) x.v[4] = clampf(x.v[4] + r->lfo_val * 50.0f, 0.0f, 100.0f);
     else if (dest >= LFOD_K1 && dest <= LFOD_K4)
         x.v[dest - LFOD_K1] = clampf(x.v[dest - LFOD_K1] + r->lfo_val * 50.0f, 0.0f, 100.0f);
+    if (lk[SQLP_ATTACK] <= 100u) x.v[8] = (f32)lk[SQLP_ATTACK];
     if (lk[SQLP_DECAY] <= 100u) x.v[9] = (f32)lk[SQLP_DECAY];
+    if (lk[SQLP_DTYPE] <= 100u) x.v[10] = (f32)lk[SQLP_DTYPE];
     if (lk[SQLP_DRIVE] <= 100u) x.v[11] = (f32)lk[SQLP_DRIVE];
     if (fast_rel) x.v[11] = minf(x.v[11], 40.0f);                         /* (the CPU guard) */
-    juno_panel(i, v->trk & 7, v->sample, &x, lead);
+    juno_panel(i, vt, v->sample, &x, lead);
 }
 /* a JUNO voice's slot goes to something else: what it sounds now fades in its track's bus */
 static void juno_leave(const Voice *v)
@@ -780,11 +815,18 @@ f32 eng_voice_level(int i)
 {
     const Voice *v = &voices[i];
     const int in = PART_INST(v->part);
-    return in == MACH_JUNO ? v->env * juno_level(i)
-         : in == MACH_SYNTH ? v->env * H1_FAR(syn_level)(i)
-         : in == MACH_STAB ? v->env * H1_FAR(stab_level)(v)
-         : in == MACH_FM ? v->env * H1_FAR(fm_level)(v)
-         : v->env;
+    f32 el = in == MACH_JUNO ? v->env * juno_level(i)
+           : in == MACH_SYNTH ? v->env * H1_FAR(syn_level)(i)
+           : in == MACH_STAB ? v->env * H1_FAR(stab_level)(v)
+           : in == MACH_FM ? v->env * H1_FAR(fm_level)(v)
+           : v->env;
+    /* Drums, basses, samplers & AD tails stay in stage==2 with v->env==1.0 after decaying below -26 dB:
+     * incorporate actual rendered audible peak past 25 ms attack so quiet tails always recycle first. */
+    if (in != MACH_JUNO && in != MACH_SYNTH && v->age > 0.025f) {
+        f32 al = v->env * minf(v_aud[i] * 8.0f, 1.0f);
+        if (al < el) el = al;
+    }
+    return el;
 }
 
 H1_INL uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
@@ -804,18 +846,20 @@ H1_INL int bass_of(const SeqTrack *tr, int algo)  /* the track's knobs are this 
 {
     return tr->inst == MACH_BASS && BASS_SHARE(algo, tr->algo);
 }
-static __attribute__((noinline)) H1_RAM_DSP void bass_set(int bt, int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
+static __attribute__((noinline)) SMALL void bass_set(int bt, int t, const SeqTrack *tr, const f32 k[4], const uint8_t *lk, int algo)
 {
     const int same = bass_of(tr, algo);
     const uint8_t *p = same ? tr->strip.amp : mach_meta[MACH_BASS].def_amp;
     uint8_t own[4];
     f32 a[4];
     int i;
-    if (!same && algo >= BASS_N303) { H1_FAR(bass_amp)(algo, own); p = own; }
+    if (!same && algo >= BASS_N303) { bass_amp(algo, own); p = own; }
     for (i = 0; i < 4; i++) a[i] = (f32)p[i] * 0.01f;
-    if (lk[SQLP_DECAY] <= 100u) a[1] = (f32)lk[SQLP_DECAY] * 0.01f;
-    if (lk[SQLP_DRIVE] <= 100u) a[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
-    H1_FAR(bass_panel)(bt, k, a, algo, trun[t].bend);
+    if (lk[SQLP_ATTACK] <= 100u) a[0] = (f32)lk[SQLP_ATTACK] * 0.01f;
+    if (lk[SQLP_DECAY] <= 100u)  a[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+    if (lk[SQLP_DTYPE] <= 100u)  a[2] = (f32)lk[SQLP_DTYPE] * 0.01f;
+    if (lk[SQLP_DRIVE] <= 100u)  a[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
+    bass_panel(bt, k, a, algo, trun[t].bend);
 }
 
 static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
@@ -886,10 +930,13 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             }
     }
 
-    /* Reset track LFO if TRIG or ONE-SHOT mode */
-    if (tr->strip.lfo_mode == LFO_TRIG || tr->strip.lfo_mode == LFO_ONE) {
-        trun[t].lf.ph = 0.0f;
-        trun[t].lf.done = 0u;
+    /* Reset track LFO if TRIG or ONE-SHOT mode (honors SQLP_LFO_MODE step lock) */
+    {
+        uint8_t lm = trk_lk[t][SQLP_LFO_MODE] < LFO_NMODES ? trk_lk[t][SQLP_LFO_MODE] : tr->strip.lfo_mode;
+        if (lm == LFO_TRIG || lm == LFO_ONE) {
+            trun[t].lf.ph = 0.0f;
+            trun[t].lf.done = 0u;
+        }
     }
 
     /* 1. MONO_LEGATO held glide: slides reliably whenever first note is held (even if AD decay dipped!) */
@@ -907,8 +954,6 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
                 if (vel >= 115 && insts[PART_INST(pv->part)]->accent)
                     insts[PART_INST(pv->part)]->accent(pv);
                 if (seq == V_SEQ) {
-                    if (trk_ftype_ov[t] < FLT_NTYPES) voice_ftype_ov[pv->idx] = trk_ftype_ov[t];
-                    if (trk_fenv_ov[t] <= 100u) voice_fenv_ov[pv->idx] = trk_fenv_ov[t];
                     for (j = 0; j < SQLP_COUNT; j++)
                         if (trk_lk[t][j] != 0xFFu) voice_lk[pv->idx][j] = trk_lk[t][j];
                 }
@@ -951,8 +996,7 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
                     else { voices[i].gate = 0; voices[i].stage = 4; sq_drum_cut[i] = 1u; }
                 }
             ring = v && (v->trk & 7u) == (uint8_t)t && dr_same(beside ? DR_HAND : t, inst, sample);
-            /* Retriggered hats always declick cleanly via convex crossfade instead of skipping declick */
-            cont = ring && inst != MACH_HATS && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
+            cont = ring && dr_cont(inst, sample) && v->env > 0.98f && (inst == MACH_BASS || tr->strip.amp[0] == 0u);
             /* Non-303 basses use Minimoog glide+retrigger on SLIDE>0; 303 & VOICE=LEGATO use legato slide */
             slide = fire_slide >= 0 ? fire_slide
                   : (v && v->gate && vmode == VMODE_MONO_LEGATO &&
@@ -1057,32 +1101,56 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
         if (!voices[i].stage)
             v = &voices[i];
 
-    /* Priority 3: Quietest releasing voice (ignoring VF_PROTECT active attacks) */
+    /* Priority 3: Quietest releasing (stage==4) OR decayed AD tail (lvl < 0.05 past 25 ms attack) */
     if (!v) {
         f32 best_e = 999.0f;
-        for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage == 4 && eng_voice_level(i) < best_e) {
-                best_e = eng_voice_level(i);
+        for (i = 0; i < NVOICE; i++) {
+            if (!voices[i].stage) continue;
+            f32 lvl = eng_voice_level(i);
+            int decayed = (voices[i].stage == 4) ||
+                          (!tune_held(i) && voices[i].age > 0.025f && lvl < 0.05f);
+            if (decayed && lvl < best_e) {
+                best_e = lvl;
                 v = &voices[i];
             }
+        }
     }
 
-    /* Priority 4: the oldest of the same track; 5: the oldest of all, but a kick, a snare or a 303; then those. A JUNO note a
-     * hand holds goes before those for the hand's own next one, and last of all for the pattern's drum */
+    /* Priority 4: Musical chord thinning before sole-voice tracks:
+     *   same-track excess -> tn>2 non-JUNO -> tn>1 non-JUNO -> tn>2 JUNO -> tn>1 JUNO ->
+     *   tn==1 non-protected -> hand-held (if hand) -> VF_PROTECT (kick/snare/303) -> hand-held (if seq) */
     if (!v) {
-        uint32_t best_st = 0xFFFFFFFFu;
-        int best_r = 9;
+        uint8_t tn[NTRK] = {0};
+        uint32_t best_age = 0u;
+        f32 best_lvl = 1e9f;
+        int best_r = 12;
         for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage) {
-                const int same = (voices[i].trk & 7u) == (uint8_t)t, held = tune_held(i);
-                const int rk = held ? (hand ? 2 : 4) : same ? 0 : voices[i].flags & VF_PROTECT ? 3 : 1;
-                if (rk < best_r || (rk == best_r && voices[i].stamp < best_st)) {
-                    best_r = rk;
-                    best_st = voices[i].stamp;
-                    v = &voices[i];
-                }
+            if (voices[i].stage) tn[voices[i].trk & 7u]++;
+        for (i = 0; i < NVOICE; i++) {
+            if (!voices[i].stage) continue;
+            const int vt_i = voices[i].trk & 7u;
+            const int same = vt_i == t;
+            const int held = tune_held(i);
+            const int prot = (voices[i].flags & VF_PROTECT) != 0u;
+            const int jv = PART_INST(voices[i].part) == MACH_JUNO;
+            const f32 lvl = eng_voice_level(i);
+            const uint32_t age = stamp_ctr - voices[i].stamp;
+            int rk;
+            if (held && !hand) rk = 8;
+            else if (same && !held) rk = 0;
+            else if (!held && !prot && tn[vt_i] > 2u) rk = jv ? 3 : 1;
+            else if (!held && !prot && tn[vt_i] > 1u) rk = jv ? 4 : 2;
+            else if (!held && !prot) rk = 5;
+            else if (held) rk = 6;
+            else rk = 7;
+            if (rk < best_r || (rk == best_r && (lvl < best_lvl - 1.0e-4f || (absf(lvl - best_lvl) <= 1.0e-4f && age > best_age)))) {
+                best_r = rk;
+                best_lvl = lvl;
+                best_age = age;
+                v = &voices[i];
             }
-        if (best_r == 4 && juno) return;
+        }
+        if (best_r == 8 && juno) return;
     }
 
     /* a JUNO voice of this track & SAME patch goes on from where it is; a NEW patch starts fresh (no +18 dB stale ADSR/VCF blast!) */
@@ -1106,7 +1174,7 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
         v->serial = serial;
         v->idx = idx;
         v->flags = (uint8_t)(7u << VF_FTYPE_SHIFT);  /* uninitialized filter-type tag */
-        if (ring && inst != MACH_HATS) {         /* the same sound goes on: so does its filter (hats reset SVF cleanly) */
+        if (ring) {                              /* the same sound goes on: so does its filter */
             for (j = 0; j < 4; j++) v->flt_s[j] = keep[j];
             v->flt_g = keep[4]; v->flt_k = keep[5]; v->vlp[0] = keep[6]; v->vlp[1] = keep[7];
             v->flags = (uint8_t)(ft & (VF_FTYPE_MASK | VF_DJ_HP));
@@ -1116,7 +1184,6 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
     }
     v->last = was;
     if (!cont) vside_tail[v->idx] = was_side;
-    if (was != 0.0f && inst == MACH_HATS) v->flags2 |= VF2_HAT_XFADE;
     v->declick = (was != 0.0f || was_side != 0.0f) && !cont;
     v->part = (uint8_t)part;
     v->sample = (uint8_t)sample;
@@ -1128,8 +1195,7 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
     if (drum_bus) v->flags |= VF_DRUM_BUS;
     sq_gate[v->idx] = 0u;
     sq_drum_cut[v->idx] = 0u;
-    voice_ftype_ov[v->idx] = (seq == V_SEQ) ? trk_ftype_ov[t] : 0xFFu;
-    voice_fenv_ov[v->idx] = (seq == V_SEQ) ? trk_fenv_ov[t] : 0xFFu;
+    v_aud[v->idx] = 1.0f;
     for (j = 0; j < SQLP_COUNT; j++)
         voice_lk[v->idx][j] = (seq == V_SEQ) ? trk_lk[t][j] : 0xFFu;
     v->glide = 0;
@@ -1213,7 +1279,10 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
                 H1_FAR(syn_strip)(&d, sample);
                 for (m = 0; m < 4; m++) amp4[m] = (f32)d.amp[m] * 0.01f;
             }
-            if (lk[SQLP_DECAY] <= 100u) amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+            if (lk[SQLP_ATTACK] <= 100u) amp4[0] = (f32)lk[SQLP_ATTACK] * 0.01f;
+            if (lk[SQLP_DECAY] <= 100u)  amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+            if (lk[SQLP_DTYPE] <= 100u)  amp4[2] = (f32)lk[SQLP_DTYPE] * 0.01f;
+            if (lk[SQLP_DRIVE] <= 100u)  amp4[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
             H1_FAR(syn_panel)(t, nb.k, amp4, sample, nb.bend);
             H1_FAR(syn_on)(v->idx, t, sample, note, vel, syn_others);
         }
@@ -1606,8 +1675,6 @@ static SMALL void live_roll_audio_tick(f32 bpm)
                 if (voices[vi].stage && (voices[vi].trk & 7u) == (uint8_t)t)
                     voices[vi].gate = 0;
             note_trk = (int8_t)t;
-            trk_ftype_ov[t] = 0xFFu;
-            trk_fenv_ov[t] = 0xFFu;
             for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
             voice_on_part(60, PART(tr->inst, tr->algo), V_SEQ, iclamp(v, 1, 127), t, (int)tr->algo);
             for (vi = 0; vi < NVOICE; vi++)
@@ -1792,8 +1859,8 @@ static void preset_locks(int t, const SoundPreset *sp)
     sound_preset_src(sp, trk_lk[t], &trk_lk[t][SQLP_DRIVE]);
     trk_lk[t][SQLP_CUTOFF] = sp->flt[0];
     trk_lk[t][SQLP_RESO]   = sp->flt[1];
-    trk_fenv_ov[t]         = sp->flt[2];
-    trk_ftype_ov[t]        = sp->flt[3] < FLT_NTYPES ? sp->flt[3] : FLT_LP2;
+    trk_lk[t][SQLP_FENV]   = sp->flt[2];
+    trk_lk[t][SQLP_FTYPE]  = sp->flt[3] < FLT_NTYPES ? sp->flt[3] : FLT_LP2;
     trk_lk[t][SQLP_DECAY]  = sp->amp_dec;
 }
 
@@ -1813,8 +1880,6 @@ static __attribute__((noinline)) SMALL void handle(uint32_t e)
         note_trk = (int8_t)t;
         if (type == EV_SQ_ON) {
             /* P1-4: clear stale step P-locks so live taps / rolls never inherit last seq step locks */
-            trk_ftype_ov[t] = 0xFFu;
-            trk_fenv_ov[t] = 0xFFu;
             for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
             if (do_int) {
                 voice_on_part(a & 127, pt, V_SEQ, vel ? vel : 127, t, -1);
@@ -1848,7 +1913,6 @@ static __attribute__((noinline)) SMALL void handle(uint32_t e)
             if (do_int) {
                 note_trk = (int8_t)t;
                 for (k = 0; k < SQLP_COUNT; k++) trk_lk[t][k] = 0xFFu;
-                trk_ftype_ov[t] = trk_fenv_ov[t] = 0xFFu;
                 preset_locks(t, sp);
                 voice_on_part(60, PART(inst, algo), V_SEQ, 127, t, algo);
                 for (vi = 0; vi < NVOICE; vi++)
@@ -1872,9 +1936,21 @@ static __attribute__((noinline)) SMALL void handle(uint32_t e)
     case EV_INST:
         if (a < NINST) cur_i = a;
         break;
-    case EV_TRK_LOCK:
-        eng_trk_lock((a >> 12) & 7, (a >> 8) & 15, a & 0xFF);
+    case EV_TRK_LOCK: {
+        int trk = (int)((e >> 21) & 7u);
+        int slot = (int)((e >> 16) & 31u);
+        int val = (int)(e & 255u);
+        if (slot == 31) {
+            int k, vi;
+            for (k = 0; k < SQLP_COUNT; k++) trk_lk[trk][k] = 0xFFu;
+            for (vi = 0; vi < NVOICE; vi++)
+                if (voices[vi].stage && (voices[vi].trk & 7u) == (uint8_t)trk)
+                    for (k = 0; k < SQLP_COUNT; k++) voice_lk[vi][k] = 0xFFu;
+        } else {
+            eng_trk_lock(trk, slot, val);
+        }
         break;
+    }
     case EV_MIDI_FLUSH:
         if (a < SQ_NTRK) {
             midi_slot_flush_trk(a);
@@ -1937,7 +2013,8 @@ static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void 
 {
     const SeqPat *pat = seq_live_pat(ev->pat);
     const SeqTrack *tr = &pat->trk[ev->trk];
-    const SeqLockEntry *lk = seq_step_lock(pat, ev->st);
+    SeqLockEntry lk;
+    int has_lk = seq_step_lock_unpack(pat, ev->st, &lk);
     const SeqChain *ch_live = seq_chain_live();
     uint8_t mcfg = ch_live->midi_cfg[ev->trk];
     uint8_t mch = MIDI_CFG_CH(mcfg);
@@ -1961,38 +2038,33 @@ static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void 
     }
 
     note_trk = (int8_t)ev->trk;
-    trk_ftype_ov[ev->trk] = 0xFFu;
-    trk_fenv_ov[ev->trk] = 0xFFu;
     for (i = 0; i < SQLP_COUNT; i++)
         trk_lk[ev->trk][i] = 0xFFu;
-    if (lk) {
+    if (has_lk) {
+        uint8_t sl = lk.v[SQLP_SOUND];
         /* Sound Pool Preset Lock (bit 7 set -> index 0..31 into sound_pool[]) applied first as base */
-        if (lk->sound_slot != 0xFFu && (lk->sound_slot & 0x80u) != 0u) {
-            uint8_t pid = (uint8_t)(lk->sound_slot & 0x7Fu);
+        if (sl != 0xFFu && (sl & 0x80u) != 0u) {
+            uint8_t pid = (uint8_t)(sl & 0x7Fu);
             if (pid < SOUND_POOL_COUNT && !seq_juno_barred(pat, ev->trk, pid, 0)) {
                 const SoundPreset *sp = &sound_pool[pid];
                 fire_inst = sp->inst < NINST ? sp->inst : MACH_DT_SMP;
                 sample_ov = sp->algo < NALGOS(fire_inst) ? (int)sp->algo : 0;
                 preset_locks(ev->trk, sp);
             }
-        } else if (lk->sound_slot != 0xFFu && lk->sound_slot < NALGOS(tr->inst)) {
-            sample_ov = (int)lk->sound_slot;
-            if (lk->sound_slot != tr->algo && (DR_IS(tr->inst) || tr->inst == MACH_SYNTH || (tr->inst == MACH_BASS && !BASS_SHARE(sample_ov, tr->algo)))) {
+        } else if (sl != 0xFFu && sl < NALGOS(tr->inst)) {
+            sample_ov = (int)sl;
+            if (sl != tr->algo && (DR_IS(tr->inst) || tr->inst == MACH_SYNTH || (tr->inst == MACH_BASS && !BASS_SHARE(sample_ov, tr->algo)))) {
                 TrackStrip d;                                        /* another drum or bass, with its own settings */
                 strip_algo(&d, tr->inst, sample_ov, -1);
                 for (i = 0; i < 4; i++) trk_lk[ev->trk][i] = d.src[i];
                 trk_lk[ev->trk][SQLP_DRIVE] = d.amp[3];
             }
         }
-        /* Explicit step P-locks override both TrackStrip and Sound Pool preset defaults */
-        for (i = 0; i < 4; i++)
-            if (lk->src[i] <= 100u) trk_lk[ev->trk][i] = lk->src[i];
-        if (lk->cutoff <= 100u)  trk_lk[ev->trk][SQLP_CUTOFF]  = lk->cutoff;
-        if (lk->reso <= 100u)    trk_lk[ev->trk][SQLP_RESO]    = lk->reso;
-        if (lk->drive <= 100u)   trk_lk[ev->trk][SQLP_DRIVE]   = lk->drive;
-        if (lk->decay <= 100u)   trk_lk[ev->trk][SQLP_DECAY]   = lk->decay;
-        if (lk->send_ec <= 100u) trk_lk[ev->trk][SQLP_SEND_EC] = lk->send_ec;
-        if (lk->send_rv <= 100u) trk_lk[ev->trk][SQLP_SEND_RV] = lk->send_rv;
+        /* Explicit step P-locks (all 24 settings) override both TrackStrip and Sound Pool preset defaults */
+        for (i = 0; i < SQLP_COUNT; i++) {
+            if (i == SQLP_SOUND || i == SQLP_RETRIG) continue;
+            if (lk.v[i] != 0xFFu) trk_lk[ev->trk][i] = lk.v[i];
+        }
     }
 
     if (do_ext)
@@ -2003,8 +2075,6 @@ static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void 
         if (do_int) {
             for (t = 0; t < NVOICE; t++)
                 if (voices[t].stage && (voices[t].trk & 7u) == ev->trk) {
-                    if (trk_ftype_ov[ev->trk] < FLT_NTYPES) voice_ftype_ov[t] = trk_ftype_ov[ev->trk];
-                    if (trk_fenv_ov[ev->trk] <= 100u) voice_fenv_ov[t] = trk_fenv_ov[ev->trk];
                     for (i = 0; i < SQLP_COUNT; i++)
                         if (trk_lk[ev->trk][i] != 0xFFu)
                             voice_lk[t][i] = trk_lk[ev->trk][i];
@@ -2029,12 +2099,13 @@ static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void 
     if (gframes < CTRL) gframes = CTRL;
     midi_gframes = gframes;
     if (do_ext) {
-        int is_retrig = (lk && lk->retrig != 0u) || ev->st->ratchet > 1u;
+        uint8_t rb = has_lk ? lk.v[SQLP_RETRIG] : 0u;
+        int is_retrig = rb != 0u || ev->st->ratchet > 1u;
         if (is_retrig) {
             static const uint8_t RT_T[7] = {48u, 32u, 24u, 16u, 12u, 8u, 6u};
             static const uint8_t RA_T[3] = {24u, 12u, 6u};
-            uint32_t per_ticks = (lk && lk->retrig != 0u)
-                ? RT_T[(lk->retrig & 7u) < 7u ? (lk->retrig & 7u) : 2u]
+            uint32_t per_ticks = rb != 0u
+                ? RT_T[(rb & 7u) < 7u ? (rb & 7u) : 2u]
                 : RA_T[ev->st->rat_rate < 3u ? ev->st->rat_rate : 0u];
             f32 per_f = (f32)per_ticks * (60.0f / (f32)iclamp(st.glo[0], 40, 240) * (1.0f / 96.0f)) * SR;
             uint32_t cap = (uint32_t)(per_f * 0.72f);
@@ -2092,8 +2163,6 @@ static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void 
                     if (PART_INST(pv->part) == MACH_SYNTH) {     /* applies velocity internally */
                         pv->vamp = pv->vk = 1.0f;
                     }
-                    if (trk_ftype_ov[ev->trk] < FLT_NTYPES) voice_ftype_ov[t] = trk_ftype_ov[ev->trk];
-                    if (trk_fenv_ov[ev->trk] <= 100u) voice_fenv_ov[t] = trk_fenv_ov[ev->trk];
                     for (k = 0; k < SQLP_COUNT; k++)
                         if (trk_lk[ev->trk][k] != 0xFFu) voice_lk[t][k] = trk_lk[ev->trk][k];
                     sq_gate[t] = gframes;
@@ -2149,7 +2218,7 @@ SMALL void eng_trk_lock(int trk, int k, int val)
 {
     int i;
     if (trk >= 0 && trk < SQ_NTRK && k >= 0 && k < SQLP_COUNT) {
-        uint8_t lv = (uint8_t)iclamp(val, 0, 100);
+        uint8_t lv = (val == 0xFF) ? 0xFFu : (uint8_t)iclamp(val, 0, (int)seq_lock_max_val((uint8_t)k));
         trk_lk[trk][k] = lv;
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)trk)
@@ -2493,9 +2562,15 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
     f32 g, g0, g1, pan, ang, pl, pr, tail;
     MixV m;
 
-    g = v_cal[i] * r->vol_mod * v->vamp * vol_gain(st_->level) * reso_up(&vj_tab[i], v->env);
-    /* Constant-power pan law (exact unity center at pan == 0, smooth volume across L..R!) */
-    pan = clampf(v->pan + r->pan_mod + (f32)st_->pan * (1.0f / 50.0f), -1.0f, 1.0f);
+    {
+        const uint8_t *lk = voice_lk[i];
+        uint8_t lv = lk[SQLP_LEVEL] <= 100u ? lk[SQLP_LEVEL] : st_->level;
+        f32 p_base = lk[SQLP_PAN] <= 100u ? ((f32)lk[SQLP_PAN] - 50.0f) * (1.0f / 50.0f)
+                                          : (f32)st_->pan * (1.0f / 50.0f);
+        g = v_cal[i] * r->vol_mod * v->vamp * vol_gain(lv) * reso_up(&vj_tab[i], v->env);
+        /* Constant-power pan law (exact unity center at pan == 0, smooth volume across L..R!) */
+        pan = clampf(v->pan + r->pan_mod + p_base, -1.0f, 1.0f);
+    }
     ang = (pan + 1.0f) * 0.125f;
     pl = tsin(0.25f - ang) * 1.4142135f;
     pr = tsin(ang) * 1.4142135f;
@@ -2514,28 +2589,15 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
         const int vs = eng_vside_slot[i];
         const int has_side = vs >= 0 && (v->flags2 & VF2_STEREO) != 0u;
         if (v->declick) {                        /* (the voice itself may have asked for it in this block) */
-            if (v->flags2 & VF2_HAT_XFADE) {
-                /* 24-sample (0.54 ms) convex crossfade on rapid hat retriggers: exact sample-0 continuity, zero Nyquist overshoot */
-                const f32 inv_g = g0 > 1.0e-5f ? (1.0f / g0) : 0.0f;
-                const f32 old_v = v->last * inv_g;
-                int fn;
-                for (fn = 0; fn < 24; fn++) {
-                    const f32 w = (f32)fn * (1.0f / 24.0f);
-                    vout[i][fn] = old_v * (1.0f - w) + vout[i][fn] * w;
-                }
-                v->tail = 0.0f;
-                v->flags2 &= (uint8_t)~VF2_HAT_XFADE;
-            } else {
-                f32 s0 = vout[i][0] * m.e;
-                if (m.vk < 1.0f) {
-                    f32 q = m.lp + (s0 - m.lp) * m.vk;
-                    s0 = m.lp2 + (q - m.lp2) * m.vk;
-                }
-                v->tail = v->last - s0 * g0;
-                if (has_side) {
-                    const f32 flt_att = vj_tab[i].flt_type <= FLT_LP4 ? sat(vj_tab[i].flt_cut * 1.15f) : 1.0f;
-                    vside_tail[i] -= eng_vside[vs][0] * m.e * flt_att * g0;
-                }
+            f32 s0 = vout[i][0] * m.e;
+            if (m.vk < 1.0f) {
+                f32 q = m.lp + (s0 - m.lp) * m.vk;
+                s0 = m.lp2 + (q - m.lp2) * m.vk;
+            }
+            v->tail = v->last - s0 * g0;
+            if (has_side) {
+                const f32 flt_att = vj_tab[i].flt_type <= FLT_LP4 ? sat(vj_tab[i].flt_cut * 1.15f) : 1.0f;
+                vside_tail[i] -= eng_vside[vs][0] * m.e * flt_att * g0;
             }
             v->declick = 0;
         }
@@ -2718,34 +2780,40 @@ H1_INL f32 esend_of(const uint8_t *lk, const SeqTrack *tr)
     return (f32)(lk[SQLP_SEND_EC] <= 100u ? lk[SQLP_SEND_EC] : tr->del_send) * 0.01f;
 }
 /* its voices are made: kept for the bus; those that ended go */
-static APART H1_RAM_DSP void juno_ready(int i, const SeqTrack *st_, uint32_t mask, int lead, f32 sc_rv_g)
+static __attribute__((noinline)) SMALL void juno_ready(int i, const SeqTrack *st_, uint32_t mask, int lead, f32 sc_rv_g)
 {
     JunoMix *m = &jmx[i];
     const uint8_t prev_p = jtrim[i];
     f32 g, g0, pan, ang;
     int k;
     if (lead >= 0) jtrim[i] = voices[lead].sample;
-    juno_sum(i, mask, vout, (int)jtrim[i]);
+    H1_FAR(juno_sum)(i, mask, vout, (int)jtrim[i]);
     for (k = 0; k < NVOICE; k++) {
         Voice *v = &voices[k];
-        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && H1_FAR(juno_done)(k)))) {
+        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && juno_done(k)))) {
             v->stage = 0;
             v->gate = 0;
             v->last = v->tail = 0.0f;
             v_gain_ok[k] = 0u;
-            H1_FAR(juno_free)(k);
+            juno_free(k);
         }
     }
-    g = mach_juno.gain * juno_trim(jtrim[i]) * trun[i].vol_mod * vol_gain(st_->level);
-    if (!jg_ok[i] || (prev_p != jtrim[i] && g < jg[i])) {
-        g0 = g;                                  /* trim drop: snap down immediately so new loud chord never blasts */
-    } else {
-        g0 = jg[i];                              /* trim rise: smooth slew lets old chorus BBD tail flush cleanly */
-        g = absf(g - g0) < 1.0e-9f ? g : g0 + (g - g0) * 0.12f;
+    {
+        const uint8_t *jlk = lead >= 0 ? voice_lk[lead] : 0;
+        uint8_t jlv = (jlk && jlk[SQLP_LEVEL] <= 100u) ? jlk[SQLP_LEVEL] : st_->level;
+        f32 jpan = (jlk && jlk[SQLP_PAN] <= 100u) ? ((f32)jlk[SQLP_PAN] - 50.0f) * (1.0f / 50.0f)
+                                                  : (f32)st_->pan * (1.0f / 50.0f);
+        g = mach_juno.gain * H1_FAR(juno_trim)(jtrim[i]) * trun[i].vol_mod * vol_gain(jlv);
+        if (!jg_ok[i] || (prev_p != jtrim[i] && g < jg[i])) {
+            g0 = g;                              /* trim drop: snap down immediately so new loud chord never blasts */
+        } else {
+            g0 = jg[i];                          /* trim rise: smooth slew lets old chorus BBD tail flush cleanly */
+            g = absf(g - g0) < 1.0e-9f ? g : g0 + (g - g0) * 0.12f;
+        }
+        jg[i] = g;
+        jg_ok[i] = 1u;
+        pan = clampf(trun[i].pan_mod + jpan, -1.0f, 1.0f);
     }
-    jg[i] = g;
-    jg_ok[i] = 1u;
-    pan = clampf(trun[i].pan_mod + (f32)st_->pan * (1.0f / 50.0f), -1.0f, 1.0f);
     ang = (pan + 1.0f) * 0.125f;
     m->g0 = g0;
     m->dg = (g - g0) * (1.0f / (f32)CTRL);
@@ -2810,13 +2878,20 @@ static __attribute__((noinline)) SMALL void voice_ready_decay_lk(int i, int inst
     vj_tab[i].sus = d >= 95u ? 1.0f : 0.0f;
     vj_tab[i].kd = d >= 95u ? 0.05f : onepole_k(0.015f * exp2fx(fit_dec(fit_of(inst, voices[i].sample)->dec, d) * 0.082f), SR / (f32)CTRL);
 }
-static __attribute__((noinline)) H1_RAM_DSP void voice_ready_src(int i, const SeqTrack *tr, int inst)
+static __attribute__((noinline)) SMALL void voice_ready_amp_lk(int i, f32 dt)
+{
+    if (voice_lk[i][SQLP_ATTACK] <= 100u)
+        vj_tab[i].att = dt / (0.0012f * exp2fx(fit_atk(voice_lk[i][SQLP_ATTACK]) * 0.105f));
+    if (voice_lk[i][SQLP_DTYPE] <= 100u && !vj_tab[i].drum)
+        vj_tab[i].kr = onepole_k(0.010f * exp2fx((f32)voice_lk[i][SQLP_DTYPE] * 0.085f), SR / (f32)CTRL);
+}
+static __attribute__((noinline)) SMALL void voice_ready_src(int i, const SeqTrack *tr, int inst)
 {
     Voice *v = &voices[i];
     const int t = v->trk & 7;
     const TrackStrip *ts = &tr->strip;
     if (vj_tab[i].drum == 4u) {
-        if (!v->gate) H1_FAR(syn_off)(i);
+        if (!v->gate) syn_off(i);
         vj_tab[i].drive = 0.0f;
     } else if (vj_tab[i].drum == 5u) {
         uint8_t a0, a1, a2, a3;
@@ -2824,13 +2899,15 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready_src(int i, const Se
             a0 = ts->amp[0]; a1 = ts->amp[1]; a2 = ts->amp[2]; a3 = ts->amp[3];
         } else {
             TrackStrip d;
-            H1_FAR(stab_strip)(&d, v->sample);
+            stab_strip(&d, v->sample);
             a0 = d.amp[0]; a1 = d.amp[1]; a2 = d.amp[2]; a3 = d.amp[3];
         }
-        if (voice_lk[i][SQLP_DRIVE] <= 100u) a3 = voice_lk[i][SQLP_DRIVE];
-        if (voice_lk[i][SQLP_DECAY] <= 100u) vblk[i].k[3] = (f32)voice_lk[i][SQLP_DECAY] * 0.01f;
+        if (voice_lk[i][SQLP_ATTACK] <= 100u) a0 = voice_lk[i][SQLP_ATTACK];
+        if (voice_lk[i][SQLP_DTYPE] <= 100u)  a2 = voice_lk[i][SQLP_DTYPE];
+        if (voice_lk[i][SQLP_DRIVE] <= 100u)  a3 = voice_lk[i][SQLP_DRIVE];
+        if (voice_lk[i][SQLP_DECAY] <= 100u)  vblk[i].k[3] = (f32)voice_lk[i][SQLP_DECAY] * 0.01f;
         v->u[2] = (uint32_t)a0 | ((uint32_t)a1 << 8) | ((uint32_t)a2 << 16) | ((uint32_t)a3 << 24);
-        if (H1_FAR(stab_is_pcm)(v->sample)) H1_FAR(stab_pcm_prefetch)(v, &vblk[i]);
+        if (stab_is_pcm(v->sample)) stab_pcm_prefetch(v, &vblk[i]);
         vj_tab[i].drive = 0.0f;
     } else if (vj_tab[i].drum == 6u) {
         uint8_t a0, a1, a2, a3;
@@ -2838,11 +2915,13 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready_src(int i, const Se
             a0 = ts->amp[0]; a1 = ts->amp[1]; a2 = ts->amp[2]; a3 = ts->amp[3];
         } else {
             TrackStrip d;
-            H1_FAR(fm_strip)(&d, v->sample);
+            fm_strip(&d, v->sample);
             a0 = d.amp[0]; a1 = d.amp[1]; a2 = d.amp[2]; a3 = d.amp[3];
         }
-        if (voice_lk[i][SQLP_DECAY] <= 100u) a1 = voice_lk[i][SQLP_DECAY];
-        if (voice_lk[i][SQLP_DRIVE] <= 100u) a3 = voice_lk[i][SQLP_DRIVE];
+        if (voice_lk[i][SQLP_ATTACK] <= 100u) a0 = voice_lk[i][SQLP_ATTACK];
+        if (voice_lk[i][SQLP_DECAY] <= 100u)  a1 = voice_lk[i][SQLP_DECAY];
+        if (voice_lk[i][SQLP_DTYPE] <= 100u)  a2 = voice_lk[i][SQLP_DTYPE];
+        if (voice_lk[i][SQLP_DRIVE] <= 100u)  a3 = voice_lk[i][SQLP_DRIVE];
         v->u[2] = (uint32_t)a0 | ((uint32_t)a1 << 8) | ((uint32_t)a2 << 16) | ((uint32_t)a3 << 24);
         vj_tab[i].drive = 0.0f;
     } else if (vj_tab[i].drum) {             /* DRIVE is the source's own */
@@ -2850,7 +2929,10 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready_src(int i, const Se
             const uint8_t *lk = voice_lk[i];
             if (bass_of(tr, v->sample) || (lk[0] <= 100u && lk[1] <= 100u && lk[2] <= 100u && lk[3] <= 100u))
                 bass_set(DR_PLACE(v), t, tr, vblk[i].k, lk, v->sample);
-        } else H1_FAR(dr_drive)(DR_PLACE(v), vj_tab[i].drive, (int)H1_FAR(drum_type)(tr, inst, v->sample));
+        } else {
+            int dt_v = voice_lk[i][SQLP_DTYPE] <= 6u ? (int)voice_lk[i][SQLP_DTYPE] : (int)drum_type(tr, inst, v->sample);
+            dr_drive(DR_PLACE(v), vj_tab[i].drive, dt_v);
+        }
         vj_tab[i].drive = 0.0f;
     }
     if (inst == MACH_DT_SMP) {
@@ -2859,7 +2941,7 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready_src(int i, const Se
         vj_tab[i].dtsmp_loop_req = (raw_len >= 100u) ? 1u : 0u;
         vj_tab[i].dtsmp_full_req = (raw_len == 99u) ? 1u : 0u;
 #endif
-        H1_FAR(dtsmp_prefetch)(v, &vblk[i], &vj_tab[i], i);
+        dtsmp_prefetch(v, &vblk[i], &vj_tab[i], i);
     }
 }
 
@@ -2888,9 +2970,12 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
     vj_tab[i].def = insts[inst];
     vj_tab[i].render = insts[inst]->render;
     vj_tab[i].b = &vblk[i];
-    vj_tab[i].att = r->att;
-    vj_tab[i].fast_atk = (uint8_t)((v->flags & VF_DRUM_BUS) && !(v->flags & (VF_LOOP | VF_IS_SCW)) &&
-                                   ts->amp[0] == 0u && v->stage == 1 && v->age == 0.0f);
+    {
+        uint8_t atk_v = voice_lk[i][SQLP_ATTACK] <= 100u ? voice_lk[i][SQLP_ATTACK] : ts->amp[0];
+        vj_tab[i].att = r->att;
+        vj_tab[i].fast_atk = (uint8_t)((v->flags & VF_DRUM_BUS) && !(v->flags & (VF_LOOP | VF_IS_SCW)) &&
+                                       atk_v == 0u && v->stage == 1 && v->age == 0.0f);
+    }
     if (voice_lk[i][SQLP_DECAY] <= 100u) {
         H1_FAR(voice_ready_decay_lk)(i, inst, voice_lk[i][SQLP_DECAY]);
     } else {
@@ -2899,13 +2984,15 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
     }
     vj_tab[i].kr = r->kr;
     vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS ? 2u : inst == MACH_JUNO ? 3u : inst == MACH_SYNTH ? 4u : inst == MACH_STAB ? 5u : inst == MACH_FM ? 6u : 0u;
+    if (voice_lk[i][SQLP_ATTACK] <= 100u || voice_lk[i][SQLP_DTYPE] <= 100u)
+        H1_FAR(voice_ready_amp_lk)(i, dt);
     if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
         vj_tab[i].kr = cut_kr;
     }
     if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS || tr->inst == MACH_JUNO || tr->inst == MACH_SYNTH || tr->inst == MACH_STAB || tr->inst == MACH_FM)) {
         /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
         vj_tab[i].kr = cut_kr;
-        vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
+        if (voice_lk[i][SQLP_ATTACK] > 100u) vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
         vj_tab[i].fast_atk = (uint8_t)(v->stage == 1 && (vj_tab[i].drum || ((v->flags & VF_DRUM_BUS) &&
                                        !(v->flags & (VF_LOOP | VF_IS_SCW)) && v->age == 0.0f)));
     }
@@ -2913,22 +3000,23 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
     vj_tab[i].kslide = kslide;
     vj_tab[i].dt = dt;
     {
+        uint8_t ldest = trk_lk[t][SQLP_LFO_DEST] < LFOD_COUNT ? trk_lk[t][SQLP_LFO_DEST] : ts->lfo[3];
         f32 cut = voice_lk[i][SQLP_CUTOFF] <= 100u ? (f32)voice_lk[i][SQLP_CUTOFF] * 0.01f : r->cut_s;
-        if (ts->lfo[3] == LFOD_CUTOFF)
+        if (ldest == LFOD_CUTOFF)
             cut = sat(cut + r->lfo_val * 0.5f);
         vj_tab[i].flt_cut = cut;
     }
     vj_tab[i].flt_reso = voice_lk[i][SQLP_RESO] <= 100u ? (f32)voice_lk[i][SQLP_RESO] * 0.01f : r->res_s;
-    vj_tab[i].flt_env_amt = voice_fenv_ov[i] <= 100u ? ((f32)voice_fenv_ov[i] - 50.0f) * 0.02f : r->fenv_s;
-    vj_tab[i].flt_type = voice_ftype_ov[i] < FLT_NTYPES ? voice_ftype_ov[i]
-                                                        : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
+    vj_tab[i].flt_env_amt = voice_lk[i][SQLP_FENV] <= 100u ? ((f32)voice_lk[i][SQLP_FENV] - 50.0f) * 0.02f : r->fenv_s;
+    vj_tab[i].flt_type = voice_lk[i][SQLP_FTYPE] < FLT_NTYPES ? voice_lk[i][SQLP_FTYPE]
+                                                              : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
     vj_tab[i].drive = voice_lk[i][SQLP_DRIVE] <= 100u ? (f32)voice_lk[i][SQLP_DRIVE] * 0.01f : r->drv_s;
     if (vj_tab[i].drum == 3u) {
         juno_set(i, tr, lead, 0);
         juno_pitch(i, v->note, v->pitch - (f32)v->note + r->bend);
         if (!v->gate) H1_FAR(juno_off)(i);
     } else if (vj_tab[i].drum || inst == MACH_DT_SMP) {
-        voice_ready_src(i, tr, inst);
+        H1_FAR(voice_ready_src)(i, tr, inst);
     }
 }
 
@@ -3023,6 +3111,10 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_out(int i, int sc_duck, f
         return;
     }
     v_gain_ok[i] = 1u;
+    {
+        f32 ap = m->pk;
+        v_aud[i] = ap > v_aud[i] ? ap : v_aud[i] * 0.90f + ap * 0.10f;
+    }
     db_tgt = sc_duck && (v->flags & VF_DRUM_BUS) != 0u ? 1.0f : 0.0f;
     db = fresh ? db_tgt : v_dbus[i];
     if (db != db_tgt) {
@@ -3221,7 +3313,10 @@ static void block_syn_fx_prep(const SeqPat *tp, f32 bpm, int *rv_cost, int *ch_c
             f32 amp4[4];
             int m;
             for (m = 0; m < 4; m++) amp4[m] = (f32)tp->trk[i].strip.amp[m] * 0.01f;
-            if (lk[SQLP_DECAY] <= 100u) amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+            if (lk[SQLP_ATTACK] <= 100u) amp4[0] = (f32)lk[SQLP_ATTACK] * 0.01f;
+            if (lk[SQLP_DECAY] <= 100u)  amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+            if (lk[SQLP_DTYPE] <= 100u)  amp4[2] = (f32)lk[SQLP_DTYPE] * 0.01f;
+            if (lk[SQLP_DRIVE] <= 100u)  amp4[3] = (f32)lk[SQLP_DRIVE] * 0.01f;
             syn_panel(i, vblk[vi].k, amp4, tp->trk[i].algo, trun[i].bend);
         }
     if (syn_m) syn_block(syn_m, bpm);
@@ -3230,15 +3325,23 @@ static void block_syn_fx_prep(const SeqPat *tp, f32 bpm, int *rv_cost, int *ch_c
     {
         const SeqChain *chl_c = seq_chain_live();
         uint8_t ec_m = chl_c->fx_flags & ECHO_FLAG_MODE_MASK;
-        *ch_cost = fx_chorus_ready(chl_c->chorus_mode, (f32)chl_c->chorus_amt * 0.01f);
-        ch_open = (uint8_t)(chl_c->chorus_mode != 0u && chl_c->chorus_amt > 0u);
+        const int base_open = (chl_c->chorus_mode != 0u && chl_c->chorus_amt > 0u);
+        int any_ch = 0;
         ch_mask = chl_c->chorus_mask;
         for (i = 0; i < NTRK; i++) {
-            const f32 to = ch_open && (ch_mask >> i & 1u) ? 1.0f : 0.0f;
+            const f32 to = (trk_lk[i][SQLP_CHORUS] <= 1u)
+                               ? (trk_lk[i][SQLP_CHORUS] ? 1.0f : 0.0f)
+                               : ((base_open && ((ch_mask >> i) & 1u)) ? 1.0f : 0.0f);
             ch_g0[i] = ch_g1[i];
             ch_g1[i] = to > ch_g0[i] ? minf(ch_g0[i] + 0.0625f, 1.0f) : maxf(ch_g0[i] - 0.0625f, to);
+            if (ch_g0[i] > 0.0f || ch_g1[i] > 0.0f) any_ch = 1;
         }
-        for (i = 0; i < NTRK; i++) if (ch_g0[i] > 0.0f) ch_open = 1u;
+        {
+            uint8_t eff_cm = chl_c->chorus_mode ? chl_c->chorus_mode : (any_ch ? 1u : 0u);
+            uint8_t eff_ca = chl_c->chorus_amt > 0u ? chl_c->chorus_amt : (any_ch ? 70u : 0u);
+            *ch_cost = fx_chorus_ready(eff_cm, (f32)eff_ca * 0.01f);
+            ch_open = (uint8_t)(any_ch || base_open);
+        }
         {                                        /* STOP lets the echo ring out: no key down, the sequencer standing */
             int down = seq_playing();
             for (i = 0; i < NVOICE; i++) down |= voices[i].stage && voices[i].gate;
@@ -3266,7 +3369,7 @@ static void block_juno_next(const SeqPat *tp, uint32_t active_mask, const int8_t
     for (i = 0; i < NTRK; i++) {
         if (!(juno_seen >> i & 1u)) continue;
         if (jvm[i] || juno_ringing(i)) {
-            H1_FAR(juno_ready)(i, &tp->trk[i], jvm[i], jlead[i], sc_rv_g);
+            juno_ready(i, &tp->trk[i], jvm[i], jlead[i], sc_rv_g);
             jpend |= 1u << i;
         }
     }

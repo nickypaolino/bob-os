@@ -79,7 +79,7 @@ static void pages_by_hand(void)
     seq_track_set_inst(seq_edit_pat(0), 7, MACH_KICK, 0);          /* (one JUNO a pattern: T8 has it at switch-on) */
     seq_track_set_inst(seq_edit_pat(0), (uint8_t)t, MACH_JUNO, 0); put(); ui_seq_set_trk((uint8_t)t); tap(H1_BTN_HOME);
     CHECK(!strcmp(label(H1_ENC_K1), "PWM") && !strcmp(label(H1_ENC_K4), "CHORUS") && !strcmp(shown(H1_ENC_K4), "II"), "HOME: PWM SUB NOISE CHORUS, the patch's II");
-    CHECK(!strcmp(shown(H1_ENC_ALGO), "A68 SYNTH PAD"), "ALGORITHM shows the patch");
+    CHECK(!strcmp(shown(H1_ENC_ALGO), "SYNTH PAD"), "ALGORITHM shows the clean patch name without Roland bank prefix");
     shot("home");
     h1_encoder(H1_ENC_K4, 1); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "II"), "II is the last");
     h1_encoder(H1_ENC_K4, -1); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "I"), "one back: I");
@@ -92,72 +92,74 @@ static void pages_by_hand(void)
     h1_button(H1_BTN_EDIT, 0); step(20);
 #endif
     CHECK(!strcmp(shown(H1_ENC_K4), "OFF") && h1_page() == PG_HOME, "the chorus and the page stay as they were");
-    h1_encoder(H1_ENC_ALGO, 1); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "A76 DARK SYNTH") && !strcmp(shown(H1_ENC_K4), "II"), "the next patch brings its own chorus");
-    h1_encoder(H1_ENC_ALGO, -2); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "A83 DRUM BOOMS"), "before the first is the last");
+    h1_encoder(H1_ENC_ALGO, 1); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "DARK SYNTH") && !strcmp(shown(H1_ENC_K4), "II"), "the next patch brings its own chorus");
+    h1_encoder(H1_ENC_ALGO, -2); step(2); CHECK(!strcmp(shown(H1_ENC_ALGO), "DRUM BOOMS"), "before the first is the last");
     h1_encoder(H1_ENC_ALGO, 2); step(2);
     tap(H1_BTN_ENV); CHECK(h1_page() == PG_FLTR && !strcmp(label(H1_ENC_K4), "HPF") && !strcmp(shown(H1_ENC_K4), "BOOST"), "FLTR: K4 is HPF, the patch's BOOST"); shot("fltr");
     h1_encoder(H1_ENC_K4, 5); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "754"), "HPF has four positions"); h1_encoder(H1_ENC_K4, -5); step(2); CHECK(!strcmp(shown(H1_ENC_K4), "BOOST"), "BOOST is the first");
     tap(H1_BTN_ENV); CHECK(h1_page() == PG_ENV && !strcmp(label(H1_ENC_K3), "SUS") && !strcmp(label(H1_ENC_K4), "REL"), "AMP: ATK DEC SUS REL"); shot("amp");
     tap(H1_BTN_HOME); h1_key(0, 1); h1_key(4, 1); h1_key(7, 1); shot("playing"); CHECK(juno_n(4) == 3, "three keys, three notes"); h1_key(0, 0); h1_key(4, 0); h1_key(7, 0); step(20);
 
-    /* Build C3 Item 4: Hold EDIT + turn ALGORITHM jumps all 9 Juno categories on HOME and SEQ (GRID/SOUND/TRACKS) */
+    /* Build C4 Deliverable 3: Hold EDIT + turn ALGORITHM jumps all 12 true JUNO_ORDER categories on HOME and SEQ */
     {
-        static const uint8_t CAT[9] = {0, 10, 28, 33, 46, 57, 83, 91, 96};
+        static const uint8_t CAT[12] = {0, 10, 28, 33, 46, 57, 64, 74, 83, 91, 96, 121};
         int c, ok_cw = 1, ok_ccw = 1;
         /* HOME CW full loop & release EDIT stays on PG_HOME */
         seq_track_set_inst(seq_edit_pat(0), (uint8_t)t, MACH_JUNO, 0); put(); ui_seq_set_trk((uint8_t)t); tap(H1_BTN_HOME);
         h1_button(H1_BTN_EDIT, 1); step(2);
-        for (c = 0; c < 9; c++) {
+        for (c = 0; c < 12; c++) {
             h1_encoder(H1_ENC_ALGO, 1); step(2);
-            if (seq_live_pat(0)->trk[t].algo != CAT[(c + 1) % 9]) ok_cw = 0;
+            if (seq_live_pat(0)->trk[t].algo != CAT[(c + 1) % 12]) ok_cw = 0;
         }
         h1_button(H1_BTN_EDIT, 0); step(4);
         CHECK(ok_cw && seq_live_pat(0)->trk[t].algo == 0 && h1_page() == PG_HOME,
-              "C3: HOME EDIT+ALGO CW jumps all 9 categories and wraps cleanly without leaving HOME");
-        /* HOME CCW wrap & mid-category jump */
+              "C4: HOME EDIT+ALGO CW jumps all 12 categories and wraps cleanly without leaving HOME");
+        /* HOME CCW wrap & Zone-2 category+patch toast */
         h1_button(H1_BTN_EDIT, 1); step(2);
-        for (c = 8; c >= 0; c--) {
+        for (c = 11; c >= 0; c--) {
             h1_encoder(H1_ENC_ALGO, -1); step(2);
             if (seq_live_pat(0)->trk[t].algo != CAT[c]) ok_ccw = 0;
+            if (c == 6) CHECK(!strcmp(h1_toast_now(), "BRASS: BRASS"), "C4: Zone-2 toast shows BRASS: BRASS");
+            if (c == 11) CHECK(!strcmp(h1_toast_now(), "DRUMS: SNARE DRUM"), "C4: Zone-2 toast shows DRUMS: SNARE DRUM");
         }
         h1_button(H1_BTN_EDIT, 0); step(4);
         CHECK(ok_ccw && seq_live_pat(0)->trk[t].algo == 0 && h1_page() == PG_HOME,
-              "C3: HOME EDIT+ALGO CCW wraps through all 9 categories cleanly");
+              "C4: HOME EDIT+ALGO CCW wraps through all 12 categories cleanly");
         /* Mid-category (algo 15 in PLUCKS): +1 -> 28 (LEADS), then -1 -> 10 (PLUCKS), normal ALGO +1 -> 11 */
         seq_track_set_inst(seq_edit_pat(0), (uint8_t)t, MACH_JUNO, 15); put(); step(2);
         h1_button(H1_BTN_EDIT, 1); step(2);
         h1_encoder(H1_ENC_ALGO, 1); step(2);
-        CHECK(seq_live_pat(0)->trk[t].algo == 28, "C3: mid-category 15 EDIT+ALGO +1 lands on 28 (LEADS)");
+        CHECK(seq_live_pat(0)->trk[t].algo == 28, "C4: mid-category 15 EDIT+ALGO +1 lands on 28 (LEADS)");
         h1_encoder(H1_ENC_ALGO, -1); step(2);
-        CHECK(seq_live_pat(0)->trk[t].algo == 10, "C3: 28 EDIT+ALGO -1 lands on 10 (PLUCKS)");
+        CHECK(seq_live_pat(0)->trk[t].algo == 10, "C4: 28 EDIT+ALGO -1 lands on 10 (PLUCKS)");
         h1_button(H1_BTN_EDIT, 0); step(4);
         h1_encoder(H1_ENC_ALGO, 1); step(2);
-        CHECK(seq_live_pat(0)->trk[t].algo == 11, "C3: normal ALGO +1 steps to 11 from landed category");
+        CHECK(seq_live_pat(0)->trk[t].algo == 11, "C4: normal ALGO +1 steps to 11 from landed category");
         /* SEQ GRID: Hold EDIT + ALGO jumps categories and releasing EDIT NEVER opens UISQ_SOUND! */
         seq_track_set_inst(seq_edit_pat(0), (uint8_t)t, MACH_JUNO, 0); put(); ui_seq_set_trk((uint8_t)t);
         tap(H1_BTN_SEQ);
-        CHECK(ui_seq_mode() == UISQ_GRID, "C3: entered SEQ GRID for Juno category jump");
+        CHECK(ui_seq_mode() == UISQ_GRID, "C4: entered SEQ GRID for Juno category jump");
         h1_button(H1_BTN_EDIT, 1); step(2);
         h1_encoder(H1_ENC_ALGO, 1); step(2);
         h1_encoder(H1_ENC_ALGO, 1); step(2);
         h1_button(H1_BTN_EDIT, 0); step(4);
         CHECK(seq_live_pat(0)->trk[t].algo == 28 && ui_seq_mode() == UISQ_GRID,
-              "C3: SEQ GRID EDIT+ALGO jumps 0->10->28 and releasing EDIT stays in GRID (never opens SOUND)");
+              "C4: SEQ GRID EDIT+ALGO jumps 0->10->28 and releasing EDIT stays in GRID (never opens SOUND)");
         /* SEQ TRIG & TRACKS: Hold EDIT + ALGO jumps categories cleanly too */
         tap(H1_BTN_EDIT);
-        CHECK(ui_seq_mode() == UISQ_TRIG, "C3: tap EDIT opens SEQ TRIG");
+        CHECK(ui_seq_mode() == UISQ_TRIG, "C4: tap EDIT opens SEQ TRIG");
         h1_button(H1_BTN_EDIT, 1); step(2);
         h1_encoder(H1_ENC_ALGO, 1); step(2);
         h1_button(H1_BTN_EDIT, 0); step(4);
         CHECK(seq_live_pat(0)->trk[t].algo == 33 && ui_seq_mode() == UISQ_TRIG,
-              "C3: SEQ TRIG EDIT+ALGO jumps 28->33 (KEYS) cleanly without advancing trig page");
+              "C4: SEQ TRIG EDIT+ALGO jumps 28->33 (KEYS) cleanly without advancing trig page");
         tap(H1_BTN_SEL);
-        CHECK(ui_seq_mode() == UISQ_TRACKS, "C3: tap SEL opens SEQ TRACKS");
+        CHECK(ui_seq_mode() == UISQ_TRACKS, "C4: tap SEL opens SEQ TRACKS");
         h1_button(H1_BTN_EDIT, 1); step(2);
         h1_encoder(H1_ENC_ALGO, 1); step(2);
         h1_button(H1_BTN_EDIT, 0); step(4);
         CHECK(seq_live_pat(0)->trk[t].algo == 46 && ui_seq_mode() == UISQ_TRACKS,
-              "C3: SEQ TRACKS EDIT+ALGO jumps 33->46 (ORGANS) cleanly");
+              "C4: SEQ TRACKS EDIT+ALGO jumps 33->46 (ORGANS) cleanly");
         tap(H1_BTN_HOME);
     }
 }

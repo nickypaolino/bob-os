@@ -118,7 +118,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 26u
+#define H1_VERSION 27u
 
 /* Per-track MIDI routing mode (bits [6:5] of midi_cfg[t]) */
 enum {
@@ -169,9 +169,10 @@ enum {
 #define VF_DJ_HP       (1u << 4) /* FLT_DJ side tracker (0=LP, 1=HP) for zero-chirp crossing */
 #define VF_FTYPE_SHIFT 5u
 #define VF_FTYPE_MASK  (7u << VF_FTYPE_SHIFT)
-#define VF2_HAT_XFADE  (1u << 4) /* Voice.flags2: 24-sample convex crossfade on rapid hat retrigger (zero overshoot) */
 #define VF2_STEREO     (1u << 7) /* Voice.flags2: Mid/Side stereo side-channel active in eng_vside[] */
 int juno_cat_jump(int cur, int dir);
+const char *juno_cat_name(int algo);
+void juno_cat_toast(int algo);
 
 typedef struct H1OldLayer {
     uint8_t part, open, knob[4], env[4], lfo[4], rsv[2];
@@ -401,6 +402,7 @@ uint32_t eng_cues(void);
 
 void eng_init(uint32_t sample_rate);
 void eng_post(int type, int a);
+void eng_post_trk_lock(int trk, int slot, int val);
 void eng_post_note(int on, int note, int vel, int from_midi);
 void eng_post_midi_flush(int trk);               /* trk 0..7, or 0xFF = all tracks */
 void eng_post_midi_cc(int trk, int k_idx, uint8_t val7); /* k_idx 0..3 -> CC 20..23 */
@@ -534,7 +536,6 @@ void ui_trk_oct_sync(uint8_t t);
 void ui_trk_oct_pat(uint8_t pat);
 void ui_trk_oct_next(uint8_t from, uint8_t to);
 void ui_trk_oct_inst(uint8_t t, uint8_t inst);
-void ui_trk_oct_algo(uint8_t t, uint8_t inst, uint8_t old_algo, uint8_t new_algo);
 int ui_page(void);
 int ui_perf_on(void);
 int ui_reset_armed(void);

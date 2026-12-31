@@ -38,7 +38,7 @@ _Static_assert(CTL == CTRL, "Bigorna block size matches bobOS");
 
 /* Exact constant lookups for the 7 unmodulated Bigorna timing/detune tables (saves 3,584 B Flash, bit-exact on BG_PATCH[0..3]) */
 static SMALL uint32_t bg_t_aatk(int i) { return i == 4 ? 450u : i == 5 ? 694u : 21u; }
-static SMALL uint32_t bg_t_ahold(int i) { return i == 0 ? 0u : i >= 127 ? 4294967295u : 42u; }
+static SMALL uint32_t bg_t_ahold(int i) { return i >= 127 ? 4294967295u : 42u; }
 static SMALL uint32_t bg_t_fdel(int i) { (void)i; return 0u; }
 static SMALL uint32_t bg_t_opatk(int i) { (void)i; return 0u; }
 static SMALL uint32_t bg_t_opdec(int i) { return i == 42 ? 3922312u : i == 78 ? 17997234u : 0u; }
@@ -105,11 +105,7 @@ typedef struct {
 } bg_state_t;
 _Static_assert(sizeof(bg_state_t) <= DR_STATE_BYTES, "Bigorna voice fits DR_STATE_BYTES");
 
-#if BV_EXACT
-static const int8_t BG_UP[4] = {12, 12, 0, 0};
-#else
-static const int8_t BG_UP[4] = {0, 0, -12, -12};
-#endif
+static const uint8_t BG_UP[4] = {12, 12, 0, 0};
 
 /* Knobs: 0 CUTOFF (F_FREQ), 1 RESO (F_RESO), 2 GRIT (X_BR on SWARM GRIND) or ENVMOD (F_ENV),
  * 3 DETUNE (SW_DET+ANIM+NMOD for SWARM) or DECAY (A_DEC+F_DEC), 4 SUS (A_SUS), 5 REL (A_REL, max 120 so REL 100 ends),
@@ -128,20 +124,11 @@ SMALL static int bg_own(int p, int k)
     default: return s->fx[X_OD];
     }
 }
-SMALL static int bg_max(int p, int k)
-{
-    k &= 7;
-    if (k == 7) return 100;
-    if (k == 5) return 120;
-#if !BV_EXACT
-    if (k == 3 && BG_PATCH[p & 3].mach != ENG_SWM) return 68;
-#endif
-    return 127;
-}
+SMALL static int bg_max(int k) { return (k & 7) == 7 ? 100 : (k & 7) == 5 ? 120 : 127; }
 
 SMALL int bg_bv_def(int p, int k)
 {
-    int mx = bg_max(p, k);
+    int mx = bg_max(k);
     return (bg_own(p, k) * 200 + mx) / (2 * mx);
 }
 SMALL const char *bg_bv_knob_name(int p, int k)
@@ -157,7 +144,7 @@ int bg_bv_knob_of(int p, int what)
 }
 SMALL static int bg_kval(int p, int i, f32 v)
 {
-    const int o = bg_own(p, i), mx = bg_max(p, i);
+    const int o = bg_own(p, i), mx = bg_max(i);
     const f32 df = (f32)bg_bv_def(p, i) * 0.01f;
     f32 off;
     v = clampf(v, 0.0f, 1.0f);
@@ -249,16 +236,8 @@ __attribute__((noinline)) SMALL static void bg_turned(bg_state_t *s, int i, f32 
                 s->snd.syn[SW_NMOD] = (int16_t)clampi((int32_t)BG_PATCH[p].syn[SW_NMOD] * x / o, 0, 96);
             }
         } else {
-#if !BV_EXACT
-            const int dec = x < 8 ? 8 : x;
-            s->snd.amp[A_DEC] = (uint8_t)dec;
-            s->snd.flt[F_DEC] = (uint8_t)clampi((int32_t)BG_PATCH[p].flt[F_DEC] + dec - (int32_t)BG_PATCH[p].amp[A_DEC], 8, 96);
-            s->snd.amp[A_REL] = (dec == BG_PATCH[p].amp[A_DEC]) ? BG_PATCH[p].amp[A_REL]
-                : (uint8_t)clampi(10 + (dec * 28) / 68, 10, 44);
-#else
             s->snd.amp[A_DEC] = (uint8_t)x;
             s->snd.flt[F_DEC] = (uint8_t)clampi((int32_t)BG_PATCH[p].flt[F_DEC] + x - (int32_t)BG_PATCH[p].amp[A_DEC], 0, 127);
-#endif
         }
         break;
     case 4: s->snd.amp[A_SUS] = (uint8_t)x; break;
@@ -304,7 +283,7 @@ SMALL void bg_bv_on(void *mem, int note, int vel, int slide)
     bg_state_t *s = (bg_state_t *)mem;
     const int held = s->sounding && s->ch.gate;
     const int fresh = !s->sounding;
-    const int n = clampi(note + (BV_EXACT ? 0 : (int)BG_UP[s->idx]), BV_EXACT ? 0 : 12, 127);
+    const int n = clampi(note + (BV_EXACT ? 0 : (int)BG_UP[s->idx]), 0, 127);
     s->to = n * 4096;
 #if !BV_EXACT
     if (slide && held && !s->glide_p) {
