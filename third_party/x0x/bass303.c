@@ -153,7 +153,10 @@ static void env_tables(bass303_t *b)
 }
 
 /* Open303::calculateEnvModScalerAndOffset, the measured mapping */
-static void calc_envmod(bass303_t *b)
+#ifndef BASS303_SMALL
+#define BASS303_SMALL
+#endif
+static BASS303_SMALL void calc_envmod(bass303_t *b)
 {
     float e = (float)b->pot[BASS303_ENVMOD] * (1.0f / 127.0f);
     float c = c_log2f(b->cutoff * (1.0f / 313.8152786f)) * (1.0f / 2.931683907f); /* log2(c1/c0) */
@@ -324,7 +327,7 @@ static int mig_node(const uint8_t *nodes, int n, int x, int *off, int *w)
 /* Return table t at old (Volume, Drive), interpolated between its nodes and rounded to the nearest
  * whole value. In integers, so that a table monotone in either pot interpolates monotone: in floats
  * a value on a half can round up at one setting and down at the next. */
-static int mig_lookup(const uint8_t t[RAT_MIG_NV][RAT_MIG_ND], int volume, int drive)
+static BASS303_SMALL int mig_lookup(const uint8_t t[RAT_MIG_NV][RAT_MIG_ND], int volume, int drive)
 {
     int fv, wv, fd, wd;
     int a = mig_node(rat_mig_vn, RAT_MIG_NV, volume, &fv, &wv);
@@ -334,7 +337,7 @@ static int mig_lookup(const uint8_t t[RAT_MIG_NV][RAT_MIG_ND], int volume, int d
     return (2 * x + wv * wd) / (2 * wv * wd);
 }
 
-void bass303_pre_rescale(int type, int volume, int drive, int *new_drive, int *new_volume)
+BASS303_SMALL void bass303_pre_rescale(int type, int volume, int drive, int *new_drive, int *new_volume)
 {
     const float DB = 6.02059991f;                              /* 20 log10(2): dB from log2 */
     const float OLD_SOFT_DB = 24.0f;                           /* drive.h's Soft: 24 n dB, at the Volume's level */
@@ -404,7 +407,7 @@ static inline __attribute__((always_inline)) void clear_drive_state(bass303_t *b
     b->dcb_x1 = b->dcb_y1 = 0.0f;
 }
 
-void bass303_set(bass303_t *b, int i, int v)
+BASS303_SMALL void bass303_set(bass303_t *b, int i, int v)
 {
     float n;
     if (i < 0 || i >= BASS303_NPARAMS)
@@ -483,7 +486,7 @@ static inline __attribute__((always_inline)) float slew_to(float *cur, float tgt
 static inline __attribute__((always_inline)) int drv_running(const bass303_t *b) { return drive_on(b) || b->drv_wet > 0.0f; }
 
 /* Set the drive's coefficients for its type and drv_x. */
-static void drv_params(bass303_t *b)
+static BASS303_SMALL void drv_params(bass303_t *b)
 {
     if (b->drv_cur == BASS303_DRV_SOFT) {
         b->s_gain = c_db2lin(soft_db(b->drv_x));
@@ -607,7 +610,7 @@ static void fixed_init(void)
     bass303_k.ready = 1;
 }
 
-void bass303_init(bass303_t *b)
+BASS303_SMALL void bass303_init(bass303_t *b)
 {
     uint8_t *p = (uint8_t *)b;
     unsigned k;
@@ -645,7 +648,7 @@ static void set_accent_state(bass303_t *b, int accent)
     env_tables(b);
 }
 
-void bass303_note_on(bass303_t *b, int note, int accent, int slide)
+BASS303_SMALL void bass303_note_on(bass303_t *b, int note, int accent, int slide)
 {
     float f;
     if (note < 0)
@@ -737,7 +740,7 @@ static inline float decim_hb2(bass303_ap_t *s, float x_old, float x_new)
 /* While idle, advance what Open303 keeps running so the next note starts where the
  * reference would: oscillator phase, slew, the main envelope and its RC followers
  * (closed forms of N steps of each recursion). */
-static void idle_advance(bass303_t *b, int n)
+static BASS303_SMALL void idle_advance(bass303_t *b, int n)
 {
     float N = (float)n, cn, an, ph;
     if (!b->started)

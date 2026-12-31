@@ -370,6 +370,11 @@ void drum909_init(drum909_t *d)
 /* ===================================================================== */
 /* Triggers (er99_engine_trigger and the voices' *_trigger)                */
 /* ===================================================================== */
+#ifndef D9_HOT                     /* bobOS: core/dr_x0x.c puts the voices in RAM; D9_FAR reaches across Flash/RAM */
+#define D9_HOT
+#define D9_FAR(f) f
+#endif
+
 static void d9_bt_trigger(d9_bt_t *v, int bd, float accent)
 {
     if (v->click_stale && v->mute > 0)
@@ -388,14 +393,14 @@ static void d9_bt_trigger(d9_bt_t *v, int bd, float accent)
         d9_env_set(&v->pitch, v->bd_base);
     } else {
         d9_env_set(&v->pitch, v->tune * v->sweep_depth);
-        d9_env_exp(&v->pitch, v->tune, v->sweep_time * D9_MS);
+        D9_FAR(d9_env_exp)(&v->pitch, v->tune, v->sweep_time * D9_MS);
     }
     d9_env_set(&v->amp, 1.0f);
     v->amp_hold_left = (int32_t)(v->amp_hold * D9_MS);
     if (v->amp_hold_left <= 0)
-        d9_env_exp(&v->amp, 0.00001f, v->decay * D9_MS);
+        D9_FAR(d9_env_exp)(&v->amp, 0.00001f, v->decay * D9_MS);
     d9_env_set(&v->click_env, 1.0f);
-    d9_env_exp(&v->click_env, 0.00001f, 3.0f * D9_MS);
+    D9_FAR(d9_env_exp)(&v->click_env, 0.00001f, 3.0f * D9_MS);
     if (v->snappy > 0.0f) {
         d9_env_set(&v->noise_env, 1.0f);
         v->noise_hold = (int32_t)(24.0f * D9_MS);
@@ -416,17 +421,17 @@ static void d9_tom_trigger(d9_tom_t *t, const d9_bt_t *p, float accent)
         t->ph[i] = D9_PH_QUARTER;
     d9_biquad_reset(&t->dc_block);
     d9_env_set(&t->pitch, p->tune * p->sweep_depth);
-    d9_env_exp(&t->pitch, p->tune, p->sweep_time * D9_MS);
+    D9_FAR(d9_env_exp)(&t->pitch, p->tune, p->sweep_time * D9_MS);
     const float d1 = p->decay;
     d9_env_set(&t->env[0], 1.0f);
-    d9_env_exp(&t->env[0], 0.00001f, d1 * D9_MS);
+    D9_FAR(d9_env_exp)(&t->env[0], 0.00001f, d1 * D9_MS);
     d9_env_set(&t->env[1], 0.55f);
-    d9_env_exp(&t->env[1], 0.00001f, 110.0f * D9_MS);
+    D9_FAR(d9_env_exp)(&t->env[1], 0.00001f, 110.0f * D9_MS);
     d9_env_set(&t->env[2], 0.45f);
-    d9_env_exp(&t->env[2], 0.00001f, 70.0f * D9_MS);
+    D9_FAR(d9_env_exp)(&t->env[2], 0.00001f, 70.0f * D9_MS);
     t->noise_level = p->attack;
     d9_env_set(&t->noise_env, 1.0f);
-    d9_env_exp(&t->noise_env, 0.00001f, 8.0f * D9_MS);
+    D9_FAR(d9_env_exp)(&t->noise_env, 0.00001f, 8.0f * D9_MS);
     t->out_gain = p->level * accent;
     t->mute = d9_ceil((d1 + 60.0f) * D9_MS);
 }
@@ -475,7 +480,7 @@ void drum909_trigger(drum909_t *d, int voice, float vel)
         r->noise_mix = 0.35f;
         r->decay = 200.0f;
         d9_env_set(&r->amp, 1.0f);
-        d9_env_exp(&r->amp, 0.00001f, r->decay * D9_MS);
+        D9_FAR(d9_env_exp)(&r->amp, 0.00001f, r->decay * D9_MS);
         r->impulse = 2;
         r->accent = vgain;
         r->mute = d9_ceil((r->decay + 20.0f) * D9_MS);
@@ -495,11 +500,11 @@ void drum909_trigger(drum909_t *d, int voice, float vel)
         if (voice == DR_CH || voice == DR_OH) {
             /* one pair of cymbals: each choke the other with a 3 ms fade */
             d9_smp_t *o = &d->smp[voice == DR_CH ? DR_OH - DR_CH : 0];
-            d9_env_exp(&o->out, 0.00001f, 3.0f * 0.001f * D9_SR);
+            D9_FAR(d9_env_exp)(&o->out, 0.00001f, 3.0f * 0.001f * D9_SR);
             o->mute = d9_ceil(6.0f * 0.001f * D9_SR);
         }
         d9_env_set(&s->out, s->volume * vgain);
-        d9_env_exp(&s->out, 0.00001f, s->decay * 0.001f * D9_SR);
+        D9_FAR(d9_env_exp)(&s->out, 0.00001f, s->decay * 0.001f * D9_SR);
         s->pos = 0;
         s->frac = 0;
         s->playing = 1;
@@ -536,12 +541,8 @@ D9_INLINE void d9_emit(const d9_bus_t *b, int i, float y)
  * r = 0.78, the stick BP's at 0.93: r^DR_NZ_HIST < 2e-8), so the last
  * DR_NZ_HIST samples are all that matter. `end` points one past the last
  * sample the filter should have seen; the DR_NZ_HIST before it are readable. */
-#ifndef D9_HOT                     /* bobOS: core/dr_x0x.c puts the voices in RAM; D9_FAR reaches the flash from there */
-#define D9_HOT
-#define D9_FAR(f) f
-#endif
 #define D9_SHAPE_FAR(s, x, st) ((s)->type == 0 ? d9_tanh((s)->k * (x)) * (s)->g : D9_FAR(d9_shape_other)(s, x, st))   /* = d9_shape */
-static void d9_warm(d9_biquad_t *f, const float *end)
+static D9_HOT void d9_warm(d9_biquad_t *f, const float *end)
 {
     d9_biquad_reset(f);
     for (int i = -DR_NZ_HIST; i < 0; ++i)

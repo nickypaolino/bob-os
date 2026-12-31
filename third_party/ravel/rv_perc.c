@@ -401,6 +401,20 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
     }
 #endif
     /* P-I: modal bodies struck by a mallet */
+#ifdef RV_BOBOS_PI
+    case PM_PI_SD: case PM_PI_MT: {
+        static const float membrane[6] = {1.0f, 1.594f, 2.136f, 2.296f, 2.653f, 2.918f};
+        int m = v->mach, nm = 6;
+        const float *rat = membrane;
+        float lo = m == PM_PI_SD ? 110.0f : 55.0f;
+        float size = m == PM_PI_MT ? p[6] : 0.5f, dec = pk_dec(p[1], 0.06f, 2.0f) * (0.6f + size * 0.8f);
+        float f0 = lo * fm_exp2f(p[0] * 2.5f - (size - 0.5f) * 1.2f) * tr, hard = p[2];
+        float hamr = m == PM_PI_MT ? p[3] : 0.3f;
+        float tens = m == PM_PI_SD ? p[4] : 0.2f;
+        float damp = m == PM_PI_MT ? p[5] : 0.2f, tune = m == PM_PI_MT ? p[4] : 0.5f;
+        float pos = m == PM_PI_MT ? p[7] : 0.2f, ring = m == PM_PI_SD ? p[3] : 0.0f;
+        float rvol = m == PM_PI_SD ? p[5] : 0.0f, rdec = m == PM_PI_SD ? p[6] : 0.0f;
+#else
     case PM_PI_BD: case PM_PI_SD: case PM_PI_MT: case PM_PI_RS: case PM_PI_ML: {
         static const float membrane[6] = {1.0f, 1.594f, 2.136f, 2.296f, 2.653f, 2.918f};
         static const float bar[6] = {1.0f, 2.756f, 5.404f, 8.933f, 13.34f, 18.64f};
@@ -415,6 +429,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         float damp = m == PM_PI_BD ? p[5] : m == PM_PI_MT ? p[5] : 0.2f, tune = m == PM_PI_MT ? p[4] : 0.5f;
         float pos = m == PM_PI_MT ? p[7] : 0.2f, ring = m == PM_PI_SD || m == PM_PI_RS ? p[3] : 0.0f;
         float rvol = m == PM_PI_SD ? p[5] : m == PM_PI_RS ? p[4] : 0.0f, rdec = m == PM_PI_SD ? p[6] : m == PM_PI_RS ? p[5] : 0.0f;
+#endif
         float glide = 1.0f + tens * 0.25f * v->penv, cutoff = 300.0f * fm_exp2f((1.0f - hamr) * 5.0f + hard * 2.0f);
         for (k = 0; k < nm; k++) {
             float r = rat[k];

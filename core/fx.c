@@ -193,8 +193,11 @@ f32 fx_glue_in(void)    { return glue_in_env; }
 f32 fx_rumble_lvl(void) { return rmb_lvl; }
 void fx_rumble_cut(int cut) { rmb_cut = cut != 0; }   /* 1: T1 was just muted, or another track soloed; 0: T1 was struck */
 
-/* Exact 4-curve Kickstart PUMP evaluator: 0=SOFT (cosine), 1=PUNCH (^1.85), 2=HARD (35% hold + ^1.4), 3=FLAT (linear) */
-H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv, int synced)
+/* Shared noinline RAM helper: eliminates duplicate exp2fx expansions across fx_sc_curve / fx_rumble_run / fx_glue_block */
+static __attribute__((noinline)) H1_RAM_DSP f32 fx_onepole_k(f32 tau, f32 sr) { return onepole_k(tau, sr); }
+
+/* Exact 4-curve Kickstart PUMP evaluator (noinline in RAM: avoids 3x exp2fx+log2fx bloat in fx_sc_curve!) */
+static __attribute__((noinline)) H1_RAM_DSP f32 pump_env_eval(f32 ph, f32 span, int crv, int synced)
 {
     /* A synced pump knows the next beat is coming and dives just ahead of it. A kick can't be foreseen. */
     if (synced && ph >= 0.992f)
@@ -220,11 +223,11 @@ H1_INL f32 pump_env_eval(f32 ph, f32 span, int crv, int synced)
     }
 }
 
-f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced)
+SMALL f32 fx_pump_eval(f32 ph, f32 amount, f32 length, int shape, int synced)
 {
     f32 a = sat(amount);
     f32 depth = a * (1.6f - 0.6f * a) * 0.937f;
-    return 1.0f - pump_env_eval(ph, clampf(length, 0.10f, 1.0f), shape & 3, synced) * depth;
+    return 1.0f - H1_FAR(pump_env_eval)(ph, clampf(length, 0.10f, 1.0f), shape & 3, synced) * depth;
 }
 
 /* PUMP's gain for a block, from its settings alone: into sc_g_blk (the tail's job, on either core) */
@@ -237,7 +240,7 @@ H1_RAM_DSP f32 fx_sc_curve(const ScParams *p)
     const int beat = p->trig != PUMP_KICK, synced = beat && p->phase >= 0.0f;   /* on the beat: while the sequencer runs */
     int crv = p->shape & 3, n;
 
-    if (sc_kg_c <= 0.0f) sc_kg_c = onepole_k(0.0015f, SRf);
+    if (sc_kg_c <= 0.0f) sc_kg_c = fx_onepole_k(0.0015f, SRf);
     kg = sc_kg_c;
     if (p->trig == PUMP_EIGHTH)    dph *= 2.0f;
     else if (p->trig == PUMP_HALF) dph *= 0.5f;
@@ -422,7 +425,7 @@ H1_RAM_DSP int fx_rumble_run(f32 *o, const f32 *kick_m, f32 amt, f32 tail, f32 s
         f32 self_duck = rmb_k_env > 1.0e-6f ? 1.0f / (1.0f + rmb_k_env * 6.5f) : 1.0f;
         if (absf(rmb_tail_s - rmb_tail_c) > 1.0e-5f || rmb_out_lp_k <= 0.0f) {
             rmb_tail_c = rmb_tail_s;
-            rmb_out_lp_k = onepole_k(1.0f / (H1_TAU * (75.0f + 60.0f * rmb_tail_s)), SRf);
+            rmb_out_lp_k = fx_onepole_k(1.0f / (H1_TAU * (75.0f + 60.0f * rmb_tail_s)), SRf);
         }
         out_lp_k = rmb_out_lp_k;
         {
@@ -716,7 +719,7 @@ H1_RAM_DSP void fx_chorus_open(void)
     chorus_fed = 0u;
 }
 
-H1_RAM_DSP int fx_chorus_ready(uint8_t mode, f32 amt)
+SMALL int fx_chorus_ready(uint8_t mode, f32 amt)
 {
     int i;
     f32 tgt = (mode >= 1u && mode <= 3u) ? clampf(amt, 0.0f, 1.0f) : 0.0f;
@@ -726,7 +729,7 @@ H1_RAM_DSP int fx_chorus_ready(uint8_t mode, f32 amt)
         ch_amt_tgt = 0.0f;
         ch_mode = 0u;
         ch_asleep = 1u;
-        if (ch_dirty) chorus_clear();
+        if (ch_dirty) H1_FAR(chorus_clear)();
         return 0;
     }
 

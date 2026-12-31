@@ -27,6 +27,7 @@
 #define SVF_G bv_svf_g
 #define DECAY_K bv_decay_k
 #define TANH_Q15 bv_tanh_p
+#define HORT_HOT H1_HOT
 #define inline inline __attribute__((always_inline))              /* (RAM code calls nothing in the flash) */
 #include "../third_party/hortator/felucca_tables.h"
 #include "../third_party/hortator/dsp.c"
@@ -108,6 +109,19 @@ static const hmod_t HM[] = {                     /* DrumAlgo.sub */
     {"CBEFM", 1, {-11, 92, 0, 0, 126, 24, 127, 0}, cbefm_trigger, cbefm_render},       /* GONG */
     {"BDEFM", 1, {24, 49, 35, 44, 0, 0, 0, 127}, bdefm_trigger, bdefm_render},         /* NOISEZAP */
 };
+typedef struct {
+    uint8_t nv;
+    void (*render)(track_t *t, dvoice_t *v, int32_t *out, uint32_t n);
+} hren_t;
+/* Compact SRAM dispatch table for renh(): zero Flash .rodata reads on Core 2 (full HM[] stays in Flash) */
+static const hren_t HM_REN[] H1_HOT = {
+    {1, bdefm_render}, {1, ktrx_render}, {1, b2trx_render}, {1, sdtrx_render}, {1, sdefm_render},
+    {1, cptrx_render}, {1, cpefm_render}, {1, rstrx_render}, {1, trxm_render}, {1, trxm_render},
+    {1, hhefm_render}, {2, trxm_render}, {2, cyefm_render}, {1, xt_render}, {1, bdefm_render},
+    {1, memb_render}, {1, xt_render}, {1, cbefm_render}, {2, fm_render},
+    {2, trxm_render}, {2, cyefm_render}, {1, cbefm_render}, {1, bdefm_render},
+};
+_Static_assert(sizeof(HM_REN) / sizeof(HM_REN[0]) == sizeof(HM) / sizeof(HM[0]), "HM_REN matches HM");
 /* the membrane's body lies over the second voice: SKIN has one */
 _Static_assert(offsetof(track_t, v[1]) + sizeof(memb_body_t) <= DR_STATE_BYTES && sizeof(track_t) <= DR_STATE_BYTES, "Hortator state");
 
@@ -139,10 +153,10 @@ static f32 hith(void *vst, const DrumHit *h)
     m->trigger(t, v);
     return 1.0f;
 }
-static int renh(void *vst, const DrumHit *h, f32 *out, int n)   /* (track_render) */
+static H1_RAM_DSP int renh(void *vst, const DrumHit *h, f32 *out, int n)   /* (track_render) */
 {
     track_t *t = (track_t *)vst;
-    const hmod_t *m = &HM[h->a->sub];
+    const hren_t *m = &HM_REN[h->sub];
     int32_t b[CTL];
     int i, k, on = 0;
     for (i = 0; i < n; i++) b[i] = 0;

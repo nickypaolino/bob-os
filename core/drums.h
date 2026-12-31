@@ -39,6 +39,7 @@ typedef struct DrumHit {
     const DrumAlgo *a;
     f32 p[4];                    /* the four knobs in the source's units */
     uint8_t at_def;              /* bit k: knob k is where the source has it */
+    uint8_t src, sub, flags;     /* SRAM cache of a->src/sub/flags (zero Flash .rodata reads on Core 2) */
     f32 semi;                    /* the note against C4, semitones */
     f32 vel;                     /* 0..1 */
     f32 drive;                   /* 0..1 */
@@ -56,6 +57,7 @@ typedef struct DrumSrc {
 #define DR_STATE_BYTES 1024u
 typedef struct DrumTrk {
     DrumHit h;
+    int (*ren)(void *st, const DrumHit *h, f32 *out, int n); /* SRAM cache of SRC[src]->render */
     uint8_t live;                /* 1: sounding */
     uint8_t shp_t, shp_d;        /* the drive stage's settings now */
     f32 shp[7], crush[2];        /* X0X's d8_shp_t and its Crush state */
@@ -99,9 +101,12 @@ void bass_hit(int t, int note, int vel, int slide, int algo);
 void b303_rest(int t, int n);
 void dr_drive(int t, f32 drive, int type);                   /* the panel's DRIVE and TYPE, core 0, every block */
 int dr_core0(int inst, int algo);                            /* must stay on core 0 */
+int dr_core0_voice(int t, int inst, int algo);               /* includes live DIODE drive guard */
 int dr_cost(int inst, int algo);
 void dr_strip_default(TrackStrip *ts, int inst, int algo);   /* the drum's own knobs, DRIVE and TYPE */
 void dr_x_noise(int n);                                      /* dr_x0x.c: the 909's noise, one for all */
+void dr_shape_prep(DrumTrk *d, int type, f32 drive);         /* Core-0 Flash coeff prep */
+void dr_shape_apply(DrumTrk *d, int type, f32 *buf, int n);  /* Core-2 RAM shaper for types 1..6 */
 void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n);   /* X0X's drive stage (8W8's shaper) */
 
 void dr_x0x_init(void);

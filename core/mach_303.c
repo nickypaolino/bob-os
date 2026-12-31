@@ -12,6 +12,7 @@
 #endif
 #define recip b303_recip
 #define BASS303_PASS __attribute__((noinline)) H1_RAM_DSP
+#define BASS303_SMALL SMALL
 #define BASS303_RO_HOT H1_HOT      /* out of the flash cache's way */
 #define BASS303_CALL(f) H1_FAR(f)
 #define BASS303_LITE 0                       /* (X0X's guard, bobOS has its own: not built) */
@@ -62,12 +63,12 @@ H1_INL f32 pot_of(int i, f32 k)
     f32 off = k * 100.0f - (f32)KB[i].def;
     return absf(off) < 0.01f ? (f32)KB[i].mid : dr_kmap(&KB[i], k);
 }
-H1_INL void pot(bass303_t *b, int i, int v) { if (b->pot[i] != v) H1_FAR(bass303_set)(b, i, v); }
+H1_INL void pot(bass303_t *b, int i, int v) { if (b->pot[i] != v) bass303_set(b, i, v); }
 
 /* the panel, before a note and before every block (core 0): k SRC K1..K4, a the AMP page's four, each 0..1 */
-static __attribute__((noinline)) H1_RAM_DSP void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
+static __attribute__((noinline)) SMALL void b303_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
 {
-    st303_t *s = (st303_t *)H1_FAR(dr_state)(t);
+    st303_t *s = (st303_t *)dr_state(t);
     bass303_t *b = &s->b;
     f32 c = pot_of(0, k[0]);
     int i;
@@ -78,15 +79,15 @@ static __attribute__((noinline)) H1_RAM_DSP void b303_panel(int t, const f32 k[4
     if (c != s->cut) {
         int r = (int)(c + 0.5f);
         s->cut = c;
-        H1_FAR(bass303_set)(b, BASS303_CUTOFF, r);
+        bass303_set(b, BASS303_CUTOFF, r);
         if (absf(c - (f32)r) > 0.001f) {             /* (bass303_set's own lines, between two pot steps) */
-            b->cutoff = 314.0f * H1_FAR(c_exp2f)(c * (1.0f / 127.0f) * 2.930586688f);
-            H1_FAR(calc_envmod)(b);
+            b->cutoff = 314.0f * c_exp2f(c * (1.0f / 127.0f) * 2.930586688f);
+            calc_envmod(b);
         }
     }
     if (absf(bend) > 0.001f || s->bent) {            /* (bass303_note_on's own line, with the bend) */
         s->bent = absf(bend) > 0.001f;
-        b->osc_freq = b->tuning * H1_FAR(c_exp2f)(((f32)(s->note - 69) + (s->bent ? bend : 0.0f)) * (1.0f / 12.0f));
+        b->osc_freq = b->tuning * c_exp2f(((f32)(s->note - 69) + (s->bent ? bend : 0.0f)) * (1.0f / 12.0f));
     }
 }
 
@@ -131,11 +132,11 @@ int bass_core0(int t, int algo)
 
 const DrumAlgo *bass_mark(int algo) { if ((uint32_t)algo >= BASS_COUNT) algo = 0; return BASS_IS_303(algo) ? &b303_mark : &bv_mark; }
 int bass_same(int t, int algo) { if ((uint32_t)algo >= BASS_COUNT) algo = 0; return BASS_IS_303(algo) || bv_preset(dr_state(t)) == BASS_VOX_IDX(algo); }     /* (its mark fits) */
-H1_RAM_DSP void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
+SMALL void bass_panel(int t, const f32 k[4], const f32 a[4], int algo, f32 bend)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
-    if (BASS_IS_303(algo)) b303_panel(t, k, a, H1_FAR(bass_303_of)(algo), bend);
-    else H1_FAR(bv_panel)(H1_FAR(dr_state)(t), k, a, bend);
+    if (BASS_IS_303(algo)) b303_panel(t, k, a, bass_303_of(algo), bend);
+    else bv_panel(dr_state(t), k, a, bend);
 }
 void bass_open(int t, int ringing, int algo)
 {

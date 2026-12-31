@@ -65,7 +65,10 @@ static uint32_t tn_db(int32_t cdb)                      /* centi-dB -> Q16 (2^(d
 #define CP_RNL 536553u                                  /* the room filter's gain 2.8 over L, Q14 */
 #define CP_RK16 34493                                   /* the room's 1 / Q (1.9), Q16 */
 #define CP_OUT 2                                        /* the output (L = 32767) x 2 / 4: the defaults level with C909's */
-static const int16_t CP_CLIP[193] = {                   /* L x u / (1 + u^6)^(1/6) over u = 0 .. 3 in 1/64, Q15 */
+#ifndef HORT_HOT
+#define HORT_HOT
+#endif
+static const int16_t CP_CLIP[193] HORT_HOT = {          /* L x u / (1 + u^6)^(1/6) over u = 0 .. 3 in 1/64, Q15 */
     0, 512, 1024, 1536, 2048, 2560, 3072, 3584, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8191, 8703, 9215,
     9727, 10238, 10749, 11261, 11771, 12282, 12792, 13302, 13811, 14319, 14826, 15333, 15838, 16341, 16843, 17343,
     17841, 18336, 18828, 19317, 19802, 20283, 20759, 21230, 21695, 22154, 22605, 23050, 23486, 23913, 24332, 24740,

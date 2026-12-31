@@ -102,10 +102,9 @@ static H1_RAM_DSP void mu_block(mst_t *s, int sub, f32 *o)
 static H1_RAM_DSP int renm(void *vst, const DrumHit *h, f32 *out, int n)
 {
     mst_t *s = (mst_t *)vst;
-    int i, j, sub = h->a->sub;
+    int i, j, sub = h->sub;
     for (i = 0; i < n; i++) {
         const f32 *x;
-        f32 y = 0.0f;
         if (s->rd + 20 > s->fill) {
             f32 pk = 0.0f;
             int left = s->fill - s->rd;
@@ -117,16 +116,25 @@ static H1_RAM_DSP int renm(void *vst, const DrumHit *h, f32 *out, int n)
             s->fill = (uint8_t)(left + MB);
         }
         x = s->b + s->rd;
-        if (s->ph < 63) {
-            const f32 *c = RS48[s->ph];
-            for (j = 0; j < 20; j += 4)          /* (by hand: these files are built for size, which unrolls nothing) */
-                y = (((y + c[j] * x[j]) + c[j + 1] * x[j + 1]) + c[j + 2] * x[j + 2]) + c[j + 3] * x[j + 3];
-        } else {
-            const f32 *c = RS48[125 - s->ph];
-            for (j = 0; j < 20; j += 4)
-                y = (((y + c[19 - j] * x[j]) + c[18 - j] * x[j + 1]) + c[17 - j] * x[j + 2]) + c[16 - j] * x[j + 3];
+        {
+            f32 yo, yi;
+            if (s->ph < 63) {
+                const int16_t *c = RS48[s->ph];
+                yo = ((((f32)c[0] * x[0] + (f32)c[1] * x[1]) + (f32)c[2] * x[2]) + (f32)c[3] * x[3])
+                   + ((((f32)c[4] * x[4] + (f32)c[5] * x[5]) + (f32)c[6] * x[6]) + (f32)c[7] * x[7])
+                   + ((((f32)c[12] * x[12] + (f32)c[13] * x[13]) + (f32)c[14] * x[14]) + (f32)c[15] * x[15])
+                   + ((((f32)c[16] * x[16] + (f32)c[17] * x[17]) + (f32)c[18] * x[18]) + (f32)c[19] * x[19]);
+                yi = (((f32)c[8] * x[8] + (f32)c[9] * x[9]) + (f32)c[10] * x[10]) + (f32)c[11] * x[11];
+            } else {
+                const int16_t *c = RS48[125 - s->ph];
+                yo = ((((f32)c[19] * x[0] + (f32)c[18] * x[1]) + (f32)c[17] * x[2]) + (f32)c[16] * x[3])
+                   + ((((f32)c[15] * x[4] + (f32)c[14] * x[5]) + (f32)c[13] * x[6]) + (f32)c[12] * x[7])
+                   + ((((f32)c[7] * x[12] + (f32)c[6] * x[13]) + (f32)c[5] * x[14]) + (f32)c[4] * x[15])
+                   + ((((f32)c[3] * x[16] + (f32)c[2] * x[17]) + (f32)c[1] * x[18]) + (f32)c[0] * x[19]);
+                yi = (((f32)c[11] * x[8] + (f32)c[10] * x[9]) + (f32)c[9] * x[10]) + (f32)c[8] * x[11];
+            }
+            out[i] = (yi + yo * 0.125f) * (1.0f / 32767.0f);
         }
-        out[i] = y;
         s->rd++;
         s->ph = (uint8_t)(s->ph + 11);
         if (s->ph >= 125) { s->ph = (uint8_t)(s->ph - 125); s->rd++; }

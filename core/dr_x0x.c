@@ -13,6 +13,7 @@
 #pragma clang diagnostic ignored "-Wsign-compare"
 #pragma clang diagnostic ignored "-Wshadow"
 #endif
+#define FM_HOT inline __attribute__((always_inline))
 #define clampf x8_clampf
 #include "../third_party/x0x/drum808.c"
 #undef clampf
@@ -21,6 +22,7 @@
 #undef LEVEL
 #undef PP
 #define D9_HOT __attribute__((noinline)) H1_RAM_DSP            /* out of the flash cache's way */
+#define D9_NOINLINE static __attribute__((noinline, unused)) H1_RAM_DSP
 #define D9_FAR(f) H1_FAR(f)
 #include "../third_party/x0x/drum909.c"
 
@@ -178,18 +180,82 @@ static int ren8(void *vst, const DrumHit *h, f32 *out, int n)
 }
 const DrumSrc dr_x808 = {hit8, ren8, sizeof(st8_t)};
 
-/* X0X's 808 drive stage on any drum */
-void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n)
+/* X0X's 808 drive stage on any drum: Core-0 coeff prep + zero-Flash-read Core-2 RAM apply (types 1..6) */
+static SMALL void dr_shape_diode(const d8_shp_t *p, f32 *buf, int n)
+{
+    int i;
+    for (i = 0; i < n; i++) buf[i] = fm_tanhf(p->drive * buf[i]) * p->dn;
+}
+SMALL void dr_shape_prep(DrumTrk *d, int type, f32 drive)
 {
     d8_shp_t *p = (d8_shp_t *)(void *)d->shp;
-    int i, pot = drive_pot(drive);
+    int pot = drive_pot(drive);
+    uint8_t tag = (uint8_t)(type + 1);
     _Static_assert(sizeof(d8_shp_t) == sizeof d->shp, "d8_shp_t");
-    if (!pot) return;
-    if (pot != d->shp_d || type != d->shp_t) {
-        d->shp_d = (uint8_t)pot; d->shp_t = (uint8_t)type;
+    if (!pot) { d->shp_d = 0u; d->shp_t = 0u; return; }
+    if (pot != d->shp_d || tag != d->shp_t) {
+        d->shp_d = (uint8_t)pot; d->shp_t = tag;
         shp_make(p, type, pot);
     }
-    for (i = 0; i < n; i++) buf[i] = shape(buf[i], p, type, d->crush);
+}
+__attribute__((noinline)) H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int type, f32 *buf, int n)
+{
+    const d8_shp_t *p = (const d8_shp_t *)(const void *)d->shp;
+    int i;
+    if (!d->shp_d) return;
+    if (type == 0) { H1_FAR(dr_shape_diode)(p, buf, n); return; }
+    for (i = 0; i < n; i++) {
+        f32 x = buf[i], v, u;
+        int k;
+        switch (type) {
+        case 1:
+            v = x * p->k;
+            if (v > 1.0f) v = 1.0f;
+            if (v < -1.0f) v = -1.0f;
+            buf[i] = v * p->mk;
+            break;
+        case 2:
+            u = x * p->k + 0.08f * p->k * x * x;
+            buf[i] = (0.35f * x + 0.8775f * (u / (1.0f + absf(u)))) * p->mk;
+            break;
+        case 3:
+            u = x * (p->k * 2.5f) + 0.22f;
+            v = (u / (1.0f + absf(u)) - 0.22f / 1.22f) * 1.05f;
+            buf[i] = ((1.0f - p->bm) * x + p->bm * v) * p->mk;
+            break;
+        case 4:
+            u = x * p->k + 0.12f;
+            if (u > 1.0f) u = 1.0f;
+            if (u < -1.0f) u = -1.0f;
+            buf[i] = ((u - u * u * u / 3.0f) - (0.12f - (0.12f * 0.12f * 0.12f) / 3.0f)) * (1.5f / 1.479f) * p->mk;
+            break;
+        case 5:
+            v = x * p->k;
+            for (k = 0; k < 3; k++) {
+                if (v > 1.0f) v = 2.0f - v;
+                if (v < -1.0f) v = -2.0f - v;
+            }
+            buf[i] = v * p->mk;
+            break;
+        default: {
+            int iv = (int)(x * p->steps + 0.5f);
+            if ((f32)iv > x * p->steps + 0.5f) iv--;
+            v = (f32)iv / p->steps;
+            d->crush[1] += 1.0f;
+            if (d->crush[1] >= p->hold) {
+                d->crush[1] -= p->hold;
+                d->crush[0] = v;
+            }
+            buf[i] = d->crush[0];
+            break;
+        }
+        }
+    }
+}
+SMALL void dr_shape_block(DrumTrk *d, int type, f32 drive, f32 *buf, int n)
+{
+    dr_shape_prep(d, type, drive);
+    H1_FAR(dr_shape_apply)(d, type, buf, n);
 }
 
 /* ---- 909 ------------------------------------------------------------------------------ */

@@ -24,12 +24,16 @@
 
 #if defined(__GNUC__) || defined(__clang__)
 #define D9_INLINE static inline __attribute__((always_inline))
+#ifndef D9_NOINLINE
 #define D9_NOINLINE static __attribute__((noinline, unused))   /* not every includer uses every helper */
+#endif
 #define D9_UNLIKELY(x) __builtin_expect(!!(x), 0)   /* the branch's other side falls through */
 #define D9_MAY_ALIAS __attribute__((may_alias))      /* a type whose accesses may alias any object */
 #else
 #define D9_INLINE static inline
+#ifndef D9_NOINLINE
 #define D9_NOINLINE static
+#endif
 #define D9_UNLIKELY(x) (x)
 #define D9_MAY_ALIAS
 #endif
@@ -52,7 +56,7 @@
 #define D9_PHASE_PER_HZ 97391.548752834467f   /* 2^32 / 44100 */
 
 /* ---- exp(x) to about an ulp for |x| < 0.35 (envelope and detector rates) ---- */
-static inline float d9_exp_small(float x)
+D9_INLINE float d9_exp_small(float x)
 {
     if (x < -0.35f || x > 0.35f)
         return fm_expf(x);
@@ -67,7 +71,7 @@ static inline float d9_exp_small(float x)
 }
 
 /* ceil for 0 <= x < 2^31 */
-static inline int32_t d9_ceil(float x)
+D9_INLINE int32_t d9_ceil(float x)
 {
     int32_t i = (int32_t)x;
     return (float)i < x ? i + 1 : i;
@@ -138,7 +142,7 @@ D9_INLINE float d9_env_tick(d9_env_t *e)
 }
 
 /* back onto the closed form; once per block */
-static inline void d9_env_anchor(d9_env_t *e)
+D9_NOINLINE void d9_env_anchor(d9_env_t *e)
 {
     if (e->left)
         e->v = e->v0 * fm_exp2f(e->l2r * ((float)(e->k - e->left) / e->t1));
@@ -179,7 +183,7 @@ static inline void d9_biquad_set(d9_biquad_t *f, int type, float freq, float q)
     f->a1 = a1 * inv; f->a2 = a2 * inv;
 }
 
-static inline void d9_biquad_reset(d9_biquad_t *f) { f->x1 = f->x2 = f->y1 = f->y2 = 0.0f; }
+D9_INLINE void d9_biquad_reset(d9_biquad_t *f) { f->x1 = f->x2 = f->y1 = f->y2 = 0.0f; }
 
 D9_INLINE float d9_biquad_tick(d9_biquad_t *f, float in)
 {

@@ -74,7 +74,7 @@ static FM_HOT float fm_exp2f(float x)
 }
 
 /* e^x with Cody-Waite reduction: x = n ln2 + r, so |x| * eps never reaches the result */
-static inline float fm_expf(float x)
+static FM_HOT float fm_expf(float x)
 {
     float n;
     if (x < -87.3f)
@@ -87,7 +87,7 @@ static inline float fm_expf(float x)
 }
 
 /* log2(x), x > 0 (denormals and 0 return -126 / -127-ish, never NaN) */
-static inline float fm_log2f(float x)
+static FM_HOT float fm_log2f(float x)
 {
     fm_bits_t b;
     float m, t, t2, p;

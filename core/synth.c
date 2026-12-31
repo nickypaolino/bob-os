@@ -195,7 +195,7 @@ SMALL void eng_midi_reset_paused(void)
     eng_post_midi_flush(0xFE);
 }
 
-static void midi_cc_reset(int trk)
+static SMALL void midi_cc_reset(int trk)
 {
     int t, k;
     for (t = 0; t < SQ_NTRK; t++) {
@@ -344,7 +344,7 @@ SMALL void dsp_init(void)
 static const uint16_t SCALE_MASK[] = {
     0xFFF, 0xAB5, 0x5AD, 0x295, 0x4A9, 0x4E9, 0x6AD, 0x555
 };
-int scale_snap(int note)
+SMALL int scale_snap(int note)
 {
     uint32_t mask = SCALE_MASK[st.keys[1] < 8 ? st.keys[1] : 0];
     int root = st.keys[0] % 12, i;
@@ -365,6 +365,7 @@ static volatile int jcap = JUNO_ALL_VOICES;      /* the JUNO's own: it is thinne
 static int fast_rel;
 static f32 load_s;
 static uint32_t load_t;
+static uint8_t load_rest, load_over;
 
 static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
@@ -429,16 +430,21 @@ static APART int shed_pick(void)
     return best;
 }
 /* After every turn of h1_render (the same interrupt): its share of its time, or H1_LOAD_CUT for one that ran out of it.
- * One long turn is nothing (the port plays a block behind): voices go when the turns are long on the average, one at a
- * time, or two when a turn was cut; and they come back as soon as there is room. */
+ * One or two isolated spikes are absorbed by the 5.8 ms ahead cushion (no spurious JUNO voice steals): voices shed only
+ * on sustained overload (>= 3 consecutive overloaded turns) or immediately on H1_LOAD_CUT when the cushion runs low;
+ * and they come back as soon as there is room. */
 SMALL void eng_load(int pct)
 {
-    static uint8_t rest;
     const int cut = pct >= H1_LOAD_CUT;
     const int p = cut ? 100 : iclamp(pct, 0, 200);
-    load_s += ((f32)p - load_s) * (p > 90 && load_s > ROOM_AT ? 0.38f : 0.15f);
-    if (rest) rest--;
-    if (!rest && (cut || load_s > SHED_AT)) {
+    if (cut || p > (int)SHED_AT) {
+        if (load_over < 255u) load_over++;
+    } else {
+        load_over = 0u;
+    }
+    load_s += ((f32)p - load_s) * ((cut || (p > 90 && load_s > ROOM_AT && load_over >= 3u)) ? 0.38f : 0.15f);
+    if (load_rest) load_rest--;
+    if (!load_rest && (cut || (load_s > SHED_AT && load_over >= 3u))) {
         int n = 0, i, jn = 0, thin = 0, k = cut ? 2 : 1;
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && !sq_drum_cut[i]) { n++; jn += PART_INST(voices[i].part) == MACH_JUNO; }
@@ -453,7 +459,8 @@ SMALL void eng_load(int pct)
             n--;
         }
         if (!thin) vcap = iclamp(n, 2, NVOICE);
-        rest = cut ? 3u : 8u;                    /* (until those are gone and the average shows it) */
+        load_over = 0u;
+        load_rest = cut ? 3u : 8u;               /* (until those are gone and the average shows it) */
         load_t = 0u;
         return;
     }
@@ -514,7 +521,7 @@ H1_INL f32 vol_gain(int pct)
     return v * (0.45f + 0.55f * v);              /* exact 0..1 unity at 100: zero ceiling slam when all tracks are at 100 */
 }
 
-static void locks_off(void)
+static SMALL void locks_off(void)
 {
     int t, k;
     for (t = 0; t < SQ_NTRK; t++) {
@@ -531,7 +538,7 @@ static void locks_off(void)
     }
 }
 
-static void vel_set(Voice *v, int vel, int is_drum_bus)
+static SMALL void vel_set(Voice *v, int vel, int is_drum_bus)
 {
     f32 x, fc;
     vel = iclamp(vel, 1, 127);
@@ -551,12 +558,42 @@ static void vel_set(Voice *v, int vel, int is_drum_bus)
     }
 }
 
-/* ---- per-track strip & BPM-synced LFO evaluation -------------------------------------- */
+/* Cold knob-move rate recalculation (7x exp2fx) split out of H1_RAM_DSP track_touch() into Flash SMALL */
+static __attribute__((noinline)) SMALL void track_rates_update(TrackRun *r, const SeqTrack *st_, f32 bpm, uint32_t c, uint16_t snd)
+{
+    const TrackStrip *ts = &st_->strip;
+    f32 dt = (f32)CTRL * ISR, brate = SR / (f32)CTRL;
+    int k;
+    if (snd != r->rates_s) {             /* preset/machine change on ANY track: snap knobs & filter, zero slew burst */
+        for (k = 0; k < 4; k++) r->src_s[k] = (f32)ts->src[k] * 0.01f;
+        r->cut_s = (f32)ts->flt[0] * 0.01f;
+        r->res_s = (f32)ts->flt[1] * 0.01f;
+        r->fenv_s = ((f32)ts->flt[2] - 50.0f) * 0.02f;
+        r->drv_s = (f32)ts->amp[3] * 0.01f;
+    }
+    r->rates_c = c;
+    r->rates_s = snd;
+    r->bpm_c = bpm;
+    /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 */
+    r->lfo_hz = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.0745f);
+    /* AMP envelope rates: ATK 0..100, DEC 0..94 = AD decay to 0 / 95..100 = INF sustain 1.0, REL 0..100 */
+    r->att = dt / (0.0012f * exp2fx(fit_atk(ts->amp[0]) * 0.105f));
+    if (ts->amp[1] >= 95u) {
+        r->sus = 1.0f;
+        r->kd = 0.05f;
+    } else {
+        r->sus = 0.0f;
+        r->kd = onepole_k(0.015f * exp2fx(fit_dec(fit_of(st_->inst, st_->algo)->dec, ts->amp[1]) * 0.082f), brate);
+    }
+    r->kr = onepole_k(0.010f * exp2fx((f32)ts->amp[2] * 0.085f), brate);
+}
+
+/* ---- per-track strip & BPM-synced LFO evaluation (hot path in RAM, cold rates in Flash) */
 static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTrack *st_, f32 bpm)
 {
     TrackRun *r = &trun[t];
     const TrackStrip *ts = &st_->strip;
-    f32 dt = (f32)CTRL * ISR, brate = SR / (f32)CTRL;
+    f32 dt = (f32)CTRL * ISR;
     f32 lfo, depth, freq;
     int k, dest;
 
@@ -575,30 +612,8 @@ static __attribute__((noinline)) H1_RAM_DSP void track_touch(int t, const SeqTra
     {                                            /* seven exponentials: only when one of their knobs moves */
         uint32_t c = (uint32_t)ts->lfo[1] | (uint32_t)ts->amp[0] << 8 | (uint32_t)ts->amp[1] << 16 | (uint32_t)ts->amp[2] << 24;
         const uint16_t snd = (uint16_t)(st_->inst << 8 | st_->algo);
-        if (c != r->rates_c || bpm != r->bpm_c || snd != r->rates_s) {
-            if (snd != r->rates_s) {             /* preset/machine change on ANY track: snap knobs & filter, zero slew burst */
-                for (k = 0; k < 4; k++) r->src_s[k] = (f32)ts->src[k] * 0.01f;
-                r->cut_s = (f32)ts->flt[0] * 0.01f;
-                r->res_s = (f32)ts->flt[1] * 0.01f;
-                r->fenv_s = ((f32)ts->flt[2] - 50.0f) * 0.02f;
-                r->drv_s = (f32)ts->amp[3] * 0.01f;
-            }
-            r->rates_c = c;
-            r->rates_s = snd;
-            r->bpm_c = bpm;
-            /* BPM-synced LFO frequency: speed 0..100 -> 0.08 Hz .. ~14 Hz scaled by BPM/120 */
-            r->lfo_hz = (bpm * (1.0f / 120.0f)) * 0.08f * exp2fx((f32)ts->lfo[1] * 0.0745f);
-            /* AMP envelope rates: ATK 0..100, DEC 0..94 = AD decay to 0 / 95..100 = INF sustain 1.0, REL 0..100 */
-            r->att = dt / (0.0012f * exp2fx(H1_FAR(fit_atk)(ts->amp[0]) * 0.105f));
-            if (ts->amp[1] >= 95u) {
-                r->sus = 1.0f;
-                r->kd = 0.05f;
-            } else {
-                r->sus = 0.0f;
-                r->kd = onepole_k(0.015f * exp2fx(H1_FAR(fit_dec)(H1_FAR(fit_of)(st_->inst, st_->algo)->dec, ts->amp[1]) * 0.082f), brate);
-            }
-            r->kr = onepole_k(0.010f * exp2fx((f32)ts->amp[2] * 0.085f), brate);
-        }
+        if (c != r->rates_c || bpm != r->bpm_c || snd != r->rates_s)
+            H1_FAR(track_rates_update)(r, st_, bpm, c, snd);
     }
     depth = ((f32)ts->lfo[2] - 50.0f) * 0.02f;   /* bipolar -1..+1, 50 = 0 */
     if (t == (int)st.active_trk && eng_wheel > 0.0f)
@@ -708,7 +723,7 @@ static f32 jk_s[JUNO_VSLOTS][7];
 static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int fresh)
 {
     static const uint8_t LK[7] = {0, 1, 2, SQLP_CUTOFF, SQLP_RESO, 0xFFu, 0}, AT[7] = {0, 1, 2, 4, 5, 6, 0};
-    const int js_i = H1_FAR(juno_vslot)(i);
+    const int js_i = juno_vslot(i);
     const Voice *v = &voices[i];
     const uint8_t *lk = voice_lk[i];
     const TrackRun *r = &trun[v->trk & 7];
@@ -718,10 +733,10 @@ static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int f
     int k;
     if (borrow) {
         H1_FAR(juno_strip)(&d, v->sample);
-        H1_FAR(juno_knobs)(&x, &d);
+        juno_knobs(&x, &d);
     } else {
         if (tr->inst != MACH_JUNO || tr->algo != v->sample) return;       /* the track has another sound now: ring on as it was */
-        H1_FAR(juno_knobs)(&x, &tr->strip);
+        juno_knobs(&x, &tr->strip);
         for (k = 0; k < 3; k++) x.v[k] = r->src_s[k] * 100.0f;
         x.v[4] = r->cut_s * 100.0f;
         x.v[5] = r->res_s * 100.0f;
@@ -741,14 +756,14 @@ static APART H1_RAM_DSP void juno_set(int i, const SeqTrack *tr, int lead, int f
     if (lk[SQLP_DECAY] <= 100u) x.v[9] = (f32)lk[SQLP_DECAY];
     if (lk[SQLP_DRIVE] <= 100u) x.v[11] = (f32)lk[SQLP_DRIVE];
     if (fast_rel) x.v[11] = minf(x.v[11], 40.0f);                         /* (the CPU guard) */
-    H1_FAR(juno_panel)(i, v->trk & 7, v->sample, &x, lead);
+    juno_panel(i, v->trk & 7, v->sample, &x, lead);
 }
 /* a JUNO voice's slot goes to something else: what it sounds now fades in its track's bus */
 static void juno_leave(const Voice *v)
 {
     if (v->stage && PART_INST(v->part) == MACH_JUNO) {
         if (v->age > 0.0f) juno_cut(v->trk & 7, vout[v->idx][CTRL - 1] * v->env);
-        H1_FAR(juno_free)(v->idx);
+        juno_free(v->idx);
     }
 }
 f32 eng_voice_level(int i)
@@ -764,7 +779,7 @@ f32 eng_voice_level(int i)
 
 H1_INL uint32_t drum_type(const SeqTrack *tr, int inst, int algo)
 {
-    return tr->inst == inst && tr->algo == algo ? tr->strip.amp[DR_AMP_TYPE] : H1_FAR(dr_algo)(inst, algo)->type;
+    return tr->inst == inst && tr->algo == algo ? tr->strip.amp[DR_AMP_TYPE] : dr_algo(inst, algo)->type;
 }
 
 /* A bass's own panel: SRC K1..K4 as the voice has them, and the AMP page's four (ACCENT, ACCENT DECAY, SLIDE and DRIVE on
@@ -793,7 +808,7 @@ static __attribute__((noinline)) H1_RAM_DSP void bass_set(int bt, int t, const S
     H1_FAR(bass_panel)(bt, k, a, algo, trun[t].bend);
 }
 
-static APART void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
+static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, int seq, int vel, int trk_id, int sample_ov)
 {
     const SeqPat *pat = trk_pat();
     int t = (trk_id >= 0 && trk_id < NTRK) ? trk_id : (int)(st.active_trk & 7u);
@@ -1397,7 +1412,7 @@ static void arp_tick(const InstParams *ip, f32 dticks)
     }
 }
 
-static APART void route(int note, int on, int vel, int from_midi)
+static __attribute__((noinline)) SMALL void route(int note, int on, int vel, int from_midi)
 {
     int i;
     uint32_t bit = 1u << (note & 31);
@@ -1770,7 +1785,7 @@ static void preset_locks(int t, const SoundPreset *sp)
     trk_lk[t][SQLP_DECAY]  = sp->amp_dec;
 }
 
-static SMALL void handle(uint32_t e)
+static __attribute__((noinline)) SMALL void handle(uint32_t e)
 {
     int type = (int)(e >> 8 & 31u), a = (int)(e & 255u), vel = (int)(e >> 16 & 127u), midi = (int)(e >> 23 & 1u);
     switch (type) {
@@ -1906,7 +1921,7 @@ static SMALL void midi_plock_emit(uint8_t trk, uint8_t ch, const SeqTrack *tr)
     }
 }
 
-static APART void seq_on_fire(const SeqFire *ev, void *ctx)
+static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void *ctx)
 {
     const SeqPat *pat = seq_live_pat(ev->pat);
     const SeqTrack *tr = &pat->trk[ev->trk];
@@ -2688,7 +2703,7 @@ static APART H1_RAM_DSP void juno_ready(int i, const SeqTrack *st_, uint32_t mas
     juno_sum(i, mask, vout, (int)jtrim[i]);
     for (k = 0; k < NVOICE; k++) {
         Voice *v = &voices[k];
-        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && juno_done(k)))) {
+        if ((mask >> k & 1u) && ((v->stage == 4 && v->env <= 0.0f) || (!v->gate && H1_FAR(juno_done)(k)))) {
             v->stage = 0;
             v->gate = 0;
             v->last = v->tail = 0.0f;
@@ -2759,79 +2774,23 @@ static APART uint8_t voice_cost(int inst, int algo)
 static APART uint8_t jpend_cost(void)
 {
     int i, c = 0;
-    for (i = 0; i < NTRK; i++) if (jpend >> i & 1u) c += H1_FAR(juno_bus_cost)(i);
+    for (i = 0; i < NTRK; i++) if (jpend >> i & 1u) c += juno_bus_cost(i);
     return (uint8_t)imin(c, 255);
 }
 
 static f32 cut_kr;                               /* REL 20's rate (eng_init) */
-/* A voice before each of its blocks, on core 0: its knobs, locks and envelope rates (vblk[i] is its track's already), and
- * its own source's settings; from RAM, as the voices are */
-static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTrack *tr, int lead, f32 kg, f32 kslide, f32 dt)
+/* Cold voice_ready() branches split to Flash SMALL (decay-lock exp2fx, STAB/FM/DT-SMP/SYNTH/BASS/DRUM setup) */
+static __attribute__((noinline)) SMALL void voice_ready_decay_lk(int i, int inst, uint8_t d)
+{
+    vj_tab[i].sus = d >= 95u ? 1.0f : 0.0f;
+    vj_tab[i].kd = d >= 95u ? 0.05f : onepole_k(0.015f * exp2fx(fit_dec(fit_of(inst, voices[i].sample)->dec, d) * 0.082f), SR / (f32)CTRL);
+}
+static __attribute__((noinline)) H1_RAM_DSP void voice_ready_src(int i, const SeqTrack *tr, int inst)
 {
     Voice *v = &voices[i];
-    const int t = v->trk & 7, inst = PART_INST(v->part);
-    const TrackRun *r = &trun[t];
+    const int t = v->trk & 7;
     const TrackStrip *ts = &tr->strip;
-    int k;
-    vblk[i].algo = v->sample;
-    if (!v_lk_ok[i]) {
-        const Fit *q = H1_FAR(fit_of)(inst, v->sample);
-        for (k = 0; k < 4; k++) vj_tab[i].cut_q[k] = q->cut[k];
-    }
-    for (k = 0; k < 4; k++) {
-        f32 tgt = (voice_lk[i][k] != 0xFFu) ? (f32)voice_lk[i][k] * 0.01f : r->b.k[k];
-        if (!v_lk_ok[i]) v_lk_s[i][k] = tgt;
-        else if (voice_lk[i][k] != 0xFFu) v_lk_s[i][k] += (tgt - v_lk_s[i][k]) * 0.28f;
-        else v_lk_s[i][k] = tgt;
-        vblk[i].k[k] = v_lk_s[i][k];
-    }
-    v_lk_ok[i] = 1u;
-
-    vj_tab[i].def = insts[inst];
-    vj_tab[i].render = insts[inst]->render;
-    vj_tab[i].b = &vblk[i];
-    vj_tab[i].att = r->att;
-    vj_tab[i].fast_atk = (uint8_t)((v->flags & VF_DRUM_BUS) && !(v->flags & (VF_LOOP | VF_IS_SCW)) &&
-                                   ts->amp[0] == 0u && v->stage == 1 && v->age == 0.0f);
-    if (voice_lk[i][SQLP_DECAY] <= 100u) {
-        uint8_t d = voice_lk[i][SQLP_DECAY];
-        vj_tab[i].sus = d >= 95u ? 1.0f : 0.0f;
-        vj_tab[i].kd = d >= 95u ? 0.05f : onepole_k(0.015f * exp2fx(H1_FAR(fit_dec)(H1_FAR(fit_of)(inst, v->sample)->dec, d) * 0.082f), SR / (f32)CTRL);
-    } else {
-        vj_tab[i].sus = r->sus;
-        vj_tab[i].kd = r->kd;
-    }
-    vj_tab[i].kr = r->kr;
-    vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS ? 2u : inst == MACH_JUNO ? 3u : inst == MACH_SYNTH ? 4u : inst == MACH_STAB ? 5u : inst == MACH_FM ? 6u : 0u;
-    if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
-        vj_tab[i].kr = cut_kr;
-    }
-    if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS || tr->inst == MACH_JUNO || tr->inst == MACH_SYNTH || tr->inst == MACH_STAB || tr->inst == MACH_FM)) {
-        /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
-        vj_tab[i].kr = cut_kr;
-        vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
-        vj_tab[i].fast_atk = (uint8_t)(v->stage == 1 && (vj_tab[i].drum || ((v->flags & VF_DRUM_BUS) &&
-                                       !(v->flags & (VF_LOOP | VF_IS_SCW)) && v->age == 0.0f)));
-    }
-    vj_tab[i].kg = kg;
-    vj_tab[i].kslide = kslide;
-    vj_tab[i].dt = dt;
-    {
-        f32 cut = voice_lk[i][SQLP_CUTOFF] <= 100u ? (f32)voice_lk[i][SQLP_CUTOFF] * 0.01f : r->cut_s;
-        if (ts->lfo[3] == LFOD_CUTOFF)
-            cut = sat(cut + r->lfo_val * 0.5f);
-        vj_tab[i].flt_cut = cut;
-    }
-    vj_tab[i].flt_reso = voice_lk[i][SQLP_RESO] <= 100u ? (f32)voice_lk[i][SQLP_RESO] * 0.01f : r->res_s;
-    vj_tab[i].flt_env_amt = voice_fenv_ov[i] <= 100u ? ((f32)voice_fenv_ov[i] - 50.0f) * 0.02f : r->fenv_s;
-    vj_tab[i].flt_type = voice_ftype_ov[i] < FLT_NTYPES ? voice_ftype_ov[i]
-                                                        : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
-    vj_tab[i].drive = voice_lk[i][SQLP_DRIVE] <= 100u ? (f32)voice_lk[i][SQLP_DRIVE] * 0.01f : r->drv_s;
-    if (vj_tab[i].drum == 3u) {
-        H1_FAR(juno_set)(i, tr, lead, 0);
-        H1_FAR(juno_pitch)(i, v->note, v->pitch - (f32)v->note + r->bend);
-        if (!v->gate) H1_FAR(juno_off)(i);
-    } else if (vj_tab[i].drum == 4u) {
+    if (vj_tab[i].drum == 4u) {
         if (!v->gate) H1_FAR(syn_off)(i);
         vj_tab[i].drive = 0.0f;
     } else if (vj_tab[i].drum == 5u) {
@@ -2865,11 +2824,10 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         if (inst == MACH_BASS) {             /* (the track has another sound by now: it rings on as it was, unless a step borrowed it) */
             const uint8_t *lk = voice_lk[i];
             if (bass_of(tr, v->sample) || (lk[0] <= 100u && lk[1] <= 100u && lk[2] <= 100u && lk[3] <= 100u))
-                H1_FAR(bass_set)(DR_PLACE(v), t, tr, vblk[i].k, lk, v->sample);
-        } else H1_FAR(dr_drive)(DR_PLACE(v), vj_tab[i].drive, (int)drum_type(tr, inst, v->sample));
+                bass_set(DR_PLACE(v), t, tr, vblk[i].k, lk, v->sample);
+        } else dr_drive(DR_PLACE(v), vj_tab[i].drive, (int)H1_FAR(drum_type)(tr, inst, v->sample));
         vj_tab[i].drive = 0.0f;
     }
-
     if (inst == MACH_DT_SMP) {
 #if ADPCM_COUNT > 0
         uint8_t raw_len = voice_lk[i][2] <= 100u ? voice_lk[i][2] : ts->src[2];
@@ -2877,6 +2835,75 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTra
         vj_tab[i].dtsmp_full_req = (raw_len == 99u) ? 1u : 0u;
 #endif
         H1_FAR(dtsmp_prefetch)(v, &vblk[i], &vj_tab[i], i);
+    }
+}
+
+/* A voice before each of its blocks, on core 0: hot fast path in RAM, cold source/lock branches in Flash */
+static __attribute__((noinline)) H1_RAM_DSP void voice_ready(int i, const SeqTrack *tr, int lead, f32 kg, f32 kslide, f32 dt)
+{
+    Voice *v = &voices[i];
+    const int t = v->trk & 7, inst = PART_INST(v->part);
+    const TrackRun *r = &trun[t];
+    const TrackStrip *ts = &tr->strip;
+    int k;
+    vblk[i].algo = v->sample;
+    if (!v_lk_ok[i]) {
+        const Fit *q = H1_FAR(fit_of)(inst, v->sample);
+        for (k = 0; k < 4; k++) vj_tab[i].cut_q[k] = q->cut[k];
+    }
+    for (k = 0; k < 4; k++) {
+        f32 tgt = (voice_lk[i][k] != 0xFFu) ? (f32)voice_lk[i][k] * 0.01f : r->b.k[k];
+        if (!v_lk_ok[i]) v_lk_s[i][k] = tgt;
+        else if (voice_lk[i][k] != 0xFFu) v_lk_s[i][k] += (tgt - v_lk_s[i][k]) * 0.28f;
+        else v_lk_s[i][k] = tgt;
+        vblk[i].k[k] = v_lk_s[i][k];
+    }
+    v_lk_ok[i] = 1u;
+
+    vj_tab[i].def = insts[inst];
+    vj_tab[i].render = insts[inst]->render;
+    vj_tab[i].b = &vblk[i];
+    vj_tab[i].att = r->att;
+    vj_tab[i].fast_atk = (uint8_t)((v->flags & VF_DRUM_BUS) && !(v->flags & (VF_LOOP | VF_IS_SCW)) &&
+                                   ts->amp[0] == 0u && v->stage == 1 && v->age == 0.0f);
+    if (voice_lk[i][SQLP_DECAY] <= 100u) {
+        H1_FAR(voice_ready_decay_lk)(i, inst, voice_lk[i][SQLP_DECAY]);
+    } else {
+        vj_tab[i].sus = r->sus;
+        vj_tab[i].kd = r->kd;
+    }
+    vj_tab[i].kr = r->kr;
+    vj_tab[i].drum = DR_IS(inst) ? 1u : inst == MACH_BASS ? 2u : inst == MACH_JUNO ? 3u : inst == MACH_SYNTH ? 4u : inst == MACH_STAB ? 5u : inst == MACH_FM ? 6u : 0u;
+    if (vj_tab[i].drum) {                    /* (the AMP page's K3 is TYPE or SLIDE: a cut is as REL 20) */
+        vj_tab[i].kr = cut_kr;
+    }
+    if (vj_tab[i].drum < 2u && (tr->inst == MACH_BASS || tr->inst == MACH_JUNO || tr->inst == MACH_SYNTH || tr->inst == MACH_STAB || tr->inst == MACH_FM)) {
+        /* (a sound borrowed on a 303's or a JUNO's track, whose AMP page is not ATK, DEC, REL, DRIVE) */
+        vj_tab[i].kr = cut_kr;
+        vj_tab[i].att = vj_tab[i].drum ? 1.0f : dt * (1.0f / 0.0012f);
+        vj_tab[i].fast_atk = (uint8_t)(v->stage == 1 && (vj_tab[i].drum || ((v->flags & VF_DRUM_BUS) &&
+                                       !(v->flags & (VF_LOOP | VF_IS_SCW)) && v->age == 0.0f)));
+    }
+    vj_tab[i].kg = kg;
+    vj_tab[i].kslide = kslide;
+    vj_tab[i].dt = dt;
+    {
+        f32 cut = voice_lk[i][SQLP_CUTOFF] <= 100u ? (f32)voice_lk[i][SQLP_CUTOFF] * 0.01f : r->cut_s;
+        if (ts->lfo[3] == LFOD_CUTOFF)
+            cut = sat(cut + r->lfo_val * 0.5f);
+        vj_tab[i].flt_cut = cut;
+    }
+    vj_tab[i].flt_reso = voice_lk[i][SQLP_RESO] <= 100u ? (f32)voice_lk[i][SQLP_RESO] * 0.01f : r->res_s;
+    vj_tab[i].flt_env_amt = voice_fenv_ov[i] <= 100u ? ((f32)voice_fenv_ov[i] - 50.0f) * 0.02f : r->fenv_s;
+    vj_tab[i].flt_type = voice_ftype_ov[i] < FLT_NTYPES ? voice_ftype_ov[i]
+                                                        : (ts->flt[3] < FLT_NTYPES ? ts->flt[3] : FLT_LP2);
+    vj_tab[i].drive = voice_lk[i][SQLP_DRIVE] <= 100u ? (f32)voice_lk[i][SQLP_DRIVE] * 0.01f : r->drv_s;
+    if (vj_tab[i].drum == 3u) {
+        juno_set(i, tr, lead, 0);
+        juno_pitch(i, v->note, v->pitch - (f32)v->note + r->bend);
+        if (!v->gate) H1_FAR(juno_off)(i);
+    } else if (vj_tab[i].drum || inst == MACH_DT_SMP) {
+        voice_ready_src(i, tr, inst);
     }
 }
 
@@ -3052,6 +3079,192 @@ H1_INL void stage_done(int k)
 }
 
 static uint8_t juno_seen, rmb_was_on;            /* tracks with active/ringing Juno; RUMBLE active/fade state */
+
+/* Cold transport start/stop edge split into SMALL Flash; per-block hot transport runs at -O2 */
+static __attribute__((noinline)) SMALL void block_transport_edge(int sq_now)
+{
+    int i;
+    locks_off();
+    if (!sq_was && sq_now) {
+        uint8_t clk_mode = seq_chain_live()->midi_g[0] & 3u;
+        midi_cc_reset(-1);
+        midi_pat_was = 0xFFu;
+        if (clk_mode != MIDI_CLK_OFF)
+            eng_mout_rt((clk_mode == MIDI_CLK_CONT && sq_paused) ? 0xFBu : 0xFAu);
+    }
+    if (sq_was && !sq_now) {
+        sq_paused = sc_rest = 1;
+        midi_slot_flush_trk(-1);
+        if ((seq_chain_live()->midi_g[0] & 3u) != MIDI_CLK_OFF)
+            eng_mout_rt(0xFCu);
+        for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
+        for (i = 0; i < NVOICE; i++) {
+            sq_gate[i] = 0u;
+            if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
+                voices[i].gate = 0;
+                voices[i].stage = 4;
+            }
+        }
+    }
+    sq_was = (uint8_t)sq_now;
+}
+
+static void block_transport(f32 bpm)
+{
+    int sq_now = seq_playing(), i;
+    if (sq_was != sq_now) block_transport_edge(sq_now);
+    if (sq_now) {
+        if (sq_paused) {
+            sub_l = sub_r = sc_sub_l = sc_sub_r = 0.0f;
+            for (i = 0; i < NVOICE; i++)
+                if (!voices[i].stage) v_gain_ok[i] = 0u;
+        }
+        sq_paused = 0;
+    }
+    midi_slot_tick();
+    /* P0-2: tick finite sq_gate[] timers even when stopped so Sound Pool auditions never drone! */
+    for (i = 0; i < NVOICE; i++) {
+        if (sq_gate[i] > 0u) {
+            if (voices[i].stage && voices[i].gate &&
+                ui_seq_note_held(voices[i].part, voices[i].trk & 7, voices[i].note)) {
+                sq_gate[i] = 0u;
+            } else if (sq_gate[i] <= CTRL) {
+                sq_gate[i] = 0u;
+                if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
+                    voices[i].gate = 0; voices[i].stage = 4;
+                }
+            } else {
+                sq_gate[i] -= CTRL;
+            }
+        }
+    }
+    {                                            /* (while stopped too: what still rings goes) */
+        const int pi = sq_now ? seq_cur_pat() : view_pat;       /* (stopped: the pattern on the screen) */
+        const SeqPat *sp = seq_live_pat(pi);
+        int any_solo = 0, t;
+        uint32_t off = 0u, cut;                  /* the tracks that are silent, and those a solo or a mute has just silenced */
+        for (t = 0; t < SQ_NTRK; t++)
+            if (sp->trk[t].solo) { any_solo = 1; break; }
+        for (t = 0; t < SQ_NTRK; t++)
+            if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) {
+                off |= 1u << t;
+                sq_prev_note[t] = 0u;        /* (no SLIDE from a note of before the mute) */
+                midi_slot_flush_trk(t);
+            }
+        cut = off_pat == pi ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
+        off_pat = (int8_t)pi;
+        if (off_was & ~off & 1u) fx_rumble_cut(0);       /* (T1 back before its RUMBLE was gone) */
+        off_was = (uint8_t)off;
+        if (cut & 1u) {                          /* T1's RUMBLE goes with it, unless a hand holds T1 */
+            for (i = 0; i < NVOICE && !((voices[i].trk & 7u) == 0u && by_hand(&voices[i])); i++) {}
+            if (i == NVOICE) fx_rumble_cut(1);
+        }
+        for (i = 0; i < NVOICE; i++) {
+            const uint32_t b = 1u << (voices[i].trk & 7u);
+            if (!voices[i].stage || voices[i].seq != V_SEQ || !(off & b)) continue;
+            if (by_hand(&voices[i])) continue;                   /* a mute is the pattern's: keys play on, as on HOME */
+            if (cut & b) {                                       /* gone in a few ms, whatever its RELEASE */
+                sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
+                sq_drum_cut[i] = 1u;
+            } else if (sq_now && voices[i].gate) {
+                sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
+            }
+        }
+    }
+    if (sq_now) seq_advance_frames(CTRL, SR, seq_on_fire, 0);
+    live_roll_audio_tick(bpm);
+}
+
+static void block_syn_fx_prep(const SeqPat *tp, f32 bpm, int *rv_cost, int *ch_cost, int *ec_cost)
+{
+    int i;
+    uint8_t syn_m = 0u;
+    int slead[NTRK];
+    for (i = 0; i < NTRK; i++) slead[i] = -1;
+    for (i = 0; i < NVOICE; i++)
+        if (voices[i].stage && PART_INST(voices[i].part) == MACH_SYNTH) {
+            int t = voices[i].trk & 7;
+            syn_m |= (uint8_t)(1u << t);
+            if (tp->trk[t].inst == MACH_SYNTH && tp->trk[t].algo == voices[i].sample &&
+                (slead[t] < 0 || voices[i].stamp > voices[slead[t]].stamp))
+                slead[t] = i;
+        }
+    for (i = 0; i < NTRK; i++)
+        if (slead[i] >= 0) {
+            const int vi = slead[i];
+            const uint8_t *lk = voice_lk[vi];
+            f32 amp4[4];
+            int m;
+            for (m = 0; m < 4; m++) amp4[m] = (f32)tp->trk[i].strip.amp[m] * 0.01f;
+            if (lk[SQLP_DECAY] <= 100u) amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
+            syn_panel(i, vblk[vi].k, amp4, tp->trk[i].algo, trun[i].bend);
+        }
+    if (syn_m) syn_block(syn_m, bpm);
+    mix_pat = tp;
+    *rv_cost = rvb_ready();                      /* SPACE, if it has work: one more job (bit 24) */
+    {
+        const SeqChain *chl_c = seq_chain_live();
+        uint8_t ec_m = chl_c->fx_flags & ECHO_FLAG_MODE_MASK;
+        *ch_cost = fx_chorus_ready(chl_c->chorus_mode, (f32)chl_c->chorus_amt * 0.01f);
+        ch_open = (uint8_t)(chl_c->chorus_mode != 0u && chl_c->chorus_amt > 0u);
+        ch_mask = chl_c->chorus_mask;
+        for (i = 0; i < NTRK; i++) {
+            const f32 to = ch_open && (ch_mask >> i & 1u) ? 1.0f : 0.0f;
+            ch_g0[i] = ch_g1[i];
+            ch_g1[i] = to > ch_g0[i] ? minf(ch_g0[i] + 0.0625f, 1.0f) : maxf(ch_g0[i] - 0.0625f, to);
+        }
+        for (i = 0; i < NTRK; i++) if (ch_g0[i] > 0.0f) ch_open = 1u;
+        {                                        /* STOP lets the echo ring out: no key down, the sequencer standing */
+            int down = seq_playing();
+            for (i = 0; i < NVOICE; i++) down |= voices[i].stage && voices[i].gate;
+            fx_echo_idle(!down);
+        }
+        *ec_cost = fx_echo_ready(ec_m, (chl_c->fx_flags & ECHO_FLAG_FREE) != 0u,
+                                 chl_c->echo_time, chl_c->echo_fb, chl_c->echo_tone,
+                                 chl_c->echo_wow_pp & 0x7Fu, bpm);
+        ec_open = (uint8_t)(ec_m != ECHO_OFF);
+    }
+}
+
+static void block_juno_next(const SeqPat *tp, uint32_t active_mask, const int8_t jlead[NTRK], f32 sc_rv_g)
+{
+    uint32_t jvm[NTRK];
+    int i;
+    for (i = 0; i < NTRK; i++) jvm[i] = 0u;
+    for (i = 0; i < NVOICE; i++)
+        if ((active_mask >> i & 1u) && vj_tab[i].drum == 3u) {
+            int jt = voices[i].trk & 7;
+            jvm[jt] |= 1u << i;
+            juno_seen |= (uint8_t)(1u << jt);
+        }
+    jpend = 0u;
+    for (i = 0; i < NTRK; i++) {
+        if (!(juno_seen >> i & 1u)) continue;
+        if (jvm[i] || juno_ringing(i)) {
+            H1_FAR(juno_ready)(i, &tp->trk[i], jvm[i], jlead[i], sc_rv_g);
+            jpend |= 1u << i;
+        }
+    }
+}
+
+static __attribute__((noinline)) SMALL void block_metronome(f32 *L, f32 *R)
+{
+    int n;
+    for (n = 0; n < CTRL; n++) {
+        f32 c;
+        click_lp += (noise_s(&click_rng) - click_lp) * 0.2f;
+        c = (tsin(click_ph) + 0.22f * click_pe * tsin(click_ph2) + 0.5f * click_pe * click_lp) * click_env * click_amp;
+        click_ph += click_f * (1.0f + 1.3f * click_pe) * ISR;
+        if (click_ph >= 1.0f) click_ph -= 1.0f;
+        click_ph2 += click_f * 2.76f * ISR;
+        if (click_ph2 >= 1.0f) click_ph2 -= 1.0f;
+        click_pe *= 0.9972f;
+        click_env *= 0.99925f;
+        L[n] += c;
+        R[n] += c;
+    }
+}
+
 static void block(f32 *L, f32 *R)
 {
     const SeqPat *tp;
@@ -3086,93 +3299,7 @@ static void block(f32 *L, f32 *R)
     arp_tick(&st.ip[cur_i], dticks);
     kg = st.keys[2] ? onepole_k(0.004f * exp2fx((f32)st.keys[2] * 0.08f), SR / (f32)CTRL) : 1.0f;
 
-    /* Sequencer transport + gate timer advance */
-    {
-        int sq_now = seq_playing();
-        if (sq_was != sq_now) locks_off();
-        if (!sq_was && sq_now) {
-            uint8_t clk_mode = seq_chain_live()->midi_g[0] & 3u;
-            midi_cc_reset(-1);
-            midi_pat_was = 0xFFu;
-            if (clk_mode != MIDI_CLK_OFF)
-                eng_mout_rt((clk_mode == MIDI_CLK_CONT && sq_paused) ? 0xFBu : 0xFAu);
-        }
-        if (sq_now) {
-            if (sq_paused) {
-                sub_l = sub_r = sc_sub_l = sc_sub_r = 0.0f;
-                for (i = 0; i < NVOICE; i++)
-                    if (!voices[i].stage) v_gain_ok[i] = 0u;
-            }
-            sq_paused = 0;
-        }
-        if (sq_was && !sq_now) {
-            sq_paused = sc_rest = 1;
-            midi_slot_flush_trk(-1);
-            if ((seq_chain_live()->midi_g[0] & 3u) != MIDI_CLK_OFF)
-                eng_mout_rt(0xFCu);
-            for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
-            for (i = 0; i < NVOICE; i++) {
-                sq_gate[i] = 0u;
-                if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
-                    voices[i].gate = 0;
-                    voices[i].stage = 4;
-                }
-            }
-        }
-        sq_was = (uint8_t)sq_now;
-        midi_slot_tick();
-        /* P0-2: tick finite sq_gate[] timers even when stopped so Sound Pool auditions never drone! */
-        for (i = 0; i < NVOICE; i++) {
-            if (sq_gate[i] > 0u) {
-                if (voices[i].stage && voices[i].gate &&
-                    ui_seq_note_held(voices[i].part, voices[i].trk & 7, voices[i].note)) {
-                    sq_gate[i] = 0u;
-                } else if (sq_gate[i] <= CTRL) {
-                    sq_gate[i] = 0u;
-                    if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
-                        voices[i].gate = 0; voices[i].stage = 4;
-                    }
-                } else {
-                    sq_gate[i] -= CTRL;
-                }
-            }
-        }
-        {                                            /* (while stopped too: what still rings goes) */
-            const int pi = sq_now ? seq_cur_pat() : view_pat;       /* (stopped: the pattern on the screen) */
-            const SeqPat *sp = seq_live_pat(pi);
-            int any_solo = 0, t;
-            uint32_t off = 0u, cut;                  /* the tracks that are silent, and those a solo or a mute has just silenced */
-            for (t = 0; t < SQ_NTRK; t++)
-                if (sp->trk[t].solo) { any_solo = 1; break; }
-            for (t = 0; t < SQ_NTRK; t++)
-                if (any_solo ? !sp->trk[t].solo : sp->trk[t].mute) {
-                    off |= 1u << t;
-                    sq_prev_note[t] = 0u;        /* (no SLIDE from a note of before the mute) */
-                    midi_slot_flush_trk(t);
-                }
-            cut = off_pat == pi ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
-            off_pat = (int8_t)pi;
-            if (off_was & ~off & 1u) fx_rumble_cut(0);       /* (T1 back before its RUMBLE was gone) */
-            off_was = (uint8_t)off;
-            if (cut & 1u) {                          /* T1's RUMBLE goes with it, unless a hand holds T1 */
-                for (i = 0; i < NVOICE && !((voices[i].trk & 7u) == 0u && by_hand(&voices[i])); i++) {}
-                if (i == NVOICE) fx_rumble_cut(1);
-            }
-            for (i = 0; i < NVOICE; i++) {
-                const uint32_t b = 1u << (voices[i].trk & 7u);
-                if (!voices[i].stage || voices[i].seq != V_SEQ || !(off & b)) continue;
-                if (by_hand(&voices[i])) continue;                   /* a mute is the pattern's: keys play on, as on HOME */
-                if (cut & b) {                                       /* gone in a few ms, whatever its RELEASE */
-                    sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
-                    sq_drum_cut[i] = 1u;
-                } else if (sq_now && voices[i].gate) {
-                    sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
-                }
-            }
-        }
-        if (sq_now) seq_advance_frames(CTRL, SR, seq_on_fire, 0);
-        live_roll_audio_tick(bpm);
-    }
+    block_transport(bpm);
     stage_done(H1_ST_NOTES);
 
     tp = trk_pat();
@@ -3208,8 +3335,8 @@ static void block(f32 *L, f32 *R)
         for (i = 0; i < NTRK; i++) if (jlead[i] >= 0) { juno_seen |= (uint8_t)(1u << i); juno_keys(i, (int)(down >> i & 1u)); }
     }
     /* Core-0 voice job preparation + ADPCM/SCW SRAM prefetch (BEFORE c2_run!) */
-    if (has_dtsmp) H1_FAR(dtsmp_begin_block)();
-    H1_FAR(stab_begin_block)();
+    if (has_dtsmp) dtsmp_begin_block();
+    stab_begin_block();
     for (i = 0; i < NVOICE; i++) {
         int t = voices[i].trk & 7;
         if (!voices[i].stage) continue;
@@ -3229,54 +3356,7 @@ static void block(f32 *L, f32 *R)
 
     for (i = 0; i < NTRK; i++)
         if (jlead[i] >= 0) H1_FAR(juno_lfo)(i);
-    {
-        uint8_t syn_m = 0u;
-        int slead[NTRK];
-        for (i = 0; i < NTRK; i++) slead[i] = -1;
-        for (i = 0; i < NVOICE; i++)
-            if (voices[i].stage && PART_INST(voices[i].part) == MACH_SYNTH) {
-                int t = voices[i].trk & 7;
-                syn_m |= (uint8_t)(1u << t);
-                if (tp->trk[t].inst == MACH_SYNTH && tp->trk[t].algo == voices[i].sample &&
-                    (slead[t] < 0 || voices[i].stamp > voices[slead[t]].stamp))
-                    slead[t] = i;
-            }
-        for (i = 0; i < NTRK; i++)
-            if (slead[i] >= 0) {
-                const int vi = slead[i];
-                const uint8_t *lk = voice_lk[vi];
-                f32 amp4[4];
-                int m;
-                for (m = 0; m < 4; m++) amp4[m] = (f32)tp->trk[i].strip.amp[m] * 0.01f;
-                if (lk[SQLP_DECAY] <= 100u) amp4[1] = (f32)lk[SQLP_DECAY] * 0.01f;
-                H1_FAR(syn_panel)(i, vblk[vi].k, amp4, tp->trk[i].algo, trun[i].bend);
-            }
-        if (syn_m) H1_FAR(syn_block)(syn_m, bpm);
-    }
-    mix_pat = tp;
-    rv_cost = rvb_ready();                       /* SPACE, if it has work: one more job (bit 24) */
-    {
-        const SeqChain *chl_c = seq_chain_live();
-        uint8_t ec_m = chl_c->fx_flags & ECHO_FLAG_MODE_MASK;
-        ch_cost = H1_FAR(fx_chorus_ready)(chl_c->chorus_mode, (f32)chl_c->chorus_amt * 0.01f);
-        ch_open = (uint8_t)(chl_c->chorus_mode != 0u && chl_c->chorus_amt > 0u);
-        ch_mask = chl_c->chorus_mask;
-        for (i = 0; i < NTRK; i++) {
-            const f32 to = ch_open && (ch_mask >> i & 1u) ? 1.0f : 0.0f;
-            ch_g0[i] = ch_g1[i];
-            ch_g1[i] = to > ch_g0[i] ? minf(ch_g0[i] + 0.0625f, 1.0f) : maxf(ch_g0[i] - 0.0625f, to);
-        }
-        for (i = 0; i < NTRK; i++) if (ch_g0[i] > 0.0f) ch_open = 1u;
-        {                                        /* STOP lets the echo ring out: no key down, the sequencer standing */
-            int down = seq_playing();
-            for (i = 0; i < NVOICE; i++) down |= voices[i].stage && voices[i].gate;
-            H1_FAR(fx_echo_idle)(!down);
-        }
-        ec_cost = H1_FAR(fx_echo_ready)(ec_m, (chl_c->fx_flags & ECHO_FLAG_FREE) != 0u,
-                                        chl_c->echo_time, chl_c->echo_fb, chl_c->echo_tone,
-                                        chl_c->echo_wow_pp & 0x7Fu, bpm);
-        ec_open = (uint8_t)(ec_m != ECHO_OFF);
-    }
+    block_syn_fx_prep(tp, bpm, &rv_cost, &ch_cost, &ec_cost);
     stage_done(H1_ST_TRACKS);
 
     /* Core 0 + Core 2 LPT Dispatch (bit-identical on 1 core vs 2 cores!):
@@ -3293,9 +3373,9 @@ static void block(f32 *L, f32 *R)
                 if (i == NVOICE ? jpend != 0u : i == NVOICE + 1 ? rv_cost != 0 : i == NVOICE + 2 ? ch_cost != 0 : i == NVOICE + 3 ? ec_cost != 0 : (int)(active_mask >> i & 1u)) {
                     int in = i >= NVOICE ? MACH_JUNO : PART_INST(voices[i].part);
                     uint8_t c = i == NVOICE ? jpend_cost() : i == NVOICE + 1 ? (uint8_t)rv_cost : i == NVOICE + 2 ? (uint8_t)ch_cost : i == NVOICE + 3 ? (uint8_t)ec_cost : voice_cost(in, voices[i].sample);
-                    if (i < NVOICE && ((DR_IS(in) && dr_core0(in, voices[i].sample)) ||
-                        (in == MACH_BASS && H1_FAR(bass_core0)(DR_PLACE(&voices[i]), voices[i].sample)) ||
-                        (in == MACH_SYNTH && H1_FAR(syn_core0)(voices[i].sample)))) { mine |= 1u << i; w0 += c; continue; }
+                    if (i < NVOICE && ((DR_IS(in) && dr_core0_voice(DR_PLACE(&voices[i]), in, voices[i].sample)) ||
+                        (in == MACH_BASS && bass_core0(DR_PLACE(&voices[i]), voices[i].sample)) ||
+                        (in == MACH_SYNTH && syn_core0(voices[i].sample)))) { mine |= 1u << i; w0 += c; continue; }
                     for (k = nv; k > 0 && vcost[k - 1] < c; k--) {
                         vidx[k] = vidx[k - 1]; vcost[k] = vcost[k - 1];
                     }
@@ -3351,8 +3431,8 @@ static void block(f32 *L, f32 *R)
             if (jpend) {
                 for (i = 0; i < NTRK; i++) {
                     if (jpend >> i & 1u) {
-                        jbl[i] = H1_FAR(juno_bus_out)(i, 0);
-                        jbr[i] = H1_FAR(juno_bus_out)(i, 1);
+                        jbl[i] = juno_bus_out(i, 0);
+                        jbr[i] = juno_bus_out(i, 1);
                     } else {
                         jbl[i] = jbr[i] = 0;
                     }
@@ -3412,26 +3492,8 @@ static void block(f32 *L, f32 *R)
                 for (i = 0; i < NTRK; i++)
                     if (jpend >> i & 1u) tpk[i] = maxf(tpk[i], H1_FAR(juno_mix)(i, jbl[i], jbr[i], L, R));
             }
-            if (juno_seen || active_mask) {      /* and this block's JUNO voices, for the next */
-                uint32_t jvm[NTRK];
-                for (i = 0; i < NTRK; i++) jvm[i] = 0u;
-                for (i = 0; i < NVOICE; i++)
-                    if ((active_mask >> i & 1u) && vj_tab[i].drum == 3u) {
-                        int jt = voices[i].trk & 7;
-                        jvm[jt] |= 1u << i;
-                        juno_seen |= (uint8_t)(1u << jt);
-                    }
-                jpend = 0u;
-                for (i = 0; i < NTRK; i++) {
-                    if (!(juno_seen >> i & 1u)) continue;
-                    if (jvm[i] || H1_FAR(juno_ringing)(i)) {
-                        H1_FAR(juno_ready)(i, &tp->trk[i], jvm[i], jlead[i], sc_rv_g);
-                        jpend |= 1u << i;
-                    }
-                }
-            } else {
-                jpend = 0u;
-            }
+            if (juno_seen || active_mask) block_juno_next(tp, active_mask, jlead, sc_rv_g);
+            else jpend = 0u;
             for (i = 0; i < NTRK; i++) {
                 f32 lv = trk_peak[i];
                 f32 tgt = clampf(tpk[i] * 1.35f, 0.0f, 1.0f);
@@ -3482,23 +3544,10 @@ static void block(f32 *L, f32 *R)
     }
 
     if (punch_mask || fx_punch_active())
-        H1_FAR(fx_punch_block)(L, R, punch_mask, bpm);
+        fx_punch_block(L, R, punch_mask, bpm);
 
-    if (click_env > 0.001f) {
-        for (n = 0; n < CTRL; n++) {
-            f32 c;
-            click_lp += (noise_s(&click_rng) - click_lp) * 0.2f;
-            c = (tsin(click_ph) + 0.22f * click_pe * tsin(click_ph2) + 0.5f * click_pe * click_lp) * click_env * click_amp;
-            click_ph += click_f * (1.0f + 1.3f * click_pe) * ISR;
-            if (click_ph >= 1.0f) click_ph -= 1.0f;
-            click_ph2 += click_f * 2.76f * ISR;
-            if (click_ph2 >= 1.0f) click_ph2 -= 1.0f;
-            click_pe *= 0.9972f;
-            click_env *= 0.99925f;
-            L[n] += c;
-            R[n] += c;
-        }
-    }
+    if (click_env > 0.001f)
+        block_metronome(L, R);
 }
 
 #ifdef H1_FUZZ
@@ -3541,6 +3590,16 @@ H1_INL f32 lim_peak(const f32 *l, const f32 *r)
     return p > LIM_T ? LIM_T / p : 1.0f;
 }
 
+/* Cold USB-stem limiter gain ramp split out of .c1_text lim_block() (Core 0 only, runs only when USB recording) */
+static __attribute__((noinline)) SMALL void lim_stems(f32 g0, f32 dg)
+{
+    int k, i;
+    for (k = 0; k < 2 * NSTEM; k++) {
+        f32 *x = stem_b[stem_w ^ 1u][k >> 1][k & 1];
+        for (i = 0; i < CTRL; i++) x[i] *= g0 + dg * LIM_S[i];
+    }
+}
+
 static __attribute__((noinline)) H1_RAM_DSP void lim_block(f32 *L, f32 *R)
 {
     static f32 NL[CTRL], NR[CTRL];
@@ -3562,13 +3621,7 @@ static __attribute__((noinline)) H1_RAM_DSP void lim_block(f32 *L, f32 *R)
     if (g1 > lim_need) g1 = lim_need;
     if (g1 > 0.99999f && g0 > 0.99999f) { lim_g = 1.0f; return; }
     dg = g1 - g0;
-    if (stem_ok[stem_w ^ 1u]) {
-        int k;
-        for (k = 0; k < 2 * NSTEM; k++) {
-            f32 *x = stem_b[stem_w ^ 1u][k >> 1][k & 1];
-            for (i = 0; i < CTRL; i++) x[i] *= g0 + dg * LIM_S[i];
-        }
-    }
+    if (stem_ok[stem_w ^ 1u]) H1_FAR(lim_stems)(g0, dg);
     for (i = 0; i < CTRL; i++) { f32 g = g0 + dg * LIM_S[i]; L[i] *= g; R[i] *= g; }
     lim_g = g1;
 }
@@ -3736,6 +3789,8 @@ SMALL void eng_init(uint32_t sample_rate)
     jcap = JUNO_ALL_VOICES;
     load_s = 0.0f;
     load_t = 0u;
+    load_rest = 0u;
+    load_over = 0u;
 }
 
 SMALL void eng_snapshot(Vis *vis)

@@ -129,7 +129,29 @@ SMALL int dr_core0(int inst, int algo)
 {
     const DrumAlgo *a = dr_algo(inst, algo);
     if (a->flags & DRF_CORE0) return 1;
+    if (a->src == DRS_HORT)
+        return !(a->sub == 1 || a->sub == 5 || a->sub == 8 || a->sub == 9 || a->sub == 11 || a->sub == 19);
     return a->src != DRS_X909 && a->src != DRS_MUT;
+}
+SMALL int dr_core0_voice(int t, int inst, int algo)
+{
+    const DrumTrk *d = &dtrk[(uint32_t)t <= DR_HAND ? (uint32_t)t : 0u];
+    uint8_t src, sub, flags;
+    if (d->h.a) {
+        src = d->h.src; sub = d->h.sub; flags = d->h.flags;
+    } else {
+        const DrumAlgo *a = dr_algo(inst, algo);
+        src = a->src; sub = a->sub; flags = a->flags;
+    }
+    if (flags & DRF_CORE0) return 1;
+    if (src == DRS_HORT) {
+        if (!(sub == 1 || sub == 5 || sub == 8 || sub == 9 || sub == 11 || sub == 19)) return 1;
+    } else if (src != DRS_X909 && src != DRS_MUT) {
+        return 1;
+    }
+    /* Non-OWNDRV DIODE (type 0) reads Flash x0x_tanh_tab: keep that rare case on Core 0 so Core 2 reads 0 Flash */
+    if (!(flags & DRF_OWNDRV) && d->h.drive >= (0.5f / 127.0f) && d->h.type == 0u) return 1;
+    return 0;
 }
 SMALL int dr_cost(int inst, int algo) { return dr_algo(inst, algo)->cost; }
 
@@ -211,6 +233,10 @@ SMALL void dr_note(Voice *v, const Blk *b)
     DrumHit *h = &d->h;
     const DrumAlgo *a = dr_algo(PART_INST(v->part), v->sample);
     h->fresh = (uint8_t)dr_take(t, a, v->flags2 & 1);
+    h->src = a->src;
+    h->sub = a->sub;
+    h->flags = a->flags;
+    d->ren = SRC[a->src]->render;
     h->at_def = 0;
     h->semi = clampf((v->pitch - 60.0f) + b->bend, -24.0f, 36.0f);
     for (k = 0; k < 4; k++) {
@@ -224,30 +250,37 @@ SMALL void dr_note(Voice *v, const Blk *b)
     h->vel = (f32)v->vel * (1.0f / 127.0f);
     h->seed = eng_rng ^ (v->stamp * 2654435761u);
     if (h->fresh) { h->drive = (f32)a->drv * 0.01f; h->type = a->type; }
+    if (!(h->flags & DRF_OWNDRV) && h->drive >= (0.5f / 127.0f))
+        dr_shape_prep(d, h->type, h->drive);
     d->post = SRC[a->src]->hit(&d->st, h) * a->gain;
     v->vamp = 1.0f;                              /* (the velocity is in the drum) */
 }
 
 /* DRIVE and TYPE as the panel has them, before every block (core 0) */
-APART H1_RAM_DSP void dr_drive(int t, f32 drive, int type)
+H1_RAM_DSP void dr_drive(int t, f32 drive, int type)
 {
-    dtrk[t].h.drive = drive;
-    dtrk[t].h.type = (uint8_t)(type >= 0 && type < 7 ? type : 0);
+    DrumTrk *d = &dtrk[t];
+    uint8_t nt = (uint8_t)(type >= 0 && type < 7 ? type : 0);
+    uint8_t nd = (uint8_t)iclamp((int)(drive * 127.0f + 0.5f), 0, 127);
+    d->h.drive = drive;
+    d->h.type = nt;
+    if (!(d->h.flags & DRF_OWNDRV) && drive >= (0.5f / 127.0f) &&
+        (d->shp_t != (uint8_t)(nt + 1u) || d->shp_d != nd))
+        H1_FAR(dr_shape_prep)(d, nt, drive);
 }
 
 __attribute__((noinline)) H1_RAM_DSP void dr_render(Voice *v, const Blk *b, f32 *out, int n)
 {
     DrumTrk *d = &dtrk[DR_PLACE(v)];
-    const DrumAlgo *a = d->h.a;
     f32 g = d->post;
     int i, on = 0;
     (void)b;
-    if (a && d->live) on = SRC[a->src]->render(&d->st, &d->h, out, n);
+    if (d->ren && d->live) on = d->ren(&d->st, &d->h, out, n);
     else for (i = 0; i < n; i++) out[i] = 0.0f;
-    if (a && !(a->flags & DRF_OWNDRV) && d->h.drive >= (0.5f / 127.0f))
-        H1_FAR(dr_shape_block)(d, d->h.type, d->h.drive, out, n);
+    if (d->ren && !(d->h.flags & DRF_OWNDRV) && d->h.drive >= (0.5f / 127.0f))
+        dr_shape_apply(d, d->h.type, out, n);
     for (i = 0; i < n; i++) out[i] *= g;
-    if (!on) H1_FAR(dr_ended)(v);
+    if (!on) dr_ended_hot(v);
 }
 static void dr_block(const Blk *b) { (void)b; }
 static void dr_draw(const Vis *vis) { ui_draw_oled_dashboard(vis, st.active_trk, st.chromatic); }
