@@ -83,6 +83,16 @@ static void xt_trigger_m(track_t *t, dvoice_t *v, uint32_t mc)
     x->e = 0x7FFFFFFFu - (uint32_t)dm * 8454660u;      /* DAMP: the body starts at 1 - DAMP / 254 */
     x->d_e = 0xFFFFFFFFu / (uint32_t)(ts > XT_TAU_MAX ? XT_TAU_MAX : ts);   /* DEC: tau0 x ratio ^ ((d - 64) / 8) */
     x->cl = 16384 + dm * 129;                           /* the click x (1 + DAMP / 127), Q14 */
+    if (mc == 1u) {
+        /* Keep DIGI CONGA cleanly below LIM_T as DECAY rises from 15 -> 127 (prevents +12 dB RMS clip/wash) */
+        int32_t dec_p = clamp(p[1], 0, 127);
+        if (dec_p > 15) {
+            uint32_t num = (uint32_t)(280 - (dec_p - 15));
+            uint32_t eq16 = (num * 65536u) / 280u;
+            x->e = (uint32_t)(((uint64_t)x->e * eq16) >> 16);
+            x->cl = (int32_t)(((uint32_t)x->cl * (uint32_t)(340 - (dec_p - 15))) / 340u);
+        }
+    }
     x->th = m->th0 - ds * m->ths / 100;                 /* DIST: the ceiling (no clip at 0) */
     x->sl = (uint32_t)(((uint64_t)m->sag * xt_powk(clamp(p[6], 0, 127), m->sagp)) >> 16);   /* DTYP: the sag */
     v->ph[0] = ((x->inc0 + x->inc_r) >> 8) * m->frac;   /* phase 0 at the measured (fractional) start */

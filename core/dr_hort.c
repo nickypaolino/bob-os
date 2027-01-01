@@ -93,7 +93,7 @@ static const hmod_t HM[] = {                     /* DrumAlgo.sub */
     {"CPEFM", 1, {24, 45, 91, 30, 75, 36, 127, 61}, cpefm_trigger, cpefm_render},
     {"RSTRX", 1, {-4, 0, 0, 0, 0, 0, 0, 0}, rstrx_trigger, rstrx_render},
     {"CHTRX", 2, {0, 8, 0, 0, 127, 0, 0, 0}, chtrx_trigger, trxm_render},
-    {"OHTRX", 2, {0, 86, 76, 8, 127, 20, 0, 0}, ohtrx_trigger, trxm_render},
+    {"OHTRX", 2, {0, 86, 76, 8, 127, 35, 0, 0}, ohtrx_trigger, trxm_render},
     {"HHEFM", 1, {-2, 52, 0, 0, 3, 12, 78, 26}, hhefm_trigger, hhefm_render},
     {"CYTRX", 2, {0, 35, 127, 93, 107, 127, 0, 0}, cytrx_trigger, trxm_render},
     {"CYEFM", 2, {-2, 93, 22, 107, 76, 88, 86, 0}, cyefm_trigger, cyefm_render},
@@ -144,6 +144,15 @@ static f32 hith(void *vst, const DrumHit *h)
         if (!t->v[k].active) { v = &t->v[k]; break; }
         if (t->v[k].age < v->age) v = &t->v[k];
     }
+    if (h->a->sub == 9u) {
+        /* Smoothly fade the still-ringing sibling OHTRX voice (~25 ms) so rapid long-decay hits never stack/clip */
+        dvoice_t *oth = (v == &t->v[0]) ? &t->v[1] : &t->v[0];
+        if (oth->active) {
+            oth->ms.tm.nh = 0u;
+            oth->ms.tm.dt = 0u;
+            if (oth->ms.tm.d < 3897429u) oth->ms.tm.d = 3897429u;
+        }
+    }
     if (v->active) t->dtail += v->last;
     memset(v, 0, sizeof *v);                     /* (dv_init) */
     v->active = 1;
@@ -163,7 +172,7 @@ static H1_RAM_DSP int renh(void *vst, const DrumHit *h, f32 *out, int n)   /* (t
     for (k = 0; k < m->nv; k++)
         if (t->v[k].active) { m->render(t, &t->v[k], b, (uint32_t)n); on = 1; }
     if (t->dtail) {
-        int sh = (h->sub == 8u || h->sub == 9u) ? 2 : 4;
+        int sh = (h->sub == 8u || h->sub == 9u || h->sub == 16u) ? 5 : 4;
         for (i = 0; i < n && t->dtail; i++) {
             int32_t d = t->dtail >> sh;
             b[i] += t->dtail;

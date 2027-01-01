@@ -1144,10 +1144,8 @@ static void hat_trigger(d8_hat_t *v, float decay_s, float accent_v)
         if (!v->active) {
             v->lin_level = 0.0f;
         } else {
-            /* Prevent rapid-hit resonant filter & envelope buildup clipping while keeping smooth C0 continuity */
+            /* Keep Sallen-Key biquad states continuous on retrigger (zero long-decay step click) */
             if (v->lin_level > v->lin_target) v->lin_level = v->lin_target;
-            v->ska.z1 *= 0.85f; v->ska.z2 *= 0.85f;
-            v->skb.z1 *= 0.85f; v->skb.z2 *= 0.85f;
         }
         v->lin_atk_c = D8_OH_ATK_C;
         v->lin_hold = (int32_t)(0.30f * t * SR);

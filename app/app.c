@@ -294,6 +294,8 @@ static uint32_t state_fnv1a(const void *p, uint32_t n)
 }
 static uint32_t last_saved_hash;
 static uint8_t  last_saved_ok;
+static uint32_t last_upreset_hash;
+static uint8_t  last_upreset_ok;
 
 #ifndef PLAT_HOST
 static uint32_t fnv1a_str(uint32_t h, const char *s)
@@ -350,6 +352,8 @@ void app_init(void)
     int n;
     last_saved_hash = 0u;
     last_saved_ok = 0u;
+    last_upreset_hash = 0u;
+    last_upreset_ok = 0u;
     h1_init(44100);
     h1_set_fw_stamp(stamp);
     h1_while_drawing(send_some);
@@ -394,6 +398,14 @@ void app_init(void)
             last_saved_hash = state_fnv1a(p, size);
             last_saved_ok = 1u;
         }
+    }
+    /* Load persistent user sound presets (survive BOTH power cycles AND H1_VERSION firmware upgrades!) */
+    h1_upresets(&size);
+    n = size <= sizeof blob ? plat_store_load(OBJ_UPRESET, blob, sizeof blob) : -1;
+    if (n > 0 && h1_upresets_load(blob, (uint32_t)n) == 0) {
+        const void *up = h1_upresets(&size);
+        last_upreset_hash = state_fnv1a(up, size);
+        last_upreset_ok = 1u;
     }
 }
 
@@ -590,6 +602,8 @@ void app_ui_init(void) { lcd_fill(0, 0, 240, 240, 0); }
 
 static uint32_t dirty_ms;                   /* when the state was first waiting to be saved, with no note sounding */
 static int dirty_wait;
+static uint32_t upreset_ms;                 /* when user presets were first waiting to be saved */
+static int upreset_wait;
 
 #ifndef PLAT_HOST
 static volatile uint8_t  led_sd_rec, led_sd_pred, led_sd_pgrn, led_sd_mask;
@@ -832,6 +846,25 @@ void app_frame(void)
             last_saved_hash = h;
             last_saved_ok = 1u;
             h1_state_saved();
+        }
+    }
+    if (!h1_upresets_dirty() || h1_voices_active() || h1_seq_playing())
+        upreset_wait = 0;
+    else if (!upreset_wait) {
+        upreset_wait = 1;
+        upreset_ms = plat_ms();
+    }
+    if (upreset_wait && (h1_silent() || h1_state_asked() || plat_ms() - upreset_ms > 30000u)) {
+        uint32_t size;
+        const void *p = h1_upresets(&size);
+        uint32_t h = state_fnv1a(p, size);
+        upreset_wait = 0;
+        if (last_upreset_ok && h == last_upreset_hash) {
+            h1_upresets_saved();
+        } else if (plat_store_save(OBJ_UPRESET, p, size) == 0) {
+            last_upreset_hash = h;
+            last_upreset_ok = 1u;
+            h1_upresets_saved();
         }
     }
 }

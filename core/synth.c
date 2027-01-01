@@ -389,6 +389,14 @@ static APART int hand_drum(const Voice *v) { return TRK_OWN(PART_INST(v->part)) 
 static APART int juno_held(int i) { return PART_INST(voices[i].part) == MACH_JUNO && by_hand(&voices[i]); }
 /* Any note with a pitch that a hand holds (a JUNO's, a 303's during LIVE REC, a SAMPLER's wave): the pattern waits. Not DR_HAND */
 static APART int tune_held(int i) { return juno_held(i) || (!(voices[i].flags & VF_DRUM_BUS) && by_hand(&voices[i]) && !(voices[i].flags2 & VH_HAND)); }
+#define JUNO_LIVE_HOLD_BLKS 166u                 /* ~120 ms @ 44.1 kHz / CTRL=32 live-over-seq takeover window */
+static uint16_t juno_live_hold[NTRK];
+/* Recent (~120 ms) live strike owns a MACH_JUNO track over colliding sequencer triggers;
+ * holding 1..3 keys past the window still allows non-colliding SEQ notes in remaining free Juno voices. */
+static APART int juno_live_owns(int t)
+{
+    return juno_live_hold[t] != 0u;
+}
 static APART int juno_pick(void)
 {
     int i, n = 0, best = -1, br = 9;
@@ -921,13 +929,19 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
         vmode = VMODE_MONO_LEGATO;
 
     /* A note that a hand holds stays the hand's: the pattern doesn't take the same note over, nor cut it in MONO, nor
-     * with a drum or another sound its step borrows on that track. A 303 has its track's one voice to itself */
-    if (!hand)
+     * with a drum or another sound its step borrows on that track. A 303 has its track's one voice to itself.
+     * On MACH_JUNO, any held live key or recent (~120 ms) live strike cleanly cancels colliding SEQ triggers. */
+    if (!hand) {
+        if (juno && juno_live_owns(t))
+            return;
         for (i = 0; i < NVOICE; i++)
             if (tune_held(i) && (voices[i].trk & 7u) == (uint8_t)t &&
                 ((PART_INST(voices[i].part) == inst && (vmode != VMODE_POLY || voices[i].note == (uint8_t)note)) ||
                  (TRK_OWN(inst) && TRK_OWN(PART_INST(voices[i].part)))))
                 return;
+    } else if (juno) {
+        juno_live_hold[t] = JUNO_LIVE_HOLD_BLKS;
+    }
 
     /* T3 -> T4 Choke Group: strictly between hats so T3 hat never chokes PERC on T4 */
     if ((pat->choke_flags & 1u) && !beside && t == 2 && is_hat_track(tr) && is_hat_track(&pat->trk[3])) {
@@ -1043,6 +1057,19 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             if (juno) {                          /* 4 notes (fewer when time is short): the quietest released one goes, else the
                                                   * pattern's oldest, else a hand's; but a held one never for the pattern's */
                 int jt_n = 0, ja_n = 0, all, full = -juno_room(), best_h = 2, kept = 0;
+                /* Live takeover over sequencer on MACH_JUNO: fast-fade lingering SEQ voices on this track
+                 * while keeping live hand voices (chords & release tails) untouched. */
+                if (hand) {
+                    for (i = 0; i < NVOICE; i++)
+                        if (&voices[i] != v && voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t &&
+                            PART_INST(voices[i].part) == MACH_JUNO &&
+                            voices[i].seq == V_SEQ && !by_hand(&voices[i]) && !tune_held(i)) {
+                            voices[i].gate = 0;
+                            voices[i].stage = 4;
+                            sq_gate[i] = 0u;
+                            sq_drum_cut[i] = 1u;
+                        }
+                }
                 for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO) {
                         ja_n++;
@@ -1054,7 +1081,13 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
                 if (!v && (!all || ja_n >= JUNO_ALL_VOICES || full >= 0)) {
                     f32 best_e = 999.0f;
                     uint32_t best_st = 0xFFFFFFFFu;
-                    for (i = 0; i < NVOICE; i++)
+                    for (i = 0; i < NVOICE && full < 0; i++)
+                        if (voices[i].stage == 4 && sq_drum_cut[i] && PART_INST(voices[i].part) == MACH_JUNO &&
+                            (all || (voices[i].trk & 7u) == (uint8_t)t) && eng_voice_level(i) < best_e) {
+                            best_e = eng_voice_level(i);
+                            v = &voices[i];
+                        }
+                    for (i = 0; i < NVOICE && best_e > 900.0f; i++)
                         if (voices[i].stage == 4 && PART_INST(voices[i].part) == MACH_JUNO && !(full >= 0 && sq_drum_cut[i]) &&
                             (all || (voices[i].trk & 7u) == (uint8_t)t) && eng_voice_level(i) < best_e) {
                             best_e = eng_voice_level(i);
@@ -1175,8 +1208,9 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             }
     }
 
-    /* a JUNO voice of this track & SAME patch goes on from where it is; a NEW patch starts fresh (no +18 dB stale ADSR/VCF blast!) */
-    jring = juno && v->stage && PART_INST(v->part) == MACH_JUNO && (v->trk & 7u) == (uint8_t)t && v->sample == sample && v->env > 0.999f;
+    /* a JUNO voice of this track & SAME patch goes on from where it is; a NEW patch, cut voice, or live takeover over SEQ starts fresh (click-free via juno_cut!) */
+    jring = juno && v->stage && PART_INST(v->part) == MACH_JUNO && (v->trk & 7u) == (uint8_t)t && v->sample == sample &&
+            v->env > 0.999f && !sq_drum_cut[v->idx] && !(hand && v->seq == V_SEQ);
     if (!jring) juno_leave(v);
     if (v->stage && PART_INST(v->part) == MACH_SYNTH && !(inst == MACH_SYNTH && (v->trk & 7u) == (uint8_t)t && v->sample == sample))
         H1_FAR(syn_leave)(v->idx);
@@ -1823,6 +1857,7 @@ static SMALL void panic(int from_midi)
             if (PART_INST(voices[i].part) == MACH_JUNO || PART_INST(voices[i].part) == MACH_SYNTH || PART_INST(voices[i].part) == MACH_STAB || PART_INST(voices[i].part) == MACH_FM)
                 sq_drum_cut[i] = 1u; /* (long releases cut cleanly) */
         }
+    for (i = 0; i < NTRK; i++) juno_live_hold[i] = 0u;
     fx_chorus_panic();
     fx_echo_panic();
     fm_panic();
@@ -2171,7 +2206,8 @@ static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void 
             if (i == 0) sq_prev_note[ev->trk] = nv;
             continue;
         }
-        if (!TRK_OWN(fire_inst) && i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
+        if (!TRK_OWN(fire_inst) && !(fire_inst == MACH_JUNO && juno_live_owns(ev->trk)) &&
+            i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
             for (t = 0; t < NVOICE; t++) {
                 Voice *pv = &voices[t];
                 if (pv->stage && pv->seq == V_SEQ && (pv->trk & 7u) == ev->trk &&
@@ -2647,6 +2683,25 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_mix(int i)
         m.dgl = (g1 - g0) * pl * (1.0f / (f32)CTRL);
         m.dgr = (g1 - g0) * pr * (1.0f / (f32)CTRL);
         mix_voice(vout[i], &m, o);
+        if (vj_tab[i].drum == 1u) {
+            /* Global drum long-decay / rapid-retrigger anti-clip ceiling: stereo-linked, exact identity <= 0.46, max 0.54 (< LIM_T 0.623) */
+            f32 pk = 0.0f;
+            int n;
+            for (n = 0; n < CTRL; n++) {
+                f32 xl = o->l[n], al = absf(xl), xr = o->r[n], ar = absf(xr);
+                f32 am = al > ar ? al : ar;
+                if (am > 0.46f) {
+                    f32 u = (am - 0.46f) * 12.5f;
+                    f32 sg = (0.46f + 0.08f * (u / (1.0f + u))) / am;
+                    xl *= sg;
+                    xr *= sg;
+                    o->l[n] = xl;
+                    o->r[n] = xr;
+                }
+                { f32 sm = absf(xl) + absf(xr); if (sm > pk) pk = sm; }
+            }
+            o->pk = pk;
+        }
         /* Mid/Side stereo voice reconstruction (zero phase cancel on mono speaker: (L+R)/2 == Mid!)
          * + ~4 ms side-channel steal declick tail (I6) for click-free FM-4BOB/STAB voice steals */
         if (has_side) {
@@ -2968,9 +3023,16 @@ static __attribute__((noinline)) SMALL void voice_ready_src(int i, const SeqTrac
             if (bass_of(tr, v->sample) || (lk[0] <= 100u && lk[1] <= 100u && lk[2] <= 100u && lk[3] <= 100u))
                 bass_set(DR_PLACE(v), t, tr, vblk[i].k, lk, v->sample);
         } else {
-            int dt_v = voice_lk[i][SQLP_DTYPE] <= 6u ? (int)voice_lk[i][SQLP_DTYPE] : (int)drum_type(tr, inst, v->sample);
-            dr_live(DR_PLACE(v), &vblk[i]);
-            dr_drive(DR_PLACE(v), vj_tab[i].drive, dt_v);
+            const int same_dr = (tr->inst == inst && tr->algo == v->sample);
+            if (same_dr) {
+                int dt_v = voice_lk[i][SQLP_DTYPE] <= 6u ? (int)voice_lk[i][SQLP_DTYPE] : (int)drum_type(tr, inst, v->sample);
+                dr_live(DR_PLACE(v), &vblk[i]);
+                dr_drive(DR_PLACE(v), vj_tab[i].drive, dt_v);
+            } else if (voice_lk[i][SQLP_DRIVE] <= 100u || voice_lk[i][SQLP_DTYPE] <= 6u) {
+                int dt_v = voice_lk[i][SQLP_DTYPE] <= 6u ? (int)voice_lk[i][SQLP_DTYPE] : (int)drum_type(tr, inst, v->sample);
+                f32 dr_v = voice_lk[i][SQLP_DRIVE] <= 100u ? vj_tab[i].drive : (f32)dr_algo(inst, v->sample)->drv * 0.01f;
+                dr_drive(DR_PLACE(v), dr_v, dt_v);
+            }
         }
         vj_tab[i].drive = 0.0f;
     }
@@ -3254,7 +3316,7 @@ static __attribute__((noinline)) SMALL void block_transport_edge(int sq_now)
         midi_slot_flush_trk(-1);
         if ((seq_chain_live()->midi_g[0] & 3u) != MIDI_CLK_OFF)
             eng_mout_rt(0xFCu);
-        for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
+        for (i = 0; i < SQ_NTRK; i++) { sq_prev_note[i] = 0u; juno_live_hold[i] = 0u; }
         for (i = 0; i < NVOICE; i++) {
             sq_gate[i] = 0u;
             if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
@@ -3457,6 +3519,9 @@ static void block(f32 *L, f32 *R)
         kslide_c = onepole_k(0.020f, SR / (f32)CTRL); /* authentic Roland TB-303 20 ms RC tau (~58 ms full slide!) */
     }
     kslide = kslide_c;
+
+    for (i = 0; i < NTRK; i++)
+        if (juno_live_hold[i]) juno_live_hold[i]--;
 
     while (ev_r != ev_w) {
         uint32_t e = evq[ev_r];
@@ -3919,7 +3984,7 @@ SMALL void eng_init(uint32_t sample_rate)
     }
     ch_open = ch_mask = ec_open = 0u;
     for (i = 0; i < NTRK; i++) ch_g0[i] = ch_g1[i] = 0.0f;
-    for (i = 0; i < NTRK; i++) poly_pan_idx[i] = 0u;
+    for (i = 0; i < NTRK; i++) { poly_pan_idx[i] = 0u; juno_live_hold[i] = 0u; }
     sc_rumble_amt = 0.0f;
     sq_was = sq_paused = 0;
     for (i = 0; i < SQ_NTRK; i++) { sq_prev_note[i] = 0u; midi_trk_act[i] = 0u; }

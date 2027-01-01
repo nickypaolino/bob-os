@@ -431,6 +431,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         float rvol = m == PM_PI_SD ? p[5] : m == PM_PI_RS ? p[4] : 0.0f, rdec = m == PM_PI_SD ? p[6] : m == PM_PI_RS ? p[5] : 0.0f;
 #endif
         float glide = 1.0f + tens * 0.25f * v->penv, cutoff = 300.0f * fm_exp2f((1.0f - hamr) * 5.0f + hard * 2.0f);
+        float mt_norm = (m == PM_PI_MT) ? (clampf(115.0f / (f0 + 20.0f), 0.38f, 1.15f) / (1.0f + p[1] * 1.65f)) : 1.0f;
         for (k = 0; k < nm; k++) {
             float r = rat[k];
             float w;
@@ -438,7 +439,7 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
                 r = r + ((float)(k + 1) - r) * (tune - 0.5f) * 0.6f;
             w = k == 0 ? 1.0f - pos * 0.6f : (k & 1 ? 0.5f + pos : 0.6f - pos * 0.3f);   /* POS: centre to edge */
             pk_mode(v, k, f0 * r * glide, dec * (1.0f - damp * 0.8f) / (1.0f + (float)k * (0.35f + damp)),
-                    w * (k == 0 ? 1.0f : 0.6f / (1.0f + (float)k * 0.3f)));
+                    w * mt_norm * (k == 0 ? 1.0f : 0.6f / (1.0f + (float)k * 0.3f)));
         }
         if (ring > 0.0f) {                              /* RING: metal that rings on (the snare's shell, the rim) */
             pk_mode(v, 6, f0 * 5.43f, dec * 1.5f, ring * 0.3f);
@@ -449,8 +450,8 @@ RV_HOT2 static void perc_machine(perc_t *v, const float *p, float semi, float *o
         svf_set(&v->f2, 2500.0f + rdec * 3000.0f, 0.8f);
         {
             float cx = pk_coef(0.0004f + hamr * 0.004f), cr = pk_coef(pk_dec(rdec, 0.03f, 0.5f)), cpn = pk_coef(0.04f);
-            float hs_in = (m == PM_PI_MT) ? (0.42f / (1.0f + p[1] * 1.4f)) : 0.9f;
-            float hs_out = (m == PM_PI_MT) ? (1.35f * (1.0f + p[1] * 0.35f)) : 0.7f;
+            float hs_in = (m == PM_PI_MT) ? 0.28f : 0.9f;
+            float hs_out = (m == PM_PI_MT) ? 1.45f : 0.7f;
             for (i = 0; i < n; i++) {
                 float x = 0.0f, y, bp;
                 if (v->exc > 0.0005f) {                  /* the mallet: a soft or hard burst */

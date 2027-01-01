@@ -95,6 +95,13 @@ int h1_state_matches_stamp(const void *blob, uint32_t size, uint32_t stamp);
 int h1_state_dirty(void);
 void h1_state_saved(void);
 
+/* persistent user sound presets (16 slots: USER 1 U01..U08, USER 2 U09..U16) */
+#define H1_UPRESET_N 16u
+const void *h1_upresets(uint32_t *size);
+int h1_upresets_load(const void *blob, uint32_t size); /* 0 = taken */
+int h1_upresets_dirty(void);
+void h1_upresets_saved(void);
+
 /* USB host: OCT- and OCT+ held together for a second turn the USB port into a host for a USB-MIDI keyboard,
  * and again back to the computer. The core keeps the choice (not saved: every start is a device) and calls
  * fn(on) from h1_frame; the port switches the port and tells the core what it found with h1_toast. With no
@@ -152,7 +159,7 @@ int h1_silent(void);                             /* no voice, and the output sil
 #define H1_LOAD_CUT 1000                         /* (h1_load: the render ran out of its time, h1_late_fn) */
 void h1_load(int pct);                           /* the port: the share of the block's time the last render took, for the CPU guard */
 int h1_screen(void);
-float h1_taper(float pos);                       /* MASTER at pos (0..1) as a gain: 0.4 dB a hundredth, silence at 0 */
+float h1_taper(float pos);                       /* MASTER at pos (0..1) as a smooth perceptual gain: p*(0.6+0.4*p), 0..1 */
 int h1_volume_cap(void);                         /* PLAY's MAX VOL (0.4.0): a place on MASTER's travel, 200..1000 */                             /* SETUP's SCREEN: 0 AUTO, 1 FAST, 2 SAFE (the port sets the panel's clock) */
 int h1_midi_channel(void);                       /* MIDI IN CHAN: 0 every channel, else 1..16 */
 uint32_t h1_midi_out_ports(void);                /* active MIDI OUT port bitmask (bit 0 = USB, bit 1 = BLE) */

@@ -183,6 +183,7 @@ SMALL void h1_init(uint32_t sample_rate)
 {
     int t;
     defaults();
+    h1_upresets_init();
     opt_unpack();
     eng_init(sample_rate);
     for (t = 0; t < NTRK; t++)
@@ -229,10 +230,10 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
         return -1;
     for (n = 0; n < 4u; n++)
         ((uint8_t *)&magic)[n] = b[n];
-    /* Accept current H1_VERSION (28) and migrate v25/v26/v27 preserving user prefs & MIDI settings
-     * (v25/v26 flush stale C3 bass/octave; v27 preserves locked basses while refreshing cached default HATS/TOM strips). */
+    /* Accept current H1_VERSION (29) and migrate v25..v28 preserving user prefs & MIDI settings
+     * (v25/v26 flush stale C3 bass/octave; v27 refreshes HATS/TOM; v28 refreshes DIGI OPEN 50/68/60/30). */
     ver = b[offsetof(H1State, version)];
-    if (magic != H1_MAGIC || (ver != H1_VERSION && ver != 25u && ver != 26u && ver != 27u))
+    if (magic != H1_MAGIC || (ver != H1_VERSION && ver != 25u && ver != 26u && ver != 27u && ver != 28u))
         return -1;
 
     defaults();
@@ -246,14 +247,16 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
     st.ninst = NINST;
     st.version = H1_VERSION;
     if (ver == 25u || ver == 26u) {
-        /* Migrate v25/v26 -> v28: keep opt/rsv, midi_cfg, midi_g, glo; flush stale cached bass & octave */
+        /* Migrate v25/v26 -> v29: keep opt/rsv, midi_cfg, midi_g, glo; flush stale cached bass & octave */
         st.active_trk = 0u;
         st.octave = 0;
         st.trk_ov_mask = 0u;
         inst_default(MACH_BASS);
+        inst_default(MACH_HATS);
+        inst_default(MACH_TOM);
     } else if (ver == 27u) {
-        /* Migrate v27 -> v28: keep opt/rsv, midi_cfg, midi_g, glo, and locked basses untouched;
-         * refresh cached default drum params on HATS / TOM tracks so updated C5 defaults take effect cleanly. */
+        /* Migrate v27 -> v29: keep opt/rsv, midi_cfg, midi_g, glo, and locked basses untouched;
+         * refresh cached default drum params on HATS / TOM tracks so updated C5/C6 defaults take effect cleanly. */
         inst_default(MACH_HATS);
         inst_default(MACH_TOM);
         for (i = 0; i < NTRK; i++) {
@@ -261,6 +264,15 @@ SMALL int h1_state_load(const void *blob, uint32_t size)
             uint8_t al = (st.trk_ov_mask >> i & 1u) ? st.trk_ov_algo[i] : (uint8_t)(i == 3 ? 1u : 0u);
             if (mi == MACH_HATS || mi == MACH_TOM)
                 strip_default(&st.trk[i], mi, al);
+        }
+    } else if (ver == 28u) {
+        /* Migrate v28 -> v29: refresh cached DIGI OPEN (HATS algo 9 -> 50/68/60/30) without touching basses/octave/opt/MIDI */
+        knobs_default(MACH_HATS, 9);
+        for (i = 0; i < NTRK; i++) {
+            uint8_t mi = (st.trk_ov_mask >> i & 1u) ? st.trk_ov_inst[i] : (i == 2 || i == 3 ? MACH_HATS : 0xFFu);
+            uint8_t al = (st.trk_ov_mask >> i & 1u) ? st.trk_ov_algo[i] : (uint8_t)(i == 3 ? 1u : 0u);
+            if (mi == MACH_HATS && al == 9u)
+                strip_default(&st.trk[i], MACH_HATS, 9);
         }
     }
     if (st.inst >= NINST) st.inst = 0;
@@ -498,8 +510,8 @@ SMALL void h1_ble_status(uint8_t state, uint8_t conn, int32_t passkey)
 }
 SMALL float h1_taper(float pos)
 {
-    f32 p = clampf(pos, 0.0f, 1.0f), g = exp2fx((p - 1.0f) * 6.6438562f);      /* 40 dB from top to bottom */
-    return p < 0.02f ? g * p * 50.0f : g;
+    f32 p = clampf(pos, 0.0f, 1.0f);
+    return p * (0.60f + 0.40f * p);              /* C1 smooth perceptual pot taper: 0->0, 25%->-15.1 dB, 50%->-8.0 dB, 100%->1.0 */
 }
 SMALL int h1_volume_cap(void) { return 1000 - 100 * opt[OPT_MAXVOL]; }
 
@@ -519,6 +531,110 @@ SMALL void h1_set_ink(int inst, uint8_t r, uint8_t g, uint8_t b)
 }
 
 SMALL void h1_midi_out(void (*fn)(uint8_t status, uint8_t d1, uint8_t d2)) { eng_midi_fn = fn; }
+
+/* ---- persistent user sound presets (16 slots: USER 1 U01..U08, USER 2 U09..U16) ------- */
+UserPresetStore upresets;
+static uint8_t upresets_dirty;
+
+typedef char upreset_slot_aligned[(sizeof(UserPreset) & 3u) == 0u ? 1 : -1];
+typedef char upreset_store_fits[sizeof(UserPresetStore) <= 1024u && (sizeof(UserPresetStore) & 3u) == 0u ? 1 : -1];
+
+SMALL void h1_upreset_set_name(char dst[12], int inst, int algo)
+{
+    const char *src = h1_algo_name(inst, algo);
+    int i = 0;
+    if (!src || !src[0])
+        src = (inst >= 0 && inst < NINST) ? insts[inst]->name : "PRESET";
+    while (src[i] && i < 11) {
+        char c = src[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+        dst[i++] = c;
+    }
+    while (i > 0 && dst[i - 1] == ' ') i--;
+    dst[i] = '\0';
+    while (++i < 12) dst[i] = '\0';
+}
+
+SMALL void h1_upresets_init(void)
+{
+    uint8_t *p = (uint8_t *)&upresets;
+    uint32_t i;
+    for (i = 0; i < (uint32_t)sizeof upresets; i++) p[i] = 0u;
+    upresets.magic = H1_UPRESET_MAGIC;
+    upresets.version = H1_UPRESET_VER;
+    upresets.reserved = 0u;
+    upresets_dirty = 0u;
+}
+
+SMALL void h1_upresets_clear_all(void)
+{
+    h1_upresets_init();
+    upresets_dirty = 1u;
+}
+
+SMALL void h1_upresets_touch(void)
+{
+    upresets_dirty = 1u;
+}
+
+SMALL const void *h1_upresets(uint32_t *size)
+{
+    if (size) *size = (uint32_t)sizeof upresets;
+    return &upresets;
+}
+
+SMALL int h1_upresets_dirty(void) { return upresets_dirty != 0u; }
+SMALL void h1_upresets_saved(void) { upresets_dirty = 0u; }
+
+SMALL int h1_upresets_load(const void *blob, uint32_t size)
+{
+    const uint8_t *b = (const uint8_t *)blob;
+    uint32_t magic = 0u, n;
+    uint16_t ver = 0u;
+    int i, j;
+    if (!blob || size != (uint32_t)sizeof upresets)
+        return -1;
+    for (n = 0; n < 4u; n++) ((uint8_t *)&magic)[n] = b[n];
+    for (n = 0; n < 2u; n++) ((uint8_t *)&ver)[n] = b[4u + n];
+    if (magic != H1_UPRESET_MAGIC || ver != H1_UPRESET_VER)
+        return -1;
+    bytes(&upresets, b, (uint32_t)sizeof upresets);
+    upresets.magic = H1_UPRESET_MAGIC;
+    upresets.version = H1_UPRESET_VER;
+    upresets.reserved = 0u;
+    for (i = 0; i < (int)H1_UPRESET_N; i++) {
+        UserPreset *up = &upresets.slot[i];
+        if (up->valid != 1u || up->inst >= NINST) {
+            uint8_t *zp = (uint8_t *)up;
+            for (n = 0; n < (uint32_t)sizeof(*up); n++) zp[n] = 0u;
+            continue;
+        }
+        if (up->algo >= NALGOS(up->inst)) up->algo = 0u;
+        for (j = 0; j < 4; j++) {
+            if (up->strip.src[j] > 100u) up->strip.src[j] = 100u;
+            if (up->strip.amp[j] > 100u) up->strip.amp[j] = 100u;
+        }
+        if (up->strip.flt[0] > 100u) up->strip.flt[0] = 100u;
+        if (up->strip.flt[1] > 100u) up->strip.flt[1] = 100u;
+        if (up->strip.flt[2] > 100u) up->strip.flt[2] = 50u;
+        if (up->strip.flt[3] >= FLT_NTYPES) up->strip.flt[3] = FLT_LP2;
+        if (up->strip.lfo[0] > 5u) up->strip.lfo[0] = 0u;
+        if (up->strip.lfo[1] > 100u) up->strip.lfo[1] = 100u;
+        if (up->strip.lfo[2] > 100u) up->strip.lfo[2] = 50u;
+        if (up->strip.lfo[3] >= LFOD_COUNT) up->strip.lfo[3] = 0u;
+        if (up->strip.lfo_mode >= LFO_NMODES) up->strip.lfo_mode = LFO_FREE;
+        if (up->rev_send > 100u) up->rev_send = 100u;
+        if (up->del_send > 100u) up->del_send = 100u;
+        if (up->level > 100u) up->level = 100u;
+        up->pan = (int8_t)iclamp(up->pan, -50, 50);
+        up->name[11] = '\0';
+        if (up->name[0] == '\0')
+            h1_upreset_set_name(up->name, up->inst, up->algo);
+        up->pad[0] = up->pad[1] = up->pad[2] = 0u;
+    }
+    upresets_dirty = 0u;
+    return 0;
+}
 #if defined(__clang__) && defined(H1_DEVICE) && !defined(PLAT_HOST) && __clang_major__ >= 5
 #pragma clang attribute pop
 #endif

@@ -209,7 +209,10 @@ H1_RAM_DSP static void trxm_render(track_t *t, dvoice_t *v, int32_t *out, uint32
                 z += (int32_t)(((int64_t)hp * et) >> osh);
             }
             z = mulq15(mulq15(clamp(z, -65535, 65535), vg), VOICE_FS);   /* dm_put */
-            if (osh == 38) z <<= 3;                     /* +18 dB clean post-VOICE_FS output recovery for OHTRX */
+            if (osh == 38) {
+                z <<= 3;                                /* +18 dB clean post-VOICE_FS output recovery for OHTRX */
+                if (tt < 16u) z = (z * (int32_t)(tt + 1u)) >> 4;   /* 0.36 ms click-free attack ramp */
+            }
             out[i] += z;
         }
         v->last = z;

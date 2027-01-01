@@ -53,14 +53,14 @@ static const DrumAlgo CLAP[] = {
 static const DrumAlgo HATS[] = {
     {"909 CLOSED", DRS_X909, 4, 2, OWN, 0, 0, 0, 1.79f, {P7("TUNE", 0, 64), P7("DECAY", 2, 84), CUT, DRV}},
     {"909 OPEN", DRS_X909, 5, 2, OWN, 0, 0, 1, 1.15f, {P7("TUNE", 0, 64), P7("DECAY", 2, 97), CUT, DRV}},
-    {"808 CLOSED", DRS_X808, 4, 8, DRF_SOFTDRV | DRF_CONT, 0, 0, 0, 2.29f, {P7("TUNE", 1, 64), P7("DECAY", 2, 47), CUT, DRV}},
-    {"808 OPEN", DRS_X808, 5, 9, DRF_SOFTDRV | DRF_CONT, 0, 0, 1, 1.30f, {P7("TUNE", 1, 64), P7("DECAY", 2, 74), CUT, DRV}},
-    {"606 CLOSED", DRS_SLP, 4, 6, DRF_CONT, 0, 0, 0, 0.58f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
-    {"606 OPEN", DRS_SLP, 5, 5, DRF_CONT | DRF_SOFTDRV, 2, 2, 1, 1.45f, {K("TUNE", 1, -12, 0, 12), {"DECAY", 2, -4, 1, 3, 68}, {"DIRT", 3, 0, 57, 112, 51}, DRV}},
+    {"808 CLOSED", DRS_X808, 4, 8, DRF_CONT, 0, 0, 0, 2.29f, {P7("TUNE", 1, 64), P7("DECAY", 2, 47), CUT, DRV}},
+    {"808 OPEN", DRS_X808, 5, 9, DRF_CONT, 0, 0, 1, 1.30f, {P7("TUNE", 1, 64), P7("DECAY", 2, 74), CUT, DRV}},
+    {"606 CLOSED", DRS_SLP, 4, 6, DRF_CONT, 0, 0, 0, 0.85f, {K("TUNE", 1, -12, 0, 12), K("DECAY", 2, -4, 0, 3), P7("DIRT", 3, 0), DRV}},
+    {"606 OPEN", DRS_SLP, 5, 5, DRF_CONT, 2, 2, 1, 0.90f, {K("TUNE", 1, -12, 0, 12), {"DECAY", 2, -4, 1, 3, 68}, {"DIRT", 3, 0, 57, 112, 51}, DRV}},
     {"SQUARE", DRS_MUT, 4, 7, DRF_CONT, 0, 0, 0, 0.63f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
     {"RING MOD", DRS_MUT, 5, 10, DRF_CONT, 0, 0, 2, 0.47f, {SEMI, PM("DECAY", 3, 500), PM("TONE", 2, 600), PM("NOISE", 1, 300)}},
     {"DIGI CLOSED", DRS_HORT, 8, 4, DRF_CONT, 0, 0, 0, 13.15f, {HTUNE(0), P7("DECAY", 1, 8), PT("HPF", 3, 0, 0, 115), PT("METAL", 5, 0, 0, 115)}},
-    {"DIGI OPEN", DRS_HORT, 9, 4, DRF_CONT, 0, 0, 1, 6.80f, {HTUNE(0), {"DECAY", 1, 0, 86, 127, 68}, {"GAP", 2, 0, 76, 127, 60}, {"METAL", 5, 0, 20, 115, 17}}},
+    {"DIGI OPEN", DRS_HORT, 9, 4, DRF_CONT, 0, 0, 1, 6.80f, {HTUNE(0), {"DECAY", 1, 0, 86, 127, 68}, {"GAP", 2, 0, 76, 127, 60}, {"METAL", 5, 0, 35, 115, 30}}},
     {"FM", DRS_HORT, 10, 4, DRF_CONT, 0, 0, 2, 21.92f, {HTUNE(-2), P7("DECAY", 1, 52), P7("MOD", 4, 3), P7("M FREQ", 5, 12)}},
     {"MODELLED", DRS_RAV, 1, 10, 0, 0, 0, 0, 0.43f, {P7("TUNE", 0, 64), P7("DECAY", 1, 40), P7("RING", 3, 64), P7("CLOSE", 7, 20)}},
 };
@@ -89,7 +89,7 @@ static const DrumAlgo TOM[] = {
 };
 static const DrumAlgo PERC[] = {
     {"808 CONGA", DRS_X808, 8, 7, 0, 0, 0, 1, 4.79f, {P7("TUNE", 1, 64), P7("DECAY", 2, 58), SIZE(200), DRV}},
-    {"DIGI CONGA", DRS_HORT, 16, 4, DRF_CONT, 0, 0, 1, 8.03f, {HTUNE(11), P7("DECAY", 1, 15), P7("RAMP", 2, 30), PT("R DEC", 3, 0, 29, 110)}},
+    {"DIGI CONGA", DRS_HORT, 16, 4, DRF_CONT, 0, 0, 1, 6.20f, {HTUNE(11), P7("DECAY", 1, 15), P7("RAMP", 2, 30), PT("R DEC", 3, 0, 29, 110)}},
     {"HAND DRUM", DRS_HORT, 15, 12, DRF_CONT, 0, 0, 5, 2.38f, {HTUNE(0), P7("DECAY", 1, 60), PT("POS", 4, 0, 40, 115), P7("STICK", 6, 24)}},
     {"BONGOS", DRS_FOMA, 2, 5, DRF_CORE0, 0, 0, 2, 1.42f, {P7("TUNE", 0, 64), P7("DECAY", 1, 64), P7("TONE", 2, 64), K("SIZE", 4, 0, 0, 1)}},
     {"808 COWBELL", DRS_X808, 9, 7, 0, 0, 0, 13, 2.23f, {P7("TUNE", 1, 64), P7("DECAY", 2, 62), CUT, DRV}},
@@ -269,10 +269,15 @@ SMALL void dr_live(int t, const Blk *b)
     DrumTrk *d = &dtrk[t];
     const DrumAlgo *a = d->h.a;
     int k;
-    if (!d->live || !a || a->src != DRS_X808 || (a->sub != 4u && a->sub != 5u)) return;
-    for (k = 0; k < 2; k++) {
-        const DrumKnob *q = &a->k[k];
-        if (!DR_ID_PAGE(q->id)) d->h.p[k] = dr_kmap(q, b->k[k]);
+    if (!d->live || !a) return;
+    if (a->src == DRS_X808 && (a->sub == 4u || a->sub == 5u)) {
+        for (k = 0; k < 2; k++) {
+            const DrumKnob *q = &a->k[k];
+            if (!DR_ID_PAGE(q->id)) d->h.p[k] = dr_kmap(q, b->k[k]);
+        }
+    } else if (a->src == DRS_SLP && (a->sub == 4u || a->sub == 5u)) {
+        const DrumKnob *q = &a->k[2];
+        if (!DR_ID_PAGE(q->id)) d->h.p[2] = dr_kmap(q, b->k[2]);
     }
 }
 SMALL void dr_drive(int t, f32 drive, int type)
@@ -282,7 +287,7 @@ SMALL void dr_drive(int t, f32 drive, int type)
     f32 dr = clampf(drive, 0.0f, 1.0f);
     uint8_t nd = (uint8_t)iclamp((int)(dr * 127.0f + 0.5f), 0, 127);
     d->h.drive = dr;
-    d->h.type = nt;
+    if (dr > 1.0e-5f || d->drv_prev <= 1.0e-5f) d->h.type = nt;
     if (!(d->h.flags & DRF_OWNDRV)) {
         if (dr > 1.0e-5f && (d->shp_t != (uint8_t)(nt + 1u) || d->shp_d != nd || absf(dr - d->drv_prev) >= 1.0e-5f))
             dr_shape_prep(d, nt, dr);
@@ -303,8 +308,8 @@ __attribute__((noinline)) SMALL H1_RAM_DSP void dr_render(Voice *v, const Blk *b
     (void)b;
     if (d->ren && d->live) on = d->ren(&d->st, &d->h, out, n);
     else for (i = 0; i < n; i++) out[i] = 0.0f;
-    if (do_drv && (d->h.flags & DRF_SOFTDRV)) {
-        /* TOM/PERC enter anti-fizz DRIVE at calibrated level so quiet modal tails never boost noise */
+    if (do_drv && ((d->h.flags & DRF_SOFTDRV) || (d->h.src == DRS_SLP && (d->h.sub == 4u || d->h.sub == 5u)))) {
+        /* TOM/PERC and 606 hats enter DRIVE at calibrated level */
         for (i = 0; i < n; i++) out[i] *= g;
         dr_shape_apply(d, d->h.type, out, n);
     } else {

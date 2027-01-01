@@ -281,7 +281,7 @@ static void test_s2_drums_and_migration(void)
 
     /* 2.1..2.5: Exact HOME 0..100 readouts on all 5 updated drums */
     check_home_drum_defaults(MACH_HATS, 5, 50, 68, 51,  2, "606 OPEN");
-    check_home_drum_defaults(MACH_HATS, 9, 50, 68, 60, 17, "DIGI OPEN");
+    check_home_drum_defaults(MACH_HATS, 9, 50, 68, 60, 30, "DIGI OPEN");
     check_home_drum_defaults(MACH_TOM,  6, 40,  0, 50, 60, "SHELL TOM");
     check_home_drum_defaults(MACH_TOM,  1, 50, 50, 25, 55, "808 TOM");
     check_home_drum_defaults(MACH_TOM,  0, 52, 80, 25, 50, "909 TOM");
@@ -376,7 +376,7 @@ static void test_s2_drums_and_migration(void)
         static H1State blob;
         const SeqTrack *t4, *t5;
         h1_init(44100);
-        CHECK(H1_VERSION == 28u && st.version == 28u, "S2: H1_VERSION bumped to 28 (got %u)", st.version);
+        CHECK(H1_VERSION == 29u && st.version == 29u, "S2: H1_VERSION bumped to 29 (got %u)", st.version);
         opt[OPT_MAXVOL] = 4u;
         opt[OPT_LEDS] = 3u;
         opt_pack();
@@ -391,8 +391,8 @@ static void test_s2_drums_and_migration(void)
         blob.version = 27u;
 
         h1_init(44100);
-        CHECK(h1_state_load(&blob, (uint32_t)sizeof blob) == 0 && st.version == 28u,
-              "S2: v27 state migrates cleanly to v28");
+        CHECK(h1_state_load(&blob, (uint32_t)sizeof blob) == 0 && st.version == 29u,
+              "S2: v27 state migrates cleanly to v29");
         t4 = &seq_live_pat(0)->trk[3];
         t5 = &seq_live_pat(0)->trk[4];
         CHECK(t4->inst == MACH_HATS && t4->algo == 5u &&
@@ -749,36 +749,29 @@ static void test_s4_plocks_ui_motion(void)
         step_ms(400);  /* t ~ 2190 ms: expired cleanly */
         CHECK(h1_toast_now()[0] == '\0', "S4/11b: MOTION REC OFF toast clears after ~2.05 s");
 
-        /* Framebuffer column scan on SEQ GRID with 'o NO MOT' + 'BRIGHT PLUCK':
-         * Find columns added/changed between live_motion=1 and live_motion=0, and verify that between
-         * 'NO MOT' right edge and 'BRIGHT PLUCK' left edge there is a clean >= 4 px unlit black gap! */
+        /* V08 C6 (8a): tiny 'o NO MOT' header badge removed cleanly — verify 0 lit pixels in old badge zone */
         fb_zone1_lit_cols(m_nomot, &min_d, &max_d);
         {
             const uint8_t *fb = h1_framebuffer();
-            int gap_cols = 0, x, y;
-            /* Between x=148 and x=172 there must be at least 4 completely dark columns separating NO MOT & preset! */
-            for (x = 144; x <= 176; x++) {
-                int lit = 0;
-                for (y = 4; y <= 20; y++) if (fb[y * H1_W + x] > 16u) lit = 1;
-                if (!lit) gap_cols++;
-            }
-            CHECK(gap_cols >= 4,
-                  "S4/11a: SEQ GRID 'o NO MOT' and 'BRIGHT PLUCK' have >=4 px clear black gap (gap_cols=%d)", gap_cols);
+            int nomot_px = 0, x, y;
+            for (x = 104; x <= 126; x++)
+                for (y = 4; y <= 20; y++)
+                    if (fb[y * H1_W + x] > 16u) nomot_px++;
+            CHECK(nomot_px == 0,
+                  "S4/11a: SEQ GRID header has zero 'o NO MOT' pixels (nomot_px=%d)", nomot_px);
         }
 
-        /* Also check PG_FLTR and PG_KEYS ('T8 BRIGHT PLUCK') for >= 4 px clear black gap */
+        /* Also check PG_FLTR header has zero 'o NO MOT' pixels */
         tap_btn(H1_BTN_ENV); /* PG_FLTR */
         step_ms(260);
         {
             const uint8_t *fb = h1_framebuffer();
-            int gap_cols = 0, x, y;
-            for (x = 142; x <= 178; x++) {
-                int lit = 0;
-                for (y = 4; y <= 20; y++) if (fb[y * H1_W + x] > 16u) lit = 1;
-                if (!lit) gap_cols++;
-            }
-            CHECK(gap_cols >= 4,
-                  "S4/11a: PG_FLTR 'o NO MOT' and 'T8 JUNO' have >=4 px clear black gap (gap_cols=%d)", gap_cols);
+            int nomot_px = 0, x, y;
+            for (x = 104; x <= 152; x++)
+                for (y = 4; y <= 20; y++)
+                    if (fb[y * H1_W + x] > 16u) nomot_px++;
+            CHECK(nomot_px == 0,
+                  "S4/11a: PG_FLTR header has zero 'o NO MOT' pixels (nomot_px=%d)", nomot_px);
         }
 
         /* Also verify Hold REC + LFO ("MOTION CLEARED") lasts ~2000 ms */

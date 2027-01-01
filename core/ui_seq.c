@@ -165,7 +165,7 @@ static int8_t   chain_add_key = -1, song_hold = -1;
 static uint8_t  chain_add_done, song_hold_done;
 static uint32_t chain_add_ms, song_hold_ms, song_stop_ms;
 static f32      chain_add_frac, song_hold_frac;
-static uint8_t  song_slot, song_full, song_want, song_ask, song_save_prog;
+static uint8_t  song_slot, song_full, song_want, song_ask, song_save_prog, song_save_fired;
 static int8_t   song_load_arm = -1;
 static uint32_t song_save_ms;
 static uint8_t  ctl_no_accel;
@@ -413,8 +413,14 @@ SMALL void h1_song_poll(int quiet)
     if (!song_want) return;
     if (!quiet) {                                /* the flash stops the sound: after STOP, and 5 s for what still rings */
         if (seq_playing()) { song_want = 1; return; }
-        if (song_want == 1) { song_want = 2; song_stop_ms = seq_now_ms; }
-        if (seq_now_ms - song_stop_ms < 5000u) return;
+        if (song_want == 3) {
+            if (seq_now_ms < song_stop_ms) song_stop_ms = seq_now_ms;
+            if ((uint32_t)(seq_now_ms - song_stop_ms) < 400u) return;
+        } else {
+            if (song_want == 1) { song_want = 2; song_stop_ms = seq_now_ms; }
+            if (seq_now_ms < song_stop_ms) song_stop_ms = seq_now_ms;
+            if ((uint32_t)(seq_now_ms - song_stop_ms) < 5000u) return;
+        }
     }
     if (seq_song_save(song_slot) == 0) {
         song_look();
@@ -983,6 +989,119 @@ static void fmt_retrig_toast(char *out, uint8_t rbyte)
     u_puts(p, RETRIG_CRV_NM[(rbyte >> 6) & 3u]);
 }
 
+#define POOL_TOTAL  (SOUND_POOL_COUNT + H1_UPRESET_N)
+#define POOL_NBANKS 10u
+
+static int8_t   up_hold_wi = -1;
+static uint8_t  up_hold_fired;
+static uint32_t up_hold_ms;
+static uint8_t  up_aud_active, up_aud_trk, up_aud_part, up_aud_note;
+static uint32_t up_aud_ms;
+
+static void up_aud_stop(void)
+{
+    if (up_aud_active) {
+        eng_post_sq(0, (int)up_aud_part, (int)up_aud_trk, (int)up_aud_note, 0);
+        up_aud_active = 0u;
+    }
+}
+
+static void audition_user_preset(uint8_t trk)
+{
+    const SeqTrack *tr = &seq_live_pat(uisq.pat)->trk[trk < SQ_NTRK ? trk : 0];
+    uint8_t note = tr->drum_bus ? 60u : (tr->inst == MACH_BASS ? 36u : 60u);
+    uint8_t part = PART(tr->inst, tr->algo);
+    up_aud_stop();
+    eng_post_sq(1, (int)part, (int)trk, (int)note, 110);
+    up_aud_active = 1u;
+    up_aud_trk = trk;
+    up_aud_part = part;
+    up_aud_note = note;
+    up_aud_ms = seq_now_ms;
+}
+
+static void save_user_preset(uint8_t u_idx, uint8_t trk)
+{
+    const SeqTrack *tr;
+    const SeqChain *ch;
+    UserPreset *up;
+    char tb[16];
+    if (u_idx >= H1_UPRESET_N || trk >= SQ_NTRK) return;
+    tr = &seq_live_pat(uisq.pat)->trk[trk];
+    ch = seq_chain_live();
+    up = &upresets.slot[u_idx];
+    up->valid = 1u;
+    up->inst = tr->inst;
+    up->algo = tr->algo;
+    up->flags = (uint8_t)((tr->vmode & UPF_VMODE_MASK) |
+                          (tr->drum_bus ? UPF_DRUM_BUS : 0u) |
+                          (((ch->chorus_mask >> trk) & 1u) ? UPF_CHORUS : 0u) |
+                          UPF_HAS_CHORUS);
+    up->strip = tr->strip;
+    up->rev_send = tr->rev_send;
+    up->del_send = tr->del_send;
+    up->level = tr->level;
+    up->pan = tr->pan;
+    h1_upreset_set_name(up->name, tr->inst, tr->algo);
+    up->pad[0] = up->pad[1] = up->pad[2] = 0u;
+    h1_upresets_touch();
+    pool_cur = (uint8_t)(SOUND_POOL_COUNT + u_idx);
+    pool_arm_pid = 0xFFu;
+    tb[0] = 'S'; tb[1] = 'A'; tb[2] = 'V'; tb[3] = 'E'; tb[4] = 'D'; tb[5] = ' ';
+    tb[6] = 'U';
+    tb[7] = (char)('0' + (u_idx + 1u) / 10u);
+    tb[8] = (char)('0' + (u_idx + 1u) % 10u);
+    tb[9] = '\0';
+    h1_toast(tb);
+}
+
+static int apply_user_preset(SeqPat *ep, uint8_t t, uint8_t u_idx)
+{
+    const UserPreset *up;
+    SeqTrack *tr;
+    int k;
+    if (!ep || t >= SQ_NTRK || u_idx >= H1_UPRESET_N) return 0;
+    up = &upresets.slot[u_idx];
+    if (!up->valid || up->inst >= NINST) return 0;
+    if (up->inst == MACH_JUNO) {
+        int j_at = seq_juno_elsewhere(ep, t);
+        if (j_at >= 0) {
+            char jb[20];
+            u_puti(u_puts(jb, "JUNO ON T"), j_at + 1);
+            h1_toast(jb);
+            return 0;
+        }
+    }
+    tr = &ep->trk[t];
+    seq_track_set_inst(ep, t, up->inst, up->algo);
+    eng_post_trk_lock((int)t, 31, 0);
+    tr->strip = up->strip;
+    tr->rev_send = up->rev_send;
+    tr->del_send = up->del_send;
+    tr->level = up->level;
+    tr->pan = up->pan;
+    tr->vmode = (uint8_t)(up->flags & UPF_VMODE_MASK);
+    tr->drum_bus = (uint8_t)((up->flags & UPF_DRUM_BUS) ? 1u : 0u);
+    if (up->flags & UPF_HAS_CHORUS) {
+        SeqChain *ch = seq_chain_work();
+        if (up->flags & UPF_CHORUS) ch->chorus_mask |= (uint8_t)(1u << t);
+        else                        ch->chorus_mask &= (uint8_t)~(1u << t);
+        seq_chain_commit();
+    }
+    st.trk[t] = tr->strip;
+    st.ip[tr->inst].algo = tr->algo;
+    st.ip[tr->inst].mix[IP_CUT] = (uint8_t)(100u - (tr->level <= 100u ? tr->level : 100u));
+    if (tr->algo < NALGO)
+        for (k = 0; k < 4; k++)
+            KNOBS(tr->inst, tr->algo)[k] = tr->strip.src[k];
+    if (t == (st.active_trk & 7u) && tr->inst < NINST) {
+        st.inst = tr->inst;
+        eng_post(EV_INST, st.inst);
+    }
+    seq_record_trk_ov(ep, t);
+    return 1;
+}
+
 static int apply_pool_preset(SeqPat *ep, uint8_t t, uint8_t pid)   /* 0: it cannot go there */
 {
     const SoundPreset *sp;
@@ -1066,19 +1185,11 @@ static void live_roll_fire(uint32_t now_ms) { (void)now_ms; }
 static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
 {
     const int show_mot = (!fill_down && v->mode == UISQ_GRID && v->rec_mode == 2);
-    const int no_mot = show_mot && !live_motion;
-    const f32 nm_x = 117.5f;
     f32 ctx_maxw = 104.0f;
-    draw_fit(6.0f, 5.0f, title, 14.5f, no_mot ? 100.0f : 112.0f, 1.0f, 0);
-    if (show_mot) {
-        if (live_motion) {
-            g_disc(122.5f, 12.0f, 3.4f, 1.0f);
-            ctx_maxw = 100.0f;
-        } else {
-            g_ring(111.0f, 12.2f, 3.1f, 1.15f, 1.0f);
-            g_text(nm_x, 8.8f, "NO MOT", 6.8f, 1.05f, 0.92f, 0);
-            ctx_maxw = maxf(48.0f, 234.0f - (nm_x + g_text_w("NO MOT", 6.8f) + 6.0f));
-        }
+    draw_fit(6.0f, 5.0f, title, 14.5f, 112.0f, 1.0f, 0);
+    if (show_mot && live_motion) {
+        g_disc(122.5f, 12.0f, 3.4f, 1.0f);
+        ctx_maxw = 100.0f;
     }
     if (fill_down) {
         g_rect(188.0f, 5.0f, 46.0f, 15.0f, 1.0f);
@@ -1302,13 +1413,19 @@ static void draw_tracks(const UiSeqView *v)
         u_puti(s1, lv1 >= 0 ? (lv1 - 50) : sel->pan);
         u_puti(s2, lv2 >= 0 ? lv2 : sel->rev_send);
         u_puti(s3, lv3 >= 0 ? lv3 : sel->del_send);
-        draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "ECHO", s3);
         if (v->hold_step != 0xFFu) {
-            if (h0 >= 0) draw_diamond(30.0f,  183.5f, 3.0f, 1.0f);
-            if (h1 >= 0) draw_diamond(90.0f,  183.5f, 3.0f, 1.0f);
-            if (h2 >= 0) draw_diamond(150.0f, 183.5f, 3.0f, 1.0f);
-            if (h3 >= 0) draw_diamond(210.0f, 183.5f, 3.0f, 1.0f);
+            if (h0 >= 0) draw_box(5.0f + 0.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
+            if (h1 >= 0) draw_box(5.0f + 1.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
+            if (h2 >= 0) draw_box(5.0f + 2.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
+            if (h3 >= 0) draw_box(5.0f + 3.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
+            if (h0 >= 0 || h1 >= 0 || h2 >= 0 || h3 >= 0) {
+                int dt = v->trk < SQ_NTRK ? (int)v->trk : 0;
+                f32 dx = 5.0f + (f32)(dt & 3) * 58.0f + 27.0f;
+                f32 dy = dt < 4 ? 114.0f : 183.0f;
+                draw_diamond(dx, dy, 3.0f, 1.0f);
+            }
         }
+        draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "ECHO", s3);
     }
 }
 
@@ -1634,45 +1751,97 @@ static void draw_trig(const UiSeqView *v)
 
 static void draw_pool(const UiSeqView *v)
 {
-    static const char *const B_NM[8] = {"KICKS", "SNARE", "HATS", "PERC", "BASS", "LEADS", "CHORD", "PADS"};
-    uint8_t pg = (pool_cur >> 3) & 7u;
-    uint8_t base = (uint8_t)(pg & 4u);           /* show 4 bank tabs: 0..3 (DRUMS) or 4..7 (SYNTHS) */
-    char hdr[20], ctx[16], *p;
-    int i;
+    static const char *const B_NM[POOL_NBANKS] = {
+        "KICKS", "SNARE", "HATS", "PERC", "BASS", "LEADS", "CHORD", "PADS", "USER 1", "USER 2"
+    };
+    uint8_t pg = (uint8_t)(pool_cur >> 3);
+    int is_user, i;
+    char hdr[24], ctx[16], *p;
+    if (pg >= POOL_NBANKS) pg = (uint8_t)(POOL_NBANKS - 1u);
+    is_user = (pg >= 8u);
     /* Persistent bank sub-page title (never disappears after toast fades!) */
     p = u_puts(hdr, "POOL ");
-    *p++ = (char)('1' + pg);
-    p = u_puts(p, "/8 ");
+    p = u_puti(p, (int)pg + 1);
+    p = u_puts(p, "/10 ");
     u_puts(p, B_NM[pg]);
     p = u_puts(ctx, "T"); p = u_puti(p, (int)v->trk + 1);
-    p = u_puts(p, " #");
-    if (pool_cur + 1u < 10u) *p++ = '0';
-    u_puti(p, (int)pool_cur + 1);
+    if (is_user) {
+        uint8_t u_num = (uint8_t)(pool_cur - SOUND_POOL_COUNT + 1u);
+        p = u_puts(p, " U");
+        if (u_num < 10u) *p++ = '0';
+        u_puti(p, (int)u_num);
+    } else {
+        p = u_puts(p, " #");
+        if (pool_cur + 1u < 10u) *p++ = '0';
+        u_puti(p, (int)pool_cur + 1);
+    }
     draw_header(v, hdr, ctx);
-    ui_draw_pills(27.0f, &B_NM[base], 4, (int)(pg & 3u));
+    if (is_user && up_hold_wi >= 0 && !up_hold_fired) {
+        draw_tab_msg("HOLD W1..W8: SAVE");
+    } else if (is_user) {
+        ui_draw_pills(27.0f, &B_NM[8], 2, (int)(pg - 8u));
+    } else {
+        uint8_t base = (uint8_t)(pg & 4u);       /* show 4 bank tabs: 0..3 (DRUMS) or 4..7 (SYNTHS) */
+        ui_draw_pills(27.0f, &B_NM[base], 4, (int)(pg & 3u));
+    }
 
     for (i = 0; i < 8; i++) {
-        uint8_t pid = (uint8_t)(pg * 8u + (uint8_t)i);
-        const SoundPreset *sp = &sound_pool[pid];
         f32 x = 5.0f + (f32)(i & 1) * 116.0f;
         f32 y = 49.0f + (f32)(i >> 1) * 34.0f;
-        int sel = (pid == pool_cur);
         char idx_s[6];
-        idx_s[0] = (char)('0' + (pid + 1u) / 10u);
-        idx_s[1] = (char)('0' + (pid + 1u) % 10u);
-        idx_s[2] = 0;
-        if (sel) g_rect(x, y, 112.0f, 31.0f, 0.22f);
-        draw_box(x, y, 112.0f, 31.0f, sel ? 1.8f : 1.0f, sel ? 1.0f : 0.42f);
-        g_text(x + 4.0f, y + 3.0f, idx_s, 7.5f, 1.15f, sel ? 1.0f : 0.55f, 0);
-        g_text(x + 108.0f, y + 3.0f, POOL_TAG_NM[sp->inst < NINST ? sp->inst : 0], 7.5f, 1.15f, 0.72f, 2);
-        draw_fit(x + 56.0f, y + 16.0f, sp->name, 9.5f, 102.0f, sel ? 1.0f : 0.88f, 1);
+        if (is_user) {
+            uint8_t u_idx = (uint8_t)((pg - 8u) * 8u + (uint8_t)i);
+            const UserPreset *up = &upresets.slot[u_idx];
+            int sel = ((uint8_t)(SOUND_POOL_COUNT + u_idx) == pool_cur);
+            int holding = (up_hold_wi == i && !up_hold_fired);
+            idx_s[0] = 'U';
+            idx_s[1] = (char)('0' + (u_idx + 1u) / 10u);
+            idx_s[2] = (char)('0' + (u_idx + 1u) % 10u);
+            idx_s[3] = 0;
+            if (holding) {
+                uint32_t el = (seq_now_ms >= up_hold_ms) ? (seq_now_ms - up_hold_ms) : 0u;
+                f32 frac = clampf((f32)el * (1.0f / 1000.0f), 0.0f, 1.0f);
+                g_rect(x + 1.0f, y + 1.0f, maxf(4.0f, 110.0f * frac), 29.0f, 0.42f);
+            } else if (sel) {
+                g_rect(x, y, 112.0f, 31.0f, 0.22f);
+            }
+            draw_box(x, y, 112.0f, 31.0f, (sel || holding) ? 1.8f : 1.0f,
+                     (sel || holding) ? 1.0f : (up->valid ? 0.50f : 0.30f));
+            g_text(x + 4.0f, y + 3.0f, idx_s, 7.5f, 1.15f, (sel || holding) ? 1.0f : 0.55f, 0);
+            if (up->valid) {
+                g_text(x + 108.0f, y + 3.0f, POOL_TAG_NM[up->inst < NINST ? up->inst : 0], 7.5f, 1.15f, 0.72f, 2);
+                draw_fit(x + 56.0f, y + 16.0f, up->name, 9.5f, 102.0f, (sel || holding) ? 1.0f : 0.88f, 1);
+            } else {
+                draw_fit(x + 56.0f, y + 16.0f, "EMPTY", 9.5f, 102.0f, 0.38f, 1);
+            }
+        } else {
+            uint8_t pid = (uint8_t)(pg * 8u + (uint8_t)i);
+            const SoundPreset *sp = &sound_pool[pid];
+            int sel = (pid == pool_cur);
+            idx_s[0] = (char)('0' + (pid + 1u) / 10u);
+            idx_s[1] = (char)('0' + (pid + 1u) % 10u);
+            idx_s[2] = 0;
+            if (sel) g_rect(x, y, 112.0f, 31.0f, 0.22f);
+            draw_box(x, y, 112.0f, 31.0f, sel ? 1.8f : 1.0f, sel ? 1.0f : 0.42f);
+            g_text(x + 4.0f, y + 3.0f, idx_s, 7.5f, 1.15f, sel ? 1.0f : 0.55f, 0);
+            g_text(x + 108.0f, y + 3.0f, POOL_TAG_NM[sp->inst < NINST ? sp->inst : 0], 7.5f, 1.15f, 0.72f, 2);
+            draw_fit(x + 56.0f, y + 16.0f, sp->name, 9.5f, 102.0f, sel ? 1.0f : 0.88f, 1);
+        }
     }
     {
         const SeqTrack *tr = &seq_live_pat(v->pat)->trk[v->trk < SQ_NTRK ? v->trk : 0];
         char s0[10], s1[10], s2[10], s3[10];
-        s0[0] = (char)('0' + (pool_cur + 1u) / 10u);
-        s0[1] = (char)('0' + (pool_cur + 1u) % 10u);
-        s0[2] = 0;
+        if (is_user) {
+            uint8_t u_num = (uint8_t)(pool_cur - SOUND_POOL_COUNT + 1u);
+            s0[0] = 'U';
+            s0[1] = (char)('0' + u_num / 10u);
+            s0[2] = (char)('0' + u_num % 10u);
+            s0[3] = 0;
+        } else {
+            s0[0] = (char)('0' + (pool_cur + 1u) / 10u);
+            s0[1] = (char)('0' + (pool_cur + 1u) % 10u);
+            s0[2] = 0;
+        }
         u_puts(s1, B_NM[pg]);
         u_puti(u_puts(s2, "T"), (int)v->trk + 1);
         u_puti(s3, tr->level);
@@ -2080,7 +2249,28 @@ static void draw_song(const UiSeqView *v)
     int i;
     (void)v;
     draw_header(v, "SONGS", seq_song_dirty() ? "MODIFIED" : "SAVED");
-    g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
+    if (song_save_prog) {
+        uint32_t el = (seq_now_ms >= song_save_ms) ? (seq_now_ms - song_save_ms) : 0u;
+        f32 frac = clampf((f32)el * (1.0f / 3000.0f), 0.0f, 1.0f);
+        int rem = 3 - (int)(el / 1000u);
+        char hm[24], *hp;
+        if (rem < 1) rem = 1;
+        hp = u_puts(hm, "HOLD SAVE S");
+        hp = u_puti(hp, (int)song_slot + 1);
+        hp = u_puts(hp, " ");
+        hp = u_puti(hp, rem);
+        u_puts(hp, "S");
+        draw_tab_msg(hm);
+        draw_box(16.0f, 156.0f, 208.0f, 14.0f, 1.2f, 0.90f);
+        if (frac > 0.005f)
+            g_rect(18.0f, 158.0f, maxf(3.0f, 204.0f * frac), 10.0f, 1.0f);
+    } else if (song_want) {
+        draw_tab_msg(seq_playing() ? "SAVES AT STOP" : "SAVING SONG");
+        draw_box(16.0f, 156.0f, 208.0f, 14.0f, 1.2f, 0.90f);
+        g_rect(18.0f, 158.0f, 204.0f, 10.0f, 1.0f);
+    } else {
+        g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
+    }
     for (i = 0; i < (int)SQ_NSLOTS; i++) {
         f32 x = 16.0f + (f32)i * 110.0f;
         char lb[10] = {'S', 'L', 'O', 'T', ' ', (char)('1' + i), 0};
@@ -2168,11 +2358,12 @@ SMALL void ui_seq_init(void)
         for (j = 0; j < SQLP_COUNT; j++) { live_lk_val[i][j] = 0u; live_lk_ms[i][j] = 0u; }
     }
     pool_cur = 0; pool_lock_arm = 0; pool_arm_pid = 0xFFu; pool_aud_held = 0u; pat_prev_sw = 0xFFu;
+    up_hold_wi = -1; up_hold_fired = 0u; up_hold_ms = 0u; up_aud_active = 0u;
     bk10_down = 0; retrig_edit = 0; roll_trk = -1; roll_rate = 2u; roll_curve = 2u;
     eng_live_roll_set(-1, roll_rate, roll_curve);
     clip_valid = 0;
     chain_add_key = song_hold = -1;
-    song_want = song_ask = song_save_prog = 0;
+    song_want = song_ask = song_save_prog = song_save_fired = 0;
     fx_sync_pat = 0xFFu;
     fx_base_valid = fx_save_undo = fx_save_had = 0;
     for (i = 0; i < SQ_NHELD; i++) sq_held[i].key = 0;
@@ -2190,7 +2381,9 @@ SMALL void ui_seq_enter_grid(void)
     held_keys = held_fresh = held_used = 0;
     unlock_latch_reset();
     tracks_from_home = side_from_home = songs_from_home = pool_from_home = 0;
+    song_save_prog = song_save_fired = 0;
     pool_lock_arm = 0;
+    up_hold_wi = -1; up_hold_fired = 0u;
     page_pin = 0u;
     clamp_seq_page();
     ui_seq_pat_fx_sync();
@@ -2213,6 +2406,7 @@ SMALL void ui_seq_toggle(void)
         chromatic = 0;
         edit_down = 0;
         held_keys = 0;
+        song_save_prog = song_save_fired = 0;
     }
 }
 SMALL void ui_seq_leave(void) { cancel_live_roll(); if (uisq.mode != UISQ_NONE) away = 1; }
@@ -2284,6 +2478,8 @@ SMALL void ui_seq_open_songs(int from_home)
     songs_from_home = (uint8_t)(from_home && uisq.mode == UISQ_NONE);
     uisq.mode = UISQ_SONG;
     away = 0;
+    song_save_prog = 0;
+    song_save_fired = 0;
     song_look();
 }
 SMALL void ui_seq_open_pool(int from_home)
@@ -2296,6 +2492,7 @@ SMALL void ui_seq_open_pool(int from_home)
     };
     _Static_assert(sizeof(INST_BANK) / sizeof(INST_BANK[0]) == MACH_COUNT, "INST_BANK size mismatch");
     cancel_live_roll();
+    up_hold_wi = -1; up_hold_fired = 0u;
     if (uisq.mode == UISQ_POOL && !away) {
         if (pool_from_home == 2u) { uisq.mode = UISQ_GRID; away = 1; pool_from_home = 0; }
         else if (pool_from_home == 1u) { uisq.mode = UISQ_NONE; pool_from_home = 0; }
@@ -2356,6 +2553,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         return uisq.mode != UISQ_NONE && !away;
     }
     if (!down && btn == H1_BTN_SAVE) {
+        if (uisq.mode == UISQ_SONG && song_save_fired) {
+            song_save_fired = 0;
+            return 1;
+        }
         if (uisq.mode == UISQ_SONG && song_save_prog) {
             song_save_prog = 0;
             h1_toast("HOLD SAVE 3S");
@@ -2474,8 +2675,10 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
     if (btn == H1_BTN_OCTDN || btn == H1_BTN_OCTUP) {
         int dir = btn == H1_BTN_OCTUP ? 1 : -1;
         if (uisq.mode == UISQ_POOL) {
-            int pg = ((int)(pool_cur >> 3) + dir + 8) & 7;
+            int pg = ((int)(pool_cur >> 3) + dir + (int)POOL_NBANKS) % (int)POOL_NBANKS;
             pool_cur = (uint8_t)(pg * 8 + (pool_cur & 7));
+            pool_arm_pid = 0xFFu;
+            up_hold_wi = -1; up_hold_fired = 0u;
             return 1;
         }
         if (uisq.mode == UISQ_TB3PO) {
@@ -2597,6 +2800,7 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
         if (uisq.mode == UISQ_SONG) {
             song_save_ms = seq_now_ms;
             song_save_prog = 1;
+            song_save_fired = 0;
             return 1;
         }
         ui_seq_open_songs(0);
@@ -2678,6 +2882,7 @@ SMALL void ui_seq_key_lost(int key)
     int wi = white_idx(key), bi = black_idx(key);
     step_lost(wi); song_lost(wi);
     if (wi >= 12 && wi < 16) pool_aud_held &= (uint8_t)~(1u << (wi - 12));
+    if (wi >= 0 && wi == up_hold_wi) { up_hold_wi = -1; up_hold_fired = 0u; }
     if (bi == 9) bk10_down = 0;
     if (bi == 9 || (bi >= 0 && roll_trk == bi && !bk10_down)) stop_live_roll();
     if (wi >= 0 && wi < 4 && (sq_punch_held >> wi & 1u)) {
@@ -2773,6 +2978,9 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         const int fx = wi < 4 && (btn_held & (1u << H1_BTN_FX)) != 0u;       /* (the punch-ins take it) */
         if ((uisq.mode != UISQ_GRID && uisq.mode != UISQ_TRACKS) || away || fx) step_lost(wi);
         if (uisq.mode != UISQ_SONG || away || fx) song_lost(wi);
+        if ((uisq.mode != UISQ_POOL || away || fx) && wi >= 0 && wi == up_hold_wi) {
+            up_hold_wi = -1; up_hold_fired = 0u;
+        }
     }
 
     /* Hold FX + W1..W4: Master Punch-In FX on ANY screen */
@@ -2789,6 +2997,44 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
     if (uisq.mode == UISQ_POOL) {
         static const uint8_t AUD_N[4] = {48, 60, 67, 72};
         if (!down) {
+            if (wi >= 0 && wi < 8 && up_hold_wi == (int8_t)wi) {
+                uint8_t fired = up_hold_fired;
+                up_hold_wi = -1;
+                up_hold_fired = 0u;
+                if (!fired && pool_cur >= SOUND_POOL_COUNT) {
+                    uint8_t bank_base = (uint8_t)((pool_cur >> 3) << 3);
+                    uint8_t pid = (uint8_t)(bank_base + (uint8_t)wi);
+                    uint8_t u_idx = (uint8_t)(pid - SOUND_POOL_COUNT);
+                    const UserPreset *up = &upresets.slot[u_idx];
+                    pool_cur = pid;
+                    if (!up->valid) {
+                        pool_arm_pid = 0xFFu;
+                        h1_toast("HOLD 1S TO SAVE");
+                    } else {
+                        const SeqTrack *tr_cur = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+                        int juno_blocked = (up->inst == MACH_JUNO && seq_juno_elsewhere(seq_live_pat(uisq.pat), uisq.trk) >= 0);
+                        int cross_type = (seq_inst_is_drum(up->inst) != seq_inst_is_drum(tr_cur->inst));
+                        if (cross_type && pool_arm_pid != pid && !juno_blocked) {
+                            pool_arm_pid = pid;
+                            h1_toast("TAP AGAIN: LOAD");
+                            return 1;
+                        }
+                        pool_arm_pid = 0xFFu;
+                        {
+                            SeqPat *ep = seq_edit_pat(uisq.pat);
+                            int loaded;
+                            if (!juno_blocked) seq_undo_push(uisq.pat);
+                            loaded = apply_user_preset(ep, uisq.trk, u_idx);
+                            if (loaded) {
+                                seq_commit_pat(uisq.pat);
+                                audition_user_preset(uisq.trk);
+                                h1_toast(up->name);
+                            }
+                        }
+                    }
+                }
+                return 1;
+            }
             if (wi >= 12) {
                 const SeqTrack *tr_p = &seq_live_pat(uisq.pat)->trk[uisq.trk];
                 pool_aud_held &= (uint8_t)~(1u << (wi - 12));
@@ -2797,45 +3043,90 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
             return 1;
         }
         if (bi == 8) { ui_seq_open_pool(0); return 1; }
+        if (bi == 9) {
+            pool_cur = SOUND_POOL_COUNT;
+            pool_arm_pid = 0xFFu;
+            up_hold_wi = -1; up_hold_fired = 0u;
+            h1_toast("USER 1");
+            return 1;
+        }
+        if (bi == 10) {
+            pool_cur = (uint8_t)(SOUND_POOL_COUNT + 8u);
+            pool_arm_pid = 0xFFu;
+            up_hold_wi = -1; up_hold_fired = 0u;
+            h1_toast("USER 2");
+            return 1;
+        }
         if (bi >= 0 && bi < SQ_NTRK) {
             uisq.trk = (uint8_t)bi; st.active_trk = (uint8_t)bi;
             ui_trk_oct_sync(uisq.trk);
             pool_arm_pid = 0xFFu;
+            up_hold_wi = -1; up_hold_fired = 0u;
             return 1;
         }
         if (wi >= 0 && wi < 8) {
-            /* 8-bank mask 0x38u (56u) preserves ALL 8 banks (KICKS..PADS, 0..63)! */
-            uint8_t pid = (uint8_t)((pool_cur & 56u) + (uint8_t)wi);
-            const SeqTrack *tr_cur = &seq_live_pat(uisq.pat)->trk[uisq.trk];
-            int loaded, cross_type = (seq_inst_is_drum(sound_pool[pid].inst) != seq_inst_is_drum(tr_cur->inst));
-            pool_cur = pid;
-            if (cross_type && pool_arm_pid != pid &&
-                !(sound_pool[pid].inst == MACH_JUNO && seq_juno_elsewhere(seq_live_pat(uisq.pat), uisq.trk) >= 0)) {   /* (refused below) */
-                /* 2nd-tap confirmation before overwriting Synth with Drum (or vice versa)! */
-                pool_arm_pid = pid;
-                audition_pool_preset(pid, uisq.trk);
-                h1_toast("TAP AGAIN: LOAD");
+            if (pool_cur >= SOUND_POOL_COUNT) {
+                uint8_t bank_base = (uint8_t)((pool_cur >> 3) << 3);
+                uint8_t pid = (uint8_t)(bank_base + (uint8_t)wi);
+                uint8_t u_idx = (uint8_t)(pid - SOUND_POOL_COUNT);
+                if (btn_held & (1u << H1_BTN_REC)) {
+                    uint8_t *zp = (uint8_t *)&upresets.slot[u_idx];
+                    uint32_t zi;
+                    char cb[16];
+                    rec_down = 4;
+                    up_hold_wi = -1; up_hold_fired = 0u;
+                    pool_cur = pid;
+                    pool_arm_pid = 0xFFu;
+                    for (zi = 0; zi < (uint32_t)sizeof(UserPreset); zi++) zp[zi] = 0u;
+                    h1_upresets_touch();
+                    cb[0] = 'C'; cb[1] = 'L'; cb[2] = 'E'; cb[3] = 'A'; cb[4] = 'R';
+                    cb[5] = 'E'; cb[6] = 'D'; cb[7] = ' '; cb[8] = 'U';
+                    cb[9]  = (char)('0' + (u_idx + 1u) / 10u);
+                    cb[10] = (char)('0' + (u_idx + 1u) % 10u);
+                    cb[11] = '\0';
+                    h1_toast(cb);
+                    return 1;
+                }
+                up_hold_wi = (int8_t)wi;
+                up_hold_ms = ms;
+                up_hold_fired = 0u;
                 return 1;
             }
-            pool_arm_pid = 0xFFu;
+            /* 8-bank mask 0x38u (56u) preserves ALL 8 factory banks (KICKS..PADS, 0..63)! */
             {
-                SeqPat *ep = seq_edit_pat(uisq.pat);
-                seq_undo_push(uisq.pat);
-                loaded = apply_pool_preset(ep, uisq.trk, pid);
-                seq_commit_pat(uisq.pat);
+                uint8_t pid = (uint8_t)((pool_cur & 56u) + (uint8_t)wi);
+                const SeqTrack *tr_cur = &seq_live_pat(uisq.pat)->trk[uisq.trk];
+                int loaded, cross_type = (seq_inst_is_drum(sound_pool[pid].inst) != seq_inst_is_drum(tr_cur->inst));
+                pool_cur = pid;
+                if (cross_type && pool_arm_pid != pid &&
+                    !(sound_pool[pid].inst == MACH_JUNO && seq_juno_elsewhere(seq_live_pat(uisq.pat), uisq.trk) >= 0)) {   /* (refused below) */
+                    /* 2nd-tap confirmation before overwriting Synth with Drum (or vice versa)! */
+                    pool_arm_pid = pid;
+                    audition_pool_preset(pid, uisq.trk);
+                    h1_toast("TAP AGAIN: LOAD");
+                    return 1;
+                }
+                pool_arm_pid = 0xFFu;
+                {
+                    SeqPat *ep = seq_edit_pat(uisq.pat);
+                    seq_undo_push(uisq.pat);
+                    loaded = apply_pool_preset(ep, uisq.trk, pid);
+                    seq_commit_pat(uisq.pat);
+                }
+                audition_pool_preset(pid, uisq.trk);
+                if (loaded) h1_toast(sound_pool[pid].name);
             }
-            audition_pool_preset(pid, uisq.trk);
-            if (loaded) h1_toast(sound_pool[pid].name);
             return 1;
         }
         if (wi >= 8 && wi < 12) {
             /* 4 Quick Category Pairs on W9..W12: tap toggles Bank A <-> Bank B inside each pair! */
             static const char *const B_NM[8] = {"KICKS", "SNARE", "HATS", "PERC", "BASS", "LEADS", "CHORD", "PADS"};
             uint8_t pair = (uint8_t)((wi - 8) * 2);
-            uint8_t cur_b = (pool_cur >> 3) & 7u;
+            uint8_t cur_b = (uint8_t)(pool_cur >> 3);
             uint8_t next_b = (cur_b == pair) ? (uint8_t)(pair + 1u) : pair;
             pool_cur = (uint8_t)((next_b << 3) | (pool_cur & 7u));
             pool_arm_pid = 0xFFu;
+            up_hold_wi = -1; up_hold_fired = 0u;
             h1_toast(B_NM[next_b]);
             return 1;
         }
@@ -3118,7 +3409,7 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         master_flash_rmb_ms = seq_now_ms ? seq_now_ms : 1u;
         return 1;
     }
-    if (uisq.mode == UISQ_SONG && wi < (int)SQ_NSLOTS && !song_want) {
+    if (uisq.mode == UISQ_SONG && wi < (int)SQ_NSLOTS && !song_want && !song_save_prog) {
         if ((uint8_t)wi != song_slot) song_load_arm = -1;
         song_slot = (uint8_t)wi;
         song_hold = (int8_t)wi;
@@ -3302,12 +3593,22 @@ SMALL int ui_seq_encoder(int enc, int d)
         ep = seq_edit_pat(uisq.pat);
         tr = &ep->trk[uisq.trk];
         if (uisq.mode == UISQ_POOL) {
-            int np = ((int)pool_cur + d) % (int)SOUND_POOL_COUNT;
-            if (np < 0) np += (int)SOUND_POOL_COUNT;
+            int np = ((int)pool_cur + d) % (int)POOL_TOTAL;
+            if (np < 0) np += (int)POOL_TOTAL;
             pool_cur = (uint8_t)np;
-            apply_pool_preset(ep, uisq.trk, pool_cur);
-            seq_commit_pat(uisq.pat);
-            audition_pool_preset(pool_cur, uisq.trk);
+            pool_arm_pid = 0xFFu;
+            up_hold_wi = -1; up_hold_fired = 0u;
+            if (pool_cur < SOUND_POOL_COUNT) {
+                apply_pool_preset(ep, uisq.trk, pool_cur);
+                seq_commit_pat(uisq.pat);
+                audition_pool_preset(pool_cur, uisq.trk);
+            } else {
+                uint8_t u_idx = (uint8_t)(pool_cur - SOUND_POOL_COUNT);
+                if (upresets.slot[u_idx].valid && apply_user_preset(ep, uisq.trk, u_idx)) {
+                    seq_commit_pat(uisq.pat);
+                    audition_user_preset(uisq.trk);
+                }
+            }
             return 1;
         }
         if ((uisq.mode == UISQ_GRID && held_here()) ||
@@ -3419,13 +3720,25 @@ SMALL int ui_seq_encoder(int enc, int d)
         if (uisq.mode == UISQ_POOL) {
             ep = seq_edit_pat(uisq.pat);
             if (k == 0) {
-                pool_cur = (uint8_t)iclamp((int)pool_cur + d, 0, (int)SOUND_POOL_COUNT - 1);
-                apply_pool_preset(ep, uisq.trk, pool_cur);
-                seq_commit_pat(uisq.pat);
-                audition_pool_preset(pool_cur, uisq.trk);
+                pool_cur = (uint8_t)iclamp((int)pool_cur + d, 0, (int)POOL_TOTAL - 1);
+                pool_arm_pid = 0xFFu;
+                up_hold_wi = -1; up_hold_fired = 0u;
+                if (pool_cur < SOUND_POOL_COUNT) {
+                    apply_pool_preset(ep, uisq.trk, pool_cur);
+                    seq_commit_pat(uisq.pat);
+                    audition_pool_preset(pool_cur, uisq.trk);
+                } else {
+                    uint8_t u_idx = (uint8_t)(pool_cur - SOUND_POOL_COUNT);
+                    if (upresets.slot[u_idx].valid && apply_user_preset(ep, uisq.trk, u_idx)) {
+                        seq_commit_pat(uisq.pat);
+                        audition_user_preset(uisq.trk);
+                    }
+                }
             } else if (k == 1) {
-                int pg = iclamp((int)(pool_cur >> 3) + d, 0, 7);
+                int pg = iclamp((int)(pool_cur >> 3) + d, 0, (int)POOL_NBANKS - 1);
                 pool_cur = (uint8_t)(pg * 8 + (pool_cur & 7));
+                pool_arm_pid = 0xFFu;
+                up_hold_wi = -1; up_hold_fired = 0u;
             } else if (k == 2) {
                 ui_seq_step_track(d);
             } else {
@@ -3916,8 +4229,15 @@ SMALL int ui_seq_control(int enc, int *v, int *lo, int *hi, const char **name, c
                 else             { val = g->mutate_bars; b = 16; if (val) u_puts(u_puti(d, val), "B"); else tx = "OFF"; }
             }
         } else if (uisq.mode == UISQ_POOL) {
-            if (k == 0)      { val = pool_cur; b = SOUND_POOL_COUNT - 1; nm = "PRESET"; tx = sound_pool[pool_cur].name; }
-            else if (k == 1) { val = pool_cur >> 3; b = 7; nm = "BANK"; u_puti(d, val + 1); }
+            if (k == 0) {
+                val = pool_cur; b = (int)POOL_TOTAL - 1; nm = "PRESET";
+                if (pool_cur < SOUND_POOL_COUNT) tx = sound_pool[pool_cur].name;
+                else {
+                    const UserPreset *up = &upresets.slot[pool_cur - SOUND_POOL_COUNT];
+                    tx = up->valid ? up->name : "EMPTY";
+                }
+            }
+            else if (k == 1) { val = pool_cur >> 3; b = (int)POOL_NBANKS - 1; nm = "BANK"; u_puti(d, val + 1); }
             else if (k == 2) { val = uisq.trk + 1; a = 1; b = SQ_NTRK; nm = "TRACK"; u_puti(u_puts(d, "T"), val); }
             else             { val = tr->level; b = 100; nm = "LEVEL"; u_puti(d, val); }
         } else if (uisq.mode == UISQ_CHAIN) {
@@ -3985,11 +4305,35 @@ SMALL void ui_seq_tick(uint32_t now_ms)
 {
     seq_now_ms = now_ms;
     live_roll_fire(now_ms);
+    if (up_aud_active && (uint32_t)(now_ms - up_aud_ms) >= 250u)
+        up_aud_stop();
     if (full_seen != seq_full_count()) { full_seen = seq_full_count(); h1_toast("STEPS FULL"); }
+    if (song_save_prog && now_ms < song_save_ms) song_save_ms = now_ms;
+    if (song_hold >= 0 && now_ms < song_hold_ms) song_hold_ms = now_ms;
+    if (up_hold_wi >= 0 && now_ms < up_hold_ms) up_hold_ms = now_ms;
+    if (uisq.mode != UISQ_POOL || away) {
+        up_hold_wi = -1;
+        up_hold_fired = 0u;
+    } else if (pool_cur >= SOUND_POOL_COUNT && up_hold_wi >= 0 && !up_hold_fired &&
+               (uint32_t)(now_ms - up_hold_ms) >= 1000u) {
+        uint8_t bank_base = (uint8_t)((pool_cur >> 3) << 3);
+        uint8_t u_idx = (uint8_t)(bank_base + (uint8_t)up_hold_wi - SOUND_POOL_COUNT);
+        up_hold_fired = 1u;
+        if (u_idx < H1_UPRESET_N)
+            save_user_preset(u_idx, uisq.trk);
+    }
     if (uisq.mode == UISQ_SONG && song_save_prog && (uint32_t)(now_ms - song_save_ms) >= 3000u) {
-        song_want = 1;
         song_save_prog = 0;
-        h1_toast(seq_playing() ? "SAVES AT STOP" : "SAVING SONG");
+        song_save_fired = 1;
+        song_load_arm = -1;
+        if (seq_playing()) {
+            song_want = 1;
+            h1_toast("SAVES AT STOP");
+        } else {
+            song_want = 3;
+            song_stop_ms = now_ms;
+            h1_toast("SAVING SONG");
+        }
     }
     if (uisq.mode == UISQ_SONG && song_hold >= 0 && !song_hold_done && (uint32_t)(now_ms - song_hold_ms) >= 1000u) {
         song_hold_done = 1;
@@ -4016,6 +4360,8 @@ SMALL void ui_seq_idle_tick(uint32_t now_ms)
     int t;
     seq_now_ms = now_ms;
     live_roll_fire(now_ms);
+    if (up_aud_active && (uint32_t)(now_ms - up_aud_ms) >= 250u)
+        up_aud_stop();
     if (ms_key && !ms_done && now_ms - ms_at >= SOLO_HOLD_MS) { ms_done = 1; solo_hold(ms_key - 1); }
     if (uisq.rec_mode == 2 && !armed && !seq_playing()) ui_seq_rec_stop();       /* STOP ends LIVE REC, whatever page is up */
     if (seq_playing()) {
@@ -4268,7 +4614,11 @@ SMALL static uint32_t page_leds_hi(void)
     if (uisq.mode == UISQ_MASTER)
         return seq_chain_live()->rumble > 0u ? (1u << SQ_WKEY[0]) : 0u;
     if (uisq.mode == UISQ_POOL) {
-        uint32_t pm = (1u << SQ_WKEY[pool_cur & 7u]) | (1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)]) | (1u << BK_KEY[8]);
+        uint8_t pg = (uint8_t)(pool_cur >> 3);
+        uint32_t pm = (1u << SQ_WKEY[pool_cur & 7u]) | (1u << BK_KEY[8]);
+        if (pg < 8u) pm |= 1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)];
+        else if (pg == 8u) pm |= 1u << BK_KEY[9];
+        else pm |= 1u << BK_KEY[10];
         for (i = 0; i < 4; i++)
             if (pool_aud_held >> i & 1u) pm |= 1u << SQ_WKEY[12 + i];
         return pm;
@@ -4311,7 +4661,14 @@ SMALL static uint32_t page_leds(void)
     if (uisq.mode == UISQ_SONG)  return 1u << SQ_WKEY[song_slot < SQ_NSLOTS ? song_slot : 0];
     if (uisq.mode == UISQ_SIDE) return 1u << SQ_WKEY[0] | 1u << SQ_WKEY[1];     /* the page's switches, over the dim steps */
     if (uisq.mode == UISQ_MASTER) return 1u << SQ_WKEY[0];
-    if (uisq.mode == UISQ_POOL)  return (1u << SQ_WKEY[pool_cur & 7u]) | (1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)]) | (1u << BK_KEY[8]);
+    if (uisq.mode == UISQ_POOL) {
+        uint8_t pg = (uint8_t)(pool_cur >> 3);
+        uint32_t pm = (1u << SQ_WKEY[pool_cur & 7u]) | (1u << BK_KEY[8]);
+        if (pg < 8u) pm |= 1u << SQ_WKEY[8u + ((pool_cur >> 4) & 3u)];
+        else if (pg == 8u) pm |= 1u << BK_KEY[9];
+        else pm |= 1u << BK_KEY[10];
+        return pm;
+    }
     for (i = 0; i < 16; i++) {
         const SeqStep *stp = seq_step_get(pat, uisq.trk, (uint8_t)(uisq.page * 16u + (uint8_t)i));
         if (stp && (stp->flags & SQF_NOTE))
@@ -4343,8 +4700,9 @@ SMALL static uint32_t page_leds_mid(void)
         return m & ~ui_seq_key_leds();
     }
     if (uisq.mode == UISQ_POOL) {
-        /* Unmistakable LED contrast: W1..W8 + W9..W12 solid DIM (active in HI); W13..W16 DARK at rest! */
+        /* Unmistakable LED contrast: W1..W8 + W9..W12 + BK10/BK11 (USER 1/2) solid DIM (active in HI); W13..W16 DARK at rest! */
         for (i = 0; i < 12; i++) m |= 1u << SQ_WKEY[i];
+        m |= (1u << BK_KEY[9]) | (1u << BK_KEY[10]);
         return m & ~(ui_seq_key_leds() | ui_seq_key_leds_hi());
     }
     if (uisq.mode != UISQ_GRID) return 0u;

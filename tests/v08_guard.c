@@ -256,9 +256,11 @@ int main(void)
           had += voices[i].stage && voices[i].stage != 4 && voices[i].gate && PART_INST(voices[i].part) == MACH_JUNO && voices[i].note == N[k];
       printf("  a chord of 4 into %d sounding notes: %d of it sound\n", full, had);
       CHECK(had == 4, "every voice taken: a chord's own keys don't take each other"); }
-    { double was = -1; int ok = h1_taper(0.0f) == 0.0f && fabs(h1_taper(1.0f) - 1.0) < 1e-3;
-      for (i = 1; i <= 100; i++) { double g = 20 * log10(h1_taper(i * 0.01f)); if (i > 3 && fabs(g - was - 0.4) > 0.02) ok = 0; was = g; }
-      CHECK(ok, "MASTER: 0.4 dB a click all the way, silent only at 0"); }
+    { double was = 0.0; int ok = h1_taper(0.0f) == 0.0f && fabs(h1_taper(1.0f) - 1.0) < 1e-6 &&
+          h1_taper(0.25f) >= 0.16f && h1_taper(0.25f) <= 0.20f &&
+          h1_taper(0.50f) >= 0.35f && h1_taper(0.50f) <= 0.45f;
+      for (i = 1; i <= 100; i++) { double g = h1_taper(i * 0.01f); if (g <= was) ok = 0; was = g; }
+      CHECK(ok, "MASTER: smooth monotonic perceptual taper, audible at 25%/50%, exact 0..1"); }
 #ifdef H1_FUZZ
     /* a slide never takes up a note that is being cut: silenced a moment before the slide, and back, it is struck anew */
     { extern int eng_test_cut(int i);

@@ -118,7 +118,7 @@ typedef struct InstParams {
 #define IP_CUT 0
 
 #define H1_MAGIC 0x31483148u     /* "H1H1" */
-#define H1_VERSION 28u
+#define H1_VERSION 29u
 
 /* Per-track MIDI routing mode (bits [6:5] of midi_cfg[t]) */
 enum {
@@ -256,6 +256,41 @@ typedef struct H1State {
 
 void h1_state_apply_ov(void);    /* applies st.trk_ov_mask onto Pattern A after song boot */
 void h1_state_touch(void);       /* marks State v12 dirty for auto-save */
+
+/* ---- persistent user sound presets (16 slots in OBJ_UPRESET flash) -------------------- */
+#define H1_UPRESET_MAGIC 0x31525355u /* "USR1" */
+#define H1_UPRESET_VER   1u
+#define UPF_VMODE_MASK   0x07u
+#define UPF_DRUM_BUS     (1u << 3)
+#define UPF_CHORUS       (1u << 4)
+#define UPF_HAS_CHORUS   (1u << 5)
+
+typedef struct UserPreset {
+    uint8_t    valid;            /* 0 = empty, 1 = occupied */
+    uint8_t    inst;             /* 0..NINST-1 */
+    uint8_t    algo;             /* 0..NALGOS(inst)-1 */
+    uint8_t    flags;            /* UPF_* (vmode, drum_bus, chorus send) */
+    TrackStrip strip;            /* 17 B: src[4], flt[4], amp[4], lfo[4], lfo_mode */
+    uint8_t    rev_send;         /* 0..100 */
+    uint8_t    del_send;         /* 0..100 */
+    uint8_t    level;            /* 0..100 */
+    int8_t     pan;              /* -50..+50 */
+    char       name[12];         /* null-terminated label (<= 11 chars + '\0') */
+    uint8_t    pad[3];           /* explicit pad -> 40 B per slot, 4-byte aligned */
+} UserPreset;
+
+typedef struct UserPresetStore {
+    uint32_t   magic;
+    uint16_t   version;
+    uint16_t   reserved;
+    UserPreset slot[H1_UPRESET_N];
+} UserPresetStore;
+
+extern UserPresetStore upresets;
+void h1_upresets_init(void);
+void h1_upresets_clear_all(void);
+void h1_upresets_touch(void);
+void h1_upreset_set_name(char dst[12], int inst, int algo);
 
 #define KNOBS(inst, algo) (st.knob[inst][(uint32_t)(algo) < NALGO ? (uint32_t)(algo) : 0u])
 #define KNOBS_NOW(inst) KNOBS(inst, st.ip[inst].algo < NALGO ? st.ip[inst].algo : 0u)

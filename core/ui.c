@@ -376,7 +376,9 @@ SMALL static void toast(const char *a, int num, int has_num, const char *b)
     if (has_num) d = put_i(d, num);
     if (b) put_s(d, b);
     toast_t = 0.0f;
-    toast_dur = (toast_s[0] == 'M' && toast_s[1] == 'O' && toast_s[2] == 'T') ? 2.05f : 1.25f;
+    toast_dur = ((toast_s[0] == 'M' && toast_s[1] == 'O' && toast_s[2] == 'T') ||
+                 (toast_s[0] == 'S' && toast_s[1] == 'O' && toast_s[2] == 'N' && toast_s[3] == 'G'))
+                ? 2.05f : 1.25f;
     ui_input_dirty = 1u;
 }
 
@@ -990,6 +992,7 @@ static APART void do_reset(int mode)
         for (i = 0; i < NOPT; i++) opt[i] = i == OPT_TRANS ? TRANS_MID : i == OPT_FX ? 1 : 0;
         opt_pack();
         seq_init();
+        h1_upresets_clear_all();
         ui_seq_init();
         ui_trk_oct_pat(0);                       /* (after seq_init: it looks at T5's machine) */
         rvb_defaults();
@@ -1275,7 +1278,11 @@ SMALL void h1_toast(const char *text)
     while (i > 0 && toast_s[i - 1] == ' ') i--;
     toast_s[i] = 0;
     toast_t = 0.0f;
-    toast_dur = (toast_s[0] == 'M' && toast_s[1] == 'O' && toast_s[2] == 'T') ? 2.05f : 1.25f;
+    toast_dur = ((toast_s[0] == 'M' && toast_s[1] == 'O' && toast_s[2] == 'T') ||
+                 (toast_s[0] == 'S' && toast_s[1] == 'O' && toast_s[2] == 'N' && toast_s[3] == 'G') ||
+                 (toast_s[0] == 'S' && toast_s[1] == 'A' && toast_s[2] == 'V' && toast_s[3] == 'E' && toast_s[4] == 'D' && toast_s[5] == ' ' && toast_s[6] == 'U') ||
+                 (toast_s[0] == 'C' && toast_s[1] == 'L' && toast_s[2] == 'E' && toast_s[3] == 'A' && toast_s[4] == 'R' && toast_s[5] == 'E' && toast_s[6] == 'D' && toast_s[7] == ' ' && toast_s[8] == 'U'))
+                ? 2.05f : 1.25f;
     ui_input_dirty = 1u;
 }
 
@@ -1940,16 +1947,9 @@ static SMALL void draw_page(void)
         g_text(px + 18.0f, 8.0f, sub_nm, 10.5f, 1.5f, 0.0f, 1);
         g_mode(G_MAX);
     }
-    if (ui_seq_rec() >= 2) {
-        if (ui_seq_motion_rec()) {
-            g_disc(116.0f, 12.0f, 3.4f, 1.0f);
-            ctx_maxw = 106.0f;
-        } else {
-            f32 nm_x = 115.0f;
-            g_ring(108.5f, 12.2f, 3.1f, 1.15f, 1.0f);
-            g_text(nm_x, 8.8f, "NO MOT", 6.8f, 1.05f, 0.92f, 0);
-            ctx_maxw = maxf(48.0f, 234.0f - (nm_x + g_text_w("NO MOT", 6.8f) + 6.0f));
-        }
+    if (ui_seq_rec() >= 2 && ui_seq_motion_rec()) {
+        g_disc(116.0f, 12.0f, 3.4f, 1.0f);
+        ctx_maxw = 106.0f;
     }
     if (page == PG_MIDI && (ui_ble_passkey >= 0 || midi_sub == 2u)) {
         f32 bw, sz;
@@ -2310,7 +2310,6 @@ SMALL void ui_frame(uint32_t now_ms)
     }
     toast_t += dt;
     ui_oled_tick_pulse(dt);
-    if (ui_seq_saving()) toast_t = 0.0f;
     vol_t += dt;
     ring_t += dt;
     ring_up += dt;
@@ -2325,18 +2324,8 @@ SMALL void ui_frame(uint32_t now_ms)
         if (!ui_seq_saving()) draw_toast();
     } else if (page == PG_HOME) {
         ui_draw_oled_dashboard(&vis, st.active_trk, st.chromatic);
-        if (ui_seq_rec() >= 2) {
-            if (ui_seq_motion_rec()) {
-                g_disc(126.0f, 12.0f, 3.4f, 1.0f);
-            } else {
-                g_ring(126.0f, 12.0f, 3.4f, 1.2f, 1.0f);
-                g_mode(G_PAINT);
-                g_rect(180.0f, 159.0f, 52.0f, 13.0f, 0.0f);
-                g_mode(G_MAX);
-                g_line(180.0f, 159.0f, 232.0f, 159.0f, 1.0f, 0.55f);
-                g_line(180.0f, 159.0f, 180.0f, 172.0f, 1.0f, 0.55f);
-                g_text(206.0f, 161.5f, "NO MOT", 7.5f, 1.15f, 0.92f, 1);
-            }
+        if (ui_seq_rec() >= 2 && ui_seq_motion_rec()) {
+            g_disc(126.0f, 12.0f, 3.4f, 1.0f);
         }
         draw_toast();
     } else {

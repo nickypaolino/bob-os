@@ -575,7 +575,7 @@ static void test_sound_locks(void)
     }
     CHECK(hfm4  == 0xfb1b41838ca26829ull, "FM-4BOB 16-preset lock (100%% bit-exact vs eeefc13): got %016llx", (unsigned long long)hfm4);
     CHECK(hjuno == 0x2a95b213d918573dull, "JUNO 4-preset lock (Build C5 float VCA/HPF/BBD 6a fix): got %016llx", (unsigned long long)hjuno);
-    CHECK(hrav  == 0xbe9296d6996c9f5cull, "Ravel 5-drum (Build C5 SHELL 40/0/50/60 + modal headroom): got %016llx", (unsigned long long)hrav);
+    CHECK(hrav  == 0x82aff3c486baf9faull, "Ravel 5-drum (Build C6 SHELL 40/0/50/60 + modal norm): got %016llx", (unsigned long long)hrav);
 }
 
 static void test_v25_state_migration(void)

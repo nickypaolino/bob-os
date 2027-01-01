@@ -156,7 +156,7 @@ static int ren8(void *vst, const DrumHit *h, f32 *out, int n)
             int32_t mh = (int32_t)(0.30f * ds * SR);
             float ms = 4.0f / (0.70f * ds * SR);
             if (st->u.hat.lin_hold > mh) st->u.hat.lin_hold = mh;
-            if (st->u.hat.lin_step < ms) {
+            if (st->u.hat.lin_step != ms) {
                 if (st->u.hat.ramp) {
                     st->u.hat.lin_base = st->u.hat.lin_level;
                     st->u.hat.lin_n = 0;
@@ -241,6 +241,7 @@ __attribute__((noinline)) SMALL H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int t
 {
     const d8_shp_t *p = (const d8_shp_t *)(const void *)d->shp;
     const int soft = (d->h.flags & DRF_SOFTDRV) != 0u;
+    const int hat_drv = (d->h.src == DRS_SLP || d->h.src == DRS_X808) && (d->h.sub == 4u || d->h.sub == 5u);
     const f32 inv_n = n > 0 ? (1.0f / (f32)n) : 0.0f;
     f32 dr = clampf(d->drv_prev, 0.0f, 1.0f);
     const f32 dr1 = clampf(d->h.drive, 0.0f, 1.0f);
@@ -264,8 +265,8 @@ __attribute__((noinline)) SMALL H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int t
         /* C1 smoothstep zero-origin wet envelope over DRIVE 0..8: exact identity y==x at drv=0 for all 7 types */
         f32 wu = minf(dr_c * 12.5f, 1.0f);
         f32 w = wu * wu * (3.0f - 2.0f * wu);
-        /* Smooth quadratic level gate: ~0.0 dB on quiet decaying tails (|x| < 0.08), full punch on body/attack */
-        f32 gu = minf(a * (soft ? 2.4f : 4.2f), 1.0f);
+        /* Smooth quadratic level gate: zero noise-floor fizz on tails, full body/attack drive on hats & drums */
+        f32 gu = minf(a * (soft ? 2.4f : (hat_drv ? 8.5f : 4.2f)), 1.0f);
         f32 lvl = gu * gu * w;
         int k;
         switch (type) {
@@ -281,11 +282,14 @@ __attribute__((noinline)) SMALL H1_RAM_DSP void dr_shape_apply(DrumTrk *d, int t
             if (v < -1.0f) v = -1.0f;
             y = x + (v * mk - x) * lvl;
             break;
-        case 2:
-            u = x * pk + 0.08f * pk * x * x;
-            v = (0.35f * x + 0.8775f * (u / (1.0f + absf(u)))) * mk;
+        case 2: {
+            f32 spk = hat_drv ? (1.0f + pdrv * (1.35f + 1.25f * dr_c)) : pk;
+            f32 smk = hat_drv ? (mk * (1.0f + 1.05f * dr_c)) : mk;
+            u = x * spk + (hat_drv ? 0.10f : 0.08f) * spk * x * x;
+            v = ((hat_drv ? 0.28f : 0.35f) * x + (hat_drv ? 0.96f : 0.8775f) * (u / (1.0f + absf(u)))) * smk;
             y = x + (v - x) * lvl;
             break;
+        }
         case 3: {
             f32 bm = clampf((pk - 0.85f) * (1.0f / 1.15f), 0.0f, 1.0f);
             u = x * (pk * 2.5f) + 0.22f;
