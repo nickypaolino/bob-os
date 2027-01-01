@@ -353,46 +353,59 @@ static void test_s2_juno_takeover_and_taper(void)
         tap_key(BK[7]); /* Select T8 JUNO on HOME */
         seq_play(1);
 
-        /* Let SEQ ring for ~100 ms so T8 SEQ voices are active */
+        /* 2a. Already-sounding SEQ note (>25 ms, different pitch) + 1..2 live keys:
+         * MUST share Juno's 4 voices polyphonically (0 V_SEQ voices stolen when free voices exist!) */
         for (blk = 0; blk < 140; blk++) h1_render(b, CTRL);
-
-        /* Live strike on T8: MUST cancel ringing SEQ voices on T8 and block simultaneous SEQ notes during 120 ms window! */
         h1_key(WKEY[4], 1);
-        for (blk = 0; blk < 80; blk++) { /* ~58 ms (strictly inside 120 ms takeover window) */
-            int j;
-            uint32_t slot_mask = 0u;
-            h1_render(b, CTRL);
-            if (blk >= 20) { /* after fast-fade completes */
-                for (j = 0; j < NVOICE; j++) {
-                    const Voice *v = &voices[j];
-                    if (!v->stage || PART_INST(v->part) != MACH_JUNO) continue;
-                    if (v->seq && v->gate) seq_after_live++;
-                    if (!v->seq && v->gate) live_found++;
-                    if (v->u[0] < 32u) {
-                        uint32_t bit = 1u << v->u[0];
-                        if (slot_mask & bit) slot_collisions++;
-                        slot_mask |= bit;
-                    }
-                }
-            }
-        }
-        CHECK(live_found > 0 && seq_after_live == 0 && slot_collisions == 0,
-              "S2: JUNO live strike cancels ringing SEQ notes w/ 0 slot collisions (live=%d seq_held=%d col=%d)",
-              live_found, seq_after_live, slot_collisions);
-
-        /* Hold live key past 120 ms takeover window (~350 ms total): SEQ should now polyphonically share! */
-        for (blk = 0; blk < 450; blk++) {
-            int j, has_live = 0, has_seq = 0;
+        for (blk = 0; blk < 80; blk++) {
+            int j, has_live = 0, has_seq = 0, j_act = 0;
+            uint32_t idx_mask = 0u;
             h1_render(b, CTRL);
             for (j = 0; j < NVOICE; j++) {
                 const Voice *v = &voices[j];
                 if (!v->stage || PART_INST(v->part) != MACH_JUNO) continue;
+                if (v->gate && v->stage != 4) j_act++;
                 if (v->seq && v->gate) has_seq = 1;
-                if (!v->seq && v->gate) has_live = 1;
+                if (!v->seq && v->gate) { has_live = 1; live_found++; }
+                if (idx_mask & (1u << v->idx)) slot_collisions++;
+                idx_mask |= (1u << v->idx);
             }
+            if (j_act > 4) slot_collisions++;
             if (has_live && has_seq) poly_both++;
         }
-        CHECK(poly_both > 0, "S2: JUNO shares polyphonically with SEQ once past 120 ms hold window (poly_blks=%d)", poly_both);
+        CHECK(live_found > 0 && poly_both > 0 && slot_collisions == 0,
+              "S2: JUNO 1 live key shares polyphonically with ringing SEQ w/ 0 collisions (live=%d poly=%d col=%d)",
+              live_found, poly_both, slot_collisions);
+        h1_key(WKEY[4], 0);
+        for (blk = 0; blk < 60; blk++) h1_render(b, CTRL);
+
+        /* 2b. Simultaneous strike (live key right as SEQ step fires, within +-25 ms):
+         * MUST cleanly take over the colliding SEQ note with 0 slot collisions! */
+        seq_play(0);
+        for (blk = 0; blk < 20; blk++) h1_render(b, CTRL);
+        seq_play(1);
+        for (blk = 0; blk < 12; blk++) h1_render(b, CTRL); /* ~8.7 ms after step 0 fired (< 25 ms!) */
+        h1_key(WKEY[4], 1);
+        for (blk = 0; blk < 24; blk++) { /* inside 25 ms window */
+            int j;
+            h1_render(b, CTRL);
+            if (blk >= 12) { /* after fast-fade */
+                int j_act = 0;
+                uint32_t idx_mask = 0u;
+                for (j = 0; j < NVOICE; j++) {
+                    const Voice *v = &voices[j];
+                    if (!v->stage || PART_INST(v->part) != MACH_JUNO) continue;
+                    if (v->gate && v->stage != 4) j_act++;
+                    if (v->seq && v->gate) seq_after_live++;
+                    if (idx_mask & (1u << v->idx)) slot_collisions++;
+                    idx_mask |= (1u << v->idx);
+                }
+                if (j_act > 4) slot_collisions++;
+            }
+        }
+        CHECK(seq_after_live == 0 && slot_collisions == 0,
+              "S2: JUNO simultaneous strike (+-25 ms) cancels colliding SEQ note w/ 0 collisions (seq_held=%d col=%d)",
+              seq_after_live, slot_collisions);
 
         /* Release live key and verify SEQ cleanly resumes firing T8 notes */
         h1_key(WKEY[4], 0);
@@ -617,7 +630,7 @@ static void test_s3_ui_fixes(void)
             h1_key(WKEY[1], 0);
             step_ms(48);
         }
-        CHECK(strcmp(h1_toast_now(), "SONG LOADED") == 0,
+        CHECK(strcmp(h1_toast_now(), "LOADED SONG 2") == 0,
               "S3: SLOT 2 reloads cleanly (toast='%s')", h1_toast_now());
         {
             const SeqPat *lp = seq_live_pat(0);

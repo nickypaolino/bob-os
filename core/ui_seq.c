@@ -165,9 +165,9 @@ static int8_t   chain_add_key = -1, song_hold = -1;
 static uint8_t  chain_add_done, song_hold_done;
 static uint32_t chain_add_ms, song_hold_ms, song_stop_ms;
 static f32      chain_add_frac, song_hold_frac;
-static uint8_t  song_slot, song_full, song_want, song_ask, song_save_prog, song_save_fired;
+static uint8_t  song_slot, song_full, song_want, song_ask, song_save_prog, song_save_fired, song_hold_need2;
 static int8_t   song_load_arm = -1;
-static uint32_t song_save_ms;
+static uint32_t song_save_ms, song_load_arm_ms;
 static uint8_t  ctl_no_accel;
 static uint16_t held_keys, held_fresh, held_used;
 static uint8_t  full_seen;                       /* seq_full_count as last told */
@@ -2268,6 +2268,22 @@ static void draw_song(const UiSeqView *v)
         draw_tab_msg(seq_playing() ? "SAVES AT STOP" : "SAVING SONG");
         draw_box(16.0f, 156.0f, 208.0f, 14.0f, 1.2f, 0.90f);
         g_rect(18.0f, 158.0f, 204.0f, 10.0f, 1.0f);
+    } else if (song_hold >= 0 && !song_hold_done && ((song_full >> song_slot) & 1u)) {
+        uint32_t need_ms = song_hold_need2 ? 2000u : 1000u;
+        uint32_t el = (seq_now_ms >= song_hold_ms) ? (seq_now_ms - song_hold_ms) : 0u;
+        f32 frac = clampf((f32)el * (song_hold_need2 ? (1.0f / 2000.0f) : (1.0f / 1000.0f)), 0.0f, 1.0f);
+        int rem = (int)(need_ms / 1000u) - (int)(el / 1000u);
+        char hm[28], *hp;
+        if (rem < 1) rem = 1;
+        hp = u_puts(hm, song_hold_need2 ? "UNSAVED LOAD S" : "LOAD SONG ");
+        hp = u_puti(hp, (int)song_slot + 1);
+        hp = u_puts(hp, " ");
+        hp = u_puti(hp, rem);
+        u_puts(hp, "S");
+        draw_tab_msg(hm);
+        draw_box(16.0f, 156.0f, 208.0f, 14.0f, 1.2f, 0.90f);
+        if (frac > 0.005f)
+            g_rect(18.0f, 158.0f, maxf(3.0f, 204.0f * frac), 10.0f, 1.0f);
     } else {
         g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
     }
@@ -2363,7 +2379,8 @@ SMALL void ui_seq_init(void)
     eng_live_roll_set(-1, roll_rate, roll_curve);
     clip_valid = 0;
     chain_add_key = song_hold = -1;
-    song_want = song_ask = song_save_prog = song_save_fired = 0;
+    song_want = song_ask = song_save_prog = song_save_fired = song_hold_need2 = 0;
+    song_load_arm = -1;
     fx_sync_pat = 0xFFu;
     fx_base_valid = fx_save_undo = fx_save_had = 0;
     for (i = 0; i < SQ_NHELD; i++) sq_held[i].key = 0;
@@ -2876,7 +2893,7 @@ static void step_lost(int wi)
     held_keys &= (uint16_t)~(1u << wi);
     if (!held_keys) { pool_lock_arm = 0; retrig_edit = 0; unlock_latch_reset(); }
 }
-static void song_lost(int wi) { if (wi >= 0 && song_hold == wi) { song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f; } }
+static void song_lost(int wi) { if (wi >= 0 && song_hold == wi) { song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f; song_hold_need2 = 0; } }
 SMALL void ui_seq_key_lost(int key)
 {
     int wi = white_idx(key), bi = black_idx(key);
@@ -3308,7 +3325,13 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (!down && wi >= 0 && uisq.mode == UISQ_SONG && song_hold == wi) {
-        song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f;
+        if (!song_hold_done && song_hold_need2 && ((song_full >> song_slot) & 1u) &&
+            (uint32_t)(ms - song_hold_ms) >= 1000u) {
+            song_load_arm = (int8_t)song_slot;
+            song_load_arm_ms = ms;
+            h1_toast("UNSAVED - HOLD AGAIN");
+        }
+        song_hold = -1; song_hold_done = 0; song_hold_frac = 0.0f; song_hold_need2 = 0;
         return 1;
     }
     if (!down || wi < 0) return 1;
@@ -3410,11 +3433,15 @@ SMALL int ui_seq_key(int key, int down, uint32_t btn_held, uint32_t ms)
         return 1;
     }
     if (uisq.mode == UISQ_SONG && wi < (int)SQ_NSLOTS && !song_want && !song_save_prog) {
+        song_look();
         if ((uint8_t)wi != song_slot) song_load_arm = -1;
+        if (song_load_arm >= 0 && (uint32_t)(ms - song_load_arm_ms) >= 4000u) song_load_arm = -1;
         song_slot = (uint8_t)wi;
         song_hold = (int8_t)wi;
         song_hold_ms = ms;
         song_hold_done = 0;
+        song_hold_frac = 0.0f;
+        song_hold_need2 = (uint8_t)(seq_song_dirty() && song_load_arm != (int8_t)song_slot);
         return 1;
     }
 
@@ -4335,19 +4362,38 @@ SMALL void ui_seq_tick(uint32_t now_ms)
             h1_toast("SAVING SONG");
         }
     }
-    if (uisq.mode == UISQ_SONG && song_hold >= 0 && !song_hold_done && (uint32_t)(now_ms - song_hold_ms) >= 1000u) {
-        song_hold_done = 1;
-        /* V07 Veto Wall: 2-step song_dirty guard prevents accidental loss of unsaved work! */
-        if (seq_song_dirty() && song_load_arm != (int8_t)song_slot) {
-            song_load_arm = (int8_t)song_slot;
-            h1_toast("UNSAVED - HOLD AGAIN");
-        } else {
-            song_load_arm = -1;
-            if (seq_song_load(song_slot) == 0) {
-                ui_trk_oct_pat(uisq.pat);
-                h1_toast("SONG LOADED");
-            } else {
+    if (song_load_arm >= 0 && song_hold < 0 && (uint32_t)(now_ms - song_load_arm_ms) >= 4000u)
+        song_load_arm = -1;
+    if (uisq.mode == UISQ_SONG && song_hold >= 0 && !song_hold_done) {
+        uint32_t el = (uint32_t)(now_ms - song_hold_ms);
+        if (!((song_full >> song_slot) & 1u)) {
+            song_hold_frac = 0.0f;
+            if (el >= 1000u) {
+                song_hold_done = 1;
+                song_load_arm = -1;
+                song_hold_need2 = 0;
                 h1_toast("EMPTY SLOT");
+            }
+        } else {
+            uint32_t need_ms = song_hold_need2 ? 2000u : 1000u;
+            song_hold_frac = clampf((f32)el * (song_hold_need2 ? (1.0f / 2000.0f) : (1.0f / 1000.0f)), 0.0f, 1.0f);
+            if (el >= need_ms) {
+                song_hold_done = 1;
+                song_load_arm = -1;
+                song_hold_need2 = 0;
+                if (seq_playing()) {
+                    seq_play(0);
+                    ui_seq_rec_stop();
+                }
+                if (seq_song_load(song_slot) == 0) {
+                    char lm[16], *lp = u_puts(lm, "LOADED SONG ");
+                    u_puti(lp, (int)song_slot + 1);
+                    ui_trk_oct_pat(uisq.pat);
+                    song_look();
+                    h1_toast(lm);
+                } else {
+                    h1_toast("EMPTY SLOT");
+                }
             }
         }
     }

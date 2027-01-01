@@ -1280,6 +1280,7 @@ SMALL void h1_toast(const char *text)
     toast_t = 0.0f;
     toast_dur = ((toast_s[0] == 'M' && toast_s[1] == 'O' && toast_s[2] == 'T') ||
                  (toast_s[0] == 'S' && toast_s[1] == 'O' && toast_s[2] == 'N' && toast_s[3] == 'G') ||
+                 (toast_s[0] == 'L' && toast_s[1] == 'O' && toast_s[2] == 'A' && toast_s[3] == 'D' && toast_s[4] == 'E' && toast_s[5] == 'D') ||
                  (toast_s[0] == 'S' && toast_s[1] == 'A' && toast_s[2] == 'V' && toast_s[3] == 'E' && toast_s[4] == 'D' && toast_s[5] == ' ' && toast_s[6] == 'U') ||
                  (toast_s[0] == 'C' && toast_s[1] == 'L' && toast_s[2] == 'E' && toast_s[3] == 'A' && toast_s[4] == 'R' && toast_s[5] == 'E' && toast_s[6] == 'D' && toast_s[7] == ' ' && toast_s[8] == 'U'))
                 ? 2.05f : 1.25f;

@@ -22,10 +22,12 @@ turn K1 1
 wait 3000
 expect store_writes 1
 
-# Editing a real H1State knob (HOME K1) writes OBJ_STATE exactly once after settle
+# Editing a real H1State knob (HOME K1) debounces 5 s of edit quiet before writing OBJ_STATE once
 tap HOME
 turn K1 5
 wait 2500
+expect store_writes 1
+wait 3000
 expect store_writes 2
 
 # Pressing SAVE again with no further edits skips Flash write

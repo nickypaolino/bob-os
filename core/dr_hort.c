@@ -145,12 +145,12 @@ static f32 hith(void *vst, const DrumHit *h)
         if (t->v[k].age < v->age) v = &t->v[k];
     }
     if (h->a->sub == 9u) {
-        /* Smoothly fade the still-ringing sibling OHTRX voice (~25 ms) so rapid long-decay hits never stack/clip */
+        /* Tightly fade still-ringing sibling OHTRX voice (~2.3 ms tau -> silent in ~19 ms, zero stacked wash/peak) */
         dvoice_t *oth = (v == &t->v[0]) ? &t->v[1] : &t->v[0];
         if (oth->active) {
             oth->ms.tm.nh = 0u;
             oth->ms.tm.dt = 0u;
-            if (oth->ms.tm.d < 3897429u) oth->ms.tm.d = 3897429u;
+            if (oth->ms.tm.d < 42000000u) oth->ms.tm.d = 42000000u;
         }
     }
     if (v->active) t->dtail += v->last;
@@ -172,7 +172,7 @@ static H1_RAM_DSP int renh(void *vst, const DrumHit *h, f32 *out, int n)   /* (t
     for (k = 0; k < m->nv; k++)
         if (t->v[k].active) { m->render(t, &t->v[k], b, (uint32_t)n); on = 1; }
     if (t->dtail) {
-        int sh = (h->sub == 8u || h->sub == 9u || h->sub == 16u) ? 5 : 4;
+        int sh = (h->sub == 8u || h->sub == 9u) ? 2 : (h->sub == 16u) ? 5 : 4;
         for (i = 0; i < n && t->dtail; i++) {
             int32_t d = t->dtail >> sh;
             b[i] += t->dtail;

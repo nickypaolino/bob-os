@@ -108,6 +108,7 @@ static uint8_t pf_ask;
 
 /* ---- the panel ------------------------------------------------------------------------------ */
 static uint32_t keys_was, btn_was;
+static uint32_t last_edit_ms;
 
 /* MIDI in (USB and the TRS jack): read here, in the main loop, because the core's event queue has one
  * writer and the panel is it */
@@ -118,8 +119,10 @@ static void midi_in(void)
     while (plat_midi_in(&pkt, &port)) {
         if (((pkt >> 8) & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
             pf_ask = 1;                                     /* (see "how long things take") */
-        else
+        else {
+            last_edit_ms = plat_ms();
             h1_midi((uint8_t)(pkt >> 8), (uint8_t)(pkt >> 16), (uint8_t)(pkt >> 24));
+        }
     }
 }
 
@@ -170,17 +173,26 @@ _Static_assert(EN_SELECT == H1_ENC_SELECT && EN_ALGO == H1_ENC_ALGO && EN_PRESET
 static void input(void)
 {
     uint32_t keys = plat_keys(), btn = plat_buttons(), k;
+    int act = 0;
     for (k = 0; k < NKEYS; k++)
-        if ((keys ^ keys_was) >> k & 1u)
+        if ((keys ^ keys_was) >> k & 1u) {
+            act = 1;
             h1_key((int)k, (int)(keys >> k & 1u));
+        }
     for (k = 0; k < NB; k++)
-        if ((btn ^ btn_was) >> k & 1u)
-            h1_button((int)k, (int)(btn >> k & 1u));       /* B_* and H1_BTN_* are the same order */
+        if ((btn ^ btn_was) >> k & 1u) {
+            act = 1;
+            h1_button((int)k, (int)(btn >> k & 1u));        /* B_* and H1_BTN_* are the same order */
+        }
     for (k = 0; k < NE; k++) {
         int32_t d = plat_enc((int)k);                       /* EN_* and H1_ENC_* too */
-        if (d)
+        if (d) {
+            act = 1;
             h1_encoder((int)k, (int)d);
+        }
     }
+    if (act)
+        last_edit_ms = plat_ms();
     keys_was = keys;
     btn_was = btn;
     midi_in();
@@ -294,8 +306,11 @@ static uint32_t state_fnv1a(const void *p, uint32_t n)
 }
 static uint32_t last_saved_hash;
 static uint8_t  last_saved_ok;
+static uint32_t seen_dirty_hash;
+static uint8_t  seen_dirty_ok;
 static uint32_t last_upreset_hash;
 static uint8_t  last_upreset_ok;
+#define APP_AUTOSAVE_QUIET_MS 5000u
 
 #ifndef PLAT_HOST
 static uint32_t fnv1a_str(uint32_t h, const char *s)
@@ -352,6 +367,9 @@ void app_init(void)
     int n;
     last_saved_hash = 0u;
     last_saved_ok = 0u;
+    seen_dirty_hash = 0u;
+    seen_dirty_ok = 0u;
+    last_edit_ms = plat_ms();
     last_upreset_hash = 0u;
     last_upreset_ok = 0u;
     h1_init(44100);
@@ -829,23 +847,39 @@ void app_frame(void)
     /* (and not while an echo or a reverb still rings, either: the stall cuts its tail, #58. With no note
      * sounding for half a minute, a tail that never ends does not keep a change from being saved.) */
     h1_song_poll(h1_silent() && !h1_voices_active() && !h1_seq_playing());
-    if (!h1_state_dirty() || h1_voices_active() || h1_seq_playing())
+    if (!h1_state_dirty() || h1_voices_active() || h1_seq_playing()) {
         dirty_wait = 0;
-    else if (!dirty_wait) {
-        dirty_wait = 1;
-        dirty_ms = plat_ms();
-    }
-    if (dirty_wait && (h1_silent() || h1_state_asked() || plat_ms() - dirty_ms > 30000u)) {
+    } else {
         uint32_t size;
         const void *p = h1_state(&size);
         uint32_t h = state_fnv1a(p, size);
-        dirty_wait = 0;
         if (last_saved_ok && h == last_saved_hash) {
+            dirty_wait = 0;
+            seen_dirty_ok = 0u;
             h1_state_saved();
-        } else if (plat_store_save(OBJ_STATE, p, size) == 0) {
-            last_saved_hash = h;
-            last_saved_ok = 1u;
-            h1_state_saved();
+        } else {
+            uint32_t now_ms = plat_ms();
+            if (!seen_dirty_ok || h != seen_dirty_hash) {
+                seen_dirty_hash = h;
+                seen_dirty_ok = 1u;
+                if ((uint32_t)(now_ms - last_edit_ms) > 1600u)
+                    last_edit_ms = now_ms;
+            }
+            if (!dirty_wait) {
+                dirty_wait = 1;
+                dirty_ms = now_ms;
+            }
+            /* Debounce background OBJ_STATE Flash erase until 5 s of edit/panel quiet (explicit SAVE saves at once) */
+            if ((h1_state_asked() || (uint32_t)(now_ms - last_edit_ms) >= APP_AUTOSAVE_QUIET_MS) &&
+                (h1_silent() || h1_state_asked() || (uint32_t)(now_ms - dirty_ms) > 30000u)) {
+                dirty_wait = 0;
+                seen_dirty_ok = 0u;
+                if (plat_store_save(OBJ_STATE, p, size) == 0) {
+                    last_saved_hash = h;
+                    last_saved_ok = 1u;
+                    h1_state_saved();
+                }
+            }
         }
     }
     if (!h1_upresets_dirty() || h1_voices_active() || h1_seq_playing())

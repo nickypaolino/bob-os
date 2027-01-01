@@ -349,8 +349,14 @@ H1_RAM_DSP void fx_echo_job(void)
                 ec_lp_r += (ec_hp_r - ec_lp_r) * ec_lp_a;
                 if (absf(ec_lp_l) < 1.0e-12f) ec_lp_l = 0.0f;
                 if (absf(ec_lp_r) < 1.0e-12f) ec_lp_r = 0.0f;
-                pL = ec_pack(tanh_fast((fL + ec_lp_r * ec_fb_s) * ec_drv) * ec_inv_drv);
-                pR = ec_pack(tanh_fast((ec_lp_l * ec_fb_s) * ec_drv) * ec_inv_drv);
+                /* Balanced stereo L -> R -> L -> R ping-pong: full-bodied L->R bounce so Right is never buried
+                 * -10..-15 dB below Left, with REP decay carried on R->L return (and clean 100% decay / 115% OSC). */
+                {
+                    f32 fb_lr = (ec_fb_s <= 1.0f) ? (0.90f + ec_fb_s * 0.06f) : (0.96f + (ec_fb_s - 1.0f) * 1.27f);
+                    f32 fb_rl = (ec_fb_s <= 1.0f) ? (ec_fb_s * 0.96f)         : (0.96f + (ec_fb_s - 1.0f) * 1.27f);
+                    pL = ec_pack(tanh_fast((fL + ec_lp_r * fb_rl) * ec_drv) * ec_inv_drv);
+                    pR = ec_pack(tanh_fast((ec_lp_l * fb_lr) * ec_drv) * ec_inv_drv);
+                }
                 echo_buf[wpH] = pL;
                 echo_buf[ECHO_H + wpH] = pR;
                 if ((pL | pR) != 0) ec_zeros = 0u;

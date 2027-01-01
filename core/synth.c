@@ -389,10 +389,10 @@ static APART int hand_drum(const Voice *v) { return TRK_OWN(PART_INST(v->part)) 
 static APART int juno_held(int i) { return PART_INST(voices[i].part) == MACH_JUNO && by_hand(&voices[i]); }
 /* Any note with a pitch that a hand holds (a JUNO's, a 303's during LIVE REC, a SAMPLER's wave): the pattern waits. Not DR_HAND */
 static APART int tune_held(int i) { return juno_held(i) || (!(voices[i].flags & VF_DRUM_BUS) && by_hand(&voices[i]) && !(voices[i].flags2 & VH_HAND)); }
-#define JUNO_LIVE_HOLD_BLKS 166u                 /* ~120 ms @ 44.1 kHz / CTRL=32 live-over-seq takeover window */
+#define JUNO_LIVE_HOLD_BLKS 35u                  /* ~25 ms @ 44.1 kHz / CTRL=32 simultaneous-strike collision window */
 static uint16_t juno_live_hold[NTRK];
-/* Recent (~120 ms) live strike owns a MACH_JUNO track over colliding sequencer triggers;
- * holding 1..3 keys past the window still allows non-colliding SEQ notes in remaining free Juno voices. */
+/* Simultaneous (~25 ms) live strike owns a MACH_JUNO track over colliding sequencer triggers;
+ * already-sounding SEQ notes (>25 ms, different pitch) keep ringing and share Juno's 4 voices! */
 static APART int juno_live_owns(int t)
 {
     return juno_live_hold[t] != 0u;
@@ -1057,13 +1057,15 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             if (juno) {                          /* 4 notes (fewer when time is short): the quietest released one goes, else the
                                                   * pattern's oldest, else a hand's; but a held one never for the pattern's */
                 int jt_n = 0, ja_n = 0, all, full = -juno_room(), best_h = 2, kept = 0;
-                /* Live takeover over sequencer on MACH_JUNO: fast-fade lingering SEQ voices on this track
-                 * while keeping live hand voices (chords & release tails) untouched. */
+                /* Simultaneous-strike / exact-pitch collision takeover on MACH_JUNO:
+                 * ONLY fast-fade a V_SEQ Juno voice if it collides on exact pitch OR triggered within ~25 ms;
+                 * already-sounding SEQ notes (>25 ms, different pitch) keep ringing and share Juno's 4 voices! */
                 if (hand) {
                     for (i = 0; i < NVOICE; i++)
                         if (&voices[i] != v && voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t &&
                             PART_INST(voices[i].part) == MACH_JUNO &&
-                            voices[i].seq == V_SEQ && !by_hand(&voices[i]) && !tune_held(i)) {
+                            voices[i].seq == V_SEQ && !by_hand(&voices[i]) && !tune_held(i) &&
+                            (voices[i].note == (uint8_t)note || voices[i].age <= 0.0255f)) {
                             voices[i].gate = 0;
                             voices[i].stage = 4;
                             sq_gate[i] = 0u;
@@ -1208,9 +1210,10 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             }
     }
 
-    /* a JUNO voice of this track & SAME patch goes on from where it is; a NEW patch, cut voice, or live takeover over SEQ starts fresh (click-free via juno_cut!) */
+    /* a JUNO voice of this track & SAME patch & SAME source goes on from where it is;
+     * a NEW patch, cut voice, or cross-source reuse (hand<->SEQ) starts fresh (click-free via juno_cut!) */
     jring = juno && v->stage && PART_INST(v->part) == MACH_JUNO && (v->trk & 7u) == (uint8_t)t && v->sample == sample &&
-            v->env > 0.999f && !sq_drum_cut[v->idx] && !(hand && v->seq == V_SEQ);
+            v->env > 0.999f && !sq_drum_cut[v->idx] && (v->seq == (uint8_t)seq);
     if (!jring) juno_leave(v);
     if (v->stage && PART_INST(v->part) == MACH_SYNTH && !(inst == MACH_SYNTH && (v->trk & 7u) == (uint8_t)t && v->sample == sample))
         H1_FAR(syn_leave)(v->idx);
