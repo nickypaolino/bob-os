@@ -379,17 +379,17 @@ static void test_s2_juno_takeover_and_taper(void)
         h1_key(WKEY[4], 0);
         for (blk = 0; blk < 60; blk++) h1_render(b, CTRL);
 
-        /* 2b. Simultaneous strike (live key right as SEQ step fires, within +-25 ms):
-         * MUST cleanly take over the colliding SEQ note with 0 slot collisions! */
+        /* 2b. Exact-same-pitch collision (live key hits same MIDI 48 as active SEQ step):
+         * MUST cleanly take over the same-pitch SEQ voice with 0 slot collisions (C8 pure 4-voice sharing)! */
         seq_play(0);
         for (blk = 0; blk < 20; blk++) h1_render(b, CTRL);
         seq_play(1);
-        for (blk = 0; blk < 12; blk++) h1_render(b, CTRL); /* ~8.7 ms after step 0 fired (< 25 ms!) */
-        h1_key(WKEY[4], 1);
-        for (blk = 0; blk < 24; blk++) { /* inside 25 ms window */
+        for (blk = 0; blk < 12; blk++) h1_render(b, CTRL); /* ~8.7 ms after step 0 (MIDI 48) fired */
+        eng_post_note(1, 48, 110, 0); /* Same pitch MIDI 48 */
+        for (blk = 0; blk < 24; blk++) {
             int j;
             h1_render(b, CTRL);
-            if (blk >= 12) { /* after fast-fade */
+            if (blk >= 12) {
                 int j_act = 0;
                 uint32_t idx_mask = 0u;
                 for (j = 0; j < NVOICE; j++) {
@@ -404,11 +404,11 @@ static void test_s2_juno_takeover_and_taper(void)
             }
         }
         CHECK(seq_after_live == 0 && slot_collisions == 0,
-              "S2: JUNO simultaneous strike (+-25 ms) cancels colliding SEQ note w/ 0 collisions (seq_held=%d col=%d)",
+              "S2: JUNO exact-same-pitch live strike takes over colliding SEQ note w/ 0 collisions (seq_held=%d col=%d)",
               seq_after_live, slot_collisions);
 
         /* Release live key and verify SEQ cleanly resumes firing T8 notes */
-        h1_key(WKEY[4], 0);
+        eng_post_note(0, 48, 0, 0);
         for (blk = 0; blk < 420; blk++) {
             int j;
             h1_render(b, CTRL);

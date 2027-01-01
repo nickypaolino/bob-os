@@ -340,6 +340,14 @@ static void vel_of(fm106_voice_t *v, int vel, int accent)
     v->seq_accent = accent != 0;
     v->seq_vel = (uint8_t)(accent ? 127 : vel >= 127 ? 0 : imax(1, vel * 96 / 127));
 }
+static SMALL f32 juno_vca_scale(uint8_t seq_vel, uint8_t seq_accent)
+{
+    if (seq_vel == 0u) return 1.0f;
+    if (seq_accent) return 1.22f;
+    if (seq_vel < 96u) return 0.25f + 0.75f * ((f32)seq_vel * (1.0f / 96.0f));
+    if (seq_vel > 100u) return 1.0f + 0.16f * ((f32)(seq_vel - 100u) * (1.0f / 27.0f));
+    return 1.0f;
+}
 /* after juno_panel and juno_pitch */
 SMALL void juno_on(int slot, int t, int note, int vel, int accent, int ringing)
 {
@@ -357,9 +365,18 @@ SMALL void juno_on(int slot, int t, int note, int vel, int accent, int ringing)
         v->vcf.noise_seed = 123456789u + (uint32_t)s * 2654435761u;
 #endif
     }
-    vel_of(v, vel, accent);
+    if (ringing == 2 && v->vca_slew > 0.0f) {                /* exact-same-pitch cross-source takeover: preserve VCA continuity */
+        f32 g0 = juno_vca_scale(v->seq_vel, v->seq_accent);
+        vel_of(v, vel, accent);
+        {
+            f32 g1 = juno_vca_scale(v->seq_vel, v->seq_accent);
+            if (g0 != g1) v->vca_slew = clampf(v->vca_slew * (g0 / g1), 0.0f, 32767.0f);
+        }
+    } else {
+        vel_of(v, vel, accent);
+    }
     jl_t[t] = 0;
-    fm106_voice_on(v, &jp[s], (uint32_t)note, ringing);
+    fm106_voice_on(v, &jp[s], (uint32_t)note, ringing != 0);
 }
 SMALL void juno_slide(int slot, int t, int note, int vel, int accent)
 {

@@ -308,7 +308,8 @@ static void test_c7_2_juno_poly_and_takeover(void)
     h1_key(WKEY[2], 0); h1_key(WKEY[6], 0); h1_key(WKEY[8], 0);
     seq_play(0);
 
-    /* 2. Exact +-25 ms simultaneous-strike takeover (V_SEQ fires, hand hits 10 ms later) */
+    /* 2. Pure 4-voice sharing (+10 ms after V_SEQ): different pitch shares cleanly (NO +-25 ms blackout),
+     *    while exact-same-pitch cleanly replaces ONLY that colliding V_SEQ voice (C8 spec). */
     h1_init(44100);
     g_ms = 100;
     step_ms(32);
@@ -328,17 +329,25 @@ static void test_c7_2_juno_poly_and_takeover(void)
     seq_commit_pat(0);
     tap_key(BK[7]);
     seq_play(1);
-    for (blk = 0; blk < 14; blk++) h1_render(b, CTRL); /* ~10 ms (< 25 ms) */
-    h1_key(WKEY[4], 1); /* Different pitch, simultaneous strike! */
+    for (blk = 0; blk < 14; blk++) h1_render(b, CTRL); /* ~10 ms after V_SEQ */
+    h1_key(WKEY[4], 1); /* Different pitch: MUST share cleanly, NOT kill V_SEQ! */
     col = 0;
     for (blk = 0; blk < 20; blk++) { h1_render(b, CTRL); count_juno_voices(&sg, &lg, &col); }
-    CHECK(sg == 0 && lg == 1 && col == 0,
-          "C7-2: simultaneous strike (+10 ms after V_SEQ) cleanly takes over colliding V_SEQ (sg=%d lg=%d col=%d)",
+    CHECK(sg == 1 && lg == 1 && col == 0,
+          "C7-2(C8): different pitch +10 ms after V_SEQ shares cleanly without stealing (sg=%d lg=%d col=%d)",
+          sg, lg, col);
+    eng_post_note(1, 48, 110, 0); /* Exact same pitch (MIDI 48): replaces ONLY the colliding V_SEQ voice! */
+    col = 0;
+    for (blk = 0; blk < 20; blk++) { h1_render(b, CTRL); count_juno_voices(&sg, &lg, &col); }
+    CHECK(sg == 0 && lg == 2 && col == 0,
+          "C7-2(C8): exact-same-pitch strike replaces ONLY colliding V_SEQ voice (sg=%d lg=%d col=%d)",
           sg, lg, col);
     h1_key(WKEY[4], 0);
+    eng_post_note(0, 48, 0, 0);
     seq_play(0);
 
-    /* 3. Forward +25 ms suppression (hand hits, V_SEQ step arrives ~10 ms later inside 35-block window) */
+    /* 3. Forward sharing (hand hits, V_SEQ arrives ~6 ms later): different pitch plays in remaining voice,
+     *    while exact-same-pitch yields to the held live key (tune_held). */
     h1_init(44100);
     g_ms = 100;
     step_ms(32);
@@ -351,19 +360,19 @@ static void test_c7_2_juno_poly_and_takeover(void)
     {
         SeqStep *stp = seq_step_get_mut(ep, 7u, 0u);
         stp->flags = SQF_NOTE;
-        stp->notes[0] = (uint8_t)(52 + 1);
+        stp->notes[0] = (uint8_t)(52 + 1); /* E3 (different from WKEY[0] = C3 = 48) */
         stp->vel = 110u;
         stp->len = 8u;
     }
     seq_commit_pat(0);
     tap_key(BK[7]);
     h1_key(WKEY[0], 1);
-    for (blk = 0; blk < 8; blk++) h1_render(b, CTRL); /* ~5.8 ms inside 25 ms hold */
+    for (blk = 0; blk < 8; blk++) h1_render(b, CTRL); /* ~5.8 ms */
     seq_play(1); /* fires step 0 immediately (~6 ms after hand strike) */
     col = 0;
     for (blk = 0; blk < 18; blk++) { h1_render(b, CTRL); count_juno_voices(&sg, &lg, &col); }
-    CHECK(sg == 0 && lg == 1 && col == 0,
-          "C7-2: V_SEQ step within 25 ms after hand strike is cleanly suppressed (sg=%d lg=%d col=%d)",
+    CHECK(sg == 1 && lg == 1 && col == 0,
+          "C7-2(C8): different-pitch V_SEQ step 6 ms after hand strike shares cleanly (sg=%d lg=%d col=%d)",
           sg, lg, col);
     h1_key(WKEY[0], 0);
     seq_play(0);

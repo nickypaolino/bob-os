@@ -54,3 +54,69 @@ tap HOME
 tap SAVE
 wait 500
 expect store_writes 3
+
+# C8 Finding 2a: Incoming MIDI Clock (0xF8) every 1 s does NOT prevent 5 s edit-quiet autosave
+tap HOME
+turn K1 3
+midi F8 00 00
+wait 1000
+midi F8 00 00
+wait 1000
+midi F8 00 00
+wait 1000
+midi F8 00 00
+wait 1000
+midi F8 00 00
+wait 1000
+midi F8 00 00
+wait 1000
+expect store_writes 4
+
+# C8 Finding 2b: Incoming MIDI Active Sensing (0xFE) every 1 s does NOT prevent 5 s edit-quiet autosave
+turn K1 3
+midi FE 00 00
+wait 1000
+midi FE 00 00
+wait 1000
+midi FE 00 00
+wait 1000
+midi FE 00 00
+wait 1000
+midi FE 00 00
+wait 1000
+midi FE 00 00
+wait 1000
+expect store_writes 5
+
+# C8 Finding 2c: Continuous MIDI CC stream (B0 01 xx every 2.5 s) still flushes at the 30 s upper bound when silent
+turn K1 3
+midi B0 01 10
+wait 2500
+midi B0 01 20
+wait 2500
+midi B0 01 30
+wait 2500
+midi B0 01 40
+wait 2500
+expect store_writes 5
+midi B0 01 50
+wait 2500
+midi B0 01 60
+wait 2500
+midi B0 01 70
+wait 2500
+midi B0 01 60
+wait 2500
+midi B0 01 50
+wait 2500
+midi B0 01 40
+wait 2500
+midi B0 01 30
+wait 2500
+midi B0 01 20
+wait 2500
+midi B0 01 10
+wait 2500
+midi B0 01 00
+wait 2500
+expect store_writes 6

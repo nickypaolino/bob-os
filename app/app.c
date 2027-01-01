@@ -117,11 +117,12 @@ static void midi_in(void)
     uint32_t pkt;
     int port;
     while (plat_midi_in(&pkt, &port)) {
-        if (((pkt >> 8) & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
+        uint8_t st_b = (uint8_t)(pkt >> 8);
+        if ((st_b & 0xF0u) == 0xB0u && ((pkt >> 16) & 0xFFu) == 119u)
             pf_ask = 1;                                     /* (see "how long things take") */
         else {
-            last_edit_ms = plat_ms();
-            h1_midi((uint8_t)(pkt >> 8), (uint8_t)(pkt >> 16), (uint8_t)(pkt >> 24));
+            if (st_b < 0xF8u) last_edit_ms = plat_ms();     /* ignore MIDI System Realtime (Clock/Active Sensing 0xF8..0xFF) */
+            h1_midi(st_b, (uint8_t)(pkt >> 16), (uint8_t)(pkt >> 24));
         }
     }
 }
@@ -869,15 +870,19 @@ void app_frame(void)
                 dirty_wait = 1;
                 dirty_ms = now_ms;
             }
-            /* Debounce background OBJ_STATE Flash erase until 5 s of edit/panel quiet (explicit SAVE saves at once) */
-            if ((h1_state_asked() || (uint32_t)(now_ms - last_edit_ms) >= APP_AUTOSAVE_QUIET_MS) &&
-                (h1_silent() || h1_state_asked() || (uint32_t)(now_ms - dirty_ms) > 30000u)) {
-                dirty_wait = 0;
-                seen_dirty_ok = 0u;
-                if (plat_store_save(OBJ_STATE, p, size) == 0) {
-                    last_saved_hash = h;
-                    last_saved_ok = 1u;
-                    h1_state_saved();
+            /* Debounce background OBJ_STATE Flash erase until 5 s of edit/panel quiet (explicit SAVE saves at once;
+             * 30 s upper bound guarantees continuous MIDI CCs or endless audio tails still flush cleanly). */
+            {
+                int quiet_ok = (uint32_t)(now_ms - last_edit_ms) >= APP_AUTOSAVE_QUIET_MS;
+                int over_30s = (uint32_t)(now_ms - dirty_ms) > 30000u;
+                if (h1_state_asked() || (quiet_ok && (h1_silent() || over_30s)) || (over_30s && h1_silent())) {
+                    dirty_wait = 0;
+                    seen_dirty_ok = 0u;
+                    if (plat_store_save(OBJ_STATE, p, size) == 0) {
+                        last_saved_hash = h;
+                        last_saved_ok = 1u;
+                        h1_state_saved();
+                    }
                 }
             }
         }

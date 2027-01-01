@@ -371,9 +371,15 @@ static int fast_rel;
 static f32 load_s;
 static uint32_t load_t;
 static uint8_t load_rest, load_over;
+static uint16_t jcap_ok_t, jcap_probe_t;         /* clean turns at 82..88% for jcap recovery; post-probe stability window */
+static uint8_t jcap_backoff = 1u;                /* exponential anti-flap backoff in seconds: 1 -> 2 -> 4 */
 
 static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
+static uint8_t jnew_ttl[NVOICE];                 /* remaining CTRL blocks (~50 ms) until a new JUNO voice settles in load_s */
+#define JUNO_NEW_BLKS 69u
+#define JCAP_SEC_TURNS 172u                      /* ~1.0 s @ 44.1 kHz / 256-sample turn */
+#define JCAP_PROBE_TURNS 345u                    /* ~2.0 s post-probe stability window */
 static f32 v_aud[NVOICE];                        /* per-voice smoothed audible peak for musical voice stealing */
 #define V_SEQ 2
 /* A JUNO voice takes 6% of a core and its track's bus 3 or 8, a drum 3 to 22: the JUNO's go first, what is dying away,
@@ -389,14 +395,6 @@ static APART int hand_drum(const Voice *v) { return TRK_OWN(PART_INST(v->part)) 
 static APART int juno_held(int i) { return PART_INST(voices[i].part) == MACH_JUNO && by_hand(&voices[i]); }
 /* Any note with a pitch that a hand holds (a JUNO's, a 303's during LIVE REC, a SAMPLER's wave): the pattern waits. Not DR_HAND */
 static APART int tune_held(int i) { return juno_held(i) || (!(voices[i].flags & VF_DRUM_BUS) && by_hand(&voices[i]) && !(voices[i].flags2 & VH_HAND)); }
-#define JUNO_LIVE_HOLD_BLKS 35u                  /* ~25 ms @ 44.1 kHz / CTRL=32 simultaneous-strike collision window */
-static uint16_t juno_live_hold[NTRK];
-/* Simultaneous (~25 ms) live strike owns a MACH_JUNO track over colliding sequencer triggers;
- * already-sounding SEQ notes (>25 ms, different pitch) keep ringing and share Juno's 4 voices! */
-static APART int juno_live_owns(int t)
-{
-    return juno_live_hold[t] != 0u;
-}
 static APART int juno_pick(void)
 {
     int i, n = 0, best = -1, br = 9;
@@ -417,14 +415,14 @@ static APART int juno_pick(void)
 static APART int juno_room(void)
 {
     f32 l = load_s + JUNO_LOAD;
-    const f32 lim = jcap < JUNO_ALL_VOICES ? SHED_AT : 92.0f;
+    const f32 lim = 92.0f;
     int i, n = 0, room;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && !sq_drum_cut[i]) {
             n++;
-            if (voices[i].age < 0.05f) l += JUNO_LOAD;
+            if (jnew_ttl[i]) l += JUNO_LOAD;
         }
-    for (room = n; room < JUNO_ALL_VOICES && l < lim; l += JUNO_LOAD) room++;
+    for (room = n; room < JUNO_ALL_VOICES && l <= lim; l += JUNO_LOAD) room++;
     return imax(1, imin(room, jcap));
 }
 /* Musical voice shed selector:
@@ -472,6 +470,7 @@ SMALL void eng_load(int pct)
 {
     const int cut = pct >= H1_LOAD_CUT;
     const int p = cut ? 100 : iclamp(pct, 0, 200);
+    if (jcap_probe_t && --jcap_probe_t == 0u) jcap_backoff = 1u;
     if (cut || p >= 88) {
         if (load_over < 255u) load_over++;
     } else {
@@ -480,7 +479,7 @@ SMALL void eng_load(int pct)
     load_s += ((f32)p - load_s) * ((cut || (p >= 95 && load_s > ROOM_AT && load_over >= 3u)) ? 0.38f : 0.15f);
     if (load_rest) load_rest--;
     if (!load_rest && (cut || (load_s >= 88.0f && load_over >= 5u))) {
-        int n = 0, i, jn = 0, thin = 0, k = cut ? 2 : 1, j_hit = juno_pick();
+        int n = 0, i, jn = 0, thin = 0, j_dropped = 0, k = cut ? 2 : 1, j_hit = juno_pick();
         for (i = 0; i < NVOICE; i++)
             if (voices[i].stage && !sq_drum_cut[i]) { n++; jn += PART_INST(voices[i].part) == MACH_JUNO; }
         if (!cut) {
@@ -496,14 +495,22 @@ SMALL void eng_load(int pct)
             }
         }
         while (k-- && n > 2) {
-            if ((i = juno_pick()) >= 0) { jcap = --jn; thin = 1; }
+            if ((i = juno_pick()) >= 0) { jcap = --jn; thin = 1; j_dropped = 1; }
             else if ((i = shed_pick(cut)) >= 0) thin = 0;
             else break;
             voices[i].gate = 0;
             voices[i].stage = 4;
             sq_gate[i] = 0u;
             sq_drum_cut[i] = 1u;                 /* (gone in a few ms, faded) */
+            jnew_ttl[i] = 0u;
             n--;
+        }
+        if (j_dropped || (cut && jcap_probe_t)) {
+            if (jcap_probe_t) {                  /* probe triggered another shed/overrun: double backoff (1s -> 2s -> 4s) */
+                jcap_backoff = (uint8_t)(jcap_backoff < 4u ? jcap_backoff * 2u : 4u);
+                jcap_probe_t = 0u;
+            }
+            jcap_ok_t = 0u;
         }
         if (!thin) {
             int vfloor = (cut || load_s >= 94.0f) ? 2 : 9;
@@ -522,9 +529,30 @@ SMALL void eng_load(int pct)
         if (load_s < SHED_AT - JUNO_LOAD) {
             int i, n = 0;
             for (i = 0; i < NVOICE; i++) n += voices[i].stage != 0;
-            if ((vcap == NVOICE || n < vcap) && jcap < JUNO_ALL_VOICES) jcap++;     /* (a limit nobody meets costs nothing to raise) */
+            if ((vcap == NVOICE || n < vcap) && jcap < JUNO_ALL_VOICES) {
+                jcap++;                          /* (a limit nobody meets costs nothing to raise) */
+                jcap_ok_t = 0u;
+                jcap_backoff = 1u;
+            }
             if (vcap < NVOICE) vcap++;
         }
+    }
+    /* Bounded jcap recovery in the 82..88% operating band (vcap stays gated under 82%):
+     * prevents a single overrun spike on Pattern 3 (82..87%) from stranding jcap at 1 forever,
+     * with exponential anti-flap backoff (1s -> 2s -> 4s) if a recovered voice sheds again within 2 s. */
+    if (jcap < JUNO_ALL_VOICES) {
+        if (load_s < 88.0f && load_over == 0u) {
+            uint16_t need = (uint16_t)(JCAP_SEC_TURNS * (jcap_backoff ? jcap_backoff : 1u));
+            if (++jcap_ok_t >= need) {
+                jcap_ok_t = 0u;
+                jcap++;
+                jcap_probe_t = JCAP_PROBE_TURNS;
+            }
+        } else if (load_s >= 88.0f || load_over >= 3u) {
+            jcap_ok_t = 0u;
+        }
+    } else {
+        jcap_ok_t = 0u;
     }
 }
 int eng_vcap(void) { return vcap; }
@@ -819,6 +847,7 @@ static void juno_leave(const Voice *v)
         if (v->age > 0.0f) juno_cut(v->trk & 7, vout[v->idx][CTRL - 1] * v->env);
         juno_free(v->idx);
     }
+    jnew_ttl[v->idx] = 0u;
 }
 f32 eng_voice_level(int i)
 {
@@ -929,18 +958,13 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
         vmode = VMODE_MONO_LEGATO;
 
     /* A note that a hand holds stays the hand's: the pattern doesn't take the same note over, nor cut it in MONO, nor
-     * with a drum or another sound its step borrows on that track. A 303 has its track's one voice to itself.
-     * On MACH_JUNO, any held live key or recent (~120 ms) live strike cleanly cancels colliding SEQ triggers. */
+     * with a drum or another sound its step borrows on that track. A 303 has its track's one voice to itself. */
     if (!hand) {
-        if (juno && juno_live_owns(t))
-            return;
         for (i = 0; i < NVOICE; i++)
             if (tune_held(i) && (voices[i].trk & 7u) == (uint8_t)t &&
                 ((PART_INST(voices[i].part) == inst && (vmode != VMODE_POLY || voices[i].note == (uint8_t)note)) ||
                  (TRK_OWN(inst) && TRK_OWN(PART_INST(voices[i].part)))))
                 return;
-    } else if (juno) {
-        juno_live_hold[t] = JUNO_LIVE_HOLD_BLKS;
     }
 
     /* T3 -> T4 Choke Group: strictly between hats so T3 hat never chokes PERC on T4 */
@@ -1057,21 +1081,6 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             if (juno) {                          /* 4 notes (fewer when time is short): the quietest released one goes, else the
                                                   * pattern's oldest, else a hand's; but a held one never for the pattern's */
                 int jt_n = 0, ja_n = 0, all, full = -juno_room(), best_h = 2, kept = 0;
-                /* Simultaneous-strike / exact-pitch collision takeover on MACH_JUNO:
-                 * ONLY fast-fade a V_SEQ Juno voice if it collides on exact pitch OR triggered within ~25 ms;
-                 * already-sounding SEQ notes (>25 ms, different pitch) keep ringing and share Juno's 4 voices! */
-                if (hand) {
-                    for (i = 0; i < NVOICE; i++)
-                        if (&voices[i] != v && voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t &&
-                            PART_INST(voices[i].part) == MACH_JUNO &&
-                            voices[i].seq == V_SEQ && !by_hand(&voices[i]) && !tune_held(i) &&
-                            (voices[i].note == (uint8_t)note || voices[i].age <= 0.0255f)) {
-                            voices[i].gate = 0;
-                            voices[i].stage = 4;
-                            sq_gate[i] = 0u;
-                            sq_drum_cut[i] = 1u;
-                        }
-                }
                 for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO) {
                         ja_n++;
@@ -1210,36 +1219,41 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
             }
     }
 
-    /* a JUNO voice of this track & SAME patch & SAME source goes on from where it is;
-     * a NEW patch, cut voice, or cross-source reuse (hand<->SEQ) starts fresh (click-free via juno_cut!) */
-    jring = juno && v->stage && PART_INST(v->part) == MACH_JUNO && (v->trk & 7u) == (uint8_t)t && v->sample == sample &&
-            v->env > 0.999f && !sq_drum_cut[v->idx] && (v->seq == (uint8_t)seq);
-    if (!jring) juno_leave(v);
-    if (v->stage && PART_INST(v->part) == MACH_SYNTH && !(inst == MACH_SYNTH && (v->trk & 7u) == (uint8_t)t && v->sample == sample))
-        H1_FAR(syn_leave)(v->idx);
-    if (v->stage && PART_INST(v->part) == MACH_FM)
-        H1_FAR(fm_leave)(v->idx);
-    was = v->stage ? v->last : 0.0f;
-    was_side = (v->stage && eng_vside_slot[v->idx] >= 0 && (v->flags2 & VF2_STEREO))
-               ? eng_vside[eng_vside_slot[v->idx]][CTRL - 1] : vside_tail[v->idx];
-    if (inst != MACH_STAB && inst != MACH_FM) vside_free(v->idx);
+    /* a JUNO voice of this track & SAME patch goes on from where it is for same source (jring=1) or exact-same-pitch
+     * cross-source takeover (jring=2, continuous VCA/phase, zero dropout); different-pitch cross-source steals start fresh */
     {
-        uint32_t serial = v->serial;
-        uint8_t idx = v->idx, *p = (uint8_t *)v, ft = v->flags;
-        f32 keep[8] = {v->flt_s[0], v->flt_s[1], v->flt_s[2], v->flt_s[3], v->flt_g, v->flt_k, v->vlp[0], v->vlp[1]};
-        f32 tail0 = v->tail;
-        for (j = 0; j < (int)sizeof(Voice); j++)
-            p[j] = 0;
-        v->serial = serial;
-        v->idx = idx;
-        v->flags = (uint8_t)(7u << VF_FTYPE_SHIFT);  /* uninitialized filter-type tag */
-        if (ring) {                              /* the same sound goes on: so does its filter */
-            for (j = 0; j < 4; j++) v->flt_s[j] = keep[j];
-            v->flt_g = keep[4]; v->flt_k = keep[5]; v->vlp[0] = keep[6]; v->vlp[1] = keep[7];
-            v->flags = (uint8_t)(ft & (VF_FTYPE_MASK | VF_DJ_HP));
-            v->flags2 = 1u;
+        const int was_juno = v->stage && PART_INST(v->part) == MACH_JUNO && !sq_drum_cut[v->idx];
+        const uint8_t prev_jttl = was_juno ? jnew_ttl[v->idx] : 0u;
+        const int jbase = juno && was_juno && (v->trk & 7u) == (uint8_t)t && v->sample == sample && v->env > 0.999f;
+        jring = jbase ? (v->seq == (uint8_t)seq ? 1 : v->note == (uint8_t)note ? 2 : 0) : 0;
+        if (!jring) juno_leave(v);
+        if (v->stage && PART_INST(v->part) == MACH_SYNTH && !(inst == MACH_SYNTH && (v->trk & 7u) == (uint8_t)t && v->sample == sample))
+            H1_FAR(syn_leave)(v->idx);
+        if (v->stage && PART_INST(v->part) == MACH_FM)
+            H1_FAR(fm_leave)(v->idx);
+        was = v->stage ? v->last : 0.0f;
+        was_side = (v->stage && eng_vside_slot[v->idx] >= 0 && (v->flags2 & VF2_STEREO))
+                   ? eng_vside[eng_vside_slot[v->idx]][CTRL - 1] : vside_tail[v->idx];
+        if (inst != MACH_STAB && inst != MACH_FM) vside_free(v->idx);
+        {
+            uint32_t serial = v->serial;
+            uint8_t idx = v->idx, *p = (uint8_t *)v, ft = v->flags;
+            f32 keep[8] = {v->flt_s[0], v->flt_s[1], v->flt_s[2], v->flt_s[3], v->flt_g, v->flt_k, v->vlp[0], v->vlp[1]};
+            f32 tail0 = v->tail;
+            for (j = 0; j < (int)sizeof(Voice); j++)
+                p[j] = 0;
+            v->serial = serial;
+            v->idx = idx;
+            v->flags = (uint8_t)(7u << VF_FTYPE_SHIFT);  /* uninitialized filter-type tag */
+            if (ring) {                              /* the same sound goes on: so does its filter */
+                for (j = 0; j < 4; j++) v->flt_s[j] = keep[j];
+                v->flt_g = keep[4]; v->flt_k = keep[5]; v->vlp[0] = keep[6]; v->vlp[1] = keep[7];
+                v->flags = (uint8_t)(ft & (VF_FTYPE_MASK | VF_DJ_HP));
+                v->flags2 = 1u;
+            }
+            if (cont) v->tail = tail0;
         }
-        if (cont) v->tail = tail0;
+        jnew_ttl[v->idx] = juno ? (was_juno ? prev_jttl : (uint8_t)JUNO_NEW_BLKS) : 0u;
     }
     v->last = was;
     if (!cont) vside_tail[v->idx] = was_side;
@@ -1859,8 +1873,8 @@ static SMALL void panic(int from_midi)
             voices[i].stage = 4;
             if (PART_INST(voices[i].part) == MACH_JUNO || PART_INST(voices[i].part) == MACH_SYNTH || PART_INST(voices[i].part) == MACH_STAB || PART_INST(voices[i].part) == MACH_FM)
                 sq_drum_cut[i] = 1u; /* (long releases cut cleanly) */
+            jnew_ttl[i] = 0u;
         }
-    for (i = 0; i < NTRK; i++) juno_live_hold[i] = 0u;
     fx_chorus_panic();
     fx_echo_panic();
     fm_panic();
@@ -2209,7 +2223,7 @@ static __attribute__((noinline)) SMALL void seq_on_fire(const SeqFire *ev, void 
             if (i == 0) sq_prev_note[ev->trk] = nv;
             continue;
         }
-        if (!TRK_OWN(fire_inst) && !(fire_inst == MACH_JUNO && juno_live_owns(ev->trk)) &&
+        if (!TRK_OWN(fire_inst) &&
             i == 0 && ev->slide && sq_prev_note[ev->trk] && sq_prev_note[ev->trk] != nv) {
             for (t = 0; t < NVOICE; t++) {
                 Voice *pv = &voices[t];
@@ -2891,6 +2905,7 @@ static __attribute__((noinline)) SMALL void juno_ready(int i, const SeqTrack *st
             v->gate = 0;
             v->last = v->tail = 0.0f;
             v_gain_ok[k] = 0u;
+            jnew_ttl[k] = 0u;
             juno_free(k);
         }
     }
@@ -3319,7 +3334,7 @@ static __attribute__((noinline)) SMALL void block_transport_edge(int sq_now)
         midi_slot_flush_trk(-1);
         if ((seq_chain_live()->midi_g[0] & 3u) != MIDI_CLK_OFF)
             eng_mout_rt(0xFCu);
-        for (i = 0; i < SQ_NTRK; i++) { sq_prev_note[i] = 0u; juno_live_hold[i] = 0u; }
+        for (i = 0; i < SQ_NTRK; i++) sq_prev_note[i] = 0u;
         for (i = 0; i < NVOICE; i++) {
             sq_gate[i] = 0u;
             if (voices[i].stage && voices[i].gate && voices[i].seq == V_SEQ) {
@@ -3388,6 +3403,7 @@ static void block_transport(f32 bpm)
             if (cut & b) {                                       /* gone in a few ms, whatever its RELEASE */
                 sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
                 sq_drum_cut[i] = 1u;
+                jnew_ttl[i] = 0u;
             } else if (sq_now && voices[i].gate) {
                 sq_gate[i] = 0u; voices[i].gate = 0; voices[i].stage = 4;
             }
@@ -3523,8 +3539,10 @@ static void block(f32 *L, f32 *R)
     }
     kslide = kslide_c;
 
-    for (i = 0; i < NTRK; i++)
-        if (juno_live_hold[i]) juno_live_hold[i]--;
+    for (i = 0; i < NVOICE; i++) {
+        if (!voices[i].stage || sq_drum_cut[i]) jnew_ttl[i] = 0u;
+        else if (jnew_ttl[i]) jnew_ttl[i]--;
+    }
 
     while (ev_r != ev_w) {
         uint32_t e = evq[ev_r];
@@ -3979,6 +3997,7 @@ SMALL void eng_init(uint32_t sample_rate)
         voices[i].idx = (uint8_t)i;
         sq_gate[i] = 0u;
         sq_drum_cut[i] = 0u;
+        jnew_ttl[i] = 0u;
         v_gain_ok[i] = 0u;
         v_lk_ok[i] = 0u;
         v_dbus[i] = 0.0f;
@@ -3987,7 +4006,7 @@ SMALL void eng_init(uint32_t sample_rate)
     }
     ch_open = ch_mask = ec_open = 0u;
     for (i = 0; i < NTRK; i++) ch_g0[i] = ch_g1[i] = 0.0f;
-    for (i = 0; i < NTRK; i++) { poly_pan_idx[i] = 0u; juno_live_hold[i] = 0u; }
+    for (i = 0; i < NTRK; i++) poly_pan_idx[i] = 0u;
     sc_rumble_amt = 0.0f;
     sq_was = sq_paused = 0;
     for (i = 0; i < SQ_NTRK; i++) { sq_prev_note[i] = 0u; midi_trk_act[i] = 0u; }
@@ -4028,6 +4047,9 @@ SMALL void eng_init(uint32_t sample_rate)
     load_t = 0u;
     load_rest = 0u;
     load_over = 0u;
+    jcap_ok_t = 0u;
+    jcap_probe_t = 0u;
+    jcap_backoff = 1u;
 }
 
 SMALL void eng_snapshot(Vis *vis)
