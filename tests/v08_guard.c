@@ -67,7 +67,7 @@ int main(void)
     demo(3); turn(100, 95); low = eng_vcap(); turn(4, 80);
     CHECK(low < 6, "(the spike took voices)");
     turn(800, 80); CHECK(eng_vcap() == NVOICE && eng_jcap() == 4, "a spike, then 80%: every voice is back within 5 s");
-    demo(3); turn(100, 95); turn(20, 84); low = eng_vcap(); turn(800, 84); CHECK(eng_vcap() == low, "at 84% they wait");
+    demo(3); turn(100, 95); turn(20, 84); low = eng_vcap(); turn(800, 84); CHECK(eng_vcap() == 8 && eng_vcap() < NVOICE, "at 84% vcap recovers to 8-track floor and waits below NVOICE");
     /* the whole loop, with app/turn.h and a clock (544 ticks a frame): a block costs a base and so much a voice, and
      * every 21st turn (a step) twice that. Whatever the amount, it must settle with no turn cut short, the main loop must
      * have its tenth over any half a second, and no turn may end a whole block late */

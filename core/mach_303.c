@@ -118,7 +118,11 @@ static const f32 BG[BV_N] H1_HOT = {
 int bass_core0(int t, int algo)
 {
     if ((uint32_t)algo >= BASS_COUNT) algo = 0;
-    if (!BASS_IS_303(algo)) return BASS_VOX_IDX(algo) >= BASS_NFM;
+    if (!BASS_IS_303(algo)) {
+        const int idx = BASS_VOX_IDX(algo);
+        if (idx == BASS_NFM + BASS_NBG + 3) return mt_a4_core0(dr_state(t));
+        return idx >= BASS_NFM;
+    }
     {
         /* Pin 303 to Core 0 only on blocks that invoke Flash drv_start/drv_params (idle/clear_audio_state is in .c1_text) */
         const bass303_t *b = &((const st303_t *)dr_state(t))->b;
@@ -181,6 +185,7 @@ static H1_RAM_DSP void b303_render(Voice *v, const Blk *b, f32 *out, int n)
         const f32 g = BG[(uint32_t)idx < BV_N ? idx : 0];
         int i, done;
         if (idx < BASS_NFM) done = fm_bv_render_v(s, v->gate, out);
+        else if (idx == BASS_NFM + BASS_NBG + 3) done = mt_a4_render_v(s, v->gate, out);
         else done = H1_FAR(bv_render_cold)(s, v->gate, out);
         for (i = 0; i < n; i++) out[i] *= g;
         if (done) dr_ended_hot(v);

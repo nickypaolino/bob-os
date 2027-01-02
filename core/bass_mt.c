@@ -162,7 +162,7 @@ SMALL const char *mt_bv_knob_name(int p, int i)
     if ((p & 3) == MT_DUAL && (i & 7) == 2) return "BAL";
     return NM[i & 7];
 }
-int mt_bv_knob_of(int p, int what) { (void)p; return what ? 4 : 3; }
+SMALL int mt_bv_knob_of(int p, int what) { (void)p; return what ? 4 : 3; }
 
 SMALL static int mt_kval(int p, int i, f32 v)
 {
@@ -210,7 +210,7 @@ SMALL void mt_bv_panel(void *mem, const f32 k[4], const f32 a[4], f32 bend)
     }
 }
 
-static void mt_glide_set(track_t *t, int glide)
+SMALL static void mt_glide_set(track_t *t, int glide)
 {
 #if !BV_EXACT
     const int32_t g = t->p[P_GLIDE] ? t->p[P_GLIDE] : 45, d = t->to - t->at;
@@ -224,7 +224,7 @@ static void mt_glide_set(track_t *t, int glide)
     if (t->step < 1) t->step = 1;
 }
 
-void mt_bv_on(void *mem, int note, int vel, int slide)
+SMALL void mt_bv_on(void *mem, int note, int vel, int slide)
 {
     track_t *t = (track_t *)mem;
     voice_t *v = &t->v;
@@ -263,8 +263,8 @@ void mt_bv_on(void *mem, int note, int vel, int slide)
     }
 }
 
-void mt_bv_off(void *mem) { voice_t *v = &((track_t *)mem)->v; if (v->gate) { v->gate = 0; v->stage = 3; } }
-int mt_bv_done(const void *mem) { return !((const track_t *)mem)->v.active; }
+SMALL void mt_bv_off(void *mem) { voice_t *v = &((track_t *)mem)->v; if (v->gate) { v->gate = 0; v->stage = 3; } }
+SMALL int mt_bv_done(const void *mem) { return !((const track_t *)mem)->v.active; }
 
 H1_INL int32_t mt_env_tick(const int16_t *p, voice_t *v)
 {
@@ -298,7 +298,7 @@ H1_INL int32_t mt_softclip23(int32_t x23)
     else y23 = ((int32_t)bv_tanh_p[i] << 8) + (int32_t)(((int64_t)(bv_tanh_p[i + 1u] - bv_tanh_p[i]) * (int32_t)(a & 0xFFFF)) >> 8);
     return x23 < 0 ? -y23 : y23;
 }
-H1_INL void mt_dist23(track_t *t, int32_t *b23)
+static __attribute__((noinline)) SMALL void mt_dist23(track_t *t, int32_t *b23)
 {
     const int32_t d = t->p[P_DIST];
     const int32_t g = 4096 + d * d * 2, k = 32000 - d * 95, mk = 30000 - d * 120;
@@ -337,6 +337,195 @@ H1_INL void mt_dist(track_t *t, int32_t *b)
 }
 #endif
 
+#if defined(__clang__)
+#define MT_NO_UNROLL _Pragma("clang loop unroll(disable)")
+#else
+#define MT_NO_UNROLL
+#endif
+
+SMALL int mt_a4_core0(const void *mem) { return ((const track_t *)mem)->p[P_DIST] != 0; }
+
+#if !BV_EXACT
+/* Compact zero-wait .c1_text SRAM helpers for ANALOG SAW (MT_ANA4, Pat 3 T5):
+ * Bit-identical to a4_render() on MT_PRE[3]/MT_A4_X, reads ONLY RAM bv_* tables (c2_xip = 0),
+ * and fits in ~1.0 KB of .c1_text! If user cranks DRIVE > 0, mt_a4_core0() pins to Core 0 for Flash mt_dist23. */
+static __attribute__((noinline)) H1_RAM_DSP int32_t a4_softclip_ram(int32_t x)
+{
+    int32_t a = x < 0 ? -x : x, i = a >> 8, y;
+    if (i >= 256) y = bv_tanh_p[256];
+    else y = bv_tanh_p[i] + (((bv_tanh_p[i + 1] - bv_tanh_p[i]) * (a & 255)) >> 8);
+    return x < 0 ? -y : y;
+}
+static __attribute__((noinline)) H1_RAM_DSP int32_t a4_knee_ram(int32_t y, int32_t k)
+{
+    int32_t a = y < 0 ? -y : y;
+    if (a <= k) return y;
+    a = k + (a4_softclip_ram((a - k) * 2) >> 1);
+    return y < 0 ? -a : a;
+}
+static __attribute__((noinline)) H1_RAM_DSP int32_t a4_saw_ram(uint32_t ph, uint32_t inc)
+{
+    uint32_t d = inc >> 15;
+    int32_t b = 0;
+    if (d) {
+        if (ph < inc) {
+            int32_t x = (int32_t)(ph / d);
+            b = x + x - ((x * x) >> 15) - 32768;
+        } else if (ph > 0xFFFFFFFFu - inc) {
+            int32_t x = -(int32_t)((0xFFFFFFFFu - ph) / d);
+            b = ((x * x) >> 15) + x + x + 32768;
+        }
+    }
+    return ((int32_t)(ph >> 16) - 32768) - b;
+}
+static __attribute__((noinline)) H1_RAM_DSP void a4_rsvf_coef_ram(rsvf_t *c, int32_t cut, int32_t res)
+{
+    int32_t i, g, k;
+    uint32_t den;
+    if (res < 0) res = 0; else if (res > 127) res = 127;
+    if (cut < 0) cut = 0; else if (cut > (127 << 8)) cut = 127 << 8;
+    k = bv_res_k[res];
+    i = cut >> 8;
+    g = (int32_t)bv_rsvf_g[i] + (int32_t)(((int64_t)((int32_t)bv_rsvf_g[i + 1] - (int32_t)bv_rsvf_g[i]) * (cut & 255)) >> 8);
+    den = (1u << 24) + (uint32_t)(((int64_t)g * (g + (k << 12))) >> 24);
+    c->a1 = (int32_t)(0xFFFFFFFFu / (den >> 8)) << 8;
+    c->a2 = (int32_t)(((int64_t)c->a1 * g) >> 24);
+    c->a3 = (int32_t)(((int64_t)c->a2 * g) >> 24);
+    c->k = k;
+    c->ig = res <= 100 ? 4096 : 4096 - (res - 100) * 91;
+}
+static __attribute__((noinline)) H1_RAM_DSP int32_t a4_flt_lp_ram(const rsvf_t *c, int32_t in, int32_t *ic1, int32_t *ic2)
+{
+    int32_t x = (in * c->ig) >> 4, v3 = x - *ic2;
+    int32_t v1 = (int32_t)(((int64_t)c->a1 * *ic1 + (int64_t)c->a2 * v3) >> 24);
+    int32_t v2 = *ic2 + (int32_t)(((int64_t)c->a2 * *ic1 + (int64_t)c->a3 * v3) >> 24);
+    int32_t n1 = 2 * v1 - *ic1, a1 = n1 >> 8;
+    int32_t n2 = 2 * v2 - *ic2, a2 = n2 >> 8;
+    *ic1 = (a1 < 0 ? -a1 <= 120000 : a1 <= 120000) ? n1 : (a4_knee_ram(a1, 120000) << 8);
+    *ic2 = (a2 < 0 ? -a2 <= 6500 : a2 <= 6500) ? n2 : (a4_knee_ram(a2, 6500) << 8);
+    return a4_knee_ram((v2 + 128) >> 8, 16000);
+}
+static __attribute__((noinline)) H1_RAM_DSP uint32_t a4_pinc_ram(int32_t p)
+{
+    uint32_t i, o;
+    if (p < 0) p = 0; else if (p > 2047) p = 2047;
+    i = (uint32_t)p + 64u;
+    o = (i * 21846u) >> 22;
+    return bv_poct_p[i - o * 192u] >> (10u - o);
+}
+static __attribute__((noinline)) H1_RAM_DSP int32_t a4_mulq16(int32_t a, uint32_t k)
+{
+    return (int32_t)(((a >> 16) * (int32_t)k) + (int32_t)(((uint32_t)(a & 0xFFFF) * k) >> 16));
+}
+
+__attribute__((noinline)) H1_RAM_DSP int mt_a4_render_v(void *mem, int gate, f32 *out)
+{
+    track_t *t = (track_t *)mem;
+    voice_t *v = &t->v;
+    int32_t b[CTL];
+    uint32_t i;
+    if (!gate && v->gate) { v->gate = 0; v->stage = 3; }
+    MT_NO_UNROLL
+    for (i = 0; i < CTL; i++) b[i] = 0;
+    if (v->active) {
+        const int16_t *p = t->p;
+        int32_t env, amp0, amp1;
+        {
+            const int32_t sus = (int32_t)p[P_SUS] << 17;
+            if (v->stage == 1) {
+                v->env += (int32_t)bv_env_lin[p[P_ATK] & 127];
+                if (v->env >= (1 << 24)) { v->env = 1 << 24; v->stage = 2; }
+            } else if (v->stage == 2) {
+                v->env += a4_mulq16(sus - v->env, bv_env_exp[p[P_DEC] & 127]);
+            } else if (v->stage == 3) {
+                const int32_t d = a4_mulq16(v->env, bv_env_exp[p[P_REL] & 127]);
+                v->env -= d > 0 ? d : 1;
+                if (v->env < (1 << 12)) { v->env = 0; v->stage = 0; v->active = 0; }
+            } else {
+                v->env = 0;
+            }
+            env = v->env >> 9;
+        }
+        amp1 = (env * (v->vel * 258)) >> 15;
+        amp0 = v->env_out;
+        v->env_out = amp1;
+        {
+            const int32_t to23 = (int32_t)((((int64_t)(v->env >> 1) * (v->vel * 258)) >> 15) * VOICE_FS >> 15);
+            t->amp23 += t->damp23 * (int32_t)CTL;
+            t->damp23 = (to23 - t->amp23) / (int32_t)CTL;
+        }
+        if (t->at != t->to) {
+            const int32_t d = t->to - t->at, st = t->step;
+            t->at += d > 0 ? (d < st ? d : st) : (-d < st ? d : -st);
+        }
+        v->pitch_cur = t->at >> 8;
+        if (env || amp0 || v->stage != 2) {
+            int32_t q = (t->at >> 4) + (int32_t)(t->bend * 256.0f);
+            int32_t pitch16, fine, fe = v->s[4], key, mcut, cut1, cut2;
+            uint32_t fst = (uint32_t)v->s[6] & 3u;
+            int32_t in1, in2, ic1 = v->s[0], ic2 = v->s[1], jc1 = v->s[2], jc2 = v->s[3];
+            uint32_t ph0 = v->ph[0], ph1 = v->ph[1];
+            rsvf_t f1, f2;
+            if (q < 0) q = 0; else if (q > 2047 * 16) q = 2047 * 16;
+            pitch16 = q >> 4;
+            fine = (q & 15) * 2367 / 2560;
+            mcut = (v->vel > 110) ? ((env * 24) >> 7) : 0;
+            if (!v->gate) fst = 2u;
+            if (fst == 0u) { fe = 1 << 24; fst = 1u; }
+            else if (fst == 1u) fe += a4_mulq16((30 << 17) - fe, bv_env_exp[p[AP_FD] & 127]);
+            else fe -= a4_mulq16(fe, bv_env_exp[30]);
+            if (fe < 0) fe = 0; else if (fe > (1 << 24)) fe = 1 << 24;
+            key = ((pitch16 - 960) * 19) >> 1;
+            cut1 = (p[AP_CUT1] << 8) - (((32767 - (fe >> 9)) * p[AP_F1EN]) >> 7) + key + mcut;
+            cut2 = (127 << 8) + key + mcut;
+            a4_rsvf_coef_ram(&f1, cut1, p[AP_RES1]);
+            a4_rsvf_coef_ram(&f2, cut2, 0);
+            in1 = (int32_t)a4_pinc_ram(pitch16);
+            in2 = (int32_t)a4_pinc_ram(pitch16 - 192);
+            in1 += (in1 >> 12) * fine;
+            in2 += (in2 >> 12) * (fine + 14);
+            MT_NO_UNROLL
+            for (i = 0; i < CTL; i++) {
+                int32_t o1 = a4_saw_ram(ph0, (uint32_t)in1);
+                int32_t o2 = a4_saw_ram(ph1, (uint32_t)in2);
+                int32_t acc = ((o1 * (127 * 258)) >> 15) + ((o2 * (100 * 258)) >> 15);
+                int32_t s = acc * 5 >> 3, y;
+                ph0 += (uint32_t)in1;
+                ph1 += (uint32_t)in2;
+                if (s < -65535) s = -65535; else if (s > 65535) s = 65535;
+                s = a4_softclip_ram(((s >> 2) * (37888 >> 2)) >> 11);
+                y = a4_flt_lp_ram(&f1, s >> 1, &ic1, &ic2);
+                y = a4_flt_lp_ram(&f2, y, &jc1, &jc2);
+                y <<= 1;
+                if (y < -32767) y = -32767; else if (y > 32767) y = 32767;
+                b[i] = (int32_t)(((int64_t)y * (int64_t)(t->amp23 + t->damp23 * (int32_t)i)) >> 15);
+            }
+            v->ph[0] = ph0; v->ph[1] = ph1;
+            v->s[0] = ic1; v->s[1] = ic2; v->s[2] = jc1; v->s[3] = jc2;
+            v->s[4] = fe; v->s[6] = (int32_t)fst;
+        }
+    }
+    if (t->p[P_DIST]) H1_FAR(mt_dist23)(t, b);
+    {
+        const f32 to = v->vel >= 115 ? 1.0f / (27000.0f * 256.0f) : 1.0f / (32768.0f * 256.0f);
+        const f32 d = (to - t->lift) * (1.0f / (f32)CTL);
+        f32 g = t->lift;
+        MT_NO_UNROLL
+        for (i = 0; i < CTL; i++) { g += d; out[i] = (f32)b[i] * g; }
+        t->lift = to;
+    }
+    return !v->active;
+}
+#else
+SMALL int mt_a4_render_v(void *mem, int gate, f32 *out)
+{
+    track_t *t = (track_t *)mem;
+    if (!gate && t->v.gate) { t->v.gate = 0; t->v.stage = 3; }
+    mt_bv_render(mem, out);
+    return !t->v.active;
+}
+#endif
+
 MT_HOT void mt_bv_render(void *mem, f32 *out)
 {
     track_t *t = (track_t *)mem;
@@ -344,6 +533,9 @@ MT_HOT void mt_bv_render(void *mem, f32 *out)
     vmod_t m;
     int32_t b[CTL], env;
     uint32_t i;
+#if !BV_EXACT
+    if (t->idx == MT_ANA4) { H1_FAR(mt_a4_render_v)(mem, v->gate, out); return; }
+#endif
     for (i = 0; i < CTL; i++) b[i] = 0;
 #if !BV_EXACT
     t->y23 = b;
@@ -380,7 +572,11 @@ MT_HOT void mt_bv_render(void *mem, f32 *out)
             case MT_SID:   sid_render(t, v, b, CTL, &m); break;
             case MT_TB303: tb_render(t, v, b, CTL, &m); break;
             case MT_DUAL:  dual_render(t, v, b, CTL, &m); break;
+#if BV_EXACT
             default:       a4_render(t, v, b, CTL, &m); break;
+#else
+            default:       break;
+#endif
             }
         }
     }

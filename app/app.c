@@ -70,6 +70,7 @@ static void band_send(void)              /* (waits for the panel if it is still 
 
 static void send_some(void)
 {
+    if (h1_heavy_audio()) return;        /* heavy audio: defer mid-draw 20-row SPI dribble; flush atomically in send_rest() */
     if (!sq_full)
         band_fill();
     else if (panel_idle())
@@ -737,6 +738,8 @@ void app_frame(void)
         send_rest();                                        /* what is left of the last frame */
         palette_sync();
         h1_present_begin();                                 /* this frame, queued: it goes out during the next */
+        if (h1_heavy_audio()) send_rest();                  /* heavy audio: atomic back-to-back flush (no 20-row tear) */
+        h1_frame_done(plat_ms());                           /* true post-draw+flush timestamp for XIP-quiet breathing gap */
         t2 = plat_ticks24();
         sent.bytes += h1_present_bytes();
         sent.rects += (uint32_t)h1_present_rects();
