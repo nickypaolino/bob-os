@@ -315,7 +315,7 @@ static char toast_s[28];
 static f32 toast_t = 9.0f;
 static f32 toast_dur = 1.25f;
 static uint32_t ui_last_input_ms, last_draw_ms;
-static uint8_t ui_throttled, ui_input_dirty, ui_frame_done_seen;
+static uint8_t ui_throttled, ui_input_dirty;
 static f32 vol_t = 9.0f;
 static int vol_seen = -1, glob_held = -1, master_raw = -1, edit_at = -1;
 enum { RING_GLOBAL = 1, RING_INST, RING_CUSTOM };
@@ -346,12 +346,6 @@ static uint32_t dirty_ms;
 
 SMALL void h1_perf_set(const H1Perf *p) { perf = *p; }
 SMALL int h1_frame_throttled(void) { return (int)ui_throttled; }
-SMALL void h1_frame_done(uint32_t end_ms)
-{
-    ui_frame_done_seen = 1u;
-    if (!ui_throttled) last_draw_ms = end_ms;
-}
-SMALL int h1_heavy_audio(void) { return perf.aud_avg >= 75u || perf.aud_max >= 98u; }
 SMALL int ui_page(void) { return page; }
 SMALL int ui_reset_armed(void) { return page == PG_RESET && reset_pick != 0; }
 SMALL static void mark_dirty(void) { dirty = 1; dirty_ms = now; }
@@ -849,8 +843,6 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     if (type == 0xB0u && d1 == 1) { if (opt[OPT_WHEEL]) eng_wheel = (f32)(d2 & 127u) * (1.0f / 127.0f); return; }
     if (type == 0xB0u && d1 == 64) { if (opt[OPT_PEDAL]) eng_post(EV_SUSTAIN, d2 >= 64u); return; }
     if (type == 0x90u && d2) {
-        ui_last_input_ms = now;
-        ui_input_dirty = 1u;
         if (ui_seq_live_midi(d1 & 127, 1, d2 & 127)) return;
         eng_post_note(1, d1 & 127, d2 & 127, 1);
     } else if (type == 0x80u || type == 0x90u) {
@@ -861,8 +853,6 @@ SMALL void h1_midi(uint8_t status, uint8_t d1, uint8_t d2)
     else if (type == 0xB0u && d1 >= 20 && d1 <= 23) {
         TrackStrip *ts = active_strip();
         const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
-        ui_last_input_ms = now;
-        ui_input_dirty = 1u;
         *h1_src_at(ts, tr->inst, tr->algo, d1 - 20) = (uint8_t)(((d2 & 127) *
             (h1_src_amp(tr->inst, tr->algo, d1 - 20) == DR_AMP_TYPE ? 6 : 100) + 63) / 127);
         commit_active_strip();
@@ -2283,22 +2273,14 @@ SMALL void ui_frame(uint32_t now_ms)
     holds();
     eng_view_pat(ui_seq_pat());                  /* (for MIDI's notes, and what still sounds) */
 
-    /* C9 Post-Draw Quiet-Window Frame Throttle:
-     * When idle >= 250 ms under audio load, enforce a true post-draw XIP-quiet gap (stamped by h1_frame_done()
-     * after draw+flush, or fallback start-to-start for host callers):
-     *   aud_avg >= 78% || aud_max >= 98% -> >= 65 ms post-draw quiet (~10-14 fps, guarantees Core 0 XIP I-cache relief)
-     *   aud_avg >= 65%                   -> >= 28 ms post-draw quiet (44 ms start-to-start fallback, ~22 fps)
-     * Any knob/button/key/MIDI edit immediately wakes back to full rate with 0 ms latency. */
-    {
-        uint32_t gap_ms = (perf.aud_avg >= 78u || perf.aud_max >= 98u) ? 65u
-                        : (perf.aud_avg >= 65u) ? (ui_frame_done_seen ? 28u : 44u) : 0u;
-        if (gap_ms && frame_n > 1u && !ui_input_dirty &&
-            btn_held == 0u && !ui_seq_saving() &&
-            (uint32_t)(now_ms - ui_last_input_ms) >= 250u &&
-            (uint32_t)(now_ms - last_draw_ms) < gap_ms) {
-            ui_throttled = 1u;
-            return;
-        }
+    /* Track B: Under high audio load (aud_avg >= 65%) with >= 250 ms control idle, throttle XIP OLED redraws
+     * from ~60 fps (16 ms) down to ~22.7 fps (44 ms). Any key/button/encoder immediately wakes back to 60 fps. */
+    if (perf.aud_avg >= 65u && frame_n > 1u && !ui_input_dirty &&
+        btn_held == 0u && !ui_seq_saving() &&
+        (uint32_t)(now_ms - ui_last_input_ms) >= 250u &&
+        (uint32_t)(now_ms - last_draw_ms) < 44u) {
+        ui_throttled = 1u;
+        return;
     }
     ui_throttled = 0u;
     ui_input_dirty = 0u;
@@ -2378,7 +2360,6 @@ SMALL void ui_init(void)
     page = PG_HOME;
     { int8_t o = st.octave; ui_trk_oct_pat(0); if (o) ui_trk_oct_set(o); }      /* (the saved octave is the selected track's) */
     ui_seq_init();
-    ui_frame_done_seen = 0u;
     sync_hand_from_track();
     seq_used = 0;
     reset_pick = 0;

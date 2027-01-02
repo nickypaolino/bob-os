@@ -71,8 +71,6 @@ uint32_t h1_present(h1_blit_fn blit);
  * the next begin(). */
 void h1_present_begin(void);
 int h1_frame_throttled(void);                    /* 1 if last h1_frame() throttled OLED redraw under high audio load */
-void h1_frame_done(uint32_t end_ms);             /* port calls after h1_frame()+flush finish for post-draw quiet gap */
-int h1_heavy_audio(void);                        /* 1 when audio load is heavy (>=75% avg or >=98% max) */
 int h1_present_next(int *x, int *y, int *w, int *h);   /* 0: the queue is empty */
 int h1_present_left(void);                       /* rectangles still queued */
 int h1_present_rects(void);                      /* rectangles the last begin() queued */

@@ -14,7 +14,6 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_hpf_block(fm106_hpf_t
     uint32_t i;
     {
         float s = h->dc_state;
-        FM106_UNROLL
         for (i = 0; i < FM106_BLOCK; i++) {
             const float x = in[i] * (3.0f / 64.0f);
             s = s + (x - s) * (837.0f / 16777216.0f);
@@ -40,7 +39,6 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_hpf_block(fm106_hpf_t
     } else if (h->mode >= 2) {
         const float g = h->mode == 2 ? 277423.0f / 16777216.0f : 856006.0f / 16777216.0f;
         float s = h->hp_state;
-        FM106_UNROLL
         for (i = 0; i < FM106_BLOCK; i++) {
             const float x = out[i], d = (x - s) * g, lp = s + d;
             s = lp + d;
@@ -55,7 +53,6 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_bbd_block(fm106_bbd_f
 {
     float a = f->ic1, b = f->ic2;
     uint32_t i;
-    FM106_UNROLL
     for (i = 0; i < FM106_BLOCK; i++) {
         const float v3 = in[i] - b;
         const float v1 = 0.35198975f * a + 0.29074097f * v3;
@@ -109,7 +106,6 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_line_block(fm106_anal
 {
     float s = f->s;
     uint32_t i;
-    FM106_UNROLL
     for (i = 0; i < FM106_BLOCK; i++) {
         const float d = 0.749453f * (in[i] - s), y = d + s;
         s = y + d;
@@ -138,7 +134,6 @@ static __attribute__((noinline)) FM106_RAM_FUNC void fm106_bus_block(fm106_hpf_t
             fm106_line_block(&c->line_l, dry, l);
             if (same) {
                 c->line_r.s = c->line_l.s;
-                FM106_UNROLL
                 for (i = 0; i < FM106_BLOCK; i++) r[i] = l[i];
             } else fm106_line_block(&c->line_r, dry, r);
         }

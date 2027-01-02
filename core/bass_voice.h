@@ -59,6 +59,4 @@ void mt_bv_panel(void *s, const f32 k[4], const f32 a[4], f32 bend);
 void mt_bv_on(void *s, int note, int vel, int slide);
 void mt_bv_off(void *s);
 void mt_bv_render(void *s, f32 *out);
-int  mt_a4_render_v(void *s, int gate, f32 *out);
-int  mt_a4_core0(const void *s);
 int mt_bv_done(const void *s);

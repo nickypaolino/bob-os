@@ -371,9 +371,8 @@ static int fast_rel;
 static f32 load_s;
 static uint32_t load_t;
 static uint8_t load_rest, load_over;
-static uint16_t jcap_ok_t, jcap_probe_t;         /* clean turns at 82..83.5% for jcap recovery; post-probe stability window */
+static uint16_t jcap_ok_t, jcap_probe_t;         /* clean turns at 82..88% for jcap recovery; post-probe stability window */
 static uint8_t jcap_backoff = 1u;                /* exponential anti-flap backoff in seconds: 1 -> 2 -> 4 */
-static uint8_t jcap_latched;                     /* 1 = repeated probe failure on this scene; stop probing until relief/reset */
 
 static uint32_t sq_gate[NVOICE];
 static uint8_t sq_drum_cut[NVOICE];
@@ -416,7 +415,7 @@ static APART int juno_pick(void)
 static APART int juno_room(void)
 {
     f32 l = load_s + JUNO_LOAD;
-    const f32 lim = (jcap < JUNO_ALL_VOICES) ? 86.0f : 92.0f;
+    const f32 lim = 92.0f;
     int i, n = 0, room;
     for (i = 0; i < NVOICE; i++)
         if (voices[i].stage && PART_INST(voices[i].part) == MACH_JUNO && !sq_drum_cut[i]) {
@@ -507,15 +506,14 @@ SMALL void eng_load(int pct)
             n--;
         }
         if (j_dropped || (cut && jcap_probe_t)) {
-            if (jcap_probe_t) {                  /* probe triggered another shed/overrun: widen 1s->2s->4s then latch */
-                if (jcap_backoff >= 4u) jcap_latched = 1u;
-                else jcap_backoff = (uint8_t)(jcap_backoff * 2u);
+            if (jcap_probe_t) {                  /* probe triggered another shed/overrun: double backoff (1s -> 2s -> 4s) */
+                jcap_backoff = (uint8_t)(jcap_backoff < 4u ? jcap_backoff * 2u : 4u);
                 jcap_probe_t = 0u;
             }
             jcap_ok_t = 0u;
         }
         if (!thin) {
-            int vfloor = load_s >= 94.0f ? 2 : (cut ? 8 : 9);
+            int vfloor = (cut || load_s >= 94.0f) ? 2 : 9;
             int nvcap = cut ? n : imin(vcap - 1, n);
             vcap = iclamp(nvcap, vfloor, NVOICE);
         }
@@ -524,11 +522,6 @@ SMALL void eng_load(int pct)
         load_t = 0u;
         return;
     }
-    if (load_s < ROOM_AT) {
-        jcap_latched = 0u;
-        if (!jcap_probe_t) jcap_backoff = 1u;
-    }
-    if ((cut || p >= 96) && load_s >= SHED_AT - JUNO_LOAD) load_t = 0u;
     /* 0.14 s a voice; where one more just fits, 0.25 s. It used to wait for ROOM_AT there: a pattern with a reverb and a bass
      * stands between the two for good, and one spike took its notes away for as long as it played (Nick, 335edc5) */
     if (++load_t >= (load_s < ROOM_AT ? 24u : 43u)) {
@@ -536,29 +529,27 @@ SMALL void eng_load(int pct)
         if (load_s < SHED_AT - JUNO_LOAD) {
             int i, n = 0;
             for (i = 0; i < NVOICE; i++) n += voices[i].stage != 0;
-            if (!jcap_latched && (vcap == NVOICE || n < vcap) && jcap < JUNO_ALL_VOICES) {
+            if ((vcap == NVOICE || n < vcap) && jcap < JUNO_ALL_VOICES) {
                 jcap++;                          /* (a limit nobody meets costs nothing to raise) */
                 jcap_ok_t = 0u;
                 jcap_backoff = 1u;
             }
             if (vcap < NVOICE) vcap++;
-        } else if (vcap < NTRK && load_s < 87.0f && load_over == 0u && !cut && p < 96) {
-            vcap++;                              /* restore 8-track floor so DUB STAB / synths aren't stranded below 8 */
         }
     }
-    /* Bounded jcap recovery in the 82..83.5% operating band (peak-gated <94%, latches after 1s->2s->4s probe failure):
-     * prevents a single overrun spike on Pattern 3 (~83%) from stranding jcap at 1 forever, while stopping infinite
-     * overrun pumping on heavy 85/114% scenes. */
-    if (jcap < JUNO_ALL_VOICES && !jcap_latched) {
-        if (cut || p >= 94 || load_s >= 86.0f || load_over >= 3u) {
-            jcap_ok_t = 0u;
-        } else if (load_s < 83.5f && load_over == 0u) {
+    /* Bounded jcap recovery in the 82..88% operating band (vcap stays gated under 82%):
+     * prevents a single overrun spike on Pattern 3 (82..87%) from stranding jcap at 1 forever,
+     * with exponential anti-flap backoff (1s -> 2s -> 4s) if a recovered voice sheds again within 2 s. */
+    if (jcap < JUNO_ALL_VOICES) {
+        if (load_s < 88.0f && load_over == 0u) {
             uint16_t need = (uint16_t)(JCAP_SEC_TURNS * (jcap_backoff ? jcap_backoff : 1u));
             if (++jcap_ok_t >= need) {
                 jcap_ok_t = 0u;
                 jcap++;
                 jcap_probe_t = JCAP_PROBE_TURNS;
             }
+        } else if (load_s >= 88.0f || load_over >= 3u) {
+            jcap_ok_t = 0u;
         }
     } else {
         jcap_ok_t = 0u;
@@ -648,12 +639,6 @@ static __attribute__((noinline)) SMALL void track_rates_update(TrackRun *r, cons
         r->res_s = (f32)ts->flt[1] * 0.01f;
         r->fenv_s = ((f32)ts->flt[2] - 50.0f) * 0.02f;
         r->drv_s = (f32)ts->amp[3] * 0.01f;
-        if (r->rates_s) {
-            jcap_latched = 0u;
-            jcap_backoff = 1u;
-            jcap_ok_t = 0u;
-            jcap_probe_t = 0u;
-        }
     }
     r->rates_c = c;
     r->rates_s = snd;
@@ -1080,7 +1065,7 @@ static __attribute__((noinline)) SMALL void voice_on_part(int note, int part, in
                         }
                     }
                 if (fading) v = fading;
-                else if (sounding && (active_n >= vcap - 1 || (vmode == VMODE_CHORD1 && load_s >= 78.0f))) v = sounding;
+                else if (sounding && active_n >= vcap - 1) v = sounding;
             } else {
                 for (i = 0; i < NVOICE; i++)
                     if (voices[i].stage && (voices[i].trk & 7u) == (uint8_t)t && (hand || !tune_held(i))) {
@@ -1893,10 +1878,6 @@ static SMALL void panic(int from_midi)
     fx_chorus_panic();
     fx_echo_panic();
     fm_panic();
-    jcap_latched = 0u;
-    jcap_backoff = 1u;
-    jcap_ok_t = 0u;
-    jcap_probe_t = 0u;
     {
         int t_k, s_k;
         for (t_k = 0; t_k < NTRK; t_k++)
@@ -2350,8 +2331,7 @@ SMALL void eng_two_cores(int (*run)(void (*fn)(uint32_t), uint32_t arg), int (*w
 /* Per-voice Zero-Div Multimode ZDF SVF + Asymmetric Overdrive (.c1_text, H1_INL only, zero zipper/pops).
  * Endpoint-interpolates (a1, a2, a3, k) across the 32-sample CTRL block (2 fdiv.s instead of 32!)
  * and uses zero-div tanh_fast() inside the sample loop -> ~65% lower audio CPU on AC7911B! */
-static __attribute__((noinline)) H1_RAM_DSP f32 strip_tanh(f32 x) { return tanh_fast(x); }
-static __attribute__((noinline)) H1_RAM_DSP void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
+H1_INL void voice_channel_strip(Voice *v, const VJob *j, f32 *buf, int n)
 {
     f32 cut_n = fit_cut(j->cut_q, clampf(j->flt_cut + j->flt_env_amt * v->env * 0.65f, 0.0f, 1.0f));
     f32 reso = j->flt_reso;
@@ -2389,22 +2369,19 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_channel_strip(Voice *v, c
         f32 wet = 1.0f, is_hp = 0.0f;
         f32 inv_n = 1.0f / (f32)n;
 
-        {
-            f32 fbase = 28.0f, fexp = cut_n * 9.33f; /* 28 Hz .. 18 kHz */
-            if (ftype == FLT_DJ) {
-                f32 c = sat(cut_n);
-                if (c < 0.5f) {
-                    fexp = (c * 2.0f) * 9.3f;
-                    wet = clampf((0.50f - c) * 20.0f, 0.0f, 1.0f);
-                    is_hp = 0.0f;
-                } else {
-                    fbase = 24.0f;
-                    fexp = ((c - 0.5f) * 2.0f) * 8.7f;
-                    wet = clampf((c - 0.50f) * 20.0f, 0.0f, 1.0f);
-                    is_hp = 1.0f;
-                }
+        if (ftype == FLT_DJ) {
+            f32 c = sat(cut_n);
+            if (c < 0.5f) {
+                fc = 28.0f * exp2fx((c * 2.0f) * 9.3f);
+                wet = clampf((0.50f - c) * 20.0f, 0.0f, 1.0f);
+                is_hp = 0.0f;
+            } else {
+                fc = 24.0f * exp2fx(((c - 0.5f) * 2.0f) * 8.7f);
+                wet = clampf((c - 0.50f) * 20.0f, 0.0f, 1.0f);
+                is_hp = 1.0f;
             }
-            fc = fbase * exp2fx(fexp);
+        } else {
+            fc = 28.0f * exp2fx(cut_n * 9.33f); /* 28 Hz .. 18 kHz */
         }
 
         x_fc = clampf(fc * j->b->isr, 0.0002f, 0.42f);
@@ -2442,37 +2419,58 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_channel_strip(Voice *v, c
 
         f.g = g0; f.k = k0; f.a1 = a1_0; f.a2 = a2_0; f.a3 = a3_0;
 
-        if (ftype == FLT_LP4) {
-#if defined(__clang__)
-            _Pragma("clang loop unroll(disable)")
-#endif
+        if (ftype == FLT_DJ) {
+            for (i = 0; i < n; i++) {
+                f32 x = buf[i], lp, bp, hp, y;
+                f32 st0[2] = {s0, s1};
+                f.a1 += da1; f.a2 += da2; f.a3 += da3; f.k += dk;
+                SVF_TICK(f, st0, x * pre_att, lp, bp);
+                s0 = st0[0]; s1 = st0[1];
+                hp = x * pre_att - f.k * bp - lp;
+                y = tanh_fast((is_hp > 0.5f ? hp : lp) * rcomp);
+                buf[i] = x + (y - x) * wet;
+            }
+        } else if (ftype == FLT_LP4) {
             for (i = 0; i < n; i++) {
                 f32 lp, bp, lp2, bp2;
                 f32 st0[2] = {s0, s1}, st1[2] = {s2, s3};
                 f.a1 += da1; f.a2 += da2; f.a3 += da3; f.k += dk;
                 SVF_TICK(f, st0, buf[i] * pre_att, lp, bp);
                 s0 = st0[0]; s1 = st0[1];
-                lp = strip_tanh(lp * rcomp);
+                lp = tanh_fast(lp * rcomp);
                 SVF_TICK(f, st1, lp, lp2, bp2);
                 s2 = st1[0]; s3 = st1[1];
                 (void)bp; (void)bp2;
-                buf[i] = strip_tanh(lp2 * rcomp);
+                buf[i] = tanh_fast(lp2 * rcomp);
             }
-        } else { /* FLT_LP2, FLT_HP2, FLT_BP, FLT_DJ */
-            const int sel = (ftype == FLT_BP) ? 1
-                          : (ftype == FLT_HP2 || (ftype == FLT_DJ && is_hp > 0.5f)) ? 2 : 0;
-#if defined(__clang__)
-            _Pragma("clang loop unroll(disable)")
-#endif
+        } else if (ftype == FLT_BP) {
             for (i = 0; i < n; i++) {
-                f32 xin = buf[i], x = xin * pre_att, lp, bp, y;
+                f32 lp, bp;
+                f32 st0[2] = {s0, s1};
+                f.a1 += da1; f.a2 += da2; f.a3 += da3; f.k += dk;
+                SVF_TICK(f, st0, buf[i] * pre_att, lp, bp);
+                s0 = st0[0]; s1 = st0[1];
+                (void)lp;
+                buf[i] = tanh_fast(bp * rcomp);
+            }
+        } else if (ftype == FLT_HP2) {
+            for (i = 0; i < n; i++) {
+                f32 x = buf[i] * pre_att, lp, bp;
                 f32 st0[2] = {s0, s1};
                 f.a1 += da1; f.a2 += da2; f.a3 += da3; f.k += dk;
                 SVF_TICK(f, st0, x, lp, bp);
                 s0 = st0[0]; s1 = st0[1];
-                y = (sel == 0) ? lp : (sel == 1) ? bp : (x - f.k * bp - lp);
-                y = strip_tanh(y * rcomp);
-                buf[i] = (ftype == FLT_DJ) ? (xin + (y - xin) * wet) : y;
+                buf[i] = tanh_fast((x - f.k * bp - lp) * rcomp);
+            }
+        } else { /* FLT_LP2 */
+            for (i = 0; i < n; i++) {
+                f32 lp, bp;
+                f32 st0[2] = {s0, s1};
+                f.a1 += da1; f.a2 += da2; f.a3 += da3; f.k += dk;
+                SVF_TICK(f, st0, buf[i] * pre_att, lp, bp);
+                s0 = st0[0]; s1 = st0[1];
+                (void)bp;
+                buf[i] = tanh_fast(lp * rcomp);
             }
         }
         v->flt_s[0] = s0; v->flt_s[1] = s1;
@@ -2484,12 +2482,9 @@ static __attribute__((noinline)) H1_RAM_DSP void voice_channel_strip(Voice *v, c
         f32 g = 1.0f + drv * 4.5f;
         f32 comp = 1.0f / (1.0f + 0.24f * drv * 4.5f);
         f32 asym = 0.07f * drv;
-#if defined(__clang__)
-        _Pragma("clang loop unroll(disable)")
-#endif
         for (i = 0; i < n; i++) {
             f32 x = buf[i];
-            buf[i] = strip_tanh(x * g + asym * x * x) * comp;
+            buf[i] = tanh_fast(x * g + asym * x * x) * comp;
         }
     }
 }
@@ -2545,20 +2540,7 @@ static H1_RAM_DSP void voice_block(int i)
         v->age += j->dt;
         return;
     }
-    /* Fast-path transparent bypass when track filter is completely open (LP2, CUT=100, RES=0, FENV>=0, DRV=0)
-     * and filter has never been engaged on this voice: avoids voice_channel_strip() call + fit_cut() completely! */
-    {
-        uint8_t prev_ft = (uint8_t)((v->flags & VF_FTYPE_MASK) >> VF_FTYPE_SHIFT);
-        if (j->flt_type == FLT_LP2 && j->flt_cut >= 1.0f && j->flt_env_amt >= 0.0f &&
-            j->flt_reso <= 0.01f && j->drive <= 0.005f && v->flt_g <= 0.0f &&
-            (prev_ft == FLT_LP2 || prev_ft >= FLT_NTYPES)) {
-            v->flags = (uint8_t)((v->flags & (uint8_t)~VF_FTYPE_MASK) | ((FLT_LP2 & 7u) << VF_FTYPE_SHIFT));
-            v->flt_s[0] = 0.0f;
-            v->flt_s[1] = vout[i][CTRL - 1];
-        } else {
-            voice_channel_strip(v, j, vout[i], CTRL);
-        }
-    }
+    voice_channel_strip(v, j, vout[i], CTRL);
     if (j->fast_atk && !j->drum) {
         int f;
         for (f = 0; f < 12; f++)
@@ -2981,7 +2963,7 @@ static APART H1_RAM_DSP f32 juno_mix(int i, const f32 *jl, const f32 *jr, f32 *L
 static APART uint8_t voice_cost(int inst, int algo)
 {
     static const uint8_t C303[6] = {9, 10, 10, 11, 6, 7};
-    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {17, 15, 11, 15, 17, 12, 11, 6};   /* Flash -Os on Core 0, ANALOG SAW in .c1_text */
+    static const uint8_t CNEW[BASS_NBG + BASS_NMT] = {17, 15, 11, 15, 17, 12, 11, 11};   /* Flash -Os XIP cost on Core 0 */
     if (inst == MACH_BASS) {
         int vi;
         if (BASS_IS_303(algo)) return C303[bass_303_of(algo)];
@@ -3362,10 +3344,6 @@ static __attribute__((noinline)) SMALL void block_transport_edge(int sq_now)
         }
     }
     sq_was = (uint8_t)sq_now;
-    jcap_latched = 0u;
-    jcap_backoff = 1u;
-    jcap_ok_t = 0u;
-    jcap_probe_t = 0u;
 }
 
 static void block_transport(f32 bpm)
@@ -3411,12 +3389,6 @@ static void block_transport(f32 bpm)
                 midi_slot_flush_trk(t);
             }
         cut = off_pat == pi ? off & ~off_was : 0u;    /* (not what the chain's next pattern mutes: that rings out) */
-        if (off_pat != pi) {
-            jcap_latched = 0u;
-            jcap_backoff = 1u;
-            jcap_ok_t = 0u;
-            jcap_probe_t = 0u;
-        }
         off_pat = (int8_t)pi;
         if (off_was & ~off & 1u) fx_rumble_cut(0);       /* (T1 back before its RUMBLE was gone) */
         off_was = (uint8_t)off;
@@ -4078,7 +4050,6 @@ SMALL void eng_init(uint32_t sample_rate)
     jcap_ok_t = 0u;
     jcap_probe_t = 0u;
     jcap_backoff = 1u;
-    jcap_latched = 0u;
 }
 
 SMALL void eng_snapshot(Vis *vis)
