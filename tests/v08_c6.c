@@ -491,7 +491,7 @@ static void test_s3_ui_fixes(void)
         h1_key(WKEY[0], 0);
         step_ms(32);
 
-        for (y = 45; y < 189; y++) {
+        for (y = 45; y < 181; y++) {
             for (x = 0; x < H1_W; x++) {
                 int d5 = fb_t5[y * H1_W + x] != fb_clean_t5[y * H1_W + x];
                 int d7 = fb_t7[y * H1_W + x] != fb_clean_t7[y * H1_W + x];

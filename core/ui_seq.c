@@ -21,6 +21,7 @@
 #pragma clang attribute push (__attribute__((minsize)), apply_to = function)
 #endif
 #include "gfx.h"
+#include "ui_font.h"
 
 /* Physical FM-1 keybed mapping: 16 white keys (W1..W16) + 11 black keys (BK1..BK11) */
 static const uint8_t SQ_WKEY[16] = {0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19, 21, 23, 24, 26};
@@ -104,23 +105,27 @@ static void draw_diamond(f32 cx, f32 cy, f32 r, f32 a)
     g_line(cx, cy + r, cx - r, cy, 1.4f, a);
     g_line(cx - r, cy, cx, cy - r, 1.4f, a);
 }
-static void draw_strip4(const char *l0, const char *v0, const char *l1, const char *v1,
-                        const char *l2, const char *v2, const char *l3, const char *v3)
+static void draw_strip4_lk(const char *l0, const char *v0, const char *l1, const char *v1,
+                           const char *l2, const char *v2, const char *l3, const char *v3,
+                           uint8_t lock_mask, int step_held)
 {
     const char *lbl[4] = {l0, l1, l2, l3};
     const char *val[4] = {v0, v1, v2, v3};
-    int i;
-    g_rect(4.0f, 188.0f, 232.0f, 1.0f, 0.30f);
-    for (i = 0; i < 4; i++) {
-        f32 cx = 30.0f + (f32)i * 60.0f;
-        draw_fit(cx, 193.5f, lbl[i], 10.0f, 54.0f, 0.65f, 1);
-        draw_fit(cx, 215.0f, val[i], 14.0f, 52.0f, 1.0f, 1);
-    }
+    ui_draw_strip4(lbl, val, lock_mask, step_held, -1);
+}
+static void draw_strip4(const char *l0, const char *v0, const char *l1, const char *v1,
+                        const char *l2, const char *v2, const char *l3, const char *v3)
+{
+    draw_strip4_lk(l0, v0, l1, v1, l2, v2, l3, v3, 0u, 0);
 }
 static void draw_tab_msg(const char *msg)
 {
-    g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
-    draw_fit(120.0f, 28.0f, msg, 11.0f, 224.0f, 1.0f, 1);
+    g_mode(G_PAINT);
+    g_rect_i(0, 46, 240, 1, G_G2);
+    g_mode(G_MAX);
+    g_color(G_ACCENT);
+    draw_fit(120.0f, 33.5f, msg, 10.0f, 224.0f, 1.0f, 1);
+    g_color(G_WHITE);
 }
 
 static const char *const RETRIG_RATE_NM[7] = {"1/8", "1/12", "1/16", "1/24", "1/32", "1/48", "1/64"};
@@ -677,6 +682,15 @@ SMALL int ui_seq_step_held(void)
     uint8_t cur_t = (ui_seq_active() ? uisq.trk : st.active_trk) & 7u;
     return held_keys != 0u && hold_pat == ui_seq_pat() && hold_trk == cur_t;
 }
+SMALL int ui_seq_hold_step(void)
+{
+    int i;
+    if (!ui_seq_step_held()) return -1;
+    for (i = 0; i < 16; i++)
+        if ((held_keys >> i & 1u) && ((held_used >> i & 1u) || seq_now_ms - held_ms[i] >= LOCK_BANNER_MS))
+            return (int)(hold_page * 16u + (uint8_t)i);
+    return (int)uisq.step;
+}
 
 SMALL int ui_seq_hold_lock_val(uint8_t trk, uint8_t slot)
 {
@@ -1184,26 +1198,33 @@ static void live_roll_fire(uint32_t now_ms) { (void)now_ms; }
 /* ---- Screen Drawing (GRID / TRACKS / TB-3PO / TRIG / CHAIN / SIDE / SONG / POOL) ----- */
 static void draw_header(const UiSeqView *v, const char *title, const char *ctx)
 {
-    const int show_mot = (!fill_down && v->mode == UISQ_GRID && v->rec_mode == 2);
-    f32 ctx_maxw = 104.0f;
-    draw_fit(6.0f, 5.0f, title, 14.5f, 112.0f, 1.0f, 0);
-    if (show_mot && live_motion) {
-        g_disc(122.5f, 12.0f, 3.4f, 1.0f);
-        ctx_maxw = 100.0f;
+    char tile_s[12], short_s[6], *p;
+    const char *tile_p = 0, *short_p = 0, *right_p = ctx;
+    uint8_t tile_bg = G_WH, right_acc = 0u;
+    int trk_mode = (v->mode == UISQ_GRID || v->mode == UISQ_TRACKS ||
+                    v->mode == UISQ_TB3PO || v->mode == UISQ_TRIG || v->mode == UISQ_POOL);
+
+    if (v->hold_step != 0xFFu && trk_mode) {
+        p = u_puts(tile_s, "STEP ");
+        u_puti(p, (int)(v->hold_step & 15u) + 1);
+        u_puti(short_s, (int)(v->hold_step & 15u) + 1);
+        tile_p = tile_s; short_p = short_s; tile_bg = G_AC;
+    } else if (trk_mode) {
+        u_puti(tile_s, (int)v->trk + 1);
+        tile_p = tile_s; tile_bg = G_WH;
     }
+
     if (fill_down) {
-        g_rect(188.0f, 5.0f, 46.0f, 15.0f, 1.0f);
-        g_mode(G_PAINT);
-        g_text(211.0f, 8.0f, "FILL", 9.0f, 1.4f, 0.0f, 1);
-        g_mode(G_MAX);
+        right_p = "FILL"; right_acc = 1u;
     } else if (chromatic && v->mode == UISQ_GRID) {
-        g_rect(182.0f, 5.0f, 54.0f, 15.0f, 1.0f);
-        g_mode(G_PAINT);
-        g_text(209.0f, 8.0f, "CHRM", 9.0f, 1.4f, 0.0f, 1);
-        g_mode(G_MAX);
-    } else if (ctx && ctx[0]) {
-        draw_fit(234.0f, 8.0f, ctx, 11.0f, ctx_maxw, 0.85f, 2);
+        right_p = "CHRM"; right_acc = 1u;
+    } else if (ctx && ctx[0] &&
+               ((ctx[0] == 'M' && ctx[1] == 'U' && ctx[2] == 'T') ||
+                (ctx[0] == 'M' && ctx[1] == 'O' && ctx[2] == 'D'))) {
+        right_acc = 1u;
     }
+
+    ui_draw_header(tile_p, short_p, tile_bg, title, right_p, right_acc);
 }
 
 static void draw_grid(const UiSeqView *v)
@@ -1211,14 +1232,12 @@ static void draw_grid(const UiSeqView *v)
     const SeqPat *pat = seq_live_pat(v->pat);
     const SeqTrack *tr = &pat->trk[v->trk < SQ_NTRK ? v->trk : 0];
     const InstDef *def = insts[tr->inst < NINST ? tr->inst : 0];
-    char title[24], sub[28], s0[10], s1[10], s2[10], s3[10], *p;
+    char sub[28], s0[10], s1[10], s2[10], s3[10], *p;
     int i;
 
-    p = u_puts(title, "T"); p = u_puti(p, (int)v->trk + 1); p = u_puts(p, " ");
-    u_puts(p, def->name);
     if (tr->mute && !tr->solo) u_puts(sub, "MUTED");
     else u_puts(sub, h1_algo_name(tr->inst, tr->algo));
-    draw_header(v, title, sub);
+    draw_header(v, def->name, sub);
 
     /* Zone 2 */
     if (v->hold_step != 0xFFu) {
@@ -1272,14 +1291,15 @@ static void draw_grid(const UiSeqView *v)
     }
 
     /* 16 Step Pads (W1..W16) */
+    g_color(G_ACCENT);
     for (i = 0; i < 16; i++) {
         uint8_t s = (uint8_t)(v->page * 16u + (uint8_t)i);
         const SeqStep *stp = seq_step_get(pat, v->trk, s);
         f32 x = 3.5f + (f32)(i & 7) * 29.5f;
-        f32 num_y = i < 8 ? 55.0f : 122.0f;
-        f32 pad_y = i < 8 ? 67.0f : 134.0f;
-        f32 lock_y = i < 8 ? 111.5f : 178.5f;
-        f32 play_y = i < 8 ? 115.5f : 182.5f;
+        f32 num_y = i < 8 ? 50.0f : 115.0f;
+        f32 pad_y = i < 8 ? 61.0f : 126.0f;
+        f32 lock_y = i < 8 ? 104.5f : 169.5f;
+        f32 play_y = i < 8 ? 108.5f : 173.5f;
         int active = stp && (stp->flags & SQF_NOTE);
         int locked = stp && (stp->lock_idx != SQ_LOCK_NONE || (stp->flags & SQF_LOCK));
         int slide = stp && (stp->flags & SQF_SLIDE);
@@ -1287,25 +1307,28 @@ static void draw_grid(const UiSeqView *v)
         char nb[8];
 
         u_puti(nb, (int)s + 1);
+        g_color(G_WHITE);
         g_text(x + 13.5f, num_y, nb, 8.0f, 1.2f, play ? 1.0f : 0.48f, 1);
-        if (active) g_rect(x, pad_y, 27.0f, 41.0f, play ? 0.36f : 0.18f);
-        draw_box(x, pad_y, 27.0f, 41.0f, play ? 2.2f : 1.0f, active ? 0.98f : (play ? 0.90f : 0.32f));
+        g_color(play ? G_WHITE : G_ACCENT);
+        if (active) g_rect(x, pad_y, 27.0f, 39.0f, play ? 0.36f : 0.18f);
+        draw_box(x, pad_y, 27.0f, 39.0f, play ? 2.2f : 1.0f, active ? 0.98f : (play ? 0.90f : 0.32f));
         if (active) {
             if (tr->drum_bus) {
-                g_disc(x + 13.5f, pad_y + 20.5f, 5.5f, 1.0f);
+                g_disc(x + 13.5f, pad_y + 19.5f, 5.2f, 1.0f);
             } else if (stp->notes[0]) {
                 fmt_note(nb, (uint8_t)(stp->notes[0] - 1u));
                 if (stp->notes[1]) u_puts(nb + (nb[2] ? 3 : 2), "+");
-                draw_fit(x + 13.5f, pad_y + 16.0f, nb, 9.5f, 24.0f, 1.0f, 1);
+                draw_fit(x + 13.5f, pad_y + 15.0f, nb, 9.5f, 24.0f, 1.0f, 1);
             }
         } else if (stp && (stp->flags & SQF_LOCK)) {
-            draw_diamond(x + 13.5f, pad_y + 20.5f, 4.5f, 0.90f);
+            draw_diamond(x + 13.5f, pad_y + 19.5f, 4.5f, 0.90f);
         }
         if (active && stp->cond != SQC_ALWAYS) draw_diamond(x + 21.5f, pad_y + 5.0f, 2.3f, 0.98f);
         if (locked) g_disc(x + 8.0f, lock_y, 1.9f, 0.96f);
         if (slide)  g_line(x + 13.5f, lock_y, x + 21.0f, lock_y, 1.8f, 0.95f);
         if (play)   g_rect(x + 3.0f, play_y, 21.0f, 3.0f, 1.0f);
     }
+    g_color(G_WHITE);
 
     /* Bottom Strip: Inline Step Retrig Editor, Live Roll strip, Hold EDIT, or SRC K1..K4 */
     if (retrig_edit && v->hold_step != 0xFFu) {
@@ -1334,13 +1357,15 @@ static void draw_grid(const UiSeqView *v)
         draw_strip4("LEN", s0, "SPEED", s1, "SEQ SWG", s2, "PAT LEN", s3);
     } else {
         char num[4][10];
+        uint8_t lk_mask = 0u;
+        int step_held = (v->hold_step != 0xFFu);
         for (i = 0; i < 4; i++) {
             TrackStrip strip = tr->strip;
             uint8_t val = *h1_src_at(&strip, tr->inst, tr->algo, i), lk;
             int lv = (v->hold_step == 0xFFu && src_lock(tr, i) < SQLP_COUNT) ? ui_seq_live_lock_val(v->trk, src_lock(tr, i)) : -1;
             if (v->hold_step != 0xFFu && src_lock(tr, i) < SQLP_COUNT && seq_lock_get(pat, v->trk, v->hold_step, src_lock(tr, i), &lk)) {
                 val = lk;
-                draw_box(5.0f + (f32)i * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
+                lk_mask |= (uint8_t)(1u << i);
             } else if (lv >= 0) {
                 val = (uint8_t)lv;
             }
@@ -1360,7 +1385,8 @@ static void draw_grid(const UiSeqView *v)
                 u_puti(num[i], val);
             }
         }
-        draw_strip4(src_knob(tr, 0), num[0], src_knob(tr, 1), num[1], src_knob(tr, 2), num[2], src_knob(tr, 3), num[3]);
+        draw_strip4_lk(src_knob(tr, 0), num[0], src_knob(tr, 1), num[1], src_knob(tr, 2), num[2], src_knob(tr, 3), num[3],
+                       lk_mask, step_held);
     }
 }
 
@@ -1386,20 +1412,24 @@ static void draw_tracks(const UiSeqView *v)
     for (t = 0; t < SQ_NTRK; t++) {
         const SeqTrack *tr = &pat->trk[t];
         f32 x = 5.0f + (f32)(t & 3) * 58.0f;
-        f32 y = t < 4 ? 50.0f : 118.0f;
+        f32 y = t < 4 ? 49.0f : 114.0f;
         int picked_t = (t == (int)v->trk);
         const int off = seq_trk_silent(pat, t);
         char tn[4] = {'T', (char)('1' + t), 0, 0};
-        if (picked_t) g_rect(x, y, 54.0f, 60.0f, 0.16f);
-        draw_box(x, y, 54.0f, 60.0f, picked_t ? 2.0f : 1.0f, off ? 0.28f : (picked_t ? 1.0f : 0.45f));
+        g_color(picked_t ? G_ACCENT : G_WHITE);
+        if (picked_t) g_rect(x, y, 54.0f, 58.0f, 0.16f);
+        draw_box(x, y, 54.0f, 58.0f, picked_t ? 2.0f : 1.0f, off ? 0.28f : (picked_t ? 1.0f : 0.45f));
+        g_color(G_WHITE);
         g_text(x + 4.0f, y + 4.0f, tn, 9.0f, 1.3f, off ? 0.4f : 0.95f, 0);
         if (tr->solo) g_text(x + 50.0f, y + 4.0f, "S", 9.0f, 1.4f, 1.0f, 2);     /* (heard, though muted) */
         else if (tr->mute) g_text(x + 50.0f, y + 4.0f, "M", 9.0f, 1.4f, 0.6f, 2);
-        draw_fit(x + 27.0f, y + 22.0f, insts[tr->inst]->name, 10.0f, 48.0f, off ? 0.35f : 1.0f, 1);
-        g_line(x + 5.0f, y + 48.0f, x + 49.0f, y + 48.0f, 2.0f, 0.25f);
-        g_line(x + 5.0f, y + 48.0f, x + 5.0f + 44.0f * ((f32)tr->level * 0.01f), y + 48.0f, 3.6f, off ? 0.3f : 0.95f);
+        draw_fit(x + 27.0f, y + 21.0f, insts[tr->inst]->name, 10.0f, 48.0f, off ? 0.35f : 1.0f, 1);
+        g_line(x + 5.0f, y + 46.0f, x + 49.0f, y + 46.0f, 2.0f, 0.25f);
+        g_color(G_ACCENT);
+        g_line(x + 5.0f, y + 46.0f, x + 5.0f + 44.0f * ((f32)tr->level * 0.01f), y + 46.0f, 3.6f, off ? 0.3f : 0.95f);
         if (act_ttl[t] > 0) g_disc(x + 27.0f, y + 8.0f, 2.8f, 1.0f);
     }
+    g_color(G_WHITE);
     {
         int h0 = ui_seq_hold_lock_val(v->trk, SQLP_LEVEL);
         int h1 = ui_seq_hold_lock_val(v->trk, SQLP_PAN);
@@ -1409,23 +1439,20 @@ static void draw_tracks(const UiSeqView *v)
         int lv1 = h1 >= 0 ? h1 : ui_seq_live_lock_val(v->trk, SQLP_PAN);
         int lv2 = h2 >= 0 ? h2 : ui_seq_live_lock_val(v->trk, SQLP_SEND_RV);
         int lv3 = h3 >= 0 ? h3 : ui_seq_live_lock_val(v->trk, SQLP_SEND_EC);
+        uint8_t lk_mask = (uint8_t)((h0 >= 0 ? 1u : 0u) | (h1 >= 0 ? 2u : 0u) | (h2 >= 0 ? 4u : 0u) | (h3 >= 0 ? 8u : 0u));
         u_puti(s0, lv0 >= 0 ? lv0 : sel->level);
         u_puti(s1, lv1 >= 0 ? (lv1 - 50) : sel->pan);
         u_puti(s2, lv2 >= 0 ? lv2 : sel->rev_send);
         u_puti(s3, lv3 >= 0 ? lv3 : sel->del_send);
-        if (v->hold_step != 0xFFu) {
-            if (h0 >= 0) draw_box(5.0f + 0.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
-            if (h1 >= 0) draw_box(5.0f + 1.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
-            if (h2 >= 0) draw_box(5.0f + 2.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
-            if (h3 >= 0) draw_box(5.0f + 3.0f * 59.0f, 190.0f, 54.0f, 44.0f, 1.6f, 1.0f);
-            if (h0 >= 0 || h1 >= 0 || h2 >= 0 || h3 >= 0) {
-                int dt = v->trk < SQ_NTRK ? (int)v->trk : 0;
-                f32 dx = 5.0f + (f32)(dt & 3) * 58.0f + 27.0f;
-                f32 dy = dt < 4 ? 114.0f : 183.0f;
-                draw_diamond(dx, dy, 3.0f, 1.0f);
-            }
+        if (v->hold_step != 0xFFu && lk_mask) {
+            int dt = v->trk < SQ_NTRK ? (int)v->trk : 0;
+            f32 dx = 5.0f + (f32)(dt & 3) * 58.0f + 27.0f;
+            f32 dy = dt < 4 ? 110.5f : 176.0f;
+            g_color(G_ACCENT);
+            draw_diamond(dx, dy, 3.0f, 1.0f);
+            g_color(G_WHITE);
         }
-        draw_strip4("LEVEL", s0, "PAN", s1, "VERB", s2, "ECHO", s3);
+        draw_strip4_lk("LEVEL", s0, "PAN", s1, "VERB", s2, "ECHO", s3, lk_mask, v->hold_step != 0xFFu);
     }
 }
 
@@ -1759,19 +1786,17 @@ static void draw_pool(const UiSeqView *v)
     char hdr[24], ctx[16], *p;
     if (pg >= POOL_NBANKS) pg = (uint8_t)(POOL_NBANKS - 1u);
     is_user = (pg >= 8u);
-    /* Persistent bank sub-page title (never disappears after toast fades!) */
-    p = u_puts(hdr, "POOL ");
-    p = u_puti(p, (int)pg + 1);
+    /* Persistent bank sub-page title (track number is already in left header tile) */
+    u_puts(hdr, B_NM[pg]);
+    p = u_puti(ctx, (int)pg + 1);
     p = u_puts(p, "/10 ");
-    u_puts(p, B_NM[pg]);
-    p = u_puts(ctx, "T"); p = u_puti(p, (int)v->trk + 1);
     if (is_user) {
         uint8_t u_num = (uint8_t)(pool_cur - SOUND_POOL_COUNT + 1u);
-        p = u_puts(p, " U");
+        p = u_puts(p, "U");
         if (u_num < 10u) *p++ = '0';
         u_puti(p, (int)u_num);
     } else {
-        p = u_puts(p, " #");
+        p = u_puts(p, "#");
         if (pool_cur + 1u < 10u) *p++ = '0';
         u_puti(p, (int)pool_cur + 1);
     }
@@ -1787,7 +1812,7 @@ static void draw_pool(const UiSeqView *v)
 
     for (i = 0; i < 8; i++) {
         f32 x = 5.0f + (f32)(i & 1) * 116.0f;
-        f32 y = 49.0f + (f32)(i >> 1) * 34.0f;
+        f32 y = 48.0f + (f32)(i >> 1) * 33.0f;
         char idx_s[6];
         if (is_user) {
             uint8_t u_idx = (uint8_t)((pg - 8u) * 8u + (uint8_t)i);
@@ -1798,21 +1823,23 @@ static void draw_pool(const UiSeqView *v)
             idx_s[1] = (char)('0' + (u_idx + 1u) / 10u);
             idx_s[2] = (char)('0' + (u_idx + 1u) % 10u);
             idx_s[3] = 0;
+            g_color((sel || holding) ? G_ACCENT : G_WHITE);
             if (holding) {
                 uint32_t el = (seq_now_ms >= up_hold_ms) ? (seq_now_ms - up_hold_ms) : 0u;
                 f32 frac = clampf((f32)el * (1.0f / 1000.0f), 0.0f, 1.0f);
-                g_rect(x + 1.0f, y + 1.0f, maxf(4.0f, 110.0f * frac), 29.0f, 0.42f);
+                g_rect(x + 1.0f, y + 1.0f, maxf(4.0f, 110.0f * frac), 28.0f, 0.42f);
             } else if (sel) {
-                g_rect(x, y, 112.0f, 31.0f, 0.22f);
+                g_rect(x, y, 112.0f, 30.0f, 0.22f);
             }
-            draw_box(x, y, 112.0f, 31.0f, (sel || holding) ? 1.8f : 1.0f,
+            draw_box(x, y, 112.0f, 30.0f, (sel || holding) ? 1.8f : 1.0f,
                      (sel || holding) ? 1.0f : (up->valid ? 0.50f : 0.30f));
+            g_color(G_WHITE);
             g_text(x + 4.0f, y + 3.0f, idx_s, 7.5f, 1.15f, (sel || holding) ? 1.0f : 0.55f, 0);
             if (up->valid) {
                 g_text(x + 108.0f, y + 3.0f, POOL_TAG_NM[up->inst < NINST ? up->inst : 0], 7.5f, 1.15f, 0.72f, 2);
-                draw_fit(x + 56.0f, y + 16.0f, up->name, 9.5f, 102.0f, (sel || holding) ? 1.0f : 0.88f, 1);
+                draw_fit(x + 56.0f, y + 15.0f, up->name, 9.5f, 102.0f, (sel || holding) ? 1.0f : 0.88f, 1);
             } else {
-                draw_fit(x + 56.0f, y + 16.0f, "EMPTY", 9.5f, 102.0f, 0.38f, 1);
+                draw_fit(x + 56.0f, y + 15.0f, "EMPTY", 9.5f, 102.0f, 0.38f, 1);
             }
         } else {
             uint8_t pid = (uint8_t)(pg * 8u + (uint8_t)i);
@@ -1821,11 +1848,13 @@ static void draw_pool(const UiSeqView *v)
             idx_s[0] = (char)('0' + (pid + 1u) / 10u);
             idx_s[1] = (char)('0' + (pid + 1u) % 10u);
             idx_s[2] = 0;
-            if (sel) g_rect(x, y, 112.0f, 31.0f, 0.22f);
-            draw_box(x, y, 112.0f, 31.0f, sel ? 1.8f : 1.0f, sel ? 1.0f : 0.42f);
+            g_color(sel ? G_ACCENT : G_WHITE);
+            if (sel) g_rect(x, y, 112.0f, 30.0f, 0.22f);
+            draw_box(x, y, 112.0f, 30.0f, sel ? 1.8f : 1.0f, sel ? 1.0f : 0.42f);
+            g_color(G_WHITE);
             g_text(x + 4.0f, y + 3.0f, idx_s, 7.5f, 1.15f, sel ? 1.0f : 0.55f, 0);
             g_text(x + 108.0f, y + 3.0f, POOL_TAG_NM[sp->inst < NINST ? sp->inst : 0], 7.5f, 1.15f, 0.72f, 2);
-            draw_fit(x + 56.0f, y + 16.0f, sp->name, 9.5f, 102.0f, sel ? 1.0f : 0.88f, 1);
+            draw_fit(x + 56.0f, y + 15.0f, sp->name, 9.5f, 102.0f, sel ? 1.0f : 0.88f, 1);
         }
     }
     {
@@ -2303,6 +2332,7 @@ static void draw_song(const UiSeqView *v)
 SMALL void ui_seq_draw(const UiSeqView *v)
 {
     clamp_seq_page();
+    g_color(G_ACCENT);
     switch (v->mode) {
     case UISQ_GRID:   draw_grid(v); break;
     case UISQ_TRACKS: draw_tracks(v); break;
@@ -2315,6 +2345,7 @@ SMALL void ui_seq_draw(const UiSeqView *v)
     case UISQ_POOL:   draw_pool(v); break;
     default: break;
     }
+    g_color(G_WHITE);
 }
 
 SMALL void ui_seq_draw_active(void)

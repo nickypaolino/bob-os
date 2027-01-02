@@ -11,6 +11,17 @@
 #define FB_H 240
 
 enum { G_MAX, G_ADD, G_PAINT };   /* MAX: line art (crossings don't blow out); PAINT: alpha over (a = 0 erases) */
+enum { G_WHITE = 0, G_ACCENT = 1 }; /* bit 0 of framebuffer byte: 0 = white/gray ramp, 1 = accent ramp */
+
+/* Exact 8-bit dual-ramp colors: value = (b << 1) | c, b = 0..127, c = 0 (white) or 1 (accent) */
+#define G_K0       0u    /* (0,0,0) black */
+#define G_PILL_BG  40u   /* (38,41,46) inactive pill fill */
+#define G_G2       50u   /* (48,49,52) hairline & empty dot */
+#define G_DK3      128u  /* (124,126,130) unlocked knob during step hold */
+#define G_G1       168u  /* (158,160,164) knob name & secondary text */
+#define G_PILL_TXT 188u  /* (176,179,184) inactive pill text */
+#define G_WH       254u  /* (245,245,241) full white */
+#define G_AC       255u  /* full accent (Ice / Dusk / White) */
 
 /* The framebuffer is kept as words, so it sits on a word boundary whatever the linker puts in front of
  * it: g_clear writes it a word at a time, and the FM-1's CPU stops on a word written to an odd address. */
@@ -25,8 +36,12 @@ extern void (*g_poll_fn)(void);
 void g_clear(void);
 void g_fade(int mul256);                                   /* every pixel * mul/256: trails */
 void g_mode(int mode);
+void g_color(int color);                                   /* G_WHITE (0) or G_ACCENT (1) for float-alpha primitives */
 void g_dim(f32 k);                                         /* global multiplier on every later alpha (0..1) */
 void g_origin(f32 ox, f32 oy);                             /* added to every coordinate */
+void g_ink_pixel(int x, int y, int cov, uint8_t lev);      /* single pixel with exact bit-0 lev and cov 0..256 */
+void g_ink_span(int y, int xa, int xb, int cov, uint8_t lev); /* horizontal span [xa, xb) obeying bit-0 rules */
+void g_rect_i(int x, int y, int w, int h, uint8_t lev);    /* integer-aligned filled rect with exact bit-0 lev */
 
 void g_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a); /* round caps; w = stroke width */
 void g_disc(f32 cx, f32 cy, f32 r, f32 a);

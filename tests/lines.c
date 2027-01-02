@@ -10,7 +10,7 @@
 
 #define N (FB_W * FB_H)
 static uint8_t ref[N];
-static int ref_mode, ref_level;
+static int ref_mode, ref_level, ref_col;
 static uint32_t seed = 12345u;
 static int fails;
 
@@ -24,22 +24,31 @@ static f32 span(f32 a, f32 b) { return a + (b - a) * rnd(); }
 static void ref_put(int x, int y, int cov)
 {
     uint8_t *p;
-    int v;
     if ((unsigned)x >= FB_W || (unsigned)y >= FB_H || cov <= 0)
         return;
     if (cov > 256)
         cov = 256;
     p = &ref[y * FB_W + x];
     if (ref_mode == G_MAX) {
-        v = (cov * ref_level) >> 8;
+        int b = (cov * (ref_level >> 1)) >> 8;
+        int v = b ? ((b << 1) | (ref_level & 1)) : 0;
         if (v > *p)
             *p = (uint8_t)v;
     } else if (ref_mode == G_ADD) {
-        v = *p + ((cov * ref_level) >> 8);
-        *p = (uint8_t)(v > 255 ? 255 : v);
+        int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+        int dv = (cov * (ref_level >> 1)) >> 8;
+        int b = bg_b + dv;
+        int c = (dv > bg_b) ? (ref_level & 1) : bg_c;
+        if (b > 127) b = 127;
+        *p = (uint8_t)(b ? ((b << 1) | c) : 0);
     } else {
-        v = ref_level - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
+        int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+        int ink_b = ref_level >> 1, ink_c = ref_level & 1;
+        int b = bg_b + (((ink_b - bg_b) * cov) / 256);
+        int c = (ink_b * cov > bg_b * (256 - cov)) ? ink_c : bg_c;
+        if (b < 0) b = 0;
+        else if (b > 127) b = 127;
+        *p = (uint8_t)(b ? ((b << 1) | c) : 0);
     }
 }
 
@@ -47,8 +56,9 @@ static void ref_put(int x, int y, int cov)
 static void ref_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a)
 {
     f32 dx = x1 - x0, dy = y1 - y0, len2 = dx * dx + dy * dy, R = w * 0.5f + 0.5f;
-    int i, j, ia, ib, ja, jb;
-    ref_level = a <= 0.0f ? 0 : (a >= 1.0f ? 255 : (int)(a * 255.0f + 0.5f));
+    int i, j, ia, ib, ja, jb, rb;
+    rb = a <= 0.0f ? 0 : (a >= 1.0f ? 127 : (int)(a * 127.0f + 0.5f));
+    ref_level = rb ? ((rb << 1) | ref_col) : 0;
     if (!ref_level && ref_mode != G_PAINT)
         return;
     ia = imax(0, ifloor(minf(x0, x1) - R - 2.0f));
@@ -67,12 +77,13 @@ static void ref_line(f32 x0, f32 y0, f32 x1, f32 y1, f32 w, f32 a)
         }
 }
 
-/* the most any pixel is off, and where */
+/* the most any pixel brightness (0..127) is off, and where (also checks no orphaned 1s) */
 static int worst(int *at)
 {
     int i, m = 0;
     for (i = 0; i < N; i++) {
-        int d = abs((int)g_fb[i] - (int)ref[i]);
+        int d = abs((int)(g_fb[i] >> 1) - (int)(ref[i] >> 1));
+        if (g_fb[i] == 1u) { *at = i; return 999; }
         if (d > m) {
             m = d;
             *at = i;
@@ -128,9 +139,12 @@ int main(void)
             continue;
         g_clear();
         g_mode(G_MAX);
+        g_color((k >> 1) & 1);
         if (ground > 0.0f)
             g_rect(0, 0, FB_W, FB_H, ground);
         memcpy(ref, g_fb, N);
+        ref_col = k & 1;
+        g_color(ref_col);
         g_mode(mode);
         ref_mode = mode;
         g_line(p[0], p[1], p[2], p[3], w, a);

@@ -62,6 +62,7 @@ int         ui_seq_live_lock_ex(int enc, uint8_t slot, int base_v, int lo, int h
 int         ui_seq_live_lock_set(uint8_t slot, uint8_t val);
 int         ui_seq_live_lock_val(uint8_t trk, uint8_t slot);
 int         ui_seq_step_held(void);
+int         ui_seq_hold_step(void);
 int         ui_seq_hold_lock(int enc, uint8_t slot, int base_v, int lo, int hi, int d, int coarse, int src_k, int is_enum);
 int         ui_seq_hold_lock_set(uint8_t slot, uint8_t val);
 int         ui_seq_hold_lock_val(uint8_t trk, uint8_t slot);

@@ -8,12 +8,14 @@ uint32_t g_fb_w[FB_W * FB_H / 4];
 #endif
 
 static int gm = G_MAX;
-static int glevel = 255;      /* the ink level of the primitive being drawn, 0..255 */
+static int gcol = G_WHITE;    /* bit 0 color ramp: 0 = white/gray, 1 = accent */
+static int glevel = 254;      /* the ink level of the primitive being drawn, (b << 1) | c */
 static f32 gdim = 1.0f;
 static f32 gox, goy;
 void (*g_poll_fn)(void);
 
 void g_mode(int mode) { gm = mode; }
+void g_color(int color) { gcol = color ? 1 : 0; }
 void g_dim(f32 k) { gdim = sat(k); }
 void g_origin(f32 ox, f32 oy) { gox = ox; goy = oy; }
 
@@ -30,42 +32,131 @@ void g_fade(int mul256)
     uint32_t *w = g_fb_w, i;
     for (i = 0; i < FB_W * FB_H / 4u; i++) {
         uint32_t v = w[i];
+        uint8_t *p;
+        int k;
         if (!v) continue;
-        uint8_t *b = (uint8_t *)&w[i];
-        b[0] = (uint8_t)((b[0] * mul256) >> 8);
-        b[1] = (uint8_t)((b[1] * mul256) >> 8);
-        b[2] = (uint8_t)((b[2] * mul256) >> 8);
-        b[3] = (uint8_t)((b[3] * mul256) >> 8);
+        p = (uint8_t *)&w[i];
+        for (k = 0; k < 4; k++) {
+            uint8_t px = p[k];
+            if (px) {
+                int b = ((int)(px >> 1) * mul256) >> 8;
+                p[k] = (uint8_t)(b ? ((b << 1) | (px & 1u)) : 0u);
+            }
+        }
     }
 }
 
 static inline void set_level(f32 a)
 {
+    int b;
     a *= gdim;
-    glevel = a <= 0.0f ? 0 : (a >= 1.0f ? 255 : (int)(a * 255.0f + 0.5f));
+    b = a <= 0.0f ? 0 : (a >= 1.0f ? 127 : (int)(a * 127.0f + 0.5f));
+    glevel = b ? ((b << 1) | gcol) : 0;
+}
+
+/* one pixel that is on the screen, coverage 1..256, exact bit-0 dual-ramp compositor */
+static inline void ink(uint8_t *p, int cov, int mode, int lev)
+{
+    if (cov > 256)
+        cov = 256;
+    if (mode == G_MAX) {
+        int b = (cov * (lev >> 1)) >> 8;
+        int v = b ? ((b << 1) | (lev & 1)) : 0;
+        if (v > *p)
+            *p = (uint8_t)v;
+    } else if (mode == G_ADD) {
+        int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+        int dv = (cov * (lev >> 1)) >> 8;
+        int b = bg_b + dv;
+        int c = (dv > bg_b) ? (lev & 1) : bg_c;
+        if (b > 127) b = 127;
+        *p = (uint8_t)(b ? ((b << 1) | c) : 0);
+    } else {
+        int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+        int ink_b = lev >> 1, ink_c = lev & 1;
+        int b = bg_b + (((ink_b - bg_b) * cov) / 256);
+        int c = (ink_b * cov > bg_b * (256 - cov)) ? ink_c : bg_c;
+        if (b < 0) b = 0;
+        else if (b > 127) b = 127;
+        *p = (uint8_t)(b ? ((b << 1) | c) : 0);
+    }
 }
 
 /* one pixel, coverage 0..256 */
 static inline void put(int x, int y, int cov)
 {
-    uint8_t *p;
-    int v;
     if ((unsigned)x >= FB_W || (unsigned)y >= FB_H || cov <= 0)
+        return;
+    ink(&g_fb[y * FB_W + x], cov, gm, glevel);
+}
+
+void g_ink_pixel(int x, int y, int cov, uint8_t lev)
+{
+    if ((unsigned)x >= FB_W || (unsigned)y >= FB_H || cov <= 0)
+        return;
+    ink(&g_fb[y * FB_W + x], cov, gm, (int)lev);
+}
+
+void g_ink_span(int y, int xa, int xb, int cov, uint8_t lev)
+{
+    uint8_t *p;
+    int x, mode = gm, iv = (int)lev;
+    if ((unsigned)y >= FB_H || xa >= xb || cov <= 0)
+        return;
+    if (xa < 0) xa = 0;
+    if (xb > FB_W) xb = FB_W;
+    if (xa >= xb)
         return;
     if (cov > 256)
         cov = 256;
-    p = &g_fb[y * FB_W + x];
-    if (gm == G_MAX) {
-        v = (cov * glevel) >> 8;
-        if (v > *p)
-            *p = (uint8_t)v;
-    } else if (gm == G_ADD) {
-        v = *p + ((cov * glevel) >> 8);
-        *p = (uint8_t)(v > 255 ? 255 : v);
+    p = &g_fb[y * FB_W + xa];
+    if (mode == G_MAX) {
+        int b = (cov * (iv >> 1)) >> 8;
+        uint8_t v = (uint8_t)(b ? ((b << 1) | (iv & 1)) : 0);
+        for (x = xa; x < xb; x++, p++)
+            if (v > *p) *p = v;
+    } else if (mode == G_PAINT && cov == 256) {
+        uint8_t v = (uint8_t)((iv >> 1) ? iv : 0);
+        for (x = xa; x < xb; x++, p++)
+            *p = v;
+    } else if (mode == G_ADD) {
+        int dv = (cov * (iv >> 1)) >> 8;
+        int ink_c = iv & 1;
+        for (x = xa; x < xb; x++, p++) {
+            int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+            int b = bg_b + dv;
+            int c = (dv > bg_b) ? ink_c : bg_c;
+            if (b > 127) b = 127;
+            *p = (uint8_t)(b ? ((b << 1) | c) : 0);
+        }
     } else {
-        v = glevel - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
+        int ink_b = iv >> 1, ink_c = iv & 1;
+        int inv_cov = 256 - cov;
+        for (x = xa; x < xb; x++, p++) {
+            int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+            int b = bg_b + (((ink_b - bg_b) * cov) / 256);
+            int c = (ink_b * cov > bg_b * inv_cov) ? ink_c : bg_c;
+            if (b < 0) b = 0;
+            else if (b > 127) b = 127;
+            *p = (uint8_t)(b ? ((b << 1) | c) : 0);
+        }
     }
+}
+
+void g_rect_i(int x, int y, int w, int h, uint8_t lev)
+{
+    int x0, x1, y0, y1, yy;
+    G_POLL();
+    if (w <= 0 || h <= 0)
+        return;
+    x0 = x < 0 ? 0 : x;
+    x1 = x + w > FB_W ? FB_W : x + w;
+    y0 = y < 0 ? 0 : y;
+    y1 = y + h > FB_H ? FB_H : y + h;
+    if (x0 >= x1 || y0 >= y1)
+        return;
+    for (yy = y0; yy < y1; yy++)
+        g_ink_span(yy, x0, x1, 256, lev);
 }
 
 static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int)(c * 256.0f)); }
@@ -73,7 +164,7 @@ static inline int cov_of(f32 c) { return c <= 0.0f ? 0 : (c >= 1.0f ? 256 : (int
 /* a horizontal run from xa to xb (edges, in pixel units), rows weighted by cy (0..256) */
 static void hspan(int y, f32 xa, f32 xb, int cy)
 {
-    int x0, x1, x;
+    int x0, x1;
     if ((unsigned)y >= FB_H || xb <= xa || cy <= 0)
         return;
     if (xa < -0.5f) xa = -0.5f;
@@ -90,16 +181,7 @@ static void hspan(int y, f32 xa, f32 xb, int cy)
     if (x0 + 1 < x1) {
         int ca = imax(0, x0 + 1), cb = imin(FB_W, x1);
         int c = cy > 256 ? 256 : cy;
-        uint8_t *p = &g_fb[y * FB_W + ca];
-        if (gm == G_MAX) {
-            uint8_t v = (uint8_t)((c * glevel) >> 8);
-            for (x = ca; x < cb; x++, p++) if (v > *p) *p = v;
-        } else if (gm == G_ADD) {
-            int dv = (c * glevel) >> 8;
-            for (x = ca; x < cb; x++, p++) { int v = *p + dv; *p = (uint8_t)(v > 255 ? 255 : v); }
-        } else {
-            for (x = ca; x < cb; x++, p++) *p = (uint8_t)(*p + ((glevel - *p) * c) / 256);
-        }
+        g_ink_span(y, ca, cb, c, (uint8_t)glevel);
     }
     put(x1, y, (cov_of(xb - ((f32)x1 - 0.5f)) * cy) >> 8);
 }
@@ -248,25 +330,6 @@ void g_ellipse(f32 cx, f32 cy, f32 rx, f32 ry, f32 w, f32 a)
             else
                 put(x, y, cov_of(h + 0.5f - absf(d)));
         }
-    }
-}
-
-/* one pixel that is on the screen, coverage 1 and up */
-static inline void ink(uint8_t *p, int cov, int mode, int lev)
-{
-    int v;
-    if (cov > 256)
-        cov = 256;
-    if (mode == G_MAX) {
-        v = (cov * lev) >> 8;
-        if (v > *p)
-            *p = (uint8_t)v;
-    } else if (mode == G_ADD) {
-        v = *p + ((cov * lev) >> 8);
-        *p = (uint8_t)(v > 255 ? 255 : v);
-    } else {
-        v = lev - *p;
-        *p = (uint8_t)(*p + (v * cov) / 256);
     }
 }
 
@@ -673,9 +736,13 @@ static void fill_poly(const f32 *xy, int n, f32 a, f32 ya, f32 b, f32 yb)
                     for (; p <= e; p++)
                         if (glevel > *p) *p = (uint8_t)glevel;
                 } else if (gm == G_ADD) {
+                    int dv = glevel >> 1, ink_c = glevel & 1;
                     for (; p <= e; p++) {
-                        int v = *p + glevel;
-                        *p = (uint8_t)(v > 255 ? 255 : v);
+                        int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+                        int nb = bg_b + dv;
+                        int nc = (dv > bg_b) ? ink_c : bg_c;
+                        if (nb > 127) nb = 127;
+                        *p = (uint8_t)(nb ? ((nb << 1) | nc) : 0);
                     }
                 } else {
                     for (; p <= e; p++)
@@ -707,22 +774,28 @@ static const uint8_t BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7,
 static inline void put_soft(int x, int y, int v)
 {
     uint8_t *p = &g_fb[y * FB_W + x];
-    int q;
+    int b;
     if (v <= 0)
         return;
     if (gm == G_PAINT) {
-        *p = (uint8_t)((*p * (65536 - v)) >> 16);
+        int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+        int nb = (bg_b * (65536 - v)) >> 16;
+        *p = (uint8_t)(nb ? ((nb << 1) | bg_c) : 0);
         return;
     }
-    q = ((v + (BAYER[(y & 3) * 4 + (x & 3)] << 5)) >> 9) << 1;        /* to every other level: about what the panel can show */
-    if (q > 255) q = 255;
-    if (!q)
+    b = (v + (BAYER[(y & 3) * 4 + (x & 3)] << 5)) >> 9;   /* 0..127 brightness with 4x4 Bayer dither */
+    if (b > 127) b = 127;
+    if (!b)
         return;
     if (gm == G_MAX) {
-        if (q > *p) *p = (uint8_t)q;
+        uint8_t nv = (uint8_t)((b << 1) | gcol);
+        if (nv > *p) *p = nv;
     } else {
-        q += *p;
-        *p = (uint8_t)(q > 255 ? 255 : q);
+        int bg = *p, bg_b = bg >> 1, bg_c = bg & 1;
+        int nb = bg_b + b;
+        int nc = (b > bg_b) ? gcol : bg_c;
+        if (nb > 127) nb = 127;
+        *p = (uint8_t)(nb ? ((nb << 1) | nc) : 0);
     }
 }
 

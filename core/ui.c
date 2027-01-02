@@ -13,6 +13,7 @@
 #endif
 #include "seq.h"
 #include "ui_seq.h"
+#include "ui_font.h"
 #include "drums.h"
 #include "juno.h"
 #include "bass_voice.h"
@@ -1798,40 +1799,34 @@ SMALL void h1_control_set(int enc, int v)
     }
 }
 
-/* ---- Single-Ink Monochrome Palette (pal[0] == 0x0000 pure black) ---------------------- */
+/* ---- Bit-0 Dual-Ramp Palette (even=black..white, odd=black..accent; pal[0]=pal[1]=0) -- */
 static APART void build_palette(void)
 {
-    const uint8_t *ink = st.ink[st.inst < NINST ? st.inst : 0];
-    f32 bright = maxf(0.28f, (f32)st.glo[3] * 0.01f);
-    int i;
-    if (pal_key[0] == ink[0] && pal_key[1] == ink[1] && pal_key[2] == ink[2] && pal_key[3] == st.glo[3] && pal_key[4])
+    uint8_t col_idx = st.v08_pad[0] & 3u;
+    if (col_idx > 2u) col_idx = UI_PAL_ICE;
+    if (pal_key[0] == col_idx && pal_key[1] == st.glo[3] && pal_key[4])
         return;
-    pal_key[0] = ink[0]; pal_key[1] = ink[1]; pal_key[2] = ink[2]; pal_key[3] = st.glo[3]; pal_key[4] = 1;
-    pal[0] = 0x0000u;                            /* pure OLED black guaranteed */
-    for (i = 1; i < 256; i++) {
-        f32 x = (f32)i * (1.0f / 255.0f);
-        f32 v = lerpf(x, sqrtfx(x), 0.3f) * bright;
-        uint32_t r = (uint32_t)((f32)ink[0] * v * (31.0f / 255.0f) + 0.5f);
-        uint32_t g = (uint32_t)((f32)ink[1] * v * (63.0f / 255.0f) + 0.5f);
-        uint32_t b = (uint32_t)((f32)ink[2] * v * (31.0f / 255.0f) + 0.5f);
-        pal[i] = (uint16_t)((r << 11) | (g << 5) | b);
-    }
+    pal_key[0] = col_idx;
+    pal_key[1] = st.glo[3];
+    pal_key[4] = 1;
+    ui_pal_fill(pal, (int)col_idx, (int)st.glo[3]);
     force_full = 1;
 }
 
 /* ---- Drawing -------------------------------------------------------------------------- */
 SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
 {
-    f32 tw[6], sum = 0.0f, size = 12.5f, gap, x;
+    f32 tw[6], sum = 0.0f, size = 10.0f, gap, x;
     int i;
+    if (y < 32.0f) y = 32.0f;                    /* Build 2: keep old Zone 2 cleanly below y=30 header hairline */
     if (n > 6) n = 6;
     for (i = 0; i < n; i++) {
-        tw[i] = g_text_w(tabs[i], 12.5f);
+        tw[i] = g_text_w(tabs[i], size);
         sum += tw[i];
     }
     /* Proportional slots with equal optical gap between every tab label */
     if (sum + (f32)n * 8.0f > 232.0f && sum > 1.0f) {
-        size = 12.5f * (232.0f - (f32)n * 8.0f) / sum;
+        size = size * (232.0f - (f32)n * 8.0f) / sum;
         sum = 0.0f;
         for (i = 0; i < n; i++) {
             tw[i] = g_text_w(tabs[i], size);
@@ -1839,18 +1834,22 @@ SMALL void ui_draw_pills(f32 y, const char *const *tabs, int n, int cur)
         }
     }
     gap = (232.0f - sum) / (f32)n;
-    /* Unified Zone-2 divider line strictly at y = 44 (y=27 + 17) — zero jump when toasts appear! */
-    g_rect(4.0f, y + 17.0f, 232.0f, 1.0f, 0.28f);
+    g_mode(G_PAINT);
+    g_rect_i(0, 46, 240, 1, G_G2);
+    g_mode(G_MAX);
     x = 4.0f;
     for (i = 0; i < n; i++) {
         f32 slot = tw[i] + gap, cx = x + slot * 0.5f;
-        fit_text(cx, y - 1.5f + (12.5f - size) * 0.5f, tabs[i], size, slot, i == cur ? 1.0f : 0.48f);
+        g_color(G_WHITE);
+        fit_text(cx, y + 1.0f + (10.0f - size) * 0.5f, tabs[i], size, slot, i == cur ? 1.0f : 0.48f);
         if (i == cur) {
             f32 uw = minf(slot - 4.0f, tw[i] + 8.0f);
-            g_rect(cx - uw * 0.5f, y + 14.0f, uw, 3.0f, 1.0f);
+            g_color(G_ACCENT);
+            g_rect(cx - uw * 0.5f, 43.0f, uw, 2.5f, 1.0f);
         }
         x += slot;
     }
+    g_color(G_WHITE);
 }
 
 static SMALL void draw_toast(void)
@@ -1874,14 +1873,16 @@ static SMALL void draw_toast(void)
             return;
         }
     }
-    /* Crisp Zone-2 full-width value toast (y = 25..44, bold 50+ readable text) */
+    /* Zone-2 toast cleanly inside y=31..45 (below y=30 header hairline, above y=47 middle canvas) */
     g_mode(G_PAINT);
-    g_rect(0.0f, 24.0f, 240.0f, 20.0f, 0.0f);
+    g_rect_i(0, 31, 240, 15, G_K0);
+    g_rect_i(0, 46, 240, 1, G_G2);
     g_mode(G_MAX);
-    g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.30f);
+    g_color(G_ACCENT);
     g_dim(a);
-    fit_text(120.0f, 27.0f, txt, 13.0f, 224.0f, 1.0f);
+    fit_text(120.0f, 33.0f, txt, 10.5f, 224.0f, 1.0f);
     g_dim(1.0f);
+    g_color(G_WHITE);
 }
 
 static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
@@ -1897,7 +1898,13 @@ static void shade_disc(f32 cx, f32 cy, f32 r, f32 k)
         hw = sqrtfx(hw2);
         xa = imax(0, ifloor(cx - hw + 0.5f));
         xb = imin(FB_W - 1, ifloor(cx + hw + 0.5f));
-        for (x = xa; x <= xb; x++) row[x] = (uint8_t)((row[x] * k256) >> 8);
+        for (x = xa; x <= xb; x++) {
+            uint8_t px = row[x];
+            if (px) {
+                int b = ((int)(px >> 1) * k256) >> 8;
+                row[x] = (uint8_t)(b ? ((b << 1) | (px & 1u)) : 0u);
+            }
+        }
         if ((y & 15) == 0) G_POLL();
     }
 }
@@ -1917,13 +1924,17 @@ static SMALL void draw_volume(void)
     shade_disc(cx, cy, r + 17.0f, 1.0f - 0.86f * a * sat(ring_up / 0.09f));
     g_mode(G_MAX);
     g_dim(a);
+    g_color(G_WHITE);
     g_arc(cx, cy, r, t0, t0 + sweep, 2.0f, 0.3f);
+    g_color(G_ACCENT);
     if (x > 0.002f) g_arc(cx, cy, r, t0, te, 8.0f, 1.0f);
     g_disc(cx + r * cos_turns(te), cy + r * sin_turns(te), 6.5f, 1.0f);
     if (glob_held >= 0) {
         f32 tk = t0 + sweep * (f32)vol_seen * 0.001f, rk = r + 11.0f;
+        g_color(G_WHITE);
         g_disc(cx + rk * cos_turns(tk), cy + rk * sin_turns(tk), 3.0f, 0.9f);
     }
+    g_color(G_WHITE);
     g_text(cx, cy - 20.0f, num, 30.0f, 3.9f, 1.0f, 1);
     g_text(cx, cy + 19.0f, "MASTER", 9.0f, 1.3f, 0.8f, 1);
     g_dim(1.0f);
@@ -1931,134 +1942,114 @@ static SMALL void draw_volume(void)
 
 static SMALL void draw_page(void)
 {
-    static const char *const FX_TABS[3]   = {"FX", "PUMP", "MASTER"};
+    static const char *const FX_TABS[3]    = {"FX", "PUMP", "MASTER"};
     static const char *const SPACE_TABS[5] = {"PUMP", "MASTER", "VERB", "BUS", "ECHO"};
-    static const char *const ENV_TABS[2]  = {"FLTR", "AMP"};
-    static const char *const SEL_TABS[2]  = {"TRACKS", "KEYS"};
-    static const char *const GLO_TABS[5]  = {"SYS", "PLAY", "MIDI", "SET", "RST"};
+    static const char *const ENV_TABS[2]   = {"FLTR", "AMP"};
+    static const char *const SEL_TABS[2]   = {"TRACKS", "KEYS"};
+    static const char *const GLO_TABS[5]   = {"SYS", "PLAY", "MIDI", "SET", "RST"};
     const PageDef *pd = &pages[page];
     const SeqTrack *tr = &seq_live_pat(ui_seq_pat())->trk[st.active_trk & 7u];
-    char buf[28], *p;
+    char tile_s[12], short_s[6], title_s[20], right_s[28], *p;
+    const char *tile_p = 0, *short_p = 0, *name_p = pd->title, *right_p = 0;
+    uint8_t tile_bg = G_WH, right_acc = 0u;
+    int is_trk_pg = (page == PG_FLTR || page == PG_ENV || page == PG_LFO ||
+                     page == PG_ARP || page == PG_KEYS || page == PG_ECHO ||
+                     page == PG_SPACE || page == PG_MFLT);
+    int hstep = ui_seq_hold_step();
     int i;
-    int is_scope = (page == PG_FLTR || page == PG_ENV || page == PG_LFO);
     int hi_col = active_col_t > 0.0f ? active_col : -1;
     f32 intro = ease_out(page_t / 0.22f);
-    f32 ctx_maxw = 108.0f;
 
-    /* Zone 1 Header (y = 4..23 — Layout A Big Bold Elektron 50+ Readable!) */
-    g_text(6.0f, 4.0f, pd->title, 16.0f, 2.25f, 1.0f, 0);
+    /* Zone 1: V08 Header (y 0..29, hairline y 30) */
+    if (hstep >= 0 && is_trk_pg) {
+        p = put_s(tile_s, "STEP ");
+        put_i(p, (hstep & 15) + 1);
+        put_i(short_s, (hstep & 15) + 1);
+        tile_p = tile_s; short_p = short_s; tile_bg = G_AC;
+    } else if (is_trk_pg) {
+        put_i(tile_s, (int)(st.active_trk & 7u) + 1);
+        tile_p = tile_s; tile_bg = G_WH;
+    }
     if (page == PG_MIDI) {
-        f32 px = 6.0f + g_text_w(pd->title, 16.0f) + 8.0f;
-        const char *sub_nm = midi_sub == 0u ? "OUT" : midi_sub == 1u ? "IN" : "BT";
-        g_rect(px, 5.0f, 36.0f, 16.0f, intro);
-        g_mode(G_PAINT);
-        g_text(px + 18.0f, 8.0f, sub_nm, 10.5f, 1.5f, 0.0f, 1);
-        g_mode(G_MAX);
+        p = put_s(title_s, "MIDI ");
+        put_s(p, midi_sub == 0u ? "OUT" : midi_sub == 1u ? "IN" : "BT");
+        name_p = title_s;
     }
-    if (ui_seq_rec() >= 2 && ui_seq_motion_rec()) {
-        g_disc(116.0f, 12.0f, 3.4f, 1.0f);
-        ctx_maxw = 106.0f;
-    }
+    right_s[0] = 0;
     if (page == PG_MIDI && (ui_ble_passkey >= 0 || midi_sub == 2u)) {
-        f32 bw, sz;
         if (ui_ble_passkey >= 0) {
             int32_t pk = ui_ble_passkey % 1000000;
             int d;
-            p = put_s(buf, "PIN ");
+            p = put_s(right_s, "PIN ");
             for (d = 100000; d >= 1; d /= 10)
                 *p++ = (char)('0' + (pk / d) % 10);
             *p = 0;
+            right_acc = 1u;
         } else if (ui_ble_conn) {
-            put_s(buf, "BT LINK");
+            put_s(right_s, "BT LINK"); right_acc = 1u;
         } else if (ui_ble_state == 2u) {
-            put_s(buf, "BT WAIT");
+            put_s(right_s, "BT WAIT");
         } else if (ui_ble_state == 1u) {
-            put_s(buf, "BT INIT");
+            put_s(right_s, "BT INIT");
         } else if (ui_ble_state == 3u) {
-            put_s(buf, "BT ERR");
+            put_s(right_s, "BT ERR"); right_acc = 1u;
         } else {
-            put_s(buf, "BT OFF");
+            put_s(right_s, "BT OFF");
         }
-        bw = g_text_w(buf, 10.5f);
-        sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
-        g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, buf, sz, maxf(1.2f, sz * 0.14f),
-               (ui_ble_conn || ui_ble_passkey >= 0 ? 1.0f : 0.78f) * intro, 2);
-    } else if (page != PG_RESET && !(page == PG_KEYS && st.chromatic) && page != PG_SPACE && page != PG_MFLT && page != PG_ECHO && !(page == PG_FX && eng_master_fx())) {
-        f32 bw, sz;
-        p = put_s(buf, "T");
-        p = put_i(p, (int)(st.active_trk & 7u) + 1);
-        p = put_s(p, " ");
-        put_s(p, page == PG_KEYS ? h1_algo_name(tr->inst, tr->algo) : insts[tr->inst]->name);
-        bw = g_text_w(buf, 11.5f);
-        sz = (bw > ctx_maxw && bw > 0.1f) ? (11.5f * ctx_maxw / bw) : 11.5f;
-        g_text(234.0f, 6.5f + (11.5f - sz) * 0.5f, buf, sz, maxf(1.3f, sz * 0.13f), 0.85f * intro, 2);
+        right_p = right_s;
+    } else if (page == PG_FX && eng_master_fx()) {
+        int dirty_fx = ui_seq_pat_fx_dirty();
+        put_s(right_s, dirty_fx ? "MOD PAT A" : "PAT A FX");
+        right_s[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
+        right_p = right_s;
+        right_acc = dirty_fx ? 1u : 0u;
+    } else if (page == PG_ECHO) {
+        const SeqChain *ec = seq_chain_live();
+        uint8_t em = ec->fx_flags & ECHO_FLAG_MODE_MASK;
+        uint8_t fr = (ec->fx_flags & ECHO_FLAG_FREE) != 0u;
+        if (em == ECHO_OFF)        right_p = "OFF";
+        else if (ec->echo_fb > 100u) { right_p = "RE201 OSC"; right_acc = 1u; }
+        else                       right_p = fr ? "RE201 FREE" : "RE201 SYNC";
+    } else if (page == PG_SPACE) {
+        right_p = O_RVB[rvb_type < RVB_NTYPE ? rvb_type : 0];
+    } else if (page == PG_MFLT) {
+        const SeqChain *bc = seq_chain_live();
+        right_p = bc->chorus_mode == 1u ? "CHORUS I" : bc->chorus_mode == 2u ? "CHORUS II"
+                : bc->chorus_mode == 3u ? "CH I+II" : "W1-8 TRK";
+        right_acc = bc->chorus_mode ? 1u : 0u;
+    } else if (page == PG_KEYS && st.chromatic) {
+        right_p = "CHRM ON";
+        right_acc = 1u;
+    } else if (page == PG_RESET) {
+        if (reset_pick == 3)      { right_p = "HOLD SAVE 3S"; right_acc = 1u; }
+        else if (reset_pick)      { right_p = "SAVE: OK";     right_acc = 1u; }
+        else                      { right_p = "V08 " H1_BUILD_ID; }
+    } else if (is_trk_pg) {
+        right_p = (page == PG_KEYS) ? h1_algo_name(tr->inst, tr->algo) : insts[tr->inst]->name;
     }
+    ui_draw_header(tile_p, short_p, tile_bg, name_p, right_p, right_acc);
 
-    /* Zone 2 Pill Tabs (y = 27..42) */
+    /* Zone 2 Pill Tabs (y = 32..46, temporary until Build 3) */
     if (page == PG_FX) {
-        if (eng_master_fx()) {
-            char fx_hdr[16];
-            int dirty_fx = ui_seq_pat_fx_dirty();
-            f32 bw, sz;
-            put_s(fx_hdr, dirty_fx ? "MOD PAT A" : "PAT A FX");
-            fx_hdr[dirty_fx ? 8 : 4] = (char)('A' + (ui_seq_pat() & 3u));
-            bw = g_text_w(fx_hdr, 10.5f);
-            sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
-            g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, fx_hdr, sz, maxf(1.2f, sz * 0.14f), (dirty_fx ? 1.0f : 0.72f) * intro, 2);
-        }
-        ui_draw_pills(27.0f, FX_TABS, 3, 0);
+        ui_draw_pills(32.0f, FX_TABS, 3, 0);
     } else if (page == PG_ECHO || page == PG_SPACE || page == PG_MFLT) {
-        if (page == PG_ECHO) {
-            const SeqChain *ec = seq_chain_live();
-            uint8_t em = ec->fx_flags & ECHO_FLAG_MODE_MASK;
-            uint8_t fr = (ec->fx_flags & ECHO_FLAG_FREE) != 0u;
-            const char *eh = "W1-4 MODE";
-            int hi_hdr = 0;
-            f32 bw, sz;
-            if (em != ECHO_OFF) {
-                if (ec->echo_fb > 100u) { eh = "RE201 OSC"; hi_hdr = 1; }
-                else                    { eh = fr ? "RE201 FREE" : "RE201 SYNC"; }
-            }
-            bw = g_text_w(eh, 10.5f);
-            sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
-            g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, eh, sz, maxf(1.2f, sz * 0.14f),
-                   (hi_hdr ? 1.0f : (em ? 0.85f : 0.72f)) * intro, 2);
-        } else if (page == PG_MFLT) {
-            const SeqChain *bc = seq_chain_live();
-            const char *bh = bc->chorus_mode == 1u ? "CHORUS I" : bc->chorus_mode == 2u ? "CHORUS II"
-                           : bc->chorus_mode == 3u ? "CH I+II" : "W1-8 TRK";
-            f32 bw = g_text_w(bh, 10.5f);
-            f32 sz = (bw > ctx_maxw && bw > 0.1f) ? (10.5f * ctx_maxw / bw) : 10.5f;
-            g_text(234.0f, 8.0f + (10.5f - sz) * 0.5f, bh, sz, maxf(1.2f, sz * 0.14f),
-                   (bc->chorus_mode ? 1.0f : 0.72f) * intro, 2);
-        }
-        ui_draw_pills(27.0f, SPACE_TABS, 5, page == PG_SPACE ? 2 : page == PG_MFLT ? 3 : 4);
+        ui_draw_pills(32.0f, SPACE_TABS, 5, page == PG_SPACE ? 2 : page == PG_MFLT ? 3 : 4);
     } else if (page == PG_FLTR || page == PG_ENV) {
-        ui_draw_pills(27.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
+        ui_draw_pills(32.0f, ENV_TABS, 2, page == PG_FLTR ? 0 : 1);
     } else if (page == PG_KEYS) {
-        if (st.chromatic) {
-            g_rect(158.0f, 5.0f, 78.0f, 16.0f, intro);
-            g_mode(G_PAINT);
-            g_text(197.0f, 8.0f, "CHRM ON", 10.5f, 1.5f, 0.0f, 1);
-            g_mode(G_MAX);
-        }
-        ui_draw_pills(27.0f, SEL_TABS, 2, 1);
+        ui_draw_pills(32.0f, SEL_TABS, 2, 1);
     } else if (is_glo_tab(page)) {
         int gt = page == PG_GLO ? 0 : page == PG_PLAY ? 1 : page == PG_MIDI ? 2 : page == PG_SETUP ? 3 : 4;
-        if (page == PG_RESET && reset_pick == 3)
-            g_text(234.0f, 8.0f, "HOLD SAVE 3S", 10.5f, 1.5f, 1.0f * intro, 2);
-        else if (page == PG_RESET && reset_pick)
-            g_text(234.0f, 8.0f, "SAVE: OK", 10.5f, 1.5f, 1.0f * intro, 2);
-        else if (page == PG_RESET)
-            g_text(234.0f, 8.0f, "V08 " H1_BUILD_ID, 10.5f, 1.5f, 0.72f * intro, 2);
-        ui_draw_pills(27.0f, GLO_TABS, 5, gt);
+        ui_draw_pills(32.0f, GLO_TABS, 5, gt);
     } else {
-        g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
+        g_mode(G_PAINT);
+        g_rect_i(0, 46, 240, 1, G_G2);
+        g_mode(G_MAX);
     }
 
-    /* Zone 3 Canvas: Studio Scope for FLTR | AMP and LFO; Reusable Elektron 4-Bay Console for FX / ARP / KEYS / GLO */
+    /* Zone 3 Canvas (y = 47..178): Old Middle Pictures kept clean in Accent color */
+    g_color(G_ACCENT);
     if (page == PG_FLTR || page == PG_ENV) {
-        g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         TrackStrip ts = tr->strip;               /* the envelope drawn is the one that sounds */
         int sus = AMP_IS_STRIP;
         if (tr->inst == MACH_BASS && BASS_IS_303(tr->algo)) sus = AMP_IS_303;
@@ -2074,7 +2065,6 @@ static SMALL void draw_page(void)
         else if (tr->inst == MACH_STAB) { ts.amp[1] = ts.src[3]; ts.amp[2] = 32; }
         ui_draw_fltr_amp_canvas(&ts, page == PG_FLTR ? 0 : 1, sus, intro, vis.dt);
     } else if (page == PG_LFO) {
-        g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.36f);
         ui_draw_lfo_canvas(&tr->strip, vis.lfo_ph, vis.lfo, intro);
     } else {
         UiParamBay bays[4];
@@ -2135,6 +2125,7 @@ static SMALL void draw_page(void)
                     *cp = 0;
                 }
                 if (sel) {
+                    g_color(G_ACCENT);
                     g_rect(cx0, 48.0f, 26.0f, 22.0f, intro);
                     g_mode(G_PAINT);
                     fit_text(cx0 + 13.0f, 54.0f, cell, 10.0f, 22.0f, 0.0f);
@@ -2144,6 +2135,7 @@ static SMALL void draw_page(void)
                 } else {
                     f32 ba = (mmd != MIDI_TRK_INT && mch > 0u) ? 0.72f : 0.34f;
                     f32 ta = (mmd != MIDI_TRK_INT && mch > 0u) ? 0.94f : 0.48f;
+                    g_color(G_WHITE);
                     g_rect(cx0, 48.0f, 26.0f, 1.0f, ba * intro);
                     g_rect(cx0, 69.0f, 26.0f, 1.0f, ba * intro);
                     g_rect(cx0, 48.0f, 1.0f, 22.0f, ba * intro);
@@ -2153,6 +2145,7 @@ static SMALL void draw_page(void)
                         g_rect(cx0 + 21.0f, 51.0f, 2.5f, 2.5f, 1.0f * intro);
                 }
             }
+            g_color(G_ACCENT);
             ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
         } else if (page == PG_ECHO) {
             const SeqChain *ec = seq_chain_live();
@@ -2162,11 +2155,13 @@ static SMALL void draw_page(void)
                 int on = (t == (int)em);
                 f32 cx0 = 8.0f + (f32)t * 56.0f;
                 if (on) {
+                    g_color(G_ACCENT);
                     g_rect(cx0, 48.0f, 54.0f, 22.0f, intro);
                     g_mode(G_PAINT);
                     fit_text(cx0 + 27.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 50.0f, 0.0f);
                     g_mode(G_MAX);
                 } else {
+                    g_color(G_WHITE);
                     g_rect(cx0, 48.0f, 54.0f, 1.0f, 0.34f * intro);
                     g_rect(cx0, 69.0f, 54.0f, 1.0f, 0.34f * intro);
                     g_rect(cx0, 48.0f, 1.0f, 22.0f, 0.34f * intro);
@@ -2174,6 +2169,7 @@ static SMALL void draw_page(void)
                     fit_text(cx0 + 27.0f, 54.0f, ECHO_MODE_S[t], 9.0f, 50.0f, 0.50f * intro);
                 }
             }
+            g_color(G_ACCENT);
             ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
         } else if (page == PG_MFLT) {
             const SeqChain *bc = seq_chain_live();
@@ -2186,11 +2182,13 @@ static SMALL void draw_page(void)
                 cell[1] = (char)('1' + t);
                 cell[2] = 0;
                 if (on) {
+                    g_color(G_ACCENT);
                     g_rect(cx0, 48.0f, 26.0f, 22.0f, (bc->chorus_mode ? 1.0f : 0.72f) * intro);
                     g_mode(G_PAINT);
                     fit_text(cx0 + 13.0f, 54.0f, cell, 10.5f, 22.0f, 0.0f);
                     g_mode(G_MAX);
                 } else {
+                    g_color(G_WHITE);
                     g_rect(cx0, 48.0f, 26.0f, 1.0f, 0.34f * intro);
                     g_rect(cx0, 69.0f, 26.0f, 1.0f, 0.34f * intro);
                     g_rect(cx0, 48.0f, 1.0f, 22.0f, 0.34f * intro);
@@ -2198,38 +2196,33 @@ static SMALL void draw_page(void)
                     fit_text(cx0 + 13.0f, 54.0f, cell, 10.5f, 22.0f, 0.45f * intro);
                 }
             }
+            g_color(G_ACCENT);
             ui_draw_param_bays4_rect(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f), 75.0f, 103.0f);
         } else {
             ui_draw_param_bays4(bays, hi_col, intro, clampf(vis.level, 0.0f, 1.0f));
         }
     }
+    g_color(G_WHITE);
 
-    /* Zone 4 Bottom 4-Encoder Strip (K1..K4): locked drawStrip4 (y=188..240) on 4-Bay pages, Layout A on Scopes */
-    if (is_scope) {
+    /* Zone 4: V08 4-Knob Strip (y 181..239) */
+    {
+        char vals[4][24];
+        const char *lbls[4];
+        const char *vptrs[4];
+        uint8_t lk_mask = 0u;
+        int step_held = (hstep >= 0 && is_trk_pg);
         for (i = 0; i < 4; i++) {
             const ParamDef *pm = page_param(page, i);
-            f32 cx = 30.0f + (f32)i * 60.0f;
-            f32 bx0 = cx - 26.0f;
-            f32 frac = col_target(page, i);
-            g_dim(intro);
-            g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
-            if (frac > 0.01f) g_rect(bx0, 182.0f, maxf(2.0f, 52.0f * frac), 5.0f, i == active_col ? 1.0f : 0.82f);
-            value_text(page, i, buf);
-            fit_text(cx, 192.0f, pm->name, 11.0f, 52.0f, 0.80f);
-            fit_text(cx, 211.0f, buf, 18.5f, 54.0f, 1.0f);
-            g_dim(1.0f);
+            lbls[i] = pm->name;
+            value_text(page, i, vals[i]);
+            vptrs[i] = vals[i];
+            if (step_held) {
+                int sl = page_lock_slot(page, i);
+                if (sl >= 0 && ui_seq_hold_lock_val(st.active_trk & 7u, (uint8_t)sl) >= 0)
+                    lk_mask |= (uint8_t)(1u << i);
+            }
         }
-    } else {
-        g_dim(intro);
-        g_rect(4.0f, 188.0f, 232.0f, 1.0f, 0.32f);
-        for (i = 0; i < 4; i++) {
-            const ParamDef *pm = page_param(page, i);
-            f32 cx = 30.0f + (f32)i * 60.0f;
-            value_text(page, i, buf);
-            fit_text(cx, 193.5f, pm->name, 10.5f, 54.0f, i == hi_col ? 1.0f : 0.68f);
-            fit_text(cx, 214.0f, buf, 14.0f, 54.0f, 1.0f);
-        }
-        g_dim(1.0f);
+        ui_draw_strip4(lbls, vptrs, lk_mask, step_held, hi_col);
     }
 }
 
@@ -2248,8 +2241,9 @@ static void draw_perf_hud(void)
     p = put_s(p, " V"); p = put_i(p, eng_active_voices()); p = put_s(p, "/"); p = put_i(p, perf.vcap);
     p = put_s(p, perf.cpu2 ? " C2" : " C1");
     g_mode(G_PAINT);
-    g_rect(0.0f, 0.0f, 240.0f, 38.0f, 0.0f);
+    g_rect_i(0, 0, 240, 38, G_K0);
     g_mode(G_MAX);
+    g_color(G_WHITE);
     g_text(6.0f, 2.0f, b, 8.0f, 1.1f, 1.0f, 0);
     p = put_s(b, "D"); p = put_tenths(p, perf.draw10);
     p = put_s(p, " S"); p = put_tenths(p, perf.send10);
@@ -2325,6 +2319,7 @@ SMALL void ui_frame(uint32_t now_ms)
     build_palette();
     g_clear();
     g_mode(G_MAX);
+    g_color(G_WHITE);
     g_dim(1.0f);
     g_origin(0.0f, 0.0f);
     if (ui_seq_active()) {
@@ -2332,9 +2327,6 @@ SMALL void ui_frame(uint32_t now_ms)
         if (!ui_seq_saving()) draw_toast();
     } else if (page == PG_HOME) {
         ui_draw_oled_dashboard(&vis, st.active_trk, st.chromatic);
-        if (ui_seq_rec() >= 2 && ui_seq_motion_rec()) {
-            g_disc(126.0f, 12.0f, 3.4f, 1.0f);
-        }
         draw_toast();
     } else {
         draw_page();

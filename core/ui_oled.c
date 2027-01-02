@@ -18,6 +18,7 @@
 #include "dsp.h"
 #include "seq.h"
 #include "ui_seq.h"
+#include "ui_font.h"
 
 
 /* Header pulse animation (0.24 s highlight on track/sample/machine switch) */
@@ -856,7 +857,7 @@ static void draw_machine_canvas(const Vis *vis, const SeqTrack *tr, int active_t
     }
 }
 
-/* ---- Main 4-Zone Layout A ("Big Bold Elektron" 50+ Readable) OLED Dashboard ----------- */
+/* ---- Main V08 Build 2 HOME Dashboard: New Header + Compact VU Strip + Old Canvas + New Strip4 -- */
 SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
 {
     uint8_t p_idx = seq_playing() ? seq_cur_pat() : ui_seq_pat();
@@ -865,55 +866,52 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
     const SeqTrack *tr = &pat->trk[t];
     const InstDef *def = insts[tr->inst < NINST ? tr->inst : 0];
     int is_scw = (tr->inst == MACH_DT_SMP && dtsmp_sample_is_scw(tr->algo));
-    f32 pulse = clampf(1.0f - hdr_pulse_t * (1.0f / 0.24f), 0.0f, 1.0f);
-    char buf[28], *p;
+    int hstep = ui_seq_hold_step();
+    char tile_s[12], short_s[6], right_s[28], buf[28], *p;
+    const char *tile_p, *short_p = 0, *right_p;
+    uint8_t tile_bg = G_WH, right_acc = 0u;
     int i;
 
-    /* Zone 1 (y = 0..24): Big Bold Track/Machine Pill + Large BPM + PAT/CHRM Box */
-    p = o_puts(buf, "T");
-    p = o_puti(p, t + 1);
-    p = o_puts(p, " ");
-    o_puts(p, def->name);
-    o_inv_pill(4.0f, 2.0f, 114.0f, 20.0f, buf, 13.0f);
-
-    if (seq_playing() && vis->beat < 0.25f)
-        g_disc(126.0f, 12.0f, 3.0f, 1.0f);
-    o_puti(buf, st.glo[0]);
-    o_fit(154.0f, 5.0f, buf, 14.0f, 44.0f, 0.96f, 1);
-
+    /* Zone 1 (y = 0..29, hairline y = 30): V08 Header */
+    if (hstep >= 0) {
+        p = o_puts(tile_s, "STEP ");
+        o_puti(p, (hstep & 15) + 1);
+        o_puti(short_s, (hstep & 15) + 1);
+        tile_p = tile_s; short_p = short_s; tile_bg = G_AC;
+    } else {
+        o_puti(tile_s, t + 1);
+        tile_p = tile_s; tile_bg = G_WH;
+    }
     if (chromatic) {
-        o_inv_pill(182.0f, 2.0f, 54.0f, 20.0f, "CHRM", 12.5f);
-    } else {
-        p = o_puts(buf, "PAT ");
-        *p++ = (char)('A' + (p_idx & 3u));
-        *p = 0;
-        o_box(182.0f, 2.0f, 54.0f, 20.0f, 1.4f, 0.85f);
-        o_fit(209.0f, 5.5f, buf, 12.0f, 48.0f, 0.98f, 1);
-    }
-    g_rect(4.0f, 24.0f, 232.0f, 1.0f, 0.28f);
-
-    /* Zone 2 (y = 25..44): Giant 14.5px Preset/Sample Name + 8 Live Track Bars + GR */
-    if (tr->inst == MACH_DT_SMP) {
+        right_p = "CHRM";
+        right_acc = 1u;
+    } else if (ui_seq_rec() >= 2) {
+        right_p = "REC";
+        right_acc = 1u;
+    } else if (tr->inst == MACH_DT_SMP) {
         int sid = tr->algo < SMP_COUNT ? (int)tr->algo : 0;
-        p = buf;
-        if (sid + 1 < 100) *p++ = '0';
-        if (sid + 1 < 10)  *p++ = '0';
-        p = o_puti(p, sid + 1);
-        p = o_puts(p, " ");
-        o_puts(p, dtsmp_sample_name(sid));
+        o_puts(right_s, dtsmp_sample_name(sid));
+        right_p = right_s;
     } else {
-        o_puts(buf, h1_algo_name(tr->inst, tr->algo));
+        right_p = h1_algo_name(tr->inst, tr->algo);
     }
-    if (pulse > 0.15f) {
-        g_rect(4.0f, 26.0f, 132.0f, 17.0f, pulse * 0.90f);
-        g_mode(G_PAINT);
-        o_fit(7.0f, 28.0f, buf, 13.5f, 125.0f, 0.0f, 0);
-        g_mode(G_MAX);
-    } else {
-        o_fit(6.0f, 27.5f, buf, 14.0f, 126.0f, 1.0f, 0);
-    }
+    ui_draw_header(tile_p, short_p, tile_bg, def->name, right_p, right_acc);
 
-    /* 8 Clean High-Contrast Live Activity Bars (T1..T8) + GR Meter on right */
+    /* Compact Zone 2 (y = 32..45, temporary until Build 3 pills): PAT + BPM + 8 live track bars + GR */
+    g_mode(G_MAX);
+    g_color(G_WHITE);
+    p = o_puts(buf, "PAT ");
+    *p++ = (char)('A' + (p_idx & 3u));
+    *p = 0;
+    o_fit(6.0f, 34.0f, buf, 9.5f, 44.0f, 0.72f, 0);
+    if (seq_playing() && vis->beat < 0.25f) {
+        g_color(G_ACCENT);
+        g_disc(64.0f, 38.5f, 2.5f, 1.0f);
+        g_color(G_WHITE);
+    }
+    o_puti(buf, st.glo[0]);
+    o_fit(92.0f, 34.0f, buf, 10.0f, 40.0f, 0.85f, 1);
+
     for (i = 0; i < SQ_NTRK; i++) {
         f32 tx = 140.0f + (f32)i * 10.0f;
         f32 vu = clampf(vis->trk_lvl[i], 0.0f, 1.0f);
@@ -921,75 +919,80 @@ SMALL void ui_draw_oled_dashboard(const Vis *vis, int active_trk, int chromatic)
         int muted = seq_trk_silent(pat, i);
         int picked = (i == t);
         if (muted) {
-            o_box(tx, 28.0f, 8.0f, 13.0f, picked ? 1.5f : 1.0f, picked ? 0.72f : 0.24f);
-            g_disc(tx + 4.0f, 34.5f, 1.5f, picked ? 0.78f : 0.34f);
+            g_color(G_WHITE);
+            o_box(tx, 33.0f, 8.0f, 11.0f, picked ? 1.5f : 1.0f, picked ? 0.60f : 0.24f);
+            g_disc(tx + 4.0f, 38.5f, 1.3f, picked ? 0.68f : 0.30f);
         } else if (firing) {
-            g_rect(tx, 28.0f, 8.0f, 13.0f, 0.98f);
+            g_color(G_ACCENT);
+            g_rect(tx, 33.0f, 8.0f, 11.0f, 0.98f);
         } else {
-            o_box(tx, 28.0f, 8.0f, 13.0f, picked ? 1.6f : 1.0f, picked ? 1.0f : 0.42f);
+            g_color(picked ? G_ACCENT : G_WHITE);
+            o_box(tx, 33.0f, 8.0f, 11.0f, picked ? 1.5f : 1.0f, picked ? 1.0f : 0.40f);
             if (vu > 0.04f) {
-                f32 fh = maxf(2.0f, 9.0f * vu);
-                g_rect(tx + 2.0f, 39.0f - fh, 4.0f, fh, picked ? 0.96f : 0.62f);
+                f32 fh = maxf(2.0f, 7.0f * vu);
+                g_color(G_ACCENT);
+                g_rect(tx + 2.0f, 42.0f - fh, 4.0f, fh, picked ? 0.96f : 0.65f);
             }
         }
     }
-    o_box(223.0f, 28.0f, 13.0f, 13.0f, 1.0f, 0.52f);
+    g_color(G_WHITE);
+    o_box(223.0f, 33.0f, 13.0f, 11.0f, 1.0f, 0.45f);
     {
         f32 gr_amt = clampf(1.0f - vis->sc_gr, 0.0f, 1.0f);
-        if (gr_amt > 0.01f)
-            g_rect(225.0f, 30.0f, 9.0f * gr_amt, 9.0f, 0.96f);
+        if (gr_amt > 0.01f) {
+            g_color(G_ACCENT);
+            g_rect(225.0f, 35.0f, 9.0f * gr_amt, 7.0f, 0.96f);
+        }
     }
-    g_rect(4.0f, 44.0f, 232.0f, 1.0f, 0.28f);
+    g_mode(G_PAINT);
+    g_rect_i(0, 46, 240, 1, G_G2);
+    g_mode(G_MAX);
 
-    /* Zone 3 (y = 47..174): Full 127-px Living Instrument Canvas */
+    /* Zone 3 (y = 47..174): Old Living Instrument Canvas in Accent Color (until Build 5) */
+    g_color(G_ACCENT);
     if (tr->inst == MACH_DT_SMP)
         draw_dtsmp_canvas(vis, tr, t);
     else
         draw_machine_canvas(vis, tr, t);
+    g_color(G_WHITE);
 
-    /* Zone 4 (y = 178..239): Big Bold 50+ Readable 4-Encoder Strip (K1..K4) */
-    g_rect(4.0f, 178.0f, 232.0f, 1.0f, 0.38f);
-    for (i = 0; i < 4; i++) {
-        const char *knm = h1_src_name(tr->inst, tr->algo, i);
-        f32 cx = 30.0f + (f32)i * 60.0f;
-        f32 bx0 = cx - 26.0f;
-        TrackStrip s1 = tr->strip;
-        int v = *h1_src_at(&s1, tr->inst, tr->algo, i);
-        int amp_m = h1_src_amp(tr->inst, tr->algo, i);
-        {
+    /* Zone 4 (y = 181..239): V08 4-Knob Strip */
+    {
+        char vals[4][16];
+        const char *lbls[4];
+        const char *vptrs[4];
+        uint8_t lk_mask = 0u;
+        int step_held = (hstep >= 0);
+        for (i = 0; i < 4; i++) {
+            TrackStrip s1 = tr->strip;
+            int v = *h1_src_at(&s1, tr->inst, tr->algo, i);
+            int amp_m = h1_src_amp(tr->inst, tr->algo, i);
             int lk_slot = amp_m == 3 ? SQLP_DRIVE : amp_m == SRC_CUT ? SQLP_CUTOFF : amp_m == 1 ? SQLP_DECAY
                         : amp_m == DR_AMP_TYPE ? SQLP_DTYPE : amp_m ? SQLP_COUNT : i;
             if (lk_slot < SQLP_COUNT) {
                 int hlk = ui_seq_hold_lock_val((uint8_t)t, (uint8_t)lk_slot);
                 int llk = hlk >= 0 ? hlk : ui_seq_live_lock_val((uint8_t)t, (uint8_t)lk_slot);
+                if (hlk >= 0) lk_mask |= (uint8_t)(1u << i);
                 if (llk >= 0) v = llk;
             }
+            lbls[i] = h1_src_name(tr->inst, tr->algo, i);
+            if (tr->inst == MACH_DT_SMP && i == 0) {
+                int st_v = ((v - 50) * 24 + (v >= 50 ? 25 : -25)) / 50;
+                p = vals[i];
+                if (st_v > 0) *p++ = '+';
+                o_puti(p, st_v);
+            } else if (tr->inst == MACH_DT_SMP && !is_scw && i == 2 && v >= 100) {
+                o_puts(vals[i], "LOOP");
+            } else if (tr->inst == MACH_DT_SMP && !is_scw && i == 2 && v == 99) {
+                o_puts(vals[i], "FULL");
+            } else if (*h1_src_text(tr->inst, tr->algo, i, v)) {
+                o_puts(vals[i], h1_src_text(tr->inst, tr->algo, i, v));
+            } else {
+                o_puti(vals[i], v);
+            }
+            vptrs[i] = vals[i];
         }
-        f32 frac = (f32)v * (amp_m == DR_AMP_TYPE ? 1.0f / 6.0f : 0.01f);
-        g_rect(bx0, 183.0f, 52.0f, 3.0f, 0.26f);
-        if (tr->inst == MACH_DT_SMP && i == 0) {
-            f32 mid_x = bx0 + 26.0f;
-            f32 ex_b = bx0 + 52.0f * frac;
-            int st_v = ((v - 50) * 24 + (v >= 50 ? 25 : -25)) / 50;
-            g_rect(mid_x - 0.5f, 181.0f, 1.5f, 7.0f, 0.68f);
-            if (ex_b >= mid_x) g_rect(mid_x, 182.0f, maxf(2.0f, ex_b - mid_x), 5.0f, 1.0f);
-            else               g_rect(ex_b, 182.0f, maxf(2.0f, mid_x - ex_b), 5.0f, 1.0f);
-            p = buf;
-            if (st_v > 0) *p++ = '+';
-            o_puti(p, st_v);
-        } else {
-            if (frac > 0.01f) g_rect(bx0, 182.0f, maxf(2.0f, 52.0f * frac), 5.0f, 1.0f);
-            if (tr->inst == MACH_DT_SMP && !is_scw && i == 2 && v >= 100)
-                o_puts(buf, "LOOP");
-            else if (tr->inst == MACH_DT_SMP && !is_scw && i == 2 && v == 99)
-                o_puts(buf, "FULL");
-            else if (*h1_src_text(tr->inst, tr->algo, i, v))
-                o_puts(buf, h1_src_text(tr->inst, tr->algo, i, v));
-            else
-                o_puti(buf, v);
-        }
-        o_fit(cx, 192.0f, knm, 11.0f, 52.0f, 0.80f, 1);
-        o_fit(cx, 211.0f, buf, 18.5f, 54.0f, 1.0f, 1);
+        ui_draw_strip4(lbls, vptrs, lk_mask, step_held, -1);
     }
 }
 

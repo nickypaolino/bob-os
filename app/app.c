@@ -18,10 +18,10 @@ static void palette_sync(void)
 {
     const uint16_t *pal = h1_palette();
     uint32_t i;
-    if (pal[255] == pal_seen[0] && pal[128] == pal_seen[1])
+    if (pal[255] == pal_seen[0] && pal[254] == pal_seen[1])
         return;
     pal_seen[0] = pal[255];
-    pal_seen[1] = pal[128];
+    pal_seen[1] = pal[254];
     for (i = 0; i < 256u; i++)
         pal_be[i] = (uint16_t)((pal[i] >> 8) | (pal[i] << 8));
 }

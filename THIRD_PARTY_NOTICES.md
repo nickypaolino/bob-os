@@ -21,6 +21,7 @@ The drums, the 303, the JUNO and the SYNTH machine are other people's published 
 | `third_party/clipper` | Wave 2B SYNTH `MACRO` engine (`CHORD`, `SWARM`, `ADDTV`, `SPEECH` + vactrol LPG, `macro_engine.h`) | [isod89/clipper-fm1](https://github.com/isod89/clipper-fm1) `7bc15a9`, 3dSam, on Felucca by Leo Kuroshita, Hügelton Instruments | GPL-3.0-only |
 | `third_party/bigorna` | four basses (`SWARM GRIND`, `LOW SWARM`, `SYNC GRIND`, `GRIT FM`, seed 1000; RAT diode table from Erica Synths LXR, GPL-3.0-only) | [nzimas/bigorna](https://github.com/nzimas/bigorna) `dae0ab5` | GPL-3.0-only |
 | `third_party/drumtonic` | the filter: VERB's low cut | [fc79/drumtonic](https://github.com/fc79/drumtonic) `082f49e`, fc79 | GPL-3.0-only |
+| `third_party/saira`, `core/ui_font_data.h` | Saira Condensed Bold (17, 24, 30, 60 px) and Saira Extra Condensed SemiBold (16 px) UI bitmap font tables | [Omnibus-Type/Saira](https://github.com/Omnibus-Type/Saira), Héctor Gatti & The Saira Project Authors | SIL OFL-1.1 |
 
 Ten of the 303's sounds are other settings of the same code (`PRE` in `core/mach_303.c`). ACID, BRIGHT, MELLOW, SQUELCH and SQR DARK are X0X's own test settings (`tools/drive_line.h`, the commit above). ACID SQR and ACID RAGE are presets of [w0ts/optimist](https://github.com/w0ts/optimist) `209c1f7` (`firmware/src/engines/acid/eng_acid.c`, GPL-3.0-only). ROUND ACID, SUB ACID and OPEN RAT are bobOS's.
 
