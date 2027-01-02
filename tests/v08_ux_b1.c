@@ -1,10 +1,8 @@
-/* BOB-OS V08 UX Build 1 Regression Gate: core/ui.c:1316 SEQ Hold Missing Braces Fix
- *   Verifies UX_FINAL_SPEC_V08.md §15:
- *   1. On a non-bass (drum) track while on PG_FLTR, PG_ENV, PG_LFO, PG_SPACE, PG_MFLT, PG_ECHO,
- *      holding SEQ >= 380 ms (450 ms) and releasing NEVER jumps to PG_HOME (page stays intact).
- *   2. Short-tapping SEQ (< 380 ms) on a non-bass track from PG_FLTR still opens UISQ_GRID -> PG_HOME.
- *   3. On a bass track (MACH_BASS) while on PG_FLTR, holding SEQ >= 380 ms opens TB-3PO (UISQ_TB3PO)
- *      and clears ui_page() to PG_HOME cleanly, remaining on TB-3PO after release.
+/* BOB-OS V08 UX Build 1 + 1b Regression Gate:
+ *   Build 1 (core/ui.c:1316): SEQ hold missing braces fix (UX_FINAL_SPEC_V08.md §15)
+ *   Build 1b (core/ui_seq.c:2634 + core/ui.c:1046): away==1 SEQ down no longer sets btn_fired=1
+ *     or jumps immediately to GRID before holds() can fire TB-3PO at 380 ms; short SEQ tap (<380 ms)
+ *     while away==1 still returns cleanly to UISQ_GRID + PG_HOME.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -50,14 +48,19 @@ static void tap_key(int k)
     step_ms(32u);
 }
 
-static void hold_seq_release(uint32_t hold_ms, int expect_page, int expect_mode, const char *label)
+static void hold_seq_release_ex(uint32_t hold_ms, int expect_page, int expect_mode, int expect_away, const char *label)
 {
     h1_button(H1_BTN_SEQ, 1);
     step_ms(hold_ms);
-    CHECK(ui_page() == expect_page && ui_seq_mode() == expect_mode, label);
+    CHECK(ui_page() == expect_page && ui_seq_mode() == expect_mode && (ui_seq_away() != 0) == (expect_away != 0), label);
     h1_button(H1_BTN_SEQ, 0);
     step_ms(48u);
-    CHECK(ui_page() == expect_page && ui_seq_mode() == expect_mode, label);
+    CHECK(ui_page() == expect_page && ui_seq_mode() == expect_mode && (ui_seq_away() != 0) == (expect_away != 0), label);
+}
+
+static void hold_seq_release(uint32_t hold_ms, int expect_page, int expect_mode, const char *label)
+{
+    hold_seq_release_ex(hold_ms, expect_page, expect_mode, 0, label);
 }
 
 int main(void)
@@ -112,16 +115,111 @@ int main(void)
     tap_btn(H1_BTN_HOME);
     CHECK(ui_seq_mode() == UISQ_NONE && ui_page() == PG_HOME, "HOME exits SEQ cleanly");
 
-    /* 6. Bass track T5 on PG_FLTR: Hold SEQ 450 ms MUST open TB-3PO and clear page to PG_HOME */
+    /* 6. Bass track T5 on PG_FLTR (UISQ_NONE): Hold SEQ 450 ms opens TB-3PO and clears page to PG_HOME */
     tap_key(BK[4]);
     CHECK(st.active_trk == 4u && seq_live_pat(0)->trk[4].inst == MACH_BASS, "BK5 selects bass T5");
     tap_btn(H1_BTN_ENV);
     CHECK(ui_page() == PG_FLTR && ui_seq_mode() == UISQ_NONE, "Bass T5 enters PG_FLTR");
     hold_seq_release(450u, PG_HOME, UISQ_TB3PO, "Bass T5: Hold SEQ 450ms opens UISQ_TB3PO + clears page to PG_HOME");
-    CHECK(!ui_seq_away(), "Bass T5: TB-3PO is active (not away)");
 
     /* 7. Hold SEQ 450 ms while on TB-3PO toggles cleanly back to UISQ_GRID with PG_HOME */
     hold_seq_release(450u, PG_HOME, UISQ_GRID, "Bass T5: Hold SEQ 450ms on TB-3PO returns to UISQ_GRID + PG_HOME");
+
+    /* ---- Build 1b: SEL / away == 1 SEQ Hold & Short-Tap Repro Matrix ---- */
+
+    /* 8. Exact Nick FM-1 repro: Bass T5 -> SEQ (GRID) -> SEL (TRACKS) -> SEL (PG_KEYS, away==1) -> Hold SEQ 450ms */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_away(), "8: entered SEQ GRID on T5");
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_seq_mode() == UISQ_TRACKS && !ui_seq_away(), "8: SEL opens TRACKS");
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_page() == PG_KEYS && ui_seq_away(), "8: 2nd SEL opens PG_KEYS with away==1");
+    hold_seq_release_ex(450u, PG_HOME, UISQ_TB3PO, 0,
+                        "8 (Nick repro): Bass T5 PG_KEYS (away==1) Hold SEQ 450ms opens UISQ_TB3PO");
+
+    /* 9. Bass T5 -> HOME -> SEL (TRACKS, away==0) -> ENV (PG_FLTR, away==1) -> Hold SEQ 450ms -> TB-3PO */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_seq_mode() == UISQ_TRACKS && !ui_seq_away(), "9: HOME -> SEL opens TRACKS");
+    tap_btn(H1_BTN_ENV);
+    CHECK(ui_page() == PG_FLTR && ui_seq_away(), "9: SEL -> ENV enters PG_FLTR with away==1");
+    hold_seq_release_ex(450u, PG_HOME, UISQ_TB3PO, 0,
+                        "9: Bass T5 SEL -> PG_FLTR (away==1) Hold SEQ 450ms opens UISQ_TB3PO");
+
+    /* 10. Bass T5 -> SEQ -> SEL -> ENV (PG_FLTR, away==1) -> Hold SEQ 450ms -> TB-3PO */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_SEL);
+    tap_btn(H1_BTN_ENV);
+    CHECK(ui_page() == PG_FLTR && ui_seq_away(), "10: SEQ -> SEL -> ENV enters PG_FLTR with away==1");
+    hold_seq_release_ex(450u, PG_HOME, UISQ_TB3PO, 0,
+                        "10: Bass T5 SEQ -> SEL -> PG_FLTR (away==1) Hold SEQ 450ms opens UISQ_TB3PO");
+
+    /* 11. Bass T5 directly on SEL (TRACKS, away==0) -> Hold SEQ 450ms -> TB-3PO */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_seq_mode() == UISQ_TRACKS && !ui_seq_away(), "11: on SEL TRACKS (away==0)");
+    hold_seq_release_ex(450u, PG_HOME, UISQ_TB3PO, 0,
+                        "11: Bass T5 directly on SEL (away==0) Hold SEQ 450ms opens UISQ_TB3PO");
+
+    /* 12. Bass T5 away==1 on PG_LFO and PG_ECHO -> Hold SEQ 450ms -> TB-3PO */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_LFO);
+    CHECK(ui_page() == PG_LFO && ui_seq_away(), "12: SEQ -> LFO enters PG_LFO with away==1");
+    hold_seq_release_ex(450u, PG_HOME, UISQ_TB3PO, 0,
+                        "12: Bass T5 PG_LFO (away==1) Hold SEQ 450ms opens UISQ_TB3PO");
+    tap_btn(H1_BTN_FX); /* PUMP */
+    tap_btn(H1_BTN_FX); /* MASTER */
+    tap_btn(H1_BTN_FX); /* SPACE (away==1) */
+    tap_btn(H1_BTN_FX); /* MFLT (away==1) */
+    tap_btn(H1_BTN_FX); /* ECHO (away==1) */
+    CHECK(ui_page() == PG_ECHO && ui_seq_away(), "12b: FX cycle from SEQ enters PG_ECHO with away==1");
+    hold_seq_release_ex(450u, PG_HOME, UISQ_TB3PO, 0,
+                        "12b: Bass T5 PG_ECHO (away==1) Hold SEQ 450ms opens UISQ_TB3PO");
+
+    /* 13. Short tap SEQ (<380 ms) while away==1 (PG_KEYS and PG_FLTR) returns cleanly to UISQ_GRID + PG_HOME */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_SEL);
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_page() == PG_KEYS && ui_seq_away(), "13a: PG_KEYS with away==1");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_away() && ui_page() == PG_HOME,
+          "13a: Short tap SEQ from PG_KEYS (away==1) returns to UISQ_GRID + PG_HOME");
+
+    tap_btn(H1_BTN_ENV);
+    CHECK(ui_page() == PG_FLTR && ui_seq_away(), "13b: PG_FLTR with away==1");
+    tap_btn(H1_BTN_SEQ);
+    CHECK(ui_seq_mode() == UISQ_GRID && !ui_seq_away() && ui_page() == PG_HOME,
+          "13b: Short tap SEQ from PG_FLTR (away==1) returns to UISQ_GRID + PG_HOME");
+
+    /* 14. Drum T1 -> SEQ -> SEL -> SEL (PG_KEYS, away==1) -> Hold SEQ 450ms stays on PG_KEYS (never HOME/GRID) */
+    tap_btn(H1_BTN_HOME);
+    tap_key(BK[0]);
+    CHECK(st.active_trk == 0u && seq_live_pat(0)->trk[0].inst != MACH_BASS, "14: selected drum T1");
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_SEL);
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_page() == PG_KEYS && ui_seq_away(), "14: Drum T1 PG_KEYS with away==1");
+    hold_seq_release_ex(450u, PG_KEYS, UISQ_GRID, 1,
+                        "14: Drum T1 PG_KEYS (away==1) Hold SEQ 450ms stays on PG_KEYS");
+
+    /* 15. Drum T1 -> SEQ -> ENV (PG_FLTR, away==1) -> Hold SEQ 450ms stays on PG_FLTR */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEQ);
+    tap_btn(H1_BTN_ENV);
+    CHECK(ui_page() == PG_FLTR && ui_seq_away(), "15: Drum T1 PG_FLTR with away==1");
+    hold_seq_release_ex(450u, PG_FLTR, UISQ_GRID, 1,
+                        "15: Drum T1 PG_FLTR (away==1) Hold SEQ 450ms stays on PG_FLTR");
+
+    /* 16. Drum T1 directly on SEL (TRACKS, away==0) -> Hold SEQ 450ms stays on TRACKS */
+    tap_btn(H1_BTN_HOME);
+    tap_btn(H1_BTN_SEL);
+    CHECK(ui_seq_mode() == UISQ_TRACKS && !ui_seq_away(), "16: Drum T1 on SEL TRACKS");
+    hold_seq_release_ex(450u, PG_HOME, UISQ_TRACKS, 0,
+                        "16: Drum T1 on SEL TRACKS Hold SEQ 450ms stays on TRACKS");
 
     printf("v08_ux_b1: %d passed, %d failed\n", pass_n, fail_n);
     return fail_n ? 1 : 0;

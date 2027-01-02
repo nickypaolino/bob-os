@@ -1043,6 +1043,12 @@ SMALL void h1_button(int btn, int down)
     ui_last_input_ms = last_draw_ms = 0u;
     ui_throttled = ui_input_dirty = 0u;
     page = PG_HOME;
+                } else if (ui_seq_away()) {
+                    ui_seq_enter_grid();
+                    toast_dur = 1.25f;
+                    ui_last_input_ms = last_draw_ms = 0u;
+                    ui_throttled = ui_input_dirty = 0u;
+                    page = PG_HOME;
                 } else if (was && ui_seq_active()) {
                     int m = ui_seq_mode();
                     if (m == UISQ_TB3PO) {

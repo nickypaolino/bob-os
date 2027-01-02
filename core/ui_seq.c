@@ -2631,7 +2631,6 @@ SMALL int ui_seq_button(int btn, int down, uint32_t btn_held)
             uisq.mode = UISQ_TRACKS;
             return 1;
         }
-        if (btn == H1_BTN_SEQ) { ui_seq_enter_grid(); return 4; }
         if (btn == H1_BTN_REC) { rec_down = 1; return 1; }
         if (btn == H1_BTN_EDIT && rec_down == 1 && ui_page() != PG_FX) {
             rec_down = 4;
