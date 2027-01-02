@@ -1313,11 +1313,12 @@ static APART void holds(void)
         now >= btn_ms[H1_BTN_SEQ] && now - btn_ms[H1_BTN_SEQ] >= 380u) {
         btn_fired[H1_BTN_SEQ] = 1;
         seq_used = 1;
-        if (ui_seq_open_tb3po())
+        if (ui_seq_open_tb3po()) {
             toast_dur = 1.25f;
-    ui_last_input_ms = last_draw_ms = 0u;
-    ui_throttled = ui_input_dirty = 0u;
-    page = PG_HOME;
+            ui_last_input_ms = last_draw_ms = 0u;
+            ui_throttled = ui_input_dirty = 0u;
+            page = PG_HOME;
+        }
     }
     if ((btn_held & (1u << H1_BTN_GLO)) && btn_fired[H1_BTN_GLO] != 1 && now - btn_ms[H1_BTN_GLO] > 550u)
         btn_fired[H1_BTN_GLO] = 1;
